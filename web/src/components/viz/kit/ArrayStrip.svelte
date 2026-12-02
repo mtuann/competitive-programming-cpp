@@ -53,7 +53,7 @@
 			return r;
 		});
 	});
-	const pointerH = $derived(pointers.length ? 22 + 14 * Math.max(0, ...pointerRows) : 0);
+	const pointerH = $derived(pointers.length ? 28 + 14 * Math.max(0, ...pointerRows) : 0);
 	const width = $derived(values.length * (W + GAP) - GAP + 2);
 	const height = $derived(top + H + indexH + pointerH + 2);
 	const cx = (i: number) => 1 + i * (W + GAP) + W / 2;
@@ -86,9 +86,10 @@
 
 	{#each pointers as p, k (k)}
 		{@const y0 = top + H + indexH + 2}
-		{@const ty = y0 + 18 + 14 * pointerRows[k]}
+		{@const ty = y0 + 24 + 14 * pointerRows[k]}
 		{#if pointerRows[k] === 0}
-			<path class="cpv-pointer-line" d={`M${cx(p.at)} ${y0 + 8} L${cx(p.at) - 4} ${y0 + 2} M${cx(p.at)} ${y0 + 8} V${y0} M${cx(p.at)} ${y0 + 8} L${cx(p.at) + 4} ${y0 + 2}`} transform={`rotate(180 ${cx(p.at)} ${y0 + 4})`} />
+			<path class="cpv-pointer-line" d={`M${cx(p.at)} ${y0 + 6} V${y0 + 12}`} />
+			<path class="cpv-pointer-head" d={`M${cx(p.at)} ${y0} L${cx(p.at) + 4.5} ${y0 + 7} L${cx(p.at) - 4.5} ${y0 + 7} z`} />
 		{/if}
 		<text class="cpv-pointer" x={cx(p.at)} y={ty} text-anchor="middle">{p.label}</text>
 	{/each}

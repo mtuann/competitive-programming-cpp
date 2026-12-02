@@ -35,6 +35,8 @@
 	let { nodes, extraEdges = [], title, nodeWidth }: Props = $props();
 
 	const SLOT_GAP = 10;
+	/** Arrow head length: curves stop this far before the target border so the tip lands on it. */
+	const HEAD = 10;
 	const LEVEL = 74;
 	const longest = $derived(Math.max(1, ...nodes.map((n) => Math.max(String(n.label).length, (n.sub ?? '').length * 0.75))));
 	const NW = $derived(nodeWidth ?? Math.max(44, 16 + longest * 9));
@@ -59,22 +61,22 @@
 		if (Math.abs(ay - by) < 1) {
 			const lift = Math.max(26, Math.abs(bx - ax) * 0.22);
 			const y = ay;
-			return `M${ax} ${y} C${ax} ${y - lift} ${bx} ${y - lift} ${bx} ${y - 2}`;
+			return `M${ax} ${y} C${ax} ${y - lift} ${bx} ${y - lift} ${bx} ${y - HEAD}`;
 		}
 		const up = by < ay;
 		// leave from the side facing the target so the line does not cross the node itself
 		const sx = ax + (bx < ax ? -NW / 2 : bx > ax ? NW / 2 : NW / 2);
 		const sy = ay + NH / 2;
 		const ex = bx;
-		const ey = up ? by + NH + 2 : by - 2;
+		const ey = up ? by + NH + HEAD : by - HEAD;
 		return `M${sx} ${sy} C${sx + (bx < ax ? -24 : 24)} ${sy} ${ex} ${up ? ey + 30 : ey - 30} ${ex} ${ey}`;
 	}
 </script>
 
 <svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={title ?? 'tree'}>
 	<defs>
-		<marker id="cpv-tree-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-			<path d="M0 0 L10 5 L0 10 z" fill="var(--cp-mark-candidate)" />
+		<marker id="cpv-tree-arrow" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+			<path d="M0 1 L10 5 L0 9 z" fill="var(--cp-mark-candidate)" />
 		</marker>
 	</defs>
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}

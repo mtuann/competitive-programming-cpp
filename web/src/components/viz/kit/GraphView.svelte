@@ -54,6 +54,8 @@
 		muted: 'var(--cp-viz-edge)',
 	};
 	const uid = Math.random().toString(36).slice(2, 8);
+	/** Arrow head length in drawing units; the same for thin and thick (marked) edges. */
+	const HEAD = 10;
 
 	function geometry(e: GEdge) {
 		const a = byId.get(e.from)!;
@@ -76,7 +78,7 @@
 			return [px + ((qx - px) * r) / l, py + ((qy - py) * r) / l];
 		};
 		const [sx, sy] = trim(x1, y1, mx, my, radius);
-		const [ex, ey] = trim(x2, y2, mx, my, radius + (directed ? 3 : 0));
+		const [ex, ey] = trim(x2, y2, mx, my, radius + (directed ? HEAD : 0));
 		const path = bend ? `M${sx} ${sy} Q${mx} ${my} ${ex} ${ey}` : `M${sx} ${sy} L${ex} ${ey}`;
 		const lx = bend ? (sx + 2 * mx + ex) / 4 : (sx + ex) / 2;
 		const ly = bend ? (sy + 2 * my + ey) / 4 : (sy + ey) / 2;
@@ -87,8 +89,8 @@
 <svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={`max-width:${width}px`} role="img" aria-label={title ?? 'graph'}>
 	<defs>
 		{#each MARKS as m}
-			<marker id={`cpv-arrow-${uid}-${m}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-				<path d="M0 0 L10 5 L0 10 z" fill={markerColor[m]} />
+			<marker id={`cpv-arrow-${uid}-${m}`} viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth={HEAD} markerHeight={HEAD} orient="auto">
+				<path d="M0 1 L10 5 L0 9 z" fill={markerColor[m]} />
 			</marker>
 		{/each}
 	</defs>
