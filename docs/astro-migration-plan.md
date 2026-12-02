@@ -101,7 +101,8 @@ How Phase 2 works: the MkDocs tree stays the source of truth for English. `npm r
 
 ### Phase 3: Visualizers And Switchover
 
-- [ ] port all 17 visualizers to the kit: binary search, two pointers, BFS / DFS, Fenwick, segment tree, lazy segment tree, Euler tour, lowlink, max flow, Aho-Corasick, suffix automaton, FFT, Gaussian elimination, digit DP, broken profile, problem finder, plus the taxonomy figure
+- [x] port all 17 visualizers to the kit: binary search, two pointers, BFS / DFS, Fenwick, segment tree, lazy segment tree, Euler tour, lowlink, max flow, Aho-Corasick, suffix automaton, FFT, Gaussian elimination, digit DP, broken profile, problem finder, plus the taxonomy figure (design rules: `web/src/components/viz/GUIDE.md`; each visualizer has vitest checks against brute force)
+- [x] replace the 8 Mermaid figures with theme-aware, translatable `<Diagram>` components (`web/src/components/diagrams/specs.ts`) and the taxonomy SVG with the clickable `<TopicTaxonomy>`
 - [ ] remove `mkdocs.yml`, `site-docs/`, `docs-assets/`, `scripts/build_site_docs.py`, and the MkDocs workflow; switch `pages.yml` to Astro
 - [ ] update the README and contributor docs
 

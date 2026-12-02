@@ -1,0 +1,232 @@
+import type { Kind, Lang, LinkKey, PresetName, SortKey, Status } from './finder';
+
+export interface Strings {
+	quickStart: string;
+	presets: Record<PresetName, { title: string; body: string }>;
+	filters: string;
+	search: string;
+	searchPlaceholder: string;
+	kind: string;
+	status: string;
+	area: string;
+	topic: string;
+	difficulty: string;
+	source: string;
+	bucket: string;
+	sort: string;
+	size: string;
+	all: string;
+	kinds: Record<Kind, string>;
+	kindsOne: Record<Kind, string>;
+	statusFilter: Record<'new' | 'logged', string>;
+	statuses: Record<Status, string>;
+	mark: string;
+	markFor: string;
+	sorts: Record<SortKey, string>;
+	sizeAll: string;
+	sizeN: string;
+	matching: string;
+	showing: string;
+	showMore: string;
+	clear: string;
+	shuffle: string;
+	empty: string;
+	loading: string;
+	error: string;
+	links: Record<LinkKey, string>;
+	progress: string;
+	savedLocal: string;
+	noStorage: string;
+	opensNewTab: string;
+	areas: Record<string, string>;
+	difficulties: Record<string, string>;
+	buckets: Record<string, string>;
+}
+
+const en: Strings = {
+	quickStart: 'Quick start',
+	presets: {
+		attempted: { title: 'Resume attempted', body: 'Problems you tried but have not finished.' },
+		todo: { title: 'My to-do list', body: 'Problems you picked but have not started.' },
+		review: { title: 'Review solved', body: 'Solve them again so the idea sticks.' },
+		warmup: { title: 'Warm-up', body: 'Easy problems you have not done yet.' },
+		core: { title: 'Core practice', body: 'Key external problems, not done yet.' },
+		challenge: { title: 'Challenge', body: 'Harder problems once a topic feels solid.' },
+	},
+	filters: 'Filters',
+	search: 'Search',
+	searchPlaceholder: 'Title, topic, tag, technique…',
+	kind: 'Kind',
+	status: 'My status',
+	area: 'Area',
+	topic: 'Topic',
+	difficulty: 'Difficulty',
+	source: 'Source',
+	bucket: 'Practice set',
+	sort: 'Sort',
+	size: 'Per session',
+	all: 'All',
+	kinds: { repo: 'Repo notes (with solution)', external: 'External practice' },
+	kindsOne: { repo: 'Repo note', external: 'External' },
+	statusFilter: { new: 'Not marked yet', logged: 'Anything I marked' },
+	statuses: { todo: 'To do', attempted: 'Attempted', solved: 'Solved', reviewed: 'Reviewed' },
+	mark: 'Mark…',
+	markFor: 'Status for {title}',
+	sorts: { queue: 'Suggested order', difficulty: 'Easiest first', topic: 'By topic', source: 'By source', random: 'Random' },
+	sizeAll: 'All',
+	sizeN: '{n} problems',
+	matching: '{m} matching problems',
+	showing: 'showing {n}',
+	showMore: 'Show {k} more',
+	clear: 'Clear filters',
+	shuffle: 'Shuffle',
+	empty: 'No problems match these filters. Try clearing one of them.',
+	loading: 'Loading problems…',
+	error: 'Could not load the problem catalog.',
+	links: {
+		note: 'Note',
+		tutorial: 'Tutorial',
+		ladder: 'Ladder',
+		map: 'Topic map',
+		judge: 'Judge',
+		code: 'Code',
+		problem: 'Problem',
+	},
+	progress: '{solved} solved · {reviewed} reviewed · {total} problems',
+	savedLocal: 'Your status marks are saved in this browser only.',
+	noStorage: 'This browser blocks storage, so status marks will be lost when you leave.',
+	opensNewTab: '(opens on an external site)',
+	areas: {
+		foundations: 'Foundations',
+		'data-structures': 'Data structures',
+		graphs: 'Graphs',
+		dp: 'Dynamic programming',
+		math: 'Math',
+		combinatorics: 'Combinatorics',
+		strings: 'Strings',
+		geometry: 'Geometry',
+		greedy: 'Greedy',
+		advanced: 'Advanced',
+	},
+	difficulties: {
+		easy: 'Easy',
+		'easy-medium': 'Easy–Medium',
+		medium: 'Medium',
+		'medium-hard': 'Medium–Hard',
+		hard: 'Hard',
+		'very-hard': 'Very hard',
+		theory: 'Theory',
+	},
+	buckets: {
+		'warm-up': 'Warm-up',
+		core: 'Core',
+		classic: 'Classic',
+		practice: 'Practice',
+		bridge: 'Bridge',
+		variants: 'Variants',
+		compare: 'Compare',
+		'cross-topic': 'Cross-topic',
+		stretch: 'Stretch',
+		advanced: 'Advanced',
+		challenge: 'Challenge',
+		theory: 'Theory',
+		other: 'Other (ladder steps)',
+	},
+};
+
+const vi: Strings = {
+	quickStart: 'Bắt đầu nhanh',
+	presets: {
+		attempted: { title: 'Làm tiếp bài dở', body: 'Bài bạn đã thử nhưng chưa xong.' },
+		todo: { title: 'Danh sách cần làm', body: 'Bài bạn đã chọn nhưng chưa bắt đầu.' },
+		review: { title: 'Ôn bài đã giải', body: 'Giải lại để nhớ ý tưởng lâu hơn.' },
+		warmup: { title: 'Khởi động', body: 'Bài dễ mà bạn chưa làm.' },
+		core: { title: 'Luyện cốt lõi', body: 'Bài luyện thêm trọng tâm, chưa làm.' },
+		challenge: { title: 'Thử thách', body: 'Bài khó hơn, khi chủ đề đã vững.' },
+	},
+	filters: 'Bộ lọc',
+	search: 'Tìm kiếm',
+	searchPlaceholder: 'Tên bài, chủ đề, thẻ, kỹ thuật…',
+	kind: 'Loại bài',
+	status: 'Trạng thái của tôi',
+	area: 'Lĩnh vực',
+	topic: 'Chủ đề',
+	difficulty: 'Độ khó',
+	source: 'Nguồn',
+	bucket: 'Nhóm bài',
+	sort: 'Sắp xếp',
+	size: 'Số bài mỗi lượt',
+	all: 'Tất cả',
+	kinds: { repo: 'Bài ghi chú (có lời giải)', external: 'Bài luyện thêm' },
+	kindsOne: { repo: 'Bài ghi chú', external: 'Luyện thêm' },
+	statusFilter: { new: 'Chưa đánh dấu', logged: 'Đã đánh dấu (mọi loại)' },
+	statuses: { todo: 'Cần làm', attempted: 'Đang làm', solved: 'Đã giải', reviewed: 'Đã ôn' },
+	mark: 'Đánh dấu…',
+	markFor: 'Trạng thái của bài {title}',
+	sorts: { queue: 'Thứ tự gợi ý', difficulty: 'Dễ trước', topic: 'Theo chủ đề', source: 'Theo nguồn', random: 'Ngẫu nhiên' },
+	sizeAll: 'Tất cả',
+	sizeN: '{n} bài',
+	matching: '{m} bài phù hợp',
+	showing: 'đang hiện {n}',
+	showMore: 'Xem thêm {k} bài',
+	clear: 'Xóa bộ lọc',
+	shuffle: 'Xáo lại',
+	empty: 'Không có bài nào khớp với bộ lọc. Hãy thử bỏ bớt một điều kiện.',
+	loading: 'Đang tải danh sách bài…',
+	error: 'Không tải được danh sách bài.',
+	links: {
+		note: 'Ghi chú',
+		tutorial: 'Bài giảng',
+		ladder: 'Lộ trình',
+		map: 'Bản đồ chủ đề',
+		judge: 'Đề bài',
+		code: 'Code',
+		problem: 'Đề bài',
+	},
+	progress: 'Đã giải {solved} · đã ôn {reviewed} · tổng {total} bài',
+	savedLocal: 'Trạng thái bạn đánh dấu chỉ được lưu trên trình duyệt này.',
+	noStorage: 'Trình duyệt đang chặn bộ nhớ cục bộ nên trạng thái sẽ mất khi bạn rời trang.',
+	opensNewTab: '(mở trang bên ngoài)',
+	areas: {
+		foundations: 'Nền tảng',
+		'data-structures': 'Cấu trúc dữ liệu',
+		graphs: 'Đồ thị',
+		dp: 'Quy hoạch động',
+		math: 'Toán',
+		combinatorics: 'Tổ hợp',
+		strings: 'Xâu',
+		geometry: 'Hình học',
+		greedy: 'Tham lam',
+		advanced: 'Nâng cao',
+	},
+	difficulties: {
+		easy: 'Dễ',
+		'easy-medium': 'Dễ–Vừa',
+		medium: 'Vừa',
+		'medium-hard': 'Vừa–Khó',
+		hard: 'Khó',
+		'very-hard': 'Rất khó',
+		theory: 'Lý thuyết',
+	},
+	buckets: {
+		'warm-up': 'Khởi động',
+		core: 'Cốt lõi',
+		classic: 'Kinh điển',
+		practice: 'Luyện tập',
+		bridge: 'Bắc cầu',
+		variants: 'Biến thể',
+		compare: 'So sánh',
+		'cross-topic': 'Liên chủ đề',
+		stretch: 'Mở rộng',
+		advanced: 'Nâng cao',
+		challenge: 'Thử thách',
+		theory: 'Lý thuyết',
+		other: 'Khác (theo lộ trình)',
+	},
+};
+
+export const STRINGS: Record<Lang, Strings> = { en, vi };
+
+export function fmt(template: string, vars: Record<string, string | number>): string {
+	return template.replace(/\{(\w+)\}/g, (_, k: string) => (k in vars ? String(vars[k]) : `{${k}}`));
+}

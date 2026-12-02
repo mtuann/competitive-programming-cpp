@@ -36,7 +36,7 @@ export const playerLabels = {
 		keyboardHint: 'Phím: ← → từng bước, Space chạy/dừng, Home/End nhảy',
 		random: 'Ngẫu nhiên',
 		example: 'Ví dụ trong bài',
-		apply: 'Chạy',
+		apply: 'Áp dụng',
 		share: 'Sao chép link tới bước này',
 		copied: 'Đã sao chép link',
 		input: 'Dữ liệu',

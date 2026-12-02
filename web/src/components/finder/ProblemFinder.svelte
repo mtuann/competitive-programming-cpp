@@ -1,0 +1,757 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	// `?url`: the catalogs (~580 KB raw) ship as separate cached static files, not inside the JS bundle.
+	import repoUrl from '../../../../data/problem-catalog.json?url';
+	import externalUrl from '../../../../data/external-problem-catalog.json?url';
+	import {
+		DEFAULT_STATE,
+		LOG_KEY,
+		PRESETS,
+		SIZES,
+		SORTS,
+		STATUSES,
+		activeFilterCount,
+		activePreset,
+		applyPreset,
+		areaOptions,
+		bucketOptions,
+		buildItems,
+		clearFilters,
+		difficultyOptions,
+		filterAndSort,
+		logCounts,
+		parseLog,
+		presetCount,
+		setStatus,
+		sizeLimit,
+		sourceOptions,
+		stateFromParams,
+		stateToParams,
+		statusOf,
+		topicOptions,
+		type ExternalRow,
+		type FinderState,
+		type Item,
+		type Lang,
+		type PresetName,
+		type RepoRow,
+		type Status,
+		type StatusLog,
+	} from './finder';
+	import { STRINGS, fmt } from './strings';
+
+	let { lang = 'en' }: { lang?: Lang } = $props();
+	const t = $derived(STRINGS[lang]);
+	const uid = Math.random().toString(36).slice(2, 8);
+
+	let items = $state<Item[]>([]);
+	let phase = $state<'loading' | 'ready' | 'error'>('loading');
+	let f = $state<FinderState>({ ...DEFAULT_STATE });
+	let log = $state<StatusLog>({});
+	let storageOk = $state(true);
+	let pages = $state(1);
+
+	function readLog(): StatusLog {
+		try {
+			return parseLog(window.localStorage.getItem(LOG_KEY));
+		} catch {
+			storageOk = false;
+			return {};
+		}
+	}
+	function writeLog(next: StatusLog) {
+		try {
+			window.localStorage.setItem(LOG_KEY, JSON.stringify(next));
+			storageOk = true;
+		} catch {
+			storageOk = false;
+		}
+	}
+
+	onMount(() => {
+		try {
+			f = stateFromParams(new URLSearchParams(window.location.search));
+		} catch {
+			/* keep defaults */
+		}
+		log = readLog();
+		const onStorage = (e: StorageEvent) => {
+			if (e.key === LOG_KEY) log = parseLog(e.newValue);
+		};
+		window.addEventListener('storage', onStorage);
+		Promise.all([fetch(repoUrl).then((r) => r.json()), fetch(externalUrl).then((r) => r.json())])
+			.then(([repo, external]: [RepoRow[], ExternalRow[]]) => {
+				items = buildItems(repo, external, import.meta.env.BASE_URL, lang);
+				phase = 'ready';
+			})
+			.catch(() => (phase = 'error'));
+		return () => window.removeEventListener('storage', onStorage);
+	});
+
+	// Keep the URL shareable: ?area=graphs&difficulty=easy …
+	$effect(() => {
+		if (phase !== 'ready') return;
+		const qs = stateToParams(f).toString();
+		try {
+			const url = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+			window.history.replaceState(window.history.state, '', url);
+		} catch {
+			/* ignore */
+		}
+	});
+
+	// New filters → start again from the first page of results.
+	$effect(() => {
+		JSON.stringify(f);
+		untrack(() => (pages = 1));
+	});
+
+	const results = $derived(filterAndSort(items, f, log));
+	const limit = $derived(sizeLimit(f.size, results.length));
+	const visible = $derived(results.slice(0, limit * pages));
+	const remaining = $derived(results.length - visible.length);
+	const preset = $derived(activePreset(f));
+	const counts = $derived(logCounts(log, items));
+	const presetCounts = $derived(Object.fromEntries(PRESETS.map((p) => [p, presetCount(p, items, log)])) as Record<PresetName, number>);
+
+	const areas = $derived(areaOptions(items));
+	const topics = $derived(topicOptions(items, f.area));
+	const difficulties = $derived(difficultyOptions(items));
+	const sources = $derived(sourceOptions(items));
+	const buckets = $derived(bucketOptions(items.filter((i) => i.kind === 'external')));
+
+	function onArea() {
+		if (f.topic && !topics.some((o) => o.value === f.topic)) f.topic = '';
+	}
+	function onKind() {
+		if (f.kind === 'repo') f.bucket = '';
+	}
+	function mark(item: Item, value: string) {
+		log = setStatus(log, item.id, value as Status | '');
+		writeLog(log);
+	}
+	function shuffle() {
+		f.seed = (Math.floor(Math.random() * 1e9) % 999_983) + 2;
+		f.sort = 'random';
+	}
+
+	const areaLabel = (a: string) => t.areas[a] ?? a;
+	const diffLabel = (d: string) => t.difficulties[d] ?? d;
+	const bucketLabel = (b: string) => t.buckets[b] ?? b;
+	const solvedish = $derived(counts.solved + counts.reviewed);
+	const pct = $derived(items.length ? (100 * solvedish) / items.length : 0);
+</script>
+
+<div class="pf not-content" lang={lang}>
+	<section class="pf-quick" aria-labelledby="pf-quick-{uid}">
+		<div class="pf-quick-head">
+			<h3 id="pf-quick-{uid}">{t.quickStart}</h3>
+			{#if phase === 'ready'}
+				<div class="pf-progress" title={t.savedLocal}>
+					<span>{fmt(t.progress, { solved: counts.solved, reviewed: counts.reviewed, total: items.length })}</span>
+					<span class="pf-bar" aria-hidden="true"><span style="width: {pct}%"></span></span>
+				</div>
+			{/if}
+		</div>
+		<div class="pf-presets">
+			{#each PRESETS as p (p)}
+				<button
+					type="button"
+					class="pf-preset"
+					data-preset={p}
+					aria-pressed={preset === p}
+					disabled={phase !== 'ready'}
+					onclick={() => (f = preset === p ? clearFilters(f) : applyPreset(p, f))}
+				>
+					<span class="pf-preset-top">
+						<span class="pf-preset-title">{t.presets[p].title}</span>
+						<span class="pf-preset-count">{phase === 'ready' ? presetCounts[p] : '–'}</span>
+					</span>
+					<span class="pf-preset-body">{t.presets[p].body}</span>
+				</button>
+			{/each}
+		</div>
+	</section>
+
+	<section class="pf-filters" role="search" aria-label={t.filters}>
+		<label class="cpv-field pf-search">
+			<span>{t.search}</span>
+			<input type="search" bind:value={f.q} placeholder={t.searchPlaceholder} autocomplete="off" spellcheck="false" />
+		</label>
+		<div class="pf-grid">
+			<label class="cpv-field">
+				<span>{t.area}</span>
+				<select bind:value={f.area} onchange={onArea}>
+					<option value="">{t.all}</option>
+					{#each areas as o (o.value)}<option value={o.value}>{areaLabel(o.value)} ({o.count})</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.topic}</span>
+				<select bind:value={f.topic}>
+					<option value="">{t.all}</option>
+					{#each topics as o (o.value)}<option value={o.value}>{f.area ? '' : `${areaLabel(o.value.split('/')[0])} › `}{o.label} ({o.count})</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.difficulty}</span>
+				<select bind:value={f.difficulty}>
+					<option value="">{t.all}</option>
+					{#each difficulties as o (o.value)}<option value={o.value}>{diffLabel(o.value)} ({o.count})</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.status}</span>
+				<select bind:value={f.status}>
+					<option value="">{t.all}</option>
+					<option value="new">{t.statusFilter.new}</option>
+					{#each STATUSES as s (s)}<option value={s}>{t.statuses[s]} ({counts[s]})</option>{/each}
+					<option value="logged">{t.statusFilter.logged}</option>
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.kind}</span>
+				<select bind:value={f.kind} onchange={onKind}>
+					<option value="">{t.all}</option>
+					<option value="repo">{t.kinds.repo}</option>
+					<option value="external">{t.kinds.external}</option>
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.source}</span>
+				<select bind:value={f.source}>
+					<option value="">{t.all}</option>
+					{#each sources as o (o.value)}<option value={o.value}>{o.label} ({o.count})</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.bucket}</span>
+				<select bind:value={f.bucket} disabled={f.kind === 'repo'}>
+					<option value="">{t.all}</option>
+					{#each buckets as o (o.value)}<option value={o.value}>{bucketLabel(o.value)} ({o.count})</option>{/each}
+				</select>
+			</label>
+		</div>
+	</section>
+
+	<div class="pf-bar-row">
+		<p class="pf-count" aria-live="polite">
+			{#if phase === 'ready'}
+				<strong>{fmt(t.matching, { m: results.length })}</strong>
+				{#if results.length > visible.length}<span> · {fmt(t.showing, { n: visible.length })}</span>{/if}
+			{/if}
+		</p>
+		<div class="pf-tools">
+			<label class="cpv-field pf-inline">
+				<span>{t.sort}</span>
+				<select bind:value={f.sort}>
+					{#each SORTS as s (s)}<option value={s}>{t.sorts[s]}</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field pf-inline">
+				<span>{t.size}</span>
+				<select bind:value={f.size}>
+					{#each SIZES as s (s)}<option value={s}>{s === 'all' ? t.sizeAll : fmt(t.sizeN, { n: s })}</option>{/each}
+				</select>
+			</label>
+			<div class="cpv-buttons">
+				<button type="button" onclick={shuffle}>{t.shuffle}</button>
+				<button type="button" onclick={() => (f = clearFilters(f))} disabled={activeFilterCount(f) === 0}>
+					{t.clear}{activeFilterCount(f) ? ` (${activeFilterCount(f)})` : ''}
+				</button>
+			</div>
+		</div>
+	</div>
+
+	{#if phase === 'loading'}
+		<p class="pf-note">{t.loading}</p>
+	{:else if phase === 'error'}
+		<p class="cpv-error">{t.error}</p>
+	{:else if results.length === 0}
+		<p class="pf-empty">{t.empty}</p>
+	{:else}
+		<ol class="pf-list">
+			{#each visible as item (item.id)}
+				{@const status = statusOf(item, log)}
+				{@const primary = item.links[0]}
+				<li class="pf-card" data-status={status || undefined}>
+					<div class="pf-card-head">
+						<h4 class="pf-title">
+							<a href={item.href} target={primary?.external ? '_blank' : undefined} rel={primary?.external ? 'noopener' : undefined}
+								>{item.title}{#if primary?.external}<svg class="pf-ext" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3 5 11" /></svg><span class="sr-only">{t.opensNewTab}</span>{/if}</a
+							>
+						</h4>
+						<select
+							class="pf-status"
+							data-status={status || undefined}
+							value={status}
+							aria-label={fmt(t.markFor, { title: item.title })}
+							onchange={(e) => mark(item, e.currentTarget.value)}
+						>
+							<option value="">{t.mark}</option>
+							{#each STATUSES as s (s)}<option value={s}>{t.statuses[s]}</option>{/each}
+						</select>
+					</div>
+					<div class="pf-meta">
+						<span class="pf-diff" data-d={item.difficulty}>{diffLabel(item.difficulty)}</span>
+						{#if item.kind === 'repo'}<span class="pf-kind">{t.kindsOne.repo}</span>{/if}
+						{#if item.bucketGroup}<span class="pf-tag">{bucketLabel(item.bucketGroup === 'other' ? item.bucket : item.bucketGroup)}</span>{/if}
+						<span class="pf-where">
+							<button type="button" class="pf-crumb" onclick={() => ((f.area = item.area), (f.topic = item.slug))}
+								>{areaLabel(item.area)} › {item.topic}</button
+							>
+							<span class="pf-dot">·</span>
+							<span>{item.source}</span>
+						</span>
+						<div class="pf-links">
+							{#each item.links.slice(1) as l (l.key)}
+								<a href={l.href} target={l.external ? '_blank' : undefined} rel={l.external ? 'noopener' : undefined}
+									>{t.links[l.key]}{#if l.external}<svg class="pf-ext" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3 5 11" /></svg>{/if}</a
+								>
+							{/each}
+						</div>
+					</div>
+					{#if item.why}<p class="pf-why">{item.why}</p>{/if}
+									</li>
+			{/each}
+		</ol>
+		{#if remaining > 0}
+			<div class="cpv-buttons pf-more">
+				<button type="button" onclick={() => pages++}>{fmt(t.showMore, { k: Math.min(limit, remaining) })}</button>
+			</div>
+		{/if}
+	{/if}
+	<p class="pf-note">{storageOk ? t.savedLocal : t.noStorage}</p>
+</div>
+
+<style>
+	.pf {
+		--pf-border: var(--sl-color-hairline, var(--cp-viz-border));
+		--pf-card: var(--sl-color-bg-nav, var(--sl-color-gray-6));
+		display: grid;
+		gap: 1rem;
+		margin-block: 1.5rem;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-text);
+	}
+	.pf :global(*) {
+		box-sizing: border-box;
+	}
+	h3,
+	h4,
+	p {
+		margin: 0;
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	/* ---------------------------------------------------------------- quick start */
+	.pf-quick-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.4rem 1rem;
+		margin-bottom: 0.6rem;
+	}
+	.pf-quick-head h3 {
+		font-size: var(--sl-text-xs);
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--sl-color-gray-2);
+		font-weight: 600;
+	}
+	.pf-progress {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-xs);
+	}
+	.pf-bar {
+		display: inline-block;
+		width: 6rem;
+		height: 0.4rem;
+		border-radius: 1rem;
+		background: var(--sl-color-gray-5);
+		overflow: hidden;
+	}
+	.pf-bar > span {
+		display: block;
+		height: 100%;
+		min-width: 0.2rem;
+		background: var(--cp-mark-done);
+		border-radius: inherit;
+	}
+	.pf-presets {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+		gap: 0.5rem;
+	}
+	.pf-preset {
+		display: grid;
+		gap: 0.2rem;
+		text-align: start;
+		padding: 0.6rem 0.75rem;
+		border-radius: var(--cp-radius);
+		border: 1px solid var(--pf-border);
+		background: var(--pf-card);
+		color: var(--sl-color-text);
+		font: inherit;
+		cursor: pointer;
+		transition:
+			border-color 0.15s ease,
+			background 0.15s ease;
+	}
+	.pf-preset:hover:not(:disabled) {
+		border-color: var(--sl-color-accent);
+	}
+	.pf-preset[aria-pressed='true'] {
+		background: var(--sl-color-accent-low);
+		border-color: var(--sl-color-accent);
+	}
+	.pf-preset:focus-visible,
+	.pf-crumb:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 2px;
+	}
+	.pf-preset-top {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 0.5rem;
+	}
+	.pf-preset-title {
+		font-weight: 600;
+		color: var(--sl-color-white);
+	}
+	.pf-preset-count {
+		font-family: var(--sl-font-mono);
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+		background: var(--sl-color-gray-5);
+		border-radius: 1rem;
+		padding: 0 0.45rem;
+	}
+	.pf-preset[aria-pressed='true'] .pf-preset-count {
+		background: var(--sl-color-accent);
+		color: var(--sl-color-black);
+	}
+	.pf-preset-body {
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+		line-height: 1.35;
+	}
+	.pf-preset[data-preset='attempted'] .pf-preset-title::before,
+	.pf-preset[data-preset='todo'] .pf-preset-title::before,
+	.pf-preset[data-preset='review'] .pf-preset-title::before {
+		content: '';
+		display: inline-block;
+		width: 0.55rem;
+		height: 0.55rem;
+		border-radius: 50%;
+		margin-inline-end: 0.4rem;
+		background: var(--pf-dot);
+	}
+	.pf-preset[data-preset='attempted'] {
+		--pf-dot: var(--cp-viz-active);
+	}
+	.pf-preset[data-preset='todo'] {
+		--pf-dot: var(--sl-color-accent);
+	}
+	.pf-preset[data-preset='review'] {
+		--pf-dot: var(--cp-mark-done);
+	}
+
+	/* ---------------------------------------------------------------- filters */
+	.pf-filters {
+		display: grid;
+		gap: 0.6rem;
+		padding: 0.85rem;
+		border: 1px solid var(--pf-border);
+		border-radius: var(--cp-radius);
+		background: var(--pf-card);
+	}
+	.pf-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+		gap: 0.6rem;
+	}
+	.pf-filters select,
+	.pf-filters input,
+	.pf-tools select {
+		width: 100%;
+		min-width: 0;
+		text-overflow: ellipsis;
+	}
+	.pf-filters select:disabled {
+		opacity: 0.5;
+	}
+	.pf-search input {
+		height: 2.4rem;
+		font-size: var(--sl-text-base);
+	}
+	.pf :global(.cpv-field select:focus-visible),
+	.pf :global(.cpv-field input:focus-visible),
+	.pf-status:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 1px;
+	}
+
+	.pf-bar-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 0.6rem 1rem;
+	}
+	.pf-count {
+		color: var(--sl-color-gray-2);
+		align-self: center;
+	}
+	.pf-count strong {
+		color: var(--sl-color-white);
+	}
+	.pf-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 0.5rem;
+	}
+	.pf-inline select {
+		width: auto;
+		max-width: 11rem;
+	}
+	.pf-tools :global(button:disabled) {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	/* ---------------------------------------------------------------- cards */
+	.pf-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.5rem;
+	}
+	.pf-card {
+		display: grid;
+		gap: 0.4rem;
+		padding: 0.7rem 0.85rem;
+		border: 1px solid var(--pf-border);
+		border-inline-start: 3px solid var(--pf-accent, var(--pf-border));
+		border-radius: var(--cp-radius);
+		background: var(--pf-card);
+	}
+	.pf-card[data-status='todo'] {
+		--pf-accent: var(--sl-color-accent);
+	}
+	.pf-card[data-status='attempted'] {
+		--pf-accent: var(--cp-viz-active);
+	}
+	.pf-card[data-status='solved'] {
+		--pf-accent: var(--cp-mark-done);
+	}
+	.pf-card[data-status='reviewed'] {
+		--pf-accent: var(--cp-mark-candidate);
+	}
+	.pf-card-head {
+		display: flex;
+		align-items: start;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+	.pf-title {
+		font-size: var(--sl-text-base);
+		font-weight: 600;
+		line-height: 1.3;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.pf-title a {
+		color: var(--sl-color-white);
+		text-decoration: none;
+	}
+	.pf-title a:hover {
+		color: var(--sl-color-text-accent);
+		text-decoration: underline;
+	}
+	.pf-ext {
+		width: 0.7em;
+		height: 0.7em;
+		margin-inline-start: 0.25em;
+		vertical-align: 0.05em;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		opacity: 0.7;
+	}
+	.pf-status {
+		flex: none;
+		height: 1.9rem;
+		max-width: 8.5rem;
+		border-radius: 1rem;
+		border: 1px solid var(--pf-border);
+		background: var(--sl-color-bg);
+		color: var(--sl-color-gray-2);
+		padding-inline: 0.6rem;
+		font: inherit;
+		font-size: var(--sl-text-xs);
+		cursor: pointer;
+		margin: 0;
+	}
+	.pf-status[data-status] {
+		color: var(--sl-color-white);
+		font-weight: 600;
+		border-color: var(--pf-accent);
+		background: color-mix(in srgb, var(--pf-accent) 16%, var(--sl-color-bg));
+	}
+	.pf-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem 0.5rem;
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+	}
+	.pf-diff,
+	.pf-kind,
+	.pf-tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		padding: 0.05rem 0.5rem;
+		border-radius: 1rem;
+		line-height: 1.5;
+		white-space: nowrap;
+	}
+	.pf-diff {
+		--pf-d: var(--sl-color-gray-3);
+		font-weight: 600;
+		color: var(--sl-color-white);
+		background: color-mix(in srgb, var(--pf-d) 18%, transparent);
+		border: 1px solid color-mix(in srgb, var(--pf-d) 55%, transparent);
+	}
+	.pf-diff::before {
+		content: '';
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 50%;
+		background: var(--pf-d);
+	}
+	.pf-diff[data-d='easy'],
+	.pf-diff[data-d='easy-medium'] {
+		--pf-d: var(--cp-mark-done);
+	}
+	.pf-diff[data-d='medium'] {
+		--pf-d: var(--sl-color-accent);
+	}
+	.pf-diff[data-d='medium-hard'],
+	.pf-diff[data-d='hard'] {
+		--pf-d: var(--cp-viz-active);
+	}
+	.pf-diff[data-d='very-hard'] {
+		--pf-d: var(--cp-mark-bad);
+	}
+	.pf-diff[data-d='theory'] {
+		--pf-d: var(--cp-mark-candidate);
+	}
+	.pf-kind,
+	.pf-tag {
+		border: 1px solid var(--sl-color-gray-5);
+	}
+	.pf-kind {
+		color: var(--sl-color-accent-high);
+		border-color: color-mix(in srgb, var(--sl-color-accent) 50%, transparent);
+	}
+	.pf-where {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+	.pf-crumb {
+		all: unset;
+		cursor: pointer;
+		color: var(--sl-color-gray-2);
+		border-bottom: 1px dotted currentColor;
+	}
+	.pf-crumb:hover {
+		color: var(--sl-color-accent-high);
+	}
+	.pf-dot {
+		opacity: 0.6;
+	}
+	.pf-why {
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-xs);
+		line-height: 1.45;
+	}
+	.pf-links {
+		margin-inline-start: auto;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 1rem;
+		font-size: var(--sl-text-xs);
+	}
+	.pf-links:empty {
+		display: none;
+	}
+	.pf-links a {
+		color: var(--sl-color-text-accent);
+		text-decoration: none;
+		font-weight: 500;
+	}
+	.pf-links a:hover {
+		text-decoration: underline;
+	}
+	.pf-more {
+		justify-content: center;
+	}
+	.pf-empty {
+		padding: 1.5rem;
+		text-align: center;
+		border: 1px dashed var(--pf-border);
+		border-radius: var(--cp-radius);
+		color: var(--sl-color-gray-2);
+	}
+	.pf-note {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+
+	@media (max-width: 40rem) {
+		.pf-presets {
+			grid-template-columns: 1fr 1fr;
+		}
+		.pf-preset-body {
+			display: none;
+		}
+		.pf-links {
+			margin-inline-start: 0;
+			flex-basis: 100%;
+		}
+		.pf-grid {
+			grid-template-columns: 1fr 1fr;
+		}
+		.pf-tools {
+			width: 100%;
+		}
+		.pf-inline {
+			flex: 1 1 8rem;
+		}
+		.pf-inline select {
+			width: 100%;
+			max-width: none;
+		}
+	}
+</style>

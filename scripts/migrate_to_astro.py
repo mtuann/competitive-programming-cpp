@@ -37,7 +37,27 @@ SOURCE_DIRS = ["docs", "topics", "practice", "notebook"]
 # Visualizers already rebuilt on the web/ visualizer kit: legacy data attribute -> (component, import path from content root)
 PORTED_VISUALIZERS = {
     "fenwick": ("FenwickViz", "components/viz/fenwick/FenwickViz.svelte"),
+    "binary-search": ("BinarySearchViz", "components/viz/binary-search/BinarySearchViz.svelte"),
+    "two-pointers": ("TwoPointersViz", "components/viz/two-pointers/TwoPointersViz.svelte"),
+    "segment-tree": ("SegmentTreeViz", "components/viz/segment-tree/SegmentTreeViz.svelte"),
+    "digit-dp": ("DigitDpViz", "components/viz/digit-dp/DigitDpViz.svelte"),
+    "broken-profile": ("BrokenProfileViz", "components/viz/broken-profile/BrokenProfileViz.svelte"),
+    "lazy-segment-tree": ("LazySegmentTreeViz", "components/viz/lazy-segment-tree/LazySegmentTreeViz.svelte"),
+    "euler-tour": ("EulerTourViz", "components/viz/euler-tour/EulerTourViz.svelte"),
+    "bfs-dfs": ("BfsDfsViz", "components/viz/bfs-dfs/BfsDfsViz.svelte"),
+    "lowlink": ("LowlinkViz", "components/viz/lowlink/LowlinkViz.svelte"),
+    "max-flow": ("MaxFlowViz", "components/viz/max-flow/MaxFlowViz.svelte"),
+    "gaussian": ("GaussianViz", "components/viz/gaussian/GaussianViz.svelte"),
+    "aho": ("AhoViz", "components/viz/aho/AhoViz.svelte"),
+    "sam": ("SamViz", "components/viz/sam/SamViz.svelte"),
+    "fft": ("FftViz", "components/viz/fft/FftViz.svelte"),
+    "problem-finder": ("ProblemFinder", "components/finder/ProblemFinder.svelte"),
 }
+
+# Concept diagrams rebuilt as theme-aware components (replace docs/assets/figures/mermaid/<name>.svg).
+DIAGRAMS = set(
+    re.findall(r"^\t'([a-z0-9-]+)': \{", (Path(__file__).resolve().parents[1] / "web/src/components/diagrams/specs.ts").read_text(), re.M)
+)
 
 AREA_LEVEL = {
     "foundations": 0,
@@ -138,7 +158,9 @@ def escape_mdx(chunk: str) -> str:
     return "".join(parts)
 
 
-KNOWN_COMPONENTS = {"FenwickViz", "VizPending", "Hint", "TeacherNote", "ProblemList", "CodeFromFile", "Aside"}
+KNOWN_COMPONENTS = {"VizPending", "Hint", "TeacherNote", "ProblemList", "CodeFromFile", "Aside", "Diagram", "TopicTaxonomy"} | {
+    comp for comp, _ in PORTED_VISUALIZERS.values()
+}
 
 
 # ---------------------------------------------------------------- page conversion
@@ -229,6 +251,18 @@ class Converter:
             if protected:
                 pieces.append(chunk)
                 continue
+
+            def diagram(mm: re.Match) -> str:
+                name = Path(mm.group(2)).stem
+                if name not in DIAGRAMS:
+                    return mm.group(0)
+                used.add("Diagram")
+                return f"DIAGRAMPLACEHOLDER{name}DIAGRAMPLACEHOLDER"
+
+            chunk = re.sub(r"!\[([^\]]*)\]\(([^)\s]*figures/mermaid/[^)\s]+\.svg)\)", diagram, chunk)
+            if re.search(r"^!\[[^\]]*\]\([^)\s]*figures/deep-topic-taxonomy\.svg\)[ \t]*$", chunk, re.M):
+                used.add("TopicTaxonomy")
+                chunk = re.sub(r"^!\[[^\]]*\]\([^)\s]*figures/deep-topic-taxonomy\.svg\)[ \t]*$", "TAXONOMYPLACEHOLDER", chunk, flags=re.M)
             chunk = re.sub(
                 r"!\[([^\]]*)\]\(([^)\s]+)\)",
                 lambda mm: f"![{mm.group(1)}]({self.image(src_rel, mm.group(2), out_file)})",
@@ -240,6 +274,8 @@ class Converter:
                 chunk,
             )
             chunk = escape_mdx(chunk)
+            chunk = chunk.replace("TAXONOMYPLACEHOLDER", "<TopicTaxonomy />")
+            chunk = re.sub(r"DIAGRAMPLACEHOLDER([a-z0-9-]+)DIAGRAMPLACEHOLDER", r'<Diagram name="\1" />', chunk)
             pieces.append(chunk)
         body = "".join(pieces)
         body = body.replace("lang=\\{LANG\\}", 'lang="en"')
@@ -265,6 +301,10 @@ class Converter:
             if comp in dict(PORTED_VISUALIZERS.values()):
                 path = dict(PORTED_VISUALIZERS.values())[comp]
                 imports.append(f"import {comp} from '{relative_import(out_file, path)}';")
+            elif comp == "TopicTaxonomy":
+                imports.append(f"import TopicTaxonomy from '{relative_import(out_file, 'components/diagrams/TopicTaxonomy.astro')}';")
+            elif comp == "Diagram":
+                imports.append(f"import Diagram from '{relative_import(out_file, 'components/diagrams/Diagram.astro')}';")
             elif comp == "VizPending":
                 imports.append(f"import VizPending from '{relative_import(out_file, 'components/teaching/VizPending.astro')}';")
 

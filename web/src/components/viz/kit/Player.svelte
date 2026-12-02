@@ -35,13 +35,17 @@
 	const caption = $derived(step ? format(messages[step.msg] ?? step.msg, { ...step.vars, ...step.args }) : '');
 
 	// New input -> new steps: restart from the requested index.
+	// A changed initialIndex (e.g. a shared link restored in onMount together with its input) wins over 0.
 	let lastSteps: Step<S>[] | undefined;
+	let lastInitial: number | undefined;
 	$effect(() => {
-		if (steps !== lastSteps) {
-			const first = lastSteps === undefined;
+		const wanted = initialIndex;
+		if (steps !== lastSteps || wanted !== lastInitial) {
+			const useWanted = lastSteps === undefined || wanted !== lastInitial;
 			lastSteps = steps;
+			lastInitial = wanted;
 			stop();
-			index = first ? Math.min(Math.max(initialIndex, 0), Math.max(steps.length - 1, 0)) : 0;
+			index = useWanted ? Math.min(Math.max(wanted, 0), Math.max(steps.length - 1, 0)) : 0;
 		}
 	});
 
@@ -172,6 +176,7 @@
 
 <style>
 	.player {
+		container: cpv-player / inline-size;
 		border: 1px solid var(--cp-viz-border);
 		background: var(--cp-viz-bg);
 		border-radius: var(--cp-radius);
@@ -255,9 +260,14 @@
 		gap: 0.75rem;
 		margin: 0;
 	}
-	@media (max-width: 40rem) {
+	/* Side by side only when the player itself is wide; the Starlight content column is ~550px. */
+	@container cpv-player (max-width: 46rem) {
 		.panels {
 			grid-template-columns: minmax(0, 1fr);
+		}
+		/* stacked: lay the variables out in several columns instead of one tall list */
+		.vars {
+			grid-template-columns: repeat(auto-fill, 5.5rem 6.5rem);
 		}
 	}
 	.panel {

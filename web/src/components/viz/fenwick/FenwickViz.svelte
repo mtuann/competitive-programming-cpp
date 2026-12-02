@@ -3,6 +3,7 @@
 	import Player from '../kit/Player.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
+	import Legend from '../kit/Legend.svelte';
 	import template from '../../../../../templates/data-structures/fenwick-point-prefix.cpp?raw';
 	import { EXAMPLE_VALUES, extractStruct, lowbit, messages, pointAdd, prefixQuery, type FenwickState } from './fenwick';
 
@@ -126,7 +127,7 @@
 
 <Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
-		<label class="field">
+		<label class="cpv-field">
 			<span>{text.op}</span>
 			<select bind:value={op}>
 				<option value="query">{text.query}</option>
@@ -134,25 +135,25 @@
 			</select>
 		</label>
 		{#if op === 'query'}
-			<label class="field narrow">
+			<label class="cpv-field narrow">
 				<span>r</span>
 				<select bind:value={r}>
 					{#each Array.from({ length: n }, (_, k) => k + 1) as k}<option value={k}>{k}</option>{/each}
 				</select>
 			</label>
 		{:else}
-			<label class="field narrow">
+			<label class="cpv-field narrow">
 				<span>i</span>
 				<select bind:value={i}>
 					{#each Array.from({ length: n }, (_, k) => k + 1) as k}<option value={k}>{k}</option>{/each}
 				</select>
 			</label>
-			<label class="field narrow">
+			<label class="cpv-field narrow">
 				<span>delta</span>
 				<input type="number" bind:value={delta} min="-99" max="99" />
 			</label>
 		{/if}
-		<label class="field grow">
+		<label class="cpv-field grow">
 			<span>{labels.input} ({text.valuesHint})</span>
 			<input
 				type="text"
@@ -161,13 +162,13 @@
 				onkeydown={(e) => e.key === 'Enter' && applyValues()}
 			/>
 		</label>
-		<div class="buttons">
+		<div class="cpv-buttons">
 			<button type="button" onclick={applyValues}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: FenwickState)}
@@ -201,61 +202,11 @@
 				</g>
 			{/each}
 		</svg>
+		<Legend {lang} items={[{ mark: 'active', label: lang === 'vi' ? 'đang xét' : 'current' }, { mark: 'visited', label: lang === 'vi' ? 'khối đã đi qua' : 'blocks visited' }, { mark: 'range', label: lang === 'vi' ? 'phần đã cộng vào kết quả' : 'covered by the answer' }]} />
 	{/snippet}
 </Player>
 
 <style>
-	.field {
-		display: grid;
-		gap: 0.2rem;
-		margin: 0;
-	}
-	.field span {
-		color: var(--sl-color-gray-2);
-		font-size: var(--sl-text-xs);
-	}
-	.field select,
-	.field input {
-		height: 2.1rem;
-		border-radius: 0.4rem;
-		border: 1px solid var(--cp-viz-border);
-		background: var(--sl-color-bg);
-		color: var(--sl-color-text);
-		padding-inline: 0.5rem;
-		font: inherit;
-		margin: 0;
-	}
-	.field.narrow input,
-	.field.narrow select {
-		width: 5rem;
-	}
-	.field.grow {
-		flex: 1 1 14rem;
-	}
-	.field input[aria-invalid='true'] {
-		border-color: #e5484d;
-	}
-	.buttons {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		margin: 0;
-	}
-	.buttons button {
-		height: 2.1rem;
-		border-radius: 0.4rem;
-		border: 1px solid var(--cp-viz-border);
-		background: var(--sl-color-bg);
-		color: var(--sl-color-text);
-		padding-inline: 0.7rem;
-		cursor: pointer;
-		margin: 0;
-	}
-	.error {
-		color: #e5484d;
-		margin: 0;
-		width: 100%;
-	}
 	svg {
 		display: block;
 		width: 100%;
