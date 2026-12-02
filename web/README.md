@@ -1,6 +1,6 @@
-# web/ — Astro + Starlight site (pilot)
+# web/ — Astro + Starlight site
 
-The new bilingual site. See [docs/astro-migration-plan.md](../docs/astro-migration-plan.md) for the plan and status. The MkDocs site is still the live one until the Phase 3 switchover.
+The bilingual site, deployed to GitHub Pages on every push to `main`. Every page is an MDX file in this folder: edit it here. Plans and authoring rules are site pages under `src/content/docs/docs/` (Astro Migration Plan, Topic Template, Topic Review Standard).
 
 ## Run
 
@@ -17,22 +17,26 @@ npm run build    # static site in web/dist/
 
 | Path | What |
 | --- | --- |
-| `src/content/docs/` | English pages (`.mdx`), same routes as the current site |
+| `src/content/docs/` | English pages (`.mdx`), the source of truth |
+| `src/sidebar.json` | sidebar tree (English labels; Vietnamese group labels in `astro.config.mjs`) |
 | `src/content/docs/vi/` | Vietnamese pages, same paths under `/vi/` |
 | `src/content/i18n/{en,vi}.json` | UI strings for our components (`cp.*` keys) |
 | `src/i18n/glossary.yml` | English → Vietnamese terminology for translators |
 | `src/components/viz/kit/` | shared visualizer Player (controls, keyboard, code panel, variables, captions) |
 | `src/components/viz/<name>/` | one visualizer: `<name>.ts` (step generator + messages), `<Name>Viz.svelte` (drawing), `<name>.test.ts` |
-| `src/components/teaching/` | `Hint`, `ProblemList`, `TeacherNote`, `CodeFromFile`, `VizPending` |
+| `src/components/teaching/` | `Hint`, `ProblemList`, `TeacherNote`, `CodeFromFile` |
+| `src/components/diagrams/` | `Diagram` (concept flows / choosers, text in `specs.ts`) and `TopicTaxonomy` |
+| `src/components/finder/` | Problem Finder island (reads `data/*-catalog.json`) |
 | `src/components/overrides/PageTitle.astro` | title + level / difficulty / time / prerequisite badges + translation notice |
 
 ## Writing a page
 
-Front matter fields beyond Starlight's: `level` (0-5), `difficulty` (`intro` / `core` / `advanced` / `expert`), `estimatedMinutes`, `prerequisites` (route slugs), `templates` (repo paths). Components:
+Front matter fields beyond Starlight's: `level` (0-5), `difficulty` (`intro` / `core` / `advanced` / `expert`), `estimatedMinutes`, `prerequisites` (route slugs), `templates` (repo paths), `review` (see the Topic Review Standard page). Components (import with the `~/` alias):
 
 ```mdx
-import CodeFromFile from '../../../../components/teaching/CodeFromFile.astro';
-import Hint from '../../../../components/teaching/Hint.astro';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';  // static figure, no client: directive
 
 <CodeFromFile path="templates/data-structures/fenwick-point-prefix.cpp" mark="22-26" />
 <Hint n={1}>First hint</Hint>
@@ -54,10 +58,6 @@ Teacher notes (`<TeacherNote>`) are hidden unless the page is opened once with `
 2. Add `translation: { sourceHash: <hash>, status: draft }` to the front matter. Get the hash with `python3 scripts/translation_status.py --hash web/src/content/docs/<page>.mdx`.
 3. After review, set `status: reviewed`. When the English page changes later, the Vietnamese page shows an "outdated" banner and `python3 scripts/translation_status.py` lists it.
 
-## Converting pages from the MkDocs tree
+## Generated pages
 
-```bash
-python3 scripts/migrate_to_astro.py topics/data-structures/fenwick-tree/README.md
-```
-
-It rewrites links, copies images, escapes MDX-unsafe text, maps ported visualizers, and derives `level` / `prerequisites`. Pages edited by hand in `web/` should not be re-converted.
+`docs/problem-index.mdx`, `docs/external-problem-index.mdx` and `docs/topic-maps/**` are written by `python3 scripts/generate_problem_catalog.py` from `data/*.json` and the practice notes; do not edit them by hand.

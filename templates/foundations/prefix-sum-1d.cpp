@@ -1,13 +1,13 @@
 // Template: prefix sum 1D
 // Use when the array is static and you need many range sums.
-// Signal: many static range queries, no updates.
-// Assumes: one stable indexing convention and pref[0] = 0.
-// Exposes: PrefixSum1D with sum(l, r).
-// Complexity: O(n) build, O(1) range query.
-// Main trap: mixing inclusive and half-open interval formulas.
+// Signal: many static range queries, no updates between them.
+// Assumes: 0-based array a[0..n-1]; pref[i] = a[0] + ... + a[i-1], so pref[0] = 0.
+// Exposes: PrefixSum1D with sum(l, r) = a[l] + ... + a[r] (0-based, inclusive; l = r + 1 gives 0).
+// Complexity: O(n) build and memory, O(1) per range query.
+// Main trap: mixing inclusive and half-open interval formulas; summing into int instead of long long.
 // Links:
-//   Topic: topics/foundations/patterns/prefix-sums/README.md
-//   Note: practice/ladders/foundations/prefix-sums/staticrangesumqueries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/prefix-sums/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/prefix-sums/staticrangesumqueries/
 
 #include <iostream>
 #include <vector>

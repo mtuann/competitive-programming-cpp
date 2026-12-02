@@ -5,11 +5,13 @@
 // - r is good
 // - answer is in (l, r]
 // Exposes: first_true(l, r, is_good).
-// Complexity: O(log range) predicate calls.
+// Complexity: at most ceil(log2(r - l)) predicate calls.
+// Note: is_good is only called strictly inside (l, r), so l and r may be
+//       virtual sentinels such as -1 and n that are never evaluated.
 // Main trap: the predicate is not actually monotone, or endpoint meanings drift mid-loop.
 // Links:
-//   Topic: topics/foundations/patterns/binary-search/README.md
-//   Note: practice/ladders/foundations/binary-search/factorymachines.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/binary-search/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/binary-search/factorymachines/
 // Invariant:
 // - l is bad
 // - r is good

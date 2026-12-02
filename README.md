@@ -6,16 +6,16 @@ This repo is meant to be more than a template dump and more than a solutions arc
 
 Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.github.io/competitive-programming-cpp/)
 
-If you want one guided first door instead of browsing sections, start with [Start Here](docs/start-here.md).
-If you want the repo organized by routes instead of folders, open the [Route Map](docs/route-map.md).
+If you want one guided first door instead of browsing sections, start with [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/).
+If you want the repo organized by routes instead of folders, open the [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/).
 
 ## Repo Taxonomy At A Glance
 
 This figure shows the repo's deep algorithm surface in one view, grouped by family instead of by folder listing.
 
-[![Deep Topic Taxonomy](docs/assets/figures/deep-topic-taxonomy.svg)](docs/deep-topic-taxonomy.md)
+The whole map is on the site as a clickable page: [Deep Topic Taxonomy](https://mtuann.github.io/competitive-programming-cpp/docs/deep-topic-taxonomy/).
 
-If you want the full page version with scope notes, open [Deep Topic Taxonomy](docs/deep-topic-taxonomy.md).
+If you want the full page version with scope notes, open [Deep Topic Taxonomy](https://mtuann.github.io/competitive-programming-cpp/docs/deep-topic-taxonomy/).
 
 ## Support
 
@@ -27,17 +27,17 @@ If this repo helps your training or saves you time, you can support the project 
 
 | If you are... | Start with | Goal |
 | --- | --- | --- |
-| New to competitive programming | [Start Here](docs/start-here.md) | Build C++ fluency, asymptotics, and the core toolkit without self-routing too early |
-| Comfortable with basics but inconsistent in contests | [Route Map](docs/route-map.md) + [Practice](practice/README.md) | Turn weak topics into focused ladder/note loops and start retrieval work |
-| Preparing for `USACO` / olympiad-style contests | [Contest Playbooks](practice/contest-playbooks/README.md) + [Practice](practice/README.md) | Train topic by topic, then move into solo-track drills and archive follow-up |
-| Preparing for `ICPC` / team contests | [Contest Playbooks](practice/contest-playbooks/README.md) + [Practice](practice/README.md) | Build breadth, switching, and one-machine/team workflows |
-| Contributing content later | [Topic Template](docs/topic-template.md) + [Content Blueprint](docs/content-blueprint.md) | Follow one stable teaching format instead of adding ad hoc notes |
+| New to competitive programming | [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) | Build C++ fluency, asymptotics, and the core toolkit without self-routing too early |
+| Comfortable with basics but inconsistent in contests | [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Turn weak topics into focused ladder/note loops and start retrieval work |
+| Preparing for `USACO` / olympiad-style contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Train topic by topic, then move into solo-track drills and archive follow-up |
+| Preparing for `ICPC` / team contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Build breadth, switching, and one-machine/team workflows |
+| Contributing content later | [Topic Template](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/) + [Content Blueprint](https://mtuann.github.io/competitive-programming-cpp/docs/content-blueprint/) | Follow one stable teaching format instead of adding ad hoc notes |
 
 ## Curriculum Map By Level
 
 The repo uses `curriculum levels` as the content-progression language.
 
-This is separate from the learner `Stage 1-4` route model used in [Start Here](docs/start-here.md) and the [Route Map](docs/route-map.md).
+This is separate from the learner `Stage 1-4` route model used in [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) and the [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/).
 
 | Curriculum level | Main focus | Typical folders |
 | --- | --- | --- |
@@ -52,17 +52,17 @@ Contest tracks such as `USACO`, `IOI/OI`, and `ICPC` sit on top of these levels.
 
 ## How This Repo Works
 
-- [Learning Areas](topics/README.md): layered topic tutorials and area hubs
-- [Practice](practice/README.md): topic-first ladders, mixed rounds, and contest playbooks
-- [Route Map](docs/route-map.md): pick the next door by level, bottleneck, or contest goal
-- [Explore](docs/explore.md): topic maps, indexes, and research-backed coverage lookup
-- [Problem Index](docs/problem-index.md): current solved problem notes mapped back to their learning hubs
-- [External Problem Index](docs/external-problem-index.md): curated official and trusted problems grouped by topic, microtopic, and contest track
-- [Topic Maps](docs/topic-maps/index.md): trusted learning sources, practice and follow-up sources, and repo coverage for each subtopic
-- [Build Kit](docs/build-kit.md): templates, notebook pages, and debugging workflows
-- [Templates](template-library.md): reusable contest-ready code
-- [Notebook](notebook/README.md): dense reference material for contest use
-- [Source Map](docs/source-map.md): the research appendix behind the curriculum choices
+- [Learning Areas](https://mtuann.github.io/competitive-programming-cpp/topics/): layered topic tutorials and area hubs
+- [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/): topic-first ladders, mixed rounds, and contest playbooks
+- [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/): pick the next door by level, bottleneck, or contest goal
+- [Explore](https://mtuann.github.io/competitive-programming-cpp/docs/explore/): topic maps, indexes, and research-backed coverage lookup
+- [Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/problem-index/): current solved problem notes mapped back to their learning hubs
+- [External Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/external-problem-index/): curated official and trusted problems grouped by topic, microtopic, and contest track
+- [Topic Maps](https://mtuann.github.io/competitive-programming-cpp/docs/topic-maps/): trusted learning sources, practice and follow-up sources, and repo coverage for each subtopic
+- [Build Kit](https://mtuann.github.io/competitive-programming-cpp/docs/build-kit/): templates, notebook pages, and debugging workflows
+- [Templates](https://mtuann.github.io/competitive-programming-cpp/template-library/): reusable contest-ready code
+- [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use
+- [Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/): the research appendix behind the curriculum choices
 
 Each mature topic page should help a reader answer the whole learning loop, not just the definition:
 
@@ -73,7 +73,30 @@ Each mature topic page should help a reader answer the whole learning loop, not 
 5. `What is the clean C++ pattern?`
 6. `What should I solve next?`
 
-The source of truth for finished topic pages is [docs/topic-template.md](docs/topic-template.md).
+The source of truth for finished topic pages is the [Topic Template](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/), and every page is checked against the [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/) before it is marked reviewed.
+
+## Working On The Site
+
+The site is built with [Astro](https://astro.build) + [Starlight](https://starlight.astro.build) from `web/`. All pages are MDX files under `web/src/content/docs/` (English) and `web/src/content/docs/vi/` (Vietnamese); the sidebar is `web/src/sidebar.json`. Interactive visualizers live in `web/src/components/viz/` (see its `GUIDE.md`).
+
+```bash
+cd web
+npm ci
+npm run dev        # http://localhost:4321/competitive-programming-cpp/
+npm test           # visualizer model tests
+npm run check      # type checks
+npm run build      # full static build, also validates internal links
+```
+
+Review progress (which topic pages have been checked against the review standard) and translation progress:
+
+```bash
+python3 scripts/review_status.py            # summary per area
+python3 scripts/review_status.py --next 5   # next pages to review, in curriculum order
+python3 scripts/translation_status.py
+```
+
+Pushing to `main` deploys the site to GitHub Pages.
 
 ## Catalog Maintenance
 
@@ -82,15 +105,13 @@ When you change topic metadata, problem overrides, ladder notes, or external poo
 ```bash
 python3 scripts/generate_problem_catalog.py --validate-only
 python3 scripts/generate_problem_catalog.py --check
-python3 scripts/build_site_docs.py
-mkdocs build --strict
 ```
 
 `--validate-only` checks the raw data schema and note metadata. `--check` regenerates the tracked catalog outputs and fails if anything needs to be committed.
 
 ## C++ Checks
 
-Every `.cpp` under `templates/` and `solutions/` is compiled with `-Wall -Wextra` and AddressSanitizer / UBSan in CI. Solutions can carry sample tests next to them:
+Every `.cpp` under `templates/` and `solutions/` is compiled with `-Wall -Wextra` and AddressSanitizer / UBSan in CI. Templates carry stress tests (`templates/<area>/<name>.test.cpp`) that compare them with a brute force on random inputs. Solutions can carry sample tests next to them:
 
 ```text
 solutions/strings/kmp/stringmatching.cpp
@@ -111,10 +132,10 @@ The curriculum is grounded in public official sources current through `April 22,
 
 Freshness-sensitive external links and workflow recommendations in learner-facing docs were last reviewed on `April 24, 2026`.
 
-- Research appendix: [docs/source-map.md](docs/source-map.md)
-- Maintainer plan: [docs/content-blueprint.md](docs/content-blueprint.md)
-- Topic-page contract: [docs/topic-template.md](docs/topic-template.md)
-- Roadmap and backlog: [docs/roadmap.md](docs/roadmap.md)
+- Research appendix: [docs/source-map.md](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/)
+- Maintainer plan: [docs/content-blueprint.md](https://mtuann.github.io/competitive-programming-cpp/docs/content-blueprint/)
+- Topic-page contract: [docs/topic-template.md](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/)
+- Roadmap and backlog: [docs/roadmap.md](https://mtuann.github.io/competitive-programming-cpp/docs/roadmap/)
 
 This repo is still growing from scaffold to full curriculum, so the highest-value work is not adding more philosophy pages. It is writing stronger topic pages, cleaner templates, and better practice ladders.
 

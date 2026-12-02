@@ -32,22 +32,29 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         return {
             "foundations/cpp-language": {
                 "title": "Foundations -> C++ Language",
-                "topic_path": "topics/foundations/cpp-language/README.md",
-                "ladder_path": "practice/ladders/foundations/cpp-language/README.md",
-                "microtopics": [],
-                "learning_sources": [],
-                "practice_sources": [],
+                "summary": "Fixture topic for the generator tests.",
+                "topic_path": "topics/foundations/cpp-language",
+                "ladder_path": "practice/ladders/foundations/cpp-language",
+                "microtopics": ["fast-io"],
+                "learning_sources": [{"label": "Docs", "url": "https://example.com/docs", "kind": "official docs"}],
+                "practice_sources": [{"label": "Set", "url": "https://example.com/set", "kind": "problem set"}],
+                "repo_companions": [
+                    {"label": "Template library", "path": "template-library", "kind": "quick reference"},
+                ],
             }
         }
 
     def minimal_note_text(self, *, include_main_topic: bool = False) -> str:
         lines = [
-            "# Demo Problem",
+            "---",
+            'title: "Demo Problem"',
+            'description: "Tiny fixture note."',
+            "---",
             "",
-            "- Title: `DEMO - Demo Problem`",
+            "- Title: DEMO - Demo \\{Problem\\} &lt; 2",
             "- Judge / source: `CSES`",
             "- Original URL: [https://example.com/problem](https://example.com/problem)",
-            "- Secondary topics: `Warm-up`",
+            "- Secondary topics: Warm-up \\{easy\\}, `vector<int>`",
             "- Difficulty: `easy`",
             "- Status: `solved`",
             "- Solution file: [demo.cpp](https://example.com/demo.cpp)",
@@ -63,17 +70,23 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         return "\n".join(lines) + "\n"
 
     def prepare_minimal_repo(self, *, include_main_topic: bool = False) -> Path:
-        note_path = self.root / "practice" / "ladders" / "foundations" / "cpp-language" / "demo.md"
+        content = self.root / "web" / "src" / "content" / "docs"
+        ladder = content / "practice" / "ladders" / "foundations"
+        note_path = ladder / "cpp-language" / "demo.mdx"
         write_text(note_path, self.minimal_note_text(include_main_topic=include_main_topic))
-        write_text(self.root / "practice" / "ladders" / "foundations" / "cpp-language" / "README.md", "# Ladder\n")
-        write_text(self.root / "topics" / "foundations" / "cpp-language" / "README.md", "# Topic\n")
+        # index pages: not problem notes
+        write_text(ladder / "cpp-language.mdx", '---\ntitle: "Ladder"\n---\n\n- Title: `NOT A NOTE`\n')
+        write_text(ladder.with_suffix(".mdx"), '---\ntitle: "Foundations ladders"\n---\n')
+        write_text(content / "topics" / "foundations" / "cpp-language.mdx", '---\ntitle: "Topic"\n---\n')
+        write_text(content / "template-library.mdx", '---\ntitle: "Templates"\n---\n')
+        write_text(content / "docs" / "problem-finder.mdx", '---\ntitle: "Finder"\n---\n')
         write_json(self.root / "data" / "topic-resources.json", self.minimal_topic_resources())
         write_json(self.root / "data" / "problem-overrides.json", {"DEMO": {"topic_tags": [], "patterns": [], "tracks": []}})
         write_json(self.root / "data" / "external-problem-pools.json", {"foundations/cpp-language": []})
         return note_path
 
     def test_parse_metadata_stops_at_first_section_heading(self) -> None:
-        path = self.root / "note.md"
+        path = self.root / "note.mdx"
         write_text(
             path,
             "\n".join(
@@ -113,6 +126,63 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         self.assertEqual(rows[0]["code"], "DEMO")
         self.assertEqual(rows[0]["primary_slug"], "foundations/cpp-language")
         self.assertEqual(rows[0]["main_topic"], "Foundations -> C++ Language")
+
+    def test_parse_metadata_skips_front_matter_and_unescapes_mdx(self) -> None:
+        path = self.root / "note.mdx"
+        write_text(
+            path,
+            "---\ntitle: \"X\"\nitems:\n- Title: wrong\n---\n\n"
+            "- Title: DEMO - Set \\{a, b\\} &lt; c\n"
+            "- Subtype: \\{x\\} and `\\{kept\\}` {/* note */}\n",
+        )
+
+        meta = gpc.parse_metadata(path)
+        self.assertEqual(meta["Title"], "DEMO - Set {a, b} < c")
+        self.assertEqual(meta["Subtype"], "{x} and \\{kept\\}")
+
+    def test_validate_catalog_inputs_accepts_routes_and_rejects_md_paths(self) -> None:
+        self.configure_repo()
+        self.prepare_minimal_repo()
+        gpc.validate_catalog_inputs()
+
+        resources = self.minimal_topic_resources()
+        resources["foundations/cpp-language"]["topic_path"] = "topics/foundations/cpp-language/README.md"
+        resources["foundations/cpp-language"]["ladder_path"] = "practice/ladders/foundations/missing"
+        write_json(gpc.TOPIC_RESOURCES, resources)
+        with self.assertRaises(gpc.ValidationError) as ctx:
+            gpc.validate_catalog_inputs()
+        message = str(ctx.exception)
+        self.assertIn("must be a site route", message)
+        self.assertIn("missing page 'practice/ladders/foundations/missing'", message)
+
+    def test_generate_writes_routes_and_mdx_pages(self) -> None:
+        self.configure_repo()
+        self.prepare_minimal_repo()
+        gpc.generate_catalog_outputs()
+
+        rows = json.loads(gpc.PROBLEM_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["note_path"], "practice/ladders/foundations/cpp-language/demo")
+        self.assertEqual(rows[0]["ladder_path"], "practice/ladders/foundations/cpp-language")
+        self.assertEqual(rows[0]["tutorial_path"], "topics/foundations/cpp-language")
+        self.assertEqual(rows[0]["secondary_topics"], ["Warm-up {easy}", "vector<int>"])
+
+        index = gpc.OUTPUT_MD.read_text(encoding="utf-8")
+        self.assertTrue(index.startswith('---\ntitle: "Repo Problem Index"\ndescription: "This page lists'))
+        self.assertIn("[Note](../../practice/ladders/foundations/cpp-language/demo/)", index)
+        self.assertIn("[Map](../topic-maps/foundations/cpp-language/)", index)
+        self.assertIn("[Problem Finder](../problem-finder/)", index)
+
+        topic_map = (gpc.TOPIC_MAPS_DIR / "foundations" / "cpp-language.mdx").read_text(encoding="utf-8")
+        self.assertIn('title: "Foundations -> C++ Language"', topic_map)
+        self.assertIn('description: "Fixture topic for the generator tests."', topic_map)
+        self.assertIn("[Open tutorial](../../../../topics/foundations/cpp-language/)", topic_map)
+        self.assertIn("[Template library](../../../../template-library/)", topic_map)
+        self.assertEqual(rows[0]["title"], "Demo {Problem} < 2")
+        self.assertIn("| `DEMO` | Demo \\{Problem\\} &lt; 2 |", index)
+        self.assertIn("| `DEMO` | Demo \\{Problem\\} &lt; 2 |", topic_map)
+        self.assertIn("[Open](foundations/cpp-language/)", gpc.TOPIC_MAPS_INDEX.read_text(encoding="utf-8"))
+        self.assertTrue((gpc.DATA_DIR / "repo-problem-catalog.csv").exists())
 
     def test_check_detects_untracked_generated_outputs(self) -> None:
         self.configure_repo()

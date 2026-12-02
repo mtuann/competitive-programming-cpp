@@ -13,6 +13,19 @@ const curriculum = z.object({
 	estimatedMinutes: z.number().int().positive().optional(),
 	/** Repo-relative paths of templates this page teaches, e.g. "templates/data-structures/fenwick-point-prefix.cpp". */
 	templates: z.array(z.string()).optional(),
+	/**
+	 * Content review bookkeeping (English pages). Absent = not reviewed yet against
+	 * docs/authoring/topic-review-standard. `scripts/review_status.py` lists what is left.
+	 */
+	review: z
+		.object({
+			status: z.enum(['in-review', 'reviewed']),
+			/** ISO date of the last full review. */
+			date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+			/** Short notes: what was checked or changed, open questions for the teacher. */
+			notes: z.string().optional(),
+		})
+		.optional(),
 	/** Translation bookkeeping, only on non-English pages. */
 	translation: z
 		.object({
@@ -40,6 +53,8 @@ const uiStrings = z.object({
 	'cp.translation.draft': z.string(),
 	'cp.translation.outdated': z.string(),
 	'cp.vizPending': z.string(),
+	'cp.review.reviewed': z.string(),
+	'cp.review.title': z.string(),
 });
 
 export const collections = {

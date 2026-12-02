@@ -1,19 +1,22 @@
 // Template: binary search last false
-// Signal: monotone predicate, want the last infeasible or last bad answer.
+// Signal: monotone predicate, want the last bad answer
+//         (e.g. maximum feasible x: call it with is_good(x) = !feasible(x)).
 // Assumes:
 // - l is bad
 // - r is good
-// - answer is the last bad point before r
+// - answer is in [l, r)
 // Exposes: last_false(l, r, is_good).
-// Complexity: O(log range) predicate calls.
+// Complexity: at most ceil(log2(r - l)) predicate calls.
+// Note: is_good is only called strictly inside (l, r), so l and r may be
+//       virtual sentinels such as -1 and n that are never evaluated.
 // Main trap: mixing this variant with first-true semantics and returning the wrong endpoint.
 // Links:
-//   Topic: topics/foundations/patterns/binary-search/README.md
-//   Note: practice/ladders/foundations/binary-search/factorymachines.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/binary-search/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/binary-search/factorymachines/
 // Invariant:
 // - l is bad
 // - r is good
-// - answer is the last bad point before r
+// - answer is in [l, r)
 
 #include <functional>
 #include <iostream>

@@ -1,0 +1,486 @@
+---
+title: "Binary Search"
+description: "Binary search finds the boundary of a monotone predicate: one bad endpoint, one good endpoint, and an invariant that halves the gap until the first good answer is pinned down. Covers lower_bound, binary search on the answer, and real-valued search."
+level: 0
+difficulty: intro
+estimatedMinutes: 60
+templates:
+  - templates/foundations/binary-search-first-true.cpp
+  - templates/foundations/binary-search-last-false.cpp
+prerequisites:
+  - topics/foundations/patterns/sorting
+  - topics/foundations/reasoning
+review:
+  status: reviewed
+  date: "2026-12-01"
+  notes: "Rewrote around one invariant with a real proof (preservation, termination, call bound, sentinels never evaluated); added step-by-step lower_bound figures, recomputed every trace, fixed the non-monotone example (it is monotone for non-negative arrays) and the un-rendered complexity; added stress tests for both templates, a 6-problem ladder, mistakes, self-check. Open question: no VNOJ problem added (codes not verified)."
+---
+
+import BinarySearchViz from '~/components/viz/binary-search/BinarySearchViz.svelte';
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+
+export const bsValues = ['−∞', 1, 3, 3, 5, 7, 7, 7, 9, 12, 15, '+∞'];
+export function bsMarks(l, r, mid) {
+	const m = {};
+	for (let i = -1; i <= 10; i++) m[i + 1] = i <= l ? 'bad' : i >= r ? 'done' : 'range';
+	if (mid !== null) m[mid + 1] = 'active';
+	return m;
+}
+export function bsPointers(l, r, mid) {
+	const p = [{ at: l + 1, label: 'l' }];
+	if (mid !== null) p.push({ at: mid + 1, label: 'mid' });
+	p.push({ at: r + 1, label: 'r' });
+	return p;
+}
+
+Binary search is not only "the algorithm for finding one value in a sorted array." That is the smallest special case.
+
+In contest work, binary search is the technique of:
+
+- choosing an **ordered search space**,
+- defining a **monotone predicate** on that space,
+- keeping one **invariant** that never loses the answer.
+
+If those three pieces are clear, the loop is routine. If any one of them is vague, the loop is where the bugs live.
+
+## At A Glance
+
+- **Use when:** the candidates are ordered and a yes/no question `good(x)` changes from "no" to "yes" exactly once as `x` grows.
+- **Key idea:** keep one known-bad point `l` and one known-good point `r`. Ask about the middle and move the endpoint on the same side. The gap halves every step, and the first good point always stays in $(l, r]$.
+- **Complexity:** at most $\lceil \log_2(r - l) \rceil$ calls of `good`. Searching a sorted array of $n$ elements costs $O(\log n)$. Searching an answer range of size $R$ with a check that costs $T$ costs $O(T \log R)$.
+- **Templates:** [binary-search-first-true.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/binary-search-first-true.cpp) and [binary-search-last-false.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/binary-search-last-false.cpp).
+- **Strong cues:** "first index with `a[i] >= x`", "minimum time such that…", "maximum value for which…", "smallest capacity that allows…", a check that is easy while scanning all answers is too slow.
+- **Anti-cues:** the yes/no answers go up and down more than once; the function you want to optimise rises then falls (that is ternary search); the range is so small that a direct scan is fine.
+- **Main trap:** the predicate is not really monotone, or the meaning of `l` and `r` drifts inside the loop.
+
+What success looks like after this page:
+
+- you can write `good(x)`, the meaning of `l`, the meaning of `r`, and the return value **before** you write the loop;
+- you can prove the loop is correct in four lines;
+- you recognise "binary search on the answer" in a statement that never mentions a sorted array.
+
+## Problem Model And Notation
+
+The search space is an ordered range of integers. The predicate $\mathrm{good}(x)$ answers yes or no for each candidate $x$.
+
+The predicate is **monotone** (for first-true search) when
+
+$$
+x \le y \text{ and } \mathrm{good}(x) \implies \mathrm{good}(y).
+$$
+
+Equivalently, the answers read `false, false, …, false, true, true, …, true`: all the false values form one block on the left, all the true values one block on the right. Either block may be empty.
+
+The two endpoints carry fixed meanings for the whole search:
+
+- `l` is a point already known to be **bad** ($\mathrm{good}(l)$ is false),
+- `r` is a point already known to be **good** ($\mathrm{good}(r)$ is true),
+- so the first good point lies in the half-open interval $(l, r]$.
+
+The endpoints may be **virtual**. For an array `a[0..n-1]`, we use $l = -1$ and $r = n$ as if $a[-1] = -\infty$ and $a[n] = +\infty$. The loop never evaluates `good` at `l` or `r`, so these imaginary cells are never read.
+
+The answer of first-true search is the **first good** point. The answer of last-false search is the **last bad** point. They are neighbours: last bad $=$ first good $- 1$.
+
+## One Picture Before Code
+
+Take the sorted array `a = [1, 3, 3, 5, 7, 7, 7, 9, 12, 15]` and the question "what is the first index with `a[i] >= 7`?". Write $\mathrm{good}(i) := a[i] \ge 7$ under each cell:
+
+<ArrayStrip
+	values={bsValues}
+	indexBase={-1}
+	subs={['F', 'F', 'F', 'F', 'F', 'T', 'T', 'T', 'T', 'T', 'T', 'T']}
+	marks={{ 0: 'bad', 1: 'bad', 2: 'bad', 3: 'bad', 4: 'bad', 5: 'done', 6: 'done', 7: 'done', 8: 'done', 9: 'done', 10: 'done', 11: 'done' }}
+	pointers={[{ at: 5, label: 'first good = 4' }]}
+	title="good(i) = a[i] ≥ 7"
+/>
+<Legend lang="en" items={[{ mark: 'bad', label: 'good(i) is false' }, { mark: 'done', label: 'good(i) is true' }]} />
+
+What to notice: the values do not matter any more, only the one place where `F` turns into `T`: the last bad index is 3 and the first good index is 4. Binary search finds that boundary. The two end cells are the virtual sentinels $a[-1] = -\infty$ and $a[10] = +\infty$.
+
+## From Brute Force To The Right Idea
+
+### A Motivating Problem
+
+A factory has $n$ machines. Machine $i$ makes one product every $k_i$ seconds, and all machines work in parallel. What is the minimum time to make $m$ products? ($n \le 2 \cdot 10^5$, $k_i, m \le 10^9$; this is CSES *Factory Machines*.)
+
+### Brute Force: Try Every Time
+
+In time $t$, machine $i$ makes $\lfloor t / k_i \rfloor$ products. So test $t = 0, 1, 2, \dots$ and stop at the first $t$ with $\sum_i \lfloor t / k_i \rfloor \ge m$.
+
+That is correct but hopeless: the answer can be as large as $10^9 \cdot 10^9 = 10^{18}$, and each test costs $O(n)$.
+
+### The Observation: The Answer Space Is Ordered And The Question Is Monotone
+
+Define $\mathrm{good}(t) := \sum_i \lfloor t / k_i \rfloor \ge m$. If $t$ seconds are enough, then $t + 1$ seconds are also enough, because no machine makes fewer products in more time. So the answers are `F, F, …, F, T, T, …` over $t = 0, 1, 2, \dots$, and the minimum time is the **first true** point.
+
+We do not need to test every $t$. One test at a middle point $t$ tells us on which side the boundary is, and we can throw the other half away. About $\log_2(10^{18}) \approx 60$ tests replace $10^{18}$ tests.
+
+### Three Shifts In Thinking
+
+1. **Sorted search is boundary search.** Even in a sorted array, the useful questions are boundaries: first `a[i] >= x`, first `a[i] > x`, last `a[i] <= x`. Equality search is a special case. This is why `lower_bound` and `upper_bound` are the right mental models.
+2. **Binary search on the answer.** "Minimum time", "maximum minimum distance", "smallest capacity" have no sorted array in the input. They still have an ordered answer space and a monotone yes/no check. That is enough.
+3. **The loop is easy once the predicate is right.** Most binary-search bugs come from a badly chosen search space, a non-monotone predicate, endpoints with inconsistent meanings, or a return value that does not match the invariant. The real work happens before the `while`.
+
+## Core Invariant And Why It Works
+
+The invariant is:
+
+$$
+\textbf{(I)}\quad l < r,\quad \mathrm{good}(l) = \text{false},\quad \mathrm{good}(r) = \text{true}.
+$$
+
+The loop is:
+
+```text
+while r - l > 1:
+    mid = l + (r - l) / 2
+    if good(mid): r = mid
+    else:         l = mid
+```
+
+**Lemma 1 (`mid` is strictly inside).** If $r - l \ge 2$, then $l < \mathit{mid} < r$.
+
+*Proof.* Let $d = r - l \ge 2$. Then $1 \le \lfloor d/2 \rfloor < d$, so $\mathit{mid} = l + \lfloor d/2 \rfloor$ is strictly between $l$ and $r$. ∎
+
+So `good` is never called at `l` or `r`. This is why virtual sentinels such as $-1$ and $n$ are safe.
+
+**Lemma 2 (the invariant is preserved).** If (I) holds before an iteration, it holds after it.
+
+*Proof.* If $\mathrm{good}(\mathit{mid})$ is true, the new right endpoint $\mathit{mid}$ is good and $l$ is unchanged. If it is false, the new left endpoint $\mathit{mid}$ is bad and $r$ is unchanged. By Lemma 1 we still have $l < r$. ∎
+
+**Lemma 3 (termination and step count).** Each iteration replaces $d = r - l$ by $\lfloor d/2 \rfloor$ or $\lceil d/2 \rceil$. Both are smaller than $d$ when $d \ge 2$, so the loop stops. Starting from $d$, it stops after at most $\lceil \log_2 d \rceil$ iterations.
+
+*Proof of the bound.* Let $f(d)$ be the worst number of iterations. Then $f(1) = 0$ and $f(d) = 1 + f(\lceil d/2 \rceil)$ for $d \ge 2$. If $2^{k-1} < d \le 2^k$, then $2^{k-2} < \lceil d/2 \rceil \le 2^{k-1}$, so by induction $f(d) = k = \lceil \log_2 d \rceil$. ∎
+
+**Theorem (the answer).** When the loop stops, `r` is the first good point and `l` is the last bad point.
+
+*Proof.* At the end $r - l = 1$, so there is no point strictly between them. By (I), `l` is bad and `r` is good. Monotonicity says every point $\le l$ is bad (a good point there would make `l` good) and every point $\ge r$ is good. So the boundary is exactly between `l` and `r`. ∎
+
+Where monotonicity is used: only in the theorem. Without it, the loop still stops and still returns a bad/good **adjacent pair**, but that pair may be one of several boundaries, not the first one.
+
+## Worked Example 1: `lower_bound`, Step By Step
+
+Same array as above, `n = 10`, find the first index with `a[i] >= 7`. Start with $l = -1$ (virtual bad) and $r = 10$ (virtual good).
+
+<Legend lang="en" items={[{ mark: 'bad', label: 'known bad (index ≤ l)' }, { mark: 'done', label: 'known good (index ≥ r)' }, { mark: 'range', label: 'still unknown' }, { mark: 'active', label: 'mid, being tested' }]} />
+
+**Step 1.** $l = -1$, $r = 10$, $\mathit{mid} = -1 + \lfloor 11/2 \rfloor = 4$. $a[4] = 7 \ge 7$, good, so $r = 4$.
+
+<ArrayStrip values={bsValues} indexBase={-1} marks={bsMarks(-1, 10, 4)} pointers={bsPointers(-1, 10, 4)} bracket={[1, 10]} bracketLabel="unknown: (l, r)" />
+
+What to notice: one test at index 4 decides all of indices 4…9 at once, because the array is sorted.
+
+**Step 2.** $l = -1$, $r = 4$, $\mathit{mid} = -1 + \lfloor 5/2 \rfloor = 1$. $a[1] = 3$, bad, so $l = 1$.
+
+<ArrayStrip values={bsValues} indexBase={-1} marks={bsMarks(-1, 4, 1)} pointers={bsPointers(-1, 4, 1)} bracket={[1, 4]} bracketLabel="unknown: (l, r)" />
+
+What to notice: a bad `mid` turns every index to its left red, including index 0 that we never looked at.
+
+**Step 3.** $l = 1$, $r = 4$, $\mathit{mid} = 1 + \lfloor 3/2 \rfloor = 2$. $a[2] = 3$, bad, so $l = 2$.
+
+<ArrayStrip values={bsValues} indexBase={-1} marks={bsMarks(1, 4, 2)} pointers={bsPointers(1, 4, 2)} bracket={[3, 4]} bracketLabel="unknown: (l, r)" />
+
+What to notice: the duplicate value 3 does not matter; the predicate only asks "is it at least 7?".
+
+**Step 4.** $l = 2$, $r = 4$, $\mathit{mid} = 2 + \lfloor 2/2 \rfloor = 3$. $a[3] = 5$, bad, so $l = 3$.
+
+<ArrayStrip values={bsValues} indexBase={-1} marks={bsMarks(2, 4, 3)} pointers={bsPointers(2, 4, 3)} bracket={[4, 4]} bracketLabel="unknown: (l, r)" />
+
+What to notice: with $r - l = 2$ there is exactly one unknown cell left, and `mid` must be that cell.
+
+**Stop.** $l = 3$, $r = 4$, $r - l = 1$. Return $r = 4$.
+
+<ArrayStrip values={bsValues} indexBase={-1} marks={bsMarks(3, 4, null)} pointers={[{ at: 4, label: 'l' }, { at: 5, label: 'r' }]} />
+
+What to notice: no unknown cell remains, so the boundary is between `l = 3` (last bad) and `r = 4` (first good). Indeed `std::lower_bound(a, a + 10, 7) - a` is `4`. We used 4 tests, and the bound $\lceil \log_2 11 \rceil = 4$ is tight here.
+
+The same loop with $\mathrm{good}(i) := a[i] > 7$ (that is `upper_bound`) probes indices 4, 7, 5, 6 and returns $r = 7$. Then `7 - 4 = 3` is the number of copies of 7 in the array.
+
+## Binary Search Playground
+
+<BinarySearchViz client:visible lang="en" />
+
+What to notice: the widget runs exactly the template code below, with `l` starting at the virtual index $-1$ and `r` at $n$. Each step either sets `r = mid` (good) or `l = mid` (bad). Switch between "first true" and "last false" and see that the loop is the same; only the returned endpoint changes. Try a target smaller than every element (answer $0$) and larger than every element (answer $n$): no special case is needed.
+
+Boundary of the picture: the widget only shows a sorted array. In real problems you still have to choose the search space and prove that `good` is monotone.
+
+## Worked Example 2: Searching An Answer, Not An Array
+
+Find the smallest integer $x \ge 1$ with $x^2 \ge 30$. Here $\mathrm{good}(x) := x^2 \ge 30$, $l = 0$ is bad ($0 < 30$) and $r = 30$ is good ($900 \ge 30$).
+
+| step | `l` | `r` | `mid` | $\mathit{mid}^2$ | good? | update |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 30 | 15 | 225 | yes | `r = 15` |
+| 2 | 0 | 15 | 7 | 49 | yes | `r = 7` |
+| 3 | 0 | 7 | 3 | 9 | no | `l = 3` |
+| 4 | 3 | 7 | 5 | 25 | no | `l = 5` |
+| 5 | 5 | 7 | 6 | 36 | yes | `r = 6` |
+
+Now $r - l = 1$: `first_true` returns $r = 6$ (the smallest $x$ with $x^2 \ge 30$) and `last_false` returns $l = 5$ (the largest $x$ with $x^2 < 30$, i.e. $\lfloor\sqrt{29}\rfloor$). Five tests, within the bound $\lceil \log_2 30 \rceil = 5$.
+
+## Worked Example 3: Factory Machines
+
+Back to the motivating problem with the CSES sample: $n = 3$ machines, $k = [3, 2, 5]$, target $m = 7$. The count of products is $p(t) = \lfloor t/3 \rfloor + \lfloor t/2 \rfloor + \lfloor t/5 \rfloor$.
+
+Choosing the endpoints is part of the solution:
+
+- $l = 0$ is bad: in zero seconds nothing is made, and $m \ge 1$.
+- $r = \min_i k_i \cdot m = 2 \cdot 7 = 14$ is good: the fastest machine alone makes $m$ products by then. (Here $p(14) = 4 + 7 + 2 = 13 \ge 7$.)
+
+| step | `l` | `r` | `mid` | $p(\mathit{mid})$ | good? | update |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 14 | 7 | 2 + 3 + 1 = 6 | no | `l = 7` |
+| 2 | 7 | 14 | 10 | 3 + 5 + 2 = 10 | yes | `r = 10` |
+| 3 | 7 | 10 | 8 | 2 + 4 + 1 = 7 | yes | `r = 8` |
+
+Stop at $l = 7$, $r = 8$: the answer is $8$, which matches the expected output.
+
+Two implementation details matter at full size. First, $r$ can be $10^9 \cdot 10^9 = 10^{18}$, so use `long long` (it fits, the maximum is about $9.2 \cdot 10^{18}$). Second, the sum $\sum_i \lfloor t/k_i \rfloor$ can reach $2 \cdot 10^5 \cdot 10^{18}$ and overflow. Since `good` only needs to know whether the sum reaches $m$, stop adding as soon as it does. See the full solution in the [Factory Machines note](../../../../practice/ladders/foundations/binary-search/factorymachines/).
+
+## Algorithm And Pseudocode
+
+First true (minimum good point):
+
+```text
+// good monotone, good(l) = false, good(r) = true
+while r - l > 1:
+    mid = l + (r - l) / 2
+    if good(mid): r = mid
+    else:         l = mid
+return r          // first good point
+```
+
+Last false (maximum bad point): the same loop, `return l`.
+
+Before writing either loop, fill these four lines. If one of them feels fuzzy, the loop is not ready yet.
+
+```text
+good(x) =
+l means =      (a bad point, maybe virtual)
+r means =      (a good point, maybe virtual)
+return  =      (r for first good, l for last bad)
+```
+
+## Implementation
+
+The repo template is the loop above, taking the predicate as a function:
+
+<CodeFromFile path="templates/foundations/binary-search-first-true.cpp" mark="26-34" />
+
+The last-false template differs only in the returned endpoint:
+
+<CodeFromFile path="templates/foundations/binary-search-last-false.cpp" mark="35" />
+
+Usage patterns:
+
+```cpp
+// lower_bound on a sorted vector a: first index with a[i] >= x (n if none)
+long long lb = first_true(-1, n, [&](long long i) { return a[i] >= x; });
+
+// largest x with x * x <= v: feasible(x) = x * x <= v, so call last_false with !feasible
+long long s = last_false(0, v + 1, [&](long long x) { return x * x > v; });
+```
+
+Both templates are stress-tested against a linear scan and against `std::lower_bound` / `std::upper_bound` on random inputs (including the empty array, negative ranges, and ranges up to $10^{18}$); the test also checks that `good` is never called at `l` or `r` and that the number of calls is at most $\lceil \log_2(r - l) \rceil$.
+
+### Implementation Notes
+
+- **Midpoint.** Write `l + (r - l) / 2`. The form `(l + r) / 2` gives the same value whenever it does not overflow, but `l + r` can overflow when both are near $10^{18}$. The template needs `r - l` itself to fit in `long long`.
+- **Negative ranges.** The template works for negative `l` and `r` too: Lemma 1 only needs $r - l \ge 2$.
+- **Types.** If the answer can exceed $2^{31}$, every variable in the search and inside `good` must be `long long`, including products like `mid * mid` and `mid * k`.
+- **Saturate inside `good`.** When the check sums large counts against a threshold `m`, stop as soon as the sum reaches `m`, as in Factory Machines.
+- **Pure predicate.** `good(x)` must give the same answer every time for the same `x`. If it changes shared state, reset that state at the start of the call.
+- **Search space vs data space.** Do not search over indices just because the input is an array. Ask what the candidate answer is: an index, a time, a capacity, a distance, a budget.
+- **`std::function` cost.** The template takes `std::function`, which adds a small call overhead. That is negligible next to an $O(n)$ check; for a very cheap predicate called millions of times, inline the loop.
+
+## Variant Chooser
+
+### STL Boundaries On Sorted Data
+
+For data that is already sorted, use the standard library. Each call is a first-true search with a fixed predicate:
+
+| you want | predicate | STL |
+| --- | --- | --- |
+| first index with `a[i] >= x` | `a[i] >= x` | `lower_bound(a.begin(), a.end(), x) - a.begin()` |
+| first index with `a[i] > x` | `a[i] > x` | `upper_bound(...) - a.begin()` |
+| last index with `a[i] < x` | last false of `a[i] >= x` | `lower_bound(...) - a.begin() - 1` |
+| last index with `a[i] <= x` | last false of `a[i] > x` | `upper_bound(...) - a.begin() - 1` |
+| how many elements equal `x` | | `upper_bound(...) - lower_bound(...)` |
+| how many in `[lo, hi]` | | `upper_bound(hi) - lower_bound(lo)` |
+
+A result of `n` (or `-1` for the "last" rows) means "no such index". Check it before reading `a[...]`.
+
+### Minimum Feasible Answer
+
+The predicate is "the answer `x` is enough": `F … F T … T`. Use `first_true` with a bad `l` and a good `r`. Examples: minimum time, minimum capacity, minimum largest part (CSES *Array Division*).
+
+### Maximum Feasible Answer
+
+Now feasibility goes the other way: `T … T F … F` (for example "can the median be at least `x`?" or "can the minimum distance be at least `x`?"). Define $\mathrm{good}(x) := \lnot\,\mathrm{feasible}(x)$. Then `good` is `F … F T … T` and the answer is the **last false** point, so use `last_false` with `l` feasible and `r` infeasible. This is exactly why the last-false template exists.
+
+### Unknown Upper Bound: Exponential Search
+
+If you know a bad point but no good point, double until you find one:
+
+```text
+l = 0 (bad), r = 1
+while not good(r):
+    l = r
+    r = 2 * r
+then first_true(l, r)
+```
+
+If the answer is $A$, this costs about $2 \log_2 A$ calls instead of $\log_2$ of a guessed huge constant. Guard against overflow when doubling.
+
+### Real-Valued Search
+
+When the answer is a real number, there is no "adjacent pair" to stop at. Keep the same invariant (`l` bad, `r` good) and run a **fixed number of iterations**:
+
+```text
+repeat 100 times:
+    mid = (l + r) / 2
+    if good(mid): r = mid
+    else:         l = mid
+return r      // within (initial width) / 2^100 of the boundary
+```
+
+Each iteration halves the width: 100 iterations shrink a width of $10^{18}$ to about $10^{-12}$, and once `l` and `r` are neighbouring `double` values, extra iterations change nothing. A fixed count is safer than `while (r - l > eps)`, which can loop forever when `eps` is smaller than the gap between neighbouring `double` values near `l`.
+
+### Do Not Use Binary Search When
+
+- the predicate is not monotone (see the mistake below);
+- the function rises then falls and you want its peak (that is ternary search or a derivative-sign search);
+- the domain is small enough for a direct scan, or a formula or a linear greedy already gives the answer.
+
+## Complexity And Tradeoffs
+
+- Sorted array of $n$ elements: $O(\log n)$ time, $O(1)$ extra memory.
+- Answer search over a range of size $R$ with a check costing $T$: $O(T \log R)$. For Factory Machines, $T = O(n)$ and $R \le 10^{18}$, so about $60 n$ operations.
+- Real-valued search with $K$ iterations: $O(T \cdot K)$.
+
+Binary search on the answer adds a $\log R$ factor. When the problem also has a direct $O(n)$ greedy or a monotone two-pointer scan, that is lighter. When the data is a sorted array and only a few boundaries are needed, `lower_bound` / `upper_bound` are cleaner than a hand-written loop. When prefix sums of non-negative numbers are involved, the prefix array is itself sorted, so "first prefix that reaches `S`" is a `lower_bound` on it.
+
+## Common Mistakes
+
+1. **A predicate that is not monotone.** "Is there a subarray of length exactly `x` with sum at least `K`?" looks like it could be binary-searched over `x`. For `a = [5, -10, 1, 1, 1, 1, 1]` and `K = 5`, the answers for `x = 1, 2, …, 7` are `T F F F T F F`: the answer switches three times, so the loop may stop at any of those switches. (For arrays of **non-negative** numbers this predicate *is* monotone, because extending a window by one element never lowers its sum. Always check the exact input constraints.)
+2. **`while (l < r)` with `l = mid`.** With `l = 2`, `r = 3`, `mid = 2` and a bad `mid`, the update `l = mid` changes nothing and the loop never ends. The `r - l > 1` form with `l` bad and `r` good cannot get stuck (Lemma 1).
+3. **Endpoints that are not what they claim.** Starting with `r = n - 1` for a `lower_bound` is wrong when no element is large enough: `r` is not known to be good. Use the virtual `r = n`.
+4. **Returning the wrong endpoint.** First good is `r`; last bad is `l`. Write it in a comment before the loop.
+5. **Overflow inside `good`.** `mid * mid` with `mid` near $10^{18}$, or summing many large counts. Use `long long`, cap the sum, or compare `mid > v / mid` instead of `mid * mid > v`.
+6. **Forgetting that `n` or `-1` means "none".** After `lower_bound`, reading `a[r]` when `r = n` is out of bounds.
+
+## Practice Archetypes
+
+The most common binary-search shapes:
+
+- **first or last index of a boundary** in sorted data (`lower_bound`, `upper_bound`, counting in a range);
+- **minimum feasible answer** (time, capacity, largest part);
+- **maximum feasible answer** (maximum median, maximum minimum distance);
+- **real-valued answer** to a given precision;
+- **binary search + a greedy or prefix-sum check** inside `good`.
+
+Statement smells: "minimum … such that", "maximum … for which", "at least `k` …", and limits where the answer range is huge ($10^9$ to $10^{18}$) while a single check is linear.
+
+## Try It Yourself
+
+<ProblemList
+	problems={[
+		{ judge: 'LeetCode', name: '35. Search Insert Position', url: 'https://leetcode.com/problems/search-insert-position/', note: 'warm-up: lower_bound written by hand' },
+		{ judge: 'Codeforces', name: '706B - Interesting drink', url: 'https://codeforces.com/problemset/problem/706/B', note: 'sort once, then upper_bound per query' },
+		{ judge: 'CSES', name: 'Factory Machines', url: 'https://cses.fi/problemset/task/1620', note: 'minimum feasible time, overflow-safe check' },
+		{ judge: 'CSES', name: 'Array Division', url: 'https://cses.fi/problemset/task/1085', note: 'minimise the largest part with a greedy check' },
+		{ judge: 'Codeforces', name: '1201C - Maximum Median', url: 'https://codeforces.com/problemset/problem/1201/C', note: 'maximum feasible answer (last true)' },
+		{ judge: 'Codeforces', name: '782B - The Meeting Place Cannot Be Changed', url: 'https://codeforces.com/problemset/problem/782/B', note: 'real-valued search on time' },
+	]}
+/>
+
+<Hint n={1}>
+For *Search Insert Position* the answer is the first index `i` with `nums[i] >= target`, or `n` if there is none. Fill the four lines: `good(i) = nums[i] >= target`, `l = -1` (virtual bad), `r = n` (virtual good), return `r`.
+</Hint>
+
+<Hint n={2}>
+For *Maximum Median*: sort the array; only the upper half matters. Making the median at least `x` costs $\sum_{i \ge n/2} \max(0, x - a_i)$, which grows with `x`. So "cost ≤ k" is `T … T F … F`: search the last feasible `x`.
+</Hint>
+
+<TeacherNote>
+Order of ideas in class: (1) the `F F F T T T` picture on the board, with sentinels drawn as `−∞` and `+∞`; (2) the invariant "l bad, r good" and the two updates; (3) trace Worked Example 1 on the board, colouring cells red and green as they become known, then replay it in the visualizer; (4) only then Factory Machines, asking students "what is `good(t)`?" before showing any code.
+
+Board exercise: give the array `[2, 4, 4, 4, 8]` and ask for the first index with `a[i] >= 4` and the first with `a[i] > 4` (answers 1 and 4), then "how many 4s?" (4 − 1 = 3).
+
+Typical student mistakes: mixing `while (l <= r)` / `l = mid + 1` styles with the `l bad, r good` style in one loop; starting with `r = n - 1`; returning `l` when they wanted the first good; binary-searching a non-monotone predicate (show the subarray example with a negative number); `int` overflow in `mid * mid` or in the Factory Machines sum.
+</TeacherNote>
+
+## Check Yourself
+
+1. With `l = -1` and `r = n`, why does the template never read `a[-1]` or `a[n]`?
+
+<Hint title="Answer">
+`good` is only called at `mid`, and Lemma 1 shows $l < \mathit{mid} < r$ whenever the loop body runs. So `mid` is always a real index $0 \dots n-1$.
+</Hint>
+
+2. For `a = [1, 3, 3, 5, 7, 7, 7, 9, 12, 15]` and `x = 20`, what does `first_true(-1, 10, a[i] >= x)` return, and how many times is `good` called?
+
+<Hint title="Answer">
+It returns `10` (= `n`, "no such index"). Every test is bad, so `l` moves right: `mid = 4, 7, 8, 9`, four calls.
+</Hint>
+
+3. Feasibility reads `T T T F F` over `x = 1..5` and you want the largest feasible `x`. Which template, which predicate, which endpoints?
+
+<Hint title="Answer">
+`last_false(0, 6, x -> !feasible(x))`. `l = 0` must be feasible (bad for the new predicate) and `r = 6` infeasible (good); add these as virtual sentinels if needed. It returns `3`.
+</Hint>
+
+4. Why does `while (l < r) { mid = l + (r - l) / 2; if (good(mid)) r = mid; else l = mid; }` sometimes loop forever?
+
+<Hint title="Answer">
+When $r - l = 1$, `mid = l`. If `mid` is bad, `l = mid` does not change anything. The `l < r` style needs `l = mid + 1` (and then `l` no longer means "bad"); the `r - l > 1` style avoids the problem.
+</Hint>
+
+5. In Factory Machines, why is $r = \min_i k_i \cdot m$ a valid good endpoint, and why is $l = 0$ a valid bad one?
+
+<Hint title="Answer">
+In $\min_i k_i \cdot m$ seconds the fastest machine alone makes $m$ products, so the predicate is true. At $t = 0$ nothing is produced and $m \ge 1$, so it is false.
+</Hint>
+
+## References And Repo Anchors
+
+Course:
+
+- [CMU 15-122 Lecture Notes on Binary Search](https://www.cs.cmu.edu/afs/cs.cmu.edu/academic/class/15122-s14/www/06-binsearch.pdf) (loop invariants and the midpoint overflow)
+- [Cornell CS2112: Loop Invariants and Searching](https://www.cs.cornell.edu/courses/cs2112/2012fa/lectures/lec20.html)
+- [University of Toronto: Notes on Proving Correctness of Binary Search](https://www.cs.toronto.edu/~maclean/csc238/binary-search.pdf)
+- [UTK CS302: Using `lower_bound` and `upper_bound`](https://web.eecs.utk.edu/~jplank/plank/classes/cs302/Notes/Upper-Bound/)
+
+Reference:
+
+- [CP-Algorithms: Binary Search](https://cp-algorithms.com/num_methods/binary_search.html) (the same `l` bad / `r` good invariant, search on arbitrary predicates, real-valued search)
+- [USACO Guide: Binary Search](https://usaco.guide/silver/binary-search)
+- [cppreference: `std::lower_bound`](https://en.cppreference.com/w/cpp/algorithm/lower_bound) and [`std::upper_bound`](https://en.cppreference.com/w/cpp/algorithm/upper_bound)
+
+Essay / blog:
+
+- [TopCoder Tutorial: Binary Search](https://www.topcoder.com/community/competitive-programming/tutorials/binary-search)
+
+Practice:
+
+- [CSES Problem Set (Sorting and Searching)](https://cses.fi/problemset/list/)
+
+Repo anchors:
+
+- practice ladder: [Binary Search ladder](../../../../practice/ladders/foundations/binary-search/)
+- practice note: [Factory Machines](../../../../practice/ladders/foundations/binary-search/factorymachines/)
+- templates: [binary-search-first-true.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/binary-search-first-true.cpp), [binary-search-last-false.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/binary-search-last-false.cpp)
+- notebook refresher: [Foundations Cheatsheet](../../../../notebook/foundations-cheatsheet/)
+- adjacent topic: [Reasoning And Implementation Discipline](../../reasoning/)
+
+## Related Topics
+
+- [Sorting](../sorting/): binary search on data needs it sorted first.
+- [Prefix Sums](../prefix-sums/): prefix sums of non-negative numbers are sorted, so `lower_bound` works on them; also a common check inside `good`.
+- [Two Pointers](../two-pointers/): when both ends move monotonically, a linear scan can replace a binary search per element.
+- [Reasoning And Implementation Discipline](../../reasoning/): invariants as a habit.

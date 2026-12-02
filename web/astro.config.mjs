@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 /**
- * Vietnamese labels for sidebar groups; the sidebar itself is generated from mkdocs.yml (npm run sync).
+ * Vietnamese labels for sidebar groups; the sidebar itself lives in src/sidebar.json (English labels, edited by hand).
  * @type {Record<string, string>}
  */
 const SIDEBAR_VI = {
@@ -100,7 +100,7 @@ export default defineConfig({
 					},
 				},
 			],
-			sidebar: localizeSidebar(JSON.parse(readFileSync(new URL('./src/generated/sidebar.json', import.meta.url), 'utf8'))),
+			sidebar: localizeSidebar(JSON.parse(readFileSync(new URL('./src/sidebar.json', import.meta.url), 'utf8'))),
 		}),
 		svelte(),
 	],

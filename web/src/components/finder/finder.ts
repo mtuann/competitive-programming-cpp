@@ -42,6 +42,7 @@ export interface RepoRow {
 	primary_slug: string;
 	patterns?: string[];
 	tracks?: string[];
+	/** Site routes (e.g. `practice/ladders/graphs/flow/policechase`), emitted by scripts/generate_problem_catalog.py. */
 	note_path?: string;
 	ladder_path?: string;
 	tutorial_path?: string;
@@ -122,30 +123,10 @@ export const DEFAULT_STATE: FinderState = {
 
 // ------------------------------------------------------------------ routes
 
-/** Same special cases as ROOT_PAGES in scripts/migrate_to_astro.py. */
-const ROOT_PAGES: Record<string, string> = {
-	'README.md': 'project-readme',
-	'project-readme.md': 'project-readme',
-	'docs/project-readme.md': 'project-readme',
-	'template-library.md': 'template-library',
-	'docs/site-home.md': '',
-};
-
-/** Repo-relative .md path -> route without slashes (mirror of `route_of` in the converter). */
-export function routeOf(rel: string): string {
-	const clean = rel.replace(/^\.?\/+/, '');
-	if (clean in ROOT_PAGES) return ROOT_PAGES[clean];
-	const parts = clean.split('/');
-	const name = parts[parts.length - 1];
-	if (name === 'README.md' || name === 'index.md') return parts.slice(0, -1).join('/');
-	return clean.replace(/\.md$/, '');
-}
-
-/** Site URL for a repo .md path: `${base}/[vi/]route/` (trailing slash, as the site is configured). */
-export function docHref(path: string | undefined, base: string, lang: Lang): string {
-	if (!path) return '';
+/** Site URL for a route such as `topics/graphs/flow`: `${base}/[vi/]route/` (trailing slash, as the site is configured). */
+export function docHref(route: string | undefined, base: string, lang: Lang): string {
+	if (!route) return '';
 	const root = base.replace(/\/+$/, '');
-	const route = routeOf(path);
 	const parts = [root, lang === 'vi' ? 'vi' : '', route].filter(Boolean).join('/');
 	return `${parts.startsWith('/') ? '' : '/'}${parts}/`.replace(/\/+/g, '/');
 }
@@ -224,7 +205,7 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 			...link('note', note, false),
 			...link('tutorial', docHref(row.tutorial_path, base, lang), false),
 			...link('ladder', docHref(row.ladder_path, base, lang), false),
-			...link('map', docHref(`docs/topic-maps/${slug}.md`, base, lang), false),
+			...link('map', docHref(`docs/topic-maps/${slug}`, base, lang), false),
 			...link('judge', row.judge_url, true),
 			...link('code', row.solution_url, true),
 		],
@@ -261,7 +242,7 @@ export function normalizeExternal(row: ExternalRow, base: string, lang: Lang): I
 		why: row.why_fit ?? '',
 		tags: row.tags ?? [],
 		href: row.url ?? '',
-		links: [...link('problem', row.url, true), ...link('map', docHref(`docs/topic-maps/${slug}.md`, base, lang), false)],
+		links: [...link('problem', row.url, true), ...link('map', docHref(`docs/topic-maps/${slug}`, base, lang), false)],
 		search: buildSearch([
 			row.title,
 			row.topic,

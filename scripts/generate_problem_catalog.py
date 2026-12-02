@@ -1,8 +1,27 @@
+"""Validate the problem-catalog sources and generate the catalogs, index pages, and topic maps.
+
+Inputs (all relative to the repo root):
+- problem notes: web/src/content/docs/practice/ladders/<area>/<subtopic>/<note>.mdx
+  (metadata is the `- Key: value` list before the first `## ` heading)
+- data/topic-resources.json, data/problem-overrides.json, data/external-problem-pools.json
+
+Page references in the data files and in the generated catalog JSON are *site routes*: the page path
+relative to web/src/content/docs without extension or slashes, e.g. `topics/graphs/flow`
+(file web/src/content/docs/topics/graphs/flow.mdx, URL /topics/graphs/flow/).
+
+Outputs:
+- data/problem-catalog.json, data/external-problem-catalog.json (read by the Problem Finder island)
+- data/repo-problem-catalog.csv, data/external-problem-catalog.csv
+- web/src/content/docs/docs/problem-index.mdx, docs/external-problem-index.mdx,
+  docs/topic-maps.mdx and docs/topic-maps/<area>/<subtopic>.mdx
+"""
+
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+import posixpath
 import re
 import subprocess
 from collections import Counter, defaultdict
@@ -11,38 +30,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES_ROOT = ROOT / "practice" / "ladders"
-DATA_DIR = ROOT / "data"
-DOCS_DIR = ROOT / "docs"
-
-PROBLEM_OVERRIDES = DATA_DIR / "problem-overrides.json"
-TOPIC_RESOURCES = DATA_DIR / "topic-resources.json"
-EXTERNAL_PROBLEM_POOLS = DATA_DIR / "external-problem-pools.json"
-
-PROBLEM_JSON = DATA_DIR / "problem-catalog.json"
-EXTERNAL_PROBLEM_JSON = DATA_DIR / "external-problem-catalog.json"
-OUTPUT_CSV = DOCS_DIR / "repo-problem-catalog.csv"
-OUTPUT_MD = DOCS_DIR / "problem-index.md"
-EXTERNAL_OUTPUT_CSV = DOCS_DIR / "external-problem-catalog.csv"
-EXTERNAL_OUTPUT_MD = DOCS_DIR / "external-problem-index.md"
-TOPIC_MAPS_DIR = DOCS_DIR / "topic-maps"
-TOPIC_MAPS_INDEX = TOPIC_MAPS_DIR / "index.md"
-GENERATED_OUTPUT_PATHS = [
-    PROBLEM_JSON,
-    EXTERNAL_PROBLEM_JSON,
-    OUTPUT_CSV,
-    OUTPUT_MD,
-    EXTERNAL_OUTPUT_CSV,
-    EXTERNAL_OUTPUT_MD,
-    TOPIC_MAPS_DIR,
-]
+GITHUB_BLOB = "https://github.com/mtuann/competitive-programming-cpp/blob/main/"
 
 
 def configure_repo_root(root: Path) -> None:
     global ROOT
+    global CONTENT_DIR
     global NOTES_ROOT
     global DATA_DIR
-    global DOCS_DIR
     global PROBLEM_OVERRIDES
     global TOPIC_RESOURCES
     global EXTERNAL_PROBLEM_POOLS
@@ -57,9 +52,9 @@ def configure_repo_root(root: Path) -> None:
     global GENERATED_OUTPUT_PATHS
 
     ROOT = root.resolve()
-    NOTES_ROOT = ROOT / "practice" / "ladders"
+    CONTENT_DIR = ROOT / "web" / "src" / "content" / "docs"
+    NOTES_ROOT = CONTENT_DIR / "practice" / "ladders"
     DATA_DIR = ROOT / "data"
-    DOCS_DIR = ROOT / "docs"
 
     PROBLEM_OVERRIDES = DATA_DIR / "problem-overrides.json"
     TOPIC_RESOURCES = DATA_DIR / "topic-resources.json"
@@ -67,21 +62,25 @@ def configure_repo_root(root: Path) -> None:
 
     PROBLEM_JSON = DATA_DIR / "problem-catalog.json"
     EXTERNAL_PROBLEM_JSON = DATA_DIR / "external-problem-catalog.json"
-    OUTPUT_CSV = DOCS_DIR / "repo-problem-catalog.csv"
-    OUTPUT_MD = DOCS_DIR / "problem-index.md"
-    EXTERNAL_OUTPUT_CSV = DOCS_DIR / "external-problem-catalog.csv"
-    EXTERNAL_OUTPUT_MD = DOCS_DIR / "external-problem-index.md"
-    TOPIC_MAPS_DIR = DOCS_DIR / "topic-maps"
-    TOPIC_MAPS_INDEX = TOPIC_MAPS_DIR / "index.md"
+    OUTPUT_CSV = DATA_DIR / "repo-problem-catalog.csv"
+    EXTERNAL_OUTPUT_CSV = DATA_DIR / "external-problem-catalog.csv"
+    OUTPUT_MD = CONTENT_DIR / "docs" / "problem-index.mdx"
+    EXTERNAL_OUTPUT_MD = CONTENT_DIR / "docs" / "external-problem-index.mdx"
+    TOPIC_MAPS_DIR = CONTENT_DIR / "docs" / "topic-maps"
+    TOPIC_MAPS_INDEX = CONTENT_DIR / "docs" / "topic-maps.mdx"
     GENERATED_OUTPUT_PATHS = [
         PROBLEM_JSON,
         EXTERNAL_PROBLEM_JSON,
         OUTPUT_CSV,
-        OUTPUT_MD,
         EXTERNAL_OUTPUT_CSV,
+        OUTPUT_MD,
         EXTERNAL_OUTPUT_MD,
+        TOPIC_MAPS_INDEX,
         TOPIC_MAPS_DIR,
     ]
+
+
+configure_repo_root(ROOT)
 
 
 AREA_ORDER = [
@@ -137,11 +136,11 @@ BUCKET_LABELS = {
 }
 
 LADDER_TO_TUTORIAL_OVERRIDES = {
-    "math/gcd-lcm": "topics/math/number-theory-basics/README.md",
-    "math/fft": "topics/math/fft-ntt/README.md",
-    "geometry/right-triangles": "topics/geometry/counting-geometry/README.md",
-    "graphs/tree-dp": "topics/dp/tree-dp/README.md",
-    "dp/sliding-window": "topics/foundations/patterns/two-pointers/README.md",
+    "math/gcd-lcm": "topics/math/number-theory-basics",
+    "math/fft": "topics/math/fft-ntt",
+    "geometry/right-triangles": "topics/geometry/counting-geometry",
+    "graphs/tree-dp": "topics/dp/tree-dp",
+    "dp/sliding-window": "topics/foundations/patterns/two-pointers",
     "greedy/prefix-constraints": "",
 }
 
@@ -717,16 +716,40 @@ def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---[ \t]*\n", re.S)
+INLINE_CODE_RE = re.compile(r"(`+)(?:.+?)\1")
+
+
+def unescape_mdx(text: str) -> str:
+    r"""Undo the MDX escaping applied outside inline code (`\{`, `\}`, `&lt;`, `{/* comments */}`)."""
+    out: list[str] = []
+    pos = 0
+    for match in INLINE_CODE_RE.finditer(text):
+        out.append(_unescape_mdx_plain(text[pos : match.start()]))
+        out.append(match.group(0))
+        pos = match.end()
+    out.append(_unescape_mdx_plain(text[pos:]))
+    return "".join(out)
+
+
+def _unescape_mdx_plain(text: str) -> str:
+    text = re.sub(r"\{/\*.*?\*/\}", "", text)
+    return text.replace("\\{", "{").replace("\\}", "}").replace("&lt;", "<")
+
+
 def parse_metadata(note_path: Path) -> dict[str, str]:
+    """Read the `- Key: value` metadata list of a problem note (MDX), stopping at the first `## ` heading."""
+    text = note_path.read_text(encoding="utf-8")
+    text = FRONTMATTER_RE.sub("", text, count=1)
     meta: dict[str, str] = {}
-    for line in note_path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line.startswith("## "):
             break
         match = METADATA_RE.match(line)
         if not match:
             continue
         key = match.group(1).strip()
-        value = clean_value(match.group(2))
+        value = clean_value(unescape_mdx(match.group(2)))
         meta[key] = value
     return meta
 
@@ -738,17 +761,36 @@ def extract_url(value: str) -> str:
     return value
 
 
-def relative_for_docs(path: str) -> str:
-    return "../" + path
+def route_of_content_file(path: Path) -> str:
+    """web/src/content/docs/x/y.mdx -> site route `x/y`."""
+    return path.relative_to(CONTENT_DIR).with_suffix("").as_posix()
 
 
-def relative_for_topic_maps(path: str) -> str:
-    return "../../../" + path
+def content_file_of_route(route: str) -> Path:
+    return CONTENT_DIR / f"{route}.mdx"
 
 
-def primary_slug_from_note(note_rel: Path) -> str:
-    parts = note_rel.parts
+def route_exists(route: str) -> bool:
+    return content_file_of_route(route).is_file()
+
+
+def relative_route(from_route: str, to_route: str) -> str:
+    """Relative link between two routes; site URLs end in `/`, so routes behave like directories."""
+    rel = posixpath.relpath(to_route or ".", from_route or ".")
+    return "./" if rel == "." else rel + "/"
+
+
+def repo_rel(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+def primary_slug_from_note(note_route: str) -> str:
+    parts = note_route.split("/")
     return f"{parts[2]}/{parts[3]}"
+
+
+def ladder_route_of_note(note_route: str) -> str:
+    return note_route.rsplit("/", 1)[0]
 
 
 def default_tutorial_path(slug: str) -> str:
@@ -756,9 +798,9 @@ def default_tutorial_path(slug: str) -> str:
         return LADDER_TO_TUTORIAL_OVERRIDES[slug]
 
     area, subtopic = slug.split("/", 1)
-    candidate = Path("topics") / area / subtopic / "README.md"
-    if (ROOT / candidate).exists():
-        return candidate.as_posix()
+    candidate = f"topics/{area}/{subtopic}"
+    if route_exists(candidate):
+        return candidate
     return ""
 
 
@@ -778,7 +820,11 @@ def display_label_for_slug(slug: str, topic_resources: dict[str, dict]) -> str:
 
 
 def iter_problem_note_paths() -> list[Path]:
-    return sorted(path for path in NOTES_ROOT.rglob("*.md") if path.name != "README.md")
+    """Every MDX page under practice/ladders except the area and ladder index pages
+    (practice/ladders/<area>.mdx and practice/ladders/<area>/<subtopic>.mdx)."""
+    if not NOTES_ROOT.exists():
+        return []
+    return sorted(path for path in NOTES_ROOT.rglob("*.mdx") if len(path.relative_to(NOTES_ROOT).parts) > 2)
 
 
 def append_issue(issues: list[str], message: str) -> None:
@@ -813,26 +859,39 @@ def validate_slug_reference(label: str, slug: object, topic_resources: dict[str,
         append_issue(issues, f"{label} references unknown topic slug {text!r}.")
 
 
-def validate_repo_markdown_path(
+ROUTE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*$")
+
+
+def validate_route_shape(label: str, route: str, issues: list[str]) -> bool:
+    if not ROUTE_RE.match(route) or route.endswith((".md", ".mdx")):
+        append_issue(
+            issues,
+            f"{label} must be a site route like 'topics/graphs/flow' (no leading/trailing slash or file extension), got {route!r}.",
+        )
+        return False
+    return True
+
+
+def validate_page_route(
     label: str,
-    rel_path: object,
+    route: object,
     *,
     expected_prefix: str,
     issues: list[str],
     allow_blank: bool = False,
 ) -> None:
-    text = clean_value(rel_path)
+    text = clean_value(route)
     if not text:
         if not allow_blank:
             append_issue(issues, f"{label} must not be blank.")
         return
 
+    if not validate_route_shape(label, text, issues):
+        return
     if not text.startswith(expected_prefix):
         append_issue(issues, f"{label} must start with {expected_prefix!r}, got {text!r}.")
-    if not text.endswith(".md"):
-        append_issue(issues, f"{label} must point to a markdown file, got {text!r}.")
-    if not (ROOT / text).exists():
-        append_issue(issues, f"{label} points to missing path {text!r}.")
+    if not route_exists(text):
+        append_issue(issues, f"{label} points to missing page {text!r} (expected {repo_rel(content_file_of_route(text))}).")
 
 
 def validate_string_list(
@@ -1036,15 +1095,18 @@ def validate_repo_companion_items(label: str, items: object, issues: list[str]) 
             append_issue(issues, f"{label} repeats companion path {companion_path!r}.")
         else:
             seen_paths.add(companion_path)
-        if not companion_path.endswith(".md"):
-            append_issue(issues, f"{item_label}.path must point to a markdown file, got {companion_path!r}.")
-        if companion_path != "template-library.md" and not companion_path.startswith(allowed_prefixes):
+        if not validate_route_shape(f"{item_label}.path", companion_path, issues):
+            continue
+        if companion_path != "template-library" and not companion_path.startswith(allowed_prefixes):
             append_issue(
                 issues,
-                f"{item_label}.path must be 'template-library.md' or start with one of {allowed_prefixes!r}, got {companion_path!r}.",
+                f"{item_label}.path must be 'template-library' or start with one of {allowed_prefixes!r}, got {companion_path!r}.",
             )
-        if not (ROOT / companion_path).exists():
-            append_issue(issues, f"{item_label}.path points to missing path {companion_path!r}.")
+        if not route_exists(companion_path):
+            append_issue(
+                issues,
+                f"{item_label}.path points to missing page {companion_path!r} (expected {repo_rel(content_file_of_route(companion_path))}).",
+            )
 
 
 def collect_note_records(topic_resources: dict[str, dict], issues: list[str]) -> list[dict[str, str]]:
@@ -1062,13 +1124,14 @@ def collect_note_records(topic_resources: dict[str, dict], issues: list[str]) ->
     records: list[dict[str, str]] = []
     seen_codes: dict[str, str] = {}
     for note_path in iter_problem_note_paths():
-        note_rel = note_path.relative_to(ROOT)
-        path_label = note_rel.as_posix()
-        parts = note_rel.parts
+        path_label = repo_rel(note_path)
+        note_route = route_of_content_file(note_path)
+        parts = note_route.split("/")
         if len(parts) != 5 or parts[0] != "practice" or parts[1] != "ladders":
             append_issue(
                 issues,
-                f"Problem note {path_label!r} must live at practice/ladders/<area>/<subtopic>/<file>.md.",
+                f"Problem note {path_label!r} must live at "
+                "web/src/content/docs/practice/ladders/<area>/<subtopic>/<file>.mdx.",
             )
             continue
 
@@ -1083,13 +1146,12 @@ def collect_note_records(topic_resources: dict[str, dict], issues: list[str]) ->
                     f"{path_label!r} uses deprecated metadata field {field!r}; derive the canonical topic label from the ladder path instead.",
                 )
 
-        primary_slug = primary_slug_from_note(note_rel)
+        primary_slug = primary_slug_from_note(note_route)
         validate_slug_reference(f"{path_label} primary slug", primary_slug, topic_resources, issues)
 
-        ladder_path = (note_rel.parent / "README.md").as_posix()
-        validate_repo_markdown_path(
+        validate_page_route(
             f"{path_label} ladder page",
-            ladder_path,
+            ladder_route_of_note(note_route),
             expected_prefix="practice/ladders/",
             issues=issues,
         )
@@ -1129,7 +1191,7 @@ def collect_note_records(topic_resources: dict[str, dict], issues: list[str]) ->
         records.append(
             {
                 "code": code,
-                "note_path": path_label,
+                "note_path": note_route,
                 "primary_slug": primary_slug,
             }
         )
@@ -1180,13 +1242,13 @@ def validate_topic_resources(topic_resources: dict[str, dict], issues: list[str]
         if not clean_value(entry.get("summary", "")):
             append_issue(issues, f"topic-resources[{slug!r}].summary must be non-empty.")
 
-        validate_repo_markdown_path(
+        validate_page_route(
             f"topic-resources[{slug!r}].ladder_path",
             entry.get("ladder_path", ""),
             expected_prefix="practice/ladders/",
             issues=issues,
         )
-        validate_repo_markdown_path(
+        validate_page_route(
             f"topic-resources[{slug!r}].topic_path",
             entry.get("topic_path", ""),
             expected_prefix="topics/",
@@ -1404,19 +1466,19 @@ def validate_generated_problem_rows(rows: list[dict], topic_resources: dict[str,
         for idx, slug in enumerate(row.get("topic_tags", [])):
             validate_slug_reference(f"Generated repo row {code!r} topic_tags[{idx}]", slug, topic_resources, issues)
 
-        validate_repo_markdown_path(
+        validate_page_route(
             f"Generated repo row {code!r} note_path",
             row.get("note_path", ""),
             expected_prefix="practice/ladders/",
             issues=issues,
         )
-        validate_repo_markdown_path(
+        validate_page_route(
             f"Generated repo row {code!r} ladder_path",
             row.get("ladder_path", ""),
             expected_prefix="practice/ladders/",
             issues=issues,
         )
-        validate_repo_markdown_path(
+        validate_page_route(
             f"Generated repo row {code!r} tutorial_path",
             row.get("tutorial_path", ""),
             expected_prefix="topics/",
@@ -1489,14 +1551,11 @@ def build_problem_rows() -> list[dict]:
     topic_resources = load_json(TOPIC_RESOURCES)
     rows: list[dict] = []
 
-    for note_path in sorted(NOTES_ROOT.rglob("*.md")):
-        if note_path.name == "README.md":
-            continue
-
+    for note_path in iter_problem_note_paths():
         meta = parse_metadata(note_path)
-        note_rel = note_path.relative_to(ROOT)
-        primary_slug = primary_slug_from_note(note_rel)
-        ladder_path = (note_rel.parent / "README.md").as_posix()
+        note_route = route_of_content_file(note_path)
+        primary_slug = primary_slug_from_note(note_route)
+        ladder_path = ladder_route_of_note(note_route)
         tutorial_path = topic_resources.get(primary_slug, {}).get("topic_path", default_tutorial_path(primary_slug))
 
         code, short_title = note_title_fields(meta.get("Title", note_path.stem.upper()), note_path)
@@ -1522,7 +1581,7 @@ def build_problem_rows() -> list[dict]:
                 "topic_tags": topic_tags,
                 "patterns": patterns,
                 "tracks": tracks,
-                "note_path": note_rel.as_posix(),
+                "note_path": note_route,
                 "ladder_path": ladder_path,
                 "tutorial_path": tutorial_path,
                 "solution_url": extract_url(meta.get("Solution file", "")),
@@ -1678,22 +1737,121 @@ def write_external_csv(rows: list[dict]) -> None:
             )
 
 
+# ---------------------------------------------------------------- MDX output
+
+MDX_HTML_TAGS = {
+    "a", "abbr", "b", "br", "button", "code", "details", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6",
+    "hr", "i", "img", "kbd", "label", "li", "ol", "option", "p", "pre", "s", "select", "small", "span",
+    "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+}
+MDX_VOID_TAGS = {"br", "hr", "img"}
+MDX_PROTECTED_RE = re.compile(
+    r"(^(?P<fence>```|~~~)[^\n]*\n.*?^(?P=fence)[ \t]*$)"  # fenced code
+    r"|(\$\$.+?\$\$)"  # display math
+    r"|(`+)(?:.+?)\4"  # inline code (matching backtick run)
+    r"|((?<![\\$\w])\$(?=\S)[^$\n]+?(?<=\S)\$(?![\w$]))",  # inline math
+    re.S | re.M,
+)
+
+
+def _escape_mdx_plain(chunk: str) -> str:
+    chunk = re.sub(r"<!--(.*?)-->", lambda m: "{/*" + m.group(1).replace("*/", "* /") + "*/}", chunk, flags=re.S)
+    chunk = re.sub(r"<(https?://[^>\s]+)>", r"[\1](\1)", chunk)
+
+    def lt(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(1) in MDX_HTML_TAGS else "&lt;" + m.group(0)[1:]
+
+    parts = re.split(r"(\{/\*.*?\*/\})", chunk, flags=re.S)
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("{", "\\{").replace("}", "\\}")
+        parts[i] = re.sub(r"</?([A-Za-z][\w-]*)", lt, parts[i])
+        parts[i] = re.sub(r"<(?![/A-Za-z!])", "&lt;", parts[i])
+        for tag in MDX_VOID_TAGS:
+            parts[i] = re.sub(rf"<{tag}(\s[^>]*?)?(?<!/)>", lambda m, t=tag: f"<{t}{m.group(1) or ''} />", parts[i])
+    return "".join(parts)
+
+
+def escape_mdx(text: str) -> str:
+    """Escape Markdown for MDX: `{`, `}`, stray `<` and HTML comments, leaving code and math untouched
+    (same rules as scripts/migrate_to_astro.py)."""
+    out: list[str] = []
+    pos = 0
+    for match in MDX_PROTECTED_RE.finditer(text):
+        out.append(_escape_mdx_plain(text[pos : match.start()]))
+        out.append(match.group(0))
+        pos = match.end()
+    out.append(_escape_mdx_plain(text[pos:]))
+    return "".join(out)
+
+
+def first_paragraph(text: str) -> str:
+    """Plain-text page description: the first real paragraph, capped at 200 characters."""
+    for block in re.split(r"\n\s*\n", text):
+        block = block.strip()
+        if not block or block[0] in "#<|`!-*>" or re.match(r"^\d+\.", block):
+            continue
+        plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", block)
+        plain = re.sub(r"[`*_]", "", plain)
+        plain = re.sub(r"\$[^$]*\$", "", plain)
+        plain = " ".join(plain.split())
+        if len(plain) < 20:
+            continue
+        if len(plain) > 200:
+            plain = plain[:200].rsplit(" ", 1)[0] + "…"
+        return plain
+    return ""
+
+
+def yaml_str(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_mdx_page(path: Path, title: str, body_lines: list[str]) -> None:
+    """Write a generated Starlight page: front matter (title, description) + MDX-escaped Markdown body."""
+    body = "\n".join(body_lines).strip("\n")
+    front = [f"title: {yaml_str(title)}"]
+    description = first_paragraph(body)
+    if description:
+        front.append(f"description: {yaml_str(description)}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\n" + "\n".join(front) + "\n---\n\n" + escape_mdx(body) + "\n", encoding="utf-8")
+
+
+PROBLEM_INDEX_ROUTE = "docs/problem-index"
+EXTERNAL_INDEX_ROUTE = "docs/external-problem-index"
+PROBLEM_FINDER_ROUTE = "docs/problem-finder"
+TOPIC_MAPS_ROUTE = "docs/topic-maps"
+
+
+def topic_map_route(slug: str) -> str:
+    return f"{TOPIC_MAPS_ROUTE}/{slug}"
+
+
+def page_link(from_route: str, to_route: str) -> str:
+    return relative_route(from_route, to_route)
+
+
 def write_problem_index(rows: list[dict], topic_resources: dict[str, dict]) -> None:
     area_counts = Counter(AREA_LABELS.get(row["primary_slug"].split("/", 1)[0], row["primary_slug"]) for row in rows)
     grouped: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         grouped[row["primary_slug"].split("/", 1)[0]].append(row)
 
+    here = PROBLEM_INDEX_ROUTE
     lines: list[str] = []
-    lines.append("# Repo Problem Index")
-    lines.append("")
     lines.append("This page lists every current solved problem note in the repo and maps it back to the learning structure.")
     lines.append("")
     lines.append(f"- Total tracked problem notes: `{len(rows)}`")
-    lines.append(f"- Data files: [problem-catalog.json](../data/problem-catalog.json), [repo-problem-catalog.csv](repo-problem-catalog.csv)")
-    lines.append("- Fastest route: [Problem Finder](problem-finder.md) when you want filters instead of the full static table")
-    lines.append("- External companion index: [external-problem-index.md](external-problem-index.md)")
-    lines.append("- Topic maps: [topic-maps/index.md](topic-maps/index.md)")
+    lines.append(
+        f"- Data files: [problem-catalog.json]({GITHUB_BLOB}data/problem-catalog.json), "
+        f"[repo-problem-catalog.csv]({GITHUB_BLOB}data/repo-problem-catalog.csv)"
+    )
+    lines.append(
+        f"- Fastest route: [Problem Finder]({page_link(here, PROBLEM_FINDER_ROUTE)}) "
+        "when you want filters instead of the full static table"
+    )
+    lines.append(f"- External companion index: [External Problem Index]({page_link(here, EXTERNAL_INDEX_ROUTE)})")
+    lines.append(f"- Topic maps: [Topic Maps]({page_link(here, TOPIC_MAPS_ROUTE)})")
     lines.append("- Recommended use: start from the `Primary topic`, open the `Topic map`, then solve from the linked notes.")
     lines.append("")
     lines.append("## Coverage Snapshot")
@@ -1717,11 +1875,11 @@ def write_problem_index(rows: list[dict], topic_resources: dict[str, dict]) -> N
         lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         for row in sorted(grouped[area], key=lambda item: (item["primary_slug"], item["code"])):
             extra_tags = [display_label_for_slug(slug, topic_resources) for slug in row["topic_tags"] if slug != row["primary_slug"]]
-            topic_map_link = f"[Map](topic-maps/{row['primary_slug']}.md)"
-            learn_parts = [topic_map_link, f"[Ladder]({relative_for_docs(row['ladder_path'])})"]
+            topic_map_link = f"[Map]({page_link(here, topic_map_route(row['primary_slug']))})"
+            learn_parts = [topic_map_link, f"[Ladder]({page_link(here, row['ladder_path'])})"]
             if row["tutorial_path"]:
-                learn_parts.append(f"[Tutorial]({relative_for_docs(row['tutorial_path'])})")
-            note_link = f"[Note]({relative_for_docs(row['note_path'])})"
+                learn_parts.append(f"[Tutorial]({page_link(here, row['tutorial_path'])})")
+            note_link = f"[Note]({page_link(here, row['note_path'])})"
             solution_link = f"[Code]({row['solution_url']})" if row["solution_url"] else "-"
             lines.append(
                 f"| `{row['code']}` | {row['title']} | `{display_label_for_slug(row['primary_slug'], topic_resources)}` | "
@@ -1741,7 +1899,7 @@ def write_problem_index(rows: list[dict], topic_resources: dict[str, dict]) -> N
     lines.append("python3 scripts/generate_problem_catalog.py")
     lines.append("```")
     lines.append("")
-    OUTPUT_MD.write_text("\n".join(lines), encoding="utf-8")
+    write_mdx_page(OUTPUT_MD, "Repo Problem Index", lines)
 
 
 def write_external_problem_index(rows: list[dict]) -> None:
@@ -1749,14 +1907,19 @@ def write_external_problem_index(rows: list[dict]) -> None:
     for row in rows:
         grouped[row["slug"]].append(row)
 
+    here = EXTERNAL_INDEX_ROUTE
     lines: list[str] = []
-    lines.append("# External Problem Index")
-    lines.append("")
     lines.append("This page lists curated external problems imported into the topic-map system.")
     lines.append("")
     lines.append(f"- Total curated external problems: `{len(rows)}`")
-    lines.append(f"- Data files: [external-problem-catalog.json](../data/external-problem-catalog.json), [external-problem-catalog.csv](external-problem-catalog.csv)")
-    lines.append("- Fastest route: [Problem Finder](problem-finder.md) when you want one filtered view across repo notes and external practice")
+    lines.append(
+        f"- Data files: [external-problem-catalog.json]({GITHUB_BLOB}data/external-problem-catalog.json), "
+        f"[external-problem-catalog.csv]({GITHUB_BLOB}data/external-problem-catalog.csv)"
+    )
+    lines.append(
+        f"- Fastest route: [Problem Finder]({page_link(here, PROBLEM_FINDER_ROUTE)}) "
+        "when you want one filtered view across repo notes and external practice"
+    )
     lines.append("- Best use: open a topic map first, then pick from the external problems table that matches your current subtopic and difficulty.")
     lines.append("")
 
@@ -1789,12 +1952,12 @@ def write_external_problem_index(rows: list[dict]) -> None:
     lines.append("python3 scripts/generate_problem_catalog.py")
     lines.append("```")
     lines.append("")
-    EXTERNAL_OUTPUT_MD.write_text("\n".join(lines), encoding="utf-8")
+    write_mdx_page(EXTERNAL_OUTPUT_MD, "External Problem Index", lines)
 
 
 def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], external_problem_pools: dict[str, list[dict]]) -> None:
     if TOPIC_MAPS_DIR.exists():
-        for path in TOPIC_MAPS_DIR.rglob("*.md"):
+        for path in TOPIC_MAPS_DIR.rglob("*.mdx"):
             path.unlink()
     TOPIC_MAPS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -1804,8 +1967,6 @@ def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], externa
             grouped_by_slug[slug].append(row)
 
     index_lines = [
-        "# Topic Maps",
-        "",
         "These pages collect source-backed learning references, exact practice sources, follow-up reading, repo companion material, curated external problems, and all currently tagged repo problems for each topic/subtopic.",
         "",
         "Source types are normalized to the repo taxonomy: `Primary`, `Course`, `Reference`, `Essay / Blog`, and `Practice`.",
@@ -1825,22 +1986,19 @@ def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], externa
         problems = sorted(grouped_by_slug.get(slug, []), key=lambda row: row["code"])
         external_problems = [normalize_external_problem(slug, problem) for problem in external_problem_pools.get(slug, [])]
         companions = entry.get("repo_companions", [])
-        rel_path = Path(slug + ".md")
-        out_path = TOPIC_MAPS_DIR / rel_path
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        here = topic_map_route(slug)
+        out_path = content_file_of_route(here)
 
         lines: list[str] = []
-        lines.append(f"# {title}")
-        lines.append("")
         summary = entry.get("summary", "")
         if summary:
             lines.append(summary)
             lines.append("")
         lines.append(f"- Topic slug: `{slug}`")
         if entry.get("topic_path"):
-            lines.append(f"- Tutorial page: [Open tutorial]({relative_for_topic_maps(entry['topic_path'])})")
+            lines.append(f"- Tutorial page: [Open tutorial]({page_link(here, entry['topic_path'])})")
         if entry.get("ladder_path"):
-            lines.append(f"- Ladder page: [Open ladder]({relative_for_topic_maps(entry['ladder_path'])})")
+            lines.append(f"- Ladder page: [Open ladder]({page_link(here, entry['ladder_path'])})")
         lines.append(f"- Repo problems currently tagged here: `{len(problems)}`")
         lines.append(f"- Repo companion pages: `{len(companions)}`")
         lines.append(f"- Curated external problems: `{len(external_problems)}`")
@@ -1894,7 +2052,7 @@ def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], externa
             lines.append("| --- | --- |")
             for companion in companions:
                 lines.append(
-                    f"| [{companion['label']}]({relative_for_topic_maps(companion['path'])}) | `{companion['kind']}` |"
+                    f"| [{companion['label']}]({page_link(here, companion['path'])}) | `{companion['kind']}` |"
                 )
             lines.append("")
 
@@ -1940,7 +2098,7 @@ def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], externa
             lines.append("| --- | --- | --- | --- | --- | --- | --- |")
             for row in problems:
                 fit = "primary" if row["primary_slug"] == slug else "secondary"
-                note_link = f"[Note]({relative_for_topic_maps(row['note_path'])})"
+                note_link = f"[Note]({page_link(here, row['note_path'])})"
                 code_link = f"[Code]({row['solution_url']})" if row["solution_url"] else "-"
                 lines.append(
                     f"| `{row['code']}` | {row['title']} | `{fit}` | `{row['difficulty']}` | "
@@ -1955,12 +2113,13 @@ def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], externa
         lines.append("```")
         lines.append("")
 
-        out_path.write_text("\n".join(lines), encoding="utf-8")
+        write_mdx_page(out_path, title, lines)
         index_lines.append(
-            f"| {title} | {len(problems)} | {len(companions)} | {len(external_problems)} | [Open]({slug}.md) |"
+            f"| {title} | {len(problems)} | {len(companions)} | {len(external_problems)} | "
+            f"[Open]({page_link(TOPIC_MAPS_ROUTE, here)}) |"
         )
 
-    TOPIC_MAPS_INDEX.write_text("\n".join(index_lines) + "\n", encoding="utf-8")
+    write_mdx_page(TOPIC_MAPS_INDEX, "Topic Maps", index_lines)
 
 
 def generate_catalog_outputs() -> None:

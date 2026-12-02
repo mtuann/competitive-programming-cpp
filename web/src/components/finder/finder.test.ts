@@ -14,7 +14,6 @@ import {
 	normalizeDifficulty,
 	parseLog,
 	presetCount,
-	routeOf,
 	setStatus,
 	sizeLimit,
 	sourceGroup,
@@ -33,18 +32,24 @@ const items = buildItems(repo, external, BASE, 'en');
 const st = (patch: Partial<FinderState>): FinderState => ({ ...DEFAULT_STATE, ...patch });
 
 describe('routes', () => {
-	it('mirrors route_of from the converter', () => {
-		expect(routeOf('topics/graphs/README.md')).toBe('topics/graphs');
-		expect(routeOf('practice/ladders/dp/knapsack/abc.md')).toBe('practice/ladders/dp/knapsack/abc');
-		expect(routeOf('docs/topic-maps/graphs/mst.md')).toBe('docs/topic-maps/graphs/mst');
-		expect(routeOf('template-library.md')).toBe('template-library');
-		expect(routeOf('README.md')).toBe('project-readme');
-	});
 	it('builds base-prefixed URLs with trailing slash, /vi/ for Vietnamese', () => {
-		expect(docHref('topics/graphs/README.md', BASE, 'en')).toBe('/competitive-programming-cpp/topics/graphs/');
-		expect(docHref('topics/graphs/README.md', BASE + '/', 'vi')).toBe('/competitive-programming-cpp/vi/topics/graphs/');
-		expect(docHref('notebook/a.md', '/', 'en')).toBe('/notebook/a/');
+		expect(docHref('topics/graphs', BASE, 'en')).toBe('/competitive-programming-cpp/topics/graphs/');
+		expect(docHref('topics/graphs', BASE + '/', 'vi')).toBe('/competitive-programming-cpp/vi/topics/graphs/');
+		expect(docHref('notebook/a', '/', 'en')).toBe('/notebook/a/');
 		expect(docHref(undefined, BASE, 'en')).toBe('');
+	});
+	it('catalog paths are site routes with a page behind them', () => {
+		const pages = new Set(
+			Object.keys(import.meta.glob('../../content/docs/**/*.mdx')).map((f) => f.replace('../../content/docs/', '').replace(/\.mdx$/, '')),
+		);
+		for (const row of repo) {
+			for (const route of [row.note_path, row.ladder_path, row.tutorial_path]) {
+				if (!route) continue;
+				expect(route).not.toMatch(/\.mdx?$|^\/|\/$/);
+				expect(pages.has(route), route).toBe(true);
+			}
+			expect(pages.has(`docs/topic-maps/${row.primary_slug}`)).toBe(true);
+		}
 	});
 });
 

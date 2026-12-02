@@ -10,8 +10,22 @@ Layout for tests:
 A test with a `.out` file is compared token by token (whitespace-insensitive).
 A test without `.out` is "run-only": it must exit 0 without sanitizer errors.
 Use run-only tests for problems that accept several valid answers.
+Templates may have the same `<name>.tests/` folder.
 
-Templates are compiled but not run.
+Stress tests for templates (and solutions):
+
+    templates/<area>/<name>.cpp
+    templates/<area>/<name>.test.cpp
+
+A `.test.cpp` file includes the code under test with its demo `main` renamed, then checks it
+against a brute force on many random inputs and exits non-zero (e.g. via assert) on a mismatch:
+
+    #define main template_demo_main
+    #include "fenwick-point-prefix.cpp"
+    #undef main
+    int main() { /* random checks vs brute force */ }
+
+It is compiled with sanitizers and run like any other test.
 
 Usage:
     python3 scripts/run_cpp_tests.py                  # everything
@@ -93,8 +107,23 @@ def check_one(source: Path, cxx: str, flags: list[str], clang: bool, workdir: Pa
         result.detail.append(compile_proc.stderr.strip()[-2000:])
         return result
 
+    if source.name.endswith(".test.cpp"):
+        result.tests_run += 1
+        try:
+            proc = subprocess.run([str(binary)], capture_output=True, timeout=RUN_TIMEOUT_SECONDS * 3, check=False)
+        except subprocess.TimeoutExpired:
+            result.status = "test-fail"
+            result.detail.append(f"stress test timed out after {RUN_TIMEOUT_SECONDS * 3}s")
+            return result
+        stderr = proc.stderr.decode("utf-8", errors="replace")
+        if proc.returncode != 0 or "runtime error" in stderr:
+            result.status = "test-fail"
+            out = proc.stdout.decode("utf-8", errors="replace")
+            result.detail.append(f"stress test: exit {proc.returncode}\n{(out + stderr).strip()[-1500:]}")
+        return result
+
     tests_dir = source.with_suffix(".tests")
-    if not tests_dir.is_dir() or rel.parts[0] != "solutions":
+    if not tests_dir.is_dir():
         return result
 
     for test_in in sorted(tests_dir.glob("*.in")):
@@ -154,6 +183,8 @@ def main() -> int:
     solutions = [r for r in results if r.source.relative_to(ROOT).parts[0] == "solutions"]
     tested = [r for r in solutions if r.tests_run > 0]
     total_tests = sum(r.tests_run for r in results)
+    templates = [r for r in results if r.source.relative_to(ROOT).parts[0] == "templates" and not r.source.name.endswith(".test.cpp")]
+    stressed = {r.source.name.removesuffix(".test.cpp") for r in results if r.source.name.endswith(".test.cpp")}
 
     for r in failures:
         print(f"FAIL [{r.status}] {r.source.relative_to(ROOT)}")
@@ -165,7 +196,8 @@ def main() -> int:
     print(
         f"\ncompiler: {cxx} ({'clang' if clang else 'gcc'}), sanitizers: {'off' if args.no_sanitize else 'on'}\n"
         f"files: {len(results)}, failed: {len(failures)}, skipped: {len(skipped)}\n"
-        f"solutions with sample tests: {len(tested)}/{len(solutions)}, test cases run: {total_tests}"
+        f"solutions with sample tests: {len(tested)}/{len(solutions)}, test cases run: {total_tests}\n"
+        f"templates with stress tests: {sum(1 for r in templates if r.source.stem in stressed)}/{len(templates)}"
     )
     return 1 if failures else 0
 
