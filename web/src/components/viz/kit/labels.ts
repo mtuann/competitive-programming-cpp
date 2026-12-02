@@ -1,0 +1,47 @@
+import type { Lang } from './types';
+
+/** UI strings shared by every visualizer. */
+export const playerLabels = {
+	en: {
+		prev: 'Previous step',
+		next: 'Next step',
+		play: 'Play',
+		pause: 'Pause',
+		reset: 'Back to start',
+		speed: 'Speed',
+		step: 'Step',
+		of: 'of',
+		code: 'C++',
+		variables: 'Variables',
+		keyboardHint: 'Keys: ← → step, Space play/pause, Home/End jump',
+		random: 'Random',
+		example: 'Example from the text',
+		apply: 'Run',
+		share: 'Copy link to this step',
+		copied: 'Link copied',
+		input: 'Input',
+		invalidInput: 'Invalid input',
+	},
+	vi: {
+		prev: 'Bước trước',
+		next: 'Bước sau',
+		play: 'Chạy',
+		pause: 'Tạm dừng',
+		reset: 'Về đầu',
+		speed: 'Tốc độ',
+		step: 'Bước',
+		of: '/',
+		code: 'C++',
+		variables: 'Biến',
+		keyboardHint: 'Phím: ← → từng bước, Space chạy/dừng, Home/End nhảy',
+		random: 'Ngẫu nhiên',
+		example: 'Ví dụ trong bài',
+		apply: 'Chạy',
+		share: 'Sao chép link tới bước này',
+		copied: 'Đã sao chép link',
+		input: 'Dữ liệu',
+		invalidInput: 'Dữ liệu không hợp lệ',
+	},
+} satisfies Record<Lang, Record<string, string>>;
+
+export type PlayerLabels = (typeof playerLabels)['en'];

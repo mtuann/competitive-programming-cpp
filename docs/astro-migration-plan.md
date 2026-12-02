@@ -69,15 +69,17 @@ During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain th
 
 ### Phase 1: Bilingual Pilot (on a branch, 1 to 2 weeks)
 
-- [ ] scaffold Starlight in `web/` (not `site/`, which is the gitignored MkDocs output) with `en` (root) and `vi` locales, the existing color palette, and IBM Plex Sans / JetBrains Mono fonts
-- [ ] content schema: `level`, `difficulty`, `prerequisites`, `estimatedMinutes`, `templates`, `problems`, `translation: { sourceHash, status }`
-- [ ] teaching components: `TopicMeta` badges, `Hint` (progressive reveal), `ProblemList` (CSES / VNOJ / Codeforces / AtCoder chips), `TeacherNote` (hidden unless `?teacher=1`)
-- [ ] `CodeFromFile`: embeds `templates/**/*.cpp` through `?raw` imports, so page code always matches the repo
-- [ ] visualizer kit v1 (see the next section) and the Fenwick visualizer rebuilt on it
-- [ ] migrate 3 pages in both languages: Start Here, Fenwick Tree, Segment Tree
-- [ ] glossary `src/i18n/glossary.yml` with the first 50 or so terms
-- [ ] measure Lighthouse (performance, accessibility, best practices, SEO) on the pilot pages and compare with the MkDocs pages
+- [x] scaffold Starlight in `web/` (not `site/`, which is the gitignored MkDocs output) with `en` (root) and `vi` locales, the existing color palette, and IBM Plex Sans / JetBrains Mono fonts
+- [x] content schema: `level`, `difficulty`, `prerequisites`, `estimatedMinutes`, `templates`, `problems`, `translation: { sourceHash, status }`
+- [x] teaching components: `TopicMeta` badges, `Hint` (progressive reveal), `ProblemList` (CSES / VNOJ / Codeforces / AtCoder chips), `TeacherNote` (hidden unless `?teacher=1`)
+- [x] `CodeFromFile`: embeds `templates/**/*.cpp` through `?raw` imports, so page code always matches the repo
+- [x] visualizer kit v1 (see the next section) and the Fenwick visualizer rebuilt on it, with vitest checks against a brute force
+- [x] migrate 3 pages in both languages: Start Here, Fenwick Tree, Segment Tree (plus a bilingual home page); Vietnamese pages are `status: draft` until reviewed
+- [x] glossary `src/i18n/glossary.yml` (about 80 terms)
+- [ ] measure Lighthouse (performance, accessibility, best practices, SEO) on the pilot pages and compare with the MkDocs pages. Measured so far: JS is 31 KB on a page without visualizers and 60 KB on the Fenwick page; no console errors in a headless browser
 - [ ] **decision gate:** the maintainer reviews the pilot in the browser before Phase 2
+
+Pilot tooling added along the way: `scripts/migrate_to_astro.py` (MkDocs Markdown to MDX, skips hand-edited pages unless `--force`), `scripts/translation_status.py` (translation freshness), the `~/` import alias so translated pages copy imports verbatim, and the `web-check` CI workflow.
 
 ### Phase 2: Full Content Migration
 

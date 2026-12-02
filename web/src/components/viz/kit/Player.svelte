@@ -1,0 +1,332 @@
+<script lang="ts" generics="S">
+	import type { Snippet } from 'svelte';
+	import { onDestroy } from 'svelte';
+	import { format, type Step } from './types';
+	import type { PlayerLabels } from './labels';
+
+	interface Props {
+		steps: Step<S>[];
+		/** Source shown in the code panel; Step.line is 1-based into it. */
+		code: string;
+		/** Message templates for the current locale. */
+		messages: Record<string, string>;
+		labels: PlayerLabels;
+		/** Draws one state. */
+		visual: Snippet<[S, Step<S>]>;
+		/** Optional input controls rendered above the drawing. */
+		controls?: Snippet;
+		/** Step index to open at (e.g. restored from the URL). */
+		initialIndex?: number;
+		/** Called whenever the step index changes (used for shareable URLs). */
+		onindex?: (index: number) => void;
+	}
+
+	let { steps, code, messages, labels, visual, controls, initialIndex = 0, onindex }: Props = $props();
+
+	let index = $state(0);
+	let playing = $state(false);
+	let speed = $state(1);
+	let timer: ReturnType<typeof setInterval> | undefined;
+	let codeBox: HTMLElement | undefined = $state();
+
+	const codeLines = $derived(code.replace(/\n$/, '').split('\n'));
+	const last = $derived(Math.max(steps.length - 1, 0));
+	const step = $derived(steps[Math.min(index, last)]);
+	const caption = $derived(step ? format(messages[step.msg] ?? step.msg, { ...step.vars, ...step.args }) : '');
+
+	// New input -> new steps: restart from the requested index.
+	let lastSteps: Step<S>[] | undefined;
+	$effect(() => {
+		if (steps !== lastSteps) {
+			const first = lastSteps === undefined;
+			lastSteps = steps;
+			stop();
+			index = first ? Math.min(Math.max(initialIndex, 0), Math.max(steps.length - 1, 0)) : 0;
+		}
+	});
+
+	$effect(() => {
+		onindex?.(index);
+	});
+
+	// Keep the active code line visible inside the code panel without scrolling the page.
+	$effect(() => {
+		const line = step?.line;
+		if (!codeBox || !line) return;
+		const el = codeBox.querySelector<HTMLElement>(`[data-line="${line}"]`);
+		if (!el) return;
+		const top = el.offsetTop - codeBox.clientHeight / 2 + el.clientHeight / 2;
+		codeBox.scrollTo({ top: Math.max(top, 0), behavior: 'smooth' });
+	});
+
+	function go(i: number) {
+		index = Math.min(Math.max(i, 0), last);
+	}
+	function stop() {
+		playing = false;
+		if (timer) clearInterval(timer);
+		timer = undefined;
+	}
+	function play() {
+		if (index >= last) index = 0;
+		playing = true;
+		timer = setInterval(() => {
+			if (index >= last) stop();
+			else index += 1;
+		}, 900 / speed);
+	}
+	function toggle() {
+		if (playing) stop();
+		else play();
+	}
+	function setSpeed(value: number) {
+		speed = value;
+		if (playing) {
+			stop();
+			play();
+		}
+	}
+	function onkey(event: KeyboardEvent) {
+		const target = event.target as HTMLElement;
+		if (target.closest('input, select, textarea, button')) return;
+		const actions: Record<string, () => void> = {
+			ArrowRight: () => go(index + 1),
+			ArrowLeft: () => go(index - 1),
+			' ': toggle,
+			Home: () => go(0),
+			End: () => go(last),
+		};
+		const action = actions[event.key];
+		if (action) {
+			event.preventDefault();
+			if (event.key !== ' ') stop();
+			action();
+		}
+	}
+
+	onDestroy(stop);
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="player" tabindex="0" role="group" aria-roledescription="algorithm visualizer" onkeydown={onkey}>
+	{#if controls}
+		<div class="controls">{@render controls()}</div>
+	{/if}
+
+	<div class="stage">
+		{#if step}{@render visual(step.state, step)}{/if}
+	</div>
+
+	<p class="caption" aria-live="polite">{caption}</p>
+
+	<div class="transport">
+		<button type="button" onclick={() => { stop(); go(0); }} aria-label={labels.reset} title={labels.reset}>⏮</button>
+		<button type="button" onclick={() => { stop(); go(index - 1); }} disabled={index === 0} aria-label={labels.prev} title={labels.prev}>◀</button>
+		<button type="button" class="primary" onclick={toggle} aria-label={playing ? labels.pause : labels.play} title={playing ? labels.pause : labels.play}>
+			{playing ? '⏸' : '⏵'} {playing ? labels.pause : labels.play}
+		</button>
+		<button type="button" onclick={() => { stop(); go(index + 1); }} disabled={index >= last} aria-label={labels.next} title={labels.next}>▶</button>
+		<input
+			class="scrub"
+			type="range"
+			min="0"
+			max={last}
+			value={index}
+			aria-label={labels.step}
+			oninput={(e) => { stop(); go(Number((e.currentTarget as HTMLInputElement).value)); }}
+		/>
+		<span class="counter">{labels.step} {index + 1} {labels.of} {steps.length}</span>
+		<label class="speed">
+			<span>{labels.speed}</span>
+			<select value={String(speed)} onchange={(e) => setSpeed(Number((e.currentTarget as HTMLSelectElement).value))}>
+				<option value="0.5">0.5×</option>
+				<option value="1">1×</option>
+				<option value="2">2×</option>
+				<option value="4">4×</option>
+			</select>
+		</label>
+	</div>
+
+	<div class="panels">
+		<div class="panel">
+			<div class="panel-title">{labels.code}</div>
+			<pre class="code" bind:this={codeBox}><code>{#each codeLines as text, i}<span class="line" class:active={step?.line === i + 1} data-line={i + 1}><span class="ln">{i + 1}</span>{text || ' '}
+</span>{/each}</code></pre>
+		</div>
+		<div class="panel">
+			<div class="panel-title">{labels.variables}</div>
+			{#if step?.vars && Object.keys(step.vars).length}
+				<dl class="vars">
+					{#each Object.entries(step.vars) as [name, value]}
+						<dt>{name}</dt>
+						<dd>{value}</dd>
+					{/each}
+				</dl>
+			{:else}
+				<p class="muted">—</p>
+			{/if}
+			<p class="muted hint">{labels.keyboardHint}</p>
+		</div>
+	</div>
+</div>
+
+<style>
+	.player {
+		border: 1px solid var(--cp-viz-border);
+		background: var(--cp-viz-bg);
+		border-radius: var(--cp-radius);
+		padding: 1rem;
+		margin-block: 1.5rem;
+		display: grid;
+		gap: 0.85rem;
+		outline: none;
+	}
+	.player:focus-visible {
+		box-shadow: 0 0 0 2px var(--sl-color-accent);
+	}
+	.controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
+		align-items: end;
+		font-size: var(--sl-text-sm);
+	}
+	.stage {
+		overflow-x: auto;
+	}
+	.caption {
+		margin: 0;
+		min-height: 3em;
+		padding: 0.6rem 0.8rem;
+		border-left: 3px solid var(--cp-viz-active);
+		background: color-mix(in srgb, var(--cp-viz-active) 10%, transparent);
+		border-radius: 0 0.4rem 0.4rem 0;
+		font-size: var(--sl-text-sm);
+		line-height: 1.5;
+	}
+	.transport {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0;
+	}
+	.transport button {
+		min-width: 2.4rem;
+		height: 2.2rem;
+		border-radius: 0.4rem;
+		border: 1px solid var(--cp-viz-border);
+		background: var(--sl-color-bg);
+		color: var(--sl-color-text);
+		cursor: pointer;
+		font-size: 0.95rem;
+		margin: 0;
+	}
+	.transport button.primary {
+		padding-inline: 0.8rem;
+		font-weight: 600;
+		background: var(--sl-color-accent);
+		border-color: var(--sl-color-accent);
+		color: var(--sl-color-black);
+	}
+	.transport button:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.scrub {
+		flex: 1 1 8rem;
+		accent-color: var(--sl-color-accent);
+		margin: 0;
+	}
+	.counter,
+	.speed {
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+		margin: 0;
+	}
+	.speed {
+		display: inline-flex;
+		gap: 0.3rem;
+		align-items: center;
+	}
+	.panels {
+		display: grid;
+		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+		gap: 0.75rem;
+		margin: 0;
+	}
+	@media (max-width: 40rem) {
+		.panels {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	.panel {
+		border: 1px solid var(--cp-viz-border);
+		border-radius: 0.45rem;
+		background: var(--sl-color-bg);
+		padding: 0.5rem 0.65rem;
+		min-width: 0;
+		margin: 0;
+	}
+	.panel-title {
+		font-size: var(--sl-text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--sl-color-gray-3);
+		margin-bottom: 0.35rem;
+	}
+	.code {
+		position: relative; /* offsetTop of lines is measured against this box */
+		margin: 0;
+		max-height: 15rem;
+		overflow: auto;
+		font-size: 0.78rem;
+		line-height: 1.55;
+		background: none;
+		padding: 0;
+		border: 0;
+	}
+	.line {
+		display: block;
+		padding-right: 0.5rem;
+		border-radius: 0.25rem;
+		white-space: pre;
+	}
+	.line.active {
+		background: var(--cp-code-active);
+		box-shadow: inset 3px 0 0 var(--cp-viz-active);
+	}
+	.ln {
+		display: inline-block;
+		width: 2.2em;
+		color: var(--sl-color-gray-4);
+		user-select: none;
+		text-align: right;
+		margin-right: 0.8em;
+	}
+	.vars {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 0.2rem 0.8rem;
+		margin: 0;
+		font-family: var(--sl-font-mono);
+		font-size: 0.82rem;
+	}
+	.vars dt {
+		color: var(--sl-color-gray-2);
+		margin: 0;
+	}
+	.vars dd {
+		margin: 0;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+	.muted {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+		margin: 0;
+	}
+	.hint {
+		margin-top: 0.6rem;
+	}
+</style>
