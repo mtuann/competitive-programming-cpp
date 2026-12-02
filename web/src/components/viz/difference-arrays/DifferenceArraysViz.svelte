@@ -32,10 +32,10 @@
 			? {
 					n: 'n',
 					start: 'Mảng ban đầu (để trống = toàn 0)',
-					updates: 'Cập nhật "l r x" (từ 0, lấy cả hai đầu), cách nhau bởi ;',
+					updates: 'Cập nhật "l r x" (từ 1, lấy cả hai đầu), cách nhau bởi ;',
 					queue: 'Các cập nhật',
-					diff: 'diff[0..n] (số nhỏ: cur[i] − cur[i−1])',
-					diffBuild: 'diff[0..n]',
+					diff: 'diff[1..n+1] (số nhỏ: cur[i] − cur[i−1])',
+					diffBuild: 'diff[1..n+1]',
 					cur: 'cur: mảng hiện tại nếu cập nhật kiểu vét cạn',
 					built: 'a = build(): tổng tiền tố của diff',
 					brute: 'vét cạn',
@@ -44,7 +44,7 @@
 					current: 'đang ghi / đang xét',
 					waiting: 'cập nhật đang chờ',
 					broken: 'diff ≠ cur[i] − cur[i−1]',
-					spare: 'ô dự phòng diff[n]',
+					spare: 'ô dự phòng diff[n+1]',
 					range: 'đoạn [l, r] được cộng x',
 					read: 'diff đã đọc',
 					final: 'a[i] đã chốt',
@@ -54,10 +54,10 @@
 			: {
 					n: 'n',
 					start: 'Start array (empty = all zeros)',
-					updates: 'Updates "l r x" (0-based, inclusive), separated by ;',
+					updates: 'Updates "l r x" (1-based, inclusive), separated by ;',
 					queue: 'Updates',
-					diff: 'diff[0..n] (small: cur[i] − cur[i−1])',
-					diffBuild: 'diff[0..n]',
+					diff: 'diff[1..n+1] (small: cur[i] − cur[i−1])',
+					diffBuild: 'diff[1..n+1]',
 					cur: 'cur: the array if we updated by brute force',
 					built: 'a = build(): prefix sums of diff',
 					brute: 'brute force',
@@ -66,7 +66,7 @@
 					current: 'written / read now',
 					waiting: 'update still waiting',
 					broken: 'diff ≠ cur[i] − cur[i−1]',
-					spare: 'spare cell diff[n]',
+					spare: 'spare cell diff[n+1]',
 					range: 'range [l, r] gets +x',
 					read: 'diff already read',
 					final: 'a[i] is final',
@@ -118,8 +118,8 @@
 		const n = 5 + rand(6);
 		const start = Math.random() < 0.3 ? Array.from({ length: n }, () => rand(7)) : Array<number>(n).fill(0);
 		const updates = Array.from({ length: 2 + rand(3) }, () => {
-			const l = rand(n);
-			const r = l + rand(n - l);
+			const l = 1 + rand(n);
+			const r = l + rand(n - l + 1);
 			let x = rand(15) - 5;
 			if (x === 0) x = 3;
 			return { l, r, x };
@@ -196,7 +196,8 @@
 	function diffPointers(s: DiffState) {
 		if (s.phase === 'mark-l' || s.phase === 'mark-r') {
 			const u = s.updates[s.k];
-			return u.l === u.r + 1 ? [{ at: u.l, label: 'l = r+1' }] : [{ at: u.l, label: 'l' }, { at: u.r + 1, label: 'r+1' }];
+			// positions: diff[l] is at l - 1, diff[r + 1] at r
+			return u.l === u.r + 1 ? [{ at: u.l - 1, label: 'l = r+1' }] : [{ at: u.l - 1, label: 'l' }, { at: u.r, label: 'r+1' }];
 		}
 		if (s.phase === 'start' || s.phase === 'build') return [{ at: s.phase === 'start' ? s.touched : s.i, label: 'i' }];
 		return [];
@@ -205,14 +206,14 @@
 		const out: Record<number, Mark | undefined> = {};
 		if (s.phase === 'mark-l' || s.phase === 'mark-r') {
 			const u = s.updates[s.k];
-			for (let i = u.l; i <= u.r; i++) out[i] = 'range';
+			for (let i = u.l; i <= u.r; i++) out[i - 1] = 'range';
 		}
 		return out;
 	}
 	function curBracket(s: DiffState): [number, number] | null {
 		if (s.phase !== 'mark-l' && s.phase !== 'mark-r') return null;
 		const u = s.updates[s.k];
-		return u.l <= u.r ? [u.l, u.r] : null;
+		return u.l <= u.r ? [u.l - 1, u.r - 1] : null;
 	}
 	function builtMarks(s: DiffState, brute: number[]): Record<number, Mark | undefined> {
 		const out: Record<number, Mark | undefined> = {};
@@ -293,6 +294,7 @@
 				<ArrayStrip title={text.queue} values={s.updates.map(fmtUpdate)} marks={queueMarks(s)} indexBase={1} />
 			{/if}
 			<ArrayStrip
+				indexBase={1}
 				title={isUpdatePhase(s) ? text.diff : text.diffBuild}
 				values={s.diff}
 				marks={diffMarks(s)}
@@ -301,6 +303,7 @@
 			/>
 			{#if isUpdatePhase(s)}
 				<ArrayStrip
+					indexBase={1}
 					title={text.cur}
 					values={s.cur}
 					marks={curMarks(s)}
@@ -308,9 +311,9 @@
 					bracketLabel={s.k >= 0 ? `${s.updates[s.k].x >= 0 ? '+' : ''}${s.updates[s.k].x}` : ''}
 				/>
 			{:else}
-				<ArrayStrip title={text.built} values={s.built.map((v) => v ?? '?')} marks={builtMarks(s, brute)} pointers={builtPointers(s)} />
+				<ArrayStrip indexBase={1} title={text.built} values={s.built.map((v) => v ?? '?')} marks={builtMarks(s, brute)} pointers={builtPointers(s)} />
 				{#if s.phase === 'check'}
-					<ArrayStrip title={text.brute} values={brute} marks={Object.fromEntries(brute.map((_, i) => [i, 'done' as Mark]))} />
+					<ArrayStrip indexBase={1} title={text.brute} values={brute} marks={Object.fromEntries(brute.map((_, i) => [i, 'done' as Mark]))} />
 				{/if}
 			{/if}
 			<p class="stats">

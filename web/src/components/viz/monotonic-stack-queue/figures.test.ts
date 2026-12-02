@@ -25,27 +25,28 @@ describe('numbers printed on the page', () => {
 	test('worked example: answers, pops, sample output', () => {
 		expect(NSV_EXAMPLE).toEqual([2, 5, 1, 4, 8, 3, 2, 5]);
 		const f = nsvFacts(NSV_EXAMPLE);
-		expect(f.prev).toEqual([-1, 0, -1, 2, 3, 2, 2, 6]);
-		// CSES output is 1-based with 0 for none: the sample answer
-		expect(f.prev.map((p) => p + 1).join(' ')).toBe('0 1 0 3 4 3 3 7');
-		expect(f.poppedBy).toEqual([2, 2, -1, 5, 5, 6, -1, -1]);
+		// prev[1..8], 1-based with 0 for none: printed as is, it is the CSES sample answer
+		expect(f.prev).toEqual([0, 1, 0, 3, 4, 3, 3, 7]);
+		expect(f.prev.join(' ')).toBe('0 1 0 3 4 3 3 7');
+		expect(f.poppedBy).toEqual([3, 3, 0, 6, 6, 7, 0, 0]);
 		expect(f.pops).toBe(5);
-		expect(f.stackAfter[1]).toEqual([0, 1]);
-		expect(f.stackAfter[2]).toEqual([2]);
-		expect(f.stackAfter[4]).toEqual([2, 3, 4]);
-		expect(f.stackAfter[5]).toEqual([2, 5]);
-		expect(f.stackAfter[7]).toEqual([2, 6, 7]);
+		const after = (i: number) => f.stackAfter[i - 1]; // stack after index i is pushed
+		expect(after(2)).toEqual([1, 2]);
+		expect(after(3)).toEqual([3]);
+		expect(after(5)).toEqual([3, 4, 5]);
+		expect(after(6)).toEqual([3, 6]);
+		expect(after(8)).toEqual([3, 7, 8]);
 		const st = nsvFigureSteps();
-		expect(st).toEqual({ total: 15, answer1: 2, pop2: 4, answer2: 5, pop5: 9, answer5: 10, done: 14 });
+		expect(st).toEqual({ total: 15, answer2: 2, pop3: 4, answer3: 5, pop6: 9, answer6: 10, done: 14 });
 		const s = collect(nsvDemo.run(NSV_EXAMPLE, 'en'));
-		expect(s[st.pop2].args).toMatchObject({ top: 0, atop: 2, ai: 1 });
-		expect(s[st.pop5].args).toMatchObject({ top: 3, atop: 4, ai: 3 });
-		expect(s[st.answer5].args).toMatchObject({ p: 2, ap: 1 });
+		expect(s[st.pop3].args).toMatchObject({ top: 1, atop: 2, ai: 1 });
+		expect(s[st.pop6].args).toMatchObject({ top: 4, atop: 4, ai: 3 });
+		expect(s[st.answer6].args).toMatchObject({ p: 3, ap: 1 });
 	});
 	test('overview rows', () => {
 		const o = overview('en');
-		expect(o.rows[1].values).toEqual([-1, 0, -1, 2, 3, 2, 2, 6]);
-		expect(o.rows[2].values).toEqual([2, 2, 'stays', 5, 5, 6, 'stays', 'stays']);
+		expect(o.rows[1].values).toEqual([0, 1, 0, 3, 4, 3, 3, 7]);
+		expect(o.rows[2].values).toEqual([3, 3, 'stays', 6, 6, 7, 'stays', 'stays']);
 		expect(overview('vi').rows[2].values.filter((v) => typeof v === 'string').length).toBe(3);
 	});
 	test('deque figures: 1 3 -1 -3 5 3 6 7, k = 3', () => {
@@ -58,12 +59,12 @@ describe('numbers printed on the page', () => {
 		expect(s[d.emit6].args).toMatchObject({ min: 3, front: 5, lo: 4 });
 		expect(s[d.done].state.rows[2].values).toEqual([-1, -3, -3, -3, 3, 3]);
 	});
-	test('counterexample: true answer 1 (value 5), stack answers 0 (value 1)', () => {
-		const a = [1, 5, 6]; // after deleting a[2] = 3 and appending 6
-		expect(bruteNearestSmaller(a)[2]).toBe(1);
+	test('counterexample: true answer index 2 (value 5), stack answers index 1 (value 1)', () => {
+		const a = [1, 5, 6]; // a[1..3] after deleting a[3] = 3 and appending 6
+		expect(bruteNearestSmaller(a)[2]).toBe(2);
 		const f = nsvFacts([1, 5, 3]);
-		expect(f.stackAfter[2]).toEqual([0, 2]);
-		expect(f.poppedBy[1]).toBe(2);
+		expect(f.stackAfter[2]).toEqual([1, 3]);
+		expect(f.poppedBy[1]).toBe(3); // index 2 popped by index 3
 		expect(counterexample('en').rows[1].values).toEqual([1]);
 	});
 });
@@ -83,20 +84,20 @@ describe('other numbers in the prose', () => {
 			return { L, R };
 		});
 	test('guided exercise and check yourself', () => {
-		expect(nsvFacts([3, 3, 3, 1, 3])).toMatchObject({ prev: [-1, -1, -1, -1, 3], pops: 3 });
+		expect(nsvFacts([3, 3, 3, 1, 3])).toMatchObject({ prev: [0, 0, 0, 0, 4], pops: 3 });
 		expect(nsvFacts([1, 2, 3, 4, 5, 6]).pops).toBe(0);
 		expect(nsvFacts([6, 5, 4, 3, 2, 1]).pops).toBe(5);
 		expect(nsvFacts([5, 4, 3, 2, 1])).toMatchObject({ pops: 4 });
-		expect(nsvFacts([5, 4, 3, 2, 1]).stackAfter[4]).toEqual([4]);
+		expect(nsvFacts([5, 4, 3, 2, 1]).stackAfter[4]).toEqual([5]);
 		const f = nsvFacts([3, 1, 4, 1, 5]);
-		expect(f.prev).toEqual([-1, -1, 1, -1, 3]);
-		expect(f.stackAfter[4]).toEqual([3, 4]);
-		expect(bruteNearestSmaller([4, 4])).toEqual([-1, -1]);
-		expect(bruteNearestSmaller([3, 1])).toEqual([-1, -1]);
+		expect(f.prev).toEqual([0, 0, 2, 0, 4]);
+		expect(f.stackAfter[4]).toEqual([4, 5]);
+		expect(bruteNearestSmaller([4, 4])).toEqual([0, 0]);
+		expect(bruteNearestSmaller([3, 1])).toEqual([0, 0]);
 	});
 	test('variants', () => {
-		// next strictly smaller of [3, 3, 1] index 0 is 2; the >= scan pops index 0 at 1
-		expect(nsvFacts([3, 3, 1]).poppedBy[0]).toBe(1);
+		// next strictly smaller of a[1..3] = [3, 3, 1] at index 1 is 3; the >= scan pops index 1 at index 2
+		expect(nsvFacts([3, 3, 1]).poppedBy[0]).toBe(2);
 		// histogram
 		const h = [2, 4, 4, 3, 2];
 		const b = bounds(h, true, true);

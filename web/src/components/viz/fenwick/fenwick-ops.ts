@@ -2,9 +2,8 @@
  * Model of the Fenwick page: the template's `struct Fenwick` (templates/data-structures/fenwick-point-prefix.cpp)
  * run on an array and a list of operations, drawn by the array-pointers engine. The responsibility range
  * (i − lowbit(i), i] of every bit[i] the loop touches is a bracket over the array row; the `bit` row below
- * carries the `idx` pointer. Operations use the template's 0-based inclusive public API: `?r` = sum_prefix(r)
- * (a[0..r]), `?l..r` = sum_range(l, r) (two prefix walks), `i+d` / `i-d` = add(i, ±d), `i=u` set (an add of
- * u − a[i]). Inside, every walk starts at the 1-based tree position idx = public index + 1. figures.ts picks steps for the page; the page's
+ * carries the `idx` pointer. Operations: `?r` prefix sum, `?l..r` range sum (two prefix walks), `i+d` / `i-d`
+ * point add, `i=u` set (an add of u − a[i]). figures.ts picks steps for the page; the page's
  * figures and the interactive player use the same generator.
  *
  * The older bespoke FenwickViz.svelte (fenwick.ts) is kept as the GUIDE's reference implementation.
@@ -19,8 +18,6 @@ import type { Lang, Messages, Step } from '../kit/types';
 export const FW_CODE = extractBlock(template, 'struct Fenwick {');
 export const L = lineTable(FW_CODE, {
 	add: 'void add(int idx, long long delta) {',
-	upShift: 'public 0-based index -> tree position',
-	qShift: 'tree position: the prefix is',
 	upLoop: 'for (; idx <= n; idx += idx & -idx) {',
 	upBody: 'bit[idx] += delta;',
 	qInit: 'long long result = 0;',
@@ -63,10 +60,10 @@ export interface FwInput {
 export const EXAMPLE: FwInput = {
 	a: [2, 1, 3, 4, 5, 1, 2, 6],
 	ops: [
-		{ kind: 'prefix', r: 6 },
-		{ kind: 'add', i: 4, d: 3 },
-		{ kind: 'prefix', r: 6 },
-		{ kind: 'range', l: 2, r: 6 },
+		{ kind: 'prefix', r: 7 },
+		{ kind: 'add', i: 5, d: 3 },
+		{ kind: 'prefix', r: 7 },
+		{ kind: 'range', l: 3, r: 7 },
 	],
 };
 
@@ -84,11 +81,11 @@ export function opText(op: Op): string {
 }
 
 const text = {
-	en: { a: 'a[0..n−1], bracket bit[p] = a[p − lowbit(p) .. p − 1]', bit: 'bit[1..n] (1-based tree positions)', cur: 'block being used now', used: 'block already used', covered: 'cells already summed', changed: 'changed cell', touched: 'bit[] cell touched' },
-	vi: { a: 'a[0..n−1], ngoặc bit[p] = a[p − lowbit(p) .. p − 1]', bit: 'bit[1..n] (vị trí trong cây, từ 1)', cur: 'khối đang dùng', used: 'khối đã dùng', covered: 'ô đã được cộng', changed: 'ô vừa thay đổi', touched: 'ô bit[] đã đụng tới' },
+	en: { a: 'a[1..n], brackets = (idx − lowbit, idx]', bit: 'bit[1..n]', cur: 'block being used now', used: 'block already used', covered: 'cells already summed', changed: 'changed cell', touched: 'bit[] cell touched' },
+	vi: { a: 'a[1..n], ngoặc = (idx − lowbit, idx]', bit: 'bit[1..n]', cur: 'khối đang dùng', used: 'khối đã dùng', covered: 'ô đã được cộng', changed: 'ô vừa thay đổi', touched: 'ô bit[] đã đụng tới' },
 } satisfies Record<Lang, Record<string, string>>;
 
-/** Inclusive 0-based column range of the block of bit[k] (tree position k) over the 0-based array row: a[k − lowbit(k) .. k − 1]. */
+/** Inclusive 0-based column range of the block of bit[k] over the array row. */
 const block = (k: number): ApBracket => ({ from: k - lowbit(k), to: k - 1, label: `bit[${k}]` });
 
 /** Static frame with every block of an array of length n (the overview figure). */
@@ -97,7 +94,7 @@ export function blocksFrame(a: number[], lang: Lang): ApFrame {
 	const n = a.length;
 	return {
 		rows: [
-			{ title: text[lang].a, values: [...a], indexBase: 0, brackets: Array.from({ length: n }, (_, k) => block(k + 1)) },
+			{ title: text[lang].a, values: [...a], indexBase: 1, brackets: Array.from({ length: n }, (_, k) => block(k + 1)) },
 			{ title: text[lang].bit, values: bit.slice(1), indexBase: 1 },
 		],
 	};
@@ -133,7 +130,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 		const idxShown = v.idx !== undefined && v.idx >= 1 && v.idx <= n;
 		return {
 			rows: [
-				{ title: t.a, values: a.slice(1), indexBase: 0, marks: aMarks, brackets },
+				{ title: t.a, values: a.slice(1), indexBase: 1, marks: aMarks, brackets },
 				{ title: t.bit, values: bit.slice(1), indexBase: 1, marks: bMarks, pointers: idxShown ? [{ at: v.idx! - 1, label: 'idx', mark: 'active' }] : [] },
 			],
 			stats: [
@@ -151,11 +148,10 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 
 	yield { state: frame({ mode: 'none' }), line: L.ctor, msg: 'init', vars: { n }, args: { n } };
 
-	function* prefix(pub: number, op: string, part: '' | 'R' | 'L'): Generator<Step<ApFrame>, number> {
-		const r = pub + 1; // tree position after ++idx
+	function* prefix(r: number, op: string, part: '' | 'R' | 'L'): Generator<Step<ApFrame>, number> {
 		let result = 0;
 		const used: number[] = [];
-		yield { state: frame({ mode: 'query', idx: r, result }), line: L.qShift, msg: `q.start${part}`, vars: { idx: r, result }, args: { op, r: pub, p: r } };
+		yield { state: frame({ mode: 'query', idx: r, result }), line: L.qInit, msg: `q.start${part}`, vars: { idx: r, result }, args: { op, r } };
 		for (let k = r; k > 0; k -= lowbit(k)) {
 			used.push(k);
 			result += bit[k];
@@ -165,7 +161,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 				line: L.qBody,
 				msg: next > 0 ? 'q.add' : 'q.last',
 				vars: { idx: k, 'idx & -idx': lowbit(k), [`bit[${k}]`]: bit[k], result },
-				args: { op, k, kb: binary(k), low: lowbit(k), from: next, to: k - 1, bk: bit[k], result, next, r: pub },
+				args: { op, k, kb: binary(k), low: lowbit(k), from: next + 1, bk: bit[k], result, next, r },
 			};
 		}
 		yield {
@@ -173,16 +169,15 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			line: L.qRet,
 			msg: r > 0 ? `q.done${part}` : 'q.zero',
 			vars: { result },
-			args: { op, r: pub, len: r, result, count: used.length, path: used.join(', ') },
+			args: { op, r, result, count: used.length, path: used.join(', ') },
 		};
 		return result;
 	}
 
-	function* add(pub: number, d: number, op: string): Generator<Step<ApFrame>> {
-		const i = pub + 1; // tree position after ++idx
+	function* add(i: number, d: number, op: string): Generator<Step<ApFrame>> {
 		a[i] += d;
 		const used: number[] = [];
-		yield { state: frame({ mode: 'update', changed: i, result: d }), line: L.upShift, msg: 'u.start', vars: { idx: i, delta: d }, args: { op, i: pub, p: i, d, ai: a[i] } };
+		yield { state: frame({ mode: 'update', changed: i, result: d }), line: L.add, msg: 'u.start', vars: { idx: i, delta: d }, args: { op, i, d, ai: a[i] } };
 		for (let k = i; k <= n; k += lowbit(k)) {
 			used.push(k);
 			bit[k] += d;
@@ -192,7 +187,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 				line: L.upBody,
 				msg: next <= n ? 'u.add' : 'u.last',
 				vars: { idx: k, 'idx & -idx': lowbit(k), [`bit[${k}]`]: bit[k] },
-				args: { op, i: pub, p: i, k, kb: binary(k), low: lowbit(k), from: k - lowbit(k), to: k - 1, bk: bit[k], d, next, n },
+				args: { op, i, k, kb: binary(k), low: lowbit(k), from: k - lowbit(k) + 1, bk: bit[k], d, next, n },
 			};
 		}
 		yield {
@@ -200,7 +195,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			line: L.upLoop,
 			msg: 'u.done',
 			vars: { delta: d },
-			args: { op, i: pub, p: i, count: used.length, path: used.join(', ') },
+			args: { op, i, count: used.length, path: used.join(', ') },
 		};
 	}
 
@@ -211,7 +206,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			const right = yield* prefix(o.r, op, 'R');
 			const left = yield* prefix(o.l - 1, op, 'L');
 			yield {
-				state: frame({ mode: 'query', covered: [o.l + 1, o.r + 1], result: right - left }),
+				state: frame({ mode: 'query', covered: [o.l, o.r], result: right - left }),
 				line: L.range,
 				msg: 'r.done',
 				vars: { [`sum_prefix(${o.r})`]: right, [`sum_prefix(${o.l - 1})`]: left, result: right - left },
@@ -219,13 +214,13 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			};
 		} else if (o.kind === 'add') yield* add(o.i, o.d, op);
 		else {
-			const d = o.u - a[o.i + 1];
+			const d = o.u - a[o.i];
 			yield {
-				state: frame({ mode: 'update', changed: o.i + 1, result: d }),
+				state: frame({ mode: 'update', changed: o.i, result: d }),
 				line: L.add,
 				msg: 'set',
-				vars: { [`a[${o.i}]`]: a[o.i + 1], u: o.u, delta: d },
-				args: { op, i: o.i, u: o.u, old: a[o.i + 1], d },
+				vars: { [`a[${o.i}]`]: a[o.i], u: o.u, delta: d },
+				args: { op, i: o.i, u: o.u, old: a[o.i], d },
 			};
 			yield* add(o.i, d, op);
 		}
@@ -236,47 +231,47 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 export const messages: Messages = {
 	en: {
 		init: 'n = {n}. bit[i] holds the sum of a over (i − lowbit(i), i], the block of length lowbit(i) that ends at i. The table is built by n calls of add.',
-		'q.start': '{op}: sum_prefix({r}) = a[0] + … + a[{r}]. result = 0, and ++idx turns the 0-based {r} into the tree position idx = {p}.',
-		'q.startR': '{op}: a range sum is sum_prefix(r) − sum_prefix(l − 1). First sum_prefix({r}): result = 0, ++idx gives idx = {p}.',
-		'q.startL': '{op}: now sum_prefix({r}), the part to subtract; ++idx gives idx = {p}.',
-		'q.add': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} is the sum of a[{from}..{to}]. result = {result}. Remove the lowest 1: idx = {k} − {low} = {next}.',
-		'q.last': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} covers a[{from}..{to}]. result = {result}. idx − lowbit = 0: the blocks cover all of a[0..{r}].',
-		'q.done': 'sum_prefix({r}) = {result}: {count} blocks (bit[{path}]) instead of {len} cells.',
+		'q.start': '{op}: sum_prefix({r}) starts with result = 0 and idx = {r}.',
+		'q.startR': '{op}: a range sum is sum_prefix(r) − sum_prefix(l − 1). First sum_prefix({r}): result = 0, idx = {r}.',
+		'q.startL': '{op}: now sum_prefix({r}), the part to subtract.',
+		'q.add': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} is the sum of a[{from}..{k}]. result = {result}. Remove the lowest 1: idx = {k} − {low} = {next}.',
+		'q.last': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} covers a[{from}..{k}]. result = {result}. idx − lowbit = 0: the blocks cover all of [1, {r}].',
+		'q.done': 'sum_prefix({r}) = {result}: {count} blocks (bit[{path}]) instead of {r} cells.',
 		'q.doneR': 'sum_prefix({r}) = {result}, from bit[{path}].',
 		'q.doneL': 'sum_prefix({r}) = {result}, from bit[{path}].',
-		'q.zero': 'sum_prefix({r}): ++idx gives idx = 0, the empty prefix, so the result is 0 and the loop does not run.',
+		'q.zero': 'idx = 0: the empty prefix, sum_prefix(0) = 0; the loop does not run.',
 		'r.done': '{op}: sum_prefix({r}) − sum_prefix({lm}) = {right} − {left} = {result}, the sum of a[{l}..{r}].',
 		set: '{op}: the tree can only add, so "set a[{i}] = {u}" becomes add({i}, {u} − {old}) = add({i}, {d}).',
-		'u.start': '{op}: add({i}, {d}). a[{i}] is now {ai}; ++idx gives the tree position {p}, and every block that contains it must change by {d}.',
-		'u.add': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{to}], which contains a[{i}]; bit[{k}] += {d} → {bk}. Add the lowest 1: idx = {k} + {low} = {next}.',
-		'u.last': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{to}]; bit[{k}] += {d} → {bk}. idx + lowbit = {next} > n = {n}: stop.',
-		'u.done': 'add({i}) touched {count} cells, bit[{path}]: exactly the blocks that contain a[{i}] (tree position {p}).',
+		'u.start': '{op}: add({i}, {d}). a[{i}] is now {ai}; every block that contains position {i} must change by {d}.',
+		'u.add': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{k}], which contains {i}; bit[{k}] += {d} → {bk}. Add the lowest 1: idx = {k} + {low} = {next}.',
+		'u.last': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{k}]; bit[{k}] += {d} → {bk}. idx + lowbit = {next} > n = {n}: stop.',
+		'u.done': 'add({i}) touched {count} cells, bit[{path}]: exactly the blocks that contain position {i}.',
 		done: 'Done: {ops} operations, each walking at most ⌊log₂ n⌋ + 1 cells of bit.',
 	},
 	vi: {
 		init: 'n = {n}. bit[i] giữ tổng của a trên (i − lowbit(i), i], khối độ dài lowbit(i) kết thúc ở i. Bảng được dựng bằng n lần gọi add.',
-		'q.start': '{op}: sum_prefix({r}) = a[0] + … + a[{r}]. result = 0, và ++idx đổi chỉ số {r} (từ 0) thành vị trí trong cây idx = {p}.',
-		'q.startR': '{op}: tổng đoạn là sum_prefix(r) − sum_prefix(l − 1). Trước hết sum_prefix({r}): result = 0, ++idx cho idx = {p}.',
-		'q.startL': '{op}: giờ đến sum_prefix({r}), phần cần trừ đi; ++idx cho idx = {p}.',
-		'q.add': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} là tổng a[{from}..{to}]. result = {result}. Xóa bit 1 thấp nhất: idx = {k} − {low} = {next}.',
-		'q.last': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} phủ a[{from}..{to}]. result = {result}. idx − lowbit = 0: các khối đã phủ hết a[0..{r}].',
-		'q.done': 'sum_prefix({r}) = {result}: {count} khối (bit[{path}]) thay vì {len} ô.',
+		'q.start': '{op}: sum_prefix({r}) bắt đầu với result = 0 và idx = {r}.',
+		'q.startR': '{op}: tổng đoạn là sum_prefix(r) − sum_prefix(l − 1). Trước hết sum_prefix({r}): result = 0, idx = {r}.',
+		'q.startL': '{op}: giờ đến sum_prefix({r}), phần cần trừ đi.',
+		'q.add': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} là tổng a[{from}..{k}]. result = {result}. Xóa bit 1 thấp nhất: idx = {k} − {low} = {next}.',
+		'q.last': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} phủ a[{from}..{k}]. result = {result}. idx − lowbit = 0: các khối đã phủ hết [1, {r}].',
+		'q.done': 'sum_prefix({r}) = {result}: {count} khối (bit[{path}]) thay vì {r} ô.',
 		'q.doneR': 'sum_prefix({r}) = {result}, từ bit[{path}].',
 		'q.doneL': 'sum_prefix({r}) = {result}, từ bit[{path}].',
-		'q.zero': 'sum_prefix({r}): ++idx cho idx = 0, tiền tố rỗng, nên kết quả là 0 và vòng lặp không chạy.',
+		'q.zero': 'idx = 0: tiền tố rỗng, sum_prefix(0) = 0; vòng lặp không chạy.',
 		'r.done': '{op}: sum_prefix({r}) − sum_prefix({lm}) = {right} − {left} = {result}, tổng của a[{l}..{r}].',
 		set: '{op}: cây chỉ biết cộng, nên "gán a[{i}] = {u}" thành add({i}, {u} − {old}) = add({i}, {d}).',
-		'u.start': '{op}: add({i}, {d}). a[{i}] giờ là {ai}; ++idx cho vị trí trong cây {p}, và mọi khối chứa nó phải thay đổi {d}.',
-		'u.add': 'idx = {k} = {kb}₂: bit[{k}] phủ a[{from}..{to}], đoạn này chứa a[{i}]; bit[{k}] += {d} → {bk}. Cộng bit 1 thấp nhất: idx = {k} + {low} = {next}.',
-		'u.last': 'idx = {k} = {kb}₂: bit[{k}] phủ a[{from}..{to}]; bit[{k}] += {d} → {bk}. idx + lowbit = {next} > n = {n}: dừng.',
-		'u.done': 'add({i}) đã đụng tới {count} ô, bit[{path}]: đúng các khối chứa a[{i}] (vị trí {p} trong cây).',
+		'u.start': '{op}: add({i}, {d}). a[{i}] giờ là {ai}; mọi khối chứa vị trí {i} phải thay đổi {d}.',
+		'u.add': 'idx = {k} = {kb}₂: bit[{k}] phủ a[{from}..{k}], đoạn này chứa {i}; bit[{k}] += {d} → {bk}. Cộng bit 1 thấp nhất: idx = {k} + {low} = {next}.',
+		'u.last': 'idx = {k} = {kb}₂: bit[{k}] phủ a[{from}..{k}]; bit[{k}] += {d} → {bk}. idx + lowbit = {next} > n = {n}: dừng.',
+		'u.done': 'add({i}) đã đụng tới {count} ô, bit[{path}]: đúng các khối chứa vị trí {i}.',
 		done: 'Xong: {ops} thao tác, mỗi thao tác đi qua tối đa ⌊log₂ n⌋ + 1 ô của bit.',
 	},
 };
 
 export const errors: Messages = {
-	en: { ...apErrors.en, ops: 'Operations (0-based, inclusive): ?r, ?l..r, i+d, i-d or i=u with 0 ≤ l ≤ r < n, 0 ≤ i < n, |d|, |u| ≤ 99; at most 8.' },
-	vi: { ...apErrors.vi, ops: 'Thao tác (từ 0, đoạn đóng): ?r, ?l..r, i+d, i-d hoặc i=u với 0 ≤ l ≤ r < n, 0 ≤ i < n, |d|, |u| ≤ 99; tối đa 8 thao tác.' },
+	en: { ...apErrors.en, ops: 'Operations: ?r, ?l..r, i+d, i-d or i=u with 1 ≤ l ≤ r ≤ n, 1 ≤ i ≤ n, |d|, |u| ≤ 99; at most 8.' },
+	vi: { ...apErrors.vi, ops: 'Thao tác: ?r, ?l..r, i+d, i-d hoặc i=u với 1 ≤ l ≤ r ≤ n, 1 ≤ i ≤ n, |d|, |u| ≤ 99; tối đa 8 thao tác.' },
 };
 
 export function parseOps(raw: string, n: number): Op[] | null {
@@ -291,9 +286,9 @@ export function parseOps(raw: string, n: number): Op[] | null {
 	}
 	if (ops.length > 8) return null;
 	for (const o of ops) {
-		if (o.kind === 'prefix' && !(o.r >= 0 && o.r < n)) return null;
-		if (o.kind === 'range' && !(o.l >= 0 && o.l <= o.r && o.r < n)) return null;
-		if ((o.kind === 'add' || o.kind === 'set') && !(o.i >= 0 && o.i < n)) return null;
+		if (o.kind === 'prefix' && !(o.r >= 1 && o.r <= n)) return null;
+		if (o.kind === 'range' && !(o.l >= 1 && o.l <= o.r && o.r <= n)) return null;
+		if ((o.kind === 'add' || o.kind === 'set') && !(o.i >= 1 && o.i <= n)) return null;
 		if (o.kind === 'add' && Math.abs(o.d) > 99) return null;
 		if (o.kind === 'set' && Math.abs(o.u) > 99) return null;
 	}
@@ -306,8 +301,8 @@ export const fenwickDemo: EngineDemo<FwInput, ApFrame> = {
 	messages,
 	errors,
 	fields: [
-		{ key: 'a', label: { en: 'Array a[0..n−1]', vi: 'Mảng a[0..n−1]' }, hint: { en: '1–16 integers in -99..99', vi: '1–16 số nguyên trong -99..99' } },
-		{ key: 'ops', label: { en: 'Operations', vi: 'Thao tác' }, hint: { en: '?r, ?l..r, i+d, i=u (0-based)', vi: '?r, ?l..r, i+d, i=u (từ 0)' } },
+		{ key: 'a', label: { en: 'Array a[1..n]', vi: 'Mảng a[1..n]' }, hint: { en: '1–16 integers in -99..99', vi: '1–16 số nguyên trong -99..99' } },
+		{ key: 'ops', label: { en: 'Operations', vi: 'Thao tác' }, hint: { en: '?r, ?l..r, i+d, i=u', vi: '?r, ?l..r, i+d, i=u' } },
 	],
 	example: EXAMPLE,
 	random: (rnd) => {
@@ -317,11 +312,11 @@ export const fenwickDemo: EngineDemo<FwInput, ApFrame> = {
 		const count = randInt(rnd, 2, 4);
 		for (let k = 0; k < count; k++) {
 			const kind = randInt(rnd, 0, 2);
-			if (kind === 0) ops.push({ kind: 'prefix', r: randInt(rnd, 0, n - 1) });
-			else if (kind === 1) ops.push({ kind: 'add', i: randInt(rnd, 0, n - 1), d: randInt(rnd, 1, 9) });
+			if (kind === 0) ops.push({ kind: 'prefix', r: randInt(rnd, 1, n) });
+			else if (kind === 1) ops.push({ kind: 'add', i: randInt(rnd, 1, n), d: randInt(rnd, 1, 9) });
 			else {
-				const l = randInt(rnd, 0, n - 1);
-				ops.push({ kind: 'range', l, r: randInt(rnd, l, n - 1) });
+				const l = randInt(rnd, 1, n);
+				ops.push({ kind: 'range', l, r: randInt(rnd, l, n) });
 			}
 		}
 		return { a, ops };

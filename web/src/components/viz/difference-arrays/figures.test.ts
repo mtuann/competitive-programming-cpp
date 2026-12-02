@@ -40,6 +40,9 @@ describe('difference-arrays figures', () => {
 		expect(d[2]).toEqual([1, 2, 0, -1, -2, 0, 0]);
 		expect(d[3]).toEqual([1, 2, 0, 3, -2, 0, -4]);
 		expect(updateSteps('vi')).toHaveLength(3);
+		expect(updateSteps('en')[0].title).toBe('diff after update 1: add 2 to a[2..4]');
+		expect(rebuildRows()[0].i).toBe(1);
+		expect(overview('en').diff.pointers.map((p) => p.label)).toEqual(['l = 3', 'r + 1 = 7']);
 		const rows = rebuildRows();
 		expect(rows.map((r) => r.after)).toEqual([1, 3, 3, 6, 4, 4]);
 		expect(rows.map((r) => r.text)).toEqual(['0 + 1 = 1', '1 + 2 = 3', '3 + 0 = 3', '3 + 3 = 6', '6 − 2 = 4', '4 + 0 = 4']);
@@ -57,6 +60,7 @@ describe('difference-arrays figures', () => {
 		expect(c.wrongValues).toEqual([0, 1, 1, 1]);
 		expect(c.rightValues).toEqual([0, 1, 1, 0]);
 		expect(maxCounter()).toEqual([5, 5, 3]);
+		expect(c.wrong.title).toBe('only diff[l] += 1: prefix sums of the marks');
 	});
 
 	it('guided exercise answers', () => {
@@ -91,11 +95,11 @@ describe('difference-arrays figures', () => {
 	});
 
 	it('2D pitfall: without the fourth corner', () => {
-		expect(grid2D('en', 2, 2, 0, 0, 0, 0, 1).Gvalues).toEqual([
+		expect(grid2D('en', 2, 2, 1, 1, 1, 1, 1).Gvalues).toEqual([
 			[1, 0],
 			[0, 0],
 		]);
-		expect(grid2D('en', 2, 2, 0, 0, 0, 0, 1, false).Gvalues).toEqual([
+		expect(grid2D('en', 2, 2, 1, 1, 1, 1, 1, false).Gvalues).toEqual([
 			[1, 0],
 			[0, -1],
 		]);
@@ -108,8 +112,8 @@ describe('difference-arrays figures', () => {
 			const n = 1 + rand(10);
 			const start = Array.from({ length: n }, () => rand(21) - 10);
 			const updates = Array.from({ length: rand(5) }, () => {
-				const l = rand(n);
-				return { l, r: l + rand(n - l), x: rand(21) - 10 };
+				const l = 1 + rand(n);
+				return { l, r: l + rand(n - l + 1), x: rand(21) - 10 };
 			});
 			expect(rebuilt(n, updates, start)).toEqual(bruteForce(start, updates));
 		}

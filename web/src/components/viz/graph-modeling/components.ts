@@ -1,7 +1,7 @@
 /**
  * graph-algo definition: components and representatives of CSES Building Roads
- * (solutions/graphs/graph-modeling/buildingroads.cpp). The player numbers vertices from 0; the solution
- * numbers cities from 1 (city = vertex + 1).
+ * (solutions/graphs/graph-modeling/buildingroads.cpp). Cities are vertices 1..n, as in the solution: the engine
+ * shows labels 1..n (`base: 1`) and every message, panel and result below prints v + 1 for the engine's 0-based id v.
  */
 import source from '../../../../../solutions/graphs/graph-modeling/buildingroads.cpp?raw';
 import { extractBlock, lineTable } from '../kit/stepper/code';
@@ -41,12 +41,12 @@ export function* compSteps(g: GraphInput): Generator<GAStep> {
 	const stack: number[] = [];
 	const c = new Canvas(g);
 	const panels = (): Panel[] => [
-		{ kind: 'stack', title: 'stack', items: [...stack], marks: stack.map(() => 'candidate') },
-		{ kind: 'array', title: 'representatives', values: [...reps] },
+		{ kind: 'stack', title: 'stack', items: stack.map((v) => v + 1), marks: stack.map(() => 'candidate') },
+		{ kind: 'array', title: 'representatives', values: reps.map((v) => v + 1) },
 	];
 	for (let s = 0; s < g.n; s += 1) {
 		if (seen[s]) {
-			yield c.step('skip', { line: L.skip, args: { s }, nodeMarks: { [s]: 'muted' }, panels: panels() });
+			yield c.step('skip', { line: L.skip, args: { s: s + 1 }, nodeMarks: { [s]: 'muted' }, panels: panels() });
 			continue;
 		}
 		reps.push(s);
@@ -54,7 +54,7 @@ export function* compSteps(g: GraphInput): Generator<GAStep> {
 		stack.push(s);
 		c.mark[s] = 'candidate';
 		c.sub[s] = `C${reps.length}`;
-		yield c.step('rep', { line: L.rep, vars: { start: s }, args: { s }, nodeMarks: { [s]: 'active' }, panels: panels() });
+		yield c.step('rep', { line: L.rep, vars: { start: s + 1 }, args: { s: s + 1 }, nodeMarks: { [s]: 'active' }, panels: panels() });
 		while (stack.length) {
 			const u = stack.pop()!;
 			const em: Record<number, 'active'> = {};
@@ -70,16 +70,16 @@ export function* compSteps(g: GraphInput): Generator<GAStep> {
 				em[id] = 'active';
 			}
 			c.mark[u] = 'active';
-			yield c.step(list.length ? 'pop' : 'leaf', { line: list.length ? L.push : L.pop, args: { u, list: list.join(', ') }, edgeMarks: em, panels: panels() });
+			yield c.step(list.length ? 'pop' : 'leaf', { line: list.length ? L.push : L.pop, args: { u: u + 1, list: list.map((v) => v + 1).join(', ') }, edgeMarks: em, panels: panels() });
 			c.mark[u] = 'visited';
 		}
 		for (let v = 0; v < g.n; v += 1) if (c.sub[v] === `C${reps.length}`) c.mark[v] = 'done';
 	}
 	yield c.step('done', {
 		line: L.out,
-		args: { c: reps.length, k: Math.max(0, reps.length - 1), reps: reps.join(' – ') },
+		args: { c: reps.length, k: Math.max(0, reps.length - 1), reps: reps.map((v) => v + 1).join(' – ') },
 		panels: panels(),
-		result: { reps: [...reps], k: Math.max(0, reps.length - 1) },
+		result: { reps: reps.map((v) => v + 1), k: Math.max(0, reps.length - 1) },
 	});
 }
 
@@ -104,6 +104,7 @@ export const compDef: GraphAlgoDef = {
 	directed: false,
 	weighted: false,
 	layout: 'circle',
+	base: 1,
 	example: compExample,
 	legend: [
 		{ mark: 'active', label: { en: 'vertex being processed', vi: 'đỉnh đang xử lý' } },

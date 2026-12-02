@@ -11,7 +11,7 @@
 //   3. one cycle through all planets (every answer n)
 //   4. a path into a self-loop (answers n, n - 1, ..., 1)
 //   5. a path into a cycle of 2, entered from the far end
-//   6. the page's worked example (tail 0 -> 1 -> 2, cycle 2 -> 3 -> 4 -> 5 -> 6, planet 7 -> 1)
+//   6. the page's worked example (tail 1 -> 2 -> 3, cycle 3 -> 4 -> 5 -> 6 -> 7, planet 8 -> 2)
 //   7. two separate cycles with trees hanging off both
 //   8. the CSES sample (5 planets)
 #include <cstdlib>

@@ -47,6 +47,14 @@ describe('parseTree', () => {
 		expect(e.ok && e.tree.parent).toEqual([-1, 0, 0, 1]);
 		for (const t of trees(5)) expect(parseTree(formatTree(t))).toEqual({ ok: true, tree: t });
 	});
+	it('reads and writes 1-based labels with base 1 (root parent 0)', () => {
+		expect(parseTree('0 1 1 2', undefined, 1)).toEqual({ ok: true, tree: { n: 4, parent: [-1, 0, 0, 1], root: 0 } });
+		const e = parseTree('1-2 3-1 2-4', undefined, 1);
+		expect(e.ok && e.tree.parent).toEqual([-1, 0, 0, 1]);
+		for (const t of trees(5)) expect(parseTree(formatTree(t, 1), undefined, 1)).toEqual({ ok: true, tree: t });
+		expect(formatTree({ n: 3, parent: [-1, 0, 0], root: 0 }, 1)).toBe('0 1 1');
+		for (const bad of ['-1 1 1', '0 0 1', '0 1 5', '0-1 1-2', '1-16']) expect(parseTree(bad, undefined, 1).ok, bad).toBe(false);
+	});
 	it('rejects non-trees with messages in both languages', () => {
 		for (const bad of ['', '-1 -1', '-1 5', '1 2 0 -1 x', '-1 2 1', '0-1 1-2 2-0', '0-1 2-3 4-5 3-4 0-1', '0-1 2-3 1-2 4-4', '0-1 0-2 3-4 4-5 3-5', '0-20', Array(16).fill(0).map((_, i) => i - 1).join(' ')]) {
 			const r = parseTree(bad);

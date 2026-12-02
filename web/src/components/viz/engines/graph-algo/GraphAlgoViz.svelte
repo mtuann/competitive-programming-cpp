@@ -16,12 +16,13 @@
 
 	const labels = $derived(playerLabels[lang]);
 	const L = $derived(engineLabels[lang]);
-	const parseOpt = $derived({ directed: def.directed, weighted: def.weighted, weightRange: def.weightRange });
+	const base = $derived(def.base ?? 0);
+	const parseOpt = $derived({ directed: def.directed, weighted: def.weighted, weightRange: def.weightRange, base });
 
 	// svelte-ignore state_referenced_locally
 	let input = $state<GraphInput>(def.example);
 	// svelte-ignore state_referenced_locally
-	let text = $state(formatGraph(def.example));
+	let text = $state(formatGraph(def.example, def.base ?? 0));
 	// svelte-ignore state_referenced_locally
 	let sel = $state<Record<string, number>>(Object.fromEntries((def.selectors ?? []).map((s) => [s.id, s.default ?? 0])));
 	let error = $state<InputError | null>(null);
@@ -61,17 +62,17 @@
 			}
 		}
 		input = g;
-		text = formatGraph(g);
+		text = formatGraph(g, base);
 		error = null;
 	}
 	function example() {
 		input = def.example;
-		text = formatGraph(def.example);
+		text = formatGraph(def.example, base);
 		error = null;
 	}
 
 	/** Share link (A1 stepper format `#ga-<key>=<input>~<step>`); input = edges|selectors, e.g. "0-1:4 0-2:1|0". */
-	const hashInput = $derived(`${formatGraph(input)}|${(def.selectors ?? []).map((s) => clamped[s.id]).join(',')}`);
+	const hashInput = $derived(`${formatGraph(input, base)}|${(def.selectors ?? []).map((s) => clamped[s.id]).join(',')}`);
 	function restore(raw: string) {
 		if (!raw) return;
 		const [g, s] = raw.split('|');
@@ -87,7 +88,7 @@
 			if (Number.isInteger(v) && v >= 0 && v < graph.n) next[d.id] = v;
 		});
 		input = graph;
-		text = formatGraph(graph);
+		text = formatGraph(graph, base);
 		sel = next;
 	}
 </script>
@@ -98,7 +99,7 @@
 				<label class="cpv-field narrow">
 					<span>{tr(s.label, lang)}</span>
 					<select value={clamped[s.id]} onchange={(e) => (sel = { ...sel, [s.id]: Number((e.currentTarget as HTMLSelectElement).value) })}>
-						{#each Array.from({ length: input.n }, (_, v) => v) as v}<option value={v}>{v}</option>{/each}
+						{#each Array.from({ length: input.n }, (_, v) => v) as v}<option value={v}>{v + base}</option>{/each}
 					</select>
 				</label>
 			{/each}
@@ -115,6 +116,6 @@
 		{/snippet}
 
 		{#snippet visual(s: GAState)}
-			<GraphAlgoStage state={s} {input} {layout} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} />
+			<GraphAlgoStage state={s} {input} {layout} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} {base} />
 		{/snippet}
 </StepPlayer>

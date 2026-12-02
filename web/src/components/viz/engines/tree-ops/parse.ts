@@ -9,20 +9,23 @@ const fail = (error: InputError): TreeParseResult => ({ ok: false, error });
 /**
  * Parses a rooted tree, either as a parent array ("-1 0 0 1 1", the root has -1) or as an edge list
  * ("0-1 0-2 1-3", rooted at 0). Errors come back in both page languages; nothing throws.
+ * With `base = 1` the text uses labels 1..n and the root's parent is 0 ("0 1 1 2", edges "1-2 1-3" rooted at 1);
+ * the returned tree is always 0-based inside.
  */
-export function parseTree(text: string, maxN = MAX_TREE_N): TreeParseResult {
+export function parseTree(text: string, maxN = MAX_TREE_N, base: 0 | 1 = 0): TreeParseResult {
 	const tokens = text.replace(/^\s*p\s*:/i, '').split(/[\s,;]+/).filter(Boolean);
 	if (tokens.length === 0) return fail((l) => engineLabels[l].err.treeSize(maxN));
-	if (tokens.some((t) => /^\d+-\d+$/.test(t))) return parseEdgeList(tokens, maxN);
+	if (tokens.some((t) => /^\d+-\d+$/.test(t))) return parseEdgeList(tokens, maxN, base);
 	const parent: number[] = [];
 	for (const t of tokens) {
-		if (!/^-?\d+$/.test(t)) return fail((l) => engineLabels[l].err.badToken(t, false));
-		parent.push(Number(t));
+		if (!/^-?\d+$/.test(t)) return fail((l) => engineLabels[l].err.badToken(t, false, base));
+		if (base && Number(t) < 0) return fail((l) => engineLabels[l].err.treeParents(base));
+		parent.push(Number(t) - base);
 	}
 	const n = parent.length;
 	if (n > maxN) return fail((l) => engineLabels[l].err.treeSize(maxN));
 	const roots = parent.filter((p) => p === -1).length;
-	if (roots !== 1 || parent.some((p) => p < -1 || p >= n)) return fail((l) => engineLabels[l].err.treeParents);
+	if (roots !== 1 || parent.some((p) => p < -1 || p >= n)) return fail((l) => engineLabels[l].err.treeParents(base));
 	// every node must reach the root without repeating
 	for (let v = 0; v < n; v += 1) {
 		let x = v;
@@ -32,16 +35,16 @@ export function parseTree(text: string, maxN = MAX_TREE_N): TreeParseResult {
 	return { ok: true, tree: { n, parent, root: parent.indexOf(-1) } };
 }
 
-function parseEdgeList(tokens: string[], maxN: number): TreeParseResult {
+function parseEdgeList(tokens: string[], maxN: number, base: 0 | 1): TreeParseResult {
 	const edges: [number, number][] = [];
 	const seen = new Set<string>();
 	let n = 0;
 	for (const t of tokens) {
 		const m = /^(\d+)-(\d+)$/.exec(t);
-		if (!m) return fail((l) => engineLabels[l].err.badToken(t, false));
-		const a = Number(m[1]);
-		const b = Number(m[2]);
-		for (const x of [a, b]) if (x >= maxN) return fail((l) => engineLabels[l].err.nodeRange(x, maxN));
+		if (!m) return fail((l) => engineLabels[l].err.badToken(t, false, base));
+		const a = Number(m[1]) - base;
+		const b = Number(m[2]) - base;
+		for (const x of [a, b]) if (x < 0 || x >= maxN) return fail((l) => engineLabels[l].err.nodeRange(x + base, maxN, base));
 		if (a === b) return fail((l) => engineLabels[l].err.selfLoop(t));
 		const key = `${Math.min(a, b)}-${Math.max(a, b)}`;
 		if (seen.has(key)) return fail((l) => engineLabels[l].err.duplicate(t));
@@ -63,7 +66,8 @@ function parseEdgeList(tokens: string[], maxN: number): TreeParseResult {
 	return { ok: true, tree: { n, parent, root: 0 } };
 }
 
-export const formatTree = (t: TreeInput) => t.parent.join(' ');
+/** Inverse of parseTree's parent-array form; with `base = 1` ids are 1..n and the root's parent is 0. */
+export const formatTree = (t: TreeInput, base: 0 | 1 = 0) => t.parent.map((p) => p + base).join(' ');
 export const sameTree = (a: TreeInput, b: TreeInput) => formatTree(a) === formatTree(b);
 
 /** Random rooted tree on 7..12 nodes, root 0, parent[i] < i (so ids grow downwards). */

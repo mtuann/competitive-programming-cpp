@@ -23,7 +23,8 @@ tree-ops/
 ## API
 
 `TreeOpsDef`: `key`, `code`, `messages {en, vi}`, `example: TreeInput`, `selectors?` (node pickers such as
-LCA's `a`, `b`), `check?`, `random?`, `legend`, `run(t, sel)`.
+LCA's `a`, `b`), `check?`, `random?`, `legend`, `base?`, `run(t, sel)`. `base: 1` shows labels 1..n in the
+drawing, pickers and editor (parent array with 0 for the root: `0 1 1 2`, edges `1-2 1-3`); `run` still gets 0-based ids.
 
 `TreeInput = { n, parent, root }` with `parent[root] = -1`. Children are drawn in increasing id order.
 

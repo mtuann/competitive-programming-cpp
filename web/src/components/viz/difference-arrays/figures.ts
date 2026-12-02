@@ -16,12 +16,12 @@ const T = {
 		cover: 'cover[t] for t = {lo}..{hi} (admissible when cover ≥ k = {k})',
 		admissible: 'admissible: cover ≥ {k}',
 		notAdmissible: 'not admissible',
-		diff: 'diff (n + 1 cells)',
+		diff: 'diff[1..n + 1] (n + 1 cells)',
 		a: 'a = prefix sums of diff',
 		start: 'start: diff[l] += x',
 		stop: 'stop: diff[r + 1] −= x',
 		range: 'a[l..r] received x',
-		spare: 'spare cell diff[n]',
+		spare: 'spare cell diff[n + 1]',
 		after: 'diff after update {k}: add {x} to a[{l}..{r}]',
 		changed: 'changed by this update',
 		effect: 'effect of each update',
@@ -42,12 +42,12 @@ const T = {
 		cover: 'cover[t] với t = {lo}..{hi} (chấp nhận được khi cover ≥ k = {k})',
 		admissible: 'chấp nhận được: cover ≥ {k}',
 		notAdmissible: 'không chấp nhận được',
-		diff: 'diff (n + 1 ô)',
+		diff: 'diff[1..n + 1] (n + 1 ô)',
 		a: 'a = tổng tiền tố của diff',
 		start: 'bắt đầu: diff[l] += x',
 		stop: 'kết thúc: diff[r + 1] −= x',
 		range: 'a[l..r] được cộng x',
-		spare: 'ô dự phòng diff[n]',
+		spare: 'ô dự phòng diff[n + 1]',
 		after: 'diff sau cập nhật {k}: cộng {x} vào a[{l}..{r}]',
 		changed: 'bị cập nhật này thay đổi',
 		effect: 'tác dụng của từng cập nhật',
@@ -67,12 +67,17 @@ const T = {
 } as const;
 
 const fmt = (s: string, v: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(v[k]));
+/**
+ * Index convention of the page: a[1..n], diff[1..n + 1] (diff[0] unused, not drawn). The model's arrays and every
+ * strip are by POSITION (position p = index p + 1, strips drawn with indexBase 1); `fill` takes 1-based indices.
+ */
+const at = (i: number) => i - 1;
 const fill = (from: number, to: number, mark: Mark, into: Marks = {}): Marks => {
-	for (let i = from; i <= to; i++) into[i] = mark;
+	for (let i = from; i <= to; i++) into[at(i)] = mark;
 	return into;
 };
 
-/** Runs the visualizer's model (code panel not needed) and returns every state. */
+/** Runs the visualizer's model (code panel not needed) and returns every state. Updates are 1-based. */
 export function run(n: number, updates: Update[], start: number[] = Array(n).fill(0)): DiffState[] {
 	const input = { n, start, fromArray: start.some((v) => v !== 0), updates };
 	return collect(differenceArray(input, '')).map((s) => s.state);
@@ -115,7 +120,7 @@ export function coverSample(lang: Lang, s = SAMPLE) {
 	const n = s.hi - s.lo + 1;
 	const cover = rebuilt(
 		n,
-		s.recipes.map(([l, r]) => ({ l: l - s.lo, r: r - s.lo, x: 1 })),
+		s.recipes.map(([l, r]) => ({ l: l - s.lo + 1, r: r - s.lo + 1, x: 1 })), // temperature t is index t - lo + 1
 	);
 	const admissible = cover.flatMap((c, i) => (c >= s.k ? [s.lo + i] : []));
 	const answers = s.questions.map(([a, b]) => admissible.filter((x) => a <= x && x <= b).length);
@@ -136,7 +141,7 @@ export function coverSample(lang: Lang, s = SAMPLE) {
 // ---------------------------------------------------------------- overview
 
 /** The whole mechanism on a symbolic update "add x to a[l..r]": two marks in diff, x on a[l..r] after the prefix pass. */
-export function overview(lang: Lang, n = 8, l = 2, r = 5) {
+export function overview(lang: Lang, n = 8, l = 3, r = 6) {
 	const t = T[lang];
 	const [, diff] = diffAfterUpdates(n, [{ l, r, x: 1 }]);
 	const a = rebuilt(n, [{ l, r, x: 1 }]);
@@ -144,17 +149,19 @@ export function overview(lang: Lang, n = 8, l = 2, r = 5) {
 	return {
 		diff: {
 			values: diff.map(sym),
-			marks: { [l]: 'active', [r + 1]: 'bad', ...(r + 1 === n ? {} : { [n]: 'muted' }) } as Marks,
+			indexBase: 1,
+			marks: { [at(l)]: 'active', [at(r + 1)]: 'bad', ...(r === n ? {} : { [at(n + 1)]: 'muted' }) } as Marks,
 			pointers: [
-				{ at: l, label: `l = ${l}` },
-				{ at: r + 1, label: `r + 1 = ${r + 1}` },
+				{ at: at(l), label: `l = ${l}` },
+				{ at: at(r + 1), label: `r + 1 = ${r + 1}` },
 			],
 			title: t.diff,
 		},
 		a: {
 			values: a.map((v) => (v === 1 ? 'x' : '0')),
+			indexBase: 1,
 			marks: fill(l, r, 'done'),
-			bracket: [l, r] as [number, number],
+			bracket: [at(l), at(r)] as [number, number],
 			bracketLabel: `a[${l}..${r}] += x`,
 			title: t.a,
 		},
@@ -174,21 +181,21 @@ export function overview(lang: Lang, n = 8, l = 2, r = 5) {
 export const EXAMPLE: { n: number; updates: Update[] } = {
 	n: 6,
 	updates: [
-		{ l: 1, r: 3, x: 2 },
-		{ l: 0, r: 2, x: 1 },
-		{ l: 3, r: 5, x: 4 },
+		{ l: 2, r: 4, x: 2 },
+		{ l: 1, r: 3, x: 1 },
+		{ l: 4, r: 6, x: 4 },
 	],
 };
 
-/** One strip per update: diff after it, the two written cells marked. */
+/** One strip per update: diff[1..n + 1] after it, the two written cells marked. */
 export function updateSteps(lang: Lang, ex = EXAMPLE) {
 	const t = T[lang];
 	const diffs = diffAfterUpdates(ex.n, ex.updates).slice(1);
 	return ex.updates.map((u, k) => {
-		const marks: Marks = { [ex.n]: 'muted' };
-		marks[u.l] = 'active';
-		marks[u.r + 1] = 'active';
-		return { values: diffs[k], marks, title: fmt(t.after, { k: k + 1, x: u.x, l: u.l, r: u.r }) };
+		const marks: Marks = { [at(ex.n + 1)]: 'muted' };
+		marks[at(u.l)] = 'active';
+		marks[at(u.r + 1)] = 'active';
+		return { values: diffs[k], indexBase: 1, marks, title: fmt(t.after, { k: k + 1, x: u.x, l: u.l, r: u.r }) };
 	});
 }
 
@@ -199,34 +206,36 @@ export function updateLegend(lang: Lang) {
 	];
 }
 
-/** Rows of the rebuild table: i, diff[i], a[i-1] + diff[i] = a[i]. */
+/** Rows of the rebuild table: i (1-based), diff[i], a[i-1] + diff[i] = a[i]. */
 export function rebuildRows(ex = EXAMPLE) {
 	const states = run(ex.n, ex.updates).filter((s) => s.phase === 'build');
 	return states.map((s) => {
 		const d = s.diff[s.i];
 		const before = s.running - d;
-		return { i: s.i, d, before, after: s.running, text: `${before} ${d < 0 ? '−' : '+'} ${Math.abs(d)} = ${s.running}` };
+		return { i: s.i + 1, d, before, after: s.running, text: `${before} ${d < 0 ? '−' : '+'} ${Math.abs(d)} = ${s.running}` };
 	});
 }
 
-/** The rebuild at index i: diff (read so far, current), a (written so far, current, unknown). */
-export function rebuildStep(ex = EXAMPLE, i = 3) {
-	const s = run(ex.n, ex.updates).find((st) => st.phase === 'build' && st.i === i)!;
-	const dMarks = fill(i + 1, ex.n, 'muted', fill(0, i - 1, 'visited'));
-	dMarks[i] = 'active';
-	const aMarks = fill(i + 1, ex.n - 1, 'muted', fill(0, i - 1, 'done'));
-	aMarks[i] = 'active';
-	const prev = s.running - s.diff[i];
+/** The rebuild at index i (1-based): diff (read so far, current), a (written so far, current, unknown). */
+export function rebuildStep(ex = EXAMPLE, i = 4) {
+	const s = run(ex.n, ex.updates).find((st) => st.phase === 'build' && st.i === at(i))!;
+	const dMarks = fill(i + 1, ex.n + 1, 'muted', fill(1, i - 1, 'visited'));
+	dMarks[at(i)] = 'active';
+	const aMarks = fill(i + 1, ex.n, 'muted', fill(1, i - 1, 'done'));
+	aMarks[at(i)] = 'active';
+	const d = s.diff[at(i)];
+	const prev = s.running - d;
 	return {
-		diff: { values: s.diff, marks: dMarks, title: 'diff' },
+		diff: { values: s.diff, indexBase: 1, marks: dMarks, title: 'diff' },
 		a: {
 			values: s.built.map((v) => (v === null ? '?' : v)),
+			indexBase: 1,
 			marks: aMarks,
-			pointers: [{ at: i, label: `${prev} + ${s.diff[i]} = ${s.running}` }],
+			pointers: [{ at: at(i), label: `${prev} + ${d} = ${s.running}` }],
 			title: 'a',
 		},
 		prev,
-		d: s.diff[i],
+		d,
 		value: s.running,
 	};
 }
@@ -237,7 +246,7 @@ export function bruteCheck(lang: Lang, ex = EXAMPLE) {
 	const rows = ex.updates.map((u) => bruteForce(Array(ex.n).fill(0), [u]));
 	const marks: CellMarks = {};
 	ex.updates.forEach((u, k) => {
-		for (let i = u.l; i <= u.r; i++) marks[`${k},${i}`] = 'range';
+		for (let i = u.l; i <= u.r; i++) marks[`${k},${at(i)}`] = 'range';
 	});
 	const final = bruteForce(Array(ex.n).fill(0), ex.updates);
 	const lens = ex.updates.map((u) => u.r - u.l + 1);
@@ -245,11 +254,11 @@ export function bruteCheck(lang: Lang, ex = EXAMPLE) {
 		matrix: {
 			rows,
 			rowHeaders: ex.updates.map((u) => `+${u.x} [${u.l},${u.r}]`),
-			colHeaders: Array.from({ length: ex.n }, (_, i) => i),
+			colHeaders: Array.from({ length: ex.n }, (_, p) => p + 1),
 			marks,
 			title: t.effect,
 		},
-		sums: { values: final, marks: fill(0, ex.n - 1, 'done'), title: t.sums },
+		sums: { values: final, indexBase: 1, marks: fill(1, ex.n, 'done'), title: t.sums },
 		final,
 		lens,
 		bruteCells: lens.reduce((s, x) => s + x, 0),
@@ -259,20 +268,20 @@ export function bruteCheck(lang: Lang, ex = EXAMPLE) {
 
 // ---------------------------------------------------------------- counterexample: drop the stop mark
 
-/** n = 4, add 1 to a[1..2]: with only diff[l] += x the effect leaks to the end of the array. */
-export function noStopMark(lang: Lang, n = 4, l = 1, r = 2) {
+/** n = 4, add 1 to a[2..3]: with only diff[l] += x the effect leaks to the end of the array. */
+export function noStopMark(lang: Lang, n = 4, l = 2, r = 3) {
 	const t = T[lang];
-	const wrongDiff = Array(n + 1).fill(0);
+	const wrongDiff = Array(n + 2).fill(0); // diff[0..n + 1], 1-based like the template
 	wrongDiff[l] += 1;
 	const wrong: number[] = [];
 	let run_ = 0;
-	for (let i = 0; i < n; i++) wrong.push((run_ += wrongDiff[i]));
+	for (let i = 1; i <= n; i++) wrong.push((run_ += wrongDiff[i]));
 	const right = rebuilt(n, [{ l, r, x: 1 }]);
 	const wMarks = fill(l, r, 'done');
-	for (let i = r + 1; i < n; i++) wMarks[i] = 'bad';
+	for (let i = r + 1; i <= n; i++) wMarks[at(i)] = 'bad';
 	return {
-		wrong: { values: wrong, marks: wMarks, title: t.wrong },
-		right: { values: right, marks: fill(l, r, 'done'), title: t.right },
+		wrong: { values: wrong, indexBase: 1, marks: wMarks, title: t.wrong },
+		right: { values: right, indexBase: 1, marks: fill(l, r, 'done'), title: t.right },
 		legend: [
 			{ mark: 'done' as Mark, label: t.range },
 			{ mark: 'bad' as Mark, label: t.leak },
@@ -282,15 +291,15 @@ export function noStopMark(lang: Lang, n = 4, l = 1, r = 2) {
 	};
 }
 
-/** "max with x on a range" has no inverse: [0, 0, 0], max 5 on [0, 1], then max 3 on [1, 2]. */
+/** "max with x on a range" has no inverse: a[1..3] = [0, 0, 0], max 5 on [1, 2], then max 3 on [2, 3]. */
 export function maxCounter() {
-	const a = [0, 0, 0];
+	const a = [0, 0, 0, 0]; // a[0] unused
 	const apply = (l: number, r: number, x: number) => {
 		for (let i = l; i <= r; i++) a[i] = Math.max(a[i], x);
 	};
-	apply(0, 1, 5);
-	apply(1, 2, 3);
-	return a;
+	apply(1, 2, 5);
+	apply(2, 3, 3);
+	return a.slice(1);
 }
 
 // ---------------------------------------------------------------- guided exercise, self-check, variants
@@ -298,8 +307,8 @@ export function maxCounter() {
 export const EXERCISE = {
 	n: 6,
 	updates: [
-		{ l: 2, r: 2, x: 5 },
-		{ l: 0, r: 5, x: -3 },
+		{ l: 3, r: 3, x: 5 },
+		{ l: 1, r: 6, x: -3 },
 	] as Update[],
 	start: [3, 2, 4, 5, 1, 0],
 };
@@ -314,25 +323,25 @@ export function exerciseAnswers(e = EXERCISE) {
 	};
 }
 
-/** Self-check 1: n = 5, add 3 to [2, 4] and -1 to [0, 1]. */
+/** Self-check 1: n = 5, add 3 to [3, 5] and -1 to [1, 2]. */
 export function selfCheck() {
 	const updates: Update[] = [
-		{ l: 2, r: 4, x: 3 },
-		{ l: 0, r: 1, x: -1 },
+		{ l: 3, r: 5, x: 3 },
+		{ l: 1, r: 2, x: -1 },
 	];
 	return { diff: diffAfterUpdates(5, updates).at(-1)!, final: rebuilt(5, updates) };
 }
 
-/** Variant: start from a non-zero array (the constructor). */
+/** Variant: start from a non-zero array a[1..n] (the constructor). */
 export function fromArray(a = [3, 2, 4, 5, 1]) {
 	return diffAfterUpdates(a.length, [], a)[0];
 }
 
-/** Adding 1, 2, ..., len to a[l..r]: three marks in d2 (size n + 2), then two prefix passes. */
-export function arithmetic(lang: Lang, n = 7, l = 2, r = 5) {
+/** Adding 1, 2, ..., len to a[l..r] (1-based): three marks in d2[1..n + 2], then two prefix passes. */
+export function arithmetic(lang: Lang, n = 7, l = 3, r = 6) {
 	const t = T[lang];
 	const len = r - l + 1;
-	const d2 = Array(n + 2).fill(0);
+	const d2 = Array(n + 3).fill(0); // d2[0..n + 2], d2[0] unused
 	d2[l] += 1;
 	d2[r + 1] -= len + 1;
 	d2[r + 2] += len;
@@ -340,49 +349,55 @@ export function arithmetic(lang: Lang, n = 7, l = 2, r = 5) {
 		let s = 0;
 		return v.map((x) => (s += x));
 	};
-	const pass1 = prefix(d2).slice(0, n);
+	const shown = d2.slice(1); // d2[1..n + 2]
+	const pass1 = prefix(shown).slice(0, n);
 	const pass2 = prefix(pass1);
-	const expected = Array.from({ length: n }, (_, i) => (i >= l && i <= r ? i - l + 1 : 0));
+	const expected = Array.from({ length: n }, (_, p) => (p + 1 >= l && p + 1 <= r ? p + 1 - l + 1 : 0));
 	return {
-		d2: { values: d2, marks: { [l]: 'active', [r + 1]: 'bad', [r + 2]: 'active' } as Marks, title: t.d2 },
-		pass1: { values: pass1, title: t.pass1 },
-		pass2: { values: pass2, marks: fill(l, r, 'done'), title: t.pass2 },
-		d2Values: d2,
+		d2: { values: shown, indexBase: 1, marks: { [at(l)]: 'active', [at(r + 1)]: 'bad', [at(r + 2)]: 'active' } as Marks, title: t.d2 },
+		pass1: { values: pass1, indexBase: 1, title: t.pass1 },
+		pass2: { values: pass2, indexBase: 1, marks: fill(l, r, 'done'), title: t.pass2 },
+		d2Values: shown,
 		pass1Values: pass1,
 		pass2Values: pass2,
 		expected,
 	};
 }
 
-/** 2D: add x to rows r1..r2, columns c1..c2 of an n × m grid via four corner marks, then a 2D prefix sum. */
-export function grid2D(lang: Lang, n = 3, m = 4, r1 = 0, c1 = 1, r2 = 1, c2 = 2, x = 5, fourthCorner = true) {
+/**
+ * 2D: add x to rows r1..r2, columns c1..c2 of an n × m grid g[1..n][1..m] via four corner marks in D (size
+ * (n + 2) × (m + 2), row 0 and column 0 unused), then a 2D prefix sum. Figures draw D[1..n + 1][1..m + 1].
+ */
+export function grid2D(lang: Lang, n = 3, m = 4, r1 = 1, c1 = 2, r2 = 2, c2 = 3, x = 5, fourthCorner = true) {
 	const t = T[lang];
-	const D = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
+	const D = Array.from({ length: n + 2 }, () => Array<number>(m + 2).fill(0));
 	D[r1][c1] += x;
 	D[r1][c2 + 1] -= x;
 	D[r2 + 1][c1] -= x;
 	if (fourthCorner) D[r2 + 1][c2 + 1] += x;
-	const G = Array.from({ length: n }, () => Array<number>(m).fill(0));
-	for (let i = 0; i < n; i++)
-		for (let j = 0; j < m; j++) G[i][j] = D[i][j] + (i ? G[i - 1][j] : 0) + (j ? G[i][j - 1] : 0) - (i && j ? G[i - 1][j - 1] : 0);
-	const idx = (k: number) => Array.from({ length: k }, (_, i) => i);
+	const G = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
+	for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) G[i][j] = D[i][j] + G[i - 1][j] + G[i][j - 1] - G[i - 1][j - 1];
+	const from1 = (k: number) => Array.from({ length: k }, (_, i) => i + 1);
+	const key = (i: number, j: number) => `${i - 1},${j - 1}`; // 1-based (i, j) -> matrix position
 	const gMarks: CellMarks = {};
-	for (let i = r1; i <= r2; i++) for (let j = c1; j <= c2; j++) gMarks[`${i},${j}`] = 'done';
+	for (let i = r1; i <= r2; i++) for (let j = c1; j <= c2; j++) gMarks[key(i, j)] = 'done';
+	const Dshown = D.slice(1).map((row) => row.slice(1));
+	const Gshown = G.slice(1).map((row) => row.slice(1));
 	return {
 		D: {
-			rows: D,
-			rowHeaders: idx(n + 1),
-			colHeaders: idx(m + 1),
-			marks: { [`${r1},${c1}`]: 'active', [`${r1},${c2 + 1}`]: 'bad', [`${r2 + 1},${c1}`]: 'bad', [`${r2 + 1},${c2 + 1}`]: 'active' } as CellMarks,
+			rows: Dshown,
+			rowHeaders: from1(n + 1),
+			colHeaders: from1(m + 1),
+			marks: { [key(r1, c1)]: 'active', [key(r1, c2 + 1)]: 'bad', [key(r2 + 1, c1)]: 'bad', [key(r2 + 1, c2 + 1)]: 'active' } as CellMarks,
 			title: t.D,
 		},
-		grid: { rows: G, rowHeaders: idx(n), colHeaders: idx(m), marks: gMarks, title: t.grid },
+		grid: { rows: Gshown, rowHeaders: from1(n), colHeaders: from1(m), marks: gMarks, title: t.grid },
 		legend: [
 			{ mark: 'active' as Mark, label: t.plus },
 			{ mark: 'bad' as Mark, label: t.minus },
 			{ mark: 'done' as Mark, label: fmt(t.rect, { x }) },
 		],
-		Dvalues: D,
-		Gvalues: G,
+		Dvalues: Dshown,
+		Gvalues: Gshown,
 	};
 }

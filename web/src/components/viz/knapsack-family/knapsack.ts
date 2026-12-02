@@ -12,6 +12,7 @@ import type { Lang, Messages, Step } from '../kit/types';
 import { extractBlock, lineFinder } from '../kit/stepper/code';
 import { copyTable, type Cell, type DpRead, type DpTableState } from '../engines/dp-table/dp-table';
 
+/** Plain item lists (item k of the page, k = 1..n, is w[k - 1], v[k - 1]); every figure and message numbers items 1..n like the template. */
 export interface Items {
 	w: number[];
 	v: number[];
@@ -35,7 +36,7 @@ export function table01({ w, v, W }: Items): number[][] {
 	return dp;
 }
 
-/** 0/1 items taken (0-based), walking back from dp[n][W] like `reconstruct`. */
+/** 0/1 items taken (item numbers 1..n), walking back from dp[n][W] like `reconstruct`. */
 export function reconstruct(dp: number[][], w: number[], W: number): { taken: number[]; path: Cell[] } {
 	const taken: number[] = [];
 	const path: Cell[] = [];
@@ -43,7 +44,7 @@ export function reconstruct(dp: number[][], w: number[], W: number): { taken: nu
 	for (let i = w.length; i >= 1; i--) {
 		path.push([i, j]);
 		if (dp[i][j] !== dp[i - 1][j]) {
-			taken.push(i - 1);
+			taken.push(i);
 			j -= w[i - 1];
 		}
 	}
@@ -224,14 +225,14 @@ export function* table2d(items: Items, lang: Lang = 'en'): Generator<Step<DpTabl
 			const best = fill(skip > take ? m.bestSkip : take > skip ? m.bestTake : m.bestTie, { i });
 			yield {
 				state: snap({ active: [i, j], reads }),
-				line: line('if (w[i - 1] <= j)'),
+				line: line('if (w[i] <= j)'),
 				msg: 't.cell',
 				vars: { i, j, 'dp[i][j]': dp[i][j] },
 				args: { i, j, pi: i - 1, jw: j - wi, v: vi, skip, take, val: dp[i][j], best },
 			};
 		}
 	const { taken, path } = reconstruct(dp, w, W);
-	const rows = taken.map((k) => k + 1);
+	const rows = taken; // item numbers 1..n, as reconstruct returns them
 	yield {
 		state: snap({ path }),
 		line: line('return dp;'),

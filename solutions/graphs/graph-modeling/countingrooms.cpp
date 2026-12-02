@@ -5,6 +5,7 @@
 // Idea: treat each floor cell as a vertex and each 4-neighbor move as an edge.
 // Then the number of rooms is the number of connected components among floor
 // cells, which we count with an iterative DFS.
+// Indices: rows 0..n-1 and columns 0..m-1 (0-based): each row is read as a std::string.
 
 #include <iostream>
 #include <string>

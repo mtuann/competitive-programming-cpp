@@ -1,6 +1,6 @@
 /**
  * Model of the DSU page: the template's `struct DSU` (templates/data-structures/dsu-basic.cpp) run on a list of
- * operations `u-v` (unite) and `?u-v` (same). Every find shows the walk to the root and then, when the walk
+ * operations `u-v` (unite) and `?u-v` (same) on elements 1..n (index 0 of the arrays is unused, as in the template). Every find shows the walk to the root and then, when the walk
  * had more than one edge, the path compression; every unite ends with the link by size or the rejection.
  * Frames are drawn by DsuView.svelte (forest + parent / size rows + counters); figures.ts picks steps for the page.
  */
@@ -31,6 +31,7 @@ export interface DsuInput {
 
 export interface DsuFrame {
 	n: number;
+	/** Length n + 1 like the template; index 0 is unused (parent[0] = 0, size[0] = 0). */
 	parent: number[];
 	size: number[];
 	nodeMarks: Record<number, Mark | undefined>;
@@ -38,7 +39,7 @@ export interface DsuFrame {
 	edgeMarks: Record<number, Mark | undefined>;
 	components: number;
 	largest: number;
-	/** Operations so far, as text (`0-1`, `?3-5`), with the current one marked. */
+	/** Operations so far, as text (`1-2`, `?3-5`), with the current one marked. */
 	ops: string[];
 	current: number;
 }
@@ -71,11 +72,11 @@ export const messages: Messages = {
 export const errors: Messages = {
 	en: {
 		n: 'n must be an integer from 2 to 10.',
-		ops: 'Operations are pairs like 0-1 (unite) or ?0-1 (same), at most 12, with elements from 0 to n − 1.',
+		ops: 'Operations are pairs like 1-2 (unite) or ?1-2 (same), at most 12, with elements from 1 to n.',
 	},
 	vi: {
 		n: 'n phải là số nguyên từ 2 đến 10.',
-		ops: 'Thao tác là các cặp như 0-1 (unite) hoặc ?0-1 (same), tối đa 12 cặp, phần tử từ 0 đến n − 1.',
+		ops: 'Thao tác là các cặp như 1-2 (unite) hoặc ?1-2 (same), tối đa 12 cặp, phần tử từ 1 đến n.',
 	},
 };
 
@@ -85,8 +86,9 @@ const callText = (o: Op) => `${o.kind}(${o.a}, ${o.b})`;
 /** Runs the template on the input and yields one step per idea. */
 export function* dsuSteps(input: DsuInput): Generator<Step<DsuFrame>> {
 	const { n, ops } = input;
-	const parent = Array.from({ length: n }, (_, i) => i);
-	const size = Array(n).fill(1);
+	const parent = Array.from({ length: n + 1 }, (_, i) => i);
+	const size = Array(n + 1).fill(1);
+	size[0] = 0; // index 0 is unused
 	let components = n;
 	let largest = 1;
 	let current = -1;
@@ -173,23 +175,23 @@ export function* dsuSteps(input: DsuInput): Generator<Step<DsuFrame>> {
 		};
 	}
 	current = ops.length;
-	const roots = parent.map((p, x) => (p === x ? x : -1)).filter((x) => x >= 0);
+	const roots = parent.map((p, x) => (p === x ? x : -1)).filter((x) => x >= 1);
 	yield { state: frame(Object.fromEntries(roots.map((x) => [x, 'done']))), msg: 'done', args: { c: components, big: largest, roots: roots.join(', ') } };
 }
 
-/** The worked example of the page (0-based): two trees of size 4 joined through two deep nodes, a redundant pair, then a singleton joins the big tree. */
+/** The worked example of the page (elements 1..9): two trees of size 4 joined through two deep nodes, a redundant pair, then a singleton joins the big tree. */
 export const EXAMPLE: DsuInput = {
 	n: 9,
 	ops: [
-		[0, 1],
-		[2, 3],
-		[0, 2],
-		[4, 5],
-		[6, 7],
-		[4, 6],
-		[3, 7],
-		[5, 1],
-		[8, 5],
+		[1, 2],
+		[3, 4],
+		[1, 3],
+		[5, 6],
+		[7, 8],
+		[5, 7],
+		[4, 8],
+		[6, 2],
+		[9, 6],
 	].map(([a, b]) => ({ kind: 'unite' as const, a, b })),
 };
 
@@ -202,7 +204,7 @@ export function parseOps(raw: string, n: number): Op[] | null {
 		if (!m) return null;
 		const a = Number(m[2]);
 		const b = Number(m[3]);
-		if (a >= n || b >= n) return null;
+		if (a < 1 || b < 1 || a > n || b > n) return null;
 		out.push({ kind: m[1] ? 'same' : 'unite', a, b });
 	}
 	return out;
@@ -218,7 +220,7 @@ export const dsuDemo: EngineDemo<DsuInput, DsuFrame> = {
 		{
 			key: 'ops',
 			label: { en: 'Operations', vi: 'Thao tác' },
-			hint: { en: 'u-v = unite, ?u-v = same, up to 12', vi: 'u-v = unite, ?u-v = same, tối đa 12' },
+			hint: { en: 'u-v = unite, ?u-v = same, elements 1..n, up to 12', vi: 'u-v = unite, ?u-v = same, phần tử 1..n, tối đa 12' },
 		},
 	],
 	example: EXAMPLE,
@@ -227,8 +229,8 @@ export const dsuDemo: EngineDemo<DsuInput, DsuFrame> = {
 		const m = randInt(rnd, 5, 10);
 		const ops: Op[] = [];
 		for (let i = 0; i < m; i += 1) {
-			const a = randInt(rnd, 0, n - 1);
-			let b = randInt(rnd, 0, n - 2);
+			const a = randInt(rnd, 1, n);
+			let b = randInt(rnd, 1, n - 1);
 			if (b >= a) b += 1;
 			ops.push({ kind: i >= m - 2 && rnd() < 0.5 ? 'same' : 'unite', a, b });
 		}

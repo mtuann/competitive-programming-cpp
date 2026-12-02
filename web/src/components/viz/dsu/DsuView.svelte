@@ -32,17 +32,21 @@
 	} satisfies Record<Lang, unknown>;
 	const t = $derived(T[lang]);
 
+	/* Elements are 1..n: index 0 of parent / size is unused and not drawn. */
+	const elems = $derived(Array.from({ length: frame.n }, (_, i) => i + 1));
 	const nodes = $derived(
-		frame.parent.map((p, x) => ({
+		elems.map((x) => ({
 			id: x,
-			parent: p === x ? null : p,
+			parent: frame.parent[x] === x ? null : frame.parent[x],
 			label: x,
-			sub: p === x ? `sz ${frame.size[x]}` : undefined,
+			sub: frame.parent[x] === x ? `sz ${frame.size[x]}` : undefined,
 			mark: frame.nodeMarks[x],
 			edgeMark: frame.edgeMarks[x],
 		})),
 	);
-	const sizeMarks = $derived(Object.fromEntries(frame.parent.map((p, x) => [x, p === x ? frame.nodeMarks[x] : ('muted' as Mark)])));
+	/* ArrayStrip marks are keyed by position (element x is position x - 1). */
+	const parentMarks = $derived(Object.fromEntries(elems.map((x) => [x - 1, frame.nodeMarks[x]])));
+	const sizeMarks = $derived(Object.fromEntries(elems.map((x) => [x - 1, frame.parent[x] === x ? frame.nodeMarks[x] : ('muted' as Mark)])));
 	const opMarks = $derived(Object.fromEntries(frame.ops.map((_, k) => [k, k === frame.current ? ('active' as Mark) : k < frame.current ? ('visited' as Mark) : undefined])));
 	const used = $derived(new Set<Mark>([...Object.values(frame.nodeMarks), ...Object.values(frame.edgeMarks), 'muted'].filter(Boolean) as Mark[]));
 	const legend = $derived((['active', 'visited', 'done', 'candidate', 'bad', 'muted'] as const).filter((m) => used.has(m)).map((m) => ({ mark: m, label: t.marks[m] })));
@@ -50,8 +54,8 @@
 
 <div class="cpv-stack">
 	<TreeView {nodes} directed="up" title={t.forest} nodeWidth={38} slotGap={6} levelHeight={60} />
-	<ArrayStrip values={frame.parent} marks={frame.nodeMarks} title={t.parent} minScale={0.8} />
-	<ArrayStrip values={frame.size} marks={sizeMarks} title={t.size} minScale={0.8} />
+	<ArrayStrip values={frame.parent.slice(1)} marks={parentMarks} indexBase={1} title={t.parent} minScale={0.8} />
+	<ArrayStrip values={frame.size.slice(1)} marks={sizeMarks} indexBase={1} title={t.size} minScale={0.8} />
 	<Stats items={[{ label: t.sets, value: frame.components }, { label: t.largest, value: frame.largest }]} />
 	{#if showOps && frame.ops.length}
 		<ArrayStrip values={frame.ops} marks={opMarks} title={t.ops} indexBase={null} minScale={0.8} />

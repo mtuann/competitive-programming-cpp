@@ -16,20 +16,20 @@ int main() {
 
     int n;
     cin >> n;
-    vector<long long> a(n);
-    for (long long& x : a) {
-        cin >> x;
+    vector<long long> a(n + 1);  // a[1..n], a[0] unused
+    for (int i = 1; i <= n; ++i) {
+        cin >> a[i];
     }
 
     vector<int> st;
     st.reserve(n);
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 1; i <= n; ++i) {
         while (!st.empty() && a[st.back()] >= a[i]) {
             st.pop_back();
         }
-        int answer = st.empty() ? 0 : st.back() + 1;
-        cout << answer << (i + 1 == n ? '\n' : ' ');
+        int answer = st.empty() ? 0 : st.back();  // a 1-based position, 0 = none
+        cout << answer << (i == n ? '\n' : ' ');
         st.push_back(i);
     }
     return 0;

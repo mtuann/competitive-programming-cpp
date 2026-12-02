@@ -1,6 +1,6 @@
 // Sqrt decomposition with block lazy tags: range add, range assign and range sum on an array of n values,
 // O(sqrt n) per operation, O(n) memory.
-// Assumes: 0-based cells and inclusive ranges [l, r] (same convention as Prefix Sums); block b is [lo(b), hi(b)].
+// Assumes: 0-based cells, so cell i is in block i / B and block b starts at b * B (no -1 shifts); inclusive ranges [l, r]; block b is [lo(b), hi(b)]. 1-based judge input is converted once where it is read.
 // The array is cut into blocks of B consecutive cells (B = sqrt n by default). Every block keeps the sum of
 // its cells and two tags that apply to the whole block:
 //   is_set[b], setv[b]  every cell of the block equals setv[b] (the stored cells a[i] are stale)

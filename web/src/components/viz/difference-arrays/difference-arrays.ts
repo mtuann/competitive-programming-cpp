@@ -1,13 +1,18 @@
 import { format, type Lang, type Messages, type Step } from '../kit/types';
 
-/** Default input: the worked example on the topic page (n = 6 zeros, three updates). */
+/**
+ * Default input: the worked example on the topic page (n = 6 zeros, three updates).
+ * Index convention (as in the template): a[1..n], updates 1-based inclusive, diff[1..n + 1] with diff[n + 1] the spare cell.
+ * The JS arrays of the state are POSITIONS: position p holds a[p + 1] / diff[p + 1] (diff[0] is unused and not drawn),
+ * so every strip is drawn with indexBase 1.
+ */
 export const EXAMPLE_N = 6;
-export const EXAMPLE_UPDATES = '1 3 2; 0 2 1; 3 5 4';
+export const EXAMPLE_UPDATES = '2 4 2; 1 3 1; 4 6 4';
 export const MAX_N = 12;
 export const MAX_UPDATES = 6;
 export const MAX_ABS = 99;
 
-/** One range update: add x to a[l..r] (0-based, inclusive; l = r + 1 is an empty range). */
+/** One range update: add x to a[l..r] (1-based, inclusive; l = r + 1 is an empty range). */
 export interface Update {
 	l: number;
 	r: number;
@@ -16,7 +21,7 @@ export interface Update {
 
 export interface DiffInput {
 	n: number;
-	/** Start array a[0..n-1]; all zeros when the user left it empty. */
+	/** Start array a[1..n] (position p holds a[p + 1]); all zeros when the user left it empty. */
 	start: number[];
 	/** True when the start array is not all zeros (the visualizer then runs the array constructor). */
 	fromArray: boolean;
@@ -28,16 +33,16 @@ export type Phase = 'init' | 'start' | 'mark-l' | 'mark-r' | 'build-init' | 'bui
 export interface DiffState {
 	phase: Phase;
 	n: number;
-	/** diff[0..n]: n + 1 cells, diff[n] is the spare cell. */
+	/** diff[1..n + 1] by position (position p = diff[p + 1]); position n is the spare cell diff[n + 1]. */
 	diff: number[];
 	/** The current array by brute force: every update so far applied cell by cell. */
 	cur: number[];
 	updates: Update[];
 	/** Index of the update being applied (-1 outside the update phase). */
 	k: number;
-	/** Cell of diff written in this step (-1 for none). */
+	/** Position of the diff cell written in this step (-1 for none). */
 	touched: number;
-	/** Rebuild: index i being processed (-1 before the loop) and the values written so far. */
+	/** Rebuild: position i being processed (-1 before the loop) and the values written so far. */
 	i: number;
 	built: (number | null)[];
 	running: number;
@@ -57,10 +62,10 @@ export function extractStruct(template: string): string {
 	return lines.slice(start, end < 0 ? undefined : end + 1).join('\n');
 }
 
-/** O(n·q) reference: apply every update cell by cell. */
+/** O(n·q) reference: apply every update cell by cell (returns positions: a[1..n]). */
 export function bruteForce(start: number[], updates: Update[]): number[] {
 	const a = [...start];
-	for (const { l, r, x } of updates) for (let i = l; i <= r; i++) a[i] += x;
+	for (const { l, r, x } of updates) for (let i = l; i <= r; i++) a[i - 1] += x;
 	return a;
 }
 
@@ -111,7 +116,7 @@ export function parseInput(nText: string, startText: string, updatesText: string
 		const nums = numbers(parts[k]);
 		if (nums.length !== 3 || nums.some((v) => !Number.isInteger(v))) return { ok: false, error: { code: 'syntax', k: k + 1 } };
 		const [l, r, x] = nums;
-		if (l < 0 || r >= n || l > r + 1) return { ok: false, error: { code: 'range', k: k + 1 } };
+		if (l < 1 || r > n || l > r + 1) return { ok: false, error: { code: 'range', k: k + 1 } };
 		if (Math.abs(x) > MAX_ABS) return { ok: false, error: { code: 'x', k: k + 1 } };
 		updates.push({ l, r, x });
 	}
@@ -124,7 +129,7 @@ export const inputErrors: Messages = {
 		start: `The start array has {count} numbers but n = {n}. Leave it empty for all zeros, or give exactly n numbers.`,
 		value: `Start values must be whole numbers between -${MAX_ABS} and ${MAX_ABS}.`,
 		syntax: 'Update {k}: write three whole numbers "l r x", and separate updates with ";".',
-		range: 'Update {k}: need 0 ≤ l, r ≤ n - 1 = {last}, and l ≤ r + 1 (0-based, inclusive).',
+		range: 'Update {k}: need 1 ≤ l, r ≤ n = {n}, and l ≤ r + 1 (1-based, inclusive).',
 		x: `Update {k}: x must be between -${MAX_ABS} and ${MAX_ABS}.`,
 		count: `At most ${MAX_UPDATES} updates, so the picture stays readable.`,
 	},
@@ -133,14 +138,14 @@ export const inputErrors: Messages = {
 		start: 'Mảng ban đầu có {count} số nhưng n = {n}. Để trống nếu toàn số 0, hoặc nhập đúng n số.',
 		value: `Giá trị ban đầu phải là số nguyên trong khoảng -${MAX_ABS}..${MAX_ABS}.`,
 		syntax: 'Cập nhật thứ {k}: cần ba số nguyên "l r x", các cập nhật cách nhau bởi dấu ";".',
-		range: 'Cập nhật thứ {k}: cần 0 ≤ l, r ≤ n - 1 = {last} và l ≤ r + 1 (đánh số từ 0, lấy cả hai đầu).',
+		range: 'Cập nhật thứ {k}: cần 1 ≤ l, r ≤ n = {n} và l ≤ r + 1 (đánh số từ 1, lấy cả hai đầu).',
 		x: `Cập nhật thứ {k}: x phải nằm trong khoảng -${MAX_ABS}..${MAX_ABS}.`,
 		count: `Tối đa ${MAX_UPDATES} cập nhật để hình vẽ còn dễ đọc.`,
 	},
 };
 
 export function errorText(lang: Lang, error: InputError, n: number): string {
-	return format(inputErrors[lang][error.code], { ...error, n, last: n - 1 } as Record<string, string | number>);
+	return format(inputErrors[lang][error.code], { ...error, n } as Record<string, string | number>);
 }
 
 export const formatUpdates = (updates: Update[]) => updates.map((u) => `${u.l} ${u.r} ${u.x}`).join('; ');
@@ -150,7 +155,7 @@ export function* differenceArray(input: DiffInput, code: string): Generator<Step
 	const lines = {
 		ctorZero: lineOf(code, 'explicit DifferenceArray(int n)'),
 		ctorFromArray: lineOf(code, 'explicit DifferenceArray(const vector'),
-		ctorArray: lineOf(code, 'diff[i] = a[i] - (i > 0'),
+		ctorArray: lineOf(code, 'diff[i] = a[i] - (i > 1'),
 		markL: lineOf(code, 'diff[l] += x'),
 		markR: lineOf(code, 'diff[r + 1] -= x'),
 		running: lineOf(code, 'long long running = 0'),
@@ -177,18 +182,18 @@ export function* differenceArray(input: DiffInput, code: string): Generator<Step
 
 	// 1. Construction.
 	if (!fromArray) {
-		yield { state: snap('init'), line: lines.ctorZero, msg: 'init.zero', vars: { n, 'diff.size()': n + 1 }, args: { size: n + 1 } };
+		yield { state: snap('init'), line: lines.ctorZero, msg: 'init.zero', vars: { n, 'diff.size()': n + 2 }, args: { size: n + 1 } };
 	} else {
-		yield { state: snap('init'), line: lines.ctorFromArray, msg: 'init.array', vars: { n, 'diff.size()': n + 1 }, args: { size: n + 1 } };
-		for (let i = 0; i < n; i++) {
-			const prev = i > 0 ? start[i - 1] : 0;
-			diff[i] = start[i] - prev;
+		yield { state: snap('init'), line: lines.ctorFromArray, msg: 'init.array', vars: { n, 'diff.size()': n + 2 }, args: { size: n + 1 } };
+		for (let p = 0; p < n; p++) {
+			const prev = p > 0 ? start[p - 1] : 0;
+			diff[p] = start[p] - prev;
 			yield {
-				state: snap('start', { touched: i }),
+				state: snap('start', { touched: p }),
 				line: lines.ctorArray,
-				msg: i === 0 ? 'start.first' : 'start.cell',
-				vars: { i, 'a[i]': start[i], 'diff[i]': diff[i] },
-				args: { prev, p: i - 1, ai: start[i], di: diff[i] },
+				msg: p === 0 ? 'start.first' : 'start.cell',
+				vars: { i: p + 1, 'a[i]': start[p], 'diff[i]': diff[p] },
+				args: { prev, p, ai: start[p], di: diff[p] },
 			};
 		}
 	}
@@ -196,22 +201,24 @@ export function* differenceArray(input: DiffInput, code: string): Generator<Step
 	// 2. Range updates: two cell writes each.
 	for (let k = 0; k < updates.length; k++) {
 		const { l, r, x } = updates[k];
-		for (let i = l; i <= r; i++) cur[i] += x;
-		diff[l] += x;
+		const pl = l - 1; // position of diff[l]
+		const pr1 = r; // position of diff[r + 1]
+		for (let i = l; i <= r; i++) cur[i - 1] += x;
+		diff[pl] += x;
 		yield {
-			state: snap('mark-l', { k, touched: l }),
+			state: snap('mark-l', { k, touched: pl }),
 			line: lines.markL,
-			msg: l > r ? 'mark-l.empty' : r + 1 < n ? 'mark-l' : 'mark-l.last',
-			vars: { l, r, x, 'diff[l]': diff[l] },
-			args: { k: k + 1, r1: r + 1, dl: diff[l] },
+			msg: l > r ? 'mark-l.empty' : r < n ? 'mark-l' : 'mark-l.last',
+			vars: { l, r, x, 'diff[l]': diff[pl] },
+			args: { k: k + 1, r1: r + 1, dl: diff[pl] },
 		};
-		diff[r + 1] -= x;
+		diff[pr1] -= x;
 		yield {
-			state: snap('mark-r', { k, touched: r + 1 }),
+			state: snap('mark-r', { k, touched: pr1 }),
 			line: lines.markR,
-			msg: l > r ? 'mark-r.empty' : r + 1 === n ? 'mark-r.spare' : 'mark-r',
-			vars: { l, r, x, 'diff[r + 1]': diff[r + 1] },
-			args: { r1: r + 1, len: r - l + 1, dr: diff[r + 1] },
+			msg: l > r ? 'mark-r.empty' : r === n ? 'mark-r.spare' : 'mark-r',
+			vars: { l, r, x, 'diff[r + 1]': diff[pr1] },
+			args: { r1: r + 1, len: r - l + 1, dr: diff[pr1] },
 		};
 	}
 
@@ -225,7 +232,7 @@ export function* differenceArray(input: DiffInput, code: string): Generator<Step
 			state: snap('build', { i }),
 			line: lines.add,
 			msg: 'build.step',
-			vars: { i, 'diff[i]': diff[i], running, 'a[i]': running },
+			vars: { i: i + 1, 'diff[i]': diff[i], running, 'a[i]': running },
 			args: { before, d: diff[i] < 0 ? `- ${-diff[i]}` : `+ ${diff[i]}`, ai: running },
 		};
 	}
@@ -244,9 +251,9 @@ export function* differenceArray(input: DiffInput, code: string): Generator<Step
 
 export const messages: Messages = {
 	en: {
-		'init.zero': 'Start from n = {n} zeros. diff has n + 1 = {size} cells; the last one, diff[{n}], is the spare cell.',
-		'init.array': 'Start from a non-zero array. diff gets n + 1 = {size} cells and is filled with the differences of a.',
-		'start.first': 'diff[0] = a[0] - 0 = {di} (treat a[-1] as 0).',
+		'init.zero': 'Start from n = {n} zeros. diff[1..n + 1] has {size} cells (diff[0] is unused); the last one, diff[{size}], is the spare cell.',
+		'init.array': 'Start from a non-zero array. diff[1..n + 1] gets {size} cells and is filled with the differences of a.',
+		'start.first': 'diff[1] = a[1] - 0 = {di} (treat a[0] as 0).',
 		'start.cell': 'diff[{i}] = a[{i}] - a[{p}] = {ai} - {prev} = {di}.',
 		'mark-l': 'Update {k}: add {x} to a[{l}..{r}]. The effect starts at l: diff[{l}] += {x}, now {dl}. For a moment diff[{r1}] ≠ cur[{r1}] − cur[{r}] (red): the stop mark is still missing.',
 		'mark-l.last': 'Update {k}: add {x} to a[{l}..{r}]. The effect starts at l: diff[{l}] += {x}, now {dl}. The range runs to the end, so no real cell needs a stop mark.',
@@ -260,9 +267,9 @@ export const messages: Messages = {
 		'check.bad': 'The rebuilt array differs from the brute force in the red cells.',
 	},
 	vi: {
-		'init.zero': 'Bắt đầu từ n = {n} số 0. diff có n + 1 = {size} ô; ô cuối diff[{n}] là ô dự phòng.',
-		'init.array': 'Bắt đầu từ một mảng khác 0. diff có n + 1 = {size} ô và được điền bằng hiệu của a.',
-		'start.first': 'diff[0] = a[0] - 0 = {di} (coi a[-1] = 0).',
+		'init.zero': 'Bắt đầu từ n = {n} số 0. diff[1..n + 1] có {size} ô (diff[0] không dùng); ô cuối diff[{size}] là ô dự phòng.',
+		'init.array': 'Bắt đầu từ một mảng khác 0. diff[1..n + 1] có {size} ô và được điền bằng hiệu của a.',
+		'start.first': 'diff[1] = a[1] - 0 = {di} (coi a[0] = 0).',
 		'start.cell': 'diff[{i}] = a[{i}] - a[{p}] = {ai} - {prev} = {di}.',
 		'mark-l': 'Cập nhật {k}: cộng {x} vào a[{l}..{r}]. Hiệu ứng bắt đầu tại l: diff[{l}] += {x}, thành {dl}. Tạm thời diff[{r1}] ≠ cur[{r1}] − cur[{r}] (màu đỏ): còn thiếu dấu kết thúc.',
 		'mark-l.last': 'Cập nhật {k}: cộng {x} vào a[{l}..{r}]. Hiệu ứng bắt đầu tại l: diff[{l}] += {x}, thành {dl}. Đoạn chạy tới cuối mảng, nên không ô thật nào cần dấu kết thúc.',

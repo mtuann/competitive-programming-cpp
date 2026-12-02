@@ -11,7 +11,7 @@
 //   3. every planet a self-loop
 //   4. one cycle of length 5, k = multiples of 5 (back to the start) and 5m - 1
 //   5. a path into a self-loop, k smaller than, equal to and larger than the tail
-//   6. the page's worked example (n = 8, tail 0 -> 1 -> 2, cycle 2 -> 3 -> 4 -> 5 -> 6), k = 11 from 7
+//   6. the page's worked example (n = 8, tail 1 -> 2 -> 3, cycle 3 -> 4 -> 5 -> 6 -> 7), k = 11 from 8
 //   7. k = 2^29, 2^30 - 1 and 1e9 (the highest level is used)
 //   8. two planets swapping (cycle of 2) with odd and even k
 #include <cstdlib>

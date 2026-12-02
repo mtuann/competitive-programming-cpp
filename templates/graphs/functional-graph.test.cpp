@@ -7,7 +7,7 @@
 #include <cassert>
 #include <random>
 
-// Walk from x0 until a vertex repeats: first[v] = step at which v was first seen.
+// Walk from x0 until a vertex repeats: first[v] = step at which v was first seen. Vertices 1..n, next[0] = 0 unused.
 static pair<long long, long long> naive_rho(const vector<int> &next, int x0) {
     vector<long long> first(next.size(), -1);
     long long step = 0;
@@ -22,20 +22,20 @@ int main() {
 
     for (int round = 0; round < 3000; ++round) {
         int n = (int)rnd(1, 30);
-        vector<int> next(n);
+        vector<int> next(n + 1, 0);
         int shape = round % 3;
-        for (int v = 0; v < n; ++v) next[v] = (int)rnd(0, n - 1);
+        for (int v = 1; v <= n; ++v) next[v] = (int)rnd(1, n);
         if (shape == 1) {  // a permutation: every vertex on a cycle
-            for (int v = 0; v < n; ++v) next[v] = v;
-            for (int v = n - 1; v > 0; --v) swap(next[v], next[rnd(0, v)]);
+            for (int v = 1; v <= n; ++v) next[v] = v;
+            for (int v = n; v > 1; --v) swap(next[v], next[rnd(1, v)]);
         } else if (shape == 2) {  // a path into a self-loop: the longest tail
-            for (int v = 0; v < n; ++v) next[v] = v + 1 < n ? v + 1 : v;
+            for (int v = 1; v <= n; ++v) next[v] = v < n ? v + 1 : v;
         }
 
         // k-th successor vs walking k steps (k up to 200), and huge k vs the cycle formula.
         Jumps jumps(next, 1000000000000000000LL);
         for (int t = 0; t < 20; ++t) {
-            int x = (int)rnd(0, n - 1);
+            int x = (int)rnd(1, n);
             long long k = rnd(0, 200);
             int w = x;
             for (long long i = 0; i < k; ++i) w = next[w];
@@ -49,7 +49,7 @@ int main() {
         }
 
         // Floyd and Brent vs the naive walk, with call counts.
-        for (int x0 = 0; x0 < n; ++x0) {
+        for (int x0 = 1; x0 <= n; ++x0) {
             auto truth = naive_rho(next, x0);
             long long calls = 0;
             auto f = [&](int v) { ++calls; return next[v]; };
@@ -68,7 +68,7 @@ int main() {
 
         // rho_shape vs the naive walk from every vertex.
         Rho r = rho_shape(next);
-        for (int v = 0; v < n; ++v) {
+        for (int v = 1; v <= n; ++v) {
             auto [mu, lambda] = naive_rho(next, v);
             assert(r.tail[v] == mu && r.cyc[v] == lambda);
             int e = v;
@@ -78,16 +78,22 @@ int main() {
     }
 
     // Levels: max_k = 1e9 needs 30 levels (2^29 < 1e9 < 2^30), 1e18 needs 60.
-    assert(Jumps(vector<int>{0}, 1000000000LL).up.size() == 30);
-    assert(Jumps(vector<int>{0}, 1000000000000000000LL).up.size() == 60);
-    assert(Jumps(vector<int>{0}, 1).up.size() == 1);
+    assert(Jumps(vector<int>{0, 1}, 1000000000LL).up.size() == 30);
+    assert(Jumps(vector<int>{0, 1}, 1000000000000000000LL).up.size() == 60);
+    assert(Jumps(vector<int>{0, 1}, 1).up.size() == 1);
+
+    // The page's worked example: next[1..8] = 2 3 4 5 6 7 3 2, the 11th successor of 8 is 7.
+    vector<int> ex = {0, 2, 3, 4, 5, 6, 7, 3, 2};
+    assert(Jumps(ex, 15).kth(8, 11) == 7);
+    Rho rex = rho_shape(ex);
+    assert(rex.tail[1] == 2 && rex.cyc[1] == 5 && rex.entry[1] == 3 && rex.entry[8] == 3);
 
     // A path of 2e5 vertices into a self-loop: rho_shape must not recurse.
     int n = 200000;
-    vector<int> path(n);
-    for (int v = 0; v < n; ++v) path[v] = v + 1 < n ? v + 1 : v;
+    vector<int> path(n + 1, 0);
+    for (int v = 1; v <= n; ++v) path[v] = v < n ? v + 1 : v;
     Rho r = rho_shape(path);
-    assert(r.tail[0] == n - 1 && r.cyc[0] == 1 && r.entry[0] == n - 1);
+    assert(r.tail[1] == n - 1 && r.cyc[1] == 1 && r.entry[1] == n);
     cout << "functional-graph: all tests passed\n";
     return 0;
 }

@@ -32,7 +32,7 @@ describe('graph-modeling figures', () => {
 		expect(diagonalModel('en').rooms4).toBe(2);
 		expect(roomsBrute(['#.', '.#'])).toBe(2);
 		const c = compResult();
-		expect(c.reps).toEqual([0, 2, 3, 7]);
+		expect(c.reps).toEqual([1, 3, 4, 8]); // cities, 1-based as printed by buildingroads.cpp
 		expect(c.k).toBe(3);
 	});
 	it('flood fill = brute force on random maps; components = number of labels', () => {

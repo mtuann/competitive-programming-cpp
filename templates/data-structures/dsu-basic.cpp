@@ -1,6 +1,6 @@
 // Template: DSU basic
 // Signal: merge-only connectivity or component tracking under unions.
-// Assumes: no deletions, rollback, parity constraints, or path aggregates; elements are 0-based, 0..n-1.
+// Assumes: no deletions, rollback, parity constraints, or path aggregates; elements are 1..n (index 0 unused).
 // Exposes: DSU with find(x), unite(a, b), same(a, b), component_size(x).
 // Complexity: O(alpha(n)) amortized per operation.
 // Main trap: attaching component metadata anywhere except the current representative root.
@@ -20,7 +20,7 @@ struct DSU {
     vector<int> parent;
     vector<int> size;
 
-    explicit DSU(int n) : parent(n), size(n, 1) {
+    explicit DSU(int n) : parent(n + 1), size(n + 1, 1) {
         iota(parent.begin(), parent.end(), 0);
     }
 
@@ -55,10 +55,10 @@ struct DSU {
 };
 
 int main() {
-    DSU dsu(5);
-    dsu.unite(0, 1);
+    DSU dsu(5);  // elements 1..5
     dsu.unite(1, 2);
-    cout << dsu.same(0, 2) << '\n';
-    cout << dsu.component_size(0) << '\n';
+    dsu.unite(2, 3);
+    cout << dsu.same(1, 3) << '\n';
+    cout << dsu.component_size(1) << '\n';
     return 0;
 }

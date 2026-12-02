@@ -19,22 +19,18 @@ int main() {
     int n, q;
     cin >> n >> q;
     const int LOG = 30;  // 2^30 > 1e9 >= k
-    vector<vector<int>> up(LOG, vector<int>(n));
-    for (int v = 0; v < n; ++v) {
-        cin >> up[0][v];
-        --up[0][v];  // 0-based planets
-    }
+    vector<vector<int>> up(LOG, vector<int>(n + 1, 0));  // planets 1..n, column 0 unused
+    for (int v = 1; v <= n; ++v) cin >> up[0][v];
     for (int j = 1; j < LOG; ++j)
-        for (int v = 0; v < n; ++v) up[j][v] = up[j - 1][up[j - 1][v]];
+        for (int v = 1; v <= n; ++v) up[j][v] = up[j - 1][up[j - 1][v]];
 
     while (q--) {
         int x;
         long long k;
         cin >> x >> k;
-        --x;
         for (int j = 0; j < LOG; ++j)
             if (k >> j & 1) x = up[j][x];
-        cout << x + 1 << '\n';
+        cout << x << '\n';
     }
     return 0;
 }

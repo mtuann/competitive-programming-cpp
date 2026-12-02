@@ -5,61 +5,92 @@
  */
 import { collect } from '../kit/types';
 import { bfsDef } from '../engines/graph-algo/demos/bfs';
-import type { GAStep, GraphAlgoDef, GraphInput } from '../engines/graph-algo/types';
+import type { GAStep, GraphAlgoDef, GraphInput, Panel } from '../engines/graph-algo/types';
 import { dfsDef } from './dfs';
 
-/** The BFS player of the page: the engine's BFS definition (templates/graphs/bfs.cpp), on the worked example. */
-export const bfsPageDef: GraphAlgoDef = bfsDef;
+/**
+ * Vertex numbers as the page prints them: the templates use vertices 1..n, the engine runs on 0..n-1 inside.
+ * Step arguments and variables that name a vertex, the queue and the parent row get + 1 (parent -1, "none",
+ * becomes 0 like the template's parent 0); the table columns are headed 1..n.
+ */
+const VERTEX_KEYS = new Set(['s', 'u', 'v', 'source']);
+function oneBased(st: GAStep, n: number): GAStep {
+	const shift = (o?: Record<string, string | number>) =>
+		o && Object.fromEntries(Object.entries(o).map(([k, x]) => [k, VERTEX_KEYS.has(k) && typeof x === 'number' ? x + 1 : x]));
+	const panels: Panel[] = st.state.panels.map((p) => {
+		if (p.kind === 'queue') return { ...p, items: p.items.map((x) => Number(x) + 1) };
+		if (p.kind === 'table') {
+			const rows = p.rows.map((r, i) => (p.rowHeaders[i] === 'parent' ? r.map((x) => Number(x) + 1) : r));
+			return { ...p, rows, colHeaders: Array.from({ length: n }, (_, v) => v + 1) };
+		}
+		return p;
+	});
+	return { ...st, args: shift(st.args), vars: shift(st.vars), state: { ...st.state, panels } };
+}
+
+/** The BFS player of the page: the engine's BFS run (templates/graphs/bfs.cpp lines), labelled 1..n. */
+export const bfsPageDef: GraphAlgoDef = {
+	...bfsDef,
+	base: 1,
+	*run(g, sel) {
+		for (const st of bfsDef.run(g, sel)) yield oneBased(st, g.n);
+	},
+};
 export { dfsDef };
 
 export const example: GraphInput = bfsDef.example;
 
-export function bfsRun(g: GraphInput = example, source = 0): GAStep[] {
-	return collect(bfsDef.run(g, { source }), 2000);
+/** Runs on vertex labels 1..n (`source` is the printed label); args and panels of the steps are 1-based too. */
+export function bfsRun(g: GraphInput = example, source = 1): GAStep[] {
+	return collect(bfsPageDef.run(g, { source: source - 1 }), 2000);
 }
-export function dfsRun(g: GraphInput = example, source = 0): GAStep[] {
-	return collect(dfsDef.run(g, { source }), 2000);
+export function dfsRun(g: GraphInput = example, source = 1): GAStep[] {
+	return collect(dfsDef.run(g, { source: source - 1 }), 2000);
 }
 
 const find = (steps: GAStep[], msg: string, args: Record<string, number>) =>
 	steps.findIndex((s) => s.msg === msg && Object.entries(args).every(([k, v]) => s.args?.[k] === v));
 
-/** Step indices of the worked example (BFS from 0), in page order. */
+/** Step indices of the worked example (BFS from 1), in page order; vertex numbers are the printed 1..n. */
 export function bfsFrames() {
 	const st = bfsRun();
 	return {
-		/** 0 popped, both neighbours found: layer 1 = {1, 2} in the queue. */
-		layer1: find(st, 'found', { u: 0, v: 2 }),
-		/** 1 popped: 3 and 4 found at distance 2. */
-		fromOne: find(st, 'found', { u: 1, v: 4 }),
-		/** 2 popped, neighbour 4 already has dist 2: skipped (mark on push). */
-		seenFour: find(st, 'seen', { v: 4 }),
-		/** 7 found from 5 at distance 3. */
-		sevenFound: find(st, 'found', { u: 5, v: 7 }),
+		/** 1 popped, both neighbours found: layer 1 = {2, 3} in the queue. */
+		layer1: find(st, 'found', { u: 1, v: 3 }),
+		/** 2 popped: 4 and 5 found at distance 2. */
+		fromOne: find(st, 'found', { u: 2, v: 5 }),
+		/** 3 popped, neighbour 5 already has dist 2: skipped (mark on push). */
+		seenFour: find(st, 'seen', { v: 5 }),
+		/** 8 found from 6 at distance 3. */
+		sevenFound: find(st, 'found', { u: 6, v: 8 }),
 		last: st.length - 1,
 		count: st.length,
 	};
 }
 
-/** Final arrays of the worked example and the route 0 → 7 read back through parent. */
-export function bfsAnswer(g: GraphInput = example, source = 0, target = 7) {
+/**
+ * Final arrays of the worked example as the template prints them (dist[1..n], parent[1..n] with 0 = none) and the
+ * route 1 → 8 read back through parent.
+ */
+export function bfsAnswer(g: GraphInput = example, source = 1, target = 8) {
 	const st = bfsRun(g, source);
 	const res = st[st.length - 1].state.result as { dist: number[]; parent: number[] };
+	const parent = res.parent.map((p) => p + 1);
 	const path: number[] = [];
-	for (let v = target; v !== -1; v = res.parent[v]) path.push(v);
+	for (let v = target; v !== 0; v = parent[v - 1]) path.push(v);
 	path.reverse();
-	return { dist: res.dist, parent: res.parent, path };
+	return { dist: res.dist, parent, path };
 }
 
-/** The DFS order of the worked example and the depth of each vertex in the DFS tree. */
-export function dfsAnswer(g: GraphInput = example, source = 0) {
+/** The DFS order of the worked example (labels 1..n) and the number of stale entries. */
+export function dfsAnswer(g: GraphInput = example, source = 1) {
 	const st = dfsRun(g, source);
-	const order = (st[st.length - 1].state.result as { order: number[] }).order;
+	const order = (st[st.length - 1].state.result as { order: number[] }).order.map((v) => v + 1);
 	const skips = st.filter((s) => s.msg === 'skip').length;
 	return { order, skips, count: st.length };
 }
 
-/** Counterexample: the cycle 0-1-2-3-0. DFS reaches 3 through 0-1-2-3 (depth 3), BFS gives dist[3] = 1. */
+/** Counterexample: the cycle 1-2-3-4-1 (stored 0-based). DFS reaches 4 through 1-2-3-4 (depth 3), BFS gives dist[4] = 1. */
 export const cycle4: GraphInput = {
 	n: 4,
 	directed: false,
@@ -72,12 +103,12 @@ export const cycle4: GraphInput = {
 	],
 };
 
-/** Depth of every vertex in the DFS tree of `g` (the tree edges are the blue edges of the last frame). */
-export function dfsTreeDepth(g: GraphInput, source = 0): number[] {
+/** Depth of vertices 1..n (array index v - 1) in the DFS tree of `g` (the blue edges of the last frame). */
+export function dfsTreeDepth(g: GraphInput, source = 1): number[] {
 	const st = dfsRun(g, source);
 	const last = st[st.length - 1].state;
 	const depth = Array(g.n).fill(-1);
-	depth[source] = 0;
+	depth[source - 1] = 0;
 	for (let changed = true; changed; ) {
 		changed = false;
 		g.edges.forEach((e, i) => {

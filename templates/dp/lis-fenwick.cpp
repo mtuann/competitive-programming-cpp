@@ -1,7 +1,7 @@
 // Template: LIS with coordinate compression + a prefix-maximum Fenwick tree (weighted LIS).
 // Signal: dp[i] = w[i] + max{dp[j] : j < i, a[j] < a[i]} with a twist tails cannot carry: weights (AtCoder DP Q), counts.
-// Assumes: a, w, dp and ranks are 0-based; FenwickMax has the same 0-based inclusive public API as the Fenwick template
-//   (prefix_max(r) = max over positions 0..r, r = -1 gives 0); its tree is 1-based inside (lowbit is 0 at 0).
+// Assumes: a, w, dp are 0-based vectors (dp[i] ends at a[i]); ranks are 1..m (m distinct values), so the Fenwick
+//   tree is 1-based like the Fenwick template: raise(i, v) at rank i, query(r) = max over ranks 1..r (0 when r = 0).
 // Exposes: weighted_lis(a, w) -> dp, where dp[i] = largest total weight of a strictly increasing
 //   subsequence ending at a[i]. With every w[i] = 1, dp[i] is the plain LIS ending at i.
 // Idea: scan i left to right; a Fenwick tree indexed by the RANK of a value stores the best dp seen so far
@@ -21,26 +21,26 @@ using namespace std;
 struct FenwickMax {                               // prefix maximum; values only ever increase
     vector<long long> t;
     explicit FenwickMax(int n) : t(n + 1, 0) {}
-    void raise(int i, long long v) {              // position i (0-based): t = max(t, v)
-        for (++i; i < (int)t.size(); i += i & -i) t[i] = max(t[i], v);
+    void raise(int i, long long v) {              // rank i (1..m): t = max(t, v)
+        for (; i < (int)t.size(); i += i & -i) t[i] = max(t[i], v);
     }
-    long long prefix_max(int i) const {           // max over positions 0..i (0 when i = -1)
+    long long query(int i) const {                // max over ranks 1..i (0 when i = 0)
         long long r = 0;
-        for (++i; i > 0; i -= i & -i) r = max(r, t[i]);
+        for (; i > 0; i -= i & -i) r = max(r, t[i]);
         return r;
     }
 };
 
 vector<long long> weighted_lis(const vector<long long> &a, const vector<long long> &w) {
     int n = a.size();
-    vector<long long> vals(a);                    // coordinate compression: rank = position in vals
+    vector<long long> vals(a);                    // coordinate compression: rank = position in vals + 1
     sort(vals.begin(), vals.end());
     vals.erase(unique(vals.begin(), vals.end()), vals.end());
     FenwickMax fw(vals.size());
     vector<long long> dp(n);
     for (int i = 0; i < n; ++i) {
-        int r = lower_bound(vals.begin(), vals.end(), a[i]) - vals.begin();   // 0-based rank
-        dp[i] = w[i] + fw.prefix_max(r - 1);      // ranks 0..r-1 = values < a[i]
+        int r = lower_bound(vals.begin(), vals.end(), a[i]) - vals.begin() + 1;   // rank 1..m
+        dp[i] = w[i] + fw.query(r - 1);           // ranks 1..r-1 = values < a[i]
         fw.raise(r, dp[i]);
     }
     return dp;

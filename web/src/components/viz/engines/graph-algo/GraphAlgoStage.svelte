@@ -15,11 +15,13 @@
 		legend: LegendItem[];
 		lang: Lang;
 		title?: string;
+		/** Label of node 0 (GraphAlgoDef.base). */
+		base?: number;
 	}
-	let { state, input, layout, legend, lang, title }: Props = $props();
+	let { state, input, layout, legend, lang, title, base = 0 }: Props = $props();
 
 	const nodes = $derived(
-		Array.from({ length: input.n }, (_, v) => ({ id: v, label: v, ...layout.pos[v], sub: state.nodes[v]?.sub, mark: state.nodes[v]?.mark })),
+		Array.from({ length: input.n }, (_, v) => ({ id: v, label: v + base, ...layout.pos[v], sub: state.nodes[v]?.sub, mark: state.nodes[v]?.mark })),
 	);
 	const edges = $derived(
 		input.edges.map((e, i) => ({

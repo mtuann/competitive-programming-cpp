@@ -18,11 +18,11 @@ int main() {
 
     int n;
     cin >> n;
-    vector<int> next(n);
-    for (int &x : next) cin >> x, --x;
+    vector<int> next(n + 1);  // planets 1..n, as in the input
+    for (int v = 1; v <= n; ++v) cin >> next[v];
 
-    vector<int> tail(n), cyc(n), state(n, 0), pos(n, -1), path;  // state: 0 new, 1 on the path, 2 done
-    for (int s = 0; s < n; ++s) {
+    vector<int> tail(n + 1), cyc(n + 1), state(n + 1, 0), pos(n + 1, -1), path;  // state: 0 new, 1 on the path, 2 done
+    for (int s = 1; s <= n; ++s) {
         if (state[s]) continue;
         path.clear();
         int v = s;
@@ -43,6 +43,6 @@ int main() {
         }
     }
 
-    for (int v = 0; v < n; ++v) cout << tail[v] + cyc[v] << (v + 1 < n ? ' ' : '\n');
+    for (int v = 1; v <= n; ++v) cout << tail[v] + cyc[v] << (v < n ? ' ' : '\n');
     return 0;
 }

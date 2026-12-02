@@ -28,6 +28,6 @@
 
 {#if s}
 	<Figure {lang} caption={caption ? stepCaption(s, lang, def.messages) : undefined}>
-		<TreeOpsStage state={s.state} input={t} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} />
+		<TreeOpsStage state={s.state} input={t} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} base={def.base ?? 0} />
 	</Figure>
 {/if}

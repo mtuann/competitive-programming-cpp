@@ -13,7 +13,7 @@ describe('sparse table model', () => {
 		for (let round = 0; round < 200; round++) {
 			const a = Array.from({ length: randInt(rnd, 1, 20) }, () => randInt(rnd, -9, 9));
 			const t = buildTable(a);
-			for (let l = 0; l < a.length; l++) for (let r = l; r < a.length; r++) expect(query(t, l, r).ans).toBe(Math.min(...a.slice(l, r + 1)));
+			for (let l = 1; l <= a.length; l++) for (let r = l; r <= a.length; r++) expect(query(t, l, r).ans).toBe(Math.min(...a.slice(l - 1, r)));
 		}
 	});
 	test('messages, code lines, step count, parse round trip', () => {
@@ -28,9 +28,11 @@ describe('sparse table model', () => {
 		const f = formatInput(ST_EXAMPLE);
 		expect(parseInput(f.a, f.q)).toEqual(ST_EXAMPLE);
 		expect(parseInput('1 2', '0 2')).toBeNull();
+		expect(parseInput('1 2', '1 3')).toBeNull();
+		expect(parseInput('1 2', '1 2')).not.toBeNull();
 		expect(ST_CODE).toContain('lg[i] = lg[i >> 1] + 1;');
 		// the largest input the visualizer accepts stays within the step budget
-		expect(collect(sparseTable({ a: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], queries: [[0, 9], [0, 1], [3, 8], [5, 5]] }, 'en')).length).toBeLessThanOrEqual(40);
+		expect(collect(sparseTable({ a: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], queries: [[1, 10], [1, 2], [4, 9], [6, 6]] }, 'en')).length).toBeLessThanOrEqual(40);
 	});
 });
 
@@ -39,29 +41,35 @@ describe('numbers printed on the page', () => {
 		const t = buildTable([5, 2, 7, 1, 3, 6]);
 		expect(t.st).toEqual([[5, 2, 7, 1, 3, 6], [2, 2, 1, 1, 3], [1, 1, 1]]);
 		expect(t.lg).toEqual([0, 0, 1, 1, 2, 2, 2]);
-		expect(query(t, 1, 5)).toEqual({ k: 2, j: 2, left: 1, right: 1, ans: 1 });
-		expect(query(t, 4, 5)).toMatchObject({ k: 1, j: 4, ans: 3 });
-		expect(query(t, 0, 2)).toMatchObject({ k: 1, j: 1, left: 2, right: 2, ans: 2 });
-		expect(query(t, 2, 3).ans).toBe(1);
+		expect(query(t, 2, 6)).toEqual({ k: 2, j: 3, left: 1, right: 1, ans: 1 });
+		expect(query(t, 5, 6)).toMatchObject({ k: 1, j: 5, ans: 3 });
+		expect(query(t, 1, 3)).toMatchObject({ k: 1, j: 2, left: 2, right: 2, ans: 2 });
+		expect(query(t, 3, 4).ans).toBe(1);
+		// Guided Exercise checks: queries 1 6; 4 4; 3 6, then 9 8 7 6 5 4 3 2 with 2 7
+		expect(query(t, 1, 6)).toMatchObject({ k: 2, j: 3, ans: 1 });
+		expect(query(t, 4, 4)).toMatchObject({ k: 0, j: 4, ans: 1 });
+		expect(query(t, 3, 6)).toMatchObject({ k: 2, j: 3, ans: 1 });
+		expect(query(buildTable([9, 8, 7, 6, 5, 4, 3, 2]), 2, 7)).toMatchObject({ k: 2, j: 4, left: 5, right: 3, ans: 3 });
+		expect(buildTable([4, 4, 4, 4, 4, 4, 4]).st.reduce((x, r) => x + r.length, 0)).toBe(17);
 		expect(t.st.reduce((s, r) => s + r.length, 0)).toBe(14);
-		expect(workedFigureSteps()).toEqual({ total: 13, row0: 0, cell12: 3, cell14: 5, cell20: 6, built: 9, q15: 10, q45: 11, q02: 12 });
+		expect(workedFigureSteps()).toEqual({ total: 13, row0: 0, cell13: 3, cell15: 5, cell21: 6, built: 9, q26: 10, q56: 11, q13: 12 });
 	});
 	test('CSES sample and template demo', () => {
 		const t = buildTable([3, 2, 4, 5, 1, 1, 5, 3]);
-		expect([[1, 3], [4, 5], [0, 7], [2, 2]].map(([l, r]) => query(t, l, r).ans)).toEqual([2, 1, 1, 4]);
+		expect([[2, 4], [5, 6], [1, 8], [3, 3]].map(([l, r]) => query(t, l, r).ans)).toEqual([2, 1, 1, 4]);
 		expect(t.levels).toBe(4);
-		expect(query(buildTable([5, 2, 7, 1, 3]), 1, 3).ans).toBe(1);
+		expect(query(buildTable([5, 2, 7, 1, 3]), 2, 4).ans).toBe(1);
 	});
 	test('overview, sum counterexample, gcd, Euler tour', () => {
 		const o = overview('en');
-		expect(o.strip.brackets.map((b) => [b.from, b.to])).toEqual([[1, 4], [2, 5]]);
+		expect(o.strip.brackets.map((b) => [b.from + 1, b.to + 1])).toEqual([[2, 5], [3, 6]]);
 		const c = sumCounterexample('en');
 		expect([c.trueSum, c.formula]).toEqual([18, 28]);
-		// range gcd [12, 18, 24, 30], query [1, 3]: two blocks of length 2
+		// range gcd a[1..4] = [12, 18, 24, 30], query [2, 4]: two blocks of length 2
 		expect(gcd(gcd(18, 24), gcd(24, 30))).toBe(6);
 		expect(gcd(gcd(18, 24), 30)).toBe(6);
 		const e = eulerFigure('en');
-		expect([e.l, e.r, e.lca]).toEqual([2, 4, 1]);
+		expect([e.l, e.r, e.best, e.lca]).toEqual([3, 5, 4, 2]);
 	});
 	test('limits: levels and memory for n = 2e5', () => {
 		const n = 200000;
@@ -80,15 +88,19 @@ describe('numbers printed on the page', () => {
 		expect(rows).toEqual([[17, 6.8], [18, 14.4], [19, 38], [20, 80]]);
 	});
 	test('Going Deeper examples', () => {
-		// O(log n) sum query: [1, 5] has length 5 = 4 + 1 -> sum st[2][1] + st[0][5]
-		const a = [5, 2, 7, 1, 3, 6];
+		// O(log n) sum query on a[1..6]: [2, 6] has length 5 = 4 + 1 -> sum st[2][2] + st[0][6]
+		const a = [0, 5, 2, 7, 1, 3, 6]; // a[0] unused
 		const s = (l: number, r: number) => a.slice(l, r + 1).reduce((x, y) => x + y, 0);
-		expect([s(1, 4), a[5], s(1, 4) + a[5], s(1, 5)]).toEqual([13, 6, 19, 19]);
-		// disjoint sparse table on 8 values: l = 2, r = 5, l ^ r = 7 -> level 2, middle 4
-		const b = [5, 2, 7, 1, 3, 6, 4, 8];
-		expect(31 - Math.clz32(2 ^ 5)).toBe(2);
-		expect([b[2] + b[3], b[4] + b[5], b.slice(2, 6).reduce((x, y) => x + y, 0)]).toEqual([8, 9, 17]);
-		// binary search on gcd: [6, 12, 18, 9, 3] from l = 0, gcd of a[0..r]
+		expect([s(2, 5), a[6], s(2, 5) + a[6], s(2, 6)]).toEqual([13, 6, 19, 19]);
+		// disjoint sparse table on a[1..8]: l = 3, r = 6, l ^ r = 5 -> level 2, block [0, 7], middle 4
+		const b = [0, 5, 2, 7, 1, 3, 6, 4, 8];
+		expect(3 ^ 6).toBe(5);
+		expect(31 - Math.clz32(3 ^ 6)).toBe(2);
+		// suf[2][3] = a[3] (left half [0, 3]), pre[2][6] = a[4] + a[5] + a[6] (right half [4, 7])
+		expect([b[3], b[4] + b[5] + b[6], b.slice(3, 7).reduce((x, y) => x + y, 0)]).toEqual([7, 10, 17]);
+		// Check Yourself 6: l = 4, r = 5 -> 4 ^ 5 = 1, level 0
+		expect(31 - Math.clz32(4 ^ 5)).toBe(0);
+		// binary search on gcd: a[1..5] = [6, 12, 18, 9, 3] from l = 1, gcd of a[1..r]
 		const c = [6, 12, 18, 9, 3];
 		const pre: number[] = [];
 		c.reduce((g, v) => (pre.push(gcd(g, v)), gcd(g, v)), 0);

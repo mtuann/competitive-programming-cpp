@@ -1,6 +1,7 @@
 /**
  * graph-algo definition: iterative DFS of templates/graphs/dfs-iterative.cpp (mark on pop, neighbours pushed in
  * reverse so the visit order equals the recursive preorder). The stack panel shows the template's `st`.
+ * Vertices are printed 1..n like the template (`base: 1`); the generator itself runs on 0..n-1.
  */
 import template from '../../../../../templates/graphs/dfs-iterative.cpp?raw';
 import { extractBlock, lineTable } from '../kit/stepper/code';
@@ -43,15 +44,15 @@ export function* dfsSteps(g: GraphInput, sel: Record<string, number>): Generator
 	const st: { v: number; via: number }[] = [{ v: s, via: -1 }];
 	const c = new Canvas(g);
 	const panels = (): Panel[] => [
-		{ kind: 'stack', title: { en: 'Stack st (top right)', vi: 'Ngăn xếp st (đỉnh bên phải)' }, items: st.map((e) => e.v), marks: st.map((e) => (visited[e.v] ? 'muted' : 'candidate')) },
-		{ kind: 'array', title: 'order', values: [...order] },
+		{ kind: 'stack', title: { en: 'Stack st (top right)', vi: 'Ngăn xếp st (đỉnh bên phải)' }, items: st.map((e) => e.v + 1), marks: st.map((e) => (visited[e.v] ? 'muted' : 'candidate')) },
+		{ kind: 'array', title: 'order', values: order.map((v) => v + 1), indexBase: 1 },
 	];
 	c.mark[s] = 'candidate';
-	yield c.step('start', { line: L.init, vars: { source: s }, args: { s }, panels: panels() });
+	yield c.step('start', { line: L.init, vars: { source: s + 1 }, args: { s: s + 1 }, panels: panels() });
 	while (st.length) {
 		const { v: u, via } = st.pop()!;
 		if (visited[u]) {
-			yield c.step('skip', { line: L.skip, vars: { u }, args: { u }, nodeMarks: { [u]: 'bad' }, edgeMarks: via >= 0 ? { [via]: 'bad' } : {}, panels: panels() });
+			yield c.step('skip', { line: L.skip, vars: { u: u + 1 }, args: { u: u + 1 }, nodeMarks: { [u]: 'bad' }, edgeMarks: via >= 0 ? { [via]: 'bad' } : {}, panels: panels() });
 			continue;
 		}
 		visited[u] = 1;
@@ -68,15 +69,15 @@ export function* dfsSteps(g: GraphInput, sel: Record<string, number>): Generator
 		if (via >= 0) em[via] = 'active';
 		yield c.step(fresh.length ? 'visit' : 'leaf', {
 			line: fresh.length ? L.push : L.visit,
-			vars: { u },
-			args: { u, k: order.length, list: fresh.map((a) => a.to).join(', ') },
+			vars: { u: u + 1 },
+			args: { u: u + 1, k: order.length, list: fresh.map((a) => a.to + 1).join(', ') },
 			edgeMarks: em,
 			panels: panels(),
 		});
 		c.mark[u] = 'visited';
 	}
 	for (let v = 0; v < g.n; v += 1) c.mark[v] = visited[v] ? 'done' : 'muted';
-	yield c.step('done', { line: L.end, args: { order: order.join(' ') }, panels: panels(), result: { order: [...order] } });
+	yield c.step('done', { line: L.end, args: { order: order.map((v) => v + 1).join(' ') }, panels: panels(), result: { order: [...order] } });
 }
 
 export const dfsDef: GraphAlgoDef = {
@@ -86,6 +87,7 @@ export const dfsDef: GraphAlgoDef = {
 	directed: false,
 	weighted: false,
 	layout: 'bfs',
+	base: 1,
 	selectors: [{ id: 'source', label: { en: 'Source', vi: 'Đỉnh nguồn' }, default: 0 }],
 	example: bfsDef.example,
 	legend: [

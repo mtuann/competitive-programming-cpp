@@ -43,6 +43,21 @@ describe('parseGraph', () => {
 		expect(iso.ok && iso.graph.n).toBe(6);
 		expect(iso.ok && formatGraph(iso.graph)).toBe('n=6 0-1');
 	});
+	it('reads and writes 1-based labels with base 1', () => {
+		const opt = { directed: false, weighted: false, base: 1 as const };
+		const r = parseGraph('1-2 2-3 n=5', opt);
+		expect(r.ok && r.graph).toEqual({ n: 5, directed: false, weighted: false, edges: [{ u: 0, v: 1, w: 1 }, { u: 1, v: 2, w: 1 }] });
+		expect(r.ok && formatGraph(r.graph, 1)).toBe('n=5 1-2 2-3');
+		for (const bad of ['0-1', '1-11', '1-1']) {
+			const e = parseGraph(bad, opt);
+			expect(e.ok, bad).toBe(false);
+		}
+		const range = parseGraph('0-1', opt);
+		expect(!range.ok && range.error('en')).toContain('1..10');
+		const empty = parseGraph('', opt);
+		expect(!empty.ok && empty.error('en')).toContain('1-2 2-3');
+		expect(parseGraph('1-10', opt).ok).toBe(true);
+	});
 });
 
 describe('layout', () => {

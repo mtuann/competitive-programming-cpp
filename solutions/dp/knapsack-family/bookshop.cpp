@@ -16,17 +16,17 @@ int main() {
     int n, budget;
     cin >> n >> budget;
 
-    vector<int> price(n);
-    vector<int> pages(n);
-    for (int &value : price) {
-        cin >> value;
+    vector<int> price(n + 1);  // books 1..n
+    vector<int> pages(n + 1);
+    for (int i = 1; i <= n; ++i) {
+        cin >> price[i];
     }
-    for (int &value : pages) {
-        cin >> value;
+    for (int i = 1; i <= n; ++i) {
+        cin >> pages[i];
     }
 
     vector<int> dp(budget + 1, 0);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 1; i <= n; ++i) {
         for (int money = budget; money >= price[i]; --money) {
             dp[money] = max(dp[money], dp[money - price[i]] + pages[i]);
         }

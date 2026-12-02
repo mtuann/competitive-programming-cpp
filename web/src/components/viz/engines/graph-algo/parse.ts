@@ -10,6 +10,8 @@ export interface ParseOptions {
 	maxN?: number;
 	maxM?: number;
 	weightRange?: [number, number];
+	/** Label of node 0 in the text (0 by default; 1 for pages whose vertices are 1..n). */
+	base?: 0 | 1;
 }
 
 export type ParseResult = { ok: true; graph: GraphInput } | { ok: false; error: InputError };
@@ -20,11 +22,13 @@ const fail = (error: InputError): ParseResult => ({ ok: false, error });
  * Parses an edge list: tokens `u-v` (or `u>v`) and, for weighted graphs, `u-v:w`, separated by spaces,
  * commas, semicolons or new lines. An optional `n=7` token adds isolated nodes up to 6.
  * Directed graphs read `u-v` as u → v. Errors are returned (never thrown) in both page languages.
+ * With `base: 1` the text uses labels 1..n (`1-2 2-3`); the returned graph is always 0-based inside.
  */
 export function parseGraph(text: string, opt: ParseOptions): ParseResult {
 	const maxN = opt.maxN ?? MAX_N;
 	const maxM = opt.maxM ?? MAX_M;
 	const [lo, hi] = opt.weightRange ?? [1, 20];
+	const b = opt.base ?? 0;
 	const tokens = text.split(/[\s,;]+/).filter(Boolean);
 	let n = 0;
 	const edges: GraphInput['edges'] = [];
@@ -40,11 +44,11 @@ export function parseGraph(text: string, opt: ParseOptions): ParseResult {
 		const m = /^(\d+)\s*[->]\s*(\d+)(?::(-?\d+))?$/.exec(t);
 		if (!m) {
 			if (/^(\d+)[->](\d+):/.test(t)) return fail((l) => engineLabels[l].err.weight(t, lo, hi));
-			return fail((l) => engineLabels[l].err.badToken(t, opt.weighted));
+			return fail((l) => engineLabels[l].err.badToken(t, opt.weighted, b));
 		}
-		const u = Number(m[1]);
-		const v = Number(m[2]);
-		for (const x of [u, v]) if (x >= maxN) return fail((l) => engineLabels[l].err.nodeRange(x, maxN));
+		const u = Number(m[1]) - b;
+		const v = Number(m[2]) - b;
+		for (const x of [u, v]) if (x < 0 || x >= maxN) return fail((l) => engineLabels[l].err.nodeRange(x + b, maxN, b));
 		if (u === v) return fail((l) => engineLabels[l].err.selfLoop(t));
 		let w = 1;
 		if (opt.weighted) {
@@ -59,13 +63,13 @@ export function parseGraph(text: string, opt: ParseOptions): ParseResult {
 		if (edges.length > maxM) return fail((l) => engineLabels[l].err.tooMany(maxM));
 		n = Math.max(n, u + 1, v + 1);
 	}
-	if (edges.length === 0) return fail((l) => engineLabels[l].err.empty);
+	if (edges.length === 0) return fail((l) => engineLabels[l].err.empty(b));
 	return { ok: true, graph: { n, directed: opt.directed, weighted: opt.weighted, edges } };
 }
 
-/** Inverse of parseGraph (adds `n=` only when the last nodes are isolated). */
-export function formatGraph(g: GraphInput): string {
-	const body = g.edges.map((e) => `${e.u}-${e.v}${g.weighted ? `:${e.w}` : ''}`);
+/** Inverse of parseGraph (adds `n=` only when the last nodes are isolated); `base` as in ParseOptions. */
+export function formatGraph(g: GraphInput, base: 0 | 1 = 0): string {
+	const body = g.edges.map((e) => `${e.u + base}-${e.v + base}${g.weighted ? `:${e.w}` : ''}`);
 	const used = Math.max(0, ...g.edges.map((e) => Math.max(e.u, e.v) + 1));
 	if (g.n > used) body.unshift(`n=${g.n}`);
 	return body.join(' ');

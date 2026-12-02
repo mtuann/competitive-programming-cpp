@@ -14,20 +14,20 @@ struct SparseTable {
     vector<int> lg;
 
     explicit SparseTable(const vector<int> &values) {
-        int n = static_cast<int>(values.size());
+        int n = static_cast<int>(values.size()) - 1;  // values[1..n]
         lg.assign(n + 1, 0);
         for (int i = 2; i <= n; ++i) {
             lg[i] = lg[i >> 1] + 1;
         }
 
         int levels = lg[n] + 1;
-        st.assign(levels, vector<int>(n));
+        st.assign(levels, vector<int>(n + 1));
         st[0] = values;
 
         for (int k = 1; k < levels; ++k) {
             int block = 1 << k;
             int half = block >> 1;
-            for (int i = 0; i + block <= n; ++i) {
+            for (int i = 1; i + block - 1 <= n; ++i) {
                 st[k][i] = min(st[k - 1][i], st[k - 1][i + half]);
             }
         }
@@ -46,18 +46,16 @@ int main() {
     int n, q;
     cin >> n >> q;
 
-    vector<int> values(n);
-    for (int &value : values) {
-        cin >> value;
+    vector<int> values(n + 1, 0);  // values[1..n], values[0] unused
+    for (int i = 1; i <= n; ++i) {
+        cin >> values[i];
     }
 
     SparseTable st(values);
 
     while (q--) {
         int left, right;
-        cin >> left >> right;
-        --left;
-        --right;
+        cin >> left >> right;  // 1-based, used as read
         cout << st.query(left, right) << '\n';
     }
 

@@ -5,7 +5,7 @@
 // Idea: cities are vertices and roads are undirected edges. Find one
 // representative per connected component, then connect consecutive
 // representatives. This uses exactly components - 1 new roads and is minimal.
-// Indices: cities are 0-based vertices; the input is converted once, the printed roads back to 1-based.
+// Indices: cities are vertices 1..n, read and printed as they are (adj has n + 1 lists, index 0 unused).
 
 #include <iostream>
 #include <vector>
@@ -19,20 +19,19 @@ int main() {
     int n, m;
     cin >> n >> m;
 
-    vector<vector<int>> adj(n);
+    vector<vector<int>> adj(n + 1);
     for (int i = 0; i < m; ++i) {
         int a, b;
         cin >> a >> b;
-        --a, --b;  // 1-based cities -> 0-based vertices, once
         adj[a].push_back(b);
         adj[b].push_back(a);
     }
 
     vector<int> representatives;
     vector<int> stack;
-    vector<char> visited(n, false);
+    vector<char> visited(n + 1, false);
 
-    for (int start = 0; start < n; ++start) {
+    for (int start = 1; start <= n; ++start) {
         if (visited[start]) {
             continue;
         }
@@ -56,7 +55,7 @@ int main() {
 
     cout << max(0, static_cast<int>(representatives.size()) - 1) << '\n';
     for (int i = 1; i < static_cast<int>(representatives.size()); ++i) {
-        cout << representatives[i - 1] + 1 << ' ' << representatives[i] + 1 << '\n';  // 1-based output
+        cout << representatives[i - 1] << ' ' << representatives[i] << '\n';
     }
     return 0;
 }

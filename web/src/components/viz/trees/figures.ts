@@ -4,7 +4,7 @@
  */
 import { collect, type Lang } from '../kit/types';
 import type { Mark } from '../kit/marks';
-import type { TOStep, TreeInput, TreeOpsDef } from '../engines/tree-ops/types';
+import type { Panel, TOStep, TreeInput, TreeOpsDef } from '../engines/tree-ops/types';
 import { diameterDef as engineDiameter } from '../engines/tree-ops/demos/diameter';
 import { rerootDef as engineReroot } from '../engines/tree-ops/demos/reroot';
 import { subtreeDef as engineSubtree } from '../engines/tree-ops/demos/subtree';
@@ -12,10 +12,47 @@ import { EXAMPLE, rootingDef, type RootingResult } from './rooting';
 
 export { EXAMPLE, rootingDef };
 
-/** The engine demos, opened on this page's example tree (same tree in every figure). */
-export const diameterDef: TreeOpsDef = { ...engineDiameter, key: 'tr-diameter', example: EXAMPLE };
-export const eulerDef: TreeOpsDef = { ...engineSubtree, key: 'tr-euler', example: EXAMPLE };
-export const rerootDef: TreeOpsDef = { ...engineReroot, key: 'tr-reroot', example: EXAMPLE };
+const lab = (v: number | string) => (typeof v === 'number' ? v + 1 : v);
+/** Step args / vars that hold one vertex, and args that hold a list of vertices ("2, 4" or "0 2 4"). */
+const VERTEX_KEYS = new Set(['u', 'v', 's', 'a', 'b', 'r', 'source', 'root', 'parent[v]']);
+const LIST_KEYS = new Set(['list']);
+const relabelArgs = (o?: Record<string, string | number>) =>
+	o &&
+	Object.fromEntries(
+		Object.entries(o).map(([k, x]) => [
+			k,
+			VERTEX_KEYS.has(k) ? lab(x) : LIST_KEYS.has(k) && typeof x === 'string' ? x.replace(/\d+/g, (d) => String(Number(d) + 1)) : x,
+		]),
+	);
+const relabelPanel = (p: Panel, n: number): Panel => {
+	if (p.kind === 'queue' || p.kind === 'stack') return { ...p, items: p.items.map(lab) };
+	if (p.kind === 'array') return p.title === 'order' ? { ...p, values: p.values.map(lab) } : { ...p, indexBase: 1 };
+	if (p.kind === 'table') return { ...p, colHeaders: Array.from({ length: n }, (_, v) => v + 1) };
+	return p;
+};
+
+/**
+ * An engine demo shown with this page's 1-based vertex labels: the drawing and editor through `base: 1`, and
+ * the demo's step args, vars and panels relabelled here (vertices + 1; timers, sizes and distances unchanged).
+ * `result` stays in engine ids.
+ */
+function oneBased(def: TreeOpsDef, key: string): TreeOpsDef {
+	return {
+		...def,
+		key,
+		example: EXAMPLE,
+		base: 1,
+		*run(t, sel) {
+			for (const st of def.run(t, sel))
+				yield { ...st, args: relabelArgs(st.args), vars: relabelArgs(st.vars), state: { ...st.state, panels: st.state.panels.map((p) => relabelPanel(p, t.n)) } };
+		},
+	};
+}
+
+/** The engine demos, opened on this page's example tree (same tree in every figure), with vertices 1..n. */
+export const diameterDef: TreeOpsDef = oneBased(engineDiameter, 'tr-diameter');
+export const eulerDef: TreeOpsDef = oneBased(engineSubtree, 'tr-euler');
+export const rerootDef: TreeOpsDef = oneBased(engineReroot, 'tr-reroot');
 
 const run = (def: TreeOpsDef, t: TreeInput = EXAMPLE): TOStep[] => collect(def.run(t, {}), 2000);
 
@@ -36,14 +73,14 @@ export function rootingFrames() {
 	const st = rootingRun();
 	const adds = st.map((s, i) => (s.msg === 'add' ? i : -1)).filter((i) => i >= 0);
 	return {
-		/** 0 is taken: children 2 and 4 */
-		popZero: find(st, 'pop', { u: 0 }),
-		/** 4 is taken: children 1 and 3, both with smaller ids than their parent */
-		popFour: find(st, 'pop', { u: 4 }),
+		/** the root 1 is taken: children 3 and 5 (args are page labels 1..n) */
+		popRoot: find(st, 'pop', { u: 1 }),
+		/** 5 is taken: children 2 and 4, both with smaller ids than their parent */
+		popFive: find(st, 'pop', { u: 5 }),
 		/** the last BFS step: the order is complete */
 		bfsDone: adds[0] - 1,
-		/** sub[4] = 4 is added into the root */
-		addFour: find(st, 'add', { v: 4 }),
+		/** sub[5] = 4 is added into the root */
+		addFive: find(st, 'add', { v: 5 }),
 		last: st.length - 1,
 		count: st.length,
 	};
@@ -56,7 +93,7 @@ export function subordinatesBrute(t: TreeInput): number[] {
 	return cnt;
 }
 
-/** The wrong loop "for v from n-1 down to 1: sub[parent[v]] += sub[v]" (children first only if ids grow downwards). */
+/** The wrong loop "for v from n down to 2: sub[parent[v]] += sub[v]" (children first only if ids grow downwards); engine ids. */
 export function idOrderSizes(t: TreeInput): number[] {
 	const sub = Array(t.n).fill(1);
 	for (let v = t.n - 1; v >= 0; v -= 1) if (t.parent[v] >= 0) sub[t.parent[v]] += sub[v];
@@ -65,13 +102,13 @@ export function idOrderSizes(t: TreeInput): number[] {
 
 const T = {
 	en: {
-		cx: 'Subtree sizes of the example: reverse BFS order vs the loop over ids n−1 … 1 (red = wrong)',
+		cx: 'Subtree sizes of the example: reverse BFS order vs the loop over ids n … 2 (red = wrong)',
 		ok: 'reverse BFS',
 		bad: 'id loop',
 		v: 'vertex',
 	},
 	vi: {
-		cx: 'Kích thước cây con của ví dụ: thứ tự BFS ngược và vòng lặp theo số hiệu n−1 … 1 (đỏ = sai)',
+		cx: 'Kích thước cây con của ví dụ: thứ tự BFS ngược và vòng lặp theo số hiệu n … 2 (đỏ = sai)',
 		ok: 'BFS ngược',
 		bad: 'theo số hiệu',
 		v: 'đỉnh',
@@ -89,7 +126,7 @@ export function idOrderMatrix(lang: Lang) {
 	return {
 		rows: [good, wrong],
 		rowHeaders: [T[lang].ok, T[lang].bad],
-		colHeaders: Array.from({ length: EXAMPLE.n }, (_, v) => v),
+		colHeaders: Array.from({ length: EXAMPLE.n }, (_, v) => v + 1),
 		marks,
 		caption: T[lang].cx,
 	};

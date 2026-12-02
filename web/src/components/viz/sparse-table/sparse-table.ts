@@ -2,6 +2,7 @@
  * Model of the Sparse Table page: runs the template's SparseTable (templates/data-structures/sparse-table-rmq.cpp)
  * on the dp-table engine. Rows are k (block length 2^k), columns are i; each build step reads two cells of
  * row k - 1, each query reads two cells of row lg[len]. figures.ts picks steps of this same generator.
+ * Indices are 1-based like the template (a[1..n]); the JS arrays are stored by position, so index i lives at [i - 1].
  */
 import type { Mark } from '../kit/marks';
 import type { Lang, Messages, Step } from '../kit/types';
@@ -12,14 +13,15 @@ import type { DpRead, DpTableState } from '../engines/dp-table/dp-table';
 export const ST_CODE = extractBlock(template, 'struct SparseTable');
 
 export interface StInput {
+	/** a[1..n] by position (a[0] of the template is not stored). */
 	a: number[];
-	/** 0-based inclusive queries. */
+	/** 1-based inclusive queries. */
 	queries: [number, number][];
 }
 
-export const ST_EXAMPLE: StInput = { a: [5, 2, 7, 1, 3, 6], queries: [[1, 5], [4, 5], [0, 2]] };
+export const ST_EXAMPLE: StInput = { a: [5, 2, 7, 1, 3, 6], queries: [[2, 6], [5, 6], [1, 3]] };
 
-/** The table as the template builds it: st[k][i] for i + 2^k <= n, and lg[len]. */
+/** The table as the template builds it: st[k][i] for i + 2^k - 1 <= n, stored at [k][i - 1], and lg[len]. */
 export function buildTable(a: number[]) {
 	const n = a.length;
 	const lg = new Array<number>(n + 1).fill(0);
@@ -33,10 +35,11 @@ export function buildTable(a: number[]) {
 	return { st, lg, levels };
 }
 
+/** Query [l, r], 1-based inclusive; j is the 1-based start of the block that ends at r. */
 export function query(t: ReturnType<typeof buildTable>, l: number, r: number) {
 	const k = t.lg[r - l + 1];
 	const j = r - (1 << k) + 1;
-	return { k, j, left: t.st[k][l], right: t.st[k][j], ans: Math.min(t.st[k][l], t.st[k][j]) };
+	return { k, j, left: t.st[k][l - 1], right: t.st[k][j - 1], ans: Math.min(t.st[k][l - 1], t.st[k][j - 1]) };
 }
 
 const text = {
@@ -57,7 +60,7 @@ export function* sparseTable({ a, queries }: StInput, lang: Lang = 'en', code = 
 	const base = (): DpTableState => ({
 		cells: cells.map((r) => [...r]),
 		rowHeaders: Array.from({ length: t.levels }, (_, k) => `k=${k}`),
-		colHeaders: Array.from({ length: n }, (_, i) => i),
+		colHeaders: Array.from({ length: n }, (_, p) => p + 1),
 		corner: 'k \\ i',
 		title: text[lang].title,
 		muted: muted(),
@@ -66,20 +69,21 @@ export function* sparseTable({ a, queries }: StInput, lang: Lang = 'en', code = 
 	yield { state: { ...base(), focusRow: 0 }, line: line('st[0] = a;'), msg: 'row0', vars: { n, levels: t.levels }, args: { n, levels: t.levels, top: t.levels - 1 } };
 	for (let k = 1; k < t.levels; k++) {
 		const half = 1 << (k - 1);
-		for (let i = 0; i + (1 << k) <= n; i++) {
-			const x = t.st[k - 1][i];
-			const y = t.st[k - 1][i + half];
-			cells[k][i] = t.st[k][i];
+		for (let i = 1; i + (1 << k) - 1 <= n; i++) {
+			const p = i - 1; // position of index i
+			const x = t.st[k - 1][p];
+			const y = t.st[k - 1][p + half];
+			cells[k][p] = t.st[k][p];
 			const reads: DpRead[] = [
-				{ at: [k - 1, i], chosen: x <= y },
-				{ at: [k - 1, i + half], chosen: y < x },
+				{ at: [k - 1, p], chosen: x <= y },
+				{ at: [k - 1, p + half], chosen: y < x },
 			];
 			yield {
-				state: { ...base(), active: [k, i], reads },
+				state: { ...base(), active: [k, p], reads },
 				line: line('st[k][i] = min('),
 				msg: 'cell',
-				vars: { k, i, 'st[k][i]': t.st[k][i] },
-				args: { k, i, km: k - 1, ih: i + half, x, y, v: t.st[k][i], end: i + (1 << k) - 1, len: 1 << k },
+				vars: { k, i, 'st[k][i]': t.st[k][p] },
+				args: { k, i, km: k - 1, ih: i + half, x, y, v: t.st[k][p], end: i + (1 << k) - 1, len: 1 << k },
 			};
 		}
 	}
@@ -87,11 +91,11 @@ export function* sparseTable({ a, queries }: StInput, lang: Lang = 'en', code = 
 	for (const [l, r] of queries) {
 		const q = query(t, l, r);
 		const marks: Record<string, Mark | undefined> = {};
-		for (let i = l; i <= r; i++) marks[`0,${i}`] = 'range';
-		marks[`${q.k},${q.left <= q.right ? l : q.j}`] = 'done';
+		for (let i = l; i <= r; i++) marks[`0,${i - 1}`] = 'range';
+		marks[`${q.k},${(q.left <= q.right ? l : q.j) - 1}`] = 'done';
 		const same = q.j === l;
 		yield {
-			state: { ...base(), reads: [{ at: [q.k, l] }, { at: [q.k, q.j] }], marks },
+			state: { ...base(), reads: [{ at: [q.k, l - 1] }, { at: [q.k, q.j - 1] }], marks },
 			line: line('return min(st[k][l]'),
 			msg: same ? 'query.same' : 'query',
 			vars: { l, r, k: q.k, ans: q.ans },
@@ -117,7 +121,7 @@ export const stMessages: Messages = {
 	},
 };
 
-/** Parses "5 2 7" and "1 5; 2 3" (0-based inclusive); null when invalid. Limits keep the table readable. */
+/** Parses "5 2 7" and "1 3; 2 3" (1-based inclusive); null when invalid. Limits keep the table readable. */
 export function parseInput(rawA: string, rawQ: string): StInput | null {
 	const a = rawA.trim().split(/[\s,]+/).filter(Boolean).map(Number);
 	if (a.length < 1 || a.length > 10 || a.some((v) => !Number.isInteger(v) || v < -99 || v > 99)) return null;
@@ -128,7 +132,7 @@ export function parseInput(rawA: string, rawQ: string): StInput | null {
 		const lr = p.split(/[\s,]+/).map(Number);
 		if (lr.length !== 2 || lr.some((v) => !Number.isInteger(v))) return null;
 		const [l, r] = lr;
-		if (l < 0 || r >= a.length || l > r) return null;
+		if (l < 1 || r > a.length || l > r) return null;
 		queries.push([l, r]);
 	}
 	return { a, queries };

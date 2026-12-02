@@ -13,11 +13,11 @@ const T = {
 	en: {
 		query: 'query',
 		len: 'length n + 1',
-		inPrefR: 'counted in pref[r + 1]',
-		inPrefL: 'counted in pref[l] (subtracted)',
+		inPrefR: 'counted in pref[r]',
+		inPrefL: 'counted in pref[l − 1] (subtracted)',
 		left: 'what is left: the answer',
 		both: 'in both prefixes: cancels',
-		only: 'only in pref[r + 1]: a[l..r]',
+		only: 'only in pref[r]: a[l..r]',
 		after: 'after r: in neither',
 		rem: 'remainder',
 		alone: 'alone',
@@ -34,11 +34,11 @@ const T = {
 	vi: {
 		query: 'truy vấn',
 		len: 'độ dài n + 1',
-		inPrefR: 'được tính trong pref[r + 1]',
-		inPrefL: 'được tính trong pref[l] (bị trừ đi)',
+		inPrefR: 'được tính trong pref[r]',
+		inPrefL: 'được tính trong pref[l − 1] (bị trừ đi)',
 		left: 'phần còn lại: đáp án',
 		both: 'nằm trong cả hai tiền tố: triệt tiêu',
-		only: 'chỉ nằm trong pref[r + 1]: a[l..r]',
+		only: 'chỉ nằm trong pref[r]: a[l..r]',
 		after: 'sau r: không thuộc tiền tố nào',
 		rem: 'số dư',
 		alone: 'đứng một mình',
@@ -54,24 +54,32 @@ const T = {
 	},
 } as const;
 
+/**
+ * Index convention of the page: a[1..n] and pref[0..n]. A strip of `a` is drawn with indexBase 1, so strip
+ * cell p is a[p + 1]; `fill` and brackets below take 1-based array indices and convert once, through `at`.
+ */
+const at = (i: number) => i - 1;
 const fill = (from: number, to: number, mark: Mark, into: Marks = {}): Marks => {
-	for (let i = from; i <= to; i++) into[i] = mark;
+	for (let i = from; i <= to; i++) into[at(i)] = mark;
 	return into;
 };
-const sum = (a: number[], l: number, r: number) => a.slice(l, r + 1).reduce((s, x) => s + x, 0);
+/** a[l] + ... + a[r], 1-based inclusive (the JS array holds a[1] at position 0). */
+const sum = (a: number[], l: number, r: number) => a.slice(l - 1, r).reduce((s, x) => s + x, 0);
+const sub = (k: number) => String(k).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[Number(d)]);
 
-/** Overview: the whole mechanism on a symbolic array, sum of a[l..r] = pref[r + 1] - pref[l] (0-based, inclusive). */
-export function overview(lang: Lang, n = 8, l = 2, r = 5) {
+/** Overview: the whole mechanism on a symbolic array a[1..n], sum of a[l..r] = pref[r] - pref[l - 1]. */
+export function overview(lang: Lang, n = 8, l = 3, r = 6) {
 	const t = T[lang];
 	return {
 		strip: {
-			values: Array.from({ length: n }, (_, i) => `a${String(i).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[Number(d)])}`),
-			marks: fill(r + 1, n - 1, 'muted', fill(l, r, 'done', fill(0, l - 1, 'bad'))),
-			bracket: [0, r] as [number, number],
-			bracketLabel: `pref[r + 1] = pref[${r + 1}]`,
+			values: Array.from({ length: n }, (_, p) => `a${sub(p + 1)}`),
+			indexBase: 1,
+			marks: fill(r + 1, n, 'muted', fill(l, r, 'done', fill(1, l - 1, 'bad'))),
+			bracket: [at(1), at(r)] as [number, number],
+			bracketLabel: `pref[r] = pref[${r}]`,
 			pointers: [
-				{ at: l, label: `l = ${l}` },
-				{ at: r, label: `r = ${r}` },
+				{ at: at(l), label: `l = ${l}` },
+				{ at: at(r), label: `r = ${r}` },
 			],
 			title: 'a',
 		},
@@ -83,65 +91,72 @@ export function overview(lang: Lang, n = 8, l = 2, r = 5) {
 	};
 }
 
-/** The worked example's query sum(l, r) = a[l..r] (0-based, inclusive) highlighted on the array. */
-export function querySetup(lang: Lang, a = EXAMPLE_A, l = 2, r = 5) {
-	const parts = a.slice(l, r + 1).join(' + ');
+/** The worked example's query sum(l, r) = a[l..r] (1-based, inclusive) highlighted on the array. */
+export function querySetup(lang: Lang, a = EXAMPLE_A, l = 3, r = 6) {
+	const parts = a.slice(l - 1, r).join(' + ');
 	return {
 		values: a,
+		indexBase: 1,
 		marks: fill(l, r, 'range'),
-		bracket: [l, r] as [number, number],
+		bracket: [at(l), at(r)] as [number, number],
 		bracketLabel: `${T[lang].query} sum(${l}, ${r}): ${parts} = ${sum(a, l, r)}`,
 		title: 'a',
 	};
 }
 
-/** The build loop at index i: a (done part, current cell, rest) and pref (known cells, the cell being written). */
-export function buildStep(a = EXAMPLE_A, i = 4) {
+/** The build loop at index i (1-based): a (done part, current cell, rest) and pref (known cells, the cell being written). */
+export function buildStep(a = EXAMPLE_A, i = 5) {
 	const pref = prefixSums(a);
-	const aMarks = fill(i + 1, a.length - 1, 'muted', fill(0, i - 1, 'visited'));
-	aMarks[i] = 'active';
-	const pMarks = fill(i + 2, a.length, 'muted', fill(0, i, 'visited'));
-	pMarks[i + 1] = 'active';
+	const n = a.length;
+	const aMarks = fill(i + 1, n, 'muted', fill(1, i - 1, 'visited'));
+	aMarks[at(i)] = 'active';
+	const pMarks: Marks = {};
+	for (let k = 0; k <= n; k++) pMarks[k] = k < i ? 'visited' : k === i ? 'active' : 'muted';
 	return {
-		a: { values: a, marks: aMarks, title: 'a' },
+		/** offset 1: a[k] is drawn exactly above pref[k]. */
+		a: { values: a, indexBase: 1, offset: 1, marks: aMarks, title: 'a' },
 		pref: {
-			values: pref.map((v, k) => (k <= i + 1 ? v : '?')),
+			values: pref.map((v, k) => (k <= i ? v : '?')),
 			marks: pMarks,
-			pointers: [{ at: i + 1, label: `${pref[i]} + ${a[i]} = ${pref[i + 1]}` }],
+			pointers: [{ at: i, label: `${pref[i - 1]} + ${a[at(i)]} = ${pref[i]}` }],
 			title: 'pref',
 		},
 		/** Numbers used by the caption. */
-		prev: pref[i],
-		ai: a[i],
-		value: pref[i + 1],
+		prev: pref[i - 1],
+		ai: a[at(i)],
+		value: pref[i],
 	};
 }
 
 /** The finished pref array. */
 export function prefDone(lang: Lang, a = EXAMPLE_A) {
 	const pref = prefixSums(a);
-	return { values: pref, marks: fill(0, a.length, 'done'), title: `pref (${T[lang].len} = ${pref.length})` };
+	const marks: Marks = {};
+	for (let k = 0; k <= a.length; k++) marks[k] = 'done';
+	return { values: pref, marks, title: `pref (${T[lang].len} = ${pref.length})` };
 }
 
-/** Rows of the build table: i, a[i], pref[i] + a[i] = pref[i+1]. */
+/** Rows of the build table: i (1-based), a[i], pref[i - 1] + a[i] = pref[i]. */
 export function buildRows(a = EXAMPLE_A) {
 	const pref = prefixSums(a);
-	return a.map((x, i) => ({ i, ai: x, before: pref[i], after: pref[i + 1] }));
+	return a.map((x, p) => ({ i: p + 1, ai: x, before: pref[p], after: pref[p + 1] }));
 }
 
-/** The query sum(l, r) = a[l..r] as pref[r + 1] (visited), pref[l] (bad, subtracted) and the result (done). */
-export function queryParts(lang: Lang, a = EXAMPLE_A, l = 2, r = 5) {
+/** The query sum(l, r) = a[l..r] as pref[r] (visited), pref[l - 1] (bad, subtracted) and the result (done). */
+export function queryParts(lang: Lang, a = EXAMPLE_A, l = 3, r = 6) {
 	const t = T[lang];
 	const pref = prefixSums(a);
-	const result = fill(r + 1, a.length - 1, 'muted', fill(l, r, 'done', fill(0, l - 1, 'muted')));
+	const n = a.length;
+	const result = fill(r + 1, n, 'muted', fill(l, r, 'done', fill(1, l - 1, 'muted')));
 	return {
-		prefR: { values: a, marks: fill(0, r, 'visited'), bracket: [0, r] as [number, number], bracketLabel: `pref[${r + 1}] = ${pref[r + 1]}`, title: 'a' },
-		prefL: { values: a, marks: fill(0, l - 1, 'bad'), bracket: [0, l - 1] as [number, number], bracketLabel: `pref[${l}] = ${pref[l]}`, title: 'a' },
+		prefR: { values: a, indexBase: 1, marks: fill(1, r, 'visited'), bracket: [at(1), at(r)] as [number, number], bracketLabel: `pref[${r}] = ${pref[r]}`, title: 'a' },
+		prefL: { values: a, indexBase: 1, marks: fill(1, l - 1, 'bad'), bracket: [at(1), at(l - 1)] as [number, number], bracketLabel: `pref[${l - 1}] = ${pref[l - 1]}`, title: 'a' },
 		result: {
 			values: a,
+			indexBase: 1,
 			marks: result,
-			bracket: [l, r] as [number, number],
-			bracketLabel: `pref[${r + 1}] − pref[${l}] = ${pref[r + 1]} − ${pref[l]} = ${pref[r + 1] - pref[l]}`,
+			bracket: [at(l), at(r)] as [number, number],
+			bracketLabel: `pref[${r}] − pref[${l - 1}] = ${pref[r]} − ${pref[l - 1]} = ${pref[r] - pref[l - 1]}`,
 			title: 'a',
 		},
 		legend: [
@@ -174,7 +189,7 @@ export function remainders(lang: Lang, a = [3, 1, 4, 1, 5], m = 3) {
 	return { strip: { values: pref, subs: rem.map((x) => `r = ${x}`), marks, title: `${t.withRem} ${m}` }, legend, pairs, rem, pref };
 }
 
-/** P[x][y] = sum of g[i][j] over i < x, j < y. */
+/** P[i][j] = sum of g[x][y] over 1 <= x <= i, 1 <= y <= j (the JS grid holds g[1][1] at [0][0]). */
 export function prefix2D(g: number[][]): number[][] {
 	const n = g.length;
 	const m = n ? g[0].length : 0;
@@ -189,50 +204,53 @@ export const GRID = [
 	[5, 3, 5, 8],
 ];
 
-/** The 2D worked example: the query rectangle, the table P with its four cells, and what each term covers. */
-export function grid2D(lang: Lang, g = GRID, r1 = 1, c1 = 1, r2 = 2, c2 = 2) {
+/** The 2D worked example (1-based rows and columns, inclusive): the query rectangle, the table P with its four cells, and what each term covers. */
+export function grid2D(lang: Lang, g = GRID, r1 = 2, c1 = 2, r2 = 3, c2 = 3) {
 	const t = T[lang];
 	const P = prefix2D(g);
-	const idx = (k: number) => Array.from({ length: k }, (_, i) => i);
+	const n = g.length;
+	const m = g[0].length;
+	const from = (base: number, k: number) => Array.from({ length: k }, (_, i) => i + base);
+	const key = (i: number, j: number) => `${i - 1},${j - 1}`; // 1-based cell (i, j) -> matrix position
 	const query: CellMarks = {};
 	const regions: CellMarks = {};
 	let brute = 0;
 	const terms: number[] = [];
-	for (let i = 0; i < g.length; i++)
-		for (let j = 0; j < g[0].length; j++) {
+	for (let i = 1; i <= n; i++)
+		for (let j = 1; j <= m; j++) {
 			if (i >= r1 && i <= r2 && j >= c1 && j <= c2) {
-				query[`${i},${j}`] = 'range';
-				regions[`${i},${j}`] = 'done';
-				brute += g[i][j];
-				terms.push(g[i][j]);
-			} else if (i <= r2 && j <= c2) regions[`${i},${j}`] = i < r1 && j < c1 ? 'candidate' : 'bad';
+				query[key(i, j)] = 'range';
+				regions[key(i, j)] = 'done';
+				brute += g[i - 1][j - 1];
+				terms.push(g[i - 1][j - 1]);
+			} else if (i <= r2 && j <= c2) regions[key(i, j)] = i < r1 && j < c1 ? 'candidate' : 'bad';
 		}
-	const A = P[r2 + 1][c2 + 1];
-	const B = P[r1][c2 + 1];
-	const C = P[r2 + 1][c1];
-	const D = P[r1][c1];
+	const A = P[r2][c2];
+	const B = P[r1 - 1][c2];
+	const C = P[r2][c1 - 1];
+	const D = P[r1 - 1][c1 - 1];
 	const colMarks: Record<number, Mark | undefined> = {};
-	for (let j = c2 + 1; j < g[0].length; j++) colMarks[j] = 'muted';
+	for (let j = c2 + 1; j <= m; j++) colMarks[j - 1] = 'muted';
 	const rowMarks: Record<number, Mark | undefined> = {};
-	for (let i = r2 + 1; i < g.length; i++) rowMarks[i] = 'muted';
+	for (let i = r2 + 1; i <= n; i++) rowMarks[i - 1] = 'muted';
 	return {
 		g: {
 			rows: g,
-			rowHeaders: idx(g.length),
-			colHeaders: idx(g[0].length),
+			rowHeaders: from(1, n),
+			colHeaders: from(1, m),
 			marks: query,
 			title: t.gQuery.replace('{r1}', String(r1)).replace('{r2}', String(r2)).replace('{c1}', String(c1)).replace('{c2}', String(c2)),
 		},
 		P: {
 			rows: P,
-			rowHeaders: idx(P.length),
-			colHeaders: idx(P[0].length),
-			marks: { [`${r2 + 1},${c2 + 1}`]: 'active', [`${r1},${c2 + 1}`]: 'bad', [`${r2 + 1},${c1}`]: 'bad', [`${r1},${c1}`]: 'candidate' } as CellMarks,
+			rowHeaders: from(0, P.length),
+			colHeaders: from(0, P[0].length),
+			marks: { [`${r2},${c2}`]: 'active', [`${r1 - 1},${c2}`]: 'bad', [`${r2},${c1 - 1}`]: 'bad', [`${r1 - 1},${c1 - 1}`]: 'candidate' } as CellMarks,
 			rowMarks: { 0: 'muted' } as Record<number, Mark | undefined>,
 			colMarks: { 0: 'muted' } as Record<number, Mark | undefined>,
 			title: t.pCells,
 		},
-		regions: { rows: g, rowHeaders: idx(g.length), colHeaders: idx(g[0].length), marks: regions, colMarks, rowMarks, title: `${A} − ${B} − ${C} + ${D} = ${A - B - C + D}` },
+		regions: { rows: g, rowHeaders: from(1, n), colHeaders: from(1, m), marks: regions, colMarks, rowMarks, title: `${A} − ${B} − ${C} + ${D} = ${A - B - C + D}` },
 		legend: [
 			{ mark: 'done' as Mark, label: t.rect },
 			{ mark: 'bad' as Mark, label: t.once },

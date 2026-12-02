@@ -30,7 +30,7 @@ describe('knapsack model', () => {
 			[0, 0, 0, 4, 5, 5, 5],
 			[0, 0, 3, 4, 5, 7, 8],
 		]);
-		expect(reconstruct(t, EXAMPLE.w, EXAMPLE.W).taken).toEqual([1, 2]);
+		expect(reconstruct(t, EXAMPLE.w, EXAMPLE.W).taken).toEqual([2, 3]);
 		expect(row1d(EXAMPLE, 'down')).toEqual(t[3]);
 		expect(row1d(EXAMPLE, 'up')).toEqual([0, 0, 3, 4, 6, 7, 9]);
 		expect(row1d(EXAMPLE, 'wrong')).toEqual([0, 0, 3, 4, 6, 7, 9]);

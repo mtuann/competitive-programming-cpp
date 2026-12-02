@@ -81,6 +81,11 @@ export interface GraphAlgoDef {
 	/** Random input; defaults to a small connected graph respecting directed/weighted/check. */
 	random?: (rand: () => number) => GraphInput;
 	legend: LegendItem[];
+	/**
+	 * Label of node 0 (default 0). With 1 the drawing, the node pickers and the edge editor show 1..n, matching a
+	 * page whose code uses vertices 1..n; `run` still receives 0-based ids, so messages and panels add the base themselves.
+	 */
+	base?: 0 | 1;
 	/** Weight range accepted by the editor (default 1..20 for weighted graphs). */
 	weightRange?: [number, number];
 	run: (g: GraphInput, sel: Record<string, number>) => Iterable<GAStep>;

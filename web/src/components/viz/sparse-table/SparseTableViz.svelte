@@ -8,8 +8,8 @@
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
-		en: { a: 'Array a (1–10 integers in -99..99)', q: 'Queries l r, 0-based inclusive (up to 4, separated by ;)', err: 'Enter 1–10 integers, and up to 4 queries "l r" with 0 ≤ l ≤ r < n.', note: 'Rows: k (block length 2^k); columns: start index i. Grey cells do not exist: the block would end past n − 1.' },
-		vi: { a: 'Mảng a (1–10 số nguyên trong -99..99)', q: 'Truy vấn l r, từ 0, đoạn đóng (tối đa 4, cách nhau bởi ;)', err: 'Nhập 1–10 số nguyên, và tối đa 4 truy vấn "l r" với 0 ≤ l ≤ r < n.', note: 'Hàng: k (khối độ dài 2^k); cột: chỉ số bắt đầu i. Ô xám không tồn tại: khối sẽ vượt quá n − 1.' },
+		en: { a: 'Array a (1–10 integers in -99..99)', q: 'Queries l r, 1-based inclusive (up to 4, separated by ;)', err: 'Enter 1–10 integers, and up to 4 queries "l r" with 1 ≤ l ≤ r ≤ n.', note: 'Rows: k (block length 2^k); columns: start index i, 1-based like a[1..n]. Grey cells do not exist: the block would end past n.' },
+		vi: { a: 'Mảng a (1–10 số nguyên trong -99..99)', q: 'Truy vấn l r, đánh số từ 1, đoạn đóng (tối đa 4, cách nhau bởi ;)', err: 'Nhập 1–10 số nguyên, và tối đa 4 truy vấn "l r" với 1 ≤ l ≤ r ≤ n.', note: 'Hàng: k (khối độ dài 2^k); cột: chỉ số bắt đầu i, đánh số từ 1 như a[1..n]. Ô xám không tồn tại: khối sẽ vượt quá n.' },
 	};
 	const text = $derived(T[lang]);
 	const EX = formatInput(ST_EXAMPLE);
@@ -38,8 +38,8 @@
 		const n = 5 + r(5);
 		const a = Array.from({ length: n }, () => 1 + r(9));
 		const qs = Array.from({ length: 2 }, () => {
-			const l = r(n);
-			return `${l} ${l + r(n - l)}`;
+			const l = 1 + r(n);
+			return `${l} ${l + r(n - l + 1)}`;
 		});
 		apply(a.join(' '), qs.join('; '));
 	}

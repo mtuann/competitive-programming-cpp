@@ -13,14 +13,16 @@
 		legend: LegendItem[];
 		lang: Lang;
 		title?: string;
+		/** Label of node 0 (TreeOpsDef.base). */
+		base?: number;
 	}
-	let { state, input, legend, lang, title }: Props = $props();
+	let { state, input, legend, lang, title, base = 0 }: Props = $props();
 
 	const nodes = $derived(
 		Array.from({ length: input.n }, (_, v) => ({
 			id: v,
 			parent: input.parent[v] < 0 ? null : input.parent[v],
-			label: v,
+			label: v + base,
 			sub: state.nodes[v]?.sub,
 			badge: state.nodes[v]?.badge,
 			mark: state.nodes[v]?.mark,

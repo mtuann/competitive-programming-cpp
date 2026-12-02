@@ -1,14 +1,15 @@
 // Template: functional (successor) graph: k-th successor, cycle finding, tail and cycle of every vertex
 // Signal: every vertex has exactly one outgoing edge (next[v]: "teleport to", "after one second", "x -> f(x)"),
 //         and you need the vertex after k steps, the cycle a walk falls into, or how long the walk stays new.
-// Assumes: next[v] is in [0, n) for every v (self-loops allowed); vertices are 0-based.
+// Assumes: vertices 1..n; next has size n + 1 with next[v] in [1, n] for v = 1..n (self-loops allowed) and
+//          next[0] = 0 (index 0 unused: a harmless self-loop no walk from 1..n reaches).
 // Exposes:
 //   Jumps(next, max_k)       up[j][v] = the 2^j-th successor of v, for 2^j <= max_k
 //   Jumps::kth(v, k)         the k-th successor of v, 0 <= k <= max_k, in O(log k)
 //   floyd_cycle(x0, f)       {mu, lambda}: the walk x0, f(x0), ... has a tail of mu vertices, then a cycle of
 //                            lambda vertices (Floyd's tortoise and hare, O(1) memory)
 //   brent_cycle(x0, f)       the same answer with fewer calls of f (Brent)
-//   rho_shape(next)          for every vertex: tail[v] (steps to reach a cycle), cyc[v] (length of that cycle),
+//   rho_shape(next)          for every vertex v = 1..n: tail[v] (steps to reach a cycle), cyc[v] (length of that cycle),
 //                            entry[v] (the first cycle vertex reached); iterative, O(n)
 // Complexity: Jumps O(n log K) time and memory, kth O(log K); floyd/brent O(mu + lambda) calls, O(1) memory;
 //             rho_shape O(n) time and memory, no recursion.
@@ -16,7 +17,8 @@
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/functional-graphs/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/functional-graphs/planetsqueriesi/
-// Demo input: n q, then next[0..n-1] (0-based), then q queries "x k". Demo output: the k-th successor of x per query.
+// Demo input: n q, then next[1..n], then q queries "x k" (read directly, no conversion).
+// Demo output: the k-th successor of x per query.
 
 #include <iostream>
 #include <utility>
@@ -31,9 +33,9 @@ struct Jumps {
         int levels = 1;
         while ((1LL << levels) <= max_k) ++levels;  // bits 0 .. levels-1 cover every k <= max_k
         up.assign(levels, next);                    // level 0 is next itself
-        int n = (int)next.size();
+        int n = (int)next.size() - 1;
         for (int j = 1; j < levels; ++j)
-            for (int v = 0; v < n; ++v)
+            for (int v = 1; v <= n; ++v)
                 up[j][v] = up[j - 1][up[j - 1][v]];  // 2^j = 2^(j-1) + 2^(j-1)
     }
 
@@ -82,10 +84,10 @@ struct Rho {
 };
 
 Rho rho_shape(const vector<int> &next) {
-    int n = (int)next.size();
-    Rho r{vector<int>(n), vector<int>(n), vector<int>(n)};
-    vector<int> state(n, 0), pos(n, -1), path;  // state: 0 new, 1 on the current path, 2 finished
-    for (int s = 0; s < n; ++s) {
+    int n = (int)next.size() - 1;
+    Rho r{vector<int>(n + 1), vector<int>(n + 1), vector<int>(n + 1)};
+    vector<int> state(n + 1, 0), pos(n + 1, -1), path;  // state: 0 new, 1 on the current path, 2 finished
+    for (int s = 1; s <= n; ++s) {
         if (state[s]) continue;
         path.clear();
         int v = s;
@@ -116,8 +118,8 @@ int main() {
     cin.tie(nullptr);
     int n, q;
     cin >> n >> q;
-    vector<int> next(n);
-    for (int &x : next) cin >> x;
+    vector<int> next(n + 1, 0);  // next[0] = 0 stays unused
+    for (int v = 1; v <= n; ++v) cin >> next[v];
     Jumps jumps(next, 1000000000LL);
     while (q--) {
         int x;

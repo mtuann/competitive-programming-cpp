@@ -35,6 +35,7 @@ graph-algo/
 | `random?(rand)` | custom random input (default: connected graph on 5..8 nodes; DAG when directed) |
 | `legend` | `{ mark, label: LText }[]`; a step may override it with `state.legend` |
 | `run(g, sel)` | generator of `Step<GAState>` |
+| `base?` | label of node 0: `0` (default) or `1` for pages whose code uses vertices 1..n. The drawing, node pickers and edge editor then show 1..n (`1-2 2-3`); `run` still gets 0-based ids, so messages and panels add 1 themselves (`indexBase: 1`, `colHeaders`) |
 
 `GAState`: `nodes[v] = { mark, sub }`, `edges[i] = { mark, label, dashed }` (index = input edge),
 `panels: Panel[]`, optional `legend`, `result` (machine-readable answer for tests; not drawn).

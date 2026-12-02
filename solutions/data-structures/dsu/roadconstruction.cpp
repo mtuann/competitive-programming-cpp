@@ -5,7 +5,7 @@
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu/roadconstruction/
 // Idea: one DSU over the cities; a road that joins two different sets lowers the
 // component count by one, and the new root's size is a candidate for the largest.
-// Indices: cities are 0-based (DSU over 0..n-1); each road is converted once after reading.
+// Indices: cities 1..n are the DSU elements, read directly (the DSU has n + 1 cells, index 0 unused).
 
 #include <algorithm>
 #include <iostream>
@@ -18,7 +18,7 @@ struct DSU {
     vector<int> parent;
     vector<int> size;
 
-    explicit DSU(int n) : parent(n), size(n, 1) {
+    explicit DSU(int n) : parent(n + 1), size(n + 1, 1) {
         iota(parent.begin(), parent.end(), 0);
     }
 
@@ -50,13 +50,12 @@ int main() {
 
     int n, m;
     cin >> n >> m;
-    DSU dsu(n);
+    DSU dsu(n);  // cities 1..n
     int components = n;
     int largest = 1;
     for (int i = 0; i < m; ++i) {
         int a, b;
         cin >> a >> b;
-        --a, --b;  // 1-based cities -> 0-based, once
         if (dsu.unite(a, b)) {
             --components;
             largest = max(largest, dsu.size[dsu.find(a)]);

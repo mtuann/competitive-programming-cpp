@@ -35,6 +35,6 @@
 
 {#if s}
 	<Figure {lang} caption={caption ? stepCaption(s, lang, def.messages) : undefined}>
-		<GraphAlgoStage state={s.state} input={g} {layout} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} />
+		<GraphAlgoStage state={s.state} input={g} {layout} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} base={def.base ?? 0} />
 	</Figure>
 {/if}

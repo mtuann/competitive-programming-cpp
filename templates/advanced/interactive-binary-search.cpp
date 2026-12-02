@@ -5,7 +5,7 @@
 // forever (Idleness limit exceeded). Reading cin flushes cout only while cin is tied to cout: the usual fast-IO
 // line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. A reply of -1 means your last query was invalid or over the budget: exit at
 // once, or the judge's next line is read as data and the verdict becomes a misleading Wrong Answer.
-// Assumes: positions are the judge's 1-based inclusive ones (the protocol fixes them, so they are not converted); first_true uses the Binary Search idiom: l bad, r good, answer in (l, r]; for positions 1..n call first_true(0, n, pred) (0 is a virtual bad).
+// Assumes: positions are the judge's 1-based inclusive ones, used as the protocol states them; first_true uses the Binary Search idiom: l bad, r good, answer in (l, r]; for positions 1..n call first_true(0, n, pred) (0 is a virtual bad).
 // Usage:
 //   long long s = ask(l, r);                                    // prints "? l r", flushes, reads the reply
 //   int x = first_true(l, r, [&](int m) { return ...; });       // <= ceil(log2(r - l)) predicate calls

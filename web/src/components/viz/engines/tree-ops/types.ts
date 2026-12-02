@@ -51,6 +51,11 @@ export interface TreeOpsDef {
 	check?: (t: TreeInput) => LText | null;
 	random?: (rand: () => number) => TreeInput;
 	legend: LegendItem[];
+	/**
+	 * Label of node 0 (default 0). With 1 the drawing, the node pickers and the tree editor show 1..n (root's parent 0),
+	 * matching a page whose code uses vertices 1..n; `run` still receives 0-based ids.
+	 */
+	base?: 0 | 1;
 	run: (t: TreeInput, sel: Record<string, number>) => Iterable<TOStep>;
 }
 

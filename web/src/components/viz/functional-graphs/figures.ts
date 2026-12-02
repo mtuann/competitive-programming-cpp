@@ -12,6 +12,7 @@ import {
 	brentRun,
 	floydDef,
 	floydRun,
+	fromList,
 	jumpSteps,
 	jumpTable,
 	kthTrace,
@@ -24,8 +25,8 @@ import {
 const T = {
 	en: {
 		cycle: 'on the cycle',
-		tail: 'tail of the walk from 0',
-		entry: 'cycle entry of 0',
+		tail: 'tail of the walk from 1',
+		entry: 'cycle entry of 1',
 		ov: 'The worked example: every vertex has one outgoing edge',
 		path: 'The query of the worked example on the graph',
 		walked: 'jump of the query',
@@ -34,8 +35,8 @@ const T = {
 	},
 	vi: {
 		cycle: 'trên chu trình',
-		tail: 'phần đuôi của đường đi từ 0',
-		entry: 'điểm vào chu trình của 0',
+		tail: 'phần đuôi của đường đi từ 1',
+		entry: 'điểm vào chu trình của 1',
 		ov: 'Ví dụ minh họa: mỗi đỉnh có đúng một cạnh đi ra',
 		path: 'Truy vấn của ví dụ minh họa trên đồ thị',
 		walked: 'một bước nhảy của truy vấn',
@@ -44,43 +45,46 @@ const T = {
 	},
 } satisfies Record<Lang, Record<string, string>>;
 
-/** F1: the rho shape of the example, with tail / cycle per vertex under it. */
+/** Vertices 1..n of the example. */
+const VERTICES = EXAMPLE_NEXT.map((_, v) => v).slice(1);
+
+/** F1: the rho shape of the example, with tail / cycle per vertex under it (vertices 1..8, ids = labels). */
 export function overview(lang: Lang) {
 	const t = T[lang];
 	const rho = rhoShape(EXAMPLE_NEXT);
-	const { mu } = { mu: rho[0].tail };
-	const tailOf0 = Array.from({ length: mu }, (_, i) => walk(EXAMPLE_NEXT, 0, i));
-	const entry = rho[0].entry;
+	const { mu } = { mu: rho[1].tail };
+	const tailOf1 = Array.from({ length: mu }, (_, i) => walk(EXAMPLE_NEXT, 1, i));
+	const entry = rho[1].entry;
 	const markOf = (v: number): Mark | undefined =>
-		v === entry ? 'active' : rho[v].tail === 0 ? 'done' : tailOf0.includes(v) ? 'visited' : undefined;
-	const nodes = EXAMPLE_NEXT.map((_, v) => ({
+		v === entry ? 'active' : rho[v].tail === 0 ? 'done' : tailOf1.includes(v) ? 'visited' : undefined;
+	const nodes = VERTICES.map((v) => ({
 		id: v,
 		label: v,
-		x: EXAMPLE_POSITIONS[v].x,
-		y: EXAMPLE_POSITIONS[v].y,
+		x: EXAMPLE_POSITIONS[v - 1].x,
+		y: EXAMPLE_POSITIONS[v - 1].y,
 		sub: `${rho[v].tail}+${rho[v].cyc}`,
 		mark: markOf(v),
 	}));
-	const edges = EXAMPLE_NEXT.map((w, v) => ({ from: v, to: w, mark: rho[v].tail === 0 ? ('done' as Mark) : undefined }));
+	const edges = VERTICES.map((v) => ({ from: v, to: EXAMPLE_NEXT[v], mark: rho[v].tail === 0 ? ('done' as Mark) : undefined }));
 	const legend = [
 		{ mark: 'visited' as Mark, label: t.tail },
 		{ mark: 'active' as Mark, label: t.entry },
 		{ mark: 'done' as Mark, label: t.cycle },
 	];
-	return { nodes, edges, legend, title: t.ov, rho, entry, tailOf0 };
+	return { nodes, edges, legend, title: t.ov, rho: rho.slice(1), entry, tailOf1 };
 }
 
 /** Steps of the jump-table run shown as static figures: row 1 complete, the table complete, the query answered. */
 export function workedSteps() {
 	const steps = collect(jumpSteps(EXAMPLE_NEXT, EXAMPLE_QUERY.x, EXAMPLE_QUERY.k, 'en'));
-	const n = EXAMPLE_NEXT.length;
+	const n = EXAMPLE_NEXT.length - 1;
 	const row1 = n; // step 0 is row 0, steps 1..n fill row 1
 	const full = steps.findIndex((s) => s.msg === 'rowDone');
 	const query = steps.findIndex((s) => s.msg === 'query');
 	const last = steps.length - 1;
 	const up = jumpTable(EXAMPLE_NEXT, levelsFor(15n));
 	const trace = kthTrace(up, EXAMPLE_QUERY.x, EXAMPLE_QUERY.k);
-	return { steps: steps.length, row1, full, query, last, up, trace };
+	return { steps: steps.length, row1, full, query, last, up: up.map((r) => r.slice(1)), trace };
 }
 
 /** The query path drawn on the graph (static GraphView): start, the jumps, the answer. */
@@ -88,15 +92,15 @@ export function queryOnGraph(lang: Lang) {
 	const t = T[lang];
 	const { trace } = workedSteps();
 	const visited = new Set(trace.jumps.map((s) => s.from));
-	const nodes = EXAMPLE_NEXT.map((_, v) => ({
+	const nodes = VERTICES.map((v) => ({
 		id: v,
 		label: v,
-		x: EXAMPLE_POSITIONS[v].x,
-		y: EXAMPLE_POSITIONS[v].y,
+		x: EXAMPLE_POSITIONS[v - 1].x,
+		y: EXAMPLE_POSITIONS[v - 1].y,
 		mark: (v === trace.answer ? 'done' : v === EXAMPLE_QUERY.x ? 'active' : visited.has(v) ? 'visited' : undefined) as Mark | undefined,
 	}));
 	const edges = [
-		...EXAMPLE_NEXT.map((w, v) => ({ from: v, to: w, mark: 'muted' as Mark })),
+		...VERTICES.map((v) => ({ from: v, to: EXAMPLE_NEXT[v], mark: 'muted' as Mark })),
 		...trace.jumps.map((s) => ({ from: s.from, to: s.to, mark: 'visited' as Mark, dashed: true, label: `2^${s.j}` })),
 	];
 	const legend = [
@@ -107,10 +111,10 @@ export function queryOnGraph(lang: Lang) {
 	return { nodes, edges, legend, title: t.path, trace };
 }
 
-/** Floyd and Brent on the worked example from x0 = 0. */
+/** Floyd and Brent on the worked example from x0 = 1 (the engine's picker value 0 is vertex 1). */
 export function cycleFinding() {
-	const floyd = floydRun(EXAMPLE_NEXT, 0);
-	const brent = brentRun(EXAMPLE_NEXT, 0);
+	const floyd = floydRun(EXAMPLE_NEXT, 1);
+	const brent = brentRun(EXAMPLE_NEXT, 1);
 	const meetStep = collect(floydDef.run(floydDef.example, { start: 0 })).findIndex((s) => s.msg === 'meet');
 	return { floyd, brent, meetStep };
 }
@@ -148,14 +152,14 @@ export function scaling() {
 /** Answers of the guided exercise (asserted in the test, typed on the page). */
 export function exercise() {
 	const up = jumpTable(EXAMPLE_NEXT, levelsFor(15n));
-	const other = [1, 0, 3, 2, 2];
-	const tri = [1, 2, 0, 3];
+	const other = fromList([2, 1, 4, 3, 3]);
+	const tri = fromList([2, 3, 1, 4]);
 	return {
-		triUp: jumpTable(tri, levelsFor(15n)),
-		tri015: kthTrace(jumpTable(tri, levelsFor(15n)), 0, 15),
-		up23: up[2][3],
-		q015: kthTrace(up, 0, 15),
-		other: kthTrace(jumpTable(other, levelsFor(15n)), 4, 9),
-		otherRho: rhoShape(other),
+		triUp: jumpTable(tri, levelsFor(15n)).map((r) => r.slice(1)),
+		tri115: kthTrace(jumpTable(tri, levelsFor(15n)), 1, 15),
+		up24: up[2][4],
+		q115: kthTrace(up, 1, 15),
+		other: kthTrace(jumpTable(other, levelsFor(15n)), 5, 9),
+		otherRho: rhoShape(other).slice(1),
 	};
 }

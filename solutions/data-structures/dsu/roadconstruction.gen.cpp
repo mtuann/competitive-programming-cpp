@@ -9,7 +9,7 @@
 //   2. the same road three times: only the first one merges
 //   3. a star 1-2, 1-3, ..., 1-6: the largest component grows by one each day
 //   4. a path built from the end, 5-6, 4-5, ..., 1-2
-//   5. two trees of equal size merged by a road between two deep cities (the worked example, 1-based)
+//   5. two trees of equal size merged by a road between two deep cities (the worked example)
 //   6. roads inside a component that is already connected (cycles): nothing changes
 //   7. two small components merge while a bigger one stays the largest
 //   8. n = 100000 cities and a single road: the count starts at n

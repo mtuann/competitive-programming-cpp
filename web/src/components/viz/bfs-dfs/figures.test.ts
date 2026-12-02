@@ -4,7 +4,7 @@ import { seeded } from '../kit/stepper/rng';
 import { randomGraph } from '../engines/graph-algo/parse';
 import type { GraphInput } from '../engines/graph-algo/types';
 import { dfsDef, dfsLines } from './dfs';
-import { bfsAnswer, bfsFrames, bfsRun, cycle4, dfsAnswer, dfsRun, dfsTreeDepth, example } from './figures';
+import { bfsAnswer, bfsFrames, bfsPageDef, bfsRun, cycle4, dfsAnswer, dfsRun, dfsTreeDepth, example } from './figures';
 
 /** Recursive DFS preorder with neighbours in input order (the brute force of the iterative template). */
 function recursiveOrder(g: GraphInput, s: number): number[] {
@@ -26,24 +26,39 @@ describe('bfs-dfs figures', () => {
 		const f = bfsFrames();
 		expect(f.count).toBe(28);
 		const st = bfsRun();
-		expect(st[f.layer1].state.panels[0]).toMatchObject({ items: [1, 2] });
-		expect(st[f.fromOne].state.panels[0]).toMatchObject({ items: [2, 3, 4] });
-		expect(st[f.seenFour].args).toEqual({ v: 4, dv: 2 });
-		expect(st[f.sevenFound].state.panels[0]).toMatchObject({ items: [6, 7] });
+		expect(st[f.layer1].state.panels[0]).toMatchObject({ items: [2, 3] });
+		expect(st[f.fromOne].state.panels[0]).toMatchObject({ items: [3, 4, 5] });
+		expect(st[f.seenFour].args).toEqual({ v: 5, dv: 2 });
+		expect(st[f.sevenFound].state.panels[0]).toMatchObject({ items: [7, 8] });
+		expect(st[f.last].state.panels[1]).toMatchObject({ colHeaders: [1, 2, 3, 4, 5, 6, 7, 8], rows: [[0, 1, 1, 2, 2, 2, 3, 3], [0, 1, 1, 2, 2, 3, 5, 6]] });
+		expect(st[0].args).toEqual({ s: 1 });
 		const a = bfsAnswer();
 		expect(a.dist).toEqual([0, 1, 1, 2, 2, 2, 3, 3]);
-		expect(a.parent).toEqual([-1, 0, 0, 1, 1, 2, 4, 5]);
-		expect(a.path).toEqual([0, 2, 5, 7]);
+		expect(a.parent).toEqual([0, 1, 1, 2, 2, 3, 5, 6]);
+		expect(a.path).toEqual([1, 3, 6, 8]);
 		const d = dfsAnswer();
-		expect(d.order).toEqual([0, 1, 3, 4, 2, 5, 7, 6]);
+		expect(d.order).toEqual([1, 2, 4, 5, 3, 6, 8, 7]);
 		expect(d.skips).toBe(2);
 		expect(d.count).toBe(12);
+		const ds = dfsRun();
+		expect(ds[ds.length - 1].args).toEqual({ order: '1 2 4 5 3 6 8 7' });
+		expect(ds[1].args).toEqual({ u: 1, k: 1, list: '2, 3' });
 		expect(dfsTreeDepth(example)).toEqual([0, 1, 3, 2, 2, 4, 6, 5]);
+		expect(bfsPageDef.base).toBe(1);
+		expect(dfsDef.base).toBe(1);
+	});
+	it('guided exercise checks (source 8, the 5-cycle)', () => {
+		expect(bfsAnswer(example, 8, 1).dist).toEqual([3, 3, 2, 4, 2, 1, 1, 0]);
+		const c5: GraphInput = { n: 5, directed: false, weighted: false, edges: [[1, 2], [2, 3], [3, 4], [4, 5], [1, 5]].map(([u, v]) => ({ u: u - 1, v: v - 1, w: 1 })) };
+		const st = bfsRun(c5, 1);
+		const found = st.filter((x) => x.msg === 'found');
+		expect(found[found.length - 1].args).toMatchObject({ u: 5, v: 4 });
+		expect(bfsAnswer(c5, 1, 4).dist).toEqual([0, 1, 2, 2, 1]);
 	});
 	it('counterexample: DFS tree depth is not the distance', () => {
 		expect(dfsTreeDepth(cycle4)[3]).toBe(3);
-		expect(bfsAnswer(cycle4, 0, 3).dist[3]).toBe(1);
-		expect(bfsAnswer(cycle4, 0, 3).path).toEqual([0, 3]);
+		expect(bfsAnswer(cycle4, 1, 4).dist[3]).toBe(1);
+		expect(bfsAnswer(cycle4, 1, 4).path).toEqual([1, 4]);
 	});
 	it('DFS definition: order equals recursive preorder, messages, lines, step count', () => {
 		for (const [k, v] of Object.entries(dfsLines)) expect(v, k).toBeGreaterThan(0);
@@ -51,8 +66,9 @@ describe('bfs-dfs figures', () => {
 		for (let t = 0; t < 200; t += 1) {
 			const g = randomGraph(rand, { directed: false, weighted: false });
 			const s = Math.floor(rand() * g.n);
-			const st = dfsRun(g, s);
+			const st = dfsRun(g, s + 1);
 			expect((st[st.length - 1].state.result as { order: number[] }).order).toEqual(recursiveOrder(g, s));
+			expect(st[st.length - 1].args?.order).toBe(recursiveOrder(g, s).map((v) => v + 1).join(' '));
 			expect(missingMessages(st, dfsDef.messages)).toEqual([]);
 		}
 		const st = dfsRun();

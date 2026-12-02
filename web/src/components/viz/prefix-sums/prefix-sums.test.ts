@@ -34,8 +34,8 @@ function randomInput(seed: number): PrefixInput {
 	const n = 1 + rand(12);
 	const a = Array.from({ length: n }, () => rand(41) - 20);
 	const queries = Array.from({ length: rand(5) }, () => {
-		const l = rand(n + 1); // l = n with r = n - 1 is the empty range at the end
-		const r = l === n ? n - 1 : l + rand(n - l);
+		const l = 1 + rand(n + 1); // l = n + 1 with r = n is the empty range at the end
+		const r = l === n + 1 ? n : l + rand(n - l + 1);
 		return { l, r };
 	});
 	return { a, queries };
@@ -43,7 +43,7 @@ function randomInput(seed: number): PrefixInput {
 
 describe('prefix sums model', () => {
 	it('code panel lines exist in the template', () => {
-		for (const needle of ['explicit PrefixSum1D', 'pref[i + 1] = pref[i] + a[i]', 'return pref[r + 1] - pref[l]']) {
+		for (const needle of ['explicit PrefixSum1D', 'pref[i] = pref[i - 1] + a[i]', 'return pref[r] - pref[l - 1]']) {
 			expect(lineOf(code, needle)).toBeGreaterThan(0);
 		}
 	});
@@ -81,9 +81,11 @@ describe('prefix sums model', () => {
 		expect(parseInput('', '')).toEqual({ ok: false, error: { code: 'n' } });
 		expect(parseInput('1 2 300', '')).toEqual({ ok: false, error: { code: 'value' } });
 		expect(parseInput('1 2 3', '0 3')).toEqual({ ok: false, error: { code: 'range', k: 1 } });
-		expect(parseInput('1 2 3', '0')).toEqual({ ok: false, error: { code: 'syntax', k: 1 } });
-		expect(parseInput('1 2 3', '0 0; 1 1; 2 2; 0 2; 1 2')).toEqual({ ok: false, error: { code: 'count' } });
-		expect(parseInput('1 2 3', '2 1').ok).toBe(true); // empty range l = r + 1
+		expect(parseInput('1 2 3', '1 4')).toEqual({ ok: false, error: { code: 'range', k: 1 } });
+		expect(parseInput('1 2 3', '1')).toEqual({ ok: false, error: { code: 'syntax', k: 1 } });
+		expect(parseInput('1 2 3', '1 1; 2 2; 3 3; 1 3; 2 3')).toEqual({ ok: false, error: { code: 'count' } });
+		expect(parseInput('1 2 3', '3 2').ok).toBe(true); // empty range l = r + 1
+		expect(parseInput('1 2 3', '4 3').ok).toBe(true); // empty range at the right end
 		for (const lang of ['en', 'vi'] as const) {
 			for (const key of Object.keys(inputErrors.en)) expect(inputErrors[lang][key]).toBeTruthy();
 			expect(errorText(lang, { code: 'range', k: 2 }, 3)).toContain('2');
@@ -101,16 +103,26 @@ describe('prefix sums figures (the numbers printed on the page)', () => {
 		expect(q.result.bracketLabel).toBe('pref[6] − pref[2] = 23 − 4 = 19');
 		expect(q.prefR.bracketLabel).toBe('pref[6] = 23');
 		expect(q.prefL.bracketLabel).toBe('pref[2] = 4');
-		expect(querySetup('en').bracketLabel).toBe('query sum(2, 5): 4 + 1 + 5 + 9 = 19');
-		expect(overview('en').strip.bracketLabel).toBe('pref[r + 1] = pref[6]');
+		expect(querySetup('en').bracketLabel).toBe('query sum(3, 6): 4 + 1 + 5 + 9 = 19');
+		expect(overview('en').strip.bracketLabel).toBe('pref[r] = pref[6]');
+		expect(overview('en').strip.values[0]).toBe('a₁');
+		expect(b.pref.pointers[0].label).toBe('9 + 5 = 14');
+		expect(buildRows()[0]).toEqual({ i: 1, ai: 3, before: 0, after: 3 });
+		// sum(1, 3) and sum(6, 8), the two boundary checks
 		expect(q.pref[3] - q.pref[0]).toBe(8);
 		expect(q.pref[8] - q.pref[5]).toBe(17);
+		expect(bruteSum(EXAMPLE_A, 1, 3)).toBe(8);
+		expect(bruteSum(EXAMPLE_A, 6, 8)).toBe(17);
 	});
 
 	it('guided exercise and self-check numbers', () => {
-		expect(prefixSums([2, -1, 3, 0, 4])).toEqual([0, 2, 1, 4, 4, 8]);
+		const g = prefixSums([2, -1, 3, 0, 4]);
+		expect(g).toEqual([0, 2, 1, 4, 4, 8]);
+		expect(g[4] - g[1]).toBe(2); // sum(2, 4)
+		expect(g[3] - g[3]).toBe(0); // sum(4, 3), empty
 		const p = prefixSums(EXAMPLE_A);
-		expect(p[7] - p[3]).toBe(17);
+		expect(p[7] - p[3]).toBe(17); // Check Yourself: sum(4, 7)
+		expect(bruteSum(EXAMPLE_A, 4, 7)).toBe(17);
 	});
 
 	it('divisible-by-m example', () => {
@@ -121,7 +133,7 @@ describe('prefix sums figures (the numbers printed on the page)', () => {
 		// brute force: count subarrays with sum divisible by 3
 		const a = [3, 1, 4, 1, 5];
 		let count = 0;
-		for (let l = 0; l < a.length; l++) for (let rr = l; rr < a.length; rr++) if (bruteSum(a, l, rr) % 3 === 0) count++;
+		for (let l = 1; l <= a.length; l++) for (let rr = l; rr <= a.length; rr++) if (bruteSum(a, l, rr) % 3 === 0) count++;
 		expect(count).toBe(4);
 	});
 
@@ -132,10 +144,12 @@ describe('prefix sums figures (the numbers printed on the page)', () => {
 		expect(f.A - f.B - f.C + f.D).toBe(f.brute);
 		expect(f.brute).toBe(19);
 		expect(f.terms).toEqual([9, 2, 3, 5]);
+		expect(f.g.title).toBe('g, query rows 2..3 × cols 2..3');
+		expect(f.g.rowHeaders).toEqual([1, 2, 3]);
 		expect(prefix2D([[1, 1], [1, 1]])[2][2]).toBe(4);
 		const g = [[1, 2], [3, 4]];
 		const P = prefix2D(g);
-		expect(P[2][2] - P[1][2] - P[2][1]).toBe(3); // the bug in Common Mistakes: missing + P[1][1]
+		expect(P[2][2] - P[1][2] - P[2][1]).toBe(3); // the pitfall: rows 2..2, cols 2..2 without + P[1][1]
 		expect(P[2][2] - P[1][2] - P[2][1] + P[1][1]).toBe(4);
 	});
 });

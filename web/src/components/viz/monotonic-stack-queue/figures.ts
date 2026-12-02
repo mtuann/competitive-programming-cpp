@@ -2,7 +2,8 @@
  * Static figures of the Monotonic Stack / Queue page (EN and VI), computed from the same generators as the
  * visualizers (nearest-smaller.ts runs the template's function; the deque figures pick steps of the
  * array-pointers engine's sliding-min demo, which runs monotonic-deque-min.cpp). Nothing is typed by hand:
- * the page renders these frames and figures.test.ts asserts every number the text prints.
+ * the page renders these frames and figures.test.ts asserts every number the text prints. The stack part is
+ * 1-based (a[1..n], 0 = none) like its template; the deque part is 0-based like monotonic-deque-min.cpp.
  */
 import type { Mark } from '../kit/marks';
 import { collect, type Lang, type Step } from '../kit/types';
@@ -16,10 +17,10 @@ const T = {
 		prev: 'prev[i]: nearest smaller on the left',
 		poppedBy: 'popped by index',
 		stays: 'stays',
-		answer: 'answer (an index, -1 = none)',
+		answer: 'answer (an index, 0 = none)',
 		pop: 'popped once, by a later value ≤ it',
 		never: 'never popped: still on the stack at the end',
-		ceA: 'a = [1, 5, 3], then a[2] is deleted and 6 is appended',
+		ceA: 'a[1..3] = [1, 5, 3], then a[3] is deleted and 6 is appended',
 		ceSt: 'stack after the scan, minus the deleted index',
 		deleted: 'deleted',
 		lost: 'popped by 3 earlier: the true answer for 6',
@@ -30,10 +31,10 @@ const T = {
 		prev: 'prev[i]: giá trị nhỏ hơn gần nhất bên trái',
 		poppedBy: 'bị lấy ra bởi chỉ số',
 		stays: 'ở lại',
-		answer: 'đáp án (một chỉ số, -1 = không có)',
+		answer: 'đáp án (một chỉ số, 0 = không có)',
 		pop: 'bị lấy ra đúng một lần, bởi một giá trị sau ≤ nó',
 		never: 'không bao giờ bị lấy ra: còn trong ngăn xếp lúc kết thúc',
-		ceA: 'a = [1, 5, 3], rồi xóa a[2] và thêm 6 vào cuối',
+		ceA: 'a[1..3] = [1, 5, 3], rồi xóa a[3] và thêm 6 vào cuối',
 		ceSt: 'ngăn xếp sau lượt duyệt, bỏ chỉ số đã xóa',
 		deleted: 'đã xóa',
 		lost: 'bị 3 lấy ra từ trước: đáp án đúng của 6',
@@ -47,12 +48,12 @@ export function overview(lang: Lang): ApFrame {
 	const a = NSV_EXAMPLE;
 	const f = nsvFacts(a);
 	const popMarks: Record<number, Mark> = {};
-	f.poppedBy.forEach((j, k) => (popMarks[k] = j < 0 ? 'candidate' : 'muted'));
+	f.poppedBy.forEach((j, k) => (popMarks[k] = j === 0 ? 'candidate' : 'muted'));
 	return {
 		rows: [
-			{ title: t.a, values: [...a] },
-			{ title: t.prev, values: [...f.prev], marks: Object.fromEntries(a.map((_, k) => [k, 'done' as Mark])) },
-			{ title: t.poppedBy, values: f.poppedBy.map((j) => (j < 0 ? t.stays : j)), marks: popMarks },
+			{ title: t.a, values: [...a], indexBase: 1 },
+			{ title: t.prev, values: [...f.prev], indexBase: 1, marks: Object.fromEntries(a.map((_, k) => [k, 'done' as Mark])) },
+			{ title: t.poppedBy, values: f.poppedBy.map((j) => (j === 0 ? t.stays : j)), indexBase: 1, marks: popMarks },
 		],
 		legend: [
 			{ mark: 'done', label: t.answer },
@@ -70,16 +71,16 @@ const at = (steps: Step<ApFrame>[], pred: Pred, last = false) => {
 };
 const isI = (i: number) => (s: Step<ApFrame>) => s.vars?.i === i;
 
-/** Step numbers (into the demo's steps on its example) shown by the worked example. */
+/** Step numbers (into the demo's steps on its example) shown by the worked example; i is 1-based. */
 export function nsvFigureSteps() {
 	const s = collect(nsvDemo.run(nsvDemo.example, 'en'));
 	return {
 		total: s.length,
-		answer1: at(s, (x) => x.msg === 'answer' && isI(1)(x)),
-		pop2: at(s, (x) => x.msg === 'pop' && isI(2)(x), true),
-		answer2: at(s, (x) => x.msg === 'answer.none' && isI(2)(x)),
-		pop5: at(s, (x) => x.msg === 'pop' && isI(5)(x), true),
-		answer5: at(s, (x) => x.msg === 'answer' && isI(5)(x)),
+		answer2: at(s, (x) => x.msg === 'answer' && isI(2)(x)),
+		pop3: at(s, (x) => x.msg === 'pop' && isI(3)(x), true),
+		answer3: at(s, (x) => x.msg === 'answer.none' && isI(3)(x)),
+		pop6: at(s, (x) => x.msg === 'pop' && isI(6)(x), true),
+		answer6: at(s, (x) => x.msg === 'answer' && isI(6)(x)),
 		done: s.length - 1,
 	};
 }
@@ -101,8 +102,8 @@ export function counterexample(lang: Lang): ApFrame {
 	const t = T[lang];
 	return {
 		rows: [
-			{ title: t.ceA, values: [1, 5, 3, 6], marks: { 1: 'done', 2: 'muted', 3: 'active' }, subs: [undefined, undefined, '✕', undefined], arcs: [{ from: 3, to: 0, mark: 'bad' }] },
-			{ title: t.ceSt, values: [1], subs: ['#0'], indexBase: null, marks: { 0: 'bad' } },
+			{ title: t.ceA, values: [1, 5, 3, 6], indexBase: 1, marks: { 1: 'done', 2: 'muted', 3: 'active' }, subs: [undefined, undefined, '✕', undefined], arcs: [{ from: 3, to: 0, mark: 'bad' }] },
+			{ title: t.ceSt, values: [1], subs: ['#1'], indexBase: null, marks: { 0: 'bad' } },
 		],
 		legend: [
 			{ mark: 'active', label: '6' },

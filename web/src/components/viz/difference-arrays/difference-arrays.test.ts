@@ -37,8 +37,8 @@ function randomInput(seed: number): DiffInput {
 	const n = 1 + rand(12);
 	const start = rand(2) ? Array.from({ length: n }, () => rand(41) - 20) : Array<number>(n).fill(0);
 	const updates: Update[] = Array.from({ length: rand(7) }, () => {
-		const l = rand(n + 1); // l = n gives an empty range at the end
-		const r = l === n ? n - 1 : l + rand(n - l + 1) - 1; // r = l - 1 is an empty range
+		const l = 1 + rand(n + 1); // 1-based; l = n + 1 gives an empty range at the end
+		const r = l === n + 1 ? n : l + rand(n - l + 2) - 1; // r = l - 1 is an empty range
 		return { l, r, x: rand(199) - 99 };
 	});
 	return { n, start, fromArray: start.some((v) => v !== 0), updates };
@@ -51,7 +51,7 @@ describe('difference arrays visualizer model', () => {
 		for (const needle of [
 			'explicit DifferenceArray(int n)',
 			'explicit DifferenceArray(const vector',
-			'diff[i] = a[i] - (i > 0',
+			'diff[i] = a[i] - (i > 1',
 			'diff[l] += x',
 			'diff[r + 1] -= x',
 			'long long running = 0',
@@ -86,7 +86,8 @@ describe('difference arrays visualizer model', () => {
 				if (s.state.phase === 'mark-r') expect(brokenCells(s.state.diff, s.state.cur)).toEqual([]);
 				if (s.state.phase === 'mark-l') {
 					const { l, r, x } = input.updates[s.state.k];
-					expect(brokenCells(s.state.diff, s.state.cur)).toEqual(x === 0 ? [] : l > r ? (l < input.n ? [l] : []) : r + 1 < input.n ? [r + 1] : []);
+					// positions: diff[l] is position l - 1, diff[r + 1] is position r; position n (the spare cell) is never checked
+					expect(brokenCells(s.state.diff, s.state.cur)).toEqual(x === 0 ? [] : l > r ? (l <= input.n ? [l - 1] : []) : r < input.n ? [r] : []);
 				}
 			}
 			expect(steps.length).toBeLessThanOrEqual(1 + 12 + 2 * 6 + 1 + 12 + 1);
@@ -105,19 +106,21 @@ describe('difference arrays visualizer model', () => {
 		expect(err('3', '1 2', '')).toEqual({ code: 'start', count: 2 });
 		expect(err('2', '1 100', '')).toEqual({ code: 'value' });
 		expect(err('2', '1 x', '')).toEqual({ code: 'value' });
-		expect(err('4', '', '0 1')).toEqual({ code: 'syntax', k: 1 });
-		expect(err('4', '', '0 1 2; 0 1 a')).toEqual({ code: 'syntax', k: 2 });
-		expect(err('4', '', '0 4 1')).toEqual({ code: 'range', k: 1 });
+		expect(err('4', '', '1 2')).toEqual({ code: 'syntax', k: 1 });
+		expect(err('4', '', '1 2 2; 1 2 a')).toEqual({ code: 'syntax', k: 2 });
+		expect(err('4', '', '0 3 1')).toEqual({ code: 'range', k: 1 });
+		expect(err('4', '', '1 5 1')).toEqual({ code: 'range', k: 1 });
 		expect(err('4', '', '-1 2 1')).toEqual({ code: 'range', k: 1 });
-		expect(err('4', '', '3 1 1')).toEqual({ code: 'range', k: 1 });
-		expect(err('4', '', '0 1 100')).toEqual({ code: 'x', k: 1 });
-		expect(err('4', '', '0 0 1;0 0 1;0 0 1;0 0 1;0 0 1;0 0 1;0 0 1')).toEqual({ code: 'count' });
+		expect(err('4', '', '4 2 1')).toEqual({ code: 'range', k: 1 });
+		expect(err('4', '', '1 2 100')).toEqual({ code: 'x', k: 1 });
+		expect(err('4', '', '1 1 1;1 1 1;1 1 1;1 1 1;1 1 1;1 1 1;1 1 1')).toEqual({ code: 'count' });
 		// Valid edge cases: empty range, no updates, newline separators, negative x.
-		expect(parseInput('4', '', '2 1 5').ok).toBe(true);
+		expect(parseInput('4', '', '3 2 5').ok).toBe(true);
+		expect(parseInput('4', '', '5 4 5').ok).toBe(true);
 		expect(parseInput('4', '', '').ok).toBe(true);
-		expect(parseInput('4', '1, 2, 3, 4', '0 3 -5\n1 1 2').ok).toBe(true);
+		expect(parseInput('4', '1, 2, 3, 4', '1 4 -5\n2 2 2').ok).toBe(true);
 		for (const lang of ['en', 'vi'] as const) {
-			expect(errorText(lang, { code: 'range', k: 2 }, 6)).toContain('5');
+			expect(errorText(lang, { code: 'range', k: 2 }, 6)).toContain('6');
 			expect(errorText(lang, { code: 'start', count: 2 }, 3)).not.toMatch(/\{\w+\}/);
 		}
 		expect(Object.keys(inputErrors.vi).sort()).toEqual(Object.keys(inputErrors.en).sort());
@@ -126,8 +129,8 @@ describe('difference arrays visualizer model', () => {
 	it('messages exist in both languages and every placeholder is filled', () => {
 		const keys = new Set<string>();
 		const inputs: DiffInput[] = [
-			{ n: 6, start: Array(6).fill(0), fromArray: false, updates: [{ l: 1, r: 3, x: 2 }, { l: 0, r: 2, x: 1 }, { l: 3, r: 5, x: 4 }] },
-			{ n: 3, start: [3, 2, 4], fromArray: true, updates: [{ l: 2, r: 1, x: 5 }, { l: 0, r: 2, x: -3 }] },
+			{ n: 6, start: Array(6).fill(0), fromArray: false, updates: [{ l: 2, r: 4, x: 2 }, { l: 1, r: 3, x: 1 }, { l: 4, r: 6, x: 4 }] },
+			{ n: 3, start: [3, 2, 4], fromArray: true, updates: [{ l: 3, r: 2, x: 5 }, { l: 1, r: 3, x: -3 }] },
 		];
 		for (let seed = 1; seed <= 40; seed++) inputs.push(randomInput(seed));
 		for (const input of inputs)

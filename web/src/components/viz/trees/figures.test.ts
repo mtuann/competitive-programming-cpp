@@ -4,7 +4,10 @@ import { seeded } from '../kit/stepper/rng';
 import { collect } from '../kit/types';
 import { rootingDef, rootingLines, randomRelabelled, EXAMPLE } from './rooting';
 import {
+	diameterDef,
 	diameterResult,
+	eulerDef,
+	rerootDef,
 	eulerResult,
 	idOrderMatrix,
 	idOrderSizes,
@@ -26,10 +29,18 @@ describe('trees figures', () => {
 		const f = rootingFrames();
 		expect(f.count).toBe(17);
 		const st = rootingRun();
-		expect(st[f.popZero].args).toMatchObject({ list: '2, 4', d: 1 });
-		expect(st[f.popFour].args).toMatchObject({ list: '1, 3', d: 2 });
-		expect(st[f.bfsDone].args).toMatchObject({ u: 7, i: 7 });
-		expect(st[f.addFour].args).toEqual({ i: 2, v: 4, p: 0, sv: 4, sp: 5 });
+		// printed with the page's labels 1..8 (engine id + 1): root 1, vertex 5 is the parent of 2 and 4
+		expect(st[f.popRoot].args).toMatchObject({ u: 1, list: '3, 5', d: 1 });
+		expect(st[f.popFive].args).toMatchObject({ u: 5, list: '2, 4', d: 2 });
+		expect(st[f.bfsDone].args).toMatchObject({ u: 8, i: 7 });
+		expect(st[f.addFive].args).toEqual({ i: 2, v: 5, p: 1, sv: 4, sp: 5 });
+		expect(r.parent.map((p) => p + 1)).toEqual([0, 5, 1, 5, 1, 3, 3, 4]);
+		expect(r.order.map((v) => v + 1)).toEqual([1, 3, 5, 6, 7, 2, 4, 8]);
+		const panels = st[f.last].state.panels;
+		expect(panels[0]).toMatchObject({ values: [1, 3, 5, 6, 7, 2, 4, 8] });
+		expect(panels[1]).toMatchObject({ colHeaders: [1, 2, 3, 4, 5, 6, 7, 8] });
+		expect((panels[1] as { rows: unknown[][] }).rows[0]).toEqual([0, 5, 1, 5, 1, 3, 3, 4]);
+		expect(rootingDef.base).toBe(1);
 		expect(st[f.last].args).toMatchObject({ answer: '7 0 2 1 3 0 0 0' });
 		// sum of depths = work of the brute force on this tree
 		expect(r.depth.reduce((a, b) => a + b, 0)).toBe(13);
@@ -39,10 +50,19 @@ describe('trees figures', () => {
 		expect(idOrderSizes(EXAMPLE)).toEqual([5, 1, 3, 2, 4, 1, 1, 1]);
 		const m = idOrderMatrix('en');
 		expect(Object.keys(m.marks)).toEqual(['1,0']);
+		expect(m.colHeaders).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 	});
 
 	it('going deeper numbers', () => {
-		expect(diameterResult()).toEqual({ a: 7, b: 5, length: 5 });
+		expect(diameterResult()).toEqual({ a: 7, b: 5, length: 5 }); // engine ids: a = 8, b = 6 on the page
+		const ds = collect(diameterDef.run(EXAMPLE, {}), 2000);
+		expect(ds[ds.length - 1].args).toEqual({ a: 8, b: 6, d: 5 });
+		expect(ds.find((x) => x.msg === 'far1')?.args).toEqual({ s: 1, a: 8, d: 3 });
+		const es = collect(eulerDef.run(EXAMPLE, {}), 2000);
+		expect(es.find((x) => x.msg === 'exit' && x.args?.u === 5)?.args).toMatchObject({ tin: 4, tout: 7, su: 4 });
+		const rs = collect(rerootDef.run(EXAMPLE, {}), 2000);
+		expect(rs[0].args).toEqual({ r: 1, list: '1 5 4 8 2 3 7 6' });
+		expect(rs.find((x) => x.msg === 'down' && x.args?.v === 5)?.args).toMatchObject({ u: 1, au: 13, av: 13 });
 		const e = eulerResult();
 		expect(e.tin).toEqual([0, 5, 1, 6, 4, 2, 3, 7]);
 		expect(e.tout).toEqual([7, 5, 3, 7, 7, 2, 3, 7]);
@@ -74,6 +94,7 @@ describe('trees figures', () => {
 describe('trees: centers and LCA distance', () => {
 	it('numbers printed in Going Deeper', async () => {
 		const { centers, lcaDistance } = await import('./figures');
+		// engine ids; the page prints id + 1: centers 1 and 5, dist(8, 2) through 5, dist(8, 6) = 5 through 1
 		expect(centers()).toEqual({ ecc: [3, 4, 4, 4, 3, 5, 5, 5], radius: 3, centers: [0, 4] });
 		expect(lcaDistance(7, 1)).toEqual({ lca: 4, dist: 3 });
 		expect(lcaDistance(7, 5)).toEqual({ lca: 0, dist: 5 });

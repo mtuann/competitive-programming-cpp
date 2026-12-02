@@ -6,6 +6,8 @@
  * - `jumpSteps`: the dp-table engine fills up[j][v] = up[j-1][up[j-1][v]] row by row, then answers one query
  *   by the set bits of k (code panel = the template's `Jumps`).
  * - `floydDef`: the graph-algo engine runs `floyd_cycle` (tortoise and hare) on a functional graph.
+ * Vertices are 1..n as in the template: a successor array is `next[0..n]` with next[0] = 0 unused, so every
+ * function here mirrors the C++ (the graph-algo engine is 0-based inside; `floydDef` converts and sets base: 1).
  * Colours follow viz/GUIDE.md: active = the cell / vertex of this step, visited = cells read or vertices walked,
  * done = answer, candidate = the hare, bad = a cell read before it was computed (counterexample).
  */
@@ -17,9 +19,11 @@ import { Canvas, type GAStep, type GraphAlgoDef, type GraphInput, type Panel } f
 
 /* ------------------------------------------------------------------ the worked example */
 
-/** next[v] of the worked example (0-based): tail 0 -> 1 -> 2, cycle 2 -> 3 -> 4 -> 5 -> 6 -> 2, and 7 -> 1. */
-export const EXAMPLE_NEXT = [1, 2, 3, 4, 5, 6, 2, 1];
-export const EXAMPLE_QUERY = { x: 7, k: 11 };
+/** next[1..8] of the worked example (next[0] = 0 unused): tail 1 -> 2 -> 3, cycle 3 -> 4 -> 5 -> 6 -> 7 -> 3, and 8 -> 2. */
+export const EXAMPLE_NEXT = [0, 2, 3, 4, 5, 6, 7, 3, 2];
+export const EXAMPLE_QUERY = { x: 8, k: 11 };
+/** A 1-based successor array from the list next[1..n]. */
+export const fromList = (list: number[]) => [0, ...list];
 /** The visualizer accepts k up to 15, so the table has 4 levels (2^0 .. 2^3). */
 export const VIZ_MAX_K = 15;
 
@@ -37,10 +41,10 @@ export function levelsFor(maxK: bigint): number {
 	return levels;
 }
 
-/** up[j][v] = 2^j-th successor, row-major in j, as the template fills it. */
+/** up[j][v] = 2^j-th successor, row-major in j, as the template fills it (column 0 stays 0). */
 export function jumpTable(next: number[], levels: number): number[][] {
 	const up = [next.slice()];
-	for (let j = 1; j < levels; j++) up.push(next.map((_, v) => up[j - 1][up[j - 1][v]]));
+	for (let j = 1; j < levels; j++) up.push(next.map((_, v) => (v === 0 ? 0 : up[j - 1][up[j - 1][v]])));
 	return up;
 }
 
@@ -66,7 +70,7 @@ export function rhoOf(next: number[], x0: number): { mu: number; lambda: number 
 	return { mu: first.get(v)!, lambda: step - first.get(v)! };
 }
 
-/** tail / cyc / entry of every vertex, as rho_shape returns them. */
+/** tail / cyc / entry of every vertex v = 1..n, as rho_shape returns them (index 0 is the unused self-loop). */
 export function rhoShape(next: number[]) {
 	return next.map((_, v) => {
 		const { mu, lambda } = rhoOf(next, v);
@@ -157,13 +161,15 @@ type Cell = readonly [number, number];
 
 /** Fill the jump table (rows j, columns v) and answer one query, as Jumps does. */
 export function* jumpSteps(next: number[], x: number, k: number, lang: Lang = 'en', maxK = VIZ_MAX_K): Generator<Step<DpTableState>> {
-	const n = next.length;
+	const n = next.length - 1;
 	const levels = levelsFor(BigInt(maxK));
-	const cells: (number | null)[][] = Array.from({ length: levels }, () => Array(n).fill(null));
+	// cells[j][v] for v = 0..n like the C++ table; the figure shows columns 1..n (column c of the figure = vertex c + 1)
+	const cells: (number | null)[][] = Array.from({ length: levels }, () => Array(n + 1).fill(null));
+	const at = (j: number, v: number): Cell => [j, v - 1];
 	const base = (extra: Partial<DpTableState> = {}): DpTableState => ({
-		cells: cells.map((r) => r.slice()),
+		cells: cells.map((r) => r.slice(1)),
 		rowHeaders: Array.from({ length: levels }, (_, j) => `j=${j}`),
-		colHeaders: next.map((_, v) => v),
+		colHeaders: Array.from({ length: n }, (_, c) => c + 1),
 		corner: 'j \\ v',
 		title: TABLE_TEXT[lang].title,
 		...extra,
@@ -171,16 +177,16 @@ export function* jumpSteps(next: number[], x: number, k: number, lang: Lang = 'e
 	cells[0] = next.slice();
 	yield { state: base({ focusRow: 0 }), line: jumpLines.level0, msg: 'level0', vars: { n } };
 	for (let j = 1; j < levels; j++) {
-		for (let v = 0; v < n; v++) {
+		for (let v = 1; v <= n; v++) {
 			const mid = cells[j - 1][v]!;
 			const val = cells[j - 1][mid]!;
 			cells[j][v] = val;
 			const reads = [
-				{ at: [j - 1, v] as Cell, label: `→${mid}` },
-				{ at: [j - 1, mid] as Cell, label: `→${val}`, chosen: true },
+				{ at: at(j - 1, v), label: `→${mid}` },
+				{ at: at(j - 1, mid), label: `→${val}`, chosen: true },
 			];
 			yield {
-				state: base({ active: [j, v], reads }),
+				state: base({ active: at(j, v), reads }),
 				line: jumpLines.fill,
 				msg: 'fill',
 				vars: { j, v, 'up[j][v]': val },
@@ -190,7 +196,7 @@ export function* jumpSteps(next: number[], x: number, k: number, lang: Lang = 'e
 	}
 	yield { state: base({ focusRow: levels - 1 }), line: jumpLines.fill, msg: 'rowDone', args: { j: levels - 1, p: 2 ** (levels - 1) } };
 	const bits = k.toString(2);
-	yield { state: base({ focusCol: x }), line: jumpLines.bit, msg: 'query', vars: { x, k }, args: { bits } };
+	yield { state: base({ focusCol: x - 1 }), line: jumpLines.bit, msg: 'query', vars: { x, k }, args: { bits } };
 	const path: Cell[] = [];
 	const arrows: { from: Cell; to: Cell; mark: 'done' }[] = [];
 	let v = x;
@@ -199,11 +205,11 @@ export function* jumpSteps(next: number[], x: number, k: number, lang: Lang = 'e
 	for (let j = 0; left > 0; j++, left >>= 1) {
 		if (left & 1) {
 			const to = cells[j][v]!;
-			path.push([j, v]);
-			if (path.length > 1) arrows.push({ from: path[path.length - 2], to: [j, v], mark: 'done' });
+			path.push(at(j, v));
+			if (path.length > 1) arrows.push({ from: path[path.length - 2], to: at(j, v), mark: 'done' });
 			taken++;
 			yield {
-				state: base({ active: [j, v], path: path.slice(0, -1), arrows: arrows.slice() }),
+				state: base({ active: at(j, v), path: path.slice(0, -1), arrows: arrows.slice() }),
 				line: jumpLines.take,
 				msg: 'take',
 				vars: { j, v: to, k: left >> 1 },
@@ -224,24 +230,24 @@ export function* jumpSteps(next: number[], x: number, k: number, lang: Lang = 'e
 }
 
 /**
- * Counterexample: fill the table vertex by vertex (v outer, j inner). Level j - 1 of a later vertex is still
- * empty (0) when it is read, so the first such read gives a wrong cell. Returns the final table, the step
- * of the first wrong cell and its values.
+ * Counterexample: fill the table vertex by vertex (v = 1..n outer, j inner) in a table of zeros. Level j - 1 of a
+ * later vertex is still empty (0, not a vertex) when it is read, so the first such read gives a wrong cell; a 0
+ * then reads column 0, which stays 0. Returns the final table, the first wrong cell and the wrong cells [j, v].
  */
 export function wrongOrder(next: number[], levels: number) {
-	const n = next.length;
-	const cells: number[][] = Array.from({ length: levels }, (_, j) => (j === 0 ? next.slice() : Array(n).fill(0)));
-	const filled: boolean[][] = Array.from({ length: levels }, (_, j) => Array(n).fill(j === 0));
+	const n = next.length - 1;
+	const cells: number[][] = Array.from({ length: levels }, (_, j) => (j === 0 ? next.slice() : Array(n + 1).fill(0)));
+	const filled: boolean[][] = Array.from({ length: levels }, (_, j) => Array(n + 1).fill(j === 0));
 	const truth = jumpTable(next, levels);
 	let first: { j: number; v: number; mid: number; got: number; val: number } | null = null;
-	for (let v = 0; v < n; v++)
+	for (let v = 1; v <= n; v++)
 		for (let j = 1; j < levels; j++) {
 			const mid = cells[j - 1][v];
 			cells[j][v] = cells[j - 1][mid];
 			if (!first && !filled[j - 1][mid]) first = { j, v, mid, got: cells[j][v], val: truth[j][v] };
 			filled[j][v] = true;
 		}
-	const wrong = cells.flatMap((row, j) => row.map((c, v) => (c !== truth[j][v] ? ([j, v] as Cell) : null)).filter((c): c is Cell => c !== null));
+	const wrong = cells.flatMap((row, j) => row.map((c, v) => (v > 0 && c !== truth[j][v] ? ([j, v] as Cell) : null)).filter((c): c is Cell => c !== null));
 	return { cells, truth, first: first!, wrong };
 }
 
@@ -250,14 +256,14 @@ export function wrongOrderState(next: number[], levels: number, lang: Lang = 'en
 	const w = wrongOrder(next, levels);
 	const { j, v, mid } = w.first;
 	return {
-		cells: w.cells.map((r) => r.slice()),
+		cells: w.cells.map((r) => r.slice(1)),
 		rowHeaders: Array.from({ length: levels }, (_, r) => `j=${r}`),
-		colHeaders: next.map((_, c) => c),
+		colHeaders: Array.from({ length: next.length - 1 }, (_, c) => c + 1),
 		corner: 'j \\ v',
 		title: TABLE_TEXT[lang].title,
-		bad: w.wrong,
-		active: [j, v],
-		reads: [{ at: [j - 1, mid], mark: 'bad' }],
+		bad: w.wrong.map(([r, c]) => [r, c - 1] as Cell),
+		active: [j, v - 1],
+		reads: [{ at: [j - 1, mid - 1], mark: 'bad' }],
 	};
 }
 
@@ -300,29 +306,39 @@ export const floydMessages: Messages = {
 	},
 };
 
-/** next[] of a functional graph given as an edge list (null if some vertex has no or several out-edges). */
+/**
+ * next[0..n] (1-based, next[0] = 0) of a functional graph given as an engine edge list (0-based inside; the editor
+ * shows 1..n); null if some vertex has no or several out-edges.
+ */
 export function successorsOf(g: GraphInput): number[] | null {
-	const next = Array(g.n).fill(-1);
+	const next = Array(g.n + 1).fill(-1);
+	next[0] = 0;
 	for (const e of g.edges) {
-		if (next[e.u] !== -1) return null;
-		next[e.u] = e.v;
+		if (next[e.u + 1] !== -1) return null;
+		next[e.u + 1] = e.v + 1;
 	}
 	return next.includes(-1) ? null : next;
 }
 
-export const toGraph = (next: number[]): GraphInput => ({ n: next.length, directed: true, weighted: false, edges: next.map((v, u) => ({ u, v, w: 1 })) });
+/** The engine graph (0-based inside) of a 1-based successor array next[0..n]. */
+export const toGraph = (next: number[]): GraphInput => ({
+	n: next.length - 1,
+	directed: true,
+	weighted: false,
+	edges: next.slice(1).map((v, i) => ({ u: i, v: v - 1, w: 1 })),
+});
 
 function* floydSteps(g: GraphInput, sel: Record<string, number>): Generator<GAStep> {
 	const next = successorsOf(g)!;
-	const x0 = Math.min(sel.start ?? 0, g.n - 1);
+	const x0 = Math.min(sel.start ?? 0, g.n - 1) + 1; // the picker gives the engine's 0-based id; vertices are 1..n
 	const c = new Canvas(g);
 	let calls = 0;
 	const f = (v: number) => (calls++, next[v]);
 	const walked = new Set<number>();
 	const show = (t: number, h: number, extra: { done?: number[] } = {}) => {
-		for (let v = 0; v < g.n; v++) {
-			c.sub[v] = v === t && v === h ? 'T H' : v === t ? 'T' : v === h ? 'H' : undefined;
-			c.mark[v] = extra.done?.includes(v) ? 'done' : v === t ? 'active' : v === h ? 'candidate' : walked.has(v) ? 'visited' : undefined;
+		for (let v = 1; v <= g.n; v++) {
+			c.sub[v - 1] = v === t && v === h ? 'T H' : v === t ? 'T' : v === h ? 'H' : undefined;
+			c.mark[v - 1] = extra.done?.includes(v) ? 'done' : v === t ? 'active' : v === h ? 'candidate' : walked.has(v) ? 'visited' : undefined;
 		}
 	};
 	const panels = (mu: number | string, lambda: number | string): Panel[] => [
@@ -371,7 +387,7 @@ function* floydSteps(g: GraphInput, sel: Record<string, number>): Generator<GASt
 		show(t, h, { done: cycle.slice(0, -1) });
 		if (t !== h) yield c.step('lap', { line: FL.lap, vars: { t, h, lambda }, args: { h, lambda }, panels: panels(mu, lambda) });
 	}
-	for (const [id, e] of g.edges.entries()) if (cycle.includes(e.u) && cycle.includes(e.v) && next[e.u] === e.v) c.edgeMark[id] = 'done';
+	for (const [id, e] of g.edges.entries()) if (cycle.includes(e.u + 1) && cycle.includes(e.v + 1) && next[e.u + 1] === e.v + 1) c.edgeMark[id] = 'done';
 	show(t, h, { done: cycle });
 	yield c.step('done', { line: FL.ret, vars: { mu, lambda }, args: { t, mu, lambda, calls }, panels: panels(mu, lambda), result: { mu, lambda, entry, calls } });
 }
@@ -379,14 +395,16 @@ function* floydSteps(g: GraphInput, sel: Record<string, number>): Generator<GASt
 /** Random functional graph without self-loops (the editor does not accept u-u): 5..8 vertices. */
 function randomFunctional(rand: () => number): GraphInput {
 	const n = 5 + Math.floor(rand() * 4);
-	const next = Array.from({ length: n }, (_, u) => {
-		let v = Math.floor(rand() * (n - 1));
+	const list = Array.from({ length: n }, (_, i) => {
+		const u = i + 1;
+		let v = 1 + Math.floor(rand() * (n - 1));
 		if (v >= u) v++;
 		return v;
 	});
-	return toGraph(next);
+	return toGraph(fromList(list));
 }
 
+/** Hand positions of vertices 1..8 (entry i is vertex i + 1). */
 export const EXAMPLE_POSITIONS = [
 	{ x: 0.05, y: 0.75 },
 	{ x: 0.27, y: 0.75 },
@@ -404,6 +422,7 @@ export const floydDef: GraphAlgoDef = {
 	messages: floydMessages,
 	directed: true,
 	weighted: false,
+	base: 1,
 	example: toGraph(EXAMPLE_NEXT),
 	positions: EXAMPLE_POSITIONS,
 	layout: 'circle',

@@ -15,11 +15,12 @@
 
 	const labels = $derived(playerLabels[lang]);
 	const L = $derived(engineLabels[lang]);
+	const base = $derived(def.base ?? 0);
 
 	// svelte-ignore state_referenced_locally
 	let input = $state<TreeInput>(def.example);
 	// svelte-ignore state_referenced_locally
-	let text = $state(formatTree(def.example));
+	let text = $state(formatTree(def.example, def.base ?? 0));
 	// svelte-ignore state_referenced_locally
 	let sel = $state<Record<string, number>>(Object.fromEntries((def.selectors ?? []).map((s) => [s.id, s.default ?? 0])));
 	let error = $state<InputError | null>(null);
@@ -28,7 +29,7 @@
 	const steps = $derived(collect(def.run(input, clamped), 2000));
 
 	function validate(t: string): TreeInput | null {
-		const r = parseTree(t);
+		const r = parseTree(t, undefined, base);
 		if (!r.ok) {
 			error = r.error;
 			return null;
@@ -55,17 +56,17 @@
 			}
 		}
 		input = t;
-		text = formatTree(t);
+		text = formatTree(t, base);
 		error = null;
 	}
 	function example() {
 		input = def.example;
-		text = formatTree(def.example);
+		text = formatTree(def.example, base);
 		error = null;
 	}
 
 	/** Share link (A1 stepper format `#to-<key>=<input>~<step>`); input = parents|selectors, e.g. "-1 0 0 1|3,2". */
-	const hashInput = $derived(`${formatTree(input)}|${(def.selectors ?? []).map((s) => clamped[s.id]).join(',')}`);
+	const hashInput = $derived(`${formatTree(input, base)}|${(def.selectors ?? []).map((s) => clamped[s.id]).join(',')}`);
 	function restore(raw: string) {
 		const [p, s] = raw.split('|');
 		const tree = validate(p ?? '');
@@ -80,7 +81,7 @@
 			if (Number.isInteger(v) && v >= 0 && v < tree.n) next[d.id] = v;
 		});
 		input = tree;
-		text = formatTree(tree);
+		text = formatTree(tree, base);
 		sel = next;
 	}
 </script>
@@ -91,12 +92,12 @@
 				<label class="cpv-field narrow">
 					<span>{tr(s.label, lang)}</span>
 					<select value={clamped[s.id]} onchange={(e) => (sel = { ...sel, [s.id]: Number((e.currentTarget as HTMLSelectElement).value) })}>
-						{#each Array.from({ length: input.n }, (_, v) => v) as v}<option value={v}>{v}</option>{/each}
+						{#each Array.from({ length: input.n }, (_, v) => v) as v}<option value={v}>{v + base}</option>{/each}
 					</select>
 				</label>
 			{/each}
 			<label class="cpv-field grow">
-				<span>{L.treeInput(MAX_TREE_N)}</span>
+				<span>{L.treeInput(MAX_TREE_N, base)}</span>
 				<input type="text" bind:value={text} aria-invalid={error !== null} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Enter' && apply()} />
 			</label>
 			<div class="cpv-buttons">
@@ -108,6 +109,6 @@
 		{/snippet}
 
 		{#snippet visual(s: TOState)}
-			<TreeOpsStage state={s} {input} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} />
+			<TreeOpsStage state={s} {input} legend={def.legend} {lang} title={def.title ? tr(def.title, lang) : undefined} {base} />
 		{/snippet}
 </StepPlayer>
