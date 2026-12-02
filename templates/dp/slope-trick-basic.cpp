@@ -9,8 +9,8 @@
 // Main trap: swapping the meanings of the two one-sided hinges, or using this
 // when the transition is really affine and wants CHT / Li Chao instead.
 // Links:
-//   Topic: topics/dp/slope-trick/README.md
-//   Note: practice/ladders/dp/slope-trick/snuketoon.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/slope-trick/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/slope-trick/snuketoon/
 
 #include <algorithm>
 #include <cassert>

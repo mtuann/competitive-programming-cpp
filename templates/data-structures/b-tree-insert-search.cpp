@@ -8,8 +8,8 @@
 // Main trap: descending into a full child during insert, instead of splitting
 // it first.
 // Links:
-//   Topic: topics/data-structures/b-trees/README.md
-//   Note: practice/ladders/data-structures/b-trees/btreedictionary.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/b-trees/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/b-trees/btreedictionary/
 
 #include <algorithm>
 #include <cassert>

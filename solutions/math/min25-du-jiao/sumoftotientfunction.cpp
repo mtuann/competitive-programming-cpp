@@ -1,3 +1,8 @@
+// Problem: Sum of Totient Function
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/sum_of_totient_function
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/min25-du-jiao/sumoftotientfunction/
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>

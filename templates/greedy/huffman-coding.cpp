@@ -5,8 +5,8 @@
 // Complexity: O(n log n).
 // Main trap: this is the coding-tree route, not a full compressor format.
 // Links:
-//   Topic: topics/greedy/huffman-data-compression/README.md
-//   Note: practice/ladders/greedy/huffman-data-compression/huffmancoding.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/greedy/huffman-data-compression/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/huffman-data-compression/huffmancoding/
 
 #include <algorithm>
 #include <functional>

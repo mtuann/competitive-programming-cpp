@@ -5,8 +5,8 @@
 // Complexity: O(sqrt(m)) time and memory after O(log^2 m)-style arithmetic overhead.
 // Main trap: skipping the gcd-reduction stage and then trying to invert a modulo a non-coprime modulus.
 // Links:
-//   Topic: topics/math/bsgs-discrete-log/README.md
-//   Note: practice/ladders/math/bsgs-discrete-log/discretelogarithmmod.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/bsgs-discrete-log/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/bsgs-discrete-log/discretelogarithmmod/
 
 #include <cmath>
 #include <cstdint>

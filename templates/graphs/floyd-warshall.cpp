@@ -5,8 +5,8 @@
 // Complexity: O(n^3) time, O(n^2) memory.
 // Main trap: forgetting the INF guards, or reading the final matrix as shortest-path distances when negative cycles exist.
 // Links:
-//   Topic: topics/graphs/shortest-paths/README.md
-//   Notebook: notebook/graph-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/graph-cheatsheet/
 
 #include <iostream>
 #include <limits>

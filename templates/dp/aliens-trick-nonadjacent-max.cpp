@@ -10,8 +10,8 @@
 // Main trap: tie-breaking count in the wrong direction or forgetting to add
 // lambda * k back after the binary search.
 // Links:
-//   Topic: topics/dp/lagrangian-relaxation/README.md
-//   Note: practice/ladders/dp/lagrangian-relaxation/redandbluelamps.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/lagrangian-relaxation/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/lagrangian-relaxation/redandbluelamps/
 
 #include <algorithm>
 #include <cassert>

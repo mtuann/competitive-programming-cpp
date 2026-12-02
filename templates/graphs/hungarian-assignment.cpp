@@ -5,8 +5,8 @@
 // Complexity: O(n^3) for an n x n matrix.
 // Main trap: using this when capacities, sparse forbidden edges, or richer transport structure make min-cost flow the cleaner model.
 // Links:
-//   Topic: topics/graphs/hungarian-assignment/README.md
-//   Note: practice/ladders/graphs/hungarian-assignment/taskassignment.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/hungarian-assignment/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hungarian-assignment/taskassignment/
 
 #include <cassert>
 #include <iostream>

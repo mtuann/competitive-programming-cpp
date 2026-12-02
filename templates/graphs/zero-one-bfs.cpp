@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: one edge of weight 2 silently breaks the deque invariant and the whole proof.
 // Links:
-//   Topic: topics/graphs/shortest-paths/README.md
-//   Notebook: notebook/graph-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/graph-cheatsheet/
 
 #include <deque>
 #include <iostream>

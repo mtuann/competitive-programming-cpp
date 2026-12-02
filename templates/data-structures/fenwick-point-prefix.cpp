@@ -5,8 +5,8 @@
 // Complexity: O(log n) per update or query, O(n) memory.
 // Main trap: mixing 0-based and 1-based indices after copying the loop skeleton.
 // Links:
-//   Topic: topics/data-structures/fenwick-tree/README.md
-//   Note: practice/ladders/data-structures/fenwick-tree/cvp00001.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/fenwick-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/fenwick-tree/cvp00001/
 
 #include <iostream>
 #include <vector>

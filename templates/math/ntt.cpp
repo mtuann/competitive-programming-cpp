@@ -5,8 +5,8 @@
 // Complexity: O(n log n).
 // Main trap: copying it to a modulus without the required primitive root structure.
 // Links:
-//   Topic: topics/math/fft-ntt/README.md
-//   Note: practice/ladders/math/fft/convolution.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/fft-ntt/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/fft-ntt/convolution/
 
 #include <iostream>
 #include <vector>

@@ -5,8 +5,8 @@
 // Complexity: O(n) preprocessing, O(log n) update, O(log^2 n) path query.
 // Main trap: edge-valued queries or non-commutative path aggregates need a different convention.
 // Links:
-//   Topic: topics/graphs/hld/README.md
-//   Note: practice/ladders/graphs/hld/pathqueries2.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/hld/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hld/pathqueries2/
 
 #include <algorithm>
 #include <iostream>

@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: reading any output order as valid without checking whether its length reached n.
 // Links:
-//   Topic: topics/graphs/scc-toposort/README.md
-//   Note: practice/ladders/graphs/scc-toposort/courseschedule.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/scc-toposort/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/scc-toposort/courseschedule/
 
 #include <iostream>
 #include <queue>

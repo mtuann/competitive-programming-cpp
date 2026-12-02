@@ -5,8 +5,8 @@
 // Complexity: O(n) build, O(log n) range update, O(log n) range query.
 // Main trap: forgetting that a fully covered node may be correct while its children are still deferred behind a lazy tag.
 // Links:
-//   Topic: topics/data-structures/lazy-segment-tree/README.md
-//   Note: practice/ladders/data-structures/lazy-segment-tree/horriblequeries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/lazy-segment-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/lazy-segment-tree/horriblequeries/
 
 #include <iostream>
 #include <vector>

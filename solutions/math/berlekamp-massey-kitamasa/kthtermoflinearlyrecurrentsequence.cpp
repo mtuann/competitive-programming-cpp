@@ -1,3 +1,8 @@
+// Problem: K-th Term of Linearly Recurrent Sequence
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/kth_term_of_linearly_recurrent_sequence
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/
+
 #include <iostream>
 #include <vector>
 

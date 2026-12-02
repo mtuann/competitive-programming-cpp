@@ -1,3 +1,8 @@
+// Problem: HORRIBLE - Horrible Queries
+// Judge: SPOJ
+// Source URL: https://www.spoj.com/problems/HORRIBLE/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/lazy-segment-tree/horriblequeries/
+
 #include <iostream>
 #include <vector>
 

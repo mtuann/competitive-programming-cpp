@@ -5,8 +5,8 @@
 // Complexity: O(n * alphabet) build with fixed-array transitions, O(m) per query.
 // Main trap: pattern matching can finish in the middle of a compressed edge, while the answer still comes from that child subtree's metadata.
 // Links:
-//   Topic: topics/strings/suffix-tree/README.md
-//   Note: practice/ladders/strings/suffix-tree/patternpositions.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/suffix-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/suffix-tree/patternpositions/
 
 #include <array>
 #include <iostream>

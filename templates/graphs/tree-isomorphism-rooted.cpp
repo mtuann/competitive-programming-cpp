@@ -5,8 +5,8 @@
 // Complexity: O(n log n) from sorting child-signature vectors.
 // Main trap: assigning subtree IDs separately in the two trees.
 // Links:
-//   Topic: topics/graphs/tree-isomorphism/README.md
-//   Note: practice/ladders/graphs/tree-isomorphism/treeisomorphism1.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/tree-isomorphism/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/tree-isomorphism/treeisomorphism1/
 
 #include <algorithm>
 #include <iostream>

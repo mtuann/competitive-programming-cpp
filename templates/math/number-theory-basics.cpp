@@ -5,8 +5,8 @@
 // Complexity: O(n log log n) style SPF build here, then O(log x) factorization by SPF.
 // Main trap: forgetting lcm can overflow before division if you reorder the formula.
 // Links:
-//   Topic: topics/math/number-theory-basics/README.md
-//   Note: practice/ladders/math/number-theory-basics/countingdivisors.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/number-theory-basics/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/number-theory-basics/countingdivisors/
 
 #include <iostream>
 #include <vector>

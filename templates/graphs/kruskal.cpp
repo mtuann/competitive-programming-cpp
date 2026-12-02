@@ -5,8 +5,8 @@
 // Complexity: O(m log m) for sorting plus near-linear DSU work.
 // Main trap: reaching for it on a path-distance problem that wants shortest paths, not an MST.
 // Links:
-//   Topic: topics/graphs/mst/README.md
-//   Note: practice/ladders/graphs/mst/roadreparation.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/mst/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/mst/roadreparation/
 
 #include <algorithm>
 #include <iostream>

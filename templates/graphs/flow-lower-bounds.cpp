@@ -5,8 +5,8 @@
 // Complexity: one Dinic run on the auxiliary graph; practical contest complexity is the underlying max-flow cost on O(n + m) vertices/edges.
 // Main trap: getting the balance signs backward, or forgetting that t -> s is a real modeling edge, not a residual reverse edge.
 // Links:
-//   Topic: topics/graphs/flow-lower-bounds/README.md
-//   Note: practice/ladders/graphs/flow/reactorcooling.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow-lower-bounds/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/flow-lower-bounds/reactorcooling/
 
 #include <cassert>
 #include <algorithm>

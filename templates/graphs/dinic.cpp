@@ -5,8 +5,8 @@
 // Complexity: fast in practice; common contest bound O(m * n^2), better on many sparse networks.
 // Main trap: mutating only the forward edge and forgetting the reverse edge carries the residual invariant.
 // Links:
-//   Topic: topics/graphs/flow/README.md
-//   Note: practice/ladders/graphs/flow/policechase.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/flow/policechase/
 
 #include <iostream>
 #include <limits>

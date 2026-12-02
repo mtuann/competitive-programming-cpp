@@ -6,8 +6,8 @@
 // Complexity: build O(m), match O(mn).
 // Main trap: this is a tiny Thompson-syntax engine, not std::regex / PCRE.
 // Links:
-//   Topic: topics/strings/regex-finite-automata/README.md
-//   Note: practice/ladders/strings/regex-finite-automata/regexmembership.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/regex-finite-automata/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/regex-finite-automata/regexmembership/
 
 #include <iostream>
 #include <stack>

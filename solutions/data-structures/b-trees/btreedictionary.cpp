@@ -1,3 +1,8 @@
+// Problem: B-Tree Dictionary
+// Judge: Repo benchmark
+// Source URL: https://opendatastructures.org/ods-cpp/14_2_B_Trees.html
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/b-trees/btreedictionary/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

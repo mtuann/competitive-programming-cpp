@@ -11,8 +11,8 @@
 // Main trap: this is a subtree-side dynamic-tree structure; do not overclaim
 // path-query support just because it also supports online link/cut.
 // Links:
-//   Topic: topics/graphs/euler-tour-tree/README.md
-//   Note: practice/ladders/graphs/euler-tour-tree/dynamictreevertexaddsubtreesum.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/euler-tour-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/euler-tour-tree/dynamictreevertexaddsubtreesum/
 
 #include <cassert>
 #include <cstdint>

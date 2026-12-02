@@ -1,6 +1,6 @@
 // Problem: CRYPTKEY - VOI 2015 Day 1 - Chìa khóa mã số
-// Judge: VN SPOJ
-// Source URL: https://vn.spoj.com/problems/CRYPTKEY/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/cryptkey
 // Topic: membership in the closure under gcd/lcm
 // Idea: for each prime power p^e dividing k, gcd all input numbers divisible by p^e and check that this gcd divides k and keeps p^e exactly
 

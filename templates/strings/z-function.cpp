@@ -5,8 +5,8 @@
 // Complexity: O(n).
 // Main trap: mixing inclusive and half-open meaning for the right border r.
 // Links:
-//   Topic: topics/strings/z-function/README.md
-//   Note: practice/ladders/strings/z-function/findingperiods.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/z-function/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/z-function/findingperiods/
 
 #include <iostream>
 #include <string>

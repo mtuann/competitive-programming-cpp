@@ -1,3 +1,8 @@
+// Problem: Perceptron Classification Benchmark
+// Judge: Repo benchmark
+// Source URL: https://cs229.stanford.edu/notes2021fall/cs229-notes6.pdf
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/machine-learning-algorithms/perceptronclassification/
+
 #include <iostream>
 #include <vector>
 

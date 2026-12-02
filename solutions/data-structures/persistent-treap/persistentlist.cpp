@@ -1,3 +1,8 @@
+// Problem: Persistent List
+// Judge: E-olymp
+// Source URL: https://eolymp.com/en/problems/2957
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-treap/persistentlist/
+
 #include <cstdint>
 #include <iostream>
 #include <random>

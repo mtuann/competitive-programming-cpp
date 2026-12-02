@@ -1,3 +1,8 @@
+// Problem: De Bruijn Sequence
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1692
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/
+
 #include <algorithm>
 #include <iostream>
 #include <string>

@@ -1,3 +1,8 @@
+// Problem: X-Fast Dictionary
+// Judge: Repo benchmark
+// Source URL: https://opendatastructures.org/newhtml/ods/latex/integers.html
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/
+
 #include <cstdint>
 #include <iostream>
 #include <unordered_map>

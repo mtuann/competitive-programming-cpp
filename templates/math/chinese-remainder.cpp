@@ -5,8 +5,8 @@
 // Complexity: O(k log M) for k congruences with arithmetic bounded by long long.
 // Main trap: forgetting the gcd-consistency check before trying to invert modulo m / g.
 // Links:
-//   Topic: topics/math/chinese-remainder/README.md
-//   Note: practice/ladders/math/chinese-remainder/generalchineseremainder.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/chinese-remainder/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/chinese-remainder/generalchineseremainder/
 
 #include <cstdint>
 #include <iostream>

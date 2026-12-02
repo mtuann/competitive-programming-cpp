@@ -5,8 +5,8 @@
 // Complexity: O(n) build, O(1) hash extraction.
 // Main trap: comparing hashes of substrings with different lengths as if the fingerprint were position-free.
 // Links:
-//   Topic: topics/strings/hashing/README.md
-//   Note: practice/ladders/strings/hashing/findingborders.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/hashing/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/hashing/findingborders/
 
 #include <iostream>
 #include <string>

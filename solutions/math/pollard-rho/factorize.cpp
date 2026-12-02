@@ -1,3 +1,8 @@
+// Problem: Factorize
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/factorize
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/pollard-rho/factorize/
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

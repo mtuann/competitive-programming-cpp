@@ -12,8 +12,8 @@
 // condition does not hold, or assuming this starter covers modulo/historic
 // variants.
 // Links:
-//   Topic: topics/data-structures/segment-tree-beats/README.md
-//   Note: practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/segment-tree-beats/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/
 
 #include <algorithm>
 #include <iostream>

@@ -43,6 +43,8 @@ import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';  // static figu
 <Hint solution>Full solution idea</Hint>
 ```
 
+`CodeFromFile` reads any `.cpp` under `templates/` or `solutions/` and the test scripts `scripts/*.sh` / `scripts/*.bat`. A topic's testing section shows the problem's kit, which is C++ only: `<name>.brute.cpp`, `<name>.gen.cpp` (`./gen <seed> [small|edge|max]`: random small input, the k-th edge case listed at the top of the file, an input at the real limits) and `<name>.check.cpp` when several answers are valid, run with `scripts/stress.sh` (Windows: `scripts/stress.bat`) or `python3 scripts/run_cpp_tests.py <folder> [--max 3]`. Generated tests are never committed.
+
 Teacher notes (`<TeacherNote>`) are hidden unless the page is opened once with `?teacher=1` (turn off with `?teacher=0`).
 
 ## Adding a visualizer

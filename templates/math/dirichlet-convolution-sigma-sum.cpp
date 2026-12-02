@@ -5,8 +5,8 @@
 // Complexity: O(sqrt(n)) quotient blocks.
 // Main trap: jumping to floor-grouping before deriving the exact divisor-side expansion.
 // Links:
-//   Topic: topics/math/dirichlet-prefix-sums/README.md
-//   Note: practice/ladders/math/dirichlet-prefix-sums/sumofdivisors.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/dirichlet-prefix-sums/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/dirichlet-prefix-sums/sumofdivisors/
 
 #include <cstdint>
 #include <iostream>

@@ -5,8 +5,8 @@
 // Complexity: O(log n) per push/erase and O(log n) amortized per discarded value during normalize().
 // Main trap: reading in_heap.top() directly or erasing values that were never actually live in the heap.
 // Links:
-//   Topic: topics/data-structures/heaps-and-ordered-sets/README.md
-//   Notebook: notebook/data-structures-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/data-structures-cheatsheet/
 
 #include <functional>
 #include <iostream>

@@ -1,3 +1,8 @@
+// Problem: Finding Patterns
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2102
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/aho-corasick/findingpatterns/
+
 #include <array>
 #include <iostream>
 #include <queue>

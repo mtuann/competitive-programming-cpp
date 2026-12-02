@@ -10,8 +10,8 @@
 // Main trap: forgetting PBDS is not standard C++, or using raw ordered_set<T>
 // when duplicates should stay distinct.
 // Links:
-//   Topic: topics/data-structures/pbds-order-statistics/README.md
-//   Note: practice/ladders/data-structures/pbds-order-statistics/orderset.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/pbds-order-statistics/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pbds-order-statistics/orderset/
 
 #include <ext/pb_ds/assoc_container.hpp>
 #include <ext/pb_ds/tree_policy.hpp>

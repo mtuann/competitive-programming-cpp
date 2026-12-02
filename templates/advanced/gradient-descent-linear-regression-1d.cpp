@@ -6,8 +6,8 @@
 // Complexity: O(epochs * n).
 // Main trap: updating in the +gradient direction, or forgetting the bias term.
 // Links:
-//   Topic: topics/advanced/gradient-descent/README.md
-//   Note: practice/ladders/advanced/gradient-descent/linearregressiongd.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/gradient-descent/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/gradient-descent/linearregressiongd/
 
 #include <cassert>
 #include <iomanip>

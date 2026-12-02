@@ -1,3 +1,8 @@
+// Problem: Parallel Prefix Sum Benchmark
+// Judge: Repo benchmark
+// Source URL: https://www.cs.cmu.edu/afs/cs/academic/class/15451-s14/www/LectureNotes/PrefixSumBlelloch.pdf
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/parallel-algorithms/parallelprefixsum/
+
 #include <iostream>
 #include <vector>
 

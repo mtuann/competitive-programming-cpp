@@ -1,3 +1,8 @@
+// Problem: Prefix Sum Addicts
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/1738/B
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/prefix-constraints/prefixsumaddicts/
+
 #include <iostream>
 #include <vector>
 

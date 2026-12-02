@@ -9,8 +9,8 @@
 // Main trap: using it for partition-row DP, or when the extra cost still
 // depends on k.
 // Links:
-//   Topic: topics/dp/knuth-optimization/README.md
-//   Note: practice/ladders/dp/knuth-optimization/knuthdivision.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/knuth-optimization/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/knuth-optimization/knuthdivision/
 
 #include <algorithm>
 #include <iostream>

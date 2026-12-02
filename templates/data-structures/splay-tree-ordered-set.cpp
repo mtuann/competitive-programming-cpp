@@ -8,8 +8,8 @@
 // Main trap: forgetting to update parent pointers and subtree sizes after
 // rotations, or treating amortized time as worst-case per operation.
 // Links:
-//   Topic: topics/data-structures/splay-tree/README.md
-//   Note: practice/ladders/data-structures/splay-tree/ordinarybalancedtree.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/splay-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/splay-tree/ordinarybalancedtree/
 
 #include <iostream>
 #include <vector>

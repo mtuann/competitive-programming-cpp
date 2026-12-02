@@ -27,21 +27,32 @@ against a brute force on many random inputs and exits non-zero (e.g. via assert)
 
 It is compiled with sanitizers and run like any other test.
 
-Random tests for solutions (generator + brute force):
+Random tests for solutions (C++ generator + brute force):
 
     solutions/<area>/<topic>/<name>.cpp          the solution
     solutions/<area>/<topic>/<name>.brute.cpp    an obviously-correct slow solution
-    solutions/<area>/<topic>/<name>.gen.py       `python3 <name>.gen.py <seed>` prints one small random input
-    solutions/<area>/<topic>/<name>.check.py     optional: `python3 check.py <in> <sol-out> <brute-out>`
-                                                 exits 0 when the solution's output is acceptable
-                                                 (for problems with several valid answers)
+    solutions/<area>/<topic>/<name>.gen.cpp      `./gen <seed> [small|edge|max]` prints one input:
+                                                   small  a random small input (default)
+                                                   edge   the <seed>-th fixed edge case; exit code 3
+                                                          when there is no such case
+                                                   max    an input at the problem's real limits
+    solutions/<area>/<topic>/<name>.check.cpp    optional: `./check <in> <sol-out> <brute-out>` exits 0
+                                                 when the solution's output is acceptable (for
+                                                 problems with several valid answers); <brute-out>
+                                                 is empty for max tests
 
-For seeds 1..N (`--stress-rounds`, default 100) the runner generates an input, runs both programs
-and compares their outputs token by token (or with the checker). The first failing input is printed.
+The default run compares the solution with the brute force on every edge case, then on small seeds
+1..N (`--stress-rounds`, default 100), token by token (or with the checker). The first failing input
+is printed with a one-line command that reproduces it. Generated inputs live only in a temp dir.
+
+`--max N` also builds each solution with -O2 and no sanitizers and runs it on max seeds 1..N: a run
+fails on a crash, a non-zero exit, empty output, a checker rejection, or a time over `--time-limit`
+(default 2 s). The brute force is not run on max inputs. Contest-side equivalent: scripts/stress.sh.
 
 Usage:
     python3 scripts/run_cpp_tests.py                  # everything
     python3 scripts/run_cpp_tests.py solutions/graphs # a subtree or single files
+    python3 scripts/run_cpp_tests.py solutions/foundations --max 3
     CXX=g++-14 python3 scripts/run_cpp_tests.py --no-sanitize
 """
 
@@ -53,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,7 +75,9 @@ BASE_FLAGS = ["-std=c++17", "-O1", "-Wall", "-Wextra"]
 SANITIZE_FLAGS = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer"]
 GCC_ONLY_MARKERS = ("ext/pb_ds/",)
 RUN_TIMEOUT_SECONDS = 20
-HELPER_SUFFIXES = (".brute.cpp",)
+HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp")
+MAX_FLAGS = ["-std=c++17", "-O2"]
+EDGE_CASE_CAP = 1000  # a generator that never exits 3 in edge mode is a bug
 
 
 @dataclass
@@ -72,6 +86,8 @@ class Result:
     status: str = "ok"  # ok | compile-fail | test-fail | skipped
     detail: list[str] = field(default_factory=list)
     tests_run: int = 0
+    edge_cases: int = 0
+    max_times: list[float] = field(default_factory=list)
 
 
 def compiler_is_clang(cxx: str) -> bool:
@@ -89,7 +105,8 @@ def collect_sources(targets: list[str]) -> list[Path]:
         if path.is_file() and path.suffix == ".cpp":
             sources.append(path)
         elif path.is_dir():
-            sources.extend(sorted(p for p in path.rglob("*.cpp") if not p.name.endswith(HELPER_SUFFIXES)))
+            # variants/ holds alternate or research versions of a solution; they are not part of the solution set.
+            sources.extend(sorted(p for p in path.rglob("*.cpp") if not p.name.endswith(HELPER_SUFFIXES) and "variants" not in p.relative_to(path).parts))
         else:
             sys.exit(f"not a .cpp file or directory: {target}")
     return sources
@@ -103,35 +120,53 @@ def run_binary(binary: Path, data: bytes, timeout: int) -> subprocess.CompletedP
     return subprocess.run([str(binary)], input=data, capture_output=True, timeout=timeout, check=False)
 
 
-def stress(source: Path, binary: Path, cxx: str, flags: list[str], workdir: Path, rounds: int, result: Result) -> None:
-    """Compare the solution with <name>.brute.cpp on inputs from <name>.gen.py."""
+def helper_paths(source: Path) -> tuple[Path, Path, Path]:
     stem = source.with_suffix("")
-    brute_src = stem.with_name(stem.name + ".brute.cpp")
-    gen = stem.with_name(stem.name + ".gen.py")
-    checker = stem.with_name(stem.name + ".check.py")
-    if not (brute_src.exists() and gen.exists()):
-        return
-    rel = source.relative_to(ROOT)
-    brute_bin = workdir / (str(rel).replace(os.sep, "__") + ".brute.bin")
-    proc = subprocess.run([cxx, *flags, str(brute_src), "-o", str(brute_bin)], capture_output=True, text=True, check=False)
+    return tuple(stem.with_name(stem.name + suffix) for suffix in (".brute.cpp", ".gen.cpp", ".check.cpp"))  # type: ignore[return-value]
+
+
+def compile_helper(cxx: str, flags: list[str], src: Path, out: Path, result: Result) -> bool:
+    proc = subprocess.run([cxx, *flags, str(src), "-o", str(out)], capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         result.status = "compile-fail"
-        result.detail.append(f"{brute_src.name}:\n{proc.stderr.strip()[-1500:]}")
+        result.detail.append(f"{src.name}:\n{proc.stderr.strip()[-1500:]}")
+        return False
+    return True
+
+
+def reproduce_hint(gen: Path, seed: int, mode: str) -> str:
+    return f"reproduce: g++ -std=c++17 -O2 -o gen {gen.relative_to(ROOT)} && ./gen {seed} {mode} > in.txt"
+
+
+def stress(source: Path, binary: Path, cxx: str, flags: list[str], workdir: Path, rounds: int, result: Result) -> None:
+    """Compare the solution with <name>.brute.cpp on small seeds and on every edge case of <name>.gen.cpp."""
+    brute_src, gen_src, check_src = helper_paths(source)
+    if not (brute_src.exists() and gen_src.exists()):
         return
-    for seed in range(1, rounds + 1):
-        g = subprocess.run([sys.executable, str(gen), str(seed)], capture_output=True, timeout=RUN_TIMEOUT_SECONDS, check=False)
+    base = workdir / str(source.relative_to(ROOT)).replace(os.sep, "__")
+    brute_bin, gen_bin, check_bin = (Path(f"{base}.{kind}.bin") for kind in ("brute", "gen", "check"))
+    for src, out in ((brute_src, brute_bin), (gen_src, gen_bin), (check_src, check_bin)):
+        if src.exists() and not compile_helper(cxx, flags, src, out, result):
+            return
+
+    def one(seed: int, mode: str) -> str | None:
+        """Run one generated test. Returns "end" past the last edge case, "fail" on a failure."""
+        g = subprocess.run([str(gen_bin), str(seed), mode], capture_output=True, timeout=RUN_TIMEOUT_SECONDS, check=False)
+        if mode == "edge" and g.returncode == 3:
+            return "end"
         if g.returncode != 0:
             result.status = "test-fail"
-            result.detail.append(f"{gen.name} {seed}: exit {g.returncode}\n{g.stderr.decode(errors='replace')[-800:]}")
-            return
+            result.detail.append(f"{gen_src.name} {seed} {mode}: exit {g.returncode}\n{g.stderr.decode(errors='replace')[-800:]}")
+            return "fail"
         data = g.stdout
+        where = f"{mode} seed {seed} ({reproduce_hint(gen_src, seed, mode)})"
         try:
             sol = run_binary(binary, data, RUN_TIMEOUT_SECONDS)
             ref = run_binary(brute_bin, data, RUN_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             result.status = "test-fail"
-            result.detail.append(f"stress seed {seed}: timeout\n--- input\n{data.decode(errors='replace')[:600]}")
-            return
+            result.detail.append(f"{where}: timeout\n--- input\n{data.decode(errors='replace')[:600]}")
+            return "fail"
         result.tests_run += 1
         problems = []
         for who, p in (("solution", sol), ("brute", ref)):
@@ -139,13 +174,13 @@ def stress(source: Path, binary: Path, cxx: str, flags: list[str], workdir: Path
             if p.returncode != 0 or "runtime error" in err:
                 problems.append(f"{who} exit {p.returncode}: {err.strip()[-600:]}")
         if not problems:
-            if checker.exists():
+            if check_bin.exists():
                 files = []
                 for name, content in (("in", data), ("sol", sol.stdout), ("brute", ref.stdout)):
-                    f = workdir / f"{stem.name}.{seed}.{name}"
+                    f = Path(f"{base}.{mode}{seed}.{name}")
                     f.write_bytes(content)
                     files.append(str(f))
-                c = subprocess.run([sys.executable, str(checker), *files], capture_output=True, text=True, check=False)
+                c = subprocess.run([str(check_bin), *files], capture_output=True, text=True, check=False)
                 if c.returncode != 0:
                     problems.append(f"checker rejected: {(c.stdout + c.stderr).strip()[-600:]}")
             elif tokens(sol.stdout.decode(errors="replace")) != tokens(ref.stdout.decode(errors="replace")):
@@ -154,11 +189,76 @@ def stress(source: Path, binary: Path, cxx: str, flags: list[str], workdir: Path
                 )
         if problems:
             result.status = "test-fail"
-            result.detail.append(
-                f"stress seed {seed} (reproduce: python3 {gen.relative_to(ROOT)} {seed}):\n"
-                + "\n".join(problems)
-                + f"\n--- input\n{data.decode(errors='replace')[:600]}"
-            )
+            result.detail.append(f"{where}:\n" + "\n".join(problems) + f"\n--- input\n{data.decode(errors='replace')[:600]}")
+            return "fail"
+        return None
+
+    # Edge cases first: they are hand-picked and short, so their failures are the easiest to read.
+    for k in range(1, EDGE_CASE_CAP + 2):
+        if k > EDGE_CASE_CAP:
+            result.status = "test-fail"
+            result.detail.append(f"{gen_src.name}: edge mode never exits with code 3")
+            return
+        outcome = one(k, "edge")
+        if outcome == "fail":
+            return
+        if outcome == "end":
+            result.edge_cases = k - 1
+            break
+    for seed in range(1, rounds + 1):
+        if one(seed, "small") == "fail":
+            return
+
+
+def max_check(source: Path, cxx: str, workdir: Path, count: int, time_limit: float, result: Result) -> None:
+    """Build the solution with -O2 (no sanitizers) and run it on max-mode inputs, timing each run."""
+    _, gen_src, check_src = helper_paths(source)
+    base = workdir / str(source.relative_to(ROOT)).replace(os.sep, "__")
+    gen_bin, check_bin = Path(f"{base}.gen.bin"), Path(f"{base}.check.bin")
+    if not gen_bin.exists() or (check_src.exists() and not check_bin.exists()):
+        return  # the default run already failed to build the helpers
+    fast_bin = Path(f"{base}.O2.bin")
+    if not compile_helper(cxx, MAX_FLAGS, source, fast_bin, result):
+        return
+    empty = Path(f"{base}.empty")
+    empty.write_bytes(b"")
+    for seed in range(1, count + 1):
+        in_file = Path(f"{base}.max{seed}.in")
+        out_file = Path(f"{base}.max{seed}.out")
+        with in_file.open("wb") as f:
+            g = subprocess.run([str(gen_bin), str(seed), "max"], stdout=f, stderr=subprocess.PIPE, timeout=RUN_TIMEOUT_SECONDS * 3, check=False)
+        where = f"max seed {seed} ({reproduce_hint(gen_src, seed, 'max')})"
+        if g.returncode != 0:
+            result.status = "test-fail"
+            result.detail.append(f"{gen_src.name} {seed} max: exit {g.returncode}\n{g.stderr.decode(errors='replace')[-800:]}")
+            return
+        with in_file.open("rb") as fin, out_file.open("wb") as fout:
+            start = time.perf_counter()
+            try:
+                p = subprocess.run([str(fast_bin)], stdin=fin, stdout=fout, stderr=subprocess.PIPE, timeout=max(time_limit * 5, 10), check=False)
+            except subprocess.TimeoutExpired:
+                result.status = "test-fail"
+                result.detail.append(f"{where}: killed after {max(time_limit * 5, 10):.0f} s (limit {time_limit} s)")
+                return
+            elapsed = time.perf_counter() - start
+        result.tests_run += 1
+        result.max_times.append(elapsed)
+        problem = None
+        if p.returncode != 0:
+            problem = f"exit {p.returncode}: {p.stderr.decode(errors='replace').strip()[-600:]}"
+        elif not out_file.read_bytes().strip():
+            problem = "empty output"
+        elif elapsed > time_limit:
+            problem = f"time {elapsed:.2f} s > limit {time_limit} s"
+        elif check_src.exists():
+            c = subprocess.run([str(check_bin), str(in_file), str(out_file), str(empty)], capture_output=True, text=True, check=False)
+            if c.returncode != 0:
+                problem = f"checker rejected: {(c.stdout + c.stderr).strip()[-600:]}"
+        in_file.unlink(missing_ok=True)
+        out_file.unlink(missing_ok=True)
+        if problem:
+            result.status = "test-fail"
+            result.detail.append(f"{where}: {problem}")
             return
 
 
@@ -244,7 +344,9 @@ def main() -> int:
     parser.add_argument("targets", nargs="*", default=DEFAULT_TARGETS, help="files or directories (default: templates solutions)")
     parser.add_argument("--no-sanitize", action="store_true", help="compile without ASan/UBSan")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 2)
-    parser.add_argument("--stress-rounds", type=int, default=100, help="random tests per solution with .gen.py + .brute.cpp")
+    parser.add_argument("--stress-rounds", type=int, default=100, help="small random tests per solution with .gen.cpp + .brute.cpp")
+    parser.add_argument("--max", type=int, default=0, metavar="N", help="also run N max-limit inputs per solution with a generator (-O2, timed)")
+    parser.add_argument("--time-limit", type=float, default=2.0, help="seconds allowed per max-limit run (default 2)")
     args = parser.parse_args()
 
     cxx = os.environ.get("CXX", "g++")
@@ -256,6 +358,11 @@ def main() -> int:
     try:
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             results = list(pool.map(lambda s: check_one(s, cxx, flags, clang, workdir, args.stress_rounds), sources))
+        if args.max > 0:
+            # One solution at a time, so the timings are not disturbed by parallel compiles and runs.
+            for r in results:
+                if r.status == "ok" and all(p.exists() for p in helper_paths(r.source)[:2]):
+                    max_check(r.source, cxx, workdir, args.max, args.time_limit, r)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -266,7 +373,7 @@ def main() -> int:
     total_tests = sum(r.tests_run for r in results)
     templates = [r for r in results if r.source.relative_to(ROOT).parts[0] == "templates" and not r.source.name.endswith(".test.cpp")]
     stressed = {r.source.name.removesuffix(".test.cpp") for r in results if r.source.name.endswith(".test.cpp")}
-    with_gen = [r for r in solutions if r.source.with_name(r.source.stem + ".gen.py").exists()]
+    with_gen = [r for r in solutions if all(p.exists() for p in helper_paths(r.source)[:2])]
 
     for r in failures:
         print(f"FAIL [{r.status}] {r.source.relative_to(ROOT)}")
@@ -274,13 +381,21 @@ def main() -> int:
             print("    " + line.replace("\n", "\n    "))
     for r in skipped:
         print(f"SKIP {r.source.relative_to(ROOT)}: {'; '.join(r.detail)}")
+    timed = [r for r in results if r.max_times]
+    if timed:
+        print(f"\nmax-limit runs (-O2, limit {args.time_limit} s):")
+        for r in timed:
+            times = ", ".join(f"{t:.2f}" for t in r.max_times)
+            print(f"  {max(r.max_times):5.2f} s  {r.source.relative_to(ROOT)}  [{times}]")
 
     print(
         f"\ncompiler: {cxx} ({'clang' if clang else 'gcc'}), sanitizers: {'off' if args.no_sanitize else 'on'}\n"
         f"files: {len(results)}, failed: {len(failures)}, skipped: {len(skipped)}\n"
         f"solutions with sample tests: {len(tested)}/{len(solutions)}, test cases run: {total_tests}\n"
         f"templates with stress tests: {sum(1 for r in templates if r.source.stem in stressed)}/{len(templates)}\n"
-        f"solutions with generator + brute force: {len(with_gen)}/{len(solutions)}"
+        f"solutions with generator + brute force: {len(with_gen)}/{len(solutions)} "
+        f"({args.stress_rounds} small seeds each, {sum(r.edge_cases for r in with_gen)} edge cases in total)"
+        + (f"\nmax-limit runs: {sum(len(r.max_times) for r in timed)} on {len(timed)} solutions" if args.max > 0 else "")
     )
     return 1 if failures else 0
 

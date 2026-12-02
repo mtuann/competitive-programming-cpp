@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: slipping weighted edges into the same loop and trusting level order anyway.
 // Links:
-//   Topic: topics/graphs/bfs-dfs/README.md
-//   Note: practice/ladders/graphs/bfs-dfs/messageroute.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/bfs-dfs/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/bfs-dfs/messageroute/
 
 #include <iostream>
 #include <queue>

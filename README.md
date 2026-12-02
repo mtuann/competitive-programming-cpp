@@ -6,16 +6,8 @@ This repo is meant to be more than a template dump and more than a solutions arc
 
 Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.github.io/competitive-programming-cpp/)
 
-If you want one guided first door instead of browsing sections, start with [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/).
-If you want the repo organized by routes instead of folders, open the [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/).
-
-## Repo Taxonomy At A Glance
-
-This figure shows the repo's deep algorithm surface in one view, grouped by family instead of by folder listing.
-
-The whole map is on the site as a clickable page: [Deep Topic Taxonomy](https://mtuann.github.io/competitive-programming-cpp/docs/deep-topic-taxonomy/).
-
-If you want the full page version with scope notes, open [Deep Topic Taxonomy](https://mtuann.github.io/competitive-programming-cpp/docs/deep-topic-taxonomy/).
+New here? Open [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): it walks you through the Level 0 pages in order and explains how levels, ladders and testing work.
+The [algorithm map on the homepage](https://mtuann.github.io/competitive-programming-cpp/) shows every topic by level and area; hover a topic to see what to learn first.
 
 ## Support
 
@@ -28,33 +20,32 @@ If this repo helps your training or saves you time, you can support the project 
 | If you are... | Start with | Goal |
 | --- | --- | --- |
 | New to competitive programming | [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) | Build C++ fluency, asymptotics, and the core toolkit without self-routing too early |
-| Comfortable with basics but inconsistent in contests | [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Turn weak topics into focused ladder/note loops and start retrieval work |
+| Comfortable with basics but inconsistent in contests | [Algorithm map](https://mtuann.github.io/competitive-programming-cpp/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Turn weak topics into focused ladder/note loops and start retrieval work |
 | Preparing for `USACO` / olympiad-style contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Train topic by topic, then move into solo-track drills and archive follow-up |
 | Preparing for `ICPC` / team contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Build breadth, switching, and one-machine/team workflows |
 | Contributing content later | [Topic Template](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/) + [Content Blueprint](https://mtuann.github.io/competitive-programming-cpp/docs/content-blueprint/) | Follow one stable teaching format instead of adding ad hoc notes |
 
 ## Curriculum Map By Level
 
-The repo uses `curriculum levels` as the content-progression language.
+Every topic page has a `level` (0-4) set by difficulty, not by folder: a graph page can be Level 1 and a data-structure page Level 4. The definitions live in one place, [`web/src/lib/levels.json`](web/src/lib/levels.json), and drive the homepage algorithm map and the level badge on each page.
 
-This is separate from the learner `Stage 1-4` route model used in [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) and the [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/).
+| Curriculum level | Name | What a student at this level can do | Reference points | Typical topics |
+| --- | --- | --- | --- | --- |
+| `Level 0` | Foundations | Write correct C++ and solve problems with brute force, sorting, binary search and prefix ideas. | USACO Bronze · Codeforces ≤ 1200 | C++, STL, sorting, binary search, prefix sums, two pointers, recursion, bit tricks |
+| `Level 1` | Core toolkit | First graph traversals, first data structures beyond the STL, first dynamic programming and elementary number theory. | USACO Silver · Codeforces 1200–1600 | BFS/DFS, trees, DSU, Fenwick tree, sparse table, monotonic stack, first DP, knapsack, number theory, modular arithmetic |
+| `Level 2` | Standard contest | What most contests assume you know: segment trees, LCA, shortest paths, tree/bitmask/interval DP, hashing and KMP, counting, basic geometry. | USACO Gold · Codeforces 1600–2000 | segment tree, lazy propagation, shortest paths, MST, LCA, SCC, tree/bitmask/interval/digit DP, hashing, KMP, Z, counting, basic geometry |
+| `Level 3` | Advanced contest | Heavier but still common: HLD, centroid decomposition, flow and matching, suffix arrays, Aho-Corasick, FFT, treaps, persistence, Mo's algorithm, DP optimizations. | USACO Platinum · Codeforces 2000–2400 | HLD, centroid, flow, matching, 2-SAT, suffix array, Aho-Corasick, FFT/NTT, treap, persistent structures, Mo, CHT, D&C DP |
+| `Level 4` | Specialist and breadth | Rare contest weapons for the hardest rounds, plus textbook and theory topics that sit off the contest track. | Codeforces 2400+ · theory beyond contests | link-cut tree, segment tree beats, suffix automaton, polynomial/FPS, slope trick, Aliens trick, plus textbook/theory breadth |
 
-| Curriculum level | Main focus | Typical folders |
-| --- | --- | --- |
-| `Level 0` | Foundations: C++ workflow, STL, asymptotics, proof habits, sorting, binary search, prefix ideas | `topics/foundations/` |
-| `Level 1` | Core data structures and query/update tools | `topics/data-structures/` |
-| `Level 2` | Graphs and dynamic programming as contest core | `topics/graphs/`, `topics/dp/` |
-| `Level 3` | Math, combinatorics, strings, and geometry for broader coverage | `topics/math/`, `topics/combinatorics/`, `topics/strings/`, `topics/geometry/` |
-| `Level 4` | Advanced algorithms and theory | `topics/advanced/` |
-| `Level 5` | Contest engineering: notebooks, drills, workflows, and upsolving discipline | `notebook/`, `practice/contest-playbooks/` |
+Rules for front matter: `prerequisites` lists only what a student must know first, at the same or a lower level, with no cycles; other useful links go to `related`. `python3 scripts/lint_topics.py` checks this in CI.
 
-Contest tracks such as `USACO`, `IOI/OI`, and `ICPC` sit on top of these levels. They change emphasis, not the core learning path.
+Levels are the only difficulty scale on the site. Contest tracks such as `USACO`, `IOI/OI`, and `ICPC` sit on top of these levels. They change emphasis, not the core learning path. Notebooks, drills and contest playbooks (the old `Level 5`) are not a level: they sit beside every level in `notebook/` and `practice/contest-playbooks/`.
 
 ## How This Repo Works
 
 - [Learning Areas](https://mtuann.github.io/competitive-programming-cpp/topics/): layered topic tutorials and area hubs
 - [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/): topic-first ladders, mixed rounds, and contest playbooks
-- [Route Map](https://mtuann.github.io/competitive-programming-cpp/docs/route-map/): pick the next door by level, bottleneck, or contest goal
+- [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): the Level 0 order, how levels work, and the practice and testing workflow
 - [Explore](https://mtuann.github.io/competitive-programming-cpp/docs/explore/): topic maps, indexes, and research-backed coverage lookup
 - [Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/problem-index/): current solved problem notes mapped back to their learning hubs
 - [External Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/external-problem-index/): curated official and trusted problems grouped by topic, microtopic, and contest track
@@ -119,12 +110,26 @@ solutions/strings/kmp/stringmatching.tests/1.in
 solutions/strings/kmp/stringmatching.tests/1.out   # omit for problems that accept several answers
 ```
 
+Solutions with a **testing kit** also have a brute force and a C++ generator (and a checker when several answers are valid). Tests are generated on the fly and never committed:
+
+```text
+solutions/foundations/two-pointers/books.cpp
+solutions/foundations/two-pointers/books.brute.cpp   # obviously correct, slow
+solutions/foundations/two-pointers/books.gen.cpp     # ./gen <seed> [small|edge|max]
+solutions/foundations/two-pointers/sumoftwovalues.check.cpp  # ./check <in> <sol-out> <brute-out>
+```
+
+`./gen <seed> small` prints a random small input, `./gen <k> edge` the k-th hand-picked edge case (exit code 3 after the last), `./gen <seed> max` an input at the real limits. The runner compares the solution with the brute force on every edge case and 100 small seeds; `--max N` also builds the solution with `-O2` and times it on N max inputs.
+
 Run the same check locally (use `CXX=g++-14` or similar on macOS to cover the GCC-only PBDS files):
 
 ```bash
-python3 scripts/run_cpp_tests.py                 # everything
+python3 scripts/run_cpp_tests.py                 # everything (what CI runs)
 python3 scripts/run_cpp_tests.py solutions/graphs  # one subtree
+python3 scripts/run_cpp_tests.py solutions/foundations --max 3 --time-limit 2
 ```
+
+In a contest (no Python), the same loop is `scripts/stress.sh NAME [rounds]` (bash) or `scripts\stress.bat NAME [rounds]` (Windows), run in the folder with `NAME.cpp`, `NAME.brute.cpp` and `NAME.gen.cpp`. The generator skeleton is [templates/testing/random-gen.cpp](templates/testing/random-gen.cpp).
 
 ## References And Standards
 

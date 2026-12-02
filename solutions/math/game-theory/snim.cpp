@@ -1,3 +1,8 @@
+// Problem: S-Nim
+// Judge: Kattis
+// Source URL: https://open.kattis.com/problems/snim
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/game-theory/snim/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

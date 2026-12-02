@@ -9,8 +9,8 @@
 // Main trap: forcing ordinary matching / xor-basis tasks through this generic
 // route when a specialized solver is much smaller.
 // Links:
-//   Topic: topics/advanced/matroid-intersection/README.md
-//   Note: practice/ladders/advanced/matroid-intersection/pickyourownnim.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/matroid-intersection/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/matroid-intersection/pickyourownnim/
 
 #include <functional>
 #include <iostream>

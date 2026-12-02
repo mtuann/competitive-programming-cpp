@@ -8,7 +8,7 @@
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/two-pointers/
 //   Ladder: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/two-pointers/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/sliding-window/tfield/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/two-pointers/books/
 // Example task: length of the longest subarray with sum <= limit (0 if no single element fits).
 // Input: n limit, then a[0..n-1].   Sample: "7 5 / 4 1 2 1 1 3 1" -> 4 (window a[1..4] = 1 2 1 1).
 

@@ -15,7 +15,74 @@ implementation: read it before starting a new one.
 4. **Let the reader play.** Example input from the article first, a "Random" button, a small free-form
    input with validation, and a shareable link to the current step.
 
-## Folder layout
+## Engines first
+
+Before writing a bespoke visualizer, check whether an engine already draws your algorithm. An engine owns the
+drawing and the player; a page only writes a **definition** (example input, messages, a step generator).
+All engines are on the authoring page [Visualizer Gallery](/docs/authoring/viz-gallery/).
+
+| Engine (`engines/<name>/`) | Draws | A page writes |
+| --- | --- | --- |
+| `dp-table` | 1D/2D DP tables, reads, arrows, walk-back | a generator of `DpTableState` steps |
+| `recursion-tree` | call tree + call stack (+ memo strip), pruning | a generator driving `CallTree` |
+| `bits` | masks as bit columns, results, extra cells | a generator of `BitsState` steps |
+| `graph-algo` | graph + panels (queue, pq, DSU forest, tables) | a `GraphAlgoDef` |
+| `tree-ops` | rooted tree + jump arrows + panels | a `TreeOpsDef` |
+| `array-pointers` | aligned rows, pointers, brackets, arcs, chips | an `EngineDemo<I, ApFrame>` |
+| `timeline` | intervals on a line, sweep, events | an `EngineDemo<I, TlFrame>` |
+| `geometry` | 2D plane (points, segments, polygons, half-planes) | an `EngineDemo<I, GeoFrame>` |
+
+### How a page adds an engine
+
+1. **Definition** in `viz/<topic>/<name>.ts`: code panel cut from the repository file with `extractBlock`
+   (`?raw` import), `messages` in `en` and `vi`, and the generator. Find lines with `lineFinder` / `lineTable`.
+2. **Tiny wrapper** `viz/<topic>/<Name>Viz.svelte` (functions cannot cross Astro's `client:` boundary), e.g.
+
+   ```svelte
+   <script lang="ts">
+     import RecursionTree from '../engines/recursion-tree/RecursionTree.svelte';
+     import { collect, type Lang } from '../kit/types';
+     import { CODE, messages, mySearch } from './my-search';
+     let { lang = 'en' }: { lang?: Lang } = $props();
+     const steps = $derived(collect(mySearch(4, lang)));
+   </script>
+   <RecursionTree {steps} code={CODE} {messages} {lang} hashKey="my-search" />
+   ```
+
+   For graph-algo / tree-ops: `<GraphAlgoViz def={myDef} {lang} />`; for field-based engines:
+   `<ArrayPointersEngine demo={myDemo} {lang} />`.
+3. **MDX:** the player hydrated with `client:visible` (`<MySearchViz client:visible lang="vi" />`), and,
+   where a still picture helps, the engine's static frame **without** `client:` (`DpTableFigure`,
+   `RecursionTreeFigure`, `BitsFigure`, `GraphAlgoFrame`, `TreeOpsFrame`, `ArrayPointersFrame`,
+   `TimelineFrame`, `GeometryFrame`); it renders as plain SVG with no JavaScript.
+4. **Test** `viz/<topic>/<name>.test.ts`: answer vs brute force, `missingMessages(steps, messages)` empty,
+   step count in bounds (field-based demos: `checkDemoContract(expect, demo)` from `kit/stepper/demo-contract`).
+
+A worked example: `viz/recursion-backtracking/queens-tree.ts` + `QueensTreeViz.svelte` on the Recursion And
+Backtracking page.
+
+## The shell: `kit/stepper/`
+
+One player shell for every engine (and for new bespoke visualizers):
+
+| File | What |
+| --- | --- |
+| `StepPlayer.svelte` | `kit/Player` + locale, share link restored on mount, copy-link button (in the transport row). Props: `steps`, `code`, `messages` (both locales), `lang`, `hashKey`, `hashInput` (string, or parts), `onhashinput(input, parts)`, `initialIndex`, `visual` snippet, `controls` snippet, `readonly`, `onindex` |
+| `DemoPlayer.svelte` | StepPlayer + a field-based input editor for an `EngineDemo` (one text box per field, Run / Random / Example, validation errors); `extraControls` snippet, `readonly` |
+| `Figure.svelte` | the static frame (border, drawing, optional legend, caption); no `client:` |
+| `DemoFigure.svelte` | Figure for one step of an `EngineDemo` |
+| `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`) |
+| `code.ts` | `extractBlock(template, start)` (to the matching brace) or `(template, start, end, inclusive?)`, `lineOf`, `lineFinder`, `lineTable`, `dedent`, `missingMessages` |
+| `rng.ts` | `seeded(seed)` (the one PRNG), `randInt` |
+| `figure.ts` | `pickStep`, `stepCaption`, `legendFor`, `normaliseLegend` |
+| `demo.ts`, `demo-contract.ts` | the `EngineDemo` contract, parsing helpers, vitest contract checks |
+
+Also in `kit/`: `Panels.svelte` (+ `panels.ts`: queue / stack / pq / array / table / forest / chips / text),
+`Chips.svelte`, `Stats.svelte`, `layout.ts` (`layoutTree`, `layoutTreeSized`, `circleLayout`,
+`layeredLayout`, `edgeBends`). The kit Player respects `prefers-reduced-motion` (no smooth scrolling;
+theme.css shortens transitions).
+
+## Folder layout (bespoke visualizer)
 
 ```
 viz/<name>/
@@ -41,8 +108,8 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 - Placeholders are `{\w+}` only: pass `args` with plain names (`tinv`), keep bracketed names (`tin[v]`) for `vars`.
 - If the code panel shows a line that is not in the template (e.g. a scan loop the template lacks), mark it with a comment in the panel and say so in the article.
 - Keep steps between ~8 and ~80 for the default example. Merge trivial steps; never emit 500 steps.
-- Pure helpers for the code panel: extract only the relevant function/struct from the template
-  (like `extractStruct` in `fenwick.ts`) so the panel is short.
+- Pure helpers for the code panel: `extractBlock` from `kit/stepper/code.ts` cuts only the relevant
+  function/struct from the template so the panel is short.
 
 ## Renderer (`<Name>Viz.svelte`)
 
@@ -60,8 +127,8 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
   `cpv-buttons`, `cpv-error`. Do not restyle them locally.
 - Layout of the visual: wrap several primitives in `<div class="cpv-stack">` (vertical) or
   `<div class="cpv-row">` (side by side, wraps on phones).
-- Shareable link: a `#<name>=` hash encoding the input and the step index (see Fenwick `encode`/`onMount`).
-  Validate everything read from the hash.
+- Shareable link: use `kit/stepper/StepPlayer.svelte` (`hashKey`, `hashInput`, `onhashinput`) instead of
+  writing hash code; validate everything read from the hash.
 - Input limits: keep inputs small enough to read (arrays ≤ 16, graphs ≤ 10 nodes, strings ≤ 12 chars,
   matrices ≤ 5×6). Reject bad input with `cpv-error` + `aria-invalid`, never throw.
 
@@ -69,16 +136,23 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 
 | Primitive | Use for |
 | --- | --- |
-| `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values`, `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r), `bracket`, `subs`, `title` |
-| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, dashed `extraEdges` (suffix/failure links) |
-| `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend` for antiparallel pairs |
-| `kit/Matrix.svelte` | tables: DP tables, Gaussian elimination, profile masks: `rowHeaders`, `colHeaders`, cell/row/col marks, `separatorBefore` |
+| `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values`, `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r; optional `mark`), `bracket` / `brackets` (stacked), `arcs` (curved arrows), `offset` (shift right), `empty` (text when no values), `subs`, `title`, `minScale`, `caption` |
+| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark colour, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `caption` |
+| `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend`, or `autoBend` (layout `edgeBends`: split antiparallel pairs, curve around nodes) |
+| `kit/Matrix.svelte` | tables: DP tables, Gaussian elimination, profile masks: `rowHeaders`, `colHeaders`, cell/row/col marks, `separatorBefore`, `overlay` snippet (gets `MatrixGeometry`: `x(c)`, `y(r)`, cell size), `minScale`, `caption` |
+| `kit/Panels.svelte` | side panels of an engine (queue, stack, pq, array, table, forest, chips, text) |
 | `kit/Legend.svelte` | always put one under the visual listing the marks it uses |
+
+`minScale` (e.g. `0.8`): below that scale the drawing scrolls sideways instead of shrinking, so 11+ cells
+stay readable at 390 px. `caption`: HTML text under the drawing (wraps; never clipped like an SVG title).
+Arrow heads: `markerUnits="userSpaceOnUse"`, 10 units long, and the path stops 10 units before the target
+(`HEAD = 10`), so the tip lands on the border; one `<marker>` per mark (`markStroke` in `kit/marks.ts`).
 
 Only draw custom SVG when no primitive fits; then use the global classes `cpv-svg`, `cpv-shape`,
 `cpv-text`, `cpv-sub`, `cpv-title`, `cpv-edge`, `cpv-edge-label(-bg)`, `cpv-pointer`, `cpv-bracket` and
-`data-mark` on a `<g>` so the colours stay consistent. Do not edit files in `kit/`; if a primitive lacks
-something, note it in your report.
+`data-mark` on a `<g>` so the colours stay consistent; inside a `data-mark` element, `var(--cp-mark-color)`
+is that mark's colour (theme.css, both themes) for strokes, arrow heads and labels. Kit changes must stay
+backward compatible (new props optional, defaults render as before).
 
 ## Colour meaning (`kit/marks.ts`) — use consistently
 

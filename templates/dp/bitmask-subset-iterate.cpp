@@ -5,8 +5,8 @@
 // Complexity: O(n * 2^n).
 // Main trap: using it after n grows past the feasible subset frontier.
 // Links:
-//   Topic: topics/dp/bitmask-dp/README.md
-//   Note: practice/ladders/dp/bitmask-dp/vmmarble.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/bitmask-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/bitmask-dp/vmmarble/
 
 #include <algorithm>
 #include <iostream>

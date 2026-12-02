@@ -10,8 +10,8 @@
 // Main trap: this is not a hard worst-case substitute for lazy / beats segment
 // trees on adversarial updates.
 // Links:
-//   Topic: topics/data-structures/odt-chtholly/README.md
-//   Note: practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/odt-chtholly/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/
 
 #include <algorithm>
 #include <cstdint>

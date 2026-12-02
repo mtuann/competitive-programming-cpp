@@ -1,3 +1,8 @@
+// Problem: Build the Permutation
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/1608/B
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/constructive/buildthepermutation/
+
 #include <iostream>
 #include <vector>
 

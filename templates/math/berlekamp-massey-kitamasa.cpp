@@ -7,8 +7,8 @@
 // Complexity: O(n^2) for Berlekamp-Massey on n known terms, O(d^2 log k) for Kitamasa jump.
 // Main trap: reducing x^d with the recurrence coefficients in the wrong order.
 // Links:
-//   Topic: topics/math/berlekamp-massey-kitamasa/README.md
-//   Note: practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/berlekamp-massey-kitamasa/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/
 
 #include <cassert>
 #include <iostream>

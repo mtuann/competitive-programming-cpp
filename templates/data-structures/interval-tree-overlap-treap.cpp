@@ -8,8 +8,8 @@
 // Main trap: mixing half-open overlap semantics with closed intervals, or
 // forgetting to recompute subtree max_r after every structural change.
 // Links:
-//   Topic: topics/data-structures/interval-trees/README.md
-//   Note: practice/ladders/data-structures/interval-trees/reservationsystem.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/interval-trees/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/interval-trees/reservationsystem/
 
 #include <algorithm>
 #include <cassert>

@@ -12,12 +12,13 @@ import { readFileSync } from 'node:fs';
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 /**
- * Vietnamese labels for sidebar groups; the sidebar itself lives in src/sidebar.json (English labels, edited by hand).
+ * Vietnamese labels for sidebar groups; the sidebar itself lives in src/sidebar.json (English labels). Its "Learn"
+ * group is generated from topic front matter by scripts/build_sidebar.py; the other groups are edited by hand.
  * @type {Record<string, string>}
  */
 const SIDEBAR_VI = {
-	Routes: 'Lộ trình',
 	Learn: 'Học',
+	'Further (Level 4)': 'Đọc thêm (Level 4)',
 	Foundations: 'Nền tảng',
 	'Data Structures': 'Cấu trúc dữ liệu',
 	Graphs: 'Đồ thị',
@@ -29,12 +30,10 @@ const SIDEBAR_VI = {
 	Greedy: 'Tham lam',
 	Advanced: 'Nâng cao',
 	Practice: 'Luyện tập',
-	Ladders: 'Lộ trình luyện tập',
-	'Mixed Rounds': 'Vòng đấu tổng hợp',
-	'Contest Playbooks': 'Cẩm nang thi đấu',
 	'Build Kit': 'Bộ công cụ',
+	Cheatsheets: 'Bảng tóm tắt',
+	Workflows: 'Quy trình',
 	Explore: 'Khám phá',
-	Contributing: 'Đóng góp',
 };
 
 /**
@@ -52,13 +51,66 @@ function localizeSidebar(items) {
 	});
 }
 
+/**
+ * Pages that were removed or moved: old route -> new route (no base, no slashes; '' = homepage).
+ * Each pair gets a redirect for English and for the Vietnamese locale, so old links keep working.
+ * @type {Record<string, string>}
+ */
+const MOVED_PAGES = {
+	'docs/route-map': 'docs/start-here',
+	'docs/deep-topic-taxonomy': '',
+	'topics/advanced/contest-engineering': 'notebook/contest-engineering',
+	'practice/ladders/graphs/tree-dp': 'practice/ladders/dp/tree-dp',
+	'practice/ladders/geometry/right-triangles': 'practice/ladders/geometry/counting-geometry',
+	'practice/ladders/foundations/complexity-and-invariants': 'practice/ladders/foundations/reasoning',
+	'docs/topic-maps/foundations/complexity-and-invariants': 'docs/topic-maps/foundations/reasoning',
+	'docs/topic-maps/graphs/tree-dp': 'docs/topic-maps/dp/tree-dp',
+	'docs/topic-maps/geometry/right-triangles': 'docs/topic-maps/geometry/counting-geometry',
+	'docs/topic-maps/math/fft': 'docs/topic-maps/math/fft-ntt',
+	'practice/ladders/math/fft': 'practice/ladders/math/fft-ntt',
+	// Problem notes filed under the topic whose technique they actually need.
+	'practice/ladders/math/fft/convolution': 'practice/ladders/math/fft-ntt/convolution',
+	'practice/ladders/math/fft/post2': 'practice/ladders/math/fft-ntt/post2',
+	'practice/ladders/data-structures/dsu/c11xu': 'practice/ladders/advanced/matroid-intersection/c11xu',
+	'practice/ladders/data-structures/treap-implicit/salaryqueries': 'practice/ladders/data-structures/balanced-bsts/salaryqueries',
+	'practice/ladders/dp/sliding-window/slidingwindowminimum': 'practice/ladders/data-structures/monotonic-stack-queue/slidingwindowminimum',
+	'practice/ladders/graphs/tree-dp/vostrip': 'practice/ladders/dp/tree-dp/vostrip',
+	'practice/ladders/data-structures/heaps-and-ordered-sets/concerttickets': 'practice/ladders/foundations/stl/concerttickets',
+	'practice/ladders/foundations/complexity-and-invariants/increasingarray': 'practice/ladders/foundations/reasoning/increasingarray',
+	'practice/ladders/geometry/right-triangles/pravo': 'practice/ladders/geometry/counting-geometry/pravo',
+	'practice/ladders/advanced/algorithm-engineering/minimumeuclideandistance': 'practice/ladders/geometry/nearest-pair/minimumeuclideandistance',
+	'practice/ladders/graphs/flow/reactorcooling': 'practice/ladders/graphs/flow-lower-bounds/reactorcooling',
+	'practice/ladders/graphs/matching/qbflower': 'practice/ladders/graphs/general-matching/qbflower',
+	'practice/ladders/graphs/trees/vmwtree': 'practice/ladders/graphs/hld/vmwtree',
+	'practice/ladders/graphs/flow/mincost': 'practice/ladders/graphs/min-cost-flow/mincost',
+	// The Sliding Window And Window DP ladder was merged into the Two Pointers ladder; TFIELD moved with it.
+	'practice/ladders/dp/sliding-window': 'practice/ladders/foundations/two-pointers',
+	'docs/topic-maps/dp/sliding-window': 'docs/topic-maps/foundations/two-pointers',
+	'practice/ladders/dp/sliding-window/tfield': 'practice/ladders/foundations/two-pointers/tfield',
+};
+
+/**
+ * @param {Record<string, string>} moved
+ * @returns {Record<string, string>}
+ */
+function localeRedirects(moved) {
+	/** @type {Record<string, string>} */
+	const out = {};
+	const base = '/competitive-programming-cpp/';
+	for (const [from, to] of Object.entries(moved))
+		for (const locale of ['', 'vi/']) out[`/${locale}${from}/`] = `${base}${locale}${to ? `${to}/` : ''}`;
+	return out;
+}
+
 export default defineConfig({
 	site: 'https://mtuann.github.io',
 	base: '/competitive-programming-cpp',
 	trailingSlash: 'always',
-	// Old MkDocs URLs that now live elsewhere (scripts/migrate_to_astro.py ROOT_PAGES).
 	redirects: {
+		// Old MkDocs URLs that now live elsewhere (scripts/migrate_to_astro.py ROOT_PAGES).
 		'/docs/project-readme/': '/competitive-programming-cpp/project-readme/',
+		// Retired or moved pages (EN and VI), see localeRedirects() below.
+		...localeRedirects(MOVED_PAGES),
 	},
 	markdown: {
 		// Starlight and remark-math need the unified (remark/rehype) processor.

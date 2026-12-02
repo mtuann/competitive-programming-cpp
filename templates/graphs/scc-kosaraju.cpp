@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: forgetting the second pass must run on the reversed graph in reverse finish order.
 // Links:
-//   Topic: topics/graphs/scc-toposort/README.md
-//   Notebook: notebook/graph-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/scc-toposort/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/graph-cheatsheet/
 
 #include <algorithm>
 #include <iostream>

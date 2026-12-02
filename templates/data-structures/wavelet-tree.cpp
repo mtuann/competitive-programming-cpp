@@ -11,8 +11,8 @@
 // Main trap: forgetting that l and r become positions inside the current
 // node's subsequence after each descent.
 // Links:
-//   Topic: topics/data-structures/wavelet-tree/README.md
-//   Note: practice/ladders/data-structures/wavelet-tree/mkthnum.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/wavelet-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/wavelet-tree/mkthnum/
 
 #include <cassert>
 #include <algorithm>

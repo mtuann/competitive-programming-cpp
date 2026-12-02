@@ -9,8 +9,8 @@
 // Main trap: forgetting this is a promise-problem simulator and then
 // overclaiming practical speedup from explicit truth-table input.
 // Links:
-//   Topic: topics/advanced/quantum-algorithms/README.md
-//   Note: practice/ladders/advanced/quantum-algorithms/deutschjozsa.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/quantum-algorithms/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/quantum-algorithms/deutschjozsa/
 
 #include <cassert>
 #include <iostream>

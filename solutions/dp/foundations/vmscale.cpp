@@ -1,6 +1,6 @@
 // Problem: VMSCALE - Chiếc cân kỳ diệu
-// Judge: VN SPOJ / VNOI
-// Source URL: https://vn.spoj.com/problems/VMSCALE/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/vmscale
 // Mirror URL: https://oj.vnoi.info/problem/vmscale
 // Topic: DP, decision tree, balanced ternary
 // Idea: one weighing compares x with an integer pivot T, and its cost is the

@@ -5,8 +5,8 @@
 // Complexity: O(m * sqrt(n)).
 // Main trap: feeding it a graph that is not actually bipartite and trusting the answer anyway.
 // Links:
-//   Topic: topics/graphs/matching/README.md
-//   Note: practice/ladders/graphs/matching/schooldance.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/matching/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/matching/schooldance/
 
 #include <iostream>
 #include <queue>

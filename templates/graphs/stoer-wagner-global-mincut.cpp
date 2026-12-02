@@ -9,8 +9,8 @@
 // Main trap: this is global min-cut on an undirected graph, not one s-t cut;
 // do not use it on directed graphs or pairwise-query cut tasks.
 // Links:
-//   Topic: topics/graphs/global-min-cut/README.md
-//   Note: practice/ladders/graphs/global-min-cut/globalmincut.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/global-min-cut/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/global-min-cut/globalmincut/
 
 #include <algorithm>
 #include <cassert>

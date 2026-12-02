@@ -1,3 +1,8 @@
+// Problem: Pick Your Own Nim
+// Judge: Codeforces Gym
+// Source URL: https://codeforces.com/gym/102156/problem/D
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/matroid-intersection/pickyourownnim/
+
 #include <algorithm>
 #include <array>
 #include <cstdint>

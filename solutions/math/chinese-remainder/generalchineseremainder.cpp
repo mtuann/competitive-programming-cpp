@@ -1,3 +1,8 @@
+// Problem: Chinese Remainder Theorem (non-relatively prime moduli)
+// Judge: Kattis
+// Source URL: https://open.kattis.com/problems/generalchineseremainder
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/chinese-remainder/generalchineseremainder/
+
 #include <cstdint>
 #include <iostream>
 

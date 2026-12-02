@@ -5,8 +5,8 @@
 // Complexity: O(n * m).
 // Main trap: treating dist/parent as ordinary shortest-path outputs after has_negative_cycle becomes true.
 // Links:
-//   Topic: topics/graphs/shortest-paths/README.md
-//   Notebook: notebook/graph-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/graph-cheatsheet/
 
 #include <iostream>
 #include <limits>

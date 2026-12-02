@@ -5,8 +5,8 @@
 // Complexity: O(1) per primitive.
 // Main trap: dropping back to long long multiplication and overflowing before the sign test.
 // Links:
-//   Topic: topics/geometry/vector-orientation/README.md
-//   Note: practice/ladders/geometry/vector-orientation/pointlocationtest.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/vector-orientation/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/vector-orientation/pointlocationtest/
 
 #include <iostream>
 

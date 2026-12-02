@@ -5,8 +5,8 @@
 // Complexity: trial division factorization of p - 1 plus O(k log p) per candidate, where k is the number of distinct prime divisors.
 // Main trap: reusing this starter unchanged when the real bottleneck is 64-bit factorization of p - 1, or when the modulus is composite.
 // Links:
-//   Topic: topics/math/primitive-root/README.md
-//   Note: practice/ladders/math/primitive-root/primitiveroot.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/primitive-root/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/primitive-root/primitiveroot/
 
 #include <cstdint>
 #include <iostream>

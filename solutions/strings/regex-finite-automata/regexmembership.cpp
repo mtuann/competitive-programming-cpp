@@ -1,3 +1,8 @@
+// Problem: Regex Membership
+// Judge: Repo benchmark
+// Source URL: https://algs4.cs.princeton.edu/54regexp/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/regex-finite-automata/regexmembership/
+
 #include <iostream>
 #include <string>
 #include <utility>

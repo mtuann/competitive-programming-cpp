@@ -1,3 +1,8 @@
+// Problem: Palindromes and Super Abilities
+// Judge: Timus
+// Source URL: https://acm.timus.ru/problem.aspx?num=1960&space=1
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/eertree/distinctpalindromicsubstrings/
+
 #include <array>
 #include <iostream>
 #include <string>

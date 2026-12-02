@@ -9,8 +9,8 @@
 // Main trap: rewriting a shared node during merge/split instead of cloning it
 // first, which corrupts old versions.
 // Links:
-//   Topic: topics/data-structures/persistent-treap/README.md
-//   Note: practice/ladders/data-structures/persistent-treap/persistentlist.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/persistent-treap/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-treap/persistentlist/
 
 #include <cstdint>
 #include <iostream>

@@ -8,8 +8,8 @@
 // Complexity: O(bits * 2^bits) per sweep.
 // Main trap: mixing subset direction and superset direction, then querying the wrong mask.
 // Links:
-//   Topic: topics/dp/sos-dp/README.md
-//   Note: practice/ladders/dp/sos-dp/compatiblenumbers.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/sos-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/sos-dp/compatiblenumbers/
 
 #include <cassert>
 #include <iostream>

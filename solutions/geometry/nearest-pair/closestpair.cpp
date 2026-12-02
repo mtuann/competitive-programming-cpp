@@ -1,3 +1,8 @@
+// Problem: Closest Pair
+// Judge: AOJ
+// Source URL: https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=CGL_5_A
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/nearest-pair/closestpair/
+
 #include <algorithm>
 #include <cmath>
 #include <iomanip>

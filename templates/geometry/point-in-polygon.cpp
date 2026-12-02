@@ -5,8 +5,8 @@
 // Complexity: O(n).
 // Main trap: using it on a self-intersecting polygon and trusting parity semantics anyway.
 // Links:
-//   Topic: topics/geometry/polygon-area-point-location/README.md
-//   Note: practice/ladders/geometry/polygon-area-point-location/pointinpolygon.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/polygon-area-point-location/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/polygon-area-point-location/pointinpolygon/
 
 #include <algorithm>
 #include <iostream>

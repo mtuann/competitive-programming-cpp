@@ -10,8 +10,8 @@
 // Main trap: merging the large bag into the small one, or using this when
 // fixed-size tree DP or Euler-tour flattening already solves the task.
 // Links:
-//   Topic: topics/data-structures/dsu-on-tree/README.md
-//   Note: practice/ladders/data-structures/dsu-on-tree/distinctcolors.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu-on-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu-on-tree/distinctcolors/
 
 #include <algorithm>
 #include <cstdint>

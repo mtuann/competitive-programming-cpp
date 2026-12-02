@@ -12,7 +12,7 @@ are not reviewed yet, so already-reviewed pages are never picked again.
 
 Usage:
     python3 scripts/review_status.py                  # summary per area for topics/
-    python3 scripts/review_status.py --next 5         # the next 5 pages to review (level order)
+    python3 scripts/review_status.py --next 5         # the next 5 pages to review (level, area, prerequisite order)
     python3 scripts/review_status.py --scope notebook # other sections: topics, practice, notebook, docs
     python3 scripts/review_status.py --list           # every page with its state
 """
@@ -20,13 +20,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "web" / "src" / "content" / "docs"
-AREA_ORDER = ["foundations", "data-structures", "graphs", "dp", "math", "strings", "geometry", "combinatorics", "greedy", "advanced"]
+# Same area order as the homepage map and the sidebar (web/src/lib/levels.json `areaOrder`).
+AREA_ORDER = json.loads((ROOT / "web" / "src" / "lib" / "levels.json").read_text(encoding="utf-8"))["areaOrder"]
 
 
 def front_matter(text: str) -> str:
@@ -64,6 +66,15 @@ def pages(scope: str) -> list[dict]:
     return out
 
 
+def prerequisite_depth() -> dict[str, int]:
+    """Longest prerequisite chain per topic route, so a batch reviews a page after what it builds on."""
+    try:
+        from lint_topics import load_topics, prerequisite_depths
+    except ImportError:
+        return {}
+    return prerequisite_depths(load_topics())
+
+
 def area_rank(area: str) -> int:
     return AREA_ORDER.index(area) if area in AREA_ORDER else len(AREA_ORDER)
 
@@ -76,7 +87,8 @@ def main() -> int:
     args = ap.parse_args()
 
     rows = pages(args.scope)
-    rows.sort(key=lambda r: (r["level"], area_rank(r["area"]), r["route"]))
+    depth = prerequisite_depth() if args.scope == "topics" else {}
+    rows.sort(key=lambda r: (r["level"], area_rank(r["area"]), depth.get(r["route"], 0), r["route"]))
 
     if args.next:
         todo = [r for r in rows if r["status"] != "reviewed"]

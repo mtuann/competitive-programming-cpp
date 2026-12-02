@@ -1,3 +1,8 @@
+// Problem: Dice Probability
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1725
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/diceprobability/
+
 #include <algorithm>
 #include <iomanip>
 #include <iostream>

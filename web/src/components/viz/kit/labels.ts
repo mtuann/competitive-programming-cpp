@@ -45,3 +45,9 @@ export const playerLabels = {
 } satisfies Record<Lang, Record<string, string>>;
 
 export type PlayerLabels = (typeof playerLabels)['en'];
+
+/** Texts of kit/Panels.svelte. */
+export const panelLabels = {
+	en: { empty: 'empty', pqHint: 'smallest key first', front: 'front', top: 'top' },
+	vi: { empty: 'rỗng', pqHint: 'khoá nhỏ nhất đứng đầu', front: 'đầu', top: 'đỉnh' },
+} satisfies Record<Lang, Record<string, string>>;

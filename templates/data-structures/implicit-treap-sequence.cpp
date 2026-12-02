@@ -10,8 +10,8 @@
 // Main trap: forgetting that implicit positions come from subtree sizes, not
 // stored node indices.
 // Links:
-//   Topic: topics/data-structures/treap-implicit/README.md
-//   Note: practice/ladders/data-structures/treap-implicit/cutandpaste.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/treap-implicit/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/treap-implicit/cutandpaste/
 
 #include <cstdint>
 #include <iostream>

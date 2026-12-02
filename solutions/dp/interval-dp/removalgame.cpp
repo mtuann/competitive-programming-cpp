@@ -1,3 +1,8 @@
+// Problem: Removal Game
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1097
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/interval-dp/removalgame/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

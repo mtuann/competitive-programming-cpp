@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: expecting BFS-style shortest-path guarantees from a DFS traversal order.
 // Links:
-//   Topic: topics/graphs/bfs-dfs/README.md
-//   Note: practice/ladders/graphs/graph-modeling/countingrooms.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/bfs-dfs/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/graph-modeling/countingrooms/
 
 #include <iostream>
 #include <stack>

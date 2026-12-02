@@ -5,8 +5,8 @@
 // Complexity: O(n * capacity).
 // Main trap: iterating j upward and silently turning the template into unbounded knapsack.
 // Links:
-//   Topic: topics/dp/knapsack-family/README.md
-//   Note: practice/ladders/dp/knapsack-family/bookshop.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/knapsack-family/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/knapsack-family/bookshop/
 // dp[j] = best value with capacity limit j
 
 #include <algorithm>

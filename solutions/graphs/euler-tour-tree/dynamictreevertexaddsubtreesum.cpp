@@ -1,3 +1,8 @@
+// Problem: Dynamic Tree Vertex Add Subtree Sum
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/dynamic_tree_vertex_add_subtree_sum
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/euler-tour-tree/dynamictreevertexaddsubtreesum/
+
 #include <cassert>
 #include <cstdint>
 #include <iostream>

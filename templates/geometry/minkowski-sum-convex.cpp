@@ -8,8 +8,8 @@
 // Main trap: using the merge route on non-convex input or forgetting to
 // normalize both polygons to the same lowest-vertex convention.
 // Links:
-//   Topic: topics/geometry/minkowski-sum/README.md
-//   Note: practice/ladders/geometry/minkowski-sum/mogohureaidol.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/minkowski-sum/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/minkowski-sum/mogohureaidol/
 
 #include <algorithm>
 #include <iostream>

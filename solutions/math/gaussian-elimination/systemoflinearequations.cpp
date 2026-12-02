@@ -1,3 +1,8 @@
+// Problem: System of Linear Equations
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/3154
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/gaussian-elimination/systemoflinearequations/
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

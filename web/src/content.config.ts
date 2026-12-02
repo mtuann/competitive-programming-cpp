@@ -2,15 +2,32 @@ import { defineCollection } from 'astro:content';
 import { z } from 'astro/zod';
 import { docsLoader, i18nLoader } from '@astrojs/starlight/loaders';
 import { docsSchema, i18nSchema } from '@astrojs/starlight/schema';
+import { MAX_LEVEL, MIN_LEVEL } from './lib/levels';
+import pageStructure from './lib/page-structure.json';
+
+const PAGE_TYPES = Object.keys(pageStructure.pageTypes) as [string, ...string[]];
 
 /** Extra front matter for curriculum pages. Every field is optional so plain docs pages still validate. */
 const curriculum = z.object({
-	/** Curriculum level 0-5, see README "Curriculum Map By Level". */
-	level: z.number().int().min(0).max(5).optional(),
+	/** Curriculum level 0-4, defined once in src/lib/levels.json (README "Curriculum Map By Level"). */
+	level: z.number().int().min(MIN_LEVEL).max(MAX_LEVEL).optional(),
 	difficulty: z.enum(['intro', 'core', 'advanced', 'expert']).optional(),
-	/** Slugs of pages the reader should know first, e.g. "topics/foundations/patterns/prefix-sums". */
+	/**
+	 * Slugs of pages the reader must know first, e.g. "topics/foundations/patterns/prefix-sums".
+	 * Only true prerequisites: same or lower level, no cycles (checked by scripts/lint_topics.py).
+	 */
 	prerequisites: z.array(z.string()).optional(),
+	/** Slugs of related pages (siblings, follow-ups, alternatives); shown as "Related", never used for ordering. */
+	related: z.array(z.string()).optional(),
+	/**
+	 * Page type (docs/authoring/topic-review-standard): decides which canonical H2 sections are required.
+	 * Defined in src/lib/page-structure.json and checked by scripts/lint_topics.py.
+	 */
+	pageType: z.enum(PAGE_TYPES).optional(),
+	/** Minutes for the core route (reading + exercises of the core layer), at about 130 words per minute. */
 	estimatedMinutes: z.number().int().positive().optional(),
+	/** Minutes for the whole page, core plus Going Deeper. */
+	fullMinutes: z.number().int().positive().optional(),
 	/** Repo-relative paths of templates this page teaches, e.g. "templates/data-structures/fenwick-point-prefix.cpp". */
 	templates: z.array(z.string()).optional(),
 	/**
@@ -40,7 +57,12 @@ const curriculum = z.object({
 const uiStrings = z.object({
 	'cp.meta.level': z.string(),
 	'cp.meta.minutes': z.string(),
+	'cp.meta.minutesCore': z.string(),
+	'cp.meta.minutesFull': z.string(),
+	'cp.problem.unverified': z.string(),
+	'cp.problem.unverifiedTitle': z.string(),
 	'cp.meta.prerequisites': z.string(),
+	'cp.meta.related': z.string(),
 	'cp.meta.difficulty.intro': z.string(),
 	'cp.meta.difficulty.core': z.string(),
 	'cp.meta.difficulty.advanced': z.string(),

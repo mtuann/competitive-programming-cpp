@@ -1,3 +1,8 @@
+// Problem: XMAX - XOR Maximization
+// Judge: SPOJ
+// Source URL: https://www.spoj.com/problems/XMAX/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/xor-basis/xmax/
+
 #include <iostream>
 #include <vector>
 

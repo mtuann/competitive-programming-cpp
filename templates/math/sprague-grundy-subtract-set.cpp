@@ -5,8 +5,8 @@
 // Complexity: O(max_state * |moves|) preprocessing, then O(number of heaps) per query.
 // Main trap: using this on score games, misere play, or tasks where the components are not independent.
 // Links:
-//   Topic: topics/math/game-theory/README.md
-//   Note: practice/ladders/math/game-theory/snim.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/game-theory/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/game-theory/snim/
 
 #include <algorithm>
 #include <iostream>

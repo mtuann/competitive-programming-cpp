@@ -1,3 +1,8 @@
+// Problem: Police Chase
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1695
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/flow/policechase/
+
 #include <iostream>
 #include <queue>
 #include <utility>

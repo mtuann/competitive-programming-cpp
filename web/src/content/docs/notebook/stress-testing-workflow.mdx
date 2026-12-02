@@ -1,173 +1,162 @@
 ---
 title: "Stress Testing Workflow"
-description: "This page is the shortest reusable route from “I think the idea is right” to “I have actual evidence that the implementation is trustworthy.”"
+description: "The one shared testing workflow of the site: the repo's C++ test kit (brute force, generator with small / edge / max modes, checker), the stress loop stress.sh / stress.bat, shrinking a failing test, timing at the limits, and how to do the same in a contest."
 ---
 
-This page is the shortest reusable route from “I think the idea is right” to “I have actual evidence that the implementation is trustworthy.”
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
 
-- Trigger: nontrivial fast solution, suspicious edge cases, or low trust after samples
-- Inputs needed: fast solution plus either a brute-force checker, property validator, or small-case oracle
-- Output artifact: one reproducible mismatch or many clean small-case passes
-- Stop condition: the first unexplained mismatch is understood, or the local confidence loop is clean enough to move on
-- Pair with: [Foundations cheatsheet](../foundations-cheatsheet/), [Local judge workflow](../local-judge-workflow/), [Template library](../../template-library/)
+This page is the shortest reusable route from "I think the idea is right" to "I have evidence that the implementation is trustworthy".
+Every topic page links here for the general workflow and keeps only its own part: which problems have a kit, the edge cases of
+those problems, and what the kit caught.
 
-Use it when:
+- **Trigger:** a nontrivial fast solution, suspicious edge cases, or low trust after the samples pass.
+- **Inputs needed:** the fast solution plus a brute force, a property checker, or a small-case oracle.
+- **Output:** one reproducible mismatch, or many clean small-case passes plus timed runs at the limits.
+- **Stop condition:** the first unexplained mismatch is understood, or the loop is clean and the max tests fit the time limit.
+- **Pair with:** [Foundations cheatsheet](../foundations-cheatsheet/), [Local judge workflow](../local-judge-workflow/), [Template library](../../template-library/).
 
-- your fast solution is nontrivial enough that a few hand tests do not feel convincing
-- the bug is probably in implementation details, not in the high-level algorithm choice
-- you can write a slower checker, brute-force solver, or property validator on small cases
+Use it when your fast solution is nontrivial enough that a few hand tests do not feel convincing, the bug is probably in the
+implementation rather than the algorithm choice, and you can write a slower checker on small cases.
+If you are still on the first beginner notes, a saved sample plus one deliberate edge case is the right first loop; come back
+here before you invest in generators.
 
-If you are still on the first few beginner notes, do not start here. A saved sample plus one deliberate edge case is the right first loop before you invest in generators and checkers.
+If the task is interactive or validator-heavy, use [Local judge workflow](../local-judge-workflow/) instead.
 
-## Which Workflow To Use Right Now
+## The Test Kit Of A Problem
 
-Choose this page only if:
+Every solution kit in the repo is **C++ only** (a contest machine may have no Python) and lives next to the solution:
 
-- the problem is still an ordinary batch problem
-- saved samples already pass
-- trust is low because the fast solution is nontrivial
+| File | Role |
+| --- | --- |
+| `<name>.cpp` | the fast solution |
+| `<name>.brute.cpp` | an obviously correct slow solution (often the brute force from the topic page) |
+| `<name>.gen.cpp` | prints one input: `./gen <seed> [small\|edge\|max]` |
+| `<name>.check.cpp` | only when several answers are valid: `./check <in> <sol-out> <brute-out>`, exit 0 = accept |
+| `<name>.tests/<k>.in`, `.out` | the samples of the statement |
 
-If the task is interactive or validator-heavy, switch to [Local judge workflow](../local-judge-workflow/) instead.
+Generated tests are never committed. The generator is self-contained (copy it into a contest as is), seeds `std::mt19937_64`
+from `argv`, and has **three modes**:
 
-## Fast Loop
+- **`small`** (default): a random small input, compared with the brute force; small so that a failure is readable.
+- **`edge`**: `./gen <k> edge` prints the k-th hand-picked edge case and exits with code 3 after the last one. The cases are
+  listed in a comment at the top of the file: `n = 1`, minimum and maximum values, all equal, sorted and reverse sorted,
+  answer 0 or impossible, values that overflow `int`, boundary indices, i.e. **this problem's traps**. Each is small enough
+  for the brute force. Random small seeds alone often miss overflow; the edge list is what catches it.
+- **`max`**: an input at the problem's real limits, with several shapes by seed (random, worst case for the intended algorithm,
+  anti-greedy, ...). It is only timed; the brute force is too slow there.
 
-The default loop is:
+The skeleton is [templates/testing/random-gen.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/testing/random-gen.cpp).
+In a generator, draw numbers with `rng() % range` (portable across compilers, unlike `uniform_int_distribution`).
 
-1. write the clearest correct fast solution you can
-2. write a tiny brute-force or slower checker for small limits
-3. generate many small random tests
-4. compare outputs or compare a shared invariant
-5. stop only after the first mismatch is explained
+## The Stress Loop: `stress.sh` And `stress.bat`
 
-If a problem has many valid answers, do **not** compare raw output strings. Compare a predicate or a normalized property instead.
+`scripts/stress.sh` compiles the solution, the brute force, the generator (and the checker if there is one), runs **every edge
+case**, then the **small seeds**, and stops at the first difference. It needs nothing but `g++`, and it is short enough to type
+from memory in a contest:
 
-## Compile Baseline
+<CodeFromFile path="scripts/stress.sh" />
 
-Use the same baseline flags the repo already recommends:
+Run it in the folder with the files, with the problem name and the number of small seeds:
 
 ```bash
-c++ -std=c++20 -O2 -Wall -Wextra -pedantic fast.cpp -o fast
-c++ -std=c++20 -O2 -Wall -Wextra -pedantic brute.cpp -o brute
-c++ -std=c++20 -O2 -Wall -Wextra -pedantic gen.cpp -o gen
+cd solutions/foundations/prefix-sums
+bash ../../../scripts/stress.sh staticrangesumqueries 500
 ```
 
-That does two jobs at once:
+On Windows, `scripts/stress.bat staticrangesumqueries 500` does the same (`fc /w` instead of `diff -w`).
+On failure both print the command that reproduces the input (`./gen 37 small > in.txt`) and the first bytes of the input
+and of both outputs.
 
-- catches avoidable warnings early
-- keeps local verification closer to the contest build you actually use
+## Shrinking A Failing Test
+
+Small inputs and edge cases are short, so most failures are already readable. If not:
+
+1. Delete half of the input (fix `n` and the counts), rerun both programs, and keep the smaller input if they still differ. Repeat.
+2. For query problems, delete queries one at a time; usually one query is enough.
+3. Lower the size in the generator's `small` mode (say `n ≤ 3`) and run the loop again: the first failure is then tiny.
+4. Compute the expected answer by hand on the shrunk input, then print the solution's intermediate state (the array, the table, the queue)
+   and find the first wrong value. Each topic page says which state is worth printing for its technique.
+
+Once a mismatch is understood, freeze it as a sample test (`<name>.tests/<k>.in` / `.out`) or a new edge case.
+
+## In The Repo: `run_cpp_tests.py`
+
+The repo runs the same check in CI, with sanitizers (`-fsanitize=address,undefined`): every edge case and 100 small seeds per problem.
+
+```bash
+python3 scripts/run_cpp_tests.py solutions/foundations/prefix-sums          # edge + 100 small seeds
+python3 scripts/run_cpp_tests.py solutions/foundations/prefix-sums --max 3  # + 3 timed max inputs
+python3 scripts/run_cpp_tests.py templates/foundations                       # template *.test.cpp files
+```
+
+`--max N` builds each solution with `-O2` and no sanitizers and runs it on max seeds `1..N`: a run fails on a crash, a non-zero exit,
+empty output, a checker rejection, or a time over `--time-limit` (default 2 s). Templates have `<name>.test.cpp` instead: random
+checks against a brute force plus edge cases, compiled with sanitizers.
+
+**Check that the kit can fail.** Before trusting a kit, break the solution on purpose with the bug this topic invites (an `int`
+instead of `long long`, an off-by-one index, a missing reset), run the loop, see it fail on the case you expected, and restore the
+solution. A kit that never fails proves nothing. Topic pages record what their kit caught.
 
 ## Three Levels Of Confidence
 
 ### 1. Hand Cases
 
-Start with a few hand-written tests before any automation:
-
-- smallest valid input
-- smallest invalid or edge-shaped input
-- all-equal / already-sorted / reverse-sorted cases
-- repeated values if the problem allows them
-- the exact boundary where your branch logic changes
-
-This stage is about catching obvious model mistakes quickly.
+Start with a few hand-written tests before any automation: the smallest valid input, an edge-shaped input, all-equal /
+already-sorted / reverse-sorted cases, repeated values if allowed, and the exact boundary where your branch logic changes.
+This catches obvious model mistakes quickly.
 
 ### 2. Brute-Force Comparison
 
-If the constraints allow a tiny checker, compare the fast solution against it.
-
-Typical pattern:
-
-```bash
-for seed in $(seq 1 2000); do
-  ./gen "$seed" > input.txt
-  ./fast < input.txt > fast.txt
-  ./brute < input.txt > brute.txt
-  diff -u fast.txt brute.txt || break
-done
-```
-
-Use this when:
-
-- the answer is unique
-- the brute-force output format matches the fast one exactly
+If the constraints allow a tiny checker, compare the fast solution against it: the stress loop above. Use exact comparison
+when the answer is unique and the output formats match.
 
 ### 3. Property-Based Checking
 
-For constructive problems or problems with many valid outputs, compare properties instead of exact answers.
+For constructive problems or problems with many valid outputs, compare **properties** instead of exact answers: the
+`<name>.check.cpp` of the kit. The checker answers: is the output well-formed? Does it satisfy the statement? Does it hit
+the required counts or invariants? Examples: a permutation really uses `1..n` exactly once; the number of local maxima matches
+the request; a returned path is legal and has the claimed length; a printed sequence of moves is valid at every step.
 
-The checker should answer:
+For constructive tasks, write the validator for one output first, use it on hand cases, and only then generate random inputs.
+Never compare against one "reference construction" when many answers are accepted; validate the domain, the invariants after
+every operation, and the final state.
 
-- is the output well-formed?
-- does it satisfy the statement?
-- does it hit the required counts or invariants?
+## Compile Baseline
 
-Examples:
+Locally, use warnings as well as the contest flags:
 
-- permutation really uses `1..n` exactly once
-- number of local maxima/minima matches the request
-- returned path is legal and has the claimed length
-- printed sequence of moves is valid at every step
+```bash
+g++ -std=c++17 -O2 -Wall -Wextra -pedantic fast.cpp -o fast
+g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=address,undefined fast.cpp -o fast_san   # catches out-of-bounds and signed overflow
+```
 
-## Construction Problems
+Warnings catch avoidable mistakes early; the sanitizer turns silent undefined behaviour (reading `pref[-1]`, overflowing `int`)
+into a crash with a line number.
 
-For constructive tasks, the best local verifier is usually a dedicated predicate checker.
+## In A Contest
 
-The order should be:
-
-1. write a validator for one output
-2. use the validator on hand cases
-3. only then generate random small inputs
-
-Do not compare against one “reference construction” if the problem accepts many different valid answers.
-
-Instead, validate:
-
-- domain correctness
-- invariants after every operation
-- final-state correctness
-
-## Generator Habits
-
-Good random generators:
-
-- stay inside the real constraints of the statement
-- hit edge regimes on purpose, not just uniform random noise
-- accept a seed so failures are reproducible
-
-Once a mismatch appears, freeze that case into a permanent hand test or note snippet.
+1. Pass the samples first, then add one hand edge case per trap you can name.
+2. If trust is still low and time allows (roughly 10 minutes), write the brute force and a `small`-only generator, then the loop
+   from memory (`for i in $(seq 1 500); do ./gen $i > in; ./sol < in > o1; ./brute < in > o2; cmp -s o1 o2 || break; done`).
+3. Time one input at the limits before submitting a solution whose complexity is borderline.
+4. On a mismatch: shrink, explain, fix, rerun the whole loop.
 
 ## What To Print On Mismatch
 
-When the first failure appears, print enough context to reproduce it instantly:
-
-- seed
-- generated input
-- fast output
-- checker output or brute output
-- one short explanation of the first violated invariant, if known
-
-Do not keep testing past the first unexplained mismatch.
+Print enough context to reproduce it instantly: the seed and mode, the generated input, the fast output, the brute (or checker)
+output, and one short explanation of the first violated invariant, if known. Do not keep testing past the first unexplained mismatch.
 
 ## Interactive And Judge-Like Tasks
 
-When the task is interactive or protocol-heavy, local checking changes a bit:
-
-- verify flushing discipline
-- verify query count or operation count
-- simulate the judge with a small deterministic harness if possible
-- log the transcript of one failing run
-
-For those tasks, local confidence often comes more from protocol simulation than from random brute force.
+When the task is interactive or protocol-heavy: verify flushing discipline, verify the query or operation count, simulate the judge
+with a small deterministic harness if possible, and log the transcript of one failing run. Local confidence then comes more from
+protocol simulation than from random brute force.
 
 ## When To Stop
 
-You are usually ready to submit when:
-
-- warnings are clean
-- hand cases pass
-- small brute-force comparison or property checking passes for many seeds
-- the first boundary cases around each branch condition have been exercised deliberately
-
-The goal is not “prove the program correct by testing.” The goal is to make hidden implementation mistakes very hard to survive.
+You are usually ready to submit when warnings are clean, hand cases pass, the edge cases and many small seeds pass (or the property
+checker accepts them), the max tests fit the time limit, and the boundary cases around each branch condition have been exercised on purpose.
+The goal is not to prove the program correct by testing; it is to make hidden implementation mistakes very hard to survive.
 
 ## Good Pairings
 

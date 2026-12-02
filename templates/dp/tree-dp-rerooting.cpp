@@ -5,8 +5,8 @@
 // Complexity: O(n).
 // Main trap: treating this iterative sum-of-distances skeleton as a fully generic rerooting framework.
 // Links:
-//   Topic: topics/dp/tree-dp/README.md
-//   Note: practice/ladders/dp/tree-dp/treedistances2.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/tree-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/tree-dp/treedistances2/
 
 #include <iostream>
 #include <vector>

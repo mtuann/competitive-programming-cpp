@@ -13,8 +13,14 @@ Topic: DP, bitmask DP, assignment
 Key idea:
 - after choosing which single color each box will keep, every other source-color
   group must leave that box
-- group (box i, color j) needs exactly ceil(A[i][j] / K) moves if box i does not
-  keep color j: this is both a lower bound and directly achievable
+- group (box i, color j) costs ceil(A[i][j] / K) moves if box i does not keep
+  color j and the group is shipped on its own
+- for K = 1 this is exact (every misplaced marble needs its own move), so this
+  program is exact for the K = 1 subtask
+- for K = 2 it is only an upper bound: one move may carry two marbles of
+  different colors, so odd leftovers can share moves. Counterexample:
+  "3 3 2 / 1 1 1 / 0 1 1 / 0 0 1" prints 3, but 2 moves suffice.
+  See variants/vmmarble-exact-*.cpp for the research versions.
 - so the only real decision is which color each box keeps, with the constraint
   that every color that actually appears must be kept by at least one box
 - run a DP over the set of colors already covered

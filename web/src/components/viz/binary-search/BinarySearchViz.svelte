@@ -4,7 +4,6 @@
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
-	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import firstTemplate from '../../../../../templates/foundations/binary-search-first-true.cpp?raw';
 	import lastTemplate from '../../../../../templates/foundations/binary-search-last-false.cpp?raw';
@@ -17,6 +16,7 @@
 		type BinarySearchState,
 		type Variant,
 	} from './binary-search';
+	import { stripBracket as bracket, stripMarks, stripPointers as pointers, stripSubs, stripValues } from './figures';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 
@@ -139,44 +139,6 @@
 		playerKey += 1;
 	});
 
-	/** Strip position p shows index p - 1: position 0 is the virtual −∞ cell, position n + 1 the virtual +∞ cell. */
-	function stripValues(s: BinarySearchState) {
-		return ['−∞', ...s.a, '+∞'];
-	}
-	function stripSubs(s: BinarySearchState) {
-		const n = s.a.length;
-		return Array.from({ length: n + 2 }, (_, p) => {
-			const i = p - 1;
-			if (i === -1) return '✗';
-			if (i === n) return '✓';
-			return i in s.checked ? (s.checked[i] ? '✓' : '✗') : undefined;
-		});
-	}
-	function stripMarks(s: BinarySearchState): Record<number, Mark | undefined> {
-		const n = s.a.length;
-		const marks: Record<number, Mark | undefined> = {};
-		// first_true keeps the answer in (l, r]; last_false keeps it in [l, r)
-		const lo = s.variant === 'first' ? s.l + 1 : s.l;
-		const hi = s.variant === 'first' ? s.r : s.r - 1;
-		for (let i = -1; i <= n; i++) {
-			if (s.answer !== null) marks[i + 1] = i === s.answer ? 'done' : 'muted';
-			else if (i === s.mid) marks[i + 1] = 'active';
-			else marks[i + 1] = i >= lo && i <= hi ? 'range' : 'muted';
-		}
-		return marks;
-	}
-	function bracket(s: BinarySearchState): [number, number] | null {
-		if (s.answer !== null) return null;
-		return s.variant === 'first' ? [s.l + 2, s.r + 1] : [s.l + 1, s.r];
-	}
-	function pointers(s: BinarySearchState) {
-		const out = [
-			{ at: s.l + 1, label: 'l' },
-			{ at: s.r + 1, label: 'r' },
-		];
-		if (s.mid !== null) out.push({ at: s.mid + 1, label: 'mid' });
-		return out;
-	}
 </script>
 
 {#key playerKey}

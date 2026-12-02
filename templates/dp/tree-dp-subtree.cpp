@@ -5,8 +5,8 @@
 // Complexity: O(n).
 // Main trap: using a pure subtree DP when each node also needs parent-side information.
 // Links:
-//   Topic: topics/dp/tree-dp/README.md
-//   Note: practice/ladders/dp/tree-dp/treematching.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/tree-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/tree-dp/treematching/
 
 #include <iostream>
 #include <vector>

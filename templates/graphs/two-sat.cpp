@@ -5,8 +5,8 @@
 // Complexity: O(n + m) over variables plus clause-derived implication edges.
 // Main trap: encoding statement semantics or literal complements incorrectly, then blaming SCCs.
 // Links:
-//   Topic: topics/graphs/two-sat/README.md
-//   Note: practice/ladders/graphs/two-sat/giantpizza.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/two-sat/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/two-sat/giantpizza/
 
 #include <algorithm>
 #include <iostream>

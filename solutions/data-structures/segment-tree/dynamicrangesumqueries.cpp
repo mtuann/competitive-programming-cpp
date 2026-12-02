@@ -1,3 +1,8 @@
+// Problem: Dynamic Range Sum Queries
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1648
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree/dynamicrangesumqueries/
+
 #include <iostream>
 #include <vector>
 

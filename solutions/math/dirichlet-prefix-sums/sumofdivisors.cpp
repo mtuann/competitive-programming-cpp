@@ -1,3 +1,8 @@
+// Problem: Sum of Divisors
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1082
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/dirichlet-prefix-sums/sumofdivisors/
+
 #include <cstdint>
 #include <iostream>
 

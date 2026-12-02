@@ -8,8 +8,8 @@
 // Main trap: confusing subset-xor span queries with binary-trie pair-xor
 // queries against one stored element.
 // Links:
-//   Topic: topics/math/xor-basis/README.md
-//   Note: practice/ladders/math/xor-basis/xmax.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/xor-basis/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/xor-basis/xmax/
 
 #include <iostream>
 #include <vector>

@@ -1,3 +1,8 @@
+// Problem: Mogohu-Rea Idol
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/87/E
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/minkowski-sum/mogohureaidol/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

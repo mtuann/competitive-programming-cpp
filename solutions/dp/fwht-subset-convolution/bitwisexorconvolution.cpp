@@ -1,3 +1,8 @@
+// Problem: Bitwise XOR Convolution
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/bitwise_xor_convolution
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/fwht-subset-convolution/bitwisexorconvolution/
+
 #include <cstdint>
 #include <iostream>
 #include <vector>

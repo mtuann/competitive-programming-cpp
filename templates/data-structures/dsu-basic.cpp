@@ -5,9 +5,9 @@
 // Complexity: O(alpha(n)) amortized per operation.
 // Main trap: attaching component metadata anywhere except the current representative root.
 // Links:
-//   Topic: topics/data-structures/dsu/README.md
-//   Note: practice/ladders/data-structures/dsu/c11xu.md
-//   Note: practice/ladders/graphs/mst/roadreparation.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/matroid-intersection/c11xu/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/mst/roadreparation/
 
 #include <iostream>
 #include <numeric>

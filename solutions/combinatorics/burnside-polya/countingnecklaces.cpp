@@ -1,3 +1,8 @@
+// Problem: Counting Necklaces
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2209
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/combinatorics/burnside-polya/countingnecklaces/
+
 #include <iostream>
 #include <numeric>
 

@@ -1,3 +1,8 @@
+// Problem: Range Queries and Copies
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1737
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

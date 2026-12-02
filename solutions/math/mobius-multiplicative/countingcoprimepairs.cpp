@@ -1,3 +1,8 @@
+// Problem: Counting Coprime Pairs
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2417
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/mobius-multiplicative/countingcoprimepairs/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

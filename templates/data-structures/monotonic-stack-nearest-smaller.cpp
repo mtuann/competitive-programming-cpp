@@ -9,8 +9,8 @@
 // Main trap: using '>' instead of '>=' and silently changing strict-smaller
 // semantics when equal values appear.
 // Links:
-//   Topic: topics/data-structures/monotonic-stack-queue/README.md
-//   Note: practice/ladders/data-structures/monotonic-stack-queue/nearestsmallervalues.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/monotonic-stack-queue/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/monotonic-stack-queue/nearestsmallervalues/
 
 #include <iostream>
 #include <vector>

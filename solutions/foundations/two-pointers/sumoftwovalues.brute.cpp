@@ -1,5 +1,5 @@
 // Brute force for CSES 1640 Sum of Two Values: check every pair i < j.
-// O(n^2), obviously correct. Several answers may be valid; sumoftwovalues.check.py accepts any.
+// O(n^2), obviously correct. Several answers may be valid; sumoftwovalues.check.cpp accepts any.
 #include <iostream>
 #include <vector>
 

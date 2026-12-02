@@ -8,8 +8,8 @@
 // Main trap: using the helper without monotone-opt evidence, or mixing cost(k, i)
 // versus cost(k+1, i) conventions.
 // Links:
-//   Topic: topics/dp/divide-and-conquer-dp/README.md
-//   Note: practice/ladders/dp/divide-and-conquer-dp/cielandgondolas.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/divide-and-conquer-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/divide-and-conquer-dp/cielandgondolas/
 
 #include <algorithm>
 #include <iostream>

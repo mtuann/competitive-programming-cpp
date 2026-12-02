@@ -5,8 +5,8 @@
 // Complexity: O(MAX) for mu with a linear sieve, then O(MAX log MAX) for divisor-frequency aggregation.
 // Main trap: using cnt[d] * cnt[d] instead of C(cnt[d], 2) for unordered pair counts.
 // Links:
-//   Topic: topics/math/mobius-multiplicative/README.md
-//   Note: practice/ladders/math/mobius-multiplicative/countingcoprimepairs.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/mobius-multiplicative/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/mobius-multiplicative/countingcoprimepairs/
 
 #include <algorithm>
 #include <iostream>

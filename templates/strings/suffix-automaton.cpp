@@ -5,8 +5,8 @@
 // Complexity: O(n * alphabet) with fixed-array transitions, O(n) states.
 // Main trap: treating clones like real end occurrences and initializing their occurrence count to 1.
 // Links:
-//   Topic: topics/strings/suffix-automaton/README.md
-//   Note: practice/ladders/strings/suffix-automaton/distinctsubstrings.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/suffix-automaton/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/suffix-automaton/distinctsubstrings/
 
 #include <array>
 #include <iostream>

@@ -6,8 +6,8 @@
 // Complexity: O(n) build, O(log n) new nodes per update, O(log n) query.
 // Main trap: mutating a shared node from an old version instead of cloning the path first.
 // Links:
-//   Topic: topics/data-structures/persistent-data-structures/README.md
-//   Note: practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/persistent-data-structures/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies/
 
 #include <algorithm>
 #include <iostream>

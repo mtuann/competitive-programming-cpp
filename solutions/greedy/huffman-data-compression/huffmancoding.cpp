@@ -1,3 +1,8 @@
+// Problem: Huffman Coding Benchmark
+// Judge: Repo benchmark
+// Source URL: https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/Huffman.html
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/huffman-data-compression/huffmancoding/
+
 #include <algorithm>
 #include <functional>
 #include <iostream>

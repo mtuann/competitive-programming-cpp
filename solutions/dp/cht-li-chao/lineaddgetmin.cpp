@@ -1,3 +1,8 @@
+// Problem: Line Add Get Min
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/line_add_get_min
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/cht-li-chao/lineaddgetmin/
+
 #include <cassert>
 #include <cstdint>
 #include <iostream>

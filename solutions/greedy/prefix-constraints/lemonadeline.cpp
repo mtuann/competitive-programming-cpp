@@ -1,3 +1,8 @@
+// Problem: Lemonade Line
+// Judge: USACO
+// Source URL: https://usaco.org/index.php?cpid=835&page=viewproblem2
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/prefix-constraints/lemonadeline/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

@@ -33,6 +33,8 @@ This layer is `evergreen`, but it should still be source-backed through the topi
   - prefix sum
   - difference array
   - two pointers
+- `testing/`
+  - random test generator skeleton (`./gen <seed> [small|edge|max]`) for stress tests
 - `data-structures/`
   - DSU
   - Fenwick tree

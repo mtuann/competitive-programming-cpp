@@ -1,3 +1,8 @@
+// Problem: Stable Marriage
+// Judge: Repo benchmark
+// Source URL: https://www.ams.org/publicoutreach/feature-column/fc-2015-03
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/stable-marriage/stablemarriage/
+
 #include <iostream>
 #include <queue>
 #include <utility>

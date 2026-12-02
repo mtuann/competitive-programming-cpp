@@ -19,9 +19,25 @@
 		initialIndex?: number;
 		/** Called whenever the step index changes (used for shareable URLs). */
 		onindex?: (index: number) => void;
+		/**
+		 * Share hook: when given, a link button is drawn at the end of the transport row (so it stays
+		 * available when `controls` are hidden). Resolve to true when the link was copied.
+		 */
+		onshare?: () => boolean | Promise<boolean>;
 	}
 
-	let { steps, code, messages, labels, visual, controls, initialIndex = 0, onindex }: Props = $props();
+	let { steps, code, messages, labels, visual, controls, initialIndex = 0, onindex, onshare }: Props = $props();
+
+	let copied = $state(false);
+	async function share() {
+		if (!onshare) return;
+		if (await onshare()) {
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		}
+	}
+	/** prefers-reduced-motion: no smooth scrolling of the code panel (autoplay stays user-started). */
+	const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 	let index = $state(0);
 	let playing = $state(false);
@@ -60,7 +76,7 @@
 		const el = codeBox.querySelector<HTMLElement>(`[data-line="${line}"]`);
 		if (!el) return;
 		const top = el.offsetTop - codeBox.clientHeight / 2 + el.clientHeight / 2;
-		codeBox.scrollTo({ top: Math.max(top, 0), behavior: 'smooth' });
+		codeBox.scrollTo({ top: Math.max(top, 0), behavior: reducedMotion() ? 'auto' : 'smooth' });
 	});
 
 	function go(i: number) {
@@ -111,7 +127,7 @@
 	onDestroy(stop);
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="player" tabindex="0" role="group" aria-roledescription="algorithm visualizer" onkeydown={onkey}>
 	{#if controls}
 		<div class="controls">{@render controls()}</div>
@@ -149,6 +165,9 @@
 				<option value="4">4×</option>
 			</select>
 		</label>
+		{#if onshare}
+			<button type="button" class="share" onclick={share} aria-label={labels.share} title={labels.share}>{copied ? labels.copied : '🔗'}</button>
+		{/if}
 	</div>
 
 	<div class="panels">
@@ -233,6 +252,10 @@
 		background: var(--sl-color-accent);
 		border-color: var(--sl-color-accent);
 		color: var(--sl-color-black);
+	}
+	.transport button.share {
+		padding-inline: 0.6rem;
+		font-size: var(--sl-text-xs);
 	}
 	.transport button:disabled {
 		opacity: 0.4;

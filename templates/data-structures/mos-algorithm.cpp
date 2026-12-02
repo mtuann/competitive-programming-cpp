@@ -9,8 +9,8 @@
 // Main trap: using the starter when a monotone sweep is cleaner, or writing
 // add/remove that are not exact inverses.
 // Links:
-//   Topic: topics/data-structures/mos-algorithm/README.md
-//   Note: practice/ladders/data-structures/mos-algorithm/powerfularray.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/mos-algorithm/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/mos-algorithm/powerfularray/
 
 #include <algorithm>
 #include <cmath>

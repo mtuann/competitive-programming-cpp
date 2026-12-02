@@ -1,5 +1,16 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { areaOf, buildAlgorithmMap, compareAreas, localizedLink, pageHref, prerequisiteDepths, type DocInput } from './algorithm-map';
+import {
+	areaOf,
+	buildAlgorithmMap,
+	compareAreas,
+	learningSort,
+	localizedLink,
+	pageHref,
+	PrerequisiteCycleError,
+	prerequisiteDepths,
+	type DocInput,
+} from './algorithm-map';
 
 const BASE = '/competitive-programming-cpp/';
 
@@ -16,7 +27,13 @@ const docs: DocInput[] = [
 		level: 1,
 		prerequisites: ['topics/foundations/patterns/prefix-sums', 'topics/foundations/stl', 'topics/foundations/patterns/prefix-sums/'],
 	},
-	{ id: 'topics/data-structures/segment-tree', title: 'Segment Tree', level: 1, prerequisites: ['topics/data-structures/fenwick-tree'] },
+	{
+		id: 'topics/data-structures/segment-tree',
+		title: 'Segment Tree',
+		level: 1,
+		prerequisites: ['topics/data-structures/fenwick-tree'],
+		related: ['topics/data-structures/dsu', 'topics/data-structures/fenwick-tree', 'topics/graphs/missing', 'topics/data-structures/segment-tree'],
+	},
 	{ id: 'topics/data-structures/dsu', title: 'DSU' },
 	{ id: 'topics/graphs/bfs-dfs', title: 'BFS / DFS', level: 2, draft: true },
 	{ id: 'vi/topics/data-structures/fenwick-tree', title: 'Cây Fenwick' },
@@ -46,19 +63,37 @@ describe('links', () => {
 });
 
 describe('prerequisiteDepths', () => {
-	it('is the longest chain and survives cycles', () => {
+	it('is the longest chain', () => {
 		const d = prerequisiteDepths(
 			new Map([
 				['a', []],
 				['b', ['a']],
 				['c', ['a', 'b']],
-				['x', ['y']],
-				['y', ['x']],
+				['d', ['c', 'off-map']],
 			]),
 		);
-		expect(d.get('a')).toBe(0);
-		expect(d.get('c')).toBe(2);
-		expect([d.get('x'), d.get('y')].sort()).toEqual([1, 2]);
+		expect([...d]).toEqual([
+			['a', 0],
+			['b', 1],
+			['c', 2],
+			['d', 3],
+		]);
+	});
+	it('refuses cycles instead of cutting them, naming the cycle', () => {
+		const cyclic = new Map([
+			['a', []],
+			['x', ['a', 'y']],
+			['y', ['z']],
+			['z', ['x']],
+		]);
+		expect(() => prerequisiteDepths(cyclic)).toThrow(PrerequisiteCycleError);
+		try {
+			prerequisiteDepths(cyclic);
+		} catch (e) {
+			expect((e as PrerequisiteCycleError).cycle).toEqual(['x', 'y', 'z', 'x']);
+			expect((e as Error).message).toContain('lint_topics.py');
+		}
+		expect(() => prerequisiteDepths(new Map([['s', ['s']]]))).toThrow(PrerequisiteCycleError);
 	});
 });
 
@@ -97,6 +132,13 @@ describe('buildAlgorithmMap', () => {
 		expect(f.dependents).toEqual(['topics/data-structures/segment-tree']);
 		expect(chip(en, 'topics/foundations/cpp-language').dependents).toEqual(['topics/foundations/patterns/prefix-sums']);
 	});
+	it('keeps related pages on the map as secondary info, never as prerequisites or dependents', () => {
+		const s = chip(en, 'topics/data-structures/segment-tree');
+		expect(s.related).toEqual(['topics/data-structures/dsu']);
+		expect(s.prereqs).toEqual(['topics/data-structures/fenwick-tree']);
+		expect(chip(en, 'topics/data-structures/dsu').dependents).toEqual([]);
+		expect(chip(en, 'topics/data-structures/fenwick-tree').related).toEqual([]);
+	});
 	it('links area headers to the overview page in the right language', () => {
 		expect(en.levels[0].areas[0]).toMatchObject({ title: 'Foundations', href: `${BASE}topics/foundations/`, fallback: false });
 		expect(vi.levels[0].areas[0]).toMatchObject({ title: 'Nền tảng (VI)', href: `${BASE}vi/topics/foundations/`, fallback: false });
@@ -114,5 +156,60 @@ describe('buildAlgorithmMap', () => {
 			fallback: true,
 		});
 		expect(chip(en, 'topics/data-structures/fenwick-tree').fallback).toBe(false);
+	});
+});
+
+describe('learningSort', () => {
+	const page = (id: string, depth: number, prereqs: string[] = []) => ({ id, depth, prereqs });
+	it('puts prerequisites first, then the learning order, then the shorter chain, then the route', () => {
+		const items = [page('d', 0), page('c', 1, ['b']), page('b', 0), page('a', 0), page('e', 2, ['c'])];
+		expect(learningSort(items, []).map((x) => x.id)).toEqual(['a', 'b', 'd', 'c', 'e']);
+		expect(learningSort(items, ['c', 'd', 'b']).map((x) => x.id)).toEqual(['d', 'b', 'c', 'a', 'e']);
+	});
+	it('ignores prerequisites outside the list', () => {
+		expect(learningSort([page('y', 3, ['elsewhere']), page('x', 5, ['y'])], []).map((x) => x.id)).toEqual(['y', 'x']);
+	});
+});
+
+/** Minimal front matter reader for the consistency check below (title, level, prerequisites, draft). */
+function readTopicDocs(dir: URL): DocInput[] {
+	const out: DocInput[] = [];
+	const walk = (url: URL, rel: string) => {
+		for (const e of readdirSync(url, { withFileTypes: true })) {
+			if (e.isDirectory()) walk(new URL(`${e.name}/`, url), `${rel}${e.name}/`);
+			else if (/\.mdx?$/.test(e.name)) {
+				const text = readFileSync(new URL(e.name, url), 'utf8');
+				const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+				const level = /^level:\s*(\d+)\s*$/m.exec(fm)?.[1];
+				const block = /^prerequisites:[ \t]*\r?\n((?:[ \t]+-.*(?:\r?\n|$))*)/m.exec(fm)?.[1] ?? '';
+				out.push({
+					id: `${rel}${e.name.replace(/\.mdx?$/, '')}`,
+					title: /^title:\s*"?(.*?)"?\s*$/m.exec(fm)?.[1] ?? '',
+					level: level === undefined ? undefined : Number(level),
+					prerequisites: block.split('\n').map((l) => l.trim().replace(/^-\s*/, '').replace(/^['"]|['"]$/g, '')).filter(Boolean),
+					draft: /^draft:\s*true\s*$/m.test(fm),
+				});
+			}
+		}
+	};
+	walk(dir, 'topics/');
+	return out;
+}
+
+describe('sidebar "Learn" group (scripts/build_sidebar.py)', () => {
+	type Item = { label: string; slug?: string; items?: Item[] };
+	const sidebar: Item[] = JSON.parse(readFileSync(new URL('../../sidebar.json', import.meta.url), 'utf8'));
+	const learn = sidebar.find((g) => g.label === 'Learn')!;
+	const map = buildAlgorithmMap(readTopicDocs(new URL('../../content/docs/topics/', import.meta.url)), 'en', BASE);
+	const slugs = (items: Item[]): string[] => items.flatMap((i) => (i.items ? slugs(i.items) : i.slug ? [i.slug] : []));
+
+	it('lists every area of the map in map order, each in the map\'s level and learning order', () => {
+		const groups = learn.items!.filter((g) => g.items);
+		expect(groups.map((g) => g.items![0].slug)).toEqual(map.areas.map((a) => `topics/${a.area}`));
+		for (const { area } of map.areas) {
+			const group = groups.find((g) => g.items![0].slug === `topics/${area}`)!;
+			const fromMap = map.levels.flatMap((l) => l.areas.filter((a) => a.area === area).flatMap((a) => a.chips.map((c) => c.id)));
+			expect(slugs(group.items!).slice(1), area).toEqual(fromMap);
+		}
 	});
 });

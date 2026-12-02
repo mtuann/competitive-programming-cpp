@@ -5,8 +5,8 @@
 // Complexity: O(number of states * 10).
 // Main trap: copying the skeleton as if it were fully generic and forgetting the prev_digit dimension is baked in.
 // Links:
-//   Topic: topics/dp/digit-dp/README.md
-//   Note: practice/ladders/dp/digit-dp/countingnumbers.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/digit-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/digit-dp/countingnumbers/
 
 #include <cstring>
 #include <iostream>

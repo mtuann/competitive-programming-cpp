@@ -5,8 +5,8 @@
 // Complexity: O(log^2 p)-style arithmetic for one odd-prime query.
 // Main trap: applying the residue test or Tonelli-Shanks under a composite modulus, or pretending this starter already solves general discrete roots.
 // Links:
-//   Topic: topics/math/modular-square-root-discrete-root/README.md
-//   Note: practice/ladders/math/modular-square-root-discrete-root/sqrtmod.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/modular-square-root-discrete-root/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/modular-square-root-discrete-root/sqrtmod/
 
 #include <algorithm>
 #include <cstdint>

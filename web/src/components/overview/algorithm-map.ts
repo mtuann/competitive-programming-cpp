@@ -4,6 +4,8 @@
  * so a new topic page shows up on the map without editing anything here.
  */
 
+import levelsData from '../../lib/levels.json';
+
 export type Lang = 'en' | 'vi';
 
 /** The slice of a `docs` collection entry the map needs. */
@@ -13,6 +15,8 @@ export interface DocInput {
 	title: string;
 	level?: number;
 	prerequisites?: string[];
+	/** Related pages (not prerequisites); shown as secondary info only. */
+	related?: string[];
 	reviewStatus?: string;
 	draft?: boolean;
 }
@@ -31,6 +35,8 @@ export interface Chip {
 	prereqs: string[];
 	/** Pages on the map that list this page as a direct prerequisite. */
 	dependents: string[];
+	/** Related pages on the map (front matter `related`), minus direct prerequisites. Never used for ordering. */
+	related: string[];
 	/** Longest prerequisite chain inside the map; used to order chips from first-to-learn to last. */
 	depth: number;
 }
@@ -59,19 +65,11 @@ export interface AlgorithmMap {
 	reviewed: number;
 }
 
-/** Preferred column order; areas not listed here (new folders) follow alphabetically. */
-export const AREA_ORDER = [
-	'foundations',
-	'data-structures',
-	'graphs',
-	'dp',
-	'greedy',
-	'math',
-	'combinatorics',
-	'strings',
-	'geometry',
-	'advanced',
-];
+/** Column order of the map and area order of the sidebar (levels.json `areaOrder`); new areas follow alphabetically. */
+export const AREA_ORDER: readonly string[] = levelsData.areaOrder;
+
+/** Tie-break for pages that could be learned next (levels.json `learningOrder`), e.g. the Level 0 sequence. */
+export const LEARNING_ORDER: readonly string[] = levelsData.learningOrder;
 
 export const AREA_VI: Record<string, string> = {
 	foundations: 'Nền tảng',
@@ -116,18 +114,31 @@ export function compareAreas(a: string, b: string): number {
 	return a.localeCompare(b);
 }
 
-/** Longest prerequisite chain for every id (0 = no prerequisites on the map). Cycles are cut, not followed. */
+/** Thrown when `prerequisites` contain a cycle; scripts/lint_topics.py rejects these before they reach the map. */
+export class PrerequisiteCycleError extends Error {
+	constructor(readonly cycle: string[]) {
+		super(`Prerequisite cycle: ${cycle.join(' -> ')} (run python3 scripts/lint_topics.py)`);
+		this.name = 'PrerequisiteCycleError';
+	}
+}
+
+/**
+ * Longest prerequisite chain for every id (0 = no prerequisites on the map).
+ * Prerequisites must form a DAG (enforced by scripts/lint_topics.py in CI); a cycle throws
+ * PrerequisiteCycleError instead of being cut at an arbitrary edge.
+ */
 export function prerequisiteDepths(prereqs: Map<string, string[]>): Map<string, number> {
 	const depth = new Map<string, number>();
-	const visiting = new Set<string>();
+	const stack: string[] = [];
 	const visit = (id: string): number => {
 		const known = depth.get(id);
 		if (known !== undefined) return known;
-		if (visiting.has(id)) return 0;
-		visiting.add(id);
+		const at = stack.indexOf(id);
+		if (at !== -1) throw new PrerequisiteCycleError([...stack.slice(at), id]);
+		stack.push(id);
 		let d = 0;
 		for (const p of prereqs.get(id) ?? []) if (prereqs.has(p)) d = Math.max(d, visit(p) + 1);
-		visiting.delete(id);
+		stack.pop();
 		depth.set(id, d);
 		return d;
 	};
@@ -151,6 +162,37 @@ function fallbackLevels(pages: DocInput[]): Map<string, number> {
 }
 
 /**
+ * Learning order of the pages in one map cell (one area and level): every page comes after its prerequisites in the
+ * list (Kahn's algorithm); among the pages that are ready, LEARNING_ORDER first (in its order), then the shorter
+ * prerequisite chain, then the route. Language independent, so the English and Vietnamese maps agree.
+ * scripts/build_sidebar.py orders each sidebar area the same way (checked by algorithm-map.test.ts).
+ */
+export function learningSort<T extends { id: string; depth: number; prereqs: string[] }>(items: T[], order: readonly string[] = LEARNING_ORDER): T[] {
+	const rank = (id: string) => {
+		const i = order.indexOf(id);
+		return i === -1 ? order.length : i;
+	};
+	const key = (a: T, b: T) => rank(a.id) - rank(b.id) || a.depth - b.depth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+	const ids = new Set(items.map((x) => x.id));
+	const waiting = new Map(items.map((x) => [x.id, x.prereqs.filter((p) => ids.has(p) && p !== x.id).length]));
+	const out: T[] = [];
+	const ready = items.filter((x) => waiting.get(x.id) === 0);
+	while (ready.length) {
+		ready.sort(key);
+		const next = ready.shift()!;
+		out.push(next);
+		for (const x of items)
+			if (x.prereqs.includes(next.id) && waiting.has(x.id)) {
+				const left = waiting.get(x.id)! - 1;
+				waiting.set(x.id, left);
+				if (left === 0) ready.push(x);
+			}
+	}
+	// Prerequisites are acyclic (scripts/lint_topics.py); anything left over would be a cycle, keep it rather than drop it.
+	return out.length === items.length ? out : [...out, ...items.filter((x) => !out.includes(x)).sort(key)];
+}
+
+/**
  * Builds the map from every docs entry (English and Vietnamese). Topic pages are English entries under
  * topics/<area>/...; area overviews are topics/<area>; Vietnamese entries only supply titles and links.
  */
@@ -165,6 +207,9 @@ export function buildAlgorithmMap(entries: DocInput[], lang: Lang, base: string)
 	const overviews = new Map(en.filter((e) => /^topics\/[^/]+$/.test(e.id)).map((e) => [e.id.split('/')[1], e]));
 	const ids = new Set(pages.map((p) => p.id));
 	const prereqs = new Map(pages.map((p) => [p.id, [...new Set((p.prerequisites ?? []).map(trim))].filter((q) => ids.has(q) && q !== p.id)]));
+	const related = new Map(
+		pages.map((p) => [p.id, [...new Set((p.related ?? []).map(trim))].filter((q) => ids.has(q) && q !== p.id && !prereqs.get(p.id)!.includes(q))]),
+	);
 	const depths = prerequisiteDepths(prereqs);
 	const levelFallback = fallbackLevels(pages);
 
@@ -180,6 +225,7 @@ export function buildAlgorithmMap(entries: DocInput[], lang: Lang, base: string)
 			area,
 			prereqs: prereqs.get(p.id)!,
 			dependents: pages.filter((q) => prereqs.get(q.id)!.includes(p.id)).map((q) => q.id),
+			related: related.get(p.id)!,
 			depth: depths.get(p.id) ?? 0,
 		};
 	});
@@ -195,7 +241,7 @@ export function buildAlgorithmMap(entries: DocInput[], lang: Lang, base: string)
 			title: areaTitle(area),
 			href: overview?.href,
 			fallback: overview?.fallback ?? false,
-			chips: list.sort((a, b) => a.depth - b.depth || a.title.localeCompare(b.title, lang)),
+			chips: learningSort(list),
 		};
 	};
 

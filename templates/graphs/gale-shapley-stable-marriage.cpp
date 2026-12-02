@@ -5,8 +5,8 @@
 // Complexity: O(n^2).
 // Main trap: using this when the true objective is maximum cardinality or minimum total cost instead of stability.
 // Links:
-//   Topic: topics/graphs/stable-marriage/README.md
-//   Note: practice/ladders/graphs/stable-marriage/stablemarriage.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/stable-marriage/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/stable-marriage/stablemarriage/
 
 #include <cassert>
 #include <iostream>

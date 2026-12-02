@@ -1,3 +1,8 @@
+// Problem: Task Assignment
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2129
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hungarian-assignment/taskassignment/
+
 #include <iostream>
 #include <limits>
 #include <vector>

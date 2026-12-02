@@ -5,8 +5,8 @@
 // Complexity: build O(max_n + log mod), query O(1).
 // Main trap: using it when max_n >= mod and expecting Lucas-like behavior for free.
 // Links:
-//   Topic: topics/combinatorics/counting-basics/README.md
-//   Note: practice/ladders/combinatorics/counting-basics/distributingapples.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/combinatorics/counting-basics/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/combinatorics/counting-basics/distributingapples/
 
 #include <iostream>
 #include <vector>

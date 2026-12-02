@@ -1,3 +1,8 @@
+// Problem: Compatible Numbers
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/165/E
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/sos-dp/compatiblenumbers/
+
 #include <iostream>
 #include <vector>
 

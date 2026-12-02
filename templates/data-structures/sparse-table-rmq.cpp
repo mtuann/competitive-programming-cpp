@@ -5,8 +5,8 @@
 // Complexity: O(n log n) build, O(1) query, O(n log n) memory.
 // Main trap: using the same two-block trick for non-idempotent operations like sum.
 // Links:
-//   Topic: topics/data-structures/sparse-table/README.md
-//   Note: practice/ladders/data-structures/sparse-table/staticrangeminimumqueries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/sparse-table/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/sparse-table/staticrangeminimumqueries/
 
 #include <algorithm>
 #include <iostream>

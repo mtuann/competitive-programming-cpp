@@ -8,8 +8,8 @@
 // Main trap: forgetting that this is an x-fast trie only; y-fast is the
 // bucketed refinement, not this starter.
 // Links:
-//   Topic: topics/data-structures/x-fast-y-fast-tries/README.md
-//   Note: practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/x-fast-y-fast-tries/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/
 
 #include <cstdint>
 #include <iostream>

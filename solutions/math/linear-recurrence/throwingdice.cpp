@@ -1,3 +1,8 @@
+// Problem: Throwing Dice
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1096
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/linear-recurrence/throwingdice/
+
 #include <cstdint>
 #include <iostream>
 #include <vector>

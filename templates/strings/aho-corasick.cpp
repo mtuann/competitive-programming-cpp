@@ -5,8 +5,8 @@
 // Complexity: O(total pattern length * alphabet) build with fixed arrays, then linear scan in text length.
 // Main trap: forgetting `build()` before scanning and then following raw `-1` transitions.
 // Links:
-//   Topic: topics/strings/aho-corasick/README.md
-//   Note: practice/ladders/strings/aho-corasick/findingpatterns.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/aho-corasick/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/aho-corasick/findingpatterns/
 
 #include <array>
 #include <iostream>

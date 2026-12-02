@@ -5,8 +5,8 @@
 // Complexity: O(n).
 // Main trap: feeding vertices in arbitrary order and blaming the formula for the wrong area.
 // Links:
-//   Topic: topics/geometry/polygon-area-point-location/README.md
-//   Note: practice/ladders/geometry/polygon-area-point-location/polygonarea.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/polygon-area-point-location/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/polygon-area-point-location/polygonarea/
 
 #include <algorithm>
 #include <iostream>

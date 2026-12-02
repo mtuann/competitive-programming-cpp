@@ -1,3 +1,8 @@
+// Problem: Exponentiation II
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1712
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/modular-arithmetic/exponentiation2/
+
 #include <iostream>
 
 using namespace std;

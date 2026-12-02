@@ -10,8 +10,8 @@
 // Main trap: only valid for undirected graphs; pairwise answers come from
 // taking the minimum edge weight on a tree path, not summing weights.
 // Links:
-//   Topic: topics/graphs/gomory-hu/README.md
-//   Note: practice/ladders/graphs/gomory-hu/mcquery.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/gomory-hu/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/gomory-hu/mcquery/
 
 #include <algorithm>
 #include <cassert>

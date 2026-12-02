@@ -1,3 +1,8 @@
+// Problem: Discrete Logarithm Mod
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/discrete_logarithm_mod
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/bsgs-discrete-log/discretelogarithmmod/
+
 #include <cmath>
 #include <cstdint>
 #include <iostream>

@@ -1,6 +1,6 @@
 // Problem: VOTELPH - Bà Nà
-// Judge: VN SPOJ / VNOI
-// Source URL: https://vn.spoj.com/problems/VOTELPH/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/votelph
 // Mirror URL: https://oj.vnoi.info/problem/votelph
 // Topic: geometry, offline queries, interval maximum
 // Idea: for one parabola, the maximum on [L, R] is at clip(vertex, [L, R]).

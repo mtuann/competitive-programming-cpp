@@ -8,8 +8,8 @@
 // Complexity: O(max_bit + 1) per insert, erase, count, or max-xor query.
 // Main trap: mixing bit widths across operations or querying an empty trie.
 // Links:
-//   Topic: topics/data-structures/binary-trie-xor/README.md
-//   Note: practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/binary-trie-xor/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/
 
 #include <array>
 #include <iostream>

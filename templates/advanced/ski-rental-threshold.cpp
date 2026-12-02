@@ -10,8 +10,8 @@
 // Main trap: using the realized horizon d as if the online policy knew it
 // beforehand, or buying after day B instead of on day B.
 // Links:
-//   Topic: topics/advanced/online-algorithms/README.md
-//   Note: practice/ladders/advanced/online-algorithms/skirental.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/online-algorithms/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/online-algorithms/skirental/
 
 #include <algorithm>
 #include <cassert>

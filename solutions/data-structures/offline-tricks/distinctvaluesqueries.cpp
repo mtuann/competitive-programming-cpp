@@ -1,3 +1,8 @@
+// Problem: Distinct Values Queries
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1734
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/
+
 #include <algorithm>
 #include <iostream>
 #include <unordered_map>

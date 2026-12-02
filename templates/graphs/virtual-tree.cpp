@@ -13,8 +13,8 @@
 // Main trap: forgetting to sort by tin, add LCAs of consecutive vertices, and
 // deduplicate before the stack build.
 // Links:
-//   Topic: topics/graphs/virtual-tree/README.md
-//   Note: practice/ladders/graphs/virtual-tree/kingdomanditscities.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/virtual-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/virtual-tree/kingdomanditscities/
 
 #include <algorithm>
 #include <iostream>

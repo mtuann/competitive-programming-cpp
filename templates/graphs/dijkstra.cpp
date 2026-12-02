@@ -5,8 +5,8 @@
 // Complexity: O((n + m) log n) with a binary heap.
 // Main trap: one hidden negative edge invalidates the greedy settle order completely.
 // Links:
-//   Topic: topics/graphs/shortest-paths/README.md
-//   Note: practice/ladders/graphs/shortest-paths/qos.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/shortest-paths/qos/
 
 #include <functional>
 #include <iostream>

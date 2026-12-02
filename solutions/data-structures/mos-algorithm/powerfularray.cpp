@@ -1,3 +1,8 @@
+// Problem: Powerful Array
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/86/D
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/mos-algorithm/powerfularray/
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>

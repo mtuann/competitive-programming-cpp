@@ -151,31 +151,4 @@ export const diagrams: Record<string, DiagramSpec> = {
 			{ when: t('All pairs are needed and n is small', 'Cần mọi cặp đỉnh và n nhỏ'), then: { text: t('Floyd-Warshall', 'Floyd-Warshall'), kind: 'result' }, why: t('O(n³)', 'O(n³)') },
 		],
 	},
-
-	'route-map-door-chooser': {
-		type: 'chooser',
-		title: t('Which door should you open?', 'Nên mở cánh cửa nào?'),
-		question: t('What is the bottleneck right now?', 'Điều gì đang cản bạn lúc này?'),
-		options: [
-			{ when: t('I need a full beginner route', 'Tôi cần một lộ trình đầy đủ cho người mới'), then: { text: t('Start Here', 'Bắt đầu từ đây'), href: 'docs/start-here/', kind: 'result' } },
-			{ when: t('I already know my weak topic', 'Tôi đã biết chủ đề mình yếu'), then: { text: t('Learning Areas', 'Các mảng kiến thức'), href: 'topics/', kind: 'result' }, why: t('topic page → ladder → one note', 'trang chủ đề → thang bài tập → một ghi chú') },
-			{ when: t('I need reps more than theory', 'Tôi cần luyện nhiều hơn là học lý thuyết'), then: { text: t('Practice hub', 'Khu luyện tập'), href: 'practice/', kind: 'result' }, why: t('ladders and the problem finder', 'thang bài tập và công cụ tìm bài') },
-			{ when: t('I need contest-format training', 'Tôi cần luyện theo định dạng thi'), then: { text: t('Contest Playbooks', 'Cẩm nang thi đấu'), href: 'practice/contest-playbooks/', kind: 'result' }, why: t('then Mixed Rounds', 'sau đó là các vòng tổng hợp') },
-			{ when: t('I struggle with retrieval or implementation under pressure', 'Tôi khó nhớ lại hoặc cài đặt chậm khi bị áp lực'), then: { text: t('Build Kit / Notebook', 'Bộ cài đặt / Sổ tay'), href: 'docs/build-kit/', kind: 'result' } },
-		],
-	},
-
-	'start-here-default-rail': {
-		type: 'flow',
-		title: t('One calm beginner rail', 'Một lộ trình nhẹ nhàng cho người mới'),
-		steps: [
-			{ text: t('New to CP or unsure where to begin', 'Mới học lập trình thi đấu hoặc chưa biết bắt đầu từ đâu'), kind: 'start' },
-			{ text: t('Foundations overview', 'Tổng quan Nền tảng'), href: 'topics/foundations/' },
-			{ text: t('First 3 pages, then the first 3 repo notes', '3 trang đầu tiên, rồi 3 ghi chú bài giải đầu tiên') },
-			{ text: t('Foundations cheatsheet — only when you forget something', 'Bảng tóm tắt Nền tảng — chỉ khi bạn quên điều gì đó'), href: 'notebook/foundations-cheatsheet/' },
-			{ text: t('Foundations ladders', 'Thang bài tập Nền tảng'), href: 'practice/ladders/foundations/' },
-			{ text: t('Then branch out to Data Structures', 'Sau đó rẽ sang Cấu trúc dữ liệu'), href: 'topics/data-structures/', kind: 'result' },
-		],
-		aside: { text: t('Ignore for now: topic maps, mixed rounds, advanced topics, playbooks', 'Tạm bỏ qua: bản đồ chủ đề, vòng tổng hợp, chủ đề nâng cao, cẩm nang thi'), kind: 'aside' },
-	},
 };

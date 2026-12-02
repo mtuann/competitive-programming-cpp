@@ -4,6 +4,9 @@ Inputs (all relative to the repo root):
 - problem notes: web/src/content/docs/practice/ladders/<area>/<subtopic>/<note>.mdx
   (metadata is the `- Key: value` list before the first `## ` heading)
 - data/topic-resources.json, data/problem-overrides.json, data/external-problem-pools.json
+- solutions/<area>/<subtopic>/<name>.cpp (each one belongs to exactly one note in the same <area>/<subtopic>;
+  helpers *.brute.cpp / *.gen.cpp / *.check.cpp and anything under a variants/ folder are not solutions)
+- data/cses-tasks.json (optional): CSES task id -> name, used to check CSES links
 
 Page references in the data files and in the generated catalog JSON are *site routes*: the page path
 relative to web/src/content/docs without extension or slashes, e.g. `topics/graphs/flow`
@@ -50,6 +53,8 @@ def configure_repo_root(root: Path) -> None:
     global TOPIC_MAPS_DIR
     global TOPIC_MAPS_INDEX
     global GENERATED_OUTPUT_PATHS
+    global SOLUTIONS_DIR
+    global CSES_TASKS
 
     ROOT = root.resolve()
     CONTENT_DIR = ROOT / "web" / "src" / "content" / "docs"
@@ -59,6 +64,8 @@ def configure_repo_root(root: Path) -> None:
     PROBLEM_OVERRIDES = DATA_DIR / "problem-overrides.json"
     TOPIC_RESOURCES = DATA_DIR / "topic-resources.json"
     EXTERNAL_PROBLEM_POOLS = DATA_DIR / "external-problem-pools.json"
+    CSES_TASKS = DATA_DIR / "cses-tasks.json"
+    SOLUTIONS_DIR = ROOT / "solutions"
 
     PROBLEM_JSON = DATA_DIR / "problem-catalog.json"
     EXTERNAL_PROBLEM_JSON = DATA_DIR / "external-problem-catalog.json"
@@ -138,9 +145,6 @@ BUCKET_LABELS = {
 LADDER_TO_TUTORIAL_OVERRIDES = {
     "math/gcd-lcm": "topics/math/number-theory-basics",
     "math/fft": "topics/math/fft-ntt",
-    "geometry/right-triangles": "topics/geometry/counting-geometry",
-    "graphs/tree-dp": "topics/dp/tree-dp",
-    "dp/sliding-window": "topics/foundations/patterns/two-pointers",
     "greedy/prefix-constraints": "",
 }
 
@@ -340,7 +344,7 @@ TAG_REDUNDANCY_EXCEPTIONS_BY_SLUG = {
 
 CONTEXT_SUPPRESSION_BY_SLUG = {
     "data-structures/heaps-and-ordered-sets": {"ordered set"},
-    "foundations/complexity-and-invariants": {"greedy"},
+    "foundations/reasoning": {"greedy"},
     "foundations/sorting": {"greedy"},
     "graphs/flow": {"flow", "max flow"},
     "graphs/gomory-hu": {"flow"},
@@ -348,7 +352,7 @@ CONTEXT_SUPPRESSION_BY_SLUG = {
     "graphs/lca": {"trees"},
     "graphs/min-cost-flow": {"flow"},
     "graphs/mst": {"trees"},
-    "graphs/tree-dp": {"trees"},
+    "dp/tree-dp": {"trees"},
 }
 
 DIFFICULTY_LABELS = {
@@ -370,6 +374,40 @@ DIFFICULTY_ORDER = [
     "very-hard",
     "theory",
 ]
+
+
+# Allowed `- Judge / source:` values of a problem note. Contest names and ids go in `- Origin:` or the URL.
+NOTE_JUDGES = {
+    "AOJ",
+    "AtCoder",
+    "CSES",
+    "Codeforces",
+    "Codeforces Gym",
+    "E-olymp",
+    "Kattis",
+    "LeetCode",
+    "Library Checker",
+    "Luogu",
+    "POJ",
+    "Repo benchmark",
+    "SPOJ",
+    "Timus",
+    "USACO",
+    "UVa",
+    "VN SPOJ",
+    "VNOJ",
+}
+
+NOTE_STATUSES = {"solved", "partial"}
+
+SOLUTION_HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp")
+
+# Solutions that do not have a problem note yet. Each entry must exist and must not have a note;
+# remove the entry when the note is written.
+SOLUTIONS_WITHOUT_NOTES = {
+}
+
+CSES_TASK_RE = re.compile(r"^https?://cses\.fi/problemset/task/(\d+)/?$")
 
 
 class ValidationError(RuntimeError):
@@ -1430,10 +1468,11 @@ def validate_external_problem_pools(
 
             if source and not normalize_source(source):
                 append_issue(issues, f"{row_label}.source {source!r} normalizes to an empty value.")
-            if difficulty and normalize_difficulty(difficulty) not in DIFFICULTY_ORDER:
+            if difficulty and difficulty not in DIFFICULTY_ORDER:
                 append_issue(
                     issues,
-                    f"{row_label}.difficulty {difficulty!r} does not normalize to a supported difficulty label.",
+                    f"{row_label}.difficulty {difficulty!r} is not one of: {', '.join(DIFFICULTY_ORDER)}"
+                    f" (normalize_difficulty gives {normalize_difficulty(difficulty)!r}).",
                 )
 
             validate_string_list(f"{row_label}.tracks", row.get("tracks", []), issues, aliases=TRACK_ALIASES)
@@ -1445,6 +1484,145 @@ def validate_external_problem_pools(
                 issues,
                 aliases=PREREQUISITE_ALIASES,
             )
+
+
+def iter_solution_paths() -> list[Path]:
+    """Every solution source: solutions/**/*.cpp minus test helpers and variants/ folders."""
+    if not SOLUTIONS_DIR.exists():
+        return []
+    return sorted(
+        path
+        for path in SOLUTIONS_DIR.rglob("*.cpp")
+        if not path.name.endswith(SOLUTION_HELPER_SUFFIXES) and "variants" not in path.relative_to(SOLUTIONS_DIR).parts
+    )
+
+
+def solution_relpath_from_url(url: str) -> str:
+    """`https://github.com/<repo>/blob/main/solutions/a/b/x.cpp` -> `solutions/a/b/x.cpp` ('' if not a repo solution link)."""
+    if not url.startswith(GITHUB_BLOB):
+        return ""
+    rel = url[len(GITHUB_BLOB):]
+    return rel if rel.startswith("solutions/") and rel.endswith(".cpp") else ""
+
+
+def load_cses_tasks() -> dict[str, str]:
+    if not CSES_TASKS.exists():
+        return {}
+    data = load_json(CSES_TASKS)
+    return {str(task_id): clean_value(entry.get("name", "")) for task_id, entry in data.get("tasks", {}).items()}
+
+
+def check_cses_name(label: str, url: str, name: str, cses_tasks: dict[str, str], issues: list[str], *, contains: bool = False) -> None:
+    """If `url` is a CSES task link, its task id must exist and `name` must be (or contain) the task's name."""
+    if not cses_tasks:
+        return
+    match = CSES_TASK_RE.match(clean_value(url))
+    if not match:
+        return
+    task_id = match.group(1)
+    expected = cses_tasks.get(task_id)
+    if expected is None:
+        append_issue(issues, f"{label}: CSES task {task_id} is not in data/cses-tasks.json.")
+        return
+    got, want = comparison_key(name), comparison_key(expected)
+    if (want not in got) if contains else (got != want):
+        append_issue(issues, f"{label}: CSES task {task_id} is {expected!r}, but the name is {name!r}.")
+
+
+def validate_problem_set(
+    topic_resources: dict[str, dict],
+    external_problem_pools: dict[str, list[dict]],
+    issues: list[str],
+) -> None:
+    """Cross-checks between notes, solution files and external links.
+
+    - every note's Solution file is a repo link to an existing solution in the note's own <area>/<subtopic>
+    - every solution has exactly one note (or is listed in SOLUTIONS_WITHOUT_NOTES)
+    - Difficulty, Judge / source and Status come from fixed sets
+    - no two notes share an Original URL
+    - CSES ids match their names (when data/cses-tasks.json exists)
+    """
+    cses_tasks = load_cses_tasks()
+    solution_owner: dict[str, str] = {}
+    note_by_url: dict[str, str] = {}
+
+    for note_path in iter_problem_note_paths():
+        label = repo_rel(note_path)
+        meta = parse_metadata(note_path)
+        note_route = route_of_content_file(note_path)
+        if len(note_route.split("/")) != 5:
+            continue  # reported by collect_note_records
+        slug = primary_slug_from_note(note_route)
+
+        difficulty = clean_value(meta.get("Difficulty", ""))
+        if difficulty and difficulty not in DIFFICULTY_ORDER:
+            append_issue(issues, f"{label!r} Difficulty {difficulty!r} is not one of: {', '.join(DIFFICULTY_ORDER)}.")
+        judge = clean_value(meta.get("Judge / source", ""))
+        if judge and judge not in NOTE_JUDGES:
+            append_issue(issues, f"{label!r} Judge / source {judge!r} is not one of: {', '.join(sorted(NOTE_JUDGES))}.")
+        status = clean_value(meta.get("Status", ""))
+        if status and status not in NOTE_STATUSES:
+            append_issue(issues, f"{label!r} Status {status!r} is not one of: {', '.join(sorted(NOTE_STATUSES))}.")
+
+        original_url = extract_url(meta.get("Original URL", ""))
+        if is_http_url(original_url):
+            key = canonical_problem_url(original_url)
+            if key in note_by_url:
+                append_issue(issues, f"{label!r} and {note_by_url[key]!r} have the same Original URL {original_url!r}.")
+            else:
+                note_by_url[key] = label
+            _, short_title = note_title_fields(meta.get("Title", ""), note_path)
+            check_cses_name(f"{label!r} Title", original_url, short_title, cses_tasks, issues)
+
+        solution_url = extract_url(meta.get("Solution file", ""))
+        if not solution_url:
+            append_issue(issues, f"{label!r} has no Solution file.")
+            continue
+        solution = solution_relpath_from_url(solution_url)
+        if not solution:
+            append_issue(issues, f"{label!r} Solution file {solution_url!r} must be {GITHUB_BLOB}solutions/<area>/<subtopic>/<name>.cpp.")
+            continue
+        if not (ROOT / solution).is_file():
+            append_issue(issues, f"{label!r} Solution file {solution!r} does not exist.")
+        if posixpath.dirname(solution) != f"solutions/{slug}":
+            append_issue(issues, f"{label!r} Solution file {solution!r} is not in solutions/{slug}/ (the note's topic folder).")
+        if solution in solution_owner:
+            append_issue(issues, f"{solution!r} is the Solution file of both {solution_owner[solution]!r} and {label!r}.")
+        else:
+            solution_owner[solution] = label
+
+    for path in iter_solution_paths():
+        rel = repo_rel(path)
+        if rel not in solution_owner and rel not in SOLUTIONS_WITHOUT_NOTES:
+            append_issue(issues, f"{rel!r} has no problem note (a note's `- Solution file:` must link to it).")
+    for rel in sorted(SOLUTIONS_WITHOUT_NOTES):
+        if rel in solution_owner:
+            append_issue(issues, f"{rel!r} now has a note ({solution_owner[rel]!r}); remove it from SOLUTIONS_WITHOUT_NOTES.")
+        elif not (ROOT / rel).is_file():
+            append_issue(issues, f"{rel!r} is listed in SOLUTIONS_WITHOUT_NOTES but does not exist.")
+
+    for slug, rows in external_problem_pools.items() if isinstance(external_problem_pools, dict) else []:
+        for idx, row in enumerate(rows if isinstance(rows, list) else []):
+            if isinstance(row, dict):
+                check_cses_name(
+                    f"external-problem-pools[{slug!r}][{idx}].title",
+                    row.get("url", ""),
+                    clean_value(row.get("title", "")),
+                    cses_tasks,
+                    issues,
+                )
+    for slug, entry in topic_resources.items() if isinstance(topic_resources, dict) else []:
+        for field in ("learning_sources", "practice_sources"):
+            for idx, source in enumerate(entry.get(field, []) if isinstance(entry, dict) else []):
+                if isinstance(source, dict):
+                    check_cses_name(
+                        f"topic-resources[{slug!r}].{field}[{idx}].label",
+                        source.get("url", ""),
+                        clean_value(source.get("label", "")),
+                        cses_tasks,
+                        issues,
+                        contains=True,
+                    )
 
 
 def validate_generated_problem_rows(rows: list[dict], topic_resources: dict[str, dict], issues: list[str]) -> None:
@@ -1507,6 +1685,7 @@ def validate_catalog_inputs() -> None:
     note_records = collect_note_records(topic_resources, issues)
     validate_problem_overrides(problem_overrides, note_records, topic_resources, issues)
     validate_external_problem_pools(external_problem_pools, topic_resources, issues)
+    validate_problem_set(topic_resources, external_problem_pools, issues)
 
     if not issues:
         generated_rows = build_problem_rows()
@@ -1575,7 +1754,7 @@ def build_problem_rows() -> list[dict]:
                 "judge_url": extract_url(meta.get("Original URL", "")),
                 "main_topic": display_label_for_slug(primary_slug, topic_resources),
                 "secondary_topics": secondary_topics,
-                "difficulty": clean_value(meta.get("Difficulty", "")),
+                "difficulty": normalize_difficulty(meta.get("Difficulty", "")),
                 "status": clean_value(meta.get("Status", "")),
                 "primary_slug": primary_slug,
                 "topic_tags": topic_tags,

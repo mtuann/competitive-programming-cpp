@@ -1,3 +1,8 @@
+// Problem: Finding Borders
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1732
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/hashing/findingborders/
+
 #include <iostream>
 #include <string>
 #include <vector>

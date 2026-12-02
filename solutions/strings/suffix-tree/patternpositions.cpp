@@ -1,3 +1,8 @@
+// Problem: Pattern Positions
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2104
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/suffix-tree/patternpositions/
+
 #include <array>
 #include <iostream>
 #include <limits>

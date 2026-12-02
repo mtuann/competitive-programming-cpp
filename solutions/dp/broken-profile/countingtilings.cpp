@@ -1,3 +1,8 @@
+// Problem: Counting Tilings
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/2181
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/broken-profile/countingtilings/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

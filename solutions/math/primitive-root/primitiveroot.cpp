@@ -1,3 +1,8 @@
+// Problem: Primitive Root
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/primitive_root
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/primitive-root/primitiveroot/
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

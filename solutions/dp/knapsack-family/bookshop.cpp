@@ -1,3 +1,8 @@
+// Problem: Book Shop
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1158
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/knapsack-family/bookshop/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

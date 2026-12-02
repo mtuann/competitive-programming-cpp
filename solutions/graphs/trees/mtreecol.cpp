@@ -1,6 +1,6 @@
 // Problem: MTREECOL - Color a tree
-// Judge: VN SPOJ / VNOI
-// Source URL: https://vn.spoj.com/problems/MTREECOL/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/mtreecol
 // Mirror URL: https://oj.vnoi.info/problem/mtreecol
 // Topic: trees, greedy scheduling, precedence constraints
 // Idea: contract the tree bottom-up. For any active non-root component X with

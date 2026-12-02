@@ -5,8 +5,8 @@
 // Complexity: O(min(n, m) * n * m).
 // Main trap: treating every nonzero pivot as invertible under a composite modulus.
 // Links:
-//   Topic: topics/math/gaussian-elimination/README.md
-//   Note: practice/ladders/math/gaussian-elimination/systemoflinearequations.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/gaussian-elimination/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/gaussian-elimination/systemoflinearequations/
 
 #include <algorithm>
 #include <cstdint>

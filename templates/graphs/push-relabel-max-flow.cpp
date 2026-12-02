@@ -6,8 +6,8 @@
 // Complexity: strong practical performance; safe coarse bound O(n^2 * m) for this highest-label + gap variant.
 // Main trap: preflow allows intermediate excess away from s/t, so conservation is not a step-by-step invariant.
 // Links:
-//   Topic: topics/graphs/flow/README.md
-//   Note: practice/ladders/graphs/flow/maximumflowpushrelabel.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/flow/maximumflowpushrelabel/
 
 #include <algorithm>
 #include <iostream>

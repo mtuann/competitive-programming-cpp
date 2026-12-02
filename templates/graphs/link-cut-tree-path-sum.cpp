@@ -10,8 +10,8 @@
 // Main trap: auxiliary splay roots are not represented-tree roots; always push
 // reverse flags before rotating and do not overclaim subtree support.
 // Links:
-//   Topic: topics/graphs/link-cut-tree/README.md
-//   Note: practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/link-cut-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum/
 
 #include <algorithm>
 #include <array>

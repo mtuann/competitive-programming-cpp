@@ -8,8 +8,8 @@
 // Main trap: forgetting the bias update, or silently applying this first route
 // to nonseparable data and expecting convergence.
 // Links:
-//   Topic: topics/advanced/machine-learning-algorithms/README.md
-//   Note: practice/ladders/advanced/machine-learning-algorithms/perceptronclassification.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/machine-learning-algorithms/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/machine-learning-algorithms/perceptronclassification/
 
 #include <cassert>
 #include <iostream>

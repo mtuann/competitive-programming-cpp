@@ -1,3 +1,8 @@
+// Problem: Sqrt Mod
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/sqrt_mod
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/modular-square-root-discrete-root/sqrtmod/
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

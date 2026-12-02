@@ -1,4 +1,19 @@
+<script lang="ts" module>
+	/** Cell geometry handed to the `overlay` snippet (drawing units of the Matrix SVG). */
+	export interface MatrixGeometry {
+		/** Left edge of column c. */
+		x: (c: number) => number;
+		/** Top edge of row r. */
+		y: (r: number) => number;
+		cellWidth: number;
+		cellHeight: number;
+		width: number;
+		height: number;
+	}
+</script>
+
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { Mark } from './marks';
 
 	interface Props {
@@ -17,9 +32,15 @@
 		cellHeight?: number;
 		/** Draw a vertical separator before this column (e.g. the augmented "| rhs" column). */
 		separatorBefore?: number;
+		/** Extra SVG drawn over the cells (arrows, highlights), given the cell geometry. */
+		overlay?: Snippet<[MatrixGeometry]>;
+		/** Smallest scale on narrow screens (e.g. 0.8); below it the table scrolls sideways. */
+		minScale?: number;
+		/** Text under the drawing, outside the SVG (a <figcaption>; long text wraps instead of being clipped). */
+		caption?: string;
 	}
 
-	let { rows, rowHeaders, colHeaders, marks = {}, rowMarks = {}, colMarks = {}, title, cellWidth, cellHeight = 34, separatorBefore }: Props = $props();
+	let { rows, rowHeaders, colHeaders, marks = {}, rowMarks = {}, colMarks = {}, title, cellWidth, cellHeight = 34, separatorBefore, overlay, minScale, caption }: Props = $props();
 
 	const GAP = 4;
 	const cols = $derived(Math.max(0, ...rows.map((r) => r.length)));
@@ -33,9 +54,14 @@
 	const cx = (c: number) => rowHeadW + 1 + c * (CW + GAP) + (separatorBefore !== undefined && c >= separatorBefore ? 6 : 0);
 	const cy = (r: number) => titleH + headH + 1 + r * (cellHeight + GAP);
 	const markOf = (r: number, c: number) => marks[`${r},${c}`] ?? rowMarks[r] ?? colMarks[c];
+	const viewW = $derived(width + (separatorBefore !== undefined ? 6 : 0));
+	const svgStyle = $derived(`max-width:${width + 6}px${minScale ? `;min-width:${Math.ceil(viewW * minScale)}px` : ''}`);
+	const geometry = $derived<MatrixGeometry>({ x: cx, y: cy, cellWidth: CW, cellHeight, width: viewW, height });
 </script>
 
-<svg class="cpv-svg" viewBox={`0 0 ${width + (separatorBefore !== undefined ? 6 : 0)} ${height}`} style={`max-width:${width + 6}px`} role="img" aria-label={title ?? 'table'}>
+{#snippet drawing()}
+
+<svg class="cpv-svg" viewBox={`0 0 ${viewW} ${height}`} style={svgStyle} role="img" aria-label={title ?? 'table'}>
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 	{#if colHeaders}
 		{#each colHeaders as h, c (c)}
@@ -57,4 +83,20 @@
 		{@const sx = cx(separatorBefore) - 5}
 		<line x1={sx} x2={sx} y1={titleH + headH} y2={height} stroke="var(--cp-viz-edge)" stroke-width="1.5" stroke-dasharray="3 3" />
 	{/if}
+	{#if overlay}{@render overlay(geometry)}{/if}
 </svg>
+{/snippet}
+
+{#snippet body()}
+	{#if minScale}
+		<div class="cpv-scroll">{@render drawing()}</div>
+	{:else}
+		{@render drawing()}
+	{/if}
+{/snippet}
+
+{#if caption}
+	<figure class="cpv-kit-figure">{@render body()}<figcaption>{caption}</figcaption></figure>
+{:else}
+	{@render body()}
+{/if}

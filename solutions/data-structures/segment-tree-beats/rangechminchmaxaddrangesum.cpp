@@ -1,3 +1,8 @@
+// Problem: Range Chmin Chmax Add Range Sum
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/range_chmin_chmax_add_range_sum
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/
+
 #include <algorithm>
 #include <iostream>
 #include <limits>

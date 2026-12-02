@@ -5,8 +5,8 @@
 // Complexity: problem-dependent; successive shortest augmenting paths with Dijkstra + potentials.
 // Main trap: using negative-cost edges without seeding initial potentials via Bellman-Ford or SPFA first.
 // Links:
-//   Topic: topics/graphs/flow/README.md
-//   Note: practice/ladders/graphs/flow/mincost.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/min-cost-flow/mincost/
 
 #include <functional>
 #include <iostream>

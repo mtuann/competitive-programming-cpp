@@ -9,8 +9,8 @@
 // Main trap: confusing heap merge logic with owner-tracking; after pop the old
 // root must redirect to the merged children root.
 // Links:
-//   Topic: topics/data-structures/pairing-leftist-heap/README.md
-//   Note: practice/ladders/data-structures/pairing-leftist-heap/mergeableheap1.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/pairing-leftist-heap/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pairing-leftist-heap/mergeableheap1/
 
 #include <iostream>
 #include <utility>

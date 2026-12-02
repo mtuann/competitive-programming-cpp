@@ -1,6 +1,6 @@
 // Problem: VOSFENCE - Xay hang rao
 // Judge: VN SPOJ / VNOI mirror
-// Source URL: https://vn.spoj.com/problems/VOSFENCE/
+// Source URL: https://oj.vnoi.info/problem/vosfence
 // Mirror URL: https://oj.vnoi.info/problem/vosfence
 // Topic: bounded compositions / combinatorial counting
 // Idea: count the B/R skeleton by number of color changes, then distribute W white bars into gaps with upper bounds

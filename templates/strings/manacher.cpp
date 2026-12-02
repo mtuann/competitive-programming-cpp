@@ -6,8 +6,8 @@
 // Complexity: O(n).
 // Main trap: mixing up the meanings of d1 and d2, or converting radii back to substring bounds incorrectly.
 // Links:
-//   Topic: topics/strings/palindromes/README.md
-//   Note: practice/ladders/strings/palindromes/longestpalindrome.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/palindromes/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/palindromes/longestpalindrome/
 
 #include <iostream>
 #include <string>

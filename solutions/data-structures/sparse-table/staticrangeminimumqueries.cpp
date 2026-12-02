@@ -1,3 +1,8 @@
+// Problem: Static Range Minimum Queries
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1647
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/sparse-table/staticrangeminimumqueries/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

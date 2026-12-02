@@ -33,3 +33,8 @@ export function collect<S>(gen: Iterable<Step<S>>, limit = 10_000): Step<S>[] {
 	}
 	return out;
 }
+
+/** Text that is either language-neutral ("dist", "pq") or given in both page languages. */
+export type LText = string | Record<Lang, string>;
+
+export const tr = (t: LText | undefined, lang: Lang): string => (t === undefined ? '' : typeof t === 'string' ? t : t[lang]);

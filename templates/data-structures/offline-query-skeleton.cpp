@@ -5,8 +5,8 @@
 // Complexity: O((n + q) log (n + q)) for sorting plus linear sweep work.
 // Main trap: forcing this on problems whose answers depend on previous answers or online updates.
 // Links:
-//   Topic: topics/data-structures/offline-tricks/README.md
-//   Note: practice/ladders/data-structures/offline-tricks/distinctvaluesqueries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/offline-tricks/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/
 
 #include <algorithm>
 #include <iostream>

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { Mark } from './marks';
+	import { markStroke, type Mark } from './marks';
+	import { edgeBends } from './layout';
 
 	interface GNode {
 		id: string | number;
@@ -32,9 +33,14 @@
 		width?: number;
 		height?: number;
 		radius?: number;
+		/**
+		 * Compute `bend` for edges that do not set one (kit/layout.ts `edgeBends`): antiparallel pairs
+		 * split, edges that would cross a node curve around it.
+		 */
+		autoBend?: boolean;
 	}
 
-	let { nodes, edges, directed = false, title, width = 560, height = 300, radius = 20 }: Props = $props();
+	let { nodes, edges, directed = false, title, width = 560, height = 300, radius = 20, autoBend = false }: Props = $props();
 
 	const PAD = $derived(radius + 8);
 	const titleH = $derived(title ? 20 : 0);
@@ -43,17 +49,19 @@
 	const X = (n: GNode) => PAD + n.x * (width - 2 * PAD);
 	const Y = (n: GNode) => titleH + PAD + n.y * (height - 2 * PAD);
 	const byId = $derived(new Map(nodes.map((n) => [n.id, n])));
-	const MARKS: (Mark | 'none')[] = ['none', 'active', 'visited', 'done', 'candidate', 'bad', 'muted'];
-	const markerColor: Record<string, string> = {
-		none: 'var(--cp-viz-edge)',
-		active: 'var(--cp-viz-active)',
-		visited: 'var(--cp-viz-visited)',
-		done: 'var(--cp-mark-done)',
-		candidate: 'var(--cp-mark-candidate)',
-		bad: 'var(--cp-mark-bad)',
-		muted: 'var(--cp-viz-edge)',
-	};
-	const uid = Math.random().toString(36).slice(2, 8);
+	const MARKS: (Mark | 'none')[] = ['none', 'active', 'visited', 'done', 'candidate', 'bad', 'muted', 'range'];
+	const uid = $props.id();
+	const autoBends = $derived.by(() => {
+		if (!autoBend) return [];
+		const index = new Map(nodes.map((n, i) => [n.id, i]));
+		const known = edges.filter((e) => index.has(e.from) && index.has(e.to));
+		const bends = edgeBends(
+			known.map((e) => ({ from: index.get(e.from)!, to: index.get(e.to)! })),
+			nodes,
+			{ directed, width, height, radius },
+		);
+		return edges.map((e) => (known.includes(e) ? bends[known.indexOf(e)] : 0));
+	});
 	/** Arrow head length in drawing units; the same for thin and thick (marked) edges. */
 	const HEAD = 10;
 
@@ -69,7 +77,7 @@
 		const len = Math.hypot(dx, dy) || 1;
 		const nx = -dy / len;
 		const ny = dx / len;
-		const bend = e.bend ?? 0;
+		const bend = e.bend ?? autoBends[edges.indexOf(e)] ?? 0;
 		const mx = (x1 + x2) / 2 + nx * bend;
 		const my = (y1 + y2) / 2 + ny * bend;
 		// trim the ends so arrows stop at the node border
@@ -90,7 +98,7 @@
 	<defs>
 		{#each MARKS as m}
 			<marker id={`cpv-arrow-${uid}-${m}`} viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth={HEAD} markerHeight={HEAD} orient="auto">
-				<path d="M0 1 L10 5 L0 9 z" fill={markerColor[m]} />
+				<path d="M0 1 L10 5 L0 9 z" fill={markStroke[m]} />
 			</marker>
 		{/each}
 	</defs>

@@ -5,8 +5,8 @@
 // Complexity: O(n log n) after sorting.
 // Main trap: mixing squared and unsquared distance in the strip pruning logic.
 // Links:
-//   Topic: topics/geometry/nearest-pair/README.md
-//   Note: practice/ladders/geometry/nearest-pair/closestpair.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/nearest-pair/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/nearest-pair/closestpair/
 
 #include <algorithm>
 #include <cmath>

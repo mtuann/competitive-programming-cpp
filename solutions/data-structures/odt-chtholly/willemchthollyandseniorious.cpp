@@ -1,3 +1,8 @@
+// Problem: 896C - Willem, Chtholly and Seniorious
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/896/C
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

@@ -1,3 +1,8 @@
+// Problem: Binomial Coefficient (Prime Mod)
+// Judge: Library Checker
+// Source URL: https://judge.yosupo.jp/problem/binomial_coefficient_prime_mod
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/binomialcoefficientprimemod/
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

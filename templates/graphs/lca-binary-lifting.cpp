@@ -5,8 +5,8 @@
 // Complexity: O(n log n) build, O(log n) per query.
 // Main trap: forgetting to build from the intended root, then trusting every depth/ancestor relation afterward.
 // Links:
-//   Topic: topics/graphs/lca/README.md
-//   Note: practice/ladders/graphs/lca/companyqueries2.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/lca/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/lca/companyqueries2/
 
 #include <iostream>
 #include <vector>

@@ -10,8 +10,8 @@
 // path-size == m + 1 guard, or forgetting to adapt the empty-graph convention
 // if the statement wants a different sentinel.
 // Links:
-//   Topic: topics/graphs/eulerian-path-cycle/README.md
-//   Note: practice/ladders/graphs/eulerian-path-cycle/maildelivery.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/eulerian-path-cycle/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/eulerian-path-cycle/maildelivery/
 
 #include <algorithm>
 #include <iostream>

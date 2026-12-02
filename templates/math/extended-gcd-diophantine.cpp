@@ -5,8 +5,8 @@
 // Complexity: O(log(min(|a|, |b|))).
 // Main trap: assuming every solvable equation has the returned witness in the desired sign/range already.
 // Links:
-//   Topic: topics/math/modular-arithmetic/README.md
-//   Note: practice/ladders/math/gcd-lcm/euclidproblem.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/modular-arithmetic/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/gcd-lcm/euclidproblem/
 
 #include <cstdlib>
 #include <iostream>

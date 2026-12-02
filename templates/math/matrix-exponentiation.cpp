@@ -6,8 +6,8 @@
 // Complexity: O(k^3 log e) for mat_pow on a k x k matrix.
 // Main trap: building the right recurrence but ordering the state vector incorrectly.
 // Links:
-//   Topic: topics/math/linear-recurrence/README.md
-//   Note: practice/ladders/math/linear-recurrence/throwingdice.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/linear-recurrence/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/linear-recurrence/throwingdice/
 
 #include <cstdint>
 #include <iostream>

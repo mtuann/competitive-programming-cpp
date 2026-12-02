@@ -5,8 +5,8 @@
 // Complexity: O(1).
 // Main trap: reusing it for strict intersection without removing the endpoint / overlap cases.
 // Links:
-//   Topic: topics/geometry/segment-intersection/README.md
-//   Note: practice/ladders/geometry/segment-intersection/linesegmentintersection.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/segment-intersection/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/segment-intersection/linesegmentintersection/
 
 #include <algorithm>
 #include <iostream>

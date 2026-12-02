@@ -8,8 +8,8 @@
 // Main trap: using this on an integer problem or forgetting to normalize >= /
 // equality constraints before calling the solver.
 // Links:
-//   Topic: topics/advanced/simplex/README.md
-//   Note: practice/ladders/advanced/simplex/cheeseifyouplease.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/simplex/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/simplex/cheeseifyouplease/
 
 #include <cmath>
 #include <iomanip>

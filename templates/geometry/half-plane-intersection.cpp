@@ -5,8 +5,8 @@
 // Complexity: O(n log n) for angle sorting plus linear deque processing.
 // Main trap: wrong side convention, wrong tie-break among equal directions, or using it on an unbounded instance without a bounding-box policy.
 // Links:
-//   Topic: topics/geometry/half-plane-intersection/README.md
-//   Note: practice/ladders/geometry/half-plane-intersection/bigbrother.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/half-plane-intersection/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/half-plane-intersection/bigbrother/
 
 #include <algorithm>
 #include <cmath>

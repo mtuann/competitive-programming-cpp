@@ -1,3 +1,8 @@
+// Problem: Skiplist Dictionary
+// Judge: Repo benchmark
+// Source URL: https://opendatastructures.org/ods-cpp/4_Skiplists.html
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/skip-lists/skiplistdictionary/
+
 #include <cstdint>
 #include <iostream>
 #include <vector>

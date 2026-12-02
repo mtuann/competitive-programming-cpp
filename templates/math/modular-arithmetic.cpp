@@ -5,8 +5,8 @@
 // Complexity: O(log e) for mod_pow, O(log MOD) for mod_inv.
 // Main trap: copying the helpers into a composite-modulus problem and trusting Fermat anyway.
 // Links:
-//   Topic: topics/math/modular-arithmetic/README.md
-//   Note: practice/ladders/math/modular-arithmetic/exponentiation.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/modular-arithmetic/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/modular-arithmetic/exponentiation/
 
 #include <iostream>
 

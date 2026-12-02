@@ -5,8 +5,8 @@
 // Complexity: O(steps * max_state * support) for repeated_distribution, with O(max_state) memory per layer.
 // Main trap: simulating random trials instead of propagating exact probability mass.
 // Links:
-//   Topic: topics/math/probability/README.md
-//   Note: practice/ladders/math/probability/diceprobability.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/probability/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/diceprobability/
 
 #include <algorithm>
 #include <iostream>

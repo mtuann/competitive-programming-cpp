@@ -1,3 +1,8 @@
+// Problem: P3377 [Template] Mergeable Heap 1
+// Judge: Luogu
+// Source URL: https://www.luogu.com.cn/problem/P3377
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pairing-leftist-heap/mergeableheap1/
+
 #include <iostream>
 #include <utility>
 #include <vector>

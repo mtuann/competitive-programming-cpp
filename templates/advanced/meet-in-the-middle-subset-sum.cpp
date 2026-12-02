@@ -9,8 +9,8 @@
 // Main trap: forgetting multiplicity when many half-sums are equal and the
 // statement counts subsets rather than distinct sums.
 // Links:
-//   Topic: topics/advanced/meet-in-the-middle/README.md
-//   Note: practice/ladders/advanced/meet-in-the-middle/meetinthemiddle.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/meet-in-the-middle/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/meet-in-the-middle/meetinthemiddle/
 
 #include <algorithm>
 #include <iostream>

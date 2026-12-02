@@ -1,3 +1,8 @@
+// Problem: Vasiliy's Multiset
+// Judge: Codeforces
+// Source URL: https://codeforces.com/problemset/problem/706/D
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/
+
 #include <array>
 #include <iostream>
 #include <vector>

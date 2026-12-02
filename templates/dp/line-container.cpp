@@ -8,8 +8,8 @@
 // Main trap: using this route when a bounded-domain Li Chao tree is simpler,
 // or when lines are only active on x-subsegments.
 // Links:
-//   Topic: topics/dp/cht-li-chao/README.md
-//   Note: practice/ladders/dp/cht-li-chao/lineaddgetmin.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/cht-li-chao/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/cht-li-chao/lineaddgetmin/
 
 #include <cassert>
 #include <cstdint>

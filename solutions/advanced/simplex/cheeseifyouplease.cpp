@@ -1,3 +1,8 @@
+// Problem: Cheese, If You Please
+// Judge: Kattis
+// Source URL: https://open.kattis.com/problems/cheeseifyouplease
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/simplex/cheeseifyouplease/
+
 #include <cmath>
 #include <iomanip>
 #include <iostream>

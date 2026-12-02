@@ -1,3 +1,8 @@
+// Problem: School Excursion
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1706/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/bit-parallelism/schoolexcursion/
+
 #include <cstdint>
 #include <iostream>
 #include <numeric>

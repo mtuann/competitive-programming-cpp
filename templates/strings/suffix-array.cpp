@@ -5,8 +5,8 @@
 // Complexity: O(n log^2 n) in this implementation.
 // Main trap: copying this into an O(n log n) mental model and overshooting a tight limit.
 // Links:
-//   Topic: topics/strings/suffix-array-lcp/README.md
-//   Note: practice/ladders/strings/suffix-array-lcp/repeatingsubstring.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/suffix-array-lcp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/suffix-array-lcp/repeatingsubstring/
 
 #include <algorithm>
 #include <iostream>

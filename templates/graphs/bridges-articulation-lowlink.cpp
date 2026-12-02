@@ -5,8 +5,8 @@
 // Complexity: O(n + m).
 // Main trap: mixing up the strict bridge test (>) with the articulation test (>=), or forgetting the root case.
 // Links:
-//   Topic: topics/graphs/bridges-articulation/README.md
-//   Note: practice/ladders/graphs/bridges-articulation/necessaryroads.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/bridges-articulation/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/bridges-articulation/necessaryroads/
 
 #include <algorithm>
 #include <iostream>

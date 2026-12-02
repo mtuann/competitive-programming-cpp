@@ -1,6 +1,6 @@
 // Problem: KINGDOMS - VM 10 Bài 14 - KINGDOMS
-// Judge: VN SPOJ / VNOI
-// Source URL: https://vn.spoj.com/ranks/KINGDOMS/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/kingdoms
 // Mirror URL: https://oj.vnoi.info/problem/kingdoms
 // Topic: geometry, sweep line
 // Idea: sweep by x; active convex polygons form a laminar family of vertical

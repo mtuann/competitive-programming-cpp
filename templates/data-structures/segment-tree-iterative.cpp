@@ -5,8 +5,8 @@
 // Complexity: O(n) build, O(log n) point update, O(log n) range query.
 // Main trap: forgetting the template query is half-open [l, r), then mixing it with inclusive problem statements.
 // Links:
-//   Topic: topics/data-structures/segment-tree/README.md
-//   Note: practice/ladders/data-structures/segment-tree/dynamicrangesumqueries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/segment-tree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree/dynamicrangesumqueries/
 
 #include <iostream>
 #include <vector>

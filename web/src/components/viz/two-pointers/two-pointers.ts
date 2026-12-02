@@ -1,8 +1,11 @@
 import type { Messages, Step } from '../kit/types';
 
-/** Default input: the array and limit of the old sliding-window playground on the article page. */
-export const EXAMPLE_VALUES = [2, 1, 3, 2, 1, 1, 4, 2];
-export const EXAMPLE_LIMIT = 6;
+/** Default input: the worked example of the page (and the sample of the template). */
+export const EXAMPLE_VALUES = [4, 1, 2, 1, 1, 3, 1];
+export const EXAMPLE_LIMIT = 5;
+/** Second input used by the guided exercise (typed in by the reader). */
+export const EXERCISE_VALUES = [2, 1, 3, 2, 1, 1, 4, 2];
+export const EXERCISE_LIMIT = 6;
 
 export type Phase = 'init' | 'add' | 'shrink' | 'best' | 'done';
 

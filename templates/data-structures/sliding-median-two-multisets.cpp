@@ -5,8 +5,8 @@
 // Complexity: O(log n) per add/erase, O(1) median lookup.
 // Main trap: forgetting this returns the lower median, not the average or upper median.
 // Links:
-//   Topic: topics/data-structures/heaps-and-ordered-sets/README.md
-//   Notebook: notebook/data-structures-cheatsheet.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/
+//   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/data-structures-cheatsheet/
 
 #include <iostream>
 #include <iterator>

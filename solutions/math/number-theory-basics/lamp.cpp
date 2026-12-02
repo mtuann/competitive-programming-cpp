@@ -1,6 +1,6 @@
 // Problem: LAMP - Dàn đèn màu
-// Judge: VN SPOJ / VNOI
-// Source URL: https://vn.spoj.com/problems/LAMP/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/lamp
 // Mirror URL: https://oj.vnoi.info/problem/lamp
 // Topic: number theory, densities, exact fractions
 // Idea: the final color of lamp x is the last button i such that p_i divides x,

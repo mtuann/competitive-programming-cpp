@@ -1,3 +1,8 @@
+// Problem: 普通平衡树
+// Judge: Luogu
+// Source URL: https://www.luogu.com.cn/problem/P3369
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/splay-tree/ordinarybalancedtree/
+
 #include <iostream>
 #include <vector>
 

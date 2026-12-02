@@ -5,8 +5,8 @@
 // Complexity: deterministic 64-bit primality tests plus heuristic Pollard-Rho splitting; practical for contest-sized 64-bit inputs.
 // Main trap: skipping the primality gate, accepting d == n as a good split, or forgetting to sort the final prime multiset.
 // Links:
-//   Topic: topics/math/pollard-rho/README.md
-//   Note: practice/ladders/math/pollard-rho/factorize.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/pollard-rho/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/pollard-rho/factorize/
 
 #include <algorithm>
 #include <chrono>

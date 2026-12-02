@@ -1,3 +1,8 @@
+// Problem: Tree Isomorphism I
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1700
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/tree-isomorphism/treeisomorphism1/
+
 // CSES - Tree Isomorphism I
 // Rooted unordered tree isomorphism by bottom-up canonical subtree encoding.
 

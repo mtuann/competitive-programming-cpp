@@ -8,8 +8,8 @@
 // Main trap: using Li Chao before checking for a lighter monotone-hull route, or forgetting
 // that the x-domain must cover every query point.
 // Links:
-//   Topic: topics/dp/cht-li-chao/README.md
-//   Note: practice/ladders/dp/cht-li-chao/monstergame2.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/cht-li-chao/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/cht-li-chao/monstergame2/
 
 #include <algorithm>
 #include <cstdint>

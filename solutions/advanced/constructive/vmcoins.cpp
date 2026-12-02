@@ -12,8 +12,8 @@ using namespace std;
 
 /*
 Problem: VMCOINS - Trò chơi với những đồng xu
-Judge: VN SPOJ / VNOI
-URL: https://vn.spoj.com/problems/VMCOINS/
+Judge: VNOJ
+URL: https://oj.vnoi.info/problem/vmcoins
 Mirror: https://oj.vnoi.info/problem/vmcoins
 Topic: Constructive, promise-driven search, state BFS
 

@@ -1,3 +1,8 @@
+// Problem: Big Brother
+// Judge: Kattis
+// Source URL: https://open.kattis.com/problems/bigbrother
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/half-plane-intersection/bigbrother/
+
 #include <algorithm>
 #include <cmath>
 #include <deque>

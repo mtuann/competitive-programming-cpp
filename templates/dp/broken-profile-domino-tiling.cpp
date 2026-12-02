@@ -6,8 +6,8 @@
 // Complexity: O(max(rows, cols) * 2^min(rows, cols) * transitions).
 // Main trap: mixing current-column occupancy with next-column occupancy when building next_mask.
 // Links:
-//   Topic: topics/dp/broken-profile/README.md
-//   Note: practice/ladders/dp/broken-profile/countingtilings.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/broken-profile/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/broken-profile/countingtilings/
 
 #include <algorithm>
 #include <iostream>

@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import scripts.generate_problem_catalog as gpc
 
@@ -24,6 +25,10 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         self.root = Path(self.tempdir.name)
         self.addCleanup(self.tempdir.cleanup)
         self.addCleanup(gpc.configure_repo_root, self.original_root)
+        # the real allowlist names files of the real repo, not of the fixture repo
+        patcher = mock.patch.object(gpc, "SOLUTIONS_WITHOUT_NOTES", set())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def configure_repo(self) -> None:
         gpc.configure_repo_root(self.root)
@@ -57,7 +62,7 @@ class GenerateProblemCatalogTests(unittest.TestCase):
             "- Secondary topics: Warm-up \\{easy\\}, `vector<int>`",
             "- Difficulty: `easy`",
             "- Status: `solved`",
-            "- Solution file: [demo.cpp](https://example.com/demo.cpp)",
+            f"- Solution file: [demo.cpp]({gpc.GITHUB_BLOB}solutions/foundations/cpp-language/demo.cpp)",
         ]
         if include_main_topic:
             lines.append("- Main topic: `Manual Value`")
@@ -74,6 +79,7 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         ladder = content / "practice" / "ladders" / "foundations"
         note_path = ladder / "cpp-language" / "demo.mdx"
         write_text(note_path, self.minimal_note_text(include_main_topic=include_main_topic))
+        write_text(self.root / "solutions" / "foundations" / "cpp-language" / "demo.cpp", "int main() {}\n")
         # index pages: not problem notes
         write_text(ladder / "cpp-language.mdx", '---\ntitle: "Ladder"\n---\n\n- Title: `NOT A NOTE`\n')
         write_text(ladder.with_suffix(".mdx"), '---\ntitle: "Foundations ladders"\n---\n')
@@ -194,6 +200,122 @@ class GenerateProblemCatalogTests(unittest.TestCase):
 
         self.assertIn("untracked files", str(ctx.exception).lower())
         self.assertIn("data/problem-catalog.json", str(ctx.exception))
+
+    def validation_message(self) -> str:
+        with self.assertRaises(gpc.ValidationError) as ctx:
+            gpc.validate_catalog_inputs()
+        return str(ctx.exception)
+
+    def edit_note(self, note_path: Path, old: str, new: str) -> None:
+        text = note_path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        note_path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def test_build_problem_rows_normalizes_difficulty(self) -> None:
+        self.configure_repo()
+        note_path = self.prepare_minimal_repo()
+        self.edit_note(note_path, "- Difficulty: `easy`", "- Difficulty: `very hard`")
+        self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "very-hard")
+        self.edit_note(note_path, "- Difficulty: `very hard`", "- Difficulty: `2200`")
+        self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "very-hard")
+
+    def test_validate_rejects_unknown_difficulty_judge_and_status(self) -> None:
+        self.configure_repo()
+        note_path = self.prepare_minimal_repo()
+        self.edit_note(note_path, "- Difficulty: `easy`", "- Difficulty: `very hard`")
+        self.edit_note(note_path, "- Judge / source: `CSES`", "- Judge / source: `AtCoder ABC218 H`")
+        self.edit_note(note_path, "- Status: `solved`", "- Status: `done`")
+        message = self.validation_message()
+        self.assertIn("Difficulty 'very hard' is not one of", message)
+        self.assertIn("Judge / source 'AtCoder ABC218 H' is not one of", message)
+        self.assertIn("Status 'done' is not one of", message)
+
+    def test_validate_rejects_raw_pool_difficulty(self) -> None:
+        self.configure_repo()
+        self.prepare_minimal_repo()
+        pool_row = {
+            "title": "Pool Problem",
+            "url": "https://example.com/pool",
+            "source": "Codeforces",
+            "difficulty": "Medium",
+            "tracks": [],
+            "tags": [],
+            "styles": [],
+            "prerequisites": [],
+            "bucket": "core",
+            "why_fit": "Fixture.",
+        }
+        write_json(gpc.EXTERNAL_PROBLEM_POOLS, {"foundations/cpp-language": [pool_row]})
+        self.assertIn("difficulty 'Medium' is not one of", self.validation_message())
+
+    def test_validate_requires_solution_in_note_topic_folder(self) -> None:
+        self.configure_repo()
+        note_path = self.prepare_minimal_repo()
+        moved = self.root / "solutions" / "dp" / "foundations" / "demo.cpp"
+        write_text(moved, "int main() {}\n")
+        (self.root / "solutions" / "foundations" / "cpp-language" / "demo.cpp").unlink()
+        self.edit_note(note_path, "solutions/foundations/cpp-language/demo.cpp", "solutions/dp/foundations/demo.cpp")
+        self.assertIn("is not in solutions/foundations/cpp-language/", self.validation_message())
+
+        self.edit_note(note_path, "solutions/dp/foundations/demo.cpp", "solutions/foundations/cpp-language/missing.cpp")
+        message = self.validation_message()
+        self.assertIn("'solutions/foundations/cpp-language/missing.cpp' does not exist", message)
+        self.assertIn("'solutions/dp/foundations/demo.cpp' has no problem note", message)
+
+    def test_validate_requires_a_note_for_every_solution(self) -> None:
+        self.configure_repo()
+        self.prepare_minimal_repo()
+        orphan = self.root / "solutions" / "foundations" / "cpp-language" / "orphan.cpp"
+        write_text(orphan, "int main() {}\n")
+        # helpers and variants are not solutions
+        write_text(orphan.with_name("demo.brute.cpp"), "int main() {}\n")
+        write_text(orphan.parent / "variants" / "demo-old.cpp", "int main() {}\n")
+        message = self.validation_message()
+        self.assertIn("'solutions/foundations/cpp-language/orphan.cpp' has no problem note", message)
+        self.assertNotIn("demo.brute.cpp", message)
+        self.assertNotIn("demo-old.cpp", message)
+
+    def test_solutions_without_notes_allowlist_must_stay_accurate(self) -> None:
+        self.configure_repo()
+        self.prepare_minimal_repo()
+        write_text(self.root / "solutions" / "foundations" / "cpp-language" / "pending.cpp", "int main() {}\n")
+        allow = {"solutions/foundations/cpp-language/pending.cpp"}
+        with mock.patch.object(gpc, "SOLUTIONS_WITHOUT_NOTES", allow):
+            gpc.validate_catalog_inputs()
+        allow = {"solutions/foundations/cpp-language/demo.cpp", "solutions/foundations/cpp-language/gone.cpp"}
+        with mock.patch.object(gpc, "SOLUTIONS_WITHOUT_NOTES", allow):
+            message = self.validation_message()
+        self.assertIn("demo.cpp' now has a note", message)
+        self.assertIn("gone.cpp' is listed in SOLUTIONS_WITHOUT_NOTES but does not exist", message)
+        self.assertIn("pending.cpp' has no problem note", message)
+
+    def test_validate_rejects_duplicate_problem_urls(self) -> None:
+        self.configure_repo()
+        note_path = self.prepare_minimal_repo()
+        twin = note_path.with_name("twin.mdx")
+        twin.write_text(
+            note_path.read_text(encoding="utf-8").replace("DEMO - ", "TWIN - ").replace("demo.cpp", "twin.cpp"),
+            encoding="utf-8",
+        )
+        write_text(self.root / "solutions" / "foundations" / "cpp-language" / "twin.cpp", "int main() {}\n")
+        self.assertIn("have the same Original URL", self.validation_message())
+
+    def test_validate_reports_cses_name_mismatch(self) -> None:
+        self.configure_repo()
+        note_path = self.prepare_minimal_repo()
+        write_json(gpc.CSES_TASKS, {"tasks": {"1068": {"name": "Weird Algorithm"}, "2111": {"name": "Apples and Bananas"}}})
+        self.edit_note(note_path, "https://example.com/problem", "https://cses.fi/problemset/task/1068")
+        self.assertIn("CSES task 1068 is 'Weird Algorithm'", self.validation_message())
+
+        self.edit_note(note_path, "- Title: DEMO - Demo \\{Problem\\} &lt; 2", "- Title: DEMO - Weird Algorithm")
+        gpc.validate_catalog_inputs()
+
+        resources = self.minimal_topic_resources()
+        resources["foundations/cpp-language"]["practice_sources"].append(
+            {"label": "CSES Apples and Bananas", "url": "https://cses.fi/problemset/task/2112/", "kind": "problem"}
+        )
+        write_json(gpc.TOPIC_RESOURCES, resources)
+        self.assertIn("CSES task 2112 is not in data/cses-tasks.json", self.validation_message())
 
 
 if __name__ == "__main__":

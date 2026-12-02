@@ -5,8 +5,8 @@
 // Complexity: O(log n) per query.
 // Main trap: confusing strict predecessor with floor and silently choosing the wrong bound routine.
 // Links:
-//   Topic: topics/data-structures/heaps-and-ordered-sets/README.md
-//   Note: practice/ladders/data-structures/heaps-and-ordered-sets/concerttickets.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/stl/concerttickets/
 
 #include <iostream>
 #include <iterator>

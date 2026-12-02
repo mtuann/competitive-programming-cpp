@@ -5,8 +5,8 @@
 // Complexity: O(n log^2 n) with Newton doubling and repeated NTT products.
 // Main trap: forgetting to truncate every doubling step or calling it with a[0] = 0.
 // Links:
-//   Topic: topics/math/polynomial-fps/README.md
-//   Note: practice/ladders/math/polynomial-fps/invofformalpowerseries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/polynomial-fps/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/polynomial-fps/invofformalpowerseries/
 
 #include <algorithm>
 #include <cassert>

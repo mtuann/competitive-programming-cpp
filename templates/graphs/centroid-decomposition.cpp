@@ -10,8 +10,8 @@
 // Main trap: confusing the centroid tree with the original tree or erasing edges
 // instead of guarding recursion with removed[].
 // Links:
-//   Topic: topics/graphs/centroid-decomposition/README.md
-//   Note: practice/ladders/graphs/centroid-decomposition/cielthecommander.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/centroid-decomposition/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/centroid-decomposition/cielthecommander/
 
 #include <algorithm>
 #include <array>

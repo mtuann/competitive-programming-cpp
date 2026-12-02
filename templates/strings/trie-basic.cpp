@@ -5,8 +5,8 @@
 // Complexity: O(total inserted length) build and O(|s|) query.
 // Main trap: forgetting whether pass_count should be updated at the root as well as along the path.
 // Links:
-//   Topic: topics/strings/trie/README.md
-//   Note: practice/ladders/strings/trie/wordcombinations.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/trie/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/trie/wordcombinations/
 
 #include <array>
 #include <iostream>

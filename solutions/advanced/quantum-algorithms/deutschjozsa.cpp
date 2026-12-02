@@ -1,3 +1,8 @@
+// Problem: Deutsch-Jozsa Oracle Benchmark
+// Judge: Repo benchmark
+// Source URL: https://ocw.mit.edu/courses/6-845-quantum-complexity-theory-fall-2010/resources/mit6_845f10_lec05/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/quantum-algorithms/deutschjozsa/
+
 #include <iostream>
 #include <string>
 

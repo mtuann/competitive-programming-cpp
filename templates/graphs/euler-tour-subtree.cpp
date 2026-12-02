@@ -5,8 +5,8 @@
 // Complexity: O(n log n) build, O(log n) point update, O(log n) subtree query.
 // Main trap: confusing the single-entry subtree tour with the full Euler tour used in some LCA reductions.
 // Links:
-//   Topic: topics/graphs/euler-tour-subtree/README.md
-//   Note: practice/ladders/graphs/euler-tour-subtree/subtreequeries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/euler-tour-subtree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/euler-tour-subtree/subtreequeries/
 
 #include <iostream>
 #include <utility>

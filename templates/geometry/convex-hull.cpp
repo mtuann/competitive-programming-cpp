@@ -5,8 +5,8 @@
 // Complexity: O(n log n) for sorting plus linear hull construction.
 // Main trap: using it in a keep-all-boundary-points task without changing the <= 0 pop rule.
 // Links:
-//   Topic: topics/geometry/convex-hull/README.md
-//   Note: practice/ladders/geometry/convex-hull/convexhull.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/convex-hull/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/convex-hull/convexhull/
 
 #include <algorithm>
 #include <iostream>

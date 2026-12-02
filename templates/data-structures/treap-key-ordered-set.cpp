@@ -9,8 +9,8 @@
 // Main trap: forgetting this is key-based treap semantics, not implicit
 // position semantics, or forgetting to make duplicate keys unique first.
 // Links:
-//   Topic: topics/data-structures/treap-implicit/README.md
-//   Note: practice/ladders/data-structures/treap-implicit/salaryqueries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/treap-implicit/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/balanced-bsts/salaryqueries/
 
 #include <cstdint>
 #include <iostream>

@@ -5,8 +5,8 @@
 // Complexity: O(n^3) in this split-point form.
 // Main trap: forcing interval DP when the real dependency graph is not interval-shaped.
 // Links:
-//   Topic: topics/dp/interval-dp/README.md
-//   Note: practice/ladders/dp/interval-dp/removalgame.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/interval-dp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/interval-dp/removalgame/
 
 #include <algorithm>
 #include <iostream>

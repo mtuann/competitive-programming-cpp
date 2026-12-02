@@ -10,8 +10,8 @@
 // Main trap: breaking the two-root setup or confusing "existing transition"
 // with "must create a new palindrome node".
 // Links:
-//   Topic: topics/strings/eertree/README.md
-//   Note: practice/ladders/strings/eertree/distinctpalindromicsubstrings.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/eertree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/eertree/distinctpalindromicsubstrings/
 
 #include <array>
 #include <iostream>

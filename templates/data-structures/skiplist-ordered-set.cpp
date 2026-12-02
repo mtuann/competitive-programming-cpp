@@ -7,8 +7,8 @@
 // Main trap: corrupting update[] during insert/erase or forgetting that the
 // guarantees are expected-time.
 // Links:
-//   Topic: topics/data-structures/skip-lists/README.md
-//   Note: practice/ladders/data-structures/skip-lists/skiplistdictionary.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/skip-lists/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/skip-lists/skiplistdictionary/
 
 #include <cstdint>
 #include <iostream>

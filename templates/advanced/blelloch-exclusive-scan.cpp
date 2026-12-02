@@ -9,8 +9,8 @@
 // Main trap: confusing exclusive scan with inclusive scan, or overclaiming the
 // sequential simulator as a real multicore speedup result.
 // Links:
-//   Topic: topics/advanced/parallel-algorithms/README.md
-//   Note: practice/ladders/advanced/parallel-algorithms/parallelprefixsum.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/parallel-algorithms/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/parallel-algorithms/parallelprefixsum/
 
 #include <iostream>
 #include <vector>

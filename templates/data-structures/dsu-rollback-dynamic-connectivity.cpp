@@ -8,8 +8,8 @@
 // Complexity: O(total interval placements * log n), i.e. O((events log q) log n) with the safe starter.
 // Main trap: modeling edge lifetimes with the wrong half-open interval, or using ordinary path compression.
 // Links:
-//   Topic: topics/data-structures/dsu-rollback/README.md
-//   Note: practice/ladders/data-structures/dsu-rollback/dynamicconnectivity.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu-rollback/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu-rollback/dynamicconnectivity/
 
 #include <algorithm>
 #include <iostream>

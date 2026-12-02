@@ -5,8 +5,8 @@
 // Complexity: O(n) for prefix function, O(n + m) for matching.
 // Main trap: treating pi[i] as an index instead of a matched-prefix length.
 // Links:
-//   Topic: topics/strings/kmp/README.md
-//   Note: practice/ladders/strings/kmp/stringmatching.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/kmp/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/kmp/stringmatching/
 
 #include <iostream>
 #include <string>

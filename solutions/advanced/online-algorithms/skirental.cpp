@@ -1,3 +1,8 @@
+// Problem: Ski Rental
+// Judge: Repo benchmark
+// Source URL: https://www.cs.jhu.edu/~mdinitz/classes/IntroAlgorithms/Fall2021/Lectures/Lecture24/lecture24slides.pdf
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/online-algorithms/skirental/
+
 #include <algorithm>
 #include <iostream>
 #include <numeric>

@@ -5,8 +5,8 @@
 // Complexity: O(n^3).
 // Main trap: using this for weighted matching or for a graph that is still cleanly bipartite.
 // Links:
-//   Topic: topics/graphs/general-matching/README.md
-//   Note: practice/ladders/graphs/general-matching/generalmatching.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/general-matching/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/general-matching/generalmatching/
 
 #include <algorithm>
 #include <iostream>

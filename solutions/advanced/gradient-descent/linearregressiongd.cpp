@@ -1,3 +1,8 @@
+// Problem: Linear Regression Gradient Descent Benchmark
+// Judge: Repo benchmark
+// Source URL: https://cs229.stanford.edu/summer2020/cs229-notes1.pdf
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/gradient-descent/linearregressiongd/
+
 #include <iomanip>
 #include <iostream>
 #include <vector>

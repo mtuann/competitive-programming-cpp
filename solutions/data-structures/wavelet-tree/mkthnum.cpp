@@ -1,3 +1,8 @@
+// Problem: MKTHNUM - K-th Number
+// Judge: SPOJ
+// Source URL: https://www.spoj.com/problems/MKTHNUM/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/wavelet-tree/mkthnum/
+
 #include <algorithm>
 #include <iostream>
 #include <vector>

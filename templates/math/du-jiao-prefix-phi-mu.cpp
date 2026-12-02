@@ -5,8 +5,8 @@
 // Complexity: sublinear in n on the quotient set Q_n; this starter is the clean introductory route, not the most optimized variant.
 // Main trap: overclaiming this starter as a full Min_25 implementation, or forgetting that the block coefficient is (r - l + 1).
 // Links:
-//   Topic: topics/math/min25-du-jiao/README.md
-//   Note: practice/ladders/math/min25-du-jiao/sumoftotientfunction.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/min25-du-jiao/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/min25-du-jiao/sumoftotientfunction/
 
 #include <algorithm>
 #include <cassert>

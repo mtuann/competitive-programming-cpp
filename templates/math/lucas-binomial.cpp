@@ -5,8 +5,8 @@
 // Complexity: build O(p), query O(log_p n).
 // Main trap: using Lucas under a huge prime modulus where the O(p) digit table is not contest-safe.
 // Links:
-//   Topic: topics/math/lucas-theorem/README.md
-//   Note: practice/ladders/math/lucas-theorem/binomialcoefficientprimemod.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/lucas-theorem/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/binomialcoefficientprimemod/
 
 #include <cstdint>
 #include <iostream>

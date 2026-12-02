@@ -1,3 +1,8 @@
+// Problem: Reservation System
+// Judge: AOJ
+// Source URL: https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=0360
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/interval-trees/reservationsystem/
+
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

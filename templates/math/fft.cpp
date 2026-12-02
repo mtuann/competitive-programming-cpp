@@ -5,8 +5,8 @@
 // Complexity: O(n log n).
 // Main trap: using floating FFT where exact integer or modular convolution is required.
 // Links:
-//   Topic: topics/math/fft-ntt/README.md
-//   Note: practice/ladders/math/fft/post2.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/fft-ntt/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/fft-ntt/post2/
 
 #include <cmath>
 #include <complex>
