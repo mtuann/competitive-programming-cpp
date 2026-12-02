@@ -39,7 +39,7 @@ Goals, in order: **content that is easy to understand, beautiful visualizations,
 ## Repo Layout After Migration
 
 ```text
-site/                              # the Astro project (replaces mkdocs.yml + site-docs/)
+web/                               # the Astro project (replaces mkdocs.yml + site-docs/)
   astro.config.mjs
   package.json
   src/
@@ -55,7 +55,7 @@ templates/  solutions/  data/      # unchanged; pages import them
 scripts/                           # migration script, catalog generator (new output target)
 ```
 
-During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain the **source of truth** for English until the switchover in Phase 3. After that, the `.mdx` files under `site/src/content/docs/` become the source.
+During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain the **source of truth** for English until the switchover in Phase 3. After that, the `.mdx` files under `web/src/content/docs/` become the source.
 
 ## Phases
 
@@ -69,7 +69,7 @@ During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain th
 
 ### Phase 1: Bilingual Pilot (on a branch, 1 to 2 weeks)
 
-- [ ] scaffold Starlight in `site/` with `en` (root) and `vi` locales, the existing color palette, and IBM Plex Sans / JetBrains Mono fonts
+- [ ] scaffold Starlight in `web/` (not `site/`, which is the gitignored MkDocs output) with `en` (root) and `vi` locales, the existing color palette, and IBM Plex Sans / JetBrains Mono fonts
 - [ ] content schema: `level`, `difficulty`, `prerequisites`, `estimatedMinutes`, `templates`, `problems`, `translation: { sourceHash, status }`
 - [ ] teaching components: `TopicMeta` badges, `Hint` (progressive reveal), `ProblemList` (CSES / VNOJ / Codeforces / AtCoder chips), `TeacherNote` (hidden unless `?teacher=1`)
 - [ ] `CodeFromFile`: embeds `templates/**/*.cpp` through `?raw` imports, so page code always matches the repo
