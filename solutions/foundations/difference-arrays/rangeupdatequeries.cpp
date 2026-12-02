@@ -1,3 +1,7 @@
+// CSES 1651 - Range Update Queries: the difference array of x kept in a Fenwick tree.
+// Range add = two point updates of diff; point value x[k] = prefix sum diff[1] + ... + diff[k].
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/difference-arrays/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/difference-arrays/rangeupdatequeries/
 #include <iostream>
 #include <vector>
 

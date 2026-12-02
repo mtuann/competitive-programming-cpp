@@ -1,27 +1,42 @@
 // Template: contest main
 // Use when you want the smallest clean starting point for a single-file solution.
 // Signal: ordinary batch problem, one-file solution, no reusable structure needed yet.
-// Assumes: standard C++ streams, single-file submission, local loop uses main / main_dbg.
-// Exposes: one minimal main() with fast iostream setup already in place.
+// Assumes: standard C++ streams only (no scanf / printf), single-file submission.
+// Exposes: solve() for one test case, main() with fast iostream setup and an optional test-count loop,
+//          dbg(x) that prints to cerr only when compiled with -DLOCAL.
 // Complexity: no algorithmic cost; starter scaffold only.
-// Main trap: leaving local-only cerr or file hooks in judged output.
+// Main trap: leaving local-only output in the judged build; forgetting to uncomment `cin >> t`.
 // Links:
-//   Topic: topics/foundations/cpp-language/README.md
-//   Note: practice/ladders/foundations/cpp-language/weirdalgorithm.md
-//   Note: practice/ladders/foundations/cpp-language/missingnumber.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/cpp-language/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/cpp-language/weirdalgorithm/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/cpp-language/missingnumber/
 // Release:
 //   c++ -std=c++20 -O2 -Wall -Wextra -pedantic main.cpp -o main
 // Debug:
 //   c++ -std=c++20 -O0 -g -Wall -Wextra -Wshadow -fsanitize=address,undefined -DLOCAL main.cpp -o main_dbg
-// Build with -DLOCAL only for temporary local logging or assertions you do not want in the judged build.
 
 #include <iostream>
 
 using namespace std;
 
+#ifdef LOCAL
+#define dbg(x) cerr << #x << " = " << (x) << '\n'
+#else
+#define dbg(x)
+#endif
+
+void solve() {
+    // Read one test case, compute, print with '\n' (not endl).
+}
+
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
+    int t = 1;
+    // cin >> t;  // uncomment when the input starts with the number of test cases
+    while (t--) {
+        solve();
+    }
     return 0;
 }

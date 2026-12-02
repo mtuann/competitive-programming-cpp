@@ -1,447 +1,596 @@
 ---
 title: "Difference Arrays"
-description: "Difference arrays are the offline mirror image of prefix sums."
+description: "Apply many range additions in O(1) each by marking only where each change starts and stops, then rebuild the final array with one prefix-sum pass. The offline mirror image of prefix sums."
 level: 0
+difficulty: intro
+estimatedMinutes: 45
+templates:
+  - templates/foundations/difference-array.cpp
 prerequisites:
   - topics/foundations/patterns/prefix-sums
-  - topics/data-structures/fenwick-tree
-  - topics/data-structures/segment-tree
-  - topics/data-structures/offline-tricks
+review:
+  status: reviewed
+  date: "2026-12-01"
+  notes: "Rewrote to the 17-section standard around one traced example (figures recomputed by script) and a real proof (the difference invariant is preserved by each update; rebuild telescopes), plus counterexamples. Template is now a struct with a spare cell diff[n] (no boundary if), a constructor from a non-zero array, and a stress test. New motivating problem CF 816B Karen and Coffee with solution, brute force, generator and samples; added brute/gen/samples for CSES 1651. Removed Fenwick/segment tree/offline tricks from prerequisites (higher level). Open questions: no VNOJ problem in data/vnoj-index.json is about difference arrays itself; NKSEQ and MAXCUB come from the same VNOI article but train prefix sums, so check they suit this ladder. No interactive visualizer exists; the guided exercise uses static figures."
 ---
 
 import Diagram from '~/components/diagrams/Diagram.astro';
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Difference arrays are the offline mirror image of prefix sums.
+*15-minute route: [At A Glance](#at-a-glance) → [Motivating Problem](#motivating-problem) → [Worked Example](#worked-example-step-by-step) → [Implementation](#implementation) → [Practice](#practice-ladder)*
 
-Prefix sums answer:
+[Prefix sums](../prefix-sums/) answer "what is the total on this range?" when the array never changes.
+Difference arrays solve the opposite job: "add `x` to every cell of this range", many times, when you only need the array **at the end**.
 
-- "what is the total on this range?"
-
-Difference arrays answer:
-
-- "how do I apply many range additions without touching every element of every range?"
-
-The key move is to stop storing the final values directly and instead store where changes begin and where they stop.
+The trick is to stop storing the values themselves. Store only **where a change starts and where it stops**, and let one prefix-sum pass turn those marks back into values.
 
 ## At A Glance
 
-- **Use when:** many range additions happen, but you only need the final array after all updates are known
-- **Core worldview:** range updates become two endpoint updates; one prefix pass reconstructs the final values
-- **Main tools:** 1D adjacent difference array, event start/stop encoding, 2D difference arrays in more advanced settings
-- **Typical complexity:** `O(1)` per offline range update and `O(n)` for one final reconstruction
-- **Main trap:** using it when answers are needed online during the update stream
+- **Use when:** many updates of the form "add `x` to `a[l..r]`", and you need the array (or a scan of it) only **after all updates**.
+- **Key idea:** keep `diff[i] = a[i] - a[i-1]`. Adding `x` to `a[l..r]` changes only two differences: `diff[l] += x` and `diff[r+1] -= x`. At the end, `a[i] = diff[0] + diff[1] + ... + diff[i]`.
+- **Complexity:** `O(1)` per update, `O(n)` for the final rebuild, `O(n)` memory (`n` = array length). Total `O(n + q)` for `q` updates, instead of `O(n·q)`.
+- **Template:** [difference-array.cpp](#implementation), stress-tested against a brute force.
+- **Strong cues:** "after all operations, print the array", "how many points are covered by at least `k` intervals", "each interval adds `1` to every day it covers".
+- **Anti-cues:** a question about the current values arrives **between** updates (use a [Fenwick Tree](../../../data-structures/fenwick-tree/)); the update is not an addition, for example "set to `x`" or "take the max with `x`".
+- **Main trap:** forgetting the `-x` at `r + 1`, or a `diff` array one cell too short for it.
 
-## Prerequisites
+## Quick Recap: Prefix Sums
 
-- [Prefix Sums](../prefix-sums/)
+From [Prefix Sums](../prefix-sums/) you need exactly this:
 
-Helpful neighboring topics:
+- the prefix sum of an array `b` is `b[0] + b[1] + ... + b[i]`, computed for every `i` in one left-to-right pass: `running += b[i]`;
+- a sum of consecutive differences **telescopes**: `(c1 - c0) + (c2 - c1) + ... + (ci - c(i-1)) = ci - c0`;
+- use `long long` when many values of size up to $10^9$ are added together.
 
-- [Fenwick Tree](../../../data-structures/fenwick-tree/)
-- [Segment Tree](../../../data-structures/segment-tree/)
-- [Offline Tricks](../../../data-structures/offline-tricks/)
+That is all the machinery. A difference array is "the array whose prefix sums are `a`".
 
-## Problem Model And Notation
+## Motivating Problem
 
-Let:
+> **Codeforces 816B - Karen and Coffee.** There are `n` recipes. Recipe `i` recommends every
+> temperature from `l_i` to `r_i` degrees, inclusive. A temperature is **admissible** if at least `k`
+> recipes recommend it. Then `q` questions follow: how many admissible integer temperatures lie in `[a, b]`?
+>
+> Limits: $1 \le k \le n \le 2 \cdot 10^5$, $1 \le q \le 2 \cdot 10^5$, all temperatures between $1$ and $2 \cdot 10^5$.
+
+Input: `n k q`, then `n` lines `l r`, then `q` lines `a b`. Sample:
+
+```text
+3 2 4
+91 94
+92 97
+97 99
+92 94
+93 97
+95 96
+90 100
+```
+
+Output:
+
+```text
+3
+3
+0
+4
+```
+
+The recipes cover these temperatures (count = how many recipes recommend it):
+
+<ArrayStrip values={[0, 1, 2, 2, 2, 1, 1, 2, 1, 1, 0]} indexBase={90} marks={{ 0: 'muted', 1: 'muted', 2: 'done', 3: 'done', 4: 'done', 5: 'muted', 6: 'muted', 7: 'done', 8: 'muted', 9: 'muted', 10: 'muted' }} title="cover[t] for t = 90..100 (admissible when cover ≥ k = 2)" />
+<Legend lang="en" items={[{ mark: 'done', label: 'admissible: cover ≥ 2' }, { mark: 'muted', label: 'not admissible' }]} />
+
+What to notice: the admissible temperatures are `92, 93, 94, 97`. The question `[93, 97]` contains `93, 94, 97`, so its answer is `3`. The whole problem is: compute `cover[t]` for every `t`, fast.
+
+## From Brute Force To The Idea
+
+### Brute force
+
+For each recipe, loop over its temperatures and do `cover[t]++`. One recipe costs up to $2 \cdot 10^5$ steps, so all recipes cost up to $2 \cdot 10^5 \cdot 2 \cdot 10^5 = 4 \cdot 10^{10}$ steps. Far too slow.
+(Answering the questions is the easy half: once `cover` is known, a [prefix count](../prefix-sums/#counting-with-an-indicator-array) gives each answer in `O(1)`.)
+
+### Where the waste is
+
+Look at `cover` as you walk from left to right. Between two neighbours it changes only where some recipe **starts** or **ends**.
+Inside a recipe's range, every step adds the same `+1`. We pay for every cell of the range, but the range carries only two pieces of information: where it starts and where it stops.
+
+### The observation
+
+Store the **changes** instead of the values:
 
 $$
-a_0, a_1, \dots, a_{n-1}
+\mathrm{diff}[i] = a[i] - a[i-1] \qquad (\text{with } a[-1] = 0).
 $$
 
-be the final array we want after many range additions.
+Adding `x` to `a[l..r]`:
 
-Define the difference array:
+- inside the range, `a[i]` and `a[i-1]` both grow by `x`, so their difference stays the same;
+- at `i = l`, only `a[l]` grows: `diff[l]` grows by `x`;
+- at `i = r + 1`, only `a[r]` grew: `diff[r+1]` shrinks by `x`.
 
-$$
-\mathrm{diff}[0] = a_0,
-$$
-
-and for `i >= 1`:
-
-$$
-\mathrm{diff}[i] = a_i - a_{i-1}.
-$$
-
-Then reconstruction is just a prefix sum:
-
-$$
-a_i = \mathrm{diff}[0] + \mathrm{diff}[1] + \cdots + \mathrm{diff}[i].
-$$
-
-This is why difference arrays and prefix sums are two sides of the same picture.
-
-## One Picture Before Endpoint Updates
+So one range update is **two** cell updates, `O(1)` no matter how long the range is. After all updates, one prefix-sum pass rebuilds `a`.
 
 <Diagram name="difference-arrays-endpoints" />
 
-### Visual Reading Guide
+What to notice: `+x` switches an effect on, `-x` switches it off, and the prefix scan carries "what is switched on right now" to every position. This is the same picture as an event sweep on a line.
 
-What to notice:
+## Worked Example, Step By Step
 
-- one range addition is being rewritten as two boundary events
-- the final prefix scan is not extra work bolted on at the end; it is the reconstruction step that turns endpoint marks back into real values
+Start from `n = 6` zeros and apply three updates (0-based, inclusive):
 
-Why it matters:
+1. add `2` to `a[1..3]`,
+2. add `1` to `a[0..2]`,
+3. add `4` to `a[3..5]`.
 
-- this is the mental move that turns `O(length of range)` updates into `O(1)` endpoint edits
-- once this endpoint picture becomes natural, offline interval updates start feeling like line sweeps rather than array brute force
+We keep `diff` with `n + 1 = 7` cells. The last cell, `diff[6]`, is a **spare cell**: it only receives the `-x` of ranges that end at the last index, and the rebuild never reads it.
 
-Code bridge:
+### Step 1: add 2 to a[1..3]
 
-- `diff[l] += x` starts the contribution
-- `diff[r + 1] -= x` stops it
-- the reconstruction loop is exactly one prefix accumulation over `diff`
+<ArrayStrip values={[0, 2, 0, 0, -2, 0, 0]} marks={{ 1: 'active', 4: 'active', 6: 'muted' }} title="diff after update 1" />
 
-Boundary:
+What to notice: only `diff[1]` (`+2`, the start) and `diff[4]` (`-2`, right after the end `3`) changed. Cells `2` and `3` inside the range are untouched.
 
-- this picture is strictly offline; if the problem needs intermediate answers during the update stream, move to [Fenwick Tree](../../../data-structures/fenwick-tree/) or [Segment Tree](../../../data-structures/segment-tree/)
+### Step 2: add 1 to a[0..2]
 
-## From Brute Force To The Right Idea
+<ArrayStrip values={[1, 2, 0, -1, -2, 0, 0]} marks={{ 0: 'active', 3: 'active', 6: 'muted' }} title="diff after update 2" />
 
-### Brute Force: Update Every Element In The Range
+What to notice: the new marks simply add on top of the old ones. Updates do not interact, so their order does not matter.
 
-Suppose each operation says:
+### Step 3: add 4 to a[3..5]
 
-- add `x` to every `a[i]` in `[l, r]`
+<ArrayStrip values={[1, 2, 0, 3, -2, 0, -4]} marks={{ 3: 'active', 6: 'active' }} title="diff after update 3" />
+<Legend lang="en" items={[{ mark: 'active', label: 'changed by this update' }, { mark: 'muted', label: 'spare cell diff[n]' }]} />
 
-The literal implementation is:
+What to notice: `diff[3]` went from `-1` to `3`: one update ends there (`-1`) and another starts there (`+4`). The range ends at the last index `5`, so its `-4` lands in the spare cell `diff[6]`.
 
-- loop from `l` to `r`
-- add `x` to each position
+### Step 4: rebuild with one prefix pass
 
-That costs:
+`a[i] = a[i-1] + diff[i]`, that is, `running += diff[i]`:
+
+| `i` | `diff[i]` | `a[i] = a[i-1] + diff[i]` |
+| --- | --- | --- |
+| 0 | 1 | `0 + 1 = 1` |
+| 1 | 2 | `1 + 2 = 3` |
+| 2 | 0 | `3 + 0 = 3` |
+| 3 | 3 | `3 + 3 = 6` |
+| 4 | -2 | `6 - 2 = 4` |
+| 5 | 0 | `4 + 0 = 4` |
+
+Here is the moment `i = 3`:
+
+<ArrayStrip values={[1, 2, 0, 3, -2, 0, -4]} marks={{ 0: 'visited', 1: 'visited', 2: 'visited', 3: 'active', 4: 'muted', 5: 'muted', 6: 'muted' }} title="diff" />
+<ArrayStrip values={[1, 3, 3, 6, '?', '?']} marks={{ 0: 'done', 1: 'done', 2: 'done', 3: 'active', 4: 'muted', 5: 'muted' }} pointers={[{ at: 3, label: '3 + 3 = 6' }]} title="a" />
+<Legend lang="en" items={['visited', 'active', 'done', 'muted']} />
+
+What to notice: `a[3] = 6` needs only `a[2] = 3` and `diff[3] = 3`. The whole rebuild is `n` additions.
+
+### Check against the brute force
+
+Write each update's effect on its own row. Each column sum is the final value:
+
+<Matrix rows={[[0, 2, 2, 2, 0, 0], [1, 1, 1, 0, 0, 0], [0, 0, 0, 4, 4, 4]]} rowHeaders={['+2 [1,3]', '+1 [0,2]', '+4 [3,5]']} colHeaders={[0, 1, 2, 3, 4, 5]} marks={{ '0,1': 'range', '0,2': 'range', '0,3': 'range', '1,0': 'range', '1,1': 'range', '1,2': 'range', '2,3': 'range', '2,4': 'range', '2,5': 'range' }} title="effect of each update" />
+<ArrayStrip values={[1, 3, 3, 6, 4, 4]} marks={{ 0: 'done', 1: 'done', 2: 'done', 3: 'done', 4: 'done', 5: 'done' }} title="column sums = final a" />
+
+What to notice: the brute force touched `3 + 3 + 3 = 9` cells. The difference array touched `2 + 2 + 2 = 6` cells plus one pass of `6`. With ranges of length $10^5$, that gap becomes huge.
+
+## Guided Exercise
+
+There is no interactive visualizer for this page yet; do this one on paper.
+
+Start again from `n = 6` zeros. Apply "add `5` to `a[2..2]`" and then "add `-3` to `a[0..5]`".
+
+1. Predict `diff` (7 cells) after the first update. Then check: <Hint title="Check">`[0, 0, 5, -5, 0, 0, 0]`: a range of length one still uses two cells.</Hint>
+2. Predict `diff` after the second update. <Hint title="Check">`[-3, 0, 5, -5, 0, 0, 3]`: the whole-array range starts at `0` and puts its `+3` into the spare cell `diff[6]`.</Hint>
+3. Rebuild `a`. <Hint title="Check">`[-3, -3, 2, -3, -3, -3]`. Negative updates need nothing special.</Hint>
+
+## Why It Works
+
+### The invariant
+
+Think of the **current array** `cur`: the array you would have if you had applied every update so far by brute force. The template keeps:
+
+> **(I)** For every `0 ≤ i < n`: `diff[i] = cur[i] - cur[i-1]`, with `cur[-1] = 0`.
+
+**Initially:** for an all-zero start, all differences are `0`, and `diff` is all zero. For a start array `a`, the constructor sets `diff[i] = a[i] - a[i-1]` directly.
+
+**Preserved by `range_add(l, r, x)`:** after the update, `cur'[i] = cur[i] + x·[l ≤ i ≤ r]`, where `[P]` is `1` if `P` is true and `0` otherwise. So
 
 $$
-O(r-l+1)
+\begin{aligned}
+&\mathrm{cur}'[i] - \mathrm{cur}'[i-1] \\
+&\quad = \bigl(\mathrm{cur}[i] - \mathrm{cur}[i-1]\bigr) \\
+&\quad\quad + x\bigl([l \le i \le r] - [l \le i-1 \le r]\bigr).
+\end{aligned}
 $$
 
-per update, so the total can become:
+The bracket is:
+
+| Position `i` | `i` in range? | `i - 1` in range? | Change of `diff[i]` |
+| --- | --- | --- | --- |
+| `i < l` | no | no | `0` |
+| `i = l` | yes | no | `+x` |
+| `l < i ≤ r` | yes | yes | `0` |
+| `i = r + 1` | no | yes | `-x` |
+| `i > r + 1` | no | no | `0` |
+
+That is exactly `diff[l] += x; diff[r+1] -= x`. If `r + 1 = n`, the `-x` goes to the spare cell, which is outside `0..n-1`, so (I) does not mention it. If the range is empty (`l = r + 1`), the two changes hit the same cell and cancel.
+
+**Rebuild:** the sum telescopes,
 
 $$
-O(nq)
+\begin{aligned}
+&\mathrm{diff}[0] + \cdots + \mathrm{diff}[i] \\
+&\quad = (\mathrm{cur}[0] - \mathrm{cur}[-1]) \\
+&\quad\quad + (\mathrm{cur}[1] - \mathrm{cur}[0]) + \cdots \\
+&\quad\quad + (\mathrm{cur}[i] - \mathrm{cur}[i-1]) \\
+&\quad = \mathrm{cur}[i] - \mathrm{cur}[-1] = \mathrm{cur}[i].
+\end{aligned}
 $$
 
-which is too slow.
+So `build()` returns the array after all updates. ∎
 
-### The First Shift: Encode Changes, Not Final Values
+A second way to see it: update `(l, r, x)` adds `+x` to every prefix sum with `i ≥ l` and `-x` to every prefix sum with `i ≥ r + 1`. Net effect: `+x` exactly when `l ≤ i ≤ r`. Updates add up independently, which is why their order does not matter.
 
-One update adding `x` on `[l, r]` means:
+### Counterexamples: what breaks
 
-- values increase by `x` when you enter position `l`
-- values stop carrying that extra `x` after position `r`
+- **Drop the stop mark.** With only `diff[l] += x`, the update becomes "add `x` to the whole suffix `a[l..n-1]`". Example: `n = 4`, add `1` to `a[1..2]` gives `[0, 1, 1, 1]` instead of `[0, 1, 1, 0]`.
+- **Drop "offline".** If a question about `a[k]` comes between updates, you must sum `diff[0..k]` each time: `O(n)` per question, as slow as the brute force. Keep the same `diff`, but store it in a [Fenwick Tree](../../../data-structures/fenwick-tree/), which gives prefix sums in `O(log n)` (see [Variants](#variants)).
+- **Drop "the update is an addition".** The proof needs the effect of an update to be cancelled at `r + 1` by an inverse. "Replace `a[i]` by `max(a[i], x)`" has no inverse. With `[0, 0, 0]`, "max with `5` on `[0, 1]`" then "max with `3` on `[1, 2]`" gives `[5, 5, 3]`. No mark at index `2` can "undo a max with `5`" without knowing what was there before. Operations that **can** be undone work the same way: xor (undo with xor), multiplication by a non-zero value modulo a prime (undo with the inverse).
 
-So you do not need to touch the whole interval.
+## Complexity And Practical Limits
 
-You only need to mark:
+With `n` = array length and `q` = number of range updates:
 
-- start of effect
-- end of effect
+- brute force: `O(r - l + 1)` per update, `O(n·q)` in the worst case;
+- difference array: `O(1)` per update plus `O(n)` to rebuild, `O(n + q)` in total;
+- memory: `n + 1` numbers for `diff` (8 bytes each as `long long`).
 
-### The Second Shift: One Update Means Two Endpoint Changes
+Rough guide, about $10^8$ simple operations per second, worst case `q = n`:
 
-Under zero-based indexing, one range addition becomes:
+| `n = q` up to | brute force `n·q` | fits? | difference array `n + q` |
+| --- | --- | --- | --- |
+| $10^3$ | $10^6$ | yes | yes |
+| $10^4$ | $10^8$ | borderline | yes |
+| $10^5$ | $10^{10}$ | no | yes |
+| $2 \cdot 10^5$ | $4 \cdot 10^{10}$ | no | yes |
+| $10^7$ | $10^{14}$ | no | yes, 80 MB as `long long` |
 
-$$
-\mathrm{diff}[l] += x
-$$
+For Karen and Coffee: `O(n + q + T)` with `T = 200000` temperatures.
 
-and, if `r + 1 < n`:
+## Implementation
 
-$$
-\mathrm{diff}[r+1] -= x.
-$$
+### The template
 
-After all updates, one prefix pass reconstructs the actual array values.
+The file comes from `templates/` and is checked by a stress test (empty array, `n = 1`, ranges ending at the last index, empty ranges, negative values, sums near $2 \cdot 10^{14}$).
 
-This is the whole technique.
+<CodeFromFile path="templates/foundations/difference-array.cpp" mark="20,22,31-34,36-44" />
 
-### The Third Shift: Difference Arrays Are Event Sweeps On A Line
+Block by block:
 
-Another good intuition is:
+- **Line 20, 22:** `diff` has `n + 1` cells. The spare cell `diff[n]` takes the `-x` of a range ending at `n - 1`, so `range_add` needs no `if`.
+- **Lines 24-29:** for a non-zero start, build the true differences of `a` (invariant (I) holds from the start).
+- **Lines 31-34:** the two endpoint marks: the effect starts at `l` and stops right after `r`.
+- **Lines 36-44:** the rebuild is one prefix pass; `running` equals `diff[0] + ... + diff[i]`, which is `a[i]` by the telescoping proof.
 
-- `+x` means an event becomes active
-- `-x` means that event stops contributing
+Typical use with 1-based input `l r x`: `d.range_add(l - 1, r - 1, x)`. Convert once, at input time.
 
-The reconstruction prefix pass then asks:
+### Full solution of the motivating problem
 
-- what is the total active contribution at this position?
+The temperatures are 1-based and go up to `T = 200000`, so here `diff` is indexed by temperature directly and has `T + 2` cells: index `T + 1` is the spare cell.
 
-That makes difference arrays feel much less magical and much closer to sweep-line/event processing.
+<CodeFromFile path="solutions/foundations/difference-arrays/karenandcoffee.cpp" mark="17,21-22,29-32,37" />
 
-## Core Invariants And Why They Work
+- **Lines 17, 21-22:** the difference array of `cover`, with `+1` at `l` and `-1` at `r + 1`.
+- **Lines 29-32:** one pass does two prefix sums at once: `cover` (rebuild of the difference array) and `good` (prefix count of admissible temperatures).
+- **Line 37:** each question is a range count `good[b] - good[a-1]`, as in [Prefix Sums](../prefix-sums/).
 
-## 1. Difference Meaning
+`int` is enough here: `cover ≤ n ≤ 2·10^5`.
 
-The central invariant is:
+## Variants
 
-```text
-diff[i] stores how much the running value changes when moving from i-1 to i.
+### Starting from a non-zero array
+
+Use `DifferenceArray(a)`: `diff[i] = a[i] - a[i-1]`. Example: `a = [3, 2, 4, 5, 1]` gives `diff = [3, -1, 2, 1, -4]` (plus the spare `0`). Equivalent alternative: run the updates on a zero difference array and add `a[i]` at the end. Pick one; doing both counts `a` twice.
+
+### Counting coverage (events)
+
+With `x = 1`, the rebuilt value is "how many intervals cover position `i`". This is the motivating problem. If coordinates are huge (up to $10^9$) but there are few intervals, you cannot allocate `diff` by coordinate. Store the marks as events and sweep them in sorted order:
+
+```cpp
+map<long long, long long> events;  // coordinate -> total change
+for (auto [l, r, x] : updates) { events[l] += x; events[r + 1] -= x; }
+long long running = 0;
+for (auto [pos, change] : events) {
+    running += change;  // value on [pos, next event position)
+}
 ```
 
-For `i = 0`, it stores the initial base value at the first position.
+The value is constant between two consecutive event positions. This is the first step towards the [Sweep Line](../../../geometry/sweep-line/) technique.
 
-Once that meaning is fixed, the range-update encoding becomes natural.
+### Two levels of differences
 
-## 2. Why One Range Addition Becomes Two Endpoint Updates
+**Operations applied over a range of operations** (Codeforces *Greg and Array*): first use a difference array over the operation indices to count how many times each operation is applied, then a second difference array over the array to apply them.
 
-Suppose we add `x` to every position in `[l, r]`.
+**Adding an arithmetic progression** `1, 2, ..., len` to `a[l..r]` (`len = r - l + 1`): take differences twice. Mark `d2[l] += 1`, `d2[r+1] -= len + 1`, `d2[r+2] += len` (size `n + 2`), then take prefix sums **twice**. Example with `n = 7`, `l = 2`, `r = 5`: the first prefix pass gives `[0, 0, 1, 1, 1, 1, -4]`, the second `[0, 0, 1, 2, 3, 4, 0]`.
 
-Then:
+### 2D difference arrays
 
-- at `l`, the running value should jump up by `x`
-- after `r`, the running value should drop back by `x`
+To add `x` to every cell of the rectangle rows `r1..r2`, columns `c1..c2` of an `n × m` grid, mark four corners of a `(n+1) × (m+1)` array `D`:
 
-So we record:
-
-$$
-\mathrm{diff}[l] += x
-$$
-
-and:
-
-$$
-\mathrm{diff}[r+1] -= x
-$$
-
-if that index exists.
-
-During reconstruction:
-
-- all positions before `l` do not see the update
-- all positions from `l` through `r` include the `+x`
-- all positions after `r` see the cancellation too
-
-That is exactly the desired range effect.
-
-## 3. Why Reconstruction Is A Prefix Sum
-
-By definition:
-
-$$
-a_i = a_{i-1} + \mathrm{diff}[i].
-$$
-
-Unrolling this recurrence gives:
-
-$$
-a_i = \sum_{j=0}^{i} \mathrm{diff}[j].
-$$
-
-So reconstructing the final array is just taking prefix sums of the difference array.
-
-This is why:
-
-- prefix sums answer static range queries
-- difference arrays process offline range updates
-
-They are inverse viewpoints.
-
-## 4. Initial Array vs Update Effect
-
-When the initial array is not all zero, the clean mental split is:
-
-$$
-\mathrm{final}[i] = \mathrm{initial}[i] + \mathrm{addedEffect}[i].
-$$
-
-You may either:
-
-- start `diff` from the initial array's true differences
-- or keep a separate zero-based update-effect difference array and add it afterward
-
-Both are correct. The important part is not to mix the two interpretations halfway through the implementation.
-
-## 5. Why Difference Arrays Fail Online
-
-If a query asks for the value at position `k` after only some updates have occurred, then a plain difference array is not enough unless you are willing to rebuild prefixes repeatedly.
-
-That is the exact boundary where you move to:
-
-- [Fenwick Tree](../../../data-structures/fenwick-tree/) for dynamic prefix logic
-- [Segment Tree](../../../data-structures/segment-tree/) for richer online range operations
-
-## Variant Chooser
-
-### Use Plain Difference Arrays When
-
-- updates are all known
-- you only need the final array or one final scan of it
-
-Canonical examples:
-
-- print final array
-- count how many positions exceed a threshold after all updates
-- compute the maximum final value after all interval increments
-
-### Use Difference Arrays As An Event Counter When
-
-- intervals add `+1` or another weight while active
-- you want the number of active intervals at each coordinate
-
-This is the event-sweep interpretation of the same tool.
-
-### Use Dynamic Difference + Fenwick When
-
-- the conceptual model is still "endpoint updates + prefix query"
-- but updates and queries are interleaved online
-
-The repo bridge problem is:
-
-- [Range Update Queries](../../../../practice/ladders/foundations/difference-arrays/rangeupdatequeries/)
-
-### Do Not Use Difference Arrays When
-
-- arbitrary range queries are required between updates
-- the answer depends on the intermediate state after each operation
-
-Then plain offline reconstruction is the wrong model.
-
-## Worked Examples
-
-### Example 1: Offline Range Addition
-
-Suppose the array is initially zero and updates are:
-
-- add `2` on `[1, 3]`
-- add `1` on `[0, 2]`
-
-Using zero-based indexing:
-
-- first update contributes `diff[1] += 2`, `diff[4] -= 2`
-- second update contributes `diff[0] += 1`, `diff[3] -= 1`
-
-So the difference array becomes:
-
-```text
-index:  0  1  2  3  4
-diff :  1  2  0 -1 -2
+```cpp
+D[r1][c1] += x;       D[r1][c2 + 1] -= x;
+D[r2 + 1][c1] -= x;   D[r2 + 1][c2 + 1] += x;
 ```
 
-Now reconstruct by prefix sums:
+Then rebuild with a 2D prefix sum (the build recurrence of the [2D prefix-sum template](../prefix-sums/#the-2d-template)). Example: a `3 × 4` grid, add `5` to rows `0..1`, columns `1..2`:
 
-```text
-final[0] = 1
-final[1] = 1 + 2 = 3
-final[2] = 3 + 0 = 3
-final[3] = 3 - 1 = 2
-final[4] = 2 - 2 = 0
+<Matrix rows={[[0, 5, 0, -5, 0], [0, 0, 0, 0, 0], [0, -5, 0, 5, 0], [0, 0, 0, 0, 0]]} rowHeaders={[0, 1, 2, 3]} colHeaders={[0, 1, 2, 3, 4]} marks={{ '0,1': 'active', '0,3': 'bad', '2,1': 'bad', '2,3': 'active' }} title="D: four corner marks" />
+<Matrix rows={[[0, 5, 5, 0], [0, 5, 5, 0], [0, 0, 0, 0]]} rowHeaders={[0, 1, 2]} colHeaders={[0, 1, 2, 3]} marks={{ '0,1': 'done', '0,2': 'done', '1,1': 'done', '1,2': 'done' }} title="2D prefix sum of D = the grid" />
+<Legend lang="en" items={[{ mark: 'active', label: '+x corner' }, { mark: 'bad', label: '−x corner' }, { mark: 'done', label: 'rectangle that received +5' }]} />
+
+What to notice: the 2D prefix sum at `(i, j)` adds every mark above and to the left. A cell inside the rectangle sees only `+5`. A cell to the right (column `3`) also sees `-5`, and so on. It is the same inclusion-exclusion as in 2D prefix sums.
+
+### Online: range add with questions in between
+
+Keep the **same** difference array, but in a [Fenwick Tree](../../../data-structures/fenwick-tree/): a range add is two point updates of `diff`, and `a[k]` is a prefix sum of `diff`, each `O(log n)`. This is the repo solution of CSES *Range Update Queries*:
+
+<CodeFromFile path="solutions/foundations/difference-arrays/rangeupdatequeries.cpp" mark="40-45,54-57,61" />
+
+For range add **and** range sum online, use two Fenwick trees or a [Lazy Segment Tree](../../../data-structures/lazy-segment-tree/).
+
+### Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| range adds, read once at the end | difference array | `O(n + q)` |
+| interval coverage, small coordinates | difference array, `x = 1` | `O(n + q)` |
+| interval coverage, huge coordinates | sorted events (map) | `O(q log q)` |
+| rectangle adds, read at the end | 2D difference array | `O(nm + q)` |
+| range add, point query, mixed | Fenwick on `diff` | `O(log n)` each |
+| range add, range sum, mixed | 2 Fenwicks / lazy seg. tree | `O(log n)` each |
+
+## Common Mistakes
+
+**1. `diff` one cell too short.**
+
+```cpp
+vector<long long> diff(n);      // wrong: needs n + 1 cells
+diff[l] += x; diff[r + 1] -= x; // r = n - 1 writes diff[n]
 ```
 
-So the final array is:
+Test: `n = 3`, add `1` to `[0, 2]`. The write to `diff[3]` is out of bounds (the sanitizer stops it; without one, it silently corrupts memory). Fix: size `n + 1`, or guard with `if (r + 1 < n)`.
 
-```text
-[1, 3, 3, 2, 0]
+**2. Stopping at `r` instead of `r + 1`.**
+
+```cpp
+diff[l] += x; diff[r] -= x;     // wrong: cell r loses the update
 ```
 
-This is the exact moment the technique should stop feeling magical:
+Test: `n = 3`, add `1` to `[1, 1]`. Expected `[0, 1, 0]`, got `[0, 0, 0]`.
 
-- endpoint marks do not directly look like the final array
-- but one prefix pass turns them into the right running effect
+**3. 1-based input on a 0-based array.**
 
-This is exactly what the repo starter template demonstrates.
-
-### Example 2: Active Interval Count
-
-Suppose each interval `[l, r]` contributes `+1` while active.
-
-Then:
-
-$$
-\mathrm{diff}[l] += 1,\quad \mathrm{diff}[r+1] -= 1.
-$$
-
-After the prefix pass, each position stores how many intervals cover it.
-
-This is the same technique, only with "coverage count" instead of numeric additions.
-
-### Example 3: Online Bridge Problem
-
-The repo note:
-
-- [Range Update Queries](../../../../practice/ladders/foundations/difference-arrays/rangeupdatequeries/)
-
-keeps the exact same difference-array worldview:
-
-- range update becomes two endpoint updates
-
-but now those endpoint updates are maintained in a Fenwick tree because queries arrive between updates.
-
-That is the correct mental bridge from offline technique to data structure.
-
-## Algorithms And Pseudocode
-
-### Offline Range Addition
-
-```text
-initialize diff with zeros
-
-for each update (l, r, x):
-    diff[l] += x
-    if r + 1 < n:
-        diff[r + 1] -= x
-
-running = 0
-for i from 0 to n-1:
-    running += diff[i]
-    final[i] = running
+```cpp
+cin >> l >> r >> x; d.range_add(l, r, x);  // wrong if l, r are 1-based
 ```
 
-### If There Is An Initial Array
+Test: `n = 3`, input `1 3 1`. Expected `[1, 1, 1]`; instead cell `0` is skipped and `diff[4]` is out of bounds. Fix: `d.range_add(l - 1, r - 1, x)`.
 
-Either:
+**4. `int` overflow.** $2 \cdot 10^5$ updates of $10^9$ on the same cell reach $2 \cdot 10^{14}$. Test: `n = 1`, three updates of $10^9$ on `[0, 0]`. Expected $3 \cdot 10^9$; with `int` you get a negative number. Fix: `long long` for `diff` and `running`.
 
-```text
-final[i] = initial[i] + running_update_effect[i]
+**5. Counting the initial array twice.**
+
+```cpp
+DifferenceArray d(a);            // diff already encodes a
+auto res = d.build();
+for (int i = 0; i < n; ++i) res[i] += a[i];  // wrong: a added again
 ```
 
-or build the full initial difference array first.
+Test: `a = [3, 2]`, no updates. Expected `[3, 2]`, got `[6, 4]`.
 
-## Implementation Notes
+**6. Rebuilding after every update.** A prefix pass inside the update loop is `O(n·q)` again. If you need values between updates, switch to a Fenwick tree.
 
-- Always guard the `r + 1` boundary.
-- Use `long long` if updates can accumulate large values.
-- Decide clearly whether `diff` represents:
-  - the full array difference
-  - or only the update effect on top of an existing base array
-- Difference arrays are usually easier to code than segment trees when the problem is truly offline. Do not overcomplicate a static setting.
+## Generate Tests And Compare
 
-## Practice Archetypes
+Every problem with a repo solution on this page has a brute force and a random generator, and CI compares them on 100 seeds (`scripts/run_cpp_tests.py`). For the motivating problem, the brute force counts recipes for every asked temperature, `O(q · range · n)`, which is obviously correct:
 
-You should strongly suspect difference arrays when you see:
+<CodeFromFile path="solutions/foundations/difference-arrays/karenandcoffee.brute.cpp" />
 
-- many range increments
-- no intermediate query answers needed
-- one final scan or one final output
+The generator keeps tests small and readable, but one test in four pushes the coordinates to the top of the range: that is how it catches a `diff` array that is one cell too short.
 
-Repo anchors:
+<CodeFromFile path="solutions/foundations/difference-arrays/karenandcoffee.gen.py" />
 
-- [Range Update Queries](../../../../practice/ladders/foundations/difference-arrays/rangeupdatequeries/)
+Stress loop you can run yourself (in `solutions/foundations/difference-arrays/`):
 
-Starter template:
+```bash
+g++ -std=c++17 -O2 -fsanitize=address,undefined -o sol karenandcoffee.cpp
+g++ -std=c++17 -O2 -o brute karenandcoffee.brute.cpp
+for i in $(seq 1 500); do
+  python3 karenandcoffee.gen.py $i > in.txt
+  ./sol < in.txt > out1.txt
+  ./brute < in.txt > out2.txt
+  if ! cmp -s out1.txt out2.txt; then echo "seed $i differs"; cat in.txt; break; fi
+done
+```
 
-- [difference-array.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/difference-array.cpp)
+When a seed fails, **shrink** the test before debugging: delete recipes and questions one at a time while the outputs still differ, then shrink the coordinates. A failing test with two recipes and one question is usually enough to see the bug. (Changing `diff[r + 1]` to `diff[r]` in the solution makes this loop fail within 10 seeds.)
 
-Notebook refresher:
+**Edge-case checklist for difference arrays:**
 
-- [Foundations cheatsheet](../../../../notebook/foundations-cheatsheet/)
+- a range that ends at the last index (`r = n - 1`, or the maximum coordinate);
+- a range of length one (`l = r`) and the whole array;
+- `n = 1`;
+- negative `x`, and updates that cancel each other;
+- many large updates on the same cell (overflow);
+- 1-based versus 0-based input;
+- a non-zero starting array.
 
-## References And Repo Anchors
+## Practice Ladder
 
-Reference / tutorial style:
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '816B - Karen and Coffee', url: 'https://codeforces.com/problemset/problem/816/B', note: 'the motivating problem: coverage with +1 / -1, then a prefix count' },
+		{ judge: 'VNOJ', name: 'NKSEQ', url: 'https://oj.vnoi.info/problem/nkseq', note: 'listed by the VNOI Wiki article on prefix sums and difference arrays (1D prefix sums): practise the rebuild direction' },
+	]}
+/>
 
-- [OI Wiki: Prefix Sum And Adjacent Difference](https://en.oi-wiki.org/basic/prefix-sum/)
-- [GeeksforGeeks: 1D Difference Array](https://www.geeksforgeeks.org/difference-array-range-update-query-o1/)
-- [TutorialCup: Difference Array Range Update Query In O(1)](https://tutorialcup.com/interview/dynamic-programming/difference-array-range-update-query-in-o1.htm)
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '276C - Little Girl and Maximum Sum', url: 'https://codeforces.com/problemset/problem/276/C', note: 'coverage count per index, then a greedy pairing' },
+		{ judge: 'Codeforces', name: '295A - Greg and Array', url: 'https://codeforces.com/problemset/problem/295/A', note: 'two levels of difference arrays' },
+		{ judge: 'CSES', name: 'Range Update Queries', url: 'https://cses.fi/problemset/task/1651', note: 'the online bridge: the same diff, kept in a Fenwick tree' },
+		{ judge: 'AtCoder', name: 'ABC188 D - Snuke Prime', url: 'https://atcoder.jp/contests/abc188/tasks/abc188_d', note: 'huge coordinates: sorted events instead of an array' },
+	]}
+/>
 
-Practice / repo anchors:
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1343D - Constant Palindrome Sum', url: 'https://codeforces.com/problemset/problem/1343/D', note: 'difference array over the candidate answer, not over the input' },
+		{ judge: 'USACO', name: 'Painting the Barn (Silver, Feb 2019)', url: 'http://www.usaco.org/index.php?page=viewproblem2&cpid=919', note: '2D difference array, then count cells' },
+		{ judge: 'VNOJ', name: 'MAXCUB', url: 'https://oj.vnoi.info/problem/maxcub', note: 'listed by the same VNOI Wiki article under multi-dimensional prefix sums: the 3D rebuild side' },
+	]}
+/>
+
+Hints, one layer at a time:
+
+**Little Girl and Maximum Sum**
+
+<Hint n={1}>The answer is the sum over positions of `value × (how many queries cover the position)`. Compute the cover counts with a difference array.</Hint>
+<Hint n={2}>Sort the values and the cover counts, and pair the largest with the largest (rearrangement inequality). Use `long long`.</Hint>
+
+**Greg and Array**
+
+<Hint n={1}>First find `cnt[i]` = how many times operation `i` is applied. The queries add `1` to a range of operations.</Hint>
+<Hint n={2}>Then operation `i` adds `cnt[i] · d_i` to `a[l_i..r_i]`: a second difference array over the array.</Hint>
+
+**Constant Palindrome Sum**
+
+<Hint n={1}>Fix the target sum `x`. For one pair `(a, b)`, the number of changes needed is `0`, `1` or `2`, and each value holds on a range of `x`.</Hint>
+<Hint n={2}>Start every `x` at cost `2` per pair, subtract `1` on the range of `x` reachable with one change, subtract one more at `x = a + b`. All of these are range adds over `x`.</Hint>
+
+**NKSEQ and MAXCUB (VNOJ)**
+
+<Hint n={1}>Both come from the VNOI Wiki article "Mảng cộng dồn và mảng hiệu". Read the statement, then ask: which quantity is a prefix sum (1D for NKSEQ, 3D for MAXCUB), and which question becomes a difference of prefixes?</Hint>
+
+## Self-Check
+
+1. `n = 5`, all zeros. Apply "add `3` to `[2, 4]`" and "add `-1` to `[0, 1]`". Write `diff` (6 cells) and the final array.
+
+<Hint title="Answer">
+`diff = [-1, 0, 4, 0, 0, -3]`: `diff[2]` gets `+3` from the first update and `+1` from the end of the second. Final array `[-1, -1, 3, 3, 3]`.
+</Hint>
+
+2. Why does `diff` have `n + 1` cells?
+
+<Hint title="Answer">
+A range that ends at `r = n - 1` writes its `-x` to `diff[n]`. The spare cell avoids an `if`, and the rebuild never reads it.
+</Hint>
+
+3. **Find the bug.** The input uses 1-based `l r x`, and the code is:
+
+```cpp
+DifferenceArray d(n);
+for (int i = 0; i < q; ++i) {
+    cin >> l >> r >> x;
+    d.range_add(l, r, x);
+}
+```
+
+<Hint title="Answer">
+The template is 0-based. With `r = n`, `diff[n + 1]` is written out of bounds, and every update is shifted one cell to the right. Fix: `d.range_add(l - 1, r - 1, x)`.
+</Hint>
+
+4. **Is the invariant still valid?** The update becomes "multiply every `a[i]` in `[l, r]` by `x`" (modulo a prime `p`, with `x ≠ 0`). Does an endpoint trick still work?
+
+<Hint title="Answer">
+Yes, if `x` can be undone. Keep a multiplier array `mul` that starts as all `1`s: `mul[l] *= x`, `mul[r+1] *= x⁻¹` (the modular inverse), and at the end the prefix **product** of `mul` at `i` is the factor for `a[i]`. The proof is the same with products instead of sums. With `x = 0` there is no inverse, so the stop mark cannot undo it, just like `max`.
+</Hint>
+
+5. Updates and questions "what is `a[k]` now?" alternate, `n, q ≤ 2·10^5`. What do you use?
+
+<Hint title="Answer">
+The same difference array inside a Fenwick tree: range add = two point updates, `a[k]` = prefix sum of `diff`. `O(log n)` each (CSES *Range Update Queries*).
+</Hint>
+
+## What To Remember In A Contest
+
+<Aside type="tip" title="Difference arrays: contest card">
+
+**Recognition cues:** "add `x` to all elements from `l` to `r`" many times; "after all operations print..."; "how many points are covered by at least `k` segments"; "each day in `[l, r]` gets..."
+
+**Core to know by heart:**
+
+```cpp
+vector<long long> diff(n + 1, 0);
+for (auto [l, r, x] : updates) {   // 0-based, inclusive
+    diff[l] += x;
+    diff[r + 1] -= x;
+}
+long long running = 0;
+for (int i = 0; i < n; ++i) {
+    running += diff[i];
+    a[i] = running;                // a[i] = diff[0] + ... + diff[i]
+}
+```
+
+**Before submitting:**
+
+- `diff` size `n + 1` (or max coordinate `+ 2` with 1-based coordinates);
+- 1-based input converted once;
+- `long long` for `diff` and `running`;
+- no question asked between updates (otherwise Fenwick);
+- multi-test: reset `diff` for every test case;
+- fast I/O for $2 \cdot 10^5$ lines.
+
+**Limits:** `n, q ≤ 10^7` is fine with `O(n + q)`; the brute force `O(n·q)` stops at about `n = q = 10^4`.
+
+**Tiny tests:** `n = 1`; a range `[0, n-1]`; a range `[n-1, n-1]`; `l = r`; two updates that cancel.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.** (1) 5 min: read Karen and Coffee, let students estimate the brute force ($4 \cdot 10^{10}$). (2) 10 min: on the board, a row of 6 zeros; apply "+2 on [1,3]" by brute force, then ask "which differences between neighbours changed?" Students find only two. (3) 10 min: run the worked example (three updates, then the rebuild table), one student per cell. (4) 10 min: the invariant table (the five cases for `i`), and the telescoping sum. (5) 5 min: mistakes 1-3 as "find the bug" on the board. (6) 5 min: the online question (Self-Check 5) as the bridge to Fenwick trees.
+
+**90-minute version:** add the 2D variant with the four corners (draw the rectangle and shade what each corner turns on), and code Karen and Coffee together, including the stress loop with the injected bug `diff[r] -= 1`.
+
+**Questions to ask:** "Does the order of updates matter?" (no: marks add up). "What if the update is 'set to `x`'?" (it cannot be undone: no endpoint trick). "Why is `diff[3] = 3` in the example when no update adds `3`?" (one update ends there, another starts).
+
+**Homework:** Karen and Coffee, Little Girl and Maximum Sum, Greg and Array; stronger students: Constant Palindrome Sum.
+
+**Typical mistakes:** `diff[r]` instead of `diff[r + 1]`; `diff` of size `n`; forgetting to convert 1-based input; adding the initial array twice; rebuilding inside the update loop.
+</TeacherNote>
+
+## References, Next Steps And Related Topics
+
+**References (cross-checked):**
+
+- VNOI Wiki: [Mảng cộng dồn và mảng hiệu](https://wiki.vnoi.info/algo/data-structures/prefix-sum-and-difference-array): the five-case argument for which differences change, Karen and Coffee, 2D and 3D difference arrays.
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Section 9.4 "Range updates": the difference array and its Fenwick-tree version.
+- [USACO Guide: More on Prefix Sums](https://usaco.guide/silver/more-prefix-sums) (difference arrays, 2D).
+- [OI Wiki: Prefix Sum And Adjacent Difference](https://en.oi-wiki.org/basic/prefix-sum/).
+- cppreference: [`std::adjacent_difference`](https://en.cppreference.com/w/cpp/algorithm/adjacent_difference) and [`std::partial_sum`](https://en.cppreference.com/w/cpp/algorithm/partial_sum), the standard-library forms of "difference" and "prefix sum".
+- Template: [difference-array.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/difference-array.cpp).
+
+**Repo anchors:**
 
 - [Difference arrays ladder](../../../../practice/ladders/foundations/difference-arrays/)
 - [Range Update Queries](../../../../practice/ladders/foundations/difference-arrays/rangeupdatequeries/)
+- [Foundations cheatsheet](../../../../notebook/foundations-cheatsheet/)
 
-## Related Topics
+**What to learn next:**
 
-- [Prefix Sums](../prefix-sums/)
-- [Fenwick Tree](../../../data-structures/fenwick-tree/)
-- [Segment Tree](../../../data-structures/segment-tree/)
-- [Offline Tricks](../../../data-structures/offline-tricks/)
+- [Fenwick Tree](../../../data-structures/fenwick-tree/): the same difference array, online.
+- [Segment Tree](../../../data-structures/segment-tree/) and [Lazy Segment Tree](../../../data-structures/lazy-segment-tree/): range add with range queries.
+- [Offline Tricks](../../../data-structures/offline-tricks/): more ways to exploit "all updates are known in advance".
+- [Sweep Line](../../../geometry/sweep-line/): events sorted by coordinate, the general form of the event view.
+
+**Related topics:** [Prefix Sums](../prefix-sums/), [Two Pointers](../two-pointers/).

@@ -1,231 +1,626 @@
 ---
 title: "Bit Tricks"
-description: "Bit tricks are the bridge between ordinary integer programming and the moment a problem starts treating one integer as a packed set of boolean states."
+description: "Read one integer as a set of small items: bit i says whether item i is chosen. Covers the bit operators, lowbit, popcount, looping over all subsets and all submasks, and the overflow and precedence traps."
 level: 0
+difficulty: intro
+estimatedMinutes: 75
+templates:
+  - templates/foundations/bit-tricks.cpp
 prerequisites:
   - topics/foundations/cpp-language
-  - topics/foundations/reasoning
-  - topics/dp/bitmask-dp
-  - topics/dp/bit-parallelism
-  - topics/dp/sos-dp
-  - topics/dp/fwht-subset-convolution
-  - topics/data-structures/binary-trie-xor
-  - topics/math/xor-basis
+review:
+  status: reviewed
+  date: "2026-12-01"
+  notes: "Rewrote to the 17-section standard around one motivating problem (CSES 1623 Apple Division). Removed six prerequisites of level 1-3 (bitmask DP, SOS, FWHT, binary trie, xor basis, bit-parallelism) that a level-0 page cannot require; they are now 'next steps'. Added real proofs (mask/subset bijection, lowbit via two's complement, the submask step lemma, the 3^n count) with a counterexample, recomputed figures, a limits table, a new template templates/foundations/bit-tricks.cpp with a stress test, the full Apple Division solution with brute force, generator and 4 sample tests, bug snippets with exposing tests, a 3-tier ladder, a contest checklist and lesson plans. No interactive visualizer exists: a paper exercise replaces it. Open questions: VNOJ QBSELECT, DGOLD, LQDDIV, DTTUI1 were chosen from the VNOI Wiki bitmask-DP and meet-in-the-middle articles without reading their statements; please confirm tiers and hints. No VNOJ problem fits the easy tier (the VNOI 'Phép toán bit' article lists none)."
 ---
 
-Bit tricks are the bridge between ordinary integer programming and the moment a
-problem starts treating one integer as a packed set of boolean states.
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-This page is not about one single theorem.
+export const W = [1, 4, 7, 2, 3];
+export const BITS = ['bit 4', 'bit 3', 'bit 2', 'bit 1', 'bit 0'];
+export function maskRows(mask) {
+	const bits = [4, 3, 2, 1, 0].map((i) => (mask >> i) & 1);
+	return [bits, W];
+}
+export function maskCols(mask, mark = 'done') {
+	const m = {};
+	[4, 3, 2, 1, 0].forEach((i, c) => {
+		m[c] = (mask >> i) & 1 ? mark : 'muted';
+	});
+	return m;
+}
 
-It is the "learn to read bits as structure" bridge before you branch into:
+*15-minute route: [At A Glance](#at-a-glance) → [Motivating Problem](#motivating-problem) → [Worked Example](#worked-example) → [Implementation](#implementation) → [Practice](#practice-ladder)*
 
-- bitmask DP
-- xor basis
-- SOS / FWHT
-- binary tries
-- bitset-packed reachability
+An `int` is 32 yes/no switches stored side by side. Most of the time we read it as a number. Bit tricks start
+when we read it as a **set**: bit `i` is `1` exactly when item `i` is chosen.
+
+With that reading, "try every way to choose items" becomes "count from `0` to `2^n - 1`", and set operations
+(union, intersection, "is it a subset?") become one machine instruction each.
 
 ## At A Glance
 
-- **Use when:** parity, powers of two, bitmasks, subset iteration, xor, or one bounded boolean universe is the real state
-- **Core worldview:** an integer can act as a compact vector of boolean flags, not just as an arithmetic value
-- **Main tools:** shifts, masks, `&`, `|`, `^`, `~`, `__builtin_popcount`, `lowbit`, subset iteration
-- **Typical complexity:** `O(1)` per primitive operation, or `O(2^k)` / `O(k 2^k)` when the real state is one `k`-bit mask
-- **Main trap:** treating bit operations as syntax trivia instead of defining what each bit actually means
+- **Use when:** the state is "which of `n` small items are chosen" with `n` up to about 20 (sometimes 25); the statement asks about xor, parity, powers of two, or subsets of a small set.
+- **Key idea:** the integers `0, 1, ..., 2^n - 1` are exactly the `2^n` subsets of `{0, ..., n-1}`: bit `i` of `mask` is `1` when item `i` is in the subset. Set operations are bit operations: `|` is union, `&` is intersection, `^` is symmetric difference.
+- **Complexity:** `O(1)` per bit operation. Looping over all subsets: `O(2^n)` masks, `O(n·2^n)` if each one is summed bit by bit, `O(2^n)` with the lowbit recurrence. Every submask of every mask: `O(3^n)`.
+- **Template:** [bit-tricks.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/bit-tricks.cpp) (single-bit helpers, `lowbit`, `popcount`, `subset_sums`, `for_each_submask`).
+- **Strong cues:** "`n ≤ 20`", "divide into two groups", "choose some of the items", "every combination of switches", "xor of", "odd number of", "power of two".
+- **Anti-cues:** `n` around 40 (use [meet in the middle](../../advanced/meet-in-the-middle/), which still uses masks for each half); `n` in the thousands (bits will not save an exponential search: look for DP or greedy); the statement mentions binary only for output format.
+- **Main trap:** `1 << i` overflows `int` when `i ≥ 31`; `&`, `|`, `^` bind more weakly than `==`, so `x & 1 == 0` means `x & (1 == 0)`.
 
-Strong contest signals:
+## Quick Recap Of Prerequisites
 
-- the state is "which elements are chosen?"
-- `n` is small enough that a subset mask is viable
-- the statement asks about xor, parity, powers of two, or subset relations
-- you need to encode many yes/no flags inside one compact state
+From [C++ Language For Contests](../cpp-language/):
 
-Strong anti-cues:
+- `int` has 32 bits and holds values up to about $2.1 \cdot 10^9$; `long long` has 64 bits and holds up to about $9.2 \cdot 10^{18}$. Sums of many values near $10^9$ need `long long`.
+- Signed overflow is **undefined behaviour**: the compiler may do anything, and sanitizers report it.
+- A number is written in binary with digit `i` worth $2^i$, counted from the right starting at `0`: $13 = 1101_2 = 8 + 4 + 1$.
 
-- the real bottleneck is still arrays, sorting, or prefix sums
-- the mask would need hundreds of bits and there is no bitset packing trick to save it
-- the statement only mentions binary representation, but the clean invariant is not bitwise at all
+From counting: a set with `n` elements has $2^n$ subsets, because each element is independently in or out.
 
-## Prerequisites
+## Motivating Problem
 
-- [C++ Language For Contests](../cpp-language/)
-- [Reasoning And Implementation Discipline](../reasoning/)
+**CSES 1623 - Apple Division.** There are `n` apples with weights `p_1, ..., p_n`. Divide them into two groups
+so that the difference between the total weights of the groups is as small as possible. Print that minimum difference.
+Limits: $1 \le n \le 20$, $1 \le p_i \le 10^9$. A group may be empty.
 
-Helpful neighboring topics:
-
-- [Bitmask DP](../../dp/bitmask-dp/)
-- [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/)
-- [SOS DP](../../dp/sos-dp/)
-- [FWHT / XOR Convolution / Subset Convolution](../../dp/fwht-subset-convolution/)
-- [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/)
-- [XOR Basis / Linear Basis](../../math/xor-basis/)
-
-## Problem Model And Notation
-
-The default mental model is:
-
-- bit `i` of mask `m` tells you whether feature `i` is present
-- the whole integer is one compact state
-
-Common meanings:
-
-- subset mask over `k` items
-- parity or on/off flags
-- set of visited small states
-- xor value or binary trie path
-
-If bit `i` is set, we write:
+Sample input:
 
 ```text
-m >> i & 1 = 1
+5
+3 2 7 4 1
 ```
 
-and if we want to turn it on:
+Sample output:
 
 ```text
-m |= 1 << i
+1
 ```
 
-The important part is not the syntax.
+For example, `{2, 7}` weighs `9` and `{3, 4, 1}` weighs `8`. The total is `17`, which is odd, so `0` is impossible and `1` is optimal.
 
-It is deciding what each bit means before you start mutating the mask.
+## From Brute Force To The Idea
 
-## From Brute Force To The Right Idea
+### First attempts
 
-### Brute Force: Track Booleans Separately
+**Try every order.** Line the apples up in every order and cut the line somewhere. That certainly finds the best split,
+but $20! \approx 2.4 \cdot 10^{18}$ orders is hopeless.
 
-A beginner often stores:
+**Greedy.** Sort the apples from heaviest to lightest and always put the next apple into the lighter group.
+On `3 3 2 2 2` this gives `3+2+2 = 7` against `3+2 = 5`, difference `2`. The best split is `{3, 3}` against `{2, 2, 2}`, difference `0`.
+Greedy is fast but wrong.
 
-- one boolean array
-- one vector of chosen indices
-- one set for membership
+### Count what really matters
 
-even when the whole state has only `k <= 20` binary decisions.
+The order inside a group does not matter. A split is fully described by answering, for each apple, "is it in group A?".
+That is `n` yes/no answers, so there are only $2^n$ splits: $2^{20} = 1\,048\,576$.
+Summing one split costs `n` additions, so all splits cost $20 \cdot 2^{20} \approx 2.1 \cdot 10^7$ steps, far below a second.
 
-That can be fine for readability, but once:
+### The observation: an integer is a list of yes/no answers
 
-- you need hashing or memoization
-- you need to compare many states quickly
-- or the transition is "toggle / add / remove one element"
+We need a way to list all $2^n$ answer patterns. Recursion ("apple `i` goes left or right") works.
+A shorter way is to **count**: write the integer `mask` in binary with `n` digits, and let digit `i` answer the question for apple `i`.
+As `mask` runs over `0, 1, ..., 2^n - 1`, it runs over every pattern exactly once.
 
-the packed-mask model becomes the clean representation.
-
-### The First Shift: State Compression
-
-If the only information that matters is a collection of yes/no decisions, a
-mask gives you:
-
-- one integer state
-- `O(1)` bit tests and updates
-- cheap copying and hashing
-
-That is why so many subset problems start with:
-
-```text
-dp[mask]
+```cpp
+for (int mask = 0; mask < (1 << n); ++mask)      // every subset
+    for (int i = 0; i < n; ++i)
+        if ((mask >> i) & 1) { /* apple i is in group A */ }
 ```
 
-instead of a more verbose state object.
+### The vocabulary
 
-### The Second Shift: Arithmetic And Set Logic Split Apart
+Take `a = 12 = 1100₂` and `b = 10 = 1010₂` (4 bits shown):
 
-Once bits encode membership, different operations mean different combinatorial
-things:
+| expression | result | meaning as sets |
+| --- | --- | --- |
+| `a & b` | `1000₂` = 8 | intersection |
+| `a \| b` | `1110₂` = 14 | union |
+| `a ^ b` | `0110₂` = 6 | in exactly one |
+| `a & ~b` | `0100₂` = 4 | `a` minus `b` |
+| `(a >> 2) & 1` | 1 | is item 2 in `a`? |
+| `a \| (1 << 0)` | `1101₂` = 13 | add item 0 |
+| `a & -a` | `0100₂` = 4 | lowest item (lowbit) |
+| `a & (a - 1)` | `1000₂` = 8 | drop the lowest item |
+| `popcount(a)` | 2 | number of items |
+| `ctz(a)` | 2 | index of lowest item |
 
-- `mask | other` means union of flags
-- `mask & other` means intersection of flags
-- `mask ^ other` means symmetric difference / xor logic
-- `mask & -mask` isolates the least-significant set bit
+`popcount` and `ctz` stand for the GCC built-ins `__builtin_popcount` and `__builtin_ctz` ("count trailing zeros").
 
-This is the point where bit tricks stop being "micro-optimizations" and become
-state algebra.
+`b` is a subset of `a` exactly when `(a & b) == b`. Here `(12 & 10) == 8`, not `10`: item 1 is in `b` but not in `a`.
 
-## Core Invariants And Why They Work
+## Worked Example
 
-### 1. Each Bit Needs A Stable Meaning
+The sample `p = [3, 2, 7, 4, 1]` with 0-based apples: apple `i` is bit `i`. In each figure the columns are written
+like a binary number, bit 4 on the left and bit 0 on the right; the second row is the weight of that apple.
+The total weight is `17`, and a split with group A of weight `a` has difference $|17 - 2a|$.
 
-The most important invariant is:
+<Legend lang="en" items={[{ mark: 'done', label: 'in group A (bit is 1)' }, { mark: 'muted', label: 'in group B (bit is 0)' }, { mark: 'active', label: 'the lowest set bit' }]} />
 
-- bit `i` always means the same feature everywhere in the solution
+**Step 1: reading a mask.** `mask = 5 = 00101₂` has bits 0 and 2, so group A is `{3, 7}` with weight `10`. Difference $|17 - 20| = 3$.
 
-If the mapping from bit position to semantic feature drifts, the code becomes
-impossible to reason about.
+<Matrix rows={maskRows(5)} rowHeaders={['mask', 'w']} colHeaders={BITS} colMarks={maskCols(5)} title="mask = 5 = 00101₂ → A = {3, 7}, a = 10" />
 
-### 2. Lowbit Is A Structural Tool
+What to notice: bit 0 is the **rightmost** column. Reading the binary string left to right gives the apples in reverse order.
 
-For a nonzero integer `x`,
+**Step 2: a better mask.** `mask = 6 = 00110₂` has bits 1 and 2: group A is `{2, 7}`, weight `9`, difference $|17 - 18| = 1$.
 
-```text
-x & -x
+<Matrix rows={maskRows(6)} rowHeaders={['mask', 'w']} colHeaders={BITS} colMarks={maskCols(6)} title="mask = 6 = 00110₂ → A = {2, 7}, a = 9" />
+
+What to notice: going from mask 5 to mask 6 is "+1" on the counter, but it changed two apples (bit 0 off, bit 1 on). Counting does not visit splits in any "nearby" order, and it does not need to.
+
+**Step 3: all 32 masks.** The loop tries every mask. Exactly four of them reach difference `1`:
+
+| mask | binary | group A | `a` | difference |
+| --- | --- | --- | --- | --- |
+| 6 | `00110` | 2, 7 | 9 | 1 |
+| 11 | `01011` | 3, 2, 4 | 9 | 1 |
+| 20 | `10100` | 7, 1 | 8 | 1 |
+| 25 | `11001` | 3, 4, 1 | 8 | 1 |
+
+What to notice: $6 + 25 = 31 = 11111_2$ and $11 + 20 = 31$. Each pair is a mask and its **complement** `mask ^ 31`: the same split with the groups swapped. Every split is counted twice; we will use that later.
+
+**Step 4: the lowbit step.** Summing bit by bit costs `n` per mask. The template instead reuses a smaller mask.
+For `mask = 22 = 10110₂`, the lowest set bit is `22 & -22 = 2 = 00010₂` (bit 1). Remove it: `22 ^ 2 = 20 = 10100₂`, whose sum `7 + 1 = 8` is already known. So `sum[22] = sum[20] + w[1] = 8 + 2 = 10`.
+
+<Matrix rows={maskRows(22)} rowHeaders={['mask', 'w']} colHeaders={BITS} colMarks={{ ...maskCols(22), 3: 'active' }} title="sum[22] = sum[20] + w[1] = 8 + 2 = 10" />
+
+What to notice: `20 < 22`, so a loop that goes upward over masks has always computed `sum[20]` before it needs it. One addition per mask: $O(2^n)$ instead of $O(n \cdot 2^n)$.
+
+**Step 5: all submasks of one mask.** Sometimes we need every subset of a given set, not of everything. For `mask = 11 = 1011₂`, the loop `sub = (sub - 1) & mask` starting at `11` visits:
+
+<Matrix
+	rows={[[1, 0, 1, 1], [1, 0, 1, 0], [1, 0, 0, 1], [1, 0, 0, 0], [0, 0, 1, 1], [0, 0, 1, 0], [0, 0, 0, 1], [0, 0, 0, 0]]}
+	rowHeaders={[11, 10, 9, 8, 3, 2, 1, 0]}
+	colHeaders={['bit 3', 'bit 2', 'bit 1', 'bit 0']}
+	colMarks={{ 1: 'muted' }}
+	title="submasks of 11 = 1011₂, in loop order"
+/>
+
+What to notice: 8 = $2^3$ rows, because `11` has 3 set bits; bit 2 (faded column) is never `1`. The values go strictly down, so the loop ends after `0`.
+
+## Guided Exercise
+
+There is no interactive visualizer for this page; use paper. Same weights `p = [3, 2, 7, 4, 1]`.
+
+1. Write `mask = 19` in 5-bit binary. Predict group A, its weight and the difference. Then check below.
+2. Predict `lowbit(19)` and which smaller mask the lowbit step reuses.
+3. List the submasks of `6 = 0110₂` in the order the loop visits them, and say how many there are before you list them.
+
+<Hint title="Check 1 and 2">
+`19 = 10011₂`: bits 0, 1, 4, so A = `{3, 2, 1}`, weight `6`, difference $|17 - 12| = 5$.
+`lowbit(19) = 1` (bit 0), so `sum[19] = sum[18] + w[0]`, and `18 = 10010₂` gives `{2, 1}` with sum `3`: `3 + 3 = 6`. ✓
+</Hint>
+
+<Hint title="Check 3">
+`6` has 2 set bits, so $2^2 = 4$ submasks: `6, 4, 2, 0` (`6 → (5 & 6) = 4 → (3 & 6) = 2 → (1 & 6) = 0`).
+</Hint>
+
+## Why It Works
+
+### Masks and subsets are the same thing
+
+**Lemma 1.** The map "`mask` ↦ the set of positions `i` with bit `i` equal to `1`" is a bijection between the integers $0, 1, \dots, 2^n - 1$ and the subsets of $\{0, \dots, n-1\}$.
+
+*Proof.* Every integer in $[0, 2^n)$ has exactly one binary representation with `n` digits (base-2 positional notation is unique). A set $S$ corresponds back to $\sum_{i \in S} 2^i$, which is in $[0, 2^n)$ because $\sum_{i<n} 2^i = 2^n - 1$. The two maps undo each other. ∎
+
+**Corollary (Apple Division is correct).** A split is determined by group A, so the splits are exactly the subsets, and by Lemma 1 the loop over `mask` visits each of them once. Taking the minimum of $|T - 2a|$ over all masks is the minimum over all splits ($T$ = total weight, $a$ = weight of A).
+
+### Why x & -x is the lowest set bit
+
+**Lemma 2.** For $x \ne 0$, `x & -x` equals $2^t$ where `t` is the index of the lowest set bit of `x`.
+
+*Proof.* Write `x` in binary as `P 1 0...0`: some prefix `P`, then the lowest `1`, then `t` zeros. Computers store `-x` in **two's complement**: `-x = ~x + 1`. Now `~x = (~P) 0 1...1`, and adding `1` turns the `t` trailing ones into zeros and the `0` into a `1`, with no carry beyond it: `-x = (~P) 1 0...0`. In `x & -x` the prefix gives `P & ~P = 0`, the middle bit gives `1 & 1 = 1`, and the tail gives zeros. ∎
+
+For `unsigned` types `-x` is defined as $2^{64} - x$, which has the same bits, so the template uses `unsigned long long`. For a signed `int`, `-x` overflows when `x` is $-2^{31}$.
+
+The same argument shows that `x & (x - 1)` **clears** the lowest set bit: `x - 1 = P 0 1...1`, and the AND keeps `P` only.
+
+**Correctness of `subset_sums`.** Let `low = lowbit(mask)` for `mask > 0`. Then `mask ^ low` is `mask` without its lowest item, so `mask` is the disjoint union of `mask ^ low` and that item, and `sum[mask] = sum[mask ^ low] + w[that item]`. Since `mask ^ low < mask`, the upward loop has already computed it (induction on `mask`, base `sum[0] = 0`).
+
+### Why the submask loop visits every submask once
+
+**Lemma 3.** Let `sub` be a nonzero submask of `M`. Then `(sub - 1) & M` is the **largest** submask of `M` that is smaller than `sub`.
+
+*Proof.* Let `j` be the lowest set bit of `sub`. Then `sub - 1` equals `sub` with bit `j` cleared and bits `0..j-1` set. After `& M`: above `j` it agrees with `sub` (because `sub ⊆ M`), bit `j` is `0`, and below `j` it has all the bits of `M`. Any submask `t` of `M` with `t < sub` first differs from `sub`, looking from the top, at some bit `b` where `sub` has `1` and `t` has `0`. The largest such `t` for a fixed `b` takes all bits of `M` below `b`. A smaller `b` gives a larger `t`, and the smallest possible `b` is `j`. That `t` is exactly `(sub - 1) & M`. ∎
+
+So the loop starting at `M` lists all submasks in decreasing order without skipping any, and stops after `0`. It makes $2^{\text{popcount}(M)}$ calls.
+
+**Theorem (the $3^n$ bound).** Looping over every mask `M` of `n` bits and every submask of `M` takes $\sum_M 2^{\text{popcount}(M)} = \sum_{k=0}^{n} \binom{n}{k} 2^k = (1 + 2)^n = 3^n$ steps, by the binomial theorem. Intuition: each bit is in one of 3 states: not in `M`; in `M` but not in `sub`; in both.
+
+### Counterexample: drop the & M and it breaks
+
+Without `& M` the loop is just `sub = sub - 1`. From `11 = 1011₂` it visits `11, 10, 9, 8, 7`, and `7 = 0111₂` contains bit 2, which is **not** in `11`. Lemma 3 used `& M` to force the bits below `j` back inside `M`.
+
+Dropping the `if (sub == 0) break` and writing `sub >= 0` as the loop condition also breaks: `(0 - 1) & M = M`, so the loop restarts forever.
+
+## Complexity And Practical Limits
+
+Here `n` is the number of items (bits). A modern judge does roughly $10^8$ to $10^9$ simple operations per second.
+
+| `n` | 2ⁿ | n·2ⁿ | 3ⁿ |
+| --- | --- | --- | --- |
+| 10 | 1024 ✓ | 10240 ✓ | 59049 ✓ |
+| 15 | 32768 ✓ | 4.9·10⁵ ✓ | 1.4·10⁷ ✓ |
+| 20 | 1.0·10⁶ ✓ | 2.1·10⁷ ✓ | 3.5·10⁹ ✗ |
+| 25 | 3.4·10⁷ ✓ | 8.4·10⁸ ? | 8.5·10¹¹ ✗ |
+| 30 | 1.1·10⁹ ✗ | 3.2·10¹⁰ ✗ | 2.1·10¹⁴ ✗ |
+| 40 | 1.1·10¹² ✗ | 4.4·10¹³ ✗ | 1.2·10¹⁹ ✗ |
+
+✓ fits in 1 second, ? risky (depends on the constant), ✗ too slow. At `n = 40`, use meet in the middle: two halves of $2^{20}$.
+
+Memory: a `long long` array indexed by mask has $2^n$ cells, so $8 \cdot 2^n$ bytes: 8 MiB for `n = 20`, 256 MiB for `n = 25` (usually too much).
+
+For Apple Division ($n \le 20$) the plain $O(n \cdot 2^n)$ loop is about $2.1 \cdot 10^7$ steps with no extra memory. The other two "algorithms" from the brute-force section: $20!$ orders is $2.4 \cdot 10^{18}$ (impossible), and greedy is fast but wrong.
+
+## Implementation
+
+### The template
+
+<CodeFromFile path="templates/foundations/bit-tricks.cpp" mark="22-25,29,39-42,49-52" />
+
+Block by block:
+
+- **Lines 22-25, single bits.** Every shift uses `1ULL`, so `i` may be anything from `0` to `63`. `(m >> i) & 1` reads bit `i`; `|` sets it, `& ~` clears it, `^` flips it.
+- **Line 29, lowbit.** `m & -m` on an `unsigned long long` (Lemma 2). `popcount` and `lowest_index` wrap the GCC built-ins with the `ll` suffix, so they read all 64 bits; `__builtin_ctzll(0)` is undefined, so `lowest_index` needs `m != 0`.
+- **Lines 39-42, `subset_sums`.** One addition per mask, reusing the mask without its lowest bit (Worked Example step 4). The result has $2^k$ cells: keep `k` at most about 23.
+- **Lines 49-52, `for_each_submask`.** The loop of Lemma 3. The `break` after visiting `0` is what stops it; `sub` is unsigned, so there is no `sub >= 0` condition to get wrong.
+
+Usage patterns:
+
+```cpp
+// every subset of n items, with its sum, in O(2^n)
+vector<long long> s = subset_sums(w);
+for (u64 mask = 0; mask < s.size(); ++mask) { /* s[mask] */ }
+
+// every item in a set, lowest first
+for (u64 m = mask; m; m &= m - 1) { int i = lowest_index(m); /* ... */ }
+
+// complement inside n bits (~mask alone also turns on bits n..63)
+u64 rest = ~mask & ((1ULL << n) - 1);
 ```
 
-isolates the least-significant set bit.
+The stress test `bit-tricks.test.cpp` checks every helper against a direct loop on random 64-bit values (including bits 40 and 63), `subset_sums` against the definition for `k = 0..12` and values up to $10^9$, and that `for_each_submask` visits exactly the submasks of every 10-bit mask once, in decreasing order, with $3^4 = 81$ calls in total over 4 bits.
 
-That is useful because:
+### Full solution of the motivating problem
 
-- it extracts one chosen element
-- it supports Fenwick intuition
-- it lets you peel bits one by one
+<CodeFromFile path="solutions/foundations/bit-tricks/appledivision.cpp" mark="21-27" />
 
-### 3. Subset Iteration Has Its Own Standard Loop
+`best` starts at `total`, which is the answer for `mask = 0` (all apples in group B). `a` and `total` are `long long`: 20 weights of $10^9$ sum to $2 \cdot 10^{10}$, and `2 * a` must not overflow either. `1 << n` is safe as an `int` because $n \le 20$.
 
-To iterate over all submasks `sub` of `mask`:
+## Variants
 
-```text
-for (int sub = mask; ; sub = (sub - 1) & mask) { ... }
+### Use the symmetry: half the masks
+
+`mask` and `mask ^ (2^n - 1)` describe the same split with the groups swapped (Worked Example step 3). So it is enough to loop over masks where apple `n - 1` is in group B, that is `mask < (1 << (n - 1))`. Same answer, half the work. (Careful with `n = 1`: then the loop only tries `mask = 0`, which is still correct.)
+
+### Subset sums in O(2^n)
+
+Replace the inner `for i` loop by `subset_sums` from the template. For `n = 20` this is $10^6$ additions instead of $2.1 \cdot 10^7$, at the cost of 8 MiB of memory. Useful when the per-mask work is the bottleneck, for example when there are several test cases.
+
+### Every submask of every mask, O(3^n)
+
+"For each set `S`, combine it with each subset `T ⊆ S`" (partitions, assigning groups, the start of [bitmask DP](../../dp/bitmask-dp/)). Use two nested loops: masks, then `for_each_submask`. Fine up to $n \approx 16$ ($3^{16} \approx 4.3 \cdot 10^7$).
+
+### Iterate only the set bits
+
+`for (m = mask; m; m &= m - 1)` visits each set bit once, lowest first: `popcount(mask)` steps instead of `n`. The same "peel the lowest bit" move drives the [Fenwick tree](../../data-structures/fenwick-tree/).
+
+### Xor and parity
+
+`^` is addition without carry, bit by bit. `x ^ x = 0` and `x ^ 0 = x`, so xor-ing a list cancels every value that appears an even number of times. Parity questions ("is the number of switched-on lamps odd?") become `__builtin_popcount(mask) & 1`.
+
+### Variant chooser
+
+| situation | what to use |
+| --- | --- |
+| `n ≤ 20`, try every subset | mask loop, $O(n 2^n)$ |
+| same, many test cases or `n` up to 23 | `subset_sums`, $O(2^n)$ |
+| for each set, each subset of it | submask loop, $O(3^n)$, `n ≤ 16` |
+| `n` up to 40 | [meet in the middle](../../advanced/meet-in-the-middle/) (masks on each half) |
+| best value over subsets with a "last item" | [bitmask DP](../../dp/bitmask-dp/) |
+| many bits (thousands) at once | [bitset](../../dp/bit-parallelism/) |
+
+## Common Mistakes
+
+Each mistake comes with a tiny test that exposes it.
+
+**1. `1 << i` in `int`.**
+
+```cpp
+long long m = 1 << 40;        // WRONG: 1 is an int, the shift overflows first
 ```
 
-This works because subtracting `1` flips the suffix in binary, and `& mask`
-forces the result back inside the subset lattice.
+Test: print `m`; expected `1099511627776`. With `int` the shift is undefined behaviour: the compiler warns, sanitizers report it, and the printed value is not $2^{40}$. Fix: `1LL << 40` or `1ULL << 40`.
 
-That loop is a contest primitive, not an optional trick.
+**2. Precedence of `&`.**
 
-### 4. Packed Bits Are Still About Complexity
+```cpp
+if (x & 1 == 0) cout << "even\n";   // WRONG: means x & (1 == 0), i.e. x & 0
+```
 
-Using bits does not magically save an exponential algorithm.
+Test: `x = 4`; expected `even`, prints nothing. `==` binds more tightly than `&`, `|`, `^`. Fix: `if ((x & 1) == 0)`. Always parenthesize bit expressions.
 
-It only helps when the true state width is already small enough, or when
-machine-word packing gives you real constant-factor wins.
+**3. Summing in `int`.**
 
-That is why this bridge page naturally hands off either to:
+```cpp
+int a = 0;                     // WRONG: 20 apples of 1e9 do not fit
+for (int i = 0; i < n; ++i) if ((mask >> i) & 1) a += p[i];
+```
 
-- [Bitmask DP](../../dp/bitmask-dp/) for exact subset-state search
-- [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/) for machine-word packing
+Test: `2` / `1000000000 1000000000`; expected `0`. With `int`, `a` reaches $2 \cdot 10^9$ for the mask with both apples and overflows (the limit is about $2.147 \cdot 10^9$, and `2 * a` overflows even sooner). Fix: `long long` for `a`, `total` and the difference.
 
-## Variant Chooser
+**4. Missing the empty submask, or looping forever.**
 
-### Stay On This Page When
+```cpp
+for (int s = mask; s > 0; s = (s - 1) & mask) cnt++;   // WRONG: never visits s = 0
+for (int s = mask; s >= 0; s = (s - 1) & mask) cnt++;  // WRONG: (0 - 1) & mask == mask, never stops
+```
 
-- the main need is bit vocabulary, subset iteration, parity, xor, or powers of two
+Test: `mask = 7`; expected `8` subsets, the first loop counts `7`, the second never ends. Fix: the `for (;;) { ...; if (s == 0) break; }` form of the template.
 
-### Use Bitmask DP When
+**5. `~mask` turns on too many bits.**
 
-- the whole algorithm is really `dp[mask]` or `dp[pos][mask]`
+```cpp
+int rest = ~mask;              // WRONG: also sets bits n..31 (and the sign bit)
+```
 
-### Use Bit-Parallelism When
+Test: `n = 3`, `mask = 5 = 101₂`; expected `2 = 010₂`, gets `-6`. Fix: `~mask & ((1 << n) - 1)`.
 
-- the state width is large, but the operations are shift/OR/AND style over many bits at once
+**6. `__builtin_popcount` on a `long long`.**
 
-### Use SOS / FWHT When
+```cpp
+long long m = 1LL << 40;
+int c = __builtin_popcount(m); // WRONG: the argument is converted to 32-bit unsigned
+```
 
-- the boolean-cube indexing law itself is the hard part
+Test: expected `1`, gets `0`. Fix: `__builtin_popcountll` (and `__builtin_ctzll`, `__builtin_clzll`).
 
-### Use XOR Basis Or Binary Trie When
+## Testing: Generate And Compare
 
-- the object is not a subset-state DP, but xor structure over values in one live set
+The mask loop is short, but a wrong bit test or an `int` passes the sample and fails on the judge. Compare it against an obviously correct slow solution on many small random inputs.
 
-## Repo Anchors And Compare Points
+Files next to the solution of the motivating problem:
 
-- [School Excursion](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/)
-- [Compatible Numbers](../../../practice/ladders/dp/sos-dp/compatiblenumbers/)
-- [Bitwise XOR Convolution](../../../practice/ladders/dp/fwht-subset-convolution/bitwisexorconvolution/)
-- [Vasiliy's Multiset](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/)
-- [XMAX](../../../practice/ladders/math/xor-basis/xmax/)
+- `appledivision.cpp`: the mask loop above;
+- `appledivision.brute.cpp`: recursion "apple `i` goes left or right". It also tries $2^n$ splits, but enumerates them **differently** (no masks), so a bit bug cannot hide in both;
+- `appledivision.gen.py`: `python3 appledivision.gen.py <seed>` prints one random input.
+
+<CodeFromFile path="solutions/foundations/bit-tricks/appledivision.gen.py" mark="12-19" />
+
+The marked lines pick `n = 1` sometimes, `n = 20` sometimes (the largest case), and otherwise `n` between 2 and 10 so a failing test is readable; 30% of the inputs use weights up to $10^9$ to catch `int` overflow.
+
+<CodeFromFile path="solutions/foundations/bit-tricks/appledivision.brute.cpp" />
+
+Stress loop you can run yourself (from the folder `solutions/foundations/bit-tricks/`):
+
+```bash
+g++ -std=c++17 -O2 appledivision.cpp -o sol
+g++ -std=c++17 -O2 appledivision.brute.cpp -o brute
+for i in $(seq 1 500); do
+  python3 appledivision.gen.py $i > in.txt
+  ./sol < in.txt > out1.txt
+  ./brute < in.txt > out2.txt
+  if ! diff -w out1.txt out2.txt > /dev/null; then
+    echo "mismatch on seed $i"; cat in.txt; break
+  fi
+done
+```
+
+The repo runs the same check for 100 seeds with sanitizers: `python3 scripts/run_cpp_tests.py solutions/foundations/bit-tricks`. When bugs were injected, it caught `int a` (overflow, seed 2) and a wrong bit test (seed 1).
+
+A surprise from that experiment: several "bugs" were **not** caught, for example looping only to `1 << (n - 1)`, or skipping apple `n - 1` in the inner loop. They are not bugs: by the symmetry of the Variants section, every split still has a representative. A stress test that passes is evidence, not proof; the proof is the symmetry argument.
+
+**Shrinking a failing test.**
+
+1. Delete apples one at a time while the outputs still differ.
+2. Replace big weights by small ones (`1`, `2`, `3`) while it still fails.
+3. With `n ≤ 4`, print `mask`, `a` and the difference for every mask in your solution and compare with the brute force by hand.
+
+**Edge-case checklist for bit tricks:**
+
+- `n = 1` (answer is the only weight) and `n` at its maximum (here `20`: check time and `1 << n`);
+- all weights equal; one weight larger than all the others together (answer = big − rest);
+- weights of $10^9$ (overflow in `int` sums and in `2 * a`);
+- bit index `≥ 31` anywhere: `1LL` / `1ULL`, `popcountll`;
+- `mask = 0` (empty set): included in the loop? `__builtin_ctz(0)` avoided?
+- several test cases: arrays sized `1 << n` reset or reallocated.
+
+## Practice Ladder
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Apple Division', url: 'https://cses.fi/problemset/task/1623', note: 'the motivating problem: every subset, long long' },
+		{ judge: 'Codeforces', name: '579A - Raising Bacteria', url: 'https://codeforces.com/problemset/problem/579/A', note: 'the answer is a popcount' },
+		{ judge: 'Codeforces', name: '1097B - Petr and a Combination Lock', url: 'https://codeforces.com/problemset/problem/1097/B', note: 'n ≤ 15 signs: bit i chooses + or −' },
+		{ judge: 'AtCoder', name: 'ABC 167 C - Skill Up', url: 'https://atcoder.jp/contests/abc167/tasks/abc167_c', note: 'buy a subset of books, check all skills' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '550B - Preparing Olympiad', url: 'https://codeforces.com/problemset/problem/550/B', note: 'subsets with sum, min, max conditions; popcount ≥ 2' },
+		{ judge: 'AtCoder', name: 'ABC 128 C - Switches', url: 'https://atcoder.jp/contests/abc128/tasks/abc128_c', note: 'parity of switched-on switches per bulb' },
+		{ judge: 'CSES', name: 'Counting Bits', url: 'https://cses.fi/problemset/task/1146', note: 'count set bits of 1..n per bit position, n up to 1e15' },
+		{ judge: 'VNOJ', name: 'QBSELECT (VOI 06)', url: 'https://oj.vnoi.info/problem/qbselect', note: 'masks over a small column as DP states (VNOI Wiki bitmask-DP article)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Meet in the Middle', url: 'https://cses.fi/problemset/task/1628', note: 'n ≤ 40: subset sums of each half, then combine' },
+		{ judge: 'VNOJ', name: 'DTTUI1 - Cái túi 1', url: 'https://oj.vnoi.info/problem/dttui1', note: 'knapsack with N ≤ 40 (VNOI Wiki meet-in-the-middle article)' },
+		{ judge: 'VNOJ', name: 'DGOLD - Chia vàng', url: 'https://oj.vnoi.info/problem/dgold', note: 'dividing gold, listed under meet in the middle' },
+		{ judge: 'VNOJ', name: 'LQDDIV - Phân tập', url: 'https://oj.vnoi.info/problem/lqddiv', note: 'dividing a set, listed under meet in the middle' },
+	]}
+/>
+
+For *Petr and a Combination Lock*:
+
+<Hint n={1}>
+Each rotation is either clockwise or counterclockwise: one yes/no per rotation, at most $2^{15}$ choices.
+</Hint>
+
+<Hint n={2}>
+For each mask, add `a[i]` when bit `i` is set and subtract it otherwise; the answer is YES if some total is divisible by 360.
+</Hint>
+
+For *Preparing Olympiad*:
+
+<Hint n={1}>
+`n ≤ 15`: try every subset. For each mask compute the sum, the minimum and the maximum of the chosen difficulties.
+</Hint>
+
+<Hint n={2}>
+Count the mask when `popcount(mask) ≥ 2`, `l ≤ sum ≤ r` and `max − min ≥ x`.
+</Hint>
+
+For *Counting Bits*:
+
+<Hint n={1}>
+Count bit by bit. Among `0..n`, bit `k` follows the pattern $2^k$ zeros, $2^k$ ones, repeating with period $2^{k+1}$.
+</Hint>
+
+<Hint n={2}>
+Full periods contribute $\lfloor (n+1) / 2^{k+1} \rfloor \cdot 2^k$; the incomplete last period contributes $\max(0, (n+1) \bmod 2^{k+1} - 2^k)$. Use `long long` and `1LL << k`.
+</Hint>
+
+For *VNOJ DTTUI1* (read the statement on VNOJ first):
+
+<Hint n={1}>
+$2^{40}$ is too many, but $2^{20}$ is fine: split the items into two halves and list every subset of each half with the mask loop (total weight, total value).
+</Hint>
+
+<Hint n={2}>
+For each subset of the first half you need the best value among subsets of the second half whose weight still fits. Sort the second half by weight and keep a running maximum of value, then binary search. See [Meet In The Middle](../../advanced/meet-in-the-middle/).
+</Hint>
+
+For *VNOJ DGOLD* and *LQDDIV*: both are listed in the VNOI Wiki meet-in-the-middle article. Read the limits first: if `n ≤ 20`, the Apple Division loop may be enough; if `n` is about 40, split into halves as in DTTUI1.
+
+## Check Yourself
+
+1. What does `x & (x - 1)` compute, and how does it test "is `x` a power of two"?
+
+<Hint title="Answer">
+It clears the lowest set bit of `x` (`12 & 11 = 8`). A positive `x` is a power of two exactly when it has one set bit, i.e. `x > 0 && (x & (x - 1)) == 0`.
+</Hint>
+
+2. How many times does `for_each_submask(22, f)` call `f`? List the arguments.
+
+<Hint title="Answer">
+`22 = 10110₂` has 3 set bits, so $2^3 = 8$ calls: `22, 20, 18, 16, 6, 4, 2, 0`.
+</Hint>
+
+3. Find the bug: this is supposed to count the subsets of `{0, ..., n-1}` with an even number of elements.
+
+```cpp
+int cnt = 0;
+for (int mask = 1; mask < (1 << n); ++mask)
+    if (__builtin_popcount(mask) % 2 == 0) cnt++;
+```
+
+<Hint title="Answer">
+It starts at `mask = 1`, so the empty set (0 elements, even) is missing: for `n = 2` it prints `1` instead of `2`. Start at `0`. The correct count is $2^{n-1}$ for $n \ge 1$.
+</Hint>
+
+4. Is the answer still correct if Apple Division only loops over `mask < (1 << (n - 1))`? Why?
+
+<Hint title="Answer">
+Yes. Every split appears as two masks, `mask` and its complement, and exactly one of them has bit `n - 1` equal to `0`, i.e. is below `1 << (n - 1)`. Both give the same difference $|T - 2a|$, because the complement has weight $T - a$.
+</Hint>
+
+5. In `subset_sums`, why is `sum[mask ^ low]` always ready when `sum[mask]` is computed?
+
+<Hint title="Answer">
+`mask ^ low` is `mask` with one bit cleared, so it is a smaller number, and the loop goes through masks in increasing order.
+</Hint>
+
+6. `long long big = 1 << 35;` What is wrong, and what is the fix?
+
+<Hint title="Answer">
+`1` is an `int`, so the shift happens in 32 bits and overflows (undefined behaviour) before the assignment to `long long`. Write `1LL << 35`.
+</Hint>
+
+## What To Remember In A Contest
+
+<Aside type="tip" title="Bit tricks: contest checklist">
+
+**Recognition cues:** "`n ≤ 20`", "split into two groups", "choose some of", "each switch on or off", "xor", "odd number of", "power of two", "for every subset of".
+
+**Core to know by heart:**
+
+```cpp
+for (int mask = 0; mask < (1 << n); ++mask)          // all subsets
+    for (int i = 0; i < n; ++i)
+        if ((mask >> i) & 1) { /* item i chosen */ }
+x & -x            // lowest set bit (value)
+x & (x - 1)       // remove the lowest set bit
+__builtin_popcountll(x), __builtin_ctzll(x)          // count, lowest index (x != 0)
+for (int s = m; ; s = (s - 1) & m) { /* s */ if (s == 0) break; }   // submasks
+~m & ((1 << n) - 1)                                   // complement in n bits
+```
+
+**Before submitting:**
+
+- shifts of `1` beyond bit 30 use `1LL` / `1ULL`; built-ins on 64-bit values use the `ll` suffix;
+- parentheses around every `&`, `|`, `^` next to `==`, `+`, `<<`;
+- sums over a subset in `long long`;
+- the empty mask `0` included or excluded on purpose;
+- several test cases: reset arrays of size `1 << n`; fast I/O.
+
+**Limits:** $n \le 20$ → $O(n 2^n)$; $n \le 23$ → $O(2^n)$; $n \le 16$ → $O(3^n)$; $n \le 40$ → meet in the middle.
+
+**Tiny tests:** `n = 1`; two equal weights (answer `0`); `n = 20` with all weights $10^9$; `mask = 0`; a bit index of 40.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Apple Division. Ask for a greedy; then show `3 3 2 2 2` breaking it.
+2. (10 min) "What decides a split?" Let students say "for each apple: A or B". Count: $2^{20} \approx 10^6$. Write the numbers `0..7` in binary on the board next to the subsets of `{a, b, c}`.
+3. (10 min) The vocabulary table with `a = 12`, `b = 10`: students compute each row on paper before you reveal it.
+4. (10 min) Worked example steps 1-3 on the sample; ask why each optimal split appears twice.
+5. (10 min) Students code CSES 1623 and test it on the sample and on `2` / `1000000000 1000000000`.
+
+Homework: Raising Bacteria, Petr and a Combination Lock, Skill Up.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Lowbit: prove `x & -x` with the `P 1 0...0` picture; then `x & (x - 1)`.
+7. (10 min) `subset_sums`: compute `sum[22]` from `sum[20]` on the board; ask why the order of the loop is safe.
+8. (15 min) Submasks of `11`: run the loop by hand, then ask "what if we drop `& mask`?" (the loop reaches 7). State the $3^n$ count and the 3-states argument.
+9. (5 min) Stress testing live: change `long long a` to `int a` and run the loop.
+
+Homework: Preparing Olympiad, Switches, Counting Bits; strong students try CSES Meet in the Middle and VNOJ DTTUI1.
+
+Common student mistakes: `1 << i` for `i ≥ 31`; `x & 1 == 0`; `int` sums; reading the binary string left to right as bit 0, 1, 2 (it is the other way round); forgetting the empty subset; `__builtin_popcount` on a `long long`.
+
+Good board question: "Why does counting from 0 to $2^n - 1$ never produce the same subset twice?" (uniqueness of binary representation, Lemma 1).
+</TeacherNote>
+
+## References And Next Steps
+
+- [CP-Algorithms: Bit manipulation](https://cp-algorithms.com/algebra/bit-manipulation.html) and [Enumerating submasks of a bitmask](https://cp-algorithms.com/algebra/all-submasks.html) (the submask loop and the $3^n$ bound).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf) (Laaksonen), Chapter 10 "Bit manipulation": representation, set operations, `__builtin_*` functions.
+- [VNOI Wiki: Phép toán bit](https://wiki.vnoi.info/algo/basic/bitwise-operators) (in Vietnamese): operators, built-ins, set table, submask iteration with the same $3^n$ proof, precedence and overflow notes.
+- [cppreference: operator precedence](https://en.cppreference.com/w/cpp/language/operator_precedence).
+- Template: [bit-tricks.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/bit-tricks.cpp).
+
+Repo anchors:
+
 - [Bit Tricks ladder](../../../practice/ladders/foundations/bit-tricks/)
+- [School Excursion](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/), [Compatible Numbers](../../../practice/ladders/dp/sos-dp/compatiblenumbers/), [Bitwise XOR Convolution](../../../practice/ladders/dp/fwht-subset-convolution/bitwisexorconvolution/), [Vasiliy's Multiset](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/), [XMAX](../../../practice/ladders/math/xor-basis/xmax/)
 
-## Sources
+**What to learn next:** [Meet In The Middle](../../advanced/meet-in-the-middle/) (`n` up to 40), then [Bitmask DP](../../dp/bitmask-dp/) (`dp[mask]`).
 
-- Reference: [CP-Algorithms - Bit manipulation](https://cp-algorithms.com/algebra/bit-manipulation.html)
-- Reference: [Competitive Programmer's Handbook](https://www.cses.fi/book/book.pdf)
-- Practice: [CSES Problem Set](https://cses.fi/problemset/)
+**Related topics:** [Recursion And Backtracking](../recursion-backtracking/) (the other way to list subsets), [Fenwick Tree](../../data-structures/fenwick-tree/) (built on lowbit), [Bit-Parallelism / Bitset](../../dp/bit-parallelism/), [SOS DP](../../dp/sos-dp/), [FWHT / XOR Convolution](../../dp/fwht-subset-convolution/), [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/), [XOR Basis](../../math/xor-basis/).

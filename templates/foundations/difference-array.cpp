@@ -1,39 +1,58 @@
-// Template: difference array
-// Use for many offline range additions followed by one final reconstruction pass.
-// Signal: many range updates, but you only need the final array after all updates finish.
-// Assumes: offline setting; range effects start at l and stop after r.
-// Exposes: one endpoint-update pattern plus one final prefix reconstruction pass.
-// Complexity: O(1) per update, O(n) final rebuild.
-// Main trap: forgetting the r + 1 boundary check or using this when online queries are required.
+// Template: difference array (offline range add, then one rebuild)
+// Use for many range additions when you only need the array after all of them.
+// Signal: "add x to every a[i] with l <= i <= r", many times, then print / scan the final array.
+// Assumes: 0-based a[0..n-1]; diff[i] = a[i] - a[i-1] with a[-1] = 0; diff[n] is a spare cell.
+// Exposes: DifferenceArray with range_add(l, r, x) (0-based, inclusive; l = r + 1 does nothing)
+//          and build(), which returns a[0..n-1] = prefix sums of diff.
+// Complexity: O(1) per range_add, O(n) per build, O(n) memory.
+// Main trap: forgetting the -x at r + 1, or needing values between updates (then use a Fenwick tree).
 // Links:
-//   Topic: topics/foundations/patterns/difference-arrays/README.md
-//   Note: practice/ladders/foundations/difference-arrays/rangeupdatequeries.md
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/difference-arrays/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/difference-arrays/rangeupdatequeries/
 
 #include <iostream>
 #include <vector>
 
 using namespace std;
 
-int main() {
-    int n = 5;
-    vector<long long> diff(n + 1, 0);
+struct DifferenceArray {
+    int n;
+    vector<long long> diff;  // size n + 1: diff[n] absorbs the "-x" of ranges that end at n - 1
 
-    auto range_add = [&](int l, int r, long long delta) {
-        diff[l] += delta;
-        if (r + 1 < n) {
-            diff[r + 1] -= delta;
+    explicit DifferenceArray(int n) : n(n), diff(n + 1, 0) {}
+
+    // Start from a non-zero array a: diff[i] = a[i] - a[i-1].
+    explicit DifferenceArray(const vector<long long> &a) : DifferenceArray(static_cast<int>(a.size())) {
+        for (int i = 0; i < n; ++i) {
+            diff[i] = a[i] - (i > 0 ? a[i - 1] : 0);
         }
-    };
+    }
 
-    range_add(1, 3, 2);
-    range_add(0, 2, 1);
+    void range_add(int l, int r, long long x) {
+        diff[l] += x;      // the effect starts at l
+        diff[r + 1] -= x;  // and stops right after r
+    }
 
-    vector<long long> a(n, 0);
-    long long running = 0;
-    for (int i = 0; i < n; ++i) {
-        running += diff[i];
-        a[i] = running;
-        cout << a[i] << " \n"[i + 1 == n];
+    vector<long long> build() const {
+        vector<long long> a(n);
+        long long running = 0;
+        for (int i = 0; i < n; ++i) {
+            running += diff[i];  // running = diff[0] + ... + diff[i]
+            a[i] = running;
+        }
+        return a;
+    }
+};
+
+int main() {
+    // The worked example on the topic page.
+    DifferenceArray d(6);
+    d.range_add(1, 3, 2);
+    d.range_add(0, 2, 1);
+    d.range_add(3, 5, 4);
+    vector<long long> a = d.build();
+    for (int i = 0; i < 6; ++i) {
+        cout << a[i] << " \n"[i + 1 == 6];
     }
     return 0;
 }

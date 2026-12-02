@@ -1,11 +1,11 @@
 // Problem: Factory Machines
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1620
-// Topic: binary search on answer, monotone feasibility
-// Idea: binary-search the minimum time x such that sum(x / k[i]) >= target.
-// Cap the running sum at target to avoid unnecessary overflow.
+// Topic: binary search on the answer, monotone feasibility
+// Page: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/binary-search/
+// Idea: good(t) = "in t seconds the machines make at least m products" is monotone in t.
+// Keep l bad and r good; the answer is the first good t.
 
-#include <algorithm>
 #include <iostream>
 #include <vector>
 
@@ -16,41 +16,35 @@ int main() {
     cin.tie(nullptr);
 
     int n;
-    long long target;
-    cin >> n >> target;
-
-    vector<long long> machine_time(n);
+    long long m;  // number of products to make
+    cin >> n >> m;
+    vector<long long> k(n);
     long long fastest = 0;
     for (int i = 0; i < n; ++i) {
-        cin >> machine_time[i];
-        if (i == 0 || machine_time[i] < fastest) {
-            fastest = machine_time[i];
-        }
+        cin >> k[i];
+        if (i == 0 || k[i] < fastest) fastest = k[i];
     }
 
-    auto can_make = [&](long long time_limit) {
-        long long produced = 0;
-        for (long long time_per_item : machine_time) {
-            produced += time_limit / time_per_item;
-            if (produced >= target) {
-                return true;
-            }
+    // good(t): can the machines make m products in t seconds?
+    auto good = [&](long long t) {
+        long long made = 0;
+        for (long long ki : k) {
+            made += t / ki;
+            if (made >= m) return true;  // stop early: the sum never overflows
         }
         return false;
     };
 
-    long long lo = 0;
-    long long hi = fastest * target;
-
-    while (lo < hi) {
-        long long mid = lo + (hi - lo) / 2;
-        if (can_make(mid)) {
-            hi = mid;
+    long long l = 0;             // bad: nothing is made in 0 seconds (m >= 1)
+    long long r = fastest * m;   // good: the fastest machine alone makes m products; <= 1e18
+    while (r - l > 1) {
+        long long mid = l + (r - l) / 2;
+        if (good(mid)) {
+            r = mid;
         } else {
-            lo = mid + 1;
+            l = mid;
         }
     }
-
-    cout << lo << '\n';
+    cout << r << '\n';  // first good time
     return 0;
 }
