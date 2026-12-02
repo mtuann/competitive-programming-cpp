@@ -83,17 +83,21 @@ Pilot tooling added along the way: `scripts/migrate_to_astro.py` (MkDocs Markdow
 
 ### Phase 2: Full Content Migration
 
-- [ ] `scripts/migrate_to_astro.py`, which converts:
+- [x] `scripts/migrate_to_astro.py`, which converts:
   - `!!! note "Title"` admonitions to `:::note[Title]` asides
   - `\( \)` / `\[ \]` math to `$` / `$$`
   - relative `README.md` links to routes (a `topics/x/y/README.md` link becomes `/topics/x/y/`)
   - `<details>` and `md_in_html` blocks to MDX-safe markup
   - Mermaid image references to the pre-rendered SVGs
-- [ ] **keep every current URL**: `topics/x/y/README.md` maps to `/topics/x/y/` exactly as `use_directory_urls` does today; add redirects only for pages that genuinely move
-- [ ] sidebar generated from the current `nav:` tree in `mkdocs.yml` (one-time conversion), then maintained in `astro.config.mjs`
-- [ ] point `generate_problem_catalog.py` at the new content directory; keep `--validate-only` and `--check`
-- [ ] link checker in CI (internal: build-time; external: weekly scheduled job)
-- [ ] deploy the Astro site from the branch to a preview, compare page counts and spot-check 30 random pages
+- [x] **keep every current URL**: `topics/x/y/README.md` maps to `/topics/x/y/` exactly as `use_directory_urls` does today; add redirects only for pages that genuinely move
+- [x] sidebar generated from the `nav:` tree in `mkdocs.yml` on every sync (`web/src/generated/sidebar.json`); Vietnamese group labels in `astro.config.mjs`. Becomes hand-maintained at the switchover
+- [ ] point `generate_problem_catalog.py` at the new content directory; keep `--validate-only` and `--check` (not needed until Phase 3: during Phase 2 the generator still writes the MkDocs tree, and the sync converts its output)
+- [x] internal link checker at build time (`starlight-links-validator`; all links valid)
+- [ ] external link checker as a weekly scheduled job
+- [x] compare against the MkDocs build: 768 of 769 routes identical, the last one redirected; per-page word counts match (no page lost content); 44 random pages checked in a headless browser with no errors, broken images, or visible escape artifacts
+- [ ] preview deploy: GitHub Pages hosts one site per repo, so the first public deploy of the Astro site is the Phase 3 switchover (or a separate host if a preview is wanted)
+
+How Phase 2 works: the MkDocs tree stays the source of truth for English. `npm run sync` (run automatically before `dev`, `build`, and `check`) converts all 767 pages into `web/src/content/docs/`; generated pages are listed in `web/src/content/docs/.gitignore` and are not committed. Pages maintained by hand in `web/` (currently Start Here, Fenwick Tree, Segment Tree, and the home page) are never overwritten. Each generated page's "Edit page" link points at its MkDocs source.
 
 ### Phase 3: Visualizers And Switchover
 
