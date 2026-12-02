@@ -75,14 +75,22 @@ describe('other numbers in the prose', () => {
 		for (let l = 0; l < a.length; l++) for (let r = l; r < a.length; r++) t += f(a.slice(l, r + 1));
 		return t;
 	};
-	const bounds = (a: number[], leftStrict: boolean, rightStrict: boolean) =>
-		a.map((v, i) => {
+	// 1-based like the page's histogram / contribution variants: a[1..n] (x[0] unused), sentinels L = 0 and R = n + 1
+	const bounds = (x: number[], leftStrict: boolean, rightStrict: boolean) => {
+		const n = x.length;
+		const a = [0, ...x];
+		const out: { L: number; R: number }[] = [{ L: 0, R: 0 }];
+		for (let i = 1; i <= n; i++) {
+			const v = a[i];
 			let L = i - 1;
-			while (L >= 0 && !(leftStrict ? a[L] < v : a[L] <= v)) L--;
+			while (L >= 1 && !(leftStrict ? a[L] < v : a[L] <= v)) L--;
 			let R = i + 1;
-			while (R < a.length && !(rightStrict ? a[R] < v : a[R] <= v)) R++;
-			return { L, R };
-		});
+			while (R <= n && !(rightStrict ? a[R] < v : a[R] <= v)) R++;
+			out.push({ L, R });
+		}
+		return out;
+	};
+	const contrib = (x: number[], b: { L: number; R: number }[]) => x.reduce((t, v, j) => t + v * (j + 1 - b[j + 1].L) * (b[j + 1].R - (j + 1)), 0);
 	test('guided exercise and check yourself', () => {
 		expect(nsvFacts([3, 3, 3, 1, 3])).toMatchObject({ prev: [0, 0, 0, 0, 4], pops: 3 });
 		expect(nsvFacts([1, 2, 3, 4, 5, 6]).pops).toBe(0);
@@ -101,7 +109,8 @@ describe('other numbers in the prose', () => {
 		// histogram
 		const h = [2, 4, 4, 3, 2];
 		const b = bounds(h, true, true);
-		expect(h.map((v, i) => v * (b[i].R - b[i].L - 1))).toEqual([10, 8, 8, 9, 10]);
+		expect(b.slice(1)).toEqual([{ L: 0, R: 6 }, { L: 1, R: 4 }, { L: 1, R: 4 }, { L: 1, R: 5 }, { L: 0, R: 6 }]);
+		expect(h.map((v, j) => v * (b[j + 1].R - b[j + 1].L - 1))).toEqual([10, 8, 8, 9, 10]);
 		const maxRect = (hh: number[]) => {
 			let m = 0;
 			for (let l = 0; l < hh.length; l++) for (let r = l; r < hh.length; r++) m = Math.max(m, Math.min(...hh.slice(l, r + 1)) * (r - l + 1));
@@ -113,10 +122,11 @@ describe('other numbers in the prose', () => {
 		for (const [a, want] of [[[3, 1, 2], 9], [[2, 2], 6], [[2, 1, 2], 8]] as [number[], number][]) {
 			expect(allSub(a, (s) => Math.min(...s))).toBe(want);
 			const bb = bounds(a, true, false);
-			expect(a.reduce((t, v, i) => t + v * (i - bb[i].L) * (bb[i].R - i), 0)).toBe(want);
+			expect(contrib(a, bb)).toBe(want);
 		}
-		const strict = bounds([2, 2], true, true);
-		expect([2, 2].reduce((t, v, i) => t + v * (i - strict[i].L) * (strict[i].R - i), 0)).toBe(8);
+		// Check Yourself 6: [2, 1, 2] on a[1..3]
+		expect(bounds([2, 1, 2], true, false).slice(1)).toEqual([{ L: 0, R: 2 }, { L: 0, R: 4 }, { L: 2, R: 4 }]);
+		expect(contrib([2, 2], bounds([2, 2], true, true))).toBe(8);
 		// deque DP (VNOI): 1 4 2 3 6 5 9, K = 3
 		const A = [0, 1, 4, 2, 3, 6, 5, 9, 0];
 		const dp = [0];
