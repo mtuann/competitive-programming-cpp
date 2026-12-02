@@ -61,7 +61,7 @@ During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain th
 
 ### Phase 0: Foundations (before any migration work)
 
-- [ ] add `LICENSE` (MIT or similar for code, CC BY 4.0 or similar for prose; the maintainer decides)
+- [x] add `LICENSE`: MIT for code, CC BY 4.0 for content
 - [x] CI job `cpp-check`: compile every `.cpp` under `templates/` and `solutions/` with `g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined`
 - [x] sample-test convention: `solutions/<area>/<topic>/<name>.tests/<k>.in` plus `<k>.out`, and a runner script `scripts/run_cpp_tests.py` that compiles once and diffs the output
 - [x] seed sample tests: all 42 CSES-backed solutions (run-only for the 12 multi-answer problems); VN SPOJ / Codeforces / Library Checker solutions and a stress-test harness for core templates come later

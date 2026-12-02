@@ -117,3 +117,7 @@ Freshness-sensitive external links and workflow recommendations in learner-facin
 - Roadmap and backlog: [docs/roadmap.md](docs/roadmap.md)
 
 This repo is still growing from scaffold to full curriculum, so the highest-value work is not adding more philosophy pages. It is writing stronger topic pages, cleaner templates, and better practice ladders.
+
+## License
+
+Code (`templates/`, `solutions/`, `scripts/`, site code) is released under the [MIT License](LICENSE). Written content (topic pages, practice notes, notebook, docs, translations) is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [LICENSE](LICENSE) for details.
