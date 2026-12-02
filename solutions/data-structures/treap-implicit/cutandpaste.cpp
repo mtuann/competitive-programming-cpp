@@ -5,6 +5,7 @@
 // Idea: represent the string as an implicit treap. Each operation cuts one
 // interval [a-1, b) via two splits, then pastes it to the end via two merges.
 
+#include <cstdint>
 #include <iostream>
 #include <random>
 #include <string>

@@ -6,6 +6,7 @@
 // treap. Then count salaries in [a, b] by rank difference:
 // order_of_key((b, n + 1)) - order_of_key((a, 0)).
 
+#include <cstdint>
 #include <iostream>
 #include <random>
 #include <utility>

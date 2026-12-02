@@ -12,6 +12,7 @@
 //   Topic: topics/data-structures/treap-implicit/README.md
 //   Note: practice/ladders/data-structures/treap-implicit/salaryqueries.md
 
+#include <cstdint>
 #include <iostream>
 #include <random>
 #include <utility>
