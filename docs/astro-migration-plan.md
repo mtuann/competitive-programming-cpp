@@ -62,10 +62,10 @@ During the migration, `topics/`, `practice/`, `notebook/`, and `docs/` remain th
 ### Phase 0: Foundations (before any migration work)
 
 - [ ] add `LICENSE` (MIT or similar for code, CC BY 4.0 or similar for prose; the maintainer decides)
-- [ ] CI job `cpp-check`: compile every `.cpp` under `templates/` and `solutions/` with `g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined`
-- [ ] sample-test convention: `solutions/<area>/<topic>/<name>.tests/<k>.in` plus `<k>.out`, and a runner script `scripts/run_cpp_tests.py` that compiles once and diffs the output
-- [ ] seed sample tests for the solutions that have public samples; stress-test harness for core templates comes later
-- [ ] quick wins that matter while MkDocs is still live: `navigation.prune` (measured 163 MB to 55 MB), pinned CDN versions
+- [x] CI job `cpp-check`: compile every `.cpp` under `templates/` and `solutions/` with `g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined`
+- [x] sample-test convention: `solutions/<area>/<topic>/<name>.tests/<k>.in` plus `<k>.out`, and a runner script `scripts/run_cpp_tests.py` that compiles once and diffs the output
+- [x] seed sample tests: all 42 CSES-backed solutions (run-only for the 12 multi-answer problems); VN SPOJ / Codeforces / Library Checker solutions and a stress-test harness for core templates come later
+- [x] quick wins while MkDocs is still live: `navigation.prune` (163 MB to 55 MB) and pinned CDN versions (MathJax 3.2.2, D3 7.9.2, Cytoscape 3.35.0)
 
 ### Phase 1: Bilingual Pilot (on a branch, 1 to 2 weeks)
 

@@ -88,6 +88,23 @@ mkdocs build --strict
 
 `--validate-only` checks the raw data schema and note metadata. `--check` regenerates the tracked catalog outputs and fails if anything needs to be committed.
 
+## C++ Checks
+
+Every `.cpp` under `templates/` and `solutions/` is compiled with `-Wall -Wextra` and AddressSanitizer / UBSan in CI. Solutions can carry sample tests next to them:
+
+```text
+solutions/strings/kmp/stringmatching.cpp
+solutions/strings/kmp/stringmatching.tests/1.in
+solutions/strings/kmp/stringmatching.tests/1.out   # omit for problems that accept several answers
+```
+
+Run the same check locally (use `CXX=g++-14` or similar on macOS to cover the GCC-only PBDS files):
+
+```bash
+python3 scripts/run_cpp_tests.py                 # everything
+python3 scripts/run_cpp_tests.py solutions/graphs  # one subtree
+```
+
 ## References And Standards
 
 The curriculum is grounded in public official sources current through `April 22, 2026`, including university algorithms syllabi, official contest documents, and major CP references.

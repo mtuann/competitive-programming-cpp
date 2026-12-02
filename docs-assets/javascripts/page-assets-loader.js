@@ -1,7 +1,7 @@
 (() => {
-  const MATHJAX_URL = "https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js";
-  const D3_URL = "https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js";
-  const CYTOSCAPE_URL = "https://cdn.jsdelivr.net/npm/cytoscape@3/dist/cytoscape.min.js";
+  const MATHJAX_URL = "https://unpkg.com/mathjax@3.2.2/es5/tex-mml-chtml.js";
+  const D3_URL = "https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js";
+  const CYTOSCAPE_URL = "https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js";
   const SUPPORT_URL = "https://thanksalot.netlify.app/";
   const currentScript = document.currentScript;
   const assetBase = currentScript ? new URL(".", currentScript.src).href : "/assets/javascripts/";
