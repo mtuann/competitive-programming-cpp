@@ -1,706 +1,779 @@
 ---
 title: "Fenwick Tree"
-description: "Fenwick tree, or Binary Indexed Tree (BIT), is the lightest standard data structure for dynamic prefix sums and dynamic frequency prefixes. It is often the first data structure that teaches a deeper…"
+description: "Fenwick tree (binary indexed tree, BIT): point updates and prefix sums in O(log n) each with one array of n numbers, by storing the sum of the block (i − lowbit(i), i] at every index i."
 level: 1
 difficulty: core
-estimatedMinutes: 60
-templates:
-  - templates/data-structures/fenwick-point-prefix.cpp
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 110
 prerequisites:
   - topics/foundations/patterns/prefix-sums
   - topics/foundations/bit-tricks
 related:
   - topics/foundations/patterns/difference-arrays
+  - topics/data-structures/segment-tree
+  - topics/data-structures/sparse-table
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/dsu
+templates:
+  - templates/data-structures/fenwick-point-prefix.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Rewritten to the data-structure standard (2026-12-02). Corrections: the old page claimed the update loop visits the blocks containing p without proof (now proved via aligned blocks), its pseudocode allowed add(0) (now an explicit trap), and its range-add trace left the r+1 bound unexplained. Lost-nothing: notation and lowbit table -> Notation + overview figure (generated); Diagram fenwick-blocks and the FenwickViz playground -> overview ArrayPointersView + FenwickOpsViz (array-pointers engine; FenwickViz.svelte kept as the GUIDE reference); brute force / static prefix / decomposition of 13 -> From Brute Force; frequency view and inversion trace [3,1,2,2]=3 -> Variants (counting); invariant, query and update proofs -> Why It Works (full proofs, counterexample); complexity/tradeoffs -> At A Glance, How Far It Scales, Special Cases; Variant Chooser kept (with time and memory); two-BIT derivation, difference-BIT and its micro-trace -> Variants; worked bit table, prefix(7)=18, update 5 touching 5,6,8 -> Worked Example (3 parts); pseudocode, linear build, k-th descent, nonnegative requirement, indexing policy, numeric types, Fenwick vs segment tree -> Implementation, Variants, Special Cases, Connections; mistakes list -> Common Mistakes 1-5 and variant pitfalls; practice archetypes and ProblemList -> Practice Ladder; DRSQ hints -> solved in full; TeacherNote content -> mistakes + TeacherNote; all references kept, plus Ryabko 1989, VNOI Wiki, ACL, OI Wiki. Figures: overview (all 8 blocks as brackets), 2 lowbit bit figures (bits engine), 6 worked-example step figures, counterexample (update walking down), FenwickOpsViz visualizer. Kit: dynamicrangesumqueries (CSES 1648, new) with brute, gen 8 edge / 3 max shapes, sample; cvp00001 brute + gen (8 edge cases, terminating starts only). Exemptions for cvp00001: no sample and unknown limits (VN SPOJ statement unreachable), so the brute checks the solution's reading of the rules. Injected bugs caught: add(k,u), sum_prefix(l), idx<n, vector<int>, cvp capture skip, cvp full-lap cell n. Open questions: VNOJ NKINV and INCVN kept verified false; CVP00001 statement needs a human read (rules and limits); glossary lacks lowbit and responsibility range."
 ---
 
-import Diagram from '~/components/diagrams/Diagram.astro';
-import FenwickViz from '~/components/viz/fenwick/FenwickViz.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import BitsFigure from '~/components/viz/engines/bits/BitsFigure.svelte';
+import { lowbitMessages } from '~/components/viz/engines/bits/demos';
+import FenwickOpsViz from '~/components/viz/fenwick/FenwickOpsViz.svelte';
+import { fenwickDemo } from '~/components/viz/fenwick/fenwick-ops';
+import { workedSteps, overview, lowbitQuerySteps, lowbitUpdateSteps, lowbitFigures, wrongDirection } from '~/components/viz/fenwick/figures';
 import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
 import Hint from '~/components/teaching/Hint.astro';
 import ProblemList from '~/components/teaching/ProblemList.astro';
 import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Fenwick tree, or Binary Indexed Tree (`BIT`), is the lightest standard data structure for dynamic prefix sums and dynamic frequency prefixes. It is often the first data structure that teaches a deeper lesson than "store everything explicitly": we only cache the right partial sums, and the binary structure of indices tells us exactly which ones.
+export const W = workedSteps();
+export const O = overview('en');
+export const LQ = lowbitQuerySteps();
+export const LU = lowbitUpdateSteps();
+export const LF = lowbitFigures();
+export const C = wrongDirection('en');
 
-If you already understand static prefix sums, Fenwick tree is the next natural step when updates become online.
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+A **Fenwick tree** (binary indexed tree, BIT) keeps the prefix sums of an array that keeps changing. It is one array `bit[1..n]`: `bit[i]` holds the sum
+of the block of `a` that ends at $i$ and has length $\mathrm{lowbit}(i)$, the lowest set bit of $i$. A prefix sum adds up $O(\log n)$ such blocks, and a point
+update changes the $O(\log n)$ blocks that contain the point. Both loops are three lines long, which makes it the lightest structure for dynamic sums and counts.
 
 ## At A Glance
 
-Fenwick tree is the right default when:
+- **Use when:** point updates and prefix or range sums are interleaved, online; or you count, in a sweep, how many earlier values are below / above the current one. Statement phrases: "update the value at position $k$, then ask the sum of $a[l..r]$", "add $x$ to one element", "count inversions", "how many earlier elements are smaller (after coordinate compression)", "number of points with $x \le X$ inserted so far", "find the $k$-th remaining element" (with the descent in Going Deeper), "add on a range, ask one value" (on the difference array).
+- **Do not use when:**
+  - the array never changes: [prefix sums](../../foundations/patterns/prefix-sums/) answer in $O(1)$ after an $O(n)$ build;
+  - the operation has no inverse, such as `min`, `max`, `gcd` of a range with updates: a range answer is not "prefix($r$) minus prefix($l - 1$)" ([counterexample in Check Yourself](#check-yourself)); use a [segment tree](../segment-tree/), or a [sparse table](../sparse-table/) if the array is static;
+  - updates are "assign a value on a whole range", or range adds combined with range min / max: a [segment tree](../segment-tree/) with lazy propagation;
+  - all updates come before all queries: a [difference array](../../foundations/patterns/difference-arrays/) plus one prefix pass, $O(n + q)$;
+  - you need the $k$-th smallest of a set of arbitrary keys online without compressing them first: an [order-statistics tree](../pbds-order-statistics/).
+- **Key idea:** `bit[i]` stores $a$ summed over $(i - \mathrm{lowbit}(i), i]$, where $\mathrm{lowbit}(i)$ = `i & -i`. `sum_prefix(r)` adds `bit[r]` and jumps to $r - \mathrm{lowbit}(r)$, which clears the lowest set bit; `add(i, δ)` adds δ to `bit[i]` and jumps to $i + \mathrm{lowbit}(i)$, the next block that contains $i$.
+- **Complexity:** time $O(\log n)$ per point update, per prefix sum and per range sum (two prefix sums), $O(n \log n)$ to build by $n$ updates or $O(n)$ with the linear build; memory $n + 1$ numbers, no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [fenwick-point-prefix.cpp](#the-template): `add`, `sum_prefix`, `sum_range`, 1-based, stress-tested.
+- **Main trap:** indices: the tree is 1-based, and `add(0, …)` never ends because `lowbit(0) = 0`; and "set $a[k] = u$" is `add(k, u - a[k])`, not `add(k, u)` ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. say what every `bit[i]` stores and write `add`, `sum_prefix` and `sum_range` from memory;
+  2. prove that the query loop tiles $[1, r]$ and that the update loop visits exactly the blocks that contain the updated position;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) build in $O(n)$, find the $k$-th element by a descent, handle range updates with one or two trees, count inversions, and use 2D trees.
 
-- point updates and prefix or range queries are interleaved
-- the operation is additive, or can be reduced to additive counts
-- you need prefix frequencies, inversion counting, or order statistics on counts
-- a segment tree feels heavier than necessary
+## Before You Start
 
-Typical contest triggers:
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): with $P[i] = a_1 + \dots + a_i$, the sum of $a[l..r]$ is $P[r] - P[l - 1]$; a static array is then answered in $O(1)$ per query.
+- **Binary and the lowest set bit** ([Bit Tricks](../../foundations/bit-tricks/)): in two's complement `-x` is `~x + 1`, so `x & -x` keeps only the lowest set bit of $x$; for $x = 12 = 1100_2$ it is $4$.
+- **Logarithms:** a positive integer $x$ has $\lfloor \log_2 x \rfloor + 1$ binary digits, so at most that many set bits.
 
-- "update one position, ask sum on a range"
-- "count how many values `<= x` have appeared so far"
-- "count inversions after coordinate compression"
-- "find the k-th alive / k-th inserted / k-th one"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. $a = [3, 1, 4, 1, 5]$ (1-based). What is the sum of $a[2..4]$ from the prefix sums?
+2. What is `12 & -12`? And `6 & -6`?
+3. How many set bits can a number $\le 2 \cdot 10^5$ have at most?
 
-- arbitrary associative range queries like `min`, `gcd`, or custom merges with updates
-- lazy propagation requirements on many interval updates with non-additive queries
-- problems where the natural structure is a full segment tree, not a prefix structure
+<Hint title="Answers">
+1. $P = [3, 4, 8, 9, 14]$, so $P[4] - P[1] = 9 - 3 = 6 = 1 + 4 + 1$ ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+2. $12 = 1100_2$ gives $4$; $6 = 110_2$ gives $2$ ([Bit Tricks](../../foundations/bit-tricks/)).
+3. 18: $2^{17} = 131072 \le 2 \cdot 10^5 < 2^{18}$, so such numbers have at most 18 binary digits.
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain what `bit[i]` stores without memorizing loops blindly
-- you can derive both query and update loops from the same interval invariant
-- you know when a single `BIT`, two `BIT`s, or a segment tree is the right tool
+- **lowbit($i$):** the value of the lowest set bit of $i$, `i & -i`: $\mathrm{lowbit}(12) = 4$, $\mathrm{lowbit}(7) = 1$.
+- **block (responsibility range) of $i$:** the interval $(i - \mathrm{lowbit}(i), i]$, that is $[i - \mathrm{lowbit}(i) + 1, i]$; `bit[i]` is the sum of $a$ over it.
+- **point update:** add $\delta$ to one element, `add(i, δ)`.
+- **prefix sum:** $a_1 + \dots + a_r$, `sum_prefix(r)`; a **range sum** is the difference of two prefix sums.
+- **coordinate compression:** replacing large values by their ranks $1..m$ so they can be indices of the tree.
 
-## Prerequisites
+## Motivating Problem: Dynamic Range Sum Queries
 
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [Difference Arrays](../../foundations/patterns/difference-arrays/) for the range-update variants
+> Given an array of $n$ integers, process $q$ queries of two types: "1 $k$ $u$": set the value at position $k$ to $u$; "2 $a$ $b$": print the sum of the values
+> in positions $a..b$. Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le x_i, u \le 10^9$, $1 \le k \le n$, $1 \le a \le b \le n$.
 
-## Problem Model And Notation
+This is CSES [Dynamic Range Sum Queries](https://cses.fi/problemset/task/1648). Positions are 1-based.
 
-Assume a one-based array $a_1, a_2, \dots, a_n$.
+**Input:** `n q`, the `n` values, then `q` lines. **Output:** one line per query of type 2.
 
-Define:
+| Sample input | Sample output |
+| --- | --- |
+| `8 4`<br />`3 2 4 5 1 1 5 3`<br />`2 1 4`<br />`2 5 6`<br />`1 3 1`<br />`2 1 4` | `14`<br />`2`<br />`11` |
 
-- $\mathrm{lowbit}(i) = i \mathbin{\&} (-i)$
-- `bit[i]`: the Fenwick node stored at index `i`
+By hand: $3 + 2 + 4 + 5 = 14$; $1 + 1 = 2$; after $a_3$ becomes 1, $3 + 2 + 1 + 5 = 11$.
 
-The core invariant is:
+## From Brute Force To The Idea
+
+### Notation
+
+The array is $a_1, \dots, a_n$, 1-based. For $i \ge 1$, $\mathrm{lowbit}(i)$ is the largest power of two that divides $i$; if $i = m \cdot 2^j$ with $m$ odd, then $\mathrm{lowbit}(i) = 2^j$.
+The **block** of $i$ is $B(i) = (i - \mathrm{lowbit}(i), i]$, and the structure keeps
 
 $$
-\mathrm{bit}[i] = \sum_{j=i-\mathrm{lowbit}(i)+1}^{i} a_j
+\mathrm{bit}[i] = \sum_{t \in B(i)} a_t .
 $$
 
-So `bit[i]` stores the sum of the suffix block of length $\mathrm{lowbit}(i)$ ending at $i$.
-
-For the first few indices, the stored blocks are:
-
-| `i` | `lowbit(i)` | stored interval |
-| --- | --- | --- |
-| `1` | `1` | `[1, 1]` |
-| `2` | `2` | `[1, 2]` |
-| `3` | `1` | `[3, 3]` |
-| `4` | `4` | `[1, 4]` |
-| `5` | `1` | `[5, 5]` |
-| `6` | `2` | `[5, 6]` |
-| `7` | `1` | `[7, 7]` |
-| `8` | `8` | `[1, 8]` |
-
-This table is the whole data structure in miniature. Every loop in a Fenwick tree is just moving between these blocks.
-
-## One Picture Before Code
-
-<Diagram name="fenwick-blocks" />
-
-The point is not to memorize two loops separately.
-
-Both loops are traversing the same family of binary-sized suffix blocks in opposite directions.
-
-## Fenwick Playground
-
-<FenwickViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- a prefix query keeps stripping the rightmost Fenwick block by repeatedly doing `r -= lowbit(r)`
-- a point update climbs through exactly the Fenwick blocks that contain the updated position by repeatedly doing `i += lowbit(i)`
-
-Why it matters:
-
-- this is the cleanest way to stop memorizing two separate loops and start seeing one block invariant viewed from two directions
-- once the block picture is automatic, frequency-prefix problems and range-sum problems collapse to the same implementation pattern
-
-Code bridge:
-
-- `sum(r)` is the downward walk through the highlighted `bit[x]` blocks until the index reaches `0`
-- `add(i, delta)` is the upward repair walk through all `bit[x]` blocks whose stored interval contains position `i`
-- the displayed invariant is exactly the meaning of the array `bit[]`, not just a pedagogical overlay
-
-Boundary:
-
-- this visual covers the standard additive Fenwick tree; it does not by itself justify arbitrary associative queries, lazy interval updates, or non-prefix-friendly operations
-- if the statement wants a richer interval summary than additive blocks can support naturally, the next door is usually [Segment Tree](../segment-tree/), not a more complicated animation of the same `BIT`
-
-## From Brute Force To The Right Idea
-
-Suppose we need two online operations:
-
-- `add(i, delta)`: add `delta` to one position
-- `sum(l, r)`: query a range sum at any time
+Operations: `add(i, δ)` ($a_i$ += δ), `sum_prefix(r)` ($a_1 + \dots + a_r$, with `sum_prefix(0)` $= 0$), `sum_range(l, r)` = `sum_prefix(r) − sum_prefix(l − 1)`.
 
 ### Brute Force
 
-- point update: `O(1)`
-- range sum by scanning: `O(n)`
+- **Plain array.** An update is $O(1)$, a range sum is a loop, $O(n)$: $q$ queries cost up to $nq = 4 \cdot 10^{10}$ steps.
+- **Prefix sums.** A range sum is $O(1)$, but setting $a_k$ changes $P[k], P[k + 1], \dots, P[n]$: $O(n)$ per update, the same $4 \cdot 10^{10}$ in the worst case.
 
-This is too slow when both updates and queries are frequent.
+One extreme stores nothing extra; the other stores the $n$ prefixes, and each value appears in $\Theta(n)$ of them. We want stored sums where every prefix is a
+**few** stored sums added together, and every element appears in **few** stored sums.
 
-### Static Prefix Sums
+### The Idea: Blocks Cut By The Binary Digits
 
-Static prefix sums fix the query:
-
-$$
-\sum_{k=l}^{r} a_k = \mathrm{pref}[r] - \mathrm{pref}[l - 1]
-$$
-
-but a point update now forces every later prefix to change, so the update becomes `O(n)`.
-
-### What We Really Need
-
-We want a cache of partial sums that is:
-
-- small enough that one point update touches only `O(log n)` cached values
-- rich enough that one prefix query can be reconstructed from only `O(log n)` cached values
-
-The right observation is that every prefix can be decomposed into a small number of suffix blocks.
-
-For example, for $r = 13$:
+Write $r$ in binary and cut $[1, r]$ at the set bits, highest first. For $r = 13 = 1101_2 = 8 + 4 + 1$:
 
 $$
-[1, 13] = [1, 8] \cup [9, 12] \cup [13, 13]
+[1, 13] = [1, 8] \cup [9, 12] \cup [13, 13].
 $$
 
-and those block lengths are exactly the low bits encountered while repeatedly subtracting `lowbit`:
+Read from the right, each piece ends at the current $r$ and has length $\mathrm{lowbit}(r)$; removing it clears the lowest set bit: $13 \to 12 \to 8 \to 0$. So if every index $i$
+stores the sum of its block $(i - \mathrm{lowbit}(i), i]$, any prefix is the sum of at most $\lfloor \log_2 r \rfloor + 1$ stored values. Here are the eight blocks of the worked example
+below, with the `bit` array that stores them:
 
-$$
-13 \rightarrow 12 \rightarrow 8 \rightarrow 0
-$$
+<ArrayPointersView frame={O} lang="en" />
 
-So the algorithmic idea becomes:
+What to notice: odd indices own one cell; $2$ and $6$ own two; $4$ owns four; $8$ owns all eight. Any two blocks are either nested or disjoint, and every
+position lies in at most $\lfloor \log_2 n \rfloor + 1 = 4$ of them (position 5 lies in the blocks of 5, 6 and 8). The `bit` row **is** the data structure; the brackets
+only show which cells each number sums.
 
-1. store the sum of one canonical suffix block at each index
-2. reconstruct a prefix by peeling off those blocks from right to left
-3. update a point by climbing to all blocks that contain it
+The lowest set bit is what the loops compute. In two's complement, `-i` flips the bits of $i$ above its lowest 1 and keeps that 1, so `i & -i` keeps only it:
 
-That gives logarithmic time in both directions.
+<BitsFigure steps={LQ} at={LF.neg6} messages={lowbitMessages} lang="en" />
 
-### Frequency View: The Same Prefix Machine In Disguise
+What to notice: $6 = 0110_2$ and $-6$ end in the same `10`; above it every bit differs, so the `&` leaves $0010_2 = 2$. The block of 6 is $(4, 6]$.
 
-Fenwick tree is not only for numeric sums.
+### How Far It Scales
 
-Suppose you scan an array left to right and want, for each value, to know how many previous values are greater than it.
+Let $n$ be the array length and $q$ the number of operations; the numbers are for the CSES limits $n = q = 2 \cdot 10^5$.
 
-The naive way is:
+- **Time per operation:** the query loop runs once per set bit of $r$, the update loop at most $\lfloor \log_2 n \rfloor + 1$ times ([proofs](#why-it-works)): at most **18** cells of `bit`
+  for $n = 2 \cdot 10^5$, 36 for a range sum. The build by $n$ updates reads at most $3.6 \cdot 10^6$ cells, and the whole input at most $1.08 \cdot 10^7$, against $4 \cdot 10^{10}$ for the brute force.
+- **Memory:** `bit` is $n + 1$ `long long`: $1\,600\,008$ bytes. The solution also keeps a copy of $a$ (another $1\,600\,008$), so $3\,200\,016$ bytes in total, about 3.2 MB, 1.2% of a 256 MB limit.
+  The sums need 64 bits: up to $2 \cdot 10^5 \cdot 10^9 = 2 \cdot 10^{14}$.
+- **Recursion:** none; both loops are iterative, so there is no stack depth to worry about.
 
-- keep all previous elements
-- count one by one how many are `> current`
-
-That is `O(n^2)`.
-
-After coordinate compression, let `freq[v]` mean "how many processed elements currently have rank `v`".
-
-Then:
-
-- "how many processed elements are `<= x`?" becomes a prefix query
-- "how many are `> x`?" becomes `seen - prefix(x)`
-
-So the same data structure solves both:
-
-- dynamic range sums on an array
-- dynamic prefix frequencies on compressed values
-
-This is why inversion counting, k-th statistics on alive elements, and frequency sweeps all feel like "Fenwick problems" even when the statement never mentions prefix sums.
-
-## Core Invariant And Why It Works
-
-### The Invariant
-
-Fenwick tree is correct because every node `bit[i]` stores exactly one interval:
-
-$$
-I(i) = [i-\mathrm{lowbit}(i)+1, i]
-$$
-
-and all operations preserve and exploit that invariant.
-
-### Why Prefix Queries Work
-
-Let $r_0 = r$, and define:
-
-$$
-r_{k+1} = r_k - \mathrm{lowbit}(r_k)
-$$
-
-The query loop visits the intervals:
-
-$$
-I(r_0), I(r_1), I(r_2), \dots
-$$
-
-These intervals are:
-
-1. pairwise disjoint, because each step removes the last stored block
-2. contiguous from right to left
-3. together they cover exactly `[1, r]`
-
-More explicitly, if $I(r_k) = [r_{k+1}+1, r_k]$, then:
-
-$$
-[1, r] = [1, r_m] \cup \bigcup_{k=0}^{m-1} [r_{k+1}+1, r_k]
-$$
-
-and the process ends when $r_m = 0$. Therefore:
-
-$$
-\sum_{k=1}^{r} a_k = \sum_{\text{visited } x} \mathrm{bit}[x]
-$$
-
-That is exactly what the prefix-query loop computes.
-
-### Why Point Updates Work
-
-Suppose position $p$ changes by $\Delta$. We must add $\Delta$ to every Fenwick node whose interval contains $p$.
-
-A node `bit[x]` must be updated exactly when
-
-$$
-x - \mathrm{lowbit}(x) < p \le x.
-$$
-
-The update loop visits:
-
-$$
-p,\; p + \mathrm{lowbit}(p),\; p + \mathrm{lowbit}(p + \mathrm{lowbit}(p)), \dots
-$$
-
-Each jump moves to the next larger suffix block that still ends at or after $p$. Those are precisely the blocks whose stored interval contains $p$, so adding $\Delta$ to every visited node restores the invariant.
-
-You can think of the query loop as "strip the lowest block" and the update loop as "add the position into every larger cached block that covers it". They are inverse views of the same block system.
-
-More concretely:
-
-- the query loop repeatedly removes the rightmost Fenwick block from a prefix
-- the update loop repeatedly climbs to the next ancestor block in the same implicit tree
-
-So query and update are dual traversals over the same family of blocks. That is why the two loops look almost like mirror images.
-
-## Complexity And Tradeoffs
-
-- point update: `O(log n)`
-- prefix query: `O(log n)`
-- range sum: `O(log n)` via two prefix queries
-- memory: `O(n)`
-
-Practical tradeoffs:
-
-- lighter and shorter than a segment tree
-- excellent cache behavior and constant factors
-- ideal when the structure is fundamentally prefix-based
-- weaker than a segment tree for general range aggregates or heavy lazy propagation
-
-Use Fenwick instead of nearby tools when:
-
-- [Prefix Sums](../../foundations/patterns/prefix-sums/) are too static
-- [Difference Arrays](../../foundations/patterns/difference-arrays/) are too offline
-- [Segment Tree](../segment-tree/) would solve the problem, but with unnecessary machinery
-
-## Variant Chooser
-
-| Variant | Supports | Main idea | Complexity | Best use case |
-| --- | --- | --- | --- | --- |
-| Standard `BIT` | point add, prefix sum, range sum | store suffix blocks of the original array | `O(log n)` per op | dynamic sums, frequencies, inversion counts |
-| Difference-style `BIT` | range add, point query | store the difference array in one `BIT` | `O(log n)` per op | many interval increments, only final point values needed |
-| Two-`BIT` formula | range add, range sum | combine a difference `BIT` with a weighted correction `BIT` | `O(log n)` per op | online interval adds plus online interval sums |
-| Frequency `BIT` with binary lifting | add/remove counts, k-th element | treat prefix sums as cumulative frequencies | `O(log n)` per op/query | order statistics on compressed coordinates |
-
-The two-`BIT` prefix formula is:
-
-$$
-\mathrm{pref}(x) = x \cdot \mathrm{sum}(B_1, x) - \mathrm{sum}(B_2, x)
-$$
-
-after encoding a range add through the difference array. This is powerful, but the standard one-`BIT` version should feel automatic first.
-
-### How The Range-Update Variants Are Derived
-
-Let the difference array be:
-
-$$
-d_1 = a_1,
-\qquad
-d_i = a_i - a_{i-1} \text{ for } i \ge 2.
-$$
-
-Then:
-
-$$
-a_x = \sum_{i=1}^{x} d_i.
-$$
-
-So if we store `d` inside one Fenwick tree, then a range add
-
-$$
-[l, r] \mathrel{+}= \Delta
-$$
-
-becomes only two point updates on `d`:
-
-$$
-d_l \mathrel{+}= \Delta,
-\qquad
-d_{r+1} \mathrel{-}= \Delta.
-$$
-
-That is why `range add + point query` collapses to one standard `BIT` over the difference array.
-
-For `range add + range sum`, take one more prefix:
-
-$$
-\mathrm{pref}(x)
-=
-\sum_{t=1}^{x} a_t
-=
-\sum_{t=1}^{x} \sum_{i=1}^{t} d_i
-=
-\sum_{i=1}^{x} (x-i+1)d_i.
-$$
-
-Rearrange:
-
-$$
-\mathrm{pref}(x)
-=
-x \sum_{i=1}^{x} d_i
--
-\sum_{i=1}^{x} (i-1)d_i.
-$$
-
-So if:
-
-- `B1` stores `d_i`
-- `B2` stores `(i-1)d_i`
-
-then:
-
-$$
-\mathrm{pref}(x) = x \cdot \mathrm{sum}(B_1, x) - \mathrm{sum}(B_2, x).
-$$
-
-This is the cleanest way to remember the two-`BIT` formula: it is just double-prefix algebra.
-
-## Worked Examples
-
-### Example 1: Tiny Trace On Dynamic Prefix Sums
-
-Take:
-
-$$
-a = [2, 1, 3, 4, 5, 1, 2, 6]
-$$
-
-Then the Fenwick array becomes:
-
-| `i` | stored interval | `bit[i]` |
+| `n = q` | plain array, $nq$ | Fenwick, $(n + 2q)(\lfloor \log_2 n \rfloor + 1)$ |
 | --- | --- | --- |
-| `1` | `[1, 1]` | `2` |
-| `2` | `[1, 2]` | `3` |
-| `3` | `[3, 3]` | `3` |
-| `4` | `[1, 4]` | `10` |
-| `5` | `[5, 5]` | `5` |
-| `6` | `[5, 6]` | `6` |
-| `7` | `[7, 7]` | `2` |
-| `8` | `[1, 8]` | `24` |
+| 10³ | 10⁶, yes | 3·10⁴, yes |
+| 10⁵ | 10¹⁰, no | 5.1·10⁶, yes |
+| 2·10⁵ | 4·10¹⁰, no | 1.08·10⁷, yes |
+| 10⁶ | 10¹², no | 6·10⁷, yes |
 
-Now query the prefix sum up to `7`.
+## Worked Example, Step By Step
 
-The loop visits:
+The array $a = [2, 1, 3, 4, 5, 1, 2, 6]$ ($n = 8$) and four operations: `?7` (prefix sum up to 7), `5+3` (add 3 to $a_5$), `?7` again, and `?3..7` (the range sum
+$a_3 + \dots + a_7$). The built tree is `bit = [2, 3, 3, 10, 5, 6, 2, 24]` (the overview figure). The structure has three operations: **prefix sum**, **point update** and **range sum**.
 
-| current index | interval contributed | value added |
+### Part 1: Prefix Sum, Walking Down
+
+`sum_prefix(7)` starts at `idx = 7 = 111₂`; each step adds `bit[idx]` and clears the lowest set bit. After the second step:
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.q6} lang="en" />
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.qDone} lang="en" />
+
+What to notice: the walk is $7 \to 6 \to 4 \to 0$, one step per set bit of $7$. The blocks $[7, 7]$, $[5, 6]$, $[1, 4]$ sit side by side with no gap and no overlap, so
+$2 + 6 + 10 = 18 = 2 + 1 + 3 + 4 + 5 + 1 + 2$: three reads instead of seven.
+
+### Part 2: Point Update, Walking Up
+
+`add(5, 3)`: $a_5$ becomes 8, and every block containing position 5 must grow by 3. The walk adds the lowest set bit instead: $5 \to 6 \to 8 \to 16 > n$.
+
+<BitsFigure steps={LU} at={LF.carry5} messages={lowbitMessages} lang="en" />
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.u6} lang="en" />
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.uDone} lang="en" />
+
+What to notice: adding the lowest bit carries it one place left ($0101_2 + 1 = 0110_2$), so every next block is at least twice as long and still reaches back over position 5.
+Exactly `bit[5]`, `bit[6]` and `bit[8]` change, to 8, 9 and 27; the blocks of 7 and 4 do not contain 5 and stay as they are. The next `sum_prefix(7)` walks the same path as in
+Part 1 and returns $2 + 9 + 10 = 21$.
+
+### Part 3: Range Sum, Two Prefixes
+
+`?3..7` is `sum_prefix(7) − sum_prefix(2)`. The second walk is a single step, because $2 = 10_2$ has one set bit:
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.rangeL} lang="en" />
+
+<ArrayPointersFrame demo={fenwickDemo} step={W.rangeDone} lang="en" />
+
+What to notice: $21 - 3 = 18 = 3 + 4 + 8 + 1 + 2$. The tree never sums $[3, 7]$ directly; subtraction is what makes ranges possible, and it is also why
+this works for sums (and xor, and counts) but not for `min` or `max`.
+
+## Guided Exercise
+
+The visualizer runs the template's `struct Fenwick` (the code panel is the template) and opens on the worked example. Operations are typed as `?r` (prefix sum),
+`?l..r` (range sum), `i+d` / `i-d` (point add) and `i=u` (set, an add of $u - a_i$).
+
+1. Step through `?7` and, before each step, say the next `idx` and the block it adds.
+2. Step through `5+3` and, before each step, say the next `idx`.
+3. Type the array `1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1` (sixteen ones) and the operations `?16 ?15`, press Run. **Predict** how many blocks each query adds.
+4. On the same array, type `9=5 ?9..12`. **Predict** the `delta` of the set, the indices the update touches, and the answer.
+
+<FenwickOpsViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`idx` = 7 (block $[7, 7]$, result 2), then 6 (block $[5, 6]$, result 8), then 4 (block $[1, 4]$, result 18), then 0: stop.
+</Hint>
+
+<Hint title="Check 2">
+`idx` = 5, then $5 + 1 = 6$, then $6 + 2 = 8$, then $8 + 8 = 16 > 8$: stop.
+</Hint>
+
+<Hint title="Check 3">
+`?16` adds one block, `bit[16]`, which covers $[1, 16]$. `?15` adds four: $15 = 1111_2$, so the walk is $15 \to 14 \to 12 \to 8 \to 0$, blocks of length 1, 2, 4 and 8. The cost is the number of set bits, not the size of $r$.
+</Hint>
+
+<Hint title="Check 4">
+`delta` $= 5 - 1 = 4$. The update touches $9 \to 10 \to 12 \to 16$ (four cells). The answer is $5 + 1 + 1 + 1 = 8$: `sum_prefix(12) − sum_prefix(8)` $= 16 - 8$.
+</Hint>
+
+## Why It Works
+
+There is one invariant, "every `bit[i]` is the sum of its block", and one fact about the blocks. Write $i = m \cdot 2^j$ with $m$ odd; then $B(i) = ((m - 1) 2^j, m 2^j]$,
+an **aligned** interval: a run of $2^j$ positions that starts right after a multiple of $2^j$.
+
+> **Fact (blocks are nested or disjoint).** Two aligned intervals of lengths $2^s \le 2^t$ are either disjoint or the shorter lies inside the longer, because the longer one
+> is a union of whole aligned intervals of length $2^s$. Also, for each length there is exactly one aligned interval that contains a given position $p$.
+
+### Prefix Sum: The Blocks Tile [1, r]
+
+> **Invariant.** For every $i$, `bit[i]` $= \sum_{t \in B(i)} a_t$.
+
+*Claim.* If the invariant holds, `sum_prefix(r)` returns $a_1 + \dots + a_r$, after at most $\lfloor \log_2 r \rfloor + 1$ steps.
+
+*Proof.* Let $r_0 = r$ and $r_{k+1} = r_k - \mathrm{lowbit}(r_k)$. Subtracting the lowest set bit clears it, so $r_{k+1} < r_k$, the number of set bits drops by one each step,
+and the loop reaches $0$ after exactly $\mathrm{popcount}(r) \le \lfloor \log_2 r \rfloor + 1$ steps. By definition $B(r_k) = (r_{k+1}, r_k]$, so the visited blocks are
+$(r_1, r_0], (r_2, r_1], \dots, (0, r_{K-1}]$: adjacent, disjoint, and their union is $(0, r] = [1, r]$. The loop adds the corresponding `bit` values, which by the
+invariant are the sums of those blocks. ∎
+
+### Point Update: Exactly The Blocks That Contain p
+
+`add(p, δ)` must add δ to `bit[x]` for exactly the $x$ with $p \in B(x)$; then every block sum stays correct and the invariant holds again.
+
+*Claim.* The indices $p_0 = p$, $p_{k+1} = p_k + \mathrm{lowbit}(p_k)$, taken while $\le n$, are exactly the $x \le n$ with $p \in B(x)$, in increasing order of block length.
+There are at most $\lfloor \log_2 n \rfloor + 1$ of them.
+
+*Proof.* By the Fact, the blocks that contain $p$ have different lengths, so list them by length.
+
+- **The shortest is $B(p)$.** It contains $p$ (its right end). If $p \in B(x)$ with $\mathrm{lowbit}(x) = 2^s \le \mathrm{lowbit}(p)$, then $2^s$ divides $p$, so $p$ is the right end of
+  its aligned interval of length $2^s$; that interval is $B(x)$, so $x = p$.
+- **From one to the next.** Let $x = m 2^j$ ($m$ odd) with $p \in B(x)$, and $y = x + 2^j = (m + 1) 2^j$. Since $m + 1$ is even, $\mathrm{lowbit}(y) = 2^t$ with $t > j$, so
+  $B(y) = (y - 2^t, y]$ starts at or before $(m - 1) 2^j$: $B(y) \supseteq B(x) \ni p$. No block of a length $2^s$ with $j < s < t$ contains $p$: such a block would contain $B(x)$,
+  so its right end would be the smallest multiple of $2^s$ that is $\ge x$, which is $y$ (it is a multiple of $2^s$, and $y - 2^s \le y - 2^{j+1} < x$); but the block that ends at $y$ has
+  length $2^t \ne 2^s$.
+
+So the walk visits every block that contains $p$ and nothing else, the lowest bit at least doubles each step, and the number of steps is at most $\lfloor \log_2 n \rfloor + 1$. ∎
+
+**Range sum.** `sum_range(l, r)` $=$ `sum_prefix(r) − sum_prefix(l − 1)` $= (a_1 + \dots + a_r) - (a_1 + \dots + a_{l-1}) = a_l + \dots + a_r$. This step needs an inverse of the
+operation; for `min`, `max` or `gcd` there is none.
+
+**Build.** Starting from all zeros (the invariant holds) and calling `add(i, a_i)` for $i = 1..n$ keeps the invariant after each call, so the built tree is correct.
+
+### Counterexample: The Update Walks Down
+
+If the update loop copies the query loop (`idx -= idx & -idx`), `add(5, 3)` visits 5 and then 4:
+
+<ArrayPointersView frame={C.frame} lang="en" />
+
+What to notice: `bit[4]` covers $[1, 4]$, which does not contain 5, yet it received $+3$; `bit[6]` and `bit[8]`, which do contain 5, were missed. Now `sum_prefix(4)` returns 13 instead of 10
+and `sum_prefix(8)` returns 24 instead of 27. `sum_prefix(6)` happens to give the right 19, because its two errors cancel, which is how this bug survives a quick test.
+
+## Implementation
+
+| Operation | Cost | Precondition |
 | --- | --- | --- |
-| `7` | `[7, 7]` | `2` |
-| `6` | `[5, 6]` | `6` |
-| `4` | `[1, 4]` | `10` |
+| `Fenwick(n)` | $O(n)$ | indices $1..n$ |
+| `add(i, δ)` | $O(\log n)$ | $1 \le i \le n$ |
+| `sum_prefix(r)` | $O(\log n)$ | $0 \le r \le n$ |
+| `sum_range(l, r)` | two prefixes | $1 \le l \le r \le n$ |
+| set $a_i = u$ | one `add` | keep $a$ aside |
 
-Total:
-
-$$
-\mathrm{sumPrefix}(7) = 2 + 6 + 10 = 18
-$$
-
-which is exactly:
-
-$$
-2 + 1 + 3 + 4 + 5 + 1 + 2 = 18
-$$
-
-Now update position `5` by `+3`.
-
-The update loop visits:
-
-| current index | why it changes |
-| --- | --- |
-| `5` | block `[5, 5]` contains position `5` |
-| `6` | block `[5, 6]` contains position `5` |
-| `8` | block `[1, 8]` contains position `5` |
-
-So only three cached sums change. That is the whole point of the structure.
-
-### Example 2: Contest-Style Recognition Through Inversion Counting
-
-Suppose the array is:
-
-$$
-[3, 1, 2, 2]
-$$
-
-After coordinate compression, the ranks are still `[3, 1, 2, 2]`.
-
-Scan left to right, and let the `BIT` store how many times each rank has appeared.
-
-At each step:
-
-- `seen`: number of processed elements
-- `prefix(rank)`: how many processed elements are `<= current`
-- `seen - prefix(rank)`: how many processed elements are greater than `current`
-
-| current value | `seen` before insert | `prefix(rank)` | new inversions contributed |
-| --- | --- | --- | --- |
-| `3` | `0` | `0` | `0` |
-| `1` | `1` | `0` | `1` |
-| `2` | `2` | `1` | `1` |
-| `2` | `3` | `2` | `1` |
-
-Total inversions:
-
-$$
-0 + 1 + 1 + 1 = 3
-$$
-
-Recognition lesson:
-
-- the statement is not "about prefix sums"
-- it is "about online prefix counts after compression"
-- that is exactly where Fenwick tree shines
-
-### Variant Micro-Trace: Range Add Via One Difference `BIT`
-
-Start from all zeros on indices `1..7`.
-
-Apply:
-
-- `[2, 5] += 3`
-- `[4, 7] += 2`
-
-The difference updates are:
-
-- `d[2] += 3`, `d[6] -= 3`
-- `d[4] += 2`, and the `r+1` update for `7` falls outside the array
-
-So the effective difference array is:
-
-$$
-d = [0,\; 3,\; 0,\; 2,\; 0,\; -3,\; 0].
-$$
-
-Taking prefix sums gives the real values:
-
-$$
-a = [0,\; 3,\; 3,\; 5,\; 5,\; 2,\; 2].
-$$
-
-Therefore:
-
-- point query at `5` is `5`
-- point query at `6` is `2`
-
-The important mental shift is that the Fenwick tree is now storing the dynamic difference array, not the original array directly.
-
-## Algorithm And Pseudocode
-
-For the standard point-add / prefix-sum version:
-
-```text
-Fenwick(n):
-    bit[1..n] <- 0
-
-add(i, delta):
-    while i <= n:
-        bit[i] <- bit[i] + delta
-        i <- i + lowbit(i)
-
-sum_prefix(i):
-    answer <- 0
-    while i > 0:
-        answer <- answer + bit[i]
-        i <- i - lowbit(i)
-    return answer
-
-sum_range(l, r):
-    return sum_prefix(r) - sum_prefix(l - 1)
-```
-
-The repository template for this version is:
-
-- [fenwick-point-prefix.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fenwick-point-prefix.cpp)
-
-For the `range add + point query` variant, the pseudocode is:
-
-```text
-range_add(l, r, delta):
-    add(B, l, delta)
-    if r + 1 <= n:
-        add(B, r + 1, -delta)
-
-point_query(x):
-    return sum_prefix(B, x)
-```
-
-For the `k-th` prefix-frequency variant, the standard binary-lifting search is:
-
-```text
-find_kth(k):
-    idx <- 0
-    step <- highest power of two <= n
-    while step > 0:
-        next <- idx + step
-        if next <= n and bit[next] < k:
-            k <- k - bit[next]
-            idx <- next
-        step <- step / 2
-    return idx + 1
-```
-
-This works only when prefix sums are monotone, which is why the stored frequencies must stay nonnegative.
-
-## Implementation Notes
+Range updates, the $k$-th element and the $O(n)$ build are in [Going Deeper](#variants).
 
 ### The Template
 
-This is the exact file from `templates/`. It is compiled with sanitizers in CI, and the visualizer above steps through the same code.
+The exact file from `templates/`, compiled with sanitizers and checked against a plain array on random point updates and range sums.
 
-<CodeFromFile path="templates/data-structures/fenwick-point-prefix.cpp" mark="22-26,28-34" />
+<CodeFromFile path="templates/data-structures/fenwick-point-prefix.cpp" mark="20,22-26,28-34,36-38" />
 
-### Indexing Policy
+- **Line 20:** `bit` has $n + 1$ cells, index 0 unused, all zero: the invariant holds for the all-zero array.
+- **Lines 22–26:** `add`. Line 23 climbs with `idx += idx & -idx` while `idx <= n`; line 24 is the only write.
+- **Lines 28–34:** `sum_prefix`. Line 30 walks down with `idx -= idx & -idx` while `idx > 0`; `sum_prefix(0)` returns 0 without entering the loop.
+- **Lines 36–38:** `sum_range` is two prefix sums.
+- `long long` everywhere: the sums of the motivating problem reach $2 \cdot 10^{14}$.
 
-Use one-based indexing inside the structure.
-
-If the input is zero-based, convert once at the boundary and keep the internals one-based all the way through.
-
-### Numeric Types
-
-Use `long long` by default for sums and frequency totals. Many contest constraints overflow `int` surprisingly quickly once updates accumulate.
-
-### Linear Build
-
-If you already have the full array and want to build a `BIT` in `O(n)`, you can propagate each node into its parent block:
+The pseudocode, for reference:
 
 ```text
-for i = 1..n:
-    bit[i] += a[i]
-    j = i + lowbit(i)
-    if j <= n:
-        bit[j] += bit[i]
+add(i, delta):     while i <= n:  bit[i] += delta;  i += i & -i
+sum_prefix(r):     s = 0;  while r > 0:  s += bit[r];  r -= r & -r;  return s
+sum_range(l, r):   return sum_prefix(r) - sum_prefix(l - 1)
 ```
 
-This is a useful optimization, but not the first thing to memorize.
+### Full Solution Of The Motivating Problem
 
-### Order Statistics
+<CodeFromFile path="solutions/data-structures/fenwick-tree/dynamicrangesumqueries.cpp" mark="45-50,54-59,61-63" />
 
-To find the smallest index whose prefix sum is at least `k`, the stored values must behave like nonnegative frequencies. If counts can go negative, the binary-lifting trick loses its monotonicity guarantee.
-
-### Range-Update Variants
-
-For range add plus point query, think in terms of a difference array:
-
-- add `delta` at `l`
-- add `-delta` at `r + 1`
-- query the point value as a prefix sum
-
-For range add plus range sum, combine two `BIT`s and use the prefix formula from the variant table above.
-
-### Fenwick vs Segment Tree
-
-Use Fenwick when:
-
-- the structure is fundamentally prefix-additive
-- you care about sums, counts, or cumulative frequencies
-- you want the lightest correct tool with small constants
-
-Move to segment tree when:
-
-- the merge is not naturally a prefix sum
-- you need general range aggregates with updates
-- you need richer lazy propagation than the difference-array trick gives comfortably
+- **Lines 45–50:** keep $a$ and build the tree by $n$ calls of `add` ($O(n \log n)$, enough here).
+- **Lines 54–59:** the tree can only add, so "set $a_k = u$" is `add(k, u - a[k])`, then `a[k] = u` so the next set of $k$ has the right difference.
+- **Lines 61–63:** `sum_range(l, r)`, printed with `'\n'`.
+- Total: $O((n + q) \log n)$ time, $3.2$ MB of memory at the limits.
 
 ## Common Mistakes
 
-- mixing zero-based and one-based indexing
-- forgetting that the basic `BIT` is a prefix structure first, not an arbitrary range structure
-- using Fenwick for `min` / `max` just because the loops look similar
-- forgetting coordinate compression when values are large but sparse
-- using the k-th-order-statistic trick on negative or non-monotone cumulative data
-- memorizing `idx += idx & -idx` without understanding which interval is being updated
+Each mistake comes with a tiny input in the CSES format that exposes it. The mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
 
-## Practice Archetypes
+**1. Adding the new value instead of the difference.**
 
-### Warm-Up
+```cpp
+if (type == 1) { cin >> k >> u; fw.add(k, u); }   // WRONG: a[k] was not 0
+```
 
-- `Dynamic Range Sum Queries`:
-  why it fits: direct point updates plus range sums; the cleanest "Fenwick instead of segment tree" exercise
-- `List Removals`:
-  why it fits: frequency `BIT` plus k-th alive element
+Test: `1 2` / `5` / `1 1 7` / `2 1 1`. Expected `7`; this prints `12`. Fix: `fw.add(k, u - a[k]); a[k] = u;`.
 
-### Core
+**2. Subtracting the wrong prefix.**
 
-- `INVCNT` / inversion-count tasks:
-  why it fits: coordinate compression plus online prefix counts
-- `Salary Queries`-style frequency tasks:
-  why it fits: dynamic rank and prefix counts on compressed values
+```cpp
+return sum_prefix(r) - sum_prefix(l);   // WRONG: drops a[l]
+```
 
-### Stretch
+Test: `1 1` / `7` / `2 1 1`. Expected `7`; this prints `0`. On the worked example (edge case 4) it prints `16 19 15` instead of `18 21 18`. Fix: `sum_prefix(l - 1)`.
 
-- [CVP00001 - Ô ăn quan](../../../practice/ladders/data-structures/fenwick-tree/cvp00001/):
-  why it fits: the statement hides circular range updates plus point resets, so the real work is transforming the simulation into Fenwick-friendly operations
-- offline distinct-value or sweep problems with a `BIT`:
-  why it fits: the tree becomes a light event accumulator inside a larger offline strategy
+**3. Calling the tree with 0-based indices.**
 
-### Try It Yourself
+```cpp
+for (int i = 0; i < n; ++i) fw.add(i, a[i]);   // WRONG: add(0, ...) never stops
+```
+
+Test: the sample. `add(0, 3)` loops forever: $\mathrm{lowbit}(0) = 0$, so `idx` stays 0, which is $\le n$ (time limit exceeded). Fix: convert to 1-based once, right after reading.
+
+**4. Storing the tree in `int`.**
+
+```cpp
+vector<int> bit;   // WRONG: one block can hold the sum of n values up to 1e9
+```
+
+Test: `4 2` / `1000000000 1000000000 1000000000 1000000000` / `2 1 4` / `2 2 3`. Expected `4000000000` and `2000000000`; this prints `-294967296` and `2000000000`:
+`bit[4]` overflows. Fix: `long long` for `bit`, the result and the input values.
+
+**5. Stopping the update one cell early.**
+
+```cpp
+for (; idx < n; idx += idx & -idx) bit[idx] += delta;   // WRONG: bit[n] is never updated
+```
+
+Test: `1 1` / `7` / `2 1 1`. Expected `7`; this prints `0` (the only cell, `bit[1]`, is never written). On the worked example it even prints the right `18 21 18`, because no query
+there reads `bit[8]`: test $n = 1$ and queries that end at $n$. Fix: `idx <= n`.
+
+## Generate Tests And Compare
+
+A Fenwick solution is short and a wrong bound or a missing `long long` still passes the sample. The general workflow (the three generator modes, the stress loop
+`stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps
+what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Dynamic Range Sum Queries (motivating) | plain array, assign and loop, $O(nq)$ | 8 (listed below) |
+| CVP00001 (Ô ăn quan) | play every move stone by stone | 8 (in the generator) |
+
+<CodeFromFile path="solutions/data-structures/fenwick-tree/dynamicrangesumqueries.gen.cpp" mark="8-16" />
+
+The marked lines are the edge list: $n = 1$ with one sum; $n = 1$ with a set and a sum; four values $10^9$ (a block sum of $4 \cdot 10^9$); the worked example; $n = 16$ with every prefix (every `bit[i]` is read);
+every one-element range on $n = 7$; sets to the current value and repeated sets; and $n = 2 \cdot 10^5$ with an update and a query at position $n$. Small inputs have $n, q \le 12$ with values in `1..9` or up
+to $10^9$. Max inputs have $n = q = 2 \cdot 10^5$ in three shapes: random; every update at position 1 and every sum $[1, n]$ (the longest walks); all values $10^9$ and only sums.
+
+<CodeFromFile path="solutions/data-structures/fenwick-tree/dynamicrangesumqueries.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh dynamicrangesumqueries 500` in `solutions/data-structures/fenwick-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/fenwick-tree --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: adding $u$ instead of $u - a_k$ ([mistake 1](#common-mistakes)) failed edge case 2; `sum_prefix(l)` ([mistake 2](#common-mistakes)) and `idx < n`
+([mistake 5](#common-mistakes)) failed edge case 1; `vector<int>` ([mistake 4](#common-mistakes)) failed small seed 5 and edge case 3. For CVP00001, skipping over an empty capture target instead of stopping
+failed edge case 2, and forgetting cell $n$ in the full laps failed edge case 4.
+
+**CVP00001 is exempt from two parts of the kit.** The VN SPOJ statement could not be opened, so there is no sample test, and its limits are unknown: the generator's "max" input ($n = 10^5$, 2000 starts) is a guess.
+The brute force plays the rules exactly as the solution implements them (written at the top of `cvp00001.brute.cpp`), so the kit checks the Fenwick simulation against the plain one, not the reading of the statement.
+
+**When a Fenwick test fails,** print `bit` next to the brute-force block sums $\sum_{t \in B(i)} a_t$ after every operation. The first operation after which they differ is the bug; if a sum is wrong while
+`bit` is right, the query (or its `l − 1`) is the bug.
+
+**Edge-case checklist for Fenwick trees:**
+
+- $n = 1$; $n$ a power of two (the block of $n$ is the whole array);
+- an update and a query at position $n$, and at position 1;
+- ranges with $l = 1$ (so `sum_prefix(0)`) and $l = r$;
+- "set" updates: to the same value, twice in a row, and to a smaller value (negative delta);
+- maximal values: block sums above $2^{31}$;
+- 0-based input converted once; several test cases: a fresh tree of the right size each time.
+
+The generator covers all items except the last (CSES has one test case and 1-based input).
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a Fenwick tree for sums. This layer is the reference: the $O(n)$ build, the $k$-th element by
+a descent, range updates with one or two trees, counting with a tree (inversions), 2D trees, other operations, then implementation details and history.
+
+## Variants
+
+### Linear Build In O(n)
+
+Instead of $n$ updates, put $a_i$ into `bit[i]` and push each finished cell into its parent block once:
+
+```cpp
+for (int i = 1; i <= n; ++i) {
+    bit[i] += a[i];
+    int j = i + (i & -i);
+    if (j <= n) bit[j] += bit[i];
+}
+```
+
+*Why it works.* By the update proof, $B(i + \mathrm{lowbit}(i))$ is the smallest block that strictly contains $B(i)$, and every block is the disjoint union of $\{i\}$ and the blocks
+of its children (the $c$ with $c + \mathrm{lowbit}(c) = i$, all smaller than $i$). Processing $i$ in increasing order, `bit[i]` is complete when it is pushed. $O(n)$ time, no extra memory.
+On the worked example it gives the same `bit = [2, 3, 3, 10, 5, 6, 2, 24]`.
+
+### The k-th Element: A Descent
+
+If the stored values are **non-negative counts** (`cnt[v]` = how many copies of $v$ are present), the smallest $p$ with `sum_prefix(p)` $\ge k$ is the $k$-th smallest present value.
+Instead of a binary search over `sum_prefix` ($O(\log^2 n)$), descend through the powers of two:
+
+```cpp
+int kth(long long k) {                       // 1 <= k <= total count
+    int pos = 0;
+    for (int step = 1 << __lg(n); step > 0; step >>= 1)
+        if (pos + step <= n && bit[pos + step] < k) {
+            pos += step;
+            k -= bit[pos];
+        }
+    return pos + 1;
+}
+```
+
+*Why it works.* Invariant: `sum_prefix(pos)` $< k_0$ and $k = k_0 - $ `sum_prefix(pos)`, where $k_0$ is the original $k$. While `pos` is a multiple of `2 * step`, the block of `pos + step` is
+exactly $(\mathrm{pos}, \mathrm{pos} + \mathrm{step}]$, so `bit[pos + step] < k` means the answer lies to the right of `pos + step` and it is safe to move there. The steps decide the binary digits of
+the answer minus one from the highest; $O(\log n)$ time. With counts $a = [2, 1, 3, 4, 5, 1, 2, 6]$ and $k = 12$: probe 8 (`bit[8] = 24`, stay), probe 4 (10 $< 12$, move, $k = 2$), probe 6 (6, stay),
+probe 5 (5, stay): answer 5, and indeed the prefixes are $2, 3, 6, 10, 15$.
+
+**Pitfall: negative values break the descent.** The argument needs prefix sums that never decrease. With a negative count (or a tree over arbitrary values) the descent returns a wrong index
+without any error. CSES List Removals and CF 1354D *Multiset* (memory limit 28 MB, which rules out a `multiset`) are the standard uses.
+
+### Range Add, Point Query: One Tree On The Differences
+
+Let $d_1 = a_1$ and $d_i = a_i - a_{i-1}$; then $a_x = d_1 + \dots + d_x$. Adding $\Delta$ to $a[l..r]$ changes only $d_l$ (by $+\Delta$) and $d_{r+1}$ (by $-\Delta$), so a tree over $d$ turns a range add into
+two point updates and a point query into a prefix sum, each $O(\log n)$, one array of memory:
+
+```cpp
+void range_add(int l, int r, long long v) { add(l, v); if (r + 1 <= n) add(r + 1, -v); }
+long long point_query(int x) { return sum_prefix(x); }
+```
+
+On $n = 7$, starting from zeros, `[2, 5] += 3` and `[4, 7] += 2` give $d = [0, 3, 0, 2, 0, -3, 0]$ (the $r + 1 = 8$ update falls outside) and $a = [0, 3, 3, 5, 5, 2, 2]$: point 5 is 5, point 6 is 2.
+
+**Pitfall: the update at $r + 1$.** Allocate $n + 2$ cells or skip it when $r = n$; writing `bit[n + 1]` in a vector of size $n + 1$ is out of bounds.
+
+### Range Add, Range Sum: Two Trees
+
+With $d$ as above, the prefix sum of $a$ is
+
+$$
+\sum_{t=1}^{x} a_t = \sum_{t=1}^{x} \sum_{i=1}^{t} d_i = \sum_{i=1}^{x} (x - i + 1) d_i
+$$
+
+$$
+= x \sum_{i=1}^{x} d_i - \sum_{i=1}^{x} (i - 1) d_i .
+$$
+
+Keep $B_1$ over $d_i$ and $B_2$ over $(i - 1) d_i$. A range add does two point updates in each tree ($+\Delta$ at $l$, $-\Delta$ at $r + 1$ in $B_1$; $+(l - 1)\Delta$ at $l$, $-r\Delta$ at $r + 1$ in $B_2$), and
+$\mathrm{pref}(x) = x \cdot \mathrm{sum}(B_1, x) - \mathrm{sum}(B_2, x)$. Time $O(\log n)$ per operation, memory two arrays. In the example above, $\mathrm{sum}(B_1, 5) = 5$ and $\mathrm{sum}(B_2, 5) = 1 \cdot 3 + 3 \cdot 2 = 9$, so
+$\mathrm{pref}(5) = 5 \cdot 5 - 9 = 16 = 0 + 3 + 3 + 5 + 5$.
+
+**Pitfall: overflow in $x \cdot \mathrm{sum}(B_1, x)$.** Both factors can be large; the products need `long long` (or `__int128` when values and $n$ are both near the limits).
+
+### Counting With A Fenwick Tree: Inversions
+
+Scan the array from left to right and keep `cnt[v]` = how many earlier elements equal $v$, in a tree indexed by value. The number of earlier elements greater than the current $v$ is
+`seen − sum_prefix(v)`. For $[3, 1, 2, 2]$ the contributions are $0, 1, 1, 1$: **3** inversions. Time $O(n \log m)$, memory $O(m)$ for $m$ distinct values.
+
+Values up to $10^9$ are first **compressed**: sort a copy, remove duplicates, and replace each value by its rank (`lower_bound` + 1). The same pattern counts points in a quadrant during a sweep,
+"how many earlier elements are smaller", and the offline distinct-values trick (sort queries by right end, keep only the last occurrence of each value in the tree).
+
+**Pitfall: equal values.** "Greater than" uses `seen − sum_prefix(v)`, "greater or equal" uses `seen − sum_prefix(v − 1)`; decide which one the statement counts, and query **before** inserting the current element.
+
+### 2D Fenwick Tree
+
+For point updates and rectangle sums on an $n \times m$ grid, nest the loops: `bit[i][j]` covers $B(i) \times B(j)$.
+
+```cpp
+void add(int x, int y, long long v) {
+    for (int i = x; i <= n; i += i & -i)
+        for (int j = y; j <= m; j += j & -j) bit[i][j] += v;
+}
+```
+
+A rectangle sum is four prefix sums by inclusion–exclusion. Time $O(\log n \log m)$ per operation, memory $(n + 1)(m + 1)$ numbers: for $n = m = 1000$ in `long long`, about 8 MB.
+
+### Other Operations
+
+- **Any invertible, commutative operation** works unchanged: xor (the "inverse" of xor is xor), sums modulo $p$, counts.
+- **Prefix max with only increasing updates** works with `max` in both loops (a value never has to be removed), but **range** max does not: there is no subtraction. Use a segment tree.
+- **0-based form.** CP-Algorithms also gives the variant `for (i = r; i >= 0; i = (i & (i + 1)) - 1)` / `for (i = k; i < n; i = i | (i + 1))`; it stores blocks ending at $i$ of a different shape. Do not mix the two families of loops.
+
+### Variant Chooser
+
+| Situation | Use | Time, memory |
+| --- | --- | --- |
+| point add, prefix / range sum | one tree | $O(\log n)$, $n + 1$ numbers |
+| point set | one tree + a copy of $a$, add the difference | $O(\log n)$, $2(n + 1)$ |
+| range add, point query | one tree on the differences | $O(\log n)$, $n + 2$ |
+| range add, range sum | two trees ($B_1$, $B_2$) | $O(\log n)$, $2(n + 2)$ |
+| $k$-th present value, counts $\ge 0$ | count tree + descent | $O(\log n)$, $n + 1$ |
+| inversions, "earlier smaller" | count tree over compressed values | $O(n \log m)$, $m + 1$ |
+| rectangle sums with point updates | 2D tree | $O(\log n \log m)$, $(n + 1)(m + 1)$ |
+| range min / max with updates, range assign | segment tree (lazy) | $O(\log n)$, $2n$ to $4n$ |
+
+For the situations where a Fenwick tree is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **1-based inside, convert at the boundary.** Convert 0-based input once when reading; never let 0 reach `add`.
+- **Types.** `long long` for the tree whenever a block can exceed $2^{31} - 1$; counts of up to $2 \cdot 10^5$ fit in `int`, which halves the memory.
+- **Several test cases.** Build a new tree of the test's size (or clear the first $n + 1$ cells); do not reuse a global tree sized for the maximum without clearing it.
+- **Memory-tight limits.** One `int` per cell at $n = 10^6$ is 4 MB; a Fenwick tree is often the only structure that fits limits like CF 1354D's 28 MB.
+- **Speed.** Both loops are a few machine instructions per step, with no recursion and one array, so the constant factor is smaller than that of a recursive segment tree for the same sums.
+
+## Connections And History
+
+- **Prefix sums and difference arrays** are the static versions: a Fenwick tree is a prefix-sum array that tolerates updates ([Prefix Sums](../../foundations/patterns/prefix-sums/),
+  [Difference Arrays](../../foundations/patterns/difference-arrays/)).
+- **Segment tree.** Every Fenwick block is a node of a segment tree whose right children were dropped; the segment tree keeps them and so handles any associative operation, lazy range
+  updates and descents on more than sums ([Segment Tree](../segment-tree/)). **Sparse table** answers static `min` / `max` in $O(1)$ ([Sparse Table](../sparse-table/)).
+- **Order statistics.** The count tree with the descent is an order-statistics structure on a known key range; for arbitrary keys online, use [PBDS](../pbds-order-statistics/).
+- **Offline tricks.** Sorting queries by an endpoint plus a Fenwick tree solves distinct-values queries and many 2D counting problems ([Offline Tricks](../offline-tricks/)).
+- **DSU** is the other Level 1 structure: it answers **membership** questions, a Fenwick tree answers **position and range** questions ([DSU](../dsu/)).
+- **History.** B. Ryabko described the structure in 1989 (*A fast on-line code*, Soviet Math. Dokl.), and P. M. Fenwick published it in 1994 for arithmetic coding (*A New Data Structure for
+  Cumulative Frequency Tables*, Software: Practice and Experience 24(3)), whose name stuck. B. Yorgey (*You could have invented Fenwick trees*, JFP 2023) derives it from the segment tree.
+
+## Check Yourself
+
+1. Which `bit` cells does `sum_prefix(11)` read, and which does `add(11, δ)` change, when $n = 16$?
+
+<Hint title="Answer">
+$11 = 1011_2$: `sum_prefix` reads 11, 10, 8 (blocks $[11, 11]$, $[9, 10]$, $[1, 8]$). `add` changes 11, 12, 16 ($11 + 1 = 12$, $12 + 4 = 16$).
+</Hint>
+
+2. Find the bug, and give a tiny test that exposes it.
+
+```cpp
+long long sum_prefix(int idx) const {
+    long long result = 0;
+    for (; idx > 0; idx -= idx & -idx) result += bit[idx];
+    return result;
+}
+long long sum_range(int l, int r) const { return sum_prefix(r) - sum_prefix(l) + bit[l]; }
+```
+
+<Hint title="Answer">
+`bit[l]` is the sum of the block of $l$, not $a_l$. They agree only when $\mathrm{lowbit}(l) = 1$ (odd $l$). Test: $a = [1, 1]$, `sum_range(2, 2)`: `bit[2] = 2`, so it returns $2 - 2 + 2 = 2$ instead of 1. Use `sum_prefix(l - 1)`.
+</Hint>
+
+3. Can you answer "minimum of $a[l..r]$ with point updates" with the same two loops and `min` instead of `+`? Give a counterexample.
+
+<Hint title="Answer">
+Not for ranges. $a = [1, 5, 3]$: the prefix minima are $1, 1, 1$, and nothing computed from them gives $\min(a_2, a_3) = 3$; `min` has no inverse, so "prefix($r$) minus prefix($l - 1$)" does not exist. Prefix minima with only decreasing updates do work. Use a segment tree.
+</Hint>
+
+4. A statement asks for the number of pairs $i < j$ with $a_i > a_j$, $n = 2 \cdot 10^5$, $a_i \le 10^9$. Which tree, over which index, and how much memory?
+
+<Hint title="Answer">
+A count tree over the compressed values (ranks $1..m$, $m \le n$): for each $j$, add `seen − sum_prefix(rank)` to the answer, then `add(rank, 1)`. $O(n \log n)$ time; the tree is $m + 1$ `int`s, at most 0.8 MB; the answer needs `long long` (up to about $2 \cdot 10^{10}$).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Fenwick tree" or name the better tool.
+
+   - (a) Point updates and range sums, $n, q \le 2 \cdot 10^5$.
+   - (b) The array never changes; $10^6$ range-sum queries.
+   - (c) Point updates and range minimum queries.
+   - (d) Count, for every element, how many earlier elements are smaller.
+   - (e) Add $x$ to a range; at the end, print the whole array.
+   - (f) Add $x$ to a range and ask range sums, interleaved.
+
+<Hint title="Answer">
+(a) Fenwick tree. (b) a trap: plain prefix sums. (c) a trap: segment tree. (d) Fenwick tree over compressed values. (e) a trap: a difference array, $O(n + q)$. (f) two Fenwick trees (Going Deeper), or a lazy segment tree.
+</Hint>
+
+6. (Going Deeper) In the descent for the $k$-th element, why is `bit[pos + step]` the sum of exactly $(\mathrm{pos}, \mathrm{pos} + \mathrm{step}]$?
+
+<Hint title="Answer">
+`pos` is a sum of larger powers of two, so it is a multiple of `2 * step`; then $\mathrm{lowbit}(\mathrm{pos} + \mathrm{step}) = \mathrm{step}$, and the block of `pos + step` is $(\mathrm{pos}, \mathrm{pos} + \mathrm{step}]$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
 
 <ProblemList
+	title="Easy"
 	problems={[
-		{ judge: 'CSES', name: 'Dynamic Range Sum Queries', url: 'https://cses.fi/problemset/task/1648', note: 'warm-up' },
-		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'k-th element on a frequency BIT' },
-		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'coordinate compression' },
-		{ judge: 'SPOJ', name: 'INVCNT - Inversion Count', url: 'https://www.spoj.com/problems/INVCNT/', note: 'counting with a BIT' },
+		{ judge: 'CSES', name: 'Dynamic Range Sum Queries', url: 'https://cses.fi/problemset/task/1648', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Point Add Range Sum', url: 'https://judge.yosupo.jp/problem/point_add_range_sum', note: 'the template as is, n, q up to 5·10^5: fast I/O' },
+		{ judge: 'CSES', name: 'Range Update Queries', url: 'https://cses.fi/problemset/task/1651', note: 'range add, point query: one tree on the differences' },
+		{ judge: 'SPOJ', name: 'INVCNT - Inversion Count', url: 'https://www.spoj.com/problems/INVCNT/', note: 'counting with a tree over compressed values; several test cases' },
+		{ judge: 'VNOJ', name: 'NKINV', url: 'https://oj.vnoi.info/problem/nkinv', verified: false, note: 'inversion counting (Dãy nghịch thế), listed in the VNOI Wiki BIT article; statement not read here' },
 	]}
 />
 
-For *Dynamic Range Sum Queries*, try the hints one at a time before reading the solution:
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'k-th remaining element: count tree + descent' },
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'compress all values (offline), count tree over salaries' },
+		{ judge: 'Codeforces', name: '1676H2 - Maximum Crossings (Hard Version)', url: 'https://codeforces.com/problemset/problem/1676/H2', rating: 1500, note: 'count pairs i < j with a_i >= a_j: "greater or equal" inversions' },
+		{ judge: 'Codeforces', name: '1915F - Greetings', url: 'https://codeforces.com/problemset/problem/1915/F', rating: 1500, note: 'nested segments: sort by one end, count with a tree over the other (compressed)' },
+		{ judge: 'Codeforces', name: '652D - Nested Segments', url: 'https://codeforces.com/problemset/problem/652/D', rating: 1800, note: 'for each segment, count segments inside it: offline sweep + count tree' },
+		{ judge: 'Codeforces', name: '61E - Enemy is weak', url: 'https://codeforces.com/problemset/problem/61/E', rating: 1900, note: 'triples i < j < k decreasing: smaller-after times greater-before, two count trees' },
+		{ judge: 'VNOJ', name: 'INCVN', url: 'https://oj.vnoi.info/problem/incvn', verified: false, note: 'listed in the VNOI Wiki BIT article (counting increasing subsequences with trees); statement not read here: read it on VNOJ first' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1311F - Moving Points', url: 'https://codeforces.com/problemset/problem/1311/F', rating: 1900, note: 'sort by position, two trees over compressed speeds (count and sum)' },
+		{ judge: 'Codeforces', name: '1354D - Multiset', url: 'https://codeforces.com/problemset/problem/1354/D', rating: 1900, note: 'k-th element by descent under a 28 MB memory limit' },
+		{ judge: 'Codeforces', name: '459D - Pashmak and Parmida\'s problem', url: 'https://codeforces.com/problemset/problem/459/D', rating: 1800, note: 'prefix / suffix occurrence counts, then pairs counted with a tree' },
+		{ judge: 'Codeforces', name: '1288E - Messenger Simulator', url: 'https://codeforces.com/problemset/problem/1288/E', rating: 2000, note: 'move-to-front: a tree over n + m slots counts positions' },
+		{ judge: 'CSES', name: 'Distinct Values Queries', url: 'https://cses.fi/problemset/task/1734', note: 'offline by right end, only the last occurrence of each value is in the tree' },
+		{ judge: 'VN SPOJ', name: 'CVP00001 - Ô ăn quan', url: '../../../practice/ladders/data-structures/fenwick-tree/cvp00001/', note: 'repo note: sowing stones = circular range adds, one tree on the differences + point corrections' },
+	]}
+/>
+
+For *List Removals*:
 
 <Hint n={1}>
-The query "set position `k` to `u`" is not an `add`. What `delta` turns the old value into `u`? You need to remember the current array `a` next to the tree.
+Keep `cnt[i] = 1` while position $i$ is still in the list. The $k$-th remaining element is the smallest $p$ with `sum_prefix(p)` $= k$.
 </Hint>
 
 <Hint n={2}>
-`add(k, u - a[k])`, then `a[k] = u`. A range sum `[l, r]` is `sum_prefix(r) - sum_prefix(l - 1)`.
+Find $p$ by the descent, print $a_p$, then `add(p, -1)`. $O(n \log n)$ in total.
 </Hint>
 
-<Hint solution>
-Build the tree with `n` calls to `add(i, x_i)` (or the linear build), keep `a[]`, answer type-1 queries with `add(k, u - a[k]); a[k] = u;` and type-2 queries with `sum_range(a, b)`. Both are `O(log n)`, so the total is `O((n + q) log n)`. Use `long long`: sums reach `2 * 10^5 * 10^9`.
+For *Enemy is weak*:
+
+<Hint n={1}>
+A triple $i < j < k$ with $a_i > a_j > a_k$ is counted at its middle $j$: (number of earlier greater values) × (number of later smaller values).
 </Hint>
+
+<Hint n={2}>
+One left-to-right scan with a count tree gives the first factor for every $j$, one right-to-left scan gives the second; multiply in `long long`.
+</Hint>
+
+For *Moving Points*:
+
+<Hint n={1}>
+Sort the points by position. A pair $i < j$ (by position) gets closer only if $v_i > v_j$, and then its minimum distance is 0; otherwise it is $x_j - x_i$.
+</Hint>
+
+<Hint n={2}>
+Scan by position with two trees over the compressed speeds: the count and the sum of positions of earlier points with speed $\le v_j$; add `cnt * x_j − sum`.
+</Hint>
+
+For *Multiset*:
+
+<Hint n={1}>
+Values are at most $n$: use a count tree indexed by value. A negative query $-k$ removes the $k$-th smallest.
+</Hint>
+
+<Hint n={2}>
+Find it with the descent and `add(v, -1)`. At the end, print any value with a positive count (or 0); an `int` tree of $n + 1$ cells fits in the memory limit.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Fenwick tree: contest checklist">
+
+**Key takeaways:**
+
+- `bit[i]` is the sum of $a$ over $(i - \mathrm{lowbit}(i), i]$, with $\mathrm{lowbit}(i)$ = `i & -i`.
+- Query: add `bit[r]`, clear the lowest bit, until 0. Update: add to `bit[i]`, add the lowest bit, until $> n$. Both $O(\log n)$.
+- Range sum = two prefix sums; it needs an inverse, so no range `min` / `max`.
+- Memory $n + 1$ numbers, no recursion; `long long` for sums.
+
+**Recognition cues:** "update one position, ask the sum on a range", "count earlier smaller / greater", inversions, "k-th remaining", "range add, point query".
+
+**Core to know by heart:**
+
+```cpp
+void add(int i, long long d) { for (; i <= n; i += i & -i) bit[i] += d; }
+long long sum(int r) { long long s = 0; for (; r > 0; r -= r & -r) s += bit[r]; return s; }
+long long sum(int l, int r) { return sum(r) - sum(l - 1); }
+```
+
+**Before submitting:**
+
+- "set" is `add(k, u - a[k])` and update the copy ([mistake 1](#common-mistakes));
+- `sum(l - 1)`, 1-based indices, never `add(0, …)` ([mistakes 2–3](#common-mistakes));
+- `long long`, loop bound `<= n` ([mistakes 4–5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n, q \le 10^6$: $O((n + q) \log n)$ is a few $10^7$ steps; memory $8(n + 1)$ bytes per `long long` tree.
+
+</Aside>
 
 <TeacherNote>
-Common student mistakes in class: calling `add(k, u)` instead of `add(k, u - a[k])`; starting loops at index `0`, which never terminates because `lowbit(0) = 0`; and summing into an `int`. A good live demo: open the visualizer, run a point update at `i = 5`, and ask students to predict the next index before pressing ▶.
+**45-minute lesson.**
+
+1. (5 min) Dynamic Range Sum Queries; students estimate the plain array ($4 \cdot 10^{10}$) and the prefix-sum array (also $4 \cdot 10^{10}$ with updates).
+2. (10 min) Cut $[1, 13]$ by the binary digits of 13 on the board; ask for $[1, 7]$ and $[1, 12]$. Introduce `i & -i` with $6$ and $-6$ in binary.
+3. (10 min) The overview figure: which blocks contain position 5? Students find 5, 6, 8 before seeing the loop.
+4. (10 min) The two proofs: the query tiles $[1, r]$; the update visits exactly the covering blocks (the "carry" step).
+5. (10 min) Students code the solution from the template and test it on mistake 1's input.
+
+**Homework:** Point Add Range Sum, Range Update Queries, INVCNT.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The counterexample: "why not walk the update down?" Students find a query that catches it (and one that does not).
+7. (15 min) Inversions with a count tree on $[3, 1, 2, 2]$; coordinate compression.
+8. (15 min) The $k$-th element descent on the counts $[2, 1, 3, 4, 5, 1, 2, 6]$, $k = 12$.
+9. (5 min) Stress testing: inject mistake 4 and run the kit live.
+
+**Homework:** List Removals, Salary Queries, Enemy is weak; strong students try Multiset (memory limit).
+
+**Board example:** the worked example with the brackets of the overview drawn over the array; ask for the next `idx` before each step.
+
+**Questions to ask:** "Why is `sum_prefix(15)` slower than `sum_prefix(16)`?" (set bits, not size.) "Why can a Fenwick tree not do range minimum?" (no subtraction.)
+
+**Typical mistakes:** Common Mistakes 1 (`add(k, u)`) and 3 (index 0, an infinite loop) are the most frequent; 4 appears on the first large test; 2 when students write `sum_range` from memory. In variants: querying after inserting in inversion counts, and the descent on negative counts.
 </TeacherNote>
 
-## References And Repo Anchors
+## References And Next Steps
 
-- Repo anchor: [Fenwick Tree ladder](../../../practice/ladders/data-structures/fenwick-tree/)
-- Repo anchor: [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/)
-- Repo anchor: [Canonical template - fenwick-point-prefix.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fenwick-point-prefix.cpp)
-- Repo anchor: [Strong repo note - CVP00001](../../../practice/ladders/data-structures/fenwick-tree/cvp00001/)
-- Primary: [Fenwick, 1994 - A New Data Structure for Cumulative Frequency Tables](https://dblp.org/rec/journals/spe/Fenwick94)
-- Course: [UIUC CS 491 CAP - Fenwick Trees](https://courses.grainger.illinois.edu/cs491cap/fa2019/files/slides/fenwick-trees.pdf)
-- Reference: [CP-Algorithms - Fenwick Tree](https://cp-algorithms.com/data_structures/fenwick.html)
-- Reference: [USACO Guide - BIT / Fenwick Tree](https://usaco.guide/gold/PURS)
-- Essay / Blog: [Brent Yorgey - You could have invented Fenwick trees](https://www.cambridge.org/core/journals/journal-of-functional-programming/article/you-could-have-invented-fenwick-trees/B4628279D4E54229CED97249E96F721D)
-- Practice: [CSES Problem Set](https://cses.fi/problemset/)
+**References (cross-checked):**
 
-## Related Topics
+- P. M. Fenwick, [A New Data Structure for Cumulative Frequency Tables](https://dblp.org/rec/journals/spe/Fenwick94), Software: Practice and Experience 24(3), 1994; B. Ryabko, *A fast on-line code*, Soviet Mathematics Doklady, 1989.
+- [CP-Algorithms: Fenwick Tree](https://cp-algorithms.com/data_structures/fenwick.html): both index families, range updates with one and two trees, 2D trees, the linear build.
+- B. Yorgey, [You could have invented Fenwick trees](https://www.cambridge.org/core/journals/journal-of-functional-programming/article/you-could-have-invented-fenwick-trees/B4628279D4E54229CED97249E96F721D), Journal of Functional Programming, 2023.
+- [VNOI Wiki: Cây chỉ số nhị phân (Binary Indexed Tree)](https://wiki.vnoi.info/algo/data-structures/fenwick) (in Vietnamese): source of the VNOJ problems above.
+- [USACO Guide: Point Update Range Sum](https://usaco.guide/gold/PURS), [UIUC CS 491 CAP: Fenwick Trees](https://courses.grainger.illinois.edu/cs491cap/fa2019/files/slides/fenwick-trees.pdf), [AtCoder Library: Fenwick Tree](https://atcoder.github.io/ac-library/production/document_en/fenwicktree.html), [OI Wiki: Fenwick tree](https://en.oi-wiki.org/ds/fenwick/).
+- Practice: [CSES Problem Set](https://cses.fi/problemset/) (Range Queries).
 
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [Difference Arrays](../../foundations/patterns/difference-arrays/)
-- [Segment Tree](../segment-tree/)
+**Repo anchors:**
+
+- Template: [fenwick-point-prefix.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fenwick-point-prefix.cpp)
+- [Dynamic Range Sum Queries note](../../../practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries/), [CVP00001 note](../../../practice/ladders/data-structures/fenwick-tree/cvp00001/), [Fenwick Tree ladder](../../../practice/ladders/data-structures/fenwick-tree/)
+- [Fenwick hot sheet](../../../notebook/fenwick-hot-sheet/), [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Segment Tree](../segment-tree/) (any associative operation), then [Offline Tricks](../offline-tricks/) and [PBDS / Order Statistics Tree](../pbds-order-statistics/).

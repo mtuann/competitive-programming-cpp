@@ -1,388 +1,594 @@
 ---
 title: "Trees"
-description: "Trees: rooting, parents, depths, subtree sizes, diameter and rerooting, all built on the fact that any two vertices are joined by exactly one simple path."
+description: "Root a tree once: parent, depth, BFS order and subtree sizes in O(n) without recursion, all resting on the fact that any two vertices are joined by exactly one simple path. Then diameter, centers, tin/tout intervals, distances through the LCA and rerooting."
 level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/graphs/bfs-dfs
 related:
   - topics/graphs/graph-modeling
   - topics/graphs/euler-tour-subtree
   - topics/graphs/lca
-  - topics/graphs/virtual-tree
   - topics/dp/tree-dp
   - topics/graphs/hld
+  - topics/graphs/virtual-tree
+  - topics/graphs/tree-isomorphism
+templates:
+  - templates/graphs/tree-rooting.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed: the old bridge-page intro and toolkit list became Connections And History and the Variant Chooser; the notation (T = (V, E), |E| = |V| - 1, parent / depth / children / size, rooted vs unrooted views) is in Before You Start, Key terms and Why It Works; the three 'shifts' (brute force re-solving, root once, unique path) are From Brute Force To The Idea and Why It Works; the six invariants became Why It Works (unique path with proof, rooted parent/depth, subtree size recurrence) and Going Deeper variants (tin/tout intervals with both conventions, diameter by two BFS with a full proof, rerooting with the sum-of-distances formula); old worked examples 1-2 are the motivating problem and the diameter variant, example 3 (trees as a base layer: Subtree Queries, MTREECOL, VMWTREE) is in Connections and the ladder; the pseudocode skeletons are replaced by the tested template (rooting + sizes) and engine figures (tin/tout, diameter, reroot); implementation notes 1-5 became Common Mistakes 2-3 and Special Cases; practice archetypes became Use when; all references kept (UTA notes, USACO Guide, CPH) and the related-topic list (incl. Tree Isomorphism) is in front matter + Connections. Added: motivating problem CSES Subordinates with new solution, kit and ladder note; new template templates/graphs/tree-rooting.cpp (iterative BFS order, parents first; sizes in reverse order) with tree-rooting.test.cpp (vs recursive DFS on 2000 relabelled random trees, a 10^6 path); How Far It Scales; proof of the unique-path theorem and of the reverse-order recurrence; counterexample figure (the id-order loop gives sub[0] = 5 instead of 8); the 'any two of three' tree test, forest edge count; centers (Jordan 1869) and eccentricity; dist through the LCA; history (Kirchhoff, Cayley, Jordan). Figure plan: overview yes (final frame of the rooting run), step figures 4 (engine frames: pop 0, pop 4, BFS done, add 4 into 0), counterexample yes (Matrix), visualizer yes: tree-ops engine with viz/trees/rooting.ts (the template's own lines, random relabelled trees) in the core; in Going Deeper the engine's diameter demo (interactive), subtree tin/tout and reroot demos (static frames) opened on the same 8-vertex example. Kits: subordinates (brute = walk up to the root, 7 edge cases, 4 max shapes incl. a chain with decreasing ids; injected id-order loop caught by edge case 5), mtreecol (existing solution; brute = bitmask DP over coloured sets, 7 edge cases, multi-test files; injected 'compare total weight instead of density' caught by small seed 1). VNOJ: MTREECOL (Hard tier, the repo's solution; summary from the repo note, verified: false). Open questions: the catalog/data files for the new solution subordinates.cpp are not regenerated (data/ is out of scope; CSES 1674 is also in the external pool of graphs/trees); glossary entries for gốc, lá, cây con, tổ tiên, đường kính, tâm (center) to confirm. Memory analysis added 2026-12-02."
 ---
 
-Tree problems feel easier than general graph problems because trees give you one structural gift for free:
+import TreeOpsFrame from '~/components/viz/engines/tree-ops/TreeOpsFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import RootingViz from '~/components/viz/trees/RootingViz.svelte';
+import DiameterViz from '~/components/viz/trees/DiameterViz.svelte';
+import { rootingDef, eulerDef, rerootDef, rootingFrames, idOrderMatrix } from '~/components/viz/trees/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- between any two vertices, there is exactly one simple path
+export const rf = rootingFrames();
 
-That single fact eliminates a huge amount of ambiguity.
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-It is why notions like:
-
-- parent
-- subtree
-- ancestor
-- reroot
-- diameter
-- path through LCA
-
-become clean instead of messy.
-
-This page is not about one algorithm.
-
-It is the canonical `tree toolkit` bridge page that teaches what tree structure
-gives you *before* you specialize into:
-
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [LCA](../lca/)
-- [Virtual Tree / Auxiliary Tree](../virtual-tree/)
-- [Tree DP](../../dp/tree-dp/)
-- [Heavy-Light Decomposition](../hld/)
+A tree is a connected graph without cycles, so **between any two vertices there is exactly one simple path**. That one fact makes
+parent, depth, subtree and ancestor well defined. This page roots a tree once, in `O(n)` and without recursion, and computes the
+first bottom-up value, subtree sizes; the later tree techniques (Euler tour, LCA, tree DP, HLD) start from exactly these arrays.
 
 ## At A Glance
 
-- **Use when:** the graph is a tree or can be rooted into a tree-like hierarchy
-- **Core worldview:** unique paths make rooted structure, subtree structure, and path formulas stable
-- **Main tools:** rooting, parent/depth, subtree sizes, Euler tour order, diameter, reroot perspective
-- **Typical complexity:** most structural preprocessing is `O(n)`
-- **Main trap:** mixing rooted and unrooted viewpoints mid-solution, or jumping to a heavy technique before extracting the simple tree invariant first
+- **Use when:** the graph is connected with `n − 1` edges, or every object except one has exactly one parent / boss / manager; the question talks about subtrees, ancestors, descendants, "everything below", depth, or the path between two vertices of a fixed tree. Statement phrases: "employee and direct boss", "the tree is rooted at vertex 1", "`n` cities and `n − 1` roads, all connected", "in the subtree of", "farthest", "longest path".
+- **Do not use when:**
+  - the graph can have cycles (more than `n − 1` edges, or "roads" without a promise of connectivity and `n − 1` edges): parents and paths are no longer unique; use [BFS And DFS](../bfs-dfs/) or [Shortest Paths](../shortest-paths/);
+  - the tree changes (edges are cut and linked) between queries: the arrays of this page go stale; see [Link-Cut Tree](../link-cut-tree/);
+  - each query is on a path or a subtree **with updates**: rooting is only the first step; go on to [Euler Tour / Subtree Queries](../euler-tour-subtree/) or [Heavy-Light Decomposition](../hld/).
+- **Key idea:** pick a root and take the vertices in BFS order: every vertex comes after its parent. The first pass (forward) fills `parent` and `depth`; walking the same order **backwards** visits every child before its parent, so bottom-up values such as `sub[u] = 1 + Σ sub[child]` are finished when they are used.
+- **Complexity:** `O(n)` time and memory, no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [tree-rooting.cpp](#the-template) (parent, depth, order, subtree sizes), stress-tested.
+- **Main trap:** a "children first" order that is not one (by vertex id), and recursion on a long chain; at a higher level, mixing the rooted and the unrooted view (a longest path is not the height of the rooted tree) ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. state and prove the unique-path property and the three equivalent definitions of a tree;
+  2. root a tree iteratively and compute any bottom-up value in reverse BFS order, with a proof;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) find the diameter and the centers, test ancestors with `tin`/`tout`, compute distances through the LCA, and reroot a sum.
 
-## Prerequisites
+## Before You Start
 
-- [Graph Modeling](../graph-modeling/)
-- [BFS And DFS](../bfs-dfs/)
+- **BFS** ([BFS And DFS](../bfs-dfs/)): from a start vertex, BFS visits every reachable vertex once in `O(n + m)` and in order of distance; it can record for each vertex the vertex `parent[v]` it was found from.
+- **Adjacency lists** ([BFS And DFS](../bfs-dfs/)): `vector<vector<int>> adj(n)`; an undirected edge is stored in both lists.
+- **Paths and cycles:** a simple path repeats no vertex; a cycle is a closed path of at least 3 distinct vertices.
+- **Recursion depth** ([Recursion And Backtracking](../../foundations/recursion-backtracking/)): every pending call uses stack memory; a chain of $10^5$ pending calls can exceed the stack of some judges.
 
-Helpful neighboring topics:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [LCA](../lca/)
-- [Virtual Tree / Auxiliary Tree](../virtual-tree/)
-- [Tree DP](../../dp/tree-dp/)
-- [Heavy-Light Decomposition](../hld/)
+1. In BFS from vertex 0 on the edges `0–1`, `0–2`, `1–3`, what are `parent[3]` and `dist[3]`?
+2. Why does BFS from a vertex visit each vertex at most once?
+3. A recursive function calls itself $2 \cdot 10^5$ times before any call returns. What can go wrong?
 
-## Problem Model And Notation
+<Hint title="Answers">
+1. `parent[3] = 1`, `dist[3] = 2` ([BFS And DFS](../bfs-dfs/#why-it-works)).
+2. A vertex is marked when it is first pushed and marked vertices are never pushed again.
+3. The call stack can overflow (crash with no clear message), depending on the judge's stack limit ([Recursion And Backtracking](../../foundations/recursion-backtracking/)).
+</Hint>
 
-Let:
+**Key terms**
+
+- **tree:** a connected graph with no cycle; with `n` vertices it has exactly `n − 1` edges. A **forest** is a graph whose components are trees.
+- **root:** the vertex chosen as the top. Once a root is fixed, every other vertex `v` has a **parent** (the next vertex on the unique path from `v` to the root), and `v` is a **child** of it.
+- **depth:** the number of edges from the root to `v` (`depth[root] = 0`).
+- **ancestor / descendant:** `u` is an ancestor of `v` when `u` lies on the path from `v` to the root (`v` itself included); `v` is then a descendant of `u`.
+- **subtree of `u`:** `u` and all its descendants; `sub[u]` is its number of vertices.
+- **leaf:** a vertex with no children (in the unrooted view: degree 1).
+- **BFS order:** the vertices in the order BFS takes them from the root; every parent comes before its children.
+
+## Motivating Problem: Subordinates
+
+> A company has `n` employees numbered `1 … n`. Employee 1 is the general director; every other employee has exactly one direct boss.
+> For every employee, count the **subordinates**: everybody below them in the hierarchy, directly or indirectly. Limits: $1 \le n \le 2 \cdot 10^5$.
+
+This is CSES [Subordinates](https://cses.fi/problemset/task/1674) (time limit 1 s).
+
+**Input:** `n`, then `n − 1` numbers: the boss of employees `2, 3, …, n`. **Output:** `n` numbers, the subordinate counts of employees `1 … n`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`1 1 2 3` | `4 1 1 0 0` |
+
+By hand: employees 2 and 3 report to 1, employee 4 to 2, employee 5 to 3. Everybody else is below 1 (4 subordinates); 2 has only 4, 3 has only 5; 4 and 5 have none.
+The statement does **not** promise that a boss has a smaller number than its subordinate.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Every employee walks up its chain of bosses and adds 1 to each of them. The work is the sum of all depths. On a chain
+`1 → 2 → … → n` that is $n(n-1)/2 \approx 2 \cdot 10^{10}$ for $n = 2 \cdot 10^5$: far too slow. (The [test kit](#generate-tests-and-compare)
+uses exactly this as its brute force on small trees.)
+
+### The Idea: Root Once, Then Children Before Parents
+
+The answer for `u` is `sub[u] − 1`, and subtree sizes satisfy one recurrence:
 
 $$
-T = (V, E)
+\mathrm{sub}[u] = 1 + \sum_{c \text{ child of } u} \mathrm{sub}[c].
 $$
 
-be a tree with:
+So each vertex needs its children's sizes **before** its own. Take the vertices in BFS order from the root: a vertex is appended
+while its parent is being processed, so every parent comes before its children. Walk that order **backwards** and add `sub[v]` into
+`sub[parent[v]]`: every child is added before its parent is used. Two linear passes, no recursion.
 
-$$
-|E| = |V| - 1.
-$$
+<TreeOpsFrame def={rootingDef} step="last" lang="en" caption={false} />
 
-After choosing a root `r`, every node `u` gains:
+What to notice: the worked example tree (8 vertices, root 0) after both passes. Badges are depths, `sz` the subtree sizes; the order panel is the BFS order `0 2 4 5 6 1 3 7`. Vertex 4 is the parent of 1 and 3, smaller ids than its own.
 
-- `parent[u]`
-- `depth[u]`
-- `children[u]`
-- `size[u]`: the number of vertices in the subtree of `u`
+### How Far It Scales
 
-This rooted view is the standard coordinate system for tree algorithms.
+- **Brute force:** sum of depths; at most $n(n-1)/2$ on a chain.
+- **Rooting:** every vertex is appended to the order once and every adjacency entry is read once ($2(n-1)$ entries), then one backwards pass: about $3n$ simple steps, `O(n)`.
+- **Memory:** adjacency lists ($2(n-1)$ ints: 1.6 MB, plus a 24-byte `vector` header per vertex: 4.8 MB) and four arrays of `n` ints (3.2 MB): about 10 MB for $n = 2 \cdot 10^5$, against 256 MB.
+- **Recursion:** a recursive DFS on a chain keeps `n` calls pending; at $2 \cdot 10^5$ calls and roughly 50–100 bytes per call that is 10–20 MB of stack, more than the default stack on Linux (8 MB) or Windows (1 MB) allows. The BFS order needs no stack at all.
 
-The unrooted view is still useful for:
+| `n` | brute force on a chain: about `n²/2` | in 1 s? | rooting: about `3n` | in 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 3·10³ | yes |
+| 10⁴ | 5·10⁷ | yes | 3·10⁴ | yes |
+| 2·10⁵ | 2·10¹⁰ | no | 6·10⁵ | yes |
+| 10⁶ | 5·10¹¹ | no | 3·10⁶ | yes |
 
-- diameter
-- center / eccentricity style reasoning
-- symmetry arguments
+## Worked Example, Step By Step
 
-Strong tree work is really about switching between these two views at the right time.
+The tree has 8 vertices and root 0; its edges are `0–2`, `0–4`, `1–4`, `2–5`, `2–6`, `3–4`, `3–7`. We run the template's own
+`root_tree`, neighbours in increasing id order. The run has 17 steps: 1 start, 8 BFS steps, 7 additions, 1 final step.
 
-## From Brute Force To The Right Idea
+### Step 1: Take The Root, Find Its Children
 
-### Brute Force: Treat The Tree Like A Generic Graph Every Time
+<TreeOpsFrame def={rootingDef} step={rf.popZero} lang="en" />
 
-A beginner often re-solves each tree query from scratch:
+What to notice: the root's neighbours `2` and `4` have no parent yet, so they become its children with depth 1 and are appended to the order. The root's parent is `-1`, so no neighbour is skipped.
 
-- run DFS again
-- rediscover parents again
-- walk paths directly
-- not store subtree facts
+### Step 2: Vertex 4 Gets Children With Smaller Ids
 
-That works only for tiny inputs.
+<TreeOpsFrame def={rootingDef} step={rf.popFour} lang="en" />
 
-### The First Shift: Root The Tree Once
+What to notice: the neighbours of `4` are `0`, `1`, `3`. `0` is its parent and is skipped (the only visited neighbour in a tree); `1` and `3` become children at depth 2. A parent with a **larger** id than its children: an order by id would not be "parents first".
 
-Many tree problems become much simpler after one traversal computes:
+### Step 3: The BFS Order Is Complete
 
-- `parent`
-- `depth`
-- subtree sizes
+<TreeOpsFrame def={rootingDef} step={rf.bfsDone} lang="en" />
 
-This is often the real first algorithm.
+What to notice: the order is `0 2 4 5 6 1 3 7`, every vertex after its parent, and the depth row is filled. Leaves `5`, `6`, `1`, `7` had no neighbour except their parent.
 
-After that, a lot of later logic becomes algebra on these arrays.
+### Step 4: Vertex 4's Size Is Final Before It Is Used
 
-### The Second Shift: The Unique Path Property Does The Hard Work
+<TreeOpsFrame def={rootingDef} step={rf.addFour} lang="en" />
 
-In a general graph, multiple paths create ambiguity.
+What to notice: walking the order backwards, `7`, `3`, `1` were already added (so `sub[4] = 1 + 1 + 2 = 4`), and only then is `sub[4]` added into the root: `sub[0] = 1 + 4 = 5`. The next step adds `sub[2] = 3` and the root reaches 8. Answers: `7 0 2 1 3 0 0 0`.
 
-In a tree:
+## Guided Exercise
 
-- the path between `u` and `v` is unique
-- "ancestor" becomes meaningful once rooted
-- subtree intervals do not overlap in unexpected ways
+The player runs the template's own lines. Random builds a random tree with shuffled ids (root 0), so parents often have larger ids than their children; you can also type a parent array or edges.
 
-That is why so many formulas on trees are simple.
+<RootingViz client:visible lang="en" />
 
-### The Third Shift: Trees Are A Launchpad, Not A Single Technique
+1. Before stepping, write the BFS order of the example and the depth of every vertex.
+2. During the backwards pass, at which step does `sub[0]` first change, and to what value?
+3. Press Random. Before running, predict `sub` of the root's children; check them at the last step.
+4. On paper: add a vertex `8` with parent `5`. Which `sub` values change, and what is the new BFS order?
 
-Once the rooted facts are available, you can branch into specialized tools:
+<Hint title="Check 1">
+Order `0 2 4 5 6 1 3 7`; depths `0:0, 2:1, 4:1, 5:2, 6:2, 1:2, 3:2, 7:3`.
+</Hint>
 
-- subtree interval queries -> [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- subtree aggregation by merging child states -> [Tree DP](../../dp/tree-dp/)
-- ancestor queries -> [LCA](../lca/)
-- many path queries -> [Heavy-Light Decomposition](../hld/)
+<Hint title="Check 2">
+When `4` (at `order[2]`) is added: `sub[0]` goes from 1 to 5. Then `2` brings it to 8.
+</Hint>
 
-So the point of this page is to make those later topics feel like natural extensions of the same structure.
+<Hint title="Check 3">
+`sub` of a child = 1 + its number of descendants; the children's values add up to `n − 1`.
+</Hint>
 
-## Core Invariants And Why They Work
+<Hint title="Check 4">
+`sub[5]`, `sub[2]` and `sub[0]` grow by 1 (to 2, 4 and 9): exactly the ancestors of 8. New order: `0 2 4 5 6 1 3 8 7` (8 is found when `5` is taken, before `3` is taken).
+</Hint>
 
-## 1. Unique Path Invariant
+## Why It Works
 
-The defining tree fact is:
+### One Path Between Any Two Vertices
 
-```text
-Between any two vertices, there is exactly one simple path.
+**Theorem.** In a tree (connected, no cycle) any two vertices are joined by exactly one simple path.
+*Existence:* the graph is connected. *Uniqueness:* suppose two different simple paths `P` and `Q` go from `a` to `b`. Follow them from `a` until
+the first vertex `x` after which they differ, and let `y` be the first vertex after `x` on `P` that is also on `Q`. The part of `P` from `x` to `y`
+and the part of `Q` from `y` back to `x` share only `x` and `y`, so together they form a cycle: a contradiction.
+
+So, once a root `r` is chosen, "the next vertex on the path from `v` to `r`" is one well-defined vertex: the parent. Every vertex except the root has exactly one, and `depth[v]` (the length of that path) is well defined. This is the rooted coordinate system that every later tree technique uses.
+
+### The Rooting Pass Finds Exactly These Parents
+
+When BFS takes `u`, its only already-visited neighbour is `parent[u]`: another visited neighbour `w` would give two different paths from `u` to the root (through `w` and through the parent), which the theorem forbids. So skipping `parent[u]` is enough, every other neighbour `v` is new, and `u` is the vertex before `v` on the path from `v` to the root: `parent[v] = u` and `depth[v] = depth[u] + 1` are correct. Each vertex is appended once, when its parent is taken, hence **after** its parent.
+
+### The Backwards Pass Finishes Children First
+
+Every descendant of `v` comes after `v` in the order (after its parent, which comes after its parent, … up to `v`). Walking backwards, all of them are processed before `v`. By induction from the end of the order: when `v` is processed, every child `c` has already added its final `sub[c]`, so `sub[v] = 1 + Σ sub[c]` is final and adding it to `sub[parent[v]]` is correct. The subtrees of different children are disjoint (a vertex below two children would have two paths to `v`), so nothing is counted twice; the answer `sub[u] − 1` counts exactly the descendants of `u`.
+
+The same order serves every value: **top-down** values (depth, path sums from the root) in the forward order, **bottom-up** values (sizes, subtree sums, longest path down) in the backward order.
+
+### Counterexample: Children First Is Not Id Order
+
+<Matrix {...idOrderMatrix('en')} />
+
+What to notice: the loop `for v = n−1 … 1: sub[parent[v]] += sub[v]` is correct only when every parent has a smaller id than its children. In the example `4` is processed before its children `1` and `3`, so it passes `sub[4] = 1` to the root, and the root ends with 5 instead of 8. The reverse BFS order never has this problem.
+
+## Implementation
+
+### The Template
+
+The template takes an undirected adjacency list and a root and returns `parent`, `depth`, `order` and `sub`. It is checked against a recursive DFS on 2000 random trees with shuffled ids (any root) and on a path of $10^6$ vertices (`templates/graphs/tree-rooting.test.cpp`).
+
+<CodeFromFile path="templates/graphs/tree-rooting.cpp" mark="31-40,41-44" />
+
+- **Lines 31–40:** the BFS that grows `order` while reading it (`order` doubles as the queue). Skipping `parent[u]` is the whole visited check in a tree.
+- **Lines 41–44:** the backwards pass. Any other bottom-up value (a subtree sum, the deepest leaf below) uses the same loop with a different combine.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/trees/subordinates.cpp" mark="29-34,36-40" />
+
+- The input already gives parents, so the solution stores children lists instead of an undirected adjacency list (no parent to skip).
+- **Lines 29–34:** the BFS order from employee 1. **Lines 36–40:** the backwards pass; the output is `sub[u] − 1`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input. Mistakes of the variants (diameter, `tin`/`tout`, rerooting) are next to those variants in [Going Deeper](#going-deeper).
+
+**1. Accumulating in id order.**
+
+```cpp
+for (int v = n; v >= 2; --v) sub[boss[v]] += sub[v];   // WRONG: a boss may have a larger id
 ```
 
-This powers almost every later argument:
+Test: `3` / `3 1` (employee 2 under 3, employee 3 under 1). Expected `2 0 1`; the loop prints `1 0 1`. This is the [counterexample](#counterexample-children-first-is-not-id-order). Fix: reverse BFS order.
 
-- if `u` is in the subtree of `v`, every path from `u` to the root passes through `v`
-- distances decompose cleanly through LCAs
-- subtree aggregation does not double-count across independent branches
+**2. Recursion on a chain.** A recursive `dfs(u, parent)` is natural on trees, but on the chain `1 → 2 → … → 200000` it keeps $2 \cdot 10^5$ calls pending and may crash. Test: the kit's max chain. Fix: the BFS order (or an explicit stack, [BFS And DFS](../bfs-dfs/)).
 
-## 2. Rooted Parent/Depth Invariant
+**3. Not skipping the parent.** In an undirected tree the parent is in `adj[u]`. Without the skip, the BFS goes back up: test `n = 2`, edge `0–1`, root 0: taking `1` sets `parent[0] = 1` and appends `0` again, and the order never ends. Fix: `if (v == parent[u]) continue;`.
 
-After one BFS or DFS from the root:
+**4. Off by one in the answer.** `sub[u]` counts `u` itself. Test: `1` (only the director). Expected `0`.
 
-- every non-root node has exactly one parent
-- `depth[u]` is well-defined
+**5. Reading an edge `u v` as "`u` is the parent of `v`", or always rooting at vertex 1.** Unless the statement says so, an edge list has no direction: test `2` / edge `2 1` rooted at 1 makes 2 the root's parent. Build an undirected adjacency list and root it at the vertex the statement names (MTREECOL gives the root explicitly).
 
-That is enough to turn an undirected tree into a directed parent-child hierarchy for reasoning.
+## Generate Tests And Compare
 
-## 3. Subtree Size Invariant
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to trees.
 
-For a rooted tree:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Subordinates (motivating) | every vertex walks up to the root | 7 |
+| MTREECOL ([Practice Ladder](#practice-ladder), Hard) | bitmask DP over the set of coloured nodes, `n ≤ 15` | 7 |
+
+<CodeFromFile path="solutions/graphs/trees/subordinates.gen.cpp" mark="7-14" />
+
+The marked lines are the edge list: `n = 1`, `n = 2`, a star, a chain, a chain with **decreasing** ids (a boss after its subordinate), the sample, and a caterpillar.
+Small trees have `n ≤ 10` and shuffled ids. Max trees have $n = 2 \cdot 10^5$ in four shapes: random, a chain `1 → 2 → … → n` (depth $n - 1$), a star, and a chain with decreasing ids.
+
+<CodeFromFile path="solutions/graphs/trees/subordinates.brute.cpp" />
+
+MTREECOL files hold several test cases ended by `0 0`, so its kit also catches arrays that are not reset between cases.
+
+Run it: `bash ../../../scripts/stress.sh subordinates 500` in `solutions/graphs/trees` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/trees --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the id-order loop (mistake 1) failed on edge case 5 (the chain with decreasing ids); in MTREECOL, choosing the component with the largest total weight instead of the largest weight / size ratio failed on small seed 1.
+
+**When a tree test fails,** print `parent`, `depth` and `order` for the failing input and check "every vertex after its parent" by eye; then print `sub` next to the brute force's counts. A wrong order or a missing parent skip is visible on 6 vertices.
+
+**Edge-case checklist for trees:**
+
+- `n = 1` and `n = 2`;
+- a star (one vertex of degree `n − 1`) and a chain (depth `n − 1`: recursion, quadratic brute force);
+- parents with larger ids than their children; a root that is not vertex 1;
+- edges given in either direction (`u v` or `v u`);
+- several test cases in one file: reset every array.
+
+The generators cover every item; "edges in either direction" is covered by the template test (random relabelled trees, edges in both orders).
+
+## Going Deeper
+
+Everything above is the core: enough to root a tree, compute bottom-up values, prove them and test them. This layer is the reference:
+the three equivalent definitions of a tree, `tin`/`tout` intervals, the diameter, centers, distances through the LCA, rerooting, and a map
+of the tree techniques that start from here. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) after it cover both layers.
+
+## Variants
+
+### Is It A Tree? Any Two Of Three
+
+For a graph `G` with `n` vertices, any two of these imply the third: (1) `G` is connected, (2) `G` has no cycle, (3) `G` has `n − 1` edges
+(CLRS Theorem B.2; VNOI Wiki *Đồ thị*). Also: adding any new edge creates exactly one cycle, and removing any edge disconnects the tree, so every edge is a bridge. A forest with `c` components has `n − c` edges.
+
+*Why (1) + (2) ⇒ (3):* root the tree; every vertex except the root has exactly one parent edge, and every edge is the parent edge of its lower end: `n − 1` edges.
+
+To check a "tree" input: count the edges and run one BFS; `n − 1` edges and all vertices reached means a tree.
+
+**Pitfall:** `n − 1` edges alone is not enough. Test: 4 vertices, edges `0–1`, `1–2`, `2–0`: 3 edges, a cycle, and vertex 3 is isolated.
+
+### Depth, Ancestors And Tin/Tout Intervals
+
+A DFS that numbers vertices when it enters them (`tin`) and records the largest number inside the subtree (`tout`) gives every subtree **one contiguous interval**: the subtree of `u` is exactly the vertices with `tin` in `[tin[u], tout[u]]`, and `sub[u] = tout[u] − tin[u] + 1`. So
+`u` is an ancestor of `v` ⇔ `tin[u] ≤ tin[v] ≤ tout[u]`, and a subtree query on the tree becomes a range query on an array: the bridge to [Euler Tour / Subtree Queries](../euler-tour-subtree/).
+
+<TreeOpsFrame def={eulerDef} step="last" lang="en" />
+
+What to notice: on the example, the badges `tin..tout` are `0..7` for the root and `4..7` for vertex 4, whose subtree is `{4, 1, 3, 7}` (tins 4, 5, 6, 7). The frame runs the recursive `dfs` of the tree-DP template; the [parenthesis theorem](../bfs-dfs/#dfs-timestamps-and-the-parenthesis-theorem) is why intervals nest or are disjoint.
+
+**Pitfall: two conventions.** Some code stores `tout` as the timer **after** leaving `u`, so the interval is half-open `[tin[u], tout[u])`. Mixing the inclusive and the half-open test loses or adds one vertex at the end of every subtree. Pick one and write it next to the arrays.
+
+### Diameter: Two BFS
+
+The **diameter** is the largest distance between two vertices. Run BFS from any vertex `s` to a farthest vertex `a`; run BFS from `a` to a farthest vertex `b`; then `dist(a, b)` is the diameter (CPH §14.2; VNOI Wiki, *Cây*).
+
+*Lemma: a farthest vertex `a` from any `s` is an end of some diameter.* Let `x … y` be a diameter and `t` its vertex closest to `s`. Because `a` is farthest from `s`, `d(s, a) ≥ d(s, x)` and `d(s, a) ≥ d(s, y)`.
+If the path from `s` to `a` passes through `t`, it leaves the diameter path on at most one side, say not towards `y`; then `d(a, y) = d(a, t) + d(t, y) ≥ d(t, x) + d(t, y) = d(x, y)`.
+Otherwise it leaves the path `s … t` at a vertex `q ≠ t`, and `d(q, a) ≥ d(q, t) + max(d(t, x), d(t, y))`; then `d(a, x) = d(a, q) + d(q, t) + d(t, x) ≥ d(t, y) + d(t, x) = d(x, y)`.
+Either way `a` ends a path at least as long as a diameter, so it ends a diameter, and the second BFS finds its length. The same proof works with non-negative edge weights (use Dijkstra or a DFS that adds weights).
+
+<DiameterViz client:visible lang="en" />
+
+On the example: BFS from 0 ends at `a = 7` (distance 3); BFS from 7 ends at `b = 5`; the diameter is 5 edges, `7–3–4–0–2–5`. A one-pass alternative: in the backward order, keep the two longest downward paths of each vertex; the diameter is the largest sum of the two (this one also handles negative weights).
+
+**Pitfall: the rooted view.** The longest path is not the height of the rooted tree. Test: path `0–1–2` rooted at `1`: height 1, diameter 2. **Pitfall: negative weights** break the two-BFS lemma; use the one-pass DP.
+
+### Centers And Eccentricity
+
+The **eccentricity** of `v` is its largest distance to another vertex; the vertices of smallest eccentricity are the **centers**, and that value is the **radius**. Every tree has one center or two adjacent centers (C. Jordan, 1869): the middle vertex or the two middle vertices of any diameter, and the radius is `⌈d / 2⌉` for diameter `d`.
+On the example (`d = 5`, path `7–3–4–0–2–5`) the centers are `4` and `0`, radius 3. Another way: delete all leaves layer by layer; the last one or two vertices are the centers.
+
+**Pitfall:** with an odd diameter there are two centers; a solution that takes "the" middle vertex must decide which one (or use the middle edge).
+
+### Distances Through The LCA
+
+The unique path from `u` to `v` goes up to their **lowest common ancestor** `w` and down again, so
+`dist(u, v) = depth[u] + depth[v] − 2·depth[w]`. On the example, `u = 7`, `v = 1`: `w = 4`, distance `3 + 2 − 2 = 3` (`7–3–4–1`).
+Finding `w` by walking up from the deeper vertex is `O(depth)` per query; for many queries use [LCA](../lca/) (binary lifting, `O(log n)`).
+
+**Pitfall:** forgetting to bring both vertices to the same depth before walking up together.
+
+### Rerooting: Same Tree, Another Root
+
+Many questions ask a value "for every vertex as the root". The tree does not change; only the split into *inside the subtree* and *outside* does. Example: the sum of distances from `v` to all vertices, `S(v)`. Moving the root across the edge `p → v` brings the `sub[v]` vertices below `v` one step closer and the other `n − sub[v]` one step farther:
 
 $$
-\mathrm{size}[u] = 1 + \sum_{v \text{ child of } u} \mathrm{size}[v].
+S(v) = S(p) + n - 2\,\mathrm{sub}[v].
 $$
 
-This is the first nontrivial tree invariant most later techniques depend on.
+So compute `S(root)` (the sum of depths) once, then every `S(v)` in the forward order: `O(n)` for all roots.
 
-It underlies:
+<TreeOpsFrame def={rerootDef} step="last" lang="en" />
 
-- heavy-child choice in HLD
-- many greedy-on-tree arguments
-- reroot formulas
-- subtree cost aggregation
+What to notice: `S(0) = 13` is the sum of depths; `S(4) = 13 + 8 − 2·4 = 13`, and the leaf `7` is the worst root, `S(7) = 23`. The engine runs `solve()` of the rerooting template of [Tree DP](../../dp/tree-dp/), which treats general rerooting.
 
-## 4. Euler Tour Interval Invariant
+**Pitfall:** sums of distances reach about $n^2/2 = 2 \cdot 10^{10}$ for $n = 2 \cdot 10^5$: use `long long`.
 
-If DFS records entry times `tin[u]`, then all vertices in the subtree of `u` occupy one contiguous DFS-order interval.
+### Variant Chooser
 
-This is one of the most useful tree reductions:
+| Situation | Tool | Where |
+| --- | --- | --- |
+| parent, depth, subtree sizes, one bottom-up value | root once (this page) | template above |
+| longest path, farthest vertex, center | two BFS, or the two-longest-paths DP | [Diameter](#diameter-two-bfs) |
+| subtree queries, with updates | `tin`/`tout` + a Fenwick or segment tree | [Euler Tour](../euler-tour-subtree/) |
+| many ancestor or distance queries | binary lifting | [LCA](../lca/) |
+| each vertex combines its children's states | tree DP, rerooting | [Tree DP](../../dp/tree-dp/) |
+| updates and queries on arbitrary paths, static tree | heavy-light decomposition | [HLD](../hld/) |
+| each query touches a few marked vertices | auxiliary tree | [Virtual Tree](../virtual-tree/) |
+| "do these two trees have the same shape?" | canonical encoding | [Tree Isomorphism](../tree-isomorphism/) |
 
-- subtree query on a tree
-- becomes interval query on an array
+Do not jump to a heavy tool before writing down the simple rooted facts (parent, depth, sub): many problems end there.
 
-It is the bridge from trees to range structures.
+## Special Cases And Optimisations
 
-## 5. Diameter Two-DFS/BFS Invariant
+- **Parent array input** (Subordinates, MTREECOL): build children lists, no undirected adjacency and no parent skip.
+- **Forest:** root every component (restart from every unvisited vertex); `n − c` edges for `c` components.
+- **Root not given:** most statements mean vertex 1; for unrooted questions (diameter, centers) any root works.
+- **Store `parent`, `depth`, `sub` even if the current question seems simple:** the next subtask often needs them.
+- **Recursive DFS** is fine when the judge's stack is large (Codeforces: 256 MB) or depth is small; otherwise use the BFS order or an explicit stack. Raising the stack (`ulimit -s`) works only on your own machine.
+- **One order, both directions:** the forward BFS order computes top-down values, the reverse order bottom-up values; no second traversal is needed.
 
-If you run BFS/DFS from any node `s` and reach a farthest node `x`, then `x` is an endpoint of some diameter.
+## Connections And History
 
-Running BFS/DFS again from `x` reaches a farthest node `y`, and:
+- **Graph modeling and BFS / DFS:** a tree is the model in which every pair is joined by exactly one path; rooting it is one BFS ([Graph Modeling](../graph-modeling/), [BFS And DFS](../bfs-dfs/)).
+- **The tree toolkit** starts from the arrays of this page: [Euler Tour / Subtree Queries](../euler-tour-subtree/) (subtree = interval), [LCA](../lca/) (ancestors, distances), [Tree DP](../../dp/tree-dp/) (combine children, reroot), [Heavy-Light Decomposition](../hld/) (path queries; the heavy child is the child with the largest `sub`), [Virtual Tree](../virtual-tree/), [Tree Isomorphism](../tree-isomorphism/) (canonical encodings of rooted subtrees).
+- **Trees as a base layer:** in [Subtree Queries](../../../practice/ladders/graphs/euler-tour-subtree/subtreequeries/), [MTREECOL](../../../practice/ladders/graphs/trees/mtreecol/) and [VMWTREE](../../../practice/ladders/graphs/hld/vmwtree/) the first step is extracting the rooted structure correctly; the harder idea comes after. In MTREECOL the tree only gives "parent before child" constraints and the real engine is a greedy schedule.
+- **History.** G. Kirchhoff used spanning trees for electrical networks (1847); A. Cayley named trees (1857), later used them to count chemical isomers, and published the count $n^{n-2}$ of labelled trees on `n` vertices (1889); C. Jordan proved the one-or-two-centers theorem (1869).
 
-$$
-\mathrm{dist}(x, y)
-$$
+## Check Yourself
 
-is the tree diameter.
+1. In the worked example, which vertices form the subtree of `2`, and what is `sub[2]`?
 
-This works because trees have unique paths and no cycles to create competing shortest-route structures.
+<Hint title="Answer">
+`{2, 5, 6}`, `sub[2] = 3`.
+</Hint>
 
-## 6. Rerooting Changes Perspective, Not The Tree
+2. A graph has `n` vertices and `n − 1` edges. Is it a tree? What one extra check decides?
 
-Many tree problems ask:
+<Hint title="Answer">
+Not necessarily (a triangle plus isolated vertices). One BFS: if every vertex is reached, it is connected, hence a tree ([any two of three](#is-it-a-tree-any-two-of-three)).
+</Hint>
 
-- what if every node were treated as the root?
+3. **Find the bug.** `for (int i = n − 1; i > 0; --i) { int v = order[i]; depth[v] = depth[parent[v]] + 1; }` computes depths in the backwards pass. What goes wrong?
 
-The important viewpoint is:
+<Hint title="Answer">
+Depth is a top-down value: a vertex needs its parent's depth first, but the backwards pass handles children before parents, so `depth[parent[v]]` is still 0 for vertices deeper than 1. Use the forward order (or compute it during the BFS, as the template does).
+</Hint>
 
-- the tree does not change
-- only the decomposition of "inside subtree" vs "outside subtree" changes
+4. (Going Deeper) What are the diameter and the centers of a star with `n ≥ 3` vertices, and of a path with 6 vertices?
 
-That is the mental bridge to reroot DP.
+<Hint title="Answer">
+Star: diameter 2, one center (the hub), radius 1. Path of 6 vertices: diameter 5, two centers (the 3rd and 4th vertices), radius 3.
+</Hint>
 
-## Variant Chooser
+5. **Which statement fits this technique?** For each, say whether rooting a tree is the right first step and what follows, or why not.
 
-### Root The Tree And Stop There When
+   - (a) Every employee except the director has one manager; for each employee, find the total salary of everybody below.
+   - (b) A road network with `n` towns and `m` roads, some forming loops; fewest roads from town 1 to town `n`.
+   - (c) `n` towns, `n − 1` roads, all connected; find the two towns that are farthest apart.
+   - (d) A fixed tree and `10^5` queries "is `u` an ancestor of `v`?".
+   - (e) An array and `10^5` queries "sum of `a[l..r]`".
 
-- you only need parent, depth, subtree size, or one simple traversal invariant
+<Hint title="Answer">
+(a) yes: a subtree sum in the backwards pass. (b) no: cycles; BFS on the graph. (c) yes: diameter by two BFS. (d) yes: root, then `tin`/`tout` intervals. (e) no tree at all: prefix sums.
+</Hint>
 
-### Use Diameter Logic When
+## Practice Ladder
 
-- the target is longest path, farthest node, or tree center style reasoning
+Each note names the section the problem trains. Codeforces problems show their rating.
 
-### Use Euler Tour Flattening When
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Subordinates', url: 'https://cses.fi/problemset/task/1674', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Codeforces', name: '115A - Party', url: 'https://codeforces.com/problemset/problem/115/A', rating: 900, note: 'a forest of managers: the answer is the largest depth (+1); root every component' },
+		{ judge: 'Codeforces', name: '1843D - Apple Tree', url: 'https://codeforces.com/problemset/problem/1843/D', rating: 1200, note: 'bottom-up count of leaves per subtree, then products; watch the recursion depth' },
+		{ judge: 'Codeforces', name: '1676G - White-Black Balanced Subtrees', url: 'https://codeforces.com/problemset/problem/1676/G', rating: 1300, note: 'a bottom-up subtree sum in the backwards pass' },
+	]}
+/>
 
-- queries are subtree-based
-- contiguous subtree intervals on an array are enough
-- exact next stop: [Euler Tour / Subtree Queries](../euler-tour-subtree/)
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Tree Diameter', url: 'https://cses.fi/problemset/task/1131', note: 'diameter by two BFS (Going Deeper)' },
+		{ judge: 'CSES', name: 'Tree Distances I', url: 'https://cses.fi/problemset/task/1132', note: 'farthest vertex from every vertex: distance to one of the two diameter ends' },
+		{ judge: 'Codeforces', name: '1336A - Linova and Kingdom', url: 'https://codeforces.com/problemset/problem/1336/A', rating: 1600, note: 'depth and subtree size combined into one score per vertex' },
+		{ judge: 'Codeforces', name: '1406C - Link Cut Centroids', url: 'https://codeforces.com/problemset/problem/1406/C', rating: 1700, note: 'subtree sizes give the centroids (largest remaining part ≤ n/2)' },
+		{ judge: 'Codeforces', name: '61D - Eternal Victory', url: 'https://codeforces.com/problemset/problem/61/D', rating: 1800, note: 'walk every edge twice except along the deepest weighted path from the root' },
+	]}
+/>
 
-### Use LCA When
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Tree Distances II', url: 'https://cses.fi/problemset/task/1133', note: 'rerooting: the sum of distances formula of Going Deeper' },
+		{ judge: 'Codeforces', name: '1092F - Tree with Maximum Cost', url: 'https://codeforces.com/problemset/problem/1092/F', rating: 1900, note: 'rerooting a weighted sum of distances' },
+		{ judge: 'Codeforces', name: '1294F - Three Paths on a Tree', url: 'https://codeforces.com/problemset/problem/1294/F', rating: 2000, note: 'the diameter plus the vertex farthest from it (multi-source BFS)' },
+		{ judge: 'VNOJ', name: 'MTREECOL - Color a tree', url: 'https://oj.vnoi.info/problem/mtreecol', verified: false, note: 'from the repo note (Peking 2004, POJ 2054): colour nodes parent-first, one per time unit, minimise Σ C_i·F_i; the tree only gives precedence, the engine is a greedy merge by weight / size; kit in this folder' },
+	]}
+/>
 
-- the problem asks for many ancestor or path-structure queries
+For *Linova and Kingdom*:
 
-### Use Tree DP When
+<Hint n={1}>
+Choosing a vertex as industry gains its depth (the envoy's happiness) but costs one for every tourism vertex below it on the way to the capital.
+</Hint>
 
-- each node combines information from children
+<Hint n={2}>
+If you always choose all descendants before a vertex, the score of `v` is `depth[v] − (sub[v] − 1)`; sort the scores and take the `k` largest.
+</Hint>
 
-### Use HLD When
+For *Eternal Victory*:
 
-- the tree is static
-- updates or queries are on arbitrary paths
+<Hint n={1}>
+A walk that visits every vertex and returns to 1 uses every edge twice. You do not have to return.
+</Hint>
 
-## Worked Examples
+<Hint n={2}>
+The answer is `2·Σw − (the largest weighted depth from vertex 1)`; use `long long`.
+</Hint>
 
-### Example 1: Subtree Sizes
+For *Tree with Maximum Cost*:
 
-This is the first rooted-tree recurrence everyone should trust:
+<Hint n={1}>
+Let `A[v]` be the sum of `a` over the subtree of `v` and `T` the total. Moving the root from `p` to its child `v` changes the cost by `T − 2·A[v]`.
+</Hint>
 
-$$
-\mathrm{size}[u] = 1 + \sum \mathrm{size}[child].
-$$
+<Hint n={2}>
+Compute the cost for root 1 as `Σ depth[v]·a[v]`, then all roots in the forward order; take the maximum.
+</Hint>
 
-It is not just a warm-up.
+## Summary And Contest Checklist
 
-It is the quantity used later in:
+<Aside type="tip" title="Trees: contest checklist">
 
-- [Heavy-Light Decomposition](../hld/)
-- many greedy contractions on trees
-- reroot transitions
+**Key takeaways:**
 
-### Example 2: Diameter
+- One simple path between any two vertices: parent, depth, subtree and ancestor are well defined.
+- Root once with BFS: the order lists every parent before its children.
+- Forward order for top-down values, reverse order for bottom-up values; no recursion needed.
+- Diameter, `tin`/`tout`, LCA distances, rerooting, tree DP and HLD all start from `parent`, `depth`, `sub`.
 
-Pick any node `s`.
+**Recognition cues:** `n − 1` edges and connected, "boss / parent of each", "subtree", "ancestor", "farthest", "longest path", "for every vertex as the root".
 
-Run BFS/DFS to find a farthest node `x`.
+**Core to know by heart:**
 
-Run BFS/DFS again from `x` to find a farthest node `y`.
-
-Then the path from `x` to `y` is a diameter.
-
-This is one of the cleanest examples of how the unique-path property makes a graph problem much simpler on trees.
-
-### Example 3: Trees As A Base Layer For Harder Problems
-
-The repo has several notes where the first step is simply "extract the rooted-tree structure correctly," and the harder idea comes later:
-
-- [Subtree Queries](../../../practice/ladders/graphs/euler-tour-subtree/subtreequeries/)
-- [MTREECOL](../../../practice/ladders/graphs/trees/mtreecol/)
-- [VMWTREE](../../../practice/ladders/graphs/hld/vmwtree/)
-
-In both cases, solving the problem begins with a stable rooted or path decomposition view of the tree.
-
-## Algorithms And Pseudocode
-
-### Basic Rooting DFS
-
-```text
-dfs(u, p):
-    parent[u] = p
-    size[u] = 1
-    for v in adj[u]:
-        if v == p:
-            continue
-        depth[v] = depth[u] + 1
-        dfs(v, u)
-        size[u] += size[v]
+```cpp
+vector<int> par(n, -1), dep(n, 0), sub(n, 1), order = {root};
+for (int i = 0; i < (int)order.size(); ++i) {
+    int u = order[i];
+    for (int v : adj[u]) if (v != par[u]) {
+        par[v] = u; dep[v] = dep[u] + 1; order.push_back(v);
+    }
+}
+for (int i = n - 1; i > 0; --i) sub[par[order[i]]] += sub[order[i]];
 ```
 
-### Diameter Skeleton
+**Before submitting:**
 
-```text
-x = farthest vertex from any start s
-y = farthest vertex from x
-diameter = dist(x, y)
-```
+- children-first order is the reverse BFS order, not id order ([mistake 1](#common-mistakes));
+- no deep recursion on chains ([mistake 2](#common-mistakes)); skip the parent ([mistake 3](#common-mistakes));
+- `sub − 1` vs `sub`, given root vs vertex 1 ([mistakes 4–5](#common-mistakes));
+- `long long` for sums over pairs; run the [edge-case checklist](#generate-tests-and-compare).
 
-### Euler Tour Skeleton
+**Limits ↔ complexity:** $n \le 2 \cdot 10^5$–$10^6$ → `O(n)` rooting; brute force by walking up is `O(n²)` on a chain.
 
-```text
-timer = 0
-dfs(u, p):
-    tin[u] = timer
-    timer += 1
-    for v in children:
-        dfs(v, u)
-    tout[u] = timer
-```
+</Aside>
 
-Then subtree `u` corresponds to:
+<TeacherNote>
+**45-minute lesson.**
 
-$$
-[\mathrm{tin}[u], \mathrm{tout}[u)).
-$$
+1. (5 min) Subordinates: solve the sample by hand; ask for a brute force (walk up the bosses) and its cost on a chain.
+2. (10 min) The unique-path theorem with its two-path proof on the board; define parent and depth from it.
+3. (10 min) BFS order on the 8-vertex example; students write the order and depths, then the backwards pass.
+4. (10 min) The id-order counterexample: let the class run the wrong loop and find where the root loses 3.
+5. (10 min) Students code Subordinates from the template and test `3 / 3 1` and `n = 1`.
 
-## Implementation Notes
+**Homework:** Party, Apple Tree, White-Black Balanced Subtrees.
 
-- In undirected trees, always skip the parent edge in DFS/BFS.
-- Decide early whether your reasoning is rooted or unrooted.
-- Store `parent`, `depth`, and `size` even if the current problem seems simple; they often become useful one page later.
-- Recursive DFS is natural for trees, but iterative traversals may still be safer for long chains.
-- For subtree-based reductions, Euler tour order is often the cleanest bridge to arrays.
+**90-minute lesson.** The 45 minutes above, then:
 
-## Practice Archetypes
+6. (15 min) Diameter by two BFS with the player; the lemma's proof (two cases) on the board.
+7. (10 min) `tin`/`tout` intervals and the ancestor test; both conventions.
+8. (15 min) Rerooting the sum of distances: derive `S(v) = S(p) + n − 2·sub[v]` from the picture.
+9. (5 min) Inject mistake 1 into the solution and run the kit live (edge case 5 fails).
 
-You should strongly suspect this tree family page when you see:
+**Homework:** Tree Diameter, Tree Distances I, Linova and Kingdom; strong students try Tree Distances II and MTREECOL.
 
-- connected graph with `n - 1` edges
-- subtree or ancestor language
-- path uniqueness
-- repeated queries on the same fixed tree
+**Board example:** the 8-vertex tree with its BFS order written under it; arrows from each vertex to its parent.
 
-Repo anchors:
+**Questions to ask:** "Why is the parent the only visited neighbour?" (Another one would give a second path to the root.) "Which values need the forward order and which the backward order?"
 
-- [MTREECOL](../../../practice/ladders/graphs/trees/mtreecol/)
-- [VMWTREE](../../../practice/ladders/graphs/hld/vmwtree/)
+**Typical mistakes:** Common Mistakes 1–3 (mistake 1 is the most frequent wrong answer on Subordinates), and the rooted-view pitfall of the diameter.
+</TeacherNote>
 
-Starter pieces:
+## References And Next Steps
 
-- [bfs.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/bfs.cpp)
-- [dfs-iterative.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dfs-iterative.cpp)
-- [tree-dp-subtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/tree-dp-subtree.cpp)
-- [tree-dp-rerooting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/tree-dp-rerooting.cpp)
+**References (cross-checked):**
 
-Notebook refresher:
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Chapter 14 "Tree algorithms": traversal, subtree values, diameter (two methods), all longest paths.
+- T. H. Cormen et al., *Introduction to Algorithms* (CLRS), Appendix B.5, Theorem B.2: the equivalent definitions of a free tree.
+- [VNOI Wiki: Đồ thị](https://wiki.vnoi.info/algo/graph-theory/graph) (section *Cây*): definitions, any two of three, root, leaf, ancestor, depth, diameter; [VNOI Wiki: Cây (WCIPEG translation)](https://wiki.vnoi.info/translate/wcipeg/tree): rooted and unrooted views, diameter by two searches.
+- [USACO Guide: Introduction to Tree Algorithms](https://usaco.guide/silver/intro-tree) and the [USACO Guide](https://usaco.guide/) tree modules.
+- [UTA CSE 3318 Notes: Rooted Trees](https://ranger.uta.edu/~weems/NOTES3318/notes11.pdf).
+- C. Jordan, *Sur les assemblages de lignes* (1869): centers of trees.
 
-- [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+**Repo anchors:**
 
-## References And Repo Anchors
+- Template: [tree-rooting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/tree-rooting.cpp); later starters: [tree-dp-subtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/tree-dp-subtree.cpp), [tree-dp-rerooting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/tree-dp-rerooting.cpp), [bfs.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/bfs.cpp), [dfs-iterative.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dfs-iterative.cpp)
+- [Subordinates note](../../../practice/ladders/graphs/trees/subordinates/), [MTREECOL note](../../../practice/ladders/graphs/trees/mtreecol/), [VMWTREE note](../../../practice/ladders/graphs/hld/vmwtree/), [Trees ladder](../../../practice/ladders/graphs/trees/)
+- [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-Course / notes style:
-
-- [UTA CSE 3318 Notes: Rooted Trees](https://ranger.uta.edu/~weems/NOTES3318/notes11.pdf)
-- [USACO Guide](https://usaco.guide/)
-- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf)
-
-Practice / repo anchors:
-
-- [Trees ladder](../../../practice/ladders/graphs/trees/)
-- [MTREECOL](../../../practice/ladders/graphs/trees/mtreecol/)
-- [VMWTREE](../../../practice/ladders/graphs/hld/vmwtree/)
-
-## Related Topics
-
-- [LCA](../lca/)
-- [Tree DP](../../dp/tree-dp/)
-- [Heavy-Light Decomposition](../hld/)
-- [BFS And DFS](../bfs-dfs/)
-- [Tree Isomorphism](../tree-isomorphism/): decide whether two trees have the same shape by canonical encoding of rooted subtrees
+**What to learn next:** [Euler Tour / Subtree Queries](../euler-tour-subtree/) and [LCA](../lca/), then [Tree DP](../../dp/tree-dp/).

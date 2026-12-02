@@ -86,3 +86,12 @@ describe('C++ language page model', () => {
 		expect(sci(1e6)).toBe('10⁶');
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	const LIMIT = 256 * 1024 * 1024; // 256 MB memory limit, in bytes
+	it('bytes printed on the page', () => {
+		expect(4 * 2e5).toBe(800_000); // vector<int> of Distinct Numbers: 0.8 MB
+		expect((800_000 / LIMIT) * 100).toBeCloseTo(0.3, 1); // about 0.3% of 256 MB
+		expect(Math.round(LIMIT / 4 / 1e6) / 10).toBe(6.7); // 256 MB holds about 6.7e7 ints
+	});
+});

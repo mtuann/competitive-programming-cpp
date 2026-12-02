@@ -20,6 +20,8 @@ front matter has `review.status: reviewed` and a `pageType` (English page and it
 - the H2s required by the pageType are present, nothing outside required + optional appears, and the order is the
   canonical order (core, then the Going Deeper divider, then deeper sections, then the tail);
 - At A Glance has the bullet labels in the fixed order;
+- the At A Glance Complexity line states memory as well as time (EN "memory", VI "bộ nhớ"): a warning, an error under
+  `--strict` (except for the pages listed in MEMORY_PENDING, which stay warnings while they are being revised);
 - no empty heading: an H2 or H3 with nothing under it except a TeacherNote (hidden from students).
 
 Reviewed pages without `pageType` were reviewed against the previous standard: they are listed as warnings until
@@ -42,6 +44,11 @@ DOCS = ROOT / "web" / "src" / "content" / "docs"
 LEVELS_JSON = ROOT / "web" / "src" / "lib" / "levels.json"
 STRUCTURE_JSON = ROOT / "web" / "src" / "lib" / "page-structure.json"
 LOCALES = ["vi"]
+
+# The At A Glance Complexity line must mention memory (topic-review-standard, At A Glance). Word to look for per language.
+MEMORY_WORD = {"en": "memory", "vi": "bộ nhớ"}
+# Reviewed pages (English route) whose memory analysis is still being written: listed as warnings even under --strict.
+MEMORY_PENDING: set[str] = set()
 
 
 def front_matter(text: str) -> str:
@@ -184,11 +191,35 @@ def check_structure(rel: str, text: str, lang: str, page_type: str, structure: d
     return errors
 
 
-def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> tuple[list[str], list[str]]:
-    """(errors, warnings) for reviewed topic pages and their translations."""
+def check_glance_memory(rel: str, text: str, lang: str, structure: dict) -> str | None:
+    """A problem message when the At A Glance Complexity bullet does not mention memory, else None."""
+    sections = {s["id"]: s for s in structure["sections"]}
+    glance = sections["glance"][lang]
+    label = structure["glanceBullets"][lang][structure["glanceBullets"]["en"].index("Complexity")]
+    lines = strip_code(body_of(text)).split("\n")
+    start = next((i for i, line in enumerate(lines) if re.match(rf"^##\s+{re.escape(glance)}\s*$", line)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    for i in range(start + 1, end):
+        if lines[i].startswith(f"- **{label}:**"):
+            bullet = [lines[i]]
+            for line in lines[i + 1 : end]:  # continuation lines of the same bullet
+                if not line.strip() or line.startswith("- "):
+                    break
+                bullet.append(line)
+            if MEMORY_WORD[lang] in " ".join(bullet).lower():
+                return None
+            return f"{rel}: At A Glance \"{label}\" must state memory as well as time (no \"{MEMORY_WORD[lang]}\")"
+    return None
+
+
+def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """(errors, warnings, memory problems as (English route, message)) for reviewed topic pages and their translations."""
     structure = json.loads(structure_json.read_text(encoding="utf-8"))
     errors: list[str] = []
     warnings: list[str] = []
+    memory: list[tuple[str, str]] = []
     for path in sorted((root / "topics").rglob("*.md*")):
         route = route_of(path, root)
         if not is_topic_page(route):
@@ -214,6 +245,9 @@ def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> 
         if date is None or not re.fullmatch(r"([\"'])\d{4}-\d{2}-\d{2}\1", date):
             errors.append(f"{rel}: review.date must be a quoted ISO date, e.g. \"2026-12-01\"")
         errors += check_structure(rel, text, "en", page_type, structure)
+        problem = check_glance_memory(rel, text, "en", structure)
+        if problem:
+            memory.append((route, problem))
         for locale in LOCALES:
             twin = root / locale / path.relative_to(root)
             if not twin.exists():
@@ -226,7 +260,10 @@ def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> 
             if not re.search(r"^translation:", tfm, re.M):
                 errors.append(f"{trel}: front matter needs `translation` (sourceHash, status)")
             errors += check_structure(trel, ttext, locale, page_type, structure)
-    return errors, warnings
+            problem = check_glance_memory(trel, ttext, locale, structure)
+            if problem:
+                memory.append((route, problem))
+    return errors, warnings, memory
 
 
 def route_of(path: Path, root: Path = DOCS) -> str:
@@ -382,11 +419,15 @@ def lint(root: Path = DOCS, levels_json: Path = LEVELS_JSON) -> list[str]:
 def main() -> int:
     strict = "--strict" in sys.argv[1:]
     errors = lint()
-    structure_errors, warnings = lint_structure()
+    structure_errors, warnings, memory = lint_structure()
     errors += structure_errors
     if strict:
         errors += warnings
         warnings = []
+        errors += [msg for route, msg in memory if route not in MEMORY_PENDING]
+        warnings += [msg + " (pending, MEMORY_PENDING)" for route, msg in memory if route in MEMORY_PENDING]
+    else:
+        warnings += [msg for _, msg in memory]
     topics = load_topics()
     for w in warnings:
         print(f"  warning: {w}")

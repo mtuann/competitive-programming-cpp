@@ -1,0 +1,754 @@
+---
+title: "Scheduling And Exchange Arguments"
+description: "One machine, many jobs: earliest deadline first minimises the maximum lateness, proved by swapping adjacent inversions; interval scheduling, interval partitioning and Moore-Hodgson (most jobs on time, with a heap) as the same proof pattern."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/foundations/patterns/sorting
+  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/foundations/reasoning
+  - topics/foundations/stl
+  - topics/dp/foundations
+  - topics/greedy/prefix-constraints
+  - topics/advanced/matroid-intersection
+templates:
+  - templates/greedy/scheduling.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content-revision-plan W6, row 'Greedy scheduling with exchange arguments'). pageType technique: the page teaches one proof technique (the adjacent-swap exchange argument) through one algorithm (EDF), then reuses it; theory would fit the proofs but not the implementation / kit sections. Scope covered: exchange-argument recipe and proof of EDF for maximum lateness (core); interval scheduling by earliest end (summarised, full treatment linked to Sorting); interval partitioning = maximum overlap (proof here, code linked to the STL page's Room Allocation); Moore-Hodgson with a heap (Going Deeper, with visualizer); weighted interval scheduling only linked to DP Foundations; SPT / Smith's rule linked to Sorting's adjacent exchange; unit jobs with rewards and release times as variants. Movie Festival (CSES 1629) is already the motivating problem of Sorting, Tasks and Deadlines a Sorting variant and Room Allocation an STL variant, so the motivating problem is AtCoder ABC131 D Megalomania (EDF feasibility). Figure plan: overview yes (EDF result), step figures 3 (edf demo), exchange figure 2 (a 2-step demo in figures.ts drawn with TimelineFrame, because TimelineView used directly in MDX renders an empty page body), counterexample table, interval-partitioning figure (engine demo max-overlap), Moore-Hodgson figure 2; visualizers yes: EDF and Moore-Hodgson on the timeline engine, both running the template's functions. Every number in the prose is asserted in sched.test.ts. Kit: megalomania (9 edge cases, 4 max shapes; injected 'sort by time', 'sort by slack' and 't >= b' caught by edge cases 3, 4 and 1; an int total is NOT caught because B <= 1e9 makes the answer No before the overflow, said in the text). Template scheduling.cpp has a .test.cpp. VNOJ: none, data/vnoj-index.json has no single-machine scheduling problem (the VNOI greedy article's problems are ICPC tasks whose statements could not be read). Open questions: the Moore-Hodgson optimality proof is a sketch with the key invariant and a literature pointer, not a full proof; glossary has no entries for deadline (hạn chót), lateness (độ trễ), exchange argument (lập luận hoán đổi), inversion (nghịch thế)."
+---
+
+import TimelineFrame from '~/components/viz/engines/timeline/TimelineFrame.svelte';
+import { maxOverlapDemo } from '~/components/viz/engines/timeline/demos/max-overlap';
+import EdfViz from '~/components/viz/scheduling-exchange-arguments/EdfViz.svelte';
+import MooreViz from '~/components/viz/scheduling-exchange-arguments/MooreViz.svelte';
+import { edfDemo } from '~/components/viz/scheduling-exchange-arguments/edf';
+import { mooreDemo } from '~/components/viz/scheduling-exchange-arguments/moore';
+import { edfFigureSteps, mooreFigureSteps, exchangeDemo, ROOMS } from '~/components/viz/scheduling-exchange-arguments/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const E = edfFigureSteps();
+export const M = mooreFigureSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+One machine, $n$ jobs, each with a length and a deadline. In which order should you run them? Trying all $n!$ orders is hopeless,
+yet the answer is a single sort: **earliest deadline first** (EDF). Why that sort, and not "shortest first" or "least slack first", is
+the real lesson. The proof is an **exchange argument**: take any order, find two neighbours in the wrong order, swap them, and show
+nothing gets worse. The same proof, with a different key, explains Movie Festival, Room Allocation and a heap greedy that keeps the
+most jobs on time.
+
+## At A Glance
+
+- **Use when:** one resource handles one job at a time, every job has a length and a deadline (or an interval), and the question is
+  "can everything finish on time?", "minimise the largest delay", "most jobs / intervals that fit", or "fewest machines / rooms".
+  Cues: "deadline", "by time", "one at a time", "in any order", $n$ up to $2 \cdot 10^5$.
+- **Do not use when:**
+  - jobs have **weights** and you maximise the total weight of chosen intervals: that is weighted interval scheduling, a DP plus
+    binary search ([DP Foundations](../../dp/foundations/));
+  - jobs have **release times** and cannot be interrupted: one machine with release times and deadlines is NP-hard in general
+    (unit-length jobs are fine, see [Variants](#release-times-unit-jobs));
+  - the cost is a sum of penalties for late jobs with different weights: that is a knapsack-like DP, not a sort;
+  - the order is fixed by the statement (only *which* jobs to take is free): look at [Prefix Constraints](../prefix-constraints/).
+- **Key idea:** compare two **adjacent** jobs in both orders. If swapping an "inverted" pair never makes the objective worse, then
+  sorting by that key is optimal. For the maximum lateness the key is the deadline.
+- **Complexity:** $O(n \log n)$ time, $O(n)$ memory (the sort); the scan is $O(n)$ ([numbers](#how-far-it-scales)).
+- **Template:** [scheduling.cpp](#the-template) (`edf_order`, `max_lateness`, `moore_hodgson`, `min_rooms`), stress-tested.
+- **Main trap:** a plausible key that is not the right one: shortest first or least slack first both fail on two jobs
+  ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. state the exchange-argument recipe and use it to prove EDF minimises the maximum lateness;
+  2. decide whether all jobs can meet their deadlines with one sort and one scan;
+  3. code and stress-test AtCoder Megalomania;
+  4. (Going Deeper) recognise interval scheduling, interval partitioning, Moore–Hodgson and their relatives as the same proof with a different key.
+
+## Before You Start
+
+- **Sorting with a key, and the first exchange argument** ([Sorting](../../foundations/patterns/sorting/)): Movie Festival is solved
+  there by sorting by end time, with an exchange proof; the adjacent-swap variant *Tasks and Deadlines* also lives there.
+- **Heaps** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `priority_queue` gives the largest element
+  in $O(\log n)$; needed for Moore–Hodgson and room assignment in Going Deeper.
+- **Proof by induction and invariants** ([Reasoning, Invariants And Proof Discipline](../../foundations/reasoning/)).
+- **Inversion:** in an order of the jobs, a pair that appears in the opposite order to the sort key. A sorted order has none; any other
+  order has at least one **adjacent** inversion.
+
+**Ready?** If one of these is hard, read the linked page first.
+
+1. Movie Festival sorts by end time. Why not by start time? Give two movies that break the start-time rule.
+2. In the order `3 1 2`, list the inversions with respect to increasing order. Which are adjacent?
+3. A max-heap holds `5 2 7`. What does `top()` return, and what remains after `pop()`?
+
+<Hint title="Answers">
+1. A long movie that starts first blocks the short ones: $[0, 10)$ and $[1, 2)$, $[3, 4)$; start order takes 1 movie, end order takes 2 ([Sorting](../../foundations/patterns/sorting/)).
+2. $(3, 1)$ and $(3, 2)$; only $(3, 1)$ is adjacent. Swapping it gives `1 3 2`, with one inversion left.
+3. `7`; then `5 2` remain, `top()` is `5` ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+</Hint>
+
+**Key terms**
+
+- **job** `(p, d)`: processing time `p` and deadline `d`; jobs run back to back on one machine from time 0.
+- **finish time** $f_i$: when job $i$ ends in the chosen order; **lateness** $L_i = f_i - d_i$ (negative = early); the job is
+  **on time** when $L_i \le 0$, so finishing exactly at the deadline is on time.
+- **maximum lateness** $L_{\max} = \max_i L_i$; all jobs are on time exactly when $L_{\max} \le 0$.
+- **EDF** (earliest deadline first): run the jobs in increasing order of deadline.
+- **exchange argument:** a proof that swaps part of an optimal solution towards the greedy one without making it worse.
+- **inversion:** two jobs whose order disagrees with the greedy key (here: the later deadline runs first).
+
+## Motivating Problem: Megalomania
+
+> There are $n$ jobs. Job $i$ takes $A_i$ units of time and must be finished by time $B_i$. Starting at time 0, you work on one job
+> at a time and never stop in the middle of a job. Can you finish every job by its deadline?
+> Constraints: $1 \le n \le 2 \cdot 10^5$, $1 \le A_i, B_i \le 10^9$.
+
+This is AtCoder ABC131 D [Megalomania](https://atcoder.jp/contests/abc131/tasks/abc131_d).
+
+**Input:** `n`, then `n` lines `A B`. **Output:** `Yes` or `No`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 4`<br />`1 9`<br />`1 8`<br />`4 9`<br />`3 12` | `Yes` |
+| `3`<br />`334 1000`<br />`334 1000`<br />`334 1000` | `No` |
+
+By hand: in the given order the jobs finish at $2, 3, 4, 8, 11$, all on time. Sample 2 needs 1002 time units before time 1000:
+impossible in any order. The hard inputs are the ones where the given order fails but some other order works.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Try every order of the jobs and check each one in $O(n)$: $n! \cdot n$ steps, about $3.6 \cdot 10^7$ for $n = 10$ and $8 \cdot 10^{10}$
+for $n = 13$. A subset DP ("the jobs in `mask` run first, in some order"; the last of them finishes at their total time) brings it
+to $O(2^n n)$, $n \le 20$. Still far from $2 \cdot 10^5$.
+
+### First Attempts: Three Plausible Keys
+
+Every successful order is one fixed rule applied to all jobs, so guess a rule and look for a small input that breaks it.
+
+| Rule | Jobs `(p, d)` | That order | Lateness | EDF order | Lateness |
+| --- | --- | --- | --- | --- | --- |
+| shortest first | A `(1, 10)`, B `(5, 5)` | A B: finish 1, 6 | B is 1 late | B A: finish 5, 6 | all on time |
+| least slack $d - p$ first | A `(3, 4)`, B `(1, 3)` | A B: finish 3, 4 | B is 1 late | B A: finish 1, 4 | all on time |
+| earliest deadline first | | | | | never beaten |
+
+Shortest-first ignores urgency; least-slack-first looks at urgency but forgets that a long job delays **everyone after it**. The third
+rule survives every small test, and the proof below says why.
+
+### The Idea: Fix One Inverted Pair At A Time
+
+Take any order and two **neighbours** X then Y with $d_X > d_Y$ (an inversion). Swap them. Jobs before and after the pair do not move:
+the pair occupies the same time window either way. Inside the window, Y now finishes earlier, and X finishes where Y used to finish:
+
+<TimelineFrame demo={exchangeDemo} step={0} lang="en" />
+
+<TimelineFrame demo={exchangeDemo} step={1} lang="en" />
+
+What to notice: the pair ends at $t = 7$ in both orders. Before the swap, Y (deadline 5) finishes at 7: lateness $+2$. After the swap,
+the job finishing at 7 is X, whose deadline 9 is **later**, so its lateness $-2$ is smaller than Y's old $+2$. Every inversion swap
+keeps or lowers the maximum lateness, and the sorted-by-deadline order is what you reach when no inversion is left.
+
+So the whole algorithm is: sort by deadline, run in that order, and check the finish times.
+
+```text
+sort jobs by deadline
+t = 0
+for each job (p, d) in this order:
+    t += p
+    if t > d: answer No
+answer Yes
+```
+
+### How Far It Scales
+
+Let `n` be the number of jobs. The brute force is $O(n! \cdot n)$, the subset DP $O(2^n n)$, EDF $O(n \log n)$ for the sort plus
+$O(n)$ for the scan. At roughly $10^8$ simple operations per second:
+
+| `n` | orders $n!$ | subset DP $2^n n$ | EDF $n \log_2 n$ | fits in 1 s |
+| --- | --- | --- | --- | --- |
+| 10 | 3.6·10⁶ | 10⁴ | 33 | all three |
+| 20 | 2.4·10¹⁸ | 2.1·10⁷ | 86 | DP and EDF |
+| 2·10⁵ | — | — | 3.5·10⁶ | EDF only |
+
+**Memory at the real limits** ($n = 2 \cdot 10^5$; `int` = 4 bytes, `long long` = 8, a `pair<long long, long long>` = 16, a
+`pair<long long, int>` = 16 with padding), against the usual 256 MB:
+
+| Program | Largest structures | Bytes |
+| --- | --- | --- |
+| Megalomania solution | `vector<pair<long long, long long>>` of $n$ jobs | 3,200,000 ≈ 3.2 MB |
+| template `edf_order` + `max_lateness` | the jobs plus an `int` order | 4,000,000 ≈ 4.0 MB |
+| `moore_hodgson` | jobs, order, heap of `(p, index)`, result | 8,000,000 ≈ 8.0 MB |
+| `min_rooms` | $2n$ events `(time, ±1)` | 6,400,000 ≈ 6.4 MB |
+
+Memory is never the bottleneck, and nothing is recursive. The one size that matters is the **running total**: up to
+$2 \cdot 10^5 \cdot 10^9 = 2 \cdot 10^{14}$, far beyond `int`.
+
+## Worked Example, Step By Step
+
+The five jobs of sample 1, listed in reverse so that the input order fails: A `(3, 12)`, B `(4, 9)`, C `(1, 8)`, D `(1, 9)`,
+E `(2, 4)`. Each row is a job drawn where it runs; the right column is its lateness $L$ = finish − deadline. The figures are frames of the
+[visualizer](#guided-exercise), which runs the template's `edf_order` and `max_lateness`.
+
+**Input order.**
+
+<TimelineFrame demo={edfDemo} step={E.input} lang="en" />
+
+What to notice: E has deadline 4 but runs last, finishing at 11: lateness $+7$. The jobs before it were early by up to 9; that slack
+was wasted.
+
+**Sort by deadline:** E (4), C (8), B (9), D (9), A (12). B and D tie; `stable_sort` keeps the input order, and either order works
+(both finish the pair at time 8).
+
+**Run in that order.** After E and C, job B runs $[3, 7)$:
+
+<TimelineFrame demo={edfDemo} step={E.job('B')} lang="en" />
+
+What to notice: the sweep line is the current time $t = 7$ and the dashed line is B's deadline 9. A job is on time exactly when its bar
+ends at or left of its own deadline line.
+
+**The result.**
+
+<TimelineFrame demo={edfDemo} step={E.done} lang="en" />
+
+What to notice: the maximum lateness is $-1$ (D and A finish one unit early), so the answer is `Yes`. The same five jobs had maximum
+lateness $+7$ in input order: the order, not the jobs, made the difference.
+
+## Guided Exercise
+
+The visualizer runs `edf_order` and `max_lateness` from the template. It opens on the worked example.
+
+1. Before stepping, write the EDF order and every finish time; then step through and check.
+2. Enter `1 10, 5 5` (the shortest-first trap). What is the lateness in input order, and in EDF order?
+3. Enter `3 4, 1 3` (the least-slack trap) and do the same.
+4. Enter `4 9, 3 5`. Which pair is an inversion in input order? Predict the maximum lateness before and after sorting.
+5. Find, by trying, three jobs where EDF ends with maximum lateness exactly $+1$. Can any other order do better?
+
+<EdfViz client:visible lang="en" />
+
+<Hint title="Check 2">
+Input order (shortest first here) gives lateness $-9, +1$: maximum $+1$. EDF runs B first: $0, -4$, maximum $0$, all on time.
+</Hint>
+
+<Hint title="Check 3">
+Input order is the least-slack order (slack 1 then 2): finish 3 and 4, lateness $-1, +1$. EDF runs B `(1, 3)` first: finish 1 and 4, lateness $-2, 0$.
+</Hint>
+
+<Hint title="Check 4">
+X `(4, 9)` before Y `(3, 5)` is an inversion ($9 > 5$). Input order: $-5, +2$, maximum $+2$; EDF: $-2, -2$, maximum $-2$. This is the
+[exchange figure](#the-idea-fix-one-inverted-pair-at-a-time).
+</Hint>
+
+<Hint title="Check 5">
+For example `2 2, 2 3, 2 5`: EDF finishes at 2, 4, 6, lateness $0, +1, +1$. No order does better, because EDF is optimal
+([Why It Works](#why-it-works)); the brute force in the tests confirms it on every input of up to 6 jobs.
+</Hint>
+
+## Why It Works
+
+### The Exchange-Argument Recipe
+
+Most greedy-by-sorting proofs have the same four steps:
+
+1. **Name the key** the greedy sorts by, and define an **inversion**: two jobs in the opposite order to the key.
+2. **Swap lemma:** in any order, swapping two **adjacent** inverted jobs does not make the objective worse.
+3. **Counting:** each such swap removes exactly one inversion, and an order with an inversion always has an adjacent one, so after
+   finitely many swaps you reach an order with no inversions.
+4. **Ties:** all orders with no inversions (they differ only among equal keys) have the same objective.
+
+Start from an optimal order; steps 2–3 turn it into the greedy order without losing anything, so the greedy order is optimal too.
+
+### EDF Minimises The Maximum Lateness
+
+**Lemma 1 (no idle time).** Some optimal schedule never leaves the machine idle: removing a gap moves jobs earlier and lowers no-one's
+lateness. So a schedule is just an order, and job finish times are prefix sums of the lengths.
+
+**Lemma 2 (swap).** Let X run right before Y with $d_X > d_Y$, and let the pair end at time $f$. After swapping, every other job keeps
+its finish time, Y finishes earlier than $f$, and X finishes at $f$. Then
+
+$$
+L'_X = f - d_X < f - d_Y = L_Y, \qquad L'_Y < L_Y,
+$$
+
+so $\max(L'_X, L'_Y) \le L_Y \le L_{\max}$: the maximum lateness does not increase.
+
+**Lemma 3 (adjacent inversion).** If an order is not sorted by deadline, some neighbouring pair is out of order (otherwise the
+deadlines would be non-decreasing all the way). A swap of neighbours changes the relative order of that pair only, so it removes
+exactly one inversion.
+
+**Lemma 4 (ties).** Two orders with no inversions differ only inside groups of equal deadlines. Each group occupies the same time
+window in both, and its maximum lateness is the window end minus the common deadline in both.
+
+**Theorem.** EDF minimises the maximum lateness. *Proof.* Take an optimal order with no idle time (Lemma 1). While it has an inversion,
+swap an adjacent one (Lemma 3); the maximum lateness never increases (Lemma 2), and the inversion count drops each time, so this stops
+at an order with no inversions, which has the same maximum lateness as EDF (Lemma 4). ∎
+
+**Corollary (Megalomania).** All jobs can be on time if and only if they are on time in EDF order. If EDF has a late job, its maximum
+lateness is positive, and no order has a smaller maximum lateness.
+
+### Counterexample: Least Slack First
+
+"Least slack $d - p$ first" sounds like EDF with more information, and it is wrong. A `(3, 4)` has slack 1 and B `(1, 3)` has slack 2,
+so it runs A first: B finishes at 4, one unit late. EDF runs B first and both are on time. In the swap lemma the only thing that matters
+is **which deadline the shared end time $f$ is charged to**; the lengths cancel out, so any key that mixes in `p` breaks the proof.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/greedy/scheduling.cpp" mark="31-36,38-45" />
+
+- **Lines 31–36, `edf_order`:** indices sorted by deadline. `stable_sort` keeps ties in input order (any tie order is optimal, Lemma 4)
+  and makes the output deterministic.
+- **Lines 38–45, `max_lateness`:** runs an order back to back from time 0; `t` is the running total in `long long`. `LLONG_MIN` means
+  "no jobs". All jobs are on time iff `max_lateness(jobs, edf_order(jobs)) <= 0`.
+- `moore_hodgson` and `min_rooms` (lines 47–74) are explained in [Going Deeper](#most-jobs-on-time-moorehodgson).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/greedy/scheduling-exchange-arguments/megalomania.cpp" mark="17-25" />
+
+- **Lines 17–19:** store each job as `(deadline, time)` so the default `pair` order is "by deadline"; sorting is EDF.
+- **Lines 20–25:** the scan. `t > b` is late; `t == b` is on time (edge case 1 of the [kit](#generate-tests-and-compare)).
+- On sample 1 the EDF order is `(2, 4), (1, 8), (1, 9), (4, 9), (3, 12)`, finishing at 2, 3, 4, 8, 11: `Yes`.
+
+## Common Mistakes
+
+Mistakes of the variants (rooms, Moore–Hodgson, release times) are written next to each variant in [Going Deeper](#going-deeper).
+
+**1. Sorting by length (shortest first).**
+
+```cpp
+sort(job.begin(), job.end(), [](auto x, auto y) { return x.second < y.second; });  // WRONG: by time A
+```
+
+Test: `2` / `1 10` / `5 5`. Correct `Yes`; this prints `No`. Shortest first minimises the **sum** of finish times (Tasks and Deadlines),
+not the maximum lateness.
+
+**2. Sorting by slack $d - p$.** Test: `2` / `3 4` / `1 3`. Correct `Yes`; slack order prints `No` ([counterexample](#counterexample-least-slack-first)).
+
+**3. `t >= b` instead of `t > b`.**
+
+```cpp
+if (t >= b) ok = false;   // WRONG: finishing exactly at the deadline is on time
+```
+
+Test: `1` / `7 7`. Correct `Yes`; this prints `No`.
+
+**4. Checking only the total.** "`sum of A <= max B`" is necessary, not sufficient. Test: `2` / `2 1` / `1 10`. The total 3 is at
+most 10, but the job with deadline 1 needs 2 units: correct `No`, this prints `Yes`. Every job must be checked.
+
+**5. An `int` running total.** The total reaches $2 \cdot 10^{14}$. In Megalomania itself an `int` total happens to give the right
+answer (every $B_i \le 10^9$, so by the time the total passes $2^{31}$ a job is already late and the flag is set), but it is still
+undefined behaviour, and `max_lateness` or any problem with larger deadlines breaks. Use `long long`.
+
+## Generate Tests And Compare
+
+The scan is four lines; the danger is a wrong key or a wrong comparison that the samples do not catch. The general workflow (the three
+generator modes, the stress loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Megalomania (motivating) | every order of the jobs, $n \le 8$ | 9 (listed below) |
+
+<CodeFromFile path="solutions/greedy/scheduling-exchange-arguments/megalomania.gen.cpp" mark="7-17" />
+
+The marked lines are the edge-case list: finishing exactly at the deadline, one unit late, the shortest-first and least-slack traps,
+reverse deadline order, equal deadlines (exactly fitting and one unit too much), sample 2, and the overflow case. Small inputs have
+$n \le 8$, lengths up to 6 and deadlines between the job's own length and the total, so both answers are common. Max inputs have
+$n = 2 \cdot 10^5$: an exactly tight schedule (total $10^9$) in shuffled order, the same with one deadline lowered by 1, random
+values, and all-equal jobs.
+
+<CodeFromFile path="solutions/greedy/scheduling-exchange-arguments/megalomania.brute.cpp" />
+
+The brute force tries every order with `next_permutation`: it has no sort key at all, which is exactly the part under test.
+
+Run: `bash ../../../scripts/stress.sh megalomania 500` in `solutions/greedy/scheduling-exchange-arguments` (Windows: `stress.bat`),
+or `python3 scripts/run_cpp_tests.py solutions/greedy/scheduling-exchange-arguments --max 4` from the repo root. The template has its
+own stress test, `templates/greedy/scheduling.test.cpp` (EDF against all orders, Moore–Hodgson against all subsets, `min_rooms`
+against a direct count).
+
+**What the kit caught.** With injected bugs: sorting by length ([mistake 1](#common-mistakes)) fails edge case 3, sorting by slack
+(mistake 2) fails edge case 4, `t >= b` (mistake 3) fails edge case 1. The `int` total (mistake 5) is **not** caught, for the reason
+given there; the template's test checks a total of $2 \cdot 10^{14}$ instead.
+
+**When a test of this technique fails,** print the order with each job's finish time and deadline: if a later deadline runs before an
+earlier one, the key is wrong; if the order is right, look at the comparison and the type of the total.
+
+**Edge-case checklist for scheduling:**
+
+- one job; finishing exactly at the deadline; one unit late;
+- jobs given in reverse deadline order; equal deadlines;
+- a short job with a late deadline next to a long urgent one (shortest-first trap) and the least-slack trap;
+- a total beyond $2^{31}$;
+- an idle gap the statement allows or forbids (here: never useful);
+- several tests per input: reset `t` and the flag.
+
+The generator covers every item except the last (one test per input).
+
+## Going Deeper
+
+Everything above is the core: the exchange-argument recipe, EDF, its proof and its kit. This layer is the reference: the other
+classic single-resource greedies (interval scheduling, interval partitioning, Moore–Hodgson), sums instead of maxima, unit jobs with
+rewards or release times, and where the theory comes from. [Check Yourself](#check-yourself) and the
+[Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Interval Scheduling: Earliest End First
+
+Jobs are fixed intervals $[a, b)$ and you pick as many pairwise disjoint ones as possible (CSES 1629 *Movie Festival*). Sort by end and
+take every interval that starts at or after the last taken end. The full treatment, with a visualizer and kit, is on
+[Sorting](../../foundations/patterns/sorting/#the-exchange-argument-for-movie-festival); in the language of this page, the proof is an
+exchange of the **first** choice ("some optimal answer starts with the earliest-ending interval") rather than of adjacent pairs.
+A second proof style is **greedy stays ahead**: by induction, the $k$-th interval greedy takes ends no later than the $k$-th interval
+of any compatible set, so greedy never runs out first. $O(n \log n)$ time, $O(n)$ memory.
+
+With $k$ people instead of one (CSES 1632 *Movie Festival II*), keep a multiset of the $k$ watchers' end times and give each movie,
+in end order, to the watcher who became free **latest** but still in time ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+
+### Interval Partitioning: Rooms = Maximum Overlap
+
+All intervals must be scheduled, in as few rooms (machines) as possible. **Lower bound:** if $k$ intervals contain one common point,
+they need $k$ different rooms. **Greedy:** process intervals by start time and put each into any room that is free, opening a new room
+only when none is. **Why it matches the bound:** when room $k + 1$ opens for $[a, b)$, all $k$ rooms hold an interval that started at
+or before $a$ and has not ended, so $k + 1$ intervals contain $a$. Hence
+
+$$
+\text{fewest rooms} = \text{depth},
+$$
+
+the maximum number of intervals that contain one common point.
+
+<TimelineFrame demo={maxOverlapDemo} input={ROOMS} lang="en" />
+
+What to notice: the sweep processes an end before a start at the same time (half-open intervals), and the maximum number open at once
+is 2, so 2 rooms suffice. `min_rooms` in the template (lines 64–74) computes the depth with the same sorted events. To print the room
+of each interval, use a min-heap of `(end, room)` as in Room Allocation on the
+[STL page](../../foundations/stl/#heap-as-an-event-queue-room-allocation). $O(n \log n)$ time, $O(n)$ memory (6.4 MB of events at
+$n = 2 \cdot 10^5$).
+
+**Pitfall: the tie rule.** With closed intervals $[a, b]$ (Room Allocation: a guest leaving on day 4 and one arriving on day 4 cannot
+share), a start must be processed **before** an end at the same time; with half-open intervals the end comes first. Mixing the two
+changes the answer by one on touching intervals.
+
+### Most Jobs On Time: Moore–Hodgson
+
+Not all jobs fit; maximise how many finish on time (the others are done afterwards, late). The on-time jobs can always run in EDF order
+(the Corollary), so scan the jobs by deadline and keep a set that fits. When the job just added makes the set late, drop the
+**longest** job in the set, found with a max-heap:
+
+<CodeFromFile path="templates/greedy/scheduling.cpp" mark="50-56" />
+
+Example: A `(4, 4)`, B `(2, 5)`, C `(2, 6)`, D `(1, 6)`, E `(3, 9)`. A fits (finish 4); adding B makes the total 6 > 5:
+
+<TimelineFrame demo={mooreDemo} step={M.late} lang="en" />
+
+<TimelineFrame demo={mooreDemo} step={M.drop} lang="en" />
+
+What to notice: the longest kept job is A, not the B that just failed. Dropping A frees 4 units, the most possible, and B, C, D, E all
+fit (finish 2, 4, 5, 8): 4 jobs on time. The tempting rule "skip a job if it would be late" keeps A, skips B and D, and gets 3.
+
+<MooreViz client:visible lang="en" />
+
+**Why it works (sketch).** Let $K$ be the kept set after the first $j$ jobs in deadline order. The invariant: $K$ is on time in EDF
+order, it is as **large** as any on-time subset of those $j$ jobs, and among on-time subsets of that size it has the **smallest total
+length**. Add job $i$, whose deadline is the latest so far, so in EDF order it runs last and finishes at the total length of the set.
+
+- An on-time set of size $|K| + 1$ among the first $j + 1$ jobs must contain $i$ (without $i$ it would beat $K$), and the other $|K|$
+  jobs have total at least that of $K$; so it exists **iff** $K \cup \{i\}$ is on time. This keeps the size maximum in both cases.
+- If $K \cup \{i\}$ is on time, it is kept, and by the same count its total is the smallest for its size.
+- If it is late, dropping the longest job gives a set of size $|K|$ that is on time (the jobs after the dropped one only move earlier,
+  and $i$ now finishes no later than $K$ did, before $d_i$) with total at most that of $K$. That no set of this size has a smaller
+  total needs one more exchange argument (Moore 1968, simplified by Hodgson; see Lawler, Lenstra, Rinnooy Kan and Shmoys,
+  *Sequencing and scheduling: algorithms and complexity* (1993), or Brucker, *Scheduling Algorithms*).
+
+The template's test checks the size against every subset of up to 10 jobs, and the visualizer's test checks the smallest-total part of
+the invariant on random inputs. $O(n \log n)$ time, $O(n)$ memory (8.0 MB at $n = 2 \cdot 10^5$).
+
+**Pitfall: dropping the job that failed.** Dropping the current job instead of the longest one is the "skip if late" rule above, which
+is wrong. The heap must contain the current job too: sometimes it is the longest (then it is the one dropped).
+
+This "add, and if the set breaks remove the worst element of the set" pattern is the same heap repair as in
+[Prefix Constraints](../prefix-constraints/) and LeetCode 630 *Course Schedule III*.
+
+### Sums Instead Of Maxima: Shortest First And Smith's Rule
+
+To minimise the **sum** of finish times, run the shortest job first (adjacent swap: the pair's total changes by $p_X - p_Y$); this is
+*Tasks and Deadlines* on [Sorting](../../foundations/patterns/sorting/#adjacent-exchange-order-jobs-by-a-key). With weights $w_i$
+(minimise $\sum w_i f_i$), the swap compares $p_X w_Y$ with $p_Y w_X$, so sort by $p_i / w_i$ (Smith's rule, 1956), comparing
+$p_X w_Y < p_Y w_X$ in integers to avoid fractions. Same recipe, different key; $O(n \log n)$ time, $O(n)$ memory, and the
+weighted sum needs `long long` (or `__int128` when $\sum w_i f_i$ can pass $9 \cdot 10^{18}$).
+
+**Pitfall: a key that is not a key.** The swap condition must come from a per-job number (or a cross-multiplied ratio); a comparator
+built from a pairwise condition that is not transitive is undefined behaviour in `sort` ([Sorting](../../foundations/patterns/sorting/)).
+
+### Unit Jobs With Rewards
+
+Each job takes one day, has a reward and a deadline (or a "must start within" limit), and you pick which jobs to do
+(AtCoder ABC137 D *Summer Vacation*). Go through the days **from the last one backwards**; on each day, put every job that may still be
+done on that day into a max-heap and do the one with the largest reward. Unit lengths make the on-time sets a matroid (the
+"scheduling matroid"), which is why a pure greedy by reward is optimal. $O((n + M) \log n)$ time for $M$ days, $O(n)$ memory.
+
+### Release Times, Unit Jobs
+
+Each job $i$ may start only at time $\ge r_i$ and must finish by $d_i$. For unit-length jobs, sweep time and among the **released**
+jobs run the one with the earliest deadline (EDF with a min-heap by deadline), jumping over idle gaps to the next release
+(AtCoder ABC214 E *Packing Under Range Regulations*, ABC325 D *Printing Press*). The swap lemma still works because two unit jobs
+can always trade slots. $O(n \log n)$ time, $O(n)$ memory. For general lengths, EDF is optimal only if a job may be **interrupted** (preemptive EDF); without
+interruption the problem is strongly NP-hard.
+
+**Pitfall: stepping time one unit at a time.** Times go up to $10^9$ or $10^{18}$: jump to the next release when the heap is empty.
+
+### Weighted Interval Scheduling
+
+Intervals with weights, maximise the total weight of a disjoint set: no sort key works (a heavy long interval can beat many light
+short ones). The solution is a DP over intervals sorted by end with a binary search for the last compatible one, $O(n \log n)$ time and $O(n)$ memory;
+see [DP Foundations](../../dp/foundations/).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| can all jobs meet their deadlines / minimise the max lateness | EDF, one sort |
+| most disjoint intervals | earliest end first ([Sorting](../../foundations/patterns/sorting/)) |
+| fewest rooms / machines for all intervals | depth = max overlap; heap of end times to assign |
+| most jobs on time | Moore–Hodgson (EDF + max-heap of lengths) |
+| minimise the sum of (weighted) finish times | shortest first / Smith's ratio $p/w$ |
+| unit jobs with rewards and deadlines | backwards over days + max-heap of rewards |
+| unit jobs with release times and deadlines | EDF among released jobs, min-heap |
+| weighted disjoint intervals | DP + binary search ([DP Foundations](../../dp/foundations/)) |
+
+For situations where sorting is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Equal deadlines.** Any order inside a group is optimal (Lemma 4). For Moore–Hodgson, ties may be broken arbitrarily too.
+- **Idle time is never useful** without release times (Lemma 1). With release times, idle time can be forced, and the analysis changes.
+- **Deadlines up to $10^{18}$.** The running total still fits `long long` if $\sum p \le 9 \cdot 10^{18}$; otherwise stop as soon as one
+  job is late.
+- **Many tests in one input.** Reset the running total and the heap per test.
+- **Sorting cost.** Storing `(deadline, time)` pairs and sorting them is faster than sorting indices with a lambda; both are $O(n \log n)$.
+
+## Connections And History
+
+- **Jackson's rule (1955).** J. R. Jackson proved that EDF minimises the maximum lateness on one machine; in scheduling notation
+  ($\alpha \mid \beta \mid \gamma$, Graham et al. 1979) this is $1 \,\|\, L_{\max}$. Smith (1956) gave the ratio rule for
+  $1 \,\|\, \sum w_j C_j$; Moore (1968) the algorithm for $1 \,\|\, \sum U_j$ (number of late jobs), with Hodgson's simplification.
+- **Kleinberg and Tardos**, *Algorithm Design*, Chapter 4, present interval scheduling ("greedy stays ahead"), interval partitioning
+  (depth) and minimising lateness (exchange argument) as the three model greedy proofs; this page follows that split.
+- **Matroids.** When the feasible sets of a problem form a matroid, the greedy by weight is optimal; unit jobs with deadlines form one
+  (the variant with rewards). Jobs with arbitrary lengths do not, which is why Moore–Hodgson needs the heap repair instead of a pure
+  sort. See [Matroid Intersection](../../advanced/matroid-intersection/).
+- **Interval graphs.** Interval partitioning is colouring an interval graph, and depth = clique size: interval graphs are perfect.
+  The dual of interval scheduling (fewest points that stab all intervals) has the same greedy and the same answer size.
+- **In this site.** The exchange argument starts on [Sorting](../../foundations/patterns/sorting/) and
+  [Reasoning](../../foundations/reasoning/); the heap repair continues in [Prefix Constraints](../prefix-constraints/); weighted
+  scheduling is a DP ([DP Foundations](../../dp/foundations/)).
+
+## Check Yourself
+
+1. Jobs `(2, 3)`, `(1, 1)`, `(3, 7)`. Give the EDF order, the finish times and the answer to Megalomania.
+
+<Hint title="Answer">
+EDF: `(1, 1)`, `(2, 3)`, `(3, 7)`; finish 1, 3, 6; lateness $0, 0, -1$: `Yes`.
+</Hint>
+
+2. In the swap lemma, why is it enough to look at the two swapped jobs?
+
+<Hint title="Answer">
+The pair occupies the same time window in both orders, so every other job starts and finishes at the same time; only the two
+lateness values inside the window change ([Lemma 2](#edf-minimises-the-maximum-lateness)).
+</Hint>
+
+3. Find the bug: a solution sorts by deadline, then prints `Yes` iff `t <= b` for the **last** job only.
+
+<Hint title="Answer">
+An earlier job can be late while the last one is fine: `(2, 1)`, `(1, 10)` has total 3 ≤ 10 but the first job is 1 late. Every job must
+be checked ([mistake 4](#common-mistakes)).
+</Hint>
+
+4. Does EDF also minimise the **number** of late jobs? Test it on `(4, 4)`, `(2, 5)`, `(2, 6)`, `(1, 6)`, `(3, 9)`.
+
+<Hint title="Answer">
+No. EDF runs them in this order: finish 4, 6, 8, 9, 12; late jobs B, C, D, E (4 late). Moore–Hodgson gets only 1 late (drop A).
+EDF minimises the maximum lateness, not the count ([Moore–Hodgson](#most-jobs-on-time-moorehodgson)).
+</Hint>
+
+5. **Which statements fit this technique?** For each, say "EDF / exchange argument", or name the better tool.
+
+   - (a) $n \le 2 \cdot 10^5$ tasks with lengths and deadlines; minimise the largest delay.
+   - (b) Choose disjoint intervals of maximum total **weight**.
+   - (c) Fewest classrooms so that all lectures $[s, e)$ take place.
+   - (d) Tasks with lengths, deadlines and release times, no interruption, $n = 10^5$.
+   - (e) Maximise $\sum (d_i - f_i)$ over all tasks.
+
+<Hint title="Answer">
+(a) EDF. (b) trap: weighted interval scheduling, DP + binary search. (c) depth of the intervals ([partitioning](#interval-partitioning-rooms--maximum-overlap)).
+(d) trap: NP-hard in general; look for unit lengths or allowed interruptions. (e) the deadlines are a constant, so minimise $\sum f_i$:
+shortest first (Tasks and Deadlines), not EDF.
+</Hint>
+
+6. (Going Deeper) Run Moore–Hodgson on `(3, 3)`, `(2, 4)`, `(2, 5)`, `(1, 5)`. Which job is dropped, and how many are on time?
+
+<Hint title="Answer">
+Add `(3, 3)`: t = 3. Add `(2, 4)`: t = 5 > 4, drop the longest, `(3, 3)`: t = 2. Add `(2, 5)`: t = 4. Add `(1, 5)`: t = 5 ≤ 5.
+Three on time; `(3, 3)` is late.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems carry their Codeforces rating. No VNOJ problem is listed: the VNOI Wiki
+index of this repo has no single-machine scheduling problem.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC131 D - Megalomania', url: 'https://atcoder.jp/contests/abc131/tasks/abc131_d', note: 'motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Movie Festival', url: 'https://cses.fi/problemset/task/1629', note: 'interval scheduling by earliest end (solved on Sorting)' },
+		{ judge: 'CSES', name: 'Tasks and Deadlines', url: 'https://cses.fi/problemset/task/1630', note: 'sum of finish times: shortest first by adjacent swap' },
+		{ judge: 'CSES', name: 'Room Allocation', url: 'https://cses.fi/problemset/task/1164', note: 'interval partitioning, closed intervals (solved on STL)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC137 D - Summer Vacation', url: 'https://atcoder.jp/contests/abc137/tasks/abc137_d', note: 'unit jobs with rewards: backwards over days with a max-heap' },
+		{ judge: 'CSES', name: 'Movie Festival II', url: 'https://cses.fi/problemset/task/1632', note: 'interval scheduling with k watchers' },
+		{ judge: 'LeetCode', name: '630 - Course Schedule III', url: 'https://leetcode.com/problems/course-schedule-iii/', note: 'Moore–Hodgson exactly' },
+		{ judge: 'AtCoder', name: 'ABC325 D - Printing Press', url: 'https://atcoder.jp/contests/abc325/tasks/abc325_d', note: 'unit jobs with release times: EDF among released, jump idle gaps' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC214 E - Packing Under Range Regulations', url: 'https://atcoder.jp/contests/abc214/tasks/abc214_e', note: 'release times and deadlines, coordinates up to 1e9' },
+		{ judge: 'Codeforces', name: '1203F1 - Complete the Projects (easy version)', url: 'https://codeforces.com/problemset/problem/1203/F1', rating: 2100, note: 'exchange argument for the order of the losing projects (by a + b)' },
+		{ judge: 'Codeforces', name: '1271D - Portals', url: 'https://codeforces.com/problemset/problem/1271/D', rating: 2100, note: 'defend each castle as late as possible, then a heap of rewards' },
+	]}
+/>
+
+For *Summer Vacation*:
+
+<Hint n={1}>
+A job paying after $A_i$ days can be started on day $d$ only if $d + A_i \le M$. Which jobs are available on the **last** possible day?
+</Hint>
+
+<Hint n={2}>
+Walk $k = 1, \dots, M$ ($k$ days left): add every job with $A_i \le k$ to a max-heap of rewards, then pop the best one. Each day takes
+the best job still possible on that day.
+</Hint>
+
+For *Course Schedule III*:
+
+<Hint n={1}>
+Sort by deadline. Keep the courses you take in a max-heap by duration and the total time.
+</Hint>
+
+<Hint n={2}>
+If the total exceeds the current deadline, pop the longest course. The heap size at the end is the answer.
+</Hint>
+
+For *Complete the Projects*:
+
+<Hint n={1}>
+Do every project with $b_i \ge 0$ first, by increasing requirement $a_i$: they only increase the rating.
+</Hint>
+
+<Hint n={2}>
+For the losing projects, swap two neighbours and compare the conditions: they must run in decreasing order of $a_i + b_i$. Then check
+the whole order once.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Scheduling and exchange arguments: contest checklist">
+
+**Key takeaways:**
+
+- Exchange argument: compare two **adjacent** jobs in both orders; if fixing an inversion never hurts, sorting by that key is optimal.
+- Maximum lateness / "can all finish on time": **earliest deadline first**, then one scan.
+- Most disjoint intervals: earliest **end** first. Fewest rooms: the **depth** (max overlap).
+- Most jobs on time: EDF plus a max-heap, drop the **longest** kept job when the set breaks.
+- Sum of finish times: shortest first; weighted: ratio $p / w$.
+
+**Recognition cues:** "deadline", "one at a time", "finish all", "minimise the maximum delay", "as many tasks as possible on time", "fewest machines / rooms".
+
+**Core to know by heart:**
+
+```cpp
+sort(job.begin(), job.end());          // (deadline, time): earliest deadline first
+long long t = 0; bool ok = true;
+for (auto [d, p] : job) { t += p; if (t > d) ok = false; }
+```
+
+**Before you submit:**
+
+- sort key: deadline, not length or slack ([mistakes 1–2](#common-mistakes));
+- `t > d` is late, `t == d` is on time ([mistake 3](#common-mistakes));
+- check every job, not the total ([mistake 4](#common-mistakes));
+- `long long` total ([mistake 5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Constraints ↔ complexity:** $n \le 8$ → try all orders; $n \le 20$ → subset DP; $n \le 2 \cdot 10^5$ → sort, $O(n \log n)$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Megalomania's sample 1 in reverse order: students schedule it by hand in input order and see E late.
+2. (10 min) Three rules on the board: shortest first, least slack, earliest deadline. Groups look for two-job counterexamples for each.
+3. (15 min) The swap lemma with the X `(4, 9)` / Y `(3, 5)` picture: "who gets charged the shared end time?" Then the recipe (key, swap, count, ties).
+4. (10 min) Step the EDF visualizer on the worked example; code the solution.
+5. (5 min) Test `1 / 7 7` (on time at the deadline) and the overflow discussion.
+
+**Homework:** Megalomania, Tasks and Deadlines; reread Movie Festival's proof on Sorting and name its key.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Interval partitioning: depth as a lower bound, then the greedy matches it; the tie rule for closed intervals.
+7. (15 min) Moore–Hodgson with the visualizer: why drop the **longest** job, and the "skip if late" counterexample.
+8. (10 min) Sums: shortest first and Smith's ratio rule by the same swap; weighted intervals need a DP.
+9. (5 min) Stress testing: inject "sort by slack" and watch edge case 4 fail.
+
+**Homework:** Summer Vacation, Course Schedule III; strong students try Complete the Projects.
+
+**Board example:** A `(3, 4)`, B `(1, 3)` (least slack fails), and the 5-job Moore–Hodgson example.
+
+**Questions to ask:** "After swapping X and Y, which job finishes at the old end time, and why does that help?" (X, whose deadline is
+later.) "Does EDF minimise the number of late jobs?" (No: Check Yourself 4.)
+
+**Typical mistakes:** Common Mistakes 1–5 (1–2 come from intuition about "urgency", 3 from reading "by time B" as "before B"), dropping
+the current job instead of the longest one, and the tie rule in interval partitioning.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- J. Kleinberg and É. Tardos, *Algorithm Design* (2005), Chapter 4.1–4.2: interval scheduling, interval partitioning, scheduling to
+  minimise lateness (the exchange argument for EDF).
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Section 6.2 "Scheduling" and 6.3 "Tasks and deadlines".
+- [VNOI Wiki: Tham lam](https://wiki.vnoi.info/algo/greedy-new) (in Vietnamese): the VNOI greedy article.
+- J. R. Jackson, *Scheduling a production line to minimize maximum tardiness* (1955); W. E. Smith, *Various optimizers for single-stage
+  production*, Naval Res. Logist. Q. 3 (1956); J. M. Moore, *An n job, one machine sequencing algorithm for minimizing the number of
+  late jobs*, Management Science 15 (1968).
+
+**Repo anchors:**
+
+- Template: [scheduling.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/greedy/scheduling.cpp)
+- [Megalomania note](../../../practice/ladders/greedy/scheduling-exchange-arguments/megalomania/), [scheduling ladder](../../../practice/ladders/greedy/scheduling-exchange-arguments/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Prefix Constraints](../prefix-constraints/) (heap repair on prefixes), then
+[DP Foundations](../../dp/foundations/) (weighted interval scheduling, where no greedy key works).

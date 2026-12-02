@@ -1,0 +1,604 @@
+---
+title: "Interactive Problems"
+description: "Problems where your program talks to the judge: print a query, flush, read the reply, stop on -1, and answer within a query budget. Covers flushing and the cin.tie trap, adaptive and non-adaptive judges, interactive binary search with its lower bound, and writing a local interactor to test before submitting."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 60
+prerequisites:
+  - topics/foundations/patterns/binary-search
+  - topics/foundations/cpp-language
+related:
+  - topics/foundations/patterns/ternary-search
+  - topics/advanced/constructive
+  - topics/advanced/randomized-algorithms
+templates:
+  - templates/advanced/interactive-binary-search.cpp
+  - templates/advanced/local-interactor.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Index convention: justified exception (1-based inclusive judge positions, closed [lo, hi] in first_true), named in the At A Glance Template line and both templates' Assumes: headers. New page (W6 of the content revision plan: interactive problems: query budgets, adaptive judges, flushing, interactive binary search). Scope covered: the protocol (judge and solution as two programs joined by pipes), flushing and why cin.tie(nullptr) breaks the automatic flush, reading the judge's -1, query budgets and how to count them, adaptive vs non-adaptive judges with the adversary lower bound ceil(log2 n), interactive binary search with its correctness proof, writing and running a local interactor (named pipe, transcript, exit codes); notebook/local-judge-workflow and the interactive protocol clinic are linked, not repeated. Figures: all from viz/interactive-problems/figures.ts and interactive-problems.ts (vitest checks every printed number, the search against brute force, the demo contract). Figure plan: overview yes (array-pointers frame: hidden array, candidate range, transcript), step figures 3 (array-pointers frames of the rounds), counterexample: the deadlock is a timing failure, shown as a reproducible terminal run instead of a figure, visualizer yes: IaViz (array-pointers engine: the judge's hidden array, the solution's candidate range and the transcript chips) in the core. Kit exemption: interactive, so no brute force / generator / sample test for guessthekthzero.cpp (run_cpp_tests only compiles it); instead templates/advanced/local-interactor.cpp (a C++ interactor for CF 1520F1, file or --seed hidden array, -v transcript, exit 0 / 1 / 2) with local-interactor.test.cpp, and interactive-binary-search.test.cpp (an in-process judge with the 20-query budget on 3000 arrays up to n = 2e5, plus an adaptive judge showing ceil(log2 n) questions are needed). End-to-end: 200 seeded runs through a named pipe accepted (n up to 2e5, 18 queries); injected '> k' gave 'wrong answer' (exit 1); injected cin.tie(nullptr) with '\\n' instead of endl deadlocked (both processes still waiting after 3 s). VNOJ: none: data/vnoj-index.json lists no interactive problem. Open questions: CF 1520F1 statement written from memory (input 'n t' then k, 20 queries, t = 1); should the kit runner learn an '.interactor.cpp' helper suffix so interactive solutions get an automatic check?"
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import IaViz from '~/components/viz/interactive-problems/IaViz.svelte';
+import { kthDemo } from '~/components/viz/interactive-problems/interactive-problems';
+import { worked } from '~/components/viz/interactive-problems/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const w = worked();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (60 min):* the whole page.
+
+In an **interactive problem** the input is not all there at the start. Your program asks the judge questions, the judge answers, and from the answers
+your program must find something hidden, using at most a fixed number of questions. The algorithm is usually simple (often a binary search); what goes wrong is
+the conversation: output that never leaves the buffer, a reply of `-1` that is ignored, one question too many. This page covers the protocol, the budget, and how to
+test an interactive solution on your own machine.
+
+## At A Glance
+
+- **Use when:** the statement says "This is an interactive problem", describes queries like `? l r` and a final `! x`, and gives a query limit
+  ("at most 20 queries"). Typical tasks: find a hidden number, position, permutation or graph by asking about parts of it.
+- **Do not use when:** the whole input is given at the start, even if it is "online" in the sense of forced decoding (`x xor last answer`): that is an ordinary problem with
+  a decoding step. A problem that only needs a special checker for several valid outputs is not interactive either
+  ([Special Judge Workflow](../../../notebook/special-judge-output-protocol-workflow/)).
+- **Key idea:** treat the judge as a function you call: `ask` prints the query, **flushes**, reads the reply and exits on `-1`. Then count queries like time
+  complexity: the budget usually tells you the intended algorithm ($20 \approx \log_2 10^6$ means binary search).
+- **Complexity:** the measure is the number of queries: $\lceil \log_2 n \rceil$ for a binary search, 18 for $n = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)); time
+  $O(\log n)$ plus the I/O round trips; memory a few integers (the hidden data stays with the judge).
+- **Template:** [interactive-binary-search.cpp](#the-template): `ask`, `answer`, `first_true` (binary search on a monotone predicate the judge answers), and
+  [local-interactor.cpp](#generate-tests-and-compare), a judge you run locally. Exception to the site's 0-based half-open convention: positions are the judge's 1-based inclusive ones (the protocol fixes them), and `first_true` searches the closed `[lo, hi]` because the answer is always inside.
+- **Main trap:** a query that never reaches the judge because it was not flushed, usually after the fast-I/O line `cin.tie(nullptr)` ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. explain how the judge and your program are connected, and why flushing matters;
+  2. solve an interactive binary search within its budget and prove both the answer and the query count (the motivating problem);
+  3. run your solution against a local interactor through a named pipe and read its transcript;
+  4. (Going Deeper) tell adaptive from non-adaptive judges and use the adversary argument for lower bounds on the number of queries.
+
+## Before You Start
+
+- **Binary search on the answer** ([Binary Search](../../foundations/patterns/binary-search/)): find the first position where a monotone predicate becomes true, in $\lceil \log_2 n \rceil$ evaluations.
+- **C++ input and output** ([C++ For Competitive Programming](../../foundations/cpp-language/)): `cin` / `cout`, `endl` versus `'\n'`, and what
+  `ios::sync_with_stdio(false); cin.tie(nullptr);` changes.
+- **Standard streams:** a program reads `stdin` and writes `stdout` (and `stderr` for messages); a shell pipe `a | b` connects `a`'s `stdout` to `b`'s `stdin`.
+
+**Are you ready?** If a question is hard, read the linked page first.
+
+1. How many evaluations does a binary search need to find the first `true` among $1000$ positions?
+2. What is the difference between `cout << x << endl;` and `cout << x << '\n';`?
+3. In `./a | ./b`, which program's output does `./b` read?
+
+<Hint title="Answers">
+1. $\lceil \log_2 1000 \rceil = 10$ ([Binary Search](../../foundations/patterns/binary-search/)).
+2. `endl` writes `'\n'` **and flushes** the output buffer; `'\n'` only writes the newline into the buffer ([C++ For Competitive Programming](../../foundations/cpp-language/)).
+3. `./a`'s standard output.
+</Hint>
+
+**Key terms**
+
+| English | Tiếng Việt | Meaning |
+| --- | --- | --- |
+| interactor (judge) | trình tương tác (trình chấm) | the judge's program that holds the hidden data, replies to queries and gives the verdict |
+| query | truy vấn | one question your program prints, such as `? l r` |
+| query budget | giới hạn số truy vấn | the maximum number of queries allowed; one more is a Wrong Answer |
+| flush | đẩy bộ đệm (flush) | force buffered output to be sent now (`endl`, `cout.flush()`, `fflush(stdout)`) |
+| transcript | nhật ký trao đổi | the list of queries and replies of one run, used for debugging |
+| adaptive judge | trình chấm thích nghi | a judge that may change the hidden data during the run, as long as it stays consistent with every reply so far |
+| Idleness limit exceeded | quá thời gian chờ | the verdict when both programs wait for each other (usually a missing flush) |
+
+## Motivating Problem: Guess the K-th Zero (Easy version)
+
+> The judge has an array $a_1, \dots, a_n$ of zeros and ones that you cannot see. You get $n$, $t = 1$ and $k$. You may ask `? l r` and the judge replies with
+> $a_l + \dots + a_r$. Find the position of the $k$-th zero (from the left) and print it as `! x`. You may ask at most 20 queries.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le k \le n$, the $k$-th zero exists.
+
+This is Codeforces [1520F1 Guess the K-th Zero (Easy version)](https://codeforces.com/problemset/problem/1520/F1).
+
+| Judge prints | You print | Meaning |
+| --- | --- | --- |
+| `6 1`<br />`2` | | $n = 6$, $t = 1$, $k = 2$ (hidden: `0 1 0 1 0 0`) |
+| | `? 1 3` | sum of $a_1..a_3$ |
+| `1` | | one 1, so two zeros in $[1, 3]$ |
+| | `? 1 2` | sum of $a_1..a_2$ |
+| `1` | | one zero in $[1, 2]$ |
+| | `! 3` | the 2nd zero is at position 3 |
+
+By hand: the zeros are at 1, 3, 5, 6, so the 2nd zero is at 3. Two queries, far below 20.
+
+## From Brute Force To The Idea
+
+### How The Conversation Works
+
+The judge and your program are two processes joined by two pipes: the judge's output is your input, your output is the judge's input. Neither sees the other's
+memory. When your program prints `? 1 3`, the text first goes into an **output buffer** inside your process; it is sent when the buffer is flushed. If your
+program then waits for the reply while the query is still in its buffer, the judge is waiting too, and nothing happens until the time limit ("Idleness limit exceeded").
+
+So every query is the same four steps: **print, flush, read, check for `-1`**. The judge replies `-1` when a query is malformed or over the budget, and then
+stops reading; a program that carries on reads garbage.
+
+### Brute Force
+
+Ask `? i i` for $i = 1, 2, \dots$ and count zeros until the $k$-th. Correct, but up to $n = 2 \cdot 10^5$ queries against a budget of 20.
+
+### The Observation: The Zero Count Of A Prefix Is Monotone
+
+The number of zeros in $[1, m]$ is $m - (a_1 + \dots + a_m)$: one query `? 1 m` tells you it. It never decreases as $m$ grows, and it grows by exactly 1 at each
+zero. So "$[1, m]$ holds at least $k$ zeros" is false, false, ..., true, true, and the first $m$ where it is true is the $k$-th zero. That is a binary search on
+$m$, one query per step.
+
+<ArrayPointersFrame demo={kthDemo} step={0} lang="en" />
+
+What to notice: the top row is the judge's hidden array (zeros highlighted); your program sees none of it, only the candidate range on the second row, which starts
+as all $n = 16$ positions. The transcript under the rows will fill with queries and replies.
+
+### How Far It Scales
+
+$\lceil \log_2 (2 \cdot 10^5) \rceil = 18$, because $2^{17} = 131\,072 \lt 2 \cdot 10^5 \le 262\,144 = 2^{18}$.
+
+| method | queries for $n = 2 \cdot 10^5$ | budget 20? |
+| --- | --- | --- |
+| ask every position | up to $200\,000$ | no |
+| binary search on `? 1 m` | at most 18 | yes |
+
+**Time and memory.** The solution does $O(\log n)$ work and stores a few integers (no array at all: the data stays with the judge). Each query is a round trip
+between two processes, which costs microseconds, so 18 of them are nothing. The local interactor stores $n + 1$ prefix sums: $4 \times (2 \cdot 10^5 + 1) = 800\,004$ bytes.
+
+## Worked Example, Step By Step
+
+Hidden array $a = 1\,0\,1\,1\,0\,0\,1\,0\,1\,1\,1\,0\,0\,1\,0\,1$ ($n = 16$), $k = 5$. The zeros are at $2, 5, 6, 8, 12, 13, 15$, so the answer is 12.
+
+<ArrayPointersFrame demo={kthDemo} step={w.firstAsk} lang="en" />
+
+What to notice: the first query is `? 1 8` (the middle of $[1, 16]$). The judge replies 4: four ones, so $8 - 4 = 4$ zeros, fewer than $k = 5$.
+
+<ArrayPointersFrame demo={kthDemo} step={w.firstNarrow} lang="en" />
+
+What to notice: the 5th zero must be after position 8, so the candidates shrink to $[9, 16]$. Positions 1 to 8 are ruled out without ever being looked at one by one.
+
+<ArrayPointersFrame demo={kthDemo} step={w.last} lang="en" />
+
+What to notice: the rounds were `? 1 8` → 4, `? 1 12` → 7 (5 zeros: keep $[9, 12]$), `? 1 10` → 6 (4 zeros: keep $[11, 12]$), `? 1 11` → 7 (4 zeros: keep
+$[12, 12]$). Four queries, the maximum $\lceil \log_2 16 \rceil = 4$, and `! 12` is accepted.
+
+## Guided Exercise
+
+The visualizer plays both sides: you type the hidden array and $k$, and it runs the template's binary search against it, showing every query, reply and
+candidate range. It opens on the worked example.
+
+1. Before running, predict the queries for `11111110` with $k = 1$ (the only zero is last). Then for `01111111`.
+2. On the worked example, change $k$ to 1 and to 7. Predict the answer and the number of queries.
+3. How many queries can $n = 16$ need at most, and how many $n = 17$? Find an array of length 17 that uses the maximum.
+4. Try to make the search use fewer queries than the maximum. What decides the count?
+
+<IaViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`11111110`: `? 1 4`, `? 1 6`, `? 1 7`, answer 8. `01111111`: `? 1 4`, `? 1 2`, `? 1 1`, answer 1.
+</Hint>
+
+<Hint title="Check 2">
+$k = 1$: answer 2 after 4 queries; $k = 7$: answer 15 after 4 queries.
+</Hint>
+
+<Hint title="Check 3">
+$\lceil \log_2 16 \rceil = 4$ and $\lceil \log_2 17 \rceil = 5$. With 17 positions the left half is the larger one (9 of 17), so an array whose $k$-th zero is at position 1 (for example `0` followed by sixteen `1`, $k = 1$) uses 5; position 17 needs only 4.
+</Hint>
+
+<Hint title="Check 4">
+The count depends only on how the range halves: a range of length $L$ splits into $\lceil L/2 \rceil$ (left) and $\lfloor L/2 \rfloor$ (right). Landing in the smaller half can save a query
+when $L$ is odd; for $n = 16$ every path uses exactly 4.
+</Hint>
+
+## Why It Works
+
+### Correctness Of The Search
+
+> **Lemma 1.** Let $z(m)$ be the number of zeros in $a_1..a_m$. Then $z$ is non-decreasing, $z(m) - z(m-1) \in \{0, 1\}$, and the first $m$ with $z(m) \ge k$ is the
+> position of the $k$-th zero.
+
+*Proof.* $z(m) - z(m-1) = 1 - a_m$, which is 1 at a zero and 0 at a one. Let $p$ be the position of the $k$-th zero: $z(p) = k$, and for $m \lt p$ at most $k - 1$ zeros
+lie in $[1, m]$. So the predicate $z(m) \ge k$ is false before $p$ and true from $p$ on. ∎
+
+`first_true` keeps the invariant "the first true position is in $[lo, hi]$": if `pred(mid)` is true it is at `mid` or before, otherwise after. Each query computes
+$z(m) = m - \text{reply}$ exactly, so the search returns $p$.
+
+### The Query Bound
+
+> **Lemma 2.** `first_true` on a range of $L$ positions asks at most $\lceil \log_2 L \rceil$ queries, and never asks about `hi`.
+
+*Proof.* `mid` $= lo + \lfloor (hi - lo)/2 \rfloor \lt hi$ whenever $lo \lt hi$. The new range is $[lo, mid]$ of length $\lceil L/2 \rceil$ or $[mid + 1, hi]$ of length
+$\lfloor L/2 \rfloor$; after $j$ queries the length is at most $\lceil L / 2^j \rceil$, which reaches 1 when $2^j \ge L$. ∎
+
+For $n = 2 \cdot 10^5$: at most 18 queries, inside the budget of 20.
+
+### Counterexample: The Query That Never Left
+
+The search is correct, and yet this version fails on Codeforces with "Idleness limit exceeded":
+
+```cpp
+ios::sync_with_stdio(false);
+cin.tie(nullptr);                                  // fast I/O habit
+...
+cout << "? " << l << ' ' << r << '\n';             // no flush
+cin >> reply;                                      // waits for a reply to a query the judge never got
+```
+
+By default `cin` is **tied** to `cout`: before every read, `cout` is flushed, which is why the same code without `cin.tie(nullptr)` happens to work. The fast-I/O line
+removes the tie, the query stays in the buffer, and both programs wait. Run against the [local interactor](#generate-tests-and-compare) it simply hangs: both processes were still
+waiting after 3 seconds. The fix is to flush explicitly on every query (`endl` or `cout.flush()`), so the code does not depend on the tie.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/interactive-binary-search.cpp" mark="21-26,33-40" />
+
+- **Lines 21–26, `ask`:** print, flush with `endl`, read, and exit at once on `-1` (or on end of input). After a `-1` the judge has already given its verdict; anything you
+  do next only hides it.
+- **Line 28, `answer`:** the final `! x` is output too and must be flushed.
+- **Lines 33–40, `first_true`:** binary search on a monotone predicate; `pred` is any lambda, here one that asks the judge ([Lemma 2](#the-query-bound)).
+- **Lines 42–53:** CF 1520F1: read $n$, $t$ and $k$ **from the judge**, search, answer. No `cin.tie(nullptr)` is needed: the input is tiny.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/interactive-problems/guessthekthzero.cpp" mark="17-22,38-49" />
+
+- **Lines 17–22:** the template's `ask`.
+- **Lines 38–49:** the predicate $m - \text{ask}(1, m) \ge k$ ([Lemma 1](#correctness-of-the-search)) and the answer.
+- Queries: at most 18 of 20; time $O(\log n)$; memory a few integers.
+
+## Common Mistakes
+
+Every mistake comes with a small run that exposes it (use the [local interactor](#generate-tests-and-compare)).
+
+**1. No flush.**
+
+```cpp
+cin.tie(nullptr);
+cout << "? " << l << ' ' << r << '\n';   // WRONG: stays in the buffer
+```
+
+Test: any test file; the run hangs (locally) or gets "Idleness limit exceeded". Fix: `endl` or `cout.flush()` after every query and the answer ([counterexample](#counterexample-the-query-that-never-left)).
+
+**2. Ignoring `-1`.**
+
+```cpp
+cin >> reply;                            // WRONG: reply == -1 is used as a sum
+```
+
+Test: make a query invalid on purpose (`? 0 3`): the local interactor prints "protocol error" and exits 2, while the solution keeps going on bad data. On a judge you would get a confusing
+Wrong Answer. Fix: `if (reply == -1) exit(0);`.
+
+**3. Over the budget.**
+
+```cpp
+long long left = ask(1, mid), right = ask(mid + 1, hi);   // WRONG: two queries per round
+```
+
+Test: $n = 2 \cdot 10^5$ with the answer near the end: $2 \times 18 = 36$ queries; the interactor replies `-1` to query 21. Fix: one query per halving; count queries before coding
+($\lceil \log_2 n \rceil \le$ budget).
+
+**4. Off-by-one in the predicate.**
+
+```cpp
+return m - ask(1, m) > k;               // WRONG: finds the (k + 1)-th zero
+```
+
+Test: the worked example: answer 13 instead of 12 (the local interactor says "wrong answer", exit 1). Fix: $\ge k$ ([Lemma 1](#correctness-of-the-search)).
+
+**5. Debug output on `stdout`.**
+
+```cpp
+cout << "lo = " << lo << endl;          // WRONG: the judge reads it as a query
+```
+
+Test: any run: the local interactor reports "unexpected token 'lo'". Fix: debug to `cerr`, which the judge never reads.
+
+**6. Reading the input yourself.** The input comes from the judge, line by line, after you start: read $n$ and $t$, then $k$. Reading $k$ before $t$ treats $t = 1$ as $k$; test: the
+statement's example gives a wrong answer at once.
+
+## Generate Tests And Compare
+
+An interactive solution cannot be checked by comparing output files: its output depends on the judge's replies. Instead, write a **local interactor** that plays
+the judge, and connect the two programs. The general habits (file split, transcripts, query discipline) are in [Local Judge Workflow](../../../notebook/local-judge-workflow/)
+and the [Interactive Protocol Clinic](../../../practice/contest-playbooks/interactive-protocol-clinic-01/); this section is the concrete setup for this problem.
+
+| Problem | Instead of brute force + generator |
+| --- | --- |
+| Guess the K-th Zero (motivating) | the local interactor `local-interactor.cpp`: holds the hidden array, answers `? l r`, enforces 20 queries, checks `! x`; exit code 0 accepted, 1 wrong answer, 2 protocol error; `-v` prints the transcript |
+
+The interactor reads a test file (`n k` on the first line, the array as a 0/1 string on the second) or makes a random one from a seed:
+
+<CodeFromFile path="templates/advanced/local-interactor.cpp" mark="7-16" />
+
+Run it with one named pipe (Linux, macOS; on Windows use WSL):
+
+```bash
+g++ -std=c++17 -O2 guessthekthzero.cpp -o sol
+g++ -std=c++17 -O2 local-interactor.cpp -o interactor
+mkfifo pipe
+./sol < pipe | ./interactor test.txt -v > pipe          # one test, with transcript
+for s in $(seq 1 200); do ./sol < pipe | ./interactor --seed $s 50 > pipe || break; done
+```
+
+The pipe closes the loop: the interactor writes into `pipe`, the solution reads from it; the solution's output goes through `|` into the interactor. The loop stops at the
+first failing seed; rerun that seed with `-v` to get its transcript. With a missing flush the command hangs instead of failing: stop it with Ctrl+C.
+
+**What the kit caught.** 200 seeded runs (up to $n = 2 \cdot 10^5$, 18 queries) were accepted. With bugs injected on purpose, `> k` instead of `>= k` gave "wrong answer: answered 5, expected 3"
+on the statement's example, and `cin.tie(nullptr)` with `'\n'` instead of `endl` hung (both processes still waiting after 3 s). The template's own tests run the search against an
+in-process judge (3000 arrays, budget 20) and against an adaptive judge (see [Adaptive Judges](#adaptive-and-non-adaptive-judges)).
+
+**When an interactive run fails,** look at the transcript (`-v`): the last query before the failure, the reply, and the range your program believed in. Print your own state to
+`cerr` (never `cout`).
+
+**Edge-case checklist for interactive binary searches:**
+
+- $n = 1$ (no query at all: the answer is 1);
+- the answer at the first and at the last position;
+- $k = 1$ and $k$ = the number of zeros; an array of all zeros;
+- the largest $n$, to check the query count against the budget;
+- a malformed query (the solution must stop on `-1`).
+
+The `--seed` mode covers random arrays; write the others as test files (two lines each).
+
+## Going Deeper
+
+Everything above is the core: the protocol, flushing, the budget and a local judge. This layer covers adaptive judges and lower bounds, other query types, several
+test cases in one run, and the habits that make protocol bugs rare.
+
+## Variants
+
+### Adaptive And Non-Adaptive Judges
+
+A **non-adaptive** judge fixes the hidden data before the run (1520F1). An **adaptive** judge may choose the hidden data during the run, as long as it stays consistent
+with every reply so far; the statement says so ("the interactor is adaptive"). Two consequences:
+
+- a randomised strategy that is fast "on average over the hidden data" can be made slow, because the judge picks the data after seeing your queries;
+- a lower bound becomes a game: the judge answers so that as many possibilities as possible remain.
+
+> **Adversary bound.** If every query has a yes / no answer and there are $N$ possible hidden values, any strategy needs $\lceil \log_2 N \rceil$ queries in the worst case.
+
+*Proof.* The judge keeps the set of values consistent with all answers and always gives the answer that keeps the larger part, so each answer leaves at least half of the set.
+After $j$ queries at least $\lceil N / 2^j \rceil$ values remain, and you can only be sure of the answer when one remains. ∎
+
+The template's test plays exactly this judge for "guess $x$ in $[1, n]$; is $x \le m$?" and checks that `first_true` needs $\lceil \log_2 n \rceil$ questions for every $n \le 2000$. Replies that are numbers
+(like sums) carry more than one bit, so the bound for those problems needs more care.
+
+**Trap:** do not test against an adaptive judge with a fixed hidden array only; a local interactor for an adaptive problem should also play adversarially.
+
+### Several Searches And A Shared Budget
+
+Codeforces [1520F2](https://codeforces.com/problemset/problem/1520/F2): $t \le 10^4$ searches on the same array, each found zero turns into a one, and $6 \cdot 10^4$ queries in total.
+Independent binary searches need $10^4 \times 18 = 1.8 \cdot 10^5$. The fix is to **remember** replies: cache the sums of the segments of a segment-tree-shaped search and
+update the cache when a zero becomes a one, so most queries are answered from memory.
+
+**Trap:** read the budget's scope: per test, per search, or for the whole run.
+
+### Other Query Types
+
+- **Comparison queries** ("is $a_i \lt a_j$?"): sorting needs about $n \log_2 n$; finding the maximum needs $n - 1$ (CF [1407C Chocolate Bunny](https://codeforces.com/problemset/problem/1407/C) uses `? i j` → $p_i \bmod p_j$ instead).
+- **Sum / XOR / OR of a set** (CF [1556D Take a Guess](https://codeforces.com/problemset/problem/1556/D): `and` and `or` of pairs give their sum).
+- **Local search** (CF [1479A Searching Local Minimum](https://codeforces.com/problemset/problem/1479/A): binary search on a slope, not on sorted data).
+- **Distances / graph queries** (CF [1807E Interview](https://codeforces.com/problemset/problem/1807/E): prefix sums of pile weights, binary search on the pile with the heavy stone).
+
+### Hygiene Habits
+
+- Wrap the protocol in `ask` / `answer`; nothing else touches `cout`.
+- Count queries in a variable and `assert` the budget locally.
+- Read every line the judge sends, including the verdict line some problems send after `!` (for example "Correct" before the next test).
+- With several test cases, reset all per-test state; a leftover cache answers the wrong array.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| a monotone property of a prefix / threshold | binary search with `first_true` |
+| several searches on one hidden object, shared budget | cache replies (segment-tree-shaped search) |
+| the judge is adaptive | worst-case strategy; adversary for the lower bound |
+| a unimodal hidden function | [Ternary Search](../../foundations/patterns/ternary-search/) or binary search on the slope |
+| the answer is any structure consistent with the replies | [Constructive](../constructive/) reasoning per reply |
+
+For the situations where this page is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **$n = 1$.** `first_true` asks nothing and answers 1; make sure your code still reads all input the judge sends and prints the answer.
+- **`scanf` / `printf`.** Flush with `fflush(stdout)`; mixing `printf` and `cout` without `sync_with_stdio(true)` can reorder output.
+- **Python-style judges.** Some judges send the reply on the same line, some on the next; `cin >>` skips whitespace, so read tokens, not lines.
+- **Big outputs.** Flushing costs a system call; for a few thousand queries it is nothing, for $10^6$ lines of output in a non-interactive problem it would be slow, which is why the
+  fast-I/O habit exists. Interactive limits are small enough that `endl` everywhere is fine.
+
+## Connections And History
+
+- **Binary search.** The motivating problem is [Binary Search](../../foundations/patterns/binary-search/) with a judge as the predicate.
+- **Decision trees.** The adversary bound is the information-theoretic lower bound for comparison sorting ($\log_2 n!$) in disguise.
+- **Local judges.** [Local Judge Workflow](../../../notebook/local-judge-workflow/) covers judges in Python and the general file layout; the
+  [Interactive Protocol Clinic](../../../practice/contest-playbooks/interactive-protocol-clinic-01/) drills the protocol under contest pressure.
+- **History.** Interactive problems appeared at IOI and ICPC long before online judges supported them; Codeforces published its guide for participants in 2016 (see the references).
+
+## Check Yourself
+
+1. A problem allows 30 queries and $n \le 10^9$. Is a binary search with one query per step enough?
+
+<Hint title="Answer">
+Yes: $\lceil \log_2 10^9 \rceil = 30$, exactly the budget. Any extra query (for example a check at the end) would break it.
+</Hint>
+
+2. **Find the bug.** `int ask(int l, int r) { printf("? %d %d\n", l, r); int x; scanf("%d", &x); return x; }`
+
+<Hint title="Answer">
+No flush (`printf` to a pipe is fully buffered) and no `-1` check. Add `fflush(stdout);` after `printf` and stop when `x == -1`.
+</Hint>
+
+3. **Does the invariant still hold?** The judge in 1520F1 becomes adaptive: it may change the hidden array as long as every past reply stays true. Does the binary search still find a correct answer within 18 queries?
+
+<Hint title="Answer">
+Yes. The search never relies on a particular array: after each reply, the first position with $z(m) \ge k$ in **every** consistent array lies in $[lo, hi]$, and the range halves every query. When one position remains it is the $k$-th zero of every array consistent with all replies.
+</Hint>
+
+4. How much memory does the local interactor need for $n = 2 \cdot 10^5$, and how much does the solution need?
+
+<Hint title="Answer">
+The interactor: $n + 1$ `int` prefix sums, $800\,004$ bytes. The solution: a few integers; it never stores the array.
+</Hint>
+
+5. **Which statement fits?** For each, say "interactive" (and the strategy) or "not interactive".
+
+   - (a) "Each query is encoded with the previous answer: $l = (l' \oplus \text{last}) \bmod n$."
+   - (b) "Guess a hidden number in $[1, 10^6]$; after each guess you learn 'higher' or 'lower'; 20 guesses."
+   - (c) "Print any permutation with the given property; several answers are accepted."
+   - (d) "Find the maximum of a hidden permutation; you may ask `? i j` and learn which is larger; $n - 1$ queries."
+
+<Hint title="Answer">
+(a) Not interactive: an online-decoded ordinary problem. (b) Interactive: binary search, $\lceil \log_2 10^6 \rceil = 20$. (c) Not interactive: a special checker ([Special Judge Workflow](../../../notebook/special-judge-output-protocol-workflow/)). (d) Interactive: a tournament (keep the larger, $n - 1$ comparisons).
+</Hint>
+
+6. (Going Deeper) Why does an adaptive judge make a randomised "expected 10 queries" strategy dangerous, but not a deterministic worst-case one?
+
+<Hint title="Answer">
+The adaptive judge can choose the hidden data after seeing your queries, so it can always land you in the bad case of your strategy. A deterministic worst-case bound already holds for every hidden data, so the judge cannot do better than that bound.
+</Hint>
+
+## Practice Ladder
+
+Each note says which section the problem practises. Codeforces problems carry their rating. No VNOJ problem on interactive protocols was found in the VNOI Wiki index.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '1520F1 - Guess the K-th Zero (Easy version)', url: 'https://codeforces.com/problemset/problem/1520/F1', rating: 1600, note: 'motivating problem, solved in full above' },
+		{ judge: 'Codeforces', name: '1807E - Interview', url: 'https://codeforces.com/problemset/problem/1807/E', rating: 1300, note: 'binary search on prefix sums of piles (Other Query Types)' },
+		{ judge: 'Codeforces', name: '679A - Bear and Prime 100', url: 'https://codeforces.com/problemset/problem/679/A', rating: 1400, note: 'ask about small primes and their squares; count the yes answers within 20 queries' },
+		{ judge: 'Codeforces', name: '1167B - Lost Numbers', url: 'https://codeforces.com/problemset/problem/1167/B', rating: 1400, note: 'four product queries identify a permutation of six known numbers' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1698D - Fixed Point Guessing', url: 'https://codeforces.com/problemset/problem/1698/D', rating: 1600, note: 'binary search on a parity count of a sorted range query' },
+		{ judge: 'Codeforces', name: '1407C - Chocolate Bunny', url: 'https://codeforces.com/problemset/problem/1407/C', rating: 1600, note: 'pairs of mod queries reveal the smaller value (Other Query Types)' },
+		{ judge: 'Codeforces', name: '1479A - Searching Local Minimum', url: 'https://codeforces.com/problemset/problem/1479/A', rating: 1700, note: 'binary search on a slope, not on sorted data (Other Query Types)' },
+		{ judge: 'Codeforces', name: '1556D - Take a Guess', url: 'https://codeforces.com/problemset/problem/1556/D', rating: 1800, note: 'and + or of a pair gives its sum; solve a small system' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '843B - Interactive LowerBound', url: 'https://codeforces.com/problemset/problem/843/B', rating: 2000, note: 'random sampling then a walk along a hidden linked list' },
+		{ judge: 'Codeforces', name: '1762D - GCD Queries', url: 'https://codeforces.com/problemset/problem/1762/D', rating: 2100, note: 'eliminate candidates for the zero two at a time with gcd queries' },
+		{ judge: 'Codeforces', name: '1520F2 - Guess the K-th Zero (Hard version)', url: 'https://codeforces.com/problemset/problem/1520/F2', rating: 2200, note: 'many searches, shared budget: cache replies (Several Searches And A Shared Budget)' },
+	]}
+/>
+
+For *Interview*:
+
+<Hint n={1}>
+The heavy stone makes one pile's weight one more than its size. A query returns the weight of a set of piles.
+</Hint>
+
+<Hint n={2}>
+Binary search on a prefix of piles: if the weight of piles $1..m$ exceeds their total size, the heavy pile is among them. $\lceil \log_2 n \rceil$ queries.
+</Hint>
+
+For *Fixed Point Guessing*:
+
+<Hint n={1}>
+The array is a permutation in which disjoint pairs were swapped, with one fixed point left. A query returns the sorted values of $a[l..r]$.
+</Hint>
+
+<Hint n={2}>
+Count the values of $a[l..r]$ that lie in $[l, r]$: pairs contribute 0 or 2, the fixed point contributes 1. An odd count means the fixed point is in $[l, r]$: binary search.
+</Hint>
+
+For *Guess the K-th Zero (Hard version)*:
+
+<Hint n={1}>
+Run the searches on the shape of a segment tree: always ask about the left half of the current node. The answers for a node stay valid until a zero inside it becomes a one.
+</Hint>
+
+<Hint n={2}>
+Cache the number of zeros of every asked node; after answering, decrease the cached counts on the path to the found position. Only the first visit of a node costs a query.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Interactive problems: contest checklist">
+
+**Core ideas:**
+
+- The judge is a second program: print, **flush**, read, stop on `-1` ([conversation](#how-the-conversation-works)).
+- Count queries like complexity; the budget hints at the algorithm ($20 \approx \log_2 10^6$).
+- A monotone property of a prefix gives a binary search with $\lceil \log_2 n \rceil$ queries ([proof](#the-query-bound)).
+- Test locally with an interactor through a named pipe; read the transcript when it fails.
+
+**Recognise it:** "This is an interactive problem", `? ...` / `! ...` lines, "at most $q$ queries", "the interactor is (not) adaptive".
+
+**Code to remember:**
+
+```cpp
+long long ask(int l, int r) {
+    cout << "? " << l << ' ' << r << endl;
+    long long x;
+    if (!(cin >> x) || x == -1) exit(0);
+    return x;
+}
+```
+
+**Before you submit:**
+
+- flush after every query and the answer ([mistake 1](#common-mistakes)); stop on `-1` ([mistake 2](#common-mistakes));
+- queries ≤ budget in the worst case ([mistake 3](#common-mistakes)); the predicate's boundary ([mistake 4](#common-mistakes));
+- no debug output on `stdout` ([mistake 5](#common-mistakes)); input read from the judge in its order ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare) with the local interactor.
+
+**Limits ↔ queries:** $n \le 2 \cdot 10^5$: 18; $n \le 10^6$: 20; $n \le 10^9$: 30; $n \le 10^{18}$: 60.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Play the motivating problem live: the teacher holds a hidden 0/1 array on paper, students ask `? l r` aloud, budget 5 queries for $n = 16$.
+2. (10 min) Draw the two processes and the two pipes; explain the buffer and the flush. Show the deadlock run (mistake 1) on the projector.
+3. (10 min) Prove Lemma 1 and Lemma 2; compute the budget for $n = 2 \cdot 10^5$.
+4. (10 min) Visualizer: the worked example and the guided exercise.
+5. (10 min) Students run their solution against the local interactor with `-v`.
+
+**Homework:** Interview, Bear and Prime 100, Lost Numbers.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Adaptive judges and the adversary bound; play the adversary for "guess a number in $[1, 16]$" against a student.
+7. (15 min) Several searches and a shared budget (1520F2): why caching works.
+8. (15 min) Students write a local interactor for Interview.
+
+**Board example:** $a = 1011001011100101$, $k = 5$, queries `? 1 8`, `? 1 12`, `? 1 10`, `? 1 11`, answer 12.
+
+**Discussion questions:** "Why does the program hang instead of failing?", "What should the program do after reading -1?", "Can an adaptive judge beat a binary search?"
+
+**Common student mistakes:** Common Mistakes 1 (no flush with `cin.tie(nullptr)`), 2 (ignoring `-1`), 5 (debug output on `stdout`).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- [Codeforces: Interactive Problems: Guide for Participants](https://codeforces.com/blog/entry/45307): the protocol, flushing in each language, `-1`, Idleness limit exceeded.
+- [Codeforces 1520F1](https://codeforces.com/problemset/problem/1520/F1) and [1520F2](https://codeforces.com/problemset/problem/1520/F2): the motivating problem and its hard version.
+- [cppreference: std::basic_ios::tie](https://en.cppreference.com/w/cpp/io/basic_ios/tie): why reading `cin` flushes `cout` by default.
+
+**In this repo:**
+
+- Templates: [interactive-binary-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/interactive-binary-search.cpp) and [local-interactor.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/local-interactor.cpp), each with its test.
+- [Guess the K-th Zero note](../../../practice/ladders/advanced/interactive-problems/guessthekthzero/), [Interactive problems practice ladder](../../../practice/ladders/advanced/interactive-problems/).
+- [Local Judge Workflow](../../../notebook/local-judge-workflow/), [Interactive Protocol Clinic](../../../practice/contest-playbooks/interactive-protocol-clinic-01/).
+
+**What to learn next:** [Ternary Search](../../foundations/patterns/ternary-search/) (searching unimodal functions, also used interactively), then [Constructive](../constructive/) (reasoning about any structure consistent with the information you have).

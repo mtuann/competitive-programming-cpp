@@ -82,3 +82,9 @@ describe('sorting figures (the numbers printed on the page)', () => {
 		expect(greedyCount(PRESETS.start, 'start', '>=')).toBe(1);
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		expect(8 * 2e5).toBe(1_600_000); // Movie Festival: vector<pair<int, int>>, 1.6 MB
+	});
+});

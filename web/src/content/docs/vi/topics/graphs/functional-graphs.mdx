@@ -1,0 +1,741 @@
+---
+title: "Đồ thị hàm"
+description: "Đồ thị mà mỗi đỉnh có đúng một cạnh đi ra: mỗi thành phần là một chu trình với các cây treo vào nó (hình chữ rho). Trả lời truy vấn đỉnh kế thứ k bằng nâng nhị phân, tìm phần đuôi và chu trình của một đường đi bằng thuật toán rùa và thỏ của Floyd hoặc thuật toán Brent, và tính đuôi và chu trình của mọi đỉnh trong thời gian tuyến tính."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 85
+prerequisites:
+  - topics/graphs/bfs-dfs
+  - topics/foundations/bit-tricks
+related:
+  - topics/data-structures/sparse-table
+  - topics/graphs/lca
+  - topics/graphs/trees
+  - topics/graphs/scc-toposort
+  - topics/math/pollard-rho
+  - topics/math/linear-recurrence
+templates:
+  - templates/graphs/functional-graph.cpp
+translation:
+  sourceHash: "59c1a304f430"
+  status: draft
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import JumpTableViz from '~/components/viz/functional-graphs/JumpTableViz.svelte';
+import FloydViz from '~/components/viz/functional-graphs/FloydViz.svelte';
+import { collect } from '~/components/viz/kit/types';
+import { EXAMPLE_NEXT, floydDef, jumpMessages, jumpSteps, wrongOrderState } from '~/components/viz/functional-graphs/functional-graphs';
+import { cycleFinding, overview, queryOnGraph, workedSteps } from '~/components/viz/functional-graphs/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const qg = queryOnGraph('vi');
+export const ws = workedSteps();
+export const cf = cycleFinding();
+export const W = collect(jumpSteps(EXAMPLE_NEXT, 7, 11, 'vi'));
+export const bad = wrongOrderState(EXAMPLE_NEXT, 4, 'vi');
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (85 phút):* cả trang.
+
+Trong một **đồ thị hàm (functional graph)**, mỗi đỉnh có đúng một cạnh đi ra: "dịch chuyển tới", "chuyền bóng cho", "trạng thái kế tiếp của
+máy". Đồ thị như vậy không thể rẽ nhánh, nên mọi đường đi đều bị ép buộc, và mọi đường đi rốt cuộc đều chạy vòng quanh một chu trình mãi mãi.
+Trang này cho bạn thấy các đồ thị đó trông thế nào, cách nhảy $10^9$ bước chỉ với 30 lần tra bảng, và cách tìm chu trình
+mà một đường đi rơi vào.
+
+## Nhìn nhanh
+
+- **Dùng khi:** mỗi đối tượng trỏ tới đúng một đối tượng (một mảng `next[v]`, `t[i]`, `p[i]`, `a[i]` với giá trị trong `1..n`), và đề hỏi bạn đang ở đâu sau `k` bước với `k` tới $10^9$ hoặc $10^{18}$, khi nào đường đi lặp lại lần đầu, đường đi thăm bao nhiêu đối tượng khác nhau, hoặc chu trình của một máy trạng thái dài bao nhiêu. Cụm từ trong đề: "mỗi hành tinh có một cổng dịch chuyển tới hành tinh $t_i$", "học sinh $i$ chỉ vào học sinh $p_i$", "sau $k$ giây / nước đi / lần áp dụng phép biến đổi", "cho tới khi một vị trí lặp lại", "dãy $x_{i+1} = f(x_i)$".
+- **Không dùng khi:**
+  - một đỉnh có thể có nhiều cạnh đi ra: đường đi rẽ nhánh, không có "đỉnh kế thứ k" duy nhất; hãy dùng [BFS và DFS](../bfs-dfs/) hoặc thành phần liên thông mạnh ([SCC / Toposort](../scc-toposort/));
+  - đồ thị là cây có gốc và bạn cần tổ tiên chung: cùng bảng nhảy đó cộng thêm độ sâu là [LCA](../lca/);
+  - các đỉnh kế thay đổi giữa các truy vấn (một cổng dịch chuyển bị đổi): bảng phải dựng lại; hãy chia khối với [Chia căn](../../data-structures/sqrt-decomposition/) (CF 13E *Holes*) hoặc dùng link-cut tree;
+  - chỉ có một truy vấn với `k` nhỏ: cứ đi đúng `k` bước.
+- **Ý tưởng chính:** lưu `up[j][v]`, đỉnh cách `v` đúng $2^j$ bước; khi đó `up[j][v] = up[j-1][up[j-1][v]]`, và một bước nhảy dài `k` là một bước nhảy cho mỗi bit bằng 1 của `k`. Về cấu trúc, mỗi thành phần là một chu trình với các cây treo vào nó, nên một đường đi là một **phần đuôi** gồm `mu` đỉnh rồi tới một **chu trình** gồm `lambda` đỉnh.
+- **Độ phức tạp:** thời gian và bộ nhớ $O(n \log K)$ để dựng bảng cho số bước tới $K$, rồi thời gian $O(\log K)$ mỗi truy vấn; với CSES *Planets Queries I* là 30 mức và 24 MB bộ nhớ ([số liệu](#chạy-được-tới-đâu)). Đuôi và chu trình của mọi đỉnh tốn thời gian và bộ nhớ $O(n)$; thuật toán tìm chu trình của Floyd tốn thời gian $O(\mu + \lambda)$ và bộ nhớ $O(1)$.
+- **Template:** [functional-graph.cpp](#template): `Jumps` (đỉnh kế thứ k), `floyd_cycle`, `brent_cycle`, `rho_shape` (đuôi, chu trình và điểm vào của mọi đỉnh), tất cả đều đã được stress test.
+- **Bẫy chính:** quá ít mức (số mức phụ thuộc `k` lớn nhất, không phải `n`), và điền bảng sai thứ tự ([Lỗi thường gặp](#lỗi-thường-gặp) 1 và 2).
+- **Học xong bạn có thể:**
+  1. giải thích và chứng minh vì sao mọi thành phần của đồ thị hàm là một chu trình với các cây treo (hình chữ rho);
+  2. dựng bảng nhảy, chứng minh quy tắc nhân đôi, và trả lời truy vấn đỉnh kế thứ k (bài toán mở đầu);
+  3. stress test một lời giải đỉnh kế thứ k bằng cách so với một cách đi có bỏ qua các vòng;
+  4. (Đi sâu hơn) tìm đuôi và chu trình của một đường đi với bộ nhớ $O(1)$ bằng thuật toán Floyd hoặc Brent, và đuôi và chu trình của mọi đỉnh trong $O(n)$.
+
+## Trước khi bắt đầu
+
+- **Đồ thị có hướng và đường đi** ([BFS và DFS](../bfs-dfs/)): đỉnh, cạnh có hướng `u → v`, quan hệ kề, một đường đi đi theo các cạnh. Ở đây danh sách kề chỉ là một mảng `next[v]`.
+- **Biểu diễn nhị phân** ([Thao tác bit](../../foundations/bit-tricks/)): mọi $k \ge 0$ là tổng của các lũy thừa của 2 khác nhau; `k >> j & 1` đọc bit `j`; dùng `1LL << j` khi $j \ge 31$.
+- **Nguyên lý Dirichlet (chuồng bồ câu):** trong $n + 1$ đỉnh của một đường đi trên đồ thị $n$ đỉnh, có hai đỉnh trùng nhau.
+- **Vòng lặp thay cho đệ quy** ([C++ cho lập trình thi đấu](../../foundations/cpp-language/)): một lần đi đệ quy sâu $2 \cdot 10^5$ có thể làm tràn ngăn xếp.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Viết $11$ thành tổng các lũy thừa của 2. Những bit nào của `11` bằng 1?
+2. Vì sao `1 << 40` chạy sai, và bạn nên viết gì thay vào?
+3. Một đường đi trên đồ thị 8 đỉnh đã đi 8 bước (thăm 9 đỉnh, tính cả đỉnh xuất phát). Có chắc một đỉnh đã lặp lại không?
+
+<Hint title="Đáp án">
+1. $11 = 8 + 2 + 1$, các bit 0, 1 và 3 ([Thao tác bit](../../foundations/bit-tricks/)).
+2. `1` là `int` (32 bit), nên dịch 40 bit là hành vi không xác định; hãy viết `1LL << 40` ([Thao tác bit](../../foundations/bit-tricks/)).
+3. Có: 9 lần thăm, 8 đỉnh, theo nguyên lý Dirichlet.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| functional graph (successor graph) | đồ thị hàm (đồ thị kế tiếp) | đồ thị có hướng mà mọi đỉnh có bậc ra đúng bằng 1; `next[v]` là đỉnh kế của `v`. Cho phép khuyên `next[v] = v` |
+| k-th successor | đỉnh kế thứ k | $\mathrm{next}^k(v)$, đỉnh tới được từ `v` sau `k` bước ($\mathrm{next}^0(v) = v$) |
+| tail and cycle (rho shape) | phần đuôi và chu trình (hình chữ rho) | đường đi từ `v` thăm `mu` đỉnh không nằm trên chu trình (phần đuôi), rồi lặp mãi một chu trình gồm `lambda` đỉnh; hình vẽ giống chữ Hy Lạp ρ |
+| cycle entry | điểm vào chu trình | đỉnh đầu tiên của đường đi nằm trên chu trình, $\mathrm{next}^{\mu}(v)$ |
+| in-tree | cây treo | các đỉnh có đường đi vào chu trình tại cùng một đỉnh của chu trình, cùng các cạnh của chúng; cạnh hướng về phía chu trình |
+| binary lifting (doubling) | nâng nhị phân (binary lifting) | tính trước các bước nhảy dài $1, 2, 4, \dots, 2^j$ để mọi bước nhảy chỉ còn vài lần tra bảng |
+| jump table | bảng nhảy | `up[j][v]` $= \mathrm{next}^{2^j}(v)$ |
+
+## Bài toán mở đầu: Planets Queries I
+
+> Có $n$ hành tinh, hành tinh $i$ có một cổng dịch chuyển tới hành tinh $t_i$ (có thể $t_i = i$). Trả lời $q$ truy vấn: xuất phát ở hành tinh $x$
+> và dùng liên tiếp $k$ cổng dịch chuyển, bạn tới hành tinh nào?
+> Giới hạn: $1 \le n, q \le 2 \cdot 10^5$, $1 \le t_i \le n$, $0 \le k \le 10^9$.
+
+Đây là bài CSES [1750 Planets Queries I](https://cses.fi/problemset/task/1750).
+
+**Dữ liệu vào:** `n q`, rồi $t_1, \dots, t_n$, rồi `q` dòng `x k`. **Kết quả:** một hành tinh cho mỗi truy vấn.
+
+| Dữ liệu vào mẫu | Kết quả mẫu |
+| --- | --- |
+| `4 3`<br />`2 1 1 4`<br />`1 2`<br />`3 4`<br />`4 1` | `1`<br />`2`<br />`4` |
+
+Làm tay truy vấn thứ hai: từ hành tinh 3 các cổng dẫn $3 \to 1 \to 2 \to 1 \to 2$, nên sau $k = 4$ bước bạn ở hành tinh 2.
+Hành tinh 4 dịch chuyển về chính nó, nên đáp án thứ ba là 4 dù `k` bằng bao nhiêu.
+
+## Từ vét cạn đến ý tưởng
+
+### Đồ thị này trông như thế nào
+
+Xuất phát ở bất kỳ đâu và cứ đi theo cạnh duy nhất. Với $n$ đỉnh, một đỉnh phải lặp lại trong vòng $n$ bước (nguyên lý Dirichlet), và
+từ lần lặp đầu tiên trở đi đường đi chạy quanh cùng một **chu trình** mãi mãi. Vậy mọi đường đi là một phần đuôi gồm $\mu$ đỉnh mới, rồi một chu trình gồm
+$\lambda$ đỉnh: với ký hiệu $x_0 = v$, $x_{i+1} = \mathrm{next}(x_i)$,
+
+$$
+x_{i + \lambda} = x_i \quad \text{với mọi } i \ge \mu .
+$$
+
+Cả đồ thị là một tập các thành phần; mỗi thành phần là đúng một chu trình với các cây treo vào nó (chứng minh ở [Vì sao đúng](#vì-sao-đúng)).
+
+<GraphView nodes={ov.nodes} edges={ov.edges} directed autoBend title={ov.title} height={260} />
+<Legend lang="vi" items={ov.legend} />
+
+Điều cần để ý: đường đi từ 0 là $0 \to 1 \to 2$ (phần đuôi, $\mu = 2$) rồi tới chu trình $2 \to 3 \to 4 \to 5 \to 6 \to 2$ ($\lambda = 5$).
+Đỉnh 7 nhập vào phần đuôi tại 1. Nhãn dưới mỗi đỉnh là *đuôi + chu trình*: số đỉnh khác nhau mà đường đi từ đỉnh đó thăm.
+
+### Vét cạn
+
+- **Đi `k` bước cho mỗi truy vấn:** $O(k)$ mỗi truy vấn, tới $10^9$ bước một truy vấn.
+- **Đi tới khi một đỉnh lặp lại, rồi bỏ qua các vòng trọn vẹn:** ghi lại thời điểm mỗi đỉnh được thấy lần đầu; ở lần lặp đầu tiên, chu kỳ
+  đã biết, nên số bước còn lại được lấy theo modulo $\lambda$. Mỗi truy vấn tốn $O(n)$, tổng cộng $O(qn)$. Đúng, nhưng vẫn quá chậm
+  ([số liệu bên dưới](#chạy-được-tới-đâu)). Đây chính là cách vét cạn trong [bộ kiểm thử](#sinh-test-và-so-sánh) của trang này.
+
+### Nhận xét: các bước nhảy độ dài gấp đôi ghép được với nhau
+
+Nếu với mọi đỉnh bạn biết một bước nhảy dài $2^{j-1}$ đáp xuống đâu, thì một bước nhảy dài $2^j$ là hai bước nhảy như thế:
+
+$$
+\mathrm{up}[j][v] = \mathrm{up}[j-1]\big[\,\mathrm{up}[j-1][v]\,\big].
+$$
+
+Hàng 0 chính là `next`, và mỗi hàng mới tốn $O(n)$. Một truy vấn $(x, k)$ viết $k$ ở hệ nhị phân và nhảy theo mọi bit bằng 1:
+$11 = 8 + 2 + 1$ là ba lần tra bảng thay vì mười một bước. Đây là **nâng nhị phân (binary lifting)**, cùng kiểu nhân đôi như trong
+[bảng thưa (sparse table)](../../data-structures/sparse-table/).
+
+### Chạy được tới đâu
+
+Gọi $K$ là `k` lớn nhất được hỏi. Bảng cần $L = \lfloor \log_2 K \rfloor + 1$ mức (các bit $0..L-1$): $L = 30$ với $K = 10^9$
+(vì $2^{29} \lt 10^9 \lt 2^{30}$) và $L = 60$ với $K = 10^{18}$.
+
+| cách làm | dựng | mỗi truy vấn | tổng với $n = q = 2 \cdot 10^5$, $K = 10^9$ | trong 1 giây? |
+| --- | --- | --- | --- | --- |
+| đi `k` bước | – | $O(k)$ | $q \cdot K = 2 \cdot 10^{14}$ | không |
+| đi tới khi lặp, bỏ qua các vòng | – | $O(n)$ | $q \cdot n = 4 \cdot 10^{10}$ | không |
+| nâng nhị phân | $n \cdot L = 6 \cdot 10^6$ | $L = 30$ | $6 \cdot 10^6 + 6 \cdot 10^6$ | có |
+
+**Bộ nhớ.** Bảng chứa $L \cdot n$ số hiệu đỉnh. Kiểu `int` (4 byte): $30 \cdot 2 \cdot 10^5 \cdot 4 = 2.4 \cdot 10^7$ byte (24 MB)
+với $K = 10^9$, và $4.8 \cdot 10^7$ byte (48 MB) với $K = 10^{18}$; lưu đỉnh bằng `long long` sẽ nhân đôi lên 96 MB mà không được gì.
+Tất cả đều vừa giới hạn 256 MB. Phần dựng bảng và các truy vấn đều là vòng lặp, nên không có đệ quy và không phải lo ngăn xếp.
+
+## Ví dụ minh họa từng bước
+
+Lấy đồ thị ở hình tổng quan, `next = [1, 2, 3, 4, 5, 6, 2, 1]` (các đỉnh $0..7$), và truy vấn $x = 7$, $k = 11$. Bốn mức là
+đủ cho $k \le 15$. Hàng của bảng là `j`, cột là đỉnh `v`.
+
+<DpTableFigure steps={W} at={0} messages={jumpMessages} lang="vi" legend={[{ mark: 'range', label: 'hàng 0 = next' }]} />
+
+Điều cần để ý: hàng 0 được chép từ `next`; chưa có gì được tính.
+
+<DpTableFigure steps={W} at={ws.row1} messages={jumpMessages} lang="vi" />
+
+Điều cần để ý: ô cuối của hàng 1 đọc hai ô của hàng 0: `up[0][7] = 1`, rồi `up[0][1] = 2`. Hàng 1 giờ là
+`2 3 4 5 6 2 3 2`, đỉnh cách mỗi cột hai bước.
+
+<DpTableFigure steps={W} at={ws.full} messages={jumpMessages} lang="vi" />
+
+Điều cần để ý: hàng 3 chứa các bước nhảy dài 8. Trên chu trình độ dài 5, đi tám bước là tiến ba bước, nên `up[3][2] = 5`.
+Bảng có $4 \cdot 8 = 32$ ô, mỗi ô được tính bằng hai lần tra.
+
+<DpTableFigure steps={W} at={ws.last} messages={jumpMessages} lang="vi" />
+
+Điều cần để ý: $11 = 1011_2$. Truy vấn nhảy 1 bước bằng `up[0][7] = 1`, 2 bước bằng `up[1][1] = 3`, bỏ qua bit 2, rồi nhảy
+8 bước bằng `up[3][3] = 6`. Ba lần tra cho kết quả 6.
+
+<GraphView nodes={qg.nodes} edges={qg.edges} directed autoBend title={qg.title} height={260} />
+<Legend lang="vi" items={qg.legend} />
+
+Điều cần để ý: các mũi tên nét đứt là ba bước nhảy $7 \to 1 \to 3 \to 6$ trên đồ thị thật. Đường đi $7, 1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6$
+xác nhận bước thứ 11 là đỉnh 6.
+
+## Bài tập có hướng dẫn
+
+Trình mô phỏng chạy `Jumps` của template trên một đồ thị bạn nhập (`next[0..n-1]`, rồi `; x k`). Nó mở sẵn ví dụ minh họa.
+
+1. Đi qua từng bước dựng bảng. Trước bước điền `up[2][3]`, hãy đoán giá trị của nó từ hàng 1, rồi kiểm tra.
+2. Nhập `1 2 3 4 5 6 2 1 ; 0 15` và bấm Áp dụng. Truy vấn nhảy bao nhiêu lần, và dừng ở đâu?
+3. Nhập `1 0 3 2 2 ; 4 9`. Mô tả đồ thị (những đỉnh nào nằm trên chu trình?), rồi đoán đáp án trước khi chạy.
+4. Nhập `1 2 0 3 ; 0 15` (một chu trình độ dài 3 và một khuyên). Trước khi chạy, hãy nói những hàng nào của bảng bằng nhau, và vì sao.
+
+<JumpTableViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+`up[2][3] = up[1][up[1][3]] = up[1][5] = 2`: bốn bước từ 3 là $4, 5, 6, 2$.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+$15 = 1111_2$, bốn bước nhảy: $0 \to 1 \to 3 \to 2 \to 5$ (độ dài 1, 2, 4, 8). Đường đi có đuôi 2 và chu trình 5, và
+$15 = 2 + 13$ với $13 \bmod 5 = 3$, nên đáp án cách điểm vào 2 ba bước: đỉnh 5.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Hai chu trình độ dài 2 ($0 \leftrightarrow 1$ và $2 \leftrightarrow 3$), và đỉnh 4 treo vào chu trình thứ hai. $9 = 1001_2$: nhảy 1 bước tới đỉnh 2, rồi
+8 bước trên chu trình độ dài 2 không đổi gì: đáp án là 2.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Trên chu trình độ dài 3, một bước nhảy $2^j$ bước bằng một bước nhảy $2^j \bmod 3$ bước: $1, 2, 1, 2$ với $j = 0..3$. Vậy hàng 2 bằng hàng 0 và hàng 3 bằng hàng 1
+(đỉnh 3 là khuyên nên luôn là 3 ở mọi hàng). Truy vấn: $15 \bmod 3 = 0$, nên đáp án chính là 0, sau bốn bước nhảy.
+</Hint>
+
+## Vì sao đúng
+
+### Hình chữ rho
+
+> **Bổ đề 1.** Mỗi thành phần liên thông yếu của một đồ thị hàm chứa đúng một chu trình có hướng, và đường đi từ mọi đỉnh
+> của thành phần đều tới được chu trình đó.
+
+*Chứng minh.* Một thành phần có $c$ đỉnh thì có đúng $c$ cạnh (mỗi đỉnh một cạnh ra). Bỏ qua chiều cạnh, một đồ thị liên thông $c$
+đỉnh chỉ cần $c - 1$ cạnh để là một cây, nên nó có đúng một chu trình (một khuyên hoặc hai cạnh ngược chiều cũng tính là chu trình). Đường đi từ đỉnh bất kỳ
+phải lặp lại một đỉnh trong vòng $c$ bước (nguyên lý Dirichlet), và từ lần lặp đó trở đi nó đi theo một chu trình có hướng; chu trình đó là chu trình duy nhất của
+thành phần. ∎
+
+Vậy mọi đường đi là một phần đuôi gồm $\mu \ge 0$ đỉnh rồi một chu trình gồm $\lambda \ge 1$ đỉnh, với $\mu + \lambda \le n$, và
+$\mathrm{next}^k(v) = \mathrm{next}^{\mu + (k - \mu) \bmod \lambda}(v)$ khi $k \ge \mu$.
+
+### Bổ đề nhân đôi
+
+> **Bổ đề 2.** Sau khi dựng, $\mathrm{up}[j][v] = \mathrm{next}^{2^j}(v)$ với mọi mức $j$ và mọi đỉnh $v$.
+
+*Chứng minh quy nạp theo $j$.* Với $j = 0$, hàng 0 là `next`. Giả sử hàng $j - 1$ đã đầy đủ và đúng **với mọi đỉnh**. Khi đó
+$\mathrm{up}[j-1][\mathrm{up}[j-1][v]] = \mathrm{next}^{2^{j-1}}(\mathrm{next}^{2^{j-1}}(v)) = \mathrm{next}^{2^j}(v)$. Phần dựng xong hàng $j - 1$
+trước khi bắt đầu hàng $j$ (vòng lặp ngoài chạy theo $j$), nên giả thiết quy nạp đúng. ∎
+
+> **Bổ đề 3.** `kth(v, k)` trả về $\mathrm{next}^k(v)$ với $0 \le k \lt 2^L$.
+
+*Chứng minh.* Viết $k = 2^{j_1} + \dots + 2^{j_r}$ với các bit khác nhau. Các lũy thừa của cùng một hàm giao hoán và cộng được:
+$\mathrm{next}^{a} \circ \mathrm{next}^{b} = \mathrm{next}^{a+b}$. Vòng lặp áp dụng $\mathrm{next}^{2^{j}}$ một lần cho mỗi bit bằng 1, theo thứ tự nào cũng được, nên
+kết quả là $\mathrm{next}^{k}(v)$. Vòng lặp dừng khi `k` về 0, sau nhiều nhất $L$ vòng. ∎
+
+### Phản ví dụ: điền bảng theo từng đỉnh
+
+Phép quy nạp cần **cả** hàng $j - 1$ trước hàng $j$. Đổi chỗ hai vòng lặp (`for v` bên ngoài, `for j` bên trong, bảng rỗng được
+điền sẵn 0):
+
+<DpTableFigure state={bad} lang="vi" caption="for v: for j: up[j][v] = up[j-1][up[j-1][v]] trên ví dụ minh họa" />
+
+Điều cần để ý: `up[2][0]` cần `up[1][2]`, nhưng đỉnh 2 chưa được xử lý, nên ô đó đọc 0 và nhận 0 thay vì 4. Lỗi lan ra:
+12 trên 24 ô được tính cuối cùng bị sai. Trên cây có gốc, thứ tự này vẫn đúng nếu cha được xử lý trước (trang [LCA](../lca/) điền mỗi
+đỉnh trong lúc DFS); một chu trình không có thứ tự "đỉnh kế trước", nên trong đồ thị hàm chỉ có thứ tự theo từng mức là an toàn.
+
+## Cài đặt
+
+### Template
+
+File lấy từ `templates/`, được biên dịch với sanitizer và kiểm tra với một lần đi bình thường trên các đồ thị hàm ngẫu nhiên (đỉnh kế ngẫu nhiên,
+hoán vị, đường thẳng dẫn vào một khuyên), với `k` tới $10^{18}$.
+
+<CodeFromFile path="templates/graphs/functional-graph.cpp" mark="30-38,40-44" />
+
+- **Dòng 30–38, phần dựng:** `levels` là độ dài bit của `max_k`, nên mọi `k ≤ max_k` nằm gọn trong các bit $0..L-1$. Hàng 0 được chép từ `next`; rồi
+  vòng lặp ngoài theo `j` điền từng hàng trọn vẹn ([Bổ đề 2](#bổ-đề-nhân-đôi) và [phản ví dụ](#phản-ví-dụ-điền-bảng-theo-từng-đỉnh) của nó).
+- **Dòng 40–44, truy vấn:** đọc các bit của `k` từ bit thấp nhất; mỗi bit bằng 1 là một lần tra bảng ([Bổ đề 3](#bổ-đề-nhân-đôi)). `k` có kiểu `long long`, nên cùng đoạn code chạy được với $10^{18}$.
+- `up[j]` là một hàng cho mỗi mức (`vector<vector<int>>`, $L$ hàng gồm $n$ số `int`): phần dựng quét từng hàng một.
+- Các hàm còn lại (`floyd_cycle`, `brent_cycle`, `rho_shape`) được giải thích ở [Các biến thể](#các-biến-thể).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.cpp" mark="21-28,30-38" />
+
+- **Dòng 21–28:** 30 mức vì $k \le 10^9 \lt 2^{30}$; hành tinh được đọc theo chỉ số từ 1 và lưu theo chỉ số từ 0.
+- **Dòng 30–38:** mỗi truy vấn kiểm tra 30 bit của `k` bằng `k >> j & 1` và in lại hành tinh theo chỉ số từ 1.
+- Thời gian: $6 \cdot 10^6$ lần tra để dựng và nhiều nhất bấy nhiêu cho các truy vấn; bộ nhớ 24 MB ([Chạy được tới đâu](#chạy-được-tới-đâu)).
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một dữ liệu nhỏ làm lộ ra nó. Các lỗi của phần tìm chu trình và của đuôi, chu trình từng đỉnh nằm cạnh các [biến thể](#các-biến-thể) đó.
+
+**1. Đếm số mức theo `n` thay vì theo `k`.**
+
+```cpp
+const int LOG = 18;                 // SAI: 2^18 > n = 2e5, nhưng k lên tới 1e9
+```
+
+Trên cây, độ sâu nhỏ hơn $n$, nên $\log_2 n$ mức là đủ; ở đây `k` không phụ thuộc `n`. Test: `3 1`, `2 3 1`, `1 262144`.
+Kết quả đúng là `2` ($2^{18} \bmod 3 = 1$); bảng sai bỏ qua bit 18 và in `1`. Cách sửa: số mức theo `k` lớn nhất (30 cho $10^9$, 60 cho $10^{18}$).
+
+**2. Điền bảng theo từng đỉnh.**
+
+```cpp
+for (int v = 0; v < n; ++v)          // SAI thứ tự
+    for (int j = 1; j < LOG; ++j) up[j][v] = up[j - 1][up[j - 1][v]];
+```
+
+Test: ví dụ minh họa, truy vấn `0 4` (chỉ số từ 0): kết quả đúng là 4, bảng sai cho 0 ([phản ví dụ](#phản-ví-dụ-điền-bảng-theo-từng-đỉnh)). Cách sửa: `j` bên ngoài, `v` bên trong.
+
+**3. Dịch một số `int` quá 31 bit.**
+
+```cpp
+int k; ...; if (k & (1 << j)) ...   // SAI khi k có thể vượt 2^31 - 1 hoặc j >= 31
+```
+
+Test: $k = 10^{18}$ trên một chu trình độ dài 3 ($10^{18} \bmod 3 = 1$): `int k` thậm chí không đọc được nó. Cách sửa: `long long k` và `k >> j & 1` (hoặc `1LL << j`).
+
+**4. Dùng dữ liệu vào đánh số từ 1 làm chỉ số.**
+
+```cpp
+cin >> up[0][v];                     // SAI: t_i là 1..n, bảng đánh số từ 0
+```
+
+Test: `1 1`, `1`, `1 5`: `up[0][0] = 1` nằm ngoài bảng chỉ có một cột (sanitizer báo lỗi, judge có thể in ra rác). Cách sửa: `--up[0][v]` sau khi đọc, và `+ 1` khi in.
+
+**5. Bảng kiểu `long long`.** Số hiệu đỉnh vừa với `int`. Với 60 mức và $2 \cdot 10^5$ đỉnh, `long long up[60][200000]` tốn 96 MB thay vì 48 MB;
+hai bảng như vậy (ví dụ đỉnh và tổng dọc đường đi) đã dùng 192 MB trên giới hạn 256 MB. Test: biên dịch và so `sizeof(up)`. Cách sửa: `int` cho đỉnh, `long long` chỉ cho tổng.
+
+## Sinh test và so sánh
+
+Sai số mức hoặc sai thứ tự điền bảng vẫn qua được test mẫu (mọi `k` trong mẫu đều nhỏ), nên hãy so với một lời giải vét cạn.
+Quy trình chung (các chế độ của bộ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của trang này.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh test |
+| --- | --- | --- |
+| Planets Queries I (bài mở đầu) | đi tới khi một hành tinh lặp lại, rồi bỏ qua các vòng trọn vẹn của chu trình: $O(n)$ mỗi truy vấn | 8 (liệt kê bên dưới) |
+| [Planets Cycles](#đuôi-và-chu-trình-của-mọi-đỉnh) | một mảng "đã thấy" mới cho mỗi điểm xuất phát, đếm số bước tới khi lặp: $O(n^2)$ | 8 |
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.gen.cpp" mark="8-16" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên: một khuyên duy nhất với $k = 0$ và $k = 10^9$, $k = 0$ ở đồ thị khác, toàn khuyên, một chu trình với $k$ là bội của độ dài,
+một đường thẳng dẫn vào khuyên với $k$ quanh độ dài phần đuôi, ví dụ minh họa, $k$ gần $2^{29}$ và $2^{30}$ (mức cao nhất), và một chu trình độ dài 2 với $k$ chẵn, lẻ.
+Test nhỏ có $n, q \le 8$ với $k \le 20$, hoặc $k \le 10^9$ ở một trong ba test. Test lớn có $n = q = 2 \cdot 10^5$ với bốn dạng: cổng dịch chuyển ngẫu nhiên,
+một chu trình lớn, một đường thẳng $n - 1$ hành tinh dẫn vào một khuyên, và một hình sao trỏ vào hành tinh 1 với $k = 10^9$ ở mọi truy vấn.
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh planetsqueriesi 500` trong `solutions/graphs/functional-graphs` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/graphs/functional-graphs --max 3` từ thư mục gốc của repo.
+
+**Bộ kiểm thử đã bắt được gì.** Với lỗi được cố ý cài vào, nó bắt được `LOG = 29` ([lỗi 1](#lỗi-thường-gặp); trường hợp biên 4, nơi $k = 999999995$ cần bit 29)
+và, trong Planets Cycles, các đỉnh của chu trình bị tính thêm như đỉnh của phần đuôi (xóa dòng `path.resize`; trường hợp biên 1, một khuyên duy nhất).
+
+**Khi một test về đồ thị hàm bị sai,** hãy in đường đi từ `x` bị sai trong $2n$ bước cùng độ dài đuôi và chu trình; rồi in các
+bước nhảy mà truy vấn đã dùng (`j`, từ, tới). Bước nhảy đầu tiên đáp xuống sai đỉnh chỉ ra hàng sai của bảng.
+
+**Danh sách trường hợp biên cho đồ thị hàm:**
+
+- khuyên (`t_i = i`), mọi đỉnh đều là khuyên, $n = 1$;
+- `k = 0` (đáp án là đỉnh xuất phát);
+- một chu trình qua mọi đỉnh (không có đuôi); một hoán vị (chỉ có chu trình);
+- một đường thẳng độ dài $n - 1$ dẫn vào một khuyên (phần đuôi dài nhất, và đệ quy sâu nhất nếu bạn dùng đệ quy);
+- `k` nhỏ hơn, bằng và lớn hơn độ dài đuôi; `k` là bội của độ dài chu trình;
+- `k` dùng tới mức cao nhất ($2^{29} \le k \le 10^9$), và $k$ tới $10^{18}$ nếu đề cho phép.
+
+Các bộ sinh test bao phủ năm mục đầu; $k$ tới $10^{18}$ nằm trong test riêng của template (`templates/graphs/functional-graph.test.cpp`).
+
+## Đi sâu hơn
+
+Toàn bộ phần trên là phần cốt lõi: cấu trúc của đồ thị hàm và truy vấn đỉnh kế thứ k. Lớp này trình bày cách tìm chu trình với
+bộ nhớ hằng số (Floyd, Brent), đuôi và chu trình của mọi đỉnh, các phiên bản nhanh hơn và lớn hơn của đỉnh kế thứ k, giá trị dọc
+đường đi, và các đồ thị hàm không bao giờ được lưu ra.
+
+## Các biến thể
+
+### Rùa và thỏ của Floyd
+
+Khi đồ thị là **ẩn** ($x \to f(x)$ trên $10^{18}$ trạng thái có thể có, một bộ sinh số giả ngẫu nhiên, $x^2 + c \bmod m$), bạn không thể
+lưu mảng "đã thấy". Thuật toán Floyd tìm $\mu$ và $\lambda$ của đường đi từ $x_0$ bằng hai con trỏ và bộ nhớ $O(1)$.
+Code là hàm `floyd_cycle` trong [template](#template) (dòng 48–57); trình mô phỏng bên dưới hiện nó trong khung code.
+
+- **Pha 1:** con rùa `t` đi một bước mỗi vòng, con thỏ `h` đi hai bước. Sau vòng $i$, $t = x_i$ và $h = x_{2i}$.
+- **Pha 2:** con rùa quay về $x_0$; cả hai cùng đi một bước tới khi gặp nhau. Số bước là $\mu$, điểm gặp là điểm vào chu trình.
+- **Pha 3:** đi một vòng quanh chu trình từ điểm vào để đếm $\lambda$.
+
+*Chứng minh.* (1) $x_i = x_{2i}$ xảy ra đúng khi $x_i$ nằm trên chu trình ($i \ge \mu$) và $\lambda$ chia hết $2i - i = i$. Giá trị $i \ge 1$ đầu tiên như vậy
+là bội nhỏ nhất của $\lambda$ không nhỏ hơn $\max(\mu, 1)$, nên pha 1 kết thúc sau $i \le \mu + \lambda$ vòng. (2) Trong pha 2, sau $s$ bước
+con rùa ở $x_s$ và con thỏ ở $x_{i+s}$. Với $s = \mu$ cả hai đều trên chu trình và $i + s \equiv s \pmod{\lambda}$, nên chúng trùng nhau;
+với $s \lt \mu$ con rùa vẫn ở phần đuôi còn con thỏ ở trên chu trình, nên chúng khác nhau. Chúng gặp nhau lần đầu tại $x_\mu$, điểm vào. (3) là một vòng quanh một chu trình. ∎
+
+Chi phí: pha 1 gọi `f` $3i$ lần, pha 2 gọi $2\mu$ lần, pha 3 gọi $\lambda$ lần. Trên ví dụ minh họa với $x_0 = 0$, hai con trỏ lần lượt ở
+$(1, 2), (2, 4), (3, 6), (4, 3), (5, 5)$: chúng gặp nhau tại 5 sau $i = 5$ vòng, pha 2 tìm ra điểm vào 2 với $\mu = 2$, pha 3 đếm được $\lambda = 5$,
+tổng cộng 24 lần gọi.
+
+<FloydViz client:visible lang="vi" />
+
+<GraphAlgoFrame def={floydDef} step={cf.meetStep} lang="vi" />
+
+Điều cần để ý: điểm gặp (5) **không** phải là điểm vào chu trình (2). Cần pha 2 vì điểm gặp nằm cách đầu đường đi $i$ bước,
+và ta chỉ biết "$i$ là bội của $\lambda$".
+
+**Bẫy: kiểm tra trước khi đi.** `t = h = x0; while (t != h) ...` không bao giờ chạy. Hãy bắt đầu sau khi đã đi một và hai bước, như template làm.
+
+**Bẫy: thỏ đi 3 bước.** Điều kiện gặp nhau trở thành "$\lambda$ chia hết $2i$", nên $i$ có thể lệch nửa chu trình và pha 2 không còn dừng ở điểm vào.
+Tốc độ 2 chính là điều làm $i$ thành bội của $\lambda$.
+
+### Thuật toán Brent
+
+Brent giữ con rùa đứng yên và cho con thỏ chạy các cửa sổ độ dài $1, 2, 4, \dots$; cuối mỗi cửa sổ, con rùa nhảy tới chỗ con thỏ.
+Khi con thỏ gặp con rùa, số bước trong cửa sổ hiện tại chính là $\lambda$. Sau đó $\mu$ được tìm bằng hai con trỏ cách nhau $\lambda$.
+
+<CodeFromFile path="templates/graphs/functional-graph.cpp" mark="61-77" />
+
+*Vì sao đúng.* Con rùa đứng ở các vị trí $T = 0, 1, 3, 7, \dots, 2^p - 1$; trong cửa sổ của nó, con thỏ thăm các vị trí $T + s$ với $s = 1, \dots, 2^p$, và
+`lambda` giữ giá trị $s$. Con thỏ gặp con rùa đúng khi $x_{T+s} = x_T$, tức là khi $T \ge \mu$ (con rùa nằm trên chu trình) và $\lambda$ chia hết $s$.
+Vậy lần gặp đầu tiên xảy ra ở cửa sổ đầu tiên có $T \ge \mu$ và $2^p \ge \lambda$, tại $s = \lambda$, bội dương nhỏ nhất: `lambda` là độ dài chu trình.
+Phần thứ hai là pha 2 của Floyd với khoảng cách cố định $\lambda$: hai con trỏ cách nhau $\lambda$ trùng nhau lần đầu tại $x_\mu$.
+
+Chi phí: mỗi lần gọi `f` chỉ di chuyển con thỏ, nên phần đầu tốn ít hơn $2P$ lần gọi, với $P$ là lũy thừa của 2 đầu tiên thỏa $P \ge \lambda$ và $P \gt \mu$
+(test của template kiểm tra cận này). Trên ví dụ minh họa Brent gọi 21 lần so với 24 lần của Floyd; Brent (1980) cho biết trung bình ít hơn khoảng 36% số lần gọi.
+
+**Bẫy:** giá trị $\lambda$ của Brent chỉ đúng tại thời điểm gặp nhau; việc đặt lại `lambda = 0` ở đầu mỗi cửa sổ là một phần của thuật toán, không phải lỗi.
+
+### Đuôi và chu trình của mọi đỉnh
+
+CSES [1751 Planets Cycles](https://cses.fi/problemset/task/1751): với **mọi** hành tinh, cần bao nhiêu lần dịch chuyển cho tới khi bạn tới một hành tinh đã thăm?
+Đường đi từ $v$ thăm $\mathrm{tail}[v] + \mathrm{cyc}[v]$ hành tinh khác nhau, và lần dịch chuyển tiếp theo lặp lại một hành tinh, nên tổng đó là đáp án.
+Mẫu: `5`, `2 4 3 1 4` cho `3 3 1 3 4`.
+
+Chạy Floyd từ mọi đỉnh tốn $O(n^2)$. Thay vào đó, đi từ mỗi đỉnh chưa thăm và giữ đường đi hiện tại:
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetscycles.cpp" mark="25-44" />
+
+- **Dòng 29–34:** đi tới khi gặp một đỉnh không còn mới. Nếu nó nằm trên đường đi hiện tại (trạng thái 1), đường đi vừa khép một chu trình **mới**: đoạn từ nó tới cuối đường đi là chu trình (dòng 35–39).
+- **Dòng 40–43:** mỗi đỉnh còn lại trên đường đi xa hơn một bước so với một đỉnh đã xong: `tail[u] = tail[next[u]] + 1`, cùng độ dài chu trình.
+- Mỗi đỉnh vào đường đi một lần: thời gian $O(n)$, bộ nhớ $O(n)$, không đệ quy. Hàm `rho_shape` của template làm giống hệt và trả về thêm điểm vào của mọi đỉnh.
+
+**Bẫy: đệ quy.** Cách đệ quy "thăm đỉnh kế, rồi điền cho mình" rất tự nhiên, nhưng một đường thẳng $2 \cdot 10^5$ đỉnh dẫn vào một khuyên cần ngần ấy khung
+ngăn xếp; dạng test lớn số 2 của bộ sinh test chính là dữ liệu đó. Hãy giữ đường đi tường minh.
+
+**Bẫy: quên cắt chu trình khỏi đường đi.** Thiếu `path.resize(pos[v])`, các đỉnh của chu trình bị xử lý lại như đỉnh của phần đuôi và
+nhận $\mathrm{tail} = 1$ hoặc hơn (lỗi được cài vào ở [Bộ kiểm thử đã bắt được gì](#sinh-test-và-so-sánh)).
+
+### Đỉnh kế thứ k trong thời gian hằng số mỗi truy vấn
+
+Với phân rã hình chữ rho của cả đồ thị, một truy vấn $(v, k)$ tách làm hai:
+
+- $k \ge \mathrm{tail}[v]$: đáp án nằm trên chu trình của $v$. Đánh số các đỉnh của chu trình $0..\lambda - 1$ theo thứ tự đi; đáp án là đỉnh ở
+  vị trí $(\mathrm{pos}(\mathrm{entry}[v]) + k - \mathrm{tail}[v]) \bmod \lambda$.
+- $k \lt \mathrm{tail}[v]$: đáp án là tổ tiên (ancestor) thứ $k$ của $v$ trên cây treo của nó. Xử lý offline, một lần DFS trên các cây treo với đường đi từ gốc hiện tại nằm trong một ngăn xếp
+  trả lời bằng `stack[depth - k]`.
+
+Tổng thời gian $O(n + q)$ và bộ nhớ $O(n)$, so với $O((n + q) \log K)$ và $O(n \log K)$ của bảng. Cách này cần nhiều code hơn; bảng nhảy vẫn là lựa chọn an toàn hơn khi thi
+trừ khi bộ nhớ quá chặt.
+
+**Bẫy:** phần trên cây treo không được dùng công thức chu trình; một đỉnh với $k \lt \mathrm{tail}$ chưa tới được chu trình.
+
+### `k` rất lớn
+
+Với $k \le 10^{18}$, hoặc dựng 60 mức (48 MB kiểu `int`, xem [lỗi 5](#lỗi-thường-gặp) về kiểu dữ liệu), hoặc rút gọn `k` trước bằng hình chữ rho:
+$k' = \mathrm{tail} + (k - \mathrm{tail}) \bmod \lambda$ khi $k \ge \mathrm{tail}$, giá trị này nhỏ hơn $n$ (vì nhỏ hơn $\mathrm{tail} + \lambda \le n$), nên 18 mức là đủ với $n = 2 \cdot 10^5$.
+AtCoder [ABC 167 D Teleporter](https://atcoder.jp/contests/abc167/tasks/abc167_d) ($K \le 10^{18}$, một truy vấn) chỉ cần phép rút gọn này.
+
+**Bẫy:** `(k - tail) % lambda` với `k < tail` cho số âm trong C++; hãy xử lý trường hợp đó trước.
+
+### Giá trị dọc đường đi
+
+Codeforces [702E Analysis of Pathes in Functional Graph](https://codeforces.com/problemset/problem/702/E): mỗi cạnh có một trọng số; với mọi đỉnh,
+in tổng và giá trị nhỏ nhất của trọng số $k$ cạnh đầu tiên ($k \le 10^{10}$). Lưu, cạnh `up[j][v]`, tổng và giá trị nhỏ nhất của $2^j$
+cạnh trong bước nhảy đó:
+
+$$
+\begin{aligned}
+\mathrm{sum}[j][v] = {} & \mathrm{sum}[j-1][v] \\
+& + \mathrm{sum}[j-1][\mathrm{up}[j-1][v]],
+\end{aligned}
+$$
+
+và tương tự với $\min$. Phép toán kết hợp nào cũng dùng được (các bước nhảy được nối theo thứ tự đi). Thời gian $O(n \log K)$; bộ nhớ ba bảng
+($2^{33} \lt 10^{10} \lt 2^{34}$, nên 34 mức; với $n = 10^5$: mỗi bảng `up` và `mn` kiểu `int` tốn 13.6 MB, bảng `sum` kiểu `long long` tốn 27.2 MB).
+
+**Bẫy:** với phép toán không giao hoán (hợp các ánh xạ, xâu), các bit phải được lấy theo thứ tự đi (bit thấp trước, như template làm)
+và ghép theo kiểu "bước nhảy trước, rồi bước nhảy sau".
+
+### Khoảng cách từ `a` tới `b`
+
+CSES [1160 Planets Queries II](https://cses.fi/problemset/task/1160): số lần dịch chuyển ít nhất từ `a` tới `b`, hoặc $-1$. Với phân rã hình chữ rho:
+nếu `b` nằm trên chu trình của thành phần chứa `a`, đáp án là $\mathrm{tail}[a]$ cộng khoảng cách dọc chu trình từ $\mathrm{entry}[a]$ tới `b`; nếu `b` nằm
+trên một cây treo, `a` phải nằm trong cây con (subtree) của `b` (kiểm tra bằng thời điểm vào và ra của DFS trên rừng cây treo) và đáp án là hiệu độ sâu; ngược lại là $-1$.
+
+**Bẫy:** `a` và `b` ở hai thành phần khác nhau, hoặc `b` nằm trên phần đuôi của một nhánh khác: đáp án là $-1$ dù cả hai đều tới cùng một chu trình.
+
+### Đồ thị hàm ẩn
+
+Một dãy định nghĩa bởi $x_{i+1} = f(x_i)$ trên một tập hữu hạn là một đường đi trong một đồ thị hàm không bao giờ được lưu ra: AtCoder ABC 179 E *Sequence Sum*
+($x_{i+1} = x_i^2 \bmod M$, tổng $N \le 10^{10}$ số hạng đầu), chu kỳ của một bộ sinh số giả ngẫu nhiên, phân tích thừa số Pollard rho
+([Pollard Rho](../../math/pollard-rho/), $x \to x^2 + c \bmod n$). Dùng một map lưu thời điểm thấy lần đầu khi tập trạng thái nhỏ (tối đa vài triệu trạng thái),
+dùng Floyd hoặc Brent khi không như vậy.
+
+**Bẫy:** tổng dọc đường đi bằng tổng phần đuôi + (số vòng trọn vẹn) × tổng một vòng + tổng một phần vòng; hãy tính riêng ba phần.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| nhiều truy vấn `(x, k)`, $k \le 10^9$ hoặc $10^{18}$ | `Jumps` (nâng nhị phân) |
+| đuôi và chu trình của mọi đỉnh | `rho_shape` (vòng lặp, $O(n)$) |
+| một đường đi trên đồ thị ẩn, không đủ bộ nhớ cho "đã thấy" | `floyd_cycle`, hoặc `brent_cycle` để gọi `f` ít hơn |
+| một đường đi, các trạng thái vừa bộ nhớ | một mảng hoặc map lưu lần thấy đầu tiên |
+| $k \le 10^{18}$ và bộ nhớ chặt | rút gọn `k` bằng đuôi và chu trình, hoặc phân rã cho mỗi truy vấn $O(1)$ |
+| tổng / min dọc `k` bước | bảng nhảy kèm giá trị gộp cho mỗi bước nhảy |
+| khoảng cách từ `a` tới `b` | phân rã hình chữ rho + thời điểm vào/ra trên rừng cây treo |
+
+Với những tình huống mà trang này là công cụ sai, xem **Không dùng khi** ở [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Hoán vị.** Khi `next` là một hoán vị, không có phần đuôi: mọi đỉnh nằm trên một chu trình, và $\mathrm{next}^k$ là phép tính chỉ số trên mỗi chu trình trong $O(1)$
+  sau một lần phân rã $O(n)$. Lũy thừa $k$ của một hoán vị là cùng việc đó cho mọi đỉnh một lúc.
+- **Khuyên.** $\lambda = 1$; mọi bước nhảy từ đỉnh đó đều quay về nó. Floyd dừng sau vòng đầu tiên khi đường đi tới được nó.
+- **Chỉ dựng số mức cần thiết.** Dựng $\lfloor \log_2 K \rfloor + 1$ mức cho `k` lớn nhất thật sự được hỏi: ít mức hơn, ít bộ nhớ hơn.
+- **Cách bố trí bộ nhớ.** `up[j][v]` (một hàng mỗi mức) làm phần dựng thành một lần quét qua hai hàng; `up[v][j]` đặt 30 bước nhảy của một đỉnh cạnh nhau, có thể giúp khi
+  các truy vấn đến từ ít đỉnh. Cả hai đều đúng; hãy đo nếu giới hạn thời gian chặt.
+- **Xử lý theo lô offline.** Khi mọi truy vấn có cùng `k`, trả lời tất cả một lúc bằng bình phương lặp cả mảng: thời gian $O(n \log k)$ nhưng chỉ cần hai mảng.
+
+## Liên hệ và lịch sử
+
+- **Bảng thưa.** [Bảng thưa (Sparse Table)](../../data-structures/sparse-table/) dùng cùng hệ thức trên các đoạn: một khối độ dài $2^j$ là hai khối độ dài $2^{j-1}$.
+  Ở đây các "khối" là những đoạn của một đường đi.
+- **Cây và LCA.** Một cây có gốc với `parent[root] = root` là một đồ thị hàm mà chu trình duy nhất là khuyên ở gốc. Tổ tiên thứ k là đỉnh kế thứ k,
+  và [LCA](../lca/) thêm độ sâu vào cùng bảng đó. Cây ([Cây](../trees/)) cho phép một thứ tự DFS với cha đi trước; đồ thị hàm thì không, đó là lý do
+  phần dựng phải đi theo từng mức.
+- **Thành phần liên thông mạnh.** Trong đồ thị hàm, các thành phần của [SCC / Toposort](../scc-toposort/) là các chu trình và từng đỉnh đuôi riêng lẻ;
+  đồ thị nén là một rừng các cây treo hướng về các chu trình.
+- **Lũy thừa bằng bình phương.** Nâng nhị phân là lũy thừa nhanh áp dụng cho hàm `next`; [Hệ thức truy hồi tuyến tính](../../math/linear-recurrence/) làm
+  cùng việc đó với ma trận.
+- **Pollard rho.** [Pollard Rho](../../math/pollard-rho/) phân tích số nguyên bằng cách tìm chu trình của $x \to x^2 + c$ modulo một ước chưa biết bằng Floyd hoặc Brent;
+  cái tên đến từ đường đi hình chữ ρ.
+- **Lịch sử.** Knuth (*The Art of Computer Programming*, tập 2, §3.1, bài tập 6) ghi công phương pháp rùa và thỏ cho Robert W. Floyd; J. M. Pollard dùng nó trong
+  phương pháp phân tích thừa số năm 1975; R. P. Brent, *An improved Monte Carlo factorization algorithm* (BIT 20, 1980), đưa ra các cửa sổ lũy thừa của 2. Tên gọi "successor graph"
+  và đỉnh kế thứ k bằng nhân đôi là chuẩn trong *Competitive Programmer's Handbook* của Laaksonen (chương 16).
+
+## Tự kiểm tra
+
+1. Một đồ thị hàm có 10 đỉnh và 4 thành phần liên thông yếu. Nó có bao nhiêu chu trình có hướng?
+
+<Hint title="Đáp án">
+Đúng 4, mỗi thành phần một chu trình ([Bổ đề 1](#hình-chữ-rho)). Số đỉnh không quan trọng.
+</Hint>
+
+2. **Tìm lỗi.** `vector<vector<int>> up(LOG, vector<int>(n)); for (int j = 1; j < LOG; ++j) for (int v = 0; v < n; ++v) up[j][v] = up[j-1][up[j][v]];`
+
+<Hint title="Đáp án">
+Chỉ số bên trong đọc `up[j][v]` (chính ô đang ghi, vẫn là 0) thay vì `up[j-1][v]`. Mọi ô của hàng `j` đều thành `up[j-1][0]`. Quy tắc nhân đôi là
+`up[j][v] = up[j-1][up[j-1][v]]`.
+</Hint>
+
+3. **Bất biến có còn đúng?** Bạn bỏ điều kiện "bậc ra đúng bằng 1" và cho phép đỉnh **không có** cạnh ra (`next[v] = -1`). Bảng nhảy còn dùng được không?
+
+<Hint title="Đáp án">
+Không, nếu giữ nguyên code: `up[j-1][-1]` đọc ra ngoài bảng. Bổ đề 2 cần $\mathrm{next}^{2^j}$ được định nghĩa. Sửa bằng một đỉnh hút: thêm đỉnh $n$ với
+`next[n] = n` và cho mọi ngõ cụt trỏ vào nó; khi đó đồ thị lại là đồ thị hàm và "đường đi đã dừng" nghĩa là "đáp án là $n$".
+</Hint>
+
+4. Với $k \le 10^{12}$ và $n = 10^5$, bảng cần bao nhiêu mức, và tốn bao nhiêu bộ nhớ nếu dùng `int`?
+
+<Hint title="Đáp án">
+$2^{39} \lt 10^{12} \lt 2^{40}$, nên 40 mức: $40 \cdot 10^5 \cdot 4 = 1.6 \cdot 10^7$ byte, 16 MB.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "đồ thị hàm" (công cụ nào) hoặc nêu công cụ tốt hơn.
+
+   - (a) Mỗi ô trong $n$ ô có một mũi tên chỉ tới một ô kề; một robot đi theo mũi tên trong $10^{15}$ giây. Nó ở đâu?
+   - (b) Mỗi thành phố có nhiều đường một chiều; có đi được từ thành phố 1 tới thành phố $n$ không?
+   - (c) Một hoán vị được áp dụng lên một mảng $k = 10^9$ lần. In ra mảng.
+   - (d) Mỗi nhân viên có một sếp (giám đốc thì không); trả lời "sếp chung thấp nhất của $a$ và $b$".
+   - (e) Một bộ sinh số tính $x_{i+1} = (a x_i + c) \bmod 2^{61}$; tìm chu kỳ của dãy bắt đầu từ $x_0$.
+
+<Hint title="Đáp án">
+(a) Đồ thị hàm: đỉnh kế thứ k với 50 mức, hoặc rút gọn `k` bằng đuôi và chu trình. (b) Nhiều cạnh ra: [BFS và DFS](../bfs-dfs/).
+(c) Đồ thị hàm (một hoán vị): phân rã thành các chu trình và xoay mỗi chu trình trong $O(n)$ ([Trường hợp đặc biệt](#trường-hợp-đặc-biệt-và-tối-ưu)).
+(d) Truy vấn trên cây: [LCA](../lca/) (cùng bảng nhảy cộng độ sâu). (e) Đồ thị hàm ẩn trên $2^{61}$ trạng thái: không mảng "đã thấy" nào vừa, dùng
+[Floyd hoặc Brent](#rùa-và-thỏ-của-floyd) (và với bộ sinh tuyến tính có chu kỳ đầy đủ, lý thuyết cho thẳng đáp án).
+</Hint>
+
+6. (Đi sâu hơn) Vì sao pha 2 của thuật toán Floyd dừng đúng tại điểm vào chu trình mà không dừng sớm hơn?
+
+<Hint title="Đáp án">
+Trước $\mu$ bước, con rùa vẫn ở phần đuôi còn con thỏ ở trên chu trình, nên chúng không thể trùng nhau; ở bước thứ $\mu$, cả hai đều trên chu trình và con thỏ đi trước một
+bội của $\lambda$, nên chúng trùng nhau ([chứng minh](#rùa-và-thỏ-của-floyd)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có kèm độ khó (rating). Không tìm thấy bài VNOJ nào về đồ thị hàm trong chỉ mục VNOI Wiki.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Planets Queries I', url: 'https://cses.fi/problemset/task/1750', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Planets Cycles', url: 'https://cses.fi/problemset/task/1751', note: 'đuôi + chu trình của mọi đỉnh, đã giải đầy đủ ở Các biến thể (Đuôi và chu trình của mọi đỉnh)' },
+		{ judge: 'Codeforces', name: '1020B - Badge', url: 'https://codeforces.com/problemset/problem/1020/B', rating: 1000, note: 'đỉnh lặp lại đầu tiên của một đường đi là điểm vào chu trình (Hình chữ rho)' },
+		{ judge: 'AtCoder', name: 'ABC 167 D - Teleporter', url: 'https://atcoder.jp/contests/abc167/tasks/abc167_d', note: 'một truy vấn với k tới 1e18: rút gọn k bằng đuôi và chu trình (k rất lớn)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Planets Queries II', url: 'https://cses.fi/problemset/task/1160', note: 'khoảng cách từ a tới b bằng phân rã hình chữ rho (Khoảng cách từ a tới b)' },
+		{ judge: 'Codeforces', name: '1027D - Mouse Hunt', url: 'https://codeforces.com/problemset/problem/1027/D', rating: 1700, note: 'một bẫy cho mỗi chu trình: tìm mọi chu trình (Hình chữ rho, rho_shape)' },
+		{ judge: 'Codeforces', name: '1867D - Cyclic Operations', url: 'https://codeforces.com/problemset/problem/1867/D', rating: 1800, note: 'kiểm tra độ dài mọi chu trình của một đồ thị hàm (Đuôi và chu trình của mọi đỉnh)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '702E - Analysis of Pathes in Functional Graph', url: 'https://codeforces.com/problemset/problem/702/E', rating: 2100, note: 'bảng nhảy kèm tổng và giá trị nhỏ nhất của mỗi bước nhảy (Giá trị dọc đường đi)' },
+		{ judge: 'Codeforces', name: '1607F - Robot on the Board 2', url: 'https://codeforces.com/problemset/problem/1607/F', rating: 2300, note: 'một lưới là đồ thị hàm có lối ra; đuôi + chu trình của mỗi ô mà không đệ quy' },
+	]}
+/>
+
+Với *Badge*:
+
+<Hint n={1}>
+Học sinh $a$ nhận lỗ thủng đầu tiên; giáo viên đi theo $p$ cho tới khi gặp một học sinh đã có lỗ. Học sinh đó là đỉnh đầu tiên mà đường đi lặp lại.
+</Hint>
+
+<Hint n={2}>
+$n \le 1000$, nên mô phỏng với một mảng "đã thấy" mới cho mỗi điểm xuất phát ($O(n^2)$); đáp án là điểm vào chu trình của $a$.
+</Hint>
+
+Với *Planets Queries II*:
+
+<Hint n={1}>
+Tính `tail`, `cyc` và `entry` của mọi đỉnh, và đánh số các đỉnh của mỗi chu trình theo thứ tự đi.
+</Hint>
+
+<Hint n={2}>
+Nếu `b` nằm trên một chu trình, `a` phải tới được chu trình đó: đáp án là $\mathrm{tail}[a]$ + khoảng cách trên chu trình từ $\mathrm{entry}[a]$ tới `b`. Nếu `b` nằm trên một cây treo,
+`a` phải thuộc cây con của `b` trong rừng cây treo (đảo chiều cạnh, DFS từ các đỉnh của chu trình, so thời điểm vào và ra); đáp án là $\mathrm{tail}[a] - \mathrm{tail}[b]$.
+</Hint>
+
+Với *Analysis of Pathes in Functional Graph*:
+
+<Hint n={1}>
+$k \le 10^{10} \lt 2^{34}$: 34 mức. Cạnh `up[j][v]`, lưu tổng và giá trị nhỏ nhất của $2^j$ trọng số cạnh trong bước nhảy đó.
+</Hint>
+
+<Hint n={2}>
+Trả lời cho mọi điểm xuất phát $v$ bằng cách đi qua các bit của $k$ và gộp lại (tổng thì cộng, min thì lấy giá trị nhỏ hơn). Chỉ dùng `long long` cho tổng: ba bảng
+tốn khoảng 54 MB với $n = 10^5$.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Đồ thị hàm: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Mỗi đỉnh có một cạnh ra, nên mỗi thành phần là một chu trình với các cây treo, và mọi đường đi là phần đuôi rồi tới chu trình ([chứng minh](#hình-chữ-rho)).
+- `up[j][v] = up[j-1][up[j-1][v]]`, điền theo từng mức; một truy vấn nhảy một lần cho mỗi bit bằng 1 của `k`.
+- Số mức lấy theo `k` lớn nhất (30 cho $10^9$, 60 cho $10^{18}$), không theo `n`.
+- Floyd / Brent tìm đuôi và chu trình với bộ nhớ $O(1)$; `rho_shape` tìm chúng cho mọi đỉnh trong $O(n)$ mà không đệ quy.
+
+**Dấu hiệu nhận biết:** "cổng dịch chuyển tới $t_i$", "chỉ vào $p_i$", "sau $k$ nước đi / giây" với $k$ rất lớn, "cho tới khi một vị trí lặp lại", $x_{i+1} = f(x_i)$.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+up[0] = next;
+for (int j = 1; j < LOG; ++j)
+    for (int v = 0; v < n; ++v) up[j][v] = up[j - 1][up[j - 1][v]];
+for (int j = 0; j < LOG; ++j) if (k >> j & 1) x = up[j][x];
+```
+
+**Trước khi nộp:**
+
+- số mức theo `k` lớn nhất ([lỗi 1](#lỗi-thường-gặp)); vòng `j` ở ngoài ([lỗi 2](#lỗi-thường-gặp));
+- `long long k`, `k >> j & 1` ([lỗi 3](#lỗi-thường-gặp)); dữ liệu vào đánh số từ 1 đã được dịch ([lỗi 4](#lỗi-thường-gặp));
+- bảng kiểu `int`, bộ nhớ dưới giới hạn ([lỗi 5](#lỗi-thường-gặp)); không đệ quy trên đường đi dài ([bẫy](#đuôi-và-chu-trình-của-mọi-đỉnh));
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** $n, q \le 2 \cdot 10^5$ với $k \le 10^9$: 30 mức, khoảng $10^7$ lần tra và 24 MB; $k \le 10^{18}$: 60 mức, 48 MB.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Đọc Planets Queries I. Vẽ đồ thị của test mẫu; hỏi điều gì xảy ra sau rất nhiều lần dịch chuyển.
+2. (10 phút) Vẽ ví dụ minh họa lên bảng; học sinh đi theo đường đi từ 0 và từ 7 và tìm đuôi, chu trình. Phát biểu và chứng minh Bổ đề 1 bằng cách đếm cạnh.
+3. (10 phút) "Nếu biết bước nhảy 2 bước của mọi hành tinh, làm sao có bước nhảy 4 bước?" Cùng cả lớp điền hàng 1 và 2.
+4. (10 phút) Trình mô phỏng: truy vấn 7, 11 và các câu đoán của bài tập có hướng dẫn.
+5. (10 phút) Học sinh cài đặt lời giải; kiểm tra trên test mẫu và test của lỗi 1.
+
+**Bài tập về nhà:** Planets Cycles, Badge, Teleporter (ABC 167 D).
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Phản ví dụ: điền bảng theo từng đỉnh và xem nó hỏng; so sánh với LCA trên cây.
+7. (15 phút) Rùa và thỏ của Floyd với trình mô phỏng thứ hai; chứng minh pha 2.
+8. (10 phút) Planets Cycles với đường đi tường minh; thảo luận vì sao đệ quy nguy hiểm.
+9. (10 phút) Stress test: cài lỗi `LOG = 29`, chạy bộ kiểm thử trực tiếp.
+
+**Ví dụ trên bảng:** đồ thị `next = [1, 2, 3, 4, 5, 6, 2, 1]`, bảng nhảy của nó (4 × 8), và truy vấn $7, 11 = 8 + 2 + 1$.
+
+**Câu hỏi gợi mở:** "Một thành phần có thể có hai chu trình không?", "Vì sao không thể điền bảng từng đỉnh một?", "Cần bao nhiêu mức cho $k \le 10^9$ khi chỉ có 5 hành tinh?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (số mức theo `n`), 2 (thứ tự điền), 4 (dữ liệu vào đánh số từ 1), và bẫy đệ quy của Planets Cycles.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- A. Laaksonen, *Competitive Programmer's Handbook* (2018), chương 16 "Directed graphs": đồ thị kế tiếp, đỉnh kế bằng nhân đôi, phát hiện chu trình của Floyd.
+- [USACO Guide: Functional Graphs](https://usaco.guide/silver/func-graphs) (Silver): cấu trúc hình chữ rho, thuật toán Floyd, Planets Cycles.
+- [CP-Algorithms: Floyd's Linked List Cycle Finding Algorithm](https://cp-algorithms.com/others/tortoise_and_hare.html): pha 1–3 và chứng minh.
+- [VNOI Wiki: Lowest Common Ancestor (LCA) - Binary Lifting](https://wiki.vnoi.info/algo/data-structures/lca-binlift): tổ tiên thứ k bằng nhân đôi, `up[u][j] = up[up[u][j-1]][j-1]`, dựng theo từng mức.
+- D. E. Knuth, *The Art of Computer Programming*, tập 2, §3.1, bài tập 6 (phương pháp của Floyd); R. P. Brent, *An improved Monte Carlo factorization algorithm*, BIT 20 (1980).
+
+**Tài liệu trong repo:**
+
+- Template: [functional-graph.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/functional-graph.cpp) và stress test của nó.
+- [Bài ghi chú Planets Queries I](../../../practice/ladders/graphs/functional-graphs/planetsqueriesi/), [Bài ghi chú Planets Cycles](../../../practice/ladders/graphs/functional-graphs/planetscycles/), [Lộ trình luyện tập đồ thị hàm](../../../practice/ladders/graphs/functional-graphs/).
+- [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+
+**Học gì tiếp theo:** [LCA](../lca/) (cùng bảng nhảy trên cây, cộng độ sâu), rồi [SCC / Toposort](../scc-toposort/) (đồ thị có hướng tổng quát, nơi một đỉnh có nhiều cạnh ra).

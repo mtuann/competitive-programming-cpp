@@ -1,0 +1,740 @@
+---
+title: "Functional Graphs"
+description: "Graphs where every vertex has exactly one outgoing edge: each component is a cycle with trees hanging into it (the rho shape). Answer k-th successor queries by binary lifting, find the tail and cycle of a walk with Floyd's tortoise and hare or Brent's algorithm, and compute the tail and cycle of every vertex in linear time."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 85
+prerequisites:
+  - topics/graphs/bfs-dfs
+  - topics/foundations/bit-tricks
+related:
+  - topics/data-structures/sparse-table
+  - topics/graphs/lca
+  - topics/graphs/trees
+  - topics/graphs/scc-toposort
+  - topics/math/pollard-rho
+  - topics/math/linear-recurrence
+templates:
+  - templates/graphs/functional-graph.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W6 of the content revision plan: functional / successor graphs, k-th successor, Floyd cycle finding, cycle plus tail). Scope covered: the rho structure with its proof (one cycle per component, every walk ends in it), the k-th successor by binary lifting with the doubling proof and the fill-order counterexample, Floyd's tortoise and hare with a full proof and the exact number of calls, Brent's algorithm, the tail / cycle / entry of every vertex in O(n) without recursion (CSES 1751), O(1)-per-query k-th successor from the rho decomposition, huge k, aggregates along the walk, distance from a to b, implicit functional graphs (x -> f(x)). Figures: all from viz/functional-graphs/figures.ts and functional-graphs.ts (vitest checks every printed number, the model against brute force on random graphs, both players). Figure plan: overview yes (GraphView of the rho with tail+cycle under every vertex), step figures 5 (4 dp-table frames of the jump table and the query, 1 GraphView of the query path), counterexample figure yes (dp-table state of the vertex-by-vertex fill), visualizer yes: JumpTableViz (dp-table engine, builds Jumps and answers one query; input editor) in the core, FloydViz (graph-algo engine running floyd_cycle) in Going Deeper. Kits: planetsqueriesi (8 edge cases; injected LOG = 29 caught by edge case 4), planetscycles (8 edge cases; injected missing path.resize caught by edge case 1); templates/graphs/functional-graph.test.cpp (k-th successor up to 1e18, Floyd and Brent vs a plain walk with exact call counts, rho_shape on a 2e5 path). Engine limitation: graph-algo rejects self-loops (u-u), so FloydViz cannot show a functional graph with a self-loop; the random input avoids them. VNOJ: none: data/vnoj-index.json has no problem on successor graphs or cycle finding (the VNOI binary lifting article lists only tree problems: PWALK, FSELECT, HBTLCA, which belong to LCA). Open questions: CSES statements were written from memory (k may be 0 in 1750; sample checked by the kit); should the LCA page link here for binary lifting on non-tree graphs (not edited: outside this task)?"
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import JumpTableViz from '~/components/viz/functional-graphs/JumpTableViz.svelte';
+import FloydViz from '~/components/viz/functional-graphs/FloydViz.svelte';
+import { collect } from '~/components/viz/kit/types';
+import { EXAMPLE_NEXT, floydDef, jumpMessages, jumpSteps, wrongOrderState } from '~/components/viz/functional-graphs/functional-graphs';
+import { cycleFinding, overview, queryOnGraph, workedSteps } from '~/components/viz/functional-graphs/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('en');
+export const qg = queryOnGraph('en');
+export const ws = workedSteps();
+export const cf = cycleFinding();
+export const W = collect(jumpSteps(EXAMPLE_NEXT, 7, 11, 'en'));
+export const bad = wrongOrderState(EXAMPLE_NEXT, 4, 'en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+In a **functional graph** every vertex has exactly one outgoing edge: "teleport to", "pass the ball to", "the next state of
+the machine". Such a graph cannot branch, so every walk is forced, and every walk ends by going round a cycle forever.
+This page shows what these graphs look like, how to jump $10^9$ steps ahead in 30 table look-ups, and how to find the
+cycle a walk falls into.
+
+## At A Glance
+
+- **Use when:** each object points to exactly one object (an array `next[v]`, `t[i]`, `p[i]`, `a[i]` with values in `1..n`), and you are asked where you are after `k` steps with `k` up to $10^9$ or $10^{18}$, when a walk first repeats, how many distinct objects a walk visits, or how long the cycle of a state machine is. Statement phrases: "each planet has a teleporter to planet $t_i$", "student $i$ points to student $p_i$", "after $k$ seconds / moves / applications of the operation", "until a position repeats", "the sequence $x_{i+1} = f(x_i)$".
+- **Do not use when:**
+  - a vertex can have several outgoing edges: walks branch, there is no single "k-th successor"; use [BFS / DFS](../bfs-dfs/) or strongly connected components ([SCC / Toposort](../scc-toposort/));
+  - the graph is a rooted tree and you need common ancestors: the same jump table plus depths is [LCA](../lca/);
+  - the successors change between queries (a teleporter is moved): the table must be rebuilt; split into blocks with [Sqrt Decomposition](../../data-structures/sqrt-decomposition/) (CF 13E *Holes*) or use a link-cut tree;
+  - there is one query with a small `k`: just walk `k` steps.
+- **Key idea:** store `up[j][v]`, the vertex $2^j$ steps after `v`; then `up[j][v] = up[j-1][up[j-1][v]]`, and a jump of `k` steps is one jump per set bit of `k`. Structurally, each component is one cycle with trees hanging into it, so a walk is a **tail** of `mu` vertices followed by a **cycle** of `lambda` vertices.
+- **Complexity:** $O(n \log K)$ time and memory to build the table for steps up to $K$, then $O(\log K)$ time per query; for CSES *Planets Queries I* that is 30 levels and 24 MB of memory ([numbers](#how-far-it-scales)). The tail and cycle of every vertex take $O(n)$ time and memory; Floyd's cycle finding takes $O(\mu + \lambda)$ time and $O(1)$ memory.
+- **Template:** [functional-graph.cpp](#the-template): `Jumps` (k-th successor), `floyd_cycle`, `brent_cycle`, `rho_shape` (tail, cycle and entry of every vertex), all stress-tested.
+- **Main trap:** too few levels (they depend on the largest `k`, not on `n`), and filling the table in the wrong order ([Common Mistakes](#common-mistakes) 1 and 2).
+- **After this page you can:**
+  1. explain and prove why every component of a functional graph is one cycle with in-trees (the rho shape);
+  2. build a jump table, prove the doubling rule, and answer k-th successor queries (the motivating problem);
+  3. stress-test a k-th successor solution against a walk with cycle skipping;
+  4. (Going Deeper) find the tail and cycle of a walk in $O(1)$ memory with Floyd's or Brent's algorithm, and the tail and cycle of every vertex in $O(n)$.
+
+## Before You Start
+
+- **Directed graphs and walks** ([BFS / DFS](../bfs-dfs/)): vertices, directed edges `u → v`, adjacency, a walk that follows edges. Here the adjacency is a single array `next[v]`.
+- **Binary representation** ([Bit Tricks](../../foundations/bit-tricks/)): every $k \ge 0$ is a sum of distinct powers of two; `k >> j & 1` reads bit `j`; `1LL << j` for $j \ge 31$.
+- **Pigeonhole principle:** among $n + 1$ vertices of a walk in a graph with $n$ vertices, two are equal.
+- **Iterative loops instead of recursion** ([C++ For Contests](../../foundations/cpp-language/)): a recursive walk of depth $2 \cdot 10^5$ can overflow the stack.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Write $11$ as a sum of powers of two. Which bits of `11` are set?
+2. Why does `1 << 40` misbehave, and what do you write instead?
+3. A walk in a graph with 8 vertices has taken 8 steps (9 vertices visited, counting the start). Must some vertex have repeated?
+
+<Hint title="Answers">
+1. $11 = 8 + 2 + 1$, bits 0, 1 and 3 ([Bit Tricks](../../foundations/bit-tricks/)).
+2. `1` is an `int` (32 bits), so shifting by 40 is undefined behaviour; write `1LL << 40` ([Bit Tricks](../../foundations/bit-tricks/)).
+3. Yes: 9 visits, 8 vertices, pigeonhole.
+</Hint>
+
+**Key terms**
+
+- **functional graph (successor graph):** a directed graph where every vertex has out-degree exactly 1; `next[v]` is the successor of `v`. Self-loops `next[v] = v` are allowed.
+- **k-th successor:** $\mathrm{next}^k(v)$, the vertex reached from `v` after `k` steps ($\mathrm{next}^0(v) = v$).
+- **tail and cycle (rho shape):** the walk from `v` visits `mu` vertices that are not on a cycle (the tail), then a cycle of `lambda` vertices forever; its picture looks like the Greek letter ρ.
+- **cycle entry:** the first vertex of the walk that lies on the cycle, $\mathrm{next}^{\mu}(v)$.
+- **in-tree:** the vertices whose walks enter the cycle at the same cycle vertex, with their edges; edges point toward the cycle.
+- **binary lifting (doubling):** precomputing jumps of length $1, 2, 4, \dots, 2^j$ so any jump is a few table look-ups.
+- **jump table:** `up[j][v]` $= \mathrm{next}^{2^j}(v)$.
+
+## Motivating Problem: Planets Queries I
+
+> There are $n$ planets, and planet $i$ has one teleporter to planet $t_i$ (possibly $t_i = i$). Answer $q$ queries: starting on planet $x$
+> and using $k$ teleporters in a row, which planet do you reach?
+> Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le t_i \le n$, $0 \le k \le 10^9$.
+
+This is CSES [1750 Planets Queries I](https://cses.fi/problemset/task/1750).
+
+**Input:** `n q`, then $t_1, \dots, t_n$, then `q` lines `x k`. **Output:** one planet per query.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 3`<br />`2 1 1 4`<br />`1 2`<br />`3 4`<br />`4 1` | `1`<br />`2`<br />`4` |
+
+The second query by hand: from planet 3 the teleporters lead $3 \to 1 \to 2 \to 1 \to 2$, so after $k = 4$ steps you are on planet 2.
+Planet 4 teleports to itself, so the third answer is 4 whatever `k` is.
+
+## From Brute Force To The Idea
+
+### What These Graphs Look Like
+
+Start anywhere and follow the only edge again and again. With $n$ vertices, some vertex repeats within $n$ steps (pigeonhole), and
+from the first repeat on the walk goes round the same **cycle** forever. So every walk is a tail of $\mu$ new vertices, then a cycle of
+$\lambda$ vertices: in the notation $x_0 = v$, $x_{i+1} = \mathrm{next}(x_i)$,
+
+$$
+x_{i + \lambda} = x_i \quad \text{for every } i \ge \mu .
+$$
+
+The whole graph is a set of components; each one is a single cycle with trees hanging into it (proved in [Why It Works](#why-it-works)).
+
+<GraphView nodes={ov.nodes} edges={ov.edges} directed autoBend title={ov.title} height={260} />
+<Legend lang="en" items={ov.legend} />
+
+What to notice: the walk from 0 is $0 \to 1 \to 2$ (tail, $\mu = 2$) and then the cycle $2 \to 3 \to 4 \to 5 \to 6 \to 2$ ($\lambda = 5$).
+Vertex 7 joins the tail at 1. The label under each vertex is *tail + cycle*: the number of distinct vertices its walk visits.
+
+### Brute Force
+
+- **Walk `k` steps per query:** $O(k)$ each, up to $10^9$ steps per query.
+- **Walk until a vertex repeats, then skip whole turns:** record when each vertex was first seen; at the first repeat the period is
+  known, so the remaining steps are taken modulo $\lambda$. That is $O(n)$ per query, $O(qn)$ in total. Correct, but still too slow
+  ([numbers below](#how-far-it-scales)). It is the brute force of this page's [test kit](#generate-tests-and-compare).
+
+### The Observation: Jumps Of Doubling Length Compose
+
+If you know, for every vertex, where a jump of $2^{j-1}$ steps lands, then a jump of $2^j$ steps is two such jumps:
+
+$$
+\mathrm{up}[j][v] = \mathrm{up}[j-1]\big[\,\mathrm{up}[j-1][v]\,\big].
+$$
+
+Row 0 is `next` itself, and each new row costs $O(n)$. A query $(x, k)$ writes $k$ in binary and takes the jump of every set bit:
+$11 = 8 + 2 + 1$ is three look-ups instead of eleven steps. This is **binary lifting**, the same doubling as in a
+[sparse table](../../data-structures/sparse-table/).
+
+### How Far It Scales
+
+Let $K$ be the largest `k` asked. The table needs $L = \lfloor \log_2 K \rfloor + 1$ levels (bits $0..L-1$): $L = 30$ for $K = 10^9$
+(because $2^{29} \lt 10^9 \lt 2^{30}$) and $L = 60$ for $K = 10^{18}$.
+
+| method | build | per query | total for $n = q = 2 \cdot 10^5$, $K = 10^9$ | in 1 s? |
+| --- | --- | --- | --- | --- |
+| walk `k` steps | – | $O(k)$ | $q \cdot K = 2 \cdot 10^{14}$ | no |
+| walk until a repeat, skip turns | – | $O(n)$ | $q \cdot n = 4 \cdot 10^{10}$ | no |
+| binary lifting | $n \cdot L = 6 \cdot 10^6$ | $L = 30$ | $6 \cdot 10^6 + 6 \cdot 10^6$ | yes |
+
+**Memory.** The table holds $L \cdot n$ vertex numbers. As `int` (4 bytes): $30 \cdot 2 \cdot 10^5 \cdot 4 = 2.4 \cdot 10^7$ bytes (24 MB)
+for $K = 10^9$, and $4.8 \cdot 10^7$ bytes (48 MB) for $K = 10^{18}$; storing vertices as `long long` would double that to 96 MB for nothing.
+All of these fit a 256 MB limit. The build and the queries are loops, so there is no recursion and no stack to worry about.
+
+## Worked Example, Step By Step
+
+Take the graph of the overview, `next = [1, 2, 3, 4, 5, 6, 2, 1]` (vertices $0..7$), and the query $x = 7$, $k = 11$. Four levels are
+enough for $k \le 15$. Rows of the table are `j`, columns are vertices `v`.
+
+<DpTableFigure steps={W} at={0} messages={jumpMessages} lang="en" legend={[{ mark: 'range', label: 'row 0 = next' }]} />
+
+What to notice: row 0 is copied from `next`; nothing is computed yet.
+
+<DpTableFigure steps={W} at={ws.row1} messages={jumpMessages} lang="en" />
+
+What to notice: the last cell of row 1 reads two cells of row 0: `up[0][7] = 1`, then `up[0][1] = 2`. Row 1 is now
+`2 3 4 5 6 2 3 2`, the vertex two steps after each column.
+
+<DpTableFigure steps={W} at={ws.full} messages={jumpMessages} lang="en" />
+
+What to notice: row 3 holds 8-step jumps. On the cycle of length 5, eight steps are three steps forward, so `up[3][2] = 5`.
+The table has $4 \cdot 8 = 32$ cells, each computed with two look-ups.
+
+<DpTableFigure steps={W} at={ws.last} messages={jumpMessages} lang="en" />
+
+What to notice: $11 = 1011_2$. The query jumps 1 step with `up[0][7] = 1`, 2 steps with `up[1][1] = 3`, skips bit 2, and jumps
+8 steps with `up[3][3] = 6`. Three look-ups give 6.
+
+<GraphView nodes={qg.nodes} edges={qg.edges} directed autoBend title={qg.title} height={260} />
+<Legend lang="en" items={qg.legend} />
+
+What to notice: the dashed arrows are the three jumps $7 \to 1 \to 3 \to 6$ on the real graph. The walk $7, 1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6$
+confirms that step 11 is vertex 6.
+
+## Guided Exercise
+
+The visualizer runs the template's `Jumps` on a graph you type (`next[0..n-1]`, then `; x k`). It opens on the worked example.
+
+1. Step through the build. Before the step that fills `up[2][3]`, predict its value from row 1, then check.
+2. Type `1 2 3 4 5 6 2 1 ; 0 15` and press Run. How many jumps does the query take, and where does it end?
+3. Type `1 0 3 2 2 ; 4 9`. Describe the graph (which vertices are on cycles?), then predict the answer before running it.
+4. Type `1 2 0 3 ; 0 15` (a cycle of length 3 and a self-loop). Before running, say which rows of the table are equal, and why.
+
+<JumpTableViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`up[2][3] = up[1][up[1][3]] = up[1][5] = 2`: four steps from 3 are $4, 5, 6, 2$.
+</Hint>
+
+<Hint title="Check 2">
+$15 = 1111_2$, four jumps: $0 \to 1 \to 3 \to 2 \to 5$ (lengths 1, 2, 4, 8). The walk has a tail of 2 and a cycle of 5, and
+$15 = 2 + 13$ with $13 \bmod 5 = 3$, so the answer is 3 steps after the entry 2: vertex 5.
+</Hint>
+
+<Hint title="Check 3">
+Two cycles of length 2 ($0 \leftrightarrow 1$ and $2 \leftrightarrow 3$), and vertex 4 hangs into the second one. $9 = 1001_2$: jump 1 to vertex 2, then
+8 steps on a cycle of length 2 changes nothing: the answer is 2.
+</Hint>
+
+<Hint title="Check 4">
+On a cycle of length 3, a jump of $2^j$ steps is a jump of $2^j \bmod 3$ steps: $1, 2, 1, 2$ for $j = 0..3$. So row 2 equals row 0 and row 3 equals row 1
+(vertex 3 is a self-loop and stays 3 in every row). The query: $15 \bmod 3 = 0$, so the answer is 0 itself, after four jumps.
+</Hint>
+
+## Why It Works
+
+### The Rho Shape
+
+> **Lemma 1.** Every weakly connected component of a functional graph contains exactly one directed cycle, and the walk from every vertex
+> of the component reaches it.
+
+*Proof.* A component with $c$ vertices has exactly $c$ edges (one out-edge per vertex). Ignoring directions, a connected graph with $c$
+vertices needs $c - 1$ edges to be a tree, so it has exactly one cycle (a self-loop or two opposite edges count as a cycle). The walk from any vertex
+must repeat a vertex within $c$ steps (pigeonhole), and from that repeat on it follows a directed cycle; that cycle is the only cycle of the
+component. ∎
+
+So every walk is a tail of $\mu \ge 0$ vertices and then a cycle of $\lambda \ge 1$ vertices, with $\mu + \lambda \le n$, and
+$\mathrm{next}^k(v) = \mathrm{next}^{\mu + (k - \mu) \bmod \lambda}(v)$ for $k \ge \mu$.
+
+### The Doubling Lemma
+
+> **Lemma 2.** After the build, $\mathrm{up}[j][v] = \mathrm{next}^{2^j}(v)$ for every level $j$ and vertex $v$.
+
+*Proof by induction on $j$.* For $j = 0$, row 0 is `next`. Assume row $j - 1$ is complete and correct **for every vertex**. Then
+$\mathrm{up}[j-1][\mathrm{up}[j-1][v]] = \mathrm{next}^{2^{j-1}}(\mathrm{next}^{2^{j-1}}(v)) = \mathrm{next}^{2^j}(v)$. The build finishes row $j - 1$
+before it starts row $j$ (the outer loop runs over $j$), so the hypothesis holds. ∎
+
+> **Lemma 3.** `kth(v, k)` returns $\mathrm{next}^k(v)$ for $0 \le k \lt 2^L$.
+
+*Proof.* Write $k = 2^{j_1} + \dots + 2^{j_r}$ with distinct bits. Powers of one function commute and add:
+$\mathrm{next}^{a} \circ \mathrm{next}^{b} = \mathrm{next}^{a+b}$. The loop applies $\mathrm{next}^{2^{j}}$ once for every set bit, in any order, so the
+result is $\mathrm{next}^{k}(v)$. The loop stops when `k` becomes 0, after at most $L$ rounds. ∎
+
+### Counterexample: Filling The Table Vertex By Vertex
+
+The induction needs the **whole** row $j - 1$ before row $j$. Swap the loops (`for v` outside, `for j` inside, with the empty table
+filled with 0):
+
+<DpTableFigure state={bad} lang="en" caption="for v: for j: up[j][v] = up[j-1][up[j-1][v]] on the worked example" />
+
+What to notice: `up[2][0]` needs `up[1][2]`, but vertex 2 has not been processed yet, so the cell reads 0 and gets 0 instead of 4. The error spreads:
+12 of the 24 computed cells end up wrong. On a rooted tree this order works if parents come first (the [LCA](../lca/) page fills each
+vertex during a DFS); a cycle has no "successor first" order, so in a functional graph only the level-by-level order is safe.
+
+## Implementation
+
+### The Template
+
+The file from `templates/`, compiled with sanitizers and checked against a plain walk on random functional graphs (random successors,
+permutations, paths into self-loops), with `k` up to $10^{18}$.
+
+<CodeFromFile path="templates/graphs/functional-graph.cpp" mark="30-38,40-44" />
+
+- **Lines 30–38, the build:** `levels` is the bit length of `max_k`, so every `k ≤ max_k` fits in bits $0..L-1$. Row 0 is copied from `next`; then the
+  outer loop over `j` fills complete rows ([Lemma 2](#the-doubling-lemma) and its [counterexample](#counterexample-filling-the-table-vertex-by-vertex)).
+- **Lines 40–44, the query:** read the bits of `k` from the lowest; each set bit is one look-up ([Lemma 3](#the-doubling-lemma)). `k` is `long long`, so the same code handles $10^{18}$.
+- `up[j]` is one row per level (`vector<vector<int>>`, $L$ rows of $n$ ints): the build sweeps one row at a time.
+- The other functions (`floyd_cycle`, `brent_cycle`, `rho_shape`) are explained in [Variants](#variants).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.cpp" mark="21-28,30-38" />
+
+- **Lines 21–28:** 30 levels because $k \le 10^9 \lt 2^{30}$; planets are read 1-based and stored 0-based.
+- **Lines 30–38:** each query tests the 30 bits of `k` with `k >> j & 1` and prints the planet 1-based again.
+- Time: $6 \cdot 10^6$ look-ups for the build and at most as many for the queries; memory 24 MB ([How Far It Scales](#how-far-it-scales)).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. The mistakes of cycle finding and of the per-vertex tail and cycle are next to those [variants](#variants).
+
+**1. Levels counted from `n` instead of from `k`.**
+
+```cpp
+const int LOG = 18;                 // WRONG: 2^18 > n = 2e5, but k goes up to 1e9
+```
+
+On a tree, depths are below $n$, so $\log_2 n$ levels suffice; here `k` does not depend on `n`. Test: `3 1`, `2 3 1`, `1 262144`.
+Expected `2` ($2^{18} \bmod 3 = 1$); the wrong table skips bit 18 and prints `1`. Fix: levels from the largest `k` (30 for $10^9$, 60 for $10^{18}$).
+
+**2. Filling the table vertex by vertex.**
+
+```cpp
+for (int v = 0; v < n; ++v)          // WRONG order
+    for (int j = 1; j < LOG; ++j) up[j][v] = up[j - 1][up[j - 1][v]];
+```
+
+Test: the worked example, query `0 4` (0-based): expected 4, the wrong table gives 0 ([counterexample](#counterexample-filling-the-table-vertex-by-vertex)). Fix: `j` outside, `v` inside.
+
+**3. Shifting an `int` past 31 bits.**
+
+```cpp
+int k; ...; if (k & (1 << j)) ...   // WRONG when k can exceed 2^31 - 1 or j >= 31
+```
+
+Test: $k = 10^{18}$ on a cycle of length 3 ($10^{18} \bmod 3 = 1$): `int k` cannot even read it. Fix: `long long k` and `k >> j & 1` (or `1LL << j`).
+
+**4. Using the 1-based input as an index.**
+
+```cpp
+cin >> up[0][v];                     // WRONG: t_i is 1..n, the table is 0-based
+```
+
+Test: `1 1`, `1`, `1 5`: `up[0][0] = 1` is outside a table of one column (the sanitizer reports it, a contest judge may print garbage). Fix: `--up[0][v]` after reading, and `+ 1` when printing.
+
+**5. A table of `long long`.** Vertices fit in `int`. With 60 levels and $2 \cdot 10^5$ vertices, `long long up[60][200000]` takes 96 MB instead of 48 MB;
+two such tables (for example values and sums along the walk) already use 192 MB of a 256 MB limit. Test: compile and compare `sizeof(up)`. Fix: `int` for vertices, `long long` only for sums.
+
+## Generate Tests And Compare
+
+A wrong number of levels or a wrong fill order still passes the sample (all its `k` are small), so compare with a brute force.
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Planets Queries I (motivating) | walk until a planet repeats, then skip whole turns of the cycle: $O(n)$ per query | 8 (listed below) |
+| [Planets Cycles](#tail-and-cycle-of-every-vertex) | a fresh "seen" array per start, count steps until a repeat: $O(n^2)$ | 8 |
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.gen.cpp" mark="8-16" />
+
+The marked lines are the edge list: a single self-loop with $k = 0$ and $k = 10^9$, $k = 0$ elsewhere, all self-loops, a cycle with $k$ a multiple of its length,
+a path into a self-loop with $k$ around the tail length, the worked example, $k$ near $2^{29}$ and $2^{30}$ (the top level), and a 2-cycle with odd and even $k$.
+Small inputs have $n, q \le 8$ with $k \le 20$, or $k \le 10^9$ in one test of three. Max inputs have $n = q = 2 \cdot 10^5$ in four shapes: random teleporters,
+one big cycle, a path of $n - 1$ planets into a self-loop, and a star into planet 1 with $k = 10^9$ everywhere.
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetsqueriesi.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh planetsqueriesi 500` in `solutions/graphs/functional-graphs` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/functional-graphs --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose, it caught `LOG = 29` ([mistake 1](#common-mistakes); edge case 4, where $k = 999999995$ needs bit 29)
+and, in Planets Cycles, a cycle whose vertices were also counted as tail vertices (the `path.resize` line removed; edge case 1, a single self-loop).
+
+**When a functional-graph test fails,** print the walk from the failing `x` for $2n$ steps and its tail and cycle length; then print the
+jumps the query took (`j`, from, to). The first jump that lands on the wrong vertex points at the wrong row of the table.
+
+**Edge-case checklist for functional graphs:**
+
+- self-loops (`t_i = i`), all vertices self-loops, $n = 1$;
+- `k = 0` (the answer is the start);
+- one cycle through all vertices (no tails); a permutation (only cycles);
+- a path of length $n - 1$ into a self-loop (the longest tail, and the deepest recursion if you recurse);
+- `k` smaller than, equal to and larger than the tail; `k` a multiple of the cycle length;
+- `k` using the highest level ($2^{29} \le k \le 10^9$), and $k$ up to $10^{18}$ if the problem allows it.
+
+The generators cover the first five items; $k$ up to $10^{18}$ is in the template's own test (`templates/graphs/functional-graph.test.cpp`).
+
+## Going Deeper
+
+Everything above is the core: the structure of functional graphs and k-th successor queries. This layer covers cycle finding with
+constant memory (Floyd, Brent), the tail and cycle of every vertex, faster and bigger versions of the k-th successor, values along the
+walk, and functional graphs that are never stored.
+
+## Variants
+
+### Floyd's Tortoise And Hare
+
+When the graph is **implicit** ($x \to f(x)$ on $10^{18}$ possible states, a pseudo-random generator, $x^2 + c \bmod m$), you cannot
+store a "seen" array. Floyd's algorithm finds $\mu$ and $\lambda$ of the walk from $x_0$ with two pointers and $O(1)$ memory.
+The code is `floyd_cycle` in the [template](#the-template) (lines 48–57); the visualizer below shows it in its code panel.
+
+- **Phase 1:** the tortoise `t` moves one step per round, the hare `h` two. After round $i$, $t = x_i$ and $h = x_{2i}$.
+- **Phase 2:** the tortoise restarts at $x_0$; both move one step until they meet. The number of steps is $\mu$, the meeting point the entry.
+- **Phase 3:** walk once around the cycle from the entry to count $\lambda$.
+
+*Proof.* (1) $x_i = x_{2i}$ holds exactly when $x_i$ is on the cycle ($i \ge \mu$) and $\lambda$ divides $2i - i = i$. The first such $i \ge 1$
+is the smallest multiple of $\lambda$ that is at least $\max(\mu, 1)$, so phase 1 ends after $i \le \mu + \lambda$ rounds. (2) In phase 2, after $s$ steps
+the tortoise is at $x_s$ and the hare at $x_{i+s}$. For $s = \mu$ both are on the cycle and $i + s \equiv s \pmod{\lambda}$, so they are equal;
+for $s \lt \mu$ the tortoise is still on the tail while the hare is on the cycle, so they differ. They first meet at $x_\mu$, the entry. (3) is a walk around one cycle. ∎
+
+Cost: phase 1 makes $3i$ calls of `f`, phase 2 makes $2\mu$, phase 3 makes $\lambda$. On the worked example from $x_0 = 0$ the pointers are at
+$(1, 2), (2, 4), (3, 6), (4, 3), (5, 5)$: they meet at 5 after $i = 5$ rounds, phase 2 finds the entry 2 with $\mu = 2$, phase 3 counts $\lambda = 5$,
+24 calls in total.
+
+<FloydViz client:visible lang="en" />
+
+<GraphAlgoFrame def={floydDef} step={cf.meetStep} lang="en" />
+
+What to notice: the meeting point (5) is **not** the cycle entry (2). Phase 2 is needed because the meeting point is $i$ steps into the walk,
+and only "$i$ is a multiple of $\lambda$" is known.
+
+**Pitfall: testing before moving.** `t = h = x0; while (t != h) ...` never runs. Start with one and two steps taken, as the template does.
+
+**Pitfall: a hare of speed 3.** The meeting condition becomes "$\lambda$ divides $2i$", so $i$ may be half a cycle off and phase 2 no longer stops at the entry.
+Speed 2 is what makes $i$ a multiple of $\lambda$.
+
+### Brent's Algorithm
+
+Brent keeps the tortoise still and lets the hare run windows of length $1, 2, 4, \dots$; at the end of each window the tortoise jumps to the hare.
+When the hare meets the tortoise, the number of steps in the current window is $\lambda$ directly. Then $\mu$ comes from two pointers $\lambda$ apart.
+
+<CodeFromFile path="templates/graphs/functional-graph.cpp" mark="61-77" />
+
+*Why it works.* The tortoise sits at positions $T = 0, 1, 3, 7, \dots, 2^p - 1$; in its window the hare visits positions $T + s$ for $s = 1, \dots, 2^p$, and
+`lambda` holds $s$. The hare meets the tortoise exactly when $x_{T+s} = x_T$, that is when $T \ge \mu$ (the tortoise is on the cycle) and $\lambda$ divides $s$.
+So the first meeting happens in the first window with $T \ge \mu$ and $2^p \ge \lambda$, at $s = \lambda$, the smallest positive multiple: `lambda` is the cycle length.
+The second part is phase 2 of Floyd with the gap fixed at $\lambda$: two pointers $\lambda$ apart first coincide at $x_\mu$.
+
+Cost: each `f` call moves only the hare, so the first part takes fewer than $2P$ calls for the first power of two $P$ with $P \ge \lambda$ and $P \gt \mu$
+(the template's test checks this bound). On the worked example Brent makes 21 calls against Floyd's 24; Brent (1980) reports about 36% fewer calls on average.
+
+**Pitfall:** Brent's $\lambda$ is valid only at the moment of the meeting; resetting `lambda = 0` at the start of a window is part of the algorithm, not a bug.
+
+### Tail And Cycle Of Every Vertex
+
+CSES [1751 Planets Cycles](https://cses.fi/problemset/task/1751): for **every** planet, how many teleports until you reach a planet already visited?
+The walk from $v$ visits $\mathrm{tail}[v] + \mathrm{cyc}[v]$ distinct planets, and the next teleport repeats one, so that sum is the answer.
+Sample: `5`, `2 4 3 1 4` gives `3 3 1 3 4`.
+
+Running Floyd from every vertex costs $O(n^2)$. Instead, walk from each unvisited vertex and keep the current path:
+
+<CodeFromFile path="solutions/graphs/functional-graphs/planetscycles.cpp" mark="25-44" />
+
+- **Lines 29–34:** walk until a vertex is no longer new. If it is on the current path (state 1), the walk closed a **new** cycle: the path from it to the end is the cycle (lines 35–39).
+- **Lines 40–43:** every remaining path vertex is one step further from a finished vertex: `tail[u] = tail[next[u]] + 1`, same cycle length.
+- Each vertex enters the path once: $O(n)$ time, $O(n)$ memory, no recursion. The template's `rho_shape` does the same and also returns the entry of every vertex.
+
+**Pitfall: recursion.** A recursive "visit next, then fill me" is natural, but a path of $2 \cdot 10^5$ vertices into a self-loop needs that many stack
+frames; the generator's max shape 2 is exactly that input. Keep the explicit path.
+
+**Pitfall: forgetting to cut the cycle off the path.** Without `path.resize(pos[v])`, the cycle vertices are processed again as tail vertices and
+get $\mathrm{tail} = 1$ or more (the injected bug of [What the kit caught](#generate-tests-and-compare)).
+
+### k-th Successor In Constant Time Per Query
+
+With the rho decomposition of the whole graph, a query $(v, k)$ splits in two:
+
+- $k \ge \mathrm{tail}[v]$: the answer is on the cycle of $v$. Number the cycle vertices $0..\lambda - 1$ in walk order; the answer is the vertex at
+  position $(\mathrm{pos}(\mathrm{entry}[v]) + k - \mathrm{tail}[v]) \bmod \lambda$.
+- $k \lt \mathrm{tail}[v]$: the answer is the $k$-th ancestor of $v$ in its in-tree. Offline, a DFS over the in-trees with the current root path on a stack
+  answers it as `stack[depth - k]`.
+
+That is $O(n + q)$ time and $O(n)$ memory, against $O((n + q) \log K)$ and $O(n \log K)$ for the table. It needs more code; the table is the safer contest choice
+unless memory is tight.
+
+**Pitfall:** the in-tree part must not use the cycle formula; a vertex with $k \lt \mathrm{tail}$ has not reached the cycle yet.
+
+### Huge `k`
+
+For $k \le 10^{18}$, either build 60 levels (48 MB of `int`, [mistake 5](#common-mistakes) for the type) or reduce `k` first with the rho shape:
+$k' = \mathrm{tail} + (k - \mathrm{tail}) \bmod \lambda$ when $k \ge \mathrm{tail}$, which is below $n$ (it is less than $\mathrm{tail} + \lambda \le n$), so 18 levels suffice for $n = 2 \cdot 10^5$.
+AtCoder [ABC 167 D Teleporter](https://atcoder.jp/contests/abc167/tasks/abc167_d) ($K \le 10^{18}$, one query) only needs that reduction.
+
+**Pitfall:** `(k - tail) % lambda` with `k < tail` is negative in C++; handle that case first.
+
+### Values Along The Walk
+
+Codeforces [702E Analysis of Pathes in Functional Graph](https://codeforces.com/problemset/problem/702/E): every edge has a weight; for every vertex,
+output the sum and the minimum of the weights of the first $k$ edges ($k \le 10^{10}$). Store, next to `up[j][v]`, the sum and the minimum of the $2^j$
+edges of that jump:
+
+$$
+\begin{aligned}
+\mathrm{sum}[j][v] = {} & \mathrm{sum}[j-1][v] \\
+& + \mathrm{sum}[j-1][\mathrm{up}[j-1][v]],
+\end{aligned}
+$$
+
+and the same with $\min$. Any associative operation works (the jumps are concatenated in walk order). Time $O(n \log K)$; memory three tables
+($2^{33} \lt 10^{10} \lt 2^{34}$, so 34 levels; with $n = 10^5$: 13.6 MB each for `up` and `mn` as `int`, 27.2 MB for `sum` as `long long`).
+
+**Pitfall:** for a non-commutative operation (composition of maps, strings), the bits must be taken in walk order (lowest bit first, as the template does)
+and combined as "earlier jump, then later jump".
+
+### Distance From `a` To `b`
+
+CSES [1160 Planets Queries II](https://cses.fi/problemset/task/1160): the fewest teleports from `a` to `b`, or $-1$. With the rho decomposition:
+if `b` is on the cycle of `a`'s component, the answer is $\mathrm{tail}[a]$ plus the distance along the cycle from $\mathrm{entry}[a]$ to `b`; if `b` is
+on an in-tree, `a` must lie in the subtree of `b` (check with DFS entry and exit times on the in-forest) and the answer is the depth difference; otherwise $-1$.
+
+**Pitfall:** `a` and `b` in different components, or `b` on the tail of another branch: the answer is $-1$ even though both reach the same cycle.
+
+### Implicit Functional Graphs
+
+A sequence defined by $x_{i+1} = f(x_i)$ over a finite set is a walk in a functional graph that is never stored: AtCoder ABC 179 E *Sequence Sum*
+($x_{i+1} = x_i^2 \bmod M$, sum of the first $N \le 10^{10}$ terms), the period of a pseudo-random generator, Pollard's rho factorisation
+([Pollard Rho](../../math/pollard-rho/), $x \to x^2 + c \bmod n$). Use a map of first-seen times when the set is small (at most a few million states),
+Floyd or Brent when it is not.
+
+**Pitfall:** the sum over the walk is tail sum + (number of full cycles) × cycle sum + the sum of a partial cycle; compute the three parts separately.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| many `(x, k)` queries, $k \le 10^9$ or $10^{18}$ | `Jumps` (binary lifting) |
+| the tail and cycle of every vertex | `rho_shape` (iterative, $O(n)$) |
+| one walk on an implicit graph, no memory for "seen" | `floyd_cycle`, or `brent_cycle` for fewer calls of `f` |
+| one walk, the states fit in memory | a first-seen array or map |
+| $k \le 10^{18}$ and memory is tight | reduce `k` with tail and cycle, or the $O(1)$-per-query decomposition |
+| sums / minima along `k` steps | jump table with an aggregate per jump |
+| distance from `a` to `b` | rho decomposition + in-forest entry/exit times |
+
+For situations where this page is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Permutations.** When `next` is a permutation, there are no tails: every vertex is on a cycle, and $\mathrm{next}^k$ is index arithmetic on each cycle in $O(1)$
+  after an $O(n)$ decomposition. Raising a permutation to the power $k$ is the same thing for all vertices at once.
+- **Self-loops.** $\lambda = 1$; every jump from that vertex returns to it. Floyd stops after the first round once the walk reaches it.
+- **Only the levels you need.** Build $\lfloor \log_2 K \rfloor + 1$ levels for the largest `k` actually asked: fewer levels, less memory.
+- **Memory layout.** `up[j][v]` (one row per level) makes the build a sweep over two rows; `up[v][j]` puts the 30 jumps of one vertex together, which can help when
+  queries come from a few vertices. Both are correct; measure if the time limit is tight.
+- **Offline batches.** When all queries share the same `k`, answer them all at once by repeated squaring of the whole array: $O(n \log k)$ time but only two arrays of memory.
+
+## Connections And History
+
+- **Sparse tables.** [Sparse Table](../../data-structures/sparse-table/) uses the same recurrence on intervals: a block of length $2^j$ is two blocks of length $2^{j-1}$.
+  Here the "blocks" are pieces of a walk.
+- **Trees and LCA.** A rooted tree with `parent[root] = root` is a functional graph whose only cycle is the root's self-loop. The k-th ancestor is the k-th successor,
+  and [LCA](../lca/) adds depths to the same table. Trees ([Trees](../trees/)) allow a DFS order with parents first; functional graphs do not, which is why the
+  build must go level by level.
+- **Strongly connected components.** In a functional graph the components of [SCC / Toposort](../scc-toposort/) are the cycles and single tail vertices;
+  the condensation is a forest of in-trees pointing to the cycles.
+- **Powers by squaring.** Binary lifting is exponentiation by squaring applied to the function `next`; [Linear Recurrence](../../math/linear-recurrence/) does the
+  same with matrices.
+- **Pollard's rho.** [Pollard Rho](../../math/pollard-rho/) factorises integers by finding a cycle of $x \to x^2 + c$ modulo an unknown factor with Floyd or Brent; the
+  name comes from the ρ-shaped walk.
+- **History.** Knuth (*The Art of Computer Programming*, Vol. 2, §3.1, exercise 6) attributes the tortoise-and-hare method to Robert W. Floyd; J. M. Pollard used it in
+  his 1975 factorisation method; R. P. Brent, *An improved Monte Carlo factorization algorithm* (BIT 20, 1980), introduced the power-of-two windows. The name "successor graph"
+  and the k-th successor by doubling are standard in Laaksonen's *Competitive Programmer's Handbook* (chapter 16).
+
+## Check Yourself
+
+1. A functional graph has 10 vertices and 4 weakly connected components. How many directed cycles does it have?
+
+<Hint title="Answer">
+Exactly 4, one per component ([Lemma 1](#the-rho-shape)). The number of vertices does not matter.
+</Hint>
+
+2. **Find the bug.** `vector<vector<int>> up(LOG, vector<int>(n)); for (int j = 1; j < LOG; ++j) for (int v = 0; v < n; ++v) up[j][v] = up[j-1][up[j][v]];`
+
+<Hint title="Answer">
+The inner index reads `up[j][v]` (the cell being written, still 0) instead of `up[j-1][v]`. Every cell of row `j` becomes `up[j-1][0]`. The doubling rule is
+`up[j][v] = up[j-1][up[j-1][v]]`.
+</Hint>
+
+3. **Is the invariant still valid?** You remove the condition "out-degree exactly 1" and allow vertices with **no** outgoing edge (`next[v] = -1`). Does the jump table still work?
+
+<Hint title="Answer">
+Not as written: `up[j-1][-1]` reads outside the table. Lemma 2 needs $\mathrm{next}^{2^j}$ to be defined. Fix it with a sink: add a vertex $n$ with
+`next[n] = n` and send every dead end to it; then the graph is functional again and "the walk stopped" is "the answer is $n$".
+</Hint>
+
+4. With $k \le 10^{12}$ and $n = 10^5$, how many levels does the table need, and how much memory as `int`?
+
+<Hint title="Answer">
+$2^{39} \lt 10^{12} \lt 2^{40}$, so 40 levels: $40 \cdot 10^5 \cdot 4 = 1.6 \cdot 10^7$ bytes, 16 MB.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "functional graph" (which tool) or name the better tool.
+
+   - (a) Each of $n$ cells holds an arrow to one neighbouring cell; a robot follows arrows for $10^{15}$ seconds. Where is it?
+   - (b) Each city has several one-way roads; can you get from city 1 to city $n$?
+   - (c) A permutation is applied to an array $k = 10^9$ times. Output the array.
+   - (d) Each employee has one boss (the CEO has none); answer "lowest common boss of $a$ and $b$".
+   - (e) A generator computes $x_{i+1} = (a x_i + c) \bmod 2^{61}$; find the period of the sequence from $x_0$.
+
+<Hint title="Answer">
+(a) Functional graph: k-th successor with 50 levels, or reduce `k` with tail and cycle. (b) Several out-edges: [BFS / DFS](../bfs-dfs/).
+(c) Functional graph (a permutation): decompose into cycles and rotate each in $O(n)$ ([Special Cases](#special-cases-and-optimisations)).
+(d) A tree query: [LCA](../lca/) (same jump table plus depths). (e) Implicit functional graph on $2^{61}$ states: no "seen" array fits, use
+[Floyd or Brent](#floyds-tortoise-and-hare) (and for a full-period linear generator, theory gives the answer directly).
+</Hint>
+
+6. (Going Deeper) Why does phase 2 of Floyd's algorithm stop exactly at the cycle entry and not before?
+
+<Hint title="Answer">
+Before $\mu$ steps the tortoise is still on the tail and the hare is on the cycle, so they cannot be equal; at $\mu$ steps both are on the cycle and the hare is a
+multiple of $\lambda$ ahead, so they coincide ([proof](#floyds-tortoise-and-hare)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating. No VNOJ problem on functional graphs was found in the VNOI Wiki index.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Planets Queries I', url: 'https://cses.fi/problemset/task/1750', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Planets Cycles', url: 'https://cses.fi/problemset/task/1751', note: 'tail + cycle of every vertex, solved in full in Variants (Tail And Cycle Of Every Vertex)' },
+		{ judge: 'Codeforces', name: '1020B - Badge', url: 'https://codeforces.com/problemset/problem/1020/B', rating: 1000, note: 'the first repeated vertex of a walk is the cycle entry (The Rho Shape)' },
+		{ judge: 'AtCoder', name: 'ABC 167 D - Teleporter', url: 'https://atcoder.jp/contests/abc167/tasks/abc167_d', note: 'one query with k up to 1e18: reduce k with tail and cycle (Huge k)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Planets Queries II', url: 'https://cses.fi/problemset/task/1160', note: 'distance from a to b with the rho decomposition (Distance From a To b)' },
+		{ judge: 'Codeforces', name: '1027D - Mouse Hunt', url: 'https://codeforces.com/problemset/problem/1027/D', rating: 1700, note: 'one trap per cycle: find every cycle (The Rho Shape, rho_shape)' },
+		{ judge: 'Codeforces', name: '1867D - Cyclic Operations', url: 'https://codeforces.com/problemset/problem/1867/D', rating: 1800, note: 'check the length of every cycle of a functional graph (Tail And Cycle Of Every Vertex)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '702E - Analysis of Pathes in Functional Graph', url: 'https://codeforces.com/problemset/problem/702/E', rating: 2100, note: 'jump table with sum and minimum per jump (Values Along The Walk)' },
+		{ judge: 'Codeforces', name: '1607F - Robot on the Board 2', url: 'https://codeforces.com/problemset/problem/1607/F', rating: 2300, note: 'a grid is a functional graph with exits; tail + cycle per cell without recursion' },
+	]}
+/>
+
+For *Badge*:
+
+<Hint n={1}>
+Student $a$ gets the first hole; the teacher follows $p$ until reaching a student who already has one. That student is the first vertex the walk repeats.
+</Hint>
+
+<Hint n={2}>
+$n \le 1000$, so simulate with a fresh "seen" array per start ($O(n^2)$); the answer is the cycle entry of $a$.
+</Hint>
+
+For *Planets Queries II*:
+
+<Hint n={1}>
+Compute `tail`, `cyc` and `entry` of every vertex, and number the vertices of each cycle in walk order.
+</Hint>
+
+<Hint n={2}>
+If `b` is on a cycle, `a` must reach that cycle: the answer is $\mathrm{tail}[a]$ + the cycle distance from $\mathrm{entry}[a]$ to `b`. If `b` is on an in-tree,
+`a` must be in `b`'s subtree of the in-forest (reverse the edges, DFS from the cycle vertices, compare entry and exit times); the answer is $\mathrm{tail}[a] - \mathrm{tail}[b]$.
+</Hint>
+
+For *Analysis of Pathes in Functional Graph*:
+
+<Hint n={1}>
+$k \le 10^{10} \lt 2^{34}$: 34 levels. Next to `up[j][v]`, store the sum and the minimum of the $2^j$ edge weights of that jump.
+</Hint>
+
+<Hint n={2}>
+Answer for every start $v$ by walking the bits of $k$ and combining (sum adds, minimum takes the smaller). Use `long long` only for the sums: the three tables
+take about 54 MB for $n = 10^5$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Functional graphs: contest checklist">
+
+**Key takeaways:**
+
+- Every vertex has one out-edge, so every component is one cycle with in-trees, and every walk is a tail then a cycle ([proof](#the-rho-shape)).
+- `up[j][v] = up[j-1][up[j-1][v]]`, filled level by level; a query takes one jump per set bit of `k`.
+- Levels come from the largest `k` (30 for $10^9$, 60 for $10^{18}$), not from `n`.
+- Floyd / Brent find tail and cycle in $O(1)$ memory; `rho_shape` finds them for every vertex in $O(n)$ without recursion.
+
+**Recognition cues:** "teleporter to $t_i$", "points to $p_i$", "after $k$ moves / seconds" with huge $k$, "until a position repeats", $x_{i+1} = f(x_i)$.
+
+**Core to know by heart:**
+
+```cpp
+up[0] = next;
+for (int j = 1; j < LOG; ++j)
+    for (int v = 0; v < n; ++v) up[j][v] = up[j - 1][up[j - 1][v]];
+for (int j = 0; j < LOG; ++j) if (k >> j & 1) x = up[j][x];
+```
+
+**Before submitting:**
+
+- levels from the largest `k` ([mistake 1](#common-mistakes)); `j` loop outside ([mistake 2](#common-mistakes));
+- `long long k`, `k >> j & 1` ([mistake 3](#common-mistakes)); 1-based input shifted ([mistake 4](#common-mistakes));
+- `int` table, memory under the limit ([mistake 5](#common-mistakes)); no recursion on long paths ([pitfall](#tail-and-cycle-of-every-vertex));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ with $k \le 10^9$: 30 levels, about $10^7$ look-ups and 24 MB; $k \le 10^{18}$: 60 levels, 48 MB.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Planets Queries I. Draw the sample graph; ask what happens after many teleports.
+2. (10 min) Draw the worked example on the board; students follow walks from 0 and 7 and find tail and cycle. State and prove Lemma 1 with the edge count.
+3. (10 min) "If I know 2-step jumps for every planet, how do I get 4-step jumps?" Fill rows 1 and 2 together.
+4. (10 min) The visualizer: the query 7, 11 and the predictions of the guided exercise.
+5. (10 min) Students code the solution; test it on the sample and on the test of mistake 1.
+
+**Homework:** Planets Cycles, Badge, Teleporter (ABC 167 D).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The counterexample: fill the table vertex by vertex and watch it break; compare with LCA on trees.
+7. (15 min) Floyd's tortoise and hare with the second visualizer; prove phase 2.
+8. (10 min) Planets Cycles with the explicit path; discuss why recursion is dangerous.
+9. (10 min) Stress testing: inject `LOG = 29`, run the kit live.
+
+**Board example:** the graph `next = [1, 2, 3, 4, 5, 6, 2, 1]`, its jump table (4 × 8), and the query $7, 11 = 8 + 2 + 1$.
+
+**Questions to ask:** "Can a component have two cycles?", "Why can't we fill the table one vertex at a time?", "How many levels for $k \le 10^9$ with only 5 planets?"
+
+**Typical mistakes:** Common Mistakes 1 (levels from `n`), 2 (fill order), 4 (1-based input), and the recursion pitfall of Planets Cycles.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- A. Laaksonen, *Competitive Programmer's Handbook* (2018), chapter 16 "Directed graphs": successor graphs, successor paths by doubling, Floyd's cycle detection.
+- [USACO Guide: Functional Graphs](https://usaco.guide/silver/func-graphs) (Silver): the rho structure, Floyd's algorithm, Planets Cycles.
+- [CP-Algorithms: Floyd's Linked List Cycle Finding Algorithm](https://cp-algorithms.com/others/tortoise_and_hare.html): phases 1–3 and their proof.
+- [VNOI Wiki: Lowest Common Ancestor (LCA) - Binary Lifting](https://wiki.vnoi.info/algo/data-structures/lca-binlift) (in Vietnamese): the k-th ancestor by doubling, `up[u][j] = up[up[u][j-1]][j-1]`, built level by level.
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, §3.1, exercise 6 (Floyd's method); R. P. Brent, *An improved Monte Carlo factorization algorithm*, BIT 20 (1980).
+
+**Repo anchors:**
+
+- Template: [functional-graph.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/functional-graph.cpp) and its stress test.
+- [Planets Queries I note](../../../practice/ladders/graphs/functional-graphs/planetsqueriesi/), [Planets Cycles note](../../../practice/ladders/graphs/functional-graphs/planetscycles/), [Functional graphs ladder](../../../practice/ladders/graphs/functional-graphs/).
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [LCA](../lca/) (the same table on trees, plus depths), then [SCC / Toposort](../scc-toposort/) (general directed graphs, where vertices have many out-edges).

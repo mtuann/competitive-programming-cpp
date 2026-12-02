@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { popcount as popcountOf, appleDivision, factorial, greedy, submaskPairs, submasks, subsetSums, SAMPLE_P, total } from './bit-tricks';
+import { popcount as popcountOf, appleDivision, factorial, greedy, submaskPairs, submasks, subsetSums, total } from './bit-tricks';
 import { bestRows, counterFigure, limitsRows, lowbitFigure, maskArrayMiB, maskFigure, overview, sci, submaskFigure, vocabulary } from './figures';
 
 /** Brute force of Apple Division by recursion (no masks), like appledivision.brute.cpp. */
@@ -118,5 +118,14 @@ describe('numbers printed on the page', () => {
 		expect(sci(4 ** 16)).toBe('4.3·10⁹');
 		expect(Math.round(4 ** 16 / 3 ** 16)).toBe(100);
 		expect(2 ** 40).toBe(1099511627776);
+	});
+});
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	const LIMIT = 256 * 1024 * 1024; // 256 MB memory limit, in bytes
+	it('bytes printed on the page', () => {
+		expect(8 * 2 ** 20).toBe(8 * 1024 * 1024); // long long per mask, n = 20: 8 MiB
+		expect(8 * 2 ** 25).toBe(LIMIT); // n = 25: 256 MiB
+		expect(20 * 8).toBe(160); // Apple Division weights as long long
 	});
 });

@@ -115,3 +115,11 @@ describe('difference-arrays figures', () => {
 		}
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		const T = 200_000;
+		expect(4 * (T + 2 + T + 1)).toBe(1_600_012); // Karen and Coffee: diff + good as int
+		expect(8 * 1e7).toBe(80_000_000); // 1e7 long long: 80 MB
+	});
+});

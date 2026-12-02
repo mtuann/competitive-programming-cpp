@@ -58,6 +58,7 @@ function localizeSidebar(items) {
  */
 const MOVED_PAGES = {
 	'docs/route-map': 'docs/start-here',
+	'practice/ladders/data-structures/segment-tree/dynamicrangesumqueries': 'practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries',
 	'docs/deep-topic-taxonomy': '',
 	'topics/advanced/contest-engineering': 'notebook/contest-engineering',
 	'practice/ladders/graphs/tree-dp': 'practice/ladders/dp/tree-dp',

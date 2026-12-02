@@ -1,0 +1,697 @@
+---
+title: "Recurrences And The Master Theorem"
+description: "Find the running time of a divide-and-conquer solution before you code it: write its recurrence, draw the recursion tree, add the work level by level, and read off the answer with the master theorem. Proofs of all three cases, the substitution method, a numeric check in C++, and Akra-Bazzi for unequal splits."
+level: 1
+difficulty: core
+pageType: theory
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/reasoning
+  - topics/foundations/recursion-backtracking
+related:
+  - topics/foundations/patterns/sorting
+  - topics/foundations/patterns/binary-search
+  - topics/foundations/patterns/ternary-search
+  - topics/data-structures/segment-tree
+  - topics/dp/divide-and-conquer-dp
+  - topics/geometry/nearest-pair
+  - topics/math/fft-ntt
+  - topics/graphs/centroid-decomposition
+  - topics/advanced/complexity-and-hardness
+templates:
+  - templates/foundations/recurrence-check.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W1 of the content revision plan: recurrences, master theorem, recursion-tree method). Scope covered: writing the recurrence of a recursive function; the recursion-tree method; the master theorem with all three cases (CLRS 4th ed. form, case 2 with log^k factors) proved via the level-sum lemma; non-powers of b; the substitution method with the strengthened hypothesis and the 'cn + n = O(n)' pitfall; the gap case 2T(n/2) + n/log n; the unbalanced-split trap (T(n-1) + n) in Wrong Reasoning; time vs memory (time sums the whole tree, memory follows one path; recursion depth); a common contest recurrences table (binary and ternary search, segment tree build, merge sort, D&C with a sort inside, Karatsuba, Strassen, halving with linear work, D&C DP per layer), every row checked numerically; Going Deeper: extended log table (q = -1 gives log log n), Akra-Bazzi with two numeric examples, subtract-and-conquer, change of variables, level sums without a clean recurrence (D&C DP, centroid decomposition, segment tree queries). Figures: all from viz/recurrences-master-theorem/recurrences.ts and figures.ts (vitest checks every printed number: exact values against closed forms, table ratios at 2^10/2^20/2^30, wrong guesses drift, Akra-Bazzi exponent and ratios, scaling and memory numbers). Figure plan: overview yes (recursion-tree engine: merge sort n = 8 with level sums), step figures 3 (Karatsuba tree n = 4 revealed level by level), visualizer yes (recursion-tree engine running the page's solve() skeleton for T(n) = aT(n/b) + f(n), with presets for the three cases). Kit: exempt: the page solves no judge problem (theory page; practice is recognition and derivation). templates/foundations/recurrence-check.cpp has recurrence-check.test.cpp (closed forms for n up to 2^40, every table row settles while its wrong guess drifts, a real merge sort's move count equals its recurrence for every n up to 2048). VNOJ: NORMA and LIS2VN from the VNOI Wiki divide-and-conquer article (verified: false). Open questions: the VNOI article's master-theorem table prints log_q n for log^q n and gives O(n^p) for a < b^p, q < 0 where Theta(n^p log^q n) is tight; should the Nearest Pair and Sorting pages link here for their recurrences (not edited: outside this task)?"
+---
+
+import RecursionTreeFigure from '~/components/viz/engines/recursion-tree/RecursionTreeFigure.svelte';
+import RecurrenceTreeViz from '~/components/viz/recurrences-master-theorem/RecurrenceTreeViz.svelte';
+import { overview, workedLevels, karaTable } from '~/components/viz/recurrences-master-theorem/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('en');
+export const wl = workedLevels('en');
+export const kt = karaTable();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+A divide-and-conquer solution splits the input, solves the parts recursively and combines the answers. Its running time
+satisfies a **recurrence** such as $T(n) = 2T(n/2) + n$. This page shows how to turn a recursive function into its
+recurrence, how to solve the recurrence by adding the work of the recursion tree level by level, and how the master
+theorem packs that sum into three cases you can apply in seconds.
+
+## At A Glance
+
+- **Use when:** your solution calls itself on `a` parts of size about `n / b` and does extra work `f(n)` to split and combine, and you need the total time (and memory) before coding. Signs: "split the array in half and solve both halves", "recurse on the left and right of the middle", building a segment tree, merge sort and its counting variants, a sort or a sweep inside each recursive call, multiplying big numbers or matrices by blocks; a plan such as $O(n \log^2 n)$ that you must check against $n = 2 \cdot 10^5$.
+- **Do not use when:**
+  - the size shrinks by subtraction ($T(n - 1) + \dots$): the tree is a path; add the work directly or see [subtract-and-conquer](#subtract-and-conquer-tn--a-tn---b--fn);
+  - the recursion is memoised (overlapping subproblems): count states × transitions, as in [DP Foundations](../../dp/foundations/);
+  - a loop around a check (binary search on the answer with an $O(n)$ check): it is a product, $O(n \log V)$, not a recurrence;
+  - the parts have very different sizes ($T(n/3) + T(2n/3) + n$): use the recursion tree directly or [Akra–Bazzi](#unequal-splits-and-akrabazzi) (Going Deeper).
+- **Key idea:** level $j$ of the recursion tree has $a^j$ calls of size $n / b^j$, so its work is $a^j f(n / b^j)$. Compare consecutive levels: if the level sums grow geometrically the **leaves** win ($\Theta(n^{\log_b a})$); if they stay equal, multiply by the number of levels ($\times \log n$); if they shrink geometrically the **root** wins ($\Theta(f(n))$).
+- **Complexity:** solving a recurrence is pen and paper. Checking one numerically ([template](#checking-a-recurrence-with-code)) evaluates $O(\log n)$ distinct sizes: $O(\log n)$ time and memory. For the algorithm being analysed: time = the sum over the **whole** tree, memory = the maximum over **one** root-to-leaf path ([numbers](#how-far-it-scales)).
+- **Template:** [recurrence-check.cpp](#checking-a-recurrence-with-code): evaluates $T(n) = aT(\lfloor n \cdot num / den \rfloor) + f(n)$ exactly and prints $T(n) / g(n)$, plus a merge sort that counts its own moves.
+- **Main trap:** reading $n \log n$ as "polynomially larger than $n$" (it is case 2, not case 3), and applying the theorem to a split that is not a constant fraction ([Wrong Reasoning](#wrong-reasoning) 1 and 3).
+- **After this page you can:**
+  1. write the recurrence of a recursive function, including the base case and the work outside the recursive calls;
+  2. solve it with a recursion tree and say which levels dominate;
+  3. state the master theorem, prove its three cases from the level sums, and recognise when none applies;
+  4. prove a bound by substitution without the classic "$cn + n = O(n)$" error;
+  5. (Going Deeper) solve unequal splits with Akra–Bazzi, subtract-and-conquer and change-of-variable recurrences.
+
+## Before You Start
+
+- **Big-O from the limits** ([Reasoning, Invariants, And Proof Discipline](../reasoning/)): about $10^8$ simple operations per second; $O$, $\Theta$, $\Omega$ as upper, tight and lower bounds.
+- **Recursion and the call tree** ([Recursion And Backtracking](../recursion-backtracking/)): every call is a node, its children are the calls it makes, the call stack is the path from the root to the running call.
+- **Geometric series:** $1 + r + r^2 + \dots + r^m = \dfrac{r^{m+1} - 1}{r - 1}$; it is $\Theta(r^m)$ (the last term) when $r > 1$, $\Theta(1)$ (the first term) when $r < 1$, and $m + 1$ when $r = 1$.
+- **Logarithms:** $\log_b n = \dfrac{\log_2 n}{\log_2 b}$, and $a^{\log_b n} = n^{\log_b a}$ (take $\log_b$ of both sides).
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $1 + 2 + 4 + \dots + 2^{10}$?
+2. Is $1 + \frac12 + \frac14 + \dots + \frac{1}{2^{m}}$ bounded by a constant, whatever $m$ is?
+3. Rewrite $3^{\log_2 n}$ as a power of $n$.
+
+<Hint title="Answers">
+1. $2^{11} - 1 = 2047$ (geometric series with $r = 2$: about twice the last term).
+2. Yes: it is less than $2$ (geometric series with $r = 1/2$: about the first term).
+3. $3^{\log_2 n} = n^{\log_2 3} \approx n^{1.585}$.
+</Hint>
+
+**Key terms**
+
+| English | Tiếng Việt | Meaning |
+| --- | --- | --- |
+| recurrence | hệ thức truy hồi | an equation for $T(n)$ in terms of $T$ on smaller inputs, e.g. $T(n) = 2T(n/2) + n$ |
+| recursion tree | cây đệ quy | one node per call, labelled with the call's own work; $T(n)$ is the sum over all nodes |
+| level sum | tổng một tầng | the work of all calls at depth $j$: $a^j f(n/b^j)$ |
+| watershed exponent | số mũ phân thủy | $\log_b a$: the leaves contribute $a^{\log_b n} = n^{\log_b a}$ |
+| master theorem | định lý thợ | the three-case answer for $T(n) = aT(n/b) + f(n)$ |
+| regularity condition | điều kiện chính quy | $a f(n/b) \le c f(n)$ for a constant $c < 1$: level sums shrink geometrically (case 3) |
+| substitution method | phương pháp thế | guess a bound, prove it by induction on $n$ |
+
+## From Brute Force To The Idea
+
+### The Question
+
+Merge sort sorts `a[l..r)` like this:
+
+```cpp
+void sort(int l, int r) {
+    if (r - l <= 1) return;        // one element: O(1)
+    int m = (l + r) / 2;
+    sort(l, m);                    // T(n/2)
+    sort(m, r);                    // T(n/2)
+    merge(l, m, r);                // c*n: one pass over both halves
+}
+```
+
+Let $T(n)$ be its running time on $n$ elements. Reading the code line by line: a constant for the base case, two calls on
+halves, and a linear merge. So $T(1) = \Theta(1)$ and
+
+$$
+T(n) = 2T(n/2) + \Theta(n).
+$$
+
+This is the general shape: **$a$ calls on size $n/b$, plus $f(n)$ work outside the calls**. The question is what $T(n)$ is.
+
+### Brute Force: Unroll The Recurrence
+
+Substitute the recurrence into itself (take $f(n) = n$ and $n = 2^m$):
+
+$$
+\begin{aligned}
+T(n) &= n + 2T(n/2) \\
+     &= n + n + 4T(n/4) \\
+     &= n + n + n + 8T(n/8) = \dots
+\end{aligned}
+$$
+
+After $m = \log_2 n$ steps, $T(n) = n \log_2 n + n \cdot T(1)$. Unrolling works, but for $3T(n/2) + n$ or $2T(n/2) + n^2$
+the terms differ at every step and the algebra gets messy fast. The same sum, drawn as a tree, is easier to read.
+
+### The Observation: Add Up Level By Level
+
+Draw one node per call and write in it the call's **own** work (not counting its children). $T(n)$ is the sum over all nodes,
+and the easiest way to add them is **level by level**:
+
+<RecursionTreeFigure state={ov.state} caption={ov.caption} legend={ov.legend} lang="en" hideStack />
+
+What to notice: each level splits the same $n$ elements into more, smaller pieces, so every level of merge sort costs
+exactly $n$. With $\log_2 n + 1$ levels, $T(n) = n(\log_2 n + 1) = \Theta(n \log n)$.
+
+In general, level $j$ has $a^j$ calls, each on size $n / b^j$, so
+
+$$
+\text{level } j \text{ costs } a^j f\!\left(\frac{n}{b^j}\right), \qquad j = 0, 1, \dots, \log_b n.
+$$
+
+The **ratio of consecutive levels** decides everything. With $f(n) = n^p$ it is the constant $a / b^p$:
+
+- $a / b^p > 1$: levels grow, the last level (the $a^{\log_b n} = n^{\log_b a}$ leaves) dominates;
+- $a / b^p = 1$: all levels are equal, multiply one level by the $\Theta(\log n)$ levels;
+- $a / b^p < 1$: levels shrink, the root ($f(n)$) dominates.
+
+That is the master theorem; [Why It Works](#why-it-works) states and proves it.
+
+### How Far It Scales
+
+At $n = 2 \cdot 10^5$, with about $10^8$ simple operations per second:
+
+| bound | typical recurrence | operations | in 1 s? |
+| --- | --- | --- | --- |
+| $n \log n$ | $2T(n/2) + n$ | $3.5 \cdot 10^6$ | yes |
+| $n \log^2 n$ | $2T(n/2) + n \log n$ | $6.2 \cdot 10^7$ | yes |
+| $n^{\log_2 3} \approx n^{1.585}$ | $3T(n/2) + n$ | $2.5 \cdot 10^8$ | tight |
+| $n^2$ | $4T(n/2) + n$, or $T(n-1) + n$ | $4 \cdot 10^{10}$ | no |
+| $n^{\log_2 7} \approx n^{2.807}$ | $7T(n/2) + n^2$ | $7.6 \cdot 10^{14}$ | no |
+
+**Memory and recursion depth.** Time adds up the whole tree; memory does not. Only the calls on the current root-to-leaf
+path are alive at once, so the stack holds **depth** frames and memory allocated inside a call is freed when it returns.
+
+- A halving recursion on $2 \cdot 10^5$ elements is 19 frames deep. A $T(n - 1)$ recursion is $2 \cdot 10^5$ frames deep:
+  at about 100 bytes per frame that is $2 \cdot 10^7$ bytes (20 MB) of stack, more than the 1–8 MB many systems give by default.
+- Merge sort with one shared `int` buffer uses the array plus the buffer: $2 \cdot 4 \cdot 2 \cdot 10^5 = 1.6 \cdot 10^6$ bytes, under 1% of 256 MB.
+- If every call allocates its own buffer of its size, the peak is one path, $n + n/2 + n/4 + \dots \lt 2n$ elements
+  (399994 at $n = 2 \cdot 10^5$), not the $n \log n$ that the whole tree allocates over time.
+
+## Worked Example, Step By Step
+
+Karatsuba multiplies two $n$-digit numbers with **three** products of $n/2$-digit numbers plus $O(n)$ additions and shifts
+(the fourth product is recovered by subtraction). So $T(n) = 3T(n/2) + n$. Build its recursion tree for $n = 4$ one level at a time.
+
+<RecursionTreeFigure state={wl.levels[0].state} caption={wl.levels[0].caption} legend={wl.levels[0].legend} lang="en" hideStack />
+
+What to notice: the root does the split-and-combine work for the whole input, $f(4) = 4$.
+
+<RecursionTreeFigure state={wl.levels[1].state} caption={wl.levels[1].caption} legend={wl.levels[1].legend} lang="en" hideStack />
+
+What to notice: three calls of half the size. Each does half the work, but there are three of them: the level costs
+$3 \cdot 2 = 6 > 4$. The ratio between levels is $a / b = 3/2$.
+
+<RecursionTreeFigure state={wl.levels[2].state} caption={wl.levels[2].caption} legend={wl.levels[2].legend} lang="en" hideStack />
+
+What to notice: the $9$ leaves cost $9$, the most of any level. $T(4) = 4 + 6 + 9 = 19$.
+
+For $n = 16$ the tree has 81 leaves, too many to draw, but the level sums follow the same rule ($\times 3/2$ per level):
+
+<table>
+	<thead>
+		<tr><th>level <code>j</code></th><th>calls <code>3^j</code></th><th>size <code>16 / 2^j</code></th><th>level sum</th></tr>
+	</thead>
+	<tbody>
+		{kt.rows.map((r) => (
+			<tr><td>{r.j}</td><td>{r.count}</td><td>{r.size}</td><td>{r.sum}</td></tr>
+		))}
+	</tbody>
+</table>
+
+The total is 211. In general, with $n = 2^m$, level $j$ costs $3^j \cdot n / 2^j = n (3/2)^j$, a growing geometric series:
+
+$$
+\begin{aligned}
+T(n) &= n \sum_{j=0}^{m} \left(\tfrac{3}{2}\right)^j
+      = 2n\left(\left(\tfrac{3}{2}\right)^{m+1} - 1\right) \\
+     &= 3 \cdot 3^m - 2n = 3\,n^{\log_2 3} - 2n,
+\end{aligned}
+$$
+
+using $3^m = 3^{\log_2 n} = n^{\log_2 3}$. For $n = 16$: $3 \cdot 81 - 32 = 211$, as in the table. The page's test also checks
+$n = 2, 4, 8, 1024, 2^{20}$ (exact values $5, 19, 65, 175099, 10458256051$) against the formula. So
+$T(n) = \Theta(n^{\log_2 3}) \approx \Theta(n^{1.585})$: better than the $n^2$ of schoolbook multiplication, and
+the leaves, not the root, decide the answer.
+
+## Guided Exercise
+
+The visualizer runs the skeleton below for $T(n) = aT(n/b) + f(n)$: each node shows its size and, below, its own work;
+the stack panel shows the level sums found so far. It opens on merge sort with $n = 16$.
+
+1. Step through merge sort. Before each new level appears, predict its sum.
+2. Choose **2T(n/2)+n²**. Predict the five level sums. Which level holds most of the work?
+3. Choose **4T(n/2)+n**. Predict the level sums and the number of leaves. Which bound do you expect for large $n$?
+4. Choose **binary search**. What is $T(16)$, and how does it grow with $n$?
+
+<RecurrenceTreeViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Every level sums to 16, and there are 5 levels (sizes 16, 8, 4, 2, 1): $T(16) = 80 = 16 \cdot 5$. Equal levels: $\Theta(n \log n)$.
+</Hint>
+
+<Hint title="Check 2">
+$256, 128, 64, 32, 16$: each level is half the one above ($a / b^2 = 2/4$). The root alone is more than half of $T(16) = 496$, and the total stays below $2 \cdot 256$: $\Theta(n^2)$, the root dominates.
+</Hint>
+
+<Hint title="Check 3">
+$4, 8, 16$ with $16 = 4^2 = n^2$ leaves: each level doubles ($a / b = 4/2$), $T(4) = 28$. For large $n$ the leaves dominate: $\Theta(n^{\log_2 4}) = \Theta(n^2)$.
+</Hint>
+
+<Hint title="Check 4">
+One call per level, each costing 1, over 5 levels: $T(16) = 5 = \log_2 16 + 1$. Equal levels again: $\Theta(\log n)$.
+</Hint>
+
+## Why It Works
+
+### The Master Theorem
+
+> **Theorem (master theorem).** Let $a \ge 1$ and $b > 1$ be constants, $f(n) \ge 0$, and
+> $T(n) = aT(n/b) + f(n)$ for large $n$, $T(n) = \Theta(1)$ for small $n$. Let $e = \log_b a$.
+> 1. If $f(n) = O(n^{e - \varepsilon})$ for some $\varepsilon > 0$, then $T(n) = \Theta(n^{e})$.
+> 2. If $f(n) = \Theta(n^{e} \log^k n)$ for some $k \ge 0$, then $T(n) = \Theta(n^{e} \log^{k+1} n)$.
+> 3. If $f(n) = \Omega(n^{e + \varepsilon})$ for some $\varepsilon > 0$, and $a f(n/b) \le c f(n)$ for some $c < 1$ and all large $n$, then $T(n) = \Theta(f(n))$.
+
+Case 1: leaves win. Case 2: all levels are about equal. Case 3: the root wins; the second condition (regularity) says
+exactly that the level sums shrink geometrically. For $f(n) = n^p$ the cases are $a > b^p$, $a = b^p$, $a < b^p$, and
+regularity holds automatically ($a f(n/b) = (a/b^p) f(n)$).
+
+### The Level-Sum Lemma
+
+Take $n = b^m$ (an exact power) and $T(1) = \Theta(1)$. Level $j$ has $a^j$ calls of size $n / b^j$; the leaves are level $m$,
+with $a^m = a^{\log_b n} = n^{\log_b a} = n^e$ calls. Adding the levels:
+
+$$
+T(n) = \Theta(n^{e}) + \sum_{j=0}^{m-1} a^j f\!\left(\frac{n}{b^j}\right).
+$$
+
+Everything now depends on the sum $S$ of the inner levels.
+
+### Proof Of The Three Cases
+
+*Case 1.* With $f(x) \le C x^{e-\varepsilon}$ and $a = b^{e}$:
+
+$$
+\begin{aligned}
+S &\le C \sum_{j=0}^{m-1} a^j \frac{n^{e-\varepsilon}}{b^{j(e-\varepsilon)}}
+   = C\, n^{e-\varepsilon} \sum_{j=0}^{m-1} \left(b^{\varepsilon}\right)^{j} \\
+  &= C\, n^{e-\varepsilon}\, \frac{b^{\varepsilon m} - 1}{b^{\varepsilon} - 1}
+   \le \frac{C}{b^{\varepsilon} - 1}\, n^{e},
+\end{aligned}
+$$
+
+because $b^{\varepsilon m} = n^{\varepsilon}$. So $S = O(n^e)$ and $T(n) = \Theta(n^e)$, the leaves.
+
+*Case 2.* Each level is $a^j \cdot \Theta\big((n/b^j)^{e} \log^k (n/b^j)\big) = \Theta\big(n^{e} \log^k(n/b^j)\big)$, because
+$a^j / b^{je} = 1$. With $\log(n/b^j) = (m - j)\log b$:
+
+$$
+\begin{aligned}
+S &= \Theta\!\left(n^{e} \sum_{j=0}^{m-1} (m - j)^k\right) \\
+  &= \Theta\!\left(n^{e} \sum_{i=1}^{m} i^k\right) = \Theta\!\left(n^{e} m^{k+1}\right),
+\end{aligned}
+$$
+
+and $m = \log_b n$, so $T(n) = \Theta(n^e \log^{k+1} n)$. For $k = 0$ every level is $\Theta(n^e)$ and there are $m$ of them.
+
+*Case 3.* Regularity applied $j$ times gives $a^j f(n/b^j) \le c^j f(n)$, so $S \le f(n) \sum c^j \le \frac{f(n)}{1 - c}$.
+The root alone gives $S \ge f(n)$, so $S = \Theta(f(n))$; and $n^e = o(f(n))$ since $f = \Omega(n^{e+\varepsilon})$. So $T(n) = \Theta(f(n))$. ∎
+
+### When n Is Not A Power Of b
+
+Real code splits into $\lfloor n/2 \rfloor$ and $\lceil n/2 \rceil$. Two facts cover contest use:
+
+- If $T$ is nondecreasing, then for $b^m \le n < b^{m+1}$, $T(b^m) \le T(n) \le T(b^{m+1})$; every bound in this page's tables
+  changes by at most a constant factor when $n$ is multiplied by $b$, so the bound for powers of $b$ holds for all $n$.
+- The floors themselves shift each size by less than $1$ per level, which changes the sizes at depth $j$ by less than $b/(b-1)$; CLRS (4th ed., §4.6–4.7) proves this never changes the $\Theta$.
+
+The template evaluates the recurrence with floors exactly, and the [contest table](#common-contest-recurrences) uses it.
+
+### The Substitution Method
+
+When no theorem fits, or you want a self-contained proof: **guess** the bound, then prove it by **induction**, with the
+**same** constant on both sides.
+
+*Example.* $T(n) = 2T(\lfloor n/2 \rfloor) + n$, $T(1) = 1$. Guess $T(n) \le c\, n \log_2 n$ for $n \ge 2$. For $n \ge 4$, assuming it for $\lfloor n/2 \rfloor \ge 2$:
+
+$$
+\begin{aligned}
+T(n) &\le 2c \lfloor n/2 \rfloor \log_2 \lfloor n/2 \rfloor + n \\
+     &\le c\, n (\log_2 n - 1) + n \\
+     &= c\, n \log_2 n - (c - 1) n \\
+     &\le c\, n \log_2 n \quad \text{when } c \ge 1.
+\end{aligned}
+$$
+
+Base cases $n = 2, 3$: $T(2) = 4 \le 2c$ and $T(3) = 5 \le 3c \log_2 3$, both true for $c = 2$.
+
+*Strengthen the hypothesis.* For $T(n) = 2T(n/2) + 1$ the guess $T(n) \le cn$ gives $cn + 1$: one too many, and the
+induction fails even though the bound is right. Subtract a lower-order term: guess $T(n) \le cn - d$. Then
+$2(c\,n/2 - d) + 1 = cn - 2d + 1 \le cn - d$ for $d \ge 1$. A stronger statement is easier to prove because the
+induction hypothesis is stronger too.
+
+### Counterexample: The Gap Between Case 2 And Case 3
+
+$T(n) = 2T(n/2) + n / \log_2 n$. Here $e = 1$ and $f(n) = n / \log n$ is smaller than $n$, but not by a polynomial factor (case 1 needs
+$n^{1 - \varepsilon}$), and the log exponent $k = -1$ is negative (case 2 needs $k \ge 0$). No case applies. The recursion tree
+still works: level $j$ costs $2^j \cdot \frac{n/2^j}{\log_2(n/2^j)} = \frac{n}{m - j}$, so
+
+$$
+\begin{aligned}
+T(n) &= \Theta\!\left(n \left(1 + \tfrac12 + \dots + \tfrac1m\right)\right) \\
+     &= \Theta(n \log m) = \Theta(n \log \log n).
+\end{aligned}
+$$
+
+Numerically, $T(n) / (n \log_2 \log_2 n)$ is 1.18, 1.06, 1.02 at $n = 2^{10}, 2^{20}, 2^{30}$, while $T(n) / n$ keeps growing:
+3.93, 4.6, 4.99. The theorem is a shortcut for a sum, not a replacement for it.
+
+## Implementation
+
+### Checking A Recurrence With Code
+
+A wrong bound is cheap to catch: compute $T(n)$ exactly for $n = 2^{10}, 2^{20}, 2^{30}$ and divide by your guess $g(n)$.
+If the ratio settles to a constant, the guess is $\Theta$-correct; if it keeps growing or shrinking, it is not.
+
+<CodeFromFile path="templates/foundations/recurrence-check.cpp" mark="25-38,40-42" />
+
+- **Lines 25–38:** the recurrence $T(n) = aT(\lfloor n \cdot num / den \rfloor) + f(n)$ with $T(n) = 1$ for $n \le 1$. Only $O(\log n)$ distinct sizes appear, so the memo makes it instant even for $n = 2^{30}$.
+- **Lines 40–42:** the ratio $T(n) / g(n)$.
+- `merge_sort_moves` is a real merge sort that returns how many elements it copied. For $n = 2^k$ it returns exactly $n k$, the recurrence $2T(n/2) + n$ with $T(1) = 0$; the test checks this for every $n \le 2048$, also for non-powers of two.
+- `long double` holds $7^{30} \approx 2 \cdot 10^{25}$ without overflow; the ratios only need a few correct digits.
+
+### Common Contest Recurrences
+
+Each row was checked with the template: "ratio" is $T(n) / \text{bound}$ at $n = 2^{10}, 2^{20}, 2^{30}$, and the number in brackets is the master-theorem case.
+
+| where | recurrence | bound (case) | ratio |
+| --- | --- | --- | --- |
+| binary search, fast power | $T(n/2) + 1$ | $\log n$ (2) | 1.1, 1.05, 1.03 |
+| [ternary search](../patterns/ternary-search/) | $T(2n/3) + 1$ | $\log n$ (2) | 1.6, 1.65, 1.7 |
+| [segment tree](../../data-structures/segment-tree/) build | $2T(n/2) + 1$ | $n$ (1) | 2, 2, 2 |
+| merge sort, inversions, [nearest pair](../../geometry/nearest-pair/) | $2T(n/2) + n$ | $n \log n$ (2) | 1.1, 1.05, 1.03 |
+| a sort inside each call (CDQ) | $2T(n/2) + n \log n$ | $n \log^2 n$ (2, $k = 1$) | 0.56, 0.53, 0.52 |
+| Karatsuba | $3T(n/2) + n$ | $n^{\log_2 3}$ (1) | 2.97, 3, 3 |
+| Strassen | $7T(n/2) + n^2$ | $n^{\log_2 7}$ (1) | 2.33, 2.33, 2.33 |
+| quickselect, good pivot | $T(n/2) + n$ | $n$ (3) | 2, 2, 2 |
+| [D&C DP](../../dp/divide-and-conquer-dp/), one layer | level sums | $n \log n$ | [below](#level-sums-without-a-clean-recurrence) |
+
+The ternary-search ratio is still creeping up because its limit is $1 / \log_2 1.5 \approx 1.71$: the bound is right, the
+constant is just large. The D&C DP row is not literally a recurrence in $n$; its level sums are bounded directly ([Special Cases](#level-sums-without-a-clean-recurrence)).
+
+## Wrong Reasoning
+
+Each tempting argument comes with the test that refutes it.
+
+**1. "$2T(n/2) + n \log n$ is case 3, because $n \log n$ is bigger than $n$."** Case 3 needs $f$ to be *polynomially* bigger,
+$\Omega(n^{1+\varepsilon})$, and $n \log n$ is not. It is case 2 with $k = 1$: $\Theta(n \log^2 n)$. Test: guess $n \log n$ and
+run the template; the ratio $T(n) / (n \log n)$ is 5.6, 10.55, 15.53 at $2^{10}, 2^{20}, 2^{30}$ and keeps growing.
+
+**2. "By substitution, $T(n) = 2T(n/2) + n$ is $O(n)$: $T(n) \le 2c \frac{n}{2} + n = cn + n = O(n)$."** The induction must
+prove $T(n) \le cn$ with the **same** $c$; $cn + n$ is not $\le cn$. The "proof" lets the constant grow at every level, which
+is exactly the $\log n$ factor. Test: $T(n)/n$ is 11, 21, 31 at $2^{10}, 2^{20}, 2^{30}$.
+
+**3. "Quicksort splits the array in two, so $T(n) = 2T(n/2) + n = n \log n$ always."** Only if the split is balanced. With the
+smallest element as pivot every time, $T(n) = T(n - 1) + n = n(n+1)/2 = \Theta(n^2)$, and the recursion is $n$ frames deep.
+The master theorem needs parts of size **at most a constant fraction** $n / b$; $n - 1$ is not. Test: an already sorted array
+with "first element as pivot".
+
+**4. "There are $\log n$ levels, so $2T(n/2) + 1$ is $\Theta(\log n)$."** The depth is $\log n$, but level $j$ has $2^j$ nodes:
+the leaves alone are $n$. The time is the number of nodes times their work, $\Theta(n)$ (exactly $2n - 1$ calls). Depth measures
+**memory** (the stack), not time.
+
+**5. "Each call does $O(1)$ work besides recursing", when it clears a global array.** If every call runs `fill(cnt, cnt + N, 0)`
+or copies a `vector` of the **whole** input, the work per call is $N$ (the global size), not $n$ (its own size): $2T(n/2) + N$
+is $\Theta(N \cdot n)$: quadratic, since the recursion starts with $n = N$. Test: time the code at $N = 2 \cdot 10^5$. Fix: clear only the entries
+you touched, or pass indices instead of copies.
+
+## Going Deeper
+
+Everything above is the core: enough to write, solve, prove and check the recurrences of contest solutions. This layer
+covers the forms the basic theorem does not: log factors of every sign, unequal splits (Akra–Bazzi), subtraction instead
+of division, square roots, and analyses that sum the levels without a clean recurrence.
+
+## Variants
+
+### Log Factors Of Every Sign
+
+For $f(n) = \Theta(n^p \log^q n)$ with any real $q$, the level-sum argument gives the full table (the form used by the VNOI Wiki article):
+
+| relation | $T(n)$ |
+| --- | --- |
+| $a > b^p$ | $\Theta(n^{\log_b a})$ |
+| $a = b^p$, $q > -1$ | $\Theta(n^p \log^{q+1} n)$ |
+| $a = b^p$, $q = -1$ | $\Theta(n^p \log \log n)$ |
+| $a = b^p$, $q < -1$ | $\Theta(n^p)$ |
+| $a < b^p$ | $\Theta(n^p \log^q n)$ |
+
+*Proof.* With $a = b^p$, level $j$ costs $\Theta(n^p (m - j)^q)$, and $\sum_{i=1}^{m} i^q$ is $\Theta(m^{q+1})$ for $q > -1$,
+$\Theta(\log m)$ for $q = -1$ (the [gap case](#counterexample-the-gap-between-case-2-and-case-3)) and $\Theta(1)$ for $q < -1$. With $a < b^p$, consecutive levels
+have ratio $\to a/b^p < 1$, so the root dominates whatever $q$ is.
+
+**Pitfall:** the row $a = b^p$, $q < -1$ looks like "case 2" but loses the log entirely; do not add one.
+
+### Unequal Splits And Akra–Bazzi
+
+For $T(n) = \sum_{i=1}^{k} a_i T(b_i n) + g(n)$ with constants $a_i > 0$, $0 < b_i < 1$ (floors allowed), let $p$ solve $\sum a_i b_i^{p} = 1$. Then
+
+$$
+T(n) = \Theta\!\left(n^{p}\left(1 + \int_1^{n} \frac{g(u)}{u^{p+1}}\,du\right)\right).
+$$
+
+- $T(n) = T(n/3) + T(2n/3) + n$: $\frac13 + \frac23 = 1$, so $p = 1$, the integral is $\int du/u = \ln n$, and $T(n) = \Theta(n \log n)$.
+  The recursion tree agrees: every full level costs $n$, and the depth is $\log_{3/2} n$. Numerically $T(n) / (n \log_2 n)$ is 1.06, 1.07, 1.08 at $n = 10^3, 10^6, 10^9$.
+- Median of medians, $T(n) = T(n/5) + T(7n/10) + n$: $p \approx 0.84 < 1$, the integral is $\Theta(n^{1-p})$, so $T(n) = \Theta(n)$.
+  Level sums shrink by $\frac15 + \frac{7}{10} = \frac{9}{10}$, so $T(n)/n$ tends to $10$: it is 6.53, 8.83, 9.62 at $10^3, 10^6, 10^9$.
+
+Akra and Bazzi (1998) proved the formula; Leighton (1996) gave the version with floors and small perturbations $h_i(n) = O(n / \log^2 n)$.
+
+**Pitfall:** "the larger part dominates, so $T(n) \approx T(2n/3) + n = \Theta(n)$" drops the work of the smaller parts at every level; the full tree has $\Theta(\log n)$ levels of cost $n$.
+
+### Subtract-And-Conquer: T(n) = a T(n - b) + f(n)
+
+- $a = 1$: the tree is a path of $n / b$ nodes: $T(n) = \sum_{i} f(n - ib)$, e.g. $T(n - 1) + n = \Theta(n^2)$, $T(n - 1) + 1 = \Theta(n)$.
+- $a > 1$: level $j$ has $a^j$ nodes and there are $n / b$ levels: $T(n) = \Theta(a^{n/b})$ when $f$ is polynomial, e.g. $2T(n - 1) + 1 = 2^n - 1$ (Tower of Hanoi), and $T(n-1) + T(n-2) + 1 = \Theta(\varphi^n)$ (Fibonacci without memo).
+
+Memory: the recursion is $n / b$ frames deep, so $n = 10^6$ can overflow the stack (see [How Far It Scales](#how-far-it-scales)); rewrite it as a loop.
+
+**Pitfall:** applying the master theorem with "$b = 1$": the theorem needs $b > 1$.
+
+### Change Of Variables
+
+$T(n) = 2T(\sqrt n) + \log n$. Put $n = 2^m$ and $S(m) = T(2^m)$: $S(m) = 2S(m/2) + m$, case 2, so $S(m) = \Theta(m \log m)$ and
+$T(n) = \Theta(\log n \log \log n)$. Likewise $T(n) = T(\sqrt n) + 1$ gives $S(m) = S(m/2) + 1 = \Theta(\log m)$, so $T(n) = \Theta(\log \log n)$:
+the depth of a van Emde Boas tree.
+
+**Pitfall:** the substitution needs a base case at a constant $n$ (say $n \le 2$), since $\sqrt n$ never reaches 1 by itself.
+
+### Variant Chooser
+
+| recurrence shape | tool |
+| --- | --- |
+| $aT(n/b) + n^p \log^q n$ | master theorem (with the [log table](#log-factors-of-every-sign)) |
+| $aT(n/b) + f(n)$, $f$ anything else | recursion tree, sum the levels |
+| several parts of different constant fractions | [Akra–Bazzi](#unequal-splits-and-akrabazzi), or the recursion tree |
+| $T(n - b) + \dots$ | [subtract-and-conquer](#subtract-and-conquer-tn--a-tn---b--fn): a path or an exponential tree |
+| $T(\sqrt n) + \dots$ | [change of variables](#change-of-variables) |
+| a bound you want to prove from scratch | [substitution](#the-substitution-method) |
+| any recurrence, to double-check | [the template](#checking-a-recurrence-with-code): ratios at $2^{10}, 2^{20}, 2^{30}$ |
+
+## Special Cases And Optimisations
+
+### Level Sums Without A Clean Recurrence
+
+Some analyses never write $T(n) = aT(n/b) + f(n)$; they bound each level of the recursion directly.
+
+- **[Divide and conquer DP](../../dp/divide-and-conquer-dp/):** `compute(l, r, optl, optr)` scans `optr - optl + 1` candidates. On one recursion level the ranges `[l, r]` are disjoint and the `opt` ranges overlap only at their ends, so a level scans at most $n + (\text{number of calls on it})$ candidates, $O(n)$; with $\log n$ levels a layer costs $O(n \log n)$, and $k$ layers $O(k n \log n)$.
+- **[Centroid decomposition](../../graphs/centroid-decomposition/):** each level of the centroid tree splits the vertices into parts of at most half the size, so there are at most $\log_2 n + 1$ levels and each costs $O(n)$: $O(n \log n)$.
+- **[Segment tree](../../data-structures/segment-tree/) range query:** at most 4 nodes per level are visited (at most 2 partially covered), so $O(\log n)$ even though a node may call both children.
+
+### Constants Hidden By The Theorem
+
+The master theorem hides constants, and they matter at contest sizes. Karatsuba ($3T(n/2) + n$) beats schoolbook
+multiplication only above a few dozen machine words, so real code switches to the $O(n^2)$ loop below a threshold;
+Strassen's $7T(n/2) + n^2$ needs much larger matrices before it wins and is rarely worth it in a contest. [FFT](../../math/fft-ntt/) multiplies in $O(n \log n)$.
+
+## Connections And History
+
+- **Where the recurrences come from.** [Sorting](../patterns/sorting/) (merge sort), [Binary Search](../patterns/binary-search/) and [Ternary Search](../patterns/ternary-search/) ($T(n/2) + 1$, $T(2n/3) + 1$), [Segment Tree](../../data-structures/segment-tree/) (build and queries), [Nearest Pair](../../geometry/nearest-pair/) ($2T(n/2) + n$), [FFT / NTT](../../math/fft-ntt/) ($2T(n/2) + n$ over a polynomial), [Divide And Conquer DP](../../dp/divide-and-conquer-dp/) and [Centroid Decomposition](../../graphs/centroid-decomposition/) (level sums).
+- **Recursion trees** are the call trees of [Recursion And Backtracking](../recursion-backtracking/), labelled with work instead of state; [Reasoning](../reasoning/) gives the induction used by the substitution method.
+- **Lower bounds** (sorting needs $\Omega(n \log n)$ comparisons) and hardness live in [Complexity And Hardness](../../advanced/complexity-and-hardness/).
+- **History.** Von Neumann described merge sort in 1945. Karatsuba (1962) and Strassen (1969) showed that fewer recursive calls beat the "obvious" $n^2$ and $n^3$. J. L. Bentley, D. Haken and J. B. Saxe, *A general method for solving divide-and-conquer recurrences* (SIGACT News, 1980), gave the three-case theorem; Cormen, Leiserson, Rivest and Stein's textbook (1990) named it the *master theorem*. M. Akra and L. Bazzi (1998) solved the unequal-split case, and T. Leighton (1996) extended it to floors and ceilings.
+
+## Check Yourself
+
+1. Solve $T(n) = 4T(n/2) + n^2$ and $T(n) = 9T(n/3) + n$.
+
+<Hint title="Answer">
+$4T(n/2) + n^2$: $e = \log_2 4 = 2$ and $f = n^2 = \Theta(n^e)$: case 2, $\Theta(n^2 \log n)$. $9T(n/3) + n$: $e = 2$, $f = n = O(n^{2 - 1})$: case 1, $\Theta(n^2)$.
+</Hint>
+
+2. **Spot the bug.** "Claim: $T(n) = 4T(n/2) + n$ is $O(n^2)$. Proof: assume $T(m) \le cm^2$ for $m < n$; then $T(n) \le 4c(n/2)^2 + n = cn^2 + n$, done." Fix it.
+
+<Hint title="Answer">
+$cn^2 + n \not\le cn^2$: the same constant must come back. Strengthen the guess to $T(n) \le cn^2 - dn$: $4(c n^2/4 - dn/2) + n = cn^2 - 2dn + n \le cn^2 - dn$ for $d \ge 1$.
+</Hint>
+
+3. **Which statement fits this technique?** For each, write the recurrence and the bound, or name the right tool.
+
+   - (a) Build a segment tree over $n$ leaves.
+   - (b) Recurse on both halves; in each call, sort the call's points by $y$ with `std::sort`.
+   - (c) Each call removes the largest element and recurses on the rest after an $O(n)$ scan.
+   - (d) Fibonacci with memoisation.
+   - (e) Binary search on the answer $V \le 10^9$ with an $O(n)$ check.
+
+<Hint title="Answer">
+(a) $2T(n/2) + 1 = \Theta(n)$. (b) $2T(n/2) + n \log n = \Theta(n \log^2 n)$ (case 2, $k = 1$; pre-sorting once and merging gives $n \log n$). (c) $T(n - 1) + n = \Theta(n^2)$: not a master-theorem recurrence. (d) Count states × work: $\Theta(n)$. (e) A loop, not a recurrence: $O(n \log V)$.
+</Hint>
+
+4. A merge sort allocates a fresh `vector` of size $r - l$ in every call and frees it on return. What is the peak memory, and why is it not $n \log n$?
+
+<Hint title="Answer">
+Less than $2n$ elements: at any moment only the calls on one root-to-leaf path are alive, with sizes $n, n/2, n/4, \dots$. The $n \log n$ is the total allocated **over time**, which costs time, not peak memory.
+</Hint>
+
+5. Why does $T(n) = 2T(n/2) + n / \log n$ fall through the master theorem, and what is it?
+
+<Hint title="Answer">
+$f$ is below $n^{e} = n$ by only a log factor (not case 1), and $k = -1 < 0$ (not case 2). Summing the levels gives $n(1 + \frac12 + \dots + \frac1m) = \Theta(n \log \log n)$.
+</Hint>
+
+6. (Going Deeper) Solve $T(n) = T(n/2) + T(n/4) + n$ with Akra–Bazzi.
+
+<Hint title="Answer">
+$(1/2)^p + (1/4)^p = 1$: with $x = 2^{-p}$, $x + x^2 = 1$, $x = (\sqrt5 - 1)/2$, so $p = \log_2 \frac{2}{\sqrt 5 - 1} \approx 0.69 < 1$. The integral $\int u^{-p}\,du = \Theta(n^{1-p})$, so $T(n) = \Theta(n)$. (Levels shrink by $\frac34$.)
+</Hint>
+
+## Practice Ladder
+
+These problems train recognition and derivation: for each, write the recurrence of the intended solution and solve it
+**before** coding. Each line names the section it trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Exponentiation', url: 'https://cses.fi/problemset/task/1095', note: 'fast power: T(n) = T(n/2) + 1 (Common Contest Recurrences); recursion depth 30' },
+		{ judge: 'Codeforces', name: '1741D - Masha and a Beautiful Tree', url: 'https://codeforces.com/problemset/problem/1741/D', rating: 1300, note: 'recurse on halves, combine in O(1): 2T(n/2) + 1 = Θ(n) (Wrong Reasoning 4)' },
+		{ judge: 'Codeforces', name: '1490D - Permutation Transformation', url: 'https://codeforces.com/problemset/problem/1490/D', rating: 1200, note: 'split at the maximum: unbalanced, worst case T(n - 1) + n = Θ(n²) (Wrong Reasoning 3); fine for n ≤ 100' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1385D - a-Good String', url: 'https://codeforces.com/problemset/problem/1385/D', rating: 1500, note: 'two choices per level, each with an O(n) count: 2T(n/2) + n = Θ(n log n) (The Observation)' },
+		{ judge: 'Codeforces', name: '1461D - Divide and Summarize', url: 'https://codeforces.com/problemset/problem/1461/D', rating: 1600, note: 'split by the middle value: depth log₂ V, O(n) per level (Level Sums Without A Clean Recurrence)' },
+		{ judge: 'Codeforces', name: '768B - Code For 1', url: 'https://codeforces.com/problemset/problem/768/B', rating: 1600, note: 'the length satisfies L(n) = 2L(n/2) + 1; counting ones in [l, r] recurses only into partially covered parts, like a segment tree query (Level Sums Without A Clean Recurrence)' },
+		{ judge: 'VNOJ', name: 'NORMA', url: 'https://oj.vnoi.info/problem/norma', verified: false, note: 'from the VNOI Wiki divide-and-conquer article: sum over all subarrays of min × max × length; split at the middle and count crossing subarrays in O(n): 2T(n/2) + n' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1111C - Creative Snap', url: 'https://codeforces.com/problemset/problem/1111/C', rating: 1700, note: 'a recursion over 2^n positions that stops in empty parts: only O(k·n) nodes are visited, each with a binary search (Level Sums Without A Clean Recurrence)' },
+		{ judge: 'Codeforces', name: '873D - Merge Sort', url: 'https://codeforces.com/problemset/problem/873/D', rating: 1800, note: 'the number of calls C(n) = 1 + C(⌊n/2⌋) + C(⌈n/2⌉) is odd and at most 2n - 1; construct an array with exactly k calls' },
+		{ judge: 'Codeforces', name: '448C - Painting Fence', url: 'https://codeforces.com/problemset/problem/448/C', rating: 1900, note: 'recurse on the parts above the lowest plank: worst case T(n - 1) + n = Θ(n²), fine for n ≤ 5000 (Subtract-And-Conquer)' },
+		{ judge: 'VNOJ', name: 'LIS2VN', url: 'https://oj.vnoi.info/problem/lis2vn', verified: false, note: 'from the VNOI Wiki divide-and-conquer article: longest chain of pairs increasing in both coordinates; CDQ divide and conquer with a sort or Fenwick tree per call: 2T(n/2) + n log n = Θ(n log² n)' },
+	]}
+/>
+
+For *Masha and a Beautiful Tree*:
+
+<Hint n={1}>
+A subtree is fixable only if both halves are fixable; the swap is needed when the left half's values are larger than the right half's. What does one call return to its parent?
+</Hint>
+
+<Hint n={2}>
+Return the minimum (or a "fixable" flag): $O(1)$ work per call and $2n - 1$ calls, so $\Theta(n)$ per test; sorting each half instead would be $2T(n/2) + n \log n = \Theta(n \log^2 n)$, still fine but slower.
+</Hint>
+
+For *Merge Sort* (873D):
+
+<Hint n={1}>
+Every call on a segment of length $\ge 2$ makes two more calls, so the count is $1 + 2 \cdot (\text{number of splitting calls})$: always odd, and at most $2n - 1$.
+</Hint>
+
+<Hint n={2}>
+Start from a sorted array (1 call) and, while you still need calls, "unsort" a segment by swapping its two middle elements so it splits further: each unsorting adds exactly 2 calls.
+</Hint>
+
+For *Painting Fence*:
+
+<Hint n={1}>
+`solve(l, r, h)` = min(r − l + 1, (lowest − h) + sum of `solve` on the maximal parts above the lowest plank). Write its recurrence when the heights are $1, 2, \dots, n$.
+</Hint>
+
+<Hint n={2}>
+Then each call removes one plank and scans the rest: $T(n - 1) + n = \Theta(n^2) = 2.5 \cdot 10^7$ for $n = 5000$. Fine here; for $n = 10^5$ you would need a sparse table for the minimum.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Recurrences: contest checklist">
+
+**Key takeaways:**
+
+- Write $T(n) = aT(n/b) + f(n)$ from the code: $a$ calls, size $n/b$, $f(n)$ work outside the calls.
+- Level $j$ costs $a^j f(n/b^j)$. Growing levels: $\Theta(n^{\log_b a})$; equal levels: one level $\times \log n$; shrinking levels: $\Theta(f(n))$.
+- $n \log n$ is not polynomially bigger than $n$: $2T(n/2) + n \log n = \Theta(n \log^2 n)$.
+- Time sums the whole tree; memory and stack depth follow one path.
+
+**Recognition cues:** "solve both halves", "recurse on the parts", a sort or a scan inside every call, block multiplication, a bound to check against $n = 2 \cdot 10^5$.
+
+**Core to know by heart:**
+
+```text
+e = log_b(a)
+f = O(n^(e-eps))          ->  n^e            (leaves)
+f = Θ(n^e log^k n), k>=0  ->  n^e log^(k+1) n
+f = Ω(n^(e+eps)), regular ->  f(n)           (root)
+```
+
+**Before submitting:**
+
+- the parts are a constant fraction of $n$, not $n - 1$ ([Wrong Reasoning](#wrong-reasoning) 3);
+- the work per call depends on the call's size, not the global $N$ ([5](#wrong-reasoning));
+- depth: a $T(n-1)$ recursion on $10^5$+ elements risks a stack overflow;
+- unsure? run [the template](#checking-a-recurrence-with-code) and look at the ratios.
+
+**Limits ↔ complexity:** $n = 2 \cdot 10^5$: $n \log n \approx 3.5 \cdot 10^6$, $n \log^2 n \approx 6.2 \cdot 10^7$, $n^{1.585} \approx 2.5 \cdot 10^8$ (tight), $n^2$ too slow.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Merge sort's code on the board; students write $T(n)$ line by line.
+2. (10 min) Draw the tree for $n = 8$ with own work in each node; add level by level (the overview figure).
+3. (10 min) Karatsuba, $3T(n/2) + n$: the class fills the level-sum table for $n = 16$ and finds $3n^{\log_2 3} - 2n$.
+4. (10 min) State the three cases as "levels grow / equal / shrink"; the visualizer presets for each.
+5. (10 min) Wrong Reasoning 1 and 2 as a quiz, then the template's ratios to settle the argument.
+
+**Homework:** Exponentiation, Masha and a Beautiful Tree, a-Good String; write each recurrence before coding.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Prove case 1 and case 3 from the level-sum lemma on the board.
+7. (10 min) Substitution: the $2T(n/2) + 1 \le cn - d$ trick.
+8. (10 min) The gap case $2T(n/2) + n/\log n$ by recursion tree.
+9. (10 min) Akra–Bazzi on $T(n/3) + T(2n/3) + n$ and median of medians.
+
+**Board example:** the merge-sort tree for $n = 8$ with level sums $8 + 8 + 8 + 8$, next to the Karatsuba table $16, 24, 36, 54, 81$.
+
+**Questions to ask:** "What does each level cost?", "How many leaves does the tree have?", "Which line of the code is $f(n)$?", "How deep is the stack?"
+
+**Common student mistakes:** Wrong Reasoning 1 (case 3 for $n \log n$), 2 (the constant that grows), 3 (unbalanced split), 4 (depth mistaken for time).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 4th ed. (2022), chapter 4: the recursion-tree and substitution methods, the master theorem with the $\log^k$ form of case 2, floors and ceilings, Akra–Bazzi.
+- J. L. Bentley, D. Haken, J. B. Saxe, *A general method for solving divide-and-conquer recurrences*, SIGACT News 12(3), 1980.
+- M. Akra, L. Bazzi, *On the solution of linear recurrence equations*, Computational Optimization and Applications 10(2), 1998; T. Leighton, *Notes on better master theorems for divide-and-conquer recurrences* (MIT lecture notes, 1996).
+- [VNOI Wiki: Chia để trị (Divide and Conquer)](https://wiki.vnoi.info/algo/basic/divide-and-conquer) (Vietnamese): the master theorem with $n^p \log^q n$, merge sort, nearest pair, and the VNOJ problems NORMA and LIS2VN.
+
+**In this repo:**
+
+- Template: [recurrence-check.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/recurrence-check.cpp) and its test.
+- [Recurrences ladder](../../../practice/ladders/foundations/recurrences-master-theorem/), [Foundations cheatsheet](../../../notebook/foundations-cheatsheet/).
+
+**Next:** [Sorting](../patterns/sorting/) (merge sort and counting inversions), then [Divide And Conquer DP](../../dp/divide-and-conquer-dp/) and [FFT / NTT](../../math/fft-ntt/), where these recurrences pay off.

@@ -115,3 +115,9 @@ describe('Increasing Array model', () => {
 		}
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		expect(4 * 2e5).toBe(800_000); // storing all values as int: 0.8 MB
+	});
+});

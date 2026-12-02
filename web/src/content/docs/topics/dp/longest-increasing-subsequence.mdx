@@ -1,0 +1,820 @@
+---
+title: "Longest Increasing Subsequence"
+description: "The longest strictly increasing subsequence: the O(n^2) DP, the O(n log n) tails array with lower_bound and its invariant, reconstruction with parent links, the non-decreasing variant, and the Fenwick-tree version for weights and counts."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/dp/foundations
+  - topics/foundations/patterns/binary-search
+related:
+  - topics/foundations/patterns/sorting
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/segment-tree
+  - topics/data-structures/offline-tricks
+  - topics/graphs/matching
+templates:
+  - templates/dp/lis.cpp
+  - templates/dp/lis-fenwick.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content-revision-plan W6). Scope covered: O(n^2) DP, O(n log n) patience / lower_bound with the proof of the tails invariant, reconstruction with parent links, the non-decreasing variant via upper_bound, the BIT / coordinate-compression version (weighted LIS, counting) in Going Deeper, Dilworth / Mirsky / Erdős–Szekeres / patience sorting / Robinson–Schensted / Hunt–Szymanski in Connections And History; solved notes for CSES 1145 Increasing Subsequence (motivating) and Library Checker Longest Increasing Subsequence (reconstruction variant). Figure plan: overview yes, step figures 6 (picked from the tails visualizer by viz/longest-increasing-subsequence/figures.ts), O(n^2) table figure 1, counterexample figure yes (tails is not a subsequence), reconstruction figure yes; visualizers yes: tails array on the array-pointers engine (runs lis_length) and the O(n^2) recurrence on the dp-table engine (runs lis_quadratic, plus a walk-back that is not in the template, said in the text). Every number in the prose is asserted in lis.test.ts. Kits: increasingsubsequence (8 edge cases, 4 max shapes; injected upper_bound caught by edge case 2), longestincreasingsubsequence (8 edge cases, 4 max shapes, checker; injected 'print tail_at' caught by edge case 5); templates lis.cpp and lis-fenwick.cpp have .test.cpp stress tests. VNOJ: LIS2VN (from the VNOI Wiki Fenwick 2D and divide-and-conquer articles; statement not read, unverified). Open questions: confirm tiers; the glossary has no entries yet for 'longest increasing subsequence' (dãy con tăng dài nhất), 'tails array', 'patience sorting' (xếp bài kiên nhẫn) and 'parent link' (con trỏ cha); the VNOI DP article's LIS recurrence uses A_j <= A_i (non-decreasing) while calling it increasing."
+---
+
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import TailsViz from '~/components/viz/longest-increasing-subsequence/TailsViz.svelte';
+import QuadraticViz from '~/components/viz/longest-increasing-subsequence/QuadraticViz.svelte';
+import { tailsDemo } from '~/components/viz/longest-increasing-subsequence/tails';
+import { quadMessages, quadLegend } from '~/components/viz/longest-increasing-subsequence/quadratic';
+import { overview, tailsFigureSteps, counterexample, parents, quadraticFigure } from '~/components/viz/longest-increasing-subsequence/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = tailsFigureSteps();
+export const Q = quadraticFigure('en');
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+The longest increasing subsequence (LIS) is the classic first DP over a sequence, and the classic example of a DP that a
+clever state makes faster. The direct recurrence costs $O(n^2)$. Keeping, for every length, only the **smallest value that
+can end** a subsequence of that length gives a sorted array, so one `lower_bound` per element finds where it fits, and the
+whole problem takes $O(n \log n)$ in ten lines.
+
+## At A Glance
+
+- **Use when:** you must keep the original order and choose elements that grow. Statement phrases: "longest (strictly) increasing subsequence", "remove the fewest elements so that the rest is sorted", "the longest chain where each item is bigger than the previous one and comes later", "minimum number of non-increasing groups / towers / piles", "nest as many boxes as possible", with $n$ up to $2 \cdot 10^5$ or $5 \cdot 10^5$.
+- **Do not use when:**
+  - the chosen elements must be **contiguous** (longest increasing *subarray*): one linear scan with a counter is enough, no DP;
+  - the order does not matter (you may rearrange): sort, and the question becomes counting distinct values or a [sorting](../../foundations/patterns/sorting/) greedy;
+  - the elements must increase in **two** coordinates *and* keep their input order (2D LIS): the tails array cannot hold two keys; use [offline tricks](../../data-structures/offline-tricks/) (divide and conquer over time with a [Fenwick tree](../../data-structures/fenwick-tree/));
+  - the transition is not "previous element is smaller" but a general reward between pairs: write the plain [DP](../foundations/) and look for another speed-up.
+- **Key idea:** among all increasing subsequences of the same length, only the one with the **smallest last value** matters, because it accepts every next value the others accept. Keep `tails[k]` = smallest end of a length-`(k + 1)` subsequence; `tails` is sorted, so each new `x` replaces the first tail `≥ x` (or is appended).
+- **Complexity:** $O(n \log n)$ time, $O(n)$ memory, against $O(n^2)$ for the DP ([numbers](#how-far-it-scales)).
+- **Template:** [lis.cpp](#the-template) (`lis_quadratic`, `lis_length`, `lis_indices`, strict or non-decreasing), stress-tested; [lis-fenwick.cpp](#weighted-lis-and-counting-with-a-fenwick-tree) for weights.
+- **Main trap:** `upper_bound` instead of `lower_bound` (counts equal values as increasing), and printing `tails` as if it were the subsequence ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. write the $O(n^2)$ recurrence "LIS ending at `i`" and prove it;
+  2. run the tails array by hand, prove its invariant, and explain why `lower_bound` (not `upper_bound`) gives a *strictly* increasing subsequence;
+  3. code and stress-test CSES Increasing Subsequence;
+  4. (Going Deeper) print one LIS, handle non-decreasing, decreasing, weighted and 2D versions, and recognise covering problems that are an LIS in disguise.
+
+## Before You Start
+
+- **DP state and transition** ([DP Foundations](../foundations/)): a state is a precise subproblem; the answer for it is built from smaller states, by a recurrence you prove by induction.
+- **`lower_bound` / `upper_bound`** ([Binary Search](../../foundations/patterns/binary-search/)): on a sorted range, `lower_bound(x)` is the first element `≥ x`, `upper_bound(x)` the first element `> x`; both cost $O(\log n)$ and return `end()` when no element qualifies.
+- **Loop invariant** ([Reasoning](../../foundations/reasoning/)): a statement true before every iteration, proved for the start and for one step.
+- **Subsequence:** elements taken in their original order, with gaps allowed. `3 5 8` is a subsequence of `7 3 5 3 6 2 9 8`; `5 3` is not increasing, `8 9` is not in order.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. On the sorted array `[2, 5, 5, 8]`, what positions do `lower_bound(5)`, `upper_bound(5)` and `lower_bound(9)` return?
+2. In "fewest coins for total `x`", what does `best(x)` mean, and which smaller states does it read?
+3. Is `1 3 2` a subsequence of `1 2 3`? Is `1 3` one?
+
+<Hint title="Answers">
+1. Positions `1`, `3` and `4` (= `end()`, the size of the array) ([Binary Search](../../foundations/patterns/binary-search/)).
+2. The fewest coins whose values add up to exactly `x`; it reads `best(x - c)` for every coin value `c ≤ x` ([DP Foundations](../foundations/)).
+3. No: the order `3` before `2` does not exist in `1 2 3`. Yes: drop the `2`.
+</Hint>
+
+**Key terms**
+
+- **subsequence:** some elements of the array, in their original order; **increasing** means each is strictly larger than the previous one, **non-decreasing** allows equal values.
+- **LIS:** a longest strictly increasing subsequence (there may be several; the length is unique).
+- **`dp[i]`:** the length of the longest increasing subsequence that **ends at** `a[i]` (the $O(n^2)$ state).
+- **`tails[k]`:** the smallest value that can end an increasing subsequence of length `k + 1` among the elements read so far.
+- **parent link:** for each element, the index of the element before it in the best subsequence ending there (Going Deeper: reconstruction).
+- **patience sorting:** dealing values onto piles, each on the leftmost pile whose top is `≥` it; the number of piles is the LIS (Going Deeper).
+
+## Motivating Problem: Increasing Subsequence
+
+> You are given an array of $n$ integers. Find the length of the longest increasing subsequence: a maximum-length sequence of
+> array elements, from left to right, such that each element is larger than the previous one.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le x_i \le 10^9$.
+
+This is CSES 1145 [Increasing Subsequence](https://cses.fi/problemset/task/1145).
+
+**Input:** the first line has `n`, the second line the values $x_1, \dots, x_n$. **Output:** the length.
+
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`7 3 5 3 6 2 9 8` | `4` |
+
+By hand: `3 5 6 9` and `3 5 6 8` both have length 4. That no increasing subsequence has length 5 is less obvious; the
+[table below](#first-idea-the-quadratic-dp) proves it.
+
+## From Brute Force To The Idea
+
+### Notation
+
+The array is 0-based, $a_0, \dots, a_{n-1}$. "Increasing" always means **strictly** increasing unless the page says
+non-decreasing.
+
+### Brute Force
+
+Try all $2^n$ subsets, keep those that are increasing, take the longest. That is about $10^6$ subsets for $n = 20$ and
+$10^{12}$ for $n = 40$: hopeless for $n = 2 \cdot 10^5$. It is useful only as a checker for tiny inputs.
+
+### First Idea: The Quadratic DP
+
+The subsets repeat work: every subsequence that ends at `a[i]` is "some subsequence that ends at an earlier, smaller
+`a[j]`, plus `a[i]`". So let the state be the **last element**:
+
+$$
+\mathrm{dp}[i] = 1 + \max\{\, \mathrm{dp}[j] : j < i,\ a_j < a_i \,\},
+$$
+
+with the maximum of an empty set taken as `0` (then `a[i]` starts a new subsequence). The answer is $\max_i \mathrm{dp}[i]$,
+not `dp[n - 1]`: the best subsequence may end anywhere. Here is the table on the sample, at the moment `dp[4]` is computed:
+
+<DpTableFigure steps={Q} at={5} messages={quadMessages} lang="en" legend={quadLegend.en} />
+
+What to notice: `a[4] = 6` may follow only the blue cells (`3`, `5`, `3`); the best of them is `dp[2] = 2`, so `dp[4] = 3`.
+The full table is `dp = [1, 1, 2, 1, 3, 1, 4, 4]`, and its maximum `4` is the answer.
+
+This costs one comparison per pair $j < i$: $n(n-1)/2$ pairs, $2 \cdot 10^{10}$ for $n = 2 \cdot 10^5$. Still too slow.
+
+### The Idea: Keep Only The Best End Of Each Length
+
+Look at what the inner loop really needs. A later value `x` can extend a subsequence of length `L` exactly when **some**
+subsequence of length `L` ends with a value `< x`. So for each length `L`, only the **smallest** possible end matters:
+if `x` can follow any length-`L` subsequence, it can follow the one with the smallest end.
+
+Store those ends: `tails[k]` = the smallest value that ends an increasing subsequence of length `k + 1`. Two facts make this fast
+(both proved in [Why It Works](#why-it-works)):
+
+1. `tails` is **strictly increasing**, so it can be searched with `lower_bound`.
+2. A new value `x` changes **exactly one** cell: the first tail `≥ x` becomes `x` (a length that now has a smaller end), or, if every
+   tail is `< x`, `x` is appended (a longer subsequence exists).
+
+<ArrayPointersView frame={overview('en')} lang="en" />
+
+What to notice: after the whole array, `tails` has 4 cells, the LIS length. The middle row is the position where each `a[i]`
+landed plus one; it equals `dp[i]` of the $O(n^2)$ table, found here with one binary search instead of a loop. The green arcs mark
+one LIS, `3 5 6 8`; the final `tails = [2, 5, 6, 8]` itself is **not** a subsequence (the `2` comes after the `6`).
+
+### How Far It Scales
+
+Let `n` be the array length. The brute force is $O(2^n)$; the DP does $n(n-1)/2$ comparisons; the tails array does one binary
+search of at most $\lceil \log_2(n + 1) \rceil$ steps per element. Memory is $O(n)$ for all three (`tails` never exceeds the answer).
+At roughly $10^8$ simple operations per second:
+
+| `n` | DP: $n^2/2$ | DP in 1 s? | tails: $n \log_2 n$ | tails in 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 10⁴ | yes |
+| 10⁴ | 5·10⁷ | yes | 1.3·10⁵ | yes |
+| 10⁵ | 5·10⁹ | no | 1.7·10⁶ | yes |
+| 2·10⁵ | 2·10¹⁰ | no | 3.5·10⁶ | yes |
+| 5·10⁵ | 1.25·10¹¹ | no | 9.5·10⁶ | yes, with fast I/O |
+
+So $n$ up to about $10^4$ allows the DP (useful when the "can follow" rule is more complex than "smaller"); beyond a few times
+$10^4$ only $O(n \log n)$ fits.
+
+**Memory at the real limits** (`int` = 4 bytes, `long long` = 8; `push_back` may double a vector's capacity), against the usual
+256 MB:
+
+| Program | Largest structures | Bytes |
+| --- | --- | --- |
+| CSES 1145, $n = 2 \cdot 10^5$ | `tails` only (capacity $2^{18}$ `int`s) | 1,048,576 ≈ 1.0 MB |
+| Library Checker, $n = 5 \cdot 10^5$ | `a`, `parent` ($n$ `int`s each); `tails`, `tail_at`, `seq` ($2^{19}$ each) | 10,291,456 ≈ 10.3 MB |
+| $O(n^2)$ DP, $n = 10^4$ | `a` (`long long`), `dp` (`int`) | 120,000 ≈ 0.12 MB |
+| Fenwick version, $n = 2 \cdot 10^5$ | `a`, `w`, sorted values, `dp`, tree ($n + 1$), all `long long` | 8,000,008 ≈ 8.0 MB |
+
+Memory is never the bottleneck here, and every loop is iterative, so there is no recursion depth to worry about.
+
+## Worked Example, Step By Step
+
+The sample `a = [7, 3, 5, 3, 6, 2, 9, 8]`. Each element is placed in two moves: `lower_bound` finds the slot `k`, then the code
+writes `x` there. The figures are frames of the [visualizer](#guided-exercise), which runs the template's `lis_length`.
+
+**Elements 0 to 2.** `7` goes into the empty array (`tails = [7]`). `3`: the first tail `≥ 3` is `7`, so a length-1 subsequence can
+end with the smaller `3` (`tails = [3]`). `5` is larger than every tail, so it is appended:
+
+<ArrayPointersFrame demo={tailsDemo} step={S.push2} lang="en" />
+
+What to notice: `tails = [3, 5]` says "the best length-1 subsequence ends with `3`, the best length-2 one ends with `5`" (it is `3 5`).
+
+**Element 3: an equal value.** `a[3] = 3`, and `lower_bound(3)` returns slot 0, where `3` already is:
+
+<ArrayPointersFrame demo={tailsDemo} step={S.same3} lang="en" />
+
+What to notice: nothing changes. `3` cannot follow the other `3` in a strictly increasing subsequence, and `lower_bound` (first tail
+`≥ x`) respects that; `upper_bound` would have appended it and claimed length 3.
+
+**Element 4: the search.** `x = 6`; the tails `3, 5` are smaller, so `lower_bound` lands at the end:
+
+<ArrayPointersFrame demo={tailsDemo} step={S.search4} lang="en" />
+
+What to notice: the bracket is everything `< 6`, the subsequences that `6` can extend. The longest of them has length 2, so `6` ends one of length 3: `tails = [3, 5, 6]`.
+
+**Element 5: a replacement.** `x = 2` is smaller than every tail, so it replaces `tails[0] = 3`:
+
+<ArrayPointersFrame demo={tailsDemo} step={S.replace5} lang="en" />
+
+What to notice: the length is still 3. The `2` does not belong to the subsequence `3 5 6`; it records that a **new** length-1
+subsequence ends lower, which would matter if values like `3, 4, 5, 6, 7` came next.
+
+**Elements 6 and 7.** `9` is appended (`tails = [2, 5, 6, 9]`), then `8` replaces `9`:
+
+<ArrayPointersFrame demo={tailsDemo} step={S.replace7} lang="en" />
+
+What to notice: `3 5 6 8` ends lower than `3 5 6 9`, so a later `9` could extend it to length 5. Replacing never shortens anything.
+
+**The answer.**
+
+<ArrayPointersFrame demo={tailsDemo} step={S.done} lang="en" />
+
+What to notice: the answer is `tails.size() = 4`. The third row, `[1, 1, 2, 1, 3, 1, 4, 4]`, is the $O(n^2)$ table, found for free.
+
+## Guided Exercise
+
+The first visualizer runs the template's `lis_length`, the second its `lis_quadratic` (then a walk-back, which the template
+does in `lis_indices` instead; see [reconstruction](#reconstructing-one-lis)). Both open on the worked example.
+
+1. In the tails visualizer, pause before each write. Say the slot `k` and whether the step appends or replaces, then check.
+2. Type `1 2 2 3 2` and press Run. Predict `tails` after every element, and the answer.
+3. Type `3 4 1 2 3`. When the `1` arrives, it replaces the `3`, and `tails = [1, 4]` mixes two different subsequences. Will the final length still be right?
+4. In the table visualizer, type `5 1 4 2 3` and predict every `dp[i]` before stepping. Which index holds the maximum, and is it `n - 1`?
+5. Run `5 1 4 2 3` in the tails visualizer too, and compare its third row with the table's `dp` row.
+
+<TailsViz client:visible lang="en" />
+
+<QuadraticViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`[1]`, `[1, 2]`, `[1, 2]` (the second `2` replaces itself), `[1, 2, 3]`, `[1, 2, 3]` (the last `2` replaces itself). The answer is `3`: `1 2 3`.
+With equal values allowed it would be `4` (`1 2 2 3`); that is the [non-decreasing variant](#non-decreasing-subsequences).
+</Hint>
+
+<Hint title="Check 3">
+Yes. `tails` goes `[3]`, `[3, 4]`, `[1, 4]`, `[1, 2]`, `[1, 2, 3]`: length 3 (`1 2 3`). The mixed state `[1, 4]` is correct cell by
+cell: length 1 can end with `1`, length 2 still needs `4` (`3 4`). See [Counterexample](#counterexample-never-replace-a-tail) for what
+happens without the replacement.
+</Hint>
+
+<Hint title="Check 4">
+`dp = [1, 1, 2, 2, 3]`: `4` follows `1`, `2` follows `1`, `3` follows `1 2`. The maximum is at index 4 = `n - 1` here, but on the
+worked example it is at index 6, not 7; always take the maximum over all `i`.
+</Hint>
+
+<Hint title="Check 5">
+The same numbers: the slot `k` where `a[i]` lands, plus one, is `dp[i]`. That is the lemma at the end of [Why It Works](#why-it-works).
+</Hint>
+
+## Why It Works
+
+### The Quadratic Recurrence
+
+Take a longest increasing subsequence that ends at `a[i]`. Either it is `a[i]` alone (length 1), or the element before `a[i]` is some
+`a[j]` with `j < i` and `a[j] < a[i]`; removing `a[i]` leaves an increasing subsequence ending at `a[j]`, of length at most `dp[j]`.
+So `dp[i] ≤ 1 + max dp[j]`. Conversely, appending `a[i]` to a best subsequence ending at such an `a[j]` keeps it increasing, so
+`dp[i] ≥ 1 + dp[j]` for every valid `j`. By induction on `i` (every `dp[j]` with `j < i` is final when `dp[i]` reads it), the table is
+correct, and the LIS ends at some `i`, so the answer is $\max_i \mathrm{dp}[i]$.
+
+### Invariant Of The Tails Array
+
+> After reading `a[0..i-1]`, for every `k < tails.size()`, `tails[k]` is the smallest value that ends an increasing
+> subsequence of length `k + 1` of `a[0..i-1]`, and no increasing subsequence of length `tails.size() + 1` exists.
+
+**It follows that `tails` is strictly increasing.** Take a best length-`(k + 2)` subsequence; it ends with `tails[k + 1]`. Drop its last
+element: what is left has length `k + 1` and ends with a value strictly smaller than `tails[k + 1]`. So the smallest end of length
+`k + 1` is smaller too: `tails[k] < tails[k + 1]`.
+
+**Proof of the invariant**, by induction on `i`. It holds for the empty prefix (`tails` is empty). Now read `x = a[i]`, and let `k` be the
+`lower_bound` slot: `tails[k - 1] < x ≤ tails[k]` (a missing side means "no condition"). The new increasing subsequences are exactly
+the old ones with `x` appended; `x` can be appended to a length-`L` subsequence exactly when the smallest end of length `L` is `< x`,
+that is when `tails[L - 1] < x`, that is when `L ≤ k` (because `tails` is sorted).
+
+- Length `k + 1`: `x` extends a length-`k` subsequence (or starts one when `k = 0`), and `x ≤ tails[k]`, so the new smallest end is `x`. The code writes `x` into slot `k`.
+- Lengths `L ≤ k`: `x` would end a length-`L` subsequence only by following one of length `L - 1 < k`, but then $x > \mathrm{tails}[L-2]$ and still $x > \mathrm{tails}[L-1]$ (since `L - 1 < k`), so `x` is not smaller than the old best end. Unchanged.
+- Lengths `L ≥ k + 2`: `x` would have to follow a length-`(L - 1)` subsequence with end `< x`, but every end of length `L - 1 ≥ k + 1` is `≥ tails[k] ≥ x`. Unchanged.
+- If `k = tails.size()`, then length `k + 1` did not exist before and now does (it is appended); length `k + 2` would need a length-`(k + 1)` subsequence before `x`, which did not exist. So the size grows by exactly one.
+
+After the last element, `tails.size()` is the largest length that exists: the LIS length. ∎
+
+**Lemma (the third row of the figures).** When `a[i]` lands in slot `k`, the LIS **ending at `a[i]`** has length `k + 1`, that is
+`dp[i] = k + 1`. The proof is the first bullet above: the longest subsequence that `a[i]` can extend has length `k`.
+
+### Counterexample: Never Replace A Tail
+
+The replacement step is what keeps "smallest end". Drop it: keep one subsequence and append `x` only when it is larger than the
+last element taken.
+
+| `a` | append-only greedy | tails with `lower_bound` | true LIS |
+| --- | --- | --- | --- |
+| `3 4 1 2 3` | `3 4`: length 2 | `[1, 2, 3]`: length 3 | `1 2 3` |
+
+The greedy commits to `3 4` and cannot use the lower start `1 2`. The tails array keeps **both** stories at once: slot 0 learns that
+length 1 can end with `1`, slot 1 later learns that length 2 can end with `2`, and `3` extends that.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/lis.cpp" mark="24-31,33-42" />
+
+- **Lines 24–31, `lis_quadratic`:** the recurrence as written in [the first idea](#first-idea-the-quadratic-dp); the answer is the maximum of the returned `dp`.
+- **Lines 33–42, `lis_length`:** the tails array. Line 36 is the `lower_bound` slot of the invariant proof, line 38 is the case `k = tails.size()`, line 39 the replacement. `strict = false` switches to `upper_bound` for the [non-decreasing variant](#non-decreasing-subsequences).
+- `lis_indices` (lines 44–65) adds parent links to print one LIS; it is explained in [Going Deeper](#reconstructing-one-lis).
+- Values are `long long` so the same code works for values up to $10^{18}$; the length always fits in `int`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/longest-increasing-subsequence/increasingsubsequence.cpp" mark="18-26" />
+
+- **Lines 18–26:** `lis_length` inlined while reading, so the array is never stored. Values are at most $10^9$, so `int` is enough.
+- On the sample, the run is exactly the [worked example](#worked-example-step-by-step), and it prints `4`.
+- With $2 \cdot 10^5$ numbers, fast I/O matters more than the $O(n \log n)$ itself.
+
+## Common Mistakes
+
+Mistakes of the variants (non-decreasing, reconstruction, nesting, fewest changes) are written next to each variant in [Going Deeper](#going-deeper).
+
+**1. `upper_bound` for a strictly increasing subsequence.**
+
+```cpp
+auto it = upper_bound(tails.begin(), tails.end(), x);   // WRONG for "strictly increasing"
+```
+
+Test: `5` / `5 5 5 5 5`. Expected `1`; this prints `5`, because an equal value is appended instead of replacing itself.
+`upper_bound` is correct only for the non-decreasing variant.
+
+**2. Printing `tails` as the subsequence.**
+
+<ArrayPointersView frame={counterexample('en')} lang="en" />
+
+What to notice: on `3 4 5 1`, `tails = [1, 4, 5]` has the right **size**, but `1` comes after `4` and `5` in the array, so it is not a
+subsequence. To print an LIS, store parent links ([reconstruction](#reconstructing-one-lis)).
+
+**3. Answer `dp[n - 1]` in the $O(n^2)$ DP.**
+
+```cpp
+cout << dp[n - 1];   // WRONG: the LIS may end anywhere
+```
+
+Test: `3` / `1 2 0`. Expected `2` (`1 2`); `dp[2] = 1` because nothing is smaller than `0`. Fix: the maximum over all `dp[i]`.
+
+**4. A greedy that starts with the first element.** "Take `a[0]`, then every value larger than the last one taken."
+Test: `4` / `9 1 2 3`. Expected `3`; this prints `1`. The first element may not belong to any LIS; the
+[counterexample](#counterexample-never-replace-a-tail) shows that even starting later is not enough without replacements.
+
+## Generate Tests And Compare
+
+The tails loop is five lines, and one wrong bound or one wrong output passes the sample. The general workflow (the three generator modes,
+the stress loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Increasing Subsequence (motivating) | the $O(n^2)$ recurrence | 8 (listed below) |
+| Longest Increasing Subsequence, Library Checker ([variant](#reconstructing-one-lis)) | the $O(n^2)$ recurrence with parents, plus a checker (any longest subsequence is accepted) | 8 |
+
+<CodeFromFile path="solutions/dp/longest-increasing-subsequence/increasingsubsequence.gen.cpp" mark="7-15" />
+
+The marked lines are the edge list: $n = 1$, all values equal, increasing and decreasing arrays, a large first value, a small last
+value, pairs of equal values, and the extreme values $1$ and $10^9$. Small inputs have $n \le 10$ with values in `1..3` (many ties),
+`1..10`, or near $10^9$. Max inputs have $n = 2 \cdot 10^5$ in four shapes: random, increasing (answer $n$), all equal (answer 1) and a
+zigzag `2 1 4 3 ...` (every second value replaces the last tail).
+
+<CodeFromFile path="solutions/dp/longest-increasing-subsequence/increasingsubsequence.brute.cpp" />
+
+The brute force is the $O(n^2)$ recurrence rather than all subsets: it has no tails array and no binary search, which is exactly the
+part that can be wrong, and it handles the edge cases with $n$ up to a few thousand.
+
+Run it: `bash ../../../scripts/stress.sh increasingsubsequence 500` in `solutions/dp/longest-increasing-subsequence` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/dp/longest-increasing-subsequence --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `upper_bound` instead of `lower_bound` ([mistake 1](#common-mistakes)) failed edge
+case 2 (`5 5 5 5 5` printed `5` instead of `1`); in the Library Checker solution, printing `tail_at` (the slots of `tails`) instead of
+walking the parent links ([mistake 2](#common-mistakes)) failed edge case 5 (`3 4 5 1`: the checker rejected the indices `3 1 2`).
+
+**When a test of this technique fails,** print `tails` after every element next to the slot `k`: if `tails` is ever not strictly increasing,
+the bound is wrong; if it is sorted but the answer differs, compare the slot `k + 1` of each element with the brute force's `dp[i]`.
+
+**Edge-case checklist for LIS:**
+
+- $n = 1$; all values equal (strict: 1, non-decreasing: $n$);
+- strictly increasing (every value appended) and strictly decreasing (every value replaces `tails[0]`);
+- the best subsequence does not start at `a[0]` and does not end at `a[n-1]`;
+- equal values next to each other; a small value at the end (`tails` is no longer a subsequence);
+- the extreme values; values above $2^{31}$ if the statement allows them (`long long` tails);
+- several test cases in one input: clear `tails` between them.
+
+The generators cover all items but the last two (both problems have values that fit in `int` and one test per input).
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test the LIS length. This layer is the reference: printing one LIS,
+the non-decreasing, decreasing, weighted, counting and 2D versions, problems that are an LIS in disguise, and where the algorithm comes
+from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Reconstructing One LIS
+
+To print the subsequence, remember for each element the element **before** it. When `a[i]` lands in slot `k`, the current end of
+length `k` is `tails[k - 1]`; keep its index `tail_at[k - 1]` as `parent[i]`. The template's `lis_indices` does this
+(lines 44–65 of [lis.cpp](#the-template)), and the Library Checker solution inlines it:
+
+<CodeFromFile path="solutions/dp/longest-increasing-subsequence/longestincreasingsubsequence.cpp" mark="22-37" />
+
+On the worked example the parent links are:
+
+<ArrayPointersView frame={parents('en')} lang="en" />
+
+What to notice: starting from the last tail (`a[7] = 8`) and following `parent` gives the indices `7, 4, 2, 1`, so the LIS printed is
+`a[1] a[2] a[4] a[7] = 3 5 6 8`. The links were frozen when each element arrived, so later replacements in `tails` (the `2` that
+replaced `3`) do not disturb them.
+
+**Why the chain is valid.** When `a[i]` arrives with slot `k`, `tails[k - 1] < a[i]` and `tail_at[k - 1] < i`; by the invariant,
+`tail_at[k - 1]` ends an increasing subsequence of length `k` whose own chain was built the same way. By induction, the chain from
+`a[i]` is an increasing subsequence of length `k + 1`, and from the last tail it has length `tails.size()`.
+
+This is Library Checker [Longest Increasing Subsequence](https://judge.yosupo.jp/problem/longest_increasing_subsequence)
+($n \le 5 \cdot 10^5$, print the length and 0-based indices; any longest subsequence is accepted, so its kit has a checker). The $O(n^2)$ DP
+reconstructs the same way with `from[i] = argmax j`, or by walking back from the maximum to any earlier `j` with `a[j] < a[i]` and
+`dp[j] = dp[i] - 1` (the table visualizer does the latter, and finds `3 5 6 9`; both are correct).
+
+**Pitfall: storing values instead of indices.** `parent[i] = tails[k - 1]` (a value) loses the position, and with equal values in the
+array you cannot recover which occurrence was meant. Store indices, and print values only at the end.
+
+**Pitfall: the lexicographically smallest LIS.** "Print the lexicographically smallest LIS" is not what the last-tail chain gives.
+Compute, for each `i`, the LIS **starting** at `i` (run the method on the reversed, negated array), then go left to right and take
+the smallest valid next value; see the next variant.
+
+### Non-Decreasing Subsequences
+
+If equal values may follow each other, an equal `x` must be able to extend a subsequence that ends with `x`. So `x` goes into the
+first tail **strictly greater** than `x`: `upper_bound`. Everything in the invariant proof stays, with "`< x`" replaced by "`≤ x`",
+and `tails` becomes non-decreasing.
+
+Example: `1 2 2 3 2`. Strictly increasing gives `3` (`1 2 3`); non-decreasing gives `4` (`1 2 2 3`, or `1 2 2 2`).
+In the template, call `lis_length(a, false)`.
+
+**Pitfall: picking the bound by habit.** Decide from the statement: "increasing", "strictly", "each larger than the previous" →
+`lower_bound`; "non-decreasing", "not smaller than the previous", "at least" → `upper_bound`. The all-equal test separates them.
+
+### Decreasing And Non-Increasing
+
+Reverse the comparison: run the same code on $-a_i$ (strictly decreasing ↔ strictly increasing on the negated values), or pass
+`greater<>()` to `lower_bound` on a `tails` kept in decreasing order. "Longest non-increasing" is `upper_bound` on the negated values.
+
+**Pitfall: negating the minimum.** `-x` overflows for `x = INT_MIN`; negate into `long long`, or use the comparator.
+
+### LIS Through Every Index
+
+`end[i] = k + 1` (the slot where `a[i]` landed, plus one) is the LIS ending at `i`. Running the method on the reversed array with
+negated values gives `start[i]`, the LIS starting at `i`. Then
+
+$$
+\mathrm{end}[i] + \mathrm{start}[i] - 1
+$$
+
+is the longest increasing subsequence that **passes through** `a[i]`. An index is in **some** LIS exactly when this equals the LIS
+length, and in **every** LIS exactly when, in addition, it is the only such index with its value of `end[i]` (two indices on LIS
+positions with the same `end` could replace each other). This is Codeforces 486E *LIS of Sequence* and AtCoder ABC354 F
+*Useless for LIS*.
+
+### Weighted LIS And Counting With A Fenwick Tree
+
+The tails array works because only "the smallest end of each length" matters. With **weights** (maximise the total weight of an
+increasing subsequence) or **counts** (how many increasing subsequences), that compression fails: two subsequences with the same
+last value but different weights both matter. Go back to the recurrence
+
+$$
+\mathrm{dp}[i] = w_i + \max\{\, \mathrm{dp}[j] : j < i,\ a_j < a_i \,\}
+$$
+
+and answer "max over earlier values below $a_i$" with a data structure: compress the values to ranks `0..m-1`, and keep a
+[Fenwick tree](../../data-structures/fenwick-tree/) of prefix maxima indexed by rank. Scanning `i` left to right, the tree contains
+exactly the earlier elements, and the query is a prefix maximum over the ranks below `a[i]`'s rank.
+
+<CodeFromFile path="templates/dp/lis-fenwick.cpp" mark="33-46" />
+
+The marked lines are the compression, the strict query `fw.query(r)` over ranks `< r`, and the update at rank `r`. Time $O(n \log n)$,
+memory $O(n)$ (five `long long` arrays, 8.0 MB at $n = 2 \cdot 10^5$); with all `w[i] = 1` it computes the plain `dp[i]`. Uses: AtCoder DP Q *Flowers* (heights distinct, maximise beauty);
+CSES 1748 *Increasing Subsequence II* (the number of increasing subsequences: the same scan with a Fenwick tree of **sums** modulo
+$10^9 + 7$); counting the number of **longest** subsequences (store the pair "best length, number of ways" and merge pairs).
+A [segment tree](../../data-structures/segment-tree/) does the same when the query is a general range, not a prefix.
+
+**Pitfall: equal values in the query.** Strictly increasing needs ranks `< r` (`query(r)` with 1-based positions `1..r`), non-decreasing
+needs ranks `≤ r` (`query(r + 1)`); an off-by-one here silently turns one into the other. Weight sums need `long long`.
+
+### Nesting Pairs (Two Keys, Free Order)
+
+"Put envelopes / boxes inside each other: both width and height must be strictly larger" allows any order, so sort by width
+and take a strict LIS of the heights. Equal widths cannot nest, so among equal widths sort heights **decreasing**: then two of them can
+never both appear in an increasing subsequence of heights.
+
+Example: `(1, 1), (1, 2), (1, 3)`. Sorting ties by increasing height gives heights `1 2 3` and the wrong answer `3`; ties by decreasing
+height give `3 2 1` and the right answer `1`. This is AtCoder ABC038 D *Present* and LeetCode 354 *Russian Doll Envelopes*.
+
+**Pitfall: this needs a free order.** If the input order must also be kept (pairs increasing in both keys **and** in index), it is the 2D LIS
+of *Do not use when*; sorting would destroy the order.
+
+### Fewest Changes To Make The Array Sorted
+
+The elements you keep must already form the target kind of subsequence, and the rest can be changed freely. So:
+
+- fewest changes (or removals) to make the array **non-decreasing**: $n - (\text{longest non-decreasing subsequence})$; Codeforces 269B *Greenhouse Effect*;
+- fewest changes to make it **strictly increasing with integers**: two kept values `a[i] < a[j]` need room for the `j - i - 1` integers
+  between them, so $a_j - a_i \ge j - i$, that is $a_j - j \ge a_i - i$. Answer: $n - $ the longest **non-decreasing** subsequence of $b_i = a_i - i$.
+
+Example: `a = 1 2 2 3`. The strict LIS has length 3, which suggests 1 change, but `1 _ 2 3` (keeping positions 0, 1, 3) has no integer
+strictly between `2` and `3`. With $b = 1\ 1\ 0\ 0$, the longest non-decreasing subsequence has length 2, so the answer is 2 changes
+(for example `1 2 3 4`).
+
+**Pitfall: forgetting the room between kept values.** $n - \mathrm{LIS}(a)$ is right only when the replaced values may be any reals.
+
+### Covering With Non-Increasing Subsequences (Patience Piles)
+
+Deal the values onto piles: put `x` on the **leftmost** pile whose top is `≥ x`, or start a new pile on the right. Each pile is
+non-increasing, and the pile tops, read left to right, are exactly `tails`: the same `lower_bound`. On the worked example the piles
+are `7 3 3 2`, `5`, `6`, `9 8`: four piles, the LIS length.
+
+**The minimum number of non-increasing subsequences that cover the array equals the LIS.** The piles give a cover with LIS piles;
+conversely, two elements of one increasing subsequence can never share a non-increasing pile, so any cover needs at least LIS piles.
+Symmetrically, the minimum number of **strictly increasing** subsequences that cover the array is the longest **non-increasing**
+subsequence (AtCoder ABC134 E *Sequence Decomposing*); CSES 1073 *Towers* (each cube on a strictly larger one) is the minimum
+number of strictly decreasing piles, the longest non-decreasing subsequence, placed with `upper_bound`.
+
+### LIS On A Tree And Other Undoable Scans
+
+The tails loop changes **one** cell per element, so it can be undone: remember `(k, old value, whether it was appended)` and restore it.
+That gives the LIS on every root-to-node path of a tree in one DFS (AtCoder ABC165 F *LIS on Tree*): place `a[v]` on entering `v`,
+record `tails.size()`, undo on leaving.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| length of a strictly increasing subsequence | tails + `lower_bound` |
+| equal values allowed | tails + `upper_bound` |
+| decreasing / non-increasing | the same on negated values |
+| print one LIS | parent links (`lis_indices`) |
+| which indices lie on some / every LIS | `end[i] + start[i] - 1` |
+| weights, counts, number of LIS | Fenwick tree over value ranks |
+| nest pairs, order free | sort (first asc, ties second desc) + strict LIS |
+| fewest changes to sorted | $n - $ LNDS (strict with integers: of $a_i - i$) |
+| fewest monotone subsequences covering the array | the opposite LIS (patience piles) |
+
+For the situations where an LIS is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Large values.** The tails array only compares values, so `long long` or even `pair` keys work with no compression; the
+  Fenwick version needs compression (or a dynamic segment tree).
+- **Memory.** For the length alone, `tails` holds at most LIS values and the input need not be stored, as in the full solution.
+  Reconstruction needs `parent` ($n$ ints) and `tail_at`.
+- **Permutations.** For a permutation of `1..n`, the Fenwick version needs no compression (the value is the rank).
+- **`lower_bound` on the wrong container.** `std::lower_bound` on a `std::set` iterator range is linear; use `set::lower_bound`, or
+  better the sorted `vector`, which is all the algorithm needs.
+- **Small `n` and complex transitions.** When $n \le 10^4$ and the "can follow" rule is not a plain comparison (a gcd condition,
+  a distance limit), the $O(n^2)$ recurrence is the safe choice.
+
+## Connections And History
+
+- **LCS.** The LIS of `a` is the longest common subsequence of `a` and its sorted, deduplicated copy. In the other direction, the LCS of
+  two **permutations** reduces to an LIS: rename the values of the first by their positions and read the second; this is the idea of
+  the Hunt–Szymanski algorithm (1977), $O((r + n) \log n)$ for `r` matching pairs.
+- **Dilworth and Mirsky.** "Fewest non-increasing subsequences = LIS" ([patience piles](#covering-with-non-increasing-subsequences-patience-piles))
+  is Mirsky's theorem (1971) for the order "`i < j` and `a_i < a_j`": the longest chain equals the fewest antichains. The dual, Dilworth's
+  theorem (1950), says the largest antichain equals the fewest chains; in general orders it is solved with bipartite
+  [matching](../../graphs/matching/) (minimum path cover).
+- **Erdős–Szekeres (1935).** Every sequence of more than $rs$ distinct numbers has an increasing subsequence of length $r + 1$ or a
+  decreasing one of length $s + 1$. Proof with this page's tools: label each element with (`end` of the longest increasing,
+  `end` of the longest decreasing subsequence ending there); two elements never get the same label (the later one extends the earlier
+  one in one direction), and there are only $rs$ labels with both parts within the bounds.
+- **Patience sorting and random permutations.** The pile game is C. L. Mallows' *patience sorting* (1960s). Hammersley (1972) asked
+  for the typical LIS of a random permutation; Logan–Shepp and Vershik–Kerov (1977) proved it is about $2\sqrt{n}$, and Baik, Deift and
+  Johansson (1999) found its fluctuations (Aldous and Diaconis tell the story in *Longest increasing subsequences: from patience
+  sorting to the Baik–Deift–Johansson theorem*, Bull. AMS, 1999).
+- **Young tableaux.** Schensted (1961) showed that the first row of the Robinson–Schensted insertion tableau has the LIS length; that
+  first row is exactly `tails`.
+- **Optimality.** Fredman (1975) showed that about $n \log n$ comparisons are needed in the worst case, so the tails method is optimal
+  among comparison-based algorithms.
+- **Inside this site.** It is a [DP](../foundations/) whose state was compressed by a dominance argument, and a
+  [binary search](../../foundations/patterns/binary-search/) on a monotone array that the algorithm maintains itself.
+
+## Check Yourself
+
+1. `tails = [2, 5, 9]` and the next value is `5`. What is `tails` after it, and what is the LIS ending at that `5`?
+
+<Hint title="Answer">
+`lower_bound(5)` is slot 1, where `5` already is: `tails` stays `[2, 5, 9]`, and the LIS ending at the new `5` has length `1 + 1 = 2` (`2 5`).
+</Hint>
+
+2. Find the bug: a student's solution passes the sample but fails `4 / 2 2 2 2`.
+
+```cpp
+auto it = upper_bound(tails.begin(), tails.end(), x);
+if (it == tails.end()) tails.push_back(x); else *it = x;
+```
+
+<Hint title="Answer">
+`upper_bound` makes equal values extend each other: it prints `4` instead of `1`. Use `lower_bound` for strictly increasing ([mistake 1](#common-mistakes)).
+</Hint>
+
+3. Is the invariant still true if we read the array from right to left with the same code? What does the result mean then?
+
+<Hint title="Answer">
+The code still computes an LIS, but of the reversed array, which is the longest **decreasing** subsequence of the original. To get the
+original LIS from right to left, negate the values (or keep `tails` decreasing with `greater<>`).
+</Hint>
+
+4. Why can the tails trick not maximise the **sum** of an increasing subsequence?
+
+<Hint title="Answer">
+Two subsequences of the same length with different sums cannot be compared by their last value alone: a larger end may carry a much
+larger sum. The state "smallest end per length" forgets the sum; use the [Fenwick version](#weighted-lis-and-counting-with-a-fenwick-tree).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "LIS (tails)", or name the better tool.
+
+   - (a) $n \le 2 \cdot 10^5$; delete the fewest elements so that the rest is strictly increasing.
+   - (b) Find the longest **contiguous** strictly increasing segment.
+   - (c) Choose the most pairs `(x, y)` that can be ordered so that both coordinates strictly increase (any order).
+   - (d) Maximise the total weight of a subsequence that increases in value.
+   - (e) Each query asks for the LIS of `a[l..r]`.
+
+<Hint title="Answer">
+(a) LIS: $n - $ LIS. (b) a trap: one linear scan with a counter. (c) LIS after sorting by `x`, ties by `y` decreasing ([nesting pairs](#nesting-pairs-two-keys-free-order)).
+(d) a trap for tails: the Fenwick-tree DP. (e) a trap: range LIS queries need much heavier machinery (offline divide and conquer, or
+"unit-Monge" seaweed algorithms); not this page.
+</Hint>
+
+6. (Going Deeper) On `a = 2 5 1 6 0 7`, list `parent[i]` and the printed LIS.
+
+<Hint title="Answer">
+`tails`: `[2]`, `[2, 5]`, `[1, 5]`, `[1, 5, 6]`, `[0, 5, 6]`, `[0, 5, 6, 7]`. Parents: `[-1, 0, -1, 1, -1, 3]`. From index 5:
+`5 → 3 → 1 → 0`, so the LIS is `2 5 6 7`, although `tails` ends as `[0, 5, 6, 7]`.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Increasing Subsequence', url: 'https://cses.fi/problemset/task/1145', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Longest Increasing Subsequence', url: 'https://judge.yosupo.jp/problem/longest_increasing_subsequence', note: 'reconstruction with parent links, solved in Going Deeper' },
+		{ judge: 'Codeforces', name: '340D - Bubble Sort Graph', url: 'https://codeforces.com/problemset/problem/340/D', rating: 1500, note: 'the answer is the LIS of the permutation (prove it first)' },
+		{ judge: 'CSES', name: 'Towers', url: 'https://cses.fi/problemset/task/1073', note: 'patience piles with upper_bound' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '269B - Greenhouse Effect', url: 'https://codeforces.com/problemset/problem/269/B', rating: 1700, note: 'fewest changes = n minus the longest non-decreasing subsequence' },
+		{ judge: 'AtCoder', name: 'ABC134 E - Sequence Decomposing', url: 'https://atcoder.jp/contests/abc134/tasks/abc134_e', note: 'covering with increasing subsequences = longest non-increasing' },
+		{ judge: 'AtCoder', name: 'ABC038 D - Present', url: 'https://atcoder.jp/contests/abc038/tasks/abc038_d', note: 'nesting pairs: ties sorted by the second key descending' },
+		{ judge: 'AtCoder', name: 'DP Q - Flowers', url: 'https://atcoder.jp/contests/dp/tasks/dp_q', note: 'weighted LIS with a prefix-maximum Fenwick tree' },
+		{ judge: 'CSES', name: 'Increasing Subsequence II', url: 'https://cses.fi/problemset/task/1748', note: 'count increasing subsequences: Fenwick tree of sums over ranks' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '486E - LIS of Sequence', url: 'https://codeforces.com/problemset/problem/486/E', rating: 2200, note: 'end[i] + start[i] - 1, and uniqueness of end[i] among LIS positions' },
+		{ judge: 'AtCoder', name: 'ABC354 F - Useless for LIS', url: 'https://atcoder.jp/contests/abc354/tasks/abc354_f', note: 'indices on some LIS, several test cases' },
+		{ judge: 'AtCoder', name: 'ABC165 F - LIS on Tree', url: 'https://atcoder.jp/contests/abc165/tasks/abc165_f', note: 'undo the one-cell change of the tails loop during a DFS' },
+		{ judge: 'VNOJ', name: 'LIS2VN', url: 'https://oj.vnoi.info/problem/lis2vn', verified: false, note: 'listed by VNOI Wiki under 2D Fenwick trees and divide and conquer: as recalled, a longest subsequence of pairs increasing in both keys in input order (the 2D LIS of Do not use when)' },
+	]}
+/>
+
+For *Bubble Sort Graph*:
+
+<Hint n={1}>
+Bubble sort adds an edge between two values exactly when they are swapped, that is when they form an inversion.
+</Hint>
+
+<Hint n={2}>
+A set of vertices with no edge is a set of values with no inversion among them: an increasing subsequence.
+</Hint>
+
+For *Greenhouse Effect*:
+
+<Hint n={1}>
+The positions are already sorted, so only the species order matters. Which plants can stay where they are?
+</Hint>
+
+<Hint n={2}>
+The plants that stay must have non-decreasing species: keep the longest non-decreasing subsequence (`upper_bound`), replant the rest.
+</Hint>
+
+For *LIS of Sequence*:
+
+<Hint n={1}>
+Compute `end[i]` with the tails array and `start[i]` with the same code on the reversed, negated array.
+</Hint>
+
+<Hint n={2}>
+Group 1: `end[i] + start[i] - 1 < LIS`. Among the others, count how many indices share each value of `end[i]`: an index alone with its
+`end` value is in every LIS (group 3), otherwise group 2.
+</Hint>
+
+For *VNOJ LIS2VN* (read the statement on VNOJ first):
+
+<Hint n={1}>
+The tails array cannot hold two keys. Write the $O(n^2)$ recurrence over pairs; the condition "`j < i`, `x_j < x_i`, `y_j < y_i`" has three parts.
+</Hint>
+
+<Hint n={2}>
+Divide and conquer over the index removes the `j < i` part: solve the left half, then update the right half from the left half with a
+sweep over `x` and a prefix-maximum Fenwick tree over `y`, then solve the right half ([offline tricks](../../data-structures/offline-tricks/)).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Longest increasing subsequence: contest checklist">
+
+**Key takeaways:**
+
+- `dp[i]` = LIS ending at `a[i]` gives $O(n^2)$; the answer is the maximum, not `dp[n - 1]`.
+- Only the smallest end of each length matters: `tails` is sorted, one `lower_bound` per element, $O(n \log n)$.
+- `lower_bound` = strictly increasing, `upper_bound` = non-decreasing.
+- `tails.size()` is the answer; `tails` itself is not a subsequence. Print an LIS with parent links.
+- Weights or counts: back to the recurrence, with a Fenwick tree over value ranks.
+
+**Recognition cues:** "longest (strictly) increasing subsequence", "remove the fewest elements so that the rest is sorted", "longest chain, each later and larger", "fewest piles / towers / decreasing groups", "nest boxes".
+
+**Core to know by heart:**
+
+```cpp
+vector<long long> tails;
+for (long long x : a) {
+    auto it = lower_bound(tails.begin(), tails.end(), x);  // upper_bound: non-decreasing
+    if (it == tails.end()) tails.push_back(x); else *it = x;
+}
+int lis = tails.size();
+```
+
+**Before submitting:**
+
+- strict or non-decreasing? test all-equal values ([mistake 1](#common-mistakes));
+- printing the subsequence? parent links, not `tails` ([mistake 2](#common-mistakes));
+- $O(n^2)$ DP: maximum over all `dp[i]` ([mistake 3](#common-mistakes));
+- several test cases: clear `tails`; fast I/O for $5 \cdot 10^5$ values;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 10^4$ → the $O(n^2)$ DP is fine; $n$ up to $5 \cdot 10^5$ → tails, $O(n \log n)$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample `7 3 5 3 6 2 9 8`: students find a longest increasing subsequence by hand and argue that 5 is impossible.
+2. (10 min) The $O(n^2)$ recurrence: what must the state remember? Fill the `dp` row on the board; ask why the answer is not `dp[7]`.
+3. (15 min) "Which length-2 subsequence would you rather have, `3 5` or `7 9`?" Let students discover "smallest end per length", then run `tails` on the board one element at a time (the visualizer, projected).
+4. (10 min) The invariant and the proof that only one cell changes; the equal-value step `3` (why `lower_bound`).
+5. (5 min) Code CSES 1145 and test it on `5 5 5 5 5`.
+
+**Homework:** Increasing Subsequence, Towers, Bubble Sort Graph.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Reconstruction: parent links on the board with the worked example; then the counterexample `3 4 5 1`.
+7. (15 min) Variants by statement: non-decreasing, nesting pairs (the `(1,1),(1,2),(1,3)` trap), fewest changes with $a_i - i$.
+8. (10 min) Patience piles with playing cards; "fewest piles = LIS" as a two-sided proof.
+9. (5 min) Stress testing: inject `upper_bound` and watch edge case 2 fail.
+
+**Homework:** Greenhouse Effect, Sequence Decomposing, Flowers; strong students try LIS of Sequence.
+
+**Board example:** `3 4 1 2 3` (the append-only greedy gets 2, `tails` gets 3) and `1 2 2 3 2` (strict 3, non-decreasing 4).
+
+**Questions to ask:** "Is `tails` an increasing subsequence of the array?" (Its size is right, but `3 4 5 1` gives `[1, 4, 5]`.)
+"Why does a smaller end never hurt?" (Every value that can follow the larger end can follow the smaller one.)
+
+**Typical mistakes:** Common Mistakes 1–4 (1 shows up only with equal values, which many samples lack; 3 in students who learned
+"the answer is the last cell" from other DPs), the tie order in nesting pairs, and the missing room in "fewest changes".
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Longest increasing subsequence](https://cp-algorithms.com/sequences/longest_increasing_subsequence.html): the $O(n^2)$ DP, the $O(n \log n)$ method with its proof, restoring the subsequence, the segment-tree version, and related tasks (non-decreasing, counting, covering by non-increasing subsequences).
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Section 7.2 "Longest increasing subsequence".
+- [VNOI Wiki: Một số bài toán quy hoạch động điển hình](https://wiki.vnoi.info/algo/dp/basic-problems) (in Vietnamese), §1 "Dãy con đơn điệu dài nhất": the $O(n^2)$ recurrence and its relatives (meeting rooms, machine rental); its recurrence uses $A_j \le A_i$, the non-decreasing version.
+- [USACO Guide: Longest Increasing Subsequence](https://usaco.guide/gold/lis).
+- C. Schensted, *Longest increasing and decreasing subsequences*, Canadian J. Math. 13 (1961); M. L. Fredman, *On computing the length of longest increasing subsequences*, Discrete Math. 11 (1975); D. Aldous and P. Diaconis, Bull. AMS 36 (1999).
+
+**Repo anchors:**
+
+- Templates: [lis.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lis.cpp), [lis-fenwick.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lis-fenwick.cpp)
+- [Increasing Subsequence note](../../../practice/ladders/dp/longest-increasing-subsequence/increasingsubsequence/), [Longest Increasing Subsequence note](../../../practice/ladders/dp/longest-increasing-subsequence/longestincreasingsubsequence/), [LIS ladder](../../../practice/ladders/dp/longest-increasing-subsequence/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Knapsack Family](../knapsack-family/) (DP over a resource instead of a position), then [Fenwick Tree](../../data-structures/fenwick-tree/) (the structure behind the weighted version).

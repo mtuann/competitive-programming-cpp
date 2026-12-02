@@ -135,3 +135,13 @@ describe('prefix sums figures (the numbers printed on the page)', () => {
 		expect(P[2][2] - P[1][2] - P[2][1] + P[1][1]).toBe(4);
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	const LIMIT = 256 * 1024 * 1024; // 256 MB memory limit, in bytes
+	it('bytes printed on the page', () => {
+		expect(8 * (2e5 + 1)).toBe(1_600_008); // prefix array of long long: 1.6 MB
+		expect(1_600_008 / LIMIT < 0.01).toBe(true); // under 1% of 256 MB
+		expect(8 * 1001 * 1001).toBe(8_016_008); // 2D, 1000 x 1000: about 8 MB
+		expect(8 * 5001 * 5001).toBe(200_080_008); // 2D, 5000 x 5000: about 200 MB
+	});
+});

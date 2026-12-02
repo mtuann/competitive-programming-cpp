@@ -31,6 +31,8 @@ All engines are on the authoring page [Visualizer Gallery](/docs/authoring/viz-g
 | `array-pointers` | aligned rows, pointers, brackets, arcs, chips | an `EngineDemo<I, ApFrame>` |
 | `timeline` | intervals on a line, sweep, events | an `EngineDemo<I, TlFrame>` |
 | `geometry` | 2D plane (points, segments, polygons, half-planes) | an `EngineDemo<I, GeoFrame>` |
+| `segment-tree` | node tree over an array strip (interval, value, lazy tag), recursive or iterative 2n layout, accumulator + call stack | an `EngineDemo<I, StFrame>` (draw with `SegCanvas`) |
+| `strings` | text + sliding pattern (shift), aligned `pi` / `z` / hash rows, window / Z-box `[l, r)`, border brackets, fall-back arcs, trie | an `EngineDemo<I, StrFrame>` |
 
 ### How a page adds an engine
 
@@ -54,7 +56,7 @@ All engines are on the authoring page [Visualizer Gallery](/docs/authoring/viz-g
 3. **MDX:** the player hydrated with `client:visible` (`<MySearchViz client:visible lang="vi" />`), and,
    where a still picture helps, the engine's static frame **without** `client:` (`DpTableFigure`,
    `RecursionTreeFigure`, `BitsFigure`, `GraphAlgoFrame`, `TreeOpsFrame`, `ArrayPointersFrame`,
-   `TimelineFrame`, `GeometryFrame`); it renders as plain SVG with no JavaScript.
+   `TimelineFrame`, `GeometryFrame`, `SegTreeFrame`, `StringsFrame`); it renders as plain SVG with no JavaScript.
 4. **Test** `viz/<topic>/<name>.test.ts`: answer vs brute force, `missingMessages(steps, messages)` empty,
    step count in bounds (field-based demos: `checkDemoContract(expect, demo)` from `kit/stepper/demo-contract`).
 

@@ -1,0 +1,724 @@
+---
+title: "Ternary Search"
+description: "Find the minimum (or maximum) of a function that falls and then rises by comparing two inner points and discarding a third of the range. Covers the integer and real versions, binary search on the slope, golden-section search, and why plateaus break it."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 80
+prerequisites:
+  - topics/foundations/patterns/binary-search
+  - topics/foundations/reasoning
+related:
+  - topics/foundations/patterns/sorting
+  - topics/foundations/patterns/prefix-sums
+  - topics/foundations/recurrences-master-theorem
+  - topics/dp/slope-trick
+  - topics/dp/lagrangian-relaxation
+  - topics/dp/cht-li-chao
+  - topics/advanced/gradient-descent
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/foundations/ternary-search.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W6 of the content revision plan: ternary search on unimodal functions, golden-section search, integer vs real version). Scope covered: unimodal and convex functions, the discard rule and its proof, integer ternary search with a final scan, real ternary search with a fixed iteration count, binary search on the slope (integer and real), golden-section search with the 0.618 reuse proof, plateaus (the counterexample, the Deadline trap, which version survives which plateau), nested ternary search, local minimum of any array, how to prove a function convex (sums, maxima, |x - c|). Figures: all from viz/ternary-search/figures.ts and ternary-search.ts (vitest checks every printed number, the Devu cost vs brute force and vs the sorted greedy, ternary and slope vs brute force on random convex sequences, the worst-case call counts with BigInt). Figure plan: overview yes (geometry Plane: f with m1, m2 and the discarded third), step figures 4 (array-pointers frames of the visualizer run), counterexample figure yes, visualizer yes (array-pointers engine running ternary_min of the template; a second player runs slope_min in Going Deeper). Kit: devuandhisbrother (10 edge cases, 4 fixed tests; injected `int cost` caught by edge case 6, search range [1, max(a)] caught by edge case 10); templates/foundations/ternary-search.test.cpp (convex, strictly unimodal, 1e18 range with call bounds, the plateau counterexample, real and golden versions). VNOJ: none: data/vnoj-index.json has no problem from a VNOI Wiki ternary-search article (the translated e-maxx article lists only Codechef, Hackerearth, SPOJ and Codeforces problems). Open questions: the Codeforces 439D statement was written from memory and checked against its three samples, please confirm the limits; should the Binary Search page's 'Do not use when' link here now (not edited: outside this task)?"
+---
+
+import GeometryView from '~/components/viz/engines/geometry/GeometryView.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import TernarySearchViz from '~/components/viz/ternary-search/TernarySearchViz.svelte';
+import SlopeSearchViz from '~/components/viz/ternary-search/SlopeSearchViz.svelte';
+import { ternaryDemo, slopeDemo, PLATEAU_F } from '~/components/viz/ternary-search/ternary-search';
+import { overview, costRows, workedSteps } from '~/components/viz/ternary-search/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('en');
+export const rows = costRows();
+export const ws = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
+
+Binary search finds where a yes/no answer flips. Ternary search finds where a **number** is smallest: the bottom of a
+function that falls and then rises. It compares the function at two inner points, throws away the third of the range that
+cannot hold the bottom, and repeats. The loop is short; the real work is proving that the function has one bottom, and the
+real traps are flat stretches that hide it.
+
+## At A Glance
+
+- **Use when:** you minimise (or maximise) a cost over one number `x`, the cost first decreases and then increases (or is convex: its slope never decreases), and the range of `x` is too large to try every value. Statement phrases: "choose a value / a point / a time that minimises the total cost", "make all elements equal with the least operations", "the best meeting point on a line", "minimum over a real parameter, answer with error at most $10^{-6}$"; a cost that is a sum or a maximum of terms like $|x - c|$, $\max(0, x - c)$ or $(x - c)^2$.
+- **Do not use when:**
+  - the cost can go down, up and down again (several valleys): the search keeps *a* valley, not the deepest one; scan all candidates, or use the structure (DP, sorting) instead;
+  - the cost has flat stretches away from its bottom (for example because of rounding up): an equal comparison can discard the bottom (see the [counterexample](#counterexample-plateaus-away-from-the-minimum)); loop over the few candidates instead, as in [Common Mistakes](#common-mistakes) 4;
+  - you look for the first `x` where a yes/no condition becomes true: that is [Binary Search](../binary-search/), with half the calls;
+  - the minimum sits at a point you can compute directly (the median minimises $\sum |x - c_i|$; a breakpoint of a piecewise linear cost): sorting and a formula is exact and often simpler.
+- **Key idea:** keep a window `[lo, hi]` that contains a minimum. Probe `m1 < m2` inside it. If `f(m1) < f(m2)`, every `x ≥ m2` is worse than `m1`, so cut the right part; otherwise every `x ≤ m1` can be cut. Each step keeps about two thirds of the window.
+- **Complexity:** $O(\log R)$ calls of `f` for a range of `R` integers (about 98 for $R = 10^9$), so $O(T \log R)$ time with a cost `T` per call; $O(1)$ extra memory besides what `f` reads, and no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [ternary-search.cpp](#the-template): `ternary_min` (integers), `slope_min` (integers, fewer calls), `ternary_min_real` and `golden_min_real` (reals), all stress-tested.
+- **Main trap:** a function that is unimodal only "by eye" (plateaus, rounding, several valleys), and a loop that stops shrinking ([Common Mistakes](#common-mistakes) 1 and 4).
+- **After this page you can:**
+  1. prove that a cost is convex or unimodal, using the slope and the rules "a sum or a maximum of convex functions is convex";
+  2. prove the discard rule, and show with a counterexample why flat stretches break it;
+  3. code, stress-test and count the calls of an integer ternary search (the motivating problem);
+  4. (Going Deeper) choose between ternary search, binary search on the slope and golden-section search, on integers and on reals.
+
+## Before You Start
+
+- **Binary search with an invariant** ([Binary Search](../binary-search/)): keep `l` bad and `r` good; the loop `while (r - l > 1)` keeps the first good point in `(l, r]`. Ternary search is the same idea with a different invariant.
+- **Loop invariants and termination** ([Reasoning](../../reasoning/)): prove "true at the start", "kept by one step", and "the window shrinks every step".
+- **Integer width** ([C++ For Contests](../../cpp-language/)): a sum of $2 \cdot 10^5$ terms of size up to $10^9$ needs `long long`.
+- **Lambdas:** `auto f = [&](long long x) { ... };` packs the cost function so the search can call `f(m1)`.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. With `l = -1` bad and `r = 10` good, how many calls does `first_true` make at most?
+2. The cost of $2 \cdot 10^5$ items is at most $10^9$ each. Can the total be stored in `int`?
+3. Write a lambda `f` with `f(x) = |x - 7|` for `long long x`.
+
+<Hint title="Answers">
+1. $\lceil \log_2 11 \rceil = 4$ ([Binary Search](../binary-search/#how-far-it-scales)).
+2. No: up to $2 \cdot 10^{14}$, use `long long` ([C++ For Contests](../../cpp-language/)).
+3. `auto f = [](long long x) { return x > 7 ? x - 7 : 7 - x; };` (or `llabs(x - 7)`).
+</Hint>
+
+**Key terms**
+
+- **unimodal function (for a minimum):** strictly decreasing up to some point $p$, strictly increasing after it; it has exactly one valley.
+- **convex function on integers:** its slope $f(x+1) - f(x)$ never decreases; it may be flat, but only at its minimum.
+- **discrete slope:** $\Delta f(x) = f(x+1) - f(x)$; negative while $f$ falls, non-negative once it stops falling.
+- **argmin:** a point where $f$ takes its smallest value (there can be several).
+- **plateau:** a stretch where $f$ is constant; harmless at the minimum of a convex function, dangerous anywhere else.
+- **golden ratio:** $\varphi = (1 + \sqrt 5)/2 \approx 1.618$; golden-section search keeps $1/\varphi \approx 0.618$ of the interval per call (Going Deeper).
+
+## Motivating Problem: Devu And His Brother
+
+> Devu has an array $a$ of $n$ integers and his brother an array $b$ of $m$ integers. Devu wants the minimum of $a$ to be **at
+> least** the maximum of $b$. One operation increases or decreases one element of either array by 1. Find the minimum number of operations.
+> Limits: $1 \le n, m \le 10^5$, $1 \le a_i, b_i \le 10^9$.
+
+This is Codeforces [439D Devu and his Brother](https://codeforces.com/problemset/problem/439/D) (rating 1700).
+
+**Input:** `n m`, then the `n` values of `a`, then the `m` values of `b`. **Output:** one integer.
+
+| Sample input | Sample output |
+| --- | --- |
+| `2 2`<br />`2 3`<br />`3 5` | `3` |
+| `3 2`<br />`1 2 3`<br />`3 4` | `4` |
+| `3 2`<br />`4 5 6`<br />`1 2` | `0` |
+
+The first sample by hand: meet at the value $3$. Raise $a_1 = 2$ to $3$ (one operation) and lower $b_2 = 5$ to $3$ (two operations): $3$ in total,
+and no meeting value does better.
+
+## From Brute Force To The Idea
+
+### The Cost Of One Meeting Value
+
+Every final state has $\min(a) \ge \max(b)$, so some value $x$ separates them. Fix $x$: each $a_i \lt x$ must rise to $x$, each
+$b_i \gt x$ must fall to $x$, and nothing else needs to move. So
+
+$$
+f(x) = \sum_{i} \max(0,\ x - a_i) + \sum_{j} \max(0,\ b_j - x),
+$$
+
+and the answer is the minimum of $f(x)$ over all integers $x$. All values lie in $[1, V]$ with $V$ the largest value, and moving
+$x$ outside that range only adds cost, so $x \in [1, V]$.
+
+### Brute Force
+
+- **Try every `x` in `[1, V]`:** up to $10^9$ values of `x`, each costing $O(n + m)$ to evaluate.
+- **Try only the input values:** `f` is piecewise linear and bends only at input values, so one of them is optimal. That is
+  $n + m$ candidates, still $O((n + m)^2)$. Both are far too slow ([numbers below](#how-far-it-scales)).
+
+### The Observation: `f` Falls, Then Rises
+
+Each term $\max(0, x - a_i)$ is flat and then rises with slope 1; each $\max(0, b_j - x)$ falls with slope 1 and then is flat.
+So the slope $f(x+1) - f(x)$ is (number of $a_i \le x$) minus (number of $b_j \gt x$), which **never decreases** as `x` grows:
+`f` is convex. It falls, may stay flat at its bottom, then rises.
+
+That shape lets us throw points away without looking at them. Take two inner points `m1 < m2`:
+
+- if `f(m1) < f(m2)`, the function is already rising at `m2`, so it keeps rising after it: every `x ≥ m2` is worse than `m1`;
+- otherwise, the function is still falling (or flat) at `m1`, and every `x ≤ m1` is no better than `m2`.
+
+<GeometryView frame={ov.frame} lang="en" />
+
+What to notice: on the worked example ([below](#worked-example-step-by-step)), `f(4) = 13 > f(9) = 10`, so the four points `x ≤ 4`
+are discarded **without being evaluated**. With `m1` and `m2` at the thirds of the window, every comparison keeps about two
+thirds of it, so the window shrinks geometrically.
+
+### How Far It Scales
+
+Let $R$ = number of candidate `x` values and $T$ = the cost of one call of `f` (here $T = n + m$).
+
+- **Ternary search:** each round costs 2 calls and keeps $\lfloor 2L/3 \rfloor$ or so of a window of $L$ points; at the end at most 3 points are scanned.
+  Total $O(T \log R)$, memory $O(1)$ besides the input.
+- **[Binary search on the slope](#binary-search-on-the-slope)** (Going Deeper): 2 calls per halving, so fewer calls for the same $R$.
+
+Exact worst-case calls of `f` by the template functions:
+
+| range $R$ | `ternary_min` | `slope_min` |
+| --- | --- | --- |
+| $10^3$ | 30 | 20 |
+| $10^6$ | 64 | 40 |
+| $10^9$ | 98 | 60 |
+| $10^{18}$ | 202 | 120 |
+
+For Devu and his Brother at the limits ($n + m = 2 \cdot 10^5$, $R = 10^9$), at roughly $10^8$ simple operations per second:
+
+| method | operations | in 1 s? |
+| --- | --- | --- |
+| every `x` in $[1, 10^9]$ | $10^9 \cdot 2 \cdot 10^5 = 2 \cdot 10^{14}$ | no |
+| every input value as `x` | $(2 \cdot 10^5)^2 = 4 \cdot 10^{10}$ | no |
+| `ternary_min` | $98 \cdot 2 \cdot 10^5 \approx 1.96 \cdot 10^7$ | yes |
+| `slope_min` | $60 \cdot 2 \cdot 10^5 = 1.2 \cdot 10^7$ | yes |
+
+The value of `f` reaches $2 \cdot 10^5 \cdot 10^9 = 2 \cdot 10^{14}$, so it needs `long long`.
+
+**Memory.** The search keeps a handful of numbers (`lo`, `hi`, `m1`, `m2`, two values of `f`) and does not recurse. The largest structure is the input itself: $2 \cdot 10^5$ `long long` values, $1.6 \cdot 10^6$ bytes (about 1.6 MB), under 1% of a 256 MB limit. Every variant below has the same $O(1)$ extra memory; nested ternary search adds nothing either (the inner search runs inside one call of the outer `f`).
+
+## Worked Example, Step By Step
+
+Take $a = [2, 9, 10]$ and $b = [5, 6, 12]$, so $V = 12$ and $x \in [1, 12]$. The two parts of the cost and $f$:
+
+<table>
+	<thead>
+		<tr><th><code>x</code></th><th>raise <code>a</code></th><th>lower <code>b</code></th><th><code>f(x)</code></th><th>slope <code>f(x+1) - f(x)</code></th></tr>
+	</thead>
+	<tbody>
+		{rows.map((r) => (
+			<tr><td>{r.x}</td><td>{r.up}</td><td>{r.down}</td><td>{r.f}</td><td>{r.slope ?? '–'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+What to notice: the slope column never decreases (`-3, -2, …, 0, 0, 0, 1, 2, 2`), so `f` is convex; its bottom is the plateau
+`f = 10` at `x = 6..9`. The search below never computes this table: it calls `f` 10 times instead of 12 (and 98 times instead of $10^9$ at the real limits).
+
+Each figure shows a comparison of the template's `ternary_min` (the cells are `f(1..12)`, the number under a cell is `x`).
+
+<ArrayPointersFrame demo={ternaryDemo} step={ws.probes[0]} lang="en" />
+
+What to notice: `f(4) = 13 > f(9) = 10`, so `f` is still falling at `m1 = 4`. The window becomes `[5, 12]`.
+
+<ArrayPointersFrame demo={ternaryDemo} step={ws.probes[1]} lang="en" />
+
+What to notice: now `f(7) = 10 < f(10) = 11`: `f` is rising at `m2 = 10`, so the window becomes `[5, 9]`.
+
+<ArrayPointersFrame demo={ternaryDemo} step={ws.probes[2]} lang="en" />
+
+What to notice: `f(6) = f(8) = 10`, an **equal** comparison. Because `f` is convex, a minimum lies between them and `m2` is as
+good as `m1`, so dropping `x ≤ 6` is safe. The window becomes `[7, 9]`.
+
+<ArrayPointersFrame demo={ternaryDemo} step={ws.last} lang="en" />
+
+What to notice: with 3 points left the loop stops; the scan compares `f(8)` and `f(9)` with `f(7)` and keeps `best = 7`.
+The answer is `f(7) = 10`, after 10 calls of `f`. The search found one point of the flat bottom; which one does not matter, only the value.
+
+## Guided Exercise
+
+The visualizer runs the template's `ternary_min` on a function given by its values `f(1), f(2), …`. It opens on the worked example.
+
+1. Step through the example. Before each comparison, say which side will be cut, then check.
+2. Type `20 15 11 8 6 5 5 6 8 11 15 20` and press Run. Predict the number of rounds before the final scan.
+3. Type `1 3 3 3 3 3 3 5`. Is this function unimodal? Predict what the search returns, then run it.
+4. Count the calls of `f` in task 2. How many would a full scan of the 12 values cost?
+
+<TernarySearchViz client:visible lang="en" />
+
+<Hint title="Check 2">
+Three rounds: `f(4) = f(9) = 8` (equal, so `lo = 5`), then `f(7) = 5 < f(10) = 11` (`hi = 9`), then `f(6) = 5 < f(8) = 6` (`hi = 7`). The scan of `[5, 7]` returns `x = 6` with `f = 5`.
+</Hint>
+
+<Hint title="Check 3">
+It never rises and then falls, so it looks unimodal "by eye", but it is flat away from its minimum. The search compares
+`f(3) = f(6) = 3`, cuts the left part, and returns `3` instead of the true minimum `1` at `x = 1`. This is the
+[counterexample](#counterexample-plateaus-away-from-the-minimum) below.
+</Hint>
+
+<Hint title="Check 4">
+3 rounds × 2 calls + the scan of 3 points (2 comparisons, 2 calls each) = 10 calls, against 12 for a full scan. The gain
+is small for 12 values and huge for $10^9$ ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+## Why It Works
+
+### The Discard Lemma
+
+> **Lemma.** Let `f` be convex on the integers of `[lo, hi]` (its slope $\Delta f(x) = f(x+1) - f(x)$ never decreases) and `lo ≤ m1 < m2 ≤ hi`.
+> 1. If `f(m1) < f(m2)`, every `x ≥ m2` has `f(x) > f(m1)`.
+> 2. If `f(m1) ≥ f(m2)`, some point of `[m1 + 1, hi]` is at least as good as every `x ≤ m1`.
+
+*Proof of 1.* $f(m_2) - f(m_1) = \Delta f(m_1) + \dots + \Delta f(m_2 - 1) \gt 0$, so the largest of these slopes, the last one
+$\Delta f(m_2 - 1)$, is positive. Slopes never decrease, so $\Delta f(x) \gt 0$ for every $x \ge m_2 - 1$: `f` strictly increases from
+$m_2 - 1$ on, and $f(x) \ge f(m_2) \gt f(m_1)$ for $x \ge m_2$.
+
+*Proof of 2.* Now the sum of the slopes $\Delta f(m_1), \dots, \Delta f(m_2 - 1)$ is $\le 0$, so the smallest one, $\Delta f(m_1)$, is $\le 0$,
+and every slope before it too: `f` does not increase on $[lo, m_1 + 1]$. So $f(x) \ge f(m_1 + 1)$ for every $x \le m_1$, and the point
+$m_1 + 1$ is at least as good as all of them. ∎
+
+For a **strictly unimodal** `f` (strictly down to $p$, strictly up after it) the lemma also holds: `f(m1) < f(m2)` forces $p \lt m_2$,
+and `f(m1) ≥ f(m2)` forces $p \gt m_1$.
+
+### The Loop Invariant
+
+> **(I)** Some minimum point of `f` on the original range lies in `[lo, hi]`.
+
+- **Start:** `[lo, hi]` is the whole range.
+- **Step:** case 1 of the lemma removes only points worse than `m1`, which stays; case 2 removes only points no better than `m1 + 1`, which stays.
+- **Progress:** with $L = hi - lo \ge 3$ and $k = \lfloor L/3 \rfloor \ge 1$, we have `lo < m1 < m2 < hi` and the window loses $k + 1$ points in either case.
+- **Exit:** when `hi - lo ≤ 2`, at most 3 candidates remain and the scan takes the best of them; by (I) it is a minimum.
+
+### How To Show That `f` Is Convex
+
+You rarely draw `f`. Instead, use these facts (each is a one-line check of "the slope never decreases"):
+
+- $|x - c|$, $\max(0, x - c)$, $\max(0, c - x)$ and $(x - c)^2$ are convex; so is any linear function.
+- A **sum** of convex functions is convex (slopes add, and a sum of non-decreasing sequences is non-decreasing); so is a positive multiple.
+- A **maximum** of convex functions is convex (on the reals: the region above the graph is an intersection of convex regions).
+- Devu's `f` is a sum of terms $\max(0, x - a_i)$ and $\max(0, b_j - x)$, hence convex.
+
+When no proof comes, compute `f` on small random inputs and check the slopes (the stress test of this page does this through the brute force).
+A **sum of unimodal** functions is not unimodal in general ($[0, 5, 0, 5]$-like shapes appear), so "each part has one valley" proves nothing.
+
+### Counterexample: Plateaus Away From The Minimum
+
+Drop convexity but keep "never rises and then falls": $f = [1, 3, 3, 3, 3, 3, 3, 5]$ on `x = 1..8`.
+
+<ArrayPointersFrame demo={ternaryDemo} input={PLATEAU_F} step={-1} lang="en" />
+
+What to notice: the first comparison is `f(3) = f(6) = 3`. An equal comparison cannot tell a plateau at the bottom from a
+plateau on the way up, and case 2 of the lemma is false here, so the search drops `x = 1` and returns `3`. Case 2 needed
+"the slope never decreases"; this `f` has slopes `2, 0, 0, …`, which decrease.
+
+## Implementation
+
+### Pseudocode
+
+```text
+ternary_min(lo, hi, f):    # f convex on [lo, hi]
+    while hi - lo > 2:
+        m1 = lo + (hi - lo) / 3
+        m2 = hi - (hi - lo) / 3
+        if f(m1) < f(m2): hi = m2 - 1
+        else:             lo = m1 + 1
+    return the best of lo .. hi  # at most 3 points
+```
+
+### The Template
+
+The file from `templates/`, compiled with sanitizers and checked against a scan on random convex and strictly unimodal
+sequences (with plateaus at the bottom), on a range of $10^{18}$ with a bound on the number of calls, and on real functions.
+
+<CodeFromFile path="templates/foundations/ternary-search.cpp" mark="25-33,34-36" />
+
+- **Lines 25–33, the loop:** the window has `hi - lo + 1 ≥ 4` points, so `lo < m1 < m2 < hi`. The two branches are the two cases of the [lemma](#the-discard-lemma); both remove at least one point, so the loop ends.
+- **Lines 34–36, the scan:** at most 3 candidates are left. Scanning them is simpler and safer than shrinking further.
+- `hi - (hi - lo) / 3` instead of `lo + 2 * (hi - lo) / 3` keeps `m2` symmetric to `m1` and never overflows for ranges up to $10^{18}$.
+- For a **maximum**, call it with `[&](long long x) { return -g(x); }`.
+
+The other functions of the file (`slope_min`, `ternary_min_real`, `golden_min_real`) are explained in [Variants](#variants).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/foundations/ternary-search/devuandhisbrother.cpp" mark="27-34,36-47" />
+
+- **Lines 27–34:** `f(x)` exactly as derived in [From Brute Force To The Idea](#the-cost-of-one-meeting-value), in `long long`: one value reaches $2 \cdot 10^{14}$.
+- **Lines 36–47:** the template's loop inlined on `[1, V]`, where `hi = V` is the largest input value (lines 23–25).
+- One call of `f` costs $O(n + m)$ and there are at most 98 calls, about $2 \cdot 10^7$ operations.
+- An exact alternative without search: sort `a` ascending and `b` descending; the answer is $\sum_i \max(0, b_i - a_i)$ over the common prefix (the page's vitest checks it against the brute force). The ternary search needs no such insight, only convexity.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the real-valued and golden-section versions are next to those [variants](#variants).
+
+**1. A loop that stops shrinking.**
+
+```cpp
+while (hi - lo > 1) {                 // WRONG with lo = m1, hi = m2
+    long long m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+    if (f(m1) < f(m2)) hi = m2; else lo = m1;
+}
+```
+
+Test: `lo = 1, hi = 3` (any `f`). Then `m1 = 1`, `m2 = 3`, and the window never changes: an infinite loop. Fix: move past the probe
+(`hi = m2 - 1`, `lo = m1 + 1`) and stop at `hi - lo ≤ 2`, then scan.
+
+**2. A search range that does not contain the optimum.**
+
+```cpp
+long long lo = 1, hi = *max_element(a.begin(), a.end());   // WRONG: forgets b
+```
+
+Test: `a = [3]`, `b = [1, 2, 3, 4, 5, 6]`. Expected `3` (meet at `x = 5` or `6`); the range `[1, 3]` gives `6`. Fix: prove the range
+from the cost (here `[1, V]` with `V` over both arrays).
+
+**3. Overflow inside `f`.**
+
+```cpp
+int cost = 0;                          // WRONG: f reaches 2e14
+```
+
+Test: `a = [1, 1, 1, 1, 1]`, `b = [10^9, …]` (five times). Expected `4999999995`; with `int` it prints garbage. Fix: `long long` for every cost.
+
+**4. Ternary search on a function that only looks unimodal.** In Codeforces [1288A Deadline](https://codeforces.com/problemset/problem/1288/A),
+$f(x) = x + \lceil d / (x + 1) \rceil$ falls and then rises, but rounding up makes it flat in places. For $d = 9$: $f(0..9) = 9, 6, 5, 6, 6, 7, 8, 9, 9, 10$.
+After its first round (`f(3) = 6 < f(6) = 8`, window `[0, 5]`), the integer ternary search compares `f(1) = f(4) = 6`, cuts the left part, and returns `6`;
+the minimum is `5` at `x = 2` (and $d = 9$ is the smallest $d$ where it fails). Fix: when `f` is not provably convex, use the structure (here, `x` up to $\sqrt d$ suffices) or scan.
+
+**5. Comparing in the wrong direction.** Searching a **maximum** with the minimum's comparison keeps the wrong side and returns an
+endpoint. Test: `f(x) = -(x - 5)^2` on `[0, 10]`: `ternary_min` returns `10` (the lowest point), not the peak `5`. Fix: negate `f`, or flip `<` to `>` everywhere.
+
+## Generate Tests And Compare
+
+A ternary search passes the samples even with a wrong range or a non-convex `f`, so it must be compared with a brute force.
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Devu and his Brother (motivating) | every input value as `x`, `f` computed directly, $O((n+m)^2)$ | 10 (listed below) |
+
+<CodeFromFile path="solutions/foundations/ternary-search/devuandhisbrother.gen.cpp" mark="9-19" />
+
+The marked lines are the edge list: the smallest input, one huge gap, already satisfied (strictly and with equality), all equal,
+an answer that overflows `int`, the worked example, a flat bottom $10^9$ wide, and a minimum at the end of the range.
+Small inputs have $n, m \le 6$ with values up to 12 (many ties and plateaus) or, in one test of four, up to $10^9$.
+Max inputs have $n = m = 10^5$ in four shapes: random, $a_i = 1$ and $b_j = 10^9$ (answer $10^{14} - 10^5$), already satisfied, and $a = b$.
+
+<CodeFromFile path="solutions/foundations/ternary-search/devuandhisbrother.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh devuandhisbrother 500` in `solutions/foundations/ternary-search` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/foundations/ternary-search --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose, it caught `int cost` ([mistake 3](#common-mistakes); edge case 6, the
+solution prints a wrong small number instead of 4999999995) and the range `[1, max(a)]` ([mistake 2](#common-mistakes); edge case 10).
+
+**When a ternary-search test fails,** print `f(x)` for every `x` of the small failing input and its slopes. If the slopes ever
+decrease, `f` is not convex and the search is the wrong tool; if they never decrease, print `lo, m1, m2, hi` per round and find the
+first round whose window lost every minimum.
+
+**Edge-case checklist for ternary search:**
+
+- a window of 1, 2 or 3 points from the start (`n = m = 1`, all values equal);
+- the minimum at an end of the range (already satisfied, or the optimum at `V`);
+- a flat bottom, narrow and very wide (equal comparisons);
+- costs above $2^{31}$;
+- a function that is flat away from its minimum (should fail the brute-force comparison, proving the function is not convex);
+- real versions: a minimum at an endpoint, and the range near $10^9$ (precision, [pitfall](#real-valued-ternary-search)).
+
+The generator's edge list covers the first four items; the fifth is the template's own stress test (`templates/foundations/ternary-search.test.cpp`, case 4),
+and the real version's items are tested there too.
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test an integer ternary search. This layer covers the other
+versions (maximum, reals, the slope, golden section, two dimensions, local minima of arbitrary arrays), their own pitfalls,
+special cases, and where the method comes from.
+
+## Variants
+
+### Maximum Instead Of Minimum
+
+For a function that rises and then falls (concave, or strictly unimodal with a peak), flip every comparison, or minimise $-f$.
+The proof is the same with the inequalities reversed.
+
+**Pitfall:** flipping only the `if` and not the final scan returns the smallest of the last three points. Negating `f` once avoids the mismatch.
+
+### Real-Valued Ternary Search
+
+On a real interval, there is no "move past the probe"; keep the probes in the window:
+
+<CodeFromFile path="templates/foundations/ternary-search.cpp" mark="56-64" />
+
+Each round keeps $2/3$ of the interval, so after $k$ rounds the length is $(2/3)^k$ times the original. From $[-10^9, 10^9]$, 100 rounds leave
+$(2/3)^{100} \cdot 2 \cdot 10^9 \approx 4.9 \cdot 10^{-9}$, enough for an answer with error $10^{-6}$. That is 200 calls of `f`.
+
+The proof is the lemma for real `f`: if `f` is strictly unimodal (or convex) on `[lo, hi]` and `f(m1) < f(m2)`, the minimum is in `[lo, m2]`;
+otherwise it is in `[m1, hi]` (for a convex `f`, equality means the minimum is between the two probes).
+
+**Pitfall: a loop on `hi - lo > eps`.** Doubles near $10^9$ are spaced $2^{-23} \approx 1.19 \cdot 10^{-7}$ apart, so with `eps = 1e-9`
+the interval can stop shrinking (`m1` and `m2` round to the endpoints) and the loop never ends. Use a fixed number of rounds (100 is plenty, 60 if `f` is slow).
+
+**Pitfall: noise.** When $f(m_1)$ and $f(m_2)$ differ by less than the rounding error, the comparison is random. Then the search only
+guarantees a point where `f` is within that noise of its minimum; print the **value** `f(x)` with care, or compare exact quantities (integers, fractions) when possible.
+
+### Binary Search On The Slope
+
+For a convex `f` on integers, the predicate $\mathrm{good}(x) = [\,f(x) \le f(x+1)\,]$ is false and then true: it is monotone, and its
+first true point is the leftmost minimum. So a plain [first-true binary search](../binary-search/) finds the minimum with 2 calls per halving:
+
+<CodeFromFile path="templates/foundations/ternary-search.cpp" mark="42-51" />
+
+On the worked example it probes `mid = 6, 3, 4, 5` and returns `6` (the leftmost point of the flat bottom) after 8 calls, against 10 for `ternary_min`.
+At $R = 10^9$ it needs 60 calls instead of 98 ([table](#how-far-it-scales)). `mid` is at most `hi - 1`, so `f(mid + 1)` never leaves the range.
+
+<SlopeSearchViz client:visible lang="en" />
+
+On the reals the same idea compares $f(m)$ with $f(m + \varepsilon)$ (or uses the sign of the derivative $f'(m)$ when it is known): about
+half the interval per 2 calls.
+
+**Pitfall: plateaus again.** `slope_min` needs `good` to be monotone. On $[1, 3, 3, 3, 3, 3, 3, 5]$ (flat on the way **up**) it is, and
+`slope_min` returns the true minimum at `x = 1`. On the mirror $[5, 3, 3, 3, 3, 3, 3, 1]$ (flat on the way **down**) `good` is false, true, …, true,
+false, and `slope_min` returns `x = 2` with value `3`, while `ternary_min` happens to find `1`. Neither version is safe on plateaus away from the
+minimum; both are correct for convex and strictly unimodal functions.
+
+### Golden-Section Search
+
+Ternary search throws away both probe values every round. If the probes are placed at the **golden ratio** points
+$m_1 = hi - g\,(hi - lo)$ and $m_2 = lo + g\,(hi - lo)$ with $g = (\sqrt 5 - 1)/2 \approx 0.618$, one old probe is exactly a new probe:
+
+- keep `[lo, m2]`: the new length is $g L$, and the new $m_2$ should be at $lo + g^2 L$; the old $m_1 = lo + (1 - g) L$ is that point, because $g^2 = 1 - g$;
+- keep `[m1, hi]`: symmetric, the old $m_2$ becomes the new $m_1$.
+
+So each round costs **one** new call and keeps $g \approx 0.618$ of the interval.
+
+<CodeFromFile path="templates/foundations/ternary-search.cpp" mark="70-80" />
+
+Per call of `f` the interval shrinks by a factor of about $0.618$ (golden), $0.707$ (binary search on the slope, $\sqrt{1/2}$) and $0.816$
+(ternary, $\sqrt{2/3}$). To shrink an interval $10^9$ times: about 45 calls golden, 60 by the slope, 104 ternary. That matters only when `f` is
+expensive (an inner $O(n \log n)$ computation); otherwise the simpler ternary search is fine.
+
+**Pitfall:** recomputing both probes every round (copying the ternary loop with new constants) loses the whole gain; keep `f1` and `f2`.
+And on integers golden-section search needs Fibonacci numbers instead of $g$ ([Fibonacci search](#connections-and-history)); prefer `slope_min` there.
+
+### Nested Ternary Search
+
+If $f(x, y)$ is convex in both variables jointly, then $g(x) = \min_y f(x, y)$ is convex too, so an outer ternary search on `x` can call an
+inner ternary search on `y`: $O(\log^2 R)$ calls of `f`. VNOI Wiki uses this for ICPC Vietnam National 2017 *European Trip* (a point minimising the
+sum of distances to three points). Convexity in each variable separately is **not** enough; joint convexity (or a proof for $g$) is required.
+
+**Pitfall:** the inner search must be precise enough, or $g$ becomes noisy and the outer comparisons become random.
+
+### Local Minimum Of Any Array
+
+With no shape at all, a binary search on the slope still finds **a local minimum** ($a_{i-1} \gt a_i \lt a_{i+1}$ with sentinels $+\infty$ at both ends):
+if $a_{mid} \gt a_{mid+1}$, the part right of `mid` starts by going down and ends at $+\infty$, so it contains a local minimum. This is
+Codeforces [1479A Searching Local Minimum](https://codeforces.com/problemset/problem/1479/A) (interactive, 100 queries for $n = 10^5$).
+It finds *a* valley, not the deepest: for the global minimum you still need convexity.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| integer `x`, convex or strictly unimodal cost, cheap `f` | `ternary_min` (or `slope_min`) |
+| integer `x`, `f` expensive | `slope_min`: 2 calls per halving |
+| real `x`, error $10^{-6}$ or so | `ternary_min_real`, 100 fixed rounds |
+| real `x`, `f` expensive | `golden_min_real` (one call per round) |
+| maximum instead of minimum | negate `f` |
+| two variables, jointly convex | nested ternary search |
+| any array, some local minimum | binary search on `a[mid] > a[mid+1]` |
+
+For the situations where ternary search is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **The answer is a value, not a point.** With a flat bottom, different versions return different points (`ternary_min` gave `7`, `slope_min` gave `6` on the worked example); print `f(best)`, never compare points with a reference.
+- **Search on the candidates.** When the optimum is at a breakpoint (an input value), sort the values and ternary-search over their **indices**: $O(\log(n + m))$ calls instead of $O(\log V)$, and no real numbers.
+- **Cheaper `f` with prefix sums.** After sorting `a` and `b`, $f(x)$ is two [prefix sums](../prefix-sums/) and two binary searches: $O(\log n)$ per call, $O(n \log n)$ in total.
+- **A formula instead of a search.** The median minimises $\sum |x - c_i|$ (CSES *Stick Lengths*); the mean minimises $\sum (x - c_i)^2$. Check for one before searching.
+- **The slope in $O(1)$ amortised.** For a convex piecewise linear cost with integer breakpoints, the slope changes only at breakpoints; sweeping `x` over sorted breakpoints with a running slope finds the bottom in $O(n \log n)$ (the idea behind [Slope Trick](../../../dp/slope-trick/)). VNOI's *Áp dụng bất ngờ của đạo hàm* does this in $O(N + \max H)$ for a weighted version.
+- **Ternary search on the answer of another algorithm.** If the cost of a parameter `k` is convex in `k` (proved, for example, by an exchange argument), the inner algorithm can be a greedy or a DP; this is how [Lagrangian Relaxation](../../../dp/lagrangian-relaxation/) and many "choose how many" problems use it.
+
+## Connections And History
+
+- **Binary search** ([Binary Search](../binary-search/)) finds the boundary of a monotone predicate; ternary search finds the bottom of a unimodal function. On a convex `f` they are the same problem, through the predicate "the slope is non-negative" ([binary search on the slope](#binary-search-on-the-slope)).
+- **Convex optimisation.** Gradient methods ([Gradient Descent](../../../advanced/gradient-descent/)) do in many dimensions what this page does in one; [Optimisation And Duality](../../../advanced/optimization-and-duality/) gives the theory of convex costs.
+- **Convexity in DP.** [Slope Trick](../../../dp/slope-trick/), [Lagrangian Relaxation](../../../dp/lagrangian-relaxation/) and the [Convex Hull Trick](../../../dp/cht-li-chao/) all exploit convex functions; ternary search is the simplest member of the family.
+- **Recurrences.** The number of rounds solves $T(R) = T(2R/3) + O(1)$, which is $O(\log R)$ ([Recurrences And The Master Theorem](../../recurrences-master-theorem/)).
+- **History.** J. Kiefer, *Sequential minimax search for a maximum* (Proc. AMS, 1953), proved that **Fibonacci search** (probes at ratios of consecutive Fibonacci numbers) is optimal among methods with a fixed number of evaluations of a unimodal function; golden-section search is its limit, and the name comes from Euclid's "division in extreme and mean ratio". "Ternary search" is the contest name for the simpler variant with probes at the thirds.
+
+## Check Yourself
+
+1. Why does `ternary_min` stop at `hi - lo ≤ 2` instead of `hi == lo`?
+
+<Hint title="Answer">
+With 3 or fewer points, `m1` and `m2` would coincide with the ends or with each other, and a cut could remove nothing. Scanning at most 3 points is
+cheap and avoids every progress problem ([mistake 1](#common-mistakes)).
+</Hint>
+
+2. **Is the invariant still valid?** `f` is strictly unimodal except that its minimum is a flat pair `f(p) = f(p+1)`. Does `ternary_min` still return a minimum?
+
+<Hint title="Answer">
+Yes. Such an `f` is convex in the sense of slopes (negative, then one `0`, then positive), so the lemma applies. Plateaus are harmless **at** the bottom.
+</Hint>
+
+3. **Find the bug.** A real-valued search for a maximum: `if (f(m1) < f(m2)) hi = m2; else lo = m1;`. What does it return for $f(x) = -(x - 1)^2$ on `[0, 4]`?
+
+<Hint title="Answer">
+That comparison is the minimum's, so the code searches the **smallest** value of `f` on `[0, 4]`, which is the endpoint `4` ($f(4) = -9$); it converges to `4`, not to the peak `1`. Flip to `if (f(m1) < f(m2)) lo = m1; else hi = m2;` (or negate `f`).
+</Hint>
+
+4. Is $f(x) = \max(|x - 3|, 2|x - 10|)$ convex? Is $g(x) = |x - 3| \cdot |x - 10|$?
+
+<Hint title="Answer">
+`f` is a maximum of convex functions, hence convex: ternary search works. `g` is $0$ at both 3 and 10 and positive between, so it has two valleys:
+not unimodal, ternary search can return either.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "ternary search", or name the better tool.
+
+   - (a) Choose an integer height $H$ for all towers; changing one tower costs $|h_i - H| \cdot c_i$. Minimise the total.
+   - (b) Find the smallest time $t$ such that the machines produce at least $k$ items.
+   - (c) Choose a real point on a line minimising the maximum over $i$ of $|x - x_i| / v_i$.
+   - (d) Minimise $x + \lceil d/(x+1) \rceil$ over integers $0 \le x \le d$.
+   - (e) Find the minimum of an array with several valleys.
+
+<Hint title="Answer">
+(a) Ternary search: a sum of convex terms (also solvable by a weighted median). (b) Binary search on the answer: a yes/no condition that flips once.
+(c) Real ternary search: a maximum of convex functions (Codeforces 780B). (d) A trap: flat steps break the integer search
+([mistake 4](#common-mistakes)); loop `x` up to about $\sqrt d$. (e) A trap: several valleys, so scan the array.
+</Hint>
+
+6. (Going Deeper) Why can golden-section search reuse a probe while ternary search cannot?
+
+<Hint title="Answer">
+After a cut, ternary search's surviving probe sits at $1/2$ of the new interval, not at a third, so it is not a new probe. With ratio $g$,
+$g^2 = 1 - g$ puts the surviving probe exactly where the next round needs it.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '439D - Devu and his Brother', url: 'https://codeforces.com/problemset/problem/439/D', rating: 1700, note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Stick Lengths', url: 'https://cses.fi/problemset/task/1074', note: 'convex sum of |p_i - x| (How To Show That f Is Convex); compare with the median formula' },
+		{ judge: 'Codeforces', name: '1288A - Deadline', url: 'https://codeforces.com/problemset/problem/1288/A', rating: 1100, note: 'the trap of Common Mistakes 4: recognise why integer ternary search fails, then solve it another way' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '780B - The Meeting Place Cannot Be Changed', url: 'https://codeforces.com/problemset/problem/780/B', rating: 1600, note: 'real-valued ternary search on a maximum of convex functions' },
+		{ judge: 'Codeforces', name: '1730B - Meeting on the Line', url: 'https://codeforces.com/problemset/problem/1730/B', rating: 1600, note: 'real ternary search on max(t_i + |x_i - x|)' },
+		{ judge: 'Codeforces', name: '1301B - Motarack\'s Birthday', url: 'https://codeforces.com/problemset/problem/1301/B', rating: 1500, note: 'integer ternary search on the replacement value k; prove the cost convex first' },
+		{ judge: 'Codeforces', name: '1479A - Searching Local Minimum', url: 'https://codeforces.com/problemset/problem/1479/A', rating: 1700, note: 'interactive; binary search on the slope finds a local minimum of any permutation' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '578C - Weakness and Poorness', url: 'https://codeforces.com/problemset/problem/578/C', rating: 2000, note: 'real ternary search on x; the inner cost is a maximum of linear functions (convex), computed by Kadane in O(n)' },
+		{ judge: 'Codeforces', name: '939E - Maximize!', url: 'https://codeforces.com/problemset/problem/939/E', rating: 1800, note: 'ternary search on how many small elements to take; unimodal in the count' },
+		{ judge: 'Codeforces', name: '1355E - Restorer Distance', url: 'https://codeforces.com/problemset/problem/1355/E', rating: 2100, note: 'integer ternary search on the final height with an O(n) cost; prefix sums make each call O(log n)' },
+	]}
+/>
+
+For *Stick Lengths*:
+
+<Hint n={1}>
+The cost $\sum |p_i - x|$ is a sum of convex terms, so `ternary_min` on `[1, 10^9]` works with $O(n)$ per call.
+</Hint>
+
+<Hint n={2}>
+The slope $f(x+1) - f(x)$ is (number of $p_i \le x$) minus (number of $p_i \gt x$); it changes sign at the median. Sorting gives the answer directly.
+</Hint>
+
+For *Deadline*:
+
+<Hint n={1}>
+Print $f(0..d)$ for $d = 9$ and look at the slopes: they go $-3, -1, +1, 0, \dots$, so `f` is not convex.
+</Hint>
+
+<Hint n={2}>
+The best `x` is near $\sqrt d$; trying `x` from 0 to about $\sqrt d + 1$ is $O(\sqrt d)$ and exact.
+</Hint>
+
+For *Weakness and Poorness*:
+
+<Hint n={1}>
+The weakness for a given $x$ is $\max$ over segments of $|\sum (a_i - x)|$; each segment's term is $|\text{linear in } x|$, convex, and a maximum of convex functions is convex.
+</Hint>
+
+<Hint n={2}>
+One evaluation is the maximum and minimum subarray sum of $a_i - x$ (Kadane twice). Use 100 fixed rounds on $[-10^4, 10^4]$; the output needs $10^{-6}$ relative precision.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Ternary search: contest checklist">
+
+**Key takeaways:**
+
+- Ternary search needs a function with one valley: convex (slopes never decrease) or strictly unimodal; prove it before coding.
+- Compare `f(m1)` and `f(m2)`; cut the side that cannot hold a minimum; scan the last 3 points.
+- Plateaus at the bottom are fine; plateaus anywhere else break it.
+- On integers, binary search on `f(x) <= f(x+1)` needs fewer calls; on reals use a fixed number of rounds.
+
+**Recognition cues:** "choose a value / point minimising the total cost", "make all equal with the least operations", "best meeting point", a cost that is a sum or a maximum of $|x - c|$, $\max(0, x - c)$, $(x - c)^2$.
+
+**Core to know by heart:**
+
+```cpp
+while (hi - lo > 2) {
+    long long m1 = lo + (hi - lo) / 3;
+    long long m2 = hi - (hi - lo) / 3;
+    if (f(m1) < f(m2)) hi = m2 - 1;
+    else lo = m1 + 1;
+}
+// best of f(lo..hi)
+```
+
+**Before submitting:**
+
+- convexity proved, not guessed ([mistake 4](#common-mistakes));
+- the range contains the optimum ([mistake 2](#common-mistakes)); the loop shrinks ([mistake 1](#common-mistakes));
+- `long long` costs ([mistake 3](#common-mistakes)); maximum: negate `f` ([mistake 5](#common-mistakes));
+- reals: fixed rounds, not `eps` ([pitfall](#real-valued-ternary-search));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** about 100 calls for $10^9$ integers (60 with the slope), 100–200 calls on reals: `f` may cost up to about $10^6$ operations.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Devu and his Brother. Ask for the cost of meeting at a fixed value `x`; write $f(x)$ on the board.
+2. (10 min) Fill the table of the worked example ($a = [2, 9, 10]$, $b = [5, 6, 12]$) with the class; add the slope column and ask what students notice.
+3. (10 min) Two probes: "if `f(4) > f(9)`, which points can we forget?" Let them find the rule, then state the lemma and prove case 1.
+4. (10 min) The visualizer on the example, one prediction per step; then the plateau input `1 3 3 3 3 3 3 5`.
+5. (10 min) Students code the solution and test it on the samples and on edge case 6 (overflow).
+
+**Homework:** Stick Lengths, Deadline (explain why ternary fails), The Meeting Place Cannot Be Changed.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) How to prove convexity: sums and maxima; Weakness and Poorness as the example.
+7. (10 min) Binary search on the slope with the second player; count calls against `ternary_min`.
+8. (10 min) Golden section: why $g^2 = 1 - g$ saves a call.
+9. (10 min) Stress testing: inject `int cost`, run the kit live.
+
+**Board example:** the table of `f(1..12)` with the slope column, and the three comparisons of the worked example.
+
+**Questions to ask:** "What is the slope of `f` between two input values?", "Why can we discard points we never evaluated?", "What breaks if two probes are equal and `f` is not convex?"
+
+**Typical mistakes:** Common Mistakes 1 (no progress), 2 (range from one array only), 4 (ternary on a function that only looks unimodal), and the `eps` loop of the real-valued pitfall.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Ternary Search](https://cp-algorithms.com/num_methods/ternary_search.html): the real-valued version, the $2/3$ shrink and the integer case.
+- [VNOI Wiki: Tìm kiếm tam phân](https://wiki.vnoi.info/translate/emaxx/Tim-kiem-tam-phan-Ternary-Search) (in Vietnamese, translated from e-maxx): the three cases, $(2/3)^{100} \cdot 2 \cdot 10^9 \lt 5 \cdot 10^{-9}$, nested search for ICPC Vietnam National 2017 E.
+- [VNOI Wiki: Áp dụng bất ngờ của đạo hàm](https://wiki.vnoi.info/vnoi-magazine/2023/derivative-application) (in Vietnamese): a convex cost $\sum |x - H_i| C_i$, ternary search, then the discrete derivative for $O(N + \max H)$.
+- J. Kiefer, *Sequential minimax search for a maximum*, Proceedings of the AMS 4 (1953): Fibonacci search and its optimality.
+- S. Boyd and L. Vandenberghe, *Convex Optimization* (2004), §3.2: operations that preserve convexity (sums, pointwise maxima).
+
+**Repo anchors:**
+
+- Template: [ternary-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/ternary-search.cpp) and its stress test.
+- [Devu and his Brother note](../../../../practice/ladders/foundations/ternary-search/devuandhisbrother/), [Ternary search ladder](../../../../practice/ladders/foundations/ternary-search/).
+- [Stress Testing Workflow](../../../../notebook/stress-testing-workflow/), [Foundations cheatsheet](../../../../notebook/foundations-cheatsheet/).
+
+**What to learn next:** [Recurrences And The Master Theorem](../../recurrences-master-theorem/) (why $T(R) = T(2R/3) + 1$ is logarithmic), then [Slope Trick](../../../dp/slope-trick/) (convex functions inside DP).

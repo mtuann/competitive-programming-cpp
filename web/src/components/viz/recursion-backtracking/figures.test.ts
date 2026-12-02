@@ -181,3 +181,12 @@ describe('counterexamples, mistakes, variants', () => {
 		expect(2 ** 40).toBeGreaterThan(1e12);
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		const n = 8;
+		expect(n + 2 * (2 * n - 1)).toBe(38); // col_used + diag_used + anti_used
+		expect(n + 1).toBe(9); // nested calls place(0) .. place(8)
+		expect(9 * 100 < 1024).toBe(true); // even at 100 bytes per frame: under 1 KB
+	});
+});

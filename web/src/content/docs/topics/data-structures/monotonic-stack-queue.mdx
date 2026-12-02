@@ -1,165 +1,784 @@
 ---
 title: "Monotonic Stack / Queue"
-description: "Monotonic stacks and queues are the bridge between raw linear scans and the moment you realize every element only needs to survive until a stronger witness kills it."
+description: "A stack or deque of indices whose values stay sorted: every element survives only until a newer, stronger one makes it useless, so nearest-smaller boundaries and sliding-window minimums take O(n) in total."
 level: 1
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/foundations/stl
   - topics/foundations/patterns/two-pointers
 related:
+  - topics/foundations/patterns/prefix-sums
   - topics/data-structures/heaps-and-ordered-sets
   - topics/data-structures/sparse-table
   - topics/data-structures/segment-tree
+  - topics/geometry/convex-hull
+templates:
+  - templates/data-structures/monotonic-stack-nearest-smaller.cpp
+  - templates/data-structures/monotonic-deque-min.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType data-structure: operations push-with-pops, read the top/front, expire from the front). Nothing removed: signals and anti-cues merged into At A Glance (anti-cues now name the right tool); 'Problem Model And Notation' (indices, not values; value order = invariant, indices = geometry) is the Notation of From Brute Force To The Idea; the three 'shifts' are the idea + overview figure; the three invariants are Why It Works (one per operation, with proofs); the variant chooser (stack / deque / ordered sets / segment tree) is split between Do not use when and the Variant Chooser; repo anchors and sources moved to References; the old prerequisite list moved to front matter (Heaps And Ordered Sets is now `related`, it is not needed first). Added: reading route, objectives, start check, key terms, motivating problem (CSES Nearest Smaller Values, solved in full), How Far It Scales, worked example in three parts, counterexample (deletion brings back a popped candidate), Common Mistakes, Going Deeper (directions and ties, sliding-window minimum with its full solution, histogram rectangle, contribution counting, deque DP, prefix sums + deque, two-stack min-queue, special cases, connections and history), recognition exercise, ladder with ratings and VNOJ. Figure plan: overview yes, step figures 9 (6 stack + 3 deque, all picked from the visualizer generators by viz/monotonic-stack-queue/figures.ts, numbers asserted in figures.test.ts), counterexample figure yes, visualizer yes (nearest-smaller on the template's function, new demo; sliding-min reused from the array-pointers engine). Kits: nearestsmallervalues (8 edge cases), slidingwindowminimum (8 edge cases); template stress tests monotonic-stack-nearest-smaller.test.cpp and monotonic-deque-min.test.cpp; injected '>' instead of '>=' caught by edge case 2, '<=' in the expiry caught by edge case 1 (sanitizer: front() of an empty deque). Open questions: MINK and QBRECT summaries come from the VNOI Wiki articles (VNOJ unreachable), so they stay unverified here (MINK was verified for the STL page's tier, not this one); confirm the tiers. Memory analysis added 2026-12-02."
 ---
 
-Monotonic stacks and queues are the bridge between raw linear scans and the
-moment you realize every element only needs to survive until a stronger witness
-kills it.
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import { slidingMinDemo } from '~/components/viz/engines/array-pointers/demos/sliding-min';
+import NearestSmallerViz from '~/components/viz/monotonic-stack-queue/NearestSmallerViz.svelte';
+import SlidingMinViz from '~/components/viz/monotonic-stack-queue/SlidingMinViz.svelte';
+import { nsvDemo } from '~/components/viz/monotonic-stack-queue/nearest-smaller';
+import { overview, nsvFigureSteps, dequeFigureSteps, counterexample } from '~/components/viz/monotonic-stack-queue/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-This family is about one recurring idea:
+export const S = nsvFigureSteps();
+export const D = dequeFigureSteps();
 
-- maintain a deque or stack whose order is chosen to preserve exactly the
-  candidates that can still matter later
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
+
+A **monotonic stack** (or **monotonic queue**, a deque) is an ordinary stack of indices with one rule: before pushing a new
+index, pop every old index that the new one makes useless. What is left is always sorted by value, and every element is pushed
+once and popped once, so a whole scan costs $O(n)$. It is the bridge between a plain linear scan and the moment you notice that
+each element only matters until a stronger witness arrives.
 
 ## At A Glance
 
-- **Use when:** the problem asks for next greater/smaller, previous greater/smaller, span lengths, histogram ranges, or sliding-window min/max
-- **Core worldview:** every element is pushed once and popped once because domination is permanent
-- **Main tools:** decreasing stack, increasing stack, deque for fixed-width windows
-- **Typical complexity:** `O(n)` because each element enters and leaves the structure at most once
-- **Main trap:** reaching for segment tree or multiset before checking whether domination is monotone and one linear pass is enough
+- **Use when:** one left-to-right (or right-to-left) scan, and each position needs the **first** element on one side that beats it, or the minimum / maximum of a window whose two ends only move forward. Statement phrases: "nearest smaller / greater element", "for each index, the first index to the left / right with a larger value", "how many days until a warmer day", "span", "maximum / minimum of every window of length $k$", "largest rectangle in a histogram", "the best value among the last $k$ states" (a DP transition).
+- **Do not use when:**
+  - values change **after** the scan has started, or elements are deleted: a popped index may be needed again ([counterexample](#counterexample-deleting-an-element-brings-back-a-popped-candidate)); use a [segment tree](../segment-tree/) (point update, range minimum, $O(\log n)$) or a [heap with lazy deletion or a multiset](../heaps-and-ordered-sets/);
+  - the queries are arbitrary ranges $[l, r]$ in any order, not one forward scan: use a [sparse table](../sparse-table/) on a static array ($O(1)$ per query) or a segment tree;
+  - the window needs more than its minimum or maximum (a median, the $k$-th smallest, the number of distinct values): use [two multisets](../heaps-and-ordered-sets/) or another ordered structure;
+  - the window moves but the statistic can be undone (a sum, a count): plain [two pointers](../../foundations/patterns/two-pointers/) with a running sum is simpler.
+- **Key idea:** if a newer element is at least as good as an older one for every future question, the older one can be thrown away **forever**. Throwing away from the back keeps the values sorted, so the answer is always at the top (stack) or the front (deque).
+- **Complexity:** $O(n)$ for the whole scan, $O(1)$ amortized per element, $O(n)$ memory at most ([numbers](#how-far-it-scales)).
+- **Template:** [monotonic-stack-nearest-smaller.cpp](#the-template) (nearest strictly smaller on the left) and [monotonic-deque-min.cpp](#the-template) (minimum of a forward-moving window), both stress-tested.
+- **Main trap:** the tie policy (`>=` or `>` in the pop test decides "strictly smaller" or "smaller or equal"), and reading the answer before popping ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. write the nearest-smaller stack and the sliding-minimum deque from memory, with the right tie policy;
+  2. prove the stack invariant and the $O(n)$ bound, and show why deletions break the method;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) adapt the scan to all four directions, histogram rectangles, contribution counting, deque-optimised DP and prefix sums with negative values.
 
-Strong contest signals:
+## Before You Start
 
-- nearest greater / smaller element
-- "for each index, find the first index to the left/right with property..."
-- maximum/minimum over every fixed-length window
-- histogram / rectangle expansion where boundaries are set by the first smaller bar
+- **Stack and deque** ([STL](../../foundations/stl/)): `vector` used as a stack (`push_back`, `back`, `pop_back`) and `deque` (both ends in $O(1)$). Calling `back()` or `front()` on an empty container is undefined behaviour.
+- **Sliding window** ([Two Pointers](../../foundations/patterns/two-pointers/)): a window $[l, r]$ whose two ends only move forward; the sum of a window is kept with `+=` and `-=`.
+- **Amortized counting** ([Two Pointers](../../foundations/patterns/two-pointers/)): if a `while` loop inside a `for` loop can run only as many times **in total** as there are elements, the nested loops are still linear.
+- **Loop invariant** ([Reasoning](../../foundations/reasoning/)): a statement true every time the loop reaches a fixed line; prove it at the start and after one iteration.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- updates happen online after the scan starts
-- the window is not monotone and candidates can become relevant again later
-- the query family is arbitrary enough that a real range data structure is needed
+1. `vector<int> st;` is empty. What happens on `st.back()`? And after `st.push_back(4); st.push_back(7); st.pop_back();`, what is `st.back()`?
+2. In `for (i = 0; i < n; ++i) { while (cond) { ++j; } }`, where `j` starts at `0`, is never decreased and `cond` is false once `j = n`, how many times can `++j` run in total?
+3. A window has its left end at $l = i - k + 1$. Which window does $i = 6$, $k = 3$ give, and how many elements does it hold?
 
-## Prerequisites
+<Hint title="Answers">
+1. Undefined behaviour (often a crash or garbage): always test `empty()` first. Then `st.back()` is `4` ([STL](../../foundations/stl/)).
+2. At most $n$ times in total, no matter how the iterations of the `for` loop share them ([Two Pointers](../../foundations/patterns/two-pointers/)).
+3. $[4, 6]$, three elements: $l = 6 - 3 + 1 = 4$.
+</Hint>
 
-- [Two Pointers](../../foundations/patterns/two-pointers/)
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
+**Key terms**
 
-Helpful neighboring topics:
+- **monotonic stack:** a stack whose values, from bottom to top, are always increasing (or always decreasing).
+- **monotonic queue (deque):** the same with removals at both ends: old indices leave from the front when the window passes them.
+- **dominated:** an older index $j$ is dominated by a newer index $i$ when $i$ is at least as good as $j$ for every later question ($a_i \le a_j$ for "nearest smaller"); a dominated index is popped.
+- **candidate:** an index still on the stack, one that may still be some later position's answer.
+- **tie policy:** whether equal values count as "smaller" (`>` in the pop test) or not (`>=`).
+- **amortized $O(1)$:** one operation may cost a lot, but the total over the whole scan is $O(n)$.
 
-- [Two Pointers ladder](../../../practice/ladders/foundations/two-pointers/)
-- [Sparse Table](../sparse-table/)
-- [Segment Tree](../segment-tree/)
+## Motivating Problem: Nearest Smaller Values
 
-## Problem Model And Notation
+> You are given an array of $n$ integers $x_1, \dots, x_n$. For each position, find the nearest position to its **left**
+> whose value is **smaller**. Print that position (1-based), or `0` if there is none.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le x_i \le 10^9$.
 
-The stack/queue stores indices, not just values.
+This is CSES [Nearest Smaller Values](https://cses.fi/problemset/task/1645). "Smaller" means strictly smaller: an equal value is not an answer.
 
-That matters because the statement usually needs:
+**Input:** `n`, then the `n` values. **Output:** `n` positions on one line.
 
-- distance
-- boundary
-- width
-- or a window-expiration check
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`2 5 1 4 8 3 2 5` | `0 1 0 3 4 3 3 7` |
 
-The value order gives the monotonic invariant.
+By hand, for position 6 (value 3): walk left over 8 (position 5, not smaller), 4 (position 4, not smaller), 1 (position 3, smaller).
+The answer is `3`.
 
-The indices give the geometry of the answer.
+## From Brute Force To The Idea
 
-## From Brute Force To The Right Idea
+### Notation
 
-### Brute Force: Re-scan Neighbors Or Recompute Window Extrema
+From here on the array is **0-based**, $a_0, \dots, a_{n-1}$, and `prev[i]` is the largest $j < i$ with $a_j < a_i$, or $-1$.
+The CSES output is `prev[i] + 1`. The structure always stores **indices**, never bare values: the value order gives the
+invariant, and the indices give the geometry of the answer (a position, a distance, a width, or whether an index has left a window).
 
-A beginner often does:
+### Brute Force
 
-- for every index, scan left until the answer appears
-- for every window, recompute min/max from scratch
+For each $i$, walk left from $i - 1$ until a smaller value appears. When none appears (all values equal, or a decreasing array),
+the walk goes all the way to the start: $0 + 1 + \dots + (n - 1) = n(n-1)/2$ steps, about $2 \cdot 10^{10}$ for $n = 2 \cdot 10^5$.
 
-That becomes quadratic.
+### The Idea: A Dominated Index Never Comes Back
 
-### The First Shift: Domination Is Permanent
+Look at the walk for $i = 5$ again ($a_5 = 3$, position 6 of the sample). It skipped $a_4 = 8$ and $a_3 = 4$ because they are not
+smaller than 3. But these two values are useless for **every later position too**. Take any $m > 5$: if 4 were smaller than $a_m$,
+then $3 < 4 < a_m$, so $a_5 = 3$ is smaller than $a_m$ as well, and it is closer to $m$. The same holds for 8. So index 5 always
+answers before indices 3 and 4, and they can never be an answer again.
 
-Suppose you want a decreasing deque for sliding-window maximums.
+So once $a_i \le a_j$ with $j < i$, index $j$ is **dominated**: it can be deleted forever. Delete it the moment $i$ arrives:
 
-If a new value `a[i]` is at least as large as the old tail `a[j]`, then `j`
-can never be the maximum of any future window that also contains `i`.
+```text
+for i = 0 .. n-1:
+    while stack not empty and a[top] >= a[i]: pop        # dominated forever
+    prev[i] = stack empty ? -1 : top                       # the nearest smaller
+    push i
+```
 
-So `j` may be popped permanently.
+What remains on the stack is sorted: each index sits above only smaller values. Here is the result of the whole scan on the
+sample, with the index that popped each element:
 
-That one observation is the whole family.
+<ArrayPointersView frame={overview('en')} lang="en" />
 
-### The Second Shift: Pop Rules Encode The Invariant
+What to notice: every index enters the stack once and leaves it at most once (five indices are popped, three stay), so the scan
+does at most $2n$ stack operations. The popping index is always the first later value that is $\le$ it.
 
-Monotonic structures are not magic containers.
+### How Far It Scales
 
-They are ordinary stacks/deques plus one deterministic pop rule:
+Let `n` be the array length.
 
-- while the new element dominates the tail, pop
+- **Time:** `n` pushes, at most `n` pops, and each `while` test either pops or ends the loop, so at most $2n$ tests: $O(n)$.
+- **Memory:** the stack holds at most `n` indices (4 bytes each as `int`: 0.8 MB for $n = 2 \cdot 10^5$), plus the input (1.6 MB of `long long`): under 3 MB against 256 MB.
+- **Brute force:** $n(n-1)/2$ steps in the worst case.
 
-Once the pop rule is correct, the `O(n)` bound follows naturally because each
-index dies only once.
+At roughly $10^8$ simple operations per second:
 
-## Core Invariants And Why They Work
+| `n` | Brute: $n^2/2$ steps | Brute in 1 s? | Stack in 1 s? |
+| --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | yes |
+| 10⁴ | 5·10⁷ | yes | yes |
+| 10⁵ | 5·10⁹ | no | yes |
+| 2·10⁵ | 2·10¹⁰ | no | yes |
+| 10⁷ | 5·10¹³ | no | yes, with a generated input |
 
-### 1. Value Order Is Monotone Inside The Structure
+The stack does at most $3n$ steps (at most $3 \cdot 10^7$ in this table), so it fits in every row.
 
-Examples:
+The last row is [Sliding Window Minimum](#monotonic-queue-sliding-window-minimum): $n = 10^7$, where the input is generated
+because reading $10^7$ numbers would take too long. Its brute force costs $n \cdot k$ steps, up to $2.5 \cdot 10^{13}$ for $k = n/2$. Memory is the tight part there: the deque holds
+16-byte `(index, value)` pairs, and on an increasing input it keeps the whole window, up to $k = 10^7$ pairs = 160 MB. That still fits
+256 MB, but a second array of that size would not.
 
-- increasing stack for nearest smaller
-- decreasing deque for window maximum
+## Worked Example, Step By Step
 
-That invariant is maintained only by the pop rule.
+The sample `2 5 1 4 8 3 2 5`. The structure has three operations, shown in three parts: **push with pops**, **read the top**,
+and (for windows) **expire from the front**.
 
-### 2. Expired Indices Leave From The Front
+### Part 1: Push With Pops
 
-For fixed-width windows, the left boundary moves monotonically.
+After $i = 1$ the stack holds indices 0 and 1 (values 2 and 5): nothing was popped, because 2 < 5.
 
-So any index that falls out of the window can be removed from the front once and
-never return.
+<ArrayPointersFrame demo={nsvDemo} step={S.answer1} lang="en" />
 
-### 3. Each Index Is Pushed Once And Popped Once
+What to notice: the stack is increasing from bottom to top, and the answer for $i = 1$ is the top before the push.
 
-This is the amortized proof.
+Now $a_2 = 1$ arrives. It pops 5, then 2: both are $\ge 1$.
 
-Even if one step pops many elements, each popped index disappears forever.
+<ArrayPointersFrame demo={nsvDemo} step={S.pop2} lang="en" />
 
-So the total number of pop operations across the whole scan is `O(n)`.
+What to notice: one step popped two indices. That is allowed: each index can be popped only once in the whole scan, so the total stays linear.
 
-## Variant Chooser
+### Part 2: Read The Top
 
-### Use A Monotonic Stack When
+After the pops, the stack is empty, so `prev[2] = -1`; then 2 is pushed.
 
-- you need nearest boundary information
-- indices are answered once and never reactivated
+<ArrayPointersFrame demo={nsvDemo} step={S.answer2} lang="en" />
 
-### Use A Monotonic Queue / Deque When
+What to notice: an empty stack means "nothing on the left is smaller". The stack is now just `[2]`; indices 0 and 1 are gone for good.
 
-- the structure represents one moving window
-- expired items leave from the front
+Jump to $i = 5$ ($a_5 = 3$). The stack before it is `[2, 3, 4]` (values 1, 4, 8). It pops 8, then 4:
 
-### Use Ordered Sets Or Heaps Instead When
+<ArrayPointersFrame demo={nsvDemo} step={S.pop5} lang="en" />
 
-- the active set changes online in a non-monotone way
-- an element may need to become relevant again later
+<ArrayPointersFrame demo={nsvDemo} step={S.answer5} lang="en" />
 
-### Use Segment Tree / Sparse Table Instead When
+What to notice: the top after popping is index 2 (value 1 < 3), so `prev[5] = 2` (CSES prints 3). The pops removed exactly the values $\ge 3$, which sat on top because the stack is sorted.
 
-- the queries are arbitrary intervals, not one structured scan
+At the end:
 
-## Repo Anchors And Compare Points
+<ArrayPointersFrame demo={nsvDemo} step={S.done} lang="en" />
 
-- [Monotonic Stack / Queue ladder](../../../practice/ladders/data-structures/monotonic-stack-queue/)
-- [Monotonic Stack / Queue hot sheet](../../../notebook/monotonic-stack-queue-hot-sheet/)
-- [Nearest Smaller Values](../../../practice/ladders/data-structures/monotonic-stack-queue/nearestsmallervalues/)
-- [monotonic-stack-nearest-smaller.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/monotonic-stack-nearest-smaller.cpp)
-- [monotonic-deque-min.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/monotonic-deque-min.cpp)
-- [Two Pointers](../../foundations/patterns/two-pointers/)
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- [Two Pointers ladder](../../../practice/ladders/foundations/two-pointers/)
+What to notice: `prev = [-1, 0, -1, 2, 3, 2, 2, 6]`; adding 1 gives the sample output `0 1 0 3 4 3 3 7`. Five pops in total, fewer than $n = 8$.
 
-## Sources
+### Part 3: Expire From The Front (Monotonic Queue)
 
-- Reference: [CP-Algorithms - Minimum stack / minimum queue](https://cp-algorithms.com/data_structures/stack_queue_modification.html)
-- Reference: [Competitive Programmer's Handbook](https://www.cses.fi/book/book.pdf)
-- Practice: [CSES Problem Set](https://cses.fi/problemset/)
+For "the minimum of every window of $k$ consecutive values", the same structure becomes a deque: push with pops at the
+**back**, and pop from the **front** every index that has left the window. Example: `1 3 -1 -3 5 3 6 7`, $k = 3$ (the template's example).
+
+At $i = 3$, $a_3 = -3$ pops $-1$ from the back:
+
+<ArrayPointersFrame demo={slidingMinDemo} step={D.pushPop3} lang="en" />
+
+At $i = 6$ the window is $[4, 6]$, so index 3 (value $-3$) has left it and is popped from the front:
+
+<ArrayPointersFrame demo={slidingMinDemo} step={D.expire6} lang="en" />
+
+<ArrayPointersFrame demo={slidingMinDemo} step={D.emit6} lang="en" />
+
+What to notice: the front is now index 5 (value 3), the minimum of `5 3 6`. The deque is increasing from front to back, so the
+front is always the window minimum. The six window minimums are `-1 -3 -3 -3 3 3`.
+
+## Guided Exercise
+
+The first visualizer runs the template's function `nearest_smaller_left` line by line; it opens on the worked example.
+
+1. Step to $i = 4$. Before each step, say whether the next value pops anything, then check.
+2. Type `3 3 3 1 3` and press Run. **Predict** `prev` (0-based, $-1$ = none) and the number of pops before stepping.
+3. Type `1 2 3 4 5 6`, then `6 5 4 3 2 1`. For each, predict the number of pops and the final stack size. Which one keeps the stack full?
+4. In the second visualizer (window minimum), keep the example and step to the first `expire` step. **Predict** which index leaves and why it was still in the deque.
+
+<NearestSmallerViz client:visible lang="en" />
+
+<SlidingMinViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`prev = [-1, -1, -1, -1, 3]`: equal values are not smaller, so the second and third 3 pop the one before them (the pop test is `>=`).
+Pops: index 1 pops 0, index 2 pops 1, the 1 at index 3 pops 2: three pops. The last 3 finds 1 on top: `prev[4] = 3`.
+</Hint>
+
+<Hint title="Check 3">
+Increasing: 0 pops, the final stack holds all 6 indices (each answer is the previous index). Decreasing: every value pops the one
+before it, 5 pops, the final stack holds only index 5 (every answer is $-1$).
+</Hint>
+
+<Hint title="Check 4">
+At $i = 6$ the window is $[4, 6]$ and index 3 ($-3$) leaves from the front. It was still there because nothing after it was $\le -3$,
+so it was never popped from the back: it was the minimum of every window that contained it.
+</Hint>
+
+## Why It Works
+
+Each operation keeps one invariant. Write $I(i)$ for the state after the iteration for $i$.
+
+### Invariant Of Push With Pops
+
+> **$I(i)$:** the stack holds, from bottom to top, exactly the indices $j \le i$ that are **not dominated** yet: no $m$ with
+> $j < m \le i$ has $a_m \le a_j$. Their values strictly increase from bottom to top.
+
+*Proof by induction.* Before the scan the stack is empty: true. Assume $I(i-1)$. A non-dominated index $j \le i - 1$ becomes
+dominated at step $i$ exactly when $a_i \le a_j$. Because the values strictly increase upward, these indices are a **top part**
+of the stack, and the loop `while (a[top] >= a[i]) pop` removes exactly them and stops at the first $a_j < a_i$. Index $i$ itself is
+not dominated (nothing after it yet), and it is pushed on top of a value $< a_i$, so the values still strictly increase. ∎
+
+### Invariant Of Read The Top
+
+> After the pops, the top is `prev[i]`, the largest $j < i$ with $a_j < a_i$ (or the stack is empty when there is none).
+
+*Proof.* Let $j^* = $ `prev[i]`. Every $m$ with $j^* < m < i$ has $a_m \ge a_i > a_{j^*}$, so $j^*$ was not dominated before step $i$:
+by $I(i-1)$ it is on the stack. Every index above $j^*$ on the stack lies in $(j^*, i)$, so its value is $\ge a_i$ and it was just
+popped; $j^*$ itself has $a_{j^*} < a_i$ and stays. So $j^*$ is the top. If no $j^*$ exists, every index on the stack has value
+$\ge a_i$, all are popped, and the stack is empty. ∎
+
+**Cost.** Each index is pushed once and popped at most once, so all `while` loops together pop at most $n$ times; each `while` test
+that does not pop ends its loop, at most once per $i$. Total: $O(n)$.
+
+### Invariant Of Expire From The Front
+
+> For the window $[i - k + 1, i]$: the deque holds exactly the indices of the window that are not dominated **inside the window**,
+> with values strictly increasing from front to back, and the front is the window minimum.
+
+*Proof.* Pushing at the back keeps the first part, as for the stack. The left end $i - k + 1$ only grows, so an index that left the
+window never returns; the expired ones are the smallest indices, so they are at the front, and `expire` pops exactly them. For the
+minimum: let $j$ be the **last** index of the window holding the minimum value. Every later index in the window is strictly larger,
+so $j$ is not dominated and is in the deque. The front has the smallest value in the deque, so it is $\le a_j$, and it is in the
+window, so it is $\ge a_j$: it equals the minimum. ∎
+
+### Counterexample: Deleting An Element Brings Back A Popped Candidate
+
+The method needs "once dominated, useless forever". Deletions break it. Take `a = [1, 5, 3]`: the 3 popped the 5, and the stack is
+`[0, 2]`. Now delete $a_2 = 3$ and append 6. The true nearest smaller value of 6 is the 5 (index 1), but the 5 is gone:
+
+<ArrayPointersView frame={counterexample('en')} lang="en" />
+
+What to notice: the stack can only offer index 0 (value 1). The 5 was thrown away because 3 dominated it, and the 3 no longer exists.
+For deletions or arbitrary windows, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| push $i$ (pop dominated from the back) | amortized $O(1)$, at most $n$ pops in total | indices arrive in increasing order |
+| read the answer (top / front) | $O(1)$ | the structure is not empty |
+| expire (pop from the front) | amortized $O(1)$ | the window's left end never moves back |
+
+### The Template
+
+Both files are the exact files from `templates/`, compiled with sanitizers and checked against a brute force on random arrays
+(empty array, $n = 1$, all equal values, values near $\pm 2 \cdot 10^9$, windows of every size).
+
+<CodeFromFile path="templates/data-structures/monotonic-stack-nearest-smaller.cpp" mark="27-31" />
+
+- **Lines 27–29** are push with pops: `>=` pops equal values too, so the answer is **strictly** smaller (the tie policy).
+- **Line 30** reads the top **after** popping, and handles the empty stack.
+- **Line 31** pushes $i$ last: $i$ must not be its own answer.
+
+<CodeFromFile path="templates/data-structures/monotonic-deque-min.cpp" mark="22-37,51-57" />
+
+- **Lines 22–27** (`push`): the same pop rule at the back; the deque stores `(index, value)` pairs.
+- **Lines 29–33** (`expire`): pops every index `< min_idx`, the window's left end. Indices are needed here: a bare value cannot tell whether it has left the window.
+- **Lines 35–37** (`get_min`): the front. Call it only when the deque is not empty.
+- **Lines 51–57**: push, expire, then read once the first window is complete ($i + 1 \ge k$).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/monotonic-stack-queue/nearestsmallervalues.cpp" mark="27-34" />
+
+- **Lines 27–34** are the template loop with the 1-based output: `st.back() + 1`, and `0` for an empty stack.
+- The answer is printed before `i` is pushed, which is the same order as in the template.
+- Values up to $10^9$ fit in `int`; `long long` costs nothing here. With $2 \cdot 10^5$ numbers, fast I/O is enough.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. The mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. The wrong tie policy.**
+
+```cpp
+while (!st.empty() && a[st.back()] > a[i]) st.pop_back();   // WRONG for "strictly smaller"
+```
+
+Test: `2` / `4 4`. Expected `0 0`; this prints `0 1`, because the equal 4 stayed on the stack. Rule: to find a **strictly**
+smaller value, pop everything **not** smaller, i.e. `>=`. (For "smaller or equal", pop with `>`.)
+
+**2. Reading the answer before popping.**
+
+```cpp
+int answer = st.empty() ? 0 : st.back() + 1;   // WRONG: read too early
+while (!st.empty() && a[st.back()] >= a[i]) st.pop_back();
+```
+
+Test: `2` / `3 1`. Expected `0 0`; this prints `0 1`, because the 3 was still on top when the answer was read.
+
+**3. Using the top of an empty stack.**
+
+```cpp
+prev[i] = st.back();          // WRONG when nothing is smaller
+```
+
+Test: `1` / `5`. Expected `0`; `back()` on an empty `vector` is undefined behaviour (the sanitizer reports it; without one you get garbage).
+The same holds for `front()` on an empty deque.
+
+**4. An off-by-one in the window.**
+
+```cpp
+while (!dq.empty() && dq.front().first <= i - k + 1) dq.pop_front();   // WRONG: <= drops the left end
+```
+
+Test: Sliding Window Minimum with `1 1` / `5 3 1 7`. The only window is $[0, 0]$; the index 0 is popped as soon as it is pushed, and
+`front()` is then read on an empty deque. The left end $i - k + 1$ is **inside** the window: expire with `<`. Read the minimum only when $i + 1 \ge k$.
+
+## Generate Tests And Compare
+
+A monotonic stack is six lines, and a single `>` for `>=` passes the sample. The general workflow (the three generator modes, the stress
+loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Nearest Smaller Values (motivating) | walk left from every position, $O(n^2)$ | 8 (listed below) |
+| Sliding Window Minimum ([variant](#monotonic-queue-sliding-window-minimum)) | build the array, loop over every window, $O(n \cdot k)$ | 8 |
+
+<CodeFromFile path="solutions/data-structures/monotonic-stack-queue/nearestsmallervalues.gen.cpp" mark="7-15" />
+
+The marked lines are the edge list: $n = 1$, two equal values (the tie policy), increasing, decreasing and all-equal arrays, one value
+that empties a tall stack, the extreme values $1$ and $10^9$, and the sample. Small inputs have $n \le 10$ with values in `1..3` (many
+ties) or `1..20`. Max inputs have $n = 2 \cdot 10^5$ in four shapes: random, increasing (the stack holds everything), decreasing (one
+pop per step) and all equal.
+
+<CodeFromFile path="solutions/data-structures/monotonic-stack-queue/nearestsmallervalues.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh nearestsmallervalues 500` in `solutions/data-structures/monotonic-stack-queue` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/monotonic-stack-queue --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `>` instead of `>=` in Nearest Smaller Values ([mistake 1](#common-mistakes)) failed
+edge case 2 (`4 4` printed `0 1`); `<=` in the expiry of Sliding Window Minimum ([mistake 4](#common-mistakes)) failed edge case 1
+($n = k = 1$: the sanitizer reported `front()` on an empty deque).
+
+**When a test of this technique fails,** print the stack (indices and values) after every step for the failing input: if it is ever
+not sorted, the pop test is wrong; if it is sorted but an answer is wrong, the read happens at the wrong moment or with the wrong
+`+1`; for a deque, print the window $[i - k + 1, i]$ next to the front index.
+
+**Edge-case checklist for monotonic stacks and queues:**
+
+- $n = 1$; $k = 1$ and $k = n$ for windows;
+- equal values next to each other (the tie policy), all values equal;
+- strictly increasing and strictly decreasing arrays (the stack never pops / always pops);
+- one small value after a long increasing run (one step pops many indices);
+- the extreme values of the statement, and 64-bit products in generated inputs ($a \cdot x$ up to $10^{18}$);
+- several test cases in one input: clear the stack between them.
+
+The two generators cover all items but the last (neither problem has several test cases).
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a monotonic stack or queue. This layer is the reference:
+all four directions with their tie policies, the sliding-window minimum in full, rectangles, counting by contribution, DP and
+prefix-sum applications, the two-stack queue, special cases, and where the idea comes from.
+
+## Variants
+
+### All Four Directions And The Tie Policy
+
+There are four questions (previous / next × smaller / greater), each strict or not. One scan answers a previous-question with the
+top and a next-question with the **popping** index: when $i$ pops $k$, $i$ is the first index to the right of $k$ that satisfies the pop test.
+
+| Question for each $i$ | Scan | Pop while |
+| --- | --- | --- |
+| previous strictly smaller | left to right, read the top | `a[top] >= a[i]` |
+| previous smaller or equal | left to right, read the top | `a[top] > a[i]` |
+| previous strictly greater | left to right, read the top | `a[top] <= a[i]` |
+| next smaller or equal | left to right, `next[top] = i` when popping | `a[top] >= a[i]` |
+| next strictly smaller | left to right, `next[top] = i` when popping | `a[top] > a[i]` |
+| next strictly greater | left to right, `next[top] = i` when popping | `a[top] < a[i]` |
+
+Indices still on the stack at the end have no "next" answer. Alternatively, scan right to left and read the top: the same code on the reversed array.
+
+*Proof.* Suppose $i$ pops $k$, and some $m$ with $k < m < i$ also passes the pop test against $k$ (for `>=`: $a_m \le a_k$). When $m$
+arrived, $k$ was on the stack (it is popped only at step $i$), and every index above $k$ had a value beyond $a_k$ in the stack order,
+so it passed the test against $m$ too. The `while` loop at step $m$ would have popped all of them and then $k$: a contradiction. So $i$
+is the first index after $k$ that passes the test. ∎
+
+Example on `2 5 1 4 8 3 2 5` (pop while `>=`): the "popped by" row of the [overview figure](#the-idea-a-dominated-index-never-comes-back),
+`[2, 2, -, 5, 5, 6, -, -]`, is exactly "next smaller or equal" for each index.
+
+**Pitfall: mixing the policies.** "Next strictly smaller" read from a scan that pops with `>=` gives "next smaller or equal". Test:
+`a = [3, 3, 1]`; next strictly smaller of index 0 is 2, but the `>=` scan says 1. Choose the pop test from the question, then decide where to read.
+
+### Monotonic Queue: Sliding Window Minimum
+
+CSES [Sliding Window Minimum](https://cses.fi/problemset/task/3221): $n$ values generated by $x_1 = x$,
+$x_i = (a \cdot x_{i-1} + b) \bmod c$; print the xor of the minimums of all windows of $k$ values. Limits: $1 \le k \le n \le 10^7$,
+$0 \le x, a, b \le 10^9$, $1 \le c \le 10^9$. Sample: `8 5` / `3 7 1 11` gives the array `3 0 1 8 2 4 7 6`, window minimums `0 0 1 2`, answer `3`.
+
+This is [Part 3](#part-3-expire-from-the-front-monotonic-queue) of the worked example, on $10^7$ values.
+
+<CodeFromFile path="solutions/data-structures/monotonic-stack-queue/slidingwindowminimum.cpp" mark="27-45" />
+
+- The array is **never stored**: each value is generated, pushed, and forgotten; the deque holds at most $k$ pairs.
+- $a \cdot x$ reaches $10^{18}$: `long long`, not `int`.
+- The proof is the [invariant of expire](#invariant-of-expire-from-the-front); the cost is $O(n)$, against $O(n \cdot k)$ for the brute force.
+- For the maximum, flip the pop test (`<=`); for both at once, keep two deques.
+
+**Pitfall: storing values and expiring by equality.** A common shortcut stores values only and expires with
+`if (dq.front() == a[i - k]) dq.pop_front();`. That is correct only if equal values are **kept** (pop with `>`). With `>=`:
+`a = [1, 1, 5]`, $k = 2$: at $i = 1$ the second 1 replaces the first; at $i = 2$, `a[0] == 1 == front`, so the only 1 is removed and the
+window $[1, 2]$ reports 5 instead of 1. Store indices.
+
+### Largest Rectangle In A Histogram
+
+Bars of width 1 and heights $h_0, \dots, h_{n-1}$; find the largest rectangle inside them (CSES [Advertisement](https://cses.fi/problemset/task/1142)).
+The best rectangle's height is the height of its lowest bar $i$, and then it extends from just after $L_i$ (previous strictly smaller) to
+just before $R_i$ (next strictly smaller): area $h_i \cdot (R_i - L_i - 1)$, with $L_i = -1$ and $R_i = n$ when there is none.
+
+*Proof.* Take an optimal rectangle and its lowest bar $i$. It cannot contain $L_i$ or $R_i$ (lower than $h_i$), so its width is at
+most $R_i - L_i - 1$; and the rectangle of height $h_i$ over $(L_i, R_i)$ fits. So the maximum over $i$ is the answer. ∎
+
+Example (from VNOI Wiki): $h = [2, 4, 4, 3, 2]$. For $i = 0$: $L = -1$, $R = 5$ (no strictly smaller bar), area $2 \cdot 5 = 10$; for $i = 3$:
+$3 \cdot 3 = 9$; for $i = 1$: $4 \cdot 2 = 8$. The answer is 10. One pass is enough: when $i$ pops $k$ (pop while `>=`), $i$ is the right
+end and the new top is the left end, so compute the area of $k$ at that moment; push a sentinel height 0 at the end to flush the stack.
+With ties the popped bar may get a too-short width, but the last of equal bars gets the full width, so the maximum is still right.
+
+**Pitfall: forgetting the final flush.** Without the sentinel, bars never popped (an increasing histogram such as `1 2 3`, answer 4) are never measured.
+**Pitfall:** the area reaches $2 \cdot 10^5 \cdot 10^9$: `long long`.
+
+### Counting By Contribution: Sum Of Subarray Minimums
+
+The sum of $\min$ over all $n(n+1)/2$ subarrays: $a_i$ is the minimum of the subarrays that start in $(L_i, i]$ and end in $[i, R_i)$,
+so it contributes $a_i \cdot (i - L_i) \cdot (R_i - i)$. Example $[3, 1, 2]$: $3 \cdot 1 \cdot 1 + 1 \cdot 2 \cdot 2 + 2 \cdot 1 \cdot 1 = 9$, the sum of
+$3, 1, 2, 1, 1, 1$. The same with maximums gives CF 817D (sum of max minus min over all subarrays).
+
+**Pitfall: equal minimums counted twice.** With "strictly smaller" on both sides, a subarray with two equal minimums is counted by both.
+Test: $[2, 2]$, true sum $2 + 2 + 2 = 6$; strict on both sides gives $2 \cdot 1 \cdot 2 + 2 \cdot 2 \cdot 1 = 8$. Use strictly smaller on one side
+and smaller-or-equal on the other: then the subarray is assigned to its **leftmost** (or rightmost) minimum only, and the sum is 6.
+
+### Deque-Optimised DP
+
+A transition of the form $dp_i = c_i + \min_{i - K \le j \le i - 1} dp_j$ reads the minimum of a window of earlier states that moves forward:
+push $dp_{i-1}$, expire indices $< i - K$, read the front. $O(n)$ instead of $O(n K)$.
+
+Example (VNOI Wiki): attack powers `1 4 2 3 6 5 9`, at most $K - 1 = 2$ attacks in a row. Minimise the skipped total: $dp_0 = 0$,
+$dp_i = A_i + \min dp_j$ over $j \in [i - 3, i - 1]$, with $A_8 = 0$ as a sentinel. Then $dp = [0, 1, 4, 2, 4, 8, 7, 13, 7]$: skip 2 and 5,
+and the answer is $30 - 7 = 23$. The precondition: the window of allowed $j$ only moves forward as $i$ grows (otherwise use a segment tree or a multiset).
+
+### Prefix Sums Plus A Monotonic Deque
+
+With negative values, "shortest subarray with sum at least $K$" breaks [two pointers](../../foundations/patterns/two-pointers/). Use prefix
+sums $P$: for each $r$ we want the largest $l < r$ with $P_l \le P_r - K$. Keep a deque of indices with **increasing** $P$: pop the back while
+$P_{back} \ge P_r$ (a later, not larger prefix is always better), and pop the front while $P_r - P_{front} \ge K$, recording $r - front$ (a later
+$r$ would only give a longer subarray for this front). $O(n)$. Example: `2 -1 2`, $K = 3$: the answer is 3 (the whole array).
+CSES *Maximum Subarray Sum II* (length between $a$ and $b$) is the sliding minimum of $P$ over the window $[r - b, r - a]$.
+
+### Min-Stack And Min-Queue With Two Stacks
+
+A different tool for the same goal (CP-Algorithms): a **stack** that also answers its minimum stores pairs (value, minimum of everything
+below and including it). A **queue** is two such stacks: push onto the back stack; to pop, move everything from the back stack to the front
+stack when the front stack is empty. The minimum is the smaller of the two tops. Each element is moved once: amortized $O(1)$.
+Unlike the monotonic deque, it keeps every element, supports any pop order of a real queue, and works for **any associative operation**
+(gcd, matrix product, composition of functions), not only min and max. Prefer the monotonic deque for min / max (less memory, simpler),
+the two-stack queue when the window statistic is a gcd or another associative, non-selecting operation.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| first smaller / greater to the left or right of each index | monotonic stack, pop test from the [direction table](#all-four-directions-and-the-tie-policy) |
+| min / max of every window of a forward-moving window | monotonic deque |
+| largest rectangle, maximal span where $a_i$ is the minimum | stack for both boundaries, $h_i (R_i - L_i - 1)$ |
+| sum / count over all subarrays of their min or max | contribution with one strict and one non-strict side |
+| $dp_i$ = best of a forward-moving window of earlier states | deque-optimised DP |
+| subarray sums with negative values and a length or sum bound | prefix sums + monotonic deque |
+| window gcd or another associative operation | two-stack queue |
+
+For the situations where this technique is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Sentinels.** Pushing $-\infty$ at the bottom (or a height 0 at the end of a histogram) removes the empty checks; keep them out of the answer.
+- **Array as a stack.** `int st[N], top = 0;` is a little faster than `vector` and cannot reallocate; `st.reserve(n)` (as in the template) gives the same safety.
+- **Right-to-left.** Every right-side question is the left-side question on the reversed array; reversing the indices back is the usual source of off-by-ones.
+- **Circular arrays.** For "next greater in a circular array", scan $2n$ positions with index $i \bmod n$ and answer only the first $n$.
+- **2D.** The largest all-ones rectangle in an $n \times m$ grid is one histogram per row (heights of consecutive ones above each cell): $O(nm)$ (VNOJ QBRECT).
+  The minimum of every $p \times q$ sub-grid is a sliding minimum on every row, then on every column of the result: $O(nm)$.
+- **Online answers.** The stack answers each `prev[i]` as soon as $a_i$ is read, so it works on a stream; "next" answers arrive later, when the popping element comes.
+
+## Connections And History
+
+- **Two pointers.** A monotonic queue is a [sliding window](../../foundations/patterns/two-pointers/) whose statistic (a minimum) cannot be
+  updated when an element leaves; the deque stores exactly the elements that can still become the minimum.
+- **Heaps and ordered sets.** When popped candidates can matter again (deletions, windows that move back, arbitrary activation), a
+  [heap with lazy deletion or a multiset](../heaps-and-ordered-sets/) keeps everything and pays $O(\log n)$ per operation.
+- **Sparse table and segment tree.** For arbitrary ranges in any order, a [sparse table](../sparse-table/) answers static minimums in $O(1)$,
+  and a [segment tree](../segment-tree/) handles updates.
+- **Cartesian tree.** The same stack builds the Cartesian tree of an array in $O(n)$: the parent of each index is the larger-valued of its
+  previous and next smaller elements. Range minimum queries then become lowest common ancestors (Gabow, Bentley and Tarjan, STOC 1984;
+  the tree is J. Vuillemin's, 1980), which is how the [sparse table page](../sparse-table/) links RMQ and LCA.
+- **Convex hulls.** Andrew's monotone chain keeps a stack of points and pops while the new point makes the last turn wrong: the same
+  "pop what the newcomer makes useless" rule ([Convex Hull](../../geometry/convex-hull/)).
+- **History.** Finding the nearest smaller value of every element is the *all nearest smaller values* (ANSV) problem; O. Berkman,
+  B. Schieber and U. Vishkin gave optimal parallel algorithms for it (J. Algorithms, 1993), with the sequential stack algorithm as the base case.
+
+## Check Yourself
+
+1. Find the bug, and give the smallest input that shows it.
+
+```cpp
+for (int i = 0; i < n; ++i) {
+    while (!st.empty() && a[st.back()] >= a[i]) st.pop_back();
+    st.push_back(i);
+    prev[i] = st.empty() ? -1 : st.back();
+}
+```
+
+<Hint title="Answer">
+`i` is pushed before the answer is read, so `prev[i] = i` for every `i`. Input `1` / `5` already prints position 1 instead of 0. Read first, then push.
+</Hint>
+
+2. For `a = [5, 4, 3, 2, 1]`, how many pops happen in total, and what is the stack at the end? Same question for `[1, 2, 3, 4, 5]`.
+
+<Hint title="Answer">
+Decreasing: each value pops the previous one, 4 pops, final stack `[4]`. Increasing: 0 pops, final stack `[0, 1, 2, 3, 4]`. In both cases pushes + pops $\le 2n$.
+</Hint>
+
+3. Is the stack invariant still valid if, after scanning `a`, someone **increases** $a_3$? And if the queries are "minimum of $[l_j, r_j]$" sorted by $r_j$ but with $l_j$ in any order?
+
+<Hint title="Answer">
+No in both cases. Increasing $a_3$ may make an index that $a_3$ popped (for example index 2, with $a_2 \ge$ the old $a_3$) useful again, and it is gone.
+With $l_j$ moving back, an expired index would be needed again. A segment tree or sparse table handles both (see [At A Glance](#at-a-glance)).
+</Hint>
+
+4. With the pop test `>=`, what is the stack after processing `3 1 4 1 5`? What does `prev` look like?
+
+<Hint title="Answer">
+`prev = [-1, -1, 1, -1, 3]` and the final stack is `[3, 4]` (values 1, 5): the second 1 popped 4 and the first 1 (equal values are popped with `>=`).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "monotonic stack", "monotonic queue", or name the better tool.
+
+   - (a) For each day, after how many days comes a strictly warmer day?
+   - (b) $q$ queries "minimum of $a[l..r]$" in any order on a static array, $n, q \le 2 \cdot 10^5$.
+   - (c) The maximum of every window of $k$ consecutive values, $n \le 10^6$.
+   - (d) The median of every window of $k$ values.
+   - (e) An array with point updates and "minimum of the last $k$ values" queries.
+   - (f) The largest rectangle under a skyline of $n$ bars.
+
+<Hint title="Answer">
+(a) monotonic stack, "next strictly greater" (pop while `a[top] < a[i]`, answer `i - top`). (b) a trap: arbitrary ranges, a sparse table.
+(c) monotonic queue (pop while `<=`). (d) a trap: a median needs two multisets ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)).
+(e) a trap: updates, a segment tree. (f) monotonic stack for both boundaries.
+</Hint>
+
+6. (Going Deeper) Compute the sum of the minimums of all subarrays of `[2, 1, 2]` by contribution, and say which side is strict.
+
+<Hint title="Answer">
+Strictly smaller on the left, smaller-or-equal on the right: index 0: $L = -1$, $R = 1$, $2 \cdot 1 \cdot 1 = 2$; index 1: $L = -1$, $R = 3$, $1 \cdot 2 \cdot 2 = 4$;
+index 2: $L = 1$, $R = 3$, $2 \cdot 1 \cdot 1 = 2$. Total 8 (check: $2 + 1 + 2 + 1 + 1 + 1 = 8$).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Nearest Smaller Values', url: 'https://cses.fi/problemset/task/1645', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Sliding Window Minimum', url: 'https://cses.fi/problemset/task/3221', note: 'monotonic queue, solved in full in Variants' },
+		{ judge: 'VNOJ', name: 'MINK', url: 'https://oj.vnoi.info/problem/mink', verified: false, note: 'from the VNOI Wiki deque min/max article: the minimum of every window of k values (Part 3 of the worked example)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Advertisement', url: 'https://cses.fi/problemset/task/1142', note: 'largest rectangle in a histogram' },
+		{ judge: 'Codeforces', name: '602B - Approximating a Constant Range', url: 'https://codeforces.com/problemset/problem/602/B', rating: 1400, note: 'two pointers + two monotonic deques for the window max and min' },
+		{ judge: 'CSES', name: 'Maximum Subarray Sum II', url: 'https://cses.fi/problemset/task/1644', note: 'prefix sums + a sliding minimum of the prefixes' },
+		{ judge: 'Codeforces', name: '280B - Maximum Xor Secondary', url: 'https://codeforces.com/problemset/problem/280/B', rating: 1800, note: 'every (max, second max) pair is a push or a pop of a decreasing stack' },
+		{ judge: 'Codeforces', name: '547B - Mike and Feet', url: 'https://codeforces.com/problemset/problem/547/B', rating: 1900, note: 'previous and next smaller give the longest span of each minimum' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '817D - Imbalanced Array', url: 'https://codeforces.com/problemset/problem/817/D', rating: 1900, note: 'counting by contribution, with the tie policy' },
+		{ judge: 'Codeforces', name: '487B - Strip', url: 'https://codeforces.com/problemset/problem/487/B', rating: 2000, note: 'deque-optimised DP plus window max minus min' },
+		{ judge: 'Codeforces', name: '1407D - Discrete Centrifugal Jumps', url: 'https://codeforces.com/problemset/problem/1407/D', rating: 2200, note: 'BFS/DP whose edges come from four monotonic stacks (worked in the VNOI Wiki deque article)' },
+		{ judge: 'VNOJ', name: 'QBRECT', url: 'https://oj.vnoi.info/problem/qbrect', verified: false, note: 'from the VNOI Wiki stack article: the largest rectangle of equal cells in a 0/1 grid; one histogram per row' },
+	]}
+/>
+
+For *Advertisement*:
+
+<Hint n={1}>
+The best board has the height of its lowest bar. For each bar, how far can a rectangle of exactly that height extend?
+</Hint>
+
+<Hint n={2}>
+Previous and next strictly smaller bars bound it: area $h_i (R_i - L_i - 1)$, in `long long`. See [the histogram variant](#largest-rectangle-in-a-histogram).
+</Hint>
+
+For *Mike and Feet*:
+
+<Hint n={1}>
+For each $i$, the longest group in which $a_i$ is the minimum has length $R_i - L_i - 1$.
+</Hint>
+
+<Hint n={2}>
+Set `best[len] = max(best[len], a[i])` for that length, then take suffix maximums: a group of length $x$ also gives every shorter length.
+</Hint>
+
+For *Imbalanced Array*:
+
+<Hint n={1}>
+Sum of (max − min) = sum of max − sum of min over all subarrays; compute each by contribution.
+</Hint>
+
+<Hint n={2}>
+Use strict on one side and non-strict on the other, or equal values are counted twice (the [pitfall](#counting-by-contribution-sum-of-subarray-minimums)). The answer needs `long long`.
+</Hint>
+
+For *VNOJ QBRECT* (read the statement on VNOJ first):
+
+<Hint n={1}>
+Fix the bottom row of the rectangle. For each column, the height is the number of consecutive equal cells (say ones) ending at that row.
+</Hint>
+
+<Hint n={2}>
+Each row is then a histogram: one stack pass per row, $O(nm)$ in total. Do it once for ones and once for zeros if the statement allows both.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Monotonic stack / queue: contest checklist">
+
+**Key takeaways:**
+
+- A newer element at least as good as an older one makes the older one useless forever: pop it.
+- The structure stays sorted, so the answer is the top (stack) or the front (deque).
+- Each index is pushed once and popped once: $O(n)$ in total.
+- It fails as soon as a popped element could matter again (deletions, updates, windows moving back).
+
+**Recognition cues:** "nearest smaller / greater", "the first index to the left / right with ...", "days until a warmer day", "min / max of every window of length $k$", "largest rectangle", "best of the last $k$ states".
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 0; i < n; ++i) {               // previous strictly smaller
+    while (!st.empty() && a[st.back()] >= a[i]) st.pop_back();
+    prev[i] = st.empty() ? -1 : st.back();
+    st.push_back(i);
+}
+// window minimum: push as above at the back, then
+while (dq.front() < i - k + 1) dq.pop_front();   // expire; min = a[dq.front()]
+```
+
+**Before submitting:**
+
+- pop test chosen from the question: `>=` for strictly smaller ([mistake 1](#common-mistakes)), [direction table](#all-four-directions-and-the-tie-policy);
+- read after popping, push last ([mistake 2](#common-mistakes)); empty checks ([mistake 3](#common-mistakes));
+- store indices; expire with `<`, read once $i + 1 \ge k$ ([mistake 4](#common-mistakes));
+- 1-based output; `long long` for areas and contributions;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n$ up to $10^7$ is fine in $O(n)$; an $O(n \log n)$ multiset also passes $2 \cdot 10^5$, but not $10^7$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Nearest Smaller Values; students estimate the brute force on a decreasing array ($2 \cdot 10^{10}$).
+2. (10 min) On the board, `2 5 1 4 8 3 2 5`: ask "after 1 arrives, can 5 ever be an answer again?" Let students state the domination rule.
+3. (10 min) Run the stack by hand (one student per step), then the visualizer to check.
+4. (10 min) The two invariants and the "pushed once, popped once" count.
+5. (10 min) Students code CSES 1645 and test `4 4` and `3 1`.
+
+**Homework:** Sliding Window Minimum, MINK, Advertisement.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Part 3 of the worked example: the deque; students predict each expire.
+7. (10 min) The deletion counterexample: "why can't we just delete from the stack?"
+8. (15 min) The direction table: each student derives one row's pop test from the question.
+9. (5 min) Stress testing: inject `>` into the solution and run the kit live.
+
+**Homework:** Approximating a Constant Range, Mike and Feet, Maximum Subarray Sum II; strong students try Imbalanced Array and QBRECT.
+
+**Board example:** the visualizer on `3 3 3 1 3` (Guided Exercise task 2): ties make the policy visible.
+
+**Questions to ask:** "Why do we store indices, not values?" (positions for the answer, and expiry for windows.) "Which index pops index 4 in the sample, and what does that tell us about index 4?" (index 5: its next smaller-or-equal value.)
+
+**Typical mistakes:** Common Mistakes 1 and 2 (most frequent), 3 on the first test with nothing smaller, 4 in window problems; the value-equality expiry pitfall of the sliding-window variant.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Chapter 8 "Amortized analysis": 8.2 Nearest smaller elements, 8.3 Sliding window minimum.
+- [CP-Algorithms: Minimum stack / Minimum queue](https://cp-algorithms.com/data_structures/stack_queue_modification.html): the deque method and the two-stack queue.
+- VNOI Wiki (in Vietnamese): [Stack (ngăn xếp)](https://wiki.vnoi.info/algo/data-structures/Stack) (monotonic stack, histogram, QBRECT) and [Deque và bài toán tìm max-min trong đoạn tịnh tiến](https://wiki.vnoi.info/algo/data-structures/deque-min-max) (sliding window, deque DP, CF 1407D, MINK).
+- [USACO Guide: Sliding Window](https://usaco.guide/gold/sliding-window) and [Stacks](https://usaco.guide/gold/stacks).
+- O. Berkman, B. Schieber, U. Vishkin, *Optimal doubly logarithmic parallel algorithms based on finding all nearest smaller values*, J. Algorithms 14 (1993).
+
+**Repo anchors:**
+
+- Templates: [monotonic-stack-nearest-smaller.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/monotonic-stack-nearest-smaller.cpp), [monotonic-deque-min.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/monotonic-deque-min.cpp)
+- [Nearest Smaller Values note](../../../practice/ladders/data-structures/monotonic-stack-queue/nearestsmallervalues/), [Sliding Window Minimum note](../../../practice/ladders/data-structures/monotonic-stack-queue/slidingwindowminimum/), [Monotonic Stack / Queue ladder](../../../practice/ladders/data-structures/monotonic-stack-queue/)
+- [Monotonic Stack / Queue hot sheet](../../../notebook/monotonic-stack-queue-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Sparse Table](../sparse-table/) (minimum of any range, static), then [Segment Tree](../segment-tree/) (with updates).

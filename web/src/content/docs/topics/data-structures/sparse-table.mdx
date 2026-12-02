@@ -2,658 +2,773 @@
 title: "Sparse Table"
 description: "Sparse table: O(n log n) preprocessing and O(1) queries for min, max, gcd and other idempotent operations on an array that never changes."
 level: 1
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 40
+fullMinutes: 90
 prerequisites:
   - topics/foundations/patterns/prefix-sums
   - topics/foundations/bit-tricks
+related:
+  - topics/data-structures/segment-tree
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/monotonic-stack-queue
+  - topics/foundations/patterns/binary-search
+  - topics/graphs/lca
+templates:
+  - templates/data-structures/sparse-table-rmq.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType data-structure: operations build a row from the row below, answer a query with two overlapping blocks). Nothing removed: the intro bullets and the old At A Glance are merged into the new At A Glance (anti-cues now name the right tool); 'Problem Model And Notation' (array, inclusive ranges, the operation ⊗, associativity, idempotence, valid and invalid operations, the table definition) is the Notation of From Brute Force To The Idea; the brute force per query, the all-intervals table and 'power-of-two blocks' are the idea and How Far It Scales; the build and query proofs and 'why this fails for sum' are Why It Works and its counterexample; the worked build of [5, 2, 7, 1, 3, 6] and RMQ(1, 5) are the worked example (now from the visualizer's generator); the gcd example, the Euler-tour LCA example and the index-of-min variant are Variants; the pseudocode is the template walk-through; implementation notes 1-9 are split between Common Mistakes, Special Cases And Optimisations, Variants and the Variant Chooser (sparse table vs prefix sums / segment tree / Fenwick / binary lifting); 'Beyond Basic Sparse Table' (disjoint sparse table, optimal RMQ, study order) is in Variants and Connections And History; archetypes and smells are in At A Glance and the recognition exercise; references and repo anchors are in References. Added: reading route, objectives, start check, key terms, motivating problem (CSES Static Range Minimum Queries, solved in full), How Far It Scales with memory numbers, guided exercise with a visualizer, Common Mistakes with failing inputs, the testing section, and from VNOI Wiki (RMQ article): the O(log n) query for non-idempotent operations, the 2D sparse table, binary search over a sparse table, and its problem list. Figure plan: overview yes (two overlapping blocks), step figures 6 (picked from the visualizer generator by viz/sparse-table/figures.ts, numbers asserted in sparse-table.test.ts), counterexample figure yes (sum), Euler-tour figure yes, visualizer yes (dp-table engine running the template's struct). Kit: staticrangeminimumqueries (8 edge cases, 3 max shapes); template stress test sparse-table-rmq.test.cpp; injected bugs: the second block at r - 2^k (edge case 1, sanitizer: index -1) and the build bound i + 2^k < n (edge case 2 printed 0). Open questions: AVLBIT and HBTLCA come from VNOI Wiki lists (VNOJ unreachable), statements not read, so they stay unverified; FRMQ and CHSQARR are summarised from memory of the CodeChef statements and the VNOI article; confirm the tiers. Memory analysis added 2026-12-02."
 ---
 
-Sparse table is the cleanest static-range-query structure for idempotent operations such as `min`, `max`, and `gcd`. It is the data structure you reach for when:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import SparseTableViz from '~/components/viz/sparse-table/SparseTableViz.svelte';
+import { stMessages, stLegend } from '~/components/viz/sparse-table/sparse-table';
+import { workedSteps, workedFigureSteps, overview, sumCounterexample, eulerFigure } from '~/components/viz/sparse-table/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the array never changes
-- the query operation is associative and idempotent
-- you want simpler `O(1)` queries than a segment tree can give
+export const W = workedSteps('en');
+export const F = workedFigureSteps();
+export const O = overview('en');
+export const C = sumCounterexample('en');
+export const E = eulerFigure('en');
 
-The whole trick is to precompute answers on intervals of length `2^k`, then answer any query using two overlapping blocks of equal length. That overlap is not a hack. It is exactly where idempotence enters.
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+A **sparse table** stores the answer for every block whose length is a power of two: $1, 2, 4, 8, \dots$ Any range $[l, r]$ is covered
+by two such blocks of the same length, which may overlap. For `min`, `max` or `gcd` the overlap does no harm, so each query is two table
+lookups: $O(1)$ after $O(n \log n)$ preprocessing. It is the cleanest static range-query structure, simpler to query than a segment tree.
 
 ## At A Glance
 
-- **Use when:** immutable array, many range queries, idempotent merge (`min`, `max`, `gcd`, bitwise `and/or`)
-- **Core invariant:** `st[k][i]` stores the answer on `[i, i + 2^k - 1]`
-- **Build cost:** `O(n log n)`
-- **Query cost:** `O(1)` for the standard overlapping-two-block form
-- **Memory:** `O(n log n)`
-- **Do not use when:** point/range updates exist, or the merge is non-idempotent and you only know the standard sparse-table trick
+- **Use when:** the array **never changes**, there are many range queries, and the operation is associative **and idempotent**: `min`, `max`, `gcd`, `lcm`, bitwise `and` / `or`. Statement phrases: "static array", "$q$ queries: the minimum (maximum, gcd) of $a[l..r]$", "no updates", $q$ up to $10^6$ or more; also as the RMQ layer of Euler-tour [LCA](../../graphs/lca/), and inside binary searches that ask "the min / max / gcd of this range" many times.
+- **Do not use when:**
+  - there are updates: use a [segment tree](../segment-tree/) ($O(\log n)$ query and update), or a [Fenwick tree](../fenwick-tree/) for prefix-friendly operations;
+  - the operation is a sum, count or xor: use [prefix sums](../../foundations/patterns/prefix-sums/) ($O(n)$ build, $O(1)$ query, $O(n)$ memory); the two-block query is wrong for them ([counterexample](#counterexample-the-sum-counts-the-overlap-twice));
+  - the operation is associative but neither idempotent nor invertible (a product of non-square matrices): the [$O(\log n)$ query](#olog-n-query-for-any-associative-operation) or a [disjoint sparse table](#disjoint-sparse-table);
+  - all queries come from one window sliding forward: a [monotonic deque](../monotonic-stack-queue/) is $O(n)$ in total with $O(k)$ memory;
+  - memory is tight: the table has $n \log n$ cells ([numbers](#how-far-it-scales)); a segment tree uses $2n$.
+- **Key idea:** `st[k][i]` is the answer on $[i, i + 2^k - 1]$; row $k$ is built from two halves in row $k - 1$; a query of length $len$ takes $k = \lfloor \log_2 len \rfloor$ and the two blocks of length $2^k$ that start at $l$ and end at $r$.
+- **Complexity:** build $O(n \log n)$ time and memory, query $O(1)$ ([numbers](#how-far-it-scales)).
+- **Template:** [sparse-table-rmq.cpp](#the-template) (range minimum, inclusive indices, `lg` table), stress-tested.
+- **Main trap:** using the two-block query for a non-idempotent operation, and the index of the second block, `r - (1 << k) + 1` ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. build a sparse table for `min`, `max` or `gcd` and answer each query with two lookups;
+  2. prove the build rule and the query rule, and say exactly which operations allow the overlap;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) store indices, use it for LCA, answer sums in $O(\log n)$, know the disjoint and 2D versions, and binary search over it.
 
-## Problem Model And Notation
+## Before You Start
 
-We are given a static array
+- **Precomputing a static array** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): spend $O(n)$ once so that each query is $O(1)$. Prefix sums work because a sum can be undone by subtraction; a minimum cannot.
+- **Powers of two and $\lfloor \log_2 \rfloor$** ([Bit Tricks](../../foundations/bit-tricks/)): `1 << k` is $2^k$; the highest set bit of $x$ is $\lfloor \log_2 x \rfloor$ (`__lg(x)` in GCC).
+- **Associativity:** $(x \otimes y) \otimes z = x \otimes (y \otimes z)$, so a range can be split anywhere and the parts combined in any grouping.
 
-$$
-A[0], A[1], \dots, A[n-1].
-$$
+**Can you start?** If one of these is hard, read the linked page first.
 
-Each query asks for the aggregate on a range
+1. What are `1 << 3` and $\lfloor \log_2 13 \rfloor$? Which power of two is the largest one $\le 13$?
+2. With prefix sums `P`, how do you get the sum of $a[l..r]$? Why can't the same subtraction give the minimum?
+3. Which of these satisfy $x \otimes x = x$ for every $x$: `min`, `+`, `gcd`, `xor`, `or`?
 
-$$
-[l, r] \quad \text{with } 0 \le l \le r < n.
-$$
+<Hint title="Answers">
+1. `1 << 3` is 8, $\lfloor \log_2 13 \rfloor = 3$ (since $8 \le 13 < 16$), and 8 is the largest power of two $\le 13$ ([Bit Tricks](../../foundations/bit-tricks/)).
+2. $P[r + 1] - P[l]$. A minimum has no inverse: knowing $\min(a[0..r])$ and $\min(a[0..l-1])$ does not tell you $\min(a[l..r])$ ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+3. `min`, `gcd` and `or`. For `+`, $x + x = 2x$; for `xor`, $x \oplus x = 0$.
+</Hint>
 
-Let the merge operation be written as $x \otimes y$.
+**Key terms**
 
-For the classic sparse-table query trick, we need:
+- **RMQ (range minimum query):** "the minimum of $a[l..r]$"; the classic use of a sparse table.
+- **block / level:** the block of level $k$ starting at $i$ is $[i, i + 2^k - 1]$, of length $2^k$; row $k$ of the table holds all such blocks.
+- **associative:** the grouping does not matter, $(x \otimes y) \otimes z = x \otimes (y \otimes z)$; needed to build the table.
+- **idempotent:** $x \otimes x = x$; an element counted twice does not change the answer; needed for the $O(1)$ query.
+- **`lg` table:** `lg[len]` $= \lfloor \log_2 len \rfloor$, precomputed for $len = 1..n$.
+- **static:** the array does not change after the table is built.
 
-- **associativity**, so ranges can be split and merged in any parenthesization
-- **idempotence**, so overlapping coverage does not change the answer:
+## Motivating Problem: Static Range Minimum Queries
 
-$$
-x \otimes x = x.
-$$
+> Given an array of $n$ integers, answer $q$ queries: what is the minimum value in the range $[a, b]$ (1-based, inclusive)?
+> Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le x_i \le 10^9$.
 
-Typical valid operations:
+This is CSES [Static Range Minimum Queries](https://cses.fi/problemset/task/1647). The array never changes between queries.
 
-- `min`
-- `max`
-- `gcd`
-- bitwise `and`
-- bitwise `or`
+**Input:** `n q`, the `n` values, then `q` lines `a b`. **Output:** one minimum per line.
 
-Typical invalid operations for the standard query trick:
+| Sample input | Sample output |
+| --- | --- |
+| `8 4`<br />`3 2 4 5 1 1 5 3`<br />`2 4`<br />`5 6`<br />`1 8`<br />`3 3` | `2`<br />`1`<br />`1`<br />`4` |
 
-- `sum`
-- `xor`
-- product
+By hand, the first query covers positions 2..4, the values `2 4 5`: the minimum is 2.
 
-The table is:
+## From Brute Force To The Idea
 
-$$
-st[k][i] = A[i] \otimes A[i+1] \otimes \cdots \otimes A[i + 2^k - 1].
-$$
+### Notation
 
-So row `k` stores answers on all power-of-two intervals of length $2^k$.
-
-## From Brute Force To The Right Idea
-
-### Brute Force Per Query
-
-The most direct approach is:
-
-- iterate from `l` to `r`
-- merge everything
-
-That costs `O(r - l + 1)` per query. This is fine for a few queries, but terrible when:
-
-- `n` is large
-- `q` is large
-- the array is static, so repeated work feels wasteful
-
-### Precompute Every Interval
-
-At the other extreme, you could precompute the answer for every interval `[l, r]`.
-
-That gives:
-
-- `O(1)` query
-- but `O(n^2)` space and preprocessing
-
-This is conceptually useful because it tells us the real goal:
-
-- keep the "answer by lookup" flavor
-- without storing all `n^2` intervals
-
-### Power-Of-Two Blocks Are The Right Basis
-
-The standard observation is:
-
-- every query length contains a largest power of two
-- a power-of-two interval can be built from two adjacent half-size intervals
-
-So instead of storing all intervals, store only intervals of lengths
+The array is **0-based**, $a_0, \dots, a_{n-1}$; a query is an inclusive range $[l, r]$ with $0 \le l \le r < n$ (the solution subtracts 1
+from the CSES input once). Write the operation as $x \otimes y$ (here `min`). The table is
 
 $$
-1, 2, 4, 8, \dots
+\begin{aligned}
+st[k][i] &= a_i \otimes a_{i+1} \otimes \cdots \\
+&\quad \otimes a_{i + 2^k - 1},
+\end{aligned}
 $$
 
-That reduces the total amount of precomputed information from quadratic down to `O(n log n)`.
+defined when the block fits: $i + 2^k \le n$. Row $k$ stores the answers on all blocks of length $2^k$. The array length does not have
+to be a power of two: blocks that would end past $n - 1$ are simply not stored (no padding).
 
-### Why Two Blocks Are Enough
+The standard query needs two properties of $\otimes$:
 
-For any query length
+- **associativity**, so a range can be split and merged in any grouping: `min`, `max`, `gcd`, `lcm`, `and`, `or`, `+`, `xor`, products;
+- **idempotence**, $x \otimes x = x$, so covering an element twice changes nothing: `min`, `max`, `gcd`, `lcm`, `and`, `or`, but **not** sum, xor or product.
+
+### Brute Force, And The Opposite Extreme
+
+The direct way loops from $l$ to $r$: $O(r - l + 1)$ per query, up to $n \cdot q = 4 \cdot 10^{10}$ steps here. It wastes work, because the
+array is static and the same pieces are scanned again and again.
+
+At the other extreme, store the answer for **every** interval $[l, r]$: the query becomes one lookup, $O(1)$, but there are $n(n+1)/2$
+intervals, $O(n^2)$ time and memory (about $2 \cdot 10^{10}$ cells). This tells us the real goal: keep "the answer by lookup", without storing all intervals.
+
+### The Idea: Power-Of-Two Blocks, Two Per Query
+
+Store only the blocks of lengths $1, 2, 4, 8, \dots$ That is about $\log_2 n$ rows of at most $n$ cells: $O(n \log n)$. Two facts make it work.
+
+- **Build.** A block of length $2^k$ is two adjacent blocks of length $2^{k-1}$, so each row is computed from the row below:
+  $st[k][i] = st[k-1][i] \otimes st[k-1][i + 2^{k-1}]$.
+- **Query.** For a range of length $len = r - l + 1$, let $k = \lfloor \log_2 len \rfloor$. The block of length $2^k$ that **starts at $l$** and the
+  one that **ends at $r$** both lie inside $[l, r]$, and since $2 \cdot 2^k > len$ they cover it. They may overlap; for an idempotent operation that does not matter.
+
+Here is the query $[1, 5]$ on $a = [5, 2, 7, 1, 3, 6]$: $len = 5$, $k = 2$, blocks $[1, 4]$ and $[2, 5]$:
+
+<ArrayStrip {...O.strip} />
+<Legend lang="en" items={O.legend} />
+
+What to notice: the middle $[2, 4]$ is covered by both blocks, and the minimum 1 is inside it. Counting it twice changes nothing for `min`.
+
+### How Far It Scales
+
+Let `n` be the array length and `q` the number of queries.
+
+- **Build:** $\lfloor \log_2 n \rfloor + 1$ rows; row $k$ has $n - 2^k + 1$ cells, each one `min` of two cells: $O(n \log n)$ (about $3.3 \cdot 10^6$ cells for $n = 2 \cdot 10^5$).
+- **Query:** one `lg` lookup and two table lookups: $O(1)$, so $O(n \log n + q)$ in total.
+- **Memory:** the template allocates `levels` rows of `n` ints: 14.4 MB for the motivating $n = 2 \cdot 10^5$, against 256 MB.
+
+| `n` | rows | table memory (`int`) | brute, `q = n` |
+| --- | --- | --- | --- |
+| 10⁵ | 17 | 6.8 MB | 10¹⁰ steps |
+| 2·10⁵ | 18 | 14.4 MB | 4·10¹⁰ steps |
+| 5·10⁵ | 19 | 38 MB | 2.5·10¹¹ steps |
+| 10⁶ | 20 | 80 MB | 10¹² steps |
+
+At roughly $10^8$ simple operations per second, the sparse table fits every row in time ($n \log n$ build is at most $2 \cdot 10^7$
+steps); the brute force fits none. Memory is the real limit: at $10^6$ values with `long long` it doubles to 160 MB. Prefix sums need $O(n)$,
+a segment tree $2n$ cells.
+
+## Worked Example, Step By Step
+
+The array $a = [5, 2, 7, 1, 3, 6]$ and three queries. Rows are $k$, columns are the start index $i$; grey cells do not exist (the block would end past index 5).
+The structure has two operations: **build a row from the row below**, and **answer a query with two blocks**.
+
+### Part 1: Build
+
+Row 0 is the array itself:
+
+<DpTableFigure steps={W} at={F.row0} messages={stMessages} lang="en" />
+
+Row 1: each cell is the minimum of two neighbours in row 0. For $i = 2$:
+
+<DpTableFigure steps={W} at={F.cell12} messages={stMessages} lang="en" legend={stLegend('en', 'build')} />
+
+What to notice: the two cells read are $st[0][2]$ and $st[0][3]$, the two halves of $[2, 3]$. Row 1 ends as $[2, 2, 1, 1, 3]$, five cells, because a block of length 2 cannot start at index 5.
+
+Row 2 reads row 1 at distance $2^1 = 2$:
+
+<DpTableFigure steps={W} at={F.cell20} messages={stMessages} lang="en" legend={stLegend('en', 'build')} />
+
+What to notice: $st[2][0] = \min(st[1][0], st[1][2]) = \min(2, 1) = 1$; the halves are $[0, 1]$ and $[2, 3]$, not neighbours in row 1. Row 2 is $[1, 1, 1]$. A block of length 8 does not fit in 6 values, so there is no row 3: 14 cells in total.
+
+### Part 2: Query With Two Blocks
+
+Query $[1, 5]$: length 5, $k = 2$.
+
+<DpTableFigure steps={W} at={F.q15} messages={stMessages} lang="en" legend={stLegend('en', 'query')} />
+
+What to notice: the answer is $\min(st[2][1], st[2][2]) = 1$, the overlap $[2, 4]$ is harmless, and no loop over the range was needed.
+
+Query $[4, 5]$: the length is a power of two, so the two blocks coincide.
+
+<DpTableFigure steps={W} at={F.q45} messages={stMessages} lang="en" legend={stLegend('en', 'query')} />
+
+Query $[0, 2]$: length 3, $k = 1$, blocks $[0, 1]$ and $[1, 2]$ overlap at index 1:
+
+<DpTableFigure steps={W} at={F.q02} messages={stMessages} lang="en" legend={stLegend('en', 'query')} />
+
+What to notice: $\min(st[1][0], st[1][1]) = \min(2, 2) = 2$. Every query reads exactly two cells of one row, the row $k = $ `lg[len]`.
+
+## Guided Exercise
+
+The visualizer runs the template's `SparseTable` (build, then each query) and opens on the worked example.
+
+1. Step through the build of row 1. Before each step, say which two cells will be read and what the result is.
+2. Change the queries to `0 5; 3 3; 2 5` and press Run. **Predict** $k$, the two blocks and the answer of each query, then check.
+3. Type the array `4 4 4 4 4 4 4` (seven values) with no queries. **Predict** the number of rows and the number of cells.
+4. Type the array `9 8 7 6 5 4 3 2` and the query `1 6`. **Predict** which of the two blocks holds the answer.
+
+<SparseTableViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`0 5`: length 6, $k = 2$, blocks $[0, 3]$ and $[2, 5]$, $\min(1, 1) = 1$. `3 3`: length 1, $k = 0$, both blocks are $[3, 3]$, answer 1.
+`2 5`: length 4 $= 2^2$, one block $[2, 5]$, $st[2][2] = 1$.
+</Hint>
+
+<Hint title="Check 3">
+$\lfloor \log_2 7 \rfloor = 2$, so 3 rows: $7 + 6 + 4 = 17$ cells (row $k$ has $n - 2^k + 1$ cells). Every cell is 4.
+</Hint>
+
+<Hint title="Check 4">
+Length 6, $k = 2$: blocks $[1, 4]$ (min 5) and $[3, 6]$ (min 3). The answer 3 is in the right block, the one that ends at $r$: the array is decreasing, so the minimum of any range is at its right end.
+</Hint>
+
+## Why It Works
+
+### Invariant Of The Build
+
+> For every stored cell, $st[k][i] = a_i \otimes \dots \otimes a_{i + 2^k - 1}$.
+
+*Proof by induction on $k$.* For $k = 0$, $st[0][i] = a_i$. For $k \ge 1$, the block splits into two adjacent halves of length $2^{k-1}$:
 
 $$
-\ell = r - l + 1,
+\begin{aligned}
+[i,\ i + 2^k - 1] &= [i,\ i + 2^{k-1} - 1] \\
+&\cup [i + 2^{k-1},\ i + 2^k - 1].
+\end{aligned}
 $$
 
-let
+Both halves fit (they end no later than the block), so by induction they are $st[k-1][i]$ and $st[k-1][i + 2^{k-1}]$, and by **associativity**
+the aggregate of the block is their combination. Rows are computed in increasing $k$, so row $k - 1$ is complete before row $k$ starts. ∎
 
-$$
-k = \lfloor \log_2 \ell \rfloor.
-$$
+Only associativity is used here: the build is correct for sum, xor or matrix products too.
 
-Then the two length-$2^k$ blocks
+### Invariant Of The Query
 
-$$
-[l, l + 2^k - 1]
-\quad\text{and}\quad
-[r - 2^k + 1, r]
-$$
+> With $len = r - l + 1$ and $k = \lfloor \log_2 len \rfloor$, the answer on $[l, r]$ is $st[k][l] \otimes st[k][r - 2^k + 1]$.
 
-both lie inside `[l, r]`, and together they cover the whole query range.
+*Proof.* Let $L = [l, l + 2^k - 1]$ and $R = [r - 2^k + 1, r]$. Since $2^k \le len$, both lie inside $[l, r]$ (and both cells are stored). Since
+$len < 2^{k+1}$, we get $l + 2^k - 1 \ge r - 2^k$: $L$ reaches at least the cell before $R$ starts, so $L \cup R = [l, r]$. The combination of
+$st[k][l]$ and $st[k][r - 2^k + 1]$ therefore combines every element of $[l, r]$ at least once, and the elements of $L \cap R$ twice.
+With associativity (and commutativity, which `min`, `max`, `gcd`, `and` and `or` have) we can regroup so that each repeated element appears as $x \otimes x$,
+and **idempotence** turns that back into $x$. So the result is exactly the aggregate of $[l, r]$. ∎
 
-They may overlap. That overlap is exactly why idempotence matters.
+**Cost.** Each of the $O(n \log n)$ cells is one $\otimes$; each query is two lookups and one $\otimes$.
 
-## Core Invariant And Why It Works
+### Counterexample: The Sum Counts The Overlap Twice
 
-### The Invariant
+Take $a = [5, 2, 7, 1, 3]$. The query $[1, 4]$ has length $4 = 2^2$: one block, no overlap, so even a sum would be right. But $[0, 4]$ has
+length 5, $k = 2$, and the two blocks $[0, 3]$ and $[1, 4]$ share $[1, 3]$:
 
-For every valid pair `(k, i)`,
+<ArrayStrip {...C.strip} />
+<Legend lang="en" items={C.legend} />
 
-$$
-st[k][i]
-$$
+What to notice: $(5 + 2 + 7 + 1) + (2 + 7 + 1 + 3) = 15 + 13 = 28$, but the true sum is 18: the shared part $2 + 7 + 1 = 10$ is counted twice.
+For `min` the same blocks give $\min(1, 1) = 1$, which is right. So the $O(1)$ query is not "for static ranges" in general; it is for **static idempotent** range queries.
+For sums use prefix sums (see **Do not use when** in [At A Glance](#at-a-glance)).
 
-stores the aggregate over the interval
+## Implementation
 
-$$
-[i, i + 2^k - 1].
-$$
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| build (all rows) | $O(n \log n)$ time and memory | the array is final; $\otimes$ associative |
+| query $[l, r]$ | $O(1)$: `lg` lookup + two cells | $0 \le l \le r < n$; $\otimes$ idempotent |
+| update | not supported | rebuild, or use a segment tree |
 
-That is the only invariant you must protect. Everything else follows from it.
+### The Template
 
-### Why The Build Recurrence Is Correct
+The exact file from `templates/`, compiled with sanitizers and checked against a brute force on random arrays (every range of every array, $n$ from 1 to 40, every `lg` value).
 
-A length-$2^k$ interval splits into two adjacent length-$2^{k-1}$ halves:
+<CodeFromFile path="templates/data-structures/sparse-table-rmq.cpp" mark="23-34,37-40" />
 
-$$
-[i, i + 2^k - 1]
-=
-[i, i + 2^{k-1} - 1]
-\cup
-[i + 2^{k-1}, i + 2^k - 1].
-$$
+- **Lines 23–26** build `lg[len]` $= \lfloor \log_2 len \rfloor$ with `lg[i] = lg[i / 2] + 1`, in integers (no floating `log2`).
+- **Lines 27–29**: `levels = lg[n] + 1` rows (row 0 to row $\lfloor \log_2 n \rfloor$); row 0 is the array.
+- **Lines 30–34** are the build: rows in increasing $k$, and the bound `i + (1 << k) <= n` keeps only blocks that fit.
+- **Lines 37–40** are the query: `k = lg[r - l + 1]`, then the block at `l` and the block ending at `r`, which starts at `r - (1 << k) + 1`.
 
-So by associativity,
-
-$$
-st[k][i]
-=
-st[k-1][i] \otimes st[k-1][i + 2^{k-1}].
-$$
-
-This is why sparse table is so easy to build: each row is just the previous row doubled.
-
-### Why The Query Formula Is Correct
-
-Take
-
-$$
-k = \lfloor \log_2(r-l+1) \rfloor.
-$$
-
-Then each of these intervals has length $2^k$:
-
-$$
-L = [l, l + 2^k - 1], \qquad
-R = [r - 2^k + 1, r].
-$$
-
-Because $2^k \le r-l+1 < 2^{k+1}$, those two blocks cover `[l, r]`.
-
-So the candidate answer is
-
-$$
-st[k][l] \otimes st[k][r - 2^k + 1].
-$$
-
-If `L` and `R` overlap, then some middle elements are counted twice. For idempotent operations that does not matter:
-
-$$
-x \otimes x = x.
-$$
-
-So duplicated middle coverage leaves the answer unchanged.
-
-### Why This Fails For Sum
-
-Suppose the array is:
-
-$$
-[5, 2, 7, 1, 3]
-$$
-
-and the query is `[1, 4]`, whose length is `4`. That one is fine: the blocks do not overlap.
-
-But for query `[0, 4]`, the length is `5`, so `k = 2` and the two length-`4` blocks are:
-
-$$
-[0, 3] \quad \text{and} \quad [1, 4].
-$$
-
-The middle region `[1, 3]` is covered twice.
-
-For `min`, this is harmless.
-
-For `sum`, this would compute
-
-$$
-(A[0] + A[1] + A[2] + A[3]) + (A[1] + A[2] + A[3] + A[4]),
-$$
-
-which double-counts the overlap and is therefore wrong.
-
-So the standard sparse-table `O(1)` query formula is not "for static ranges" in general. It is specifically for **static idempotent range queries**.
-
-## Variant Chooser
-
-Use this page to choose quickly:
-
-### Choose Sparse Table When
-
-- the array is immutable
-- the operation is idempotent
-- queries are numerous
-- you want the simplest `O(1)` static query structure
-
-Canonical examples:
-
-- range minimum
-- range maximum
-- range gcd
-- RMQ layer inside Euler-tour LCA
-
-### Choose Prefix Sums Instead When
-
-- the operation is additive
-- queries are just sums or counts
-- you do not need `min/max/gcd` style structure
-
-Prefix sums are cheaper:
-
-- `O(n)` preprocess
-- `O(1)` query
-- `O(n)` memory
-
-So if the task is only about sums, sparse table is overkill.
-
-### Choose Segment Tree Instead When
-
-- updates exist
-- or the operation is not idempotent and you still need flexible range queries
-
-Segment tree gives:
-
-- `O(log n)` query
-- `O(log n)` updates
-- more generality
-
-Sparse table wins on immutable data when query speed and simplicity matter more than update support.
-
-### Choose LCA-By-RMQ View When
-
-- you already have an Euler tour
-- the LCA problem has been reduced to "minimum depth on a static interval"
-
-Then sparse table is one clean RMQ backend.
-
-### Think About More Advanced RMQ Structures Only After Sparse Table
-
-There are stronger RMQ constructions with:
-
-- `O(n)` preprocessing
-- `O(1)` queries
-
-But for contest practice, sparse table is usually the first correct answer you should be able to deploy from memory.
-
-## Worked Examples
-
-### Example 1: Build A Small RMQ Table By Hand
-
-Take:
-
-$$
-A = [5, 2, 7, 1, 3, 6].
-$$
-
-#### Row `k = 0`
-
-Length `1` intervals:
+The pseudocode, for any idempotent `merge`:
 
 ```text
-st[0] = [5, 2, 7, 1, 3, 6]
-```
-
-#### Row `k = 1`
-
-Length `2` intervals:
-
-```text
-st[1][0] = min(5, 2) = 2
-st[1][1] = min(2, 7) = 2
-st[1][2] = min(7, 1) = 1
-st[1][3] = min(1, 3) = 1
-st[1][4] = min(3, 6) = 3
-```
-
-So:
-
-```text
-st[1] = [2, 2, 1, 1, 3]
-```
-
-#### Row `k = 2`
-
-Length `4` intervals:
-
-```text
-st[2][0] = min(st[1][0], st[1][2]) = min(2, 1) = 1
-st[2][1] = min(st[1][1], st[1][3]) = min(2, 1) = 1
-st[2][2] = min(st[1][2], st[1][4]) = min(1, 3) = 1
-```
-
-So:
-
-```text
-st[2] = [1, 1, 1]
-```
-
-Now query `[1, 5]`:
-
-- length is `5`
-- `k = floor(log2 5) = 2`
-- take two length-`4` blocks:
-  - `[1, 4]`
-  - `[2, 5]`
-
-Therefore:
-
-$$
-\text{RMQ}(1, 5) = \min(st[2][1], st[2][2]) = \min(1, 1) = 1.
-$$
-
-The overlap is `[2, 4]`, and that overlap is harmless because we are taking a minimum.
-
-### Example 2: Static Range GCD
-
-Let:
-
-$$
-A = [12, 18, 24, 30].
-$$
-
-Query `[1, 3]` asks for:
-
-$$
-\gcd(18, 24, 30).
-$$
-
-Length is `3`, so `k = 1`. Use the two length-`2` blocks:
-
-- `[1, 2]`
-- `[2, 3]`
-
-Then:
-
-$$
-\gcd(\gcd(18,24), \gcd(24,30))
-=
-\gcd(6,6)
-= 6.
-$$
-
-Again, the middle element `24` appears twice, and that is harmless because:
-
-$$
-\gcd(x, x) = x.
-$$
-
-### Example 3: Euler Tour + RMQ For LCA
-
-Suppose the Euler tour of a rooted tree is:
-
-```text
-E = [0, 1, 3, 1, 4, 1, 0, 2, 5, 2, 0]
-```
-
-and the matching depth array is:
-
-```text
-D = [0, 1, 2, 1, 2, 1, 0, 1, 2, 1, 0]
-```
-
-If the first occurrences are:
-
-- `first[3] = 2`
-- `first[4] = 4`
-
-then the LCA of nodes `3` and `4` is the node whose depth is minimum on `D[2..4]`.
-
-That range is:
-
-```text
-[2, 1, 2]
-```
-
-whose minimum occurs at the middle position, corresponding to node `1`.
-
-So:
-
-$$
-\mathrm{LCA}(3, 4) = 1.
-$$
-
-This is the cleanest reason sparse table shows up in LCA discussions at all: after Euler tour, the tree part is gone and the remaining task is a static RMQ.
-
-## Algorithm And Pseudocode
-
-Repo starter template:
-
-- [sparse-table-rmq.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/sparse-table-rmq.cpp)
-
-### Build
-
-```text
-lg[1] = 0
-for len from 2 to n:
-    lg[len] = lg[len / 2] + 1
-
-st[0][i] = A[i]
-
-for k from 1 while 2^k <= n:
-    for i from 0 while i + 2^k <= n:
+lg[1] = 0;  for len = 2..n: lg[len] = lg[len / 2] + 1
+st[0][i] = a[i]
+for k = 1 while 2^k <= n:
+    for i = 0 while i + 2^k <= n:
         st[k][i] = merge(st[k-1][i], st[k-1][i + 2^(k-1)])
+query(l, r):  k = lg[r - l + 1];  return merge(st[k][l], st[k][r - 2^k + 1])
 ```
 
-### Query
+### Full Solution Of The Motivating Problem
 
-```text
-query(l, r):
-    k = lg[r - l + 1]
-    return merge(st[k][l], st[k][r - 2^k + 1])
+<CodeFromFile path="solutions/data-structures/sparse-table/staticrangeminimumqueries.cpp" mark="16-39,59-61" />
+
+- **Lines 16–39** are the template's struct (`block` and `half` named for readability).
+- **Lines 59–61** convert the 1-based CSES range to 0-based **once**, right after reading it.
+- Values up to $10^9$ fit in `int`, and `int` keeps the table at 14.4 MB. With $2 \cdot 10^5$ queries, fast I/O and `'\n'` are enough.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input (CSES format) that exposes it. The mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. The second block starts one cell too early.**
+
+```cpp
+return min(st[k][l], st[k][r - (1 << k)]);   // WRONG: the block must END at r
 ```
 
-### Index-Of-Min Variant
+Test: `1 1` / `7` / `1 1`. Then $k = 0$ and the index is $-1$: out of bounds (the sanitizer reports it; without one you get garbage or a wrong minimum).
+The block of length $2^k$ ending at $r$ starts at $r - 2^k + 1$.
 
-For RMQ on values, it is often enough to store the minimum value directly.
+**2. One row too few.**
 
-For LCA-via-RMQ or any problem where you need the **position** of the winner, store indices instead:
-
-```text
-st[k][i] = index of minimum on [i, i + 2^k - 1]
+```cpp
+int levels = lg[n];   // WRONG: rows 0..lg[n] are lg[n] + 1 rows
 ```
 
-and compare by `A[index]`.
+Test: `2 1` / `4 2` / `1 2`. The query needs row 1, which was not allocated: out of bounds. For $n = 1$ the table has no rows at all.
 
-## Implementation Notes
+**3. A strict build bound.**
 
-### 1. Decide Early: Store Values Or Store Indices
+```cpp
+for (int i = 0; i + (1 << k) < n; ++i)   // WRONG: the last block that fits is skipped
+```
 
-For plain static RMQ, storing values is simplest.
+Test: `2 1` / `4 2` / `1 2`. Expected 2; this prints 0, because $st[1][0]$ was never computed and still holds the initial 0. The block $[i, i + 2^k - 1]$ fits when $i + 2^k \le n$.
 
-For these tasks, store indices instead:
+**4. The loops in the wrong order.**
 
-- Euler-tour LCA
-- "return the position of the minimum"
-- tie-breaking by smallest index
+```cpp
+for (int i = 0; i < n; ++i)
+    for (int k = 1; i + (1 << k) <= n; ++k)   // WRONG: st[k-1][i + half] is not built yet
+```
 
-The invariant stays the same; only the payload changes.
+Test: `4 1` / `4 3 2 1` / `1 4`. Expected 1; this prints 0: $st[2][0]$ reads $st[1][2]$, which is computed later (when $i = 2$). Build row by row: $k$ outside.
 
-### 2. `lg[len]` Table Versus `__lg`
+**5. Forgetting the 1-based input.**
 
-Both are standard contest choices.
+```cpp
+cin >> l >> r;  cout << st.query(l, r);   // WRONG: CSES ranges are 1-based
+```
 
-Use a precomputed `lg` table when:
+Test: `1 1` / `7` / `1 1`. The query reads index 1 of a one-element array. Subtract 1 once, where the input is read.
 
-- you want portability and clarity
-- you do not want to think about builtin behavior
+## Generate Tests And Compare
 
-Use `__lg` when:
+A sparse table is short, and an off-by-one in `r - (1 << k) + 1` or in the build bound can pass the sample. The general workflow (the three generator modes, the stress
+loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-- you are already comfortable with GNU-style builtins
-- and your codebase is already relying on them
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Static Range Minimum Queries (motivating) | loop over $[a, b]$ for every query, $O(nq)$ | 8 (listed below) |
 
-The repo starter template uses the explicit `lg` table, which is the friendlier teaching version.
+<CodeFromFile path="solutions/data-structures/sparse-table/staticrangeminimumqueries.gen.cpp" mark="7-15" />
 
-### 3. Inclusive Ranges Need Discipline
+The marked lines are the edge list: $n = 1$ (only row 0), $n = 2$, a power of two (blocks that coincide), $n = 7$ (blocks that overlap),
+the minimum at the first and at the last position of a query, all values equal, the values $10^9$ and 1, and every length from 1 to $n$
+(every `lg` value). Small inputs have $n \le 12$ with values in `1..5` (many ties) or up to $10^9$. Max inputs have $n = q = 2 \cdot 10^5$
+in three shapes: random; decreasing values with every query $[1, n]$ (the top row); one- and two-element queries (row 0 and row 1).
 
-The standard sparse-table formula is usually written for inclusive ranges `[l, r]`.
+<CodeFromFile path="solutions/data-structures/sparse-table/staticrangeminimumqueries.brute.cpp" />
 
-If you internally prefer half-open ranges `[l, r)`, convert once and keep it consistent.
+Run it: `bash ../../../scripts/stress.sh staticrangeminimumqueries 500` in `solutions/data-structures/sparse-table` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/sparse-table --max 3` from the repo root.
 
-Most sparse-table bugs are not algorithmic. They are indexing bugs.
+**What the kit caught.** With bugs injected on purpose: the second block at `r - (1 << k)` ([mistake 1](#common-mistakes)) failed edge case 1
+(the sanitizer reported index $-1$); the strict build bound ([mistake 3](#common-mistakes)) failed edge case 2 (`4 2`, query `1 2`, printed 0 instead of 2).
 
-### 4. `n` Does Not Need To Be A Power Of Two
+**When a test of this technique fails,** print the whole table for the failing input (row by row, with the grey cells left out) and check one
+cell by hand against the definition; then, for the failing query, print `len`, `k` and the two blocks $[l, l + 2^k - 1]$ and $[r - 2^k + 1, r]$:
+they must lie inside $[l, r]$ and cover it.
 
-You only build entries where the interval fits:
+**Edge-case checklist for sparse tables:**
+
+- $n = 1$ (one row); $n = 2$;
+- $n$ a power of two and $n$ just above one (the top row has one cell, or two);
+- queries of length 1, of a power-of-two length (the blocks coincide) and of length $2^k + 1$ (the largest overlap, $2^k - 1$ elements);
+- the minimum at the first or the last position of the range;
+- all values equal; the extreme values of the statement;
+- 1-based input converted once; $l > r$ in the input if the statement allows it (swap first).
+
+The generator covers all items but the last (CSES guarantees $a \le b$).
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a sparse table for range minimum. This layer is the reference:
+other idempotent operations, positions instead of values, the LCA connection, non-idempotent operations, the disjoint and 2D tables,
+binary search over a table, special cases, and where the structure comes from.
+
+## Variants
+
+### Other Idempotent Operations: Max, GCD, And, Or
+
+Replace `min` by any associative idempotent operation, in the build and in the query; the proofs above did not use anything else.
+For `gcd`: $a = [12, 18, 24, 30]$, query $[1, 3]$, length 3, $k = 1$, blocks $[1, 2]$ and $[2, 3]$:
 
 $$
-i + 2^k \le n.
+\begin{aligned}
+\gcd(\gcd(18, 24), \gcd(24, 30)) &= \gcd(6, 6) = 6 \\
+&= \gcd(18, 24, 30).
+\end{aligned}
 $$
 
-That is all.
+The middle element 24 appears twice, harmless because $\gcd(x, x) = x$. Note that a `gcd` query is not $O(1)$ in the strict sense: one `gcd`
+costs $O(\log V)$ for values up to $V$.
 
-No padding is required for the standard contest implementation.
+**Pitfall: one table per operation.** For "max minus min" (CF 487B, CF 1454F), build two tables; do not try to store a pair and merge it with one rule.
 
-### 5. The Table Is Heavy But Predictable
+### Index Of The Minimum
 
-Memory is:
+For plain RMQ, storing values is simplest. When you need the **position** of the minimum (Euler-tour LCA, "return the index", tie-breaking
+by the smallest index), store indices and compare by value:
 
-$$
-O(n \log n).
-$$
+```cpp
+int better(int i, int j) { return a[i] < a[j] || (a[i] == a[j] && i < j) ? i : j; }
+// st[0][i] = i;   st[k][i] = better(st[k-1][i], st[k-1][i + half]);   query: better(st[k][l], st[k][r - (1 << k) + 1])
+```
 
-That is usually fine for one static array, but it is meaningfully heavier than:
+The invariant is the same, only the payload changes: $st[k][i]$ is the index of the minimum on the block. `better` is idempotent
+(`better(i, i) = i`) and associative because the order "value, then index" is a total order.
 
-- prefix sums
-- Fenwick
-- segment tree
+**Pitfall: an inconsistent tie rule.** Comparing with `<` in one place and `<=` in another may return the second of two equal minimums; if the
+problem asks for the smallest index, the tie-break must be in `better` itself.
 
-So use sparse table because the problem shape fits, not because `O(1)` query sounds nice in isolation.
+### RMQ Behind LCA (Euler Tour)
 
-### 6. Standard Sparse Table Is About Idempotence
+Walk the tree by DFS and write down a vertex every time you enter it or come back to it: the Euler tour $E$, with the depth $D$ of each entry.
+For the tree with edges $0\!-\!1$, $1\!-\!3$, $1\!-\!4$, $0\!-\!2$, $2\!-\!5$ (root 0):
 
-This is the conceptual trap that matters most:
+<ArrayStrip {...E.E} />
+<ArrayStrip {...E.D} />
 
-- associativity is enough for the build
-- idempotence is what makes the overlapping two-block query correct
+Let `first[v]` be the first position of $v$ in $E$. Between `first[u]` and `first[v]` the walk goes from $u$ up to their lowest common
+ancestor and down to $v$, never above it; so $\mathrm{LCA}(u, v)$ is the vertex of minimum depth on $D[\text{first}[u] .. \text{first}[v]]$.
+Here `first[3]` $= 2$, `first[4]` $= 4$, $D[2..4] = [2, 1, 2]$, the minimum is at position 3 and $E[3] = 1$: $\mathrm{LCA}(3, 4) = 1$.
 
-If the merge is not idempotent, this page's standard query formula is not valid.
+After the Euler tour the tree is gone: the task is a static RMQ on $2n - 1$ values, with [indices stored](#index-of-the-minimum). So LCA is
+$O(n \log n)$ preprocessing and $O(1)$ per query (Company Queries II in the [ladder](#practice-ladder)).
 
-### 7. Sparse Table Versus Segment Tree
+**Pitfall: the wrong backend.** This is one clean LCA backend, but not always the best one. [Binary lifting](../../graphs/lca/) is preferable when
+you also need the $k$-th ancestor or path aggregates, when memory must stay smaller ($n \log n$ on $n$ vertices instead of $2n \log 2n$), or when you
+want one tree-native structure instead of a reduction.
 
-This is the practical contest comparison:
+### O(log n) Query For Any Associative Operation
 
-- sparse table: static only, `O(1)` queries, more preprocessing, more memory
-- segment tree: updates allowed, `O(log n)` queries, less memory than `O(n log n)` tables
+The build only needs associativity, so the table also holds sums, xors or products of blocks. A query cannot use two overlapping blocks,
+but it can use **disjoint** ones: write $len$ in binary and peel one block per set bit (VNOI Wiki, RMQ article):
 
-If the data is immutable and the operation is idempotent, sparse table is often the cleaner choice.
+```cpp
+long long query_sum(int l, int r) {          // st built with + instead of min
+    long long sum = 0;
+    for (int k = lg[r - l + 1]; k >= 0; --k)
+        if ((r - l + 1) >> k & 1) { sum += st[k][l]; l += 1 << k; }
+    return sum;
+}
+```
 
-### 8. Sparse Table Versus Fenwick Tree
+Example: $a = [5, 2, 7, 1, 3, 6]$, $[1, 5]$, $len = 5 = 4 + 1$: $st[2][1] + st[0][5] = 13 + 6 = 19 = 2 + 7 + 1 + 3 + 6$. $O(\log n)$ per query.
+For sums, prefix sums are simpler; this matters for operations **without an inverse**, such as a product of non-square matrices or a
+composition of functions, where neither prefix sums nor the overlap trick work.
 
-Fenwick tree is not a competitor for RMQ in the same sense.
+**Pitfall: the order of the blocks.** For a non-commutative operation (matrices, functions), combine the blocks from left to right as above; peeling from the high bit
+while moving $l$ keeps that order.
 
-Fenwick is best when:
+### Disjoint Sparse Table
 
-- updates exist
-- the operation has a prefix-friendly structure
+$O(1)$ queries for **any** associative operation, still static, $O(n \log n)$ memory. Pad $n$ to a power of two. At level $h$, cut the array into blocks of
+length $2^{h+1}$; in each block, store for every position the aggregate from it **to the middle** (suffixes of the left half, prefixes of the right half).
+For a query with $l \ne r$, let $h$ be the highest bit of $l \oplus r$: then $l$ and $r$ lie in the same block of level $h$ but in different halves, and the
+answer is `suf[h][l]` $\otimes$ `pre[h][r]`, two cells that do **not** overlap. ($l = r$ is just $a_l$.)
 
-Sparse table is for a very different shape:
+Example: $n = 8$, $l = 2$ (`010`), $r = 5$ (`101`), $l \oplus r = 7$, $h = 2$: the block is $[0, 7]$, split at 4, and the sum of $a[2..5]$ on
+$[5, 2, 7, 1, 3, 6, 4, 8]$ is $(7 + 1) + (3 + 6) = 8 + 9 = 17$.
 
-- static
-- range query
-- idempotent merge
+**Pitfall: forgetting $l = r$.** $l \oplus r = 0$ has no highest bit: handle single elements separately.
 
-### 9. LCA Backend Choice
+### 2D Sparse Table
 
-For LCA, sparse table is one beautiful backend after Euler tour, but not always the default best contest choice.
+For the minimum of a sub-rectangle of a static $M \times N$ matrix: $st[k][i][l][j]$ is the minimum of the rectangle of $2^k$ rows from $i$ and
+$2^l$ columns from $j$. Build each row's 1D table ($k = 0$), then combine pairs of row-tables: $st[k][i] = \min(st[k-1][i], st[k-1][i + 2^{k-1}])$, cell by cell.
+A query $[x_1, x_2] \times [y_1, y_2]$ takes $k = \lfloor \log_2(x_2 - x_1 + 1) \rfloor$, $l = \lfloor \log_2(y_2 - y_1 + 1) \rfloor$ and the minimum of **four**
+overlapping corner rectangles, starting at rows $x_1$ and $x_2 - 2^k + 1$ and columns $y_1$ and $y_2 - 2^l + 1$. $O(1)$ per query.
+A cheaper middle ground is one 1D table per row: $O(MN \log N)$ memory and $O(M)$ per query.
 
-Binary lifting may still be preferable when:
+**Pitfall: memory.** The full table has $M N \log M \log N$ cells: for $M = N = 1000$ that is 10 levels per axis, about $10^8$ cells (400 MB of `int`). When every
+query has the same size $a \times b$ (CodeChef CHSQARR, at most 50 sizes), a [sliding-window maximum](../monotonic-stack-queue/) on each row, then on each column, is $O(MN)$ per size instead.
 
-- you also need `k`-th ancestor
-- memory needs to stay smaller
-- you want one tree-native structure instead of an Euler-tour reduction
+### Binary Search Over A Sparse Table
 
-## Beyond Basic Sparse Table
+With $l$ fixed, $\min(a[l..r])$ never increases and $\gcd(a[l..r])$ only decreases (or stays) as $r$ grows. So "the longest range from $l$ whose min / gcd still satisfies $P$"
+is a [binary search](../../foundations/patterns/binary-search/) on $r$, each test an $O(1)$ query: $O(\log n)$ per $l$, $O(n \log n)$ in total.
+Example: $a = [6, 12, 18, 9, 3]$, $l = 0$: $\gcd(a[0..r]) = 6, 6, 6, 3, 3$; the longest range with gcd $\ge 6$ ends at $r = 2$.
+This is the core of CF 359D, 689D, 1547F and 1454F in the ladder.
 
-The core contest layer is:
+**Pitfall: a predicate that is not monotone.** Binary search needs "true, then false" (or the reverse) as $r$ grows. "gcd $\ge g$" is monotone, but "gcd equals exactly $g$" holds on a contiguous run of $r$ that need not start at $l$: find both ends of the run with two searches. To count subarrays by gcd (CF 475D), use that $\gcd(a[l..r])$ takes at most $\log_2 V + 1$ distinct values for fixed $l$, each on one run of $r$.
 
-- static RMQ / range max / range gcd
-- Euler-tour LCA backend
+### Variant Chooser
 
-Important next-layer directions include:
+| Situation | Use |
+| --- | --- |
+| static array, min / max / gcd / and / or, many queries | sparse table, $O(1)$ query |
+| static array, sum / count / xor | prefix sums (cheaper: $O(n)$ build and memory) |
+| static, associative without inverse (matrices, functions) | sparse table with the $O(\log n)$ query, or a disjoint sparse table |
+| updates between queries | segment tree, $O(\log n)$ query and update |
+| prefix-friendly operation with updates (sum) | Fenwick tree |
+| position of the min, LCA by Euler tour | sparse table of indices |
+| LCA with $k$-th ancestor or less memory | binary lifting |
+| one window sliding forward | monotonic deque |
+| static sub-rectangle minimum | 2D sparse table (watch the memory) |
 
-- **disjoint sparse table**, which supports `O(1)` static queries for any associative operation, not just idempotent ones
-- **optimal RMQ structures** with `O(n)` preprocessing and `O(1)` queries
+For the situations where this structure is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-Those are valuable, but the right study order is:
+## Special Cases And Optimisations
 
-1. internalize the standard sparse-table invariant
-2. understand exactly why idempotence is required
-3. only then move to disjoint sparse table or optimal RMQ
+- **`lg` table versus `__lg`.** Both are standard. The `lg` table is portable and explicit (the template uses it); `__lg(x)` (GCC) or `31 - __builtin_clz(x)` saves the array;
+  `std::bit_width(x) - 1` is the C++20 form. Avoid `(int)log2(len)`: it is a floating-point computation, slower, and any rounding error gives a $k$ one too small at an exact power of two.
+- **Inclusive versus half-open ranges.** The formulas here are for inclusive $[l, r]$. If your code prefers $[l, r)$, convert once at the input and keep it consistent: most sparse-table bugs are indexing bugs.
+- **Memory layout.** `st[k][i]` (rows by level) makes the build read two cells of the same row: cache-friendly. A static `int st[LOG][N]` avoids the `vector` overhead; allocate `N` from the real limit.
+- **Fewer rows.** Only rows up to $\lfloor \log_2(\text{longest query}) \rfloor$ are needed when the statement bounds the query length.
+- **Memory is the price.** $O(n \log n)$ is fine for one array of $2 \cdot 10^5$, but it is meaningfully heavier than prefix sums, a Fenwick tree or a segment tree. Use a sparse table because the problem has the right shape (static, idempotent, many queries), not because $O(1)$ sounds nice.
+- **Static means static.** A single update changes up to $2^k$ cells of row $k$ (every block that contains the position), about $2n$ cells in total; rebuilding is $O(n \log n)$. With a few updates in batches, rebuild between batches.
 
-## Practice Archetypes
+## Connections And History
 
-The most common sparse-table-shaped tasks are:
+- **Prefix sums.** Both precompute a static array for $O(1)$ queries; [prefix sums](../../foundations/patterns/prefix-sums/) need an inverse, the sparse table needs idempotence.
+- **Segment tree and Fenwick tree.** A [segment tree](../segment-tree/) stores $O(n)$ disjoint blocks and pays $O(\log n)$ per query but allows updates and any associative operation;
+  a sparse table is static only, $O(1)$ per query, more memory and preprocessing. A [Fenwick tree](../fenwick-tree/) is not an RMQ competitor in the same sense: it is for prefix-friendly operations with updates.
+- **Monotonic stack and queue.** For queries that come from one sliding window, the [monotonic deque](../monotonic-stack-queue/) is linear; its stack builds the Cartesian tree, the other road from RMQ to LCA.
+- **LCA.** Euler tour plus RMQ ([variant](#rmq-behind-lca-euler-tour)) and [binary lifting](../../graphs/lca/) are the two contest LCA methods; binary lifting is the same "powers of two" idea applied to ancestors.
+- **Binary lifting in general.** $st[k][i]$ for blocks of length $2^k$ is the same doubling as "the $2^k$-th successor" in jump tables.
+- **History.** The $O(n \log n)$ / $O(1)$ table appears in M. A. Bender and M. Farach-Colton, *The LCA Problem Revisited* (LATIN 2000), as a building block of
+  their simple $O(n)$ / $O(1)$ RMQ; constant-time LCA goes back to D. Harel and R. E. Tarjan (1984). J. Fischer and V. Heun (2006) gave an optimal RMQ
+  with $2n + o(n)$ bits. Those optimal structures (blocks of size about $\frac{1}{2} \log n$, a sparse table over block minima, precomputed in-block answers)
+  are worth studying only after this page: first the invariant, then exactly why idempotence is needed, then the disjoint sparse table, then optimal RMQ.
 
-- **static range minimum**
-- **static range maximum**
-- **static range gcd**
-- **Euler-tour RMQ for LCA**
-- **static query backend inside another immutable preprocessing pipeline**
+## Check Yourself
 
-The strongest contest smell is:
+1. Find the bug, and give the smallest input that shows it.
 
-- no updates
-- many queries
-- and the operation is something like `min`, `max`, or `gcd`
+```cpp
+for (int k = 1; k < levels; ++k)
+    for (int i = 0; i + (1 << k) <= n; ++i)
+        st[k][i] = min(st[k - 1][i], st[k - 1][i + (1 << k)]);
+```
 
-## References And Repo Anchors
+<Hint title="Answer">
+The second half starts at $i + 2^{k-1}$, not $i + 2^k$: this reads the block **after** the current one. Input `2 1` / `4 2` / `1 2`: $st[1][0]$ reads $st[0][2]$, past the end of a two-element array (the sanitizer reports it). Write `i + (1 << (k - 1))`.
+</Hint>
 
-Research sweep refreshed on `2026-04-24`.
+2. For $n = 10$: how many rows, and how many cells in each row?
 
-Course:
+<Hint title="Answer">
+$\lfloor \log_2 10 \rfloor = 3$, so 4 rows with $10, 9, 7, 3$ cells (row $k$ has $n - 2^k + 1$): 29 cells.
+</Hint>
 
-- [Stanford CS166: Range Minimum Queries, Part I](https://web.stanford.edu/class/archive/cs/cs166/cs166.1256/lectures/00/)
-- [Jeff Erickson, Data Structures Lecture 9: Range-Minimum Queries](https://jeffe.cs.illinois.edu/teaching/225H/notes/RMQ-LCA.pdf)
-- [CMU 15-451/651: LCA and RMQ Notes](https://www.cs.cmu.edu/~15451-s15/LectureNotes/lecture26/LCA-RMQ.pdf)
+3. A query of length 13: which $k$, and how many elements are covered twice?
 
-Reference:
+<Hint title="Answer">
+$k = 3$, two blocks of 8; $8 + 8 - 13 = 3$ elements are covered twice.
+</Hint>
 
-- [CP-Algorithms: Sparse Table](https://cp-algorithms.com/data_structures/sparse-table.html)
+4. Can a sparse table answer "the bitwise xor of $a[l..r]$" in $O(1)$? And "the bitwise or"?
 
-Practice:
+<Hint title="Answer">
+Xor: not with two overlapping blocks ($x \oplus x = 0$); use prefix xors, $O(1)$. Or: yes, `or` is idempotent.
+</Hint>
 
-- [CSES Range Queries](https://cses.fi/problemset/list/)
+5. **Which statement fits this technique?** For each, say "sparse table" or name the better tool.
 
-Repo anchors:
+   - (a) $10^6$ queries "the maximum of $a[l..r]$" on a fixed array of $5 \cdot 10^5$ values.
+   - (b) $q$ queries "the sum of $a[l..r]$" on a fixed array.
+   - (c) Point assignments mixed with range-minimum queries.
+   - (d) The minimum of every window of $k$ consecutive values.
+   - (e) $q$ queries "the gcd of $a[l..r]$" on a fixed array.
+   - (f) $q$ queries "the lowest common ancestor of $u$ and $v$" in a fixed tree.
 
-- practice ladder: [Sparse Table ladder](../../../practice/ladders/data-structures/sparse-table/)
-- practice note: [Static Range Minimum Queries](../../../practice/ladders/data-structures/sparse-table/staticrangeminimumqueries/)
-- starter template: [sparse-table-rmq.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/sparse-table-rmq.cpp)
-- related practice note: [Company Queries II](../../../practice/ladders/graphs/lca/companyqueries2/)
-- notebook refresher: [Data Structures cheatsheet](../../../notebook/data-structures-cheatsheet/)
+<Hint title="Answer">
+(a) sparse table (max is idempotent; 38 MB of `int`, check the limit). (b) a trap: prefix sums. (c) a trap: a segment tree. (d) a monotonic deque, $O(n)$
+(a sparse table also works, but costs $O(n \log n)$ memory). (e) sparse table with `gcd`. (f) Euler tour + sparse table of indices, or binary lifting.
+</Hint>
 
-## Related Topics
+6. (Going Deeper) For the disjoint sparse table on 8 values, which level answers $l = 4$, $r = 5$, and which two cells does it read?
 
-- [Segment Tree](../segment-tree/)
-- [Fenwick Tree](../fenwick-tree/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [LCA](../../graphs/lca/)
+<Hint title="Answer">
+$4 \oplus 5 = 1$, highest bit $h = 0$: the block of level 0 is $[4, 5]$ with middle 5, so the answer is `suf[0][4]` $\otimes$ `pre[0][5]` $= a_4 \otimes a_5$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Static Range Minimum Queries', url: 'https://cses.fi/problemset/task/1647', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Static RMQ', url: 'https://judge.yosupo.jp/problem/staticrmq', note: 'the same task with n, q up to 5·10^5: fast I/O and the memory numbers of How Far It Scales' },
+		{ judge: 'CSES', name: 'Company Queries II', url: 'https://cses.fi/problemset/task/1688', note: 'LCA by Euler tour + a sparse table of indices (or binary lifting)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '5C - Longest Regular Bracket Sequence', url: 'https://codeforces.com/problemset/problem/5/C', rating: 1900, note: 'range minimum of prefix balances, plus binary search for the end' },
+		{ judge: 'Codeforces', name: '1547F - Array Stabilization (GCD version)', url: 'https://codeforces.com/problemset/problem/1547/F', rating: 1900, note: 'gcd table on the doubled array + binary search' },
+		{ judge: 'Codeforces', name: '359D - Pair of Numbers', url: 'https://codeforces.com/problemset/problem/359/D', rating: 2000, note: 'gcd and min tables; binary search on the length' },
+		{ judge: 'VNOJ', name: 'AVLBIT', url: 'https://oj.vnoi.info/problem/avlbit', verified: false, note: 'from the problem list of the VNOI Wiki sparse-table article ("Dãy cấp số cộng", arithmetic progressions); read the statement on VNOJ first' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '475D - CGCDSSQ', url: 'https://codeforces.com/problemset/problem/475/D', rating: 2000, note: 'count subarrays by gcd: a gcd table and the binary-search pitfall' },
+		{ judge: 'Codeforces', name: '487B - Strip', url: 'https://codeforces.com/problemset/problem/487/B', rating: 2000, note: 'max and min tables to test each piece, then DP' },
+		{ judge: 'Codeforces', name: '689D - Friends and Subsequences', url: 'https://codeforces.com/problemset/problem/689/D', rating: 2100, note: 'two tables, two binary searches per left end' },
+		{ judge: 'Codeforces', name: '1454F - Array Partition', url: 'https://codeforces.com/problemset/problem/1454/F', rating: 2100, note: 'prefix max, suffix max and a min table with binary search' },
+		{ judge: 'CodeChef', name: 'FRMQ - Chef and Array', url: 'https://www.codechef.com/problems/FRMQ', note: 'up to 10^8 generated range-max queries: only O(1) per query survives' },
+		{ judge: 'CodeChef', name: 'CHSQARR - Chef and Rectangle Array', url: 'https://www.codechef.com/problems/CHSQARR', note: 'sub-rectangle maximum (2D variant and its memory pitfall)' },
+		{ judge: 'VNOJ', name: 'HBTLCA', url: 'https://oj.vnoi.info/problem/hbtlca', verified: false, note: 'from the VNOI Wiki LCA articles: LCA queries while the root changes; an O(1) LCA (Euler tour + sparse table) per query helps' },
+	]}
+/>
+
+For *Company Queries II*:
+
+<Hint n={1}>
+Run a DFS that writes the Euler tour and the depths; record `first[v]`.
+</Hint>
+
+<Hint n={2}>
+A sparse table of **indices** into the depth array, comparing by depth: the LCA is $E$ at the minimum of $[\min(f_u, f_v), \max(f_u, f_v)]$. Note the swap: `first[u]` may be larger.
+</Hint>
+
+For *Longest Regular Bracket Sequence*:
+
+<Hint n={1}>
+With prefix balances $P$, the substring $(l, r]$ is regular when $P_r = P_l$ and no $P_m$ in between is below $P_l$.
+</Hint>
+
+<Hint n={2}>
+For each $l$, binary search the last $r$ with $\min(P[l..r]) \ge P_l$ (a min table), then the last position in that range with $P_r = P_l$. A stack solution also exists; compare them.
+</Hint>
+
+For *Pair of Numbers*:
+
+<Hint n={1}>
+A range $[l, r]$ is good when $\gcd(a[l..r]) = \min(a[l..r])$. If a length works, does every shorter length work?
+</Hint>
+
+<Hint n={2}>
+Yes: the minimum of a good range divides every element, so every shorter sub-range that still contains that element is good too. Binary search the length; for each length, test every start with two $O(1)$ queries.
+</Hint>
+
+For *Friends and Subsequences*:
+
+<Hint n={1}>
+For fixed $l$, $\max(a[l..r]) - \min(b[l..r])$ never decreases as $r$ grows.
+</Hint>
+
+<Hint n={2}>
+Binary search the first $r$ where it is $\ge 0$ and the first where it is $> 0$; the difference is the count for this $l$. Use `long long` for the total.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Sparse table: contest checklist">
+
+**Key takeaways:**
+
+- `st[k][i]` is the answer on $[i, i + 2^k - 1]$; row $k$ is two halves from row $k - 1$ (associativity).
+- A query takes $k = \lfloor \log_2 len \rfloor$ and the blocks that start at $l$ and end at $r$; they overlap, so the operation must be idempotent.
+- $O(n \log n)$ build and memory, $O(1)$ query, no updates.
+- Not for sums: prefix sums. Updates: segment tree.
+
+**Recognition cues:** "static array", many "min / max / gcd of $a[l..r]$" queries, LCA by Euler tour, a binary search whose test is a range min / max / gcd.
+
+**Core to know by heart:**
+
+```cpp
+lg[1] = 0; for (int i = 2; i <= n; ++i) lg[i] = lg[i / 2] + 1;
+st[0] = a;
+for (int k = 1; k <= lg[n]; ++k)
+    for (int i = 0; i + (1 << k) <= n; ++i)
+        st[k][i] = min(st[k-1][i], st[k-1][i + (1 << (k-1))]);
+int k = lg[r - l + 1];  ans = min(st[k][l], st[k][r - (1 << k) + 1]);
+```
+
+**Before submitting:**
+
+- the second block starts at `r - (1 << k) + 1` ([mistake 1](#common-mistakes));
+- `lg[n] + 1` rows, bound `i + (1 << k) <= n`, rows in increasing $k$ ([mistakes 2–4](#common-mistakes));
+- 1-based input converted once ([mistake 5](#common-mistakes));
+- memory: rows × $n$ × 4 bytes ([table](#how-far-it-scales));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 10^6$ in $O(n \log n)$ is fine for time; check memory (80 MB of `int` at $10^6$).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Static Range Minimum Queries; students estimate the brute force ($4 \cdot 10^{10}$) and the all-intervals table ($2 \cdot 10^{10}$ cells).
+2. (10 min) On the board, $[5, 2, 7, 1, 3, 6]$: build rows 1 and 2 together; ask why row 2 reads cells two apart.
+3. (10 min) "Can two blocks of the same length always cover a range?" Let students find $k$ for lengths 5, 6, 8 and draw the blocks. Then the sum counterexample.
+4. (10 min) The two proofs (build by induction, query by $2^k \le len < 2^{k+1}$).
+5. (10 min) Students code CSES 1647 and test the inputs of mistakes 1 and 3.
+
+**Homework:** Static RMQ (Library Checker), Company Queries II with Euler tour.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The guided exercise, tasks 2–4, in pairs with the visualizer.
+7. (10 min) Index of the minimum and Euler-tour LCA on the board.
+8. (15 min) Binary search over a table: CF 359D or 689D, discuss monotonicity.
+9. (5 min) Stress testing: inject mistake 3 and run the kit live.
+
+**Homework:** Longest Regular Bracket Sequence, Array Stabilization; strong students try CGCDSSQ and FRMQ.
+
+**Board example:** $len = 5$, blocks $[1, 4]$ and $[2, 5]$ over the array, with the overlap shaded: it is the whole idea in one picture.
+
+**Questions to ask:** "Why can't the two blocks be different lengths?" (then you would need two `lg` lookups and two rows; the same length is simplest and always enough.) "Which operations survive counting an element twice?" (`min`, `max`, `gcd`, `and`, `or`; not `+` or `xor`.)
+
+**Typical mistakes:** Common Mistakes 1 (the most frequent: `r - (1 << k)`), 3 and 4 when students write the build from memory, 5 on CSES input; using the table for sums (the counterexample).
+</TeacherNote>
+
+## References And Next Steps
+
+**Courses and notes**
+
+- [Stanford CS166: Range Minimum Queries, Part I](https://web.stanford.edu/class/archive/cs/cs166/cs166.1256/lectures/00/) (sparse table, the $\langle O(n \log n), O(1) \rangle$ solution, the road to optimal RMQ).
+- [Jeff Erickson, Range-Minimum Queries notes](https://jeffe.cs.illinois.edu/teaching/225H/notes/RMQ-LCA.pdf) (RMQ and LCA reductions).
+- [CMU 15-451/651: LCA and RMQ notes](https://www.cs.cmu.edu/~15451-s15/LectureNotes/lecture26/LCA-RMQ.pdf).
+
+**References**
+
+- [CP-Algorithms: Sparse Table](https://cp-algorithms.com/data_structures/sparse-table.html) (the build and query used here, the $O(\log n)$ sum query, the index variant).
+- [VNOI Wiki: Range Minimum Query (RMQ) – Sparse Table](https://wiki.vnoi.info/algo/data-structures/rmq) (Vietnamese: the step-by-step derivation, the $O(\log n)$ query for sums and matrices, the 2D table, CHSQARR and the problem list).
+- M. A. Bender, M. Farach-Colton, *The LCA Problem Revisited*, LATIN 2000.
+- [CSES Problem Set](https://cses.fi/problemset/list/) (Range Queries section).
+
+**In this repository**
+
+- Practice ladder: [Sparse Table ladder](../../../practice/ladders/data-structures/sparse-table/) and the note [Static Range Minimum Queries](../../../practice/ladders/data-structures/sparse-table/staticrangeminimumqueries/).
+- Template: [sparse-table-rmq.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/sparse-table-rmq.cpp).
+- Related note: [Company Queries II](../../../practice/ladders/graphs/lca/companyqueries2/).
+- Notebook: [Sparse Table hot sheet](../../../notebook/sparse-table-hot-sheet/) and the [Data Structures cheatsheet](../../../notebook/data-structures-cheatsheet/).
+
+**Next steps:** [Segment Tree](../segment-tree/) for updates, [LCA](../../graphs/lca/) for the tree application, and the disjoint sparse table when an associative operation has no inverse.

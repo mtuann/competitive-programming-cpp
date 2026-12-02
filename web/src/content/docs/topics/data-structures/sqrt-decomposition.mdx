@@ -1,0 +1,695 @@
+---
+title: "Sqrt Decomposition"
+description: "Cut an array into blocks of about √n cells, keep a summary and lazy tags per block, and answer range updates and range queries in O(√n) each. Includes the B = √n balance proof, block lazy tags for add and assign, rebuilding every √q operations, thresholds on a parameter, and heavy / light vertices by degree."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 75
+prerequisites:
+  - topics/foundations/patterns/prefix-sums
+  - topics/foundations/patterns/difference-arrays
+related:
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/segment-tree
+  - topics/data-structures/lazy-segment-tree
+  - topics/data-structures/mos-algorithm
+  - topics/data-structures/offline-tricks
+  - topics/graphs/functional-graphs
+templates:
+  - templates/data-structures/sqrt-decomposition.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W6 of the content revision plan: sqrt decomposition as a general technique: blocks, rebuild every sqrt(q), heavy / light by degree, sqrt tree as reading). Scope covered: blocks with per-block summaries, the B = sqrt(n) balance proof (c B + n / B, AM-GM) with a cost table at n = 2e5, point update + range query, range update with block lazy tags (add and assign, tag composition and push), the invariant proof and the counterexample (assign that keeps the add tag), rebuild every K operations (buffered updates over prefix sums), thresholds on a parameter (CF 1207F, CF 797E), heavy / light by degree, sorted blocks, blocks with jumps (CF 13E), Mo's algorithm only linked, sqrt tree as reading. Figures: all from viz/sqrt-decomposition/figures.ts and sqrt-decomposition.ts (vitest checks every printed number, the model against a plain array for every block size, both injected bugs). Figure plan: overview yes (array-pointers frame of the 4 blocks), step figures 6 (array-pointers frames of the example run), counterexample figure yes (true values vs the plain array), visualizer yes: SqrtViz (array-pointers engine with block brackets, tag chips and a block-size field) in the core. Kit: rangeupdatesandsums (CSES 1735; 7 edge cases; injected bugs: assign that keeps the add tag caught by edge case 4, partial assign without push caught by edge case 2, input conversion skipped caught by edge case 1); index convention: 0-based half-open [l, r) in the template, the model and the visualizer, the judge's 1-based inclusive input converted once (solution line 100); templates/data-structures/sqrt-decomposition.test.cpp (every block size 1..n+1 against a plain array, block sums checked after every operation). Local max timings (1.4-1.9 s under the 2 s runner limit) are dominated by reading 8e5 numbers with libc++ cin on macOS; reading alone takes as long. VNOJ: sqrt_a (Point update, range query) from the VNOI 'Chia Căn Phần I' article, verified: false (statement not read). Open questions: CSES 1735 statement written from memory (sample checked by the kit); the 1 s limit with the worst case of about 4.5e8 simple steps was not checked on the judge."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import SqrtViz from '~/components/viz/sqrt-decomposition/SqrtViz.svelte';
+import { sqrtDemo } from '~/components/viz/sqrt-decomposition/sqrt-decomposition';
+import { counterexample, workedSteps } from '~/components/viz/sqrt-decomposition/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ws = workedSteps();
+export const cx = counterexample('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
+
+**Sqrt decomposition** cuts an array into blocks of about $\sqrt{n}$ cells. Any range is then a few loose cells at its two ends plus
+a run of whole blocks in the middle, and both parts have at most about $\sqrt{n}$ pieces. Keep one summary per block (its sum, minimum, a sorted
+copy, a lazy tag) and every range operation costs $O(\sqrt{n})$. It is slower than a segment tree, but it is easy to write, easy to
+change, and it handles operations a segment tree struggles with.
+
+## At A Glance
+
+- **Use when:** range updates and range queries on an array with $n, q$ up to about $2 \cdot 10^5$, and either the operations are awkward
+  for a segment tree (two kinds of lazy tag, a per-block sorted copy, "jump until you leave the array"), or you want something you can write and
+  debug in ten minutes. Also the general idea "split at $\sqrt{\cdot}$": rebuild a static structure every $\sqrt{q}$ operations, treat small and
+  large parameters differently, treat vertices of small and large degree differently. Statement phrases: "add / assign on a range, sum on a range",
+  "for every $x$ of the form ...", "$n, q \le 10^5$, time limit 2–5 s".
+- **Do not use when:**
+  - only prefix sums with point updates are asked: a [Fenwick Tree](../fenwick-tree/) is shorter and $O(\log n)$;
+  - $n, q$ are $10^6$ or the limit is tight: $O(q \sqrt{n})$ is about $10^9$; use a [Segment Tree](../segment-tree/) or [Lazy Segment Tree](../lazy-segment-tree/);
+  - the array never changes: prefix sums ([Prefix Sums](../../foundations/patterns/prefix-sums/)) or a [Sparse Table](../sparse-table/) answer in $O(1)$;
+  - all queries are known in advance and there are no updates (or few): order them with [Mo's Algorithm](../mos-algorithm/) instead.
+- **Key idea:** with blocks of size $B$, one operation touches at most $2B$ loose cells and at most $n / B$ whole blocks. The cost $cB + n/B$ is smallest
+  near $B = \sqrt{n}$ (proof in [Why It Works](#why-it-works)). Whole blocks get a **lazy tag** instead of being changed cell by cell.
+- **Complexity:** time $O(\sqrt{n})$ per operation, $O(n + q\sqrt{n})$ in total; memory $O(n)$ for the cells plus $O(\sqrt{n})$ for the block summaries.
+  For CSES *Range Updates and Sums* that is at most 2236 cell and block steps per update and about 1.6 MB ([numbers](#how-far-it-scales)).
+- **Template:** [sqrt-decomposition.cpp](#the-template): `SqrtRange` with `range_add`, `range_set`, `range_sum` (block tags for add and assign), stress-tested for every block size. Cells are 0-based and ranges half-open, `[l, r)` = cells $l..r-1$.
+- **Main trap:** an assign tag that keeps the old add tag, and changing single cells of a block without first writing its tags into the cells ([Common Mistakes](#common-mistakes) 1 and 2).
+- **After this page you can:**
+  1. explain why a range splits into at most two partial blocks plus whole blocks, and prove that $B \approx \sqrt{n}$ balances the two costs;
+  2. write range add, range assign and range sum with block lazy tags, and prove the invariant that keeps them correct (the motivating problem);
+  3. stress-test a block structure against a plain array, including block sizes 1 and $n$;
+  4. (Going Deeper) apply the $\sqrt{\ }$ split elsewhere: rebuilding every $\sqrt{q}$ operations, thresholds on a parameter, heavy and light vertices.
+
+## Before You Start
+
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): a range sum as a difference of two prefix sums, $O(1)$ per query but $O(n)$ to rebuild after a change.
+- **Range add by marking** ([Difference Arrays](../../foundations/patterns/difference-arrays/)): an update can be recorded instead of applied cell by cell, as long as you know how to recover the true values.
+- **Integer division:** cell $i$ is in block $\lfloor i / B \rfloor$; block $b$ covers cells $bB$ to $\min(n, (b+1)B) - 1$; the last block can be shorter.
+- **Counting operations:** a computer does roughly $10^8$ to $10^9$ simple steps per second, so $2 \cdot 10^5 \times 450 \approx 9 \cdot 10^7$ is fine and $2 \cdot 10^5 \times 2 \cdot 10^5$ is not.
+
+**Are you ready?** If a question is hard, read the linked page first.
+
+1. $a = [3, 1, 4, 1, 5]$. Give the prefix sums and use them for the sum of $a[1..3]$.
+2. With $B = 3$, which block holds cell 7, and which cells does block 2 cover when $n = 8$?
+3. Why does $\sum_{i} a_i$ grow by $x \cdot (r - l + 1)$ when you add $x$ to $a[l..r]$?
+
+<Hint title="Answers">
+1. $0, 3, 4, 8, 9, 14$; $a[1..3] = 9 - 3 = 6$ ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+2. $\lfloor 7/3 \rfloor = 2$; block 2 covers cells 6 and 7 only (the last block is short).
+3. Each of the $r - l + 1$ cells grows by $x$; that is the rule a block uses to update its sum without touching its cells.
+</Hint>
+
+**Key terms**
+
+| English | Tiếng Việt | Meaning |
+| --- | --- | --- |
+| block | khối | $B$ consecutive cells; block $b$ is cells $bB .. \min(n, (b+1)B) - 1$ |
+| block size $B$ | kích thước khối | usually $\lfloor \sqrt{n} \rfloor$; any value works, only the speed changes |
+| partial block | khối lẻ | a block that the range covers only partly; handled cell by cell |
+| whole block | khối nguyên | a block fully inside the range; handled through its summary and tags |
+| half-open range | đoạn nửa mở | $[l, r)$: cells $l..r-1$; the convention of all code on this page |
+| lazy tag | nhãn lười | an operation recorded on a whole block instead of applied to its cells |
+| push | đẩy nhãn | write a block's tags into its cells and clear them, before changing single cells |
+| rebuild | dựng lại | recompute a structure from scratch after a batch of changes |
+| heavy / light | nặng / nhẹ | items above / below a $\sqrt{\ }$ threshold (degree, size, parameter), handled by two different methods |
+
+## Motivating Problem: Range Updates and Sums
+
+> An array has $n$ values $t_1, \dots, t_n$. Process $q$ operations:
+> `1 a b x` adds $x$ to every value in $[a, b]$; `2 a b x` sets every value in $[a, b]$ to $x$; `3 a b` prints the sum of the values in $[a, b]$.
+> Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le t_i, x \le 10^6$, $1 \le a \le b \le n$.
+
+This is CSES [1735 Range Updates and Sums](https://cses.fi/problemset/task/1735).
+
+| Sample input | Sample output |
+| --- | --- |
+| `6 5`<br />`2 3 1 1 5 3`<br />`3 3 5`<br />`1 2 4 2`<br />`3 3 5`<br />`2 2 4 5`<br />`3 3 5` | `7`<br />`11`<br />`15` |
+
+By hand: $t_3 + t_4 + t_5 = 1 + 1 + 5 = 7$; after adding 2 to positions 2..4 the values are $2, 5, 3, 3, 5, 3$ and the sum is $11$; after setting positions 2..4 to 5 it is $5 + 5 + 5 = 15$.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Loop over the range for every operation: $O(n)$ each, $q \cdot n = 4 \cdot 10^{10}$ steps at the limits. Prefix sums make the sum $O(1)$ but every
+update then costs an $O(n)$ rebuild, which is the same total. The brute force is still useful: it is the reference in the [test kit](#generate-tests-and-compare).
+
+### The Observation: Most Of A Range Is Whole Blocks
+
+Cut the array into blocks of $B$ cells. A range $[l, r)$ (cells $l$ to $r - 1$, half-open as everywhere in the code) is the end of one block, a run of whole blocks, and the start of another block:
+
+<ArrayPointersFrame demo={sqrtDemo} step={0} lang="en" />
+
+What to notice: $n = 10$, $B = \lfloor\sqrt{10}\rfloor = 3$, so 4 blocks with sums $8, 15, 13, 3$; the last block has one cell. The top row is what the
+array stores, the second row the true values (equal while there are no tags), the chips under it are the block summaries.
+
+- For a **sum**, a whole block contributes its stored sum in $O(1)$; only the loose cells at the two ends are read one by one.
+- For an **add** or **assign** on a whole block, do not change its cells: record a **lazy tag** on the block and fix its sum.
+  Only the loose cells at the ends are changed one by one.
+
+So an operation costs at most $2B$ cell steps plus $n/B$ block steps. With $B = 447$ and $n = 2 \cdot 10^5$ that is about $1300$ instead of $2 \cdot 10^5$.
+
+### The Tags: How A Cell's True Value Is Stored
+
+A block carries two tags: `is_set` / `setv` ("every cell equals `setv`") and `add` ("add this to every cell"). The true value of cell $i$ in block $b$ is
+
+$$
+\text{value}(i) = (\text{is\_set}[b] \;?\; \text{setv}[b] : a[i]) + \text{add}[b].
+$$
+
+- Add $x$ to a whole block: `add += x` (this also works on top of a set tag: every cell is `setv + add`).
+- Assign $x$ to a whole block: `is_set = 1, setv = x, add = 0`: the assignment wipes out every earlier add.
+- Before changing **some** cells of a tagged block one by one, **push**: write `value(i)` into every cell, then clear both tags.
+
+### How Far It Scales
+
+With $n = q = 2 \cdot 10^5$ and $B = \lfloor\sqrt{n}\rfloor = 447$ there are 448 blocks. An update touches at most two partial blocks, each with a push of
+at most $B$ cells and a loop of at most $B$ cells, plus at most 448 whole blocks; a sum reads at most $2B$ cells and 448 block sums.
+
+| method | per update | per sum | total at $n = q = 2 \cdot 10^5$ |
+| --- | --- | --- | --- |
+| loop over the range | $n$ | $n$ | $4 \cdot 10^{10}$: too slow |
+| blocks, $B = 447$ | $4B + n/B = 2236$ | $2B + n/B = 1342$ | at most $4.47 \cdot 10^8$ |
+| lazy segment tree | $O(\log n)$ | $O(\log n)$ | about $1.5 \cdot 10^7$ node visits |
+
+The block total is tight for 1 second, but the steps are plain loops over consecutive memory, which run fast; when the limit is tight,
+the [Lazy Segment Tree](../lazy-segment-tree/) is the safer choice.
+
+**Memory.** The cells take $8n = 1.6 \cdot 10^6$ bytes (`long long`), the block arrays (`sum`, `add`, `setv` as `long long`, `is_set` as `char`) take
+$25 \times 448 = 11\,200$ bytes: about 1.6 MB in total, 3.2 MB with the input copy in the solution. Sums reach $2 \cdot 10^5 \times (10^6 + 2 \cdot 10^5 \cdot 10^6) \approx 4 \cdot 10^{16}$, so they need `long long`.
+There is no recursion.
+
+## Worked Example, Step By Step
+
+The array $a = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]$ (0-based), $B = 3$, and five operations, each on a half-open range (`sum 1 8` reads cells 1 to 7):
+`sum 1 8`, `add 1 8 2`, `set 4 10 1`, `add 1 10 3`, `sum 0 8`. Brackets on the top row are the blocks; the bracket on the second row is the operation's range.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.sum1Whole} lang="en" />
+
+What to notice: `sum 1 8` read cells 1, 2 (block b0) and 6, 7 (block b2) one by one; block b1 lies fully inside and contributes its stored sum 15.
+The answer is $5 + 8 + 15 = 28$: four cells and one block sum instead of seven cells.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.addWhole} lang="en" />
+
+What to notice: `add 1 8 2` changed cells 1, 2, 6, 7 one by one, but block b1 only got the tag `+2` and its sum became 21. Its stored cells still
+read $1, 5, 9$; the second row shows the true values $3, 7, 11$.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.setPush} lang="en" />
+
+What to notice: `set 4 10 1` covers only cells 4, 5 of b1, and b1 carries the tag `+2`. Before cells can be set one by one, the push writes the tag into all
+three cells (they become $3, 7, 11$) and clears it. Without the push, cell 3 would lose its `+2`.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.setWhole} lang="en" />
+
+What to notice: block b2 lies fully inside `[4, 10)`, so it gets the set tag `=1` and the sum $1 \times 3 = 3$. Its stored cells $4, 8, 5$ are now stale (grey):
+nobody reads them while the set tag is there.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.add2Whole} lang="en" />
+
+What to notice: `add 1 10 3` adds the tag `+3` on top of b2's `=1`: every cell of b2 is now $1 + 3 = 4$, and b1 (already pushed) gets `+3` as well.
+
+<ArrayPointersFrame demo={sqrtDemo} step={ws.sum2Result} lang="en" />
+
+What to notice: `sum 0 8` read the 3 cells of b0, took b1's stored sum, and counted cells 6, 7 of b2 as $2 \times (1 + 3) = 8$ without reading
+them. The answer 40 matches the brute force.
+
+## Guided Exercise
+
+The visualizer runs the template's `SqrtRange` on your array and operations (0-based and half-open like the code: `add l r x`, `set l r x`, `sum l r` act on cells $l..r-1$). The field **B** sets
+the block size (`0` means $\lfloor\sqrt{n}\rfloor$). It opens on the worked example.
+
+1. Before running, predict which cells and which block sums `sum 2 10` reads on the example array (no updates), and its value.
+2. Run `sum 0 10` on the example array with B = 1, B = 10 and B = 3. Count cells read and block sums used each time. Which B is best here, and why?
+3. Run `set 0 10 4; add 0 10 1`. Predict the tags and sum of block b1, then the true value of cell 5.
+4. Try to break it: invent operations where a missing push would give a wrong answer, and watch the push step happen.
+
+<SqrtViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Cells 2 (in b0) and 9 (in b3) one by one, plus the sums of b1 (15) and b2 (13): $4 + 3 + 15 + 13 = 35$.
+</Hint>
+
+<Hint title="Check 2">
+B = 1: 2 cells and 8 block sums. B = 10: one block, so 10 cells and no block sum. B = 3: 4 cells and 2 block sums. B = 3 does the least total work
+(6 steps against 10), which is the $\sqrt{n}$ balance on a small scale.
+</Hint>
+
+<Hint title="Check 3">
+`set 0 10 4` gives b1 (a whole block) the tag `=4` and the sum 12; `add 0 10 1` adds the tag `+1`, sum 15. Cell 5 is $4 + 1 = 5$.
+</Hint>
+
+<Hint title="Check 4">
+Tag a block with a long `add` (so it is a whole block), then `set` or `add` a range that covers only part of it, then `sum` a cell of that block
+outside the second range. Example: `add 0 10 5; set 4 5 1; sum 3 4` (the push runs in the second operation).
+</Hint>
+
+## Why It Works
+
+### The Invariant
+
+> **Invariant (I).** For every block $b$ and every cell $i$ in it, the true value of cell $i$ equals
+> $(\text{is\_set}[b] ? \text{setv}[b] : a[i]) + \text{add}[b]$, and $\text{sum}[b]$ equals the sum of the true values of block $b$.
+
+*Proof that every step keeps (I).* At the start there are no tags and $\text{sum}[b]$ is computed from the cells.
+
+- *Add $x$ to a whole block.* Every true value grows by $x$; `add += x` makes the formula grow by $x$ in both cases of the `?`; the sum grows by $x \cdot \text{len}$.
+- *Assign $x$ to a whole block.* Every true value becomes $x$; with `is_set = 1, setv = x, add = 0` the formula gives $x + 0$; the sum is $x \cdot \text{len}$.
+- *Push.* It writes the formula's value into $a[i]$ and clears both tags, so the formula now reads $a[i] + 0$, the same value. The sum is unchanged.
+- *Change some cells of a block.* The code pushes first, so the true value is just $a[i]$; changing $a[i]$ changes the true value, and the sum is corrected by
+  the difference ($+x$ per cell for add, $x - a[i]$ per cell for assign).
+- *Sum.* A whole block contributes $\text{sum}[b]$, a partial block the formula per cell (or $\text{setv} \cdot \text{cnt}$ at once): both are true values by (I). ∎
+
+### The Balance: Choosing The Block Size
+
+> **Lemma.** With blocks of size $B$, an operation on $[l, r)$ visits at most 2 partial blocks and at most $\lceil n/B \rceil$ whole blocks.
+> Its cost is at most $cB + \lceil n/B \rceil$ ($c = 2$ for a sum, $c = 4$ for an update with pushes), which is smallest near $B = \sqrt{n/c}$, where it is about $2\sqrt{cn}$.
+
+*Proof.* The blocks of $l$ and $r$ are the only ones the range can cover partly; every block strictly between them is whole. A partial block costs at most $B$ for
+reading, plus $B$ for a push when updating. By AM-GM, $cB + n/B \ge 2\sqrt{cB \cdot n/B} = 2\sqrt{cn}$, with equality at $cB = n/B$. ∎
+
+The constant hardly matters. At $n = 2 \cdot 10^5$ (cost of one operation, computed):
+
+| B | blocks | sum: $2B + n/B$ | update: $4B + n/B$ |
+| --- | --- | --- | --- |
+| 50 | 4000 | 4100 | 4200 |
+| 200 | 1000 | 1400 | 1800 |
+| 316 | 633 | 1265 | 1897 |
+| 447 | 448 | 1342 | 2236 |
+| 1000 | 200 | 2200 | 4200 |
+| 5000 | 40 | 10040 | 20040 |
+
+The best sum cost is 1265 at $B = 316$ and the best update cost 1789 at $B = 224$; plain $B = \lfloor\sqrt{n}\rfloor = 447$
+is at most 25% slower than either. $B = 50$ or $B = 1000$ costs 1.7 to 3.2 times the best; $B = 5000$ costs 7.9 to 11.2 times.
+
+### Counterexample: An Assign That Keeps The Add Tag
+
+Drop `add[b] = 0` from the whole-block assign and run `add 0 10 2; set 0 10 1` on the example array, then `sum 4 5`:
+
+<ArrayPointersView frame={cx.frame} lang="en" />
+
+What to notice: blocks b1 and b2 were whole in both operations, so they carry `=1` and the old `+2`: their true values read 3, not 1. `sum 4 5` prints 3 instead of 1.
+But `sum 0 10` still prints 10, the right answer: the block sums were set correctly, so a test with only long queries does not see the bug.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/sqrt-decomposition.cpp" mark="39,42-46,49-57" />
+
+- **Line 39, `value`:** the formula of the [invariant](#the-invariant); used by push and by nothing that changes cells.
+- **Lines 42–46, push:** writes the tags into the cells and clears them; skipped when the block has no tag, so a push costs nothing on untagged blocks.
+- **Lines 49–57, `visit`:** the shape every operation shares. An empty range does nothing (line 51); the last cell is $r - 1$, so the last block is `(r - 1) / B` (line 52); a range inside one block is **one** partial block (line 53), never two.
+- **Lines 59–89:** each operation is a pair of lambdas: `whole(b)` for a block inside the range (tags and sum only) and `part(b, from, to)` for a partial block (push, then cells).
+- The default $B = \lfloor\sqrt{n}\rfloor$; the second constructor argument overrides it (the test runs every $B$ from 1 to $n+1$).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/sqrt-decomposition/rangeupdatesandsums.cpp" mark="87-110" />
+
+- **Lines 87–110:** read the array, build `SqrtRange`, and map the three operation types to its three methods. Line 100 converts the judge's 1-based inclusive $[a, b]$ to the 0-based half-open $[a - 1, b)$ once, right after reading.
+- The struct above `main` is the template's, unchanged.
+- Time: at most 2236 steps per update and 1342 per sum; memory about 3.2 MB ([How Far It Scales](#how-far-it-scales)).
+
+## Common Mistakes
+
+Every mistake comes with a small input that exposes it.
+
+**1. Assign keeps the add tag.**
+
+```cpp
+[&](int b) { is_set[b] = 1, setv[b] = x, sum[b] = x * len(b); }   // WRONG: add[b] survives
+```
+
+Test: `10 3`, `3 1 4 1 5 9 2 6 5 3`, `1 1 10 2`, `2 1 10 1`, `3 5 5`: correct `1`, buggy `3` ([counterexample](#counterexample-an-assign-that-keeps-the-add-tag)). Fix: `add[b] = 0` whenever a set tag is placed.
+
+**2. Changing cells of a tagged block without a push.**
+
+```cpp
+[&](int b, int from, int to) { for (int i = from; i < to; ++i) sum[b] += x - a[i], a[i] = x; }   // WRONG: no push(b)
+```
+
+Test: the worked example. After `set 4 10 1` the cells of b1 not in the range lose the `+2`, and `sum 0 8` is wrong. Fix: `push(b)` before every partial update.
+
+**3. Counting a one-block range twice.**
+
+```cpp
+part(bl, l, hi(bl)); for (...) whole(b); part(br, lo(br), r);   // WRONG when bl == br
+```
+
+Test: example array, `sum 4 6`: correct 14, buggy 29 (cells 4, 5, then cells 3, 4, 5 again). Fix: `if (bl == br) { part(bl, l, r); return; }` first.
+
+**4. The last block is assumed full.**
+
+```cpp
+int hi(int b) const { return (b + 1) * B; }   // WRONG: the last block can be shorter
+```
+
+Test: $n = 10$, $B = 3$: block 3 is only cell 9, but the buggy `hi` reads cells 10 and 11 (out of bounds, the sanitizer reports it) and `len` is 3, so a whole-block add adds $3x$ to the sum. Fix: `min(n, (b + 1) * B)`.
+
+**5. Forgetting the input conversion.**
+
+```cpp
+cin >> type >> a >> b;
+s.range_sum(a, b);   // WRONG: a and b are still 1-based inclusive
+```
+
+Test: the sample. The output is `6 8 10` instead of `7 11 15`: every range is shifted one cell to the right and loses its first cell. Fix: `--a;` right after reading (line 100), and only there.
+
+**6. `int` sums.** The values reach $2 \cdot 10^{11}$ and range sums $4 \cdot 10^{16}$; `x * len(b)` with `int` overflows at $2^{31}$. Test: edge case 6 of the generator (sums $4.2 \cdot 10^{12}$). Fix: `long long` for cells, sums, tags and `x`.
+
+## Generate Tests And Compare
+
+A block structure passes the sample with any block size and even with some tag bugs, because the sample is tiny. Compare it with a plain array.
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is in
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps only what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Range Updates and Sums (motivating) | a plain array, every operation cell by cell: $O(n)$ each | 7 (listed below) |
+
+<CodeFromFile path="solutions/data-structures/sqrt-decomposition/rangeupdatesandsums.gen.cpp" mark="11-18" />
+
+The highlighted lines list the edge cases: $n = 1$; the worked example; a set tag then an add tag on one block, then one cell read; an add tag then a set tag;
+a range that covers exactly one block; large sums; ranges in the short last block. Small tests have $n \le 12$ (so $B$ is 1, 2 or 3) and half of the
+ranges long, so whole blocks get tags; max tests have $n = q = 2 \cdot 10^5$ in four shapes: random, full-range operations, ranges that start and end inside
+blocks, and set / add / sum in turn.
+
+<CodeFromFile path="solutions/data-structures/sqrt-decomposition/rangeupdatesandsums.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh rangeupdatesandsums 500` in `solutions/data-structures/sqrt-decomposition` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/sqrt-decomposition --max 3` from the repository root.
+
+**What the kit caught.** With bugs injected on purpose it caught an assign that keeps the add tag ([mistake 1](#common-mistakes); edge case 4) and a partial assign
+without a push ([mistake 2](#common-mistakes); edge case 2, the worked example). The first version of the generator missed mistake 1: its "add then set" case used a
+range inside one block, which always takes the partial path. Whole-block tags only appear when a range spans at least three blocks.
+
+**When a block test fails,** print the block size, then for every block its range, sum and tags, and the true values next to the plain array after
+every operation. The first operation after which they differ points at the faulty branch (whole or partial, add or set).
+
+**Edge-case checklist for block structures:**
+
+- $n = 1$, $B = 1$ and $B = n$ (one block);
+- a range inside one block, a range of exactly one block, a range over two adjacent blocks with no whole block between;
+- the short last block;
+- each order of tags on one block: add then set, set then add, set then set, then a read of one cell;
+- the largest sums (`long long`).
+
+The generator covers all of them; $B = 1$ and $B = n$ are in the template's own test (`templates/data-structures/sqrt-decomposition.test.cpp`).
+
+## Going Deeper
+
+Everything above is the core: blocks, tags and the balance. This layer collects the other uses of "split at $\sqrt{\ }$": simpler block structures,
+rebuilding a static structure in batches, thresholds on a parameter, heavy and light vertices, blocks with sorted copies or jumps, and where Mo's
+algorithm and the sqrt tree fit.
+
+## Variants
+
+### Point Update, Range Query
+
+CSES [1648 Dynamic Range Sum Queries](https://cses.fi/problemset/task/1648) and [1649 Dynamic Range Minimum Queries](https://cses.fi/problemset/task/1649) need no tags at all:
+a point update changes one cell and recomputes its block's summary ($O(1)$ for a sum, $O(B)$ for a minimum), a range query reads two partial blocks
+and the whole-block summaries. The VNOJ problem [sqrt_a](https://oj.vnoi.info/problem/sqrt_a) is the same idea.
+
+```cpp
+void update(int i, long long v) { blk[i / B] += v - a[i]; a[i] = v; }   // sum version
+long long query(int l, int r) {             // same visit shape as the template
+    long long s = 0;
+    for (int i = l; i <= r; )
+        if (i % B == 0 && i + B - 1 <= r) s += blk[i / B], i += B;   // whole block
+        else s += a[i++];                                           // loose cell
+    return s;
+}
+```
+
+**Trap:** for a minimum, a point update must recompute the whole block's minimum when the old value was the minimum; `blk = min(blk, v)` is only right when values decrease.
+
+### Range Add, Point Query
+
+CSES [1651 Range Update Queries](https://cses.fi/problemset/task/1651): only the add tag, and a point query is `a[i] + add[i / B]`. No push is ever needed
+because nobody reads a whole block's sum. A [Fenwick tree](../fenwick-tree/) over the difference array does the same in $O(\log n)$.
+
+### Rebuild Every K Operations
+
+Keep a **static** structure that is fast to query (prefix sums), and a short list of changes since it was last built. A query answers from the static
+structure and then corrects for every pending change; when the list reaches $K$ entries, apply them and rebuild in $O(n)$. Cost $O(q(n/K + K))$, smallest at
+$K = \sqrt{n}$: about $2 \cdot 10^5 \times (448 + 447) \approx 1.8 \cdot 10^8$ for CSES 1648.
+
+```cpp
+// base[] is the array the prefix sums pre[] were built from; cur[] holds the current values
+long long query(int l, int r) {
+    long long s = pre[r + 1] - pre[l];
+    for (int k : pending) if (l <= k && k <= r) s += cur[k] - base[k];
+    return s;
+}
+```
+
+The same pattern works when the static structure is much richer than prefix sums: a BFS from all marked vertices (CF [342E Xenia and Tree](https://codeforces.com/problemset/problem/342/E):
+rebuild distances after every $\sqrt{q}$ new red vertices, answer a query as $\min$(stored distance, distance to each pending red vertex by LCA)).
+
+**Trap:** the same position updated twice while pending. Store it in `pending` only once (a `seen` flag) and correct with `cur[k] - base[k]`; correcting
+each pending entry against `base` separately counts the first change twice.
+
+### Thresholds On A Parameter
+
+When a query has a parameter $k$ (a step, a modulus) and the work is about $n/k$, small $k$ is expensive and large $k$ is cheap. Precompute or cache answers
+for $k \le \sqrt{n}$ and brute-force $k \gt \sqrt{n}$:
+
+- CF [1207F Remainder Problem](https://codeforces.com/problemset/problem/1207/F): `add y to a[x]` and "sum of $a_i$ with $i \bmod x = y$". Keep `small[x][y]` for $x \le 707$
+  ($\approx \sqrt{5 \cdot 10^5}$), update all 707 tables per add; for $x \gt 707$ loop over $y, y + x, \dots$ ($\lt 707$ terms).
+- CF [797E Array Queries](https://codeforces.com/problemset/problem/797/E): for $k \le \sqrt{n}$ a DP table per $k$, otherwise simulate (fewer than $\sqrt{n}$ jumps).
+
+**Trap:** the threshold must balance the two sides of **this** problem; with $n = 5 \cdot 10^5$ and $q = 5 \cdot 10^5$ a threshold of 100 or 5000 is several times slower.
+
+### Heavy And Light By Degree
+
+In a graph with $m$ edges, call a vertex **heavy** if its degree exceeds $\sqrt{m}$. There are at most $2m/\sqrt{m} = 2\sqrt{m}$ heavy vertices
+(at $m = 2 \cdot 10^5$: threshold 447, at most 894 heavy). Light vertices are handled by scanning their neighbours ($\le \sqrt{m}$); heavy vertices keep a
+precomputed answer that every update pushes into. Example: "add $x$ to vertex $v$" and "sum of the neighbours of $v$": an update scans the heavy neighbours of $v$
+(at most $2\sqrt{m}$) and adds $x$ to their stored answers; a query on a light vertex scans its neighbours, on a heavy one returns the stored answer. The same split
+counts triangles in $O(m\sqrt{m})$, and CF [1468M Similar Sets](https://codeforces.com/problemset/problem/1468/M) splits sets by size instead of degree.
+
+**Trap:** the bound counts degrees, not vertices: a star with $n - 1$ edges has one heavy vertex and every other vertex light.
+
+### Sorted Blocks
+
+Keep a sorted copy of each block. "How many values in $[l, r)$ are less than $x$" is a binary search per whole block plus a scan of the loose cells,
+$O(\sqrt{n} \log n)$; a point update re-sorts one block (or moves one element in $O(B)$). CF [785E Anton and Permutation](https://codeforces.com/problemset/problem/785/E) counts
+inversions under swaps this way. Choose $B \approx \sqrt{n \log n}$ to balance the binary searches against the scan.
+
+### Blocks With Jumps
+
+CF [13E Holes](https://codeforces.com/problemset/problem/13/E): a ball at hole $i$ jumps to $i + a_i$ until it leaves the row; holes change their power. This is a
+[functional graph](../../graphs/functional-graphs/) whose edges change. For each hole store the number of jumps to leave its **block** and the last hole inside the block
+(computed right to left within the block); a query walks block to block ($\le n/B$ steps), an update recomputes one block ($O(B)$).
+
+### Mo's Algorithm And The Sqrt Tree
+
+- **Mo's algorithm** sorts offline range queries into blocks of $\sqrt{n}$ by left end, so a two-pointer window moves $O((n + q)\sqrt{n})$ steps in total. It is a separate
+  technique with its own page: [Mo's Algorithm](../mos-algorithm/).
+- **Sqrt tree** (reading): blocks of size $\sqrt{n}$, inside them blocks of size $n^{1/4}$, and so on, with prefix and suffix answers at every level. It answers any
+  associative range query in $O(1)$ after $O(n \log \log n)$ preprocessing. See [cp-algorithms: Sqrt Tree](https://cp-algorithms.com/data_structures/sqrt-tree.html).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| range add / assign + range sum, $n, q \le 2 \cdot 10^5$ | `SqrtRange` (or a lazy segment tree if the limit is tight) |
+| point update + range sum / min | plain blocks, or a Fenwick / segment tree |
+| range add + point query | add tags only, or a Fenwick tree on the differences |
+| the static structure is easy, updates are rare or batched | rebuild every $\sqrt{q}$ operations |
+| a query parameter $k$ makes the work $n/k$ | threshold at $\sqrt{n}$ |
+| a graph query depends on the degree | heavy / light vertices |
+| "count less than $x$ in a range" with updates | sorted blocks |
+| offline range queries, no updates | [Mo's Algorithm](../mos-algorithm/) |
+
+For the situations where this page is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Block size from the operation mix.** If updates cost $4B$ and queries $2B$ (as here), $B$ between $\sqrt{n/4}$ and $\sqrt{n/2}$ is slightly faster than $\sqrt{n}$; measure before tuning.
+- **A compile-time block size** (`const int B = 450`) lets the compiler turn `i / B` into a multiplication; useful when the loops are hot.
+- **Skip the push when only the add tag is present.** A partial add can work directly on `a[i]` because `add` is applied on top; only a set tag forces the push. The template always pushes, which is simpler and only $O(B)$.
+- **No division in inner loops.** Loop over block indices and cell ranges; do not compute `value(i)` with `i / B` per cell in a hot loop.
+- **Memory.** Block arrays are only $O(\sqrt{n})$; the cells dominate. A sorted copy per block doubles the cell memory.
+
+## Connections And History
+
+- **Segment trees.** A segment tree is a hierarchy of blocks (sizes $1, 2, 4, \dots$); sqrt decomposition is the same idea with just two levels.
+  The lazy tags here are the same as the ones of the [Lazy Segment Tree](../lazy-segment-tree/): add composes with add, assign overrides add.
+- **Fenwick trees.** For a single invertible operation (sum) with point updates, the [Fenwick Tree](../fenwick-tree/) is shorter and faster.
+- **Offline tricks.** [Mo's Algorithm](../mos-algorithm/) and the [offline tricks](../offline-tricks/) page reorder queries; rebuild-every-$K$ batches updates.
+- **Functional graphs.** Blocks with jumps (CF 13E) are a [functional graph](../../graphs/functional-graphs/) with updates, where binary lifting cannot be rebuilt each time.
+- **History.** Splitting into $\sqrt{n}$ pieces is folklore in competitive programming. The sqrt tree is described on cp-algorithms; Mo's algorithm is named after Mo Tao, who popularised it in Chinese training.
+
+## Check Yourself
+
+1. With $n = 10^5$ and $B = 300$, how many blocks are there, and how many cells does the last one have?
+
+<Hint title="Answer">
+$\lceil 10^5 / 300 \rceil = 334$ blocks; the first 333 hold $99\,900$ cells, so the last one has 100.
+</Hint>
+
+2. **Find the bug.** `void range_add(int l, int r, long long x) { for (int b = l / B; b <= (r - 1) / B; ++b) add[b] += x; }`
+
+<Hint title="Answer">
+It tags the partial blocks at the ends as if they were whole, so cells outside $[l, r)$ get $x$ too, and it never updates `sum[b]`. Partial blocks must be changed cell by cell (after a push), and every change must fix the block sum.
+</Hint>
+
+3. **Does the invariant still hold?** You add a third tag `mul` (multiply every cell) and apply it as `value = (set ? setv : a[i]) * mul + add`. What must "multiply a whole block by $y$" do to `add`?
+
+<Hint title="Answer">
+Multiplying $(v \cdot \text{mul} + \text{add})$ by $y$ gives $v \cdot (\text{mul} \cdot y) + \text{add} \cdot y$: both `mul` and `add` are multiplied by $y$, and `sum` too. Forgetting `add *= y` breaks (I) exactly as the counterexample did.
+</Hint>
+
+4. With $n = 10^6$, how much memory do the cells take as `long long`, and how many steps does one sum cost with $B = 1000$?
+
+<Hint title="Answer">
+$8 \cdot 10^6$ bytes (8 MB); at most $2 \cdot 1000 + 1000 = 3000$ steps per sum.
+</Hint>
+
+5. **Which statement fits?** For each, say "sqrt decomposition" (which form) or name a better tool.
+
+   - (a) Point updates and range sums, $n, q = 10^6$, 1 s.
+   - (b) Range assign and range sum, $n, q = 10^5$, 2 s.
+   - (c) Queries "number of distinct values in $a[l..r]$", no updates, $n, q = 2 \cdot 10^5$.
+   - (d) Add to one position; sum of $a_i$ over $i \equiv y \pmod x$.
+   - (e) A static array, many range minimum queries.
+
+<Hint title="Answer">
+(a) [Fenwick Tree](../fenwick-tree/): $O(\log n)$ and tiny. (b) Sqrt decomposition with tags (or a lazy segment tree). (c) Offline, no updates: [Mo's Algorithm](../mos-algorithm/).
+(d) A threshold on $x$ ([Thresholds On A Parameter](#thresholds-on-a-parameter)). (e) [Sparse Table](../sparse-table/): $O(1)$ per query.
+</Hint>
+
+6. (Going Deeper) In rebuild-every-$K$, why is $K = \sqrt{n}$ the right batch size for CSES 1648, and what changes if queries are ten times more frequent than updates?
+
+<Hint title="Answer">
+Total cost $\approx (\text{updates}/K) \cdot n + \text{queries} \cdot K$. With equal counts, $K = \sqrt{n}$. With ten times more queries, $K = \sqrt{n/10}$: shorter lists, more frequent rebuilds.
+</Hint>
+
+## Practice Ladder
+
+Each note says which section the problem practises. Codeforces problems carry their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Range Updates and Sums', url: 'https://cses.fi/problemset/task/1735', note: 'motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Range Update Queries', url: 'https://cses.fi/problemset/task/1651', note: 'add tags only, point query a[i] + add[i / B] (Range Add, Point Query)' },
+		{ judge: 'CSES', name: 'Dynamic Range Sum Queries', url: 'https://cses.fi/problemset/task/1648', note: 'point update, range sum by blocks, or rebuild every √n updates (Point Update, Range Query; Rebuild Every K Operations)' },
+		{ judge: 'VNOJ', name: 'sqrt_a - Point update, range query', url: 'https://oj.vnoi.info/problem/sqrt_a', verified: false, note: 'from the VNOI Wiki article "Chia Căn Phần I": point update and range query by blocks; read the statement on VNOJ first' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '797E - Array Queries', url: 'https://codeforces.com/problemset/problem/797/E', rating: 2000, note: 'threshold on k: a DP table for small k, simulation for large k (Thresholds On A Parameter)' },
+		{ judge: 'Codeforces', name: '1207F - Remainder Problem', url: 'https://codeforces.com/problemset/problem/1207/F', rating: 2100, note: 'threshold on the modulus: tables small[x][y] for x ≤ √n (Thresholds On A Parameter)' },
+		{ judge: 'Codeforces', name: '103D - Time to Raid Cowavans', url: 'https://codeforces.com/problemset/problem/103/D', rating: 2100, note: 'threshold on the step, offline by step to fit memory' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '785E - Anton and Permutation', url: 'https://codeforces.com/problemset/problem/785/E', rating: 2200, note: 'sorted blocks: count smaller values in a range under swaps (Sorted Blocks)' },
+		{ judge: 'Codeforces', name: '1468M - Similar Sets', url: 'https://codeforces.com/problemset/problem/1468/M', rating: 2300, note: 'heavy and light sets by size (Heavy And Light By Degree)' },
+		{ judge: 'Codeforces', name: '342E - Xenia and Tree', url: 'https://codeforces.com/problemset/problem/342/E', rating: 2400, note: 'rebuild BFS distances every √q red vertices (Rebuild Every K Operations)' },
+		{ judge: 'Codeforces', name: '13E - Holes', url: 'https://codeforces.com/problemset/problem/13/E', rating: 2700, note: 'blocks with jumps: jumps to leave the block, rebuilt per update (Blocks With Jumps)' },
+	]}
+/>
+
+For *Range Update Queries*:
+
+<Hint n={1}>
+A query reads one value, so no block sum is needed. What does a whole block need to remember?
+</Hint>
+
+<Hint n={2}>
+Only `add[b]`. An update tags whole blocks and changes loose cells; a query prints `a[k] + add[k / B]`.
+</Hint>
+
+For *Remainder Problem*:
+
+<Hint n={1}>
+For a modulus $x$, the positions $y, y + x, y + 2x, \dots$ number fewer than $5 \cdot 10^5 / x$. When is looping over them too slow?
+</Hint>
+
+<Hint n={2}>
+For $x \le 707$ keep `small[x][y]` (the answer) and update all 707 tables on every add ($O(\sqrt{n})$); for $x \gt 707$ loop over the positions (fewer than 707). Both sides cost $O(\sqrt{n})$.
+</Hint>
+
+For *Holes*:
+
+<Hint n={1}>
+From hole $i$, how many jumps until the ball leaves $i$'s block, and where is it just before? Compute that for every hole of a block from right to left.
+</Hint>
+
+<Hint n={2}>
+A query follows these block exits ($\le n/B$ of them) and adds the counts; an update recomputes only the block of the changed hole ($O(B)$).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Sqrt decomposition: contest checklist">
+
+**Core ideas:**
+
+- Blocks of $B \approx \sqrt{n}$: a range is at most two partial blocks plus whole blocks, so $O(B + n/B) = O(\sqrt{n})$ per operation ([balance](#the-balance-choosing-the-block-size)).
+- Whole blocks get a summary and lazy tags; partial blocks are pushed and changed cell by cell.
+- Tags: value $= (\text{set} ? \text{setv} : a[i]) + \text{add}$; assign clears add ([invariant](#the-invariant)).
+- The same split elsewhere: rebuild every $\sqrt{q}$ operations, thresholds on a parameter, heavy / light by degree.
+
+**Recognise it:** range updates of two kinds, "for every $x$" with work $n/x$, degree-dependent graph queries, $n, q \le 2 \cdot 10^5$ with a generous limit.
+
+**Code to remember:**
+
+```cpp
+int bl = l / B, br = (r - 1) / B;   // [l, r) half-open, l < r
+if (bl == br) { part(bl, l, r); return; }
+part(bl, l, hi(bl));
+for (int b = bl + 1; b < br; ++b) whole(b);
+part(br, lo(br), r);
+```
+
+**Before you submit:**
+
+- assign clears the add tag ([mistake 1](#common-mistakes)); push before partial updates ([mistake 2](#common-mistakes));
+- a one-block range handled once ([mistake 3](#common-mistakes)); the short last block ([mistake 4](#common-mistakes));
+- the input converted once to `[a - 1, b)` ([mistake 5](#common-mistakes)); `long long` everywhere ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare) with $B = 1$ and $B = n$.
+
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$: about $q \cdot (4\sqrt{n} + \sqrt{n}) \approx 4.5 \cdot 10^8$ simple steps at worst, 1.6 MB; $n, q = 10^6$: use a segment tree.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Read Range Updates and Sums; students give the brute force and its cost.
+2. (10 min) Draw the example array in blocks of 3 on the board. Students find which cells and blocks `sum 1 8` needs.
+3. (10 min) "Can we add to a whole block without touching it?" Introduce the add tag, then the set tag, and the question "what if a set comes after an add?".
+4. (10 min) Visualizer: the worked example, then the guided exercise 2 (B = 1, 10, 3) and the balance table.
+5. (10 min) Students write `range_sum` and `range_add` with blocks; check on the sample.
+
+**Homework:** Range Update Queries, Dynamic Range Sum Queries, the full motivating problem.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The invariant and its proof; the counterexample (assign keeps add), and why long queries do not see it.
+7. (15 min) Rebuild every $\sqrt{q}$ and thresholds on a parameter (Remainder Problem).
+8. (10 min) Heavy and light by degree, with the neighbour-sum example.
+9. (10 min) Stress test: inject mistake 2 and run the kit live.
+
+**Board example:** $a = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]$, $B = 3$, the five operations of the worked example.
+
+**Discussion questions:** "Why not blocks of size 10 for $n = 2 \cdot 10^5$?", "Which is cheaper to fix: a whole block or a partial one?", "What must an assign do to an earlier add?"
+
+**Common student mistakes:** Common Mistakes 1 (assign keeps add), 2 (no push), 3 (one-block range counted twice), and integer overflow.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- [CP-Algorithms: Sqrt Decomposition](https://cp-algorithms.com/data_structures/sqrt_decomposition.html): blocks, range queries and updates, Mo's algorithm.
+- [USACO Guide: Square Root Decomposition](https://usaco.guide/plat/sqrt) (Platinum): blocks, batching, heavy / light by size.
+- [VNOI Wiki: Chia Căn Phần I](https://wiki.vnoi.info/algo/data-structures/sqrt-decomposition-I-new) and [Chia căn II](https://wiki.vnoi.info/algo/data-structures/sqrt-decomposition-II-new): blocks, rebuilds, thresholds, with VNOJ problems.
+- [CP-Algorithms: Sqrt Tree](https://cp-algorithms.com/data_structures/sqrt-tree.html): $O(1)$ queries after $O(n \log \log n)$ preprocessing (reading).
+
+**In this repo:**
+
+- Template: [sqrt-decomposition.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/sqrt-decomposition.cpp) and its stress test.
+- [Range Updates and Sums note](../../../practice/ladders/data-structures/sqrt-decomposition/rangeupdatesandsums/), [Sqrt decomposition practice ladder](../../../practice/ladders/data-structures/sqrt-decomposition/).
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Fenwick Tree](../fenwick-tree/) (the $O(\log n)$ tool for sums), then [Mo's Algorithm](../mos-algorithm/) (blocks over queries instead of cells) and the [Lazy Segment Tree](../lazy-segment-tree/) (the same tags in $O(\log n)$).

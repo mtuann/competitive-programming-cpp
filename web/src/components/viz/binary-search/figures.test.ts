@@ -113,3 +113,9 @@ describe('binary search figures (the numbers printed on the page)', () => {
 		expect([m[0], m[1], m[2], m[3]]).toEqual(['range', 'range', 'range', 'muted']);
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		expect(8 * 2e5).toBe(1_600_000); // Factory Machines: vector<long long>, 1.6 MB
+	});
+});

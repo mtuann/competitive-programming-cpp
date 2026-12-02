@@ -4,6 +4,8 @@
 // Exposes: one queue-based shortest-path skeleton with dist and parent arrays.
 // Complexity: O(n + m).
 // Main trap: slipping weighted edges into the same loop and trusting level order anyway.
+// Demo input: n m, then m undirected edges "u v" (0-based), then the source.
+// Demo output: dist[0..n-1] on one line (-1 = unreachable), parent[0..n-1] on the next.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/bfs-dfs/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/bfs-dfs/messageroute/
@@ -15,16 +17,19 @@
 using namespace std;
 
 int main() {
-    vector<vector<int>> graph = {
-        {1, 2},
-        {0, 3},
-        {0, 3},
-        {1, 2, 4},
-        {3}
-    };
+    int vertices, edges;
+    cin >> vertices >> edges;
+    vector<vector<int>> graph(vertices);
+    for (int i = 0; i < edges; ++i) {
+        int a, b;
+        cin >> a >> b;
+        graph[a].push_back(b);
+        graph[b].push_back(a);
+    }
+    int source;
+    cin >> source;
 
     int n = static_cast<int>(graph.size());
-    int source = 0;
     vector<int> dist(n, -1), parent(n, -1);
     queue<int> q;
 
@@ -44,6 +49,7 @@ int main() {
         }
     }
 
-    cout << dist[4] << '\n';
+    for (int v = 0; v < n; ++v) cout << dist[v] << (v + 1 < n ? ' ' : '\n');
+    for (int v = 0; v < n; ++v) cout << parent[v] << (v + 1 < n ? ' ' : '\n');
     return 0;
 }

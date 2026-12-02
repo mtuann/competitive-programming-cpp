@@ -113,3 +113,9 @@ describe('two pointers figures (the numbers printed on the page)', () => {
 		expect(twoEndRows([1, 3, 2], 4).some((r) => r.action === 'found')).toBe(false);
 	});
 });
+
+describe('memory at the real limits (How Far It Scales)', () => {
+	it('bytes printed on the page', () => {
+		expect(8 * 2e5).toBe(1_600_000); // motivating problem: vector<long long>, 1.6 MB
+	});
+});
