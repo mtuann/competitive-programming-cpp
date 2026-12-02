@@ -24,17 +24,17 @@ export function workedSteps() {
 	return {
 		steps: steps.length,
 		opStarts,
-		/** op 1 (sum 1 8): the whole-block step. */
+		/** op 1 (sum 1 7): the whole-block step. */
 		sum1Whole: after(0, 'wholeSum'),
 		sum1Result: after(0, 'result'),
-		/** op 2 (add 1 8 2): the whole-block step (b1 gets the tag +2). */
+		/** op 2 (add 1 7 2): the whole-block step (b1 gets the tag +2). */
 		addWhole: after(1, 'wholeAdd'),
-		/** op 3 (set 4 10 1): push of b1, then the whole-block step on b2. */
+		/** op 3 (set 4 9 1): push of b1, then the whole-block step on b2. */
 		setPush: after(2, 'push'),
 		setWhole: after(2, 'wholeSet'),
-		/** op 4 (add 1 10 3): b2 now has a set tag and an add tag. */
+		/** op 4 (add 1 9 3): b2 now has a set tag and an add tag. */
 		add2Whole: after(3, 'wholeAdd'),
-		/** op 5 (sum 0 8): b2 is read through its tags, then the result. */
+		/** op 5 (sum 0 7): b2 is read through its tags, then the result. */
 		sum2SetPart: after(4, 'partSum.set'),
 		sum2Result: after(4, 'result'),
 		answers,
@@ -48,7 +48,7 @@ export function workedSteps() {
 /** The block layout of the example before any operation (B = floor(sqrt(10)) = 3, last block ragged). */
 export function layout() {
 	const m = new SqrtModel(EXAMPLE_A);
-	return { B: m.B, nb: m.nb, sums: [...m.sum], blocks: Array.from({ length: m.nb }, (_, b) => [m.lo(b), m.hi(b) - 1]) };
+	return { B: m.B, nb: m.nb, sums: [...m.sum], blocks: Array.from({ length: m.nb }, (_, b) => [m.lo(b), m.hi(b)]) };
 }
 
 /** The cost of one operation as a function of B at n = 2e5: the balance table of the page. */
@@ -105,10 +105,10 @@ export function scaling() {
 
 /** Counterexample: a whole-block set that forgets to clear the add tag. */
 export const BUG_OPS: Op[] = [
-	{ type: 'add', l: 0, r: 10, x: 2 },
-	{ type: 'set', l: 0, r: 10, x: 1 },
-	{ type: 'sum', l: 4, r: 5, x: 0 },
-	{ type: 'sum', l: 0, r: 10, x: 0 },
+	{ type: 'add', l: 0, r: 9, x: 2 },
+	{ type: 'set', l: 0, r: 9, x: 1 },
+	{ type: 'sum', l: 4, r: 4, x: 0 },
+	{ type: 'sum', l: 0, r: 9, x: 0 },
 ];
 
 export function counterexample(lang: Lang) {
@@ -133,9 +133,9 @@ export function counterexample(lang: Lang) {
 export function doubleCount() {
 	const m = new SqrtModel(EXAMPLE_A);
 	const l = 4;
-	const r = 6;
+	const r = 5;
 	const right = m.apply({ type: 'sum', l, r, x: 0 })!;
-	// buggy: part(bl, l, hi(bl)) and part(br, lo(br), r) with bl == br
+	// buggy: part(bl, l, hi(bl)) and part(br, lo(br), r) with bl == br (inclusive parts)
 	const b = m.block(l);
 	const wrong = m.partSum(b, l, m.hi(b)) + m.partSum(b, m.lo(b), r);
 	return { l, r, right, wrong };
@@ -144,14 +144,14 @@ export function doubleCount() {
 /** Guided exercise answers. */
 export function exercise() {
 	const m1 = new SqrtModel(EXAMPLE_A);
-	const one = m1.apply({ type: 'sum', l: 2, r: 10, x: 0 })!;
+	const one = m1.apply({ type: 'sum', l: 2, r: 9, x: 0 })!;
 	const m2 = new SqrtModel(EXAMPLE_A, 1);
-	const B1 = collect(sqrtRun({ a: EXAMPLE_A, B: 1, ops: [{ type: 'sum', l: 0, r: 10, x: 0 }] }, 'en')).at(-2)!;
-	const Bn = collect(sqrtRun({ a: EXAMPLE_A, B: 10, ops: [{ type: 'sum', l: 0, r: 10, x: 0 }] }, 'en')).at(-2)!;
-	const B3 = collect(sqrtRun({ a: EXAMPLE_A, B: 3, ops: [{ type: 'sum', l: 0, r: 10, x: 0 }] }, 'en')).at(-2)!;
+	const B1 = collect(sqrtRun({ a: EXAMPLE_A, B: 1, ops: [{ type: 'sum', l: 0, r: 9, x: 0 }] }, 'en')).at(-2)!;
+	const Bn = collect(sqrtRun({ a: EXAMPLE_A, B: 10, ops: [{ type: 'sum', l: 0, r: 9, x: 0 }] }, 'en')).at(-2)!;
+	const B3 = collect(sqrtRun({ a: EXAMPLE_A, B: 3, ops: [{ type: 'sum', l: 0, r: 9, x: 0 }] }, 'en')).at(-2)!;
 	const m3 = new SqrtModel(EXAMPLE_A);
-	m3.apply({ type: 'set', l: 0, r: 10, x: 4 });
-	m3.apply({ type: 'add', l: 0, r: 10, x: 1 });
+	m3.apply({ type: 'set', l: 0, r: 9, x: 4 });
+	m3.apply({ type: 'add', l: 0, r: 9, x: 1 });
 	const tags = [0, 1, 2, 3].map((b) => ({ isSet: m3.isSet[b], setv: m3.setv[b], add: m3.add[b], sum: m3.sum[b] }));
 	return {
 		one,

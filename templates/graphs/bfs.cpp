@@ -1,6 +1,6 @@
 // Template: BFS
 // Signal: unweighted shortest path or layer exploration on a graph/grid.
-// Assumes: every edge has equal unit cost and the first visit gives optimal distance.
+// Assumes: every edge has equal unit cost and the first visit gives optimal distance; vertices are 0-based, 0..n-1.
 // Exposes: one queue-based shortest-path skeleton with dist and parent arrays.
 // Complexity: O(n + m).
 // Main trap: slipping weighted edges into the same loop and trusting level order anyway.

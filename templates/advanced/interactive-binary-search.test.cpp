@@ -15,14 +15,14 @@ int main() {
     mt19937_64 rng(2026);
     auto rnd = [&](long long lo, long long hi) { return lo + (long long)(rng() % (unsigned long long)(hi - lo + 1)); };
 
-    // 1. first_true on random thresholds: right answer, at most ceil(log2(len)) calls.
+    // 1. first_true on random thresholds in (l, r]: right answer, at most ceil(log2(r - l)) calls, never on l or r.
     for (int round = 0; round < 20000; ++round) {
-        int lo = (int)rnd(-50, 50), hi = lo + (int)rnd(0, 300);
-        int threshold = (int)rnd(lo, hi);
+        int l = (int)rnd(-50, 50), r = l + 1 + (int)rnd(0, 300);
+        int threshold = (int)rnd(l + 1, r);
         int calls = 0;
-        int got = first_true(lo, hi, [&](int m) { ++calls; return m >= threshold; });
+        int got = first_true(l, r, [&](int m) { ++calls; assert(l < m && m < r); return m >= threshold; });
         assert(got == threshold);
-        assert(calls <= ceil_log2(hi - lo + 1));
+        assert(calls <= ceil_log2(r - l));
     }
 
     // 2. CF 1520F1 against an in-process judge: hidden 0/1 array, sum queries, budget 20.
@@ -36,7 +36,7 @@ int main() {
         int k = (int)rnd(1, zeros);
         int queries = 0;
         auto judge = [&](int l, int r) { ++queries; assert(1 <= l && l <= r && r <= n); return pre[r] - pre[l - 1]; };
-        int got = first_true(1, n, [&](int m) { return m - judge(1, m) >= k; });
+        int got = first_true(0, n, [&](int m) { return m - judge(1, m) >= k; });
         int want = 0;
         for (int i = 1, seen = 0; i <= n; ++i) if (a[i] == 0 && ++seen == k) { want = i; break; }
         assert(got == want);
@@ -55,7 +55,7 @@ int main() {
             clo = max(clo, m + 1);
             return false;
         };
-        int got = first_true(1, n, adaptive);
+        int got = first_true(0, n, adaptive);
         assert(clo == chi && got == clo);  // the judge was forced to a single candidate
         assert(questions == ceil_log2(n));
     }

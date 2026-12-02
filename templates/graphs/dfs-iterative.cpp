@@ -1,6 +1,6 @@
 // Template: iterative DFS
 // Signal: traversal or component discovery is needed, but recursion depth may be risky.
-// Assumes: stack order is acceptable and distance layers are not the proof-critical object.
+// Assumes: stack order is acceptable and distance layers are not the proof-critical object; vertices are 0-based, 0..n-1.
 // Exposes: one explicit stack traversal skeleton plus visited/order arrays.
 //          Neighbours are pushed in reverse, so `order` is the same preorder as a recursive DFS.
 // Complexity: O(n + m) time; the stack may hold up to m entries (a vertex can be pushed once per edge).

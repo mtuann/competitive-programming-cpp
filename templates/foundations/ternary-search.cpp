@@ -1,7 +1,7 @@
 // Template: ternary search for the minimum of a unimodal function
 // Signal: f falls, then rises (or is convex), and you want its smallest value; the domain is huge.
-// Assumes (integer versions): f is convex on [lo, hi] (f(x+1) - f(x) never decreases), or strictly
-//          unimodal (strictly decreasing, then strictly increasing). Plateaus away from the minimum break it.
+// Assumes (integer versions): inclusive value domain [lo, hi] (both ends are candidates); f is convex
+//          (f(x+1) - f(x) never decreases) or strictly unimodal. Plateaus away from the minimum break it.
 // Exposes:
 //   ternary_min(lo, hi, f)        integer x in [lo, hi] with the smallest f(x); about 2 log_{3/2}(hi - lo) calls
 //   slope_min(lo, hi, f)          the same answer (the leftmost minimum) by a binary search on f(x) <= f(x + 1);
@@ -39,7 +39,7 @@ long long ternary_min(long long lo, long long hi, F f) {
 
 template <class F>
 long long slope_min(long long lo, long long hi, F f) {
-    long long l = lo - 1, r = hi;  // l: f still falls after l; r: f no longer falls after r
+    long long l = lo - 1, r = hi;  // first_true idiom on is_good(x) = f(x) <= f(x + 1): l bad, r good, answer in (l, r]
     while (r - l > 1) {
         long long mid = l + (r - l) / 2;
         if (f(mid) <= f(mid + 1)) {

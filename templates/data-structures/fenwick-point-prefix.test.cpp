@@ -11,20 +11,21 @@ int main() {
     for (int round = 0; round < 300; ++round) {
         int n = 1 + rng() % 40;
         Fenwick fw(n);
-        vector<long long> a(n + 1, 0);
+        vector<long long> a(n, 0);  // 0-based, like the public API
         for (int op = 0; op < 200; ++op) {
             if (rng() % 2) {
-                int i = 1 + rng() % n;
+                int i = rng() % n;
                 long long d = (long long)(rng() % 2001) - 1000;
                 fw.add(i, d);
                 a[i] += d;
             } else {
-                int l = 1 + rng() % n, r = 1 + rng() % n;
+                int l = rng() % n, r = rng() % n;
                 if (l > r) swap(l, r);
                 long long brute = 0;
                 for (int k = l; k <= r; ++k) brute += a[k];
                 assert(fw.sum_range(l, r) == brute);
                 assert(fw.sum_prefix(r) - fw.sum_prefix(l - 1) == brute);
+                if (l == 0) assert(fw.sum_prefix(-1) == 0);
             }
         }
     }

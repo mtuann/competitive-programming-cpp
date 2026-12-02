@@ -1,6 +1,6 @@
 // Template: sparse table RMQ
 // Signal: static range minimum query.
-// Assumes: the operation is minimum, the array is immutable, and queries are inclusive in this wrapper.
+// Assumes: the operation is minimum, the array is immutable; 0-based indices, inclusive query [l, r] with l <= r.
 // Exposes: SparseTable with query(l, r) over inclusive indices.
 // Complexity: O(n log n) build, O(1) query, O(n log n) memory.
 // Main trap: using the same two-block trick for non-idempotent operations like sum.

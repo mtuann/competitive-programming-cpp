@@ -1,7 +1,7 @@
 // Template: difference array (offline range add, then one rebuild)
 // Use for many range additions when you only need the array after all of them.
 // Signal: "add x to every a[i] with l <= i <= r", many times, then print / scan the final array.
-// Assumes: 0-based a[0..n-1]; diff[i] = a[i] - a[i-1] with a[-1] = 0; diff[n] is a spare cell.
+// Assumes: 0-based a[0..n-1], inclusive ranges [l, r]; diff[i] = a[i] - a[i-1] with a[-1] = 0; diff[n] is a spare cell.
 // Exposes: DifferenceArray with range_add(l, r, x) (0-based, inclusive; l = r + 1 does nothing)
 //          and build(), which returns a[0..n-1] = prefix sums of diff.
 // Complexity: O(1) per range_add, O(n) per build, O(n) memory.

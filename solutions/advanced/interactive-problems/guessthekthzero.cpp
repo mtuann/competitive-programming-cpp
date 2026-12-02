@@ -23,16 +23,16 @@ long long ask(int l, int r) {
 
 void answer(int x) { cout << "! " << x << endl; }
 
-// Smallest m in [lo, hi] with pred(m) true, for a monotone pred (false ... false true ... true) with pred(hi) true.
-// pred is called at most ceil(log2(hi - lo + 1)) times, never on hi itself (pred(hi) is assumed true).
+// Same idiom as the Binary Search template: l is bad, r is good, the first true m is in (l, r]; monotone pred.
+// pred is called only strictly inside (l, r), at most ceil(log2(r - l)) times; l and r may be virtual (never asked).
 template <class Pred>
-int first_true(int lo, int hi, Pred pred) {
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (pred(mid)) hi = mid;
-        else lo = mid + 1;
+int first_true(int l, int r, Pred pred) {
+    while (r - l > 1) {
+        int mid = l + (r - l) / 2;
+        if (pred(mid)) r = mid;
+        else l = mid;
     }
-    return lo;
+    return r;
 }
 
 int main() {
@@ -42,7 +42,7 @@ int main() {
         int k;
         cin >> k;
         // zeros in [1, m] = m - (sum of [1, m]); the k-th zero is the first m with at least k zeros.
-        int pos = first_true(1, n, [&](int m) { return m - ask(1, m) >= k; });
+        int pos = first_true(0, n, [&](int m) { return m - ask(1, m) >= k; });  // 0: virtual bad, n: good
         answer(pos);
     }
     return 0;

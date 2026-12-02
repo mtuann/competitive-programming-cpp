@@ -1,7 +1,7 @@
 // Template: two pointers / variable-size sliding window
 // Signal: the right end r scans forward; the left end l only moves forward to repair the window.
-// Assumes: every a[i] >= 0 and limit >= 0 (then extending never lowers the sum, shrinking never
-//          raises it, and the empty window a[r+1..r] is always valid, so l never passes r + 1).
+// Assumes: 0-based a[0..n-1], inclusive window a[l..r]; every a[i] >= 0 and limit >= 0 (then extending never
+//          lowers the sum, shrinking never raises it, and the empty window a[r+1..r] is valid, so l never passes r + 1).
 // Exposes: one variable-window loop with l, r, current_sum, and best.
 // Complexity: O(n) time (l and r each move at most n times), O(n) memory for the input.
 // Main trap: using the same loop when negative values break monotonicity (it can return a wrong answer).

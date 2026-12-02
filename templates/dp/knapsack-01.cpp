@@ -6,7 +6,7 @@
 // Exposes: knapsack_table (full table + reconstruct, for printing the chosen items),
 //   knapsack_01 (1D, capacity loop DOWNWARD: each item at most once),
 //   knapsack_unbounded (1D, capacity loop UPWARD: each item any number of times).
-// Assumes: weights >= 1; W small enough for an array of W + 1 values (time O(n * W) is pseudo-polynomial).
+// Assumes: weights >= 1, W + 1 values fit in memory; items 0-based (w[0..n-1]); table row i = the first i items, so item i of the recurrence is w[i - 1], v[i - 1].
 // Complexity: O(n * W) time; O(W) memory for the 1D loops, O((n + 1) * (W + 1)) for the table.
 // Main trap: the loop direction IS the item rule; an upward loop in 0/1 takes the same item again.
 // Links:

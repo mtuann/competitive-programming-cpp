@@ -180,12 +180,12 @@ describe('dsu visualizer model', () => {
 describe('how far it scales: memory and recursion', () => {
 	it('prints the bytes and depths of the page', () => {
 		const rc = scaleNumbers(100000);
-		expect(rc.bytes).toBe(800008);
+		expect(rc.bytes).toBe(800000);
 		expect(rc.percentOfLimit).toBeLessThan(0.31);
 		expect(rc.percentOfLimit).toBeGreaterThan(0.29);
 		expect(rc.depth).toBe(16);
 		expect(rc.calls).toBe(17);
-		expect(scaleNumbers(10_000_000).bytes).toBe(80000008);
+		expect(scaleNumbers(10_000_000).bytes).toBe(80000000);
 		expect(scaleNumbers(1_000_000).calls).toBe(20);
 	});
 });

@@ -1,6 +1,6 @@
 // Template: modular arithmetic helpers
 // Signal: answer "modulo 1e9+7", powers a^e, division under a prime modulus, or products modulo a 64-bit m.
-// Assumes: MOD is prime (mod_inv uses Fermat); e >= 0; 0^0 = 1. mul_mod / pow_mod: 1 <= m < 2^63, GCC/Clang __int128.
+// Assumes: MOD is prime (mod_inv uses Fermat); e >= 0; 0^0 = 1. mul_mod / pow_mod: 1 <= m < 2^63, GCC/Clang __int128; no arrays or ranges.
 // Exposes: norm(x), mod_pow(a, e), mod_inv(a) under the fixed MOD; mul_mod(a, b, m), pow_mod(a, e, m) for any m.
 // Complexity: O(log e) for the powers, O(log MOD) for mod_inv.
 // Main trap: copying the helpers into a composite-modulus problem and trusting Fermat anyway

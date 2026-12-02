@@ -2,7 +2,7 @@
 // Signal: first smaller / greater boundary in one linear scan where domination
 // is permanent.
 // Assumes: each answer is decided once, equal-value tie policy is explicit, and
-// later elements never resurrect a popped candidate.
+// later elements never resurrect a popped candidate; 0-based indices, -1 means "none".
 // Exposes: nearest_smaller_left(a) returning the previous strictly smaller index
 // for each position, or -1 when none exists.
 // Complexity: O(n) total because every index is pushed once and popped once.

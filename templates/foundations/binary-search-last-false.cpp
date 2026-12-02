@@ -1,7 +1,7 @@
 // Template: binary search last false
 // Signal: monotone predicate, want the last bad answer
 //         (e.g. maximum feasible x: call it with is_good(x) = !feasible(x)).
-// Assumes:
+// Assumes: integer domain; on a 0-based array a[0..n-1] call last_false(-1, n, ...) (returns -1 if none is bad):
 // - l is bad
 // - r is good
 // - answer is in [l, r)

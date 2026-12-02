@@ -12,43 +12,37 @@
 
 using namespace std;
 
-struct Fenwick {
+struct Fenwick {  // public API 0-based (same as the template); the tree inside is 1-based
     int n;
     vector<long long> bit;
 
-    explicit Fenwick(int n_) : n(n_), bit(n_ + 2, 0) {}
+    explicit Fenwick(int n_) : n(n_), bit(n_ + 1, 0) {}
 
-    void add(int idx, long long value) {
-        while (idx <= n) {
-            bit[idx] += value;
-            idx += idx & -idx;
-        }
+    void add(int idx, long long value) {  // a[idx] += value, idx 0-based
+        for (++idx; idx <= n; idx += idx & -idx) bit[idx] += value;
     }
 
-    void range_add(int left, int right, long long value) {
+    void range_add(int left, int right, long long value) {  // a[left..right] += value, 0-based inclusive
         if (left > right || value == 0) return;
         add(left, value);
-        add(right + 1, -value);
+        if (right + 1 < n) add(right + 1, -value);
     }
 
-    long long point_query(int idx) const {
+    long long point_query(int idx) const {  // a[idx] = prefix sum of the differences up to idx
         long long result = 0;
-        while (idx > 0) {
-            result += bit[idx];
-            idx -= idx & -idx;
-        }
+        for (++idx; idx > 0; idx -= idx & -idx) result += bit[idx];
         return result;
     }
 };
 
-static int next_pos(int pos, int n) {
-    return (pos == n ? 1 : pos + 1);
+static int next_pos(int pos, int n) {  // cells 0..n-1 on a circle
+    return (pos + 1) % n;
 }
 
 static long long solve_one_start(const vector<int>& initial, int start) {
-    const int n = static_cast<int>(initial.size()) - 1;
+    const int n = static_cast<int>(initial.size());
     Fenwick bit(n);
-    vector<long long> delta(n + 1, 0);
+    vector<long long> delta(n, 0);
 
     auto get_value = [&](int pos) -> long long {
         return initial[pos] + delta[pos] + bit.point_query(pos);
@@ -64,17 +58,16 @@ static long long solve_one_start(const vector<int>& initial, int start) {
         long long full = stones / n;
         int rem = static_cast<int>(stones % n);
 
-        if (full > 0) bit.range_add(1, n, full);
+        if (full > 0) bit.range_add(0, n - 1, full);
         if (rem == 0) return;
 
-        int left = pos + 1;
-        if (left > n) left -= n;
+        int left = (pos + 1) % n;
         int right = left + rem - 1;
-        if (right <= n) {
+        if (right < n) {
             bit.range_add(left, right, 1);
         } else {
-            bit.range_add(left, n, 1);
-            bit.range_add(1, right - n, 1);
+            bit.range_add(left, n - 1, 1);
+            bit.range_add(0, right - n, 1);
         }
     };
 
@@ -85,7 +78,7 @@ static long long solve_one_start(const vector<int>& initial, int start) {
         long long stones = zero_cell(pos);
         circular_add(pos, stones);
 
-        int last = static_cast<int>((pos - 1 + stones % n) % n) + 1;
+        int last = static_cast<int>((pos + stones % n) % n);
         int empty = next_pos(last, n);
 
         if (get_value(empty) > 0) {
@@ -112,16 +105,17 @@ int main() {
     int n;
     cin >> n;
 
-    vector<int> initial(n + 1);
-    for (int i = 1; i <= n; ++i) cin >> initial[i];
+    vector<int> initial(n);  // cells 0..n-1
+    for (int &x : initial) cin >> x;
 
     const long long unknown = numeric_limits<long long>::min();
-    vector<long long> cache(n + 1, unknown);
+    vector<long long> cache(n, unknown);
 
     while (true) {
         int start;
         cin >> start;
         if (start == 0) break;
+        --start;  // 1-based cell -> 0-based, once
 
         if (cache[start] == unknown) {
             cache[start] = solve_one_start(initial, start);

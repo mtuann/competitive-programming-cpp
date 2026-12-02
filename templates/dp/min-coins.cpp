@@ -1,6 +1,6 @@
 // Template: the first DP, two ways - fewest coins with total exactly x (each coin value unlimited).
-// Signal: brute-force recursion calls the same subproblem many times; the answer for x depends only on
-//   smaller totals x - c.
+// Signal: brute-force recursion calls the same subproblem many times; the answer for x depends only on smaller totals x - c.
+// Assumes: coin values >= 1, stored 0-based in a vector; memo / dp are indexed by the total x itself, 0..X inclusive (X + 1 cells).
 // State: best(x) = fewest coins whose values add up to exactly x (INF if impossible).
 // Recurrence: best(0) = 0; best(x) = 1 + min over coins c <= x of best(x - c) (the last coin is c).
 // Exposes: best (top-down, memoized recursion) and min_coins_table (bottom-up, increasing x).

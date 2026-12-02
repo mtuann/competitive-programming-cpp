@@ -1,7 +1,7 @@
 // Template: prefix sum 2D
 // Use when a grid is static and you need many rectangle sums or rectangle counts.
 // Signal: many static rectangle queries on a fixed grid, no updates between them.
-// Assumes: 0-based grid g[0..n-1][0..m-1];
+// Assumes: 0-based grid g[0..n-1][0..m-1], inclusive rectangles rows [r1, r2] x columns [c1, c2];
 //   pref[x][y] = sum of g[i][j] over 0 <= i < x, 0 <= j < y (row 0 and column 0 of pref are 0).
 // Exposes: PrefixSum2D with sum(r1, c1, r2, c2) = sum over rows r1..r2 and columns c1..c2
 //   (0-based, inclusive on both ends).

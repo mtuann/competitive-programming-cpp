@@ -1,6 +1,6 @@
 // Template: monotonic deque minimum
 // Signal: sliding minimum or DP over a forward-only moving interval.
-// Assumes: expired indices leave forever and dominance is by value then recency.
+// Assumes: expired indices leave forever and dominance is by value then recency; 0-based indices, window of length k ending at i = inclusive [i - k + 1, i].
 // Exposes: MonotonicMinDeque with push(idx, value), expire(min_idx), get_min().
 // Complexity: amortized O(1) per push/expire, O(1) to read the minimum.
 // Main trap: using it when the valid set is not a contiguous forward-moving window.

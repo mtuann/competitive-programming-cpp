@@ -35,8 +35,9 @@ export interface Round {
 	reply: number;
 	zeros: number;
 	yes: boolean;
-	lo: number;
-	hi: number;
+	/** After the reply: l is bad (or the virtual 0), r is good, the k-th zero is in (l, r]. */
+	l: number;
+	r: number;
 }
 
 /** Plays the solution against a fixed judge: every query, the judge's reply, the range after it. */
@@ -45,20 +46,20 @@ export function play(bits: number[], k: number) {
 	const pre = [0];
 	for (const b of bits) pre.push(pre[pre.length - 1] + b);
 	const rounds: Round[] = [];
-	let lo = 1;
-	let hi = n;
-	while (lo < hi) {
-		const m = lo + Math.floor((hi - lo) / 2);
+	let l = 0; // virtual bad: positions are 1..n
+	let r = n; // good: the k-th zero exists
+	while (r - l > 1) {
+		const m = l + Math.floor((r - l) / 2);
 		const reply = pre[m];
 		const zeros = m - reply;
 		const yes = zeros >= k;
-		if (yes) hi = m;
-		else lo = m + 1;
-		rounds.push({ m, reply, zeros, yes, lo, hi });
+		if (yes) r = m;
+		else l = m;
+		rounds.push({ m, reply, zeros, yes, l, r });
 	}
 	let want = -1;
 	for (let i = 1, seen = 0; i <= n; i++) if (bits[i - 1] === 0 && ++seen === k) want = i;
-	return { rounds, answer: lo, want, n };
+	return { rounds, answer: r, want, n };
 }
 
 const text = {
@@ -94,30 +95,28 @@ export const iaLines = {
 	read: lineOf(IA_CODE, 'cin >> k;'),
 	ask: lineOf(IA_CODE, 'cout << "? "'),
 	reply: lineOf(IA_CODE, 'if (!(cin >> reply)'),
-	yes: lineOf(IA_CODE, 'if (pred(mid)) hi = mid;'),
-	no: lineOf(IA_CODE, 'else lo = mid + 1;'),
+	yes: lineOf(IA_CODE, 'if (pred(mid)) r = mid;'),
+	no: lineOf(IA_CODE, 'else l = mid;'),
 	answer: lineOf(IA_CODE, 'answer(pos);'),
 };
 
-function frame(bits: number[], k: number, lang: Lang, s: { rounds: Round[]; lo: number; hi: number; m?: number; reply?: number; done?: boolean }): ApFrame {
+function frame(bits: number[], k: number, lang: Lang, s: { rounds: Round[]; l: number; r: number; m?: number; reply?: number; done?: boolean }): ApFrame {
 	const t = text[lang];
 	const n = bits.length;
 	const hiddenMarks: Record<number, Mark | undefined> = {};
 	bits.forEach((b, i) => (hiddenMarks[i] = b === 0 ? 'visited' : undefined));
 	const candMarks: Record<number, Mark | undefined> = {};
-	for (let i = 1; i <= n; i++) candMarks[i - 1] = i >= s.lo && i <= s.hi ? 'candidate' : 'muted';
-	if (s.done) candMarks[s.lo - 1] = 'done';
+	for (let i = 1; i <= n; i++) candMarks[i - 1] = i > s.l && i <= s.r ? 'candidate' : 'muted';
+	if (s.done) candMarks[s.r - 1] = 'done';
 	const pointers = s.done
-		? [{ at: s.lo - 1, label: '!', mark: 'done' as Mark }]
-		: s.lo === s.hi
-			? [{ at: s.lo - 1, label: 'lo = hi' }]
-			: [
-					{ at: s.lo - 1, label: 'lo' },
-					{ at: s.hi - 1, label: 'hi' },
-					...(s.m !== undefined ? [{ at: s.m - 1, label: 'mid', mark: 'active' as Mark }] : []),
-				];
+		? [{ at: s.r - 1, label: '!', mark: 'done' as Mark }]
+		: [
+				...(s.l >= 1 ? [{ at: s.l - 1, label: 'l' }] : []),
+				{ at: s.r - 1, label: 'r' },
+				...(s.m !== undefined ? [{ at: s.m - 1, label: 'mid', mark: 'active' as Mark }] : []),
+			];
 	const chips: Chip[] = s.rounds.map((r, i) => ({ text: `? 1 ${r.m}`, sub: `→ ${r.reply}`, mark: i === s.rounds.length - 1 && s.m !== undefined ? 'active' : undefined }));
-	if (s.done) chips.push({ text: `! ${s.lo}`, mark: 'done' });
+	if (s.done) chips.push({ text: `! ${s.r}`, mark: 'done' });
 	const stats: Stat[] = [
 		{ label: 'n', value: n },
 		{ label: 'k', value: k },
@@ -150,31 +149,31 @@ function frame(bits: number[], k: number, lang: Lang, s: { rounds: Round[]; lo: 
 export function* kthRun({ bits, k }: KthInput, lang: Lang): Generator<Step<ApFrame>> {
 	const n = bits.length;
 	const { rounds, answer, want } = play(bits, k);
-	yield { state: frame(bits, k, lang, { rounds: [], lo: 1, hi: n }), line: iaLines.read, msg: 'init', vars: { n, k }, args: { n, k, max: ceilLog2(n) } };
-	let lo = 1;
-	let hi = n;
+	yield { state: frame(bits, k, lang, { rounds: [], l: 0, r: n }), line: iaLines.read, msg: 'init', vars: { n, k }, args: { n, k, max: ceilLog2(n) } };
+	let l = 0;
+	let r = n;
 	for (let i = 0; i < rounds.length; i++) {
-		const r = rounds[i];
+		const rd = rounds[i];
 		const done = rounds.slice(0, i + 1);
 		yield {
-			state: frame(bits, k, lang, { rounds: done, lo, hi, m: r.m, reply: r.reply }),
+			state: frame(bits, k, lang, { rounds: done, l, r, m: rd.m, reply: rd.reply }),
 			line: iaLines.reply,
 			msg: 'ask',
-			vars: { lo, hi, mid: r.m, reply: r.reply },
-			args: { m: r.m, reply: r.reply, q: i + 1 },
+			vars: { l, r, mid: rd.m, reply: rd.reply },
+			args: { m: rd.m, reply: rd.reply, q: i + 1 },
 		};
-		lo = r.lo;
-		hi = r.hi;
+		l = rd.l;
+		r = rd.r;
 		yield {
-			state: frame(bits, k, lang, { rounds: done, lo, hi }),
-			line: r.yes ? iaLines.yes : iaLines.no,
-			msg: r.yes ? 'yes' : 'no',
-			vars: { lo, hi },
-			args: { m: r.m, zeros: r.zeros, k, lo, hi, left: hi - lo + 1 },
+			state: frame(bits, k, lang, { rounds: done, l, r }),
+			line: rd.yes ? iaLines.yes : iaLines.no,
+			msg: rd.yes ? 'yes' : 'no',
+			vars: { l, r },
+			args: { m: rd.m, zeros: rd.zeros, k, l, r, left: r - l },
 		};
 	}
 	yield {
-		state: frame(bits, k, lang, { rounds, lo: answer, hi: answer, done: true }),
+		state: frame(bits, k, lang, { rounds, l: answer - 1, r: answer, done: true }),
 		line: iaLines.answer,
 		msg: answer === want ? 'answer' : 'wrong',
 		vars: { pos: answer },
@@ -184,18 +183,18 @@ export function* kthRun({ bits, k }: KthInput, lang: Lang): Generator<Step<ApFra
 
 export const iaMessages: Messages = {
 	en: {
-		init: 'The judge sends n = {n} and k = {k}; the array stays hidden. The k-th zero can be anywhere in [1, {n}]: binary search needs at most ⌈log2 n⌉ = {max} queries.',
+		init: 'The judge sends n = {n} and k = {k}; the array stays hidden. Start with l = 0 (a virtual bad position) and r = {n} (good: the k-th zero exists): the k-th zero is in (0, {n}], and binary search needs at most ⌈log2 n⌉ = {max} queries.',
 		ask: 'Query {q}: print "? 1 {m}" and flush. The judge replies {reply}, the number of ones in a[1..{m}].',
-		yes: '[1, {m}] holds {zeros} zeros ≥ k = {k}: the k-th zero is at {m} or before. Keep [{lo}, {hi}] ({left} left).',
-		no: '[1, {m}] holds only {zeros} zeros < k = {k}: the k-th zero is after {m}. Keep [{lo}, {hi}] ({left} left).',
+		yes: '[1, {m}] holds {zeros} zeros ≥ k = {k}: the k-th zero is at {m} or before. r = {m}, keep ({l}, {r}] ({left} left).',
+		no: '[1, {m}] holds only {zeros} zeros < k = {k}: the k-th zero is after {m}. l = {m}, keep ({l}, {r}] ({left} left).',
 		answer: 'One position left: print "! {x}". {q} queries used (at most {max}, budget {budget}). Accepted.',
 		wrong: 'One position left: print "! {x}", but that is not the k-th zero.',
 	},
 	vi: {
-		init: 'Trình chấm gửi n = {n} và k = {k}; mảng vẫn bị giấu. Số 0 thứ k có thể ở bất kỳ đâu trong [1, {n}]: tìm kiếm nhị phân cần nhiều nhất ⌈log2 n⌉ = {max} truy vấn.',
+		init: 'Trình chấm gửi n = {n} và k = {k}; mảng vẫn bị giấu. Bắt đầu với l = 0 (một vị trí xấu ảo) và r = {n} (tốt: số 0 thứ k tồn tại): số 0 thứ k nằm trong (0, {n}], và tìm kiếm nhị phân cần nhiều nhất ⌈log2 n⌉ = {max} truy vấn.',
 		ask: 'Truy vấn {q}: in "? 1 {m}" và flush. Trình chấm trả lời {reply}, số chữ số 1 trong a[1..{m}].',
-		yes: '[1, {m}] có {zeros} số 0 ≥ k = {k}: số 0 thứ k nằm tại {m} hoặc trước đó. Giữ [{lo}, {hi}] (còn {left} vị trí).',
-		no: '[1, {m}] chỉ có {zeros} số 0 < k = {k}: số 0 thứ k nằm sau {m}. Giữ [{lo}, {hi}] (còn {left} vị trí).',
+		yes: '[1, {m}] có {zeros} số 0 ≥ k = {k}: số 0 thứ k nằm tại {m} hoặc trước đó. r = {m}, giữ ({l}, {r}] (còn {left} vị trí).',
+		no: '[1, {m}] chỉ có {zeros} số 0 < k = {k}: số 0 thứ k nằm sau {m}. l = {m}, giữ ({l}, {r}] (còn {left} vị trí).',
 		answer: 'Chỉ còn một vị trí: in "! {x}". Đã dùng {q} truy vấn (nhiều nhất {max}, giới hạn {budget}). Accepted.',
 		wrong: 'Chỉ còn một vị trí: in "! {x}", nhưng đó không phải số 0 thứ k.',
 	},

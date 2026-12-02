@@ -8,7 +8,7 @@ import { balance, counterexample, doubleCount, exercise, layout, scaling, worked
 function randomOps(rand: () => number, n: number, count: number): Op[] {
 	return Array.from({ length: count }, () => {
 		const l = Math.floor(rand() * n);
-		const r = l + 1 + Math.floor(rand() * (n - l)); // half-open [l, r), r <= n
+		const r = l + Math.floor(rand() * (n - l)); // inclusive [l, r], r < n
 		const type = (['add', 'set', 'sum'] as const)[Math.floor(rand() * 3)];
 		return { type, l, r, x: Math.floor(rand() * 21) - 10 };
 	});
@@ -121,7 +121,7 @@ describe('numbers printed on the page', () => {
 		expect(counterexample('vi').frame.rows.length).toBe(3);
 	});
 	it('double count of a one-block range', () => {
-		expect(doubleCount()).toEqual({ l: 4, r: 6, right: 14, wrong: 29 });
+		expect(doubleCount()).toEqual({ l: 4, r: 5, right: 14, wrong: 29 });
 	});
 	it('guided exercise answers', () => {
 		const e = exercise();

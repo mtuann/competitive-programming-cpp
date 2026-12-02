@@ -7,11 +7,11 @@ import { deeperNumbers, exampleNumbers, exampleSteps, kthDescent, linearBuild, l
 
 /** Brute force: plain array, sums by loops. Returns the answers of the sum operations. */
 function brute(input: FwInput): number[] {
-	const a = [0, ...input.a];
+	const a = [...input.a]; // 0-based, like the public API
 	const out: number[] = [];
 	const sum = (l: number, r: number) => a.slice(l, r + 1).reduce((x, y) => x + y, 0);
 	for (const o of input.ops) {
-		if (o.kind === 'prefix') out.push(sum(1, o.r));
+		if (o.kind === 'prefix') out.push(sum(0, o.r));
 		else if (o.kind === 'range') out.push(sum(o.l, o.r));
 		else if (o.kind === 'add') a[o.i] += o.d;
 		else a[o.i] = o.u;
@@ -27,9 +27,9 @@ describe('fenwick visualizer model', () => {
 			{ a: Array(17).fill('1').join(' '), ops: '?1' },
 			{ a: '1 2 x', ops: '?1' },
 			{ a: '1 200', ops: '?1' },
-			{ a: '1 2 3', ops: '?4' },
+			{ a: '1 2 3', ops: '?3' },
 			{ a: '1 2 3', ops: '?3..2' },
-			{ a: '1 2 3', ops: '0+1' },
+			{ a: '1 2 3', ops: '3+1' },
 			{ a: '1 2 3', ops: '1+100' },
 			{ a: '1 2 3', ops: '1*2' },
 			{ a: '1 2 3', ops: Array(9).fill('?1').join(' ') },
@@ -47,7 +47,7 @@ describe('fenwick visualizer model', () => {
 		const rnd = seeded(7);
 		for (let t = 0; t < 300; t++) {
 			const input = fenwickDemo.random(rnd);
-			if (t % 3 === 0) input.ops.push({ kind: 'set', i: 1, u: 5 }, { kind: 'range', l: 1, r: input.a.length });
+			if (t % 3 === 0) input.ops.push({ kind: 'set', i: 0, u: 5 }, { kind: 'range', l: 0, r: input.a.length - 1 }, { kind: 'prefix', r: 0 });
 			const steps = collect(fenwickSteps(input));
 			const answers = steps.filter((s) => s.msg === 'q.done' || s.msg === 'r.done').map((s) => Number(s.args!.result));
 			expect(answers).toEqual(brute(input));
@@ -137,13 +137,22 @@ describe('fenwick visualizer model', () => {
 		// task 3: ?16 on 16 ones walks one block; ?15 walks four
 		expect(queryPath(16)).toEqual([16]);
 		expect(queryPath(15)).toEqual([15, 14, 12, 8]);
-		// task 4: add at 1 on n = 16 climbs 1, 2, 4, 8, 16
+		// task 4: add(0, ·) on n = 16 climbs tree positions 1, 2, 4, 8, 16; set a[8] climbs 9, 10, 12, 16
 		expect(updatePath(1, 16)).toEqual([1, 2, 4, 8, 16]);
 		expect(updatePath(9, 16)).toEqual([9, 10, 12, 16]);
-		const s = run({ a: Array(16).fill(1), ops: [{ kind: 'set', i: 9, u: 5 }, { kind: 'range', l: 9, r: 12 }] });
+		const s = run({ a: Array(16).fill(1), ops: [{ kind: 'set', i: 8, u: 5 }, { kind: 'range', l: 8, r: 11 }] });
+		expect(s.find((x) => x.msg === 'u.done')!.args!.path).toBe('9, 10, 12, 16');
+		// task 3: ?15 and ?14 (0-based) walk from tree positions 16 and 15
+		const t3 = run({ a: Array(16).fill(1), ops: [{ kind: 'prefix', r: 15 }, { kind: 'prefix', r: 14 }] }).filter((x) => x.msg === 'q.done');
+		expect(t3.map((x) => x.args!.count)).toEqual([1, 4]);
+		expect(t3.map((x) => x.args!.result)).toEqual([16, 15]);
 		expect(s.find((x) => x.msg === 'set')!.args!.d).toBe(4);
 		expect(s.find((x) => x.msg === 'r.done')!.args!.result).toBe(8);
 		expect(EXAMPLE.ops).toHaveLength(4);
+		// range with l = 0 subtracts sum_prefix(-1) = 0
+		const z = run({ a: [4, 5], ops: [{ kind: 'range', l: 0, r: 1 }] });
+		expect(z.find((x) => x.msg === 'q.zero')!.args!.r).toBe(-1);
+		expect(z.find((x) => x.msg === 'r.done')!.args!.result).toBe(9);
 	});
 });
 

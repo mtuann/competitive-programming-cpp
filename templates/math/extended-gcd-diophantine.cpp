@@ -1,6 +1,6 @@
 // Template: extended gcd and Diophantine
 // Signal: need Bezout coefficients, one inverse under composite modulus, or solve ax + by = c.
-// Assumes: |a|, |b| <= about 1e9 for c up to 1e9 (x0 * (c / g) must fit in long long); one witness is enough.
+// Assumes: |a|, |b| <= about 1e9 for c up to 1e9 (x0 * (c / g) must fit in long long); one witness is enough; no arrays or ranges.
 // Exposes: ext_gcd(a, b, x, y), find_any_diophantine(a, b, c, x, y, g), shift_solution, inverse_mod(a, m).
 // Complexity: O(log(min(|a|, |b|))).
 // Main trap: assuming every solvable equation has the returned witness in the desired sign/range already.

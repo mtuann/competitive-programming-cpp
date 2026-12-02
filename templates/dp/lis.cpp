@@ -1,6 +1,6 @@
 // Template: longest increasing subsequence (LIS), three ways.
-// Signal: "longest (strictly) increasing subsequence", "remove the fewest elements so the rest is sorted",
-//   "keep the original order" and n up to 2e5 - 5e5.
+// Signal: "longest (strictly) increasing subsequence", "remove the fewest elements so the rest is sorted", "keep the original order", n up to 5e5.
+// Assumes: a is 0-based; dp[i] and the returned indices are 0-based positions in a; tails[k] is for length k + 1; no ranges.
 // Exposes:
 //   lis_quadratic(a)       dp[i] = length of the longest increasing subsequence ending at a[i]; O(n^2).
 //   lis_length(a, strict)  the LIS length with the tails array and lower_bound; O(n log n).

@@ -13,11 +13,11 @@ const T = {
 	en: {
 		query: 'query',
 		len: 'length n + 1',
-		inPrefR: 'counted in pref[r]',
+		inPrefR: 'counted in pref[r + 1]',
 		inPrefL: 'counted in pref[l] (subtracted)',
 		left: 'what is left: the answer',
 		both: 'in both prefixes: cancels',
-		only: 'only in pref[r]: a[l..r−1]',
+		only: 'only in pref[r + 1]: a[l..r]',
 		after: 'after r: in neither',
 		rem: 'remainder',
 		alone: 'alone',
@@ -34,11 +34,11 @@ const T = {
 	vi: {
 		query: 'truy vấn',
 		len: 'độ dài n + 1',
-		inPrefR: 'được tính trong pref[r]',
+		inPrefR: 'được tính trong pref[r + 1]',
 		inPrefL: 'được tính trong pref[l] (bị trừ đi)',
 		left: 'phần còn lại: đáp án',
 		both: 'nằm trong cả hai tiền tố: triệt tiêu',
-		only: 'chỉ nằm trong pref[r]: a[l..r−1]',
+		only: 'chỉ nằm trong pref[r + 1]: a[l..r]',
 		after: 'sau r: không thuộc tiền tố nào',
 		rem: 'số dư',
 		alone: 'đứng một mình',
@@ -60,15 +60,15 @@ const fill = (from: number, to: number, mark: Mark, into: Marks = {}): Marks => 
 };
 const sum = (a: number[], l: number, r: number) => a.slice(l, r + 1).reduce((s, x) => s + x, 0);
 
-/** Overview: the whole mechanism on a symbolic array, sum of a[l..r-1] = pref[r] - pref[l]. */
-export function overview(lang: Lang, n = 8, l = 2, r = 6) {
+/** Overview: the whole mechanism on a symbolic array, sum of a[l..r] = pref[r + 1] - pref[l] (0-based, inclusive). */
+export function overview(lang: Lang, n = 8, l = 2, r = 5) {
 	const t = T[lang];
 	return {
 		strip: {
 			values: Array.from({ length: n }, (_, i) => `a${String(i).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[Number(d)])}`),
-			marks: fill(r, n - 1, 'muted', fill(l, r - 1, 'done', fill(0, l - 1, 'bad'))),
-			bracket: [0, r - 1] as [number, number],
-			bracketLabel: `pref[r] = pref[${r}]`,
+			marks: fill(r + 1, n - 1, 'muted', fill(l, r, 'done', fill(0, l - 1, 'bad'))),
+			bracket: [0, r] as [number, number],
+			bracketLabel: `pref[r + 1] = pref[${r + 1}]`,
 			pointers: [
 				{ at: l, label: `l = ${l}` },
 				{ at: r, label: `r = ${r}` },
@@ -83,14 +83,14 @@ export function overview(lang: Lang, n = 8, l = 2, r = 6) {
 	};
 }
 
-/** The worked example's query [l, r) highlighted on the array. */
-export function querySetup(lang: Lang, a = EXAMPLE_A, l = 2, r = 6) {
-	const parts = a.slice(l, r).join(' + ');
+/** The worked example's query sum(l, r) = a[l..r] (0-based, inclusive) highlighted on the array. */
+export function querySetup(lang: Lang, a = EXAMPLE_A, l = 2, r = 5) {
+	const parts = a.slice(l, r + 1).join(' + ');
 	return {
 		values: a,
-		marks: fill(l, r - 1, 'range'),
-		bracket: [l, r - 1] as [number, number],
-		bracketLabel: `${T[lang].query} [${l}, ${r}): ${parts} = ${sum(a, l, r - 1)}`,
+		marks: fill(l, r, 'range'),
+		bracket: [l, r] as [number, number],
+		bracketLabel: `${T[lang].query} sum(${l}, ${r}): ${parts} = ${sum(a, l, r)}`,
 		title: 'a',
 	};
 }
@@ -129,19 +129,19 @@ export function buildRows(a = EXAMPLE_A) {
 	return a.map((x, i) => ({ i, ai: x, before: pref[i], after: pref[i + 1] }));
 }
 
-/** The query [l, r) as pref[r] (visited), pref[l] (bad, subtracted) and the result (done). */
-export function queryParts(lang: Lang, a = EXAMPLE_A, l = 2, r = 6) {
+/** The query sum(l, r) = a[l..r] as pref[r + 1] (visited), pref[l] (bad, subtracted) and the result (done). */
+export function queryParts(lang: Lang, a = EXAMPLE_A, l = 2, r = 5) {
 	const t = T[lang];
 	const pref = prefixSums(a);
-	const result = fill(r, a.length - 1, 'muted', fill(l, r - 1, 'done', fill(0, l - 1, 'muted')));
+	const result = fill(r + 1, a.length - 1, 'muted', fill(l, r, 'done', fill(0, l - 1, 'muted')));
 	return {
-		prefR: { values: a, marks: fill(0, r - 1, 'visited'), bracket: [0, r - 1] as [number, number], bracketLabel: `pref[${r}] = ${pref[r]}`, title: 'a' },
+		prefR: { values: a, marks: fill(0, r, 'visited'), bracket: [0, r] as [number, number], bracketLabel: `pref[${r + 1}] = ${pref[r + 1]}`, title: 'a' },
 		prefL: { values: a, marks: fill(0, l - 1, 'bad'), bracket: [0, l - 1] as [number, number], bracketLabel: `pref[${l}] = ${pref[l]}`, title: 'a' },
 		result: {
 			values: a,
 			marks: result,
-			bracket: [l, r - 1] as [number, number],
-			bracketLabel: `pref[${r}] − pref[${l}] = ${pref[r]} − ${pref[l]} = ${pref[r] - pref[l]}`,
+			bracket: [l, r] as [number, number],
+			bracketLabel: `pref[${r + 1}] − pref[${l}] = ${pref[r + 1]} − ${pref[l]} = ${pref[r + 1] - pref[l]}`,
 			title: 'a',
 		},
 		legend: [

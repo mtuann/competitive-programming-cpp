@@ -5,10 +5,10 @@
 // forever (Idleness limit exceeded). Reading cin flushes cout only while cin is tied to cout: the usual fast-IO
 // line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. A reply of -1 means your last query was invalid or over the budget: exit at
 // once, or the judge's next line is read as data and the verdict becomes a misleading Wrong Answer.
-// Assumes: positions are the judge's 1-based inclusive ones (the protocol fixes them); first_true searches the inclusive [lo, hi] (justified: the answer is always inside).
+// Assumes: positions are the judge's 1-based inclusive ones (the protocol fixes them, so they are not converted); first_true uses the Binary Search idiom: l bad, r good, answer in (l, r]; for positions 1..n call first_true(0, n, pred) (0 is a virtual bad).
 // Usage:
 //   long long s = ask(l, r);                                    // prints "? l r", flushes, reads the reply
-//   int x = first_true(lo, hi, [&](int m) { return ...; });     // <= ceil(log2(hi - lo + 1)) predicate calls
+//   int x = first_true(l, r, [&](int m) { return ...; });       // <= ceil(log2(r - l)) predicate calls
 //   answer(x);                                                  // prints "! x", flushes
 // main solves Codeforces 1520F1 "Guess the K-th Zero (Easy version)".
 
@@ -27,16 +27,16 @@ long long ask(int l, int r) {
 
 void answer(int x) { cout << "! " << x << endl; }
 
-// Smallest m in [lo, hi] with pred(m) true, for a monotone pred (false ... false true ... true) with pred(hi) true.
-// pred is called at most ceil(log2(hi - lo + 1)) times, never on hi itself (pred(hi) is assumed true).
+// Same idiom as the Binary Search template: l is bad, r is good, the first true m is in (l, r]; monotone pred.
+// pred is called only strictly inside (l, r), at most ceil(log2(r - l)) times; l and r may be virtual (never asked).
 template <class Pred>
-int first_true(int lo, int hi, Pred pred) {
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (pred(mid)) hi = mid;
-        else lo = mid + 1;
+int first_true(int l, int r, Pred pred) {
+    while (r - l > 1) {
+        int mid = l + (r - l) / 2;
+        if (pred(mid)) r = mid;
+        else l = mid;
     }
-    return lo;
+    return r;
 }
 
 int main() {
@@ -46,7 +46,7 @@ int main() {
         int k;
         cin >> k;
         // zeros in [1, m] = m - (sum of [1, m]); the k-th zero is the first m with at least k zeros.
-        int pos = first_true(1, n, [&](int m) { return m - ask(1, m) >= k; });
+        int pos = first_true(0, n, [&](int m) { return m - ask(1, m) >= k; });  // 0: virtual bad, n: good
         answer(pos);
     }
     return 0;

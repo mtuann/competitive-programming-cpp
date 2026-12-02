@@ -112,11 +112,11 @@ export function naiveChainCost(n: number) {
 
 /**
  * Memory and recursion numbers of How Far It Scales: `parent` and `size` are two 4-byte ints per element
- * (`n + 1` elements for 1-based cities), against the usual 256 MB limit; the recursion of `find` is at most
+ * (`n` elements: the cities are converted to 0-based), against the usual 256 MB limit; the recursion of `find` is at most
  * floor(log2 n) + 1 nested calls with union by size.
  */
 export function scaleNumbers(n: number) {
-	const bytes = 2 * 4 * (n + 1);
+	const bytes = 2 * 4 * n;
 	const limit = 256 * 1024 * 1024;
 	return { bytes, percentOfLimit: (100 * bytes) / limit, depth: Math.floor(Math.log2(n)), calls: Math.floor(Math.log2(n)) + 1 };
 }

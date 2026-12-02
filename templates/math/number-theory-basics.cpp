@@ -1,6 +1,6 @@
 // Template: number theory basics
 // Signal: divisibility, primes, factorization or divisor counts on numbers up to a known bound.
-// Assumes: values are non-negative; build_spf(n) needs n + 1 ints of memory (40 MB for n = 1e7).
+// Assumes: values are non-negative; build_spf(n) needs n + 1 ints of memory (40 MB for n = 1e7); spf is indexed by the value x itself.
 // Exposes: gcd_ll, lcm_ll, factorize_trial(n), build_spf(n), factorize_with_spf(x, spf), count_divisors(x, spf).
 // Complexity: factorize_trial O(sqrt n); build_spf O(n log log n); factorize_with_spf O(log x).
 // Main trap: forgetting the prime left over after trial division, and building spf one cell too short.

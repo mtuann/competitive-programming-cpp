@@ -16,7 +16,7 @@ import {
 	prefixSums,
 	type PrefixInput,
 } from './prefix-sums';
-import { buildRows, buildStep, grid2D, prefix2D, queryParts, remainders } from './figures';
+import { buildRows, buildStep, grid2D, overview, prefix2D, queryParts, querySetup, remainders } from './figures';
 
 const template = readFileSync(fileURLToPath(new URL('../../../../../templates/foundations/prefix-sum-1d.cpp', import.meta.url)), 'utf8');
 const code = extractStruct(template);
@@ -99,6 +99,10 @@ describe('prefix sums figures (the numbers printed on the page)', () => {
 		expect([b.prev, b.ai, b.value]).toEqual([9, 5, 14]);
 		const q = queryParts('en');
 		expect(q.result.bracketLabel).toBe('pref[6] − pref[2] = 23 − 4 = 19');
+		expect(q.prefR.bracketLabel).toBe('pref[6] = 23');
+		expect(q.prefL.bracketLabel).toBe('pref[2] = 4');
+		expect(querySetup('en').bracketLabel).toBe('query sum(2, 5): 4 + 1 + 5 + 9 = 19');
+		expect(overview('en').strip.bracketLabel).toBe('pref[r + 1] = pref[6]');
 		expect(q.pref[3] - q.pref[0]).toBe(8);
 		expect(q.pref[8] - q.pref[5]).toBe(17);
 	});

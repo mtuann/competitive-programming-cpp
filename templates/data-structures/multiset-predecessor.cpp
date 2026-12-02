@@ -1,6 +1,6 @@
 // Template: multiset predecessor
 // Signal: predecessor or floor queries in an ordered multiset with duplicates.
-// Assumes: duplicates are real elements, not counts only; strict predecessor means largest value < x, floor means largest value <= x.
+// Assumes: duplicates are real elements, not counts only; strict predecessor means largest value < x, floor means largest value <= x; works on values, no indices or ranges.
 // Exposes: predecessor(ms, x) for the largest value < x and floor_leq(ms, x) for the largest value <= x, or ms.end().
 // Complexity: O(log n) per query.
 // Main trap: confusing strict predecessor with floor and silently choosing the wrong bound routine.

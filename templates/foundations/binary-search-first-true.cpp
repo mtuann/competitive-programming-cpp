@@ -1,6 +1,6 @@
 // Template: binary search first true
 // Signal: monotone predicate, want the first feasible answer.
-// Assumes:
+// Assumes: integer domain; on a 0-based array a[0..n-1] call first_true(-1, n, ...) (returns n if none is good):
 // - l is bad
 // - r is good
 // - answer is in (l, r]

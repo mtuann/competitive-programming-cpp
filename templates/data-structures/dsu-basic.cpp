@@ -1,6 +1,6 @@
 // Template: DSU basic
 // Signal: merge-only connectivity or component tracking under unions.
-// Assumes: no deletions, rollback, parity constraints, or path aggregates.
+// Assumes: no deletions, rollback, parity constraints, or path aggregates; elements are 0-based, 0..n-1.
 // Exposes: DSU with find(x), unite(a, b), same(a, b), component_size(x).
 // Complexity: O(alpha(n)) amortized per operation.
 // Main trap: attaching component metadata anywhere except the current representative root.

@@ -1,16 +1,16 @@
 // Sqrt decomposition with block lazy tags: range add, range assign and range sum on an array of n values,
 // O(sqrt n) per operation, O(n) memory.
-// Assumes: 0-based cells and half-open ranges [l, r) (r is one past the last cell); block b is [lo(b), hi(b)).
+// Assumes: 0-based cells and inclusive ranges [l, r] (same convention as Prefix Sums); block b is [lo(b), hi(b)].
 // The array is cut into blocks of B consecutive cells (B = sqrt n by default). Every block keeps the sum of
 // its cells and two tags that apply to the whole block:
 //   is_set[b], setv[b]  every cell of the block equals setv[b] (the stored cells a[i] are stale)
 //   add[b]              add[b] is added to every cell of the block
 // so the true value of cell i in block b is  (is_set[b] ? setv[b] : a[i]) + add[b].
-// An operation on [l, r) touches at most two partial blocks cell by cell and tags every whole block between.
+// An operation on [l, r] touches at most two partial blocks cell by cell and tags every whole block between.
 //
 // Usage:
 //   SqrtRange s(values);          // or SqrtRange s(values, block_size)
-//   s.range_add(l, r, x);         // cells l..r-1 (0-based, half-open)
+//   s.range_add(l, r, x);         // cells l..r (0-based, inclusive; l > r is empty)
 //   s.range_set(l, r, x);
 //   long long t = s.range_sum(l, r);
 
@@ -34,22 +34,22 @@ struct SqrtRange {
     }
 
     int lo(int b) const { return b * B; }                    // first cell of block b
-    int hi(int b) const { return min(n, (b + 1) * B); }     // one past the last cell of block b
-    long long len(int b) const { return hi(b) - lo(b); }
+    int hi(int b) const { return min(n, (b + 1) * B) - 1; } // last cell of block b (inclusive)
+    long long len(int b) const { return hi(b) - lo(b) + 1; }
     long long value(int i) const { int b = i / B; return (is_set[b] ? setv[b] : a[i]) + add[b]; }
 
     // Write the tags of block b into its cells, so the cells can be changed one by one.
     void push(int b) {
         if (!is_set[b] && add[b] == 0) return;
-        for (int i = lo(b); i < hi(b); ++i) a[i] = (is_set[b] ? setv[b] : a[i]) + add[b];
+        for (int i = lo(b); i <= hi(b); ++i) a[i] = (is_set[b] ? setv[b] : a[i]) + add[b];
         is_set[b] = 0, add[b] = 0;
     }
 
     // Shared shape: part(b, from, to) for the partial blocks at the ends, whole(b) for every block in between.
     template <class Whole, class Part>
     void visit(int l, int r, Whole whole, Part part) {
-        if (l >= r) return;
-        int bl = l / B, br = (r - 1) / B;
+        if (l > r) return;
+        int bl = l / B, br = r / B;
         if (bl == br) { part(bl, l, r); return; }
         part(bl, l, hi(bl));
         for (int b = bl + 1; b < br; ++b) whole(b);
@@ -61,8 +61,8 @@ struct SqrtRange {
               [&](int b) { add[b] += x, sum[b] += x * len(b); },
               [&](int b, int from, int to) {
                   push(b);
-                  for (int i = from; i < to; ++i) a[i] += x;
-                  sum[b] += x * (to - from);
+                  for (int i = from; i <= to; ++i) a[i] += x;
+                  sum[b] += x * (to - from + 1);
               });
     }
 
@@ -71,7 +71,7 @@ struct SqrtRange {
               [&](int b) { is_set[b] = 1, setv[b] = x, add[b] = 0, sum[b] = x * len(b); },
               [&](int b, int from, int to) {
                   push(b);
-                  for (int i = from; i < to; ++i) sum[b] += x - a[i], a[i] = x;
+                  for (int i = from; i <= to; ++i) sum[b] += x - a[i], a[i] = x;
               });
     }
 
@@ -80,9 +80,9 @@ struct SqrtRange {
         visit(l, r,
               [&](int b) { s += sum[b]; },
               [&](int b, int from, int to) {
-                  long long cnt = to - from;
+                  long long cnt = to - from + 1;
                   if (is_set[b]) { s += setv[b] * cnt; }
-                  else for (int i = from; i < to; ++i) s += a[i];
+                  else for (int i = from; i <= to; ++i) s += a[i];
                   s += add[b] * cnt;
               });
         return s;
@@ -101,7 +101,7 @@ int main() {
     while (q--) {
         int type, l, r;
         cin >> type >> l >> r;
-        --l;  // 1-based inclusive [l, r] -> 0-based half-open [l - 1, r)
+        --l, --r;  // 1-based [l, r] -> 0-based, still inclusive
         if (type == 3) { cout << s.range_sum(l, r) << '\n'; continue; }
         long long x;
         cin >> x;

@@ -21,20 +21,20 @@ function find(msg: string, op: string, k?: number): number {
 /** Step indices of the worked example figures. */
 export function workedSteps() {
 	return {
-		qStart: find('q.start', '?7'),
-		q6: find('q.add', '?7', 6),
-		qDone: find('q.done', '?7'),
-		u6: find('u.add', '5+3', 6),
-		uDone: find('u.done', '5+3'),
-		rangeL: find('q.doneL', '?3..7'),
-		rangeDone: find('r.done', '?3..7'),
+		qStart: find('q.start', '?6'),
+		q6: find('q.add', '?6', 6),
+		qDone: find('q.done', '?6'),
+		u6: find('u.add', '4+3', 6),
+		uDone: find('u.done', '4+3'),
+		rangeL: find('q.doneL', '?2..6'),
+		rangeDone: find('r.done', '?2..6'),
 	};
 }
 
 /** The overview: every block of the example array. */
 export const overview = (lang: Lang) => blocksFrame(EXAMPLE.a, lang);
 
-/** lowbit as bits: the query walk from 7 and the update walk from 5 (n = 8), 4 bit columns. */
+/** lowbit as bits: the query walk from tree position 7 (sum_prefix(6)) and the update walk from 5 (add(4, ·)), n = 8, 4 bit columns. */
 export const lowbitQuerySteps = () => collect(lowbitWalk(7, 4, FW_CODE, 'query', 8));
 export const lowbitUpdateSteps = () => collect(lowbitWalk(5, 4, FW_CODE, 'update', 8));
 export function lowbitFigures() {
@@ -46,7 +46,7 @@ export function lowbitFigures() {
 	};
 }
 
-/** Numbers of the worked example, for the text and the test. */
+/** Numbers of the worked example, for the text and the test. pathK / prefix are by TREE position (public index + 1). */
 export function exampleNumbers() {
 	const a = EXAMPLE.a;
 	const bit = buildBit(a);
@@ -69,8 +69,8 @@ export function exampleNumbers() {
 }
 
 /**
- * Counterexample: an update that walks DOWN (idx -= lowbit) like the query. add(5, +3) then changes bit[5] and
- * bit[4]; bit[4] covers [1, 4], which does not contain 5, while bit[6] and bit[8] (which do) are missed.
+ * Counterexample: an update that walks DOWN (idx -= lowbit) like the query. add(4, +3) (tree position 5) then changes
+ * bit[5] and bit[4]; bit[4] covers a[0..3], which does not contain a[4], while bit[6] and bit[8] (which do) are missed.
  */
 export function wrongDirection(lang: Lang) {
 	const a = EXAMPLE.a;
@@ -80,8 +80,8 @@ export function wrongDirection(lang: Lang) {
 	for (const k of updatePath(5, 8)) good[k] += 3;
 	const pre = (bit: number[], r: number) => queryPath(r).reduce((s, k) => s + bit[k], 0);
 	const T = {
-		en: { title: 'add(5, +3) walking down: idx = 5, 4', row: 'a, blocks touched', bit: 'bit after the wrong add' },
-		vi: { title: 'add(5, +3) đi xuống: idx = 5, 4', row: 'a, các khối bị đụng', bit: 'bit sau phép add sai' },
+		en: { title: 'add(4, +3) walking down: idx = 5, 4', row: 'a, blocks touched', bit: 'bit after the wrong add' },
+		vi: { title: 'add(4, +3) đi xuống: idx = 5, 4', row: 'a, các khối bị đụng', bit: 'bit sau phép add sai' },
 	}[lang];
 	const brackets = [
 		{ from: 4, to: 4, label: 'bit[5]', mark: 'done' as Mark },
@@ -91,7 +91,7 @@ export function wrongDirection(lang: Lang) {
 	];
 	const frame: ApFrame = {
 		rows: [
-			{ title: T.row, values: [...a.slice(0, 4), a[4] + 3, ...a.slice(5)], indexBase: 1, marks: { 4: 'active' }, brackets },
+			{ title: T.row, values: [...a.slice(0, 4), a[4] + 3, ...a.slice(5)], indexBase: 0, marks: { 4: 'active' }, brackets },
 			{ title: T.bit, values: bad.slice(1), indexBase: 1, marks: { 3: 'bad', 4: 'done', 5: 'muted', 7: 'muted' } },
 		],
 	};

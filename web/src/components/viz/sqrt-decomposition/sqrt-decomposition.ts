@@ -12,7 +12,7 @@ import type { ApFrame, Chip, Stat } from '../engines/array-pointers/types';
 export const SQRT_CODE = extractBlock(template, 'struct SqrtRange');
 
 export type OpType = 'add' | 'set' | 'sum';
-/** A range operation on cells l..r-1 (0-based, half-open [l, r), as in the template). */
+/** A range operation on cells l..r (0-based, inclusive [l, r], as in the template). */
 export interface Op {
 	type: OpType;
 	l: number;
@@ -29,11 +29,11 @@ export interface SqrtInput {
 /** The worked example of the page (also edge case 2 of the generator, 1-based there). */
 export const EXAMPLE_A = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
 export const EXAMPLE_OPS: Op[] = [
-	{ type: 'sum', l: 1, r: 8, x: 0 },
-	{ type: 'add', l: 1, r: 8, x: 2 },
-	{ type: 'set', l: 4, r: 10, x: 1 },
-	{ type: 'add', l: 1, r: 10, x: 3 },
-	{ type: 'sum', l: 0, r: 8, x: 0 },
+	{ type: 'sum', l: 1, r: 7, x: 0 },
+	{ type: 'add', l: 1, r: 7, x: 2 },
+	{ type: 'set', l: 4, r: 9, x: 1 },
+	{ type: 'add', l: 1, r: 9, x: 3 },
+	{ type: 'sum', l: 0, r: 7, x: 0 },
 ];
 export const MAX_N = 16;
 export const MAX_OPS = 6;
@@ -69,10 +69,10 @@ export class SqrtModel {
 		return b * this.B;
 	}
 	hi(b: number) {
-		return Math.min(this.n, (b + 1) * this.B);
+		return Math.min(this.n, (b + 1) * this.B) - 1; // last cell of block b (inclusive)
 	}
 	len(b: number) {
-		return this.hi(b) - this.lo(b);
+		return this.hi(b) - this.lo(b) + 1;
 	}
 	block(i: number) {
 		return Math.floor(i / this.B);
@@ -86,15 +86,15 @@ export class SqrtModel {
 	}
 	push(b: number) {
 		if (!this.hasTag(b)) return false;
-		for (let i = this.lo(b); i < this.hi(b); i++) this.a[i] = this.value(i);
+		for (let i = this.lo(b); i <= this.hi(b); i++) this.a[i] = this.value(i);
 		this.isSet[b] = false;
 		this.add[b] = 0;
 		return true;
 	}
-	/** The blocks an operation on [l, r) visits: partial ends and the whole blocks between (l < r). */
+	/** The blocks an operation on [l, r] visits: partial ends (inclusive from..to) and the whole blocks between (l <= r). */
 	plan(l: number, r: number) {
 		const bl = this.block(l);
-		const br = this.block(r - 1);
+		const br = this.block(r);
 		if (bl === br) return { parts: [{ b: bl, from: l, to: r }], whole: [] as number[] };
 		const whole: number[] = [];
 		for (let b = bl + 1; b < br; b++) whole.push(b);
@@ -118,21 +118,21 @@ export class SqrtModel {
 	}
 	partAdd(b: number, from: number, to: number, x: number) {
 		if (this.bug !== 'noPush') this.push(b);
-		for (let i = from; i < to; i++) this.a[i] += x;
-		this.sum[b] += x * (to - from);
+		for (let i = from; i <= to; i++) this.a[i] += x;
+		this.sum[b] += x * (to - from + 1);
 	}
 	partSet(b: number, from: number, to: number, x: number) {
 		if (this.bug !== 'noPush') this.push(b);
-		for (let i = from; i < to; i++) {
+		for (let i = from; i <= to; i++) {
 			this.sum[b] += x - this.a[i];
 			this.a[i] = x;
 		}
 	}
 	partSum(b: number, from: number, to: number) {
-		const cnt = to - from;
+		const cnt = to - from + 1;
 		let s = 0;
 		if (this.isSet[b]) s += this.setv[b] * cnt;
-		else for (let i = from; i < to; i++) s += this.a[i];
+		else for (let i = from; i <= to; i++) s += this.a[i];
 		return s + this.add[b] * cnt;
 	}
 	apply(op: Op): number | undefined {
@@ -157,8 +157,8 @@ export function bruteRun(a: number[], ops: Op[]) {
 	const t = [...a];
 	const sums: number[] = [];
 	for (const o of ops) {
-		if (o.type === 'sum') sums.push(t.slice(o.l, o.r).reduce((x, y) => x + y, 0));
-		else for (let i = o.l; i < o.r; i++) t[i] = o.type === 'add' ? t[i] + o.x : o.x;
+		if (o.type === 'sum') sums.push(t.slice(o.l, o.r + 1).reduce((x, y) => x + y, 0));
+		else for (let i = o.l; i <= o.r; i++) t[i] = o.type === 'add' ? t[i] + o.x : o.x;
 	}
 	return { values: t, sums };
 }
@@ -174,7 +174,7 @@ const text = {
 		cur: 'cell changed or read now',
 		whole: 'whole block: only its sum and tags used',
 		stale: 'stale cell (block has a set tag)',
-		range: 'operation range [l, r)',
+		range: 'operation range [l, r]',
 		touched: 'cells touched',
 		tagged: 'blocks used whole',
 		result: 'result',
@@ -188,7 +188,7 @@ const text = {
 		cur: 'ô đang được đổi hoặc đọc',
 		whole: 'khối nguyên: chỉ dùng tổng và nhãn',
 		stale: 'ô cũ (khối có nhãn gán)',
-		range: 'đoạn thao tác [l, r)',
+		range: 'đoạn thao tác [l, r]',
 		touched: 'số ô đã chạm',
 		tagged: 'số khối dùng nguyên',
 		result: 'kết quả',
@@ -217,11 +217,11 @@ export const sqrtLines = {
 	add: lineOf(SQRT_CODE, 'void range_add('),
 	set: lineOf(SQRT_CODE, 'void range_set('),
 	sum: lineOf(SQRT_CODE, 'long long range_sum('),
-	push: lineOf(SQRT_CODE, 'for (int i = lo(b); i < hi(b); ++i) a[i] ='),
-	partAdd: lineOf(SQRT_CODE, 'for (int i = from; i < to; ++i) a[i] += x;'),
+	push: lineOf(SQRT_CODE, 'for (int i = lo(b); i <= hi(b); ++i) a[i] ='),
+	partAdd: lineOf(SQRT_CODE, 'for (int i = from; i <= to; ++i) a[i] += x;'),
 	partSet: lineOf(SQRT_CODE, 'sum[b] += x - a[i], a[i] = x;'),
 	partSumSet: lineOf(SQRT_CODE, 'if (is_set[b]) { s += setv[b] * cnt; }'),
-	partSum: lineOf(SQRT_CODE, 'else for (int i = from; i < to; ++i) s += a[i];'),
+	partSum: lineOf(SQRT_CODE, 'else for (int i = from; i <= to; ++i) s += a[i];'),
 	wholeAdd: lineOf(SQRT_CODE, '[&](int b) { add[b] += x'),
 	wholeSet: lineOf(SQRT_CODE, '[&](int b) { is_set[b] = 1'),
 	wholeSum: lineOf(SQRT_CODE, '[&](int b) { s += sum[b]; }'),
@@ -245,7 +245,7 @@ export function frameOf(m: SqrtModel, lang: Lang, h: Highlight = {}): ApFrame {
 	const storedMarks: Record<number, Mark | undefined> = {};
 	const valueMarks: Record<number, Mark | undefined> = {};
 	for (let i = 0; i < m.n; i++) if (m.isSet[m.block(i)]) storedMarks[i] = 'muted';
-	for (const b of h.whole ?? []) for (let i = m.lo(b); i < m.hi(b); i++) valueMarks[i] = 'done';
+	for (const b of h.whole ?? []) for (let i = m.lo(b); i <= m.hi(b); i++) valueMarks[i] = 'done';
 	for (const i of h.cells ?? []) (storedMarks[i] = 'active'), (valueMarks[i] = 'active');
 	const chips: Chip[] = Array.from({ length: m.nb }, (_, b) => ({
 		text: `b${b}: ${m.sum[b]}`,
@@ -268,13 +268,13 @@ export function frameOf(m: SqrtModel, lang: Lang, h: Highlight = {}): ApFrame {
 				title: t.stored,
 				values: [...m.a],
 				marks: storedMarks,
-				brackets: Array.from({ length: m.nb }, (_, b) => ({ from: m.lo(b), to: m.hi(b) - 1, label: `b${b}`, mark: b === h.block ? ('active' as Mark) : undefined })),
+				brackets: Array.from({ length: m.nb }, (_, b) => ({ from: m.lo(b), to: m.hi(b), label: `b${b}`, mark: b === h.block ? ('active' as Mark) : undefined })),
 			},
 			{
 				title: t.value,
 				values: m.values(),
 				marks: valueMarks,
-				brackets: h.op ? [{ from: h.op.l, to: h.op.r - 1, label: opBracket(h.op), mark: 'range' as Mark }] : [],
+				brackets: h.op ? [{ from: h.op.l, to: h.op.r, label: opBracket(h.op), mark: 'range' as Mark }] : [],
 			},
 		],
 		panels: [{ title: t.blocks, items: chips }],
@@ -301,7 +301,7 @@ export function* sqrtRun({ a, B, ops }: SqrtInput, lang: Lang): Generator<Step<A
 		};
 		let s = 0;
 		for (const p of parts) {
-			const cells = Array.from({ length: p.to - p.from }, (_, k) => p.from + k);
+			const cells = Array.from({ length: p.to - p.from + 1 }, (_, k) => p.from + k);
 			if (op.type !== 'sum' && m.hasTag(p.b)) {
 				const tags = tagText(m, p.b, '');
 				m.push(p.b);
@@ -324,7 +324,7 @@ export function* sqrtRun({ a, B, ops }: SqrtInput, lang: Lang): Generator<Step<A
 					line: viaSet ? sqrtLines.partSumSet : sqrtLines.partSum,
 					msg: viaSet ? 'partSum.set' : 'partSum',
 					vars: { b: p.b, s },
-					args: { b: p.b, from: p.from, to: p.to - 1, ps, s, cnt: cells.length, setv: m.setv[p.b], add: m.add[p.b] },
+					args: { b: p.b, from: p.from, to: p.to, ps, s, cnt: cells.length, setv: m.setv[p.b], add: m.add[p.b] },
 				};
 			} else {
 				if (op.type === 'add') m.partAdd(p.b, p.from, p.to, op.x);
@@ -335,7 +335,7 @@ export function* sqrtRun({ a, B, ops }: SqrtInput, lang: Lang): Generator<Step<A
 					line: op.type === 'add' ? sqrtLines.partAdd : sqrtLines.partSet,
 					msg: op.type === 'add' ? 'partAdd' : 'partSet',
 					vars: { b: p.b, 'sum[b]': m.sum[p.b] },
-					args: { b: p.b, from: p.from, to: p.to - 1, x: op.x, sum: m.sum[p.b] },
+					args: { b: p.b, from: p.from, to: p.to, x: op.x, sum: m.sum[p.b] },
 				};
 			}
 		}
@@ -356,16 +356,16 @@ export function* sqrtRun({ a, B, ops }: SqrtInput, lang: Lang): Generator<Step<A
 			};
 		}
 		if (op.type === 'sum') {
-			const want = t.slice(op.l, op.r).reduce((x, y) => x + y, 0);
+			const want = t.slice(op.l, op.r + 1).reduce((x, y) => x + y, 0);
 			yield {
 				state: frameOf(m, lang, { op, touched, tagged: whole.length, result: s, brute: want }),
 				line: sqrtLines.ret,
 				msg: 'result',
 				vars: { s },
-				args: { s, want, touched, nw: whole.length, len: op.r - op.l },
+				args: { s, want, touched, nw: whole.length, len: op.r - op.l + 1 },
 			};
 		} else {
-			for (let i = op.l; i < op.r; i++) t[i] = op.type === 'add' ? t[i] + op.x : op.x;
+			for (let i = op.l; i <= op.r; i++) t[i] = op.type === 'add' ? t[i] + op.x : op.x;
 		}
 	}
 	const ok = m.values().every((v, i) => v === t[i]);
@@ -414,14 +414,14 @@ export const sqrtErrors: Messages = {
 		...apErrors.en,
 		B: `B must be 0 (meaning floor(sqrt(n))) or a whole number from 1 to n.`,
 		ops: 'Write each operation as "add l r x", "set l r x" or "sum l r", separated by ";".',
-		opRange: 'An operation needs 0 ≤ l < r ≤ n (0-based, half-open: cells l..r-1) and |x| ≤ 99.',
+		opRange: 'An operation needs 0 ≤ l ≤ r < n (0-based, inclusive: cells l..r) and |x| ≤ 99.',
 		opCount: `Give 1 to ${MAX_OPS} operations, so the picture stays readable.`,
 	},
 	vi: {
 		...apErrors.vi,
 		B: 'B phải là 0 (nghĩa là floor(sqrt(n))) hoặc một số nguyên từ 1 đến n.',
 		ops: 'Viết mỗi thao tác dạng "add l r x", "set l r x" hoặc "sum l r", cách nhau bởi ";".',
-		opRange: 'Mỗi thao tác cần 0 ≤ l < r ≤ n (đánh số từ 0, nửa mở: các ô l..r-1) và |x| ≤ 99.',
+		opRange: 'Mỗi thao tác cần 0 ≤ l ≤ r < n (đánh số từ 0, đoạn đóng: các ô l..r) và |x| ≤ 99.',
 		opCount: `Nhập từ 1 đến ${MAX_OPS} thao tác để hình vẽ còn dễ đọc.`,
 	},
 };
@@ -444,7 +444,7 @@ export function parseOps(raw: string, n: number): ParseResult<Op[]> {
 		if ((type !== 'add' && type !== 'set' && type !== 'sum') || nums.some((v) => !Number.isInteger(v))) return { ok: false, error: 'ops' };
 		if (nums.length !== (type === 'sum' ? 2 : 3)) return { ok: false, error: 'ops' };
 		const [l, r, x = 0] = nums;
-		if (l < 0 || r <= l || r > n || Math.abs(x) > 99) return { ok: false, error: 'opRange' };
+		if (l < 0 || r < l || r >= n || Math.abs(x) > 99) return { ok: false, error: 'opRange' };
 		ops.push({ type, l, r, x });
 	}
 	return { ok: true, value: ops };
@@ -460,7 +460,7 @@ export const sqrtDemo: EngineDemo<SqrtInput, ApFrame> = {
 		{ key: 'B', label: { en: 'Block size B (0 = √n)', vi: 'Kích thước khối B (0 = √n)' }, size: 'narrow' },
 		{
 			key: 'ops',
-			label: { en: 'Operations on [l, r), 0-based', vi: 'Các thao tác trên [l, r), đánh số từ 0' },
+			label: { en: 'Operations on [l, r], 0-based, inclusive', vi: 'Các thao tác trên đoạn đóng [l, r], đánh số từ 0' },
 			hint: { en: 'add l r x; set l r x; sum l r', vi: 'add l r x; set l r x; sum l r' },
 		},
 	],
@@ -470,7 +470,7 @@ export const sqrtDemo: EngineDemo<SqrtInput, ApFrame> = {
 		const a = Array.from({ length: n }, () => randInt(rnd, 1, 9));
 		const ops: Op[] = Array.from({ length: randInt(rnd, 3, MAX_OPS) }, () => {
 			const l = randInt(rnd, 0, n - 1);
-			const r = randInt(rnd, l + 1, n);
+			const r = randInt(rnd, l, n - 1);
 			const type = (['add', 'set', 'sum'] as const)[randInt(rnd, 0, 2)];
 			return { type, l, r, x: type === 'sum' ? 0 : randInt(rnd, 1, 9) };
 		});

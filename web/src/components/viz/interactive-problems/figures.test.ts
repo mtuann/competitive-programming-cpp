@@ -35,11 +35,11 @@ describe('numbers printed on the page', () => {
 		const w = worked();
 		expect(w.n).toBe(16);
 		expect(w.zeros).toEqual([2, 5, 6, 8, 12, 13, 15]);
-		expect(w.rounds.map((r) => [r.m, r.reply, r.zeros, r.yes, r.lo, r.hi])).toEqual([
-			[8, 4, 4, false, 9, 16],
-			[12, 7, 5, true, 9, 12],
-			[10, 6, 4, false, 11, 12],
-			[11, 7, 4, false, 12, 12],
+		expect(w.rounds.map((r) => [r.m, r.reply, r.zeros, r.yes, r.l, r.r])).toEqual([
+			[8, 4, 4, false, 8, 16],
+			[12, 7, 5, true, 8, 12],
+			[10, 6, 4, false, 10, 12],
+			[11, 7, 4, false, 11, 12],
 		]);
 		expect([w.answer, w.want, w.offByOne]).toEqual([12, 12, 13]);
 		expect([w.steps, w.firstAsk, w.firstNarrow, w.firstYes, w.last]).toEqual([10, 1, 2, 4, 9]);
@@ -57,6 +57,6 @@ describe('numbers printed on the page', () => {
 		expect(e.lastAnswer).toBe(8);
 		expect(e.firstQueries).toEqual([4, 2, 1]);
 		expect([e.k1, e.k1Queries, e.k7, e.k7Queries]).toEqual([2, 4, 15, 4]);
-		expect([e.n16, e.n17, e.n17Left, e.n17Right]).toEqual([4, 5, 5, 4]);
+		expect([e.n16, e.n17, e.n17Left, e.n17Right]).toEqual([4, 5, 4, 5]);
 	});
 });

@@ -1,6 +1,6 @@
 // Template: single-machine scheduling with exchange arguments.
-// Signal: "jobs with a processing time and a deadline", "can all jobs finish on time?", "minimise the
-//   largest delay", "do as many jobs on time as possible", one job at a time, no release times.
+// Signal: "jobs with a processing time and a deadline", "can all jobs finish on time?", "minimise the largest delay", "do as many jobs on time as possible", one job at a time, no release times.
+// Assumes: jobs and returned job indices are 0-based; time starts at 0 (long long); min_rooms takes half-open intervals [a, b) (an end and a start at the same time do not overlap).
 // Exposes:
 //   edf_order(jobs)         job indices sorted by deadline (earliest deadline first, ties by index).
 //   max_lateness(jobs, ord) max over jobs of (finish time - deadline) when run back to back in that order.
