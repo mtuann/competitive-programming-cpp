@@ -5,10 +5,10 @@
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
-	import type { Mark } from '../kit/marks';
-	import { collect, type Lang } from '../kit/types';
+		import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/aho-corasick.cpp?raw';
 	import { EXAMPLE_PATTERNS, EXAMPLE_TEXT, codeFor, messages, parseInput, run, trieSize, type AhoState } from './aho';
+	import { bracketOf, links, textMarks, treeNodes } from './aho-draw';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 
@@ -30,7 +30,7 @@
 			legWordEnd: 'end of the inserted word',
 			legScan: 'already read · link chain walked',
 			legWordPath: 'path of the word',
-			dashed: 'Dashed arrow = failure link (to the longest proper suffix in the trie). Links to the root are hidden unless in use.',
+			dashed: 'Dashed arrow = failure link (to the longest proper suffix in the trie); green arrow = output link (to the next pattern end on that chain). Links to the root are hidden unless in use.',
 		},
 		vi: {
 			patterns: 'Các mẫu (chữ thường, cách nhau bởi dấu phẩy, ≤ 6 từ, mỗi từ ≤ 6 chữ)',
@@ -48,7 +48,7 @@
 			legWordEnd: 'cuối từ vừa chèn',
 			legScan: 'đã đọc · chuỗi link vừa đi',
 			legWordPath: 'đường đi của từ',
-			dashed: 'Mũi tên nét đứt = liên kết thất bại (tới hậu tố thực sự dài nhất có trong trie). Link về gốc chỉ hiện khi đang dùng.',
+			dashed: 'Mũi tên nét đứt = liên kết thất bại (tới hậu tố thực sự dài nhất có trong trie); mũi tên xanh lá = liên kết kết quả (tới nút cuối mẫu kế tiếp trên chuỗi đó). Link về gốc chỉ hiện khi đang dùng.',
 		},
 	};
 	const text = $derived(ui[lang]);
@@ -132,59 +132,7 @@
 	});
 
 	const phaseIndex = (s: AhoState) => (s.phase === 'insert' ? 0 : s.phase === 'build' ? 1 : 2);
-
-	function nodeMark(s: AhoState, id: number): Mark | undefined {
-		if (s.reported.includes(id)) return 'done';
-		if (s.active === id) return 'active';
-		if (s.path.includes(id)) return 'visited';
-		if (s.queue.includes(id)) return 'candidate';
-		return undefined;
-	}
-	function treeNodes(s: AhoState) {
-		return s.nodes.map((n) => ({
-			id: n.id,
-			parent: n.parent,
-			label: n.id === 0 ? text.root : n.prefix,
-			sub: n.out > 0 ? `out ${n.out}` : undefined,
-			mark: nodeMark(s, n.id),
-			edgeMark: (s.phase === 'insert' && s.path.includes(n.id) && n.parent !== null
-				? 'visited'
-				: s.phase === 'search' && s.active === n.id && !s.walked.length
-					? 'active'
-					: undefined) as Mark | undefined,
-		}));
-	}
-	function links(s: AhoState) {
-		const hot = new Set<string>();
-		if (s.hotLink) hot.add(`${s.hotLink[0]}>${s.hotLink[1]}`);
-		for (const [a, b] of s.walked) hot.add(`${a}>${b}`);
-		const out: { from: number; to: number; mark?: Mark }[] = [];
-		for (const n of s.nodes) {
-			if (n.id === 0 || n.link === null) continue;
-			const isHot = hot.has(`${n.id}>${n.link}`);
-			if (n.link === 0 && !isHot) continue;
-			out.push({ from: n.id, to: n.link, mark: isHot ? 'active' : 'candidate' });
-		}
-		// draw hot links last so they sit on top
-		return out.sort((a, b) => Number(a.mark === 'active') - Number(b.mark === 'active'));
-	}
-	function textMarks(s: AhoState) {
-		const marks: Record<number, Mark> = {};
-		for (let i = 0; i < s.text.length; i++) {
-			if (i < s.pos) marks[i] = 'visited';
-			else if (i === s.pos) marks[i] = 'active';
-		}
-		if (s.reported.length) {
-			const longest = Math.max(...s.reported.map((id) => s.nodes[id].word!.length));
-			for (let i = s.pos - longest + 1; i <= s.pos; i++) marks[i] = 'done';
-		}
-		return marks;
-	}
-	function bracketOf(s: AhoState): [number, number] | null {
-		if (!s.reported.length) return null;
-		const longest = Math.max(...s.reported.map((id) => s.nodes[id].word!.length));
-		return [s.pos - longest + 1, s.pos];
-	}
+	const draw = $derived({ root: text.root });
 </script>
 
 <Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
@@ -216,7 +164,7 @@
 				{/each}
 			</ol>
 			<div class="tree">
-				<TreeView title={text.trie} nodes={treeNodes(s)} extraEdges={s.phase === 'insert' ? [] : links(s)} />
+				<TreeView title={text.trie} nodes={treeNodes(s, draw)} extraEdges={links(s, draw)} />
 			</div>
 			{#if s.phase === 'search' || s.phase === 'done'}
 				<div class="cpv-row scan">

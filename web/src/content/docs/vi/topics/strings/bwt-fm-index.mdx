@@ -1,0 +1,591 @@
+---
+title: "BWT và FM-index"
+description: "Phép biến đổi Burrows-Wheeler: sắp các phép quay của văn bản + $ và giữ cột cuối. Nó đọc thẳng ra từ mảng hậu tố, đảo ngược được bằng ánh xạ LF (chữ c thứ k của cột cuối là chữ c thứ k của cột đầu), và kèm các bộ đếm rank thì thành FM-index: đếm một mẫu bằng tìm kiếm lùi với O(|p|) truy vấn rank, định vị bằng mảng hậu tố lấy mẫu. Nó cũng gom các ký tự giống nhau lại, vì thế bzip2 dùng nó."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 90
+prerequisites:
+  - topics/strings/suffix-array-lcp
+  - topics/foundations/patterns/sorting
+  - topics/foundations/patterns/prefix-sums
+related:
+  - topics/strings/kmp
+  - topics/strings/aho-corasick
+  - topics/strings/hashing
+  - topics/strings/suffix-automaton
+  - topics/strings/suffix-tree
+  - topics/greedy/huffman-data-compression
+  - topics/data-structures/wavelet-tree
+templates:
+  - templates/strings/bwt-fm-index.cpp
+translation:
+  sourceHash: "902bf6baf7bf"
+  status: draft
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import BwtViz from '~/components/viz/bwt-fm-index/BwtViz.svelte';
+import { bwtLfDemo, bwtMatrixDemo, bwtSearchDemo } from '~/components/viz/bwt-fm-index/bwt';
+import { compression, lfSteps, matrixSteps, scale, searchSteps } from '~/components/viz/bwt-fm-index/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const MX = matrixSteps();
+export const LF = lfSteps();
+export const SR = searchSteps();
+export const CP = compression();
+export const SC = scale();
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (90 phút):* cả trang.
+
+Viết mọi phép quay của một văn bản có thêm ký tự canh `$` ở cuối, sắp chúng lại, và chỉ giữ **cột cuối**. Xâu đó, **phép biến đổi Burrows–Wheeler (Burrows–Wheeler transform, BWT)**,
+trông như văn bản bị xáo trộn, nhưng lại là một bản sao đầy đủ: một quy tắc duy nhất, "chữ `c` thứ k của cột cuối là chữ `c` thứ k của cột đầu", đi ngược
+qua toàn bộ văn bản. Cũng quy tắc đó, áp dụng cho một mẫu từ ký tự cuối về ký tự đầu, thu hẹp dần các hàng bắt đầu bằng mẫu:
+đếm số lần xuất hiện chỉ tốn vài truy vấn rank cho mỗi ký tự của mẫu, dù văn bản dài bao nhiêu. Chỉ mục này là **FM-index**. Và vì các hàng
+bắt đầu giống nhau thường kết thúc bằng cùng một ký tự, BWT gom các chữ giống nhau thành từng đoạn, đó là lý do các bộ nén như bzip2 dùng nó.
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.done} lang="vi" />
+
+*Tìm kiếm lùi `bab` trong `aybabtu` ([bài toán mở đầu](#bài-toán-mở-đầu-counting-patterns)): sau ba ký tự chỉ còn hàng 3, phép quay `babtu$ay`, nên `bab` xuất hiện một lần, ở vị trí 2 của văn bản.*
+
+## Nhìn nhanh
+
+- **Dùng khi:** một văn bản cố định và nhiều câu hỏi về mẫu ("`p` xuất hiện bao nhiêu lần", "có xuất hiện không", "ở đâu") với tổng độ dài mẫu tới vài $10^5$ đến $10^6$; hoặc chính đề bài nói về phép biến đổi ("tính BWT", "giải mã BWT này"); hoặc chỉ mục phải nhỏ (BWT kèm các bộ đếm lấy mẫu tốn ít bộ nhớ hơn nhiều so với cây hậu tố hay automaton).
+- **Không dùng khi:**
+  - chỉ có một mẫu: [KMP](../kmp/) hoặc [hàm Z](../z-function/) trong `O(n + m)` đơn giản hơn;
+  - mọi mẫu đã biết trước và cần mọi lần xuất hiện của từng mẫu trong một lượt: [Aho–Corasick](../aho-corasick/);
+  - câu hỏi là về lặp lại, LCP hay số xâu con khác nhau: [mảng hậu tố và LCP](../suffix-array-lcp/) hoặc [suffix automaton](../suffix-automaton/) trả lời trực tiếp;
+  - văn bản thay đổi giữa các câu hỏi: BWT là tĩnh.
+- **Ý tưởng chính:** sắp các phép quay của `t = s + $`; `L[i] = t[sa[i] − 1]`. Các ký tự giống nhau giữ nguyên thứ tự giữa cột cuối `L` và cột đầu `F`, nên `LF(i) = C[L[i]] + occ(L[i], i)` đưa một hàng tới hàng của phép quay lùi một bước. Tìm kiếm lùi: các hàng bắt đầu bằng `cP` = `C[c] + occ(c, ·)` của các hàng bắt đầu bằng `P`.
+- **Độ phức tạp:** dựng `O(n log n)` qua mảng hậu tố; `count(p)` = `2|p|` truy vấn rank, `O(|p| · step)` với điểm mốc mỗi `step` hàng; `locate` `O(sa_step · step)` mỗi lần xuất hiện; bộ nhớ: `L` cộng `n / step` điểm mốc ({(SC.occBytes / 1e6).toFixed(2)} MB ở giới hạn của bài toán mở đầu thay vì {(SC.fullBytes / 1e6).toFixed(1)} MB cho bảng đầy đủ, [các con số](#chạy-được-tới-đâu)).
+- **Template:** [bwt-fm-index.cpp](#template): `FMIndex fm(s); fm.count(p); fm.range(p); fm.positions(p); fm.bwt_string('$'); inverse_bwt(L, '$');` hàng và vị trí trong văn bản đánh số từ 0, hàng 0 bắt đầu bằng ký tự canh.
+- **Bẫy chính:** `occ(c, i)` đếm `c` trong `L[0, i)` (không tính hàng `i`); đọc mẫu từ trái sang phải; quên ký tự canh, khiến các "lần xuất hiện" vòng qua cuối văn bản cũng bị đếm ([Lỗi thường gặp](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. tính tay BWT của một văn bản ngắn, từ ma trận phép quay và từ mảng hậu tố;
+  2. giải thích và chứng minh ánh xạ LF, và đảo tay một BWT;
+  3. đếm một mẫu bằng tìm kiếm lùi, duy trì khoảng hàng `[lo, hi)`;
+  4. cài template, giải bài toán mở đầu và kiểm tra bằng vét cạn;
+  5. (Đi sâu hơn) chọn cấu trúc cho occ, định vị bằng mảng hậu tố lấy mẫu, tìm lần xuất hiện đầu tiên, và giải thích BWT giúp nén thế nào (đoạn lặp, move-to-front, bzip2) bên cạnh LZ77/LZW.
+
+## Trước khi bắt đầu
+
+- **Mảng hậu tố** ([Mảng hậu tố và LCP](../suffix-array-lcp/)): `sa[k]` = vị trí bắt đầu của hậu tố nhỏ thứ `k`, dựng trong `O(n log n)` bằng nhân đôi.
+- **Sắp xếp và thứ tự ổn định** ([Sắp xếp](../../foundations/patterns/sorting/)): so sánh xâu theo thứ tự từ điển; sắp xếp ổn định giữ thứ tự của các khóa bằng nhau.
+- **Đếm tiền tố** ([Tổng tiền tố](../../foundations/patterns/prefix-sums/)): "có bao nhiêu `c` trong `i` ô đầu" từ các số đếm đã lưu; lưu số đếm tiền tố mỗi `k` ô và duyệt phần còn lại là đổi bộ nhớ lấy thời gian.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Liệt kê các hậu tố của `abab` theo thứ tự đã sắp và cho biết `sa`.
+2. Trong `L = abba`, có bao nhiêu `b` trong 3 ô đầu? Trong 0 ô đầu?
+3. Sắp ổn định theo chữ cái đầu dãy `ba, ab, bb, aa`: kết quả là gì?
+
+<Hint title="Đáp án">
+1. `ab, abab, b, bab`: `sa = [2, 0, 3, 1]` ([Mảng hậu tố và LCP](../suffix-array-lcp/)).
+2. Hai (`a b b`), và không: 0 ô đầu là rỗng.
+3. `ab, aa, ba, bb`: các chữ đầu bằng nhau giữ thứ tự ban đầu ([Sắp xếp](../../foundations/patterns/sorting/)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| rotation | phép quay | `t[i..n−1] + t[0..i−1]`, xâu bắt đầu ở vị trí `i` rồi vòng lại đầu |
+| sentinel `$` | ký tự canh | ký tự nhỏ hơn mọi chữ cái, xuất hiện một lần ở cuối văn bản |
+| Burrows–Wheeler transform (BWT) | phép biến đổi Burrows–Wheeler | cột cuối `L` của ma trận các phép quay đã sắp |
+| first / last column `F`, `L` | cột đầu / cột cuối | `F` là văn bản đã sắp; `L` là BWT |
+| LF-mapping | ánh xạ LF | `LF(r) = C[L[r]] + occ(L[r], r)`: hàng của phép quay bắt đầu sớm hơn một vị trí |
+| rank / `occ(c, i)` | rank | số chữ `c` trong `L[0, i)` |
+| backward search | tìm kiếm lùi | xử lý mẫu từ ký tự cuối, duy trì khoảng các hàng bắt đầu bằng phần đã xét |
+| sampled suffix array | mảng hậu tố lấy mẫu | chỉ lưu `sa` ở các hàng có vị trí là bội của `sa_step` |
+| move-to-front (MTF) | move-to-front | thay mỗi ký tự bằng vị trí của nó trong danh sách vừa dùng, rồi đưa nó lên đầu |
+
+## Bài toán mở đầu: Counting Patterns
+
+> Given a string and patterns, count for each pattern the number of positions where it appears in the string.
+> Input: the first input line has a string of length $n$. The next input line has an integer $k$: the number of patterns. Finally, there are $k$ lines that describe the patterns. The string and the patterns consist of characters a–z.
+> Output: for each pattern, print the number of positions.
+> Limits: $1 \le n \le 10^5$, $1 \le k \le 5 \cdot 10^5$, the total length of the patterns is at most $5 \cdot 10^5$.
+
+Tóm tắt: cho một xâu và $k$ mẫu (chữ a–z); với mỗi mẫu, in số vị trí mà nó xuất hiện trong xâu.
+Đây là bài [Counting Patterns](https://cses.fi/problemset/task/2103) của CSES (giới hạn thời gian 1 s). Trên trang này vị trí trong văn bản đánh số từ 0; đề chỉ hỏi số lượng.
+
+| Dữ liệu mẫu | Kết quả mẫu |
+| --- | --- |
+| `aybabtu`<br />`3`<br />`bab`<br />`abc`<br />`a` | `1`<br />`0`<br />`2` |
+
+Tính tay: `bab` chỉ bắt đầu ở vị trí 2; `abc` không ở đâu cả; `a` ở vị trí 0 và 3. Các lần xuất hiện có thể chồng nhau (`aa` xuất hiện hai lần trong `aaa`), nên đáp án là số vị trí bắt đầu.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+`t = s + $`, `n = |t|` (ký tự canh `$` nhỏ hơn mọi chữ cái và xuất hiện một lần). **Phép quay** bắt đầu ở `i` là `t[i..n−1] + t[0..i−1]`. Sắp `n` phép quay: hàng `r` của **ma trận** này bắt đầu ở vị trí `sa[r]` của văn bản;
+`F` là cột đầu và `L` là cột cuối. `C[c]` = số ký tự của `t` nhỏ hơn `c` (hàng đầu tiên bắt đầu bằng `c`); `occ(c, i)` = số chữ `c` trong `L[0, i)`.
+Hàng, vị trí và khoảng `[lo, hi)` đánh số từ 0 và nửa mở, như trong template.
+
+### Vét cạn
+
+Với mỗi mẫu, so sánh nó với văn bản ở mọi vị trí: tới $n \cdot \sum |p| = 10^5 \cdot 5 \cdot 10^5 = 5 \cdot 10^{10}$ phép so sánh ký tự. Chạy [KMP](../kmp/) cho từng mẫu tốn $O(n + |p|)$ mỗi mẫu, lại là $5 \cdot 10^5 \cdot 10^5$ khi có nhiều mẫu ngắn: văn bản phải được lập chỉ mục một lần.
+
+### Ý tưởng: cột cuối nhớ mọi thứ
+
+Vì `$` là duy nhất và nhỏ nhất, phép so sánh hai phép quay dừng lại ở dấu `$` của hậu tố ngắn hơn: **sắp các phép quay chính là sắp các hậu tố**, và hàng `r` bắt đầu ở `sa[r]`.
+Ký tự cuối của nó là ký tự đứng trước hậu tố đó: `L[r] = t[sa[r] − 1]` (hoặc `$` khi `sa[r] = 0`). Vậy BWT đọc thẳng ra từ mảng hậu tố.
+
+Hai sự thật làm `L` hữu ích:
+
+1. **Ánh xạ LF.** Lấy các hàng kết thúc bằng `c` và quay mỗi hàng sang phải một bước: chúng thành các hàng bắt đầu bằng `c`, và thứ tự tương đối không đổi (giờ chúng được so sánh theo phần trước đây đứng đầu). Vậy chữ `c` thứ `k` trong `L` và chữ `c` thứ `k` trong `F` là **cùng một ký tự của văn bản**, và hàng `r` chuyển tới hàng `LF(r) = C[L[r]] + occ(L[r], r)`, phép quay bắt đầu sớm hơn một vị trí.
+2. **Tìm kiếm lùi.** Nếu các hàng bắt đầu bằng `P` tạo thành khoảng `[lo, hi)`, thì các hàng bắt đầu bằng `cP` là ảnh qua LF của các hàng trong `[lo, hi)` kết thúc bằng `c`. Theo sự thật 1 chúng tạo thành một khoảng: `[C[c] + occ(c, lo), C[c] + occ(c, hi))`. Bắt đầu với mọi hàng và đọc mẫu từ ký tự cuối.
+
+Số lần xuất hiện là `hi − lo` sau khi xét hết mẫu. Các vị trí lấy từ `sa`, hoặc, để tiết kiệm bộ nhớ, từ một ít giá trị `sa` được lưu cộng các bước LF ([locate](#locate-bằng-mảng-hậu-tố-lấy-mẫu)).
+
+### Chạy được tới đâu
+
+- **Vét cạn:** $5 \cdot 10^{10}$ phép so sánh ký tự: quá chậm.
+- **Dựng:** mảng hậu tố của $n = 10^5 + 1$ ký tự bằng nhân đôi, nhiều nhất {SC.sortLevels} vòng sắp xếp đếm; rồi `L`, `C` và các điểm mốc trong một lượt.
+- **Đếm:** mỗi ký tự của mẫu cần hai truy vấn `occ`; với điểm mốc mỗi 32 hàng, mỗi truy vấn duyệt nhiều nhất 31 ô: nhiều nhất $2 \cdot 5 \cdot 10^5 \cdot 32 = 3.2 \cdot 10^7$ bước cho mọi mẫu. Các test lớn nhất của bộ kit chạy trong 0.04–0.29 s và 10 MB.
+- **Bộ nhớ:** điểm mốc $(\lfloor n / 32 \rfloor + 1) \cdot 27$ số int = {(SC.occBytes / 1e6).toFixed(2)} MB, so với {(SC.fullBytes / 1e6).toFixed(1)} MB cho bảng đầy đủ mọi số đếm tiền tố; `L` là $n$ byte. Mảng hậu tố đầy đủ là {(SC.saBytes / 1e6).toFixed(1)} MB; mẫu mỗi vị trí thứ 32 kèm các bit đánh dấu tốn {(SC.sampleBytes / 1e3).toFixed(0)} KB.
+
+| cách làm | mỗi mẫu độ dài m | bộ nhớ chỉ mục (n = 10⁵) | cho vị trí? |
+| --- | --- | --- | --- |
+| duyệt văn bản | $O(n m)$ | 0 | có |
+| mảng hậu tố + tìm kiếm nhị phân | $O(m \log n)$ | `sa` 0.4 MB | có, một đoạn của `sa` |
+| FM-index, điểm mốc mỗi 32 hàng | $O(32 m)$ | `L` + 0.34 MB | với `sa` lấy mẫu |
+| FM-index, bảng occ đầy đủ | $O(m)$ | 10.8 MB | với `sa` lấy mẫu |
+
+## Ví dụ minh họa từng bước
+
+Văn bản của dữ liệu mẫu, `t = aybabtu$` (`n = 8`). Ta dựng ma trận và `L`, đảo `L`, rồi tìm `bab` ({MX.count}, {LF.count} và {SR.count} bước trong ba bộ minh họa).
+
+### Bước 1: Sắp các phép quay
+
+<ArrayPointersFrame demo={bwtMatrixDemo} step={MX.sorted} lang="vi" />
+
+Điều cần để ý: các hàng bắt đầu ở `sa = 7 3 0 2 4 5 6 1`, mảng hậu tố của `aybabtu$`. Mỗi hàng là "hậu tố, rồi `$`, rồi phần đầu của văn bản". Cột đầu `F = $aabbtuy` chỉ là `t` đã sắp.
+
+### Bước 2: Đọc L từ mảng hậu tố
+
+<ArrayPointersFrame demo={bwtMatrixDemo} step={MX.wrap} lang="vi" />
+
+Điều cần để ý: hàng 2 là cả văn bản (`sa = 0`); ký tự đứng trước vị trí 0 vòng lại `t[7] = $`. Với mọi hàng khác, `L[r] = t[sa[r] − 1]`. Khi xong mọi hàng, `L = ub$yabta`.
+
+### Bước 3: Đảo L bằng LF
+
+<ArrayPointersFrame demo={bwtLfDemo} step={LF.first} lang="vi" />
+
+Điều cần để ý: hàng 0 bắt đầu bằng `$`, nên `L[0] = u` là chữ cuối của văn bản. `u` là chữ `u` thứ 0 của `L`, nên nó là chữ `u` thứ 0 của `F`, hàng `C[u] + 0 = 6`: hàng đó bắt đầu bằng chính chữ `u` này, và ký tự cuối `t` của nó là chữ đứng trước.
+
+### Bước 4: Phép đi tiếp tục
+
+<ArrayPointersFrame demo={bwtLfDemo} step={LF.mid} lang="vi" />
+
+Điều cần để ý: ở hàng 4, `L[4] = a` là chữ `a` thứ 0 của `L` (chữ `a` ở hàng 7 là thứ 1), nên nó đi tới hàng `C[a] + 0 = 1`. Văn bản được dựng lại từ phải, `···abtu`; sau 7 bước nó là `aybabtu`.
+
+### Bước 5: Tìm kiếm lùi, ký tự cuối trước
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.b1} lang="vi" />
+
+Điều cần để ý: cả 8 hàng đều đang xét. Các hàng bắt đầu bằng `b` là `[C[b], C[b] + occ(b, 8)) = [3, 3 + 2) = [3, 5)`.
+
+### Bước 6: Thêm a vào trước
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.a} lang="vi" />
+
+Điều cần để ý: trong các hàng `[3, 5)`, chỉ hàng 4 có `L = a` (đó là chữ `a` thứ 0 của `L`; occ(a, 3) = 0, occ(a, 5) = 1). LF đưa nó tới `[C[a] + 0, C[a] + 1) = [1, 2)`: một hàng bắt đầu bằng `ab`. Thêm một bước với `b` được `[3, 4)`, hình tổng quan: `bab` xuất hiện một lần, ở `sa[3] = 2`.
+
+## Bài tập có hướng dẫn
+
+Ba bộ minh họa chạy template: ma trận (phần dựng `FMIndex`), `inverse_bwt` và `range`. Sửa dữ liệu vào, hoặc bấm Ngẫu nhiên.
+
+<BwtViz client:visible lang="vi" which="search" />
+
+<BwtViz client:visible lang="vi" which="lf" />
+
+<BwtViz client:visible lang="vi" which="matrix" />
+
+1. Tìm `a`, rồi `ab`, rồi `abt` trong `aybabtu`. Khoảng thay đổi thế nào, và vì sao nó chỉ có thể thu hẹp?
+2. Tìm `ua` trong `aybabtu`. Điều gì xảy ra, và nếu không có `$` thì sao?
+3. Đảo `L = annb$aa`. Trước khi bấm Chạy, đoán chữ cuối của văn bản.
+4. Trong bộ minh họa ma trận, nhập `banana`. `L` có bao nhiêu đoạn, và những hàng nào kết thúc bằng cùng một chữ?
+5. Thử `L = ba$` trong bộ minh họa LF. Vì sao nó bị từ chối?
+
+<Hint title="Kiểm tra 1">
+`a`: `[1, 3)`. `ab`: `[1, 2)` (chỉ `abtu$` bắt đầu bằng `ab`). `abt`: chữ cuối được tìm trước, nên các bước là `t` → `[5, 6)`, `b` → `[4, 5)`, `a` → `[1, 2)`; một lần xuất hiện. Mỗi bước chỉ giữ các hàng có một giá trị `L` nhất định trong khoảng hiện tại, nên số lượng không bao giờ tăng.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+`a` cho `[1, 3)`; cả hàng 1 lẫn hàng 2 đều không kết thúc bằng `u` (`L[1] = b`, `L[2] = $`), nên khoảng thành rỗng: 0. Không có ký tự canh, phép quay `uaybabt` sẽ bắt đầu bằng `ua` và tìm kiếm báo 1: một lần khớp vòng qua cuối ([phản ví dụ](#phản-ví-dụ-không-có-ký-tự-canh)).
+</Hint>
+
+<Hint title="Kiểm tra 3">
+`a`: `L[0]` luôn là ký tự cuối của văn bản (hàng 0 bắt đầu bằng `$`). Văn bản là `banana`.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+`L = annb$aa`, 5 đoạn (`a, nn, b, $, aa`). Hàng 1 và 2 (`a$banan`, `ana$ban`) kết thúc bằng `n`: cả hai là phép quay bắt đầu ngay sau một chữ `n`, nên bắt đầu bằng `a`. Hàng 5 và 6 (`na$bana`, `nana$ba`) đều kết thúc bằng `a`.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+`F = $ab`. Từ hàng 0, `L[0] = b` đi tới hàng 2; `L[2] = $` quay về hàng 0 chỉ sau hai hàng: phép đi không bao giờ thăm hàng 1, nên không văn bản nào có BWT này (LF phải là một chu trình qua mọi hàng).
+</Hint>
+
+## Vì sao đúng
+
+### Phép quay, hậu tố và L
+
+Mỗi hàng chứa đúng một `$`. Hai phép quay bắt đầu ở `i ≠ j` khác nhau tại hoặc trước dấu `$` của phép quay có hậu tố ngắn hơn, vì `$` nhỏ hơn mọi chữ cái và hàng kia có một chữ cái ở đó. Vậy thứ tự các phép quay là thứ tự các hậu tố `t[i..]`, tức là mảng hậu tố; đặc biệt mọi hàng đều khác nhau. Ký tự đứng trước ký tự đầu của hàng `r`, theo vòng, là `t[sa[r] − 1]` (với `t[−1] = t[n − 1] = $`): đó là `L[r]`.
+
+### Ánh xạ LF
+
+**Khẳng định.** Giả sử `L[r] = c` là chữ `c` thứ `k` trong `L` (đếm từ 0, từ trên xuống). Khi đó phép quay `c + (hàng r bỏ ký tự cuối)` là hàng `C[c] + k`.
+
+**Chứng minh.** Các hàng kết thúc bằng `c` là `X₀c, X₁c, …` theo thứ tự đã sắp, nên `X₀ < X₁ < …` (chúng khác nhau trước ký tự cuối, vì mọi hàng khác nhau và cùng độ dài). Quay mỗi hàng sang phải một bước được `cX₀, cX₁, …`, so sánh với nhau đúng như `X₀, X₁, …`: cùng thứ tự. Đây là tất cả các phép quay bắt đầu bằng `c` (mỗi phép đến từ phép quay lệch phải một bước), và chúng chiếm các hàng `C[c], C[c] + 1, …` trong `F` (có `C[c]` hàng bắt đầu bằng ký tự nhỏ hơn). Vậy phép thứ `k` là hàng `C[c] + k`, và `k = occ(c, r)`. ∎
+
+Theo văn bản: nếu hàng `r` bắt đầu ở vị trí `i`, hàng `LF(r)` bắt đầu ở `i − 1` (theo vòng). Phép đảo chỉ cần có vậy.
+
+### Đảo BWT
+
+Hàng 0 bắt đầu bằng `$`, ở vị trí `n − 1`; `L` của nó là `t[n − 2]`, chữ cuối của văn bản. Mỗi bước LF chuyển tới hàng bắt đầu sớm hơn một vị trí và cho biết ký tự đứng trước. Sau `n − 1` bước ta biết mọi chữ, từ phải sang trái. Mỗi hàng được thăm một lần, nên phép đi tốn `O(n)` bước sau khi tính `C` và các rank `occ(L[r], r)` trong một lượt.
+
+### Tìm kiếm lùi
+
+**Bất biến.** Sau khi xét `P = p[k..m−1]`, `[lo, hi)` đúng là tập các hàng có phép quay bắt đầu bằng `P`. Lúc đầu `P` rỗng và `[0, n)` là mọi hàng.
+
+**Bước.** Một hàng bắt đầu bằng `cP` đúng khi nó là ảnh qua LF của một hàng bắt đầu bằng `P` và kết thúc bằng `c` (LF đưa ký tự cuối lên đầu). Các hàng của `[lo, hi)` kết thúc bằng `c` là các chữ `c` của `L` có rank `occ(c, lo), …, occ(c, hi) − 1`; theo khẳng định LF chúng tới các hàng `C[c] + occ(c, lo), …, C[c] + occ(c, hi) − 1`, một khối liên tiếp. Khối rỗng đúng khi không hàng nào của `[lo, hi)` kết thúc bằng `c`.
+
+Mỗi hàng bắt đầu bằng `p` là một lần xuất hiện: hàng bắt đầu ở `sa[r]`, và `p` (không chứa `$`) nằm trọn trước `$`, bên trong hậu tố. Vậy `count = hi − lo` và các vị trí là `sa[lo..hi−1]`.
+
+### Chi phí
+
+Dựng mảng hậu tố bằng nhân đôi tốn `O(n log n)`; `L`, `C` và các điểm mốc là một lượt. `occ(c, i)` = số đếm lưu ở điểm mốc cuối cùng `≤ i` cộng một lượt duyệt ít hơn `step` ô: thời gian `O(step)`, lưu `(n / step + 1) · σ` số int. Tìm kiếm lùi làm hai `occ` cho mỗi ký tự của mẫu. `locate` đi theo LF tới một hàng có vị trí là bội của `sa_step` (vị trí giảm một sau mỗi bước, nên ít hơn `sa_step` bước), mỗi bước một `occ`.
+
+### Phản ví dụ: không có ký tự canh
+
+Không có `$`, sắp các phép quay của chính `aybabtu`. Phép quay `uaybabt` bắt đầu bằng `ua`, nên tìm kiếm lùi báo một lần xuất hiện của `ua`, trong khi văn bản không có nó: phép quay vòng qua cuối, hậu tố thì không. Văn bản tuần hoàn còn hỏng hơn: các phép quay của `abab` là `abab, baba, abab, baba`, hai cặp hàng bằng nhau, và thứ tự của chúng không còn được văn bản xác định. Lời giải của bộ kit khi bỏ ký tự canh sai ở trường hợp biên 1 (văn bản `a`, mẫu `aa`: nó báo 1).
+
+## Cài đặt
+
+### Template
+
+`bwt-fm-index.test.cpp` so sánh BWT với việc sắp trực tiếp các phép quay, `lf` và `locate` với mọi hàng, `count` và `positions` với một lượt duyệt ngây thơ, và `inverse_bwt(bwt) == s`, trên 3000 văn bản ngẫu nhiên gồm 1, 2, 3 và 26 chữ cái (và các byte nhỏ hơn `$`) với `occ_step` và `sa_step` từ 1 đến 64; rồi trên $2 \cdot 10^5$ chữ ngẫu nhiên, toàn `a`, và `abab…`.
+
+<CodeFromFile path="templates/strings/bwt-fm-index.cpp" mark="76-89,97-113,121-126,144-158" />
+
+- **Dòng 76–80:** `t = s + ký tự canh` dưới dạng mã (ký tự canh là mã 0, các chữ là 1..σ−1), mảng hậu tố của các phép dịch vòng, và `L[i] = t[sa[i] − 1]`.
+- **Dòng 81–83:** `C[x]` = số ký tự có mã nhỏ hơn, bằng đếm và tổng tiền tố.
+- **Dòng 84–89:** điểm mốc: `occ[b · σ + x]` = số `x` trong `L[0, b · occ_step)`, kể cả một điểm mốc ở `n`.
+- **Dòng 97–113:** `occ_of` (điểm mốc cộng một lượt duyệt ngắn `L[b · step, i)`), `lf`, và `range`: tìm kiếm lùi, trả về `{0, 0}` ngay khi gặp chữ mà văn bản không có.
+- **Dòng 121–126:** `locate`: các bước LF tới một hàng được lấy mẫu, rồi giá trị mẫu cộng số bước.
+- **Dòng 144–158:** `inverse_bwt`: rank bằng một lượt duyệt, `start[c]` (= `C[c]`) với ký tự canh đứng đầu, rồi phép đi LF từ hàng 0.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.cpp" mark="56-69,79-85" />
+
+- **Dòng 56–69:** cùng cách dựng với bảng chữ cái cố định: chữ cái là mã 1..26, ký tự canh là 0; điểm mốc mỗi 32 hàng.
+- **Dòng 79–85:** tìm kiếm lùi cho từng mẫu; một chữ không có trong văn bản có `C[x] = C[x + 1]` và không xuất hiện trong `L`, nên khoảng thành rỗng mà không cần xử lý riêng. Đáp án là `hi − lo`.
+
+## Lỗi thường gặp
+
+Mỗi lỗi kèm một dữ liệu nhỏ theo định dạng của CSES.
+
+**1. `occ` có tính hàng `i`.** `occ(c, i)` phải đếm `L[0, i)`; đếm `L[0, i]` làm lệch mọi khoảng.
+Test: `a / 1 / a`, mong đợi `1` (mọi trường hợp biên của bộ kit đều sai với lỗi này).
+
+**2. Đọc mẫu từ trái sang phải.** Tìm kiếm lùi thêm ký tự vào trước, nên phải bắt đầu từ ký tự cuối. Dữ liệu mẫu không bắt được lỗi này: `bab` là xâu đối xứng!
+Test: `abcab / 1 / abcab`, mong đợi `1` (trường hợp biên 3 và 5 của bộ kit sai).
+
+**3. Không có ký tự canh.** Khi đó các phép quay vòng qua cuối, và một mẫu chạy quá cuối văn bản sang phần đầu cũng bị đếm.
+Test: `a / 1 / aa`, mong đợi `0` (trường hợp biên 1, 5 và 7; xem [phản ví dụ](#phản-ví-dụ-không-có-ký-tự-canh)).
+
+**4. `C` không tính ký tự canh.** `C[c]` đếm mọi ký tự nhỏ hơn của `t`, kể cả `$`; bỏ nó đi làm mọi khoảng lệch lên một hàng.
+Test: `a / 1 / aa`, mong đợi `0` (nó in 1; trường hợp biên 1, 2, 3, 5 và 7 của bộ kit).
+
+**5. Chữ không có trong văn bản bị gán mã của ký tự canh.** Trong chỉ mục với bảng chữ cái tổng quát, một chữ của mẫu không có trong văn bản phải kết thúc tìm kiếm; nếu gán nó mã 0, `occ` đếm dấu `$` trong `L` và đáp án sai. Template trả về `{0, 0}` (dòng 109). Test: văn bản `ab`, mẫu `z`, mong đợi `0`.
+
+**6. Bảng occ đầy đủ cho bảng chữ cái lớn.** `(n + 1) · σ` số int ở đây là 10.8 MB, nhưng $10^6$ ký tự với σ = 256 sẽ cần 1 GB: hãy dùng điểm mốc (hoặc wavelet tree, [Đi sâu hơn](#cấu-trúc-đếm-cho-occ)).
+
+## Sinh test và so sánh
+
+Quy trình chung (các chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) ở trang [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+Mục này chỉ giữ những gì riêng cho FM-index.
+
+| Bài | Vét cạn (M = tổng độ dài các mẫu) | Trường hợp biên |
+| --- | --- | --- |
+| Counting Patterns (bài mở đầu) | so sánh mỗi mẫu với văn bản ở mọi vị trí, $O(n M)$ | 7 |
+
+Số đếm là duy nhất, nên kết quả được so sánh từng token.
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.gen.cpp" mark="35-48" />
+
+Các dòng được đánh dấu là các trường hợp biên: văn bản một chữ, dữ liệu mẫu, mẫu bằng văn bản và dài hơn một chữ, các chữ không có trong văn bản, văn bản tuần hoàn với các lần xuất hiện chồng nhau, cả 26 chữ đơn, và văn bản $10^5$ chữ `z` với mẫu $10^5$ chữ `z` (lần tìm dài nhất).
+Test nhỏ có văn bản tới 12 chữ trên nhiều nhất 3 chữ cái, một nửa số mẫu cắt từ văn bản và một số dùng chữ mà văn bản không có. Test lớn có $n = 10^5$: $5 \cdot 10^5$ mẫu một chữ, văn bản toàn `a` với các mẫu `a…a` dài, và các mẫu dài 200 cắt từ một văn bản chỉ gồm `a`, `b`.
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.brute.cpp" />
+
+Cách chạy: `bash ../../../scripts/stress.sh countingpatterns 500` trong `solutions/strings/bwt-fm-index` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/strings/bwt-fm-index --max 3` từ thư mục gốc của repo.
+
+**Bộ kit đã bắt được gì.** Với các lỗi được cố ý chèn vào: `occ` tính cả hàng `i` (lỗi 1) sai ở mọi trường hợp biên; đọc mẫu từ trái sang phải (lỗi 2) sai ở trường hợp biên 3 và 5 nhưng qua dữ liệu mẫu; không có ký tự canh (lỗi 3) sai ở trường hợp biên 1, 5 và 7, và `C` không tính ký tự canh (lỗi 4) sai ở trường hợp biên 1, 2, 3, 5 và 7. Với template, `occ` lệch một và `locate` trừ số bước làm test stress sai ngay.
+
+**Khi một test sai,** in `sa`, `L` và khoảng sau mỗi ký tự của mẫu cho dữ liệu sai nhỏ nhất, cạnh danh sách các phép quay đã sắp; khoảng đầu tiên khác với "các hàng bắt đầu bằng phần cuối này của mẫu" chỉ ra lỗi ở `C` hay `occ`.
+
+**Danh sách trường hợp biên cho FM-index:**
+
+- văn bản một chữ; mẫu dài hơn văn bản; mẫu bằng văn bản;
+- các chữ không có trong văn bản (ở đầu, giữa và cuối mẫu);
+- văn bản tuần hoàn và các lần xuất hiện chồng nhau;
+- mẫu đối xứng và không đối xứng (chiều của tìm kiếm);
+- độ dài văn bản và mẫu lớn nhất (thời gian của `occ`, bộ nhớ của các điểm mốc).
+
+Bộ sinh test phủ mọi mục.
+
+## Đi sâu hơn
+
+Mọi thứ ở trên là phần cốt lõi: ma trận, `L` từ mảng hậu tố, ánh xạ LF, phép đảo và tìm kiếm lùi với điểm mốc. Phần này là tài liệu tham khảo:
+các cấu trúc cho `occ`, định vị và lần xuất hiện đầu tiên, dựng BWT không cần mảng hậu tố đầy đủ, và mặt nén dữ liệu (đoạn lặp, move-to-front, bzip2, chỉ mục run-length, LZ77 và LZW).
+[Tự kiểm tra](#tự-kiểm-tra) và [Lộ trình luyện tập](#lộ-trình-luyện-tập) bao gồm cả hai phần.
+
+## Các biến thể
+
+### Cấu trúc đếm cho occ
+
+- **Bảng đầy đủ:** `occ[i][c]` với mọi `i`: `O(1)` mỗi truy vấn, `(n + 1) · σ` số int. Ổn với $n = 10^5$, σ = 27 (10.8 MB); quá lớn cho văn bản dài hoặc bảng chữ cái byte.
+- **Điểm mốc (template):** mỗi `step` hàng cộng một lượt duyệt; `step = 32` hoặc 64 là cân bằng tốt. Duyệt nhanh hơn bằng cách lưu `L` thành một vector bit cho mỗi chữ và đếm bit bằng `popcount` (với DNA, 4 chữ: bốn vector bit, mỗi vector $n$ bit).
+- **Wavelet tree:** `occ(c, i)` là truy vấn rank trên một [wavelet tree](../../data-structures/wavelet-tree/) dựng trên `L`: thời gian $O(\log \sigma)$ và khoảng $n \log_2 \sigma$ bit, lựa chọn chuẩn cho bảng chữ cái lớn (Grossi, Gupta và Vitter, 2003).
+
+### Locate bằng mảng hậu tố lấy mẫu
+
+Chỉ giữ `sa[r]` cho các hàng có vị trí là bội của `sa_step`, và một bit cho mỗi hàng cho biết nó có được lấy mẫu không (kèm số đếm rank cho mỗi word 64 bit để tìm chỉ số của mẫu). Với hàng khác, áp dụng LF tới khi gặp một hàng được lấy mẫu; mỗi bước dời vị trí sang trái một, nên `locate(r)` = giá trị mẫu + số bước, ít hơn `sa_step` bước.
+Thời gian mỗi lần xuất hiện là `O(sa_step · step)`, bộ nhớ `n / sa_step` số int: với `sa_step = 32` và $n = 10^5$, {(SC.sampleBytes / 1e3).toFixed(0)} KB thay vì {(SC.saBytes / 1e6).toFixed(1)} MB. Liệt kê mọi lần xuất hiện tốn `O(occ · sa_step · step)`, nên chỉ đáng dùng khi danh sách xuất hiện ngắn.
+
+### Lần xuất hiện đầu tiên
+
+Bài [Pattern Positions](https://cses.fi/problemset/task/2104) của CSES hỏi vị trí đầu tiên của mỗi mẫu. Các hàng `[lo, hi)` có thể rất nhiều; định vị tất cả là quá chậm khi một mẫu ngắn xuất hiện $10^5$ lần. Hãy giữ `sa` đầy đủ và một bảng thưa (sparse table) giá trị nhỏ nhất trên nó: đáp án là `min(sa[lo..hi−1]) + 1` (đánh số từ 1) trong `O(1)` sau khi tìm. Cùng câu hỏi đó trên riêng mảng hậu tố cần tìm kiếm nhị phân để ra `[lo, hi)` ([Mảng hậu tố và LCP](../suffix-array-lcp/)).
+
+### Dựng BWT mà không sắp các phép quay
+
+- **Từ một mảng hậu tố bất kỳ:** `L[r] = t[sa[r] − 1]`. Các thuật toán mảng hậu tố tuyến tính (SA-IS, Nong, Zhang và Chan 2009) cho BWT trong `O(n)`.
+- **BWT vòng không có ký tự canh** (Kattis *Burrows-Wheeler*): sắp các phép dịch vòng của chính `s`. Phép sắp nhân đôi trong `cyclic_suffix_array` sắp trực tiếp các phép dịch vòng; các phép dịch bằng nhau (văn bản tuần hoàn) có ký tự cuối bằng nhau, nên kết quả vẫn duy nhất.
+- **Burrows–Wheeler kiểu cổ điển** gửi cột cuối của ma trận cùng **chỉ số hàng** của văn bản gốc thay cho ký tự canh; phép đảo bắt đầu từ hàng đó.
+
+### Nén: các đoạn lặp, move-to-front, bzip2
+
+Các hàng bắt đầu bằng cùng một ngữ cảnh (chẳng hạn `he`) thường đứng sau cùng một chữ (`t`, từ `the`), nên `L` có các đoạn dài. Ví dụ từ bộ minh họa ma trận:
+
+| văn bản | BWT của văn bản + $ | độ dài | số đoạn |
+| --- | --- | --- | --- |
+| {CP[0].s} | <code>{CP[0].L}</code> | {CP[0].len} | {CP[0].runs} |
+| {CP[1].s} | <code>{CP[1].L}</code> | {CP[1].len} | {CP[1].runs} |
+| {CP[2].s} | <code>{CP[2].L}</code> | {CP[2].len} | {CP[2].runs} |
+
+Bản thân BWT không làm ngắn gì cả; nó làm cho các bước sau hiệu quả. **Move-to-front** thay mỗi ký tự bằng vị trí của nó trong danh sách các ký tự vừa dùng rồi đưa nó lên đầu: các đoạn lặp thành các số 0. Với `ard$rcaaaabb` (danh sách bắt đầu `$ a b c d r`) nó cho <code>{CP[1].mtf.join(' ')}</code>.
+Sau đó **mã hóa run-length** rút ngắn các số 0 và một **bộ mã hóa entropy** ([Huffman](../../greedy/huffman-data-compression/), hoặc mã hóa số học) gán mã ngắn cho các số nhỏ hay gặp. bzip2 (J. Seward, 1996) là chuỗi xử lý này trên các khối tới 900 KB.
+**FM-index run-length** chỉ lưu các đoạn của `L`: kích thước phụ thuộc số đoạn `r`, rất nhỏ với các bộ dữ liệu lặp nhiều (nhiều bộ gen của cùng một loài, các phiên bản của một tài liệu); r-index (Gagie, Navarro và Prezza, 2018) còn định vị được trong bộ nhớ `O(r)`.
+
+### LZ77, LZ78 và LZW (sơ lược)
+
+Họ bộ nén không mất mát còn lại làm việc trực tiếp trên văn bản. **LZ77** (Ziv và Lempel, 1977) viết văn bản thành dãy "chép `len` ký tự từ `dist` vị trí trước, rồi một ký tự thường" trên một cửa sổ trượt (gzip và zip kết hợp nó với mã Huffman). **LZ78** (1978) và **LZW** (Welch, 1984) thì xây dần một từ điển các cụm (một [trie](../trie/)) và xuất số thứ tự của cụm; LZW từng được dùng trong GIF và lệnh `compress` của Unix.
+Với lập trình thi đấu, những điều đáng nhớ là: phân tích LZ77 có thể tính từ mảng hậu tố (giá trị nhỏ hơn gần nhất bên trái và bên phải cho lần khớp dài nhất trước đó), số cụm LZ77 và số đoạn của BWT đều là thước đo mức độ lặp lại, và mã Huffman là bước cuối của cả hai họ.
+
+### Bảng chọn biến thể
+
+| Tình huống | Công cụ | Chi phí (m = độ dài mẫu, M = tổng) |
+| --- | --- | --- |
+| một mẫu | [KMP](../kmp/) / [hàm Z](../z-function/) | `O(n + m)` |
+| nhiều mẫu, đếm, ít bộ nhớ | FM-index với điểm mốc (template) | `O(m · step)` mỗi mẫu |
+| nhiều mẫu, đếm, không lo bộ nhớ | FM-index với bảng occ đầy đủ, hoặc mảng hậu tố + tìm kiếm nhị phân | `O(m)` / `O(m log n)` |
+| mọi mẫu biết trước, mọi lần xuất hiện | [Aho–Corasick](../aho-corasick/) | `O(n + M + occ)` |
+| lần xuất hiện đầu tiên | FM-index hoặc khoảng của mảng hậu tố + RMQ trên `sa` | `O(1)` sau khi tìm |
+| giải mã / mã hóa BWT | `inverse_bwt` / mảng hậu tố | `O(n)` / `O(n log n)` |
+| bảng chữ cái lớn | wavelet tree cho occ | `O(log σ)` mỗi occ |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Văn bản chỉ một chữ lặp lại:** hàng `k` là `a…a$a…a` với `k` chữ đứng trước `$`, nên `L = a…a$` (chỉ hàng cuối kết thúc bằng `$`), và các hàng bắt đầu bằng `a^m` là `[m, n)`. Test lớn toàn `a` của bộ kit kiểm tra tốc độ.
+- **Nhiều văn bản:** nối chúng bằng các ký tự phân cách khác nhau (hoặc một ký tự phân cách và tra xem một vị trí thuộc văn bản nào); một mẫu không bao giờ vượt qua ký tự phân cách nếu ký tự phân cách không phải chữ cái.
+- **Mẫu rỗng:** `range("")` là `[0, n)`: `n` vị trí (mọi vị trí của `s` và vị trí cuối), nhất quán với "số vị trí bắt đầu".
+- **Tốc độ:** lưu `L` dạng byte và đặt các điểm mốc xen kẽ với khối mà chúng mô tả (một cache line cho mỗi `occ`); chọn `step` là lũy thừa của 2 để `i / step` là một phép dịch bit.
+
+## Liên hệ và lịch sử
+
+- **Từ mảng hậu tố.** BWT là mảng hậu tố nhìn lệch sang trái một ký tự; tìm kiếm lùi tìm ra cùng đoạn của `sa` mà tìm kiếm nhị phân tìm, nhưng bằng cách thêm ký tự vào trước ([Mảng hậu tố và LCP](../suffix-array-lcp/)).
+- **Tới các công cụ so khớp mẫu khác.** [KMP](../kmp/) và [hàm Z](../z-function/) xử lý một mẫu; [Aho–Corasick](../aho-corasick/) xử lý một tập cố định; [suffix automaton](../suffix-automaton/) và [cây hậu tố](../suffix-tree/) trả lời được nhiều loại câu hỏi hơn với nhiều bộ nhớ hơn; [băm](../hashing/) kiểm tra từng vị trí ứng viên.
+- **Tới nén dữ liệu.** BWT là một hoán vị tạo ra các đoạn lặp; [mã Huffman](../../greedy/huffman-data-compression/) là bước cuối của bzip2 và của các bộ nén họ LZ.
+- **Lịch sử.** M. Burrows và D. J. Wheeler công bố phép biến đổi năm 1994 (*A Block-sorting Lossless Data Compression Algorithm*, DEC SRC Research Report 124; Wheeler đã tìm ra nó năm 1983). P. Ferragina và G. Manzini chỉ ra năm 2000 (*Opportunistic data structures with applications*, FOCS) rằng BWT nén kèm truy vấn rank hỗ trợ tìm mẫu: FM-index. Mã move-to-front đến từ Bentley, Sleator, Tarjan và Wei (1986). Các công cụ gióng read trong tin sinh học (Bowtie và BWA, 2009) lập chỉ mục cả bộ gen bằng FM-index.
+
+## Tự kiểm tra
+
+1. Vì sao `L[0]` luôn là chữ cuối của văn bản?
+
+<Hint title="Đáp án">
+Hàng 0 là phép quay nhỏ nhất, phép bắt đầu bằng `$`, tức ở vị trí `n − 1`; ký tự cuối của nó là `t[n − 2]` ([Đảo BWT](#đảo-bwt)).
+</Hint>
+
+2. **Tìm lỗi sai.** Một lời giải qua dữ liệu mẫu (`bab`, `abc`, `a`) và sai ở test ẩn đầu tiên. Vòng lặp của nó là `for (int j = 0; j < (int)p.size(); ++j)`. Sai ở đâu, và vì sao dữ liệu mẫu không lộ ra?
+
+<Hint title="Đáp án">
+Tìm kiếm lùi phải đọc mẫu từ ký tự cuối: nó thêm ký tự vào trước. Trong dữ liệu mẫu, `bab` và `a` là xâu đối xứng còn `abc` có chữ `c` không có trong văn bản, nên hai chiều cho cùng đáp án ([lỗi 2](#lỗi-thường-gặp)).
+</Hint>
+
+3. **Điều kiện còn đúng không?** Khẳng định LF nói các ký tự giống nhau giữ thứ tự giữa `L` và `F`. Điều này còn đúng không nếu có hai hàng bằng nhau (không có ký tự canh, văn bản tuần hoàn)?
+
+<Hint title="Đáp án">
+Thứ tự giữa hai hàng bằng nhau không do văn bản xác định, nên "chữ `c` thứ `k`" trở nên mơ hồ; với một quy tắc ổn định thì ánh xạ vẫn là song ánh, nhưng tìm kiếm lùi đếm cả các lần khớp vòng. Ký tự canh làm mọi hàng khác nhau ([Phản ví dụ](#phản-ví-dụ-không-có-ký-tự-canh)).
+</Hint>
+
+4. Tính tay BWT của `abab` (có `$`), rồi kiểm tra bằng cách đảo.
+
+<Hint title="Đáp án">
+Các hàng: `$abab, ab$ab, abab$, b$aba, bab$a`, nên `L = bb$aa`. Đảo: hàng 0 → `b` (hàng `C[b] + 0 = 3`) → `a` (hàng 1) → `b` (hàng 4) → `a` (hàng 2): `abab`.
+</Hint>
+
+5. (Đi sâu hơn) Vì sao mảng hậu tố lấy mẫu với `sa_step = 32` cần ít hơn 32 bước LF cho mỗi `locate`?
+
+<Hint title="Đáp án">
+Mỗi bước LF chuyển tới hàng bắt đầu sớm hơn một vị trí; trong 31 bước vị trí chạm một bội của 32, đã được lấy mẫu (kể cả vị trí 0, nên phép đi không bao giờ vòng qua cuối) ([Locate](#locate-bằng-mảng-hậu-tố-lấy-mẫu)).
+</Hint>
+
+6. (Đi sâu hơn) Move-to-front trên `annb$aa` với danh sách ban đầu `$ a b n` cho các số nào? Vì sao BWT rồi move-to-front lại nén tốt?
+
+<Hint title="Đáp án">
+`1 3 0 3 3 3 0`. Các đoạn lặp trong `L` thành các số 0, và một dãy có nhiều số 0 và số nhỏ có entropy thấp, nên bộ mã hóa entropy gán cho chúng mã ngắn ([Nén](#nén-các-đoạn-lặp-move-to-front-bzip2)).
+</Hint>
+
+7. **Đề nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói công cụ nào giải được.
+
+   - (a) Một văn bản $10^5$ chữ và $5 \cdot 10^5$ mẫu: in số lần xuất hiện của mỗi mẫu.
+   - (b) Một văn bản và một mẫu: in mọi vị trí.
+   - (c) Cho cột cuối của các phép quay đã sắp và hàng của văn bản gốc, in văn bản.
+   - (d) Đếm số xâu con khác nhau của một văn bản.
+   - (e) Một từ điển $10^5$ từ và một văn bản: với mỗi từ, số lần xuất hiện.
+   - (f) Một văn bản bị sửa giữa các truy vấn.
+
+<Hint title="Đáp án">
+(a) trang này (hoặc mảng hậu tố + tìm kiếm nhị phân). (b) không phải trang này: [KMP](../kmp/). (c) trang này: đảo BWT từ hàng được cho. (d) không phải trang này: [mảng hậu tố và LCP](../suffix-array-lcp/) hoặc [suffix automaton](../suffix-automaton/). (e) trang này dùng được (đếm từng từ), và [Aho–Corasick](../aho-corasick/) là lựa chọn khác khi biết trước mọi từ. (f) không phải trang này: BWT là tĩnh (băm kèm cây Fenwick, hoặc dựng lại theo căn).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện tập. Các bài được xếp theo cảm nhận (CSES, Kattis và UVa không có rating); bài thi cần chính BWT khá hiếm, nên lộ trình ngắn. Chưa tìm thấy bài VNOJ nào về BWT hay FM-index.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Patterns', url: 'https://cses.fi/problemset/task/2102', note: 'mỗi mẫu có xuất hiện không: tìm kiếm lùi, YES khi khoảng khác rỗng (Tìm kiếm lùi)' },
+		{ judge: 'CSES', name: 'Counting Patterns', url: 'https://cses.fi/problemset/task/2103', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'Kattis', name: 'Burrows-Wheeler', url: 'https://open.kattis.com/problems/burrowswheeler', note: 'BWT vòng không có ký tự canh, nhiều thông điệp dài tới 10^5 ký tự: sắp các phép dịch vòng bằng nhân đôi (Dựng BWT mà không sắp các phép quay)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Pattern Positions', url: 'https://cses.fi/problemset/task/2104', note: 'vị trí đầu tiên của mỗi mẫu: khoảng, rồi giá trị nhỏ nhất của sa trên nó (Lần xuất hiện đầu tiên)' },
+		{ judge: 'UVa', name: '741 - Burrows Wheeler Decoder', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=682', note: 'giải mã từ cột cuối và hàng của văn bản gốc: phép đi LF bắt đầu từ hàng đó (chưa đọc được file PDF đề bài)' },
+	]}
+/>
+
+Với *Finding Patterns*:
+
+<Hint n={1}>
+Lời giải của Counting Patterns với `hi > lo ? "YES" : "NO"`. Dừng vòng lặp ngay khi khoảng rỗng.
+</Hint>
+
+Với *Burrows-Wheeler*:
+
+<Hint n={1}>
+Ở đây không có `$`: sắp các phép dịch vòng của chính thông điệp (`cyclic_suffix_array` trên các byte), rồi in ký tự đứng trước mỗi phép dịch. Thông điệp có thể chứa dấu cách: đọc cả dòng.
+</Hint>
+
+Với *Pattern Positions*:
+
+<Hint n={1}>
+Dựng mảng hậu tố đầy đủ (`sa`) và một bảng thưa giá trị nhỏ nhất trên nó. Sau tìm kiếm lùi, đáp án là `min(sa[lo..hi−1]) + 1`, hoặc `-1` khi khoảng rỗng.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="BWT và FM-index: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- `t = s + $`; các phép quay đã sắp = các hậu tố đã sắp; `L[r] = t[sa[r] − 1]`.
+- LF: chữ `c` thứ `k` của `L` là chữ `c` thứ `k` của `F`: `LF(r) = C[L[r]] + occ(L[r], r)`; nó lùi một vị trí trong văn bản.
+- Đảo: bắt đầu ở hàng 0, lấy `L`, áp dụng LF, `n − 1` lần, từ phải sang trái.
+- Tìm kiếm lùi: từ `[0, n)`, với các ký tự của mẫu từ cuối về đầu, `lo = C[c] + occ(c, lo)`, `hi = C[c] + occ(c, hi)`; số lần xuất hiện `hi − lo`.
+
+**Dấu hiệu nhận biết:** "nhiều mẫu, một văn bản", "đếm / kiểm tra số lần xuất hiện", "Burrows–Wheeler", "cột cuối của các phép quay đã sắp", "giải mã phép biến đổi", "chỉ mục bị giới hạn bộ nhớ".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+int lo = 0, hi = n;                                   // mọi hàng
+for (int j = (int)p.size() - 1; j >= 0 && lo < hi; --j) {
+    int x = code(p[j]);                               // 0 = không có trong văn bản: đáp án 0
+    lo = C[x] + occ(x, lo);                           // occ(x, i) = số x trong L[0, i)
+    hi = C[x] + occ(x, hi);
+}
+// count = hi - lo; các hàng lo..hi-1 bắt đầu ở sa[lo..hi-1]
+```
+
+**Trước khi nộp:**
+
+- có ký tự canh và nó nhỏ nhất ([lỗi 3](#lỗi-thường-gặp)); `C` có tính nó ([lỗi 4](#lỗi-thường-gặp));
+- `occ` không tính hàng `i` ([lỗi 1](#lỗi-thường-gặp)); mẫu được đọc ngược ([lỗi 2](#lỗi-thường-gặp));
+- chữ không có trong văn bản kết thúc tìm kiếm ([lỗi 5](#lỗi-thường-gặp)); bộ nhớ của cấu trúc occ ([lỗi 6](#lỗi-thường-gặp)).
+
+**Giới hạn ↔ độ phức tạp:** $n \le 10^5$–$10^6$ và $\sum |p| \le 10^6$ → FM-index hoặc mảng hậu tố + tìm kiếm nhị phân; một mẫu → KMP; $n \cdot \sum |p| \le 10^8$ → duyệt.
+
+</Aside>
+
+<TeacherNote>
+**Buổi học 45 phút.**
+
+1. (5 phút) Dữ liệu mẫu của Counting Patterns; vì sao chạy KMP cho từng mẫu là quá chậm.
+2. (10 phút) Ma trận phép quay của `aybabtu$` trên bảng; `F`, `L`, `sa`; `L` từ mảng hậu tố.
+3. (15 phút) Ánh xạ LF: hình "các hàng kết thúc bằng `c`, quay đi, giữ nguyên thứ tự"; cùng nhau đảo `ub$yabta`.
+4. (10 phút) Tìm kiếm lùi `bab`: ba lần cập nhật khoảng với `C` và `occ`.
+5. (5 phút) Phản ví dụ khi không có `$`: `ua` trong `aybabtu`.
+
+**Bài về nhà:** CSES Finding Patterns và Counting Patterns.
+
+**Buổi học 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Chứng minh: thứ tự phép quay = thứ tự hậu tố, khẳng định LF, bất biến của tìm kiếm lùi.
+7. (10 phút) Cài template; chèn lỗi 2 và cho thấy dữ liệu mẫu vẫn qua.
+8. (20 phút) Đi sâu hơn: điểm mốc so với bảng đầy đủ, `sa` lấy mẫu, lần xuất hiện đầu tiên; chuỗi nén (đoạn lặp, move-to-front, Huffman) và LZ77/LZW, mỗi thứ hai câu.
+
+**Bài về nhà:** CSES Pattern Positions, Kattis Burrows-Wheeler; học sinh khá thử UVa 741.
+
+**Ví dụ trên bảng:** ma trận 8 × 8 của `aybabtu$` với `F` và `L` được khoanh, và các đường nối các chữ giống nhau của `L` và `F` theo thứ tự (với cùng một chữ, chúng không bao giờ cắt nhau).
+
+**Câu hỏi nên đặt cho học sinh:** "Vì sao `F` chỉ là văn bản đã sắp?" "Vì sao tìm kiếm phải đi từ phải sang trái?" "`hi − lo` đếm gì khi mẫu rỗng?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1–3; học sinh hay nghĩ phải lưu `F` trong bộ nhớ (chỉ cần `C`).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- M. Burrows, D. J. Wheeler, *A Block-sorting Lossless Data Compression Algorithm*, DEC Systems Research Center, Research Report 124, 1994: phép biến đổi, phép đảo và bước move-to-front.
+- P. Ferragina, G. Manzini, *Opportunistic data structures with applications*, Proceedings of FOCS 2000: tìm kiếm lùi và FM-index.
+- R. Grossi, A. Gupta, J. S. Vitter, *High-order entropy-compressed text indexes*, SODA 2003: wavelet tree.
+- T. Gagie, G. Navarro, N. Prezza, *Optimal-time text indexing in BWT-runs bounded space*, SODA 2018: r-index.
+- J. Ziv, A. Lempel, *A universal algorithm for sequential data compression*, IEEE Transactions on Information Theory 23(3), 1977 (LZ77); T. A. Welch, *A technique for high-performance data compression*, IEEE Computer 17(6), 1984 (LZW).
+- Đề CSES (Finding Patterns, Counting Patterns, Pattern Positions) đọc trên cses.fi; đề Kattis *Burrows-Wheeler* đọc trên open.kattis.com.
+- [Wikipedia: Burrows–Wheeler transform](https://en.wikipedia.org/wiki/Burrows%E2%80%93Wheeler_transform) và [FM-index](https://en.wikipedia.org/wiki/FM-index).
+
+**Tài liệu trong repo:**
+
+- Template: [bwt-fm-index.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/bwt-fm-index.cpp) (kèm `bwt-fm-index.test.cpp`)
+- Ghi chú: [Counting Patterns](../../../practice/ladders/strings/bwt-fm-index/countingpatterns/), [Lộ trình BWT And FM-Index](../../../practice/ladders/strings/bwt-fm-index/)
+- [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Suffix automaton](../suffix-automaton/) và [cây hậu tố](../suffix-tree/) cho các câu hỏi xâu con phong phú hơn, [wavelet tree](../../data-structures/wavelet-tree/) cho truy vấn rank trên bảng chữ cái lớn, và [Huffman / nén dữ liệu](../../greedy/huffman-data-compression/) cho bước mã hóa.

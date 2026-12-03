@@ -2,99 +2,76 @@
 // Judge: Codeforces
 // Source URL: https://codeforces.com/problemset/problem/86/D
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/mos-algorithm/powerfularray/
+// Mo's algorithm (templates/data-structures/mos-algorithm.cpp): the window keeps K_s for every value and
+// power = sum K_s^2 * s; one more s changes power by (2K_s + 1) * s, one less by -(2K_s - 1) * s.
+// Positions 0-based inside (the input's l, r become l - 1, r - 1). O(n sqrt(t)) moves, 64-bit answers.
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <vector>
 
 using namespace std;
 
-struct Query {
-    int l;
-    int r;
-    int idx;
+struct MoQuery {
+    int l, r, idx;
+};
+
+struct MoAlgorithm {
+    int n, block = 1;
+    vector<MoQuery> queries;
+
+    explicit MoAlgorithm(int n) : n(n) {}
+
+    void add_query(int l, int r, int idx) { queries.push_back({l, r, idx}); }
+
+    template <class Add, class Remove, class Output>
+    long long process(Add &&add, Remove &&remove, Output &&output) {
+        int q = (int)queries.size();
+        block = max(1, (int)(n / sqrt((double)max(1, q))));  // B = n / sqrt(q): balances q * B left moves vs n * n / B right moves
+        sort(queries.begin(), queries.end(), [&](const MoQuery &a, const MoQuery &b) {
+            int ba = a.l / block, bb = b.l / block;
+            if (ba != bb) return ba < bb;
+            return (ba & 1) ? a.r > b.r : a.r < b.r;  // odd blocks sweep r downwards ("snake" order)
+        });
+        long long moves = 0;
+        int cur_l = 0, cur_r = -1;  // the empty window
+        for (const MoQuery &qu : queries) {
+            while (cur_l > qu.l) add(--cur_l), ++moves;  // extend first ...
+            while (cur_r < qu.r) add(++cur_r), ++moves;
+            while (cur_l < qu.l) remove(cur_l++), ++moves;  // ... then shrink: the window never becomes negative
+            while (cur_r > qu.r) remove(cur_r--), ++moves;
+            output(qu.idx);
+        }
+        return moves;
+    }
 };
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
-    int n, q;
-    cin >> n >> q;
-
+    int n, t;
+    cin >> n >> t;
     vector<int> a(n);
     int max_value = 0;
-    for (int i = 0; i < n; ++i) {
-        cin >> a[i];
-        max_value = max(max_value, a[i]);
+    for (int &x : a) cin >> x, max_value = max(max_value, x);
+
+    MoAlgorithm mo(n);
+    for (int i = 0; i < t; ++i) {
+        int l, r;
+        cin >> l >> r;
+        mo.add_query(l - 1, r - 1, i);
     }
 
-    vector<Query> queries(q);
-    for (int i = 0; i < q; ++i) {
-        cin >> queries[i].l >> queries[i].r;
-        --queries[i].l;
-        --queries[i].r;
-        queries[i].idx = i;
-    }
+    vector<long long> cnt(max_value + 1, 0), ans(t);
+    long long power = 0;
+    auto add = [&](int i) { power += (2 * cnt[a[i]] + 1) * a[i]; ++cnt[a[i]]; };
+    auto remove = [&](int i) { --cnt[a[i]]; power -= (2 * cnt[a[i]] + 1) * a[i]; };
+    mo.process(add, remove, [&](int idx) { ans[idx] = power; });
 
-    int block_size = max(1, static_cast<int>(sqrt(n)));
-    sort(queries.begin(), queries.end(), [&](const Query& x, const Query& y) {
-        int block_x = x.l / block_size;
-        int block_y = y.l / block_size;
-        if (block_x != block_y) {
-            return block_x < block_y;
-        }
-        if (block_x & 1) {
-            return x.r > y.r;
-        }
-        return x.r < y.r;
-    });
-
-    // This direct-index version assumes values are bounded and nonnegative.
-    // For a wider or signed universe, compress first and keep the same Mo loop.
-    vector<long long> freq(max_value + 1, 0);
-    vector<long long> ans(q);
-    long long cur = 0;
-
-    auto add = [&](int pos) {
-        int x = a[pos];
-        long long f = freq[x];
-        cur -= f * f * x;
-        ++freq[x];
-        f = freq[x];
-        cur += f * f * x;
-    };
-
-    auto remove = [&](int pos) {
-        int x = a[pos];
-        long long f = freq[x];
-        cur -= f * f * x;
-        --freq[x];
-        f = freq[x];
-        cur += f * f * x;
-    };
-
-    int l = 0;
-    int r = -1;
-    for (const Query& query : queries) {
-        while (l > query.l) {
-            add(--l);
-        }
-        while (r < query.r) {
-            add(++r);
-        }
-        while (l < query.l) {
-            remove(l++);
-        }
-        while (r > query.r) {
-            remove(r--);
-        }
-        ans[query.idx] = cur;
-    }
-
-    for (int i = 0; i < q; ++i) {
-        cout << ans[i] << '\n';
-    }
+    string out;
+    for (long long x : ans) out += to_string(x), out += '\n';
+    cout << out;
     return 0;
 }

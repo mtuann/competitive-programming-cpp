@@ -1,0 +1,617 @@
+---
+title: "CDQ Divide And Conquer"
+description: "Offline 3D dominance: sort by the first key, split the array in half, solve both halves, then let the points of the left half reach the queries of the right half by a merge on the second key and a Fenwick tree on the third. O(n log² n), linear memory. The same split works on time (updates left, queries right), turns dynamic problems into static ones, orders DP transitions, and gives the online convolution."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 95
+prerequisites:
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/2d-range-queries
+  - topics/foundations/recurrences-master-theorem
+related:
+  - topics/foundations/patterns/sorting
+  - topics/data-structures/segment-tree
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/dsu-rollback
+  - topics/dp/longest-increasing-subsequence
+  - topics/dp/divide-and-conquer-dp
+  - topics/math/fft-ntt
+templates:
+  - templates/data-structures/cdq-3d-dominance.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3c, roadmap: 'CDQ divide and conquer, data-structures/cdq-divide-and-conquer'), pageType technique. Core: 3D dominance sums with points and queries as items, the sort by (a, b, c, point first), solve(l, r) = recurse on both halves, merge by b, Fenwick tree on compressed c, undo exactly the additions; proof that every dominated (point, query) pair is counted exactly once (the unique split node, the merge invariant, the tie rule), counterexample sorting by a only; cost T(n) = 2T(n/2) + O(n log K) = O(n log n log K) with numbers (3.6e8 Fenwick steps and 55.2 MB at the limits of the motivating problem; measured 0.6-0.8 s on the kit's max tests). Motivating problem Library Checker Point Add Rectangle Sum (statement and limits from the library-checker-problems repository, datastructure/point_add_rectangle_sum, read 2026-12-03): time = first key, four signed corners per rectangle. Going Deeper: per-item counts with equal keys (point + query per item, or dedupe with multiplicity: Luogu P3810), CDQ on time in general (dynamic inversions, CF 848C, 1093E, 641E), CDQ as a DP order (left, cross, right; LIS2VN; why the order matters), strict inequalities, 4D by nesting, the online (relaxed) convolution with FFT, chooser vs 2D Fenwick / persistent / k-d trees. Figure plan: overview yes (the top merge answering q2), step figures 6 (sorted items, the first answer, a zero answer, the top call's halves, q1, the final answers), visualizer yes (CdqViz on the array-pointers engine runs CDQ::solve line by line); viz/cdq-divide-and-conquer/figures.test.ts checks every number the page prints and the demo against a brute force on 1000 random inputs with many equal keys. Kit: brute = scan all points for each rectangle; 7 edge cases (one full rectangle, borders, equal coordinates and weight 0, time order, coordinates 0 and 1e9, the sample, a 1e10 sum), 3 max shapes (random, coordinates 0..15, all adds then all rectangles). Template test: vs brute with many equal keys, huge and negative keys, the per-item counting mode, a 2e5 instance. Injected bugs caught: strict < in the merge -> edge 2; no undo -> edge 2; l instead of l - 1 in a corner -> edge 2; int Fenwick -> edge 7; template without the point-first tie-break -> template test. VNOJ: LIS2VN (statement checked 2026-12-02 for the master theorem page). Open questions: Luogu problems placed by feel (no rating); Codeforces statements summarised from memory (bot wall): please download 641E, 762E, 1045G, 12D, 1093E, 848C, 1311F; Vietnamese term: 'chia để trị CDQ' kept as the name, 'quan hệ trội 3 chiều' for 3D dominance (glossary entry needed)."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import CdqViz from '~/components/viz/cdq-divide-and-conquer/CdqViz.svelte';
+import { cdqDemo } from '~/components/viz/cdq-divide-and-conquer/cdq';
+import { workedSteps, scale, memory } from '~/components/viz/cdq-divide-and-conquer/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+export const S = scale();
+export const M = memory();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
+
+Points with three keys `(a, b, c)` and questions "how much weight lies at or below `(A, B, C)` in **all three** keys?" With two keys this is a sweep and a
+Fenwick tree ([2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep)). The third key is where **CDQ divide and conquer** comes in:
+sort by `a`, cut the array in half, solve each half on its own, and then handle only the pairs "point on the left, question on the right".
+For those pairs `a` is already fine, so they are a 2D problem again: a merge on `b` and a Fenwick tree on `c`. Total `O(n log² n)` time and `O(n)` memory.
+The most common use has time as the first key: updates and queries arrive in order, and CDQ turns "update, ask, update, ask" into static 2D problems.
+
+<ArrayPointersFrame demo={cdqDemo} step={W.topQ2} lang="en" />
+
+*The top call of the [worked example](#worked-example-step-by-step): the left half (`B C A q0`, items with small `a`) and the right half (`E q1 q2 D`) are each sorted by `b`. Query `q2` takes the left points `B, C, A`, which have `b ≤ 4` and `c ≤ 4`, and its answer becomes 4.*
+
+## At A Glance
+
+- **Use when:** everything is known in advance (offline) and each answer is a sum over items that are "at most" the query in **three** independent orders: "points added before this moment with `x ≤ X` and `y ≤ Y`" (time is one key), "pairs `i < j` with `a_i ≤ a_j` and `b_i ≤ b_j`", "elements removed later that form an inversion with this one", "for each flower, how many flowers are no larger in all three attributes".
+- **Do not use when:**
+  - there are only two keys: one sort and a Fenwick tree ([2D Range Queries](../2d-range-queries/)) is simpler;
+  - answers are needed **online** (each query depends on the previous answer): use a 2D structure ([2D Range Queries](../2d-range-queries/#compressed-2d-fenwick-tree)) or a [persistent segment tree](../persistent-data-structures/);
+  - the contribution of a left update to a right query is not independent of the other updates (for example "the maximum after deletions" where deletions undo additions): consider [DSU rollback](../dsu-rollback/) or a segment tree over time instead.
+- **Key idea:** sort by `a`. In `solve(l, r)`, every item of the left half has `a ≤` every item of the right half. Recurse on both halves, which returns each half sorted by `b`; then merge the halves by `b`, adding left **points** to a Fenwick tree indexed by `c` and asking the tree for each right **query**. Remove the additions before returning.
+- **Complexity:** `O(n log n log K)` time for `n` items and `K` distinct `c` values, `O(n)` memory ($3.6 \cdot 10^8$ elementary steps and {(M.total / 1e6).toFixed(1)} MB for the motivating problem at its limits, [numbers](#how-far-it-scales)).
+- **Template:** [cdq-3d-dominance.cpp](#the-template): `cdq_dominance(items, q)` with items `{a, b, c, w, id}`, `id = −1` for a point and `0..q−1` for a query; conditions `a ≤ A, b ≤ B, c ≤ C`; returns the answers in query order.
+- **Main trap:** equal keys. Sorting by `a` only, a merge with `<` instead of `≤`, or a missing tie rule "point before query" drops exactly the pairs with equal keys ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. turn "points and queries with three `≤` conditions" into one CDQ call, and a rectangle into four signed corner queries;
+  2. run `solve(l, r)` by hand on eight items and say which call counts which pair;
+  3. prove that each dominated pair is counted exactly once and explain the `O(n log² n)` bound;
+  4. code the template, solve the motivating problem and test it against a brute force;
+  5. (Going Deeper) count per item with equal keys, use CDQ on time for dynamic problems, as a DP order, in four dimensions, and for the online convolution.
+
+## Before You Start
+
+- **Fenwick tree** ([Fenwick Tree](../fenwick-tree/)): `add(i, d)` and `sum(r)` = total of positions `1..r`, both `O(log K)`; counting "earlier elements that are smaller" is a scan with such a tree ([inversions](../fenwick-tree/#counting-with-a-fenwick-tree-inversions)).
+- **Offline queries** ([Offline Tricks](../offline-tricks/)): when all queries are known, answer them in any order and write each answer back by its id.
+- **2D dominance by sweep** ([2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep)): sort by one key, keep a Fenwick tree over the other; a rectangle is prefix rectangles with signs.
+- **Merge sort and its recurrence** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): $T(n) = 2T(n/2) + O(n)$ is $O(n \log n)$, and $T(n) = 2T(n/2) + O(n \log n)$ is $O(n \log^2 n)$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Points `(1, 3), (2, 1), (4, 4)`. Sweep by the first key with a Fenwick tree on the second: how many points satisfy `x ≤ 3, y ≤ 3`?
+2. Write the number of points with $l \le x < r$, $d \le y < u$ through $F(X, Y)$ = number of points with `x ≤ X, y ≤ Y` (integer coordinates).
+3. What is $T(n)$ for $T(n) = 2T(n/2) + n \log n$?
+
+<Hint title="Answers">
+1. Two: `(1, 3)` and `(2, 1)`; `(4, 4)` is never inserted ([2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep)).
+2. $F(r-1, u-1) - F(l-1, u-1) - F(r-1, d-1) + F(l-1, d-1)$.
+3. $\Theta(n \log^2 n)$: every level costs about $n \log n$ and there are $\log n$ levels ([Recurrences](../../foundations/recurrences-master-theorem/)).
+</Hint>
+
+## Motivating Problem: Point Add Rectangle Sum
+
+> You are given $N$ weighted points on two-dimensional plane. $i$-th is at $(x_i, y_i)$ and has a weight of $w_i$. Process $Q$ queries of the following types.
+> `0 x y w`: Add a new point with weight $w$ at $(x, y)$. If there is another point at the same coordinates, add as a distinct point.
+> `1 l d r u`: Find the sum of weight of points such that $l \le x < r$, $d \le y < u$ is satisfied.
+> Limits: $1 \le N, Q \le 10^5$, $0 \le x, y \le 10^9$, $0 \le w \le 10^9$, $0 \le l < r \le 10^9$, $0 \le d < u \le 10^9$.
+
+This is Library Checker [Point Add Rectangle Sum](https://judge.yosupo.jp/problem/point_add_rectangle_sum) (time limit 5 s). Coordinates are used as given (they may be 0);
+only `y` is compressed to ranks `1..K` for the 1-based Fenwick tree.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 5`<br />`0 0 1`<br />`0 2 10`<br />`2 0 100`<br />`2 2 1000`<br />`1 0 0 2 3`<br />`1 0 0 3 3`<br />`0 2 2 10000`<br />`0 1 1 100000`<br />`1 1 1 3 3` | `11`<br />`1111`<br />`111000` |
+
+By hand: the first rectangle $[0, 2) \times [0, 3)$ holds `(0, 0)` and `(0, 2)`: 1 + 10 = 11. The second, $[0, 3) \times [0, 3)$, holds all four starting points: 1111.
+Then two points are added; the third rectangle $[1, 3) \times [1, 3)$ holds `(2, 2)` twice (1000 and 10000) and `(1, 1)` (100000): 111000.
+The rectangle sum is not a fixed 2D question: a point added **after** a query must not count for it.
+
+## From Brute Force To The Idea
+
+### Notation
+
+An **item** is a point `(a, b, c)` with weight `w`, or a query `(A, B, C)`. Point `p` is **dominated by** query `q` when $a_p \le A$, $b_p \le B$ and $c_p \le C$; the answer of `q` is
+the total weight of the points it dominates. In the motivating problem `a` = the moment (the event's index in the input, starting at 0 with the $N$ initial points),
+`b = x`, `c = y`. A rectangle is four corner queries at its moment: $F(r-1, u-1) - F(l-1, u-1) - F(r-1, d-1) + F(l-1, d-1)$.
+In code `n` is the number of items ($N + \#\text{adds} + 4 \cdot \#\text{rectangles}$), `K` the number of distinct `c` values.
+
+### Brute Force
+
+For each query, scan all points: $O(n^2)$. With $10^5$ points and $10^5$ rectangles that is up to $2 \cdot 10^{10}$ checks.
+Two keys alone would be easy: sort everything by `a` and sweep with a Fenwick tree on `b`. The third key `c` breaks the sweep: a Fenwick tree over `(b, c)` needs a 2D structure.
+
+### The Idea: Split On The First Key
+
+Sort the items by `a`, cut the array in the middle `m`, and split the pairs (point `p`, query `q`, `p` before `q`) into three kinds:
+
+1. both in the left half: solved by the recursive call `solve(l, m)`;
+2. both in the right half: solved by `solve(m, r)`;
+3. `p` in the left half, `q` in the right half: here $a_p \le a_q$ holds **for every such pair**, so only `b` and `c` remain. That is 2D dominance: sort both halves by `b`, sweep, keep left points in a Fenwick tree over `c`.
+
+The recursion can return each half **sorted by `b`** (like merge sort), so the sweep of step 3 is a merge, not a sort.
+Every pair is of kind 3 at exactly one call: the one where they are separated.
+
+### How Far It Scales
+
+- **Brute force:** $Q \cdot (N + Q) = 2 \cdot 10^{10}$ checks at $N = Q = 10^5$: far too slow.
+- **CDQ:** the worst case has every operation a rectangle: $n = N + 4Q$ = {S.items.toLocaleString('en-US')} items and {S.levels} levels ($\lceil \log_2 n \rceil$). At each level every item does at most one Fenwick add and one undo (a point) or one prefix sum (a query), each about {S.fenwick} steps: $n \cdot 19 \cdot 2 \cdot 19 \approx 3.6 \cdot 10^8$ simple steps. The kit's max tests run in 0.6–0.8 s (limit 5 s).
+- **Memory:** two arrays of 40-byte items (`v` and the merge buffer), two rank arrays, the sorted `c` values, the Fenwick tree and the corner answers: about **{(M.total / 1e6).toFixed(1)} MB**. The recursion is only about 19 calls deep.
+
+| n items | brute $n^2/2$ | 1 s? | CDQ $2n \lceil \log_2 n \rceil^2$ | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 2·10⁵ | yes |
+| 10⁴ | 5·10⁷ | yes | 3.9·10⁶ | yes |
+| 10⁵ | 5·10⁹ | no | 5.8·10⁷ | yes |
+| 5·10⁵ | 1.25·10¹¹ | no | 3.6·10⁸ | yes |
+
+## Worked Example, Step By Step
+
+Five points and three queries, already sorted by `(a, b, c)`. The visualizer writes each item with `a` under its name.
+
+| position | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| item | A | q0 | B | C | q1 | D | E | q2 |
+| a | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| b | 3 | 4 | 1 | 2 | 3 | 5 | 2 | 4 |
+| c | 2 | 3 | 4 | 1 | 3 | 2 | 3 | 4 |
+
+Brute force first: `q0` dominates `A`; `q1` dominates `A` and `C` (`B` has `c = 4 > 3`); `q2` dominates `A, B, C, E` (`D` has `b = 5 > 4`). Expected answers `1, 2, 4` (each point has weight 1).
+We run `solve(0, 8)` of the template ({W.count} steps).
+
+### Step 1: Sort, Then Split
+
+<ArrayPointersFrame demo={cdqDemo} step={W.init} lang="en" />
+
+What to notice: the order is `A q0 B C q1 D E q2`. Positions `0..3` will be the left half of the top call, `4..7` the right half. The recursion goes down to single items, which need no work.
+
+### Step 2: The First Pair: solve(0, 2)
+
+<ArrayPointersFrame demo={cdqDemo} step={W.firstAnswer} lang="en" />
+
+What to notice: the left half is `A`, the right half is `q0`. `A` has `b = 3 ≤ 4`, so it enters the Fenwick tree at `c = 2`; `q0` asks `sum(3)` = 1. This is the **only** call where `q0` is on the right side, so 1 is its final answer.
+
+### Step 3: Nothing To Take: solve(4, 8)
+
+<ArrayPointersFrame demo={cdqDemo} step={W.zeroAnswer} lang="en" />
+
+What to notice: `solve(6, 8)` already gave `q2` the point `E`. Now the left half is `q1, D` (sorted by `b`) and the right half is `E, q2`. When `q2` (`b = 4`) is answered, `D` (`b = 5`) has not entered the tree: `q2` gets 0 here. A query on the left (`q1`) never receives anything in this call.
+
+### Step 4: The Top Call: Two Halves Sorted By b
+
+<ArrayPointersFrame demo={cdqDemo} step={W.topHalves} lang="en" />
+
+What to notice: after both recursive calls the left half reads `B C A q0` and the right half `E q1 q2 D`, each sorted by `b`. Every left item has `a ≤ 4 < 5 ≤` every right item, whatever the order inside the halves.
+
+### Step 5: q1 Takes C And A
+
+<ArrayPointersFrame demo={cdqDemo} step={W.topQ1} lang="en" />
+
+What to notice: before `E` (`b = 2`) the merge added `B` and `C`; before `q1` (`b = 3`) it adds `A`. The tree now holds `c = 4, 1, 2`; `sum(3)` counts `C` and `A`: +2, total 2. `B` is in the tree but has `c = 4 > 3`.
+
+### Step 6: The Answers
+
+<ArrayPointersFrame demo={cdqDemo} step={W.done} lang="en" />
+
+What to notice: `q2` collected `E` in `solve(6, 8)`, nothing in `solve(4, 8)` and `B, C, A` in the top call (the overview figure): 1 + 0 + 3 = 4. The answers `1, 2, 4` match the brute force, and the Fenwick tree is empty again after every call.
+
+## Guided Exercise
+
+The player runs `CDQ::solve` of the template. Edit the points and queries (triples `a,b,c` of digits, `c ≥ 1`), or press Random.
+
+<CdqViz client:visible lang="en" />
+
+1. Change `D` to `6,4,2`. What is `q2` now, and in which call does it receive `D`?
+2. Add a point `F = 2,4,3`, equal to `q0` in all keys. Predict all three answers before stepping.
+3. Change `q1` to `5,3,4`. Which point joins its answer, and in which call?
+4. Press Random. Before stepping, find for each query the call where it collects the most points.
+5. Why does `q0` never receive anything in the top call `solve(0, 8)`?
+
+<Hint title="Check 1">
+`q2 = 5`. The order of the items does not change (`a` is the same), so `D` is still at position 5, next to `q1` in `solve(4, 6)`. `D` now has `b = 4 ≤ 4` and `c = 2 ≤ 4`, so it enters the tree before `q2` in `solve(4, 8)`, the call that gave 0 before.
+</Hint>
+
+<Hint title="Check 2">
+`q0 = 2, q1 = 2, q2 = 5`. With equal keys the point is sorted **before** the query (`A F q0 ...`), so `F` is on the left whenever they are split, and the merge with `≤` adds it before `q0` is asked. `q1` does not take `F` (`b = 4 > 3`).
+</Hint>
+
+<Hint title="Check 3">
+`B = (3, 1, 4)`: now `c = 4 ≤ 4`, so `q1 = 3`. `B` is at position 2 and `q1` at position 4: they are separated only in the top call, which is where `B` is counted.
+</Hint>
+
+<Hint title="Check 4">
+A query collects points in every call where it lies in the right half; the most come from the call whose left half is largest, usually the top call for a query in the right half of the array.
+</Hint>
+
+<Hint title="Check 5">
+`q0` is at position 1, in the left half of the top call. Queries are answered only on the right side of a merge; the points before `q0` (only `A`) were already given to it in `solve(0, 2)`.
+</Hint>
+
+## Why It Works
+
+Items are sorted by `(a, b, c)`, and at equal keys a point comes before a query. Call `solve(l, r)` on the positions `[l, r)`.
+
+### Each Pair Is Separated At Exactly One Call
+
+Take a point `p` and a query `q` with `p` dominated by `q`. Then `p` comes **before** `q` in the sorted order: if $a_p < a_q$ this is the sort; if $a_p = a_q$ the sort looks at `b`, then `c` (each $\le$), and if all three are equal the tie rule puts the point first.
+The calls form a binary tree of intervals. Positions `pos(p) < pos(q)` lie together in the root interval; follow the calls down while both lie in the same half. At the first call where they do not, `p` is in the left half (it has the smaller position) and `q` in the right half.
+Every call above it has both in one half, and every call below it contains at most one of them. So the pair is a "left point, right query" pair in **exactly one** call.
+
+Conversely, a pair (left point, right query) of any call has `pos(p) < pos(q)`, so $a_p \le a_q$: the first key never needs checking in the merge.
+
+### The Merge Counts The Right Pairs
+
+Claim: `solve(l, r)` adds to `ans[q]`, for every query `q` in `[l, r)`, the weight of exactly the points `p` in `[l, r)` that are dominated by `q` and come before it; and it leaves `v[l, r)` sorted by `b` (same items) and the Fenwick tree as it found it.
+
+By induction on `r − l`. One item: nothing to count. Otherwise the two recursive calls handle the pairs inside each half (induction). For the pairs across, the merge visits the right items in increasing `b`, and before visiting right item `j` it has added every left item `i` with $b_i \le b_j$ (the `while` with `≤`), and no other (the left half is sorted by `b`).
+So at the moment query `j` is answered, the tree holds exactly the left points with $b \le b_j$, each at the rank of its `c`, and `sum(rank(c_j))` is the weight of those with $c \le c_j$. Ranks keep the order of `c` (equal values get equal ranks), so `rank(c_p) ≤ rank(c_j)` exactly when $c_p \le c_j$.
+Together with $a_p \le a_j$ from the split, these are exactly the dominated left points. The undo loop removes exactly the points added in this call, and the copy back from `buf` is a merge of two `b`-sorted halves.
+
+### Cost
+
+Let $T(n)$ be the cost of `solve` on `n` items. The merge is `O(n)`, and each item does at most two Fenwick operations of $O(\log K)$: $T(n) = 2T(n/2) + O(n \log K)$.
+There are $\lceil \log_2 n \rceil$ levels and each costs $O(n \log K)$, so $T(n) = O(n \log n \log K) = O(n \log^2 n)$ ([master theorem](../../foundations/recurrences-master-theorem/), the case with an extra $\log$). The initial sort and the compression are $O(n \log n)$.
+The Fenwick tree is shared by all calls; it never needs clearing because each call removes its own additions, at the same cost as adding them. Clearing it with a loop over `K` positions in every call would cost $O(K)$ per call and $O(nK)$ in total.
+
+### Counterexample: Sorting By a Only
+
+Point `P = (1, 1, 1)` and query `Q = (1, 5, 5)`. Both have `a = 1`; a sort that compares only `a` may keep `Q` first. Then `Q` is at position 0 and `P` at position 1: at the split `P` is on the right, so it is never counted. The answer is 0 instead of 1.
+Sorting by all three keys and then "point first" puts `P` before `Q`. The template's test fails on the first equal-key case when the tie rule is removed.
+
+## Implementation
+
+### The Template
+
+`cdq-3d-dominance.test.cpp` compares `cdq_dominance` with a brute force on random inputs with many equal keys, very large and negative keys, the "each item counts its own dominated items" mode of [Going Deeper](#counting-for-every-item-and-equal-keys), and $2 \cdot 10^5$ items.
+
+<CodeFromFile path="templates/data-structures/cdq-3d-dominance.cpp" mark="53-72,76-91" />
+
+- **Lines 53–57:** `solve(l, r)`: one item is done; otherwise solve both halves. After that each half is sorted by `b`.
+- **Lines 59–67:** the merge. For each right item `j`, first move every left item with `b ≤ v[j].b` to the buffer, adding its weight at `rc[i]` if it is a point (line 62); then a right query adds `sum(rc[j])` to its answer (line 65).
+- **Lines 68–71:** remove exactly the points added in this merge, move the rest of the left half, copy the merged order back. `rc` (the rank of `c`) moves together with the item.
+- **Lines 76–81:** sort by `(a, b, c)`; at equal keys `id = −1` (point) comes before a query.
+- **Lines 82–91:** compress `c` to ranks `1..K` for the Fenwick tree, then run `solve(0, n)`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/cdq-divide-and-conquer/pointaddrectanglesum.cpp" mark="79,88,92-96,117-121" />
+
+- **Lines 79 and 88:** a point (initial or added) is an item `(t, x, y)` with its weight; `t` grows with every event.
+- **Lines 92–96:** a rectangle `[l, r) × [d, u)` at moment `t` becomes four corner queries `(t, X, Y)` with `X ∈ {r − 1, l − 1}`, `Y ∈ {u − 1, d − 1}`. Corners with `−1` are fine: no point has a negative coordinate, and the compression handles any value.
+- **Lines 117–121:** combine the corners with signs `+ − − +`, in input order; everything is `long long` (sums reach $2 \cdot 10^{14}$).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in Library Checker format.
+
+**1. Sorting by `a` only.** Items with equal `a` end up in any order, and a dominated point after its query is lost ([counterexample](#counterexample-sorting-by-a-only)).
+In the motivating problem every moment has its own `a`, so the corners only share `a` with each other; but in "pairs `i < j`" or "count for each item" problems equal keys are everywhere. Use the full tie rule.
+
+**2. `<` instead of `≤` in the merge.** `while (i < m && v[i].b < v[j].b)` adds a left point only when its `b` is **strictly** smaller, so a point on the line `x = X` of a corner is missed.
+Test: `1 1 / 0 0 1 / 1 0 0 1 1`, expected `1` (kit edge case 2: points on the borders).
+
+**3. No undo, or a full clear.** Without the undo loop, points of one call stay in the tree and are counted again by later calls; clearing all `K` cells per call is correct but $O(nK)$.
+Test: the sample, expected `11 / 1111 / 111000` (kit edge case 2 caught the missing undo).
+
+**4. Corner off by one.** The rectangle is half-open: corners use `r − 1, u − 1` and `l − 1, d − 1`. Using `l` instead of `l − 1` drops the points on the left border.
+Test: `1 1 / 1 1 1 / 1 1 1 2 2`, expected `1` (kit edge case 2).
+
+**5. `int` sums.** Up to $2 \cdot 10^5$ points of weight $10^9$: sums reach $2 \cdot 10^{14}$. Fenwick tree, answers and corner combination must be `long long`.
+Test: kit edge case 7, ten points of weight $10^9$ in one rectangle, expected `10000000000`.
+
+**6. Losing `c` during the merge.** The merge reorders items; a rank array that is not moved together with the items (`rbuf` in the template) makes the Fenwick tree use the rank of a different item. Keep the rank inside the item or move both arrays together.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to CDQ.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Point Add Rectangle Sum (motivating) | keep all points, scan them for each rectangle, $O(Q(N + Q))$ | 7 |
+
+The answers are unique numbers, so outputs are compared token by token.
+
+<CodeFromFile path="solutions/data-structures/cdq-divide-and-conquer/pointaddrectanglesum.gen.cpp" mark="44-55" />
+
+The marked lines are the edge cases: one rectangle covering everything, points on all four borders, several points at the same place (and weight 0),
+a rectangle asked before and after an add inside it, coordinates 0 and $10^9$, the official sample, and a sum of $10^{10}$.
+Small inputs have up to 6 points and 8 operations with coordinates `0..5`, so equal keys are frequent. Max inputs have $N = Q = 10^5$ in three shapes: random, coordinates in `0..15` (every key repeated thousands of times), and all adds before all rectangles (the largest sums).
+
+<CodeFromFile path="solutions/data-structures/cdq-divide-and-conquer/pointaddrectanglesum.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh pointaddrectanglesum 500` in `solutions/data-structures/cdq-divide-and-conquer` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/cdq-divide-and-conquer --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `<` in the merge (mistake 2), no undo (mistake 3) and `l` instead of `l − 1` (mistake 4) all failed on edge case 2; an `int` Fenwick tree (mistake 5) failed on edge case 7. In the template, removing the "point first" tie rule failed its stress test at once.
+
+**When a test fails,** shrink to the smallest failing input, then print in every call `solve(l, r)` the two halves and what each right query received; compare with the brute force's list of dominated points. A wrong pair always shows up in the first call that separates it.
+
+**Edge-case checklist for CDQ:**
+
+- a point and a query with equal keys (in one, two or all three keys);
+- points on the borders of a rectangle; corners at `−1`;
+- updates after a query (time order);
+- one item, all items equal, only points or only queries;
+- the largest sums (`long long`); the largest `n` (recursion depth is only $\log n$, but memory doubles with the buffer).
+
+The generator covers every item.
+
+## Going Deeper
+
+Everything above is the core: 3D dominance with points and queries, the split, the merge with a Fenwick tree, the proof and the template. This layer is the reference:
+counting for every item when keys repeat, CDQ on time for dynamic problems, CDQ as an order for DP transitions, strict inequalities, four dimensions and the online convolution.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Counting For Every Item And Equal Keys
+
+The classic statement (Luogu P3810, 三维偏序, "3D partial order"): $n$ elements with three attributes; for each element, count the **other** elements that are $\le$ it in all three keys, then print how many elements have each count.
+Every element is both a point and a query. Two ways to get equal keys right:
+
+- **Two items per element.** Add a point and a query with the same keys; the tie rule puts the point first, so the query counts the element itself: subtract 1. This uses the template unchanged (its test runs this mode) and costs twice the items.
+- **Dedupe with multiplicity.** Merge identical triples into one item with a count `cnt`. In the merge every item is both: add `cnt` to the tree, and ask the tree for itself. The answer for the group is (what the tree gave) + `cnt − 1` (its equal copies). Without the merge, identical elements are split at some call and only the earlier ones are seen by the later ones.
+
+### CDQ On Time: Dynamic Problems Made Static
+
+When operations come in order, use their index as `a`: updates in the left half are all earlier than queries in the right half, so `solve` only has to answer "what do these earlier updates contribute to these later queries", a **static** question.
+This needs contributions that add up independently (sums, counts; a deletion is an update with weight −1). Examples:
+
+- **Dynamic inversions** (Luogu P3157, CQOI 2011): delete elements one by one and report the number of inversions before each deletion. Each element is `(deletion time, position, value)`; the inversions lost at a deletion are the pairs with a later-or-equal deletion time, in both directions of position and value (two passes of the merge).
+- **CF 848C Goodbye Souvenir**: with `prev[i]` = previous position of the same value, a query `[l, r]` is the sum of `i − prev[i]` over `l ≤ prev[i]`, `i ≤ r`; every update changes a few `(i, prev[i])` points: 2D sums with time as the third key.
+- **CF 1093E Intersection of Permutations**: a value is the point (position in `a`, position in `b`); a swap in `b` removes two points and adds two; a query is a rectangle.
+- **CF 641E Little Artem and Time Machine**: add, remove and count at chosen moments: `(input order, moment, value)` with the value matched exactly, which is a per-value Fenwick tree or CDQ on the input order.
+
+### CDQ As A DP Order
+
+For a DP like the 2D longest increasing subsequence (VNOJ LIS2VN: pairs, find the longest subsequence strictly increasing in both coordinates), $f_i = 1 + \max \{ f_j : j < i,\ x_j < x_i,\ y_j < y_i \}$, the left values must be **final** before they are used. Change the order inside `solve`:
+
+1. `solve(l, m)` (all of `f[l..m)` is now final);
+2. cross step: sort copies of both halves by `x`, sweep, Fenwick tree of **maxima** over `y`, update `f` of the right items; then reset the touched cells;
+3. `solve(m, r)`, on the right half in **index order** (the right half must not have been reordered).
+
+Because the right half is solved after the cross step, the recursion cannot hand back sorted halves: each call sorts its copies, $O(n \log n)$ per level, still $O(n \log^2 n)$ in total.
+Strict inequalities: the merge uses `<` for `x` and the tree asks `y − 1`. A maximum cannot be "undone" by adding a negative value: reset the touched cells to the neutral value instead.
+
+### Strict And Mixed Inequalities
+
+With integer keys, `a < A` is `a ≤ A − 1`: shift the query keys. Otherwise change the three places that decide ties: the sort (when the first key is strict: by `a`, then queries before points, then `b` and `c`), the merge comparison (`<` for a strict second key), and the Fenwick query (`sum(rank − 1)`, or ranks from `lower_bound` for a strict third key).
+
+### Four Keys: Nested CDQ
+
+Inside the cross step of the outer CDQ (on `a`), mark each item as "left" or "right", then run a second CDQ on `b` over these items where only left points and right queries interact, with a Fenwick tree on `d`: $O(n \log^3 n)$.
+For $n \le 5 \cdot 10^4$ it is fine; beyond that, a `bitset` per key (for counting, $O(n^2 / w)$ with $w = 64$) or a [k-d tree](../2d-range-queries/#k-d-tree-reading) is often simpler.
+
+### The Online Convolution
+
+Some sequences are defined by a convolution with themselves: $f_0$ is given and $f_i = \sum_{j=0}^{i-1} f_j\, g_{i-j}$ for $i \ge 1$ (counting trees and paths, probability recursions). An FFT needs all of `f` first, which is not known yet.
+CDQ on the index: `solve(l, r)` = `solve(l, m)`; then convolve $f[l..m)$ with $g[1..r-l)$ by [FFT/NTT](../../math/fft-ntt/) and add the results to $f[m..r)$; then `solve(m, r)`.
+Every pair $j < i$ is handled exactly once, at the call that separates them, after $f_j$ is final; the cost is $T(n) = 2T(n/2) + O(n \log n) = O(n \log^2 n)$.
+In computer algebra this is **relaxed** (online) multiplication (J. van der Hoeven, *Relax, but don't be too lazy*, 2002); Chinese training material calls it 分治 FFT ("divide-and-conquer FFT").
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| two keys, offline | sort + Fenwick tree ([2D Range Queries](../2d-range-queries/)) | `O(n log n)` |
+| three keys (or two + time), offline, sums | CDQ (the template) | `O(n log² n)`, `O(n)` memory |
+| three keys, online answers | 2D Fenwick on compressed points / persistent segment tree | `O(log² n)` per operation, more memory |
+| for every item, equal keys | two items per element, or dedupe with counts | same |
+| DP with three-key order | CDQ with "left, cross, right" | `O(n log² n)` |
+| four keys | nested CDQ, or bitsets for small `n` | `O(n log³ n)` |
+| self-convolution `f = f * g` | online convolution by CDQ + FFT | `O(n log² n)` |
+
+## Special Cases And Optimisations
+
+- **Time already sorted.** When `a` is the input order, the items are created sorted; only ties need care (the motivating solution still sorts, to apply the tie rule).
+- **Simpler code:** sort each half by `b` inside the call instead of merging (still $O(n \log^2 n)$, a larger constant). With only two keys, the merge alone counts the pairs (like inversions by merge sort): $O(n \log n)$ without a tree.
+- **Memory:** store ranks of `c` instead of `c`, and indices instead of whole items in the buffer.
+- **Recursion depth** is $\lceil \log_2 n \rceil$, about 19 for $5 \cdot 10^5$ items, so no stack worries.
+
+## Connections And History
+
+- **From merge sort and inversions.** Counting inversions by merge sort is CDQ on two keys (index and value) without any tree; adding a third key adds the Fenwick tree ([Sorting](../../foundations/patterns/sorting/), [Fenwick Tree](../fenwick-tree/#counting-with-a-fenwick-tree-inversions)).
+- **From offline sweeps.** The cross step is the sweep of [2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep); CDQ is the [offline](../offline-tricks/) way to afford one more key. Parallel binary search's recursive form splits queries in a similar tree ([Offline Tricks](../offline-tricks/#parallel-binary-search)).
+- **Against online structures.** A [persistent segment tree](../persistent-data-structures/) or a 2D Fenwick tree answers online; CDQ uses linear memory and short code when offline is allowed. Divide and conquer over time with [DSU rollback](../dsu-rollback/) is the cousin for connectivity, where undo is a rollback.
+- **To DP.** The DP order is related to [divide and conquer DP](../../dp/divide-and-conquer-dp/) (different trick: monotone optimum) and generalises the Fenwick-tree [LIS](../../dp/longest-increasing-subsequence/) to two keys.
+- **History.** Multidimensional divide and conquer for dominance counting ("ECDF searching") is due to J. L. Bentley (*Multidimensional divide-and-conquer*, Communications of the ACM 23(4), 1980): $O(n \log^{k-1} n)$ in $k$ dimensions. The contest form is named after Chen Danqi (IOI 2008 gold medallist), who introduced it to Chinese olympiad training in a paper built on the problem *Cash* (NOI 2007, 货币兑换); OI Wiki lists the three uses on this page (pairs, DP transitions, dynamic to static). These attributions come from contest literature, not from an original paper.
+- **Further reading:** [OI Wiki, CDQ 分治](https://oi-wiki.org/misc/cdq-divide/) (in Chinese): the 3D partial order, dynamic inversions, CDQ for DP transitions (SDOI 2011 拦截导弹) and rectangle add with rectangle sum.
+
+## Check Yourself
+
+1. Why does the merge use `≤` and not `<` when comparing `b`?
+
+<Hint title="Answer">
+A left point with the same `b` as a right query is dominated in `b` and must be in the tree when the query is asked; with `<` it is added after ([mistake 2](#common-mistakes)).
+</Hint>
+
+2. **Find the bug.** A solution clears its Fenwick tree with `fill(t.begin(), t.end(), 0)` at the end of each `solve`. It is accepted on small tests and gets TLE on large ones. Why, and what is the fix?
+
+<Hint title="Answer">
+About $n$ calls do a merge, and each clear costs $O(K)$: $O(nK)$, up to $5 \cdot 10^5 \cdot 5 \cdot 10^5 = 2.5 \cdot 10^{11}$ at the limits. Undo exactly the additions of this call ([Cost](#cost)).
+</Hint>
+
+3. **Is the condition still valid?** The question changes to $a_p < A$ (strict) with real-valued `a`. What must change in the template?
+
+<Hint title="Answer">
+Only the sort: by `a`, then queries **before** points at equal `a` (before comparing `b` and `c`), so an equal-`a` point is never on the left of its query. The merge and the Fenwick tree stay as they are ([Strict And Mixed Inequalities](#strict-and-mixed-inequalities)).
+</Hint>
+
+4. Each call sorts its halves by `b` with `std::sort` instead of merging. What is the total time?
+
+<Hint title="Answer">
+Still $O(n \log^2 n)$: each level sorts $n$ items in $O(n \log n)$ and does $O(n \log K)$ Fenwick work ([Cost](#cost)).
+</Hint>
+
+5. (Going Deeper) In the 2D LIS DP, why must `solve(m, r)` come after the cross step, while in the counting version the order does not matter?
+
+<Hint title="Answer">
+`f` of a right item depends on left values, and right items feed later right items: a right value used inside `solve(m, r)` must already include its left contributions. Sums of fixed weights do not change, so the counting version can recurse first ([CDQ As A DP Order](#cdq-as-a-dp-order)).
+</Hint>
+
+6. (Going Deeper) In P3810 with two items per element, why is the answer "query result − 1" and not "query result − (number of equal elements)"?
+
+<Hint title="Answer">
+The statement counts the **other** elements that are `≤`, and equal elements count each other. The tie rule makes every equal point come before every equal query, so the query sees all equal copies including itself: only the element itself must be removed ([Counting For Every Item](#counting-for-every-item-and-equal-keys)).
+</Hint>
+
+7. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Offline: points are added over time; queries ask for the weight in a rectangle at their moment.
+   - (b) Static points; queries ask for the weight in a rectangle.
+   - (c) Online: each query's rectangle is XORed with the previous answer.
+   - (d) For each of $10^5$ students with three exam scores, count students who are not better in any exam.
+   - (e) $f_i = \sum_{j<i} f_j g_{i-j}$ for $i \le 10^5$, modulo 998244353.
+   - (f) Edges are added and removed over time; queries ask whether two vertices are connected.
+
+<Hint title="Answer">
+(a) this page (time is the first key). (b) not this page: a single sweep ([2D Range Queries](../2d-range-queries/)). (c) not this page: online, a 2D or [persistent](../persistent-data-structures/) structure. (d) this page, with equal keys. (e) this page, the online convolution. (f) not this page: divide and conquer over time with [DSU rollback](../dsu-rollback/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating (tiers: below 1400 Easy, 1400–1900 Medium, above 1900 Hard); Library Checker, CSES and Luogu problems are placed by feel.
+The Codeforces notes are summaries from memory, to be checked against the statements.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Point Add Rectangle Sum', url: 'https://judge.yosupo.jp/problem/point_add_rectangle_sum', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Rectangle Sum', url: 'https://judge.yosupo.jp/problem/rectangle_sum', note: 'the static version: one sweep is enough; write it as CDQ on two keys to practise the merge (From Brute Force To The Idea)' },
+		{ judge: 'CSES', name: 'Nested Ranges Count', url: 'https://cses.fi/problemset/task/2169', note: 'for each range, how many it contains and how many contain it: 2D dominance with a tie rule for equal ranges (Common Mistakes 1)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1311F - Moving Points', url: 'https://codeforces.com/problemset/problem/1311/F', rating: 1900, note: 'sum of x_j − x_i over the pairs with x_i < x_j and v_i ≤ v_j: two keys (position, speed) with sums, the cross step alone' },
+		{ judge: 'Luogu', name: 'P3810 - 【模板】三维偏序 (3D partial order)', url: 'https://www.luogu.com.cn/problem/P3810', note: 'the classic: count for every element, with equal elements (Counting For Every Item And Equal Keys)' },
+		{ judge: 'VNOJ', name: 'LIS2VN', url: 'https://oj.vnoi.info/problem/lis2vn', note: 'longest subsequence of N ≤ 10^5 pairs strictly increasing in both coordinates: CDQ as a DP order with a Fenwick tree of maxima (CDQ As A DP Order)' },
+		{ judge: 'Luogu', name: 'P3157 - [CQOI2011] 动态逆序对 (dynamic inversions)', url: 'https://www.luogu.com.cn/problem/P3157', note: 'inversions before each deletion: CDQ on time, two directions (CDQ On Time)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '641E - Little Artem and Time Machine', url: 'https://codeforces.com/problemset/problem/641/E', rating: 2000, note: 'add, remove and count a value at chosen moments: input order, moment, value (CDQ On Time)' },
+		{ judge: 'Codeforces', name: '762E - Radio stations', url: 'https://codeforces.com/problemset/problem/762/E', rating: 2200, note: 'pairs that reach each other with close frequencies: sort by range decreasing so the smaller range decides, then CDQ on that order with positions and a window of frequencies' },
+		{ judge: 'Codeforces', name: '1045G - AI robots', url: 'https://codeforces.com/problemset/problem/1045/G', rating: 2200, note: 'the same structure as 762E: robots that see each other with close IQ' },
+		{ judge: 'Codeforces', name: '12D - Ball', url: 'https://codeforces.com/problemset/problem/12/D', rating: 2400, note: 'is some lady strictly better in all three attributes: strict 3D dominance (Strict And Mixed Inequalities)' },
+		{ judge: 'Codeforces', name: '1093E - Intersection of Permutations', url: 'https://codeforces.com/problemset/problem/1093/E', rating: 2400, note: 'values as points (position in a, position in b); swaps are a removal and an addition (CDQ On Time)' },
+		{ judge: 'Codeforces', name: '848C - Goodbye Souvenir', url: 'https://codeforces.com/problemset/problem/848/C', rating: 2600, note: 'sum of last minus first occurrence: points (prev[i], i) with weight i − prev[i], updated over time (CDQ On Time)' },
+	]}
+/>
+
+For *Nested Ranges Count*:
+
+<Hint n={1}>
+Range `[x, y]` contains `[x', y']` when `x ≤ x'` and `y' ≤ y`. Sort by `x` increasing and, for equal `x`, by `y` decreasing; then the ranges it contains come after it with a smaller or equal `y`. Equal ranges contain each other: handle them with the tie rule or by counting duplicates.
+</Hint>
+
+For *P3810*:
+
+<Hint n={1}>
+Every flower is a point and a query with the same keys. Run the template on $2n$ items and subtract 1 from each answer, or dedupe identical flowers first.
+</Hint>
+
+For *LIS2VN*:
+
+<Hint n={1}>
+The index is the first key (already sorted), `x` and `y` strict. Use the "left, cross, right" order, a Fenwick tree of maxima over the ranks of `y`, and reset the touched cells after each cross step.
+</Hint>
+
+For *Goodbye Souvenir*:
+
+<Hint n={1}>
+Keep `prev[i]` = the previous position of the same shape. The query `[l, r]` is the sum of `i − prev[i]` over the `i ≤ r` with `prev[i] ≥ l`. A change of one bead changes `prev` for at most three positions: remove the old points, add the new ones, all as timed items.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="CDQ divide and conquer: contest checklist">
+
+**Key takeaways:**
+
+- Offline, three `≤` keys (often time is one): sort by `a`, split in half, solve each half, then left points → right queries.
+- The cross step is 2D: merge by `b`, Fenwick tree on compressed `c`, undo the additions.
+- Each dominated pair is counted at exactly the call that separates it; $O(n \log^2 n)$, $O(n)$ memory.
+- For DP or online convolution: left, cross, right, in that order.
+
+**Recognition cues:** "points added over time, rectangle queries", "count pairs `i < j` with two more `≤` conditions", "for each element, how many are not larger in three attributes", "the answer before each deletion", "f depends on earlier f through a sum over two keys".
+
+**Core to know by heart:**
+
+```cpp
+void solve(int l, int r) {
+    if (r - l <= 1) return;
+    int m = (l + r) / 2; solve(l, m); solve(m, r);
+    int i = l, k = l;
+    for (int j = m; j < r; ++j) {
+        while (i < m && v[i].b <= v[j].b) { if (v[i].id < 0) bit.add(rc[i], v[i].w); buf[k] = v[i], rbuf[k++] = rc[i++]; }
+        if (v[j].id >= 0) ans[v[j].id] += bit.sum(rc[j]);
+        buf[k] = v[j], rbuf[k++] = rc[j];
+    }
+    for (int t = l; t < i; ++t) if (v[t].id < 0) bit.add(rc[t], -v[t].w);
+    while (i < m) buf[k] = v[i], rbuf[k++] = rc[i++];
+    for (int t = l; t < r; ++t) v[t] = buf[t], rc[t] = rbuf[t];
+}
+```
+
+**Before submitting:**
+
+- sort by `(a, b, c)` with "point first" ([mistake 1](#common-mistakes)); `≤` in the merge ([mistake 2](#common-mistakes));
+- undo exactly the additions ([mistake 3](#common-mistakes)); corners `l − 1`, `r − 1` ([mistake 4](#common-mistakes));
+- `long long` everywhere ([mistake 5](#common-mistakes)); ranks move with their items ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 5 \cdot 10^5$ items → CDQ, $O(n \log^2 n)$; two keys only → one sweep; $n \le 5000$ → the $O(n^2)$ scan.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample of Point Add Rectangle Sum by hand: why is it not a fixed 2D problem?
+2. (10 min) Items, dominance, four corners; time as the first key.
+3. (15 min) The worked example on the board: the recursion tree of eight items, each pair at the call that separates it.
+4. (10 min) The merge with the Fenwick tree and the undo; the cost $O(n \log^2 n)$.
+5. (5 min) Equal keys: the counterexample, the tie rule.
+
+**Homework:** Library Checker Point Add Rectangle Sum, CSES Nested Ranges Count.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The proof: the split lemma and the merge invariant.
+7. (10 min) Code the template; inject mistake 2 and run the kit live.
+8. (20 min) Going Deeper: per-element counting (P3810) and CDQ as a DP order (LIS2VN), why the order changes.
+
+**Homework:** Luogu P3810, VNOJ LIS2VN; strong students try CF 848C.
+
+**Board example:** the eight items of the worked example on a line, with the recursion drawn as brackets below them; each query collects its points in the brackets where it is on the right.
+
+**Questions to ask:** "Why is `a` never compared in the merge?" "What would go wrong without the undo?" "Which call counts the pair (B, q2)?"
+
+**Typical mistakes:** Common Mistakes 1–3; students often try to sort only by `a` and forget that equal keys are a real case.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- J. L. Bentley, *Multidimensional divide-and-conquer*, Communications of the ACM 23(4), 1980 dominance counting by divide and conquer, the origin of the method.
+- J. van der Hoeven, *Relax, but don't be too lazy*, Journal of Symbolic Computation 34(6), 2002: relaxed (online) multiplication of power series.
+- Library Checker problem statement: repository `yosupo06/library-checker-problems`, folder `datastructure/point_add_rectangle_sum`.
+- [OI Wiki, CDQ 分治](https://oi-wiki.org/misc/cdq-divide/) (in Chinese): the three kinds of use, the 3D partial order with equal elements, dynamic inversions, CDQ for DP transitions.
+- [VNOI Wiki, Chia để trị](https://wiki.vnoi.info/algo/basic/divide-and-conquer) (in Vietnamese): divide and conquer, the master theorem and the VNOJ problem LIS2VN.
+- Practice sets: [CSES Advanced Techniques](https://cses.fi/problemset/), [Library Checker data structures](https://judge.yosupo.jp/).
+
+**Repo anchors:**
+
+- Template: [cdq-3d-dominance.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/cdq-3d-dominance.cpp) (with `cdq-3d-dominance.test.cpp`)
+- Notes: [Point Add Rectangle Sum](../../../practice/ladders/data-structures/cdq-divide-and-conquer/pointaddrectanglesum/), [CDQ Divide And Conquer ladder](../../../practice/ladders/data-structures/cdq-divide-and-conquer/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/) (divide and conquer over time with undo), [Persistent Data Structures](../persistent-data-structures/) (the online answer), and [FFT And NTT](../../math/fft-ntt/) for the online convolution.

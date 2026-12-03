@@ -1,7 +1,11 @@
 ---
 title: "Persistent Data Structures"
-description: "Persistent data structures: keep every past version alive with path copying, starting from the persistent segment tree, so queries can ask about old snapshots."
+description: "Keep every version of a structure alive: an update copies only the nodes on one root-to-leaf path and shares everything else, so a persistent segment tree answers queries on any old version in O(log n) with O(log n) new nodes per update. Versions are root ids; copying a version copies an int. Includes the k-th smallest in a range with one version per prefix."
 level: 3
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 35
+fullMinutes: 80
 prerequisites:
   - topics/data-structures/segment-tree
 related:
@@ -9,374 +13,682 @@ related:
   - topics/data-structures/lazy-segment-tree
   - topics/data-structures/dsu-rollback
   - topics/data-structures/persistent-treap
+  - topics/data-structures/wavelet-tree
+  - topics/data-structures/treap-implicit
+templates:
+  - templates/data-structures/persistent-segment-tree-point-set-sum.cpp
+  - templates/data-structures/persistent-segment-tree-kth.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType data-structure (operations: build, update by path copying, query a version, copy a version). Correctness: the old page, template and solution were right; the old template relied on reserve(4n) and C++17 evaluation order in nodes[cur].left = build(...) (a reference into a vector that may reallocate), now Common Mistake 4. Template rewritten to the site's segment-tree convention (1-based a[1..n], root over [1, n], inclusive queries, node 0 = empty node, structure of arrays lc/rc/sum, reserve from max_updates, API build/update/query/nodes); persistent-segment-tree-point-set-sum.test.cpp added (versions against plain arrays with branching and copies, new nodes per update = depth of the leaf, CSES-size run with no reallocation). New template persistent-segment-tree-kth.cpp (k-th smallest and count <= x on a[l..r] with one version per prefix, node 0 = empty tree) with its test. rangequeriesandcopies.cpp now uses the template (1-based, no conversions). Proofs added: one node per level contains pos, so an update creates exactly depth(pos) <= ceil(log2 n) + 1 nodes; immutability keeps every old version; induction for the new version; k-th descent by count differences. Nothing removed (old fact -> new place): intro bullets and 'one version = one root' -> intro + Key idea; signals / anti-cues -> Use when / Do not use when; notation -> Key terms; brute force -> Brute Force + How Far It Scales; path copying -> The Idea + Why It Works; invariants 1-6 -> Why It Works (one per operation); variant chooser -> Do not use when + Variant Chooser; worked examples 1 (r0/r1 sums 10 and 18) and 2 (copy = root handle) -> Worked Example on the CSES sample (same facts) and Part 2; pseudocode -> The Template; implementation notes (arena with indices, copy = push a root, memory estimate, narrow starter) -> Implementation + Common Mistakes 2, 4, 5 + Special Cases; references kept (CP-Algorithms, USACO Guide, CSES, SPOJ MKTHNUM, Library Checker persistent union-find). Index convention changed from 0-based half-open to the site's 1-based inclusive segment tree. Figure plan: overview yes (the pool after the sample: two roots sharing 5 of 9 nodes), step figures 6 (build, copy, new leaf, a copied inner node, new root, query), k-th counts table (Matrix), visualizer yes (viz/persistent-data-structures/PdsViz on the template's build/update/query), counterexample yes (in-place update, kit edge case 3, as a table). Kit: rangequeriesandcopies (brute = list of plain arrays, 9 edge cases, 5 max shapes, 0.6-0.8 s of which about 0.6 s is reading input with libc++ cin here, at most 69 MB). Injected bugs: in-place leaf write -> edge cases 2, 3, 4, 8 and 18/100 seeds; whole path updated in place -> edge cases 1-5, 8, 9 and 33/100 seeds; int sums -> edge case 8; copy taken from array 1 instead of k -> edge case 2 and 5/100 seeds. VNOJ: none (the VNOI Wiki persistent articles link only SPOJ, Codeforces, CodeChef and IPSC problems). Open question: Range Queries and Copies is the Easy-tier entry as the motivating problem although CSES lists it among its harder range-query tasks; keep it there?"
 ---
 
-Persistent data structures are the first serious answer when:
+import PdsFrame from '~/components/viz/persistent-data-structures/PdsFrame.svelte';
+import PdsViz from '~/components/viz/persistent-data-structures/PdsViz.svelte';
+import { EXAMPLE, frames, kthRows } from '~/components/viz/persistent-data-structures/figures';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- updates create **new versions** instead of destroying the old one
-- queries can ask about **past snapshots**
-- copies of a structure can later **branch independently**
+export const f = frames();
+export const kth = kthRows('en');
 
-For contest work, the first exact starter is usually a **persistent segment tree** built by path copying.
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-The right mental shift is:
-
-1. one version is not "the array right now"
-2. one version is one **root handle**
-3. an update does not mutate the old structure
-4. it returns a **new root** that shares most of its nodes with the old one
-
-That sharing is the whole point of persistence.
+A **persistent** data structure keeps every version: an update returns a new version and leaves the old one untouched, so a
+question may be asked about any version later. For a segment tree this costs almost nothing: a point update changes the nodes
+on one root-to-leaf path only, so the new version copies those $O(\log n)$ nodes and **shares** every other node with the old
+version. A version is then just the id of its root.
 
 ## At A Glance
 
-- **Use when:** old versions stay queryable, or the statement literally talks about copies / snapshots / branching histories
-- **Core worldview:** every version is just one root; updates copy only the nodes on the changed path and share everything else
-- **Main tools:** path copying, version root array, persistent segment tree, immutable query logic
-- **Typical complexity:** `O(log n)` new nodes per point update and `O(log n)` per range query for the first segment-tree route
-- **Main trap:** accidentally mutating a shared node and corrupting older versions
+- **Use when:** the statement keeps old states alive: "create a copy of array `k`", "answer the query on version `v`", "after each operation, ... at time `t`", "go back to the state after operation `k`"; or a static array is asked "how many values of `a[l..r]` are ≤ x", "the k-th smallest of `a[l..r]`" online (one version per prefix).
+- **Do not use when:**
+  - only the current state matters: a plain [Segment Tree](../segment-tree/) uses less memory;
+  - the versions are visited along one path (a DFS that undoes its changes on the way back): undo with a stack, as in [DSU Rollback](../dsu-rollback/), keeps one copy;
+  - all queries are known in advance and can be sorted (by `r`, by value): an offline sweep with a [Fenwick tree](../fenwick-tree/) is simpler and lighter ([Offline Tricks](../offline-tricks/));
+  - versions are cut and joined as sequences (split, merge, reverse): that is the [Persistent Treap](../persistent-treap/);
+  - range updates with lazy tags: possible ([Range Updates](#range-updates-in-a-persistent-tree)) but each update makes several times as many nodes, so check the memory first.
+- **Key idea:** a node's fields are never changed after it is created. An update rebuilds the path to the changed leaf with new nodes, each pointing to one new child and one **shared** old child; the new root is the new version. Copying a version copies its root id.
+- **Complexity:** build $O(n)$ with $2n - 1$ nodes; update and query $O(\log n)$ time, at most $\lceil \log_2 n \rceil + 1$ new nodes per update; memory $O(n + q \log n)$ nodes of 16 bytes: about 67 MB at $n = q = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [persistent-segment-tree-point-set-sum.cpp](#the-template): `PersistentSegTree(n, max_updates)`, `build(a)`, `update(root, pos, val)` returns a new root, `query(root, l, r)`. 1-based `a[1..n]`, inclusive `[l, r]`, node 0 = empty node.
+- **Main trap:** writing into a node that an older version still reaches (an in-place update), a node pool too small for $q \log n$ new nodes, and a reference into the pool kept across a `push_back` ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. turn a point update into path copying and prove it creates one node per level and keeps every old version;
+  2. represent versions and copies as root ids, and estimate the node count before coding;
+  3. solve the motivating problem and test it against a brute force;
+  4. (Going Deeper) answer the k-th smallest of a range with one version per prefix, and know the variants: distinct values online, paths of a tree, range updates, persistent arrays and DSU.
 
-Strong contest signals:
+## Before You Start
 
-- "copy array `k`, then modify the copy"
-- "query version `v` after several later updates already happened"
-- "past snapshots remain alive, not just undoable"
-- "each update changes one position, but many versions coexist"
+- **Recursive segment tree** ([Segment Tree](../segment-tree/)): node over `[tl, tr]`, children over `[tl, tm]` and `[tm + 1, tr]` with `tm = (tl + tr) / 2`; a point update walks one root-to-leaf path; a range query visits $O(\log n)$ nodes.
+- **Nodes stored by index:** a node is a number; its children are numbers stored in arrays `lc`, `rc` (instead of `2v`, `2v + 1`).
+- **Reasoning with invariants** ([Reasoning](../../foundations/reasoning/)): "every node ever created stores the correct value for its range, and is never changed".
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- only the **current** state matters, and you just need point/range queries
-- you only need to undo along one DFS or time walk -> [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/) is closer
-- updates are heavy range updates with lazy tags
-- the task is really an offline order-statistics lane, not versioned array snapshots
+1. In a recursive segment tree over `[1, 5]`, which node ranges contain position 2?
+2. How many nodes does a segment tree over `[1, n]` have, counting only the nodes that exist?
+3. Why does a point update need to recompute only the nodes whose range contains the position?
 
-## Prerequisites
+<Hint title="Answers">
+1. `[1, 5]`, `[1, 3]`, `[1, 2]`, `[2, 2]`: one per level.
+2. $2n - 1$: every inner node has two children and there are `n` leaves ([Segment Tree](../segment-tree/)).
+3. A node's sum depends only on the values inside its range; the other nodes see no change.
+</Hint>
 
-- [Segment Tree](../segment-tree/)
-- [Reasoning, Invariants, And Proof Discipline](../../foundations/reasoning/)
+**Key terms**
 
-Helpful neighboring topics:
+- **persistent:** every version stays readable after later updates (fully persistent if old versions can also be updated, which creates a branch).
+- **version:** the state after some sequence of updates; here, the id of a root node.
+- **path copying:** an update creates new copies of the nodes on the path to the changed position and shares all other nodes.
+- **shared node / subtree:** a node reachable from several roots.
+- **node pool:** the arrays `lc`, `rc`, `sum` that hold every node ever created; node 0 is the empty node.
+- **immutable:** never written after creation.
 
-- [Lazy Segment Tree](../lazy-segment-tree/) as a compare point for "update one current tree" vs "create a new tree version"
-- [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/) for the contrast `undo one active state` vs `query many historical states`
-- [Persistent Treap](../persistent-treap/) for the contrast `versioned fixed array snapshots` vs `versioned split/merge sequences`
+## Motivating Problem: Range Queries and Copies
 
-## Problem Model And Notation
+> Maintain a list of arrays which initially holds one array `t_1, ..., t_n`. Process `q` queries: `1 k a x` sets position `a`
+> of array `k` to `x`; `2 k a b` prints the sum of positions `a..b` of array `k`; `3 k` creates a copy of array `k` and adds it
+> to the end of the list. Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le t_i, x \le 10^9$, $1 \le a \le b \le n$.
 
-Let:
+This is CSES [Range Queries and Copies](https://cses.fi/problemset/task/1737) (time limit 1 s, memory 512 MB).
 
-$$
-a^{(0)} = [a_0, a_1, \dots, a_{n-1}]
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `5 6`<br />`2 3 1 2 5`<br />`3 1`<br />`2 1 1 5`<br />`2 2 1 5`<br />`1 2 2 5`<br />`2 1 1 5`<br />`2 2 1 5` | `13`<br />`13`<br />`13`<br />`15` |
 
-be the initial array.
+By hand: array 1 is `2 3 1 2 5` (sum 13) and `3 1` makes array 2 an equal copy (sum 13). `1 2 2 5` sets position 2 of array 2 to 5,
+so array 2 is `2 5 1 2 5` (sum 15) while array 1 still sums to 13.
 
-After each update, we want a new version:
-
-$$
-a^{(1)}, a^{(2)}, \dots
-$$
-
-Queries can refer to any version:
-
-$$
-\mathrm{sum}(v, l, r)
-$$
-
-meaning:
-
-```text
-query version v on interval [l, r)
-```
-
-The first shipped route in this repo supports:
-
-- point assignment
-- range sum
-- arbitrary queries on any stored version
-- branching from an older version by updating it again
-
-That is the exact shape of [Range Queries and Copies](../../../practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies/).
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-If each update creates a new full array copy, then one point update costs:
+Keep every array as a plain `vector`: a copy duplicates `n` numbers, a set is $O(1)$, a sum walks the range. With $q$ copies and
+sums this is $O(nq)$ time and memory: about $4 \cdot 10^{10}$ steps and $3.2 \cdot 10^{11}$ bytes of copies at the limits. The
+[kit's brute force](#generate-tests-and-compare) does exactly this.
 
-$$
-O(n)
-$$
+A plain segment tree per array fixes the sums but not the copies: copying a tree still copies $2n - 1$ nodes.
 
-because we duplicate the whole array.
+### The Idea: Copy One Path, Share The Rest
 
-With many updates, this becomes too expensive in both:
+Look at a point update `a[pos] = x` on a segment tree. The nodes whose range contains `pos` form **one root-to-leaf path**
+(one node per level). Every other node covers only positions that did not change, so its sum is the same in the old and the new
+array. So:
 
-- time
-- memory
+1. **Never write into an existing node.** Create a new leaf with `x`, then a new copy of each ancestor on the path. Each copy
+   points to the new child on the path and to the **old** child off the path, and recomputes its sum.
+2. **A version is a root.** The new root and everything reachable from it is the new array; the old root still reaches exactly the
+   old nodes, which nobody changed, so it is still the old array.
+3. **A copy is an id.** "Create a copy of array `k`" pushes `roots[k]` once more; the two arrays share every node until one of them
+   is updated, and that update copies only its own path.
 
-### Structural Observation
+Here is the node pool after the whole sample. Array 1 starts at root `#9`, array 2 at root `#13`; the update created only `#10..#13`,
+and the two versions share the other five nodes they need:
 
-Suppose we already store a segment tree for one version.
+<PdsFrame input={EXAMPLE} step={-1} lang="en" />
 
-If one update changes only one array position, then in that segment tree:
+What to notice: the new path (`#13 → #12 → #11 → #10`) sits half a row under the old one (`#9 → #5 → #3 → #2`); every edge from a new
+node either goes to the next new node or straight into the old tree.
 
-- only one root-to-leaf path changes
-- every node off that path stays exactly the same
+### How Far It Scales
 
-So copying the whole tree is wasteful.
+- **Brute force:** a copy and a sum cost up to `n` each: about $n q = 4 \cdot 10^{10}$ steps and $q \cdot n \cdot 8 = 3.2 \cdot 10^{11}$ bytes at $n = q = 2 \cdot 10^5$.
+- **Nodes:** $2n - 1$ from the build, plus at most $\lceil \log_2 n \rceil + 1 = 19$ per update: at most $4 \cdot 10^5 + 19 \cdot 2 \cdot 10^5 = 4.2 \cdot 10^6$ nodes.
+- **Memory:** a node is `lc`, `rc` (4 bytes each) and `sum` (8 bytes): 16 bytes, so 67 MB, against 512 MB. Reserve it up front: a `vector` that doubles may briefly hold twice that.
+- **Time:** an update visits 19 nodes, a query at most about $4 \log_2 n \approx 72$: under $10^7$ node visits in total.
+- **Measured** on the kit's max tests (`-O2`): 0.6–0.8 s and at most 69 MB, of which about 0.6 s is reading $10^6$ numbers with `cin` on the test machine (libc++); the tree itself takes under 0.2 s.
+- **Recursion:** depth $\lceil \log_2 n \rceil + 1 = 19$.
 
-We only need to:
+| n = q | brute force: time, copies | 1 s? | persistent: node visits, memory | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶, 8 MB | yes | 2·10⁴, 0.2 MB | yes |
+| 10⁴ | 10⁸, 800 MB | no (memory) | 3·10⁵, 2.7 MB | yes |
+| 2·10⁵ | 4·10¹⁰, 320 GB | no | 7.6·10⁶ (+ queries), 67 MB | yes |
+| 10⁶ | 10¹², 8 TB | no | 4·10⁷, 368 MB | memory is tight |
 
-- create new nodes on the changed path
-- reuse old child pointers for untouched subtrees
+## Worked Example, Step By Step
 
-This is **path copying**.
+The sample: `a = 2 3 1 2 5`, queries `3 1`, `2 1 1 5`, `2 2 1 5`, `1 2 2 5`, `2 1 1 5`, `2 2 1 5`. Node ids are given in creation order,
+as the template allocates them.
 
-### Why Path Copying Is Enough
+### Part 1: Build
 
-For a point update:
+<PdsFrame input={EXAMPLE} step={f.built} lang="en" />
 
-- the leaf for that index changes
-- each ancestor of that leaf needs a repaired aggregate
-- no other node needs any modification
+`build` creates the children before the parent, so the leaves of `[1, 2]` are `#1`, `#2`, then `[1, 2]` itself is `#3`, and the root
+over `[1, 5]` is `#9` with sum 13. `roots[1] = 9`.
 
-So one update needs only:
+### Part 2: Copy
 
-$$
-O(\log n)
-$$
+<PdsFrame input={EXAMPLE} step={f.copied} lang="en" />
 
-new nodes.
+`3 1` appends `roots[1]`: `roots[2] = 9`. No node is created; both arrays are the same nine nodes. The two sums that follow both
+read the root `#9`: 13 and 13.
 
-That is the core persistence saving.
+### Part 3: The New Leaf
 
-## Core Invariant And Why It Works
+<PdsFrame input={EXAMPLE} step={f.leaf} lang="en" />
 
-## 1. Version Meaning
+`1 2 2 5` walks from `roots[2] = 9` down to the leaf of position 2 (`#2`, the old path is purple) and creates the new leaf `#10` with
+value 5. The old leaf `#2` still holds 3, and array 1 still reaches it.
 
-Each version is represented by one root:
+### Part 4: Copying An Ancestor
 
-```text
-root[v] = the root node of version v
+<PdsFrame input={EXAMPLE} step={f.mid} lang="en" />
+
+Back up the path, `#11` over `[1, 2]` points to the new `#10` and to the old leaf `#1` (shared, blue), sum 7; then `#12` over
+`[1, 3]` points to `#11` and to the old `#4`, sum 8.
+
+### Part 5: The New Root
+
+<PdsFrame input={EXAMPLE} step={f.root} lang="en" />
+
+`#13` over `[1, 5]` points to `#12` and to the old `#8` (the whole right half), sum 15. `roots[2] = 13`. Four new nodes, one per level
+of the path; the old root `#9` is still the root of array 1.
+
+### Part 6: Query An Old And A New Version
+
+<PdsFrame input={EXAMPLE} step={f.query2} lang="en" />
+
+`2 1 1 5` starts at `#9` and returns 13; `2 2 1 5` starts at `#13` and returns 15. A query is the ordinary segment-tree query: it does
+not know or care that some of its nodes are shared.
+
+## Guided Exercise
+
+The player runs `build`, `update` and `query` of the template on a small CSES-format input: the array (2 to 6 digits) and the queries
+separated by `;`. Grey nodes are reached by no array any more.
+
+<PdsViz client:visible lang="en" />
+
+1. Before stepping through the update, predict how many nodes `1 2 2 5` creates and which old nodes the new ones point to.
+2. Replace the update by `1 2 3 5`. How many nodes does it create, and why fewer?
+3. Add `2 2 2 4` at the end. Which nodes give the answer, and what is it?
+4. Use the queries `1 1 2 5; 2 1 1 5` (no copy first). Which nodes turn grey after the update?
+5. Use `3 1; 3 1; 1 2 1 7; 1 3 1 8`. How many nodes are in the pool at the end, and how many leaves over `[1, 1]`?
+
+<Hint title="Check 1">
+Four: `#10` (leaf), `#11` → `#1`, `#12` → `#4`, `#13` → `#8`. Each new node points to one new child and one shared old child.
+</Hint>
+
+<Hint title="Check 2">
+Three (`[1, 5]`, `[1, 3]`, `[3, 3]`): the leaf of position 3 is at depth 2, the leaf of position 2 at depth 3. The count is the length of the path, at most $\lceil \log_2 n \rceil + 1$.
+</Hint>
+
+<Hint title="Check 3">
+`#10` (5), `#4` (1) and `#6` (2): 8. The query walks the new root `#13`, then `#12`, `#11`, `#8`, exactly as in a plain segment tree.
+</Hint>
+
+<Hint title="Check 4">
+`#9`, `#5`, `#3`, `#2`: the old path. Array 1 now starts at the new root, and no array starts at `#9`. The nodes stay in the pool (nothing is freed), which is why memory counts every update.
+</Hint>
+
+<Hint title="Check 5">
+17 = 9 + 4 + 4, and three leaves over `[1, 1]`: the original (array 1) and one per update.
+</Hint>
+
+## Why It Works
+
+One invariant per operation. Write $a^{(v)}$ for the array of version $v$, and say a node is **correct for** an array if its sum equals the sum of that array over the node's range.
+
+### Invariant Of Build
+
+**Claim.** `build` returns a root whose subtree has $2n - 1$ nodes, each correct for $a$.
+
+As in a plain segment tree: a leaf stores `a[tl]`; an inner node is created after its two children and stores their sum. Each inner node has two children and there are `n` leaves, so $2n - 1$ nodes. ∎
+
+### Invariant Of Update (Path Copying)
+
+**Claim.** `update(v, 1, n, pos, val)` (1) changes no existing node, (2) returns a root correct for the old array with `a[pos] = val`, and (3) creates exactly one node per node on the path to `pos`, at most $\lceil \log_2 n \rceil + 1$.
+
+1. The function only reads `lc[v]`, `rc[v]` and `sum` of existing nodes, and writes only through `new_node`, which appends.
+2. Induction from the leaf up. The new leaf stores `val`: correct. At an inner node over `[tl, tr]`, the child on the side of `pos` is the new node returned by the recursion (correct by induction); the other child's range does not contain `pos`, so the old and the new array agree on it, and the old child is correct for both. The new node stores the sum of two correct children.
+3. On each level, the node ranges are disjoint and cover `[1, n]`, so exactly one contains `pos`, and it is a child of the one above: the path. Lengths go from `len` to at most $\lceil len / 2 \rceil$, so after $\lceil \log_2 n \rceil$ steps the length is 1: at most $\lceil \log_2 n \rceil + 1$ nodes. ∎
+
+### Invariant Of Every Old Version
+
+**Claim.** Once `roots[v]` is set, every later query on it returns sums of $a^{(v)}$.
+
+The set of nodes reachable from a root depends only on the `lc`, `rc` fields of those nodes, and by part (1) above no existing node is ever written. So the tree under an old root is exactly the tree it was when it was created, and it was correct then. ∎
+
+### Invariant Of Copy
+
+**Claim.** `roots.push_back(roots[k])` makes an independent array equal to array `k`.
+
+Equal: both ids name the same tree. Independent: an update of either one never writes a node (previous invariants), it only replaces that array's own root id; the other id still names the old, unchanged tree. ∎
+
+**Cost.** Each update creates at most $\lceil \log_2 n \rceil + 1$ nodes; nodes are never freed, so after $q$ updates the pool holds at most $2n - 1 + q(\lceil \log_2 n \rceil + 1)$ nodes.
+
+### Counterexample: An In-Place Update
+
+Drop rule 1 and update as in a plain segment tree, writing into the nodes of `roots[k]`. Kit edge case 3: `a = 1 2 3 4`, `3 1`, then
+`1 2 3 100` on the copy, then sums of array 1:
+
+| query | correct | in-place update |
+| --- | --- | --- |
+| `2 1 1 4` (array 1, whole) | 10 | 107 |
+| `2 2 1 4` (array 2, whole) | 107 | 107 |
+| `2 1 3 3` (array 1, position 3) | 3 | 100 |
+
+Array 2 was a copy of array 1, so both roots are the same nodes: writing into them changes both arrays.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `PersistentSegTree(n, max_updates)` | reserves $2n + (\lceil \log_2 n \rceil + 1) \cdot$ `max_updates` nodes | $n \ge 1$ |
+| `build(a)` | $O(n)$, $2n - 1$ nodes | `a[1..n]`, `a.size() = n + 1` |
+| `update(root, pos, val)` | $O(\log n)$, at most $\lceil \log_2 n \rceil + 1$ new nodes; returns the new root | `root` from `build` / `update`; `1 ≤ pos ≤ n` |
+| `query(root, l, r)` | $O(\log n)$, writes nothing | `1 ≤ l ≤ r ≤ n` |
+| copy a version | $O(1)$: copy the root id | – |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/persistent-segment-tree-point-set-sum.cpp" mark="23-24,39-42,52-59" />
+
+The marked lines are the whole idea. The pool is three arrays (`lc`, `rc`, `sum`), so a node is an `int`; `new_node` only appends.
+`update` reads both children of the old node, replaces the one on the path by the result of the recursion, and returns a **new**
+node: the old node `v` is never written. `build` and `query` are those of a plain segment tree with `lc[v]`, `rc[v]` instead of
+`2v`, `2v + 1`. Node 0 is an empty node (sum 0) so that a missing child reads as 0; the constructor reserves the whole pool from
+`max_updates`, so the vectors never reallocate. Indexing is 1-based and inclusive, like the [Segment Tree](../segment-tree/) page.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/persistent-data-structures/rangequeriesandcopies.cpp" mark="71,79,83,85" />
+
+It is the template plus a `roots` list indexed by the array number (1-based, as in the input, so nothing is converted): an update
+replaces `roots[k]`, a sum queries it, a copy appends it. Measured: 0.6–0.8 s and at most 69 MB on the kit's max tests.
+
+## Common Mistakes
+
+Each mistake comes with an input in the CSES format.
+
+**1. Updating in place.** Using the plain segment-tree update on a version writes into nodes that other versions share.
+
+```cpp
+void update(int v, int tl, int tr, int pos, long long val) {   // WRONG for versions
+    if (tl == tr) { sum[v] = val; return; }
+    ...
+}
 ```
 
-The root is enough because the whole tree below it determines all array values for that version.
+Test: `4 5` / `1 2 3 4` / `3 1` / `1 2 3 100` / `2 1 1 4` / `2 2 1 4` / `2 1 3 3`. Expected `10 107 3`; this prints `107 107 100`
+([counterexample](#counterexample-an-in-place-update), kit edge case 3). Writing only the leaf in place and copying the ancestors is
+just as wrong: the old version's ancestors keep the old sum but its leaf has the new value.
 
-## 2. Node Meaning
+**2. A copy that rebuilds or copies the tree.** `roots.push_back(build(current values))` or a deep copy is correct but costs $O(n)$
+time and $2n - 1$ nodes per copy. Test: kit max shape 2 ($10^5$ copies): $4 \cdot 10^{10}$ node writes and tens of GB. Copy the id.
 
-For every node representing segment `[L, R)`:
+**3. Sums in `int`.** Values reach $10^9$: five of them overflow. Test: `5 5` / `1000000000 1000000000 1000000000 1000000000 1000000000` /
+`2 1 1 5` / `3 1` / `1 2 3 1` / `2 2 1 5` / `2 1 2 4`. Expected `5000000000 4000000001 3000000000` (kit edge case 8).
 
-```text
-sum[node] is the true sum of that segment for exactly one version tree path
+**4. A reference into the pool across an allocation.** With a `vector<Node>`, this looks harmless:
+
+```cpp
+Node &cur = nodes[new_node(nodes[v])];
+cur.left = update(nodes[v].left, ...);   // WRONG: update() pushes nodes, the vector may move, cur dangles
 ```
 
-The meaning is the same as an ordinary segment tree.
+It works on small tests when the capacity happens to suffice. Before C++17, even `nodes[cur].left = update(...)` could evaluate
+`nodes[cur]` first. Test: any max test under `-fsanitize=address` reports a heap-use-after-free. Keep ids (`int`), read the children
+into locals before recursing, and create the node after the recursion, as the template does.
 
-Persistence changes **how nodes are created**, not what a node summary means.
+**5. A pool sized like a plain segment tree.** A static array of `4n` nodes is enough for one tree, not for $q$ updates. Test: kit max
+shape 1 ($2 \cdot 10^5$ updates) needs $4.2 \cdot 10^6$ nodes; with `4n = 8 \cdot 10^5` it writes out of bounds. Size it as
+$2n + q(\lceil \log_2 n \rceil + 1)$.
 
-## 3. Update Rule
+## Generate Tests And Compare
 
-When updating one position `pos`:
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to persistent structures.
 
-- create a new root
-- recurse toward the affected leaf
-- create a new node at every segment on that path
-- reuse the untouched child from the previous version
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Range Queries and Copies (motivating) | a list of plain arrays; a copy duplicates the array, $O(nq)$ | 9 |
 
-So the new version shares all subtrees that do not intersect the update path.
+<CodeFromFile path="solutions/data-structures/persistent-data-structures/rangequeriesandcopies.gen.cpp" mark="10-19" />
 
-## 4. Why Old Versions Stay Correct
+The marked lines are the edge list: the sample, `n = 1`, a copy updated (the original must not change) and the original updated (the
+copy must not change), a copy of a copy, one position updated many times, single cells at both ends, values $10^9$, and a copy that is
+never updated. Small inputs have $n \le 8$ and up to 14 queries with values 1 to 9, `k` any existing array. Max inputs have
+$n = q = 2 \cdot 10^5$ in five shapes: a random mix, updates only (the most nodes), $10^5$ copies first, a chain of copies each
+updated, and whole-range sums of $10^9$ values.
 
-Older versions never lose correctness because we never mutate their nodes.
+<CodeFromFile path="solutions/data-structures/persistent-data-structures/rangequeriesandcopies.brute.cpp" />
 
-We only:
+Run it: `bash ../../../scripts/stress.sh rangequeriesandcopies 500` in `solutions/data-structures/persistent-data-structures`
+(Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/persistent-data-structures --max 5` from the repo root.
+The templates have their own tests: `persistent-segment-tree-point-set-sum.test.cpp` (versions against plain arrays, with branching,
+and the number of new nodes per update) and `persistent-segment-tree-kth.test.cpp`.
 
-- read old nodes
-- allocate new copies where needed
-- connect those copies into a new root
+**What the kit caught.** With bugs injected on purpose: the leaf written in place failed on edge cases 2, 3, 4 and 8 and on 18 of 100
+small seeds; the whole path written in place (mistake 1) on edge cases 1–5, 8 and 9 and 33 of 100 seeds; `int` sums (mistake 3) on edge
+case 8; a copy taken from array 1 instead of `k` on edge case 2 and 5 of 100 seeds.
 
-So once a root is created, that version is immutable.
+**When a test fails,** print every array (walk each root to its leaves) after every query, next to the brute force's arrays; the first
+array that differs right after an update or a copy points at the operation. A version that changes when another one is updated means a
+shared node was written.
 
-## 5. Why Query Works
+**Edge-case checklist for persistent structures:**
 
-A query on version `v` is just an ordinary segment-tree query starting from `root[v]`.
+- update a copy, then query the original; update the original, then query the copy;
+- a copy of a copy; several copies updated at the same position;
+- the same position updated many times in one version;
+- `n = 1`; single-cell ranges at both ends; the whole range;
+- values whose sum overflows `int`;
+- the most updates (pool size) and the most copies.
 
-Because every node in that version tree already stores the correct segment sum for that version, the usual range-query logic still applies unchanged.
+The generator covers every item; pool size and many copies are max shapes.
 
-So persistence does **not** make querying conceptually harder.
+## Going Deeper
 
-It only changes the update construction.
+Everything above is the core: path copying, versions as roots, the proofs, the template and its tests. This layer is the reference:
+the k-th smallest of a range with one version per prefix and its relatives (distinct values online, paths of a tree), range updates in
+a persistent tree, other persistent structures (arrays, DSU, stacks, treaps), memory tricks, and where the ideas come from.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-## 6. Why Complexity Stays Logarithmic
+## Variants
 
-For a balanced segment tree:
+### K-th Smallest In A Range (One Version Per Prefix)
 
-- one point update touches `O(log n)` segments
-- one range query visits `O(log n)` nodes in the standard way
+**Problem.** A static array `a[1..n]` and online queries "the k-th smallest of `a[l..r]`" (SPOJ *MKTHNUM*, Library Checker *Range Kth Smallest*).
 
-Therefore:
+**Idea.** Compress the values to ranks `1..m`. Build a **count tree** over the ranks: a node over `[tl, tr]` counts how many values have a
+rank in that range. Version `i` counts the prefix `a[1..i]`: `root[i] = insert(root[i − 1], rank(a[i]))`, one path copy per element,
+starting from `root[0] = 0`, the empty tree (node 0 is its own child with count 0, so nothing has to be built). For the range `[l, r]`,
+the counts of `a[l..r]` are `cnt[root[r]] − cnt[root[l − 1]]`, **node by node**, because both trees have the same shape and each count is
+a prefix count. Then descend: if the left child holds at least `k` of the range's values, go left; otherwise subtract them and go right.
 
-- update: `O(log n)` new nodes
-- query: `O(log n)`
-- memory after `q` updates: `O(n + q \log n)` nodes
+<CodeFromFile path="templates/data-structures/persistent-segment-tree-kth.cpp" mark="34-47,52-61" />
 
-## Variant Chooser
+**Example.** `a = 5 1 4 1 3`, ranks of the values `1 3 4 5` are `1 2 3 4`. The counts per rank of each version:
 
-### Use The First Persistent Segment Tree Route When
+<Matrix rows={kth.rows} rowHeaders={kth.rowHeaders} colHeaders={kth.colHeaders} title="count of each rank (rank:value) in a[1..i]" marks={{ '1,0': 'bad', '1,1': 'bad', '1,2': 'bad', '1,3': 'bad', '5,0': 'done', '5,1': 'done', '5,2': 'done', '5,3': 'done' }} />
 
-- updates are point assignments or point adds
-- queries ask sums or another standard segment-tree aggregate
-- many versions stay alive
-- one old version may be copied and then modified independently
+The third smallest of `a[2..5] = 1 4 1 3`: row 5 minus row 1 is `2 1 1 0`. At the root `[1, 4]` the left half `[1, 2]` holds 3 values ≥ k = 3:
+go left; at `[1, 2]` the left half `[1, 1]` holds 2 < 3: go right with `k = 1`; the answer is rank 2, the value 3.
 
-This is the exact route for `Range Queries and Copies`.
+**Proof.** The count difference at every node is the number of values of `a[l..r]` in that node's rank range (prefix counts subtract).
+The descent keeps the invariant "the answer is the k-th smallest value of the range among the ranks under the current node": going left
+when `k ≤ left` is right because the `left` smallest values are exactly those in the left half; otherwise the answer is the `(k − left)`-th in the right half. It ends at a leaf: that rank. Each step is one level: $O(\log m)$. `count_le(x)` (how many values of the range have rank ≤ x) is a range query on the difference tree.
 
-### Prefer Rollback When
+**Cost.** $n (\lceil \log_2 m \rceil + 1)$ nodes of 12 bytes: about 46 MB for $n = 2 \cdot 10^5$; $O(\log m)$ per query, online.
 
-- only one active state exists at a time
-- you move forward and backward through one recursion or one time traversal
-- old snapshots do not need arbitrary future queries
+**Pitfall:** `root[l]` instead of `root[l − 1]` drops `a[l]`; values must be compressed (or the tree built over the whole value range as a
+[dynamic tree](../segment-tree-dynamic-merging/)), and the answer is a **rank**: print `vals[rank − 1]`.
 
-Rollback is about:
+### Counting Distinct Values Online
 
-- undoing
+"How many distinct values in `a[l..r]`", online (SPOJ *DQUERY* asked online): build one version per right end `r`. Version `r`
+holds a 1 at the **last** occurrence of each value in `a[1..r]` and 0 elsewhere; it is made from version `r − 1` by two path copies
+(clear the previous occurrence of `a[r]`, if any, and set position `r`). The answer is the sum over `[l, r]` in version `r`.
 
-Persistence is about:
+**Proof.** A value that occurs in `a[l..r]` has its last occurrence in `a[1..r]` inside `[l, r]`, so it is counted once; a value that
+does not occur there has its last occurrence before `l` (or none) and is not counted. **Cost:** $2(\lceil \log_2 n \rceil + 1)$ nodes
+per position, $O(\log n)$ per query.
 
-- preserving many roots at once
+CF 813E *Army Creation* asks "keep at most `k` copies of each value": position `i` is kept when the `k`-th previous occurrence of `a[i]`
+is before `l`, a count-≤ query on a tree with one version per prefix.
 
-### Reopen The Topic Before Reusing The Starter When
+### Paths Of A Tree
 
-- you need range updates, not point updates
-- the value stored per node is more complex than a simple sum
-- the task is persistent order-statistics (`k`-th smallest, prefix-frequency roots, etc.)
-- persistence is on a structure that is not segment-tree-shaped
+For "the k-th smallest weight on the path `u`–`v`" (SPOJ *COT*), give each vertex the version of its parent plus its own value:
+`root[v] = insert(root[parent[v]], rank(w[v]))`. The counts on the path are
+`cnt[root[u]] + cnt[root[v]] − cnt[root[lca]] − cnt[root[parent[lca]]]`, node by node, and the descent is the same with four roots. It
+needs the [LCA](../../graphs/lca/).
 
-## Worked Example 1: Range Queries And Copies
+### Range Updates In A Persistent Tree
 
-Start with:
+Lazy propagation pushes tags into children, which writes them; in a persistent tree a push must **copy** both children first, so a range
+update creates several times as many nodes as a point update (each visited node copies both children), and even a query may create nodes. The lighter alternative for
+range add with range sum is a **permanent tag**: a node keeps its tag forever and is never pushed; a query adds `tag · (overlap length)`
+for every tag on its way down. HDU 4348 *To the moon* (range add, sums on any old time, go back to a time) is the classic exercise. In
+Chinese sources the permanent tag is called 标记永久化 (OI Wiki, in Chinese).
 
-$$
-[1, 2, 3, 4]
-$$
+**Pitfall:** pushing tags in place inside a query of an old version silently changes that version: every write must be to a new node.
 
-Call its root `r0`.
+### Other Persistent Structures
 
-Now update position `1` to `10`, producing version `r1`.
+- **Persistent array:** a persistent segment tree with values at the leaves: $O(\log n)$ get and set, any version. Everything built on
+  arrays becomes persistent this way.
+- **Persistent DSU** (Library Checker *Persistent Unionfind*): `parent` and `size` as persistent arrays, union by size **without** path
+  compression (as in [DSU Rollback](../dsu-rollback/): an amortized bound does not survive returning to old versions), so `find` is
+  $O(\log n)$ steps of $O(\log n)$ each.
+- **Persistent stack:** a linked list where push creates a node pointing to the old top; every version is a pointer. A persistent queue
+  needs more care (two stacks, or a persistent array as a ring).
+- **Persistent treap:** split and merge copy only the nodes they touch: whole sequences can be cut, joined and branched, see
+  [Persistent Treap](../persistent-treap/) (built on the [Implicit Treap](../treap-implicit/)).
 
-Only the nodes on the path to that leaf are copied.
+### Offline Alternative: A Version Tree
 
-Conceptually:
+If all operations are known in advance and each new version is made from one earlier version, the versions form a **tree**. A DFS over
+that tree that applies an operation on the way down and **undoes** it on the way back visits every version with one copy of the
+structure (CF 707D *Persistent Bookcase*). This uses $O(n)$ memory instead of $O(q \log n)$, but answers only offline.
 
-```text
-r0: [1,2,3,4]
-r1: [1,10,3,4]
+### Variant Chooser
+
+| Situation | Tool | Section |
+| --- | --- | --- |
+| point updates, queries on any version, copies | path-copying segment tree | [The Template](#the-template) |
+| static array, k-th smallest / count ≤ x on a range, online | one version per prefix, count tree over ranks | [K-th Smallest](#k-th-smallest-in-a-range-one-version-per-prefix) |
+| distinct values on a range, online | version per `r`, last occurrences | [Distinct Values](#counting-distinct-values-online) |
+| k-th on a tree path | version per vertex from its parent, four roots | [Paths Of A Tree](#paths-of-a-tree) |
+| range add on versions | permanent tags (or copy on push) | [Range Updates](#range-updates-in-a-persistent-tree) |
+| union-find with old versions | persistent arrays, no path compression | [Other Structures](#other-persistent-structures) |
+| all operations known, versions form a tree | DFS with undo | [Version Tree](#offline-alternative-a-version-tree) |
+
+## Special Cases And Optimisations
+
+- **Node 0 as the empty tree.** With `lc[0] = rc[0] = 0` and value 0, a tree that starts empty needs no build: `root[0] = 0`, and every
+  path copy grows it.
+- **Memory first.** Count the nodes before coding: $2n + q(\lceil \log_2 n \rceil + 1)$. Arrays of `int` children (structure of arrays)
+  use 4 bytes per child instead of 8 for pointers; a static array of that size avoids `vector` growth (which may briefly hold twice the
+  pool).
+- **No freeing.** Nodes that no version reaches any more stay in the pool; contest solutions never collect them. If memory is the
+  limit and old versions are dropped for good, rebuild the pool from the live roots.
+- **Iterative updates** are possible (walk down recording the path, then create the nodes bottom-up), but the recursion depth here is
+  only about 20.
+- **Equal values in the k-th tree** are fine: a rank counts how many values have it.
+
+## Connections And History
+
+- **Segment tree** ([Segment Tree](../segment-tree/)): the persistent tree is the same tree with children stored by id; only the update
+  changes. A query never notices sharing.
+- **Rollback vs persistence:** [DSU Rollback](../dsu-rollback/) keeps one state and the way back along one path; persistence keeps all
+  states at once, at a cost of $O(\log n)$ memory per update.
+- **Offline sweeps** ([Offline Tricks](../offline-tricks/)): sorting queries by `r` and sweeping with a Fenwick tree answers the k-th
+  and distinct-value questions offline with $O(n)$ memory; the persistent tree is what you use when queries must be answered online.
+- **Wavelet tree** ([Wavelet Tree](../wavelet-tree/)): answers the same static k-th and count queries in $O(\log \sigma)$ with
+  $O(n \log \sigma)$ bits.
+- **History.** J. R. Driscoll, N. Sarnak, D. D. Sleator and R. E. Tarjan, *Making Data Structures Persistent*, JCSS 38(1), 1989, define
+  partial and full persistence and give the **fat node** and **node copying** methods (amortized $O(1)$ extra space per update for
+  structures of bounded in-degree); path copying is the simple general method used in contests. N. Sarnak and R. E. Tarjan used a
+  persistent search tree for planar point location (CACM 29(7), 1986). Purely functional languages make every structure persistent by
+  path copying (C. Okasaki, *Purely Functional Data Structures*, 1998). In Chinese contest material the k-th smallest tree is known as
+  主席树 (OI Wiki, in Chinese).
+
+## Check Yourself
+
+1. A persistent segment tree over $n = 10^6$ positions gets $10^6$ point updates. How many nodes are in the pool at most, and how many
+   bytes with 16-byte nodes?
+
+<Hint title="Answer">
+$2 \cdot 10^6 - 1 + 10^6 \cdot (\lceil \log_2 10^6 \rceil + 1) = 2 \cdot 10^6 + 21 \cdot 10^6 \approx 2.3 \cdot 10^7$ nodes, about 368 MB: too much for a 256 MB limit. Use a smaller node (two `int` children and an `int` value: 12 bytes, 276 MB, still too much) or an offline method.
+</Hint>
+
+2. **Find the bug.** An update creates new nodes on the path, but at the leaf it does `sum[v] = val; return v;`. Which queries go wrong?
+
+<Hint title="Answer">
+Queries on **old** versions that reach the leaf without a fully covering ancestor: the leaf is shared, so its value changed for every version, while the old ancestors still hold the old sums. A single-cell query on the old version returns the new value (kit edge cases 2, 3, 4, 8).
+</Hint>
+
+3. **Is the invariant still valid?** A solution updates in place **when no other array shares the root** (it keeps a reference count of
+   roots). Does it stay correct?
+
+<Hint title="Answer">
+No, not with a count of roots only: inner nodes are shared even when roots are not. After `3 1` and an update of array 2, array 2's root is its own, but its right child is array 1's node `#8`. An in-place update of array 2 at position 5 would write `#8`. A correct version needs a reference count per node (copy-on-write), which costs more than it saves.
+</Hint>
+
+4. The sample's update created 4 nodes. Which position of the same array would create the fewest new nodes, and how many?
+
+<Hint title="Answer">
+Positions 3, 4 or 5: their leaves are at depth 2 (`[1, 5] → [1, 3] → [3, 3]` and `[1, 5] → [4, 5] → [4, 4]`), so 3 nodes.
+</Hint>
+
+5. (Going Deeper) In the k-th tree, why is `root[0] = 0` enough, with no build?
+
+<Hint title="Answer">
+Node 0 has count 0 and is its own left and right child, so it behaves as a complete tree of zeros of any depth. `insert` reads its children (0) and creates new nodes only on the path.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Point updates and range sums on one array, nothing else.
+   - (b) "Undo the last `k` operations", answered after each operation.
+   - (c) Many arrays: copy an array, update a copy, query any array.
+   - (d) A static array; online queries "the k-th smallest of `a[l..r]`".
+   - (e) A static array; all queries "number of values ≤ x in `a[l..r]`" given in advance.
+   - (f) A sequence: cut a piece and paste it at the end, many times; print the final sequence.
+
+<Hint title="Answer">
+(a) a plain [Segment Tree](../segment-tree/). (b) a stack of changes (rollback), or versions as roots: `roots[t − k]` is the state to return to, so persistence works too. (c) this page. (d) this page, [one version per prefix](#k-th-smallest-in-a-range-one-version-per-prefix) (or a [wavelet tree](../wavelet-tree/)). (e) offline: sort by `x` and sweep with a Fenwick tree ([Offline Tricks](../offline-tricks/)); this page also works. (f) not this page: an [Implicit Treap](../treap-implicit/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Range Queries and Copies', url: 'https://cses.fi/problemset/task/1737', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'MKTHNUM - K-th Number', url: 'https://www.spoj.com/problems/MKTHNUM/', note: 'static k-th smallest on a range: one version per prefix (K-th Smallest In A Range)' },
+		{ judge: 'Library Checker', name: 'Range Kth Smallest', url: 'https://judge.yosupo.jp/problem/range_kth_smallest', note: 'the same with 0-based half-open queries and k from 0 (K-th Smallest In A Range)' },
+		{ judge: 'Library Checker', name: 'Persistent Unionfind', url: 'https://judge.yosupo.jp/problem/persistent_unionfind', note: 'union-find on any earlier version: persistent arrays, union by size (Other Persistent Structures)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '707D - Persistent Bookcase', url: 'https://codeforces.com/problemset/problem/707/D', rating: 2200, note: 'go back to the state after operation k: a version tree with undo, or persistence (Offline Alternative: A Version Tree)' },
+		{ judge: 'Codeforces', name: '813E - Army Creation', url: 'https://codeforces.com/problemset/problem/813/E', rating: 2200, note: 'online: count positions in [l, r] whose k-th previous equal value is before l (Counting Distinct Values Online)' },
+		{ judge: 'SPOJ', name: 'COT - Count on a tree', url: 'https://www.spoj.com/problems/COT/', note: 'k-th smallest weight on a tree path: versions from the parent, four roots (Paths Of A Tree)' },
+		{ judge: 'Codeforces', name: '786C - Till I Collapse', url: 'https://codeforces.com/problemset/problem/786/C', rating: 2400, note: 'greedy jumps; each jump finds the first position with k + 1 distinct values by a descent on a version per l (Counting Distinct Values Online)' },
+		{ judge: 'Codeforces', name: '484E - Sign on Fence', url: 'https://codeforces.com/problemset/problem/484/E', rating: 2500, note: 'versions by decreasing height, each a max-run segment tree; binary search on the version (path copying with a custom node)' },
+		{ judge: 'HDU', name: '4348 - To the moon', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=4348', note: 'range add, sums on any old time, go back in time: permanent tags (Range Updates In A Persistent Tree)' },
+	]}
+/>
+
+For *Army Creation*:
+
+<Hint n={1}>
+Let `p[i]` be the position of the `k`-th previous occurrence of `a[i]` (0 if there are fewer). Position `i` of `[l, r]` is kept exactly when `p[i] < l`.
+</Hint>
+
+<Hint n={2}>
+Build a count tree over the values of `p` with one version per prefix; the answer is "how many `p[i]` with `i` in `[l, r]` are `< l`": `count_le(root[l − 1], root[r], l − 1)`.
+</Hint>
+
+For *Sign on Fence*:
+
+<Hint n={1}>
+Sort the heights decreasingly; version `j` marks the positions of the `j` highest planks. A segment tree node keeps the longest run of marked positions (prefix, suffix, best).
+</Hint>
+
+<Hint n={2}>
+For a query `(l, r, w)`, binary search the smallest `j` whose version has a run of length ≥ `w` inside `[l, r]`; the answer is the `j`-th height.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Persistent segment tree: contest checklist">
+
+**Key takeaways:**
+
+- A version is a root id; a copy copies the id.
+- An update never writes an existing node: it creates the path to `pos` (at most $\lceil \log_2 n \rceil + 1$ nodes) and shares the rest.
+- Queries are plain segment-tree queries from the version's root.
+- Pool size $2n + q(\lceil \log_2 n \rceil + 1)$; node 0 = empty node.
+- k-th of a range: version per prefix over ranks, `root[r]` minus `root[l − 1]`, descend.
+
+**Recognition cues:** "copy of array k", "query version v", "state after operation k", "k-th smallest of a[l..r]" online.
+
+**Core to know by heart:**
+
+```cpp
+int update(int v, int tl, int tr, int pos, long long val) {
+    if (tl == tr) return new_node(0, 0, val);
+    int tm = (tl + tr) / 2, l = lc[v], r = rc[v];
+    if (pos <= tm) l = update(l, tl, tm, pos, val);
+    else r = update(r, tm + 1, tr, pos, val);
+    return new_node(l, r, sum[l] + sum[r]);
+}
 ```
 
-The right half `[3,4]` is unchanged, so the new tree can literally reuse that whole subtree from `r0`.
+**Before submitting:**
 
-Then:
+- no write into an existing node ([mistake 1](#common-mistakes)); copies are ids ([mistake 2](#common-mistakes));
+- `long long` sums ([mistake 3](#common-mistakes)); no reference kept across `new_node` ([mistake 4](#common-mistakes));
+- pool sized for every update ([mistake 5](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
 
-- query on `r0` over `[0,4)` gives `10`
-- query on `r1` over `[0,4)` gives `18`
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ → $4.2 \cdot 10^6$ nodes, 67 MB, well under 1 s; $q \log n$ near $3 \cdot 10^7$ nodes → check the memory limit first.
 
-Both versions coexist.
+</Aside>
 
-## Worked Example 2: Why Copy Is Just Another Root Handle
+<TeacherNote>
+**45-minute lesson.**
 
-Suppose the statement says:
+1. (5 min) The sample by hand; why copying arrays is too slow (the numbers in How Far It Scales).
+2. (10 min) On the board: a segment tree over `[1, 5]`, update position 2; students mark which nodes change (one path).
+3. (10 min) Path copying with the player: new nodes, shared children, roots; the copy query as an id.
+4. (10 min) The three invariants: no write, new version correct by induction, old versions untouched.
+5. (10 min) Code the update, inject the in-place leaf write, run the kit (edge case 3).
 
-- copy version `2`
-- the new copy becomes version `5`
+**Homework:** CSES Range Queries and Copies.
 
-There is no structural work yet.
+**90-minute lesson.** The 45 minutes above, then:
 
-We can simply do:
+6. (20 min) K-th smallest: count tree, versions per prefix, the subtraction and the descent on `5 1 4 1 3`.
+7. (10 min) Memory estimation exercise (Check Yourself 1).
+8. (15 min) Army Creation or COT in groups.
 
-```text
-root[5] = root[2]
-```
+**Homework:** MKTHNUM, Army Creation; strong students try Sign on Fence.
 
-because both names currently point at the same immutable version tree.
+**Board example:** the pool after the sample: two roots `#9` and `#13`, the new path drawn in another colour, arrows into the old tree.
 
-Only when version `5` later gets updated do we allocate fresh path-copied nodes from that root.
+**Questions to ask:** "Which nodes can an update change?" "What does a copy cost?" "Why can't we free the old path?" "Why `root[l − 1]` and not `root[l]`?"
 
-That is why copy operations are so cheap in persistent problems.
+**Typical mistakes:** Common Mistakes 1 (in place, often only at the leaf), 5 (pool too small) and 4 (references into a vector) are the most frequent; 3 when the values are large.
+</TeacherNote>
 
-## Pseudocode
+## References And Next Steps
 
-```text
-build(a, l, r):
-    node = new node
-    if r - l == 1:
-        node.sum = a[l]
-        return node
-    m = (l + r) / 2
-    node.left = build(a, l, m)
-    node.right = build(a, m, r)
-    node.sum = node.left.sum + node.right.sum
-    return node
+**References (cross-checked):**
 
-point_set(node, l, r, pos, value):
-    new_node = copy(node)
-    if r - l == 1:
-        new_node.sum = value
-        return new_node
-    m = (l + r) / 2
-    if pos < m:
-        new_node.left = point_set(node.left, l, m, pos, value)
-    else:
-        new_node.right = point_set(node.right, m, r, pos, value)
-    new_node.sum = new_node.left.sum + new_node.right.sum
-    return new_node
+- [CP-Algorithms: Segment Tree, "Preserving the history of its values (Persistent Segment Tree)" and "Finding the k-th smallest number in a range"](https://cp-algorithms.com/data_structures/segment_tree.html) (path copying, k-th by count differences).
+- [USACO Guide: Persistent Data Structures](https://usaco.guide/adv/persistent) (persistent segment tree, CSES Range Queries and Copies).
+- [VNOI Wiki: Cấu trúc dữ liệu bền vững](https://wiki.vnoi.info/algo/data-structures/persistent-data-structures) (in Vietnamese; persistent segment tree, k-th number, COT).
+- J. R. Driscoll, N. Sarnak, D. D. Sleator, R. E. Tarjan, *Making Data Structures Persistent*, Journal of Computer and System Sciences 38(1), 1989.
+- C. Okasaki, *Purely Functional Data Structures*, Cambridge University Press, 1998.
+- [CSES: Range Queries and Copies](https://cses.fi/problemset/task/1737) (statement and limits).
+- [OI Wiki: 可持久化线段树](https://oi-wiki.org/ds/persistent-seg/) (in Chinese; the k-th tree and permanent tags).
 
-range_sum(node, l, r, ql, qr):
-    if qr <= l or r <= ql:
-        return 0
-    if ql <= l and r <= qr:
-        return node.sum
-    m = (l + r) / 2
-    return range_sum(node.left, l, m, ql, qr)
-         + range_sum(node.right, m, r, ql, qr)
-```
+**Repo anchors:**
 
-## Implementation Notes
+- Templates: [persistent-segment-tree-point-set-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-segment-tree-point-set-sum.cpp), [persistent-segment-tree-kth.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-segment-tree-kth.cpp) (each with its `.test.cpp`)
+- Notes: [Range Queries and Copies](../../../practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies/), [Persistent Data Structures ladder](../../../practice/ladders/data-structures/persistent-data-structures/)
+- [Persistent Data Structures hot sheet](../../../notebook/persistent-data-structures-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- Keep an arena `vector<Node>` and store child indices instead of raw pointers if you want simpler contest memory management.
-- Copying a node means:
-  - append one new node
-  - initialize it from the old node
-  - mutate only the fields on the new copy
-- Internal intervals should stay zero-based half-open `[l, r)`, even if the judge statement is one-based inclusive.
-- A "copy version" query usually just pushes an existing root index into the version array.
-- Estimate memory before coding. A safe first bound is roughly:
-
-$$
-\text{initial tree size} + (\text{updates}) \cdot O(\log n)
-$$
-
-- The first starter here is intentionally narrow:
-  - point assignment
-  - range sum
-  - persistent segment tree
-
-Do not over-read it as a generic persistent library for all variants.
-
-## References
-
-- [cp-algorithms: Segment Tree, persistent section](https://cp-algorithms.com/data_structures/segment_tree.html)
-- [USACO Guide: Persistent Data Structures](https://usaco.guide/adv/persistent?lang=java)
-- [CSES: Range Queries and Copies](https://cses.fi/problemset/task/1737)
-- [SPOJ: MKTHNUM](https://www.spoj.com/problems/MKTHNUM/)
-- [Library Checker: Persistent Union Find](https://judge.yosupo.jp/problem/persistent_unionfind)
-
-## In This Repo
-
-- [Persistent Data Structures ladder](../../../practice/ladders/data-structures/persistent-data-structures/)
-- [Persistent Data Structures hot sheet](../../../notebook/persistent-data-structures-hot-sheet/)
-- [Range Queries and Copies note](../../../practice/ladders/data-structures/persistent-data-structures/rangequeriesandcopies/)
-- [starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-segment-tree-point-set-sum.cpp)
-- compare points:
-  - [Segment Tree](../segment-tree/)
-  - [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/)
+**What to learn next:** [Implicit Treap](../treap-implicit/), then [Persistent Treap](../persistent-treap/) to make whole sequences persistent, and [Wavelet Tree](../wavelet-tree/) for another answer to range k-th queries.

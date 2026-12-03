@@ -1,628 +1,626 @@
 ---
 title: "Suffix Array And LCP"
-description: "Suffix array and LCP array: sort all suffixes by prefix doubling and build LCP with Kasai to answer substring, repeat and distinct-substring questions."
+description: "Suffix array and LCP array: sort all suffixes by prefix doubling in O(n log n), build the LCP of sorted neighbours with Kasai in O(n), and answer longest-repeat, distinct-substring, k-th-substring and any-two-suffix LCP questions."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 100
 prerequisites:
   - topics/foundations/patterns/sorting
   - topics/strings/hashing
 related:
+  - topics/data-structures/sparse-table
   - topics/strings/suffix-automaton
+  - topics/strings/suffix-tree
   - topics/strings/kmp
   - topics/strings/z-function
+  - topics/strings/palindromes
+templates:
+  - templates/strings/suffix-array.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed (checklist in the report): definitions of sa, rank, lcp; the sort-all-suffixes brute force and its cost; doubling by classes of length 1, 2, 4, ... with the pair (c[i], c[i + 2^k]); why a sentinel helps (cyclic shifts of s + $ = suffixes); the doubling invariant and the stopping rule; Kasai's h - 1 reuse and its linear bound; banana (sa = 5 3 1 0 4 2) with one doubling round shown; distinct substrings n(n+1)/2 - sum lcp with the 'previous neighbour is enough' argument; longest repeat = max lcp; arbitrary suffix LCP = range minimum; the tool comparison (hashing, suffix automaton, KMP / Z) moved to Do not use when and Connections; the variant chooser (doubling, + Kasai, + RMQ, cyclic shifts); the implementation notes (sa vs rank, classes not strings, Kasai in string order, exact but heavy, SA vs SAM); practice archetypes; all references and repo anchors. Fixed: the template was O(n log^2 n) (std::sort per round, virtual -1 rank) while the page and solution taught O(n log n); the template is now the O(n log n) counting-sort doubling on s + sentinel (as in the solution and CP-Algorithms) with Kasai and a new LcpQuery (sparse table, LCP of any two suffixes in O(1)); the old page's 'sentinel-free policy' paragraphs are replaced by one convention. The banana round now uses the sentinel classes. The Kasai argument is now a proof (lemma + potential i + h); the LCP = range-minimum claim and the 'neighbours suffice' claim are proved; the remark that h is already 0 at the largest suffix is new. Template header states the convention; templates/strings/suffix-array.test.cpp added (sa, lcp and every query vs the definitions on 3200 random strings incl. arbitrary bytes). Solution rewritten with the template functions (it was correct: same algorithm). Added: motivating problem with sample, overview figure, 7 step figures from a new visualizer (viz/suffix-array on the strings engine, runs build_suffix_array and build_lcp line by line on banana), counterexample figure (one doubling round too few on bbabbab), How Far It Scales with memory, variants (distinct substrings, k-th substring, minimal rotation with cyclic shifts, several strings with separators, substring comparison, LCP of two suffixes), BWT / FM-index mentioned only (separate page later). Figure plan: overview yes, step figures 7, visualizer yes, counterexample figure yes. Kit: repeatingsubstring (brute force over lengths and pairs, checker: -1 iff no repeat, at least 2 occurrences by prefix function, optimal length from the brute force or for max tests by hash binary search; 12 edge cases; injected: substring at string position k instead of sa[k] caught by edge case 3, only the first half in the class comparison caught by edge case 10, one round too few caught by edge case 10, no sentinel caught by edge case 11, unstable counting sort caught by edge case 12, Kasai without carrying h runs 1.8 s on a^100000 (limit 1 s); edge cases 10-12 were added because the first 9 missed those bugs). Index convention: 0-based std::string; sa and lcp indexed by sorted position. Statement check of CSES 2106 on 2026-12-03. VNOJ DTKSUB: summary from memory (longest substring occurring at least k times), listed by the VNOI Wiki hashing article; not verified against the statement. Open questions: the notebook hot sheet still says the template is O(n log^2 n) (not edited, outside my scope)."
 ---
 
-Suffix array is the contest-friendly exact structure for:
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import SuffixArrayViz from '~/components/viz/suffix-array/SuffixArrayViz.svelte';
+import { saDemo } from '~/components/viz/suffix-array/demo';
+import { overview, counterexample, exampleSteps } from '~/components/viz/suffix-array/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- suffix order
-- lexicographic substring logic
-- repeated-substring reasoning
-- and many "one static string, many structural questions" problems
+export const E = exampleSteps();
 
-It is heavier than [String Hashing](../hashing/), but much lighter conceptually than a suffix tree and often easier to explain and debug than [Suffix Automaton](../suffix-automaton/) for static-string tasks.
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-This page teaches the classic contest route:
-
-1. build suffix array by **doubling**
-2. build LCP by **Kasai**
-3. reuse `sa`, `rank`, and `lcp` for common exact-string tasks
+Every substring of `s` is a prefix of some suffix. Sort the `n` suffixes, and substrings that start the same way end up **next to each other**:
+the **suffix array** `sa` lists the suffixes in sorted order, and the **LCP array** stores how many letters each suffix shares with its neighbour.
+Repeated substrings, distinct substrings, the `k`-th substring in sorted order and the common prefix of any two suffixes all become
+questions about these two arrays. This page builds `sa` in `O(n log n)` by **prefix doubling** and `lcp` in `O(n)` by **Kasai's algorithm**.
 
 ## At A Glance
 
-Reach for suffix array when:
+- **Use when:** one static string (or a few, glued with separators) and questions about its substrings as a whole: "the longest substring that occurs twice", "how many distinct substrings", "the `k`-th smallest substring", "the longest common prefix of the suffixes at `i` and `j`" (many queries), "the longest common substring of two strings".
+- **Do not use when:**
+  - one pattern in one text, borders or periods: [KMP](../kmp/) or the [Z-function](../z-function/) are linear and simpler;
+  - only equality of substrings is needed and a tiny error probability is fine: [String Hashing](../hashing/) is shorter to write (binary search + hashes gives most LCP answers in `O(log n)`);
+  - the string grows online, or the question is about end positions / counts of every substring as states: [Suffix Automaton](../suffix-automaton/);
+  - palindromes: [Palindromes / Manacher](../palindromes/).
+- **Key idea:** compare suffixes by their first `1, 2, 4, 8, …` letters. The first `2L` letters of a suffix are its first `L` letters followed by the first `L` letters of the suffix `L` places later, so after sorting by `L` letters, the order by `2L` letters is a sort of **pairs of class numbers**. Then Kasai: going from suffix `i` to suffix `i + 1`, the common prefix with the sorted neighbour shrinks by at most one letter.
+- **Complexity:** `build_suffix_array` `O(n log n)` (at most `⌈log₂(n + 1)⌉` rounds of counting sort), `build_lcp` `O(n)` (at most `2n` letter comparisons), `LcpQuery` `O(n log n)` build and `O(1)` per query. Memory at $n = 10^5$: 2 MB for the suffix array, 0.8 MB for Kasai, 6.8 MB for the sparse table ([numbers](#how-far-it-scales)).
+- **Template:** [suffix-array.cpp](#the-template): `build_suffix_array(s)`, `build_lcp(s, sa)`, `LcpQuery(s).query(i, j)`. **Convention:** 0-based `std::string`; `sa[k]` = start of the `k`-th smallest suffix (`k = 0..n−1`, the empty suffix is not included); `rank[i]` = position of suffix `i` in `sa`; `lcp[k]` = LCP of the suffixes `sa[k]` and `sa[k + 1]` (`k = 0..n−2`). Internally the string gets a **sentinel** smaller than every character.
+- **Main trap:** `lcp` is indexed by **sorted position**, not by string position, and the LCP of two non-adjacent suffixes is a **range minimum** of `lcp`, not one entry ([Common Mistakes](#common-mistakes) 1 and 6).
+- **After this page you can:**
+  1. run prefix doubling and Kasai by hand on a short word and say what `sa`, `rank`, `lcp` mean;
+  2. prove that the pair (class of the first half, class of the second half) sorts by twice the length, that Kasai loses at most one letter per step, and that the LCP of two suffixes is the minimum of `lcp` between them;
+  3. code and stress-test the longest repeating substring for $n = 10^5$ with a checker that accepts any longest answer;
+  4. (Going Deeper) count distinct substrings, find the `k`-th substring, the minimal rotation, the longest common substring of two strings, and compare any two substrings in `O(1)`.
 
-- suffixes need to be sorted exactly
-- repeated-substring structure matters
-- lexicographic order of suffixes or substrings is the main object
-- the string is static and preprocessing-heavy queries are acceptable
+## Before You Start
 
-Strong contest triggers:
+- **Sorting with a key and counting sort** ([Sorting](../../foundations/patterns/sorting/)): counting sort orders `n` items with keys in `0..K−1` in `O(n + K)` and is **stable** (equal keys keep their order). Sorting pairs by "second key, then stable sort by first key" is radix sort.
+- **Lexicographic order:** `u < v` when at the first different position `u` has the smaller letter, or `u` is a proper prefix of `v` (`ab < abc`).
+- **LCP and binary search with hashes** ([String Hashing](../hashing/)): the length of the longest common prefix of two substrings can be found in `O(log n)` with hashes; the suffix array answers it exactly.
 
-- "longest repeated substring"
-- "number of distinct substrings"
-- "sort suffixes or rank suffixes"
-- "exact substring comparisons after preprocessing"
-- "one static string with many lexicographic or LCP-style queries"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Sort the suffixes of `abab`.
+2. Counting sort the pairs `(1,0), (0,2), (1,1), (0,1)` by the second key, then stably by the first key. What is the final order?
+3. Which is smaller, `an` or `ana`? `ana` or `b`?
 
-- you only need one narrow exact-matching task: [KMP](../kmp/) or [Z-Function](../z-function/) may be cleaner
-- substring equality alone is enough and probabilistic methods are acceptable: hashing may be simpler
-- the task is online / dynamic over the string
-- suffix order is overkill for the actual question
+<Hint title="Answers">
+1. `ab` (2), `abab` (0), `b` (3), `bab` (1): the starts in order are `2 0 3 1`.
+2. By the second key: `(1,0), (1,1), (0,1), (0,2)`; stably by the first: `(0,1), (0,2), (1,0), (1,1)`, the lexicographic order of the pairs.
+3. `an < ana` (a proper prefix is smaller); `ana < b` (first letters differ).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain what `sa`, `rank`, and `lcp` each mean
-- you understand why doubling by equivalence classes works
-- you know why many explanations append a sentinel, and why this repo template instead uses virtual `-1` ranks for the missing second half
-- you can explain Kasai's `k--` reuse intuition
-- you can derive distinct-substring and longest-repeated-substring formulas from `lcp`
+- **suffix** `i`: `s[i..n−1]`; there are `n` non-empty suffixes.
+- **suffix array** `sa`: the starts of the suffixes in sorted order.
+- **rank** `rank[i]`: the position of suffix `i` in `sa` (`sa[rank[i]] = i`).
+- **LCP**: the length of the longest common prefix of two strings; **LCP array** `lcp[k]` = LCP of the sorted neighbours `sa[k]`, `sa[k + 1]`.
+- **sentinel** `$`: a character smaller than every letter, appended once, so that suffixes and cyclic shifts sort the same way.
+- **class** `c[i]` (of length `L`): a number such that `c[i] < c[j]` exactly when the first `L` letters of shift `i` are smaller than those of shift `j` (equal letters, equal class).
+- **cyclic shift** `i` of `t`: `t[i..] + t[..i−1]`, the string read from `i` around the end.
 
-## Prerequisites
+## Motivating Problem: Repeating Substring
 
-- [String Hashing](../hashing/)
-- [Sorting](../../foundations/patterns/sorting/)
+> A repeating substring is a substring that occurs in two (or more) locations in the string. Find the longest repeating substring.
+> Limits: $1 \le n \le 10^5$, letters `a`–`z`. If there are several, print any of them; if there is none, print `-1`.
 
-Helpful neighboring topics:
+This is CSES [Repeating Substring](https://cses.fi/problemset/task/2106) (time limit 1 s, memory 512 MB).
 
-- [Suffix Automaton](../suffix-automaton/)
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
+**Input:** one line with the string. **Output:** one longest repeating substring, or `-1`.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `cabababc` | `abab` |
 
-Let `s` be a string of length `n`.
+By hand: `abab` occurs at positions 1 and 3 (the two occurrences overlap, which is allowed). A length-5 repeat would need `ababa` or `babab` twice; each occurs once. So the answer has length 4.
 
-The suffix starting at position `i` is:
+## From Brute Force To The Idea
 
-$$
-s[i..n-1].
-$$
+### Notation
 
-The **suffix array** `sa` is the list of starting indices of all suffixes in lexicographic order.
-
-So:
-
-$$
-sa[k] = \text{the starting position of the } k\text{-th smallest suffix.}
-$$
-
-The inverse array is usually called `rank`:
-
-$$
-rank[i] = \text{the position of suffix } s[i..] \text{ inside } sa.
-$$
-
-The **LCP array** stores longest common prefixes of adjacent suffixes in suffix-array order:
-
-$$
-lcp[k] = \text{LCP}(s[sa[k]..], s[sa[k+1]..]).
-$$
-
-This array has length `n - 1` if no sentinel row is kept in the final structure.
-
-## From Brute Force To The Right Idea
+`s` has length `n`, 0-based; suffix `i` is `s[i..n−1]`. `LCP(i, j)` is the length of the longest common prefix of suffixes `i` and `j`. `sa`, `rank` and `lcp` are as in the [convention](#at-a-glance).
 
 ### Brute Force
 
-The naive way to build a suffix array is:
+**Answer directly.** Try every length from `n − 1` down, and for each length compare all pairs of starting positions: `O(n²)` pairs of up to `n` letters per length, `O(n⁴)` in all (the kit's brute force). Even with hashing (binary search on the length: a repeat of length `L` contains one of length `L − 1`, test a length by sorting the hashes of its `n − L + 1` substrings) the cost is `O(n log² n)`; that is the checker's method in the kit, and it passes too, but it only answers this one question.
 
-1. generate all suffix strings
-2. sort them directly
+**Sort the suffixes as strings.** `sort` makes about `n log₂ n` comparisons, and one comparison can read up to `n/2` letters (on `aaa…a` every comparison is long): at $n = 10^5$ that is about $8 \cdot 10^{10}$ letter reads.
 
-Sorting needs `O(n log n)` comparisons, but each comparison may take `O(n)` time, so the total can reach:
+### The Idea: Double The Compared Length
 
-$$
-O(n^2 \log n).
-$$
+Two facts make sorting cheap:
 
-This is too slow at contest sizes.
+1. **Repeats are neighbours.** A substring `w` occurs at `i` and `j` exactly when `w` is a common prefix of suffixes `i` and `j`. In sorted order the suffixes starting with `w` form one **block**, so the longest repeat is the largest LCP of two **adjacent** sorted suffixes ([proof](#lemma-3-lcp-of-any-two-suffixes)).
+2. **Long comparisons are made of short ones.** If every suffix already has a class number for its first `L` letters, the first `2L` letters of suffix `i` compare like the pair `(c[i], c[i + L])`. Starting with `L = 1` (a letter), after `⌈log₂(n+1)⌉` doublings every suffix is fully compared.
 
-### The Structural Observation
+<StringView frame={overview('en')} lang="en" />
 
-We do not need to compare whole suffixes from scratch at every sort step.
+What to notice: the sorted suffixes of `banana` share their beginnings with the suffix above (`lcp`); the largest value, `lcp[1] = 3` between `ana` and `anana`, is the longest repeat `ana`.
 
-Instead, we can sort suffixes by:
+For suffix `i`, the letter `i + L` may lie past the end. Appending a **sentinel** `$` (smaller than every letter, used once) and reading `t = s + $` **cyclically** makes `c[i + L]` always defined; because `$` is unique and smallest, two cyclic shifts are always decided at or before their first `$`, so their order is the order of the suffixes ([Lemma 1](#lemma-1-doubling)).
 
-- first `1` character
-- then first `2` characters
-- then first `4` characters
-- then first `8` characters
-- and so on
+### How Far It Scales
 
-This gives the doubling approach.
+- **Time:** the doubling loop runs at most `⌈log₂(n + 1)⌉` rounds, each a few linear passes; Kasai makes at most `2n` letter comparisons ([proof](#lemma-2-kasai)).
+- **Memory:** five `int` arrays of `n + 1` entries in `build_suffix_array` (2 MB at $n = 10^5$), `rank` and `lcp` in `build_lcp` (0.8 MB), and `⌊log₂(n−1)⌋ + 1` rows of up to `n − 1` ints in the sparse table of `LcpQuery` (6.8 MB at $10^5$). No recursion.
 
-### Why Equivalence Classes Are The Right Summary
+Sorting the suffixes as strings on `a^n` against doubling (about 6 linear passes per round) and Kasai, at roughly $10^8$ simple steps per second:
 
-Suppose we already know the equivalence class of every suffix by its first `2^k` characters.
+| `n` | Sort as strings (`a^n`) | Rounds | Doubling ≈ `6(n+1)·rounds` | Kasai `≤ 2n` | 1 s? |
+| --- | --- | --- | --- | --- | --- |
+| 10³ | ≈ 5·10⁶ | 10 | ≈ 6·10⁴ | 2 000 | both |
+| 10⁴ | ≈ 7·10⁸ | 14 | ≈ 8·10⁵ | 20 000 | doubling only |
+| 10⁵ | ≈ 8·10¹⁰ | 17 | ≈ 10⁷ | 200 000 | doubling only |
+| 10⁶ | ≈ 10¹³ | 20 | ≈ 1.2·10⁸ | 2·10⁶ | doubling, tight |
 
-Then to compare suffixes by their first `2^{k+1}` characters, it is enough to compare the pair:
+The kit's five max tests ($n = 10^5$) each run in under 0.25 s. At $n = 10^6$ (CSES *Minimal Rotation*) the random memory access of the counting sort makes doubling take a few hundred milliseconds: fine for 1 s, but write it without extra copies.
 
-$$
-(c_k[i],\ c_k[i + 2^k]),
-$$
+## Worked Example, Step By Step
 
-where `c_k[i]` is the class of the first half and `c_k[i + 2^k]` is the class of the second half.
+`s = banana`, so `t = banana$` (`n + 1 = 7` shifts). The figures are steps of the [visualizer](#guided-exercise), which runs the template's lines.
 
-So a longer comparison is reduced to a pair of shorter comparisons already summarized by class ids.
+**Step 1: classes of one letter.** Counting sort by the first letter and number the different letters: `$ = 0`, `a = 1`, `b = 2`, `n = 3`.
 
-That is the entire reason the doubling algorithm works.
+<StringsFrame demo={saDemo} step={E.init} lang="en" />
 
-### Why A Sentinel Helps
+What to notice: `c = 2 1 3 1 3 1 0`; four classes for seven shifts. The brackets on `p` show what is still tied: the three shifts starting with `a`, the two starting with `n`.
 
-The cleanest contest implementation appends a sentinel character:
+**Step 2: the keys of round `len = 1`.** The first two letters of shift `i` are its first letter (class `c[i]`) followed by the first letter of shift `i + 1` (class `c[i + 1]`):
 
-- smaller than every real character
-- occurring only once at the end
+<StringsFrame demo={saDemo} step={E.keys1} lang="en" />
 
-This does two things:
+What to notice: shift `1` (`an…`) has key `(1, 3)`, shift `5` (`a$`) has `(1, 0)`: the pair already says `a$ < an`, without looking at letters again.
 
-- every suffix becomes comparable without running off the end
-- sorting cyclic shifts of `s + '$'` becomes equivalent to sorting suffixes of `s`
+**Step 3: sort the pairs, number them.** Counting sort by the pairs (second key first, then a stable sort by the first key) and give equal pairs equal classes:
 
-That is why many textbook and CP-Algorithms explanations start with an explicit sentinel.
+<StringsFrame demo={saDemo} step={E.round1} lang="en" />
 
-The repo starter template takes a slightly different but equivalent route: it does **not** append a sentinel to the stored string, and instead treats the missing second half rank as `-1` during doubling. The teaching picture is still the same:
+What to notice: five classes for the first two letters (`$b`, `a$`, `an`, `ba`, `na`); `an` (shifts `1`, `3`) and `na` (shifts `2`, `4`) are still tied.
 
-- a shorter suffix should compare smaller once one side runs out of characters
-- you need one consistent rule for "nothing is here anymore"
+**Step 4: round `len = 2`.** The first four letters of shift `i` are classes `(c[i], c[i + 2])`: shift `1` gets `(2, 2)` = `an|an`, shift `3` gets `(2, 1)` = `an|a$`.
 
-So the sentinel model is the cleanest way to think, while the virtual-`-1` model is the concrete policy used in this repo snippet.
+<StringsFrame demo={saDemo} step={E.round2} lang="en" />
 
-## Core Invariant And Why It Works
+What to notice: seven different classes, so the loop stops (`c[p[n−1]] = n − 1`), after two rounds instead of `⌈log₂ 7⌉ = 3`.
 
-### Doubling Invariant
+<StringsFrame demo={saDemo} step={E.saDone} lang="en" />
 
-After iteration `k`, we maintain:
+What to notice: dropping the sentinel `p[0] = 6` gives `sa = 5 3 1 0 4 2`: `a < ana < anana < banana < na < nana`.
 
-- `sa`: suffixes sorted by their first `2^k` characters
-- `c_k[i]`: the equivalence class of suffix `i` under comparison of the first `2^k` characters
+**Step 5: Kasai.** Go through the suffixes by **start** `i = 0, 1, …` and compare suffix `i` with its sorted successor `j = sa[rank[i] + 1]`. At `i = 0` and `i = 1` the first letters already differ (`lcp[3] = 0`, `lcp[2] = 0`); `i = 2` (`nana`) is the largest suffix and has no successor. At `i = 3`:
 
-This means:
+<StringsFrame demo={saDemo} step={E.set3} lang="en" />
 
-$$
-c_k[i] = c_k[j]
-$$
+What to notice: `ana` against `anana`: three equal letters, then the suffix `ana` ends, so `lcp[1] = 3`. Kasai keeps `h = 2` for `i = 4`.
 
-if and only if the length-`2^k` prefixes of suffixes `i` and `j` are equal.
+<StringsFrame demo={saDemo} step={E.reuse4} lang="en" />
 
-So `c_k[i]` is not "some helper label". It is exactly the rank of suffix `i` under the truncated key of length `2^k`.
+What to notice: suffix `4` = `na` is suffix `3` without its first letter, and its successor `nana` (`j = 2`) is suffix `1` without its first letter; the two letters `na` are known to match **without comparing**. Suffix `na` ends right there: `lcp[4] = 2`.
 
-### Why The Next Iteration Uses Rank Pairs
+<StringsFrame demo={saDemo} step={E.done} lang="en" />
 
-To compare suffixes `i` and `j` by `2^{k+1}` characters, split each prefix into two halves of length `2^k`.
+What to notice: `lcp = 1 3 0 0 2` after only `5` letter comparisons (bound `2n = 12`). The longest repeat is the largest `lcp`, `3` at sorted position `1`: `s.substr(sa[1], 3) = ana`.
 
-Then:
+## Guided Exercise
 
-$$
-s[i..i+2^{k+1}-1]
-$$
+The visualizer runs `build_suffix_array` and then `build_lcp` of the template on any word of 1–10 letters and opens on `banana`. Predict before each step.
 
-is determined by:
+1. Type `abab`. Predict the classes after round `len = 1` and say which shifts are still tied.
+2. Type `aaaa`. How many rounds does the doubling need, and why can it not stop after the first?
+3. Type `cabababc` (the sample). Predict `sa` and the largest `lcp`. Where in `sa` are `abababc` and `ababc`?
+4. Type `mississipp`. At which `i` does Kasai start with `h > 0`, and what is `h` there?
+5. Type `abcd`. How many rounds, and why is every `lcp` zero?
 
-$$
-(c_k[i],\ c_k[i+2^k]).
-$$
+<SuffixArrayViz client:visible lang="en" />
 
-So sorting suffixes by those rank pairs gives the correct order for the next doubling level. In other words:
+<Hint title="Check 1">
+`t = abab$`, first-letter classes `$ = 0`, `a = 1`, `b = 2`. After round `len = 1` the classes of two letters are `ab = 1`, `b$ = 2`, `ba = 3` (and `$ = 0`): `c = 1 3 1 2 0`. Shifts `0` and `2` (both `ab`) are still tied; round `len = 2` separates them (`ab|ab` against `ab|$a`).
+</Hint>
 
-- `c_k[i]` summarizes the first half
-- `c_k[i + 2^k]` summarizes the second half
-- the ordered pair is a complete signature for the first `2^{k+1}` characters
+<Hint title="Check 2">
+Two rounds (`len = 1`, then `len = 2`). After the first, the shifts `0`, `1`, `2` all start with `aa` and stay tied, because every suffix of `a^n` is a prefix of the longer ones; only the sentinel tells them apart. After the second round every shift except `0` has its `$` among its first 4 letters, at a different place, so all 5 classes differ.
+</Hint>
 
-This is the real induction step:
+<Hint title="Check 3">
+`sa = 1 3 5 2 4 6 7 0` (`abababc`, `ababc`, `abc`, `bababc`, `babc`, `bc`, `c`, `cabababc`) and `lcp = 4 2 0 3 1 0 1`. The suffixes `abababc` (start 1) and `ababc` (start 3) are adjacent at sorted positions `0` and `1` with `lcp[0] = 4`, the maximum: the answer `abab`. The doubling needs 3 rounds.
+</Hint>
 
-1. assume `c_k` correctly ranks length-`2^k` prefixes
-2. sort by pairs of those ranks
-3. compress equal pairs into new classes `c_{k+1}`
+<Hint title="Check 4">
+At `i = 5`, `6`, `7` with `h = 3`, `2`, `1`. Suffix `4` (`issipp`) shares `4` letters with its successor `ississipp`; dropping the first letter, suffix `5` (`ssipp`) starts at `h = 3` (`ssi`), and so on.
+</Hint>
 
-That is the induction step of the construction.
+<Hint title="Check 5">
+No round at all: the four letters and `$` give 5 different classes already in round 0, so the loop condition fails at once. No letter repeats, so every `lcp` is `0` and the answer would be `-1`.
+</Hint>
 
-### When Doubling Stops
+## Why It Works
 
-Once:
+### Lemma 1: Doubling
 
-$$
-2^k \ge n,
-$$
+> After the round that ends with length `L` (`L = 1, 2, 4, …`), `p` lists the cyclic shifts of `t = s + $` sorted by their first `L` letters, and `c[i] < c[j]` exactly when the first `L` letters of shift `i` are smaller than those of shift `j` (equal exactly when they are equal).
 
-the compared prefix length already covers every suffix completely, so the suffix order is final.
+Proof by induction. `L = 1`: a counting sort by the letter, classes numbered in order. Step `L → 2L`: the first `2L` letters of shift `i` are `A_i B_i` with `A_i` = first `L` letters of shift `i` and `B_i` = first `L` letters of shift `i + L`. Two strings made of two halves of the same length compare like the pairs `(A, B)` lexicographically, and by the hypothesis the pair `(c[i], c[i + L])` compares exactly like `(A_i, B_i)`. The code sorts by that pair: `p` is sorted by `c`, so `p[k] − L` (mod `n + 1`) lists the shifts sorted by their **second** half; a stable counting sort by `c` (the first half) then sorts by the pair (radix sort). Equal pairs get equal classes. ∎
 
-At that point all suffixes have unique relative positions.
+**Stopping.** Once `L ≥ n + 1`, every shift's first `L` letters contain the one `$`, at a different place for every shift, so all classes differ; the loop also stops earlier as soon as they do (`c[p[n]] = n`). At most `⌈log₂(n + 1)⌉` rounds.
 
-### Kasai's Invariant
+**Shifts = suffixes.** Compare shifts `i` and `j` of `t`. The first difference occurs no later than the first `$` of the shorter suffix (no other position holds `$`), and up to that point the shift reads exactly suffix `i` of `s` followed by `$`. So shifts compare like the suffixes `s[i..] + $`, which compare like the suffixes (a proper prefix meets `$` first, and `$` is smallest). The shift starting at the `$` itself is the empty suffix, first in `p`, and is dropped.
 
-After building `sa`, we want `lcp`.
+### Lemma 2: Kasai
 
-Kasai uses the inverse array `rank`, and scans suffixes in original index order.
+> If `h = LCP(i, sa[rank[i] + 1]) > 0`, then the successor of suffix `i + 1` shares at least `h − 1` letters with it.
 
-Suppose the current suffix `s[i..]` has LCP length `k` with its next suffix in suffix-array order.
+Proof. Let `j = sa[rank[i] + 1]`; suffix `j` is larger than suffix `i` and they share `h ≥ 1` letters, in particular the first. Remove that first letter: suffix `j + 1` is larger than suffix `i + 1` and they share `h − 1` letters. The successor of `i + 1` in sorted order lies between suffix `i + 1` and suffix `j + 1` (it is the smallest suffix larger than `i + 1`), and every string sorted between two strings that start with a word `w` also starts with `w`. So the successor shares at least `h − 1` letters. ∎
 
-If we delete the first character from both matched suffixes, we immediately get a common prefix of length `k - 1` between `s[i+1..]` and the shifted comparison partner. The actual neighbor of `s[i+1..]` in suffix-array order might be different, but it cannot force the best possible LCP below that already-known `k - 1` floor before we start extending again.
+**Linear.** Consider `Φ = i + h`. Every successful comparison raises `h` by 1; moving to `i + 1` raises `i` by 1 and lowers `h` by at most 1, so `Φ` never decreases, and `Φ ≤ n` (the loop stops at the end of the string). So there are at most `n` successes, and at most one failure per `i`: **at most `2n` comparisons**. (The reset `h = 0` at the largest suffix changes nothing: if suffix `i` is the largest, the previous `i − 1` had `h ≤ 1`, because by the lemma a larger `h` would give suffix `i` a successor.)
 
-So when we move from suffix `i` to suffix `i+1`, the reusable part of the previous answer can only drop by `1`.
+### Lemma 3: LCP Of Any Two Suffixes
 
-That is the reason for the standard reuse line:
+> For sorted positions `a < b`: `LCP(sa[a], sa[b]) = min(lcp[a], lcp[a + 1], …, lcp[b − 1])`.
 
-```text
-if k > 0: k--
+Proof. Let `m` be the minimum. **≥:** every adjacent pair between `a` and `b` agrees on its first `m` letters, so all suffixes in the range share them. **≤:** if `sa[a]` and `sa[b]` shared `m + 1` letters `w`, every suffix sorted between them would start with `w` too, so every adjacent pair would share `m + 1` letters, contradicting that one of them has `lcp = m`. ∎
+
+**Consequences.** The longest repeat is `max lcp` (a repeat `w` = common prefix of two suffixes = minimum over a range ≤ the entries in it, and a single entry is itself a repeat). The number of new substrings contributed by the suffix at sorted position `k` is `(n − sa[k]) − lcp[k − 1]`: its prefixes of length `≤ lcp[k − 1]` already occurred in the previous suffix, and by the lemma no earlier suffix shares more than the previous one does.
+
+### Counterexample: One Round Too Few
+
+A tempting loop condition is `while (2 * len < n)` ("stop when the next compared length would exceed `n`"). On `bbabbab` it stops after the classes of 4 letters:
+
+<StringView frame={counterexample('en')} lang="en" />
+
+What to notice: shifts `0` (`bbab|bab$`) and `3` (`bbab|$bba`) have the same first 4 letters and are still one class; letter 5 decides (`$ < b`), but that round never runs. Their order is left to chance, Kasai pairs the wrong neighbours, and the program prints `babb`, which occurs only once (edge case 10). The template's condition (`len < n` and not all classes different) runs the round.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `suffix-array.test.cpp` against the definitions (sorting the suffixes as strings, comparing neighbours letter by letter, every pair of suffixes for `query`) on 3200 random strings, including arbitrary byte values.
+
+<CodeFromFile path="templates/strings/suffix-array.cpp" mark="31-37,41-52,63-71,94-98" />
+
+- **Lines 31–37:** round 0: letters become classes `1..256`, the sentinel is `0`; counting sort, then classes numbered in sorted order.
+- **Line 38:** loop while `len < n` (here `n` includes the sentinel) and the classes are not all different.
+- **Lines 41–45:** radix sort of the pairs: shifting `p` by `−len` orders by the second half, the stable counting sort (filled from the back) orders by the first half.
+- **Lines 46–52:** new classes: a pair different from the previous one starts a new class.
+- **Line 54:** drop the sentinel's suffix.
+- **Lines 63–71:** Kasai: `h` carries over from `i` to `i + 1` minus one ([Lemma 2](#lemma-2-kasai)).
+- **Lines 94–98:** `query(i, j)`: the minimum of `lcp` over `[rank_min, rank_max − 1]` with a sparse table ([Lemma 3](#lemma-3-lcp-of-any-two-suffixes)); `query(i, i) = n − i`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/suffix-array-lcp/repeatingsubstring.cpp" mark="73-81" />
+
+- The solution contains `build_suffix_array` and `build_lcp` of the template; the answer is the prefix of length `max lcp` of the suffix `sa[k]` where the maximum is reached, or `-1` if it is `0`.
+- On the sample, `sa = 1 3 5 2 4 6 7 0` and `lcp = 4 2 0 3 1 0 1`: the maximum `4` sits between `abababc` and `ababc` (`k = 0`), so the program prints `s.substr(1, 4) = abab`. Any `k` with the maximum gives a valid answer.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Using the sorted position as a string position.**
+
+```cpp
+if (lcp[k] > best_len) best_len = lcp[k], best_pos = k;   // WRONG: the suffix is sa[k], not k
 ```
 
-before extending again.
+Test: `aaaaaa` prints `aa` instead of `aaaaa` (edge case 3): `lcp[k]` belongs to the suffixes `sa[k]` and `sa[k + 1]`.
 
-### Why Kasai Is Linear
+**2. Comparing only the first half when renumbering.**
 
-Every successful character comparison increases `k`.
+```cpp
+bool differ = c[a] != c[b];                                // WRONG: the key is the pair
+```
 
-Across the whole algorithm:
+Test: `bbabbab` prints `ab` (edge case 10): the classes never get finer than one letter.
 
-- `k` can only increase up to `n`
-- and it decreases by at most `1` per outer iteration
+**3. Stopping one round early, or forgetting the sentinel.**
 
-So the total number of comparisons is `O(n)`.
+```cpp
+for (int len = 1; 2 * len < n; len <<= 1)                  // WRONG: misses the last round
+```
 
-This is the LCP analogue of the usual amortized trick in linear string algorithms:
+Test: `bbabbab` prints `babb` ([counterexample](#counterexample-one-round-too-few), edge case 10). Without the sentinel (sorting the cyclic shifts of `s` itself), equal shifts never separate and a suffix is not a shift: `aaaa` prints `aa` (edge case 11).
 
-- reuse most of the previous work
-- only pay for frontier expansion
+**4. A counting sort that is not stable.**
 
-## Complexity And Tradeoffs
+```cpp
+for (int i = 0; i < n; ++i) p[--cnt[c[pn[i]]]] = pn[i];   // WRONG: placing from the front reverses ties
+```
 
-For the classic doubling route:
+Test: `aabaaba` prints `abaa` (edge case 12). Placing with `--cnt` must go from the back to keep the order by the second half.
 
-- suffix array: `O(n \log n)`
-- Kasai LCP: `O(n)`
-- memory: usually `O(n)` to `O(n \log n)` depending on whether intermediate class tables are stored
+**5. Restarting Kasai at `h = 0`.**
 
-Practical tradeoffs:
+```cpp
+lcp[rank[i]] = h;
+h = 0;                                                     // correct, but O(n^2)
+```
 
-| Tool | Best when | Time | Main tradeoff |
+Test: `a^100000` (max shape 0): 1.8 s instead of 0.01 s, over the 1 s limit; `h` must carry over as `h − 1`.
+
+**6. Taking one `lcp` entry for two non-adjacent suffixes.**
+
+```cpp
+int common = lcp[rank[i]];                                 // WRONG: this is LCP with the successor only
+```
+
+Test: `banana`, suffixes `5` (`a`) and `1` (`anana`): `lcp[rank[5]] = lcp[0] = 1` happens to be right, but for suffixes `3` and `0` (`ana`, `banana`) `lcp[1] = 3` while the true LCP is `0`. Use `min(lcp[a..b−1])` (`LcpQuery`).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to suffix arrays.
+
+| Problem | Brute force | Checker | Edge cases in the generator |
 | --- | --- | --- | --- |
-| suffix array + LCP | exact static-string order / repeated structure | preprocess `O(n \log n)` | heavier than hashing for narrow tasks |
-| string hashing | equality / quick comparisons with acceptable collision risk | light and practical | probabilistic unless carefully hardened |
-| suffix automaton | substring-state counting / endpos-style reasoning | powerful and linear | more abstract and harder to debug for many learners |
-| KMP / Z | narrow exact-match or prefix-structure tasks | linear and simpler | too specialized for full suffix ordering |
+| Repeating Substring (motivating) | every length from `n − 1` down, every pair of starts | any longest repeat, or `-1` | 12 (listed below) |
 
-Rule of thumb:
+<CodeFromFile path="solutions/strings/suffix-array-lcp/repeatingsubstring.gen.cpp" mark="9-19" />
 
-- if the task is about suffix order or repeated-substring structure, suffix array is a strong exact static-string choice
-- if you only need one small exact-matching primitive, it is often overkill
+Small inputs have 1–16 letters over 2, 3 or 5 letters, and half of them get a random block copied to a second place (so long answers and `-1` both occur).
+Max inputs have $n = 10^5$ in five shapes: `a^n` (every comparison of the naive sort is long, Kasai's `h` stays high, all rounds are needed), random `ab`, random `a–z`, the Fibonacci word (many long repeats), and random `a–z` with one block of 30 000 letters copied.
 
-## Variant Chooser
+Several answers can be right (edge case 6: `ab` and `cd`), so the kit has a checker: `-1` must match "no repeat"; otherwise the answer must occur at least twice in `s` (counted with the prefix function, overlaps allowed) and be as long as the brute force's answer. On max tests there is no brute force, and the checker computes the optimal length itself by an independent method (binary search on the length, each length tested by sorting the hashes of all substrings of that length).
 
-| Variant | Use it when | Main idea | Main pitfall |
-| --- | --- | --- | --- |
-| doubling suffix array | standard contest baseline | ranks of length `1, 2, 4, 8, ...` | sentinel / pair-comparison mistakes |
-| suffix array + Kasai | you also need adjacent LCP information | reuse `k - 1` when shifting suffix start | mixing `sa` with `rank` |
-| suffix array + RMQ on `lcp` | many arbitrary suffix-LCP queries | RMQ over adjacent LCPs | forgetting that arbitrary suffix LCP becomes a range minimum |
-| cyclic-shift variant | minimal rotation / cyclic order tasks | sort cyclic shifts | mixing true suffix order with cyclic order |
+<CodeFromFile path="solutions/strings/suffix-array-lcp/repeatingsubstring.brute.cpp" />
 
-## Worked Examples
+Run it: `bash ../../../scripts/stress.sh repeatingsubstring 500` in `solutions/strings/suffix-array-lcp` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/suffix-array-lcp --max 5` from the repo root.
 
-### Example 1: A Tiny Suffix Array
+**What the kit caught.** With bugs injected on purpose: mistake 1 failed on edge case 3, mistakes 2 and 3 (one round too few) on edge case 10, the missing sentinel on edge case 11, the unstable counting sort on edge case 12, and mistake 5 took 1.8 s on max shape 0. The first nine edge cases missed all of these except mistake 1; the random small inputs found the class bug (seed 2), the unstable sort (seed 4) and the missing sentinel (seed 38), but not the missing round in 100 seeds. So the minimal failing words, found by trying every word over `ab` and `abc` up to length 8, were added as edge cases 10–12.
 
-Take:
+**When a suffix array test fails,** compare `sa` with the suffixes sorted as strings (`suffix-array.test.cpp` does it): if `sa` is right, the bug is in Kasai or in the answer; if not, print `p` and `c` after every round and find the first round whose order is wrong by its first `len` letters.
 
-```text
-s = banana
-```
+**Edge-case checklist for suffix arrays:**
 
-The suffixes are:
+- `n = 1`; no repeat at all (`-1`, also with 26 different letters); all letters equal (`a^n`, all rounds, overlapping answer);
+- the answer overlaps itself; the answer at the start or at the end; several answers of the same length;
+- suffixes that are prefixes of each other (only the sentinel decides): `aaaa`, `abab`;
+- strings where the last doubling round matters: `bbabbab`;
+- ties that a non-stable counting sort reverses: `aabaaba`.
 
-```text
-0 banana
-1 anana
-2 nana
-3 ana
-4 na
-5 a
-```
+## Going Deeper
 
-Sorted:
+The core above builds `sa`, `lcp` and the longest repeat. This layer is the reference: counting and enumerating distinct substrings, several strings in one array, the minimal rotation, comparing substrings, and how the suffix array relates to the suffix tree, the suffix automaton and the Burrows–Wheeler transform. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-```text
-5 a
-3 ana
-1 anana
-0 banana
-4 na
-2 nana
-```
-
-So:
-
-$$
-sa = [5, 3, 1, 0, 4, 2].
-$$
-
-This single example is worth memorizing because it makes the meanings of `sa` and `rank` concrete immediately.
-
-To make the doubling construction feel less magical, look at one real round on the same string.
-
-Start by classifying suffixes by their first character:
-
-```text
-index:   0 1 2 3 4 5
-char:    b a n a n a
-class:   1 0 2 0 2 0
-```
-
-Now build length-`2` keys by pairs:
-
-```text
-0 -> (1, 0)
-1 -> (0, 2)
-2 -> (2, 0)
-3 -> (0, 2)
-4 -> (2, 0)
-5 -> (0, -1)
-```
-
-Sorting by those pairs gives:
-
-```text
-5, 1, 3, 0, 2, 4
-```
-
-with new length-`2` classes:
-
-```text
-index:   0 1 2 3 4 5
-class2:  2 1 3 1 3 0
-```
-
-That is the whole doubling idea in miniature:
-
-- one round starts from class ids for length `2^k`
-- sorts by rank pairs
-- and produces class ids for length `2^{k+1}`
-
-Later rounds keep doing the same thing until the order stabilizes into the final suffix array.
-
-### Example 2: Distinct Substrings
-
-Every suffix contributes all of its prefixes as candidate substrings.
-
-Suffix `sa[i]` has:
-
-$$
-n - sa[i]
-$$
-
-prefixes in total.
-
-But among those, exactly `lcp[i-1]` are duplicates of prefixes already seen from the previous suffix in sorted order.
-
-Why is the previous suffix enough?
-
-Because if the current suffix shared a longer prefix with some even earlier suffix, then all suffixes sharing that prefix would form one contiguous block in suffix-array order. So the nearest previous suffix inside that block shares at least as much. The "largest duplicate overlap with the past" is therefore already captured by the immediate previous neighbor.
-
-So the number of new substrings contributed by suffix `sa[i]` is:
-
-$$
-(n - sa[i]) - lcp[i-1]
-$$
-
-with `lcp[-1]` treated as `0`.
-
-Equivalently:
-
-$$
-\text{distinct substrings} = \frac{n(n+1)}{2} - \sum lcp[i].
-$$
-
-This is one of the cleanest suffix-array applications.
-
-### Example 3: Longest Repeated Substring
-
-If a substring appears at least twice, then there are at least two suffixes sharing it as a prefix.
-
-In suffix-array order, all suffixes sharing a common prefix form a contiguous block.
-
-So some adjacent pair in that block has at least that common-prefix length.
-
-Therefore:
-
-$$
-\text{longest repeated substring length} = \max lcp[i].
-$$
-
-This is exactly the logic behind [Repeating Substring](../../../practice/ladders/strings/suffix-array-lcp/repeatingsubstring/).
-
-### Example 4: Arbitrary Suffix LCP From Adjacent LCP
-
-Suppose suffixes `i` and `j` appear at positions `rank[i] < rank[j]` in the suffix array.
-
-Then:
-
-$$
-\text{LCP}(i, j) = \min(lcp[rank[i]],\ lcp[rank[i]+1],\ \dots,\ lcp[rank[j]-1]).
-$$
-
-So arbitrary suffix-LCP queries reduce to RMQ on the `lcp` array.
-
-This is one of the most important conceptual bridges:
-
-- adjacent LCP information
-- plus RMQ
-- gives general suffix-LCP queries
-
-## Algorithm And Pseudocode
-
-The repo starter implementation is:
-
-- [suffix-array.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-array.cpp)
-
-### Doubling Construction
-
-```text
-build_suffix_array(s):
-    append sentinel if needed
-    initialize classes by first character
-
-    for k = 0, 1, 2, ... while 2^k < n:
-        sort suffixes by pair:
-            (class[i], class[i + 2^k])
-        rebuild new classes
-
-    remove sentinel row if your final API wants suffixes of the original string only
-    return sa
-```
-
-### Kasai LCP
-
-```text
-build_lcp(s, sa):
-    rank[sa[i]] = i for all i
-    k = 0
-
-    for i from 0 to n - 1:
-        if rank[i] is the last suffix:
-            k = 0
-            continue
-
-        j = sa[rank[i] + 1]
-        while i + k < n and j + k < n and s[i + k] == s[j + k]:
-            k++
-        lcp[rank[i]] = k
-        if k > 0:
-            k--
-```
-
-If you instead run Kasai on a sentinel-extended string, the bounds checks can be hidden by the sentinel convention. The important thing is to keep the pseudocode consistent with the string model you chose earlier.
+## Variants
 
 ### Distinct Substrings
 
-```text
-answer = n * (n + 1) / 2
-for each value x in lcp:
-    answer -= x
+Every substring is a prefix of a suffix; the suffix at sorted position `k` brings `(n − sa[k]) − lcp[k − 1]` new ones ([Lemma 3](#lemma-3-lcp-of-any-two-suffixes)), so
+
+$$
+\#\text{distinct substrings} = \frac{n(n+1)}{2} - \sum_{k} lcp[k].
+$$
+
+Example: `banana`, `21 − (1 + 3 + 0 + 0 + 2) = 15`; CSES *Distinct Substrings*, sample `abaa`: `10 − 2 = 8`. **Pitfall:** the result reaches $5 \cdot 10^9$ at $n = 10^5$: `long long`.
+
+### The k-th Substring
+
+The distinct substrings in sorted order are: for `k = 0, 1, …`, the prefixes of suffix `sa[k]` of lengths `lcp[k − 1] + 1, …, n − sa[k]`. Walk `sa`, subtract each block's size from `K` until it fits (CSES *Substring Order I*). If repeats count separately (CSES *Substring Order II*), each prefix of length `L` occurs as many times as the length of the run of suffixes with `lcp ≥ L` around it: binary search on the answer, or walk with a stack. **Pitfall:** the blocks are in order only because sorted suffixes list their prefixes in order; do not sort substrings separately.
+
+### Several Strings: Separators
+
+To compare substrings of `s₁` and `s₂`, build the array of `s₁ + # + s₂` with a separator `#` that occurs nowhere else (for many strings, different separators or a vector of ints with values below all letters). The **longest common substring** is the largest `lcp[k]` whose two suffixes start in different strings; separators stop every common prefix at the border. CF 427D *Match & Catch* asks for the shortest substring that occurs exactly once in each string: an adjacent pair from different strings with `lcp[k] > max(lcp[k − 1], lcp[k + 1])` gives the length `max(lcp[k − 1], lcp[k + 1]) + 1`.
+
+### Minimal Rotation: Cyclic Shifts
+
+The doubling loop sorts **cyclic shifts**; run it on `s` itself (no sentinel) and `p[0]` is the start of the lexicographically smallest rotation (CSES *Minimal Rotation*, sample `acab` → `abac`). Remove the early stop: equal rotations never get different classes, so loop while `len < n`. Linear alternatives: Booth's algorithm, or the Lyndon factorisation (Duval).
+
+### Comparing Two Substrings In O(1)
+
+`s[a..a+L−1]` vs `s[b..b+L−1]`: with `h = query(a, b)` (`LcpQuery`), they are equal if `h ≥ L`, else the letters at `a + h` and `b + h` decide. This is the exact replacement for binary search with hashes, used in suffix-sorting DP and in CF 1073G *Yet Another LCP Problem* (sum of `LCP` over pairs from two sets: sort the starts by rank and use a monotonic stack over the range minima).
+
+### Faster Builds
+
+`O(n log n)` doubling is the contest standard. Linear-time constructions exist (SA-IS by Nong, Zhang and Chan; DC3 by Kärkkäinen and Sanders) and are what libraries such as AtCoder Library use; they matter for $n \ge 10^6$ with tight limits. The doubling template sorts $n = 5 \cdot 10^5$ comfortably (Library Checker *Suffix Array*).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| longest repeat; repeats of a given length | `max lcp`; runs of `lcp ≥ L` |
+| number of distinct substrings | `n(n+1)/2 − Σ lcp` in `long long` |
+| `k`-th substring (distinct / with repeats) | walk `sa` with blocks `lcp[k−1]+1 .. n−sa[k]` |
+| common substrings of several strings | one array of `s₁#s₂…` with separators |
+| minimal rotation, cyclic order | the doubling loop without sentinel |
+| LCP / comparison of any two suffixes or substrings | `LcpQuery` (sparse table on `lcp`) |
+| longest substring occurring at least `k` times | minimum of `lcp` over windows of `k − 1` entries (sliding window) |
+
+For situations where a suffix array is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**`n = 1` and no repeat.** `build_lcp` returns an empty vector for `n = 1`; the answer loop then never runs and prints `-1`. Read the empty-answer case from the statement.
+
+**Alphabet.** The template accepts any `char` values (bytes `0..255` become classes `1..256`, the sentinel is `0`). For integer sequences, compress the values to `1..K` first and replace the 257-entry first sort by a counting sort over `K + 1` values.
+
+**Memory and speed.** Reuse the arrays across rounds (the template does); `% n` in the inner loops can be replaced by `if (x >= n) x -= n`. For $n = 10^6$, avoid `vector<vector<int>>` sparse tables if only adjacent `lcp` is needed.
+
+**Kasai and the sentinel.** Kasai runs on `s` without the sentinel; the bounds checks `i + h < n`, `j + h < n` replace it.
+
+## Connections And History
+
+- **Suffix tree.** The suffix array is the leaf order of the suffix tree, and `lcp` gives the depths of the branching nodes between neighbours: a DFS of the tree and a stack walk over `lcp` visit the same structure ([Suffix Tree](../suffix-tree/)).
+- **Suffix automaton.** Linear and online, counts end positions; the suffix array is simpler to debug for "sorted order" questions ([Suffix Automaton](../suffix-automaton/)).
+- **Hashing** answers single LCP queries in `O(log n)` probabilistically; the suffix array answers all of them exactly ([String Hashing](../hashing/)).
+- **Burrows–Wheeler transform and FM-index.** Reading the letter before each suffix in `sa` order gives the BWT of `s$` (CSES *String Transform* asks for its inverse); with rank tables over it, the FM-index finds pattern occurrences in `O(|p|)`. A separate page is planned.
+- **History.** U. Manber and G. Myers, *Suffix Arrays: A New Method for On-Line String Searches* (SIAM J. Computing 22(5), 1993), introduced the suffix array and prefix doubling (`O(n log n)`). T. Kasai, G. Lee, H. Arimura, S. Arikawa and K. Park, *Linear-Time Longest-Common-Prefix Computation in Suffix Arrays and Its Applications* (CPM 2001), gave the LCP algorithm. Linear constructions: J. Kärkkäinen and P. Sanders (DC3, ICALP 2003), G. Nong, S. Zhang and W. H. Chan (SA-IS, 2009).
+
+## Check Yourself
+
+1. Compute `sa` and `lcp` of `abaab` by hand and give the longest repeat.
+
+<Hint title="Answer">
+Suffixes: `0 abaab`, `1 baab`, `2 aab`, `3 ab`, `4 b`. Sorted: `aab (2)`, `ab (3)`, `abaab (0)`, `b (4)`, `baab (1)`: `sa = 2 3 0 4 1`, `lcp = 1 2 0 1`. Longest repeat `ab` (`lcp[1] = 2`).
+</Hint>
+
+2. (Find the bug) A student fills `p` in the round-0 counting sort with `for (int i = 0; i < n; ++i) p[--cnt[c[i]]] = i;`. Is the suffix array wrong?
+
+<Hint title="Answer">
+No. Round 0 only needs `p` sorted by `c`; the order inside a class does not matter, because shifts with the same class have the same second-half key in the next round, and equal pairs get equal classes anyway. Only the counting sort **inside** the rounds must be stable ([mistake 4](#common-mistakes)). `suffix-array.test.cpp` passes with this change.
+</Hint>
+
+3. Why is the answer to "longest repeat" never found between two suffixes that are not adjacent in `sa`?
+
+<Hint title="Answer">
+By [Lemma 3](#lemma-3-lcp-of-any-two-suffixes) their LCP is the minimum of the `lcp` entries between them, so some adjacent pair has at least the same LCP.
+</Hint>
+
+4. In Kasai, the outer loop goes over `i = 0, 1, …` (string order), not over sorted positions. What breaks with the sorted order?
+
+<Hint title="Answer">
+The reuse: [Lemma 2](#lemma-2-kasai) relates suffix `i` to suffix `i + 1` (one letter shorter). Consecutive sorted suffixes are unrelated in that way, so `h` cannot carry over and the cost becomes `O(n²)` on `a^n`.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "suffix array" or name the better tool.
+
+   - (a) The number of distinct substrings of a string of length $10^5$.
+   - (b) Does the pattern `p` occur in the text `t`? (one pattern, one text)
+   - (c) The longest common substring of two strings of length $10^5$.
+   - (d) After each appended letter, print the number of distinct substrings so far.
+   - (e) $10^5$ queries "the LCP of the suffixes at `i` and `j`" on a fixed string.
+   - (f) The longest palindromic substring.
+
+<Hint title="Answer">
+(a) suffix array: `n(n+1)/2 − Σ lcp`. (b) a trap: [KMP](../kmp/) or [Z-function](../z-function/). (c) suffix array of `s₁#s₂`. (d) a trap: online, [suffix automaton](../suffix-automaton/). (e) suffix array + sparse table (`LcpQuery`). (f) a trap: [Manacher](../palindromes/).
+</Hint>
+
+6. How many doubling rounds does `abcd…z` (26 different letters) need?
+
+<Hint title="Answer">
+None: after round 0 the 26 letters and `$` are already 27 different classes, and the loop condition fails at once.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Repeating Substring', url: 'https://cses.fi/problemset/task/2106', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Distinct Substrings', url: 'https://cses.fi/problemset/task/2105', note: 'n(n+1)/2 − Σ lcp in long long (Variants)' },
+		{ judge: 'Library Checker', name: 'Suffix Array', url: 'https://judge.yosupo.jp/problem/suffixarray', note: 'print sa for n = 5·10^5: the template as is' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Substring Order I', url: 'https://cses.fi/problemset/task/2108', note: 'k-th distinct substring: blocks of new prefixes (Variants)' },
+		{ judge: 'CSES', name: 'Minimal Rotation', url: 'https://cses.fi/problemset/task/1110', note: 'the doubling loop on cyclic shifts without sentinel, n = 10^6 (Variants)' },
+		{ judge: 'VNOJ', name: 'DTKSUB - Chuỗi con xuất hiện K lần', url: 'https://oj.vnoi.info/problem/dtksub', verified: false, note: 'longest substring occurring at least k times (summary not checked against the statement; listed by the VNOI Wiki hashing article): minimum of lcp over windows of k − 1 entries' },
+		{ judge: 'CSES', name: 'Substring Order II', url: 'https://cses.fi/problemset/task/2109', note: 'k-th substring counting repeats: runs of lcp ≥ L' },
+		{ judge: 'Codeforces', name: '271D - Good Substrings', url: 'https://codeforces.com/problemset/problem/271/D', rating: 1800, note: 'distinct substrings with a constraint: walk each suffix past lcp[k − 1]' },
+		{ judge: 'CSES', name: 'Substring Distribution', url: 'https://cses.fi/problemset/task/2110', note: 'distinct substrings of every length: difference array over the blocks' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '427D - Match & Catch', url: 'https://codeforces.com/problemset/problem/427/D', rating: 2200, note: 'two strings with a separator; unique-in-both pairs (Variants)' },
+		{ judge: 'Codeforces', name: '123D - String', url: 'https://codeforces.com/problemset/problem/123/D', rating: 2300, note: 'sum over distinct substrings of occ·(occ+1)/2: stack over lcp' },
+		{ judge: 'Codeforces', name: '149E - Martian Strings', url: 'https://codeforces.com/problemset/problem/149/E', rating: 2300, note: 'prefix and suffix matches of each word (also Z-function)' },
+		{ judge: 'Codeforces', name: '873F - Forbidden Indices', url: 'https://codeforces.com/problemset/problem/873/F', rating: 2400, note: 'reverse the string; maximal rectangle over lcp with a stack' },
+		{ judge: 'Codeforces', name: '316G3 - Good Substrings', url: 'https://codeforces.com/problemset/problem/316/G3', rating: 2400, note: 'several strings with separators, occurrence counts per string' },
+		{ judge: 'Codeforces', name: '1073G - Yet Another LCP Problem', url: 'https://codeforces.com/problemset/problem/1073/G', rating: 2600, note: 'sum of LCP over pairs of two sets: ranks + monotonic stack (Variants)' },
+	]}
+/>
+
+For *Match & Catch*:
+
+<Hint n={1}>
+A substring occurs exactly once in `s₁` and once in `s₂` when, in the suffix array of `s₁#s₂`, exactly two suffixes start with it, one from each string. Those two are adjacent.
+</Hint>
+
+<Hint n={2}>
+For an adjacent pair `k` from different strings, the lengths that only these two share are `max(lcp[k − 1], lcp[k + 1]) + 1 … lcp[k]`. Take the smallest such lower end over all pairs.
+</Hint>
+
+For *Yet Another LCP Problem*:
+
+<Hint n={1}>
+`LCP(a, b)` is the minimum of `lcp` between their ranks. Sort the starts of both sets by rank; the answer is a sum of range minima over pairs.
+</Hint>
+
+<Hint n={2}>
+Sweep the merged list by rank with a monotonic stack that keeps, for the A-elements seen so far, their current minimum to the sweep position (merging equal values); add the stack's total at every B-element, then sweep again in the other direction. `O((|A| + |B|) log)` per query with the sparse table.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Suffix array and LCP: contest checklist">
+
+**Key takeaways:**
+
+- `sa` = suffixes in sorted order; `rank` = its inverse; `lcp[k]` = LCP of `sa[k]` and `sa[k+1]` (sorted positions).
+- Doubling: the first `2L` letters ↔ the pair `(c[i], c[i+L])`; radix sort with a **stable** counting sort; sentinel `$` makes shifts = suffixes.
+- Kasai in string order: `h` drops by at most 1 per step, at most `2n` comparisons.
+- LCP of any two suffixes = range minimum of `lcp`; longest repeat = `max lcp`; distinct substrings = `n(n+1)/2 − Σ lcp`.
+
+**Recognition cues:** "longest repeated substring", "distinct substrings", "`k`-th substring", "longest common substring of two strings", "many LCP / comparison queries on one string".
+
+**Core to know by heart:**
+
+```cpp
+// round len: sort shifts of s + '$' by (c[i], c[i + len])
+for (int i = 0; i < n; ++i) pn[i] = (p[i] - len + n) % n;   // by second half
+// counting sort pn by c, placing from the back (stable) -> p
+// cn[p[i]] = cn[p[i-1]] + (pair differs); stop when all classes differ
+for (int i = 0, h = 0; i < n; ++i) {                        // Kasai
+    if (rank[i] == n - 1) { h = 0; continue; }
+    int j = sa[rank[i] + 1];
+    while (i + h < n && j + h < n && s[i + h] == s[j + h]) ++h;
+    lcp[rank[i]] = h; if (h > 0) --h;
+}
 ```
 
-### Longest Repeated Substring
+**Before submitting:**
 
-```text
-best = max(lcp)
-take one suffix position where lcp is best
-print that many characters from the corresponding suffix
-```
+- `sa[k]`, not `k`, is the suffix ([mistake 1](#common-mistakes)); the pair, not one class ([mistake 2](#common-mistakes));
+- the last round and the sentinel ([mistake 3](#common-mistakes)); stable counting sort ([mistake 4](#common-mistakes)); `h` carries over ([mistake 5](#common-mistakes));
+- non-adjacent LCP = range minimum ([mistake 6](#common-mistakes)); counts in `long long`;
+- several answers: test with a checker; run the [edge-case checklist](#generate-tests-and-compare).
 
-## Implementation Notes
+**Limits ↔ complexity:** $n \le 10^5$ → doubling + Kasai in a few ms, 3 MB; $n \le 10^6$ → still fine, watch copies; sorting suffixes as strings is `n² log n` on `a…a`.
 
-### 1. Decide Sentinel Policy Early
+</Aside>
 
-The cleanest doubling implementations append a sentinel like `$` that is smaller than all real characters.
+<TeacherNote>
+**45-minute lesson.**
 
-Be consistent about:
+1. (5 min) Repeating Substring; ask for the brute force and the hashing solution; then "sort all suffixes": why are repeats neighbours?
+2. (10 min) `banana`: write the 6 suffixes, sort them, mark the common prefixes: `sa`, `lcp`, the answer `ana`.
+3. (15 min) Doubling on `banana$` with the visualizer: classes of 1, 2, 4 letters; the pair `(c[i], c[i+L])`; why the sentinel.
+4. (10 min) Kasai on `banana`: show the reuse at `i = 4` (`na` after `ana`), then the potential argument `i + h`.
+5. (5 min) Distinct substrings `n(n+1)/2 − Σ lcp`, checked on `banana` (15).
 
-- whether the sentinel suffix stays in the final `sa`
-- whether `lcp` is computed on the original string or the sentinel-extended one
+**Homework:** Repeating Substring, Distinct Substrings.
 
-The repo starter template currently uses the other common policy:
+**90-minute lesson.** The 45 minutes above, then:
 
-- keep the original string unchanged
-- and use second-half rank `-1` when `i + 2^k` goes out of range
+6. (10 min) Lemma 3 (range minimum) and `LcpQuery`; compare with hashing + binary search.
+7. (15 min) `k`-th substring (Substring Order I) and minimal rotation (cyclic shifts).
+8. (10 min) Two strings with a separator: longest common substring, then Match & Catch.
+9. (10 min) Inject mistake 3 (`2 * len < n`), run the stress test: edge case 10 `bbabbab` fails; draw the counterexample.
 
-Both conventions are fine. Many off-by-one bugs come from starting with one convention and mentally switching to the other halfway through.
+**Homework:** Substring Order I, Minimal Rotation, 271D; strong students 427D or 123D.
 
-### 2. `sa` And `rank` Are Inverses, Not Alternatives
+**Board example:** `banana` with its sorted suffixes and `lcp = 1 3 0 0 2`; the doubling table of `banana$`.
 
-Keep this mental picture:
+**Questions to ask:** "Why does a pair of classes compare like the first `2L` letters?" "Why can `h` lose only one letter from `i` to `i + 1`?"
 
-- `sa[pos]` -> where is the suffix starting index at sorted position `pos`?
-- `rank[i]` -> what is the sorted position of suffix `i`?
+**Typical mistakes:** Common Mistakes 1 (the most frequent WA), 3 and 4 in the doubling, 5 as a TLE, 6 in query problems.
+</TeacherNote>
 
-Confusing these two arrays is one of the most common implementation mistakes.
+## References And Next Steps
 
-### 3. Doubling Stores Class Information, Not Literal Prefix Strings
+**References (cross-checked):**
 
-At level `k`, do not think:
+- *Primary:* U. Manber, G. Myers, [Suffix Arrays: A New Method for On-Line String Searches](https://doi.org/10.1137/0222058), SIAM J. Computing 22(5), 1993: the suffix array and prefix doubling.
+- *Primary:* T. Kasai, G. Lee, H. Arimura, S. Arikawa, K. Park, [Linear-Time Longest-Common-Prefix Computation in Suffix Arrays and Its Applications](https://doi.org/10.1007/3-540-48194-X_17), CPM 2001, LNCS 2089.
+- *Reference:* [CP-Algorithms: Suffix Array](https://cp-algorithms.com/string/suffix-array.html): the same cyclic-shift doubling with counting sort, Kasai, applications (comparing substrings, LCP, distinct substrings).
+- *Reference:* [VNOI Wiki: Mảng hậu tố (Suffix Array)](https://wiki.vnoi.info/algo/string/suffix-array) (in Vietnamese): the doubling idea with hashing and with sorting, Kasai, an implementation.
+- *Course:* [USACO Guide: Suffix Array](https://usaco.guide/adv/suffix-array?lang=cpp); [Stanford CS166: Suffix and LCP Arrays](https://web.stanford.edu/class/archive/cs/cs166/cs166.1256/lectures/16/).
+- *Further reading (in Chinese):* [OI Wiki: 后缀数组简介](https://oi-wiki.org/string/sa/), with many applications of the `height` (= `lcp`) array.
+- *Practice:* [CSES Problem Set](https://cses.fi/problemset/), string algorithms section; [Library Checker: Suffix Array](https://judge.yosupo.jp/problem/suffixarray).
 
-- "I stored the first `2^k` characters"
+**Repo anchors:**
 
-Think:
+- Template: [suffix-array.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-array.cpp) and its test `suffix-array.test.cpp`
+- [Repeating Substring note](../../../practice/ladders/strings/suffix-array-lcp/repeatingsubstring/), [Suffix Array And LCP ladder](../../../practice/ladders/strings/suffix-array-lcp/)
+- [Suffix Array / LCP hot sheet](../../../notebook/suffix-array-lcp-hot-sheet/), [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- "I stored a compact id for the equivalence class of the first `2^k` characters"
-
-That is why the algorithm is efficient.
-
-### 4. Kasai Uses Original Index Order For A Reason
-
-Kasai scans suffixes by starting index, not by suffix-array order, because moving from `i` to `i+1` lets us reuse `k - 1`.
-
-That reuse is the entire linear-time trick.
-
-### 5. Suffix Array Is Exact But Heavy
-
-Before reaching for it, ask:
-
-- do I really need suffix order?
-- or do I only need exact matching, borders, or equality checks?
-
-If the narrower problem can be solved by:
-
-- KMP
-- Z-function
-- hashing
-
-then suffix array may be unnecessary overhead.
-
-### 6. Suffix Array Versus Suffix Automaton
-
-This is a useful judgment call:
-
-- suffix array is excellent for static lexicographic order, repeated-substring structure, and LCP reasoning
-- suffix automaton is excellent for substring-state counting, end-position structure, and state-DP style reasoning
-
-If the task reads like "sort suffixes" or "use adjacent suffix common prefixes", suffix array is often the more natural tool.
-
-## Practice Archetypes
-
-The most common suffix-array-flavored tasks are:
-
-- **distinct substrings**
-- **longest repeated substring**
-- **lexicographic suffix order**
-- **arbitrary suffix-LCP with RMQ**
-- **static string with many exact order queries**
-
-The strongest contest smell is:
-
-- one static string
-- many questions about sorted suffix structure or repeated substrings
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [USACO Guide: Suffix Array](https://usaco.guide/adv/suffix-array?lang=cpp)
-- [Stanford CS166: Suffix and LCP Arrays](https://web.stanford.edu/class/archive/cs/cs166/cs166.1256/lectures/16/)
-
-Reference:
-
-- [CP-Algorithms: Suffix Array](https://cp-algorithms.com/string/suffix-array.html)
-
-Primary reading pointers:
-
-- [Manber and Myers: Suffix Arrays: A New Method for On-Line String Searches](https://doi.org/10.1137/0222058) (SIAM J. Comput. 22(5), 1993)
-- [Kasai et al.: Linear-Time Longest-Common-Prefix Computation in Suffix Arrays and Its Applications](https://doi.org/10.1007/3-540-48194-X_17) (CPM 2001, LNCS 2089)
-
-Practice:
-
-- [CSES Problem Set](https://cses.fi/problemset/)
-
-Repo anchors:
-
-- practice ladder: [Suffix Array And LCP ladder](../../../practice/ladders/strings/suffix-array-lcp/)
-- practice note: [Repeating Substring](../../../practice/ladders/strings/suffix-array-lcp/repeatingsubstring/)
-- starter template: [suffix-array.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-array.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
-
-## Related Topics
-
-- [Suffix Automaton](../suffix-automaton/)
-- [String Hashing](../hashing/)
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
+**What to learn next:** [Sparse Table](../../data-structures/sparse-table/) (the range minimum behind `LcpQuery`), [Suffix Automaton](../suffix-automaton/) (online, end positions), [Suffix Tree](../suffix-tree/).

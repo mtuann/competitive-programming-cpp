@@ -1,713 +1,695 @@
 ---
 title: "Aho-Corasick"
-description: "Aho-Corasick: match many patterns in one text in linear time with a trie, failure links and one scan, plus DP on the automaton."
+description: "Aho-Corasick: put many patterns in a trie, add failure links by BFS, and scan a text once to find every occurrence of every pattern in linear time; the same automaton drives DP over generated strings."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 95
 prerequisites:
   - topics/strings/trie
   - topics/strings/kmp
   - topics/graphs/bfs-dfs
 related:
   - topics/strings/z-function
+  - topics/strings/hashing
   - topics/strings/suffix-automaton
+  - topics/strings/regex-finite-automata
   - topics/dp/digit-dp
+  - topics/math/matrix-multiplication
+  - topics/graphs/euler-tour-subtree
+templates:
+  - templates/strings/aho-corasick.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed (checklist in the report): the goto / failure / output functions of the 1975 paper, he/she/his/hers on ushers (now the worked example with 6 step figures), the three output views (terminal list, out summed along links, reverse-BFS visit push), why BFS order, linear scan argument, forbidden-pattern DP, dense vs sparse transitions, terminal vs output, the tool comparison table (moved to Do not use when and Connections And History), practice archetypes (Use when and the ladder), all references. Fixed: the old text said the scan is linear 'just like KMP' without a proof and called BFS 'the topological order' without stating the recurrence; now Why It Works proves link(u) = next(link(v), c), the complete transitions, the scan invariant (state = longest suffix of the text read that is a trie prefix), out sums and the reverse-BFS push. Template: now returns the terminal node from add_word, records the BFS order, and has count_matches (the scan the visualizer shows); templates/strings/aho-corasick.test.cpp checks links, out, transitions and order against the definitions. Added: output links (dictionary suffix links) in the visualizer and a variant, CSES Counting Patterns and Pattern Positions solved as variants with kits, How Far It Scales with memory (112 bytes per node, 56 MB at 5e5 nodes, 118 MB measured peak while vector<Node> grows), counterexample figure (no push: pattern a in text ba), z <= n * sqrt(2M) bound on reported matches, sparse transitions, failure tree, DP over the automaton, dynamic dictionary. Figure plan: overview yes, step figures 6, visualizer yes (viz/aho/AhoViz, runs the template's lines; now with output links), counterexample figure yes. Kits: findingpatterns, countingpatterns, patternpositions (shared generator shape, 9 edge cases each; injected 'no push' caught by edge case 2, 'push in BFS order instead of reverse' caught by edge case 7). Index convention: 0-based std::string, node 0 = root, positions 0-based except Pattern Positions (prints end - |p| + 2). Statement check of CSES 2102 / 2103 / 2104 on 2026-12-03. VNOJ: data/vnoj-index.json has no Aho-Corasick problem (the VNOI Wiki article links only Kattis, Codeforces, HackerRank and SPOJ), so none is listed. Open questions: glossary has no entry for 'output link' / 'automaton'; the page uses 'liên kết kết quả (output link)' and 'ôtômat (automaton)' like the KMP page."
 ---
 
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
 import AhoViz from '~/components/viz/aho/AhoViz.svelte';
+import AhoFrame from '~/components/viz/aho/AhoFrame.svelte';
+import { overview, stepFigure, counterexample } from '~/components/viz/aho/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Aho-Corasick is the standard exact-matching automaton for:
+export const CE = counterexample('en');
 
-- many patterns
-- one text stream
-- one preprocessing pass over the pattern dictionary
-- then one linear scan over the text
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-Among the standard contest string tools:
-
-- [KMP](../kmp/) is for one pattern
-- [Z-Function](../z-function/) is for one-string prefix-style structure
-- [Suffix Automaton](../suffix-automaton/) is for all substrings of one base string
-- Aho-Corasick is for **many patterns against one text**
-
-This page teaches the contest route that matters most:
-
-1. build a trie of the patterns
-2. add failure links by BFS
-3. decide how outputs are propagated
-4. scan the text or run DP over automaton states
+Aho–Corasick finds **many patterns in one text** with one scan. The patterns go into a [trie](../trie/); every trie node gets a
+**failure link** to the longest proper suffix of its prefix that is also in the trie, exactly like [KMP](../kmp/)'s fall-back but
+on a tree. After a breadth-first pass the trie becomes an automaton: one transition per text character, and every pattern that
+ends at a position is found there.
 
 ## At A Glance
 
-Reach for Aho-Corasick when:
+- **Use when:** a fixed set of patterns (a dictionary) is searched in one text, or in many strings that are built character by character; exact matching. Statement phrases: "for each pattern, does it occur / how many times / where first", "count all occurrences of all words", "how many forbidden words appear", "count (or build) strings of length `L` that contain none of these words", "the most valuable string of length `L`" (DP or matrix power over the automaton).
+- **Do not use when:**
+  - there is one pattern: [KMP](../kmp/) or the [Z-Function](../z-function/) is the same idea with less code;
+  - the question is about the substrings of **one** given string (distinct substrings, longest repeat, occurrences of queries that are not known in advance): build a [suffix array](../suffix-array-lcp/) or [suffix automaton](../suffix-automaton/) of that string instead;
+  - patterns have wildcards, errors or are regular expressions: Aho-Corasick is exact; see [Regex And Finite Automata](../regex-finite-automata/) or bit-parallel matching;
+  - only a few patterns of the same length are compared with many windows: rolling [hashes](../hashing/) in a hash set are shorter.
+- **Key idea:** node `v` = a prefix of some pattern. `link[v]` = the longest proper suffix of that prefix that is also a node. Built in BFS order, `link[u] = next[link[v]][c]` for the child `u` of `v` by `c`, and every missing edge copies the edge of the link, `next[v][c] = next[link[v]][c]`. Then reading the text is one table lookup per character, and the current node is always **the longest suffix of the text read so far that is a prefix of a pattern**; the patterns ending here are the terminal nodes on its failure chain.
+- **Complexity:** `O(σ·M)` time and memory to build (`M` = total pattern length, `σ = 26`), `O(n)` to scan a text of length `n` (plus the number of matches if they are listed); memory 112 bytes per node, 56 MB at `M = 5·10^5` ([numbers](#how-far-it-scales)).
+- **Template:** [aho-corasick.cpp](#the-template): `add_word(s)` returns the pattern's node, `build()` fills `link`, `out`, the complete `next` table and the BFS `order`, `count_matches(text)`. **Convention:** 0-based `std::string` over `a`–`z`; node `0` is the root (the empty prefix); text positions are 0-based.
+- **Main trap:** counting only the patterns that end **exactly** at the current node (a pattern can end at a suffix of it: `he` inside `she`), and pushing counts up the failure links in the wrong order ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. build the trie, the failure links and the complete transition table by hand on a small dictionary;
+  2. prove that the scan state is the longest suffix of the text that is a trie prefix, and that `out` and the reverse-BFS push count every occurrence;
+  3. code and stress-test "does each pattern occur / how often / where first" for $5 \cdot 10^5$ patterns;
+  4. (Going Deeper) list all matches with output links, run DP or matrix powers over the automaton, and choose dense or sparse transitions.
 
-- the pattern set is known first
-- many patterns share prefixes
-- you want to search one long text or many generated strings against the same dictionary
-- rerunning KMP once per pattern would waste too much work
+## Before You Start
 
-Strong contest triggers:
+- **Tries** ([Trie](../trie/)): node `0` is the empty prefix, `next[v][c]` is the child by letter `c` (or `-1`), a word ends at a node; one node per distinct prefix, at most `1 + M` nodes.
+- **Borders and the fall-back** ([KMP](../kmp/)): after a mismatch, only a suffix of the matched part that is also a prefix of the pattern can still lead to a match; the longest one is tried first, then its own longest border, and so on.
+- **BFS** ([BFS And DFS](../../graphs/bfs-dfs/)): a queue visits the nodes of a tree level by level, so every node is popped after all nodes of smaller depth.
 
-- "given `k` patterns and one text, find all matches"
-- "for each pattern, does it appear in the text?"
-- "count how many forbidden patterns occur"
-- "build strings that avoid a forbidden dictionary"
-- "multi-pattern exact matching"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. How many trie nodes do the words `he`, `she`, `his`, `hers` need, root included?
+2. What is the prefix function `pi` of `abab`, and what does `pi[3]` say?
+3. In a BFS of a rooted tree from the root, is a node at depth 2 always popped before every node at depth 3?
 
-- there is only one pattern: KMP or Z is usually simpler
-- you need approximate matching rather than exact matching
-- the real problem is about one base string and all its substrings: suffix automaton or suffix array may fit better
-- the alphabet is huge and the pattern set is tiny enough that direct hashing / map-based checks are simpler
+<Hint title="Answers">
+1. Ten: root, `h`, `he`, `her`, `hers`, `hi`, `his`, `s`, `sh`, `she` ([Trie](../trie/)).
+2. `pi = [0, 0, 1, 2]`; `pi[3] = 2` says that `ab` is the longest proper prefix of `abab` that is also its suffix ([KMP](../kmp/)).
+3. Yes: BFS pops the nodes in order of depth ([BFS And DFS](../../graphs/bfs-dfs/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain failure links as trie-state fallback, not as a memorized BFS trick
-- you know why BFS order is exactly what makes failure-link construction valid
-- you can distinguish `terminal`, `output`, and `visited-count propagation` viewpoints
-- you can decide when to complete missing transitions eagerly and when to leave them sparse
-- you can reuse the automaton for both text scanning and DP over generated strings
+- **dictionary**: the set of patterns `p_1, …, p_k`; `M` = their total length.
+- **node / state** `v`: one trie node = one prefix of some pattern, written `str(v)`; the root is the empty string.
+- **failure link** `link[v]`: the node of the longest **proper** suffix of `str(v)` that is also a node (the root if there is none).
+- **failure chain** of `v`: `v, link[v], link[link[v]], …, root`.
+- **transition** `next[v][c]`: after `build()`, the node of the longest suffix of `str(v) + c` that is a node (the trie edge if it exists).
+- **terminal node**: a node where a pattern ends. `out[v]` = number of patterns that end at a node of the failure chain of `v`.
+- **output link** (Going Deeper): the nearest terminal node strictly below `v` on its failure chain.
+- **failure tree** (Going Deeper): the tree whose parent pointers are the failure links.
 
-## Prerequisites
+## Motivating Problem: Finding Patterns
 
-- [Trie](../trie/)
-- [KMP](../kmp/)
-- [BFS And DFS](../../graphs/bfs-dfs/)
+> Given a string (the text) and `k` patterns, check for each pattern whether it appears in the string.
+> Limits: $1 \le n \le 10^5$ (text length), $1 \le k \le 5 \cdot 10^5$, total length of the patterns at most $5 \cdot 10^5$; letters `a`–`z`.
 
-Helpful neighboring topics:
+This is CSES [Finding Patterns](https://cses.fi/problemset/task/2102) (time limit 1 s, memory 512 MB).
 
-- [Z-Function](../z-function/)
-- [Suffix Automaton](../suffix-automaton/)
-- [Digit DP](../../dp/digit-dp/)
+**Input:** the text, then `k`, then `k` patterns, one per line. **Output:** for each pattern `YES` if it appears in the text and `NO` otherwise.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `aybabtu`<br />`3`<br />`bab`<br />`abc`<br />`ayba` | `YES`<br />`NO`<br />`YES` |
 
-Let:
+By hand: `aybabtu` contains `bab` at position `2` and `ayba` at position `0` (0-based); `abc` does not occur. Patterns may repeat, and a pattern may be longer than the text.
 
-- $P = \{p_1, p_2, \dots, p_k\}$ be the pattern set
-- $T$ be the text
-- $\Sigma$ be the alphabet
+## From Brute Force To The Idea
 
-The trie of the patterns has:
+### Notation
 
-- one node per distinct prefix of a pattern
-- one edge per character extension
-
-For each node `v`, the key fields are usually:
-
-- `next[v][c]`: trie or automaton transition by character `c`
-- `link[v]`: failure link
-- `out[v]`: pattern ids, terminal count, or some aggregated output information
-
-The root is node `0`.
-
-The most important conceptual invariant is:
-
-- node `v` represents one trie prefix
-- `link[v]` is the node for the **longest proper suffix** of that prefix that is also a trie prefix
-
-So when a transition fails, the automaton does **not** restart blindly. It falls back to the longest suffix state that could still continue matching.
-
-## Automaton Playground
-
-<AhoViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- the current node always means one concrete suffix of the processed text: the longest suffix that is also a trie prefix
-- on the `r` in `ushers`, the automaton does not jump back to the root from `she`; it first follows the failure link to `he`, and only then continues by `r`
-
-Why it matters:
-
-- this is the shortest route from memorizing “failure links are like KMP fallback” to seeing the reuse directly on a real dictionary
-- it also shows why output propagation matters: landing on `she` should report both `she` and suffix pattern `he`
-
-Code bridge:
-
-- the widget is the standard scan loop: while there is no outgoing trie edge, follow `link[v]`; then take the goto edge if it exists
-- the output list shown on each landing state is exactly what a propagated `out[v]` field or terminal-list walk would report
-
-Boundary:
-
-- this demo is dictionary matching only; DP over generated strings reuses the same automaton states, but the outer loop is different
-- one pattern does not need this machinery at all; reopen [KMP](../kmp/) when the dictionary collapses to one string
-
-## From Brute Force To The Right Idea
+`t` is the text (length `n`), `p_1, …, p_k` the patterns (total length `M`), all 0-based `std::string`. A substring is half-open,
+`t[l, r)`. For a node `v` of the trie, `str(v)` is the prefix it spells. "`x` is a suffix of `y`" includes `x = y`; "proper" excludes it.
 
 ### Brute Force
 
-Suppose you have `k` patterns and one text of length `n`.
+Search each pattern separately. With `text.find` that is $O(n \cdot m_i)$ per pattern in the worst case; even with [KMP](../kmp/), each pattern
+costs $O(n + m_i)$, so all of them cost $O(k \cdot n + M)$: with $k = 5 \cdot 10^5$ patterns that is $5 \cdot 10^{10}$ steps. The text is read `k` times, and
+patterns with a common beginning (`he`, `her`, `hers`) are matched again and again.
 
-The naive route is:
+### The Idea: One Automaton For All Patterns
 
-1. run one exact matcher per pattern
-2. or restart matching from many text positions
+1. **Share the prefixes:** put all patterns in one trie. Reading text characters along trie edges now advances all patterns that share that beginning at once.
+2. **Never restart:** when the current node has no edge for the next character, the text read so far may still end with the beginning of **another** pattern. As in KMP, the useful information is a suffix of `str(v)` that is also a node: the **failure link**. Follow it and try again.
+3. **Precompute every fall-back:** process the nodes in BFS order and fill each missing edge `next[v][c]` with `next[link[v]][c]`. Now every node has all 26 transitions, and the scan is one lookup per character.
+4. **Report through the chain:** a pattern that ends at position `i` is a suffix of the current node's string; it sits on the node's failure chain. Summing the terminal counts along the chain once (`out[v] += out[link[v]]`) makes "how many patterns end here" one lookup too.
 
-Even if each individual pattern match is efficient, the repeated work is wasteful because many patterns share prefixes.
+<AhoFrame figure={overview('en')} lang="en" />
 
-For example, if the pattern set contains:
+What to notice: the dashed failure links all point to a **shallower** node (`she → he`, `sh → h`, `his → s`, `hers → s`; the links to the root are not drawn), and `she` has `out 2` because the pattern `he` ends at its suffix: the green output link jumps straight to it.
 
-```text
-he, her, hers, hero
+The construction in BFS order is the key: when `v` is popped, every node of smaller depth (in particular `link[v]`) already has its complete transitions, so `next[link[v]][c]` is ready to be read.
+
+### How Far It Scales
+
+Let `n` = text length, `M` = total pattern length, `σ = 26`.
+
+- **Build:** inserting is `O(M)`; `build()` looks at 26 transitions of each of at most `M + 1` nodes: `26·(M + 1)` steps, $1.3 \cdot 10^7$ at $M = 5 \cdot 10^5$.
+- **Scan:** one lookup per text character, `O(n)`. Answering "does pattern `i` occur" after the push: `O(1)` each.
+- **Memory:** a node holds 26 `int` transitions, `link` and `out`: `26·4 + 4 + 4 = 112` bytes. At most `M + 1 = 500 001` nodes: $56\,000\,112$ bytes, about 56 MB of the 512 MB limit. While `vector<Node>` grows it reallocates and briefly holds two copies: the kit's max test with one pattern of length $5 \cdot 10^5$ peaked at about 118 MB. `trie.reserve(M + 1)` avoids that. No recursion.
+
+KMP once per pattern costs about `k·n + M` character steps; Aho-Corasick costs `26·(M + 1) + n`, independent of `k`. With $n = 10^5$, $M = 5 \cdot 10^5$, at roughly $10^8$ simple steps per second:
+
+| `k` patterns | KMP per pattern `k·n + M` | 1 s? | Aho-Corasick `26(M+1) + n` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10² | 1.05·10⁷ | yes | 1.31·10⁷ | yes |
+| 10³ | 1.005·10⁸ | barely | 1.31·10⁷ | yes |
+| 10⁴ | 1.0005·10⁹ | no | 1.31·10⁷ | yes |
+| 5·10⁵ | 5·10¹⁰ | no | 1.31·10⁷ | yes |
+
+## Worked Example, Step By Step
+
+The dictionary of the original paper, `he`, `she`, `his`, `hers`, and the text `ushers`. The figures are states of the
+[visualizer](#guided-exercise), which runs the template's own lines.
+
+**Step 1: the trie.** Inserting the four words creates 10 nodes; `he` and `hers` share the path `h → he`.
+
+<AhoFrame figure={stepFigure('trie', 'en')} lang="en" />
+
+What to notice: each node is a prefix, and the terminal nodes (`out 1`) are `he`, `she`, `his`, `hers`. No failure links yet: this is a plain [trie](../trie/).
+
+**Step 2: a failure link, computed from the parent's.** BFS pops the root's children first (`h`, `s`, both with link = root), then depth 2: `link[sh] = next[link[s]][h] = next[root][h] = h`. At depth 3 it reaches `she`:
+
+<AhoFrame figure={stepFigure('linkShe', 'en')} lang="en" />
+
+What to notice: `link[she] = next[link[sh]][e] = next[h][e] = he`: the longest proper suffix of `she` in the trie is `he`, found with **one** lookup, because `link[sh] = h` was already known.
+
+**Step 3: all links and the `out` sums.** The remaining links: `link[his] = next[link[hi]][s] = next[root][s] = s`, `link[her] = root`, `link[hers] = next[link[her]][s] = s`.
+
+<AhoFrame figure={stepFigure('built', 'en')} lang="en" />
+
+What to notice: when `she` was popped, `out[she] += out[he]` made it `2`. The missing transitions are filled too (not drawn): for example `next[she][r] = next[he][r] = her`.
+
+**Step 4: scanning `ushers`.** `u` keeps the root; `s`, `h`, `e` walk down the trie to `she`:
+
+<AhoFrame figure={stepFigure('scanShe', 'en')} lang="en" />
+
+What to notice: at `i = 3` the state is `she` with `out = 2`: `she` ends here (starting at `1`) and so does `he` (starting at `2`), reached through the output link.
+
+**Step 5: a fall-back.** The next letter is `r`, and `she` has no child `r`:
+
+<AhoFrame figure={stepFigure('scanR', 'en')} lang="en" />
+
+What to notice: the automaton does not go back to the root: it follows `she → he` and takes the edge `r` to `her`. In the built table this is the single lookup `next[she][r] = her`; the text pointer never moves back.
+
+**Step 6: the last letter.**
+
+<AhoFrame figure={stepFigure('scanHers', 'en')} lang="en" />
+
+What to notice: `next[her][s] = hers`, a terminal node: `hers` ends at `5` (starts at `2`). Three occurrences in total (`she` at `1`, `he` at `2`, `hers` at `2`), found in one pass of six characters.
+
+## Guided Exercise
+
+The visualizer runs `add_word`, `build` and `count_matches` of the template (the code panel highlights the line of each step) and opens on the worked example. Predict before each step.
+
+1. Step through the build. Before `link[hers]` is shown, predict it and say which two values the line `trie[u].link = trie[trie[v].link].next[c]` reads.
+2. Type the patterns `a, aa, aaa` and the text `aaaa`. Predict `out` of every node and the total number of matches.
+3. Type the patterns `abd, bd, d` and the text `abcabd`. At the last character, which patterns are reported, and through which output links?
+4. Type the patterns `ba, a` and the text `ba`. Which nodes are the current state during the scan? How is `a` found?
+5. Type the patterns `ab, bc` and the text `abc`. At `c` the state `ab` has no child `c`. Where does the automaton go, and why is `bc` found?
+
+<AhoViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`link[hers] = s`. The line reads `link[her]` (the root) and then `next[root][s] = s`: the longest proper suffix of `hers` that is a node is `s`.
+</Hint>
+
+<Hint title="Check 2">
+The trie is a path `a → aa → aaa` with `out` = `1, 2, 3` after the build (`aa` ends at `aa` and its suffix `a`, …). The states are `a, aa, aaa, aaa`, so the total is `1 + 2 + 3 + 3 = 9`: `a` four times, `aa` three times, `aaa` twice.
+</Hint>
+
+<Hint title="Check 3">
+All three end at `5`: the state is `abd` (a terminal node), its output link goes to `bd`, and the output link of `bd` goes to `d`. Starts `3`, `4`, `5`.
+</Hint>
+
+<Hint title="Check 4">
+The states are `b`, then `ba`; the node `a` is never the current state. `a` is reported because it is on the failure chain of `ba` (`link[ba] = a`). This is the [counterexample](#counterexample-counting-only-the-current-state) of the core proof.
+</Hint>
+
+<Hint title="Check 5">
+`link[ab] = b` (the node of `b`), and `b` has the child `c`, so `next[ab][c] = bc`: one lookup, and `bc` is reported at `2`.
+</Hint>
+
+## Why It Works
+
+Write `L(w)` for the node of the **longest suffix of the string `w` that is a node** (the root if only the empty suffix is). Then by definition
+`link[v] = L(y)` for `v ≠ root`, where `y` is `str(v)` without its first character, and the build is meant to produce `next[v][c] = L(str(v) + c)`.
+
+### Lemma 1: The Failure Chain Lists Every Suffix In The Trie
+
+> The nodes that are suffixes of `str(v)`, from the longest, are exactly `v, link[v], link[link[v]], …, root`.
+
+Proof by induction on the length of `str(v)`. `v` itself is the longest. Let `x` be a node that is a proper suffix of `str(v)`. By definition `link[v]` is the longest such node, so `|x| ≤ |str(link[v])|`; both are suffixes of `str(v)`, so `x` is a suffix of `str(link[v])`, and by induction it is on the chain of `link[v]`. Conversely every node on that chain is a suffix of `str(link[v])`, hence of `str(v)`. ∎
+
+This is KMP's [border chain lemma](../kmp/#lemma-1-the-border-chain) with "prefix of the pattern" replaced by "node of the trie".
+
+### Lemma 2: One Character At A Time
+
+> For every string `w` and letter `c`: `L(w + c) = L(str(L(w)) + c)`.
+
+Proof. A non-empty node that is a suffix of `w + c` has the form `x + c`, where `x` is a suffix of `w` and `x` is a node (it is a prefix of a pattern, so its prefix `x` is a node too). By Lemma 1 applied to `L(w)` (every node that is a suffix of `w` is a suffix of `str(L(w))`), the candidates `x` are the same for `w` and for `str(L(w))`. So both sides choose the same longest `x + c`, or both fall back to the root. ∎
+
+### Correctness Of `build()`
+
+Claim: after `build()`, `link[u]` is the failure link of every node `u ≠ root`, and `next[v][c] = L(str(v) + c)` for every node and letter.
+
+Induction on the BFS order (which is the order of depth). For the root: `next[0][c]` is the child `c` if it exists (the string `c` is a node), otherwise the root. For the root's children, `link = 0` (a one-letter string has no non-empty proper suffix). Now `v` is popped; `link[v]` is shallower, so it was popped earlier and all its transitions are final.
+
+- **Child `u` of `v` by `c`:** the proper suffixes of `str(u) = str(v) + c` are `y + c` with `y` a proper suffix of `str(v)`, so `link[u] = L(y₀ + c)` with `y₀ = str(v)` minus its first character. By Lemma 2, `L(y₀ + c) = L(str(L(y₀)) + c) = L(str(link[v]) + c) = next[link[v]][c]`. That is line 71 of the template.
+- **Missing edge:** `str(v) + c` is not a node, so its longest suffix that is a node is a proper suffix: `L(str(v) + c) = L(y₀ + c) = next[link[v]][c]`, line 74.
+
+### Invariant Of The Scan
+
+> After reading `t[0, i)`, the state is `L(t[0, i))`.
+
+For `i = 0` it is the root. Step: `next[state][t[i]] = L(str(L(t[0, i))) + t[i]) = L(t[0, i+1))` by the build and Lemma 2. ∎
+
+**Reporting.** A pattern `p` ends at position `i` exactly when `p` is a suffix of `t[0, i+1)`. Every pattern is a node, so by Lemma 1 (applied to the state, which is the longest such node) this happens exactly when `p`'s terminal node is on the **failure chain of the state**. Hence the number of patterns ending at `i` is the number of terminal nodes on that chain. Line 67 computes exactly that sum, `out[v] = own(v) + out[link[v]]`, top-down: `link[v]` is popped before `v`.
+
+**The push of Finding Patterns.** Let `visits[v]` = number of positions where `v` is the state. Pattern `p` occurs at least once exactly when some visited state has `p`'s node on its chain, that is, when the **sum of visits over the nodes whose chain contains `p`'s node** is positive. Those nodes form the subtree of `p`'s node in the failure tree (parent = link). Pushing `visits[v]` into `visits[link[v]]` in **reverse** BFS order adds every node's final subtree sum to its parent: a node is pushed only after all nodes deeper than it, in particular all nodes whose link is it.
+
+### Cost
+
+`build()` does 26 constant-time steps per node: `O(σ·(M + 1))`. The scan is one lookup per character: `O(n)`. Without the complete table (the sparse variant) the scan follows links in a loop; the depth of the state grows by at most `1` per character and each link step lowers it by at least `1`, so there are at most `n` link steps in total, `2n` steps altogether: the [potential argument](../kmp/#potential-argument-at-most-2n-comparisons) of KMP.
+
+### Counterexample: Counting Only The Current State
+
+Drop the push and answer "does `p` occur?" with `visits[terminal(p)] > 0`. Patterns `ba`, `a`, text `ba`:
+
+<TreeView {...CE} />
+<Legend lang="en" items={CE.legend} />
+
+What to notice: the scan's states are `b` and `ba` (visits `1` each); the node `a` is never the state, so its own count is `0` and the answer would be `NO`. But `a` is on the failure chain of `ba` (dashed link). After the push the counts are `own → pushed`, and `a` gets `1`: `YES`.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `aho-corasick.test.cpp` against the definitions (every link, `out`, every transition and the BFS order) on thousands of random dictionaries over 1–3 letters.
+
+<CodeFromFile path="templates/strings/aho-corasick.cpp" mark="38-50,54-62,63-77,81-89" />
+
+- **Lines 38–50, `add_word`:** the ordinary trie insert; `out++` marks the terminal node (twice for a duplicate pattern), and the node id is returned so the caller can find the answer of pattern `i` later.
+- **Lines 54–62, the root:** its children get `link = 0` and enter the queue; its missing edges point back to the root, so a letter that starts no pattern keeps the state at the root.
+- **Lines 63–77, BFS:** `order` records the pop order; line 67 sums `out` along the chain; line 71 is the failure link of a child ([proof](#correctness-of-build)); line 74 fills a missing edge.
+- **Lines 81–89, the scan:** one lookup per character and `out` of the state: the total number of occurrences, overlaps and duplicates included.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/aho-corasick/findingpatterns.cpp" mark="89-98" />
+
+- **Lines 89–94:** the scan, counting how often each node is the state.
+- **Lines 95–98:** the push in reverse BFS order ([why](#invariant-of-the-scan)); then `visits[terminal[i]] > 0` answers pattern `i`. Duplicate patterns share a terminal node and read the same count.
+- `YES` / `NO` exactly as the statement prints them. Memory: 56 MB for the trie at the limits plus two `int` arrays.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Counting only the patterns that end exactly at the current state.**
+
+```cpp
+if (trie[v].is_end) ++visits_of_pattern[v];        // WRONG: he inside she is never counted
 ```
 
-then all four patterns begin with the same prefix `he`. Matching them independently throws away that shared structure.
+Test: patterns `ba`, `a`, text `ba` (the [counterexample](#counterexample-counting-only-the-current-state)): prints `NO` for `a`. The same with `out` before `build()` or without line 67: patterns `he`, `she`, text `she` counts `1` occurrence instead of `2`. Fix: sum along the failure chain (`out`) or push the visits.
 
-### First Compression: Store Shared Prefixes Once
+**2. Pushing the visits in BFS order instead of reverse BFS order.**
 
-The trie is the right first step:
-
-- identical prefixes are stored once
-- every pattern becomes one root-to-node path
-
-This already compresses the pattern set structurally.
-
-But a raw trie is not enough for streaming text search, because after a mismatch you do not want to restart at the root every time.
-
-### Why Failure Links Are The Missing Piece
-
-Suppose you are at trie node for:
-
-```text
-she
+```cpp
+for (int u : ac.order) visits[ac.trie[u].link] += visits[u];   // WRONG direction
 ```
 
-and the next text character does not continue from there.
+Test: text `abcabd`, patterns `abd`, `bd`, `d` (edge case 7 of the kit contains them): the BFS order pushes `bd` (count `0`) into `d` before `abd` (count `1`) is pushed into `bd`, so `d` ends with `0` and prints `NO`. Fix: iterate `order` backwards, deeper nodes first.
 
-You should not forget everything. The suffix:
+**3. Computing links in DFS order, or leaving `-1` edges at the root.**
 
-```text
-he
+```cpp
+void dfs(int v) { for (c...) if (child) { link[u] = next[link[v]][c]; dfs(u); } }   // WRONG order
 ```
 
-may still be a useful matched prefix of some dictionary pattern.
+Test: patterns `abc`, `bd`. DFS reaches `abc` before `b` is processed, so `next[b][c]` (needed for `link[abc]`) is still `-1`: an out-of-range index, or a wrong link. Leaving `next[0][c] = -1` breaks the first letter that starts no pattern (text `x…`). Fix: BFS, and fill the root's missing edges with `0` first.
 
-So the correct fallback is:
+**4. One answer slot per node with duplicate patterns.**
 
-- not "go to root"
-- but "go to the longest proper suffix that is also a trie node"
-
-That is exactly what failure links encode.
-
-### Why This Produces An Automaton
-
-Once failure links exist, every text character can be processed by:
-
-1. following trie edges when they exist
-2. otherwise following failure links until a valid edge appears
-3. then advancing by that character
-
-This transforms the trie into a multi-pattern exact-matching automaton.
-
-The original 1975 Aho-Corasick paper describes this in terms of three functions:
-
-- `goto`
-- `failure`
-- `output`
-
-That is still the cleanest mental model today.
-
-## Core Invariant And Why It Works
-
-### 1. Trie Nodes Represent Pattern Prefixes
-
-Before adding failure links, every node already has a clean meaning:
-
-- it is the prefix spelled by the path from the root
-
-So a current node during scanning means:
-
-- "the longest suffix of the processed text that is also a trie prefix is this path label"
-
-This interpretation is what failure links preserve.
-
-### 2. What The Failure Link Means
-
-For a non-root node `v`, `link[v]` points to the node whose path label is the longest proper suffix of the label of `v` that also appears in the trie.
-
-This is the trie-state analogue of KMP fallback:
-
-- KMP falls back along borders of one pattern
-- Aho-Corasick falls back along suffix-prefix relationships among trie nodes
-
-If a node spells `hers`, then its failure link points to the node for the longest proper suffix of `hers` that is also a dictionary prefix.
-
-### 3. Why BFS Builds Failure Links Correctly
-
-Failure links are built in increasing depth order.
-
-Why BFS?
-
-Because when we compute `link[child]`, we need `link[parent]` already known.
-
-Suppose:
-
-- node `v` is already processed
-- there is a trie edge by character `c` to node `u`
-
-Then the correct failure target of `u` is:
-
-$$
-\text{the state reached from } link[v] \text{ by character } c.
-$$
-
-This works because:
-
-- `link[v]` is already the best proper suffix state for `v`
-- if that state can continue by `c`, then appending `c` gives the longest suffix-prefix candidate for `u`
-- if not, repeated failure-link fallback keeps searching shorter suffix-prefix candidates
-
-So BFS is not just an implementation convenience. It is the topological order that makes the recurrence valid.
-
-### 4. Why Text Scan Is Linear
-
-During scanning, each text character may cause:
-
-- zero or more failure-link jumps
-- then one successful transition
-
-The key amortized fact is:
-
-- every failure jump strictly shortens the current matched prefix
-- every successful goto transition lengthens it by one
-
-So the total amount of fallback work across the whole scan is linear in the text length, just like the failure-reuse argument in KMP.
-
-The original paper emphasizes the same operational property: one input symbol is processed per machine cycle once root behavior is completed properly.
-
-### 5. Output Semantics: Three Common Contest Views
-
-There are three equally standard ways to think about outputs.
-
-#### Terminal-list view
-
-Each terminal node stores the pattern ids that end there.
-
-When the scan reaches a node, you may also need to follow failure links to report all suffix patterns that end there.
-
-This is the cleanest conceptual model.
-
-#### Aggregated-output view
-
-Instead of storing only local terminals, propagate output counts through failure links during BFS:
-
-$$
-out[v] \mathrel{+}= out[link[v]].
-$$
-
-Then every state already knows how many pattern endings are represented there.
-
-This is what the repo template does for simple counting.
-
-The tradeoff is that plain aggregated counts are great for:
-
-- "how many pattern endings are active here?"
-
-but not enough by themselves for:
-
-- "which exact pattern ids ended here?"
-
-#### Offline visited-count propagation
-
-For yes/no or count-per-pattern problems, a common contest trick is:
-
-1. scan the text and count visits to states
-2. process states in reverse BFS order
-3. add each state's visits into its failure-link parent
-
-After that, the terminal node of each pattern knows how many times that pattern appeared.
-
-Duplicate patterns are handled naturally here: if two inputs end at the same terminal node, they simply read the same propagated total.
-
-This is the route used in [Finding Patterns](../../../practice/ladders/strings/aho-corasick/findingpatterns/).
-
-### 6. Why Automaton DP Works
-
-Once missing transitions are completed, the automaton becomes a deterministic machine over the alphabet.
-
-That means DP states such as:
-
-$$
-dp(pos,\ state)
-$$
-
-are natural whenever you generate strings character by character.
-
-Typical rule:
-
-- if landing in a terminal / forbidden-output state is illegal, ban those transitions
-
-This is the exact bridge from "pattern matching automaton" to "constraint DP over strings."
-
-## Complexity And Tradeoffs
-
-Let:
-
-- $M$ be the total length of all patterns
-- $S$ be the number of trie nodes, so $S = O(M)$
-
-Typical bounds:
-
-- trie construction: $O(M)$
-- BFS failure-link construction: $O(S \cdot |\Sigma|)$ for dense fixed alphabets
-- scan one text: $O(|T|)$ once transitions are completed densely, or $O(|T| + \text{matches})$ when reporting explicit matches
-- memory: $O(S \cdot |\Sigma|)$ for dense arrays, smaller but heavier-constant for sparse maps
-
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main tradeoff |
-| --- | --- | --- | --- |
-| Aho-Corasick | many exact patterns against one text / one generated-string DP | linear after preprocessing | more memory and setup than one-pattern tools |
-| KMP | one pattern against one text | linear and simpler | cannot reuse prefix structure across many patterns |
-| Z-function | one-string prefix-matching tasks | linear and compact | not the right model for large pattern dictionaries |
-| suffix automaton | one base string, all substrings matter | linear build | solves the opposite direction of many AC tasks |
-| hashing | many equality checks with acceptable collision risk | very light | not a full exact multi-pattern automaton |
-
-Rule of thumb:
-
-- one pattern -> KMP / Z
-- many patterns, one text -> Aho-Corasick
-- one text, all substrings of it matter -> suffix automaton or suffix array
-
-## Variant Chooser
-
-| Variant | Use it when | Main idea | Main pitfall |
-| --- | --- | --- | --- |
-| dense lowercase automaton | alphabet is tiny and fixed | complete all missing transitions | memory is tied to alphabet size |
-| sparse-edge AC | alphabet is large or patterns are sparse | keep only real edges, follow failure in scan loop | scan code becomes more delicate |
-| aggregated-output AC | only counts / presence matter | push output info through failure links | losing per-pattern identity |
-| reverse-BFS propagation | per-pattern answers after one scan | count visits, then push counts upward | forgetting reverse BFS order |
-| automaton DP | forbid / require patterns in generated strings | DP on `(pos, state)` | forgetting to block terminal / output states |
-
-## Worked Examples
-
-### Example 1: The Classic `he / she / his / hers`
-
-Take the dictionary:
-
-```text
-he
-she
-his
-hers
+```cpp
+pattern_at[node] = i;                                // WRONG: the second copy overwrites the first
 ```
 
-This is the original paper's famous example.
+Test: text `abab`, patterns `ab`, `ab`, `ba` (edge case 3): the first `ab` prints nothing or a default `NO`. Fix: keep `terminal[i]` per pattern, as `add_word` returns it.
 
-The trie shares prefixes:
+**5. Walking the whole failure chain at every character to report.**
 
-- `h`
-- `he`
-- `hi`
-- `s`
-- `sh`
-
-Now look at the node for:
-
-```text
-she
+```cpp
+for (int x = v; x != 0; x = trie[x].link) if (own[x]) report(x);   // O(depth) per character
 ```
 
-Its longest proper suffix that is also a trie prefix is:
+Test: text `a^100000` and the single pattern `a^500000` (kit max shape 3): the chain of the state `a^i` has `i` nodes and none is terminal, so this walks $\approx 5 \cdot 10^9$ links. Fix: `out` sums for counts, the push for per-pattern answers, or [output links](#output-links-listing-every-match) to visit terminal nodes only.
 
-```text
-he
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to Aho-Corasick.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Finding Patterns (motivating) | `text.find(p)` for every pattern | 9 (listed below) |
+| Counting Patterns ([variant](#counting-patterns-and-pattern-positions)) | count every start with `compare` | 9 (same list) |
+| Pattern Positions ([variant](#counting-patterns-and-pattern-positions)) | first `text.find(p)`, plus 1 | 9 (same list) |
+
+The three problems share the input format, so their generators are the same file under three names.
+
+<CodeFromFile path="solutions/strings/aho-corasick/findingpatterns.gen.cpp" mark="12-20" />
+
+Small inputs have a text of 1–12 letters over `ab` or `abc` and up to 6 patterns, about half cut from the text (so nested and overlapping occurrences are common), some duplicates, some longer than the text.
+Max inputs have $n = 10^5$ and total pattern length $5 \cdot 10^5$ in four shapes: $5 \cdot 10^5$ one-letter patterns, `a^n` with `a, aa, …, a^999` (long failure chains), random `ab` patterns, and one pattern `a^500000` (the largest trie, the chain-walking trap).
+
+<CodeFromFile path="solutions/strings/aho-corasick/findingpatterns.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh findingpatterns 500` in `solutions/strings/aho-corasick` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/aho-corasick --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: deleting the push (mistake 1) failed on edge case 2 (`ab` with `abc`, `b`: `b` is reached only through `link[ab]`); pushing in BFS order (mistake 2) failed on edge case 7 (`abcabd` with `abd`, `abcabd`, `bd`, `d`).
+
+**When an Aho-Corasick test fails,** print each node's string, `link` and `out` and compare with the definitions (the template test does this); if they are right, print the state after every text character and check that it is the longest suffix of the text read that is a prefix of a pattern.
+
+**Edge-case checklist for Aho-Corasick:**
+
+- a pattern longer than the text; a pattern equal to the whole text; `n = 1`;
+- duplicate patterns (both copies need the answer);
+- a pattern found only through a failure link (`a` in `ba`), and several patterns ending at the same position (`he` in `she`; `a, aa, aaa, aaaa`);
+- a pattern at the very end of the text; nothing occurs;
+- a letter that starts no pattern (the root's filled edges);
+- the answer format: `YES`/`NO` exactly as in the statement, 1-based positions, `-1`;
+- counts that need `long long` (total matches over all patterns can reach $n \sqrt{2M}$, [bound](#output-links-listing-every-match)).
+
+The generators cover all of these except the last two, which are about the output of other problems (per-pattern counts here are at most $10^5$).
+
+## Going Deeper
+
+The core above builds the automaton, proves it, and answers "does each pattern occur". This layer is the reference: the sibling problems
+(how often, where first), listing every match with output links, sparse transitions, the failure tree, DP and matrix powers over the
+automaton, and a dictionary that changes. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Counting Patterns And Pattern Positions
+
+CSES [Counting Patterns](https://cses.fi/problemset/task/2103) asks, for each pattern, the number of positions where it occurs; CSES
+[Pattern Positions](https://cses.fi/problemset/task/2104) asks for the first 1-based position, or `-1`. Same input and limits as Finding Patterns
+(sample: `aybabtu` with `bab`, `abc`, `a` gives `1 0 2` and `3 -1 1`).
+
+- **Counting:** the push of the [core proof](#invariant-of-the-scan) gives, at `terminal(p)`, the number of positions whose state has `p` on its chain, which is the number of end positions of `p`: print `visits[terminal[i]]` instead of comparing with `0`.
+- **First position:** record the first index at which each node is the state, push the **minimum** instead of the sum (same reverse BFS order), and print `first[terminal[i]] - |p_i| + 2` (end to 1-based start) or `-1`.
+
+<CodeFromFile path="solutions/strings/aho-corasick/variants/patternpositions.cpp" mark="90-105" />
+
+Both are in `solutions/strings/aho-corasick/variants/` with the same kit (the CSES problems already have notes on [BWT And FM-Index](../../../practice/ladders/strings/bwt-fm-index/countingpatterns/) and [Suffix Tree](../../../practice/ladders/strings/suffix-tree/patternpositions/), and a problem has one note); run them with `python3 scripts/run_cpp_tests.py solutions/strings/aho-corasick/variants`. **Pitfall:** the first occurrence of `p` is the one with the smallest **end**; the start is `end - |p| + 1` (0-based), plus `1` for the 1-based output.
+
+### Output Links: Listing Every Match
+
+To print **which** patterns end at each position (Kattis *String Multimatching* asks for all positions of every pattern), store `own[v]` = the pattern ids ending exactly at `v`, and the **output link**
+`dict[v]` = the nearest terminal node strictly below `v` on its failure chain:
+
+```cpp
+// in build(), right after link[u] is set:
+dict[u] = own[link[u]].empty() ? dict[link[u]] : link[u];   // dict[root] = dict[child of root] = 0
+// scan: at state v, the patterns ending here are own[v], own[dict[v]], own[dict[dict[v]]], ...
+for (int x = own[v].empty() ? dict[v] : v; x != 0; x = dict[x]) for (int id : own[x]) report(id, i);
 ```
 
-So:
+Every step of the reporting loop lands on a terminal node, so the scan costs `O(n + z)`, where `z` is the number of reported matches. The visualizer draws these links in green.
 
-```text
-link("she") = "he"
+**How large can `z` be?** At one position, the patterns that end there have **distinct lengths** (they are suffixes of the same string). If `d` distinct lengths occur among the patterns, their total length is at least `1 + 2 + … + d = d(d+1)/2 ≤ M`, so `d ≤ √(2M)` and `z ≤ n·√(2M)`, about $10^8$ at $n = 10^5$, $M = 5 \cdot 10^5$. The bound is reached by `a, aa, …, a^d` in `a^n`. Printing that many matches is the cost of the output, not of the automaton.
+
+**Pitfall:** `dict[u]` must look at `link[u]` itself first (it may be terminal), not only at `dict[link[u]]`.
+
+### Sparse Transitions (Large Alphabets)
+
+When the alphabet is large (all bytes, integers) or memory is tight, keep only the real trie edges (`map<int, int>` or a sorted edge list per node) and do the fall-back during the scan:
+
+```cpp
+int go(int v, int c) {                       // like KMP's while loop
+    while (v != 0 && !has_child(v, c)) v = link[v];
+    return has_child(v, c) ? child(v, c) : 0;
+}
+// build: link[u] = go(link[v], c) for each real child u of v by c (BFS order)
 ```
 
-That one failure link explains the whole algorithmic idea: after matching `she`, the automaton still remembers that `he` is also a valid suffix match.
+Memory `O(M)` instead of `O(σ·M)`. The scan is `O(n)` amortised (the [depth argument](#cost)). The build is `O(M)` amortised too (with `O(log σ)` per map access): along the path of one pattern, the depth of the link grows by at most one per character, so the link steps for that pattern are at most its length.
 
-If we scan:
+**Pitfall:** the amortised bound holds only along one forward pass; calling `go` from arbitrary states many times (for example inside a DP over all states and letters) can cost the full chain each time. For DP, build the complete table (or memoise `go`).
 
-```text
-ushers
+### The Failure Tree
+
+The links form a tree rooted at the root (each link points to a strictly shorter string). By [Lemma 1](#lemma-1-the-failure-chain-lists-every-suffix-in-the-trie), "pattern `p` occurs at the position where the state is `v`" means "`terminal(p)` is an ancestor of `v` in the failure tree". So:
+
+- occurrences of `p` in a text = number of scan states in the **subtree** of `terminal(p)` (the push computes all subtree sums at once);
+- with an [Euler tour](../../graphs/euler-tour-subtree/) of the failure tree, a subtree is a range: a Fenwick tree then answers "occurrences of pattern `p` in text `j`" for many texts or with updates (CF 163E *e-Government* toggles patterns on and off; CF 547E *Mike and Friends* counts occurrences of one pattern in a range of patterns offline).
+
+**Pitfall:** the failure tree is not the trie: a node's failure parent can be in a different branch (`she → he`).
+
+### DP Over The Automaton
+
+After `build()` the automaton is a complete DFA over the alphabet, so strings that are **generated** letter by letter can be tracked by their state:
+
+```cpp
+// number of strings of length L over a..z that contain none of the patterns
+dp[0][0] = 1;
+for (int len = 0; len < L; ++len)
+    for (int v = 0; v < nodes; ++v) if (dp[len][v])
+        for (int c = 0; c < 26; ++c) {
+            int u = trie[v].next[c];
+            if (trie[u].out == 0) dp[len + 1][u] += dp[len][v];   // out > 0: a pattern would end here
+        }
+// answer: sum of dp[L][v]
 ```
 
-then after reading the prefix ending at `e`, the automaton lands at the node for `she`, and through its output / failure structure we report:
+The ban must use `out` (patterns ending at a **suffix** of the state), not the node's own terminal mark: a state `xab` with forbidden `ab` is banned even though `xab` is not a pattern. Time `O(L·nodes·σ)`. Example: over `{a, b}` with the forbidden word `aa`, the counts for `L = 1, 2, 3` are `2, 3, 5`.
 
-- `she`
-- `he`
+When `L` is huge (up to $10^{14}$ in CF 696D *Legen…*), the same transitions form a matrix over the states; maximise or count with [matrix powers](../../math/matrix-multiplication/) (in the (max, +) semiring for "best value"), `O(nodes³ log L)`. "Strings that contain at least one pattern" = all strings minus those that avoid all. Digit-DP style problems ("numbers in `[l, r]` whose decimal string contains a lucky word") combine this state with the tight/loose flag of [Digit DP](../../dp/digit-dp/).
 
-Then on the next letters `r`, `s`, the automaton eventually reports:
+**Pitfall:** a DP state needs the automaton's **complete** transitions; a sparse automaton must be completed first.
 
-- `hers`
+### A Dictionary That Changes
 
-So one pass over the text finds all overlapping matches naturally.
+Aho-Corasick needs all patterns before `build()`. If patterns are added between queries (CF 710F *String Set Queries*), keep `O(log k)` automata of sizes that are powers of two (binary grouping): adding a pattern merges groups like binary addition and rebuilds the merged automaton; a query asks every group. Each pattern is rebuilt `O(log k)` times, so the total cost is `O(M log k · σ)`. Deletions are handled with a second structure whose counts are subtracted. Online insertion directly into one automaton is possible (Meyer, *Incremental string matching*, 1985) but rarely needed.
 
-### Example 2: Why Reverse BFS Propagation Solves `Finding Patterns`
+### Variant Chooser
 
-In [Finding Patterns](../../../practice/ladders/strings/aho-corasick/findingpatterns/), we only need to know whether each pattern appears at least once.
+| Situation | Use |
+| --- | --- |
+| does each pattern occur / how often | scan, count visits, push in reverse BFS order |
+| first (or last) occurrence of each pattern | scan, record first index, push the minimum |
+| total number of matches, matches per position | `out[state]` during the scan (template's `count_matches`) |
+| list every match | own lists + output links, `O(n + z)` |
+| large alphabet, memory tight | sparse edges, fall-back loop in the scan |
+| count / build strings avoiding (or containing) the words | DP over (length, state) with `out == 0` |
+| huge length `L` | matrix power over the states |
+| per-pattern counts in many texts, with updates | failure tree + Euler tour + Fenwick |
+| patterns arrive online | binary grouping of automata |
 
-The clean route is:
+For situations where Aho-Corasick is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-1. remember the terminal node of each pattern
-2. scan the text and count how many times each state is visited
-3. process states in reverse BFS order and add visits into `link[v]`
+## Special Cases And Optimisations
 
-Why does this work?
+**Duplicate and nested patterns.** Duplicates share a terminal node (`out` counts both); a pattern that is a prefix of another is an inner node with `out > 0`. Both are in the kit's edge cases.
 
-Because if the scan visits some state `v`, then every suffix-pattern state on the failure chain also matched at that text position.
+**Other alphabets.** Map each character to `0..σ-1` once (`c - 'a'`, or a small table for `A–Z`, digits). For σ above about 30, use the [sparse variant](#sparse-transitions-large-alphabets).
 
-So reverse propagation along failure links is exactly aggregating suffix matches.
+**Memory.** 112 bytes per node with 26 `int` transitions. `trie.reserve(M + 1)` removes the reallocation peak (118 MB measured at $5 \cdot 10^5$ nodes, 56 MB with `reserve`). A static array `Node pool[MAXN]` is the same. Do not store `out` as a list of ids per node: it can grow to $\Theta(M \sqrt{M})$ in total; use counts or output links.
 
-After that:
+**Streaming text.** The scan reads each character once and keeps only the state, so the text does not need to be stored (`getchar` loop).
 
-- `visits[terminal(pattern)] > 0`
+**Patterns longer than the text** simply never occur; nothing special is needed. Empty patterns are excluded by the statements (an empty pattern would make the root terminal).
 
-means the pattern occurred at least once.
+## Connections And History
 
-This trick is perfect for:
+- **KMP is the one-pattern case.** With a single pattern the trie is a path, node `j` is the prefix of length `j`, `link` of node `j` is node `pi[j-1]`, and the complete table is KMP's [prefix automaton](../kmp/#the-prefix-automaton). Lemma 1 is the border-chain lemma.
+- **[Trie](../trie/)** gives the shared prefixes; Aho-Corasick adds the suffix structure on top. A trie alone answers "is this word in the dictionary", the automaton answers "which dictionary words occur inside this text".
+- **Opposite direction: [suffix automaton](../suffix-automaton/) and [suffix array](../suffix-array-lcp/).** They index **all substrings of one string**, and patterns come later as queries; Aho-Corasick indexes the **patterns**, and texts come later. CSES Pattern Positions can be solved either way (the repo also solves it with a [suffix tree](../suffix-tree/)).
+- **Automata.** After `build()` the structure is a deterministic finite automaton recognising "the text ends with some pattern" ([Regex And Finite Automata](../regex-finite-automata/)); that is why it plugs into DP and matrix powers.
+- **History.** A. V. Aho and M. J. Corasick, *Efficient String Matching: An Aid to Bibliographic Search*, Communications of the ACM 18(6), 1975, built at Bell Labs for searching bibliographies. The paper defines the goto, failure and output functions, the BFS construction, the example `he, she, his, hers`, the bound of fewer than `2n` state transitions for a text of length `n`, and the conversion into a DFA without failure transitions (the complete table used here). The Unix tool `fgrep` was based on it. B. Commentz-Walter (1979) combined it with Boyer–Moore skips.
 
-- yes / no per pattern
-- total occurrence count per terminal class
+## Check Yourself
 
-but it does **not** by itself recover every individual match position. For full reporting, keep explicit output lists during the scan.
+1. Build the links for the dictionary `a, ab, bab, bc, bca, c, caa`. What are `link[bab]`, `link[bca]` and `out[bca]`?
 
-This is a great first Aho-Corasick problem because it teaches:
+<Hint title="Answer">
+`link[bab] = ab` (the longest proper suffix of `bab` in the trie is `ab`), `link[bca] = ca` (`ca` is a prefix of `caa`), and `out[bca] = 2`: `bca` itself and `a`, which is at the end of its chain `bca → ca → a → root`.
+</Hint>
 
-- terminal nodes
-- failure links
-- and failure-tree aggregation
+2. (Find the bug) A solution for Counting Patterns prints `visits[terminal[i]]` but stores `visits` as `vector<char>` "to save memory". Give a failing input.
 
-without drowning in output-list bookkeeping.
+<Hint title="Answer">
+`char` overflows above 127: text `a^200`, pattern `a` prints `200 mod 256` interpreted as a signed char, a negative number. Counts reach $10^5$: use `int`.
+</Hint>
 
-### Example 3: Forbidden-Pattern DP
+3. The alphabet becomes all 256 byte values and the patterns total $10^6$ characters. Is the dense template still fine? What changes?
 
-Suppose we want to count strings of length `n` over some alphabet that avoid a dictionary of forbidden words.
+<Hint title="Answer">
+Dense: 256 ints per node, about 1 KB, so $10^6$ nodes need 1 GB: too much. Switch to [sparse transitions](#sparse-transitions-large-alphabets) (`O(M)` memory, amortised `O(n)` scan). The proof is unchanged: it never uses the alphabet size.
+</Hint>
 
-Build the Aho-Corasick automaton for the forbidden words.
+4. Is the invariant "the state is the longest suffix of the text read that is a trie prefix" still true if the patterns are inserted **after** some letters of the text were scanned?
 
-Then define:
+<Hint title="Answer">
+No. The links and the filled transitions describe the trie that existed at `build()`; new nodes are unreachable from old filled edges and have no links. Rebuild after adding patterns, or use [binary grouping](#a-dictionary-that-changes).
+</Hint>
 
-$$
-dp(pos,\ state)
-$$
+5. **Which statement fits this technique?** For each, say "Aho-Corasick" or name the better tool.
 
-as the number of length-`pos` prefixes that end in automaton state `state` without having hit a forbidden output yet.
+   - (a) $10^5$ forbidden words, total length $10^6$; censor every occurrence in a text of length $10^6$.
+   - (b) One word of length $10^6$; count its occurrences in a text.
+   - (c) Count the distinct substrings of one string of length $10^5$.
+   - (d) Count strings of length `L ≤ 100` over `a..z` that contain none of 10 given words of length ≤ 10.
+   - (e) $10^5$ queries "how often does `q_j` occur in `s`?", the `q_j` arrive one by one online.
+   - (f) For each of $10^5$ words, the first position where it occurs in a text.
 
-Transition rule:
+<Hint title="Answer">
+(a) Aho-Corasick (output links or `out` to mark covered positions). (b) a trap: one pattern, [KMP](../kmp/). (c) a trap: substrings of one string, [suffix array](../suffix-array-lcp/) or [suffix automaton](../suffix-automaton/). (d) DP over the Aho-Corasick automaton. (e) a trap: online queries against one string, suffix automaton / suffix array (Aho-Corasick needs all patterns first). (f) Aho-Corasick with the first-position push.
+</Hint>
 
-- try each next character
-- move by the automaton transition
-- if the destination state is terminal or has inherited forbidden output, skip it
-- otherwise add the DP value
+6. Why can the push of Finding Patterns not be done in the same BFS loop as `out` (top-down)?
 
-This is the cleanest "Aho-Corasick meets DP" pattern, and it is why this automaton belongs near [Digit DP](../../dp/digit-dp/) and not only near pure matching topics.
+<Hint title="Answer">
+`out` flows **down** the failure tree (a node adds its link's value, which is final earlier); visit counts flow **up** (a link receives the sums of all nodes that point to it, which are deeper). Top-down order would read a child's count before it is complete ([mistake 2](#common-mistakes)).
+</Hint>
 
-## Algorithm And Pseudocode
+## Practice Ladder
 
-The repo starter implementation is:
+Each note names the section the problem trains. CF problems show their Codeforces rating. There is no VNOJ problem on this topic in the repo's VNOI Wiki index (the VNOI Wiki article links Kattis, Codeforces, HackerRank and SPOJ problems only).
 
-- [aho-corasick.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/aho-corasick.cpp)
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Patterns', url: 'https://cses.fi/problemset/task/2102', note: 'the motivating problem, solved in full above' },
+	]}
+/>
 
-### Build Trie
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Counting Patterns', url: 'https://cses.fi/problemset/task/2103', note: 'push the visit counts (solved in Variants)' },
+		{ judge: 'CSES', name: 'Pattern Positions', url: 'https://cses.fi/problemset/task/2104', note: 'push the first index (solved in Variants)' },
+		{ judge: 'Kattis', name: 'String Multimatching', url: 'https://open.kattis.com/problems/stringmultimatching', note: 'list every position of every pattern: output links; the alphabet is all printable characters (sparse or 128-wide)' },
+	]}
+/>
 
-```text
-add_word(word):
-    v = root
-    for character c in word:
-        if next[v][c] does not exist:
-            create it
-        v = next[v][c]
-    mark v as terminal
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1202E - You Are Given Some Strings...', url: 'https://codeforces.com/problemset/problem/1202/E', rating: 2400, note: 'matches ending at i times matches starting at i + 1 (a second automaton on reversed strings)' },
+		{ judge: 'Codeforces', name: '696D - Legen...', url: 'https://codeforces.com/problemset/problem/696/D', rating: 2500, note: '(max, +) matrix power over the automaton states' },
+		{ judge: 'Codeforces', name: '86C - Genetic engineering', url: 'https://codeforces.com/problemset/problem/86/C', rating: 2500, note: 'DP over (length, state, uncovered suffix length)' },
+		{ judge: 'Codeforces', name: '1437G - Death DBMS', url: 'https://codeforces.com/problemset/problem/1437/G', rating: 2600, note: 'output links + values that change (multiset per node)' },
+		{ judge: 'Codeforces', name: '163E - e-Government', url: 'https://codeforces.com/problemset/problem/163/E', rating: 2800, note: 'failure tree + Euler tour + Fenwick, patterns switched on and off' },
+		{ judge: 'Codeforces', name: '547E - Mike and Friends', url: 'https://codeforces.com/problemset/problem/547/E', rating: 2800, note: 'failure tree, offline counts over a range of patterns' },
+	]}
+/>
+
+For *You Are Given Some Strings...*:
+
+<Hint n={1}>
+The answer is the sum over split points `i` of (number of patterns ending at `i`) × (number of patterns starting at `i + 1`).
+</Hint>
+
+<Hint n={2}>
+`out[state]` after each character gives the first factor. The second is the same on the reversed text with the reversed patterns. Both in `O(n + σM)`.
+</Hint>
+
+For *Legen...*:
+
+<Hint n={1}>
+`L` is up to $10^{14}$: the DP over (length, state) is a linear recurrence. Each state has a value `out[v]` (sum of happiness of patterns on its chain).
+</Hint>
+
+<Hint n={2}>
+Build the matrix `A[v][u] = value(u)` if `next[v][c] = u` for some `c`, else `−∞`, and raise it to the power `L` in the (max, +) semiring (≤ 201 states).
+</Hint>
+
+For *e-Government*:
+
+<Hint n={1}>
+Pattern `p` counts at every scan state in the subtree of `terminal(p)` in the failure tree. Turn that around: an active pattern adds `+1` to its whole subtree.
+</Hint>
+
+<Hint n={2}>
+Euler tour of the failure tree; activate/deactivate = range add on the subtree; a query text sums point values over its scan states (Fenwick tree with range add, point query).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Aho-Corasick: contest checklist">
+
+**Key takeaways:**
+
+- Trie of the patterns + `link[v]` = longest proper suffix of `str(v)` in the trie; built in BFS order.
+- `link[u] = next[link[v]][c]`, missing edges `next[v][c] = next[link[v]][c]`: one lookup per text character.
+- The state is the longest suffix of the text read that is a trie prefix; the patterns ending here are the terminal nodes on its failure chain.
+- `out[v] += out[link[v]]` top-down for counts; visit counts pushed bottom-up (reverse BFS) for per-pattern answers.
+
+**Recognition cues:** "many patterns, one text", "for each word: occurs / how often / first position", "strings of length `L` avoiding the words".
+
+**Core to know by heart:**
+
+```cpp
+// BFS from the root's children (link 0); root's missing edges -> 0
+v = q.front(); q.pop(); order.push_back(v);
+out[v] += out[link[v]];
+for c: if (u = next[v][c]) != -1: link[u] = next[link[v]][c], push u
+       else next[v][c] = next[link[v]][c];
+// per pattern: visits[state]++ while scanning; for v in reverse(order): visits[link[v]] += visits[v]
 ```
 
-### Build Failure Links By BFS
+**Before submitting:**
 
-```text
-build():
-    queue q
+- report through the chain (`out` or the push), not the state alone ([mistake 1](#common-mistakes));
+- push in **reverse** BFS order ([mistake 2](#common-mistakes)); BFS, root's edges filled ([mistake 3](#common-mistakes));
+- one terminal per pattern for duplicates ([mistake 4](#common-mistakes)); no chain walking per character ([mistake 5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-    for each character c:
-        if root has real child by c:
-            link[child] = root
-            push child
-        else:
-            next[root][c] = root
+**Limits ↔ complexity:** `M ≤ 5·10^5` → 56 MB dense (112 bytes per node), `26·M` build; `n ≤ 10^6` scan is free. KMP per pattern is `k·n`: too slow beyond about $10^3$ patterns.
 
-    while q not empty:
-        v = pop q
+</Aside>
 
-        propagate local output from link[v] into v if desired
+<TeacherNote>
+**45-minute lesson.**
 
-        for each character c:
-            if v has real child u by c:
-                link[u] = next[link[v]][c]
-                push u
-            else:
-                next[v][c] = next[link[v]][c]
-```
+1. (5 min) Finding Patterns; ask for the cost of one KMP per pattern at $k = 5 \cdot 10^5$.
+2. (10 min) Trie of `he, she, his, hers` on the board. Read `ushers` along the trie: where does it get stuck? Let students propose "go back to the root" and find that `he` is lost.
+3. (10 min) Failure links by hand in BFS order; insist on `link[u] = next[link[v]][c]` and why `link[v]` must be finished first.
+4. (10 min) Scan `ushers` with the visualizer; ask "which patterns end here?" at each step; introduce `out`.
+5. (10 min) Finding Patterns: the counterexample `ba, a` / `ba`, then the reverse-BFS push.
 
-This "complete the missing transitions" style gives a very simple scan loop later.
+**Homework:** Finding Patterns, Counting Patterns.
 
-### Scan One Text
+**90-minute lesson.** The 45 minutes above, then:
 
-```text
-state = root
-for character c in text:
-    state = next[state][c]
-    consume output(state)
-```
+6. (15 min) The proof: Lemma 1 (chain), Lemma 2 (`L(wc) = L(L(w)c)`), the scan invariant. Compare with KMP's border chain.
+7. (10 min) Output links and the bound `z ≤ n·√(2M)` with `a, aa, …` in `a^n`.
+8. (15 min) DP over the automaton: count strings of length `L` avoiding `{aa}` over `{a, b}` (2, 3, 5); then the matrix-power version.
+9. (5 min) Inject mistake 2 and run the stress test live (edge case 7).
 
-If you keep sparse edges instead, replace that one-line transition by:
+**Homework:** Pattern Positions, String Multimatching; strong students 1202E or 696D.
 
-```text
-while state != root and next[state][c] missing:
-    state = link[state]
-if next[state][c] exists:
-    state = next[state][c]
-else:
-    state = root
-```
+**Board example:** `he, she, his, hers` with `ushers`; the fall-back `she → he → her` at `r`.
 
-So the sparse version keeps the same logical fallback, but performs it explicitly during the scan instead of pre-filling all automaton transitions.
+**Questions to ask:** "Why does `link` always point to a shallower node?" "Which direction do `out` and visits flow in the failure tree, and why?"
 
-### Reverse-BFS Visit Propagation
+**Typical mistakes:** Common Mistakes 1 and 2 (the most frequent wrong answers on Finding Patterns), 3 (DFS copied from a trie traversal), 4 with duplicate patterns, 5 as a TLE on long chains.
+</TeacherNote>
 
-```text
-scan text and count visits[state]
+## References And Next Steps
 
-for v in reverse_bfs_order:
-    visits[link[v]] += visits[v]
-```
+**References (cross-checked):**
 
-Now a terminal node stores the total number of text positions whose failure chain reaches it.
+- *Primary:* A. V. Aho, M. J. Corasick, [Efficient String Matching: An Aid to Bibliographic Search](https://cr.yp.to/bib/1975/aho.pdf), Communications of the ACM 18(6):333–340, 1975: goto / failure / output functions, the BFS construction, the `he, she, his, hers` example, the `2n` transition bound, the DFA version.
+- *Reference:* [CP-Algorithms: Aho-Corasick algorithm](https://cp-algorithms.com/string/aho_corasick.html): the same construction with suffix and dictionary (output) links, the failure-tree view, DP applications.
+- *Reference:* [VNOI Wiki: Aho-Corasick](https://wiki.vnoi.info/algo/string/aho-corasick) (in Vietnamese): construction, output links, the failure-tree trick with Mike and Friends, incremental matching, an exercise list.
+- *Course:* [Stanford CS166: Aho-Corasick String Matching](https://web.stanford.edu/class/archive/cs/cs166/cs166.1146/), lecture slides with the automaton and its proofs.
+- *Primary (dynamic dictionary):* B. Meyer, [Incremental string matching](https://se.inf.ethz.ch/~meyer/publications/string/string_matching.pdf), Information Processing Letters 21, 1985.
+- *Going further (Chinese):* [OI Wiki: AC 自动机](https://oi-wiki.org/string/ac-automaton/), with the failure-tree and DP exercises.
+- *Practice:* [CSES Problem Set](https://cses.fi/problemset/), string algorithms section.
 
-## Implementation Notes
+**Repo anchors:**
 
-### 1. Decide Dense Versus Sparse Early
+- Template: [aho-corasick.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/aho-corasick.cpp) and its test `aho-corasick.test.cpp`
+- [Finding Patterns note](../../../practice/ladders/strings/aho-corasick/findingpatterns/), [Aho-Corasick ladder](../../../practice/ladders/strings/aho-corasick/)
+- [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-For lowercase English patterns:
-
-- fixed `26`-transition arrays are simple and fast
-
-For large alphabets:
-
-- maps or hash tables may save a lot of memory
-
-The tradeoff is exactly the usual one:
-
-- dense arrays: fastest transitions, more memory
-- sparse maps: more flexible, heavier constants
-
-### 2. Root Behavior Is Part Of Correctness
-
-The original paper emphasizes that root transitions should never fail during scanning.
-
-In dense implementations, this is handled by filling:
-
-```text
-next[root][c] = root
-```
-
-for missing characters.
-
-That is why the scan loop can process one input character cleanly each iteration.
-
-In sparse implementations, you keep the same semantic rule, but write it in code as:
-
-- "while I can still fail, follow `link`"
-- and if root still has no edge, stay at root
-
-### 3. `terminal` And `output` Are Not The Same Concept
-
-A node may be:
-
-- directly terminal for some pattern
-- or non-terminal but still have inherited output through failure links
-
-This distinction matters a lot in automaton DP:
-
-- a state can be forbidden even if its own trie path is not itself a full pattern
-
-### 4. Reverse BFS Is The Right Direction For Failure Aggregation
-
-Failure links go from deeper states to shallower suffix states.
-
-So if you want to push information from matches to all suffix patterns, the correct data flow is:
-
-- longer / deeper states first
-- then their failure-link parents
-
-That is exactly why reverse BFS order works.
-
-### 5. Aho-Corasick Versus KMP
-
-This is the single most important boundary:
-
-- KMP preprocesses one pattern
-- Aho-Corasick preprocesses a whole dictionary
-
-You can think of Aho-Corasick as "KMP fallback, but on trie states."
-
-If there is only one pattern, Aho-Corasick is usually unnecessary overhead.
-
-### 6. Aho-Corasick Versus Suffix Automaton
-
-These two are often confused because both are automata over strings.
-
-But they solve opposite modeling directions:
-
-- Aho-Corasick: many patterns, one text
-- suffix automaton: one text, all substrings of it
-
-If the problem statement starts from a pattern dictionary, Aho-Corasick is much more likely to be the natural fit.
-
-## Practice Archetypes
-
-The most common Aho-Corasick-flavored tasks are:
-
-- **does each pattern appear?**
-- **count all matches of many patterns**
-- **report pattern ids at matches**
-- **count / construct strings avoiding forbidden patterns**
-- **DP on `(position, automaton_state)`**
-
-The strongest contest smell is:
-
-- the pattern set is reused
-- shared prefixes should matter
-- exact matching is still required
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Primary:
-
-- [Aho and Corasick: Efficient String Matching: An Aid to Bibliographic Search](https://cr.yp.to/bib/1975/aho.pdf)
-
-Course:
-
-- [Stanford CS166 course page: Aho-Corasick String Matching](https://web.stanford.edu/class/archive/cs/cs166/cs166.1146/)
-
-Reference:
-
-- [CP-Algorithms: Aho-Corasick algorithm](https://cp-algorithms.com/string/aho_corasick.html)
-- [OI Wiki: AC Automaton](https://en.oi-wiki.org/string/ac-automaton/)
-
-Practice:
-
-- [CSES Problem Set](https://cses.fi/problemset/)
-
-Repo anchors:
-
-- practice ladder: [Aho-Corasick ladder](../../../practice/ladders/strings/aho-corasick/)
-- practice note: [Finding Patterns](../../../practice/ladders/strings/aho-corasick/findingpatterns/)
-- starter template: [aho-corasick.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/aho-corasick.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
-
-## Related Topics
-
-- [Trie](../trie/)
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
-- [Suffix Automaton](../suffix-automaton/)
-- [Digit DP](../../dp/digit-dp/)
-- [Regex / Finite Automata](../regex-finite-automata/): the general automaton view when the pattern is a regular language instead of a fixed dictionary
+**What to learn next:** [Suffix Array And LCP](../suffix-array-lcp/) (the opposite direction: all substrings of one string), then [Suffix Automaton](../suffix-automaton/); for DP over automata, [Digit DP](../../dp/digit-dp/) and [Matrix Multiplication](../../math/matrix-multiplication/).

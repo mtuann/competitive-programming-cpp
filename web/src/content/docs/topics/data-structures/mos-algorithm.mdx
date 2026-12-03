@@ -1,424 +1,667 @@
 ---
 title: "Mo's Algorithm"
-description: "Mo's algorithm: answer many offline range queries on a static array by ordering them so a sliding active range moves only O((n + q) sqrt n) steps in total."
+description: "Mo's algorithm answers many range queries on a static array offline: sort the queries by the block of l, then by r, and move one window [L, R] from query to query, adding and removing one element at a time; with blocks of n / sqrt(q) the window moves O(n sqrt q) steps in total. Includes the proof of the bound, its lower bound, Hilbert order, Mo with updates, Mo on trees and Mo with rollback."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 35
+fullMinutes: 80
 prerequisites:
-  - topics/data-structures/offline-tricks
-related:
+  - topics/data-structures/sqrt-decomposition
   - topics/foundations/patterns/sorting
-  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/data-structures/offline-tricks
+  - topics/foundations/patterns/two-pointers
+  - topics/data-structures/persistent-data-structures
   - topics/data-structures/dsu-rollback
+  - topics/graphs/euler-tour-subtree
+  - topics/data-structures/heaps-and-ordered-sets
+templates:
+  - templates/data-structures/mos-algorithm.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType technique. Correctness: the old page, template and solution were right; the old page gave the bound O((n + q) sqrt n) without proof and only the block size sqrt n. Template rewritten: block = max(1, n / sqrt(q)) (the optimum of q * B + n^2 / B, clamped so n < sqrt(q) does not divide by zero), snake order, extend before shrink (documented: shrinking first makes the window negative), process() returns the number of add/remove calls; 0-based inclusive [l, r] kept (the sqrt-decomposition convention), 1-based input read as l - 1, r - 1. mos-algorithm.test.cpp added (distinct count and the power statistic against recounting, window length checked at every output, counts never negative, the move bound at n = q = 2*10^5). powerfularray.cpp now uses the template (it was correct). Proofs added: correctness of the window loop (invariant: state = statistic of a[L..R], extend-first keeps L <= R + 1), the move bound q * B + n * ceil(n / B) + 2n with its optimum 2 n sqrt(q), the matching lower bound (sqrt(q) x sqrt(q) grid of queries, any two at L1 distance >= n / sqrt(q)), why the snake order only changes the constant. Measured: n = q = 2*10^5 random, 7.46*10^7 moves snake, 1.19*10^8 without snake, 7.83*10^7 Hilbert, 2.1*10^10 input order. Nothing removed (old fact -> new place): when Mo is right (static, offline, cheap add/remove, no monotone sweep) -> Use when + Do not use when; separate lane from Offline Tricks and the Distinct Values Queries compare point -> Do not use when + Connections + Check Yourself 6; signals / anti-cues -> Use when / Do not use when; problem model and the four moves -> The Idea; brute force -> Brute Force; why a one-key sweep sometimes fails -> Do not use when + Connections; the locality pivot -> The Idea; core invariant -> Why It Works; block order and snake order -> The Idea + Why It Works (now proved) + Special Cases; worked examples (distinct count, Powerful Array, when Mo loses to a sweep) -> template demo, motivating problem, Check Yourself 6; variant chooser (ordinary Mo, reopen Offline Tricks, Mo with updates, tree Mo) -> Variants (each now explained) + Variant Chooser; pseudocode -> The Template; implementation notes 1-5 (one boundary convention, symmetric add/remove, compression, long long, static only) -> Implementation + Common Mistakes 2, 4 + Special Cases; practice archetypes and follow-ups (Static Range Count Distinct, D-query, Powerful Array) -> Practice Ladder; references kept (CP-Algorithms, USACO Guide, OI Wiki labelled Chinese, Library Checker). Figure plan: overview yes (the queries of the example as points in Mo order, two blocks), step figures 5 (one per answered query, block 0 and the first of block 1), visualizer yes (viz/mos-algorithm/MoViz on the template's process() and the solution's add/remove), counterexample yes (alternating queries without sorting: measured 18 s). Kit: powerfularray (brute = map per query, 8 edge cases (3 new: 32-bit overflow at n = 3000, n < sqrt(t) block clamp, disjoint queries in one block), 4 max shapes (new: queries alternating between the ends), 0.40-0.73 s, 13-26 MB). Injected bugs: remove subtracts before decrementing -> edge 2, 4-8 and 86/100 seeds; answers written in sorted order -> edge 4-8 and 72/100; no l - 1 -> crash on edge 1, 3-8 and 98/100; 32-bit power -> edge 6; 32-bit count -> edge 6 only under -fsanitize=undefined (clang -O2 hid the overflow); block not clamped -> edge 7 only under -fsanitize=undefined (integer division by zero does not trap on ARM); shrink before extend -> NOT caught by the Powerful Array kit (the power update is algebraic, so a temporarily negative count cancels out), caught by the template test (count > 0 assertion); no sort -> 18 s and more on max shapes 0 and 3; block = n (sorted by r only) -> 7.8 s on max shape 0. VNOJ: dquery (from the VNOI Wiki sqrt decomposition and segment tree articles), verified: false. Open question: Powerful Array is rated 2200 so it sits in the Hard tier although it is the motivating problem; the Easy tier is D-query."
 ---
 
-Mo's algorithm is the right answer when:
+import MoFrame from '~/components/viz/mos-algorithm/MoFrame.svelte';
+import MoViz from '~/components/viz/mos-algorithm/MoViz.svelte';
+import { EXAMPLE, frames } from '~/components/viz/mos-algorithm/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- every query is over one static array
-- all queries are known before answering starts
-- maintaining the answer for the **current active range** is easy
-- but there is no clean one-directional sweep invariant
+export const f = frames();
 
-It is best learned as a **separate lane** from [Offline Tricks](../offline-tricks/), not as a tiny footnote under offline processing.
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-The repo's exact first route for this lane is:
-
-- starter -> [mos-algorithm.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/mos-algorithm.cpp)
-- flagship note -> [Powerful Array](../../../practice/ladders/data-structures/mos-algorithm/powerfularray/)
-- compare point -> [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/)
+Some range statistics have no prefix trick and no segment tree merge: "the sum of $K_s^2 \cdot s$ over the values $s$ of
+`a[l..r]`, where $K_s$ counts $s$". But they are easy to update when **one** element enters or leaves the range. **Mo's
+algorithm** keeps one window `[L, R]` with its statistic, and answers the queries offline in an order that makes the window move
+little: sorted by the block of `l`, then by `r`. With blocks of $n / \sqrt q$ elements the window moves $O(n \sqrt q)$ steps in total
+for all $q$ queries.
 
 ## At A Glance
 
-- **Use when:** static range queries can be maintained by adding or removing one endpoint in `O(1)` or `O(log n)`
-- **Core worldview:** reorder queries so the active interval changes gradually; keep one mutable data structure for exactly the current range
-- **Main tools:** block sort by left endpoint, alternating right-end order, symmetric `add(pos)` / `remove(pos)` updates
-- **Typical complexity:** `O((n + q) * sqrt(n) * cost_of_update)`
-- **Main trap:** choosing Mo when a simpler monotone sweep or tree structure already removes the hard part
+- **Use when:** many range queries `[l, r]` on one array that never changes, all known before you answer, and the answer of a window can be updated in $O(1)$ (or $O(\log n)$) when one element enters or leaves: counts of values, "how many values occur exactly `k` times", pairs of equal elements, $\sum f(K_s)$, XOR pairs with a prefix-XOR count.
+- **Do not use when:**
+  - the statistic has a prefix form or merges (sums, minima, gcd): [Prefix Sums](../../foundations/patterns/prefix-sums/), a [Segment Tree](../segment-tree/) or a [Sparse Table](../sparse-table/) answer each query in $O(1)$ or $O(\log n)$;
+  - one sweep over `r` with a Fenwick tree works (distinct values in a range): it is $O((n + q) \log n)$ ([Offline Tricks](../offline-tricks/));
+  - the queries must be answered online (each depends on the previous answer): a [persistent segment tree](../persistent-data-structures/) or a [wavelet tree](../wavelet-tree/);
+  - the array changes between queries: [Mo with updates](#mo-with-updates) works, but slower ($n^{5/3}$);
+  - removing an element is hard (the maximum of something): [Mo with rollback](#mo-with-rollback).
+- **Key idea:** split the positions into blocks of `B`; sort queries by `l / B`, then by `r` (decreasing in odd blocks); move the window from query to query, extending before shrinking. Inside one block, `L` moves at most `B` per query and `R` moves at most `n` in total, so there are at most $qB + n \cdot n / B$ moves; $B = n / \sqrt q$ makes it $2 n \sqrt q$.
+- **Complexity:** $O(n \sqrt q)$ add/remove calls plus $O(q \log q)$ for the sort; memory $O(n + q)$ plus the window state (a count array over the values). About $7.5 \cdot 10^7$ moves at $n = q = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [mos-algorithm.cpp](#the-template): `MoAlgorithm(n)`, `add_query(l, r, idx)`, `process(add, remove, output)` returns the number of moves. Positions 0-based, queries inclusive `[l, r]` (read 1-based input as `l − 1, r − 1`).
+- **Main trap:** `add` and `remove` that are not exact inverses, shrinking before extending, writing answers in sorted order instead of by query index, and 32-bit sums ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. recognise a statistic that fits Mo (cheap add and remove, no merge) and write its `add` and `remove`;
+  2. prove the window loop correct and the move bound $qB + n^2 / B$, and choose `B`;
+  3. solve the motivating problem and test it against a brute force;
+  4. (Going Deeper) use Hilbert order, Mo with updates, Mo on trees and Mo with rollback, and know when a sweep or a persistent structure is better.
 
-Strong contest signals:
+## Before You Start
 
-- "many static range queries over one array"
-- "online segment tree feels too heavy, but moving `L` or `R` by one is easy"
-- "the statistic depends on frequencies inside the current range"
-- "all answers can be postponed to the end"
+- **Sqrt decomposition** ([Sqrt Decomposition](../sqrt-decomposition/)): positions in blocks of size `B`, block of `i` = `i / B`, and the balance "B small vs n / B small" that makes $\sqrt n$ appear.
+- **Sorting with a comparator** ([Sorting](../../foundations/patterns/sorting/)): sort indices by a key, and keep the original index to write answers back.
+- **Two pointers** ([Two Pointers](../../foundations/patterns/two-pointers/)): a window `[L, R]` that grows and shrinks one element at a time.
+- **Count arrays:** `cnt[v]` = how many times `v` is in the window; values up to $10^6$ fit an array, larger ones are compressed first.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- one monotone key sweep already works -> [Offline Tricks](../offline-tricks/)
-- updates happen between queries -> ordinary Mo starter is not enough
-- the problem is subtree/path on a tree and you have not flattened or reduced it yet
-- add/remove of one element is still expensive or non-local
+1. With `B = 3`, which block holds position 7 (0-based)?
+2. A window `[2, 5]` must become `[4, 9]`. How many single-element moves does it take?
+3. The window holds `1 1 2`. Its counts are $K_1 = 2$, $K_2 = 1$. What happens to $K_1^2 \cdot 1$ when one more `1` enters?
 
-## Prerequisites
+<Hint title="Answers">
+1. Block `7 / 3 = 2` (positions 6, 7, 8).
+2. `L` moves 2 (remove positions 2 and 3), `R` moves 4 (add 6..9): 6 moves, $|L - l| + |R - r|$.
+3. It goes from $4$ to $9$: the sum grows by $(2 \cdot 2 + 1) \cdot 1 = 5$.
+</Hint>
 
-- [Offline Tricks](../offline-tricks/)
-- [Sorting](../../foundations/patterns/sorting/)
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/) only as a contrast for why online maintenance may be heavier than offline reordering
+**Key terms**
 
-Helpful compare points:
+- **window:** the current range `[L, R]`; its state (counts and the answer) always describes exactly `a[L..R]`.
+- **add(i) / remove(i):** put `a[i]` into / take it out of the window state; they must be exact inverses.
+- **move:** one call of `add` or `remove`; the cost of Mo is the number of moves times the cost of one move.
+- **block:** positions `[kB, (k+1)B − 1]`; a query belongs to the block of its `l`.
+- **Mo order:** queries sorted by block of `l`, then by `r`, increasing in even blocks and decreasing in odd ones (**snake order**).
+- **offline:** all queries are read first and answered in an order of our choice, then printed in input order.
 
-- [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/): offline right-endpoint sweep wins because the invariant is monotone
-- [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/): another offline lane where the hard part is not locality but time-interval rollback
+## Motivating Problem: Powerful Array
 
-## Problem Model And Notation
+> An array of positive integers $a_1, \dots, a_n$ is given. For a subarray $a_l..a_r$, let $K_s$ be the number of occurrences of
+> $s$ in it; its **power** is $\sum_s K_s \cdot K_s \cdot s$. Answer $t$ queries: the power of $a_l..a_r$.
+> Limits: $1 \le n, t \le 2 \cdot 10^5$, $1 \le a_i \le 10^6$, $1 \le l \le r \le n$.
 
-Assume one static array:
+This is Codeforces [86D Powerful Array](https://codeforces.com/problemset/problem/86/D) (rating 2200, time limit 5 s, memory 256 MB).
 
-$$
-a_0, a_1, \dots, a_{n-1}
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `3 2`<br />`1 2 1`<br />`1 2`<br />`1 3` | `3`<br />`6` |
+| `8 3`<br />`1 1 2 2 1 3 1 1`<br />`2 7`<br />`1 6`<br />`2 7` | `20`<br />`20`<br />`20` |
 
-and many queries:
+By hand, second sample: $a_2..a_7 =$ `1 2 2 1 3 1` has $K_1 = 3$, $K_2 = 2$, $K_3 = 1$, so the power is $9 \cdot 1 + 4 \cdot 2 + 1 \cdot 3 = 20$.
+A single query can reach $(2 \cdot 10^5)^2 \cdot 10^6 = 4 \cdot 10^{16}$: the answer needs 64 bits.
 
-$$
-[l_i, r_i]
-$$
-
-where the answer depends only on the contents of that subarray.
-
-Mo's algorithm does **not** build one precomputed structure per block.
-Instead it maintains one current active range:
-
-$$
-[L, R]
-$$
-
-and one mutable state that is always the exact answer data for that range.
-
-The only supported moves are:
-
-- extend left by one
-- extend right by one
-- shrink left by one
-- shrink right by one
-
-So the hidden contract is:
-
-```text
-if I already know the answer-state for [L, R],
-I can update it cheaply when one boundary moves by exactly one step
-```
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-For each query `[l, r]`, scan the whole interval and rebuild the statistic from scratch.
+For each query, count the values of `a[l..r]` and sum $K_s^2 s$: $O(r - l + 1)$ per query, $O(nq) = 4 \cdot 10^{10}$ at the limits. The
+[kit's brute force](#generate-tests-and-compare) does this with a map. Prefix sums do not help: the power of `[l, r]` is not a
+difference of two prefix values, because $K_s^2$ is not additive. A segment tree does not help either: two halves cannot be merged
+without their whole count tables.
 
-That costs:
+### The Idea: Move One Window, In A Good Order
 
-$$
-O\left(\sum (r_i - l_i + 1)\right)
-$$
+1. **One element changes the answer by a formula.** If `s` has count $k$ in the window, adding one more `s` changes
+   $k^2 s$ to $(k + 1)^2 s$: the power grows by $(2k + 1) s$. Removing one `s` with count $k$ lowers it by $(2k − 1) s$. So with a count
+   array, `add` and `remove` are $O(1)$.
+2. **Move the window from query to query.** Going from `[L, R]` to `[l, r]` costs $|L − l| + |R − r|$ moves. Answered in input order,
+   this can be $n$ per query: $nq$ again.
+3. **Sort the queries so the window moves little.** Cut the positions into blocks of `B`. Sort the queries by the block of `l`, and
+   inside a block by `r`. Inside one block, `l` jumps at most `B` per query, and `r` only goes one way: at most `n` in total. Over all
+   blocks that is at most $qB + (n / B) \cdot n$ moves; with $B = n / \sqrt q$ both terms are $n \sqrt q$
+   ([proof](#invariant-of-the-order-the-move-bound)).
+4. **Snake order** (odd blocks sort `r` decreasing) saves the trip of `R` back to the left between two blocks.
 
-which becomes too slow once both `n` and `q` are large.
+Here are the six queries of the worked example as points (`l` to the right, `r` downwards), joined in the order Mo answers them. With
+$n = 8$, $q = 6$ the block size is $\lfloor 8 / \sqrt 6 \rfloor = 3$:
 
-### Why A One-Key Sweep Sometimes Fails
+<MoFrame input={EXAMPLE} step={f.sorted} lang="en" />
 
-In [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/), sorting by right endpoint works because the maintained state has a monotone meaning:
+What to notice: the four queries with `l` in block 0 (positions 0–2) come first, with `r` growing; then the two of block 1, with `r`
+shrinking. The window moves 18 times in this order, 37 times in input order.
 
-```text
-all positions up to r have already been seen
+### How Far It Scales
+
+- **Brute force:** $\sum (r - l + 1)$, up to $nq = 4 \cdot 10^{10}$.
+- **Mo, bound:** at most $qB + n \lceil n / B \rceil + 2n$ moves; with $n = q = 2 \cdot 10^5$, $B = 447$: about $1.8 \cdot 10^8$.
+- **Mo, measured** on random queries at $n = q = 2 \cdot 10^5$: $7.46 \cdot 10^7$ moves with snake order, $1.19 \cdot 10^8$ without it,
+  $2.1 \cdot 10^{10}$ in input order.
+- **Per move:** one array access in `cnt` (4 MB of `int` or 8 MB of `long long` for values up to $10^6$), random access: cache misses
+  dominate.
+- **Time measured** on the kit's max tests (`-O2`): 0.40–0.73 s (limit 5 s), 13–26 MB.
+
+| n = q | brute force, $nq$ | Mo, $2 n \sqrt q$ (bound) | 1 s? |
+| --- | --- | --- | --- |
+| 10⁴ | 10⁸ | 2·10⁶ | yes |
+| 10⁵ | 10¹⁰ | 6.3·10⁷ | yes |
+| 2·10⁵ | 4·10¹⁰ | 1.8·10⁸ (measured 7.5·10⁷ moves, 0.4–0.7 s) | yes |
+| 10⁶ | 10¹² | 2·10⁹ | no, unless $O(1)$ moves are very cheap and the limit is large |
+
+## Worked Example, Step By Step
+
+The array is the second sample, `1 1 2 2 1 3 1 1`, now 0-based (positions 0..7), with six queries:
+`#0 [1, 6]`, `#1 [0, 5]`, `#2 [4, 7]`, `#3 [2, 3]`, `#4 [5, 6]`, `#5 [0, 2]`. Block size 3, Mo order `#5, #3, #1, #0, #2, #4`.
+
+### Part 1: The First Query Builds The Window
+
+<MoFrame input={EXAMPLE} step={f.first} lang="en" />
+
+The window starts empty (`L = 0`, `R = −1`). For `#5 [0, 2]` only `R` moves: add positions 0, 1, 2 (`1 1 2`). The power is
+$2^2 \cdot 1 + 1^2 \cdot 2 = 6$. Three moves.
+
+### Part 2: Extend Right, Then Shrink Left
+
+<MoFrame input={EXAMPLE} step={f.second} lang="en" />
+
+`#3 [2, 3]`: add position 3 (another `2`, power $+ (2 \cdot 1 + 1) \cdot 2 = 6$), then remove positions 0 and 1 (two `1`s, power
+$- 3 - 1$). The window `2 2` has power 8. Three moves.
+
+### Part 3: Extend On Both Sides
+
+<MoFrame input={EXAMPLE} step={f.third} lang="en" />
+
+`#1 [0, 5]`: `L` goes left from 2 to 0 (add positions 1, 0), `R` goes right from 3 to 5 (add 4, 5). The window `1 1 2 2 1 3` has
+$K_1 = 3, K_2 = 2, K_3 = 1$: power 20. Four moves.
+
+### Part 4: The Last Query Of Block 0
+
+<MoFrame input={EXAMPLE} step={f.fourth} lang="en" />
+
+`#0 [1, 6]`: add position 6, remove position 0: power 20 (the sample's answer for `2 7`). Two moves. In block 0 the right end went
+2 → 3 → 5 → 6, only forwards.
+
+### Part 5: Block 1, Right End Going Down
+
+<MoFrame input={EXAMPLE} step={f.block1} lang="en" />
+
+`#2 [4, 7]` is in block 1: add position 7, remove 1, 2, 3: `1 3 1 1`, power $9 + 3 = 12$. Four moves. In block 1 the queries are sorted
+by `r` **decreasing**, so the next one, `#4 [5, 6]`, only shrinks: remove 4 and 7, power 4. Total: 18 moves for six queries; the
+answers in input order are `20 20 12 8 4 6`.
+
+## Guided Exercise
+
+The player runs `process` of the template with the `add` and `remove` of the Powerful Array solution on an array of up to 12 values
+(1 to 9) and up to 6 queries, 0-based.
+
+<MoViz client:visible lang="en" />
+
+1. Before stepping, compute the block size and the Mo order of the example yourself.
+2. Change the queries to `0 7; 0 0; 0 7; 0 0`. How many moves does Mo make, and why does sorting help?
+3. In the example, which query makes `L` move left? Can `L` ever move left by more than the block size (except when entering a new block)?
+4. Try `a = 5 5 5 5 5 5`, queries `0 5; 2 3`. Predict both answers before running.
+5. Press "Random" a few times and compare the "moves" counter with the input-order count printed in the second step.
+
+<Hint title="Check 1">
+$B = \lfloor 8 / \sqrt 6 \rfloor = \lfloor 3.27 \rfloor = 3$. Blocks of `l`: `#0` 0, `#1` 0, `#2` 1, `#3` 0, `#4` 1, `#5` 0. Block 0 by `r` increasing: `#5 (2), #3 (3), #1 (5), #0 (6)`; block 1 by `r` decreasing: `#2 (7), #4 (6)`.
+</Hint>
+
+<Hint title="Check 2">
+All four are in block 0; sorted by `r`: `[0, 0], [0, 0], [0, 7], [0, 7]`: 1 + 0 + 7 + 0 = 8 moves. In input order the window would go back and forth: 8 + 7 + 7 + 7 = 29.
+</Hint>
+
+<Hint title="Check 3">
+`#1 [0, 5]` after `#3 [2, 3]`: `L` goes from 2 to 0. Inside one block `l` stays in a range of `B` positions, so `L` moves at most `B − 1` per query there; only the step into the next block can move it further (at most `2B`).
+</Hint>
+
+<Hint title="Check 4">
+$K_5 = 6$: $36 \cdot 5 = 180$; $K_5 = 2$: $4 \cdot 5 = 20$.
+</Hint>
+
+<Hint title="Check 5">
+On small random inputs Mo usually needs fewer moves, but not always: with 3–6 queries the input order is sometimes as good. The gain is asymptotic: $n \sqrt q$ against $nq$.
+</Hint>
+
+## Why It Works
+
+Two separate facts: the answers are right whatever the order (the window invariant), and the order makes the number of moves small.
+
+### Invariant Of The Window
+
+**Claim.** Before and after every `add` or `remove`, the state (counts and power) is exactly the statistic of `a[L..R]`, and
+$L \le R + 1$. When `output(idx)` runs, `[L, R]` equals the query's `[l, r]`.
+
+Start: `L = 0`, `R = −1`, empty state, the empty window. `add(--L)` puts `a[L]` into the state exactly when `L` decreases, so the state
+describes the new window; the same for `add(++R)`, `remove(L++)`, `remove(R--)`, because `add` and `remove` are exact inverses. The
+loops extend first: after them $L \le l$ and $R \ge r$, so the window contains `[l, r]` and is not empty; then the shrink loops stop at
+exactly `l` and `r`, and $L \le R + 1$ holds throughout because $l \le r$. The four `while` conditions are exhausted, so $L = l$ and
+$R = r$. ∎
+
+### Invariant Of The Order: The Move Bound
+
+**Claim.** With blocks of `B` and queries sorted by `(l / B, r)`, the window makes at most $qB + n \lceil n / B \rceil + 2n$ moves. With
+$B = n / \sqrt q$ this is at most about $2 n \sqrt q + 2n$.
+
+*Left end.* Two consecutive queries in the same block have `l` in the same `B` positions: at most $B - 1$ moves each, $q (B - 1)$ in
+total. Going from one block to the next, `l` moves at most `2B` forward; over all blocks, at most $2n$.
+
+*Right end.* Inside one block, `r` is sorted, so `R` moves monotonically: at most `n` per block. Between blocks it moves at most `n`
+once. There are $\lceil n / B \rceil$ blocks: at most about $n \lceil n / B \rceil + n$ moves. (Snake order makes the jump between
+blocks short, which saves up to half of this in practice; the bound does not change.)
+
+*Choice of `B`.* $qB + n^2 / B$ is smallest when $qB = n^2 / B$, at $B = n / \sqrt q$, where it is $2 n \sqrt q$. With $q \approx n$ this is
+$B \approx \sqrt n$ and $2 n \sqrt n$: the classical $O((n + q) \sqrt n)$. ∎
+
+### No Order Is Much Better
+
+**Claim.** For some inputs every order of the queries needs at least about $n \sqrt q$ moves, so Mo's order is optimal up to a
+constant factor.
+
+Take $q = k^2$ queries on a grid: $l = i \cdot n / (2k)$, $r = n/2 + j \cdot n / (2k)$ for $0 \le i, j < k$. Any two different queries
+differ by at least $n / (2k)$ in `l` or in `r`, and going from one to the other costs $|l - l'| + |r - r'| \ge n / (2k)$. Whatever the
+order, there are $q - 1$ transitions: at least $(q - 1) \cdot n / (2 \sqrt q) \approx n \sqrt q / 2$ moves. ∎
+
+### Counterexample: Answering In Input Order
+
+Without the sort, queries alternating between `[1, 2]` and `[n − 1, n]` move the window about `n` per query: $n q = 4 \cdot 10^{10}$
+moves. Kit max shape 3 is exactly this input; the solution without its `sort` call ran more than 20 s (the sorted one: 0.4 s). Random
+queries are not much better: 18 s on max shape 0. A block size of `n` (one block, so the queries are sorted by `r` only) took 7.8 s on
+max shape 0, because `L` jumps across the array between queries.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `MoAlgorithm(n)` | $O(1)$ | `n ≥ 1` |
+| `add_query(l, r, idx)` | $O(1)$ | `0 ≤ l ≤ r < n`, `idx` = the position of the answer |
+| `process(add, remove, output)` | $O(q \log q)$ sort + $O(n \sqrt q)$ calls of `add` / `remove` | `add(i)` / `remove(i)` exact inverses; `output(idx)` reads the current answer |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/mos-algorithm.cpp" mark="38-42,45-51" />
+
+The marked lines are the whole idea. The block size is $n / \sqrt q$, at least 1. The comparator sorts by block of `l`, then by `r`,
+reversed in odd blocks. The loop extends the window first and shrinks it after, so it is never negative, and calls `output` with the
+query's original index. The demo in `main` counts distinct values (`add` increments the count of `a[i]` and counts a new value when it
+becomes 1). Positions are 0-based and queries inclusive, as in [sqrt decomposition](../sqrt-decomposition/); a 1-based judge input is
+passed as `l − 1, r − 1`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/mos-algorithm/powerfularray.cpp" mark="64,69-71" />
+
+The marked lines are all that is specific to Powerful Array: the conversion to 0-based, and `add` / `remove` with the change
+$\pm (2k + 1) s$, where `k` is the count before adding or after removing. `cnt` and the power are `long long`. Measured: 0.40–0.73 s and
+13–26 MB on the kit's max tests.
+
+## Common Mistakes
+
+Each mistake comes with an input in the Codeforces format.
+
+**1. `add` and `remove` that are not inverses.** Subtracting before decrementing uses the count before removal:
+
+```cpp
+auto remove = [&](int i) { power -= (2 * cnt[a[i]] + 1) * a[i]; --cnt[a[i]]; };  // WRONG: subtract (2k - 1) s
 ```
 
-But many range-query statistics do **not** admit such a monotone frontier.
+Test: sample 2; expected `20 20 20`, this prints `18 20 18`. Kit edge cases 2, 4, 5, 6, 7, 8 and 86 of 100 small seeds fail.
 
-For example:
+**2. Writing answers in sorted order.** `ans[pos++] = power` instead of `ans[idx] = power` prints the answers in Mo order. Test: input
+`5 3` / `5 1 4 2 3` / `1 5` / `4 4` / `1 1`; expected `15 2 5`, this prints `5 15 2`. Kit edge cases 4–8 and 72 of 100 seeds fail.
 
-- frequency-based scores
-- mode-like statistics
-- values that depend on both ends in a genuinely local way
+**3. Forgetting `l − 1, r − 1`.** The template is 0-based; the input is 1-based. `r = n` then reads past the array. Test: sample 1
+crashes (with sanitizers) or prints garbage.
 
-Then there is no natural "all events up to key `K` are active" interpretation.
+**4. 32-bit arithmetic.** A power or a count in `int`: `(2k + 1) s` reaches $4 \cdot 10^{11}$ and the power $4 \cdot 10^{16}$. Test: kit edge
+case 6 (3000 copies of $10^6$, query `[1, 3000]`, expected $9 \cdot 10^{12}$). An `int` power fails it; an `int` count was caught only
+with `-fsanitize=undefined`, because the compiler did the multiplication in 64 bits by accident.
 
-### The Locality Pivot
+**5. Shrinking before extending.** Calling `remove(cur_l++)` before `add(++cur_r)` can make `L > R + 1`: elements outside the window
+are removed, and counts go to −1 before the `add` brings them back. A state that is a sum of $g(\text{count})$ updated by differences
+(the power, a distinct count) still ends right, because the changes cancel, so the Powerful Array kit **does not catch it**. Anything
+indexed by a count breaks: a count-of-counts array `cc[cnt[x]]` (for "how many values occur at least `k` times") is written at index
+−1. Test: `a = 1 2 3`, queries `[0, 0]` then `[2, 2]` (0-based, block size 2): after the first query, `remove(0)` then `remove(1)` runs on
+a window that does not contain position 1. The template test catches it with an assertion `cnt > 0` in `remove`.
 
-Instead of forcing a monotone sweep, Mo says:
+**6. Block size 0.** `n / sqrt(q)` rounds to 0 when $n < \sqrt q$ (kit edge case 7: `n = 2`, `t = 10`), and `l / block` divides by zero.
+On x86 that crashes; on ARM integer division by zero returns 0 and nothing shows, so only `-fsanitize=undefined` caught it. Clamp with
+`max(1, …)`.
 
-1. keep one exact answer-state for the current range
-2. reorder the queries so consecutive ranges are close
-3. pay only for the total movement of the two boundaries
+## Generate Tests And Compare
 
-So the hard question becomes:
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to Mo's algorithm.
 
-```text
-can I write add(pos) and remove(pos) correctly?
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Powerful Array (motivating) | count every query's values in a map, $O(n \log n)$ per query | 8 |
+
+<CodeFromFile path="solutions/data-structures/mos-algorithm/powerfularray.gen.cpp" mark="10-18" />
+
+The marked lines are the edge list: both samples, `n = 1`, all values $10^6$ with repeated full queries, distinct values with nested
+queries, the 32-bit overflow case, $n < \sqrt t$ (block size clamp), and disjoint queries inside one block. Small inputs have
+$n, t \le 12$ with values from `1..3`, `1..10` or up to $10^6$. Max inputs have $n = t = 2 \cdot 10^5$: random values and ranges, values
+`1..20`, all values $10^6$ with near-full queries (answers near $4 \cdot 10^{16}$), and queries alternating between the two ends.
+
+<CodeFromFile path="solutions/data-structures/mos-algorithm/powerfularray.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh powerfularray 500` in `solutions/data-structures/mos-algorithm` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/mos-algorithm --max 4` from the repo root. The template has its own test,
+`mos-algorithm.test.cpp`: distinct count and power against recounting, the window length checked at every `output`, counts never
+negative, and the move bound at $n = q = 2 \cdot 10^5$.
+
+**What the kit caught.** With bugs injected on purpose: a wrong `remove` (mistake 1) failed on edge cases 2, 4–8 and 86 of 100 small
+seeds; answers in sorted order (mistake 2) on edge cases 4–8 and 72 seeds; no `l − 1` (mistake 3) crashed on edge cases 1, 3–8 and 98
+seeds; an `int` power (mistake 4) on edge case 6; no sorting took 18 s and more on max shapes 0 and 3. Three bugs needed more: an `int`
+count and an unclamped block size (mistake 6) were caught only under `-fsanitize=undefined` (the repo's runner uses it), and shrinking
+first (mistake 5) only by the template test.
+
+**When a test fails,** print the queries in Mo order with the window and the power after each one, next to the brute force answer of
+that query. If the first wrong answer comes right after a shrink, check `remove`; if every answer is right but in the wrong lines,
+check the index written in `output`.
+
+**Edge-case checklist for Mo's algorithm:**
+
+- `n = 1`; one query; many identical queries; queries `[i, i]`;
+- $n < \sqrt q$ (block size rounds to 0);
+- consecutive queries that do not overlap, to the right and to the left of the window;
+- answers that need 64 bits;
+- values at the top of the range (count array size) and, if compressed, many distinct values;
+- adversarial order: queries alternating between the two ends (checks that the sort is used).
+
+The generator covers every item.
+
+## Going Deeper
+
+Everything above is the core: the window, the order, the proofs, the template and its tests. This layer is the reference: other
+orders (Hilbert), Mo with point updates, Mo on tree paths and subtrees, Mo with rollback for statistics that cannot be removed, and how
+Mo compares with sweeps and persistent structures.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Hilbert Order
+
+Mo's order is a path through the points `(l, r)`. Sorting the queries by their index on a **Hilbert curve** (a space-filling curve
+over a $2^k \times 2^k$ grid) gives another short path, $O(n \sqrt q)$ as well, with no block size to choose:
+
+```cpp
+// Index of (x, y) on the Hilbert curve of a 2^pow x 2^pow grid (pow = 18 covers n <= 262144).
+long long hilbert_order(int x, int y, int pow, int rotate) {
+    if (pow == 0) return 0;
+    int hpow = 1 << (pow - 1);
+    int seg = (x < hpow) ? ((y < hpow) ? 0 : 3) : ((y < hpow) ? 1 : 2);
+    seg = (seg + rotate) & 3;
+    const int rotate_delta[4] = {3, 0, 0, 1};
+    int nx = x & (x ^ hpow), ny = y & (y ^ hpow);
+    int nrot = (rotate + rotate_delta[seg]) & 3;
+    long long sub = 1LL << (2 * pow - 2);
+    long long ans = seg * sub, add = hilbert_order(nx, ny, pow - 1, nrot);
+    return ans + ((seg == 1 || seg == 2) ? add : sub - add - 1);
+}
+// sort queries by hilbert_order(l, r, 18, 0)
 ```
 
-If yes, query ordering becomes the outer optimization layer.
+Measured on uniform random queries at $n = 2 \cdot 10^5$: with $q = 2 \cdot 10^5$, snake order $7.46 \cdot 10^7$ moves, Hilbert
+$7.83 \cdot 10^7$; with $q = 5 \cdot 10^4$, snake with $B = n / \sqrt q$ $3.74 \cdot 10^7$, snake with $B = \sqrt n$ $5.20 \cdot 10^7$,
+Hilbert $3.93 \cdot 10^7$. So Hilbert order is about as good as the best block size without having to pick it, and clearly better than
+a block size left at $\sqrt n$ when `q` is much smaller than `n`; on uniform queries it did not beat a well-chosen snake order.
 
-## Core Invariant And Why It Works
+### Mo With Updates
 
-For the current window `[L, R]`, the maintained data structure must satisfy:
+If point assignments `a[p] = x` come between the queries, add a third coordinate, **time** `t` = the number of updates before the
+query. The state is `(L, R, T)`; moving `T` applies or undoes one update (if `p` is inside the window, remove the old value and add the
+new one). Sort by `(l / B, r / B, t)` with $B \approx n^{2/3}$: `L` and `R` move $O(qB)$, `T` moves $O(u)$ per pair of blocks, and there
+are $(n / B)^2$ pairs, for $O(q n^{2/3} + u n^{2/3})$, about $n^{5/3}$ when everything is $\Theta(n)$. CF 940F *Machine Learning* is the
+standard exercise.
 
-```text
-it represents exactly the statistic of a[L..R]
+### Mo On Trees
+
+**Subtree queries** become ranges after an [Euler tour](../../graphs/euler-tour-subtree/): subtree of `v` = `[tin[v], tout[v]]`; then it is
+plain Mo (CF 375D *Tree and Queries*, though DSU on tree also works). **Path queries** use the tour that writes each vertex twice (at
+entry and exit, length `2n`): for a path `u – v` with `tin[u] ≤ tin[v]`, the range `[out[u], in[v]]` (or `[in[u], in[v]]` when `u` is an
+ancestor of `v`) contains exactly the path vertices once and every other vertex twice or not at all, except the [LCA](../../graphs/lca/),
+which is added separately. Each position **toggles** its vertex (in if it was out, out if it was in). SPOJ COT2 (distinct colors on a
+path) is the classic.
+
+### Mo With Rollback
+
+Some statistics can be added but not removed (a maximum, "the largest $K_s \cdot s$"). Process the queries block by block of `l`: for
+block `b`, keep `L` at the start of the next block and only extend `R` to the right (adds only, since `r` is sorted increasingly); for
+each query, extend `L` leftwards into block `b`, read the answer, then **roll back** those left extensions to a saved state. Queries
+inside one block are done by brute force. Moves stay $O(n \sqrt q)$, and the state only needs `add` plus a snapshot / undo stack, as in
+[DSU Rollback](../dsu-rollback/). AtCoder JOISC 2014 *Historical Research* (`max K_s · s`) is the classic.
+
+### Variant Chooser
+
+| Situation | Tool | Section |
+| --- | --- | --- |
+| static array, offline, cheap add and remove | plain Mo | [The Template](#the-template) |
+| a block size is hard to choose (q much smaller than n) | Hilbert order or $B = n / \sqrt q$ | [Hilbert Order](#hilbert-order) |
+| point updates between the queries | Mo with updates, $B = n^{2/3}$ | [Mo With Updates](#mo-with-updates) |
+| subtree or path queries on a tree | Euler tour + Mo (toggle + LCA for paths) | [Mo On Trees](#mo-on-trees) |
+| the statistic can be added but not removed | Mo with rollback | [Mo With Rollback](#mo-with-rollback) |
+| the statistic merges or has a prefix form | segment tree / prefix sums, no Mo | [Do not use when](#at-a-glance) |
+| online queries | persistent segment tree, wavelet tree | [Persistent Data Structures](../persistent-data-structures/) |
+
+## Special Cases And Optimisations
+
+- **Block size.** $B = n / \sqrt q$ is right for the bound; constants matter little. With $q = 10^6$ and $n = 2 \cdot 10^5$, $B = \sqrt n$
+  made $1.94 \cdot 10^8$ moves against $1.67 \cdot 10^8$ for $n / \sqrt q$.
+- **Snake order** saved 37% of the moves on random queries ($1.19 \cdot 10^8$ → $7.46 \cdot 10^7$) and costs one line.
+- **Compression.** If values exceed about $10^7$ or are negative, compress them first (sort, `lower_bound`); the count array then has
+  size `n`.
+- **Cheap moves first.** Mo runs $10^8$ moves: keep `add` and `remove` branch-free and the state in flat arrays; a `std::map` per move
+  is too slow.
+- **Statistics with a log factor.** If one move costs $O(\log n)$ (a Fenwick tree over values, for "how many values in the window are
+  ≤ x"), the total is $O(n \sqrt q \log n)$: often too slow at $2 \cdot 10^5$. Then either balance with $B = n / \sqrt{q \log n}$ or answer
+  the "≤ x" part with sqrt blocks over values ($O(1)$ update, $O(\sqrt n)$ query).
+- **Reading input.** With $4 \cdot 10^5$ numbers to read and answers to print, fast I/O and one output string matter more than the order.
+
+## Connections And History
+
+- **Sqrt decomposition** ([Sqrt Decomposition](../sqrt-decomposition/)): the same "blocks of $\sqrt n$" balance, applied to the order
+  of queries instead of the array.
+- **Offline sweeps** ([Offline Tricks](../offline-tricks/)): when the statistic has a "last occurrence" form, one sweep over `r` with a
+  Fenwick tree is $O((n + q) \log n)$ and beats Mo (CSES *Distinct Values Queries*). Mo is the tool when no such monotone sweep exists.
+- **Two pointers** ([Two Pointers](../../foundations/patterns/two-pointers/)): Mo is two pointers whose targets are given, not
+  discovered; the order is what makes the total small.
+- **Persistent structures** ([Persistent Data Structures](../persistent-data-structures/)): the online alternative for distinct counts and
+  k-th smallest; more memory, no reordering.
+- **DSU on tree / small to large** ([DSU On Tree](../dsu-on-tree/)): for subtree statistics it is usually simpler than Mo on an Euler
+  tour.
+- **The traveling salesman view.** Ordering the queries is a short path through points in the $L_1$ metric; the block order and the
+  Hilbert order are two classical heuristics with the $n \sqrt q$ guarantee, and the [grid argument](#no-order-is-much-better) shows the
+  guarantee cannot be improved in general. CF 576C *Points on Plane* asks for exactly such a path.
+- **History.** The technique is named after Mo Tao (莫涛), a Chinese competitive programmer who popularised it; Mo with updates, Mo on
+  trees and Mo with rollback were developed in the same community.
+
+## Check Yourself
+
+1. $n = 10^5$, $q = 10^4$. Which block size does the template choose, and what is the move bound?
+
+<Hint title="Answer">
+$B = \lfloor 10^5 / 100 \rfloor = 1000$. Bound $qB + n \cdot n / B = 10^7 + 10^7 = 2 \cdot 10^7$ moves (plus $2n$). With $B = \sqrt n \approx 316$ it would be $3.2 \cdot 10^6 + 3.2 \cdot 10^7$, about 1.7 times more.
+</Hint>
+
+2. **Find the bug.** A solution sorts the queries by `(l / B, r)` and keeps the answers in a vector in that sorted order, then prints the
+vector. Sample 2 of Powerful Array passes. Why, and which input breaks it?
+
+<Hint title="Answer">
+All three answers of sample 2 are 20, so any order prints the same lines. Sample 1 (`[1, 2]` → 3, `[1, 3]` → 6) is already sorted. Any input whose Mo order differs from the input order with different answers breaks it: `5 3` / `5 1 4 2 3` / `1 5` / `4 4` / `1 1`.
+</Hint>
+
+3. **Is the invariant still valid?** A solution writes the four loops as: shrink left, shrink right, extend left, extend right. Is the
+window still right when `output` runs?
+
+<Hint title="Answer">
+At the end `L = l` and `R = r`, but in between the window can become "negative" (`L > R + 1`): `remove` is called on elements that are not in the window and counts go to −1. A sum of $g(\text{count})$ updated by differences still ends right because the changes cancel (the power, a distinct count), but a count-of-counts array is indexed at −1 and any `cnt > 0` check fails. Extend first.
+</Hint>
+
+4. Why does the bound not depend on how the queries are spread inside a block?
+
+<Hint title="Answer">
+Inside a block, `L` moves at most `B` per query whatever the `l`s are, and `R` moves monotonically, at most `n` in total. Only the number of queries and the number of blocks enter the bound.
+</Hint>
+
+5. (Going Deeper) In Mo with updates, why is the block size $n^{2/3}$ and not $\sqrt n$?
+
+<Hint title="Answer">
+`T` moves up to `u` for each pair of blocks of `(l, r)`, and there are $(n / B)^2$ pairs: $u n^2 / B^2$ time moves. `L` and `R` move $O(qB)$. Balancing $qB$ with $n^3 / B^2$ (all sizes $\Theta(n)$) gives $B = n^{2/3}$ and $n^{5/3}$ in total; $B = \sqrt n$ would make the time moves $n^2$.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Static array; many queries "sum of `a[l..r]`".
+   - (b) Static array; many queries "number of distinct values in `a[l..r]`", offline.
+   - (c) Static array; many queries "sum over values of $K_s^2 s$ in `a[l..r]`".
+   - (d) Static array; queries "number of distinct values in `a[l..r]`", each depending on the previous answer.
+   - (e) Static array; queries "the largest $K_s \cdot s$ in `a[l..r]`", offline.
+   - (f) Array with point updates; queries "number of values occurring exactly twice in `a[l..r]`".
+
+<Hint title="Answer">
+(a) [prefix sums](../../foundations/patterns/prefix-sums/). (b) a sweep over `r` with a Fenwick tree ([Offline Tricks](../offline-tricks/)); Mo works too, slower. (c) Mo (this page). (d) a [persistent segment tree](../persistent-data-structures/) (online). (e) [Mo with rollback](#mo-with-rollback). (f) [Mo with updates](#mo-with-updates).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'SPOJ', name: 'DQUERY - D-query', url: 'https://www.spoj.com/problems/DQUERY/', note: 'number of distinct values in a range: the template demo as it is (The Template); also solvable by a sweep' },
+		{ judge: 'VNOJ', name: 'DQUERY - D-query', url: 'https://oj.vnoi.info/problem/dquery', verified: false, note: 'the VNOJ copy of D-query, listed by the VNOI Wiki sqrt decomposition and segment tree articles (summary not checked against the statement)' },
+		{ judge: 'CSES', name: 'Distinct Values Queries', url: 'https://cses.fi/problemset/task/1734', note: 'the same statistic with n, q = 2·10^5: Mo passes, but compare with the sweep of Offline Tricks (Connections)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '220B - Little Elephant and Array', url: 'https://codeforces.com/problemset/problem/220/B', rating: 1800, note: 'count values x occurring exactly x times: add and remove update one counter (The Idea)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '86D - Powerful array', url: 'https://codeforces.com/problemset/problem/86/D', rating: 2200, note: 'the motivating problem, solved in full above' },
+		{ judge: 'Codeforces', name: '617E - XOR and Favorite Number', url: 'https://codeforces.com/problemset/problem/617/E', rating: 2200, note: 'pairs of prefix XORs equal to x ^ k: Mo over the prefix array with counts' },
+		{ judge: 'Codeforces', name: '576C - Points on Plane', url: 'https://codeforces.com/problemset/problem/576/C', rating: 2100, note: 'a short path through 10^6 points: exactly the block snake order (Connections And History)' },
+		{ judge: 'Codeforces', name: '375D - Tree and Queries', url: 'https://codeforces.com/problemset/problem/375/D', rating: 2400, note: 'subtree queries "colors with count ≥ k": Euler tour + Mo, with a count of counts (Mo On Trees)' },
+		{ judge: 'Codeforces', name: '1000F - One Occurrence', url: 'https://codeforces.com/problemset/problem/1000/F', rating: 2400, note: 'any value occurring exactly once: Mo with sqrt blocks over values for O(1) moves (Special Cases)' },
+		{ judge: 'Codeforces', name: '940F - Machine Learning', url: 'https://codeforces.com/problemset/problem/940/F', rating: 2600, note: 'mex of the counts with point updates: Mo with updates (Mo With Updates)' },
+		{ judge: 'SPOJ', name: 'COT2 - Count on a tree II', url: 'https://www.spoj.com/problems/COT2/', note: 'distinct colors on a tree path: the double Euler tour with toggles and the LCA (Mo On Trees)' },
+		{ judge: 'AtCoder', name: 'JOISC 2014 C - Historical Research', url: 'https://atcoder.jp/contests/joisc2014/tasks/joisc2014_c', note: 'the largest K_s · s in a range: add-only, Mo with rollback (Mo With Rollback)' },
+	]}
+/>
+
+For *Little Elephant and Array*:
+
+<Hint n={1}>
+Only values `x ≤ n` can occur `x` times; ignore larger ones. Keep `cnt[x]` and the number of values with `cnt[x] == x`.
+</Hint>
+
+<Hint n={2}>
+In `add`, before incrementing, if `cnt[x] == x` the value stops counting; after incrementing, if `cnt[x] == x` it starts. `remove` is the same with a decrement.
+</Hint>
+
+For *XOR and Favorite Number*:
+
+<Hint n={1}>
+With prefix XORs `p`, `a[i..j]` has XOR `k` when `p[j] ^ p[i−1] = k`. A query `[l, r]` counts pairs `l − 1 ≤ i < j ≤ r` of the prefix array.
+</Hint>
+
+<Hint n={2}>
+Run Mo on the prefix array with ranges `[l − 1, r]`; adding `p[j]` adds `cnt[p[j] ^ k]` pairs (careful with the order of incrementing when `k = 0`).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Mo's algorithm: contest checklist">
+
+**Key takeaways:**
+
+- One window `[L, R]` with the exact state of `a[L..R]`; `add` / `remove` one element, exact inverses.
+- Sort by `(l / B, r)`, `r` decreasing in odd blocks; $B = n / \sqrt q$, at least 1.
+- Moves $\le qB + n^2 / B$, so $O(n \sqrt q)$; no order beats that in the worst case.
+- Extend first, shrink after; write the answer at the query's own index.
+
+**Recognition cues:** static array, offline queries, "count of values", "occurs exactly k times", "sum of f(count)", no merge of two halves.
+
+**Core to know by heart:**
+
+```cpp
+sort(qs.begin(), qs.end(), [&](const Q &a, const Q &b) {
+    if (a.l / B != b.l / B) return a.l / B < b.l / B;
+    return (a.l / B & 1) ? a.r > b.r : a.r < b.r;
+});
+for (auto &q : qs) {
+    while (L > q.l) add(--L);
+    while (R < q.r) add(++R);
+    while (L < q.l) remove(L++);
+    while (R > q.r) remove(R--);
+    ans[q.idx] = cur;
+}
 ```
 
-Nothing weaker is enough.
+**Before submitting:**
 
-When transitioning from one query to the next, we repeatedly move one endpoint:
+- `add` / `remove` inverses ([mistake 1](#common-mistakes)); `ans[idx]` ([mistake 2](#common-mistakes)); `l − 1, r − 1` ([mistake 3](#common-mistakes));
+- 64-bit state ([mistake 4](#common-mistakes)); extend first ([mistake 5](#common-mistakes)); `max(1, …)` block ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-```text
-while L > q.l: add(--L)
-while R < q.r: add(++R)
-while L < q.l: remove(L++)
-while R > q.r: remove(R--)
-```
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ with $O(1)$ moves → about $10^8$ moves, under 1 s; $O(\log n)$ moves → $10^9$, too slow unless the limit is several seconds.
 
-After those loops finish, the active range is exactly the target query range, so the current state is the answer-state for that query.
+</Aside>
 
-That is the whole correctness argument.
+<TeacherNote>
+**45-minute lesson.**
 
-The special ordering matters only because it keeps the total number of moves manageable.
+1. (5 min) The power of a range by hand; why prefix sums and a segment tree do not work.
+2. (10 min) `add` / `remove` for the power: $(2k + 1)s$; the window loop on the board.
+3. (10 min) The order: plot the queries as points, draw the block order and the snake; the player on the example.
+4. (10 min) The bound $qB + n^2 / B$ and the choice of `B`; the grid lower bound if time allows.
+5. (10 min) Code it, inject "answers in sorted order", run the kit.
 
-## Why The Query Order Works
+**Homework:** D-query, Powerful Array.
 
-Split indices into blocks of size about:
+**90-minute lesson.** The 45 minutes above, then:
 
-$$
-\lfloor \sqrt{n} \rfloor
-$$
+6. (15 min) Little Elephant and Array and XOR and Favorite Number: designing `add` / `remove`.
+7. (15 min) Mo on trees: the double Euler tour on a 6-vertex tree.
+8. (15 min) Mo with rollback or with updates (pick one), with the block size argument.
 
-Sort queries by:
+**Homework:** Little Elephant and Array, XOR and Favorite Number; strong students try Machine Learning or COT2.
 
-1. block of `l`
-2. then by `r` inside that block
+**Board example:** the six queries of the worked example as points in a square, block lines at `l = 3, 6`, the path in Mo order next to the path in input order (18 vs 37 moves).
 
-The common implementation improvement is the "snake" order:
+**Questions to ask:** "What does the window state mean exactly?" "Why does `R` only go one way inside a block?" "What breaks if we shrink first?" "When is a sweep better than Mo?"
 
-- even left-blocks sort by increasing `r`
-- odd left-blocks sort by decreasing `r`
+**Typical mistakes:** Common Mistakes 1 and 2 are the most frequent; 4 on Powerful Array; 5 shows up only with statistics that check counts.
+</TeacherNote>
 
-This reduces unnecessary right-end resets between neighboring blocks.
+## References And Next Steps
 
-The mental model is:
+**References (cross-checked):**
 
-- inside one left block, `L` changes only a bounded amount
-- `R` moves mostly forward/backward locally instead of jumping wildly
+- [CP-Algorithms: Sqrt Decomposition, "Mo's algorithm"](https://cp-algorithms.com/data_structures/sqrt_decomposition.html) (the order, the bound, Hilbert order, block size $n / \sqrt q$).
+- [USACO Guide: Square Root Decomposition](https://usaco.guide/plat/sqrt) (Mo's algorithm with problems).
+- [VNOI Wiki: Chia căn (phần I)](https://wiki.vnoi.info/algo/data-structures/sqrt-decomposition-I-new) (Mo's algorithm, D-query).
+- [Codeforces: 86D Powerful array](https://codeforces.com/problemset/problem/86/D) (statement and limits).
+- [Library Checker: Static Range Count Distinct](https://judge.yosupo.jp/problem/static_range_count_distinct) (a judge for distinct counts).
+- [OI Wiki: 莫队算法](https://oi-wiki.org/misc/mo-algo/) (Chinese; Mo with updates, on trees, with rollback).
 
-So the total movement becomes roughly:
+**Repo anchors:**
 
-$$
-O((n + q)\sqrt{n})
-$$
+- Template: [mos-algorithm.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/mos-algorithm.cpp) (with `mos-algorithm.test.cpp`)
+- Notes: [Powerful Array](../../../practice/ladders/data-structures/mos-algorithm/powerfularray/), [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/), [Mo's Algorithm ladder](../../../practice/ladders/data-structures/mos-algorithm/)
+- [Mo's hot sheet](../../../notebook/mos-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-times the cost of one `add/remove`.
-
-## Worked Examples
-
-### Example 1: Distinct Count With Frequency Table
-
-Suppose the answer is:
-
-- number of distinct values inside `[L, R]`
-
-Maintain:
-
-- `freq[x]`
-- `distinct`
-
-Then:
-
-- `add(pos)`: if `freq[a[pos]]` goes `0 -> 1`, increment `distinct`
-- `remove(pos)`: if `freq[a[pos]]` goes `1 -> 0`, decrement `distinct`
-
-This is the easiest Mo statistic to learn.
-
-### Example 2: Powerful Array
-
-This repo's flagship note:
-
-- [Powerful Array](../../../practice/ladders/data-structures/mos-algorithm/powerfularray/)
-
-The score is:
-
-$$
-\sum_x \text{freq}[x]^2 \cdot x
-$$
-
-The key update is local:
-
-If one value `x` currently has frequency `f`, then after adding one more `x`:
-
-$$
-f^2 x \rightarrow (f+1)^2 x
-$$
-
-So we can update the answer by removing the old contribution and adding the new one.
-
-This is exactly the kind of statistic Mo wants:
-
-- no clean monotone sweep
-- but add/remove are easy
-
-### Example 3: When Mo Loses To A Sweep
-
-Suppose the task is:
-
-- number of distinct values in `[l, r]`
-
-Mo can solve it.
-
-But the offline right-endpoint sweep in:
-
-- [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/)
-
-is cleaner and asymptotically better for that exact structure.
-
-This is an important lesson:
-
-```text
-Mo is not "the offline range-query default."
-It is the fallback when monotone sweeps do not exist or do not fit the maintained statistic.
-```
-
-## Variant Chooser
-
-### Use Ordinary Mo When
-
-- the array is static
-- each query is one range `[l, r]`
-- add/remove on one endpoint are cheap
-- answer order can be restored offline
-
-Canonical examples:
-
-- distinct counts
-- frequency-weighted scores
-- mode-adjacent or contribution-by-frequency statistics
-
-### Reopen Offline Tricks Instead When
-
-- one monotone dimension orders all events cleanly
-- "all information up to current right endpoint / threshold / time" is the real invariant
-
-Canonical examples:
-
-- right-endpoint sweeps
-- threshold sweeps
-- parallel binary search
-
-### Treat "Mo With Updates" As A Different Lane
-
-If point modifications occur between queries, the ordinary starter here is no longer enough.
-
-That becomes:
-
-- a time-aware Mo variant
-- or a different offline structure entirely
-
-For this repo, that should be treated as a later follow-up, not part of the first learning lane.
-
-### Treat Tree Mo As A Different Reduction
-
-Path/subtree versions need:
-
-- Euler-tour reduction
-- often LCA handling
-- toggle semantics that differ from plain array Mo
-
-So first trust ordinary array Mo.
-
-## Algorithm And Pseudocode
-
-Repo starter:
-
-- [mos-algorithm.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/mos-algorithm.cpp)
-
-```text
-choose block size ≈ sqrt(n)
-sort queries by (block(l), snake-ordered r)
-
-L = 0
-R = -1
-
-for q in sorted order:
-    while L > q.l: add(--L)
-    while R < q.r: add(++R)
-    while L < q.l: remove(L++)
-    while R > q.r: remove(R--)
-    ans[q.idx] = extract current answer
-```
-
-The starter deliberately assumes:
-
-- ordinary array queries
-- no modifications
-- one active window
-
-It does **not** try to be a universal offline-query engine.
-
-## Implementation Notes
-
-### 1. Define Query Boundaries Once
-
-Pick one convention:
-
-- either inclusive `[l, r]`
-- or half-open `[l, r)`
-
-Then make `add/remove` loops match it exactly.
-
-This repo's starter uses inclusive `l, r`.
-
-### 2. Symmetry Of Add / Remove Matters More Than The Sort
-
-Most wrong answers come from:
-
-- forgetting to undo the old contribution before changing frequency
-- using one update rule that is not the exact inverse of the other
-
-The ordering is rarely the real bug.
-
-### 3. Coordinate Compression Is Often The Hidden First Step
-
-If values are large but only equality/frequency matters, compress them before building `freq`.
-
-That keeps:
-
-- memory small
-- updates fast
-- implementation sane
-
-### 4. Use `long long` Aggressively
-
-Frequency-weighted scores like `freq[x]^2 * x` overflow `int` easily.
-
-### 5. Ordinary Mo Is Static
-
-Do not silently stretch this starter to:
-
-- updates between queries
-- tree paths
-- 2D points
-
-Those need extra modeling layers.
-
-## Practice Archetypes
-
-### First Rep In This Repo
-
-- [Powerful Array](../../../practice/ladders/data-structures/mos-algorithm/powerfularray/)
-
-### Best Compare Point In This Repo
-
-- [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/)
-
-### Good External Follow-Ups
-
-- [Static Range Count Distinct](https://judge.yosupo.jp/problem/static_range_count_distinct)
-- [D-query](https://www.spoj.com/problems/DQUERY/)
-- [Powerful Array](https://codeforces.com/problemset/problem/86/D)
-
-## References
-
-- [cp-algorithms: Sqrt Decomposition / Mo's algorithm](https://cp-algorithms.com/data_structures/sqrt_decomposition.html)
-- [OI Wiki: Mo's algorithm intro](https://en.oi-wiki.org/misc/mo-algo-intro/)
-- [USACO Guide: Square Root Decomposition](https://usaco.guide/plat/sqrt)
-- [Library Checker: Static Range Count Distinct](https://judge.yosupo.jp/problem/static_range_count_distinct)
-
-## Repo Anchors
-
-- [Mo's Algorithm ladder](../../../practice/ladders/data-structures/mos-algorithm/)
-- [Powerful Array](../../../practice/ladders/data-structures/mos-algorithm/powerfularray/)
-- [Mo's hot sheet](../../../notebook/mos-hot-sheet/)
-- [Offline Tricks](../offline-tricks/)
+**What to learn next:** [Offline Tricks](../offline-tricks/) for sweeps that beat Mo, [Persistent Data Structures](../persistent-data-structures/) for the online alternative, and [Euler Tour (subtree)](../../graphs/euler-tour-subtree/) before Mo on trees.

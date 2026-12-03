@@ -1,7 +1,11 @@
 // Problem: Finding Patterns
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2102
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/aho-corasick/
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/aho-corasick/findingpatterns/
+// For each pattern: does it occur in the text? Scan the text once and count how often each node is
+// the current state; a pattern occurs iff some visited state has the pattern's node on its failure
+// chain, so push the counts up the failure links in reverse BFS order (children before their link).
 
 #include <array>
 #include <iostream>
@@ -11,18 +15,18 @@
 
 using namespace std;
 
+// The Aho-Corasick template (templates/strings/aho-corasick.cpp) without count_matches.
+
 struct AhoCorasick {
     struct Node {
         array<int, 26> next{};
         int link = 0;
-
-        Node() {
-            next.fill(-1);
-        }
+        int out = 0;
+        Node() { next.fill(-1); }
     };
 
     vector<Node> trie = {Node()};
-    vector<int> bfs_order;
+    vector<int> order;  // non-root nodes in BFS order, filled by build()
 
     int add_word(const string &s) {
         int v = 0;
@@ -34,6 +38,7 @@ struct AhoCorasick {
             }
             v = trie[v].next[c];
         }
+        trie[v].out++;
         return v;
     }
 
@@ -48,12 +53,11 @@ struct AhoCorasick {
                 trie[0].next[c] = 0;
             }
         }
-
         while (!q.empty()) {
             int v = q.front();
             q.pop();
-            bfs_order.push_back(v);
-
+            order.push_back(v);
+            trie[v].out += trie[trie[v].link].out;
             for (int c = 0; c < 26; ++c) {
                 int u = trie[v].next[c];
                 if (u != -1) {
@@ -70,36 +74,28 @@ struct AhoCorasick {
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     string text;
     int k;
     cin >> text >> k;
-
     AhoCorasick ac;
     vector<int> terminal(k);
     for (int i = 0; i < k; ++i) {
-        string pattern;
-        cin >> pattern;
-        terminal[i] = ac.add_word(pattern);
+        string p;
+        cin >> p;
+        terminal[i] = ac.add_word(p);
     }
-
     ac.build();
 
     vector<int> visits(ac.trie.size(), 0);
-    int state = 0;
+    int v = 0;
     for (char ch : text) {
-        state = ac.trie[state].next[ch - 'a'];
-        ++visits[state];
+        v = ac.trie[v].next[ch - 'a'];
+        ++visits[v];
     }
-
-    for (int i = static_cast<int>(ac.bfs_order.size()) - 1; i >= 0; --i) {
-        int v = ac.bfs_order[i];
-        visits[ac.trie[v].link] += visits[v];
+    for (int i = static_cast<int>(ac.order.size()) - 1; i >= 0; --i) {
+        int u = ac.order[i];
+        visits[ac.trie[u].link] += visits[u];
     }
-
-    for (int i = 0; i < k; ++i) {
-        cout << (visits[terminal[i]] > 0 ? "YES" : "NO") << '\n';
-    }
-
+    for (int i = 0; i < k; ++i) cout << (visits[terminal[i]] > 0 ? "YES" : "NO") << '\n';
     return 0;
 }

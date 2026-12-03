@@ -1,315 +1,646 @@
 ---
-title: "ODT / Chtholly"
-description: "This lane is for problems where the live state is better described as an ordered partition of disjoint constant intervals than as one point-by-point array."
+title: "ODT / Chtholly Tree"
+description: "An ODT (Chtholly tree) stores an array as an ordered set of intervals with one value each; split(r + 1) and split(l) turn [l, r] into whole intervals, a range assign replaces them by one, and every other operation walks them. Its cost is the number of intervals touched: amortized O(log n) per operation when every walk is paid by an assign, about 8 ln n intervals under the random operations of CF 896C, and O(n) per operation on adversarial input."
 level: 3
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 35
+fullMinutes: 75
 prerequisites:
   - topics/data-structures/heaps-and-ordered-sets
 related:
   - topics/data-structures/lazy-segment-tree
   - topics/data-structures/segment-tree-beats
   - topics/data-structures/offline-tricks
+  - topics/data-structures/sqrt-decomposition
+  - topics/advanced/randomized-algorithms
+templates:
+  - templates/data-structures/odt-interval-set.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType data-structure (operations: split, assign, walk; add / k-th / power sum as walks). Correctness: the old page, template and solution were right (split(r + 1) before split(l), __int128 products, mod 1 handled); the old page said 'O(log S + k)' and 'honestly heuristic' with no analysis. Template unchanged (1-based, std::set of [l, r, mutable v]); odt-interval-set.test.cpp added (vector brute force for all four operations, the partition checked after every operation, the CF 896C process at n = m = 10^5 stays under 1000 intervals after op 10^4; measured at most 190). Solution unchanged. Proofs added: split and assign invariants (the set is a partition of [1, n] into intervals, each constant), why split(r + 1) must come first (the iterator of split(l) can be erased; heap-use-after-free under ASan), the amortized bound when every walked interval is then erased (potential = number of intervals: total work O((n + 2m) log n)), the equilibrium sketch for random operations (boundaries created 2 per operation, destroyed by a random assign with probability x(1 - x)/2, density 4 / (x(1 - x)), about 8 ln n intervals, about 8 touched per operation; labelled a sketch; measured 52-59 intervals and 4.3-5.6 touched at n = 10^5, 26 at n = 10^3, 189 at n = 10^6 before equilibrium), and the adversarial counterexample (no merging assign: n intervals forever; measured 1.7 s for 2000 operations at n = 10^5, about 86 s for 10^5). Nothing removed (old fact -> new place): the interval-partition view and the names (ODT, Chtholly tree) -> intro + Key terms + Connections; not a replacement for lazy segment tree / beats -> Do not use when + Counterexample + Variant Chooser; signals / anti-cues -> Use when / Do not use when; notation and the Node struct -> Key terms + The Template; split / assign / range walks -> The Idea + Why It Works + The Template; complexity O(log S + k) -> Implementation table + Why It Works (now with the three regimes); the starter route and flagship 896C -> motivating problem; 915E bridge -> Practice Ladder + Variants (amortized regime); main pitfalls (split order, mutating keys, worst-case misuse, kth over current slice, no collapsing assign) -> Common Mistakes 1, 3, 4 + Special Cases; references kept (OI Wiki labelled Chinese, CF Round #449 editorial, CF 896C / 915E). Figure plan: overview yes (the first operations of sample 1 on the interval set), step figures 6, visualizer yes (viz/odt-chtholly/OdtViz on the template's split / assign / add / kth / pow lines), counterexample yes (measured). Kit: willemchthollyandseniorious (brute = vector with the statement's rnd(), 6 edge cases, 3 max shapes, 0.03-0.38 s, 7-11 MB). Injected bugs: split(l) before split(r + 1) -> edge case 6 and 13/100 seeds under ASan (heap-use-after-free; 1/100 without sanitizers); length r - l instead of r - l + 1 -> edge cases 1, 2, 4, 5, 6 and 61/100; k-th ignoring the lengths -> edge cases 2, 6 and 23/100; assign that only overwrites values without erasing (correct answers, no merging) -> max shape 0 did not finish in 180 s. VNOJ: none (no ODT article or problem in data/vnoj-index.json). Statement check: 896C read from the saved Codeforces page (limits, generator, both samples, the note's operation list). Open question: Easy and Medium tiers use LeetCode interval problems (2276, 715) because every Codeforces ODT problem is rated 2100 or more."
 ---
 
-This lane is for problems where the live state is better described as an
-**ordered partition of disjoint constant intervals** than as one point-by-point
-array.
+import OdtFrame from '~/components/viz/odt-chtholly/OdtFrame.svelte';
+import OdtViz from '~/components/viz/odt-chtholly/OdtViz.svelte';
+import { EXAMPLE, frames } from '~/components/viz/odt-chtholly/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The repo keeps the first route deliberately narrow:
+export const f = frames();
 
-- one `std::set` keyed by interval left endpoint
-- one `split(x)` primitive that isolates boundaries before every range touch
-- one interval-collapsing `assign(l, r, v)` operation
-- range walks like `add`, `kth`, or `pow-sum` only when the data is
-  **random / soft** or repeated assigns keep the interval count under control
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-This page is about the contest family commonly called:
-
-- `ODT`
-- `Chtholly Tree`
-- piecewise-constant interval partition with ordered-set splits
-
-It is **not** a magic worst-case replacement for:
-
-- [Lazy Segment Tree](../lazy-segment-tree/)
-- [Segment Tree Beats](../segment-tree-beats/)
-
-If the statement needs hard worst-case guarantees under adversarial updates,
-stay with segment-tree families.
+When an array is often **assigned** on whole ranges ("set `a[l..r]` to `x`"), it is made of long runs of equal values. An **ODT** (old
+driver tree, also called **Chtholly tree** after the problem that made it famous) stores only the runs: an ordered set of intervals
+`[l, r]` with one value each. Every operation first cuts the set at `l` and `r + 1`, so `[l, r]` is a union of whole intervals; an assign
+replaces them by one interval, and anything else (add, k-th smallest, sums of powers) walks them. It is fast exactly when few intervals
+are walked, and this page says when that is guaranteed, when it is only likely, and when it fails.
 
 ## At A Glance
 
-- **Use when:** range assign is the operation that keeps collapsing equal-value
-  runs, and the whole problem can be expressed as walking the current interval
-  partition
-- **Core worldview:** store disjoint constant segments in order and split only
-  at the boundaries you are about to touch
-- **Main tools:** `split`, `assign`, interval walk on `[l, r]`, and one honest
-  complexity story about how many segments are touched
-- **Typical route here:** `std::set` of nodes `[l, r, value]`
-- **Main trap:** pretending this gives clean worst-case guarantees just because
-  the code is short
+- **Use when:** range assign is frequent and the other operations are hard for a segment tree but easy on a run of equal values (k-th smallest after range adds, sums of powers, "how many distinct runs"); or every walked interval is then erased (interval union, "paint `[l, r]`"), which makes the cost amortized; or the statement's operations are random, as in CF 896C.
+- **Do not use when:**
+  - the operations can be adversarial and assign is rare or absent: one walk can touch `n` intervals every time ([counterexample](#counterexample-no-merging-assign));
+  - a [Lazy Segment Tree](../lazy-segment-tree/) handles the update and the query: it is $O(\log n)$ in the worst case;
+  - updates are "chmin / chmax on a range" with sums: [Segment Tree Beats](../segment-tree-beats/);
+  - only point updates and range queries: a [Fenwick tree](../fenwick-tree/) or [segment tree](../segment-tree/).
+- **Key idea:** `split(p)` makes `p` the start of an interval (cutting the one that contains it), and returns it. `split(r + 1)` then `split(l)` give iterators to exactly the intervals of `[l, r]`. Assign erases them and inserts one; the cost of any operation is $O((k + 1) \log S)$ for `k` touched intervals out of `S`.
+- **Complexity:** $O(\log S)$ per split; total $O((n + 2m) \log n)$ when every walked interval is erased afterwards; under random operations about $8 \ln n$ intervals and about 8 touched per operation; $O(n)$ per operation on adversarial input. Memory $O(S)$ set nodes, about 50 bytes each.
+- **Template:** [odt-interval-set.cpp](#the-template): `ODTIntervalSet(a)` with `a[1..n]`, `split(pos)`, `assign_range(l, r, x)`, `add_range(l, r, x)`, `kth_smallest(l, r, k)`, `range_pow_sum(l, r, x, mod)`. Positions 1-based, ranges inclusive.
+- **Main trap:** calling `split(l)` before `split(r + 1)` (the first iterator can be erased), forgetting `+ 1` in interval lengths, and using an ODT where nothing merges intervals ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. write split, assign and range walks on a `std::set` of intervals and say why the order of the two splits matters;
+  2. prove the amortized bound when walks are paid by erasures, and explain why random operations keep about $8 \ln n$ intervals;
+  3. solve the motivating problem and test it, and recognise input on which an ODT is too slow;
+  4. (Going Deeper) use the amortized form on interval-union problems, combine it with a Fenwick tree, and choose between ODT, lazy segment trees and segment tree beats.
 
-Strong contest signals:
+## Before You Start
 
-- "set every value in `[l, r]` to `x`"
-- many values become equal on large ranges
-- answers can be computed by iterating over the **current runs**
-- the canonical statement is [896C - Willem, Chtholly and Seniorious](https://codeforces.com/problemset/problem/896/C)
+- **Ordered sets** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): `std::set` with a custom `operator<`, `upper_bound`, `prev`, erasing a range `[itl, itr)`, and which iterators an `erase` or `insert` invalidates (only the erased ones).
+- **Amortized analysis** with a potential: an operation may be expensive if it lowers a counter that only cheap operations raise.
+- **Fast modular power** ([Modular Arithmetic](../../math/modular-arithmetic/)): $v^x \bmod y$ in $O(\log x)$, with products that fit 64 bits (or `__int128`).
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the range update/query family needs hard guarantees on adversarial input
-- the real invariant is prefix sums or one monoid over all points
-- there is no collapsing assignment operation to keep the run count healthy
-- the task is already closed by [Lazy Segment Tree](../lazy-segment-tree/)
-  or [Segment Tree Beats](../segment-tree-beats/)
-- **Practice ladder:** [ODT / Chtholly Ladder](../../../practice/ladders/data-structures/odt-chtholly/)
+1. A `std::set` holds `{1, 4, 6, 9}`. What does `prev(s.upper_bound(5))` point to?
+2. You erase the element `6` from that set. Which iterators become invalid?
+3. Each push costs 1 and each pop costs 1, and you pop only what you pushed. Why is the total cost at most twice the number of pushes?
 
-## Prerequisites
+<Hint title="Answers">
+1. `4`: `upper_bound(5)` is `6`, the first element greater than 5; the one before it is the last element ≤ 5.
+2. Only iterators to `6`; iterators to other elements of a `std::set` stay valid.
+3. Every pop removes something a push added, so pops ≤ pushes ([amortized](#invariant-of-the-cost-amortized-case)).
+</Hint>
 
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/) just enough to
-  trust ordered-set iteration and iterator discipline
-- [Lazy Segment Tree](../lazy-segment-tree/) for the contrast between
-  "hard guaranteed range structure" and "soft interval partition"
+**Key terms**
 
-Helpful compare points:
+- **interval (node):** a triple `[l, r, v]` meaning `a[l] = … = a[r] = v`; the set is ordered by `l`.
+- **partition invariant:** the intervals are disjoint, cover `[1, n]` without gaps, and each one is constant.
+- **split(p):** makes `p` the left end of an interval, cutting `[l, r]` with `l < p ≤ r` into `[l, p − 1]` and `[p, r]`; returns an iterator to the interval starting at `p` (`end()` for `p = n + 1`).
+- **assign:** replaces the intervals of `[l, r]` by one interval; the only operation that lowers the number of intervals.
+- **walk:** a loop over the intervals of `[l, r]` between the two split iterators.
+- **S:** the current number of intervals; **k:** the number of intervals an operation touches.
 
-- [Lazy Segment Tree](../lazy-segment-tree/): use this when the range
-  algebra is real and you need hard online guarantees
-- [Segment Tree Beats](../segment-tree-beats/): use this when the task
-  is clamp-style range updates, not interval partitioning
-- [Offline Tricks](../offline-tricks/): use this first if all queries
-  are reorderable and a heavy online structure is avoidable
+## Motivating Problem: Willem, Chtholly and Seniorious
 
-## Problem Model And Notation
+> An array $a_1..a_n$ receives $m$ operations of four types:
+> `1 l r x`: add `x` to every $a_i$, $l \le i \le r$; `2 l r x`: set every $a_i$, $l \le i \le r$, to `x`;
+> `3 l r x`: print the `x`-th smallest of $a_l..a_r$; `4 l r x y`: print $\sum_{i=l}^{r} a_i^x \bmod y$.
+> The input is one line `n m seed vmax` ($1 \le n, m \le 10^5$, $0 \le seed < 10^9 + 7$, $1 \le vmax \le 10^9$); the array and all
+> operations come from a generator in the statement: `rnd()` returns `seed` and sets `seed = (seed · 7 + 13) mod 1000000007`; then
+> $a_i$ = `rnd() mod vmax + 1`, and each operation draws `op = rnd() mod 4 + 1`, `l`, `r` uniformly (swapped if `l > r`), then `x`
+> (and `y` for type 4).
 
-Think of the array as a partition of disjoint segments:
+This is Codeforces [896C Willem, Chtholly and Seniorious](https://codeforces.com/problemset/problem/896/C) (rating 2600, time limit 2 s,
+memory 256 MB).
 
-$$
-[l_1, r_1], [l_2, r_2], \dots, [l_k, r_k]
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `10 10 7 9` | `2`<br />`1`<br />`0`<br />`3` |
+| `10 10 9 9` | `1`<br />`1`<br />`3`<br />`3` |
 
-where every segment stores one constant value:
+The statement's note expands sample 1: the array is `8 9 7 2 3 1 5 6 4 8` and the operations are `2 6 7 9`, `1 3 10 8`,
+`4 4 6 2 4`, `1 4 5 8`, `2 1 7 1`, `4 7 9 4 4`, `1 2 7 9`, `4 5 8 1 1`, `2 5 7 5`, `4 3 10 8 5`. Values grow with the adds up to about
+$10^5 \cdot 10^9 = 10^{14}$, so they need 64 bits.
 
-$$
-v_1, v_2, \dots, v_k
-$$
-
-The invariant is:
-
-```text
-each node represents one interval on which the array is constant
-```
-
-The standard representation is:
-
-```cpp
-struct Node {
-    int l, r;
-    mutable long long v;
-    bool operator<(const Node& other) const { return l < other.l; }
-};
-set<Node> odt;
-```
-
-The key primitive is:
-
-```text
-split(x)
-```
-
-which isolates the node that starts exactly at `x` by cutting the old segment
-if needed.
-
-Once both boundaries are isolated, every range operation becomes:
-
-```text
-split(r + 1), split(l), then erase / assign / walk [itl, itr)
-```
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-Keep the whole array explicitly and apply every range operation point by point.
+Keep the array and do every operation element by element; sort a copy for the `x`-th smallest. $O(n \log n)$ per operation, $10^{10}$
+and more at the limits. The [kit's brute force](#generate-tests-and-compare) does exactly this. A segment tree handles add, assign and
+sums, but not the `x`-th smallest of a range after range adds, and not $\sum a_i^x \bmod y$ with a new `x` and `y` every time.
 
-That is often:
+### The Idea: Store The Runs, Cut At The Ends
 
-- easy to reason about
-- too slow once `n` and `m` are both large
+1. **Store runs, not elements.** Keep a `std::set` of intervals `[l, r, v]`, ordered by `l`, that partition `[1, n]`. On a run of
+   equal values, the operations are easy: adding `x` changes one number, the `x`-th smallest only needs `(value, length)` pairs, and
+   $\sum a_i^x$ over a run is `length · v^x`.
+2. **Cut at the ends of the range.** `split(r + 1)` and `split(l)` make `l` and `r + 1` interval starts; then the intervals between
+   the two returned iterators are exactly those inside `[l, r]`.
+3. **Assign merges.** An assign erases all of them and inserts one interval `[l, r, x]`. Every operation creates at most two new
+   intervals (by the splits); only assign removes intervals. So the number of intervals stays small if assigns are frequent and wide.
+4. **The cost is the number of intervals walked.** Each operation costs $O(\log S)$ for the splits plus the work on its `k` intervals.
+   Whether `k` is small depends on the input: [three regimes](#why-it-works).
 
-### The First Shift
+Here is sample 1 after its first assign `2 6 7 9`: positions 6 and 7 became one interval with value 9, the other eight are still
+single elements:
 
-The statement is not really about every point independently.
+<OdtFrame input={EXAMPLE} step={f.assign1} lang="en" />
 
-It is often about the fact that large stretches of the array keep sharing the
-same value.
+What to notice: the brackets above the array are the intervals; the set below lists them by left end. Nine intervals for ten elements.
 
-So instead of storing:
+### How Far It Scales
 
-```text
-a[1], a[2], ..., a[n]
+- **Brute force:** $nm = 10^{10}$ element operations, far over 2 s.
+- **Intervals under the random operations of 896C:** at $n = m = 10^5$ the count falls from $10^5$ to under 200 within the first
+  1000–3200 operations, then averages 52–59 (four seeds); at $n = 10^3$ it averages 26, at $n = 10^6$ (with $m = 10^5$, not yet in
+  equilibrium) 189.
+- **Intervals touched per operation:** 4.3–5.6 on average at $n = m = 10^5$.
+- **Time measured** on the kit's max tests (`-O2`): 0.03–0.38 s, 7–11 MB.
+- **Adversarial input** (all values different, no wide assign, every operation on `[1, n]`): every operation walks $10^5$ intervals;
+  2000 operations took 1.7 s, so $10^5$ would take about 86 s.
+
+| regime | intervals touched per operation | $n = m = 10^5$ |
+| --- | --- | --- |
+| every walked interval is erased (interval union) | amortized $O(1)$ | about $2 \cdot 10^5 \log$ steps, fast |
+| random operations, 1/4 assigns (896C) | about 5 measured (model: 8) | 0.38 s measured |
+| adversarial, no merging | `n` | about 86 s |
+
+## Worked Example, Step By Step
+
+The first five operations of sample 1. The visualizer shows the set after each step; marked intervals are the ones the current
+operation touches.
+
+### Part 1: The Starting Partition
+
+<OdtFrame input={EXAMPLE} step={f.build} lang="en" />
+
+The constructor inserts one interval per element: ten intervals `[i, i]`. Nothing is shared yet.
+
+### Part 2: Assign Merges
+
+<OdtFrame input={EXAMPLE} step={f.assign1} lang="en" />
+
+`2 6 7 9`: `split(8)` and `split(6)` find intervals already starting there; the walk covers `[6, 6]` and `[7, 7]`; both are erased and
+`[6, 7] = 9` is inserted. Ten intervals become nine.
+
+### Part 3: Add Walks Without Merging
+
+<OdtFrame input={EXAMPLE} step={f.add1} lang="en" />
+
+`1 3 10 8`: `split(11)` is past the end (`n + 1`), `split(3)` finds `[3, 3]`; the walk adds 8 to the seven intervals of `[3, 10]`. No
+interval disappears: still nine.
+
+### Part 4: Split Cuts An Interval
+
+<OdtFrame input={EXAMPLE} step={f.split1} lang="en" />
+
+`4 4 6 2 4` needs `split(7)`, and 7 lies inside `[6, 7] = 17`: it becomes `[6, 6] = 17` and `[7, 7] = 17`. Ten intervals; two of them
+have the same value, and that is fine: an ODT never merges neighbours by itself.
+
+### Part 5: A Walk Answers A Query
+
+<OdtFrame input={EXAMPLE} step={f.pow1} lang="en" />
+
+The walk over `[4, 4] = 10`, `[5, 5] = 11`, `[6, 6] = 17` sums `length · v^2 mod 4`: $100 + 121 + 289 = 510 \equiv 2$: the first answer
+of the sample.
+
+### Part 6: A Wide Assign
+
+<OdtFrame input={EXAMPLE} step={f.assign2} lang="en" />
+
+After `1 4 5 8`, the operation `2 1 7 1` walks seven intervals and replaces them by `[1, 7] = 1`: from ten intervals to four. One wide
+assign undid the fragmentation of the whole prefix. The remaining operations give `1`, `0`, `3`; after the ten operations the set has
+7 intervals.
+
+## Guided Exercise
+
+The player runs `split`, `assign_range`, `add_range`, `kth_smallest` and `range_pow_sum` of the template on up to 12 values (1 to 99) and
+up to 10 operations in the statement's format.
+
+<OdtViz client:visible lang="en" />
+
+1. Before stepping, predict how many intervals the set has after each of the first five operations of the example.
+2. Replace every `2` (assign) operation in the example by a `1` (add) with the same range. How many intervals are left at the end?
+3. Run `a = 5 5 5 5`, operation `3 1 4 2`. How many intervals does the walk touch, and why is the answer still right?
+4. Run `a = 1 2 3 4 5 6`, operations `2 1 6 7; 1 2 3 1; 4 1 6 1 100`. Predict every split.
+5. Why does the template call `split(r + 1)` before `split(l)`? Find an input where the other order would use an erased interval.
+
+<Hint title="Check 1">
+9, 9, 10, 10, 4: the assign merges two, the add changes nothing, the power query cuts `[6, 7]`, the second add changes nothing, the wide assign leaves `[1, 7], [8, 8], [9, 9], [10, 10]`.
+</Hint>
+
+<Hint title="Check 2">
+Without assigns nothing ever merges: the ten singletons stay, and every split finds an existing start. Ten intervals; every operation walks all intervals in its range.
+</Hint>
+
+<Hint title="Check 3">
+Four: the constructor makes one interval per element, even for equal values. The walk collects `5×1` four times; the answer `5` is right because the walk reads lengths, not merged runs.
+</Hint>
+
+<Hint title="Check 4">
+`2 1 6 7`: `split(7)` past the end, `split(1)` exists; one interval `[1, 6] = 7`. `1 2 3 1`: `split(4)` cuts `[1, 6]` into `[1, 3]`, `[4, 6]`; `split(2)` cuts `[1, 3]` into `[1, 1]`, `[2, 3]`; add 1 to `[2, 3]`. `4 1 6 1 100`: both splits find existing starts; $7 + 2 \cdot 8 + 3 \cdot 7 = 44$.
+</Hint>
+
+<Hint title="Check 5">
+With one interval `[1, 10]`, `assign(3, 5)`: `split(3)` returns an iterator to the new `[3, 10]`; then `split(6)` erases `[3, 10]` to cut it, and the first iterator points to freed memory ([Common Mistake 1](#common-mistakes)).
+</Hint>
+
+## Why It Works
+
+Correctness rests on two invariants; speed has three regimes, and only the first one is a guarantee.
+
+### Invariant Of Split
+
+**Claim.** If the set is a partition of `[1, n]` into constant intervals, then after `split(p)` it still is, `p` is the left end of an
+interval (or `p = n + 1`), and the returned iterator points to that interval (or `end()`).
+
+`prev(upper_bound({p}))` is the last interval with `l ≤ p`; since the intervals cover `[1, n]` without gaps, it contains `p`. If its
+`l = p`, nothing changes. Otherwise it is replaced by `[l, p − 1]` and `[p, r]` with the same value: the union, disjointness and constancy
+are unchanged. ∎
+
+**Order of the two splits.** `split` erases only the interval it cuts. After `split(r + 1)`, the iterator `itr` points to an interval
+starting at `r + 1`; `split(l)` with $l \le r$ only cuts an interval containing $l < r + 1$, never the one starting at `r + 1`, so `itr`
+stays valid. The other order can cut, and erase, the interval that `itl` points to.
+
+### Invariant Of Assign And Walks
+
+**Claim.** After `itr = split(r + 1)`, `itl = split(l)`, the intervals in `[itl, itr)` are exactly those contained in `[l, r]`, and they
+cover it. Assign keeps the partition invariant; a walk reads or changes exactly `a[l..r]`.
+
+The intervals are sorted and disjoint; `itl` starts at `l`, `itr` starts at `r + 1`, so the ones between start at `l` or later and end
+before `r + 1`. Erasing them and inserting `[l, r, x]` replaces the same positions by one constant interval. Changing `v` of each
+interval (add) keeps them constant; `v` is `mutable` because it is not part of the key, so changing it does not break the set's order. ∎
+
+### Invariant Of The Cost: Amortized Case
+
+**Claim.** If every operation erases all the intervals it walks (assign, or "walk then assign" as in interval-union problems), the total
+work of `m` operations is $O((n + 2m) \log n)$.
+
+Let the potential be $S$, the number of intervals. It starts at most at `n` and never goes below 0. Each operation's two splits raise $S$
+by at most 2. An operation that walks `k` intervals and erases them, then inserts one, lowers $S$ by $k - 1$. So
+$\sum k \le n + 2m + m$ over all operations, and each interval costs $O(\log n)$ in the set. ∎
+
+### The Random Case: About 8 ln n Intervals
+
+In CF 896C only a quarter of the operations are assigns, and adds and queries walk intervals without erasing them, so the amortized
+argument does not apply. What saves it is that `l` and `r` are random. This is a sketch, not a proof (it treats interval boundaries as
+independent):
+
+- *Creation.* Each operation (of any type) creates at most 2 boundaries, at `l` and `r + 1`. With `l, r` uniform and swapped, `l` is the
+  minimum of two uniforms and `r` the maximum: at relative position $x = p / n$ their densities are $2(1 − x)$ and $2x$, which add to a
+  uniform density of 2 per operation.
+- *Destruction.* A boundary at $x$ is erased when an assign covers it on both sides: probability $\frac14 \cdot 2x(1 − x)$ per operation.
+- *Balance.* In equilibrium the density $\rho(x)$ of boundaries satisfies $\rho(x) \cdot \tfrac12 x(1 − x) = 2$, so $\rho(x) = 4 / (x(1 − x))$,
+  capped at one boundary per position near the ends. The total is $\int \rho \approx 8 \ln n$: about 90 at $n = 10^5$.
+- *Touched per operation.* A random range contains a boundary at $x$ with probability $2x(1 − x)$, so it touches about
+  $\int \rho(x) \cdot 2x(1 − x)\,dx = 8$ intervals, a constant.
+
+Measured: 52–59 intervals and 4.3–5.6 touched intervals per operation at $n = m = 10^5$, 26 intervals at $n = 10^3$. The model
+overestimates by about 1.6, but the logarithmic growth and the constant number of touched intervals match. The start costs more: the
+first operations walk thousands of singletons, but each early assign covers a third of the array on average, so the count drops below 200
+within a few thousand operations.
+
+### Counterexample: No Merging Assign
+
+Take all values different and only adds and queries on `[1, n]` (or assigns only on single positions). Nothing ever merges, the set keeps
+`n` intervals, and every operation walks all of them: $\Theta(nm)$. Measured with the template at $n = 10^5$: 2000 such operations took
+1.7 s, so $10^5$ would take about 86 s. An adversary can always do this unless the statement forces random or merging operations; then
+use a [Lazy Segment Tree](../lazy-segment-tree/) or [Segment Tree Beats](../segment-tree-beats/), which are $O(\log n)$ per operation on
+every input.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `ODTIntervalSet(a)` | $O(n \log n)$ | `a[1..n]`, `a.size() = n + 1` |
+| `split(pos)` | $O(\log S)$ | `1 ≤ pos ≤ n + 1` |
+| `assign_range(l, r, x)` | $O((k + 1) \log S)$, then $S$ drops by $k − 1$ | `1 ≤ l ≤ r ≤ n` |
+| `add_range(l, r, x)` | $O(\log S + k)$ | `1 ≤ l ≤ r ≤ n` |
+| `kth_smallest(l, r, k)` | $O(\log S + k \log k)$ for `k` pieces | `1 ≤ k ≤ r − l + 1` |
+| `range_pow_sum(l, r, x, y)` | $O(\log S + k \log x)$ | `1 ≤ y`; values ≥ 0 |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/odt-interval-set.cpp" mark="44-58,60-65" />
+
+The marked lines are the whole idea: `split` (find the interval containing `pos` with `prev(upper_bound)`, cut it in two unless `pos` is
+already its start) and `assign_range` (split at `r + 1` first, then at `l`, erase the range, insert one interval). Every other operation
+starts with the same two splits and walks `[itl, itr)`. `v` is `mutable` so it can change inside a `std::set`; `l` and `r` never change
+inside the set (a cut erases and reinserts). Products in the power sum go through `__int128`, and `base %= mod` keeps values up to
+$10^{14}$ small. Positions are 1-based, as in the statement.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/odt-chtholly/willemchthollyandseniorious.cpp" mark="123-127,152-161" />
+
+The marked lines are what is specific to 896C: the statement's `rnd()` and the dispatch of the four operations to the template. Measured:
+0.03–0.38 s and 7–11 MB on the kit's max tests.
+
+## Common Mistakes
+
+Each mistake comes with an input in the statement's format.
+
+**1. `split(l)` before `split(r + 1)`.** When `l` and `r + 1` fall in the same interval, the second split erases the interval the first
+iterator points to:
+
+```cpp
+auto itl = split(l);      // WRONG order
+auto itr = split(r + 1);  // may erase *itl
 ```
 
-store only the current runs.
+Test: one interval `[1, 10]` then `assign(3, 5)`; AddressSanitizer reports heap-use-after-free. Without sanitizers it often still
+prints the right answer: kit edge case 6 and 13 of 100 small seeds fail under ASan, only 1 of 100 without.
 
-### The Second Shift
+**2. Lengths without `+ 1`.** `it->r - it->l` is one less than the number of elements. Test: sample 1; expected `2 1 0 3`. Kit edge cases
+1, 2, 4, 5, 6 and 61 of 100 seeds fail.
 
-Once the state is one ordered partition, every range operation becomes:
+**3. A k-th smallest that ignores lengths.** Walking sorted pieces with `k -= 1` instead of `k -= length` treats each interval as one
+element. Test: sample 2; kit edge cases 2, 6 and 23 of 100 seeds fail.
 
-1. isolate the touched boundaries
-2. iterate only over the runs inside them
-3. erase / mutate / aggregate those runs
+**4. An assign that does not merge.** Overwriting the values of the walked intervals instead of erasing them gives right answers but keeps
+every interval forever: the cost becomes the adversarial one. Test: kit max shape 0 (`100000 100000 <seed> 1000000000`) did not finish in
+180 s; the merging version takes 0.38 s.
 
-That is the whole ODT worldview.
+**5. Using an ODT on adversarial input.** Same effect without a bug: a problem whose operations are not random and not merging. Test (any
+general-input version of the problem): `n = 10^5` distinct values, $10^5$ operations "add 1 to `[1, n]`" ([counterexample](#counterexample-no-merging-assign)).
 
-## Core Technique
+## Generate Tests And Compare
 
-### 1. `split(pos)`
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to ODT.
 
-`split(pos)` is the real primitive.
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Willem, Chtholly and Seniorious (motivating) | the statement's generator on a plain vector, $O(n \log n)$ per operation | 6 |
 
-If there is already a node starting at `pos`, return it.
+<CodeFromFile path="solutions/data-structures/odt-chtholly/willemchthollyandseniorious.gen.cpp" mark="10-16" />
 
-Otherwise find the node `[l, r]` containing `pos`, remove it, and replace it
-with:
+A test is only the four numbers `n m seed vmax`; the statement's generator makes the rest, so the generator chooses sizes and `vmax`. The
+marked lines are the edge list: both samples, `n = m = 1` with `vmax = 1` (every power sum is mod 1), the largest seed, `n = 1` (every
+operation covers the whole array), and values that grow past $3 \cdot 10^{10}$. Small inputs have $n \le 12$, $m \le 20$ with `vmax` in
+`1..3` (many equal values), `1..50` or up to $10^9$. Max inputs have $n = m = 10^5$ with `vmax` $10^9$, 1 or 2.
 
-- `[l, pos - 1]`
-- `[pos, r]`
+<CodeFromFile path="solutions/data-structures/odt-chtholly/willemchthollyandseniorious.brute.cpp" />
 
-with the same value.
+Run it: `bash ../../../scripts/stress.sh willemchthollyandseniorious 500` in `solutions/data-structures/odt-chtholly` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/odt-chtholly --max 3` from the repo root (it compiles with
+sanitizers). The template has its own test, `odt-interval-set.test.cpp`: all four operations against a vector on random arrays (not
+generated by `rnd()`, so any `l`, `r`, `x`), the partition checked after every operation, and the interval count of the 896C process.
 
-### 2. `assign(l, r, value)`
+**What the kit caught.** With bugs injected on purpose: the split order (mistake 1) failed on edge case 6 and 13 of 100 seeds only
+under AddressSanitizer; lengths without `+ 1` (mistake 2) on edge cases 1, 2, 4, 5, 6 and 61 seeds; k-th ignoring lengths (mistake 3) on
+edge cases 2, 6 and 23 seeds; a non-merging assign (mistake 4) passed every small test and timed out on max shape 0.
 
-This is the interval-collapsing operation that makes the route viable.
+**When a test fails,** print the set after every operation (as the visualizer does) next to the brute force array. If the set does not
+partition `[1, n]`, the bug is in `split` or in the order of the splits; if it does but the values differ, check the walk.
 
-Do:
+**Edge-case checklist for ODT:**
 
-1. `itr = split(r + 1)`
-2. `itl = split(l)`
-3. erase all nodes in `[itl, itr)`
-4. insert one node `[l, r, value]`
+- `n = 1`; ranges `[1, n]`, `[i, i]`, `l = 1`, `r = n` (the `split(n + 1)` case);
+- `l` and `r + 1` inside the same interval (the split order);
+- equal neighbours that are not merged; k-th with many equal values;
+- modulus 1; large exponents; values past $2^{31}$;
+- long runs without assigns (time).
 
-This is the cleanest route and the one the starter is built around.
+The generator covers every item except a non-random worst case, which a generated input cannot express; the template test covers the
+split order with arbitrary ranges.
 
-### 3. Range Walks
+## Going Deeper
 
-For operations like:
+Everything above is the core: split and assign, the walks, the three cost regimes, the template and its tests. This layer is the
+reference: problems where the amortized bound makes an ODT exact and safe, ODT combined with a Fenwick tree, other containers, and how it
+compares with segment tree families.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-- add a delta to all values in `[l, r]`
-- collect all segments in `[l, r]` and find the `k`-th value
-- compute $\sum value^{x} \cdot length \pmod{mod}$
+## Variants
 
-you do the same boundary isolation and then walk the interval slice.
+### Interval Union And Painting (Amortized, Safe)
 
-This part is where the route becomes **honestly heuristic**:
+Many problems only paint ranges or add / remove ranges of a set of integers: CF 915E *Physical Education Lessons* ("make `[l, r]`
+working / non-working, print the number of working days"), LeetCode *Range Module* and *Count Integers in Intervals*. Every operation
+walks the intervals in `[l, r]` and replaces them by one, so the [amortized bound](#invariant-of-the-cost-amortized-case) holds on every
+input. Keep a running total (for example of working days) and update it by the walked lengths. A `std::map<int, value>` keyed by `l` is
+enough: the right end is the next key minus one.
 
-- if the touched slice has many nodes, the operation is expensive
-- if range assigns or random data keep node counts small, it works well
+### ODT Plus A Fenwick Tree
 
-## Complexity And Honesty
+When an assign changes the color of a range and something must be added per color (CF 1638E *Colorful Operations*: "add `x` to all
+elements of color `c`", "set color of `[l, r]` to `c`", "value of `a[i]`"), keep a lazy total `add[c]` per color. Assigning `[l, r]` walks
+its intervals; for each interval of old color `c'`, add `add[c']` to its positions in a Fenwick tree (range add), then subtract `add[c]`
+for the new color. The walk is amortized, so the total is $O((n + q) \log n)$ on every input.
 
-For one operation touching `k` current segments:
+### Sorting A Range Of Letters
 
-- boundary isolation costs `O(log S)` each, where `S` is the number of stored
-  nodes
-- the range walk costs `O(k)`
-- `kth` adds sorting on the touched segments
+CF 558E *A Simple Task* sorts substrings of a string over 26 letters. After a sort, `[l, r]` is at most 26 runs, so keep runs: walk the
+runs of `[l, r]`, count each letter, erase them and insert at most 26 new runs. Each operation adds at most $26 + 2$ intervals, so the
+same amortized argument gives $O((n + 26q) \log n)$.
 
-So the true cost is not:
+### Other Containers
 
-```text
-always O(log n)
+- `std::map<int, long long>` keyed by `l` (right end implicit) instead of a `set` of nodes: one less field, the same splits.
+- A sorted `vector` of runs with binary search: fine when `S` stays tiny (under random operations) but $O(S)$ per insert.
+- An array `next[l]` of run ends plus a DSU "next unpainted position": for paint-only problems where each position is painted once
+  (painting in reverse order), $O(n \alpha(n))$ in total.
+
+### Variant Chooser
+
+| Situation | Tool | Section |
+| --- | --- | --- |
+| random operations with assigns, hard queries (k-th, powers) | ODT | [The Template](#the-template) |
+| every walked range is replaced (paint, interval union) | ODT / map of runs, amortized | [Interval Union](#interval-union-and-painting-amortized-safe) |
+| per-color totals with range recolouring | ODT + Fenwick tree | [ODT Plus A Fenwick Tree](#odt-plus-a-fenwick-tree) |
+| range add / assign with sums or minima, any input | lazy segment tree | [Lazy Segment Tree](../lazy-segment-tree/) |
+| range chmin / chmax with sums | segment tree beats | [Segment Tree Beats](../segment-tree-beats/) |
+| no merging operation, adversarial input | not an ODT | [Counterexample](#counterexample-no-merging-assign) |
+
+## Special Cases And Optimisations
+
+- **Merging equal neighbours** after an add is not needed for the bounds above and costs extra code; skip it unless runs would otherwise
+  multiply.
+- **The k-th smallest** sorts `k` pieces: $O(k \log k)$. With about 5 pieces under random operations it is negligible.
+- **Powers modulo `y`:** reduce the value first (`base %= mod`), and multiply in `__int128` or keep `mod ≤ 3 \cdot 10^9` so products fit
+  64 bits. `y = 1` gives 0 for every sum.
+- **Do not trust "random" blindly.** The 896C generator is fixed by the statement; a problem that only says "the data is random" may still
+  contain structured tests. Measure with a generator that imitates them.
+- **Hack-prone judges.** On Codeforces rounds with hacks, an ODT on a problem without generated input will be hacked with the
+  counterexample above.
+
+## Connections And History
+
+- **Lazy segment trees** ([Lazy Segment Tree](../lazy-segment-tree/)): the worst-case structure for range assign and add with sums and
+  minima; ODT is shorter and handles queries a segment tree cannot merge, at the price of no worst-case bound.
+- **Segment tree beats** ([Segment Tree Beats](../segment-tree-beats/)): also amortized, with a potential argument over "distinct values in
+  a node" similar in spirit to the interval count here.
+- **Sqrt decomposition** ([Sqrt Decomposition](../sqrt-decomposition/)): blocks with a lazy "whole block assigned" flag give worst-case
+  $O(\sqrt n)$ per operation for many of the same problems.
+- **Randomized analysis** ([Randomized Algorithms](../../advanced/randomized-algorithms/)): the balance of creation and destruction rates
+  in the random case is the same kind of argument as for treap depth.
+- **History.** The technique was introduced by the author of CF 896C (Codeforces Round #449, 2017), whose generated input made a set of
+  intervals pass; the Chinese community named it 珂朵莉树 (Chtholly tree) after the problem's heroine, and "old driver tree" (老司机树) is
+  another nickname. Interval maps for painting ranges are much older folklore.
+
+## Check Yourself
+
+1. A set holds `[1, 4] = 3`, `[5, 9] = 7`, `[10, 10] = 1`. List the set after `split(11)`, `split(3)` and the add of 2 to `[3, 10]`.
+
+<Hint title="Answer">
+`split(11)` is `end()` (n + 1 = 11). `split(3)` cuts `[1, 4]` into `[1, 2] = 3` and `[3, 4] = 3`. Add 2: `[1, 2] = 3`, `[3, 4] = 5`, `[5, 9] = 9`, `[10, 10] = 3`. Four intervals.
+</Hint>
+
+2. **Find the bug.** A solution's `split` is `auto it = segments.lower_bound({pos, 0, 0}); if (it->l == pos) return it; --it; …`. When does
+it fail?
+
+<Hint title="Answer">
+When `pos` is greater than every left end (`pos` inside the last interval), `lower_bound` returns `end()` and `it->l` dereferences `end()`. `prev(upper_bound({pos}))` avoids the special case (and `pos = n + 1` must return `end()` before any lookup).
+</Hint>
+
+3. **Is the invariant still valid?** Someone makes `l` mutable too and, for an add, shifts `l` and `r` of the walked intervals by one.
+Does the set stay a valid `std::set`?
+
+<Hint title="Answer">
+No: `l` is the key. Changing it in place can break the order the tree relies on (and here it also breaks the partition). Keys must only change by erase and reinsert; only `v`, which is not part of the order, may be mutable.
+</Hint>
+
+4. In the amortized case, why is it enough that each operation creates at most 2 intervals?
+
+<Hint title="Answer">
+Every walked interval is erased, and an interval can be erased once; at most $n + 2m$ intervals ever exist, so all walks together touch at most $n + 2m$ intervals (plus one per operation).
+</Hint>
+
+5. (Going Deeper) Why is CF 915E safe for an ODT on every input, while CF 896C relies on its random input?
+
+<Hint title="Answer">
+In 915E every operation is a paint of `[l, r]`: it erases what it walks. In 896C adds and queries walk without erasing; only random ranges keep the count near $8 \ln n$.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Range assign and range sum, adversarial input.
+   - (b) "Mark `[l, r]` as booked / free", print the number of free days after each operation.
+   - (c) Generated random operations: range add, range assign, k-th smallest of a range.
+   - (d) Range chmin and range sum.
+   - (e) Range add and k-th smallest of a range, adversarial input, no assign.
+
+<Hint title="Answer">
+(a) [Lazy Segment Tree](../lazy-segment-tree/). (b) ODT / map of runs, amortized ([Interval Union](#interval-union-and-painting-amortized-safe)). (c) ODT (this page). (d) [Segment Tree Beats](../segment-tree-beats/). (e) not an ODT: sqrt decomposition with sorted blocks and binary search on the answer ([Sqrt Decomposition](../sqrt-decomposition/)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'LeetCode', name: '2276 - Count Integers in Intervals', url: 'https://leetcode.com/problems/count-integers-in-intervals/', note: 'add an interval, count covered integers: walk and replace, amortized (Interval Union And Painting)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'LeetCode', name: '715 - Range Module', url: 'https://leetcode.com/problems/range-module/', note: 'add, remove and query ranges: a map of runs with split at both ends (Interval Union And Painting)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '915E - Physical Education Lessons', url: 'https://codeforces.com/problemset/problem/915/E', rating: 2300, note: 'paint ranges working / non-working with n up to 10^9, count working days: ODT with a running total, amortized (Interval Union And Painting)' },
+		{ judge: 'Codeforces', name: '558E - A Simple Task', url: 'https://codeforces.com/problemset/problem/558/E', rating: 2300, note: 'sort substrings over 26 letters: at most 26 runs per sort (Sorting A Range Of Letters)' },
+		{ judge: 'Codeforces', name: '1638E - Colorful Operations', url: 'https://codeforces.com/problemset/problem/1638/E', rating: 2400, note: 'recolour ranges, add per color, point value: ODT + Fenwick tree (ODT Plus A Fenwick Tree)' },
+		{ judge: 'Codeforces', name: '896C - Willem, Chtholly and Seniorious', url: 'https://codeforces.com/problemset/problem/896/C', rating: 2600, note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+For *Physical Education Lessons*:
+
+<Hint n={1}>
+$n$ is up to $10^9$ but there are only $3 \cdot 10^5$ operations: start with one interval `[1, n]` = working, and keep the number of working days.
+</Hint>
+
+<Hint n={2}>
+For each operation split at `l` and `r + 1`, subtract the working lengths of the walked intervals from the total, replace them by one interval, add its length back if it is working. Every walked interval is erased, so the total work is amortized.
+</Hint>
+
+For *Colorful Operations*:
+
+<Hint n={1}>
+Keep `add[c]`, the total added to color `c` so far; the value of `a[i]` is (what was settled into a Fenwick tree at position `i`) + `add[color(i)]`.
+</Hint>
+
+<Hint n={2}>
+When `[l, r]` is recoloured from `c'` to `c`, settle each walked interval: range-add `add[c'] − add[c]` on it in the Fenwick tree, so that after the color change the formula stays right.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="ODT: contest checklist">
+
+**Key takeaways:**
+
+- A `std::set` of `[l, r, mutable v]` partitioning `[1, n]`; `split(p)` makes `p` a left end.
+- `itr = split(r + 1)` first, then `itl = split(l)`; walk `[itl, itr)`.
+- Assign erases and inserts one interval: the only thing that reduces the count.
+- Safe (amortized) when every walk is erased; fine on random operations (about $8 \ln n$ intervals); $O(n)$ per operation on adversarial input.
+
+**Recognition cues:** generated random operations with range assign; paint / book / unbook ranges; queries that need sorted values or powers of a range.
+
+**Core to know by heart:**
+
+```cpp
+auto split(int p) {
+    if (p > n) return s.end();
+    auto it = prev(s.upper_bound({p, 0, 0}));
+    if (it->l == p) return it;
+    auto [l, r, v] = *it;
+    s.erase(it);
+    s.insert({l, p - 1, v});
+    return s.insert({p, r, v}).first;
+}
+void assign(int l, int r, long long x) {
+    auto itr = split(r + 1), itl = split(l);
+    s.erase(itl, itr);
+    s.insert({l, r, x});
+}
 ```
 
-It is:
+**Before submitting:**
 
-```text
-O(log S + k)
-```
+- `split(r + 1)` before `split(l)` ([mistake 1](#common-mistakes)); lengths `r − l + 1` ([mistake 2](#common-mistakes));
+- k-th subtracts lengths ([mistake 3](#common-mistakes)); assign erases ([mistake 4](#common-mistakes));
+- is the input random or are walks erased? If not, use a segment tree ([mistake 5](#common-mistakes)).
 
-or more, depending on the per-segment work.
+**Limits ↔ complexity:** $n, m \le 10^5$ with random operations → a few hundred thousand interval visits; adversarial → $10^{10}$.
 
-That is why this lane must be used honestly:
+</Aside>
 
-- **good fit:** range assigns keep collapsing runs, or the statement is
-  randomized / soft like CF896C
-- **bad fit:** adversarial updates can keep fragmenting the partition forever
+<TeacherNote>
+**45-minute lesson.**
 
-## Exact Starter Route In This Repo
+1. (5 min) Sample 1's array and its first operations on the board; why a segment tree cannot answer the k-th smallest after range adds.
+2. (10 min) Runs and split: cut `[1, 10]` at 3 and at 6 by hand; why `split(r + 1)` first.
+3. (10 min) The player on sample 1: assign merges, add does not, a wide assign collapses the prefix.
+4. (10 min) Three regimes: amortized proof with the potential $S$; the random sketch; the counterexample.
+5. (10 min) Code it, inject the split order, run with and without `-fsanitize=address`.
 
-- Topic: this page
-- Hot sheet: [ODT / Chtholly hot sheet](../../../notebook/odt-chtholly-hot-sheet/)
-- Starter template: [`odt-interval-set.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/odt-interval-set.cpp)
-- Flagship anchor: [Willem, Chtholly and Seniorious](../../../practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/)
+**Homework:** Count Integers in Intervals, Range Module.
 
-The starter is intentionally honest:
+**90-minute lesson.** The 45 minutes above, then:
 
-- it is one `std::set` interval-partition route
-- it exposes `split`, `assign`, `add`, `kth`, and power-sum over the current
-  partition
-- it does **not** promise good worst-case behavior on arbitrary updates
-- it is the right first snippet only when the interval-count story is favorable
+6. (15 min) Physical Education Lessons: ODT with a running total, why it is safe.
+7. (15 min) 896C in full: kth and power sums on runs.
+8. (15 min) Colorful Operations: ODT + Fenwick tree.
 
-## Flagship Modeling: Willem, Chtholly and Seniorious
+**Homework:** Physical Education Lessons, 896C; strong students try Colorful Operations.
 
-The cleanest canonical rep for this lane is:
+**Board example:** sample 1: ten singletons, then `[6, 7] = 9`, then the wide assign `[1, 7] = 1` leaving four intervals.
 
-- [Willem, Chtholly and Seniorious](../../../practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/)
+**Questions to ask:** "Which operation lowers the number of intervals?" "What happens to the split iterators if we swap the order?" "Who pays for a walk that does not erase?" "Would you submit this on a problem with hacks?"
 
-Why it fits:
+**Typical mistakes:** Common Mistakes 1 (hidden without sanitizers) and 2 are the most frequent; 5 is the conceptual one.
+</TeacherNote>
 
-- the statement itself is the source of the name `Chtholly Tree`
-- `assign(l, r, x)` is the interval-collapsing operation
-- the other operations are exactly range walks over the current partition
-- the data is generator-driven and intentionally soft enough for this route
+## References And Next Steps
 
-One strong deterministic bridge after that is:
+**References (cross-checked):**
 
-- [915E - Physical Education Lessons](https://codeforces.com/problemset/problem/915/E)
+- [Codeforces: 896C Willem, Chtholly and Seniorious](https://codeforces.com/problemset/problem/896/C) (statement, generator, samples).
+- [Codeforces Round #449 editorial](https://codeforces.com/topic/56423/en2) (the intended interval-set solution of 896C).
+- [Codeforces: 915E Physical Education Lessons](https://codeforces.com/problemset/problem/915/E) (painting ranges, the amortized case).
+- [OI Wiki: 珂朵莉树/颜色段均摊](https://oi-wiki.org/misc/odt/) (Chinese; the analysis of the random case and the amortized "color segment" view).
 
-where interval assign plus counting is the real invariant, even without the
-full CF896C random-data flavor.
+**Repo anchors:**
 
-## Main Pitfalls
+- Template: [odt-interval-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/odt-interval-set.cpp) (with `odt-interval-set.test.cpp`)
+- Notes: [Willem, Chtholly and Seniorious](../../../practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/), [ODT ladder](../../../practice/ladders/data-structures/odt-chtholly/)
+- [ODT / Chtholly hot sheet](../../../notebook/odt-chtholly-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- calling `split(l)` before `split(r + 1)` and invalidating the iterator story
-- mutating the interval boundaries inside a `set` node
-- treating ODT as a guaranteed replacement for segment trees
-- forgetting that `kth` and power-sum are over the **current interval slice**,
-  not over original positions one by one
-- using this route when there is no interval-collapsing assignment to control
-  fragmentation
-
-## Practice
-
-### First In Repo
-
-- [Willem, Chtholly and Seniorious](../../../practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/)
-
-### Strong Follow-Ups
-
-- [915E - Physical Education Lessons](https://codeforces.com/problemset/problem/915/E)
-- [CF896C - Willem, Chtholly and Seniorious](https://codeforces.com/problemset/problem/896/C)
-
-## Retrieval Map
-
-- quick recall -> [ODT / Chtholly hot sheet](../../../notebook/odt-chtholly-hot-sheet/)
-- reusable route -> [`odt-interval-set.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/odt-interval-set.cpp)
-- broader chooser -> [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/)
-- routing layer -> [Template Library](../../../template-library/), [Build Kit](../../../docs/build-kit/)
-
-## References And Repo Anchors
-
-Reference / practice:
-
-- [OI Wiki - ODT / Chtholly](https://oi-wiki.org/misc/odt/) (Chinese)
-- [Codeforces Round #449 Editorial](https://codeforces.com/topic/56423/en2?mobile=false)
-- [CF896C - Willem, Chtholly and Seniorious](https://codeforces.com/problemset/problem/896/C)
-- [CF915E - Physical Education Lessons](https://codeforces.com/problemset/problem/915/E)
-
-Repo anchors:
-
-- [ODT / Chtholly hot sheet](../../../notebook/odt-chtholly-hot-sheet/)
-- [`odt-interval-set.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/odt-interval-set.cpp)
-- [Willem, Chtholly and Seniorious](../../../practice/ladders/data-structures/odt-chtholly/willemchthollyandseniorious/)
+**What to learn next:** [Lazy Segment Tree](../lazy-segment-tree/) for worst-case range updates, [Segment Tree Beats](../segment-tree-beats/) for chmin / chmax, and [Sqrt Decomposition](../sqrt-decomposition/) for the blocky alternative.

@@ -1,490 +1,620 @@
 ---
 title: "Palindromes / Manacher"
-description: "Palindromes with Manacher's algorithm: find the longest odd and even palindrome around every center in linear time."
+description: "Manacher's algorithm: the longest odd and even palindrome around every centre in O(n), by copying radii from the mirror centre inside the rightmost palindrome found so far; longest palindromic substring, counting palindromes, O(1) palindrome queries."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 80
 prerequisites:
   - topics/strings/z-function
 related:
   - topics/strings/hashing
+  - topics/strings/eertree
   - topics/strings/suffix-array-lcp
+  - topics/strings/kmp
+  - topics/dp/interval-dp
+templates:
+  - templates/strings/manacher.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed (checklist in the report): d1 / d2 meanings and the length and bound formulas (2 d1 - 1, [i - d1 + 1, i + d1 - 1], 2 d2, [i - d2, i + d2 - 1]), the expand-around-centres brute force and its a^n worst case, the rightmost-box reuse, the mirror lower bound then expansion, the odd and even pseudocode, recovering the longest substring, abacaba (d1[3] = 4) and abba (d2[2] = 2) examples, keep odd and even separate, static strings only, the tool comparison (hashing, interval DP, suffix array) moved to Do not use when and Connections And History, practice archetypes (Use when and the ladder), all references and repo anchors. Fixed: the old 'why linear' argument did not say why the inside case does no successful comparison; Why It Works now proves the mirror lemma with its three cases (inside: exact copy, edge: expand, clipped: exactly r - i + 1 because s[l - 1] != s[r + 1]) and the 2n bound per pass. Template header now states the convention and the 2n bound; code unchanged except #include <algorithm>; templates/strings/manacher.test.cpp added (radii and longest palindrome vs brute force, 2n bound). Solution now calls longest_palindrome_bounds (same functions as the template). Added: motivating problem with sample, overview figure, 6 step figures from a new visualizer (viz/manacher on the strings engine, runs manacher_odd and manacher_even line by line on abaxabaxabb), counterexample figure (no min cap), How Far It Scales with memory (9 MB at n = 1e6), variants (transformed string #a#b#, counting palindromic substrings, longest palindrome ending at each position, O(1) palindrome queries, hashing, longest palindromic prefix, Eertree link), VNOJ PALINY. Figure plan: overview yes, step figures 6, visualizer yes, counterexample figure yes. Kit: longestpalindrome (brute O(n^3), checker: palindrome + substring by KMP + optimal length, from the brute force or for max tests by an independent hash binary search; 12 edge cases; injected 'no min cap' caught by edge case 11 aaaaba, 'even mirror l + r - i' caught by edge case 12 aabbaba; both were missed by 100 random seeds and the first 10 edge cases, which is why 11 and 12 were added). Index convention: 0-based std::string, inclusive [l, r] for the box (as in the template and CP-Algorithms). Statement check of CSES 1111 on 2026-12-03. VNOJ PALINY: summary from the VNOI Wiki hashing article (n <= 50000, length of the longest palindromic substring), not verified against the statement. Open questions: All Palindromes (CSES 3138) is explained as a variant (sweep over centres) with its sample checked in vitest, but has no repo solution or kit; say if it should get one."
 ---
 
-This topic is about the first string tool that treats:
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import ManacherViz from '~/components/viz/manacher/ManacherViz.svelte';
+import { manacherDemo } from '~/components/viz/manacher/demo';
+import { overview, counterexample, exampleSteps } from '~/components/viz/manacher/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- **every center**
-- **every maximal odd/even palindrome around that center**
+export const E = exampleSteps();
 
-as the main object.
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-That viewpoint is different from the existing string lanes in this repo:
-
-- [KMP](../kmp/) is about borders and exact one-pattern matching
-- [Z-Function](../z-function/) is about prefix matches starting at each index
-- [String Hashing](../hashing/) is about substring fingerprints and comparison
-- `Manacher` is about **palindromic radii around centers**
-
-For contest work, this matters because many palindrome tasks are really asking for one of:
-
-- the longest palindromic substring
-- all maximal odd/even radii
-- a direct count or scan over palindromic centers
-
-When the string is static, `Manacher` is the clean exact linear-time baseline.
+Every palindrome has a centre: a letter (odd length) or the gap between two letters (even length). Manacher's algorithm computes,
+for **every** centre, how far the palindrome around it extends, in `O(n)` total. The trick is the same as the [Z-function](../z-function/)'s box:
+inside the rightmost palindrome found so far, the string is a mirror image of itself, so the answer at a centre can be **copied**
+from its mirror centre, and only the part beyond the box is compared.
 
 ## At A Glance
 
-- **Use when:** the string is static, and the question is about longest palindromic substring or all palindrome radii around centers
-- **Core worldview:** every palindrome has one center, so compute the maximal radius at every center once and reuse it
-- **Main tools:** odd-radius array `d1`, even-radius array `d2`, current best palindrome interval `[l, r]`
-- **Typical complexity:** `O(n)`
-- **Main trap:** mixing up the meanings of `d1` and `d2`, or losing track of how radii map back to substring bounds
+- **Use when:** one static string, and the question is about its palindromic substrings: "the longest palindromic substring", "how many palindromic substrings", "the longest palindrome centred at / ending at each position", many queries "is `s[l..r]` a palindrome?", "the longest palindromic prefix". Brute force would expand around each of the `2n − 1` centres.
+- **Do not use when:**
+  - the string changes, or palindromes of many different strings are compared: use [String Hashing](../hashing/) of `s` and its reverse (`O(1)` per query after `O(n)` preprocessing, probabilistic);
+  - the question is about **distinct** palindromes, or how often each one occurs, or the string grows letter by letter: that is the [Eertree](../eertree/) (palindromic tree);
+  - palindromic **subsequences** (not contiguous): that is an [interval DP](../../dp/interval-dp/), `O(n²)`;
+  - the structure asked for is repetition, not symmetry (longest repeated substring): [Suffix Array And LCP](../suffix-array-lcp/).
+- **Key idea:** keep the palindrome `[l, r]` that reaches furthest right. For a centre `i ≤ r`, its mirror `j = l + r − i` was already computed, and inside `[l, r]` the letters around `i` are the letters around `j` reversed, so `d1[i] ≥ min(d1[j], r − i + 1)`. Start from that value and compare only beyond `r`. Every successful comparison moves `r` to the right, so there are at most `n` of them.
+- **Complexity:** `O(n)` time, at most `2n` character comparisons per pass (two passes: odd and even); `O(n)` extra memory, two `int` arrays: 9 MB with the string at $n = 10^6$ ([numbers](#how-far-it-scales)).
+- **Template:** [manacher.cpp](#the-template): `manacher_odd(s)`, `manacher_even(s)`, `longest_palindrome_bounds(s)`. **Convention:** 0-based `std::string`; `d1[i]` = number of odd palindromes centred at `i` (the longest is `s[i − d1[i] + 1 .. i + d1[i] − 1]`, length `2·d1[i] − 1`); `d2[i]` = number of even palindromes centred between `i − 1` and `i` (the longest is `s[i − d2[i] .. i + d2[i] − 1]`, length `2·d2[i]`); the box `[l, r]` is inclusive.
+- **Main trap:** copying `d1[j]` without capping it at `r − i + 1`, the off-by-one mirror of the even pass (`l + r − i + 1`), and converting radii back to substring bounds ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. compute `d1` and `d2` by hand and say, for each centre, whether the mirror copy is exact, reaches the box edge, or is clipped;
+  2. prove the mirror lemma and the `2n` comparison bound;
+  3. code and stress-test the longest palindromic substring for $n = 10^6$ with a checker that accepts any longest answer;
+  4. (Going Deeper) count palindromic substrings, find the longest palindrome ending at each position, answer palindrome queries in `O(1)`, and use the one-array form on `#a#b#…#`.
 
-Strong contest signals:
+## Before You Start
 
-- "longest palindromic substring"
-- "for each center / position, how far can the palindrome extend?"
-- "all palindromes" in one static string
-- the brute force is `O(n^2)` by expanding around every center
+- **The Z-box** ([Z-Function](../z-function/)): keep the match `[l, r)` that reaches furthest right; for `i` inside it, reuse an earlier value capped by the distance to `r`, then compare only past `r`. Manacher is the same pattern with a mirror instead of a shift.
+- **Palindromes:** `w` is a palindrome when `w` equals its reverse. Removing the first and the last letter of a palindrome leaves a palindrome, so the palindromes with one centre are nested: the centre has a **radius**, and every shorter one around it is a palindrome too.
+- **Strings in C++** ([C++ For Contests](../../foundations/cpp-language/)): 0-based `std::string`, `s.substr(start, length)`, fast input for $10^6$ characters.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the string changes online, so static preprocessing is no longer enough
-- the real task is many arbitrary substring-palindrome queries, where [String Hashing](../hashing/) may be the better primitive
-- the problem needs a full palindromic-substring dictionary or online insertion structure rather than one static scan
+1. List all palindromic substrings of `abaa` that are centred at index `1` and at the gap between indices `2` and `3`.
+2. In the Z-function, why is `z[i]` capped at `r − i` when it is copied from `z[i − l]`?
+3. A string has length `7`. How many odd centres and how many even centres (gaps between two letters) does it have?
 
-## Prerequisites
+<Hint title="Answers">
+1. Centre `1` (`b`): `b` and `aba`. Gap between `2` and `3`: `aa`.
+2. Beyond `r` the letters have never been compared, so the copy is only known to hold up to `r` ([Z-Function](../z-function/)).
+3. `7` odd centres and `6` gaps: `13 = 2n − 1` centres.
+</Hint>
 
-- [Strings overview](../)
+**Key terms**
 
-Helpful neighboring topics:
+- **palindrome**: a string equal to its reverse (`abba`, `racecar`); a single letter is one.
+- **centre**: the middle of a palindrome: a letter (odd length) or the gap between two letters (even length).
+- **radius** `d1[i]` / `d2[i]`: how many nested palindromes share the centre; the longest odd one at `i` has length `2·d1[i] − 1`, the longest even one at the gap before `i` has length `2·d2[i]`.
+- **box** `[l, r]`: the palindrome found so far whose right end `r` is largest (inclusive bounds; empty when `r = −1`).
+- **mirror** `j`: the centre symmetric to `i` inside the box, `j = l + r − i` (odd) or `j = l + r − i + 1` (even).
+- **maximal palindrome**: a palindrome that cannot be extended by one letter on both sides.
+- **palindromic tree / Eertree** (Going Deeper): the structure of all distinct palindromes of a string.
 
-- [Z-Function](../z-function/) as one useful compare point, because the reuse invariant feels similar
-- [String Hashing](../hashing/)
-- [Suffix Array And LCP](../suffix-array-lcp/) for longest repeated substring and other static-substring structure questions
+## Motivating Problem: Longest Palindrome
 
-## Problem Model And Notation
+> Given a string, determine its longest palindromic substring.
+> Limits: $1 \le n \le 10^6$, letters `a`–`z`. If there are several longest palindromes, print any of them.
 
-Let:
+This is CSES [Longest Palindrome](https://cses.fi/problemset/task/1111) (time limit 1 s, memory 512 MB).
 
-$$
-s = s_0 s_1 \dots s_{n-1}
-$$
+**Input:** one line with the string. **Output:** one longest palindrome.
 
-be one static string.
+| Sample input | Sample output |
+| --- | --- |
+| `aybabtu` | `bab` |
 
-We use two standard arrays:
+By hand: the palindromes of length 3 are only `bab` (`aya`? no, `y ≠ b`; `aba`? no, positions 1–3 are `yba`). There is no palindrome of length 4 or more, so `bab` (positions `2..4`) is the answer.
 
-- `d1[i]`: number of matching layers for the **odd** palindrome centered at `i`
-- `d2[i]`: number of matching layers for the **even** palindrome centered between `i-1` and `i`
+## From Brute Force To The Idea
 
-With the repo convention:
+### Notation
 
-- odd palindrome length at center `i` is:
+`s` has length `n`, 0-based. Ranges of positions are inclusive here, `s[a..b]`, because palindromes are symmetric around a centre and both ends matter equally.
+`d1[i]` counts the odd palindromes centred at the letter `i`: `s[i−k+1..i+k−1]` is a palindrome exactly for `k = 1, …, d1[i]`.
+`d2[i]` counts the even palindromes centred at the gap between `i − 1` and `i`: `s[i−k..i+k−1]` is a palindrome exactly for `k = 1, …, d2[i]`.
 
-$$
-2 \cdot d1[i] - 1
-$$
+### Brute Force
 
-- even palindrome length at split `i` is:
+Expand around each of the `2n − 1` centres while the two letters at the ends are equal. Correct, but on `aaa…a` every centre expands to the border of the string:
+$\sum_i \min(i, n-1-i)$ odd comparisons plus as many even ones, exactly `n(n − 1)/2` in total; at $n = 10^6$ that is $5 \cdot 10^{11}$. Testing every substring directly is $O(n^3)$.
 
-$$
-2 \cdot d2[i]
-$$
+### The Idea: Copy From The Mirror
 
-Examples:
+Suppose `s[l..r]` is a palindrome (centre `c = (l + r)/2`) and `i` lies inside it. Reading the box backwards gives the same letters, so the
+neighbourhood of `i` is the reverse of the neighbourhood of its mirror `j = l + r − i`. Any palindrome around `j` that stays inside the box appears again around `i`:
 
-- if `d1[i] = 1`, the palindrome is just `s[i]`
-- if `d1[i] = 3`, the longest odd palindrome there has length `5`
-- if `d2[i] = 2`, the longest even palindrome there has length `4`
+<StringView frame={overview('en')} lang="en" />
 
-This odd/even split is the cleanest contest form of Manacher.
+What to notice: the palindrome `aba` around `j = 1` lies inside the box `abaxaba` (centre `3`), so its reflection `aba` around `i = 5` is a palindrome too, without comparing a single letter. Only letters beyond the box edge `r = 6` are unknown.
 
-## From Brute Force To The Right Idea
+So for each `i`:
 
-### Brute Force: Expand Around Every Center
+1. if `i ≤ r`, start from `k = min(d1[j], r − i + 1)`: the copied radius, cut at the box edge; otherwise start from `k = 1`;
+2. compare outward (`s[i − k]` with `s[i + k]`) while they are equal;
+3. if the palindrome at `i` now ends after `r`, it becomes the new box.
 
-The direct idea is:
+[Why It Works](#why-it-works) shows that step 2 does real work only when it pushes `r` to the right. The even pass is the same with gaps as centres.
 
-- try every odd center
-- try every even center
-- expand outward while characters match
+### How Far It Scales
 
-This is correct, but in the worst case:
+- **Time:** at most `2n` comparisons per pass ([proof](#the-2n-bound)), two passes: at most `4n` comparisons plus `O(n)` bookkeeping.
+- **Memory:** the string (1 byte per letter) and two `int` arrays: $10^6 + 4 \cdot 10^6 + 4 \cdot 10^6 = 9 \cdot 10^6$ bytes, 9 MB of 512 MB at $n = 10^6$. No recursion.
 
-```text
-aaaaaa...aaaa
+Worst case of expanding around every centre (`a^n`, `n(n − 1)/2` comparisons) against Manacher's bound, at roughly $10^8$ simple steps per second:
+
+| `n` | Expand every centre | 1 s? | Manacher `≤ 4n` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 499 500 | yes | 4 000 | yes |
+| 10⁴ | 49 995 000 | yes | 40 000 | yes |
+| 10⁵ | 4 999 950 000 | no | 400 000 | yes |
+| 10⁶ | 4.99·10¹¹ | no | 4 000 000 | yes |
+
+## Worked Example, Step By Step
+
+The odd pass on `s = abaxabaxabb` (`n = 11`). It meets every case of the mirror step. The figures are steps of the [visualizer](#guided-exercise), which runs the template's lines.
+
+**Step 1: a palindrome from scratch.** Centres `0–2` give `d1 = 1, 2, 1`. At `i = 3` (`x`) nothing is known beyond `r = 2`, so the comparisons start at `k = 1` and succeed three times:
+
+<StringsFrame demo={manacherDemo} step={E.set3} lang="en" />
+
+What to notice: `d1[3] = 4`, the palindrome `abaxaba` = `s[0..6]`, which reaches past the old `r`, so it becomes the box `[0, 6]`.
+
+**Step 2: inside the box, an exact copy.** `i = 4`, mirror `j = 0 + 6 − 4 = 2`, `d1[2] = 1`, and the distance to the edge is `r − i + 1 = 3`:
+
+<StringsFrame demo={manacherDemo} step={E.inside4} lang="en" />
+
+What to notice: `d1[2] = 1 < 3`: the palindrome at `j` stops strictly inside the box, so the one at `i` stops at the same place. The next comparison (`s[3] = x` with `s[5] = b`) fails, as the proof predicts: `d1[4] = 1`.
+
+**Step 3: the copy reaches the edge.** `i = 5`, mirror `j = 1`, `d1[1] = 2 = r − i + 1`:
+
+<StringsFrame demo={manacherDemo} step={E.edge5} lang="en" />
+
+What to notice: `k = 2` is known for free (`aba` around `5`, the overview's picture), but `s[7]` is past the box edge and has never been read, so the loop compares on.
+
+<StringsFrame demo={manacherDemo} step={E.moved5} lang="en" />
+
+What to notice: three successful comparisons (`x = x`, `a = a`, `b = b`), then `s[0] = a ≠ s[10] = b`: `d1[5] = 5`, the palindrome `baxabaxab` = `s[1..9]`, and the box moves to `[1, 9]`. Each success moved the right end one step past the old `r`.
+
+**Step 4: the copy is clipped.** `i = 7`, mirror `j = 1 + 9 − 7 = 3`, `d1[3] = 4`, but only `r − i + 1 = 3` fits inside the box:
+
+<StringsFrame demo={manacherDemo} step={E.clip7} lang="en" />
+
+What to notice: `k = min(4, 3) = 3`, and the next pair `s[4] = a`, `s[10] = b` differs. That is no accident: the palindrome at `j` contains `s[0]`, whose reflection is `s[4]`, and `s[0] ≠ s[10]` because the box `[1, 9]` could not be extended. `d1[7] = 3`.
+
+**Step 5: the end of both passes.**
+
+<StringsFrame demo={manacherDemo} step={E.done} lang="en" />
+
+What to notice: `d1 = 1 2 1 4 1 5 1 3 1 1 1` after 14 comparisons (≤ `2n = 22`); the even pass gives `d2 = 0 … 0 1` (only `bb`) after 10 comparisons. The longest palindrome is `baxabaxab` (start `1`, length `2·5 − 1 = 9`).
+
+## Guided Exercise
+
+The visualizer runs `manacher_odd` and then `manacher_even` of the template on any word of 1–12 letters and opens on the worked example. Predict before each step.
+
+1. Step to `i = 4` of the odd pass. Before the copy is shown, name the mirror, its `d1`, and the cap `r − i + 1`.
+2. Type `aaaaba`. At `i = 3` of the odd pass, what is copied, what is the cap, and what would `d1[3]` be without the `min`?
+3. Type `abba`. Predict `d2` before the even pass starts, and the box after `i = 2`.
+4. Type `aaaaaaaaaaaa` (12 letters). How many comparisons does each pass make, against `n(n − 1)/2 = 66` for expanding every centre?
+5. Type `aabbaba`. In the even pass at `i = 4`, what is the mirror? What would `l + r − i` (without `+ 1`) give?
+
+<ManacherViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`j = 2`, `d1[2] = 1`, cap `3`: an exact copy, `d1[4] = 1` after one failed comparison.
+</Hint>
+
+<Hint title="Check 2">
+The box is `[1, 3]` (from `i = 2`), the mirror is `j = 1` with `d1[1] = 2`, the cap is `r − i + 1 = 1`: `k = 1`, then `s[2] = a ≠ s[4] = b`, so `d1[3] = 1`. Without the cap `k = 2` would claim that `s[2..4] = aab` is a palindrome; the loop then compares `s[1] = s[5]`, reaches `d1[3] = 3`, and the answer becomes `aaaba` ([mistake 1](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 3">
+`d2 = [0, 0, 2, 0]`: only the gap between the two `b`s has palindromes (`bb`, `abba`). After `i = 2` the box is `[0, 3]`.
+</Hint>
+
+<Hint title="Check 4">
+`10` in the odd pass and `11` in the even pass (each centre fails at most once or stops at the border, and successes move `r`): `21` against `66`. At $n = 10^6$ the gap is $4 \cdot 10^6$ against $5 \cdot 10^{11}$.
+</Hint>
+
+<Hint title="Check 5">
+After `i = 3` the even box is `[1, 4]` (`abba`). At `i = 4` the gap between `3` and `4` reflects to the gap between `1` and `2`, index `l + r − i + 1 = 2`, with `d2[2] = 0`: `k = 0`, then `s[3] = b ≠ s[4] = a`, `d2[4] = 0`. Without `+ 1` the mirror is `1` with `d2[1] = 1`: `k = 1` claims `s[3..4] = ba` is a palindrome, the loop extends it to `d2[4] = 3`, and the program prints `abbaba` ([mistake 2](#common-mistakes)).
+</Hint>
+
+## Why It Works
+
+### Lemma: The Mirror
+
+> Let `s[l..r]` be a palindrome, `i` and `j = l + r − i` both in `[l, r]`. For every `k ≥ 1` with `j − k + 1 ≥ l`: `s[j−k+1..j+k−1]` is a palindrome exactly when `s[i−k+1..i+k−1]` is.
+
+Proof. Since `s[l..r]` is a palindrome, `s[p] = s[l + r − p]` for every `p` in `[l, r]`. The map `p ↦ l + r − p` sends the range around `j` to the range around `i` (it reverses it: `j − t ↦ i + t`, `j + t ↦ i − t`), and both ranges lie in `[l, r]` when `j − k + 1 ≥ l`. So the pair of letters `(s[j−t], s[j+t])` equals the pair `(s[i+t], s[i−t])` for every `t < k`, and one range is a palindrome exactly when the other is. ∎
+
+The condition `j − k + 1 ≥ l` is the same as `k ≤ j − l + 1 = r − i + 1`. Hence `d1[i] ≥ min(d1[j], r − i + 1)`, and three cases decide the rest. Let the box come from the centre `c` with its **final** radius, so it cannot be extended: `s[l − 1] ≠ s[r + 1]` whenever both exist.
+
+- **Inside, `d1[j] < r − i + 1`:** the palindrome at `j` fails at radius `d1[j] + 1`, still inside the box; by the lemma the palindrome at `i` fails at the same radius. `d1[i] = d1[j]` exactly, and the one comparison the loop makes fails.
+- **Clipped, `d1[j] > r − i + 1`:** the palindrome at `j` reaches `s[l − 1]` and gives `s[l − 1] = s[2j − l + 1]`. Reflecting position `2j − l + 1` through the box gives `l + r − (2j − l + 1) = 2i − r − 1`, so `s[2i − r − 1] = s[l − 1] ≠ s[r + 1]`. That is exactly the pair for radius `r − i + 2` at `i`: `d1[i] = r − i + 1` exactly.
+- **Edge, `d1[j] = r − i + 1` (or `i > r`):** the lemma gives only a lower bound; letters beyond `r` are unknown, and the loop compares them.
+
+The even pass is the same with gaps: the gap before `i` (between `i − 1` and `i`) reflects to the gap before `l + r − i + 1`, and the cap is again `r − i + 1`.
+
+**Correctness of the loop.** In every case `k` starts at a radius that is known to be valid, and the loop extends it while the next pair is equal, so `d1[i]` is the largest valid radius. The box is moved to the palindrome at `i` exactly when it ends further right, so it is always the rightmost one found so far, and its radius is final.
+
+### The 2n Bound
+
+Count the comparisons of one pass.
+
+- **Failures:** each centre ends its loop with at most one failed comparison: at most `n`.
+- **Successes:** in the inside and clipped cases there are none (shown above). In the edge case the palindrome at `i` ends at `r` before the loop, and each success moves its right end, and with it the box's `r`, one step further. When `i > r`, the right end starts at `i ≥ r + 1` and again each success moves it one step. `r` starts at `−1`, only grows, and never exceeds `n − 1`, so the successes total at most `n`.
+
+At most `2n` comparisons per pass, `4n` in all: `O(n)`. This is the [Z-function's argument](../z-function/) with the box `[l, r]`.
+
+### Counterexample: No Cap On The Copy
+
+Drop the `min` and copy `k = d1[j]`. In `abaxabaxabb` at `i = 7`:
+
+<StringView frame={counterexample('en')} lang="en" />
+
+What to notice: `d1[3] = 4` describes `abaxaba = s[0..6]`, which sticks out of the box `[1, 9]` on the left. Copying it claims that `s[4..10] = abaxabb` is a palindrome, which is false (`s[4] = a`, `s[10] = b`). Here the wrong `d1[7] = 4` happens not to change the longest answer, but in `aaaaba` it does: the output becomes `aaaba` ([mistake 1](#common-mistakes)).
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `manacher.test.cpp` against the definitions (every radius, the longest palindrome by trying all substrings) on thousands of random strings over 1–3 letters, and against the `2n` bound.
+
+<CodeFromFile path="templates/strings/manacher.cpp" mark="29-42,51-64,81-95" />
+
+- **Lines 30–34:** the start value: `1` outside the box, the capped mirror copy inside it (line 33 is the cap of the [lemma](#lemma-the-mirror)).
+- **Lines 35–37:** compare outward; the bounds checks stop at the ends of the string.
+- **Lines 39–42:** move the box when the palindrome at `i` ends after `r`.
+- **Lines 51–64:** the even pass: start `0`, mirror `l + r − i + 1` (line 54), compare `s[i − k − 1]` with `s[i + k]`, box `[i − k, i + k − 1]` (line 62).
+- **Lines 81–95:** convert radii to substrings: odd start `i − d1[i] + 1`, length `2·d1[i] − 1`; even start `i − d2[i]`, length `2·d2[i]`. Only a strictly longer palindrome replaces the best, so the first longest one is returned.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/palindromes/longestpalindrome.cpp" mark="97-98" />
+
+- The solution contains the template's three functions and prints `s.substr(start, len)`. On the sample, `d1[3] = 2` (`bab`) is the only radius above `1`.
+- Memory: 9 MB at $n = 10^6$; time: at most $4 \cdot 10^6$ comparisons. Read the string with `cin >> s` after `sync_with_stdio(false)`.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Copying the mirror radius without the cap.**
+
+```cpp
+if (i <= r) k = d1[l + r - i];                     // WRONG: the mirror's palindrome may leave the box
 ```
 
-almost every center expands a long way, so the total work becomes:
+Test: `aaaaba`. At `i = 3` the box is `[1, 3]` and `d1[1] = 2` is copied in full, so `k = 2` claims `aab` is a palindrome, the loop extends it to `d1[3] = 3`, and the program prints `aaaba` (edge case 11). Fix: `k = min(d1[mirror], r - i + 1)` ([counterexample](#counterexample-no-cap-on-the-copy)).
 
-$$
-O(n^2)
-$$
+**2. The odd mirror in the even pass.**
 
-### The Structural Observation
-
-Suppose we already know one palindrome interval:
-
-$$
-[l, r]
-$$
-
-that is currently the rightmost palindrome found so far.
-
-Now consider a new center `i` inside that interval.
-
-Its mirror center across the middle of `[l, r]` has already been processed.
-
-So part of the palindrome information at `i` is **already known by symmetry**.
-
-This is the same key mental move as in KMP and Z:
-
-- do not rescan the part that one previous structure already certifies
-
-### Why Odd And Even Need Separate Arrays
-
-Odd palindromes have one character center.
-
-Even palindromes have one split center.
-
-Trying to force both into one contest interface usually creates more off-by-one bugs than it saves.
-
-So the standard safe route is:
-
-- one pass for odd centers
-- one pass for even centers
-
-Each pass has the same invariant shape.
-
-### The Reuse Boundary
-
-When center `i` lies inside the current rightmost palindrome `[l, r]`, the mirrored center tells us a **minimum guaranteed radius** at `i`.
-
-But it may still extend farther beyond `r`, so after the mirrored bootstrap we still do an ordinary expansion loop.
-
-That is the whole algorithm:
-
-- reuse what symmetry certifies
-- expand only beyond the known boundary
-
-## Core Invariant And Why It Works
-
-### 1. Maintain The Rightmost Known Palindrome
-
-For each pass, keep one current interval:
-
-$$
-[l, r]
-$$
-
-meaning:
-
-- this is the rightmost palindrome found so far in that parity pass
-
-The exact parity-specific interpretation changes slightly, but the contest role is the same:
-
-- anything strictly outside `[l, r]` is unknown
-- anything inside can borrow information from its mirror
-
-### 2. Mirror Reuse Inside The Interval
-
-If center `i` lies inside the current interval, let `j` be its mirrored center.
-
-Then the palindrome radius at `i` is at least:
-
-- the mirrored radius at `j`
-- clipped by the current right boundary
-
-This clipped mirrored value becomes the starting radius.
-
-That is the linear-time speedup:
-
-- large parts of the scan do not restart from radius `0`
-
-### 3. Expansion Only Beyond The Known Boundary
-
-After copying the mirrored lower bound, try to extend farther:
-
-- compare the next left character
-- compare the next right character
-- increase the radius while they match
-
-If no extension is possible, the borrowed radius was already exact.
-
-If extension works, then we discovered a strictly farther-reaching palindrome and can move `[l, r]` rightward.
-
-### 4. Why The Total Work Is Linear
-
-The important amortized fact is:
-
-- the brute-force inner loop only does new comparison work when it pushes the right boundary farther
-
-Every successful extension that passes the old boundary increases that right boundary.
-
-Since the right boundary can move right only `O(n)` times, the total amount of "new" expansion work over the whole pass is linear.
-
-So:
-
-- odd pass is `O(n)`
-- even pass is `O(n)`
-
-and the whole algorithm is:
-
-$$
-O(n)
-$$
-
-### 5. Odd And Even Bounds
-
-With the repo convention:
-
-- odd palindrome centered at `i` with radius `d1[i]` occupies:
-
-$$
-[i - d1[i] + 1,\; i + d1[i] - 1]
-$$
-
-- even palindrome centered at split `i` with radius `d2[i]` occupies:
-
-$$
-[i - d2[i],\; i + d2[i] - 1]
-$$
-
-These formulas are the exact bridge from radii back to substring answers.
-
-## Variant Chooser
-
-### Use Manacher When
-
-- the string is static
-- you need longest palindromic substring or all center radii
-- the answer naturally comes from odd/even center expansion
-
-This is the main lane of this page.
-
-### Use String Hashing When
-
-- you need many arbitrary substring palindrome checks
-- dynamic updates or many independent queries matter more than one full linear scan
-
-Hashing plus reverse-string preprocessing is often the better compare point there.
-
-### Use DP Only When n Is Small
-
-The classic palindrome DP:
-
-```text
-is_pal[l][r]
+```cpp
+int mirror = l + r - i;                             // WRONG in manacher_even: gaps reflect to l + r - i + 1
 ```
 
-is still valid, but it is usually only for:
+Test: `aabbaba` prints `abbaba` (edge case 12). The gap between `i − 1` and `i` reflects to the gap between `l + r − i` and `l + r − i + 1`, whose index is `l + r − i + 1`.
 
-- small constraints
-- teaching
-- or problems where DP state is already the real structure
+**3. Wrong bounds when converting radii to a substring.**
 
-For large static strings, `Manacher` is the exact linear-time primitive.
-
-### Do Not Use This Lane When
-
-- you need suffix-order / repetition structure, not palindromic structure
-- the problem is really about one pattern against one text
-- the statement needs an online palindromic structure beyond static radii
-
-## Worked Examples
-
-### Example 1: Longest Palindrome In `abacaba`
-
-At center `i = 3` (`c`), the odd expansion reaches:
-
-```text
-abacaba
+```cpp
+cout << s.substr(i - d2[i] + 1, 2 * d2[i]);         // WRONG: the odd start formula used for an even radius
 ```
 
-So:
+Test: `abba`, `d2[2] = 2`: this prints `bba` (the substring is cut at the end of `s`) instead of `abba`. The odd palindrome at `i` starts at `i − d1[i] + 1`; the even one at `i − d2[i]`. Write both formulas down before coding.
 
-$$
-d1[3] = 4
-$$
+**4. Restarting every centre at radius 1.**
 
-because the odd palindrome length is:
-
-$$
-2 \cdot 4 - 1 = 7.
-$$
-
-This is the cleanest mental model for `d1`:
-
-- it is a radius count including the center layer
-
-### Example 2: Even Palindrome In `abba`
-
-The longest palindrome is even, centered between the two `b` characters.
-
-If the split center is `i = 2`, then:
-
-$$
-d2[2] = 2
-$$
-
-and the palindrome length is:
-
-$$
-2 \cdot 2 = 4.
-$$
-
-So `d2` is not "half-length rounded somehow."
-
-It is exactly the number of matched layers around that split.
-
-### Example 3: Why The Mirror Only Gives A Lower Bound
-
-Suppose current rightmost palindrome is:
-
-```text
-... x [ a b a b a ] y ...
+```cpp
+int k = 1;                                          // the box is never used: correct, but O(n^2)
+while (i - k >= 0 && i + k < n && s[i - k] == s[i + k]) ++k;
 ```
 
-and a center `i` lies inside it.
+Test: `a^1000000` (max shape 0): $5 \cdot 10^{11}$ comparisons, far over 1 s. This is the brute force. The kit's `--max` run times it.
 
-Its mirror center may certify that radius `k` is already safe.
+**5. Counting palindromes in `int`.**
 
-But if the characters just outside the old right edge also match, the palindrome at `i` may extend farther than the mirrored one.
-
-That is why the algorithm is:
-
-- bootstrap from mirror
-- then still expand
-
-### Example 4: Longest Palindrome Output
-
-In [Longest Palindrome](https://cses.fi/problemset/task/1111/), once all `d1` and `d2` values are known, the answer is just:
-
-- the best odd interval from `d1`
-- or the best even interval from `d2`
-
-No heavier string structure is needed.
-
-## Algorithm And Pseudocode
-
-### Odd Pass
-
-```text
-l = 0, r = -1
-for i in [0..n-1]:
-    k = 1
-    if i <= r:
-        mirror = l + r - i
-        k = min(d1[mirror], r - i + 1)
-    while i - k >= 0 and i + k < n and s[i-k] == s[i+k]:
-        k++
-    d1[i] = k
-    if i + k - 1 > r:
-        l = i - k + 1
-        r = i + k - 1
+```cpp
+int total = 0; for (int i = 0; i < n; ++i) total += d1[i] + d2[i];   // WRONG for large n
 ```
 
-### Even Pass
+Test: `a^100000` has `n(n + 1)/2 = 5 000 050 000` palindromic substrings, which overflows `int`. Use `long long` ([counting variant](#counting-palindromic-substrings)).
 
-```text
-l = 0, r = -1
-for i in [0..n-1]:
-    k = 0
-    if i <= r:
-        mirror = l + r - i + 1
-        k = min(d2[mirror], r - i + 1)
-    while i - k - 1 >= 0 and i + k < n and s[i-k-1] == s[i+k]:
-        k++
-    d2[i] = k
-    if i + k - 1 > r:
-        l = i - k
-        r = i + k - 1
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to Manacher.
+
+| Problem | Brute force | Checker | Edge cases in the generator |
+| --- | --- | --- | --- |
+| Longest Palindrome (motivating) | test every substring, `O(n³)` | any longest palindrome | 12 (listed below) |
+
+<CodeFromFile path="solutions/strings/palindromes/longestpalindrome.gen.cpp" mark="9-17" />
+
+Small inputs have 1–14 letters over `ab` or `abc`, and half of them have a random odd or even palindrome planted inside.
+Max inputs have $n = 10^6$ in five shapes: `a^n` (the brute force's worst case, every comparison succeeds), random `ab`, random `a–z`, the Zimin word `abacabadabacaba…` (nested palindromes, many mirror copies), and `(ab)^{n/2}` with one letter changed in the middle.
+
+Several answers can be right (edge case 8: `aba` and `cdc`), so the kit has a checker: the answer must be a palindrome, must occur in `s` (found with the prefix function), and must be as long as the brute force's answer. On max tests there is no brute force, and the checker computes the optimal length itself by an independent method (binary search on the length with hashes, separately for odd and even lengths).
+
+<CodeFromFile path="solutions/strings/palindromes/longestpalindrome.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh longestpalindrome 500` in `solutions/strings/palindromes` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/palindromes --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the missing cap (mistake 1) failed on edge case 11 (`aaaaba` → `aaaba`, "not a palindrome"); the odd mirror in the even pass (mistake 2) failed on edge case 12 (`aabbaba` → `abbaba`). Neither was caught by the first 10 edge cases and 100 random seeds, so the two minimal failing inputs (found by trying every `ab` word up to length 7) were added as edge cases.
+
+**When a Manacher test fails,** print `d1` and `d2` next to the radii computed by expanding every centre (`manacher.test.cpp` has it): the first wrong index and its case (inside, edge, clipped) point to the line.
+
+**Edge-case checklist for palindromes:**
+
+- `n = 1`; all letters different (answer length 1); all letters equal (the whole string, the worst case for time);
+- the answer is even; the answer is the whole string; the answer at the very start or the very end;
+- several answers of the same length (a checker is needed);
+- a mirror palindrome that sticks out of the box (`aaaaba`), and the even mirror (`aabbaba`);
+- counts of palindromes above $2^{31}$ (`long long`).
+
+The generator covers all of these except the last, which belongs to the counting variant.
+
+## Going Deeper
+
+The core above computes all radii and the longest palindrome. This layer is the reference: the one-array form on a transformed string, counting palindromes, the longest palindrome ending at each position, `O(1)` palindrome queries, the hashing alternative, palindromic prefixes, and where the [Eertree](../eertree/) takes over. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### One Array On `#a#b#…#`
+
+Insert a separator between all letters and at both ends: `t = #a#b#b#a#` (length `2n + 1`). Every palindrome of `s`, odd or even, becomes an odd palindrome of `t` centred at a letter (odd) or at a `#` (even), so one odd pass on `t` gives everything: with `D[p] = d1` of `t`, the longest palindrome of `s` centred at `t`-position `p` has length `D[p] − 1`. Conversions: `d1[i] = D[2i + 1] / 2`, `d2[i] = (D[2i] − 1) / 2`.
+
+Example: `s = abba`, `t = #a#b#b#a#`, `D = 1 2 1 2 5 2 1 2 1`; at `p = 4` (the middle `#`) `D − 1 = 4`, the palindrome `abba`; `d2[2] = (5 − 1)/2 = 2`.
+
+Cost: the same `O(n)`, twice the length, one function instead of two (CP-Algorithms presents this form). **Pitfall:** the separator must not occur in `s`, and the index conversions are easy to get wrong; the two-pass template avoids both.
+
+### Counting Palindromic Substrings
+
+Every palindromic substring has exactly one centre and one radius, so their number (counted with positions) is
+
+$$
+\sum_i d_1[i] + \sum_i d_2[i].
+$$
+
+Example: `aaa` has `d1 = 1 2 1`, `d2 = 0 1 1`: `6` palindromes (`a` three times, `aa` twice, `aaa`). The sum reaches `n(n + 1)/2` for `a^n`: use `long long` ([mistake 5](#common-mistakes)). SPOJ NUMOFPAL asks exactly this.
+
+### Longest Palindrome Ending At Each Position
+
+CSES [All Palindromes](https://cses.fi/problemset/task/3138) asks, for every end position `e`, the length of the longest palindrome that ends there. The odd palindromes centred at `c` end at `e` for `c ≤ e ≤ c + d1[c] − 1`, with length `2(e − c) + 1`, so the longest one ending at `e` comes from the **leftmost** centre that reaches `e`. Sweep the centres from left to right with one pointer `p` = the first end not yet assigned:
+
+```cpp
+for (int c = 0, p = 0; c < n; ++c)                    // odd centres
+    for (; p <= c + d1[c] - 1; ++p) best[p] = max(best[p], 2 * (p - c) + 1);
+for (int c = 0, p = 0; c < n; ++c)                    // even centres: ends c .. c + d2[c] - 1
+    for (p = max(p, c); p <= c + d2[c] - 1; ++p) best[p] = max(best[p], 2 * (p - c + 1));
 ```
 
-### Recover Longest Palindromic Substring
+Each `p` is assigned once per pass: `O(n)`. On the sample `ababbababaa` this gives `1 1 3 3 2 4 6 8 5 5 2`, the official output. **Pitfall:** the first centre that reaches `e` is the right one only because the sweep goes left to right; a later centre gives a shorter palindrome. The [Eertree](../eertree/) answers the same question directly (the longest palindromic suffix after each letter).
 
-```text
-best_len = 1
-best_l = 0
+### Palindrome Queries In O(1)
 
-for each i:
-    odd_len = 2 * d1[i] - 1
-    update best with [i - d1[i] + 1, i + d1[i] - 1]
+Is `s[a..b]` a palindrome? Let `len = b − a + 1`. If `len` is odd, its centre is `m = (a + b)/2` and the answer is `d1[m] ≥ (len + 1)/2`. If `len` is even, its centre is the gap before `m = (a + b + 1)/2` and the answer is `d2[m] ≥ len/2`. `O(n)` preprocessing, `O(1)` per query, exact. CF 245H *Queries for Number of Palindromes* combines these checks with a 2D prefix count.
 
-    even_len = 2 * d2[i]
-    update best with [i - d2[i], i + d2[i] - 1]
+### Hashing Instead (VNOJ PALINY)
+
+Hash `s` and its reverse; `s[a..b]` is a palindrome when the forward hash of `s[a..b]` equals the hash of the matching range of the reverse. For the longest palindrome, binary search on the length **separately for odd and even lengths** (a palindrome of length `L` contains one of length `L − 2`, not one of length `L − 1`): `O(n log n)`. The VNOI Wiki hashing article solves VNOJ PALINY this way and names Manacher as the exact linear alternative. The kit's checker uses this method as its independent reference.
+
+**Pitfall:** one binary search over all lengths is wrong: `aba` has a palindrome of length 3 but none of length 2.
+
+### Longest Palindromic Prefix And Suffix
+
+The longest palindrome that is a prefix of `s` is the longest odd or even palindrome whose left end is `0`: `i − d1[i] + 1 = 0` or `i − d2[i] = 0`. CF 1326D *Prefix-Suffix Palindrome* first strips the longest common prefix/suffix pair, then takes the longest palindromic prefix or suffix of the middle part (also solvable with the prefix function of `t + # + reverse(t)`).
+
+### Palindromic Tree (Eertree)
+
+A string of length `n` has at most `n` distinct palindromes (each new letter creates at most one new one: the longest palindromic suffix). The [Eertree](../eertree/) stores them as nodes with suffix links, built online in `O(n)`: counts of each distinct palindrome, the number of distinct palindromes, palindromic factorisation (CF 932G). Use it when the question is about **distinct** palindromes or a growing string; Manacher answers questions about **centres** of a fixed string.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| longest palindromic substring, all radii | the two passes (template) |
+| one function, both parities | one pass on `#a#b#…#` |
+| number of palindromic substrings | `Σ d1 + Σ d2` in `long long` |
+| longest palindrome ending at each position | sweep of the leftmost covering centre |
+| many queries "is `s[a..b]` a palindrome?" | `d1` / `d2` at the centre, `O(1)` |
+| longest palindromic prefix / suffix | radii whose palindrome touches the end |
+| string with updates, or comparisons between strings | hashing of `s` and its reverse |
+
+For situations where Manacher is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**Empty string.** `longest_palindrome_bounds` returns `{0, 0}`; the statements guarantee `n ≥ 1`.
+
+**Ties.** The template returns the first longest palindrome (strictly longer replaces). If a statement wants the leftmost one, that is it; if it wants the lexicographically smallest among the longest, compare the candidates of maximal length (at most `n` of them) with hashes or a suffix array.
+
+**Other alphabets.** Only equality of letters is used: `vector<int>` works unchanged (palindromic subarrays of numbers).
+
+**Constant factor.** Both passes are one tight loop; at $n = 10^6$ the whole run is a few milliseconds. The `#`-transformed form doubles the length but needs one pass; in practice they are equally fast.
+
+## Connections And History
+
+- **The Z-function's box.** Both algorithms keep the interval that reaches furthest right, reuse an earlier value capped by the distance to its edge, and pay only for comparisons that push the edge ([Z-Function](../z-function/)). Manacher reflects where Z shifts.
+- **KMP and borders.** A string is a palindrome exactly when it equals its reverse; the longest palindromic prefix of `t` is the longest border of `t + # + reverse(t)` ([KMP](../kmp/)), an alternative for prefix-only questions.
+- **Hashing** answers the same queries in `O(1)` after `O(n)` preprocessing but probabilistically; Manacher is exact and computes all centres at once ([String Hashing](../hashing/)).
+- **Eertree** for distinct palindromes and online strings; **interval DP** for palindromic subsequences ([Interval DP](../../dp/interval-dp/)); a [suffix array](../suffix-array-lcp/) of `s + # + reverse(s)` with LCP queries also finds the radius at every centre, in `O(n log n)`.
+- **History.** G. Manacher, *A New Linear-Time "On-Line" Algorithm for Finding the Smallest Initial Palindrome of a String*, Journal of the ACM 22(3), 1975, solved the prefix question online. A. Apostolico, D. Breslauer and Z. Galil (*Parallel detection of all palindromes in a string*, Theoretical Computer Science 141, 1995) observed that the same algorithm computes the maximal palindromes at all centres, the form used in contests today. The Eertree is by M. Rubinchik and A. M. Shur (2015).
+
+## Check Yourself
+
+1. Compute `d1` and `d2` of `abacaba` and say for `i = 4` and `i = 5` which case of the mirror step applies.
+
+<Hint title="Answer">
+`d1 = 1 2 1 4 1 2 1`, `d2 = 0 0 0 0 0 0 0`. After `i = 3` the box is `[0, 6]`. `i = 4`: mirror `2`, `d1[2] = 1 < 3`: inside, exact. `i = 5`: mirror `1`, `d1[1] = 2 = r − i + 1`: edge, the loop tries `s[3]` with `s[7]`, which is past the end, so `d1[5] = 2`.
+</Hint>
+
+2. (Find the bug) In this even pass the box update is `l = i - k + 1; r = i + k - 1;`. Give a failing input.
+
+<Hint title="Answer">
+The even palindrome at `i` is `s[i − k..i + k − 1]`, so `l` must be `i − k`; with `l` one too large every mirror is shifted by one. `abba`: after `i = 2` the box is `[1, 3]` instead of `[0, 3]`; at `i = 3` the mirror becomes `2` instead of `1`, `k = min(d2[2], 1) = 1`, and `d2[3] = 1` claims that `s[2..3] = ba` is a palindrome. Running `manacher.test.cpp` catches it at once.
+</Hint>
+
+3. The letters are replaced by integers up to $10^9$ (`vector<int>`). Is the `2n` bound still valid?
+
+<Hint title="Answer">
+Yes: the lemma and the counting argument use only equality of elements. Nothing depends on the alphabet.
+</Hint>
+
+4. Is "the box's radius is final" still true if the box is updated when the palindrome at `i` ends **at** `r` (`>=` instead of `>`)?
+
+<Hint title="Answer">
+Yes, it stays correct: every radius is final when its loop ends, so any box taken from a finished centre cannot be extended. With `>=` the box only moves more often (to a palindrome with the same right end and a larger left end), and the mirrors still lie inside a palindrome. The `2n` bound also still holds, because successes still push the right end.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Manacher" or name the better tool.
+
+   - (a) The longest palindromic substring of a string of length $10^6$.
+   - (b) The number of **distinct** palindromic substrings of a string of length $10^5$.
+   - (c) The longest palindromic **subsequence** of a string of length 3000.
+   - (d) $10^5$ queries "is `s[a..b]` a palindrome?" on a fixed string.
+   - (e) The same queries, but letters of `s` change between queries.
+   - (f) The longest substring that occurs twice in `s`.
+
+<Hint title="Answer">
+(a) Manacher. (b) a trap: distinct palindromes, [Eertree](../eertree/) (Manacher counts with positions). (c) a trap: subsequence, [interval DP](../../dp/interval-dp/). (d) Manacher, `O(1)` per query. (e) a trap: updates, [hashing](../hashing/) in a Fenwick or segment tree. (f) a trap: repetition, [suffix array](../suffix-array-lcp/).
+</Hint>
+
+6. Why does the even pass start each centre at `k = 0` and not `1`?
+
+<Hint title="Answer">
+An even palindrome needs two equal letters `s[i − 1] = s[i]`; `k = 0` (the empty palindrome at the gap) is always valid, `k = 1` is not.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Longest Palindrome', url: 'https://cses.fi/problemset/task/1111', note: 'the motivating problem, solved in full above' },
+		{ judge: 'VNOJ', name: 'PALINY - Longest palindrome substring', url: 'https://oj.vnoi.info/problem/paliny', verified: false, note: 'n ≤ 50000: print the length of the longest palindromic substring (summary from the VNOI Wiki hashing article, which solves it with hashing and names Manacher). The template with only the length' },
+		{ judge: 'SPOJ', name: 'NUMOFPAL - Number of Palindromes', url: 'https://www.spoj.com/problems/NUMOFPAL/', note: 'count palindromic substrings: Σ d1 + Σ d2 (Variants)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Enumerate Palindromes', url: 'https://judge.yosupo.jp/problem/enumerate_palindromes', note: 'print every radius in the #-transformed form (Variants: one array)' },
+		{ judge: 'CSES', name: 'All Palindromes', url: 'https://cses.fi/problemset/task/3138', note: 'longest palindrome ending at each position (Variants)' },
+		{ judge: 'Codeforces', name: '1326D1 - Prefix-Suffix Palindrome (Easy version)', url: 'https://codeforces.com/problemset/problem/1326/D1', rating: 1500, note: 'longest palindromic prefix / suffix after stripping matching ends' },
+		{ judge: 'Codeforces', name: '1326D2 - Prefix-Suffix Palindrome (Hard version)', url: 'https://codeforces.com/problemset/problem/1326/D2', rating: 1800, note: 'the same with n up to 10^6: radii touching the ends' },
+		{ judge: 'Codeforces', name: '245H - Queries for Number of Palindromes', url: 'https://codeforces.com/problemset/problem/245/H', rating: 1800, note: 'O(1) palindrome checks + 2D prefix sums' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '7D - Palindrome Degree', url: 'https://codeforces.com/problemset/problem/7/D', rating: 2200, note: 'prefix palindromes for every prefix, then a DP on halves' },
+		{ judge: 'Codeforces', name: '1080E - Sonya and Matrix Beauty', url: 'https://codeforces.com/problemset/problem/1080/E', rating: 2400, note: 'Manacher on columns of letter-count vectors (equality only)' },
+		{ judge: 'Codeforces', name: '1827C - Palindrome Partition', url: 'https://codeforces.com/problemset/problem/1827/C', rating: 2600, note: 'shortest even palindrome ending at each position + DP' },
+		{ judge: 'Codeforces', name: '17E - Palisection', url: 'https://codeforces.com/problemset/problem/17/E', rating: 2900, note: 'count pairs of overlapping palindromes: palindromes starting / ending at each position via difference arrays over the radii' },
+	]}
+/>
+
+For *Sonya and Matrix Beauty*:
+
+<Hint n={1}>
+A submatrix (rows `i..j`, any column range) can be made beautiful when every row has at most one letter with an odd count, and the sequence of rows (each row = its 26 letter counts) is a palindrome.
+</Hint>
+
+<Hint n={2}>
+Fix the column range `[l, r]` (`O(m²)` pairs), build the per-row count vectors incrementally, and run Manacher over the rows with "rows equal" as the letter comparison (hash each vector); invalid rows act as separators.
+</Hint>
+
+For *Palisection*:
+
+<Hint n={1}>
+Count all pairs of palindromes minus the non-overlapping pairs. A pair does not overlap when one ends before the other starts.
+</Hint>
+
+<Hint n={2}>
+From the radii, each centre adds `+1` to the start positions of a range and to the end positions of a range (difference arrays). Then `Σ_e ends[e] · starts_after(e)` gives the non-overlapping pairs; take everything modulo 51123987.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Palindromes / Manacher: contest checklist">
+
+**Key takeaways:**
+
+- `d1[i]`: odd palindromes at `i`, `s[i−d1+1..i+d1−1]`; `d2[i]`: even ones at the gap before `i`, `s[i−d2..i+d2−1]`.
+- Inside the rightmost palindrome `[l, r]`, copy from the mirror, capped: `min(d1[l+r−i], r−i+1)`; even mirror `l+r−i+1`.
+- Compare only beyond `r`; every success moves `r`: at most `2n` comparisons per pass.
+- `Σ d1 + Σ d2` = number of palindromic substrings; `O(1)` palindrome check at the centre.
+
+**Recognition cues:** "longest palindromic substring", "count palindromic substrings", "longest palindrome at / ending at each position", "is `s[l..r]` a palindrome" (many queries).
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 0, l = 0, r = -1; i < n; ++i) {
+    int k = (i > r) ? 1 : min(d1[l + r - i], r - i + 1);
+    while (i - k >= 0 && i + k < n && s[i - k] == s[i + k]) ++k;
+    d1[i] = k;
+    if (i + k - 1 > r) l = i - k + 1, r = i + k - 1;
+}   // even: k from 0, mirror l + r - i + 1, compare s[i-k-1] with s[i+k], box [i-k, i+k-1]
 ```
 
-Then print:
+**Before submitting:**
 
-```text
-s.substr(best_l, best_len)
-```
+- the cap `r − i + 1` ([mistake 1](#common-mistakes)); even mirror `+ 1` ([mistake 2](#common-mistakes));
+- start `i − d1 + 1` (odd) or `i − d2` (even) ([mistake 3](#common-mistakes)); counts in `long long` ([mistake 5](#common-mistakes));
+- several answers: test with a checker; run the [edge-case checklist](#generate-tests-and-compare).
 
-## Implementation Notes
+**Limits ↔ complexity:** $n \le 10^6$ → `O(n)`, 9 MB; expanding every centre is `n²/2` on `a…a`. Hashing `O(n log n)` also passes most limits.
 
-### 1. Keep Odd And Even Separate
+</Aside>
 
-Do not try to compress `d1` and `d2` into one contest interface unless you already trust a transformed-string formulation.
+<TeacherNote>
+**45-minute lesson.**
 
-Two explicit arrays are easier to debug.
+1. (5 min) Longest Palindrome; ask for the brute force and its cost on `aaaa…a` (`n²/2`).
+2. (10 min) On the board: `abaxaba` with its centre; mark a small palindrome on the left and ask "what do we know on the right?" until students see the mirror.
+3. (10 min) The worked example `abaxabaxabb` with the visualizer: the four cases inside / edge / clipped / outside.
+4. (10 min) The proof of the clipped case (`s[l − 1] ≠ s[r + 1]`) and the `2n` bound ("every success moves `r`").
+5. (10 min) The even pass and the bounds formulas; students convert `d2[2] = 2` of `abba` to a substring.
 
-### 2. Be Explicit About Bounds
+**Homework:** Longest Palindrome, VNOJ PALINY, NUMOFPAL.
 
-Write down the exact interval formula for:
+**90-minute lesson.** The 45 minutes above, then:
 
-- odd radius
-- even radius
+6. (15 min) The `#a#b#` form and its conversions; check on `abba`.
+7. (15 min) Longest palindrome ending at each position (All Palindromes) with the left-to-right sweep.
+8. (10 min) `O(1)` palindrome queries; compare with hashing (and the odd/even binary-search pitfall).
+9. (5 min) Inject mistake 1, run the stress test: edge case 11 fails.
 
-before extracting substrings.
+**Homework:** All Palindromes, 1326D2, 245H; strong students 1080E or 17E.
 
-Most wrong answers here are not complexity bugs. They are boundary bugs.
+**Board example:** `abaxabaxabb`, the box `[1, 9]` with the mirror arc `3 → 7` and the cap.
 
-### 3. Static String Only
+**Questions to ask:** "Why can the copy at `i` never be longer than the distance to `r`?" "Why is there no successful comparison in the inside case?"
 
-`Manacher` is a one-shot preprocessing tool on one immutable string.
+**Typical mistakes:** Common Mistakes 1 and 2 (the minimal tests `aaaaba` and `aabbaba` are good board exercises), 3 when printing, 5 on counting problems, 4 as a TLE.
+</TeacherNote>
 
-If the statement has updates, reopen [String Hashing](../hashing/) or a data-structure lane instead of forcing this primitive.
+## References And Next Steps
 
-### 4. The Repo Starter Exposes Radii, Not Just One Longest Answer
+**References (cross-checked):**
 
-That is deliberate.
+- *Primary:* G. Manacher, [A New Linear-Time "On-Line" Algorithm for Finding the Smallest Initial Palindrome of a String](https://doi.org/10.1145/321892.321896), Journal of the ACM 22(3):346–351, 1975.
+- *Primary:* A. Apostolico, D. Breslauer, Z. Galil, [Parallel detection of all palindromes in a string](https://doi.org/10.1016/0304-3975(94)00083-U), Theoretical Computer Science 141, 1995: all maximal palindromes with the same idea.
+- *Reference:* [CP-Algorithms: Manacher's Algorithm](https://cp-algorithms.com/string/manacher.html): the same two arrays, the trivial algorithm, the `#`-transformed form, the linear-time argument.
+- *Reference:* [VNOI Wiki: Thuật toán Manacher](https://wiki.vnoi.info/algo/string/manacher) (in Vietnamese): the mirror picture, the proof of the cases, applications and an exercise list.
+- *Reference:* [VNOI Wiki: Hash](https://wiki.vnoi.info/algo/string/hash) (in Vietnamese): VNOJ PALINY solved with hashing and binary search by parity.
+- *Practice:* [CSES Problem Set](https://cses.fi/problemset/), string algorithms section; [Library Checker: Enumerate Palindromes](https://judge.yosupo.jp/problem/enumerate_palindromes).
 
-The reusable primitive is:
+**Repo anchors:**
 
-- all odd radii
-- all even radii
+- Template: [manacher.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/manacher.cpp) and its test `manacher.test.cpp`
+- [Longest Palindrome note](../../../practice/ladders/strings/palindromes/longestpalindrome/), [Palindromes ladder](../../../practice/ladders/strings/palindromes/)
+- [Palindromes hot sheet](../../../notebook/palindromes-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-The longest palindrome is then just one thin consumer on top.
-
-## Practice Archetypes
-
-The most common problems in this lane are:
-
-- **longest palindromic substring**
-- **enumerate or summarize palindrome radii**
-- **odd/even center scans**
-- **palindrome-heavy static-string preprocessing**
-
-Strong contest smells include:
-
-- "expand around every center" is the obvious brute force
-- the string is static
-- exact palindrome structure matters more than general substring equality
-
-## References
-
-- [CP-Algorithms: Manacher's Algorithm - Finding all sub-palindromes in O(N)](https://cp-algorithms.com/string/manacher.html)
-- [CSES: Longest Palindrome](https://cses.fi/problemset/task/1111/)
-- [CSES: All Palindromes](https://cses.fi/problemset/task/3138)
-- [Library Checker: Enumerate Palindromes](https://judge.yosupo.jp/problem/enumerate_palindromes)
-
-## Repo Anchors
-
-- [Palindromes ladder](../../../practice/ladders/strings/palindromes/)
-- [Palindromes hot sheet](../../../notebook/palindromes-hot-sheet/)
-- [Longest Palindrome note](../../../practice/ladders/strings/palindromes/longestpalindrome/)
-- [starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/manacher.cpp)
-- [String Hashing](../hashing/)
-- [Z-Function](../z-function/)
-- [Eertree](../eertree/): when you need every distinct palindrome of a growing string, not radii around centers
+**What to learn next:** [Eertree](../eertree/) (distinct palindromes, online), [Suffix Array And LCP](../suffix-array-lcp/) (repetition instead of symmetry).

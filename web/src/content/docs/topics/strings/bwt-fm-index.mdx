@@ -1,0 +1,577 @@
+---
+title: "BWT And FM-Index"
+description: "The Burrows-Wheeler transform: sort the rotations of text + $ and keep the last column. It is read straight off the suffix array, it is invertible by the LF-mapping (the k-th c of the last column is the k-th c of the first), and with rank counts it becomes the FM-index: count a pattern by backward search in O(|p|) rank queries, locate it with a sampled suffix array. It also groups equal characters, which is why bzip2 uses it."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 90
+prerequisites:
+  - topics/strings/suffix-array-lcp
+  - topics/foundations/patterns/sorting
+  - topics/foundations/patterns/prefix-sums
+related:
+  - topics/strings/kmp
+  - topics/strings/aho-corasick
+  - topics/strings/hashing
+  - topics/strings/suffix-automaton
+  - topics/strings/suffix-tree
+  - topics/greedy/huffman-data-compression
+  - topics/data-structures/wavelet-tree
+templates:
+  - templates/strings/bwt-fm-index.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3c, roadmap: 'BWT and FM-index, strings/bwt-fm-index'), pageType technique. Core: rotations of t = s + $ sorted, BWT L = t[sa - 1] (read off the suffix array, the sentinel makes rotation order = suffix order), the LF-mapping with proof (the k-th c of L and the k-th c of F are the same text character), inverse BWT by LF from row 0, backward search with C and occ (invariant proved), counterexample without the sentinel (cyclic occurrences such as ua in aybabtu), occ checkpoints (sampled rank) and the sampled suffix array for locate; cost with numbers (0.34 MB of checkpoints vs 10.8 MB for a full table, 3.2e7 worst-case steps for 5e5 pattern characters). Motivating problem CSES 2103 Counting Patterns (statement, limits and sample read on cses.fi 2026-12-03). Going Deeper: full occ table vs checkpoints vs wavelet tree, bit-packed rank, locate trade-off, first occurrence (CSES 2104) via min over the SA interval, compression (runs, move-to-front, RLE, entropy coder: bzip2), run-length FM-index, LZ77 / LZ78 / LZW briefly with a link to Huffman, building the BWT without the SA (SA-IS, the cyclic BWT of Kattis), bioinformatics (BWA, Bowtie), history (Burrows-Wheeler 1994, Ferragina-Manzini 2000). Figure plan: overview yes (backward search of bab finished: one row, position 2), step figures: matrix 2 (sorted rotations, one wrapping L row), LF walk 2, backward search 3; three visualizers on the array-pointers engine (viz/bwt-fm-index/bwt.ts: rotation matrix, LF walk, backward search; figures.test.ts checks every number the page prints and 500 random texts against naive counting and the inverse). Kit: brute = compare at every position; 7 edge cases (one letter, the sample, the whole text and one more, absent letters, a periodic text, 26 letters, 1e5 z's with one 1e5-letter pattern), 3 max shapes (5e5 one-letter patterns, all a's, long patterns over ab); max tests 0.04-0.29 s, 10 MB. Template test: 3000 random texts (1, 2, 3, 26 letters and bytes below $) with occ_step and sa_step in 1..64 vs sorted rotations, naive positions, locate of every row, LF of every row, inverse; 2e5 random, all a, (ab)^k. Injected bugs caught: occ counting row i -> every edge case; pattern read left to right -> edges 3 and 5 (the sample bab is a palindrome and passes); no sentinel -> edges 1, 5, 7; C without the sentinel -> edges 1, 2, 3, 5, 7; template: occ off by one and locate minus steps -> template test. VNOJ: none found. Prerequisite suffix-array-lcp linked without anchors (that page is being rewritten). Open questions: UVa 741 title checked on onlinejudge.org but the statement is a PDF not read here; SPOJ BWHEELER not readable (bot wall), summarised from memory; Vietnamese term choices (phép biến đổi Burrows-Wheeler, ánh xạ LF, tìm kiếm lùi) need glossary entries."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import BwtViz from '~/components/viz/bwt-fm-index/BwtViz.svelte';
+import { bwtLfDemo, bwtMatrixDemo, bwtSearchDemo } from '~/components/viz/bwt-fm-index/bwt';
+import { compression, lfSteps, matrixSteps, scale, searchSteps } from '~/components/viz/bwt-fm-index/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const MX = matrixSteps();
+export const LF = lfSteps();
+export const SR = searchSteps();
+export const CP = compression();
+export const SC = scale();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+Write all rotations of a text followed by a sentinel `$`, sort them, and keep only the **last column**. That string, the **Burrows–Wheeler transform (BWT)**,
+looks like a scramble of the text, yet it is a full copy: one rule, "the k-th `c` of the last column is the k-th `c` of the first column", walks back
+through the whole text. The same rule, applied to a pattern from its last character to its first, narrows down the rows that start with the pattern:
+counting occurrences costs a few rank queries per pattern character, whatever the text length. This index is the **FM-index**. And because rows that
+start alike tend to end with the same character, the BWT groups equal letters into runs, which is why compressors such as bzip2 use it.
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.done} lang="en" />
+
+*Backward search for `bab` in `aybabtu` (the [motivating problem](#motivating-problem-counting-patterns)): after three characters, only row 3 is left, the rotation `babtu$ay`, so `bab` occurs once, at text position 2.*
+
+## At A Glance
+
+- **Use when:** one fixed text and many pattern questions ("how many times does `p` occur", "does it occur", "where") with total pattern length up to a few $10^5$ to $10^6$; or the task itself is about the transform ("compute the BWT", "decode this BWT"); or the index must be small (the BWT plus sampled counts takes far less memory than a suffix tree or automaton).
+- **Do not use when:**
+  - there is one pattern: [KMP](../kmp/) or the [Z-function](../z-function/) in `O(n + m)` is simpler;
+  - all patterns are known in advance and you need every occurrence of each in one pass: [Aho–Corasick](../aho-corasick/);
+  - the questions are about repeats, LCPs or distinct substrings: [suffix array and LCP](../suffix-array-lcp/) or a [suffix automaton](../suffix-automaton/) answer those directly;
+  - the text changes between questions: the BWT is static.
+- **Key idea:** sort the rotations of `t = s + $`; `L[i] = t[sa[i] − 1]`. Equal characters keep their order between the last column `L` and the first column `F`, so `LF(i) = C[L[i]] + occ(L[i], i)` maps a row to the row of the rotation one step left. Backward search: rows starting with `cP` = `C[c] + occ(c, ·)` of the rows starting with `P`.
+- **Complexity:** build `O(n log n)` with the suffix array; `count(p)` = `2|p|` rank queries, `O(|p| · step)` with checkpoints every `step` rows; `locate` `O(sa_step · step)` per occurrence; memory: `L` plus `n / step` checkpoints ({(SC.occBytes / 1e6).toFixed(2)} MB at the motivating problem's limits instead of {(SC.fullBytes / 1e6).toFixed(1)} MB for a full table, [numbers](#how-far-it-scales)).
+- **Template:** [bwt-fm-index.cpp](#the-template): `FMIndex fm(s); fm.count(p); fm.range(p); fm.positions(p); fm.bwt_string('$'); inverse_bwt(L, '$');` rows and text positions 0-based, row 0 starts with the sentinel.
+- **Main trap:** `occ(c, i)` counts `c` in `L[0, i)` (row `i` excluded); reading the pattern left to right; forgetting the sentinel, which makes wrap-around "occurrences" count ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. compute the BWT of a short text by hand, from the rotation matrix and from the suffix array;
+  2. explain and prove the LF-mapping, and invert a BWT by hand;
+  3. count a pattern by backward search, maintaining the row interval `[lo, hi)`;
+  4. code the template, solve the motivating problem and test it against a brute force;
+  5. (Going Deeper) choose occ structures, locate with a sampled suffix array, find first occurrences, and explain how the BWT helps compression (runs, move-to-front, bzip2) next to LZ77/LZW.
+
+## Before You Start
+
+- **Suffix array** ([Suffix Array And LCP](../suffix-array-lcp/)): `sa[k]` = start of the `k`-th smallest suffix, built in `O(n log n)` by doubling.
+- **Sorting and stable order** ([Sorting](../../foundations/patterns/sorting/)): comparing strings lexicographically; a stable sort keeps the order of equal keys.
+- **Prefix counts** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): "how many `c` in the first `i` cells" from stored counts; storing every `k`-th prefix count and scanning the rest trades memory for time.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. List the suffixes of `abab` in sorted order and give `sa`.
+2. In `L = abba`, how many `b` are in the first 3 cells? How many in the first 0 cells?
+3. A stable sort by first letter of `ba, ab, bb, aa`: what is the result?
+
+<Hint title="Answers">
+1. `ab, abab, b, bab`: `sa = [2, 0, 3, 1]` ([Suffix Array And LCP](../suffix-array-lcp/)).
+2. Two (`a b b`), and zero: the first 0 cells are empty.
+3. `ab, aa, ba, bb`: equal first letters keep their input order ([Sorting](../../foundations/patterns/sorting/)).
+</Hint>
+
+## Motivating Problem: Counting Patterns
+
+> Given a string and patterns, count for each pattern the number of positions where it appears in the string.
+> Input: the first input line has a string of length $n$. The next input line has an integer $k$: the number of patterns. Finally, there are $k$ lines that describe the patterns. The string and the patterns consist of characters a–z.
+> Output: for each pattern, print the number of positions.
+> Limits: $1 \le n \le 10^5$, $1 \le k \le 5 \cdot 10^5$, the total length of the patterns is at most $5 \cdot 10^5$.
+
+This is CSES [Counting Patterns](https://cses.fi/problemset/task/2103) (time limit 1 s). Text positions are 0-based in this page; the problem only asks for counts.
+
+| Sample input | Sample output |
+| --- | --- |
+| `aybabtu`<br />`3`<br />`bab`<br />`abc`<br />`a` | `1`<br />`0`<br />`2` |
+
+By hand: `bab` starts at position 2 only; `abc` nowhere; `a` at positions 0 and 3. Occurrences may overlap (`aa` occurs twice in `aaa`), so the answer is a count of starting positions.
+
+## From Brute Force To The Idea
+
+### Notation
+
+`t = s + $`, `n = |t|` (the sentinel `$` is smaller than every letter and occurs once). The **rotation** starting at `i` is `t[i..n−1] + t[0..i−1]`. Sort the `n` rotations: row `r` of this **matrix** starts at text position `sa[r]`;
+`F` is the first column and `L` the last. `C[c]` = number of characters of `t` smaller than `c` (the first row that starts with `c`); `occ(c, i)` = number of `c` in `L[0, i)`.
+Rows, positions and the interval `[lo, hi)` are 0-based and half-open, as in the template.
+
+### Brute Force
+
+For each pattern, compare it with the text at every position: up to $n \cdot \sum |p| = 10^5 \cdot 5 \cdot 10^5 = 5 \cdot 10^{10}$ character checks. One pattern at a time with [KMP](../kmp/) costs $O(n + |p|)$ per pattern, which is $5 \cdot 10^5 \cdot 10^5$ again when there are many short patterns: the text must be indexed once.
+
+### The Idea: The Last Column Remembers Everything
+
+Because `$` is unique and smallest, comparing two rotations stops at the `$` of the shorter suffix: **sorting the rotations is sorting the suffixes**, and row `r` starts at `sa[r]`.
+Its last character is the one before that suffix: `L[r] = t[sa[r] − 1]` (or `$` when `sa[r] = 0`). So the BWT is read straight off the suffix array.
+
+Two facts make `L` useful:
+
+1. **LF-mapping.** Take the rows ending with `c` and rotate each one step right: they become the rows starting with `c`, and their relative order does not change (they now compare by what used to come first). So the `k`-th `c` in `L` and the `k`-th `c` in `F` are **the same character of the text**, and row `r` moves to row `LF(r) = C[L[r]] + occ(L[r], r)`, the rotation that starts one position earlier.
+2. **Backward search.** If the rows starting with `P` form the interval `[lo, hi)`, the rows starting with `cP` are the LF-images of the rows in `[lo, hi)` that end with `c`. By fact 1 they form one interval: `[C[c] + occ(c, lo), C[c] + occ(c, hi))`. Start with all rows and read the pattern from its last character.
+
+The count is `hi − lo` after the whole pattern. Positions come from `sa`, or, to save memory, from a few stored `sa` values plus LF steps ([locate](#locate-with-a-sampled-suffix-array)).
+
+### How Far It Scales
+
+- **Brute force:** $5 \cdot 10^{10}$ character checks: far too slow.
+- **Build:** the suffix array of $n = 10^5 + 1$ characters by doubling, at most {SC.sortLevels} rounds of counting sort; then `L`, `C` and the checkpoints in one pass.
+- **Count:** each pattern character needs two `occ` queries; with a checkpoint every 32 rows each scans at most 31 cells: at most $2 \cdot 5 \cdot 10^5 \cdot 32 = 3.2 \cdot 10^7$ steps for all patterns. The kit's max tests run in 0.04–0.29 s and 10 MB.
+- **Memory:** checkpoints $(\lfloor n / 32 \rfloor + 1) \cdot 27$ ints = {(SC.occBytes / 1e6).toFixed(2)} MB, against {(SC.fullBytes / 1e6).toFixed(1)} MB for a full table of all prefix counts; `L` is $n$ bytes. A full suffix array is {(SC.saBytes / 1e6).toFixed(1)} MB; a sample of every 32nd position with its mark bits takes {(SC.sampleBytes / 1e3).toFixed(0)} KB.
+
+| method | per pattern of length m | index memory (n = 10⁵) | gives positions? |
+| --- | --- | --- | --- |
+| scan the text | $O(n m)$ | 0 | yes |
+| suffix array + binary search | $O(m \log n)$ | `sa` 0.4 MB | yes, an interval of `sa` |
+| FM-index, checkpoints every 32 | $O(32 m)$ | `L` + 0.34 MB | with sampled `sa` |
+| FM-index, full occ table | $O(m)$ | 10.8 MB | with sampled `sa` |
+
+## Worked Example, Step By Step
+
+The text of the sample, `t = aybabtu$` (`n = 8`). We build the matrix and `L`, invert `L`, then search `bab` ({MX.count}, {LF.count} and {SR.count} steps in the three players).
+
+### Step 1: Sort The Rotations
+
+<ArrayPointersFrame demo={bwtMatrixDemo} step={MX.sorted} lang="en" />
+
+What to notice: the rows start at `sa = 7 3 0 2 4 5 6 1`, the suffix array of `aybabtu$`. Each row is "the suffix, then `$`, then the beginning of the text". The first column `F = $aabbtuy` is just `t` sorted.
+
+### Step 2: Read L From The Suffix Array
+
+<ArrayPointersFrame demo={bwtMatrixDemo} step={MX.wrap} lang="en" />
+
+What to notice: row 2 is the whole text (`sa = 0`); the character before position 0 wraps around to `t[7] = $`. For every other row, `L[r] = t[sa[r] − 1]`. When all rows are done, `L = ub$yabta`.
+
+### Step 3: Invert L By LF
+
+<ArrayPointersFrame demo={bwtLfDemo} step={LF.first} lang="en" />
+
+What to notice: row 0 starts with `$`, so `L[0] = u` is the last letter of the text. `u` is the 0-th `u` of `L`, so it is the 0-th `u` of `F`, row `C[u] + 0 = 6`: that row starts with this very `u`, and its last character `t` is the letter before it.
+
+### Step 4: The Walk Continues
+
+<ArrayPointersFrame demo={bwtLfDemo} step={LF.mid} lang="en" />
+
+What to notice: at row 4, `L[4] = a` is the 0-th `a` of `L` (the `a` at row 7 is the 1st), so it goes to row `C[a] + 0 = 1`. The text is rebuilt from the right, `···abtu`; after 7 steps it reads `aybabtu`.
+
+### Step 5: Backward Search, Last Character First
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.b1} lang="en" />
+
+What to notice: all 8 rows are in play. The rows starting with `b` are `[C[b], C[b] + occ(b, 8)) = [3, 3 + 2) = [3, 5)`.
+
+### Step 6: Prepend a
+
+<ArrayPointersFrame demo={bwtSearchDemo} step={SR.a} lang="en" />
+
+What to notice: among rows `[3, 5)`, only row 4 has `L = a` (it is the 0-th `a` of `L`; occ(a, 3) = 0, occ(a, 5) = 1). LF sends it to `[C[a] + 0, C[a] + 1) = [1, 2)`: one row starts with `ab`. One more step with `b` gives `[3, 4)`, the overview figure: `bab` occurs once, at `sa[3] = 2`.
+
+## Guided Exercise
+
+Three players run the template: the matrix (`FMIndex` build), `inverse_bwt` and `range`. Edit the inputs, or press Random.
+
+<BwtViz client:visible lang="en" which="search" />
+
+<BwtViz client:visible lang="en" which="lf" />
+
+<BwtViz client:visible lang="en" which="matrix" />
+
+1. Search `a`, then `ab`, then `abt` in `aybabtu`. How does the interval change, and why can it only shrink?
+2. Search `ua` in `aybabtu`. What happens, and what would happen without the `$`?
+3. Invert `L = annb$aa`. Before pressing Run, predict the last letter of the text.
+4. In the matrix player, enter `banana`. How many runs does `L` have, and which rows end with the same letter?
+5. Try `L = ba$` in the LF player. Why is it rejected?
+
+<Hint title="Check 1">
+`a`: `[1, 3)`. `ab`: `[1, 2)` (only `abtu$` starts with `ab`). `abt`: the last letter is searched first, so the steps are `t` → `[5, 6)`, `b` → `[4, 5)`, `a` → `[1, 2)`; one occurrence. Each step keeps only rows with a given `L` among the current interval, so the count never grows.
+</Hint>
+
+<Hint title="Check 2">
+`a` gives `[1, 3)`; neither row 1 nor row 2 ends with `u` (`L[1] = b`, `L[2] = $`), so the interval becomes empty: 0. Without the sentinel the rotation `uaybabt` would start with `ua` and the search would report 1: a wrap-around match ([counterexample](#counterexample-no-sentinel)).
+</Hint>
+
+<Hint title="Check 3">
+`a`: `L[0]` is always the last character of the text (row 0 starts with `$`). The text is `banana`.
+</Hint>
+
+<Hint title="Check 4">
+`L = annb$aa`, 5 runs (`a, nn, b, $, aa`). Rows 1 and 2 (`a$banan`, `ana$ban`) end with `n`: both are rotations that start just after an `n`, so they start with `a`. Rows 5 and 6 (`na$bana`, `nana$ba`) both end with `a`.
+</Hint>
+
+<Hint title="Check 5">
+`F = $ab`. From row 0, `L[0] = b` goes to row 2; `L[2] = $` goes back to row 0 after only two rows: the walk never visits row 1, so no text has this BWT (LF must be one cycle through all rows).
+</Hint>
+
+## Why It Works
+
+### Rotations, Suffixes And L
+
+Every row contains `$` exactly once. Two rotations starting at `i ≠ j` differ at or before the `$` of the one with the shorter suffix, because `$` is smaller than every letter and the other row has a letter there. So the order of rotations is the order of the suffixes `t[i..]`, which is the suffix array; in particular all rows are different. The character in front of row `r`'s first character, cyclically, is `t[sa[r] − 1]` (with `t[−1] = t[n − 1] = $`): that is `L[r]`.
+
+### The LF-Mapping
+
+**Claim.** Let `L[r] = c` be the `k`-th `c` in `L` (counting from 0, top to bottom). Then the rotation `c + (row r without its last character)` is row `C[c] + k`.
+
+**Proof.** The rows ending with `c` are `X₀c, X₁c, …` in sorted order, so `X₀ < X₁ < …` (they differ before the last character, all rows being distinct with equal length). Rotating each right by one gives `cX₀, cX₁, …`, which compare exactly as `X₀, X₁, …`: the same order. These are all the rotations starting with `c` (each comes from the rotation one step right), and those occupy rows `C[c], C[c] + 1, …` in `F` (there are `C[c]` rows starting with a smaller character). So the `k`-th of them is row `C[c] + k`, and `k = occ(c, r)`. ∎
+
+In text terms: if row `r` starts at position `i`, row `LF(r)` starts at `i − 1` (cyclically). That is all inversion needs.
+
+### Inverse BWT
+
+Row 0 starts with `$`, at position `n − 1`; its `L` is `t[n − 2]`, the last letter of the text. Each LF step moves to the row starting one position earlier and reveals the character before it. After `n − 1` steps all letters are known, from right to left. Every row is visited once, so the walk takes `O(n)` steps after `C` and the ranks `occ(L[r], r)` are computed in one pass.
+
+### Backward Search
+
+**Invariant.** After processing `P = p[k..m−1]`, `[lo, hi)` is exactly the set of rows whose rotation starts with `P`. At the start `P` is empty and `[0, n)` is every row.
+
+**Step.** A row starts with `cP` exactly when it is the LF-image of a row that starts with `P` and ends with `c` (LF prepends the last character). The rows of `[lo, hi)` ending with `c` are the `c`'s of `L` with rank `occ(c, lo), …, occ(c, hi) − 1`; by the LF claim they map to rows `C[c] + occ(c, lo), …, C[c] + occ(c, hi) − 1`, one consecutive block. The block is empty exactly when no row of `[lo, hi)` ends with `c`.
+
+Each row starting with `p` is one occurrence: the row starts at `sa[r]`, and `p` (which has no `$`) fits before the `$`, inside the suffix. So `count = hi − lo` and the positions are `sa[lo..hi−1]`.
+
+### Cost
+
+Building the suffix array by doubling is `O(n log n)`; `L`, `C` and the checkpoints are one pass. `occ(c, i)` = stored count at the last checkpoint `≤ i` plus a scan of fewer than `step` cells: `O(step)` time, `(n / step + 1) · σ` stored ints. Backward search does two `occ` per pattern character. `locate` follows LF until a row whose position is a multiple of `sa_step` (positions decrease by one per step, so fewer than `sa_step` steps), each step one `occ`.
+
+### Counterexample: No Sentinel
+
+Without `$`, sort the rotations of `aybabtu` itself. The rotation `uaybabt` starts with `ua`, so backward search reports one occurrence of `ua`, which is not in the text: rotations wrap around, suffixes do not. Periodic texts break more: the rotations of `abab` are `abab, baba, abab, baba`, two pairs of equal rows, and their order is no longer defined by the text. The kit's solution without the sentinel fails edge case 1 (text `a`, pattern `aa`: it reports 1).
+
+## Implementation
+
+### The Template
+
+`bwt-fm-index.test.cpp` compares the BWT with sorting the rotations directly, `lf` and `locate` for every row, `count` and `positions` with a naive scan, and `inverse_bwt(bwt) == s`, on 3000 random texts over 1, 2, 3 and 26 letters (and bytes below `$`) with `occ_step` and `sa_step` from 1 to 64; then on $2 \cdot 10^5$ random letters, all `a`, and `abab…`.
+
+<CodeFromFile path="templates/strings/bwt-fm-index.cpp" mark="76-89,97-113,121-126,144-158" />
+
+- **Lines 76–80:** `t = s + sentinel` as codes (the sentinel is code 0, letters 1..σ−1), the suffix array of the cyclic shifts, and `L[i] = t[sa[i] − 1]`.
+- **Lines 81–83:** `C[x]` = number of characters with a smaller code, by counting and prefix sums.
+- **Lines 84–89:** checkpoints: `occ[b · σ + x]` = number of `x` in `L[0, b · occ_step)`, including a checkpoint at `n`.
+- **Lines 97–113:** `occ_of` (checkpoint plus a short scan of `L[b · step, i)`), `lf`, and `range`: the backward search, returning `{0, 0}` at once for a letter the text does not contain.
+- **Lines 121–126:** `locate`: LF steps until a sampled row, then the sample plus the number of steps.
+- **Lines 144–158:** `inverse_bwt`: ranks by one scan, `start[c]` (= `C[c]`) with the sentinel first, then the LF walk from row 0.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.cpp" mark="56-69,79-85" />
+
+- **Lines 56–69:** the same build with a fixed alphabet: letters are codes 1..26, the sentinel 0; checkpoints every 32 rows.
+- **Lines 79–85:** backward search for each pattern; a letter absent from the text has `C[x] = C[x + 1]` and no occurrences in `L`, so the interval becomes empty without a special case. The answer is `hi − lo`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in CSES format.
+
+**1. `occ` that counts row `i`.** `occ(c, i)` must count `L[0, i)`; counting `L[0, i]` shifts every interval.
+Test: `a / 1 / a`, expected `1` (every kit edge case fails with this bug).
+
+**2. Reading the pattern from left to right.** Backward search prepends characters, so it must start from the last one. The sample does not catch it: `bab` is a palindrome!
+Test: `abcab / 1 / abcab`, expected `1` (kit edge cases 3 and 5 fail).
+
+**3. No sentinel.** Rotations then wrap around, and a pattern that runs off the end of the text into its beginning is counted.
+Test: `a / 1 / aa`, expected `0` (kit edge cases 1, 5 and 7; see the [counterexample](#counterexample-no-sentinel)).
+
+**4. `C` without the sentinel.** `C[c]` counts every smaller character of `t`, `$` included; leaving it out moves every interval up by one row.
+Test: `a / 1 / aa`, expected `0` (it prints 1; kit edge cases 1, 2, 3, 5 and 7).
+
+**5. A missing letter mapped to the sentinel's code.** In a general-alphabet index, a pattern letter that is not in the text must end the search; if it is given code 0, `occ` counts the `$` in `L` and the answer is wrong. The template returns `{0, 0}` (line 109). Test: text `ab`, pattern `z`, expected `0`.
+
+**6. A full occ table for a big alphabet.** `(n + 1) · σ` ints is 10.8 MB here, but $10^6$ characters with σ = 256 would need 1 GB: use checkpoints (or a wavelet tree, [Going Deeper](#counting-structures-for-occ)).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to the FM-index.
+
+| Problem | Brute force (M = total pattern length) | Edge cases |
+| --- | --- | --- |
+| Counting Patterns (motivating) | compare each pattern with the text at every position, $O(n M)$ | 7 |
+
+Counts are unique, so outputs are compared token by token.
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.gen.cpp" mark="35-48" />
+
+The marked lines are the edge cases: a one-letter text, the sample, a pattern equal to the text and one letter longer, letters absent from the text, a periodic text with overlapping occurrences, all 26 single letters, and a text of $10^5$ `z`'s with a pattern of $10^5$ `z`'s (the longest search).
+Small inputs have texts of up to 12 letters over at most 3 letters, half the patterns cut from the text and some using a letter the text lacks. Max inputs have $n = 10^5$: $5 \cdot 10^5$ one-letter patterns, an all-`a` text with long `a…a` patterns, and patterns of length 200 cut from an `ab` text.
+
+<CodeFromFile path="solutions/strings/bwt-fm-index/countingpatterns.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh countingpatterns 500` in `solutions/strings/bwt-fm-index` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/bwt-fm-index --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `occ` counting row `i` (mistake 1) failed every edge case; reading the pattern left to right (mistake 2) failed edge cases 3 and 5 but passed the sample; no sentinel (mistake 3) failed edge cases 1, 5 and 7, and `C` without the sentinel (mistake 4) failed edge cases 1, 2, 3, 5 and 7. In the template, `occ` off by one and `locate` subtracting the steps failed the stress test at once.
+
+**When a test fails,** print `sa`, `L` and the interval after each pattern character for the smallest failing input, next to the sorted rotations; the first interval that differs from "rows starting with this suffix of the pattern" points at `C` or `occ`.
+
+**Edge-case checklist for the FM-index:**
+
+- a text of one letter; a pattern longer than the text; a pattern equal to the text;
+- letters that are not in the text (first, middle and last position of the pattern);
+- periodic texts and overlapping occurrences;
+- palindromic and non-palindromic patterns (direction of the search);
+- the largest text and pattern lengths (time of `occ`, memory of the checkpoints).
+
+The generator covers every item.
+
+## Going Deeper
+
+Everything above is the core: the matrix, `L` from the suffix array, the LF-mapping, inversion and backward search with checkpoints. This layer is the reference:
+structures for `occ`, locating and first occurrences, building the BWT without a full suffix array, and the compression side (runs, move-to-front, bzip2, run-length indexes, LZ77 and LZW).
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Counting Structures For occ
+
+- **Full table:** `occ[i][c]` for every `i`: `O(1)` per query, `(n + 1) · σ` ints. Fine for $n = 10^5$, σ = 27 (10.8 MB); too big for large texts or byte alphabets.
+- **Checkpoints (the template):** every `step` rows plus a scan; `step = 32` or 64 is a good balance. A faster scan stores `L` as one bit vector per letter and counts bits with `popcount` (for DNA, 4 letters: four bit vectors of $n$ bits each).
+- **Wavelet tree:** `occ(c, i)` is a rank query on a [wavelet tree](../../data-structures/wavelet-tree/) over `L`: $O(\log \sigma)$ time and about $n \log_2 \sigma$ bits, the standard choice for large alphabets (Grossi, Gupta and Vitter, 2003).
+
+### Locate With A Sampled Suffix Array
+
+Keep `sa[r]` only for rows whose position is a multiple of `sa_step`, and a bit per row saying whether it is sampled (with rank counts per 64-bit word to find the sample's index). For another row, apply LF until a sampled row; each step moves the position one to the left, so `locate(r)` = sample + number of steps, fewer than `sa_step` steps.
+Time per occurrence is `O(sa_step · step)`, memory `n / sa_step` ints: with `sa_step = 32` and $n = 10^5$, {(SC.sampleBytes / 1e3).toFixed(0)} KB instead of {(SC.saBytes / 1e6).toFixed(1)} MB. Listing all occurrences costs `O(occ · sa_step · step)`, so it is only a good idea when the occurrence lists are short.
+
+### First Occurrence
+
+CSES [Pattern Positions](https://cses.fi/problemset/task/2104) asks for the first position of each pattern. The rows `[lo, hi)` can be many; locating all is too slow when a short pattern occurs $10^5$ times. Keep the full `sa` and a sparse table of minima over it: the answer is `min(sa[lo..hi−1]) + 1` (1-based) in `O(1)` after the search. The same query on a suffix array alone needs a binary search for `[lo, hi)` ([Suffix Array And LCP](../suffix-array-lcp/)).
+
+### Building The BWT Without Sorting Rotations
+
+- **From any suffix array:** `L[r] = t[sa[r] − 1]`. Linear-time suffix array algorithms (SA-IS, Nong, Zhang and Chan 2009) give an `O(n)` BWT.
+- **Cyclic BWT without a sentinel** (Kattis *Burrows-Wheeler*): sort the cyclic shifts of `s` itself. The doubling sort in `cyclic_suffix_array` sorts cyclic shifts directly; equal shifts (a periodic text) have equal last characters, so the output is still unique.
+- **Classic Burrows–Wheeler** sends the rotation matrix's last column plus the **row index** of the original text instead of a sentinel; inversion starts from that row.
+
+### Compression: Runs, Move-To-Front, bzip2
+
+Rows that start with the same context (say `he`) tend to be preceded by the same letter (`t`, from `the`), so `L` has long runs. Examples from the matrix player:
+
+| text | BWT of text + $ | length | runs |
+| --- | --- | --- | --- |
+| {CP[0].s} | <code>{CP[0].L}</code> | {CP[0].len} | {CP[0].runs} |
+| {CP[1].s} | <code>{CP[1].L}</code> | {CP[1].len} | {CP[1].runs} |
+| {CP[2].s} | <code>{CP[2].L}</code> | {CP[2].len} | {CP[2].runs} |
+
+The BWT itself does not shrink anything; it makes the next stages effective. **Move-to-front** replaces each character by its position in a list of recently used characters and moves it to the front: runs become zeros. For `ard$rcaaaabb` (list starting `$ a b c d r`) it gives <code>{CP[1].mtf.join(' ')}</code>.
+Then **run-length coding** shortens the zeros and an **entropy coder** ([Huffman](../../greedy/huffman-data-compression/), or arithmetic coding) gives frequent small numbers short codes. bzip2 (J. Seward, 1996) is this pipeline on blocks of up to 900 KB.
+The **run-length FM-index** stores only the runs of `L`: its size depends on the number of runs `r`, which is tiny for highly repetitive collections (many genomes of one species, versions of a document); the r-index (Gagie, Navarro and Prezza, 2018) also locates in space `O(r)`.
+
+### LZ77, LZ78 And LZW (Briefly)
+
+The other family of lossless compressors works on the text directly. **LZ77** (Ziv and Lempel, 1977) writes the text as a sequence of "copy `len` characters from `dist` positions back, then one literal" over a sliding window (gzip and zip combine it with Huffman codes). **LZ78** (1978) and **LZW** (Welch, 1984) instead grow a dictionary of phrases (a [trie](../trie/)) and output phrase numbers; LZW was used in GIF and Unix `compress`.
+For contests the useful facts are: an LZ77 parse can be computed from the suffix array (previous and next smaller values give the longest earlier match), the number of LZ77 phrases and the number of BWT runs are both measures of repetitiveness, and Huffman coding is the last stage of both families.
+
+### Variant Chooser
+
+| Situation | Tool | Cost (m = pattern length, M = total) |
+| --- | --- | --- |
+| one pattern | [KMP](../kmp/) / [Z-function](../z-function/) | `O(n + m)` |
+| many patterns, counts, small memory | FM-index with checkpoints (the template) | `O(m · step)` each |
+| many patterns, counts, memory no issue | FM-index with a full occ table, or SA + binary search | `O(m)` / `O(m log n)` |
+| all patterns known, every occurrence | [Aho–Corasick](../aho-corasick/) | `O(n + M + occ)` |
+| first occurrence | FM-index or SA interval + RMQ on `sa` | `O(1)` after the search |
+| decode / encode a BWT | `inverse_bwt` / suffix array | `O(n)` / `O(n log n)` |
+| large alphabet | wavelet tree for occ | `O(log σ)` per occ |
+
+## Special Cases And Optimisations
+
+- **Text of one letter repeated:** row `k` is `a…a$a…a` with `k` letters before the `$`, so `L = a…a$` (only the last row ends with `$`), and the rows starting with `a^m` are `[m, n)`. The kit's all-`a` max test checks speed.
+- **Several texts:** join them with distinct separators (or one separator and a lookup of which text a position belongs to); a pattern never crosses a separator if separators are not letters.
+- **Empty pattern:** `range("")` is `[0, n)`: `n` positions (every position of `s` and the end), consistent with "number of starting positions".
+- **Speed:** store `L` as bytes and the checkpoints interleaved with the block they describe (one cache line per `occ`); choose `step` as a power of two so `i / step` is a shift.
+
+## Connections And History
+
+- **From the suffix array.** The BWT is the suffix array viewed from one character to the left; backward search finds the same interval of `sa` that a binary search finds, but by prepending characters ([Suffix Array And LCP](../suffix-array-lcp/)).
+- **To other pattern-matching tools.** [KMP](../kmp/) and the [Z-function](../z-function/) handle one pattern; [Aho–Corasick](../aho-corasick/) handles a fixed set; the [suffix automaton](../suffix-automaton/) and [suffix tree](../suffix-tree/) answer more kinds of questions with more memory; [hashing](../hashing/) checks one candidate position at a time.
+- **To compression.** The BWT is a permutation that makes runs; [Huffman coding](../../greedy/huffman-data-compression/) is the final stage of bzip2 and of LZ-based compressors.
+- **History.** M. Burrows and D. J. Wheeler published the transform in 1994 (*A Block-sorting Lossless Data Compression Algorithm*, DEC SRC Research Report 124; Wheeler had found it in 1983). P. Ferragina and G. Manzini showed in 2000 (*Opportunistic data structures with applications*, FOCS) that the compressed BWT with rank queries supports pattern search: the FM-index. Move-to-front coding comes from Bentley, Sleator, Tarjan and Wei (1986). Read aligners in bioinformatics (Bowtie and BWA, 2009) index whole genomes with the FM-index.
+
+## Check Yourself
+
+1. Why is `L[0]` always the last letter of the text?
+
+<Hint title="Answer">
+Row 0 is the smallest rotation, the one that starts with `$`, i.e. at position `n − 1`; its last character is `t[n − 2]` ([Inverse BWT](#inverse-bwt)).
+</Hint>
+
+2. **Find the bug.** A solution passes the sample (`bab`, `abc`, `a`) and fails the first hidden test. Its loop is `for (int j = 0; j < (int)p.size(); ++j)`. What is wrong, and why did the sample not show it?
+
+<Hint title="Answer">
+Backward search must read the pattern from its last character: it prepends. On the sample, `bab` and `a` are palindromes and `abc` has a `c` that is not in the text, so both directions give the same answers ([mistake 2](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** The LF claim says equal characters keep their order between `L` and `F`. Does it still hold if two rows were equal (no sentinel, periodic text)?
+
+<Hint title="Answer">
+The order between two equal rows is not defined by the text, so "the `k`-th `c`" is ambiguous; with a stable tie rule the mapping is still a bijection, but backward search counts cyclic matches. The sentinel makes all rows distinct ([Counterexample](#counterexample-no-sentinel)).
+</Hint>
+
+4. Compute the BWT of `abab` (with `$`) by hand, then check it by inverting.
+
+<Hint title="Answer">
+Rows: `$abab, ab$ab, abab$, b$aba, bab$a`, so `L = bb$aa`. Inversion: row 0 → `b` (row `C[b] + 0 = 3`) → `a` (row 1) → `b` (row 4) → `a` (row 2): `abab`.
+</Hint>
+
+5. (Going Deeper) Why does a sampled suffix array with `sa_step = 32` need fewer than 32 LF steps per `locate`?
+
+<Hint title="Answer">
+Each LF step moves to the row starting one position earlier; within 31 steps the position reaches a multiple of 32, which is sampled (position 0 included, so the walk never wraps) ([Locate](#locate-with-a-sampled-suffix-array)).
+</Hint>
+
+6. (Going Deeper) Move-to-front on `annb$aa` with the starting list `$ a b n` gives which numbers? Why does a BWT followed by move-to-front compress well?
+
+<Hint title="Answer">
+`1 3 0 3 3 3 0`. Runs in `L` become zeros, and a text with many zeros and small numbers has low entropy, so the entropy coder gives them short codes ([Compression](#compression-runs-move-to-front-bzip2)).
+</Hint>
+
+7. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) One text of $10^5$ letters and $5 \cdot 10^5$ patterns: print each pattern's count.
+   - (b) One text and one pattern: print all positions.
+   - (c) Given the last column of the sorted rotations and the row of the original text, print the text.
+   - (d) Count the distinct substrings of a text.
+   - (e) A dictionary of $10^5$ words and a text: for each word, the number of occurrences.
+   - (f) A text that is edited between queries.
+
+<Hint title="Answer">
+(a) this page (or SA + binary search). (b) not this page: [KMP](../kmp/). (c) this page: inverse BWT from the given row. (d) not this page: [suffix array and LCP](../suffix-array-lcp/) or a [suffix automaton](../suffix-automaton/). (e) this page works (count each word), and [Aho–Corasick](../aho-corasick/) is the alternative when all words are known. (f) not this page: the BWT is static (hashing with a Fenwick tree, or sqrt rebuilding).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Problems are placed by feel (CSES, Kattis and UVa have no ratings); contest problems that need the BWT itself are rare, so the ladder stays short. No VNOJ problem on the BWT or FM-index was found.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Patterns', url: 'https://cses.fi/problemset/task/2102', note: 'does each pattern occur: backward search, YES when the interval is not empty (Backward Search)' },
+		{ judge: 'CSES', name: 'Counting Patterns', url: 'https://cses.fi/problemset/task/2103', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Kattis', name: 'Burrows-Wheeler', url: 'https://open.kattis.com/problems/burrowswheeler', note: 'the cyclic BWT without a sentinel, many messages up to 10^5 characters: sort cyclic shifts by doubling (Building The BWT Without Sorting Rotations)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Pattern Positions', url: 'https://cses.fi/problemset/task/2104', note: 'first position of each pattern: the interval, then the minimum of sa over it (First Occurrence)' },
+		{ judge: 'UVa', name: '741 - Burrows Wheeler Decoder', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=682', note: 'decode from the last column and the row of the original text: the LF walk started at that row (statement PDF not read here)' },
+	]}
+/>
+
+For *Finding Patterns*:
+
+<Hint n={1}>
+The solution of Counting Patterns with `hi > lo ? "YES" : "NO"`. Stop the loop as soon as the interval is empty.
+</Hint>
+
+For *Burrows-Wheeler*:
+
+<Hint n={1}>
+No `$` here: sort the cyclic shifts of the message itself (`cyclic_suffix_array` on the bytes), then print the character before each shift. Messages may contain spaces: read whole lines.
+</Hint>
+
+For *Pattern Positions*:
+
+<Hint n={1}>
+Build the full suffix array (`sa`) and a sparse table of minima on it. After the backward search, the answer is `min(sa[lo..hi−1]) + 1`, or `-1` when the interval is empty.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="BWT and FM-index: contest checklist">
+
+**Key takeaways:**
+
+- `t = s + $`; sorted rotations = sorted suffixes; `L[r] = t[sa[r] − 1]`.
+- LF: the `k`-th `c` of `L` is the `k`-th `c` of `F`: `LF(r) = C[L[r]] + occ(L[r], r)`; it moves one position left in the text.
+- Inverse: start at row 0, take `L`, apply LF, `n − 1` times, right to left.
+- Backward search: from `[0, n)`, for the pattern's characters from last to first, `lo = C[c] + occ(c, lo)`, `hi = C[c] + occ(c, hi)`; count `hi − lo`.
+
+**Recognition cues:** "many patterns, one text", "count / check occurrences", "Burrows–Wheeler", "last column of sorted rotations", "decode the transform", "memory-limited index".
+
+**Core to know by heart:**
+
+```cpp
+int lo = 0, hi = n;                                   // all rows
+for (int j = (int)p.size() - 1; j >= 0 && lo < hi; --j) {
+    int x = code(p[j]);                               // 0 = not in the text: answer 0
+    lo = C[x] + occ(x, lo);                           // occ(x, i) = number of x in L[0, i)
+    hi = C[x] + occ(x, hi);
+}
+// count = hi - lo; rows lo..hi-1 start at sa[lo..hi-1]
+```
+
+**Before submitting:**
+
+- the sentinel is there and smallest ([mistake 3](#common-mistakes)); `C` counts it ([mistake 4](#common-mistakes));
+- `occ` excludes row `i` ([mistake 1](#common-mistakes)); the pattern is read backwards ([mistake 2](#common-mistakes));
+- absent letters end the search ([mistake 5](#common-mistakes)); memory of the occ structure ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10^5$–$10^6$ and $\sum |p| \le 10^6$ → FM-index or SA + binary search; one pattern → KMP; $n \cdot \sum |p| \le 10^8$ → the scan.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample of Counting Patterns; why one KMP per pattern is too slow.
+2. (10 min) The rotation matrix of `aybabtu$` on the board; `F`, `L`, `sa`; `L` from the suffix array.
+3. (15 min) The LF-mapping: the picture "rows ending with `c`, rotated, keep their order"; invert `ub$yabta` together.
+4. (10 min) Backward search of `bab`: three interval updates with `C` and `occ`.
+5. (5 min) Counterexample without `$`: `ua` in `aybabtu`.
+
+**Homework:** CSES Finding Patterns and Counting Patterns.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Proofs: rotation order = suffix order, the LF claim, the backward-search invariant.
+7. (10 min) Code the template; inject mistake 2 and show that the sample still passes.
+8. (20 min) Going Deeper: checkpoints vs full table, sampled `sa`, first occurrence; the compression pipeline (runs, move-to-front, Huffman) and LZ77/LZW in two sentences each.
+
+**Homework:** CSES Pattern Positions, Kattis Burrows-Wheeler; strong students try UVa 741.
+
+**Board example:** the 8 × 8 matrix of `aybabtu$` with `F` and `L` circled and lines joining equal letters of `L` and `F` in order (they never cross within one letter).
+
+**Questions to ask:** "Why is `F` just the sorted text?" "Why must the search go from right to left?" "What does `hi − lo` count when the pattern is empty?"
+
+**Typical mistakes:** Common Mistakes 1–3; students often think `F` is needed in memory (it is `C` alone).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- M. Burrows, D. J. Wheeler, *A Block-sorting Lossless Data Compression Algorithm*, DEC Systems Research Center, Research Report 124, 1994: the transform, its inverse and the move-to-front stage.
+- P. Ferragina, G. Manzini, *Opportunistic data structures with applications*, Proceedings of FOCS 2000: backward search and the FM-index.
+- R. Grossi, A. Gupta, J. S. Vitter, *High-order entropy-compressed text indexes*, SODA 2003: the wavelet tree.
+- T. Gagie, G. Navarro, N. Prezza, *Optimal-time text indexing in BWT-runs bounded space*, SODA 2018: the r-index.
+- J. Ziv, A. Lempel, *A universal algorithm for sequential data compression*, IEEE Transactions on Information Theory 23(3), 1977 (LZ77); T. A. Welch, *A technique for high-performance data compression*, IEEE Computer 17(6), 1984 (LZW).
+- CSES statements (Finding Patterns, Counting Patterns, Pattern Positions) read on cses.fi; Kattis *Burrows-Wheeler* statement read on open.kattis.com.
+- [Wikipedia: Burrows–Wheeler transform](https://en.wikipedia.org/wiki/Burrows%E2%80%93Wheeler_transform) and [FM-index](https://en.wikipedia.org/wiki/FM-index).
+
+**Repo anchors:**
+
+- Template: [bwt-fm-index.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/bwt-fm-index.cpp) (with `bwt-fm-index.test.cpp`)
+- Notes: [Counting Patterns](../../../practice/ladders/strings/bwt-fm-index/countingpatterns/), [BWT And FM-Index ladder](../../../practice/ladders/strings/bwt-fm-index/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Suffix Automaton](../suffix-automaton/) and [Suffix Tree](../suffix-tree/) for richer substring questions, [Wavelet Tree](../../data-structures/wavelet-tree/) for rank queries on large alphabets, and [Huffman / Data Compression](../../greedy/huffman-data-compression/) for the coding stage.

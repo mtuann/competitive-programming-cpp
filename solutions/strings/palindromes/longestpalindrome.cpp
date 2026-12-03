@@ -1,12 +1,15 @@
 // Problem: Longest Palindrome
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1111
-// Topic: Manacher, odd/even centers, longest palindromic substring
-// Idea: compute odd and even palindrome radii in linear time, then recover the
-// longest substring from the best radius.
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/palindromes/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/palindromes/longestpalindrome/
+// Idea: Manacher's odd and even radii in O(n) (the functions of templates/strings/manacher.cpp), then
+// print the longest palindrome they describe. Any longest palindrome is accepted.
 
+#include <algorithm>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace std;
@@ -55,12 +58,11 @@ vector<int> manacher_even(const string& s) {
     return d2;
 }
 
-int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
-    string s;
-    cin >> s;
+pair<int, int> longest_palindrome_bounds(const string& s) {
+    int n = static_cast<int>(s.size());
+    if (n == 0) {
+        return {0, 0};
+    }
 
     vector<int> d1 = manacher_odd(s);
     vector<int> d2 = manacher_even(s);
@@ -68,7 +70,7 @@ int main() {
     int best_l = 0;
     int best_len = 1;
 
-    for (int i = 0; i < static_cast<int>(s.size()); ++i) {
+    for (int i = 0; i < n; ++i) {
         int odd_len = 2 * d1[i] - 1;
         int odd_l = i - d1[i] + 1;
         if (odd_len > best_len) {
@@ -84,6 +86,15 @@ int main() {
         }
     }
 
-    cout << s.substr(best_l, best_len) << '\n';
+    return {best_l, best_len};
+}
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    string s;
+    cin >> s;
+    auto [start, len] = longest_palindrome_bounds(s);
+    cout << s.substr(start, len) << '\n';
     return 0;
 }

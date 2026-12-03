@@ -1,9 +1,10 @@
 // Problem: Cut and Paste
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2072
-// Topic: implicit treap, split/merge sequence surgery, subtree size as position
-// Idea: represent the string as an implicit treap. Each operation cuts one
-// interval [a-1, b) via two splits, then pastes it to the end via two merges.
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/treap-implicit/cutandpaste/
+// Idea: the string is an implicit treap (templates/data-structures/implicit-treap-sequence.cpp); "a b" splits off the
+// first a - 1 characters and then the next b - a + 1, and merges the three pieces as first + last + middle.
+// Positions are 1-based and inclusive as in the input. Complexity: expected O((n + m) log n).
 
 #include <cstdint>
 #include <iostream>
@@ -14,120 +15,149 @@
 using namespace std;
 
 struct ImplicitTreap {
-    struct Node {
-        char value = 0;
-        uint32_t prior = 0;
-        int size = 1;
-        int left = -1;
-        int right = -1;
-    };
+    vector<int> lc, rc, sz;
+    vector<uint32_t> pr;
+    vector<long long> val, sum;
+    vector<char> rev;  // rev[v]: the children of v (and everything below) must still be swapped
+    int root = 0;
+    mt19937 rng{20261203};
 
-    int root = -1;
-    vector<Node> nodes;
-    mt19937 rng{712367821u};
+    explicit ImplicitTreap(int capacity = 0) {
+        for (auto *v : {&lc, &rc, &sz}) v->reserve(capacity + 1), v->assign(1, 0);
+        pr.assign(1, 0), val.assign(1, 0), sum.assign(1, 0), rev.assign(1, 0);
+    }
 
-    void build(const string& s) {
-        root = -1;
-        nodes.clear();
-        for (char c : s) {
-            root = merge(root, make_node(c));
+    int make(long long v) {
+        lc.push_back(0), rc.push_back(0), sz.push_back(1), pr.push_back(rng());
+        val.push_back(v), sum.push_back(v), rev.push_back(0);
+        return (int)sz.size() - 1;
+    }
+
+    void push(int v) {
+        if (v && rev[v]) {
+            swap(lc[v], rc[v]);
+            if (lc[v]) rev[lc[v]] ^= 1;
+            if (rc[v]) rev[rc[v]] ^= 1;
+            rev[v] = 0;
         }
-    }
-
-    void cut_paste_to_end(int l, int r) {
-        int a, bc, b, c;
-        split(root, l, a, bc);
-        split(bc, r - l, b, c);
-        root = merge(merge(a, c), b);
-    }
-
-    string to_string() const {
-        string out;
-        out.reserve(size(root));
-        dfs(root, out);
-        return out;
-    }
-
-private:
-    int size(int v) const {
-        return v == -1 ? 0 : nodes[v].size;
-    }
-
-    int make_node(char c) {
-        nodes.push_back(Node());
-        int id = static_cast<int>(nodes.size()) - 1;
-        nodes[id].value = c;
-        nodes[id].prior = rng();
-        return id;
     }
 
     void pull(int v) {
-        if (v == -1) {
-            return;
-        }
-        nodes[v].size = 1 + size(nodes[v].left) + size(nodes[v].right);
+        sz[v] = 1 + sz[lc[v]] + sz[rc[v]];
+        sum[v] = val[v] + sum[lc[v]] + sum[rc[v]];
     }
 
-    int merge(int a, int b) {
-        if (a == -1 || b == -1) {
-            return a == -1 ? b : a;
+    // a = the first k elements of t, b = the rest.
+    void split(int t, int k, int &a, int &b) {
+        if (!t) {
+            a = b = 0;
+            return;
         }
-        if (nodes[a].prior > nodes[b].prior) {
-            nodes[a].right = merge(nodes[a].right, b);
+        push(t);
+        if (sz[lc[t]] >= k) {  // the cut is inside the left subtree: t and its right subtree go to b
+            split(lc[t], k, a, lc[t]);
+            b = t;
+        } else {               // t and its left subtree go to a
+            split(rc[t], k - sz[lc[t]] - 1, rc[t], b);
+            a = t;
+        }
+        pull(t);
+    }
+
+    // Every element of a comes before every element of b.
+    int merge(int a, int b) {
+        if (!a || !b) return a ? a : b;
+        if (pr[a] > pr[b]) {
+            push(a);
+            rc[a] = merge(rc[a], b);
             pull(a);
             return a;
         }
-        nodes[b].left = merge(a, nodes[b].left);
+        push(b);
+        lc[b] = merge(a, lc[b]);
         pull(b);
         return b;
     }
 
-    void split(int v, int k, int& a, int& b) {
-        if (v == -1) {
-            a = b = -1;
-            return;
-        }
-        int left_size = size(nodes[v].left);
-        if (k <= left_size) {
-            split(nodes[v].left, k, a, nodes[v].left);
-            b = v;
-            pull(b);
-        } else {
-            split(nodes[v].right, k - left_size - 1, nodes[v].right, b);
-            a = v;
-            pull(a);
+    void push_back(long long v) { root = merge(root, make(v)); }
+
+    void insert(int pos, long long v) {
+        int a, b;
+        split(root, pos - 1, a, b);
+        root = merge(merge(a, make(v)), b);
+    }
+
+    void erase(int pos) {
+        int a, b, c;
+        split(root, pos - 1, a, b);
+        split(b, 1, b, c);
+        root = merge(a, c);
+    }
+
+    void reverse(int l, int r) {
+        int a, b, c;
+        split(root, l - 1, a, b);
+        split(b, r - l + 1, b, c);
+        rev[b] ^= 1;
+        root = merge(merge(a, b), c);
+    }
+
+    void cut_paste_to_end(int l, int r) {
+        int a, b, c;
+        split(root, l - 1, a, b);
+        split(b, r - l + 1, b, c);
+        root = merge(merge(a, c), b);
+    }
+
+    long long range_sum(int l, int r) {
+        int a, b, c;
+        split(root, l - 1, a, b);
+        split(b, r - l + 1, b, c);
+        long long s = sum[b];
+        root = merge(merge(a, b), c);
+        return s;
+    }
+
+    long long get(int pos) {
+        int t = root;
+        while (true) {
+            push(t);
+            if (pos <= sz[lc[t]]) t = lc[t];
+            else if (pos == sz[lc[t]] + 1) return val[t];
+            else pos -= sz[lc[t]] + 1, t = rc[t];
         }
     }
 
-    void dfs(int v, string& out) const {
-        if (v == -1) {
-            return;
+    // In-order walk without recursion (the depth is small in expectation, but the walk is cheap to make safe).
+    vector<long long> to_vector() {
+        vector<long long> out;
+        vector<int> st;
+        int t = root;
+        while (t || !st.empty()) {
+            while (t) push(t), st.push_back(t), t = lc[t];
+            t = st.back(), st.pop_back();
+            out.push_back(val[t]);
+            t = rc[t];
         }
-        dfs(nodes[v].left, out);
-        out.push_back(nodes[v].value);
-        dfs(nodes[v].right, out);
+        return out;
     }
 };
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n, m;
-    cin >> n >> m;
-
     string s;
-    cin >> s;
-
-    ImplicitTreap treap;
-    treap.build(s);
-
+    cin >> n >> m >> s;
+    ImplicitTreap t(n);
+    for (char c : s) t.push_back(c);
     while (m--) {
         int a, b;
         cin >> a >> b;
-        treap.cut_paste_to_end(a - 1, b);
+        t.cut_paste_to_end(a, b);
     }
-
-    cout << treap.to_string() << '\n';
+    string out;
+    for (long long c : t.to_vector()) out += char(c);
+    cout << out << '\n';
     return 0;
 }

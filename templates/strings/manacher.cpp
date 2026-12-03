@@ -1,14 +1,20 @@
-// Template: Manacher
-// Signal: one static string, and the task needs longest palindromic substring
-// or all odd/even palindrome radii around centers.
-// Assumes: the string is static and you want exact palindrome radii, not dynamic updates.
-// Exposes: manacher_odd(s), manacher_even(s), and longest_palindrome_bounds(s).
-// Complexity: O(n).
-// Main trap: mixing up the meanings of d1 and d2, or converting radii back to substring bounds incorrectly.
+// Template: Manacher (odd and even palindrome radii)
+// Signal: one static string; "longest palindromic substring", "count palindromic substrings",
+//         "longest palindrome ending / centred at each position", "is s[l, r] a palindrome" for many queries.
+// Assumes: 0-based std::string; d1[i] = number of odd palindromes centred at i (the radius counted
+//          with the centre: s[i - d1[i] + 1 .. i + d1[i] - 1] is the longest, length 2 d1[i] - 1);
+//          d2[i] = number of even palindromes centred between i - 1 and i (s[i - d2[i] .. i + d2[i] - 1],
+//          length 2 d2[i]); [l, r] is the inclusive box of the rightmost palindrome found so far.
+// Exposes: manacher_odd(s), manacher_even(s), longest_palindrome_bounds(s) -> {start, length}
+//          (the first longest one; {0, 0} for the empty string).
+// Complexity: O(n) time, at most 2n character comparisons per pass; O(n) extra memory (two int arrays).
+// Main trap: copying d1[mirror] without the min(..., r - i + 1) cap, and mixing the bounds of the
+//            odd and even forms (off by one in mirror = l + r - i + 1 or in the start i - d2[i]).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/palindromes/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/palindromes/longestpalindrome/
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <utility>

@@ -5,6 +5,8 @@
  */
 import { collect } from '../kit/types';
 import { sweepDemo, SWEEP_EXAMPLE, type SweepInput } from './sweep';
+import { pbsDemo, PBS_EXAMPLE, pbsRounds } from './pbs';
+import { krtDef, KRT_EXAMPLE, buildKrt } from './krt';
 
 const stepsOf = (input: SweepInput) => collect(sweepDemo.run(input, 'en'));
 
@@ -92,4 +94,51 @@ export function firstOccurrenceCounterexample() {
 	const lastMarks = [0, 1, 1]; // after i = 3: the last 2 at 2, the last 1 at 3
 	const sum = (m: number[], l: number, r: number) => m.slice(l - 1, r).reduce((s, x) => s + x, 0);
 	return { a, first: sum(firstMarks, 2, 3), last: sum(lastMarks, 2, 3), truth: new Set(a.slice(1, 3)).size };
+}
+
+/* ------------------------------------------------------------------ Parallel binary search and KRT (Going Deeper) */
+
+
+/** Steps of the PBS demo on the CSES sample, picked by message: the end of each round and the final frame. */
+export function pbsSteps() {
+	const s = collect(pbsDemo.run(PBS_EXAMPLE, 'en'));
+	const rounds = s.map((st, i) => (st.msg === 'round' ? i : -1)).filter((i) => i >= 0);
+	// the last check (yes / no) of round r
+	const endOf = (r: number) => {
+		const stop = r + 1 < rounds.length ? rounds[r + 1] : s.length;
+		for (let i = stop - 1; i > rounds[r]; i -= 1) if (s[i].msg === 'yes' || s[i].msg === 'no') return i;
+		throw new Error(`round ${r} has no check`);
+	};
+	return { round1: endOf(0), round2: endOf(1), round3: endOf(2), done: s.length - 1, count: s.length, rounds: rounds.length, model: pbsRounds(PBS_EXAMPLE) };
+}
+
+/** Steps of the KRT demo on its example: after each created node, the built tree, the LCA query and climb. */
+export function krtSteps() {
+	const s = collect(krtDef.run(KRT_EXAMPLE, { u: 0, v: 5 }));
+	const creates = s.map((st, i) => (st.msg === 'create' ? i : -1)).filter((i) => i >= 0);
+	const at = (m: string) => s.findIndex((st) => st.msg === m);
+	const krt = buildKrt(6, KRT_EXAMPLE.edges.map((e) => ({ u: e.u + 1, v: e.v + 1, w: e.w })));
+	return { creates, firstSkip: at('skip'), built: at('built'), lca: at('lca'), climb: at('climb'), count: s.length, krt };
+}
+
+/**
+ * Cost of parallel binary search on New Roads Queries at n = m = q = 2e5: rounds = ceil(log2(m + 2)); each round
+ * resets n + 1 DSU slots, adds m roads and checks q queries (plus O(m + q) bucketing).
+ */
+export function pbsCost(n = 200000, m = 200000, q = 200000) {
+	const rounds = Math.ceil(Math.log2(m + 2));
+	const perRound = n + m + q;
+	const naive = q * m; // one fresh sweep per query, worst case
+	const binaryEach = q * rounds * m; // an independent binary search per query, each test rebuilds the DSU
+	return { rounds, perRound, total: rounds * perRound, naive, binaryEach };
+}
+
+/** Memory of the KRT at n = 2e5: up[LOG][2n] ints plus val (8 bytes), par, depth, leaves, lo (4 bytes each), ord. */
+export function krtMemory(n = 200000) {
+	const nodes = 2 * n;
+	let LOG = 1;
+	while (1 << LOG <= nodes - 1) LOG += 1;
+	const up = LOG * nodes * 4;
+	const rest = nodes * (8 + 4 * 4) + n * 4 + nodes * 4; // val, par/depth/leaves/lo, ord, dsu during build
+	return { LOG, up, rest, total: up + rest };
 }
