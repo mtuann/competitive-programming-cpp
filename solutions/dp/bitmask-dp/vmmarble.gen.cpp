@@ -1,20 +1,23 @@
 // Test generator for VN SPOJ VMMARBLE: N boxes, M colors, at most K marbles per move; A[i][j] is
 // the number of color-j marbles in box i, 0 <= A[i][j] <= 10^5, M <= N. Subtasks: N <= 1000,
 // M <= 10, K = 1; N <= 50, M <= 3, K = 2.
-// vmmarble.cpp is exact only for K = 1, so small and edge inputs use K = 1 (the brute force,
-// a BFS over box contents, also answers K = 2; try `./gen <seed> small2` by hand).
-// Usage: ./gen <seed> [small|edge|max|small2]   (default small).
-//   small  K = 1, N 1..4, M 1..min(N, 3), A[i][j] 0..2 (at most 7 marbles in all, BFS-sized)
-//   small2 the same with K = 2 (not run by the kit; vmmarble.cpp is only an upper bound there)
+// Usage: ./gen <seed> [small|edge|max]   (default small).
+//   small  by seed % 3: K = 1, N 1..4, M 1..min(N, 3), at most 7 marbles; or K = 2 with the
+//          same shape; or K = 2, N 3..5, M = 3, A[i][j] 0..3, at most 11 marbles (many odd
+//          groups, so relays and shared moves show up). All BFS-sized.
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    by seed % 2: K = 1, N = 1000, M = 10, A up to 10^5 (the 2^10 mask DP), or
-//          K = 2, N = 50, M = 3, A up to 10^5 (timing only)
-// Edge cases (all K = 1):
+//          K = 2, N = 50, M = 3, A a mix of 0..5 and up to 10^5 (the (d0, d1, d2) DP)
+// Edge cases 1-5 use K = 1, 6-9 use K = 2:
 //   1. the statement sample (8)
 //   2. already sorted, including empty boxes (0)
 //   3. one box with two colors and nothing else to use: N = 2 (move the smaller color out)
 //   4. a color whose best keeper is a box where it is not the majority (coverage forces it)
 //   5. all zeros (0)
+//   6. two odd marbles travel together and pair up in the next box (2, not 3)
+//   7. a relay: box 2 receives a marble and sends a mixed pair on (3, not 4)
+//   8. a relay through the keeper of the first box's own color (3, not 4)
+//   9. three boxes, each with one marble of each other color (triangle)
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +43,10 @@ bool edge(int c) {
         case 3: print(2, 2, 1, {{4, 3}, {0, 0}}); break;
         case 4: print(3, 3, 1, {{9, 8, 0}, {9, 0, 1}, {0, 0, 5}}); break;
         case 5: print(3, 3, 1, {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}); break;
+        case 6: print(3, 3, 2, {{1, 1, 1}, {0, 1, 1}, {0, 0, 1}}); break;
+        case 7: print(3, 3, 2, {{1, 1, 2}, {1, 0, 1}, {0, 2, 1}}); break;
+        case 8: print(4, 3, 2, {{0, 3, 1}, {1, 1, 0}, {3, 0, 1}, {1, 0, 0}}); break;
+        case 9: print(3, 3, 2, {{2, 1, 1}, {1, 2, 1}, {1, 1, 2}}); break;
         default: return false;
     }
     return true;
@@ -55,8 +62,19 @@ int main(int argc, char **argv) {
         int n = k1 ? 1000 : 50, m = k1 ? 10 : 3;
         vector<vector<long long>> a(n, vector<long long>(m));
         for (auto &row : a)
-            for (auto &x : row) x = rnd(0, 100000);
+            for (auto &x : row) x = k1 || rng() % 2 ? rnd(0, 100000) : rnd(0, 5);
         print(n, m, k1 ? 1 : 2, a);
+        return 0;
+    }
+    if (seed % 3 == 2) {  // dense K = 2: three colors, many odd groups
+        int n = (int)rnd(3, 5), budget = 11;
+        vector<vector<long long>> a(n, vector<long long>(3, 0));
+        for (auto &row : a)
+            for (auto &x : row) {
+                x = min<long long>(budget, rnd(0, 3));
+                budget -= (int)x;
+            }
+        print(n, 3, 2, a);
         return 0;
     }
     int n = (int)rnd(1, 4), m = (int)rnd(1, min(n, 3));
@@ -67,5 +85,5 @@ int main(int argc, char **argv) {
             x = min<long long>(budget, rnd(0, 2));
             budget -= (int)x;
         }
-    print(n, m, mode == "small2" ? 2 : 1, a);
+    print(n, m, seed % 3 == 0 ? 1 : 2, a);
 }
