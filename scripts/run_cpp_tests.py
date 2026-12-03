@@ -7,9 +7,10 @@ Layout for tests:
     solutions/<area>/<topic>/<name>.tests/<k>.in
     solutions/<area>/<topic>/<name>.tests/<k>.out   (optional)
 
-A test with a `.out` file is compared token by token (whitespace-insensitive).
+A test with a `.out` file is compared token by token (whitespace-insensitive), or, when the
+solution has a `<name>.check.cpp`, judged by `./check <k>.in <solution-output> <k>.out`.
 A test without `.out` is "run-only": it must exit 0 without sanitizer errors.
-Use run-only tests for problems that accept several valid answers.
+Problems that accept several valid answers need the checker; a run-only test checks nothing.
 Templates may have the same `<name>.tests/` folder.
 
 Stress tests for templates (and solutions):
@@ -312,6 +313,11 @@ def check_one(source: Path, cxx: str, flags: list[str], clang: bool, workdir: Pa
     if not tests_dir.is_dir():
         return result
 
+    check_src = helper_paths(source)[2]
+    check_bin = workdir / (str(rel).replace(os.sep, "__") + ".check.bin")
+    if check_src.exists() and not check_bin.exists() and not compile_helper(cxx, flags, check_src, check_bin, result):
+        return result
+
     for test_in in sorted(tests_dir.glob("*.in")):
         result.tests_run += 1
         expected_path = test_in.with_suffix(".out")
@@ -335,7 +341,20 @@ def check_one(source: Path, cxx: str, flags: list[str], clang: bool, workdir: Pa
             result.detail.append(f"{test_in.name}: exit {proc.returncode}\n{stderr.strip()[-1500:]}")
             continue
 
-        if expected_path.exists():
+        if expected_path.exists() and check_bin.exists():
+            # Several answers are valid: the checker judges the output, the .out file is its reference.
+            sol_path = workdir / (str(rel).replace(os.sep, "__") + f".{test_in.stem}.sample.sol")
+            sol_path.write_bytes(proc.stdout)
+            c = subprocess.run(
+                [str(check_bin), str(test_in), str(sol_path), str(expected_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if c.returncode != 0:
+                result.status = "test-fail"
+                result.detail.append(f"{test_in.name}: checker rejected: {(c.stdout + c.stderr).strip()[-800:]}")
+        elif expected_path.exists():
             expected = expected_path.read_text(encoding="utf-8")
             if tokens(stdout) != tokens(expected):
                 result.status = "test-fail"

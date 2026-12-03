@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <deque>
 #include <algorithm>
 #include <iostream>
 #include <random>
@@ -251,10 +252,12 @@ int main() {
     }
 
     mt19937 rng(712367821);
+    deque<Node> pool;  // owns every treap node, so nothing leaks at exit
     for (Chain &chain : chains) {
         Node *root = nullptr;
         for (int node : chain.nodes) {
-            root = merge(root, new Node(weight[node], rng()));
+            pool.emplace_back(weight[node], rng());
+            root = merge(root, &pool.back());
         }
         chain.root = root;
     }

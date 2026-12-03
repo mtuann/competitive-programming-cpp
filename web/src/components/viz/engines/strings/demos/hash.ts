@@ -151,7 +151,7 @@ export const hashMessages: Messages = {
 		getSeen: 'Window [{l}, {r}) = "{sub}": get = {a} − {b}·{pw} = {v} (mod M), the same value as the window(s) at l = {ls}. Equal hashes only suggest equal strings: check directly.',
 		repeat: 'Compare "{a}" (l = {q}) with "{b}" (l = {l}) character by character: equal. A real repeat.',
 		collision: 'Compare "{a}" (l = {q}) with "{b}" (l = {l}): different strings with the same hash {v}. A collision: trusting the hash alone would be wrong here.',
-		done: 'Done: {w} windows, {e} equal-hash pair(s), {rp} real repeat(s), {c} collision(s) with M = {m}. A large modulus (2^64 or two primes near 10^9) makes collisions unlikely, never impossible.',
+		done: 'Done: {w} windows, {e} equal-hash pair(s), {rp} real repeat(s), {c} collision(s) with M = {m}. A large prime modulus with a random base (2^61 - 1) makes collisions unlikely, never impossible; a fixed base mod 2^64 is not enough (the Thue-Morse word breaks it).',
 	},
 	vi: {
 		start: 'Băm mọi xâu con độ dài k = {k} của một xâu độ dài {n}, với cơ số B = {b} và mô-đun M = {m}. Mỗi ký tự được tính bằng mã của nó + 1 (số nhỏ trong mỗi ô), giống template.',
@@ -160,7 +160,7 @@ export const hashMessages: Messages = {
 		getSeen: 'Cửa sổ [{l}, {r}) = "{sub}": get = {a} − {b}·{pw} = {v} (mod M), trùng với cửa sổ tại l = {ls}. Mã băm bằng nhau chỉ gợi ý hai xâu bằng nhau: phải kiểm tra trực tiếp.',
 		repeat: 'So "{a}" (l = {q}) với "{b}" (l = {l}) từng ký tự: bằng nhau. Một lần lặp thật.',
 		collision: 'So "{a}" (l = {q}) với "{b}" (l = {l}): hai xâu khác nhau nhưng cùng mã băm {v}. Một va chạm: nếu chỉ tin mã băm thì sẽ sai ở đây.',
-		done: 'Xong: {w} cửa sổ, {e} cặp trùng mã băm, {rp} lần lặp thật, {c} va chạm với M = {m}. Mô-đun lớn (2^64 hoặc hai số nguyên tố cỡ 10^9) làm va chạm khó xảy ra, nhưng không bao giờ là không thể.',
+		done: 'Xong: {w} cửa sổ, {e} cặp trùng mã băm, {rp} lần lặp thật, {c} va chạm với M = {m}. Một mô-đun nguyên tố lớn với cơ số ngẫu nhiên (2^61 - 1) làm đụng độ khó xảy ra, nhưng không bao giờ là không thể; cơ số cố định mod 2^64 thì không đủ (xâu Thue-Morse phá được nó).',
 	},
 };
 
