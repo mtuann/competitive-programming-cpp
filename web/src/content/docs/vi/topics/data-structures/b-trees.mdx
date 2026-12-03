@@ -1,0 +1,715 @@
+---
+title: "B-Trees"
+description: "B-tree: cây tìm kiếm có thứ tự mà mỗi nút chứa nhiều khóa đã sắp xếp (từ t − 1 đến 2t − 1) và nhiều con, giữ cân bằng bằng cách tách nút đầy trên đường đi xuống (chèn) và mượn hoặc gộp trên đường đi xuống (xóa), nên mọi lá cùng độ sâu và chiều cao không quá log_t((n + 1) / 2) + 1. Thêm kích thước cây con thì trả lời được phần tử thứ k và thứ hạng; mỗi nút ứng với một khối đĩa hay một dòng bộ nhớ đệm là lý do cơ sở dữ liệu và hệ thống tệp dùng chúng."
+level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
+prerequisites:
+  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/data-structures/balanced-bsts
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/treap-implicit
+  - topics/data-structures/skip-lists
+  - topics/data-structures/splay-tree
+  - topics/data-structures/x-fast-y-fast-tries
+  - topics/data-structures/sqrt-decomposition
+  - topics/data-structures/interval-trees
+  - topics/data-structures/fenwick-tree
+templates:
+  - templates/data-structures/b-tree-ordered-set.cpp
+  - templates/data-structures/b-tree-insert-search.cpp
+translation:
+  sourceHash: "d11e00bd3512"
+  status: draft
+---
+
+import BTreeFrame from '~/components/viz/b-trees/BTreeFrame.svelte';
+import BTreeViz from '~/components/viz/b-trees/BTreeViz.svelte';
+import { frames } from '~/components/viz/b-trees/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const f = frames();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+**B-tree** là cây tìm kiếm mà mỗi nút chứa nhiều khóa đã sắp xếp và nhiều con. Thay cho phép xoay, nó giữ cân bằng bằng hai
+thao tác cục bộ làm **trên đường đi xuống**: nút đầy được tách trước khi bạn đi vào (chèn), nút có quá ít khóa được nút bên
+cạnh cho thêm một khóa trước khi bạn đi vào (xóa). Mọi lá luôn cùng độ sâu, nên với 16 đến 32 khóa mỗi nút, một triệu khóa
+nằm gọn trong 5 tầng. Đó là lý do cơ sở dữ liệu và hệ thống tệp lưu chỉ mục theo cách này.
+
+## Nhìn nhanh
+
+- **Dùng khi:** bạn cần một tập có thứ tự với chèn, xóa, kiểm tra thuộc, khóa liền trước / liền sau, phần tử thứ k và thứ hạng, và muốn tự cài mà không cần phép xoay ("chèn `x`", "xóa `x`", "phần tử nhỏ thứ `k`", "có bao nhiêu phần tử `≤ x`", "phần tử lớn nhất `≤ x`", $N, Q$ tới $5 \cdot 10^5$ hay $10^6$); khi bài học chính là B-tree (CLRS chương 18, một môn học về bộ nhớ ngoài); khi khóa nằm trên đĩa hoặc tập lớn đến mức trượt bộ nhớ đệm (cache miss) chiếm phần lớn thời gian.
+- **Không dùng khi:**
+  - một tập có thứ tự thông thường là đủ và được dùng `std::set` / `std::map`: chúng đã có chèn / xóa / `lower_bound` mà không cần viết gì ([Heap và tập có thứ tự](../heaps-and-ordered-sets/));
+  - bạn cần phần tử thứ k và thứ hạng và được dùng GNU PBDS: `tree<..., tree_order_statistics_node_update>` chỉ hai dòng ([PBDS](../pbds-order-statistics/));
+  - giá trị là số nguyên nhỏ biết trước: [cây Fenwick](../fenwick-tree/) trên miền giá trị làm thứ hạng và phần tử thứ k với ít code hơn;
+  - dãy bị sửa **theo vị trí** (cắt, dán, đảo ngược): [implicit treap](../treap-implicit/) tách và ghép cả dãy, còn B-tree tách nút;
+  - khóa là số nguyên trong một vũ trụ khóa bị chặn và chỉ cần khóa liền trước / liền sau ở quy mô rất lớn: [X-fast / Y-fast trie](../x-fast-y-fast-tries/) và cây van Emde Boas;
+  - truy vấn hỏi về các đoạn chồng lên nhau: [Interval Tree](../interval-trees/).
+- **Ý tưởng chính:** một nút có `n` khóa đã sắp xếp thì có `n + 1` con, và con thứ `i` chứa đúng các khóa nằm giữa khóa `i − 1` và khóa `i`, nên mỗi tầng phép tìm chỉ chọn một con. Mọi nút trừ gốc giữ từ `t − 1` đến `2t − 1` khóa (`t` là **bậc tối thiểu**). Phép chèn không bao giờ đi vào một con đầy: nó tách con đó trước, đẩy khóa giữa lên. Phép xóa không bao giờ đi vào một con chỉ có `t − 1` khóa: nó mượn một khóa từ nút anh em hoặc gộp với nút anh em trước. Vì vậy lá cuối cùng bạn tới luôn nhận thêm hoặc bớt được một khóa, và không có gì phải sửa trên đường đi ngược lên.
+- **Độ phức tạp:** chiều cao không quá $1 + \log_t \frac{n+1}{2}$ tầng (5 tầng với $n = 10^6$, $t = 16$); mỗi thao tác tốn thời gian $O(t \log_t n)$ tính cả công việc trong nút, hay $O(\log n)$ phép so sánh nếu tìm nhị phân trong nút; bộ nhớ $O(n)$: không quá $1 + n/(t-1)$ nút, mỗi nút 264 byte với khóa `int` và $t = 16$, tức 17,6 MB cho $10^6$ khóa ([các con số](#quy-mô-tới-đâu)).
+- **Template:** [b-tree-ordered-set.cpp](#template): `BTreeSet<T, T_MIN>` với `contains`, `insert`, `erase`, `kth(k, out)`, `count_le(x)`, `prev_le(x, out)`, `next_ge(x, out)`, `size()`. **Quy ước:** ngữ nghĩa tập hợp (khóa phân biệt); khóa trong một nút đánh số từ 0 và đã sắp xếp, con `i` nằm giữa khóa `i − 1` và khóa `i`; thứ hạng **đánh số từ 1** (`kth(1)` là phần tử nhỏ nhất, như input của đề); các nút nằm trong một vùng nhớ chung (pool) và được gọi bằng chỉ số.
+- **Bẫy chính:** đi vào một con đầy mà không tách, đi vào một con tối thiểu mà không sửa, chọn nhầm con sau khi tách, và quên tính lại kích thước cây con sau khi tách, mượn hay gộp ([Lỗi thường gặp](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. chạy tay phép chèn (có tách) và phép xóa (mọi trường hợp) trên cây 2-3-4;
+  2. chứng minh chiều cao không quá $1 + \log_t \frac{n+1}{2}$ và mỗi thao tác giữ mọi bất biến;
+  3. cài đặt và stress test một B-tree thống kê thứ tự giải bài *Ordered Set* của Library Checker;
+  4. (Đi sâu hơn) giải thích cây B+, nạp hàng loạt (bulk loading), mô hình chi phí bộ nhớ ngoài và liên hệ giữa cây 2-3-4 với cây đỏ-đen.
+
+## Trước khi bắt đầu
+
+- **Cây tìm kiếm nhị phân** ([Heap và tập có thứ tự](../heaps-and-ordered-sets/)): duyệt giữa cho ra các khóa theo thứ tự; phép tìm đi trái hoặc phải ở mỗi nút; một cây không cân bằng có thể cao `n`.
+- **Giao diện của `std::set`:** `insert`, `erase`, `count`, `lower_bound(x)` (khóa đầu tiên `≥ x`), `upper_bound(x)` (khóa đầu tiên `> x`), và các hàm cùng tên trên mảng đã sắp xếp (`std::lower_bound`).
+- **Logarit cơ số khác:** $\log_t n = \ln n / \ln t$; $\log_{16} 10^6 \approx 4{,}98$.
+- **Thống kê thứ tự bằng kích thước cây con** ([PBDS](../pbds-order-statistics/) hoặc treap): với `sz` là số khóa bên dưới một nút, phần tử thứ `k` được tìm bằng cách bỏ qua nguyên cả cây con.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu khó, hãy đọc trang được dẫn trước.
+
+1. Trong mảng đã sắp xếp `[10, 20, 30, 40]`, `lower_bound(25)` và `upper_bound(30)` trả về chỉ số nào?
+2. Vì sao cây tìm kiếm nhị phân dựng bằng cách chèn `1, 2, …, n` theo thứ tự có thể cao `n`?
+3. Một cây mà mọi nút trong có ít nhất 16 con: tối đa bao nhiêu tầng chứa được $10^6$ lá?
+
+<Hint title="Đáp án">
+1. `2` (khóa đầu tiên `≥ 25` là `30`) và `3` (khóa đầu tiên `> 30` là `40`).
+2. Mỗi khóa mới lớn hơn mọi khóa khác nên luôn đi sang phải: cây là một đường đi ([Heap và tập có thứ tự](../heaps-and-ordered-sets/)).
+3. Tầng `d` có ít nhất $16^d$ nút, nên $16^d \le 10^6$ cho $d \le 4{,}98$: tối đa 5 tầng dưới gốc, tổng cộng 6. Cận của B-tree chặt hơn vì gốc có thể chỉ có 2 con ([Vì sao đúng](#chiều-cao-là-logarit)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| minimum degree `t` | bậc tối thiểu | mọi nút trừ gốc có ít nhất `t − 1` khóa, mọi nút có nhiều nhất `2t − 1` khóa (`T_MIN`, `t ≥ 2`); B-tree với `t = 2` là **cây 2-3-4** |
+| separator keys | khóa phân cách | các khóa của một nút trong; con `i` chứa các khóa nằm giữa khóa phân cách `i − 1` và `i` |
+| full / minimal node | nút đầy / nút tối thiểu | nút có `2t − 1` khóa (nhiều nhất) / `t − 1` khóa (ít nhất, trừ gốc) |
+| split | tách nút | cắt một con đầy tại khóa giữa; khóa giữa lên nút cha, hai nửa thành hai nút `t − 1` khóa |
+| borrow | mượn khóa | một con tối thiểu lấy khóa phân cách của cha, cha lấy khóa gần nhất của một nút anh em có ít nhất `t` khóa (một phép xoay qua cha) |
+| merge | gộp nút | hai nút anh em tối thiểu và khóa phân cách giữa chúng thành một nút `2t − 1` khóa; cha mất một khóa và một con |
+| sibling | nút anh em | nút con khác của cùng một nút cha, đứng ngay bên trái hay bên phải |
+| height | chiều cao | trên trang này là **số tầng** (một lá đơn có chiều cao 1); CLRS đếm số cạnh, ít hơn một |
+
+## Bài toán mở đầu: Ordered Set
+
+> Một tập $S$ các số nguyên không âm ban đầu là $\{a_0, \ldots, a_{N-1}\}$ ($a_0 < \cdots < a_{N-1}$). Xử lý $Q$ truy vấn `t x`:
+> `0 x` chèn `x` (không làm gì nếu đã có); `1 x` xóa `x` (không làm gì nếu không có); `2 x` in phần tử nhỏ thứ `x`, hoặc `-1` nếu $|S| < x$;
+> `3 x` in số phần tử `≤ x`; `4 x` in phần tử lớn nhất `≤ x`, hoặc `-1`; `5 x` in phần tử nhỏ nhất `≥ x`, hoặc `-1`.
+> Giới hạn: $0 \le N \le 5 \cdot 10^5$, $1 \le Q \le 5 \cdot 10^5$, $0 \le a_i, x \le 10^9$, và $x \ge 1$ khi `t = 2`.
+
+Đây là bài [Ordered Set](https://judge.yosupo.jp/problem/ordered_set) của Library Checker (giới hạn thời gian 10 s). Input: `N Q`, rồi các $a_i$, rồi các truy vấn; in một dòng cho mỗi truy vấn loại 2–5.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `3 17`<br />`10 20 30`<br />`2 1` / `2 2` / `2 3`<br />`3 19` / `3 20` / `3 21`<br />`4 19` / `4 20` / `4 21`<br />`0 0` / `2 1` / `0 0` / `2 1`<br />`1 0` / `2 1` / `1 0` / `2 1` | `10 20 30`<br />`1 2 2`<br />`10 20 20`<br />`0 0`<br />`10 10` |
+| `0 4`<br />(dòng trống)<br />`2 1` / `3 1` / `4 1` / `5 1` | `-1 0 -1 -1` |
+
+(Trong tệp thật mỗi truy vấn hay đáp án nằm trên một dòng; bảng gom chúng lại.) Làm tay mẫu đầu: phần tử nhỏ thứ 1, 2, 3 là `10 20 30`;
+có hai phần tử `≤ 20` và cũng hai phần tử `≤ 21`; phần tử lớn nhất `≤ 19` là `10`. Sau `0 0` phần tử nhỏ nhất là `0`; chèn `0` lần nữa không đổi gì;
+sau `1 0` phần tử nhỏ nhất lại là `10`, và lần `1 0` thứ hai không làm gì.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn
+
+Giữ $S$ trong một `vector` đã sắp xếp. Thứ hạng, khóa liền trước và liền sau là tìm nhị phân, phần tử thứ k là một chỉ số, nhưng chèn và xóa phải dời
+tới $|S|$ phần tử. Với $|S|$ tới $10^6$ và $5 \cdot 10^5$ lần cập nhật, trường hợp xấu nhất phải dời tới $2{,}5 \cdot 10^{11}$ phần tử:
+quá chậm dù dùng `memmove`. Bản vét cạn của bộ test còn đơn giản hơn: quét tuyến tính cho mọi thứ, $O(|S|)$ mỗi truy vấn.
+
+### Ý tưởng: nhiều khóa mỗi nút, sửa trên đường đi xuống
+
+Cây nhị phân cân bằng giải quyết chi phí dời phần tử, nhưng mỗi tầng trong khoảng $2\log_2 n$ tầng của nó là một lần truy cập bộ nhớ riêng. Thay vào đó, hãy đặt **nhiều khóa vào một nút**:
+một nút là một mảng nhỏ đã sắp xếp gồm tối đa `2t − 1` khóa cùng `n + 1` con trỏ con, và con `i` chứa các khóa nằm giữa khóa `i − 1` và khóa `i`.
+Phép tìm làm tìm nhị phân trong nút rồi đi xuống một con. Với `t = 16`, một nút chứa 15 đến 31 khóa và cây rất thấp.
+
+Cân bằng đến từ một quy tắc về kích thước nút: **mọi nút trừ gốc có từ `t − 1` đến `2t − 1` khóa, và mọi lá cùng độ sâu.**
+Cây chỉ cao lên hay thấp đi ở gốc. Hai thao tác giữ quy tắc này, và cả hai làm **trước khi** bước vào một con, nên một lượt đi từ gốc xuống lá là đủ:
+
+1. **Chèn:** nếu con sắp đi vào đã đầy (`2t − 1` khóa) thì **tách** nó: khóa giữa lên nút hiện tại (nút này còn chỗ, vì bạn đã kiểm tra y như vậy ở tầng trên), hai nửa thành hai nút `t − 1` khóa. Gốc đầy được tách trước tiên, thêm một gốc mới phía trên: đó là cách duy nhất cây cao lên.
+2. **Xóa:** nếu con sắp đi vào là tối thiểu (`t − 1` khóa) thì **mượn** một khóa từ nút anh em có ít nhất `t` khóa (xoay qua cha), hoặc **gộp** nó với một nút anh em tối thiểu cùng khóa phân cách ở giữa. Gốc mất khóa cuối cùng thì bị bỏ: đó là cách duy nhất cây thấp đi.
+
+Với bộ đếm `sz` (số khóa trong cây con) ở mỗi nút, phần tử thứ k và thứ hạng bỏ qua được nguyên các con, như mọi cây thống kê thứ tự.
+
+<BTreeFrame step={f.overview} lang="vi" />
+
+Điều cần để ý: cây 2-3-4 (`t = 2`) sau khi chèn `10, 20, …, 90` theo thứ tự. Mỗi nút chứa 1 đến 3 khóa, mọi nút trong có `n` khóa thì có `n + 1` con, mọi lá ở tầng 3, và `sz` dưới mỗi nút đếm số khóa bên dưới nó (9 ở gốc).
+
+### Quy mô tới đâu
+
+- **Chiều cao.** Không quá $1 + \log_t \frac{n+1}{2}$ tầng ([chứng minh](#chiều-cao-là-logarit)). Với $n = 10^6$ (tập lớn nhất trong bài mở đầu: $N + Q$ lần chèn): 19,9 tầng với $t = 2$, 5,7 với $t = 16$, nên tối đa 5 tầng với $t = 16$ (cận được làm tròn xuống). Cây đỏ-đen có thể cần tới $2 \log_2(n + 1) \approx 40$.
+- **Thời gian mỗi thao tác.** Mỗi tầng một nút. Trong một nút, tìm nhị phân trên tối đa 31 khóa là 5 phép so sánh; `count_le` cộng thêm tới 31 kích thước con; một lần tách, mượn hay gộp dời tối đa `2t` khóa và con trỏ. Khoảng $5 \times 40 = 200$ bước đơn giản mỗi thao tác, $2 \cdot 10^8$ cho $10^6$ thao tác trong trường hợp rất xấu, thực tế ít hơn nhiều: các test lớn nhất của bộ test ($N = Q = 5 \cdot 10^5$) chạy trong 0,06–0,19 s.
+- **Bộ nhớ.** Một nút của `BTreeSet<int, 16>` là 264 byte (`n`, `leaf`, `sz`, 31 khóa, 32 chỉ số con). Mọi nút trừ gốc giữ ít nhất 15 khóa, nên $10^6$ khóa cần tối đa $1 + 10^6 / 15 = 66\,667$ nút, 17,6 MB. Chèn ngẫu nhiên làm các nút đầy khoảng 69% (21,3 khóa mỗi nút, 46 890 nút, 12,4 MB, đo thực tế); chèn tăng dần để mọi nút đúng ở mức tối thiểu (15 khóa). Không có đệ quy: mọi thao tác là một vòng lặp.
+
+Vét cạn (vector đã sắp xếp, $O(n)$ mỗi lần cập nhật) so với B-tree (khoảng 200 bước mỗi thao tác), cho $q$ thao tác trên một tập cỡ khoảng $q$, với khoảng $10^8$ bước đơn giản mỗi giây:
+
+| `q` | Vector đã sắp xếp `q²/2` | 1 s? | B-tree `200·q` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | có | 2·10⁵ | có |
+| 10⁴ | 5·10⁷ | có | 2·10⁶ | có |
+| 10⁵ | 5·10⁹ | không | 2·10⁷ | có |
+| 10⁶ | 5·10¹¹ | không | 2·10⁸ | khoảng 1 s (đo được 0,2 s cho $2 \cdot 10^6$ thao tác) |
+
+## Ví dụ minh họa từng bước
+
+Bậc tối thiểu `t = 2` (1 đến 3 khóa mỗi nút), chèn `10, 20, …, 90` theo thứ tự tăng, rồi `erase(40)`, `erase(10)`, `erase(80)`, `erase(20)`, `erase(60)`.
+Chèn tăng dần luôn đi vào lá phải nhất, nên tách nút xảy ra thường xuyên. Các hình là các bước của [visualizer](#bài-tập-có-hướng-dẫn).
+
+### Phần 1: Chèn, tách gốc
+
+<BTreeFrame step={f.rootSplit} lang="vi" />
+
+Điều cần để ý: sau `10 20 30` gốc là một lá đầy. `insert(40)` tách nó trước: một gốc mới nhận khóa giữa `20`, hai nửa `[10]` và `[30]` là các con của nó, và chỉ sau đó mới bắt đầu đi xuống. Cây cao lên ở phía trên, nên hai lá vẫn cùng độ sâu.
+
+### Phần 2: Chèn, tách một con đầy trên đường đi xuống
+
+<BTreeFrame step={f.splitChild} lang="vi" />
+
+Điều cần để ý: trước `insert(60)`, lá phải là `[30 · 40 · 50]`, đã đầy. Lượt đi xuống tách nó **trước khi** đi vào: `40` lên gốc (gốc còn chỗ), hai nửa `[30]` và `[50]` vẫn là lá. Vì `60 > 40`, lượt đi tiếp tục vào con phải mới, nút này còn chỗ.
+
+### Phần 3: Cây cao thêm một tầng
+
+<BTreeFrame step={f.grow} lang="vi" />
+
+Điều cần để ý: trước `insert(90)` gốc `[20 · 40 · 60]` đã đầy, nên nó bị tách dù chưa có lá nào đầy: khóa giữa `40` thành gốc mới. Tách sớm chính là điều bảo đảm mọi nút cha đều còn chỗ khi con của nó bị tách. Kết quả là hình tổng quan: chiều cao 3, 7 nút.
+
+### Phần 4: Xóa ở một nút trong (trường hợp 2c), rồi thu gốc
+
+<BTreeFrame step={f.case2c} lang="vi" />
+
+Điều cần để ý: `40` nằm ở gốc và cả hai con kề nó, `[20]` và `[60]`, đều tối thiểu. Chúng được gộp với `40` ở giữa thành `[20 · 40 · 60]`; gốc không còn khóa nào. Phép xóa tiếp tục bên trong nút vừa gộp, nơi `40` nằm giữa hai lá tối thiểu `[30]` và `[50]`: lại trường hợp 2c, cho lá `[30 · 40 · 50]`, từ đó `40` chỉ việc bị xóa (trường hợp 1).
+
+<BTreeFrame step={f.shrink} lang="vi" />
+
+Điều cần để ý: gốc rỗng bị bỏ và con duy nhất của nó thành gốc: chiều cao 2. Chỉ thu cây ở gốc nên mọi lá vẫn cùng độ sâu.
+
+### Phần 5: Xóa, mượn từ nút anh em (trường hợp 3)
+
+<BTreeFrame step={f.borrow} lang="vi" />
+
+Điều cần để ý: `erase(10)` phải đi vào `[10]`, nút này tối thiểu. Anh em bên phải `[30 · 50]` còn dư một khóa, nên khóa phân cách `20` xuống nút con (`[10 · 20]`) và khóa nhỏ nhất `30` của anh em lên thay. Thứ tự được giữ: `10 20 | 30 | 50`. Giờ lá đã có thể bỏ `10`.
+
+### Phần 6: Xóa, gộp hai nút anh em tối thiểu (trường hợp 3)
+
+<BTreeFrame step={f.merge} lang="vi" />
+
+Điều cần để ý: sau `erase(80)` (xóa thẳng ở lá), `erase(20)` phải đi vào `[20]`, và anh em `[50]` cũng tối thiểu, nên chúng gộp quanh khóa phân cách `30` thành `[20 · 30 · 50]`. Gốc mất một khóa và một con; lá giờ có chỗ để bỏ `20`.
+
+### Phần 7: Xóa ở một nút trong, dùng khóa liền trước (trường hợp 2a)
+
+<BTreeFrame step={f.case2a} lang="vi" />
+
+Điều cần để ý: `erase(60)` tìm thấy `60` ở gốc. Con trái `[30 · 50]` có `t = 2` khóa, nên khóa liền trước `50` (khóa lớn nhất trong cây con đó) được chép đè lên `60`, và phép xóa tiếp tục **với `50`** ở con trái. Tập cuối cùng là `30 50 70 90`.
+
+## Bài tập có hướng dẫn
+
+Visualizer chạy chính các hàm `insert`, `erase`, `split_child` và `fill_child` của template và mở ra ở ví dụ minh họa. Nhập `t` (2 hoặc 3) và tối đa 16 thao tác (`+x` chèn, `-x` xóa).
+
+1. Chạy từng bước qua `+40` và `+60`. Trước mỗi lần tách, hãy nói khóa nào đi lên và hai nửa là gì.
+2. Với `t = 2`, nhập `+1 +2 +3 +4 +5 +6 +7`. Đoán chiều cao và gốc sau lần chèn cuối, rồi chạy.
+3. Với `t = 2`, nhập `+10 +20 +30 +40 -20`. Trường hợp xóa nào xảy ra, và gốc sau đó là gì?
+4. Với `t = 3`, nhập `+1 +2 +3 +4 +5 +6`. Một nút chứa được bao nhiêu khóa, và lần tách đầu tiên xảy ra khi nào?
+5. Với `t = 2`, nhập `+1 +2 +3 +4 +5 +6 +7 +8 +9 +10 -1 -2 -3 -4`. Đoán cây cuối cùng (đó là bản đúng của [phản ví dụ](#phản-ví-dụ-bỏ-bước-sửa-trước-khi-đi-xuống)).
+
+<BTreeViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 2">
+Chiều cao 2. `+4` tách gốc (`[2]`), `+6` tách `[3 · 4 · 5]` (gốc `[2 · 4]`), và `+7` vào `[5 · 6]`. Gốc là `[2 · 4]` với các lá `[1]`, `[3]`, `[5 · 6 · 7]`. Lần chèn tiếp theo sẽ tách `[5 · 6 · 7]`.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+`20` nằm ở gốc `[20]`; con trái `[10]` tối thiểu, con phải `[30 · 40]` có 2 khóa: trường hợp 2b. Khóa liền sau `30` thay cho `20`, rồi `30` bị xóa khỏi lá phải. Gốc `[30]`, các lá `[10]` và `[40]`.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Với `t = 3` một nút chứa 2 đến 5 khóa. Lá nhận `1..5`; `+6` thấy gốc đầy và tách nó (khóa giữa `3`): gốc `[3]`, các lá `[1 · 2]` và `[4 · 5 · 6]`.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+10 lần chèn cho gốc `[4]`, các con `[2]` và `[6 · 8]`, các lá `[1] [3] [5] [7] [9 · 10]` (chiều cao 3). Các lần xóa mượn và gộp cho tới khi gốc bị thu: kết quả là gốc `[6 · 8]` với các lá `[5]`, `[7]`, `[9 · 10]`, chiều cao 2.
+</Hint>
+
+## Vì sao đúng
+
+Cho `t ≥ 2`. **Bất biến B-tree** gồm bốn phần:
+
+1. **Thứ tự:** khóa trong một nút tăng dần; mọi khóa ở con `i` lớn hơn khóa `i − 1` và nhỏ hơn khóa `i` của nút.
+2. **Hình dạng:** một nút trong có `n` khóa thì có đúng `n + 1` con; mọi lá cùng độ sâu.
+3. **Độ đầy:** mọi nút có nhiều nhất `2t − 1` khóa; mọi nút trừ gốc có ít nhất `t − 1` khóa.
+4. **Kích thước:** `sz[u]` = số khóa trong cây con của `u`.
+
+### Phép tìm đúng
+
+Theo tính thứ tự, một khóa `x` không nằm ở nút `u` chỉ có thể nằm ở con `i` có khóa `i − 1 < x <` khóa `i`, chính là vị trí `lower_bound`. Vậy `contains` đi theo một đường và tìm thấy `x` nếu nó ở đâu đó.
+`next_ge` và `prev_le` nhớ ứng viên tốt nhất gặp trên đường đó: khóa nhỏ nhất `≥ x` hoặc nằm ở nút tại vị trí `lower_bound`, hoặc ở con mà vị trí đó trỏ tới, và cứ thế đi xuống.
+`kth` và `count_le` dùng phần 4: các khóa của `u` theo thứ tự là con 0, khóa 0, con 1, khóa 1, …, con `n`, nên bỏ qua một con là bỏ qua đúng `sz[con]` thứ hạng.
+
+### Phép chèn giữ bất biến
+
+> Khẳng định: mỗi khi vòng lặp chèn ở nút `u`, `u` không đầy.
+
+Ở gốc điều này đúng vì gốc đầy được tách trước. Khi vòng lặp ở `u` (không đầy) và con `c` nó muốn vào lại đầy, `split_child(u, i)` đưa khóa giữa của `c` lên `u` (trước đó có nhiều nhất `2t − 2` khóa, nên giờ nhiều nhất `2t − 1`) và để lại hai nút đúng `t − 1` khóa: độ đầy được giữ. Thứ tự được giữ vì khóa giữa nằm giữa hai nửa, và vòng lặp chọn lại con bằng cách so `x` với khóa mới. Hình dạng được giữ: hai nửa cùng độ sâu với `c` trước đó. Vậy nút kế tiếp cũng không đầy. Ở lá, thêm `x` cho nhiều nhất `2t − 1` khóa.
+Độ sâu của cây chỉ đổi khi tách gốc, và khi đó **mọi** lá cùng sâu thêm một tầng. Kích thước: mọi nút trên đường đi được `+1` (khóa sẽ nằm dưới nó), và phép tách tính lại hai nửa (`pull`); `sz` của cha không đổi vì các khóa vẫn ở dưới nó.
+
+### Phép xóa giữ bất biến
+
+> Khẳng định: mỗi khi vòng lặp xóa ở nút `u`, hoặc `u` là gốc hoặc `u` có ít nhất `t` khóa, và khóa `x` đang bị xóa nằm trong cây con của `u`.
+
+Vậy bỏ một khóa khỏi cây con của `u` không bao giờ đưa `u` xuống dưới `t − 1`. Các trường hợp (CLRS 18.3):
+
+- **Trường hợp 1**, `x` ở lá `u`: bỏ nó; `u` còn ít nhất `t − 1` khóa.
+- **Trường hợp 2**, `x` ở nút trong `u`, giữa hai con `y` và `z`. **2a:** `y` có `≥ t` khóa: thay `x` bằng khóa liền trước `p` (khóa lớn nhất dưới `y`), rồi xóa `p` khỏi `y`, nút có `≥ t` khóa nên khẳng định đúng ở đó. **2b:** tương tự với `z` và khóa liền sau. **2c:** cả hai có `t − 1` khóa: gộp `y`, `x`, `z` thành một nút `2t − 1` khóa và tiếp tục ở đó. `u` mất một khóa, điều này được phép vì `u` có `≥ t` khóa (hoặc là gốc).
+- **Trường hợp 3**, `x` không ở `u`, và con `c` sắp vào có `t − 1` khóa: mượn từ một nút anh em có `≥ t` khóa (anh em còn `≥ t − 1`, `c` có `t`), hoặc gộp `c` với một anh em tối thiểu (nút mới có `2t − 1 ≥ t` khóa, `u` mất một khóa). Cách nào thì nút kế tiếp cũng có `≥ t` khóa.
+
+Mọi bước giữ thứ tự (khóa xoay qua khóa phân cách giữa chúng) và hình dạng (con bị chuyển vẫn ở tầng cũ). Nếu cuối cùng gốc còn 0 khóa và một con, con đó thành gốc: mọi lá cùng nâng lên một tầng.
+Kích thước: mọi nút trên đường đi mất một khóa bên dưới (`sz − 1`), và các nút bị đổi bởi mượn hay gộp được tính lại.
+
+### Chiều cao là logarit
+
+> Một B-tree có `n ≥ 1` khóa và bậc tối thiểu `t` có không quá $1 + \log_t \frac{n+1}{2}$ tầng.
+
+Giả sử các lá ở độ sâu `h` (gốc ở độ sâu 0, nên có `h + 1` tầng). Gốc có ít nhất 1 khóa, nên ít nhất 2 con nếu `h ≥ 1`. Mỗi nút trong khác có ít nhất `t` con. Vậy độ sâu `d ≥ 1` có ít nhất $2t^{d-1}$ nút, mỗi nút ít nhất `t − 1` khóa:
+
+$$
+\begin{aligned}
+n &\ge 1 + (t-1)\sum_{d=1}^{h} 2t^{d-1} \\
+  &= 1 + 2(t^h - 1) = 2t^h - 1,
+\end{aligned}
+$$
+
+nên $t^h \le \frac{n+1}{2}$ và $h \le \log_t \frac{n+1}{2}$ (CLRS Định lý 18.1). Mỗi thao tác thăm một nút mỗi tầng và làm $O(t)$ việc ở đó, nên thời gian là $O(t \log_t n)$; nếu tìm nhị phân trong nút thì số phép so sánh là $O(\log_2 t \cdot \log_t n) = O(\log n)$.
+
+### Phản ví dụ: Bỏ bước sửa trước khi đi xuống
+
+Bỏ trường hợp 3: phép xóa đi vào một con tối thiểu mà không mượn hay gộp (template với `== T_MIN - 1` đổi thành `< T_MIN - 1`). Với `t = 2`, chèn `1, 2, …, 10`, rồi xóa `1, 2, 3, 4`:
+
+| bản | cây sau các lần xóa | số khóa | chiều cao | cận $1 + \log_2 \frac{n+1}{2}$ |
+| --- | --- | --- | --- | --- |
+| đúng | gốc `[6 · 8]`, các lá `[5]` `[7]` `[9 · 10]` | 6 | 2 | 2,81 |
+| không có trường hợp 3 | gốc `[6]`, nút trong `[]` có một con `[5]`, nút trong `[8]` với `[7]` `[9 · 10]`, một lá rỗng | 6 | 3 | 2,81 |
+
+Điều cần để ý: mọi truy vấn vẫn trả lời đúng (thứ tự và kích thước còn nguyên), nhưng cây có một nút trong **0 khóa** và một lá rỗng, và chiều cao vượt cận. Lặp lại nhiều lần, chiều cao không còn giảm theo `n`. Bộ test chỉ so đáp án không thấy được lỗi này; test của template kiểm tra hình dạng sau mỗi thao tác.
+
+## Cài đặt
+
+| Thao tác | Chi phí | Điều kiện / kết quả |
+| --- | --- | --- |
+| `contains(x)` | $O(\log n)$ phép so sánh | |
+| `insert(x)` | $O(t \log_t n)$ | `false` và không đổi gì nếu đã có |
+| `erase(x)` | $O(t \log_t n)$ | `false` và không đổi gì nếu không có |
+| `kth(k, out)` | $O(t \log_t n)$ | `k` đánh số từ 1; `false` nếu `k < 1` hoặc `k > size()` |
+| `count_le(x)` | $O(t \log_t n)$ | số khóa `≤ x` |
+| `prev_le(x, out)` / `next_ge(x, out)` | $O(\log n)$ phép so sánh | lớn nhất `≤ x` / nhỏ nhất `≥ x`; `false` nếu không có |
+
+Phép chèn dạng giả mã (phép xóa là cùng vòng lặp đó với ba trường hợp ở [Vì sao đúng](#phép-xóa-giữ-bất-biến)):
+
+```text
+insert(x):
+    if contains(x): return false
+    if root is full: make a new root above it; split_child(new root, 0)
+    u = root
+    loop:
+        sz[u] += 1
+        i = first position with key[i] >= x
+        if u is a leaf: put x at position i; return true
+        if child i is full:
+            split_child(u, i)            # its median is now key[i] of u
+            if key[i] < x: i += 1        # x belongs right of the median
+        u = child i
+```
+
+### Template
+
+Đúng tệp trong `templates/`, được `b-tree-ordered-set.test.cpp` kiểm tra với `std::set` cho `t = 2, 3, 5` (cả bảy thao tác, hàng nghìn danh sách thao tác ngẫu nhiên trên miền khóa nhỏ) kèm kiểm tra cấu trúc đầy đủ sau mỗi thao tác (thứ tự, độ đầy, độ sâu lá, kích thước), rồi $2 \cdot 10^5$ lần chèn tăng dần, giảm dần và lặp lại, xóa hàng loạt và cận chiều cao.
+
+<CodeFromFile path="templates/data-structures/b-tree-ordered-set.cpp" mark="55-81,83-121,216-234,256-294" />
+
+- **Dòng 55–81, `insert`:** dòng 56 từ chối khóa trùng (để kích thước luôn đúng); dòng 57–63 tách gốc đầy dưới một gốc mới; dòng 66 đếm `x` ở mọi nút trên đường đi; dòng 75–78 tách một con đầy và chọn lại phía của khóa giữa ([lỗi 1](#lỗi-thường-gặp)).
+- **Dòng 83–121, `erase`:** dòng 88 đếm việc xóa trên đường đi; dòng 91–95 trường hợp 1; dòng 96–111 các trường hợp 2a / 2b / 2c (ở 2a và 2b vòng lặp tiếp tục với `x` là khóa vừa chép); dòng 112–113 trường hợp 3 ([lỗi 2](#lỗi-thường-gặp)); dòng 116–119 thu gốc.
+- **Dòng 216–234, `split_child`:** `t − 1` khóa phía trên và `t` con chuyển sang nút mới `z`, khóa giữa `key[t − 1]` lên cha ở vị trí `i`, và `pull` tính lại cả hai nửa ([lỗi 3](#lỗi-thường-gặp)).
+- **Dòng 256–294, `fill_child`:** mượn từ bên trái (con trỏ con được chuyển ở dòng 265, [lỗi 4](#lỗi-thường-gặp)), mượn từ bên phải, gộp với anh em bên phải, hoặc, với con cuối, gộp với anh em bên trái; hàm trả về chỉ số con cần đi vào.
+- `kth`, `count_le`, `prev_le`, `next_ge` (dòng 123–184) đều là một vòng lặp từ gốc xuống lá; `merge_children` (dòng 236–252) cộng cả khóa phân cách vào kích thước (`c.sz + 1`).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+Lời giải chép `BTreeSet` và trả lời mỗi truy vấn bằng một lời gọi.
+
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.cpp" mark="301-307,311-316" />
+
+- **Dòng 301–307:** `t = 16`; đặt trước $(N + Q)/15 + 16$ nút (mọi nút trừ gốc giữ ít nhất 15 khóa, [Quy mô tới đâu](#quy-mô-tới-đâu)), rồi chèn lần lượt các khóa ban đầu. (Chúng đến theo thứ tự tăng, nên dựng hàng loạt sẽ nhanh hơn: [Đi sâu hơn](#nạp-hàng-loạt-từ-các-khóa-đã-sắp-xếp).)
+- **Dòng 311–316:** `0` chèn, `1` xóa (cả hai bỏ qua khóa trùng / khóa không có, đúng như đề muốn), `2` `kth` với `x` đánh số từ 1 của đề, `3` `count_le`, `4` `prev_le`, `5` `next_ge`, `-1` khi không có đáp án.
+- Trên các mẫu nó in `10 20 30 1 2 2 10 20 20 0 0 10 10` và `-1 0 -1 -1`. Các test lớn nhất ($N = Q = 5 \cdot 10^5$) mất 0,06–0,19 s và khoảng 10 MB.
+
+## Lỗi thường gặp
+
+Mỗi test nhỏ là một danh sách thao tác trên `BTreeSet<int, 2>` (cây 2-3-4, nên tách và gộp xảy ra sớm). Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Không chọn lại con sau khi tách.**
+
+```cpp
+if (pool[pool[u].ch[i]].n == MAXK) split_child(u, i);   // WRONG: x may now belong right of the median
+u = pool[u].ch[i];
+```
+
+Test: `+5 +2 +1 +3 +9 +8`, rồi `contains(8)`. Kết quả đúng là `1`. Trước `+8`, lá `[3 · 5 · 9]` bị tách và `5` đi lên; `8 > 5`, nhưng vòng lặp sai đi vào nửa trái và đặt `8` bên trái khóa phân cách `5`. Sau đó `contains(8)` tìm bên phải `5` và in `0`; `kth(5)` in `5` thay vì `8`. Sửa: `if (key[i] < x) i++` sau khi tách.
+
+**2. Đi vào một con tối thiểu khi xóa.**
+
+```cpp
+if (pool[a.ch[i]].n < T_MIN - 1) i = fill_child(u, i);  // WRONG: must be == T_MIN - 1
+```
+
+Test: chèn `1..10`, xóa `1..4`. Mọi đáp án vẫn đúng, nhưng cây có một nút trong 0 khóa và chiều cao 3 cho 6 khóa ([phản ví dụ](#phản-ví-dụ-bỏ-bước-sửa-trước-khi-đi-xuống)). Chỉ kiểm tra cấu trúc mới phát hiện được: hãy kiểm tra độ đầy và độ sâu lá sau mỗi thao tác trong stress test.
+
+**3. Quên kích thước sau một thay đổi cấu trúc.**
+
+```cpp
+b.sz += c.sz;                                           // WRONG in merge_children: the separator moved down too
+```
+
+Test: `+2 +7 +4 +5 -4 -5`, rồi `kth(2)`. Kết quả đúng là `7` (tập là `{2, 7}`); phép gộp trong `-5` làm `sz` mất một khóa, và `kth(2)` in `-1` (kích thước nói là 1). Lỗi tương tự xảy ra nếu `split_child` không `pull` hai nửa (`kth(4)` sau `+1 +2 +3 +4` in `2`).
+
+**4. Mượn khóa mà không mang theo con của nó.**
+
+```cpp
+c.key[0] = a.key[i - 1];                                // the separator comes down...
+a.key[i - 1] = l.key[l.n - 1];                          // ...the sibling's last key goes up...
+// WRONG: forgot c.ch[0] = l.ch[l.n] for internal nodes
+```
+
+Khi nút anh em là nút trong, con cuối của nó phải đi cùng khóa cuối, nếu không cả một cây con biến mất còn một cây con khác bị nối hai lần. Lỗi chỉ lộ ra trên cây cao từ 3 tầng: test của template báo lỗi ngay (kiểm tra thứ tự), còn trong bộ test cần trường hợp biên 9 (6000 khóa, ba tầng với `t = 16`).
+
+**5. Thứ hạng đánh số từ 0 trong khi đề đánh số từ 1.**
+
+```cpp
+else if (t == 2) printf("%d\n", s.kth(x + 1, out) ? out : -1);   // WRONG: kth is already 1-based
+```
+
+Test: `3 1` / `10 20 30` / `2 1`. Kết quả đúng là `10`; code này in `20`, và `2 3` in `-1` thay vì `30`. `kth` của template và đề đều đếm từ 1, nên không cần đổi gì.
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ của trình sinh, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của B-tree.
+
+| Bài | Vét cạn | Trường hợp biên trong trình sinh |
+| --- | --- | --- |
+| Ordered Set (bài mở đầu) | `vector` đã sắp xếp, quét tuyến tính, $O((N + Q) \cdot \lvert S \rvert)$ | 9 (liệt kê bên dưới) |
+| B-Tree Dictionary (bài chuẩn của repo, [mức Dễ](#lộ-trình-luyện-tập)) | `vector`, quét tuyến tính để kiểm tra thuộc | 5 |
+
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.gen.cpp" mark="3-15" />
+
+Test nhỏ có tối đa 7 khóa ban đầu và 25 truy vấn trên các giá trị dưới 42, nên khóa trùng, khóa không có và `k > |S|` xuất hiện thường xuyên. Test lớn có $N = Q = 5 \cdot 10^5$ với bốn dạng: khóa và truy vấn ngẫu nhiên, chèn tăng dần (mọi nút kết thúc ở mức tối thiểu), dựng $5 \cdot 10^5$ khóa rồi xóa hết (nhiều phép gộp), và khóa trong một đoạn dài 2000 (phần lớn là chèn trùng và xóa khóa không có).
+
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh orderedset 500` trong `solutions/data-structures/b-trees` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/data-structures/b-tree-ordered-set.cpp templates/data-structures/b-tree-ordered-set.test.cpp solutions/data-structures/b-trees --max 3` từ thư mục gốc của repo.
+
+**Bộ test đã bắt được gì.** Với lỗi cố ý cài vào: không chọn lại con sau khi tách (lỗi 1) sai ở trường hợp biên 4 và trong test của template; gộp mà không cộng khóa phân cách vào `sz` (lỗi 3) sai ở trường hợp biên 5 và trong test của template; mượn mà không chuyển con trỏ con (lỗi 4) chỉ sai ở trường hợp biên 9, được thêm vào để bắt nó (với `t = 16`, các trường hợp 1–8 không bao giờ tới ba tầng), và sai ngay trong test của template; bỏ trường hợp 3 (lỗi 2) **không** làm đổi output nào của bộ test và chỉ bị bắt bởi phần kiểm tra cấu trúc trong test của template.
+
+**Khi một test B-tree sai,** hãy in cây theo từng tầng dạng `[khóa] sz` và kiểm tra bốn bất biến ở [Vì sao đúng](#vì-sao-đúng) sau mỗi thao tác, trên input sai nhỏ nhất và với `t = 2`: thao tác đầu tiên làm vỡ một bất biến chỉ ra lỗi (thứ tự → một lần tách hay mượn, độ đầy → trường hợp 3, kích thước → thiếu `pull`, độ sâu lá → tách hay thu gốc).
+
+**Danh sách trường hợp biên cho B-tree:**
+
+- tập rỗng (`N = 0`), và truy vấn sau khi khóa cuối cùng bị xóa (gốc thành một lá rỗng);
+- chèn khóa trùng và xóa khóa không có (kích thước không được đổi);
+- `k = 1`, `k = |S|`, `k > |S|`; thứ hạng của giá trị nhỏ hơn phần tử nhỏ nhất và lớn hơn phần tử lớn nhất;
+- các cận giá trị (`0`, $10^9$);
+- chèn tăng dần và giảm dần (mọi lần tách cùng một phía), xóa hết theo thứ tự tăng và giảm (mượn và gộp cùng một phía), một lần tách gốc và một lần thu gốc;
+- một cây cao từ 3 tầng, để các nút trong mượn và gộp (với `t = 16` cần hàng nghìn khóa);
+- sau mỗi thao tác trong test của template: các bất biến cấu trúc, không chỉ đáp án.
+
+Trình sinh của orderedset phủ mọi mục; phần kiểm tra hình dạng nằm trong `b-tree-ordered-set.test.cpp`.
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên dựng, chứng minh, cài đặt và kiểm thử B-tree thống kê thứ tự trong bộ nhớ trong. Tầng này là phần tra cứu: bản
+khởi đầu chỉ có chèn, cây B+, nạp hàng loạt, các cách xóa khác, mô hình bộ nhớ ngoài mà B-tree được tạo ra để phục vụ, liên hệ
+chính xác với cây đỏ-đen, và vị trí của B-tree giữa các tập có thứ tự.
+
+## Các biến thể
+
+### Bản khởi đầu chỉ có chèn
+
+`templates/data-structures/b-tree-insert-search.cpp` là B-tree đúng ngắn nhất: nút dùng `vector`, chỉ có `contains` và `insert` từ trên xuống, không có kích thước. Đây là thứ đầu tiên nên viết khi học (bài chuẩn [B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/) dùng nó), và nó có test riêng so với `std::set`.
+
+<CodeFromFile path="templates/data-structures/b-tree-insert-search.cpp" mark="45-62,105-120" />
+
+**Bẫy:** lời gọi `contains` ở dòng 51 là thứ giữ ngữ nghĩa tập hợp. Phép kiểm tra lại `x == key[i]` sau khi tách (dòng 115) chỉ bắt được khóa bằng khóa giữa vừa đi lên; không có dòng 51, một khóa bằng khóa phân cách ở tầng cao hơn sẽ bị chèn lần thứ hai vào một lá.
+
+### Cây B+
+
+**Cây B+** giữ mọi khóa ở lá; nút trong chỉ chứa bản sao của khóa phân cách, và các lá được nối thành danh sách từ trái sang phải. Truy vấn đoạn "mọi khóa trong `[l, r]`" là một lần tìm `l` rồi đi dọc danh sách lá. Nút trong không chứa dữ liệu nên một khối chứa được nhiều nút hơn và cây thấp hơn. Gần như mọi chỉ mục cơ sở dữ liệu (MySQL InnoDB, PostgreSQL, bảng của SQLite) là cây B+.
+**Điều thay đổi:** tách lá thì chép khóa đầu tiên lên (thay vì chuyển khóa giữa); tách nút trong thì chuyển khóa giữa như trước; phép xóa có thể để lại một khóa phân cách cũ, điều này vô hại miễn là nó vẫn phân cách đúng.
+**Bẫy:** sau khi xóa khóa nhỏ nhất của một lá, khóa phân cách phía trên có thể không còn là khóa của tập: phép tìm không được giả định khóa phân cách tồn tại trong tập.
+
+### Nạp hàng loạt từ các khóa đã sắp xếp
+
+Khi `n` khóa đã sắp xếp đến cùng lúc (các $a_0 < \cdots < a_{N-1}$ ban đầu của bài mở đầu), hãy dựng cây từ dưới lên trong $O(n)$: cắt các khóa thành các lá `t − 1` đến `2t − 1` khóa, giữa hai lá liên tiếp chừa một khóa phân cách, rồi dựng tầng trên từ các khóa phân cách theo cùng cách, cho tới khi còn một nút. Mỗi tầng không quá một nửa tầng dưới, nên tổng công việc là $O(n)$, so với $O(n \log n)$ cho `n` lần chèn. Cơ sở dữ liệu thường lấp lá tới khoảng 90% để các lần chèn sau không phải tách ngay.
+**Bẫy:** lá cuối có thể nhận ít hơn `t − 1` khóa: hãy chia đều lại hai lá cuối.
+
+### Các cách xóa
+
+Phép xóa của trang này là một lượt từ trên xuống của CLRS. Hai cách khác thường gặp:
+
+- **Từ dưới lên:** xóa ở lá (sau khi đổi một khóa của nút trong với khóa liền trước), rồi sửa tình trạng thiếu khóa trên đường đi ngược lên bằng mượn hay gộp; cần lưu đường đi (một ngăn xếp hay chỉ số cha) nhưng trung bình chạm ít nút hơn.
+- **Xóa lười** (nhiều cơ sở dữ liệu): chỉ bỏ khóa, cho phép nút thiếu khóa, rồi dựng lại hay gộp ở chế độ nền. Phép tìm vẫn đúng vì thứ tự không bao giờ bị vỡ; cận chiều cao chỉ giữ cho tới lần dựng lại. Trong thi đấu, "đánh dấu đã xóa và dựng lại khi một nửa số khóa đã chết" là cùng ý tưởng ([phản ví dụ](#phản-ví-dụ-bỏ-bước-sửa-trước-khi-đi-xuống) cho thấy cái mất đi trong lúc chờ).
+
+### Mô hình bộ nhớ ngoài
+
+B-tree được thiết kế cho đĩa (Bayer và McCreight, 1972). Trong **mô hình bộ nhớ ngoài** (Aggarwal và Vitter, 1988), dữ liệu di chuyển giữa một bộ nhớ nhanh cỡ `M` và một bộ nhớ chậm theo từng khối `B` phần tử, và chi phí là số lần chuyển khối. B-tree với mỗi nút một khối có bậc phân nhánh $\Theta(B)$ và chiều cao $\Theta(\log_B n)$, nên phép tìm tốn $O(\log_B n)$ lần chuyển, là tối ưu cho tìm kiếm dựa trên so sánh. Cây nhị phân tốn $O(\log_2 n)$ lần chuyển, gấp $\log_2 B$ lần (khoảng 8 với `B = 256`).
+Trong RAM, "khối" là một dòng bộ nhớ đệm (cache line) 64 byte: một nút B-tree dài vài dòng bộ nhớ đệm biến khoảng 20 lần truy cập bộ nhớ ngẫu nhiên thành khoảng 5. Đó là lý do template nhanh hơn `std::set` (0,23 s so với 0,44 s cho $10^6$ lần chèn ngẫu nhiên và $10^6$ lần tìm, đo trên máy của repo): cùng số phép so sánh, ít lần trượt bộ nhớ đệm hơn.
+
+### Cây 2-3-4 và cây đỏ-đen
+
+B-tree với `t = 2` là cây 2-3-4. Mỗi cây 2-3-4 tương ứng với một cây đỏ-đen: một nút có 1, 2 hay 3 khóa thành một nút đen với 0, 1 hay 2 con đỏ (các khóa còn lại của cùng nút). Một lần tách là một lần đổi màu, còn mượn / gộp là phép xoay cộng đổi màu; chiều cao đen bằng chiều cao B-tree (Guibas và Sedgewick, 1978). Cây đỏ-đen nghiêng trái (Sedgewick, 2008) dùng cùng phép tương ứng với cây 2-3. Đây là cách dễ hiểu nhất để nắm cây đỏ-đen: [Balanced BSTs](../balanced-bsts/).
+
+### Thống kê thứ tự và các giá trị gộp khác
+
+Phần cốt lõi đã giữ `sz`. Mọi **vị nhóm (monoid)** trên các khóa đều làm được theo cùng cách: tổng hay giá trị lớn nhất của một giá trị gắn với mỗi khóa được lưu theo cây con và tính lại bởi `pull` sau khi tách, mượn hay gộp, và lượt đi theo kích thước trở thành "tìm tiền tố đầu tiên có tổng `≥ s`". Lưu cặp (khóa, giá trị) cho một ánh xạ có thứ tự; lưu cặp (khóa, id) cho một tập bội (multiset) có phần tử trùng.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| học cấu trúc, chỉ chèn và tìm | bản khởi đầu chỉ có chèn |
+| tập có thứ tự với xóa, phần tử thứ k, thứ hạng, khóa liền trước / liền sau | `BTreeSet` (template) |
+| nhiều khóa biết trước, đã sắp xếp | nạp hàng loạt, rồi cập nhật |
+| quét đoạn `[l, r]` | cây B+ (danh sách lá) |
+| khóa trên đĩa / chỉ mục cơ sở dữ liệu | cây B+ mỗi nút một khối |
+| tập bội hay ánh xạ | khóa là cặp `(key, id)` hoặc `(key, value)` |
+| tổng / max trên đoạn khóa | một vị nhóm mỗi nút, tính lại trong `pull` |
+
+Với các tình huống mà B-tree là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+**Chọn `t`.** Đo trên $10^6$ lần chèn `int` ngẫu nhiên và $10^6$ lần tìm: `t = 2` 0,70 s (chiều cao 16), `t = 4` 0,38 s, `t = 8` 0,27 s, `t = 16` 0,23 s (chiều cao 5), `t = 32` 0,21 s, `t = 64` 0,20 s; `std::set` 0,44 s. Trên `t = 16` lợi ích nhỏ dần còn mỗi lần tách dời nhiều dữ liệu hơn; 16 đến 32 là mặc định tốt cho khóa 4 byte (một nút dài vài dòng bộ nhớ đệm).
+
+**Tìm trong một nút.** Tìm nhị phân (`lower_bound`) tốn $\log_2(2t)$ phép so sánh; quét tuyến tính tốn tới `2t` nhưng dễ dự đoán rẽ nhánh và dùng được SIMD. Với `t ≤ 16` cả hai đều ổn.
+
+**Bộ nhớ.** Đặt trước pool ($n/(t-1) + 1$ nút), dùng lại nút đã giải phóng (`free_ids`), và giữ chỉ số con kiểu `int` (4 byte) thay vì con trỏ (8 byte). Với khóa lớn hơn vài từ máy, hãy lưu khóa ở chỗ khác và chỉ giữ chỉ số trong nút.
+
+**Khóa trùng.** Lưu cặp `(giá trị, id duy nhất)`: `count_le` thành "số cặp `< (x + 1, 0)`", xóa một bản là xóa một cặp.
+
+**Khi đề cho các khóa ban đầu đã sắp xếp,** hãy nạp hàng loạt ([ở trên](#nạp-hàng-loạt-từ-các-khóa-đã-sắp-xếp)); bài mở đầu vẫn đủ nhanh với chèn thường.
+
+## Liên hệ và lịch sử
+
+- **Cây nhị phân cân bằng.** AVL, đỏ-đen, treap, splay tree và skip list giữ một khóa mỗi nút (hay mỗi tháp) và cân bằng lại bằng phép xoay hoặc ngẫu nhiên. Cây 2-3-4 *chính là* một cây đỏ-đen trá hình ([ở trên](#cây-2-3-4-và-cây-đỏ-đen)); [Balanced BSTs](../balanced-bsts/), [Splay Tree](../splay-tree/) và [Skip List](../skip-lists/) là các họ hàng nhị phân và ngẫu nhiên. Trong thi đấu, `std::set` (một cây đỏ-đen) và [PBDS](../pbds-order-statistics/) là công cụ quen thuộc; tự viết B-tree là để học, để chạy nhanh trên tập rất lớn, hoặc khi không được dùng thư viện.
+- **Chia căn.** Một danh sách các khối đã sắp xếp cỡ khoảng $\sqrt{n}$ có dựng lại định kỳ ([Chia căn](../sqrt-decomposition/)) là một B-tree hai tầng với bậc phân nhánh $\sqrt{n}$: $O(\sqrt{n})$ mỗi thao tác thay vì $O(\log n)$, nhưng đơn giản hơn.
+- **Cấu trúc trên số nguyên.** Với khóa nguyên trong $[0, U)$, [X-fast / Y-fast trie](../x-fast-y-fast-tries/) và cây van Emde Boas vượt cây dựa trên so sánh ($O(\log \log U)$); "fast set" 64 nhánh ở trang đó là một B-tree trên các bit.
+- **Treap.** [Implicit treap](../treap-implicit/) tách và ghép cả dãy theo vị trí; B-tree tách và gộp nút để giữ quy tắc kích thước. Cả hai đều là "tách và ghép", ở hai cấp khác nhau.
+- **Lịch sử.** R. Bayer và E. McCreight, *Organization and Maintenance of Large Ordered Indexes* (Acta Informatica 1, 1972), phát minh B-tree tại Boeing Research Labs; chữ "B" chưa bao giờ được giải thích. Bài tổng quan *The Ubiquitous B-Tree* của D. Comer (ACM Computing Surveys, 1979) mô tả cây B+ và cách dùng trong cơ sở dữ liệu. Guibas và Sedgewick (1978) suy ra cây đỏ-đen từ cây 2-3-4. Aggarwal và Vitter (1988) định nghĩa mô hình bộ nhớ ngoài và chứng minh cận tìm kiếm $\Theta(\log_B n)$. CLRS chương 18 đưa ra cách viết theo bậc tối thiểu và phép chèn, xóa một lượt dùng ở đây.
+
+## Tự kiểm tra
+
+1. Với `t = 3`, số khóa nhiều nhất và ít nhất của một nút không phải gốc là bao nhiêu, và chiều cao lớn nhất (số tầng) của một B-tree có 100 khóa?
+
+<Hint title="Đáp án">
+2 đến 5 khóa. Chiều cao không quá $1 + \log_3 \frac{101}{2} = 1 + 3{,}57$, nên 4 tầng ($2 \cdot 3^3 - 1 = 53 \le 100$ cho phép độ sâu 3; $2 \cdot 3^4 - 1 = 161 > 100$ không cho phép độ sâu 4).
+</Hint>
+
+2. (Tìm lỗi.) Hàm tách này được dùng trong `insert`. Điều gì sai?
+
+```cpp
+void split_child(int u, int i) {
+    int y = pool[u].ch[i];
+    Node& a = pool[u];
+    Node& b = pool[y];
+    int z = new_node(b.leaf);     // pushes into pool
+    Node& c = pool[z];
+    ...
+}
+```
+
+<Hint title="Đáp án">
+`new_node` có thể gọi `pool.emplace_back()`, khiến vector cấp phát lại, nên các tham chiếu `a` và `b` lấy trước đó bị treo: ghi qua chúng là ghi vào vùng nhớ đã giải phóng (AddressSanitizer báo heap-use-after-free). Hãy cấp phát trước, rồi mới lấy tham chiếu (template dòng 217–221).
+</Hint>
+
+3. (Bất biến còn đúng không?) Có người sửa `split_child` để giữ `t` khóa bên trái và `t − 2` khóa bên phải (khóa ở chỉ số `t` đi lên). Kết quả còn là B-tree không?
+
+<Hint title="Đáp án">
+Không: nửa phải có `t − 2` khóa, dưới mức tối thiểu `t − 1` (với `t = 2` đó là một nút rỗng). Thứ tự vẫn đúng (khóa đi lên vẫn phân cách hai nửa), nhưng độ đầy bị vỡ, và một lần xóa sau đó đi vào nút ấy sẽ giả định có thể mượn hay gộp với một anh em có kích thước bình thường. Chỉ khóa giữa mới cho hai nửa đúng `t − 1` khóa.
+</Hint>
+
+4. Chèn `1, 2, …, 2t − 1` vào cây rỗng, rồi chèn `2t`. Có bao nhiêu nút, và gốc là gì?
+
+<Hint title="Đáp án">
+`2t − 1` khóa đầu lấp đầy lá gốc. `insert(2t)` tách nó trước: gốc `[t]`, các lá `[1 .. t − 1]` và `[t + 1 .. 2t − 1]`, rồi `2t` vào lá phải. 3 nút, khóa ở gốc là `t`.
+</Hint>
+
+5. (Đi sâu hơn) Vì sao B-tree với `t = 16` nhanh hơn `std::set` trên $10^6$ khóa ngẫu nhiên dù cả hai đều làm khoảng 20 phép so sánh mỗi lần tìm?
+
+<Hint title="Đáp án">
+`std::set` đi theo khoảng 20–40 con trỏ tới các nút rời rạc trên heap, mỗi lần dễ là một lần trượt bộ nhớ đệm; B-tree thăm 5 nút 264 byte, mỗi nút vài dòng bộ nhớ đệm liên tiếp, nên khoảng 5 lần trượt ([Mô hình bộ nhớ ngoài](#mô-hình-bộ-nhớ-ngoài)).
+</Hint>
+
+6. **Đề bài nào hợp với kỹ thuật này?** Với mỗi câu, hãy nói "B-tree" (và thao tác nào) hoặc nêu công cụ tốt hơn.
+
+   - (a) $5 \cdot 10^5$ thao tác trên một tập số nguyên tới $10^9$: chèn, xóa, phần tử nhỏ thứ `k`, số phần tử `≤ x`.
+   - (b) Một mảng $2 \cdot 10^5$ chữ cái; cắt một đoạn và dán vào cuối, nhiều lần.
+   - (c) Giá trị từ 1 đến $10^6$, một tập bội có chèn và "xóa phần tử nhỏ thứ `k`", giới hạn bộ nhớ 28 MB.
+   - (d) Lưu $10^9$ bản ghi trên đĩa và tra một bản ghi theo khóa với ít lần đọc đĩa.
+   - (e) Với mỗi truy vấn, số đoạn đã lưu chứa một điểm.
+   - (f) Số nguyên dưới $2^{24}$, $10^7$ khóa ban đầu, chèn / xóa / khóa liền trước / liền sau, càng nhanh càng tốt.
+
+<Hint title="Đáp án">
+(a) B-tree có kích thước (`insert`, `erase`, `kth`, `count_le`), hoặc PBDS. (b) bẫy: vị trí bị dời, dùng implicit treap. (c) cây Fenwick trên miền giá trị (đi xuống để tìm phần tử thứ k) là công cụ dự kiến: 4 MB; B-tree cũng vừa (khoảng 12 byte mỗi khóa). (d) cây B+, mỗi nút một khối đĩa: đây chính là thứ B-tree được tạo ra để làm. (e) bẫy: interval tree hoặc đường quét offline. (f) vũ trụ khóa bị chặn: cây bitset 64 nhánh hoặc van Emde Boas ([X-fast / Y-fast trie](../x-fast-y-fast-tries/)); B-tree có nạp hàng loạt cũng qua.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có rating; mức của CSES và Library Checker là theo cảm nhận. B-tree hiếm khi là lời giải dự kiến của một bài thi: mọi bài dưới đây là bài tập có thứ tự mà B-tree giải được, nên lộ trình này luyện việc viết và tin vào cấu trúc. VNOI Wiki không có bài viết về B-tree, nên ở đây không có bài VNOJ.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Library Checker', name: 'Ordered Set', url: 'https://judge.yosupo.jp/problem/ordered_set', note: 'bài mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'Repo benchmark', name: 'B-Tree Dictionary', url: '../../../practice/ladders/data-structures/b-trees/btreedictionary/', note: 'chỉ chèn và tìm: bản khởi đầu chỉ có chèn (Các biến thể)' },
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'khóa = vị trí 1..n: kth rồi erase' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Josephus Problem II', url: 'https://cses.fi/problemset/task/2163', note: 'kth với thứ hạng (từ 1) dịch chuyển, rồi erase' },
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'tập bội dạng cặp (lương, id); đếm trong [a, b] = hai lần count_le' },
+		{ judge: 'CSES', name: 'Sliding Median', url: 'https://cses.fi/problemset/task/1076', note: 'cửa sổ dạng cặp (giá trị, chỉ số); trung vị là kth((k + 1) / 2)' },
+		{ judge: 'Codeforces', name: '1354D - Multiset', url: 'https://codeforces.com/problemset/problem/1354/D', rating: 1900, note: 'bộ nhớ 28 MB: đếm số byte mỗi khóa (Quy mô tới đâu); cây Fenwick là công cụ dự kiến' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Library Checker', name: 'Predecessor Problem', url: 'https://judge.yosupo.jp/problem/predecessor_problem', note: 'tới 1e7 khóa ban đầu: nạp hàng loạt (Các biến thể); so với cây 64 nhánh ở X-fast / Y-fast Tries' },
+	]}
+/>
+
+Với *List Removals*:
+
+<Hint n={1}>
+Chèn các vị trí `1..n` làm khóa. "Xóa phần tử ở vị trí `p`" là "xóa khóa còn lại nhỏ thứ `p`": `kth(p)`, in `a[key]`, rồi `erase(key)`.
+</Hint>
+
+Với *Josephus Problem II*:
+
+<Hint n={1}>
+Giữ các đứa trẻ còn trong vòng làm khóa `1..n`. Đứa trẻ bị loại đầu tiên có thứ hạng `k mod n + 1`. Nếu đứa vừa bị loại có thứ hạng `r` (từ 1) trong `m` đứa, đứa kế tiếp có thứ hạng `(r − 1 + k) mod (m − 1) + 1` trong `m − 1` đứa còn lại.
+</Hint>
+
+Với *Salary Queries*:
+
+<Hint n={1}>
+Lương có thể trùng, nên lưu cặp `(lương, nhân viên)`. Đáp án cho `[a, b]` là số cặp `< (b + 1, 0)` trừ số cặp `< (a, 0)`; đổi lương là một lần xóa và một lần chèn.
+</Hint>
+
+Với *Sliding Median*:
+
+<Hint n={1}>
+Giữ cửa sổ dạng cặp `(giá trị, chỉ số)`; mỗi bước xóa một cặp và chèn một cặp. Trung vị là `kth((k + 1) / 2)`.
+</Hint>
+
+Với *Multiset*:
+
+<Hint n={1}>
+Giới hạn bộ nhớ là điểm mấu chốt: $10^6$ khóa trong `BTreeSet<int, 16>` cần khoảng 12–18 MB, vừa đủ, nhưng `std::multiset` (khoảng 40 byte mỗi khóa) thì không. Giá trị không quá `n`, nên cây Fenwick trên miền giá trị với phép tìm phần tử thứ k bằng nhảy nhị phân chỉ cần 4 MB.
+</Hint>
+
+Với *Predecessor Problem*:
+
+<Hint n={1}>
+Các khóa ban đầu đến dưới dạng một xâu 0/1, đã có thứ tự: hãy dựng thẳng các lá (nạp hàng loạt) thay vì $10^7$ lần chèn. Với `t = 16` cần khoảng 470 000 nút 264 byte, khoảng 124 MB.
+</Hint>
+
+<Hint n={2}>
+Cấu trúc dự kiến là một cây 64 nhánh gồm các bitset (bốn tầng với $N \le 2^{24}$), mô tả ở [X-fast / Y-fast trie](../x-fast-y-fast-tries/): đó là một B-tree mà mỗi nút là một từ máy 64 bit.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="B-tree: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Nút giữ `t − 1` đến `2t − 1` khóa đã sắp xếp (gốc có thể ít hơn); con `i` nằm giữa khóa `i − 1` và `i`; mọi lá cùng độ sâu.
+- Chèn tách mọi con đầy **trước khi** đi vào; xóa sửa mọi con tối thiểu (mượn hoặc gộp) **trước khi** đi vào; một lượt, không sửa ngược lên.
+- Cây chỉ cao lên và thấp đi ở gốc; chiều cao ≤ $1 + \log_t \frac{n+1}{2}$.
+- `sz` mỗi nút cho `kth` và `count_le`.
+
+**Dấu hiệu nhận biết:** "chèn / xóa / phần tử thứ k / đếm `≤ x` / khóa liền trước" mà không có thư viện, tập rất lớn khi trượt bộ nhớ đệm đáng kể, "khối đĩa", "chỉ mục cơ sở dữ liệu".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+if (pool[pool[u].ch[i]].n == MAXK) {   // insert: never enter a full child
+    split_child(u, i);
+    if (pool[u].key[i] < x) i++;
+}
+if (pool[a.ch[i]].n == T_MIN - 1)      // erase: never enter a minimal child
+    i = fill_child(u, i);
+```
+
+**Trước khi nộp:**
+
+- chọn lại con sau khi tách ([lỗi 1](#lỗi-thường-gặp)); sửa con tối thiểu trước khi đi vào ([lỗi 2](#lỗi-thường-gặp));
+- `pull` sau khi tách / mượn, `+1` cho khóa phân cách khi gộp ([lỗi 3](#lỗi-thường-gặp)); chuyển con trỏ con cùng khóa được mượn ([lỗi 4](#lỗi-thường-gặp));
+- `kth` đánh số từ 1 ([lỗi 5](#lỗi-thường-gặp)); cấp phát trước khi lấy tham chiếu vào pool; chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** chiều cao 5 cho $10^6$ khóa với `t = 16`; $O(t \log_t n)$ mỗi thao tác; nút 264 byte, không quá $1 + n/15$ nút (17,6 MB cho $10^6$ khóa).
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Bài mở đầu; vector đã sắp xếp và chi phí cập nhật $O(n)$.
+2. (10 phút) Trên bảng: một cây 2-3-4, bốn bất biến của nó, tìm theo khóa phân cách.
+3. (10 phút) Chèn `10..90` bằng visualizer; học sinh đoán từng lần tách (ví dụ minh họa phần 1–3).
+4. (15 phút) Xóa: trường hợp 1, 2a/2b/2c và 3 bằng visualizer (phần 4–7); hỏi "vì sao phải sửa con trước khi đi vào?"
+5. (5 phút) Cận chiều cao $n \ge 2t^h - 1$.
+
+**Bài tập về nhà:** Ordered Set (dùng template), List Removals.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Template từng dòng; kích thước và `kth`.
+7. (15 phút) Phản ví dụ (không có trường hợp 3): mọi đáp án đúng, cây thì hỏng; vì sao stress test cần kiểm tra cấu trúc.
+8. (10 phút) Bộ nhớ ngoài và dòng bộ nhớ đệm; cây 2-3-4 là cây đỏ-đen.
+9. (5 phút) Cài lỗi 1 và chạy bộ test trực tiếp.
+
+**Bài tập về nhà:** Josephus Problem II, Salary Queries, Sliding Median; học sinh khá thử Predecessor Problem với nạp hàng loạt.
+
+**Ví dụ trên bảng:** `t = 2`, chèn `10, 20, …, 90`, xóa `40, 10, 80, 20, 60` (ví dụ minh họa).
+
+**Câu hỏi gợi mở:** "Vì sao nút cha không bao giờ đầy khi con của nó bị tách?" "Vì sao B-tree cao lên ở gốc chứ không phải ở lá?" "Phép mượn giống phép xoay ở điểm nào?"
+
+**Lỗi học sinh hay mắc:** Lỗi 1 (nhầm con sau khi tách), 2 (không thấy nếu không kiểm tra cấu trúc), 3 (kích thước), 4 (chỉ trên cây cao từ 3 tầng), 5 (gốc đánh số thứ hạng).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms* (CLRS), chương 18 *B-Trees* ([mục lục, bản 4](https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/11599/4e_toc.pdf)): định nghĩa theo bậc tối thiểu, Định lý 18.1 (chiều cao), `B-TREE-SPLIT-CHILD`, `B-TREE-INSERT-NONFULL` và các trường hợp xóa 1, 2a–2c, 3a–3b dùng trên trang này.
+- P. Morin, [Open Data Structures, §14.2 B-Trees](https://opendatastructures.org/ods-cpp/14_2_B_Trees.html): mô hình bộ nhớ ngoài, B-tree với tham số `B`, tách / gộp / mượn, phân tích khấu trừ.
+- R. Bayer, E. McCreight, *Organization and Maintenance of Large Ordered Indexes*, Acta Informatica 1 (1972): bài báo gốc.
+- D. Comer, *The Ubiquitous B-Tree*, ACM Computing Surveys 11 (1979): cây B+, các biến thể và cách dùng trong cơ sở dữ liệu.
+- L. J. Guibas, R. Sedgewick, *A Dichromatic Framework for Balanced Trees*, FOCS 1978: cây đỏ-đen từ cây 2-3-4.
+- [Library Checker: Ordered Set](https://judge.yosupo.jp/problem/ordered_set) (đề bài trong [kho chính thức](https://github.com/yosupo06/library-checker-problems/tree/master/data_structure/ordered_set)).
+
+**Tài liệu trong repo:**
+
+- Template: [b-tree-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/b-tree-ordered-set.cpp) (+ `.test.cpp`), [b-tree-insert-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/b-tree-insert-search.cpp) (+ `.test.cpp`)
+- [Ghi chú bài Ordered Set](../../../practice/ladders/data-structures/b-trees/orderedset/), [ghi chú bài B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/), [lộ trình luyện tập B-Trees](../../../practice/ladders/data-structures/b-trees/)
+- [Bảng tra cứu nhanh B-Tree](../../../notebook/b-tree-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [X-fast / Y-fast trie](../x-fast-y-fast-tries/) (tập có thứ tự trên số nguyên vượt qua giới hạn của so sánh, và van Emde Boas), [Balanced BSTs](../balanced-bsts/) (cây đỏ-đen qua cây 2-3-4), [Skip List](../skip-lists/) (họ hàng ngẫu nhiên).

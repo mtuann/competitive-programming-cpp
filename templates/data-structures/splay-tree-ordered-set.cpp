@@ -9,7 +9,7 @@
 // rotations, or treating amortized time as worst-case per operation.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/splay-tree/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/splay-tree/ordinarybalancedtree/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/balanced-bsts/ordinarybalancedtree/
 
 #include <iostream>
 #include <vector>

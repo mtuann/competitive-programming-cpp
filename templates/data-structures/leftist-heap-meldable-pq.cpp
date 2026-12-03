@@ -1,13 +1,13 @@
-// Template: Leftist-heap meldable priority queue over one fixed item set.
-// Signal: every item starts in its own heap, heaps must meld online, and the
-// only query is current minimum / delete-min from the heap containing x.
-// Assumes: items are 1-indexed, keys are fixed at creation, and equal keys are
-// tie-broken by item id so ownership after pop stays deterministic.
-// Exposes: LeftistHeapForest with find_heap(), meld_items(), top_of_item_heap(),
-// and pop_min_from_item_heap().
-// Complexity: O(log n) meld / pop-min, plus inverse-Ackermann owner lookup.
-// Main trap: confusing heap merge logic with owner-tracking; after pop the old
-// root must redirect to the merged children root.
+// Template: leftist heap (meldable min-heap) over items 1..n, plus a DSU that finds the heap of an item.
+// Signal: every item starts as its own heap; "merge the heaps of x and y", "pop the minimum of the heap of x".
+// Assumes: items are 1-based (1..n), id 0 is the null node; a[0] is unused; keys are fixed while an item is in
+//   a heap; equal keys are ordered by the smaller id (Luogu P3377: "delete the one given first").
+//   dist[0] = 0, a leaf has dist 1 (dist = number of nodes on the right spine).
+// Exposes: LeftistHeap h(a); h.merge(x, y) on roots; h.root_of(x) (0 if x was popped); h.meld(x, y);
+//   h.pop(x) -> id of the popped minimum of x's heap (0 if x was popped); h.key[id].
+// Complexity: merge / meld / pop O(log n) worst case (right spines have at most log2(n + 1) nodes);
+//   root_of amortized O(log n) (path compression); memory 6 arrays of n + 1.
+// Main trap: after pop, both the popped root and the new root must point to the new root (fa[r] = fa[c] = c).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/pairing-leftist-heap/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pairing-leftist-heap/mergeableheap1/
@@ -18,121 +18,65 @@
 
 using namespace std;
 
-struct LeftistHeapForest {
+struct LeftistHeap {
     vector<long long> key;
-    vector<int> left_child, right_child, rank_value, representative;
-    vector<char> alive;
+    vector<int> lc, rc, dist, fa;
+    vector<char> dead;
 
-    explicit LeftistHeapForest(const vector<long long>& values)
-        : key(values),
-          left_child(values.size(), 0),
-          right_child(values.size(), 0),
-          rank_value(values.size(), 0),
-          representative(values.size(), 0),
-          alive(values.size(), 1) {
-        representative[0] = 0;
-        alive[0] = 0;
-        for (int i = 1; i < static_cast<int>(values.size()); ++i) {
-            representative[i] = i;
-        }
+    explicit LeftistHeap(const vector<long long>& a)  // a[1..n]
+        : key(a), lc(a.size()), rc(a.size()), dist(a.size(), 1), fa(a.size()), dead(a.size()) {
+        dist[0] = 0;
+        for (int i = 0; i < (int)a.size(); ++i) fa[i] = i;
     }
 
-    bool better_root(int a, int b) const {
-        if (key[a] != key[b]) {
-            return key[a] < key[b];
-        }
-        return a < b;
+    bool before(int x, int y) const { return key[x] != key[y] ? key[x] < key[y] : x < y; }
+
+    int merge(int x, int y) {  // roots of two heaps (0 = empty) -> root of the union
+        if (!x || !y) return x | y;
+        if (before(y, x)) swap(x, y);           // x keeps the smaller key
+        rc[x] = merge(rc[x], y);                // walk down the right spine only
+        if (dist[lc[x]] < dist[rc[x]]) swap(lc[x], rc[x]);
+        dist[x] = dist[rc[x]] + 1;
+        return x;
     }
 
-    int find_representative(int x) {
-        if (x == 0) {
-            return 0;
+    int find(int x) {  // DSU root, iterative path compression
+        int r = x;
+        while (fa[r] != r) r = fa[r];
+        while (fa[x] != r) {
+            int nxt = fa[x];
+            fa[x] = r;
+            x = nxt;
         }
-        if (representative[x] == x) {
-            return x;
-        }
-        return representative[x] = find_representative(representative[x]);
+        return r;
     }
 
-    int find_heap(int x) {
-        if (x == 0 || !alive[x]) {
-            return 0;
-        }
-        int root = find_representative(x);
-        if (root == 0 || !alive[root]) {
-            return 0;
-        }
-        return root;
+    int root_of(int x) { return dead[x] ? 0 : find(x); }
+
+    void meld(int x, int y) {
+        x = root_of(x), y = root_of(y);
+        if (!x || !y || x == y) return;
+        fa[x] = fa[y] = merge(x, y);
     }
 
-    int merge_roots(int a, int b) {
-        if (a == 0) {
-            return b;
-        }
-        if (b == 0) {
-            return a;
-        }
-        if (!better_root(a, b)) {
-            swap(a, b);
-        }
-        right_child[a] = merge_roots(right_child[a], b);
-        if (rank_value[left_child[a]] < rank_value[right_child[a]]) {
-            swap(left_child[a], right_child[a]);
-        }
-        rank_value[a] = rank_value[right_child[a]] + 1;
-        return a;
-    }
-
-    void meld_items(int x, int y) {
-        int heap_x = find_heap(x);
-        int heap_y = find_heap(y);
-        if (heap_x == 0 || heap_y == 0 || heap_x == heap_y) {
-            return;
-        }
-        int root = merge_roots(heap_x, heap_y);
-        representative[heap_x] = root;
-        representative[heap_y] = root;
-        representative[root] = root;
-    }
-
-    pair<bool, pair<long long, int>> top_of_item_heap(int x) {
-        int root = find_heap(x);
-        if (root == 0) {
-            return {false, {0, 0}};
-        }
-        return {true, {key[root], root}};
-    }
-
-    pair<bool, pair<long long, int>> pop_min_from_item_heap(int x) {
-        int root = find_heap(x);
-        if (root == 0) {
-            return {false, {0, 0}};
-        }
-        pair<long long, int> answer = {key[root], root};
-        int merged_children = merge_roots(left_child[root], right_child[root]);
-        alive[root] = 0;
-        left_child[root] = 0;
-        right_child[root] = 0;
-        rank_value[root] = 0;
-        representative[root] = merged_children;
-        if (merged_children != 0) {
-            representative[merged_children] = merged_children;
-        }
-        return {true, answer};
+    int pop(int x) {
+        int r = root_of(x);
+        if (!r) return 0;
+        dead[r] = 1;
+        int c = merge(lc[r], rc[r]);
+        fa[r] = fa[c] = c;                      // c = 0 when the heap became empty
+        lc[r] = rc[r] = 0;
+        return r;
     }
 };
 
 int main() {
-    vector<long long> values = {0, 5, 2, 7, 1};
-    LeftistHeapForest heaps(values);
-
-    heaps.meld_items(1, 2);
-    heaps.meld_items(3, 4);
-    heaps.meld_items(1, 3);
-
-    auto first = heaps.pop_min_from_item_heap(1);
-    auto second = heaps.pop_min_from_item_heap(2);
-    cout << first.second.first << '\n';
-    cout << second.second.first << '\n';
+    // keys of items 1..5: 1 5 4 2 3 (the Luogu P3377 sample)
+    LeftistHeap h({0, 1, 5, 4, 2, 3});
+    h.meld(1, 5);
+    h.meld(2, 5);
+    cout << h.key[h.pop(2)] << '\n';  // 1
+    h.meld(4, 2);
+    cout << h.key[h.pop(2)] << '\n';  // 2
     return 0;
 }

@@ -1,287 +1,713 @@
 ---
 title: "B-Trees"
-description: "B-trees: high-fanout ordered search trees that split full nodes instead of rotating, and the external-memory model where one node stands for one disk block."
+description: "B-trees: ordered search trees whose nodes hold many sorted keys (t − 1 to 2t − 1) and many children, kept balanced by splitting full nodes on the way down (insert) and by borrowing or merging on the way down (erase), so all leaves stay at one depth and the height is at most log_t((n + 1) / 2) + 1. With subtree sizes they answer k-th and rank; one node per disk block or cache line is why databases and file systems use them."
 level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
-  - topics/data-structures/balanced-bsts
-related:
   - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/data-structures/balanced-bsts
   - topics/data-structures/pbds-order-statistics
   - topics/data-structures/treap-implicit
+  - topics/data-structures/skip-lists
+  - topics/data-structures/splay-tree
+  - topics/data-structures/x-fast-y-fast-tries
+  - topics/data-structures/sqrt-decomposition
+  - topics/data-structures/interval-trees
+  - topics/data-structures/fenwick-tree
+templates:
+  - templates/data-structures/b-tree-ordered-set.cpp
+  - templates/data-structures/b-tree-insert-search.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType data-structure (operations: search, insert, erase, k-th / rank). Correctness: the old page was right but narrow; it said O(t log_t n) for search, which is right for a linear scan inside a node, and now also gives O(log n) comparisons with binary search inside a node; the height bound log_t((n + 1) / 2) (edges, CLRS Theorem 18.1) is now proved. New template b-tree-ordered-set.cpp (CLRS minimum-degree B-tree in a node pool: contains, insert with split on the way down, erase with cases 1 / 2a / 2b / 2c / 3 on the way down, subtree sizes for kth (1-based) and count_le, prev_le, next_ge) + .test.cpp (std::set brute force for t = 2, 3, 5 with a full structural check after every operation, 2*10^5 sorted / reverse / repeated inserts, height bound). The old insert-only starter b-tree-insert-search.cpp stays (Variants: The Insert-Only Starter) and got its own .test.cpp. Motivating problem: Library Checker Ordered Set (statement, limits and both samples checked against the official repository task.md / info.toml on 2026-12-03); the old repo benchmark B-Tree Dictionary stays in the Easy tier with a kit. Nothing removed (old fact -> new place): intro and 'lane' framing -> intro + Use when; anti-cues (PBDS, treap, interval trees, plain set) -> Do not use when; problem model (t, t-1..2t-1 keys, t..2t children, leaves at one depth, sorted keys, root exception) -> Key terms + Why It Works; binary vs multiway comparison -> From Brute Force + Connections; split-full-child insight -> The Idea + Why It Works (insert); four invariants -> Why It Works; complexity O(t log_t n) and O(log_B n) block touches -> At A Glance + How Far It Scales + External Memory variant; worked examples (canonical benchmark, not PBDS, not treap) -> Practice Ladder + Do not use when; starter contract -> Implementation + Insert-Only Starter variant; main traps -> Common Mistakes; reopen paths and references (ODS 14.2, CLRS) -> References. Figure plan: overview yes (the 2-3-4 tree after nine inserts), step figures 8 (root split, child split, growth at the root, case 2c, root shrink, borrow, merge, case 2a), visualizer yes (viz/b-trees/BTreeViz runs the template's insert / erase / split_child / fill_child, t = 2 or 3), counterexample yes (erase without the case-3 fix: insert 1..10, erase 1..4 gives an internal node with 0 keys and height 3 for 6 keys; numbers from a run of the patched template). Kits: orderedset (brute = sorted vector with linear scans, 9 edge cases, 4 max shapes at N = Q = 5*10^5, 0.06-0.19 s, 10 MB), btreedictionary (brute = vector scan, 5 edge cases, 3 max shapes). Injected bugs: no re-pick of the child after a split (if key[i] < x then i++) -> orderedset edge 4 and the template test; merge without the separator in sz -> orderedset edge 5 and the template test; borrow-from-left without moving the child pointer -> orderedset edge 9 (added for this bug; edges 1-8 have at most two levels with t = 16) and the template test; case 3 skipped (never fill a minimal child) -> no output differs on any kit input (answers stay right, the tree degrades), caught only by the structural check of the template test: shown as Common Mistake 2 and the counterexample. VNOJ: no VNOI Wiki article on B-trees, so none listed. Teacher decision 2026-12-03: the hot sheet and the Template Library start from b-tree-ordered-set.cpp; the insert-only starter stays as the teaching version."
 ---
 
-This lane is for the moment ordered-search-tree work stops being about:
+import BTreeFrame from '~/components/viz/b-trees/BTreeFrame.svelte';
+import BTreeViz from '~/components/viz/b-trees/BTreeViz.svelte';
+import { frames } from '~/components/viz/b-trees/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- one binary tree with rotations
-- or one contest-first ordered set under tight implementation pressure
+export const f = frames();
 
-and becomes about:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- **high fanout**
-- node splitting instead of local rotations
-- and the external-memory mental model where one node stands for one block
-
-The repo's exact first route for this family is:
-
-- starter -> [b-tree-insert-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/b-tree-insert-search.cpp)
-- flagship note -> [B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/)
-- compare point -> [Balanced BSTs For Contests](../balanced-bsts/)
-- compare point -> [PBDS / Order Statistics Tree](../pbds-order-statistics/)
-- compare point -> [Interval Trees](../interval-trees/)
-
-This lane intentionally teaches the **search + insert + split-full-child route first**.
-It does not start from deletion, B+ trees, disk-page buffering, bulk loading, or
-database indexing details.
+A **B-tree** is a search tree whose nodes hold many sorted keys and many children. Instead of rotations it keeps balance
+with two local moves made **on the way down**: a full node is split before you enter it (insert), a node with too few keys
+gets one from a neighbor before you enter it (erase). All leaves stay at the same depth, so with 16 to 32 keys per node a
+million keys fit in 5 levels. That is why databases and file systems store their indexes this way.
 
 ## At A Glance
 
-- **Use when:** you explicitly want the B-tree model itself, or one textbook breadth lane for high-fanout ordered dictionaries
-- **Core worldview:** each node stores many keys, many children, and splits only when full
-- **Main tools:** minimum degree `t`, sorted key arrays inside each node, child descent by separator keys, and split-full-child insertion
-- **Typical complexity:** `O(t log_t n)` CPU time per search/insert in the simple in-memory starter, with external-memory intuition of `O(log_B n)` node visits
-- **Main trap:** reaching for B-trees in ordinary CP ordered-set tasks where PBDS, treap, or even plain `set` is much simpler
+- **Use when:** you need an ordered set with insert, erase, membership, predecessor / successor, k-th smallest and rank, and want to write it yourself without rotations ("insert `x`", "remove `x`", "the `k`-th smallest", "how many are `≤ x`", "largest `≤ x`", $N, Q$ up to $5 \cdot 10^5$ or $10^6$); when the lesson is the B-tree itself (CLRS chapter 18, a course on external memory); when the keys live on disk or the set is so large that cache misses dominate.
+- **Do not use when:**
+  - a plain ordered set is enough and `std::set` / `std::map` is allowed: they already do insert / erase / `lower_bound` with no code ([Heaps And Ordered Sets](../heaps-and-ordered-sets/));
+  - you need k-th and rank and GNU PBDS is allowed: `tree<..., tree_order_statistics_node_update>` is two lines ([PBDS](../pbds-order-statistics/));
+  - the values are small integers known in advance: a [Fenwick tree](../fenwick-tree/) over the values does rank and k-th in less code;
+  - the sequence is edited **by position** (cut, paste, reverse): an [implicit treap](../treap-implicit/) splits and merges sequences, a B-tree splits nodes;
+  - the keys are integers from a bounded universe and only predecessor / successor matter at huge scale: [X-fast / Y-fast tries](../x-fast-y-fast-tries/) and the van Emde Boas tree;
+  - the queries are about overlapping intervals: [Interval Trees](../interval-trees/).
+- **Key idea:** a node with `n` sorted keys has `n + 1` children, and child `i` holds exactly the keys between key `i − 1` and key `i`, so a search picks one child per level. Every node except the root keeps between `t − 1` and `2t − 1` keys (`t` = **minimum degree**). Insert never enters a full child: it splits it first, pushing the median up. Erase never enters a child with only `t − 1` keys: it borrows a key from a sibling or merges with it first. So the leaf you finally reach can always take or give one key, and nothing ever has to be repaired on the way back up.
+- **Complexity:** height at most $1 + \log_t \frac{n+1}{2}$ levels (5 levels for $n = 10^6$, $t = 16$); per operation $O(t \log_t n)$ time with the node work, or $O(\log n)$ comparisons with binary search inside a node; memory $O(n)$: at most $1 + n/(t-1)$ nodes of 264 bytes for `int` keys and $t = 16$, 17.6 MB for $10^6$ keys ([numbers](#how-far-it-scales)).
+- **Template:** [b-tree-ordered-set.cpp](#the-template): `BTreeSet<T, T_MIN>` with `contains`, `insert`, `erase`, `kth(k, out)`, `count_le(x)`, `prev_le(x, out)`, `next_ge(x, out)`, `size()`. **Convention:** set semantics (distinct keys); keys inside a node are 0-based and sorted, child `i` lies between key `i − 1` and key `i`; ranks are **1-based** (`kth(1)` is the smallest, as in the judge's input); nodes live in a pool and are addressed by index.
+- **Main trap:** entering a full child without splitting it, entering a minimal child without fixing it, picking the wrong child after a split, and forgetting to recompute subtree sizes after a split, borrow or merge ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. run insert (with splits) and erase (all cases) by hand on a 2-3-4 tree;
+  2. prove that the height is at most $1 + \log_t \frac{n+1}{2}$ and that each operation keeps every invariant;
+  3. code and stress-test an order-statistic B-tree that solves Library Checker *Ordered Set*;
+  4. (Going Deeper) explain B+ trees, bulk loading, the external-memory cost model and the link between 2-3-4 trees and red-black trees.
 
-Strong contest or study signals:
+## Before You Start
 
-- "I want to cover the classical B-tree family from CLRS / ODS"
-- "I want a multiway search tree instead of a binary balanced tree"
-- "fanout, pages, and split-on-full are the real lesson"
+- **Binary search trees** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): in-order traversal gives the keys sorted; a search goes left or right at each node; an unbalanced tree can have height `n`.
+- **`std::set` interface:** `insert`, `erase`, `count`, `lower_bound(x)` (first key `≥ x`), `upper_bound(x)` (first key `> x`), and the same functions on a sorted array (`std::lower_bound`).
+- **Logarithms in other bases:** $\log_t n = \ln n / \ln t$; $\log_{16} 10^6 \approx 4.98$.
+- **Order statistics by subtree sizes** ([PBDS](../pbds-order-statistics/) or the treap): with `sz` = number of keys below a node, the `k`-th key is found by skipping whole subtrees.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- online rank / `k`-th is the real invariant -> [PBDS / Order Statistics Tree](../pbds-order-statistics/)
-- split / merge by key or by position is the real invariant -> [Treap / Implicit Treap](../treap-implicit/)
-- overlap queries on one live interval set are the real invariant -> [Interval Trees](../interval-trees/)
-- the task is simply one contest ordered set with insert / erase / predecessor / successor -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- **Practice ladder:** [B-Trees Ladder](../../../practice/ladders/data-structures/b-trees/)
+1. In the sorted array `[10, 20, 30, 40]`, what do `lower_bound(25)` and `upper_bound(30)` return (as indices)?
+2. Why can a binary search tree built by inserting `1, 2, …, n` in order have height `n`?
+3. A tree where every internal node has at least 16 children: how many levels can hold $10^6$ leaves at most?
 
-## Prerequisites
+<Hint title="Answers">
+1. `2` (the first key `≥ 25` is `30`) and `3` (the first key `> 30` is `40`).
+2. Each new key is larger than all others, so it always goes right: the tree is a path ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)).
+3. Level `d` has at least $16^d$ nodes, so $16^d \le 10^6$ gives $d \le 4.98$: at most 5 levels below the root, 6 in total. A B-tree's bound is sharper because the root may have only 2 children ([Why It Works](#height-is-logarithmic)).
+</Hint>
 
-- [Balanced BSTs For Contests](../balanced-bsts/), because you should already know how the repo thinks about textbook search-tree breadth versus contest-first retrieval
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/), at the level of being comfortable with one ordinary ordered dictionary interface
+**Key terms**
 
-Helpful compare points:
+- **minimum degree** `t` (`T_MIN`, `t ≥ 2`): every node except the root has at least `t − 1` keys; every node has at most `2t − 1` keys. A B-tree with `t = 2` is a **2-3-4 tree** (nodes with 2, 3 or 4 children).
+- **separator keys**: the keys of an internal node; child `i` holds the keys between separator `i − 1` and separator `i`.
+- **full node**: `2t − 1` keys, the most allowed. **minimal node**: `t − 1` keys, the fewest allowed (except the root).
+- **split**: a full child is cut at its median key; the median moves up into the parent, the two halves become two nodes of `t − 1` keys.
+- **borrow** (rotation through the parent): a minimal child takes the separator from its parent, and the parent takes the nearest key of a sibling that has at least `t` keys.
+- **merge**: two minimal siblings and the separator between them become one node of `2t − 1` keys; the parent loses one key and one child.
+- **height**: on this page, the number of **levels** (a single leaf has height 1). CLRS counts edges, one less.
 
-- [PBDS / Order Statistics Tree](../pbds-order-statistics/): use this when one dynamic ordered set in contest code is the actual need
-- [Treap / Implicit Treap](../treap-implicit/): use this when self-hosted split/merge is the actual primitive
-- [Balanced BSTs For Contests](../balanced-bsts/): use this when the real question is still "which binary balanced tree variant should I study first?"
+## Motivating Problem: Ordered Set
 
-## Problem Model And Notation
+> A set $S$ of non-negative integers starts as $\{a_0, \ldots, a_{N-1}\}$ ($a_0 < \cdots < a_{N-1}$). Process $Q$ queries `t x`:
+> `0 x` insert `x` (nothing if present); `1 x` erase `x` (nothing if absent); `2 x` print the `x`-th smallest element, or `-1` if $|S| < x$;
+> `3 x` print the number of elements `≤ x`; `4 x` print the largest element `≤ x`, or `-1`; `5 x` print the smallest element `≥ x`, or `-1`.
+> Limits: $0 \le N \le 5 \cdot 10^5$, $1 \le Q \le 5 \cdot 10^5$, $0 \le a_i, x \le 10^9$, and $x \ge 1$ when `t = 2`.
 
-A B-tree of minimum degree `t` keeps:
+This is Library Checker [Ordered Set](https://judge.yosupo.jp/problem/ordered_set) (time limit 10 s). Input: `N Q`, then the $a_i$, then the queries; print one line per query of type 2–5.
 
-- each non-root node with between `t - 1` and `2t - 1` keys
-- each internal non-root node with between `t` and `2t` children
-- all leaves at the same depth
-- keys inside a node in sorted order
+| Sample input | Sample output |
+| --- | --- |
+| `3 17`<br />`10 20 30`<br />`2 1` / `2 2` / `2 3`<br />`3 19` / `3 20` / `3 21`<br />`4 19` / `4 20` / `4 21`<br />`0 0` / `2 1` / `0 0` / `2 1`<br />`1 0` / `2 1` / `1 0` / `2 1` | `10 20 30`<br />`1 2 2`<br />`10 20 20`<br />`0 0`<br />`10 10` |
+| `0 4`<br />(empty line)<br />`2 1` / `3 1` / `4 1` / `5 1` | `-1 0 -1 -1` |
 
-The root is allowed to have fewer keys.
+(One query or answer per line in the real files; the table groups them.) By hand on the first sample: the 1st, 2nd, 3rd smallest are `10 20 30`;
+two elements are `≤ 20` and also `≤ 21`; the largest `≤ 19` is `10`. After `0 0` the smallest is `0`; inserting `0` again changes nothing;
+after `1 0` the smallest is `10` again, and the second `1 0` does nothing.
 
-The canonical task in this lane is:
+## From Brute Force To The Idea
 
-- insert key `x`
-- search whether key `x` exists
+### Brute Force
 
-with set semantics:
+Keep $S$ in a sorted `vector`. Rank, predecessor and successor are binary searches, k-th is an index, but insert and erase shift
+up to $|S|$ elements. With $|S|$ up to $10^6$ and $5 \cdot 10^5$ updates that is up to $2.5 \cdot 10^{11}$ moved elements in the worst case:
+far too slow even with `memmove`. The kit's brute force goes one step further and scans linearly for everything, $O(|S|)$ per query.
 
-- duplicates are ignored in the repo starter
+### The Idea: Many Keys Per Node, Fixed On The Way Down
 
-## From Binary Trees To Multiway Search
+A balanced binary tree fixes the shifting cost, but each of its $\approx 2\log_2 n$ levels is a separate memory access. Put **many keys in one node**
+instead: a node is a small sorted array of up to `2t − 1` keys with `n + 1` child pointers, and child `i` holds the keys between key `i − 1` and key `i`.
+A search does a binary search inside the node and goes to one child. With `t = 16`, a node holds 15 to 31 keys and the tree is very flat.
 
-### Binary Balanced Trees
+Balance comes from one rule on node sizes: **every node except the root has between `t − 1` and `2t − 1` keys, and all leaves are at the same depth.**
+The tree grows and shrinks only at the root. Two moves keep the rule, and both are made **before** stepping into a child, so a single pass from the root to a leaf is enough:
 
-Binary search trees keep:
+1. **Insert:** if the child you are about to enter is full (`2t − 1` keys), **split** it: its median goes up into the current node (which has room, because you did the same check one level higher), its two halves become two nodes of `t − 1` keys. A full root is split first, which adds a new root above it: the only way the tree gets taller.
+2. **Erase:** if the child you are about to enter is minimal (`t − 1` keys), **borrow** a key from a sibling with at least `t` keys (rotating through the parent), or **merge** it with a minimal sibling and the separator between them. A root that loses its last key is removed: the only way the tree gets shorter.
 
-- one key per node
-- and small local balancing repairs
+With a counter `sz` (keys in the subtree) in every node, k-th and rank skip whole children, as in any order-statistic tree.
 
-That is the right worldview for:
+<BTreeFrame step={f.overview} lang="en" />
 
-- PBDS
-- AVL / Red-Black compare work
-- treap
-- splay
+What to notice: the 2-3-4 tree (`t = 2`) after inserting `10, 20, …, 90` in order. Every node holds 1 to 3 keys, every internal node with `n` keys has `n + 1` children, all leaves are on level 3, and `sz` under each node counts the keys below it (9 at the root).
 
-### What Changes In B-Trees
+### How Far It Scales
 
-B-trees keep:
+- **Height.** At most $1 + \log_t \frac{n+1}{2}$ levels ([proof](#height-is-logarithmic)). For $n = 10^6$ (the largest set in the motivating problem: $N + Q$ inserts): 19.9 levels for $t = 2$, 5.7 for $t = 16$, so at most 5 levels with $t = 16$ (the bound rounds down). A red-black tree may need up to $2 \log_2(n + 1) \approx 40$.
+- **Time per operation.** One node per level. Inside a node, a binary search over at most 31 keys is 5 comparisons; `count_le` also adds up to 31 child sizes; a split, borrow or merge moves at most `2t` keys and pointers. About $5 \times 40 = 200$ simple steps per operation, $2 \cdot 10^8$ for $10^6$ operations in the very worst case, far less in practice: the kit's max tests ($N = Q = 5 \cdot 10^5$) run in 0.06–0.19 s.
+- **Memory.** A node of `BTreeSet<int, 16>` is 264 bytes (`n`, `leaf`, `sz`, 31 keys, 32 child indices). Every node but the root holds at least 15 keys, so $10^6$ keys need at most $1 + 10^6 / 15 = 66\,667$ nodes, 17.6 MB. Random inserts fill nodes to about 69% (21.3 keys per node, 46 890 nodes, 12.4 MB, measured); sorted inserts leave every node exactly minimal (15 keys). No recursion: every operation is a loop.
 
-- many keys in one node
-- many children in one node
-- and rebalance by **splitting full nodes**
+Brute force (sorted vector, $O(n)$ per update) against the B-tree ($\approx 200$ steps per operation), for $q$ operations on a set of size about $q$, at about $10^8$ simple steps per second:
 
-The useful state is not:
+| `q` | Sorted vector `q²/2` | 1 s? | B-tree `200·q` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 2·10⁵ | yes |
+| 10⁴ | 5·10⁷ | yes | 2·10⁶ | yes |
+| 10⁵ | 5·10⁹ | no | 2·10⁷ | yes |
+| 10⁶ | 5·10¹¹ | no | 2·10⁸ | about 1 s (0.2 s measured for $2 \cdot 10^6$ operations) |
 
-- height difference
-- color
-- or subtree `size`
+## Worked Example, Step By Step
 
-It is:
+Minimum degree `t = 2` (1 to 3 keys per node), inserts `10, 20, …, 90` in increasing order, then `erase(40)`, `erase(10)`, `erase(80)`, `erase(20)`, `erase(60)`.
+Increasing inserts always go to the rightmost leaf, so splits happen often. The figures are steps of the [visualizer](#guided-exercise).
 
-- node capacity
-- separator keys
-- and whether the child you want to descend into is already full
+### Part 1: Insert, Split The Root
 
-### The Split-Full-Child Insight
+<BTreeFrame step={f.rootSplit} lang="en" />
 
-If you only descend into children that are **not full**, then insertion becomes
-clean:
+What to notice: after `10 20 30` the root is a full leaf. `insert(40)` first splits it: a new root gets the median `20`, the halves `[10]` and `[30]` are its children, and only then does the descent start. The tree grew at the top, so both leaves are still at the same depth.
 
-1. when the root is full, split it first
-2. before descending into one child, split that child if it is full
-3. continue until you reach a leaf with spare room
+### Part 2: Insert, Split A Full Child On The Way Down
 
-That top-down discipline avoids backtracking repair logic.
+<BTreeFrame step={f.splitChild} lang="en" />
 
-## Core Invariants And Why They Matter
+What to notice: before `insert(60)`, the right leaf is `[30 · 40 · 50]`, full. The descent splits it **before** entering: `40` goes up into the root (which had room), the halves `[30]` and `[50]` stay leaves. Since `60 > 40`, the walk continues into the new right child, which has room.
 
-The repo starter keeps four contest-facing invariants.
+### Part 3: The Tree Grows A Level
 
-### 1. Keys In Every Node Stay Sorted
+<BTreeFrame step={f.grow} lang="en" />
 
-Each node stores its keys in increasing order.
+What to notice: before `insert(90)` the root `[20 · 40 · 60]` is full, so it is split even though no leaf is full yet: the median `40` becomes the new root. Splitting early is what guarantees that every parent has room when its child splits. The result is the overview figure: height 3, 7 nodes.
 
-That is what makes:
+### Part 4: Erase From An Internal Node (Case 2c), Then Shrink
 
-- linear or binary scan inside one node
-- and child selection by separators
+<BTreeFrame step={f.case2c} lang="en" />
 
-work at all.
+What to notice: `40` is in the root and both children around it, `[20]` and `[60]`, are minimal. They are merged with `40` between them into `[20 · 40 · 60]`; the root is left with no keys. The erase continues inside the merged node, where `40` is between two minimal leaves `[30]` and `[50]`: case 2c again, giving the leaf `[30 · 40 · 50]`, from which `40` is simply removed (case 1).
 
-### 2. All Leaves Stay At The Same Depth
+<BTreeFrame step={f.shrink} lang="en" />
 
-This is the height-balancing invariant.
+What to notice: the empty root is dropped and its only child becomes the root: height 2. Shrinking only at the root keeps all leaves at one depth.
 
-It gives logarithmic height in the number of elements.
+### Part 5: Erase, Borrow From A Sibling (Case 3)
 
-### 3. Every Descent Avoids Full Children
+<BTreeFrame step={f.borrow} lang="en" />
 
-The insertion route always ensures:
+What to notice: `erase(10)` must enter `[10]`, which is minimal. Its right sibling `[30 · 50]` has a spare key, so the separator `20` comes down into the child (`[10 · 20]`) and the sibling's smallest key `30` goes up. The order is kept: `10 20 | 30 | 50`. Now the leaf can lose `10`.
 
-- before descending into child `c`, if `c` is full, split it first
+### Part 6: Erase, Merge Two Minimal Siblings (Case 3)
 
-This is the implementation invariant that keeps insert clean and local.
+<BTreeFrame step={f.merge} lang="en" />
 
-### 4. Splits Promote One Median Key
+What to notice: after `erase(80)` (a plain leaf removal), `erase(20)` must enter `[20]`, and its sibling `[50]` is minimal too, so they merge around the separator `30` into `[20 · 30 · 50]`. The root loses one key and one child; the leaf now has room to lose `20`.
 
-When a node with `2t - 1` keys splits:
+### Part 7: Erase From An Internal Node, Using The Predecessor (Case 2a)
 
-- the median key moves up
-- left and right halves keep `t - 1` keys each
+<BTreeFrame step={f.case2a} lang="en" />
 
-That is what preserves both order and capacity bounds.
+What to notice: `erase(60)` finds `60` in the root. Its left child `[30 · 50]` has `t = 2` keys, so the predecessor `50` (the largest key in that subtree) is copied over `60`, and the erase continues **for `50`** in the left child. The final set is `30 50 70 90`.
 
-## Complexity And Tradeoffs
+## Guided Exercise
 
-With the repo's simple in-memory starter:
+The visualizer runs the template's `insert`, `erase`, `split_child` and `fill_child` and opens on the worked example. Type `t` (2 or 3) and up to 16 operations (`+x` insert, `-x` erase).
 
-- search: `O(t log_t n)`
-- insert: `O(t log_t n)`
-- memory per node: `O(t)`
+1. Step through `+40` and `+60`. Before each split, say which key goes up and what the two halves are.
+2. With `t = 2`, type `+1 +2 +3 +4 +5 +6 +7`. Predict the height and the root after the last insert, then run.
+3. With `t = 2`, type `+10 +20 +30 +40 -20`. Which erase case happens, and what is the root afterwards?
+4. With `t = 3`, type `+1 +2 +3 +4 +5 +6`. How many keys can a node hold, and when does the first split happen?
+5. With `t = 2`, type `+1 +2 +3 +4 +5 +6 +7 +8 +9 +10 -1 -2 -3 -4`. Predict the final tree (it is the [counterexample's](#counterexample-skipping-the-fix-before-descending) correct twin).
 
-The external-memory intuition is:
+<BTreeViz client:visible lang="en" />
 
-- higher fanout means fewer levels
-- so the number of block touches behaves like `O(log_B n)`
+<Hint title="Check 2">
+Height 2. `+4` splits the root (`[2]`), `+6` splits `[3 · 4 · 5]` (root `[2 · 4]`), and `+7` goes into `[5 · 6]`. The root is `[2 · 4]` with leaves `[1]`, `[3]`, `[5 · 6 · 7]`. The next insert would split `[5 · 6 · 7]`.
+</Hint>
 
-Rule of thumb:
+<Hint title="Check 3">
+`20` is in the root `[20]`; the left child `[10]` is minimal, the right child `[30 · 40]` has 2 keys: case 2b. The successor `30` replaces `20`, then `30` is erased from the right leaf. Root `[30]`, leaves `[10]` and `[40]`.
+</Hint>
 
-- explicit B-tree breadth / high-fanout dictionary study -> this lane
-- ordinary contest ordered-set work -> [PBDS / Order Statistics Tree](../pbds-order-statistics/) or [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- split/merge-first self-hosted work -> [Treap / Implicit Treap](../treap-implicit/)
+<Hint title="Check 4">
+With `t = 3` a node holds 2 to 5 keys. The leaf takes `1..5`; `+6` finds the root full and splits it (median `3`): root `[3]`, leaves `[1 · 2]` and `[4 · 5 · 6]`.
+</Hint>
 
-## Worked Examples
+<Hint title="Check 5">
+The 10 inserts give root `[4]`, children `[2]` and `[6 · 8]`, leaves `[1] [3] [5] [7] [9 · 10]` (height 3). The erases borrow and merge until the root shrinks: the result is the root `[6 · 8]` with leaves `[5]`, `[7]`, `[9 · 10]`, height 2.
+</Hint>
 
-### Example 1: Repo Canonical Benchmark
+## Why It Works
 
-This repo's flagship note:
+Let `t ≥ 2`. The **B-tree invariant** has four parts:
 
-- [B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/)
+1. **Order:** keys in a node are increasing; every key in child `i` is greater than key `i − 1` and less than key `i` of the node.
+2. **Shape:** an internal node with `n` keys has exactly `n + 1` children; all leaves are at the same depth.
+3. **Fill:** every node has at most `2t − 1` keys; every node except the root has at least `t − 1` keys.
+4. **Sizes:** `sz[u]` = number of keys in the subtree of `u`.
 
-The benchmark is intentionally canonical instead of judge-idiosyncratic:
+### Search Is Correct
 
-- `+ x` inserts one key
-- `? x` asks whether the key exists
+By order, a key `x` that is not in node `u` can only be in the child `i` with key `i − 1 < x <` key `i`, which is `lower_bound`. So `contains` follows one path and finds `x` if it is anywhere.
+`next_ge` and `prev_le` remember the best candidate seen on that path: the smallest key `≥ x` is either in the node at the `lower_bound` position or in the child it points to, and so on down.
+`kth` and `count_le` use part 4: the keys of `u` in sorted order are child 0, key 0, child 1, key 1, …, child `n`, so skipping a child skips exactly `sz[child]` ranks.
 
-This keeps the whole focus on:
+### Insert Keeps The Invariant
 
-- node search
-- root splitting
-- child splitting
+> Claim: whenever the insert loop is at node `u`, `u` is not full.
 
-and not on unrelated query design.
+At the root this holds because a full root is split first. When the loop is at `u` (not full) and the child `c` it wants is full, `split_child(u, i)` moves the median of `c` into `u` (which had at most `2t − 2` keys, so now at most `2t − 1`) and leaves two nodes of exactly `t − 1` keys: fill holds. Order holds because the median sits between the two halves, and the loop re-picks the child by comparing `x` with the new key. Shape holds: the two halves are at the same depth as `c` was. So the next node is not full either. At the leaf, adding `x` gives at most `2t − 1` keys.
+The tree's depth changes only when the root is split, and then **every** leaf gets one level deeper together. Sizes: every node on the path gets `+1` (the key ends up below it), and the split recomputes the two halves (`pull`); the parent's `sz` does not change, since the keys stay below it.
 
-### Example 2: Why This Is Not PBDS First
+### Erase Keeps The Invariant
 
-If the real task is:
+> Claim: whenever the erase loop is at node `u`, either `u` is the root or `u` has at least `t` keys, and the key `x` being removed is in the subtree of `u`.
 
-- online rank
-- `k`-th
-- count smaller
+So removing one key from `u`'s subtree can never take `u` below `t − 1`. The cases (CLRS 18.3):
 
-then the right route is almost never a hand-coded B-tree in this repo.
+- **Case 1**, `x` in leaf `u`: remove it; `u` keeps at least `t − 1` keys.
+- **Case 2**, `x` in internal node `u` between children `y` and `z`. **2a:** `y` has `≥ t` keys: replace `x` by its predecessor `p` (the largest key below `y`), then erase `p` from `y`, which has `≥ t` keys, so the claim holds there. **2b:** the same with `z` and the successor. **2c:** both have `t − 1` keys: merge `y`, `x`, `z` into one node of `2t − 1` keys and continue there. `u` loses one key, which is allowed because `u` had `≥ t` keys (or is the root).
+- **Case 3**, `x` not in `u`, and the child `c` to enter has `t − 1` keys: borrow from a sibling with `≥ t` keys (the sibling keeps `≥ t − 1`, `c` gets `t`), or merge `c` with a minimal sibling (the new node has `2t − 1 ≥ t` keys, `u` loses one key). Either way the next node has `≥ t` keys.
 
-That is:
+Every move keeps order (keys rotate through the separator between them) and shape (moved children stay on their level). If the root ends with 0 keys and one child, that child becomes the root: every leaf gets one level higher together.
+Sizes: every node on the path loses one key below it (`sz − 1`), and the nodes changed by a borrow or merge are recomputed.
 
-- [PBDS / Order Statistics Tree](../pbds-order-statistics/)
+### Height Is Logarithmic
 
-### Example 3: Why This Is Not Treap First
+> A B-tree with `n ≥ 1` keys and minimum degree `t` has at most $1 + \log_t \frac{n+1}{2}$ levels.
 
-If the real task is:
+Let the leaves be at depth `h` (the root is at depth 0, so there are `h + 1` levels). The root has at least 1 key, so at least 2 children if `h ≥ 1`. Each other internal node has at least `t` children. So depth `d ≥ 1` has at least $2t^{d-1}$ nodes, each with at least `t − 1` keys:
 
-- split by key
-- merge
-- mutable sequence edits
-- or persistence via path copying
+$$
+\begin{aligned}
+n &\ge 1 + (t-1)\sum_{d=1}^{h} 2t^{d-1} \\
+  &= 1 + 2(t^h - 1) = 2t^h - 1,
+\end{aligned}
+$$
 
-then the right worldview is not "multiway page splits."
+so $t^h \le \frac{n+1}{2}$ and $h \le \log_t \frac{n+1}{2}$ (CLRS Theorem 18.1). Each operation visits one node per level and does $O(t)$ work there, so the time is $O(t \log_t n)$; with binary search inside the nodes the comparisons are $O(\log_2 t \cdot \log_t n) = O(\log n)$.
 
-That is:
+### Counterexample: Skipping The Fix Before Descending
 
-- [Treap / Implicit Treap](../treap-implicit/)
-- [Persistent Treap](../persistent-treap/)
+Drop case 3: erase walks into a minimal child without borrowing or merging (the template with `== T_MIN - 1` changed to `< T_MIN - 1`). With `t = 2`, insert `1, 2, …, 10`, then erase `1, 2, 3, 4`:
 
-## Repo Starter Contract
+| version | tree after the erases | keys | height | bound $1 + \log_2 \frac{n+1}{2}$ |
+| --- | --- | --- | --- | --- |
+| correct | root `[6 · 8]`, leaves `[5]` `[7]` `[9 · 10]` | 6 | 2 | 2.81 |
+| no case 3 | root `[6]`, internal `[]` with one child `[5]`, internal `[8]` with `[7]` `[9 · 10]`, one empty leaf | 6 | 3 | 2.81 |
 
-The starter:
+What to notice: every query still answers correctly (the order and the sizes are intact), but the tree has an internal node with **0 keys** and an empty leaf, and its height breaks the bound. Repeated, the height no longer shrinks with `n`. A kit that only compares answers cannot see this; the template test checks the shape after every operation.
 
-- is an in-memory B-tree with configurable minimum degree `T`
-- supports:
-  - `contains(x)`
-  - `insert(x)`
-- treats the structure as a set, so duplicate inserts are ignored
-- leaves deletion outside the first route
+## Implementation
 
-That contract is enough for:
+| Operation | Cost | Precondition / result |
+| --- | --- | --- |
+| `contains(x)` | $O(\log n)$ comparisons | |
+| `insert(x)` | $O(t \log_t n)$ | `false` and no change if present |
+| `erase(x)` | $O(t \log_t n)$ | `false` and no change if absent |
+| `kth(k, out)` | $O(t \log_t n)$ | `k` is 1-based; `false` if `k < 1` or `k > size()` |
+| `count_le(x)` | $O(t \log_t n)$ | number of keys `≤ x` |
+| `prev_le(x, out)` / `next_ge(x, out)` | $O(\log n)$ comparisons | largest `≤ x` / smallest `≥ x`; `false` if none |
 
-- textbook B-tree search
-- top-down insertion with split-full-child
-- one canonical breadth benchmark
+Insert in pseudocode (erase is the same loop with the three cases of [Why It Works](#erase-keeps-the-invariant)):
 
-## Main Traps
+```text
+insert(x):
+    if contains(x): return false
+    if root is full: make a new root above it; split_child(new root, 0)
+    u = root
+    loop:
+        sz[u] += 1
+        i = first position with key[i] >= x
+        if u is a leaf: put x at position i; return true
+        if child i is full:
+            split_child(u, i)            # its median is now key[i] of u
+            if key[i] < x: i += 1        # x belongs right of the median
+        u = child i
+```
 
-- treating B-trees like binary trees with rotations
-- descending into a full child during insert and then needing messy repair logic
-- forgetting that the repo's starter is about the data-structure lesson, not about low-level disk buffering
-- reaching for B-trees in ordinary CP tasks just because they sound advanced
+### The Template
 
-## Reopen Paths
+The exact file from `templates/`, checked by `b-tree-ordered-set.test.cpp` against `std::set` for `t = 2, 3, 5` (all seven operations, thousands of random operation lists on small key ranges) with a full structural check after every operation (order, fill, leaf depth, sizes), then $2 \cdot 10^5$ sorted, reverse-sorted and repeated inserts, mass erasure and the height bound.
 
-- quick recall -> [B-Tree hot sheet](../../../notebook/b-tree-hot-sheet/)
-- binary balanced-tree compare note -> [Balanced BSTs For Contests](../balanced-bsts/)
-- simpler contest ordered-set route -> [PBDS / Order Statistics Tree](../pbds-order-statistics/)
-- self-hosted split/merge route -> [Treap / Implicit Treap](../treap-implicit/)
+<CodeFromFile path="templates/data-structures/b-tree-ordered-set.cpp" mark="55-81,83-121,216-234,256-294" />
 
-## References And Repo Anchors
+- **Lines 55–81, `insert`:** line 56 refuses a duplicate (so the sizes stay exact); lines 57–63 split a full root under a new root; line 66 counts `x` in every node on the path; lines 75–78 split a full child and re-pick the side of the median ([mistake 1](#common-mistakes)).
+- **Lines 83–121, `erase`:** line 88 counts the removal on the path; lines 91–95 case 1; lines 96–111 cases 2a / 2b / 2c (in 2a and 2b the loop goes on with `x` = the copied key); lines 112–113 case 3 ([mistake 2](#common-mistakes)); lines 116–119 the root shrink.
+- **Lines 216–234, `split_child`:** the upper `t − 1` keys and `t` children move to the new node `z`, the median `key[t − 1]` goes into the parent at position `i`, and `pull` recomputes both halves ([mistake 3](#common-mistakes)).
+- **Lines 256–294, `fill_child`:** borrow from the left (the moved child pointer on line 265, [mistake 4](#common-mistakes)), borrow from the right, merge with the right sibling, or, for the last child, with the left one; it returns the index of the child to enter.
+- `kth`, `count_le`, `prev_le`, `next_ge` (lines 123–184) are single root-to-leaf loops; `merge_children` (lines 236–252) adds the separator to the size (`c.sz + 1`).
 
-Reference / practice:
+### Full Solution Of The Motivating Problem
 
-- [Open Data Structures - 14.2 B-Trees](https://opendatastructures.org/ods-cpp/14_2_B_Trees.html)
-- [Introduction to Algorithms, 4th ed. TOC PDF](https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/11599/4e_toc.pdf)
+The solution copies `BTreeSet` and answers each query with one call.
 
-Repo anchors:
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.cpp" mark="301-307,311-316" />
 
-- [B-Tree hot sheet](../../../notebook/b-tree-hot-sheet/)
-- [B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/)
-- [Balanced BSTs For Contests](../balanced-bsts/)
-- [PBDS / Order Statistics Tree](../pbds-order-statistics/)
+- **Lines 301–307:** `t = 16`; reserve $(N + Q)/15 + 16$ nodes (every node but the root holds at least 15 keys, [How Far It Scales](#how-far-it-scales)), then insert the initial keys one by one. (They arrive sorted, so a bulk build would be faster: [Going Deeper](#bulk-loading-from-sorted-keys).)
+- **Lines 311–316:** `0` insert, `1` erase (both ignore duplicates / missing keys, as the statement wants), `2` `kth` with the judge's 1-based `x`, `3` `count_le`, `4` `prev_le`, `5` `next_ge`, `-1` when there is no answer.
+- On the samples it prints `10 20 30 1 2 2 10 20 20 0 0 10 10` and `-1 0 -1 -1`. The max tests ($N = Q = 5 \cdot 10^5$) take 0.06–0.19 s and about 10 MB.
+
+## Common Mistakes
+
+Each tiny test is a list of operations on `BTreeSet<int, 2>` (a 2-3-4 tree, so splits and merges happen early). Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Not re-picking the child after a split.**
+
+```cpp
+if (pool[pool[u].ch[i]].n == MAXK) split_child(u, i);   // WRONG: x may now belong right of the median
+u = pool[u].ch[i];
+```
+
+Test: `+5 +2 +1 +3 +9 +8`, then `contains(8)`. Expected `1`. Before `+8` the leaf `[3 · 5 · 9]` is split with `5` going up; `8 > 5`, but the buggy loop enters the left half and stores `8` left of the separator `5`. `contains(8)` then searches right of `5` and prints `0`; `kth(5)` prints `5` instead of `8`. Fix: `if (key[i] < x) i++` after the split.
+
+**2. Entering a minimal child on erase.**
+
+```cpp
+if (pool[a.ch[i]].n < T_MIN - 1) i = fill_child(u, i);  // WRONG: must be == T_MIN - 1
+```
+
+Test: insert `1..10`, erase `1..4`. Every answer is still right, but the tree has an internal node with 0 keys and height 3 for 6 keys ([counterexample](#counterexample-skipping-the-fix-before-descending)). Only a structural check finds it: check fill and leaf depth after every operation in the stress test.
+
+**3. Forgetting the sizes after a structural change.**
+
+```cpp
+b.sz += c.sz;                                           // WRONG in merge_children: the separator moved down too
+```
+
+Test: `+2 +7 +4 +5 -4 -5`, then `kth(2)`. Expected `7` (the set is `{2, 7}`); the merge in `-5` loses one key from `sz`, and `kth(2)` prints `-1` (the size says 1). The same happens if `split_child` does not `pull` the two halves (`kth(4)` after `+1 +2 +3 +4` prints `2`).
+
+**4. Borrowing a key without its child.**
+
+```cpp
+c.key[0] = a.key[i - 1];                                // the separator comes down...
+a.key[i - 1] = l.key[l.n - 1];                          // ...the sibling's last key goes up...
+// WRONG: forgot c.ch[0] = l.ch[l.n] for internal nodes
+```
+
+When the sibling is internal, its last child must move with its last key, or a whole subtree disappears and another one is linked twice. It only shows on trees of height 3 or more: the template test fails at once (order check), and in the kit it needs edge case 9 (6000 keys, three levels with `t = 16`).
+
+**5. 0-based ranks against a 1-based judge.**
+
+```cpp
+else if (t == 2) printf("%d\n", s.kth(x + 1, out) ? out : -1);   // WRONG: kth is already 1-based
+```
+
+Test: `3 1` / `10 20 30` / `2 1`. Expected `10`; this prints `20`, and `2 3` prints `-1` instead of `30`. The template's `kth` and the judge both count from 1, so no conversion is needed.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to B-trees.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Ordered Set (motivating) | sorted `vector`, linear scans, $O((N + Q) \cdot \lvert S \rvert)$ | 9 (listed below) |
+| B-Tree Dictionary (repo benchmark, [Easy tier](#practice-ladder)) | `vector`, linear membership scan | 5 |
+
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.gen.cpp" mark="3-15" />
+
+Small inputs have up to 7 initial keys and 25 queries on values below 42, so duplicates, missing keys and `k > |S|` are common. Max inputs have $N = Q = 5 \cdot 10^5$ in four shapes: random keys and queries, increasing inserts (every node ends minimal), building $5 \cdot 10^5$ keys and erasing all of them (merge-heavy), and keys in a range of 2000 (mostly duplicate inserts and missing erases).
+
+<CodeFromFile path="solutions/data-structures/b-trees/orderedset.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh orderedset 500` in `solutions/data-structures/b-trees` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/data-structures/b-tree-ordered-set.cpp templates/data-structures/b-tree-ordered-set.test.cpp solutions/data-structures/b-trees --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: no re-pick after a split (mistake 1) failed on edge case 4 and in the template test; merge without the separator in `sz` (mistake 3) failed on edge case 5 and in the template test; borrow without the child pointer (mistake 4) failed only on edge case 9, which was added for it (with `t = 16`, edges 1–8 never reach three levels), and at once in the template test; skipping case 3 (mistake 2) changed **no** output of the kit and was caught only by the structural check of the template test.
+
+**When a B-tree test fails,** print the tree level by level as `[keys] sz` and check the four invariants of [Why It Works](#why-it-works) after every operation, on the smallest failing input and with `t = 2`: the first operation that breaks one names the bug (order → a split or borrow, fill → case 3, sizes → a missing `pull`, leaf depth → the root split or shrink).
+
+**Edge-case checklist for B-trees:**
+
+- the empty set (`N = 0`), and queries after the last key is erased (the root becomes an empty leaf);
+- duplicate inserts and erasing missing keys (sizes must not change);
+- `k = 1`, `k = |S|`, `k > |S|`; ranks of values below the minimum and above the maximum;
+- the value bounds (`0`, $10^9$);
+- increasing and decreasing inserts (every split on the same side), erasing everything in increasing and decreasing order (borrows and merges on one side), a root split and a root shrink;
+- a tree of height 3 or more, so internal nodes borrow and merge (with `t = 16` that needs thousands of keys);
+- after every operation in the template test: the structural invariants, not only the answers.
+
+The orderedset generator covers all items; the shape checks are in `b-tree-ordered-set.test.cpp`.
+
+## Going Deeper
+
+The core above builds, proves, codes and tests the in-memory order-statistic B-tree. This layer is the reference: the insert-only
+starter, B+ trees, bulk loading, other deletion strategies, the external-memory model that B-trees were invented for, the exact link
+with red-black trees, and where B-trees sit among ordered sets.
+
+## Variants
+
+### The Insert-Only Starter
+
+`templates/data-structures/b-tree-insert-search.cpp` is the shortest correct B-tree: `vector`-based nodes, `contains` and the top-down `insert` only, no sizes. It is the first thing to write when learning (the [B-Tree Dictionary](../../../practice/ladders/data-structures/b-trees/btreedictionary/) benchmark uses it), and it has its own test against `std::set`.
+
+<CodeFromFile path="templates/data-structures/b-tree-insert-search.cpp" mark="45-62,105-120" />
+
+**Pitfall:** the `contains` call on line 51 is what keeps set semantics. The re-check `x == key[i]` after a split (line 115) only catches a key equal to the median that just moved up; without line 51, a key equal to a separator higher up would be inserted a second time in a leaf.
+
+### B+ Trees
+
+A **B+ tree** keeps every key in the leaves; internal nodes hold only copies of separators, and the leaves are linked left to right. A range query "all keys in `[l, r]`" is one search for `l` and a walk along the leaf list. Internal nodes hold no data, so more of them fit in a block and the tree is flatter. Almost every database index (MySQL InnoDB, PostgreSQL, SQLite's tables) is a B+ tree.
+**What changes:** a leaf split copies its first key up (instead of moving the median); an internal split moves the median as before; erase may leave a stale separator, which is harmless as long as it still separates.
+**Pitfall:** after erasing the smallest key of a leaf, the separator above it may no longer be a key of the set: searches must not assume a separator exists.
+
+### Bulk Loading From Sorted Keys
+
+When `n` sorted keys arrive at once (the initial $a_0 < \cdots < a_{N-1}$ of the motivating problem), build the tree bottom up in $O(n)$: cut the keys into leaves of `t − 1` to `2t − 1` keys with one separator between consecutive leaves, then build the next level from the separators the same way, until one node remains. Every level is at most half the size of the one below, so the total work is $O(n)$, against $O(n \log n)$ for `n` inserts. Databases fill leaves to about 90% so that later inserts do not split at once.
+**Pitfall:** the last leaf may get fewer than `t − 1` keys: balance the last two leaves.
+
+### Deletion Strategies
+
+The page's erase is CLRS's single top-down pass. Two common alternatives:
+
+- **Bottom-up:** delete in the leaf (after swapping an internal key with its predecessor), then repair underflow on the way back up with borrow or merge; needs the path (a stack or parent indices) but touches fewer nodes on average.
+- **Lazy deletion** (many databases): just remove the key, allow nodes to underflow, and rebuild or merge in the background. Search stays correct because order is never broken; the height bound holds only until the rebuild. In contests, "mark as deleted and rebuild when half the keys are dead" is the same idea ([counterexample](#counterexample-skipping-the-fix-before-descending) shows what is lost meanwhile).
+
+### The External-Memory Model
+
+B-trees were designed for disks (Bayer and McCreight, 1972). In the **external-memory model** (Aggarwal and Vitter, 1988) data moves between a fast memory of size `M` and a slow one in blocks of `B` items, and the cost is the number of block transfers. A B-tree with one node per block has fanout $\Theta(B)$ and height $\Theta(\log_B n)$, so a search costs $O(\log_B n)$ transfers, which is optimal for comparison-based search. A binary tree costs $O(\log_2 n)$ transfers, a factor $\log_2 B$ more (about 8 for `B = 256`).
+In RAM the "block" is a 64-byte cache line: a B-tree node of a few cache lines turns about 20 random memory accesses into about 5. That is why the template beats `std::set` (0.23 s against 0.44 s for $10^6$ random inserts and $10^6$ searches, measured on this repo's machine): the same comparisons, fewer cache misses.
+
+### 2-3-4 Trees And Red-Black Trees
+
+A B-tree with `t = 2` is a 2-3-4 tree. Every 2-3-4 tree corresponds to a red-black tree: a node with 1, 2 or 3 keys becomes a black node with 0, 1 or 2 red children (the other keys of the same node). A split is a color flip, and borrowing / merging are rotations plus recoloring; black height = B-tree height (Guibas and Sedgewick, 1978). Left-leaning red-black trees (Sedgewick, 2008) use the same correspondence with 2-3 trees. This is the cleanest way to understand red-black trees: [Balanced BSTs](../balanced-bsts/).
+
+### Order Statistics And Other Aggregates
+
+The core already keeps `sz`. Any **monoid** over the keys works the same way: the sum or the maximum of a value attached to each key is stored per subtree and recomputed by `pull` after a split, borrow or merge, and the size-based walk becomes "find the first prefix with sum `≥ s`". Keeping (key, value) pairs gives an ordered map; keeping (key, id) pairs gives a multiset with duplicates.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| learn the structure, insert and search only | the insert-only starter |
+| ordered set with erase, k-th, rank, predecessor / successor | `BTreeSet` (the template) |
+| many keys known in advance, sorted | bulk loading, then updates |
+| range scans `[l, r]` | B+ tree (leaf list) |
+| keys on disk / a database index | B+ tree with one node per block |
+| a multiset or a map | keys as pairs `(key, id)` or `(key, value)` |
+| sums / maxima over key ranges | a monoid per node, recomputed in `pull` |
+
+For situations where a B-tree is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimizations
+
+**Choosing `t`.** Measured on $10^6$ random `int` inserts and $10^6$ searches: `t = 2` 0.70 s (height 16), `t = 4` 0.38 s, `t = 8` 0.27 s, `t = 16` 0.23 s (height 5), `t = 32` 0.21 s, `t = 64` 0.20 s; `std::set` 0.44 s. Above `t = 16` the gain is small and splits move more data; 16 to 32 is a good default for 4-byte keys (a node of a few cache lines).
+
+**Search inside a node.** Binary search (`lower_bound`) costs $\log_2(2t)$ comparisons; a linear scan costs up to `2t` but is branch-predictable and can use SIMD. For `t ≤ 16` both are fine.
+
+**Memory.** Reserve the pool ($n/(t-1) + 1$ nodes), reuse freed nodes (`free_ids`), and keep child indices as `int` (4 bytes) rather than pointers (8). For keys larger than a few words, store them elsewhere and keep indices in the node.
+
+**Duplicates.** Store `(value, unique id)` pairs: `count_le` becomes "pairs `< (x + 1, 0)`", erasing one copy erases one pair.
+
+**When the judge gives sorted initial keys,** bulk-load them ([above](#bulk-loading-from-sorted-keys)); the motivating problem is fast enough with plain inserts.
+
+## Connections And History
+
+- **Binary balanced trees.** AVL, red-black, treaps, splay trees and skip lists keep one key per node (or per tower) and rebalance with rotations or randomness. A 2-3-4 tree *is* a red-black tree in disguise ([above](#2-3-4-trees-and-red-black-trees)); [Balanced BSTs](../balanced-bsts/), [Splay Tree](../splay-tree/) and [Skip Lists](../skip-lists/) are the binary and randomized relatives. In contests, `std::set` (a red-black tree) and [PBDS](../pbds-order-statistics/) are the usual tools; a hand-written B-tree is for learning, for speed on huge sets, or where no library is allowed.
+- **Sqrt decomposition.** A list of sorted blocks of size about $\sqrt{n}$ with occasional rebuilding ([Sqrt Decomposition](../sqrt-decomposition/)) is a two-level B-tree with fanout $\sqrt{n}$: $O(\sqrt{n})$ per operation instead of $O(\log n)$, but simpler.
+- **Integer structures.** For integer keys in $[0, U)$, [X-fast / Y-fast tries](../x-fast-y-fast-tries/) and the van Emde Boas tree beat comparison-based trees ($O(\log \log U)$); the 64-ary "fast set" there is a B-tree on bits.
+- **Treaps.** An [implicit treap](../treap-implicit/) splits and merges whole sequences by position; a B-tree splits and merges nodes to keep a size rule. Both are "split and merge", at different levels.
+- **History.** R. Bayer and E. McCreight, *Organization and Maintenance of Large Ordered Indexes* (Acta Informatica 1, 1972), invented B-trees at Boeing Research Labs; the "B" was never explained. D. Comer's survey *The Ubiquitous B-Tree* (ACM Computing Surveys, 1979) describes B+ trees and their use in databases. Guibas and Sedgewick (1978) derived red-black trees from 2-3-4 trees. Aggarwal and Vitter (1988) defined the external-memory model and proved the $\Theta(\log_B n)$ search bound. CLRS chapter 18 gives the minimum-degree formulation and the single-pass insert and delete used here.
+
+## Check Yourself
+
+1. With `t = 3`, what is the largest and the smallest number of keys in a non-root node, and the maximum height (levels) of a B-tree with 100 keys?
+
+<Hint title="Answer">
+2 to 5 keys. Height at most $1 + \log_3 \frac{101}{2} = 1 + 3.57$, so 4 levels ($2 \cdot 3^3 - 1 = 53 \le 100$ allows depth 3; $2 \cdot 3^4 - 1 = 161 > 100$ does not allow depth 4).
+</Hint>
+
+2. (Find the bug.) This split is used in `insert`. What goes wrong?
+
+```cpp
+void split_child(int u, int i) {
+    int y = pool[u].ch[i];
+    Node& a = pool[u];
+    Node& b = pool[y];
+    int z = new_node(b.leaf);     // pushes into pool
+    Node& c = pool[z];
+    ...
+}
+```
+
+<Hint title="Answer">
+`new_node` may call `pool.emplace_back()`, which can reallocate the vector, so the references `a` and `b` taken before it dangle: writes through them go to freed memory (AddressSanitizer reports a heap-use-after-free). Allocate first, then take references (template lines 217–221).
+</Hint>
+
+3. (Is the invariant still valid?) Someone changes `split_child` to keep `t` keys on the left and `t − 2` on the right (the key at index `t` goes up). Is the result still a B-tree?
+
+<Hint title="Answer">
+No: the right half has `t − 2` keys, below the minimum `t − 1` (for `t = 2` it is an empty node). Order is fine (the moved key still separates the halves), but fill is broken, and an erase that later enters that node assumes it can borrow or merge with a sibling of normal size. Only the median gives two halves of exactly `t − 1`.
+</Hint>
+
+4. Insert `1, 2, …, 2t − 1` into an empty tree, then insert `2t`. How many nodes are there, and what is the root?
+
+<Hint title="Answer">
+The first `2t − 1` keys fill the root leaf. `insert(2t)` splits it first: root `[t]`, leaves `[1 .. t − 1]` and `[t + 1 .. 2t − 1]`, then `2t` joins the right leaf. 3 nodes, root key `t`.
+</Hint>
+
+5. (Going Deeper) Why does a B-tree with `t = 16` beat `std::set` on $10^6$ random keys although both do about 20 comparisons per search?
+
+<Hint title="Answer">
+`std::set` follows about 20–40 pointers to separate heap nodes, each a likely cache miss; the B-tree visits 5 nodes of 264 bytes, each a few consecutive cache lines, so about 5 misses ([External-Memory Model](#the-external-memory-model)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say "B-tree" (and which operation) or name the better tool.
+
+   - (a) $5 \cdot 10^5$ operations on a set of integers up to $10^9$: insert, erase, the `k`-th smallest, the number of elements `≤ x`.
+   - (b) An array of $2 \cdot 10^5$ letters; cut a range and paste it at the end, many times.
+   - (c) Values from 1 to $10^6$, a multiset with insert and "remove the `k`-th smallest", memory limit 28 MB.
+   - (d) Store $10^9$ records on disk and look one up by key with few disk reads.
+   - (e) For each query, the number of stored intervals that contain a point.
+   - (f) Integers below $2^{24}$, $10^7$ initial keys, insert / erase / predecessor / successor, as fast as possible.
+
+<Hint title="Answer">
+(a) B-tree with sizes (`insert`, `erase`, `kth`, `count_le`), or PBDS. (b) a trap: positions shift, use an implicit treap. (c) a Fenwick tree over the values (with descent for k-th) is the intended tool: 4 MB; a B-tree also fits (about 12 bytes per key). (d) a B+ tree, one node per disk block: this is what B-trees were made for. (e) a trap: an interval tree or an offline sweep. (f) a bounded universe: the 64-ary bitset tree or van Emde Boas ([X-fast / Y-fast Tries](../x-fast-y-fast-tries/)); a B-tree with bulk loading also passes.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating; tiers for CSES and Library Checker are by feel. B-trees are rarely the intended solution of a contest problem: every problem below is an ordered-set problem that a B-tree solves, so the ladder trains writing and trusting the structure. No VNOI Wiki article covers B-trees, so there is no VNOJ problem here.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Ordered Set', url: 'https://judge.yosupo.jp/problem/ordered_set', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Repo benchmark', name: 'B-Tree Dictionary', url: '../../../practice/ladders/data-structures/b-trees/btreedictionary/', note: 'insert and search only: the insert-only starter (Variants)' },
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'keys = positions 1..n: kth, then erase' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Josephus Problem II', url: 'https://cses.fi/problemset/task/2163', note: 'kth with a moving 1-based rank, then erase' },
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'multiset as (salary, id) pairs; count in [a, b] = two count_le calls' },
+		{ judge: 'CSES', name: 'Sliding Median', url: 'https://cses.fi/problemset/task/1076', note: 'window as (value, index) pairs; the median is kth((k + 1) / 2)' },
+		{ judge: 'Codeforces', name: '1354D - Multiset', url: 'https://codeforces.com/problemset/problem/1354/D', rating: 1900, note: '28 MB memory: count the bytes per key (How Far It Scales); a Fenwick tree is the intended tool' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: 'Predecessor Problem', url: 'https://judge.yosupo.jp/problem/predecessor_problem', note: 'N up to 1e7 initial keys: bulk loading (Variants); compare with the 64-ary tree of X-fast / Y-fast Tries' },
+	]}
+/>
+
+For *List Removals*:
+
+<Hint n={1}>
+Insert the positions `1..n` as keys. "Remove the element at position `p`" is "remove the `p`-th smallest remaining key": `kth(p)`, print `a[key]`, then `erase(key)`.
+</Hint>
+
+For *Josephus Problem II*:
+
+<Hint n={1}>
+Keep the children still in the circle as keys `1..n`. The first removed child has rank `k mod n + 1`. If the last removed child had rank `r` (1-based) among `m` children, the next one has rank `(r − 1 + k) mod (m − 1) + 1` among the remaining `m − 1`.
+</Hint>
+
+For *Salary Queries*:
+
+<Hint n={1}>
+Salaries repeat, so store pairs `(salary, employee)`. The answer for `[a, b]` is the number of pairs `< (b + 1, 0)` minus the number `< (a, 0)`; a change of salary is one erase and one insert.
+</Hint>
+
+For *Sliding Median*:
+
+<Hint n={1}>
+Keep the window as pairs `(value, index)`; each step erases one pair and inserts one. The median is `kth((k + 1) / 2)`.
+</Hint>
+
+For *Multiset*:
+
+<Hint n={1}>
+The memory limit is the point: $10^6$ keys in `BTreeSet<int, 16>` need about 12–18 MB, which fits, but `std::multiset` (about 40 bytes per key) does not. Values are at most `n`, so a Fenwick tree over the values with a binary-lifting k-th needs only 4 MB.
+</Hint>
+
+For *Predecessor Problem*:
+
+<Hint n={1}>
+The initial keys come as a 0/1 string, already sorted: build the leaves directly (bulk loading) instead of $10^7$ inserts. With `t = 16` that is about 470 000 nodes of 264 bytes, about 124 MB.
+</Hint>
+
+<Hint n={2}>
+The intended structure is a 64-ary tree of bitsets (four levels for $N \le 2^{24}$), described on [X-fast / Y-fast Tries](../x-fast-y-fast-tries/): it is a B-tree whose nodes are 64-bit words.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="B-trees: contest checklist">
+
+**Key takeaways:**
+
+- Nodes hold `t − 1` to `2t − 1` sorted keys (the root fewer); child `i` lies between keys `i − 1` and `i`; all leaves at one depth.
+- Insert splits every full child **before** entering it; erase fixes every minimal child (borrow or merge) **before** entering it; one pass, no repair upward.
+- The tree grows and shrinks only at the root; height ≤ $1 + \log_t \frac{n+1}{2}$.
+- `sz` per node gives `kth` and `count_le`.
+
+**Recognition cues:** "insert / erase / k-th / count `≤ x` / predecessor" with no library, huge sets where cache misses matter, "disk blocks", "database index".
+
+**Core to know by heart:**
+
+```cpp
+if (pool[pool[u].ch[i]].n == MAXK) {   // insert: never enter a full child
+    split_child(u, i);
+    if (pool[u].key[i] < x) i++;
+}
+if (pool[a.ch[i]].n == T_MIN - 1)      // erase: never enter a minimal child
+    i = fill_child(u, i);
+```
+
+**Before submitting:**
+
+- re-pick the child after a split ([mistake 1](#common-mistakes)); fix minimal children before entering ([mistake 2](#common-mistakes));
+- `pull` after split / borrow, `+1` for the separator in a merge ([mistake 3](#common-mistakes)); move child pointers with borrowed keys ([mistake 4](#common-mistakes));
+- 1-based `kth` ([mistake 5](#common-mistakes)); allocate before taking references into the pool; run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** height 5 for $10^6$ keys at `t = 16`; $O(t \log_t n)$ per operation; 264-byte nodes, at most $1 + n/15$ of them (17.6 MB for $10^6$ keys).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; the sorted vector and its $O(n)$ updates.
+2. (10 min) On the board: a 2-3-4 tree, its four invariants, search by separators.
+3. (10 min) Insert `10..90` with the visualizer; students predict each split (worked example parts 1–3).
+4. (15 min) Erase: cases 1, 2a/2b/2c and 3 with the visualizer (parts 4–7); ask "why fix the child before entering it?"
+5. (5 min) The height bound $n \ge 2t^h - 1$.
+
+**Homework:** Ordered Set (with the template), List Removals.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The template line by line; sizes and `kth`.
+7. (15 min) The counterexample (no case 3): every answer right, the tree broken; why the stress test needs a structural check.
+8. (10 min) External memory and cache lines; 2-3-4 trees as red-black trees.
+9. (5 min) Inject mistake 1 and run the kit live.
+
+**Homework:** Josephus Problem II, Salary Queries, Sliding Median; strong students Predecessor Problem with bulk loading.
+
+**Board example:** `t = 2`, insert `10, 20, …, 90`, erase `40, 10, 80, 20, 60` (the worked example).
+
+**Questions to ask:** "Why is the parent never full when its child splits?" "Why does a B-tree grow at the root and not at the leaves?" "What does a borrow have in common with a rotation?"
+
+**Typical mistakes:** Common Mistakes 1 (wrong child after a split), 2 (invisible without a structural check), 3 (sizes), 4 (only on trees of height ≥ 3), 5 (rank base).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms* (CLRS), chapter 18 *B-Trees* ([table of contents, 4th ed.](https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/11599/4e_toc.pdf)): the minimum-degree definition, Theorem 18.1 (height), `B-TREE-SPLIT-CHILD`, `B-TREE-INSERT-NONFULL` and the deletion cases 1, 2a–2c, 3a–3b used on this page.
+- P. Morin, [Open Data Structures, §14.2 B-Trees](https://opendatastructures.org/ods-cpp/14_2_B_Trees.html): the external-memory model, B-trees with parameter `B`, split / merge / borrow, amortized analysis.
+- R. Bayer, E. McCreight, *Organization and Maintenance of Large Ordered Indexes*, Acta Informatica 1 (1972): the original paper.
+- D. Comer, *The Ubiquitous B-Tree*, ACM Computing Surveys 11 (1979): B+ trees, variants and their use in databases.
+- L. J. Guibas, R. Sedgewick, *A Dichromatic Framework for Balanced Trees*, FOCS 1978: red-black trees from 2-3-4 trees.
+- [Library Checker: Ordered Set](https://judge.yosupo.jp/problem/ordered_set) (problem statement in the [official repository](https://github.com/yosupo06/library-checker-problems/tree/master/data_structure/ordered_set)).
+
+**Repo anchors:**
+
+- Templates: [b-tree-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/b-tree-ordered-set.cpp) (+ `.test.cpp`), [b-tree-insert-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/b-tree-insert-search.cpp) (+ `.test.cpp`)
+- [Ordered Set note](../../../practice/ladders/data-structures/b-trees/orderedset/), [B-Tree Dictionary note](../../../practice/ladders/data-structures/b-trees/btreedictionary/), [B-Trees ladder](../../../practice/ladders/data-structures/b-trees/)
+- [B-Tree hot sheet](../../../notebook/b-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [X-fast / Y-fast Tries](../x-fast-y-fast-tries/) (ordered sets of integers beyond comparisons, and van Emde Boas), [Balanced BSTs](../balanced-bsts/) (red-black trees through 2-3-4 trees), [Skip Lists](../skip-lists/) (the randomized relative).
