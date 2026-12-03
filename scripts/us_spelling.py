@@ -10,6 +10,7 @@ Left unchanged on purpose:
   so it is converted);
 - the text of a markdown link to an external site (a problem or book title keeps its official spelling);
 - path-like tokens (anything joined to a `/`), `#include` lines and import paths;
+- the official names in PROPER_NAMES below;
 - `data/` (external names and verbatim quotes; the generated catalogs there are rebuilt by
   scripts/generate_problem_catalog.py).
 
@@ -76,8 +77,17 @@ MAP.update({
 })
 MAP.pop("analyses_verb")  # "analyses" is also the plural noun of "analysis"; leave it
 
+# Official names of problems and resources keep their own spelling. Add a name here when a problem title
+# uses a British spelling (the catalogs list every problem title, so a changed title shows up in their diff).
+PROPER_NAMES = [
+    "Travelling Salesperson 2D",  # Kattis tsp
+    "Travelling Salesman and Special Numbers",  # Codeforces 914C
+    "ABC406 G Travelling Salesman Problem",  # AtCoder
+]
+
 WORD = re.compile(r"[A-Za-z]+")
 PROTECT = [
+    re.compile("|".join(re.escape(n) for n in PROPER_NAMES)),
     re.compile(r"https?://[^\s)\]\"'<>`]+"),                         # URLs
     re.compile(r"\[[^\]\n]*\]\(https?://[^)\s]+\)"),                  # external link text + URL
     re.compile(r"(?<=\]\()[^)#\s]+"),                                 # relative link path (before #)

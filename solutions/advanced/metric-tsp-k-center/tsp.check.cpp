@@ -1,4 +1,4 @@
-// Checker for Kattis Traveling Salesperson 2D: ./check <in> <sol-out> <brute-out>; exit 0 = accepted.
+// Checker for Kattis Travelling Salesperson 2D: ./check <in> <sol-out> <brute-out>; exit 0 = accepted.
 // The output must be a permutation of 0..N-1 (N lines). Its exact Euclidean tour length L must satisfy
 // L <= 2 OPT (OPT = the length of the brute force's optimal tour) when the brute output is given, and
 // L <= 2 MST otherwise (max tests): the guarantee of MST doubling, which 2-opt can only improve.

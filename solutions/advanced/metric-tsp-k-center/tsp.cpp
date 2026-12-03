@@ -1,4 +1,4 @@
-// Problem: Traveling Salesperson 2D
+// Problem: Travelling Salesperson 2D
 // Judge: Kattis (scored: 0.02^x per test, x = (Val - Opt) / (Naive - Opt), Naive = nearest-neighbor greedy)
 // Source URL: https://open.kattis.com/problems/tsp
 // Topic: advanced, metric TSP approximation (MST doubling with shortcuts, then 2-opt)

@@ -1,4 +1,4 @@
-// Brute force for Kattis Traveling Salesperson 2D on small inputs: Held-Karp bitmask DP over exact Euclidean
+// Brute force for Kattis Travelling Salesperson 2D on small inputs: Held-Karp bitmask DP over exact Euclidean
 // distances, O(2^N N^2), prints an optimal tour starting at 0. Only for N <= 12 (the generator's small and edge
 // cases); the checker uses its length as OPT.
 #include <cmath>
