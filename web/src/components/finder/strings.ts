@@ -13,6 +13,7 @@ export interface Strings {
 	difficulty: string;
 	source: string;
 	bucket: string;
+	year: string;
 	sort: string;
 	size: string;
 	all: string;
@@ -38,6 +39,13 @@ export interface Strings {
 	savedLocal: string;
 	noStorage: string;
 	opensNewTab: string;
+	statAvg: string;
+	statAvgTitle: string;
+	statSolved: string;
+	statSolvedTitle: string;
+	noTopic: string;
+	noTopicTitle: string;
+	contestError: string;
 	topicCard: {
 		label: string;
 		counts: string;
@@ -76,11 +84,12 @@ const en: Strings = {
 	difficulty: 'Difficulty',
 	source: 'Source',
 	bucket: 'Practice set',
+	year: 'Contest year',
 	sort: 'Sort',
 	size: 'Per session',
 	all: 'All',
-	kinds: { repo: 'Repo notes (with solution)', external: 'External practice' },
-	kindsOne: { repo: 'Repo note', external: 'External' },
+	kinds: { repo: 'Repo notes (with solution)', external: 'External practice', contest: 'Official contest tasks' },
+	kindsOne: { repo: 'Repo note', external: 'External', contest: 'Official contest' },
 	statusFilter: { new: 'Not marked yet', logged: 'Anything I marked' },
 	statuses: { todo: 'To do', attempted: 'Attempted', solved: 'Solved', reviewed: 'Reviewed' },
 	mark: 'Mark…',
@@ -103,11 +112,21 @@ const en: Strings = {
 		judge: 'Judge',
 		code: 'Code',
 		problem: 'Problem',
+		statement: 'Statement',
+		solution: 'Official solution',
+		archive: 'Contest archive',
 	},
 	progress: '{solved} solved · {reviewed} reviewed · {total} problems',
 	savedLocal: 'Your status marks are saved in this browser only.',
 	noStorage: 'This browser blocks storage, so status marks will be lost when you leave.',
 	opensNewTab: '(opens on an external site)',
+	statAvg: 'avg. score {avg}',
+	statAvgTitle: 'Average score of all contestants on this task (100 = everyone solved it)',
+	statSolved: '{solved}/{teams} teams solved',
+	statSolvedTitle: 'Teams that solved this problem in the contest, out of all teams',
+	noTopic: 'no topic mapped yet',
+	noTopicTitle: 'Topics are added only from an official solution or another trusted source; this task has none yet.',
+	contestError: 'Could not load the official contest tasks; the other problems are shown.',
 	topicCard: {
 		label: 'Topic',
 		counts: '{r} repo notes · {x} external problems',
@@ -179,11 +198,12 @@ const vi: Strings = {
 	difficulty: 'Độ khó',
 	source: 'Nguồn',
 	bucket: 'Nhóm bài',
+	year: 'Năm thi',
 	sort: 'Sắp xếp',
 	size: 'Số bài mỗi lượt',
 	all: 'Tất cả',
-	kinds: { repo: 'Bài ghi chú (có lời giải)', external: 'Bài luyện thêm' },
-	kindsOne: { repo: 'Bài ghi chú', external: 'Luyện thêm' },
+	kinds: { repo: 'Bài ghi chú (có lời giải)', external: 'Bài luyện thêm', contest: 'Bài từ kỳ thi chính thức' },
+	kindsOne: { repo: 'Bài ghi chú', external: 'Luyện thêm', contest: 'Kỳ thi chính thức' },
 	statusFilter: { new: 'Chưa đánh dấu', logged: 'Đã đánh dấu (mọi loại)' },
 	statuses: { todo: 'Cần làm', attempted: 'Đang làm', solved: 'Đã giải', reviewed: 'Đã ôn' },
 	mark: 'Đánh dấu…',
@@ -206,11 +226,21 @@ const vi: Strings = {
 		judge: 'Đề bài',
 		code: 'Code',
 		problem: 'Đề bài',
+		statement: 'Đề gốc',
+		solution: 'Lời giải chính thức',
+		archive: 'Kho đề kỳ thi',
 	},
 	progress: 'Đã giải {solved} · đã ôn {reviewed} · tổng {total} bài',
 	savedLocal: 'Trạng thái bạn đánh dấu chỉ được lưu trên trình duyệt này.',
 	noStorage: 'Trình duyệt đang chặn bộ nhớ cục bộ nên trạng thái sẽ mất khi bạn rời trang.',
 	opensNewTab: '(mở trang bên ngoài)',
+	statAvg: 'điểm TB {avg}',
+	statAvgTitle: 'Điểm trung bình của mọi thí sinh ở bài này (100 = ai cũng giải được)',
+	statSolved: '{solved}/{teams} đội giải được',
+	statSolvedTitle: 'Số đội giải được bài trong kỳ thi, trên tổng số đội',
+	noTopic: 'chưa gán chủ đề',
+	noTopicTitle: 'Chủ đề chỉ được gán theo lời giải chính thức hoặc một nguồn tin cậy khác; bài này chưa có.',
+	contestError: 'Không tải được các bài từ kỳ thi chính thức; các bài khác vẫn hiện bình thường.',
 	topicCard: {
 		label: 'Chủ đề',
 		counts: '{r} bài ghi chú · {x} bài luyện thêm',

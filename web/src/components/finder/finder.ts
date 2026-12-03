@@ -4,11 +4,12 @@
  */
 
 export type Lang = 'en' | 'vi';
-export type Kind = 'repo' | 'external';
+export type Kind = 'repo' | 'external' | 'contest';
+export const KINDS: Kind[] = ['repo', 'external', 'contest'];
 export type Status = 'todo' | 'attempted' | 'solved' | 'reviewed';
 export type StatusFilter = '' | 'new' | 'logged' | Status;
 export type SortKey = 'queue' | 'difficulty' | 'topic' | 'source' | 'random';
-export type LinkKey = 'note' | 'tutorial' | 'ladder' | 'judge' | 'code' | 'problem';
+export type LinkKey = 'note' | 'tutorial' | 'ladder' | 'judge' | 'code' | 'problem' | 'statement' | 'solution' | 'archive';
 
 export const STATUSES: Status[] = ['todo', 'attempted', 'solved', 'reviewed'];
 export const DIFFICULTIES = ['easy', 'easy-medium', 'medium', 'medium-hard', 'hard', 'very-hard', 'theory'] as const;
@@ -93,6 +94,10 @@ export interface Item {
 	href: string;
 	links: Link[];
 	search: string;
+	/** Official contest tasks only: the contest year (season), topic labels parallel to `slugs`, difficulty signal. */
+	year?: number;
+	topics?: string[];
+	stat?: ContestStat;
 }
 
 export interface FinderState {
@@ -104,6 +109,7 @@ export interface FinderState {
 	difficulty: string;
 	source: string;
 	bucket: string;
+	year: string;
 	sort: SortKey;
 	size: string;
 	seed: number;
@@ -120,6 +126,7 @@ export const DEFAULT_STATE: FinderState = {
 	difficulty: '',
 	source: '',
 	bucket: '',
+	year: '',
 	sort: 'queue',
 	size: '10',
 	seed: 1,
@@ -264,8 +271,151 @@ export function normalizeExternal(row: ExternalRow): Item {
 	};
 }
 
-export function buildItems(repo: RepoRow[], external: ExternalRow[], base: string, lang: Lang): Item[] {
-	return [...repo.map((r) => normalizeRepo(r, base, lang)), ...external.map((r) => normalizeExternal(r))];
+// ------------------------------------------------------------------ official contests
+
+/**
+ * The official contest archives (data/contests/<key>.json). Kept here, not imported from src/lib/contests.ts, so the
+ * Finder bundle does not pull every archive and the USACO index in eagerly; a test checks it matches SERIES there.
+ * USACO is not listed: its problems already reach the Finder through the curated external catalog.
+ */
+export const CONTEST_SERIES = [
+	{ key: 'ioi', short: 'IOI', name: 'International Olympiad in Informatics', page: 'contests/ioi' },
+	{ key: 'apio', short: 'APIO', name: 'Asia-Pacific Informatics Olympiad', page: 'contests/apio' },
+	{ key: 'apc', short: 'ICPC APC', name: 'ICPC Asia Pacific Championship', page: 'contests/icpc-apc' },
+	{ key: 'icpc-wf', short: 'ICPC WF', name: 'ICPC World Finals', page: 'contests/icpc-world-finals' },
+] as const;
+
+/** ioi-average: average score of all contestants (0-100); teams-solved: teams that solved it out of all teams. */
+export interface ContestStat {
+	avg?: number;
+	solved?: number;
+	teams?: number;
+}
+
+/** The parts of data/contests/<key>.json the Finder reads (see ContestData in src/lib/contests.ts). */
+export interface ContestFile {
+	editions: { year: number; season?: number; rounds: { id: string; label: string }[] }[];
+	problems: {
+		id: string;
+		year: number;
+		round: string;
+		number: number | string;
+		letter?: string;
+		name: string;
+		links: { judge?: string; statement?: string; solution?: string };
+		difficulty?: Record<string, number>;
+		topics: { slug: string }[];
+	}[];
+}
+
+/** One official contest task, flattened and trimmed for the Finder. */
+export interface ContestRow {
+	id: string;
+	series: string;
+	short: string;
+	seriesName: string;
+	page: string;
+	/** The year in the contest's name (ICPC WF 2023 was held in 2024). */
+	year: number;
+	/** Round label when the contest has several (IOI Day 1 / Day 2), else ''. */
+	round: string;
+	/** Task letter (ICPC) or number. */
+	num: string;
+	name: string;
+	judge?: string;
+	statement?: string;
+	solution?: string;
+	topics: string[];
+	stat?: ContestStat;
+}
+
+export function flattenContest(series: (typeof CONTEST_SERIES)[number], file: ContestFile): ContestRow[] {
+	return file.problems.map((p) => {
+		const ed = file.editions.find((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
+		const round = ed && ed.rounds.length > 1 ? (ed.rounds.find((r) => r.id === p.round)?.label ?? '') : '';
+		const d = p.difficulty;
+		const stat = d && typeof d.avg === 'number' ? { avg: d.avg } : d && typeof d.solved === 'number' ? { solved: d.solved, teams: d.teams } : undefined;
+		return {
+			id: p.id,
+			series: series.key,
+			short: series.short,
+			seriesName: series.name,
+			page: series.page,
+			year: ed?.season ?? p.year,
+			round,
+			num: String(p.letter ?? p.number),
+			name: p.name,
+			judge: p.links.judge,
+			statement: p.links.statement,
+			solution: p.links.solution,
+			topics: p.topics.map((t) => t.slug),
+			...(stat ? { stat } : {}),
+		};
+	});
+}
+
+function titleCase(slug: string): string {
+	return slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * A task with topics counts for each of them, like a note with secondary tags; its area is that of its first topic.
+ * A task without topics gets no area and no topic, so area and topic filters (and the topic queues) never show it;
+ * it is still found by name, series, year and source.
+ */
+export function normalizeContest(row: ContestRow, base: string, lang: Lang, labels: Map<string, string> = new Map()): Item {
+	const slug = row.topics[0] ?? '';
+	const topics = row.topics.map((s) => labels.get(s) ?? titleCase(s.split('/').pop() ?? s));
+	const archive = docHref(row.page, base, lang);
+	const round = lang === 'vi' ? row.round.replace(/^Day /, 'Ngày ') : row.round;
+	const source = [`${row.short} ${row.year}`, round].filter(Boolean).join(' ');
+	return {
+		id: `c:${row.id}`,
+		kind: 'contest',
+		title: row.name,
+		area: slug ? slug.split('/')[0] : '',
+		slug,
+		slugs: [...row.topics],
+		topic: topics[0] ?? '',
+		difficulty: '',
+		source,
+		sourceGroup: row.short,
+		bucket: '',
+		bucketGroup: '',
+		why: '',
+		tags: [],
+		href: row.judge ?? row.statement ?? archive,
+		links: [
+			...link('judge', row.judge, true),
+			...link('statement', row.statement, true),
+			...link('solution', row.solution, true),
+			...link('archive', archive && `${archive}#${row.id}`, false),
+		],
+		search: buildSearch([
+			row.name,
+			row.short,
+			row.seriesName,
+			String(row.year),
+			row.round,
+			round,
+			`${row.short} ${row.year}`,
+			row.num,
+			'official contest',
+			...row.topics,
+			...topics,
+		]),
+		year: row.year,
+		topics,
+		...(row.stat ? { stat: row.stat } : {}),
+	};
+}
+
+export function buildItems(repo: RepoRow[], external: ExternalRow[], base: string, lang: Lang, contest: ContestRow[] = []): Item[] {
+	const items = [...repo.map((r) => normalizeRepo(r, base, lang)), ...external.map((r) => normalizeExternal(r))];
+	// Contest tasks name their topics by the labels the notes and external problems already use.
+	const labels = new Map<string, string>();
+	for (const i of items) if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
+	return [...items, ...contest.map((r) => normalizeContest(r, base, lang, labels))];
 }
 
 // ------------------------------------------------------------------ filter + sort
@@ -290,6 +440,7 @@ export function matches(item: Item, state: FinderState, log: StatusLog, terms = 
 	if (state.difficulty && item.difficulty !== state.difficulty) return false;
 	if (state.source && item.sourceGroup !== state.source) return false;
 	if (state.bucket && item.bucketGroup !== state.bucket) return false;
+	if (state.year && String(item.year ?? '') !== state.year) return false;
 	if (!matchStatus(state.status, statusOf(item, log))) return false;
 	return terms.every((t) => item.search.includes(t));
 }
@@ -311,7 +462,9 @@ export function difficultyRank(d: string): number {
 }
 
 function bucketRank(item: Item): number {
-	// Repo notes are worked examples: queue them with the core set.
+	// Repo notes are worked examples: queue them with the core set. Official contest tasks are full-strength
+	// contest problems with no practice set: they come after every set, "other" included.
+	if (item.kind === 'contest') return MAIN_BUCKETS.length + 1;
 	return item.kind === 'repo' ? rank(MAIN_BUCKETS, 'core') : rank(MAIN_BUCKETS, item.bucketGroup);
 }
 
@@ -334,7 +487,8 @@ export function sortItems(items: Item[], state: FinderState, log: StatusLog): It
 		rank(QUEUE_STATUS, statusOf(a, log)) - rank(QUEUE_STATUS, statusOf(b, log)) ||
 		bucketRank(a) - bucketRank(b) ||
 		difficultyRank(a.difficulty) - difficultyRank(b.difficulty) ||
-		(a.kind === b.kind ? 0 : a.kind === 'repo' ? -1 : 1) ||
+		rank(KINDS, a.kind) - rank(KINDS, b.kind) ||
+		(b.year ?? 0) - (a.year ?? 0) ||
 		byTopic(a, b);
 	const cmp: Record<SortKey, (a: Item, b: Item) => number> = {
 		queue,
@@ -443,6 +597,13 @@ export function difficultyOptions(items: Item[]): Option[] {
 		.sort((a, b) => difficultyRank(a.value) - difficultyRank(b.value) || a.value.localeCompare(b.value));
 }
 
+/** Contest years, newest first (only official contest tasks carry a year). */
+export function yearOptions(items: Item[]): Option[] {
+	return [...countBy(items, (i) => (i.year ? String(i.year) : ''))]
+		.map(([value, count]) => ({ value, count, label: value }))
+		.sort((a, b) => Number(b.value) - Number(a.value));
+}
+
 export function bucketOptions(items: Item[]): Option[] {
 	const counts = countBy(items, (i) => i.bucketGroup);
 	const order = [...MAIN_BUCKETS, 'other'] as string[];
@@ -463,7 +624,7 @@ const PRESET_FILTERS: Record<PresetName, Partial<FinderState>> = {
 	challenge: { kind: 'external', bucket: 'challenge' },
 };
 
-const FILTER_KEYS = ['q', 'kind', 'status', 'area', 'topic', 'difficulty', 'source', 'bucket'] as const;
+const FILTER_KEYS = ['q', 'kind', 'status', 'area', 'topic', 'difficulty', 'source', 'bucket', 'year'] as const;
 
 /** A preset clears every filter, then sets its own; sort and session size are kept. */
 export function applyPreset(name: PresetName, current: FinderState): FinderState {
@@ -534,13 +695,14 @@ export function stateFromParams(params: URLSearchParams): FinderState {
 	};
 	return {
 		q: params.get('q') ?? '',
-		kind: pick('kind', ['', 'repo', 'external'] as const, ''),
+		kind: pick('kind', ['', ...KINDS] as const, ''),
 		status: pick('status', ['', 'new', 'logged', ...STATUSES] as const, ''),
 		area: params.get('area') ?? '',
 		topic: params.get('topic') ?? '',
 		difficulty: params.get('difficulty') ?? '',
 		source: params.get('source') ?? '',
 		bucket: params.get('bucket') ?? '',
+		year: /^\d{4}$/.test(params.get('year') ?? '') ? params.get('year')! : '',
 		sort: pick('sort', SORTS, 'queue'),
 		size: pick('size', SIZES, '10'),
 		seed: Number.parseInt(params.get('seed') ?? '', 10) || 1,

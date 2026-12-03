@@ -4,28 +4,35 @@ import externalData from '../../../../data/external-problem-catalog.json';
 import topicData from '../../../../data/topic-catalog.json';
 import {
 	DEFAULT_STATE,
+	CONTEST_SERIES,
 	activeFilterCount,
 	activePreset,
+	areaOptions,
 	applyPreset,
 	buildItems,
 	clearFilters,
 	docHref,
 	filterAndSort,
 	logCounts,
+	normalizeContest,
 	normalizeDifficulty,
 	parseLog,
 	presetCount,
 	setStatus,
 	sizeLimit,
 	sourceGroup,
+	sourceOptions,
 	stateFromParams,
 	stateToParams,
 	topicOptions,
+	yearOptions,
 	type ExternalRow,
 	type FinderState,
 	type RepoRow,
 	type TopicCard,
 } from './finder';
+import { CONTEST_ROWS } from './contest-data';
+import { SERIES } from '../../lib/contests';
 
 const BASE = '/competitive-programming-cpp';
 const repo = repoData as RepoRow[];
@@ -193,5 +200,95 @@ describe('URL state', () => {
 		expect(s.sort).toBe('queue');
 		expect(s.size).toBe('10');
 		expect(s.status).toBe('');
+	});
+});
+
+describe('official contest tasks', () => {
+	const all = buildItems(repo, external, BASE, 'en', CONTEST_ROWS);
+	const contest = all.filter((i) => i.kind === 'contest');
+	const files = import.meta.glob<{ problems: unknown[] }>('../../../../data/contests/*.json', { eager: true, import: 'default' });
+
+	it('the series table matches src/lib/contests.ts and every archive file is loaded', () => {
+		expect(CONTEST_SERIES.map((s) => [s.key, s.short, s.page])).toEqual(SERIES.filter((s) => s.data).map((s) => [s.key, s.short, s.page]));
+		const total = Object.values(files).reduce((n, f) => n + f.problems.length, 0);
+		expect(CONTEST_ROWS.length).toBe(total);
+		expect(contest.length).toBe(total);
+		expect(new Set(all.map((i) => i.id)).size).toBe(all.length);
+	});
+	it('links each task to its judge or statement and to its row on the archive page', () => {
+		const pages = new Set(Object.keys(import.meta.glob('../../content/docs/**/*.mdx')).map((f) => f.replace('../../content/docs/', '').replace(/\.mdx$/, '')));
+		for (const it of contest) {
+			expect(it.links[0].external, it.id).toBe(true);
+			const archive = it.links.find((l) => l.key === 'archive')!;
+			expect(archive.href).toBe(`${archive.href.split('#')[0]}#${it.id.slice(2)}`);
+			const route = archive.href.slice(BASE.length + 1).split('#')[0].replace(/\/$/, '');
+			expect(pages.has(route), route).toBe(true);
+			expect(pages.has(`vi/${route}`), route).toBe(true);
+		}
+		const ioi = contest.find((i) => i.id === 'c:ioi-2026-1')!;
+		expect(ioi.links.map((l) => l.key)).toEqual(['judge', 'statement', 'archive']);
+		expect(ioi.source).toBe('IOI 2026 Day 1');
+		expect(ioi.stat?.avg).toBeTypeOf('number');
+		const vi = normalizeContest(CONTEST_ROWS.find((r) => r.id === 'ioi-2026-1')!, BASE, 'vi');
+		expect(vi.links.at(-1)!.href).toBe(`${BASE}/vi/contests/ioi/#ioi-2026-1`);
+		expect(vi.source).toBe('IOI 2026 Ngày 1');
+	});
+	it('mapped tasks join their topic queues, unmapped tasks never do', () => {
+		const mapped = contest.filter((i) => i.slugs.length > 0);
+		const unmapped = contest.filter((i) => i.slugs.length === 0);
+		expect(mapped.length).toBeGreaterThan(0);
+		expect(unmapped.length).toBeGreaterThan(0);
+		for (const it of unmapped) {
+			expect(it.area).toBe('');
+			expect(it.topic).toBe('');
+		}
+		const known = new Set(items.flatMap((i) => i.slugs));
+		for (const it of mapped) {
+			expect(it.topics).toHaveLength(it.slugs.length);
+			for (const s of it.slugs) expect(known.has(s), s).toBe(true);
+		}
+		const sample = mapped[0];
+		const byTopic = filterAndSort(all, st({ topic: sample.slug, size: 'all' }), {});
+		expect(byTopic.map((i) => i.id)).toContain(sample.id);
+		for (const o of topicOptions(all, '')) {
+			const out = filterAndSort(all, st({ topic: o.value }), {});
+			expect(out.every((i) => i.slugs.includes(o.value))).toBe(true);
+		}
+		for (const a of areaOptions(all)) expect(a.value).not.toBe('');
+		const unmappedIds = new Set(unmapped.map((i) => i.id));
+		for (const a of areaOptions(all)) expect(filterAndSort(all, st({ area: a.value }), {}).some((i) => unmappedIds.has(i.id))).toBe(false);
+	});
+	it('unmapped tasks are found by name, series and year', () => {
+		const t = contest.find((i) => i.slugs.length === 0)!;
+		expect(filterAndSort(all, st({ q: t.title }), {}).map((i) => i.id)).toContain(t.id);
+		const bySeries = filterAndSort(all, st({ kind: 'contest', source: t.sourceGroup, year: String(t.year) }), {});
+		expect(bySeries.map((i) => i.id)).toContain(t.id);
+		expect(bySeries.every((i) => i.sourceGroup === t.sourceGroup && i.year === t.year)).toBe(true);
+		expect(filterAndSort(all, st({ q: `ioi ${t.year}` }), {}).length).toBeGreaterThan(0);
+	});
+	it('filters by kind, series source and year', () => {
+		expect(filterAndSort(all, st({ kind: 'contest' }), {}).length).toBe(contest.length);
+		expect(sourceOptions(all).map((o) => o.value)).toEqual(expect.arrayContaining(['IOI', 'APIO', 'ICPC APC', 'ICPC WF']));
+		const ioi = filterAndSort(all, st({ source: 'IOI' }), {});
+		expect(ioi.length).toBe(contest.filter((i) => i.id.startsWith('c:ioi-')).length);
+		const years = yearOptions(all);
+		expect(years.map((o) => Number(o.value))).toEqual([...years.map((o) => Number(o.value))].sort((a, b) => b - a));
+		const y2024 = filterAndSort(all, st({ year: '2024' }), {});
+		expect(y2024.length).toBe(years.find((o) => o.value === '2024')!.count);
+		expect(y2024.every((i) => i.kind === 'contest' && i.year === 2024)).toBe(true);
+		// ICPC WF 2023 was held in 2024: the Finder uses the year in the contest's name.
+		expect(filterAndSort(all, st({ source: 'ICPC WF', year: '2023' }), {}).length).toBeGreaterThan(0);
+	});
+	it('keeps the existing queues and URLs as they were', () => {
+		for (const p of ['warmup', 'core', 'challenge'] as const) expect(presetCount(p, all, {})).toBe(presetCount(p, items, {}));
+		const cses = filterAndSort(all, stateFromParams(new URLSearchParams('source=CSES&size=all')), {});
+		expect(cses.length).toBe(filterAndSort(items, st({ source: 'CSES', size: 'all' }), {}).length);
+		const def = filterAndSort(all, st({}), {}).slice(0, 10);
+		expect(def.every((i) => i.kind !== 'contest')).toBe(true);
+		const s = st({ kind: 'contest', source: 'APIO', year: '2025' });
+		expect(stateToParams(s).toString()).toBe('kind=contest&source=APIO&year=2025');
+		expect(stateFromParams(stateToParams(s))).toEqual(s);
+		expect(stateFromParams(new URLSearchParams('year=20x5')).year).toBe('');
+		expect(activeFilterCount(s)).toBe(3);
 	});
 });

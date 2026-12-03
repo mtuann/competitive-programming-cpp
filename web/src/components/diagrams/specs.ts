@@ -113,6 +113,31 @@ export const diagrams: Record<string, DiagramSpec> = {
 		],
 	},
 
+	'start-here-practice-loop': {
+		type: 'flow',
+		title: t('The practice loop for one problem', 'Vòng luyện tập cho một bài'),
+		steps: [
+			{ text: t('Read the topic page up to its worked example', 'Đọc trang chủ đề đến hết ví dụ minh họa'), kind: 'start' },
+			{ text: t('Pick the first ladder problem; write the idea and its complexity before coding', 'Chọn bài đầu tiên của ladder; viết ý tưởng và độ phức tạp trước khi code') },
+			{ text: t('Compile with warnings, test on the samples', 'Biên dịch có bật cảnh báo, chạy thử với test mẫu') },
+		],
+		branches: [
+			{
+				label: t('you trust it', 'bạn tin lời giải'),
+				steps: [{ text: t('Submit on the judge', 'Nộp lên trang chấm') }],
+			},
+			{
+				label: t('you do not trust it', 'bạn chưa tin lời giải'),
+				steps: [
+					{ text: t('Stress test against a brute force', 'Stress test so với vét cạn'), href: 'notebook/stress-testing-workflow/' },
+					{ text: t('Fix, then submit', 'Sửa lỗi rồi nộp') },
+				],
+			},
+		],
+		after: [{ text: t('After AC or a real attempt: read the solved note and compare the key idea', 'Sau khi AC hoặc đã thật sự thử sức: đọc ghi chú lời giải và so ý chính'), kind: 'result' }],
+		aside: { text: t('A whole level feels routine? Try its mixed review pack', 'Cả level đã quen tay? Thử gói ôn tập của level đó'), href: 'practice/mixed-rounds/stage0-review-pack-01/', kind: 'aside' },
+	},
+
 	'segment-tree-canonical-decomposition': {
 		type: 'flow',
 		title: t('Segment tree in one picture', 'Cây phân đoạn trong một hình'),

@@ -33,6 +33,8 @@
 		statusOf,
 		topicCardName,
 		topicOptions,
+		yearOptions,
+		type ContestRow,
 		type ExternalRow,
 		type FinderState,
 		type Item,
@@ -55,6 +57,7 @@
 	let log = $state<StatusLog>({});
 	let storageOk = $state(true);
 	let pages = $state(1);
+	let contestError = $state(false);
 
 	function readLog(): StatusLog {
 		try {
@@ -84,9 +87,16 @@
 			if (e.key === LOG_KEY) log = parseLog(e.newValue);
 		};
 		window.addEventListener('storage', onStorage);
-		Promise.all([fetch(repoUrl).then((r) => r.json()), fetch(externalUrl).then((r) => r.json())])
-			.then(([repo, external]: [RepoRow[], ExternalRow[]]) => {
-				items = buildItems(repo, external, import.meta.env.BASE_URL, lang);
+		// Official contest tasks: a separate lazy chunk. If it fails, the Finder still works without them.
+		const contest = import('./contest-data')
+			.then((m) => m.CONTEST_ROWS)
+			.catch(() => {
+				contestError = true;
+				return [] as ContestRow[];
+			});
+		Promise.all([fetch(repoUrl).then((r) => r.json()), fetch(externalUrl).then((r) => r.json()), contest])
+			.then(([repo, external, rows]: [RepoRow[], ExternalRow[], ContestRow[]]) => {
+				items = buildItems(repo, external, import.meta.env.BASE_URL, lang, rows);
 				phase = 'ready';
 			})
 			.catch(() => (phase = 'error'));
@@ -124,12 +134,14 @@
 	const difficulties = $derived(difficultyOptions(items));
 	const sources = $derived(sourceOptions(items));
 	const buckets = $derived(bucketOptions(items.filter((i) => i.kind === 'external')));
+	const years = $derived(yearOptions(items));
 
 	function onArea() {
 		if (f.topic && !topics.some((o) => o.value === f.topic)) f.topic = '';
 	}
 	function onKind() {
-		if (f.kind === 'repo') f.bucket = '';
+		if (f.kind === 'repo' || f.kind === 'contest') f.bucket = '';
+		if (f.kind && f.kind !== 'contest') f.year = '';
 	}
 	function mark(item: Item, value: string) {
 		log = setStatus(log, item.id, value as Status | '');
@@ -247,6 +259,7 @@
 					<option value="">{t.all}</option>
 					<option value="repo">{t.kinds.repo}</option>
 					<option value="external">{t.kinds.external}</option>
+					<option value="contest">{t.kinds.contest}</option>
 				</select>
 			</label>
 			<label class="cpv-field">
@@ -258,9 +271,16 @@
 			</label>
 			<label class="cpv-field">
 				<span>{t.bucket}</span>
-				<select bind:value={f.bucket} disabled={f.kind === 'repo'}>
+				<select bind:value={f.bucket} disabled={f.kind === 'repo' || f.kind === 'contest'}>
 					<option value="">{t.all}</option>
 					{#each buckets as o (o.value)}<option value={o.value}>{bucketLabel(o.value)} ({o.count})</option>{/each}
+				</select>
+			</label>
+			<label class="cpv-field">
+				<span>{t.year}</span>
+				<select bind:value={f.year} disabled={f.kind === 'repo' || f.kind === 'external'}>
+					<option value="">{t.all}</option>
+					{#each years as o (o.value)}<option value={o.value}>{o.label} ({o.count})</option>{/each}
 				</select>
 			</label>
 		</div>
@@ -386,13 +406,25 @@
 						</select>
 					</div>
 					<div class="pf-meta">
-						<span class="pf-diff" data-d={item.difficulty}>{diffLabel(item.difficulty)}</span>
-						{#if item.kind === 'repo'}<span class="pf-kind">{t.kindsOne.repo}</span>{/if}
+						{#if item.difficulty}<span class="pf-diff" data-d={item.difficulty}>{diffLabel(item.difficulty)}</span>{/if}
+						{#if item.kind !== 'external'}<span class="pf-kind">{t.kindsOne[item.kind]}</span>{/if}
+						{#if item.stat?.avg !== undefined}<span class="pf-tag" title={t.statAvgTitle}>{fmt(t.statAvg, { avg: item.stat.avg })}</span>
+						{:else if item.stat?.teams}<span class="pf-tag" title={t.statSolvedTitle}>{fmt(t.statSolved, { solved: item.stat.solved ?? 0, teams: item.stat.teams })}</span>{/if}
 						{#if item.bucketGroup}<span class="pf-tag">{bucketLabel(item.bucketGroup === 'other' ? item.bucket : item.bucketGroup)}</span>{/if}
 						<span class="pf-where">
-							<button type="button" class="pf-crumb" onclick={() => ((f.area = item.area), (f.topic = item.slug))}
-								>{areaLabel(item.area)} › {item.topic}</button
-							>
+							{#if item.kind === 'contest'}
+								{#each item.slugs as s, i (s)}
+									<button type="button" class="pf-crumb" onclick={() => ((f.area = s.split('/')[0]), (f.topic = s))}
+										>{areaLabel(s.split('/')[0])} › {item.topics?.[i] ?? s}</button
+									>
+								{:else}
+									<span class="pf-notopic" title={t.noTopicTitle}>{t.noTopic}</span>
+								{/each}
+							{:else}
+								<button type="button" class="pf-crumb" onclick={() => ((f.area = item.area), (f.topic = item.slug))}
+									>{areaLabel(item.area)} › {item.topic}</button
+								>
+							{/if}
 							<span class="pf-dot">·</span>
 							<span>{item.source}</span>
 						</span>
@@ -414,6 +446,7 @@
 			</div>
 		{/if}
 	{/if}
+	{#if contestError}<p class="pf-note">{t.contestError}</p>{/if}
 	<p class="pf-note">{storageOk ? t.savedLocal : t.noStorage}</p>
 </div>
 
@@ -854,6 +887,10 @@
 	}
 	.pf-dot {
 		opacity: 0.6;
+	}
+	.pf-notopic {
+		color: var(--sl-color-gray-3);
+		font-style: italic;
 	}
 	.pf-why {
 		color: var(--sl-color-gray-2);
