@@ -185,7 +185,7 @@ export default defineConfig({
 			editLink: { baseUrl: 'https://github.com/mtuann/competitive-programming-cpp/edit/main/web/' },
 			lastUpdated: true,
 			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnFallbackPages: false })],
-			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css'],
+			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css', './src/styles/print.css'],
 			components: {
 				PageTitle: './src/components/overrides/PageTitle.astro',
 				Footer: './src/components/overrides/Footer.astro',

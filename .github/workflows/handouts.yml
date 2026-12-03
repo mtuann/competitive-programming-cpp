@@ -1,0 +1,71 @@
+name: Printable Handouts
+
+# Builds the site, prints the pages listed in data/handouts.json to PDF (scripts/build_handouts.mjs, with the site's
+# print stylesheet) and uploads the PDFs as a workflow artifact. Run it by hand before a class, or it runs on a release.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only slugs containing this text (empty = every page in data/handouts.json)"
+        required: false
+        default: ""
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: handouts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  handouts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # full history so Starlight's "last updated" dates come from git
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install site dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build site (Astro + Starlight)
+        working-directory: web
+        run: npm run build
+
+      # playwright-core is not a site dependency: install it next to the repo, with its headless Chromium.
+      - name: Install playwright-core and Chromium
+        run: |
+          npm install --no-save --no-package-lock --prefix .handouts playwright-core@1.57.0
+          .handouts/node_modules/.bin/playwright-core install --with-deps chromium-headless-shell
+
+      - name: Print handouts to PDF
+        env:
+          PLAYWRIGHT_MODULES: .handouts/node_modules
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            node scripts/build_handouts.mjs --only "$ONLY"
+          else
+            node scripts/build_handouts.mjs
+          fi
+
+      - name: Upload PDFs
+        uses: actions/upload-artifact@v6
+        with:
+          name: handouts
+          path: build/handouts/
+          if-no-files-found: error
+          retention-days: 30
