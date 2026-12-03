@@ -1,7 +1,11 @@
 ---
 title: "Knuth Optimization"
-description: "Knuth optimization: cut interval DP with a split point from O(n^3) to O(n^2) using the monotone window opt[l][r-1] <= opt[l][r] <= opt[l+1][r]."
+description: "Knuth optimization (the Knuth–Yao speedup): when the interval cost satisfies the quadrangle inequality and grows on nested intervals, the best split is monotone, opt[l][r−1] ≤ opt[l][r] ≤ opt[l+1][r], and scanning only that window turns the O(n³) split-point interval DP into O(n²) time with O(n²) memory."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/dp/interval-dp
 related:
@@ -9,278 +13,635 @@ related:
   - topics/foundations/patterns/prefix-sums
   - topics/dp/divide-and-conquer-dp
   - topics/dp/cht-li-chao
+  - topics/dp/slope-trick
+templates:
+  - templates/dp/knuth-optimization.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). Motivating problem CSES 2088 Knuth Division (statement, limits 1 <= n <= 5000, 1 <= x_i <= 1e9, TL 1 s, ML 512 MB and sample checked against cses.fi 2026-12-03), solved in full. Template templates/dp/knuth-optimization.cpp rewritten 1-based like Interval DP (a[1..n], S[0] = 0, closed intervals [l, r], split l <= k < r, opt = largest best k) with the two conditions in its header; new knuth-optimization.test.cpp (4000 random cases vs the full O(n^3) scan on sum, sum^2 and length^2 + sum costs, opt monotonicity, window work <= 2n^2, the CSES sample with its opt table and 15 candidates, both counterexamples must fail the window). knuthdivision.cpp rewritten 1-based (was 0-based with an n = 1 special case; it was correct). Proofs written from Yao 1980 Lemma 2.1 and cross-checked with CP-Algorithms: dp inherits the quadrangle inequality (induction, cases b = c and b < c), monotone largest argmin (both bounds, strictness for the upper one), O(n^2) by telescoping. Counterexamples found by search and asserted: cost = min(a[l..r]) on 1 3 4 2 keeps the quadrangle inequality but breaks monotonicity (true 3, window 4, no ties); cost = floor(sqrt(3 sum)) on 4 1 1 1 1 breaks the quadrangle inequality (11 vs 12). Nothing removed (old facts -> new place): recurrence and window -> Key idea, From Brute Force; anti-cues (partition row, affine, cost depends on k, O(n^3) already fits) -> Do not use when; strong signals (merge adjacent, editorial words quadrangle / Knuth-Yao) -> Use when; CP-Algorithms conditions -> Why It Works (now proved); 'loop order matters' -> Lemma 4 and Common Mistake 2; Knuth vs D&C DP -> Do not use when, Connections; tie handling (<=, rightmost) -> template, Lemma 2, Variants; pseudocode -> Implementation; implementation notes and failure modes -> Common Mistakes 1-5; sources and repo routes -> References. Added: How Far It Scales (2.08e10 vs about 2.5e7 candidates at n = 5000, measured 0.13-0.19 s; memory 300 120 012 bytes for dp + opt), proofs, the partition-row form (opt[g-1][i] <= opt[g][i] <= opt[g][i+1], checked on Post Office), optimal BST root form, circular arrays, max version, proving the conditions (sum, convex of sum, local test), Garsia-Wachs, total monotonicity view. Figure plan: overview yes (dp-table: dp[1][5] reads two opt bounds, one candidate instead of four), step figures 6 (dp-table engine on knuth_interval_dp), visualizer yes (KnuthViz, runs the template's lines, opens on the sample), counterexample figure yes; every number asserted in viz/knuth-optimization/knuth.test.ts. Kit: knuthdivision (brute = every cut tree without a table, 10 edge cases, 5 max shapes). Injected bug: forgetting opt[i][i] = i caught by edge case 2 (sanitizer: LLONG_MAX + value overflow); switching <= to < is NOT a bug (the smallest best split is monotone too) and the kit correctly passes it. VNOJ: data/vnoj-index.json has no Knuth problem (the VNOI DP-optimization article does not cover it), so no VNOJ entry. Open questions for the teacher: (1) keep CF 321E (2600) as Hard or move it to Divide and Conquer DP only? (2) glossary: add 'quadrangle inequality: bất đẳng thức tứ giác', 'optimal split point: điểm chia tối ưu'."
 ---
 
-Knuth optimization is the narrow interval-DP speedup for recurrences of the form:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import KnuthViz from '~/components/viz/knuth-optimization/KnuthViz.svelte';
+import { messages, legend } from '~/components/viz/knuth-optimization/knuth';
+import { steps, stepIndex, overview, overviewLegend, counterexample, counterLegend } from '~/components/viz/knuth-optimization/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-$$
-dp[l][r] = \min_{l \le k < r}\left(dp[l][k] + dp[k + 1][r] + cost(l, r)\right).
-$$
+export const S = steps();
+export const F = stepIndex(S);
+export const OV = overview('en');
+export const CX = counterexample('en');
 
-The split point `k` is still the real choice.
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-The key difference from plain interval DP is that we do **not** scan every split point for every interval.
-
-Instead, we use the monotonicity window:
-
-$$
-opt[l][r - 1] \le opt[l][r] \le opt[l + 1][r].
-$$
-
-That turns the classic `O(n^3)` merge-style interval DP into `O(n^2)`.
-
-This page is not about generic interval DP.
-
-It is about the exact stronger sibling that sits between:
-
-- [Interval DP](../interval-dp/)
-- [Divide and Conquer DP](../divide-and-conquer-dp/)
+Knuth optimization keeps the split-point recurrence of [Interval DP](../interval-dp/) and changes only which splits are tried.
+When the interval cost is "nice" (two inequalities below), the best split of `[l, r]` lies between the best splits of
+`[l, r−1]` and `[l+1, r]`. Scanning only that window costs `O(n)` per length in total, so the whole table takes
+`O(n²)` instead of `O(n³)`: $n = 5000$ goes from twenty billion candidates to about twenty-five million.
 
 ## At A Glance
 
-- **Use when:** the state is one contiguous interval `[l, r]`, the transition is split-point based, and the added segment cost `cost(l, r)` is independent of the chosen split `k`
-- **Core worldview:** keep the same interval recurrence, but search `k` only inside the already-proved optimal window
-- **Main tools:** `dp[l][r]`, `opt[l][r]`, prefix sums or other `O(1)` interval-cost preprocessing, len-order iteration
-- **Typical complexity:** `O(n^2)` after cost preprocessing
-- **Main trap:** trying to use Knuth on a partition-row DP or on a transition where the extra cost still depends on `k`
+- **Use when:** the recurrence is exactly $\mathrm{dp}[l][r] = \min_{l \le k < r} (\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r]) + \mathrm{cost}(l, r)$, the cost does **not** depend on `k`, and $n$ is in the thousands (the `O(n³)` form is too slow). Statement phrases: "split the array / stick / string into pieces, each cut costs the length / sum of the piece being cut", "merge adjacent piles / slimes, cost = total", "optimal binary search tree", $n \le 5000$ with an interval DP; editorials say "quadrangle inequality", "Knuth–Yao", "monotone opt".
+- **Do not use when:**
+  - the extra term depends on the split (`p[l−1]·p[k]·p[r]` of the matrix chain): the window is not justified, keep `O(n³)` or use a problem-specific method;
+  - the state is a row of prefixes, `dp[g][i]` = best for the first `i` elements in `g` groups: that is [Divide and Conquer DP](../divide-and-conquer-dp/) (or the partition form of Knuth in [Variants](#partition-into-groups));
+  - the transition is `dp[j] + b[j]·x[i]` (a line evaluated at a point): [Convex Hull Trick / Li Chao Tree](../cht-li-chao/);
+  - the cost breaks one of the two conditions (it is not monotone on nested intervals, or it is a concave function of the sum): the window silently returns a wrong minimum ([counterexample](#counterexample-a-cost-that-is-not-monotone));
+  - $n \le 500$: plain [Interval DP](../interval-dp/) is fast enough and needs no proof.
+- **Key idea:** call `opt[l][r]` the **largest** split that reaches the minimum. If for all $a \le b \le c \le d$ the cost satisfies the **quadrangle inequality** $\mathrm{cost}(a, c) + \mathrm{cost}(b, d) \le \mathrm{cost}(a, d) + \mathrm{cost}(b, c)$ and is **monotone on nested intervals**, $\mathrm{cost}(b, c) \le \mathrm{cost}(a, d)$, then $\mathrm{opt}[l][r-1] \le \mathrm{opt}[l][r] \le \mathrm{opt}[l+1][r]$. Fill by length, scan only that window; the windows of one length telescope.
+- **Complexity:** `O(n²)` time (at most about `2n` candidates per length) and `O(n²)` memory, the `long long` table `dp` and the `int` table `opt`: 300 MB at $n = 5000$, under a 512 MB limit ([numbers](#how-far-it-scales)).
+- **Template:** [knuth-optimization.cpp](#the-template): `knuth_interval_dp(n, cost)` returns `dp` and `opt`. **Convention:** `a[1..n]` (`a[0]` unused), prefix sums `S[0] = 0`, `sum(l, r) = S[r] − S[l−1]`, closed intervals `[l, r]` with `1 ≤ l ≤ r ≤ n`, split `l ≤ k < r`, `opt[i][i] = i`.
+- **Main trap:** using the window on a cost nobody checked: it compiles, runs fast and prints a wrong answer. Check the two conditions, or compare against the full scan on small random inputs ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. recognise the split-point recurrence with a `k`-independent cost and state the two conditions precisely;
+  2. prove that the best split is monotone and that the windows cost `O(n²)` in total;
+  3. code the window loop with the right order, base case and tie rule, and test it against the full scan;
+  4. (Going Deeper) apply the same window to partitions into groups, optimal binary search trees and circular arrays, and prove the conditions for a new cost.
 
-Strong contest signals:
+## Before You Start
 
-- "merge adjacent segments / files / slimes"
-- "split one interval into two solved intervals"
-- the naive recurrence is textbook `O(n^3)`
-- editorials mention `quadrangle inequality`, `opt monotonicity`, or `Knuth-Yao`
+- **Interval DP** ([Interval DP](../interval-dp/)): `dp[l][r]` over closed intervals, the split recurrence, filling by length, `opt[l][r]` for reconstruction.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): `sum(l, r) = S[r] − S[l−1]` in `O(1)`.
+- **Telescoping sums**: $\sum_{l} (x_{l+1} - x_l) = x_{\text{last}} - x_{\text{first}}$; the cost proof is one of these.
+- **Proof by strong induction** ([Reasoning](../../foundations/reasoning/)): assume a statement for every shorter interval, prove it for the next.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the state is `dp[g][i]` over prefixes -> [Divide and Conquer DP](../divide-and-conquer-dp/)
-- the transition becomes affine -> [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- the added cost depends on the split point itself
-- constraints already allow ordinary `O(n^3)` interval DP and there is no monotonicity proof to import
-- **Practice ladder:** [Knuth Optimization Ladder](../../../practice/ladders/dp/knuth-optimization/)
+1. Write the Slimes recurrence for `dp[l][r]` and the order in which the table is filled.
+2. With `a = [2, 7, 3, 2, 5]`, what are `S` and `sum(2, 4)`?
+3. $\sum_{l=1}^{4} (b_{l+1} - b_l)$ for any numbers $b_1, \dots, b_5$ equals what?
 
-## Prerequisites
+<Hint title="Answers">
+1. $\mathrm{dp}[l][r] = \min_{l \le k < r} (\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r]) + \mathrm{sum}(l, r)$, `dp[i][i] = 0`, by increasing length ([Interval DP](../interval-dp/)).
+2. `S = [0, 2, 9, 12, 14, 19]`, `sum(2, 4) = S[4] − S[1] = 12` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+3. $b_5 - b_1$: every middle term cancels. The Knuth bound is exactly such a sum.
+</Hint>
 
-- [DP Foundations](../foundations/)
-- [Interval DP](../interval-dp/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
+**Key terms**
 
-Helpful neighboring topics:
+- **split point** `k`: cuts `[l, r]` into `[l, k]` and `[k+1, r]`, with `l ≤ k < r`.
+- **optimal split** `opt[l][r]`: the **largest** `k` that reaches `dp[l][r]` (a fixed tie rule matters).
+- **quadrangle inequality** (QI): $\mathrm{cost}(a, c) + \mathrm{cost}(b, d) \le \mathrm{cost}(a, d) + \mathrm{cost}(b, c)$ for $a \le b \le c \le d$: the two overlapping intervals cost at most the outer plus the inner one.
+- **monotone on nested intervals**: $\mathrm{cost}(b, c) \le \mathrm{cost}(a, d)$ when $[b, c] \subseteq [a, d]$.
+- **window**: the range $[\mathrm{opt}[l][r-1], \mathrm{opt}[l+1][r]]$ of splits that Knuth scans.
+- **telescoping**: a sum of differences where the middle terms cancel.
+- **Monge / totally monotone** (Going Deeper): the matrix view of the quadrangle inequality.
 
-- [Divide and Conquer DP](../divide-and-conquer-dp/)
-- [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
+## Motivating Problem: Knuth Division
 
-## Problem Model And Notation
+> Given an array of `n` numbers $x_1, \dots, x_n$, divide it into `n` subarrays of one element each. On each move you choose a subarray and split it into two subarrays; the move costs the sum of the chosen subarray. What is the minimum total cost?
+> Limits: $1 \le n \le 5000$, $1 \le x_i \le 10^9$; time limit 1 s, memory 512 MB.
 
-The canonical recurrence is:
+This is CSES [2088 Knuth Division](https://cses.fi/problemset/task/2088/).
+
+**Input:** `n`, then $x_1 \dots x_n$. **Output:** the minimum total cost.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 7 3 2 5` | `43` |
+
+By hand: cut `2 7 | 3 2 5` (cost 19), then `2 | 7` (9), `3 2 | 5` (10), `3 | 2` (5): total `43`. Cutting the middle of the sum first, `2 7 3 | 2 5` (19), then `2 | 7 3` (12), `7 | 3` (10), `2 | 5` (7), costs `48`. Read backwards, the cuts are merges of adjacent blocks with cost = the merged sum: this is [Slimes](../interval-dp/#motivating-problem-slimes) with $n = 5000$ instead of $400$.
+
+## From Brute Force To The Idea
+
+### Notation And The Plain DP
+
+`a[1..n]` (1-based), `S[0] = 0`, `sum(l, r) = S[r] − S[l−1]`. `dp[l][r]` = the minimum cost to cut `a[l..r]` into single elements. The first cut of `[l, r]` at `k` costs `sum(l, r)` and leaves `[l, k]` and `[k+1, r]`, solved independently:
 
 $$
-dp[l][r] = \min_{l \le k < r}\left(dp[l][k] + dp[k + 1][r] + cost(l, r)\right).
+\mathrm{dp}[l][r] = \min_{l \le k < r} \bigl(\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r]\bigr)
 $$
 
-We write:
-
-- `dp[l][r]` = best answer for interval `[l, r]`
-- `opt[l][r]` = one split point `k` that attains the minimum
-
-The optimization applies when:
-
 $$
-opt[l][r - 1] \le opt[l][r] \le opt[l + 1][r].
+\qquad + \mathrm{sum}(l, r), \qquad \mathrm{dp}[i][i] = 0.
 $$
 
-CP-Algorithms gives a common sufficient condition: for `a <= b <= c <= d`,
+The proof that this recurrence is right is the [Interval DP](../interval-dp/#why-it-works) proof (the last merge = the first cut). The answer is `dp[1][n]`.
+
+### Brute Force
+
+Scanning every `k` for every interval costs $(n^3 - n)/6$ candidates: $2.08 \cdot 10^{10}$ at $n = 5000$, about 200 seconds. Most of that work is wasted: on the sample, `dp[1][5]` tries `k = 1, 2, 3, 4` with values `51, 43, 47, 47`, but its neighbours already know where the best split is.
+
+### The Observation: The Best Split Moves Monotonically
+
+Let `opt[l][r]` be the largest best split. Growing the interval to the right never pulls the best split to the left, and growing it to the left never pushes it to the right:
 
 $$
-cost(b, c) \le cost(a, d)
+\mathrm{opt}[l][r-1] \le \mathrm{opt}[l][r] \le \mathrm{opt}[l+1][r].
 $$
 
-and
+This holds whenever the cost satisfies the quadrangle inequality and is monotone on nested intervals ([Why It Works](#why-it-works)); `sum(l, r)` does (with equality in the QI). Both bounds are intervals one shorter, so filling by length makes them ready.
+
+<DpTableFigure state={OV.state} legend={overviewLegend('en')} lang="en" caption={OV.caption} />
+
+What to notice: the two purple cells are the neighbours of `dp[1][5]`, one to the left in its row and one below in its column; their bracketed `opt` values are both `2`, so only `k = 2` is tried. The grey cells belong to the three splits that are never evaluated.
+
+### How Far It Scales
+
+- **Time.** For one length `len`, the windows of the intervals `[l, l+len−1]` have sizes $\mathrm{opt}[l+1][r] - \mathrm{opt}[l][r-1] + 1$. Summed over `l`, the middle terms cancel ([Lemma 3](#lemma-3-the-windows-telescope)) and at most about `2n` candidates remain per length, at most about $n^2$ to $2n^2$ in total. Measured on the five max shapes of the kit at $n = 5000$: 23 991 324 to 25 036 552 candidates (about $n^2 = 25 \cdot 10^6$), 0.13–0.19 s.
+- **Memory.** `dp` as `long long` and `opt` as `int`, both $(n+1) \times (n+1)$: $12(n+1)^2$ bytes, 300 120 012 bytes at $n = 5000$, under CSES's 512 MB (and over a 256 MB limit: then keep `opt` as `short`, or store only the upper triangle). No recursion.
+- **Table.** Plain DP = $(n^3 - n)/6$ candidates; Knuth ≈ $n^2$; bytes = `dp` + `opt`.
+- **Values.** The cost is $\sum_i x_i \cdot \mathrm{depth}(i)$ in the cut tree; with all $x_i = 10^9$ at $n = 5000$ the answer is 61 808 000 000 000: `long long`.
+
+| `n` | plain DP | 1 s? | Knuth | 1 s? | bytes |
+| --- | --- | --- | --- | --- | --- |
+| 400 | 10 666 600 | yes | 160 000 | yes | 1 929 612 |
+| 1000 | 166 666 500 | yes | $10^6$ | yes | 12 024 012 |
+| 2000 | 1 333 333 000 | no | $4 \cdot 10^6$ | yes | 48 048 012 |
+| 5000 | 20 833 332 500 | no | $2.5 \cdot 10^7$ | yes | 300 120 012 |
+
+## Worked Example, Step By Step
+
+The sample `a = [2, 7, 3, 2, 5]`. Each cell shows `dp[l][r]` and, in brackets, `opt[l][r]`; the diagonal holds `0 (i)`.
+
+<DpTableFigure steps={S} at={F.len2} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: for length 2 the window is `[opt[l][l], min(opt[l+1][l+1], r − 1)] = [l, l]`, one split each: `dp[1][2] = 9`, `dp[2][3] = 10`, `dp[3][4] = 5`, `dp[4][5] = 7`. The base `opt[i][i] = i` is what makes these windows correct.
+
+<DpTableFigure steps={S} at={F.set13} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `[1, 3]` has the window `[opt[1][2], opt[2][3]] = [1, 2]`, both splits: `22` and `21`, so `dp[1][3] = 21` with `opt = 2`. For length 3 every window is still full (6 candidates, as without Knuth).
+
+<DpTableFigure steps={S} at={F.win14} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `[1, 4]` reads `opt[1][3] = 2` and `opt[2][4] = 2`, so the window is the single split `k = 2`. The skipped splits `k = 1` and `k = 3` would give `31` and `35`, both worse.
+
+<DpTableFigure steps={S} at={F.k14} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: the only candidate, `dp[1][2] + dp[3][4] + 14 = 9 + 5 + 14 = 28`, is the minimum. The grey cells are the parts of the two skipped splits.
+
+<DpTableFigure steps={S} at={F.win15} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `dp[1][5]` reads `opt[1][4] = 2` and `opt[2][5] = 2` and tries one split instead of four. The windows per length were `4, 6, 4, 1` candidates against `4, 6, 6, 4` for the plain DP.
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `dp[1][5] = 43` after 15 candidates instead of 20. Following `opt` gives the cut tree `((2 7) ((3 2) 5))`: cut after `7` (19), then `2 | 7` (9), `3 2 | 5` (10), `3 | 2` (5).
+
+## Guided Exercise
+
+The visualizer runs `knuth_interval_dp` of the template line by line on the sample. Predict before each step.
+
+1. Step to the window of `[2, 5]`. Which `opt` values bound it, and how many splits are tried?
+2. Type `1 1 1 1 1 1` (all equal). Predict the windows of length 3 and the final `dp[1][6]`.
+3. Type `1 2 3 4 5 6`. Where is the first cut `opt[1][6]`, and how many split tries does the whole table take against the 35 of the plain DP?
+4. On any input, count the "try a split" steps and compare with $(n^3 - n)/6$ and with $n^2$.
+
+<KnuthViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`opt[2][4] = 2` and `opt[3][5] = 4`: the window is `[2, 4]`, all three splits, with values `32, 34, 34`, so `dp[2][5] = 32` and `opt[2][5] = 2`. Not every window shrinks.
+</Hint>
+
+<Hint title="Check 2">
+For six equal values every length-2 cell is `2 (l)`; the length-3 windows are `[l, l+1]`, two splits each, both giving `5`, so the **largest** is kept: `opt[l][l+2] = l + 1`. The answer is `dp[1][6] = 16` with `opt[1][6] = 4`: cut `1 1 1 1 | 1 1`, depths `3, 3, 3, 3, 2, 2`.
+</Hint>
+
+<Hint title="Check 3">
+`opt[1][6] = 4`: the first cut `1 2 3 4 | 5 6` splits the sum `21` into `10 + 11`. `dp[1][6] = 51` after 24 tries instead of $(6^3 - 6)/6 = 35$; the long intervals save the most, because their bounds are already pinned down.
+</Hint>
+
+<Hint title="Check 4">
+On the sample: 15 tries against 20 = $(5^3 - 5)/6$, and $n^2 = 25$. For small `n` the saving is small; at $n = 5000$ it is a factor of about 800.
+</Hint>
+
+## Why It Works
+
+Throughout, `dp[i][i] = 0`, $\mathrm{dp}[l][r] = \min_{l \le k < r} \mathrm{dp}_k[l][r]$ with $\mathrm{dp}_k[l][r] = \mathrm{dp}[l][k] + \mathrm{dp}[k+1][r] + \mathrm{cost}(l, r)$, and `opt[l][r]` is the largest minimising `k`. The cost satisfies, for all $a \le b \le c \le d$,
 
 $$
-cost(a, c) + cost(b, d) \le cost(a, d) + cost(b, c).
+\text{(QI)}\quad \mathrm{cost}(a, c) + \mathrm{cost}(b, d) \le \mathrm{cost}(a, d) + \mathrm{cost}(b, c),
 $$
 
-You do not need to reprove these every contest if the problem is a standard lane and the source/editorial already establishes them.
+$$
+\text{(M)}\quad \mathrm{cost}(b, c) \le \mathrm{cost}(a, d).
+$$
 
-But you do need to know **which recurrence family** the theorem belongs to.
+For `sum`: both sides of (QI) count every element of `[a, d]` once and every element of `[b, c]` twice, so it is an equality; (M) holds because all $x_i > 0$.
 
-## From O(n^3) To O(n^2)
+### Lemma 1: dp Satisfies The Quadrangle Inequality
 
-### Baseline Interval DP
+> $\mathrm{dp}[a][c] + \mathrm{dp}[b][d] \le \mathrm{dp}[a][d] + \mathrm{dp}[b][c]$ for all $a \le b \le c \le d$.
 
-Without any optimization:
+Proof (Yao 1980, Lemma 2.1), by strong induction on $d - a$. If $a = b$ or $c = d$ both sides are equal. Otherwise $a < b$ and $c < d$.
+
+*Case $b = c$.* The claim is $\mathrm{dp}[a][b] + \mathrm{dp}[b][d] \le \mathrm{dp}[a][d]$. Let $z = \mathrm{opt}[a][d]$. If $z < b$: $z$ is a valid split of `[a, b]`, so $\mathrm{dp}[a][b] \le \mathrm{dp}[a][z] + \mathrm{dp}[z+1][b] + \mathrm{cost}(a, b)$; by induction on $z+1 \le b \le b \le d$ (shorter), $\mathrm{dp}[z+1][b] + \mathrm{dp}[b][d] \le \mathrm{dp}[z+1][d]$; by (M), $\mathrm{cost}(a, b) \le \mathrm{cost}(a, d)$. Adding up: $\mathrm{dp}[a][b] + \mathrm{dp}[b][d] \le \mathrm{dp}[a][z] + \mathrm{dp}[z+1][d] + \mathrm{cost}(a, d) = \mathrm{dp}[a][d]$. If $z \ge b$ the argument is the mirror image (split `[b, d]` at $z$, induction on $a \le b \le b \le z$, (M) for $\mathrm{cost}(b, d)$).
+
+*Case $b < c$.* Let $y = \mathrm{opt}[b][c]$ and $z = \mathrm{opt}[a][d]$. If $y \le z$: $y$ is a valid split of `[a, c]` ($a < b \le y < c$) and $z$ of `[b, d]` ($b \le y \le z < d$), so
+
+$$
+\mathrm{dp}[a][c] + \mathrm{dp}[b][d] \le \mathrm{cost}(a, c) + \mathrm{cost}(b, d)
+$$
+
+$$
+\quad + \mathrm{dp}[a][y] + \mathrm{dp}[b][z] + \mathrm{dp}[y+1][c] + \mathrm{dp}[z+1][d].
+$$
+
+By (QI) on the costs and by induction on $a \le b \le y \le z$ ($\mathrm{dp}[a][y] + \mathrm{dp}[b][z] \le \mathrm{dp}[a][z] + \mathrm{dp}[b][y]$, shorter since $z < d$), the right side is at most $[\mathrm{cost}(a, d) + \mathrm{dp}[a][z] + \mathrm{dp}[z+1][d]] + [\mathrm{cost}(b, c) + \mathrm{dp}[b][y] + \mathrm{dp}[y+1][c]] = \mathrm{dp}[a][d] + \mathrm{dp}[b][c]$. If $y > z$, split `[a, c]` at $z$ and `[b, d]` at $y$ and use induction on $z+1 \le y+1 \le c \le d$. ∎
+
+Only the case $b = c$ used (M); (QI) of the cost is used in the case $b < c$.
+
+### Lemma 2: The Largest Best Split Is Monotone
+
+> $\mathrm{opt}[l][r-1] \le \mathrm{opt}[l][r] \le \mathrm{opt}[l+1][r]$ for $r - l \ge 2$.
+
+Proof. *Left bound.* Let $k' = \mathrm{opt}[l][r-1]$ and $k < k'$. Lemma 1 on $k+1 \le k'+1 \le r-1 \le r$ gives $\mathrm{dp}[k+1][r-1] + \mathrm{dp}[k'+1][r] \le \mathrm{dp}[k+1][r] + \mathrm{dp}[k'+1][r-1]$, which rearranges to
+
+$$
+\mathrm{dp}_{k}[l][r] - \mathrm{dp}_{k'}[l][r] \ge \mathrm{dp}_{k}[l][r-1] - \mathrm{dp}_{k'}[l][r-1] \ge 0,
+$$
+
+the last step because $k'$ is optimal for `[l, r−1]`. So $k'$ is at least as good as every smaller `k` for `[l, r]`; some best split of `[l, r]` is $\ge k'$, and the **largest** one is too.
+
+*Right bound.* Let $k = \mathrm{opt}[l+1][r]$ and $k' > k$. Lemma 1 on $l \le l+1 \le k \le k'$ gives $\mathrm{dp}[l][k] + \mathrm{dp}[l+1][k'] \le \mathrm{dp}[l][k'] + \mathrm{dp}[l+1][k]$, so
+
+$$
+\mathrm{dp}_{k}[l][r] - \mathrm{dp}_{k'}[l][r] \le \mathrm{dp}_{k}[l+1][r] - \mathrm{dp}_{k'}[l+1][r] < 0,
+$$
+
+strictly, because $k'$ is larger than the **largest** best split of `[l+1, r]`. So no $k' > k$ is optimal for `[l, r]`. ∎
+
+The proof is about the **largest** best split; the template stores it by updating on `<=`. The mirror image (reverse the array) proves the same for the **smallest** best split, so a consistent `<` is also correct.
+
+### Lemma 3: The Windows Telescope
+
+> For one length `len`, $\sum_{l} (\mathrm{opt}[l+1][r] - \mathrm{opt}[l][r-1] + 1) \le 2n$, where $r = l + len - 1$.
+
+Proof. The interval after `[l, r]` in the same length is `[l+1, r+1]`, whose lower bound is $\mathrm{opt}[l+1][r]$: each upper bound is the next lower bound. The sum telescopes to $\mathrm{opt}[n-len+2][n] - \mathrm{opt}[1][len-1] + (n - len + 1) \le n + n$. Over all lengths, `O(n²)`. ∎
+
+### Lemma 4: Every Bound Is Ready
+
+When `[l, r]` (length `len`) is computed, `[l, r−1]` and `[l+1, r]` have length `len − 1` and were finished in the previous round of the length loop, with their `opt`. For `len = 2` the bounds are the base `opt[i][i] = i`, and the upper bound `opt[l+1][l+1] = l + 1` is clamped to `r − 1 = l`. The loop "`l` from `n` down to `1`, `r` from `l + 1` up" (CP-Algorithms) also has both bounds ready.
+
+### Counterexample: A Cost That Is Not Monotone
+
+Drop (M) and keep (QI): `cost(l, r) = min(a[l..r])` satisfies the quadrangle inequality on every array but shrinks on larger intervals. On `a = [1, 3, 4, 2]` the full scan gives `dp[1][3] = 2` (`opt 2`), `dp[2][4] = 4` (`opt 2`) and, for `[1, 4]`, the splits `k = 1, 2, 3` give `5, 4, 3`:
+
+<DpTableFigure state={CX.state} legend={counterLegend('en')} lang="en" caption={CX.caption} />
+
+What to notice: the unique best split of `[1, 4]` is `3`, to the right of `opt[2][4] = 2`; the window `[2, 2]` misses it and the program prints `4` instead of `3`, with no tie involved. Dropping (QI) instead also breaks it: `cost = ⌊√(3·sum)⌋` (monotone, concave in the sum) on `4 1 1 1 1` gives `12` instead of `11`. Both are checked by `knuth-optimization.test.cpp`.
+
+## Implementation
+
+### Pseudocode
 
 ```text
-for len = 2..n:
-    for every interval [l, r] of that length:
-        scan all split points k in [l, r-1]
+knuth(n, cost):
+    dp[i][i] = 0, opt[i][i] = i                    # the base windows
+    for len = 2 .. n:                              # shorter intervals first
+        for l = 1 .. n - len + 1:
+            r = l + len - 1
+            lo = opt[l][r-1];  hi = min(opt[l+1][r], r - 1)
+            dp[l][r] = +infinity
+            for k = lo .. hi:
+                cand = dp[l][k] + dp[k+1][r] + cost(l, r)
+                if cand <= dp[l][r]: dp[l][r] = cand; opt[l][r] = k   # <= keeps the largest k
+    return dp[1][n]
 ```
 
-That costs `O(n^3)`.
+It is the [Interval DP](../interval-dp/#pseudocode) loop with one line changed: the range of `k`.
 
-### What Knuth Actually Shrinks
+### The Template
 
-Suppose we are computing `dp[l][r]`.
+The exact file from `templates/`, checked by `knuth-optimization.test.cpp` against the full `O(n³)` scan on 4000 random arrays and three costs that satisfy the conditions (every cell and every `opt` equal), plus the sample, `n = 1`, large values, and both counterexamples (which must fail).
 
-If `opt[l][r - 1]` and `opt[l + 1][r]` are already known, then we only search:
+<CodeFromFile path="templates/dp/knuth-optimization.cpp" mark="33,37-45" />
 
-$$
-k \in [opt[l][r - 1],\, opt[l + 1][r]].
-$$
+- **Lines 31–33:** two `(n + 1) × (n + 1)` tables; zeros give `dp[i][i] = 0`, and `opt[i][i] = i` is the base the length-2 windows read.
+- **Line 37:** the window. `lo` and `hi` come from intervals one shorter ([Lemma 4](#lemma-4-every-bound-is-ready)); `min(…, r − 1)` matters only for length 2.
+- **Lines 38–45:** the cost is computed once per interval; `<=` keeps the largest best `k`, the split the proof is about ([Lemma 2](#lemma-2-the-largest-best-split-is-monotone)). `LLONG_MAX` is only compared, never added: the window is never empty.
+- `cost` is any callable `cost(l, r)`; the demo `main` passes the prefix-sum `sum` and prints `43 2`.
 
-This is why the loop order matters:
+### Full Solution Of The Motivating Problem
 
-- smaller intervals first
-- so `opt[l][r - 1]` and `opt[l + 1][r]` already exist
+The template's loop inline, with `sum(l, r)` from prefix sums read directly into `S[1..n]`.
 
-### Why This Is Not Divide and Conquer DP
+<CodeFromFile path="solutions/dp/knuth-optimization/knuthdivision.cpp" mark="31-43" />
 
-Knuth and divide-and-conquer DP both use monotone optimal split points, but the state shape is different:
+- `n = 1`: the length loop does not run and `dp[1][1] = 0` is printed; no special case.
+- About $n^2$ candidates and 300 MB at $n = 5000$ ([How Far It Scales](#how-far-it-scales)); 0.2 s measured.
+- `long long` for `S` and `dp`: one `1e9`-element pair already costs `2e9`.
 
-- **Knuth:** one interval state `dp[l][r]`
-- **Divide and Conquer DP:** one row over prefix states `cur[i]`
+## Common Mistakes
 
-Knuth is the stronger and narrower lane.
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
 
-If the recurrence is truly interval-shaped and Knuth conditions hold, use Knuth.
+**1. Using the window on an unchecked cost.** The code is the same for every cost, so a cost that breaks (QI) or (M) produces a wrong minimum without any crash. Test: `cost = min(a[l..r])` on `1 3 4 2` prints `4` instead of `3` ([counterexample](#counterexample-a-cost-that-is-not-monotone)). Fix: prove the two conditions ([Proving The Conditions](#proving-the-conditions)), or at least compare with the full scan on a few thousand small random inputs before trusting it.
 
-## Core Invariants
+**2. Filling row by row with `l` increasing.**
 
-## 1. The Extra Cost Must Ignore `k`
-
-The recurrence must look like:
-
-$$
-dp[l][k] + dp[k + 1][r] + cost(l, r),
-$$
-
-not:
-
-$$
-dp[l][k] + dp[k + 1][r] + cost(l, k, r).
-$$
-
-If the extra term still changes with `k`, this exact optimization does not apply.
-
-## 2. `opt` Window Bounds Must Already Be Valid
-
-When we compute `dp[l][r]`, we search:
-
-```text
-start = opt[l][r-1]
-end   = opt[l+1][r]
+```cpp
+for (int l = 1; l <= n; ++l)
+    for (int r = l + 1; r <= n; ++r) { int lo = opt[l][r - 1], hi = min(opt[l + 1][r], r - 1); ... }  // WRONG
 ```
 
-and clamp `end` to at most `r - 1`.
+`opt[l+1][r]` belongs to a later row and is still `0`, so for `[1, 3]` the window `[1, 0]` is empty and `dp[1][3]` stays `LLONG_MAX`; `[1, 4]` then starts at `opt[1][3] = 0` and adds to `LLONG_MAX`. Test: on the sample the sanitizer reports a signed overflow. Fix: loop by length, or `l` from `n` down to `1`.
 
-If those bounds are not valid for your recurrence, the code may still compile and silently return nonsense.
+**3. Forgetting `opt[i][i] = i`.** Then every length-2 window starts at `opt[l][l] = 0` and reads `dp[l][0]` and `dp[1][r]`, which is not computed yet (`LLONG_MAX` when the table is filled by length): the addition overflows. Test: kit edge case 2 (`1e9 1e9`) fails under the sanitizer. Fix: set the base before the loops.
 
-## 3. Tie Handling Must Be Consistent
+**4. Forgetting the clamp `min(opt[l+1][r], r − 1)`.** For length 2, `opt[l+1][r] = r`, so `k = r` reads `dp[r+1][r]`: out of the table when `r = n`. Test: any input with `n ≥ 2` under the sanitizer.
 
-The standard implementation often stores the **rightmost** minimizing split by updating on `<=` instead of `<`.
+**5. `int` for `dp` or the sums.** The answer reaches $6.2 \cdot 10^{13}$ at the limits. Test: kit edge case 2 (`1e9 1e9`, answer `2000000000`) already overflows `int`. Fix: `long long` for `S`, `dp` and `cand`.
 
-That keeps `opt` conventions aligned with common statements of the theorem and with the CP-Algorithms generic implementation.
+## Generate Tests And Compare
 
-## Worked Example: Knuth Division
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to Knuth optimization.
 
-In [Knuth Division](../../../practice/ladders/dp/knuth-optimization/knuthdivision/), the interval meaning is:
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Knuth Division (motivating) | every cut tree by recursion, no table and no window, `n ≤ 9` | 10 |
+
+<CodeFromFile path="solutions/dp/knuth-optimization/knuthdivision.gen.cpp" mark="7-15" />
+
+Small inputs have `n = 1..9` with values up to `20`, or up to `3` so that ties (and therefore the tie rule) are common. Max inputs have `n = 5000` in five shapes: all $10^9$ (the largest answer), random, increasing `1..5000`, ones with one huge value, and random `1..3` (ties everywhere).
+
+<CodeFromFile path="solutions/dp/knuth-optimization/knuthdivision.brute.cpp" />
+
+The brute force tries every first cut of every piece recursively, with no table and no window, so it shares no window logic (and no loop-order bug) with the solution.
+
+Run it: `bash ../../../scripts/stress.sh knuthdivision 500` in `solutions/dp/knuth-optimization` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/knuth-optimization --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: forgetting `opt[i][i] = i` (mistake 3) failed on edge case 2 (`1e9 1e9`) with a signed-overflow report. Replacing `<=` by `<` everywhere did **not** fail, correctly: the smallest best split is monotone too ([Lemma 2](#lemma-2-the-largest-best-split-is-monotone)).
+
+**When a Knuth test fails,** first run the full `O(n³)` scan on the failing input: if it agrees with the brute force, the recurrence is right and the window is wrong. Then print, for each interval in length order, `opt[l][r−1]`, the full-scan `opt[l][r]` and `opt[l+1][r]`: the first interval where the true split leaves the window points either to the loop order or the base case (mistakes 2–4) or to a cost that breaks a condition (mistake 1).
+
+**Edge-case checklist for Knuth optimization:**
+
+- `n = 1` (no cut, `0`) and `n = 2` (one split, the clamped window);
+- all values equal (ties everywhere, the tie rule matters);
+- sorted and reverse-sorted input; large values at the ends (the best split far from the middle);
+- the largest values at the largest `n` (overflow and the 300 MB memory);
+- an input where the cheapest-looking cut is wrong (`3 3 2 4`, `2 7 3 2 5`).
+
+The Knuth Division generator covers all five (edge cases 1–10 and the max shapes).
+
+## Going Deeper
+
+The core above proves and codes the window for interval DP. This layer is the reference: the same window for partitions
+into groups, optimal binary search trees, circular arrays and maximisation; how to prove the two conditions for a new
+cost; and where the speedup comes from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Partition Into Groups
+
+The layered recurrence "split `a[1..n]` into `G` consecutive groups, a group `[j+1, i]` costs `C(j+1, i)`":
 
 $$
-dp[l][r] = \text{minimum cost to fully split subarray } [l, r].
+\mathrm{dp}[g][i] = \min_{j < i} \bigl(\mathrm{dp}[g-1][j] + C(j+1, i)\bigr), \quad \mathrm{dp}[0][0] = 0.
 $$
 
-If we first split at `k`, then:
+If `C` satisfies the quadrangle inequality, the largest best `j` satisfies $\mathrm{opt}[g-1][i] \le \mathrm{opt}[g][i] \le \mathrm{opt}[g][i+1]$. Loop `g` upward and `i` **downward** (so `opt[g][i+1]` is ready, with `opt[g][n+1] = n`), and scan `j` in that window: the windows telescope along each anti-diagonal and all `G` layers take `O(n²)` together, against `O(G·n log n)` for [Divide and Conquer DP](../divide-and-conquer-dp/). Example: IOI 2000 *Post Office* (`C` = distance sum to the median of the group), sample `1 2 3 6 7 9 11 22 44 50` with 5 offices → `9`.
 
-- left side becomes `[l, k]`
-- right side becomes `[k + 1, r]`
-- and we pay the whole interval sum once:
+**Pitfall:** loop `i` upward and `opt[g][i+1]` is still `0`; and initialise the infeasible states (`dp[g][i]` with `i < g`) to infinity.
 
-$$
-sum(l, r).
-$$
+### Optimal Binary Search Tree (Root Form)
 
-So the recurrence is:
+Knuth's original problem (1971): keys `1..n` with access frequencies `f`, minimise $\sum f_i \cdot (\text{depth}_i + 1)$. Choosing the root `k` of the keys `[l, r]` leaves `[l, k−1]` and `[k+1, r]`:
 
 $$
-dp[l][r] = \min_{l \le k < r}\left(dp[l][k] + dp[k+1][r] + sum(l, r)\right).
+e[l][r] = \min_{l \le k \le r} \bigl(e[l][k-1] + e[k+1][r]\bigr) + W(l, r),
 $$
 
-This is the exact first route for Knuth:
+with `W = sum of f` and `e[l][l−1] = 0`. The root satisfies $\mathrm{root}[l][r-1] \le \mathrm{root}[l][r] \le \mathrm{root}[l+1][r]$, so the same window gives `O(n²)` (the UVa problem in the ladder counts depth from 0, which subtracts `W(1, n)` once).
 
-- interval DP baseline
-- `sum(l, r)` from prefix sums
-- `opt` window monotonicity
+**Pitfall:** the parts exclude the root (`k−1` and `k+1`, empty intervals allowed), unlike the cut form.
 
-## Pseudocode Skeleton
+### Circular Arrays
 
-```text
-for i in 0..n-1:
-    dp[i][i] = 0
-    opt[i][i] = i
+Merging stones on a **circle** (HDU 3506 *Monkey Party*, $n \le 1000$): double the array and fill lengths up to `n` with the window, then take $\min_i \mathrm{dp}[i][i+n-1]$. The cost on the doubled array is still a sum, so both conditions hold; the work is `O(n²)` instead of `O(n³)`.
 
-for len in 2..n:
-    for l in 0..n-len:
-        r = l + len - 1
-        dp[l][r] = INF
-        start = opt[l][r - 1]
-        end = min(r - 1, opt[l + 1][r])
-        for k in start..end:
-            cand = dp[l][k] + dp[k + 1][r] + cost(l, r)
-            if cand <= dp[l][r]:
-                dp[l][r] = cand
-                opt[l][r] = k
+**Pitfall:** fill every interval of length `< n` over the whole doubled range, because the windows of length-`n` intervals read them.
+
+### Maximisation
+
+For $\max$ the inequalities flip: the cost must satisfy the **reverse** quadrangle inequality and be monotone the other way ($\mathrm{cost}(b, c) \ge \mathrm{cost}(a, d)$), and then the same window holds. Equivalently, minimise `−cost`. Check it with the full scan on random inputs: a maximisation problem rarely comes with the right shape.
+
+### Variant Chooser
+
+| Situation | Window | Time / memory |
+| --- | --- | --- |
+| split `[l, r]` at `k`, cost `cost(l, r)` with (QI) and (M) | `opt[l][r−1] .. opt[l+1][r]` | `O(n²)` / `O(n²)` |
+| choose a root `k` of `[l, r]` (optimal BST) | `root[l][r−1] .. root[l+1][r]` | `O(n²)` / `O(n²)` |
+| circle | doubled array, lengths `≤ n` | `O(n²)` / `O(n²)` |
+| `G` groups of a prefix, `C` with (QI) | `opt[g−1][i] .. opt[g][i+1]`, `i` downward | `O(n²)` / `O(G·n)` |
+| maximise | reverse (QI), reverse (M) | `O(n²)` / `O(n²)` |
+
+For situations where Knuth is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+### Proving The Conditions
+
+- **Sums and their convex functions.** `sum(l, r)` satisfies (QI) with equality. If $g$ is convex and non-decreasing on the sums, $g(\mathrm{sum}(l, r))$ satisfies both: with $A = \mathrm{sum}(a, c)$, $B = \mathrm{sum}(b, d)$, $C = \mathrm{sum}(b, c)$, $D = \mathrm{sum}(a, d)$ we have $A + B = C + D$ and $C \le A, B \le D$, so convexity gives $g(A) + g(B) \le g(C) + g(D)$. Squares of sums and lengths, `sum + len²` and similar costs qualify; $\sqrt{\cdot}$ and `min` do not.
+- **Local check.** (QI) for all $a \le b \le c \le d$ follows from the adjacent case $\mathrm{cost}(i, j) + \mathrm{cost}(i+1, j+1) \le \mathrm{cost}(i, j+1) + \mathrm{cost}(i+1, j)$ (sum the adjacent inequalities over the rectangle). That is `O(n²)` checks, easy to run in a test.
+- **Empirical check.** In a contest, compare the window against the full scan on random small inputs (what the kit does); it catches both a wrong condition and a tie-rule mix.
+
+### Memory
+
+At $n = 5000$ the two tables take 300 MB. Under a 256 MB limit: store `opt` as `short` (`n ≤ 32767`, 250 MB in total), or keep only the upper triangle in one flat array ($n(n+1)/2$ cells, half the memory). The split loop reads `dp[l][k]` for every shorter length, so the whole triangle must stay.
+
+### When `O(n log n)` Exists
+
+For the pure sum cost (Slimes, Knuth Division, the optimal alphabetic tree), the Garsia–Wachs algorithm (1977) and the Hu–Tucker algorithm (1971) find the optimum in `O(n log n)`; contest problems with $n \le 5000$ do not need them, but $n = 10^5$ would.
+
+## Connections And History
+
+- **Interval DP.** Knuth changes only the range of `k` in the [Interval DP](../interval-dp/) loop; the recurrence and its proof are that page's.
+- **Divide and Conquer DP.** Both rest on a monotone `opt` that comes from the quadrangle inequality. [Divide and Conquer DP](../divide-and-conquer-dp/) computes one layer `dp[g][·]` from the previous one with `opt[g][i] ≤ opt[g][i+1]`, `O(n log n)` per layer; Knuth's two-sided window needs both neighbours and gives `O(n²)` for all layers or for the interval table.
+- **Convex Hull Trick.** When the transition is `dp[j] + b[j]·x[i]` the cost is a product, a different structure (lines and their envelope): [Convex Hull Trick / Li Chao Tree](../cht-li-chao/). The quadrangle inequality of `C(j+1, i)` is also what makes SMAWK and the "1D/1D" monotone-queue optimisations work.
+- **Monge matrices.** A cost with (QI) is a Monge array; Bein, Golin, Larmore and Zhang (2009) showed that the Knuth–Yao speedup is a consequence of the total monotonicity of such matrices.
+- **History.** Knuth (1971, *Optimum binary search trees*, Acta Informatica 1) gave the `O(n²)` algorithm for optimal BSTs using the monotone root. F. Frances Yao (1980, *Efficient dynamic programming using quadrangle inequalities*, STOC) found the general conditions (QI) and (M) and the proof above (her Lemma 2.1 and Theorem). In Chinese training material it is 四边形不等式优化 (quadrangle inequality optimisation); stone merging on a circle (NOI 1995) is the classic exercise.
+
+## Check Yourself
+
+1. Is the window guaranteed for `cost(l, r) = (r − l + 1)²` (the length squared)? And for `cost(l, r) = a[l] · a[r]` (the product of the two ends)?
+
+<Hint title="Answer">
+Length squared: yes. It is a convex non-decreasing function of the length, so (QI) holds by the argument in [Proving The Conditions](#proving-the-conditions) (with all `a[i] = 1`) and (M) holds. `a[l] · a[r]`: no; (M) fails as soon as an inner end is larger than an outer one, and on `3 6 2 5` the window returns `43` while the full scan finds `33`.
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+for (int len = 2; len <= n; ++len)
+    for (int l = 1; l + len - 1 <= n; ++l) {
+        int r = l + len - 1;
+        dp[l][r] = LLONG_MAX;
+        for (int k = opt[l][r - 1]; k <= opt[l + 1][r]; ++k) { ... }
+    }
 ```
 
-## Variant Chooser
+<Hint title="Answer">
+No clamp to `r − 1`: for `len = 2`, `opt[l+1][r] = r` and `k = r` reads `dp[r+1][r]`, outside the table when `r = n` ([mistake 4](#common-mistakes)). Test: `2` / `1 1` under the sanitizer.
+</Hint>
 
-### Use Plain Interval DP When
+3. The cost of a cut is now `sum(l, r)` **plus** a fixed fee `F` per cut. Does Knuth still apply?
 
-- the recurrence is interval-shaped
-- but constraints still allow `O(n^3)`
-- or you do not have a safe monotonicity proof
+<Hint title="Answer">
+Yes. `cost + F` adds `F` to both sides of (QI) twice (equality is kept) and keeps (M). In fact every tree has `n − 1` cuts, so the answer is `dp + (n − 1)·F` with the same splits.
+</Hint>
 
-### Use Knuth Optimization When
+4. Where does the proof of the right bound use that `opt[l+1][r]` is the **largest** best split?
 
-- the recurrence is split-point interval DP
-- the added cost is `cost(l, r)` only
-- and the `opt` window monotonicity is known or imported
+<Hint title="Answer">
+In the strict inequality $\mathrm{dp}_{k}[l+1][r] < \mathrm{dp}_{k'}[l+1][r]$ for $k' > k$ ([Lemma 2](#lemma-2-the-largest-best-split-is-monotone)): it is strict only because no split right of the largest best one is optimal. That strictness is what rules out every $k' > k$ for `[l, r]`, ties included. For the smallest best split the mirror argument applies to the left bound.
+</Hint>
 
-### Use Divide and Conquer DP When
+5. **Which statement fits this technique?** For each, say "Knuth" (and which form) or name the better tool.
 
-- the state is one partition row like `dp[g][i]`
-- not one interval `[l, r]`
+   - (a) `n ≤ 5000` piles in a row; merge adjacent piles, cost = sum; minimise.
+   - (b) `n ≤ 400` matrices; parenthesise the product with the fewest scalar multiplications.
+   - (c) Split `n ≤ 4000` people into `k ≤ 800` consecutive groups, a group costs the sum of the pairwise values inside it.
+   - (d) `n ≤ 2·10^5`; `dp[i] = min over j < i of dp[j] + b[j]·a[i]`.
+   - (e) `n ≤ 1000` stones on a circle; merge neighbours, cost = sum.
+   - (f) `n ≤ 300` piles in a row, merge cost = sum.
 
-### Use CHT / Li Chao When
+<Hint title="Answer">
+(a) Knuth, interval form (Knuth Division / Slimes at large `n`). (b) a trap: the cost `p[l−1]·p[k]·p[r]` depends on `k`; plain `O(n³)` interval DP. (c) Knuth's partition form or [Divide and Conquer DP](../divide-and-conquer-dp/) (CF 321E). (d) a trap: lines evaluated at points, [Convex Hull Trick](../cht-li-chao/). (e) Knuth on the doubled array. (f) plain [Interval DP](../interval-dp/) is enough; Knuth is optional.
+</Hint>
 
-- previous states become lines
-- and the transition is really affine
+6. On the sample, how many candidates do the windows of length 4 try, and why does the telescoping bound give at most `n − len + 1 + n`?
 
-## Implementation Notes
+<Hint title="Answer">
+`[1, 4]` tries 1 and `[2, 5]` tries 3: 4 in total. The sum is $\mathrm{opt}[3][5] - \mathrm{opt}[1][3] + 2 = 4 - 2 + 2 = 4$ ([Lemma 3](#lemma-3-the-windows-telescope)): the difference of two `opt` values (at most `n`) plus one per interval.
+</Hint>
 
-- precompute interval cost first; Knuth only shrinks the split search
-- initialize `opt[i][i] = i`
-- for each interval, search from `opt[l][r-1]` to `opt[l+1][r]`
-- use `long long`
-- keep the interval convention consistent everywhere: inclusive `[l, r]`
+## Practice Ladder
 
-## Common Failure Modes
+Each note names the section the problem trains.
 
-- using Knuth on a partition DP row that should be [Divide and Conquer DP](../divide-and-conquer-dp/)
-- forgetting that `cost(l, r)` must not depend on `k`
-- mixing `0`-indexed DP with `1`-indexed prefix sums incorrectly
-- using the optimization because the problem "looks like merging", without any monotonicity evidence
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Knuth Division', url: 'https://cses.fi/problemset/task/2088/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'EDPC N - Slimes', url: 'https://atcoder.jp/contests/dp/tasks/dp_n', note: 'the same recurrence with n ≤ 400: submit both the full scan and the window, compare' },
+		{ judge: 'UVa', name: '10003 - Cutting Sticks', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=944', note: 'cut points as the array, cost = length of the stick being cut = x[r] − x[l]: prove the two conditions' },
+	]}
+/>
 
-## Sources
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'UVa', name: '10304 - Optimal Binary Search Tree', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=1245', note: 'root form with empty intervals (Variants: Optimal Binary Search Tree)' },
+		{ judge: 'HDU', name: '3506 - Monkey Party', url: 'http://acm.hdu.edu.cn/showproblem.php?pid=3506', note: 'stones on a circle, n ≤ 1000: doubled array + window (Variants: Circular Arrays)' },
+	]}
+/>
 
-- reference: [CP-Algorithms - Knuth's Optimization](https://cp-algorithms.com/dynamic_programming/knuth-optimization.html)
-- practice statement: [CSES - Knuth Division](https://cses.fi/problemset/task/2088/)
-- compare point: [AtCoder DP N - Slimes](https://atcoder.jp/contests/dp/tasks/dp_n?lang=en)
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'POJ', name: '1160 - Post Office (IOI 2000)', url: 'http://poj.org/problem?id=1160', note: 'partition into groups, cost = distances to the median (Variants: Partition Into Groups)' },
+		{ judge: 'Codeforces', name: '321E - Ciel and Gondolas', url: 'https://codeforces.com/problemset/problem/321/E', rating: 2600, note: 'partition form with n ≤ 4000, k ≤ 800; 2D prefix sums for the group cost, fast input' },
+	]}
+/>
 
-## Repo Routes
+No VNOJ problem on this technique is listed in the VNOI Wiki index used by this site.
 
-- starter: [knuth-optimization.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/knuth-optimization.cpp)
-- hot sheet: [Knuth Optimization hot sheet](../../../notebook/knuth-optimization-hot-sheet/)
-- flagship note: [Knuth Division](../../../practice/ladders/dp/knuth-optimization/knuthdivision/)
-- compare point: [Interval DP](../interval-dp/)
-- compare point: [Divide and Conquer DP](../divide-and-conquer-dp/)
+For *Cutting Sticks*:
+
+<Hint n={1}>
+Add the two ends `0` and `L` to the cut positions `c[0..m+1]`. What is `dp[i][j]` for the stick between cut `i` and cut `j`?
+</Hint>
+
+<Hint n={2}>
+`dp[i][j] = min over i < k < j of dp[i][k] + dp[k][j] + c[j] − c[i]`: the parts share the cut `k` (as in polygon triangulation). `c[j] − c[i]` is a sum of gaps, so (QI) holds with equality and (M) holds.
+</Hint>
+
+For *Ciel and Gondolas*:
+
+<Hint n={1}>
+`C(i, j)` = the unfamiliarity inside the group `i..j` comes from a 2D prefix sum in `O(1)`. Which inequality does it satisfy?
+</Hint>
+
+<Hint n={2}>
+`C` satisfies (QI): use the partition window `opt[g−1][i] ≤ opt[g][i] ≤ opt[g][i+1]`, `O(n²)` total, or divide and conquer per layer, `O(k·n log n)`. Read the input with a fast reader (16 million numbers).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Knuth Optimization: contest checklist">
+
+**Key takeaways:**
+
+- Same recurrence as interval DP; only `k ∈ [opt[l][r−1], opt[l+1][r]]` is scanned ([Lemma 2](#lemma-2-the-largest-best-split-is-monotone)).
+- Valid when the cost satisfies (QI) and (M); `sum` does, `min`, `√sum` and `k`-dependent costs do not ([counterexample](#counterexample-a-cost-that-is-not-monotone)).
+- `O(n²)` because the windows of one length telescope ([Lemma 3](#lemma-3-the-windows-telescope)); memory $12(n+1)^2$ bytes.
+
+**Recognition cues:** split / merge adjacent with cost = sum or length, optimal BST, $n$ in the thousands, "quadrangle inequality" in the editorial.
+
+**Core to know by heart:**
+
+```cpp
+for (int len = 2; len <= n; ++len)
+    for (int l = 1; l + len - 1 <= n; ++l) {
+        int r = l + len - 1, lo = opt[l][r - 1], hi = min(opt[l + 1][r], r - 1);
+        dp[l][r] = LLONG_MAX;
+        for (int k = lo; k <= hi; ++k)
+            if (dp[l][k] + dp[k + 1][r] + w(l, r) <= dp[l][r]) dp[l][r] = dp[l][k] + dp[k + 1][r] + w(l, r), opt[l][r] = k;
+    }
+```
+
+**Before submitting:**
+
+- `opt[i][i] = i`, clamp to `r − 1`, length order ([mistakes 2–4](#common-mistakes));
+- conditions checked or full-scan tested ([mistake 1](#common-mistakes));
+- `long long` ([mistake 5](#common-mistakes)), memory against the limit;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 500$ → plain `O(n³)`; $n \le 5000$–$8000$ → Knuth `O(n²)` (watch memory); $n \ge 10^5$ → a special structure (Garsia–Wachs, CHT).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Knuth Division on the board: it is Slimes read backwards; $n = 5000$ makes `O(n³)` 200 s.
+2. (10 min) Fill the sample table with the visualizer and let students guess `opt[1][5]` from its neighbours.
+3. (10 min) State (QI) and (M); check them for `sum` together (equality, positive values).
+4. (10 min) Lemma 3 (telescoping) on the board with the window sizes `4, 6, 4, 1`; then the Lemma 2 idea (only the left bound in class).
+5. (10 min) The counterexample `min` on `1 3 4 2`: students compute the three splits of `[1, 4]` and see `3` outside `[2, 2]`.
+
+**Homework:** Knuth Division, Slimes (both versions), Cutting Sticks.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Lemma 1 (the case `b = c`) and the right bound of Lemma 2 with its strict inequality.
+7. (15 min) Partition form on Post Office; compare with divide and conquer DP.
+8. (10 min) Circle (Monkey Party) and optimal BST root form.
+9. (5 min) Kit: inject mistake 3, watch edge case 2 fail.
+
+**Homework:** Optimal Binary Search Tree, Monkey Party; strong students Post Office and Ciel and Gondolas.
+
+**Board example:** `2 7 3 2 5`: splits of `[1, 5]` give `51, 43, 47, 47`, and the window `[2, 2]` finds `43` with one try.
+
+**Questions to ask:** "Which two cells bound the window, and why are they ready?" "What breaks if the cost depends on `k`?" "Why the largest best split?"
+
+**Typical mistakes:** Common Mistakes 1 (unchecked cost, the most dangerous), 2 (row order), 3 (missing base `opt`), 4 (clamp), 5 (`int`).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Knuth's Optimization](https://cp-algorithms.com/dynamic_programming/knuth-optimization.html): the conditions, the generic loop with the largest best split, the telescoping bound and the proof (taken from Yao's paper); checked 2026-12-03.
+- F. F. Yao, *Efficient dynamic programming using quadrangle inequalities*, Proc. 12th ACM STOC (1980), 429–435: Lemma 2.1 (dp inherits the QI) and the monotone `opt`.
+- D. E. Knuth, *Optimum binary search trees*, Acta Informatica 1 (1971), 14–25: the original `O(n²)` root window.
+- W. Bein, M. Golin, L. Larmore, Y. Zhang, *The Knuth–Yao quadrangle-inequality speedup is a consequence of total monotonicity*, ACM Transactions on Algorithms 6(1) (2009).
+- [CSES 2088 Knuth Division](https://cses.fi/problemset/task/2088/) and [AtCoder EDPC N Slimes](https://atcoder.jp/contests/dp/tasks/dp_n).
+- [OI Wiki: 四边形不等式优化](https://oi-wiki.org/dp/opt/quadrangle/) (in Chinese): interval and partition forms, stone merging.
+
+**Repo anchors:**
+
+- Template: [knuth-optimization.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/knuth-optimization.cpp) and its test `knuth-optimization.test.cpp`
+- [Knuth Division note](../../../practice/ladders/dp/knuth-optimization/knuthdivision/), [Knuth Optimization ladder](../../../practice/ladders/dp/knuth-optimization/)
+- [Knuth Optimization hot sheet](../../../notebook/knuth-optimization-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Divide and Conquer DP](../divide-and-conquer-dp/) (the one-layer monotone `opt`), then [Convex Hull Trick / Li Chao Tree](../cht-li-chao/) (when the transition is a line).

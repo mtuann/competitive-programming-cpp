@@ -1,279 +1,632 @@
 ---
 title: "Broken Profile / Plug DP"
-description: "This lane is about DP over a small grid frontier."
+description: "Broken profile DP fills a grid cell by cell and keeps, as the DP state, one bit per row for the frontier between processed and unprocessed cells; counting domino tilings of an n × m grid takes O(n·m·2^n) time and O(2^n) memory with n the shorter side. Plug DP extends the profile with connectivity labels for paths and cycles."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/dp/bitmask-dp
 related:
   - topics/dp/foundations
-  - topics/dp/interval-dp
-  - topics/dp/tree-dp
+  - topics/foundations/bit-tricks
+  - topics/foundations/recursion-backtracking
+  - topics/dp/sos-dp
+  - topics/math/matrix-multiplication
+  - topics/math/linear-recurrence
+  - topics/graphs/matching
+templates:
+  - templates/dp/broken-profile-domino-tiling.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). Motivating problem CSES 2181 Counting Tilings (statement, limits 1 <= n <= 10, 1 <= m <= 1000, mod 1e9+7, TL 1 s, ML 512 MB, sample 4 7 -> 781 checked against cses.fi 2026-12-03), solved in full. Correctness: the old template and solution (column by column, DFS over one column with cur_mask / next_mask) were correct; both are rewritten to the cell-by-cell form the page now teaches (rows 0..n-1, columns 0..m-1, bit r = row r, column-major order, transpose so n = min side, three transitions F / H / V, answer dp[0]); the column DFS survives as a compared alternative in How Far It Scales and Connections. New templates/dp/broken-profile-domino-tiling.test.cpp: backtracking on every board with n*m <= 36, Kasteleyn's product formula in long double up to 1e13, Fibonacci 2 x m to m = 1000, the 3 x m recurrence to m = 200, transposition symmetry, 10 x 10 = 258584046368 mod p = 584044562, 10 x 1000 = 789797918. Numbers recomputed (Python, then asserted in vitest): 3 x 4 trace, 47 visualizer steps, 2 516 154 live (cell, profile) pairs at 10 x 1000, Pell 5741 compatible column pairs, operation table for n = 8..14; timings measured on one machine (cell 0.005 s, column DFS 0.01 s, 3^n submask loop 0.04 s, 4^n all pairs 0.48 s). Nothing removed (old facts -> new place): occupancy-bit meaning -> Key idea and the convention; 'choose the smaller side' -> Template line, Common Mistake 4; anti-cues (subset not frontier, both sides large, partitions, connectivity) -> Do not use when; plug DP as the follow-up -> Variants (Plug DP) with bracket / minimal representation; column-DFS route and the old visualizer idea -> How Far It Scales and Connections; hot sheet / note / template routes -> References; CP-Algorithms, USACO Guide, OI Wiki -> References. Added: invariant and bijection proof, counterexample (dropping the check on bit i+1: 3 x 4 gives 12), obstacles, 1 x 1 tiles, other shapes, optimisation instead of counting, plug DP, parity of profiles, transfer matrix and Kasteleyn. Figure plan: overview yes (4 x 6 staircase profile), step figures 6 (ProfileFigure on steps of the model running the template's lines on 3 x 4), visualizer yes (BrokenProfileViz rewritten to the cell-by-cell template, opens on 3 x 4, boards up to 3 x 6), counterexample figure yes; every number asserted in viz/broken-profile/broken-profile.test.ts. Kit: countingtilings (brute = backtracking, 13 edge cases, 5 max shapes). Injected bugs: vertical domino setting bit i instead of i+1 caught by edge case 6 (2 10: 32 instead of 89); printing the sum of all final profiles caught by edge case 1 (1 1: 1 instead of 0). Mod overflow cannot be caught by the kit (the brute force only reaches counts below 2^31); the template test catches it through 10 x 10. VNOJ: QBSELECT (VOI 06, from the VNOI Wiki bitmask-DP article and Le Minh Hoang's note on it), verified: false. Open questions for the teacher: (1) glossary entries 'broken profile: biên gãy', 'profile: biên', 'plug: chốt nối'; (2) Timus 1519 and HDU 1693 have no rating: tiers set by judgment (Hard / Medium)."
 ---
 
 import BrokenProfileViz from '~/components/viz/broken-profile/BrokenProfileViz.svelte';
+import ProfileFigure from '~/components/viz/broken-profile/ProfileFigure.svelte';
+import { messages } from '~/components/viz/broken-profile/broken-profile';
+import { steps, stepIndex, legend, overview, counterexample } from '~/components/viz/broken-profile/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-This lane is about DP over a **small grid frontier**.
+export const S = steps();
+export const F = stepIndex(S);
+export const L = legend('en');
+export const OV = overview('en');
+export const CX = counterexample('en');
+export const msg = (k) => {
+	const s = S[k];
+	return messages.en[s.msg].replace(/\{(\w+)\}/g, (_, v) => String((s.args ?? {})[v] ?? `{${v}}`));
+};
 
-The exact first route in this repo is the standard broken-profile pattern:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- one grid dimension is small
-- you sweep the other dimension
-- a bitmask describes which cells on the current frontier are already occupied
-
-The title also mentions **plug DP** because that is the stronger follow-up family where the frontier no longer stores just `filled / empty`.
-
-Instead, it may store:
-
-- border-connectivity labels
-- path endpoints
-- loop structure
-
-That follow-up is real and important, but it is **not** the first starter route here.
-
-This page teaches the contest route that matters first:
-
-1. choose the smaller dimension as the masked frontier
-2. define `dp[col][mask]` or rolled `dp[mask]`
-3. generate legal `next_mask` states by filling the current column row-by-row
+Broken profile DP fills a grid one cell at a time. Between the cells already decided and the cells still empty runs a
+frontier with exactly one cell per row; a bitmask records which frontier cells are already covered. That mask is the
+whole DP state, so a grid with a short side of $n \le 10$ has at most $2^{10} = 1024$ states per cell. Plug DP is the
+same sweep with connectivity stored on the frontier.
 
 ## At A Glance
 
-Reach for broken profile when:
+- **Use when:** a grid has one short side (about $n \le 10$–$12$) and a long one, and pieces only touch neighbouring cells. Statement phrases: "count the ways to fill / tile an $n \times m$ board with $1 \times 2$ dominoes (and other small pieces)", "$n \le 10$, $m \le 1000$", "some cells are blocked", "choose cells, no two adjacent, in a $4 \times n$ table", "count the Hamiltonian cycles / loops through all free cells" (plug DP).
+- **Do not use when:**
+  - the mask is a set of items or vertices, not a row of grid cells: [Bitmask DP](../bitmask-dp/);
+  - both sides are large (say $20 \times 20$): $2^{\min}$ is hopeless; look for a formula ([Kasteleyn](#connections-and-history)), matching ([Matching](../../graphs/matching/)) or a greedy argument;
+  - the grid is $2 \times m$ or $3 \times m$ with $m$ up to $10^{18}$: the profile DP is a fixed linear recurrence, use [Matrix Multiplication](../../math/matrix-multiplication/) or [Linear Recurrence](../../math/linear-recurrence/) on it ([Special Cases](#huge-m-the-transfer-matrix));
+  - a piece reaches far from its first cell (long bars, large squares): the profile must cover several columns and grows as $2^{n \cdot w}$; check that it still fits ([Other Tile Shapes](#other-tile-shapes)).
+- **Key idea:** process cells column by column, top to bottom. Before cell $(i, j)$ the **profile** is one cell per row: $(r, j+1)$ for $r < i$ and $(r, j)$ for $r \ge i$; bit $r$ says whether that cell is already covered. At $(i, j)$: if bit $i$ is 1 the cell is full, clear the bit; else place a horizontal domino (set bit $i$) or a vertical one (needs bit $i+1$ = 0, set bit $i+1$). The answer is the profile `0` after the last cell.
+- **Complexity:** $O(n \cdot m \cdot 2^n)$ time with $n = \min$ side, $O(2^n)$ memory (two `int` arrays: 8 KB at $n = 10$); $10^7$ transitions for CSES ([numbers](#how-far-it-scales)).
+- **Template:** [broken-profile-domino-tiling.cpp](#the-template): `count_domino_tilings(n, m)`. **Convention:** rows `0..n−1`, columns `0..m−1` (0-based, as bitmasks need), bit `r` ↔ row `r` (bit 0 = row 0 = least significant), cells in column-major order (column by column, top to bottom), sides swapped first so that `n ≤ m`.
+- **Main trap:** reading anything but `dp[0]` at the end (profiles with bits set stick out of the board), and setting the wrong bit for the vertical domino ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. state what each bit of the profile means before any cell, and write the three transitions;
+  2. prove that each tiling corresponds to exactly one path of profiles, and derive $O(n m 2^n)$;
+  3. code the cell-by-cell DP with the right final state, transposition and modulo, and test it against backtracking;
+  4. (Going Deeper) adapt the profile to obstacles, $1 \times 1$ tiles, other shapes and optimisation, and explain how plug DP stores connectivity.
 
-- the task is on a 2D grid
-- one dimension is much smaller than the other
-- local adjacency is what matters
-- the frontier between processed and unprocessed cells is enough to summarize the future
+## Before You Start
 
-Strong contest triggers:
+- **Bit operations** ([Bit Tricks](../../foundations/bit-tricks/)): `mask >> i & 1` reads bit `i`, `mask | (1 << i)` sets it, `mask ^ (1 << i)` flips it.
+- **Bitmask DP** ([Bitmask DP](../bitmask-dp/)): a DP whose state is an integer read as a set of bits, $2^n$ states.
+- **DP states and transitions** ([DP Foundations](../foundations/)): a state summarises everything the future needs; push-style "`nxt[to] += dp[from]`".
+- **Backtracking** ([Recursion and Backtracking](../../foundations/recursion-backtracking/)): the brute force fills the first empty cell and tries every piece.
+- **Modular addition** ([Modular Arithmetic](../../math/modular-arithmetic/)): two values below $p = 10^9+7$ add to less than $2^{31}$.
 
-- "count tilings of an `n x m` board"
-- "`n <= 10`, `m <= 1000`" or the other way around
-- the board is processed column-by-column or row-by-row
-- each local placement only touches nearby cells
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. With `mask = 0b0110`, what are `mask >> 2 & 1`, `mask | (1 << 0)` and `mask ^ (1 << 1)`?
+2. How many tilings does a $2 \times 3$ board have? Draw them.
+3. Is $(10^9 + 6) + (10^9 + 6)$ safe in a 32-bit `int`?
 
-- the state is really a subset of items, not a grid frontier -> [Bitmask DP](../bitmask-dp/)
-- both dimensions are large enough that even `2^min(n, m)` is hopeless
-- transitions are over partitions / prefixes, not local grid placement
-- the frontier must remember **connectivity labels**, not just occupancy bits
+<Hint title="Answers">
+1. `1`, `0b0111 = 7`, `0b0100 = 4` ([Bit Tricks](../../foundations/bit-tricks/)).
+2. Three: three vertical dominoes; one vertical on the left and two horizontal; two horizontal and one vertical on the right ([Recursion and Backtracking](../../foundations/recursion-backtracking/) enumerates them).
+3. Yes: $2\,000\,000\,012 < 2^{31} - 1 = 2\,147\,483\,647$, so `(a + b) % MOD` in `int` is fine ([Modular Arithmetic](../../math/modular-arithmetic/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain what the frontier mask means in plain language
-- you know why the smaller grid dimension should usually be the masked one
-- you can generate `next_mask` by a DFS over rows of one column
-- you can say clearly when simple occupancy-mask broken profile stops being enough and full plug DP begins
-- **Practice ladder:** [Broken Profile / Plug DP Ladder](../../../practice/ladders/dp/broken-profile/)
+- **profile** (broken profile, frontier): the $n$ cells that separate processed from unprocessed cells, one per row; it "breaks" at the current row.
+- **profile mask**: the $n$-bit integer whose bit $r$ says whether the profile cell of row $r$ is already covered.
+- **cell-by-cell DP**: one DP layer per cell, $n \cdot m$ layers of $2^n$ states.
+- **transition**: one way to cover the current cell (already covered / horizontal / vertical) and the new mask it gives.
+- **partial tiling**: dominoes that cover every processed cell and may stick into unprocessed cells (the objects the DP counts).
+- **transfer matrix**: the $2^n \times 2^n$ matrix that maps the profile counts of one column to the next.
+- **plug** (Going Deeper): a path edge that crosses the profile; plug DP stores which plugs are connected.
 
-## Prerequisites
+## Motivating Problem: Counting Tilings
 
-- [DP Foundations](../foundations/)
-- [Bitmask DP](../bitmask-dp/)
+> Count the number of ways to fill an $n \times m$ grid using $1 \times 2$ and $2 \times 1$ tiles. Print the answer modulo $10^9 + 7$.
+> Limits: $1 \le n \le 10$, $1 \le m \le 1000$; time limit 1 s, memory 512 MB.
 
-Helpful neighboring topics:
+This is CSES [2181 Counting Tilings](https://cses.fi/problemset/task/2181/).
 
-- [Interval DP](../interval-dp/) for another "structured state" family
-- [Tree DP](../tree-dp/) for a different local-composition worldview
+**Input:** `n m`. **Output:** the number of tilings modulo $10^9 + 7$.
 
-## Problem Model
+| Sample input | Sample output |
+| --- | --- |
+| `4 7` | `781` |
 
-The exact first route here is:
+By hand on a smaller board: $3 \times 2$ has 3 tilings (three horizontal dominoes; a $2 \times 2$ block of two vertical dominoes on top with a horizontal one below; the same block below a horizontal one), and $3 \times 4$ has 11 (the [worked example](#worked-example-step-by-step) counts them). An $n \times m$ board with $n \cdot m$ odd has none: every domino covers two cells.
 
-- tile a rectangular grid with dominoes
-- count the valid full tilings modulo `1e9+7`
-
-Let:
-
-- `h = min(n, m)` be the masked frontier height
-- `w = max(n, m)` be the sweep length
-
-We process one column at a time.
-
-The central state is:
-
-```text
-dp[col][mask]
-```
-
-or its rolled version `dp[mask]`, where:
-
-- `col` columns have already been completed
-- `mask` says which cells of the current column are already occupied before we start filling it
-
-In the repo starter, a bit `1` means:
-
-```text
-this cell is already occupied because a horizontal domino from the previous column enters here
-```
-
-That convention is the whole lane.
-
-Everything else is just careful generation of the next frontier.
-
-## Transition Playground
-
-<BrokenProfileViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- the scan pointer moves top to bottom, and every row above it is already fully resolved for the current column
-- a horizontal domino does not just fill the current cell; it also writes a `1` bit into `next_mask`, because that row will already be occupied in the next column
-
-Why it matters:
-
-- this is the shortest route from the abstract sentence "generate next masks by DFS" to the exact recursion the starter template uses
-- it also makes the biggest beginner trap visible: `cur_mask` describes occupancy entering the current column, while `next_mask` describes occupancy exported to the next one
-
-Code bridge:
-
-- each branch here is exactly one path through `generate_next_masks(row, height, cur_mask, next_mask, ...)`
-- `skip` matches the `if (cur_mask & (1 << row))` branch, `horizontal` matches `next_mask | (1 << row)`, and `vertical` matches the `row + 2` recursion
-
-Boundary:
-
-- this widget teaches the occupancy-mask starter only; it does not cover full plug DP where the frontier must store connectivity labels
-- the real DP still multiplies this one-column transition generator across many columns and sums all branches into `dp_next[next_mask]`
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-For domino tilings, the naive search is:
+Take the first empty cell in reading order and try the two dominoes that can cover it, to the right or downwards; recurse; count the boards that become full. Every tiling is found exactly once (the first empty cell must be covered by the domino that covers it in the tiling), so the running time is at least the answer: $12\,988\,816$ leaves for $8 \times 8$, $2.6 \cdot 10^{11}$ for $10 \times 10$, and a number with 1206 digits ($9.7 \cdot 10^{1205}$) for $10 \times 1000$. The search repeats the same work: two different ways to fill the first columns that leave the same cells covered in the next column have exactly the same futures.
 
-- try every legal local placement recursively
-- branch at every empty cell
+### The Observation: Only The Frontier Matters
 
-This becomes enormous quickly.
+Fill cells in a fixed order, column by column and top to bottom. When cells $0, \dots, k-1$ of this order are covered, a domino that covers a processed cell can stick out only to the **right** or **down** (its left and upper neighbours come earlier). So every covered unprocessed cell lies on a staircase of $n$ cells, one per row: the cell right after the last processed one in each row. Which of those $n$ cells are covered is all the future needs to know. Store it as an $n$-bit mask: $2^n$ states instead of every partial tiling.
 
-Even though each local move is simple, the total number of partial fillings explodes.
+<ProfileFigure state={OV.state} lang="en" showTable={false} legend={L.slice(0, 4)} caption={OV.caption} />
 
-### Structural Observation
+What to notice: the profile "breaks" at the current row: above it, the profile is already in column $j+1$; from the current row down, it is still in column $j$. Moving to the next cell moves exactly one profile cell one column to the right.
 
-When you sweep column-by-column, the future does **not** care about the exact internal history of the finished columns.
+### Notation And The DP
 
-It only cares about:
+Rows `0..n−1`, columns `0..m−1`, cells in column-major order, cell $(i, j)$ has index $k = j \cdot n + i$. Before cell $(i, j)$:
 
-- which cells in the current column are already blocked from the left
+$$
+\text{profile cell of row } r = \begin{cases} (r, j+1) & r < i \\ (r, j) & r \ge i \end{cases}
+$$
 
-That frontier is small when one grid dimension is small, so the whole remaining future can be summarized by one mask.
+and `dp[mask]` = the number of partial tilings in which exactly the profile cells with bit 1 are covered. At cell $(i, j)$ with mask `mask`:
 
-This is why broken profile is a DP topic, not just a search trick.
+| case | condition | new mask | meaning |
+| --- | --- | --- | --- |
+| F (full) | bit $i$ = 1 | `mask ^ (1 << i)` | covered from the left or from above; $(i, j+1)$ stays free |
+| H (horizontal) | bit $i$ = 0 | `mask \| (1 << i)` | covers $(i, j)$ and $(i, j+1)$ |
+| V (vertical) | bit $i$ = 0, $i + 1 < n$, bit $i+1$ = 0 | `mask \| (1 << (i+1))` | covers $(i, j)$ and $(i+1, j)$ |
 
-## Core Invariant
+Start with `dp[0] = 1` (nothing covered). After the last cell the profile is column $m$, outside the board; the answer is `dp[0]`.
 
-For the domino-tiling route:
+### How Far It Scales
 
-- `mask` describes cells in the current column that are already occupied before processing this column
-- while generating one column, you scan rows from top to bottom
-- at each row, only local placements touching the current cell are legal
+- **Time.** $n \cdot m$ cells, $2^n$ masks each, at most two $O(1)$ transitions: $n \cdot m \cdot 2^n = 10 \cdot 1000 \cdot 1024 = 10\,240\,000$ loop iterations at the CSES limits; only $2\,516\,154$ of them have `dp[mask] > 0`. Measured: 0.005 s.
+- **Memory.** Two `int` arrays of $2^n$: $8 \cdot 2^n$ bytes, 8 KB at $n = 10$, 128 KB at $n = 14$, against 512 MB. No recursion.
+- **Pick the short side.** With the mask over the long side the table would need $2^{1000}$ entries; `swap(n, m)` first, the count of a board and of its transpose is the same.
+- **Column by column instead.** The older formulation (CP-Algorithms) goes from the mask of column $j$ to the mask of column $j+1$ at once. Looping over all pairs costs $4^n$ per column, over pairs with no common bit $3^n$, and a DFS that generates only the compatible pairs visits $5\,741$ of them per column for $n = 10$ (the Pell numbers $2, 5, 12, 29, \dots$). The cell-by-cell DP is the same computation split into $n$ cheap steps ([Connections](#connections-and-history)), with a cost that is easy to bound and code that extends to obstacles and other pieces.
 
-The row-generation DFS has three relevant cases:
+Operations at $m = 1000$ ($3^n m$: column pairs without a common bit, $4^n m$: all pairs). Measured at $n = 10$ on one machine: cell by cell 0.005 s, column DFS 0.01 s, pairs without a common bit 0.04 s, all pairs 0.48 s (most pairs are rejected by one `&`).
 
-1. current row bit is already `1`
-- the cell is already filled
-- move to the next row
+| $n$ | cell by cell $n m 2^n$ | $3^n m$ | $4^n m$ | memory |
+| --- | --- | --- | --- | --- |
+| 8 | 2.0·10⁶ | 6.6·10⁶ | 6.6·10⁷ | 2 KB |
+| 10 | 1.0·10⁷ | 5.9·10⁷ | 1.0·10⁹ | 8 KB |
+| 12 | 4.9·10⁷ | 5.3·10⁸ | 1.7·10¹⁰ | 32 KB |
+| 14 | 2.3·10⁸ | 4.8·10⁹ | 2.7·10¹¹ | 128 KB |
 
-2. current cell is empty and you place a **vertical domino**
-- this consumes two cells in the same current column
-- so no bit is added to `next_mask`
+Backtracking visits at least one leaf per tiling: $1.3 \cdot 10^7$ at $8 \times 8$ (fits), $10^9$ at $8 \times 10$ and $2.6 \cdot 10^{11}$ at $10 \times 10$ (do not). The profile DP fits for $n \le 14$ with $m$ in the thousands.
 
-3. current cell is empty and you place a **horizontal domino**
-- this uses the current cell plus the matching cell in the next column
-- so you set that row bit inside `next_mask`
+## Worked Example, Step By Step
 
-When all rows are processed:
+The board $3 \times 4$ ($n = 3$, $m = 4$). Each figure shows the board, the profile with its bits, and the rows `dp` (before the cell) and `nxt` (being built) over all 8 masks, written in binary with row 0 as the rightmost digit.
 
-- one full legal completion of the current column contributes to `dp_next[next_mask]`
+<ProfileFigure state={S[F.first].state} lang="en" legend={L} caption={msg(F.first)} />
 
-That is the invariant the starter exposes.
+What to notice: the first cell can only be covered by a domino that starts there; the horizontal one sets bit 0 (profile `001`: cell $(0, 1)$ is covered), the vertical one sets bit 1 (profile `010`: cell $(1, 0)$ is covered).
 
-## Why This Is Still Only The First Half Of The Family
+<ProfileFigure state={S[F.fromAbove].state} lang="en" legend={L} caption={msg(F.fromAbove)} />
 
-Simple broken profile uses frontier bits like:
+What to notice: bit 1 was set by the vertical domino from the cell above; "already covered" does not care where the domino came from. Clearing the bit turns the profile cell of row 1 into $(1, 1)$, which is free.
 
-- filled / empty
-- blocked / open
-- maybe a tiny finite local state
+<ProfileFigure state={S[F.column0].state} lang="en" legend={L} caption={msg(F.column0)} />
 
-Full **plug DP** is stronger.
+What to notice: at the end of a column the profile is a whole column again, and the three masks are the three ways the first column can push dominoes into the second: `001`, `100`, `111` (one each).
 
-There the frontier may encode:
+<ProfileFigure state={S[F.blocked].state} lang="en" legend={L} caption={msg(F.blocked)} />
 
-- which open path endpoints are connected together
-- how partial components are paired
-- whether adding a local piece opens, merges, or closes a connection
+What to notice: cell $(1, 1)$ is free but the cell below it is already covered (bit 2), so only the horizontal domino is allowed. This check is what the [counterexample](#counterexample-dropping-the-check-below) drops.
 
-So plug DP is the natural follow-up once occupancy masks alone are no longer expressive enough.
+<ProfileFigure state={S[F.merge].state} lang="en" legend={L} caption={msg(F.merge)} />
 
-This repo's first starter does **not** attempt that.
+What to notice: two different histories (profile `110` with 2 ways) and the vertical domino from profile `000` (1 way) end in the same profile `100`, so they merge: `nxt[100] = 3`. Merging equal futures is the whole saving over backtracking.
 
-It deliberately teaches the clean occupancy-mask route first.
+<ProfileFigure state={S[F.end].state} lang="en" legend={L} caption={msg(F.end)} />
 
-## Complexity
+What to notice: after the last cell the profile is column 4, outside the board. `dp[000] = 11` is the answer; the 8 ways counted in `011` and `110` put horizontal dominoes across the right edge. The whole run has 33 (cell, profile) steps: 2 profiles at the first cell, then 3 at each of the other 11.
 
-For the exact first route in this repo:
+## Guided Exercise
 
-- states per column: `2^h`
-- transition generation per state: row DFS over height `h`
-- total: `O(w * 2^h * transitions)`
+The visualizer runs `count_domino_tilings` of the template line by line, one step per (cell, profile) and one per finished cell, on boards with the short side $\le 3$ and the long side $\le 6$. Predict before each step.
 
-With `h <= 10`, this is very manageable.
+1. Step to cell $(1, 1)$ on the $3 \times 4$ board. Which three profiles arrive there, and where does each go?
+2. Type 2 rows and 3 columns. Predict the profiles after the last cell and the answer.
+3. Type 4 rows and 2 columns. What does the first step say, and what is the answer?
+4. Type 3 × 3. The answer is 0; where does the DP "lose" the tilings?
+5. On any board, check the parity rule: the number of set bits in a profile plus the number of processed cells is always even. Why?
 
-That is exactly why problems like CSES `Counting Tilings` are designed this way.
+<BrokenProfileViz client:visible lang="en" />
 
-## Variant Chooser
+<Hint title="Check 1">
+`000` (1 way) goes to `010` (horizontal) and `100` (vertical); `101` (1 way) can only go horizontal, to `111`, because bit 2 is set; `110` (2 ways) has bit 1 set and goes to `100`. After the cell: `010: 1, 100: 3, 111: 1`.
+</Hint>
 
-### Use Plain Broken Profile When
+<Hint title="Check 2">
+Final profiles `00: 3` and `11: 2`. The answer is `dp[00] = 3`; the two ways in `11` end with two horizontal dominoes sticking out of the last column.
+</Hint>
 
-- the frontier is only a small occupancy-style mask
-- local placements only care about nearby cells
-- one dimension is small enough for `2^h`
+<Hint title="Check 3">
+The first step swaps the sides (`startRotated`): the DP runs on $2 \times 4$ with a 2-bit profile. The answer is 5, the same as for $4 \times 2$.
+</Hint>
 
-### Escalate To Plug DP When
+<Hint title="Check 4">
+After the last cell the profiles are `001: 4`, `100: 4`, `111: 3`; none is `000`. With 9 cells, an odd number, every partial tiling must stick out by an odd number of cells. No special case for odd area is needed.
+</Hint>
 
-- the frontier must remember connectivity, not just occupancy
-- paths / loops / pairings across the cut matter
-- labels on frontier edges or cells become necessary
+<Hint title="Check 5">
+Every domino covers two cells, and the covered cells are exactly the processed cells plus the profile cells with bit 1. So $k + \text{popcount}(\text{mask})$ is even, and at most half of the $2^n$ masks are ever reachable.
+</Hint>
 
-### Stay In Bitmask DP Instead When
+## Why It Works
 
-- the mask describes items / vertices / categories
-- not a spatial frontier
+Number the cells in column-major order, $k = j \cdot n + i$. Before cell $k$ (cells $0..k-1$ processed), call a **partial tiling at $k$** a set of non-overlapping dominoes such that every processed cell is covered and every domino covers at least one processed cell. Dominoes may stick out to the right of the board (into column $m$), never up, down or left.
 
-## Main Traps
+### Lemma 1: Covered Unprocessed Cells Lie On The Profile
 
-- forgetting to rotate the grid so the smaller dimension becomes the masked frontier
-- mixing what a `1` bit means between current and next frontier
-- trying to teach full plug DP before simple occupancy-mask profile DP is comfortable
-- assuming every grid problem with a small dimension is automatically broken profile
+> In a partial tiling at $k$, every covered unprocessed cell is a profile cell.
 
-## Exact First Route In This Repo
+Proof. Let a domino cover a processed cell $c$ and an unprocessed cell $d$. The left and upper neighbours of $c$ come earlier in the order, so $d$ is the right or the lower neighbour of $c$. If $d$ is below $c$, then $c$ is the last processed cell in its column and $d$ is cell $k = (i, j)$ itself, the profile cell of row $i$. If $d$ is right of $c = (r, j')$: either $j' = j$ and $r < i$, so $d = (r, j+1)$, or $j' = j - 1$ and $r \ge i$, so $d = (r, j)$; both are profile cells. ∎
 
-Use the starter when the signal is:
+So the mask of a partial tiling (bit $r$ = profile cell of row $r$ covered) is well defined.
 
-- domino tilings or close local-fill variants
-- one dimension is small
-- occupancy of the next frontier is enough
+### Lemma 2: One Step Of The DP Counts Exactly The Extensions
 
-Repo route:
+> `dp` before cell $k$ counts partial tilings at $k$ by mask; then `nxt` counts partial tilings at $k+1$ by mask.
 
-- hot sheet -> [Broken Profile hot sheet](../../../notebook/broken-profile-hot-sheet/)
-- starter -> [broken-profile-domino-tiling.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/broken-profile-domino-tiling.cpp)
-- flagship note -> [Counting Tilings](../../../practice/ladders/dp/broken-profile/countingtilings/)
+Proof, by induction on $k$. At $k = 0$ the only partial tiling is the empty one, mask 0: `dp[0] = 1`.
 
-## Compare Points
+From $k$ to $k+1$, cell $(i, j)$ becomes processed. Map a partial tiling $P'$ at $k+1$ to $P$ at $k$: if the domino covering $(i, j)$ has $(i, j)$ as its **first** cell in the order, remove it; otherwise keep everything. $P$ is a partial tiling at $k$ (the removed domino covered no other processed cell). Conversely, from $P$ with mask `mask`:
 
-- [Bitmask DP](../bitmask-dp/) when the mask is a subset of items, not a frontier
-- [Knuth Optimization](../knuth-optimization/) and [Convex Hull Trick / Li Chao Tree](../cht-li-chao/) when the state is prefix/partition/line based rather than local-grid frontier based
-- full plug DP as the follow-up when connectivity labels must live on the frontier
+- **bit $i$ = 1**: $(i, j)$ is already covered, nothing can be added on it; $P' = P$, and the profile cell of row $i$ moves from $(i, j)$ to $(i, j+1)$. That cell is free: its only processed neighbour is $(i, j)$, which belongs to another domino. New mask: bit $i$ cleared.
+- **bit $i$ = 0**: $(i, j)$ must be covered by a new domino starting there, going right (new profile cell $(i, j+1)$ covered: set bit $i$) or down ($(i+1, j)$ must exist and be free: bit $i+1$ = 0; it becomes covered: set bit $i+1$, while the new profile cell $(i, j+1)$ is free).
 
-## Go Deeper
+These are exactly the template's three branches, each $P$ gives each listed $P'$ exactly once, and every $P'$ arises from exactly one $P$ (the map above). Summing over masks gives `nxt`. ∎
 
-- Reference: [CP-Algorithms - Dynamic Programming on Broken Profile](https://cp-algorithms.com/dynamic_programming/profile-dynamics.html)
-- Reference: [USACO Guide - DP on Broken Profile](https://usaco.guide/adv/dp-broken-profile)
-- Reference: [OI Wiki - Plug DP](https://en.oi-wiki.org/dp/plug/)
-- Practice: [CSES - Counting Tilings](https://cses.fi/problemset/task/2181/)
+### Theorem: The Answer Is dp[0]
+
+After cell $n m - 1$ every board cell is processed and the profile is column $m$. A partial tiling with mask 0 has no domino sticking out, so it is a tiling of the board; every tiling is such a partial tiling. By Lemma 2, `dp[0]` counts the tilings. Equivalently, each tiling gives exactly one path of profiles $0 = p_0, p_1, \dots, p_{nm} = 0$ (the masks of its restrictions), and the path determines the tiling (at each cell the change of mask says F, H or V). ∎
+
+**Cost.** Each of the $n m$ steps loops over $2^n$ masks with $O(1)$ work: $O(n m 2^n)$ time, $O(2^n)$ memory.
+
+### Counterexample: Dropping The Check Below
+
+Drop the condition "bit $i+1$ = 0" for the vertical domino (keep "$i + 1 < n$"):
+
+<ProfileFigure state={CX.state} lang="en" showTable={false} legend={L} caption={CX.caption} />
+
+What to notice: `mask | (1 << (i+1))` on a bit that is already 1 changes nothing, so the state goes on as if the red domino covered only $(1, 1)$, and the later cells find completions for it. On $3 \times 4$ the program prints 12 instead of 11, on $4 \times 7$ 1414 instead of 781. On $2 \times m$ boards it never shows up: before a top cell the profile `10` has odd parity ([Special Cases](#parity-halves-the-states)) and never occurs, which is why tests must include $n \ge 3$.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `broken-profile-domino-tiling.test.cpp` against backtracking on every board with $n m \le 36$, Kasteleyn's formula up to $10^{13}$, Fibonacci for $2 \times m$ up to $m = 1000$, the $3 \times m$ recurrence and transposition symmetry.
+
+<CodeFromFile path="templates/dp/broken-profile-domino-tiling.cpp" mark="23,26,33-35,37-41,47" />
+
+- **Line 23:** the profile runs over the shorter side; the count is symmetric.
+- **Line 26:** before cell $(0, 0)$ nothing is covered. `nxt` is cleared for each cell (line 29) and swapped in (line 45): two arrays, no `dp[k][mask]` table.
+- **Lines 33–35 (F):** the cell is covered; clearing bit $i$ says that $(i, j+1)$ is free.
+- **Lines 37–41 (H, V):** a free cell starts a domino. The vertical one needs a row below **and** a free cell there; it sets bit $i+1$, not bit $i$.
+- **Line 47:** after the last cell only the empty profile is a tiling. An odd area needs no special case: `dp[0]` is 0 by the parity rule.
+- Values stay below $p$, so `nxt[to] + ways` is below $2^{31}$ and `int` is enough.
+
+### Full Solution Of The Motivating Problem
+
+The template's loop inline, reading `n m`.
+
+<CodeFromFile path="solutions/dp/broken-profile/countingtilings.cpp" mark="21,24-45" />
+
+- CSES already gives $n \le 10$; the swap only matters for other inputs.
+- $10^7$ iterations and 8 KB at the limits ([How Far It Scales](#how-far-it-scales)); 0.005 s measured.
+- `n m = 1 1` prints 0 and `1 2` prints 1 without special cases.
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. Reading every final profile.**
+
+```cpp
+long long s = 0; for (int v : dp) s += v;  // WRONG: profiles with bits set stick out of the board
+```
+
+Test: `1 1` prints 1 (the horizontal domino across the right edge) instead of 0; `3 4` prints 19 instead of 11. Fix: print `dp[0]` ([Theorem](#theorem-the-answer-is-dp0)). The same bug in the column-by-column form is "forgetting that the last column's profile must be 0".
+
+**2. The wrong bit for the vertical domino.**
+
+```cpp
+to = mask | (1 << i);  // WRONG: marks (i, j+1) instead of (i+1, j)
+```
+
+Test: `2 3` prints 0 instead of 3 (`2 2` still prints 2, so test more than squares). Fix: the vertical domino covers the cell **below**, row $i+1$ of the profile.
+
+**3. Forgetting the check on bit $i+1$.** `if (i + 1 < n)` alone lets a vertical domino overlap a horizontal one from the left. Test: `3 4` prints 12 instead of 11 ([counterexample](#counterexample-dropping-the-check-below)); `2 m` boards never notice.
+
+**4. The mask over the wrong side.** Writing `1 << m` with the long side: `1 << 1000` is undefined behaviour and the table cannot exist. Test: `7 4` with a solution that does not swap uses 7 bits instead of 4 (correct but slower); `2 40` with a mask over `m` evaluates `1 << 40` on an `int`, undefined behaviour. Fix: `if (n > m) swap(n, m)`.
+
+**5. No modulo, or `long long` without it.** The counts grow like $1.34^{nm}$: $10 \times 10$ already has $258\,584\,046\,368 > 2^{31}$ tilings, and at $10 \times 1000$ even `long long` overflows. Test: `10 10` must print `584044562`. Fix: reduce after every addition.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to broken profile DP.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Counting Tilings (motivating) | backtracking: first empty cell, domino right or down, no profile, $n m \le 40$ | 13 |
+
+<CodeFromFile path="solutions/dp/broken-profile/countingtilings.gen.cpp" mark="7-14" />
+
+Small inputs have $n = 1..5$, $m = 1..8$ (the brute force needs at most 14 824 leaves). Max inputs: $10 \times 1000$, $9 \times 1000$, $10 \times 999$, $9 \times 999$ (odd area) and random $n = 8..10$, $m = 900..1000$; they are only timed.
+
+<CodeFromFile path="solutions/dp/broken-profile/countingtilings.brute.cpp" />
+
+The brute force places real dominoes on a real board, so it shares no bit logic with the solution.
+
+Run it: `bash ../../../scripts/stress.sh countingtilings 500` in `solutions/dp/broken-profile` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/broken-profile --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: setting bit $i$ for the vertical domino (mistake 2) failed on edge case 6 (`2 10`: 32 instead of 89); printing the sum of all profiles (mistake 1) failed on edge case 1 (`1 1`: 1 instead of 0). The kit **cannot** catch a missing modulo (mistake 5): the brute force only reaches counts far below $2^{31}$. The template test covers it with $10 \times 10$ and $10 \times 1000$.
+
+**When a broken profile test fails,** shrink to the smallest failing board and print, after every cell, the list of `(mask in binary, ways)`. Compare with a hand trace like the [worked example](#worked-example-step-by-step): the first cell where a profile appears that should not exist names the wrong branch (F, H or V), and a profile with an odd `popcount + k` means a bit was set or cleared in the wrong place.
+
+**Edge-case checklist for broken profile DP:**
+
+- one cell (`1 1`), one row of odd and even length, one column (`n > m`);
+- odd area (answer 0 without a special case);
+- $2 \times m$ (Fibonacci) and at least one board with $n \ge 3$ (mistake 3 hides on two rows);
+- the input given with $n > m$ (transposition);
+- the largest $n$ with the largest $m$ (time, modulo).
+
+The Counting Tilings generator covers all five (edge cases 1–13 and the max shapes); the modulo item is checked by the template test.
+
+## Going Deeper
+
+The core above proves and codes the cell-by-cell profile for domino tilings. This layer is the reference: obstacles, other
+pieces, optimisation instead of counting, plug DP with connectivity, constant-factor tricks, and the transfer matrix and
+closed form behind the counts. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Transposing So That n ≤ m
+
+The state count is $2^{\text{profile length}}$, the time linear in the other side, so the profile always runs over the shorter side: `swap(n, m)` for a symmetric problem. When the grid itself is read (obstacles, values), transpose the grid too, or keep the original orientation and process **row by row, left to right** (the same DP with the roles of rows and columns exchanged). Example: a $1000 \times 8$ grid read as 1000 lines of 8 characters: sweep down the rows with an 8-bit profile.
+
+**Pitfall:** transposing the dimensions but not the grid of obstacles.
+
+### Obstacles
+
+Blocked cells are cells that must stay empty. Treat a blocked cell as "covered, but no domino may enter it": at a blocked cell $(i, j)$,
+
+- if bit $i$ = 1, a domino entered it: drop the state;
+- else keep the mask (bit $i$ stays 0: $(i, j+1)$ is free).
+
+No other change is needed: a horizontal domino into a blocked cell sets its bit and dies there, and so does a vertical one. Example: $3 \times 3$ with the centre blocked has 2 tilings (the two rotations of the ring of 4 dominoes); with a corner blocked, 4. Problems: [Xenia and Dominoes](https://codeforces.com/problemset/problem/342/D) ($3 \times n$ with blocked cells).
+
+**Pitfall:** skipping a blocked cell without checking bit $i$ counts dominoes that overlap the obstacle.
+
+### Dominoes And 1 × 1 Tiles
+
+Allow $1 \times 1$ squares as well (monomer–dimer coverings): at a free cell add a fourth transition "place a square", new mask = `mask` (bit $i$ stays 0). $2 \times 2$ has 7 coverings, $2 \times 3$ has 22. The same "skip this cell" transition turns the DP into "choose a set of cells / pieces" problems: VNOJ QBSELECT is $4 \times n$ with "choose a cell or not, no two chosen cells adjacent", a profile of 4 bits meaning "chosen".
+
+### Other Tile Shapes
+
+A piece is placed when the DP reaches its **first** cell in column-major order; the profile must contain every unprocessed cell that a placed piece can cover.
+
+- **L-trominoes and $2 \times 2$ squares** fit in a $2 \times 2$ box. Two shapes anchored at $(i, j)$ reach $(i+1, j+1)$, which is not in the $n$-cell profile: keep one extra bit (the profile plus the cell diagonally below-right, $n + 1$ bits), as in the CP-Algorithms "broken line" formulation. Time $O(n m 2^{n+1})$.
+- **Pieces that span $w$ columns** (bars of length 3, $k \times k$ squares) need the next $w - 1$ columns in the profile: up to $n (w - 1)$ bits. [Clear The Matrix](https://codeforces.com/problemset/problem/903/F) ($4 \times n$, squares up to $4 \times 4$) keeps the 16 cells of the next four columns.
+
+**Pitfall:** a shape whose first cell is not its top-left cell (the L with the corner bottom-left) reaches the column on the right **above** the current row; with column-major order that cell is already a profile cell ($r < i$), so check its bit.
+
+### Optimisation Instead Of Counting
+
+Replace "sum of ways" by min or max of a cost and keep everything else: the profile still summarises all the future needs. Examples: QBSELECT (maximum sum of non-adjacent chosen cells), Clear The Matrix (minimum cost to cover every `*`). Initialise unreachable states to $\pm\infty$ instead of 0.
+
+### Plug DP: Connectivity On The Profile
+
+Counting Hamiltonian cycles through all free cells ([Formula 1](https://acm.timus.ru/problem.aspx?space=1&num=1519), $n, m \le 12$) needs more than occupancy. The profile now consists of $n + 1$ **plugs**: the $n$ edges that cross the broken line horizontally plus the one vertical edge above the current cell. A plug is either absent or carries a path that continues on the other side.
+
+- **Only presence (several cycles allowed).** [Eat the Trees](https://acm.hdu.edu.cn/showproblem.php?pid=1693) asks for coverings by one or more cycles: a plug is one bit. At a free cell with left plug $a$ and up plug $b$: if both are 0, open a corner (right and down plugs 1); if one is 1, continue right or down; if both are 1, join them (no new plugs). Every free cell uses exactly two of its four sides.
+- **One cycle: store which plugs are connected.** Above the frontier the path pieces do not cross (the grid is planar), so the plugs pair up like parentheses: store each plug as `0` (none), `1` (left end, "(") or `2` (right end, ")"), two bits per plug in a base-4 integer. At a cell: `0 0` → new pair `( )`; one plug → go straight or turn; `( (` → join, and the partner `)` of the second becomes `(`; `) )` → join, the partner `(` of the first becomes `)`; `) (` → join; `( )` → this closes a cycle, allowed only at the last free cell.
+- **Minimal representation.** For connectivity that is not a bracket structure (connected sets of cells, several components), label the components on the profile $1, 2, \dots$ in order of first appearance and normalise after every transition, so equal partitions get equal codes.
+- **States in a hash map**, not an array: for $n = 12$ there are 13 plugs, and of the $4^{13} \approx 6.7 \cdot 10^7$ codes at most the Motzkin number $M_{13} = 41\,835$ are balanced bracket sequences.
+
+**Pitfall:** closing a cycle early (`( )` before the last free cell) counts several disjoint cycles; Formula 1 asks for one.
+
+### Variant Chooser
+
+| Situation | Profile | Time |
+| --- | --- | --- |
+| dominoes on a full $n \times m$ board | $n$ bits, cell by cell | $O(n m 2^n)$ |
+| some cells blocked | the same, one rule at blocked cells | $O(n m 2^n)$ |
+| dominoes and $1 \times 1$, or "choose cells, no two adjacent" | the same, a "skip" transition | $O(n m 2^n)$ |
+| L-trominoes, $2 \times 2$ pieces | $n + 1$ bits | $O(n m 2^{n+1})$ |
+| pieces spanning $w$ columns | $n (w - 1)$ bits | $O(n m 2^{n(w-1)})$ |
+| min / max instead of count | any of the above | same |
+| cycles covering all free cells | $n + 1$ plug bits | $O(n m 2^{n+1})$ |
+| one Hamiltonian cycle / path | $n + 1$ plugs with brackets, hash map | valid states only |
+
+For situations where broken profile is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+### Parity Halves The States
+
+Covered cells = processed cells + profile cells with bit 1, and dominoes cover cells in pairs, so $k + \text{popcount}(\text{mask})$ is even before cell $k$. At most $2^{n-1}$ masks are ever nonzero; `if (ways == 0) continue` skips the others for free. On $10 \times 1000$ only $2\,516\,154$ of the $10\,240\,000$ (cell, mask) pairs are live.
+
+### Huge m: The Transfer Matrix
+
+The column-to-column map is linear: $v_{j+1} = T v_j$ with a fixed $2^n \times 2^n$ matrix $T$ ($T[\text{next}][\text{cur}] = 1$ for compatible pairs). The answer is $(T^m)[0][0]$, computable in $O(8^n \log m)$ by [fast matrix power](../../math/matrix-multiplication/); with parity, only $2^{n-1}$ masks matter. For $n = 2$ this is Fibonacci, $a_m = a_{m-1} + a_{m-2}$ ($1, 2, 3, 5, 8, \dots$, $2 \times 10 \to 89$); for $n = 3$, $a_m = 4a_{m-2} - a_{m-4}$ on even $m$ ($3, 11, 41, 153$). Any such sequence satisfies a linear recurrence of order at most $2^n$, which [Berlekamp–Massey](../../math/berlekamp-massey-kitamasa/) can find from the first terms.
+
+### Constant Factor
+
+- Rolling arrays (two vectors and `swap`), never `dp[n·m][2^n]`.
+- `int` with `(a + b) % MOD` or `if (x >= MOD) x -= MOD`; `long long` only when the transitions multiply.
+- For plug DP, a hash map with reserved capacity and two buffers swapped per cell.
+
+## Connections And History
+
+- **Bitmask DP.** Same state type (an integer read as bits), different meaning: in [Bitmask DP](../bitmask-dp/) the mask is a set of items, here it is a row of grid cells that moves through the grid.
+- **Column by column.** The CP-Algorithms article and the older template of this site fill a whole column per step: a DFS over the rows of the column builds every `next_mask` compatible with `cur_mask`. That DFS is the product of the $n$ cell steps of this page, so both compute $T v$; the cell-by-cell form never builds the pairs explicitly, costs $n \cdot 2^n$ per column regardless of the piece set, and extends directly to obstacles and plugs.
+- **Transfer matrices and recurrences.** The $2 \times m$ and $3 \times m$ counts are the classic linear recurrences of [Linear Recurrence](../../math/linear-recurrence/); the number of compatible column pairs is a Pell number ($5\,741$ for $n = 10$).
+- **Perfect matchings.** A domino tiling is a perfect matching of the grid graph ([Matching](../../graphs/matching/)). Counting perfect matchings is #P-complete for general graphs (Valiant 1979), but for planar graphs it is a Pfaffian, computable in polynomial time: Kasteleyn (1961) and, independently, Temperley and Fisher (1961) derived the closed form
+  $$
+  T(n, m) = \prod_{j=1}^{\lceil n/2 \rceil} \prod_{k=1}^{\lceil m/2 \rceil} \Bigl(4 \cos^2 \tfrac{\pi j}{n+1} + 4 \cos^2 \tfrac{\pi k}{m+1}\Bigr),
+  $$
+  which gives $12\,988\,816$ for the chessboard and $781$ for $4 \times 7$ (the template test compares with it in `long double`). In contests the formula is history: it needs real arithmetic, not a modulus.
+- **Plug DP.** The bracket encoding and the minimal representation were popularised in Chinese olympiad training by Chen Danqi's 2008 national-team paper on DP with connectivity states; Timus 1519 *Formula 1* is the standard first problem.
+
+## Check Yourself
+
+1. Find the bug, and give a tiny test.
+
+```cpp
+if (mask >> i & 1) nxt[mask] += ways;  // already covered
+```
+
+<Hint title="Answer">
+The bit is not cleared, so the profile still says $(i, j+1)$ is covered and every later step treats it as full: one domino covers three cells. Test: `1 2` prints 0 instead of 1 (after cell $(0, 0)$ the profile is `1`, after cell $(0, 1)$ still `1`, so `dp[0] = 0`). Fix: `mask ^ (1 << i)` ([Lemma 2](#lemma-2-one-step-of-the-dp-counts-exactly-the-extensions)).
+</Hint>
+
+2. You process the cells **row by row, left to right** instead. Is the invariant still valid, and what is the profile?
+
+<Hint title="Answer">
+Yes, by symmetry (transpose the board). The profile then has one cell per **column**, $m$ bits: $(i+1, c)$ for $c < j$ and $(i, c)$ for $c \ge j$. It is only usable when the number of columns is small, which is why the template swaps sides first ([Variants](#transposing-so-that-n--m)).
+</Hint>
+
+3. Why are at most 4 of the 8 profiles ever nonzero on a board with $n = 3$, and why does the $3 \times 4$ run show only 3?
+
+<Hint title="Answer">
+Parity: $k + \text{popcount}(\text{mask})$ is even ([Special Cases](#parity-halves-the-states)), which leaves 4 masks. The fourth is ruled out by geometry, and which one it is depends on the cell. Before cell $(2, 0)$ ($k = 2$) the even masks are `000`, `011`, `101`, `110`, but `110` would mean $(2, 0)$ is covered from above, so $(1, 0)$ and $(2, 0)$ form a domino and $(0, 0)$ has no partner left: only `000`, `011`, `101` appear.
+</Hint>
+
+4. A $3 \times 3$ board with the centre blocked. How does the template change, and what is the answer?
+
+<Hint title="Answer">
+At a blocked cell: if bit $i$ = 1 drop the state, otherwise keep the mask unchanged ([Obstacles](#obstacles)). The answer is 2: the ring of 8 cells is tiled in exactly two ways.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "broken profile" (and which form) or name the better tool.
+
+   - (a) Count domino tilings of a $10 \times 1000$ board with some cells removed.
+   - (b) $n \le 20$ people, assign each to a distinct job, count the assignments with a given compatibility matrix.
+   - (c) Count tilings of a $3 \times m$ board with dominoes, $m \le 10^{18}$.
+   - (d) Count the ways to draw one closed loop through every free cell of a $12 \times 12$ grid.
+   - (e) A $4 \times n$ table, $n \le 10^4$: choose cells, no two sharing a side, maximise the sum.
+   - (f) Maximum number of dominoes that can be placed on a $100 \times 100$ board with holes.
+
+<Hint title="Answer">
+(a) broken profile with [obstacles](#obstacles). (b) a trap: the mask is a set of jobs, [Bitmask DP](../bitmask-dp/). (c) the transfer matrix / linear recurrence, [Matrix Multiplication](../../math/matrix-multiplication/) ([Huge m](#huge-m-the-transfer-matrix)). (d) plug DP with brackets ([Plug DP](#plug-dp-connectivity-on-the-profile), Formula 1). (e) broken profile as optimisation with a "skip" transition (QBSELECT). (f) a trap: both sides are large; it is a maximum bipartite matching ([Matching](../../graphs/matching/)).
+</Hint>
+
+6. At $n = 12$, $m = 10^5$, does the cell-by-cell DP fit in 1 second?
+
+<Hint title="Answer">
+$n m 2^n = 12 \cdot 10^5 \cdot 4096 \approx 4.9 \cdot 10^9$: no. With parity it is still about $2.5 \cdot 10^9$. Look for a transfer matrix on a smaller state set, or a different structure ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Counting Tilings', url: 'https://cses.fi/problemset/task/2181/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'POJ', name: '2411 - Mondriaan\'s Dream', url: 'http://poj.org/problem?id=2411', note: 'the classic: h, w ≤ 11, several boards until 0 0, exact count in long long (no modulus): mistake 5 the other way round' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1051D - Bicolorings', url: 'https://codeforces.com/problemset/problem/1051/D', rating: 1700, note: 'a 2 × n grid coloured black / white with exactly k components: the profile is the colouring of the last column plus a component counter' },
+		{ judge: 'VNOJ', name: 'QBSELECT (VOI 06)', url: 'https://oj.vnoi.info/problem/qbselect', verified: false, note: 'a 4 × n table: choose cells, no two sharing a side, largest sum (from the VNOI Wiki bitmask-DP article): optimisation with a "skip" transition (Variants: Dominoes And 1 × 1 Tiles)' },
+		{ judge: 'HDU', name: '1693 - Eat the Trees', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=1693', note: 'cover all tree cells of an n, m ≤ 11 grid with one or more cycles: the first plug DP, plugs as plain bits (Variants: Plug DP)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '342D - Xenia and Dominoes', url: 'https://codeforces.com/problemset/problem/342/D', rating: 2100, note: '3 × n with blocked cells and one marked empty cell; count tilings in which some domino can move into it (Variants: Obstacles, plus inclusion–exclusion)' },
+		{ judge: 'Codeforces', name: '903F - Clear The Matrix', url: 'https://codeforces.com/problemset/problem/903/F', rating: 2200, note: '4 × n, squares up to 4 × 4 with costs, minimum cost: a profile over the next four columns (Variants: Other Tile Shapes, Optimisation)' },
+		{ judge: 'Codeforces', name: '845F - Guards In The Storehouse', url: 'https://codeforces.com/problemset/problem/845/F', rating: 2500, note: 'n·m ≤ 250 with walls; count guard placements leaving at most one cell unprotected: profile of "a guard looks down this column" bits plus two flags' },
+		{ judge: 'Timus', name: '1519 - Formula 1', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1519', note: 'one Hamiltonian cycle through all free cells, n, m ≤ 12: plug DP with brackets and a hash map (Variants: Plug DP)' },
+	]}
+/>
+
+For *Mondriaan's Dream*:
+
+<Hint n={1}>
+Same DP, no modulus: the largest answer ($11 \times 11$ is odd, so look at $10 \times 11$) fits in `long long`. Precompute all $11 \times 11$ answers once if there are many test cases.
+</Hint>
+
+For *Bicolorings*:
+
+<Hint n={1}>
+A column of 2 cells has 4 colourings. What happens to the number of components when you append a column, depending on the previous column's colouring?
+</Hint>
+
+<Hint n={2}>
+`dp[i][k][c]` = colourings of the first `i` columns with `k` components, last column `c` (4 values); the transitions add 0, 1 or 2 components. $O(n \cdot k \cdot 16)$.
+</Hint>
+
+For *Eat the Trees*:
+
+<Hint n={1}>
+Process cells column-major (or row-major) with $n + 1$ plug bits. At a tree cell exactly two of its four sides carry the loop; at an empty cell both plugs must be 0.
+</Hint>
+
+For *Formula 1*:
+
+<Hint n={1}>
+Find the last free cell first: only there may a `( )` pair be joined (closing the cycle). Store states as base-4 codes in a hash map.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Broken Profile / Plug DP: contest checklist">
+
+**Key takeaways:**
+
+- The state is the profile: one cell per row on the broken line, bit $r$ = covered ([Key idea](#at-a-glance), [Lemma 1](#lemma-1-covered-unprocessed-cells-lie-on-the-profile)).
+- Three transitions per cell: F clears bit $i$, H sets bit $i$, V sets bit $i+1$ if free ([Lemma 2](#lemma-2-one-step-of-the-dp-counts-exactly-the-extensions)).
+- $O(n m 2^n)$ time, $O(2^n)$ memory with $n$ the short side ([numbers](#how-far-it-scales)).
+
+**Recognition cues:** a grid with a side $\le 10$–$12$, local pieces, "count tilings / fillings", blocked cells; loops or paths through all cells → plug DP.
+
+**Core to know by heart:**
+
+```cpp
+if (mask >> i & 1) add(nxt[mask ^ (1 << i)], ways);
+else {
+    add(nxt[mask | (1 << i)], ways);
+    if (i + 1 < n && !(mask >> (i + 1) & 1)) add(nxt[mask | (1 << (i + 1))], ways);
+}
+```
+
+**Before submitting:**
+
+- answer `dp[0]` ([mistake 1](#common-mistakes)); vertical sets bit $i+1$ and checks it ([mistakes 2–3](#common-mistakes));
+- `swap(n, m)` ([mistake 4](#common-mistakes)); modulo after each addition ([mistake 5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare), including a board with $n \ge 3$.
+
+**Limits ↔ complexity:** short side $\le 12$–$14$ with $m$ in the thousands → cell by cell; $m$ up to $10^{18}$ with a side $\le 4$ → transfer matrix power; both sides large → not this page.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Count $2 \times 3$ and $3 \times 2$ tilings on the board; backtracking for $10 \times 1000$ is hopeless.
+2. (10 min) The overview figure: which cells can a domino stick into? Students find the staircase themselves.
+3. (10 min) The three transitions; students fill the $3 \times 4$ trace for column 0 on paper, then check with the visualizer.
+4. (10 min) Lemma 1 and the theorem (each tiling = one path of profiles), the answer `dp[0]`.
+5. (10 min) Code it from the "Core to know by heart" block; test `1 1`, `2 3`, `3 4`, `4 7`.
+
+**Homework:** Counting Tilings, Mondriaan's Dream.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The counterexample: drop the check below, students find the overlap on $3 \times 4$ (12 instead of 11).
+7. (15 min) Obstacles and $1 \times 1$ tiles: one rule each; QBSELECT as optimisation.
+8. (15 min) Plug DP idea on a $2 \times 3$ grid: draw the plugs; brackets for one cycle.
+9. (5 min) Kit: inject mistake 2, watch edge case 6 fail.
+
+**Homework:** Bicolorings, Eat the Trees; strong students Xenia and Dominoes, Formula 1.
+
+**Board example:** $3 \times 4$: profiles after column 0 are `001`, `100`, `111`; at cell $(1, 1)$ the profile `100` collects 3 ways.
+
+**Questions to ask:** "Which cells can already be covered before $(i, j)$, and why only those?" "Why is the answer `dp[0]` and not the sum?" "Why the short side?"
+
+**Typical mistakes:** Common Mistakes 1 (sum of profiles), 2 (wrong bit, the most common), 3 (no check below, hidden on $2 \times m$), 4 (wrong side), 5 (modulo).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Dynamic Programming on Broken Profile](https://cp-algorithms.com/dynamic_programming/profile-dynamics.html): the column-by-column formulation (DFS over one row / column) and its problem list; checked 2026-12-03.
+- [USACO Guide: DP on Broken Profile](https://usaco.guide/adv/dp-broken-profile): the cell-by-cell form, $O(N M 2^N)$ with $N$ the smaller side, and practice problems; checked 2026-12-03.
+- P. W. Kasteleyn, *The statistics of dimers on a lattice*, Physica 27 (1961), 1209–1225; H. N. V. Temperley and M. E. Fisher, *Dimer problem in statistical mechanics: an exact result*, Philosophical Magazine 6 (1961), 1061–1063: the product formula.
+- L. G. Valiant, *The complexity of computing the permanent*, Theoretical Computer Science 8 (1979): counting perfect matchings is #P-complete in general.
+- [CSES 2181 Counting Tilings](https://cses.fi/problemset/task/2181/); [Timus 1519 Formula 1](https://acm.timus.ru/problem.aspx?space=1&num=1519).
+- [OI Wiki: 插头 DP](https://oi-wiki.org/dp/plug/) (in Chinese): plug DP with brackets and minimal representation, Formula 1 worked through.
+- [VNOI Wiki: Quy hoạch động bitmask](https://wiki.vnoi.info/algo/dp/dp-bitmask): lists Counting Tilings and QBSELECT among its exercises.
+
+**Repo anchors:**
+
+- Template: [broken-profile-domino-tiling.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/broken-profile-domino-tiling.cpp) and its test `broken-profile-domino-tiling.test.cpp`
+- [Counting Tilings note](../../../practice/ladders/dp/broken-profile/countingtilings/), [Broken Profile / Plug DP ladder](../../../practice/ladders/dp/broken-profile/)
+- [Broken Profile hot sheet](../../../notebook/broken-profile-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [SOS DP](../sos-dp/) (another DP over all masks), then [Matrix Multiplication](../../math/matrix-multiplication/) for the transfer-matrix view when $m$ is huge.

@@ -389,6 +389,7 @@ NOTE_JUDGES = {
     "UVa",
     "VN SPOJ",
     "VNOJ",
+    "oj.uz",
 }
 
 NOTE_STATUSES = {"solved", "partial"}

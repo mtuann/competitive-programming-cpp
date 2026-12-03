@@ -1,310 +1,728 @@
 ---
 title: "Bit-Parallelism / Bitset Optimization"
-description: "This family begins when a DP or reachability problem still has the right high-level model,"
+description: "Pack a boolean DP row into 64-bit words so one shift and one OR update 64 states at once: subset sums become reach |= reach << s in O(n·S/64); when the sizes sum to n, grouping equal sizes and binary splitting cut the work to O(n·√n/64). Also bit-parallel LCS, transitive closure, triangles and GF(2) products."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/dp/knapsack-family
   - topics/foundations/bit-tricks
+  - topics/data-structures/dsu
 related:
   - topics/dp/foundations
+  - topics/dp/bitmask-dp
+  - topics/dp/sequence-alignment-lcs-edit-distance
+  - topics/graphs/scc-toposort
+  - topics/math/matrix-multiplication
+  - topics/math/gaussian-elimination
+  - topics/math/fft-ntt
   - topics/dp/fwht-subset-convolution
+  - topics/advanced/parallel-algorithms
+templates:
+  - templates/dp/bitset-reachability-shift.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). Motivating problem CSES 1706 School Excursion (statement, limits 1 <= n <= 1e5, 0 <= m <= 1e5, 1 <= a, b <= n so self-pairs and repeated pairs are allowed, TL 1 s, ML 512 MB, sample 5 3 / 1 2 / 2 3 / 1 5 -> 10011 checked against cses.fi 2026-12-03), solved in full. Correctness: the old solution and template were correct (one shift per component, 0.14 s at n = 1e5); rewritten to the form the page teaches: children 1..n read directly into a DSU, cnt[s] per size, std::bitset<MAXN + 1>, equal sizes grouped and binary split (1, 2, 4, ..., smaller rest). Template keeps its file name and DynamicBitsetReachability / or_shift_left / test / reachable_values, adds add_copies(s, c) and subset_sums(sizes, max_sum); weight parameter renamed s (w is the word size on the page). New templates/dp/bitset-reachability-shift.test.cpp (plain bool DP on random multisets, bounds 0..256 around the word border, binary splitting = exactly 0..c with ceil(log2(c+1)) pieces for c <= 300, the wrong 1, 2, 4 split, ignored sizes, std::bitset agreement, 1e5 ones). Numbers recomputed (Python, then asserted in vitest): at most 446 distinct sizes (446*447/2 = 99 681), piece bound 1508 (3.42 sqrt(2n) = 1527), 1563 words = 12 504 bytes, 1.563e8 word operations for one shift per component vs <= 2 357 004 with splitting, n = 1e4 / 1e6 rows; measured on one machine at n = 1e5: plain bool DP 2.13 s, one shift per component 0.143 s, grouped + split 0.001 s, copies-used DP 0.02 s, pair merging 0.011 s; n = 1e6: 15.7 s vs 0.001 s; worst generator shape 522 pieces. Nothing removed (old facts -> new place): 'boolean states on one large axis' and the scalar loop -> Use when, Brute Force; packing into 64-bit words and shift-OR -> The Observation, overview; dynamic shift by whole words + offset + trim -> The Template (lines 40-49), Special Cases (dynamic size); flagship reduction (DSU -> sizes -> reachability) -> Motivating Problem, Full Solution; traps (max-value DP, 0/1 reuse via the old row, trimming high bits, overclaiming the family) -> Do not use when, Why It Works (Lemma 1), Template notes, When The Word Factor Does Not Save You; use / do not use lists and anti-cues (FWHT, bitmask DP, tiny W) -> At A Glance; references (CPH, Guide to CP, CSES 1706 / 1745), repo anchors and related topics -> References, related front matter, Connections. Added: statement, brute force with numbers, How Far It Scales table, distinct-size bound with proof, binary splitting proof and piece bound, counterexample (1, 2, 4 split), pair-merging and copies-used alternatives, 6 common mistakes with tests, variants (bound below the total, cyclic sums, 2D reachability, minimum number of items, offline add/remove, bit-parallel LCS shown read-only from lcs-bit-parallel.cpp, transitive closure, triangles and GF(2) products), special cases (_Find_first / _Find_next, run-time size, Windows word size, when w does not help). Figure plan: overview yes (sample 4, 1 as bit rows), step figures 6 (bits engine steps of the model running subset_sums / add_copies on sizes 2 2 2 2 2 5), splitting figure (c = 5 as a bitset over copies), counterexample figure yes, visualizer yes (BitsetViz, bits engine, input = component sizes with sum <= 15, opens on the worked example); every number asserted in viz/bit-parallelism/bitset.test.ts. Kit: schoolexcursion (brute = BFS components + plain bool DP; 14 edge cases; 7 max shapes; check.cpp recomputes max tests with the copies-used DP so max tests are verified too). Injected bugs: 1, 2, 4 split without the rest -> edge 8; printing bit k - 1 -> edge 3; counting size[v] of every child -> edge 3; shifting by s instead of take * s -> edge 4; reach >> instead of << -> edge 1; bitset<MAXN> (one bit short) -> max seed 1 via the checker (first difference at k = 100000). Not caught (speed only): one shift per component, 0.14 s at n = 1e5. VNOJ: dttui2 (from the practice list of the VNOI Wiki knapsack article whose subset-sum part teaches bitset and pair merging), verified: false. Open questions for the teacher: (1) glossary entries 'bit-parallelism: song song bit', 'bitset', 'word: từ máy', 'binary splitting: tách nhị phân'; (2) CSES problems have no rating: Money Sums (Easy), Reachable Nodes and Corner Subgrid Count (Medium), Reachability Queries (Hard) set by judgment; (3) dttui2 tier and summary need checking on VNOJ; (4) check.cpp is used for a problem with a unique answer, only to verify max tests."
 ---
 
-This family begins when a DP or reachability problem still has the right high-level model,
+import BitsetViz from '~/components/viz/bit-parallelism/BitsetViz.svelte';
+import BitsFigure from '~/components/viz/engines/bits/BitsFigure.svelte';
+import { messages } from '~/components/viz/bit-parallelism/bitset';
+import { steps, stepIndex, overview, splitting, counterexample, figureLegend } from '~/components/viz/bit-parallelism/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-boolean states on one large axis
-```
+export const S = steps();
+export const F = stepIndex(S);
+export const FL = figureLegend('en');
+export const OV = overview('en');
+export const SP = splitting('en');
+export const CX = counterexample('en');
 
-but the ordinary implementation
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-```text
-for every item:
-    for every state:
-```
-
-is too slow by a large constant or by a whole factor of machine word width.
-
-In this repo, the first exact route is intentionally narrow:
-
-- one boolean reachability DP
-- one packed bitset state
-- one update of the form:
-
-$$
-reachable \mathrel{|}= reachable \ll w
-$$
-
-That is the first contest-ready doorway into bit-parallelism here.
-
-This page does **not** try to teach every use of bitsets in algorithms.
-
-It starts with the most reusable practical route:
-
-- word-packed subset-sum / feasibility DP on one sum axis
-
-and only then points toward:
-
-- string bitset speedups
-- packed transitive-closure style DP
-- broader word-parallel boolean-state tricks
+Many DPs store only true or false per state. A computer word holds 64 of them, and one shift or one OR of two words
+handles 64 states in a single instruction. When a DP step is "every true state $x$ makes $x + s$ true", the whole row
+moves at once: `reach |= reach << s`. Subset sums get 64 times faster; when the sizes sum to $n$, grouping equal sizes
+makes them faster still.
 
 ## At A Glance
 
-- **Use when:** the state is boolean or near-boolean, one axis is large, and the update can be phrased as word shifts / ORs instead of scalar transitions
-- **Core worldview:** pack many boolean DP states into machine words and update many states at once
-- **Main tools:** dynamic bitset, shift-OR reachability, word trimming, component-size compression
-- **Typical complexity:** about `O(n * max_sum / word_bits)` instead of `O(n * max_sum)`
-- **Main trap:** using bitset packing for problems that really need max-value or counting DP, not pure feasibility / reachability
+- **Use when:** the DP state is boolean (reachable or not) on one long axis, and the transition is the same shift for every state. Statement phrases: "print all possible sums / totals", "can exactly $k$ … be chosen, for every $k$", "groups that must stay together" (component sizes), "is there a subset with sum $X$", $n, S$ around $10^5$–$10^6$ where $n \cdot S$ is $10^{10}$ or more; also "for every pair, count common …" and "for every vertex, how many vertices can it reach" with $n \le 5 \cdot 10^4$ ([Variants](#variants)).
+- **Do not use when:**
+  - the DP stores a maximum, a minimum or a count, not a bit: words cannot add or compare 64 values at once; use the [Knapsack Family](../knapsack-family/) DP (or [FFT](../../math/fft-ntt/) for counting sums);
+  - the state is a set of items (a mask of $n \le 20$ elements) rather than a long axis: [Bitmask DP](../bitmask-dp/); a transform over the whole boolean cube: [FWHT / Subset Convolution](../fwht-subset-convolution/);
+  - $n \cdot S$ is already small (say $\le 10^8$): the plain boolean DP is simpler and fast enough;
+  - $n \cdot S / 64$ is still too large ($n = S = 10^6$ items with distinct sizes): look for a structural fact first ([When The Word Factor Does Not Save You](#when-the-word-factor-does-not-save-you)).
+- **Key idea:** keep the DP row as a bitset, bit $x$ = "sum $x$ is reachable". Adding an item of size $s$ is `reach |= reach << s`: every reachable $x$ makes $x + s$ reachable, and the right side reads the old row, so the item is used at most once. When the sizes sum to $n$ there are at most about $\sqrt{2n}$ distinct sizes; $c$ equal sizes become pieces of $1, 2, 4, \dots$ copies with a smaller last piece, which reach exactly the counts $0..c$.
+- **Complexity:** one shift-OR costs $\lceil (S+1)/64 \rceil$ word operations; $n$ items cost $O(n \cdot S / w)$ with word size $w = 64$; with grouping and splitting $O(n \sqrt n / w)$ when the sizes sum to $n$. Memory: $S/8$ bytes for the row (12.5 KB at $S = 10^5$) plus $O(n)$ counters ([numbers](#how-far-it-scales)).
+- **Template:** [bitset-reachability-shift.cpp](#the-template): `or_shift_left(s)`, `add_copies(s, c)`, `subset_sums(sizes, max_sum)`. **Convention:** bit $x$ (0-based, bit 0 = least significant) means "sum $x$ is reachable", sums $0..S$ with bit 0 set at the start; children / vertices `1..n` as the judge gives them; the CSES output position $k$ (1-based) is bit $k$.
+- **Main trap:** a bitset one bit too short (sum $= n$ needs $n + 1$ bits), printing bit 0, and splitting $c$ copies into $1, 2, 4, \dots$ without the smaller last piece ([Common Mistakes](#common-mistakes) 1, 3, 4).
+- **After this page you can:**
+  1. turn a boolean subset-sum DP into `reach |= reach << s` and explain why it uses each item once;
+  2. prove that the sizes of components of $n$ vertices have at most $446$ distinct values for $n = 10^5$, and that binary splitting reaches exactly the counts $0..c$;
+  3. derive $O(n S / w)$ and $O(n \sqrt n / w)$ with real numbers and choose `std::bitset` or a run-time sized bitset;
+  4. (Going Deeper) use bitsets for cyclic sums, two-dimensional reachability, transitive closure, common neighbours and GF(2) products, and read the bit-parallel LCS.
 
-Strong contest signals:
+## Before You Start
 
-- the DP state is boolean: reachable or not
-- the transition is:
-  - "add one weight"
-  - "shift all currently reachable sums by `w`"
-  - "OR the result back"
-- `max_sum` is too large for a comfortable scalar `O(nW)` implementation, but still small enough to store one packed bitset
-- the bottleneck is plain state updates, not modeling
+- **Subset sum / 0/1 knapsack** ([Knapsack Family](../knapsack-family/)): `can[x]` = "some subset sums to $x$"; for each item `for x = S down to s: can[x] |= can[x - s]`.
+- **Binary splitting** ([Bounded Knapsack](../knapsack-family/#bounded-knapsack-binary-splitting)): $c$ copies of an item become bundles of $1, 2, 4, \dots$ copies and a remainder.
+- **Bit operations** ([Bit Tricks](../../foundations/bit-tricks/)): `x << k` multiplies by $2^k$ (bits move to higher positions), `|` keeps a bit set in either operand, bit 0 is the least significant.
+- **DSU** ([DSU](../../data-structures/dsu/)): `unite(a, b)` and `find(v)` with union by size; the roots carry the component sizes.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the DP stores best value, min cost, or number of ways instead of a boolean state
-- `W` is already tiny enough that ordinary `O(nW)` is simpler
-- the state space is the full boolean cube and the real need is a transform family -> [FWHT / XOR Convolution / Subset Convolution](../fwht-subset-convolution/)
-- the state is a subset mask of items, not a sum axis or packed boolean frontier -> [Bitmask DP](../bitmask-dp/)
+1. Items $2, 3$ and the plain loop: which sums in $0..5$ are reachable?
+2. Write `0b0101 << 2` and `0b0101 | (0b0101 << 2)` in binary.
+3. Pairs `1 2`, `2 3`, `4 5` on 6 children: which component sizes does DSU report?
 
-## Prerequisites
+<Hint title="Answers">
+1. $0, 2, 3, 5$ ([Knapsack Family](../knapsack-family/)).
+2. `0b010100` and `0b010101`: the set $\{0, 2\}$ shifted by 2 is $\{2, 4\}$, the union is $\{0, 2, 4\}$ ([Bit Tricks](../../foundations/bit-tricks/)).
+3. $3, 2, 1$: $\{1, 2, 3\}$, $\{4, 5\}$, $\{6\}$ ([DSU](../../data-structures/dsu/)).
+</Hint>
 
-- [Knapsack Family](../knapsack-family/)
-- [DP Foundations](../foundations/)
+**Key terms**
 
-Helpful nearby anchors:
+- **bitset**: an array of bits stored in machine words; `std::bitset<N>` has a size $N$ fixed at compile time.
+- **word** (machine word): the unit the processor shifts and ORs in one instruction; $w = 64$ bits here.
+- **bit-parallelism** (word-level parallelism): doing one logical operation on $w$ DP states at once by packing them into a word.
+- **shift-OR**: the update `reach |= reach << s`, the subset-sum step for one item of size $s$.
+- **reachable sum**: a value $x$ that some subset of the items sums to exactly; bit $x$ of the row.
+- **binary splitting**: replacing $c$ equal items by pieces of $1, 2, 4, \dots$ copies and a smaller rest, $\lceil \log_2(c+1) \rceil$ pieces.
+- **connected component**: a maximal group of vertices joined by paths; here, children who must go together.
 
-- [DP cheatsheet](../../../notebook/dp-cheatsheet/)
-- [FWHT / XOR Convolution / Subset Convolution](../fwht-subset-convolution/), when the packed bitset idea is not enough and the real lane is transform algebra
+## Motivating Problem: School Excursion
 
-## Problem Model And Notation
+> $n$ children go to Helsinki. Each child visits either Korkeasaari (the zoo) or Linnanmäki (the amusement park). There are $m$ pairs of children who want to visit the same attraction. Find all possible numbers of children who can visit Korkeasaari while every wish is respected.
+> Print a bit string of length $n$ whose $i$-th character (1-based) is `1` if exactly $i$ children can visit Korkeasaari.
+> Limits: $1 \le n \le 10^5$, $0 \le m \le 10^5$, $1 \le a, b \le n$ (so a pair `a a` and repeated pairs are allowed); time limit 1 s, memory 512 MB.
 
-Assume we want the set of reachable sums:
+This is CSES [1706 School Excursion](https://cses.fi/problemset/task/1706/).
 
-$$
-S \subseteq [0, W]
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `5 3` / `1 2` / `2 3` / `1 5` | `10011` |
 
-after processing some multiset of nonnegative weights.
+By hand: children 1, 2, 3, 5 must go together (a component of size 4), child 4 is alone (size 1). The zoo gets a subset of whole components: $0$, $1$, $4$ or $1 + 4 = 5$ children. Characters 1 to 5: `1` (1 child), `0`, `0`, `1` (4), `1` (5).
 
-The ordinary boolean DP is:
+## From Brute Force To The Idea
 
-$$
-dp[x] = 1 \iff \text{sum } x \text{ is reachable.}
-$$
+### Notation And The Brute Force
 
-For one `0/1` weight `w`, the scalar update is:
+Let the components have sizes $s_1, \dots, s_k$ with $s_1 + \dots + s_k = n$. The answer for $k$ children is 1 exactly when some subset of the sizes sums to $k$: a subset-sum problem with total $S = n$. The plain boolean DP:
 
-$$
-dp'[x] = dp[x] \lor dp[x - w].
-$$
-
-The packed view stores the whole boolean row as one bitset:
-
-$$
-reachable
-$$
-
-where bit `x` is set exactly when sum `x` is reachable.
-
-Then the same update becomes:
-
-$$
-reachable \mathrel{|}= reachable \ll w.
-$$
-
-That is the central invariant of the first route.
-
-## From Brute Force To The Right Idea
-
-### Scalar Boolean DP
-
-For classic subset-sum reachability, the direct transition is:
-
-```text
-for each weight w:
-    for sum from W down to w:
-        reachable[sum] |= reachable[sum - w]
+```cpp
+vector<char> can(n + 1, 0);
+can[0] = 1;
+for (int s : sizes)                       // each component once
+    for (int x = n; x >= s; --x)          // downward: s is used at most once
+        if (can[x - s]) can[x] = 1;
 ```
 
-This is already correct and often good enough.
+It costs about $k \cdot n$ steps. With $n = 10^5$ children and no pairs, $k = 10^5$: $10^{10}$ steps, measured 2.13 s (the compiler vectorises this loop, otherwise it would be slower still). Too slow for 1 second.
 
-But when:
+### The Observation: One Shift Moves 64 Sums
 
-- `W` is large
-- the state is only boolean
-- and the transition is just one shift plus OR
+The inner loop does the same thing for every $x$: "if $x - s$ is reachable, so is $x$". Store `can` as bits, bit $x$ in word $x / 64$ at position $x \bmod 64$. Then "every reachable $x$ gives $x + s$" is the whole row shifted left by $s$, and "or it was already reachable" is an OR:
 
-then scalar updates are wasting machine-word parallelism.
+$$
+\text{reach} \;\leftarrow\; \text{reach} \;\mid\; (\text{reach} \ll s).
+$$
 
-### The Packing Observation
+A shift of a long bitset moves whole words by $\lfloor s/64 \rfloor$ and the bits inside by $s \bmod 64$, then ORs: about $\lceil (n+1)/64 \rceil$ word operations instead of $n$ byte operations.
 
-Instead of storing:
+<BitsFigure state={OV.state} caption={OV.caption} lang="en" legend={FL.slice(0, 3)} />
 
-```text
-reachable[0], reachable[1], ..., reachable[W]
+What to notice: the row never mentions which components were taken; bit 5 is set because $1 + 4 = 5$, and that is all the output needs. Each component costs one shift and one OR of the whole row, whatever its size.
+
+### Fewer Shifts: Equal Sizes Together
+
+The sizes sum to $n$, so they cannot all be different and large. If there are $d$ distinct sizes, the smallest possible total is $1 + 2 + \dots + d = d(d+1)/2 \le n$; for $n = 10^5$ that gives $d \le 446$ ($446 \cdot 447 / 2 = 99\,681$, $447 \cdot 448/2 = 100\,128$), about $\sqrt{2n} \approx 447.2$. Many components, few distinct sizes: $c$ components of the same size $s$ should cost about $\log_2 c$ shifts, not $c$. **Binary splitting** does it: take pieces of $1, 2, 4, \dots$ copies while they fit, then the rest, and shift by $(\text{copies}) \cdot s$ for each piece. For $c = 5$ the pieces are $1, 2, 2$: three shifts by $s$, $2s$, $2s$. They reach exactly $0..5$ copies ([proof](#lemma-2-binary-splitting-reaches-exactly-0c)).
+
+### How Far It Scales
+
+- **Bitset size.** Sums $0..n$ need $n + 1$ bits: $\lceil 100\,001 / 64 \rceil = 1563$ words $= 12\,504$ bytes for `bitset<100001>`.
+- **One shift per component.** Up to $10^5$ components (no pairs): $10^5 \cdot 1563 = 1.563 \cdot 10^8$ word operations; measured 0.143 s. It passes, but only because $n$ is $10^5$.
+- **Grouped and split.** At most $1508$ pieces for $n = 10^5$ ([Lemma 3](#lemma-3-few-pieces)), so at most $1508 \cdot 1563 = 2\,357\,004$ word operations; the worst generator shape (sizes $1..257$ three times each) has $522$ pieces. Measured: 0.001 s on every max shape.
+- **Memory.** The DSU (two `int` arrays of $n + 1$): $800\,008$ bytes; `cnt`: $400\,004$ bytes; the row: 12.5 KB. Against 512 MB. No deep recursion: with union by size, `find` goes at most $\log_2 n \approx 17$ levels deep.
+- **Without a bitset.** Grouping alone also helps the plain DP: the "copies used" DP ([Variants](#minimum-pieces-without-a-bitset)) costs $n$ per distinct size, at most $446 \cdot 10^5 = 4.46 \cdot 10^7$, measured 0.02 s.
+
+Word operations (steps for the plain DP) when the sizes sum to $n$, worst case over inputs: plain DP $\approx n^2$; one shift per item $n \lceil (n+1)/64 \rceil$; grouped + split at most (piece bound) $\cdot \lceil (n+1)/64 \rceil$ $= 465 \cdot 157$, $1508 \cdot 1563$, $4805 \cdot 15626$. ✓ = fits in 1 second; times measured on one machine.
+
+| n | plain DP | one shift per item | grouped + split |
+| --- | --- | --- | --- |
+| 10⁴ | 10⁸ ✓ | 1.6·10⁶ ✓ | 7.3·10⁴ ✓ |
+| 10⁵ | 10¹⁰ ✗ 2.13 s | 1.6·10⁸ ✓ 0.14 s | 2.4·10⁶ ✓ 0.001 s |
+| 10⁶ | 10¹² ✗ | 1.6·10¹⁰ ✗ 15.7 s | 7.5·10⁷ ✓ 0.001 s |
+
+$n = 10^6$ is the limit of [PolandBall and Gifts](https://codeforces.com/problemset/problem/755/F), the same problem with cycles instead of components: there the grouping is required.
+
+## Worked Example, Step By Step
+
+Fifteen children: pairs `1 2`, `3 4`, `5 6`, `7 8`, `9 10` and a chain `11 12`, `12 13`, `13 14`, `14 15`. DSU gives five components of size 2 and one of size 5, so `cnt[2] = 5`, `cnt[5] = 1`. Each figure shows the row `reach` with bit 15 on the left and bit 0 on the right, the shifted copy and the OR; purple bits are the sums this shift added. The strip lists the shifts done so far.
+
+<BitsFigure steps={S} at={F.count} messages={messages} lang="en" />
+
+What to notice: six components become two groups. Only sum 0 is reachable: nobody goes.
+
+<BitsFigure steps={S} at={F.shift1} messages={messages} lang="en" />
+
+What to notice: the first piece of the size-2 group is one copy: shift by 2. Bit 2 is set because bit 0 was.
+
+<BitsFigure steps={S} at={F.shift2} messages={messages} lang="en" />
+
+What to notice: the second piece is two copies at once (shift by 4). With the first piece it reaches 0, 1, 2 or 3 pairs: sums 0, 2, 4, 6.
+
+<BitsFigure steps={S} at={F.shift3} messages={messages} lang="en" />
+
+What to notice: the next power would be 4 copies, but only 2 are left, so the last piece is 2 copies (shift by 4 again). Now every number of pairs from 0 to 5 is possible, and no more.
+
+<BitsFigure steps={S} at={F.shift4} messages={messages} lang="en" />
+
+What to notice: the group of five adds 5 to every even sum. The sums never exceed 15 because the sizes sum to $n = 15$; no bit falls off the top.
+
+<BitsFigure steps={S} at={F.end} messages={messages} lang="en" />
+
+What to notice: four shifts instead of six. Bits 1..15 give `010111111110101`: 12 and 14 are impossible (they would need 6 or 7 pairs), every odd number below 5 is impossible.
+
+## Guided Exercise
+
+The visualizer runs `subset_sums` and `add_copies` of the template line by line on component sizes whose sum is at most 15 (the bits of one row fit on the screen). Predict before each step.
+
+1. Type `1 1 1 1 1 1 1` (seven isolated children). Which pieces, how many shifts, which output?
+2. Type `2 2 2 2 2 2 1`. Predict the pieces of the size-2 group and the output.
+3. Type `3 3 3 3 3`. Which sums are reachable after the second piece?
+4. Type `1 2 3 4 5`. How many shifts? Why does grouping not help here?
+5. Without the visualizer: how many shifts does a group of 15 equal sizes need, and a group of $10^5$?
+
+<BitsetViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Pieces $1, 2, 4$ (three shifts instead of seven), output `1111111`: every number of children from 1 to 7.
+</Hint>
+
+<Hint title="Check 2">
+`cnt[1] = 1` gives the piece 1; `cnt[2] = 6` gives pieces $1, 2, 3$ copies, shifts $2, 4, 6$. Four shifts in total, output `1111111111111` (13 ones): every total from 0 to 13.
+</Hint>
+
+<Hint title="Check 3">
+Pieces $1, 2, 2$ copies: shifts $3, 6, 6$. After the second piece the sums are $0, 3, 6, 9$ (0 to 3 copies); the final output is `001001001001001`.
+</Hint>
+
+<Hint title="Check 4">
+Five shifts, one per size: every size appears once, so each group is one piece. This is the worst case for distinct sizes ($1 + 2 + \dots + d \le n$), and why the number of distinct sizes, not of components, is the bound.
+</Hint>
+
+<Hint title="Check 5">
+$c = 15$: pieces $1, 2, 4, 8$, four shifts. $c = 10^5$: $\lceil \log_2(10^5 + 1) \rceil = 17$ pieces.
+</Hint>
+
+## Why It Works
+
+Bit $x$ of `reach` after some items means: some subset of those items sums to exactly $x$.
+
+### Lemma 1: Shift-OR Is One Subset-Sum Step
+
+> If `reach` is the set $R$ of subset sums of items $1..i$ (bounded by $S$), then `reach | (reach << s)` is the set of subset sums of items $1..i+1$ (bounded by $S$), where item $i+1$ has size $s$.
+
+Proof. A subset of items $1..i+1$ either avoids item $i+1$ (its sum is in $R$) or contains it once (its sum is $x + s$ for some $x \in R$). Bit $y$ of `reach << s` is bit $y - s$ of `reach`, so `reach << s` is $\{x + s : x \in R\}$, cut at $S$. The OR is the union. The expression `reach << s` is computed from the old row before the assignment, so the new item is added once, never twice; this is why the bitset version needs no "downward loop". Bits above $S$ are dropped: they are sums larger than any we print, and a larger sum never shifts down again. ∎
+
+By induction over the items, starting from $R = \{0\}$, the final row is exactly the set of subset sums.
+
+### Lemma 2: Binary Splitting Reaches Exactly 0..c
+
+> Let $c \ge 1$ and pieces $t_1 = 1, t_2 = 2, \dots, t_{j} = 2^{j-1}$ be taken while they fit, then the rest $r = c - (2^{j} - 1)$ with $1 \le r \le 2^{j}$ (no rest piece if $r = 0$). The sums of sub-collections of the pieces are exactly $0, 1, \dots, c$.
+
+Proof. The full pieces $1, 2, \dots, 2^{j-1}$ are the binary digits: their sub-collections sum to every number $0..2^{j} - 1$ and no other. Adding the rest $r$ gives the union of $[0, 2^j - 1]$ and $[r, r + 2^j - 1]$. Because $r \le 2^j$, the second interval starts no later than one after the first ends, so the union is $[0, 2^j - 1 + r] = [0, c]$. Nothing above $c$ appears because all pieces together are $c$ copies. ∎ The loop `for (p = 1; c > 0; p *= 2) take = min(p, c)` produces exactly these pieces, $\lceil \log_2 (c+1) \rceil$ of them.
+
+<BitsFigure state={SP.state} caption={SP.caption} lang="en" legend={FL.slice(0, 3)} />
+
+What to notice: this is Lemma 1 again, on a bitset over the number of copies: each piece is a shift-OR, and the remainder fills the gap exactly up to $c$.
+
+So replacing $c$ items of size $s$ by the pieces (items of sizes $t \cdot s$) does not change the set of reachable sums: a sum uses some number $0..c$ of the copies, and every such number is a sum of pieces.
+
+### Lemma 3: Few Pieces
+
+> If the sizes sum to $n$, the total number of pieces over all distinct sizes is at most $\sqrt{2n} / (1 - 1/\sqrt 2) \approx 3.42 \sqrt{2n}$; for $n = 10^5$ at most $1508$.
+
+Proof. Let $A_j$ be the number of distinct sizes whose count is at least $2^{j-1}$; exactly those sizes have a $j$-th piece, so the number of pieces is $\sum_j A_j$. These $A_j$ sizes are distinct positive integers, each used at least $2^{j-1}$ times, so $n \ge 2^{j-1}(1 + 2 + \dots + A_j) \ge 2^{j-1} A_j^2 / 2$, hence $A_j \le \sqrt{2n} \cdot 2^{-(j-1)/2}$. Summing the geometric series over $j \ge 1$ gives $\sqrt{2n} / (1 - 2^{-1/2})$. For $n = 10^5$ the exact maxima of $A_j$ ($446, 315, 223, \dots$) add up to $1508$. ∎
+
+**Theorem.** The program prints the correct string in $O(m \, \alpha(n) + n + P \cdot n / w)$ time, $P \le 3.42 \sqrt{2n}$ pieces: DSU gives the component sizes, grouping and splitting keep the set of subset sums (Lemma 2), each piece is one correct subset-sum step (Lemma 1), and bit $k$ answers "exactly $k$ children".
+
+### Counterexample: Powers Of Two Without The Rest
+
+Split $c = 5$ copies into $1, 2, 4$ (always the next power, no smaller rest) on the worked example:
+
+<BitsFigure state={CX.state} caption={CX.caption} lang="en" legend={FL} />
+
+What to notice: the pieces $1, 2, 4$ add up to 7 copies, more than exist; Lemma 2 needs the last piece to be what is **left**. The bug hides when the extra sums are reachable anyway (all sizes 1, or when $c + 1$ is a power of two), which is why the kit has an example with a gap.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `bitset-reachability-shift.test.cpp` against the plain boolean DP on random multisets, on bounds around the word border (0, 63, 64, 65, 127, 128, …) and against `std::bitset`.
+
+<CodeFromFile path="templates/dp/bitset-reachability-shift.cpp" mark="30-31,34-37,40-49,52-58,74-82" />
+
+- **Lines 30–31:** $\lfloor S/64 \rfloor + 1$ words hold bits $0..S$; only sum 0 starts reachable.
+- **Lines 34–37:** bits above `max_index` in the last word are cleared after every shift, so they never become fake sums ($S = 64k - 1$ fills the last word exactly and needs no mask).
+- **Lines 40–49:** the shift-OR in place. Word `i` receives word `i - whole` shifted by `offset` and the high bits of word `i - whole - 1`; going from the top word down, only words that are not yet updated are read, which is Lemma 1's "old row". `offset == 0` needs the guard: `x >> 64` is undefined in C++.
+- **Lines 52–58:** binary splitting (Lemma 2); `take * s` is a `long long`, and a shift above `max_index` does nothing.
+- **Lines 74–82:** group by size, then split; sizes $\le 0$ or above the bound are ignored.
+
+The template sizes the row at run time (a `vector<uint64_t>`), so it works when the bound is only known from the input. In a contest with a fixed limit, `std::bitset<MAXN + 1>` is shorter and as fast; the full solution uses it.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.cpp" mark="22-29,44-46,48-55,57-59" />
+
+- Children `1..n` are read directly into the DSU (arrays of size $n + 1$); a pair `a a` or a repeated pair finds equal roots and changes nothing.
+- Only roots carry their component size (line 46): `size[v]` of a non-root is stale.
+- `bitset<MAXN + 1>`: $10^5 + 1$ bits so that bit $n = 10^5$ (everyone at the zoo) exists. `take * s` $\le$ `cnt[s] * s` $\le n$, no overflow.
+- Bits above $n$ stay 0 because the sizes sum to $n$; they would not be printed anyway.
+- 0.001 s on every max shape ([How Far It Scales](#how-far-it-scales)).
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. A bitset one bit too short.**
+
+```cpp
+bitset<100000> reach;  // WRONG: sums 0..1e5 need 100001 bits
 ```
 
-as separate bytes or integers, pack them into 64-bit words.
+Test: `100000 0` must end with `1` (everyone goes); the program prints `0` there. In small form: the sample needs bit 5, and `bitset<5>` has bits 0..4 only, so the shift drops sum 5 and the last character comes out `0` (`10010`; `reach[5]` even reads past the end). Fix: size $S + 1$. Nothing crashes: `std::bitset` silently drops bits shifted past the end.
 
-Then one shifted OR updates roughly 64 states at once.
+**2. Shifting the wrong way.**
 
-So the question changes from:
-
-```text
-what is the recurrence?
+```cpp
+reach |= reach >> s;  // WRONG: moves sums down, x - s instead of x + s
 ```
 
-to:
+Test: `1 0` prints `0` instead of `1` (bit 0 shifted right disappears). Fix: `<<` moves bit $x$ to $x + s$; in written binary, higher bits are on the left.
 
-```text
-can the same recurrence be executed wordwise?
+**3. Printing bit 0, or one position off.**
+
+```cpp
+for (int k = 0; k < n; ++k) cout << reach[k];  // WRONG: bit 0 is "nobody goes"
 ```
 
-For boolean subset sum, the answer is yes.
+Test: the sample prints `11001` instead of `10011`. Fix: the output position $k$ is bit $k$ for $k = 1..n$.
 
-## Core Invariant And Why It Works
+**4. Splitting without the rest.**
 
-Let bit `x` of `reachable` mean:
+```cpp
+for (int p = 1, c = cnt[s]; c > 0; c -= p, p *= 2) reach |= reach << (p * s);  // WRONG
+```
 
-$$
-x \in S.
-$$
+Test: sizes `2 2 2 2 2 5` (the worked example) print `010111111111111` instead of `010111111110101` ([counterexample](#counterexample-powers-of-two-without-the-rest)). Fix: `take = min(p, c)`.
 
-Then shifting left by `w` produces a new bitset whose set bits are exactly:
+**5. Component sizes counted from every vertex.**
 
-$$
-\{x + w \mid x \in S\}.
-$$
+```cpp
+for (int v = 1; v <= n; ++v) cnt[dsu.size[v]]++;  // WRONG: non-roots keep stale sizes
+```
 
-So after:
+Test: the sample gives sizes $4, 1, 1, 1, 1$ instead of $4, 1$ and prints `11111`. Fix: count only `find(v) == v`.
 
-$$
-reachable \mathrel{|}= reachable \ll w,
-$$
+**6. One shift per component when $n$ is large.** Correct but slow: $n$ shifts of $n/64$ words. At $n = 10^5$ it passes (0.14 s); at $n = 10^6$ it takes 15.7 s. Test: `1000000 0` on a version of the problem with $n \le 10^6$. Fix: group equal sizes and split ([Fewer Shifts](#fewer-shifts-equal-sizes-together)).
 
-bit `y` is set iff:
+## Generate Tests And Compare
 
-- `y` was already reachable, or
-- `y - w` was reachable before this item
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to bitset subset sums.
 
-which is exactly the `0/1` subset-sum transition.
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| School Excursion (motivating) | components by BFS, then the plain boolean DP one component at a time (no bitset, no grouping) | 14 |
 
-The implementation detail is that a dynamic bitset shift must:
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.gen.cpp" mark="9-18" />
 
-- move whole machine words
-- then move the remaining bit offset
-- and trim away bits beyond the allowed maximum index
+Small inputs have $n = 1..16$ and up to $2n$ random pairs, self-pairs and repeated pairs included. Max inputs have $n = 10^5$ in seven shapes: random pairs, all isolated ($c = 10^5$ of size 1), the distinct sizes $1, 2, \dots, 446$, one path, $50\,000$ pairs, sizes $1..257$ three times each (many pieces), and random sizes with self-pairs and repeats.
 
-That is the first exact route taught by:
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.brute.cpp" />
 
-- [bitset-reachability-shift.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/bitset-reachability-shift.cpp)
+The brute force finds components by BFS and runs the plain DP, so it shares neither the DSU nor the bitset nor the splitting with the solution. Because the answer is unique, `schoolexcursion.check.cpp` only compares, but on max tests (no brute-force output) it recomputes the answer by a third method, the $O(n \cdot \text{distinct sizes})$ "copies used" DP, so max tests are checked too.
 
-## Why The Flagship Problem Fits
+Run it: `bash ../../../scripts/stress.sh schoolexcursion 500` in `solutions/dp/bit-parallelism` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/bit-parallelism --max 7` from the repo root.
 
-The flagship rep in this repo is:
+**What the kit caught.** With bugs injected on purpose: splitting into $1, 2, 4$ without the rest (mistake 4) failed on edge case 8; printing bit $k - 1$ (mistake 3) and counting every vertex's size (mistake 5) failed on edge case 3, the sample; shifting by `s` instead of `take * s` failed on edge case 4; `>>` instead of `<<` (mistake 2) failed on edge case 1; `bitset<MAXN>` (mistake 1) passed every small test and failed on max seed 1 through the checker ("first difference at k = 100000"). The kit **cannot** catch mistake 6: it is only slow, and at $n = 10^5$ it stays far below the time limit.
 
-- [School Excursion](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/)
+**When a bitset test fails,** shrink to the smallest failing input and print the component sizes, then the row after each piece as the set of sums (`for x in 0..n if reach[x]`). Compare with a hand trace like the [worked example](#worked-example-step-by-step): wrong sizes point at the DSU; a sum that is too large points at the splitting; a row that loses bit 0 or never grows points at the shift direction.
 
-That problem is not just raw subset sum.
+**Edge-case checklist for bitset subset sums:**
 
-It first compresses the graph into connected-component sizes, then asks which group sizes are reachable.
+- $n = 1$, with and without the pair `1 1`;
+- every child alone (one size, many copies) and everyone in one component (only bit $n$);
+- self-pairs and repeated pairs;
+- many equal sizes with $c + 1$ not a power of two, next to a size that leaves gaps (catches the split without rest);
+- the top bit: sum $= n$ at the largest $n$ (the bitset size);
+- the most distinct sizes $1, 2, \dots, d$ and many pieces (time).
 
-So it is a perfect first practical route for the family:
+The School Excursion generator covers all six (edge cases 1–14 and the max shapes; the top bit at $n = 10^5$ through the checker).
 
-1. do one light modeling step
-2. reduce to boolean subset-sum reachability
-3. solve by packed shift-OR DP
+## Going Deeper
 
-## Common Traps
+The core above proves and codes shift-OR subset sums with grouping and splitting. This layer is the reference: other
+boolean DPs that shift (cyclic sums, two-dimensional rows, a minimum number of items), problems where items are added
+and removed, bit-parallel LCS, transitive closure, common neighbours and GF(2) products, plus `std::bitset` tricks and
+the limits of the word factor. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-### 1. Using This For Max-Value DP
+## Variants
 
-Bitset packing is ideal when the state is boolean.
+### A Bound Below The Total
 
-If the DP stores:
+General subset sum: $n$ items of sizes up to $10^6$, "is sum $X$ reachable" with $X$ much smaller than the total. Keep only bits $0..X$: items larger than $X$ are skipped, bits shifted past $X$ are dropped (the template's `trim_tail`). Cost $O(n X / w)$. With $n \le 10^6$ items whose total is $T \le 2 \cdot 10^6$, grouping and splitting still apply with $\sqrt{T}$ in place of $\sqrt{n}$ (the VNOI Wiki knapsack article solves exactly this, with `bitset<2'000'001>`).
 
-- maximum value
-- minimum cost
-- number of ways
+**Pitfall:** with a fixed `std::bitset<N>`, bits between $X$ and $N - 1$ fill up with sums above $X$; they are harmless only if you never read them. `count()` over the whole bitset then counts too much.
 
-then this starter is the wrong tool.
+### Cyclic Sums (Modulo m)
 
-### 2. Reusing One Item More Than Once By Mistake
+"Is there a non-empty subset with sum divisible by $m$" or rotations that must end at 0 degrees: the axis is $\mathbb{Z}_m$, and a shift wraps around. With a bitset of exactly $m$ bits:
 
-The route here is for `0/1`-style reachability.
+```cpp
+bitset<M> reach; reach[0] = 1;            // M = m is a compile-time constant here
+for (int s : a) {
+    s %= m;
+    reach |= (reach << s) | (reach >> (m - s));   // rotate left by s (needs 0 < s < m)
+}
+```
 
-The packed shift:
+$s = 0$ needs no rotation. Example: [Petr and a Combination Lock](https://codeforces.com/problemset/problem/1097/B), $m = 360$, each rotation $+a_i$ or $-a_i$ (replace `|=` by `=` with both rotations, since one of the two must be taken). [Modulo Sum](https://codeforces.com/problemset/problem/577/B) adds the pigeonhole fact: with $n \ge m$ prefix sums two are equal, so the answer is YES; otherwise $n < m \le 1000$ items and an $O(m^2/w)$ DP. For "non-empty", keep a second row that has used at least one item.
 
-$$
-reachable \mathrel{|}= reachable \ll w
-$$
+**Pitfall:** when $m$ is a run-time value and the bitset is longer than $m$, `reach >> (m - s)` brings in bits from above $m$; mask the row to $m$ bits after each step.
 
-is correct because the whole right-hand side conceptually uses the pre-update row.
+### Two-Dimensional Reachability
 
-If you change the model, re-check that contract carefully.
+[The Values You Can Make](https://codeforces.com/problemset/problem/687/C): coins, choose a subset summing to $k$, then which values $x$ can a sub-subset of it make. State $(t, x)$: "a subset with sum $t$ has a sub-subset with sum $x$". Keep one bitset over $x$ for each $t$; for a coin $c$, for $t$ from $k$ down to $c$: `dp[t] |= dp[t - c] | (dp[t - c] << c)` (the coin is in the subset; it is either outside or inside the sub-subset). Cost $O(n k \cdot k / w)$ instead of $O(n k^2)$.
 
-### 3. Forgetting To Trim High Bits
+### Minimum Number Of Items (No Bitset)
 
-If the maximum useful sum is `W`, bits above `W` are garbage.
+[Lucky Country](https://codeforces.com/problemset/problem/95/E): the fewest components whose sizes sum to a lucky number. The state is a count, so words do not help, but grouping and binary splitting do: a piece of $t$ copies of size $s$ is one 0/1 item of weight $t s$ and **cost $t$**, and `best[x] = min(best[x], best[x - ts] + t)` downward. By Lemma 2 every number of copies is still available, and the cheapest way to use $j$ copies is to use exactly those pieces. Cost $O(n \cdot P)$ with $P \le 1508$ pieces.
 
-Dynamic bitset implementations must zero those tail bits after updates or before extraction.
+### Minimum Pieces Without A Bitset
 
-### 4. Overclaiming The Family
+Two ways to get $O(n \sqrt n)$ for School Excursion with a plain `char` array:
 
-This lane is broader than one subset-sum trick, but the first route is still narrow.
+- **Copies used.** For each distinct size $s$ with count $c$, sweep $x$ upward and keep `used[x]` = the fewest copies of $s$ needed to reach $x$ in this round: `used[x] = 0` if $x$ was reachable before, else if `can[x - s]` and `used[x - s] < c` then `can[x] = 1, used[x] = used[x - s] + 1`. One pass per distinct size: at most $446 \cdot 10^5$ steps, 0.02 s (this is the kit's checker).
+- **Carry pairs forward.** For sizes $s = 1, 2, \dots$ in increasing order: if `cnt[s]` $\ge 3$, keep 1 copy (if the count is odd) or 2 (if even) and move the other copies, in pairs, to `cnt[2s]`. Each size keeps at most 2 copies, so at most $2 \cdot 446$ items remain; the counts $0..c$ stay reachable (one or two copies of $s$ plus pairs give every count). Measured 0.011 s plainly, 0.001 s with a bitset; this is the VNOI Wiki's "optimisation 2".
 
-Do not jump straight from this starter to:
+**Pitfall (pairs):** the new copies of size $2s$ must be added before size $2s$ is processed: go through the sizes in increasing order and stop at $n$.
 
-- weighted maximization DP
-- full boolean-cube transforms
-- every string bitset trick
+### Items Added And Removed
 
-without checking whether the state contract is still the same.
+Shift-OR cannot be undone: once a bit is set you do not know which item set it. Two ways out:
 
-## Use This Lane When
+- **Count instead of OR** when the counts stay small or a modulus is allowed: `ways[x] += ways[x - s]` downward to add, `ways[x] -= ways[x - s]` upward to remove ([Knapsack Family: counting](../knapsack-family/#counting-ways)). No bitset.
+- **Offline over time:** each item lives on an interval of operations; insert it into the $O(\log q)$ segment-tree nodes covering that interval and DFS the tree, copying the bitset on the way down. [Addition on Segments](https://codeforces.com/problemset/problem/981/E) does this with positions as time: $O(q \log n \cdot n / w)$.
 
-- reachability or feasibility is the real output
-- one axis is large enough that word packing matters
-- the update is mostly shifts, ORs, ANDs, or bitwise filters
+### Bit-Parallel LCS
 
-## Do Not Use This Lane When
+The LCS table has a row where consecutive values differ by 0 or 1; the 0/1 differences fit in a bitset, and one row update becomes a few word operations with an addition that carries across words (Allison and Dix 1986, Hyyrö 2004). It is taught on [Sequence Alignment: Bit-Parallel LCS](../sequence-alignment-lcs-edit-distance/#bit-parallel-lcs), with its own test; the template is shown here read-only:
 
-- the value stored per state is not boolean
-- the intended route is still ordinary knapsack and constants are irrelevant
-- the task is really a transform problem on the full mask cube
+<CodeFromFile path="templates/dp/lcs-bit-parallel.cpp" mark="21-41" />
 
-## References And Repo Anchors
+The idea differs from shift-OR: here the carry of `V + U` moves information along the row, which an OR alone cannot do. Cost $O(n \lceil m / 64 \rceil)$: $n = m = 50\,000$ is $3.9 \cdot 10^7$ word operations instead of $2.5 \cdot 10^9$ cells.
 
-Research sweep refreshed on `2026-04-25`.
+### Transitive Closure And Reachability
 
-Books:
+On a DAG, process vertices in reverse topological order: `reach[v] = {v} ∪ (OR of reach[u] over edges v → u)`. Each edge costs one OR of $\lceil n/64 \rceil$ words. [Reachable Nodes](https://cses.fi/problemset/task/2138/) ($n = 5 \cdot 10^4$, $m = 10^5$): $10^5 \cdot 782 = 7.82 \cdot 10^7$ word operations, and the answer for $v$ is `reach[v].count()`. Memory is the real limit: $n$ rows of $n$ bits, $5 \cdot 10^4 \cdot 782 \cdot 8 \approx 312.8$ MB, inside CSES's 512 MB; under 256 MB process the targets in two halves (two passes, each row half as long). For a general digraph, condense the [strongly connected components](../../graphs/scc-toposort/) first ([Reachability Queries](https://cses.fi/problemset/task/2143/)). For a dense graph, Floyd–Warshall with bitsets: `for k: for i: if reach[i][k]: reach[i] |= reach[k]`, $n^3/64$: $1.25 \cdot 10^8$ at $n = 2000$, $1.95 \cdot 10^9$ at $n = 5000$ (too slow).
 
-- [Competitive Programmer's Handbook](https://www.cses.fi/book/book.pdf)
-- [Guide to Competitive Programming](https://link.springer.com/book/10.1007/978-3-031-61794-2)
+**Pitfall:** `vector<bitset<50000>>` of $5 \cdot 10^4$ rows is fine; `bitset<50000> reach[50000]` as a local variable overflows the stack. Make it global or a vector.
 
-Official benchmarks:
+### Common Neighbours, Triangles And GF(2) Products
 
-- [CSES - School Excursion](https://cses.fi/problemset/task/1706/)
-- [CSES - Money Sums](https://cses.fi/problemset/task/1745/)
+- **Pairs of rows.** [Corner Subgrid Count](https://cses.fi/problemset/task/2137/): for every pair of rows $i < j$, $c$ = number of columns black in both = `(row[i] & row[j]).count()`, add $c(c-1)/2$. $n = 3000$: $n^2/2$ pairs $\cdot \lceil n/64 \rceil$ words $\approx 2.1 \cdot 10^8$ word operations; `count()` uses the hardware popcount.
+- **Triangles.** For every edge $(u, v)$, the common neighbours are `adj[u] & adj[v]`; the sum of their counts over all edges is $3 \times$ the number of triangles. $O(m \cdot n / w)$.
+- **Matrix product over GF(2)** (entries 0/1, addition = XOR): row $i$ of $C = AB$ is the XOR of the rows $B_k$ with $A_{ik} = 1$, so `C[i] ^= B[k]`: $O(n^3 / w)$. The same row operations make [Gaussian elimination](../../math/gaussian-elimination/) over GF(2) and the [XOR basis](../../math/xor-basis/) run in $O(n^3/w)$. For the Boolean (OR-AND) product use `|=` instead of `^=`.
 
-Repo anchors:
+### Variant Chooser
 
-- practice ladder: [Bit-Parallelism / Bitset Optimization ladder](../../../practice/ladders/dp/bit-parallelism/)
-- flagship note: [School Excursion](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/)
-- starter template: [bitset-reachability-shift.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/bitset-reachability-shift.cpp)
-- notebook refresher: [Bit-Parallelism / Bitset Optimization hot sheet](../../../notebook/bit-parallelism-hot-sheet/)
+| Situation | Bitset row | Time |
+| --- | --- | --- |
+| subset sums, sizes sum to $n$ (components, cycles) | bits $0..n$, grouped and split | $O(n \sqrt n / w)$ |
+| subset sums up to $X$, arbitrary sizes | bits $0..X$, trimmed | $O(n X / w)$ |
+| sums modulo $m$ | $m$ bits, rotation | $O(n m / w)$ |
+| "subset with sum $t$ containing a sub-subset with sum $x$" | one row per $t$ | $O(n k^2 / w)$ |
+| fewest items for each sum | no bitset; pieces with cost $t$ | $O(n P)$ |
+| items added and removed | segment tree over time, copy rows | $O(q \log q \cdot S / w)$ |
+| LCS length of long strings | one row of the LCS table, with carries | $O(n m / w)$ |
+| reachability in a DAG / all pairs | one row per vertex | $O(n m / w)$, memory $n^2/8$ bytes |
+| common neighbours, triangles, GF(2) products | adjacency rows, AND / XOR | $O(n^3 / w)$ |
 
-## Related Topics
+For situations where bitsets are the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-- [Knapsack Family](../knapsack-family/)
-- [Bitmask DP](../bitmask-dp/)
-- [FWHT / XOR Convolution / Subset Convolution](../fwht-subset-convolution/)
-- [Parallel Algorithms](../../advanced/parallel-algorithms/): from 64-bit word parallelism to work-span thinking with many processors
+## Special Cases And Optimisations
+
+### std::bitset Operations Worth Knowing
+
+`std::bitset<N>` supports `<<`, `>>`, `&`, `|`, `^`, `~` on the whole set, `count()` (popcount), `any()`, `none()`, `set()`, `reset()`, `test(i)` (with a bounds check) and `operator[]` (without one). Shifts drop bits that leave $0..N-1$ and fill with zeros. GCC's library adds two non-standard members: `_Find_first()` returns the lowest set bit (or $N$ if none) and `_Find_next(i)` the lowest set bit **after** $i$ (or $N$):
+
+```cpp
+for (int x = b._Find_first(); x < N; x = b._Find_next(x)) use(x);  // visits only the set bits
+```
+
+This lists $k$ set bits in $O(N/w + k)$ instead of $O(N)$: useful for "visit every unvisited vertex adjacent to $v$" (BFS on a complement graph: `cand = unvisited & ~adj[v]`), or for [Earn or Unlock](https://codeforces.com/problemset/problem/1854/B), where each position must be visited once. They exist only in GCC's library (Codeforces, CSES, AtCoder use GCC; MSVC does not have them).
+
+### A Size Known Only At Run Time
+
+`std::bitset<N>` needs $N$ at compile time. Three options:
+
+- **The largest $N$ of the constraints**, `bitset<MAXN + 1>`: simplest; every operation costs $N/w$ even for small tests, which matters with many test cases (sum of $n$ bounded but each test pays the full $N$).
+- **`vector<uint64_t>` with hand-written shifts**: the [template](#the-template).
+- **Templates on the size**: instantiate a few sizes and dispatch at run time.
+
+```cpp
+template <int LEN = 1>
+void solve(int n) {
+    if (n > LEN) { solve<min(LEN * 2, MAXLEN)>(n); return; }  // the next power of two
+    bitset<LEN> b;  // LEN >= n: each operation costs LEN / 64, at most 2n / 64
+    // ...
+}
+```
+
+[PermuTree (hard)](https://codeforces.com/problemset/problem/1856/E2) needs this: a subset sum at every vertex of a tree with $n \le 10^6$, where each vertex must pay for its own subtree size only.
+
+### Word Size On Different Judges
+
+The speedup is the word size: 64 for `uint64_t`. GCC's `std::bitset` stores `unsigned long` words, which are 64 bits on Linux (CSES, AtCoder, most judges) but 32 bits on Windows, where `long` stays 32 bits; there the same code does twice as many word operations. The `vector<uint64_t>` template is 64 everywhere. Compilers may also vectorise the word loop (128 or 256 bits per instruction), so measured speedups vary; plan with $w = 64$.
+
+### When The Word Factor Does Not Save You
+
+- **The work is $n S / 64$, not $n + S$.** $n = S = 10^6$ distinct items: $1.56 \cdot 10^{10}$ word operations. Look for structure (sizes summing to $n$, few distinct values, pigeonhole, the bound $X$ being small), or for a different algorithm ([FFT](../../math/fft-ntt/) of the generating function counts subset sums in $O(S \log S)$ per product).
+- **The state is not a bit.** Maxima, minima and counts need arithmetic per state; packing small counters into a word (SWAR) is possible but rarely worth it.
+- **The transition differs per state.** `can[x] |= can[x - s_x]` with $s$ depending on $x$ is not a shift of the row.
+- **Memory.** $n$ rows of $n$ bits is $n^2/8$ bytes: $10^5$ rows would be 1.25 GB.
+- **Per-bit access.** Looping `for x: if (b[x])` costs $O(N)$; the gain is only in whole-row operations (or `_Find_next`).
+
+## Connections And History
+
+- **Knapsack Family.** The subset-sum member of the [Knapsack Family](../knapsack-family/) is where the boolean DP comes from; its [binary splitting](../knapsack-family/#bounded-knapsack-binary-splitting) section is Lemma 2 for weighted items. This page adds the bit packing and the $\sqrt n$ bound when sizes sum to $n$.
+- **Bitmask DP is different.** In [Bitmask DP](../bitmask-dp/) an integer is a *set of items* and the DP has $2^n$ states; here the bits are *values on an axis* (sums), and the bitset is the DP row.
+- **Graphs.** Components come from [DSU](../../data-structures/dsu/); closure on general graphs needs [SCC condensation](../../graphs/scc-toposort/); the Boolean matrix product is [matrix multiplication](../../math/matrix-multiplication/) over (OR, AND).
+- **Strings.** The bit-parallel LCS and Myers' edit-distance algorithm (1999) are the string side: [Sequence Alignment](../sequence-alignment-lcs-edit-distance/).
+- **Machine models.** "Word-RAM" algorithms assume $w \ge \log n$ bits per word and count word operations; the "Four Russians" method (Arlazarov, Dinic, Kronrod and Faradzev 1970) is the table-lookup cousin: precompute all blocks of $\log n$ bits. Larger-scale parallelism is on [Parallel Algorithms](../../advanced/parallel-algorithms/).
+- **In contests.** Laaksonen's *Competitive Programmer's Handbook* (the CSES book) has a section on bit optimisations (Hamming distances); the USACO Guide's "Bitsets" module solves School Excursion with one shift per component and leaves a faster solution as a challenge; the VNOI Wiki knapsack article gives both optimisations and PolandBall and Gifts.
+
+## Check Yourself
+
+1. Find the bug, and give a tiny test.
+
+```cpp
+bitset<MAXN + 1> reach;
+for (int s = 1; s <= n; ++s)
+    for (int p = 1, c = cnt[s]; c > 0; p *= 2) {
+        int take = min(p, c);
+        reach |= reach << (take * s);
+        c -= take;
+    }
+```
+
+<Hint title="Answer">
+`reach[0] = 1` is missing: the row starts empty and every shift of an empty row is empty. Test: `1 0` prints `0` instead of `1`. Bit 0 ("nobody goes") is the seed of every sum ([Lemma 1](#lemma-1-shift-or-is-one-subset-sum-step)).
+</Hint>
+
+2. Each size may now be used **any number of times** (unbounded). Is `reach |= reach << s` still the right step?
+
+<Hint title="Answer">
+No: it uses the item at most once (the right side reads the old row). For unlimited copies, shift by $s$ repeatedly until the row stops changing, or by $s, 2s, 4s, \dots$ up to the bound, which is $O(\log(S/s))$ shift-ORs: binary splitting with $c = \lfloor S/s \rfloor$ ([Lemma 2](#lemma-2-binary-splitting-reaches-exactly-0c)).
+</Hint>
+
+3. Is Lemma 3's $\sqrt n$ bound still valid when the sizes are arbitrary and their total $T$ is much larger than the bound $X$ you care about?
+
+<Hint title="Answer">
+The bound uses the total: at most about $3.42 \sqrt{2T}$ pieces. With $T = 2 \cdot 10^6$ that is about 6800 pieces, times $X/64$ words. If $T$ is huge (sizes up to $10^9$), first drop sizes above $X$; then the remaining total is at most $n X$ and the bound may be useless: use $O(n X / w)$ directly ([A Bound Below The Total](#a-bound-below-the-total)).
+</Hint>
+
+4. Why does the template loop over the words **from the top down**? What breaks if it goes up?
+
+<Hint title="Answer">
+Going up, the word that is read may already contain bits added in this same step, so the item is used twice. Test: bound 191, row $\{0\}$, `or_shift_left(64)`: word 1 gets bit 64, then word 2 copies it to bit 128, a sum of two copies. From the top down, every word read is still the old one ([The Template](#the-template)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "bitset" (which form) or name the better tool.
+
+   - (a) $n \le 10^6$ people in permutation cycles; can exactly $k$ of them be chosen as whole cycles?
+   - (b) $n \le 100$ items with weights and values, capacity $10^5$; maximise the value.
+   - (c) $n \le 20$ tasks; the fewest days if each day holds a subset of total weight $\le W$.
+   - (d) A DAG with $5 \cdot 10^4$ vertices; for each vertex, the number of reachable vertices.
+   - (e) Count subsets with sum exactly $S \le 10^5$, modulo $998\,244\,353$.
+   - (f) $n \le 3000$ binary strings of length 3000; for each pair, the number of positions where both have 1.
+
+<Hint title="Answer">
+(a) bitset subset sum with grouping and splitting (PolandBall and Gifts). (b) a trap: values to maximise, [Knapsack Family](../knapsack-family/). (c) a trap: a set of items, [Bitmask DP](../bitmask-dp/). (d) bitset closure in reverse topological order ([Transitive Closure](#transitive-closure-and-reachability)). (e) a trap: counting, the counting knapsack or [FFT](../../math/fft-ntt/) on the generating function. (f) bitset AND and `count()` per pair ([Common Neighbours](#common-neighbours-triangles-and-gf2-products)).
+</Hint>
+
+6. At $n = 10^6$ children with no pairs, how many shift-ORs does the grouped solution do, and how many does one shift per component do?
+
+<Hint title="Answer">
+One size ($s = 1$) with $c = 10^6$: $\lceil \log_2(10^6 + 1) \rceil = 20$ pieces. One per component: $10^6$ shifts of $15\,626$ words, $1.56 \cdot 10^{10}$ word operations (15.7 s measured) ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'School Excursion', url: 'https://cses.fi/problemset/task/1706/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Money Sums', url: 'https://cses.fi/problemset/task/1745/', note: 'n ≤ 100 coins up to 1000: one shift per coin on bitset<100001>, then print the count and the sums (Lemma 1)' },
+		{ judge: 'Codeforces', name: '1097B - Petr and a Combination Lock', url: 'https://codeforces.com/problemset/problem/1097/B', rating: 1200, note: 'n ≤ 15 rotations ±a_i, end at 0 degrees: a 360-bit row with rotations (Variants: Cyclic Sums); 2^15 brute force also passes' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1516C - Baby Ehab Partitions Again', url: 'https://codeforces.com/problemset/problem/1516/C', rating: 1700, note: 'is sum/2 a subset sum? (Lemma 1), then which single element to remove' },
+		{ judge: 'Codeforces', name: '1381B - Unmerge', url: 'https://codeforces.com/problemset/problem/1381/B', rating: 1800, note: 'cut the permutation into blocks at prefix maxima; can block lengths sum to n? (Lemma 1)' },
+		{ judge: 'Codeforces', name: '687C - The Values You Can Make', url: 'https://codeforces.com/problemset/problem/687/C', rating: 1900, note: 'one bitset row per subset sum t (Variants: Two-Dimensional Reachability)' },
+		{ judge: 'Codeforces', name: '577B - Modulo Sum', url: 'https://codeforces.com/problemset/problem/577/B', rating: 1900, note: 'pigeonhole when n ≥ m, otherwise sums modulo m ≤ 1000 (Variants: Cyclic Sums)' },
+		{ judge: 'CSES', name: 'Reachable Nodes', url: 'https://cses.fi/problemset/task/2138/', note: 'n = 5·10^4: one bitset per vertex in reverse topological order, 312.8 MB (Variants: Transitive Closure)' },
+		{ judge: 'CSES', name: 'Corner Subgrid Count', url: 'https://cses.fi/problemset/task/2137/', note: 'n = 3000: (row[i] & row[j]).count() for every pair of rows (Variants: Common Neighbours)' },
+		{ judge: 'VNOJ', name: 'DTTUI2 - Cái túi 2', url: 'https://oj.vnoi.info/problem/dttui2', verified: false, note: 'listed in the practice section of the VNOI Wiki knapsack article (part 1), whose subset-sum part teaches the bitset and the pair-merging trick; statement not checked here: read it first and decide whether it is a feasibility (bitset) or a value knapsack' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1854B - Earn or Unlock', url: 'https://codeforces.com/problemset/problem/1854/B', rating: 2200, note: 'reachable numbers of unlocked cards as a bitset of length 2n; bits must be cleared once used (Special Cases: std::bitset operations)' },
+		{ judge: 'Codeforces', name: '981E - Addition on Segments', url: 'https://codeforces.com/problemset/problem/981/E', rating: 2200, note: 'segment tree over positions, bitset copied down a DFS (Variants: Items Added And Removed)' },
+		{ judge: 'Codeforces', name: '95E - Lucky Country', url: 'https://codeforces.com/problemset/problem/95/E', rating: 2500, note: 'fewest components with a lucky total size: grouping and splitting with costs, no bitset (Variants: Minimum Number Of Items)' },
+		{ judge: 'Codeforces', name: '755F - PolandBall and Gifts', url: 'https://codeforces.com/problemset/problem/755/F', rating: 2600, note: 'School Excursion with permutation cycles and n ≤ 10^6: grouping is required (How Far It Scales)' },
+		{ judge: 'Codeforces', name: '1856E2 - PermuTree (hard version)', url: 'https://codeforces.com/problemset/problem/1856/E2', rating: 2700, note: 'a subset sum at every vertex; the bitset size must follow the subtree size (Special Cases: A Size Known Only At Run Time)' },
+		{ judge: 'CSES', name: 'Reachability Queries', url: 'https://cses.fi/problemset/task/2143/', note: 'general digraph: SCC condensation, then bitset closure (Variants: Transitive Closure)' },
+	]}
+/>
+
+For *Money Sums*:
+
+<Hint n={1}>
+The largest sum is $100 \cdot 1000 = 10^5$. After all shifts, `reach.count() - 1` is the number of non-zero sums; print them with a loop (or `_Find_next`).
+</Hint>
+
+For *Unmerge*:
+
+<Hint n={1}>
+If $p_i$ is larger than everything before it, the block that starts at $p_i$ must go entirely into the same array as $p_i$ until a larger element appears. Why?
+</Hint>
+
+<Hint n={2}>
+So the blocks between consecutive prefix maxima are the items; the answer is YES iff their lengths have a subset with sum $n$.
+</Hint>
+
+For *Reachable Nodes*:
+
+<Hint n={1}>
+Topological order from Kahn's algorithm; go through it backwards so every successor's row is final. `reach[v][v] = 1`, then OR the successors' rows.
+</Hint>
+
+For *PolandBall and Gifts*:
+
+<Hint n={1}>
+The permutation splits into cycles. For the minimum: if some set of whole cycles has exactly $k$ vertices the answer is $k$, else $k + 1$. The maximum is a greedy on cycle lengths.
+</Hint>
+
+<Hint n={2}>
+Cycle lengths sum to $n \le 10^6$: group equal lengths and split, exactly as in School Excursion; one shift per cycle would take 15 s.
+</Hint>
+
+For *DTTUI2* (statement not checked):
+
+<Hint n={1}>
+First decide what is asked: reachability of a capacity (bitset) or a best value (ordinary knapsack). If items come with multiplicities, binary splitting applies in both cases.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Bit-Parallelism / Bitset Optimization: contest checklist">
+
+**Key takeaways:**
+
+- A boolean row in words: `reach |= reach << s` is one subset-sum step for 64 sums per word operation ([Lemma 1](#lemma-1-shift-or-is-one-subset-sum-step)).
+- Sizes that sum to $n$: at most $\approx \sqrt{2n}$ distinct values; group, split into $1, 2, 4, \dots$ + rest ([Lemma 2](#lemma-2-binary-splitting-reaches-exactly-0c), [Lemma 3](#lemma-3-few-pieces)).
+- $O(n S / w)$, or $O(n \sqrt n / w)$ when sizes sum to $n$; memory $S/8$ bytes ([numbers](#how-far-it-scales)).
+
+**Recognition cues:** "all possible totals", "groups that must stay together", a boolean DP with $n S \ge 10^{10}$; pairwise "common" counts or reachability with $n \le 5 \cdot 10^4$.
+
+**Core to know by heart:**
+
+```cpp
+bitset<MAXN + 1> reach; reach[0] = 1;
+for (int s = 1; s <= n; ++s)
+    for (int p = 1, c = cnt[s]; c > 0; p *= 2) {
+        int take = min(p, c);
+        reach |= reach << (take * s);
+        c -= take;
+    }
+```
+
+**Before submitting:**
+
+- size $S + 1$, `reach[0] = 1` ([mistake 1](#common-mistakes), [Check Yourself 1](#check-yourself));
+- `<<` not `>>`; print bits `1..n` ([mistakes 2–3](#common-mistakes));
+- `take = min(p, c)`; sizes only from DSU roots ([mistakes 4–5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n S / 64 \le$ about $3 \cdot 10^8$ fits; sizes summing to $10^6$ → group and split; $n$ rows of $n$ bits → $n \le 5 \cdot 10^4$ in 512 MB.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand: components, then "which totals?". The plain DP for $n = 10^5$: $10^{10}$ steps.
+2. (10 min) The overview figure: one row of bits, shift by 4, OR, shift by 1, OR. Why the old row makes it 0/1 (Lemma 1).
+3. (10 min) Distinct sizes: $1 + 2 + \dots + d \le n$, so $d \le 446$. Students guess first.
+4. (10 min) Binary splitting of 5 copies: $1, 2, 2$; the bitset over copies (splitting figure) and Lemma 2; then the counterexample $1, 2, 4$.
+5. (10 min) Code from the "Core to know by heart" block; test the sample, `1 0`, `100000 0`.
+
+**Homework:** School Excursion, Money Sums.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) How Far It Scales: one shift per component is 0.14 s at $10^5$, 15.7 s at $10^6$ (PolandBall and Gifts).
+7. (15 min) Transitive closure on a DAG and the memory bill (312.8 MB); Reachable Nodes.
+8. (10 min) Cyclic sums (Petr and a Combination Lock) and the two-dimensional row (The Values You Can Make).
+9. (10 min) Kit: inject mistake 4, watch edge case 8 fail; inject mistake 1, watch only the max test fail.
+
+**Homework:** Unmerge, Reachable Nodes; strong students PolandBall and Gifts, PermuTree (hard).
+
+**Board example:** sizes `2 2 2 2 2 5`: pieces $2, 4, 4$ then $5$; rows $\{0, 2\}$, $\{0, 2, 4, 6\}$, $\{0, 2, \dots, 10\}$, then $+5$; output `010111111110101`.
+
+**Questions to ask:** "Why does `reach |= reach << s` not use the item twice?" "Why can there not be 1000 distinct component sizes when $n = 10^5$?" "Why must the last piece be what is left?"
+
+**Typical mistakes:** Common Mistakes 1 (one bit short, invisible on small tests), 2 (direction), 3 (bit 0), 4 (split without rest), 5 (non-root sizes), 6 (no grouping at $10^6$).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CSES 1706 School Excursion](https://cses.fi/problemset/task/1706/): statement, limits and sample checked 2026-12-03; [Money Sums](https://cses.fi/problemset/task/1745/), [Reachable Nodes](https://cses.fi/problemset/task/2138/), [Reachability Queries](https://cses.fi/problemset/task/2143/), [Corner Subgrid Count](https://cses.fi/problemset/task/2137/) checked the same day.
+- [USACO Guide: Bitsets](https://usaco.guide/plat/bitsets): School Excursion with `bitset<100001>` and one shift per component (about 0.3 s there, with a faster solution left as a challenge), memory of $n$ bitsets, `_Find_first` / `_Find_next`; checked 2026-12-03.
+- [VNOI Wiki: Quy hoạch động cái túi, phần 1](https://wiki.vnoi.info/algo/dp/dp-knapsack-1): subset sum with `bitset<2'000'001>`, the pair-merging optimisation with its $2\sqrt{S}$ bound, and PolandBall and Gifts in $O(n + k\sqrt n / 64)$; it cites errorgorn's Codeforces tutorial *Knapsack, Subset Sum and the (max, +) Convolution* (2022).
+- A. Laaksonen, [*Competitive Programmer's Handbook*](https://cses.fi/book/book.pdf) (bit optimisations, cited by the USACO Guide) and *Guide to Competitive Programming* (Springer, the extended edition).
+- L. Allison and T. I. Dix, *A bit-string longest-common-subsequence algorithm*, Information Processing Letters 23 (1986); H. Hyyrö, *Bit-parallel LCS-length computation revisited* (2004): the LCS row update.
+- [cppreference: std::bitset](https://en.cppreference.com/w/cpp/utility/bitset): the standard operations; `_Find_first` / `_Find_next` are GCC extensions documented in libstdc++.
+
+**Repo anchors:**
+
+- Template: [bitset-reachability-shift.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/bitset-reachability-shift.cpp) and its test `bitset-reachability-shift.test.cpp`; read-only here: [lcs-bit-parallel.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lcs-bit-parallel.cpp)
+- [School Excursion note](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/), [Bit-Parallelism / Bitset Optimization ladder](../../../practice/ladders/dp/bit-parallelism/)
+- [Bit-Parallelism hot sheet](../../../notebook/bit-parallelism-hot-sheet/), [DP cheatsheet](../../../notebook/dp-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Sequence Alignment](../sequence-alignment-lcs-edit-distance/) for the bit-parallel LCS, then [SCC and Topological Sort](../../graphs/scc-toposort/) for closure on general graphs, and [FFT / NTT](../../math/fft-ntt/) when subset sums must be counted.

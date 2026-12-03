@@ -1,7 +1,11 @@
 ---
 title: "Convex Hull Trick / Li Chao Tree"
-description: "Convex hull trick and Li Chao tree: speed up DP transitions of the form min over j of (m_j x + b_j) by treating earlier states as lines and the current state as a query point."
+description: "Convex hull trick and Li Chao tree: when a DP transition is min over j of (m_j·x_i + b_j), every earlier state is a line and the current state is a query point; a deque answers in amortized O(1) when slopes and queries are monotone, a Li Chao tree in O(log C) in any order."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/dp/foundations
   - topics/geometry/vector-orientation
@@ -10,457 +14,636 @@ related:
   - topics/foundations/patterns/binary-search
   - topics/advanced/algorithm-engineering
   - topics/geometry/sweep-line
+  - topics/dp/knuth-optimization
+  - topics/dp/divide-and-conquer-dp
+  - topics/dp/slope-trick
+templates:
+  - templates/dp/cht-monotone.cpp
+  - templates/dp/li-chao-tree.cpp
+  - templates/dp/line-container.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). Motivating problem is now CSES 2084 Monster Game I (statement, limits n <= 2e5, x, s, f <= 1e6, s non-decreasing, x >= f_1 >= ... >= f_n, TL 1 s and sample 4800 checked against cses.fi 2026-12-03), solved in full with a new solution monstergame1.cpp (deque, 1-based) and its kit; Monster Game II (CSES 2085, sample 2600, checked) is the Li Chao example; Line Add Get Min (Library Checker, N, Q <= 2e5, |a|, |p| <= 1e9, |b| <= 1e18, TL 5 s, checked) is the LineContainer example. New template templates/dp/cht-monotone.cpp (deque, exact __int128 cross products, equal slopes keep the lower line) with cht-monotone.test.cpp (sample dp values 2000 3000 3000 4000 4800, extremes 1e9 / 1e18, a double-precision trap where two crossings 1e-9 apart near x = 1e9 round to the same double, random stress); new li-chao-tree.test.cpp (the page's 5-line example on [1, 8]: answers -1 1 3 4 4 2 0 -2, extremes, empty structure, random) and line-container.test.cpp (duplicates, parallel lines, extremes, random). li-chao-tree.cpp, line-container.cpp, monstergame2.cpp and lineaddgetmin.cpp were checked and are correct (no code change). Proofs added: lower-envelope pieces are ordered by slope, the exact back-pop test (iff, with cross multiplication), the front pop for monotone queries, the Li Chao invariant (two lines cross at most once, the loser can matter on one side only) and at most one new node per insertion. Counterexamples found by search and printed: the deque on Monster Game II input n = 3, x = 2, s = 1 2 1, f = 1 2 1 gives 3 instead of 2; a Li Chao domain [1, 4] queried at x = 0 after y = 0 and y = x - 1 gives 0 instead of -1. Nothing removed (old facts -> new place): line view and canonical form -> intro, At A Glance, From Brute Force; four lanes and Variant Chooser -> Variant Chooser; Li Chao node meaning, one-midpoint swap, losing side, query, complexity -> Why It Works (Li Chao lemmas); Monster Game II, Monster Game I order, Line Add Get Min, max version -> worked example, motivating problem, Variants; pseudocode -> Implementation; implementation notes (__int128, initial line, check monotone first) -> Common Mistakes; practice archetypes -> Check Yourself 5 and Practice Ladder; references and repo anchors -> References. Figure plan: overview yes (Plane: five lines and their lower envelope), step figures 3 deque (geometry engine on MonotoneCht) + 3 Li Chao (segment-tree engine on LiChaoMin, domain [1, 8]), visualizers yes (DequeHullViz, LiChaoViz, both run the templates' lines); every number asserted in viz/cht-li-chao/cht.test.ts. Kits: monstergame1 (9 edge cases, 4 max shapes), monstergame2 (9 edge, 4 max), lineaddgetmin (7 edge, 4 max), shared O(n^2) brute for the Monster Games. Injected bugs: Monster Game I without the start line caught by edge 1; Li Chao sending the loser to the wrong child caught by monstergame2 edge 6; LineContainer with truncating division caught by small seed 17; removing the equal-slope branch is harmless (not a bug); a Li Chao domain one too small on the right was NOT caught (right of the domain the root-to-leaf path still holds every line that can win unless two lines meet in the last leaf; the page shows the left-side counterexample). VNOJ picks (verified: false, statements not opened): group (Phân nhóm), nkleaves, harbinge (CEOI 2009). Open questions for the teacher: (1) is AtCoder Frog 3 better in Easy or Medium (no CF rating)? (2) glossary: add 'lower envelope: bao dưới', 'convex hull trick: kỹ thuật bao lồi', 'Li Chao tree: cây Li Chao'."
 ---
 
-This topic is about the DP and optimization lane where a transition becomes:
+import Plane from '~/components/viz/engines/geometry/Plane.svelte';
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import SegTreeFrame from '~/components/viz/engines/segment-tree/SegTreeFrame.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DequeHullViz from '~/components/viz/cht-li-chao/DequeHullViz.svelte';
+import LiChaoViz from '~/components/viz/cht-li-chao/LiChaoViz.svelte';
+import { dequeDemo } from '~/components/viz/cht-li-chao/deque';
+import { lichaoDemo } from '~/components/viz/cht-li-chao/lichao';
+import { dequeIndex, lichaoIndex, overviewScene, overviewLegend } from '~/components/viz/cht-li-chao/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-$$
-dp[i] = \text{base}[i] + \min_j (m_j x_i + b_j)
-$$
+export const DI = dequeIndex();
+export const LI = lichaoIndex();
 
-or the analogous maximum form.
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-The important shift is:
-
-- previous states stop looking like "states"
-- they become **lines**
-- the current state becomes one **query point**
-
-That line-view is what people usually mean by `Convex Hull Trick` in contest discussion.
-
-For this repo, the family now has two exact shipped routes:
-
-- **Li Chao tree**
-  - lines are added online
-  - queries arrive online
-  - the `x` domain is known and discrete
-  - no monotonicity assumptions are needed
-- **LineContainer**
-  - lines are added online
-  - queries arrive online
-  - every line is active on the full domain
-  - no x-domain declaration is needed up front
+Many DP transitions, once expanded, look like $\mathrm{dp}[i] = c_i + \min_{j} (m_j \cdot x_i + b_j)$: every earlier state `j`
+contributes a **line** $y = m_j x + b_j$ and the current state only asks "which line is lowest at $x = x_i$?". The
+answer is the **lower envelope** of the lines. When slopes and queries both come in sorted order, a deque keeps that
+envelope in amortized `O(1)` per step (the *convex hull trick*); when they come in any order, a **Li Chao tree** over the
+x-range does it in `O(log C)`. Either way an `O(n²)` DP becomes about linear.
 
 ## At A Glance
 
-- **Use when:** the expensive part of the recurrence is a min/max over affine functions `m x + b`
-- **Core worldview:** each previous candidate becomes one line; each current state is just "query at `x_i`"
-- **Main tools:** monotone hull / deque CHT, LineContainer, static hull + binary search, Li Chao tree
-- **Typical complexity:** amortized `O(log n)` for LineContainer, `O(log C)` per insertion/query for Li Chao where `C` is the size of the `x` domain
-- **Main trap:** jumping straight to Li Chao before checking whether a lighter monotone-hull or LineContainer route already fits
+- **Use when:** after expanding the transition, the part that mixes `i` and `j` is one product `(something of j) · (something of i)`, so it reads $\min_j (m_j x_i + b_j)$ (or max), with $n$ up to $2 \cdot 10^5$ or more. Statement phrases: "after killing monster `j` your skill factor becomes `f_j`, killing `i` takes `s_i · f`", "cost $(h_i - h_j)^2$", "split into groups, each group costs (sum)²"; editorials say "convex hull trick", "CHT", "Li Chao", "lines and queries".
+- **Do not use when:**
+  - the cross term is not a single product (`max(a[j+1..i])`, `(h_i − h_j)^3`, a cost that depends on the whole segment): no line form;
+  - the transition is an interval split `dp[l][k] + dp[k+1][r]`: that is [Knuth Optimization](../knuth-optimization/) or [Interval DP](../interval-dp/);
+  - you only know that the best `j` moves monotonically, without a line form: [Divide and Conquer DP](../divide-and-conquer-dp/);
+  - the transition is a min over a sliding window of `dp[j]` alone (no product): a [monotonic queue](../../data-structures/monotonic-stack-queue/).
+- **Key idea:** each state `j` is the line $y = m_j x + b_j$; the transition is a query of the lower envelope at $x_i$. With slopes added in non-increasing order and queries at non-decreasing $x$, the envelope lives in a deque: pop from the back the lines a new line makes useless, pop from the front the lines the queries have passed. In any order, a Li Chao tree keeps in each node the line that is lower at the node's midpoint and pushes the loser into the one half where it can still win.
+- **Complexity:** deque `O(n)` total (each line enters and leaves once); Li Chao `O(log C)` per insertion and per query over an integer domain of size `C`, at most one new node per insertion; LineContainer `O(log n)` amortized. Memory `O(n)` for all three (the Li Chao tree creates at most one node per insertion).
+- **Template:** [cht-monotone.cpp](#the-template) (`MonotoneCht`: `add_line(m, b)`, `query(x)`), [li-chao-tree.cpp](#li-chao-tree) (`LiChaoMin(lo, hi)`), [line-container.cpp](#linecontainer-online-without-a-domain) (`LineContainerMin`). **Convention:** minimum; lines `y = m·x + b` with integer `m, b, x`; the Monster Games use `s[1..n]`, `f[1..n]` and the start as line `0` (slope `x`, intercept `0`).
+- **Main trap:** comparing intersection points in `double`, or cross products in `long long`: both are wrong at contest limits. Compare cross products exactly in `__int128` ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. turn a transition into lines and query points, and decide between the deque, the Li Chao tree and LineContainer from the order of slopes and queries;
+  2. prove why a line can be popped from the back or the front of the deque, and why a Li Chao node needs only one comparison at its midpoint;
+  3. code both with exact integer comparisons and test them against the `O(n²)` DP;
+  4. (Going Deeper) handle maximum, segments instead of lines, queries in any order on a sorted hull, and rollback on a tree.
 
-Strong contest signals:
+## Before You Start
 
-- `dp[i] = min_j (a_j * x_i + b_j)` or max variant
-- each previous state contributes one line
-- current state contributes one query `x`
-- the statement looks like "choose previous checkpoint / machine / monster / break point" and the algebra turns affine
+- **DP foundations** ([DP Foundations](../foundations/)): state, transition, order of computation.
+- **Lines and slopes**: $y = m x + b$; two lines with $m_a \ne m_b$ meet once, at $x = (b_b - b_a)/(m_a - m_b)$.
+- **Cross products and exact comparisons** ([Vector Orientation](../../geometry/vector-orientation/)): compare $p/q \le r/s$ as $p \cdot s \le r \cdot q$ when $q, s > 0$.
+- **Segment trees** ([Segment Tree](../../data-structures/segment-tree/)): nodes over $[l, r]$, `mid`, root-to-leaf paths (for the Li Chao part).
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the recurrence is not affine after expansion
-- you still have a quadratic term that depends on both `i` and `j`
-- the real optimization is divide-and-conquer DP, Knuth, or monotone queue rather than line containers
-- one static scan with monotone slopes and monotone queries is enough, so a full Li Chao tree is overkill
-- **Practice ladder:** [CHT / Li Chao Ladder](../../../practice/ladders/dp/cht-li-chao/)
+1. Where do $y = 3x - 2$ and $y = x$ meet? Which one is lower for $x > $ that point?
+2. Without division, decide whether $\frac{7}{3} \le \frac{5}{2}$.
+3. In a segment tree over $[1, 8]$ with `mid = (l + r) / 2`, which nodes contain $x = 6$?
 
-## Prerequisites
+<Hint title="Answers">
+1. $3x - 2 = x$ at $x = 1$. For $x > 1$ the line with the smaller slope, $y = x$, is lower.
+2. $7 \cdot 2 = 14 \le 5 \cdot 3 = 15$: yes (both denominators are positive).
+3. `[1, 8]`, `[5, 8]`, `[5, 6]`, `[6, 6]`: one node per level, four in all.
+</Hint>
 
-- [DP Foundations](../foundations/)
-- [Reasoning, Invariants, And Proof Discipline](../../foundations/reasoning/)
-- [Binary Search](../../foundations/patterns/binary-search/) helps, because many hull explanations are really about one crossing point
+**Key terms**
 
-Helpful neighboring topics:
+- **line** of state `j`: $y = m_j x + b_j$, the value state `j` offers to a later state as a function of that state's $x$.
+- **query point** $x_i$: what the current state plugs into every line.
+- **lower envelope**: $E(x) = \min_j (m_j x + b_j)$, a concave piecewise-linear function; each line forms at most one piece.
+- **useless line**: a line that is never strictly below the minimum of the others; it can be deleted.
+- **monotone (deque) CHT**: the envelope in a deque, for sorted slopes and sorted queries.
+- **Li Chao tree**: a segment tree over the x-domain whose nodes each keep one line.
+- **LineContainer**: a balanced-tree hull (KACTL) that accepts lines and queries in any order without a fixed domain.
 
-- [Algorithm Engineering](../../advanced/algorithm-engineering/) once constant factors and exact starter choice matter
-- [Line sweep / event ordering instincts](../../geometry/sweep-line/) as a compare point for "one structure over an ordered domain"
+## Motivating Problem: Monster Game I
 
-## Problem Model And Notation
+> You play a game with `n` levels, each with a monster. On levels `1 … n−1` you may kill the monster or escape it; the monster on level `n` must be killed. Killing a monster of strength `s` takes `s · f` time, where `f` is your current skill factor (smaller is better). After you kill monster `i`, your skill factor becomes `f_i`. Your initial skill factor is `x`. What is the minimum total time?
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le x \le 10^6$, $1 \le s_1 \le s_2 \le \dots \le s_n \le 10^6$, $x \ge f_1 \ge f_2 \ge \dots \ge f_n \ge 1$; time limit 1 s.
 
-The canonical form is:
+This is CSES [2084 Monster Game I](https://cses.fi/problemset/task/2084/).
+
+**Input:** `n x`, then $s_1 \dots s_n$, then $f_1 \dots f_n$. **Output:** the minimum total time.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 100`<br />`20 30 30 50 90`<br />`90 60 20 20 10` | `4800` |
+
+By hand: killing every monster costs `2000 + 2700 + 1800 + 1000 + 1800 = 9300`; killing only the last costs `100 · 90 = 9000`. Best: escape 1 and 2, kill 3 with skill 100 (`3000`, skill becomes 20), escape 4, kill 5 with skill 20 (`1800`): `4800`. Escaping is free, so the only question is **which** monsters to kill.
+
+## From Brute Force To The Idea
+
+### Notation And The Plain DP
+
+Let `dp[i]` be the minimum time with monster `i` killed last so far (levels after `i` not yet played). The kill before `i` was some `j < i`, or nothing (the start, skill `x`, time `0`; call it `j = 0` with $f_0 = x$, $\mathrm{dp}[0] = 0$):
 
 $$
-dp[i] = c_i + \min_j (m_j x_i + b_j)
+\mathrm{dp}[i] = \min_{0 \le j < i} \left(\mathrm{dp}[j] + f_j \cdot s_i\right), \qquad \text{answer} = \mathrm{dp}[n].
 $$
-
-or:
-
-$$
-dp[i] = c_i + \max_j (m_j x_i + b_j)
-$$
-
-where:
-
-- `x_i` is the query point coming from the current state
-- each previous state `j` contributes one line:
-
-$$
-y = m_j x + b_j
-$$
-
-The transformation step is usually:
-
-1. start from a quadratic-looking or pairwise recurrence
-2. expand and separate all `j`-only terms into slope/intercept
-3. isolate the current-state parameter as the query `x_i`
-
-Once that works, the recurrence is no longer "compare all previous states."
-
-It becomes:
-
-- insert lines
-- query best line at `x_i`
-
-## From Brute Force To The Right Idea
 
 ### Brute Force
 
-If we directly evaluate:
+Trying every `j` costs $\sum_i i \approx n^2/2 = 2 \cdot 10^{10}$ steps at $n = 2 \cdot 10^5$: minutes, not one second. The brute force is still the reference for testing ([kit](#generate-tests-and-compare)).
+
+### The Observation: States Are Lines
+
+Read $\mathrm{dp}[j] + f_j \cdot s_i$ as a function of $s_i$: it is the line
 
 $$
-\min_{j < i} (m_j x_i + b_j)
+L_j:\; y = f_j \cdot X + \mathrm{dp}[j] \qquad (\text{slope } f_j, \text{ intercept } \mathrm{dp}[j]),
 $$
 
-for every `i`, we spend:
+evaluated at $X = s_i$. So `dp[i]` is the **lower envelope** of $L_0, \dots, L_{i-1}$ at $X = s_i$, and after computing it we add the line $L_i$. Most lines are never the lowest anywhere; the ones that are form the envelope, one piece each, ordered by slope from left (steep) to right (flat).
+
+<Plane scene={overviewScene()} lang="en" />
+
+<Legend lang="en" items={overviewLegend('en')} />
+
+*Five lines and their lower envelope (green). Only `L1`, `L3` and `L5` form pieces; `L2` and `L4` are never the lowest. In Monster Game I the slopes $f_j$ arrive in non-increasing order and the queries $s_i$ in non-decreasing order: new lines join the envelope on the right, queries walk it from left to right.*
+
+That order gives the **monotone convex hull trick**: keep the envelope's lines in a deque, slopes decreasing from front to back.
+
+- **Add a line** (smallest slope so far) at the back. Before that, pop from the back every line the new one makes useless.
+- **Query** at $X$: while the second line is not worse than the first at $X$, pop the front (queries only move right, so the front never wins again). Answer with the front.
+
+Each line is pushed once and popped at most once: `O(n)` in total.
+
+If the order is **not** monotone (Monster Game II: strengths and skills in any order), use a **Li Chao tree**: a segment tree over the possible $X$ values in which every node keeps one line. It answers in `O(log C)` with $C = 10^6$, about 20 levels ([Li Chao Tree](#li-chao-tree)).
+
+### How Far It Scales
+
+| Method | Work at $n = 2 \cdot 10^5$ | Time |
+| --- | --- | --- |
+| plain DP | $2 \cdot 10^{10}$ line evaluations | minutes |
+| deque | $\le 4 \cdot 10^5$ pushes and pops | measured 0.3–0.5 s, mostly input |
+| Li Chao, $C = 10^6$ | $\le 2 \cdot 21$ nodes per step, $8.4 \cdot 10^6$ | measured 0.2–0.5 s |
+
+- **Values.** $\mathrm{dp}[i] \le x \cdot s_i \le 10^{12}$ (kill `i` straight from the start), so `long long` is needed and enough for values; cross products of the hull test need more care ([Common Mistakes](#common-mistakes) 2).
+- **Measured** on the kit's max tests (`-O2`, a busy machine), limit 1 s.
+
+## Worked Example, Step By Step
+
+**The sample by hand.** $L_0 = 100X$ is the start. Each row: query at $s_i$ (front pops), `dp[i]`, then add $L_i = f_i X + \mathrm{dp}[i]$ (back pops).
+
+| `i` | $s_i$ | front at query | `dp[i]` | add $L_i$ | deque after |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 20 | $L_0$: 2000 | 2000 | $90X + 2000$, push | $L_0, L_1$ |
+| 2 | 30 | $L_0$: 3000 ($L_1$: 4700) | 3000 | $60X + 3000$: $L_1$ useless, pop; push | $L_0, L_2$ |
+| 3 | 30 | $L_0$: 3000 ($L_2$: 4800) | 3000 | $20X + 3000$: $L_2$ useless, pop; push | $L_0, L_3$ |
+| 4 | 50 | $L_3$: 4000 ≤ 5000, pop $L_0$ | 4000 | $20X + 4000$: same slope as $L_3$, higher: skip | $L_3$ |
+| 5 | 90 | $L_3$: 4800 | **4800** | $10X + 4800$, push | $L_3, L_5$ |
+
+Why is $L_1$ useless at `i = 2`? $L_2$ overtakes $L_0$ at $X = 3000/40 = 75$, but $L_1$ would only overtake $L_0$ at $X = 2000/10 = 200$: from 75 on $L_2$ is already below, so $L_1$ never owns a piece.
+
+**The same moves on a small picture.** The figures below use the visualizer's example: five lines with slopes `3, 2, 1, 0, −1` (non-increasing) and one query after each, at `x = 1, 2, 3, 5, 6` (non-decreasing). The code panel is `MonotoneCht` of the template.
+
+1. **A back pop.** `L3 = x` arrives. `L2 = 2x + 1` sits between `L1 = 3x − 2` and `L3`. `L3` passes `L1` at $x = 1$, before `L2` would at $x = 3$: `L2` is useless.
+
+<GeometryFrame demo={dequeDemo} step={DI.popBack} lang="en" />
+
+What to notice: the test compares two crossing points with the first line, and does it by cross multiplication (`2 ≤ 6`), with no division.
+
+2. **A front pop.** The query `x = 3` comes. The second line `L3` gives `3`, the front `L1` gives `7`. Queries never go left again and `L3` is flatter, so `L1` is gone for good.
+
+<GeometryFrame demo={dequeDemo} step={DI.popFront} lang="en" />
+
+3. **A normal query.** At `x = 5` the front `L3` gives `5`, the next line `L4 = 7` gives `7`: no pop, the answer is the front.
+
+<GeometryFrame demo={dequeDemo} step={DI.answer} lang="en" />
+
+4. **The end.** At `x = 6` the last line `L5 = −x + 5` beats `L3` and the front is popped again; four of five lines were removed in total, each once.
+
+<GeometryFrame demo={dequeDemo} step={DI.last} lang="en" />
+
+### The Same Idea In A Li Chao Tree
+
+Same kind of lines, no order. A Li Chao tree over the integer domain $[1, 8]$ stores at most one line per node. To insert a line into node $[l, r]$ with `mid = l + (r − l) / 2`:
+
+- if the node is empty, store the line there and stop;
+- otherwise compare the new line with the stored one **at `mid`**; the lower one stays (swap if needed);
+- the loser can beat the winner on one side of `mid` only (two lines cross once): go **left** if it is lower at `l`, otherwise **right**.
+
+A query at `x` walks from the root to the leaf of `x` and takes the minimum of the lines it meets.
+
+The example inserts `−x + 9`, `x`, `5`, `−2x + 14`, `2x − 3` in that order. At the root, `x` (value 4 at mid) beats `−x + 9` (value 5), so they swap and the loser goes right, where it wins:
+
+<SegTreeFrame demo={lichaoDemo} step={LI.rootSwap} lang="en" />
+
+Later `−2x + 14` reaches node `[5, 8]`, wins at `mid = 6` (2 against 3) and they swap. The loser `−x + 9` ties at the left end `5` (4 against 4), so `left_better != mid_better` sends it left, to the empty `[5, 6]` (going right would also be safe there, since it never wins on `[5, 8]`):
+
+<SegTreeFrame demo={lichaoDemo} step={LI.goLeft} lang="en" />
+
+After all five insertions the query `x = 6` checks three nodes and finds `2` (from `−2x + 14`), the true minimum over all five lines:
+
+<SegTreeFrame demo={lichaoDemo} step={LI.query} lang="en" />
+
+What to notice: the tree has five nodes for five lines (an insertion stops at the first empty node), and the minimum at each `x` (the strip `−1 1 3 4 4 2 0 −2`) is spread over the nodes of one root-to-leaf path.
+
+## Guided Exercise
+
+The first visualizer runs `MonotoneCht` of the template line by line (lines `m b`, one query after each line); the second runs `LiChaoMin` on $[1, 8]$. Predict before each step.
+
+1. In the deque visualizer, step to the first back pop. Which three lines are tested, and what are the two cross products?
+2. Type lines `1 3, 1 5, 1 0` and queries `0 1 2` (all slopes equal). Predict what happens to each line and the three answers.
+3. Type the queries `3 1` with two lines. Why does the visualizer refuse, and what would go wrong in the code?
+4. In the Li Chao visualizer, insert the five example lines in **reverse** order. Which node holds which line now, and do the eight minima change?
+
+<DequeHullViz client:visible lang="en" />
+
+<LiChaoViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`L1 = 3x − 2`, `L2 = 2x + 1`, `L3 = x`: $(0 - (-2)) \cdot (3 - 2) = 2 \le (1 - (-2)) \cdot (3 - 1) = 6$, so `L2` is popped. In words: `L3` overtakes `L1` at $x = 1$, `L2` only at $x = 3$.
+</Hint>
+
+<Hint title="Check 2">
+`L1 = x + 3` is pushed; query 0 gives `3`. `L2 = x + 5` has the same slope and a larger intercept: it is never lower, so it is skipped; query 1 gives `4`. `L3 = x` has the same slope and a smaller intercept: `L1` is popped and `L3` pushed; query 2 gives `2`. The equal-slope branch keeps the slopes strictly decreasing, which is what Lemma 2 assumes; without it this input still works (a zero factor in the cross product happens to drop the higher line), so the kit cannot see the difference.
+</Hint>
+
+<Hint title="Check 3">
+The deque needs non-decreasing queries: a front pop is final only because no later query goes left. With `3` then `1`, the line popped at `3` may be the best one at `1`. For queries in any order, keep the deque and binary-search the crossing points ([Variants](#queries-in-any-order-on-a-sorted-hull)), or use Li Chao.
+</Hint>
+
+<Hint title="Check 4">
+Root `x`, `[1, 4]`: `2x − 3`, `[5, 8]`: `−2x + 14`, `[7, 8]`: `−x + 9`, `[8, 8]`: `5`. The tree is different (the line `5` is now a leaf), but the minima `−1 1 3 4 4 2 0 −2` are the same: the structure depends on the order, the envelope does not.
+</Hint>
+
+## Why It Works
+
+Throughout, lines are $y = m x + b$ with integers, and "lower" means the minimum. For $m_a \ne m_b$ write $x(a, b) = \frac{b_b - b_a}{m_a - m_b}$ for the crossing point.
+
+### Lemma 1: The Envelope Pieces Are Ordered By Slope
+
+**Claim.** If $m_a > m_b$, then $b$ is strictly below $a$ exactly for $x > x(a, b)$. Hence the set of $x$ where a line is the minimum is an interval, and these intervals appear from left to right in order of decreasing slope.
+
+**Proof.** $(m_b x + b_b) - (m_a x + b_a) = (m_b - m_a) x + (b_b - b_a)$ is strictly decreasing in $x$ and is $0$ at $x(a, b)$. The set where line $\ell$ is the minimum is the intersection of the sets where it is $\le$ each other line: each is a half-line (to the left for flatter lines, to the right for steeper ones) or everything, so the intersection is an interval. If $m_a > m_b$ and both own a piece, a point where $b$ is minimum lies right of $x(a, b)$ and a point where $a$ is minimum lies left of it. ∎
+
+### Lemma 2: The Back-Pop Test
+
+**Claim.** Let $m_a > m_b > m_c$. Line $b$ is useless among $\{a, b, c\}$ (never strictly below both others) if and only if $x(a, c) \le x(a, b)$, that is
 
 $$
-O(n^2)
+(b_c - b_a)(m_a - m_b) \;\le\; (b_b - b_a)(m_a - m_c).
 $$
 
-That is usually too slow once `n` reaches `2 \cdot 10^5`.
+**Proof.** The two denominators $m_a - m_c$ and $m_a - m_b$ are positive, so cross-multiplying keeps the direction. (⇐) For $x \le x(a, b)$, $b \ge a$ (Lemma 1). For $x > x(a, b) \ge x(a, c)$: at $x(a, b)$, $c \le a = b$, and $c - b$ decreases (smaller slope), so $c \le b$ from there on. Either way $b$ is not strictly lowest. (⇒) If $x(a, c) > x(a, b)$, any $x$ strictly between them has $b < a$ (right of $x(a, b)$) and $c > a$ (left of $x(a, c)$), so $b$ is the unique minimum there. ∎
 
-### Structural Observation
+Adding lines only lowers the envelope, so a line useless among three is useless forever. In the deque, $a$ and $b$ are the last two lines and $c$ is the new one (smallest slope); after the pops, consecutive crossings are strictly increasing, which is the invariant.
 
-Each previous candidate is not arbitrary. It is an affine function:
+### Lemma 3: The Front Pop
 
-$$
-f_j(x) = m_j x + b_j
-$$
+**Claim.** Let the deque hold $h_0, h_1, \dots$ with decreasing slopes and increasing crossings, and let the queries be non-decreasing. If $h_1(x) \le h_0(x)$ at the current query, $h_0$ is never needed again; if $h_1(x) > h_0(x)$, $h_0(x)$ is the minimum of the deque at $x$.
 
-So the set of candidates is really a set of lines.
+**Proof.** $h_1 - h_0$ decreases (Lemma 1), so $h_1 \le h_0$ at every later query. If $h_1(x) > h_0(x)$, then $x < x(h_0, h_1)$, which is the smallest crossing in the deque; so $x$ lies in the piece of $h_0$. Every line not in the deque was useless (Lemma 2) or passed (this lemma) and is not below the deque's minimum. ∎
 
-For one fixed query `x_i`, we only want:
+**Complexity.** Each line is pushed once and popped at most once, and each query does one comparison that does not pop: `O(n)` in total.
 
-- the lowest line at `x_i`
-- or the highest line at `x_i`
+### Lemma 4: Li Chao Keeps The Minimum On Every Root-To-Leaf Path
 
-This means the optimization layer is geometric:
+**Claim.** After any sequence of insertions, for every inserted line $L$ and every integer $x$ in the domain, some node on the path from the root to the leaf of $x$ stores a line whose value at $x$ is $\le L(x)$. So a query returns the true minimum.
 
-- maintain an envelope of lines
-- answer best-value queries at points
+**Proof.** At a node $[l, r]$ with stored $W$ and arriving $Z$, after the swap $W(\mathrm{mid}) \le Z(\mathrm{mid})$. The difference $Z - W$ is linear.
 
-### Why There Are Several Variants
+- If $Z(l) < W(l)$: $Z - W$ goes from negative at $l$ to $\ge 0$ at mid, so it is increasing and $Z \ge W$ on $[\mathrm{mid}, r]$. Every $x$ in the right half is covered by $W$ in this node; $Z$ goes left.
+- Otherwise $Z(l) \ge W(l)$ and $Z(\mathrm{mid}) \ge W(\mathrm{mid})$, so $Z \ge W$ on all of $[l, \mathrm{mid}]$; $Z$ goes right.
+- At a leaf, the better of the two at its only point stays.
 
-Not every line-container problem needs the same machinery.
+So every point where the loser might matter is covered by the subtree it enters, and by induction it is stored or dominated there. A line moved out of a node by a swap is handled the same way, and a stored line never gets worse. ∎
 
-There are four common lanes:
+**Complexity.** One node per level: at most $\lceil \log_2 C \rceil + 1$ nodes per insertion and per query (21 for $C = 10^6$). An insertion stops at the first empty node it meets, so it creates **at most one** node: memory is $O(n)$, not $O(C)$.
 
-1. **Monotone hull / deque CHT**
-   - slopes inserted in monotone order
-   - query `x` values are also monotone
-   - often `O(1)` amortized per operation
+### Counterexample: The Deque Without Sorted Queries
 
-2. **LineContainer**
-   - online line insertion
-   - online point queries
-   - full-domain lines only
-   - no bounded x-domain declaration is needed
+Monster Game II has the same recurrence but $s$ and $f$ in any order. The deque code on `n = 3, x = 2, s = 1 2 1, f = 1 2 1` prints `3`; the answer is `2` (escape 1 and 2, kill 3 from the start: `2 · 1`). At `i = 2` the query $X = 2$ pops $L_0 = 2X$ from the front (it ties with $L_1 = X + 2$, both `4`), but at `i = 3` the query $X = 1$ needs it: $L_0$ gives `2`, $L_1$ gives `3`. Lemma 3 assumed sorted queries; without them use Li Chao.
 
-3. **Static hull + binary search**
-   - all lines are known first, or the offline order is manageable
-   - queries can use crossing-order logic
+## Implementation
 
-4. **Li Chao tree**
-   - online line insertion
-   - online queries
-   - no monotonicity assumptions
-   - known query domain
-
-For this repo, the first shipped starter was lane `4`, and this page now adds lane `2` as the exact sibling route when the domain should stay implicit and full-domain lines are enough.
-
-## Core Invariant And Why It Works
-
-## 1. Li Chao Node Meaning
-
-Each node owns one interval:
-
-$$
-[L, R]
-$$
-
-on the `x` domain.
-
-It stores one line with the invariant:
+### Pseudocode
 
 ```text
-the stored line is the best known line at the midpoint of this interval
+monotone CHT (min), slopes non-increasing, queries non-decreasing:
+    add(m, b):
+        if back has slope m: if back.b <= b: return  else pop back
+        while size >= 2 and useless(second-to-last, last, new): pop back
+        push back new
+    query(x):
+        while size >= 2 and deque[1](x) <= deque[0](x): pop front
+        return deque[0](x)
+
+DP:   add(start line);  for i = 1..n:  dp[i] = c_i + query(x_i);  add(line of i)
 ```
 
-That midpoint rule is the whole data structure.
+### The Template
 
-## 2. Why One Midpoint Is Enough To Decide A Swap
+<CodeFromFile path="templates/dp/cht-monotone.cpp" mark="30-33,35-43,45-49" />
 
-Suppose the node already stores line `old`, and we insert line `nw`.
+- `useless` is Lemma 2 cross-multiplied, in `__int128`: at $|m|, |x| \le 10^9$, $|b| \le 10^{18}$ the products reach $4 \cdot 10^{27}$.
+- `add_line` keeps the lower of two lines with equal slope (the test would have zero denominators).
+- `query` pops with `<=`: ties go to the flatter line, which is never worse later. `<` is also correct.
+- `eval` is `long long`: enough while $|m x + b| < 9.2 \cdot 10^{18}$.
 
-At midpoint `mid`, exactly one of them is better:
+### Full Solution Of The Motivating Problem
 
-- if `nw(mid)` is better, we swap
-- otherwise the old line stays
+<CodeFromFile path="solutions/dp/cht-li-chao/monstergame1.cpp" mark="37-49" />
 
-After that swap/no-swap, the node again satisfies:
+The start is the line `(x, 0)`; slopes `x ≥ f_1 ≥ … ≥ f_n` and queries $s_1 \le \dots \le s_n$ satisfy both orders; the answer is `dp[n]`. The deque is never empty, because the start line can only leave when a later line beats it.
 
-```text
-stored line wins at mid
+### Li Chao Tree
+
+<CodeFromFile path="templates/dp/li-chao-tree.cpp" mark="76-97,105-113" />
+
+- `left_better` and `mid_better` compare the new line with the stored one **before** the swap; `left_better != mid_better` means "they cross in `[l, mid]`", the loser goes left. This is Lemma 4 written for both cases at once.
+- Children are created on demand (`new_node`), so the domain can be $[-10^9, 10^9]$ with $n$ nodes.
+- `eval` returns `__int128`; an empty path returns `LLONG_MAX` (query before any insertion).
+
+Monster Game II (CSES [2085](https://cses.fi/problemset/task/2085/), sample `5 100 / 50 20 30 90 30 / 60 20 20 10 90` → `2600`) is the same DP in any order, with the domain $[\min s, \max s]$:
+
+<CodeFromFile path="solutions/dp/cht-li-chao/monstergame2.cpp" mark="124-133" />
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it.
+
+**1. Comparing crossing points in `double`.** `double` has 53 bits: near $x = 10^9$ two crossings closer than about $10^{-7}$ round to the same value. Test (in `cht-monotone.test.cpp`): $t = 999\,999\,999$, $A = 10^9$, lines $a = (A, 1 - At)$, $b = (0, 0)$, $c = (-A, 1 + At)$. $b$ is the unique minimum at $x = t$ (value `0`, the others `1`), its crossings are $t - 10^{-9}$ and $t + 10^{-9}$; in `double` both are $t$, `b` is popped and the query at $t$ answers `1`. `long double` (64 bits) only moves the problem. Fix: cross products of integers.
+
+**2. Cross products in `long long`.** With $|b| \le 10^{18}$ and $|m| \le 10^9$, $(b_c - b_a)(m_a - m_b)$ reaches $2 \cdot 10^{18} \cdot 2 \cdot 10^9 = 4 \cdot 10^{27}$: it overflows silently. Fix: `__int128` (up to $1.7 \cdot 10^{38}$), as the template does, or the floor-division form of [LineContainer](#linecontainer-online-without-a-domain). In Monster Game I the products stay below $10^{12} \cdot 10^6 = 10^{18}$, so `long long` happens to suffice there; do not rely on it.
+
+**3. Forgetting the start line.** Without $L_0 = (x, 0)$ the first query reads an empty deque, and later states can never use "kill straight from the start". Test: kit edge case 1 (`n = 1`), caught by the generator.
+
+**4. Using the deque when the order is not monotone.** Test: Monster Game II input `3 2 / 1 2 1 / 1 2 1` gives `3` instead of `2` ([counterexample](#counterexample-the-deque-without-sorted-queries)). Fix: check both orders in the statement; otherwise Li Chao or LineContainer.
+
+**5. Sending the Li Chao loser to the wrong child.** Swapping the two recursive calls still passes the sample. Test: kit edge case 6 of Monster Game II (`s` and `f` decreasing) fails.
+
+**6. A Li Chao domain that does not cover every query.** A query outside $[lo, hi]$ follows the last branch and misses lines stored on the other side. Test: domain $[1, 4]$, insert $y = 0$ then $y = x - 1$ (it loses at `mid = 2` and at `l = 1`, goes right), query $x = 0$: the tree answers `0`, the minimum is `−1`. Fix: build the domain from the actual query values (`min s`, `max s`) or from the statement's bounds.
+
+**7. Max instead of min.** The template is for minimum. For maximum, insert $(-m, -b)$ and negate the answer; flipping only some comparisons is a classic way to get a half-max structure.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to CHT.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Monster Game I (motivating) | `O(n²)` DP over the previous kill | 9 |
+| Monster Game II | the same brute force | 9 |
+| Line Add Get Min | minimum over every added line per query | 7 |
+
+<CodeFromFile path="solutions/dp/cht-li-chao/monstergame1.gen.cpp" mark="8-17" />
+
+Small inputs have `n ≤ 8` and values up to 20, often equal (equal slopes, repeated queries). Max inputs have $n = 2 \cdot 10^5$ in four shapes: random sorted, every line on the hull (`f = x − i`, `s = i`), all values $10^6$ (the largest answer $10^{12}$), and few distinct slopes. The Monster Game II generator adds a shape where queries move left while slopes grow (no monotone order at all); Line Add Get Min adds tangents of a parabola (every line on the envelope) and extreme values $\pm 10^9$, $\pm 10^{18}$.
+
+<CodeFromFile path="solutions/dp/cht-li-chao/monstergame1.brute.cpp" />
+
+The brute force has no lines and no hull, so it shares none of the comparisons that can go wrong.
+
+Run it: `bash ../../../scripts/stress.sh monstergame1 500` in `solutions/dp/cht-li-chao` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/cht-li-chao --max 3` from the repo root. The templates have their own
+tests: `templates/dp/cht-monotone.test.cpp`, `li-chao-tree.test.cpp`, `line-container.test.cpp`.
+
+**What the kit caught.** With bugs injected on purpose: Monster Game I without the start line failed on edge case 1; Li Chao with the two children swapped failed on Monster Game II edge case 6; LineContainer with C++ truncating division instead of `floor_div` failed on small seed 17. Removing the equal-slope branch did **not** fail, correctly: with exact `<=` the cross-product test already drops the higher parallel line. A Li Chao domain one too small **on the right** was not caught either: right of the domain the root-to-leaf path still holds every line that can win unless two lines meet in the last leaf; the left side fails at once ([mistake 6](#common-mistakes)).
+
+**When a CHT test fails,** print the deque (or the root-to-leaf path) at the first wrong `dp[i]` and evaluate every line at $x_i$ by hand: the best line is either missing (popped wrongly: check the back-pop test and its types) or present but not reached (a front pop with unsorted queries, or a wrong Li Chao branch).
+
+**Edge-case checklist for CHT:**
+
+- `n = 1` (only the start line);
+- all slopes equal; all queries equal;
+- the start line stays best for everything (every `f = x`), or is beaten at once;
+- every line on the envelope (strictly decreasing slopes, increasing queries);
+- the largest values (answer $10^{12}$; for Line Add Get Min, values $\pm 2 \cdot 10^{18}$);
+- queries at the ends of the Li Chao domain.
+
+The three generators cover all of these (edge cases and max shapes).
+
+## Going Deeper
+
+The core above covers the monotone deque and the Li Chao tree for the minimum over full lines. This layer is the
+reference: maximum, LineContainer, queries in any order on a sorted hull, line segments, rollback on a tree, and where
+the trick comes from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Maximum
+
+Insert $(-m, -b)$, query, negate. For the deque the orders flip: for a maximum with non-decreasing queries, add slopes in non-decreasing order. `LineContainerMin` in the template is exactly this wrapper around KACTL's maximum structure.
+
+### LineContainer: Online Without A Domain
+
+<CodeFromFile path="templates/dp/line-container.cpp" mark="41-49,53-64" />
+
+KACTL's `LineContainer` keeps the hull in a `multiset` ordered by slope; each line stores `p`, the last `x` where it is the best (the floor of its crossing with the next line). Insertion erases the neighbours that become useless; a query is `lower_bound(x)` on `p`. It accepts lines and queries in any order with integer `x` and no domain. `floor_div` matters: C++ `/` truncates toward zero, which is wrong for negative crossings (the kit caught this). It is used for Library Checker [Line Add Get Min](https://judge.yosupo.jp/problem/line_add_get_min) (`N, Q ≤ 2·10^5`, $|a|, |p| \le 10^9$, $|b| \le 10^{18}$).
+
+### Queries In Any Order On A Sorted Hull
+
+If lines come with sorted slopes (or are all known first and sorted) but queries come in any order, build the deque without front pops and **binary-search** the first crossing point $\ge x$: `O(log n)` per query, no tree.
+
+### Line Segments
+
+If a line is only active on $[x_1, x_2]$ (Library Checker [Segment Add Get Min](https://judge.yosupo.jp/problem/segment_add_get_min)), split $[x_1, x_2]$ into the `O(log C)` canonical nodes of the Li Chao tree and insert into each: `O(log² C)` per segment.
+
+### Rollback On A Tree
+
+When the DP runs along root-to-node paths (CEOI 2009 Harbingers), the deque must be undone when the DFS returns. Binary-search the position where the new line goes, overwrite one slot, remember the old size and the overwritten line, and restore both on exit: `O(log n)` per step, no copying. A Li Chao tree also rolls back by logging the swaps of each insertion.
+
+### Variant Chooser
+
+| Order of slopes / queries | Tool | Cost |
+| --- | --- | --- |
+| both monotone | deque (`cht-monotone.cpp`) | `O(1)` amortized |
+| slopes sorted, queries any | deque + binary search | `O(log n)` per query |
+| any, integer `x` in a known range | Li Chao (`li-chao-tree.cpp`) | `O(log C)` |
+| any, no domain or huge domain | LineContainer (`line-container.cpp`) | `O(log n)` amortized |
+| lines active on segments | Li Chao with segment insertion | `O(log² C)` |
+| tree paths | deque with rollback, or Li Chao with rollback | `O(log n)` |
+
+## Special Cases And Optimisations
+
+### Getting The Line Form
+
+Expand the cost and group terms: anything with only `i` goes to $c_i$, anything with only `j` goes to the intercept, and the single cross term $g(j) \cdot h(i)$ gives slope $g(j)$ and query $h(i)$. Example (AtCoder Frog 3): $\mathrm{dp}[i] = \min_j \mathrm{dp}[j] + (h_i - h_j)^2 + C = h_i^2 + C + \min_j (-2h_j \cdot h_i + \mathrm{dp}[j] + h_j^2)$: slope $-2h_j$ (decreasing, since $h$ increases), query $h_i$ (increasing): the deque.
+
+### Partition Into `k` Groups
+
+$\mathrm{dp}[g][i] = \min_j \mathrm{dp}[g-1][j] + \mathrm{cost}(j+1, i)$ with an affine-in-`i` split of the cost runs one CHT per layer: `O(k·n)`. With a large `k`, combine with the "Aliens" Lagrangian trick (a penalty per group, binary search on the penalty) for `O(n log V)`.
+
+### Li Chao Memory
+
+A static array of $4C$ nodes is fine for $C \le 10^6$; for larger domains use the on-demand nodes of the template (one per insertion) or compress the query coordinates first, then the domain is $[0, q)$.
+
+## Connections And History
+
+- **Knuth / Divide and Conquer DP**: they also speed up `min` over a split point, but rely on monotone `opt`, not on lines. If both apply, CHT is usually simpler and faster.
+- **Convex hull of points**: by duality the line $y = m x + b$ is the point $(m, b)$, and the lower envelope at $x$ is the support point of the hull in direction $(x, 1)$. The deque is Andrew's monotone chain on the dual points ([Convex Hull](../../geometry/convex-hull/)).
+- **Segment tree**: Li Chao has the same shape as a [Lazy Segment Tree](../../data-structures/lazy-segment-tree/) but a very different invariant (no merge of children, one line per node, values spread over a path).
+- **Slope trick** ([Slope Trick](../slope-trick/)): maintains a convex piecewise-linear function of the state itself, not a set of candidate lines.
+- **History.** The trick spread in contests after IOI 2002 *Batch Scheduling* and USACO March 2008 *Acquire*. The Li Chao tree is named after Li Chao (李超), who presented it in the Chinese olympiad community; KACTL's `LineContainer` is the standard online hull in ICPC notebooks.
+
+## Check Yourself
+
+1. In Monster Game I, why must the start line $(x, 0)$ be the first line of the deque and not added later?
+
+<Hint title="Answer">
+The deque needs slopes in non-increasing order, and the statement guarantees $x \ge f_1$: the start line has the largest slope, so it goes first. It is also needed by `dp[1]` (no other line exists yet).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+bool useless(Line a, Line b, Line c) {
+    double xac = double(c.b - a.b) / (a.m - c.m), xab = double(b.b - a.b) / (a.m - b.m);
+    return xac <= xab;
+}
 ```
 
-So the node contract remains true.
+<Hint title="Answer">
+Crossings in `double` ([mistake 1](#common-mistakes)): $a = (10^9, 1 - 10^9 t)$, $b = (0, 0)$, $c = (-10^9, 1 + 10^9 t)$ with $t = 999\,999\,999$; the exact crossings $t \mp 10^{-9}$ both round to $t$, `b` is popped and the query at $t$ returns `1` instead of `0`.
+</Hint>
 
-## 3. Where Can The Losing Line Still Matter?
+3. The DP asks for a **maximum** with slopes added in non-decreasing order and queries in non-decreasing order. How do you reuse `MonotoneCht`?
 
-Two lines can cross at most once.
-
-So if the losing line is worse at `mid`, it can still become better only on **one side**:
-
-- left side
-- or right side
-
-That is why Li Chao recurses into only one child per insertion level.
-
-The side is determined by comparing values at:
-
-- `L`
-- `mid`
-
-or equivalently `mid` and `R`.
-
-## 4. Why Query Works
-
-For a query point `x`, we walk from root to the leaf interval containing `x`.
-
-Every node on that path stores one line that is best at its midpoint, and some of those lines may still be the true winner at `x`.
-
-So the answer is:
-
-- minimum or maximum over all lines stored along that path
-
-That gives:
-
-$$
-O(\log C)
-$$
-
-per query, where `C` is the number of integer points in the domain.
-
-## 5. Why Complexity Stays Logarithmic
-
-At each depth:
-
-- one insertion recurses into at most one child
-- one query descends into exactly one child
-
-So both operations visit only one root-to-leaf path.
-
-For an integer domain `[x_{min}, x_{max}]`, the depth is:
-
-$$
-O(\log (x_{max} - x_{min} + 1))
-$$
-
-That is the standard Li Chao complexity.
-
-## Variant Chooser
-
-### Use A Monotone Hull / Deque CHT When
-
-- slopes are added in monotone order
-- query `x` values are also monotone
-- you want the lightest constant-factor route
-
-This is the clean lane behind problems like `Monster Game I`.
-
-### Use LineContainer When
-
-- lines are added online
-- queries arrive online
-- every line is active on the full domain
-- query order is arbitrary
-- you do not want to predeclare or discretize the `x` domain
-
-This is the sibling route shipped in this repo and the lane used by [Line Add Get Min](../../../practice/ladders/dp/cht-li-chao/lineaddgetmin/).
-
-### Use Li Chao Tree When
-
-- lines are added online
-- queries arrive online
-- slope order is arbitrary
-- query order is arbitrary
-- the `x` domain is known
-
-This is the starter shipped in this repo and the lane used by [Monster Game II](../../../practice/ladders/dp/cht-li-chao/monstergame2/).
-
-### Use Segment Li Chao When
-
-- each line is active only on a subrange of `x`
-- the full-domain line assumption is false
-
-This is the next layer after the starter, not the starter itself.
-
-### Do Not Use CHT / Li Chao When
-
-- the recurrence has not truly become affine
-- the optimization is over intervals or partitions rather than lines
-- divide-and-conquer DP or Knuth is the real family
-
-## Worked Examples
-
-### Example 1: Monster Game II
-
-The statement gives monsters with:
-
-- strength `s_i`
-- next skill factor `f_i`
-
-If `dp[i]` is the minimum time after killing monster `i`, then every previous kill `j` offers:
-
-$$
-dp[j] + f_j \cdot s_i
-$$
-
-That is exactly a line:
-
-$$
-y = f_j x + dp[j]
-$$
-
-queried at:
-
-$$
-x = s_i
-$$
-
-The initial skill factor `x_0` becomes the first line:
-
-$$
-y = x_0 \cdot x + 0
-$$
-
-Because both strengths and next skill factors are arbitrary in `Monster Game II`, the safe exact starter is Li Chao.
-
-### Example 2: Why Monster Game I Is Different
-
-In `Monster Game I`:
-
-- strengths are nondecreasing
-- skill factors are nonincreasing
-
-So:
-
-- query `x` values are monotone
-- inserted slopes are monotone
-
-That means a deque hull is enough.
-
-This is why the topic title is `CHT / Li Chao` rather than just `Li Chao`:
-
-- same affine DP family
-- different exact starter depending on order structure
-
-### Example 3: Line Add Get Min
-
-In `Line Add Get Min`, the statement is already the pure data-structure contract:
-
-- add line `y = ax + b`
-- query minimum at one integer `x`
-
-There is no DP transform left to discover.
-
-The only real choice is container shape:
-
-- Li Chao if you want midpoint recursion on a declared domain
-- LineContainer if you want a full-domain online hull with breakpoint search
-
-This repo ships the second route as the exact sibling refinement.
-
-### Example 4: Max Instead Of Min
-
-If the problem asks for:
-
-$$
-\max_j (m_j x_i + b_j)
-$$
-
-then either:
-
-- flip all comparisons in the Li Chao tree
-- or negate lines and answers to reuse a min-structure
-
-The repo starter keeps only the min version to stay small and explicit.
-
-## Algorithm And Pseudocode
-
-```text
-insert_line(new):
-    at node interval [L, R], let mid = (L + R) / 2
-    keep at this node the line that is better at mid
-    the losing line can still matter on at most one side
-    recurse only into that side
-
-query(x):
-    walk root -> leaf containing x
-    answer = best among all node-stored lines on that path
+<Hint title="Answer">
+Insert $(-m, -b)$ (slopes become non-increasing) and negate each answer: $\max_j (m_j x + b_j) = -\min_j(-m_j x - b_j)$.
+</Hint>
+
+4. How many nodes does a Li Chao tree over $[1, 10^6]$ create for $2 \cdot 10^5$ insertions, at most?
+
+<Hint title="Answer">
+$2 \cdot 10^5$: each insertion stops at the first empty node, so it creates at most one ([Lemma 4](#lemma-4-li-chao-keeps-the-minimum-on-every-root-to-leaf-path)). A full array would need about $2 \cdot 10^6$.
+</Hint>
+
+5. **Which statement fits this technique?** Say "deque", "Li Chao / LineContainer", or name the better tool.
+
+   - (a) $h_1 < h_2 < \dots < h_n$; jumping from `j` to `i` costs $(h_i - h_j)^2 + C$; minimise the cost to reach `n`.
+   - (b) Monster Game with strengths and skills in any order.
+   - (c) Online: "add line $y = ax + b$" and "minimum at $x = p$", $|p| \le 10^9$.
+   - (d) `dp[i] = min over j < i of dp[j] + max(a[j+1..i])`.
+   - (e) Cut an array into pieces, each cut costs the sum of the piece, $n \le 5000$.
+   - (f) Split $n$ numbers into consecutive groups, a group costs $(\text{sum})^2 + M$; minimise.
+
+<Hint title="Answer">
+(a) deque (Frog 3): slope $-2h_j$ decreasing, query $h_i$ increasing. (b) Li Chao on $[\min s, \max s]$ (Monster Game II). (c) LineContainer or Li Chao on $[-10^9, 10^9]$ (Line Add Get Min). (d) not affine: the max is not a product; monotonic stack + segment tree. (e) a trap: interval split, [Knuth Optimization](../knuth-optimization/). (f) deque: with prefix sums $P$, cost $= P_i^2 - 2P_jP_i + P_j^2 + M$; slope $-2P_j$ decreasing, query $P_i$ increasing (for positive numbers).
+</Hint>
+
+6. In `query`, the deque pops the front with `<=`. Is `<` also correct? And in `useless`?
+
+<Hint title="Answer">
+Front pop: both are correct; with `<` an equal front line stays one more step, and is popped when the flatter line becomes strictly better. `useless`: `<=` also removes a middle line that only touches the envelope at one point; `<` keeps it, which is still correct but leaves extra lines.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. VNOJ problems come from the VNOI Wiki articles on this technique; their statements were not opened here.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Monster Game I', url: 'https://cses.fi/problemset/task/2084/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'EDPC Z - Frog 3', url: 'https://atcoder.jp/contests/dp/tasks/dp_z', note: 'expand (h_i − h_j)² first (Special Cases: Getting The Line Form)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Monster Game II', url: 'https://cses.fi/problemset/task/2085/', note: 'same DP in any order: Li Chao (solved above)' },
+		{ judge: 'Library Checker', name: 'Line Add Get Min', url: 'https://judge.yosupo.jp/problem/line_add_get_min', note: 'the bare structure with values up to 2·10^18 (Variants: LineContainer)' },
+		{ judge: 'VNOJ', name: 'GROUP - Phân nhóm', url: 'https://oj.vnoi.info/problem/group', note: 'drop dominated rectangles, sort, then a partition DP whose cost is a product: the deque', verified: false },
+		{ judge: 'VNOJ', name: 'NKLEAVES', url: 'https://oj.vnoi.info/problem/nkleaves', note: 'partition into k groups: one CHT per layer (Special Cases)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '319C - Kalila and Dimna in the Logging Industry', url: 'https://codeforces.com/problemset/problem/319/C', rating: 2100, note: 'dp[i] = min dp[j] + b_j·a_i, both monotone' },
+		{ judge: 'Codeforces', name: '311B - Cats Transport', url: 'https://codeforces.com/problemset/problem/311/B', rating: 2400, note: 'sort, prefix sums, then p layers of the deque' },
+		{ judge: 'Codeforces', name: '1083E - The Fair Nut and Rectangles', url: 'https://codeforces.com/problemset/problem/1083/E', rating: 2400, note: 'sort by x, maximum version' },
+		{ judge: 'Codeforces', name: '631E - Product Sum', url: 'https://codeforces.com/problemset/problem/631/E', rating: 2600, note: 'one move, two directions: queries in any order (Li Chao or binary search)' },
+		{ judge: 'VNOJ', name: 'HARBINGE - Harbingers (CEOI 2009)', url: 'https://oj.vnoi.info/problem/harbinge', note: 'DP on root paths: deque with rollback (Variants)', verified: false },
+		{ judge: 'Codeforces', name: '932F - Escape Through Leaf', url: 'https://codeforces.com/problemset/problem/932/F', rating: 2700, note: 'Li Chao trees merged small-to-large on a tree' },
+	]}
+/>
+
+For *Frog 3*:
+
+<Hint n={1}>
+Write $\mathrm{dp}[i] = \min_{j < i} \mathrm{dp}[j] + (h_i - h_j)^2 + C$ and expand the square. Which part depends only on `j`, only on `i`, and on both?
+</Hint>
+
+<Hint n={2}>
+Line of `j`: slope $-2h_j$, intercept $\mathrm{dp}[j] + h_j^2$; query $h_i$; add $h_i^2 + C$. Heights increase, so slopes decrease and queries increase: `MonotoneCht` as is. Values reach about $10^{12}$, so the cross products need `__int128`.
+</Hint>
+
+For *Harbingers*:
+
+<Hint n={1}>
+The DP of a town uses only the towns on its path to the capital, which is exactly the DFS stack. What must happen to the hull when the DFS leaves a town?
+</Hint>
+
+<Hint n={2}>
+Keep the hull in an array with a size. Insert by binary search (the position after the last useful line), save the overwritten slot and the old size, and restore them on return; query by binary search because query values are not monotone along the DFS.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Convex Hull Trick / Li Chao Tree: contest checklist">
+
+**Key takeaways:**
+
+- Transition $\min_j (m_j x_i + b_j)$ = lower envelope of lines at $x_i$ ([From Brute Force](#the-observation-states-are-lines)).
+- Both orders monotone → deque, `O(n)`; any order → Li Chao `O(log C)` or LineContainer ([Variant Chooser](#variant-chooser)).
+- Back pop: $x(a, c) \le x(a, b)$, cross-multiplied in `__int128` ([Lemma 2](#lemma-2-the-back-pop-test)); front pop only with sorted queries ([Lemma 3](#lemma-3-the-front-pop)).
+- Li Chao: the winner at `mid` stays, the loser goes to the side where it wins at the end ([Lemma 4](#lemma-4-li-chao-keeps-the-minimum-on-every-root-to-leaf-path)).
+
+**Recognition cues:** one product of a `j`-thing and an `i`-thing after expanding; "skill factor", "cost (h_i − h_j)²", "group cost (sum)²"; $n \ge 10^5$ with a 1D DP.
+
+**Core to know by heart:**
+
+```cpp
+bool useless(Line a, Line b, Line c) {  // slopes a.m > b.m > c.m
+    return (__int128)(c.b - a.b) * (a.m - b.m) <= (__int128)(b.b - a.b) * (a.m - c.m);
+}
+// add: equal slope -> keep lower; while (size >= 2 && useless(h[size-2], h[size-1], l)) pop_back; push_back
+// query(x): while (size >= 2 && h[1].eval(x) <= h[0].eval(x)) pop_front; return h[0].eval(x)
 ```
 
-For DP:
+**Before submitting:**
 
-```text
-insert initial line
-for each state i in order:
-    dp[i] = query(x_i) + base_i
-    insert the line generated by state i
-```
+- start line added ([mistake 3](#common-mistakes)); both orders really monotone, or Li Chao ([mistake 4](#common-mistakes));
+- exact integer comparisons, `__int128` products ([mistakes 1–2](#common-mistakes));
+- Li Chao domain covers every query ([mistake 6](#common-mistakes)); min vs max ([mistake 7](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-## Implementation Notes
+**Limits ↔ complexity:** $n \le 5000$ → the plain `O(n²)` DP; $n \le 2 \cdot 10^5$–$10^6$ → deque `O(n)` or Li Chao `O(n log C)`; $k$ layers → `O(k·n)`.
 
-- The repo now ships two exact starters:
-  - `line-container.cpp`
-    - `min` only
-    - full-domain line insertion only
-    - integer query points
-    - no declared x-domain needed
-  - `li-chao-tree.cpp`
-    - `min` only
-    - full-domain line insertion only
-    - integer `x` domain `[x_low, x_high]`
-- Use `__int128` inside line evaluation if `m * x + b` may approach `1e18`.
-- Check whether the problem wants:
-  - a full-domain online hull with breakpoint search
-  - full-domain line insertion
-  - segment-limited insertion
-  - minimum or maximum
-- Do not hardcode a Li Chao tree before checking whether monotone hull is simpler.
-- Keep the initial line explicit; many bugs come from forgetting the base transition.
+</Aside>
 
-## Practice Archetypes
+<TeacherNote>
+**45-minute lesson.**
 
-- affine DP with arbitrary line/query order
-- online line insertion + point query
-- "previous state becomes a line" optimizations
-- full-domain integer queries with no declared x-domain
-- bounded integer query domain with exact min/max
+1. (5 min) Monster Game I: students find the `O(n²)` DP; $n = 2 \cdot 10^5$ makes it 20 billion steps.
+2. (10 min) Rewrite $\mathrm{dp}[j] + f_j s_i$ as a line; draw the five lines of the overview and shade the envelope.
+3. (10 min) The deque on the board with the sample table; let students predict each pop.
+4. (10 min) Lemma 2 with a picture, then the cross-multiplication; show the `double` trap numbers.
+5. (10 min) Li Chao: the swap at `mid` and the one-sided descent on the `[1, 8]` example (visualizer).
 
-## References
+**Homework:** Monster Game I, Frog 3, Monster Game II.
 
-- [CP-Algorithms: Convex Hull Trick and Li Chao Tree](https://cp-algorithms.com/geometry/convex_hull_trick.html)
-- [CSES: Monster Game I](https://cses.fi/problemset/task/2084)
-- [CSES: Monster Game II](https://cses.fi/problemset/task/2085)
-- [Library Checker: Line Add Get Min](https://judge.yosupo.jp/problem/line_add_get_min)
-- [Library Checker: Segment Add Get Min](https://judge.yosupo.jp/problem/segment_add_get_min)
+**90-minute lesson.** The 45 minutes above, then:
 
-## Repo Anchors
+6. (15 min) Lemmas 3 and 4 in full; the deque counterexample on Monster Game II.
+7. (15 min) LineContainer: what `p` means, why `floor_div`.
+8. (10 min) Partition into groups (one CHT per layer) on Cats Transport.
+9. (5 min) Kit: inject the wrong Li Chao child, watch edge case 6 fail.
 
-- DP routing: [DP overview](../)
-- Retrieval layer: [DP cheatsheet](../../../notebook/dp-cheatsheet/)
-- Exact hot sheet: [CHT / Li Chao hot sheet](../../../notebook/cht-hot-sheet/)
-- Exact starters: [line-container.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/line-container.cpp), [li-chao-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/li-chao-tree.cpp)
-- Flagship reps: [Line Add Get Min](../../../practice/ladders/dp/cht-li-chao/lineaddgetmin/), [Monster Game II](../../../practice/ladders/dp/cht-li-chao/monstergame2/)
-- Compare point: [Lazy Segment Tree](../../data-structures/lazy-segment-tree/) for "same tree shape, very different invariant"
+**Homework:** Line Add Get Min, Kalila and Dimna, Cats Transport; strong students Harbingers.
+
+**Board example:** the Monster Game I sample: `dp = 2000, 3000, 3000, 4000, 4800`, deque `L0 L1 → L0 L2 → L0 L3 → L3 → L3 L5`.
+
+**Questions to ask:** "Which part of the cost is the slope and which the query?" "Why can the front never come back?" "Why is one comparison at `mid` enough?"
+
+**Typical mistakes:** Common Mistakes 1–2 (inexact comparisons), 3 (start line), 4 (deque on unsorted queries), 6 (domain).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Convex Hull Trick and Li Chao Tree](https://cp-algorithms.com/geometry/convex_hull_trick.html): the line view, the hull with sorted slopes, the Li Chao insertion with the swap at `mid`; checked 2026-12-03.
+- [VNOI Wiki: Kĩ thuật Bao lồi (Convex Hull Trick)](https://wiki.vnoi.info/algo/dp/cht) and [Li-chao Tree](https://wiki.vnoi.info/algo/data-structures/lichao-tree) (in Vietnamese): the deque, LineContainer, rollback on Harbingers, Li Chao with segments.
+- [KACTL: LineContainer](https://github.com/kth-competitive-programming/kactl/blob/main/content/data-structures/LineContainer.h): the online hull used by `line-container.cpp`.
+- CSES [2084 Monster Game I](https://cses.fi/problemset/task/2084/), [2085 Monster Game II](https://cses.fi/problemset/task/2085/); Library Checker [Line Add Get Min](https://judge.yosupo.jp/problem/line_add_get_min) and [Segment Add Get Min](https://judge.yosupo.jp/problem/segment_add_get_min).
+- [OI Wiki: 李超线段树](https://oi-wiki.org/ds/li-chao-tree/) (in Chinese): Li Chao with segments and its `O(log² C)` analysis.
+
+**Repo anchors:**
+
+- Templates: [cht-monotone.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/cht-monotone.cpp), [li-chao-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/li-chao-tree.cpp), [line-container.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/line-container.cpp), each with its `.test.cpp`
+- Notes: [Monster Game I](../../../practice/ladders/dp/cht-li-chao/monstergame1/), [Monster Game II](../../../practice/ladders/dp/cht-li-chao/monstergame2/), [Line Add Get Min](../../../practice/ladders/dp/cht-li-chao/lineaddgetmin/); [CHT / Li Chao ladder](../../../practice/ladders/dp/cht-li-chao/)
+- [CHT / Li Chao hot sheet](../../../notebook/cht-hot-sheet/), [DP cheatsheet](../../../notebook/dp-cheatsheet/), [DP overview](../), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Divide and Conquer DP](../divide-and-conquer-dp/) and [Knuth Optimization](../knuth-optimization/) (monotone `opt` without lines), then [Slope Trick](../slope-trick/).

@@ -1,0 +1,729 @@
+---
+title: "Song song bit / Tối ưu bằng bitset"
+description: "Gói một hàng QHĐ đúng/sai vào các từ máy 64 bit để một phép dịch và một phép OR cập nhật 64 trạng thái cùng lúc: tổng tập con trở thành reach |= reach << s với O(n·S/64); khi các cỡ có tổng n, gộp các cỡ bằng nhau và tách nhị phân đưa chi phí về O(n·√n/64). Thêm LCS song song bit, bao đóng bắc cầu, đếm tam giác và nhân ma trận trên GF(2)."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
+prerequisites:
+  - topics/dp/knapsack-family
+  - topics/foundations/bit-tricks
+  - topics/data-structures/dsu
+related:
+  - topics/dp/foundations
+  - topics/dp/bitmask-dp
+  - topics/dp/sequence-alignment-lcs-edit-distance
+  - topics/graphs/scc-toposort
+  - topics/math/matrix-multiplication
+  - topics/math/gaussian-elimination
+  - topics/math/fft-ntt
+  - topics/dp/fwht-subset-convolution
+  - topics/advanced/parallel-algorithms
+templates:
+  - templates/dp/bitset-reachability-shift.cpp
+translation:
+  sourceHash: "3dfc82db3fad"
+  status: draft
+---
+
+import BitsetViz from '~/components/viz/bit-parallelism/BitsetViz.svelte';
+import BitsFigure from '~/components/viz/engines/bits/BitsFigure.svelte';
+import { messages } from '~/components/viz/bit-parallelism/bitset';
+import { steps, stepIndex, overview, splitting, counterexample, figureLegend } from '~/components/viz/bit-parallelism/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = steps();
+export const F = stepIndex(S);
+export const FL = figureLegend('vi');
+export const OV = overview('vi');
+export const SP = splitting('vi');
+export const CX = counterexample('vi');
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây tới [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+Nhiều bài QHĐ chỉ lưu đúng hoặc sai cho mỗi trạng thái. Một từ máy chứa được 64 giá trị như vậy, và một phép dịch hay một
+phép OR trên hai từ xử lý 64 trạng thái trong một lệnh. Khi một bước QHĐ là "mọi trạng thái đúng $x$ làm $x + s$ đúng", cả
+hàng dịch cùng lúc: `reach |= reach << s`. Tổng tập con nhanh hơn 64 lần; khi các cỡ có tổng bằng $n$, gộp các cỡ bằng nhau
+còn nhanh hơn nữa.
+
+## Nhìn nhanh
+
+- **Dùng khi:** trạng thái QHĐ là đúng/sai (đạt được hay không) trên một trục dài, và bước chuyển là cùng một phép dịch cho mọi trạng thái. Dấu hiệu trong đề: "in ra mọi tổng có thể", "có thể chọn đúng $k$ … không, với mọi $k$", "các nhóm phải đi cùng nhau" (cỡ các thành phần), "có tập con nào tổng bằng $X$", $n, S$ cỡ $10^5$–$10^6$ khiến $n \cdot S$ từ $10^{10}$ trở lên; cả "với mọi cặp, đếm số … chung" và "với mỗi đỉnh, đi tới được bao nhiêu đỉnh" với $n \le 5 \cdot 10^4$ ([Các biến thể](#các-biến-thể)).
+- **Không dùng khi:**
+  - QHĐ lưu giá trị lớn nhất, nhỏ nhất hay số cách, không phải một bit: phép toán trên từ máy không cộng hay so sánh 64 giá trị cùng lúc; dùng QHĐ của [Họ bài cái túi](../knapsack-family/) (hoặc [FFT](../../math/fft-ntt/) để đếm các tổng);
+  - trạng thái là một tập món đồ (mask của $n \le 20$ phần tử) chứ không phải một trục dài: [Quy hoạch động trên tập con](../bitmask-dp/); một phép biến đổi trên toàn bộ khối lập phương nhị phân: [FWHT / tích chập tập con](../fwht-subset-convolution/);
+  - $n \cdot S$ vốn đã nhỏ (chẳng hạn $\le 10^8$): QHĐ đúng/sai thường đơn giản hơn và đủ nhanh;
+  - $n \cdot S / 64$ vẫn quá lớn ($n = S = 10^6$ món có cỡ khác nhau): hãy tìm một tính chất cấu trúc trước ([Khi hệ số từ máy không cứu được bạn](#khi-hệ-số-từ-máy-không-cứu-được-bạn)).
+- **Ý tưởng chính:** giữ hàng QHĐ dưới dạng bitset, bit $x$ = "đạt được tổng $x$". Thêm một món cỡ $s$ là `reach |= reach << s`: mọi $x$ đạt được làm $x + s$ đạt được, và vế phải đọc hàng cũ, nên mỗi món dùng nhiều nhất một lần. Khi các cỡ có tổng $n$ thì có nhiều nhất khoảng $\sqrt{2n}$ cỡ khác nhau; $c$ cỡ bằng nhau được tách thành các phần $1, 2, 4, \dots$ bản cùng một phần cuối nhỏ hơn, đạt đúng các số bản $0..c$.
+- **Độ phức tạp:** một phép dịch-OR tốn $\lceil (S+1)/64 \rceil$ phép toán trên từ máy; $n$ món tốn $O(n \cdot S / w)$ với kích thước từ máy $w = 64$; có gộp và tách thì $O(n \sqrt n / w)$ khi các cỡ có tổng $n$. Bộ nhớ: $S/8$ byte cho hàng (12,5 KB khi $S = 10^5$) cộng $O(n)$ bộ đếm ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [bitset-reachability-shift.cpp](#template): `or_shift_left(s)`, `add_copies(s, c)`, `subset_sums(sizes, max_sum)`. **Quy ước:** bit $x$ (đánh số từ 0, bit 0 là bit thấp nhất) nghĩa là "đạt được tổng $x$", các tổng $0..S$, lúc đầu chỉ bật bit 0; học sinh / đỉnh đánh số `1..n` như judge cho; vị trí $k$ (từ 1) trong output của CSES là bit $k$.
+- **Bẫy chính:** bitset thiếu một bit (tổng $= n$ cần $n + 1$ bit), in cả bit 0, và tách $c$ bản thành $1, 2, 4, \dots$ mà thiếu phần cuối nhỏ hơn ([Lỗi thường gặp](#lỗi-thường-gặp) 1, 3, 4).
+- **Học xong bạn có thể:**
+  1. biến QHĐ tổng tập con đúng/sai thành `reach |= reach << s` và giải thích vì sao mỗi món chỉ dùng một lần;
+  2. chứng minh rằng cỡ các thành phần của $n$ đỉnh có nhiều nhất $446$ giá trị khác nhau khi $n = 10^5$, và tách nhị phân đạt đúng các số bản $0..c$;
+  3. dẫn ra $O(n S / w)$ và $O(n \sqrt n / w)$ với con số thật, và chọn giữa `std::bitset` và bitset có kích thước lúc chạy;
+  4. (Đi sâu hơn) dùng bitset cho tổng theo vòng, tính đạt được hai chiều, bao đóng bắc cầu, hàng xóm chung và tích trên GF(2), và đọc được LCS song song bit.
+
+## Trước khi bắt đầu
+
+- **Tổng tập con / cái túi 0/1** ([Họ bài cái túi](../knapsack-family/)): `can[x]` = "có tập con tổng bằng $x$"; với mỗi món `for x = S down to s: can[x] |= can[x - s]`.
+- **Tách nhị phân** ([Cái túi giới hạn số lượng](../knapsack-family/#cái-túi-giới-hạn-số-lượng-tách-nhị-phân)): $c$ bản của một món thành các bó $1, 2, 4, \dots$ bản và một phần dư.
+- **Phép toán bit** ([Thao tác bit](../../foundations/bit-tricks/)): `x << k` nhân với $2^k$ (bit chuyển lên vị trí cao hơn), `|` giữ bit bật ở một trong hai toán hạng, bit 0 là bit thấp nhất.
+- **DSU** ([DSU](../../data-structures/dsu/)): `unite(a, b)` và `find(v)` với hợp theo kích thước; các gốc mang cỡ thành phần.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. Hai món $2, 3$ và vòng lặp thường: những tổng nào trong $0..5$ đạt được?
+2. Viết `0b0101 << 2` và `0b0101 | (0b0101 << 2)` ở dạng nhị phân.
+3. Các cặp `1 2`, `2 3`, `4 5` trên 6 bạn: DSU cho những cỡ thành phần nào?
+
+<Hint title="Đáp án">
+1. $0, 2, 3, 5$ ([Họ bài cái túi](../knapsack-family/)).
+2. `0b010100` và `0b010101`: tập $\{0, 2\}$ dịch 2 thành $\{2, 4\}$, hợp lại là $\{0, 2, 4\}$ ([Thao tác bit](../../foundations/bit-tricks/)).
+3. $3, 2, 1$: $\{1, 2, 3\}$, $\{4, 5\}$, $\{6\}$ ([DSU](../../data-structures/dsu/)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| bitset | bitset | mảng bit lưu trong các từ máy; `std::bitset<N>` có kích thước $N$ cố định lúc biên dịch |
+| word (machine word) | từ máy | đơn vị bộ xử lý dịch và OR trong một lệnh; ở đây $w = 64$ bit |
+| bit-parallelism | song song bit | làm một phép logic trên $w$ trạng thái QHĐ cùng lúc bằng cách gói chúng vào một từ |
+| shift-OR | dịch-OR | phép cập nhật `reach \|= reach << s`, một bước tổng tập con cho một món cỡ $s$ |
+| reachable sum | tổng đạt được | giá trị $x$ mà một tập con các món có tổng đúng bằng; bit $x$ của hàng |
+| binary splitting | tách nhị phân | thay $c$ món bằng nhau bởi các phần $1, 2, 4, \dots$ bản và một phần dư nhỏ hơn, $\lceil \log_2(c+1) \rceil$ phần |
+| connected component | thành phần liên thông (connected component) | nhóm đỉnh lớn nhất nối với nhau bằng đường đi; ở đây là các bạn phải đi cùng nhau |
+
+## Bài toán mở đầu: School Excursion
+
+> $n$ bạn nhỏ tới Helsinki. Mỗi bạn đi Korkeasaari (sở thú) hoặc Linnanmäki (công viên giải trí). Có $m$ cặp bạn muốn đi cùng một nơi. Hãy tìm mọi số bạn có thể đi Korkeasaari mà vẫn tôn trọng mọi mong muốn.
+> In một xâu bit độ dài $n$, ký tự thứ $i$ (đánh số từ 1) là `1` nếu có thể có đúng $i$ bạn đi Korkeasaari.
+> Giới hạn: $1 \le n \le 10^5$, $0 \le m \le 10^5$, $1 \le a, b \le n$ (nên có thể có cặp `a a` và cặp lặp lại); giới hạn thời gian 1 giây, bộ nhớ 512 MB.
+
+Đây là bài CSES [1706 School Excursion](https://cses.fi/problemset/task/1706/).
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `5 3` / `1 2` / `2 3` / `1 5` | `10011` |
+
+Làm tay: các bạn 1, 2, 3, 5 phải đi cùng nhau (một thành phần cỡ 4), bạn 4 đi một mình (cỡ 1). Sở thú nhận một tập con các thành phần nguyên vẹn: $0$, $1$, $4$ hoặc $1 + 4 = 5$ bạn. Ký tự 1 đến 5: `1` (1 bạn), `0`, `0`, `1` (4), `1` (5).
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu và vét cạn
+
+Gọi cỡ các thành phần là $s_1, \dots, s_k$ với $s_1 + \dots + s_k = n$. Đáp án cho $k$ bạn là 1 đúng khi có tập con các cỡ có tổng $k$: một bài tổng tập con với tổng $S = n$. QHĐ đúng/sai thông thường:
+
+```cpp
+vector<char> can(n + 1, 0);
+can[0] = 1;
+for (int s : sizes)                       // mỗi thành phần một lần
+    for (int x = n; x >= s; --x)          // đi xuống: s dùng nhiều nhất một lần
+        if (can[x - s]) can[x] = 1;
+```
+
+Nó tốn khoảng $k \cdot n$ bước. Với $n = 10^5$ bạn và không có cặp nào, $k = 10^5$: $10^{10}$ bước, đo được 2,13 giây (trình biên dịch đã vector hóa vòng lặp này, nếu không còn chậm hơn). Quá chậm cho 1 giây.
+
+### Nhận xét: một phép dịch xử lý 64 tổng
+
+Vòng trong làm cùng một việc cho mọi $x$: "nếu $x - s$ đạt được thì $x$ cũng vậy". Lưu `can` thành các bit, bit $x$ nằm trong từ $x / 64$ ở vị trí $x \bmod 64$. Khi đó "mọi $x$ đạt được cho $x + s$" chính là cả hàng dịch trái $s$, và "hoặc đã đạt được từ trước" là một phép OR:
+
+$$
+\text{reach} \;\leftarrow\; \text{reach} \;\mid\; (\text{reach} \ll s).
+$$
+
+Dịch một bitset dài là chuyển nguyên các từ đi $\lfloor s/64 \rfloor$ vị trí và các bit bên trong đi $s \bmod 64$, rồi OR: khoảng $\lceil (n+1)/64 \rceil$ phép toán trên từ máy thay vì $n$ phép toán trên byte.
+
+<BitsFigure state={OV.state} caption={OV.caption} lang="vi" legend={FL.slice(0, 3)} />
+
+Điều cần để ý: hàng không hề ghi lại đã chọn thành phần nào; bit 5 bật vì $1 + 4 = 5$, và output chỉ cần chừng đó. Mỗi thành phần tốn một phép dịch và một phép OR trên cả hàng, bất kể cỡ của nó.
+
+### Ít phép dịch hơn: gộp các cỡ bằng nhau
+
+Các cỡ có tổng $n$, nên chúng không thể vừa khác nhau hết vừa lớn. Nếu có $d$ cỡ khác nhau thì tổng nhỏ nhất có thể là $1 + 2 + \dots + d = d(d+1)/2 \le n$; với $n = 10^5$ ta được $d \le 446$ ($446 \cdot 447 / 2 = 99\,681$, $447 \cdot 448/2 = 100\,128$), xấp xỉ $\sqrt{2n} \approx 447{,}2$. Nhiều thành phần nhưng ít cỡ khác nhau: $c$ thành phần cùng cỡ $s$ chỉ nên tốn khoảng $\log_2 c$ phép dịch chứ không phải $c$. **Tách nhị phân** làm được điều đó: lấy các phần $1, 2, 4, \dots$ bản khi còn đủ, rồi lấy phần còn lại, và với mỗi phần dịch đi $(\text{số bản}) \cdot s$. Với $c = 5$ các phần là $1, 2, 2$: ba phép dịch $s$, $2s$, $2s$. Chúng đạt đúng $0..5$ bản ([chứng minh](#bổ-đề-2-tách-nhị-phân-đạt-đúng-0c)).
+
+### Chạy được tới đâu
+
+- **Kích thước bitset.** Các tổng $0..n$ cần $n + 1$ bit: $\lceil 100\,001 / 64 \rceil = 1563$ từ $= 12\,504$ byte cho `bitset<100001>`.
+- **Mỗi thành phần một phép dịch.** Tới $10^5$ thành phần (không có cặp nào): $10^5 \cdot 1563 = 1{,}563 \cdot 10^8$ phép toán trên từ; đo được 0,143 giây. Qua được, nhưng chỉ vì $n$ là $10^5$.
+- **Gộp và tách.** Nhiều nhất $1508$ phần khi $n = 10^5$ ([Bổ đề 3](#bổ-đề-3-ít-phần)), nên nhiều nhất $1508 \cdot 1563 = 2\,357\,004$ phép toán trên từ; dạng test xấu nhất của bộ sinh (cỡ $1..257$, mỗi cỡ ba lần) có $522$ phần. Đo được: 0,001 giây trên mọi dạng test max.
+- **Bộ nhớ.** DSU (hai mảng `int` độ dài $n + 1$): $800\,008$ byte; `cnt`: $400\,004$ byte; hàng bit: 12,5 KB. So với 512 MB. Không có đệ quy sâu: với hợp theo kích thước, `find` sâu nhiều nhất $\log_2 n \approx 17$ tầng.
+- **Không dùng bitset.** Chỉ riêng việc gộp cũng giúp QHĐ thường: QHĐ "số bản đã dùng" ([Các biến thể](#ít-phần-mà-không-cần-bitset)) tốn $n$ cho mỗi cỡ khác nhau, nhiều nhất $446 \cdot 10^5 = 4{,}46 \cdot 10^7$, đo được 0,02 giây.
+
+Số phép toán trên từ (số bước với QHĐ thường) khi các cỡ có tổng $n$, trường hợp xấu nhất: QHĐ thường $\approx n^2$; mỗi món một phép dịch $n \lceil (n+1)/64 \rceil$; gộp + tách nhiều nhất (cận số phần) $\cdot \lceil (n+1)/64 \rceil$ $= 465 \cdot 157$, $1508 \cdot 1563$, $4805 \cdot 15626$. ✓ = kịp 1 giây; thời gian đo trên một máy.
+
+| n | QHĐ thường | mỗi món một phép dịch | gộp + tách |
+| --- | --- | --- | --- |
+| 10⁴ | 10⁸ ✓ | 1,6·10⁶ ✓ | 7,3·10⁴ ✓ |
+| 10⁵ | 10¹⁰ ✗ 2,13 s | 1,6·10⁸ ✓ 0,14 s | 2,4·10⁶ ✓ 0,001 s |
+| 10⁶ | 10¹² ✗ | 1,6·10¹⁰ ✗ 15,7 s | 7,5·10⁷ ✓ 0,001 s |
+
+$n = 10^6$ là giới hạn của [PolandBall and Gifts](https://codeforces.com/problemset/problem/755/F), cùng bài toán nhưng với chu trình thay cho thành phần liên thông: ở đó bắt buộc phải gộp.
+
+## Ví dụ minh họa từng bước
+
+Mười lăm bạn: các cặp `1 2`, `3 4`, `5 6`, `7 8`, `9 10` và một chuỗi `11 12`, `12 13`, `13 14`, `14 15`. DSU cho năm thành phần cỡ 2 và một thành phần cỡ 5, nên `cnt[2] = 5`, `cnt[5] = 1`. Mỗi hình vẽ hàng `reach` với bit 15 bên trái và bit 0 bên phải, bản đã dịch và kết quả OR; các bit màu tím là những tổng phép dịch này vừa thêm. Dải bên dưới liệt kê các phép dịch đã làm.
+
+<BitsFigure steps={S} at={F.count} messages={messages} lang="vi" />
+
+Điều cần để ý: sáu thành phần thành hai nhóm. Chỉ tổng 0 đạt được: chưa ai đi.
+
+<BitsFigure steps={S} at={F.shift1} messages={messages} lang="vi" />
+
+Điều cần để ý: phần đầu tiên của nhóm cỡ 2 là một bản: dịch 2. Bit 2 bật vì bit 0 đã bật.
+
+<BitsFigure steps={S} at={F.shift2} messages={messages} lang="vi" />
+
+Điều cần để ý: phần thứ hai là hai bản cùng lúc (dịch 4). Cùng với phần đầu, ta có 0, 1, 2 hoặc 3 cặp: các tổng 0, 2, 4, 6.
+
+<BitsFigure steps={S} at={F.shift3} messages={messages} lang="vi" />
+
+Điều cần để ý: lũy thừa tiếp theo là 4 bản, nhưng chỉ còn 2, nên phần cuối là 2 bản (lại dịch 4). Giờ mọi số cặp từ 0 đến 5 đều có thể, và không hơn.
+
+<BitsFigure steps={S} at={F.shift4} messages={messages} lang="vi" />
+
+Điều cần để ý: nhóm năm bạn cộng 5 vào mọi tổng chẵn. Các tổng không bao giờ vượt 15 vì các cỡ có tổng $n = 15$; không bit nào rơi khỏi đầu trên.
+
+<BitsFigure steps={S} at={F.end} messages={messages} lang="vi" />
+
+Điều cần để ý: bốn phép dịch thay vì sáu. Bit 1..15 cho `010111111110101`: 12 và 14 không thể (cần 6 hoặc 7 cặp), mọi số lẻ nhỏ hơn 5 đều không thể.
+
+## Bài tập có hướng dẫn
+
+Công cụ minh họa chạy `subset_sums` và `add_copies` của template từng dòng một trên các cỡ thành phần có tổng không quá 15 (các bit của một hàng vừa màn hình). Hãy dự đoán trước mỗi bước.
+
+1. Gõ `1 1 1 1 1 1 1` (bảy bạn đi một mình). Những phần nào, bao nhiêu phép dịch, output là gì?
+2. Gõ `2 2 2 2 2 2 1`. Dự đoán các phần của nhóm cỡ 2 và output.
+3. Gõ `3 3 3 3 3`. Sau phần thứ hai, những tổng nào đạt được?
+4. Gõ `1 2 3 4 5`. Bao nhiêu phép dịch? Vì sao gộp không giúp gì ở đây?
+5. Không dùng công cụ: một nhóm 15 cỡ bằng nhau cần bao nhiêu phép dịch, còn nhóm $10^5$ cỡ?
+
+<BitsetViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Các phần $1, 2, 4$ (ba phép dịch thay vì bảy), output `1111111`: mọi số bạn từ 1 đến 7.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+`cnt[1] = 1` cho phần 1; `cnt[2] = 6` cho các phần $1, 2, 3$ bản, dịch $2, 4, 6$. Tổng cộng bốn phép dịch, output `1111111111111` (13 chữ số 1): mọi tổng từ 0 đến 13.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Các phần $1, 2, 2$ bản: dịch $3, 6, 6$. Sau phần thứ hai các tổng là $0, 3, 6, 9$ (0 đến 3 bản); output cuối là `001001001001001`.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Năm phép dịch, mỗi cỡ một phép: mỗi cỡ xuất hiện một lần nên mỗi nhóm chỉ có một phần. Đây là trường hợp xấu nhất về số cỡ khác nhau ($1 + 2 + \dots + d \le n$), và là lý do cận được tính theo số cỡ khác nhau, không theo số thành phần.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+$c = 15$: các phần $1, 2, 4, 8$, bốn phép dịch. $c = 10^5$: $\lceil \log_2(10^5 + 1) \rceil = 17$ phần.
+</Hint>
+
+## Vì sao đúng
+
+Bit $x$ của `reach` sau một số món nghĩa là: có tập con các món đó với tổng đúng bằng $x$.
+
+### Bổ đề 1: dịch-OR là một bước tổng tập con
+
+> Nếu `reach` là tập $R$ các tổng tập con của các món $1..i$ (bị chặn bởi $S$), thì `reach | (reach << s)` là tập các tổng tập con của các món $1..i+1$ (bị chặn bởi $S$), với món $i+1$ có cỡ $s$.
+
+Chứng minh. Một tập con của các món $1..i+1$ hoặc không chứa món $i+1$ (tổng của nó thuộc $R$), hoặc chứa nó một lần (tổng là $x + s$ với $x \in R$ nào đó). Bit $y$ của `reach << s` là bit $y - s$ của `reach`, nên `reach << s` là $\{x + s : x \in R\}$, cắt tại $S$. Phép OR là phép hợp. Biểu thức `reach << s` được tính từ hàng cũ trước khi gán, nên món mới được thêm một lần, không bao giờ hai lần; vì thế bản bitset không cần "vòng lặp đi xuống". Các bit trên $S$ bị bỏ: đó là những tổng lớn hơn mọi tổng ta in, và một tổng lớn hơn không bao giờ dịch xuống lại. ∎
+
+Quy nạp theo các món, bắt đầu từ $R = \{0\}$, hàng cuối cùng chính là tập các tổng tập con.
+
+### Bổ đề 2: tách nhị phân đạt đúng 0..c
+
+> Cho $c \ge 1$, lấy các phần $t_1 = 1, t_2 = 2, \dots, t_{j} = 2^{j-1}$ khi còn đủ, rồi phần dư $r = c - (2^{j} - 1)$ với $1 \le r \le 2^{j}$ (không có phần dư nếu $r = 0$). Tổng của các tập con các phần là đúng $0, 1, \dots, c$.
+
+Chứng minh. Các phần đầy đủ $1, 2, \dots, 2^{j-1}$ là các chữ số nhị phân: tập con của chúng có tổng là mọi số $0..2^{j} - 1$ và không gì khác. Thêm phần dư $r$ cho hợp của $[0, 2^j - 1]$ và $[r, r + 2^j - 1]$. Vì $r \le 2^j$, đoạn thứ hai bắt đầu không muộn hơn ngay sau chỗ đoạn thứ nhất kết thúc, nên hợp là $[0, 2^j - 1 + r] = [0, c]$. Không có gì vượt $c$ vì tất cả các phần cộng lại là $c$ bản. ∎ Vòng lặp `for (p = 1; c > 0; p *= 2) take = min(p, c)` sinh đúng các phần này, gồm $\lceil \log_2 (c+1) \rceil$ phần.
+
+<BitsFigure state={SP.state} caption={SP.caption} lang="vi" legend={FL.slice(0, 3)} />
+
+Điều cần để ý: đây lại là Bổ đề 1, trên một bitset theo số bản: mỗi phần là một phép dịch-OR, và phần dư lấp khoảng trống đúng tới $c$.
+
+Vậy thay $c$ món cỡ $s$ bằng các phần (các món cỡ $t \cdot s$) không đổi tập tổng đạt được: một tổng dùng một số bản nào đó trong $0..c$, và mọi số như vậy là tổng của một số phần.
+
+### Bổ đề 3: ít phần
+
+> Nếu các cỡ có tổng $n$, tổng số phần trên mọi cỡ khác nhau nhiều nhất là $\sqrt{2n} / (1 - 1/\sqrt 2) \approx 3{,}42 \sqrt{2n}$; với $n = 10^5$ là nhiều nhất $1508$.
+
+Chứng minh. Gọi $A_j$ là số cỡ khác nhau có số lượng ít nhất $2^{j-1}$; đúng những cỡ đó có phần thứ $j$, nên số phần là $\sum_j A_j$. $A_j$ cỡ này là các số nguyên dương khác nhau, mỗi cỡ dùng ít nhất $2^{j-1}$ lần, nên $n \ge 2^{j-1}(1 + 2 + \dots + A_j) \ge 2^{j-1} A_j^2 / 2$, suy ra $A_j \le \sqrt{2n} \cdot 2^{-(j-1)/2}$. Cộng chuỗi hình học theo $j \ge 1$ được $\sqrt{2n} / (1 - 2^{-1/2})$. Với $n = 10^5$, các giá trị lớn nhất chính xác của $A_j$ ($446, 315, 223, \dots$) cộng lại là $1508$. ∎
+
+**Định lý.** Chương trình in đúng xâu trong thời gian $O(m \, \alpha(n) + n + P \cdot n / w)$, với $P \le 3{,}42 \sqrt{2n}$ phần: DSU cho cỡ các thành phần, gộp và tách giữ nguyên tập tổng tập con (Bổ đề 2), mỗi phần là một bước tổng tập con đúng (Bổ đề 1), và bit $k$ trả lời "đúng $k$ bạn".
+
+### Phản ví dụ: lũy thừa của 2 mà không có phần dư
+
+Tách $c = 5$ bản thành $1, 2, 4$ (luôn lấy lũy thừa tiếp theo, không có phần dư nhỏ hơn) trên ví dụ minh họa:
+
+<BitsFigure state={CX.state} caption={CX.caption} lang="vi" legend={FL} />
+
+Điều cần để ý: các phần $1, 2, 4$ cộng lại thành 7 bản, nhiều hơn số đang có; Bổ đề 2 cần phần cuối là phần **còn lại**. Lỗi này bị che khi các tổng thừa vốn đã đạt được (mọi cỡ đều là 1, hoặc khi $c + 1$ là lũy thừa của 2), vì vậy bộ test có một ví dụ có khoảng trống.
+
+## Cài đặt
+
+### Template
+
+Đúng file trong `templates/`, được `bitset-reachability-shift.test.cpp` kiểm tra so với QHĐ đúng/sai thường trên các đa tập ngẫu nhiên, trên các cận quanh biên từ máy (0, 63, 64, 65, 127, 128, …) và so với `std::bitset`.
+
+<CodeFromFile path="templates/dp/bitset-reachability-shift.cpp" mark="30-31,34-37,40-49,52-58,74-82" />
+
+- **Dòng 30–31:** $\lfloor S/64 \rfloor + 1$ từ chứa các bit $0..S$; lúc đầu chỉ tổng 0 đạt được.
+- **Dòng 34–37:** các bit trên `max_index` trong từ cuối bị xóa sau mỗi phép dịch, để chúng không bao giờ thành tổng giả ($S = 64k - 1$ lấp đầy đúng từ cuối và không cần mặt nạ).
+- **Dòng 40–49:** dịch-OR tại chỗ. Từ `i` nhận từ `i - whole` dịch đi `offset` và các bit cao của từ `i - whole - 1`; đi từ từ trên cùng xuống, chỉ những từ chưa được cập nhật mới được đọc, đó là "hàng cũ" của Bổ đề 1. Trường hợp `offset == 0` cần điều kiện riêng: `x >> 64` là hành vi không xác định trong C++.
+- **Dòng 52–58:** tách nhị phân (Bổ đề 2); `take * s` là `long long`, và phép dịch vượt `max_index` không làm gì.
+- **Dòng 74–82:** gộp theo cỡ rồi tách; các cỡ $\le 0$ hoặc vượt cận bị bỏ qua.
+
+Template chọn kích thước hàng lúc chạy (một `vector<uint64_t>`), nên dùng được khi cận chỉ biết từ input. Trong kỳ thi với giới hạn cố định, `std::bitset<MAXN + 1>` ngắn hơn và nhanh như vậy; lời giải đầy đủ dùng nó.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.cpp" mark="22-29,44-46,48-55,57-59" />
+
+- Các bạn `1..n` được đọc thẳng vào DSU (mảng độ dài $n + 1$); một cặp `a a` hay một cặp lặp lại tìm ra hai gốc bằng nhau và không đổi gì.
+- Chỉ các gốc mang cỡ thành phần của mình (dòng 46): `size[v]` của một đỉnh không phải gốc là giá trị cũ.
+- `bitset<MAXN + 1>`: $10^5 + 1$ bit để bit $n = 10^5$ (mọi bạn đi sở thú) tồn tại. `take * s` $\le$ `cnt[s] * s` $\le n$, không tràn số.
+- Các bit trên $n$ luôn là 0 vì các cỡ có tổng $n$; dù sao chúng cũng không được in.
+- 0,001 giây trên mọi dạng test max ([Chạy được tới đâu](#chạy-được-tới-đâu)).
+
+## Lỗi thường gặp
+
+Mỗi lỗi kèm một test nhỏ làm lộ nó. Lỗi của các biến thể nằm ngay cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Bitset thiếu một bit.**
+
+```cpp
+bitset<100000> reach;  // SAI: các tổng 0..1e5 cần 100001 bit
+```
+
+Test: `100000 0` phải kết thúc bằng `1` (mọi bạn đều đi); chương trình in `0` ở đó. Ở dạng nhỏ: test mẫu cần bit 5, mà `bitset<5>` chỉ có bit 0..4, nên phép dịch bỏ mất tổng 5 và ký tự cuối ra `0` (`10010`; `reach[5]` còn đọc ra ngoài mảng). Sửa: kích thước $S + 1$. Không có gì bị crash: `std::bitset` lặng lẽ bỏ các bit bị dịch ra ngoài.
+
+**2. Dịch sai chiều.**
+
+```cpp
+reach |= reach >> s;  // SAI: kéo các tổng xuống, x - s thay vì x + s
+```
+
+Test: `1 0` in `0` thay vì `1` (bit 0 dịch phải thì biến mất). Sửa: `<<` chuyển bit $x$ thành $x + s$; trong cách viết nhị phân, bit cao nằm bên trái.
+
+**3. In cả bit 0, hoặc lệch một vị trí.**
+
+```cpp
+for (int k = 0; k < n; ++k) cout << reach[k];  // SAI: bit 0 là "không ai đi"
+```
+
+Test: test mẫu in `11001` thay vì `10011`. Sửa: vị trí output $k$ là bit $k$ với $k = 1..n$.
+
+**4. Tách mà không có phần dư.**
+
+```cpp
+for (int p = 1, c = cnt[s]; c > 0; c -= p, p *= 2) reach |= reach << (p * s);  // SAI
+```
+
+Test: các cỡ `2 2 2 2 2 5` (ví dụ minh họa) in `010111111111111` thay vì `010111111110101` ([phản ví dụ](#phản-ví-dụ-lũy-thừa-của-2-mà-không-có-phần-dư)). Sửa: `take = min(p, c)`.
+
+**5. Đếm cỡ thành phần từ mọi đỉnh.**
+
+```cpp
+for (int v = 1; v <= n; ++v) cnt[dsu.size[v]]++;  // SAI: đỉnh không phải gốc giữ cỡ cũ
+```
+
+Test: test mẫu cho các cỡ $4, 1, 1, 1, 1$ thay vì $4, 1$ và in `11111`. Sửa: chỉ đếm khi `find(v) == v`.
+
+**6. Mỗi thành phần một phép dịch khi $n$ lớn.** Đúng nhưng chậm: $n$ phép dịch, mỗi phép $n/64$ từ. Với $n = 10^5$ vẫn qua (0,14 giây); với $n = 10^6$ tốn 15,7 giây. Test: `1000000 0` trên một phiên bản của bài với $n \le 10^6$. Sửa: gộp các cỡ bằng nhau và tách ([Ít phép dịch hơn](#ít-phép-dịch-hơn-gộp-các-cỡ-bằng-nhau)).
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ của bộ sinh, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của tổng tập con bằng bitset.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| School Excursion (bài mở đầu) | tìm thành phần bằng BFS, rồi QHĐ đúng/sai thường từng thành phần một (không bitset, không gộp) | 14 |
+
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.gen.cpp" mark="9-18" />
+
+Test nhỏ có $n = 1..16$ và tới $2n$ cặp ngẫu nhiên, kể cả cặp `a a` và cặp lặp lại. Test max có $n = 10^5$ với bảy dạng: cặp ngẫu nhiên, mọi bạn đi một mình ($c = 10^5$ cỡ 1), các cỡ khác nhau $1, 2, \dots, 446$, một đường đi, $50\,000$ cặp, cỡ $1..257$ mỗi cỡ ba lần (nhiều phần), và cỡ ngẫu nhiên kèm cặp `a a` và cặp lặp lại.
+
+<CodeFromFile path="solutions/dp/bit-parallelism/schoolexcursion.brute.cpp" />
+
+Bản vét cạn tìm thành phần bằng BFS và chạy QHĐ thường, nên không dùng chung DSU, bitset hay cách tách với lời giải. Vì đáp án là duy nhất, `schoolexcursion.check.cpp` chỉ so sánh, nhưng với test max (không có output của vét cạn) nó tự tính lại đáp án bằng một cách thứ ba, QHĐ "số bản đã dùng" $O(n \cdot \text{số cỡ khác nhau})$, nên test max cũng được kiểm tra.
+
+Chạy: `bash ../../../scripts/stress.sh schoolexcursion 500` trong `solutions/dp/bit-parallelism` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/dp/bit-parallelism --max 7` từ thư mục gốc của repo.
+
+**Bộ test đã bắt được gì.** Với các lỗi cố ý cài vào: tách thành $1, 2, 4$ mà không có phần dư (lỗi 4) sai ở trường hợp biên 8; in bit $k - 1$ (lỗi 3) và đếm cỡ của mọi đỉnh (lỗi 5) sai ở trường hợp biên 3, chính là test mẫu; dịch đi `s` thay vì `take * s` sai ở trường hợp biên 4; `>>` thay vì `<<` (lỗi 2) sai ở trường hợp biên 1; `bitset<MAXN>` (lỗi 1) qua mọi test nhỏ và sai ở test max seed 1 nhờ checker ("first difference at k = 100000"). Bộ test **không thể** bắt lỗi 6: nó chỉ chậm, và với $n = 10^5$ vẫn còn xa giới hạn thời gian.
+
+**Khi một test bitset sai,** hãy thu nhỏ về input sai nhỏ nhất và in các cỡ thành phần, rồi in hàng sau mỗi phần dưới dạng tập các tổng (`for x in 0..n if reach[x]`). So với một bản chạy tay như [ví dụ minh họa](#ví-dụ-minh-họa-từng-bước): cỡ sai thì lỗi ở DSU; một tổng quá lớn thì lỗi ở cách tách; một hàng mất bit 0 hoặc không bao giờ lớn lên thì lỗi ở chiều dịch.
+
+**Danh sách trường hợp biên của tổng tập con bằng bitset:**
+
+- $n = 1$, có và không có cặp `1 1`;
+- mọi bạn đi một mình (một cỡ, nhiều bản) và mọi bạn trong một thành phần (chỉ bit $n$);
+- cặp `a a` và cặp lặp lại;
+- nhiều cỡ bằng nhau với $c + 1$ không phải lũy thừa của 2, cạnh một cỡ tạo khoảng trống (bắt lỗi tách không có phần dư);
+- bit trên cùng: tổng $= n$ với $n$ lớn nhất (kích thước bitset);
+- nhiều cỡ khác nhau nhất $1, 2, \dots, d$ và nhiều phần nhất (thời gian).
+
+Bộ sinh của School Excursion phủ cả sáu (trường hợp biên 1–14 và các dạng test max; bit trên cùng ở $n = 10^5$ được kiểm tra qua checker).
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên chứng minh và cài đặt tổng tập con bằng dịch-OR có gộp và tách. Tầng này là phần tra cứu: các QHĐ
+đúng/sai khác cũng dịch (tổng theo vòng, hàng hai chiều, số món ít nhất), bài có thêm và bớt món, LCS song song bit, bao
+đóng bắc cầu, hàng xóm chung và tích trên GF(2), cùng các mẹo `std::bitset` và giới hạn của hệ số từ máy.
+[Tự kiểm tra](#tự-kiểm-tra) và [Lộ trình luyện tập](#lộ-trình-luyện-tập) bao cả hai tầng.
+
+## Các biến thể
+
+### Cận nhỏ hơn tổng
+
+Tổng tập con tổng quát: $n$ món có cỡ tới $10^6$, hỏi "tổng $X$ có đạt được không" với $X$ nhỏ hơn nhiều so với tổng. Chỉ giữ các bit $0..X$: bỏ qua món lớn hơn $X$, bỏ các bit bị dịch quá $X$ (`trim_tail` của template). Chi phí $O(n X / w)$. Với $n \le 10^6$ món có tổng $T \le 2 \cdot 10^6$, gộp và tách vẫn áp dụng được với $\sqrt{T}$ thay cho $\sqrt{n}$ (bài viết về cái túi trên VNOI Wiki giải đúng bài này, với `bitset<2'000'001>`).
+
+**Cạm bẫy:** với `std::bitset<N>` cố định, các bit giữa $X$ và $N - 1$ dần bật lên bởi các tổng lớn hơn $X$; chúng chỉ vô hại nếu bạn không bao giờ đọc. Khi đó `count()` trên cả bitset đếm thừa.
+
+### Tổng theo vòng (modulo m)
+
+"Có tập con khác rỗng nào có tổng chia hết cho $m$ không" hay các phép quay phải kết thúc ở 0 độ: trục là $\mathbb{Z}_m$, và phép dịch quay vòng. Với bitset có đúng $m$ bit:
+
+```cpp
+bitset<M> reach; reach[0] = 1;            // ở đây M = m là hằng số lúc biên dịch
+for (int s : a) {
+    s %= m;
+    reach |= (reach << s) | (reach >> (m - s));   // quay trái s (cần 0 < s < m)
+}
+```
+
+$s = 0$ không cần quay. Ví dụ: [Petr and a Combination Lock](https://codeforces.com/problemset/problem/1097/B), $m = 360$, mỗi phép quay là $+a_i$ hoặc $-a_i$ (thay `|=` bằng `=` với cả hai phép quay, vì phải chọn một trong hai). [Modulo Sum](https://codeforces.com/problemset/problem/577/B) thêm nguyên lý Dirichlet: với $n \ge m$ có hai tổng tiền tố bằng nhau theo modulo, nên đáp án là YES; ngược lại $n < m \le 1000$ món và một QHĐ $O(m^2/w)$. Để có "khác rỗng", giữ thêm một hàng đã dùng ít nhất một món.
+
+**Cạm bẫy:** khi $m$ là giá trị lúc chạy và bitset dài hơn $m$, `reach >> (m - s)` kéo vào các bit nằm trên $m$; hãy che hàng về $m$ bit sau mỗi bước.
+
+### Tính đạt được hai chiều
+
+[The Values You Can Make](https://codeforces.com/problemset/problem/687/C): các đồng xu, chọn một tập con có tổng $k$, rồi hỏi những giá trị $x$ nào tạo được bởi một tập con của tập con đó. Trạng thái $(t, x)$: "một tập con tổng $t$ có tập con con tổng $x$". Giữ một bitset theo $x$ cho mỗi $t$; với đồng xu $c$, cho $t$ từ $k$ xuống $c$: `dp[t] |= dp[t - c] | (dp[t - c] << c)` (đồng xu nằm trong tập con; nó ở ngoài hoặc ở trong tập con con). Chi phí $O(n k \cdot k / w)$ thay vì $O(n k^2)$.
+
+### Số món ít nhất (không dùng bitset)
+
+[Lucky Country](https://codeforces.com/problemset/problem/95/E): ít thành phần nhất có tổng cỡ là một số may mắn. Trạng thái là một số đếm, nên từ máy không giúp được, nhưng gộp và tách nhị phân thì có: một phần gồm $t$ bản cỡ $s$ là một món 0/1 có khối lượng $t s$ và **chi phí $t$**, và `best[x] = min(best[x], best[x - ts] + t)` đi xuống. Theo Bổ đề 2 mọi số bản vẫn dùng được, và cách rẻ nhất để dùng $j$ bản là dùng đúng các phần đó. Chi phí $O(n \cdot P)$ với $P \le 1508$ phần.
+
+### Ít phần mà không cần bitset
+
+Hai cách đạt $O(n \sqrt n)$ cho School Excursion với mảng `char` thường:
+
+- **Số bản đã dùng.** Với mỗi cỡ khác nhau $s$ có số lượng $c$, quét $x$ đi lên và giữ `used[x]` = số bản $s$ ít nhất cần để đạt $x$ trong vòng này: `used[x] = 0` nếu $x$ đã đạt được từ trước, ngược lại nếu `can[x - s]` và `used[x - s] < c` thì `can[x] = 1, used[x] = used[x - s] + 1`. Mỗi cỡ khác nhau một lượt quét: nhiều nhất $446 \cdot 10^5$ bước, 0,02 giây (đây là checker của bộ test).
+- **Đẩy từng cặp lên.** Với các cỡ $s = 1, 2, \dots$ theo thứ tự tăng: nếu `cnt[s]` $\ge 3$, giữ 1 bản (nếu số lượng lẻ) hoặc 2 (nếu chẵn) và chuyển các bản còn lại, theo từng cặp, sang `cnt[2s]`. Mỗi cỡ còn nhiều nhất 2 bản, nên còn nhiều nhất $2 \cdot 446$ món; các số bản $0..c$ vẫn đạt được (một hoặc hai bản $s$ cộng các cặp cho mọi số). Đo được 0,011 giây khi làm thường, 0,001 giây với bitset; đây là "tối ưu 2" của VNOI Wiki.
+
+**Cạm bẫy (đẩy cặp):** các bản mới cỡ $2s$ phải được thêm trước khi xử lý cỡ $2s$: đi qua các cỡ theo thứ tự tăng và dừng ở $n$.
+
+### Thêm và bớt món
+
+Dịch-OR không hoàn tác được: một khi bit đã bật, bạn không biết món nào bật nó. Hai lối ra:
+
+- **Đếm thay vì OR** khi số đếm nhỏ hoặc được phép lấy modulo: `ways[x] += ways[x - s]` đi xuống để thêm, `ways[x] -= ways[x - s]` đi lên để bớt ([Họ bài cái túi: đếm số cách](../knapsack-family/#đếm-số-cách)). Không dùng bitset.
+- **Offline theo thời gian:** mỗi món sống trên một đoạn các thao tác; chèn nó vào $O(\log q)$ nút cây phân đoạn phủ đoạn đó và DFS cây, sao chép bitset khi đi xuống. [Addition on Segments](https://codeforces.com/problemset/problem/981/E) làm vậy với vị trí đóng vai thời gian: $O(q \log n \cdot n / w)$.
+
+### LCS song song bit
+
+Bảng LCS có các hàng mà hai giá trị liền nhau chênh 0 hoặc 1; các hiệu 0/1 này vừa một bitset, và cập nhật một hàng chỉ còn vài phép toán trên từ cùng một phép cộng có nhớ qua các từ (Allison và Dix 1986, Hyyrö 2004). Nó được dạy ở [Gióng hàng dãy: LCS song song bit](../sequence-alignment-lcs-edit-distance/#lcs-song-song-bit), kèm test riêng; ở đây chỉ hiển thị template để đọc:
+
+<CodeFromFile path="templates/dp/lcs-bit-parallel.cpp" mark="21-41" />
+
+Ý tưởng khác với dịch-OR: ở đây phần nhớ của `V + U` truyền thông tin dọc theo hàng, điều mà chỉ phép OR không làm được. Chi phí $O(n \lceil m / 64 \rceil)$: $n = m = 50\,000$ là $3{,}9 \cdot 10^7$ phép toán trên từ thay vì $2{,}5 \cdot 10^9$ ô.
+
+### Bao đóng bắc cầu và tính đạt được
+
+Trên DAG, xử lý các đỉnh theo thứ tự tô-pô ngược: `reach[v] = {v} ∪ (OR của reach[u] qua các cạnh v → u)`. Mỗi cạnh tốn một phép OR trên $\lceil n/64 \rceil$ từ. [Reachable Nodes](https://cses.fi/problemset/task/2138/) ($n = 5 \cdot 10^4$, $m = 10^5$): $10^5 \cdot 782 = 7{,}82 \cdot 10^7$ phép toán trên từ, và đáp án cho $v$ là `reach[v].count()`. Bộ nhớ mới là giới hạn thật: $n$ hàng $n$ bit, $5 \cdot 10^4 \cdot 782 \cdot 8 \approx 312{,}8$ MB, vừa 512 MB của CSES; với 256 MB thì xử lý các đỉnh đích thành hai nửa (hai lượt, mỗi hàng dài một nửa). Với đồ thị có hướng tổng quát, co các [thành phần liên thông mạnh](../../graphs/scc-toposort/) trước ([Reachability Queries](https://cses.fi/problemset/task/2143/)). Với đồ thị dày, Floyd–Warshall bằng bitset: `for k: for i: if reach[i][k]: reach[i] |= reach[k]`, $n^3/64$: $1{,}25 \cdot 10^8$ khi $n = 2000$, $1{,}95 \cdot 10^9$ khi $n = 5000$ (quá chậm).
+
+**Cạm bẫy:** `vector<bitset<50000>>` gồm $5 \cdot 10^4$ hàng thì ổn; `bitset<50000> reach[50000]` khai báo cục bộ làm tràn stack. Hãy để nó toàn cục hoặc dùng vector.
+
+### Hàng xóm chung, tam giác và tích trên GF(2)
+
+- **Các cặp hàng.** [Corner Subgrid Count](https://cses.fi/problemset/task/2137/): với mọi cặp hàng $i < j$, $c$ = số cột đen ở cả hai = `(row[i] & row[j]).count()`, cộng $c(c-1)/2$. $n = 3000$: $n^2/2$ cặp $\cdot \lceil n/64 \rceil$ từ $\approx 2{,}1 \cdot 10^8$ phép toán trên từ; `count()` dùng lệnh popcount của phần cứng.
+- **Tam giác.** Với mỗi cạnh $(u, v)$, các hàng xóm chung là `adj[u] & adj[v]`; tổng số lượng của chúng trên mọi cạnh bằng $3 \times$ số tam giác. $O(m \cdot n / w)$.
+- **Tích ma trận trên GF(2)** (phần tử 0/1, phép cộng là XOR): hàng $i$ của $C = AB$ là XOR của các hàng $B_k$ với $A_{ik} = 1$, nên `C[i] ^= B[k]`: $O(n^3 / w)$. Cùng các phép toán hàng đó làm [khử Gauss](../../math/gaussian-elimination/) trên GF(2) và [cơ sở XOR](../../math/xor-basis/) chạy trong $O(n^3/w)$. Với tích Boolean (OR-AND) dùng `|=` thay cho `^=`.
+
+### Bảng chọn biến thể
+
+| Tình huống | Hàng bitset | Thời gian |
+| --- | --- | --- |
+| tổng tập con, các cỡ có tổng $n$ (thành phần, chu trình) | bit $0..n$, gộp và tách | $O(n \sqrt n / w)$ |
+| tổng tập con tới $X$, cỡ tùy ý | bit $0..X$, cắt bớt | $O(n X / w)$ |
+| tổng modulo $m$ | $m$ bit, quay vòng | $O(n m / w)$ |
+| "tập con tổng $t$ chứa tập con con tổng $x$" | một hàng cho mỗi $t$ | $O(n k^2 / w)$ |
+| ít món nhất cho mỗi tổng | không bitset; các phần có chi phí $t$ | $O(n P)$ |
+| thêm và bớt món | cây phân đoạn theo thời gian, sao chép hàng | $O(q \log q \cdot S / w)$ |
+| độ dài LCS của các xâu dài | một hàng của bảng LCS, có nhớ | $O(n m / w)$ |
+| tính đạt được trên DAG / mọi cặp | một hàng cho mỗi đỉnh | $O(n m / w)$, bộ nhớ $n^2/8$ byte |
+| hàng xóm chung, tam giác, tích trên GF(2) | các hàng kề, AND / XOR | $O(n^3 / w)$ |
+
+Với các tình huống bitset là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+### Các thao tác std::bitset nên biết
+
+`std::bitset<N>` hỗ trợ `<<`, `>>`, `&`, `|`, `^`, `~` trên cả tập, `count()` (popcount), `any()`, `none()`, `set()`, `reset()`, `test(i)` (có kiểm tra chỉ số) và `operator[]` (không kiểm tra). Phép dịch bỏ các bit ra khỏi $0..N-1$ và điền số 0. Thư viện của GCC thêm hai hàm ngoài chuẩn: `_Find_first()` trả về bit bật thấp nhất (hoặc $N$ nếu không có) và `_Find_next(i)` trả về bit bật thấp nhất **sau** $i$ (hoặc $N$):
+
+```cpp
+for (int x = b._Find_first(); x < N; x = b._Find_next(x)) use(x);  // chỉ đi qua các bit bật
+```
+
+Cách này liệt kê $k$ bit bật trong $O(N/w + k)$ thay vì $O(N)$: hữu ích cho "đi qua mọi đỉnh chưa thăm kề với $v$" (BFS trên đồ thị bù: `cand = unvisited & ~adj[v]`), hay cho [Earn or Unlock](https://codeforces.com/problemset/problem/1854/B), nơi mỗi vị trí chỉ được thăm một lần. Chúng chỉ có trong thư viện của GCC (Codeforces, CSES, AtCoder dùng GCC; MSVC không có).
+
+### Kích thước chỉ biết lúc chạy
+
+`std::bitset<N>` cần $N$ lúc biên dịch. Ba lựa chọn:
+
+- **$N$ lớn nhất theo ràng buộc**, `bitset<MAXN + 1>`: đơn giản nhất; mỗi phép toán tốn $N/w$ ngay cả với test nhỏ, điều này đáng kể khi có nhiều test (tổng $n$ bị chặn nhưng mỗi test đều trả trọn $N$).
+- **`vector<uint64_t>` với phép dịch tự viết**: [template](#template).
+- **Template theo kích thước**: tạo sẵn vài kích thước và chọn lúc chạy.
+
+```cpp
+template <int LEN = 1>
+void solve(int n) {
+    if (n > LEN) { solve<min(LEN * 2, MAXLEN)>(n); return; }  // lũy thừa của 2 tiếp theo
+    bitset<LEN> b;  // LEN >= n: mỗi phép toán tốn LEN / 64, nhiều nhất 2n / 64
+    // ...
+}
+```
+
+[PermuTree (hard)](https://codeforces.com/problemset/problem/1856/E2) cần cách này: một bài tổng tập con ở mọi đỉnh của cây với $n \le 10^6$, mỗi đỉnh chỉ được trả theo cỡ cây con của chính nó.
+
+### Kích thước từ máy trên các judge
+
+Hệ số tăng tốc là kích thước từ máy: 64 với `uint64_t`. `std::bitset` của GCC lưu các từ `unsigned long`, dài 64 bit trên Linux (CSES, AtCoder, đa số judge) nhưng 32 bit trên Windows, nơi `long` vẫn là 32 bit; ở đó cùng đoạn code làm gấp đôi số phép toán trên từ. Template `vector<uint64_t>` luôn là 64. Trình biên dịch còn có thể vector hóa vòng lặp trên từ (128 hoặc 256 bit mỗi lệnh), nên hệ số đo được thay đổi; hãy tính toán với $w = 64$.
+
+### Khi hệ số từ máy không cứu được bạn
+
+- **Khối lượng việc là $n S / 64$, không phải $n + S$.** $n = S = 10^6$ món khác nhau: $1{,}56 \cdot 10^{10}$ phép toán trên từ. Hãy tìm cấu trúc (các cỡ có tổng $n$, ít giá trị khác nhau, nguyên lý Dirichlet, cận $X$ nhỏ), hoặc một thuật toán khác ([FFT](../../math/fft-ntt/) trên hàm sinh đếm các tổng tập con trong $O(S \log S)$ mỗi phép nhân).
+- **Trạng thái không phải một bit.** Giá trị lớn nhất, nhỏ nhất và số đếm cần phép tính số học cho từng trạng thái; gói các bộ đếm nhỏ vào một từ (SWAR) có thể làm nhưng hiếm khi đáng.
+- **Bước chuyển khác nhau theo trạng thái.** `can[x] |= can[x - s_x]` với $s$ phụ thuộc $x$ không phải phép dịch cả hàng.
+- **Bộ nhớ.** $n$ hàng $n$ bit tốn $n^2/8$ byte: $10^5$ hàng sẽ là 1,25 GB.
+- **Truy cập từng bit.** Vòng `for x: if (b[x])` tốn $O(N)$; lợi ích chỉ có ở các phép toán trên cả hàng (hoặc `_Find_next`).
+
+## Liên hệ và lịch sử
+
+- **Họ bài cái túi.** Thành viên tổng tập con của [Họ bài cái túi](../knapsack-family/) là nơi QHĐ đúng/sai bắt nguồn; mục [tách nhị phân](../knapsack-family/#cái-túi-giới-hạn-số-lượng-tách-nhị-phân) của nó là Bổ đề 2 cho các món có khối lượng. Trang này thêm việc gói bit và cận $\sqrt n$ khi các cỡ có tổng $n$.
+- **Bitmask DP thì khác.** Trong [Quy hoạch động trên tập con](../bitmask-dp/) một số nguyên là *một tập các món* và QHĐ có $2^n$ trạng thái; ở đây các bit là *các giá trị trên một trục* (các tổng), và bitset chính là hàng QHĐ.
+- **Đồ thị.** Các thành phần đến từ [DSU](../../data-structures/dsu/); bao đóng trên đồ thị tổng quát cần [co thành phần liên thông mạnh](../../graphs/scc-toposort/); tích ma trận Boolean là [nhân ma trận](../../math/matrix-multiplication/) trên (OR, AND).
+- **Xâu.** LCS song song bit và thuật toán khoảng cách chỉnh sửa của Myers (1999) là phía xâu: [Gióng hàng dãy](../sequence-alignment-lcs-edit-distance/).
+- **Mô hình máy.** Các thuật toán "word-RAM" giả sử mỗi từ có $w \ge \log n$ bit và đếm số phép toán trên từ; phương pháp "Four Russians" (Arlazarov, Dinic, Kronrod và Faradzev 1970) là họ hàng dùng bảng tra: tính trước mọi khối $\log n$ bit. Song song ở quy mô lớn hơn nằm ở [Thuật toán song song](../../advanced/parallel-algorithms/).
+- **Trong thi đấu.** *Competitive Programmer's Handbook* của Laaksonen (sách của CSES) có một mục về tối ưu bằng bit (khoảng cách Hamming); module "Bitsets" của USACO Guide giải School Excursion với mỗi thành phần một phép dịch và để lại một lời giải nhanh hơn làm thử thách; bài viết về cái túi trên VNOI Wiki trình bày cả hai tối ưu và bài PolandBall and Gifts.
+
+## Tự kiểm tra
+
+1. Tìm lỗi, và đưa một test nhỏ.
+
+```cpp
+bitset<MAXN + 1> reach;
+for (int s = 1; s <= n; ++s)
+    for (int p = 1, c = cnt[s]; c > 0; p *= 2) {
+        int take = min(p, c);
+        reach |= reach << (take * s);
+        c -= take;
+    }
+```
+
+<Hint title="Đáp án">
+Thiếu `reach[0] = 1`: hàng bắt đầu rỗng và mọi phép dịch của hàng rỗng đều rỗng. Test: `1 0` in `0` thay vì `1`. Bit 0 ("không ai đi") là hạt giống của mọi tổng ([Bổ đề 1](#bổ-đề-1-dịch-or-là-một-bước-tổng-tập-con)).
+</Hint>
+
+2. Bây giờ mỗi cỡ được dùng **bao nhiêu lần cũng được** (không giới hạn). `reach |= reach << s` còn là bước đúng không?
+
+<Hint title="Đáp án">
+Không: nó dùng món nhiều nhất một lần (vế phải đọc hàng cũ). Với số bản không giới hạn, dịch $s$ lặp lại tới khi hàng không đổi, hoặc dịch $s, 2s, 4s, \dots$ tới cận, tức $O(\log(S/s))$ phép dịch-OR: tách nhị phân với $c = \lfloor S/s \rfloor$ ([Bổ đề 2](#bổ-đề-2-tách-nhị-phân-đạt-đúng-0c)).
+</Hint>
+
+3. Cận $\sqrt n$ của Bổ đề 3 có còn đúng khi các cỡ tùy ý và tổng $T$ của chúng lớn hơn nhiều so với cận $X$ bạn quan tâm?
+
+<Hint title="Đáp án">
+Cận dùng tổng: nhiều nhất khoảng $3{,}42 \sqrt{2T}$ phần. Với $T = 2 \cdot 10^6$ là khoảng 6800 phần, nhân $X/64$ từ. Nếu $T$ rất lớn (cỡ tới $10^9$), trước tiên bỏ các cỡ lớn hơn $X$; khi đó tổng còn lại nhiều nhất $n X$ và cận có thể vô dụng: dùng thẳng $O(n X / w)$ ([Cận nhỏ hơn tổng](#cận-nhỏ-hơn-tổng)).
+</Hint>
+
+4. Vì sao template duyệt các từ **từ trên xuống**? Nếu đi lên thì hỏng gì?
+
+<Hint title="Đáp án">
+Đi lên, từ được đọc có thể đã chứa các bit vừa thêm trong chính bước này, nên món bị dùng hai lần. Test: cận 191, hàng $\{0\}$, `or_shift_left(64)`: từ 1 nhận bit 64, rồi từ 2 chép nó thành bit 128, một tổng của hai bản. Đi từ trên xuống, mọi từ được đọc vẫn là từ cũ ([Template](#template)).
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, nói "bitset" (dạng nào) hoặc nêu công cụ tốt hơn.
+
+   - (a) $n \le 10^6$ người nằm trong các chu trình của một hoán vị; có thể chọn đúng $k$ người gồm các chu trình nguyên vẹn không?
+   - (b) $n \le 100$ món có khối lượng và giá trị, sức chứa $10^5$; tối đa hóa giá trị.
+   - (c) $n \le 20$ công việc; ít ngày nhất nếu mỗi ngày nhận một tập có tổng khối lượng $\le W$.
+   - (d) Một DAG có $5 \cdot 10^4$ đỉnh; với mỗi đỉnh, số đỉnh đi tới được.
+   - (e) Đếm số tập con có tổng đúng bằng $S \le 10^5$, modulo $998\,244\,353$.
+   - (f) $n \le 3000$ xâu nhị phân độ dài 3000; với mỗi cặp, số vị trí mà cả hai đều là 1.
+
+<Hint title="Đáp án">
+(a) tổng tập con bằng bitset có gộp và tách (PolandBall and Gifts). (b) bẫy: tối đa hóa giá trị, [Họ bài cái túi](../knapsack-family/). (c) bẫy: một tập các món, [Quy hoạch động trên tập con](../bitmask-dp/). (d) bao đóng bằng bitset theo thứ tự tô-pô ngược ([Bao đóng bắc cầu](#bao-đóng-bắc-cầu-và-tính-đạt-được)). (e) bẫy: đếm, cái túi đếm số cách hoặc [FFT](../../math/fft-ntt/) trên hàm sinh. (f) AND bitset và `count()` cho mỗi cặp ([Hàng xóm chung](#hàng-xóm-chung-tam-giác-và-tích-trên-gf2)).
+</Hint>
+
+6. Với $n = 10^6$ bạn và không có cặp nào, lời giải có gộp làm bao nhiêu phép dịch-OR, còn mỗi thành phần một phép dịch thì bao nhiêu?
+
+<Hint title="Đáp án">
+Một cỡ ($s = 1$) với $c = 10^6$: $\lceil \log_2(10^6 + 1) \rceil = 20$ phần. Mỗi thành phần một phép: $10^6$ phép dịch trên $15\,626$ từ, $1{,}56 \cdot 10^{10}$ phép toán trên từ (đo được 15,7 giây) ([Chạy được tới đâu](#chạy-được-tới-đâu)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'School Excursion', url: 'https://cses.fi/problemset/task/1706/', note: 'bài mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Money Sums', url: 'https://cses.fi/problemset/task/1745/', note: 'n ≤ 100 đồng xu tới 1000: mỗi đồng một phép dịch trên bitset<100001>, rồi in số lượng và các tổng (Bổ đề 1)' },
+		{ judge: 'Codeforces', name: '1097B - Petr and a Combination Lock', url: 'https://codeforces.com/problemset/problem/1097/B', rating: 1200, note: 'n ≤ 15 phép quay ±a_i, kết thúc ở 0 độ: hàng 360 bit với phép quay vòng (Các biến thể: Tổng theo vòng); vét cạn 2^15 cũng qua' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Codeforces', name: '1516C - Baby Ehab Partitions Again', url: 'https://codeforces.com/problemset/problem/1516/C', rating: 1700, note: 'sum/2 có phải tổng tập con không? (Bổ đề 1), rồi bỏ đúng một phần tử nào' },
+		{ judge: 'Codeforces', name: '1381B - Unmerge', url: 'https://codeforces.com/problemset/problem/1381/B', rating: 1800, note: 'cắt hoán vị thành các khối tại các giá trị lớn nhất tiền tố; độ dài các khối có tạo tổng n được không? (Bổ đề 1)' },
+		{ judge: 'Codeforces', name: '687C - The Values You Can Make', url: 'https://codeforces.com/problemset/problem/687/C', rating: 1900, note: 'một hàng bitset cho mỗi tổng tập con t (Các biến thể: Tính đạt được hai chiều)' },
+		{ judge: 'Codeforces', name: '577B - Modulo Sum', url: 'https://codeforces.com/problemset/problem/577/B', rating: 1900, note: 'nguyên lý Dirichlet khi n ≥ m, ngược lại tổng modulo m ≤ 1000 (Các biến thể: Tổng theo vòng)' },
+		{ judge: 'CSES', name: 'Reachable Nodes', url: 'https://cses.fi/problemset/task/2138/', note: 'n = 5·10^4: mỗi đỉnh một bitset theo thứ tự tô-pô ngược, 312,8 MB (Các biến thể: Bao đóng bắc cầu)' },
+		{ judge: 'CSES', name: 'Corner Subgrid Count', url: 'https://cses.fi/problemset/task/2137/', note: 'n = 3000: (row[i] & row[j]).count() cho mọi cặp hàng (Các biến thể: Hàng xóm chung)' },
+		{ judge: 'VNOJ', name: 'DTTUI2 - Cái túi 2', url: 'https://oj.vnoi.info/problem/dttui2', verified: false, note: 'có trong phần luyện tập của bài viết cái túi (phần 1) trên VNOI Wiki, mà phần tổng tập con dạy bitset và mẹo đẩy cặp; đề chưa được kiểm tra ở đây: hãy đọc đề trước và xác định đó là bài khả thi (bitset) hay cái túi giá trị' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1854B - Earn or Unlock', url: 'https://codeforces.com/problemset/problem/1854/B', rating: 2200, note: 'số lá bài mở khóa đạt được là một bitset độ dài 2n; bit phải được xóa sau khi dùng (Trường hợp đặc biệt: các thao tác std::bitset)' },
+		{ judge: 'Codeforces', name: '981E - Addition on Segments', url: 'https://codeforces.com/problemset/problem/981/E', rating: 2200, note: 'cây phân đoạn trên các vị trí, bitset được sao chép khi DFS xuống (Các biến thể: Thêm và bớt món)' },
+		{ judge: 'Codeforces', name: '95E - Lucky Country', url: 'https://codeforces.com/problemset/problem/95/E', rating: 2500, note: 'ít thành phần nhất có tổng cỡ may mắn: gộp và tách có chi phí, không bitset (Các biến thể: Số món ít nhất)' },
+		{ judge: 'Codeforces', name: '755F - PolandBall and Gifts', url: 'https://codeforces.com/problemset/problem/755/F', rating: 2600, note: 'School Excursion với chu trình của hoán vị và n ≤ 10^6: bắt buộc gộp (Chạy được tới đâu)' },
+		{ judge: 'Codeforces', name: '1856E2 - PermuTree (hard version)', url: 'https://codeforces.com/problemset/problem/1856/E2', rating: 2700, note: 'một bài tổng tập con ở mọi đỉnh; kích thước bitset phải theo cỡ cây con (Trường hợp đặc biệt: Kích thước chỉ biết lúc chạy)' },
+		{ judge: 'CSES', name: 'Reachability Queries', url: 'https://cses.fi/problemset/task/2143/', note: 'đồ thị có hướng tổng quát: co thành phần liên thông mạnh, rồi bao đóng bằng bitset (Các biến thể: Bao đóng bắc cầu)' },
+	]}
+/>
+
+Với *Money Sums*:
+
+<Hint n={1}>
+Tổng lớn nhất là $100 \cdot 1000 = 10^5$. Sau mọi phép dịch, `reach.count() - 1` là số tổng khác 0; in chúng bằng một vòng lặp (hoặc `_Find_next`).
+</Hint>
+
+Với *Unmerge*:
+
+<Hint n={1}>
+Nếu $p_i$ lớn hơn mọi phần tử trước nó, khối bắt đầu từ $p_i$ phải nằm hết trong cùng mảng với $p_i$ cho tới khi gặp phần tử lớn hơn. Vì sao?
+</Hint>
+
+<Hint n={2}>
+Vậy các khối giữa hai giá trị lớn nhất tiền tố liên tiếp là các món; đáp án là YES khi và chỉ khi độ dài của chúng có tập con tổng bằng $n$.
+</Hint>
+
+Với *Reachable Nodes*:
+
+<Hint n={1}>
+Lấy thứ tự tô-pô bằng thuật toán Kahn; đi ngược thứ tự đó để hàng của mọi đỉnh kế tiếp đã xong. `reach[v][v] = 1`, rồi OR hàng của các đỉnh kế tiếp.
+</Hint>
+
+Với *PolandBall and Gifts*:
+
+<Hint n={1}>
+Hoán vị tách thành các chu trình. Với giá trị nhỏ nhất: nếu một tập các chu trình nguyên vẹn có đúng $k$ đỉnh thì đáp án là $k$, ngược lại là $k + 1$. Giá trị lớn nhất là tham lam theo độ dài chu trình.
+</Hint>
+
+<Hint n={2}>
+Độ dài các chu trình có tổng $n \le 10^6$: gộp các độ dài bằng nhau và tách, đúng như School Excursion; mỗi chu trình một phép dịch sẽ tốn 15 giây.
+</Hint>
+
+Với *DTTUI2* (đề chưa được kiểm tra):
+
+<Hint n={1}>
+Trước tiên xác định đề hỏi gì: tính đạt được của một sức chứa (bitset) hay giá trị tốt nhất (cái túi thông thường). Nếu các món có số lượng, tách nhị phân dùng được trong cả hai trường hợp.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Song song bit / Tối ưu bằng bitset: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Một hàng đúng/sai trong các từ máy: `reach |= reach << s` là một bước tổng tập con cho 64 tổng mỗi phép toán trên từ ([Bổ đề 1](#bổ-đề-1-dịch-or-là-một-bước-tổng-tập-con)).
+- Các cỡ có tổng $n$: nhiều nhất $\approx \sqrt{2n}$ giá trị khác nhau; gộp, tách thành $1, 2, 4, \dots$ + phần dư ([Bổ đề 2](#bổ-đề-2-tách-nhị-phân-đạt-đúng-0c), [Bổ đề 3](#bổ-đề-3-ít-phần)).
+- $O(n S / w)$, hoặc $O(n \sqrt n / w)$ khi các cỡ có tổng $n$; bộ nhớ $S/8$ byte ([các con số](#chạy-được-tới-đâu)).
+
+**Dấu hiệu nhận biết:** "mọi tổng có thể", "các nhóm phải đi cùng nhau", QHĐ đúng/sai với $n S \ge 10^{10}$; đếm "chung" theo cặp hoặc tính đạt được với $n \le 5 \cdot 10^4$.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+bitset<MAXN + 1> reach; reach[0] = 1;
+for (int s = 1; s <= n; ++s)
+    for (int p = 1, c = cnt[s]; c > 0; p *= 2) {
+        int take = min(p, c);
+        reach |= reach << (take * s);
+        c -= take;
+    }
+```
+
+**Trước khi nộp:**
+
+- kích thước $S + 1$, `reach[0] = 1` ([lỗi 1](#lỗi-thường-gặp), [Tự kiểm tra 1](#tự-kiểm-tra));
+- `<<` chứ không phải `>>`; in bit `1..n` ([lỗi 2–3](#lỗi-thường-gặp));
+- `take = min(p, c)`; chỉ lấy cỡ từ gốc DSU ([lỗi 4–5](#lỗi-thường-gặp));
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** $n S / 64 \le$ khoảng $3 \cdot 10^8$ là kịp; các cỡ có tổng $10^6$ → gộp và tách; $n$ hàng $n$ bit → $n \le 5 \cdot 10^4$ trong 512 MB.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Làm tay test mẫu: các thành phần, rồi "những tổng nào?". QHĐ thường cho $n = 10^5$: $10^{10}$ bước.
+2. (10 phút) Hình tổng quan: một hàng bit, dịch 4, OR, dịch 1, OR. Vì sao hàng cũ làm nó thành 0/1 (Bổ đề 1).
+3. (10 phút) Các cỡ khác nhau: $1 + 2 + \dots + d \le n$, nên $d \le 446$. Cho học sinh đoán trước.
+4. (10 phút) Tách nhị phân 5 bản: $1, 2, 2$; bitset theo số bản (hình tách) và Bổ đề 2; rồi phản ví dụ $1, 2, 4$.
+5. (10 phút) Viết code từ khối "Đoạn code cần thuộc"; thử test mẫu, `1 0`, `100000 0`.
+
+**Bài tập về nhà:** School Excursion, Money Sums.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Chạy được tới đâu: mỗi thành phần một phép dịch là 0,14 giây với $10^5$, 15,7 giây với $10^6$ (PolandBall and Gifts).
+7. (15 phút) Bao đóng bắc cầu trên DAG và hóa đơn bộ nhớ (312,8 MB); Reachable Nodes.
+8. (10 phút) Tổng theo vòng (Petr and a Combination Lock) và hàng hai chiều (The Values You Can Make).
+9. (10 phút) Bộ test: cài lỗi 4, xem trường hợp biên 8 sai; cài lỗi 1, xem chỉ test max sai.
+
+**Bài tập về nhà:** Unmerge, Reachable Nodes; học sinh khá thêm PolandBall and Gifts, PermuTree (hard).
+
+**Ví dụ trên bảng:** các cỡ `2 2 2 2 2 5`: các phần $2, 4, 4$ rồi $5$; các hàng $\{0, 2\}$, $\{0, 2, 4, 6\}$, $\{0, 2, \dots, 10\}$, rồi $+5$; output `010111111110101`.
+
+**Câu hỏi gợi mở:** "Vì sao `reach |= reach << s` không dùng món hai lần?" "Vì sao không thể có 1000 cỡ thành phần khác nhau khi $n = 10^5$?" "Vì sao phần cuối phải là phần còn lại?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (thiếu một bit, không thấy trên test nhỏ), 2 (chiều dịch), 3 (bit 0), 4 (tách không có phần dư), 5 (cỡ của đỉnh không phải gốc), 6 (không gộp khi $n = 10^6$).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CSES 1706 School Excursion](https://cses.fi/problemset/task/1706/): đề, giới hạn và test mẫu đã kiểm tra ngày 2026-12-03; [Money Sums](https://cses.fi/problemset/task/1745/), [Reachable Nodes](https://cses.fi/problemset/task/2138/), [Reachability Queries](https://cses.fi/problemset/task/2143/), [Corner Subgrid Count](https://cses.fi/problemset/task/2137/) kiểm tra cùng ngày.
+- [USACO Guide: Bitsets](https://usaco.guide/plat/bitsets): School Excursion với `bitset<100001>` và mỗi thành phần một phép dịch (khoảng 0,3 giây ở đó, kèm một lời giải nhanh hơn để làm thử thách), bộ nhớ của $n$ bitset, `_Find_first` / `_Find_next`; kiểm tra ngày 2026-12-03.
+- [VNOI Wiki: Quy hoạch động cái túi, phần 1](https://wiki.vnoi.info/algo/dp/dp-knapsack-1): tổng tập con với `bitset<2'000'001>`, tối ưu đẩy cặp với cận $2\sqrt{S}$, và PolandBall and Gifts trong $O(n + k\sqrt n / 64)$; bài viết dẫn bài hướng dẫn trên Codeforces của errorgorn, *Knapsack, Subset Sum and the (max, +) Convolution* (2022).
+- A. Laaksonen, [*Competitive Programmer's Handbook*](https://cses.fi/book/book.pdf) (tối ưu bằng bit, được USACO Guide dẫn) và *Guide to Competitive Programming* (Springer, bản mở rộng).
+- L. Allison và T. I. Dix, *A bit-string longest-common-subsequence algorithm*, Information Processing Letters 23 (1986); H. Hyyrö, *Bit-parallel LCS-length computation revisited* (2004): phép cập nhật hàng LCS.
+- [cppreference: std::bitset](https://en.cppreference.com/w/cpp/utility/bitset): các thao tác chuẩn; `_Find_first` / `_Find_next` là phần mở rộng của GCC, có trong tài liệu libstdc++.
+
+**Tài liệu trong repo:**
+
+- Template: [bitset-reachability-shift.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/bitset-reachability-shift.cpp) và test `bitset-reachability-shift.test.cpp`; chỉ để đọc ở đây: [lcs-bit-parallel.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lcs-bit-parallel.cpp)
+- [Ghi chú School Excursion](../../../practice/ladders/dp/bit-parallelism/schoolexcursion/), [Lộ trình luyện Song song bit / Bitset](../../../practice/ladders/dp/bit-parallelism/)
+- [Hot sheet Song song bit](../../../notebook/bit-parallelism-hot-sheet/), [Bảng tóm tắt QHĐ](../../../notebook/dp-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Gióng hàng dãy](../sequence-alignment-lcs-edit-distance/) cho LCS song song bit, rồi [Sắp xếp tô-pô và thành phần liên thông mạnh](../../graphs/scc-toposort/) cho bao đóng trên đồ thị tổng quát, và [FFT / NTT](../../math/fft-ntt/) khi cần đếm các tổng tập con.

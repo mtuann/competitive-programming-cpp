@@ -2,67 +2,45 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2088/
 // Topic: interval DP, Knuth optimization, prefix sums
-// Idea: dp[l][r] = min(dp[l][k] + dp[k+1][r] + sum(l, r)). The extra interval
-// cost does not depend on the split point, so after prefix sums we can apply
-// Knuth optimization and search k only in [opt[l][r-1], opt[l+1][r]].
+// Idea: dp[l][r] = min over l <= k < r of dp[l][k] + dp[k+1][r] + sum(l, r) (the first cut of [l, r] at k costs
+//   the sum). sum(l, r) satisfies the quadrangle inequality (with equality) and grows with the interval, so the
+//   largest best split is monotone: search k only in [opt[l][r-1], opt[l+1][r]]. O(n^2) time.
+// Convention: a[1..n], S[0] = 0, sum(l, r) = S[r] - S[l-1], closed intervals [l, r].
+// Memory: two 5001 x 5001 tables (8-byte dp + 4-byte opt) = about 300 MB < 512 MB.
 
 #include <algorithm>
+#include <climits>
 #include <iostream>
-#include <limits>
 #include <vector>
 
 using namespace std;
 
-constexpr long long INF64 = numeric_limits<long long>::max() / 4;
-
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n;
     cin >> n;
-    vector<long long> a(n);
-    for (long long& x : a) {
+    vector<long long> S(n + 1, 0);
+    for (int i = 1; i <= n; ++i) {
+        long long x;
         cin >> x;
+        S[i] = S[i - 1] + x;
     }
-
-    if (n == 1) {
-        cout << 0 << '\n';
-        return 0;
-    }
-
-    vector<long long> pref(n + 1, 0);
-    for (int i = 0; i < n; ++i) {
-        pref[i + 1] = pref[i] + a[i];
-    }
-
-    auto cost = [&](int l, int r) -> long long {
-        return pref[r + 1] - pref[l];
-    };
-
-    vector<vector<long long>> dp(n, vector<long long>(n, 0));
-    vector<vector<int>> opt(n, vector<int>(n, 0));
-    for (int i = 0; i < n; ++i) {
-        opt[i][i] = i;
-    }
-
+    vector<vector<long long>> dp(n + 1, vector<long long>(n + 1, 0));
+    vector<vector<int>> opt(n + 1, vector<int>(n + 1, 0));
+    for (int i = 1; i <= n; ++i) opt[i][i] = i;
     for (int len = 2; len <= n; ++len) {
-        for (int l = 0; l + len - 1 < n; ++l) {
+        for (int l = 1; l + len - 1 <= n; ++l) {
             int r = l + len - 1;
-            dp[l][r] = INF64;
-            int start = opt[l][r - 1];
-            int end = min(r - 1, opt[l + 1][r]);
-            long long extra = cost(l, r);
-            for (int k = start; k <= end; ++k) {
-                long long cand = dp[l][k] + dp[k + 1][r] + extra;
-                if (cand <= dp[l][r]) {
-                    dp[l][r] = cand;
-                    opt[l][r] = k;
-                }
+            int lo = opt[l][r - 1], hi = min(opt[l + 1][r], r - 1);
+            long long w = S[r] - S[l - 1];
+            dp[l][r] = LLONG_MAX;
+            for (int k = lo; k <= hi; ++k) {
+                long long cand = dp[l][k] + dp[k + 1][r] + w;
+                if (cand <= dp[l][r]) dp[l][r] = cand, opt[l][r] = k;
             }
         }
     }
-
-    cout << dp[0][n - 1] << '\n';
+    cout << dp[1][n] << '\n';
     return 0;
 }

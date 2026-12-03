@@ -1,0 +1,740 @@
+---
+title: "Open-Groups DP"
+description: "Count or optimise divisions into groups whose cost is max − min: sort, scan, keep only the number of groups still open, and let every open group pay each gap between consecutive values. Coding Company, then the connected-components insertion DP (Kangaroo, Skyscraper, Ant Man)."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/dp/foundations
+  - topics/foundations/patterns/sorting
+related:
+  - topics/dp/knapsack-family
+  - topics/dp/interval-dp
+  - topics/combinatorics/special-counting-sequences
+  - topics/math/modular-arithmetic
+templates:
+  - templates/dp/open-groups-dp.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3d; the roadmap left 'page or section' open: a page, because the technique has its own motivating problem, template, proof, kit and ladder, and the connected-components insertion DP is a family of its own). Motivating problem CSES 1665 Coding Company, statement, limits (1 s, 512 MB) and sample read on cses.fi 2026-12-03; solved in full (new solution + kit + ladder note practice/ladders/dp/open-groups-dp/codingcompany; data/cses-index.json maps it to dp/foundations with this gap, no note existed before, so the mapping should move to dp/open-groups-dp). New template templates/dp/open-groups-dp.cpp (count_by_cost: ways for every exact cost 0..X) with open-groups-dp.test.cpp (every exact cost against all divisions, Bell(9) check). Proofs: cost decomposition (max − min = sum of the gaps a group is open across), bijection between divisions and choice sequences (open groups are distinguishable, so join / close multiply by j), monotone cost and the cut at X, counterexample 'no sort' (2 0 / 1 0: the team pays −1). Variants: exact cost, other group costs, insertion DP with connected components (Kangaroo solved with kit), components plus gap payments (Skyscraper, recurrence checked against all permutations in a script), optimisation (Ant Man, sketch), patterns of < and > (EDPC T), Variant Chooser. Figure plan: overview yes (one division of 1 2 4 4 7 9 with teams as brackets and the gap payments, ArrayPointersView), step figures 5 (dp-table frames of the visualizer on the sample), visualizer yes (OpenGroupsViz, dp-table engine, runs count_by_cost's lines, opens on the sample), counterexample figure yes; every printed number asserted in viz/open-groups-dp/open-groups.test.ts. Kits: codingcompany (8 edge cases, 4 max shapes; brute = every division by restricted growth strings, n <= 10), kangaroo (7 edge cases, 3 max shapes; brute = every permutation, N <= 9). Injected bugs: 'pay the gap once, not once per open team' caught by codingcompany edge 6; 'new piece in any of j gaps' (ignoring the fixed ends) caught by kangaroo edge 5. VNOJ: no problem of this pattern in data/vnoj-index.json. Open questions: Codeforces statements (626F, 704B, 1515E) could not be re-read (Codeforces refuses automated fetches); their one-line summaries are from the well-known statements, ratings from the Codeforces API; the Kangaroo and Skyscraper statements are PDFs on oj.uz (limits read on oj.uz: Kangaroo 2 s, 512 MiB); please confirm the summaries and tiers."
+---
+
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import OpenGroupsViz from '~/components/viz/open-groups-dp/OpenGroupsViz.svelte';
+import { EXAMPLE, messages, stepsFor, tableLegend } from '~/components/viz/open-groups-dp/open-groups';
+import { overviewFrame, unsortedFrame, workedSteps } from '~/components/viz/open-groups-dp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const steps = stepsFor(EXAMPLE.t, EXAMPLE.X, 'en');
+export const S = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+You split items into groups, and a group costs **max − min** of its values. Remembering every group's minimum is hopeless. The
+trick: sort the values, scan them once, and remember only **how many groups are still open**. Between two consecutive values every open
+group pays the gap, and those payments add up to exactly max − min. The cost becomes a small number that only grows, and the state
+becomes (open groups, cost so far).
+
+## At A Glance
+
+- **Use when:** items are split into groups (teams, segments, pieces of a route) and the cost of a group is the **range** of its values
+  (max − min), or the cost is a sum of $|x - y|$ over neighbours; you count the divisions or optimise the total; $n$ is small (about
+  100 to 2000) and the total cost has a small bound. Statement phrases: "the penalty of a team is the difference between the best and
+  the worst", "number of ways to divide ... with total at most $x$, modulo $10^9 + 7$", "imbalance", "sum of differences".
+- **Do not use when:**
+  - the groups must be **contiguous in the input order** (segments of an array): that is a partition DP over prefixes
+    ([DP Foundations](../foundations/)), often with [Divide And Conquer DP](../divide-and-conquer-dp/) or
+    [Knuth Optimization](../knuth-optimization/);
+  - the cost of a group is not additive over the gaps it spans (for example $(\max - \min)^2$ or a product): the decomposition below
+    fails, look for another state;
+  - you only need the **minimum** total range with no other constraint: sort and use singletons (cost 0) or a greedy; no DP is needed;
+  - $n$ is in the hundreds of thousands: an $O(n^2 X)$ table is too large, the problem wants a greedy or a formula.
+- **Key idea:** for a group with sorted minimum at index $a$ and maximum at index $b$, $\max - \min = \sum_{i=a+1}^{b} (t_i - t_{i-1})$.
+  So scanning sorted values, each gap is paid once by **every group open across it**, and the state needs only that count.
+- **Complexity:** $O(n^2 X)$ time and $O(nX)$ memory with two rolling layers ($n = 100$, $X = 5000$: $5 \cdot 10^7$ steps, 8.2 MB)
+  ([numbers](#how-far-it-scales)).
+- **Template:** [open-groups-dp.cpp](#the-template): `count_by_cost(t, X)` returns the number of divisions for every exact total cost
+  $0..X$. **Convention:** values in a 0-based `vector`, sorted inside; the table `f[j][c]` is indexed by the number of open groups
+  $j$ and the cost $c = 0..X$ itself. Stress-tested.
+- **Main trap:** paying the gap once per step instead of once **per open group** ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. rewrite a "max − min" cost as gap payments and prove the rewriting;
+  2. design the open-groups state and its four transitions, and prove it counts every division once;
+  3. code and stress-test Coding Company;
+  4. (Going Deeper) count permutations with the connected-components insertion DP (Kangaroo) and combine it with gap payments
+     (Skyscraper).
+
+## Before You Start
+
+- **DP design** ([DP Foundations](../foundations/)): a state that keeps exactly what the future needs, one transition per last
+  decision, and a counting DP that counts each object once.
+- **Sorting** ([Sorting](../../foundations/patterns/sorting/)): after sorting, $t_0 \le t_1 \le \dots \le t_{n-1}$; equal values are
+  still different items.
+- **Counting modulo a prime** ([Modular Arithmetic](../../math/modular-arithmetic/)): reduce after every product;
+  $(10^9 + 6) \cdot 101$ fits in `long long`, not in `int`.
+- **A cost dimension** ([Knapsack Family](../knapsack-family/)): a DP indexed by "total so far" up to a bound $X$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In how many ways can 3 different people be split into groups (any sizes)?
+2. Sorted values `1 4 6`. Write $6 - 1$ as a sum of consecutive gaps.
+3. `f` has 101 rows and 5001 columns of `long long`. How many bytes are two such layers?
+
+<Hint title="Answers">
+1. 5: all alone; three ways to make one pair; all together (the Bell number $B_3$,
+   [Special Counting Sequences](../../combinatorics/special-counting-sequences/)).
+2. $(4 - 1) + (6 - 4) = 3 + 2 = 5$.
+3. $2 \cdot 101 \cdot 5001 \cdot 8 = 8\,080\,808$ bytes, about 8 MB ([Knapsack Family](../knapsack-family/) does the same count).
+</Hint>
+
+**Key terms**
+
+- **group** (team): a set of items; every item is in exactly one group.
+- **range** of a group: $\max - \min$ of its values (the penalty in the motivating problem).
+- **gap:** the difference $t_i - t_{i-1}$ between two consecutive sorted values.
+- **open group:** a group whose minimum has been scanned but whose maximum has not.
+- **state** (DP state): here $(j, c)$ = (number of open groups, cost paid so far) after a prefix of the sorted values.
+- **transition:** what one item does: stay alone, open a group, join a group, close a group.
+- **connected component** (Going Deeper): a piece of the final permutation built so far in the insertion DP.
+
+## Motivating Problem: Coding Company
+
+> Your company has $n$ coders, and each has a skill level between 0 and 100. Divide the coders into teams. The penalty of a team is
+> the skill difference between its best and its worst coder. In how many ways can you divide the coders into teams so that the sum of
+> the penalties is at most $x$? Print the number modulo $10^9 + 7$. Constraints: $1 \le n \le 100$, $0 \le x \le 5000$,
+> $0 \le t_i \le 100$. Time limit 1 s, memory 512 MB.
+
+This is CSES 1665 [Coding Company](https://cses.fi/problemset/task/1665) (statement read on cses.fi 2026-12-03). Coders are people:
+two coders with the same skill are still different, so `{A, B} {C}` and `{A, C} {B}` are different divisions even if B and C have
+equal skills.
+
+**Input:** `n x`, then $t_1 \dots t_n$. **Output:** the number of divisions with total penalty $\le x$, modulo $10^9 + 7$.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3 2`<br />`2 5 3` | `3` |
+
+By hand: the 5 divisions of three coders have penalties `{2}{5}{3}` 0, `{2,3}{5}` 1, `{2}{3,5}` 2, `{2,5}{3}` 3 and `{2,3,5}` 3. Three
+of them have penalty $\le 2$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Sort the skills: $t_0 \le t_1 \le \dots \le t_{n-1}$ (0-based; ties in any fixed order). A division is a set of groups; its cost is
+$\sum_G (\max G - \min G)$. $X$ is the limit ($x$ in the statement). $g_i = t_i - t_{i-1} \ge 0$ is the gap before item $i$.
+
+### Brute Force
+
+Try every division. Their number is the Bell number $B_n$: $B_{10} = 115\,975$, $B_{20} \approx 5.2 \cdot 10^{13}$,
+$B_{100} \approx 4.8 \cdot 10^{115}$. Only $n \le 10$ or so is possible.
+
+A first DP attempt scans the sorted items and keeps the open groups. But the cost of a group is known only when it closes, and it needs
+the group's **minimum**: the state would be the multiset of minima of the open groups, up to 50 values out of 101. Still exponential.
+
+### The Observation: Pay The Gaps As You Go
+
+A group with minimum at sorted index $a$ and maximum at index $b$ has
+
+$$
+\max - \min = t_b - t_a = \sum_{i=a+1}^{b} g_i .
+$$
+
+It is **open across** gap $i$ exactly when $a < i \le b$. Summing over the groups, the total cost is $\sum_i g_i \cdot \text{open}_i$,
+where $\text{open}_i$ is the number of groups open just before item $i$. So the DP does not need the minima: before item $i$, every open
+group pays $g_i$, i.e. the cost grows by $g_i \cdot j$ when $j$ groups are open.
+
+<ArrayPointersView frame={overviewFrame('en')} lang="en" />
+
+What to notice: three teams A = `{1, 4, 7}`, B = `{2, 4}`, C = `{9}` with ranges 6, 2, 0. Read the gaps left to right: the row
+"teams open after it" says how many brackets cross each gap, and `open × gap` gives `1 4 0 3 0`, which sums to $8 = 6 + 2 + 0$. No
+gap payment needs to know which team is which.
+
+The state is now $f[j][c]$ = number of ways to place the first $i$ items with $j$ groups open and cost $c$ paid so far. Item $i$ first
+pays the gap ($c \mathrel{+}= g_i \cdot j$), then does one of four things:
+
+| item $i$ is | new $j$ | ways |
+| --- | --- | --- |
+| alone (its own min and max) | $j$ | 1 |
+| the min of a new group that stays open | $j + 1$ | 1 |
+| inside one open group, which stays open | $j$ | $j$ (which group) |
+| the max of one open group, which closes | $j - 1$ | $j$ (which group) |
+
+The answer is $\sum_{c \le X} f[0][c]$ after the last item. Since gaps are $\ge 0$ after sorting, the cost never decreases: a state
+with $c > X$ can be thrown away at once. That is what keeps the cost dimension at $X + 1$ columns.
+
+### How Far It Scales
+
+| $n$ | divisions $B_n$ | DP $n^2 X$ ($X = 5000$) | fits in 1 s |
+| --- | --- | --- | --- |
+| 10 | $1.2 \cdot 10^5$ | $5 \cdot 10^5$ | both |
+| 20 | $5.2 \cdot 10^{13}$ | $2 \cdot 10^6$ | DP only |
+| 100 | $4.8 \cdot 10^{115}$ | $5 \cdot 10^7$ | DP only |
+
+Each DP step is four multiply-adds modulo $10^9 + 7$; many cells are 0 and skipped, and the loop on $j$ stops at $i$. At $n = 100$,
+$X = 5000$ the solution runs in about 0.01 s (Apple M4, `-O2`).
+
+**Memory at the real limits:** two layers of $(n + 2) \times (X + 1)$ `long long` = $2 \cdot 102 \cdot 5001 \cdot 8 = 8\,161\,632$ bytes
+≈ 8.2 MB, far below 512 MB. A full 3D table over $i$ would be 100 times more, 816 MB: keep only two layers.
+
+**A bound on the cost:** a group of size $\ge 2$ costs at most $100$, and there are at most $\lfloor n/2 \rfloor = 50$ such groups, so
+no division costs more than $5000$. When $X$ is larger than that bound, cap it: the answer is then $B_n \bmod (10^9 + 7)$.
+
+## Worked Example, Step By Step
+
+The sample: skills `2 5 3`, sorted `2 3 5`, $X = 2$. Rows are $j$ (open teams), columns $c$ (penalty paid so far), a dot is 0. The
+figures are frames of the [visualizer](#guided-exercise), which runs the template's `count_by_cost`.
+
+**Coder with skill 2 (the first).**
+
+<DpTableFigure steps={steps} at={S.first} messages={messages} legend={tableLegend('en')} lang="en" />
+
+What to notice: there is no gap yet. The coder is alone (row 0) or opens a team (row 1): one way each.
+
+**Gap 1 (skill 2 → 3).**
+
+<DpTableFigure steps={steps} at={S.gaps[0]} messages={messages} legend={tableLegend('en')} lang="en" />
+
+What to notice: row 0 stays, row 1 moves one column right: the open team `{2, ...}` has paid 1.
+
+**Coder with skill 3.**
+
+<DpTableFigure steps={steps} at={S.places[0]} messages={messages} legend={tableLegend('en')} lang="en" />
+
+What to notice: cell $(1, 1)$ holds 2: from $(1, 1)$ the coder joins the open team and keeps it open (1 way), or stays alone while the
+team stays open (1 way). Cell $(0, 1)$ is `{2, 3}` closed with penalty 1; cell $(2, 1)$ has two teams open.
+
+**Gap 2 (skill 3 → 5).**
+
+<DpTableFigure steps={steps} at={S.gaps[1]} messages={messages} legend={tableLegend('en')} lang="en" />
+
+What to notice: row 1 moves by 2 and row 2 by 4. Only $(1, 0) \to (1, 2)$ survives; three ways pass $X = 2$ and are dropped for good,
+because a penalty can only grow.
+
+**The answer.**
+
+<DpTableFigure steps={steps} at={S.answer} messages={messages} legend={tableLegend('en')} lang="en" />
+
+What to notice: row 0 holds `1 1 1`: penalty 0 (`{2}{3}{5}`), 1 (`{2,3}{5}`), 2 (`{2}{3,5}`). The sum 3 is the sample answer. The
+two divisions with penalty 3 were the dropped ways.
+
+## Guided Exercise
+
+The visualizer runs `count_by_cost` and opens on the sample. Type up to 6 skills (0..9) and a limit $X \le 7$.
+
+1. Enter `2 5 3` with $X = 3$. Predict row 0 at the end before stepping.
+2. Enter `4 4 4` with $X = 0$. Every gap is 0. What is the answer, and which number is it?
+3. Enter `0 9` with $X = 7$. Which ways survive the gap 9?
+4. Enter `1 2 3` with $X = 2$. How many ways are dropped at the second gap?
+5. Find an input of 4 skills where row 2 holds a non-zero cell after the second coder and still contributes to the answer.
+
+<OpenGroupsViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`1 1 1 2`: penalty 3 is now allowed, and both `{2,5}{3}` and `{2,3,5}` cost 3. The answer is 5, all divisions.
+</Hint>
+
+<Hint title="Check 2">
+5: every division costs 0, so the answer is the Bell number $B_3 = 5$.
+</Hint>
+
+<Hint title="Check 3">
+Only the way with no open team (row 0, both coders alone): the open team would pay 9 > 7. Answer 1.
+</Hint>
+
+<Hint title="Check 4">
+One way. Before the second gap the layer is $(0,0) = 1$, $(0,1) = 1$, $(1,0) = 1$, $(1,1) = 2$, $(2,1) = 1$; the gap 1 moves row 2 by 2,
+so $(2,1) \to (2,3)$ is dropped. That way had two teams open with one coder left, so it could never have finished anyway. The answer
+is 5: every division of `1 2 3` costs at most 2.
+</Hint>
+
+<Hint title="Check 5">
+For example `0 0 1 1` with $X = 2$: after the two 0s, $(2, 0) = 1$ (both opened their own team); both teams pay 1 and are closed by
+the two 1s, giving `{0,1}{0,1}` twice (two ways to match them) with penalty 2.
+</Hint>
+
+## Why It Works
+
+**Lemma 1 (gap decomposition).** For sorted $t$ and any division,
+
+$$
+\sum_G (\max G - \min G) = \sum_{i \ge 1} g_i \cdot \text{open}_i ,
+$$
+
+where $\text{open}_i$ counts the groups whose minimum index is $< i$ and whose maximum index is $\ge i$.
+
+*Proof.* For one group with min index $a$ and max index $b$, $t_b - t_a$ telescopes into the sum of $g_i$ over $a < i \le b$, and $i$
+is in this range exactly when the group is open across gap $i$. Sum over groups and swap the two sums. ∎ (This needs $a$ to be the index of the
+minimum: true only in sorted order, see the [counterexample](#counterexample-skip-the-sort).)
+
+**Lemma 2 (one path per division).** Fix the sorted order. Every division is produced by exactly one sequence of choices.
+
+*Proof.* Given a division, the choice of item $i$ is forced: alone if its group is `{i}`; "open" if $i$ is the first item of its group
+(in sorted order) but not the last; "close" if it is the last but not the first; "join" otherwise. For join and close the group is
+forced too, and the open groups are **different sets of items**, so choosing group 1 or group 2 of the $j$ open ones gives different
+divisions: the factor $j$ counts distinct objects, never the same one twice. Conversely, any sequence of choices that ends with
+$j = 0$ closes every group and builds a valid division. ∎
+
+**Invariant.** After the first $i$ items, $f[j][c]$ is the number of ways to assign them such that exactly $j$ groups are open and the
+gaps paid so far sum to $c$.
+
+*Proof by induction on $i$.* Initially only $f[0][0] = 1$. The gap step adds $g_i \cdot j$ to the paid cost of every way with $j$ open
+groups, which by Lemma 1 is the part of the final cost that falls on gap $i$. The four transitions are the four forced choices of
+Lemma 2 with their multiplicities. ∎
+
+**Theorem.** $\sum_{c \le X} f[0][c]$ after all $n$ items is the number of divisions with total cost $\le X$.
+
+*Proof.* At the end every group is closed ($j = 0$) and, by Lemma 1, $c$ is the total cost. Dropping states with $c > X$ early loses
+nothing: gaps are $\ge 0$, so $c$ never decreases afterwards. ∎
+
+### Counterexample: Skip The Sort
+
+Without sorting, "first item of the group" is not its minimum, and the gaps can be negative. Smallest failing input: `2 0` /
+`1 0` (two coders, skills 1 and 0, $X = 0$). The scan pays $0 - 1 = -1$ for the team `{1, 0}`, so it counts it as cost $\le 0$:
+the program prints 2, the answer is 1. On the sample order:
+
+<ArrayPointersView frame={unsortedFrame('en')} lang="en" />
+
+What to notice: in input order `2 5 3` the team of all three pays $+3$ and then $-2$: the gaps add up to $3 - 2 = 1$ (last minus first
+in input order), not the real range 3. Both conditions of Lemma 1 matter: the first and last scanned items must be the min and the max,
+and the gaps must be $\ge 0$ for the cut at $X$ to be safe.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/open-groups-dp.cpp" mark="27,31-47" />
+
+- **Line 27:** sort first; the whole proof depends on it.
+- **Line 31:** one way to have placed nothing.
+- **Lines 33–39:** the gap before item $i$; every open group pays it (`gap * j`), and a cost above $X$ is dropped. `1LL` keeps
+  `gap * j` in `long long` (it is at most $100 \cdot 100$ here, but other problems have larger values).
+- **Lines 41–43:** the four transitions; "alone" and "join and stay" both keep $j$, together $1 + j$ ways. Products are below
+  $10^9 \cdot 102$: `long long`, then `% MOD`.
+- **Line 35:** at most $i$ groups can be open after $i$ items, so the loop on $j$ stops at $i$; rows go up to $n + 1$ so that `j + 1`
+  never leaves the table.
+- **Line 47:** row 0 is "every group closed"; `ways[c]` is the number of divisions with cost exactly $c$.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/open-groups-dp/codingcompany.cpp" mark="24,29,34-39,44" />
+
+- **Line 24:** sort the skills (input order is arbitrary).
+- **Lines 29, 34–39:** the template's loop with $X = x$.
+- **Line 44:** the answer is the sum of row 0 over all costs $\le x$, reduced at the end.
+
+## Common Mistakes
+
+Mistakes of the variants (insertion DP, gap payments in permutations) are written next to each variant in [Going Deeper](#going-deeper).
+
+**1. Paying the gap once instead of once per open group.**
+
+```cpp
+long long nc = c + (j ? gap : 0);   // WRONG: all j open groups pay
+```
+
+Test: `4 1` / `0 0 1 1`. Correct 13; this prints 15 (two teams open across the gap 1 pay only 1 in total, so `{0,1}{0,1}` is counted
+with penalty 1).
+
+**2. Not sorting.** Test: `2 0` / `1 0`. Correct 1; without the sort the team `{1, 0}` pays $-1$ and the program prints 2 (in C++ a
+negative `nc` is also an out-of-range index). See the [counterexample](#counterexample-skip-the-sort).
+
+**3. Treating the open groups as identical** (join and close counted once, not $j$ times).
+
+```cpp
+g[j][nc] += v * (j ? 2 : 1);           // WRONG: "join" is one way whichever group
+if (j) g[j - 1][nc] += v;              // WRONG: "close" is one way
+```
+
+Test: `4 0` / `0 0 0 0`. Correct $B_4 = 15$; this prints 14: `{0a, 0c}{0b, 0d}` and `{0a, 0d}{0b, 0c}` are different divisions,
+and they differ only in which open team the third coder joins.
+
+**4. Summing every row at the end.** Rows $j > 0$ still have open groups, which never got a maximum. Test: the sample `3 2` /
+`2 5 3`. Correct 3; summing all rows prints 8.
+
+**5. `int` products.** `v * (j + 1)` with `v` up to $10^9 + 6$ and $j$ up to 100 overflows `int`. Test: `100 5000` and 100 equal
+skills: correct $B_{100} \bmod (10^9 + 7) = 193\,120\,002$; with `int` the result is wrong (undefined behaviour). Use `long long`.
+
+## Generate Tests And Compare
+
+The DP is fifteen lines; what breaks it is a missing factor, a missing sort or the wrong final row. The general workflow (the three
+generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Coding Company (motivating) | every division (restricted growth strings), $n \le 10$ | 8 (listed below) |
+| Kangaroo (insertion DP variant) | every permutation, $N \le 9$ | 7 |
+
+<CodeFromFile path="solutions/dp/open-groups-dp/codingcompany.gen.cpp" mark="10-18" />
+
+The marked lines are the edge-case list: $n = 1$, $x = 0$, all skills equal (Bell numbers), $x$ above every penalty, the extreme
+skills 0 and 100 with $x$ just below and exactly at a penalty, the sample, and the largest brute-force case. Small inputs have
+$n \le 8$, skills $0..10$ and $x \le 30$, so the limit cuts often. Max inputs have $n = 100$: random skills with $x = 5000$ (the full
+table; the answer is then $B_{100}$ mod $p$, since no division costs more than 5000), random skills with a random $x$, skills
+$0, 1, \dots, 99$ with $x = 1000$, and 0/100 alternating with $x = 4999$.
+
+<CodeFromFile path="solutions/dp/open-groups-dp/codingcompany.brute.cpp" />
+
+The brute force lets coder $i$ join any team used so far or start a new one, and adds max − min of every team: no sorting, no gaps.
+
+Run: `bash ../../../scripts/stress.sh codingcompany 500` in `solutions/dp/open-groups-dp` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/open-groups-dp --max 3` from the repo root. The template has its own test,
+`templates/dp/open-groups-dp.test.cpp`: for random inputs of up to 8 items it compares `ways[c]` for **every exact cost** $c$ with
+the brute force, and checks $B_9 = 21\,147$ for nine equal values.
+
+**What the kit caught.** With injected bugs: paying the gap once instead of once per open team ([mistake 1](#common-mistakes)) fails
+edge case 6; ignoring the fixed ends in Kangaroo (a new piece may go into any of the $j$ gaps) fails Kangaroo's edge case 5.
+
+**When a test of this technique fails,** print the sorted values and, after each item, the non-zero cells $(j, c)$ of the layer. Compare
+with the brute force's count per exact cost (the template test does that): a wrong count in row 0 at cost 0 points at the
+transitions, a wrong count only at larger costs points at the gap payment.
+
+**Edge-case checklist for open-groups DPs:**
+
+- $n = 1$;
+- limit 0 (only zero-cost divisions);
+- all values equal (every gap 0: the answer is a Bell number);
+- a limit above every possible cost (all divisions);
+- a cost exactly equal to the limit;
+- extreme values (largest range, largest gap times the most open groups);
+- unsorted input with repeated values;
+- answers that wrap around the modulus.
+
+The generators cover every item; "answers that wrap around" only in the max tests.
+
+## Going Deeper
+
+Everything above is the core: the gap decomposition, the open-groups state and its kit. This layer is the reference: other costs and
+other questions on the same state, then the **connected-components insertion DP**, which builds a permutation from pieces in the same
+"open things" spirit (Kangaroo, solved with a kit), its combination with gap payments (Skyscraper), its optimisation form (Ant Man),
+and patterns of `<` and `>`. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Exact Cost, Other Questions On The Same Table
+
+`count_by_cost` already returns the count for **every exact** cost; "at most $X$" is a prefix sum, "exactly $X$" one cell, "between
+$L$ and $R$" a difference. Minimising instead of counting needs no DP at all (singletons cost 0). Adding a **weight per group** (each
+group costs $w + \max - \min$) only changes the multiplier of "alone" and "open": add $w$ to $c$ when a group opens. Codeforces 626F
+*Group Projects* is the same problem with $n \le 200$ and $k \le 1000$ (the limit), times up to 500.
+
+**Pitfall:** a group cost that is not a sum over the gaps it spans, such as $(\max - \min)^2$, does not decompose: $(a + b)^2 \ne a^2 + b^2$.
+Then the state needs each open group's minimum again.
+
+### Insertion DP: Connected Components
+
+**Shape:** count permutations with a local condition on neighbours (every inner element is a peak or a valley, fixed first and last
+elements, ...). Insert the values $1, 2, \dots, n$ in increasing order into a row of **pieces** (connected components): each piece is
+a block of the final permutation whose internal order is already fixed; pieces will be glued together later by larger values. When
+value $i$ arrives, it can
+
+- start a **new piece** (all its future neighbours are larger: it becomes a valley);
+- be **glued to the side** of a piece (one neighbour smaller now, one larger later: neither peak nor valley);
+- **merge** two neighbouring pieces (both neighbours smaller: a peak).
+
+The state is (values inserted, number of pieces), exactly like "number of open groups": a piece has open sides that later values
+fill.
+
+**CEOI 2016 Kangaroo.** $N$ cells in a row; a kangaroo starts in cell $cs$, ends in cell $cf$, visits every cell exactly once, and its
+jumps alternate direction. Count the routes modulo $10^9 + 7$, $N \le 2000$ (oj.uz, 2 s). The route is a permutation $p$ with
+$p_1 = cs$, $p_N = cf$, and every inner element a peak or a valley. Let $dp[i][j]$ = ways after inserting cells $1..i$ with $j$ pieces.
+
+- $i = cs$ or $i = cf$: it is an end of the route. New piece at that end ($dp[i-1][j-1]$) or glued to the end piece ($dp[i-1][j]$).
+- other $i$: a new piece, a future valley, in one of $j - [i > cs] - [i > cf]$ gaps (the outer gap next to an already placed end is
+  closed), or merge two neighbouring pieces of $j + 1$: $j$ ways. Gluing to a side is forbidden.
+
+The answer is $dp[N][1]$. Sample `4 2 3` → 2 (the routes `2 1 4 3` and `2 4 1 3`).
+
+<CodeFromFile path="solutions/dp/open-groups-dp/kangaroo.cpp" mark="26-36" />
+
+**Proof sketch.** Each permutation is produced by one sequence: the pieces after inserting $1..i$ are the maximal blocks of
+$p$ restricted to values $\le i$ that are consecutive in $p$, in their left-to-right order; the role of $i$ (new, glued, merge) and its
+position are forced by $p$. The counts of positions are as above, and the zigzag condition is exactly "no gluing" for inner values.
+The kit checks it against all permutations for $N \le 9$. $O(N^2)$ time and memory (32 MB as a full table; two rows suffice).
+
+**Pitfall:** the factor of a new piece is the number of gaps **between and around** the pieces that are still allowed: $j$ gaps for
+$j - 1$ old pieces, minus the outer gaps next to a fixed end. Forgetting the minus is the injected bug of the kit.
+
+### Components With Gap Payments: Skyscraper
+
+JOI Open 2016 *Skyscraper*: count orderings of $N$ distinct values (about $N \le 100$, values and the limit $L$ about $\le 1000$) such
+that $\sum |a_{p_k} - a_{p_{k+1}}| \le L$. Combine both ideas: insert in sorted order; every piece has **two open sides** except the
+sides that are already the ends of the whole row. With $j$ pieces and $e \in \{0, 1, 2\}$ ends fixed, the gap $g$ before the next value
+is paid by $2j - e$ open sides, so the cost grows by $(2j - e) \cdot g$ and never decreases. Transitions for the new value
+($dp[j][c][e]$ counts):
+
+- new piece inside: $j + 1 - e$ places; new piece at a free end: $2 - e$ places, $e$ grows;
+- glued to a side of a piece: $2j - e$ sides; glued at the outer side of the first or last piece, making it an end: $2 - e$, $e$ grows;
+- merge two neighbouring pieces: $j - 1$ ways.
+
+The answer is $dp[1][c][2]$ summed over $c \le L$ (and 1 for $N = 1$). This recurrence was checked against all permutations of up to 6
+values in a script; the ladder lists the problem with hints.
+
+**Pitfall:** the sides that are ends of the whole row never get a neighbour, so they never pay: $2j - e$, not $2j$.
+
+### Optimising Over Pieces: Ant Man
+
+Codeforces 704B *Ant Man*: $n \le 5000$ chairs on a line, a start and an end chair, every chair visited once; the cost of a jump
+depends on its direction (jumping left costs $x_i - x_j + c_i + b_j$, jumping right $x_j - x_i + d_i + a_j$). Insert the chairs by
+coordinate; each chair's contribution depends only on whether its two route neighbours are to its left (already inserted) or right
+(later), which the insertion step decides (new piece, glued on its left or right side, merge). So $dp[i][j]$ = **minimum** cost
+with $j$ pieces, $O(n^2)$. A greedy insertion with $O(n^2)$ is also known. The ladder gives hints.
+
+**Pitfall:** as in Kangaroo, the start and end chairs have only one neighbour each; once the piece holding the start and the piece
+holding the end are merged into one piece, no other chair can be added, so that merge is allowed only for the last chair.
+
+### Patterns Of Less-Than And Greater-Than
+
+AtCoder EDPC T *Permutation*: count permutations of $1..N$ that follow a given string of `<` and `>` ($N \le 3000$). Here the
+insertion is by **position**, not by value: $dp[i][k]$ = ways for the first $i$ elements where the last one is the $k$-th smallest
+among them. `<` sums $dp[i-1][1..k-1]$, `>` sums $dp[i-1][k..i-1]$, with prefix sums $O(N^2)$. The same counts by number of `<` give
+the Eulerian numbers ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)). Use components when the
+condition is on a value and its neighbours in the final order (peaks, valleys, costs); use relative ranks when it is on consecutive
+positions.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| split into groups, cost $\max - \min$, count / limit on the total | open groups + gap payments (Coding Company) |
+| the same with a fixed cost per group | add $w$ when a group opens |
+| permutation, condition on each value's neighbours (peak / valley / ends fixed) | connected-components insertion, $O(n^2)$ |
+| permutation, sum of $\lvert$ differences $\rvert$ of neighbours with a limit | components + gap payments by open sides (Skyscraper) |
+| route through points with direction-dependent costs, minimise | components with min instead of count (Ant Man) |
+| permutation following a `<` / `>` string | relative-rank DP with prefix sums (EDPC T) |
+
+For situations where this technique is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Cap the limit.** No division of $n$ values in $[0, V]$ costs more than $\lfloor n/2 \rfloor \cdot V$; use
+  $X = \min(X, \lfloor n/2 \rfloor V)$ to bound the table.
+- **Bound the rows.** After $i$ items at most $\min(i, n - i)$ groups can be open and still be closed in time; skipping larger $j$
+  halves the work.
+- **Equal values.** Ties need no care: the gap is 0, nobody pays, and the items stay distinct in the count.
+- **Zero cells.** Skip `f[j][c] == 0` (the template does): most of the table is empty for spread-out values.
+- **Exact cost only.** If one exact cost is asked, the same table with the cut at $X$ works; the answer is one cell.
+- **Many queries for different limits.** Compute once with the largest limit, then prefix sums over row 0.
+
+## Connections And History
+
+- **Knapsack-like cost dimension.** The cost column is the same device as the capacity of
+  [Knapsack Family](../knapsack-family/): a bounded, monotone total turns a hard object into a table index. The gap trick is what
+  makes the total monotone.
+- **Bell numbers.** With all values equal the DP counts every set partition, so it computes $B_n$; the open-groups recurrence is a
+  refinement of the Bell triangle ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)).
+- **Interval DP and contiguous groups.** If groups had to be contiguous in the input, you would cut the array instead
+  ([Interval DP](../interval-dp/), [DP Foundations](../foundations/)); sorting is what turns "any set" into "a scan".
+- **Where it comes from.** The "open and close interval" trick and the "connected component DP" are folklore of olympiad training
+  (Codeforces 626F in 2016, CEOI 2016 Kangaroo, JOI Open 2016 Skyscraper, Codeforces 704B Ant Man). They were popularised by the
+  Codeforces tutorial *Non-trivial DP Tricks and Techniques* (zscoder, 2016), which presents both under those names.
+
+## Check Yourself
+
+1. Skills `1 3 3 6`, team `{1, 3, 6}` and team `{3}`. Write the gap payments and check that they sum to the penalty.
+
+<Hint title="Answer">
+Sorted `1 3 3 6`, gaps 2, 0, 3. Only the first team is open across each of them (its minimum is first, its maximum last; the
+singleton `{3}` opens and closes at once): $1 \cdot 2 + 1 \cdot 0 + 1 \cdot 3 = 5 = 6 - 1$.
+</Hint>
+
+2. Why is "join" multiplied by $j$ but "open" by 1?
+
+<Hint title="Answer">
+Joining picks one of $j$ different open groups, and each choice is a different division. Opening creates a group defined by its
+first item; there is only one way to do it ([Lemma 2](#why-it-works)).
+</Hint>
+
+3. Find the bug: a solution reads the skills, runs the DP, and prints `f[0][x]`.
+
+<Hint title="Answer">
+It prints only the divisions with penalty **exactly** $x$. The question is "at most $x$": sum `f[0][0..x]`. Test: the sample prints 1
+instead of 3.
+</Hint>
+
+4. Is the invariant still valid if skills can be negative (say $-100 \le t_i \le 100$)?
+
+<Hint title="Answer">
+Yes: after sorting, gaps are still $\ge 0$; only differences enter the DP. Shifting all values by 100 changes nothing.
+</Hint>
+
+5. **Which statements fit this technique?** For each, say "open groups" (or the variant), or name the better tool.
+
+   - (a) Split $n \le 200$ students into groups; a group's imbalance is max − min of their times; count splits with total imbalance $\le k$.
+   - (b) Split an array into $k$ contiguous segments minimising the sum of (max − min) of the segments.
+   - (c) Count permutations of $1..n$ where every element is either larger or smaller than both its neighbours, with fixed first and last elements.
+   - (d) Count permutations of $1..n$ following a string of `<` and `>`.
+   - (e) Choose groups of exactly two people minimising the sum of differences.
+
+<Hint title="Answer">
+(a) open groups (Codeforces 626F). (b) trap: contiguous segments, a partition DP over prefixes ([DP Foundations](../foundations/)).
+(c) connected-components insertion (Kangaroo). (d) relative-rank DP with prefix sums (EDPC T). (e) trap: sort and pair neighbours, a
+greedy (the exchange argument is in [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/#greedy-with-regret-k-non-adjacent-items)).
+</Hint>
+
+6. (Going Deeper) In Kangaroo with $N = 3$, $cs = 1$, $cf = 3$, why is the answer 0?
+
+<Hint title="Answer">
+The route must be `1 2 3`, and cell 2 has one smaller and one larger neighbour: neither peak nor valley. In the DP, cell 2 cannot be
+glued, so it starts a second piece ($dp[2][2] = 1$, $dp[2][1] = 0$); cell 3 is an end and joins at most one piece, so
+$dp[3][1] = dp[2][0] + dp[2][1] = 0$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems carry their Codeforces rating. No VNOJ problem is listed: the VNOI Wiki
+index of this repo has no problem of this pattern.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Coding Company', url: 'https://cses.fi/problemset/task/1665', note: 'motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'oj.uz', name: 'CEOI 2016 - Kangaroo', url: 'https://oj.uz/problem/view/CEOI16_kangaroo', note: 'connected-components insertion, solved in the variant' },
+		{ judge: 'AtCoder', name: 'EDPC T - Permutation', url: 'https://atcoder.jp/contests/dp/tasks/dp_t', note: 'patterns of < and >: relative-rank DP with prefix sums (the contrast variant)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '626F - Group Projects', url: 'https://codeforces.com/problemset/problem/626/F', rating: 2400, note: 'the motivating DP with n ≤ 200, k ≤ 1000 (exact cost variant)' },
+		{ judge: 'Codeforces', name: '1515E - Phoenix and Computers', url: 'https://codeforces.com/problemset/problem/1515/E', rating: 2200, note: 'blocks of manual switches: 2^(k−1) orders per block, interleaved by a DP' },
+		{ judge: 'oj.uz', name: 'JOI Open 2016 - Skyscraper', url: 'https://oj.uz/problem/view/JOI16_skyscraper', note: 'components + gap payments by open sides' },
+		{ judge: 'Codeforces', name: '704B - Ant Man', url: 'https://codeforces.com/problemset/problem/704/B', rating: 2500, note: 'components DP with minimum instead of count' },
+	]}
+/>
+
+For *Phoenix and Computers*:
+
+<Hint n={1}>
+The manually switched computers form blocks separated by single automatic computers. Think of the blocks as pieces that grow and
+merge while computers are switched on.
+</Hint>
+
+<Hint n={2}>
+A block of length $k$ can be switched on manually in $2^{k-1}$ orders (each step extends the switched part to the left or the right).
+Count the orders of several blocks with a DP over (computers used, manual switches so far) and multinomial coefficients to interleave
+the blocks.
+</Hint>
+
+For *Skyscraper*:
+
+<Hint n={1}>
+Sort the values. When a piece has a free side, that side will be glued to a larger value later; the gap to the next value is paid by
+every free side.
+</Hint>
+
+<Hint n={2}>
+State (pieces $j$, cost $c$, ends fixed $e$); the gap is paid $2j - e$ times. The transitions are in the
+[variant](#components-with-gap-payments-skyscraper).
+</Hint>
+
+For *Ant Man*:
+
+<Hint n={1}>
+Insert chairs by coordinate. A chair's cost terms depend only on whether its route predecessor and successor are to its left or right.
+</Hint>
+
+<Hint n={2}>
+$dp[i][j]$ = minimum cost with $j$ pieces. A new piece: both neighbours to the right; glue to a piece's front or back: one left,
+one right; merge: both to the left. Handle the start and end chairs like Kangaroo's ends.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Open-groups DP: contest checklist">
+
+**Key takeaways:**
+
+- A group's max − min is the sum of the gaps it is open across: pay each gap once per open group.
+- Sort, scan, state = (open groups, cost so far); four transitions: alone, open, join ($\times j$), close ($\times j$).
+- The cost only grows: drop it above the limit; two layers of memory.
+- Permutations with neighbour conditions: insert values in order into pieces (new, glue, merge).
+
+**Recognition cues:** "difference between the best and the worst", "imbalance", "number of ways to divide", "sum of differences",
+$n \le 100..2000$, a small limit on the total.
+
+**Core to know by heart:**
+
+```cpp
+nc = c + gap * j; if (nc > X) continue;
+g[j][nc] += v * (j + 1); g[j + 1][nc] += v; if (j) g[j - 1][nc] += v * j;
+```
+
+**Before submitting:**
+
+- sort first ([mistake 2](#common-mistakes));
+- pay `gap * j`, not `gap` ([mistake 1](#common-mistakes));
+- join and close are $j$ ways ([mistake 3](#common-mistakes));
+- answer = row 0, summed over $c \le X$ ([mistake 4](#common-mistakes));
+- `long long` products, `% MOD` ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10$ → all divisions; $n \le 100$, $X \le 5000$ → $O(n^2 X)$; insertion DP $n \le 5000$ → $O(n^2)$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand: list the five divisions of `2 5 3`.
+2. (10 min) Why "remember every minimum" explodes; draw the overview figure and let students add up `open × gap`.
+3. (10 min) The four transitions and why join / close are $\times j$ (Lemma 2 with `0 0 0 0`: 15, not 14).
+4. (10 min) Step the visualizer on the sample; stop at the second gap and ask which ways die.
+5. (10 min) Code the solution; run mistakes 1 and 2 on their tiny tests.
+
+**Homework:** Coding Company, Check Yourself 1–4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Insertion DP: Kangaroo on `4 2 3` with pieces drawn as boxes.
+7. (15 min) Skyscraper: why the gap is paid by $2j - e$ open sides.
+8. (15 min) Stress testing: inject mistake 1, watch edge case 6 fail; discuss why random small tests with a cut at $X$ catch it.
+
+**Homework:** Kangaroo, EDPC T; strong students try Group Projects and Skyscraper.
+
+**Board example:** `1 2 4 4 7 9` with teams A B A B A C (the overview), and `4 2 3` for Kangaroo.
+
+**Questions to ask:** "Which team pays the gap from 4 to 7?" (only A: B has closed). "Why can we throw away a cost above $X$ at once?"
+(gaps are $\ge 0$ after sorting).
+
+**Typical mistakes:** Common Mistakes 1–5 (3 is the default intuition of "teams are anonymous"; 2 comes from forgetting why the trick
+works), and in Kangaroo forgetting that ends cannot take a new piece beside them.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CSES 1665 Coding Company](https://cses.fi/problemset/task/1665): statement, limits and sample (read 2026-12-03).
+- zscoder, [Non-trivial DP Tricks and Techniques](https://codeforces.com/blog/entry/47764) (Codeforces, 2016; *Essay / Blog*): the
+  "open and close interval" trick (Group Projects) and "connected component DP" (Kangaroo, Skyscraper, Ant Man) by name.
+- [CEOI 2016 Kangaroo](https://oj.uz/problem/view/CEOI16_kangaroo) and [JOI Open 2016 Skyscraper](https://oj.uz/problem/view/JOI16_skyscraper)
+  (oj.uz; *Practice*).
+- Every recurrence on this page was checked against a brute force: the kits (Coding Company, Kangaroo), the template test, and a
+  script over all permutations for Skyscraper.
+
+**Repo anchors:**
+
+- Template: [open-groups-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/open-groups-dp.cpp)
+- Notes: [Coding Company](../../../practice/ladders/dp/open-groups-dp/codingcompany/);
+  [Open-Groups DP ladder](../../../practice/ladders/dp/open-groups-dp/)
+- Solutions: [kangaroo.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/dp/open-groups-dp/kangaroo.cpp)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Bitmask DP](../bitmask-dp/) (when the groups are few and the items many), then
+[Knuth Optimization](../knuth-optimization/) (when the groups must be contiguous and the DP is a partition of an interval).

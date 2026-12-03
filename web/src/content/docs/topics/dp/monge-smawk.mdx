@@ -1,0 +1,764 @@
+---
+title: "Monge Arrays And SMAWK"
+description: "When the minimum of every row of a matrix moves right as the row index grows: Monge arrays (the 2 x 2 test, closure rules, convex and sum-of-squares costs), totally monotone matrices, row minima by divide and conquer in O(H + W log H) and by SMAWK in O(H + W), min-plus convolution with a convex sequence, (min,+) products, and the common root of divide-and-conquer DP, Knuth's optimization and the convex hull trick."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 105
+prerequisites:
+  - topics/dp/foundations
+  - topics/foundations/recursion-backtracking
+  - topics/foundations/recurrences-master-theorem
+related:
+  - topics/dp/divide-and-conquer-dp
+  - topics/dp/knuth-optimization
+  - topics/dp/cht-li-chao
+  - topics/dp/lagrangian-relaxation
+  - topics/dp/slope-trick
+  - topics/math/matrix-multiplication
+templates:
+  - templates/dp/smawk.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3d; roadmap W2 'dp/monge-smawk' as the theory parent of D&C DP and Knuth, plus the W7 item 'min-plus convolution convex x arbitrary, LARSCH'), pageType technique. Core: Monge definition, the adjacent 2 x 2 test (proved), closure (sums, row/column terms, submatrices, transpose), examples (f(i - j) with f convex, (x_i - y_j)^2 with sorted x, y, sum-of-squares segment costs, max(i, j), -ij), total monotonicity, Monge => TM => leftmost minima non-decreasing (proved), row minima by divide and conquer O(H + W log H) and SMAWK O(H + W) (REDUCE invariant, recursion on odd rows, interpolation, the recurrence; all proved), the band of the motivating problem and how its infinite entries are ordered. Motivating problem Library Checker Min Plus Convolution (Convex and Arbitrary), statement, limits and sample read from yosupo06/library-checker-problems (convolution/min_plus_convolution_convex_arbitrary) on 2026-12-03; 0-based as the judge. Going Deeper: (min,+) product of Monge matrices is Monge (proved) and computed in O(n^2) with SMAWK, convex x convex (merge slopes) and concave x arbitrary, layered DP = D&C DP, Knuth/Yao, CHT as a Monge matrix, the online 1D/1D recurrence (candidate deque O(n log n), LARSCH O(n)), Monge k-link shortest paths and the Aliens trick, row maxima / inverse Monge. The roadmap suggested max-perimeter convex subpolygon as the worked example; the brief asked for a fetchable judge problem, so it is a History item instead. Figure plan: overview yes (the sample's band matrix with the staircase of minima), 2 x 2 test figure, step figures 7 (D&C 2, SMAWK 5), counterexample figure (a non-Monge 3 x 3 where D&C fails), visualizer yes (dp-table engine, viz/monge-smawk/monge.ts runs smawk() and monotone_minima() line by line; vitest checks every printed number and 500 random Monge matrices). Kit: brute O(nm), 11 edge cases (incl. the official hack test and a finite-INF trap found by random search), 5 max shapes; template test: 4000 random Monge and totally monotone matrices with ties, 20 sorted-squares 300 x 300, 3000 convolutions vs the definition. Injected bugs caught: no right-of-band rule (edge 2), left-of-band rule inverted (edge 2), b[j] + INF via by_value (edge 11), REDUCE compares in row 0 (edge 2), REDUCE without the size cap (edge 5); template: D&C wrong half range, interpolation from the last column, <= instead of < in by_value. Note: answers reach 2 * 10^9, which still fits a signed 32-bit int (no overflow trap; long long kept for margin). VNOJ: none found (no VNOI Wiki article on Monge/SMAWK). Open questions: Vietnamese terms (mảng Monge, ma trận đơn điệu toàn phần, cực tiểu hàng, bất đẳng thức tứ giác are this page's choices; glossary entries needed); tier of Kattis Money for Nothing (ICPC WF 2017, Kattis 6.0) set Hard by feel."
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import MongeViz from '~/components/viz/monge-smawk/MongeViz.svelte';
+import { messages, legend } from '~/components/viz/monge-smawk/monge';
+import { smawkFigSteps, dncFigSteps, stepIndex, overview, overviewLegend, mongeTest, mongeTestLegend, counter, counterLegend } from '~/components/viz/monge-smawk/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = smawkFigSteps();
+export const D = dncFigSteps();
+export const F = stepIndex(S, D);
+export const OV = overview('en');
+export const MT = mongeTest('en');
+export const CX = counter('en');
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
+
+Many optimisation problems end in "for every row of a big implicit matrix, find the column of its minimum". When the matrix is
+**Monge** (every 2 × 2 block has the smaller sum on its main diagonal), those minima never move left as the row grows, and all of them
+can be found with far fewer than `H · W` looks: `O(H + W log H)` by divide and conquer, `O(H + W)` by **SMAWK**. Divide-and-conquer DP,
+Knuth's optimization and the convex hull trick are all this one property.
+
+## At A Glance
+
+- **Use when:** the answer is "the minimum over `j` of `A[i][j]` for every `i`" and `A[i][j]` is cheap to evaluate in `O(1)`, and either
+  `A` passes the 2 × 2 test `A[i][j] + A[i+1][j+1] ≤ A[i][j+1] + A[i+1][j]`, or the statement says "convex", "quadrangle inequality",
+  "Monge", "the optimal split never moves left", "min-plus convolution of a convex sequence", "cost `(x_i − y_j)^2` with sorted points",
+  "partition into segments with cost (segment sum)^2", "`opt[i] ≤ opt[i+1]`".
+- **Do not use when:**
+  - the 2 × 2 test fails somewhere (minima jump back and forth): no shortcut, scan the rows or find another structure ([counterexample](#counterexample-a-matrix-that-is-not-monge));
+  - `A[i][j]` costs more than `O(1)` but can be updated when `i` or `j` moves by one: [Divide And Conquer DP](../divide-and-conquer-dp/) with moving pointers (SMAWK jumps around too much);
+  - the entries are lines `m_j x + b_j` with arbitrary slopes and queries: [Convex Hull Trick / Li Chao Tree](../cht-li-chao/);
+  - the DP is over intervals `[l, r]` with a split point: [Knuth Optimization](../knuth-optimization/) (a cousin, below).
+- **Key idea:** if column `k > j` beats column `j` in some row, it also beats it in every lower row (**total monotonicity**, implied by Monge). So
+  solving one row splits the matrix in two (divide and conquer), and a stack can throw away every column that can never win (SMAWK's REDUCE).
+- **Complexity:** divide and conquer $O(H + W \log H)$, SMAWK $O(H + W)$ entry evaluations; $O(H + W)$ memory (about 50 MB peak for the motivating problem at $N = M = 524288$, mostly input and output) ([numbers](#how-far-it-scales)).
+- **Template:** [smawk.cpp](#the-template): `monotone_minima(H, W, select)`, `smawk(H, W, select)`, `by_value(A)`, `min_plus_convex_arbitrary(a, b)`; rows `0..H−1`, columns `0..W−1` (0-based, like the judge), each function returns the **leftmost** minimum column of every row.
+- **Main trap:** using the speed-up on a matrix you have not proved Monge, and padding a staircase or a band with a big finite "infinity" that breaks the property ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. test a cost for the Monge property with the 2 × 2 test and the closure rules, and prove that the row minima are monotone;
+  2. find all row minima by divide and conquer and by SMAWK, by hand and in code;
+  3. solve min-plus convolution with a convex sequence in `O(n + m)` and stress-test it;
+  4. (Going Deeper) multiply Monge matrices in the (min,+) sense, and explain divide-and-conquer DP, Knuth, the convex hull trick, LARSCH and the Aliens trick as uses of one property.
+
+## Before You Start
+
+- **DP with a split point** ([DP Foundations](../foundations/)): `dp[i] = min over j of (something with j and i)` is "the minimum of row `i`" of a matrix whose columns are the choices `j`.
+- **Recursion that halves a range** ([Recursion And Backtracking](../../foundations/recursion-backtracking/)): a function that solves the middle, then calls itself on the left and right halves.
+- **Solving cost recurrences** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): $T(n) = T(n/2) + O(n)$ is $O(n)$; $T(n) = 2T(n/2) + O(n)$ is $O(n \log n)$.
+- **Convexity of a sequence:** `a` is convex when its differences `a[i+1] − a[i]` never decrease (the graph bends upwards, like `i²`).
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Is `a = 3 1 0 3` convex? Is `a = 0 2 3 3` convex?
+2. Solve $T(n) = T(n/2) + cn$ and $T(n) = 2\,T(n/2) + cn$.
+3. Write `dp[i] = min_{0 ≤ j < i} (dp[j] + (i − j)^2)` as "row minima": what are the rows, the columns and the entries?
+
+<Hint title="Answers">
+1. Yes (differences −2, −1, 3 increase); no (differences 2, 1, 0 decrease: that one is concave).
+2. $O(n)$ (the work halves: $cn + cn/2 + \dots \le 2cn$) and $O(n \log n)$ ([Recurrences](../../foundations/recurrences-master-theorem/)).
+3. Row `i`, column `j`, entry `dp[j] + (i − j)^2` for `j < i` and "infinite" for `j ≥ i`. The catch: row `i` needs `dp[j]` of earlier rows, which this page handles in [Online Row Minima](#online-row-minima-larsch-and-the-1d1d-recurrence) ([DP Foundations](../foundations/)).
+</Hint>
+
+**Key terms**
+
+- **row minimum:** for row `i`, the column `j` where `A[i][j]` is smallest; we always take the **leftmost** one when several tie.
+- **Monge array:** a matrix with `A[i][j] + A[i'][j'] ≤ A[i][j'] + A[i'][j]` for all `i < i'`, `j < j'` (main diagonal of every 2 × 2 submatrix ≤ anti-diagonal).
+- **quadrangle inequality:** the same condition written for a cost of intervals: `w(a, c) + w(b, d) ≤ w(a, d) + w(b, c)` for `a ≤ b ≤ c ≤ d`.
+- **totally monotone matrix:** if column `k > j` is strictly better than `j` in some row, it is strictly better in every lower row.
+- **monotone minima:** the leftmost row minima positions never decrease from top to bottom.
+- **SMAWK:** the linear-time row-minima algorithm of Shor, Moran, Aggarwal, Wilber and Klawe (1987): REDUCE the columns, recurse on the odd rows, interpolate the even rows.
+- **min-plus convolution:** `c[k] = min over i + j = k of a[i] + b[j]`, the (min, +) analogue of polynomial multiplication.
+
+## Motivating Problem: Min Plus Convolution (Convex and Arbitrary)
+
+> Given integer sequences $a_0, \dots, a_{N-1}$ and $b_0, \dots, b_{M-1}$, where $a$ is **convex** ($a_{i+1} - a_i \le a_{i+2} - a_{i+1}$),
+> compute $c_0, \dots, c_{N+M-2}$ with $c_k = \min_{i+j=k} (a_i + b_j)$.
+> Limits: $1 \le N, M \le 524288$, $0 \le a_i, b_j \le 10^9$. Time limit 5 s.
+
+This is Library Checker [Min Plus Convolution (Convex and Arbitrary)](https://judge.yosupo.jp/problem/min_plus_convolution_convex_arbitrary).
+Input: `N M`, then the `a_i`, then the `b_j`; output the `c_k` on one line. Indices are 0-based, as in the statement, everywhere on this page.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 5`<br />`3 1 0 3`<br />`5 1 3 3 2` | `8 4 2 1 3 3 2 5` |
+
+By hand: $c_0 = a_0 + b_0 = 3 + 5 = 8$. $c_1 = \min(a_0 + b_1, a_1 + b_0) = \min(4, 6) = 4$. $c_3 = \min(a_0 + b_3, a_1 + b_2, a_2 + b_1, a_3 + b_0) = \min(6, 4, 1, 8) = 1$.
+The last one, $c_7 = a_3 + b_4 = 5$, has only one pair.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Try every pair `(i, j)`: $N \cdot M$ additions, $2.7 \cdot 10^{11}$ at the limits. Far too slow. Nothing in the brute force uses the
+convexity of `a`; the rest of this section shows where convexity enters.
+
+### Row Minima Of A Matrix
+
+Put the candidates in a matrix: row `k` (the output index), column `j` (the index into `b`), entry
+
+$$
+M[k][j] = b_j + a_{k-j} \quad (0 \le k - j < N), \qquad M[k][j] = \infty \text{ otherwise.}
+$$
+
+Then $c_k$ is the minimum of row `k`. The overview figure is this matrix for the sample:
+
+<DpTableFigure state={OV.state} legend={overviewLegend('en')} lang="en" caption={OV.caption} />
+
+What to notice: the green minima form a staircase that only goes right (columns `0, 1, 1, 1, 2, 3, 4, 4`). If we knew in advance that this
+always happens, row `k` could skip every column left of the minimum of row `k − 1`. The rest of this section proves when it happens and turns it into
+algorithms.
+
+### Monge Arrays
+
+A matrix `A` (rows `0..H−1`, columns `0..W−1`) is **Monge** when for all rows $i < i'$ and columns $j < j'$
+
+$$
+A[i][j] + A[i'][j'] \;\le\; A[i][j'] + A[i'][j].
+$$
+
+In words: in every 2 × 2 submatrix (any two rows, any two columns), the main diagonal sum is at most the anti-diagonal sum.
+**It is enough to check adjacent rows and columns** ($i' = i + 1$, $j' = j + 1$): the general inequality is a sum of adjacent ones ([proof](#the-2--2-test-is-enough)).
+That gives an $O(HW)$ test you can run on small cases.
+
+<DpTableFigure state={MT.state} legend={mongeTestLegend('en')} lang="en" caption={MT.caption} />
+
+What to notice: the test compares only four neighbouring entries; this matrix is $A[i][j] = (x_i - y_j)^2 + c_j$ (house at $x_i$, shop at $y_j$ with price $c_j$), and every
+such matrix with sorted $x$ and $y$ passes it.
+
+**Examples worth knowing** (each follows from the definition with two lines of algebra):
+
+- $A[i][j] = f(i - j)$ (or $f(j - i)$, or $f(x_i - y_j)$ with sorted $x$, $y$) for a **convex** $f$: for example $|i - j|$, $(i - j)^2$, $|i - j|^3$. Not $\sqrt{|i - j|}$ (concave).
+- $A[i][j] = -x_i y_j$ with sorted $x$, $y$: the 2 × 2 sum difference is $-(x_{i'} - x_i)(y_{j'} - y_j) \le 0$. Hence $(x_i - y_j)^2 = x_i^2 + y_j^2 - 2x_i y_j$ is Monge.
+- $A[i][j] = \max(i, j)$ is Monge, $\min(i, j)$ is not (it satisfies the reverse inequality: "inverse Monge").
+- **Segment costs.** With prefix sums $S$ of non-negative numbers, the cost of the segment $(k, i]$, $w(k, i) = (S_i - S_k)^2$, is Monge as a matrix in $(i, k)$, $k < i$: the cross term is $-2 S_i S_k$ again. This is the cost of CSES *Subarray Squares* and of most "split into groups" DPs.
+- The motivating matrix: $a_{k-j}$ is $f(k - j)$ with $f = a$ convex, and $b_j$ only depends on the column.
+
+**Closure rules** (each is immediate from the definition): the sum of two Monge matrices is Monge; a non-negative multiple is Monge; adding
+a term that depends only on the row, $f(i)$, or only on the column, $g(j)$, keeps Monge (it adds the same amount to both sides); any submatrix
+(a subset of rows and a subset of columns, order kept) is Monge; the transpose is Monge. With $+\infty$ allowed, Monge still makes sense
+when the finite entries form a staircase or a band (as in the motivating problem); see [The Band](#the-band-of-the-motivating-problem).
+
+### Totally Monotone Matrices
+
+Say that column `k` **beats** column `j < k` in row `i` when $A[i][k] < A[i][j]$ (strictly: ties go to the left). `A` is **totally monotone**
+when beating is inherited downwards: if `k` beats `j` in row `i`, then `k` beats `j` in every row $i' > i$.
+
+- **Monge ⇒ totally monotone.** Subtract the two sides of the Monge inequality: $A[i][j] - A[i][k] \le A[i'][j] - A[i'][k]$. If the left side is $> 0$, so is the right side.
+- **Totally monotone ⇒ the leftmost minima never move left.** If row $i$ had its minimum at $k$ and the lower row $i'$ at $j < k$, then $k$ beats $j$ in row $i$ (it is the leftmost minimum, so strictly smaller than everything to its left), so $k$ beats $j$ in row $i'$, and $j$ is not the minimum of row $i'$. Contradiction.
+
+Total monotonicity is weaker than Monge (pass every row through its own increasing function and you keep it, but lose Monge) and is all the
+algorithms below need. It is also inherited by every submatrix, which is what makes recursion possible.
+
+### Divide And Conquer: O(H + W log H)
+
+Find the minimum of the **middle row** by scanning its candidate columns `lo..hi`; say it is at `best`. Rows above the middle have their
+minima in `lo..best`, rows below in `best..hi`. Recurse on both halves with these narrower ranges. At each depth of the recursion the column
+ranges of the subproblems overlap only at their ends, so one depth costs at most $W + (\text{number of subproblems})$ evaluations; there are
+$\lceil \log_2 (H + 1) \rceil$ depths, hence $O(W \log H + H)$. This is the whole of [Divide And Conquer DP](../divide-and-conquer-dp/).
+
+### SMAWK: O(H + W)
+
+Two observations remove the logarithm:
+
+1. **REDUCE.** When there are more columns than rows, most columns cannot hold any row minimum. Scan the columns left to right with a stack; the
+   column on stack position `t` (counting from 0) is compared in row `t`. If the new column beats the top in that row, the top can never be a
+   leftmost minimum (it loses to the new column from row `t` down, and lost to its left neighbour on the stack above row `t`): pop it. A column is
+   pushed only while the stack has fewer columns than rows. Afterwards at most `H` columns remain, in $O(W)$ comparisons.
+2. **Half the rows, then interpolate.** Solve the odd rows (`1, 3, 5, …`) recursively on the surviving columns. The minimum of an even row lies
+   between the minima of the odd rows above and below it, so all even rows together scan each surviving column about once more.
+
+The cost is $T(H, W) = O(W) + T(H/2, H)$, and after the first REDUCE every call has as many columns as rows: $O(W) + O(H + H/2 + H/4 + \dots) = O(H + W)$.
+[Why It Works](#reduce-removes-only-dead-columns) proves both steps.
+
+### How Far It Scales
+
+For the motivating problem the matrix has $H = N + M - 1$ rows and $W = M$ columns. Counting entry evaluations at $N = M$:
+
+- **brute force:** $N \cdot M$;
+- **divide and conquer:** at most $W \lceil \log_2(H+1) \rceil + H$; at $N = M = 524288$ the template evaluates $1.05 \cdot 10^7$ entries;
+- **SMAWK:** at most about $2(H + W)$; measured $3.1 \cdot 10^6$ at the limits; the solution runs in about 0.3 s including input and output.
+- **Memory** at the limits: `a`, `b` (4.2 MB each as `long long`), `c` (8.4 MB), the answer columns (4.2 MB), SMAWK's row and column lists, which halve at each of the 21 recursion levels (about 25 MB in all), and the output buffer (12 MB): about **50 MB** peak, far below 256 MB. The recursion depth is $\log_2 H \approx 21$.
+
+| N = M | brute force | 1 s? | divide and conquer | 1 s? | SMAWK | 1 s? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 | 10² | yes | 69 | yes | 58 | yes |
+| 10³ | 10⁶ | yes | 1.3·10⁴ | yes | 6·10³ | yes |
+| 10⁵ | 10¹⁰ | no | 2·10⁶ | yes | 6·10⁵ | yes |
+| 524288 | 2.7·10¹¹ | no | 1.2·10⁷ | yes | 3.1·10⁶ | yes |
+
+In practice both fast algorithms pass this problem; SMAWK matters when the matrix is evaluated many times (a (min,+) product of $n \times n$
+Monge matrices costs $O(n^2)$ with SMAWK against $O(n^2 \log n)$) or when a $\log$ factor is already spent elsewhere.
+
+## Worked Example, Step By Step
+
+The matrix of the 2 × 2 figure: five houses at $x = (0, 4, 6, 7, 8)$, eight shops at $y = (0, 1, 3, 5, 6, 7, 8, 9)$ with prices
+$c = (10, 1, 2, 4, 13, 15, 16, 6)$, and $A[i][j] = (x_i - y_j)^2 + c_j$. Row minima: columns `1, 2, 3, 3, 7`, values `2, 3, 5, 8, 7`.
+A full scan compares 5 · 7 = 35 pairs. First divide and conquer, then SMAWK.
+
+### Step 1: Divide And Conquer Solves The Middle Row
+
+<DpTableFigure steps={D} at={F.dncFirst} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: row 2 scans all eight columns and finds column 3; the rows above now only look at columns 0..3 and the rows below at 3..7.
+
+### Step 2: The Lower Half Searches Only Columns 3..7
+
+<DpTableFigure steps={D} at={F.dncRow3} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: row 4 (the middle of rows 3..4) found column 7, and row 3 searched only columns 3..7. Divide and conquer finishes with 20 comparisons.
+
+### Step 3: REDUCE Pops A Column
+
+<DpTableFigure steps={S} at={F.pop0} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: the stack holds column 0, compared in row 0 (its stack position). Column 1 is strictly smaller there (2 < 10), so it is smaller in every row below too, and column 0 is popped for good.
+
+### Step 4: A Full Stack Discards A Column
+
+<DpTableFigure steps={S} at={F.discard6} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: the stack `1, 2, 3, 4, 5` has one column per row. Column 6 ties with column 5 in the last row (16 = 16), so it does not beat it; a column that does not beat the top in the last row beats it in no row, and column 6 is thrown away.
+
+### Step 5: One Column Pops Two
+
+<DpTableFigure steps={S} at={F.push7} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: column 7 beats 5 in row 4 and then 4 in row 3, but not 3 in row 2. REDUCE ends with four columns `1, 2, 3, 7` for five rows, after 9 comparisons.
+
+### Step 6: The Odd Rows Come Back Solved
+
+<DpTableFigure steps={S} at={F.receive0} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: the recursive call on rows 1 and 3 with columns `1, 2, 3, 7` reduced them to `2, 3`, then row 3 alone to `3`; it returns row 1 → column 2 and row 3 → column 3.
+
+### Step 7: Interpolating The Even Rows
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: row 0 looks at columns 1..2, row 2 at 2..3, row 4 at 3..7 (only 3 and 7 survive). SMAWK used 17 comparisons; on large matrices the gap to divide and conquer grows like $\log H$.
+
+## Guided Exercise
+
+The player runs `smawk()` or `monotone_minima()` of the template on $A[i][j] = (x_i - y_j)^2 + c_j$. Edit `x | y | c`, switch the algorithm, or press Random.
+
+<MongeViz client:visible lang="en" />
+
+1. Before playing SMAWK: which columns will REDUCE keep? (Look at the final row minima first.)
+2. Switch to divide and conquer. Which row is solved first, and with how many comparisons?
+3. Change the price of shop 7 from 6 to 30. Predict the new minimum of row 4 and whether column 7 survives REDUCE.
+4. Enter `0 9 | 0 9 | 0 0`. What are the minima, and how many columns does REDUCE keep?
+5. Make the matrix non-Monge with unsorted input, for example `9 0 | 0 9 | 0 0`. The parser refuses it: why must `x` and `y` be sorted?
+
+<Hint title="Check 1">
+`1, 2, 3, 7`: the four distinct minimum columns, plus nothing else. Here REDUCE keeps exactly the columns that are someone's minimum; in general it may keep a few more (at most one per row).
+</Hint>
+
+<Hint title="Check 2">
+Row 2 (the middle of 0..4), scanning all eight columns: 7 comparisons.
+</Hint>
+
+<Hint title="Check 3">
+Row 4 becomes `13, 17, 16, 16, 31` on columns 3..7: minimum column 3 (13). Column 7 (31 in row 4) no longer beats column 5 in row 4, so REDUCE discards it; the minima are `1, 2, 3, 3, 3`.
+</Hint>
+
+<Hint title="Check 4">
+Minima `0, 1` (each house uses the shop in its own place). REDUCE keeps both columns: there are two rows.
+</Hint>
+
+<Hint title="Check 5">
+$-2x_i y_j$ is Monge only when $x$ and $y$ grow in the same direction: with $x = (9, 0)$ the 2 × 2 test gives $81 + 81 > 0 + 0$, the minima go `1, 0` (to the left), and both algorithms would answer wrongly ([counterexample](#counterexample-a-matrix-that-is-not-monge)).
+</Hint>
+
+## Why It Works
+
+Throughout, "`k` beats `j` in row `i`" means $j < k$ and $A[i][k] < A[i][j]$, and the minimum of a row is its leftmost minimum.
+
+### The 2 × 2 Test Is Enough
+
+Write $\Delta(i, j) = A[i][j] + A[i+1][j+1] - A[i][j+1] - A[i+1][j]$. For $i < i'$ and $j < j'$,
+
+$$
+A[i][j] + A[i'][j'] - A[i][j'] - A[i'][j] = \sum_{p=i}^{i'-1} \sum_{q=j}^{j'-1} \Delta(p, q),
+$$
+
+because every inner entry appears once with `+` and once with `−` and cancels (a 2D telescoping sum, like 2D prefix sums). If every
+$\Delta \le 0$, the sum is $\le 0$, which is the Monge inequality for rows $i, i'$ and columns $j, j'$.
+
+### Monge Implies Totally Monotone, Totally Monotone Implies Monotone Minima
+
+Both were shown in [Totally Monotone Matrices](#totally-monotone-matrices); the second statement is the one every algorithm uses, in this form:
+
+**Lemma (monotone minima).** If `A` is totally monotone and $r(i)$ is the leftmost minimum column of row $i$, then $r(0) \le r(1) \le \dots \le r(H-1)$.
+The same holds for every submatrix (rows and columns kept in order), since total monotonicity only talks about 2 × 2 submatrices.
+
+### Divide And Conquer Is Correct And Costs O(H + W log H)
+
+**Invariant:** the call on rows `[top, bot)` with columns `lo..hi` is made only when every row in `[top, bot)` has its minimum in `lo..hi`.
+It holds at the start (`0..W−1`). The middle row finds its true minimum `best` by scanning `lo..hi` (leftmost: `select` is a strict `<`). By the
+lemma, rows above have minima $\le$ `best` and rows below $\ge$ `best`, so both recursive calls keep the invariant.
+
+**Cost:** label the calls by depth. At one depth the ranges `[lo, hi]` of different calls touch only at shared endpoints (the left call ends at `best`,
+the right one starts there), so their lengths sum to at most $W - 1 + (\text{calls at that depth})$. Each call scans `hi − lo` columns. Summed over
+$\lceil \log_2(H+1) \rceil$ depths and $H$ calls in total: at most $W \lceil \log_2(H+1) \rceil + H$ comparisons.
+
+### REDUCE Removes Only Dead Columns
+
+Call a column **dead** if it is not the minimum of any row (of the current subproblem, rows $0..n-1$). Let the stack be $s_0, s_1, \dots, s_{t}$.
+
+**Invariant:** for every stack position $p \ge 1$, column $s_p$ does not beat $s_{p-1}$ in any row $0..p-1$. Consequently $s_p$ is not the minimum of rows $0..p-1$ ($s_{p-1}$, to its left, is at least as good there).
+
+- **Pop.** The new column $c$ beats the top $s_t$ in row $t$. By total monotonicity it beats $s_t$ in rows $t, t+1, \dots$, so $s_t$ is not the minimum of those rows. By the invariant $s_t$ is not the minimum of rows $0..t-1$. So $s_t$ is dead: popping it is safe.
+- **Push.** The loop stopped because the stack is empty or $c$ does not beat the top $s_t$ in row $t$. "Does not beat in row $t$" implies "does not beat in any row above $t$" (contrapositive of total monotonicity), so the invariant holds for $c$ at position $t + 1$.
+- **Discard.** The stack is full ($n$ columns) and $c$ does not beat $s_{n-1}$ in the last row $n-1$; then it beats $s_{n-1}$ in no row, so $s_{n-1}$ (to its left) is at least as good everywhere: $c$ is dead.
+
+Each column is pushed at most once and popped at most once, and every comparison either pops or ends the loop: at most $2W$ comparisons.
+
+### SMAWK Runs In O(H + W)
+
+**Correctness.** Removing dead columns does not change any row minimum. The odd rows form a submatrix, so the recursive call returns their true
+minima. For an even row $i$, the lemma bounds its minimum between the minimum of row $i - 1$ and of row $i + 1$ (or the first and last surviving column at the ends), and
+the scan over that range, keeping the leftmost strict improvement, finds it.
+
+**Cost.** Interpolation moves one pointer `j` over the at most $n$ surviving columns once in total (consecutive even rows share only an endpoint):
+$O(n)$ for $n$ rows. With $T(n, W)$ the cost on $n$ rows and $W$ columns,
+$T(n, W) \le 2W + c\,n + T(\lfloor n/2 \rfloor, n)$, and every call after the first has at most as many columns as rows (twice the rows of its own subproblem), so the total is
+$2W + O(n + n/2 + n/4 + \dots) = O(H + W)$. The recursion depth is $\lceil \log_2 H \rceil + 1$.
+
+### The Band Of The Motivating Problem
+
+The matrix $M[k][j] = b_j + a_{k-j}$ has finite entries only in the band $0 \le k - j < N$. Inside the band, for columns $j < l$ the difference
+$M[k][j] - M[k][l] = (b_j - b_l) + (a_{k-j} - a_{k-l})$ never decreases when $k$ grows: $k - j > k - l$ are two points at fixed distance $l - j$,
+and differences of a convex sequence over a fixed distance grow as the points move right. That is total monotonicity inside the band.
+
+The infinite entries need an **order** that keeps it. The template's `select(k, j, l)` (for $j < l$) says:
+
+- $l > k$ (column $l$ is right of the band in row $k$): `false`, $l$ never beats $j$; this is the region above the band, and moving down eventually makes $l$ valid.
+- $k - j \ge N$ (column $j$ is left of the band): `true`, $l$ always beats $j$; once $j$ has left the band it stays out in lower rows.
+- otherwise both are in the band: compare the values.
+
+As $k$ grows the answer goes `false` → (compare, monotone) → `true` and never back, so the ordered matrix is totally monotone. Every row has a valid
+column, which wins, so the leftmost minimum under this order is the true $c_k$.
+
+### Counterexample: A Matrix That Is Not Monge
+
+<DpTableFigure state={CX.state} legend={counterLegend('en')} lang="en" caption={CX.caption} />
+
+What to notice: one violated 2 × 2 test is enough for the minima to move left (columns `2, 0, 2`), and divide and conquer trusts the middle row and never looks at column 2 for row 0.
+SMAWK fails too: REDUCE pops column 0 because column 1 beats it in row 0 (4 < 5), but row 1 needs column 0, and SMAWK answers row 1 with column 2 (4 instead of 1). Both algorithms are only as good as the property.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/smawk.cpp" mark="28-35,47-51,52-56,57-64,83-87" />
+
+- **Lines 28–35 (divide and conquer):** `select(mid, best, c)` is "column `c` is strictly better than `best` in row `mid`"; the strict comparison keeps the leftmost minimum. The two calls pass `best` to both halves.
+- **Lines 47–51 (REDUCE):** the stack top at position `st.size() − 1` is compared in row `rows[st.size() − 1]`; a column is pushed only while there are fewer columns than rows.
+- **Lines 52–56 (odd rows):** the recursive call gets the odd rows and only the surviving columns; its answers go to positions `1, 3, 5, …`.
+- **Lines 57–64 (even rows):** the pointer `j` never moves back; row `i` scans from where row `i − 2` stopped up to the answer of row `i + 1` (the last surviving column for a final even row).
+- **Lines 83–87 (the band):** the order of the infinite entries from [The Band](#the-band-of-the-motivating-problem). For a plain matrix of values use `by_value(A)`.
+
+Everything works with any `select` that is totally monotone, so the same code serves a matrix of values, a band, or a DP layer. If you need the **rightmost** minimum, use `<=` everywhere (it is also totally monotone for a Monge matrix), but never mix the two.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/monge-smawk/minplusconvolutionconvexarbitrary.cpp" />
+
+Notes: the input has up to $1.05 \cdot 10^6$ numbers and the output $1.05 \cdot 10^6$, so the solution reads with `fread` and writes one buffer.
+Sums reach $2 \cdot 10^9$, which still fits a signed 32-bit `int` (limit $2\,147\,483\,647$), but only just; `long long` costs nothing here.
+The convex sequence is `a` (it indexes the band by `k − j`); if your problem has `b` convex instead, swap the arguments.
+
+## Common Mistakes
+
+1. **Trusting monotone minima without a proof.** Many costs look harmless and are not Monge (`min(i, j)`, `sqrt|i − j|`, a cost with a "bonus" for long segments). Test the 2 × 2 condition on random small cases before coding.
+
+   ```cpp
+   // cost(l, r) = sqrt(r - l + 1): concave, not Monge
+   ```
+
+   Tiny test: the [counterexample](#counterexample-a-matrix-that-is-not-monge) matrix `5 4 1 / 1 3 4 / 4 3 2`: divide and conquer answers row 0 with 5 instead of 1.
+
+2. **A big finite number as infinity.** Monge with $+\infty$ works because $\infty + x = \infty$; with `INF = 1e18` the out-of-band entries become ordinary numbers that differ by `b[j]`, two of them can "beat" each other, and that comparison is not monotone any more: REDUCE pops a column that a lower row needs.
+
+   ```cpp
+   long long M(int k, int j) { return b[j] + ((0 <= k - j && k - j < n) ? a[k - j] : INF); }
+   ```
+
+   Tiny test: `N = 4, M = 9`, `a = 1 0 0 3`, `b = 17 0 2 2 2 12 5 9 15` (kit edge case 11): SMAWK on `by_value(M)` prints $c_4 = 3$ instead of 2. Give the out-of-band columns an explicit order, as `select` does (returning exactly `INF`, without adding `b[j]`, happens to be safe too: equal entries never beat each other).
+
+3. **Mixed tie-breaking.** One part of the code takes the leftmost minimum (`<`), another the rightmost (`<=`). On a Monge matrix the minimum **values** survive, but the returned **columns** are neither leftmost nor rightmost, and code that uses the positions breaks: a reconstruction, the `opt` bounds of the next DP layer, or a matrix that is totally monotone only for one rule.
+
+   ```cpp
+   while (!st.empty() && A(rows[st.size() - 1], c) <= A(rows[st.size() - 1], st.back())) st.pop_back();  // rightmost
+   if (A(rows[i], st[j]) < A(rows[i], ans[i])) ans[i] = st[j];                                          // leftmost
+   ```
+
+   Tiny test: an all-equal 3 × 3 matrix: this version returns columns `2 2 2`, a leftmost scan `0 0 0`.
+
+4. **REDUCE compares in the wrong row.** The top of the stack lives in row `st.size() − 1`, not in row `st.size()` or row 0.
+
+   ```cpp
+   while (!st.empty() && select(rows[0], st.back(), c)) st.pop_back();
+   ```
+
+   Tiny test: the official sample (kit edge case 2) already fails.
+
+5. **Expensive entries.** SMAWK and divide and conquer evaluate entries in an irregular order. If `A[i][j]` needs a range query (cost of a segment that is not a prefix-sum formula), the `O(1)` assumption is gone; either precompute the cost table, or use divide and conquer with a moving window ([Divide And Conquer DP](../divide-and-conquer-dp/), CF 868F).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to row minima.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Min Plus Convolution (Convex and Arbitrary) (motivating) | every pair `(i, j)`, $O(NM)$ | 11 |
+
+The answer is unique (values, not positions), so outputs are compared token by token.
+
+<CodeFromFile path="solutions/dp/monge-smawk/minplusconvolutionconvexarbitrary.gen.cpp" mark="9-20" />
+
+The marked lines are the edge list: a 1 × 1 input, the sample, one row (`N = 1`), one column (`M = 1`), a constant `a` (every row is full of ties),
+equal slopes with an all-equal `b`, all values $10^9$, the official hack test, a single steep step in `a`, a non-convex `b`, and an input where a finite `INF` breaks SMAWK. Small inputs have
+$N, M \le 8$ and values up to 30 (many ties). Max inputs have $N = M = 524288$ in five shapes: random convex `a`, constant `a`, linear `a` with decreasing `b`,
+a single kink with increasing `b`, and a one-row or one-column matrix.
+
+<CodeFromFile path="solutions/dp/monge-smawk/minplusconvolutionconvexarbitrary.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh minplusconvolutionconvexarbitrary 500` in `solutions/dp/monge-smawk` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/monge-smawk templates/dp/smawk.cpp templates/dp/smawk.test.cpp --max 5` from the repo root.
+The template has its own test (`smawk.test.cpp`): random Monge matrices built from non-positive 2 × 2 "densities", totally monotone matrices that are not Monge,
+many ties, and convolutions against the definition.
+
+**What the kit caught.** With bugs injected on purpose: dropping the right-of-band rule or inverting the left-of-band rule failed on edge case 2; replacing `select` by `by_value` with `b[j] + INF` outside the band (mistake 2) failed on edge case 11;
+REDUCE comparing in row 0 (mistake 4) failed on edge case 2; REDUCE without the size cap failed on edge case 5 (the sanitizer reports the out-of-range row).
+In the template test, a divide and conquer that passes the wrong half range, an interpolation that starts at the last column, and `<=` in `by_value` (mistake 3) all failed.
+
+**When a test fails,** print the matrix of a small failing input with `·` outside the band, the leftmost minimum of each row from a scan, and the column your
+code chose. If the scan's minima are not monotone, the matrix is not totally monotone (the bug is in the model); otherwise, print the stack after REDUCE at each level.
+
+**Edge-case checklist for row minima:**
+
+- one row, one column, a 1 × 1 matrix;
+- all entries equal, or long runs of ties (leftmost vs rightmost);
+- a staircase or band of infinite entries, with rows whose only valid column is the first or last one;
+- minima that stay in one column for many rows, and minima that jump across many columns at once;
+- values at the limit (sums of two maximal values);
+- out-of-band entries whose naive "big number" values would compare differently from row to row.
+
+The generator covers every item.
+
+## Going Deeper
+
+This layer collects what is built on top of row minima: (min,+) products, other convolutions, the DP speed-ups that are special cases of the
+Monge property, online row minima, and k-link shortest paths with the Aliens trick. Each subsection says what changes and why the property still holds.
+
+## Variants
+
+### (min,+) Multiplication Of Monge Matrices
+
+For $A$ ($p \times q$) and $B$ ($q \times r$), the (min,+) product is $C[i][k] = \min_j (A[i][j] + B[j][k])$: shortest paths with one intermediate layer.
+
+**Claim: if $A$ and $B$ are Monge, so is $C$.** Take $i < i'$, $k < k'$ and let $C[i][k'] = A[i][p] + B[p][k']$ and $C[i'][k] = A[i'][q] + B[q][k]$; we must show
+$C[i][k] + C[i'][k'] \le A[i][p] + A[i'][q] + B[p][k'] + B[q][k]$.
+
+- If $q < p$: Monge of $A$ on rows $i < i'$, columns $q < p$ gives $A[i][q] + A[i'][p] \le A[i][p] + A[i'][q]$, so the right side is at least $(A[i][q] + B[q][k]) + (A[i'][p] + B[p][k']) \ge C[i][k] + C[i'][k']$.
+- If $p \le q$: Monge of $B$ on rows $p \le q$, columns $k < k'$ gives $B[p][k] + B[q][k'] \le B[p][k'] + B[q][k]$, so the right side is at least $(A[i][p] + B[p][k]) + (A[i'][q] + B[q][k']) \ge C[i][k] + C[i'][k']$.
+
+**Computing it.** For a fixed row $i$, the matrix $T[k][j] = A[i][j] + B[j][k]$ (rows $k$, columns $j$) is $B^{\mathsf T}$ plus a column term, so it is
+Monge; SMAWK gives all $C[i][k]$ in $O(q + r)$. All of $C$ costs $O(p(q + r))$, $O(n^2)$ for square matrices, instead of $O(n^3)$.
+Compare [Matrix Multiplication](../../math/matrix-multiplication/) for the (+, ×) case.
+
+**Pitfall:** the product of two Monge matrices is Monge, but the product of a Monge matrix with an arbitrary one is not; check both factors.
+
+### Min-Plus Convolution: Convex And Convex, Concave And Arbitrary
+
+- **Both convex** (Library Checker *Min Plus Convolution (Convex and Convex)*): `c` is convex and its slopes are the merge of the slopes of `a` and `b`:
+  $c_0 = a_0 + b_0$, then take the smaller next difference of `a` or `b` each time, $O(N + M)$. This is the "Minkowski sum" of two convex chains, and the
+  reason [Slope Trick](../slope-trick/) can add convex functions by merging breakpoints.
+- **Convex and arbitrary** (this page): SMAWK on the band, $O(N + M)$, or divide and conquer, $O((N + M)\log)$.
+- **Concave and arbitrary** (Library Checker *Min Plus Convolution (Concave and Arbitrary)*): now the band is **inverse** Monge, the minima move left, and the band edges break total monotonicity. The reference solution cuts the band into rectangles that lie fully inside it (where the matrix is totally monotone after reversing columns) and runs monotone minima on each: $O((N + M) \log (N + M))$.
+- **Arbitrary and arbitrary:** no known strongly subquadratic algorithm; it is the "(min,+)-convolution hypothesis" of fine-grained complexity.
+
+### Layered DP: Divide And Conquer DP Is Row Minima
+
+`dp[g][i] = min_{k < i} dp[g−1][k] + w(k, i)`: one layer is the row minima of $A[i][k] = dp[g-1][k] + w(k, i)$ ($\infty$ for $k \ge i$). When $w$
+satisfies the quadrangle inequality, $A$ is Monge (column term plus Monge cost; the infinite staircase is above the diagonal, where the
+"right of the region loses" order of [The Band](#the-band-of-the-motivating-problem) applies). Divide and conquer per layer is $O(n \log n)$:
+that is [Divide And Conquer DP](../divide-and-conquer-dp/). SMAWK per layer gives $O(n)$ per layer and $O(kn)$ in all; with the [Aliens trick](#monge-shortest-paths-and-the-aliens-trick)
+the layers disappear.
+
+### Knuth's Optimization And The Quadrangle Inequality (Yao)
+
+For interval DP `dp[l][r] = min_{l ≤ k < r} dp[l][k] + dp[k+1][r] + w(l, r)`, F. Yao (1980) proved: if $w$ satisfies the quadrangle inequality and is monotone
+on inclusion ($w(b, c) \le w(a, d)$ for $[b, c] \subseteq [a, d]$), then `dp` satisfies the quadrangle inequality too, and the optimal split obeys
+`opt[l][r−1] ≤ opt[l][r] ≤ opt[l+1][r]`, which gives $O(n^2)$ total. Bein, Golin, Larmore and Zhang (2009) showed that this speed-up is itself a consequence of total
+monotonicity of suitable matrices. The technique and its proofs are on [Knuth Optimization](../knuth-optimization/).
+
+### Convex Hull Trick As A Monge Matrix
+
+`dp[i] = min_j (b_j + m_j x_i)` with the slopes $m_j$ decreasing in $j$ and the queries $x_i$ increasing: $A[i][j] = b_j + m_j x_i$ has 2 × 2 difference
+$(m_{j'} - m_j)(x_{i'} - x_i) \le 0$, so it is Monge, the best line index never decreases, and the monotone pointer of the
+[Convex Hull Trick](../cht-li-chao/) is exactly "monotone minima". When slopes or queries are not sorted, the matrix is not Monge in that order, and you need the hull with binary search or a Li Chao tree.
+
+### Online Row Minima: LARSCH And The 1D/1D Recurrence
+
+`dp[i] = min_{j < i} dp[j] + w(j, i)` with $w$ Monge is harder: row `i` needs `dp` values that are themselves row minima of earlier rows, so the matrix
+is revealed online.
+
+- **Candidate deque, $O(n \log n)$.** Since the optimal $j$ never decreases, every candidate $j$ is optimal on an interval of future rows. Keep the candidates in a deque with their intervals; when $dp[i]$ is known, candidate $i$ beats the older ones on a **suffix** of future rows (total monotonicity), found by binary search; pop the candidates it fully covers. Each $i$ is pushed and popped once.
+- **LARSCH, $O(n)$** (Larmore and Schieber 1991): an online version of SMAWK that interleaves REDUCE with the arrival of new columns. It is rarely needed in contests; the deque version is the standard choice.
+- **Galil and Park (1990)** give another linear-time algorithm for the same "concave 1D/1D" recurrence.
+
+**Pitfall:** the direction of the inequality. Papers call the Monge case "concave" or "convex" depending on whether they look at $w$ or at $-w$; check the 2 × 2 test, not the word.
+
+### Monge Shortest Paths And The Aliens Trick
+
+On the complete DAG with vertices $0..n$ and edge weights $w(i, j)$ ($i < j$) Monge, let $f(k)$ be the cheapest path from $0$ to $n$ with exactly $k$ edges
+(that is, "split $1..n$ into $k$ segments"). Aggarwal, Schieber and Tokuyama (1994) proved that $f$ is **convex** in $k$. Therefore the
+[Aliens trick / Lagrangian relaxation](../lagrangian-relaxation/) applies: add a penalty $\lambda$ to every edge, solve the unconstrained problem with the
+1D/1D recurrence above, and binary search on $\lambda$ until the optimal path uses $k$ edges: $O(n \log n \log C)$ or $O(n \log C)$ with LARSCH, independent of $k$.
+
+### Row Maxima And Inverse Monge
+
+A matrix is **inverse Monge** when the inequality is reversed ($\ge$). Two transformations bring everything back to this page: negating the entries swaps Monge and inverse Monge and swaps minima and maxima, and reversing the column order also swaps Monge and inverse Monge. So:
+
+- row **maxima** of an inverse Monge matrix = row minima of the Monge matrix $-A$: they move right, use the template on $-A$;
+- row **minima** of an inverse Monge matrix (and row maxima of a Monge matrix) move **left**: reverse the columns, run the template, map the columns back.
+
+Geometry is full of inverse Monge matrices: for the vertices of a convex polygon in order, the distances satisfy "sum of the diagonals ≥ sum of two opposite sides" (the triangle inequality on the crossing diagonals). The farthest vertex from every vertex, and the largest-perimeter $k$-gon inscribed in a convex polygon, are row maxima of such matrices (after cutting the cyclic order into linear pieces): the original applications of SMAWK.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| all row minima, entries known up front, $O(1)$ each | SMAWK (or divide and conquer, shorter) | $O(H + W)$ / $O(H + W \log H)$ |
+| a band from min-plus convolution with a convex sequence | SMAWK with the band order (template) | $O(N + M)$ |
+| both sequences convex | merge the slopes | $O(N + M)$ |
+| layered DP `dp[g][i] = min dp[g−1][k] + w(k, i)`, $w$ Monge | divide and conquer per layer, or SMAWK per layer | $O(kn \log n)$ / $O(kn)$ |
+| the same with $k$ large | Aliens trick + 1D/1D recurrence | $O(n \log n \log C)$ |
+| `dp[i] = min_{j<i} dp[j] + w(j, i)`, $w$ Monge | candidate deque (LARSCH for $O(n)$) | $O(n \log n)$ |
+| (min,+) product of two Monge matrices | SMAWK per row | $O(n^2)$ |
+| entries cost more than $O(1)$ but update cheaply when $i$, $j$ move | divide and conquer with moving pointers | $O(n \log n)$ moves |
+
+## Special Cases And Optimisations
+
+- **One row or one column.** One row: a plain scan. One column: every row answers 0. The template handles both (`W − 1 = 0` columns to compare; REDUCE keeps one column).
+- **Ties.** A Monge matrix has monotone leftmost **and** rightmost minima; pick one rule and use it everywhere (strict `<` in the template).
+- **Memory.** SMAWK allocates row and column lists at every level (they shrink geometrically: $O(H + W)$ integers in all). Divide and conquer needs only the answer array and the recursion stack: prefer it when memory is tight and the $\log$ factor is affordable.
+- **Speed in practice.** For $H, W \le 10^6$ both are fast; divide and conquer is often as fast as SMAWK because of its simple memory access. SMAWK wins clearly when it is called many times (the (min,+) product) or when $W \gg H$.
+- **Recursion depth.** Both recurse only $\log_2 H$ deep; no stack-size issue.
+- **Checking Monge on the judge's data is impossible,** but checking it on random small inputs of your own model is cheap: run the 2 × 2 test in your brute force.
+
+## Connections And History
+
+- **The common root of DP speed-ups.** [Divide And Conquer DP](../divide-and-conquer-dp/) is monotone minima per layer; [Knuth Optimization](../knuth-optimization/) is the interval version (Yao's quadrangle inequality); the monotone pointer of the [Convex Hull Trick](../cht-li-chao/) is monotone minima of a matrix of lines; the [Aliens trick](../lagrangian-relaxation/) is justified by convexity of Monge $k$-link paths.
+- **Convexity.** Monge is the matrix form of convexity: $f(i - j)$ is Monge exactly when $f$ is convex, and the convex-convex min-plus convolution is a merge of slopes, as in [Slope Trick](../slope-trick/).
+- **History.** Gaspard Monge (1781) observed, in his memoir on moving earth, that transport paths should not cross; Hoffman (1963) named Monge arrays and showed that the greedy "northwest corner" rule solves the transportation problem exactly when the cost matrix is Monge. F. Yao (1980) proved the quadrangle-inequality speed-up behind Knuth's optimal-BST algorithm (1971). Aggarwal, Klawe, Moran, Shor and Wilber (1987) gave the linear-time row-minima algorithm (named after their initials) for geometric problems such as all farthest neighbours of a convex polygon. Larmore and Schieber (1991) made it online (LARSCH); Galil and Park (1990) treated the concave 1D/1D recurrence; Burkard, Klinz and Rudolf (1996) surveyed Monge properties in optimisation.
+- **Further reading:** OI Wiki *四边形不等式优化* (Chinese) covers the quadrangle inequality and the 1D/1D deque with many exercises.
+
+## Check Yourself
+
+1. Which of these matrices are Monge (rows and columns `0..6`)? (a) `max(i, j)`, (b) `min(i, j)`, (c) `i · j`, (d) `−i · j`, (e) `|i − j|^3`, (f) `sqrt(|i − j|)`.
+
+<Hint title="Answer">
+(a) yes, (b) no, (c) no, (d) yes, (e) yes, (f) no. (a) is `i + j − min(i, j)` and (b) is inverse Monge; (c) and (d) by the $-x_i y_j$ rule; (e) and (f) are $f(i - j)$ with $f$ convex or concave ([Monge Arrays](#monge-arrays)).
+</Hint>
+
+2. **Find the bug.** A REDUCE written as `while (!st.empty() && select(rows[st.size()], st.back(), c)) st.pop_back();`. What goes wrong?
+
+<Hint title="Answer">
+The top `st.back()` sits at position `st.size() − 1` and must be compared in that row. Comparing one row lower pops columns that may still be the minimum of row `st.size() − 1`, and `rows[st.size()]` can be out of range when the stack is full ([mistake 4](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** You add $5i$ to every entry of row $i$, and separately you double every entry of column 0. Which change keeps a Monge matrix Monge?
+
+<Hint title="Answer">
+Adding $5i$ (a row-only term) keeps it: both sides of every 2 × 2 inequality grow by the same amount. Doubling one column is not a term **added** to the matrix: it changes the two sides by different amounts. Example: `5 0 / 0 −5` is Monge ($5 - 5 = 0 \le 0 + 0$); doubling column 0 gives `10 0 / 0 −5` and $10 - 5 = 5 > 0$.
+</Hint>
+
+4. How many comparisons do divide and conquer and SMAWK make on the worked example, and how many does a full scan make?
+
+<Hint title="Answer">
+20, 17 and 35 ([Step 2](#step-2-the-lower-half-searches-only-columns-37) and [Step 7](#step-7-interpolating-the-even-rows)).
+</Hint>
+
+5. In the motivating problem, `b` is convex and `a` is arbitrary. What changes in the solution?
+
+<Hint title="Answer">
+Swap the roles: the convex sequence must index the band by `k − j`, so call `min_plus_convex_arbitrary(b, a)`; the result is the same because min-plus convolution is symmetric.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Split `n` numbers into `k` contiguous groups, cost = (group sum)², minimise." (b) "For each of `q` points, the line `y = m_j x + b_j` with the smallest value; lines and points arrive in any order." (c) "c[k] = min over i + j = k of a_i + b_j, both arbitrary, n = 2·10^5." (d) "For every vertex of a convex polygon, the farthest other vertex." (e) "Merge adjacent piles, cost = sum of the merged piles, n = 5000." (f) "Assign each of `n` sorted houses to one of `m` sorted shops, cost (x − y)² + price, minimise for each house."
+
+<Hint title="Answer">
+(a) this page (Monge segment cost; divide and conquer per layer or Aliens). (b) not this page: [Li Chao tree](../cht-li-chao/) (no sorted order). (c) not this page: no known fast algorithm, brute force or a problem-specific trick. (d) this page (row maxima of an inverse Monge matrix). (e) not this page: [Knuth Optimization](../knuth-optimization/) on the interval DP. (f) this page (the worked example's matrix).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; Library Checker, CSES and Kattis problems are placed by feel.
+No VNOJ problem on Monge arrays or SMAWK was found (the VNOI Wiki has no article on them); for divide-and-conquer DP see [its page](../divide-and-conquer-dp/#practice-ladder).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Min Plus Convolution (Convex and Arbitrary)', url: 'https://judge.yosupo.jp/problem/min_plus_convolution_convex_arbitrary', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Min Plus Convolution (Convex and Convex)', url: 'https://judge.yosupo.jp/problem/min_plus_convolution_convex_convex', note: 'both convex: merge the slopes in O(N + M), or reuse the template (Min-Plus Convolution variants)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Subarray Squares', url: 'https://cses.fi/problemset/task/2086', note: 'split into k groups, cost (group sum)²: prove the segment cost Monge, then row minima per layer (Layered DP)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '321E - Ciel and Gondolas', url: 'https://codeforces.com/problemset/problem/321/E', rating: 2600, note: 'the motivating problem of Divide And Conquer DP; prove the cost (pairs inside a group) satisfies the quadrangle inequality (Layered DP)' },
+		{ judge: 'Kattis', name: 'Money for Nothing', url: 'https://open.kattis.com/problems/money', note: 'ICPC World Finals 2017: maximise (e − d)(q − p) over producer/consumer pairs; remove dominated points, then monotone row maxima by divide and conquer (Row Maxima And Inverse Monge)' },
+		{ judge: 'Library Checker', name: 'Min Plus Convolution (Concave and Arbitrary)', url: 'https://judge.yosupo.jp/problem/min_plus_convolution_concave_arbitrary', note: 'concave: cut the band into rectangles that are totally monotone (Min-Plus Convolution variants)' },
+	]}
+/>
+
+For *Subarray Squares*:
+
+<Hint n={1}>
+`dp[g][i] = min_{k < i} dp[g−1][k] + (S[i] − S[k])²`. The cost is Monge in $(i, k)$ because the numbers are positive ([Monge Arrays](#monge-arrays)).
+</Hint>
+
+<Hint n={2}>
+$n, k \le 3000$: $k$ layers of divide and conquer (about $k \cdot n \log n \approx 10^8$ simple steps) or of SMAWK with `select(i, k1, k2)` = "both $< i$ and the value of `k2` is smaller", "`k2 ≥ i` loses". Answers reach $(3 \cdot 10^8)^2$: `long long`.
+</Hint>
+
+For *Money for Nothing*:
+
+<Hint n={1}>
+A producer with a higher price **and** a later start than another is never useful; neither is a consumer with a lower price and an earlier end than another. After removing them, sort the producers by start day (prices then decrease) and the consumers by end day (prices then increase).
+</Hint>
+
+<Hint n={2}>
+For producer $i$ the best consumer index never decreases as $i$ grows: monotone row maxima of the profit matrix, by divide and conquer. Careful: when both $e - d$ and $q - p$ are negative the product is positive but there is no deal; treat such pairs as worse than any real deal. Use `long long` (profits up to $10^{18}$); print 0 if no pair has a positive profit.
+</Hint>
+
+For *Ciel and Gondolas*:
+
+<Hint n={1}>
+The cost of a group $[l, r]$ is half the sum of $u_{ij}$ over $l \le i, j \le r$, a 2D prefix sum. Adding one more person to both groups of the quadrangle inequality adds the same pairs: check it with the 2 × 2 test on random matrices first, then read the proof on [Divide And Conquer DP](../divide-and-conquer-dp/).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Monge arrays and SMAWK: contest checklist">
+
+**Key takeaways:**
+
+- Monge = every 2 × 2 block has diagonal sum ≤ anti-diagonal sum; adjacent blocks suffice.
+- Monge ⇒ totally monotone ⇒ leftmost row minima never move left.
+- Divide and conquer: solve the middle row, split the columns at its minimum: $O(H + W \log H)$.
+- SMAWK: REDUCE with a stack, recurse on odd rows, interpolate even rows: $O(H + W)$.
+- D&C DP, Knuth, the CHT pointer and the Aliens trick for segment DPs all rest on this property.
+
+**Recognition cues:** "min over `j` for every `i`", "convex", "quadrangle inequality", "optimal split never moves left", "min-plus convolution with a convex sequence", "(x − y)² with sorted points".
+
+**Core to know by heart:**
+
+```cpp
+for (int c : cols) {
+    while (!st.empty() && select(rows[st.size() - 1], st.back(), c)) st.pop_back();
+    if ((int)st.size() < n) st.push_back(c);
+}
+```
+
+**Before submitting:**
+
+- the 2 × 2 test passed on random small inputs ([mistake 1](#common-mistakes));
+- infinite entries ordered, not a big finite number ([mistake 2](#common-mistakes));
+- one tie rule everywhere ([mistake 3](#common-mistakes)); the stack top compared in its own row ([mistake 4](#common-mistakes));
+- entries really $O(1)$ ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $H, W \le 10^6$ → either algorithm; many matrices (a (min,+) product) → SMAWK; $H \cdot W \le 10^8$ → just scan.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating sample by hand; write the band matrix on the board and circle the row minima.
+2. (10 min) The Monge definition, the 2 × 2 test, the telescoping proof; examples: $(i - j)^2$, $\max$, $-ij$.
+3. (10 min) Total monotonicity and the monotone-minima lemma; the counterexample matrix.
+4. (15 min) Divide and conquer on the worked example (steps 1–2), then REDUCE (steps 3–5) with the stack written as a column of the table.
+5. (5 min) Interpolation and the $O(H + W)$ recurrence.
+
+**Homework:** Library Checker Min Plus Convolution (Convex and Arbitrary), with divide and conquer first.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) The REDUCE invariant proof, and the band order of the infinite entries.
+7. (10 min) Code the template; inject mistake 4 and run the kit live.
+8. (15 min) Going Deeper tour: layered DP (link to D&C DP), CHT as a Monge matrix, the (min,+) product.
+
+**Homework:** CSES Subarray Squares; strong students try Kattis Money for Nothing.
+
+**Board example:** the 5 × 8 shop matrix, with a column on the right for the stack after each REDUCE step.
+
+**Questions to ask:** "Why may REDUCE throw away a column that is the minimum of no row but tied with one?" "Why are the even rows cheap?" "What breaks if `x` is not sorted?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 4; students often forget that ties need one fixed rule.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- A. Aggarwal, M. M. Klawe, S. Moran, P. Shor, R. Wilber, *Geometric applications of a matrix-searching algorithm*, Algorithmica 2, 1987 ([publisher record](https://doi.org/10.1007/BF01840359)): total monotonicity, REDUCE and the $O(H + W)$ algorithm used in Why It Works.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., Problem 4-6 "Monge arrays" (the 2 × 2 test, monotone minima and the divide-and-conquer algorithm).
+- F. F. Yao, *Efficient dynamic programming using quadrangle inequalities*, STOC 1980; W. Bein, M. Golin, L. Larmore, Y. Zhang, *The Knuth-Yao quadrangle-inequality speedup is a consequence of total monotonicity*, ACM Transactions on Algorithms 6(1), 2009.
+- L. L. Larmore, B. Schieber, *On-line dynamic programming with applications to the prediction of RNA secondary structure*, Journal of Algorithms 12(3), 1991 (LARSCH); Z. Galil, K. Park, *A linear-time algorithm for concave one-dimensional dynamic programming*, Information Processing Letters 33(6), 1990.
+- A. Aggarwal, B. Schieber, T. Tokuyama, *Finding a minimum-weight k-link path in graphs with the concave Monge property and applications*, Discrete & Computational Geometry 12, 1994 (convexity in $k$).
+- R. E. Burkard, B. Klinz, R. Rudolf, *Perspectives of Monge properties in optimization*, Discrete Applied Mathematics 70(2), 1996 (survey; Monge 1781 and Hoffman 1963).
+- Library Checker problem statements: repository `yosupo06/library-checker-problems`, folder `convolution` (`min_plus_convolution_convex_arbitrary`, `..._convex_convex`, `..._concave_arbitrary`), including the reference solutions.
+- [Wikipedia: Monge array](https://en.wikipedia.org/wiki/Monge_array) and [SMAWK algorithm](https://en.wikipedia.org/wiki/SMAWK_algorithm).
+- Going Deeper reading: OI Wiki *四边形不等式优化* (Chinese), in its dynamic programming section.
+
+**Repo anchors:**
+
+- Template: [smawk.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/smawk.cpp) (with `smawk.test.cpp`)
+- Notes: [Min Plus Convolution (Convex and Arbitrary)](../../../practice/ladders/dp/monge-smawk/minplusconvolutionconvexarbitrary/), [Monge And SMAWK ladder](../../../practice/ladders/dp/monge-smawk/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Divide And Conquer DP](../divide-and-conquer-dp/) and [Knuth Optimization](../knuth-optimization/) for the DP forms, the [Convex Hull Trick](../cht-li-chao/) when the entries are lines, and [Lagrangian Relaxation](../lagrangian-relaxation/) for the Aliens trick.

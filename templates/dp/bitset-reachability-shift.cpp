@@ -1,18 +1,22 @@
-// Template: bitset reachability with shift-OR (subset sums up to max_index)
-// Signal: a 0/1 knapsack or subset-sum where only "is this sum reachable?" matters, and the sum bound S
-//         makes an O(n * S) bool DP too slow but O(n * S / 64) fits.
-// Assumes: non-negative integer weights; reachable sums are 0..max_index (bit x = sum x is reachable), sum 0 starts
-//          reachable; sums above max_index are dropped (trim_tail), so set max_index to the real bound.
-// Exposes: DynamicBitsetReachability(max_index) with or_shift_left(w) (add one item of weight w), test(x),
-//          reachable_values(from).
-// Complexity: O(S / 64) per item, O(S / 64) words of memory, S = max_index + 1.
-// Main trap: shifting the wrong way or forgetting to clear bits past max_index, which leaks impossible sums;
-//            the size is chosen at run time, so std::bitset<N> is not needed.
-// Demo input: none (weights 2 3 5, bound 10 are fixed in main).
-// Demo output: the reachable non-zero sums, space separated: 2 3 5 7 8 10.
+// Template: subset sums with a bitset (reach |= reach << s), equal sizes grouped and split into 1, 2, 4, ... copies
+// Signal: only "which sums can a sub-multiset of the item sizes make?" matters, the sum bound S makes an O(n * S)
+//         bool DP too slow, but S / 64 words per item fits; the sizes often sum to S (component sizes).
+// Assumes: bit x (0-based, bit 0 = least significant) means "sum x is reachable"; sums 0..max_sum, sum 0 starts
+//          reachable; sizes are integers, sizes <= 0 and > max_sum are ignored; sums above max_sum are dropped.
+// Exposes: DynamicBitsetReachability(max_sum) with or_shift_left(s) (one item of size s), add_copies(s, c)
+//          (c items of size s by binary splitting), test(x), reachable_values(from);
+//          subset_sums(sizes, max_sum): every size once, grouped by value.
+// Complexity: or_shift_left O(S / 64) with S = max_sum + 1; subset_sums O(n + S + pieces * S / 64), where
+//             pieces = sum over distinct sizes s of ceil(log2(c_s + 1)) <= 3.42 * sqrt(2 * total) when the
+//             sizes sum to total. Memory: S / 64 words plus S counters.
+// Main trap: shifting right instead of left, a bitset one bit too short (sum = max_sum must exist), splitting
+//            c copies into 1, 2, 4, ... without the remainder (makes counts above c possible).
+// Demo input: none (sizes 2 3 5, bound 10; then sizes 1 1 1 1 1 10, bound 15, are fixed in main).
+// Demo output: two lines: "2 3 5 7 8 10" and "1 2 3 4 5 10 11 12 13 14 15".
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/bit-parallelism/
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/knapsack-family/
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -21,63 +25,71 @@ using namespace std;
 
 struct DynamicBitsetReachability {
     int max_index;
-    vector<uint64_t> words;
+    vector<uint64_t> words;  // bit x lives in words[x / 64], position x % 64
 
-    explicit DynamicBitsetReachability(int max_index_)
-        : max_index(max_index_), words((max_index_ >> 6) + 1, 0) {
-        words[0] = 1ULL;  // sum 0 is reachable.
-        trim_tail();
+    explicit DynamicBitsetReachability(int max_sum) : max_index(max_sum), words(max_sum / 64 + 1, 0) {
+        words[0] = 1;  // sum 0 is reachable: take nothing
     }
 
-    void trim_tail() {
-        int used_bits = (max_index & 63) + 1;
-        if (used_bits == 64) return;
-        words.back() &= ((1ULL << used_bits) - 1ULL);
+    void trim_tail() {  // clear the bits above max_index in the last word
+        int used_bits = max_index % 64 + 1;
+        if (used_bits < 64) words.back() &= (1ULL << used_bits) - 1;
     }
 
-    void or_shift_left(int shift) {
-        if (shift <= 0) return;
-        int whole = shift >> 6;
-        int offset = shift & 63;
-        for (int i = static_cast<int>(words.size()) - 1; i >= 0; --i) {
-            uint64_t shifted = 0;
-            int from = i - whole;
-            if (from >= 0) {
-                shifted |= words[from] << offset;
-                if (offset != 0 && from - 1 >= 0) {
-                    shifted |= words[from - 1] >> (64 - offset);
-                }
-            }
-            words[i] |= shifted;
+    // One item of size s: reach |= reach << s. Bits move up by s; bits pushed past max_index are dropped.
+    void or_shift_left(long long s) {
+        if (s <= 0 || s > max_index) return;
+        int whole = (int)(s / 64), offset = (int)(s % 64);
+        for (int i = (int)words.size() - 1; i >= whole; --i) {  // from the top: only lower words are read
+            uint64_t moved = words[i - whole] << offset;
+            if (offset != 0 && i - whole - 1 >= 0) moved |= words[i - whole - 1] >> (64 - offset);
+            words[i] |= moved;
         }
         trim_tail();
     }
 
-    bool test(int index) const {
-        if (index < 0 || index > max_index) return false;
-        return (words[index >> 6] >> (index & 63)) & 1ULL;
+    // c items of size s: pieces of 1, 2, 4, ... copies, the last one smaller; any count 0..c stays possible.
+    void add_copies(long long s, long long c) {
+        for (long long p = 1; c > 0; p *= 2) {
+            long long take = min(p, c);
+            or_shift_left(take * s);
+            c -= take;
+        }
+    }
+
+    bool test(int x) const {
+        if (x < 0 || x > max_index) return false;
+        return (words[x / 64] >> (x % 64)) & 1;
     }
 
     vector<int> reachable_values(int from = 1) const {
         vector<int> result;
-        for (int x = max(0, from); x <= max_index; ++x) {
+        for (int x = max(0, from); x <= max_index; ++x)
             if (test(x)) result.push_back(x);
-        }
         return result;
     }
 };
 
-int main() {
-    vector<int> weights = {2, 3, 5};
-    int max_sum = 10;
-    DynamicBitsetReachability reachable(max_sum);
-    for (int w : weights) reachable.or_shift_left(w);
+// All subset sums (up to max_sum) of the multiset `sizes`: equal sizes are grouped, then split.
+DynamicBitsetReachability subset_sums(const vector<int> &sizes, int max_sum) {
+    vector<long long> cnt(max_sum + 1, 0);
+    for (int s : sizes)
+        if (s >= 1 && s <= max_sum) cnt[s]++;
+    DynamicBitsetReachability reach(max_sum);
+    for (int s = 1; s <= max_sum; ++s)
+        if (cnt[s] > 0) reach.add_copies(s, cnt[s]);
+    return reach;
+}
 
-    vector<int> sums = reachable.reachable_values(1);
-    for (size_t i = 0; i < sums.size(); ++i) {
-        if (i) cout << ' ';
-        cout << sums[i];
-    }
-    cout << '\n';
+void print_sums(const vector<int> &sums) {
+    for (size_t i = 0; i < sums.size(); ++i) cout << sums[i] << (i + 1 < sums.size() ? ' ' : '\n');
+}
+
+int main() {
+    DynamicBitsetReachability reach(10);
+    for (int s : {2, 3, 5}) reach.or_shift_left(s);
+    print_sums(reach.reachable_values(1));                        // 2 3 5 7 8 10
+
+    print_sums(subset_sums({1, 1, 1, 1, 1, 10}, 15).reachable_values(1));  // 1..5 and 10..15
     return 0;
 }

@@ -1,12 +1,18 @@
-// Template: SOS DP via subset/superset zeta sweeps
-// Signal: every mask on the full boolean cube needs an aggregate over all submasks,
-// all supersets, or one witness propagated along the same sweep skeleton.
-// Assumes: arrays have length exactly 1 << bits and the mask universe is dense enough
-// for O(bits * 2^bits) time and O(2^bits) memory to be realistic.
-// Exposes: subset_zeta_transform(f, bits), superset_zeta_transform(f, bits),
-// and propagate_any_subset(witness, bits) with -1 as the missing sentinel.
-// Complexity: O(bits * 2^bits) per sweep.
-// Main trap: mixing subset direction and superset direction, then querying the wrong mask.
+// Template: SOS DP (sum over subsets): zeta and Mobius transforms over subsets and supersets
+// Signal: every mask of a dense bit universe needs an aggregate over all its submasks (or all its
+//         supersets), or one witness among them; "x & y == 0" becomes "y is a submask of full ^ x".
+// Assumes: f is a 0-based vector of length exactly 1 << bits (bits <= 30); index = mask, bit 0 is the
+//          least significant; the transforms work in place. T is any type with += and -= (long long,
+//          or a modular type: Mobius subtracts, so reduce or add MOD after it).
+// Exposes: subset_zeta_transform(f, bits):    f[m] <- sum of f[s] over s submask of m
+//          subset_mobius_transform(f, bits):  the inverse (inclusion-exclusion over submasks)
+//          superset_zeta_transform(f, bits):  f[m] <- sum of f[s] over s superset of m
+//          superset_mobius_transform(f, bits): its inverse
+//          propagate_any_subset(witness, bits): witness[m] <- some witness[s] != -1 with s submask
+//          of m, or -1 (same sweep, "copy if missing" instead of +)
+// Complexity: O(bits * 2^bits) time per transform, no extra memory.
+// Main trap: subset and superset directions mixed, or the loops swapped (mask outside, bit inside):
+//            the bit loop must be the outer one.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/sos-dp/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/sos-dp/compatiblenumbers/
@@ -30,12 +36,36 @@ void subset_zeta_transform(vector<T>& f, int bits) {
 }
 
 template <class T>
+void subset_mobius_transform(vector<T>& f, int bits) {
+    assert(static_cast<int>(f.size()) == (1 << bits));
+    for (int bit = 0; bit < bits; ++bit) {
+        for (int mask = 0; mask < (1 << bits); ++mask) {
+            if (mask & (1 << bit)) {
+                f[mask] -= f[mask ^ (1 << bit)];
+            }
+        }
+    }
+}
+
+template <class T>
 void superset_zeta_transform(vector<T>& f, int bits) {
     assert(static_cast<int>(f.size()) == (1 << bits));
     for (int bit = 0; bit < bits; ++bit) {
         for (int mask = 0; mask < (1 << bits); ++mask) {
             if ((mask & (1 << bit)) == 0) {
                 f[mask] += f[mask | (1 << bit)];
+            }
+        }
+    }
+}
+
+template <class T>
+void superset_mobius_transform(vector<T>& f, int bits) {
+    assert(static_cast<int>(f.size()) == (1 << bits));
+    for (int bit = 0; bit < bits; ++bit) {
+        for (int mask = 0; mask < (1 << bits); ++mask) {
+            if ((mask & (1 << bit)) == 0) {
+                f[mask] -= f[mask | (1 << bit)];
             }
         }
     }
@@ -54,23 +84,25 @@ void propagate_any_subset(vector<int>& witness, int bits) {
 
 int main() {
     const int bits = 3;
-    vector<long long> base(1 << bits, 0);
-    base[1] = 5;
-    base[2] = 7;
-    base[7] = 11;
+    vector<long long> base = {3, 1, 4, 1, 5, 9, 2, 6};  // the worked example on the topic page
 
-    auto subset = base;
-    subset_zeta_transform(subset, bits);
-    cout << subset[3] << ' ' << subset[7] << '\n';
+    auto sub = base;
+    subset_zeta_transform(sub, bits);
+    for (long long x : sub) cout << x << ' ';  // 3 4 7 9 8 18 14 31
+    cout << '\n';
 
-    auto superset = base;
-    superset_zeta_transform(superset, bits);
-    cout << superset[1] << ' ' << superset[0] << '\n';
+    auto sup = base;
+    superset_zeta_transform(sup, bits);
+    for (long long x : sup) cout << x << ' ';  // 31 17 13 7 22 15 8 6
+    cout << '\n';
+
+    subset_mobius_transform(sub, bits);  // back to base
+    cout << (sub == base ? "inverse ok" : "inverse FAILED") << '\n';
 
     vector<int> witness(1 << bits, -1);
     witness[1] = 1;
     witness[2] = 2;
     propagate_any_subset(witness, bits);
-    cout << witness[6] << ' ' << witness[5] << '\n';
+    cout << witness[6] << ' ' << witness[5] << ' ' << witness[4] << '\n';  // 2 1 -1
     return 0;
 }
