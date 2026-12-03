@@ -17,7 +17,7 @@ The [algorithm map on the homepage](https://mtuann.github.io/competitive-program
 | Comfortable with basics but inconsistent in contests | [Algorithm map](https://mtuann.github.io/competitive-programming-cpp/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Turn weak topics into focused ladder/note loops and start retrieval work |
 | Preparing for `USACO` / olympiad-style contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Train topic by topic, then move into solo-track drills and archive follow-up |
 | Preparing for `ICPC` / team contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Build breadth, switching, and one-machine/team workflows |
-| Contributing content later | [Topic Template](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/) + [Content Blueprint](https://mtuann.github.io/competitive-programming-cpp/docs/content-blueprint/) | Follow one stable teaching format instead of adding ad hoc notes |
+| Contributing content later | [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/) + [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/) | Follow one stable teaching format instead of adding ad hoc notes |
 
 ## Curriculum Map By Level
 
@@ -40,14 +40,12 @@ Levels are the only difficulty scale on the site. Contest tracks such as `USACO`
 - [Learning Areas](https://mtuann.github.io/competitive-programming-cpp/topics/): layered topic tutorials and area hubs
 - [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/): topic-first ladders, mixed rounds, and contest playbooks
 - [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): the Level 0 order, how levels work, and the practice and testing workflow
-- [Explore](https://mtuann.github.io/competitive-programming-cpp/docs/explore/): topic maps, indexes, and research-backed coverage lookup
-- [Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/problem-index/): current solved problem notes mapped back to their learning hubs
-- [External Problem Index](https://mtuann.github.io/competitive-programming-cpp/docs/external-problem-index/): curated official and trusted problems grouped by topic, microtopic, and contest track
-- [Topic Maps](https://mtuann.github.io/competitive-programming-cpp/docs/topic-maps/): trusted learning sources, practice and follow-up sources, and repo coverage for each subtopic
+- [Problem Finder](https://mtuann.github.io/competitive-programming-cpp/docs/problem-finder/): every solved note and curated external problem, filtered by topic, difficulty and source; pick a topic for its sources and related pages
 - [Build Kit](https://mtuann.github.io/competitive-programming-cpp/docs/build-kit/): templates, notebook pages, and debugging workflows
 - [Templates](https://mtuann.github.io/competitive-programming-cpp/template-library/): reusable contest-ready code
 - [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use
 - [Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/): the research appendix behind the curriculum choices
+- [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/): how pages are written and checked, the roadmap, and the checks to run
 
 Each mature topic page should help a reader answer the whole learning loop, not just the definition:
 
@@ -58,7 +56,7 @@ Each mature topic page should help a reader answer the whole learning loop, not 
 5. `What is the clean C++ pattern?`
 6. `What should I solve next?`
 
-The source of truth for finished topic pages is the [Topic Template](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/), and every page is checked against the [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/) before it is marked reviewed.
+The source of truth for finished topic pages is the [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/): every page is checked against it before it is marked reviewed.
 
 ## Working On The Site
 
@@ -131,10 +129,10 @@ The curriculum is grounded in public official sources current through `April 22,
 
 Freshness-sensitive external links and workflow recommendations in learner-facing docs were last reviewed on `April 24, 2026`.
 
-- Research appendix: [docs/source-map.md](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/)
-- Maintainer plan: [docs/content-blueprint.md](https://mtuann.github.io/competitive-programming-cpp/docs/content-blueprint/)
-- Topic-page contract: [docs/topic-template.md](https://mtuann.github.io/competitive-programming-cpp/docs/topic-template/)
-- Roadmap and backlog: [docs/roadmap.md](https://mtuann.github.io/competitive-programming-cpp/docs/roadmap/)
+- Research appendix: [Curriculum Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/)
+- How to contribute: [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/)
+- Topic-page contract: [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/)
+- Roadmap and backlog: [Roadmap](https://mtuann.github.io/competitive-programming-cpp/docs/roadmap/)
 
 This repo is still growing from scaffold to full curriculum, so the highest-value work is not adding more philosophy pages. It is writing stronger topic pages, cleaner templates, and better practice ladders.
 
