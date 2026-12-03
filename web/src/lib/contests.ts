@@ -148,9 +148,12 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 		const d = s.data;
 		if (!d) continue;
 		for (const p of d.problems) {
-			const round = d.editions.find((e) => e.year === p.year)?.rounds.find((r) => r.id === p.round)?.label ?? p.round;
+			// The edition that holds this round (several ICPC WF editions share 2024), named by its season.
+			const ed = d.editions.find((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
+			const round = ed && ed.rounds.length > 1 ? ` ${ed.rounds.find((r) => r.id === p.round)!.label}` : '';
+			const label = `${s.short} ${ed?.season ?? p.year}${round}`;
 			for (const t of p.topics)
-				add(t.slug, { series: s.key, short: s.short, page: s.page, year: p.year, label: `${s.short} ${p.year} ${round}`, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });
+				add(t.slug, { series: s.key, short: s.short, page: s.page, year: p.year, label, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });
 		}
 	}
 	type UsacoProblem = { cpid: number; name: string; division: string; year: number; contest: string; topics: string[] };
