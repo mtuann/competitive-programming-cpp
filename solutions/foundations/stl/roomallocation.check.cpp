@@ -1,9 +1,10 @@
 // Checker for CSES 1164 Room Allocation: any optimal assignment is accepted.
 // Usage: ./check <input> <solution-output> <brute-output>   exit code 0 = accepted.
-// Accepts when the solution prints n + 1 numbers, its room count k equals the brute force's
-// (the minimum), every room number is in 1..k, and two customers in one room never overlap
-// (the first one leaves strictly before the next one arrives).
-// If <brute-output> is empty (max tests have no brute force), the minimum is not checked.
+// Accepts when the solution prints n + 1 numbers, its room count k equals the minimum, every room
+// number is in 1..k, and two customers in one room never overlap (the first one leaves strictly
+// before the next one arrives: "the departure day of the first customer is earlier than the arrival
+// day of the second customer"). The minimum is computed here from the input (the largest number of
+// stays that share a day), so the reference output is not needed and may be empty.
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -19,7 +20,7 @@ int reject(const char *why) {
 
 int main(int argc, char **argv) {
     if (argc < 4) return reject("usage: check <input> <solution-output> <brute-output>");
-    ifstream in(argv[1]), sol(argv[2]), brute(argv[3]);
+    ifstream in(argv[1]), sol(argv[2]);
     int n;
     in >> n;
     vector<pair<long long, long long>> stay(n);
@@ -27,8 +28,12 @@ int main(int argc, char **argv) {
 
     long long k;
     if (!(sol >> k)) return reject("no room count");
-    long long best;
-    if (brute >> best && k != best) return reject("the room count is not the minimum");
+    vector<pair<long long, int>> events;  // (day, +1 arrival / -1 the day after departure)
+    for (auto &[a, b] : stay) events.push_back({a, 1}), events.push_back({b + 1, -1});
+    sort(events.begin(), events.end());  // at one day the departures (-1) come first
+    long long open = 0, best = 0;
+    for (auto &e : events) best = max(best, open += e.second);
+    if (k != best) return reject("the room count is not the minimum");
     if (k < 1 || k > n) return reject("room count out of range");
 
     vector<vector<pair<long long, long long>>> by_room(k + 1);

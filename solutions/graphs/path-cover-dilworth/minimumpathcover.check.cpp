@@ -64,29 +64,29 @@ int main(int argc, char **argv) {
         edges.insert({u, v});
     }
     vector<string> out = lines_of(sol);
-    if (out.empty()) { cerr << "empty output\n"; return 1; }
+    if (out.empty()) { cout << "rejected: empty output\n"; return 1; }
     long long K;
     {
         istringstream last(out.back());
         string extra;
-        if (!(last >> K) || (last >> extra)) { cerr << "the last line must be one number\n"; return 1; }
+        if (!(last >> K) || (last >> extra)) { cout << "rejected: the last line must be one number\n"; return 1; }
     }
-    if (K != (long long)out.size() - 1) { cerr << "K = " << K << " but " << out.size() - 1 << " path lines\n"; return 1; }
+    if (K != (long long)out.size() - 1) { cout << "rejected: K = " << K << " but " << out.size() - 1 << " path lines\n"; return 1; }
     vector<char> seen(n + 1, 0);
     for (size_t i = 0; i + 1 < out.size(); ++i) {
         istringstream ls(out[i]);
         long long v, prev = 0;
         while (ls >> v) {
-            if (v < 1 || v > n || seen[v]) { cerr << "vertex " << v << " out of range or repeated\n"; return 1; }
+            if (v < 1 || v > n || seen[v]) { cout << "rejected: vertex " << v << " out of range or repeated\n"; return 1; }
             seen[v] = 1;
-            if (prev && !edges.count({(int)prev, (int)v})) { cerr << "no edge " << prev << " -> " << v << "\n"; return 1; }
+            if (prev && !edges.count({(int)prev, (int)v})) { cout << "rejected: no edge " << prev << " -> " << v << "\n"; return 1; }
             prev = v;
         }
     }
     for (int v = 1; v <= n; ++v)
-        if (!seen[v]) { cerr << "vertex " << v << " is not covered\n"; return 1; }
+        if (!seen[v]) { cout << "rejected: vertex " << v << " is not covered\n"; return 1; }
     vector<string> b = lines_of(bru);
     long long best = b.empty() ? min_paths(n, adj) : stoll(b.back());
-    if (K != best) { cerr << "K = " << K << ", minimum is " << best << "\n"; return 1; }
+    if (K != best) { cout << "rejected: K = " << K << ", minimum is " << best << "\n"; return 1; }
     return 0;
 }

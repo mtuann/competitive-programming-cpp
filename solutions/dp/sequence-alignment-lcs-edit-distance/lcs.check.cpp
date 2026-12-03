@@ -31,10 +31,12 @@ int main(int argc, char **argv) {
     string s, t, got, ref;
     in >> s >> t;
     sol >> got;  // an empty answer leaves got empty
-    bool have_ref = static_cast<bool>(br >> ref) || false;
+    string extra;
+    if (sol >> extra) { cout << "rejected: extra output\n"; return 1; }
+    bool have_ref = static_cast<bool>(br >> ref);
     int L = lcs_length(s, t);
-    if (!is_subseq(got, s) || !is_subseq(got, t)) { cout << "not a common subsequence: " << got << '\n'; return 1; }
-    if ((int)got.size() != L) { cout << "length " << got.size() << ", expected " << L << '\n'; return 1; }
-    if (have_ref && (int)ref.size() != L) { cout << "brute length " << ref.size() << " != " << L << '\n'; return 1; }
+    if (!is_subseq(got, s) || !is_subseq(got, t)) { cout << "rejected: not a common subsequence: " << got << '\n'; return 1; }
+    if ((int)got.size() != L) { cout << "rejected: length " << got.size() << ", expected " << L << '\n'; return 1; }
+    if (have_ref && (int)ref.size() != L) { cout << "rejected: brute length " << ref.size() << " != " << L << '\n'; return 1; }
     return 0;
 }

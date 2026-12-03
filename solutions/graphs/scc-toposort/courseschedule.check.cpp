@@ -35,26 +35,26 @@ int main(int argc, char **argv) {
     }
 
     string first;
-    if (!(sol >> first)) { cerr << "empty output\n"; return 1; }
+    if (!(sol >> first)) { cout << "rejected: empty output\n"; return 1; }
     string bfirst;
     bool haveBrute = static_cast<bool>(bru >> bfirst);
-    if (haveBrute && (bfirst == "IMPOSSIBLE") != (first == "IMPOSSIBLE")) { cerr << "verdict differs from brute\n"; return 1; }
+    if (haveBrute && (bfirst == "IMPOSSIBLE") != (first == "IMPOSSIBLE")) { cout << "rejected: verdict differs from brute\n"; return 1; }
     if (first == "IMPOSSIBLE") {
-        if (!cycle) { cerr << "IMPOSSIBLE but the graph is acyclic\n"; return 1; }
+        if (!cycle) { cout << "rejected: IMPOSSIBLE but the graph is acyclic\n"; return 1; }
         return 0;
     }
-    if (cycle) { cerr << "printed an order but the graph has a cycle\n"; return 1; }
+    if (cycle) { cout << "rejected: printed an order but the graph has a cycle\n"; return 1; }
     vector<int> pos(n + 1, -1);
     for (int i = 0; i < n; ++i) {
         long long v;
         if (i == 0) v = stoll(first);
-        else if (!(sol >> v)) { cerr << "too few numbers\n"; return 1; }
-        if (v < 1 || v > n || pos[v] != -1) { cerr << "not a permutation at position " << i << "\n"; return 1; }
+        else if (!(sol >> v)) { cout << "rejected: too few numbers\n"; return 1; }
+        if (v < 1 || v > n || pos[v] != -1) { cout << "rejected: not a permutation at position " << i << "\n"; return 1; }
         pos[v] = i;
     }
     string extra;
-    if (sol >> extra) { cerr << "extra output\n"; return 1; }
+    if (sol >> extra) { cout << "rejected: extra output\n"; return 1; }
     for (auto [a, b] : e)
-        if (pos[a] > pos[b]) { cerr << "edge " << a << " -> " << b << " goes backwards\n"; return 1; }
+        if (pos[a] > pos[b]) { cout << "rejected: edge " << a << " -> " << b << " goes backwards\n"; return 1; }
     return 0;
 }

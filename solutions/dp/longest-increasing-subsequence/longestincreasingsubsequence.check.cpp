@@ -1,8 +1,9 @@
 // Checker for Library Checker longest_increasing_subsequence: any longest subsequence is accepted.
 // Usage: ./check <input> <solution-output> <brute-output>   exit code 0 = accepted.
 // Accepts when the solution prints K and then exactly K indices that are in [0, n), strictly increasing,
-// with strictly increasing values, and K equals the brute force's K (the maximum).
-// If <brute-output> is empty (max tests have no brute force), the maximum is not checked.
+// with strictly increasing values, and K equals the maximum, which the checker computes itself with patience
+// sorting (so max tests, where <brute-output> is empty, are checked too). A brute force's K must agree as well.
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -22,10 +23,17 @@ int main(int argc, char **argv) {
     vector<long long> a(n);
     for (auto &x : a) in >> x;
 
+    vector<long long> tails;  // tails[j] = smallest last value of a strictly increasing subsequence of length j + 1
+    for (long long x : a) {
+        auto it = lower_bound(tails.begin(), tails.end(), x);
+        if (it == tails.end()) tails.push_back(x);
+        else *it = x;
+    }
     long long k;
     if (!(sol >> k)) return reject("no length");
     long long best;
-    if (brute >> best && k != best) return reject("the length is not the maximum");
+    if (brute >> best && k != best) return reject("the length differs from the brute force's");
+    if (k != (long long)tails.size()) return reject("the length is not the maximum");
     if (k < 1 || k > n) return reject("length out of range");
     long long prev = -1;
     for (long long t = 0; t < k; ++t) {

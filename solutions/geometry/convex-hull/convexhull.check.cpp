@@ -1,58 +1,79 @@
-// Checker for CSES 2195 Convex Hull (the points may be printed in any order).
-// Usage: ./check <in> <sol-out> <brute-out>; exit 0 = accept.
-// With a brute output: the printed set must equal the brute set (no repeats).
-// Without one (max tests): k and k distinct input points, and the points of minimum and maximum
-// x and y (always on the hull) must be among them.
+// Checker for CSES 2195 Convex Hull: "You can print the points in any order. Print all points that lie on
+// the convex hull."
+// Usage: ./check <input> <solution-output> <reference-output>   exit code 0 = accepted.
+// The answer is checked from the input alone (the reference is not needed, so max tests are fully checked):
+// the solution prints k and k distinct input points, and this set must equal the set of input points on the
+// hull boundary. That set is found here independently: the strict hull (vertices only) by the monotone chain,
+// then a point is on the boundary when its x is the minimum or maximum x (every such point lies on the hull's
+// vertical side there), or when it lies on the lower or the upper chain edge above / below its x.
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 using namespace std;
-typedef pair<long long, long long> P;
+typedef long long ll;
+typedef pair<ll, ll> P;
 
-bool read_set(ifstream &f, set<P> &s, size_t &k) {
-    long long kk;
-    if (!(f >> kk) || kk < 0) return false;
-    k = kk;
-    for (size_t i = 0; i < k; ++i) {
-        P p;
-        if (!(f >> p.first >> p.second)) return false;
-        s.insert(p);
-    }
-    return true;
-}
-
-int fail(const char *why) {
-    cerr << "WRONG: " << why << '\n';
+int reject(const string &why) {
+    cout << "rejected: " << why << '\n';
     return 1;
 }
 
+__int128 cross(const P &o, const P &a, const P &b) {
+    return (__int128)(a.first - o.first) * (b.second - o.second) - (__int128)(a.second - o.second) * (b.first - o.first);
+}
+
+// The chain edge (c[j-1], c[j]) with c[j-1].x < p.x <= c[j].x; p is on it iff the cross product is 0.
+bool on_chain(const vector<P> &c, const P &p) {
+    size_t j = lower_bound(c.begin(), c.end(), p.first, [](const P &q, ll x) { return q.first < x; }) - c.begin();
+    if (j == 0 || j == c.size()) return false;
+    return cross(c[j - 1], c[j], p) == 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 4) return 2;
-    ifstream in(argv[1]), so(argv[2]), bo(argv[3]);
+    if (argc < 4) return reject("usage: check <input> <solution-output> <reference-output>");
+    ifstream in(argv[1]), sol(argv[2]);
     int n;
     in >> n;
     vector<P> pts(n);
-    set<P> input;
-    for (auto &p : pts) in >> p.first >> p.second, input.insert(p);
+    for (auto &p : pts) in >> p.first >> p.second;
+    set<P> input(pts.begin(), pts.end());
+
+    ll k;
+    if (!(sol >> k)) return reject("no point count printed");
+    if (k < 3 || k > n) return reject("point count " + to_string(k) + " outside 3..n");
     set<P> got;
-    size_t k;
-    if (!read_set(so, got, k)) return fail("cannot read the solution output");
-    if (got.size() != k) return fail("a point is printed twice");
-    for (const P &p : got)
-        if (!input.count(p)) return fail("a printed point is not in the input");
-    set<P> want;
-    size_t kb;
-    if (read_set(bo, want, kb)) return got == want ? 0 : fail("the set of boundary points differs");
-    P mnx = pts[0], mxx = pts[0], mny = pts[0], mxy = pts[0];
-    for (const P &p : pts) {
-        if (p.first < mnx.first) mnx = p;
-        if (p.first > mxx.first) mxx = p;
-        if (p.second < mny.second) mny = p;
-        if (p.second > mxy.second) mxy = p;
+    for (ll i = 0; i < k; ++i) {
+        P p;
+        if (!(sol >> p.first >> p.second)) return reject("fewer than k points");
+        if (!input.count(p)) return reject("a printed point is not in the input");
+        if (!got.insert(p).second) return reject("a point is printed twice");
     }
-    for (const P &p : {mnx, mxx, mny, mxy})
-        if (!got.count(p)) return fail("an extreme point is missing");
+    string extra;
+    if (sol >> extra) return reject("extra output");
+
+    sort(pts.begin(), pts.end());
+    vector<P> lower, upper;  // strict chains from the leftmost to the rightmost point
+    for (const P &p : pts) {
+        while (lower.size() >= 2 && cross(lower[lower.size() - 2], lower.back(), p) <= 0) lower.pop_back();
+        lower.push_back(p);
+        while (upper.size() >= 2 && cross(upper[upper.size() - 2], upper.back(), p) >= 0) upper.pop_back();
+        upper.push_back(p);
+    }
+    ll min_x = pts.front().first, max_x = pts.back().first;
+    size_t boundary = 0;
+    for (const P &p : pts) {
+        bool on = p.first == min_x || p.first == max_x || on_chain(lower, p) || on_chain(upper, p);
+        if (on) {
+            ++boundary;
+            if (!got.count(p)) return reject("boundary point (" + to_string(p.first) + "," + to_string(p.second) + ") is missing");
+        } else if (got.count(p)) {
+            return reject("point (" + to_string(p.first) + "," + to_string(p.second) + ") is not on the hull boundary");
+        }
+    }
+    if (boundary != got.size()) return reject("the printed set differs from the boundary points");
     return 0;
 }
