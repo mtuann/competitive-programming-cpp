@@ -23,7 +23,7 @@
 //   2. N = 1 (no move possible, target = start; outside the promise)
 //   3. target identical to the start (answer may be 0 moves)
 //   4. N = 4, the smallest promise case: diagonal pair core, target the 2 x 2 square it spans
-//   5. spares far away (about 10^9 apart) on a diagonal core, long walk
+//   5. spares far away (about 10^9 apart) on a 4-coin diagonal core, long walk
 //   6. N = 7, core a 5-cell diagonal (the fewest coins that span its square), 3-move walk
 #include <algorithm>
 #include <climits>
@@ -173,7 +173,7 @@ bool edge(int k) {
         case 5: {
             rng.seed(5);
             vector<P> core;
-            for (int i = 0; i < 6; ++i) core.push_back({i, i});
+            for (int i = 0; i < 4; ++i) core.push_back({i, i});  // N = 6: the exact-target BFS brute force stays fast
             while (!emit(core, 40, true)) {}
             return true;
         }
