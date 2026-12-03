@@ -1,110 +1,53 @@
 // Problem: Distinct Colors
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1139/
-// Topic: DSU on tree, small-to-large merging, subtree frequency maps
-// Idea: each node owns a frequency map of colors in its subtree. Process nodes
-// bottom-up, always keep the larger child bag alive, and merge smaller bags
-// into it. The number of keys in the surviving bag is the subtree answer.
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu-on-tree/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu-on-tree/distinctcolors/
+// Idea: small-to-large merging (templates/data-structures/small-to-large-subtree-merge.cpp). Every vertex owns a
+// std::set of the colors in its subtree; children are finished before their parent (reverse BFS order, no recursion),
+// the parent keeps the largest set and pours the smaller ones in. The answer of v is the size of its set.
+// Vertices 1..n are read directly. O(n log^2 n) for n <= 2 * 10^5.
 
-#include <algorithm>
-#include <cstdint>
 #include <iostream>
-#include <unordered_map>
+#include <set>
 #include <vector>
 
 using namespace std;
 
-struct custom_hash {
-    static uint64_t splitmix64(uint64_t x) {
-        x += 0x9e3779b97f4a7c15ULL;
-        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-        return x ^ (x >> 31);
-    }
-
-    size_t operator()(uint64_t x) const {
-        static const uint64_t FIXED_RANDOM = 0x9e3779b97f4a7c15ULL;
-        return splitmix64(x + FIXED_RANDOM);
-    }
-};
-
-using FreqMap = unordered_map<int, int, custom_hash>;
-
-static void merge_small_into_large(FreqMap& large, FreqMap& small) {
-    large.reserve(large.size() + small.size());
-    for (const auto& [value, count] : small) {
-        large[value] += count;
-    }
-}
-
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n;
     cin >> n;
-    vector<int> color(n);
-    for (int& x : color) {
-        cin >> x;
-    }
-
-    vector<vector<int>> adj(n);
+    vector<int> color(n + 1);
+    for (int v = 1; v <= n; ++v) cin >> color[v];
+    vector<vector<int>> adj(n + 1);
     for (int i = 0; i < n - 1; ++i) {
         int a, b;
         cin >> a >> b;
-        --a;
-        --b;
         adj[a].push_back(b);
         adj[b].push_back(a);
     }
 
-    vector<int> parent(n, -1), order;
-    order.reserve(n);
-    vector<int> stack = {0};
-    parent[0] = 0;
-
-    while (!stack.empty()) {
-        int u = stack.back();
-        stack.pop_back();
-        order.push_back(u);
-        for (int v : adj[u]) {
-            if (v == parent[u]) {
-                continue;
-            }
-            parent[v] = u;
-            stack.push_back(v);
-        }
-    }
-
-    vector<FreqMap*> bag(n, nullptr);
-    vector<int> answer(n, 0);
-
-    for (int i = n - 1; i >= 0; --i) {
+    vector<int> parent(n + 1, 0), order = {1};  // BFS order from the root 1
+    for (int i = 0; i < (int)order.size(); ++i) {
         int u = order[i];
-        bag[u] = new FreqMap();
-        bag[u]->reserve(2);
-        (*bag[u])[color[u]] = 1;
-
+        for (int v : adj[u])
+            if (v != parent[u]) parent[v] = u, order.push_back(v);
+    }
+    vector<set<int>> bag(n + 1);
+    vector<int> ans(n + 1, 0);
+    for (int i = n - 1; i >= 0; --i) {  // children before parents
+        int u = order[i];
+        bag[u].insert(color[u]);
         for (int v : adj[u]) {
-            if (v == parent[u]) {
-                continue;
-            }
-            FreqMap* child = bag[v];
-            if (bag[u]->size() < child->size()) {
-                swap(bag[u], child);
-            }
-            merge_small_into_large(*bag[u], *child);
-            delete child;
-            bag[v] = nullptr;
+            if (v == parent[u]) continue;
+            if (bag[u].size() < bag[v].size()) swap(bag[u], bag[v]);  // u keeps the larger set
+            for (int c : bag[v]) bag[u].insert(c);                     // pour the smaller one in
+            set<int>().swap(bag[v]);                                   // and free it
         }
-
-        answer[u] = static_cast<int>(bag[u]->size());
+        ans[u] = (int)bag[u].size();
     }
-
-    delete bag[0];
-
-    for (int i = 0; i < n; ++i) {
-        cout << answer[i] << (i + 1 == n ? '\n' : ' ');
-    }
+    for (int v = 1; v <= n; ++v) cout << ans[v] << (v == n ? '\n' : ' ');
     return 0;
 }

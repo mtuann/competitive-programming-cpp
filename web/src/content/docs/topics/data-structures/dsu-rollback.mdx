@@ -1,574 +1,662 @@
 ---
 title: "DSU Rollback / Offline Dynamic Connectivity"
-description: "DSU rollback is the first serious answer when the problem still looks like connectivity, but the timeline now contains deletions."
+description: "Answer connectivity questions while edges are added and removed, when every event is known in advance: a DSU with union by size, no path compression and a history stack can undo its last unions exactly; each edge's lifetime is stored on O(log k) nodes of a segment tree over time, and a DFS of that tree unites on entry and rolls back on exit."
 level: 3
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
   - topics/data-structures/dsu
   - topics/data-structures/offline-tricks
   - topics/data-structures/segment-tree
 related:
   - topics/graphs/graph-modeling
-  - topics/graphs/trees
+  - topics/graphs/bridges-articulation
+  - topics/graphs/mst
+  - topics/data-structures/dsu-on-tree
+  - topics/data-structures/persistent-data-structures
+templates:
+  - templates/data-structures/dsu-rollback-dynamic-connectivity.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType data-structure (operations: unite/find, snapshot/rollback, add an interval, run). Correctness: the old page, template and solution were right (half-open lifetimes over states 0..k, union by size without path compression, rollback to a snapshot); the page now proves each operation's invariant (depth <= log2 n, rollback restores the forest exactly because unions are undone in LIFO order and find writes nothing, an interval is covered by at most 2 log2 T disjoint nodes, at leaf t the DSU holds exactly the edges alive in state t) and explains why path compression breaks (a find inside a short-lived union rewrites pointers that the rollback does not restore) with a concrete counterexample (kit edge case 8). Template rewritten to the site convention (vertices 1..n read directly, the history stack stores only the attached root, no dummy entries for failed unions, TimeSegmentTree::add / run with a leaf callback, demo main = the CSES 2133 solution with edges normalised to (min, max) in a std::map); dsu-rollback-dynamic-connectivity.test.cpp added (random unite/snapshot/rollback against a rebuild, random intervals against a per-state brute force including same(u, v), 2*10^5 intervals over 10^5 + 1 states). dynamicconnectivity.cpp is now the template (it was correct but 0-based with a hand-made 64-bit key and unordered_map). Nothing removed (old fact -> new place): intro and 'why plain DSU breaks' -> intro + Brute Force; signals / anti-cues -> Use when / Do not use when; notation (states t = 0..q, [l_e, r_e)) -> Key terms + The Idea; brute force -> Brute Force + How Far It Scales; the key offline move and the segment tree over time -> The Idea; why rollback DSU and not path compression -> Why It Works (counterexample) + Common Mistake 1; invariants 1-6 -> Why It Works (one per operation); variant chooser -> Do not use when + Variant Chooser; worked examples 1-4 (lifetimes, segment tree over time, union by size depth, component count) -> Worked Example parts 1-5 and Why It Works; pseudocode -> The Template; implementation notes 1-5 (normalise edges, half-open intervals, expose state, no path compression, k + 1 answers) -> Implementation + Common Mistakes 2-4, 6; practice archetypes -> Practice Ladder; references kept (CP-Algorithms, USACO Guide, CSES, Library Checker). Added: How Far It Scales with measured time and memory, lifetime table and 6 step figures and a final figure from viz/dsu-rollback (figures.test.ts asserts every number and the answers against a brute force), an interactive visualizer on the template's own lines, operation table, variants (bipartiteness with parity, component aggregates, xor basis, rollback inside divide and conquer, the online problem and its history), special cases (multi-edges, no removals, memory). Figure plan: overview yes (lifetime table + final frame), step figures 6, visualizer yes (viz/dsu-rollback/DcViz), counterexample yes (edge case 8 worked by hand). Kit: dynamicconnectivity (brute = recount after every event with a fresh DSU, 9 edge cases, 5 max shapes, 0.3-0.5 s, 19-31 MB). Injected bugs: path compression -> edge case 8 (and 3 of 100 small seeds); closed intervals -> edge cases 2-4, 6-9 and most seeds; edges not normalised -> edge cases 3, 4, 6, 7; final edges ending at k -> sample; no union by size -> max shapes 0, 1, 4 take 7-36 s. VNOJ: voscomps (from the VNOI Wiki DSU Rollback article), verified: false."
 ---
 
-DSU rollback is the first serious answer when the problem still looks like connectivity,
-but the timeline now contains **deletions**.
+import DcFrame from '~/components/viz/dsu-rollback/DcFrame.svelte';
+import DcViz from '~/components/viz/dsu-rollback/DcViz.svelte';
+import LifeTable from '~/components/viz/dsu-rollback/LifeTable.svelte';
+import { EXAMPLE, frames } from '~/components/viz/dsu-rollback/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Plain [DSU](../dsu/) is built for:
+export const f = frames();
 
-- merge-only connectivity
-- monotonically growing components
-- path compression plus union by size/rank
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-That is exactly why it breaks on:
-
-- remove this edge
-- answer after every add/remove event
-- undo the changes from one branch of an offline recursion
-
-The repair is not "plain DSU with one more helper."
-
-It is a different lane with two linked moves:
-
-1. use a **rollback-friendly DSU**
-2. turn add/remove events into **edge-active time intervals**, then traverse a segment tree over time
-
-This topic is best learned as a bridge between:
-
-- [DSU](../dsu/)
-- [Offline Tricks](../offline-tricks/)
+A plain [DSU](../dsu/) merges components but cannot split them, so it fails as soon as edges are **removed**. If all
+events are known in advance, two ideas repair it. A DSU with union by size and **no path compression** can undo its last
+unions exactly (a **rollback**). And every edge is alive during an interval of time: stored on a **segment tree over
+time**, each interval is added once per covering node, and a DFS of that tree only ever undoes its newest unions.
 
 ## At A Glance
 
-- **Use when:** the statement asks connectivity or component counts under edge additions and deletions, but the whole timeline is known in advance
-- **Core worldview:** do not maintain the graph online; instead, assign each edge to the time interval where it is active, batch those intervals onto a segment tree over time, and use rollback DSU while DFSing that tree
-- **Main tools:** union by size without normal path compression, snapshots, rollback stack, edge lifetime intervals `[l, r)`, segment tree over time
-- **Typical complexity:** `O((m + q) log q log n)` with the safe repo starter
-- **Main trap:** modeling the lifetime interval wrong, or sneaking ordinary path compression into a rollback DSU
+- **Use when:** edges (or other merge operations) are added **and removed**, the whole sequence of events is given before you must answer, and after each event the question is about components: their number, "are `u` and `v` connected", the size or sum of a component, "is the graph bipartite".
+- **Do not use when:**
+  - there are no removals: a plain [DSU](../dsu/) with path compression answers online in near-constant time;
+  - the queries must be answered online (each event depends on the previous answer): this needs a fully dynamic structure ([Connections](#connections-and-history)), or the trick of [Forced Online Queries](#rollback-inside-divide-and-conquer) when the dependence is weak;
+  - the graph is a forest and the questions are about paths (sums, maxima): link-cut trees, not this page;
+  - only one removal phase happens and edges never come back: process the events **backwards** as additions with a plain DSU ([Offline Tricks](../offline-tricks/)).
+- **Key idea:** with union by size and no path compression, a union changes one parent pointer and one size, so the last union can be undone by popping a stack. Store every edge's lifetime `[l, r)` on the `O(log T)` segment-tree nodes covering it; walk the tree depth-first, uniting a node's edges on entry and rolling back to the entry snapshot on exit. At leaf `t` the DSU holds exactly the edges alive in state `t`.
+- **Complexity:** `O((m + k) log T log n)` time, `O((m + k) log T)` memory for `m` initial edges, `k` events, `T = k + 1` states: measured 0.3–0.5 s and at most 31 MB at $n = m = k = 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [dsu-rollback-dynamic-connectivity.cpp](#the-template): `RollbackDSU` (`unite`, `find`, `same`, `components`, `snapshot`, `rollback`) and `TimeSegmentTree(T)` (`add(l, r, u, v)`, `run(dsu, at_leaf)`). Vertices `1..n`, states `0..T−1`, half-open intervals.
+- **Main trap:** path compression inside a rollback DSU (correct on almost every test, wrong after a rollback), closed intervals `[l, r]`, an add and its removal not matched because the edge was written `b a` ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. write a DSU that undoes its last unions exactly, and prove `find` stays `O(log n)` without path compression;
+  2. turn add/remove events into half-open lifetimes and store them on a segment tree over time;
+  3. solve the motivating problem with a DFS over that tree and test it against a brute force;
+  4. (Going Deeper) adapt it to bipartiteness, component sums, xor bases and divide and conquer, and know where the online problem stands.
 
-Strong contest signals:
+## Before You Start
 
-- "create edge", "remove edge", "how many components now?"
-- all events are given first
-- the online dynamic-connectivity version feels much harder than the intended difficulty
-- the answer is needed after each step, but the whole timeline is still static input
+- **DSU with union by size** ([DSU](../dsu/)): `find` walks parent pointers to the root; `unite` attaches the root of the smaller component under the root of the larger one.
+- **Segment tree ranges** ([Segment Tree](../segment-tree/)): a node covers a range `[lo, hi)`, its children `[lo, mid)` and `[mid, hi)`; a range query visits at most two "fully covered" nodes per level.
+- **Offline processing** ([Offline Tricks](../offline-tricks/)): when all events are known, you may answer them in any order that is convenient, then print in input order.
+- **A stack undoes in reverse order:** the last change made is the first one undone (LIFO).
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the problem is truly online or interactive
-- deletions must be handled immediately without knowing future events
-- the real question is path aggregate / shortest path / subtree data, not connectivity
-- only additions exist, so plain [DSU](../dsu/) already solves it
+1. A DSU with union by size on vertices `1..4` runs `unite(1, 2)`, `unite(3, 4)`, `unite(1, 3)`. Which vertex is the final root, and what is the depth of vertex 4? (On a tie, the first argument's root stays the root.)
+2. A segment tree over `[0, 8)`. Which nodes cover exactly `[1, 6)`?
+3. Why can a plain DSU not answer "remove the edge 1-2"?
 
-## Prerequisites
+<Hint title="Answers">
+1. Root 1: `unite(1, 2)` makes 1 the root of `{1, 2}`, `unite(3, 4)` makes 3 the root of `{3, 4}`, and `unite(1, 3)` (sizes 2 and 2) attaches 3 under 1. Vertex 4 has depth 2 (4 → 3 → 1).
+2. `[1, 2)`, `[2, 4)`, `[4, 6)` ([Segment Tree](../segment-tree/)).
+3. A component may stay connected through another path, or split; the DSU only knows the merged set, not which edges built it, and path compression has already rewritten its pointers.
+</Hint>
 
-- [DSU](../dsu/)
-- [Offline Tricks](../offline-tricks/)
+**Key terms**
 
-Helpful neighboring topics:
+- **state `t`:** the graph after the first `t` events; state 0 is the initial graph. With `k` events there are `T = k + 1` states.
+- **lifetime `[l, r)`:** the half-open interval of states in which an edge is alive: from the state after it is added (`l`, or 0 for an initial edge) to the state after it is removed (`r`, or `T` if it is never removed).
+- **rollback DSU:** a DSU that records every successful union on a **history stack** and can undo them newest first.
+- **snapshot:** the current size of the history stack; `rollback(snap)` undoes everything pushed after it.
+- **segment tree over time:** a segment tree whose leaves are the states `0..T−1`; each node stores the edges alive during its whole range.
+- **offline dynamic connectivity:** answering connectivity after each add/remove event when all events are known in advance.
 
-- [Graph Modeling](../../graphs/graph-modeling/)
-- [Trees](../../graphs/trees/) only for understanding segment-tree-over-time traversal structure
+## Motivating Problem: Dynamic Connectivity
 
-## Problem Model And Notation
+> Consider an undirected graph of `n` nodes and `m` edges. Two kinds of events happen: a new edge is created between nodes
+> `a` and `b` (`1 a b`), or an existing edge between `a` and `b` is removed (`2 a b`). Report the number of components after
+> every event. The input gives `n m k`, the `m` edges, then the `k` events. There is at most one edge between any pair of
+> nodes; a created edge is always new, and only existing edges are removed. Print `k + 1` integers: the number of components
+> before the first event, then after each event. Limits: $2 \le n \le 10^5$, $1 \le m, k \le 10^5$.
 
-Assume we have:
+This is CSES [Dynamic Connectivity](https://cses.fi/problemset/task/2133) (time limit 1 s, memory 512 MB).
 
-- `n` vertices
-- some initial edges
-- `q` events
+| Sample input | Sample output |
+| --- | --- |
+| `5 3 3`<br />`1 4`<br />`2 3`<br />`3 5`<br />`1 2 5`<br />`2 3 5`<br />`1 1 2` | `2 2 2 1` |
 
-We care about the graph state:
+By hand: at the start the components are `{1, 4}` and `{2, 3, 5}`: 2. Adding `2-5` closes a cycle: still 2. Removing `3-5`
+keeps 5 connected through `2-5`: still 2. Adding `1-2` joins the two components: 1.
 
-- before any event
-- and after every event
+## From Brute Force To The Idea
 
-It is cleanest to index these graph states by:
+### Brute Force
 
-$$
-t \in \{0, 1, \dots, q\},
-$$
+After every event, rebuild the components from the alive edges with a fresh DSU (or a BFS): `O(n + m + k)` per state,
+`O(k (n + m + k))` in total, about $3 \cdot 10^{10}$ at the limits. The [kit's brute force](#generate-tests-and-compare) does
+exactly this.
 
-where state `t` means:
+A plain DSU cannot do better by itself: a removal may split a component, and the DSU forgets which edges built it.
 
-- the graph **after** the first `t` events
+### The Idea: Lifetimes, A Tree Over Time, And Undo
 
-So:
+1. **Every edge is an interval of states.** Number the states `0..k`. An edge added by event `i` is alive from state `i`;
+   removed by event `j`, it is gone from state `j`. So it is alive exactly in the states `[i, j)`; an initial edge starts at 0,
+   and an edge never removed ends at `k + 1`. Matching an add with its removal needs the edge in one fixed form, `(min, max)`.
+2. **Store the interval on a segment tree over the states.** The interval is the disjoint union of at most $2 \log_2 T$
+   segment-tree nodes, exactly as a range query decomposes. Store the edge in each of those nodes.
+3. **Walk the tree with a DSU that can undo.** On entering a node, unite all its edges; at a leaf `t`, the DSU holds the edges
+   of every node on the path from the root to `t`, which are exactly the edges alive in state `t`: read the answer. On leaving
+   a node, undo the unions made since entering it. The DFS only ever undoes the **newest** unions, so a stack suffices.
+4. **Undo needs a DSU without path compression.** With union by size alone, a union writes one parent pointer and one size,
+   and `find` writes nothing; undoing is popping one entry. `find` stays $O(\log n)$ because union by size keeps every tree
+   shallow ([proof](#invariant-of-unite-and-find)).
 
-- `t = 0` is the initial graph
-- `t = q` is the final graph
+Here are the lifetimes of the sample's edges, in the order the template creates them (one row per edge, one column per state):
 
-For each edge `e`, define its active lifetime as a half-open interval:
+<LifeTable lang="en" />
 
-$$
-[l_e, r_e)
-$$
+and the whole run, with the answers in the bottom strip:
 
-meaning:
+<DcFrame input={EXAMPLE} step="last" lang="en" />
 
-- edge `e` is present in every graph state `t` with `l_e \le t < r_e`
+What to notice: five edges need only 6 node placements (the edge `2-5` alive in `[1, 4)` is split into `[1, 2)` and `[2, 4)`),
+and after the DFS everything has been rolled back: every vertex is again its own root.
 
-This half-open convention is the cleanest way to model:
+### How Far It Scales
 
-- initial edges as starting at `0`
-- created edges as starting right after the create event
-- removed edges as stopping exactly at the removal state
+- **Brute force:** `k + 1` rebuilds of `O(n + m + k)`: about $3 \cdot 10^{10}$ steps at $n = m = k = 10^5$.
+- **Placements:** at most `m + k` intervals, each on at most $2 \lceil \log_2 T \rceil = 34$ nodes: at most $6.8 \cdot 10^6$ stored edges.
+- **Unions:** every stored edge is united once and undone at most once; each `unite` makes two `find`s of at most
+  $\log_2 n \approx 17$ steps: at most about $2.3 \cdot 10^8$ simple steps, in practice far fewer.
+- **Memory:** the tree has `4T` vectors (24-byte headers, 9.6 MB), plus 8 bytes per stored edge; the history stack holds at most
+  `n − 1` entries. Measured peak on the kit's max tests: 19–31 MB, against 512 MB.
+- **Time measured** on the kit's max tests (`-O2`): 0.28–0.53 s.
+- **Recursion:** the DFS and the placement recurse only to depth $\lceil \log_2 T \rceil + 1 = 18$.
 
-## From Brute Force To The Right Idea
+| n = m = k | brute force, about $k(n + m + k)$ | 1 s? | rollback, at most $(m + k) \cdot 2 \log_2 T \cdot 2 \log_2 n$ | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 3·10⁶ | yes | 8·10⁵ | yes |
+| 10⁴ | 3·10⁸ | tight | 1.6·10⁷ | yes |
+| 10⁵ | 3·10¹⁰ | no | 2.3·10⁸ (measured 0.5 s) | yes |
+| 10⁶ | – | no | 3·10⁹ | no, unless the constants are small |
 
-### Brute Force: Recompute Connectivity After Every Event
+## Worked Example, Step By Step
 
-The direct approach is:
+The sample: `n = 5`, initial edges `1-4 2-3 3-5`, events `+2-5`, `−3-5`, `+1-2`, states `0..3`.
 
-- replay events one by one
-- after each step, run DFS/BFS or rebuild connectivity somehow
+### Part 1: Lifetimes And Placement
 
-This is far too slow at `n, q = 10^5`.
+<DcFrame input={EXAMPLE} step={f.placed} lang="en" />
 
-The underlying reason is:
+The removal of `3-5` (event 2) creates its interval `[0, 2)` first; then the edges still alive at the end, in `(min, max)` order:
+`1-2 [3, 4)`, `1-4 [0, 4)`, `2-3 [0, 4)`, `2-5 [1, 4)`. The last one is shown: `[1, 4)` is not one node, so it goes to `[1, 2)` and
+`[2, 4)` (purple). The root `[0, 4)` stores `1-4` and `2-3`, the edges alive all the time.
 
-- deletions destroy the monotone merge-only structure that plain DSU relies on
+### Part 2: Unite On Entry
 
-### Why Plain DSU Stops Working
+<DcFrame input={EXAMPLE} step={f.rootUnite} lang="en" />
 
-Plain DSU succeeds because components only merge.
+The DFS enters the root (snapshot 0). `unite(1, 4)` attached 4 under 1; now `unite(2, 3)` attaches 3 under 2, and the components
+drop to 3. The history stack holds the attached roots `4` and `3`.
 
-Once an edge disappears, components may split.
+### Part 3: The Left Half
 
-Ordinary DSU has no operation for:
+<DcFrame input={EXAMPLE} step={f.leftUnite} lang="en" />
 
-```text
-undo this union
+Node `[0, 2)` (snapshot 2) stores `3-5`. `find(3) = 2` (size 2) and `find(5) = 5` (size 1), so 5 is attached under 2: 2 components.
+Leaf `[0, 1)` stores nothing and reads `ans[0] = 2`.
+
+### Part 4: An Edge That Changes Nothing
+
+<DcFrame input={EXAMPLE} step={f.leafSame} lang="en" />
+
+Leaf `[1, 2)` stores `2-5`, but 2 and 5 already have the root 2: nothing changes and nothing is pushed. `ans[1] = 2`.
+
+### Part 5: Rollback On Exit
+
+<DcFrame input={EXAMPLE} step={f.leftRollback} lang="en" />
+
+Leaving `[0, 2)`, the DSU rolls back to snapshot 2: it pops `5`, sets `parent[5] = 5`, subtracts 1 from the size of 2, and the
+components go back to 3. The forest is now exactly what it was when the DFS entered `[0, 2)`: the edge `3-5` is gone, as it is
+from state 2 on.
+
+### Part 6: The Last State
+
+<DcFrame input={EXAMPLE} step={f.leaf3} lang="en" />
+
+Node `[2, 4)` stores `2-5` again (5 under 2: 2 components), leaf `[2, 3)` reads `ans[2] = 2`, and leaf `[3, 4)` stores `1-2`:
+the roots are 1 (size 2) and 2 (size 3), so 1 goes under 2 and `ans[3] = 1`. The answers are `2 2 2 1`, the sample output.
+
+## Guided Exercise
+
+The player runs `TimeSegmentTree::add` and `run` of the template with `RollbackDSU` on a small input: `n`, the initial
+edges as `a-b`, and the events as `+a-b` (add) or `-a-b` (remove). Random draws a graph on 3 to 6 vertices with 2 to 6 events.
+
+<DcViz client:visible lang="en" />
+
+1. Before stepping, write the lifetimes of the sample's edges and predict on which nodes `2-5` is stored.
+2. Predict the history stack (bottom to top) at the moment leaf 3 is answered.
+3. Set the events to `-1-4 +1-4 -1-4`: the same edge removed, added and removed. What are its lifetimes, and how many placements are there in total?
+4. Set `n = 4`, edges `1-2 2-3 3-4`, events `-2-3 -1-2 -3-4`. Predict the answers, then predict how many unions are undone when the DFS leaves the root.
+5. Press Random until some `unite` reports "nothing changes". Which edges made the two vertices connected already?
+
+<Hint title="Check 1">
+`3-5 [0, 2)`, `1-2 [3, 4)`, `1-4 [0, 4)`, `2-3 [0, 4)`, `2-5 [1, 4)`; `2-5` goes to `[1, 2)` and `[2, 4)` ([Part 1](#part-1-lifetimes-and-placement)).
+</Hint>
+
+<Hint title="Check 2">
+`4 3 5 1`: the root's unions (4 under 1, 3 under 2), then `[2, 4)`'s union (5 under 2), then leaf 3's union (1 under 2).
+</Hint>
+
+<Hint title="Check 3">
+`1-4` lives in `[0, 1)` and `[2, 3)`: two separate intervals, each stored on its own nodes. The other edges live in `[0, 4)` and sit at the root.
+</Hint>
+
+<Hint title="Check 4">
+`1 2 3 4`: each removal of a path edge splits off one more piece. The edge `1-2` lives in `[0, 2)`, `2-3` in `[0, 1)`, `3-4` in `[0, 3)`, so the root `[0, 4)` stores nothing and undoes nothing when the DFS leaves it.
+</Hint>
+
+<Hint title="Check 5">
+Look at the forest just before that step: the two vertices already share a root, through edges stored on nodes higher up the current path (or earlier on the same node).
+</Hint>
+
+## Why It Works
+
+One invariant per operation. Write $E_t$ for the set of edges alive in state `t`.
+
+### Invariant Of Unite And Find
+
+**Claim.** With union by size, every vertex has depth at most $\log_2 n$, so `find` takes at most $\log_2 n$ steps.
+
+A vertex's depth grows only when the root of its tree is attached under another root, and the template attaches the root of the
+**smaller** tree (`sz[b] ≤ sz[a]`). Then the vertex's tree grows from `sz[b]` to `sz[a] + sz[b] ≥ 2 sz[b]`: its size at least
+doubles each time its depth grows by one. Sizes never exceed `n`, so the depth is at most $\log_2 n$. Rollback only shrinks trees
+back to earlier shapes, which satisfied the same bound. ∎
+
+### Invariant Of Snapshot And Rollback
+
+**Claim.** After `s = snapshot()`, any sequence of unions, then `rollback(s)`, the arrays `parent`, `sz` and the counter
+`components` are exactly as they were when `s` was taken.
+
+`find` writes nothing, so only successful unions change state, and each changes exactly three things: `parent[b]` (from `b` to
+`a`), `sz[a]` (plus `sz[b]`) and `components` (minus 1), where `b` was a root and is pushed on the stack. Undoing the **newest**
+union first, the state is exactly the one right after the previous union, in which `b` is still attached under `a = parent[b]`
+and `sz[b]` is unchanged (a non-root's size is never written); so `sz[a] −= sz[b]`, `parent[b] = b`, `components += 1`
+restore it. By induction over the popped entries, the state at the snapshot comes back. ∎
+
+### Invariant Of The Placement
+
+**Claim.** `add(l, r, ...)` stores the edge on disjoint nodes whose ranges together are exactly `[l, r)`, at most two per level.
+
+A node fully inside `[l, r)` is stored and not split further; a node disjoint from it is skipped; any other node is split into its
+two halves, so every state of `[l, r)` is covered once. On one level, only the leftmost and the rightmost partially covered nodes
+are split, so at most two nodes per level are stored, and there are $\lceil \log_2 T \rceil + 1$ levels. ∎
+
+### Invariant Of The DFS
+
+**Claim.** At leaf `t`, the edges united so far and not rolled back are exactly $E_t$.
+
+The DFS keeps, at every moment, the unions of the nodes on the path from the root to the current node: a node's unions are made on
+entry, and rolled back on exit by the previous invariant (its children rolled back their own unions before). The path to leaf `t` is
+the set of nodes whose range contains `t`; an edge is stored on one of them exactly when `t` is in its lifetime (by the placement
+invariant), which is when the edge is in $E_t$. A DSU's components depend only on the set of edges united, not their order, so
+`components` at leaf `t` is the number of components of the graph $(V, E_t)$. ∎
+
+**Cost.** Each stored edge is united once and undone at most once: `O(P log n)` for `P ≤ (m + k) · 2 log₂ T` placements.
+
+### Counterexample: Path Compression
+
+A compressing `find` rewrites pointers that no union pushed on the stack, and rollback does not restore them. Kit edge case 8:
+`n = 5`, edges `1-2 3-4 3-5`, events `+1-3 +2-4 −1-3 −2-4 +2-5`. At the root, 2 hangs under 1, and 4, 5 under 3. In the node for
+states `[1, 3)`, `1-3` attaches 1 under 3; inside it, `unite(2, 4)` calls `find(2)`, which compresses `parent[2]` from 1 to 3.
+Leaving `[1, 3)`, the rollback detaches 1 from 3, but 2 still points to 3. In state 3 the edge `2-4` is alive and joins `{1, 2}`
+with `{3, 4, 5}`, but the compressed DSU finds 2 and 4 under the same root and does not count the union.
+
+| | state 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| correct | 2 | 1 | 1 | 1 | 2 | 1 |
+| with path compression | 2 | 1 | 1 | 2 | 2 | 2 |
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `RollbackDSU(n)` | `O(n)` | vertices `1..n` |
+| `find(x)`, `same(a, b)` | `O(log n)`, writes nothing | – |
+| `unite(a, b)` | `O(log n)`; pushes one entry if it merged | – |
+| `snapshot()` | `O(1)` | – |
+| `rollback(snap)` | `O(1)` per undone union | `snap` taken earlier and not yet rolled past |
+| `TimeSegmentTree(T)` | `O(T)` | states `0..T−1` |
+| `add(l, r, u, v)` | `O(log T)`, stores on at most $2 \lceil \log_2 T \rceil$ nodes | `0 ≤ l ≤ r ≤ T`; empty if `l = r` |
+| `run(dsu, at_leaf)` | `O(P log n)` for `P` placements | all `add` calls done; `dsu` fresh |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/dsu-rollback-dynamic-connectivity.cpp" mark="35-37,43-47,51-58,86-95" />
+
+The marked lines are the whole idea: `find` without compression, union by size with one push, rollback popping newest first, and
+the DFS that snapshots on entry, unites the node's edges, answers at a leaf and rolls back on exit. Vertices `1..n` are used
+directly; states are `0..T−1`, and intervals are half-open. The demo `main` is the full solution of the motivating problem: an
+edge is normalised to `(min, max)`, `since[e]` remembers the first state it is alive in, a removal closes the interval, and the
+edges still alive at the end get `[since, k + 1)`.
+
+To answer another question at the leaves, change only the callback: `d.same(u, v)` for a connectivity query asked in state `t`,
+`d.sz[d.find(u)]` for a component's size.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/dsu-rollback/dynamicconnectivity.cpp" mark="102,107-115" />
+
+It is the template; the marked lines build the lifetimes. Measured: 0.28–0.53 s and at most 31 MB on the kit's max tests.
+
+## Common Mistakes
+
+Each mistake comes with an input in the CSES format.
+
+**1. Path compression in the rollback DSU.**
+
+```cpp
+int find(int x) { return parent[x] == x ? x : parent[x] = find(parent[x]); }   // WRONG here
 ```
 
-and normal path compression makes the forest shape even harder to reverse safely.
+It passes the sample and almost every random test. Test: `5 3 5` / `1 2` / `3 4` / `3 5` / `1 1 3` / `1 2 4` / `2 1 3` / `2 2 4` /
+`1 2 5`. Expected `2 1 1 1 2 1`; this prints `2 1 1 2 2 2` ([counterexample](#counterexample-path-compression), kit edge case 8).
 
-So if you keep thinking in input order, you are forced into fully dynamic connectivity, which is a much stronger topic.
+**2. Closed intervals.** Writing the removal as `add(since[e], i + 1, ...)` keeps the edge alive in the state right after its
+removal. Test: `3 1 6` / `1 2` / `2 2 1` / `1 1 2` / `2 2 1` / `1 2 1` / `2 2 1` / `1 1 2`. Expected `2 3 2 3 2 3 2`; this prints
+`2 2 2 2 2 2 2` (kit edge case 3).
 
-### The Key Offline Move
+**3. An edge not normalised.** If an edge is stored as `(a, b)` when added and looked up as `(b, a)` when removed, `since[e]`
+creates a new entry with start 0 and the real edge is never closed. Test: the same input as mistake 2 (the removals name the edge
+`2 1`). Expected `2 3 2 3 2 3 2`; this prints `2 2 2 3 2 3 2`.
 
-If all events are known in advance, each edge is not really "created and deleted repeatedly."
+**4. Edges alive at the end stop at `k`.** The last state is `k`, so an edge never removed lives in `[since, k + 1)`. With
+`[since, k)` the last answer counts no edges at all. Test: the sample. Expected `2 2 2 1`; this prints `2 2 2 5`.
 
-It is:
+**5. Union without size.** Attaching `b` under `a` without comparing sizes keeps all answers right but lets trees grow to depth
+`n`. Test: kit max shapes 0, 1 and 4; they take 7 to 36 s instead of 0.5 s.
 
-- active on one or more time intervals
+**6. One answer too few.** There are `k + 1` states (before the first event, then after each one). An answer array or a segment
+tree of size `k` drops the last state. Test: the sample, which needs 4 numbers for 3 events.
 
-So the real question becomes:
+## Generate Tests And Compare
 
-```text
-how do we answer all graph states t if we know exactly which edges are alive during which time intervals?
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to offline dynamic connectivity.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Dynamic Connectivity (motivating) | recount the components after every event with a fresh DSU, $O(k(n + m + k))$ | 9 |
+
+<CodeFromFile path="solutions/data-structures/dsu-rollback/dynamicconnectivity.gen.cpp" mark="10-20" />
+
+The marked lines are the edge list: the sample, the smallest graph, one edge toggled with reversed removals, an edge alive in one state,
+no removals, a cycle edge then a bridge, a star taken apart, the path-compression trap, and isolated vertices. Small inputs have
+$n \le 7$, at most 6 initial edges and up to 12 events, every edge and event in a random orientation. Max inputs have
+$n = m = k = 10^5$ in five shapes: a random graph with random events, a path with random removals and re-adds (deep trees without union
+by size), one edge toggled $10^5$ times, a star taken apart and rebuilt, and additions only (every interval reaches the end).
+
+<CodeFromFile path="solutions/data-structures/dsu-rollback/dynamicconnectivity.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh dynamicconnectivity 500` in `solutions/data-structures/dsu-rollback` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/dsu-rollback --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: path compression (mistake 1) failed on edge case 8 and on 3 of 100 small seeds;
+closed intervals (mistake 2) on edge cases 2–4 and 6–9; edges not normalised (mistake 3) on edge cases 3, 4, 6 and 7; final edges ending at
+`k` (mistake 4) on the sample; no union by size (mistake 5) took 7–36 s on max shapes 0, 1 and 4.
+
+**When a test fails,** print the lifetimes `[l, r)` first and compare them with the events by hand; most bugs are there. If they are
+right, print `components` at every leaf next to the brute force and find the first wrong state; then print the forest on the path to that
+leaf.
+
+**Edge-case checklist for offline dynamic connectivity:**
+
+- the same edge added and removed several times (several intervals), removals naming the edge reversed;
+- an edge alive in exactly one state; edges never removed; initial edges removed;
+- a removal that does not change the count (a cycle edge) and one that does (a bridge);
+- isolated vertices; `n = 2`;
+- a find inside a short-lived union (path compression);
+- deep trees (a path) and many short intervals (one edge toggled).
+
+The generator covers every item; deep trees and long sequences are max shapes.
+
+## Going Deeper
+
+Everything above is the core: the rollback DSU, the segment tree over time, the proofs, the template and its tests. This layer is the
+reference: other properties maintained under rollback (bipartiteness, component aggregates, xor bases), rollback inside divide and
+conquer (including a weakly online problem), multi-edges, and where the fully online problem stands.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Bipartiteness Under Deletions
+
+Keep with every vertex the **parity** of its path to its parent: `find` returns the root and the xor of parities along the way (no
+compression, so this costs the same `O(log n)`). Uniting `u` and `v` across an edge sets the parity of the attached root so that
+`u` and `v` get opposite colours; if `u` and `v` are already in one component with equal colours, the edge closes an odd cycle. Push
+the attached root as before (its parity is reset on rollback), and keep a counter of "odd cycles seen" that is also restored on
+rollback. A state is bipartite exactly when that counter is 0 at its leaf. CF 813F *Bipartite Checking* is this problem.
+
+### Component Aggregates
+
+Anything stored at the root and combined on union (a sum of vertex values, a count of points by row and by column) rolls back the
+same way: store at union time the old value of the surviving root, or subtract the attached root's value. CF 1140F *Extending Set Of
+Points* makes every x value and every y value a vertex and every point an edge; each component keeps its number of x vertices and of
+y vertices, and the answer is the sum over components of their product, kept as a global total and corrected on every union and rollback; Library Checker *Dynamic Graph
+Vertex Add Component Sum* adds vertex updates as events of their own.
+
+### Xor Bases And Cycle Spaces
+
+For "the minimum xor of a path between `u` and `v`" under edge additions and removals (CF 938G *Shortest Path Queries*), each component
+keeps the xor distance of every vertex to its root (as in the parity DSU) and a global linear basis of cycle xors. A basis of 30-bit
+numbers has at most 30 vectors; insertion changes at most one slot, so it can be undone with a second stack.
+
+### Rollback Inside Divide And Conquer
+
+The segment tree over time is one shape of a more general pattern: recursion over a range of "time" where each level adds what is common to
+the whole range and undoes it on return. Examples:
+
+- **MST queries by weight groups** (CF 891C *Envy*): process the edges by weight; for a query's edges of one weight, unite them, check
+  for a cycle, and roll back.
+- **Weakly online queries** (CF 1217F *Forced Online Queries Problem*): each query depends on the last answer only through one bit, so
+  both possible edges are known in advance; give each candidate edge its possible lifetimes and decide, at the leaf, which one is real.
+- **Offline deletion for other structures** (CP-Algorithms): any structure with undoable `O(T(n))` insertions supports deletions offline
+  in `O(T(n) log k)` by the same tree over time.
+
+### Multi-Edges And Repeated Edges
+
+The CSES statement forbids two edges between the same pair. If a judge allows them, keep a counter per pair: the pair is "alive" while its
+counter is positive, so the lifetime starts when the counter goes from 0 to 1 and ends when it returns to 0.
+
+### Variant Chooser
+
+| Situation | Tool | Section |
+| --- | --- | --- |
+| add/remove edges offline, count components or test connectivity | rollback DSU + tree over time | [The Template](#the-template) |
+| is the graph bipartite after each event | parity DSU with rollback | [Bipartiteness](#bipartiteness-under-deletions) |
+| component sums, sizes, counts by row and column | aggregates at the root, undone on rollback | [Component Aggregates](#component-aggregates) |
+| path xor minimum under add/remove | xor DSU + undoable basis | [Xor Bases](#xor-bases-and-cycle-spaces) |
+| removals only, never re-added | reverse the events, plain DSU | [Offline Tricks](../offline-tricks/) |
+| additions only | plain DSU | [DSU](../dsu/) |
+| truly online add/remove | fully dynamic connectivity, link-cut trees on forests | [Connections](#connections-and-history) |
+
+## Special Cases And Optimisations
+
+- **No removals:** every interval ends at `T`; the tree still works, but a plain DSU in event order is simpler and faster.
+- **Unions that change nothing** push nothing: the snapshot is the stack size, so there is no need for dummy entries.
+- **Union by rank** instead of size gives the same $\log_2 n$ depth bound and rolls back the same way (restore the rank if it was incremented).
+- **Memory:** the `4T` vectors of the tree can be replaced by one array of `(node, edge)` pairs sorted by node, or by an iterative
+  bottom-up placement; this saves the vector headers, not the asymptotics.
+- **Queries at states:** a query "are `u` and `v` connected?" asked between events is answered at the leaf of the current state; collect
+  the queries per state before the DFS.
+
+## Connections And History
+
+- **Union by size** ([DSU](../dsu/)) is what makes rollback cheap: the same doubling argument as [Small-To-Large Merging](../dsu-on-tree/).
+- **Why no path compression:** its `O(α(n))` bound is **amortized**: an expensive `find` pays for later cheap ones. With undo, the
+  adversary can repeat an expensive state again and again, so amortized bounds do not survive rollback. Union by size gives a
+  worst-case bound per operation, which does.
+- **Persistent structures** ([Persistent Data Structures](../persistent-data-structures/)) keep every version; rollback keeps only the
+  current one and the way back along one path, which is all a DFS needs.
+- **Online dynamic connectivity:** J. Holm, K. de Lichtenberg and M. Thorup (*Poly-logarithmic deterministic fully-dynamic algorithms
+  for connectivity, minimum spanning tree, 2-edge, and biconnectivity*, JACM 2001) answer each update in $O(\log^2 n)$ amortized time;
+  it is rarely needed in contests, where offline is usually allowed.
+- **The offline technique** is widely known in competitive programming as "offline dynamic connectivity" or "segment tree over time"
+  (线段树分治 in Chinese sources).
+
+## Check Yourself
+
+1. With $T = 9$ states, what is the largest number of nodes an interval can be stored on? Give an interval that reaches it.
+
+<Hint title="Answer">
+5 nodes, for example `[1, 8)`: the root `[0, 9)` splits at 4 and `[4, 9)` at 6, `[6, 9)` at 7, so the interval becomes `[1, 2)`, `[2, 4)`, `[4, 6)`, `[6, 7)`, `[7, 8)`. The general bound $2 \lceil \log_2 T \rceil = 8$ is not reached for this `T`; it is an upper bound, two nodes per level.
+</Hint>
+
+2. **Find the bug.** A solution calls `dsu.rollback(0)` at every leaf, after reading the answer, instead of rolling back at the end of
+   every node. Is it correct?
+
+<Hint title="Answer">
+Wrong: rolling back to 0 removes the unions of the ancestors too, but the DFS continues to the next leaf without re-entering them, so their edges are missing. Each node must roll back to **its own** entry snapshot.
+</Hint>
+
+3. **Is the invariant still valid?** A solution uses path compression but only in `find` calls made at the leaves (to answer queries),
+   never inside `unite`. Does rollback still restore the state?
+
+<Hint title="Answer">
+No: compression at a leaf still rewrites pointers of vertices whose root is later detached by a rollback, exactly as in the [counterexample](#counterexample-path-compression). Any write that is not on the stack breaks the invariant.
+</Hint>
+
+4. Why must `rollback` undo the newest union first? Give a two-union example where undoing the older one first goes wrong.
+
+<Hint title="Answer">
+Let 3 already be the root of `{3, 4, 5}`. `unite(1, 2)` attaches 2 under 1 (`sz[1] = 2`), then `unite(1, 3)` attaches 1 under 3 (`sz[3] = 5`). Undoing the older union first sets `parent[2] = 2` and `sz[1] = 1`, but `sz[3]` still says 5 although its tree now has 4 vertices: every later size comparison and size query is wrong. Undoing newest first guarantees that the root `b` was attached to is still a root, so its size is the one to fix.
+</Hint>
+
+5. (Going Deeper) In the bipartite variant, what must be pushed on the stack besides the attached root?
+
+<Hint title="Answer">
+Nothing else for the DSU (the attached root's parity is reset with its parent), but the "odd cycles seen" counter must be restored too: either push a marker when an odd cycle is found, or store the counter in the snapshot.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Edges are added and removed; after each event, the number of components. All events are given first.
+   - (b) Edges are only added; after each, "are `u` and `v` connected?".
+   - (c) Edges are only removed and never come back; after each, the number of components.
+   - (d) A forest with link and cut operations, online, and path sums.
+   - (e) Edges are added and removed offline; after each event, is the graph bipartite?
+   - (f) For each vertex, the number of distinct colours in its subtree.
+
+<Hint title="Answer">
+(a) this page. (b) plain [DSU](../dsu/). (c) reverse the events and use a plain DSU ([Offline Tricks](../offline-tricks/)), though this page also works. (d) not this page: link-cut trees. (e) this page, [parity DSU](#bipartiteness-under-deletions). (f) not this page: [DSU On Tree](../dsu-on-tree/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Dynamic Connectivity', url: 'https://cses.fi/problemset/task/2133', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'voscomps', url: 'https://oj.vnoi.info/problem/voscomps', note: 'listed in the VNOI Wiki article on DSU rollback: components under edge additions and removals (The Template)', verified: false },
+		{ judge: 'Library Checker', name: 'Dynamic Graph Vertex Add Component Sum', url: 'https://judge.yosupo.jp/problem/dynamic_graph_vertex_add_component_sum', note: 'edge add/remove, vertex value updates, component sums: aggregates at the root (Component Aggregates)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '891C - Envy', url: 'https://codeforces.com/problemset/problem/891/C', rating: 2300, note: 'can a set of edges be in one MST: unite by weight groups, test each query and roll back (Rollback Inside Divide And Conquer)' },
+		{ judge: 'Codeforces', name: '813F - Bipartite Checking', url: 'https://codeforces.com/problemset/problem/813/F', rating: 2500, note: 'toggle edges, is the graph bipartite after each query (Bipartiteness Under Deletions)' },
+		{ judge: 'Codeforces', name: '1140F - Extending Set of Points', url: 'https://codeforces.com/problemset/problem/1140/F', rating: 2600, note: 'points toggled; rows and columns as vertices, component aggregates (Component Aggregates)' },
+		{ judge: 'Codeforces', name: '1217F - Forced Online Queries Problem', url: 'https://codeforces.com/problemset/problem/1217/F', rating: 2600, note: 'queries depend on the last answer by one bit: both candidates known in advance (Rollback Inside Divide And Conquer)' },
+		{ judge: 'Codeforces', name: '1814F - Communication Towers', url: 'https://codeforces.com/problemset/problem/1814/F', rating: 2700, note: 'vertices alive on frequency intervals, which vertices reach 1: segment tree over the frequencies with rollback' },
+		{ judge: 'Codeforces', name: '938G - Shortest Path Queries', url: 'https://codeforces.com/problemset/problem/938/G', rating: 2900, note: 'minimum xor path under edge add/remove (Xor Bases And Cycle Spaces)' },
+	]}
+/>
+
+For *Bipartite Checking*:
+
+<Hint n={1}>
+Each query toggles an edge: build lifetimes with a map from the edge to the state it appeared in, as in the template.
+</Hint>
+
+<Hint n={2}>
+Use the parity DSU. At a node, if some edge closes an odd cycle, every leaf below is "NO": answer them all and do not recurse (roll back before returning).
+</Hint>
+
+For *Envy*:
+
+<Hint n={1}>
+In Kruskal's algorithm, the edges of weight `w` that can be in an MST are those that join different components of the graph of all lighter edges. Precompute, for every edge, the components of its endpoints after uniting all lighter edges.
+</Hint>
+
+<Hint n={2}>
+For a query, group its edges by weight; for each group, start from those precomputed components, unite the group's edges in a rollback DSU, fail on a cycle, then roll back.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="DSU rollback: contest checklist">
+
+**Key takeaways:**
+
+- Union by size, **no path compression**: `find` is $O(\log n)$ and writes nothing; a union is one push.
+- `rollback(snap)` pops newest first and restores `parent`, `sz`, `components` exactly.
+- Every edge alive in states `[l, r)` sits on at most $2 \log_2 T$ nodes of a tree over time.
+- DFS: snapshot, unite the node's edges, recurse or answer, roll back.
+- `T = k + 1` states; never-removed edges end at `k + 1`; edges normalised to `(min, max)`.
+
+**Recognition cues:** "add edge / remove edge", "after each event", "number of components", "is it still bipartite", all events in the input.
+
+**Core to know by heart:**
+
+```cpp
+void dfs(int node, int lo, int hi) {
+    int snap = dsu.snapshot();
+    for (auto [u, v] : edges[node]) dsu.unite(u, v);
+    if (hi - lo == 1) ans[lo] = dsu.components;
+    else { int mid = (lo + hi) / 2; dfs(2 * node, lo, mid); dfs(2 * node + 1, mid, hi); }
+    dsu.rollback(snap);
+}
 ```
 
-### The Second Structural Observation
+**Before submitting:**
 
-A segment tree over time lets us store:
+- no path compression anywhere ([mistake 1](#common-mistakes)); half-open intervals ([mistake 2](#common-mistakes));
+- edges normalised ([mistake 3](#common-mistakes)); alive edges end at `k + 1` and there are `k + 1` answers ([mistakes 4 and 6](#common-mistakes));
+- union by size ([mistake 5](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
 
-- each edge on all time-tree nodes whose segments are fully covered by that edge's active interval
+**Limits ↔ complexity:** $n, m, k \le 10^5$ → `O((m + k) log k log n)`, about 0.5 s; $k \le 2000$ → the brute force is enough.
 
-Then every edge is copied only:
+</Aside>
 
-$$
-O(\log q)
-$$
+<TeacherNote>
+**45-minute lesson.**
 
-times.
+1. (5 min) The sample by hand; why a plain DSU cannot remove an edge.
+2. (10 min) Lifetimes: students write `[l, r)` for the sample's edges; the half-open convention and `k + 1` states.
+3. (10 min) Rollback DSU: why `find` must not write; the depth bound; undoing newest first.
+4. (10 min) The tree over time and the DFS on the sample with the player.
+5. (10 min) Code the template, inject path compression, run the kit (edge case 8).
 
-During a DFS of that time tree:
+**Homework:** CSES Dynamic Connectivity.
 
-- entering a node means "apply all edges that are active for this whole time segment"
-- leaving a node means "undo those unions"
+**90-minute lesson.** The 45 minutes above, then:
 
-That is exactly what rollback DSU is built for.
+6. (15 min) The proofs: placement (two nodes per level) and the DFS invariant; the counterexample.
+7. (15 min) The parity DSU and Bipartite Checking.
+8. (15 min) Envy or Extending Set of Points, in groups.
 
-### Why Rollback DSU, Not Path Compression DSU
+**Homework:** Bipartite Checking, Library Checker component sums; strong students try Shortest Path Queries.
 
-Rollback needs to undo state **exactly**.
+**Board example:** the four-leaf tree over `[0, 4)` with the sample's edges written at the nodes, and the DSU forest redrawn at each leaf.
 
-That means every parent/size change must be reversible.
+**Questions to ask:** "Why can't we undo a union if `find` compresses paths?" "What is the lifetime of an edge removed and re-added?" "Why is undoing only the newest union enough for the DFS?"
 
-Ordinary path compression does many implicit parent rewrites during `find`, which is excellent for plain DSU but hostile to exact rollback.
+**Typical mistakes:** Common Mistakes 1 and 2 (the most frequent), 3 when the input names edges in both orders, 4 and 6 for off-by-one states.
+</TeacherNote>
 
-So the standard safe tradeoff is:
+## References And Next Steps
 
-- keep **union by size**
-- drop ordinary path compression
+**References (cross-checked):**
 
-Then the forest remains shallow enough:
+- [CP-Algorithms: Deleting from a data structure in O(T(n) log n)](https://cp-algorithms.com/data_structures/deleting_in_log_n.html) (the offline technique with a rollback DSU, dynamic connectivity as the example).
+- [USACO Guide: Offline Deletion](https://usaco.guide/adv/offline-del) (DSU with rollback, CSES Dynamic Connectivity, CF 1140F).
+- J. Holm, K. de Lichtenberg, M. Thorup, *Poly-logarithmic deterministic fully-dynamic algorithms for connectivity, minimum spanning tree, 2-edge, and biconnectivity*, Journal of the ACM 48(4), 2001 (the online problem).
+- [CSES: Dynamic Connectivity](https://cses.fi/problemset/task/2133) (statement and limits).
+- [Library Checker: Dynamic Graph Vertex Add Component Sum](https://judge.yosupo.jp/problem/dynamic_graph_vertex_add_component_sum).
 
-$$
-O(\log n)
-$$
+**Repo anchors:**
 
-per `find`, and every merge can be undone by popping one recorded change.
+- Template: [dsu-rollback-dynamic-connectivity.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/dsu-rollback-dynamic-connectivity.cpp) (with `dsu-rollback-dynamic-connectivity.test.cpp`)
+- Notes: [Dynamic Connectivity](../../../practice/ladders/data-structures/dsu-rollback/dynamicconnectivity/), [DSU Rollback ladder](../../../practice/ladders/data-structures/dsu-rollback/)
+- [DSU Rollback hot sheet](../../../notebook/dsu-rollback-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-## Core Invariants And Why They Work
-
-### 1. Rollback DSU Represents One Current Connectivity Snapshot
-
-At any moment during the DFS over time, the DSU should represent:
-
-- exactly the edges that were added on the current recursion path
-
-This means the DSU is never "approximately current."
-
-It is the exact graph snapshot for the whole time segment owned by that DFS node.
-
-### 2. Each Time-Tree Node Stores Edges Active For Its Entire Segment
-
-If a node of the segment tree covers:
-
-$$
-[L, R),
-$$
-
-then every edge stored in that node must be active for **all** times in `[L, R)`.
-
-That is why it is legal to unite those edges once when entering the node and keep them active throughout the whole subtree.
-
-### 3. Every Edge Is Applied On O(log q) Nodes, Not Every Time Point
-
-An interval `[l, r)` is decomposed into `O(log q)` disjoint segment-tree nodes.
-
-So the whole offline trick is:
-
-- do not replay an edge at every time it is alive
-- replay it only on the structural nodes that cover its whole active interval
-
-This is the main complexity win.
-
-### 4. Snapshot / Rollback Restores The Parent State Exactly
-
-Before entering a time-tree node, take:
-
-```text
-snap = dsu.snapshot()
-```
-
-Then apply the unions stored at this node.
-
-After processing its children, do:
-
-```text
-dsu.rollback(snap)
-```
-
-Now the DSU is **exactly** what it was before entering the node.
-
-That is the invariant that makes DFS over the time tree safe.
-
-### 5. No Ordinary Path Compression
-
-Rollback DSU usually keeps:
-
-- `parent[root] = root`
-- `size[root]`
-- one stack of reversible changes
-
-and uses union by size only.
-
-Why?
-
-Because a normal compressed `find(x)` silently rewrites many parent pointers.
-
-Undoing all those rewrites correctly is much more delicate than this lane needs.
-
-The repo starter therefore uses the safe contest contract:
-
-- no ordinary path compression
-- union by size
-- one explicit rollback stack
-
-### 6. Leaf t Means "Graph After t Events"
-
-At a leaf corresponding to one time state `t`, the DSU now contains exactly the edges active in graph state `t`.
-
-So a query like:
-
-- number of connected components
-- `same(u, v)`
-
-can be answered directly at that leaf.
-
-That is why the time indexing convention matters so much.
-
-## Variant Chooser
-
-### Use Plain DSU When
-
-- edges only get added
-- components only merge
-- you need connectivity or root-only component metadata
-
-That is the merge-only baseline from [DSU](../dsu/).
-
-### Use Offline Tricks Without Rollback When
-
-- one monotone sweep key exists
-- all updates only move forward
-- one Fenwick / DSU / sorted pass already answers everything
-
-Canonical examples:
-
-- threshold sweeps
-- right-endpoint sweeps
-- static distinct/count queries
-
-### Use DSU Rollback / Offline Dynamic Connectivity When
-
-- deletions are the hard part
-- the full event sequence is known first
-- the state you need is still basically connectivity / component structure
-
-This is the exact lane for:
-
-- add edge
-- remove edge
-- ask component count or connectivity
-
-### Do Not Use This Lane When
-
-- the deletions are truly online
-- the graph question is not reducible to component merges
-- you need general dynamic graph data far beyond connectivity
-
-Then the right structure is outside the intended scope of this repo wave.
-
-## Worked Examples
-
-### Example 1: Extracting Edge Lifetimes
-
-Suppose states are `t = 0, 1, 2, 3, 4`.
-
-Events:
-
-1. add `(1, 2)`
-2. add `(2, 3)`
-3. remove `(1, 2)`
-4. add `(4, 5)`
-
-Then the active lifetimes are:
-
-- `(1, 2)` active on `[1, 3)`
-- `(2, 3)` active on `[2, 5)`
-- `(4, 5)` active on `[4, 5)`
-
-Why `[1, 3)` for `(1, 2)`?
-
-- it exists after event `1`
-- it no longer exists after event `3`
-
-So it is present in graph states:
-
-- `t = 1`
-- `t = 2`
-
-and absent from `t = 3`.
-
-This half-open modeling is the whole foundation of the lane.
-
-### Example 2: Segment Tree Over Time
-
-Suppose the time axis is `[0, 5)`.
-
-An edge active on `[1, 5)` is not copied to leaves `1, 2, 3, 4` separately.
-
-Instead it is assigned to the `O(log q)` segment-tree nodes whose union is exactly `[1, 5)`.
-
-Then during DFS:
-
-- when you enter such a node, unite its edge once
-- all descendant times automatically inherit that edge
-- when you leave the node, rollback removes its effect
-
-This is why the whole algorithm stays near-logarithmic.
-
-### Example 3: Why Union By Size Alone Is Enough
-
-Suppose we repeatedly attach the smaller component under the larger one.
-
-Whenever a node's depth increases by `1`, the size of the component above it at least doubles.
-
-So one node's depth can increase only:
-
-$$
-O(\log n)
-$$
-
-times.
-
-That is the rollback-friendly substitute for path compression:
-
-- weaker than plain DSU asymptotically
-- much easier to undo exactly
-
-### Example 4: Dynamic Connectivity Components
-
-In [Dynamic Connectivity](https://cses.fi/problemset/task/2133), the query at every state is:
-
-```text
-how many connected components exist now?
-```
-
-Rollback DSU tracks this with one integer:
-
-```text
-components
-```
-
-Each successful union decrements it by `1`.
-
-Each rollback of that union increments it by `1`.
-
-So the leaf answer is immediate once the DSU state is correct.
-
-## Algorithm And Pseudocode
-
-### Step 1: Convert The Timeline Into Active Intervals
-
-```text
-active_since[edge] = start time when this edge became alive
-
-put all initial edges in the map with start time 0
-
-for event i from 1 to q:
-    if event i adds edge e:
-        active_since[e] = i
-    else if event i removes edge e:
-        add interval [active_since[e], i) for e
-        erase e from active_since
-
-for each edge still alive at the end:
-    add interval [active_since[e], q + 1)
-```
-
-### Step 2: Place Each Interval On The Segment Tree Over Time
-
-```text
-add_interval(node, L, R, ql, qr, edge):
-    if [ql, qr) and [L, R) do not intersect:
-        return
-    if [ql, qr) fully covers [L, R):
-        bucket[node].push(edge)
-        return
-    recurse into children
-```
-
-### Step 3: DFS With Rollback DSU
-
-```text
-dfs(node, L, R):
-    snap = dsu.snapshot()
-
-    for edge in bucket[node]:
-        dsu.unite(edge.u, edge.v)
-
-    if R - L == 1:
-        ans[L] = dsu.components
-    else:
-        dfs(left child)
-        dfs(right child)
-
-    dsu.rollback(snap)
-```
-
-The correctness comes from two facts:
-
-- every edge stored at a node is active for the whole segment of that node
-- rollback restores the DSU state before we leave that segment
-
-## Implementation Notes
-
-### 1. Normalize Undirected Edges
-
-Always store an undirected edge as:
-
-```text
-(min(u, v), max(u, v))
-```
-
-Otherwise create/remove events on the same edge may not match in your map.
-
-### 2. Use Half-Open Time Intervals
-
-This lane becomes much easier if you commit to:
-
-$$
-[l, r)
-$$
-
-everywhere.
-
-Then:
-
-- initial graph -> start at `0`
-- add at event `i` -> start at `i`
-- remove at event `i` -> end at `i`
-- final alive edge -> end at `q + 1`
-
-### 3. Do Not Hide Rollback State
-
-A safe rollback DSU starter should expose:
-
-- `snapshot()`
-- `rollback(snap)`
-- current `components`
-
-Do not bury the state so deeply that you cannot reason about what DFS over time is doing.
-
-### 4. Path Compression Is The Wrong Default Here
-
-For this lane, trust:
-
-- union by size
-- reversible stack
-
-before trying any clever reversible compression tricks.
-
-The repo starter deliberately favors correctness and transparency over squeezing out a tiny asymptotic constant.
-
-### 5. Build State t, Not Event i
-
-The answer array usually has length:
-
-$$
-q + 1
-$$
-
-because it includes:
-
-- the initial graph before event `1`
-- then the graph after every event
-
-This off-by-one is the single most common modeling bug in the flagship problem.
-
-## Practice Archetypes
-
-The most common problems in this lane are:
-
-- **component count under add/remove timeline**
-- **connectivity queries under add/remove timeline**
-- **offline dynamic graph queries where the maintained structure is still DSU-shaped**
-- **component-value variants built on top of rollback DSU**
-
-Strong contest smells include:
-
-- "initial edges + add/remove events"
-- "after every event"
-- "online version looks much harder than expected"
-- "deletions are the only thing blocking plain DSU"
-
-## References
-
-- [CP-Algorithms: Deleting from a data structure in $O(T(n)\\log n)$](https://cp-algorithms.com/data_structures/deleting_in_log_n.html)
-- [USACO Guide: Offline Deletion](https://usaco.guide/adv/offline-del)
-- [CSES: Dynamic Connectivity](https://cses.fi/problemset/task/2133/)
-- [Library Checker: Dynamic Graph Vertex Add Component Sum](https://judge.yosupo.jp/problem/dynamic_graph_vertex_add_component_sum)
-
-## Repo Anchors
-
-- [DSU Rollback ladder](../../../practice/ladders/data-structures/dsu-rollback/)
-- [DSU Rollback hot sheet](../../../notebook/dsu-rollback-hot-sheet/)
-- [Dynamic Connectivity note](../../../practice/ladders/data-structures/dsu-rollback/dynamicconnectivity/)
-- [starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/dsu-rollback-dynamic-connectivity.cpp)
-- [DSU](../dsu/)
-- [Offline Tricks](../offline-tricks/)
+**What to learn next:** [Persistent Data Structures](../persistent-data-structures/) to keep every version instead of one path, and [DSU On Tree](../dsu-on-tree/) for the same union-by-size argument applied to merging containers.

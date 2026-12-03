@@ -1,215 +1,113 @@
 // Problem: Path Queries II
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2134
-// Topic: heavy-light decomposition, segment tree, tree path maximum
-// Idea: flatten each heavy chain into a contiguous base-array segment. A point
-// update changes one position, and a path query climbs chain heads while
-// merging O(log N) segment-tree maximum queries.
+// Topic: heavy-light decomposition, segment tree, path maximum with point updates
+// Idea: lay every heavy chain out as one interval of positions; a query climbs O(log n) chains and asks a segment
+// tree for the maximum on each interval, an update changes one position. Vertices 1..n, read directly.
+// Complexity: O(n) build, O(log n) per update, O(log^2 n) per query; n, q <= 2 * 10^5, time limit 1 s.
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/hld/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hld/pathqueries2/
 
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
 
 using namespace std;
 
-struct SegmentTree {
-    static constexpr int kNegInf = numeric_limits<int>::min();
+// ---- templates/graphs/hld-path-max.cpp (unchanged) ----
+struct HLD {
+    static constexpr long long NEG = numeric_limits<long long>::min();
+    int n, N;
+    vector<int> parent, depth, sz, heavy, head, pos;
+    vector<long long> t;  // bottom-up segment tree over positions 0..n (position 0 unused)
 
-    int size;
-    vector<int> tree;
-
-    explicit SegmentTree(int n) : size(1) {
-        while (size < n) {
-            size <<= 1;
-        }
-        tree.assign(2 * size, kNegInf);
-    }
-
-    void build(const vector<int>& values) {
-        for (int i = 0; i < static_cast<int>(values.size()); ++i) {
-            tree[size + i] = values[i];
-        }
-        for (int node = size - 1; node >= 1; --node) {
-            tree[node] = max(tree[2 * node], tree[2 * node + 1]);
-        }
-    }
-
-    void set_value(int pos, int value) {
-        pos += size;
-        tree[pos] = value;
-        for (pos >>= 1; pos > 0; pos >>= 1) {
-            tree[pos] = max(tree[2 * pos], tree[2 * pos + 1]);
-        }
-    }
-
-    int query(int left, int right) const {
-        int answer = kNegInf;
-        left += size;
-        right += size;
-        while (left <= right) {
-            if (left & 1) {
-                answer = max(answer, tree[left]);
-                ++left;
-            }
-            if ((right & 1) == 0) {
-                answer = max(answer, tree[right]);
-                --right;
-            }
-            left >>= 1;
-            right >>= 1;
-        }
-        return answer;
-    }
-};
-
-struct HeavyLightDecomposition {
-    int n;
-    int timer;
-    vector<vector<int>> graph;
-    vector<int> parent;
-    vector<int> depth;
-    vector<int> subtree_size;
-    vector<int> heavy_child;
-    vector<int> head;
-    vector<int> pos;
-
-    explicit HeavyLightDecomposition(int n)
-        : n(n),
-          timer(0),
-          graph(n + 1),
-          parent(n + 1, 0),
-          depth(n + 1, 0),
-          subtree_size(n + 1, 1),
-          heavy_child(n + 1, 0),
-          head(n + 1, 0),
-          pos(n + 1, -1) {}
-
-    void add_edge(int u, int v) {
-        graph[u].push_back(v);
-        graph[v].push_back(u);
-    }
-
-    vector<int> build(const vector<int>& value) {
-        vector<int> order;
-        order.reserve(n);
-
-        vector<int> stack;
-        stack.reserve(n);
-        stack.push_back(1);
-        parent[1] = 0;
-
-        while (!stack.empty()) {
-            int u = stack.back();
-            stack.pop_back();
-            order.push_back(u);
-            for (int v : graph[u]) {
-                if (v == parent[u]) {
-                    continue;
+    HLD(const vector<vector<int>>& adj, const vector<long long>& val, int root = 1)
+        : n(static_cast<int>(adj.size()) - 1), N(n + 1), parent(n + 1, 0), depth(n + 1, 0), sz(n + 1, 1),
+          heavy(n + 1, 0), head(n + 1, 0), pos(n + 1, 0), t(2 * N, NEG) {
+        vector<int> order = {root};  // BFS order: parents before children
+        for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+            int u = order[i];
+            for (int v : adj[u])
+                if (v != parent[u]) {
+                    parent[v] = u;
+                    depth[v] = depth[u] + 1;
+                    order.push_back(v);
                 }
-                parent[v] = u;
-                depth[v] = depth[u] + 1;
-                stack.push_back(v);
+        }
+        for (int i = n - 1; i > 0; --i) {  // children before parents: sizes and the heavy child
+            int v = order[i], u = parent[v];
+            sz[u] += sz[v];
+            if (heavy[u] == 0 || sz[v] > sz[heavy[u]]) heavy[u] = v;
+        }
+        int timer = 0;
+        vector<int> heads = {root};  // lay out one chain at a time, heavy child right after its parent
+        while (!heads.empty()) {
+            int h = heads.back();
+            heads.pop_back();
+            for (int u = h; u != 0; u = heavy[u]) {
+                head[u] = h;
+                pos[u] = ++timer;
+                for (int v : adj[u])
+                    if (v != parent[u] && v != heavy[u]) heads.push_back(v);
             }
         }
-
-        for (int idx = n - 1; idx >= 0; --idx) {
-            int u = order[idx];
-            int best_size = 0;
-            for (int v : graph[u]) {
-                if (v == parent[u]) {
-                    continue;
-                }
-                subtree_size[u] += subtree_size[v];
-                if (subtree_size[v] > best_size) {
-                    best_size = subtree_size[v];
-                    heavy_child[u] = v;
-                }
-            }
-        }
-
-        vector<int> base_array(n);
-        vector<int> chain_starts;
-        chain_starts.reserve(n);
-        chain_starts.push_back(1);
-
-        while (!chain_starts.empty()) {
-            int start = chain_starts.back();
-            chain_starts.pop_back();
-
-            for (int u = start; u != 0; u = heavy_child[u]) {
-                head[u] = start;
-                pos[u] = timer;
-                base_array[timer] = value[u];
-                ++timer;
-
-                for (int v : graph[u]) {
-                    if (v == parent[u] || v == heavy_child[u]) {
-                        continue;
-                    }
-                    chain_starts.push_back(v);
-                }
-            }
-        }
-
-        return base_array;
+        for (int v = 1; v <= n; ++v) t[N + pos[v]] = val[v];
+        for (int i = N - 1; i > 0; --i) t[i] = max(t[2 * i], t[2 * i + 1]);
     }
 
-    int query_path(int u, int v, const SegmentTree& segtree) const {
-        int answer = SegmentTree::kNegInf;
+    void set(int v, long long x) {
+        int i = N + pos[v];
+        for (t[i] = x, i >>= 1; i > 0; i >>= 1) t[i] = max(t[2 * i], t[2 * i + 1]);
+    }
 
+    long long range(int l, int r) const {  // max over positions [l, r]
+        long long res = NEG;
+        for (l += N, r += N + 1; l < r; l >>= 1, r >>= 1) {
+            if (l & 1) res = max(res, t[l++]);
+            if (r & 1) res = max(res, t[--r]);
+        }
+        return res;
+    }
+
+    long long query(int u, int v) const {
+        long long res = NEG;
         while (head[u] != head[v]) {
-            if (depth[head[u]] < depth[head[v]]) {
-                swap(u, v);
-            }
-            answer = max(answer, segtree.query(pos[head[u]], pos[u]));
+            if (depth[head[u]] < depth[head[v]]) swap(u, v);  // u: the end whose chain head is deeper
+            res = max(res, range(pos[head[u]], pos[u]));
             u = parent[head[u]];
         }
-
-        if (depth[u] > depth[v]) {
-            swap(u, v);
-        }
-        answer = max(answer, segtree.query(pos[u], pos[v]));
-        return answer;
+        if (depth[u] > depth[v]) swap(u, v);  // same chain: u is the upper end (the LCA)
+        return max(res, range(pos[u], pos[v]));
     }
 };
+// ---- end of template ----
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n, q;
     cin >> n >> q;
-
-    vector<int> value(n + 1);
-    for (int node = 1; node <= n; ++node) {
-        cin >> value[node];
-    }
-
-    HeavyLightDecomposition hld(n);
+    vector<long long> val(n + 1);
+    for (int v = 1; v <= n; ++v) cin >> val[v];
+    vector<vector<int>> adj(n + 1);
     for (int i = 0; i < n - 1; ++i) {
-        int u, v;
-        cin >> u >> v;
-        hld.add_edge(u, v);
+        int a, b;
+        cin >> a >> b;
+        adj[a].push_back(b);
+        adj[b].push_back(a);
     }
-
-    vector<int> base_array = hld.build(value);
-    SegmentTree segtree(n);
-    segtree.build(base_array);
-
+    HLD h(adj, val, 1);
+    string out;
     while (q--) {
-        int type;
-        cin >> type;
-        if (type == 1) {
-            int s, x;
-            cin >> s >> x;
-            segtree.set_value(hld.pos[s], x);
-        } else {
-            int a, b;
-            cin >> a >> b;
-            cout << hld.query_path(a, b, segtree) << '\n';
-        }
+        int type, a, b;
+        cin >> type >> a >> b;
+        if (type == 1) h.set(a, b);
+        else out += to_string(h.query(a, b)) + ' ';
     }
-
+    if (!out.empty()) out.back() = '\n';
+    cout << out;
     return 0;
 }

@@ -1,264 +1,650 @@
 ---
 title: "Tree Isomorphism"
-description: "Tree isomorphism: decide whether two trees have the same shape when child order does not matter, by canonical hashing of rooted subtrees and rooting at centers."
+description: "Decide whether two trees have the same shape when the order of children does not matter: give every rooted subtree the id of its sorted list of child ids, from one dictionary shared by both trees (the AHU algorithm), compare the root ids, and handle unrooted trees by rooting them at their centers."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 75
 prerequisites:
   - topics/graphs/trees
-  - topics/strings/hashing
 related:
   - topics/graphs/bfs-dfs
+  - topics/strings/hashing
+  - topics/dp/tree-dp
   - topics/graphs/virtual-tree
+  - topics/advanced/complexity-and-hardness
+templates:
+  - templates/graphs/tree-isomorphism-rooted.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType technique. Correctness: the old page and template were right in substance (canonical ids of sorted child lists, one shared interner) but gave no proof; the page now proves type[u] = type[v] <=> isomorphic subtrees by induction in both directions, proves the O(n log n) bound (total signature length n - 1) and the center argument for unrooted trees. Template rewritten to the site convention (vertices 1..n, adj of size n + 1, parent[root] = 0, BFS order instead of a DFS stack, std::map instead of an unordered_map with a hand-made vector hash, demo reads the CSES format and prints the ids); tree-isomorphism-rooted.test.cpp added (vs all root-fixing permutations, equal ids <=> isomorphic subtrees, a 2*10^5 path). treeisomorphism1.cpp now reads 1-based input directly (it converted to 0-based before); new treeisomorphism2.cpp (CSES 1701, centers by leaf peeling, B tried at each center). Nothing removed (old fact -> new place): lane intro and 'rooted unordered route first' -> intro + At A Glance; signals / anti-cues -> Use when / Do not use when; problem model and notation (bijection, root to root, unordered children) -> Key terms + Motivating Problem; brute force over permutations -> Brute Force + How Far It Scales; 'the real shift' (canonical type from the sorted child list) -> The Idea; why one shared interner matters -> Counterexample + Common Mistake 1; invariants 1-4 (parent order, leaves share one signature, type depends on the multiset, root equality is the answer) -> Why It Works; complexity -> How Far It Scales; worked examples CSES I and II -> motivating problem and Variant 'Unrooted Trees Through Centers' (now with a full solution); repo starter contract -> The Template; main traps -> Common Mistakes 1-4; 'no general graph isomorphism / labelled trees / hashing as the proof object' -> Do not use when, Variants (hashing, labels) and Connections. Added: How Far It Scales with measured memory, overview figure, 5 step figures and a counterexample figure from viz/tree-isomorphism (figures.ts + figures.test.ts assert every number, the same ids as the C++ demo), an interactive visualizer (two trees, one dictionary, the template's own lines), linear-time AHU by levels, hashing variants and their traps, bracket strings, ordered and labelled trees, forests, counting classes, history (AHU 1974, Jordan 1869, Kelly-Ulam, Babai). Figure plan: overview yes, step figures 5, visualizer yes (viz/tree-isomorphism/IsoViz), counterexample figure yes. Kits: treeisomorphism1 (brute = all root-fixing permutations, 9 edge cases, 5 max shapes; injected 'fresh dictionary for B' caught by edge case 4, injected 'no sort' by edge case 5), treeisomorphism2 (brute = all permutations, 8 edge cases, 5 max shapes; injected 'root B only at its first center' caught by edge case 5). VNOJ: none, data/vnoj-index.json has no problem from an article on tree isomorphism. Open questions: UVa 12489 is in the Medium tier (statement read from the UVa PDF, answers S/N); should CSES 1701 get its own ladder note (only a solution and kit were added, data/ untouched)."
 ---
 
-This lane is for the moment the tree task is not about:
+import IsoFrame from '~/components/viz/tree-isomorphism/IsoFrame.svelte';
+import IsoViz from '~/components/viz/tree-isomorphism/IsoViz.svelte';
+import { EXAMPLE, VS_C, TRAP_SEPARATE, frames } from '~/components/viz/tree-isomorphism/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- distances
-- subtree aggregates
-- path queries
+export const f = frames();
 
-but about one structural question:
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-- are these two trees the same shape if child order does not matter?
-
-The repo's exact first route for this family is:
-
-- starter -> [tree-isomorphism-rooted.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/tree-isomorphism-rooted.cpp)
-- flagship note -> [Tree Isomorphism I](../../../practice/ladders/graphs/tree-isomorphism/treeisomorphism1/)
-- compare point -> [Trees](../trees/)
-- stretch compare point -> `unrooted tree isomorphism by trying one or two centers`
-
-This lane intentionally teaches the **rooted unordered route first**:
-
-- fixed root
-- child order irrelevant
-- canonical bottom-up subtree encoding
-
-It does not start from full graph isomorphism, labeled trees, or randomized hashing.
+Two trees are **isomorphic** when one can be redrawn to look exactly like the other: the vertex names and the order of
+children do not matter, only the shape. Trying all relabellings is hopeless beyond a dozen vertices. The trick is to name
+shapes instead of vertices: every rooted subtree gets a small integer id, computed bottom-up from the sorted ids of its
+children. Two rooted trees are isomorphic exactly when their roots get the same id.
 
 ## At A Glance
 
-- **Use when:** two rooted trees must be compared up to child permutation, or one unrooted tree question clearly reduces to "try the center roots"
-- **Core worldview:** every rooted subtree can be assigned a canonical type from the multiset of its child types, so two rooted trees are isomorphic exactly when their root types match
-- **Main tools:** postorder traversal, sorted child-type vectors, one shared interner/map for subtree signatures, and tree centers for the unrooted follow-up
-- **Typical complexity:** `O(n log n)` with sorted child signatures
-- **Main trap:** forgetting that IDs must be assigned in one shared canonical universe when comparing two trees
+- **Use when:** the statement gives two trees (or many subtrees) and asks whether they "look the same", "can be drawn the same", "are equivalent if atoms may move without breaking bonds", "are the same up to reordering children"; or it asks how many **different** subtree shapes there are, or for a vertex whose branches all look alike.
+- **Do not use when:**
+  - the order of children matters (ordered trees): compare preorder bracket strings or hash them directly, no sorting ([Ordered Trees](#ordered-and-labelled-trees));
+  - the objects are general graphs, not trees: no polynomial algorithm is known for graph isomorphism ([Connections](#connections-and-history));
+  - the question is about values on vertices or paths (sums, distances, ancestors), not shape: [Trees](../trees/), [LCA](../lca/), [Tree DP](../../dp/tree-dp/);
+  - the comparison is one query among millions on changing trees: use a hash of each subtree ([Hashing Rooted Trees](#hashing-rooted-trees)) instead of a dictionary.
+- **Key idea:** the shape of a rooted subtree is determined by the **multiset** of its children's shapes. Process vertices children-first, sort the children's ids, and look the sorted list up in **one dictionary** shared by both trees; a new list gets the next free id. Equal ids mean equal shapes, and different ids mean different shapes.
+- **Complexity:** `O(n log n)` time per pair of trees (the child lists have total length `n − 1`), `O(n)` memory: about 20 MB at $n = 10^5$, no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [tree-isomorphism-rooted.cpp](#the-template): `TreeCanon canon; canon.encode(adj, root)` returns the root id and fills `canon.type[1..n]`; vertices `1..n`, `adj` of size `n + 1`, read directly.
+- **Main trap:** a fresh dictionary for the second tree (its ids then name other shapes), forgetting to sort the child ids, and treating a rooted question as unrooted or the reverse ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. compute the canonical id of every rooted subtree and decide rooted isomorphism in `O(n log n)`;
+  2. prove that equal ids mean isomorphic subtrees and explain why the dictionary must be shared;
+  3. solve the motivating problem and test it against a permutation brute force;
+  4. (Going Deeper) decide unrooted isomorphism through centers, count distinct subtree shapes, use the linear-time level version and subtree hashing safely.
 
-Strong contest signals:
+## Before You Start
 
-- "given two rooted trees, are they isomorphic?"
-- "children may be reordered"
-- "tree shape only"
-- "compare two trees, not values on paths"
-- "for unrooted trees, root them at a center or one of two centers"
+- **Rooting a tree** ([Trees](../trees/)): a BFS from the root gives `parent[v]` and an order in which every parent comes before its children; walking that order backwards visits every child before its parent.
+- **Subtree** ([Trees](../trees/)): the subtree of `v` is `v` and all its descendants; a leaf's subtree is one vertex.
+- **Centers** ([Trees: Centers And Eccentricity](../trees/#centers-and-eccentricity)): every tree has one center or two adjacent centers; deleting all leaves layer by layer leaves them. Needed only in Going Deeper.
+- **`std::map` with a `vector` key**: vectors compare lexicographically, so `map<vector<int>, int>` works out of the box; one lookup costs `O(log D)` comparisons of at most the key's length.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the statement is really about path sums, ancestors, or subtree updates -> [Trees](../trees/), [LCA](../lca/), [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- labels or values on vertices dominate the comparison
-- the object is not a tree anymore -> this lane is too narrow
-- the intended route is random hashing with collision risk instead of canonical structure
-- **Practice ladder:** [Tree Isomorphism Ladder](../../../practice/ladders/graphs/tree-isomorphism/)
+1. Root the tree with edges `1-2 1-3 3-4` at vertex 1. In which order does a BFS take the vertices, and which vertex is the parent of 4?
+2. Are the trees `1-2 2-3` and `1-2 1-3` the same shape if neither has a root? And if both are rooted at 1?
+3. Which comes first in a `map<vector<int>, int>`: the key `(0, 1)` or the key `(0, 0, 5)`?
 
-## Prerequisites
+<Hint title="Answers">
+1. `1 2 3 4`; the parent of 4 is 3 ([Trees](../trees/)).
+2. Unrooted: yes, both are the path of 3 vertices. Rooted at 1: no, the first is rooted at an end of the path, the second at its middle.
+3. `(0, 0, 5)`: the first elements tie and `0 < 1` at the second position; length matters only when one key is a prefix of the other.
+</Hint>
 
-- [Trees](../trees/)
-- [BFS And DFS](../bfs-dfs/)
+**Key terms**
 
-Helpful compare points:
+- **isomorphism (rooted):** a bijection between the vertex sets that maps the root to the root and every edge to an edge; children may be listed in any order.
+- **isomorphism (unrooted):** the same without the root condition.
+- **canonical id (type):** a small integer attached to a rooted subtree such that two subtrees get the same id exactly when they are isomorphic.
+- **signature:** the sorted list of the children's ids of a vertex; a leaf's signature is the empty list `()`.
+- **dictionary:** the map from signatures to ids; it gives a new signature the next free id.
+- **center:** a vertex whose largest distance to another vertex is as small as possible; a tree has one or two.
+- **AHU algorithm:** the canonical-label method of Aho, Hopcroft and Ullman (1974), which this page implements.
 
-- [Trees](../trees/): use this first when the task is still about distance, center, diameter, or rooted reasoning
-- [Virtual Tree / Auxiliary Tree](../virtual-tree/): use that when the query only marks a small subset and you still need one compressed structural tree
+## Motivating Problem: Tree Isomorphism I
 
-## Problem Model And Notation
+> You are given two rooted trees with `n` vertices each; in both, the vertices are numbered `1..n` and vertex `1` is the
+> root. Find out whether they are isomorphic, that is, whether they can be drawn so that they look the same.
+> The input has `t` tests; each gives `n`, then the `n − 1` edges of the first tree, then the `n − 1` edges of the second.
+> For each test print `YES` or `NO`. Limits: $1 \le t \le 1000$, $2 \le n \le 10^5$, the sum of all `n` is at most $10^5$.
 
-For rooted tree isomorphism, we compare two rooted trees:
+This is CSES [Tree Isomorphism I](https://cses.fi/problemset/task/1700) (time limit 1 s, memory 512 MB).
+
+| Sample input | Sample output |
+| --- | --- |
+| `2`<br />`3`<br />`1 2`<br />`2 3`<br />`1 2`<br />`1 3`<br />`3`<br />`1 2`<br />`2 3`<br />`1 3`<br />`3 2` | `NO`<br />`YES` |
+
+By hand: in the first test, tree 1 is the path `1–2–3` hanging down from its end, so the root has one child; tree 2 has
+the root in the middle with two children. The roots already differ, so `NO`. In the second test both trees are paths
+hanging from vertex 1 (`1–2–3` and `1–3–2`): swap the names 2 and 3 and they are equal, so `YES`. The first test also shows
+that the **root matters**: without roots both trees of test 1 are the same path.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Try every bijection `p` of `1..n` with `p[1] = 1` and check that it maps every edge of the first tree onto an edge of
+the second: $(n-1)!$ bijections, each checked in `O(n)`. The [kit's brute force](#generate-tests-and-compare) does
+exactly this for $n \le 8$; at $n = 13$ it is already $6 \cdot 10^9$ steps.
+
+### The Idea: Name Shapes, Not Vertices
+
+1. **A shape is a multiset of child shapes.** Two rooted trees are isomorphic exactly when their roots have the same
+   number of children and the children's subtrees can be paired up into isomorphic pairs. Order does not matter, so the
+   shape of `u` is the **multiset** of its children's shapes.
+2. **Shapes become small integers.** Process the vertices children-first. When `u` is reached, every child already has
+   an id; sort the children's ids into a list, the **signature** of `u`, and look it up in a dictionary. A signature seen
+   before gets its old id; a new one gets the next free id. Every leaf has the signature `()`.
+3. **One dictionary for both trees.** Run the same dictionary over both trees; then an id names one shape everywhere, and
+   the trees are isomorphic exactly when the root ids are equal. [Why It Works](#why-it-works) proves this.
+
+Here is the whole run on the worked example below: two trees on 7 vertices, every vertex labelled with its id `#k`, and
+the dictionary under them.
+
+<IsoFrame input={EXAMPLE} step="last" lang="en" />
+
+What to notice: the dictionary has only four entries, `()`, `(0)`, `(0,0)` and `(0,1,2)`, although there are 14
+vertices: equal shapes share an id. Vertex 2 of A and vertex 3 of B are both "two leaves" (`#2`), and the roots are both `#3`.
+
+### How Far It Scales
+
+- **Brute force:** $(n-1)! \cdot n$ edge checks per test.
+- **AHU:** the BFS is `O(n)`. Vertex `u` builds a signature of length $\deg_{\text{children}}(u)$, and these lengths add up
+  to `n − 1`. Sorting all of them costs at most $\sum d_u \log_2 d_u \le n \log_2 n$; each dictionary lookup makes at most
+  $\log_2 n$ key comparisons, each costing at most the length of the key, which again adds up to `(n − 1) log₂ n`. In
+  total about $3 n \log_2 n$ simple steps per tree: $5 \cdot 10^6$ at $n = 10^5$.
+- **Memory** at $n = 10^5$ (two trees in one test, 4-byte ints, 24-byte `vector` headers): the two adjacency lists hold
+  $(n + 1)$ headers and $2(n-1)$ ints each, about 6.4 MB; `parent`, `order`, `type` add 1.2 MB; the dictionary has at most
+  one entry per vertex of both trees, each a map node with a `vector` key (about 80 bytes with its buffer), up to 16 MB.
+  Measured peak on the kit's max tests: 12–19 MB, against 512 MB.
+- **Recursion:** none. A recursive DFS on the max test's path (depth $10^5$) would need about $10^5$ stack frames, enough to
+  break a 1 MB stack.
+
+| n | brute force $(n-1)! \cdot n$ | 1 s? | AHU, about $3 n \log_2 n$ | 1 s? |
+| --- | --- | --- | --- | --- |
+| 8 | 4·10⁴ | yes | 72 | yes |
+| 11 | 4·10⁷ | yes | 1.2·10² | yes |
+| 12 | 4.8·10⁸ | tight | 1.3·10² | yes |
+| 13 | 6.2·10⁹ | no | 1.4·10² | yes |
+| 10⁵ | – | no | 5·10⁶ | yes |
+| 10⁶ | – | no | 6·10⁷ | yes |
+
+## Worked Example, Step By Step
+
+Tree A has the edges `1-2 1-3 1-4 2-5 2-6 4-7`, tree B the edges `1-2 1-3 1-4 2-5 3-6 3-7`; both are rooted at 1. In A,
+vertex 2 holds two leaves and vertex 4 one; in B it is the other way round (vertex 3 holds two, vertex 2 one). We run
+`encode` on A, then on B, with one dictionary ({f.count} steps in the player below).
+
+### Step 1: The BFS Order
+
+<IsoFrame input={EXAMPLE} step={f.bfsA} lang="en" />
+
+What to notice: `encode` first roots the tree by BFS (`1 2 3 4 5 6 7`) and then walks this order **backwards**, so the
+leaves `7 6 5` come first and the root last: every child has its id before its parent needs it.
+
+### Step 2: A New Shape Gets The Next Id
+
+<IsoFrame input={EXAMPLE} step={f.newA4} lang="en" />
+
+What to notice: the leaves `7 6 5` all have the signature `()`, which the first of them added as id 0. Vertex 4 has one
+leaf child: its signature `(0)` is new, so it gets id 1.
+
+### Step 3: The Root Of A
+
+<IsoFrame input={EXAMPLE} step={f.rootA} lang="en" />
+
+What to notice: the children 2, 3, 4 have the ids `2, 0, 1` in adjacency order; **sorted**, the signature is `(0,1,2)`,
+new, id 3. The id of the whole tree A is 3, and the dictionary now holds four shapes.
+
+### Step 4: Tree B Reuses The Dictionary
+
+<IsoFrame input={EXAMPLE} step={f.reuseB3} lang="en" />
+
+What to notice: vertex 3 of B has two leaves, signature `(0,0)`, which A already put in the dictionary as id 2, so it
+gets 2 again. B adds nothing new: its root's children have ids `1, 2, 0`, sorted `(0,1,2)` = 3, and the answer is `YES`
+(the [overview figure](#the-idea-name-shapes-not-vertices)).
+
+### Step 5: Same Level Sizes, Different Shape
+
+Tree C has the edges `1-2 1-3 1-4 2-5 3-6 4-7`: like A, the root has three children and there are three vertices at depth 2.
+
+<IsoFrame input={VS_C} step="last" lang="en" />
+
+What to notice: each child of C's root holds one leaf, so all three have id 1 and the root's signature is `(1,1,1)`, a
+new id 4. Counting vertices per level, or degrees, does not decide isomorphism; the ids do.
+
+## Guided Exercise
+
+The player runs `TreeCanon::encode` of the template on two trees given as parent arrays (`parent[1..n]`, 0 for the root),
+first on A, then on B, with one dictionary. Random draws a tree and, half of the time, a relabelled copy of it.
+
+<IsoViz client:visible lang="en" />
+
+1. Before stepping, predict which vertex of A gets its id first and which last.
+2. Before B's vertex 2 is processed, predict its id.
+3. Set tree B to tree C, `0 1 1 1 2 3 4`. Predict the root id of B and the answer, then run.
+4. Set B to `2 0 1 1 2 2 4`: tree A with the same edges, but rooted at vertex 2. Predict the answer.
+5. Press Random until the answer is `YES`. Pair every vertex of A with a vertex of B that has the same id, so that parents are paired with parents.
+
+<Hint title="Check 1">
+Vertex 7 first and vertex 1 last: `encode` walks the BFS order `1 2 3 4 5 6 7` backwards.
+</Hint>
+
+<Hint title="Check 2">
+1: vertex 2 of B has one leaf child, signature `(0)`, the shape of vertex 4 of A.
+</Hint>
+
+<Hint title="Check 3">
+4 and `NO`: the root's signature is `(1,1,1)`, a shape A never had ([Step 5](#step-5-same-level-sizes-different-shape)).
+</Hint>
+
+<Hint title="Check 4">
+`NO`: rooted at 2, the tree gets `type[1] = 4` (signature `(0,1)`) and root id 5. As unrooted trees A and B are the same, but the problem fixes the roots; the unrooted question is the [Variant](#unrooted-trees-through-centers).
+</Hint>
+
+<Hint title="Check 5">
+Equal ids give the pairing top-down: pair the roots, then pair each vertex's children by equal ids (any matching between children with the same id works). That is exactly the proof of [Why It Works](#equal-ids-mean-isomorphic-subtrees).
+</Hint>
+
+## Why It Works
+
+Write $T(u)$ for the rooted subtree of `u`. The dictionary is a function (a signature has one id) and it is **injective**
+(a new signature gets an id that no other signature has). Children are processed before their parents, so every
+`type[v]` exists when the parent reads it.
+
+### Equal Ids Mean Isomorphic Subtrees
+
+**Claim.** For any two vertices `u` and `v`, in the same tree or in the two trees encoded with the same dictionary:
+`type[u] = type[v]` exactly when $T(u)$ and $T(v)$ are isomorphic.
+
+**Proof** by induction on the sum of the heights of $T(u)$ and $T(v)$.
+
+- *Isomorphic ⇒ equal ids.* An isomorphism $\varphi: T(u) \to T(v)$ maps `u` to `v` and the children of `u` one-to-one onto
+  the children of `v`, and each child subtree $T(c)$ onto $T(\varphi(c))$. Those pairs have smaller height sums, so by induction
+  `type[c] = type[φ(c)]`. The two lists of child ids are the same multiset, so after sorting they are the same signature, and
+  the dictionary, a function, gives the same id. (Base: two leaves both have the signature `()`.)
+- *Equal ids ⇒ isomorphic.* The dictionary is injective, so equal ids mean equal signatures: the sorted child-id lists are
+  equal. Pair the children of `u` with the children of `v` position by position in the sorted lists; each pair has equal ids,
+  hence, by induction, isomorphic subtrees. Map `u` to `v` and each child subtree by its isomorphism: this maps edges to edges
+  and is one-to-one, so $T(u) \cong T(v)$. (A leaf's signature `()` is equal only to another leaf's.)
+
+With `u` and `v` the two roots, the trees are isomorphic exactly when the root ids are equal (Aho, Hopcroft and Ullman 1974;
+Valiente 2002, Chapter 4).
+
+**Cost.** The signature of `u` has one entry per child, so all signatures together have `n − 1` entries: that is where the
+`O(n log n)` of [How Far It Scales](#how-far-it-scales) comes from.
+
+### Counterexample: A Fresh Dictionary Per Tree
+
+The proof needs one dictionary: "id 1" must mean the same shape in both trees. Here tree A is `1-2 2-3 2-4` (the root's only
+child holds two leaves) and tree B is `1-2 1-3 3-4` (the root has a leaf and a child holding one leaf). Tree B is encoded
+with its own, empty dictionary:
+
+<IsoFrame input={TRAP_SEPARATE} step="last" lang="en" />
+
+What to notice: in A's dictionary id 1 means "two leaves", in B's it means "one leaf", and both roots end up with id 2,
+so the program prints `YES` for different trees. With one dictionary B gets `type[3] = 3` for `(0)` and root id 4: `NO`.
+
+## Implementation
+
+### The Template
+
+`tree-isomorphism-rooted.test.cpp` compares the root ids with a brute force over all root-fixing permutations on 3000 random
+pairs ($n \le 7$, half of them relabelled copies), checks that equal ids inside one tree mean isomorphic subtrees, and encodes a
+path of $2 \cdot 10^5$ vertices (no recursion; rooted at an end it has $n$ different shapes, so the root id is $n - 1$).
+
+<CodeFromFile path="templates/graphs/tree-isomorphism-rooted.cpp" mark="27-33,37-42,44-51" />
+
+- **Lines 27–33:** the dictionary. A signature already in the map returns its id; a new one gets `id_of.size()`, the next free id.
+- **Lines 37–42:** BFS from the root; `parent[root] = 0` is not a vertex, so the root needs no special case. `order` lists parents before children.
+- **Lines 44–51:** walk `order` backwards: collect the children's ids (every neighbour except the parent), **sort** them, look the signature up. `type[root]` is the answer.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/tree-isomorphism/treeisomorphism1.cpp" mark="58-67" />
+
+- **Lines 58–65:** both trees are read into `adj` lists of size `n + 1`; vertices `1..n` are used as given.
+- **Lines 66–67:** one `TreeCanon` per test, used for both trees, then the two root ids are compared. A new `TreeCanon` per test keeps the dictionary small; sharing it across tests would also be correct.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in the CSES format.
+
+**1. A fresh dictionary for the second tree.**
+
+```cpp
+TreeCanon ca, cb;                              // WRONG: two dictionaries
+bool same = ca.encode(a, 1) == cb.encode(b, 1);
+```
+
+Test: `1` / `4` / `1 2` / `2 3` / `2 4` / `1 2` / `1 3` / `3 4`. Expected `NO`; this prints `YES` ([counterexample](#counterexample-a-fresh-dictionary-per-tree), kit edge case 4).
+
+**2. Not sorting the child ids.** Without `sort`, the signature depends on the order of the adjacency list: equal shapes listed in a
+different order get different ids. Test: `1` / `4` / `1 2` / `1 3` / `3 4` / `1 2` / `1 3` / `2 4`. Expected `YES`; without the sort it prints `NO`.
+
+**3. A "hash" that forgets the shape.** Combining child values by a sum, a product or a xor (for example $h(u) = 1 + \sum h(c)$, which is
+just the subtree size) gives equal values to different shapes. Test: the first sample test (path and star of 3 vertices, both of size 3):
+expected `NO`. Safe hashes are in [Hashing Rooted Trees](#hashing-rooted-trees).
+
+**4. Answering the unrooted question.** Rooting both trees at a center, or trying every root, answers Tree Isomorphism II. Here the roots
+are fixed at vertex 1. Test: `1` / `5` / `1 2` / `2 3` / `3 4` / `4 5` / `2 3` / `3 1` / `1 4` / `4 5` (a path rooted at an end and in the
+middle). Expected `NO` (kit edge case 3).
+
+**5. Recursion on a path.** A recursive DFS that computes the ids works on random trees and crashes on a path of $10^5$ vertices
+with a 1 MB stack. Test: kit max shape 1. The template uses the BFS order instead.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to tree isomorphism.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Tree Isomorphism I (motivating) | all bijections with `p[1] = 1`, $n \le 8$ | 9 |
+| Tree Isomorphism II ([variant](#unrooted-trees-through-centers)) | all bijections, $n \le 8$ | 8 |
+
+<CodeFromFile path="solutions/graphs/tree-isomorphism/treeisomorphism1.gen.cpp" mark="11-20" />
+
+The marked lines are the edge list: the smallest tree, the sample, a root moved along a path, the fresh-dictionary trap, the worked
+example (A with B, A with C), a star rooted at its center and at a leaf, a deeper relabelled tree, and three tests in one file. Small
+inputs have 1 to 3 tests with $n \le 7$; the second tree is a relabelled copy (so `YES` is frequent), a copy with one leaf moved, or an
+independent tree. Max inputs reach the sum $10^5$ in five shapes: a random tree and its copy, a path (the deepest tree), a moved leaf,
+1000 tests of 100 vertices, and a complete binary tree (very few shapes).
+
+<CodeFromFile path="solutions/graphs/tree-isomorphism/treeisomorphism1.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh treeisomorphism1 500` in `solutions/graphs/tree-isomorphism` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/tree-isomorphism --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: a fresh dictionary for B (mistake 1) failed on edge case 4; removing the `sort`
+(mistake 2) failed on edge case 5. In Tree Isomorphism II, rooting B only at its first center failed on its edge case 5 (and on small seed 6).
+
+**When a test fails,** print `type[1..n]` of both trees and the dictionary (signature → id). Find the deepest pair of vertices that
+should match but have different ids, and compare their signatures: the bug is visible there.
+
+**Edge-case checklist for tree isomorphism:**
+
+- `n = 2` (one tree only), stars, paths (deepest), complete binary trees (few shapes);
+- a tree against itself relabelled, with edges and endpoints in another order;
+- equal level sizes or degree sequences but different shapes;
+- the same edges with a different root (rooted: `NO`; unrooted: `YES`);
+- shapes that two separate dictionaries would number alike;
+- several tests in one file.
+
+Both generators cover every item; the deep path and the large inputs are max shapes.
+
+## Going Deeper
+
+Everything above is the core: canonical ids, the proof, the template and its tests. This layer is the reference: unrooted trees
+through their centers (Tree Isomorphism II, solved in full), counting and classifying shapes, the original linear-time AHU by levels,
+bracket strings and subtree hashing with their traps, ordered and labelled trees, and where the problem sits among isomorphism problems.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Unrooted Trees Through Centers
+
+Tree Isomorphism II ([CSES 1701](https://cses.fi/problemset/task/1701)) is the same input without roots: sample answers `YES` and `YES`.
+
+**Idea.** An isomorphism preserves distances, so it maps the **centers** (the vertices whose largest distance to another vertex is
+smallest) of one tree onto the centers of the other. A tree has one center or two adjacent centers ([Trees](../trees/#centers-and-eccentricity),
+Jordan 1869). So: find the centers by deleting all leaves layer by layer until at most two vertices are left; root A at one of its
+centers and B at each of its centers in turn, with one dictionary; the trees are isomorphic exactly when one of B's root ids equals A's.
+
+**Proof.** If some B-rooting matches, the rooted isomorphism is also an unrooted one. Conversely, an unrooted isomorphism $\varphi$
+maps A's chosen center $c$ to a center $\varphi(c)$ of B; rooted at $c$ and at $\varphi(c)$ the trees are isomorphic as rooted trees,
+and B is tried at every center. If the two trees have different numbers of centers, they are not isomorphic.
+
+<CodeFromFile path="solutions/graphs/tree-isomorphism/treeisomorphism2.cpp" mark="50-69,87-93" />
+
+- **Lines 50–69:** the leaf-peeling: `layer` holds the current leaves; removing them lowers their neighbours' degrees, and the neighbours
+  that become leaves form the next layer. The last one or two vertices are the centers.
+- **Lines 87–93:** different numbers of centers mean `NO`; otherwise one dictionary, A rooted at `ca[0]`, B tried at each center.
+
+**Alternative.** With two centers, insert a new vertex in the middle of the central edge: the tree then has exactly one center, and
+one rooted comparison suffices. **Pitfall:** rooting B only at its first center misses half of the two-center cases (kit edge case 5).
+
+### Counting And Classifying Shapes
+
+The dictionary is a classifier: after encoding, `id_of.size()` is the number of **different** rooted subtree shapes, and
+`type[v]` is the class of `v`. Library Checker *Rooted Tree Isomorphism Classification* asks exactly this. A shared dictionary
+across many trees classifies a whole forest; tree problems "find a vertex all of whose branches look the same" (CF 1252F)
+compare the ids of the components that remain.
+
+### Linear-Time AHU By Levels
+
+The original algorithm (Aho, Hopcroft and Ullman 1974) avoids the `log` factor: process the vertices **level by level from the
+deepest**. On one level, the signatures are lists of small integers (ids from the level below); sort all of them together with a
+radix / counting sort, and give equal neighbouring lists the same new id. Ids are reused only within a level, which is enough because
+isomorphic subtrees have equal heights. Total `O(n)`. In contests the `map` version is fast enough; the linear one matters for
+$n \ge 10^7$ or in proofs.
+
+### Bracket Strings
+
+The textbook presentation writes a leaf as `()` and a vertex as `(` + its children's strings **sorted** + `)`. Two rooted trees are
+isomorphic exactly when their strings are equal. It is the same idea with strings as ids. **Pitfall:** concatenating strings costs the
+total length of all subtree strings, which is $\Theta(n^2)$ on a path; replace every finished string by its id, as the template does.
+
+### Hashing Rooted Trees
+
+Instead of a dictionary, give each subtree a number computed from its children's numbers, so that different shapes collide only with tiny
+probability. A safe choice: draw random values $x_0, x_1, \ldots$ (one per **height**) and a large prime $p$, and set
 
 $$
-T_1, T_2
+h(u) = \prod_{c \text{ child of } u} \big(x_{\operatorname{height}(u)} + h(c)\big) \bmod p, \qquad h(\text{leaf}) = 1 .
 $$
 
-with designated roots:
+The product is independent of child order. Two different shapes give different polynomials in $x_0, x_1, \ldots$ (by induction on
+the height: polynomials factor uniquely, so the factors $x_{h} + h(c)$ recover the multiset of children), and by the Schwartz–Zippel
+lemma two different polynomials of degree at most $n$ agree at a random point with probability at most $n / p$ (use $p \approx 2^{61}$ or two moduli). Another common choice applies a
+random-looking mixing function $f$ to the **sum** of the children's hashes ($h(u) = f(\sum h(c))$, with $f$ such as splitmix64).
+Hashes need no dictionary, survive rerooting (CF 763D) and allow `O(1)` comparisons. **Pitfall:** sums, xors or products of child
+hashes with no mixing collide on purpose ([mistake 3](#common-mistakes)); a fixed, public mixing function can be attacked on
+Codeforces. Details of hashing collisions: [Hashing](../../strings/hashing/#hashing-other-objects).
+
+### Ordered And Labelled Trees
+
+- **Ordered trees** (children order matters): do not sort; the signature is the child list in order. Equivalently compare the
+  preorder bracket strings, `O(n)`.
+- **Labelled vertices** (colours, atom types): put the label into the signature, for example as its first element. Equal ids then
+  mean "same shape and same labels".
+- **Forests:** add a new root joined to the root of every tree (or the center of every unrooted tree); two forests are isomorphic
+  exactly when the new roots get the same id.
+
+### Variant Chooser
+
+| Situation | Tool | Section |
+| --- | --- | --- |
+| two rooted trees, child order free | one dictionary, compare root ids | [The Template](#the-template) |
+| two unrooted trees | root at the centers | [Unrooted Trees](#unrooted-trees-through-centers) |
+| how many distinct subtree shapes | dictionary size | [Counting](#counting-and-classifying-shapes) |
+| subtree shapes under rerooting, many comparisons | randomized subtree hash | [Hashing](#hashing-rooted-trees) |
+| children in a fixed order | ordered signature / bracket string | [Ordered Trees](#ordered-and-labelled-trees) |
+| vertices carry labels | label in the signature | [Labelled Trees](#ordered-and-labelled-trees) |
+| $n \ge 10^7$ or a proof of linear time | AHU by levels | [Linear-Time AHU](#linear-time-ahu-by-levels) |
+
+## Special Cases And Optimisations
+
+- **`n = 1` and `n = 2`:** there is one tree of each size; the template handles both (the BFS order is the root alone, or root and leaf).
+- **Different sizes:** trees of different sizes are never isomorphic; check `n` first when the statement allows it.
+- **Memory of the dictionary:** a `map<vector<int>, int>` costs about 80 bytes per entry. With many trees (a forest of $10^6$
+  vertices), replace the `vector` keys by an `unordered_map` with a strong hash, or by the level-by-level radix version.
+- **Child lists in place:** the template builds a fresh `vector` per vertex. A single buffer reused across vertices avoids `n`
+  allocations; it only changes the constant.
+
+## Connections And History
+
+- **Graph isomorphism in general** is not known to be solvable in polynomial time (Babai, 2016, gave a quasi-polynomial algorithm); trees
+  are one of the classes where it is easy. Planar graphs and bounded-degree graphs are others ([Complexity And Hardness](../../advanced/complexity-and-hardness/)).
+- **Tree DP** ([Tree DP](../../dp/tree-dp/)) computes a value bottom-up from the children's values; the canonical id is such a DP whose
+  "value" is the shape itself, and the dictionary is what makes it comparable.
+- **Hashing** ([Hashing](../../strings/hashing/)) turns the dictionary into arithmetic; the same probabilistic analysis applies.
+- **Centers** ([Trees](../trees/#centers-and-eccentricity)) reduce every unrooted question about trees to at most two rooted ones; the same
+  normalisation appears in [Virtual Tree](../virtual-tree/) and centroid problems (the centroid also has one or two choices).
+- **History.** C. Jordan proved in 1869 that a tree has one or two centers, in a paper on isomorphism of "assemblages of lines". A. V. Aho,
+  J. E. Hopcroft and J. D. Ullman gave the linear-time algorithm in *The Design and Analysis of Computer Algorithms* (1974, Chapter 3,
+  as an application of radix sorting). Tree isomorphism is also the setting of the Kelly–Ulam reconstruction conjecture, proved for trees by P. J. Kelly (1957).
+- **Further reading:** OI Wiki *树哈希* (Chinese) on tree hashing.
+
+## Check Yourself
+
+1. A tree is rooted at `r`. Without running anything: how many different ids does a path of `k` vertices get when rooted at an end? A star with `k` leaves rooted at its center?
+
+<Hint title="Answer">
+Path: `k` ids (a path of 1, 2, ..., `k` vertices hanging down). Star: 2 ids, `()` for the leaves and `(0,0,...,0)` for the center.
+</Hint>
+
+2. **Find the bug.** A solution keeps one global `TreeCanon` for all tests (never reset) and prints `YES` when the root ids are equal. Is it wrong?
+
+<Hint title="Answer">
+No, it is correct: a shared dictionary is never wrong, it only grows (sum of `n` is $10^5$, so memory is fine). The wrong version is the opposite, a fresh dictionary per **tree** ([mistake 1](#common-mistakes)).
+</Hint>
+
+3. **Is the invariant still valid?** You replace `map` by `unordered_map` with a correct hash for `vector<int>`. Does the proof still hold? And if you replace the dictionary by "id = number of children"?
+
+<Hint title="Answer">
+`unordered_map`: yes, it is still a function from signatures to ids and still injective (new signatures still get fresh ids); only the cost changes. "id = number of children" is not injective on signatures: `(0,0)` (two leaves) and `(0,1)` (a leaf and a vertex holding a leaf) both get 2, so the second direction of the proof (equal ids ⇒ equal signatures) breaks.
+</Hint>
+
+4. Two unrooted trees have one center each, but tree A has two centers after you delete one leaf. Can they still be isomorphic?
+
+<Hint title="Answer">
+Only the trees as given matter: one center each, so root both at their center and compare. What happens after deleting a leaf is irrelevant ([Unrooted Trees](#unrooted-trees-through-centers)).
+</Hint>
+
+5. (Going Deeper) Why does the hash $h(u) = \sum_c h(c) + 1$ fail, while $h(u) = \prod_c (x + h(c)) \bmod p$ with random $x$ works with high probability?
+
+<Hint title="Answer">
+The sum is the subtree size, which forgets the shape. The product is a polynomial in $x$ whose factors encode the children's polynomials; different shapes give different polynomials, and a random $x$ separates them except with probability about degree / $p$ ([Hashing Rooted Trees](#hashing-rooted-trees)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Two molecules without cycles; atoms may move without breaking bonds. Are they the same molecule?
+   - (b) Two rooted trees; are their preorder traversals equal when children are visited in input order?
+   - (c) Two graphs with 10⁵ vertices and cycles: are they isomorphic?
+   - (d) A rooted tree; how many distinct subtree shapes does it have?
+   - (e) A rooted tree with colours; for each vertex, how many distinct colours are in its subtree?
+   - (f) A tree; find a vertex such that deleting it leaves components that are all the same shape.
+
+<Hint title="Answer">
+(a) unrooted tree isomorphism through centers (UVa 12489). (b) not this page: ordered comparison, no sorting ([Ordered Trees](#ordered-and-labelled-trees)). (c) not this page: general graph isomorphism, no polynomial algorithm known. (d) this page: the dictionary size. (e) not this page: [DSU On Tree](../../data-structures/dsu-on-tree/). (f) this page with hashing or ids of the components rooted at their centers (CF 1252F).
+</Hint>
 
-$$
-r_1, r_2.
-$$
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
 
-The children of a node are considered an **unordered family**.
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Tree Isomorphism I', url: 'https://cses.fi/problemset/task/1700', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Rooted Tree Isomorphism Classification', url: 'https://judge.yosupo.jp/problem/rooted_tree_isomorphism_classification', note: 'print the number of shapes and the class of every vertex: the dictionary itself (Counting And Classifying Shapes)' },
+	]}
+/>
 
-So two rooted trees are isomorphic if there exists a bijection between vertices that:
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Tree Isomorphism II', url: 'https://cses.fi/problemset/task/1701', note: 'unrooted: root at the centers (Unrooted Trees Through Centers; solution and kit in the repo)' },
+		{ judge: 'UVa', name: '12489 - Combating Cancer', url: 'https://onlinejudge.org/external/124/12489.pdf', note: 'two molecules without cycles, n ≤ 10^4, many tests until end of file, answer S or N: unrooted isomorphism' },
+	]}
+/>
 
-- maps root to root
-- preserves adjacency
-- ignores the order in which children are written
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1800G - Symmetree', url: 'https://codeforces.com/problemset/problem/1800/G', rating: 2200, note: 'is a rooted tree its own mirror image? Pair children by equal ids; at most one unpaired id, and it must be symmetric itself' },
+		{ judge: 'Codeforces', name: '1252F - Regular Forestation', url: 'https://codeforces.com/problemset/problem/1252/F', rating: 2400, note: 'delete one vertex so that all components are isomorphic (Unrooted Trees Through Centers, per component)' },
+		{ judge: 'Codeforces', name: '763D - Timofey and a flat tree', url: 'https://codeforces.com/problemset/problem/763/D', rating: 2900, note: 'the root maximising the number of distinct subtree shapes: hashes under rerooting (Hashing Rooted Trees)' },
+		{ judge: 'Codeforces', name: '718D - Andrew and Chemistry', url: 'https://codeforces.com/problemset/problem/718/D', rating: 2900, note: 'count the non-isomorphic trees obtained by adding one leaf (degrees at most 4): ids of the tree rerooted at every vertex, by rerooting (Hashing Rooted Trees)' },
+	]}
+/>
 
-For the unrooted follow-up:
+For *Symmetree*:
 
-- first find the center set of each tree
-- each tree has either one center or two adjacent centers
-- try all valid center-rooted combinations
+<Hint n={1}>
+Compute ids bottom-up. A vertex is symmetric when its children can be paired so that each pair has equal ids, with at most one child left over in the middle.
+</Hint>
 
-That reduces the unrooted task back to the rooted one.
+<Hint n={2}>
+The child left over must itself be symmetric. Count ids with a map: every id with an odd count is a candidate for the middle; more than one such id means "not symmetric".
+</Hint>
 
-## From Brute Force To Canonical Encoding
+For *Regular Forestation*:
 
-### What The Brute Force Tries
+<Hint n={1}>
+The deleted vertex must split the tree into `k ≥ 2` components of equal size `(n − 1) / k`, so it is a centroid: at most two candidates.
+</Hint>
 
-At a node `u`, you could try to match:
+<Hint n={2}>
+For a candidate, root every component at its center(s) and compare ids from one shared dictionary; print the largest `k`, or `-1`.
+</Hint>
 
-- each child subtree of `u`
-- against child subtrees of another node `v`
-- under every permutation
+## Summary And Contest Checklist
 
-That explodes immediately.
+<Aside type="tip" title="Tree isomorphism: contest checklist">
 
-### The Real Shift
+**Key takeaways:**
 
-Do not match child subtrees by search.
+- The shape of a rooted subtree is the multiset of its children's shapes.
+- Id of `u` = dictionary id of the **sorted** list of children's ids; leaves are `()`.
+- One dictionary for both trees; isomorphic ⇔ equal root ids.
+- Unrooted: root at the one or two centers.
+- `O(n log n)` time, `O(n)` memory, no recursion.
 
-Instead:
+**Recognition cues:** "can be drawn the same", "children may be reordered", "equivalent molecules", "how many distinct subtree shapes", "all branches look alike".
 
-1. assign every leaf the same canonical type
-2. process nodes bottom-up
-3. collect the canonical types of all children
-4. sort that list
-5. use the sorted list itself as the signature of the subtree
+**Core to know by heart:**
 
-Then two rooted subtrees are isomorphic if and only if their signatures match.
+```cpp
+for (int i = n - 1; i >= 0; --i) {            // reverse BFS order
+    int u = order[i];
+    vector<int> sig;
+    for (int v : adj[u]) if (v != parent[u]) sig.push_back(type[v]);
+    sort(sig.begin(), sig.end());
+    type[u] = get_id(sig);                    // one map for both trees
+}
+```
 
-### Why One Shared Interner Matters
+**Before submitting:**
 
-The implementation usually compresses each child-signature vector into one integer ID.
+- one dictionary for both trees ([mistake 1](#common-mistakes)); the child ids are sorted ([mistake 2](#common-mistakes));
+- no sum/xor "hash" ([mistake 3](#common-mistakes)); rooted vs unrooted read from the statement ([mistake 4](#common-mistakes));
+- no recursion on a $10^5$ path ([mistake 5](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
 
-That is fine, but only if equal signatures in both compared trees receive the same ID.
+**Limits ↔ complexity:** $n \le 10^6$ → map version `O(n log n)`; brute force over permutations only for $n \le 11$.
 
-So the clean contest route is:
+</Aside>
 
-- use one shared map/interner while encoding both trees
+<TeacherNote>
+**45-minute lesson.**
 
-and not two completely separate local ID systems.
+1. (5 min) The sample by hand: why the first test is `NO` (the root matters) and the second `YES`.
+2. (10 min) "What determines the shape of a rooted tree?" → the multiset of the children's shapes; students compute the ids of the worked example on the board.
+3. (10 min) Run the player on A and B; then tree C (same level sizes, different shape).
+4. (10 min) The proof in both directions; the counterexample with two dictionaries.
+5. (10 min) Code the template, inject mistake 1, run the kit.
 
-## Core Invariants And Why They Matter
+**Homework:** CSES Tree Isomorphism I, Library Checker classification.
 
-The repo starter keeps four contest-facing invariants.
+**90-minute lesson.** The 45 minutes above, then:
 
-### 1. Parent Order Makes The Tree Rooted
+6. (15 min) Centers by leaf peeling; Tree Isomorphism II and the "first center only" bug.
+7. (15 min) Hashing: why the sum fails, the random product hash; bracket strings and their quadratic cost.
+8. (15 min) Symmetree in groups.
 
-For one chosen root:
+**Homework:** Tree Isomorphism II, UVa 12489; strong students try Regular Forestation.
 
-- every node except the root has one parent
-- every non-parent neighbor is a child
+**Board example:** trees A, B, C side by side, every vertex labelled with its id; the dictionary as a four-row table.
 
-This makes each undirected input tree behave like a rooted tree.
+**Questions to ask:** "Why must the child ids be sorted?" "What does id 1 mean, and in which dictionary?" "Which vertices can an isomorphism send a center to?"
 
-### 2. Leaves Share One Base Signature
+**Typical mistakes:** Common Mistakes 1 and 2 (the most frequent), 3 when students know hashing, 4 when they mix up the two CSES problems.
+</TeacherNote>
 
-Every leaf has:
+## References And Next Steps
 
-- an empty child-signature vector
+**References (cross-checked):**
 
-so all leaves must map to the same canonical type.
+- A. V. Aho, J. E. Hopcroft, J. D. Ullman, *The Design and Analysis of Computer Algorithms*, Addison-Wesley, 1974, Chapter 3 (tree isomorphism in linear time, as an application of radix sorting).
+- G. Valiente, *Algorithms on Trees and Graphs*, Springer, 2002, Chapter 4 (tree isomorphism, rooted and unrooted, with proofs).
+- D. M. Campbell, D. Radford, *Tree Isomorphism Algorithms: Speed vs. Clarity*, Mathematics Magazine 64(4), 1991 (AHU explained with bracket strings, and the quadratic trap of naive strings).
+- C. Jordan, *Sur les assemblages de lignes*, Journal für die reine und angewandte Mathematik 70 (1869): one or two centers.
+- L. Babai, *Graph Isomorphism in Quasipolynomial Time*, STOC 2016 (the general problem).
+- Going Deeper reading: [OI Wiki: 树哈希](https://oi-wiki.org/graph/tree-hash/) (Chinese).
+- Practice sets: [CSES Tree Algorithms](https://cses.fi/problemset/), [Library Checker](https://judge.yosupo.jp/problem/rooted_tree_isomorphism_classification).
 
-This is the base layer of the whole encoding.
+**Repo anchors:**
 
-### 3. A Node Type Depends Only On The Multiset Of Child Types
+- Template: [tree-isomorphism-rooted.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/tree-isomorphism-rooted.cpp) (with `tree-isomorphism-rooted.test.cpp`)
+- Notes: [Tree Isomorphism I](../../../practice/ladders/graphs/tree-isomorphism/treeisomorphism1/), [Tree Isomorphism ladder](../../../practice/ladders/graphs/tree-isomorphism/)
+- [Tree Isomorphism hot sheet](../../../notebook/tree-isomorphism-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-For a node `u`, its signature is:
-
-- the sorted list of child types
-
-not the DFS visitation order.
-
-That is exactly what removes child-order dependence.
-
-### 4. Root Equality Is The Whole Answer
-
-Once every subtree has a canonical type:
-
-- rooted trees are isomorphic iff `type[root1] == type[root2]`
-
-All local structure has already been folded into that root type.
-
-## Complexity And Tradeoffs
-
-The rooted route here is usually:
-
-$$
-O(n \log n)
-$$
-
-because each node sorts its child-type list.
-
-Rule of thumb:
-
-- rooted unordered comparison -> this lane
-- unrooted unordered comparison -> same lane, but try one or two centers first
-- tree queries over values -> [Trees](../trees/), [LCA](../lca/), [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-
-## Worked Examples
-
-### Example 1: CSES Tree Isomorphism I
-
-The repo's flagship note:
-
-- [Tree Isomorphism I](../../../practice/ladders/graphs/tree-isomorphism/treeisomorphism1/)
-
-The statement already gives:
-
-- two rooted trees
-- root fixed at node `1`
-- no labels beyond structure
-
-So this is the cleanest first benchmark:
-
-- bottom-up canonical encoding
-- compare root signatures
-
-### Example 2: CSES Tree Isomorphism II
-
-This is the natural stretch sibling:
-
-- trees are not rooted
-
-The route becomes:
-
-1. find the center set of each tree
-2. root each tree at its one center, or try both centers if there are two
-3. compare rooted canonical types
-
-So the unrooted version is not a different family.
-
-It is one extra center-normalization step before the same rooted primitive.
-
-## Repo Starter Contract
-
-The starter:
-
-- expects two trees as adjacency lists
-- exposes `rooted_isomorphic(g1, root1, g2, root2)`
-- assumes both inputs are trees and child order is irrelevant
-
-The exact engine is:
-
-- one shared canonical-signature interner
-- postorder processing inside each rooted tree
-
-This starter intentionally does **not** promise:
-
-- labeled-tree matching
-- general graph isomorphism
-- collision-prone hash equality as the proof object
-
-## Main Traps
-
-- assigning subtree IDs separately in the two trees
-- forgetting to sort child types before interning the signature
-- confusing rooted and unrooted versions
-- using recursive string concatenation so aggressively that performance becomes the real problem
-
-## Reopen Paths
-
-- exact starter -> [tree-isomorphism-rooted.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/tree-isomorphism-rooted.cpp)
-- hot sheet -> [Tree Isomorphism hot sheet](../../../notebook/tree-isomorphism-hot-sheet/)
-- flagship note -> [Tree Isomorphism I](../../../practice/ladders/graphs/tree-isomorphism/treeisomorphism1/)
-- broader tree context -> [Trees](../trees/)
-- broader chooser -> [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+**What to learn next:** [DSU On Tree](../../data-structures/dsu-on-tree/) for other bottom-up questions about subtrees, and [Virtual Tree](../virtual-tree/) for compressing a tree to the vertices a query marks.

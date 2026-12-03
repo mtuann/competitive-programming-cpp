@@ -1,112 +1,59 @@
-// Template: small-to-large subtree container merging
-// Signal: every node needs one subtree answer and each child contributes a
-// mergeable container such as a frequency map or set.
-// Assumes: the subtree summary can be updated by inserting all entries from one
-// smaller child container into one larger surviving container.
-// Exposes: compute_subtree_distinct_counts(adj, color, root) using one
-// unordered_map<int,int> per surviving subtree bag.
-// Complexity: near O(n log n) average with hash maps, or O(n log^2 n) if the
-// container is switched to an ordered map/set.
-// Main trap: merging the large bag into the small one, or using this when
-// fixed-size tree DP or Euler-tour flattening already solves the task.
+// Template: small-to-large merging of subtree sets ("DSU on tree", merge version), no recursion
+// Signal: every vertex needs one answer about its whole subtree (distinct values, a frequency map, a mergeable set),
+//         and building each subtree's set from scratch is O(n^2).
+// Assumes: vertices 1..n, adj of size n + 1 (index 0 unused), the graph is a tree rooted at `root`; color[1..n].
+// Exposes: subtree_distinct(adj, color, root) returns ans[1..n] = number of distinct colors in the subtree of v.
+//          Every vertex owns a std::set; a parent keeps the LARGEST set (swap is O(1)) and pours the smaller ones in.
+// Complexity: every value is moved O(log n) times, each move is a set insert: O(n log^2 n) time, O(n) memory.
+// Main trap: pouring the big set into the small one (O(n^2) on a path), or copying a set instead of swapping it.
+// Demo input: n, color[1..n], then n - 1 edges (rooted at 1).   Demo output: ans[1..n].
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu-on-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu-on-tree/distinctcolors/
 
-#include <algorithm>
-#include <cstdint>
 #include <iostream>
-#include <unordered_map>
+#include <set>
 #include <vector>
 
 using namespace std;
 
-struct custom_hash {
-    static uint64_t splitmix64(uint64_t x) {
-        x += 0x9e3779b97f4a7c15ULL;
-        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-        return x ^ (x >> 31);
-    }
-
-    size_t operator()(uint64_t x) const {
-        static const uint64_t FIXED_RANDOM = 0x9e3779b97f4a7c15ULL;
-        return splitmix64(x + FIXED_RANDOM);
-    }
-};
-
-using FreqMap = unordered_map<int, int, custom_hash>;
-
-static void merge_small_into_large(FreqMap& large, FreqMap& small) {
-    large.reserve(large.size() + small.size());
-    for (const auto& [value, count] : small) {
-        large[value] += count;
-    }
-}
-
-vector<int> compute_subtree_distinct_counts(const vector<vector<int>>& adj,
-                                            const vector<int>& color,
-                                            int root = 0) {
-    int n = static_cast<int>(adj.size());
-    vector<int> parent(n, -1), order;
-    order.reserve(n);
-    vector<int> stack = {root};
-    parent[root] = root;
-
-    while (!stack.empty()) {
-        int u = stack.back();
-        stack.pop_back();
-        order.push_back(u);
-        for (int v : adj[u]) {
-            if (v == parent[u]) {
-                continue;
-            }
-            parent[v] = u;
-            stack.push_back(v);
-        }
-    }
-
-    vector<FreqMap*> bag(n, nullptr);
-    vector<int> answer(n, 0);
-
-    for (int i = n - 1; i >= 0; --i) {
+vector<int> subtree_distinct(const vector<vector<int>>& adj, const vector<int>& color, int root) {
+    int n = (int)adj.size() - 1;
+    vector<int> parent(n + 1, 0), order = {root};  // BFS order: parents before children
+    for (int i = 0; i < (int)order.size(); ++i) {
         int u = order[i];
-        bag[u] = new FreqMap();
-        bag[u]->reserve(2);
-        (*bag[u])[color[u]] = 1;
-
-        for (int v : adj[u]) {
-            if (v == parent[u]) {
-                continue;
-            }
-            FreqMap* child = bag[v];
-            if (bag[u]->size() < child->size()) {
-                swap(bag[u], child);
-            }
-            merge_small_into_large(*bag[u], *child);
-            delete child;
-            bag[v] = nullptr;
-        }
-
-        answer[u] = static_cast<int>(bag[u]->size());
+        for (int v : adj[u])
+            if (v != parent[u]) parent[v] = u, order.push_back(v);
     }
-
-    delete bag[root];
-    return answer;
+    vector<set<int>> bag(n + 1);
+    vector<int> ans(n + 1, 0);
+    for (int i = n - 1; i >= 0; --i) {  // children before parents
+        int u = order[i];
+        bag[u].insert(color[u]);
+        for (int v : adj[u]) {
+            if (v == parent[u]) continue;
+            if (bag[u].size() < bag[v].size()) swap(bag[u], bag[v]);  // u keeps the larger set
+            for (int c : bag[v]) bag[u].insert(c);                     // pour the smaller one in
+            set<int>().swap(bag[v]);                                   // and free it
+        }
+        ans[u] = (int)bag[u].size();
+    }
+    return ans;
 }
 
 int main() {
-    vector<vector<int>> adj = {
-        {1, 2},
-        {0},
-        {0, 3, 4},
-        {2},
-        {2}
-    };
-    vector<int> color = {2, 3, 2, 2, 1};
-    vector<int> answer = compute_subtree_distinct_counts(adj, color, 0);
-    for (int i = 0; i < static_cast<int>(answer.size()); ++i) {
-        cout << answer[i] << (i + 1 == static_cast<int>(answer.size()) ? '\n' : ' ');
+    int n;
+    if (!(cin >> n)) return 0;
+    vector<int> color(n + 1);
+    for (int v = 1; v <= n; ++v) cin >> color[v];
+    vector<vector<int>> adj(n + 1);
+    for (int i = 0; i < n - 1; ++i) {
+        int a, b;
+        cin >> a >> b;
+        adj[a].push_back(b);
+        adj[b].push_back(a);
     }
+    vector<int> ans = subtree_distinct(adj, color, 1);
+    for (int v = 1; v <= n; ++v) cout << ans[v] << (v == n ? '\n' : ' ');
     return 0;
 }

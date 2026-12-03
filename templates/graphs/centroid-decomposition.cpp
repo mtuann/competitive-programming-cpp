@@ -1,20 +1,22 @@
-// Template: centroid decomposition
-// Signal: static tree problems where each node/query only needs O(log n)
-// centroid ancestors, or where paths are processed by “through this centroid”
-// versus “inside one child component”.
-// Assumes: the tree is static, nodes are 0-indexed, and you want a reusable
-// centroid tree plus per-node centroid ancestors/distances.
-// Exposes: CentroidDecomposition with add_edge(u, v), build(root), centroid_parent,
-// centroid_depth, centroid_ancestors(u), and centroid_distances(u) in nearest-centroid-first order.
-// Complexity: O(n log n) build, and ancestor walks are O(log n) per node/query.
-// Main trap: confusing the centroid tree with the original tree or erasing edges
-// instead of guarding recursion with removed[].
+// Template: centroid decomposition, iterative (no recursion)
+// Signal: a static tree where every vertex / query only needs its O(log n) centroid ancestors, or where all
+//         paths split into "through this centroid" and "inside one remaining piece".
+// Assumes: vertices 1..n (index 0 unused), adj has size n + 1 and is an undirected adjacency list of a tree,
+//          read directly from a 1-based input. The decomposition starts from vertex 1.
+// Exposes: CentroidDecomposition cd(adj);
+//          cd.level[v]  = depth of v in the centroid tree (0 for the first centroid);
+//          cd.cpar[v]   = parent of v in the centroid tree (0 for the first centroid);
+//          cd.anc[v][i] = the centroid ancestor of v at level i (i = 0 .. level[v]; anc[v].back() = v),
+//          cd.dist[v][i] = the tree distance from v to anc[v][i] (in the original tree).
+// Complexity: O(n log n) time and memory: every vertex lies in at most floor(log2 n) + 1 components.
+// Main trap: the centroid tree is not the original tree (cpar is not a tree parent); re-root the size count in
+//            every component (sizes from an earlier component are stale); skip removed vertices everywhere.
+// Demo input: n, then n - 1 edges "a b". Demo output: level and centroid parent of every vertex, then the
+//             centroid ancestors of vertex n with their distances.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/centroid-decomposition/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/centroid-decomposition/cielthecommander/
 
-#include <algorithm>
-#include <array>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -23,153 +25,74 @@ using namespace std;
 
 struct CentroidDecomposition {
     int n;
-    vector<vector<int>> graph;
-    vector<int> subtree_size;
-    vector<int> parent_local;
-    vector<int> centroid_parent;
-    vector<int> centroid_depth;
+    vector<vector<int>> adj;
     vector<char> removed;
-    vector<vector<int>> anc;
-    vector<vector<int>> dist;
+    vector<int> sz, from, d, order;  // per component: subtree size, BFS parent, distance, BFS order
+    vector<int> level, cpar;
+    vector<vector<int>> anc, dist;
 
-    explicit CentroidDecomposition(int n)
-        : n(n),
-          graph(n),
-          subtree_size(n, 0),
-          parent_local(n, -1),
-          centroid_parent(n, -1),
-          centroid_depth(n, -1),
-          removed(n, false),
-          anc(n),
-          dist(n) {}
-
-    void add_edge(int u, int v) {
-        graph[u].push_back(v);
-        graph[v].push_back(u);
-    }
-
-    void build(int root = 0) {
-        fill(removed.begin(), removed.end(), false);
-        fill(centroid_parent.begin(), centroid_parent.end(), -1);
-        fill(centroid_depth.begin(), centroid_depth.end(), -1);
-        for (int u = 0; u < n; ++u) {
-            anc[u].clear();
-            dist[u].clear();
-        }
-        decompose(root, -1, 0);
-        for (int u = 0; u < n; ++u) {
-            reverse(anc[u].begin(), anc[u].end());
-            reverse(dist[u].begin(), dist[u].end());
+    explicit CentroidDecomposition(const vector<vector<int>>& g)
+        : n(static_cast<int>(g.size()) - 1), adj(g), removed(n + 1, 0), sz(n + 1), from(n + 1), d(n + 1),
+          level(n + 1, -1), cpar(n + 1, 0), anc(n + 1), dist(n + 1) {
+        vector<pair<int, int>> todo = {{1, 0}};  // (a vertex of the component, its parent centroid)
+        while (!todo.empty()) {
+            auto [entry, p] = todo.back();
+            todo.pop_back();
+            int c = find_centroid(entry);
+            cpar[c] = p;
+            level[c] = p ? level[p] + 1 : 0;
+            bfs(c);  // c's whole component, with distances from c
+            for (int v : order) anc[v].push_back(c), dist[v].push_back(d[v]);
+            removed[c] = 1;
+            for (int v : adj[c])
+                if (!removed[v]) todo.push_back({v, c});
         }
     }
 
-    const vector<int>& centroid_ancestors(int u) const {
-        return anc[u];
-    }
-
-    const vector<int>& centroid_distances(int u) const {
-        return dist[u];
-    }
-
-private:
-    int find_centroid(int entry, vector<int>& nodes) {
-        nodes.clear();
-        vector<int> order;
-        vector<pair<int, int>> stack = {{entry, -1}};
-
-        while (!stack.empty()) {
-            auto [u, p] = stack.back();
-            stack.pop_back();
-            parent_local[u] = p;
-            nodes.push_back(u);
-            order.push_back(u);
-            for (int v : graph[u]) {
-                if (removed[v] || v == p) {
-                    continue;
-                }
-                stack.push_back({v, u});
-            }
-        }
-
-        for (int i = static_cast<int>(order.size()) - 1; i >= 0; --i) {
+    // BFS over the component of s (removed vertices are walls): order, from[v] and d[v] = distance from s.
+    void bfs(int s) {
+        order.assign(1, s);
+        from[s] = 0;
+        d[s] = 0;
+        for (int i = 0; i < static_cast<int>(order.size()); ++i) {
             int u = order[i];
-            subtree_size[u] = 1;
-            for (int v : graph[u]) {
-                if (removed[v] || parent_local[v] != u) {
-                    continue;
+            for (int v : adj[u])
+                if (v != from[u] && !removed[v]) {
+                    from[v] = u;
+                    d[v] = d[u] + 1;
+                    order.push_back(v);
                 }
-                subtree_size[u] += subtree_size[v];
-            }
-        }
-
-        int total = static_cast<int>(nodes.size());
-        for (int u : nodes) {
-            int max_part = total - subtree_size[u];
-            for (int v : graph[u]) {
-                if (removed[v] || parent_local[v] != u) {
-                    continue;
-                }
-                max_part = max(max_part, subtree_size[v]);
-            }
-            if (max_part * 2 <= total) {
-                return u;
-            }
-        }
-
-        return entry;
-    }
-
-    void attach_centroid_info(int centroid) {
-        vector<array<int, 3>> stack = {{{centroid, -1, 0}}};
-        while (!stack.empty()) {
-            auto [u, p, d] = stack.back();
-            stack.pop_back();
-            anc[u].push_back(centroid);
-            dist[u].push_back(d);
-            for (int v : graph[u]) {
-                if (removed[v] || v == p) {
-                    continue;
-                }
-                stack.push_back({v, u, d + 1});
-            }
         }
     }
 
-    void decompose(int entry, int parent, int depth) {
-        vector<int> nodes;
-        int centroid = find_centroid(entry, nodes);
-
-        centroid_parent[centroid] = parent;
-        centroid_depth[centroid] = depth;
-        attach_centroid_info(centroid);
-
-        removed[centroid] = true;
-        for (int v : graph[centroid]) {
-            if (!removed[v]) {
-                decompose(v, centroid, depth + 1);
-            }
+    int find_centroid(int entry) {
+        bfs(entry);
+        for (int v : order) sz[v] = 1;
+        for (int i = static_cast<int>(order.size()) - 1; i > 0; --i) sz[from[order[i]]] += sz[order[i]];
+        int total = static_cast<int>(order.size()), c = entry;
+        while (true) {  // walk into the piece that holds more than half
+            int next = 0;
+            for (int v : adj[c])
+                if (v != from[c] && !removed[v] && 2 * sz[v] > total) next = v;
+            if (next == 0) return c;
+            c = next;
         }
     }
 };
 
 int main() {
-    CentroidDecomposition cd(7);
-    cd.add_edge(0, 1);
-    cd.add_edge(0, 2);
-    cd.add_edge(1, 3);
-    cd.add_edge(1, 4);
-    cd.add_edge(2, 5);
-    cd.add_edge(2, 6);
-    cd.build();
-
-    for (int u = 0; u < 7; ++u) {
-        cout << u << ":";
-        const auto& a = cd.centroid_ancestors(u);
-        const auto& d = cd.centroid_distances(u);
-        for (int i = 0; i < static_cast<int>(a.size()); ++i) {
-            cout << " (" << a[i] << "," << d[i] << ")";
-        }
-        cout << '\n';
+    int n;
+    cin >> n;
+    vector<vector<int>> adj(n + 1);
+    for (int i = 0; i < n - 1; ++i) {
+        int a, b;
+        cin >> a >> b;
+        adj[a].push_back(b);
+        adj[b].push_back(a);
     }
+    CentroidDecomposition cd(adj);
+    for (int v = 1; v <= n; ++v) cout << v << ": level " << cd.level[v] << ", centroid parent " << cd.cpar[v] << '\n';
+    for (int i = 0; i <= cd.level[n]; ++i) cout << "(" << cd.anc[n][i] << ", " << cd.dist[n][i] << ") ";
+    cout << '\n';
     return 0;
 }

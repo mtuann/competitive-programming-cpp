@@ -1,0 +1,653 @@
+---
+title: "Dominator Tree"
+description: "Which vertices lie on every path from the root to v? They form a chain, so they fit in one tree: the dominator tree. Easy on trees and DAGs (idom = LCA of the predecessors), and in general by Lengauer-Tarjan: DFS numbers, semidominators, a DSU with path compression, O(m log n); Cooper-Harvey-Kennedy is the short iterative alternative."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 95
+prerequisites:
+  - topics/graphs/bfs-dfs
+  - topics/graphs/scc-toposort
+  - topics/graphs/lca
+  - topics/data-structures/dsu
+related:
+  - topics/graphs/bridges-articulation
+  - topics/graphs/shortest-paths
+  - topics/graphs/flow
+  - topics/graphs/trees
+templates:
+  - templates/graphs/dominator-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3b, roadmap: 'dominator tree (Lengauer-Tarjan), graphs/dominator-tree, real contest topic, zero hits'), pageType technique. Core: dominators, the chain lemma (proved), idom and the dominator tree; easy cases first (trees: idom = parent; DAGs: idom = LCA of the predecessors in topological order, proved from Dom(v) = {v} + intersection of Dom(p)); Lengauer-Tarjan with DFS numbers, semidominators, the sdom theorem (sketch), idom ancestor of sdom (proved), the sdom/idom relation (both cases proved at the level of the standard sketches), eval as a DSU with path compression; motivating problem Library Checker Dominator Tree (0-based judge, template 1-based: converted once). Going Deeper: Cooper-Harvey-Kennedy (in the template, tested), semi-NCA, balanced linking O(m alpha), applications (vertices whose removal cuts v = strict ancestors; how many vertices removal of u cuts = subtree size; critical cities; CF 757F on the shortest-path DAG), post-dominators on the reverse graph, edge dominators by subdividing, relation to articulation points and vertex cuts, history (Prosser 1959, Lowry-Medlock 1969, Lengauer-Tarjan 1979, Cooper-Harvey-Kennedy 2001, Georgiadis 2005). Figure plan: overview yes (final frame of the worked example), step figures 6 (DFS numbering, first sdom with its bucket, sdom through eval, sdom from a non-tree edge, a bucket deciding three idoms with one deferral, the last-pass correction), DAG figure (GraphView), counterexample = the correction frame (sdom(6) = 2 but idom(6) = 1), visualizer yes: graph-algo engine (base 1, root selector), viz/dominator-tree/dominator.ts runs DominatorTree::build line by line; vitest checks every printed number and 400 random graphs against a brute force. Kit: brute = delete each vertex and BFS (O(n(n+m))), 10 edge cases, 4 max shapes (random, deep path with back edges, comb of shortcuts, half unreachable); template test: 3000 random multigraphs with loops vs brute, LT = CHK, order property, a 2*10^5 path. Injected bugs caught: no last pass (edge 3), unreachable predecessor not skipped (edge 4), vertex labels instead of DFS numbers (edge 4), no 0-based conversion (edge 3). VNOJ: none found. Statement checked against the library-checker-problems repository (graph/dominatortree) 2026-12-03. Open questions: Vietnamese terms (đỉnh chi phối / cây chi phối / nửa chi phối are this page's choice; glossary entries needed); tiers of the Luogu and HDU problems (no rating; by feel); Codeforces statements not read (bot wall), please download 757F."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import DominatorViz from '~/components/viz/dominator-tree/DominatorViz.svelte';
+import { dominatorDef } from '~/components/viz/dominator-tree/dominator';
+import { dagFigure, frames } from '~/components/viz/dominator-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const f = frames();
+export const dag = dagFigure('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
+
+"Which cities lie on **every** route from the capital to city `v`?", "if this router fails, which computers lose the server?",
+"how many cities get further from the capital when one city is destroyed?". In a directed graph with a root, vertex `u`
+**dominates** `v` when every path from the root to `v` passes through `u`. The dominators of each vertex form a chain, so all of
+them fit in one tree, the **dominator tree**. On a DAG it is an LCA computation; on any graph the Lengauer–Tarjan algorithm builds it in `O(m log n)`.
+
+## At A Glance
+
+- **Use when:** a directed graph (or an undirected one turned directed, or a shortest-path DAG) has a fixed start, and the question is about vertices that **every** path from the start must use: "critical cities on every route from 1 to `n`", "which single failure disconnects `v` from the source", "for each vertex, how many vertices lose all their paths if it is removed", "cities certainly visited on every cheapest route", "count the vertices whose removal increases the distance to `v`".
+- **Do not use when:**
+  - the graph is undirected and you want cut vertices without a fixed root: that is [Articulation Points](../bridges-articulation/) (the dominator tree of an undirected graph from a root only finds the cut vertices that separate something from that root);
+  - you need the smallest number of vertices whose removal separates `s` from `t` (more than one): that is a minimum vertex cut, a [flow](../flow/) with split vertices;
+  - you only need "is `v` reachable" or a shortest path: [BFS and DFS](../bfs-dfs/) or [Shortest Paths](../shortest-paths/) are enough.
+- **Key idea:** number the vertices in DFS order. The **semidominator** `sdom(w)` is the smallest-numbered vertex that reaches `w` by a path whose inner vertices are all numbered above `w`; it is computed from the predecessors of `w` in reverse DFS order with a DSU that returns the minimum `sdom` on a path. Then `idom(w) = sdom(w)`, unless some vertex `u` on the DFS-tree path between them has a smaller `sdom`, and then `idom(w) = idom(u)`.
+- **Complexity:** Lengauer–Tarjan with path compression `O((n + m) log n)` time, `O(n + m)` memory (about 26 MB at $n = m = 2 \cdot 10^5$); DAG case `O((n + m) log n)` with binary lifting ([numbers](#how-far-it-scales)).
+- **Template:** [dominator-tree.cpp](#the-template): `DominatorTree dt(n); dt.add_edge(u, v); auto idom = dt.build(r);` with vertices `1..n`; `idom[r] = r`, `idom[v] = 0` for unreachable `v`; also `dominators_chk(g, r)` (Cooper–Harvey–Kennedy).
+- **Main trap:** taking `sdom(w)` as the answer (it is only an upper bound on the tree path), forgetting unreachable predecessors, and comparing vertex labels instead of DFS numbers ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. define dominators, prove they form a chain, and read "every path passes through `u`" questions off the dominator tree;
+  2. build the dominator tree of a tree or a DAG with LCA, and of any graph with Lengauer–Tarjan;
+  3. compute semidominators and idoms by hand on a small graph and explain each step;
+  4. code the template, solve the motivating problem and test it against a remove-and-search brute force;
+  5. (Going Deeper) use the iterative Cooper–Harvey–Kennedy algorithm, the shortest-path DAG trick (CF 757F), post-dominators and edge dominators.
+
+## Before You Start
+
+- **DFS order and the DFS tree** ([BFS And DFS](../bfs-dfs/)): numbering vertices when they are first reached gives a preorder; every subtree is an interval of numbers, and an ancestor has a smaller number than its descendants.
+- **Topological order** ([Topological Sort And SCC](../scc-toposort/)): in a DAG, every edge goes from an earlier to a later vertex.
+- **LCA** ([LCA](../lca/)): binary lifting answers "lowest common ancestor of `a` and `b`" in `O(log n)`, and works on a tree that grows one leaf at a time.
+- **DSU with path compression** ([DSU](../../data-structures/dsu/)): `find` walks up parent pointers and makes every visited node point to the root; here the same walk also carries a minimum along the path.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A DFS from vertex 1 numbers the vertices `1, 2, 3, 4` in the order `1 → 2 → 3`, then back, then `1 → 4`. Which numbers form the subtree of vertex 2?
+2. In the tree with edges `1–2, 1–3, 3–4, 3–5`, rooted at 1, what is the LCA of 4 and 5? Of 2 and 5?
+3. After `find(x)` with path compression, where does `x` point?
+
+<Hint title="Answers">
+1. `{2, 3}`: a subtree is an interval of DFS numbers ([BFS And DFS](../bfs-dfs/)).
+2. `3`, and `1` ([LCA](../lca/)).
+3. Directly at the root of its set ([DSU](../../data-structures/dsu/)).
+</Hint>
+
+**Key terms**
+
+- **flow graph:** a directed graph with a root `r` from which the vertices of interest are reachable (unreachable vertices are ignored).
+- **dominator:** `u` dominates `v` if every path from `r` to `v` contains `u`; every vertex dominates itself; `u` **strictly** dominates `v` if also `u ≠ v`.
+- **immediate dominator `idom(v)`:** the strict dominator of `v` that every other strict dominator of `v` dominates, i.e. the closest one.
+- **dominator tree:** the tree on the reachable vertices with parent `idom(v)`; the dominators of `v` are exactly its ancestors.
+- **DFS number `num(v)`:** the preorder number of `v` in a DFS from `r`; inside Lengauer–Tarjan vertices are compared by it.
+- **semidominator `sdom(w)`:** the smallest-numbered vertex `v` with a path from `v` to `w` whose inner vertices all have numbers greater than `w`'s.
+- **eval:** the DSU query "vertex with the smallest `sdom` on the forest path from `v` to its root".
+
+## Motivating Problem: Dominator Tree
+
+> Given a directed graph with $N$ vertices and $M$ edges, the $i$-th edge from $a_i$ to $b_i$. Calculate the dominator tree of this graph
+> whose root is $S$: print $p_0, p_1, \dots, p_{N-1}$, where $p_i$ is the parent of vertex $i$, $-1$ if $i$ cannot be reached from $S$, and $p_S = S$.
+> Limits: $1 \le N \le 2 \cdot 10^5$, $0 \le M \le 2 \cdot 10^5$, $0 \le S, a_i, b_i < N$ (loops and repeated edges are allowed).
+
+This is Library Checker [Dominator Tree](https://judge.yosupo.jp/problem/dominatortree) (time limit 5 s). The judge numbers vertices
+`0..N−1`; the template uses `1..n` like the other graph pages, so the solution adds 1 when reading and subtracts 1 when printing.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 6 0`<br />`0 1`<br />`1 2`<br />`2 3`<br />`3 4`<br />`0 3`<br />`2 4` | `0 0 1 0 0` |
+| `8 8 4`<br />`4 2`<br />`4 3`<br />`2 0`<br />`3 0`<br />`0 1`<br />`3 5`<br />`3 6`<br />`7 6` | `4 0 4 4 4 3 3 -1` |
+
+By hand, first sample: vertex 1 is reached only from 0, vertex 2 only from 1, so `p_1 = 0`, `p_2 = 1`. Vertex 3 is reached by `0 → 3`
+and by `0 → 1 → 2 → 3`: only 0 is on both, `p_3 = 0`. Vertex 4 is reached by `0 → 3 → 4` and `0 → 1 → 2 → 4`: again `p_4 = 0`.
+Second sample: 0 is reached through 2 or through 3, so its parent is the root 4; vertex 7 has no path from 4, so `p_7 = −1`.
+
+## From Brute Force To The Idea
+
+### Brute Force: Delete And Search
+
+For every vertex `d ≠ r`, delete it and run a BFS from `r`: the vertices that were reachable and are not any more are exactly those that `d`
+dominates. Then `idom(v)` is the strict dominator of `v` with the most dominators itself (the deepest one in the chain). That is `n` searches,
+$O(n(n + m))$: $2 \cdot 10^5 \cdot 4 \cdot 10^5 = 8 \cdot 10^{10}$ at the limits. The [kit's brute force](#generate-tests-and-compare) does exactly this.
+
+### Dominators Form A Chain
+
+**Lemma.** If `a` and `b` both strictly dominate `v`, then `a` dominates `b` or `b` dominates `a`.
+
+Suppose `b` does not dominate `a` and `a` does not dominate `b`. Take a path `R` from `r` to `b` that avoids `a`, and any path `S` from `b`
+to `v`. If `S` avoids `a`, then `R + S` reaches `v` without `a`, impossible. Otherwise let `x` be the last `a` on `S`; the part of `S` after `x`
+reaches `v` from `a` without passing `a` again, so it must contain `b` (else a path `r → a` avoiding `b`, which exists, plus this part avoids `b`).
+From that `b` on, the path avoids `a`; `R` plus this tail is a path `r → v` without `a`. Contradiction.
+
+So the strict dominators of `v` are totally ordered, from `r` down to the closest one, `idom(v)`. Setting `parent(v) = idom(v)` gives a tree,
+and **the dominators of `v` are its ancestors** in it. Every question of this page is a tree question afterwards: "does removing `u` cut `v`
+off" is "is `u` a strict ancestor of `v`"; "how many vertices lose the root when `u` is removed" is the size of `u`'s subtree.
+
+### Easy Cases: Trees And DAGs
+
+The key equation: for $v \ne r$, a vertex $d \ne v$ dominates $v$ **iff** it dominates every reachable predecessor $p$ of $v$.
+(Each path to $v$ ends with an edge $p \to v$; if some $p$ has a path avoiding $d$, adding $p \to v$ avoids $d$ too.) In formulas,
+$\mathrm{Dom}(v) = \{v\} \cup \bigcap_{p \to v} \mathrm{Dom}(p)$.
+
+- **Tree** (edges away from the root): one predecessor, `idom(v) = parent(v)`.
+- **DAG:** take vertices in topological order. All predecessors of `v` are already in the dominator tree, their dominator sets are their ancestor chains, and the intersection of ancestor chains is the ancestor chain of the **LCA**: `idom(v) = LCA(all reachable predecessors of v)`. With binary lifting each new vertex is a leaf: $O((n + m) \log n)$.
+
+<GraphView {...dag} />
+
+What to notice: vertex 4 has predecessors 2 and 3, whose LCA in the tree so far is the root 1; vertex 7 has predecessors 5 and 6, both children of 4, so `idom(7) = 4`: every path to 7 passes through 4, though 4 is not a predecessor of 7.
+
+**With cycles** the predecessors of `v` are not all finished when `v` is processed. Iterating the equation until nothing changes works
+(the [Cooper–Harvey–Kennedy algorithm](#cooperharveykennedy-the-iterative-algorithm)); Lengauer–Tarjan avoids the iteration with one DFS.
+
+### The Idea Of Lengauer–Tarjan
+
+1. **Number the vertices by a DFS** from `r` and compare vertices by these numbers. A strict dominator of `w` is always a DFS-tree ancestor of `w` (the tree path is one of the paths to `w`).
+2. **Semidominator.** `sdom(w)` is the smallest `v` that reaches `w` along a path whose inner vertices are all larger than `w`. The tree parent qualifies (a path with no inner vertex), so `sdom(w)` is at most the parent; a smaller `sdom` means a "detour" that enters the subtree from higher up.
+3. **The answer is near `sdom`.** `idom(w)` is an ancestor of `sdom(w)`. Look at the tree path from `sdom(w)` (excluded) down to `w`, and let `u` be the vertex on it with the smallest `sdom`. If `sdom(u) = sdom(w)`, nothing jumps over `sdom(w)`: `idom(w) = sdom(w)`. Otherwise `idom(w) = idom(u)`.
+4. **Compute everything in reverse DFS order** with a DSU: when `w` is processed, the larger vertices hang in a forest under their tree parents, and `eval(v)` returns the smallest `sdom` on the forest path above `v`, which is what both the `sdom` formula and step 3 need.
+
+The result on the worked example (8 vertices, 12 edges, root 1):
+
+<GraphAlgoFrame def={dominatorDef} step="last" lang="en" caption={false} />
+
+What to notice: the dominator tree (right) is not the DFS tree: 5 and 6 hang directly under the root, because each has a path that avoids 2, 3 and 4. Vertex 2 dominates 3, 4, 7 and 8, and vertex 3 dominates 7.
+
+### How Far It Scales
+
+- **Brute force:** `n` BFS runs, $O(n(n + m))$ = $8 \cdot 10^{10}$ at $n = m = 2 \cdot 10^5$.
+- **Iterative (Cooper–Harvey–Kennedy):** each pass is about $O(m \cdot \text{depth})$; a few passes on most graphs, but crafted inputs need many passes with long `intersect` walks, so it is not safe at $2 \cdot 10^5$ in the worst case.
+- **Lengauer–Tarjan, path compression only:** one DFS, then every edge does one `eval`; with compression alone the total is $O(m \log n)$, about $4 \cdot 10^5 \cdot 18 \approx 7 \cdot 10^6$ steps. The template runs every max test of the kit in under 0.2 s.
+- **Memory** at $n = m = 2 \cdot 10^5$: out- and in-lists (2 × (4.8 MB of vector headers + 0.8 MB of ints)), `bucket` (4.8 MB + 0.8 MB), eight `int` arrays of $n + 1$ (6.4 MB), the DFS stack, `path` and `order` (3.2 MB): about **26 MB**. DFS and `eval` are iterative, so a path of $2 \cdot 10^5$ vertices needs no call stack.
+
+| n = m | brute force | 1 s? | Lengauer–Tarjan | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10 | 2·10² | yes | 10² | yes |
+| 2·10³ | 8·10⁶ | yes | 5·10⁴ | yes |
+| 2·10⁴ | 8·10⁸ | no | 6·10⁵ | yes |
+| 2·10⁵ | 8·10¹⁰ | no | 7·10⁶ | yes |
+| 10⁶ | – | no | 4·10⁷ | yes |
+
+## Worked Example, Step By Step
+
+The graph of the overview, edges in this order: `1→2, 1→5, 2→3, 2→8, 3→4, 3→7, 4→3, 4→5, 5→6, 8→2, 8→4, 8→6`, root 1. We run `build(1)`
+of the template ({f.count} steps). The DFS follows out-edges in input order, so here the DFS numbers equal the vertex labels: you can read
+"smaller number" as "smaller label".
+
+### Step 1: The DFS Numbers The Vertices
+
+<GraphAlgoFrame def={dominatorDef} step={f.dfsDone} lang="en" />
+
+What to notice: the DFS tree is `1–2–3–4–5–6` with `7` under 3 and `8` under 2. The other edges (`1→5`, `4→3`, `8→2`, `8→4`, `8→6`) are the ones that can make `sdom` smaller than the tree parent.
+
+### Step 2: The Last Vertex First: sdom(8) = 2
+
+<GraphAlgoFrame def={dominatorDef} step={f.sdomOf(8)} lang="en" />
+
+What to notice: 8 has one in-edge, from its parent 2, so `sdom(8) = 2`. Linking 8 below 2 completes `bucket[2]`, which holds only 8, and `eval(8) = 8` has the same `sdom`: `idom(8) = 2`.
+
+### Step 3: An In-Edge From A Larger Vertex: sdom(6) = 2
+
+<GraphAlgoFrame def={dominatorDef} step={f.sdomOf(6)} lang="en" />
+
+What to notice: the in-edge from 5 (smaller than 6) offers 5. The in-edge from 8 (larger than 6) offers the smallest `sdom` on 8's forest path, which is `sdom(8) = 2`: the path `2 → 8 → 6` has only the inner vertex 8 > 6. So `sdom(6) = 2`, smaller than its parent 5.
+
+### Step 4: A Non-Tree Edge From Above: sdom(5) = 1
+
+<GraphAlgoFrame def={dominatorDef} step={f.sdomOf(5)} lang="en" />
+
+What to notice: the edge `1 → 5` gives `sdom(5) = 1`. Vertex 6 already waits in `bucket[2]`; vertex 5 goes into `bucket[1]`.
+
+### Step 5: Bucket 2 Is Decided When 3 Is Linked
+
+<GraphAlgoFrame def={dominatorDef} step={f.sdomOf(3)} lang="en" />
+
+What to notice: linking 3 below 2 completes the forest paths from 2. For 4 and 3 the smallest `sdom` on the path `(2, v]` is 2 itself, so `idom = 2`. For 6 the path `3, 4, 5, 6` contains 5 with `sdom(5) = 1 < 2`: the answer for 6 is deferred to `idom(5)`.
+
+### Step 6: The Last Pass Fixes 6
+
+<GraphAlgoFrame def={dominatorDef} step={f.fix} lang="en" />
+
+What to notice: in DFS order, `idom(5) = 1` is already final, so `idom(6) = idom(5) = 1`. Indeed `1 → 5 → 6` avoids 2. This is the only vertex of the example whose `sdom` is not its `idom`.
+
+## Guided Exercise
+
+The player runs `build()` of the template. Edit the edges (`u-v`, directed, vertices 1..10), pick the root, or press Random.
+
+<DominatorViz client:visible lang="en" />
+
+1. Before stepping: which vertices does 2 dominate? Check it against the final tree.
+2. Delete the edge `1-5`. Predict `sdom(5)` and `idom(6)` now.
+3. Add the edge `7-8`. Does anything change? Why?
+4. Change the root to 3. Which vertices become unreachable, and what does the player show for them?
+5. Enter a DAG, for example `1-2 1-3 2-4 3-4 4-5`, and check `idom(4)` against the LCA rule.
+
+<Hint title="Check 1">
+3, 4, 7 and 8, but not 5 or 6: `1 → 5 → 6` avoids 2. The subtree of 2 in the dominator tree is `{2, 3, 4, 7, 8}`.
+</Hint>
+
+<Hint title="Check 2">
+`sdom(5) = 4` (only the tree edge `4 → 5` is left) and `idom(5) = 4`: every path to 5 now passes through 4. `sdom(6)` stays 2, and no vertex on `3, 4, 5, 6` has `sdom` below 2 any more, so `idom(6) = 2`: the last pass has nothing to fix.
+</Hint>
+
+<Hint title="Check 3">
+The DFS now reaches 8 from 7 (it still gets number 8, but its DFS parent is 7). The edge `2 → 8` still gives `sdom(8) = 2`, and the dominator tree is unchanged: 8 is reached only through 2.
+</Hint>
+
+<Hint title="Check 4">
+From 3 the DFS reaches 4, 5, 6, 7 only: 1, 2 and 8 are unreachable and greyed out, with `idom = –` in the table.
+</Hint>
+
+<Hint title="Check 5">
+Predecessors of 4 are 2 and 3, whose LCA is 1: `idom(4) = 1`, and `idom(5) = 4`.
+</Hint>
+
+## Why It Works
+
+Vertices are identified with their DFS numbers; $v \to^* w$ means "$v$ is a DFS-tree ancestor of $w$" ($v \to^+ w$: proper ancestor).
+
+### The Path Lemma
+
+**Lemma 1.** If $v < w$, every path from $v$ to $w$ contains a common DFS-tree ancestor of $v$ and $w$.
+
+It follows from the shape of a DFS: every edge goes to a descendant, to an ancestor, or to a vertex with a **smaller** number in an earlier subtree, so a path can only move "right" in the tree by passing through a common ancestor
+(Lengauer and Tarjan 1979, Lemma 1). In particular, if every inner vertex of a path from $v < w$ to $w$ is larger than $w$, then $v$ is a proper ancestor of $w$.
+
+### Facts About sdom And idom
+
+1. **`sdom(w)` is a proper ancestor of `w`** (Lemma 1 applied to its defining path), and $\mathrm{sdom}(w) \le \mathrm{parent}(w)$.
+2. **`idom(w)` is an ancestor of `sdom(w)`.** The tree path $r \to^* \mathrm{sdom}(w)$ followed by the semidominator path reaches `w`. A strict dominator of `w` is an ancestor of `w`, so it is not one of the inner vertices (they are larger than `w`); it lies on $r \to^* \mathrm{sdom}(w)$.
+
+### Computing sdom
+
+**Theorem** (Lengauer–Tarjan, Theorem 4). $\mathrm{sdom}(w) = \min\big(\{v : v \to w,\ v < w\} \cup \{\mathrm{sdom}(u) : u > w,\ \exists\, v \to w \text{ with } u \to^* v\}\big)$.
+
+*Sketch.* Both sets give valid paths: a direct edge from a smaller vertex, or the semidominator path of `u` followed by the tree path $u \to^* v$ and the edge
+$v \to w$, all of whose inner vertices are larger than `w`. Conversely, take a semidominator path $x = v_0, \dots, v_k = w$. If $k = 1$ it is an edge from $x < w$. Otherwise
+let $v_j$ be the first inner vertex that is an ancestor of $v_{k-1}$ (one exists: $v_{k-1}$ itself); by Lemma 1, the inner vertices before it are larger than $v_j$, so
+$\mathrm{sdom}(v_j) \le x$, with $v_j > w$ an ancestor of the predecessor $v_{k-1}$.
+
+In the code: predecessors are scanned when `w` is processed (reverse DFS order). A predecessor $v < w$ is not processed yet, so `eval(v) = v` with `sdom(v) = v`: the first set.
+A predecessor $v > w$ hangs in the forest, whose roots at that moment are the unprocessed vertices; the forest path from `v` up to its root is exactly the ancestors `u` of `v` with $u > w$, and `eval(v)` returns the one with the smallest `sdom`: the second set.
+
+### From sdom To idom
+
+Let $u$ be the vertex with the smallest `sdom` on the tree path $\mathrm{sdom}(w) \to^+ u \to^* w$ (excluding `sdom(w)`, including `w`).
+
+**Case A: $\mathrm{sdom}(u) = \mathrm{sdom}(w)$. Then $\mathrm{idom}(w) = \mathrm{sdom}(w)$.** Write $s = \mathrm{sdom}(w)$; if $s = r$ the claim follows from fact 2. Suppose a path $P$ from `r` to `w` avoids $s$.
+Let $y$ be the first vertex of $P$ on the tree path $(s, w]$, and $x$ the last vertex of $P$ before $y$ with $x < y$ (`r` qualifies). The part of $P$ from $x$ to $y$ has inner
+vertices larger than $y$, so by Lemma 1 $x$ is an ancestor of $y$; it is not on $(s, y]$ (choice of $y$) and not $s$ (P avoids it), so $x < s$. Then
+$\mathrm{sdom}(y) \le x < s$ with $y$ on $(s, w]$: smaller than $\mathrm{sdom}(u)$, contradicting the choice of $u$. So $s$ dominates `w`; with fact 2, it is the closest dominator.
+
+**Case B: $\mathrm{sdom}(u) < \mathrm{sdom}(w)$. Then $\mathrm{idom}(w) = \mathrm{idom}(u)$.**
+
+- *`idom(u)` dominates `w`.* Suppose a path $P$ from `r` to `w` avoids $d = \mathrm{idom}(u)$. As in case A, let $y$ be the first vertex of $P$ on $(d, w]$ and $x$ the last vertex before it with $x < y$; then $x < d$ and $\mathrm{sdom}(y) \le x$. If $y$ is on $(d, u]$, then $P$ up to $y$ plus the tree path $y \to^* u$ reaches `u` without $d$, impossible. If $y$ is on $(u, w]$, then $\mathrm{sdom}(y) < d \le \mathrm{sdom}(u)$ (fact 2 for `u`), contradicting the choice of $u$.
+- *`idom(w)` dominates `u`.* `idom(w)` is an ancestor of $\mathrm{sdom}(w)$, hence a proper ancestor of `u`. A path to `u` avoiding it, followed by the tree path $u \to^* w$ (which does not contain it), would reach `w` without it.
+
+So `idom(u)` is a strict dominator of `w`, hence it dominates `idom(w)`; and `idom(w)` is a strict dominator of `u`, hence it dominates `idom(u)`. Two vertices that dominate each other are equal.
+
+**In the code.** `w` waits in `bucket[sdom(w)]`. Right after the DFS child of `sdom(w)` on the way to `w` is linked, the whole tree path $(\mathrm{sdom}(w), w]$ is in the forest under the root $\mathrm{sdom}(w)$, and `eval(w)` returns $u$.
+The code stores `par(w)` (case A) or `u` (case B, to be replaced by `idom(u)` later); `u < w`, so the last pass in increasing order finds `idom(u)` already final.
+
+### Why eval Is Cheap
+
+`eval` is a DSU `find` that also keeps `best[v]` = the vertex with the smallest `sdom` on the compressed part of the path. Compressing top-down keeps that invariant: when `u`
+is re-pointed from `p` to `p`'s root, `best[u]` becomes the better of `best[u]` and `best[p]`. With path compression and arbitrary linking, $m$ operations on $n$ elements
+cost $O(m \log_{1 + m/n} n)$ (Tarjan and van Leeuwen 1984).
+
+### Counterexample: Taking sdom As The Answer
+
+Step 6 above is the counterexample: `sdom(6) = 2` (the path `2 → 8 → 6`), but `1 → 5 → 6` avoids 2, so 2 does not dominate 6. Without the last pass the code would print 2.
+The condition that breaks is case A's: the tree path from 2 down to 6 contains 5, whose `sdom` 1 jumps over 2.
+
+## Implementation
+
+### The Template
+
+`dominator-tree.test.cpp` compares `build` and `dominators_chk` with the delete-and-search brute force on 3000 random graphs with $n \le 9$ (loops, repeated edges,
+unreachable vertices, any root), checks that `order` lists every vertex after its `idom`, and runs a path of $2 \cdot 10^5$ vertices (DFS and `eval` depth) and two larger shapes.
+
+<CodeFromFile path="templates/graphs/dominator-tree.cpp" mark="38-48,51-61,62-75,76-77" />
+
+- **Lines 38–48:** iterative DFS from `r`. `num[v]` is the DFS number, `vert[i]` the vertex with number `i`, `par[i]` the number of the tree parent. Everything after this works on numbers `1..cnt`.
+- **Lines 51–61:** `eval(v)`: if `v` is a root (not linked yet) it is its own answer; otherwise collect the path up to the vertex just below the root, then compress it top-down, carrying the smaller `sdom` in `best`.
+- **Lines 62–75:** reverse DFS order. Lines 63–67 compute `sdom(w)` from the predecessors, skipping unreachable ones. Line 68 puts `w` in the bucket of its `sdom`, line 69 links `w` below its parent, and lines 70–74 decide every vertex waiting in the parent's bucket (case A: the parent; case B: `u`, fixed later).
+- **Lines 76–77:** the last pass in DFS order: `idom[w] = idom[idom[w]]` when the stored value is a deferral.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/dominator-tree/dominatortree.cpp" mark="84-87" />
+
+- **Line 84:** the only conversion: judge vertex `a` is template vertex `a + 1`.
+- **Lines 86–87:** `build(s + 1)`, then print `idom[v] − 1`: the root prints itself and an unreachable vertex (template value 0) prints −1, exactly the statement's convention.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in Library Checker format.
+
+**1. Printing `sdom` as the answer.** Skipping the last pass (or deciding `idom = sdom` directly) is right on many graphs and wrong whenever a detour jumps over `sdom`.
+
+```cpp
+for (int w = 2; w <= cnt; ++w) res[vert[w]] = vert[sdom[w]];   // WRONG: sdom is not idom
+```
+
+Test: the first sample. `sdom(4) = 2`, but `0 → 3 → 4` avoids 2; expected `0 0 1 0 0` (kit edge case 3, also [the counterexample](#counterexample-taking-sdom-as-the-answer)).
+
+**2. Unreachable predecessors.** An edge from a vertex the DFS never reached must be ignored; with `num = 0` it would act as a vertex smaller than everything.
+Test: the second sample, edge `7 → 6` from the unreachable 7. Expected `p_6 = 3` (kit edge case 4).
+
+**3. Vertex labels instead of DFS numbers.** `sdom` and every comparison use DFS numbers; mixing in raw labels works only when they happen to coincide (as in the worked example).
+Test: the second sample (root 4, labels and numbers differ). Kit edge case 4 caught `min(sdom[w], x)` with the label `x`.
+
+**4. No conversion from the judge's 0-based vertices.** The template's vertices are `1..n`; passing `a, b` unchanged makes vertex 0 an unused slot and shifts the answer.
+Test: the first sample. Expected `0 0 1 0 0` (kit edge case 3).
+
+**5. Recursion.** A recursive DFS or a recursive `eval` on a path of $2 \cdot 10^5$ vertices goes $2 \cdot 10^5$ calls deep; with the default stack this can crash. Max shape 1 of the kit is such a path.
+
+**6. Wrong output for the root and unreachable vertices.** The statement wants `p_S = S` and `-1`; a dominator tree "parent" of the root is often stored as 0 or −1. Test: `1 0 0`, expected `0` (kit edge case 1).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to dominator trees.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Dominator Tree (motivating) | delete each vertex and search from the root, $O(n(n + m))$ | 10 |
+
+The answer is unique, so outputs are compared token by token; no checker is needed.
+
+<CodeFromFile path="solutions/graphs/dominator-tree/dominatortree.gen.cpp" mark="10-20" />
+
+The marked lines are the edge list: a single vertex, a loop, both official samples, a root with no out-edges, two parallel paths, a cycle back into the root,
+a graph where `sdom ≠ idom`, a root that is not 0, and a diamond with a loop and repeated edges. Small inputs have $N \le 8$ and up to $3N$ random edges (loops and
+repeats included). Max inputs have $N = M = 2 \cdot 10^5$ in four shapes: random edges, a deep path with back edges, a "comb" of shortcuts into a long path (many deferred idoms), and a graph where half the vertices are unreachable.
+
+<CodeFromFile path="solutions/graphs/dominator-tree/dominatortree.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh dominatortree 500` in `solutions/graphs/dominator-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/dominator-tree --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: no last pass (mistake 1) failed on edge case 3; not skipping unreachable predecessors (mistake 2) and labels instead of numbers (mistake 3) failed on edge case 4; no 0-based conversion (mistake 4) failed on edge case 3.
+
+**When a test fails,** print for every vertex its DFS number, parent, `sdom` and the value stored before the last pass, next to the brute force's answer; the first vertex where they differ shows whether `sdom` (the predecessor scan) or the bucket decision is wrong. Six vertices are enough.
+
+**Edge-case checklist for dominator trees:**
+
+- a single vertex, a root with no out-edges, unreachable vertices (and edges from them into reachable ones);
+- loops and repeated edges; edges into the root;
+- two disjoint paths to the same vertex (its `idom` is not on either path);
+- a detour that jumps over `sdom` (`sdom ≠ idom`);
+- a root other than the first vertex; labels that differ from DFS numbers;
+- a path of maximal length (recursion depth).
+
+The generator covers every item.
+
+## Going Deeper
+
+Everything above is the core: dominators, the chain lemma, the tree and DAG cases, Lengauer–Tarjan with its proofs and the template. This layer is the reference:
+the iterative algorithm, faster and simpler variants of Lengauer–Tarjan, the applications contest problems use (critical vertices, the shortest-path DAG), post-dominators,
+edge dominators and the connections to cut vertices and flows. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Cooper–Harvey–Kennedy: The Iterative Algorithm
+
+The equation $\mathrm{Dom}(v) = \{v\} \cup \bigcap_{p \to v} \mathrm{Dom}(p)$ can be solved by iteration: visit the vertices in reverse postorder, set `idom(v)` to the
+common tree ancestor of its already-processed predecessors, and repeat until nothing changes. The common ancestor is found by two "fingers" that climb the current tree,
+comparing postorder numbers (Cooper, Harvey and Kennedy 2001):
+
+<CodeFromFile path="templates/graphs/dominator-tree.cpp" mark="108-124" />
+
+Correctness: the passes shrink the candidate sets monotonically to the greatest fixed point of the equation, which is the dominator relation. In reverse postorder a DAG needs
+one pass (plus one to see that nothing changes) and graphs with few nested loops a few more; crafted inputs need many passes with long `intersect` walks, $O(n^2)$ or worse. The template test checks it against the brute force and Lengauer–Tarjan. **Pitfall:**
+predecessors that are unreachable, or not yet processed in the current pass (`idom[p] == 0`), must be skipped.
+
+### Semi-NCA
+
+Compute `sdom` exactly as in Lengauer–Tarjan, then process vertices in DFS order and set `idom(w)` = the nearest common ancestor of `par(w)` and `sdom(w)` in the dominator tree
+built so far (Georgiadis 2005). It replaces buckets and the last pass by an NCA walk; in practice it is often the fastest version, with an $O(n^2)$ worst case for the walks.
+
+### Balanced Linking: O(m α(m, n))
+
+Lengauer and Tarjan's "sophisticated" version links by subtree size with an extra `child` structure, so that `eval` costs $O(\alpha(m, n))$ amortised. For contest limits
+the simple version is fast enough; the template uses it.
+
+### Applications On The Tree
+
+- **Critical vertices for one target `t`:** the vertices on every path from `r` to `t` are the ancestors of `t` in the dominator tree (CSES *Critical Cities*).
+- **How many vertices does removing `u` cut off?** The size of `u`'s subtree (minus one if `u` itself is not counted). One backward pass over `order` gives all sizes.
+- **How many single vertices cut `v` off?** The depth of `v` (excluding `r` and `v`).
+- **Shortest-path DAG.** "Which vertices does every shortest path from `s` to `v` use" and "removing which vertex makes the distance to `v` larger": keep only the edges with `dist[a] + w = dist[b]`, a DAG; its dominator tree answers both (CSES *Visiting Cities*, CF 757F *Team Rocket Rises Again*). In distance order the DAG rule `idom = LCA of predecessors` is enough.
+
+**Pitfall:** on the shortest-path DAG, vertices at equal distance through zero-weight edges break the "distance order is topological" argument; with positive weights it holds.
+
+### Post-Dominators And Edge Dominators
+
+- **Post-dominators:** `u` post-dominates `v` if every path from `v` to a fixed exit `t` passes through `u`. Reverse every edge and build the dominator tree from `t`.
+- **Edge dominators:** "every path uses edge `e`" becomes a vertex question after **subdividing** each edge `a → b` with a new vertex `x_e` (`a → x_e → b`): `e` dominates `v` iff `x_e` does. Doubles `n + m`.
+- **Undirected graphs:** replace each edge by two arcs. The strict dominators of `v` from root `r` are then the articulation points separating `r` from `v`; when only the cut vertices matter, [Articulation Points](../bridges-articulation/) is simpler.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| rooted tree | parent | `O(n)` |
+| DAG (or shortest-path DAG) | LCA of predecessors in topological order | `O((n + m) log n)` |
+| any graph, contest limits | Lengauer–Tarjan, path compression (the template) | `O((n + m) log n)` |
+| any graph, short code, friendly input | Cooper–Harvey–Kennedy | a few `O(m)` passes, `O(nm)` worst |
+| every path from `v` to an exit | dominator tree of the reverse graph from the exit | same |
+| "every path uses edge `e`" | subdivide edges, then the same | `n + m` vertices |
+
+## Special Cases And Optimisations
+
+- **Unreachable vertices** have no dominator; the template returns 0 for them and leaves them out of `order`.
+- **Loops and repeated edges** change nothing: a loop never makes `sdom` smaller, and a repeated edge offers the same candidate twice.
+- **Many queries "does `u` dominate `v`"** are ancestor tests on the dominator tree: compute entry/exit times once ([LCA](../lca/#ancestor-tests-with-tintout)) and answer each in `O(1)`.
+- **Memory.** The in-lists `rg` are needed only for the `sdom` scan; when memory is tight, read the edges into one array sorted by head instead of `n` vectors.
+
+## Connections And History
+
+- **From DFS and DSU.** Lengauer–Tarjan is a DFS ([BFS And DFS](../bfs-dfs/)) followed by an offline sweep with a weighted [DSU](../../data-structures/dsu/) whose `find` keeps a minimum along the path.
+- **From LCA.** The DAG case is "LCA of the predecessors", the same climbing as [LCA](../lca/); Cooper–Harvey–Kennedy's `intersect` is LCA by two fingers.
+- **To cut vertices and flows.** Dominators are single-vertex cuts between the root and each vertex; [Articulation Points](../bridges-articulation/) are the undirected, rootless version; separating with **several** vertices is a minimum vertex cut, by [flow](../flow/) with split vertices (Menger's theorem).
+- **To shortest paths.** The shortest-path DAG of [Shortest Paths](../shortest-paths/) plus a dominator tree answers "which vertices are on every shortest path".
+- **History.** Dominators were introduced for flow-diagram analysis by Prosser (1959) and used in an optimising compiler by Lowry and Medlock (1969); Purdom and Moore (1972) computed them by deleting each vertex, the brute force above. Lengauer and Tarjan (1979) published the near-linear algorithm with semidominators; linear-time algorithms followed (Alstrup, Harel, Lauridsen and Thorup 1999; Buchsbaum et al.). Cooper, Harvey and Kennedy (2001) showed that a well-engineered iterative algorithm is competitive in compilers; Georgiadis (2005) studied semi-NCA. Compilers use the tree for SSA construction (dominance frontiers).
+- **Further reading:** OI Wiki *支配树* (Chinese) proves the same lemmas and adds the DAG method with examples.
+
+## Check Yourself
+
+1. In the worked example, removing which single vertex cuts the most vertices off from 1, and how many?
+
+<Hint title="Answer">
+Vertex 2: its subtree in the dominator tree is `{2, 3, 4, 7, 8}`, so 4 other vertices lose the root ([Applications](#applications-on-the-tree)).
+</Hint>
+
+2. **Find the bug.** A solution computes `sdom` correctly and then sets `idom(w) = sdom(w)` for every `w`. Give the smallest graph you can where it is wrong.
+
+<Hint title="Answer">
+4 vertices, root 1, edges `1→2, 2→3, 3→4, 2→4, 1→3`: the DFS numbers them `1, 2, 3, 4`, `sdom(4) = 2` (edge `2→4`), but `1→3→4` avoids 2, so `idom(4) = 1`. Vertex 3 on the tree path has `sdom(3) = 1 < 2` ([mistake 1](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** The DAG rule `idom(v) = LCA(predecessors)` needs the predecessors to be processed first. Does it still work if you process the vertices in BFS order of a graph with a cycle?
+
+<Hint title="Answer">
+No. With `1→2, 2→3, 3→2, 1→3`, BFS order is `1, 2, 3`; when 2 is processed its predecessor 3 has no tree position yet. Ignoring it gives `idom(2) = 1` by luck, but in general a predecessor that comes later can lift the LCA. That is why cycles need Lengauer–Tarjan or the iteration ([Easy Cases](#easy-cases-trees-and-dags)).
+</Hint>
+
+4. Why is `sdom(w)` never larger than the DFS parent of `w`?
+
+<Hint title="Answer">
+The tree edge `parent(w) → w` is a path with no inner vertices, so "all inner vertices are larger than `w`" holds trivially ([Facts](#facts-about-sdom-and-idom)).
+</Hint>
+
+5. (Going Deeper) In CF 757F, why do you build the dominator tree of the shortest-path DAG, not of the original graph?
+
+<Hint title="Answer">
+Destroying a city makes another city "unhappy" when **all shortest** paths to it pass through the destroyed one. Paths that are not shortest do not matter, so only the DAG of edges with `dist[a] + w = dist[b]` counts ([Applications](#applications-on-the-tree)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Directed graph, cities `1..n`: list the cities on every route from 1 to `n`.
+   - (b) Undirected network: which routers are single points of failure for the network as a whole?
+   - (c) Directed graph: the minimum number of cities to close so that `n` cannot be reached from 1.
+   - (d) Weighted directed graph: which cities are on every cheapest route from 1 to `n`?
+   - (e) Directed graph: for every vertex, how many vertices become unreachable from 1 if it is deleted.
+   - (f) Directed graph: can every vertex reach every other one?
+
+<Hint title="Answer">
+(a) this page: ancestors of `n` in the dominator tree. (b) not this page: [Articulation Points](../bridges-articulation/). (c) not this page: minimum vertex cut by [flow](../flow/). (d) this page on the shortest-path DAG. (e) this page: subtree sizes. (f) not this page: [strongly connected components](../scc-toposort/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; Luogu and HDU problems are placed by feel.
+No VNOJ problem on dominator trees was found.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Dominator Tree', url: 'https://judge.yosupo.jp/problem/dominatortree', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Critical Cities', url: 'https://cses.fi/problemset/task/1703', note: 'cities on every route from 1 to n: the ancestors of n in the dominator tree (Applications On The Tree)' },
+		{ judge: 'Luogu', name: 'P5180 - 【模板】支配树 (dominator tree template)', url: 'https://www.luogu.com.cn/problem/P5180', note: 'for every vertex, how many vertices it dominates: subtree sizes (Applications On The Tree)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Visiting Cities', url: 'https://cses.fi/problemset/task/1203', note: 'cities on every cheapest route: the shortest-path DAG and its dominator tree (Applications On The Tree)' },
+		{ judge: 'Luogu', name: 'P2597 - [ZJOI2012] 灾难 (catastrophe)', url: 'https://www.luogu.com.cn/problem/P2597', note: 'a food web (DAG): how many species die with each one; LCA of predecessors in topological order (Easy Cases)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '757F - Team Rocket Rises Again', url: 'https://codeforces.com/problemset/problem/757/F', rating: 2800, note: 'destroy one city to make the most cities farther from s: the largest subtree of the shortest-path DAG\'s dominator tree (Applications On The Tree)' },
+		{ judge: 'HDU', name: '4694 - Important Sisters', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=4694', note: 'several test cases, root N: for each vertex, the sum of the labels of its dominators (a prefix sum down the dominator tree)' },
+	]}
+/>
+
+For *Critical Cities*:
+
+<Hint n={1}>
+Build the dominator tree from city 1 and walk from `n` up to the root; every vertex on the way (including 1 and `n`) is critical. Sort before printing.
+</Hint>
+
+For *Visiting Cities*:
+
+<Hint n={1}>
+Run Dijkstra from 1 and keep the edges with `dist[a] + c = dist[b]`. Every path from 1 to `n` in this DAG is a cheapest route.
+</Hint>
+
+<Hint n={2}>
+The cities on every cheapest route are the dominators of `n` in that DAG. Process vertices by increasing distance (a topological order, since prices are positive) and use `idom = LCA of predecessors`, or run the template on the DAG.
+</Hint>
+
+For *Team Rocket Rises Again*:
+
+<Hint n={1}>
+A city becomes unhappy when it is destroyed or when every shortest path to it passes through the destroyed city. Build the shortest-path DAG from `s` (distances need `long long`).
+</Hint>
+
+<Hint n={2}>
+Build its dominator tree (DAG rule or the template) and print the largest subtree size over all vertices except `s`.
+</Hint>
+
+For *Important Sisters*:
+
+<Hint n={1}>
+The important sisters of `i` are its ancestors in the dominator tree rooted at `N` (including `i` and `N`). Accumulate `sum[v] = sum[idom(v)] + v` along `order` (every sister is reachable from `N`, the statement says). Use `long long`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Dominator tree: contest checklist">
+
+**Key takeaways:**
+
+- `u` dominates `v` = `u` on every path from the root; dominators form a chain, so they are the ancestors in one tree.
+- Tree: parent. DAG: LCA of the predecessors in topological order. General: Lengauer–Tarjan.
+- LT: DFS numbers; `sdom` from predecessors in reverse order with `eval`; `idom = sdom`, or `idom(u)` when the tree path has a smaller `sdom`; fix in DFS order.
+- Removing `u` cuts off its subtree; the vertices whose removal cuts `v` are its strict ancestors.
+
+**Recognition cues:** "every path / route from `s` passes through", "critical / unavoidable vertices", "single point of failure in a directed network", "how many become unreachable / farther if one vertex is removed".
+
+**Core to know by heart:**
+
+```cpp
+for (int w = cnt; w >= 2; --w) {
+    for (int x : rg[vert[w]]) if (num[x]) sdom[w] = min(sdom[w], sdom[eval(num[x])]);
+    bucket[sdom[w]].push_back(w); dsu[w] = par[w];
+    for (int v : bucket[par[w]]) { int u = eval(v); idom[v] = sdom[u] < sdom[v] ? u : par[w]; }
+    bucket[par[w]].clear();
+}
+for (int w = 2; w <= cnt; ++w) if (idom[w] != sdom[w]) idom[w] = idom[idom[w]];
+```
+
+**Before submitting:**
+
+- the last pass is there ([mistake 1](#common-mistakes)); unreachable predecessors skipped ([mistake 2](#common-mistakes));
+- DFS numbers, not labels, inside the algorithm ([mistake 3](#common-mistakes)); index conversion once ([mistake 4](#common-mistakes));
+- no recursion on deep paths ([mistake 5](#common-mistakes)); root and unreachable output as the statement says ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n, m \le 2 \cdot 10^5$ → Lengauer–Tarjan; DAG → LCA of predecessors; $n \le 2000$ → the delete-and-search brute force.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Critical Cities sample by hand: which cities are on every route?
+2. (10 min) The chain lemma and the tree; delete-and-search as the brute force.
+3. (10 min) DAG case: LCA of predecessors on the board with the DAG figure.
+4. (15 min) Lengauer–Tarjan on the worked example: DFS numbers, `sdom(6) = 2` through 8, the bucket of 2, the correction of 6.
+5. (5 min) Applications: subtree sizes, depth.
+
+**Homework:** Library Checker Dominator Tree, CSES Critical Cities.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) The proofs of case A and case B with the path-lemma picture.
+7. (10 min) Code the template; inject mistake 1 and run the kit live.
+8. (15 min) The shortest-path DAG and CF 757F; Cooper–Harvey–Kennedy as the short alternative.
+
+**Homework:** CSES Visiting Cities, Luogu P2597; strong students try CF 757F.
+
+**Board example:** the worked example drawn as the DFS tree (straight edges) plus the non-tree edges (dashed), with a table `num / sdom / idom` filled from right to left.
+
+**Questions to ask:** "Is the DFS parent always the idom?" "Why can a detour from above make a vertex lose a dominator?" "What does the size of a subtree of the dominator tree count?"
+
+**Typical mistakes:** Common Mistakes 1–3; students often expect `idom` to be a predecessor of the vertex.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. Lengauer, R. E. Tarjan, *A fast algorithm for finding dominators in a flowgraph*, ACM Transactions on Programming Languages and Systems 1(1), 1979 ([publisher record](https://doi.org/10.1145/357062.357071)): Lemma 1 (paths), Theorems 2–4 and Corollary 1 used in Why It Works.
+- K. D. Cooper, T. J. Harvey, K. Kennedy, *A Simple, Fast Dominance Algorithm*, Rice University, 2001.
+- L. Georgiadis, *Linear-Time Algorithms for Dominators and Related Problems*, PhD thesis, Princeton University, 2005 (semi-NCA and experiments).
+- R. E. Tarjan, J. van Leeuwen, *Worst-case analysis of set union algorithms*, Journal of the ACM 31(2), 1984 ([publisher record](https://doi.org/10.1145/62.2160)) (path compression without balancing).
+- R. T. Prosser, *Applications of Boolean matrices to the analysis of flow diagrams*, 1959; E. S. Lowry, C. W. Medlock, *Object code optimization*, Communications of the ACM 12(1), 1969; P. W. Purdom, E. F. Moore, *Immediate predominators in a directed graph*, Communications of the ACM 15(8), 1972.
+- Library Checker problem statement: repository `yosupo06/library-checker-problems`, folder `graph/dominatortree`.
+- [Wikipedia: Dominator (graph theory)](https://en.wikipedia.org/wiki/Dominator_(graph_theory)).
+- Going Deeper reading: OI Wiki *支配树* (Chinese), in its graph theory section.
+- Practice sets: [CSES Graph Algorithms and Advanced Techniques](https://cses.fi/problemset/).
+
+**Repo anchors:**
+
+- Template: [dominator-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dominator-tree.cpp) (with `dominator-tree.test.cpp`)
+- Notes: [Dominator Tree](../../../practice/ladders/graphs/dominator-tree/dominatortree/), [Dominator Tree ladder](../../../practice/ladders/graphs/dominator-tree/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Bridges And Articulation Points](../bridges-articulation/) for the undirected, rootless version, [Maximum Flow](../flow/) for cuts with several vertices, and [Shortest Paths](../shortest-paths/) for the shortest-path DAG.

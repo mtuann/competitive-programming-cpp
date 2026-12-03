@@ -1,186 +1,122 @@
 // Problem: Dynamic Connectivity
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2133
-// Topic: DSU rollback, segment tree over time, offline dynamic connectivity
-// Idea: turn every edge into one active interval over graph states
-// t = 0..k, place each interval on a segment tree over time, DFS that tree,
-// and maintain component count with a rollback-friendly DSU.
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/dsu-rollback/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/dsu-rollback/dynamicconnectivity/
+// Idea: offline dynamic connectivity (templates/data-structures/dsu-rollback-dynamic-connectivity.cpp). Graph state t
+// is the graph after the first t events (t = 0..k). Every edge becomes the half-open interval [l, r) of states it is
+// alive in; each interval is stored on O(log k) nodes of a segment tree over the states; a DFS of that tree unites a
+// node's edges on entry and rolls them back on exit with a DSU that uses union by size and no path compression.
+// At leaf t the DSU holds exactly the edges of state t, so its component counter is the answer.
+// Vertices 1..n are read directly. O((m + k) log k log n) for n, m, k <= 10^5.
 
-#include <algorithm>
 #include <iostream>
-#include <unordered_map>
+#include <map>
+#include <numeric>
 #include <utility>
 #include <vector>
 
 using namespace std;
 
-struct DSURollback {
-    struct Change {
-        int root_a;
-        int root_b;
-        int size_a_before;
-    };
-
+struct RollbackDSU {
+    vector<int> parent, sz, history;  // history: the roots attached by successful unions, in order
     int components;
-    vector<int> parent;
-    vector<int> size;
-    vector<Change> history;
 
-    explicit DSURollback(int n) : components(n), parent(n), size(n, 1) {
-        for (int i = 0; i < n; ++i) {
-            parent[i] = i;
-        }
+    explicit RollbackDSU(int n) : parent(n + 1), sz(n + 1, 1), components(n) {
+        iota(parent.begin(), parent.end(), 0);
     }
-
-    int find(int x) const {
-        while (parent[x] != x) {
-            x = parent[x];
-        }
+    int find(int x) const {  // no path compression: the forest must stay exactly as unite left it
+        while (parent[x] != x) x = parent[x];
         return x;
     }
-
-    int snapshot() const {
-        return static_cast<int>(history.size());
-    }
-
-    void unite(int a, int b) {
-        a = find(a);
-        b = find(b);
-        if (a == b) {
-            history.push_back({-1, -1, -1});
-            return;
-        }
-        if (size[a] < size[b]) {
-            swap(a, b);
-        }
-        history.push_back({a, b, size[a]});
+    bool same(int a, int b) const { return find(a) == find(b); }
+    bool unite(int a, int b) {
+        a = find(a), b = find(b);
+        if (a == b) return false;
+        if (sz[a] < sz[b]) swap(a, b);  // union by size: depth stays <= log2 n
         parent[b] = a;
-        size[a] += size[b];
+        sz[a] += sz[b];
         --components;
+        history.push_back(b);
+        return true;
     }
-
-    void rollback(int snap) {
-        while (static_cast<int>(history.size()) > snap) {
-            Change ch = history.back();
+    int snapshot() const { return (int)history.size(); }
+    void rollback(int snap) {  // undo the unions made after snapshot() returned snap, newest first
+        while ((int)history.size() > snap) {
+            int b = history.back(), a = parent[b];
             history.pop_back();
-            if (ch.root_a == -1) {
-                continue;
-            }
-            parent[ch.root_b] = ch.root_b;
-            size[ch.root_a] = ch.size_a_before;
+            sz[a] -= sz[b];
+            parent[b] = b;
             ++components;
         }
     }
 };
 
-struct OfflineDynamicConnectivity {
-    int states;
-    vector<vector<pair<int, int>>> seg;
+struct TimeSegmentTree {
+    int T;
+    vector<vector<pair<int, int>>> edges;  // edges[node]: alive during the node's whole time range
 
-    explicit OfflineDynamicConnectivity(int states) : states(states), seg(4 * max(1, states)) {}
-
-    void add_interval(int l, int r, pair<int, int> edge) {
-        if (l >= r) {
-            return;
-        }
-        add_interval(1, 0, states, l, r, edge);
+    explicit TimeSegmentTree(int T) : T(T), edges(4 * max(1, T)) {}
+    void add(int l, int r, int u, int v) {  // alive in states l..r-1
+        if (l < r) add(1, 0, T, l, r, {u, v});
     }
-
-    void run(DSURollback& dsu, vector<int>& ans) const {
-        dfs(1, 0, states, dsu, ans);
-    }
+    template <class F>
+    void run(RollbackDSU& dsu, F&& at_leaf) { dfs(1, 0, T, dsu, at_leaf); }
 
 private:
-    void add_interval(int node, int left, int right, int ql, int qr, pair<int, int> edge) {
-        if (qr <= left || right <= ql) {
+    void add(int node, int lo, int hi, int l, int r, pair<int, int> e) {  // node covers states lo..hi-1
+        if (r <= lo || hi <= l) return;
+        if (l <= lo && hi <= r) {
+            edges[node].push_back(e);
             return;
         }
-        if (ql <= left && right <= qr) {
-            seg[node].push_back(edge);
-            return;
-        }
-        int mid = (left + right) / 2;
-        add_interval(node * 2, left, mid, ql, qr, edge);
-        add_interval(node * 2 + 1, mid, right, ql, qr, edge);
+        int mid = (lo + hi) / 2;
+        add(2 * node, lo, mid, l, r, e);
+        add(2 * node + 1, mid, hi, l, r, e);
     }
-
-    void dfs(int node, int left, int right, DSURollback& dsu, vector<int>& ans) const {
+    template <class F>
+    void dfs(int node, int lo, int hi, RollbackDSU& dsu, F& at_leaf) {
         int snap = dsu.snapshot();
-        for (auto [u, v] : seg[node]) {
-            dsu.unite(u, v);
-        }
-
-        if (right - left == 1) {
-            ans[left] = dsu.components;
+        for (auto [u, v] : edges[node]) dsu.unite(u, v);
+        if (hi - lo == 1) {
+            at_leaf(lo, dsu);
         } else {
-            int mid = (left + right) / 2;
-            dfs(node * 2, left, mid, dsu, ans);
-            dfs(node * 2 + 1, mid, right, dsu, ans);
+            int mid = (lo + hi) / 2;
+            dfs(2 * node, lo, mid, dsu, at_leaf);
+            dfs(2 * node + 1, mid, hi, dsu, at_leaf);
         }
-
         dsu.rollback(snap);
     }
 };
 
-static long long edge_key(int u, int v) {
-    if (u > v) {
-        swap(u, v);
-    }
-    return (static_cast<long long>(u) << 32) ^ static_cast<unsigned int>(v);
-}
-
-static pair<int, int> decode_edge(long long key) {
-    int u = static_cast<int>(key >> 32);
-    int v = static_cast<int>(key & 0xffffffffu);
-    return {u, v};
-}
-
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n, m, k;
-    cin >> n >> m >> k;
-
-    const int states = k + 1;
-    OfflineDynamicConnectivity odc(states);
-    unordered_map<long long, int> active_since;
-    active_since.reserve(static_cast<size_t>(m + k) * 2 + 7);
-
+    if (!(cin >> n >> m >> k)) return 0;
+    TimeSegmentTree tst(k + 1);       // states 0..k
+    map<pair<int, int>, int> since;   // alive edge (min, max) -> the first state it is in
     for (int i = 0; i < m; ++i) {
-        int u, v;
-        cin >> u >> v;
-        --u;
-        --v;
-        active_since[edge_key(u, v)] = 0;
+        int a, b;
+        cin >> a >> b;
+        since[{min(a, b), max(a, b)}] = 0;
     }
-
     for (int i = 1; i <= k; ++i) {
-        int type, u, v;
-        cin >> type >> u >> v;
-        --u;
-        --v;
-        long long key = edge_key(u, v);
-
-        if (type == 1) {
-            active_since[key] = i;
+        int t, a, b;
+        cin >> t >> a >> b;
+        pair<int, int> e = {min(a, b), max(a, b)};
+        if (t == 1) {
+            since[e] = i;  // in states i, i + 1, ...
         } else {
-            int start = active_since[key];
-            odc.add_interval(start, i, decode_edge(key));
-            active_since.erase(key);
+            tst.add(since[e], i, e.first, e.second);  // gone from state i on
+            since.erase(e);
         }
     }
+    for (auto [e, l] : since) tst.add(l, k + 1, e.first, e.second);  // alive until the end
 
-    for (const auto& [key, start] : active_since) {
-        odc.add_interval(start, states, decode_edge(key));
-    }
-
-    DSURollback dsu(n);
-    vector<int> ans(states, 0);
-    odc.run(dsu, ans);
-
-    for (int i = 0; i < states; ++i) {
-        cout << ans[i] << (i + 1 == states ? '\n' : ' ');
-    }
+    RollbackDSU dsu(n);
+    vector<int> ans(k + 1);
+    tst.run(dsu, [&](int t, const RollbackDSU& d) { ans[t] = d.components; });
+    for (int t = 0; t <= k; ++t) cout << ans[t] << (t == k ? '\n' : ' ');
     return 0;
 }

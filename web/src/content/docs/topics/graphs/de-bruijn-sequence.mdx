@@ -1,254 +1,581 @@
 ---
 title: "De Bruijn Sequence"
-description: "De Bruijn sequences: build the shortest cyclic string that contains every length-n word exactly once, by finding an Eulerian cycle in the de Bruijn graph."
+description: "Build the shortest string that contains every length-n word exactly once: the words are the edges of a graph on (n-1)-letter states, every state has in-degree = out-degree, so one Eulerian cycle spells the answer in 2^n + n - 1 bits; Lyndon words give the lexicographically smallest one directly."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 35
+fullMinutes: 70
 prerequisites:
   - topics/graphs/eulerian-path-cycle
+  - topics/foundations/bit-tricks
 related:
   - topics/graphs/graph-modeling
+  - topics/advanced/constructive
+  - topics/dp/bitmask-dp
+templates:
+  - templates/graphs/de-bruijn-sequence-binary.cpp
+  - templates/graphs/de-bruijn-sequence-lyndon.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (Level 3 wave 3b), pageType technique. Nothing of substance dropped: the old intro, signals and anti-cues became the intro, Use when and Do not use when; Problem Model And Notation became Before You Start (key terms) and the idea; the five invariants became Why It Works (balance and strong connectivity, the spelling invariant, the lower bound, linearisation) and Common Mistakes 1-3; Complexity became How Far It Scales (memory in bytes); worked example 1 (CSES) is the motivating problem; worked example 2 (larger alphabets, fragments) became Variants (k-ary, overlap graphs); practice archetypes went to Use when and the ladder; references and repo anchors kept. Correctness: the old page was right; added the lower bound proof (2^n windows need 2^n + n - 1 bits), the strong-connectivity half of the Euler condition, and the fact (tested, n <= 20) that the template's run equals the lexicographically smallest sequence. Template: header with Assumes (bitmask states, 0-based string, n <= 22) and route links; demo main now reads n. New template de-bruijn-sequence-lyndon.cpp (FKM, k-ary, lexicographically smallest) with a test against exhaustive search. Figure plan: overview yes (final frame, n = 3), step figures 5 (first walk stuck, first early pop, detour stuck, last edge, answer), counterexample figures 2 (cycle without prefix, prefer-zero greedy stuck) plus a window strip, visualizer yes: topic-local StepPlayer viz/de-bruijn-sequence (own SVG because the shared GraphView and graph-algo engine draw no self-loops) runs build_binary_de_bruijn() line by line for n = 2, 3, 4; vitest checks every printed number, the FKM equality and the prefer-one greedy for n <= 10. Kit for CSES 1692: brute = backtracking search over bit strings, checker (length 2^n + n - 1 and 2^n distinct windows), 5 edge cases, max n = 13..15. Injected bugs: no n = 1 case (edge 1, sanitizer: state index out of range), no n - 1 prefix (edge 2, the sample). Template tests: n = 1..20 validity and equality with the lexicographically smallest string for n <= 12; Lyndon k <= 6. VNOJ: none on this topic; UVa 10040 (discussed in the VNOI Wiki Euler article) is in the ladder. Statement checked against cses.fi 2026-12-03. Open questions: glossary entries for dãy de Bruijn, đồ thị de Bruijn, chu trình Euler, từ Lyndon; confirm tiers (CSES 1692 and LeetCode 753 Easy)."
 ---
 
-This lane is for the moment the statement is not really about:
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';
+import DBFrame from '~/components/viz/de-bruijn-sequence/DBFrame.svelte';
+import DeBruijnViz from '~/components/viz/de-bruijn-sequence/DeBruijnViz.svelte';
+import { frames, windowStrip } from '~/components/viz/de-bruijn-sequence/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- shortest paths
-- substring matching
-- one explicit graph given in the input
+export const f = frames();
+export const answerStrip = windowStrip('0001011100', 3, 'en');
+export const greedyStrip = windowStrip('000100', 3, 'en', 'greedy');
+export const cycStrip = windowStrip('01011100', 3, 'en', 'cyc');
 
-but about one modeling question:
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (70 min):* the whole page.
 
-- how do I build one short sequence so every length-`n` block appears exactly once?
-
-The repo's exact first route for this family is:
-
-- starter -> [de-bruijn-sequence-binary.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/de-bruijn-sequence-binary.cpp)
-- flagship note -> [De Bruijn Sequence](../../../practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/)
-- compare point -> [Eulerian Path / Cycle](../eulerian-path-cycle/)
-- stretch compare point -> `k`-ary alphabets or overlap-graph reconstruction with a less regular state set
-
-This lane intentionally teaches the **binary order-`n` route first**:
-
-- vertices are `(n - 1)`-bit states
-- each length-`n` bitstring becomes one directed edge
-- one Eulerian cycle encodes the whole answer
-
-It does not start from the fully general overlap-graph setting or from arbitrary alphabets.
+"Build the shortest bit string that contains every `n`-bit string", "a lock opens when the last `n` digits typed are right: type
+as few digits as possible". The answer is a **de Bruijn sequence**. Searching bit by bit gets stuck; the trick is to turn every
+`n`-bit word into an **edge** between its first `n − 1` and its last `n − 1` bits. Every state then has two edges in and two out,
+so one Eulerian cycle uses every word once, and its edge labels spell the answer.
 
 ## At A Glance
 
-- **Use when:** the answer is one binary string and every length-`n` bitstring must appear exactly once as a substring, or a near-identical overlap-modeling task hides that same structure
-- **Core worldview:** model each `(n - 1)`-bit suffix state as a vertex, each length-`n` bitstring as one edge, then let one Eulerian cycle list every required block exactly once
-- **Main tools:** implicit graph modeling, bitmask states, iterative or recursive `Hierholzer`, and linearization by prefixing the start state's bits
-- **Typical complexity:** `O(2^n)` for the binary first route
-- **Main trap:** forgetting that the Eulerian cycle is cyclic, while the judge usually wants a linear string of length `2^n + n - 1`
+- **Use when:** the answer is one string over a small alphabet in which **every** word of length `n` must occur (exactly once, or at least once with the shortest length). Phrases: "shortest bit string containing all substrings of length `n`", "every combination of the lock is tried", "each window of `n` consecutive symbols is different and all appear", "a ring of digits where every `n` adjacent digits form a different number". Also the windows-overlap view of any task where consecutive pieces share `n − 1` symbols.
+- **Do not use when:**
+  - the graph is given in the input and the task is only "use every edge once": that is [Eulerian Path / Cycle](../eulerian-path-cycle/) directly;
+  - only **some** words are required (a given list of fragments): the overlap graph is no longer balanced, so check the Euler conditions on it ([Overlap Graphs From Given Fragments](#overlap-graphs-from-given-fragments)); the shortest string containing arbitrary given words is NP-hard (shortest common superstring, [Bitmask DP](../../dp/bitmask-dp/) for few words);
+  - you must **search** for a word inside a given text: that is string matching ([KMP](../../strings/kmp/));
+  - consecutive words must differ in one bit (all words listed one after another, not overlapping): that is a Gray code ([Constructive](../../advanced/constructive/)).
+- **Key idea:** vertices = the $2^{n-1}$ words of length `n − 1`; edge = an `n`-bit word $x_1 \dots x_n$, from $x_1 \dots x_{n-1}$ to $x_2 \dots x_n$. In-degree = out-degree = 2 everywhere and every state reaches every other, so an Eulerian cycle exists; reading its $2^n$ edge labels after the `n − 1` bits of the start state gives every `n`-bit word exactly once, in the minimum possible $2^n + n - 1$ bits.
+- **Complexity:** `O(2^n)` time and memory (`2^(n-1)` states, `2^n` edges); under 1 MB at $n = 15$ ([numbers](#how-far-it-scales)).
+- **Template:** [de-bruijn-sequence-binary.cpp](#the-template): `build_binary_de_bruijn(n)` returns the linear string (0-based `std::string`); states are bitmasks, the newest bit is bit 0. For `k` symbols and the lexicographically smallest answer: [de-bruijn-sequence-lyndon.cpp](#lyndon-words-the-smallest-sequence-directly).
+- **Main trap:** the cycle is cyclic; the linear answer needs the `n − 1` bits of the start state **in front**, and `n = 1` needs its own case ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. model "every window of length `n`" as an Eulerian cycle on `(n − 1)`-letter states and explain why the cycle exists;
+  2. prove that the answer has length $2^n + n - 1$ and that the construction reaches it;
+  3. code the binary construction and solve CSES De Bruijn Sequence, with a checker for "any valid answer";
+  4. (Going Deeper) build `k`-ary and lexicographically smallest sequences (Lyndon words, prefer-one greedy), count them, and use the overlap graph when only some words are given.
 
-Strong contest signals:
+## Before You Start
 
-- "every binary string of length `n` must appear exactly once"
-- "construct the shortest binary string containing all `n`-bit patterns"
-- "adjacent windows overlap by `n - 1`"
-- "the graph is not given, but a state graph is hiding in the windows"
+- **Eulerian cycle in a directed graph** ([Eulerian Path / Cycle](../eulerian-path-cycle/)): it exists iff every vertex has in-degree = out-degree and all edges lie in one strongly connected part; Hierholzer's stack algorithm finds it in `O(m)`, popping vertices in reverse order.
+- **Bitmasks** ([Bit Tricks](../../foundations/bit-tricks/)): `(u << 1) & mask` drops the oldest bit and makes room for a new one; `| b` writes it.
+- **Windows:** a string of length `L` has `L − n + 1` windows (substrings) of length `n`, starting at positions $0, \dots, L - n$.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the graph is already explicit and the whole problem is just Eulerian feasibility -> [Eulerian Path / Cycle](../eulerian-path-cycle/)
-- the task is ordinary substring search rather than sequence construction
-- labels, costs, or path values dominate instead of overlap structure
-- the alphabet or overlap constraints are irregular enough that the binary implicit graph no longer fits directly
+1. A directed graph has in-degree = out-degree at every vertex, but two separate cycles. Does it have an Eulerian cycle?
+2. With `n − 1 = 3` bits, `u = 6` (`110`) and `mask = 7`: what is `((u << 1) & mask) | 1`, in binary?
+3. How many windows of length 3 does `0001011100` have?
 
-## Prerequisites
+<Hint title="Answers">
+1. No: the edges must all be reachable from one another; two separate cycles cannot be walked in one go ([Eulerian Path / Cycle](../eulerian-path-cycle/)).
+2. `101` (5): `110` shifted is `1100`, the mask keeps `100`, then bit 1 is set.
+3. $10 - 3 + 1 = 8$.
+</Hint>
 
-- [Graph Modeling](../graph-modeling/)
-- [Eulerian Path / Cycle](../eulerian-path-cycle/)
+**Key terms**
 
-Helpful compare points:
+- **de Bruijn sequence $B(k, n)$:** a cyclic sequence over `k` symbols in which every word of length `n` occurs exactly once as `n` consecutive symbols (wrapping around); its length is $k^n$. The **linear** form repeats the first `n − 1` symbols at the end.
+- **state:** a word of length `n − 1`, the overlap of two consecutive windows.
+- **de Bruijn graph:** the directed graph on the states with one edge per word of length `n`, from its first `n − 1` to its last `n − 1` symbols. It has **loops** (`00 → 00` for the word `000`).
+- **Eulerian cycle:** a closed walk that uses every edge exactly once.
+- **linearisation:** turning the cyclic answer into a string, here by writing the start state before the edge labels.
+- **Lyndon word:** a word that is strictly smaller than all its rotations (`0011`, `001`, `1`); [Going Deeper](#lyndon-words-the-smallest-sequence-directly) builds the smallest de Bruijn sequence from them.
 
-- [Eulerian Path / Cycle](../eulerian-path-cycle/): use this first when the graph is already explicit and the hard part is just feasibility plus `Hierholzer`
-- [Strings overview](../../strings/): use that when matching, suffix structure, or automata dominate more than construction
+## Motivating Problem: De Bruijn Sequence
 
-## Problem Model And Notation
+> Your task is to construct a minimum-length bit string that contains all possible substrings of length `n`. For example, when
+> `n = 2`, the string `00110` is a valid solution, because its substrings of length 2 are `00`, `01`, `10` and `11`.
+> Print any valid solution. Limits: $1 \le n \le 15$.
 
-For binary order `n`:
+This is CSES [De Bruijn Sequence](https://cses.fi/problemset/task/1692) (time limit 1 s, memory 512 MB). The answer is a 0-based
+string; states are bitmasks.
 
-- every binary string of length `n` is one required block
-- every binary string of length `n - 1` is one state
+| Sample input | Sample output |
+| --- | --- |
+| `2` | `00110` |
 
-Build a directed graph where:
+By hand: four words `00 01 10 11` must appear, and a string of length `L` has `L − 1` windows of length 2, so `L ≥ 5`. Start with
+`00`, add `1` (window `01`), add `1` (`11`), add `0` (`10`): `00110`, length 5. Other answers such as `11001` or `01100` are accepted too.
 
-- vertex `u` is one `(n - 1)`-bit state
-- an edge labeled `b in {0, 1}` goes from state `u` to the state formed by dropping the leftmost bit and appending `b`
+## From Brute Force To The Idea
 
-Equivalently:
+### Brute Force: Grow Bit By Bit
 
-- each edge is one length-`n` bitstring
-- its tail is the prefix of length `n - 1`
-- its head is the suffix of length `n - 1`
+Start from `n` zeros and keep appending a bit whose new window has not appeared yet; when no bit works and some word is still
+missing, **backtrack**. The kit's [brute force](#generate-tests-and-compare) does exactly this for $n \le 8$. Without backtracking the
+naive rule "append 0 if that window is new, else 1" gets stuck:
 
-Then:
+<ArrayStrip {...greedyStrip} />
 
-- every state has outdegree `2`
-- every state has indegree `2`
+What to notice: after `000100` both possible next windows, `000` and `001`, are used, but `011 101 110 111` never appeared. A
+local choice cannot see that it is about to close a loop; with backtracking, the search has no useful bound on its running time.
 
-so the graph is Eulerian.
+### The Idea: Words Are Edges, Not Vertices
 
-If an Eulerian cycle lists edge labels in order, then each length-`n` block appears exactly once.
+1. **Two consecutive windows overlap in `n − 1` bits.** So what the next window can be depends only on the last `n − 1` bits written: call them the **state**.
+2. **Make each word an edge.** The word $x_1 \dots x_n$ is the edge from state $x_1 \dots x_{n-1}$ to state $x_2 \dots x_n$; appending bit `b` to the string = following the edge labelled `b`. "Every word once" becomes "every edge once": an **Eulerian cycle**, which is easy, instead of a cycle through every word as a vertex (a Hamiltonian cycle, which is hard in general).
+3. **The cycle exists.** Every state has exactly two out-edges (append 0 or 1) and two in-edges (drop a 0 or a 1 in front), and every state reaches every other one by appending its bits. Hierholzer finds the cycle in `O(2^n)`.
+4. **Spell it out.** Write the start state (`n − 1` zeros), then the bit of each edge in cycle order. Each window of the result is exactly one edge of the cycle.
 
-## From Brute Force To The Right Model
+The result for `n = 3`: four states, eight edges (two of them loops), every edge used once, and the answer `0001011100`.
 
-### What Brute Force Tries
+<DBFrame n={3} step="last" lang="en" caption={false} />
 
-The naive instinct is:
+What to notice: every edge is green (in the cycle) and every state is finished. The answer has $2^3 + 3 - 1 = 10$ bits; its first two bits are the start state `00`, the other eight are the cycle's edge labels.
 
-- grow the answer bit by bit
-- track which length-`n` windows already appeared
-- backtrack when you repeat or miss a block
+### How Far It Scales
 
-That explodes because the sequence choices branch too much.
+- **Lower bound.** A string of length `L` has `L − n + 1` windows, and $2^n$ different words need $2^n$ windows: $L \ge 2^n + n - 1$. The construction reaches it, so the answer length is exactly $2^n + n - 1$ (32782 bits at $n = 15$).
+- **Brute force:** the backtracking search explores a tree of partial strings with no polynomial bound; trying every string of length $2^n + n - 1$ is $2^{2^n + n - 1}$ strings, already $2^{19} \approx 5 \cdot 10^5$ at $n = 4$ and $2^{36} \approx 7 \cdot 10^{10}$ at $n = 5$.
+- **Euler construction:** each of the $2^n$ edges is pushed once and popped once: about $2 \cdot 2^n$ loop iterations.
+- **Memory** at $n = 15$: `next_bit` $2^{14}$ ints (64 KB), `node_stack`, `in_bit_stack` and `cycle_bits` at most $2^{15} + 1$ ints each (3 × 128 KB), the string 32 KB: about **0.5 MB** against 512 MB. At $n = 22$ the same arrays take about 60 MB (more while vectors grow). The stack is an explicit vector, so the depth of $2^n$ never touches the call stack.
 
-### The Structural Shift
+| n | words $2^n$ | brute force (all strings) | 1 s? | Euler, iterations | 1 s? |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 16 | 5·10⁵ | yes | 33 | yes |
+| 5 | 32 | 7·10¹⁰ | no | 65 | yes |
+| 15 | 32768 | – | no | 6.6·10⁴ | yes |
+| 20 | 10⁶ | – | no | 2.1·10⁶ | yes |
+| 25 | 3.4·10⁷ | – | no | 6.7·10⁷ | yes (memory ~0.5 GB) |
 
-Do not think in terms of the whole output string first.
+## Worked Example, Step By Step
 
-Think in terms of:
+`n = 3`: states `00 01 10 11`, edges = the eight 3-bit words. We run `build_binary_de_bruijn(3)` of the template line by line
+({f.count} steps). Each state tries bit 0 before bit 1; `left` under a state counts its unused out-edges.
 
-- states = the last `n - 1` bits
-- transitions = append one bit
+### Step 1: The First Walk Comes Back Too Soon
 
-Now the problem becomes:
+<DBFrame step={f.firstStuck} lang="en" />
 
-```text
-use every transition exactly once
+What to notice: from `00` the walk used `000` (the loop), `001`, `010`, `100` and is back at `00`, which has no unused edge left. Only 4 of the 8 words are used: a closed walk, but not yet the whole cycle.
+
+### Step 2: The First Pop Records A Bit
+
+<DBFrame step={f.firstEarly} lang="en" />
+
+What to notice: `00` is popped and the bit of the edge that reached it (`0`, from `100`) goes into `cycle_bits`. That edge is final: it will be the **last** edge of the cycle, which is why the bits come out backwards.
+
+### Step 3: A Detour From 10
+
+<DBFrame step={f.detourStuck} lang="en" />
+
+What to notice: the new top `10` still had the edge `101`; the walk `10 → 01 → 11 → 10` is a detour that will be spliced into the cycle at `10`. It is stuck again at `10`, with only `111` unused.
+
+### Step 4: The Last Edge Is The Loop At 11
+
+<DBFrame step={f.lastPush} lang="en" />
+
+What to notice: after popping `10` (bit 0 of `110`), the top `11` still has its loop `111`. This is the last unused edge; from now on every step is a pop.
+
+### Step 5: Reverse And Add The Start State
+
+<DBFrame step="last" lang="en" />
+
+What to notice: `cycle_bits` ended as `0 0 1 1 1 0 1 0`; reversed it is `01011100`, the edge labels in cycle order. With `00` in front the answer is `0001011100`, and its eight windows are all different:
+
+<ArrayStrip {...answerStrip} />
+
+## Guided Exercise
+
+The player runs the template's loop for `n = 2`, `3` or `4`. Predict before you step.
+
+<DeBruijnViz client:visible lang="en" />
+
+1. For `n = 2`, how many steps does the player show (start, pushes, pops, answer), and what is the answer?
+2. For `n = 3`, which state is popped first, and which edge does its recorded bit belong to?
+3. For `n = 3`, at the moment of the last push, how many bits are in `cycle_bits`?
+4. For `n = 4`, how many times does the walk close a loop early (the message says "closed a loop early")?
+5. For `n = 4`, what are the first 4 and the last 3 bits of the answer?
+
+<Hint title="Check 1">
+11 steps: the start, 4 pushes, 5 pops (the last one is the start entry, which records nothing), the answer. The answer is `00110`, the CSES sample.
+</Hint>
+
+<Hint title="Check 2">
+`00`, after the walk `00 → 00 → 01 → 10 → 00`; the bit is 0, of the edge `100`.
+</Hint>
+
+<Hint title="Check 3">
+Two: `0` (edge `100`) and `0` (edge `110`).
+</Hint>
+
+<Hint title="Check 4">
+Three times (for $n = 2$ once, for $n = 3$ twice): each early pop is followed by a detour from the entry below.
+</Hint>
+
+<Hint title="Check 5">
+The answer is `0000100110101111000`: it starts with `0000` and ends with `000`, the start state `000` closing the cycle.
+</Hint>
+
+## Why It Works
+
+Write $G_n$ for the de Bruijn graph: states = $\{0,1\}^{n-1}$, and for every word $x = x_1 \dots x_n$ an edge from $x_1 \dots x_{n-1}$ to $x_2 \dots x_n$ ($n \ge 2$).
+
+### The Graph Has An Eulerian Cycle
+
+- **Balanced.** State $s = s_1 \dots s_{n-1}$ has out-edges $s0$ and $s1$, and in-edges $0s$ and $1s$: in-degree = out-degree = 2.
+- **Strongly connected.** From any state $s$ to any state $t = t_1 \dots t_{n-1}$: follow the edges labelled $t_1, t_2, \dots, t_{n-1}$; after `n − 1` steps the last `n − 1` bits are exactly `t`.
+
+By the Euler theorem for directed graphs ([Eulerian Path / Cycle](../eulerian-path-cycle/)), $G_n$ has an Eulerian cycle, and Hierholzer finds it from any start. The template's `next_bit[u]` is the per-vertex pointer of Hierholzer's directed version: each edge is taken once, so no `used` array is needed.
+
+### The Edge Labels Spell Every Word Once
+
+Let the cycle be $e_1, \dots, e_M$ with $M = 2^n$, starting at state $0^{n-1}$, and let $b_i$ be the last bit of $e_i$'s word. Put
+$S = 0^{n-1} b_1 b_2 \dots b_M$.
+
+**Invariant.** After writing $b_1 \dots b_i$, the last `n − 1` bits of $S$ are the state where $e_i$ ends.
+True for $i = 0$ (the start state). If it holds after $i - 1$ edges, the current state is the tail of $e_i$, and $e_i$'s word is that state followed by $b_i$:
+the window of length `n` ending at $b_i$ **is** the word of $e_i$, and the last `n − 1` bits are its head. By induction, the windows of $S$ are exactly the words of $e_1, \dots, e_M$ in order.
+
+Every word is an edge, and every edge is used once, so every word occurs exactly once, in $|S| = 2^n + n - 1$ bits: the [lower bound](#how-far-it-scales). The template's reversed `cycle_bits` is $b_1 \dots b_M$, because Hierholzer outputs the cycle backwards.
+
+For `n = 1` there is one state (the empty word) with two loops; the answer `01` is written directly.
+
+### Counterexample: The Cycle Without Its Start State
+
+<ArrayStrip {...cycStrip} />
+
+What to notice: the eight labels `01011100` alone have only 6 windows. The words `000` and `001` exist only **around the corner** of the cycle (the last two bits `00` followed by the first bit). A cyclic answer would be fine; a linear one needs the start state `00` in front (or, equivalently, the first `n − 1` bits repeated at the end).
+
+## Implementation
+
+### The Template
+
+`de-bruijn-sequence-binary.test.cpp` checks $n = 1..20$: length $2^n + n - 1$, only `0`/`1`, all $2^n$ windows different, and, for $n \le 12$,
+equality with the lexicographically smallest valid string found by an exhaustive search.
+
+<CodeFromFile path="templates/graphs/de-bruijn-sequence-binary.cpp" mark="24-29,32-36,38-41,44-46" />
+
+- **Lines 24–29:** `n = 1` directly; otherwise $2^{n-1}$ states, `next_bit[u]` = the next out-edge of `u` to try (bit 0, then bit 1), and the stack starts at state `0` with the fake bit `−1` (it was reached by no edge).
+- **Lines 32–36:** the top still has an edge: take it, push the next state $((u \ll 1) \mathbin{\&} \text{mask}) \mid b$ and remember its bit.
+- **Lines 38–41:** the top is finished: pop it and record the bit of the edge that reached it. This is Hierholzer's "pop into the route"; the start entry records nothing.
+- **Lines 44–46:** reverse to get cycle order, then write the start state's `n − 1` zeros and the bits.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/de-bruijn-sequence/debruijnsequence.cpp" mark="46-51" />
+
+- **Lines 46–51:** read `n`, print the template's string. Any valid string is accepted; this one happens to be the lexicographically smallest (checked by the template tests up to $n = 17$).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in CSES format.
+
+**1. No start state in front.** Printing only the $2^n$ edge labels loses the windows that wrap around.
+
+```cpp
+string seq;                         // WRONG: should start with n - 1 zeros
+for (int bit : cycle_bits) seq.push_back(char('0' + bit));
 ```
 
-That is an Eulerian-cycle problem on an implicit graph.
+Test: `2`. Expected 5 bits; this prints `0110`, 4 bits, which misses `00` (kit edge case 2, the sample).
 
-## Core Invariants And Why They Matter
+**2. No case for `n = 1`.** Then `states = 1`, `mask = 0` and the edge "append 1" goes to state `1` of a 1-state array.
+Test: `1`. Expected `01` or `10`; this reads out of bounds (kit edge case 1; the sanitizer reports it).
 
-### 1. One Edge Represents One Required Window
+**3. Recording bits when pushing.** Writing the bit when an edge is **taken** gives the order in which edges were first walked, not the cycle: a detour that is spliced in the middle ends up at the end.
+Test: `2`. Expected e.g. `00110`; this prints `00101`, where `01` appears twice and `11` never (kit edge case 2).
 
-Each length-`n` bitstring must appear exactly once.
+**4. Forgetting to reverse.** The reverse of a valid answer is valid, but the start state belongs at the **other** end. Without `reverse`, `00 + 00111010` = `0000111010` repeats `000`.
+Test: `3`. Expected 10 bits with 8 different windows (kit edge case 3).
 
-So each such bitstring should be represented by:
+**5. Recursive Hierholzer with depth $2^n$.** Recursion depth equals the cycle length; $2^{15}$ is fine, but $n = 20$ is a million nested calls and can overflow the call stack. Use the explicit stack of the template.
 
-- exactly one directed edge
+## Generate Tests And Compare
 
-That makes the problem "cover all edges once", not "cover all vertices once".
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to de Bruijn sequences.
 
-### 2. Vertices Are Overlap States Of Length `n - 1`
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| De Bruijn Sequence (motivating) | backtracking search over bit strings, $n \le 8$ | 5 |
 
-Two consecutive windows in the final answer overlap by `n - 1` bits.
+Any valid string is accepted, so the kit has a checker: the output must be one token of `0`/`1` of length exactly $2^n + n - 1$ whose $2^n$ windows are all different. It needs no reference answer, so max tests are judged too.
 
-That overlap is exactly what vertices store.
+<CodeFromFile path="solutions/graphs/de-bruijn-sequence/debruijnsequence.gen.cpp" mark="6-12" />
 
-So the transition structure becomes local and deterministic.
+The marked lines are the edge list: $n = 1$ (one state, two loops), the sample, the worked example, $n = 4$ (several detours) and $n = 8$. The whole input is one number,
+so small inputs are $n = 1..8$ at random and max inputs are $n = 15, 14, 13$.
 
-### 3. The Graph Is Balanced
+<CodeFromFile path="solutions/graphs/de-bruijn-sequence/debruijnsequence.brute.cpp" />
 
-For each `(n - 1)`-bit state:
+Run it: `bash ../../../scripts/stress.sh debruijnsequence 100` in `solutions/graphs/de-bruijn-sequence` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/de-bruijn-sequence --max 3` from the repo root.
 
-- append `0`
-- append `1`
+**What the kit caught.** With bugs injected on purpose: removing the `n = 1` case (mistake 2) failed on edge case 1 under the sanitizer; removing the start state (mistake 1) failed on edge case 2.
 
-so:
+**When a test fails,** print every window with its starting position, sorted: a repeated word or a missing one shows at once whether the cycle (repeat) or the linearisation (missing words near `0…0`) is wrong.
 
-- outdegree = `2`
-- indegree = `2`
+**Edge-case checklist for de Bruijn sequences:**
 
-This is why the binary state graph is Eulerian without any extra repair step.
+- $n = 1$ (a single state with two loops);
+- the smallest real graph, $n = 2$ (the sample), and $n = 3$ with its two loops;
+- walks that close early and need detours ($n \ge 2$ already; several at $n = 4$);
+- the largest $n$ (output size $2^n + n - 1$, stack depth $2^n$);
+- `k`-ary versions: $k = 1$ (the answer is `n` zeros) and $n = 1$ (each symbol once).
 
-### 4. The Eulerian Cycle Is Cyclic, The Judge Output Is Usually Linear
+The generator covers the first four items; the `k`-ary items are covered by `de-bruijn-sequence-lyndon.test.cpp`.
 
-The cycle itself is circular.
+## Going Deeper
 
-To print one linear witness, the standard route is:
+Everything above is the core: the binary de Bruijn graph, its Eulerian cycle, the spelling proof and the template. This layer is the
+reference: larger alphabets, the lexicographically smallest sequence (Lyndon words), the prefer-one greedy, counting, the overlap graph
+for given fragments, and where the sequences come from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-1. pick a start state, usually all zeros
-2. output that state's `n - 1` bits first
-3. then append the edge labels of the Eulerian cycle in order
+## Variants
 
-That gives length:
+### Larger Alphabets: `k` Symbols
 
-$$
-2^n + n - 1
-$$
+With symbols $0..k-1$ the states are the $k^{n-1}$ words of length `n − 1`, read as base-`k` numbers; the edge "append `c`" goes from
+`u` to $(u \cdot k + c) \bmod k^{n-1}$. In-degree = out-degree = `k`, the same proof works, and the answer has $k^n + n - 1$ symbols.
+In the template, `next_bit[u] < 2` becomes `< k` and the shift becomes `u * k % states + c`. LeetCode *Cracking the Safe* is this with
+digits. **Pitfall:** for $n = 1$ the answer is every symbol once; for $k = 1$ it is `n` zeros. Both are special cases of the formula, but not of the shift code.
 
-which is the expected linear witness size.
+### Cyclic Answers
 
-### 5. Edge Labels Are The New Bits
+Some problems (UVa *The Ouroboros problem*, UVa *Ouroboros Snake*) want the **cyclic** sequence of length $k^n$, read around the ring.
+Then print the $k^n$ edge labels **without** the start state. **Pitfall:** the reverse of Common Mistake 1: here the `n − 1` extra symbols are wrong.
 
-When traversing one edge:
+### Lyndon Words: The Smallest Sequence Directly
 
-- the label of that edge is exactly the next bit appended to the output
+A **Lyndon word** is a non-empty word strictly smaller than each of its proper rotations. Concatenating, in lexicographic order, all
+Lyndon words over $0..k-1$ whose length **divides** `n` gives the lexicographically smallest de Bruijn cycle
+(Fredricksen and Maiorana 1978; a short proof is in E. Moreno, *On the theorem of Fredricksen and Maiorana about de Bruijn sequences*, 2004, and in Ruskey's book). For $k = 2$, $n = 4$: `0 0001 0011 01 0111 1` →
+`0000100110101111`. The generation algorithm of Fredricksen, Kessler and Maiorana (FKM) produces these words in amortised `O(1)` each:
 
-This is the clean invariant that turns one Eulerian cycle back into one string.
+<CodeFromFile path="templates/graphs/de-bruijn-sequence-lyndon.cpp" mark="23-35" />
 
-## Complexity And Tradeoffs
+`de-bruijn-sequence-lyndon.test.cpp` checks every $k \le 6$ with $k^n \le 2 \cdot 10^5$, and compares with an exhaustive search for the
+lexicographically smallest sequence when $k^n \le 4096$. It also checks that for $k = 2$ the result **equals** the output of the binary template: the template's
+Hierholzer (bit 0 first, reversed) happens to produce the smallest sequence too, which the tests confirm up to $n = 17$; we do not prove it here, and CSES accepts any answer anyway.
+**Pitfall:** appending every word that `gen` reaches (not only when `p` divides `n`) gives a string that is too long.
 
-For the binary first route:
+### The Prefer-One Greedy
 
-- number of vertices: `2^(n - 1)`
-- number of edges: `2^n`
-- traversal: `O(2^n)`
-- memory: `O(2^n)`
+Martin (1934): start with `n` zeros and append `1` whenever the new window is new, else `0`; stop when neither is new. This never gets
+stuck before all $2^n$ words appear (unlike the [prefer-zero rule](#brute-force-grow-bit-by-bit)), and it produces the
+lexicographically **largest** sequence that starts with `n` zeros. For `n = 3`: `0001110100`. It needs a `seen` array of $2^n$ flags and no graph;
+the page's vitest checks it for $n \le 10$. **Pitfall:** it must start from `n` zeros; started elsewhere it can get stuck.
 
-Rule of thumb:
+### Overlap Graphs From Given Fragments
 
-- explicit graph already given -> reopen [Eulerian Path / Cycle](../eulerian-path-cycle/)
-- binary all-windows construction -> this lane
-- larger alphabet or irregular overlap rules -> same modeling idea, but the graph representation may need more care
+When the input gives **some** words (for example the $n - 2$ windows of length 3 of an unknown string, CF 508D *Tanya and Password*), build
+the same graph with one edge per given word. Now degrees are no longer equal everywhere: an Eulerian **path** needs one vertex with
+out = in + 1 (start), one with in = out + 1 (end), all others balanced, and all edges reachable from the start; then the path spells the string.
+That is the directed case of [Eulerian Path / Cycle](../eulerian-path-cycle/). **Pitfall:** check that the walk used all edges; fragments in two pieces pass the degree test.
 
-## Worked Examples
+### Variant Chooser
 
-### Example 1: CSES De Bruijn Sequence
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| binary, any answer, linear | the template (Hierholzer on bitmask states) | `O(2^n)` |
+| `k` symbols, any answer | same graph in base `k`, or Lyndon words | `O(k^n)` |
+| lexicographically smallest | Lyndon words (FKM) | `O(k^n)` |
+| answer read around a ring | the cycle's labels without the start state | `O(k^n)` |
+| no graph, short code, binary | prefer-one greedy with a `seen` array | `O(2^n)` |
+| only some words given | Eulerian path in the overlap graph | `O(m)` |
 
-The repo's flagship note:
+## Special Cases And Optimisations
 
-- [De Bruijn Sequence](../../../practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/)
+- **The `k`-th symbol of the smallest sequence** without building it all is possible by ranking Lyndon words (Kociumaka, Radoszewski and Rytter, *Efficient ranking of Lyndon words and decoding lexicographically minimal de Bruijn sequence*, 2014); in contests $k^n \le 2^{22}$ and building everything is simpler.
+- **Linear feedback shift registers.** For some `n`, a primitive polynomial over GF(2) gives a sequence of period $2^n - 1$ with every non-zero word once ("m-sequence"); inserting one extra 0 next to the run of $n - 1$ zeros turns it into a de Bruijn sequence. It needs no memory beyond `n` bits, but the polynomial must be known.
+- **Memory.** Only the output is needed: the Lyndon construction stores just `a[0..n]` plus the output, while the Euler construction also stores three stacks.
 
-This is the cleanest first benchmark because:
+## Connections And History
 
-- the alphabet is binary
-- the target is exactly "every length-`n` bitstring once"
-- the graph is completely implicit
+- **From Euler.** The whole page is one modelling step on top of [Eulerian Path / Cycle](../eulerian-path-cycle/): the right objects become edges. Making the words **vertices** instead gives the de Bruijn graph of order `n`, where the same answer is a Hamiltonian cycle; $G_{n+1}$ is the line graph of $G_n$, which is why the Hamiltonian cycle there equals an Eulerian cycle here (the VNOI Wiki Euler article explains this).
+- **From graph modelling.** States = "what the future depends on" is the general recipe of [Graph Modeling](../graph-modeling/); here the state is the last `n − 1` symbols.
+- **Counting.** There are $2^{2^{n-1}} / 2^n$ binary de Bruijn cycles (counted up to rotation): 1 for $n = 2$, 2 for $n = 3$, 16 for $n = 4$ (checked by brute force). Flye Sainte-Marie (1894) counted the binary ones; de Bruijn (1946) proved the formula again; for `k` symbols van Aardenne-Ehrenfest and de Bruijn (1951) found $(k!)^{k^{n-1}} / k^n$, through what is now the BEST theorem ([Counting Eulerian Cycles](../eulerian-path-cycle/#counting-eulerian-cycles)).
+- **History.** The binary sequences appear in Sanskrit prosody (the mnemonic *yamātārājabhānasalagām* lists all eight 3-syllable patterns), in Flye Sainte-Marie's 1894 note, and in Martin's 1934 prefer-one rule; N. G. de Bruijn's 1946 paper made them standard. They are used for robot and pen position encoding, lock testing and DNA sequencing (de Bruijn graphs of reads).
+- **Further reading:** OI Wiki (Chinese) treats de Bruijn sequences in its Euler-path article.
 
-So the whole route is:
+## Check Yourself
 
-1. build `(n - 1)`-bit states
-2. run one Eulerian cycle
-3. linearize it into one output string
+1. Without running anything: how long is the CSES answer for $n = 10$, and how many windows does it have?
 
-### Example 2: Same Family, Less Regular Modeling
+<Hint title="Answer">
+$2^{10} + 9 = 1033$ bits and $1033 - 10 + 1 = 1024$ windows, one per 10-bit word ([How Far It Scales](#how-far-it-scales)).
+</Hint>
 
-Sometimes the statement is still about overlap windows, but:
+2. **Find the bug.** A solution prints `string(n - 1, '0')` followed by the bits it writes **when it takes** an edge (no stack of bits). For which `n` is it right?
 
-- the alphabet is larger than binary
-- not every possible block exists
-- the edges come from given fragments rather than all bitstrings
+<Hint title="Answer">
+Only $n = 1$ (special-cased anyway). From $n = 2$ the first walk closes early (`00 → 00 → 01 → 10 → 00` for $n = 3$; `0 → 0 → 1 → 0` for $n = 2$), and the detour is appended at the end instead of spliced in: `00101` for $n = 2$ ([mistake 3](#common-mistakes)).
+</Hint>
 
-Then the same worldview still applies:
+3. **Is the condition still valid?** You remove the word `111` (all words but one must appear). Does the graph still have an Eulerian cycle? An Eulerian path?
 
-- windows become edges
-- overlaps become vertices
+<Hint title="Answer">
+Removing the loop at `11` keeps in = out at every vertex, and the rest stays strongly connected: there is still an Eulerian cycle, so `000101100` (9 bits: the 7 other words) works. Removing a **non-loop** word, say `011`, makes `01` have out < in and `11` have in < out: only an Eulerian path from `11` to `01`.
+</Hint>
 
-but you are no longer in the exact first-route starter.
+4. Why does the answer for $k = 3$, $n = 2$ have 10 symbols? Give one.
 
-## Practice Archetypes
+<Hint title="Answer">
+$3^2 + 2 - 1 = 10$. The Lyndon words of length 1 or 2 over `0 1 2` in order: `0 01 02 1 12 2` → `001021122`, plus the first symbol again: `0010211220`.
+</Hint>
 
-- binary universal circular / linear string -> [De Bruijn Sequence](../../../practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/)
-- overlap graph reconstruction where each block should be used once -> same family, but reopen [Graph Modeling](../graph-modeling/) first
-- explicit all-edge traversal with no hidden string model -> [Eulerian Path / Cycle](../eulerian-path-cycle/)
+5. (Going Deeper) Which Lyndon words over `0 1` have a length dividing 3, in order, and what cycle do they give? Is it the template's answer for $n = 3$?
 
-## References
+<Hint title="Answer">
+`0`, `001`, `011`, `1` (length 1 or 3), giving the cycle `00010111`; the linear answer adds `00`: `0001011100`, exactly the template's output in the [worked example](#step-5-reverse-and-add-the-start-state) ([Lyndon Words](#lyndon-words-the-smallest-sequence-directly)).
+</Hint>
 
-- [CSES - De Bruijn Sequence](https://cses.fi/problemset/task/1692)
-- [Competitive Programmer's Handbook PDF](https://www.cses.fi/book/book.pdf)
-- [CP-Algorithms: Finding the Eulerian path in O(M)](https://cp-algorithms.com/graph/euler_path.html)
+6. **Which statement fits this technique?** For each, say which tool solves it.
 
-## Repo Anchors
+   - (a) A lock checks the last 4 digits typed (digits 0–9). Type as few digits as possible to try every code.
+   - (b) Given 20 words, find the shortest string containing all of them as substrings.
+   - (c) Rebuild a string of length `n` from its `n − 2` windows of length 3, given in any order.
+   - (d) List all 4-bit words so that consecutive words differ in exactly one bit.
+   - (e) Does the word `0110` occur in a given text of length $10^6$?
+   - (f) Place $2^n$ bits on a circle so that all $2^n$ words of length `n` are read around it; print the smallest such circle.
 
-- [De Bruijn Sequence ladder](../../../practice/ladders/graphs/de-bruijn-sequence/)
-- [De Bruijn Sequence hot sheet](../../../notebook/de-bruijn-sequence-hot-sheet/)
-- [Exact starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/de-bruijn-sequence-binary.cpp)
-- [De Bruijn Sequence note](../../../practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/)
-- Compare points:
-  - [Eulerian Path / Cycle](../eulerian-path-cycle/)
-  - [Graph Modeling](../graph-modeling/)
+<Hint title="Answer">
+(a) this page, `k`-ary: $10^4 + 3$ digits ([Larger Alphabets](#larger-alphabets-k-symbols)). (b) not this page: shortest common superstring, NP-hard, [Bitmask DP](../../dp/bitmask-dp/) over the words. (c) overlap graph and an Eulerian path ([Overlap Graphs](#overlap-graphs-from-given-fragments)). (d) a Gray code ([Constructive](../../advanced/constructive/)). (e) string matching ([KMP](../../strings/kmp/)). (f) this page: the cyclic smallest sequence, Lyndon words ([Cyclic Answers](#cyclic-answers)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. No VNOJ problem on de Bruijn sequences was found; the VNOI Wiki Euler-cycle article
+solves UVa *Ouroboros Snake* (in the Medium tier).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'De Bruijn Sequence', url: 'https://cses.fi/problemset/task/1692', note: 'the motivating problem, solved in full above' },
+		{ judge: 'LeetCode', name: '753 - Cracking the Safe', url: 'https://leetcode.com/problems/cracking-the-safe/', note: 'k digits, the last n typed are checked: the k-ary linear sequence (Larger Alphabets)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'UVa', name: '10506 - The Ouroboros problem', url: 'https://onlinejudge.org/external/105/10506.pdf', note: 'several (M, N), N^M < 65536: any cyclic sequence of length N^M in base N (Cyclic Answers, Larger Alphabets)' },
+		{ judge: 'UVa', name: '10040 - Ouroboros Snake', url: 'https://onlinejudge.org/external/100/10040.pdf', note: 'n < 22: the k-th n-bit window of the lexicographically smallest binary cycle (Lyndon Words, Cyclic Answers)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '508D - Tanya and Password', url: 'https://codeforces.com/problemset/problem/508/D', rating: 2500, note: 'rebuild a string from its windows of length 3: Eulerian path in the overlap graph (Overlap Graphs From Given Fragments)' },
+	]}
+/>
+
+For *The Ouroboros problem*:
+
+<Hint n={1}>
+`M = 1` is every digit once. Otherwise build the base-`N` graph on the $N^{M-1}$ states and print the $N^M$ edge labels of one Eulerian cycle, without the start state.
+</Hint>
+
+For *Ouroboros Snake*:
+
+<Hint n={1}>
+The smallest Ouroboros number is the lexicographically smallest binary de Bruijn cycle, starting with `n` zeros. Build it once per `n` (Lyndon words), then answer each query by reading `n` bits from position `k`, wrapping around.
+</Hint>
+
+<Hint n={2}>
+Precompute for all $n < 22$ at most once each: the total is about $2^{22}$ bits. Read the window as a binary number, first bit most significant (the sample: `0011`, $k = 2$ gives `11` = 3).
+</Hint>
+
+For *Tanya and Password*:
+
+<Hint n={1}>
+Each 3-letter piece is an edge from its first two letters to its last two. The password is an Eulerian path that uses all $n - 2$ edges.
+</Hint>
+
+<Hint n={2}>
+Check the directed degree conditions, start at the vertex with out = in + 1 (or any vertex with an edge), run Hierholzer, and print `NO` if the path has fewer than $n - 2$ edges.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="De Bruijn sequences: contest checklist">
+
+**Key takeaways:**
+
+- States = the last `n − 1` symbols; each `n`-letter word is an edge; in = out = `k`, strongly connected: an Eulerian cycle exists.
+- Answer = start state + the cycle's labels: $k^n + n - 1$ symbols, the minimum; a ring needs only the $k^n$ labels.
+- Lyndon words (FKM) give the lexicographically smallest sequence; the prefer-one greedy needs no graph.
+
+**Recognition cues:** "every substring of length `n`", "shortest string containing all combinations", "last `n` digits of a lock", "ring where every `n` adjacent digits differ".
+
+**Core to know by heart:**
+
+```cpp
+vector<int> st = {0}, via = {-1}, nb(1 << (n - 1)), bits;
+while (!st.empty()) {
+    int u = st.back();
+    if (nb[u] < 2) { int b = nb[u]++; st.push_back(((u << 1) & mask) | b); via.push_back(b); }
+    else { if (via.back() >= 0) bits.push_back(via.back()); st.pop_back(); via.pop_back(); }
+}
+reverse(bits.begin(), bits.end());   // answer = (n - 1) zeros + bits
+```
+
+**Before submitting:**
+
+- start state in front for a linear answer, not for a ring ([mistake 1](#common-mistakes), [Cyclic Answers](#cyclic-answers));
+- `n = 1` and `k = 1` handled ([mistake 2](#common-mistakes));
+- bits recorded on pop and then reversed ([mistakes 3–4](#common-mistakes)); explicit stack, not recursion ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** output size $k^n + n - 1$ is the cost; $k^n \le 10^7$ fits easily; above that, memory decides.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample `n = 2` by hand; the lower bound $2^n + n - 1$ from counting windows.
+2. (10 min) Try `n = 3` with the prefer-zero rule on the board: it gets stuck at `000100`.
+3. (15 min) Words as edges: draw the four states and eight edges; check in = out = 2 and strong connectivity.
+4. (10 min) Run the worked example with the player; point at the reversed `cycle_bits`.
+5. (5 min) The counterexample: the cycle without the start state misses `000` and `001`.
+
+**Homework:** CSES De Bruijn Sequence, LeetCode 753.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Code the template; inject mistake 1 and run the kit live.
+7. (15 min) `k`-ary graphs and cyclic answers (UVa 10506).
+8. (15 min) Lyndon words: list them for $k = 2$, $n = 4$ and concatenate; compare with the template's output.
+
+**Homework:** UVa 10040; strong students try CF 508D.
+
+**Board example:** the four states of $n = 3$ as a diamond (`00` left, `01` top, `10` bottom, `11` right), loops outside, the eight words on the edges; colour the edges in the order they are popped.
+
+**Questions to ask:** "Why are the words edges and not vertices?" "Where are `000` and `001` in the cyclic answer?" "What changes when the answer is a ring?"
+
+**Typical mistakes:** Common Mistakes 1–3; students often record bits on push because the first walk looks right for $n = 2$ until the detour.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- N. G. de Bruijn, *A combinatorial problem*, Proceedings of the Koninklijke Nederlandse Akademie van Wetenschappen 49, 1946.
+- M. H. Martin, *A problem in arrangements*, Bulletin of the American Mathematical Society 40(12), 1934 ([publisher record](https://doi.org/10.1090/S0002-9904-1934-05988-3)).
+- H. Fredricksen, J. Maiorana, *Necklaces of beads in k colors and k-ary de Bruijn sequences*, Discrete Mathematics 23(3), 1978 ([publisher record](https://doi.org/10.1016/0012-365X(78)90002-X)).
+- H. Fredricksen, *A survey of full length nonlinear shift register cycle algorithms*, SIAM Review 24(2), 1982 ([publisher record](https://doi.org/10.1137/1024041)).
+- F. Ruskey, *Combinatorial Generation*, chapter on Lyndon words and de Bruijn sequences (course notes, University of Victoria).
+- A. Laaksonen, *Competitive Programmer's Handbook* ([PDF](https://cses.fi/book/book.pdf)), chapter "Paths and circuits", section on de Bruijn sequences.
+- [CP-Algorithms: Finding the Eulerian path in O(M)](https://cp-algorithms.com/graph/euler_path.html).
+- VNOI Wiki, *Chu trình Euler* (UVa 10040 Ouroboros Snake, the line-graph view), in the graph theory section.
+- [Wikipedia: De Bruijn sequence](https://en.wikipedia.org/wiki/De_Bruijn_sequence).
+- Going Deeper reading: OI Wiki (Chinese), the Euler-path article.
+- Practice sets: [CSES Graph Algorithms](https://cses.fi/problemset/).
+
+**Repo anchors:**
+
+- Templates: [de-bruijn-sequence-binary.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/de-bruijn-sequence-binary.cpp), [de-bruijn-sequence-lyndon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/de-bruijn-sequence-lyndon.cpp) (each with a `.test.cpp`)
+- Notes: [De Bruijn Sequence](../../../practice/ladders/graphs/de-bruijn-sequence/debruijnsequence/), [De Bruijn Sequence ladder](../../../practice/ladders/graphs/de-bruijn-sequence/)
+- [De Bruijn Sequence hot sheet](../../../notebook/de-bruijn-sequence-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Eulerian Path / Cycle](../eulerian-path-cycle/) for the Chinese postman and counting, [Graph Modeling](../graph-modeling/) for other hidden state graphs, and [Constructive](../../advanced/constructive/) for more "build the shortest object" problems.

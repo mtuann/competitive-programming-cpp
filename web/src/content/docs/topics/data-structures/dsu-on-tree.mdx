@@ -1,7 +1,11 @@
 ---
 title: "DSU On Tree / Small-To-Large"
-description: "DSU on tree (small-to-large merging): answer subtree queries such as distinct colors or frequency counts by always merging the smaller child container into the larger one."
+description: "Answer one question per subtree (distinct colors, frequencies, a mergeable set) by keeping the largest child container and pouring the smaller ones into it, O(n log^2 n) with std::set; or keep the heavy child's counts in one global array (the sack), O(n log n)."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 35
+fullMinutes: 75
 prerequisites:
   - topics/graphs/trees
   - topics/graphs/euler-tour-subtree
@@ -10,258 +14,685 @@ related:
   - topics/dp/tree-dp
   - topics/data-structures/offline-tricks
   - topics/data-structures/mos-algorithm
+  - topics/data-structures/dsu-rollback
+  - topics/data-structures/segment-tree-dynamic-merging
+  - topics/graphs/hld
+  - topics/graphs/centroid-decomposition
+templates:
+  - templates/data-structures/small-to-large-subtree-merge.cpp
+  - templates/data-structures/dsu-on-tree-sack.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType technique. Correctness: the old page stated the doubling argument for elements but the template compared container sizes, which a dedup set breaks (a small set may stand for many vertices); the page now proves the bound by charging each move to the vertices behind the smaller set (moves <= n log2 n), proves the bag invariant, and proves the sack's invariant (the sack holds exactly the heavy child's subtree) and its n + (light edges) adds. Template small-to-large-subtree-merge.cpp rewritten to the site convention (vertices 1..n, adj of size n + 1, BFS order instead of recursion, std::set of colors instead of a map of counts, the swapped-away set freed); new dsu-on-tree-sack.cpp (iterative heavy-first preorder, colors compressed); both have a .test.cpp (vs brute force, plus a path, a star and a caterpillar of 2*10^5). distinctcolors.cpp rewritten 1-based on the template (it was correct). Nothing removed (old fact -> new place): lane intro, the three names -> intro + Key terms + Connections; signals / anti-cues -> Use when / Do not use when; notation (sub(u), bag[u]) -> Key terms; naive merging -> Brute Force + counterexample; the small-to-large rule and the doubling argument -> The Idea + Why It Works (made rigorous); 'why the name sounds weird' -> Connections; exact first route -> The Template; worked example Distinct Colors -> motivating problem and worked example; the heavier sack variant -> Going Deeper 'The Sack' (now with a template, proof and visualizer); variant chooser -> Variant Chooser; implementation notes -> The Template + Special Cases; failure modes -> Common Mistakes 1, 2, 6 and Special Cases (swap cost, ordered vs hash containers, path queries); sources kept (USACO Guide, SOI Wiki, OI Wiki labelled Chinese, CSES) plus Arpa's blog. Added: How Far It Scales with measured memory, overview figure, 4 step figures, cost table (no swap = n(n-1)/2 on a path), interactive visualizers for both versions on the templates' own lines (viz/dsu-on-tree, figures.test.ts asserts every number and both versions vs brute force), the sack's 3 step figures, frequency-map and depth-indexed variants, maps of path values (IOI 2011 Race), small-to-large on DSU components, segment tree merging and offline Euler-tour alternatives, history. Figure plan: overview yes, step figures 4 (+3 for the sack), visualizer yes (2), counterexample table yes. Kit: distinctcolors (brute = DFS per vertex O(n^2), 9 edge cases, 5 max shapes); injected bugs: no swap -> max shape 1 does not finish; swap then skip the pour -> edge case 4; clearing the child set instead of pouring -> edge case 2. VNOJ: lqdrace (IOI 2011 Race) and colquery, both from the VNOI Wiki DSU article, verified: false. Open questions: core = small-to-large with std::set, sack in Going Deeper (both templates kept); glossary entries 'túi' (sack), 'con nặng/cạnh nhẹ' (heavy child / light edge) follow the HLD page."
 ---
 
-This lane is about subtree queries on a rooted tree where each child subtree contributes a mergeable container:
+import DotFrame from '~/components/viz/dsu-on-tree/DotFrame.svelte';
+import StlViz from '~/components/viz/dsu-on-tree/StlViz.svelte';
+import SackViz from '~/components/viz/dsu-on-tree/SackViz.svelte';
+import { EXAMPLE, COST_ROWS, frames } from '~/components/viz/dsu-on-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- a set of colors
-- a map of frequencies
-- or another summary that can be merged into a bigger container
+export const f = frames();
 
-The key optimization is:
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-```text
-always merge the smaller container into the larger one
-```
-
-That is why the lane is often called:
-
-- `small-to-large merging`
-- `DSU on tree`
-- or `sack`
-
-This repo's exact first route is the **container-merging** version:
-
-- one container per subtree
-- merge child containers bottom-up
-- swap so the bigger container stays alive
-
-The heavier `keep heavy child / clear light children` sack pattern is a natural follow-up once the statistic is update-friendly and a single global frequency table is cleaner than one container per node.
+Many tree problems ask one question per subtree: how many distinct colors, which color is most frequent, how many values
+exceed a threshold. Building every subtree's set from scratch costs `O(n²)`. **Small-to-large merging** reuses the work:
+every vertex owns a container, a parent keeps the **largest** child container and pours the smaller ones into it. Each
+value then moves only `O(log n)` times. The same idea with one global count array is called **DSU on tree** or the **sack**.
 
 ## At A Glance
 
-- **Use when:** every node needs one subtree answer, each child contributes a mergeable container, and the merge cost dominates the tree traversal
-- **Core worldview:** each subtree owns one container; keep the biggest child container and pour smaller ones into it
-- **Main tools:** rooted tree, postorder traversal, container `swap`, merge-small-into-large proof
-- **Typical complexity:** often `O(n log^2 n)` with ordered maps/sets, or near `O(n log n)` average with hash maps
-- **Main trap:** calling everything "DSU on tree" even when the easier route is plain tree DP, Euler tour + Fenwick, or [Mo's Algorithm](../mos-algorithm/)
+- **Use when:** every vertex needs one answer about its **whole subtree** ("for each vertex, the number of distinct colors / the most frequent color / how many values below `x`"), the answer is read from a set or a frequency table of the subtree, and $n$ is up to about $2 \cdot 10^5$ (merge version) or $10^6$ (sack).
+- **Do not use when:**
+  - each child contributes one fixed-size number (a size, a maximum, a DP value): plain [Tree DP](../../dp/tree-dp/) is `O(n)`;
+  - one subtree = one range of the Euler order, and a Fenwick or segment tree answers the range question directly ([Euler Tour / Subtree Queries](../../graphs/euler-tour-subtree/));
+  - the questions are about **paths**, not subtrees: [HLD](../../graphs/hld/), [Centroid Decomposition](../../graphs/centroid-decomposition/), or merging maps of path values ([Variant](#maps-of-path-values));
+  - the tree changes between questions, or edges are added and removed over time: [DSU Rollback](../dsu-rollback/);
+  - the structure is a range of an array with add/remove of one end at a time: [Mo's Algorithm](../mos-algorithm/).
+- **Key idea:** if the smaller of two containers is always poured into the larger, every value that moves lands in a container at least twice as large (counted in vertices), so it moves at most $\log_2 n$ times. `std::swap` of two `std::set`s is `O(1)`, so "keep the larger" is free.
+- **Complexity:** at most $n \log_2 n$ moves; with `std::set` each move is `O(log n)`: `O(n log² n)` time, `O(n)` memory, about 25 MB at $n = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)). The sack is `O(n log n)` with `O(1)` add/remove.
+- **Template:** [small-to-large-subtree-merge.cpp](#the-template): `subtree_distinct(adj, color, root)` returns `ans[1..n]`; [dsu-on-tree-sack.cpp](#the-sack-keep-the-heavy-child): `sack_distinct` with the same signature. Vertices `1..n`, `adj` of size `n + 1`, no recursion.
+- **Main trap:** pouring the large container into the small one (or copying a set instead of swapping it), which is $n^2/2$ moves on a path; reading the answer of a vertex after its set was poured away ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. answer "distinct values in every subtree" with small-to-large merging in `O(n log² n)`;
+  2. prove that each value moves at most $\log_2 n$ times and that the kept set is exactly the subtree's set;
+  3. solve the motivating problem and test it against an `O(n²)` brute force;
+  4. (Going Deeper) write the sack in `O(n log n)`, adapt both to frequency maps, depth-indexed questions and maps of path values, and choose between them and the offline Euler-tour route.
 
-Strong contest signals:
+## Before You Start
 
-- "for every node, answer something about its subtree"
-- the subtree answer is a distinct-count, frequency map, or mergeable statistic
-- each child subtree can be summarized independently, but merging all children naively is too slow
-- you see repeated `map / set / multiset` merges inside DFS
+- **Rooting a tree** ([Trees](../../graphs/trees/)): a BFS from the root gives `parent[v]` and an order in which every parent comes before its children; walking that order backwards finishes every child before its parent.
+- **Subtree as an Euler range** ([Euler Tour / Subtree Queries](../../graphs/euler-tour-subtree/)): in a preorder, the subtree of `u` is the contiguous block `tin[u] .. tin[u] + sz[u] − 1`. Needed for the sack in Going Deeper.
+- **`std::set` costs** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): `insert` is `O(log n)`; `swap(a, b)` exchanges two sets in `O(1)` (it swaps internal pointers), while `a = b` copies every element.
+- **Logarithms:** a quantity that starts at 1 and at least doubles each time reaches $n$ after at most $\log_2 n$ doublings.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the answer is just one scalar subtree DP state -> [Tree DP](../../dp/tree-dp/)
-- subtree intervals plus one static array structure already solve it -> [Euler Tour / Subtree Queries](../../graphs/euler-tour-subtree/)
-- one active current range with symmetric add/remove is the real invariant -> [Mo's Algorithm](../mos-algorithm/)
-- the timeline has edge additions and removals -> [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/)
-- **Practice ladder:** [DSU On Tree / Small-To-Large Ladder](../../../practice/ladders/data-structures/dsu-on-tree/)
+1. Root the tree with edges `1-2 1-3 3-4 3-5` at vertex 1. Which vertices form the subtree of 3?
+2. Two sets have 5 and 1000 elements. What does `swap(a, b)` cost, and what does `a = b` cost?
+3. A number starts at 1 and at least doubles at every step, but never exceeds $2 \cdot 10^5$. How many steps can there be?
 
-## Prerequisites
+<Hint title="Answers">
+1. `{3, 4, 5}` ([Trees](../../graphs/trees/)).
+2. `swap`: `O(1)`, whatever the sizes. `a = b`: about 1000 element copies (plus freeing the 5 old ones).
+3. At most 17, because $2^{17} = 131072 \le 2 \cdot 10^5 < 2^{18}$.
+</Hint>
 
-- [DSU](../dsu/)
-- [Trees](../../graphs/trees/)
-- [Tree DP](../../dp/tree-dp/)
+**Key terms**
 
-Helpful neighboring topics:
+- **subtree** `sub(u)`: the vertex `u` and all its descendants.
+- **bag** `bag[u]`: the container owned by `u`; when `u` is finished it holds the colors of `sub(u)`.
+- **small-to-large merging:** when two containers are joined, the smaller one is poured into the larger one, element by element.
+- **pour:** insert every element of the smaller container into the larger one, then free the smaller one.
+- **heavy child:** the child with the largest subtree; the other children are **light**, and the edge to a light child is a **light edge**.
+- **sack:** one global count array that holds the colors of exactly one subtree at a time (Going Deeper).
+- **DSU on tree:** the common name of both versions; it borrows union by size from [DSU](../dsu/), although no union–find forest is involved.
 
-- [Offline Tricks](../offline-tricks/)
-- [Mo's Algorithm](../mos-algorithm/)
-- [Euler Tour / Subtree Queries](../../graphs/euler-tour-subtree/)
+## Motivating Problem: Distinct Colors
 
-## Problem Model And Notation
+> You are given a rooted tree of `n` nodes; the nodes are numbered `1..n` and node `1` is the root. Each node has a color.
+> For each node, determine the number of distinct colors in its subtree. The input gives `n`, then the colors
+> $c_1, \dots, c_n$, then the `n − 1` edges. Print `n` integers, the answers for nodes `1..n`.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le c_i \le 10^9$.
 
-We root the tree at node `1`.
+This is CSES [Distinct Colors](https://cses.fi/problemset/task/1139) (time limit 1 s, memory 512 MB).
 
-Each node `u` has:
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 3 2 2 1`<br />`1 2`<br />`1 3`<br />`3 4`<br />`3 5` | `3 1 2 1 1` |
 
-- one parent `p`
-- zero or more children
-- a subtree `sub(u)`
+By hand: the subtree of 3 is `{3, 4, 5}` with colors `2, 2, 1`, so 2 distinct colors; the whole tree has the colors
+`{1, 2, 3}`, so the root's answer is 3; every leaf sees only its own color.
 
-For every node, we want one subtree statistic such as:
+## From Brute Force To The Idea
 
-- number of distinct colors in `sub(u)`
-- max frequency inside `sub(u)`
-- sum over keys that appear in `sub(u)`
+### Brute Force
 
-The exact first route stores one container:
+For every vertex `u`, walk its subtree and insert the colors into a fresh set: $\sum_u |sub(u)|$ inserts. On a path that is
+$n(n+1)/2 \approx 2 \cdot 10^{10}$ at $n = 2 \cdot 10^5$. The [kit's brute force](#generate-tests-and-compare) does exactly this.
+
+### The Idea: Keep The Largest, Pour The Rest
+
+1. **Reuse the children's sets.** The colors of `sub(u)` are the color of `u` plus the colors of every child's subtree.
+   If the children are finished first, `u` can **merge** their sets instead of walking the subtree again.
+2. **Merging is pouring.** Two sets are joined by inserting the elements of one into the other. The cost is the size of the
+   set that is poured, so the question is which one to pour.
+3. **Always pour the smaller one.** Before pouring child `v` into `u`, if `bag[v]` is larger than `bag[u]`, swap the two
+   sets (`O(1)`). Then `u` keeps the larger set and pays only for the smaller one. A color that moves lands in a set that
+   stands for at least twice as many vertices as before, so it moves at most $\log_2 n$ times ([proof](#each-color-moves-at-most-log-n-times)).
+4. **Answer before the parent takes the set.** When all children of `u` are merged, `bag[u]` holds exactly the colors of
+   `sub(u)`: record `ans[u] = bag[u].size()` now, because the parent will pour or keep it next.
+
+Here is the whole run on the worked example below: 8 vertices, under each vertex its color `c` and, once finished, its answer
+(`→`). The last kept set is the root's.
+
+<DotFrame input={EXAMPLE} step="last" lang="en" />
+
+What to notice: only 8 colors were ever moved, although the subtrees have 22 vertices in total; the brute force would
+insert 22 colors, and pouring without the swap would move 12.
+
+### How Far It Scales
+
+- **Brute force:** $\sum_u |sub(u)|$ inserts, between $2n$ (a star) and $n(n+1)/2$ (a path).
+- **Small-to-large:** at most $n \log_2 n$ moves ([proof](#each-color-moves-at-most-log-n-times)), each a `set::insert` of
+  `O(log n)`: at $n = 2 \cdot 10^5$, at most $3.5 \cdot 10^6$ moves times about 18 comparisons. The real count is lower: a
+  complete binary tree with all colors distinct, the worst shape of the kit, needs $1.6 \cdot 10^6$ moves.
+- **Memory** at $n = 2 \cdot 10^5$: the adjacency lists hold $n + 1$ vector headers (24 bytes) and $2(n-1)$ ints, about 6.4 MB;
+  `bag` has $n + 1$ empty `std::set` headers (48 bytes each), about 9.6 MB; at any moment the sets together hold at most `n`
+  colors in 40-byte nodes, 8 MB. Measured peak on the kit's max tests: 17–28 MB, against 512 MB.
+- **Time measured** on the kit's max tests: under 0.8 s on a busy machine, most of it reading the input.
+- **Recursion:** none. A recursive DFS on a path of $2 \cdot 10^5$ vertices needs that many stack frames.
+
+| n | brute force on a path, $n(n+1)/2$ | 1 s? | small-to-large, at most $n \log_2 n$ moves | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 10⁴ | yes |
+| 10⁴ | 5·10⁷ | yes | 1.3·10⁵ | yes |
+| 10⁵ | 5·10⁹ | no | 1.7·10⁶ | yes |
+| 2·10⁵ | 2·10¹⁰ | no | 3.5·10⁶ | yes |
+| 10⁶ | – | no | 2·10⁷ (use the sack) | tight with `set` |
+
+## Worked Example, Step By Step
+
+The tree has the edges `1-2 1-3 2-4 2-5 4-6 4-7 3-8`, root 1, and the colors `c = 2 2 1 3 1 1 2 3` for vertices `1..8`
+(kit edge case 8). The expected answers are `3 3 2 3 1 1 1 1`.
+
+### Step 1: The Order
+
+<DotFrame input={EXAMPLE} step={0} lang="en" />
+
+A BFS from 1 gives `1 2 3 4 5 8 6 7`. The loop walks it backwards: 7, 6, 8, 5, 4, 3, 2, 1. The leaves 7, 6, 8, 5 just
+start their own one-color sets.
+
+### Step 2: A Child's Set Is Larger: Swap
+
+<DotFrame input={EXAMPLE} step={f.swap2} lang="en" />
+
+Vertex 4 has already merged 6 and 7: `bag[4] = { 1, 2, 3 }`. Now vertex 2 starts with `bag[2] = { 2 }` and meets child 4.
+Its own set has 1 color, the child's has 3, so the two sets are swapped in `O(1)`: vertex 2 now owns `{ 1, 2, 3 }`
+(blue: the vertices whose colors it already holds), and its old one-color set waits in `bag[4]` (purple).
+
+### Step 3: Pour The Smaller Set
+
+<DotFrame input={EXAMPLE} step={f.pour2} lang="en" />
+
+The old `{ 2 }` is poured in: one move, and color 2 is already there, so the set does not grow. Without the swap, the
+three colors of `bag[4]` would have been poured into `{ 2 }` instead: three moves for the same result.
+
+### Step 4: The Root
+
+<DotFrame input={EXAMPLE} step={f.answer1} lang="en" />
+
+Vertex 2 also pours 5 (`{ 1 }`, already present), so `ans[2] = 3`. At the root, `bag[2]` (3 colors) is larger than
+`{ 2 }`, so it is swapped in, the old `{ 2 }` and `bag[3] = { 1, 3 }` are poured, and `ans[1] = 3`. In total 8 moves and
+2 swaps (at vertices 2 and 1).
+
+## Guided Exercise
+
+The player runs `subtree_distinct` of the template on a tree given as a parent array (`parent[1..n]`, 0 for the root 1) and
+a color per vertex. Random draws a tree of 6 to 10 vertices with 2 to 4 colors.
+
+<StlViz client:visible lang="en" />
+
+1. Before stepping, predict at which vertices a swap happens.
+2. Predict the total number of moves before pressing the last step.
+3. Set the tree to a path, `0 1 2 3 4 5 6 7`, with all colors distinct, `1 2 3 4 5 6 7 8`. How many moves? How many without the swap?
+4. Set the tree to a star, `0 1 1 1 1 1 1 1`, colors `1 2 3 4 5 6 7 8`. How many moves, and where are the swaps?
+5. Press Random until some vertex's answer is smaller than its subtree size. Which colors repeat in that subtree?
+
+<Hint title="Check 1">
+At vertices 2 and 1 (Step 2 and Step 4). At vertex 4, child 6 has a set of size 1, equal to `{ 3 }`, so no swap (the template swaps only on "strictly smaller"); then child 7's set (1 color) is smaller than `{ 1, 3 }`.
+</Hint>
+
+<Hint title="Check 2">
+8, the sizes of the poured sets: vertex 4 pours 6 and 7 (1 + 1), vertex 3 pours 8 (1), vertex 2 pours its old `{ 2 }` and 5 (1 + 1), the root pours its old `{ 2 }` and `bag[3]` (1 + 2).
+</Hint>
+
+<Hint title="Check 3">
+7 moves: every vertex above the last two swaps in its child's larger set and pours its own one-color set. Without the swap it is $1 + 2 + \dots + 7 = 28 = n(n-1)/2$ ([counterexample](#counterexample-pouring-without-the-swap)).
+</Hint>
+
+<Hint title="Check 4">
+7 moves and no swap: the first leaf's set ties with `{ 1 }` (no swap, one move), then the root's set has at least 2 colors and every other leaf pours its one color in.
+</Hint>
+
+<Hint title="Check 5">
+The answer counts colors, not vertices: two vertices of the same color in one subtree count once. Their colors appear once in the kept set.
+</Hint>
+
+## Why It Works
+
+Write $C(u)$ for the set of colors in $sub(u)$. The loop finishes every child before its parent (reverse BFS order).
+
+### The Kept Set Is The Subtree's Set
+
+**Invariant.** After `u` has merged its first $j$ children $v_1, \dots, v_j$ (in adjacency order), `bag[u]` equals
+$\{c_u\} \cup C(v_1) \cup \dots \cup C(v_j)$, and the bags of $v_1, \dots, v_j$ are empty.
+
+- **Start** ($j = 0$): `bag[u] = { c_u }`.
+- **Step.** When $v_{j+1}$ is reached it is finished, so `bag[v]` $= C(v_{j+1})$ (induction on the reverse BFS order:
+  nobody touched `bag[v]` after `v`'s own iteration, because only the parent of `v` reads it). The swap only exchanges
+  which variable holds which set, so after it the union of the two sets is unchanged. Pouring inserts every element of one
+  set into the other: the kept set becomes the union. Then the poured set is freed.
+- **End.** After the last child, `bag[u]` $= \{c_u\} \cup \bigcup_v C(v) = C(u)$, so `ans[u] = |C(u)|`. ∎
+
+### Each Color Moves At Most log n Times
+
+Let $W(X)$ be the set of vertices whose colors a bag $X$ stands for: $W(\text{bag}[u]) = \{u\}$ at the start, and merging
+two bags unites their $W$s. A set holds no duplicates, so $|X| \le |W(X)|$.
+
+When two bags $X$ and $Y$ are merged, the cost is the size of the poured one, $\min(|X|, |Y|)$, and
 
 $$
-bag[u]
+\min(|X|, |Y|) \le \min(|W(X)|, |W(Y)|).
 $$
 
-for each subtree, then merges child containers upward.
+**Charge** this cost to the vertices of the smaller $W$, one unit each. Each charged vertex $w$ was in a $W$ of size $s$
+and is now in one of size at least $2s$. Sizes never exceed $n$, so $w$ is charged at most $\log_2 n$ times. Summing over
+all vertices, the total number of moves is at most $n \log_2 n$; with `std::set` each costs `O(log n)`, so the total is
+`O(n log² n)`. ∎
 
-## From Naive Merging To Small-To-Large
+The proof uses the sizes of the sets (`bag.size()`), which is what the template compares; it does not need the sets to
+stand for disjoint colors.
 
-### Naive Idea
+### Counterexample: Pouring Without The Swap
 
-For each node `u`:
+Take a path `1 − 2 − … − n` rooted at 1 with all colors distinct. Without the swap, vertex `u` pours its child's set of
+`n − u` colors into its own `{ c_u }`, so the total is $1 + 2 + \dots + (n-1) = n(n-1)/2$. With the swap, every vertex swaps
+in the child's set and pours one color: `n − 1` moves.
 
-1. start a fresh container containing `u`
-2. recursively solve every child `v`
-3. merge every element of `bag[v]` into `bag[u]`
+| n | moves without the swap | moves with the swap |
+| --- | --- | --- |
+| {COST_ROWS[0].n} | {COST_ROWS[0].noSwap} | {COST_ROWS[0].swap} |
+| {COST_ROWS[1].n} | {COST_ROWS[1].noSwap.toLocaleString('en')} | {COST_ROWS[1].swap} |
+| {COST_ROWS[2].n} | {COST_ROWS[2].noSwap.toLocaleString('en')} | {COST_ROWS[2].swap} |
+| {COST_ROWS[3].n.toLocaleString('en')} | {COST_ROWS[3].noSwap.toLocaleString('en')} | {COST_ROWS[3].swap.toLocaleString('en')} |
 
-This is correct, but if we always merge child into parent without caring about size, one element may be recopied too many times.
+At $n = 10^5$, about $5 \cdot 10^9$ set inserts: far beyond 1 s. The kit's max shape 1 is this path.
 
-### The Small-To-Large Rule
+## Implementation
 
-Before merging two containers:
+### The Template
 
-```text
-if size(a) < size(b), swap(a, b)
+<CodeFromFile path="templates/data-structures/small-to-large-subtree-merge.cpp" mark="32,35-37,39" />
+
+The marked lines are the whole technique: insert the own color, keep the larger set (`swap`), pour the smaller one, free it,
+and record the answer before the parent takes the set. Vertices are `1..n`, read directly; `adj` has size `n + 1`; the
+children-first order is the reverse of a BFS order, so a path of $2 \cdot 10^5$ vertices needs no recursion.
+
+To answer another question, change only the container and the answer line: a `map<int, int>` of counts for "how many
+colors appear at least `k` times", a frequency map plus a running maximum for "most frequent color" ([Frequency Maps](#frequency-maps-and-the-most-frequent-color)).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/dsu-on-tree/distinctcolors.cpp" mark="42,45-47,49" />
+
+It is the template inlined into `main`. Measured: under 0.8 s and at most 28 MB on the kit's max tests.
+
+## Common Mistakes
+
+Each mistake comes with an input in the CSES format.
+
+**1. Pouring the large set into the small one.**
+
+```cpp
+for (int c : bag[v]) bag[u].insert(c);   // WRONG without the swap before it
 ```
 
-Then insert everything from `b` into `a`.
+Correct on every small test, and $n(n-1)/2$ moves on a path ([counterexample](#counterexample-pouring-without-the-swap)).
+Test: kit max shape 1 (a path of $2 \cdot 10^5$ vertices, all colors distinct); it does not finish.
 
-Why does this help?
+**2. Copying instead of swapping.** `if (bag[u].size() < bag[v].size()) bag[u] = bag[v];` copies the large set element by
+element: the same quadratic cost as mistake 1, and the colors `u` held before are lost. Test: `3` / `1 2 3` / `1 2` / `2 3`.
+Expected `3 2 1`; this prints `2 2 1`. On the long path above it is also too slow.
 
-If one item moves from a smaller container into a larger one, the size of its host container at least doubles.
+**3. Swapping and then forgetting to pour.** After the swap, the set left in `bag[v]` is `u`'s **old** set; it must still be
+poured in.
 
-So each item can only be moved:
+```cpp
+if (bag[u].size() < bag[v].size()) { swap(bag[u], bag[v]); continue; }   // WRONG
+```
 
-$$
-O(\log n)
-$$
+Test: `3` / `1 2 3` / `1 2` / `2 3`. Expected `3 2 1`; this prints `2 2 1` (the root's own color is lost). Kit edge case 4.
 
-times before it ends up inside a container of size at least `n`.
+**4. Reading the answers at the end.** The answer of `u` must be recorded when `u` is finished: afterwards its set is poured
+into the parent and freed, or swapped away. Writing `ans[v] = bag[v].size()` in a final loop over all `v` reads empty sets.
+Test: the sample. Expected `3 1 2 1 1`; this prints `3 0 0 0 0`.
 
-That is the whole amortization argument.
+**5. Recursion on a path.** A recursive DFS that merges on the way back works on random trees and crashes on a path of
+$2 \cdot 10^5$ vertices with a 1 MB stack. Test: kit max shape 1. The template uses the reverse BFS order.
 
-## Why The Name Sounds Weird
+**6. An array indexed by color.** Colors go up to $10^9$; `vector<int> cnt(1e9 + 1)` needs 4 GB. A `set` or `map` does not
+care; the sack compresses colors first. Test: kit edge case 6 (colors $10^9$ and 1).
 
-This technique is called `DSU on tree` because it copies the same heuristic spirit as ordinary DSU:
+## Generate Tests And Compare
 
-- in DSU, union smaller component into larger one
-- here, merge smaller subtree container into larger one
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to subtree merging.
 
-But the exact data structure is usually:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Distinct Colors (motivating) | a fresh set per vertex, walk its subtree, $O(n^2)$ | 9 |
 
-- `set`
-- `map`
-- `unordered_map`
-- or some custom bucket/frequency container
+<CodeFromFile path="solutions/data-structures/dsu-on-tree/distinctcolors.gen.cpp" mark="11-19" />
 
-not a union-find forest.
+The marked lines are the edge list: one vertex, the sample, all colors equal, all distinct, a path, colors $10^9$ and 1, edges
+listed child first with labels decreasing downwards, the worked example (two swaps), and a star with two colors. Small inputs have
+$n \le 10$ with random labels (vertex 1 stays the root) and colors from a small range, sometimes near $10^9$. Max inputs have
+$n = 2 \cdot 10^5$ in five shapes: a random tree, a path with distinct colors (the no-swap killer), a star, a caterpillar, and a
+complete binary tree with distinct colors (the most moves for small-to-large).
 
-## Exact First Route In This Repo
+<CodeFromFile path="solutions/data-structures/dsu-on-tree/distinctcolors.brute.cpp" />
 
-The starter in this repo teaches:
+Run it: `bash ../../../scripts/stress.sh distinctcolors 500` in `solutions/data-structures/dsu-on-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/dsu-on-tree --max 5` from the repo root.
 
-- bottom-up rooted-tree processing
-- one frequency map per current surviving subtree container
-- merge-small-into-large
-- `answer[u] = number of distinct keys in bag[u]`
+**What the kit caught.** With bugs injected on purpose: no swap (mistake 1) never finished max shape 1; swapping and skipping the pour
+(mistake 3) failed on edge case 4; clearing the child's set instead of pouring it failed on edge case 2.
 
-This is the cleanest first route for:
+**When a test fails,** print `bag[u]` after each vertex is finished and compare with the brute force's set for the deepest wrong vertex:
+a missing color means a lost pour (mistakes 2 and 3); a zero answer means the set was read too late (mistake 4).
 
-- [Distinct Colors](../../../practice/ladders/data-structures/dsu-on-tree/distinctcolors/)
+**Edge-case checklist for subtree merging:**
 
-The exact starter is:
+- `n = 1`; a path (deepest, quadratic without the swap); a star (many children, no swap needed); a complete binary tree (most moves);
+- all colors equal (every answer 1) and all distinct (every answer = subtree size);
+- colors up to $10^9$;
+- edges listed child first or in random order, labels not increasing downwards;
+- a child whose set is larger than the parent's at the moment it is reached.
 
-- [small-to-large-subtree-merge.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/small-to-large-subtree-merge.cpp)
+The generator covers every item; the deep and large shapes are max shapes.
 
-## Worked Example: Distinct Colors
+## Going Deeper
 
-In [Distinct Colors](../../../practice/ladders/data-structures/dsu-on-tree/distinctcolors/), every node has one color and we want:
+Everything above is the core: the merge version, its proof, the template and its tests. This layer is the reference: the sack in
+`O(n log n)` with its own template, proof and player; frequency maps, depth-indexed questions and maps of path values; small-to-large on
+DSU components; segment tree merging and the offline Euler-tour route; and where the name comes from.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-$$
-ans[u] = \#\{\text{distinct colors in } sub(u)\}.
-$$
+## Variants
 
-The container for one subtree can be:
+### The Sack: Keep The Heavy Child
 
-- a map `color -> count`
+The merge version moves colors between many sets. The **sack** keeps one global count array `cnt[color]` and a counter
+`distinct`, and moves **vertices** in and out of it:
 
-Then:
+1. Compute subtree sizes and the **heavy child** of every vertex (the child with the largest subtree).
+2. Build a preorder that visits the heavy child **first**; the subtree of `u` is then `ver[tin[u] .. tin[u] + sz[u] − 1]`,
+   and its heavy child's subtree comes right after `u`. Read backwards, this is a postorder in which the heavy child of every
+   vertex is finished **last** among the children.
+3. Walk `ver` backwards. When `u` is reached, the sack holds exactly `sub(heavy[u])`. Add `u`, add every vertex of every
+   light child's subtree (one Euler range each), record the answer, and if `u` is itself a light child, remove all of `sub(u)`
+   again so the sack is empty for the next sibling.
 
-- add `u`'s own color
-- merge every child map into the largest one
-- after all child merges, `bag[u].size()` is the number of distinct colors in `sub(u)`
+<CodeFromFile path="templates/data-structures/dsu-on-tree-sack.cpp" mark="36-39,42-51,57-66" />
 
-This is the canonical first rep because:
+**Invariant.** Call a vertex's block of `ver`, read backwards, its processing. *If the sack is empty when the processing of
+`sub(u)` starts, then after `u`'s iteration it holds exactly `sub(u)`, and it is empty again if `u` is light.* Proof by induction on
+the subtree size: read backwards, `sub(u)` is the light children's subtrees, then the heavy child's subtree, then `u`. Each light
+subtree starts with an empty sack and ends empty (it is light, so it clears itself). The heavy subtree starts empty and ends holding
+`sub(heavy[u])` (it is heavy, so it is kept). Then `u` adds itself and the light subtrees, which gives `sub(u)`. ∎
 
-- the statistic is truly a merged subtree summary
-- no path queries or online updates distract from the merging idea
+**Cost.** A vertex `x` is added once in its own iteration, and once more for every ancestor `u` that re-adds a light child's subtree
+containing `x`, that is, once per **light edge** on the path from `x` to the root. If `v` is a light child of `p`, then
+$sz[v] \le sz[\text{heavy}[p]]$ and $sz[v] + sz[\text{heavy}[p]] \le sz[p] - 1$, so $sz[v] < sz[p]/2$: going up a light edge more
+than doubles the subtree size, and there are at most $\log_2 n$ light edges above any vertex. Adds total at most $n(1 + \log_2 n)$,
+removes never exceed adds, and each is `O(1)`: `O(n log n)` time, `O(n)` memory. This is the same light-edge bound as
+[HLD](../../graphs/hld/).
 
-## The Heavier Sack Variant
+The worked example once more: the heavy children are `1→2, 2→4, 3→8, 4→7` (at vertex 4 the children 6 and 7 tie, and the template keeps
+the one it sees first in reverse BFS order, 7), the order `ver` is `1 2 4 7 6 5 3 8`, and the vertices are finished in the order
+8, 3, 5, 6, 7, 4, 2, 1.
 
-There is a second common style:
+<DotFrame kind="sack" input={EXAMPLE} step={f.sackLight4} lang="en" />
 
-- find heavy child
-- keep the heavy child's contribution alive
-- add light subtrees temporarily
-- clear light contributions when needed
+At vertex 4 the sack already holds its heavy child 7 (blue). Vertex 4 adds itself and re-adds its light child 6 (purple).
 
-That route is often better when:
+<DotFrame kind="sack" input={EXAMPLE} step={f.sackClear5} lang="en" />
 
-- updates to one global statistic are very cheap
-- carrying one mutable frequency table is simpler than owning a container per node
+Vertex 5 is a light child of 2: after `ans[5] = 1` it is removed (red), so the sack is empty again before vertex 4's subtree is processed.
 
-This page treats that as a **follow-up variant**, not the first route.
+<DotFrame kind="sack" input={EXAMPLE} step={f.sackLight1} lang="en" />
 
-## Variant Chooser
+At the root the sack holds `sub(2)`; the light subtree of 3 (`3 8`) is added again. In total 12 adds and 4 removes for 8 vertices.
 
-### Use Tree DP When
+<SackViz client:visible lang="en" />
 
-- every child only contributes one small fixed-size state
-- there is no real container merge
+Try a path (`0 1 2 3 4 5 6 7`): every child is heavy, so there are exactly `n` adds and no removes. Try a star: one leaf is heavy, the
+others are re-added once each.
 
-### Use Small-To-Large Merging When
+**Merge version or sack?** The merge version is shorter to get right and works for any mergeable container (sets of pairs, sorted
+vectors, `pbds` trees). The sack needs a statistic with `O(1)` add **and** remove, and colors compressed to small integers, and in return
+it is `O(n log n)` with tiny constants: the choice for $n = 10^6$ or for a frequency array that would be expensive to merge.
 
-- each subtree naturally owns a container
-- the answer can be read directly from the merged container summary
-- one container per subtree is still the clean mental model
+### Frequency Maps And The Most Frequent Color
 
-### Use Sack / Heavy-Child Keep When
+When the answer depends on how often each color appears, the container becomes `map<int, int>` (color → count) and pouring adds counts:
+`for (auto [c, k] : small) big[c] += k`. The proof is unchanged (a map has no more keys than its vertices). For "the sum of all colors that
+appear the maximum number of times" (CF *Lomsat gelral*), also keep, with each map, the current maximum count and the sum of the colors that
+reach it; a pour can only raise counts, so both are updated per move. In the sack the same two values work, but **removal** can lower the
+maximum: the sack never needs that, because it only ever removes a whole subtree down to an empty sack, so the two values are simply reset
+to zero after a clear.
 
-- one global frequency structure plus subtree add/remove is cleaner
-- the statistic has cheap incremental updates
-- the container-per-node route becomes too memory- or constant-heavy
+### Depth-Indexed Questions
 
-### Use Euler Tour / Subtree Queries When
+"How many vertices at depth `d` in the subtree of `v`" or "which depth has the most vertices in the subtree of `v`" (CF 1009F, 570D, 208E, 246E):
+the container is indexed by depth. In the sack, keep `cnt[depth][...]`; in the merge version, store per subtree a `vector` indexed by depth
+**from the end** (so that `u` adds its own level by `push_back`) and keep the **longest** child vector (the deepest child, not the largest).
+Pouring a shorter vector of length `h` costs `h`, and the sum of all poured lengths is `O(n)`: this is the long-path decomposition, a
+linear-time cousin of small-to-large.
 
-- one subtree is just one interval in DFS order
-- and a Fenwick / segment tree / offline sweep already answers the query
+### Maps Of Path Values
 
-### Use Mo On Trees When
+For paths, not subtrees, merge **maps of path values from the current vertex**: `map<long long, int>` from "distance from `u`" to "fewest
+edges". A path through `u` is a pair of entries from two different children, so before pouring a smaller map into a larger one, look up for
+every entry of the small map the complement in the large one. The usual trick for "add $\delta$ to every key" when the root moves up one
+edge is to store an offset with each map instead of rewriting the keys. IOI 2011 *Race* (VNOJ `lqdrace`: a path of total length exactly `K`
+with the fewest edges) is solved this way in `O(n log² n)`; [Centroid Decomposition](../../graphs/centroid-decomposition/) is the other standard route.
 
-- you really need add/remove over an Euler-tour walk order
-- and the maintained state is one active range, not one container per subtree
+### Small-To-Large On DSU Components
 
-## Implementation Notes
+The same argument works outside trees. When components of a [DSU](../dsu/) carry containers (a set of colors, a list of members, a map),
+unite by size **and** pour the smaller component's container into the larger one's: each element moves at most $\log_2 n$ times. This is
+the original "DSU" in the name: union by size is exactly "attach the smaller to the larger".
 
-- root the tree first
-- process nodes in postorder
-- if a child bag is larger than the current bag, swap pointers
-- merge the smaller bag into the larger bag
-- delete or discard merged-away child bags so one logical container survives per processed subtree
+### Segment Tree Merging
 
-## Common Failure Modes
+Instead of sets, give every vertex a dynamic segment tree over the colors and merge the trees of the children
+([Dynamic Segment Tree And Merging](../segment-tree-dynamic-merging/)). Merging two trees costs the size of their overlap, and the total is
+`O(n log C)`. It answers order-statistic questions (the `k`-th smallest color in a subtree) that a `set` cannot answer quickly.
 
-- forgetting that `std::swap(a, b)` is only cheap if the container's swap itself is cheap
-- using ordered maps when an ordinary frequency array or hash map would be the real intended route
-- trying to force this lane onto path queries
-- keeping all child bags alive after merge and accidentally blowing memory
-- calling the technique "online" even though the whole tree is solved in one rooted offline pass
+### The Offline Euler-Tour Route
 
-## Sources
+Distinct colors in a subtree is "distinct values in a range" of the Euler order. Sorted by right end, with a [Fenwick tree](../fenwick-tree/)
+holding a 1 at the last occurrence of each value, all ranges are answered in `O(n log n)` ([Offline Tricks](../offline-tricks/)). This works
+for distinct counts but not for "most frequent color"; small-to-large handles both.
 
-- reference: [USACO Guide - Small-To-Large Merging](https://usaco.guide/plat/merging)
-- reference: [OI Wiki - DSU on Tree](https://en.oi-wiki.org/graph/dsu-on-tree/)
-- compare point: [SOI Wiki - Smaller to Larger](https://soi.ch/wiki/smaller-to-larger/)
-- practice statement: [CSES - Distinct Colors](https://cses.fi/problemset/task/1139/)
+### Variant Chooser
 
-## Repo Routes
+| Situation | Tool | Section |
+| --- | --- | --- |
+| one subtree statistic, any mergeable container, $n \le 2 \cdot 10^5$ | merge version | [The Template](#the-template) |
+| counts with `O(1)` add/remove, $n$ up to $10^6$ | sack | [The Sack](#the-sack-keep-the-heavy-child) |
+| counts and the most frequent value | map + running maximum | [Frequency Maps](#frequency-maps-and-the-most-frequent-color) |
+| values per depth below `v` | long-path vectors or the sack | [Depth-Indexed](#depth-indexed-questions) |
+| pairs of vertices whose path has a property | maps of path values | [Maps Of Path Values](#maps-of-path-values) |
+| containers on merging components, not a tree | DSU + small-to-large | [DSU Components](#small-to-large-on-dsu-components) |
+| `k`-th smallest in a subtree | segment tree merging | [Segment Tree Merging](#segment-tree-merging) |
+| only distinct counts, offline | Euler order + Fenwick | [Offline Route](#the-offline-euler-tour-route) |
 
-- starter: [small-to-large-subtree-merge.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/small-to-large-subtree-merge.cpp)
-- hot sheet: [DSU On Tree hot sheet](../../../notebook/dsu-on-tree-hot-sheet/)
-- flagship note: [Distinct Colors](../../../practice/ladders/data-structures/dsu-on-tree/distinctcolors/)
-- compare point: [Tree DP](../../dp/tree-dp/)
-- compare point: [Euler Tour / Subtree Queries](../../graphs/euler-tour-subtree/)
-- compare point: [Mo's Algorithm](../mos-algorithm/)
+## Special Cases And Optimisations
+
+- **`n = 1`:** the loop runs once; the answer is `1`.
+- **Which containers swap in `O(1)`:** `std::set`, `std::map`, `unordered_*`, `vector`, `priority_queue`, `pbds` trees. A plain array
+  (`std::array`, a C array) swaps element by element; keep an index per vertex into a pool of containers instead.
+- **Hash containers:** `unordered_set` makes each move `O(1)` expected, so the total is `O(n log n)` expected; reserve sizes and use a
+  safe hash ([Hash Tables](../hash-tables-universal-perfect/)) when the tests may be adversarial.
+- **Freeing:** `set<int>().swap(bag[v])` returns the memory at once; `bag[v].clear()` does too for `set`, but not for `vector`, whose
+  capacity stays.
+- **The tie rule:** "swap when strictly smaller" and "swap when smaller or equal" are both correct; the proof uses only
+  $\min(|X|, |Y|)$.
+- **Heavy child of the sack:** must be chosen by subtree size. Choosing, for example, the first child keeps the answers correct but loses
+  the `O(n log n)` bound (on a "broom" every light subtree is large).
+
+## Connections And History
+
+- **Union by size** ([DSU](../dsu/)): the depth of a union-by-size forest is at most $\log_2 n$ by the same doubling argument; small-to-large
+  merging is that argument applied to the cost of copying.
+- **HLD** ([Heavy-Light Decomposition](../../graphs/hld/)) uses the same heavy child and the same "at most $\log_2 n$ light edges" lemma.
+- **Mo's algorithm** ([Mo's Algorithm](../mos-algorithm/)) also maintains one global count array with add/remove; the sack's order replaces
+  Mo's sorting of queries.
+- **Names.** "Small-to-large" describes the merge version; "DSU on tree" and "sack" were popularised on Codeforces by Arpa's tutorial
+  *Sack (dsu on tree)* (April 2016), which presents the heavy-child version. Chinese sources call it 树上启发式合并 ("heuristic merging on trees").
+- **Further reading:** OI Wiki *树上启发式合并* (Chinese) for more variants and problems.
+
+## Check Yourself
+
+1. On a star with `n − 1` leaves rooted at its center and all colors distinct, how many moves does the merge version make? And on a
+   complete binary tree of 7 vertices with distinct colors?
+
+<Hint title="Answer">
+Star: `n − 1` moves and no swap (each leaf pours one color). Binary tree of 7 (root 1, children 2 and 3, leaves 4 to 7): vertex 2 starts with
+one color, child 4 ties (no swap, 1 move), child 5 is smaller (1 move): 2 moves; the same at vertex 3; the root swaps in `bag[2]` (3 colors
+against 1), pours its old set (1) and `bag[3]` (3): 4 moves. Total 8.
+</Hint>
+
+2. **Find the bug.** A solution keeps the larger set by comparing **subtree sizes** `sz[u] < sz[v]` instead of set sizes. Is it still
+   correct, and still fast?
+
+<Hint title="Answer">
+Correct (the union does not depend on which variable keeps it) and still `O(n log² n)`. Here $|W|$ is the subtree size, so the poured set is the one with the smaller $W$, and its size is at most that $|W|$: charge the cost to that $W$ exactly as in the [proof](#each-color-moves-at-most-log-n-times).
+</Hint>
+
+3. **Is the invariant still valid?** In the sack, a light child does **not** clear itself, but the parent clears everything before adding
+   its own vertices again. Does it still work, and how fast?
+
+<Hint title="Answer">
+The answers are still correct if the parent re-adds its heavy child too, but then nothing is kept: each vertex is re-added at every ancestor, `O(n²)` on a path. The sack is fast only because the heavy child is kept and only light subtrees are re-added.
+</Hint>
+
+4. Why does the sack need the heavy child to be processed **last** among the children, and not first?
+
+<Hint title="Answer">
+Its counts must still be in the sack when the parent is reached. Every light child processed after it would start with a non-empty sack, and clearing that light child would have to leave the heavy child's counts untouched, which a global array cannot tell apart.
+</Hint>
+
+5. (Going Deeper) In the depth-indexed version, why is the longest child kept and not the largest?
+
+<Hint title="Answer">
+Pouring a depth vector costs its length, not its number of vertices. Keeping the longest makes every poured vector the end of a long path that is never poured again, so the total is `O(n)`.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) For each vertex, the number of distinct colors in its subtree, $n = 2 \cdot 10^5$.
+   - (b) For each vertex, the size of its subtree.
+   - (c) For each vertex, the sum of the colors that appear most often in its subtree.
+   - (d) Queries "sum of values on the path from `a` to `b`" with value updates.
+   - (e) Count paths whose length is exactly `K`.
+   - (f) Edges are added and removed; after each change, how many components?
+
+<Hint title="Answer">
+(a) this page (merge version or sack). (b) not this page: plain [Tree DP](../../dp/tree-dp/). (c) this page, frequency maps (CF 600E). (d) not this page: [HLD](../../graphs/hld/). (e) [Centroid Decomposition](../../graphs/centroid-decomposition/) or maps of path values here. (f) not this page: [DSU Rollback](../dsu-rollback/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Distinct Colors', url: 'https://cses.fi/problemset/task/1139', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'USACO', name: 'Promotion Counting (2017 January, Platinum)', url: 'http://www.usaco.org/index.php?page=viewproblem2&cpid=696', note: 'for each cow, how many in its subtree are more proficient: merge ordered sets and count with order statistics (The Template, with a pbds tree)' },
+		{ judge: 'VNOJ', name: 'colquery', url: 'https://oj.vnoi.info/problem/colquery', note: 'listed in the VNOI Wiki DSU article; per-component containers merged small-to-large (Small-To-Large On DSU Components)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '208E - Blood Cousins', url: 'https://codeforces.com/problemset/problem/208/E', rating: 2100, note: 'vertices at depth d below the p-th ancestor (Depth-Indexed Questions)' },
+		{ judge: 'Codeforces', name: '570D - Tree Requests', url: 'https://codeforces.com/problemset/problem/570/D', rating: 2200, note: 'letters at one depth of a subtree, can they form a palindrome: a parity mask per depth (Depth-Indexed Questions)' },
+		{ judge: 'Codeforces', name: '600E - Lomsat gelral', url: 'https://codeforces.com/problemset/problem/600/E', rating: 2300, note: 'sum of the most frequent colors in every subtree (Frequency Maps)' },
+		{ judge: 'Codeforces', name: '1009F - Dominant Indices', url: 'https://codeforces.com/problemset/problem/1009/F', rating: 2300, note: 'the depth with the most vertices in every subtree (Depth-Indexed Questions, long paths)' },
+		{ judge: 'Codeforces', name: '246E - Blood Cousins Return', url: 'https://codeforces.com/problemset/problem/246/E', rating: 2400, note: 'distinct names at depth k below v: a set per depth (Depth-Indexed Questions)' },
+		{ judge: 'Codeforces', name: '375D - Tree and Queries', url: 'https://codeforces.com/problemset/problem/375/D', rating: 2400, note: 'colors appearing at least k times in a subtree: counts of counts in the sack (The Sack)' },
+		{ judge: 'Codeforces', name: '1709E - XOR Tree', url: 'https://codeforces.com/problemset/problem/1709/E', rating: 2400, note: 'sets of path xors merged small-to-large, cleared when a vertex is changed (Maps Of Path Values)' },
+		{ judge: 'VNOJ', name: 'lqdrace', url: 'https://oj.vnoi.info/problem/lqdrace', note: 'IOI 2011 Race: a path of length exactly K with the fewest edges (Maps Of Path Values)', verified: false },
+		{ judge: 'Codeforces', name: "741D - Arpa's letter-marked tree and Mehrdad's Dokhtar-kosh paths", url: 'https://codeforces.com/problemset/problem/741/D', rating: 2900, note: 'longest palindromic-permutation path in every subtree: the sack over xor masks (The Sack, Maps Of Path Values)' },
+	]}
+/>
+
+For *Lomsat gelral*:
+
+<Hint n={1}>
+Keep, with every map, the largest count `best` and the sum `sum` of the colors whose count equals `best`. Pouring one entry `(c, k)` raises the count of `c` to `x`; if `x > best`, reset `best = x`, `sum = c`; if `x == best`, add `c`.
+</Hint>
+
+<Hint n={2}>
+The answer of `u` is `sum` of the kept map after all pours. Use `long long`: with $n \le 10^5$ and colors up to $n$, the sum can reach about $5 \cdot 10^9$.
+</Hint>
+
+For *Tree and Queries*:
+
+<Hint n={1}>
+Group the queries by vertex. In the sack keep `cnt[color]` and `atLeast[k]` = the number of colors with count at least `k`.
+</Hint>
+
+<Hint n={2}>
+Adding a vertex of color `c` raises `cnt[c]` to `x` and increments `atLeast[x]`; removing decrements `atLeast[x]` first. Answer the queries of `u` right after its answer line.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="DSU on tree: contest checklist">
+
+**Key takeaways:**
+
+- One container per vertex; children first; keep the **largest** (`swap`, `O(1)`), pour the smaller ones in.
+- Every move lands in a container standing for twice as many vertices: at most $n \log_2 n$ moves.
+- Record `ans[u]` as soon as `u` is finished.
+- The sack: one global count array, heavy child kept, light subtrees re-added and cleared: `O(n log n)`.
+
+**Recognition cues:** "for each vertex ... in its subtree", "distinct", "most frequent", "at least k times", "at depth d below v".
+
+**Core to know by heart:**
+
+```cpp
+for (int i = n - 1; i >= 0; --i) {                       // reverse BFS order
+    int u = order[i];
+    bag[u].insert(color[u]);
+    for (int v : adj[u]) if (v != parent[u]) {
+        if (bag[u].size() < bag[v].size()) swap(bag[u], bag[v]);
+        for (int c : bag[v]) bag[u].insert(c);
+        set<int>().swap(bag[v]);
+    }
+    ans[u] = bag[u].size();
+}
+```
+
+**Before submitting:**
+
+- the swap before the pour ([mistake 1](#common-mistakes)), a `swap` and not a copy ([mistake 2](#common-mistakes)), the old set poured after a swap ([mistake 3](#common-mistakes));
+- answers recorded when the vertex is finished ([mistake 4](#common-mistakes)); no recursion ([mistake 5](#common-mistakes)); no array indexed by raw colors ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 2 \cdot 10^5$ → merge version with `set`; $n \le 10^6$ → the sack; $n \le 5000$ → the brute force is enough.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand; the brute force and its cost on a path.
+2. (10 min) "The parent can reuse the children's sets": students merge the worked example on the board, first without the swap (count moves), then with it.
+3. (10 min) Run the player on the worked example and on a path (exercise 3).
+4. (10 min) The proof: the bag invariant, then the charging argument with $W$; the counterexample table.
+5. (10 min) Code the template, inject mistake 3, run the kit.
+
+**Homework:** CSES Distinct Colors, USACO Promotion Counting.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) The sack: heavy-first preorder, the invariant, the light-edge bound; the sack player on a star and a path.
+7. (10 min) Frequency maps: Lomsat gelral hints together.
+8. (15 min) Depth-indexed questions or maps of path values, by the class's level.
+
+**Homework:** Lomsat gelral, Tree and Queries; strong students try Dominant Indices or IOI Race.
+
+**Board example:** the worked tree with the sets written next to each vertex, crossed out when poured; a second color for moves.
+
+**Questions to ask:** "Which set does the parent keep, and why is the swap free?" "When exactly can we read `ans[u]`?" "Why can a color not move 20 times when $n = 2 \cdot 10^5$?"
+
+**Typical mistakes:** Common Mistakes 1 and 4 (the most frequent), 3 after students add the swap, 6 when they move to the sack.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- Arpa, [*Sack (dsu on tree)*](https://codeforces.com/blog/entry/44351), Codeforces blog, April 2016 (the heavy-child version and a problem list).
+- [USACO Guide: Small-To-Large Merging](https://usaco.guide/plat/merging) (the merge version, Promotion Counting, Lomsat gelral).
+- [SOI Wiki: Smaller to Larger (DSU on trees)](https://soi.ch/wiki/smaller-to-larger/) (the doubling argument step by step).
+- [CSES: Distinct Colors](https://cses.fi/problemset/task/1139) (statement and limits).
+- Going Deeper reading: [OI Wiki: 树上启发式合并](https://oi-wiki.org/graph/dsu-on-tree/) (Chinese).
+
+**Repo anchors:**
+
+- Templates: [small-to-large-subtree-merge.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/small-to-large-subtree-merge.cpp), [dsu-on-tree-sack.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/dsu-on-tree-sack.cpp) (each with a `.test.cpp`)
+- Notes: [Distinct Colors](../../../practice/ladders/data-structures/dsu-on-tree/distinctcolors/), [DSU On Tree ladder](../../../practice/ladders/data-structures/dsu-on-tree/)
+- [DSU On Tree hot sheet](../../../notebook/dsu-on-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [HLD](../../graphs/hld/) for path questions with the same heavy children, [Centroid Decomposition](../../graphs/centroid-decomposition/) for counting paths, and [DSU Rollback](../dsu-rollback/) when edges come and go over time.

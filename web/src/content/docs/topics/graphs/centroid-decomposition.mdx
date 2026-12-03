@@ -1,384 +1,624 @@
 ---
 title: "Centroid Decomposition"
-description: "Centroid decomposition: split a tree around balanced centroids so every path query is handled at O(log n) levels of recursion."
+description: "Remove a centroid (a vertex whose removal leaves pieces of at most half the size), then repeat in every piece: every vertex lies in O(log n) pieces, every path passes through exactly one piece's centroid, and the centroid tree answers path counting and nearest-marked-vertex queries in O(log n) levels."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 95
 prerequisites:
   - topics/graphs/trees
 related:
-  - topics/graphs/euler-tour-subtree
+  - topics/graphs/bfs-dfs
+  - topics/graphs/lca
   - topics/graphs/hld
+  - topics/graphs/virtual-tree
+  - topics/graphs/euler-tour-subtree
   - topics/dp/tree-dp
+  - topics/data-structures/dsu-on-tree
   - topics/data-structures/offline-tricks
+  - topics/foundations/recurrences-master-theorem
   - topics/advanced/algorithm-engineering
+templates:
+  - templates/graphs/centroid-decomposition.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed: the old intro (split around a balanced pivot, contrast with subtree flattening and HLD, static tree) is in the intro, Use when and Do not use when; the old cues and anti-cues are Use when / Do not use when; notation (centroid, sub, cd_parent, cd_depth, anc, dist) is Key terms and the template's level / cpar / anc / dist; the five old invariants (a centroid exists, pieces halve, the centroid tree is not the original tree, O(log n) centroid ancestors, every path is caught at one level) are proved in Why It Works; the old variant chooser is Do not use when + Variant Chooser; old worked examples (finding one centroid by walking, Ciel the Commander, nearest red node, counting paths through one centroid) are the worked example, the motivating problem and two variants; the pseudocode skeleton is replaced by the tested template; implementation notes (removed[] instead of erasing edges, iterative helpers, distances stored during the build, ancestor order, recursion depth) are in the template notes, Common Mistakes and Special Cases (the ancestor order changed from nearest-first to level order, anc[v][0] = top centroid, and the page says so); the old practice archetypes are in the ladder; references kept (USACO Guide, OI Wiki labelled as Chinese-origin, CSES) plus VNOI Wiki and CPH. Template rewritten 1-based and fully iterative (todo stack, BFS per component, walk into the >half piece), with centroid-decomposition.test.cpp (1500 relabelled random trees checked by definition: pieces <= half, levels <= floor(log2 n), anc/cpar/dist consistent, plus a 2*10^5 path with 18 levels). Ciel solution now uses the template (letters = level). Figure plan: overview yes (tree-ops frame: final letters + centroid tree panel), step figures 4 (sizes from 1, walk 1 -> 2, centroid 3 with pieces 4/6/2, component of 4 and its centroid 6), counterexample yes (Matrix: entry vertex vs centroid on a path of 10), visualizer yes (viz/centroid-decomposition/centroid.ts on the tree-ops engine, base 1, the template's own lines, todo stack and centroid tree panels, random relabelled trees). Kit: cielthecommander (brute = slow centroid search O(size^2) per component, checker for any valid plan, 6 edge cases, 3 max shapes); injected '2 * sz[v] > n' (whole tree instead of the component) was caught only by edge case 4 (path of 63/64, letters past Z), not by small seeds. VNOJ: coci1920_r3_lampice (from the VNOI Wiki centroid article, verified: false). Open questions: glossary entries for trọng tâm (centroid), phân tách trọng tâm (centroid decomposition), cây trọng tâm (centroid tree) follow the VNOI Wiki article; difficulty set to advanced."
 ---
 
-Centroid decomposition is the first tree technique that says:
+import TreeOpsFrame from '~/components/viz/engines/tree-ops/TreeOpsFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import CentroidViz from '~/components/viz/centroid-decomposition/CentroidViz.svelte';
+import { cdPageDef, cdFrames, entryVsCentroidMatrix } from '~/components/viz/centroid-decomposition/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-stop treating the whole tree as one object;
-split it around one balanced pivot,
-solve the contribution that passes through that pivot,
-then recurse on the remaining components.
-```
+export const cf = cdFrames();
 
-It also sits naturally next to [Trees](../trees/), [Euler Tour / Subtree Queries](../euler-tour-subtree/), and [Heavy-Light Decomposition](../hld/):
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- subtree flattening handles one rooted subtree
-- HLD handles online path aggregates
-- centroid decomposition handles many tree-path problems whose clean split is “through one pivot or not”
-
-It is also the standard route for many “nearest marked node”, “count paths with property `P`”, and “label nodes by balanced recursive layers” problems on a **static** tree.
+A **centroid** is a vertex whose removal leaves pieces of at most half the tree. Remove one, then do the same in every
+piece: after at most $\lfloor \log_2 n \rfloor + 1$ rounds nothing is left. This is divide and conquer on a tree. Every path
+is cut at exactly one of the removed vertices, so a problem about **all paths** becomes, for each centroid, a problem about
+paths **through one fixed vertex**, and every vertex is touched only $O(\log n)$ times.
 
 ## At A Glance
 
-- **Use when:** the tree is static and the clean divide-and-conquer split is “paths through one balanced center” versus “paths entirely inside one child component”
-- **Core worldview:** repeatedly remove one centroid so every remaining component has size at most half
-- **Main tools:** subtree sizes, centroid finding, centroid tree, per-node centroid ancestors, per-centroid aggregates
-- **Typical complexity:** build `O(n log n)`; many standard updates/queries become `O(log n)` or `O(log^2 n)`
-- **Main trap:** reaching for centroid decomposition when the real problem is only subtree flattening, path range queries, or ordinary tree DP
+- **Use when:** a static tree and a question about **all paths** or **all pairs** of vertices ("count the paths of length `k`", "the longest path whose labels form a palindrome", "how many pairs are at distance at most `d`"); or many queries "the nearest marked vertex to `v`" while vertices get marked; or the statement asks to **label** vertices so that equal labels are separated by a better one (ranks, levels). Statement phrases: "every pair of cities", "the number of paths with …", "closest painted vertex", "a higher-ranked officer on the path between them".
+- **Do not use when:**
+  - the question is about one rooted subtree at a time: an Euler tour interval is enough ([Euler Tour / Subtree Queries](../euler-tour-subtree/));
+  - path sums or maxima with **value updates**: the path is cut into chains instead ([Heavy-Light Decomposition](../hld/));
+  - one value per vertex built from its children once (sizes, longest path down): a plain [Tree DP](../../dp/tree-dp/);
+  - many subtree questions about colours or frequencies: small-to-large merging ([DSU On Tree](../../data-structures/dsu-on-tree/));
+  - the tree changes (edges cut and linked online): the decomposition goes stale ([Link-Cut Tree](../link-cut-tree/));
+  - only one centroid is wanted: the walk of the [template](#the-template) alone, in `O(n)`.
+- **Key idea:** count sizes in the current piece, walk from any vertex into the neighbouring piece that holds more than half until there is none: that vertex is a centroid. Remove it, give it the next level, and repeat in each remaining piece.
+- **Complexity:** `O(n log n)` time and memory for the decomposition with distances to every centroid ancestor; the work done at each centroid is multiplied by at most $\lfloor \log_2 n \rfloor + 1$ levels ([numbers](#how-far-it-scales)).
+- **Template:** [centroid-decomposition.cpp](#the-template), stress-tested: vertices `1..n` (adjacency of size `n + 1`, edges read directly), no recursion; `level[v]`, centroid parent `cpar[v]` (0 at the top), `anc[v][i]` the centroid ancestor at level `i` and `dist[v][i]` the tree distance to it.
+- **Main trap:** comparing a piece with half of the **whole tree** instead of half of the **current component**, which loses the balance ([Common Mistakes](#common-mistakes)); and treating the centroid tree as the original tree.
+- **After this page you can:**
+  1. find a centroid by the walk and prove it exists;
+  2. build the centroid decomposition and prove that it has at most $\lfloor \log_2 n \rfloor + 1$ levels;
+  3. prove that every path passes through the first centroid that separates its ends, and solve Ciel the Commander with it;
+  4. (Going Deeper) answer nearest-marked-vertex queries with the `anc` / `dist` lists, count paths through each centroid without double counting, and choose between this page, HLD and DSU on tree.
 
-Strong contest signals:
+## Before You Start
 
-- “find the nearest special/painted node on a static tree under many updates”
-- “count or optimize paths with a condition on length / xor / weight”
-- “recursively label or partition the tree by balanced centers”
-- “each node only needs to interact with `O(log n)` structural ancestors after preprocessing”
+- **Rooting and sizes** ([Trees](../trees/)): a BFS from any vertex lists every parent before its children; walking that order backwards adds each subtree size into its parent.
+- **A wall in a BFS** ([BFS And DFS](../bfs-dfs/)): skipping vertices marked `removed` explores exactly the connected piece that contains the start.
+- **Unique paths** ([Trees](../trees/#one-path-between-any-two-vertices)): between two vertices of a tree there is exactly one simple path; removing a vertex of that path separates its ends.
+- **Halving** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): a size that at least halves each round reaches 1 after at most $\lfloor \log_2 n \rfloor$ rounds; levels of total work `n` each give `O(n log n)`.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- subtree-only query -> [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- online path max/sum/min with segment-tree-style aggregation -> [Heavy-Light Decomposition](../hld/)
-- one fixed rooted DP where child states merge once -> [Tree DP](../../dp/tree-dp/)
-- the tree changes online by link/cut -> this page is too static
-- you only need one centroid, not the whole decomposition -> stay in [Trees](../trees/)
+1. In the tree with edges `1–2`, `2–3`, `2–4`, `4–5`, rooted at 1, what are the subtree sizes?
+2. Remove vertex 2 from that tree. Which pieces are left, and how big are they?
+3. A component has 1000 vertices and each round keeps at most half. After how many rounds is a piece at most 1 vertex?
 
-## Prerequisites
+<Hint title="Answers">
+1. `sz[5] = 1`, `sz[4] = 2`, `sz[3] = 1`, `sz[2] = 4`, `sz[1] = 5` ([Trees](../trees/)).
+2. `{1}`, `{3}`, `{4, 5}`: sizes 1, 1, 2, all at most half of 5, so 2 is a centroid.
+3. 1000 → 500 → 250 → 125 → 62 → 31 → 15 → 7 → 3 → 1: 9 rounds, and $\lfloor \log_2 1000 \rfloor = 9$ ([Recurrences](../../foundations/recurrences-master-theorem/)).
+</Hint>
 
-- [Trees](../trees/)
+**Key terms**
 
-Helpful neighboring topics:
+- **component (piece):** a connected part of the tree that is left after some vertices have been removed.
+- **centroid:** a vertex of a component of `m` vertices whose removal leaves pieces of at most $\lfloor m/2 \rfloor$ vertices each. Every tree has one or two (two only when they are adjacent and both sides have exactly `m/2`).
+- **centroid decomposition:** remove a centroid, then decompose every remaining piece the same way, until nothing is left.
+- **centroid tree:** the tree of that recursion: the centroid of a piece is the parent of the centroids of its sub-pieces. Its edges are **not** tree edges.
+- **level:** the depth of a vertex in the centroid tree (0 for the first centroid); a vertex of level `i` was removed in round `i`.
+- **centroid ancestors:** the centroids whose component contained `v`: one per level from 0 to `level[v]`, ending with `v` itself.
+- **walk to the centroid:** from any vertex, move into the neighbouring piece that holds more than half of the component until none does.
 
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/) for one lighter tree-reduction neighbor
-- [Heavy-Light Decomposition](../hld/) for the main “path queries, but different family” compare point
-- [Tree DP](../../dp/tree-dp/)
-- [Offline Tricks](../../data-structures/offline-tricks/)
-- [Algorithm Engineering](../../advanced/algorithm-engineering/) once constants and memory layout start to matter
+## Motivating Problem: Ciel the Commander
 
-## Problem Model And Notation
+> Tree Land has `n` cities joined by `n − 1` roads into a tree. Give every city an officer of rank `A` (highest) to `Z` (lowest) so
+> that whenever two distinct cities have the same rank, the simple path between them contains a city of a **higher** rank.
+> Print the `n` ranks (any valid plan), or `Impossible!` if there is none. Limits: $2 \le n \le 10^5$.
 
-Let `T` be a tree with `n` nodes.
+This is Codeforces [321C - Ciel the Commander](https://codeforces.com/problemset/problem/321/C) (time limit 1 s, 256 MB; any valid plan is accepted).
 
-A **centroid** of a component `C` is a node `c` such that, after removing `c`, every remaining component has size at most:
+**Input:** `n`, then `n − 1` lines `a b`. **Output:** `n` letters separated by spaces, the rank of city `1 … n`.
 
-$$
-\left\lfloor \frac{|C|}{2} \right\rfloor.
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`1 2`<br />`1 3`<br />`1 4` | `A B B B` |
 
-Centroid decomposition recursively does:
+By hand: city 1 is joined to the three others. Give it `A` and the others `B`. Any two `B` cities, say 2 and 3, are joined by the path
+`2 – 1 – 3`, and city 1 has the higher rank `A`. A second sample, a path of 10 cities, has the official answer `D C B A D C B D C D`;
+our solution prints another valid plan, `D C B C A D C B C D`.
 
-1. find a centroid `c` of the current component
-2. make `c` one node in the **centroid tree**
-3. remove `c`
-4. recurse on every remaining component
+## From Brute Force To The Idea
 
-We will use:
+### Brute Force: Any Vertex As The Pivot
 
-- `sub[u]`: subtree size inside the current rooted component walk
-- `cd_parent[u]`: parent of `u` in the centroid tree
-- `cd_depth[u]`: depth of `u` in the centroid tree
-- `anc[u]`: centroid ancestors of original node `u`
-- `dist[u][k]`: distance from `u` to its `k`-th centroid ancestor
+A natural plan: give some vertex `x` the rank `A`. Now any two cities in **different** pieces of `x` are fine, because their path
+passes through `x`. Inside each piece the same problem remains, one rank lower. So pick a vertex of each piece, give it `B`, and so on.
+This recursion is always correct, but it can be far too deep: on a path `1 – 2 – … – n`, taking the first vertex each time leaves a
+piece of `n − 1`, then `n − 2`, …, so it needs `n` ranks. With 26 letters it fails at `n = 27`, and its work, one BFS per round,
+is $n + (n-1) + \dots + 1 \approx n^2/2$ vertex visits.
 
-The decomposition is over a **static** tree. The centroid tree is an auxiliary structure, not the original tree.
+### The Idea: Always Remove A Centroid
 
-## From Brute Force To The Right Idea
+The depth of the recursion is the only problem, and it disappears if every round **at least halves** the pieces. A centroid does
+exactly that: after removing it every piece has at most half the vertices of its component. Starting from $n \le 10^5$, the sizes go
+$10^5, 5 \cdot 10^4, \dots$ and reach 1 after at most 16 halvings, so at most 17 levels, 17 letters `A … Q`. A centroid always exists, and the
+walk finds it in `O(m)` for a component of `m` vertices:
 
-### Brute Force
+1. BFS from any vertex `e` of the component and count `sz[v]`, the vertices that hang below `v` (in that BFS) plus `v`.
+2. Start at `c = e`. If a child `v` of `c` has `2·sz[v] > m`, the centroid must be inside that piece (any vertex outside leaves it whole), so move to `v`.
+3. When no child is larger than half, `c` is a centroid: its child pieces are small by the stop rule, and the piece above it is small because we only entered `c` when `sz[c] > m/2`.
 
-Many centroid problems sound like this:
+<TreeOpsFrame def={cdPageDef} step="last" lang="en" caption={false} />
 
-- update one marked node, then query the closest marked node to `u`
-- count all paths whose length equals `k`
-- assign balanced recursive labels to the whole tree
+What to notice: the worked-example tree after the whole decomposition. Each vertex carries its letter (its level); the panel on the right is the centroid tree, whose edges are not tree edges (3 is the parent of 6, but 3 and 6 are not adjacent). Four levels for 13 vertices, and $\lfloor \log_2 13 \rfloor + 1 = 4$.
 
-The naive instinct is often:
+### How Far It Scales
 
-- rerun BFS / DFS from each query node
-- enumerate too many path pairs
-- or root the tree in one way and hope ordinary subtree logic is enough
+- **One level:** the components of one level are disjoint, so their BFS passes visit each vertex at most twice (one BFS to count sizes, one from the centroid for distances) and read each adjacency entry at most twice: about $2 \cdot 3n$ steps per level.
+- **Levels:** at most $\lfloor \log_2 n \rfloor + 1$: 17 for $n = 10^5$, 18 for $n = 2 \cdot 10^5$. In total about $6n \cdot 17 \approx 10^7$ steps at $n = 10^5$.
+- **Memory:** `anc` and `dist` hold one entry per (vertex, level): at most $2 \cdot n \cdot 17 \cdot 4$ bytes = 13.6 MB, plus 4.8 MB of `vector` headers; the adjacency lists (6.4 MB, kept twice: the input and the copy in the struct) and six `int` arrays and one `char` array of `n + 1` (2.5 MB) bring it to about **27 MB**, against 256 MB. Ciel alone needs only `level`.
+- **Recursion:** none. The helpers are BFS passes and the components wait on an explicit `todo` stack; a recursive size DFS on a path of $10^5$ vertices keeps that many calls pending ([mistake 3](#common-mistakes)).
 
-That usually fails because the hard object is not one subtree.
+The table counts vertex visits of the BFS passes: the brute force on a path ($n^2/2$) against centroids ($n \cdot (\lfloor \log_2 n \rfloor + 1)$).
 
-It is the set of **all simple paths** in the current component.
+| `n` | any pivot | in 1 s? | centroid | in 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 10⁴ | yes |
+| 10⁴ | 5·10⁷ | yes | 1.4·10⁵ | yes |
+| 10⁵ | 5·10⁹ | no | 1.7·10⁶ | yes |
+| 10⁶ | 5·10¹¹ | no | 2·10⁷ | yes |
 
-### The First Right Question
+## Worked Example, Step By Step
 
-For a component `C`, ask:
+The tree has 13 vertices `1..13` with edges `1–2`, `2–3`, `3–4`, `4–5`, `4–6`, `6–7`, `6–8`, `3–9`, `9–10`, `1–11`, `8–12`, `2–13`. It is drawn
+rooted at 1 only to place the vertices; the decomposition starts its first BFS at vertex 1. The template's run has 25 steps: the start,
+7 size counts, 3 moves of the walk, 13 removed centroids and the end.
 
-```text
-can I solve the contribution of all paths that pass through one chosen node,
-then recurse on paths that do not?
+### Step 1: Sizes Of The Whole Tree
+
+<TreeOpsFrame def={cdPageDef} step={cf.sizes0} lang="en" />
+
+What to notice: `m = 13`, so a piece may hold at most $\lfloor 13/2 \rfloor = 6$ vertices. From vertex 1, the piece below 2 has `sz[2] = 11 > 6`: vertex 1 is not a centroid.
+
+### Step 2: Walk Into The Heavy Piece
+
+<TreeOpsFrame def={cdPageDef} step={cf.walk1} lang="en" />
+
+What to notice: the walk moves to 2. Below 2 the piece of 3 still has `sz[3] = 9 > 6`, so the walk moves on to 3; there it stops, because `sz[4] = 6` and `sz[9] = 2` are at most 6.
+
+### Step 3: The First Centroid
+
+<TreeOpsFrame def={cdPageDef} step={cf.found0} lang="en" />
+
+What to notice: removing 3 leaves pieces of 4 (`1, 2, 11, 13`, the part above it: 13 − 9), 6 and 2 vertices. Vertex 3 gets level 0, the letter `A`, and the stack receives one entry vertex per piece: 2, 4 and 9.
+
+### Step 4: The Next Component Starts Over
+
+<TreeOpsFrame def={cdPageDef} step={cf.sizes4} lang="en" />
+
+What to notice: the stack is last-in first-out, so the piece of 9 (letters `B`, `C`) was finished first. Now the piece entered at 4 has `m = 6` vertices, and its sizes are counted **again**, from 4: the old sizes from vertex 1 belong to another component.
+
+### Step 5: Its Centroid
+
+<TreeOpsFrame def={cdPageDef} step={cf.found6} lang="en" />
+
+What to notice: `sz[6] = 4 > 3`, so the walk moves from 4 to 6, which leaves pieces of 2, 1 and 2. Vertex 6 gets level 1 (`B`), one below its centroid parent 3. The [overview figure](#the-idea-always-remove-a-centroid) shows the end: `C B A C D B C C B C D D C` for vertices 1 to 13.
+
+## Guided Exercise
+
+The player runs the template's own lines on the example. The stack panel shows `todo`, the right panel the centroid tree built so far.
+Random builds a random tree with shuffled ids; you can also type a parent array or edges.
+
+<CentroidViz client:visible lang="en" />
+
+1. Before stepping, compute `sz[v]` from vertex 1 for every vertex and predict the first centroid. Check with step 1.
+2. After 3 is removed, the stack holds 2, 4, 9 (top on the right). Which component is decomposed next, and what are its two letters?
+3. Predict the letter of vertex 12 and its centroid ancestors from the top. How far is 12 from each of them in the original tree?
+4. Press Random a few times. Count the levels and compare them with $\lfloor \log_2 n \rfloor + 1$.
+
+<Hint title="Check 1">
+`sz`: 1:13, 2:11, 3:9, 4:6, 6:4, 8:2, 9:2, 13:1, 11:1, and 1 for every leaf. The walk goes 1 → 2 → 3, and 3 is the first centroid.
+</Hint>
+
+<Hint title="Check 2">
+The top entry, 9: the piece `{9, 10}`. Its sizes from 9 are 2 and 1; 1 is not more than half of 2, so 9 is its centroid (`B`) and 10 gets `C`.
+</Hint>
+
+<Hint title="Check 3">
+12 has letter `D` (level 3). Its centroid ancestors are 3, 6, 8, 12 (levels 0 to 3), at tree distances 4, 2, 1, 0: these are `anc[12]` and `dist[12]` of the template.
+</Hint>
+
+<Hint title="Check 4">
+The number of levels never exceeds $\lfloor \log_2 n \rfloor + 1$; a path of 8 or more vertices or a long caterpillar comes closest.
+</Hint>
+
+## Why It Works
+
+### A Centroid Exists, And The Walk Finds It
+
+Let the component have `m` vertices, BFS from `e`. **Invariant:** when the walk is at `c`, the part of the component above `c`
+(everything outside `c`'s subtree) has fewer than `m/2` vertices. At the start it is empty. The walk moves from `c` to a child `v` only when
+`sz[v] > m/2`; then the part above `v` has `m − sz[v] < m/2` vertices. Each move goes one level down, so the walk stops. At the stop,
+every child piece has `2·sz[v] ≤ m`, that is at most $\lfloor m/2 \rfloor$, and the piece above has fewer than `m/2`: `c` is a centroid
+(VNOI Wiki gives the same proof with a recursive `findCentroid`).
+
+### At Most ⌊log₂ n⌋ + 1 Levels
+
+By induction, a component of level `i` has at most $\lfloor n / 2^i \rfloor$ vertices: true for the whole tree, and a piece left by a
+centroid of a component of `m` vertices has at most $\lfloor m/2 \rfloor$. A component is never empty, so $n / 2^i \ge 1$ and
+$i \le \lfloor \log_2 n \rfloor$. The components of one level are disjoint, so a level costs `O(n)` and the whole build `O(n log n)`; each vertex
+belongs to one component per level up to its own, which bounds `anc[v]` and `dist[v]` by $\lfloor \log_2 n \rfloor + 1$ entries.
+
+### Every Path Meets The Highest Centroid On It
+
+Take two vertices `x ≠ y` and the first removed vertex `c` (smallest level) of the path between them. Before round `level[c]` the whole
+path is intact, so it lies inside one component, and that component's centroid is `c`, the first vertex of the path to be removed. In other words:
+**the path `x – y` lies inside the component of `c` and passes through `c`; every other vertex of the path has a larger level.**
+After `c` is removed, `x` and `y` (if neither is `c`) are in different pieces and are never in one component again.
+This is why "process the paths through `c`, then recurse into the pieces" counts every path exactly once ([Variants](#count-paths-through-each-centroid)).
+
+**Ciel the Commander.** Give every vertex the letter of its level. If `x ≠ y` have the same level, the first removed vertex `c` of their path
+is neither of them (otherwise the other one would be in `c`'s component, so it would have a larger level), and `c` has a smaller level, a
+higher rank, on the path. With at most 17 levels for $n \le 10^5$ the plan always fits in 26 letters, so `Impossible!` is never printed.
+
+### Counterexample: Removing Any Vertex Instead Of A Centroid
+
+<Matrix {...entryVsCentroidMatrix('en')} />
+
+What to notice: the plan with any pivot is still **valid** (the proof above never used balance), but on a path of 10 it takes every
+level `A … J`. On a path of 27 vertices it needs 27 letters, one more than the alphabet, although centroids need only 5. Balance is what
+bounds the number of levels.
+
+## Implementation
+
+### The Template
+
+The template takes an undirected adjacency list (vertices `1..n`), decomposes the whole tree in the constructor, and keeps for each
+vertex its level, its centroid parent and the distances to all its centroid ancestors. It is checked by definition on 1500 random trees
+with shuffled ids (every piece at most half, levels at most $\lfloor \log_2 n \rfloor$, `anc` / `cpar` / `dist` consistent with BFS) and
+on a path of $2 \cdot 10^5$ vertices (`templates/graphs/centroid-decomposition.test.cpp`).
+
+<CodeFromFile path="templates/graphs/centroid-decomposition.cpp" mark="37-48,53-66,68-79" />
+
+- **Lines 37–48:** the rounds. `todo` holds (a vertex of a waiting component, its parent centroid); each round finds the centroid `c`, sets `cpar[c]` and `level[c]`, runs a BFS from `c` to append `c` and the distance to every vertex of its component, marks `c` removed, and pushes one neighbour per remaining piece.
+- **Lines 53–66:** a BFS that treats removed vertices as walls; it fills `order` (the component), `from` (its BFS parent) and `d` (the distance from the start). Vertex 0 is never a vertex, so `from[s] = 0` means "no parent".
+- **Lines 68–79:** `find_centroid`: sizes by walking `order` backwards, then the walk into a piece with `2·sz[v] > total`. `total` is the size of **this** component.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/centroid-decomposition/cielthecommander.cpp" mark="84-92" />
+
+- The struct (lines 20–76) is the template's, unchanged.
+- **Lines 84–92:** cities keep their numbers `1..n` (adjacency of size `n + 1`); the letter of city `v` is `'A' + level[v]`. With at most 17 levels the plan is always valid, so the program never prints `Impossible!`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny test. Mistakes of the variants (path counting, nearest marked vertex) are next to those variants in [Going Deeper](#going-deeper).
+
+**1. Half of the whole tree instead of half of the component.**
+
+```cpp
+if (v != from[c] && !removed[v] && 2 * sz[v] > n) next = v;   // WRONG: n, not total
 ```
 
-If yes, we want that chosen node to keep the recursion balanced.
+After the first round no piece has more than `n/2` vertices, so the walk never moves again and every later "centroid" is just the entry
+vertex: the any-pivot recursion of the [counterexample](#counterexample-removing-any-vertex-instead-of-a-centroid). Test: a path of 64 vertices needs
+letters past `Z`. The kit's edge case 4 caught this; random trees of at most 10 vertices did not (10 letters are still valid). Fix: compare with the component's `total`.
 
-That is exactly what the centroid gives.
+**2. Forgetting the wall.** A BFS or a walk that does not skip `removed[v]` crosses an earlier centroid and counts vertices of other
+components; the "centroid" can then be a removed vertex, and the stack never empties. Test: sample 1 (`4` / `1 2` / `1 3` / `1 4`): after 1 is
+removed, the BFS from 2 walks back through 1. Fix: every loop over `adj` in the decomposition checks `!removed[v]`.
 
-### Why Balance Matters
+**3. Recursion on a deep tree.** The common textbook form counts sizes with a recursive `dfs(u, p)`. On a path of $10^5$ vertices the first call
+keeps $10^5$ frames pending, which overflows the stack on many judges (Codeforces has a large stack, most school judges do not). Test: the kit's
+max path. Fix: BFS order and a backward pass, as the template does.
 
-If every recursive split could leave a component of size `n - 1`, the decomposition would be useless.
+**4. Centroid-tree levels as tree distances.** The centroid tree is not the original tree: `level[v] − i` is **not** the distance from `v` to
+its centroid ancestor `anc[v][i]`. Test: in the example, vertex 12 has level 3 and its level-0 ancestor 3; the level difference is 3, but the
+tree distance is 4 (`12 – 8 – 6 – 4 – 3`). Fix: use `dist[v][i]`, measured by the BFS from each centroid.
 
-But with a centroid, every child component has size at most half.
+## Generate Tests And Compare
 
-So one node belongs to only:
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to centroid decomposition.
 
-$$
-O(\log n)
-$$
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Ciel the Commander (motivating) | slow centroid search: try every vertex of every component; a checker accepts any valid plan | 6 |
 
-recursive components.
+<CodeFromFile path="solutions/graphs/centroid-decomposition/cielthecommander.gen.cpp" mark="7-12" />
 
-That is the structural reason centroid decomposition works.
+The marked lines are the edge list: the two samples (a star, a path of 10), `n = 2`, a path of 63 and of 64 vertices (6 and 7 levels; a
+lost balance shows up as letters past `Z`), a complete binary tree of 127 vertices, and a "broom" (a long path ending in a star). Small trees have
+`n ≤ 10` in random shapes with shuffled ids. Max tests have $n = 10^5$: a path (17 levels), a random tree, a caterpillar.
 
-## Core Invariants And Why They Work
+The answer is not unique, so the kit has a checker. It tests the rule directly in `O(26 n)`: for each letter `c`, among the vertices with letter `c`
+or lower, no connected piece may contain two vertices of letter `c`.
 
-## 1. Every Tree Component Has A Centroid
+<CodeFromFile path="solutions/graphs/centroid-decomposition/cielthecommander.check.cpp" />
 
-This is the same fact behind [Finding a Centroid](https://cses.fi/problemset/task/2079).
+Run it: `bash ../../../scripts/stress.sh cielthecommander 500` in `solutions/graphs/centroid-decomposition` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/centroid-decomposition --max 3` from the repo root.
 
-One practical proof idea is the “walk into the too-large side” rule:
+**What the kit caught.** With bugs injected on purpose: half of `n` instead of half of `total` ([mistake 1](#common-mistakes)) passed all 100
+small seeds and failed on edge case 4 (the path of 64: the checker rejected a token past `Z`); the template test catches it at once (a piece larger than half).
 
-- root the component anywhere
-- if some adjacent side has size `> total / 2`, move there
-- this walk cannot continue forever
-- when it stops, the current node is a centroid
+**When a centroid test fails,** print each round: the entry vertex, `total`, the walk and the sizes of the pieces left. A piece larger than
+`total / 2` points at the walk; a component that contains a removed vertex points at a missing wall.
 
-So the decomposition always has a valid next pivot.
+**Edge-case checklist for centroid decomposition:**
 
-## 2. Every Recursive Piece Shrinks By At Least Half
+- `n = 1` and `n = 2` (two centroids: either one is fine);
+- a path (the most levels) and a star (two levels);
+- a path of even length (two centroids, adjacent) and of odd length;
+- deep trees (recursion), relabelled ids, edges in either direction;
+- a component of one vertex (its own centroid).
 
-If `c` is a centroid of a component of size `m`, then after removing `c`, each remaining piece has size at most `m / 2`.
+The generators cover every item except `n = 1` (not allowed by 321C), which the template test covers.
 
-That implies:
+## Going Deeper
 
-- centroid-tree depth is `O(log n)`
-- each original node has `O(log n)` centroid ancestors
+Everything above is the core: find centroids, build the decomposition, prove the level bound and the path property, and use the levels.
+This layer is the reference: finding one centroid, the centroid tree as a distance oracle (nearest marked vertex), counting paths through
+each centroid, distance sums with the "subtract the child" correction, memory and speed trade-offs, and where the technique comes from.
 
-This is the main complexity invariant.
+## Variants
 
-## 3. The Centroid Tree Is A Structural Index, Not The Original Tree
+### Finding One Centroid
 
-Each original node appears exactly once as a centroid node in the decomposition tree.
+Only the walk of `find_centroid`, once, on the whole tree: `O(n)` (CSES *Finding a Centroid*). A tree has two centroids exactly when
+some edge splits it into two halves of `n/2`; the walk returns the one it reaches first, and the other one is its neighbour across that edge.
 
-But the parent-child relation in that centroid tree means:
+**Pitfall:** a direct check "every child piece of `v` has at most `n/2` vertices" must also check the part above `v`, `n − sz[v]`; without it every leaf passes (a leaf has no children). The walk never needs that check, because it only moves down into a piece with more than half.
 
-```text
-which component was recursively split from which larger component
+### The Centroid Tree As A Distance Oracle
+
+By [the path property](#every-path-meets-the-highest-centroid-on-it), for any `u, v` the first removed vertex `c` on their path is a common
+centroid ancestor of both, and $\mathrm{dist}(u, v) = \mathrm{dist}(u, c) + \mathrm{dist}(c, v)$, two values the template has stored. Moreover
+`c` is the **deepest** common centroid ancestor (the LCA of `u` and `v` in the centroid tree), because both stay in one component until `c` is removed.
+
+### Nearest Marked Vertex
+
+Queries "mark `v`" and "distance from `v` to the nearest marked vertex" (CF *Xenia and Tree*, SPOJ *QTREE5*). Keep `best[c]`, the smallest
+distance from centroid `c` to a marked vertex of its component:
+
+- **mark `v`:** for `i = 0 … level[v]`: `best[anc[v][i]] = min(best[anc[v][i]], dist[v][i])`;
+- **query `v`:** the minimum over `i = 0 … level[v]` of `best[anc[v][i]] + dist[v][i]`.
+
+Both are `O(log n)`. Correct: for the nearest marked `x`, the deepest common centroid ancestor `c` gives exactly `dist(v, c) + dist(c, x) = dist(v, x)`,
+and every other candidate is the length of some walk from `v` to a marked vertex, so it is never smaller than the true distance.
+On the worked example, mark 10 and ask for 12: the candidates are `best[3] + 4 = 2 + 4`, and the levels below have no marked vertex, so the answer is 6 (`12 – 8 – 6 – 4 – 3 – 9 – 10`).
+
+**Pitfall:** with "unmark" too (QTREE5 toggles colours), `best[c]` can no longer only decrease: keep a multiset (or a lazy-deletion heap) of distances per centroid, `O(log² n)` per operation.
+
+### Count Paths Through Each Centroid
+
+Count the paths with exactly `k` edges (CSES *Fixed-Length Paths I*, IOI 2011 *Race* for the weighted minimum). At centroid `c`, all paths that
+pass through `c` and stay in its component are counted, then `c` is removed. Process the pieces of `c` **one at a time**: collect the depths
+(distance to `c`) of one piece, count pairs with `cnt[k − d]` against the depths of the pieces already merged (and `c` itself, depth 0), and only then add this
+piece into `cnt`. Two vertices of the same piece are never paired, because their path does not pass through `c`; they are counted later, inside that piece.
+The depths of a component of `m` vertices are below `m`, so `cnt` needs only `m` entries per centroid: `O(n log n)` in total.
+
+**Pitfall:** clearing `cnt` with a `fill` over all `n` entries at every centroid is $O(n^2)$; clear only the entries that were used (up to the component's largest depth).
+
+### Subtract The Child Instead Of Merging In Order
+
+When the count of pairs is easier on a whole list (pairs with `d_x + d_y ≤ k` by sorting and two pointers, as in POJ *Tree*), count all pairs of the
+component of `c`, then subtract, for each piece `P`, the pairs inside `P` measured with depths through `c` (each depth `+1` from the piece's root).
+Those pairs were counted with a path that goes into `P`, back to `c` and down again, which is not a simple path. Sorting makes it $O(n \log^2 n)$. CF *Close Vertices* (two conditions, length and weight) sorts by one and keeps a Fenwick tree on the other, with the same subtraction.
+
+**Pitfall:** the subtraction must use the depths **from `c`** (distance to `c`), not the depths inside `P`; with the wrong ones the pairs are not cancelled exactly.
+
+### Sums Of Distances To Marked Vertices
+
+"Sum of `dist(v, x)` over all marked `x`" needs, for each centroid `c`: `cnt[c]` marked vertices in its component, `sum[c]` their distances to `c`,
+and `up[c]` their distances to `cpar[c]`. A query from `v` walks up its centroid ancestors; at ancestor `p` with child `ch` on the way, it adds
+`(sum[p] − up[ch]) + (cnt[p] − cnt[ch]) · dist(v, p)`: the marked vertices of `p`'s component that are **not** in `ch`'s, whose path from `v` passes through `p`.
+At `v` itself it adds `sum[v]`. Updates add to the three arrays along the same chain. `O(log n)` per operation.
+
+**Pitfall:** without the `− up[ch]`, `− cnt[ch]` correction every marked vertex of the child component is counted once per level above it, with a path that is not simple.
+
+### Memory: Distances On Demand
+
+`anc` / `dist` cost `O(n log n)` memory (27 MB at $10^5$). If memory is tight, keep only `cpar` and `level` (`O(n)`) and compute `dist(v, c)` with an
+[LCA](../lca/) structure when needed: `O(log n)` more per centroid ancestor, so `O(log² n)` per query.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| one centroid | the walk | `O(n)` |
+| labels with a separator rule | levels of the centroid tree | `O(n log n)` |
+| count / optimise paths of a given length | count through each centroid, pieces one at a time | `O(n log n)` |
+| count pairs with `d_x + d_y ≤ k` | sort + two pointers, subtract each child | `O(n log² n)` |
+| mark vertices, nearest marked | `best[c]` along `anc[v]` | `O(log n)` |
+| mark and unmark, nearest marked | multiset per centroid | `O(log² n)` |
+| sum of distances to marked | `cnt`, `sum`, `up` with the child correction | `O(log n)` |
+| tight memory | `cpar` + LCA distances | `O(log² n)` |
+
+## Special Cases And Optimisations
+
+- **Small components.** A component of one vertex is its own centroid; of two vertices, either one (the walk keeps the entry).
+- **Stars and paths.** A star has two levels (the centre, then every leaf); a path has $\lfloor \log_2 n \rfloor + 1$, the most possible.
+- **Order of components.** The template uses a stack (last in, first out); a queue or recursion gives the same levels and the same centroid tree, only another order of rounds.
+- **Recursive form.** The VNOI Wiki and USACO Guide write `countChild` / `findCentroid` / `decompose` recursively. The decomposition recursion is only $O(\log n)$ deep, but the size DFS inside it is as deep as the component; keep the BFS passes for deep trees.
+- **Weighted edges.** Store `long long` distances: $10^5$ edges of weight $10^9$ give $10^{14}$.
+- **Constant factor.** The two BFS passes per component can be merged when distances are not needed (Ciel); reuse the global arrays instead of allocating per component.
+- **Edge-centroid decomposition.** Splitting at an edge instead of a vertex keeps exactly two pieces but needs a tree of bounded degree first (binarise the tree by adding dummy vertices); it is used when a problem needs exactly two sides.
+
+## Connections And History
+
+- **Divide and conquer.** On a path, the centroid is the middle, and the decomposition is the recursion of merge sort; the level bound is the same halving argument ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)).
+- **[Heavy-Light Decomposition](../hld/)** also gives `O(log n)` per path, but in a different way: it cuts every root path into chains and keeps the tree rooted; it supports value updates on paths, which centroids do not. Centroids handle "all paths" and distance queries; HLD handles path aggregates.
+- **[LCA](../lca/)** gives distances by `depth[u] + depth[v] − 2·depth[lca]`; the centroid tree gives them through the first removed vertex. **[Virtual Tree](../virtual-tree/)** compresses a tree to a few marked vertices per query; centroids answer all marked vertices at once.
+- **[DSU On Tree](../../data-structures/dsu-on-tree/)** (small-to-large) is the other `O(n log n)` "each vertex is moved `log n` times" technique, for subtree questions; **[Tree DP](../../dp/tree-dp/)** covers the one-pass questions.
+- **History.** C. Jordan (1869) proved that every tree has one centroid or two adjacent ones (he called them centres of gravity, by the branch weight). Centroid decomposition as a contest technique ("point divide and conquer") was popularised by Qi Zichao's 2009 Chinese national team paper on divide and conquer for tree path problems; IOI 2011 *Race* made it standard.
+
+## Check Yourself
+
+1. A component has 9 vertices, and from the entry vertex the sizes of the walk's candidates are 8, then 5, then (children of that vertex) 3 and 1. Where does the walk stop?
+
+<Hint title="Answer">
+At the vertex with size 5: its children have 3 and 1 (at most 4 = ⌊9/2⌋), and the part above it has 9 − 5 = 4. The walk moved twice (8 > 4.5, 5 > 4.5).
+</Hint>
+
+2. **Find the bug.** `for (int v : adj[c]) todo.push_back({v, c}); removed[c] = 1;` What happens on sample 1?
+
+<Hint title="Answer">
+Every neighbour is pushed, including removed ones, before `c` is marked. Removed vertices are pushed again and decomposed a second time (their level is overwritten, and their pieces too), and the stack never empties on larger trees. The template marks `c` first and pushes only `!removed[v]` (lines 46–48).
+</Hint>
+
+3. **Is the invariant still valid?** You start the first BFS at vertex 7 instead of vertex 1. Is the result still a centroid decomposition with at most $\lfloor \log_2 n \rfloor + 1$ levels? Can the letters change?
+
+<Hint title="Answer">
+Yes: the walk's proof works from any entry vertex. The levels can change only when a component has two centroids (the walk may reach the other one), and every result is valid with the same level bound.
+</Hint>
+
+4. A problem has $n = 2 \cdot 10^5$ and a 64 MB limit. Does the template fit? What would you drop?
+
+<Hint title="Answer">
+`anc` and `dist` take at most 2 · 2·10⁵ · 18 · 4 bytes = 28.8 MB plus 9.6 MB of headers; with the adjacency lists (12.8 MB) and the arrays it is about 56 MB, too close to 64 MB. Keep only `level` and `cpar` and compute distances with an LCA ([Memory](#memory-distances-on-demand)).
+</Hint>
+
+5. (Going Deeper) In the nearest-marked-vertex structure, why may the query take the minimum over **all** centroid ancestors, even those whose component does not contain the nearest marked vertex?
+
+<Hint title="Answer">
+Each candidate `best[c] + dist(v, c)` is the length of a walk from `v` to a marked vertex through `c`, so it is never below the true distance; and the deepest common centroid ancestor of `v` and the nearest marked vertex gives exactly the true distance.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say whether centroid decomposition is the right tool, or name the tool.
+
+   - (a) A tree with $2 \cdot 10^5$ vertices: count the pairs of vertices at distance exactly `k`.
+   - (b) A tree with values, $10^5$ updates "set the value of `v`" and queries "maximum value on the path `u – v`".
+   - (c) A tree and $10^5$ operations "paint `v` red" and "distance from `v` to the nearest red vertex".
+   - (d) A rooted tree and queries "how many distinct colours in the subtree of `v`".
+   - (e) A tree with $10^5$ vertices: give each vertex a level from 0 to 19 so that two vertices of equal level always have a smaller level on the path between them.
+
+<Hint title="Answer">
+(a) yes: count paths through each centroid. (b) no: [HLD](../hld/) with a segment tree. (c) yes: `best[c]` along the centroid ancestors. (d) no: [DSU On Tree](../../data-structures/dsu-on-tree/) or an Euler tour offline. (e) yes: the levels of the centroid tree (at most 17).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; tiers follow it (below 1400 Easy, 1400–1900 Medium, above 1900 Hard).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Finding a Centroid', url: 'https://cses.fi/problemset/task/2079', note: 'the walk of find_centroid once on the whole tree (Variants: one centroid)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1406C - Link Cut Centroids', url: 'https://codeforces.com/problemset/problem/1406/C', rating: 1700, note: 'two centroids are adjacent; move one leaf to make the centroid unique (Key terms, Variants: one centroid)' },
+		{ judge: 'Codeforces', name: '161D - Distance in Tree', url: 'https://codeforces.com/problemset/problem/161/D', rating: 1800, note: 'count pairs at distance exactly k (k ≤ 500); a tree DP also works, centroids are the general route (Variants: count paths)' },
+		{ judge: 'CSES', name: 'Fixed-Length Paths I', url: 'https://cses.fi/problemset/task/2080', note: 'paths with exactly k edges, n = 2·10^5: pieces one at a time, clear only what you used' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '321C - Ciel the Commander', url: 'https://codeforces.com/problemset/problem/321/C', rating: 2100, note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Fixed-Length Paths II', url: 'https://cses.fi/problemset/task/2081', note: 'paths with k1 to k2 edges: a prefix sum (or Fenwick tree) over the depth counts' },
+		{ judge: 'Codeforces', name: '1790F - Timofey and Black-White Tree', url: 'https://codeforces.com/problemset/problem/1790/F', rating: 2100, note: 'vertices turn black one by one, print the closest black pair so far (Variants: nearest marked vertex)' },
+		{ judge: 'Codeforces', name: '342E - Xenia and Tree', url: 'https://codeforces.com/problemset/problem/342/E', rating: 2400, note: 'paint red, nearest red vertex: best[c] along anc[v] (Variants: nearest marked vertex)' },
+		{ judge: 'Codeforces', name: '914E - Palindromes in a Tree', url: 'https://codeforces.com/problemset/problem/914/E', rating: 2400, note: 'letter-parity masks through each centroid, added to every vertex of the path' },
+		{ judge: 'VNOJ', name: 'Lampice - COCI 2019/2020', url: 'https://oj.vnoi.info/problem/coci1920_r3_lampice', verified: false, note: 'a tree with one letter per vertex; the longest path whose letters form a palindrome (summary from the VNOI Wiki centroid article): binary search on the length per parity, hashes through each centroid' },
+		{ judge: 'Codeforces', name: '715C - Digit Tree', url: 'https://codeforces.com/problemset/problem/715/C', rating: 2700, note: 'count paths whose digit number is divisible by M: two hashes per depth through each centroid, subtract the same-piece pairs' },
+	]}
+/>
+
+For *Fixed-Length Paths II*:
+
+<Hint n={1}>
+For a depth `d` from the current piece you need the number of earlier depths in `[k1 − d, k2 − d]`: keep prefix sums of `cnt`, or a Fenwick tree.
+</Hint>
+
+<Hint n={2}>
+Process the pieces of a centroid in increasing order of their largest depth; then rebuilding prefix sums after each piece costs only the depths seen so far, `O(n log n)` in total.
+</Hint>
+
+For *Xenia and Tree*:
+
+<Hint n={1}>
+Vertex 1 is red at the start: mark it before the queries. Both operations walk the `log n` centroid ancestors.
+</Hint>
+
+<Hint n={2}>
+`best[c]` only decreases, so one integer per centroid is enough; no multiset is needed because nothing is ever unpainted.
+</Hint>
+
+For *Timofey and Black-White Tree*:
+
+<Hint n={1}>
+After painting `v`, the new closest pair involves `v` or is the old answer. So the answer is the running minimum of "distance from `v` to the nearest black vertex" before marking `v`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Centroid decomposition: contest checklist">
+
+**Key takeaways:**
+
+- A centroid leaves pieces of at most half; the walk "move into the piece with more than half" finds it in `O(m)`.
+- Remove, recurse in every piece: at most $\lfloor \log_2 n \rfloor + 1$ levels, `O(n log n)` total.
+- Every path passes through its first removed vertex, the deepest common centroid ancestor of its ends.
+- The centroid tree is not the original tree; store real distances (`dist[v][i]`).
+
+**Recognition cues:** all paths or all pairs of a static tree; nearest marked vertex; labels separated by a better label.
+
+**Core to know by heart:**
+
+```cpp
+int total = order.size(), c = entry;
+while (true) {
+    int next = 0;
+    for (int v : adj[c])
+        if (v != from[c] && !removed[v] && 2 * sz[v] > total) next = v;
+    if (next == 0) return c;
+    c = next;
+}
 ```
 
-It does **not** mean:
+**Before submitting:**
 
-- original-tree parent
-- subtree relation in one rooted tree
-- shortest-path parent
+- sizes recounted in every component, compared with its own `total` ([mistake 1](#common-mistakes));
+- every loop skips removed vertices ([mistake 2](#common-mistakes)); no deep recursion ([mistake 3](#common-mistakes));
+- distances from `dist[v][i]`, not level differences ([mistake 4](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
 
-Confusing these two trees is one of the biggest beginner bugs.
+**Limits ↔ complexity:** $n \le 2 \cdot 10^5$ → `O(n log n)` build, about 18 levels; `O(n log² n)` with a sort per centroid; memory about 27 MB at $10^5$ with distances.
 
-## 4. Every Node Has Only O(log n) Relevant Centroid Ancestors
+</Aside>
 
-If we store, for each original node `u`, all centroid ancestors on the path:
+<TeacherNote>
+**45-minute lesson.**
 
-```text
-u -> cd_parent[u] -> cd_parent[cd_parent[u]] -> ...
-```
+1. (5 min) Ciel the Commander: sample 1 by hand; students propose "root gets A, recurse".
+2. (10 min) The path of 10 with the any-pivot recursion: 10 letters. Ask what would bound the depth.
+3. (10 min) The walk on the 13-vertex example with the player: sizes from 1, walk 1 → 2 → 3, the pieces 4, 6, 2.
+4. (10 min) Proofs: the walk invariant, the level bound by halving, "every path meets its first removed vertex".
+5. (10 min) Students code the solution from the template and run the kit with mistake 1 injected (edge case 4 fails).
 
-then any update or query that only needs one contribution per centroid ancestor becomes logarithmic.
+**Homework:** Finding a Centroid, Link Cut Centroids, Fixed-Length Paths I.
 
-This is the standard pattern in problems like `Xenia and Tree`:
+**90-minute lesson.** The 45 minutes above, then:
 
-- update one node -> walk up its centroid ancestors
-- query one node -> walk up its centroid ancestors
+6. (15 min) The centroid tree as a distance oracle; Xenia and Tree on the example (mark 10, query 12).
+7. (15 min) Counting paths of length `k` through a centroid: pieces one at a time, and why clearing all of `cnt` is quadratic.
+8. (15 min) Subtract-the-child counting and the distance-sum correction; compare with HLD on a path-maximum query.
 
-## 5. Every Simple Path Is Captured At One Decomposition Level
+**Homework:** Fixed-Length Paths II, Xenia and Tree; strong students try Palindromes in a Tree and Lampice.
 
-Consider two nodes `a` and `b`.
+**Board example:** the 13-vertex tree with sizes from 1, the walk arrows, then the centroid tree with letters next to it.
 
-During decomposition, there is a first centroid `c` whose recursive component still contains both `a` and `b`, but after removing `c`, they fall into different child components or one endpoint is exactly `c`.
+**Questions to ask:** "Why can the centroid not be outside a piece with more than half?" "Why is the any-pivot plan still valid but useless?" "Two vertices of the same piece: when is their path counted?"
 
-Then the path `a -> b` passes through `c`.
+**Typical mistakes:** Common Mistakes 1 and 2 (the most frequent wrong answers and time-outs), 4 in distance problems, 3 on deep tests.
+</TeacherNote>
 
-So path problems can often be organized as:
+## References And Next Steps
 
-- count / optimize all paths through current centroid `c`
-- recurse on each child component for paths that avoid `c`
+**References (cross-checked):**
 
-This is the real divide-and-conquer invariant.
+- [VNOI Wiki: Thuật toán phân tách trọng tâm - Centroid decomposition](https://wiki.vnoi.info/algo/graph-theory/centroid-decomposition): the centroid, the recursive `findCentroid` with its existence proof, the row-by-row `O(n log n)` argument, paths of length `k` through the root, Lampice and QTREE5.
+- [USACO Guide: Centroid Decomposition](https://usaco.guide/plat/centroid?lang=cpp): finding the centroid, the decomposition, the centroid tree, Xenia and Tree.
+- [CSES Problem Set](https://cses.fi/problemset/): *Finding a Centroid*, *Fixed-Length Paths I / II* (Tree Algorithms).
+- C. Jordan, *Sur les assemblages de lignes*, J. Reine Angew. Math. 70 (1869): one centroid or two adjacent centroids.
+- (Chinese) [OI Wiki: 树的重心 (tree centroid)](https://oi-wiki.org/graph/tree-centroid/) and [OI Wiki: 树分治 (tree divide and conquer)](https://oi-wiki.org/graph/tree-divide/): point and edge divide and conquer.
 
-## Variant Chooser
+**Repo anchors:**
 
-### Use “Find One Centroid” When
+- Template: [centroid-decomposition.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/centroid-decomposition.cpp) and its [test](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/centroid-decomposition.test.cpp)
+- [Ciel the Commander note](../../../practice/ladders/graphs/centroid-decomposition/cielthecommander/), [Centroid Decomposition ladder](../../../practice/ladders/graphs/centroid-decomposition/)
+- [Centroid hot sheet](../../../notebook/centroid-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- the statement only asks for one centroid node
-- no recursive centroid tree is needed
-
-Warm-up anchor:
-
-- [Finding a Centroid](https://cses.fi/problemset/task/2079)
-
-### Use Full Centroid Decomposition When
-
-- the tree is static
-- each node/query can be answered by combining `O(log n)` centroid-ancestor contributions
-- or the global path family can be split into “through this centroid” versus “fully inside one child component”
-
-### Use HLD Instead When
-
-- queries are path aggregates with online updates
-- the real primitive is segment-tree-on-paths, not balanced recursive splitting
-
-### Use Euler Flattening Instead When
-
-- every query is one whole rooted subtree
-- no arbitrary-path reasoning is needed
-
-### Use Tree DP / Rerooting Instead When
-
-- every answer is built from child states once
-- the problem is not naturally “through a pivot or not”
-
-### Use Small-To-Large / DSU-On-Tree Instead When
-
-- the key object is one multiset of colors/frequencies in subtrees
-- not a path family over the whole component
-
-## Worked Examples
-
-### Example 1: Finding One Centroid By Walking
-
-Suppose the current component has `9` nodes.
-
-Start at any node `u`.
-
-If one adjacent side has more than `4` nodes, move into that side.
-
-Why is this safe?
-
-Because the side you leave behind is now strictly smaller than half, so no centroid can be there anymore.
-
-When no adjacent side is larger than half, you are at a centroid.
-
-This turns centroid finding into a reusable structural primitive instead of magic.
-
-### Example 2: Ciel The Commander
-
-In [Ciel the Commander](https://codeforces.com/problemset/problem/321/C), assign ranks so that any two equal-rank nodes have a higher-rank node on their path.
-
-Centroid decomposition solves it directly:
-
-- current centroid gets rank `A`
-- recurse on child components and give them rank `B`
-- recurse again and give those `C`, and so on
-
-Why is this valid?
-
-Because if two nodes get the same rank, they were separated earlier by a higher-rank centroid on the recursion path.
-
-This is the cleanest “build the centroid tree itself” anchor problem.
-
-### Example 3: Nearest Red Node
-
-Suppose each node can become red, and we need:
-
-```text
-query(u) = distance from u to the nearest red node
-```
-
-For each centroid `c`, keep:
-
-$$
-best[c] = \min \text{ distance}(c, red)
-$$
-
-over all red nodes seen so far.
-
-Then:
-
-$$
-query(u) = \min_{c \in anc[u]} \left(best[c] + dist(u, c)\right)
-$$
-
-and an update of node `u` only touches its centroid ancestors.
-
-That is the standard `O(log n)` ancestor-walk pattern.
-
-### Example 4: Counting Paths Through One Centroid
-
-Suppose we want to count paths with exact length `k`.
-
-At centroid `c`:
-
-1. collect depths of nodes in one child component
-2. count matches against depths already collected from earlier child components
-3. then merge this child’s depths into the global counter
-
-This counts exactly the paths that pass through `c` without double-counting paths fully inside one child component.
-
-Then recurse on those child components.
-
-That is the standard “process-through-centroid, recurse-away-from-centroid” skeleton.
-
-## Pseudocode Skeleton
-
-```text
-decompose(entry, cd_parent):
-    c = centroid_of_component(entry)
-    record c in the centroid tree
-    optionally attach per-node info against c
-    mark c as removed
-
-    for each neighbor-side component T after removing c:
-        decompose(any node in T, c)
-```
-
-For nearest-marked-node style problems, the “attach per-node info” step often means:
-
-- add `c` to every node’s centroid-ancestor list
-- store distance from that node to `c`
-
-For path-counting problems, it often means:
-
-- process all paths through `c`
-- then recurse
-
-## Implementation Notes
-
-- Prefer a `removed[]` array. Do **not** erase edges from adjacency lists mid-iteration.
-- An iterative DFS for subtree sizes is a good default on `n = 2e5`.
-- Distances to centroid ancestors can be precomputed during decomposition, so later updates/queries avoid extra LCA work.
-- Decide one ancestor order and document it. The starter in this repo exposes centroid ancestors **nearest first**.
-- The centroid tree recursion depth is only `O(log n)`, but ordinary tree DFS depth is not. That is why the helper DFSes matter more than the decomposition recursion itself.
-
-## Practice Archetypes
-
-- build the centroid tree directly -> [Ciel the Commander](../../../practice/ladders/graphs/centroid-decomposition/cielthecommander/)
-- find one centroid only -> [Finding a Centroid](https://cses.fi/problemset/task/2079)
-- nearest active / colored node -> [Xenia and Tree](https://codeforces.com/problemset/problem/342/E)
-- count paths by exact length -> [Fixed-Length Paths I](https://cses.fi/problemset/task/2080)
-- count paths by length range -> [Fixed-Length Paths II](https://cses.fi/problemset/task/2081)
-
-## References
-
-- [USACO Guide: Centroid Decomposition](https://usaco.guide/plat/centroid?lang=java)
-- [OI Wiki: Tree Centroid](https://en.oi-wiki.org/graph/tree-centroid/)
-- [OI Wiki: Tree Divide](https://en.oi-wiki.org/graph/tree-divide/)
-- [CSES: Finding a Centroid](https://cses.fi/problemset/task/2079)
-
-## Repo Anchors
-
-- [Centroid Decomposition ladder](../../../practice/ladders/graphs/centroid-decomposition/)
-- [Exact starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/centroid-decomposition.cpp)
-- [Centroid hot sheet](../../../notebook/centroid-hot-sheet/)
-- [Ciel the Commander note](../../../practice/ladders/graphs/centroid-decomposition/cielthecommander/)
-- [Trees](../trees/)
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [Heavy-Light Decomposition](../hld/)
+**What to learn next:** [Heavy-Light Decomposition](../hld/) for path aggregates with updates, and [Virtual Tree](../virtual-tree/) for queries on a few marked vertices.

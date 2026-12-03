@@ -1,564 +1,638 @@
 ---
 title: "Heavy-Light Decomposition"
-description: "Heavy-light decomposition: break every tree path into O(log n) contiguous segments so a segment tree can answer path queries and updates."
+description: "Heavy-light decomposition (HLD): give every vertex one heavy child (the largest subtree), lay every heavy chain out as one interval of positions, and any tree path becomes O(log n) intervals; a segment tree then answers path queries and updates in O(log² n)."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 100
 prerequisites:
   - topics/graphs/lca
   - topics/data-structures/segment-tree
 related:
   - topics/graphs/trees
-  - topics/dp/tree-dp
+  - topics/graphs/euler-tour-subtree
+  - topics/graphs/centroid-decomposition
+  - topics/graphs/link-cut-tree
+  - topics/data-structures/lazy-segment-tree
   - topics/data-structures/fenwick-tree
+  - topics/data-structures/treap-implicit
+  - topics/dp/tree-dp
+templates:
+  - templates/graphs/hld-path-max.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed: the old intro (static tree, values change, path aggregates; HLD is the decomposition, the segment tree is the query structure) is in the intro and Key idea; notation (parent, depth, size, heavy, head, pos, base array) is Key terms and the template; the four 'shifts' of the old brute-force section are From Brute Force To The Idea; the six old invariants (one heavy child, light-edge halving, path decomposition with the deeper head, the last same-chain segment, vertex vs edge values, ordered accumulators for non-commutative merges) are Why It Works, Common Mistakes and the variants; the old variant chooser (Euler tour, LCA formulas, tree DP, link-cut) is Do not use when + Variant Chooser; old worked examples (path max with updates, why the deeper head moves, edge-valued path sum with +1, subtree interval as a sanity check) are the worked example, mistake 1, the edge-values variant and the subtree variant; the pseudocode (query loop, ordered query skeleton, point update, complexity) is the tested template plus the ordered-accumulator variant; implementation notes (decide vertex/edge first, root convention, tie-breaking, closed vs half-open ranges, iterative DFS) are in the template notes, Common Mistakes and Special Cases; references kept (CP-Algorithms, USACO Guide, OI Wiki, now the Chinese original and labelled) plus CPH and Sleator-Tarjan; the VNOI Wiki HLD page could not be fetched (403), so it is not cited. Template rewritten 1-based (positions 1..n, bottom-up long long segment tree over positions), iterative, with hld-path-max.test.cpp (1500 relabelled random trees with any root: answers vs path walk, chains contiguous, subtree = [pos, pos + sz - 1], light edges halve, at most floor(log2 n) light edges per root path; the worked example; a 2*10^5 path). Path Queries II solution now uses the template; new kit (brute = climb both ends, 7 edge cases, 4 max shapes). Figure plan: overview yes (tree-ops frame after the layout: heavy edges, positions, the position array), step figures 6 (heavy child of 2, all sizes, first chain, segment 1, segment 2, last segment), counterexample yes (Matrix: light edges on a comb, heavy child by size vs first child), visualizer yes (viz/hld/hld.ts on the tree-ops engine, base 1, the template's own lines, query pickers, random relabelled trees). Kit: pathqueries2: injected 'swap by depth[u] instead of depth[head[u]]' first passed the 6 edge cases and failed at small seed 52; edge case 7 (worked example, root set to 100, path 12 - 7) was added and now catches it; dropping the last same-chain segment failed edge case 1. vmwtree kit kept (6 edge cases). VNOJ: VMWTREE (statement read from the teacher's copy; verified: false until the teacher confirms the tier); data/vnoj-index.json has no other HLD problem. Open questions: VI terms chuỗi nặng (heavy chain), cạnh nhẹ (light edge), đầu chuỗi (chain head) are not in the glossary yet; the SPOJ pages (QTREE, GRASSPLA, GSS7) answer 403 to scripts, so their notes are from the known statements and should be checked by hand."
 ---
 
-Heavy-light decomposition is the standard reduction for this kind of tree problem:
+import TreeOpsFrame from '~/components/viz/engines/tree-ops/TreeOpsFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import HldViz from '~/components/viz/hld/HldViz.svelte';
+import { hldPageDef, hldFrames, combMatrix } from '~/components/viz/hld/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the tree is static
-- the values may change
-- each query asks about an aggregate on a path `u -> v`
+export const hf = hldFrames();
 
-The brute-force instinct is:
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- find the path
-- walk along every vertex or edge on that path
-
-Heavy-light decomposition replaces that with a much stronger statement:
-
-- every tree path can be broken into only `O(\log n)` contiguous segments of one flattened array
-
-That is the whole reason HLD is useful.
-
-It is not a new query structure by itself.
-
-It is the decomposition that lets a standard range structure such as a segment tree answer tree-path queries.
+**Heavy-light decomposition** (HLD) turns paths of a tree into intervals of an array. Every vertex picks one **heavy** child, the
+one with the largest subtree; the heavy edges form chains, and every chain is laid out as one interval of positions. Any path then
+crosses only $O(\log n)$ chains, so a query "maximum on the path `u – v`" becomes $O(\log n)$ range queries on a
+[segment tree](../../data-structures/segment-tree/), and an update of one vertex is one point update.
 
 ## At A Glance
 
-- **Use when:** the input is a static tree and you need many path queries or updates on node/edge values
-- **Core worldview:** choose one heavy child per node so any root-to-node route crosses only `O(\log n)` light edges
-- **Main tools:** subtree sizes, heavy child, chain heads, flattened positions, segment tree or Fenwick tree on the base array
-- **Typical complexity:** preprocessing `O(n)`, path query/update usually `O(\log^2 n)` with a segment tree
-- **Main trap:** mixing node-valued and edge-valued conventions, or forgetting that non-commutative merges need left/right accumulation order
+- **Use when:** a static tree with values on vertices (or edges) that **change**, and many queries about **paths**: the maximum, sum, minimum, xor or gcd on `u – v`, or updates of whole paths. Statement phrases: "change the value of node `s`", "maximum value on the path between `a` and `b`", "add `x` to every vertex on the path", "the most expensive road between two cities, with road prices changing".
+- **Do not use when:**
+  - the queries are about whole subtrees only: one Euler-tour interval per subtree is simpler ([Euler Tour / Subtree Queries](../euler-tour-subtree/));
+  - the values never change: binary lifting with values or root prefix sums with an LCA is lighter ([LCA](../lca/));
+  - the question is about **all** paths or pairs, or distances to marked vertices: [Centroid Decomposition](../centroid-decomposition/);
+  - each query marks a few vertices and needs a DP on them: [Virtual Tree](../virtual-tree/);
+  - edges are cut and linked between queries: the chains go stale ([Link-Cut Tree](../link-cut-tree/));
+  - one value per vertex computed once from its children: [Tree DP](../../dp/tree-dp/).
+- **Key idea:** a light child has at most half of its parent's subtree, so a root path crosses at most $\lfloor \log_2 n \rfloor$ light edges. Lay the heavy child right after its parent: every chain is an interval. A query moves the end whose **chain head is deeper** up to the head's parent, one interval per move, then takes the last interval on the common chain.
+- **Complexity:** `O(n)` time and memory to build, `O(log n)` per update, `O(log² n)` per query ([numbers](#how-far-it-scales)).
+- **Template:** [hld-path-max.cpp](#the-template), stress-tested: vertices `1..n` read directly, `parent[root] = 0`, positions `pos[v]` in `1..n`, a bottom-up segment tree for the maximum; `set(v, x)` and `query(u, v)` with both ends included; no recursion.
+- **Main trap:** moving the end that is deeper instead of the end whose **chain head** is deeper, and forgetting the last segment when both ends reach the same chain ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. choose heavy children, prove the light-edge bound and lay out the chains so that each one is an interval;
+  2. answer path queries with the head-climbing loop and prove that it covers the path exactly once;
+  3. code and stress-test Path Queries II with point updates;
+  4. (Going Deeper) handle values on edges, path updates with a lazy segment tree, subtree queries on the same positions, non-commutative aggregates in path order, and LCA by HLD.
 
-## Prerequisites
+## Before You Start
 
-- [Trees](../trees/)
-- [LCA](../lca/)
-- [Segment Tree](../../data-structures/segment-tree/)
+- **Rooting and sizes** ([Trees](../trees/)): a BFS from the root gives `parent` and `depth`; walking the BFS order backwards adds each subtree size into its parent.
+- **The path through the LCA** ([LCA](../lca/)): the path `u – v` goes up from `u` to `lca(u, v)` and down to `v`; every vertex on it is an ancestor of `u` or of `v`.
+- **Range queries** ([Segment Tree](../../data-structures/segment-tree/)): a segment tree answers "maximum on positions `[l, r]`" and "set position `i`" in `O(log n)` each.
+- **Subtree intervals** ([Euler Tour / Subtree Queries](../euler-tour-subtree/)): numbering vertices in DFS order makes every subtree one interval; HLD is a DFS order with one rule added.
 
-Helpful neighboring topics:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- [Tree DP](../../dp/tree-dp/)
-- [Fenwick Tree](../../data-structures/fenwick-tree/)
+1. In the tree `1–2`, `1–3`, `3–4`, `3–5`, `5–6` rooted at 1, what are the subtree sizes, and which child of 1 has the larger subtree?
+2. On that tree, list the path from 4 to 2 and its LCA.
+3. With a segment tree over 8 positions, how many tree nodes does a query on `[3, 6]` visit at most (order of magnitude)?
 
-## Problem Model And Notation
+<Hint title="Answers">
+1. `sz`: 6:1, 5:2, 4:1, 3:4, 2:1, 1:6; child 3 (4 vertices) is larger than child 2 ([Trees](../trees/)).
+2. `4 – 3 – 1 – 2`, LCA 1 ([LCA](../lca/)).
+3. About `2 log₂ 8 = 6`: a range query touches `O(log n)` nodes ([Segment Tree](../../data-structures/segment-tree/)).
+</Hint>
 
-Let the tree be rooted at some vertex, usually `1`.
+**Key terms**
 
-For each vertex `u`, we keep:
+- **heavy child:** the child of `u` with the largest subtree (ties: any one); every other child is a **light child**.
+- **heavy edge / light edge:** the edge from `u` to its heavy child / to a light child.
+- **heavy chain:** a maximal path of heavy edges, going down; every vertex lies on exactly one chain.
+- **chain head `head[v]`:** the top vertex of the chain of `v` (the root, or a light child).
+- **position `pos[v]`:** the index of `v` in the array; the chain of `h` occupies positions `pos[h], pos[h] + 1, …` from the top down.
+- **segment of a path:** a piece of the path that lies on one chain, therefore one interval of positions.
 
-- `parent[u]`
-- `depth[u]`
-- `size[u]`: subtree size
-- `heavy[u]`: the child of `u` with maximum subtree size, or `-1` if none
-- `head[u]`: the head of the heavy chain containing `u`
-- `pos[u]`: the position of `u` in the flattened base array
+## Motivating Problem: Path Queries II
 
-The base array is arranged so that each heavy chain occupies a contiguous interval.
+> A tree has `n` nodes numbered `1 … n`; each node has a value. Process `q` queries: `1 s x` changes the value of node `s` to `x`;
+> `2 a b` asks for the maximum value on the path between nodes `a` and `b`. Limits: $1 \le n, q \le 2 \cdot 10^5$, values $1 \le v_i, x \le 10^9$.
 
-If values live on vertices, a common convention is:
+This is CSES [Path Queries II](https://cses.fi/problemset/task/2134) (time limit 1 s, 512 MB).
 
-$$
-\mathrm{base}[\mathrm{pos}[u]] = \mathrm{value}[u].
-$$
+**Input:** `n q`, the `n` values, `n − 1` edges `a b`, then the `q` queries. **Output:** the answer to every query of type 2.
 
-If values live on edges, the standard shift is:
+| Sample input | Sample output |
+| --- | --- |
+| `5 3`<br />`2 4 1 3 3`<br />`1 2`<br />`1 3`<br />`2 4`<br />`2 5`<br />`2 3 5`<br />`1 2 2`<br />`2 3 5` | `4 3` |
 
-- store the value of edge `(parent[u], u)` at `pos[u]`
-- leave the root position as a dummy or neutral value
+By hand: the path `3 – 1 – 2 – 5` has the values 1, 2, 4, 3, so the maximum is 4 (node 2). The update sets node 2 to 2; the same path now
+has 1, 2, 2, 3, and the maximum is 3 (node 5).
 
-This page uses the vertex-valued convention as the default because it matches the repo's first HLD anchor.
+## From Brute Force To The Idea
 
-## From Brute Force To The Right Idea
+### Brute Force: Walk The Path
 
-### Brute Force: Walk The Whole Path
+Root the tree once. For a query, climb from the deeper end until the depths are equal, then climb both ends together until they meet,
+taking the maximum of every value seen. An update just writes the value. A query costs the path length: on a path of $2 \cdot 10^5$
+nodes, $2 \cdot 10^5$ queries are $4 \cdot 10^{10}$ steps. (The [test kit](#generate-tests-and-compare) uses exactly this as its brute force.)
 
-Suppose a query asks for:
+### The Idea: Cut Paths Into Few Intervals
 
-- sum on path `u -> v`
-- maximum on path `u -> v`
-- point updates, edge updates, or both
+Values change, so nothing can be precomputed along whole paths; but an array with a segment tree handles changing values well, as long as
+a query is an **interval**. So we want an order of the vertices in which every path is a union of **few** intervals.
 
-The brute-force solution is:
+1. **Heavy children.** For every vertex, call the child with the largest subtree heavy. A light child `v` of `u` has $\mathrm{sz}[v] \le \mathrm{sz}[\mathrm{heavy}] $ and both fit in $\mathrm{sz}[u] - 1$, so $2\,\mathrm{sz}[v] < \mathrm{sz}[u]$: going down a light edge at least halves the subtree. A path from any vertex to the root therefore crosses at most $\lfloor \log_2 n \rfloor$ light edges.
+2. **Chains as intervals.** Number the vertices so that the heavy child always comes right after its parent. Each heavy chain is then one interval of positions.
+3. **Climb by chain heads.** A path `u – v` is the path from `u` up to the LCA and from there down to `v`. Each side is cut by its light edges into at most $\lfloor \log_2 n \rfloor + 1$ pieces, each lying on one chain, each one interval.
 
-1. recover the path
-2. scan every vertex or edge on it
-3. merge the answers
+<TreeOpsFrame def={hldPageDef} step={hf.chainsDone} lang="en" caption={false} />
 
-That costs:
+What to notice: the worked-example tree after the layout. Green edges are heavy; each vertex shows its position (`#`), and the array lists the vertices by position. The five chains `1–2–4–6–12`, `7`, `5–8`, `3–9–11`, `10` are the intervals 1–5, 6, 7–8, 9–11 and 12.
 
-$$
-O(\text{path length})
-$$
+### How Far It Scales
 
-per query, which is too slow when both:
+- **Build:** one BFS, one backward pass and one layout pass: each reads every adjacency entry at most once, `O(n)`; the segment tree is built bottom-up in `O(n)`.
+- **Update:** one leaf and its $\lceil \log_2 (n+1) \rceil = 18$ ancestors in the segment tree for $n = 2 \cdot 10^5$.
+- **Query:** at most $2 \cdot 17 + 1 = 35$ segments (17 light edges per side at $n = 2 \cdot 10^5$, plus the last one), each a range query of at most $2 \cdot 18$ tree nodes; in practice the segments of light chains are short and the queries are much cheaper than this bound.
+- **Memory:** the segment tree holds $2(n+1)$ `long long` = 3.2 MB; six `int` arrays (`parent`, `depth`, `sz`, `heavy`, `head`, `pos`) 4.8 MB; the adjacency lists 6.4 MB; the values and the BFS order 2.4 MB: about **16.8 MB** at $n = 2 \cdot 10^5$, against 512 MB.
+- **Recursion:** none; the common recursive `dfs` / `decompose` pair keeps $n$ calls pending on a path, which the [template](#the-template) avoids.
 
-- `n` is large
-- the number of queries is large
+The table compares the brute force on a path (`q · n` steps) with HLD (`q · log² n`, $\log n = \lceil \log_2 n \rceil$), for `n = q`.
 
-### The First Shift: Do Not Fight The Tree One Query At A Time
+| `n = q` | walk the path | in 1 s? | HLD | in 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | yes | 10⁵ | yes |
+| 10⁴ | 10⁸ | about | 2·10⁶ | yes |
+| 2·10⁵ | 4·10¹⁰ | no | 6.5·10⁷ | yes |
+| 10⁶ | 10¹² | no | 4·10⁸ | about |
 
-The right question is not:
+## Worked Example, Step By Step
 
-- how do I walk this path faster?
+The tree has 12 vertices `1..12`, root 1, edges `1–2`, `1–3`, `2–4`, `2–5`, `4–6`, `4–7`, `5–8`, `3–9`, `3–10`, `9–11`, `6–12`, and the values
+5, 3, 8, 2, 7, 1, 4, 6, 9, 2, 3, 5 for vertices 1 to 12. We run the template's constructor and then `query(8, 11)`. The run has 21 steps:
+the start, 11 size steps (one per child), 5 chains, and 4 query steps.
 
-It is:
+### Step 1: Sizes And Heavy Children
 
-- how do I flatten the tree so path queries become a few range queries?
+<TreeOpsFrame def={hldPageDef} step={hf.heavy2} lang="en" />
 
-### The Second Shift: Pick One Heavy Child
+What to notice: the BFS order is walked backwards, so the children of 2 arrive as 5 (size 2) and then 4 (size 4). 5 was the heavy child first; 4 is larger and replaces it. Ties keep the child that came first in this backward order.
 
-For each node `u`, choose one child with largest subtree as the heavy child.
+### Step 2: All Sizes Known
 
-All other child edges are light.
+<TreeOpsFrame def={hldPageDef} step={hf.sizesDone} lang="en" />
 
-This makes heavy edges represent "the direction where the subtree stays large for as long as possible."
+What to notice: `sz[1] = 12`, `sz[2] = 7`, `sz[3] = 4`, `sz[4] = 4`. The green heavy edges already form the chains; the light edges are `1–3`, `2–5`, `4–7`, `3–10`, each leading into a subtree of at most half of its parent's.
 
-### The Third Shift: Light Edges Are Rare On Any Root Path
+### Step 3: The First Chain
 
-If `(u, v)` is a light edge and `v` is a child of `u`, then `v` is not the largest child.
+<TreeOpsFrame def={hldPageDef} step={hf.chain1} lang="en" />
 
-So:
+What to notice: the chain of the root, `1 – 2 – 4 – 6 – 12`, takes positions 1 to 5. While walking it, the light children 3, 5 and 7 are pushed as new heads; the stack pops 7 next, then 5, then 3 and finally 10.
 
-$$
-\mathrm{size}[v] \le \frac{\mathrm{size}[u] - 1}{2} < \frac{\mathrm{size}[u]}{2}.
-$$
+### Step 4: The First Segment Of The Query
 
-Every time you cross a light edge while going downward, the remaining subtree size at least halves.
+<TreeOpsFrame def={hldPageDef} step={hf.seg1} lang="en" />
 
-That can happen only `O(\log n)` times before the subtree size falls to `1`.
+What to notice: `head[8] = 5` (depth 2) is deeper than `head[11] = 3` (depth 1), so the segment `5 – 8`, positions 7 to 8, is taken (maximum 7) and 8 jumps to `parent[5] = 2`.
 
-This is the theorem that makes HLD worth learning.
+### Step 5: The Other End Moves
 
-### The Fourth Shift: Turn Chains Into Intervals
+<TreeOpsFrame def={hldPageDef} step={hf.seg2} lang="en" />
 
-Once heavy edges are chosen, each maximal heavy path becomes a chain.
+What to notice: now `head[2] = 1` (depth 0) and `head[11] = 3` (depth 1): the **other** end has the deeper head, so the segment `3 – 9 – 11`, positions 9 to 11, is taken (maximum 9) and 11 jumps to 1.
 
-If we assign positions by walking each chain contiguously, then:
+### Step 6: The Last Segment
 
-- every chain becomes one interval in the base array
-- a path query can be answered by climbing chain heads
-- each climb consumes one whole chain segment
+<TreeOpsFrame def={hldPageDef} step={hf.last} lang="en" />
 
-Now the tree problem has become:
+What to notice: 2 and 1 are on the root chain; the upper one, 1, is the LCA, and the segment is positions 1 to 2. Three intervals cover the path `8 – 5 – 2 – 1 – 3 – 9 – 11` exactly once, and the answer is 9.
 
-- `O(\log n)` chain segments
-- each answered by a normal range query structure
+## Guided Exercise
 
-## Core Invariants And Why They Work
+The player runs the template's own lines: the backward pass, the chain layout, then one query. Pick `a` and `b` under the drawing;
+Random builds a random tree with shuffled ids (values depend on the id); you can also type a parent array or edges.
 
-## 1. Heavy-Child Invariant
+<HldViz client:visible lang="en" />
 
-For every non-leaf node `u`, at most one child is designated heavy.
+1. Before stepping, predict the heavy child of 1, 3 and 4, and the position of vertex 9.
+2. Set `a = 12`, `b = 10`. Predict the segments in order and the answer.
+3. Set `a = 7`, `b = 8`. Which end moves first, and why is it not the deeper vertex?
+4. Press Random. Before running the query, count the light edges on the path; compare with the number of segments.
 
-That alone implies:
+<Hint title="Check 1">
+heavy[1] = 2 (7 > 4), heavy[3] = 9 (2 > 1), heavy[4] = 6 (2 > 1). Vertex 9 gets position 10: the chain `3 – 9 – 11` starts at 9.
+</Hint>
 
-- heavy paths are vertex-disjoint if viewed as chains of vertices
-- every vertex belongs to exactly one heavy chain
+<Hint title="Check 2">
+`head[10] = 10` (depth 2) is deeper than `head[12] = 1`: take position 12 (vertex 10, value 2), jump to 3. Then `head[3] = 3` is deeper than `head[12] = 1`: take position 9 (vertex 3, value 8), jump to 1. Last segment positions 1 to 5 (1, 2, 4, 6, 12). Answer 8.
+</Hint>
 
-So `head[u]` is always well-defined.
+<Hint title="Check 3">
+Both have depth 3, but `head[7] = 7` (depth 3) is deeper than `head[8] = 5` (depth 2), so 7 moves first, to 4. Then `head[8] = 5` is deeper than `head[4] = 1`: segment `5 – 8`, jump to 2. Last segment: positions 2 to 3 (2, 4). Answer 7 (vertex 5).
+</Hint>
 
-## 2. Light-Edge Halving Lemma
+<Hint title="Check 4">
+The number of segments is the number of light edges on the path plus one.
+</Hint>
 
-If `v` is a light child of `u`, then:
+## Why It Works
 
-$$
-\mathrm{size}[v] < \frac{\mathrm{size}[u]}{2}.
-$$
+### Light Edges Halve The Subtree
 
-Why?
+Let `v` be a light child of `u` and `h` the heavy child. Then $\mathrm{sz}[v] \le \mathrm{sz}[h]$ (the heavy child is a largest one) and
+$\mathrm{sz}[v] + \mathrm{sz}[h] \le \mathrm{sz}[u] - 1$ (both subtrees are disjoint and do not contain `u`). Adding gives $2\,\mathrm{sz}[v] \le \mathrm{sz}[u] - 1$.
+On the way from any vertex up to the root, each light edge at least doubles the subtree size, which starts at 1 or more and ends at most `n`;
+so there are at most $\lfloor \log_2 n \rfloor$ light edges on a root path.
 
-Because the heavy child is chosen with maximum subtree size, so every light child is no larger than the heavy child. If a light child had size more than half of `size[u]`, there would be no room for the rest of the subtree.
+### Every Chain Is One Interval
 
-This gives the key consequence:
+**Invariant of the layout:** when a head `h` is popped, the positions `timer + 1, timer + 2, …` go to `h`, `heavy[h]`, `heavy[heavy[h]]`, …
+in this order, so the chain of `h` is the interval `[pos[h], pos[h] + length − 1]`. Every vertex gets exactly one position: the root starts a chain,
+and every other vertex is either a heavy child (placed with its parent's chain) or a light child (pushed once, as a head). The same stack order also
+places each subtree in one interval `[pos[v], pos[v] + sz[v] − 1]`: everything pushed while a light subtree is being laid out is popped before
+anything that was on the stack before it ([variant](#subtree-queries-on-the-same-positions)).
 
-```text
-Any root-to-node path crosses at most O(log n) light edges.
+### The Query Covers The Path Exactly Once
+
+**Invariant of the loop:** the part of the path `u – v` not yet taken is exactly the path between the current `u` and `v`.
+
+Suppose `head[u] ≠ head[v]` and `depth[head[u]] ≥ depth[head[v]]`, and let `l` be the LCA of `u` and `v`. We show that `head[u]` lies strictly
+below `l`. If not, `head[u]` is at or above `l`, so `l` lies on the chain from `head[u]` down to `u`. The path from `l` down to `v` cannot stay on that chain
+(then `head[v] = head[u]`), so it leaves the chain at some vertex of depth at least `depth[l]` through a light edge, and `head[v]` is at or below that light child:
+`depth[head[v]] > depth[l] ≥ depth[head[u]]`, a contradiction. Hence the whole segment `head[u] … u` lies on the path, and removing it leaves the path from
+`parent[head[u]]` to `v`: the invariant holds again.
+
+When both ends are on one chain, the rest of the path is the stretch of that chain between them, one interval, and its upper end is the LCA. Each move crosses
+one light edge on its own side of the LCA, so there are at most $2\lfloor \log_2 n \rfloor + 1$ segments.
+
+### Counterexample: A Heavy Child That Is Not The Largest
+
+<Matrix {...combMatrix('en')} />
+
+What to notice: on a comb, choosing "the first child in the adjacency list" (here always the leaf) makes every spine edge light, so the path from
+the bottom to the root has about `n/2` light edges, so as many segments: the bound comes only from the size rule. Any child with the **largest** subtree works; "the first child", "the smallest id" or "the deepest subtree"
+(which gives only $O(\sqrt n)$) do not.
+
+## Implementation
+
+### The Template
+
+The template builds the decomposition from an adjacency list (vertices `1..n`) and the initial values. It is checked against walking the path
+on 1500 random trees with shuffled ids and any root (random updates and queries; chains contiguous; subtrees `[pos, pos + sz − 1]`; light edges
+halving) and on a path of $2 \cdot 10^5$ vertices (`templates/graphs/hld-path-max.test.cpp`).
+
+<CodeFromFile path="templates/graphs/hld-path-max.cpp" mark="34-43,44-48,49-60,79-88" />
+
+- **Lines 34–43:** the BFS from the root: `parent`, `depth` and the order (parents first). The root keeps `parent = 0`.
+- **Lines 44–48:** the order backwards, so every child is finished before its parent: `sz[u] += sz[v]`, and `v` becomes heavy if it is the first child seen or strictly larger.
+- **Lines 49–60:** the layout. A stack of chain heads; each popped head walks down its chain giving consecutive positions and pushes the light children it meets.
+- **Lines 79–88:** the query. While the heads differ, the end with the **deeper head** takes `[pos[head], pos]` and jumps above its head; then the last interval between the two ends, upper end first.
+
+`set` (lines 65–68) changes one leaf of the segment tree and its ancestors; `range` (lines 70–77) is the standard bottom-up query on `[l, r]`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/hld/pathqueries2.cpp" mark="93-111" />
+
+- The struct (lines 21–85) is the template's, unchanged.
+- **Lines 93–111:** values and edges are read with vertices `1..n` directly; type 1 is `set`, type 2 is `query`. The answers are collected in one string (the sample prints them on one line).
+
+## Common Mistakes
+
+Each mistake comes with a tiny test. Mistakes of the variants (edge values, lazy updates, ordered merges) are next to those variants in [Going Deeper](#going-deeper).
+
+**1. Moving the deeper end instead of the end with the deeper head.**
+
+```cpp
+if (depth[u] < depth[v]) swap(u, v);   // WRONG: compare depth[head[u]] and depth[head[v]]
 ```
 
-## 3. Path-Decomposition Invariant
+Test: the worked example after `1 1 100` (the root gets 100), query `2 12 7`. Vertex 12 is deeper, but its head is the root; moving it takes the whole
+root chain `1 – 2 – 4 – 6 – 12` and jumps above the root, so the answer includes vertex 1, which is not on the path `12 – 6 – 4 – 7`: it prints 100 instead of 5.
+The kit's edge case 7 is this test; random small trees caught it only at seed 52.
 
-Consider a query path from `u` to `v`.
+**2. Forgetting the last segment.** The loop ends when both ends are on one chain, but the interval between them is still part of the path. Test: the sample,
+query `2 3 5`: vertex 3 is taken alone, then 1, 2 and 5 lie on the root chain `1 – 2 – 5`; without the last `range` the answer is 1 instead of 4. The kit's edge case 1 caught it.
 
-While `head[u] != head[v]`, one of the two vertices lies on a deeper chain head.
+**3. A heavy child chosen without sizes.** "The first child" or "the child with the largest id" gives correct answers but no bound: a comb of $2 \cdot 10^5$ vertices
+needs $10^5$ segments per query ([counterexample](#counterexample-a-heavy-child-that-is-not-the-largest)). Test: the kit's max caterpillar shape; the answer stays right, the time does not.
 
-Suppose `head[u]` is deeper.
+**4. Positions given in plain DFS order.** If the heavy child is not visited first, a chain is not contiguous and `range(pos[head], pos[u])` covers vertices of other chains.
+Test: edges `1–2`, `1–3`, `3–4`, values 1, 9, 1, 1, query `4 1`. The heavy child of 1 is 3, but a DFS in id order gives positions 1, 2, 3, 4 to vertices 1, 2, 3, 4,
+so the chain `1 – 3 – 4` is not contiguous and `range(pos[1], pos[4])` also reads vertex 2: it prints 9 instead of 1.
+Fix: lay out the heavy child right after its parent, as the template does.
 
-Then the segment:
+**5. Recursion on a path.** The textbook `dfs(v)` for sizes and `decompose(v, h)` for positions keep $n$ calls pending on a path of $2 \cdot 10^5$ vertices. Test: the kit's max path.
+Fix: the BFS order and the explicit stack of heads.
 
-$$
-[\mathrm{pos}[\mathrm{head}[u]], \mathrm{pos}[u]]
-$$
+## Generate Tests And Compare
 
-lies entirely on the query path and can be consumed at once.
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to HLD.
 
-After consuming it, we jump:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Path Queries II (motivating) | climb both ends to their common ancestor, maximum of the values seen | 7 |
+| VMWTREE (Going Deeper) | list the path, then min / max / reverse it | 6 |
 
-$$
-u \leftarrow \mathrm{parent}[\mathrm{head}[u]].
-$$
+<CodeFromFile path="solutions/graphs/hld/pathqueries2.gen.cpp" mark="9-18" />
 
-This crosses exactly one light edge.
+The marked lines are the edge list: the sample, `n = 1`, a path with decreasing values (answers at an end, `a = b`, both directions), a star (every path through
+the centre), the LCA alone holding the maximum, values $10^9$ and 1 with repeated updates, and the worked example with the root raised to 100 and a path that
+avoids it. Small tests have `n ≤ 10` in five shapes with shuffled ids; max tests have $n = q = 2 \cdot 10^5$: a random tree, a path (one long chain), a complete
+binary tree (about 17 light edges per root path) and a caterpillar (many short chains).
 
-Since only `O(\log n)` light-edge crossings are possible on either side, the number of chain segments is also `O(\log n)`.
+<CodeFromFile path="solutions/graphs/hld/pathqueries2.brute.cpp" />
 
-## 4. Why The Final Same-Chain Segment Is One Interval
+Run it: `bash ../../../scripts/stress.sh pathqueries2 500` in `solutions/graphs/hld` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/hld --max 3` from the repo root.
 
-Eventually, `u` and `v` land on the same chain.
+**What the kit caught.** With bugs injected on purpose: moving the deeper end ([mistake 1](#common-mistakes)) passed the first six edge cases and failed on small seed 52;
+edge case 7 was added for it and now fails at once. Dropping the last segment ([mistake 2](#common-mistakes)) failed on edge case 1, the sample. The template test also
+checks the layout itself (chains and subtrees contiguous, light edges halving), which catches mistakes 3 and 4 even when the answers are right.
 
-Then the remaining path is just one contiguous chain interval:
+**When an HLD test fails,** print `parent`, `sz`, `heavy`, `head` and `pos` for the failing tree (`n ≤ 10`), then print every segment `[l, r]` the query takes with the
+vertices at those positions. A segment that contains a vertex off the path points at mistake 1 or 4; a vertex of the path in no segment points at mistake 2.
 
-$$
-[\min(\mathrm{pos}[u], \mathrm{pos}[v]), \max(\mathrm{pos}[u], \mathrm{pos}[v])].
-$$
+**Edge-case checklist for HLD:**
 
-This is the most common missing line in first HLD implementations:
+- `n = 1`; `a = b`; `a` an ancestor of `b`;
+- a path (one chain) and a star (every chain has one vertex);
+- the maximum at the LCA only, at a chain head, at the bottom of a chain;
+- a deeper end whose chain head is shallower (the root chain);
+- repeated updates of one vertex; values $10^9$;
+- ties between children of equal size; relabelled ids.
 
-- the loop handles cross-chain parts
-- the final same-chain segment is still required
+The generators cover every item; ties are covered by the template test (random trees with many equal subtrees).
 
-## 5. Node-Valued vs Edge-Valued Convention
+## Going Deeper
 
-This is the most important modeling choice to decide *before* coding.
+Everything above is the core: heavy children, chains as intervals, the head-climbing query, its proof and its tests. This layer is the reference: values on edges,
+path updates with lazy propagation, subtree queries on the same positions, path aggregates whose order matters, LCA by HLD, sequences that move along a path
+(VMWTREE), and how HLD compares with the other tree decompositions.
 
-### Vertex values
+## Variants
 
-Store:
+### Values On Edges
 
-$$
-\mathrm{value}[u] \text{ at } \mathrm{pos}[u].
-$$
+Store the value of the edge `(parent[v], v)` at `pos[v]`, the lower end; the root's position holds a neutral value. A path query is the same loop, except
+the last interval: the upper end `u` is the LCA, and its position stores the edge **above** the LCA, which is not on the path, so take `[pos[u] + 1, pos[v]]`
+(and nothing when `u = v`). This is SPOJ *QTREE* ("change the cost of edge `i`", "most expensive edge on the path `a – b`"); edge `i` is updated at `pos` of
+its deeper endpoint.
 
-Then a same-chain query includes both endpoints.
+**Pitfall:** forgetting the `+ 1` adds the edge above the LCA; the test is a path `1 – 2 – 3` with a large weight on `1 – 2` and the query `2 3`.
 
-### Edge values
+### Path Updates With A Lazy Segment Tree
 
-Store:
+"Add `x` to every vertex on the path `u – v`" and "sum on the path": run the same loop and send each interval to a
+[lazy segment tree](../../data-structures/lazy-segment-tree/) (range add, range sum). Both operations are `O(log² n)`. If updates are on paths but queries are on
+single vertices, a [Fenwick tree](../../data-structures/fenwick-tree/) with range add and point query is enough (SPOJ *GRASSPLA*).
 
-$$
-\mathrm{value}(parent[u], u) \text{ at } \mathrm{pos}[u].
-$$
+**Pitfall:** the update must use exactly the same segments as the query; writing a separate loop that differs in the last interval (edge vs vertex values) is a classic mismatch.
 
-Then:
+### Subtree Queries On The Same Positions
 
-- the root has no incoming edge value
-- when querying the path to the LCA, you usually exclude the LCA position itself
+The template's order is also a DFS order: the subtree of `v` is the interval `[pos[v], pos[v] + sz[v] − 1]` (in the example, the subtree of 2 is positions 2 to 8).
+So one segment tree serves both "path" and "subtree" operations, as in CF *Water Tree* (fill a subtree, empty a root path, read one vertex).
 
-Many off-by-one bugs in HLD are not array bugs. They are convention bugs.
+**Pitfall:** this holds only when every light subtree is laid out completely before the next pending head; a layout that processes heads in BFS order keeps the chains
+but breaks the subtrees.
 
-## 6. Non-Commutative Aggregates Need Ordered Accumulators
+### Order Matters: Non-Commutative Aggregates
 
-If the merge operation is commutative, like:
-
-- sum
-- min
-- max
-- gcd
-
-then you may merge chain pieces in any order.
-
-But if the aggregate is non-commutative, such as:
-
-- string concatenation
-- matrix product
-- function composition
-
-then path order matters.
-
-In that case you must usually maintain:
-
-- a left accumulator for pieces collected from `u` upward
-- a right accumulator for pieces collected from `v` upward
-
-and combine them in the final path order.
-
-This is a subtle point, but it is exactly what separates "HLD for max/sum" from "HLD as a general path decomposition framework."
-
-## Variant Chooser
-
-### Use HLD When
-
-- the tree is static
-- queries are on arbitrary paths `u -> v`
-- values may update online
-- the aggregate is associative, so a segment tree or similar structure can merge intervals
-
-Canonical examples:
-
-- path sum
-- path maximum
-- path xor
-- point update + path query
-
-### Use Euler Tour Flattening Instead When
-
-- you only need subtree queries
-- no arbitrary path queries are required
-
-Then a subtree is already one contiguous interval, so HLD is unnecessary overhead.
-
-### Use Simpler LCA Formulas Instead When
-
-- the path answer can be derived from prefix-like root information
-- updates are absent or extremely simple
-
-For example, with static node weights and only path sums, one may sometimes combine:
-
-- root-prefix sums
-- LCA
-
-without needing HLD at all.
-
-### Use Tree DP Or Rerooting Instead When
-
-- the problem is about computing one value for every node or subtree
-- not about answering many online path queries
-
-HLD is a query/update data-structure reduction, not a replacement for tree DP.
-
-### Use Link-Cut Trees Or Other Dynamic-Tree Tools Instead When
-
-- the tree topology itself changes online
-- exact repo route: [Link-Cut Tree](../link-cut-tree/)
-
-HLD assumes the tree is fixed during all queries.
-
-## Worked Examples
-
-### Example 1: Path Maximum With Point Updates
-
-This is the repo's main HLD anchor:
-
-- [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/)
-
-Suppose values live on vertices and queries ask:
-
-- update one vertex value
-- query maximum on path `u -> v`
-
-Then:
-
-- update becomes one point update at `pos[u]`
-- path query becomes repeated chain climbs plus one final same-chain segment
-
-Because `max` is commutative, the order of consumed chain segments does not matter.
-
-### Example 2: Why The Deeper Head Must Move
-
-Suppose `head[u] != head[v]`.
-
-If you move the shallower chain upward first, you may skip part of the true path or fail to shrink the problem properly.
-
-The correct rule is:
-
-- compare `depth[head[u]]` and `depth[head[v]]`
-- always consume the deeper head segment first
-
-That guarantees the consumed interval lies fully inside the query path.
-
-### Example 3: Edge-Valued Path Sum
-
-Suppose edge `(parent[x], x)` stores a weight at `pos[x]`.
-
-If `u` and `v` finally land on the same chain and `w` is the shallower endpoint on that chain, then the final interval is usually:
-
-$$
-[\mathrm{pos}[w] + 1, \mathrm{pos}[\text{deeper endpoint}]]
-$$
-
-not the inclusive vertex interval.
-
-That `+1` is the classic edge-valued HLD adjustment.
-
-### Example 4: Subtree Query As A Sanity Check
-
-Although HLD is built for arbitrary paths, the flattening order still gives each subtree a contiguous interval:
-
-$$
-[\mathrm{pos}[u], \mathrm{pos}[u] + \mathrm{size}[u] - 1].
-$$
-
-This is not the main reason to use HLD, but it is a very useful debugging check:
-
-- if subtree intervals are broken, your decomposition order is wrong
-
-## Algorithms And Pseudocode
-
-### Preprocessing
-
-First DFS:
-
-- compute `parent`
-- compute `depth`
-- compute `size`
-- choose `heavy`
-
-Second DFS:
-
-- assign `head`
-- assign `pos`
-- write vertex or edge values into the base array
-
-### Standard Path Query Loop
-
-The skeleton below is the default for:
-
-- node-valued or edge-valued HLD
-- **commutative** aggregates such as sum, min, max, xor, gcd
-
-To avoid the most common API confusion, write the range query using one convention explicitly.
-
-Here we use:
-
-- `seg.query_inclusive(l, r)` for a closed interval `[l, r]`
-
-If your segment-tree API uses half-open ranges `[l, r)`, replace every call below by:
-
-- `seg.query(l, r + 1)`
+For the maximum or a sum, the segments can be merged in any order. For "maximum subarray sum along the path" (SPOJ *GSS7*), a composition of linear functions
+(Library Checker *Vertex Set Path Composite*) or a string read along the path, the order is part of the answer. Keep two accumulators: `left` for the pieces
+climbed from `u` (each piece read **upwards**, so reversed relative to the chain order) and `right` for the pieces climbed from `v` (read downwards, prepended).
 
 ```text
-query_path(u, v):
-    ans = identity
-
-    while head[u] != head[v]:
-        if depth[head[u]] < depth[head[v]]:
-            swap(u, v)
-        ans = merge(ans, seg.query_inclusive(pos[head[u]], pos[u]))
-        u = parent[head[u]]
-
-    if depth[u] > depth[v]:
-        swap(u, v)
-
-    ans = merge(ans, seg.query_inclusive(pos[u], pos[v]))
-    return ans
-```
-
-For edge-valued queries, the final same-chain segment becomes:
-
-```text
-seg.query_inclusive(pos[u] + 1, pos[v])
-```
-
-if `u` is the LCA-side endpoint on that chain.
-
-### Ordered Path Query Skeleton
-
-If the aggregate is **non-commutative**, the path order matters, so one accumulator is no longer enough.
-
-The standard fix is:
-
-- `left_acc` gathers pieces climbed from the `u` side
-- `right_acc` gathers pieces climbed from the `v` side
-- the final answer concatenates them in true path order
-
-```text
-query_path_ordered(u, v):
-    left_acc = identity
-    right_acc = identity
-
+query_ordered(u, v):
+    left = identity; right = identity
     while head[u] != head[v]:
         if depth[head[u]] >= depth[head[v]]:
-            left_acc = merge(
-                left_acc,
-                query_chain_reversed(pos[head[u]], pos[u])
-            )
-            u = parent[head[u]]
+            left = merge(left, reversed(seg(pos[head[u]], pos[u]))); u = parent[head[u]]
         else:
-            right_acc = merge(
-                query_chain_forward(pos[head[v]], pos[v]),
-                right_acc
-            )
-            v = parent[head[v]]
-
-    if depth[u] > depth[v]:
-        middle = query_chain_reversed(pos[v], pos[u])
-    else:
-        middle = query_chain_forward(pos[u], pos[v])
-
-    return merge(left_acc, merge(middle, right_acc))
+            right = merge(seg(pos[head[v]], pos[v]), right); v = parent[head[v]]
+    middle = depth[u] > depth[v] ? reversed(seg(pos[v], pos[u])) : seg(pos[u], pos[v])
+    return merge(left, merge(middle, right))
 ```
 
-The exact `query_chain_forward` / `query_chain_reversed` interface depends on your segment structure, but the path-order idea is always the same.
+The segment tree stores, for each node, the aggregate in both directions (or enough to reverse it, such as prefix and suffix data for GSS7).
 
-### Point Update
+**Pitfall:** the pieces from `u` must be reversed, those from `v` must not; testing with a path of 3 vertices and a non-symmetric merge (string concatenation) exposes a wrong side.
 
-```text
-update_vertex(u, new_value):
-    seg.set_value(pos[u], new_value)
+### LCA By HLD
+
+The query loop without a segment tree: while the heads differ, move the end with the deeper head to `parent[head]`; then the end with the smaller depth is
+the LCA. `O(log n)` per query with `O(n)` memory, smaller than the binary-lifting table of [LCA](../lca/) and often faster in practice.
+
+**Pitfall:** compare `depth[head[...]]`, not `depth[...]`, exactly as in [mistake 1](#common-mistakes).
+
+### Moving Values Along A Path: VMWTREE
+
+"Reverse the sequence of weights along the path `u – v`" moves values between vertices, so a segment tree of aggregates is not enough. The
+[VMWTREE note](../../../practice/ladders/graphs/hld/vmwtree/) keeps one [implicit treap](../../data-structures/treap-implicit/) per chain: the `O(log n)` pieces
+of the path are cut out in path order (reversing the pieces from the `u` side), concatenated, reversed once, and cut back into their chains.
+`O(log² n)` per operation.
+
+**Pitfall:** each piece must go back to the same chain and the same place, with its own orientation restored; the kit's edge case 5 (reversing twice restores the tree) checks it.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| point update, path max / sum / xor | HLD + segment tree | `O(log² n)` |
+| values on edges | value at the lower end, last interval from `pos[lca] + 1` | `O(log² n)` |
+| path add, path sum | HLD + lazy segment tree | `O(log² n)` |
+| path add, vertex query | HLD + Fenwick tree (range add) | `O(log² n)` |
+| path and subtree operations together | the same positions, subtree `[pos, pos + sz − 1]` | `O(log² n)` / `O(log n)` |
+| order along the path matters | two accumulators, reversed pieces from `u` | `O(log² n)` |
+| only the LCA | head climbing alone | `O(log n)` |
+| values move along a path | one implicit treap per chain | `O(log² n)` |
+
+## Special Cases And Optimisations
+
+- **Ties.** Any child with the largest subtree may be heavy; the proof only needs "no child is larger". The template keeps the first in its backward order.
+- **Root choice.** Any vertex can be the root; the bounds do not change. The template takes the root as a parameter (vertex 1 by default).
+- **Closed or half-open ranges.** The template's `range(l, r)` is closed. With a half-open API, call it on `[pos[head], pos[u] + 1)`; mixing the two is a frequent off-by-one.
+- **Faster queries.** A bottom-up segment tree (the template) is several times faster than a recursive one; on CSES Path Queries II with a 1 s limit this matters. Input reading is often the slowest part: use `ios::sync_with_stdio(false)`.
+- **`O(log n)` per query for special aggregates.** Keeping, for every vertex, the aggregate from its chain head down to it answers the full chain pieces in `O(1)` when there are no updates (or with a Fenwick tree per chain); only the last piece needs the segment tree.
+- **Forests.** Run the layout from every root with one shared `timer`; queries between different trees have no path.
+- **Recursive form.** CP-Algorithms writes `dfs` (sizes, heavy) and `decompose(v, h)` (heads, positions) recursively; it is shorter and fine when the depth is small or the judge has a large stack.
+
+## Connections And History
+
+- **[LCA](../lca/)** finds the meeting point of a path; HLD finds it too (the last segment's upper end) and also splits the path into intervals for a data structure.
+- **[Euler Tour / Subtree Queries](../euler-tour-subtree/)** gives every subtree one interval; HLD's order is a DFS order with "heavy child first", so it keeps that property and adds chains.
+- **[Centroid Decomposition](../centroid-decomposition/)** also splits a tree in `O(log n)` levels, but by removing vertices; it handles "all paths" and distance questions, HLD handles path aggregates with updates.
+- **[Link-Cut Tree](../link-cut-tree/)** is the dynamic version: preferred paths play the role of heavy chains, and splay trees replace the fixed intervals, so edges can be cut and linked.
+- **Long-path decomposition** chooses the child with the deepest subtree instead; it gives `O(√n)` chains per path but `O(1)` k-th ancestor queries and linear-time depth DP merges (CF *Dominant Indices*).
+- **History.** D. D. Sleator and R. E. Tarjan introduced heavy and light edges for dynamic trees (*A data structure for dynamic trees*, 1983); the static decomposition with a segment tree became a standard contest technique in the 2000s (SPOJ *QTREE* is the classic first exercise).
+
+## Check Yourself
+
+1. In the worked example, what are `head[11]`, `pos[11]`, `head[8]` and `pos[8]`?
+
+<Hint title="Answer">
+`head[11] = 3`, `pos[11] = 11`; `head[8] = 5`, `pos[8] = 8`.
+</Hint>
+
+2. **Find the bug.** The last line of `query` is `return max(res, range(pos[v], pos[u]));` without the swap before it. When is it wrong?
+
+<Hint title="Answer">
+When `u` ends above `v` on the common chain: then `pos[v] > pos[u]`, the range `[pos[v], pos[u]]` is empty and the last segment is lost. In the worked example, `query(1, 12)` returns no value. The template swaps so that `u` is the upper end.
+</Hint>
+
+3. **Is the invariant still valid?** You change the heavy rule to "the child with the largest subtree, ties broken by the **larger** id". Do the bounds still hold? Do the answers change?
+
+<Hint title="Answer">
+Yes and no: any largest child satisfies the light-edge proof, so the `O(log n)` segments remain, and the answers never depend on the layout. Only the positions change.
+</Hint>
+
+4. A problem has $n = 10^5$ vertices, values on **edges**, updates of one edge and queries "sum of the edges on the path". What changes in the template?
+
+<Hint title="Answer">
+Store edge `(parent[v], v)` at `pos[v]`, use a sum instead of the maximum, update edge `i` at its lower end, and take the last interval from `pos[u] + 1` ([Values On Edges](#values-on-edges)).
+</Hint>
+
+5. (Going Deeper) Why does the subtree of `v` occupy `[pos[v], pos[v] + sz[v] − 1]` with the template's stack, but not when heads are processed in a queue?
+
+<Hint title="Answer">
+With a stack, everything pushed while a light subtree is laid out is popped before older heads, so the subtree is finished before anything else gets a position. With a queue, heads of different subtrees alternate, and a subtree's vertices are spread out ([Subtree Queries On The Same Positions](#subtree-queries-on-the-same-positions)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say whether HLD is the right tool, or name the tool.
+
+   - (a) A tree with $2 \cdot 10^5$ cities; road tolls change; queries "most expensive road between `a` and `b`".
+   - (b) A tree; queries "sum of the values in the subtree of `v`" with point updates.
+   - (c) A tree; count the pairs of vertices at distance exactly `k`.
+   - (d) A tree with fixed values; queries "minimum value on the path `a – b`".
+   - (e) A forest where edges are added and removed; queries "sum on the path `a – b`".
+
+<Hint title="Answer">
+(a) yes: edge values with a segment tree. (b) no: an Euler tour and a Fenwick tree ([Euler Tour / Subtree Queries](../euler-tour-subtree/)). (c) no: [Centroid Decomposition](../centroid-decomposition/). (d) HLD works, but binary lifting with values is lighter ([LCA](../lca/)). (e) no: the tree changes; [Link-Cut Tree](../link-cut-tree/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; tiers follow it (below 1400 Easy, 1400–1900 Medium, above 1900 Hard), other judges by an equivalent feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Path Queries II', url: 'https://cses.fi/problemset/task/2134', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Company Queries II', url: 'https://cses.fi/problemset/task/1688', note: 'the LCA alone by head climbing, O(n) memory (Variants: LCA by HLD)' },
+		{ judge: 'Library Checker', name: 'Vertex Add Path Sum', url: 'https://judge.yosupo.jp/problem/vertex_add_path_sum', note: 'the template with a sum instead of the maximum, n, q = 5·10^5' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'QTREE - Query on a tree', url: 'https://www.spoj.com/problems/QTREE/', note: 'values on edges, change an edge, max on a path (Variants: values on edges)' },
+		{ judge: 'SPOJ', name: 'GRASSPLA - Grass Planting', url: 'https://www.spoj.com/problems/GRASSPLA/', note: 'add 1 to every edge of a path, read one edge: edge values + range add (Variants: path updates)' },
+		{ judge: 'CSES', name: 'Path Queries', url: 'https://cses.fi/problemset/task/1138', note: 'sum on the root path with point updates: HLD works, an Euler tour is lighter (compare both)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '343D - Water Tree', url: 'https://codeforces.com/problemset/problem/343/D', rating: 2100, note: 'fill a subtree, empty a root path, read a vertex: one lazy segment tree on HLD positions (Variants: subtree queries)' },
+		{ judge: 'Codeforces', name: '165D - Beard Graph', url: 'https://codeforces.com/problemset/problem/165/D', rating: 2100, note: 'edges turn black or white, distance on the path or -1 if a white edge is on it: edge values, sum and count' },
+		{ judge: 'Codeforces', name: '1843F2 - Omsk Metro (hard version)', url: 'https://codeforces.com/problemset/problem/1843/F2', rating: 2300, note: 'max / min subarray sum along the path: a non-commutative merge in path order (Variants: order matters)' },
+		{ judge: 'SPOJ', name: 'GSS7 - Can you answer these queries VII', url: 'https://www.spoj.com/problems/GSS7/', note: 'assign a value to a path, max subarray sum on a path: lazy + ordered accumulators' },
+		{ judge: 'Library Checker', name: 'Vertex Set Path Composite', url: 'https://judge.yosupo.jp/problem/vertex_set_path_composite', note: 'compose linear functions along the path: both directions stored in every node' },
+		{ judge: 'VNOJ', name: 'VMWTREE - Lại là cây khung', url: 'https://oj.vnoi.info/problem/vmwtree', verified: false, note: 'min / max on a path and "reverse the weights along the path": one implicit treap per chain (Variants: moving values; note in the repo)' },
+	]}
+/>
+
+For *QTREE*:
+
+<Hint n={1}>
+Edge `i` is given by its two endpoints; after rooting, store its cost at `pos` of the endpoint with the larger depth, and remember that vertex for updates.
+</Hint>
+
+<Hint n={2}>
+The last interval is `[pos[u] + 1, pos[v]]`, empty when `u = v`. Several test cases: reset every array between them.
+</Hint>
+
+For *Water Tree*:
+
+<Hint n={1}>
+Store 1 for "full" and 0 for "empty". Filling `v` sets `[pos[v], pos[v] + sz[v] − 1]` to 1; emptying `v` sets every segment of the path from `v` to the root to 0.
+</Hint>
+
+<Hint n={2}>
+A lazy "assign" segment tree on the HLD positions answers both; a vertex query is a point query.
+</Hint>
+
+For *Omsk Metro (hard version)*:
+
+<Hint n={1}>
+The answer for a weight `k` is yes when `k` lies between the minimum and the maximum subarray sum on the path (the weights are ±1). Store, for every segment, the total, the best prefix, suffix and subarray, for both min and max.
+</Hint>
+
+<Hint n={2}>
+The merge is not commutative: collect the pieces from `u` reversed and from `v` in order, as in the ordered query. Offline, binary lifting with the same nodes also works.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Heavy-light decomposition: contest checklist">
+
+**Key takeaways:**
+
+- Heavy child = largest subtree; a light edge halves the subtree; at most ⌊log₂ n⌋ light edges per root path.
+- Lay the heavy child right after its parent: chains (and subtrees) are intervals.
+- Query: while heads differ, the end with the **deeper head** takes `[pos[head], pos]` and jumps to `parent[head]`; then the last interval, upper end first.
+- `O(n)` build, `O(log n)` update, `O(log² n)` query.
+
+**Recognition cues:** values on a fixed tree that change, queries or updates on paths; also path and subtree operations together.
+
+**Core to know by heart:**
+
+```cpp
+while (head[u] != head[v]) {
+    if (depth[head[u]] < depth[head[v]]) swap(u, v);
+    res = max(res, range(pos[head[u]], pos[u]));
+    u = parent[head[u]];
+}
+if (depth[u] > depth[v]) swap(u, v);
+return max(res, range(pos[u], pos[v]));
 ```
 
-### Complexity
+**Before submitting:**
 
-With an `O(\log n)` segment-tree range query:
+- compare the heads' depths, and keep the last segment ([mistakes 1–2](#common-mistakes));
+- heavy child by size, laid out right after its parent ([mistakes 3–4](#common-mistakes)); no deep recursion ([mistake 5](#common-mistakes));
+- edge values: last interval from `pos[u] + 1`; closed vs half-open ranges; run the [edge-case checklist](#generate-tests-and-compare).
 
-- preprocessing: `O(n)`
-- point update: `O(\log n)`
-- path query: `O(\log^2 n)`
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ → `O(q log² n)` ≈ 6.5·10⁷, memory about 17 MB; walking the path is `O(q · n)`.
 
-Some special cases can be pushed to `O(\log n)` by storing richer prefix information per chain, but `O(\log^2 n)` is the standard contest baseline.
+</Aside>
 
-## Implementation Notes
+<TeacherNote>
+**45-minute lesson.**
 
-- Decide node-valued vs edge-valued before writing any query code.
-- The root convention must be explicit; edge-valued HLD needs a dummy or neutral value at the root position.
-- The repo's first practical path-query implementation is node-valued, which is the best entry point.
-- The heavy child is usually chosen by largest subtree size. Ties do not affect correctness.
-- The segment tree size does **not** require `n` to be a power of two if your implementation already handles arbitrary `n`.
-- State your range-query convention explicitly: either closed `[l, r]` or half-open `[l, r)`. HLD off-by-one bugs are very often API-convention bugs.
-- For non-commutative merges, keep two accumulators and combine them in the correct path order.
-- If recursion depth is risky, both DFS passes can be made iterative, but a recursive version is usually easier to understand first.
+1. (5 min) Path Queries II: the sample by hand; the brute force and its cost on a path.
+2. (10 min) Heavy children on the 12-vertex example; the halving proof for light edges, then "at most log n light edges per root path".
+3. (10 min) The layout with the player: chains, positions, the array.
+4. (10 min) The query `8 – 11` step by step; then `7 – 8` to show why the deeper **head** moves.
+5. (10 min) Students code the solution from the template; run the kit with mistake 1 injected (edge case 7 fails).
 
-## Practice Archetypes
+**Homework:** Company Queries II by head climbing, Vertex Add Path Sum, QTREE.
 
-You should strongly suspect HLD when you see:
+**90-minute lesson.** The 45 minutes above, then:
 
-- static tree
-- many queries on arbitrary paths
-- many point updates on nodes or edges
-- path sum / max / xor / gcd with constraints too large for per-query DFS
+6. (15 min) Edge values and the `+ 1`; path updates with a lazy segment tree.
+7. (10 min) Subtree intervals on the same positions (Water Tree).
+8. (15 min) Ordered accumulators with string concatenation on a path of 3, then GSS7's node.
 
-Repo anchors:
+**Homework:** GRASSPLA, Water Tree; strong students try Omsk Metro (hard) and VMWTREE.
 
-- [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/)
-- [LCA](../lca/)
-- [Segment Tree](../../data-structures/segment-tree/)
+**Board example:** the 12-vertex tree with green heavy edges, positions next to the vertices, and the array 1 2 4 6 12 7 5 8 3 9 11 10 under it.
 
-Starter pieces in the repo:
+**Questions to ask:** "Why can a light child not have more than half?" "Both ends have depth 3; which moves?" "Where is the LCA when the loop ends?"
 
-- [hld-path-max.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hld-path-max.cpp)
-- [Path Queries II note](../../../practice/ladders/graphs/hld/pathqueries2/)
+**Typical mistakes:** Common Mistakes 1 and 2 (the most frequent wrong answers), 4 when students write their own DFS order, 5 on deep tests.
+</TeacherNote>
 
-Notebook refresher:
+## References And Next Steps
 
-- [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+**References (cross-checked):**
 
-## References And Repo Anchors
+- [CP-Algorithms: Heavy-light decomposition](https://cp-algorithms.com/graph/hld.html): the recursive `dfs` / `decompose`, the query loop, values on edges.
+- [USACO Guide: Heavy-Light Decomposition](https://usaco.guide/plat/hld?lang=cpp): the template with a segment tree, path and subtree queries.
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Chapter 18 "Tree queries": subtree and root-path queries with a DFS order, the lighter alternative when paths start at the root.
+- D. D. Sleator, R. E. Tarjan, *A data structure for dynamic trees*, J. Comput. Syst. Sci. 26 (1983): heavy and light edges.
+- (Chinese) [OI Wiki: 树链剖分 (heavy-light decomposition)](https://oi-wiki.org/graph/hld/): heavy, long-path and other decompositions.
 
-Course / tutorial style:
+**Repo anchors:**
 
-- [CP-Algorithms: Heavy-Light Decomposition](https://cp-algorithms.com/graph/hld.html)
-- [USACO Guide: Heavy-Light Decomposition](https://usaco.guide/plat/hld?lang=cpp)
-- [OI Wiki: Heavy-Light Decomposition](https://en.oi-wiki.org/graph/hld/)
+- Template: [hld-path-max.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hld-path-max.cpp) and its [test](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hld-path-max.test.cpp)
+- [Path Queries II note](../../../practice/ladders/graphs/hld/pathqueries2/), [VMWTREE note](../../../practice/ladders/graphs/hld/vmwtree/), [Heavy-Light Decomposition ladder](../../../practice/ladders/graphs/hld/)
+- [HLD hot sheet](../../../notebook/hld-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-Practice / repo anchors:
-
-- [Heavy-Light Decomposition ladder](../../../practice/ladders/graphs/hld/)
-- [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/)
-- [Segment Tree](../../data-structures/segment-tree/)
-
-## Related Topics
-
-- [Trees](../trees/)
-- [LCA](../lca/)
-- [Segment Tree](../../data-structures/segment-tree/)
-- [Tree DP](../../dp/tree-dp/)
+**What to learn next:** [Virtual Tree](../virtual-tree/) for queries on a few marked vertices, then [Link-Cut Tree](../link-cut-tree/) when the tree itself changes.

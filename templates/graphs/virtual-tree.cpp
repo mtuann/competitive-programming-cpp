@@ -1,17 +1,17 @@
-// Template: Virtual tree / auxiliary tree
-// Signal: one static rooted tree gets many queries, each query marks a small
-// subset of vertices, and the real work should run on the compressed union of
-// marked paths instead of on the full tree.
-// Assumes: the original graph is a tree, vertices are 0-indexed, the tree is
-// rooted once for preprocessing, and one query only needs nodes, parent
-// relation, children lists, and original depth differences on compressed
-// edges.
-// Exposes: VirtualTreeBuilder(tree, root) with lca(u, v), is_ancestor(u, v),
-// and build(vertices) -> {nodes, parent, depth_from_parent, children}.
-// Complexity: preprocessing O(n log n), one build O(k log n) for k query
-// vertices including sorting and LCA calls.
-// Main trap: forgetting to sort by tin, add LCAs of consecutive vertices, and
-// deduplicate before the stack build.
+// Template: virtual tree (auxiliary tree) of a set of key vertices, iterative (no recursion)
+// Signal: one static tree, many queries, each query names a few key vertices (sum of k bounded), and the
+//         answer only depends on the key vertices and the paths between them: build the tree of the key
+//         vertices and the LCAs where their paths meet, then run a small DP on it.
+// Assumes: vertices 1..n (index 0 unused), adj has size n + 1 and is an undirected adjacency list of a tree;
+//          the tree is rooted at `root` (default 1). tin is the preorder number 1..n and tout[v] the largest tin in
+//          the subtree of v, so u is an ancestor of v (or v itself) iff tin[u] <= tin[v] <= tout[u].
+// Exposes: VirtualTree vt(adj, root); vt.lca(u, v); vt.is_anc(u, v); vt.depth[v];
+//          auto b = vt.build(keys): b.nodes = the key vertices plus the LCAs, sorted by tin, no duplicates
+//          (b.nodes[0] is the top, the LCA of all keys); b.par[i] = the virtual parent of b.nodes[i] (a vertex id,
+//          0 for b.nodes[0]). Children come after their parent, so a DP can walk i = m - 1 .. 0.
+// Complexity: O(n log n) preprocessing; build O(k log n) for k keys (sort + LCAs); at most 2k - 1 nodes.
+// Main trap: adding LCAs of all pairs, or of unsorted neighbours, and forgetting the final sort + unique.
+// Demo input: n, n - 1 edges, then k and the k key vertices; prints every node with its virtual parent.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/virtual-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/virtual-tree/kingdomanditscities/
@@ -22,161 +22,86 @@
 
 using namespace std;
 
-struct VirtualTreeBuilder {
-    struct Result {
-        vector<int> nodes;
-        vector<int> parent;
-        vector<int> depth_from_parent;
-        vector<vector<int>> children;
-    };
+struct VirtualTree {
+    int n, LOG;
+    vector<int> tin, tout, depth;
+    vector<vector<int>> up;  // up[j][v]: the 2^j-th ancestor of v (the root for anything above it)
 
-    int n = 0;
-    int logn = 0;
-    int root = 0;
-    vector<vector<int>> tree;
-    vector<vector<int>> up;
-    vector<int> depth;
-    vector<int> tin;
-    vector<int> tout;
-
-    VirtualTreeBuilder(const vector<vector<int>>& tree, int root = 0)
-        : n(static_cast<int>(tree.size())),
-          root(root),
-          tree(tree),
-          depth(n, 0),
-          tin(n, 0),
-          tout(n, 0) {
-        while ((1 << logn) <= max(1, n)) {
-            ++logn;
-        }
-        up.assign(logn, vector<int>(n, root));
-        build_lca();
-    }
-
-    bool is_ancestor(int u, int v) const {
-        return tin[u] <= tin[v] && tout[v] <= tout[u];
-    }
-
-    int lca(int u, int v) const {
-        if (is_ancestor(u, v)) {
-            return u;
-        }
-        if (is_ancestor(v, u)) {
-            return v;
-        }
-        int x = u;
-        for (int j = logn - 1; j >= 0; --j) {
-            int candidate = up[j][x];
-            if (!is_ancestor(candidate, v)) {
-                x = candidate;
-            }
-        }
-        return up[0][x];
-    }
-
-    Result build(vector<int> vertices) const {
-        Result result;
-        if (vertices.empty()) {
-            return result;
-        }
-
-        sort(vertices.begin(), vertices.end(), [&](int a, int b) {
-            return tin[a] < tin[b];
-        });
-        vertices.erase(unique(vertices.begin(), vertices.end()), vertices.end());
-
-        int initial = static_cast<int>(vertices.size());
-        vertices.reserve(initial * 2);
-        for (int i = 0; i + 1 < initial; ++i) {
-            vertices.push_back(lca(vertices[i], vertices[i + 1]));
-        }
-
-        sort(vertices.begin(), vertices.end(), [&](int a, int b) {
-            return tin[a] < tin[b];
-        });
-        vertices.erase(unique(vertices.begin(), vertices.end()), vertices.end());
-
-        int m = static_cast<int>(vertices.size());
-        result.nodes = vertices;
-        result.parent.assign(m, -1);
-        result.depth_from_parent.assign(m, 0);
-        result.children.assign(m, {});
-
-        vector<int> stack = {0};
-        for (int i = 1; i < m; ++i) {
-            while (!is_ancestor(vertices[stack.back()], vertices[i])) {
-                stack.pop_back();
-            }
-            int p = stack.back();
-            result.parent[i] = p;
-            result.depth_from_parent[i] = depth[vertices[i]] - depth[vertices[p]];
-            result.children[p].push_back(i);
-            stack.push_back(i);
-        }
-        return result;
-    }
-
-private:
-    void build_lca() {
+    VirtualTree(const vector<vector<int>>& adj, int root = 1)
+        : n(static_cast<int>(adj.size()) - 1), LOG(1), tin(n + 1, 0), tout(n + 1, 0), depth(n + 1, 0) {
+        while ((1 << LOG) < n) ++LOG;
+        up.assign(LOG, vector<int>(n + 1, root));
+        vector<int> it(n + 1, 0), st = {root};  // iterative DFS: it[u] = next neighbour of u to look at
         int timer = 0;
-        vector<int> parent(n, root);
-
-        vector<pair<int, int>> stack;
-        stack.reserve(2 * n);
-        stack.push_back({root, 0});
-        parent[root] = root;
-
-        while (!stack.empty()) {
-            auto [u, state] = stack.back();
-            stack.pop_back();
-            if (state == 0) {
-                tin[u] = timer++;
-                stack.push_back({u, 1});
-                for (int i = static_cast<int>(tree[u].size()) - 1; i >= 0; --i) {
-                    int v = tree[u][i];
-                    if (v == parent[u]) {
-                        continue;
-                    }
-                    parent[v] = u;
-                    depth[v] = depth[u] + 1;
-                    stack.push_back({v, 0});
-                }
+        tin[root] = ++timer;
+        while (!st.empty()) {
+            int u = st.back();
+            if (it[u] < static_cast<int>(adj[u].size())) {
+                int v = adj[u][it[u]++];
+                if (v == up[0][u]) continue;
+                up[0][v] = u;
+                depth[v] = depth[u] + 1;
+                tin[v] = ++timer;
+                st.push_back(v);
             } else {
                 tout[u] = timer;
+                st.pop_back();
             }
         }
+        for (int j = 1; j < LOG; ++j)
+            for (int v = 1; v <= n; ++v) up[j][v] = up[j - 1][up[j - 1][v]];
+    }
 
-        for (int v = 0; v < n; ++v) {
-            up[0][v] = parent[v];
+    bool is_anc(int u, int v) const { return tin[u] <= tin[v] && tin[v] <= tout[u]; }
+
+    int lca(int u, int v) const {
+        if (is_anc(u, v)) return u;
+        if (is_anc(v, u)) return v;
+        for (int j = LOG - 1; j >= 0; --j)
+            if (!is_anc(up[j][u], v)) u = up[j][u];
+        return up[0][u];
+    }
+
+    struct Built {
+        vector<int> nodes, par;
+    };
+
+    Built build(vector<int> v) const {
+        auto by_tin = [&](int a, int b) { return tin[a] < tin[b]; };
+        sort(v.begin(), v.end(), by_tin);
+        int k = static_cast<int>(v.size());
+        for (int i = 0; i + 1 < k; ++i) v.push_back(lca(v[i], v[i + 1]));  // LCAs of neighbours in tin order
+        sort(v.begin(), v.end(), by_tin);
+        v.erase(unique(v.begin(), v.end()), v.end());
+        Built b{v, vector<int>(v.size(), 0)};
+        vector<int> st;  // the path from the top to the last node: each is an ancestor of the next
+        for (int i = 0; i < static_cast<int>(v.size()); ++i) {
+            while (!st.empty() && !is_anc(st.back(), v[i])) st.pop_back();
+            if (!st.empty()) b.par[i] = st.back();
+            st.push_back(v[i]);
         }
-        for (int j = 1; j < logn; ++j) {
-            for (int v = 0; v < n; ++v) {
-                up[j][v] = up[j - 1][up[j - 1][v]];
-            }
-        }
+        return b;
     }
 };
 
 int main() {
-    vector<vector<int>> tree(6);
-    auto add_edge = [&](int u, int v) {
-        tree[u].push_back(v);
-        tree[v].push_back(u);
-    };
-    add_edge(0, 1);
-    add_edge(0, 2);
-    add_edge(1, 3);
-    add_edge(1, 4);
-    add_edge(2, 5);
-
-    VirtualTreeBuilder builder(tree, 0);
-    auto result = builder.build({3, 4, 5});
-
-    cout << result.nodes.size() << '\n';
-    for (int i = 0; i < static_cast<int>(result.nodes.size()); ++i) {
-        cout << result.nodes[i] << ' ' << result.parent[i] << ' '
-             << result.depth_from_parent[i] << '\n';
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    int n;
+    cin >> n;
+    vector<vector<int>> adj(n + 1);
+    for (int i = 0; i < n - 1; ++i) {
+        int a, b;
+        cin >> a >> b;
+        adj[a].push_back(b);
+        adj[b].push_back(a);
     }
+    VirtualTree vt(adj, 1);
+    int k;
+    cin >> k;
+    vector<int> keys(k);
+    for (int& x : keys) cin >> x;
+    auto b = vt.build(keys);
+    for (int i = 0; i < static_cast<int>(b.nodes.size()); ++i) cout << b.nodes[i] << ' ' << b.par[i] << '\n';
     return 0;
 }
-

@@ -1,342 +1,603 @@
 ---
 title: "Virtual Tree / Auxiliary Tree"
-description: "Virtual tree (auxiliary tree): when a query marks only a few nodes, compress the tree to those nodes and their pairwise LCAs and solve on the small tree."
+description: "Virtual tree (auxiliary tree): when a query names only k key vertices of a big tree, keep the keys and the LCAs of neighbours in DFS order (at most 2k − 1 nodes), link each to its nearest kept ancestor with a stack, and run the query's DP on that small tree in O(k log n)."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/graphs/lca
   - topics/dp/tree-dp
 related:
   - topics/graphs/trees
+  - topics/graphs/euler-tour-subtree
   - topics/graphs/hld
+  - topics/graphs/centroid-decomposition
+  - topics/graphs/link-cut-tree
   - topics/data-structures/dsu-on-tree
+templates:
+  - templates/graphs/virtual-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard. Nothing removed: the old opening (a query touches a small marked subset; keep marked nodes and LCAs; virtual / auxiliary / compressed tree) is the intro and Key terms; the old At A Glance cues and anti-cues (every node active, subtree-only -> Euler tour, path aggregates -> HLD, changing topology -> link-cut) are Use when / Do not use when; the notation (tin, tout, depth, lca, compressed edges and their metadata: length, a removable inner vertex, minimum cost) is Key terms and Variants; the three 'right observations' are From Brute Force To The Idea; the five invariants (consecutive LCAs, ancestry preserved, O(k) size, compressed edge = clean path, stack build) are proved in Why It Works; the exact route and flagship (Kingdom and its Cities) is the motivating problem; the variant chooser (plain LCA, virtual tree, tree DP, HLD, DSU on tree) is Variant Chooser; the pitfalls (sort first, all pairs, dedupe, metadata, recursion) are Common Mistakes; the archetypes (marked-subset DP, separation, sums over unions of paths, query-local Steiner tree) are Variants and the ladder; reopen paths kept in References. Template rewritten 1-based and iterative (preorder tin 1..n, tout = last tin in the subtree, binary lifting), build() returns nodes in tin order with the virtual parent as a vertex id; new virtual-tree.test.cpp (1500 relabelled random trees with any root, keys vs the definition: keys + LCAs of all pairs, nearest kept ancestor, at most 2k - 1 nodes; the worked example; a 2*10^5 path). Correctness: the old Kingdom solution (two-state DP, 0-based) was correct on the kit but long; it now embeds the template and uses the editorial greedy (adjacent keys -> -1; key node cuts every open child; non-key node with >= 2 open children is captured), proved on the page. Kit: 7th edge case (the worked example and adjacent / two-apart keys) added; injected bugs: no -1 check fails edge 1; LCAs in input order passed edges 1-6 and failed at small seed 63, now edge 7; key cutting one child fails edge 6; no unique fails edge 1. Figure plan: overview yes (tree-ops frame: the tree with tin, the finished virtual tree as a forest panel), step figures 5 (sorted keys, duplicate LCA, new LCA, unique, a stack step that pops) + 3 for the greedy (capture 4, key 2 cuts 8, answer), counterexample yes (Matrix: LCAs of every pair / neighbours in tin order / neighbours in input order), visualizer yes (viz/virtual-tree on the tree-ops engine: the template's build with five key pickers, and the Kingdom greedy). VNOJ: none in data/vnoj-index.json. Open questions: VI term 'cây ảo' for virtual tree is not in the glossary yet; Luogu P2495 has a Chinese statement."
 ---
 
-This lane is for the first time a tree problem says:
+import TreeOpsFrame from '~/components/viz/engines/tree-ops/TreeOpsFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import VirtualTreeViz from '~/components/viz/virtual-tree/VirtualTreeViz.svelte';
+import KingdomViz from '~/components/viz/virtual-tree/KingdomViz.svelte';
+import { vtPageDef, kdPageDef, vtFrames, lcaMatrix } from '~/components/viz/virtual-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-the query only touches a small marked subset of nodes,
-but the real structure still lives on the union of paths between them.
-```
+export const vf = vtFrames();
 
-The right move is often:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Medium tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-- keep only the marked nodes
-- add the LCAs needed to preserve ancestry
-- build the compressed tree induced by those vertices
-- run the real DP or counting logic on that much smaller object
-
-That compressed tree is usually called:
-
-- `virtual tree`
-- `auxiliary tree`
-- or `compressed tree on marked nodes`
-
-This topic sits naturally after [Trees](../trees/) and [LCA](../lca/):
-
-- [Trees](../trees/) gives the rooted-tree worldview
-- [LCA](../lca/) gives the path/ancestor primitive
-- this page teaches how to shrink one marked-subset query down to only the vertices that still matter
+A **virtual tree** (also called an auxiliary tree or a compressed tree) shrinks a big tree to the few vertices one query cares about. A query names
+`k` **key** vertices; the virtual tree keeps the keys and the LCAs where their paths meet, at most `2k − 1` nodes, and links every node to its nearest
+kept ancestor. Each virtual edge stands for a path of the real tree with nothing important on it. A DP that would cost `O(n)` per query on the whole tree
+then costs `O(k)` on the virtual tree, plus `O(k log n)` to build it. The tree uses vertices `1..n` and is rooted at 1 throughout this page.
 
 ## At A Glance
 
-- **Use when:** one static rooted tree is queried many times, each query marks only `k` vertices, and only the union of paths between those marked vertices matters
-- **Core worldview:** marked nodes alone are not enough; you must also keep the LCAs that glue their paths together
-- **Main tools:** DFS preorder `tin`, ancestor checks, LCA of consecutive marked nodes in DFS order, monotone stack build
-- **Typical complexity:** preprocessing `O(n log n)`; one query build `O(k log n)` or `O(k)` after sorting/LCA costs are accounted for
-- **Main trap:** treating the virtual tree as a general replacement for every tree query instead of a marked-subset compression trick
+- **Use when:** one static tree, many queries, each query names a set of key vertices with the **total** size bounded ($\sum k \le 10^5$ or similar), and the answer only depends on the keys and the paths between them. Statement phrases: "each plan names `k` important cities", "the sum of all `k` does not exceed", "for each query, a set of special vertices", "minimum cost to separate the marked vertices from the root".
+- **Do not use when:**
+  - every query involves (almost) every vertex: there is nothing to compress; run one [Tree DP](../../dp/tree-dp/);
+  - the query is a single path or a single subtree with updates: [Heavy-Light Decomposition](../hld/) or [Euler Tour / Subtree Queries](../euler-tour-subtree/);
+  - one question about all paths of the tree: [Centroid Decomposition](../centroid-decomposition/);
+  - every vertex needs an answer about its own subtree's contents: [DSU On Tree](../../data-structures/dsu-on-tree/);
+  - edges are added and removed between queries: [Link-Cut Tree](../link-cut-tree/).
+- **Key idea:** sort the keys by DFS entry time `tin`; the LCAs of **neighbours** in that order are all the meeting points needed. Sort again, remove duplicates, and a stack of ancestors gives every node's nearest kept ancestor.
+- **Complexity:** `O(n log n)` time and memory once (DFS order and binary lifting), then `O(k log n)` time and `O(k)` extra memory per query; at most `2k − 1` nodes ([numbers](#how-far-it-scales)).
+- **Template:** [virtual-tree.cpp](#the-template), stress-tested: vertices `1..n`, `build(keys)` returns the nodes in `tin` order with each one's virtual parent (a vertex id, 0 for the top); no recursion.
+- **Main trap:** adding LCAs of neighbours in **input** order instead of `tin` order, forgetting to remove duplicates, and clearing per-query arrays over all `n` vertices instead of the `O(k)` nodes ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. build the virtual tree of `k` keys and prove that it has every meeting point and at most `2k − 1` nodes;
+  2. explain why the stack finds each node's nearest kept ancestor;
+  3. solve and stress-test Kingdom and its Cities with a greedy on the virtual tree;
+  4. (Going Deeper) carry data on virtual edges (lengths, minimum weights), build without a stack, and recognise the problem families in the ladder.
 
-Strong contest signals:
+## Before You Start
 
-- "each query gives a subset of important/special/colored vertices"
-- the answer only depends on paths connecting those marked vertices
-- the original tree is large, but the total marked vertices over all queries is manageable
-- after you root the tree, the hard part becomes "compress the relevant branch points, then run one small DP"
+- **DFS order** ([Euler Tour / Subtree Queries](../euler-tour-subtree/)): in preorder the subtree of `v` is the range `tin[v] … tout[v]`, so `u` is an ancestor of `v` exactly when `tin[u] ≤ tin[v] ≤ tout[u]`.
+- **LCA** ([LCA](../lca/)): binary lifting answers `lca(u, v)` in `O(log n)` after `O(n log n)` preprocessing.
+- **Tree DP** ([Tree DP](../../dp/tree-dp/)): a value per vertex computed from its children, children first.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- every node is active in every query, so there is nothing to compress
-- the query is subtree-only, so [Euler Tour / Subtree Queries](../euler-tour-subtree/) already fits
-- the real bottleneck is online path aggregates, so [Heavy-Light Decomposition](../hld/) is a better exact route
-- the tree topology changes online, so this page is too static; compare [Link-Cut Tree](../link-cut-tree/)
-- **Practice ladder:** [Virtual Tree Ladder](../../../practice/ladders/graphs/virtual-tree/)
+1. In the tree `1–2`, `1–3`, `2–4`, `2–5`, with children visited in increasing order, what are `tin` and `tout` of every vertex?
+2. With those numbers, is 2 an ancestor of 5? Is 3 an ancestor of 4?
+3. On the same tree, what is `lca(4, 3)`, and what is `lca(4, 5)`?
 
-## Prerequisites
+<Hint title="Answers">
+1. `tin`: 1:1, 2:2, 4:3, 5:4, 3:5; `tout`: 4:3, 5:4, 2:4, 3:5, 1:5 ([Euler Tour / Subtree Queries](../euler-tour-subtree/)).
+2. Yes: `2 ≤ 4 ≤ 4`. No: `tin[4] = 3` is not in `5 … 5`.
+3. `lca(4, 3) = 1`, `lca(4, 5) = 2` ([LCA](../lca/)).
+</Hint>
 
-- [Trees](../trees/)
-- [LCA](../lca/)
+**Key terms**
 
-Helpful neighboring topics:
+- **key vertex:** a vertex named by the current query (marked, important, special).
+- **virtual tree** of a key set `K`: the tree on `K` plus the LCAs of all pairs of keys, where the parent of each node is its nearest proper ancestor among those nodes.
+- **virtual parent / virtual edge:** that nearest kept ancestor, and the edge to it. A virtual edge stands for the path between its ends in the real tree; no other node of the virtual tree lies on that path.
+- **top:** the first node in `tin` order, the LCA of all keys; it is an ancestor of every node.
+- **edge length:** `depth[v] − depth[parent]`, the number of real edges a virtual edge stands for; `length − 1` real vertices lie strictly inside.
 
-- [Tree DP](../../dp/tree-dp/)
-- [Heavy-Light Decomposition](../hld/)
-- [DSU On Tree / Small-To-Large](../../data-structures/dsu-on-tree/)
+## Motivating Problem: Kingdom and its Cities
 
-## Problem Model And Notation
+> A tree has `n` cities. Each of `q` plans names `k` distinct important cities. Barbarians may capture cities that are **not** important; a captured city
+> becomes impassable. For each plan, print the minimum number of captures after which no two important cities can reach each other, or `-1` if this is
+> impossible. Limits: $1 \le n, q \le 10^5$, $1 \le k \le n$, $\sum k \le 10^5$.
 
-Root the tree once at some node `r`.
+This is Codeforces [613D - Kingdom and its Cities](https://codeforces.com/problemset/problem/613/D) (rated 2800, time limit 2 s, 256 MB).
 
-For each node `u`, we use:
+**Input:** `n`, `n − 1` roads `u v`, then `q` and `q` lines `k c_1 … c_k`. **Output:** one integer per plan.
 
-- `tin[u]`: DFS entry time
-- `tout[u]`: DFS exit time in the rooted tree
-- `depth[u]`
-- `lca(u, v)`
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`1 3`<br />`2 3`<br />`4 3`<br />`4`<br />`2 1 2`<br />`3 2 3 4`<br />`3 1 2 4`<br />`4 1 2 3 4` | `1`<br />`-1`<br />`1`<br />`-1` |
 
-For one query, let `S` be the set of marked vertices.
+By hand: the tree is a star with centre 3. Plans 1 and 3 (important leaves only) are solved by capturing 3. In plans 2 and 4 the centre 3 is important
+and adjacent to another important city; nothing can separate two important cities joined by a road, so the answer is `-1`.
 
-The **virtual tree** of `S` is the smallest rooted tree that:
+## From Brute Force To The Idea
 
-- contains every vertex in `S`
-- contains every LCA needed to preserve the ancestry relations among the marked paths
-- keeps the same ancestor-descendant order as the original tree
+### Brute Force: A DP Over The Whole Tree Per Plan
 
-The virtual-tree edges are compressed edges of the original tree:
+One plan can be solved by a DP over all `n` cities, children first (the greedy of [Why It Works](#the-greedy-for-kingdom-and-its-cities), run on the real tree).
+That is `O(n)` per plan, and with $q = 10^5$ plans of one city each it is $10^{10}$ steps, although the plans together name only $10^5$ cities.
 
-- one edge `u -> v` in the virtual tree means `u` is the nearest kept ancestor of `v`
-- the original path from `u` to `v` contains no other kept vertex
+### The Idea: Keep Only The Meeting Points
 
-That is why one compressed edge often stores useful metadata such as:
+The DP only does something interesting at key vertices and at vertices where paths from two different keys meet. A vertex with one interesting child just passes
+the information up. So we keep:
 
-- `depth[v] - depth[u]`
-- distance in the original tree
-- minimum edge or vertex cost on the represented path
+1. **The keys.**
+2. **Their meeting points.** Two keys' paths meet at their LCA. All `k(k − 1)/2` pairs would be too many, but after sorting the keys by `tin`, the LCAs of **neighbours** in that order already include every pairwise LCA. So at most `k − 1` new nodes, `2k − 1` in total.
+3. **Their ancestry.** Sorted by `tin` again, the nodes come in DFS order; a stack holding the current path from the top finds each node's nearest kept ancestor.
 
-## From Brute Force To The Right Idea
+The DP then runs on these `O(k)` nodes, and anything it needs about a skipped stretch of the tree (its length, its minimum weight) is stored on the virtual edge.
 
-### Brute Force
+<TreeOpsFrame def={vtPageDef} step={vf.done} lang="en" caption={false} />
 
-Suppose one query marks `k` important vertices.
+What to notice: the worked-example tree with `tin` above every vertex, and on the right the virtual tree of the keys 2, 6, 8, 13, 14 (marked as keys). It adds the meeting
+points 1 and 4; every virtual edge is labelled with its length, so `1 → 13` (`+3`) stands for the path `1 – 3 – 10 – 13`.
 
-The naive instinct is often:
+### How Far It Scales
 
-- walk every marked-to-marked path directly
-- mark all vertices on the whole union of those paths
-- then run a DP on that induced subgraph
+- **Preprocessing:** one iterative DFS (`O(n)`) and a binary-lifting table of `LOG = ⌈log₂ n⌉` rows: 17 rows for $n = 10^5$.
+- **One plan with `k` keys:** two sorts of at most `2k − 1` numbers, `k − 1` LCA calls of `O(LOG)` each, a stack pass and the DP: about `k (2 log₂ k + LOG)` steps. Over all plans that is at most $10^5 \cdot (2 \cdot 17 + 17) \approx 5 \cdot 10^6$.
+- **Memory:** the lifting table $17 \cdot (n + 1)$ `int` = 6.8 MB; `tin`, `tout`, `depth` 1.2 MB; adjacency lists 3.2 MB: about **11 MB** at $n = 10^5$, against 256 MB.
+- **Per-plan arrays:** marks and DP values live in arrays of size `n + 1`, but each plan resets only its own nodes; a `fill` over all `n` per plan is the brute force again.
+- **Recursion:** none; a recursive DFS for `tin` keeps $n$ calls pending on a path of $10^5$ vertices.
 
-That can be far too large across many queries.
+The table compares one DP over the whole tree per plan (`q · n`) with the virtual tree (`Σk · (2 log₂ k + LOG)`, plans of one key in the worst case for the brute force).
 
-The original tree might have `n = 2e5` vertices even when:
+| `n`, `Σk = q` | whole-tree DP | in 2 s? | virtual tree | in 2 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | yes | 5·10⁴ | yes |
+| 10⁴ | 10⁸ | yes | 7·10⁵ | yes |
+| 10⁵ | 10¹⁰ | no | 5·10⁶ | yes |
+| 10⁶ | 10¹² | no | 6·10⁷ | yes |
 
-```text
-this query only really cares about 12 marked nodes.
+## Worked Example, Step By Step
+
+The tree has 14 vertices, root 1, edges `1–2`, `1–3`, `2–4`, `2–5`, `4–6`, `4–7`, `5–8`, `3–9`, `3–10`, `9–11`, `9–12`, `10–13`, `7–14`. The DFS visits children in
+increasing order, so `tin` is 1:1, 2:2, 4:3, 6:4, 7:5, 14:6, 5:7, 8:8, 3:9, 9:10, 11:11, 12:12, 10:13, 13:14. The keys arrive as `13 6 2 14 8`. The build has
+14 steps: the start, the sort, 4 LCAs, the second sort, and 7 stack steps.
+
+### Step 1: Sort The Keys By tin
+
+<TreeOpsFrame def={vtPageDef} step={vf.sorted} lang="en" />
+
+What to notice: in `tin` order the keys are `2 6 14 8 13`. Keys in the same subtree are now next to each other: 6 and 14 (below 4), then 8, then 13 on the other side of the root.
+
+### Step 2: An LCA That Is Already There
+
+<TreeOpsFrame def={vtPageDef} step={vf.lcaDup} lang="en" />
+
+What to notice: `lca(2, 6) = 2`, a key already in the list. It is appended anyway and removed by the second sort; checking for it here would only complicate the code.
+
+### Step 3: A New Meeting Point
+
+<TreeOpsFrame def={vtPageDef} step={vf.lcaNew} lang="en" />
+
+What to notice: `lca(6, 14) = 4` is new: the paths from 6 and 14 meet at 4, which is not a key. The next pairs give `lca(14, 8) = 2` (already there) and `lca(8, 13) = 1`, the top.
+
+### Step 4: Sort Again, Remove Duplicates
+
+<TreeOpsFrame def={vtPageDef} step={vf.unique} lang="en" />
+
+What to notice: the nodes in `tin` order are `1 2 4 6 14 8 13`: 7 nodes for 5 keys, within the bound `2k − 1 = 9`.
+
+### Step 5: The Stack Finds The Nearest Kept Ancestor
+
+<TreeOpsFrame def={vtPageDef} step={vf.pop8} lang="en" />
+
+What to notice: the stack holds `1 2 4 14`, the path from the top to the last node. 14 and 4 are not ancestors of 8 and are popped; 2 is, so the virtual parent of 8 is 2,
+two real edges up (the path `2 – 5 – 8`). Next, 13 pops 8 and 2 and attaches to 1.
+
+### Step 6: Kingdom And Its Cities On The Virtual Tree
+
+With the keys as important cities, the greedy of [Why It Works](#the-greedy-for-kingdom-and-its-cities) runs over the nodes from the last to the first. A node is **open** when
+an important city below it can still reach it.
+
+<TreeOpsFrame def={kdPageDef} step={vf.cap4} lang="en" />
+
+What to notice: 4 is not important and the open subtrees of 6 and 14 meet there: capturing 4 separates both at once (answer 1), and 4 is closed.
+
+<TreeOpsFrame def={kdPageDef} step={vf.key2} lang="en" />
+
+What to notice: 2 is important and has one open child, 8. One captured city on the virtual edge `2 → 8` (it can only be 5) cuts it off: answer 2. 2 itself stays open.
+
+<TreeOpsFrame def={kdPageDef} step={vf.answer} lang="en" />
+
+What to notice: at the top, the open subtrees of 2 and 13 meet at 1, which is not important: capture 1. The answer is 3: cities 4, 5 and 1.
+
+## Guided Exercise
+
+The player runs the template's `build` on any tree: pick five keys `k1 … k5` under the drawing (repeats are allowed and show the duplicate removal);
+Random builds a random tree with shuffled ids; you can also type a parent array or edges.
+
+<VirtualTreeViz client:visible lang="en" />
+
+1. Before stepping, predict the nodes of the virtual tree for the keys `11 12 13 6 7`.
+2. Pick keys `14 14 14 14 14`. How many nodes does the virtual tree have, and what does each step do?
+3. Pick `8 11 12 12 12`. Which node is the top, and what is the length of the virtual edge from it to 9?
+4. Press Random, pick five keys and predict the number of nodes before running.
+
+<Hint title="Check 1">
+Sorted by `tin`: 6, 7, 11, 12, 13. LCAs: `lca(6, 7) = 4`, `lca(7, 11) = 1`, `lca(11, 12) = 9`, `lca(12, 13) = 3`. Nodes in `tin` order: `1 4 6 7 3 9 11 12 13`, 9 nodes, exactly `2k − 1`.
+</Hint>
+
+<Hint title="Check 2">
+One node: the four LCAs are all `lca(14, 14) = 14`, removed as duplicates; 14 is the top.
+</Hint>
+
+<Hint title="Check 3">
+The top is 1 (`lca(8, 11)`). 3 is not kept: only one branch of keys passes through it. So the virtual edge `1 → 9` has length 2 and stands for `1 – 3 – 9`.
+</Hint>
+
+<Hint title="Check 4">
+`m` = (distinct keys) + (distinct LCAs that are not keys) ≤ `2k − 1`; a key that is an ancestor of another key adds no LCA.
+</Hint>
+
+## Why It Works
+
+### Neighbours In tin Order Give Every LCA
+
+Let the keys sorted by `tin` be `a₁, a₂, …, a_k`. Take any pair `i < j` and let `l = lca(a_i, a_j)`. Every key `a_t` with `i ≤ t ≤ j` has
+`tin[l] ≤ tin[a_i] ≤ tin[a_t] ≤ tin[a_j] ≤ tout[l]`, so it lies in the subtree of `l`. Now `a_i` is `l` itself or lies below some child `c` of `l`, and `a_j` lies below
+a different child (or `a_i = l`). Walking `a_i, a_{i+1}, …, a_j`, there is a first step that leaves `l` or the subtree of `c`; the two keys of that step are in the subtree of `l`
+but not below one common child of `l`, so their LCA is `l`. Hence every pairwise LCA is the LCA of some neighbours, and the node set has at most `k + (k − 1) = 2k − 1` elements.
+The set is also closed: the LCA of two nodes is again the LCA of two keys, so the virtual tree is a tree and its first node (the LCA of all keys) is an ancestor of everything.
+
+### The Stack Holds The Path From The Top
+
+**Invariant:** after node `x` is processed, the stack holds exactly the nodes already processed that are ancestors of `x` (itself included), from the top down.
+
+Let `y` be the next node. Every node that is a proper ancestor of `y` has a smaller `tin`, so it is already processed; and since
+`tin[a] < tin[x] < tin[y] ≤ tout[a]`, it is also an ancestor of `x`, so it is on the stack. Popping every stack node that is not an ancestor of `y` therefore leaves exactly the
+processed ancestors of `y`, and the deepest of them (the new top of the stack) is its nearest kept ancestor: the virtual parent. Pushing `y` restores the invariant.
+Each node is pushed and popped once, so the pass is `O(m)` ancestor checks.
+
+### A Virtual Edge Is A Clean Path
+
+If `p` is the virtual parent of `v`, no node of the virtual tree lies strictly between them on the real path, by the choice of `p` as the nearest. And no key lies **off** the
+path below it in a way that would need a branch: such a key would create an LCA strictly between `p` and `v`, which is a node. So the path `p … v` can be summarised by
+one number, its length `depth[v] − depth[p]` (or its minimum weight, and so on).
+
+### The Greedy For Kingdom And Its Cities
+
+**Impossible case.** Two important cities joined by a road can never be separated. In the virtual tree this is an important node whose virtual parent is important and one level up.
+
+Otherwise go bottom-up and call a node **open** if some important city in its subtree can still reach it.
+
+- **Important node `v`:** each open child must be cut from `v` by a captured city on its own virtual edge (or the child itself, if it is not important). These paths are disjoint, so `v` pays one capture per open child, and a capture there is possible because the edge has length at least 2 or the child is not important. `v` stays open.
+- **Not important, two or more open children:** some capture is needed between every two of them, and `v` lies on all those paths and on the way up: capturing `v` is at least as good as any other choice. One capture; `v` is closed.
+- **Not important, one open child:** nothing needs separating yet, and a later capture higher up is never worse than one here: `v` stays open.
+- **No open child:** closed.
+
+The exchange arguments say that some optimal solution makes exactly these choices, so the count is the minimum.
+
+### Counterexample: LCAs Of Neighbours In The Wrong Order
+
+<Matrix {...lcaMatrix('en')} />
+
+What to notice: the order matters. Given in the input order `6 8 14`, the neighbours `(6, 8)` and `(8, 14)` both have LCA 2, and the meeting point 4 of 6 and 14 is lost: the
+virtual tree would hang 6 and 14 directly under 2 and the greedy would miss that one capture at 4 separates them.
+
+## Implementation
+
+### The Template
+
+The template stores the DFS order and the lifting table once, then builds one virtual tree per call. It is checked against the definition (keys plus LCAs of all pairs,
+nearest kept ancestor, at most `2k − 1` nodes) on 1500 random trees with shuffled ids and any root, and on a path of $2 \cdot 10^5$ vertices
+(`templates/graphs/virtual-tree.test.cpp`).
+
+<CodeFromFile path="templates/graphs/virtual-tree.cpp" mark="34-50,69-75,77-82" />
+
+- **Lines 34–50:** the iterative DFS. `it[u]` is the next neighbour of `u` to look at; a vertex gets its `tin` when it is first reached and its `tout` (the last `tin` in its subtree) when all its neighbours are done. `up[0][v]` doubles as the parent; the root's is itself.
+- **Lines 69–75:** sort the keys by `tin`, append the LCA of every pair of neighbours, sort again and remove duplicates (`unique` needs equal values to be adjacent, which the sort ensures).
+- **Lines 77–82:** the stack pass. The stack is the path from the top to the last node; pop until the top is an ancestor of `v[i]`, which is then its virtual parent.
+
+`is_anc` (line 55) compares `tin` ranges and `lca` (lines 57–63) is binary lifting with ancestor checks, as on the [LCA](../lca/) page.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/virtual-tree/kingdomanditscities.cpp" mark="104-118" />
+
+- The struct (lines 20–80) is the template's, unchanged.
+- **Lines 104–109:** mark the keys, build the virtual tree, and answer `-1` when an important node's virtual parent is important and one level up.
+- **Lines 110–116:** the greedy from the last node to the first (children come after their parents in `tin` order). `cnt[v]` counts the open children.
+- **Line 118:** reset `key`, `open` and `cnt` on this plan's nodes only.
+
+<KingdomViz client:visible lang="en" />
+
+The second player runs this loop on top of the build, with the same key pickers: try `2 5 …` for an impossible plan.
+
+## Common Mistakes
+
+Each mistake comes with a tiny test. Mistakes of the variants (edge weights, building without a stack) are next to those variants in [Going Deeper](#going-deeper).
+
+**1. LCAs of neighbours in input order.**
+
+```cpp
+for (int i = 0; i + 1 < k; ++i) v.push_back(lca(v[i], v[i + 1]));   // WRONG without sorting v by tin first
 ```
 
-### The First Right Observation
+Test: the worked example's plan `13 6 2 14 8` in input order: the LCAs are 1, 2, 2, 2, so the meeting point 4 is lost
+([counterexample](#counterexample-lcas-of-neighbours-in-the-wrong-order)); 2 then cuts 6, 14 and 8 one by one and Kingdom prints 4 instead of 3. With this bug injected, the kit passed edge cases 1–6 and failed at small seed 63; edge case 7 (the worked example) was added and catches it.
 
-Most vertices on those connecting paths are boring.
+**2. No duplicate removal.** Without `unique`, a node appears twice; the stack makes the second copy a child of the first, and the DP counts it twice. Test: the first sample's
+plan `2 1 2`: `lca(1, 2) = 1` is the key 1 again, the second copy of 1 becomes a child of the first, and the answer is 3 instead of 1. The kit's edge case 1 fails.
 
-They only matter if they are:
+**3. Resetting per-plan arrays over all `n`.** `fill(key.begin(), key.end(), 0)` per plan is `O(n)` per plan, the brute force again. Test: the kit's max test on a path with
+$10^5$ plans of one or two keys. Fix: reset only `b.nodes`.
 
-- originally marked
-- or a branch point where marked paths meet
+**4. Forgetting the `-1` case.** Without it, an important node simply "cuts" an adjacent important child at the price of one capture. Test: the first sample, plan `2 3 4`: prints 2 instead of
+`-1`. The kit's edge case 1 fails.
 
-In a rooted tree, those branch points are exactly the relevant LCAs.
+**5. An important node cutting only one open child.** Each open child needs its own capture. Test: a key at the root of a binary tree with keys in both subtrees: `ans += 1`
+instead of `ans += cnt[v]` is one short. The kit's edge case 6 fails.
 
-### The Second Right Observation
+**6. Recursion for `tin`.** A recursive DFS keeps $10^5$ calls pending on a path. Test: the kit's max path. Fix: the iterative DFS of the template.
 
-You do **not** need LCAs of all pairs.
+## Generate Tests And Compare
 
-A standard fact is:
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to virtual trees.
 
-```text
-after sorting marked nodes by DFS preorder,
-it is enough to add LCAs of consecutive nodes in that order.
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Kingdom and its Cities (motivating) | try every set of non-important cities to capture, smallest that separates (`2^n`, `n ≤ 10`) | 7 |
+
+<CodeFromFile path="solutions/graphs/virtual-tree/kingdomanditscities.gen.cpp" mark="9-16" />
+
+The marked lines are the edge list: both samples, `n = 1`, a star (capture the centre; centre important gives `-1`), a path with keys at distance 1, 2 and 3, a deep binary tree where an
+important and a non-important LCA both appear, and the worked example with adjacent and two-apart keys. Small tests have `n ≤ 10` (random, path, star) with shuffled ids; max tests have
+$n = 10^5$ and $\sum k = 10^5$: many small plans on a random tree, $10^5$ plans of one or two keys on a path (deep LCAs, mistake 3), and two plans of $5 \cdot 10^4$ keys.
+They run in about 0.25 s against the 2 s limit.
+
+<CodeFromFile path="solutions/graphs/virtual-tree/kingdomanditscities.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh kingdomanditscities 500` in `solutions/graphs/virtual-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/virtual-tree --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: no `-1` check ([mistake 4](#common-mistakes)) failed edge case 1; LCAs in input order ([mistake 1](#common-mistakes)) passed
+edge cases 1–6 and failed at small seed 63, and edge case 7 was added for it; an important node cutting one child ([mistake 5](#common-mistakes)) failed edge case 6; no `unique`
+([mistake 2](#common-mistakes)) failed edge case 1. The template test compares the build with the definition directly, which catches mistakes 1 and 2 even when an answer happens to be right.
+
+**When a virtual-tree test fails,** print the keys in `tin` order, the appended LCAs, and the final nodes with their virtual parents, then compare with the definition by hand on the
+small tree (`n ≤ 10`). A missing node points at mistake 1; a node listed twice at mistake 2; correct nodes with a wrong answer at the DP.
+
+**Edge-case checklist for virtual trees:**
+
+- `k = 1` (one node, answer 0); `n = 1`;
+- a key that is an ancestor of other keys (its LCA is itself); the root as a key;
+- two keys in one subtree and one far away (a new LCA);
+- adjacent keys (`-1` in Kingdom) and keys two apart;
+- keys given in an order different from `tin`;
+- many tiny plans on a deep path (resets and deep LCAs).
+
+The generators and the template test cover every item.
+
+## Going Deeper
+
+Everything above is the core: the construction, its proofs and its tests, and one greedy on top. This layer is the reference: data carried on virtual edges, the construction
+without a stack, including the root, and the problem families where the virtual tree is one step of the solution.
+
+## Variants
+
+### Data On Virtual Edges
+
+A virtual edge stands for a whole path, so the DP needs a summary of it:
+
+- **length** `depth[v] − depth[p]` (counting skipped vertices, as in Kingdom);
+- **minimum edge weight** on the path, from binary lifting with minima: the classic [SDOI2011] *消耗战* (Luogu P2495) asks for the cheapest set of edges to cut so that no key reaches the root; the DP is `dp[v] = min(minw(p, v), Σ dp[children])`, with `dp[v] = minw` for a key;
+- **sums of distances**: the total length of all virtual edges is the size of the smallest connected subtree containing the keys (a query-local Steiner tree).
+
+**Pitfall:** the minimum must be on the **path** `p … v`, not on `v`'s edge to its real parent; a binary-lifting table of minima answers it in `O(log n)`.
+
+### Building Without A Stack
+
+Once the nodes are sorted and closed under LCA, the virtual parent of `nodes[i]` is `lca(nodes[i − 1], nodes[i])` for `i ≥ 1`: it is an ancestor of `nodes[i]` that is in the set, and every kept proper
+ancestor of `nodes[i]` is also an ancestor of `nodes[i − 1]` (the stack argument), so it is the deepest. This costs `m − 1` more LCA calls but no stack and no ancestor checks.
+
+**Pitfall:** it only holds after the second sort and `unique`; on the raw key list it gives wrong parents.
+
+### Always Including The Root
+
+Some problems need the path from the root (cut every key from the root, distances to the root). Adding vertex 1 to the keys makes it the top, and every key's chain up to the root
+is represented. In *消耗战* this is the usual form.
+
+**Pitfall:** the root then counts as a node, and in a problem like Kingdom it must not be treated as important.
+
+### Problem Families
+
+- **Separation and guarding:** cut keys from each other or from the root (Kingdom, *消耗战*).
+- **Counting over pairs of keys:** pairs of same-coloured vertices with no same colour in between (CF *Count Paths*): one virtual tree per colour, `Σ` sizes = `n`.
+- **Multi-source processes on the keys:** virus spread with speeds from several sources (CF *Treeland and Viruses*): Dijkstra on the virtual tree of sources and queried cities.
+- **Is the key set a path?** (CF *Passable Paths*): the virtual tree must be a path; a light version uses only `tin` and LCA checks.
+
+### Variant Chooser
+
+| Situation | Tool | Cost per query |
+| --- | --- | --- |
+| only an LCA or an ancestor check | [LCA](../lca/), `tin` ranges | `O(log n)` / `O(1)` |
+| a DP on a few key vertices per query | virtual tree + DP | `O(k log n)` |
+| one DP over the whole tree | [Tree DP](../../dp/tree-dp/) | `O(n)` once |
+| path aggregates with updates | [Heavy-Light Decomposition](../hld/) | `O(log² n)` |
+| an answer per vertex from its subtree's contents | [DSU On Tree](../../data-structures/dsu-on-tree/) | `O(n log n)` total |
+| groups of vertices by colour, one tree each | one virtual tree per colour | `O(n log n)` total |
+
+## Special Cases And Optimisations
+
+- **`O(1)` LCA.** With an Euler tour and a sparse table, LCA is `O(1)` and a build costs only the sorts. Sorting by `tin` with counting sort over all plans together (offline) removes the `log` too.
+- **`k = 1`.** One node, no edges; Kingdom answers 0.
+- **Duplicates in the input.** The template's `unique` also removes repeated keys; a problem that guarantees distinct keys does not need extra care.
+- **Resetting.** Keep per-vertex arrays of size `n + 1` and reset only the nodes of the current tree; the vector `b.nodes` is exactly the list to reset.
+- **Children lists.** If the DP needs children (not just "process in reverse `tin` order"), build them from `b.par` per query, again only for the `m` nodes.
+- **Recursive DFS.** The usual recursive `dfs` for `tin` is shorter and fine when the tree is shallow or the judge has a large stack; the template avoids it.
+
+## Connections And History
+
+- **[LCA](../lca/)** is the building block: the virtual tree is the set of keys closed under LCA.
+- **[Euler Tour / Subtree Queries](../euler-tour-subtree/)** provides the `tin` order and the ancestor test.
+- **[Tree DP](../../dp/tree-dp/)** is what runs on the virtual tree; the virtual tree only changes `n` into `O(k)`.
+- **[Centroid Decomposition](../centroid-decomposition/)** and **[DSU On Tree](../../data-structures/dsu-on-tree/)** also make "many small questions on one tree" cheap, but for questions over all paths or all subtrees, not for given key sets.
+- **History.** The construction is folklore in Chinese olympiad training (虚树, "virtual tree"), where [SDOI2011] *消耗战* and [HEOI2014] *大工程* are the standard first problems; Codeforces 613D (Round 339) brought it to a wider audience.
+
+## Check Yourself
+
+1. In the worked example, what is the virtual tree of the keys `5 9`, and what are the lengths of its edges?
+
+<Hint title="Answer">
+Nodes `1 5 9` (`lca(5, 9) = 1`); edges `1 → 5` of length 2 (`1 – 2 – 5`) and `1 → 9` of length 2 (`1 – 3 – 9`).
+</Hint>
+
+2. **Find the bug.** A solution sorts the keys by **depth** instead of `tin`, then adds LCAs of neighbours. Give a small test where a node is missing.
+
+<Hint title="Answer">
+Keys `6 8 14`: depths 3, 3, 4 give the order `6 8 14`; `lca(6, 8) = 2`, `lca(8, 14) = 2`, so 4 is missing. Only `tin` order puts keys of one subtree next to each other.
+</Hint>
+
+3. **Is the invariant still valid?** You append the root to the key list before building. Is the result still a correct virtual tree, and how large can it be?
+
+<Hint title="Answer">
+Yes: the root is the LCA of itself with anything, so the set stays closed under LCA and the root becomes the top. At most `2(k + 1) − 1 = 2k + 1` nodes.
+</Hint>
+
+4. The plan has `k = 50000` keys and `n = 10^5`. How many nodes can its virtual tree have, and is that a problem?
+
+<Hint title="Answer">
+Up to 99 999, i.e. nearly the whole tree. It is not a problem: the cost is `O(k log n)` for this plan, and $\sum k \le 10^5$ bounds the total.
+</Hint>
+
+5. (Going Deeper) Why is `lca(nodes[i − 1], nodes[i])` the virtual parent of `nodes[i]` once the nodes are sorted and closed under LCA, but not before?
+
+<Hint title="Answer">
+After closing, the LCA is a node of the set and the deepest kept proper ancestor ([Building Without A Stack](#building-without-a-stack)). Before, the LCA may not be a node yet (in the worked example, 4 for 6 and 14 is added only by the LCA step).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say whether a virtual tree is the right tool, or name the tool.
+
+   - (a) A tree; $10^5$ queries, each names up to 10 vertices; for each query, the number of edges of the smallest subtree containing them.
+   - (b) A tree; values change; queries "maximum on the path `a – b`".
+   - (c) A tree; one query naming all `n` vertices with a DP on them.
+   - (d) A tree whose vertices have colours; count pairs of same-coloured vertices with no vertex of that colour strictly between them.
+   - (e) A tree; count pairs of vertices at distance `k`.
+
+<Hint title="Answer">
+(a) yes: the total length of the virtual edges. (b) no: [Heavy-Light Decomposition](../hld/). (c) no: a plain [Tree DP](../../dp/tree-dp/). (d) yes: one virtual tree per colour (CF *Count Paths*). (e) no: [Centroid Decomposition](../centroid-decomposition/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; tiers follow it (below 1400 Easy, 1400–1900 Medium, above 1900 Hard), other judges by an equivalent feel.
+There is no Easy tier: the first problems that need a virtual tree are already Medium.
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1328E - Tree Queries', url: 'https://codeforces.com/problemset/problem/1328/E', rating: 1900, note: 'replace every vertex by its parent, then check the set lies on one root path with tin ranges: the ancestor test alone (Before You Start)' },
+		{ judge: 'AtCoder', name: 'ABC340 G - Leaf Color', url: 'https://atcoder.jp/contests/abc340/tasks/abc340_g', note: 'one virtual tree per colour, count induced subtrees whose leaves all have that colour (Variants: problem families)' },
+		{ judge: 'oj.uz', name: 'BOI 2017 - Railway', url: 'https://oj.uz/problem/view/BOI17_railway', note: 'each minister names a set of cities; the edges used are the virtual edges, counted by difference arrays on tin order' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1702G2 - Passable Paths (hard version)', url: 'https://codeforces.com/problemset/problem/1702/G2', rating: 2000, note: 'is the key set one path? the virtual tree is a path (Variants: problem families)' },
+		{ judge: 'Codeforces', name: '1923E - Count Paths', url: 'https://codeforces.com/problemset/problem/1923/E', rating: 2000, note: 'one virtual tree per colour, sizes add up to n; DSU on tree also works' },
+		{ judge: 'Luogu', name: 'P2495 [SDOI2011] 消耗战', url: 'https://www.luogu.com.cn/problem/P2495', note: 'statement in Chinese; cut every key from the root at minimum edge cost: minimum weight on virtual edges (Variants: data on virtual edges)' },
+		{ judge: 'Codeforces', name: '613D - Kingdom and its Cities', url: 'https://codeforces.com/problemset/problem/613/D', rating: 2800, note: 'the motivating problem, solved in full above' },
+		{ judge: 'Codeforces', name: '1320E - Treeland and Viruses', url: 'https://codeforces.com/problemset/problem/1320/E', rating: 3000, note: 'Dijkstra with (time, source order) on the virtual tree of sources and queried cities' },
+		{ judge: 'Codeforces', name: '639F - Bear and Chemistry', url: 'https://codeforces.com/problemset/problem/639/F', rating: 3300, note: 'bridge tree, then a virtual tree per query with the query edges added: 2-edge-connectivity on O(k) nodes' },
+	]}
+/>
+
+For *Tree Queries*:
+
+<Hint n={1}>
+A vertex at distance at most 1 from the path is on the path or its parent is. Replace every vertex by its parent (the root stays).
+</Hint>
+
+<Hint n={2}>
+The deepest vertex `d` defines the path from the root; every replaced vertex must be an ancestor of `d`: `tin[x] ≤ tin[d] ≤ tout[x]`.
+</Hint>
+
+For *Count Paths*:
+
+<Hint n={1}>
+For one colour, add the root as a key; on the virtual tree, a pair is good when no vertex of that colour lies strictly between them, which a DP counting "visible" vertices of the colour handles.
+</Hint>
+
+<Hint n={2}>
+Each vertex is a key in exactly one colour's tree, so the sizes add up to `n` and the total is `O(n log n)`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Virtual tree: contest checklist">
+
+**Key takeaways:**
+
+- Sort the keys by `tin`; add `lca` of neighbours; sort again; `unique`: at most `2k − 1` nodes, closed under LCA.
+- A stack holding the path from the top gives each node's nearest kept ancestor.
+- A virtual edge stands for a clean path: store its length or minimum weight.
+- Build `O(k log n)`; reset only the nodes you touched.
+
+**Recognition cues:** many queries, each a small set of vertices, $\sum k$ bounded, an answer that is a DP or count on those vertices.
+
+**Core to know by heart:**
+
+```cpp
+sort(v.begin(), v.end(), by_tin);
+for (int i = 0; i + 1 < k; ++i) v.push_back(lca(v[i], v[i + 1]));
+sort(v.begin(), v.end(), by_tin);
+v.erase(unique(v.begin(), v.end()), v.end());
+for (int x : v) {
+    while (!st.empty() && !is_anc(st.back(), x)) st.pop_back();
+    par[x] = st.empty() ? 0 : st.back();
+    st.push_back(x);
+}
 ```
 
-That is the key size bound.
+**Before submitting:**
 
-### The Third Right Observation
+- sort by `tin` before the LCAs, `unique` after ([mistakes 1–2](#common-mistakes));
+- reset only the plan's nodes; no recursive DFS ([mistakes 3, 6](#common-mistakes));
+- problem-specific impossible cases first (adjacent keys in Kingdom); run the [edge-case checklist](#generate-tests-and-compare).
 
-Once the final kept vertices are sorted by `tin`, the compressed parent relation can be built by one stack:
+**Limits ↔ complexity:** $n, \sum k \le 10^5$ → `O((n + Σk) log n)` ≈ 5·10⁶ after preprocessing, memory about 11 MB; one DP over the whole tree per query is `O(q · n)`.
 
-- keep the current ancestor chain
-- pop until the top is an ancestor of the next node
-- connect that top to the next node
+</Aside>
 
-That turns the query from "huge tree again" into:
+<TeacherNote>
+**45-minute lesson.**
 
-```text
-sort -> add needed LCAs -> sort/unique -> stack-build one tiny rooted tree
-```
+1. (5 min) Kingdom and its Cities: the first sample by hand; why one DP over all cities per plan is too slow when $\sum k \le 10^5$.
+2. (10 min) The worked example: which vertices matter? Students guess, then the sort by `tin` and the neighbours' LCAs.
+3. (10 min) The proof that neighbours suffice; the counterexample with the input order `6 8 14`.
+4. (10 min) The stack pass with the player; then the greedy on the virtual tree (capture 4, cut 8, capture 1).
+5. (10 min) Students code the solution from the template; run the kit with the first sort removed (edge case 7 fails).
 
-## Core Invariants And Why They Work
+**Homework:** Tree Queries, Passable Paths (hard), Leaf Color.
 
-## 1. Consecutive-LCA Invariant
+**90-minute lesson.** The 45 minutes above, then:
 
-Let the marked vertices be sorted by DFS preorder.
+6. (15 min) Data on virtual edges: minimum weights and *消耗战*; the root always included.
+7. (15 min) One virtual tree per colour: Count Paths, sizes adding up to `n`.
+8. (15 min) Building without a stack; when `O(1)` LCA matters.
 
-Then every LCA needed for the virtual tree appears among LCAs of consecutive vertices in that sorted order.
+**Homework:** Railway, Count Paths; strong students try Treeland and Viruses.
 
-So you do **not** need:
+**Board example:** the 14-vertex tree with `tin` written above the vertices, the keys circled, and the virtual tree drawn beside it with edge lengths.
 
-- all `O(k^2)` pair LCAs
+**Questions to ask:** "Which pairs' LCAs do we really need?" "Why is every ancestor of the next node still on the stack?" "Two open subtrees meet at a non-important node: where do we capture?"
 
-You only need:
+**Typical mistakes:** Common Mistakes 1 and 2 (wrong trees that look right on small samples), 3 on the time limit, 4 in Kingdom.
+</TeacherNote>
 
-- `k - 1` consecutive LCAs
+## References And Next Steps
 
-This is the size-saving invariant that makes the whole technique practical.
+**References (cross-checked):**
 
-## 2. Ancestor Order Is Preserved
+- [USACO Guide: Virtual Tree](https://usaco.guide/plat/VT): the construction with `tin` and LCAs, and a problem list (Leaf Color, Count Paths, Railway, Kingdom and its Cities).
+- (Chinese) [OI Wiki: 虚树 (virtual tree)](https://oi-wiki.org/graph/virtual-tree/): the stack construction, the construction by two sorts, *消耗战* and *大工程*.
 
-The virtual tree does not invent new ancestry.
+**Repo anchors:**
 
-If `u` is an ancestor of `v` in the virtual tree, then `u` is also an ancestor of `v` in the original rooted tree.
+- Template: [virtual-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/virtual-tree.cpp) and its [test](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/virtual-tree.test.cpp)
+- [Kingdom and its Cities note](../../../practice/ladders/graphs/virtual-tree/kingdomanditscities/), [Virtual Tree ladder](../../../practice/ladders/graphs/virtual-tree/)
+- [Virtual Tree hot sheet](../../../notebook/virtual-tree-hot-sheet/), [Template Library](../../../template-library/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-That is why:
-
-- `tin/tout` ancestor checks still work
-- rooted-tree DP logic can be reused on the compressed tree
-
-## 3. The Virtual Tree Has Only O(k) Vertices
-
-If the query marks `k` vertices, then after:
-
-- adding consecutive LCAs
-- sorting
-- deduplicating
-
-the number of kept vertices is still `O(k)`.
-
-So a linear DP on the virtual tree is really a linear DP in the query size, not in `n`.
-
-## 4. Every Compressed Edge Represents One Clean Original Path Segment
-
-If `u` is the virtual parent of `v`, then the original path from `u` to `v` contains no other kept vertex.
-
-This means you can attach one summary to that edge, such as:
-
-- its length
-- whether there is at least one removable internal vertex
-- the minimum cost along that path segment
-
-Many query-specific DPs live entirely on that compressed metadata.
-
-## 5. Stack Build Works Because DFS Order Linearizes Ancestors
-
-After sorting the kept vertices by `tin`, ancestors always appear before descendants.
-
-So when processing vertices in that order:
-
-- the active stack is one ancestor chain
-- the nearest kept ancestor of the next vertex is found by popping until ancestry holds again
-
-That is why the build step is almost always a monotone-stack routine.
-
-## Exact First Route In This Repo
-
-The repo's first exact route for this family is intentionally narrow:
-
-- preprocess one rooted tree for `tin/tout`, `depth`, and LCA
-- for one query set `S`, build the virtual tree
-- expose:
-  - kept nodes
-  - parent relation in the compressed tree
-  - children lists
-  - `depth[parent -> child]` difference in the original tree
-
-The starter is:
-
-- [virtual-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/virtual-tree.cpp)
-
-The flagship in-repo rep is:
-
-- [Kingdom and its Cities](../../../practice/ladders/graphs/virtual-tree/kingdomanditscities/)
-
-That rep is deliberately not "just build the tree".
-
-It forces the full workflow:
-
-1. mark important nodes for one query
-2. build the virtual tree
-3. run a small DP on the compressed tree instead of the original one
-
-## Worked Mental Model
-
-Suppose the marked set is:
-
-```text
-S = {a, b, c}
-```
-
-and:
-
-- `lca(a, b) = x`
-- `lca(b, c) = y`
-
-Then the query does **not** care about every vertex on every path individually.
-
-It only cares about:
-
-- the marked endpoints
-- the LCAs that merge those paths
-- and some metadata on the compressed edges between them
-
-That is the main habit to build:
-
-```text
-first compress the tree-shaped query,
-then solve the real combinatorics on the compressed object.
-```
-
-## Variant Chooser
-
-### Use Plain LCA When
-
-- you only need ancestor checks, distances, or one meeting point
-- there is no marked-subset compression step
-
-### Use Virtual Tree When
-
-- each query marks a relatively small subset of nodes
-- only the union of marked paths matters
-- a DP or counting pass on `O(k)` vertices is the real target
-
-### Use Tree DP When
-
-- the whole tree participates once
-- there is no per-query marked subset to compress
-
-### Use HLD When
-
-- the real operation is repeated path aggregation on the original static tree
-- not "compress marked subset, then do one query-local DP"
-
-### Use DSU On Tree When
-
-- each node needs one subtree answer built from merged child containers
-- not one query-local compressed tree on arbitrary marked vertices
-
-## Common Pitfalls
-
-- forgetting to sort by DFS preorder before adding consecutive LCAs
-- adding LCAs of all pairs and destroying the `O(k)` size bound
-- confusing the virtual tree with the original rooted tree
-- not deduplicating after adding LCAs
-- forgetting that compressed edges often need original-path metadata, not just parent indices
-- using recursive DFS on the original tree blindly when the depth can be large and the repo prefers iterative preprocessing where practical
-
-## Practice Archetypes
-
-The strongest virtual-tree archetypes are:
-
-- marked-subset DP
-- pairwise-separation or guarding problems
-- sum/count over unions of marked paths
-- query-local Steiner-tree style reductions
-- query-local reroot or merge logic that would be too expensive on the full tree
-
-The strongest smell is:
-
-```text
-many queries, each with a small set of special nodes on one static tree
-```
-
-## Reopen Paths
-
-- Topic base -> [LCA](../lca/)
-- Whole-tree child-merge DP -> [Tree DP](../../dp/tree-dp/)
-- Static path aggregates -> [Heavy-Light Decomposition](../hld/)
-- Subtree-only route -> [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- Retrieval sheet -> [Virtual Tree hot sheet](../../../notebook/virtual-tree-hot-sheet/)
-- Snippet chooser -> [Template Library](../../../template-library/)
+**What to learn next:** [Heavy-Light Decomposition](../hld/) for path aggregates with updates, and [DSU On Tree](../../data-structures/dsu-on-tree/) for answers about every subtree.

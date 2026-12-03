@@ -12,6 +12,8 @@
 //   4. a star: leaves only (capture the centre), centre plus leaves (-1)
 //   5. a path with important cities at distance 2, 3 and 1
 //   6. a deep binary tree where an important LCA and a non-important LCA both appear
+//   7. the topic page's worked example (14 vertices): keys 13 6 2 14 8 (answer 3), 2 6 8 11 13 14 (3), the same
+//      without 2 (2), adjacent keys 2 5 and 4 7 14 (-1), keys two apart 1 4 and 2 8 (1), and 1 13 (1)
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -87,6 +89,11 @@ bool edge(int c) {
         case 4: tree(6, 2, false), plans({{2, 3, 4, 5, 6}, {1, 2, 5}, {1}, {3}, {2, 4}}); break;
         case 5: tree(8, 1, false), plans({{1, 3}, {1, 4, 8}, {3, 4}, {2, 4, 6, 8}, {1, 8}}); break;
         case 6: tree(15, 3, false), plans({{8, 9, 10, 11}, {8, 9, 4, 10, 11}, {8, 12, 15, 3}, {2, 3}, {1, 8, 15}}); break;
+        case 7:
+            out = "14\n1 2\n1 3\n2 4\n2 5\n4 6\n4 7\n5 8\n3 9\n3 10\n9 11\n9 12\n10 13\n7 14\n";
+            lab.resize(15), iota(lab.begin(), lab.end(), 0);
+            plans({{13, 6, 2, 14, 8}, {2, 6, 8, 11, 13, 14}, {6, 14, 8, 11, 13}, {2, 5}, {4, 7, 14}, {1, 4}, {2, 8}, {1, 13}});
+            break;
         default: return false;
     }
     return true;
