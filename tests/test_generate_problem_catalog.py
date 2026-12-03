@@ -161,7 +161,7 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         self.assertIn("must be a site route", message)
         self.assertIn("missing page 'practice/ladders/foundations/missing'", message)
 
-    def test_generate_writes_routes_and_mdx_pages(self) -> None:
+    def test_generate_writes_routes_and_topic_catalog(self) -> None:
         self.configure_repo()
         self.prepare_minimal_repo()
         gpc.generate_catalog_outputs()
@@ -172,23 +172,17 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         self.assertEqual(rows[0]["ladder_path"], "practice/ladders/foundations/cpp-language")
         self.assertEqual(rows[0]["tutorial_path"], "topics/foundations/cpp-language")
         self.assertEqual(rows[0]["secondary_topics"], ["Warm-up {easy}", "vector<int>"])
-
-        index = gpc.OUTPUT_MD.read_text(encoding="utf-8")
-        self.assertTrue(index.startswith('---\ntitle: "Repo Problem Index"\ndescription: "This page lists'))
-        self.assertIn("[Note](../../practice/ladders/foundations/cpp-language/demo/)", index)
-        self.assertIn("[Map](../topic-maps/foundations/cpp-language/)", index)
-        self.assertIn("[Problem Finder](../problem-finder/)", index)
-
-        topic_map = (gpc.TOPIC_MAPS_DIR / "foundations" / "cpp-language.mdx").read_text(encoding="utf-8")
-        self.assertIn('title: "Foundations -> C++ Language"', topic_map)
-        self.assertIn('description: "Fixture topic for the generator tests."', topic_map)
-        self.assertIn("[Open tutorial](../../../../topics/foundations/cpp-language/)", topic_map)
-        self.assertIn("[Template library](../../../../template-library/)", topic_map)
         self.assertEqual(rows[0]["title"], "Demo {Problem} < 2")
-        self.assertIn("| `DEMO` | Demo \\{Problem\\} &lt; 2 |", index)
-        self.assertIn("| `DEMO` | Demo \\{Problem\\} &lt; 2 |", topic_map)
-        self.assertIn("[Open](foundations/cpp-language/)", gpc.TOPIC_MAPS_INDEX.read_text(encoding="utf-8"))
+
+        topics = json.loads(gpc.TOPIC_CATALOG_JSON.read_text(encoding="utf-8"))
+        card = topics["foundations/cpp-language"]
+        self.assertEqual(card["title"], "Foundations -> C++ Language")
+        self.assertEqual(card["summary"], "Fixture topic for the generator tests.")
+        self.assertEqual(card["topic_path"], "topics/foundations/cpp-language")
+        self.assertIn({"label": "Template library", "path": "template-library", "kind": "quick reference"}, card["companions"])
+        self.assertEqual(card["repo_problems"], 1)
         self.assertTrue((gpc.DATA_DIR / "repo-problem-catalog.csv").exists())
+        self.assertFalse((gpc.CONTENT_DIR / "docs" / "topic-maps").exists())
 
     def test_check_detects_untracked_generated_outputs(self) -> None:
         self.configure_repo()

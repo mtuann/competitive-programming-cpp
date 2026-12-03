@@ -29,6 +29,8 @@ export const stLabels = {
 		path: 'updated on the way up',
 		sibling: 'read to recompute',
 		remaining: 'still to count: nodes l .. r − 1 of this level',
+		goLeft: 'left child sum ≥ k: go left',
+		goRight: 'went right: k minus the left sum',
 	},
 	vi: {
 		figure: 'Cây phân đoạn dựng trên mảng',
@@ -56,6 +58,8 @@ export const stLabels = {
 		path: 'được cập nhật trên đường đi lên',
 		sibling: 'được đọc để tính lại',
 		remaining: 'còn phải cộng: các nút l .. r − 1 của tầng này',
+		goLeft: 'tổng con trái ≥ k: đi sang trái',
+		goRight: 'đã sang phải: k trừ tổng bên trái',
 	},
 } satisfies Record<Lang, Record<string, string>>;
 
@@ -73,6 +77,8 @@ export const stErrors = {
 		x: 'x must be a whole number between -99 and 99.',
 		start: 'The start l must be a whole number with 1 ≤ l ≤ n.',
 		ops: 'Operations are "add l r x" or "sum l r" (1-based, 1 ≤ l ≤ r ≤ n, -9 ≤ x ≤ 9), 1 to 3 of them separated by ";".',
+		nonneg: 'The prefix-sum descent needs non-negative values: use whole numbers between 0 and 99.',
+		k: 'k must be a whole number between 1 and 999.',
 	},
 	vi: {
 		empty: 'Bạn cần nhập ít nhất hai giá trị.',
@@ -86,5 +92,7 @@ export const stErrors = {
 		x: 'x phải là số nguyên trong khoảng -99 đến 99.',
 		start: 'Vị trí bắt đầu l phải là số nguyên với 1 ≤ l ≤ n.',
 		ops: 'Mỗi thao tác là "add l r x" hoặc "sum l r" (đánh số từ 1, 1 ≤ l ≤ r ≤ n, -9 ≤ x ≤ 9), từ 1 đến 3 thao tác cách nhau bởi ";".',
+		nonneg: 'Phép đi xuống theo tổng tiền tố cần giá trị không âm: bạn dùng số nguyên từ 0 đến 99.',
+		k: 'k phải là số nguyên từ 1 đến 999.',
 	},
 } satisfies Record<Lang, Record<string, string>>;

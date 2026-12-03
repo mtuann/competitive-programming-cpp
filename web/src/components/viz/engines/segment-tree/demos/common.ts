@@ -7,12 +7,13 @@ import sumTemplate from '../../../../../../../templates/data-structures/segment-
 import minMaxTemplate from '../../../../../../../templates/data-structures/segment-tree-min-max-descent.cpp?raw';
 import lazyTemplate from '../../../../../../../templates/data-structures/segment-tree-lazy-range-add-sum.cpp?raw';
 import iterTemplate from '../../../../../../../templates/data-structures/segment-tree-iterative.cpp?raw';
+import kthTemplate from '../../../../../../../templates/data-structures/segment-tree-kth-descent.cpp?raw';
 import { extractBlock, parseIntList, randInt, type ParseResult } from '../../../kit/stepper/demo';
 import type { Lang } from '../../../kit/types';
 import { stLabels } from '../labels';
 import { shapeOf, type Mark } from '../types';
 
-export { iterTemplate, lazyTemplate, minMaxTemplate, sumTemplate };
+export { iterTemplate, kthTemplate, lazyTemplate, minMaxTemplate, sumTemplate };
 
 /** The 1-based recursive shape of the templates over n elements. */
 export const recShape = (n: number) => shapeOf(n, 'recursive', 'closed', 1);
@@ -27,6 +28,8 @@ export const sumQueryCode = (src = sumTemplate) => extractBlock(src, 'long long 
 export const minQueryCode = (src = minMaxTemplate) => extractBlock(src, 'long long query_min(int v, int tl, int tr');
 /** Descent on the max tree of the min / max template. */
 export const descentCode = (src = minMaxTemplate) => extractBlock(src, 'int first_at_least(int v, int tl, int tr');
+/** Prefix-sum descent (k-th) of the kth-descent template. */
+export const kthCode = (src = kthTemplate) => extractBlock(src, 'int kth(int v, int tl, int tr, long long k)');
 /** apply, push, range_add, range_sum of the lazy template. */
 export const lazyCode = (src = lazyTemplate) => extractBlock(src, 'void apply(int v, int tl', '};');
 

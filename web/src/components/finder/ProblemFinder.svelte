@@ -3,6 +3,8 @@
 	// `?url`: the catalogs (~580 KB raw) ship as separate cached static files, not inside the JS bundle.
 	import repoUrl from '../../../../data/problem-catalog.json?url';
 	import externalUrl from '../../../../data/external-problem-catalog.json?url';
+	// Per-topic reference cards (sources, microtopics, related pages): fetched only once a topic is picked.
+	import topicUrl from '../../../../data/topic-catalog.json?url';
 	import {
 		DEFAULT_STATE,
 		LOG_KEY,
@@ -18,6 +20,7 @@
 		buildItems,
 		clearFilters,
 		difficultyOptions,
+		docHref,
 		filterAndSort,
 		logCounts,
 		parseLog,
@@ -28,6 +31,7 @@
 		stateFromParams,
 		stateToParams,
 		statusOf,
+		topicCardName,
 		topicOptions,
 		type ExternalRow,
 		type FinderState,
@@ -37,6 +41,7 @@
 		type RepoRow,
 		type Status,
 		type StatusLog,
+		type TopicCard,
 	} from './finder';
 	import { STRINGS, fmt } from './strings';
 
@@ -134,6 +139,33 @@
 		f.seed = (Math.floor(Math.random() * 1e9) % 999_983) + 2;
 		f.sort = 'random';
 	}
+
+	// ---------------------------------------------------------------- topic card
+	let topicCards = $state<Record<string, TopicCard> | null>(null);
+	let topicPhase = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
+	$effect(() => {
+		if (!f.topic || topicPhase !== 'idle') return;
+		topicPhase = 'loading';
+		fetch(topicUrl)
+			.then((r) => r.json())
+			.then((data: Record<string, TopicCard>) => {
+				topicCards = data;
+				topicPhase = 'ready';
+			})
+			.catch(() => (topicPhase = 'error'));
+	});
+	const card = $derived(f.topic && topicCards ? topicCards[f.topic] : undefined);
+	const cardSources = $derived(
+		card
+			? ([
+					['learning', card.learning ?? []],
+					['practice', card.practice ?? []],
+					['followUp', card.follow_up ?? []],
+				] as const)
+			: [],
+	);
+	const cardMore = $derived(card ? cardSources.reduce((n, [, l]) => n + l.length, 0) + (card.companions?.length ?? 0) : 0);
+	const site = (route: string | undefined) => docHref(route, import.meta.env.BASE_URL, lang);
 
 	const areaLabel = (a: string) => t.areas[a] ?? a;
 	const diffLabel = (d: string) => t.difficulties[d] ?? d;
@@ -233,6 +265,67 @@
 			</label>
 		</div>
 	</section>
+
+	{#if f.topic && topicPhase !== 'idle'}
+		<section class="pf-topic" aria-label={t.topicCard.label}>
+			{#if topicPhase === 'loading'}
+				<p class="pf-note">{t.topicCard.loading}</p>
+			{:else if topicPhase === 'error'}
+				<p class="cpv-error">{t.topicCard.error}</p>
+			{:else if card}
+				<div class="pf-topic-head">
+					<h3>
+						<span class="pf-topic-area">{areaLabel(f.topic.split('/')[0])} ›</span>
+						{topicCardName(card, f.topic)}
+					</h3>
+					<div class="pf-links">
+						{#if card.topic_path}<a href={site(card.topic_path)}>{t.links.tutorial}</a>{/if}
+						{#if card.ladder_path}<a href={site(card.ladder_path)}>{t.links.ladder}</a>{/if}
+					</div>
+				</div>
+				{#if card.summary}<p class="pf-topic-summary" lang="en">{card.summary}</p>{/if}
+				<p class="pf-topic-counts">{fmt(t.topicCard.counts, { r: card.repo_problems ?? 0, x: card.external_problems ?? 0 })}</p>
+				{#if card.microtopics?.length}
+					<p class="pf-topic-micro">
+						<span>{t.topicCard.microtopics}:</span>
+						{#each card.microtopics as m (m)}<span class="pf-tag" lang="en">{m}</span>{/each}
+					</p>
+				{/if}
+				{#if cardMore > 0}
+					<details class="pf-topic-more">
+						<summary>{fmt(t.topicCard.more, { n: cardMore })}</summary>
+						<div class="pf-topic-cols">
+							{#each cardSources as [key, list] (key)}
+								{#if list.length}
+									<div>
+										<h4>{t.topicCard[key]}</h4>
+										<ul>
+											{#each list as src (src.url)}
+												<li>
+													<a href={src.url} target="_blank" rel="noopener" lang="en">{src.label}</a>
+													<span class="pf-kind">{t.sourceKinds[src.kind] ?? src.kind}</span>
+												</li>
+											{/each}
+										</ul>
+									</div>
+								{/if}
+							{/each}
+							{#if card.companions?.length}
+								<div>
+									<h4>{t.topicCard.companions}</h4>
+									<ul>
+										{#each card.companions as c (c.path + c.label)}
+											<li><a href={site(c.path)} lang="en">{c.label}</a></li>
+										{/each}
+									</ul>
+								</div>
+							{/if}
+						</div>
+					</details>
+				{/if}
+			{/if}
+		</section>
+	{/if}
 
 	<div class="pf-bar-row">
 		<p class="pf-count" aria-live="polite">
@@ -349,6 +442,77 @@
 		overflow: hidden;
 		clip: rect(0 0 0 0);
 		white-space: nowrap;
+	}
+
+	/* ---------------------------------------------------------------- topic card */
+	.pf-topic {
+		display: grid;
+		gap: 0.5rem;
+		padding: 0.8rem 1rem;
+		border: 1px solid var(--pf-border);
+		border-inline-start: 3px solid var(--sl-color-accent);
+		border-radius: var(--cp-radius);
+		background: var(--pf-card);
+	}
+	.pf-topic-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.3rem 1rem;
+	}
+	.pf-topic-head h3 {
+		font-size: var(--sl-text-lg);
+		color: var(--sl-color-white);
+	}
+	.pf-topic-area {
+		font-weight: 400;
+		color: var(--sl-color-gray-2);
+	}
+	.pf-topic-summary {
+		color: var(--sl-color-gray-1);
+	}
+	.pf-topic-counts {
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+	}
+	.pf-topic-micro {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+	}
+	.pf-topic-more summary {
+		cursor: pointer;
+		font-weight: 600;
+		color: var(--sl-color-text-accent);
+	}
+	.pf-topic-cols {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: 0.75rem 1.25rem;
+		margin-top: 0.6rem;
+	}
+	.pf-topic-cols h4 {
+		font-size: var(--sl-text-xs);
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--sl-color-gray-2);
+		margin-bottom: 0.3rem;
+	}
+	.pf-topic-cols ul {
+		margin: 0;
+		padding-inline-start: 1rem;
+		display: grid;
+		gap: 0.25rem;
+	}
+	.pf-topic-cols li {
+		overflow-wrap: anywhere;
+	}
+	.pf-topic-cols .pf-kind {
+		margin-inline-start: 0.35rem;
 	}
 
 	/* ---------------------------------------------------------------- quick start */

@@ -1,0 +1,479 @@
+---
+/**
+ * USACO index tables, from data/usaco-index.json (USACO Guide modules, the contest archive, the Training Gateway).
+ * Usage in MDX (practice/usaco):
+ *   <UsacoIndex part="crosswalk" />                       division -> level of the topics its problems need
+ *   <UsacoIndex part="guide" division="silver" />         Guide modules of one Guide section, with our topics
+ *   <UsacoIndex part="contests" division="gold" />        archive problems of one division, one block per season
+ *   <UsacoIndex part="training" chapter={3} />            Training Gateway tasks of one chapter
+ *   <UsacoIndex part="repo" />                            USACO problems this repo already curates or solves
+ * Topic titles and levels come from the topic pages (Vietnamese title when the page is translated).
+ * Curated problems (data/external-problem-pools.json via the generated catalogs) add their topic to a contest row.
+ */
+import { getCollection } from 'astro:content';
+import index from '../../../../data/usaco-index.json';
+import topicResources from '../../../../data/topic-resources.json';
+import external from '../../../../data/external-problem-catalog.json';
+import catalog from '../../../../data/problem-catalog.json';
+import { localizedLink, type Lang } from '../overview/algorithm-map';
+
+type Part = 'crosswalk' | 'guide' | 'contests' | 'training' | 'repo';
+interface Props {
+	part: Part;
+	division?: string;
+	chapter?: number;
+}
+interface Problem {
+	cpid: number;
+	name: string;
+	division: string;
+	season: string;
+	contest: string;
+	year: number;
+	number: number;
+	analysis: string;
+	topics: string[];
+	guide_modules: string[];
+}
+interface Module {
+	id: string;
+	division: string;
+	title: string;
+	url: string;
+	topics: string[];
+	problems: number;
+	usaco: number;
+	judges: Record<string, number>;
+}
+
+const { part, division, chapter } = Astro.props;
+const lang: Lang = Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en';
+const base = import.meta.env.BASE_URL;
+
+const T = {
+	en: {
+		division: 'Division',
+		mapped: 'Problems with a topic',
+		levels: 'Hardest topic level a problem needs',
+		module: 'Guide module',
+		ourTopics: 'Our topic pages',
+		list: 'Problem list in the module',
+		problems: (n: number) => `${n} ${n === 1 ? 'problem' : 'problems'}`,
+		noTopic: 'no matching page',
+		contest: 'Contest',
+		problem: 'Problem',
+		topic: 'Topic',
+		analysis: 'Analysis',
+		read: 'official',
+		section: 'Section',
+		task: 'Task',
+		luogu: 'Luogu mirror',
+		none: '—',
+		season: (s: string, n: number, k: number) => `${s} season: ${n} problems, ${k} with a topic`,
+		note: 'solved note',
+		curated: 'in the Problem Finder',
+		where: 'In the archive',
+		outside: 'before 2015-16, not in the archive table',
+		en: 'Not translated yet; opens the English page',
+		total: 'All',
+	},
+	vi: {
+		division: 'Hạng',
+		mapped: 'Số bài có chủ đề',
+		levels: 'Level cao nhất trong các chủ đề bài cần',
+		module: 'Module của Guide',
+		ourTopics: 'Trang chủ đề của ta',
+		list: 'Danh sách bài trong module',
+		problems: (n: number) => `${n} bài`,
+		noTopic: 'chưa có trang tương ứng',
+		contest: 'Kỳ thi',
+		problem: 'Bài',
+		topic: 'Chủ đề',
+		analysis: 'Lời giải',
+		read: 'chính thức',
+		section: 'Mục',
+		task: 'Bài',
+		luogu: 'Bản trên Luogu',
+		none: '—',
+		season: (s: string, n: number, k: number) => `Mùa ${s}: ${n} bài, ${k} bài có chủ đề`,
+		note: 'bài ghi chú',
+		curated: 'có trong Problem Finder',
+		where: 'Trong kho đề',
+		outside: 'trước mùa 2015-16, không có trong bảng kho đề',
+		en: 'Chưa có bản tiếng Việt; mở bản tiếng Anh',
+		total: 'Tất cả',
+	},
+}[lang];
+
+const DIVISIONS = ['bronze', 'silver', 'gold', 'platinum'];
+const DIV_NAME: Record<string, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', advanced: 'Advanced' };
+const CONTEST_NAME: Record<string, string> = {
+	dec: 'December',
+	jan: 'January',
+	feb: 'February',
+	open: 'US Open',
+	first: 'First Contest',
+	second: 'Second Contest',
+	third: 'Third Contest',
+};
+const CONTEST_ORDER = ['dec', 'jan', 'feb', 'first', 'second', 'third', 'open'];
+
+// Topic pages: title in the page language, level, link (Vietnamese twin when it exists).
+const entries = await getCollection('docs', (e) => e.id.startsWith('topics/') || e.id.startsWith('vi/topics/'));
+const viIds = new Set(entries.filter((e) => e.id.startsWith('vi/')).map((e) => e.id.slice(3)));
+const byId = new Map(entries.map((e) => [e.id, e]));
+const resources = topicResources as Record<string, { topic_path: string; title: string }>;
+function topicInfo(slug: string) {
+	const id = resources[slug]?.topic_path;
+	if (!id) throw new Error(`UsacoIndex: unknown topic slug ${slug}`);
+	const en = byId.get(id);
+	if (!en) throw new Error(`UsacoIndex: no topic page ${id}`);
+	const vi = lang === 'vi' ? byId.get(`vi/${id}`) : undefined;
+	return { title: (vi ?? en).data.title, level: en.data.level as number | undefined, ...localizedLink(base, id, lang, viIds) };
+}
+
+// Topics the repo itself gives a USACO problem (curated pools and solved notes), by cpid.
+const cpidOf = (url: string) => {
+	const m = /usaco\.org\/index\.php\?.*cpid=(\d+)/.exec(url);
+	return m ? Number(m[1]) : undefined;
+};
+const repoTopics = new Map<number, string[]>();
+const addRepo = (cpid: number | undefined, slug: string) => {
+	if (cpid === undefined) return;
+	const list = repoTopics.get(cpid) ?? [];
+	if (!list.includes(slug)) list.push(slug);
+	repoTopics.set(cpid, list);
+};
+for (const r of external as { slug: string; url: string }[]) addRepo(cpidOf(r.url), r.slug);
+const notes = (catalog as { judge_url: string; primary_slug: string; note_path: string; title: string }[]).filter((r) => cpidOf(r.judge_url) !== undefined);
+for (const r of notes) addRepo(cpidOf(r.judge_url), r.primary_slug);
+
+const problems = index.contests.problems as Problem[];
+const byCpid = new Map(problems.map((p) => [p.cpid, p]));
+const topicsOf = (p: Problem) => [...(repoTopics.get(p.cpid) ?? []), ...p.topics].filter((s, i, a) => a.indexOf(s) === i);
+const problemUrl = (cpid: number) => `https://usaco.org/index.php?page=viewproblem2&cpid=${cpid}`;
+
+// Crosswalk: per division, the hardest level among the topics of each problem that has topics.
+const crosswalk = DIVISIONS.map((d) => {
+	const rows = problems.filter((p) => p.division === d);
+	const counts = [0, 0, 0, 0, 0];
+	let mapped = 0;
+	for (const p of rows) {
+		const levels = topicsOf(p)
+			.map((s) => topicInfo(s).level)
+			.filter((l): l is number => typeof l === 'number');
+		if (levels.length === 0) continue;
+		mapped++;
+		counts[Math.max(...levels)]++;
+	}
+	return { d, total: rows.length, mapped, counts };
+});
+
+const modules = part === 'guide' ? (index.guide_modules as unknown as Module[]).filter((m) => m.division === division) : [];
+const seasons =
+	part === 'contests'
+		? [...new Set(problems.filter((p) => p.division === division).map((p) => p.season))].sort().reverse().map((s) => ({
+				season: s,
+				rows: problems
+					.filter((p) => p.division === division && p.season === s)
+					.sort((a, b) => CONTEST_ORDER.indexOf(a.contest) - CONTEST_ORDER.indexOf(b.contest) || a.number - b.number),
+			}))
+		: [];
+const tasks = part === 'training' ? index.training.tasks.filter((t) => t.chapter === chapter) : [];
+if (part === 'guide' && modules.length === 0) throw new Error(`UsacoIndex: no Guide modules for ${division}`);
+if (part === 'contests' && seasons.length === 0) throw new Error(`UsacoIndex: no problems for ${division}`);
+if (part === 'training' && tasks.length === 0) throw new Error(`UsacoIndex: no Training tasks in chapter ${chapter}`);
+
+const judgeList = (j: Record<string, number>) =>
+	Object.entries(j)
+		.map(([k, v]) => `${k} ${v}`)
+		.join(', ');
+
+// Repo part: every USACO problem the repo curates or solves.
+const repoRows = [...repoTopics.entries()]
+	.map(([cpid, slugs]) => {
+		const ext = (external as { url: string; title: string; source: string }[]).find((r) => cpidOf(r.url) === cpid);
+		const note = notes.find((r) => cpidOf(r.judge_url) === cpid);
+		return { cpid, name: byCpid.get(cpid)?.name ?? ext?.title ?? note?.title ?? String(cpid), slugs, note, p: byCpid.get(cpid), source: ext?.source };
+	})
+	.sort((a, b) => a.cpid - b.cpid);
+const noteHref = (path: string) => localizedLink(base, path, lang, new Set()).href;
+---
+
+{
+	part === 'crosswalk' && (
+		<table class="usaco-table">
+			<thead>
+				<tr>
+					<th>{T.division}</th>
+					<th>{T.mapped}</th>
+					{[0, 1, 2, 3, 4].map((l) => (
+						<th>L{l}</th>
+					))}
+				</tr>
+			</thead>
+			<tbody>
+				{crosswalk.map((r) => (
+					<tr>
+						<td>{DIV_NAME[r.d]}</td>
+						<td>
+							{r.mapped} / {r.total}
+						</td>
+						{r.counts.map((c) => (
+							<td class={c > 0 ? 'num' : 'num zero'}>
+								{c}
+								{c > 0 && <span class="pct"> ({Math.round((100 * c) / r.mapped)}%)</span>}
+							</td>
+						))}
+					</tr>
+				))}
+			</tbody>
+		</table>
+	)
+}
+
+{
+	part === 'guide' && (
+		<table class="usaco-table">
+			<thead>
+				<tr>
+					<th>{T.module}</th>
+					<th>{T.ourTopics}</th>
+					<th>{T.list}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{modules.map((m) => (
+					<tr>
+						<td>
+							<a href={m.url} rel="noopener" lang="en">
+								{m.title}
+							</a>
+						</td>
+						<td>
+							{m.topics.length === 0 ? (
+								<span class="muted">{T.noTopic}</span>
+							) : (
+								m.topics.map((s, i) => {
+									const t = topicInfo(s);
+									return (
+										<>
+											{i > 0 && ', '}
+											<a href={t.href} hreflang={t.fallback ? 'en' : undefined} title={t.fallback ? T.en : undefined}>
+												{t.title}
+											</a>
+											{t.level !== undefined && <span class="lvl">L{t.level}</span>}
+										</>
+									);
+								})
+							)}
+						</td>
+						<td>
+							{T.problems(m.problems)} <span class="muted">({judgeList(m.judges)})</span>
+						</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	)
+}
+
+{
+	part === 'contests' &&
+		seasons.map((s) => (
+			<details class="usaco-season" open={s === seasons[0] ? true : undefined}>
+				<summary>{T.season(s.season, s.rows.length, s.rows.filter((p) => topicsOf(p).length > 0).length)}</summary>
+				<table class="usaco-table">
+					<thead>
+						<tr>
+							<th>{T.contest}</th>
+							<th>{T.problem}</th>
+							<th>{T.topic}</th>
+							<th>{T.analysis}</th>
+						</tr>
+					</thead>
+					<tbody>
+						{s.rows.map((p) => (
+							<tr>
+								<td class="nowrap">
+									{p.year} {CONTEST_NAME[p.contest]}
+								</td>
+								<td>
+									{p.number}.{' '}
+									<a href={problemUrl(p.cpid)} rel="noopener" lang="en">
+										{p.name}
+									</a>
+								</td>
+								<td>
+									{topicsOf(p).length === 0 ? (
+										<span class="muted">{T.none}</span>
+									) : (
+										topicsOf(p).map((slug, i) => {
+											const t = topicInfo(slug);
+											return (
+												<>
+													{i > 0 && ', '}
+													<a href={t.href} hreflang={t.fallback ? 'en' : undefined}>
+														{t.title}
+													</a>
+													{t.level !== undefined && <span class="lvl">L{t.level}</span>}
+												</>
+											);
+										})
+									)}
+								</td>
+								<td>
+									{p.analysis ? (
+										<a href={p.analysis} rel="noopener">
+											{T.read}
+										</a>
+									) : (
+										<span class="muted">{T.none}</span>
+									)}
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</details>
+		))
+}
+
+{
+	part === 'training' && (
+		<table class="usaco-table">
+			<thead>
+				<tr>
+					<th>{T.section}</th>
+					<th>{T.task}</th>
+					<th>{T.topic}</th>
+					<th>{T.luogu}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{tasks.map((t) => (
+					<tr>
+						<td>{t.section}</td>
+						<td>
+							<span lang="en">{t.name}</span> <code>{t.id}</code>
+						</td>
+						<td>
+							{t.topics.length === 0 ? (
+								<span class="muted">{T.noTopic}</span>
+							) : (
+								t.topics.map((slug, i) => {
+									const info = topicInfo(slug);
+									return (
+										<>
+											{i > 0 && ', '}
+											<a href={info.href} hreflang={info.fallback ? 'en' : undefined}>
+												{info.title}
+											</a>
+											{info.level !== undefined && <span class="lvl">L{info.level}</span>}
+										</>
+									);
+								})
+							)}
+						</td>
+						<td>
+							{t.luogu ? (
+								<a href={`https://www.luogu.com.cn/problem/${t.luogu}`} rel="noopener">
+									{t.luogu}
+								</a>
+							) : (
+								<span class="muted">{T.none}</span>
+							)}
+							{t.luogu && t.luogu_tag && t.luogu_tag !== t.section && <span class="muted"> [USACO{t.luogu_tag}]</span>}
+						</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	)
+}
+
+{
+	part === 'repo' && (
+		<table class="usaco-table">
+			<thead>
+				<tr>
+					<th>{T.problem}</th>
+					<th>{T.where}</th>
+					<th>{T.topic}</th>
+				</tr>
+			</thead>
+			<tbody>
+				{repoRows.map((r) => (
+					<tr>
+						<td>
+							<a href={problemUrl(r.cpid)} rel="noopener" lang="en">
+								{r.name}
+							</a>
+							{r.note && (
+								<>
+									{' · '}
+									<a href={noteHref(r.note.note_path)}>{T.note}</a>
+								</>
+							)}
+						</td>
+						<td>{r.p ? `${DIV_NAME[r.p.division]}, ${r.p.year} ${CONTEST_NAME[r.p.contest]}` : <span class="muted">{r.source} · {T.outside}</span>}</td>
+						<td>
+							{r.slugs.map((slug, i) => {
+								const t = topicInfo(slug);
+								return (
+									<>
+										{i > 0 && ', '}
+										<a href={t.href} hreflang={t.fallback ? 'en' : undefined}>
+											{t.title}
+										</a>
+										{t.level !== undefined && <span class="lvl">L{t.level}</span>}
+									</>
+								);
+							})}
+						</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	)
+}
+
+<style>
+	.usaco-table {
+		width: 100%;
+		font-size: var(--sl-text-sm);
+	}
+	.usaco-table td {
+		vertical-align: top;
+	}
+	.num {
+		text-align: right;
+		white-space: nowrap;
+	}
+	.zero {
+		color: var(--sl-color-gray-4);
+	}
+	.pct,
+	.muted {
+		color: var(--sl-color-gray-3);
+	}
+	.nowrap {
+		white-space: nowrap;
+	}
+	.lvl {
+		display: inline-block;
+		margin-left: 0.25rem;
+		padding: 0 0.3rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.25rem;
+		font-size: 0.7rem;
+		color: var(--sl-color-gray-2);
+	}
+	.usaco-season {
+		margin-block: 0.5rem;
+	}
+	.usaco-season summary {
+		cursor: pointer;
+		font-weight: 600;
+	}
+</style>

@@ -3,7 +3,6 @@
 #include <iostream>
 #include <limits>
 #include <queue>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -16,9 +15,10 @@ URL: https://oj.vnoi.info/problem/mincost
 Mirror: https://oj.vnoi.info/problem/mincost
 Topic: Min-cost flow
 
-SPOJVN hidden-test gotcha:
-- duplicate undirected edges can appear
-- only the last occurrence should be kept
+Parallel roads: the statement guarantees each road appears at most once, but if two input lines name the
+same pair, they are two separate roads (each with its own cost and capacity): every input line becomes
+its own pair of arcs and gets its own output line. Nothing is merged or dropped.
+Totals: the cost can reach k * c = 30000 * 1e9, so costs, distances and the total are long long.
 */
 
 struct MinCostFlow {
@@ -133,44 +133,16 @@ int main() {
         return 0;
     }
 
-    vector<vector<long long>> last_cap(n + 1, vector<long long>(n + 1, 0));
-    vector<vector<long long>> last_cost(n + 1, vector<long long>(n + 1, 0));
-    vector<vector<int>> last_pos(n + 1, vector<int>(n + 1, -1));
+    MinCostFlow mcf(n);
+    vector<SavedArc> forward;
+    vector<SavedArc> backward;
+    forward.reserve(m);
+    backward.reserve(m);
 
     for (int i = 0; i < m; ++i) {
         int u, v;
         long long c, d;
         cin >> u >> v >> c >> d;
-        if (u > v) {
-            swap(u, v);
-        }
-        last_cost[u][v] = c;
-        last_cap[u][v] = d;
-        last_pos[u][v] = i;
-    }
-
-    vector<tuple<int, int, int, long long, long long>> edges;
-    for (int u = 1; u <= n; ++u) {
-        for (int v = u + 1; v <= n; ++v) {
-            if (last_pos[u][v] != -1) {
-                edges.push_back({last_pos[u][v], u, v, last_cost[u][v], last_cap[u][v]});
-            }
-        }
-    }
-    sort(edges.begin(), edges.end());
-
-    MinCostFlow mcf(n);
-    vector<SavedArc> forward;
-    vector<SavedArc> backward;
-    forward.reserve(edges.size());
-    backward.reserve(edges.size());
-
-    for (const auto &entry : edges) {
-        int u = get<1>(entry);
-        int v = get<2>(entry);
-        long long c = get<3>(entry);
-        long long d = get<4>(entry);
-
         int idx_uv = mcf.add_edge(u, v, d, c);
         int idx_vu = mcf.add_edge(v, u, d, c);
         forward.push_back({u, v, idx_uv});

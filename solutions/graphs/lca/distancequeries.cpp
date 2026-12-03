@@ -1,0 +1,87 @@
+// Problem: DISTANCEQUERIES - Distance Queries
+// Judge: CSES
+// URL: https://cses.fi/problemset/task/1135
+// Topic: LCA, binary lifting (tree distance)
+// Idea: the tree comes as n - 1 undirected edges; root it at node 1 (any root works). The path a - b goes up
+// from a to c = lca(a, b) and down to b, so dist(a, b) = depth[a] + depth[b] - 2 * depth[c]. Build the jump
+// table once (O(n log n)), then O(log n) per query.
+// Vertices are 1..n as in the input; the LCA struct is templates/graphs/lca-binary-lifting.cpp unchanged.
+
+#include <iostream>
+#include <vector>
+
+using namespace std;
+
+struct LCA {
+    int LOG;
+    vector<int> depth;
+    vector<vector<int>> up;  // up[k][v] = 2^k-th ancestor of v (root if above the root)
+
+    LCA(const vector<vector<int>>& adj, int root) {
+        int n = static_cast<int>(adj.size()) - 1;  // vertices 1..n
+        LOG = 1;
+        while ((1 << LOG) <= n) ++LOG;  // 2^(LOG-1) <= n < 2^LOG: every jump length fits
+        depth.assign(n + 1, 0);
+        up.assign(LOG, vector<int>(n + 1, root));
+        vector<int> order = {root};  // BFS order: every parent before its children
+        for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+            int u = order[i];
+            for (int v : adj[u]) {
+                if (v == up[0][u]) continue;  // the parent (the root's parent is itself, never a neighbour)
+                up[0][v] = u;
+                depth[v] = depth[u] + 1;
+                order.push_back(v);
+            }
+        }
+        for (int k = 1; k < LOG; ++k)
+            for (int v = 1; v <= n; ++v)
+                up[k][v] = up[k - 1][up[k - 1][v]];  // 2^k = 2^(k-1) + 2^(k-1)
+    }
+
+    int lift(int u, int dist) const {
+        for (int k = 0; k < LOG; ++k) {
+            if (dist & (1 << k)) {
+                u = up[k][u];
+            }
+        }
+        return u;
+    }
+
+    int query(int a, int b) const {
+        if (depth[a] < depth[b]) swap(a, b);
+        a = lift(a, depth[a] - depth[b]);  // same depth now
+        if (a == b) return a;  // b was an ancestor of a
+        for (int k = LOG - 1; k >= 0; --k) {
+            if (up[k][a] != up[k][b]) {  // still below the LCA: jump both
+                a = up[k][a];
+                b = up[k][b];
+            }
+        }
+        return up[0][a];  // a and b are children of the LCA
+    }
+
+    int dist(int a, int b) const {
+        return depth[a] + depth[b] - 2 * depth[query(a, b)];
+    }
+};
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    int n, q;
+    cin >> n >> q;
+    vector<vector<int>> adj(n + 1);
+    for (int i = 0; i < n - 1; ++i) {
+        int a, b;
+        cin >> a >> b;
+        adj[a].push_back(b);
+        adj[b].push_back(a);
+    }
+    LCA t(adj, 1);
+    while (q--) {
+        int a, b;
+        cin >> a >> b;
+        cout << t.dist(a, b) << '\n';
+    }
+    return 0;
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import repoData from '../../../../data/problem-catalog.json';
 import externalData from '../../../../data/external-problem-catalog.json';
+import topicData from '../../../../data/topic-catalog.json';
 import {
 	DEFAULT_STATE,
 	activeFilterCount,
@@ -23,11 +24,13 @@ import {
 	type ExternalRow,
 	type FinderState,
 	type RepoRow,
+	type TopicCard,
 } from './finder';
 
 const BASE = '/competitive-programming-cpp';
 const repo = repoData as RepoRow[];
 const external = externalData as ExternalRow[];
+const topics = topicData as Record<string, TopicCard>;
 const items = buildItems(repo, external, BASE, 'en');
 const st = (patch: Partial<FinderState>): FinderState => ({ ...DEFAULT_STATE, ...patch });
 
@@ -48,7 +51,13 @@ describe('routes', () => {
 				expect(route).not.toMatch(/\.mdx?$|^\/|\/$/);
 				expect(pages.has(route), route).toBe(true);
 			}
-			expect(pages.has(`docs/topic-maps/${row.primary_slug}`)).toBe(true);
+			expect(topics[row.primary_slug], row.primary_slug).toBeDefined();
+		}
+		for (const [slug, card] of Object.entries(topics)) {
+			for (const route of [card.topic_path, card.ladder_path, ...(card.companions ?? []).map((c) => c.path)]) {
+				if (!route) continue;
+				expect(pages.has(route.replace(/#.*$/, '')), `${slug}: ${route}`).toBe(true);
+			}
 		}
 	});
 });
@@ -72,7 +81,7 @@ describe('normalize', () => {
 		const r = items.find((i) => i.kind === 'repo')!;
 		expect(r.href.startsWith(BASE + '/practice/')).toBe(true);
 		expect(r.href.endsWith('/')).toBe(true);
-		expect(r.links.map((l) => l.key)).toContain('map');
+		expect(r.links.map((l) => l.key)).toContain('ladder');
 		const x = items.find((i) => i.kind === 'external')!;
 		expect(x.links[0].key).toBe('problem');
 		expect(x.links[0].external).toBe(true);
@@ -85,7 +94,19 @@ describe('filter + sort', () => {
 		expect(out.length).toBeGreaterThan(0);
 		expect(out.every((i) => i.kind === 'external' && i.area === 'graphs' && i.difficulty === 'easy')).toBe(true);
 		const topic = out[0].slug;
-		expect(filterAndSort(items, st({ topic }), {}).every((i) => i.slug === topic)).toBe(true);
+		expect(filterAndSort(items, st({ topic }), {}).every((i) => i.slugs.includes(topic))).toBe(true);
+	});
+	it('a topic also matches notes that carry it as a secondary tag', () => {
+		const tagged = items.find((i) => i.kind === 'repo' && i.slugs.length > 1)!;
+		const secondary = tagged.slugs[1];
+		const out = filterAndSort(items, st({ area: tagged.area, topic: secondary, size: 'all' }), {});
+		expect(out.map((i) => i.id)).toContain(tagged.id);
+		const opt = topicOptions(items, '').find((o) => o.value === secondary)!;
+		expect(opt.count).toBe(filterAndSort(items, st({ topic: secondary, size: 'all' }), {}).length);
+	});
+	it('every topic in the topic catalog has problems in the finder', () => {
+		const counted = new Set(topicOptions(items, '').map((o) => o.value));
+		for (const slug of Object.keys(topics)) expect(counted.has(slug), slug).toBe(true);
 	});
 	it('search is multi-word and accent-insensitive', () => {
 		const a = filterAndSort(items, st({ q: 'fenwick' }), {});

@@ -8,7 +8,7 @@ export type Kind = 'repo' | 'external';
 export type Status = 'todo' | 'attempted' | 'solved' | 'reviewed';
 export type StatusFilter = '' | 'new' | 'logged' | Status;
 export type SortKey = 'queue' | 'difficulty' | 'topic' | 'source' | 'random';
-export type LinkKey = 'note' | 'map' | 'tutorial' | 'ladder' | 'judge' | 'code' | 'problem';
+export type LinkKey = 'note' | 'tutorial' | 'ladder' | 'judge' | 'code' | 'problem';
 
 export const STATUSES: Status[] = ['todo', 'attempted', 'solved', 'reviewed'];
 export const DIFFICULTIES = ['easy', 'easy-medium', 'medium', 'medium-hard', 'hard', 'very-hard', 'theory'] as const;
@@ -40,6 +40,8 @@ export interface RepoRow {
 	secondary_topics?: string[];
 	difficulty?: string;
 	primary_slug: string;
+	/** Every topic slug the note is tagged with (primary first), e.g. ["graphs/flow", "graphs/min-cut-modeling"]. */
+	topic_tags?: string[];
 	patterns?: string[];
 	tracks?: string[];
 	/** Site routes (e.g. `practice/ladders/graphs/flow/policechase`), emitted by scripts/generate_problem_catalog.py. */
@@ -75,8 +77,10 @@ export interface Item {
 	kind: Kind;
 	title: string;
 	area: string;
-	/** Topic slug, e.g. "graphs/shortest-paths". */
+	/** Primary topic slug, e.g. "graphs/shortest-paths". */
 	slug: string;
+	/** Every topic slug the problem counts for (primary first); the Topic filter matches any of them. */
+	slugs: string[];
 	/** Topic label without the area prefix, e.g. "Shortest Paths". */
 	topic: string;
 	difficulty: string;
@@ -192,6 +196,7 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 		title: row.title,
 		area: slug.split('/')[0],
 		slug,
+		slugs: [slug, ...(row.topic_tags ?? []).filter((s) => s !== slug)],
 		topic,
 		difficulty: normalizeDifficulty(row.difficulty),
 		source,
@@ -205,7 +210,6 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 			...link('note', note, false),
 			...link('tutorial', docHref(row.tutorial_path, base, lang), false),
 			...link('ladder', docHref(row.ladder_path, base, lang), false),
-			...link('map', docHref(`docs/topic-maps/${slug}`, base, lang), false),
 			...link('judge', row.judge_url, true),
 			...link('code', row.solution_url, true),
 		],
@@ -223,7 +227,8 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 	};
 }
 
-export function normalizeExternal(row: ExternalRow, base: string, lang: Lang): Item {
+/** External problems link only to their judge; the topic card in the Finder replaces the old topic-map link. */
+export function normalizeExternal(row: ExternalRow): Item {
 	const slug = row.slug;
 	const source = row.source ?? '';
 	const bucket = (row.bucket ?? '').trim().toLowerCase();
@@ -233,6 +238,7 @@ export function normalizeExternal(row: ExternalRow, base: string, lang: Lang): I
 		title: row.title,
 		area: slug.split('/')[0],
 		slug,
+		slugs: [slug],
 		topic: topicLabel(row.topic, slug),
 		difficulty: normalizeDifficulty(row.difficulty),
 		source,
@@ -242,7 +248,7 @@ export function normalizeExternal(row: ExternalRow, base: string, lang: Lang): I
 		why: row.why_fit ?? '',
 		tags: row.tags ?? [],
 		href: row.url ?? '',
-		links: [...link('problem', row.url, true), ...link('map', docHref(`docs/topic-maps/${slug}`, base, lang), false)],
+		links: link('problem', row.url, true),
 		search: buildSearch([
 			row.title,
 			row.topic,
@@ -259,7 +265,7 @@ export function normalizeExternal(row: ExternalRow, base: string, lang: Lang): I
 }
 
 export function buildItems(repo: RepoRow[], external: ExternalRow[], base: string, lang: Lang): Item[] {
-	return [...repo.map((r) => normalizeRepo(r, base, lang)), ...external.map((r) => normalizeExternal(r, base, lang))];
+	return [...repo.map((r) => normalizeRepo(r, base, lang)), ...external.map((r) => normalizeExternal(r))];
 }
 
 // ------------------------------------------------------------------ filter + sort
@@ -277,8 +283,10 @@ function matchStatus(filter: StatusFilter, status: Status | ''): boolean {
 
 export function matches(item: Item, state: FinderState, log: StatusLog, terms = searchTerms(state.q)): boolean {
 	if (state.kind && item.kind !== state.kind) return false;
-	if (state.area && item.area !== state.area) return false;
-	if (state.topic && item.slug !== state.topic) return false;
+	// A topic counts every problem tagged with it, also notes whose primary topic is in another area.
+	if (state.topic) {
+		if (!item.slugs.includes(state.topic)) return false;
+	} else if (state.area && item.area !== state.area) return false;
 	if (state.difficulty && item.difficulty !== state.difficulty) return false;
 	if (state.source && item.sourceGroup !== state.source) return false;
 	if (state.bucket && item.bucketGroup !== state.bucket) return false;
@@ -374,14 +382,52 @@ export function areaOptions(items: Item[]): Option[] {
 	return [...countBy(items, (i) => i.area)].map(([value, count]) => ({ value, count, label: value })).sort((a, b) => a.value.localeCompare(b.value));
 }
 
-/** Topics (by slug) inside the selected area, labelled by their human topic name. */
-export function topicOptions(items: Item[], area: string): Option[] {
+/**
+ * Topics (by slug) inside the selected area, labelled by their human topic name. A problem counts for every topic
+ * it is tagged with, so the counts match what the Topic filter shows. `names` (slug -> label) labels topics that
+ * only appear as secondary tags.
+ */
+export function topicOptions(items: Item[], area: string, names: Map<string, string> = new Map()): Option[] {
 	const labels = new Map<string, string>();
-	const scoped = items.filter((i) => !area || i.area === area);
-	for (const i of scoped) if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
-	return [...countBy(scoped, (i) => i.slug)]
-		.map(([value, count]) => ({ value, count, label: labels.get(value) ?? value }))
+	const counts = new Map<string, number>();
+	for (const i of items) {
+		if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
+		for (const s of i.slugs) {
+			if (area && s.split('/')[0] !== area) continue;
+			counts.set(s, (counts.get(s) ?? 0) + 1);
+		}
+	}
+	return [...counts]
+		.map(([value, count]) => ({ value, count, label: labels.get(value) ?? names.get(value) ?? value.split('/').pop() ?? value }))
 		.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// ------------------------------------------------------------------ topic cards
+
+export interface TopicSource {
+	label: string;
+	url: string;
+	kind: string;
+}
+
+/** One entry of data/topic-catalog.json (scripts/generate_problem_catalog.py). */
+export interface TopicCard {
+	title: string;
+	summary?: string;
+	topic_path?: string;
+	ladder_path?: string;
+	microtopics?: string[];
+	learning?: TopicSource[];
+	practice?: TopicSource[];
+	follow_up?: TopicSource[];
+	companions?: { label: string; path: string; kind: string }[];
+	repo_problems?: number;
+	external_problems?: number;
+}
+
+/** "Graphs -> BFS And DFS" -> "BFS And DFS". */
+export function topicCardName(card: TopicCard | undefined, slug: string): string {
+	return topicLabel(card?.title, slug);
 }
 
 export function sourceOptions(items: Item[]): Option[] {

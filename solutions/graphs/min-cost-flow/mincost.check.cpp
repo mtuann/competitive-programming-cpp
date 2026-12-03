@@ -5,6 +5,8 @@
 // plan sends exactly S from s to f with every other vertex balanced, the sum of c * i equals the
 // printed cost, and (with a brute output) the printed cost equals the brute force's optimum.
 // For max tests (<brute-out> empty) optimality is not checked, only the validity of the plan.
+// Parallel roads never occur (the statement guarantees each road at most once, and gen.cpp keeps pairs
+// distinct), so a pair printed twice is rejected.
 #include <fstream>
 #include <iostream>
 #include <map>

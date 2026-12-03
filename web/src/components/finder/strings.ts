@@ -38,6 +38,19 @@ export interface Strings {
 	savedLocal: string;
 	noStorage: string;
 	opensNewTab: string;
+	topicCard: {
+		label: string;
+		counts: string;
+		microtopics: string;
+		more: string;
+		learning: string;
+		practice: string;
+		followUp: string;
+		companions: string;
+		loading: string;
+		error: string;
+	};
+	sourceKinds: Record<string, string>;
 	areas: Record<string, string>;
 	difficulties: Record<string, string>;
 	buckets: Record<string, string>;
@@ -87,7 +100,6 @@ const en: Strings = {
 		note: 'Note',
 		tutorial: 'Tutorial',
 		ladder: 'Ladder',
-		map: 'Topic map',
 		judge: 'Judge',
 		code: 'Code',
 		problem: 'Problem',
@@ -96,6 +108,19 @@ const en: Strings = {
 	savedLocal: 'Your status marks are saved in this browser only.',
 	noStorage: 'This browser blocks storage, so status marks will be lost when you leave.',
 	opensNewTab: '(opens on an external site)',
+	topicCard: {
+		label: 'Topic',
+		counts: '{r} repo notes · {x} external problems',
+		microtopics: 'Microtopics',
+		more: 'Sources and related pages ({n})',
+		learning: 'Learning sources',
+		practice: 'Practice sources',
+		followUp: 'Further reading',
+		companions: 'Related pages on this site',
+		loading: 'Loading the topic card…',
+		error: 'Could not load the topic card.',
+	},
+	sourceKinds: { Primary: 'Primary', Course: 'Course', Reference: 'Reference', 'Essay / Blog': 'Essay / Blog', Practice: 'Practice' },
 	areas: {
 		foundations: 'Foundations',
 		'data-structures': 'Data structures',
@@ -178,7 +203,6 @@ const vi: Strings = {
 		note: 'Ghi chú',
 		tutorial: 'Bài giảng',
 		ladder: 'Lộ trình',
-		map: 'Bản đồ chủ đề',
 		judge: 'Đề bài',
 		code: 'Code',
 		problem: 'Đề bài',
@@ -187,6 +211,19 @@ const vi: Strings = {
 	savedLocal: 'Trạng thái bạn đánh dấu chỉ được lưu trên trình duyệt này.',
 	noStorage: 'Trình duyệt đang chặn bộ nhớ cục bộ nên trạng thái sẽ mất khi bạn rời trang.',
 	opensNewTab: '(mở trang bên ngoài)',
+	topicCard: {
+		label: 'Chủ đề',
+		counts: '{r} bài ghi chú · {x} bài luyện thêm',
+		microtopics: 'Ý nhỏ trong chủ đề',
+		more: 'Nguồn tham khảo và trang liên quan ({n})',
+		learning: 'Nguồn để học',
+		practice: 'Nguồn bài luyện',
+		followUp: 'Đọc thêm',
+		companions: 'Trang liên quan trên site',
+		loading: 'Đang tải thẻ chủ đề…',
+		error: 'Không tải được thẻ chủ đề.',
+	},
+	sourceKinds: { Primary: 'Nguồn gốc', Course: 'Khóa học', Reference: 'Tài liệu tra cứu', 'Essay / Blog': 'Bài viết / blog', Practice: 'Luyện tập' },
 	areas: {
 		foundations: 'Nền tảng',
 		'data-structures': 'Cấu trúc dữ liệu',

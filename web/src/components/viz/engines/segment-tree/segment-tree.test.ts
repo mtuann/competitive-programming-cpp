@@ -5,6 +5,7 @@ import { checkDemoContract, checkErrors } from '../../kit/stepper/demo-contract'
 import { stErrors, stLabels } from './labels';
 import { BUILD_CODE, BUILD_LINES, buildDemo } from './demos/build';
 import { DESCENT_LINES, bruteFirstAtLeast, descentDemo } from './demos/descent';
+import { KTH_LINES, bruteKth, kthDemo } from './demos/kth';
 import { ITER_QUERY_LINES, ITER_SET_LINES, iterQueryDemo, updateDemo } from './demos/iterative';
 import { LAZY_CODE, LAZY_LINES, bruteLazy, lazyDemo, parseOps, type LazyInput, type LazyOp } from './demos/lazy';
 import { SET_LINES, setDemo } from './demos/point';
@@ -102,7 +103,7 @@ describe('segment-tree demos: contract', () => {
 
 describe('segment-tree demos: code panels come from the templates', () => {
 	it('every line needle is found', () => {
-		const tables: Record<string, number>[] = [BUILD_LINES, SET_LINES, SUM_QUERY_LINES, MIN_QUERY_LINES, DESCENT_LINES, LAZY_LINES, ITER_SET_LINES, ITER_QUERY_LINES];
+		const tables: Record<string, number>[] = [BUILD_LINES, SET_LINES, SUM_QUERY_LINES, MIN_QUERY_LINES, DESCENT_LINES, KTH_LINES, LAZY_LINES, ITER_SET_LINES, ITER_QUERY_LINES];
 		for (const t of tables) for (const [k, v] of Object.entries(t)) expect(v, k).toBeGreaterThan(0);
 	});
 	it('panels are the template functions', () => {
@@ -112,6 +113,7 @@ describe('segment-tree demos: code panels come from the templates', () => {
 		expect(SUM_QUERY_CODE).toContain('return query(2 * v, tl, tm, l, r) + query(2 * v + 1, tm + 1, tr, l, r);');
 		expect(MIN_QUERY_CODE).toContain('return min(query_min(2 * v, tl, tm, l, r), query_min(2 * v + 1, tm + 1, tr, l, r));');
 		expect(descentDemo.code.startsWith('int first_at_least(int v, int tl, int tr')).toBe(true);
+		expect(kthDemo.code.startsWith('int kth(int v, int tl, int tr, long long k)')).toBe(true);
 		expect(LAZY_CODE).toContain('void push(int v, int tl, int tr)');
 		expect(LAZY_CODE.trim().endsWith('}')).toBe(true);
 		expect(updateDemo.code.startsWith('void set_value')).toBe(true);
@@ -191,6 +193,17 @@ describe('segment-tree demos: answers vs brute force', () => {
 			expect(last(descentDemo, { a, x, l }).result!.answer).toBe(want);
 		}
 	});
+	it('kth: smallest p with a[1] + ... + a[p] ≥ k', () => {
+		const rnd = seeded(15);
+		for (let it = 0; it < 150; it += 1) {
+			const n = 2 + Math.floor(rnd() * 15);
+			const a = Array.from({ length: n }, () => Math.floor(rnd() * 4));
+			const total = a.reduce((s, x) => s + x, 0);
+			const k = 1 + Math.floor(rnd() * (total + 2));
+			expect(last(kthDemo, { a, k }).result!.answer).toBe(bruteKth(a, k));
+		}
+		expect(bruteKth([1, 0, 1, 1, 0, 1, 0, 1], 3)).toBe(4);
+	});
 	it('lazy range add + range sum', () => {
 		const rnd = seeded(6);
 		for (let k = 0; k < 120; k += 1) {
@@ -232,6 +245,7 @@ describe('segment-tree demos: parse errors (both languages)', () => {
 	});
 	it('update', () => checkErrors(expect, updateDemo, [{ a: '1 2 3', u: '3 1' }, { a: '1 2 3', u: '0' }, { a: '1 2 3', u: '0 1; 1 1; 2 1; 0 2' }, { a: '1 2 3', u: '0 100' }, { a: '1 2 3', u: '' }]));
 	it('set', () => checkErrors(expect, setDemo, [{ a: '1 2 3', u: '0 1' }, { a: '1 2 3', u: '4 1' }, { a: '1 2 3', u: '1' }, { a: '1 2 3', u: '1 100' }, { a: '1 2 3', u: '' }]));
+	it('kth', () => checkErrors(expect, kthDemo, [{ a: '1 -2 3', k: '1' }, { a: '1 2 3', k: '0' }, { a: '1 2 3', k: 'q' }]));
 	it('descent', () => checkErrors(expect, descentDemo, [{ a: '1 2 3', x: '200', l: '1' }, { a: '1 2 3', x: '1', l: '0' }, { a: '1 2 3', x: '1', l: '4' }, { a: '1 2 3', x: 'q', l: '1' }]));
 	it('lazy', () => {
 		checkErrors(expect, lazyDemo, [{ a: '1 2 3', ops: 'add 1 4 1' }, { a: '1 2 3', ops: 'add 0 2 1' }, { a: '1 2 3', ops: 'mul 1 2 1' }, { a: '1 2 3', ops: 'sum 1 2 5' }, { a: '1 2 3', ops: 'add 1 2 10' }, { a: '1 2 3', ops: '' }]);

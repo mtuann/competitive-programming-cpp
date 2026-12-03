@@ -1,23 +1,23 @@
-// Test generator for CSES 1688 Company Queries II (1 <= n, q <= 2 * 10^5; boss of employees 2..n; queries "a b").
+// Test generator for CSES 1688 Company Queries II (1 <= n, q <= 2 * 10^5; the boss e_i of employee i = 2..n has
+// 1 <= e_i <= i - 1, as the statement says; queries "a b").
 // Usage: ./gen <seed> [small|edge|max]   (default small).
-//   small  n <= 12, a random tree rooted at 1 with random labels (a boss may have a larger id), q <= 12
+//   small  n <= 12, a random tree rooted at 1 (each boss has a smaller id), q <= 12
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    n = q = 200 000; shape by seed % 4: 0 random tree, 1 a chain 1 -> 2 -> ... -> n (depth n - 1),
-//          2 a star (everybody under 1), 3 two chains of length n / 2 under 1 with decreasing ids
+//          2 a star (everybody under 1), 3 two interleaved chains of length n / 2 under 1 (even and odd ids)
 // Edge cases:
 //   1. n = 1: the only query is "1 1"
 //   2. n = 2: every pair, both orders
 //   3. a = b, and a is the boss of b
 //   4. a star: two leaves (LCA = 1) and a leaf with the root
 //   5. a chain 1 -> 2 -> ... -> 8: one employee is always the other's boss (early return after lifting)
-//   6. a chain with decreasing ids 1 -> 8 -> 7 -> ... -> 2 (a boss after its subordinate)
+//   6. two branches of different depth with interleaved ids: 1-2-4-6-8 and 1-3-5-7
 //   7. the CSES sample
 //   8. two chains of 8 under 1 (depth difference 7 = 4 + 2 + 1, LCA = 1) and their middles
 //   9. a chain 1-2-3-4-6-7 and the leaf 5 under 1: lca(7, 5) lifts by 4, the top row (one row short answers 2)
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
-#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -39,9 +39,9 @@ vector<int> chain(int n) {  // 1 -> 2 -> ... -> n
     return boss;
 }
 
-vector<int> two_chains(int n) {  // 1 -> n -> n-2 -> ... and 1 -> n-1 -> n-3 -> ... (decreasing ids)
+vector<int> two_chains(int n) {  // 1 -> 2 -> 4 -> 6 -> ... and 1 -> 3 -> 5 -> ...
     vector<int> boss(n + 1, 0);
-    for (int v = n; v >= 2; --v) boss[v] = (v + 2 <= n ? v + 2 : 1);
+    for (int v = 2; v <= n; ++v) boss[v] = v - 2 >= 2 ? v - 2 : 1;
     return boss;
 }
 
@@ -52,7 +52,7 @@ bool edge(int c) {
         case 3: print(4, {0, 0, 1, 2, 3}, {{3, 3}, {2, 3}, {3, 2}, {4, 2}}); return true;
         case 4: print(6, {0, 0, 1, 1, 1, 1, 1}, {{2, 3}, {6, 4}, {5, 1}, {1, 5}}); return true;
         case 5: print(8, chain(8), {{8, 1}, {3, 7}, {8, 5}, {2, 8}}); return true;
-        case 6: print(8, {0, 0, 3, 4, 5, 6, 7, 8, 1}, {{2, 8}, {5, 3}, {2, 2}, {1, 2}}); return true;
+        case 6: print(8, {0, 0, 1, 1, 2, 3, 4, 5, 6}, {{8, 7}, {6, 3}, {8, 4}, {2, 7}}); return true;
         case 7: print(5, {0, 0, 1, 1, 3, 3}, {{4, 5}, {2, 5}, {1, 4}}); return true;
         case 8: print(17, two_chains(17), {{2, 17}, {3, 16}, {9, 4}, {2, 3}, {17, 15}}); return true;
         case 9: print(7, {0, 0, 1, 2, 3, 1, 4, 6}, {{7, 5}, {5, 7}, {7, 2}, {6, 5}}); return true;
@@ -60,14 +60,11 @@ bool edge(int c) {
     return false;
 }
 
-// A random tree on labels 1..n rooted at 1: vertex k (in a random order, 1 first) gets a random earlier parent;
-// `deep` prefers recent parents (long paths).
+// A random tree rooted at 1: employee i gets a random boss among 1..i-1 (the statement's e_i <= i - 1);
+// `deep` prefers recent bosses (long paths).
 vector<int> random_tree(int n, bool deep) {
-    vector<int> lab(n);
-    iota(lab.begin(), lab.end(), 1);
-    shuffle(lab.begin() + 1, lab.end(), rng);
     vector<int> boss(n + 1, 0);
-    for (int k = 1; k < n; ++k) boss[lab[k]] = lab[deep ? rnd(max(0, k - 3), k - 1) : rnd(0, k - 1)];
+    for (int i = 2; i <= n; ++i) boss[i] = deep ? (int)rnd(max(1, i - 3), i - 1) : (int)rnd(1, i - 1);
     return boss;
 }
 

@@ -1,0 +1,580 @@
+---
+title: "Segment Tree: Descent and Custom Nodes"
+description: "Walk down a segment tree instead of querying it: the smallest p whose prefix sum reaches k (the k-th remaining element) and the first i ≥ l with a[i] ≥ x, each in one O(log n) walk; and nodes with several fields (maximum subarray, minimum with count, brackets) merged in O(1)."
+level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/data-structures/segment-tree
+related:
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/lazy-segment-tree
+  - topics/foundations/patterns/binary-search
+  - topics/data-structures/persistent-data-structures
+templates:
+  - templates/data-structures/segment-tree-kth-descent.cpp
+  - templates/data-structures/segment-tree-min-max-descent.cpp
+  - templates/data-structures/segment-tree-max-subarray.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (2026-12-02), split from Segment Tree by teacher decision: the Going Deeper subsections 'Min, Max And The Descent', 'Prefix-Sum Descent: The k-th One' and 'Custom Nodes: Maximum Subarray, Minimum With Count' moved here with their figure (max descent), proofs, pitfalls, the three Variant Chooser rows, Check Yourself question 6, the practice entries Hotel Queries, List Removals, Bash and a Tough Math Puzzle, Subarray Sum Queries, GSS, Prefix Sum Queries, Sereja and Brackets (with the Hotel Queries and Subarray Sum Queries hints) and the TeacherNote items on the descent and the custom node; Segment Tree keeps a short summary of each (Going Deeper: Descent And Custom Nodes), the recognition items (e) and (f), the chooser rows (linked here) and Ant colony. Lost-nothing: every moved paragraph is in Variants (max descent, custom nodes) or in the core (prefix-sum descent, now the main technique with List Removals as the motivating problem). Convention: the Segment Tree page's (1-based a[1..n], node 1 over [1, n], children 2v and 2v + 1, tm = (tl + tr) / 2, inclusive ranges); kth(k) returns -1 when the total is below k. New templates: segment-tree-kth-descent.cpp and segment-tree-max-subarray.cpp, each with a .test.cpp stress test (brute force on random point sets). Kit: listremovals (CSES 1749, statement checked on cses.fi 2026-12-02: n <= 2e5, 1 <= x_i <= 1e9, 1 <= p_i <= n - i + 1, 1 s, 512 MB, sample 1 2 2 6 4) with brute (vector erase), gen (6 edge cases, 3 max shapes), sample. Injected bugs: going right without subtracting the left sum passes the sample and is caught by edge cases 3 and 5; '>' instead of '>=' fails edge case 2 (the sample); update(p, 0) instead of update(i, 0) fails edge case 2. Figures: overview (kth(3) on [1, 0, 1, 1, 0, 1, 0, 1]), step figures 2 (removals 1 and 3 of the sample), max descent figure in Variants; visualizer yes (SegTreeDemo kth and descent, segment-tree engine; new demo engines/segment-tree/demos/kth.ts cut from the template); numbers asserted in viz/segment-tree-descent-custom-nodes/figures.test.ts. Open questions: tiers on this page follow the page's own topic (List Removals and Hotel Queries are Easy here, Medium on the old page); should Hotel Queries and Subarray Sum Queries get solutions and kits too?"
+---
+
+import SegTreeFrame from '~/components/viz/engines/segment-tree/SegTreeFrame.svelte';
+import SegTreeDemo from '~/components/viz/engines/segment-tree/SegTreeDemo.svelte';
+import { kthDemo, descentDemo, OVERVIEW_KTH, STEP1, STEP3, DESCENT_INPUT } from '~/components/viz/segment-tree-descent-custom-nodes/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+A [segment tree](../segment-tree/) answers "what is the merge of $a[l..r]$?". Many problems ask the reverse: **where** is the position at which something first happens? "The $k$-th remaining element", "the first hotel with at least $r$ free rooms".
+Asking `query` inside a binary search costs $O(\log^2 n)$; **walking down** the tree costs $O(\log n)$: at each node, read the left child's value, decide which half holds the answer, and go there.
+The second half of the page widens what a node may store: several fields, such as (sum, best prefix, best suffix, best subarray), as long as two children merge in $O(1)$.
+
+## At A Glance
+
+- **Use when:** point updates are interleaved with questions about a **position**: "the $k$-th remaining element", "the $k$-th one", "the smallest $p$ whose prefix sum reaches $k$" (prefix-sum descent on a sum tree); "the first position from $l$ with $a_i \ge x$" (max descent); or the answer on a range needs more than one number per node: "maximum subarray sum of $a[l..r]$ with updates", "how many positions hold the minimum", "longest correct bracket subsequence of $s[l..r]$" (custom node).
+- **Do not use when:**
+  - there are no updates: prefix sums plus `lower_bound` find the prefix in $O(\log n)$ ([Binary Search](../../foundations/patterns/binary-search/)), and a static range question may have a sparse table or offline answer;
+  - only the $k$-th element of a **set of values** is asked, with insert and erase: an order-statistics tree is a ready-made library ([PBDS / Order Statistics](../pbds-order-statistics/)), or a [Fenwick tree with its own descent](../fenwick-tree/#the-k-th-element-a-descent) (half the memory);
+  - values can be negative and you want the first prefix that reaches $k$: the prefix sums are not monotone and the descent is wrong ([Why It Works](#counterexample-a-negative-value));
+  - the condition is not decided by a node's summary ("the first $i$ with $a_i = x$"): there is nothing to prune on.
+- **Key idea:** a node's value tells, in $O(1)$, whether the answer can be inside its range. The prefix-sum descent keeps $k$: if the left child's sum is $\ge k$ the answer is on the left; otherwise subtract that sum from $k$ and go right. One node per level.
+- **Complexity:** time $O(n)$ to build, $O(\log n)$ per point update and per descent (exactly one node per level, $\lceil \log_2 n \rceil + 1$ nodes); memory $4n$ numbers ([numbers](#how-far-it-scales)). A custom node with $f$ fields costs $4n \cdot f$ numbers and the same $O(\log n)$ if its merge is $O(1)$.
+- **Template:** [segment-tree-kth-descent.cpp](#the-template): `build(a)`, `update(pos, val)`, `query(l, r)`, `kth(k)`, stress-tested. **Convention:** that of [Segment Tree](../segment-tree/): 1-based `a[1..n]`, node 1 over `[1, n]`, children `2v` and `2v + 1`, `tm = (tl + tr) / 2`; `kth(k)` returns `-1` when the total is below `k`. Also [segment-tree-min-max-descent.cpp](#max-descent-the-first-large-element) and [segment-tree-max-subarray.cpp](#custom-nodes-maximum-subarray-minimum-with-count).
+- **Main trap:** going right without subtracting the left child's sum from $k$: it passes the sample of the motivating problem ([Common Mistakes](#common-mistakes) 1); and a negative value, which breaks the descent silently.
+- **After this page you can:**
+  1. walk down a sum tree to the smallest $p$ with $a_1 + \dots + a_p \ge k$, and use it for "the $k$-th remaining element";
+  2. prove that the walk is correct for non-negative values and visits one node per level;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) find the first position $i \ge l$ with $a_i \ge x$ by a max descent, and design custom nodes (maximum subarray, minimum with count, brackets).
+
+## Before You Start
+
+- **Segment tree** ([Segment Tree](../segment-tree/)): node $v$ owns $[t_l, t_r]$ and stores the merge of that range; `build`, `update(pos, val)` and `query(l, r)` in $O(\log n)$.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): $S[p] = a_1 + \dots + a_p$; with $a_i \ge 0$ the sequence $S$ never decreases.
+- **Binary search on a monotone predicate** ([Binary Search](../../foundations/patterns/binary-search/)): the first $p$ with $S[p] \ge k$ is well defined when $S$ is non-decreasing.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In a sum tree over $[3, 1, 4, 1]$, what do nodes 1, 2 and 3 store?
+2. For $a = [2, 0, 3, 1]$, what is the smallest $p$ with $S[p] \ge 4$?
+3. A binary search over $p$ calls `query(1, p)` each time. How many node visits is that for $n = 2 \cdot 10^5$, roughly?
+
+<Hint title="Answers">
+1. Node 1 holds $9$ ($[1, 4]$), node 2 holds $4$ ($[1, 2]$), node 3 holds $5$ ($[3, 4]$). See [Segment Tree](../segment-tree/).
+2. $S = [2, 2, 5, 6]$, so $p = 3$.
+3. 18 binary-search rounds, each a query of up to 76 node visits: about 1 400 per question, against 19 for one walk down.
+</Hint>
+
+**Key terms**
+
+- **descent (walking down):** a single root-to-leaf walk that chooses one child at each node from the children's stored values.
+- **prefix-sum descent, `kth(k)`:** the descent on a sum tree that finds the smallest $p$ with $a_1 + \dots + a_p \ge k$.
+- **max descent, `first_at_least(l, x)`:** the descent on a max tree that finds the first $i \ge l$ with $a_i \ge x$.
+- **count tree:** a sum tree over 0/1 values, $a_i = 1$ while element $i$ is present; `kth(k)` is then "the $k$-th present element".
+- **custom node:** a node that stores several fields (a struct) with an associative merge of two children.
+
+## Motivating Problem: List Removals
+
+> You are given a list of $n$ integers. Remove elements from the list at given positions and report the removed elements. During the process the elements are numbered $1, 2, \dots, k$ where $k$ is the current size of the list.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le x_i \le 10^9$, $1 \le p_i \le n - i + 1$. Time limit 1 s, memory limit 512 MB.
+
+This is CSES [List Removals](https://cses.fi/problemset/task/1749). Positions are 1-based and refer to the **current** list.
+
+**Input:** $n$; the values $x_1, \dots, x_n$; the positions $p_1, \dots, p_n$. **Output:** the removed elements, in order.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 6 1 4 2`<br />`3 1 3 1 1` | `1 2 2 6 4` |
+
+By hand: $[2, 6, 1, 4, 2]$ loses its 3rd element (1), $[2, 6, 4, 2]$ its 1st (2), $[6, 4, 2]$ its 3rd (2), $[6, 4]$ its 1st (6), $[4]$ its 1st (4).
+
+The current position $p$ of an element is "how many elements before it are still present, plus one". So we keep the **original** array and a 0/1 mark per position; the $p$-th current element is the original
+position $i$ at which the count of present elements first reaches $p$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Original positions are $1..n$. $c_i = 1$ while $x_i$ is still in the list, $0$ after it is removed; $S[i] = c_1 + \dots + c_i$. The $p$-th current element is at the smallest $i$ with $S[i] \ge p$
+(then $S[i] = p$ and $c_i = 1$). The sum tree over $c$ stores, at node $v$ with range $[t_l, t_r]$, $t[v] = c_{t_l} + \dots + c_{t_r}$. Operations: `kth(k)` returns the smallest $i$ with $S[i] \ge k$; `update(i, 0)` removes $x_i$.
+
+### Brute Force
+
+- **A `vector` and `erase`.** Each removal shifts the rest of the list: up to $n$ moves, $\Theta(n^2) = 4 \cdot 10^{10}$ in the worst case (always removing the first element). Too slow.
+- **Scan the marks.** Walk $c_1, c_2, \dots$ counting ones until the count reaches $p$: $O(n)$ per removal, the same $\Theta(n^2)$.
+- **Binary search over a segment tree query.** `query(1, mid)` is a prefix count in $O(\log n)$; a binary search over `mid` finds $i$ in $O(\log^2 n)$, about $2.7 \cdot 10^8$ node visits in total: risky in 1 s.
+
+### The Idea: Walk Down By Counts
+
+The binary search asks the tree questions it already knows the answer to: the root knows how many ones are in each half. Start at the root with $k = p$. The left child holds $t[2v]$ ones.
+If $t[2v] \ge k$, the $k$-th one is inside the left half: go left with the same $k$. Otherwise the whole left half comes before it: go right, looking for the $(k - t[2v])$-th one of the right half.
+At a leaf, that leaf is the answer. Here is `kth(3)` on the counts $[1, 0, 1, 1, 0, 1, 0, 1]$:
+
+<SegTreeFrame demo={kthDemo} input={OVERVIEW_KTH} step="last" lang="en" />
+
+What to notice: the walk visits four nodes, one per level (1, 2, 5, 11). At node 2 ($[1, 4]$, three ones) the left child $[1, 2]$ holds one $< 3$: it goes right with $k = 3 - 1 = 2$; at node 5 ($[3, 4]$) the left leaf holds one $< 2$: right again with $k = 1$. The answer is position 4. Nodes off the path (greyed) are never visited.
+
+### How Far It Scales
+
+For $n = 2 \cdot 10^5$ the tree has $\lceil \log_2 n \rceil + 1 = 19$ levels.
+
+- **Time:** each removal is one `kth` (exactly 19 nodes) and one `update` (19 nodes). With the build ($2n - 1 = 399\,999$ nodes) that is $399\,999 + 2 \cdot 10^5 \cdot 38 \approx 8.0 \cdot 10^6$ node visits. The binary search over `query` would need about $2 \cdot 10^5 \cdot 18 \cdot 76 \approx 2.7 \cdot 10^8$.
+- **Memory:** $4n$ `long long` for the tree, $6\,400\,000$ bytes, plus the values ($1\,600\,008$ bytes): about 8 MB of the 512 MB limit. Counts fit in `int`; the template keeps `long long` so that the same code serves sums of large values.
+- **Recursion:** depth 19.
+
+| $n$ | `vector::erase`, worst $n^2 / 2$ | binary search over `query`, $n \lceil \log_2 n \rceil \cdot 4(\lceil \log_2 n \rceil + 1)$ | descent, $2n + 2n(\lceil \log_2 n \rceil + 1)$ |
+| --- | --- | --- | --- |
+| 10³ | 5·10⁵, yes | 4.4·10⁵, yes | 2.4·10⁴, yes |
+| 10⁵ | 5·10⁹, no | 1.2·10⁸, risky | 3.8·10⁶, yes |
+| 2·10⁵ | 2·10¹⁰, no | 2.7·10⁸, risky | 8·10⁶, yes |
+
+## Worked Example, Step By Step
+
+The sample: $x = [2, 6, 1, 4, 2]$, positions $3, 1, 3, 1, 1$. The count tree starts with five ones. The figures are steps of the [visualizer](#guided-exercise), which runs the template's `kth`.
+
+### Removal 1: `kth(3)` On Five Ones
+
+<SegTreeFrame demo={kthDemo} input={STEP1} step="last" lang="en" />
+
+What to notice: the root splits $[1, 5]$ at $t_m = 3$; the left child $[1, 3]$ holds $3 \ge 3$, so go left with $k = 3$. Node 2 splits at 2; its left child $[1, 2]$ holds only $2 < 3$, so go right to node 5 with $k = 3 - 2 = 1$. Node 5 is the leaf $[3, 3]$: position 3, value $x_3 = 1$. Then `update(3, 0)`.
+
+### Removal 3: `kth(3)` After Two Removals
+
+After removal 2 (`kth(1)` = position 1, value 2) the counts are $[0, 1, 0, 1, 1]$.
+
+<SegTreeFrame demo={kthDemo} input={STEP3} step="last" lang="en" />
+
+What to notice: the root's left child $[1, 3]$ now holds only $1 < 3$: go right to node 3 with $k = 3 - 1 = 2$. Its left leaf $[4, 4]$ holds $1 < 2$: go right to node 7 with $k = 1$. The answer is position 5, value $x_5 = 2$: the third element of the current list $[6, 4, 2]$.
+
+### All Five Removals
+
+| Removal | Counts before | $k$ | `kth(k)` | Printed |
+| --- | --- | --- | --- | --- |
+| 1 | `1 1 1 1 1` | 3 | 3 | 1 |
+| 2 | `1 1 0 1 1` | 1 | 1 | 2 |
+| 3 | `0 1 0 1 1` | 3 | 5 | 2 |
+| 4 | `0 1 0 1 0` | 1 | 2 | 6 |
+| 5 | `0 0 0 1 0` | 1 | 4 | 4 |
+
+The output is `1 2 2 6 4`, as expected. Every `kth` visited one node per level.
+
+## Guided Exercise
+
+The visualizer runs `kth` of the template on any non-negative array (up to 16 values) and opens on the overview example.
+
+1. Step through the example and, before each step, say whether the walk goes left or right and what $k$ becomes.
+2. Type the counts `0 1 0 1 0` and $k = 1$ (removal 4 of the sample). **Predict** the answer and the number of nodes visited.
+3. Type `5 0 0 0 0 0 0 3` and $k = 6$. **Predict** the answer before running it: which subtrees are skipped whole?
+4. Type `1 1 1 1` and $k = 5$. What does `kth` return, and why does the walk never start?
+
+<SegTreeDemo client:visible name="kth" lang="en" />
+
+<Hint title="Check 1">
+Root: left $[1, 4]$ holds 3 $\ge 3$, go left. Node 2: left $[1, 2]$ holds 1 $< 3$, go right, $k = 2$. Node 5: left $[3, 3]$ holds 1 $< 2$, go right, $k = 1$. Leaf 11 = position 4.
+</Hint>
+
+<Hint title="Check 2">
+Position 2 (value 6 in the sample). Four nodes: the root ($[1, 3]$ holds 1 $\ge 1$, left), node 2 ($[1, 2]$ holds 1, left), node 4 ($[1, 1]$ holds 0 $< 1$, right, $k = 1$), leaf 9.
+</Hint>
+
+<Hint title="Check 3">
+Position 8. The root's left half $[1, 4]$ holds 5 $< 6$: skip it, $k = 1$. In $[5, 8]$ the left half $[5, 6]$ holds 0: skip, then $[7, 7]$ holds 0: skip; leaf 8. Three subtrees skipped, each with one comparison.
+</Hint>
+
+<Hint title="Check 4">
+$-1$: the root holds the total 4 $< 5$, so no prefix reaches 5. The template checks this before walking (`kth(long long k)` tests `t[1] < k`); without the check the walk would end at the last leaf and return $n$.
+</Hint>
+
+## Why It Works
+
+> **Invariant of the walk.** At a node $v$ with range $[t_l, t_r]$ and current value $k$: $1 \le k \le t[v]$, and the answer is the smallest $i \in [t_l, t_r]$ with $a_{t_l} + \dots + a_i \ge k$.
+
+### Correctness Of The Prefix-Sum Descent
+
+*Claim.* If every $a_i \ge 0$ and $1 \le k \le t[1]$, `kth(1, 1, n, k)` returns the smallest $p$ with $S[p] \ge k$.
+
+*Proof.* The invariant holds at the root: $t[1] = S[n] \ge k$, and the range starts at 1. At an inner node, let $L = t[2v]$ be the sum of the left half $[t_l, t_m]$.
+
+- If $L \ge k$: the partial sums inside the left half reach $k$ by $t_m$, so the smallest $i$ is in the left half and is the same index counted from $t_l$. The invariant holds at $2v$ with the same $k$ ($k \le L = t[2v]$).
+- If $L < k$: because $a_i \ge 0$, every partial sum $a_{t_l} + \dots + a_i$ with $i \le t_m$ is at most $L < k$, so no $i$ in the left half qualifies. For $i > t_m$ the partial sum is $L + (a_{t_m + 1} + \dots + a_i)$, which is $\ge k$ exactly when the right-half part is $\ge k - L$. So the answer is the smallest index of the right half reaching $k - L$, and $1 \le k - L \le t[2v + 1]$ because $t[v] = L + t[2v + 1] \ge k$.
+
+At a leaf $[i, i]$ the invariant says $1 \le k \le a_i$, so $i$ is the answer. ∎
+
+### Cost: One Node Per Level
+
+The walk never returns: at every inner node it enters exactly one child. So it visits one node per level, $\lceil \log_2 n \rceil + 1$ nodes, each in $O(1)$. A binary search over `query(1, mid)` reaches the same answer with $O(\log n)$ queries of $O(\log n)$ each: the descent removes one factor of $\log n$ because each node's sum is read once instead of being recomputed by every query.
+
+### Counterexample: A Negative Value
+
+Take $a = [3, -2, 1]$ and $k = 2$. The prefix sums are $3, 1, 2$, so the answer is $p = 1$. The tree splits $[1, 3]$ into $[1, 2]$ (sum 1) and $[3, 3]$ (sum 1). At the root $1 < 2$, the walk goes right with $k = 1$ and returns 3. The step "$L < k$, so nothing on the left qualifies" used $a_i \ge 0$: with $a_2 = -2$ the partial sum inside the left half went **above** $L$ before coming down. The fix is to store, per node, the best prefix sum as well, and to compare $k$ with the left child's best prefix (a custom node, [Variants](#custom-nodes-maximum-subarray-minimum-with-count)).
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `KthSegTree(n)` | $O(n)$ memory | $n \ge 1$ |
+| `build(a)` | $O(n)$ | `a.size()` $= n + 1$, `a[1..n]`, every $a_i \ge 0$ |
+| `update(pos, val)` | $O(\log n)$ | $1 \le pos \le n$, $val \ge 0$; sets $a_{pos} = val$ |
+| `query(l, r)` | $O(\log n)$ | $1 \le l \le r \le n$ |
+| `kth(k)` | $O(\log n)$ | $k \ge 1$; returns $-1$ if $S[n] < k$ |
+
+The max descent (first $i \ge l$ with $a_i \ge x$) and custom nodes are in [Going Deeper](#variants).
+
+### The Template
+
+The exact file from `templates/`, compiled with sanitizers and checked against a plain array on random point sets, range sums and `kth` (values in `0..3` and up to $10^9$). `build`, `update` and `query` are those of [Segment Tree](../segment-tree/#the-template); only `kth` is new.
+
+<CodeFromFile path="templates/data-structures/segment-tree-kth-descent.cpp" mark="27,66-76" />
+
+- **Line 27:** the public `kth` returns $-1$ when the total $t[1]$ is below $k$; otherwise the invariant $1 \le k \le t[1]$ holds at the root.
+- **Lines 68–70:** a leaf is the answer.
+- **Lines 72–73:** the left child holds at least $k$: go left with the same $k$.
+- **Line 75:** otherwise go right with $k - t[2v]$: the ones of the left half are counted before the answer.
+
+### Full Solution Of The Motivating Problem
+
+The template's tree over counts that start at 1:
+
+<CodeFromFile path="solutions/data-structures/segment-tree/listremovals.cpp" mark="67-70,74-76" />
+
+- **Lines 67–70:** read $x_1..x_n$ 1-based; build the count tree on $n$ ones.
+- **Line 74:** the $p$-th current element is at original position `kth(p)`; $p$ is used as read.
+- **Lines 75–76:** print $x_i$, then remove it with `update(i, 0)` (position $i$, not $p$).
+- Total: $O(n \log n)$ time, about 8 MB of memory.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in the CSES format that exposes it.
+
+**1. Going right without subtracting the left sum.**
+
+```cpp
+return kth(2 * v + 1, tm + 1, tr, k);   // WRONG: k must become k - t[2 * v]
+```
+
+Test: `4` / `1 2 3 4` / `3 1 1 1`. Expected `3 1 2 4`; this prints `4 1 2 3`. The sample still passes (going right with too large a $k$ only matters when the walk later meets a left child that holds enough). Fix: `k - t[2 * v]`.
+
+**2. Comparing with `>` instead of `>=`.**
+
+```cpp
+if (t[2 * v] > k) return kth(2 * v, tl, tm, k);   // WRONG: a left half holding exactly k contains the answer
+```
+
+Test: `2` / `5 7` / `1 1`. Expected `5 7`; this prints `7 7`: with $t[2v] = k = 1$ the walk goes right with $k = 0$, and the leaf it reaches is not present. Fix: `>=`.
+
+**3. Removing position $p$ instead of the original position.**
+
+```cpp
+st.update(p, 0);   // WRONG: p is a position in the current list, i = kth(p) is the original one
+```
+
+Test: the sample. Expected `1 2 2 6 4`; this prints `1 2 2 6 6`. Fix: `update(i, 0)`.
+
+**4. No check that the total reaches $k$.** Without the test `t[1] < k`, `kth` on a too-large $k$ walks right at every level and returns $n$ instead of $-1$. Test (on the template): counts $[1, 1, 1, 1]$, `kth(5)` must return $-1$. In List Removals the statement guarantees $p_i \le n - i + 1$, so this only bites in other problems.
+
+**5. Negative values in a prefix-sum descent.** Test (on the template): $a = [3, -2, 1]$, `kth(2)`: expected 1, the walk returns 3 ([counterexample](#counterexample-a-negative-value)). Fix: keep values $\ge 0$, or descend on a (sum, best prefix) node.
+
+## Generate Tests And Compare
+
+A wrong $k$ in the descent still passes the sample. The general workflow (the three generator modes, the stress loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| List Removals (motivating) | `vector` + `erase` at $p - 1$, $O(n^2)$ | 6 (listed below) |
+
+<CodeFromFile path="solutions/data-structures/segment-tree/listremovals.gen.cpp" mark="7-13" />
+
+The marked lines are the edge list: $n = 1$; the sample; always the last element (the walk goes right at every level); always the first (left at every level); always the middle with $n = 9$ (not a power of two); all values equal to $10^9$ (the output is values, not positions). Small inputs have $n \le 12$ with values in `1..5` or up to $10^9$; max inputs have $n = 2 \cdot 10^5$ with random positions, always the last, or always the first.
+
+<CodeFromFile path="solutions/data-structures/segment-tree/listremovals.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh listremovals 500` in `solutions/data-structures/segment-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/segment-tree --max 3` from the repo root. The templates' own tests are `templates/data-structures/segment-tree-kth-descent.test.cpp`, `segment-tree-min-max-descent.test.cpp` and `segment-tree-max-subarray.test.cpp`.
+
+**What the kit caught.** With bugs injected on purpose: going right without subtracting ([mistake 1](#common-mistakes)) passed the sample and failed edge cases 3 and 5 and the first small seed; `>` instead of `>=` ([mistake 2](#common-mistakes)) and `update(p, 0)` ([mistake 3](#common-mistakes)) failed edge case 2, the sample.
+
+**When a descent test fails,** print, at each visited node, `v [tl, tr] t[2v] k` and the side taken, next to the brute-force prefix sums. The first node where "left holds at least $k$" disagrees with the prefix sums is the bug; if every step is right, the tree values are stale (an update was missed).
+
+**Edge-case checklist for descents:**
+
+- $n = 1$; $n$ a power of two and $n = 5, 7, 9$;
+- the answer at position 1 and at position $n$; $k$ equal to the total; $k$ larger than the total ($-1$);
+- zeros next to the answer (a left child holding exactly $k$, a right child holding 0);
+- after removals: a removed element must never be returned again.
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a prefix-sum descent. This layer is the reference: the max descent from a start position, other descents, and custom nodes; then special cases and history.
+
+## Variants
+
+### Max Descent: The First Large Element
+
+Many problems ask not for an aggregate but for a **position**: "the first $i \ge l$ with $a_i \ge x$" (CSES Hotel Queries: the first hotel with enough free rooms). Store the maximum, and
+descend: a subtree whose maximum is below $x$ cannot contain the answer, so it is skipped in $O(1)$.
+
+<CodeFromFile path="templates/data-structures/segment-tree-min-max-descent.cpp" mark="86-99" />
+
+<SegTreeFrame demo={descentDemo} input={DESCENT_INPUT} step="last" lang="en" />
+
+What to notice: on $a = [5, 3, 7, 2, 6, 1, 9, 4]$ with $l = 2$, $x = 8$, the left half $[1, 4]$ has maximum 7 and is cut at once; the answer is 7 ($a_7 = 9$). The template returns $-1$ when no position qualifies.
+
+*Why it is $O(\log n)$.* A node inside $[l, n]$ with maximum $\ge x$ is guaranteed to contain the answer, so the descent from it goes straight down to a leaf, trying the left child
+first and needing the right child only if the left one failed in $O(1)$. Nodes that contain $l$ but are not inside $[l, n]$ form one root-to-leaf path. Every other visited node is a child of
+these $O(\log n)$ nodes and fails or succeeds in $O(1)$ at the first test: $O(\log n)$ in total. The AtCoder Library calls the same search `max_right` / `min_left`.
+
+**Pitfall: the predicate must be monotone.** The skip "maximum below $x$, so nothing inside qualifies" is valid because "some element $\ge x$" is decided by the maximum. A condition such as
+"$a_i = x$" cannot be decided from a summary of the node, and the descent then degenerates (or is wrong); store what decides the condition, or use another structure.
+
+<SegTreeDemo client:visible name="descent" lang="en" />
+
+### Prefix-Sum Descent: The k-th One
+
+With non-negative values and a sum tree, "the smallest $p$ with $a_1 + \dots + a_p \ge k$" is one walk: at a node, if the left child's sum is $\ge k$ the answer is on the left; otherwise
+subtract that sum from $k$ and go right. With counts $[1, 0, 1, 1, 0, 1, 0, 1]$ the third 1 is at position 4. This replaces a binary search over `query` ($O(\log^2 n)$) by one $O(\log n)$ walk,
+and with `update(p, 0)` it removes elements: CSES List Removals, the $k$-th remaining element (the core of this page).
+
+Two common shapes of the same walk:
+
+- **The $k$-th one from position $l$:** the answer is `kth(k + query(1, l - 1))`: count the ones before $l$ and add them to $k$.
+- **The $k$-th smallest value in a multiset:** a count tree over the **values** (compressed to ranks if they are large), `update(v, cnt[v] ± 1)` on insert and erase, and `kth(k)` returns the rank of the $k$-th smallest. This is what an order-statistics tree does ([PBDS / Order Statistics](../pbds-order-statistics/)); the Fenwick tree has the same walk in half the memory ([Fenwick Tree](../fenwick-tree/#the-k-th-element-a-descent)).
+
+**Pitfall: negative values.** With a negative value the prefix sums are no longer increasing, "the left sum is $\ge k$" no longer decides the side, and the walk returns a wrong position without any error.
+
+### Custom Nodes: Maximum Subarray, Minimum With Count
+
+A node may store several fields, as long as two children merge in $O(1)$.
+
+- **Maximum subarray sum** (Kadane as a merge). Store `sum`, `pref` (best prefix), `suf` (best suffix), `best`. Then
+  `sum = L.sum + R.sum`, `pref = max(L.pref, L.sum + R.pref)`, `suf = max(R.suf, R.sum + L.suf)`, `best = max(L.best, R.best, L.suf + R.pref)`.
+  *Proof.* A best subarray of the parent lies in the left half, in the right half, or crosses the middle; a crossing one is a suffix of the left glued to a prefix of the right. The same
+  three cases give `pref` and `suf`. For $[2, -5, 3, 4]$: the left node is (sum $-3$, pref 2, suf $-3$, best 2), the right node (7, 7, 7, 7), the parent has best $\max(2, 7, -3 + 7) = 7$.
+  The query merges the used nodes left to right (the merge is not commutative). CSES Subarray Sum Queries, SPOJ GSS1 / VNOJ GSS.
+- **Minimum with count.** Store (min, count): equal minima add their counts, otherwise keep the smaller one. $[2, 1, 1, 3]$ gives $(1, 2)$. Used for "how many positions hold the minimum",
+  and inside lazy trees for "count the zeros" after range adds.
+- **Bracket matching.** Store (matched pairs, unmatched `(`, unmatched `)`); the merge matches the left's open brackets with the right's closing ones (CF 380C).
+
+The maximum-subarray node as a tested template (point set, query on any $[l, r]$):
+
+<CodeFromFile path="templates/data-structures/segment-tree-max-subarray.cpp" mark="20-28,66-79" />
+
+- **Lines 20–28:** the node and its merge; a leaf has all four fields equal to its value.
+- **Lines 66–79:** the query never builds an "empty" node: it only enters children that intersect $[l, r]$ (lines 72–77), and merges left before right (line 78).
+
+**Pitfall: the identity of a custom node.** For the maximum-subarray node there is no natural "empty" value that every field accepts (an empty `best` would be 0, but subarrays must be non-empty);
+the usual fix is to never merge with an identity: query only ranges that intersect, or return a flag "empty" and treat it in the merge. Test: $a = [-3, -1]$, `query(2, 2)`: merging with an all-zero "identity" node gives `best = 0`; the answer is $-1$.
+
+**Pitfall: the order of the merge.** `merge(R, L)` instead of `merge(L, R)` on $[2, -5, 3, 4]$ glues the right half's suffix to the left half's prefix: best $\max(7, 2, 7 + 2) = 9$, a subarray that does not exist.
+
+### Variant Chooser
+
+| Situation | Use | Time, memory |
+| --- | --- | --- |
+| first position from $l$ with $a_i \ge x$ | max tree + descent | $O(\log n)$, $4n$ |
+| $k$-th one, $k$-th remaining element (counts $\ge 0$) | sum tree + prefix descent | $O(\log n)$, $4n$ |
+| $k$-th smallest of a multiset of values | count tree over values + prefix descent, or [PBDS](../pbds-order-statistics/), or [Fenwick descent](../fenwick-tree/#the-k-th-element-a-descent) | $O(\log V)$, $4V$ (Fenwick $V + 1$) |
+| first prefix reaching $k$ with negative values | (sum, best prefix) node + descent | $O(\log n)$, $8n$ |
+| maximum subarray, brackets, min with count | custom node | $O(\log n)$ per query, $4n$ nodes of the node size |
+| range add / assign before the descent | [lazy segment tree](../lazy-segment-tree/) with the same descent (push on the way down) | $O(\log n)$, $8n$ |
+
+For the plain segment tree (point updates, one aggregate) see [Segment Tree](../segment-tree/).
+
+## Special Cases And Optimisations
+
+- **The iterative layout.** On the bottom-up tree of [Segment Tree](../segment-tree/#iterative-bottom-up-tree) with $n$ not a power of two, some inner nodes cover wrapped sets of leaves, so a descent from the root needs care; pad $n$ to a power of two, or use the recursive tree.
+- **Iterative descent.** With $n$ padded to a power of two $N$, `kth` is a loop: `v = 1; while (v < N) { if (t[2v] >= k) v = 2v; else { k -= t[2v]; v = 2v + 1; } } return v - N + 1;`, no recursion.
+- **Several test cases.** Rebuild the count tree of the test's size; a tree left from a longer test keeps ones past the new $n$ and `kth` can return them.
+- **Lazy trees.** A descent on a lazy tree pushes the pending tags on the way down, exactly like a query does ([Lazy Segment Tree](../lazy-segment-tree/)).
+- **Types.** Counts fit in `int`; sums of values up to $10^9$ need `long long`, and so does $k$ when it is a sum.
+
+## Connections And History
+
+- **Binary search** on a monotone predicate is what the descent does inside the tree ([Binary Search](../../foundations/patterns/binary-search/)); the tree has already split the array in halves and stored each half's summary, so each step costs $O(1)$.
+- **Fenwick tree and order statistics.** The same "$k$-th" walk on a Fenwick tree climbs powers of two ([Fenwick Tree](../fenwick-tree/#the-k-th-element-a-descent)); a balanced BST with subtree sizes does it on keys ([PBDS / Order Statistics](../pbds-order-statistics/)); a persistent count tree answers "the $k$-th smallest of $a[l..r]$" by walking two versions at once ([Persistent Data Structures](../persistent-data-structures/)).
+- **AtCoder Library.** `max_right(l, f)` and `min_left(r, f)` are the general form: the largest $r$ such that $f$ holds on $a[l..r)$, for any monotone $f$ on the node values; both descents on this page are instances.
+- **Custom nodes** are what makes the segment tree more than a Fenwick tree: any associative merge works, including non-commutative ones ([Segment Tree, Variants](../segment-tree/#any-associative-operation)). The maximum-subarray node is Kadane's algorithm (Bentley's *Programming Pearls*, 1984) split into a merge.
+
+## Check Yourself
+
+1. On the counts $[0, 1, 1, 0, 1, 1, 1, 0]$, which nodes does `kth(4)` visit, and what is $k$ at each?
+
+<Hint title="Answer">
+Root: left $[1, 4]$ holds 2 $< 4$, go right to node 3 with $k = 2$. Node 3: left $[5, 6]$ holds 2 $\ge 2$, go left to node 6. Node 6: left $[5, 5]$ holds 1 $< 2$, go right to node 13 with $k = 1$. Leaf 13 = position 6.
+</Hint>
+
+2. Find the bug, and give a tiny test that exposes it.
+
+```cpp
+int kth(int v, int tl, int tr, long long k) {
+    if (tl == tr) return tl;
+    int tm = (tl + tr) / 2;
+    if (t[2 * v + 1] >= k) return kth(2 * v + 1, tm + 1, tr, k);
+    return kth(2 * v, tl, tm, k - t[2 * v + 1]);
+}
+```
+
+<Hint title="Answer">
+It looks at the right child first, so it finds the $k$-th one **from the right**. Counts $[1, 1]$, `kth(1)`: expected 1, it returns 2. Read the left child first, as in the template.
+</Hint>
+
+3. Why does the max descent stay $O(\log n)$ although it may enter a left child and then the right child?
+
+<Hint title="Answer">
+It enters the right child only after the left child failed. A left child that is inside $[l, n]$ fails at its first test (maximum $< x$) in $O(1)$; a node inside $[l, n]$ that passes the test always contains an answer, so from there the walk goes straight down. Only the nodes on the path of $l$ can fail after a longer walk, and there are $O(\log n)$ of them.
+</Hint>
+
+4. Design a node for "the number of positions in $a[l..r]$ that hold the minimum of $a[l..r]$" and merge $(2, 1)$ with $(2, 3)$, then with $(1, 1)$.
+
+<Hint title="Answer">
+Node (min, count). $(2, 1)$ and $(2, 3)$ give $(2, 4)$ (equal minima add their counts); $(2, 4)$ and $(1, 1)$ give $(1, 1)$ (the smaller minimum wins). The identity is $(+\infty, 0)$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "prefix-sum descent", "max descent", "custom node" or name the better tool.
+
+   - (a) Remove the $k$-th element of the current list, $n \le 2 \cdot 10^5$.
+   - (b) For each group of $r$ people, the first hotel with at least $r$ free rooms; rooms then decrease.
+   - (c) The array never changes; for each query $k$, the first prefix with sum $\ge k$ (all $a_i \ge 0$).
+   - (d) Maximum subarray sum of $a[l..r]$ with point updates.
+   - (e) Insert numbers, erase numbers, ask the $k$-th smallest, values up to $10^9$, online.
+
+<Hint title="Answer">
+(a) prefix-sum descent on a count tree. (b) max descent from position 1. (c) a trap: prefix sums and `lower_bound`, $O(\log n)$ without any tree. (d) custom node (sum, pref, suf, best). (e) an order-statistics tree (PBDS), or a count tree over compressed values with the prefix-sum descent if the queries can be read offline.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'the motivating problem, solved in full above (Prefix-Sum Descent: the k-th remaining element on a tree of 0/1 counts)' },
+		{ judge: 'CSES', name: 'Hotel Queries', url: 'https://cses.fi/problemset/task/1143', note: 'Max Descent: the first hotel with at least r free rooms, from position 1' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '914D - Bash and a Tough Math Puzzle', url: 'https://codeforces.com/problemset/problem/914/D', rating: 1900, note: 'gcd tree + a descent that counts elements not divisible by x, stopping at 2' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Subarray Sum Queries', url: 'https://cses.fi/problemset/task/1190', note: 'Custom Nodes: the maximum-subarray node (empty subarray allowed: clamp at 0)' },
+		{ judge: 'VNOJ', name: 'GSS', url: 'https://oj.vnoi.info/problem/gss', note: 'maximum subarray sum of a[x..y], static, n, m ≤ 50 000, |a[i]| ≤ 15 000' },
+		{ judge: 'CSES', name: 'Prefix Sum Queries', url: 'https://cses.fi/problemset/task/2166', note: 'custom node (sum, best prefix) with point set' },
+		{ judge: 'Codeforces', name: '380C - Sereja and Brackets', url: 'https://codeforces.com/problemset/problem/380/C', rating: 2000, note: 'Custom Nodes: bracket matching (matched, open, close)' },
+	]}
+/>
+
+For *Hotel Queries*:
+
+<Hint n={1}>
+Build a max tree over the free rooms. For a group of $r$ people, the answer is the first hotel $i \ge 1$ with $a_i \ge r$: `first_at_least(1, r)`, or 0 if it returns $-1$.
+</Hint>
+
+<Hint n={2}>
+Then `update(i, a_i - r)`. $O((n + m) \log n)$.
+</Hint>
+
+For *Subarray Sum Queries*:
+
+<Hint n={1}>
+Use the maximum-subarray node of Going Deeper; the whole array is the root, so each answer is `max(0, t[1].best)` (the statement allows the empty subarray).
+</Hint>
+
+<Hint n={2}>
+A set rewrites one leaf (all four fields equal to the value) and recomputes its path with the merge.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Segment tree descent and custom nodes: contest checklist">
+
+**Key takeaways:**
+
+- A descent is one root-to-leaf walk: read the left child, choose a side, never come back. One node per level.
+- Prefix-sum descent: left sum $\ge k$ → left with $k$; else right with $k - $ left sum. Needs $a_i \ge 0$.
+- Max descent from $l$: skip a node that ends before $l$ or whose maximum is below $x$; left first.
+- Custom node: write the fields, the merge (left before right) and either an identity or a query that never needs one.
+
+**Recognition cues:** "the $k$-th remaining", "remove the element at position $p$ of the current list", "the first position with value at least $x$", "maximum subarray with updates", "count of the minimum".
+
+**Core to know by heart:**
+
+```cpp
+int kth(int v, int tl, int tr, long long k) {      // 1 <= k <= t[v]
+    if (tl == tr) return tl;
+    int tm = (tl + tr) / 2;
+    if (t[2 * v] >= k) return kth(2 * v, tl, tm, k);
+    return kth(2 * v + 1, tm + 1, tr, k - t[2 * v]);
+}
+```
+
+**Before submitting:**
+
+- subtract the left sum when going right ([mistake 1](#common-mistakes)); `>=`, not `>` ([mistake 2](#common-mistakes));
+- remove the original position `kth(p)`, not $p$ ([mistake 3](#common-mistakes)); check the total before walking ([mistake 4](#common-mistakes));
+- all values $\ge 0$ ([mistake 5](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n = 2 \cdot 10^5$ removals: about $8 \cdot 10^6$ node visits; $O(\log^2 n)$ by binary search over `query` is about 35 times slower.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) List Removals on the board: students simulate the sample with a `vector` and estimate the cost of `erase` ($n^2 / 2 = 2 \cdot 10^{10}$).
+2. (10 min) The 0/1 marks: "the $p$-th current element is where the count of ones reaches $p$". Students compute it by scanning.
+3. (10 min) The count tree on five ones; walk `kth(3)` together, then removal 3 (`kth(3)` on $[0, 1, 0, 1, 1]$): students say left or right and the new $k$ before each step.
+4. (10 min) The proof: why "left sum $< k$" means the answer is on the right, and why it needs $a_i \ge 0$ (the counterexample $[3, -2, 1]$).
+5. (10 min) Students code the solution from the template and run mistake 1's test, which the sample does not catch.
+
+**Homework:** List Removals, Hotel Queries.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The max descent: Hotel Queries with the max tree; why a failed subtree costs $O(1)$.
+7. (15 min) Custom node: maximum subarray on $[2, -5, 3, 4]$, the three cases; why `merge(R, L)` is wrong.
+8. (15 min) Stress testing: inject mistake 1 and run the kit live; the sample passes, edge case 3 fails.
+
+**Homework:** Hotel Queries, List Removals, Subarray Sum Queries; strong students try Sereja and Brackets.
+
+**Board example:** the sample of List Removals, all five removals, with the counts written under the leaves.
+
+**Questions to ask:** "Why does the walk never need to come back up?" (the left child's sum decides the side for sure.) "What breaks with a negative value?" (a partial sum can exceed the left child's total.)
+
+**Typical mistakes:** Common Mistakes 1 (no subtraction, invisible on the sample) and 3 (removing $p$) are the most frequent; in the max descent, forgetting the start $l$; in custom nodes, swapping the merge order or merging with a fake identity.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Segment Tree](https://cp-algorithms.com/data_structures/segment_tree.html): the same recursive form; searching for the $k$-th zero, for a prefix with a given sum, the subsegment with the maximal sum, and the maximum with the number of times it appears.
+- [AtCoder Library: segtree](https://atcoder.github.io/ac-library/production/document_en/segtree.html): `max_right` / `min_left`, the general descent on a monotone predicate.
+- [VNOI Wiki: Tất tần tật về Cây Phân Đoạn](https://wiki.vnoi.info/algo/data-structures/segment-tree-extend) (in Vietnamese): segment tree extensions, with VNOJ problems such as GSS.
+- [USACO Guide: Segment Tree (Platinum)](https://usaco.guide/plat/segtree-ext/): further segment-tree techniques and problems.
+- Practice: [CSES Problem Set](https://cses.fi/problemset/) (Range Queries: List Removals, Hotel Queries, Subarray Sum Queries, Prefix Sum Queries).
+
+**Repo anchors:**
+
+- Templates: [segment-tree-kth-descent.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-kth-descent.cpp), [segment-tree-min-max-descent.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-min-max-descent.cpp), [segment-tree-max-subarray.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-max-subarray.cpp)
+- [List Removals note](../../../practice/ladders/data-structures/segment-tree/listremovals/), [Segment Tree ladder](../../../practice/ladders/data-structures/segment-tree/)
+- [Segment Tree hot sheet](../../../notebook/segment-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Lazy Segment Tree](../lazy-segment-tree/) (range updates; the descent works there too), then [persistent segment trees](../persistent-data-structures/) (the $k$-th smallest of a range by walking two versions).

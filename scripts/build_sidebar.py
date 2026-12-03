@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the "Learn" part of web/src/sidebar.json from topic front matter.
+"""Generate the "Learn" group and the Build Kit notebook groups of web/src/sidebar.json.
 
-Everything else in sidebar.json (Start, Practice, Build Kit, ...) is edited by hand; this script only
-rewrites the "Learn" group: the "Learning Areas" link, then one collapsed group per area with
+Everything else in sidebar.json (Start Here, Practice, the first links of Build Kit, About And Contribute) is
+edited by hand. This script rewrites:
+
+1. the "Learn" group: the "Learning Areas" link, then one collapsed group per area with
 
 - the area overview (topics/<area>),
 - the topic pages of Levels 0-3 in learning order,
@@ -13,6 +15,11 @@ Learning order is the order of the homepage algorithm map (web/src/components/ov
 web/src/lib/levels.json `learningOrder` list first, then the shorter prerequisite chain, then the route.
 Areas follow levels.json `areaOrder` (new areas alphabetically after it). A new topic page therefore
 lands in the right place as soon as it has `level` and `prerequisites`.
+
+2. the "Cheatsheets" and "Workflows" groups inside "Build Kit", from the files in web/src/content/docs/notebook/:
+`*-cheatsheet` pages are cheatsheets, other pages that are not `*-hot-sheet` are workflows (hot sheets are listed
+on the Notebook page only). Order: web/src/lib/notebook-order.json, then alphabetically. The Notebook page
+(components/buildkit/NotebookList.astro) uses the same rule.
 
 Usage:
     python3 scripts/build_sidebar.py           # rewrite web/src/sidebar.json
@@ -33,6 +40,9 @@ from lint_topics import DOCS, LEVELS_JSON, front_matter, load_topics, prerequisi
 ROOT = Path(__file__).resolve().parents[1]
 SIDEBAR = ROOT / "web" / "src" / "sidebar.json"
 LEARN = "Learn"
+BUILD_KIT = "Build Kit"
+NOTEBOOK_ORDER = ROOT / "web" / "src" / "lib" / "notebook-order.json"
+NOTEBOOK_GROUPS = (("cheatsheet", "Cheatsheets"), ("workflow", "Workflows"))
 FURTHER = "Further (Level 4)"
 FURTHER_LEVEL = 4
 
@@ -119,6 +129,41 @@ def learn_group() -> dict:
     return {"label": LEARN, "collapsed": False, "items": items}
 
 
+def notebook_kind(name: str) -> str:
+    if name.endswith("-cheatsheet"):
+        return "cheatsheet"
+    if name.endswith("-hot-sheet"):
+        return "hot-sheet"
+    return "workflow"
+
+
+def notebook_groups() -> list[dict]:
+    order = json.loads(NOTEBOOK_ORDER.read_text(encoding="utf-8"))
+    pages: dict[str, list[tuple[str, str]]] = {}
+    for path in sorted((DOCS / "notebook").glob("*.md*")):
+        fm = front_matter(path.read_text(encoding="utf-8"))
+        if fm_value(fm, "draft") == "true":
+            continue
+        pages.setdefault(notebook_kind(path.stem), []).append((path.stem, fm_value(fm, "title") or path.stem))
+    groups = []
+    for kind, label in NOTEBOOK_GROUPS:
+        listed = order.get(kind, [])
+        rank = lambda n: (listed.index(n) if n in listed else len(listed), n)  # noqa: E731
+        items = [{"label": title, "slug": f"notebook/{name}"} for name, title in sorted(pages.get(kind, []), key=lambda p: rank(p[0]))]
+        groups.append({"label": label, "collapsed": True, "items": items})
+    return groups
+
+
+def update_build_kit(sidebar: list) -> None:
+    """Replace the generated notebook groups of the Build Kit group; its other (hand-edited) links stay."""
+    group = next((g for g in sidebar if g.get("label") == BUILD_KIT), None)
+    if group is None:
+        return
+    labels = {label for _, label in NOTEBOOK_GROUPS}
+    kept = [item for item in group.get("items", []) if item.get("label") not in labels]
+    group["items"] = kept + notebook_groups()
+
+
 def render(sidebar: list) -> str:
     return json.dumps(sidebar, indent=1, ensure_ascii=False) + "\n"
 
@@ -136,6 +181,7 @@ def main() -> int:
         sidebar.insert(min(1, len(sidebar)), new_learn)
     else:
         sidebar[at] = new_learn
+    update_build_kit(sidebar)
     text = render(sidebar)
 
     links = text.count('"slug"') + text.count('"link"')

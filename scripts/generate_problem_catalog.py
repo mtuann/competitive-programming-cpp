@@ -5,18 +5,20 @@ Inputs (all relative to the repo root):
   (metadata is the `- Key: value` list before the first `## ` heading)
 - data/topic-resources.json, data/problem-overrides.json, data/external-problem-pools.json
 - solutions/<area>/<subtopic>/<name>.cpp (each one belongs to exactly one note in the same <area>/<subtopic>;
-  helpers *.brute.cpp / *.gen.cpp / *.check.cpp and anything under a variants/ folder are not solutions)
+  helpers *.brute.cpp / *.gen.cpp / *.check.cpp / *.interactor.cpp and anything under a variants/ folder are not solutions)
 - data/cses-tasks.json (optional): CSES task id -> name, used to check CSES links
+- data/usaco-index.json (optional): USACO Guide modules, contest archive and Training Gateway (practice/usaco page);
+  checked for topic slugs and ids, and curated USACO problems must carry the archive's name
 
 Page references in the data files and in the generated catalog JSON are *site routes*: the page path
 relative to web/src/content/docs without extension or slashes, e.g. `topics/graphs/flow`
 (file web/src/content/docs/topics/graphs/flow.mdx, URL /topics/graphs/flow/).
 
 Outputs:
-- data/problem-catalog.json, data/external-problem-catalog.json (read by the Problem Finder island)
+- data/problem-catalog.json, data/external-problem-catalog.json, data/topic-catalog.json
+  (read by the Problem Finder island, web/src/components/finder/; the topic catalog is the per-topic
+  reference card that replaced the old generated Problem Index, External Problem Index and Topic Maps pages)
 - data/repo-problem-catalog.csv, data/external-problem-catalog.csv
-- web/src/content/docs/docs/problem-index.mdx, docs/external-problem-index.mdx,
-  docs/topic-maps.mdx and docs/topic-maps/<area>/<subtopic>.mdx
 """
 
 from __future__ import annotations
@@ -47,11 +49,8 @@ def configure_repo_root(root: Path) -> None:
     global PROBLEM_JSON
     global EXTERNAL_PROBLEM_JSON
     global OUTPUT_CSV
-    global OUTPUT_MD
     global EXTERNAL_OUTPUT_CSV
-    global EXTERNAL_OUTPUT_MD
-    global TOPIC_MAPS_DIR
-    global TOPIC_MAPS_INDEX
+    global TOPIC_CATALOG_JSON
     global GENERATED_OUTPUT_PATHS
     global SOLUTIONS_DIR
     global CSES_TASKS
@@ -71,19 +70,13 @@ def configure_repo_root(root: Path) -> None:
     EXTERNAL_PROBLEM_JSON = DATA_DIR / "external-problem-catalog.json"
     OUTPUT_CSV = DATA_DIR / "repo-problem-catalog.csv"
     EXTERNAL_OUTPUT_CSV = DATA_DIR / "external-problem-catalog.csv"
-    OUTPUT_MD = CONTENT_DIR / "docs" / "problem-index.mdx"
-    EXTERNAL_OUTPUT_MD = CONTENT_DIR / "docs" / "external-problem-index.mdx"
-    TOPIC_MAPS_DIR = CONTENT_DIR / "docs" / "topic-maps"
-    TOPIC_MAPS_INDEX = CONTENT_DIR / "docs" / "topic-maps.mdx"
+    TOPIC_CATALOG_JSON = DATA_DIR / "topic-catalog.json"
     GENERATED_OUTPUT_PATHS = [
         PROBLEM_JSON,
         EXTERNAL_PROBLEM_JSON,
         OUTPUT_CSV,
         EXTERNAL_OUTPUT_CSV,
-        OUTPUT_MD,
-        EXTERNAL_OUTPUT_MD,
-        TOPIC_MAPS_INDEX,
-        TOPIC_MAPS_DIR,
+        TOPIC_CATALOG_JSON,
     ]
 
 
@@ -400,7 +393,7 @@ NOTE_JUDGES = {
 
 NOTE_STATUSES = {"solved", "partial"}
 
-SOLUTION_HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp")
+SOLUTION_HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp", ".interactor.cpp")
 
 # Solutions that do not have a problem note yet. Each entry must exist and must not have a note;
 # remove the entry when the note is written.
@@ -1665,6 +1658,83 @@ def validate_generated_problem_rows(rows: list[dict], topic_resources: dict[str,
         )
 
 
+USACO_CPID_RE = re.compile(r"^https?://(?:www\.)?usaco\.org/index\.php\?(?=.*page=viewproblem2)(?=.*cpid=(\d+)).*$")
+USACO_DIVISIONS = {"bronze", "silver", "gold", "platinum"}
+USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
+
+
+def validate_usaco_index(topic_resources: dict[str, dict], external_problem_pools: dict, issues: list[str]) -> None:
+    """data/usaco-index.json (optional, read by the practice/usaco page): topic slugs exist, ids are unique,
+    contest rows are well formed, and every curated USACO problem in the pools has the archive's name."""
+    path = DATA_DIR / "usaco-index.json"
+    if not path.exists():
+        return
+    data = load_json(path)
+    label = "data/usaco-index.json"
+
+    def check_topics(where: str, slugs: object) -> None:
+        if not isinstance(slugs, list):
+            append_issue(issues, f"{label} {where}: topics must be a list.")
+            return
+        for slug in slugs:
+            if slug not in topic_resources:
+                append_issue(issues, f"{label} {where}: unknown topic slug {slug!r}.")
+
+    module_ids: set[str] = set()
+    for module in data.get("guide_modules", []):
+        mid = module.get("id", "")
+        if mid in module_ids:
+            append_issue(issues, f"{label}: duplicate Guide module {mid!r}.")
+        module_ids.add(mid)
+        if not str(module.get("url", "")).startswith("https://usaco.guide/"):
+            append_issue(issues, f"{label} module {mid!r}: url must start with https://usaco.guide/.")
+        check_topics(f"module {mid!r}", module.get("topics"))
+
+    names: dict[int, str] = {}
+    per_round: Counter = Counter()
+    for problem in data.get("contests", {}).get("problems", []):
+        cpid = problem.get("cpid")
+        where = f"problem cpid={cpid}"
+        if not isinstance(cpid, int) or cpid in names:
+            append_issue(issues, f"{label} {where}: cpid must be a unique integer.")
+            continue
+        names[cpid] = problem.get("name", "")
+        if problem.get("division") not in USACO_DIVISIONS or problem.get("contest") not in USACO_CONTESTS:
+            append_issue(issues, f"{label} {where}: bad division or contest.")
+        if not re.fullmatch(r"\d{4}-\d{2}", str(problem.get("season", ""))) or problem.get("number") not in (1, 2, 3):
+            append_issue(issues, f"{label} {where}: bad season or problem number.")
+        per_round[(problem.get("season"), problem.get("contest"), problem.get("division"))] += 1
+        for mid in problem.get("guide_modules", []):
+            if mid not in module_ids:
+                append_issue(issues, f"{label} {where}: unknown Guide module {mid!r}.")
+        check_topics(where, problem.get("topics"))
+    for key, count in per_round.items():
+        if count > 3:
+            append_issue(issues, f"{label}: {count} problems in one round {key}.")
+
+    task_ids: set[str] = set()
+    for task in data.get("training", {}).get("tasks", []):
+        tid = task.get("id", "")
+        if tid in task_ids:
+            append_issue(issues, f"{label}: duplicate Training task {tid!r}.")
+        task_ids.add(tid)
+        if not str(task.get("section", "")).startswith(f"{task.get('chapter')}."):
+            append_issue(issues, f"{label} task {tid!r}: section does not match chapter.")
+        if task.get("luogu") and not re.fullmatch(r"P\d+", task["luogu"]):
+            append_issue(issues, f"{label} task {tid!r}: luogu must be a problem id like P1200.")
+        check_topics(f"task {tid!r}", task.get("topics"))
+
+    # Curated USACO problems must carry the archive's name (only for problems inside the indexed range).
+    for slug, problems in external_problem_pools.items():
+        for problem in problems if isinstance(problems, list) else []:
+            match = USACO_CPID_RE.match(clean_value(problem.get("url", "")))
+            if not match or int(match.group(1)) not in names:
+                continue
+            want = names[int(match.group(1))]
+            if comparison_key(problem.get("title", "")) != comparison_key(want):
+                append_issue(issues, f"external-problem-pools {slug!r}: USACO cpid {match.group(1)} is {want!r}, not {problem.get('title')!r}.")
+
+
 def validate_catalog_inputs() -> None:
     required_files = [
         PROBLEM_OVERRIDES,
@@ -1686,6 +1756,7 @@ def validate_catalog_inputs() -> None:
     validate_problem_overrides(problem_overrides, note_records, topic_resources, issues)
     validate_external_problem_pools(external_problem_pools, topic_resources, issues)
     validate_problem_set(topic_resources, external_problem_pools, issues)
+    validate_usaco_index(topic_resources, external_problem_pools, issues)
 
     if not issues:
         generated_rows = build_problem_rows()
@@ -1916,389 +1987,53 @@ def write_external_csv(rows: list[dict]) -> None:
             )
 
 
-# ---------------------------------------------------------------- MDX output
+# ---------------------------------------------------------------- topic catalog (Problem Finder)
 
-MDX_HTML_TAGS = {
-    "a", "abbr", "b", "br", "button", "code", "details", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6",
-    "hr", "i", "img", "kbd", "label", "li", "ol", "option", "p", "pre", "s", "select", "small", "span",
-    "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
-}
-MDX_VOID_TAGS = {"br", "hr", "img"}
-MDX_PROTECTED_RE = re.compile(
-    r"(^(?P<fence>```|~~~)[^\n]*\n.*?^(?P=fence)[ \t]*$)"  # fenced code
-    r"|(\$\$.+?\$\$)"  # display math
-    r"|(`+)(?:.+?)\4"  # inline code (matching backtick run)
-    r"|((?<![\\$\w])\$(?=\S)[^$\n]+?(?<=\S)\$(?![\w$]))",  # inline math
-    re.S | re.M,
-)
+def compact_sources(sources: list[dict[str, object]]) -> list[dict[str, str]]:
+    return [{"label": str(s["label"]), "url": str(s["url"]), "kind": normalized_source_kind(s)} for s in sources]
 
 
-def _escape_mdx_plain(chunk: str) -> str:
-    chunk = re.sub(r"<!--(.*?)-->", lambda m: "{/*" + m.group(1).replace("*/", "* /") + "*/}", chunk, flags=re.S)
-    chunk = re.sub(r"<(https?://[^>\s]+)>", r"[\1](\1)", chunk)
-
-    def lt(m: re.Match[str]) -> str:
-        return m.group(0) if m.group(1) in MDX_HTML_TAGS else "&lt;" + m.group(0)[1:]
-
-    parts = re.split(r"(\{/\*.*?\*/\})", chunk, flags=re.S)
-    for i in range(0, len(parts), 2):
-        parts[i] = parts[i].replace("{", "\\{").replace("}", "\\}")
-        parts[i] = re.sub(r"</?([A-Za-z][\w-]*)", lt, parts[i])
-        parts[i] = re.sub(r"<(?![/A-Za-z!])", "&lt;", parts[i])
-        for tag in MDX_VOID_TAGS:
-            parts[i] = re.sub(rf"<{tag}(\s[^>]*?)?(?<!/)>", lambda m, t=tag: f"<{t}{m.group(1) or ''} />", parts[i])
-    return "".join(parts)
-
-
-def escape_mdx(text: str) -> str:
-    """Escape Markdown for MDX: `{`, `}`, stray `<` and HTML comments, leaving code and math untouched
-    (same rules as scripts/migrate_to_astro.py)."""
-    out: list[str] = []
-    pos = 0
-    for match in MDX_PROTECTED_RE.finditer(text):
-        out.append(_escape_mdx_plain(text[pos : match.start()]))
-        out.append(match.group(0))
-        pos = match.end()
-    out.append(_escape_mdx_plain(text[pos:]))
-    return "".join(out)
-
-
-def first_paragraph(text: str) -> str:
-    """Plain-text page description: the first real paragraph, capped at 200 characters."""
-    for block in re.split(r"\n\s*\n", text):
-        block = block.strip()
-        if not block or block[0] in "#<|`!-*>" or re.match(r"^\d+\.", block):
-            continue
-        plain = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", block)
-        plain = re.sub(r"[`*_]", "", plain)
-        plain = re.sub(r"\$[^$]*\$", "", plain)
-        plain = " ".join(plain.split())
-        if len(plain) < 20:
-            continue
-        if len(plain) > 200:
-            plain = plain[:200].rsplit(" ", 1)[0] + "…"
-        return plain
-    return ""
-
-
-def yaml_str(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def write_mdx_page(path: Path, title: str, body_lines: list[str]) -> None:
-    """Write a generated Starlight page: front matter (title, description) + MDX-escaped Markdown body."""
-    body = "\n".join(body_lines).strip("\n")
-    front = [f"title: {yaml_str(title)}"]
-    description = first_paragraph(body)
-    if description:
-        front.append(f"description: {yaml_str(description)}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("---\n" + "\n".join(front) + "\n---\n\n" + escape_mdx(body) + "\n", encoding="utf-8")
-
-
-PROBLEM_INDEX_ROUTE = "docs/problem-index"
-EXTERNAL_INDEX_ROUTE = "docs/external-problem-index"
-PROBLEM_FINDER_ROUTE = "docs/problem-finder"
-TOPIC_MAPS_ROUTE = "docs/topic-maps"
-
-
-def topic_map_route(slug: str) -> str:
-    return f"{TOPIC_MAPS_ROUTE}/{slug}"
-
-
-def page_link(from_route: str, to_route: str) -> str:
-    return relative_route(from_route, to_route)
-
-
-def write_problem_index(rows: list[dict], topic_resources: dict[str, dict]) -> None:
-    area_counts = Counter(AREA_LABELS.get(row["primary_slug"].split("/", 1)[0], row["primary_slug"]) for row in rows)
-    grouped: dict[str, list[dict]] = defaultdict(list)
-    for row in rows:
-        grouped[row["primary_slug"].split("/", 1)[0]].append(row)
-
-    here = PROBLEM_INDEX_ROUTE
-    lines: list[str] = []
-    lines.append("This page lists every current solved problem note in the repo and maps it back to the learning structure.")
-    lines.append("")
-    lines.append(f"- Total tracked problem notes: `{len(rows)}`")
-    lines.append(
-        f"- Data files: [problem-catalog.json]({GITHUB_BLOB}data/problem-catalog.json), "
-        f"[repo-problem-catalog.csv]({GITHUB_BLOB}data/repo-problem-catalog.csv)"
-    )
-    lines.append(
-        f"- Fastest route: [Problem Finder]({page_link(here, PROBLEM_FINDER_ROUTE)}) "
-        "when you want filters instead of the full static table"
-    )
-    lines.append(f"- External companion index: [External Problem Index]({page_link(here, EXTERNAL_INDEX_ROUTE)})")
-    lines.append(f"- Topic maps: [Topic Maps]({page_link(here, TOPIC_MAPS_ROUTE)})")
-    lines.append("- Recommended use: start from the `Primary topic`, open the `Topic map`, then solve from the linked notes.")
-    lines.append("")
-    lines.append("## Coverage Snapshot")
-    lines.append("")
-    lines.append("| Area | Count |")
-    lines.append("| --- | ---: |")
-    for area in AREA_ORDER:
-        label = AREA_LABELS[area]
-        if label in area_counts:
-            lines.append(f"| {label} | {area_counts[label]} |")
-    lines.append("")
-    lines.append("## Current Catalog")
-    lines.append("")
-
-    for area in AREA_ORDER:
-        if area not in grouped:
-            continue
-        lines.append(f"### {AREA_LABELS[area]}")
-        lines.append("")
-        lines.append("| Code | Title | Primary | Also Fits | Pattern | Difficulty | Track | Learn | Note | Solution |")
-        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-        for row in sorted(grouped[area], key=lambda item: (item["primary_slug"], item["code"])):
-            extra_tags = [display_label_for_slug(slug, topic_resources) for slug in row["topic_tags"] if slug != row["primary_slug"]]
-            topic_map_link = f"[Map]({page_link(here, topic_map_route(row['primary_slug']))})"
-            learn_parts = [topic_map_link, f"[Ladder]({page_link(here, row['ladder_path'])})"]
-            if row["tutorial_path"]:
-                learn_parts.append(f"[Tutorial]({page_link(here, row['tutorial_path'])})")
-            note_link = f"[Note]({page_link(here, row['note_path'])})"
-            solution_link = f"[Code]({row['solution_url']})" if row["solution_url"] else "-"
-            lines.append(
-                f"| `{row['code']}` | {row['title']} | `{display_label_for_slug(row['primary_slug'], topic_resources)}` | "
-                f"{'; '.join(extra_tags) if extra_tags else '-'} | "
-                f"{'; '.join(row['patterns']) if row['patterns'] else '-'} | "
-                f"`{row['difficulty']}` | "
-                f"{', '.join(row['tracks']) if row['tracks'] else '-'} | "
-                f"{' / '.join(learn_parts)} | {note_link} | {solution_link} |"
-            )
-        lines.append("")
-
-    lines.append("## Maintenance")
-    lines.append("")
-    lines.append("Regenerate the catalog and topic maps with:")
-    lines.append("")
-    lines.append("```bash")
-    lines.append("python3 scripts/generate_problem_catalog.py")
-    lines.append("```")
-    lines.append("")
-    write_mdx_page(OUTPUT_MD, "Repo Problem Index", lines)
-
-
-def write_external_problem_index(rows: list[dict]) -> None:
-    grouped: dict[str, list[dict]] = defaultdict(list)
-    for row in rows:
-        grouped[row["slug"]].append(row)
-
-    here = EXTERNAL_INDEX_ROUTE
-    lines: list[str] = []
-    lines.append("This page lists curated external problems imported into the topic-map system.")
-    lines.append("")
-    lines.append(f"- Total curated external problems: `{len(rows)}`")
-    lines.append(
-        f"- Data files: [external-problem-catalog.json]({GITHUB_BLOB}data/external-problem-catalog.json), "
-        f"[external-problem-catalog.csv]({GITHUB_BLOB}data/external-problem-catalog.csv)"
-    )
-    lines.append(
-        f"- Fastest route: [Problem Finder]({page_link(here, PROBLEM_FINDER_ROUTE)}) "
-        "when you want one filtered view across repo notes and external practice"
-    )
-    lines.append("- Best use: open a topic map first, then pick from the external problems table that matches your current subtopic and difficulty.")
-    lines.append("")
-
-    for area in AREA_ORDER:
-        area_rows = [row for row in rows if row["slug"].split("/", 1)[0] == area]
-        if not area_rows:
-            continue
-        lines.append(f"## {AREA_LABELS[area]}")
-        lines.append("")
-        lines.append("| Topic | Bucket | Problem | Source | Difficulty | Context | Style | Tags |")
-        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-        for row in sorted(
-            area_rows,
-            key=lambda row: (row["topic"], bucket_sort_key(row["bucket"]), difficulty_sort_key(row["difficulty"]), row["title"]),
-        ):
-            lines.append(
-                f"| `{row['topic']}` | `{bucket_label(row['bucket'])}` | "
-                f"[{row['title']}]({row['url']}) | `{row['source']}` | `{difficulty_label(row['difficulty'])}` | "
-                f"{', '.join(row['tracks']) if row['tracks'] else '-'} | "
-                f"{'; '.join(row['styles']) if row['styles'] else '-'} | "
-                f"{'; '.join(row['tags']) if row['tags'] else '-'} |"
-            )
-        lines.append("")
-
-    lines.append("## Maintenance")
-    lines.append("")
-    lines.append("Regenerate the catalog and topic maps with:")
-    lines.append("")
-    lines.append("```bash")
-    lines.append("python3 scripts/generate_problem_catalog.py")
-    lines.append("```")
-    lines.append("")
-    write_mdx_page(EXTERNAL_OUTPUT_MD, "External Problem Index", lines)
-
-
-def write_topic_maps(rows: list[dict], topic_resources: dict[str, dict], external_problem_pools: dict[str, list[dict]]) -> None:
-    if TOPIC_MAPS_DIR.exists():
-        for path in TOPIC_MAPS_DIR.rglob("*.mdx"):
-            path.unlink()
-    TOPIC_MAPS_DIR.mkdir(parents=True, exist_ok=True)
-
-    grouped_by_slug: dict[str, list[dict]] = defaultdict(list)
+def build_topic_catalog(rows: list[dict], topic_resources: dict[str, dict], external_problem_pools: dict[str, list[dict]]) -> dict:
+    """Per-topic reference card read by the Problem Finder (it replaced the generated topic-map pages):
+    summary, tutorial and ladder routes, microtopics, learning / practice / follow-up sources, repo companions."""
+    repo_count: Counter[str] = Counter()
     for row in rows:
         for slug in row["topic_tags"]:
-            grouped_by_slug[slug].append(row)
+            repo_count[slug] += 1
 
-    index_lines = [
-        "These pages collect source-backed learning references, exact practice sources, follow-up reading, repo companion material, curated external problems, and all currently tagged repo problems for each topic/subtopic.",
-        "",
-        "Source types are normalized to the repo taxonomy: `Primary`, `Course`, `Reference`, `Essay / Blog`, and `Practice`.",
-        "",
-        "| Topic | Repo Problems | Repo Companions | External Problems | Map |",
-        "| --- | ---: | ---: | ---: | --- |",
-    ]
-
-    def sort_key(item: tuple[str, dict]) -> tuple[int, str]:
-        slug = item[0]
+    def sort_key(slug: str) -> tuple[int, str]:
         area = slug.split("/", 1)[0]
-        area_rank = AREA_ORDER.index(area) if area in AREA_ORDER else len(AREA_ORDER)
-        return area_rank, slug
+        return (AREA_ORDER.index(area) if area in AREA_ORDER else len(AREA_ORDER), slug)
 
-    for slug, entry in sorted(topic_resources.items(), key=sort_key):
-        title = entry["title"]
-        problems = sorted(grouped_by_slug.get(slug, []), key=lambda row: row["code"])
-        external_problems = [normalize_external_problem(slug, problem) for problem in external_problem_pools.get(slug, [])]
-        companions = entry.get("repo_companions", [])
-        here = topic_map_route(slug)
-        out_path = content_file_of_route(here)
-
-        lines: list[str] = []
-        summary = entry.get("summary", "")
-        if summary:
-            lines.append(summary)
-            lines.append("")
-        lines.append(f"- Topic slug: `{slug}`")
+    catalog: dict[str, dict] = {}
+    for slug in sorted(topic_resources, key=sort_key):
+        entry = topic_resources[slug]
+        learning = filter_duplicate_source_urls(entry.get("learning_sources", []), urls_to_skip=set())
+        learning_urls = {canonical_problem_url(source.get("url", "")) for source in learning}
+        practice, follow_up = split_follow_up_sources(entry.get("practice_sources", []))
+        practice = filter_duplicate_source_urls(practice, urls_to_skip=learning_urls)
+        follow_up = filter_duplicate_source_urls(follow_up, urls_to_skip=learning_urls)
+        card: dict[str, object] = {"title": entry["title"], "summary": entry.get("summary", "")}
         if entry.get("topic_path"):
-            lines.append(f"- Tutorial page: [Open tutorial]({page_link(here, entry['topic_path'])})")
+            card["topic_path"] = entry["topic_path"]
         if entry.get("ladder_path"):
-            lines.append(f"- Ladder page: [Open ladder]({page_link(here, entry['ladder_path'])})")
-        lines.append(f"- Repo problems currently tagged here: `{len(problems)}`")
-        lines.append(f"- Repo companion pages: `{len(companions)}`")
-        lines.append(f"- Curated external problems: `{len(external_problems)}`")
-        lines.append("")
+            card["ladder_path"] = entry["ladder_path"]
+        card["microtopics"] = entry.get("microtopics", [])
+        card["learning"] = compact_sources(learning)
+        card["practice"] = compact_sources(practice)
+        card["follow_up"] = compact_sources(follow_up)
+        card["companions"] = [
+            {"label": c["label"], "path": c["path"], "kind": c["kind"]} for c in entry.get("repo_companions", [])
+        ]
+        card["repo_problems"] = repo_count.get(slug, 0)
+        card["external_problems"] = len(external_problem_pools.get(slug, []))
+        catalog[slug] = card
+    return catalog
 
-        microtopics = entry.get("microtopics", [])
-        if microtopics:
-            lines.append("## Microtopics")
-            lines.append("")
-            for item in microtopics:
-                lines.append(f"- {item}")
-            lines.append("")
 
-        learning_sources = entry.get("learning_sources", [])
-        if learning_sources:
-            lines.append("## Learning Sources")
-            lines.append("")
-            lines.append("| Source | Type |")
-            lines.append("| --- | --- |")
-            for source in learning_sources:
-                lines.append(f"| [{source['label']}]({source['url']}) | `{normalized_source_kind(source)}` |")
-            lines.append("")
-
-        learning_sources = filter_duplicate_source_urls(learning_sources, urls_to_skip=set())
-        learning_source_urls = {canonical_problem_url(source.get("url", "")) for source in learning_sources}
-        practice_sources, follow_up_sources = split_follow_up_sources(entry.get("practice_sources", []))
-        practice_sources = filter_duplicate_source_urls(practice_sources, urls_to_skip=learning_source_urls)
-        follow_up_sources = filter_duplicate_source_urls(follow_up_sources, urls_to_skip=learning_source_urls)
-        if practice_sources:
-            lines.append("## Practice Sources")
-            lines.append("")
-            lines.append("| Source | Type |")
-            lines.append("| --- | --- |")
-            for source in practice_sources:
-                lines.append(f"| [{source['label']}]({source['url']}) | `{normalized_source_kind(source)}` |")
-            lines.append("")
-
-        if follow_up_sources:
-            lines.append("## Follow-Up Reading")
-            lines.append("")
-            lines.append("| Source | Type |")
-            lines.append("| --- | --- |")
-            for source in follow_up_sources:
-                lines.append(f"| [{source['label']}]({source['url']}) | `{normalized_source_kind(source)}` |")
-            lines.append("")
-
-        if companions:
-            lines.append("## Repo Companion Material")
-            lines.append("")
-            lines.append("| Material | Type |")
-            lines.append("| --- | --- |")
-            for companion in companions:
-                lines.append(
-                    f"| [{companion['label']}]({page_link(here, companion['path'])}) | `{companion['kind']}` |"
-                )
-            lines.append("")
-
-        lines.append("## Curated External Problems")
-        lines.append("")
-        if not external_problems:
-            lines.append("_No curated external problems have been attached to this topic yet._")
-            lines.append("")
-        else:
-            grouped_external: dict[str, list[dict]] = defaultdict(list)
-            for problem in external_problems:
-                grouped_external[problem["bucket"]].append(problem)
-
-            for bucket in sorted(grouped_external, key=bucket_sort_key):
-                bucket_rows = grouped_external.get(bucket, [])
-                if not bucket_rows:
-                    continue
-                lines.append(f"### {bucket_label(bucket)}")
-                lines.append("")
-                lines.append("| Problem | Source | Difficulty | Context | Style | Prerequisites | Tags | Why it fits |")
-                lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-                for problem in sorted(bucket_rows, key=lambda item: (difficulty_sort_key(item["difficulty"]), item["title"])):
-                    lines.append(
-                        f"| [{problem['title']}]({problem['url']}) | `{problem['source']}` | `{difficulty_label(problem['difficulty'])}` | "
-                        f"{', '.join(problem.get('tracks', [])) if problem.get('tracks') else '-'} | "
-                        f"{'; '.join(problem.get('styles', [])) if problem.get('styles') else '-'} | "
-                        f"{'; '.join(problem.get('prerequisites', [])) if problem.get('prerequisites') else '-'} | "
-                        f"{'; '.join(problem.get('tags', [])) if problem.get('tags') else '-'} | "
-                        f"{problem.get('why_fit', '-')} |"
-                    )
-                lines.append("")
-
-        lines.append("## Repo Problems")
-        lines.append("")
-        if not problems:
-            if companions:
-                lines.append("_No repo problem note is attached yet. Use the repo companion material above for this theory/process-heavy topic._")
-            else:
-                lines.append("_No repo note has been tagged to this topic yet._")
-            lines.append("")
-        else:
-            lines.append("| Code | Title | Fit | Difficulty | Pattern | Note | Solution |")
-            lines.append("| --- | --- | --- | --- | --- | --- | --- |")
-            for row in problems:
-                fit = "primary" if row["primary_slug"] == slug else "secondary"
-                note_link = f"[Note]({page_link(here, row['note_path'])})"
-                code_link = f"[Code]({row['solution_url']})" if row["solution_url"] else "-"
-                lines.append(
-                    f"| `{row['code']}` | {row['title']} | `{fit}` | `{row['difficulty']}` | "
-                    f"{'; '.join(row['patterns']) if row['patterns'] else '-'} | {note_link} | {code_link} |"
-                )
-            lines.append("")
-
-        lines.append("## Regeneration")
-        lines.append("")
-        lines.append("```bash")
-        lines.append("python3 scripts/generate_problem_catalog.py")
-        lines.append("```")
-        lines.append("")
-
-        write_mdx_page(out_path, title, lines)
-        index_lines.append(
-            f"| {title} | {len(problems)} | {len(companions)} | {len(external_problems)} | "
-            f"[Open]({page_link(TOPIC_MAPS_ROUTE, here)}) |"
-        )
-
-    write_mdx_page(TOPIC_MAPS_INDEX, "Topic Maps", index_lines)
+def write_topic_catalog_json(catalog: dict) -> None:
+    TOPIC_CATALOG_JSON.parent.mkdir(parents=True, exist_ok=True)
+    TOPIC_CATALOG_JSON.write_text(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def generate_catalog_outputs() -> None:
@@ -2310,14 +2045,12 @@ def generate_catalog_outputs() -> None:
     write_external_problem_catalog_json(external_rows)
     write_csv(rows)
     write_external_csv(external_rows)
-    write_problem_index(rows, topic_resources)
-    write_external_problem_index(external_rows)
-    write_topic_maps(rows, topic_resources, external_problem_pools)
+    write_topic_catalog_json(build_topic_catalog(rows, topic_resources, external_problem_pools))
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Validate, generate, and check the repo's problem catalogs and topic maps."
+        description="Validate, generate, and check the repo's problem and topic catalogs."
     )
     parser.add_argument(
         "--validate-only",
