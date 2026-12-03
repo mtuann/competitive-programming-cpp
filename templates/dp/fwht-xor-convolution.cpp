@@ -1,3 +1,15 @@
+// Template: FWHT xor convolution modulo 998244353
+// Signal: c[k] = sum over i xor j = k of a[i] * b[j], for arrays indexed by bitmasks (length a power of two).
+// Assumes: a and b have the same length n = 2^k; values are taken modulo the prime 998244353, so the inverse
+//          transform can divide by n.
+// Exposes: fwht_xor(a, inverse) in place, and xor_convolution(a, b) that returns c.
+// Complexity: O(n log n) = O(k * 2^k).
+// Main trap: forgetting the 1/n factor in the inverse transform, or a length that is not a power of two.
+// Demo input: none (a = 1 2 3 4, b = 4 3 2 1 are fixed in main).
+// Demo output: c = 20 22 28 30.
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/fwht-subset-convolution/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/fwht-subset-convolution/bitwisexorconvolution/
 #include <cassert>
 #include <cstdint>
 #include <iostream>

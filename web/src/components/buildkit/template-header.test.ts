@@ -23,9 +23,7 @@ describe('template headers', () => {
 		expect(h.name).toBe('');
 		expect(h.signal).toBe('Builds a de Bruijn sequence of order n.');
 	});
-	it('every template in the repo yields a name or a summary (except the known header-less files)', () => {
-		// These files have no header comment yet; add one (see templates/README.md) and remove them from this list.
-		const known = ['../../../../templates/dp/bitset-reachability-shift.cpp', '../../../../templates/dp/fwht-xor-convolution.cpp'];
+	it('every template in the repo yields a name or a summary ', () => {
 		const missing = Object.entries(files)
 			.filter(([path]) => !path.endsWith('.test.cpp'))
 			.filter(([, code]) => {
@@ -33,6 +31,6 @@ describe('template headers', () => {
 				return !h.name && !h.signal;
 			})
 			.map(([path]) => path);
-		expect(missing).toEqual(known);
+		expect(missing).toEqual([]);
 	});
 });

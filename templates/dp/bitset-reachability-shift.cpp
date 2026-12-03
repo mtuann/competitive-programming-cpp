@@ -1,3 +1,18 @@
+// Template: bitset reachability with shift-OR (subset sums up to max_index)
+// Signal: a 0/1 knapsack or subset-sum where only "is this sum reachable?" matters, and the sum bound S
+//         makes an O(n * S) bool DP too slow but O(n * S / 64) fits.
+// Assumes: non-negative integer weights; reachable sums are 0..max_index (bit x = sum x is reachable), sum 0 starts
+//          reachable; sums above max_index are dropped (trim_tail), so set max_index to the real bound.
+// Exposes: DynamicBitsetReachability(max_index) with or_shift_left(w) (add one item of weight w), test(x),
+//          reachable_values(from).
+// Complexity: O(S / 64) per item, O(S / 64) words of memory, S = max_index + 1.
+// Main trap: shifting the wrong way or forgetting to clear bits past max_index, which leaks impossible sums;
+//            the size is chosen at run time, so std::bitset<N> is not needed.
+// Demo input: none (weights 2 3 5, bound 10 are fixed in main).
+// Demo output: the reachable non-zero sums, space separated: 2 3 5 7 8 10.
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/bit-parallelism/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/knapsack-family/
 #include <cstdint>
 #include <iostream>
 #include <vector>
