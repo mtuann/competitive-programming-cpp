@@ -125,9 +125,9 @@ In a contest (no Python), the same loop is `scripts/stress.sh NAME [rounds]` (ba
 
 ## References And Standards
 
-The curriculum is grounded in public official sources current through `April 22, 2026`, including university algorithms syllabi, official contest documents, and major CP references.
+The curriculum is grounded in public official sources (first researched on `April 22, 2026`, refreshed on `December 3, 2026`), including university algorithms syllabi, official contest documents, and major CP references.
 
-Freshness-sensitive external links and workflow recommendations in learner-facing docs were last reviewed on `April 24, 2026`.
+Freshness-sensitive external links and workflow recommendations in learner-facing docs were last reviewed on `December 3, 2026` (see the [freshness audit](https://mtuann.github.io/competitive-programming-cpp/docs/roadmap/#recurring-maintenance-freshness-audit)).
 
 - Research appendix: [Curriculum Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/)
 - How to contribute: [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/)
