@@ -1668,7 +1668,7 @@ USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
 CONTEST_TOPIC_SOURCES = {"editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags"}
 CONTEST_URL_BLOCKLIST = ("apio-olympiad.org",)  # the old APIO domain now serves a gambling site (2026-12-03)
 # Tasks per round of each series, when it is fixed: (first year, last year) -> count.
-CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)]}
+CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)], "apio": [((2013, 9999), 3)]}
 
 
 def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str]) -> None:

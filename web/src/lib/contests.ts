@@ -26,6 +26,8 @@ export interface ContestProblem {
 	year: number;
 	round: string;
 	number: number | string;
+	/** ICPC-style problem letter, shown instead of the number. */
+	letter?: string;
 	name: string;
 	links: { judge?: string; statement?: string; solution?: string; stats?: string };
 	mirrors?: { judge: string; code?: string; url?: string }[];
@@ -42,7 +44,7 @@ export interface ContestRound {
 export interface ContestEdition {
 	year: number;
 	label: string;
-	links?: { official?: string; solutions?: string; tests?: string };
+	links?: { official?: string; solutions?: string; tests?: string; problemset?: string; standings?: string };
 	rounds: ContestRound[];
 }
 
@@ -53,7 +55,8 @@ export interface ContestData {
 	retrieved: string;
 	note: string;
 	sources: Record<string, string>;
-	difficulty: 'ioi-average' | 'none';
+	/** ioi-average: {avg, max, full}; teams-solved: {solved, teams}; none: no column. */
+	difficulty: 'ioi-average' | 'teams-solved' | 'none';
 	first: number;
 	last: number;
 	editions: ContestEdition[];
@@ -81,6 +84,22 @@ export const SERIES: SeriesInfo[] = [
 		name: { en: 'International Olympiad in Informatics', vi: 'Olympic Tin học Quốc tế' },
 		who: { en: 'Secondary-school students, four per country; Vietnam takes part every year.', vi: 'Học sinh THPT, mỗi nước tối đa bốn thí sinh; Việt Nam dự thi hằng năm.' },
 		data: bySeries.get('ioi'),
+	},
+	{
+		key: 'apio',
+		page: 'contests/apio',
+		short: 'APIO',
+		name: { en: 'Asia-Pacific Informatics Olympiad', vi: 'Olympic Tin học châu Á - Thái Bình Dương' },
+		who: { en: 'Secondary-school students, online at sites in each country; a step towards IOI.', vi: 'Học sinh THPT, thi trực tuyến tại điểm thi của từng nước; một bước chuẩn bị cho IOI.' },
+		data: bySeries.get('apio'),
+	},
+	{
+		key: 'apc',
+		page: 'contests/icpc-apc',
+		short: 'ICPC APC',
+		name: { en: 'ICPC Asia Pacific Championship', vi: 'ICPC Asia Pacific Championship' },
+		who: { en: 'University teams of three that advanced from the Asia Pacific regionals; a path to the World Finals.', vi: 'Đội ba sinh viên vượt qua các vòng Regional châu Á - Thái Bình Dương; một đường tới World Finals.' },
+		data: bySeries.get('apc'),
 	},
 ];
 
