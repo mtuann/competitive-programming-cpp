@@ -5,6 +5,7 @@
 #undef main
 
 #include <algorithm>
+#include <climits>
 #include <random>
 #include <vector>
 

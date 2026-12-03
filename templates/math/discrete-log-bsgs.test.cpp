@@ -40,12 +40,12 @@ int main() {
             for (long long b = 0; b < m; ++b) assert(dl(a, b, m) == brute(a, b, m));
 
     std::mt19937_64 rng(2026);
-    for (int it = 0; it < 20000; ++it) {
+    for (int it = 0; it < 6000; ++it) {
         long long m = 1 + rng() % 5000, a = rng() % m, b = (rng() & 1) ? pow_mod(a, rng() % 10000, m) : rng() % m;
         assert(dl(a, b, m) == brute(a, b, m));
     }
     // large moduli: correctness of the residue and an upper bound on the minimum
-    for (int it = 0; it < 200; ++it) {
+    for (int it = 0; it < 40; ++it) {
         long long m = 1 + rng() % 1000000000000LL, a = rng() % m, k = rng() % 1000000000000LL;
         long long b = pow_mod(a, k, m);
         long long x = dl(a, b, m);

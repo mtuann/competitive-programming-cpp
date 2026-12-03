@@ -6,7 +6,9 @@
 #include "smawk.cpp"
 #undef main
 
+#include <algorithm>
 #include <cassert>
+#include <climits>
 #include <random>
 
 mt19937_64 rng(20261203);

@@ -1,5 +1,6 @@
 // Brute force for Binomial Coefficient (Prime Mod): C(n, k) = prod_{i<k} (n - i) / (i + 1) mod m, one modular
-// inverse per factor (m is prime and n < m, so no factor is 0 mod m). O(k log m) per case.
+// inverse per factor (m is prime and n < m, so no factor is 0 mod m). Uses C(n, k) = C(n, n - k), so it is
+// O(min(k, n - k) log m) per case (edge case 4 has k = n - small).
 #include <cstdio>
 typedef long long ll;
 ll pw(ll a, ll e, ll m) {
@@ -16,6 +17,7 @@ int main() {
         ll n, k;
         scanf("%lld %lld", &n, &k);
         ll r = k > n ? 0 : 1 % m;
+        if (k <= n && n - k < k) k = n - k;
         for (ll i = 0; i < k && k <= n; ++i) r = r * ((n - i) % m) % m * pw(i + 1, m - 2, m) % m;
         printf("%lld\n", r);
     }

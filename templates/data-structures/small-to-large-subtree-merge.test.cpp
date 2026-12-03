@@ -6,6 +6,7 @@
 #include "small-to-large-subtree-merge.cpp"
 #undef main
 
+#include <algorithm>
 #include <cassert>
 #include <random>
 #include <set>

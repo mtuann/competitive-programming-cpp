@@ -5,6 +5,7 @@
 #include "slope-trick-basic.cpp"
 #undef main
 
+#include <climits>
 #include <random>
 #include <vector>
 

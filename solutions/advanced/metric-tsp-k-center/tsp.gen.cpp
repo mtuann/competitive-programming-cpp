@@ -17,6 +17,7 @@
 //   8. a 3 x 4 grid with step 1 (many optimal tours)
 //   9. the four corners of the box (+-1e6) and 4 points with decimals near the center
 //  10. points on two parallel lines (a zigzag is far from optimal)
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

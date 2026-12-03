@@ -85,6 +85,9 @@ void closest_rec(vector<Point> &a, int l, int r, long long &best, vector<Point> 
     merge(a.begin() + l, a.begin() + m, a.begin() + m, a.begin() + r, buf.begin(),
           [](const Point &p, const Point &q) { return p.y < q.y; });
     copy(buf.begin(), buf.begin() + (r - l), a.begin() + l);
+    // best == 0: duplicates were found and nothing can beat them. Without this stop the strip
+    // scan below has d = 0, keeps every equal point, and turns quadratic (all points equal).
+    if (best == 0) return;
     long long d = isqrt(best);
     int t = 0;  // buf[0, t): the strip |x - midx| <= d, in y order
     for (int i = l; i < r; ++i) {
