@@ -40,7 +40,7 @@ export function walkLegend(lang: Lang): { mark: Mark; label: string }[] {
 
 export function overviewCaption(lang: Lang): string {
 	return {
-		en: 'dp[4][5] (LOVE → MOVIE) reads three neighbours, one per last move: the diagonal (keep or replace the last letters), the cell above (delete the last letter of a), the cell to the left (insert the last letter of b). E = E, so the diagonal costs 0: min(2, 4, 3) = 2.',
+		en: 'dp[4][5] (LOVE → MOVIE) reads three neighbors, one per last move: the diagonal (keep or replace the last letters), the cell above (delete the last letter of a), the cell to the left (insert the last letter of b). E = E, so the diagonal costs 0: min(2, 4, 3) = 2.',
 		vi: 'dp[4][5] (LOVE → MOVIE) đọc ba ô kề, mỗi ô ứng với một bước cuối: đường chéo (giữ hoặc thay hai chữ cuối), ô phía trên (xóa chữ cuối của a), ô bên trái (chèn chữ cuối của b). E = E nên đường chéo tốn 0: min(2, 4, 3) = 2.',
 	}[lang];
 }
@@ -60,7 +60,7 @@ export function lcsFigure(lang: Lang): { state: DpTableState; caption: string; l
 	for (const c of path) marks[`${c[0]},${c[1]}`] = 'visited';
 	for (const c of matches) marks[`${c[0]},${c[1]}`] = 'done';
 	const caption = {
-		en: `LCS of ${a} and ${b}: dp[${a.length}][${b.length}] = ${dp[a.length][b.length]}. The walk back moves diagonally on a match (green, the letter joins the LCS) and otherwise towards the larger neighbour (up on a tie). Read backwards: ${s}.`,
+		en: `LCS of ${a} and ${b}: dp[${a.length}][${b.length}] = ${dp[a.length][b.length]}. The walk back moves diagonally on a match (green, the letter joins the LCS) and otherwise towards the larger neighbor (up on a tie). Read backwards: ${s}.`,
 		vi: `LCS của ${a} và ${b}: dp[${a.length}][${b.length}] = ${dp[a.length][b.length]}. Đường đi ngược đi chéo khi hai chữ khớp (xanh lá, chữ đó thuộc LCS), nếu không thì đi về ô lớn hơn (bằng nhau thì đi lên). Đọc ngược lại: ${s}.`,
 	}[lang];
 	return {

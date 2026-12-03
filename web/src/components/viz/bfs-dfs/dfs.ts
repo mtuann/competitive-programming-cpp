@@ -1,5 +1,5 @@
 /**
- * graph-algo definition: iterative DFS of templates/graphs/dfs-iterative.cpp (mark on pop, neighbours pushed in
+ * graph-algo definition: iterative DFS of templates/graphs/dfs-iterative.cpp (mark on pop, neighbors pushed in
  * reverse so the visit order equals the recursive preorder). The stack panel shows the template's `st`.
  * Vertices are printed 1..n like the template (`base: 1`); the generator itself runs on 0..n-1.
  */
@@ -22,10 +22,10 @@ const L = dfsLines;
 export const dfsMessages = {
 	en: {
 		start: 'Start: the stack holds only the source {s}. Nothing is visited yet.',
-		visit: 'Pop {u}: not visited yet, so visit it (it is number {k} in the order). Push its unvisited neighbours {list} in reverse, so the smallest one is on top.',
-		leaf: 'Pop {u}: not visited yet, so visit it (number {k}). It has no unvisited neighbour, so nothing is pushed: the search will back up.',
+		visit: 'Pop {u}: not visited yet, so visit it (it is number {k} in the order). Push its unvisited neighbors {list} in reverse, so the smallest one is on top.',
+		leaf: 'Pop {u}: not visited yet, so visit it (number {k}). It has no unvisited neighbor, so nothing is pushed: the search will back up.',
 		skip: 'Pop {u}: already visited (it was pushed twice, once per edge). Skip this stale entry.',
-		done: 'The stack is empty. The order is {order}; the blue edges form the DFS tree. Unreached vertices stay grey.',
+		done: 'The stack is empty. The order is {order}; the blue edges form the DFS tree. Unreached vertices stay gray.',
 	},
 	vi: {
 		start: 'Bắt đầu: ngăn xếp chỉ có đỉnh nguồn {s}. Chưa đỉnh nào được thăm.',

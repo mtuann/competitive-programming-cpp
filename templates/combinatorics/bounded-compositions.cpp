@@ -1,5 +1,5 @@
 // Template: bounded compositions: count x_0 + x_1 + ... + x_{n-1} = S with lo_i <= x_i <= hi_i (ordered slots, identical units).
-// Signal: "distribute S identical items into n labelled boxes, box i holds between lo_i and hi_i", dice with a target sum,
+// Signal: "distribute S identical items into n labeled boxes, box i holds between lo_i and hi_i", dice with a target sum,
 //         "no run longer than K", gaps that must be positive or short; plain stars and bars overcounts once a cap exists.
 // Assumes: slots 0..n-1 (0-based); every bound is an integer with lo_i <= hi_i; MOD = 1e9+7 is prime;
 //          count_uniform needs a Binom table with max_n >= S - n*lo + n - 1; count_bounds_pie needs n - 1 < MOD;

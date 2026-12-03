@@ -1,5 +1,5 @@
 // Template: open-groups DP - count the ways to split values into groups by the number of groups still open.
-// Signal: split items into groups (teams, segments of a chain) whose cost is max - min of the group; count or optimise
+// Signal: split items into groups (teams, segments of a chain) whose cost is max - min of the group; count or optimize
 //   the total; n <= ~100..2000 and a small bound on the total cost.
 // Assumes: values in a 0-based vector, sorted inside; groups are sets of items (items are distinct even when values are
 //   equal); cost of a group = max - min; ways[c] for every total cost c = 0..X inclusive (X + 1 cells).

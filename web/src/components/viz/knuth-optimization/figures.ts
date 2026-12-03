@@ -61,7 +61,7 @@ export function overview(lang: Lang): { state: DpTableState; caption: string } {
 		{ from: [2, 4], to: [0, 4], label: 'k=2', mark: 'done' },
 	];
 	const caption = {
-		en: `dp[1][5]: the plain DP tries k = 1, 2, 3, 4. Knuth reads opt[1][4] = ${opt[1][4]} and opt[2][5] = ${opt[2][5]} (purple), so the best split lies in [2, 2]: one candidate, dp[1][2] + dp[3][5] + 19 = ${dp[1][2]} + ${dp[3][5]} + 19 = ${dp[1][5]}. Grey: the cells of the skipped splits.`,
+		en: `dp[1][5]: the plain DP tries k = 1, 2, 3, 4. Knuth reads opt[1][4] = ${opt[1][4]} and opt[2][5] = ${opt[2][5]} (purple), so the best split lies in [2, 2]: one candidate, dp[1][2] + dp[3][5] + 19 = ${dp[1][2]} + ${dp[3][5]} + 19 = ${dp[1][5]}. Gray: the cells of the skipped splits.`,
 		vi: `dp[1][5]: QHĐ thường thử k = 1, 2, 3, 4. Knuth đọc opt[1][4] = ${opt[1][4]} và opt[2][5] = ${opt[2][5]} (tím), nên điểm chia tốt nhất nằm trong [2, 2]: chỉ một ứng viên, dp[1][2] + dp[3][5] + 19 = ${dp[1][2]} + ${dp[3][5]} + 19 = ${dp[1][5]}. Xám: các ô của những điểm chia bị bỏ qua.`,
 	}[lang];
 	return { state: { ...head(n), title: `a = [${EXAMPLE.join(', ')}]`, cells, active: [0, n - 1], arrows, muted: lower(n), marks }, caption };

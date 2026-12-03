@@ -9,7 +9,7 @@
 //   2. 1 x 1 wall (0 rooms)
 //   3. one row with walls between floor runs: "..#.#..#" (3 rooms)
 //   4. one column of floor (1 room)
-//   5. diagonal neighbours only: "#." / ".#" (2 rooms: diagonal is not a move)
+//   5. diagonal neighbors only: "#." / ".#" (2 rooms: diagonal is not a move)
 //   6. all walls 3 x 4 (0 rooms)
 //   7. a room that wraps around a wall block (a cycle of floor cells, 1 room)
 //   8. floor cells on all four borders but separated (4 rooms touching the edges)

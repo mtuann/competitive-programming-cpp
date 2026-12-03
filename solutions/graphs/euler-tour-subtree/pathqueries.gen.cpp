@@ -84,7 +84,7 @@ bool edge(int c) {
     return false;
 }
 
-// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier vertex as neighbour.
+// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier vertex as neighbor.
 vector<pair<int, int>> random_tree(int n) {
     vector<int> lab(n);
     iota(lab.begin(), lab.end(), 1);

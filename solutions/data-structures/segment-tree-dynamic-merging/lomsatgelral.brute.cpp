@@ -1,12 +1,12 @@
-// Brute force for CF 600E Lomsat gelral: for every vertex, count the colours of its subtree from scratch. O(n^2).
+// Brute force for CF 600E Lomsat gelral: for every vertex, count the colors of its subtree from scratch. O(n^2).
 #include <iostream>
 #include <vector>
 using namespace std;
 int n;
 vector<vector<int>> adj;
-vector<int> colour, cnt;
+vector<int> color, cnt;
 void collect(int v, int p) {
-    cnt[colour[v]]++;
+    cnt[color[v]]++;
     for (int u : adj[v])
         if (u != p) collect(u, v);
 }
@@ -18,10 +18,10 @@ void parents(int v, int p) {
 }
 int main() {
     cin >> n;
-    colour.assign(n + 1, 0);
+    color.assign(n + 1, 0);
     adj.assign(n + 1, {});
     par.assign(n + 1, 0);
-    for (int v = 1; v <= n; ++v) cin >> colour[v];
+    for (int v = 1; v <= n; ++v) cin >> color[v];
     for (int i = 0; i < n - 1; ++i) {
         int x, y;
         cin >> x >> y;

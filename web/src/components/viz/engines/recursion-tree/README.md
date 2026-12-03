@@ -1,7 +1,7 @@
 # recursion-tree engine
 
 A recursion or search tree that grows step by step, with the call stack beside it and an optional memo
-strip. Colours: running call = amber (`active`), waiting on the stack = blue (`visited`, the current path),
+strip. Colors: running call = amber (`active`), waiting on the stack = blue (`visited`, the current path),
 returned = green (`done`, value as `= v`), pruned = red (`bad`), memo hit = purple (`candidate`),
 not called yet = faded (`muted`).
 
@@ -41,7 +41,7 @@ import { lineFinder } from '~/components/viz/kit/stepper/code';
 import { CallTree, type RecursionTreeState } from '~/components/viz/engines/recursion-tree/recursion-tree';
 
 export const messages: Messages = {
-  en: { enter: 'paths({r}, {c}) calls its neighbours.', ret: 'paths({r}, {c}) = {v}.' },
+  en: { enter: 'paths({r}, {c}) calls its neighbors.', ret: 'paths({r}, {c}) = {v}.' },
   vi: { enter: 'paths({r}, {c}) gọi các ô kề.', ret: 'paths({r}, {c}) = {v}.' },
 };
 export function* paths(R: number, C: number, code: string): Generator<Step<RecursionTreeState>> {

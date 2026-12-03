@@ -1,6 +1,6 @@
 /**
  * Model of the recursion-backtracking page: the n-queens search of the motivating problem
- * (CSES 1624 Chessboard and Queens, generalised to n x n), written like the solution's place(r),
+ * (CSES 1624 Chessboard and Queens, generalized to n x n), written like the solution's place(r),
  * plus the small searches the page quotes (subsets with a prune, permutations with repeated values,
  * combinations). Every number the page prints is computed here and asserted in figures.test.ts.
  */

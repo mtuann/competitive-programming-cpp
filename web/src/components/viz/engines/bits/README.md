@@ -22,7 +22,7 @@ interface BitRow {
   label: string; value: number;         // negative values are drawn in two's complement
   note?: string | number;               // right of the bits; default the decimal value, '' hides it
   mark?: Mark;                          // label + note (e.g. 'active' for the current mask)
-  setMark?: Mark | null;                // colour of the 1 bits (default 'visited'; 'done' if result)
+  setMark?: Mark | null;                // color of the 1 bits (default 'visited'; 'done' if result)
   bitMarks?: Record<bit, Mark | null>;  // per-bit overrides (e.g. the lowbit 'active', cleared bits 'bad')
   result?: boolean; muted?: boolean; cells?: (string | number)[]; cellMarks?: (Mark | undefined)[];
 }
@@ -63,7 +63,7 @@ export function* gray(width: number, code: string): Generator<Step<BitsState>> {
 
 - Do keep `width` ≤ 6 for teaching (≤ 10 shows the 2^i row; 16 is the hard cap for readability).
 - Do show the operands and the result as separate rows; mark the result row with `result: true`.
-- Do mark the one bit the step is about (`bitMarks`) and leave the others in the default colours.
+- Do mark the one bit the step is about (`bitMarks`) and leave the others in the default colors.
 - Do use `colMarks: { [bit]: 'range' }` for "the bit this layer handles" (SOS DP, bit-by-bit DP).
 - Don't set `width` smaller than the highest set bit of any row: bits above `width` are not drawn.
 - Don't put more than ~10 rows in one step (SOS on n = 3 is the readable maximum: 8 rows).

@@ -1,7 +1,7 @@
 /**
  * Static figures and tables of the binary-search page (EN and VI), computed from the same model as the visualizer
  * (`search` in binary-search.ts), so every number in a figure or a trace table is computed, never typed by hand.
- * Colours follow viz/GUIDE.md: the unknown part (l, r] is `range`, `mid` is `active`, the discarded halves are `muted`,
+ * Colors follow viz/GUIDE.md: the unknown part (l, r] is `range`, `mid` is `active`, the discarded halves are `muted`,
  * the returned index is `done`. The visualizer draws its array with `stripOf` too.
  */
 import type { Mark } from '../kit/marks';

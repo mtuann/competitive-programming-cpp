@@ -134,7 +134,7 @@ def host_2020_statements(page: str) -> dict[str, str]:
 
 def host_2026_editorials(page: str) -> dict[str, str]:
     """task slug -> official editorial on the 2026 host site. The page has one section per task, each starting with
-    '<slug> (<name>)' and holding links labelled 'Official English', 'Test data ...' and 'Editorial'."""
+    '<slug> (<name>)' and holding links labeled 'Official English', 'Test data ...' and 'Editorial'."""
     body = re.sub(r"<script.*?</script>|<style.*?</style>", "", page, flags=re.S)
     body = re.sub(r'<a [^>]*href="([^"]*)"[^>]*>', r" [[\1]] ", body)
     body = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body)))

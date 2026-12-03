@@ -11,7 +11,7 @@
 //   1. the statement sample (answers 5, 2, 2)
 //   2. V = 1: every query has u = v
 //   3. a path 1-2-...-6: reverse a prefix, a suffix and the whole path, query after each
-//   4. a star: reversals through the centre (two vertices swap, the centre stays)
+//   4. a star: reversals through the center (two vertices swap, the center stays)
 //   5. reversing the same path twice restores it; reversing (u, v) equals reversing (v, u)
 //   6. weights 10^9 and 1, u = v reversals (no change)
 #include <algorithm>

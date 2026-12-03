@@ -22,7 +22,7 @@ const T = {
 		counterTitle: 'earliest start first: [0,10) blocks the rest',
 		rulePick: 'the rule takes it, and it blocks the rest',
 		optimum: 'an optimal choice',
-		gapsTitle: 'sorted; gap to the left neighbour below',
+		gapsTitle: 'sorted; gap to the left neighbor below',
 		smallest: 'smallest gap: an adjacent pair',
 	},
 	vi: {
@@ -175,7 +175,7 @@ export function counterFigure(lang: Lang) {
 	};
 }
 
-/** Sorted values with the gap to the left neighbour; the smallest gap is marked. */
+/** Sorted values with the gap to the left neighbor; the smallest gap is marked. */
 export function gaps(lang: Lang, a = [9, 2, 14, 5, 11, 4]) {
 	const s = [...a].sort((x, y) => x - y);
 	const d = s.map((v, i) => (i === 0 ? undefined : v - s[i - 1]));

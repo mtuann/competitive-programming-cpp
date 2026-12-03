@@ -1,6 +1,6 @@
 // Template: Chinese remainder / congruence merge (general moduli) and one linear congruence
 // Signal: several conditions x ≡ a_i (mod m_i) must hold at once (moduli may share factors), or solve a·x ≡ b (mod m).
-// Assumes: every modulus m >= 1; residues are any long long (normalised into [0, m) inside);
+// Assumes: every modulus m >= 1; residues are any long long (normalized into [0, m) inside);
 //   the merged modulus lcm(m_1, ..., m_k) must fit in long long (< 2^63 ≈ 9.2e18); products inside the
 //   merge use __int128. No arrays or ranges: the system is a vector of (a, m) pairs in any order.
 // Exposes: ext_gcd(a, b, x, y), merge_congruence(a1, m1, a2, m2), crt_system(equations),

@@ -3,7 +3,7 @@
 // Source URL: https://cses.fi/problemset/task/1726
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/movingrobots/
 // Idea: for one robot, a distribution DP over the 64 cells: each step moves the mass of a cell equally to its
-//       2, 3 or 4 neighbours. The robots move independently, so P(cell c empty) = product over robots r of
+//       2, 3 or 4 neighbors. The robots move independently, so P(cell c empty) = product over robots r of
 //       (1 - p_r(c)); by linearity E[empty cells] = sum over c of that product.
 //       O(64 * k * 4) per robot, O(64^2 k) in total; printed with 6 decimals.
 

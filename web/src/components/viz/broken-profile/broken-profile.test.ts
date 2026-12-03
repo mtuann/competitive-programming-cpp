@@ -201,9 +201,9 @@ describe('broken profile model', () => {
 	});
 
 	it('Going Deeper variants: obstacles and 1 × 1 tiles agree with backtracking', () => {
-		const centre = new Set(['1,1']);
-		expect(countGeneral(3, 3, { blocked: centre })).toBe(2);
-		expect(bruteGeneral(3, 3, centre, false)).toBe(2);
+		const center = new Set(['1,1']);
+		expect(countGeneral(3, 3, { blocked: center })).toBe(2);
+		expect(bruteGeneral(3, 3, center, false)).toBe(2);
 		expect(countGeneral(3, 3, { blocked: new Set(['0,0']) })).toBe(4);
 		expect(countGeneral(2, 2, { mono: true })).toBe(7);
 		expect(countGeneral(2, 3, { mono: true })).toBe(22);

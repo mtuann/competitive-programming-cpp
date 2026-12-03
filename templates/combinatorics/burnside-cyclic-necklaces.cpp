@@ -2,7 +2,7 @@
 // Signal: "two configurations are the same if one can be rotated (or flipped) into the other",
 //         necklace, bracelet, ring, grid up to rotation; count the distinct ones modulo a prime.
 // Assumes: positions 0..n-1 (0-based); a symmetry is a permutation p of 0..n-1 (position i goes to p[i]);
-//          rotation by r sends i to (i + r) mod n; colours are anonymous (any of m per position);
+//          rotation by r sends i to (i + r) mod n; colors are anonymous (any of m per position);
 //          MOD = 1e9+7 is prime and the group size (n, or 2n for bracelets) is not a multiple of MOD.
 // Exposes: cycle_count(p)                  number of cycles of a permutation
 //          burnside_orbits(group, m)       (1/|G|) * sum over g of m^cycles(g), for a group listed explicitly
@@ -51,7 +51,7 @@ int cycle_count(const vector<int>& p) {
 long long burnside_orbits(const vector<vector<int>>& group, long long m) {
     long long sum = 0;
     for (const vector<int>& g : group) {
-        int c = cycle_count(g);                         // a fixed colouring is constant on each cycle
+        int c = cycle_count(g);                         // a fixed coloring is constant on each cycle
         sum = (sum + mod_pow(m, c)) % MOD;              // fix(g) = m^c
     }
     return sum * mod_inv((long long)group.size()) % MOD;   // average over the group

@@ -4,7 +4,7 @@
 // Assumes: the subproblem size is floor(n * num / den) with num < den (n / b is num = 1, den = b);
 //          T(n) = 1 for n <= 1. Sizes up to about 2^60 / num.
 // Exposes:
-//   Recurrence{a, num, den, f}.T(n)     exact value of the recurrence (long double), memoised:
+//   Recurrence{a, num, den, f}.T(n)     exact value of the recurrence (long double), memoized:
 //                                       only O(log n) distinct sizes appear, so it is instant
 //   growth_ratio(rec, g, n)             T(n) / g(n); it settles to a constant exactly when T = Theta(g)
 //   merge_sort_moves(v, buf, l, r)      a real merge sort that counts element moves (one per level per

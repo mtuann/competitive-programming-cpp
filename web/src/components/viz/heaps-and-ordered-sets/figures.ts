@@ -77,7 +77,7 @@ export function trafficLazyHeap(x: number, lights: number[]) {
 }
 
 const T = {
-	en: { lights: 'set lights (sorted positions)', before: 'multiset gaps before', after: 'multiset gaps after', street: 'the street after all lights (0 and x are the ends)', p: 'p', a: 'prev', b: 'upper_bound', new: 'new light', nb: 'neighbours a, b', erased: 'erased: ONE copy of b − a', added: 'inserted: p − a and b − p', max: 'answer: the largest gap (*rbegin())' },
+	en: { lights: 'set lights (sorted positions)', before: 'multiset gaps before', after: 'multiset gaps after', street: 'the street after all lights (0 and x are the ends)', p: 'p', a: 'prev', b: 'upper_bound', new: 'new light', nb: 'neighbors a, b', erased: 'erased: ONE copy of b − a', added: 'inserted: p − a and b − p', max: 'answer: the largest gap (*rbegin())' },
 	vi: { lights: 'set lights (vị trí đã sắp xếp)', before: 'multiset gaps trước', after: 'multiset gaps sau', street: 'con đường sau mọi đèn (0 và x là hai đầu)', p: 'p', a: 'prev', b: 'upper_bound', new: 'đèn mới', nb: 'hai hàng xóm a, b', erased: 'bị xóa: MỘT bản của b − a', added: 'được thêm: p − a và b − p', max: 'đáp án: khoảng lớn nhất (*rbegin())' },
 } as const;
 
@@ -90,7 +90,7 @@ export function overview(lang: Lang) {
 	return { strip: { values: pos, brackets, title: T[lang].street, indexBase: null }, best };
 }
 
-/** One figure per light: the set with the neighbours, the multiset before (erased copy) and after (new gaps, max). */
+/** One figure per light: the set with the neighbors, the multiset before (erased copy) and after (new gaps, max). */
 export function lightFigure(lang: Lang, k: number) {
 	const s = trafficLights(TL_EXAMPLE.x, TL_EXAMPLE.lights)[k];
 	const t = T[lang];

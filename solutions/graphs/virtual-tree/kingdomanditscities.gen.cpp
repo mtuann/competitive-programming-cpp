@@ -9,7 +9,7 @@
 // Edge cases:
 //   1-2. the statement samples
 //   3. n = 1 (answer 0)
-//   4. a star: leaves only (capture the centre), centre plus leaves (-1)
+//   4. a star: leaves only (capture the center), center plus leaves (-1)
 //   5. a path with important cities at distance 2, 3 and 1
 //   6. a deep binary tree where an important LCA and a non-important LCA both appear
 //   7. the topic page's worked example (14 vertices): keys 13 6 2 14 8 (answer 3), 2 6 8 11 13 14 (3), the same

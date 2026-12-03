@@ -58,7 +58,7 @@ export interface PathCoverResult {
 	reroutes: number;
 }
 
-/** The template's algorithm, steps labelled 1..n. */
+/** The template's algorithm, steps labeled 1..n. */
 export function* pathCoverSteps(g: GraphInput): Generator<GAStep> {
 	const n = g.n;
 	const adj: { to: number; id: number }[][] = Array.from({ length: n }, () => []);

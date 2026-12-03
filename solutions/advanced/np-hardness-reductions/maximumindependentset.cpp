@@ -4,7 +4,7 @@
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/np-hardness-reductions/maximumindependentset/
 //
 // NP-hard in general, so no polynomial algorithm is expected; n <= 40 allows an exponential one. Branch on a
-// vertex v: either v is in the set (delete v and its neighbours) or not (delete v). Vertices of degree <= 1
+// vertex v: either v is in the set (delete v and its neighbors) or not (delete v). Vertices of degree <= 1
 // are taken without branching (some maximum set contains them), and a branch stops when even taking every
 // remaining vertex cannot beat the best set found. Branching on a vertex of degree >= 3 gives
 // T(n) <= T(n-1) + T(n-4), about 1.381^n = 4e5 leaves for n = 40. Vertices are 0-based as in the statement.

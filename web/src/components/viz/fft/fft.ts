@@ -340,7 +340,7 @@ export function* run(aIn: number[], bIn: number[], code: string): Generator<Step
 export const messages: Messages = {
 	en: {
 		pad: 'Multiply A(x) = {pa} by B(x) = {pb}. The product has {la} + {lb} − 1 = {result_size} coefficients, so pad both arrays with zeros to n = {n} (a power of two). Small prime here: MOD = {MOD}.',
-		'bitrev.start': 'Transform {name}. Step 1: reorder by bit reversal, so the butterflies can work on neighbouring blocks in place. Index i goes to the index whose {bits}-bit binary is reversed.',
+		'bitrev.start': 'Transform {name}. Step 1: reorder by bit reversal, so the butterflies can work on neighboring blocks in place. Index i goes to the index whose {bits}-bit binary is reversed.',
 		'bitrev.swap': 'Swap positions {i} and {j}: {bi} reversed is {bj}.',
 		'bitrev.fast': 'Transform {name}: same algorithm. Bit-reversal ({swaps} swaps) first.',
 		'stage.start': 'Stage len = {len}: {blocks} block(s) of {len}. Root of unity wlen = g^((MOD−1)/len) = {g}^{exp} = {wlen} (wlen^{len} ≡ 1).',

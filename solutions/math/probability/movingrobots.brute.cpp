@@ -1,5 +1,5 @@
 // Brute force for CSES 1726 Moving Robots: for each robot, enumerate every walk of k steps (each step picks one
-// of the 2..4 neighbours with probability 1 / degree) and add the walk's probability to its end cell; then
+// of the 2..4 neighbors with probability 1 / degree) and add the walk's probability to its end cell; then
 // P(cell empty) = product over robots of (1 - p_r(cell)), summed over the cells. At most 4^k walks per robot,
 // fine for k <= 6.
 #include <functional>

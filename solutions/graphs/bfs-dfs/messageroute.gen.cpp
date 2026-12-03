@@ -12,7 +12,7 @@
 //   4. a path 1 - 2 - ... - 8 in reverse input order (the answer is the whole path)
 //   5. two shortest routes of equal length (1-2-4 and 1-3-4): any one is accepted
 //   6. node n is connected to everything except the component of node 1 (IMPOSSIBLE)
-//   7. a star centred at 1 (answer 2 computers)
+//   7. a star centered at 1 (answer 2 computers)
 //   8. 1-2, 1-3, 2-5, 3-4, 4-5: a queue reaches 5 from 2 (3 computers); a stack expands 3 first and
 //      reaches 5 through 3 - 4 (4 computers)
 #include <algorithm>

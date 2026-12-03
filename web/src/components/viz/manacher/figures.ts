@@ -11,13 +11,13 @@ import { EXAMPLE, manacher, manacherDemo } from './demo';
 const T = {
 	en: {
 		s: 'string s',
-		box: 'palindrome s[0, 6], centre c = 3',
+		box: 'palindrome s[0, 6], center c = 3',
 		atJ: 'pal. at j = 1',
 		atI: 'its mirror at i = 5',
 		lBox: 'a known palindrome [l, r]',
 		lJ: 'palindrome around the mirror j',
 		lI: 'the same letters reflected around i',
-		ceBox: 'box [1, 9] (centre 5)',
+		ceBox: 'box [1, 9] (center 5)',
 		ceJ: 'd1[3] = 4: s[0, 6]',
 		ceI: 'copied without the min: s[4, 10]',
 		lCe: 's[0] = a would have to equal s[10] = b',
@@ -127,7 +127,7 @@ export function exampleSteps() {
 export function scale() {
 	const rows = [1e3, 1e4, 1e5, 1e6].map((n) => ({
 		n,
-		// expanding around all 2n - 1 centres of a^n: exactly n(n - 1)/2 comparisons (all succeed)
+		// expanding around all 2n - 1 centers of a^n: exactly n(n - 1)/2 comparisons (all succeed)
 		brute: (n * (n - 1)) / 2,
 		// Manacher: at most 2n comparisons per pass, two passes
 		manacher: 4 * n,
@@ -136,7 +136,7 @@ export function scale() {
 	return { rows, memory: N + 4 * N + 4 * N, expandAll: bruteCountAll };
 }
 
-/** Exact number of character comparisons of "expand around every centre" (successes + one failure per centre). */
+/** Exact number of character comparisons of "expand around every center" (successes + one failure per center). */
 export function bruteCountAll(s: string) {
 	const n = s.length;
 	let c = 0;

@@ -11,7 +11,7 @@
 //   4. B divides A, and A divides B: 48 12, 12 48
 //   5. coprime consecutive Fibonacci numbers 55 34, 34 55 (longest run for their size)
 //   6. A < B and A > B with gcd > 1: 18 30, 30 18
-//   7. coprime neighbours 999 1000 and 1000 999 (values near 1e9 are in max mode only)
+//   7. coprime neighbors 999 1000 and 1000 999 (values near 1e9 are in max mode only)
 #include <cstdlib>
 #include <iostream>
 #include <random>

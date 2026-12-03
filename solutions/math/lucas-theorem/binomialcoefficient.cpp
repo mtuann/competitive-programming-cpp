@@ -4,7 +4,7 @@
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/binomialcoefficient/
 // Limits: T <= 2 * 10^5 cases, one modulus 1 <= m <= 10^6 for all of them, 0 <= k <= n <= 10^18. TL 10 s.
 // Idea: split m into prime powers p^e; modulo p^e write n! = p^v(n) f(n) with f(n) computed digit by digit
-//       in base p from a table of size p^e (the generalisation of Lucas), then join the residues by CRT.
+//       in base p from a table of size p^e (the generalization of Lucas), then join the residues by CRT.
 
 #include <iostream>
 #include <vector>

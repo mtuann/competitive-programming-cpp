@@ -22,7 +22,7 @@ using namespace std;
 
 struct Kuhn {
     int nl, nr;
-    vector<vector<int>> adj;           // adj[u] = right neighbours of left u
+    vector<vector<int>> adj;           // adj[u] = right neighbors of left u
     vector<int> match_l, match_r, seen;
     int stamp = 0;
 

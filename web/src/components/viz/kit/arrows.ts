@@ -5,10 +5,10 @@
  */
 import { markStroke, type Mark } from './marks';
 
-/** A marker colour: a mark, or `none` for an unmarked edge (the plain edge colour). */
+/** A marker color: a mark, or `none` for an unmarked edge (the plain edge color). */
 export type ArrowKey = Mark | 'none';
 
-/** Every marker colour, in the order ArrowMarkers draws them by default. */
+/** Every marker color, in the order ArrowMarkers draws them by default. */
 export const ARROW_KEYS = Object.keys(markStroke) as ArrowKey[];
 
 /**

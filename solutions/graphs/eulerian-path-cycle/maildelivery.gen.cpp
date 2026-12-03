@@ -12,8 +12,8 @@
 //   2. the triangle 1 - 2 - 3
 //   3. crossroad 1 isolated, a triangle 2 - 3 - 4 (every degree even, but the route must start at 1: IMPOSSIBLE)
 //   4. two separate triangles 1-2-3 and 4-5-6 (every degree even, disconnected: IMPOSSIBLE)
-//   5. a bowtie centred at 1: triangles 1-2-3 and 1-4-5
-//   6. a bowtie centred at 3 (crossroad 1 is not the centre)
+//   5. a bowtie centered at 1: triangles 1-2-3 and 1-4-5
+//   6. a bowtie centered at 3 (crossroad 1 is not the center)
 //   7. the complete graph on 5 crossroads (every degree 4)
 //   8. a path 1 - 2 - 3 (two odd degrees: an Eulerian path but no cycle: IMPOSSIBLE)
 //   9. the page's worked example (6 crossroads, 9 streets; Hierholzer splices a second cycle)

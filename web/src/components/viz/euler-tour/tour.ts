@@ -1,7 +1,7 @@
 /**
  * tree-ops definition: the Euler tour (DFS entry order) of templates/graphs/euler-tour-subtree.cpp, then a
  * subtree sum, a point update and the same subtree sum again. The DFS is the template's explicit-stack loop;
- * neighbours are read in increasing id order (an adjacency list built from sorted edges, as in the template's
+ * neighbors are read in increasing id order (an adjacency list built from sorted edges, as in the template's
  * sample test). The template's vertices are 1..n, so the definition sets `base: 1`: the generator works on the
  * engine's 0-based ids and prints every vertex as id + 1. Entry times are 1..n (tin of the root = 1) and the
  * subtree of u is the inclusive interval [tin[u], tout[u]]. The value of vertex v is the v-th digit of pi.
@@ -32,8 +32,8 @@ export const valueOf = (v: number) => PI_DIGITS[v - 1];
 export const tourMessages = {
 	en: {
 		start: 'Start at the root {r}: tin[{r}] = 1, order[1] = {r}. The stack holds the path from the root to the current vertex.',
-		enter: 'From {u}, the next unread neighbour {v} is a child: enter it, tin[{v}] = {t}, order[{t}] = {v}, push {v}.',
-		leave: '{u} has no unread neighbour left: its subtree got the times {a}..{b}, so tout[{u}] = {b}. Subtree of {u} = positions [{a}, {b}], {size} vertices.',
+		enter: 'From {u}, the next unread neighbor {v} is a child: enter it, tin[{v}] = {t}, order[{t}] = {v}, push {v}.',
+		leave: '{u} has no unread neighbor left: its subtree got the times {a}..{b}, so tout[{u}] = {b}. Subtree of {u} = positions [{a}, {b}], {size} vertices.',
 		fill: 'The tour is complete. Each value goes to position tin[v] of the Fenwick tree: flat = {flat}.',
 		query: 'subtree_sum({s}) = sum of flat[{a}..{b}] = {sum}: the vertices {list}, one interval.',
 		update: 'point_set({w}, {x}): value[{w}] goes from {old} to {x}, so delta = {d} is added at the single position tin[{w}] = {p}.',

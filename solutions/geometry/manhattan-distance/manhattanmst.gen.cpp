@@ -11,7 +11,7 @@
 //   2. the official sample (contains a duplicate point)
 //   3. N = 5 copies of one point: total 0
 //   4. the four corners of the box: total 3e9 overflows int (one edge, 1e9, still fits)
-//   5. a horizontal line in shuffled order (the nearest neighbour lies on an octant border, angle 0)
+//   5. a horizontal line in shuffled order (the nearest neighbor lies on an octant border, angle 0)
 //   6. a vertical line in shuffled order (angle 90)
 //   7. the 45-degree diagonal in shuffled order (angle 45, the border between two octants)
 //   8. a 4 x 4 grid with step 1 (all ties)

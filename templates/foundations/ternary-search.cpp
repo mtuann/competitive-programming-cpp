@@ -6,7 +6,7 @@
 //   ternary_min(lo, hi, f)        integer x in [lo, hi] with the smallest f(x); about 2 log_{3/2}(hi - lo) calls
 //   slope_min(lo, hi, f)          the same answer (the leftmost minimum) by a binary search on f(x) <= f(x + 1);
 //                                 about 2 log2(hi - lo) calls
-//   ternary_min_real(lo, hi, f)   real x minimising f on [lo, hi], fixed number of iterations
+//   ternary_min_real(lo, hi, f)   real x minimizing f on [lo, hi], fixed number of iterations
 //   golden_min_real(lo, hi, f)    the same with one new call of f per iteration (golden-section search)
 // For a maximum, pass the negated function (or flip every comparison).
 // Main trap: f is not unimodal, or the loop makes no progress (see the page).

@@ -25,7 +25,7 @@ using namespace std;
 // BFS from root: order[0] = root and every vertex appears after its parent.
 vector<int> bfs_order(const vector<vector<int>> &adj, int root, vector<int> &parent) {
     int n = (int)adj.size() - 1;  // vertices 1..n
-    parent.assign(n + 1, 0);      // 0 = no parent; 0 is never a neighbour
+    parent.assign(n + 1, 0);      // 0 = no parent; 0 is never a neighbor
     vector<int> order = {root};
     for (int i = 0; i < (int)order.size(); ++i) {
         int u = order[i];

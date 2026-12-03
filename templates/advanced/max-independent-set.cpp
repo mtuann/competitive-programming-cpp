@@ -1,7 +1,7 @@
 // Template: exact maximum independent set by branching, and the classic reductions around it
 // Signal: an NP-hard graph problem with n <= 40..60: independent set, clique (complement graph), vertex cover
 //         (complement set), or a problem that reduces to one of them (3-SAT -> independent set below).
-// Assumes: vertices 0..n-1 with n <= 64; adj[v] is the bitmask of v's neighbours (simple undirected graph:
+// Assumes: vertices 0..n-1 with n <= 64; adj[v] is the bitmask of v's neighbors (simple undirected graph:
 //          adj[v] never contains v, and u in adj[v] iff v in adj[u]).
 // Exposes:
 //   max_independent_set(adj)   bitmask of a maximum independent set
@@ -11,7 +11,7 @@
 //                              the formula is satisfiable iff the graph has an independent set of size m
 // Complexity: O(1.381^n * n^2) worst case for the branching (T(n) <= T(n-1) + T(n-4) once every vertex has
 //             degree >= 2 and we branch on degree >= 3); far less with the bound on random graphs. O(n) memory.
-// Main trap: the degree <= 1 rule takes v and deletes its neighbour; deleting v instead loses optimality.
+// Main trap: the degree <= 1 rule takes v and deletes its neighbor; deleting v instead loses optimality.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/np-hardness-reductions/
 
@@ -53,7 +53,7 @@ struct MisSolver {
             int u = __builtin_ctzll(c), d = __builtin_popcountll(adj[u] & cand);
             if (d > deg) v = u, deg = d;
         }
-        rec(cand & ~(adj[v] | 1ULL << v), chosen | 1ULL << v);   // take v: drop its neighbours
+        rec(cand & ~(adj[v] | 1ULL << v), chosen | 1ULL << v);   // take v: drop its neighbors
         rec(cand & ~(1ULL << v), chosen);                         // skip v
     }
 };

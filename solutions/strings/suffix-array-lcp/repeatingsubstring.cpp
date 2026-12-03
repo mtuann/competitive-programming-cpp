@@ -3,7 +3,7 @@
 // Source URL: https://cses.fi/problemset/task/2106
 // Topic: suffix array, LCP
 // Idea: a substring occurs twice exactly when it is a common prefix of two suffixes, and the
-// longest common prefix of two suffixes is reached by two neighbours in sorted order. Build the
+// longest common prefix of two suffixes is reached by two neighbors in sorted order. Build the
 // suffix array by prefix doubling (O(n log n)), the LCP array by Kasai (O(n)), and print the
 // prefix of length max(lcp) of a suffix where it is reached; -1 when max(lcp) = 0.
 // Same functions as templates/strings/suffix-array.cpp.

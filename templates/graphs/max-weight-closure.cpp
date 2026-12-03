@@ -1,6 +1,6 @@
 // Template: min-cut modeling: maximum-weight closure (project selection) with Dinic, and reading the cut
 // Signal: choose a subset of items with weights (profits > 0, costs < 0) under rules "taking i forces taking j";
-//   maximise the total weight. More generally: every s-t min cut model (two sides = two choices per item).
+//   maximize the total weight. More generally: every s-t min cut model (two sides = two choices per item).
 // Assumes: items 1..n with weight w[i] (w[0] unused); s = 0 and t = n + 1, so Dinic has n + 2 vertices;
 //   a rule "i needs j" is an edge i -> j of capacity INF, where INF exceeds the sum of all positive weights.
 // Exposes: Dinic (add_edge, max_flow, min_cut_side), max_weight_closure(w, needs) -> {best, chosen}.
@@ -99,7 +99,7 @@ struct Dinic {
     }
 };
 
-// Maximum-weight closure: choose C subset of {1..n} with "i in C and (i, j) in needs => j in C", maximising
+// Maximum-weight closure: choose C subset of {1..n} with "i in C and (i, j) in needs => j in C", maximizing
 // sum of w[i] over C. Returns the best total and chosen[i] (true = i in C). Value = (sum of positive w) - min cut.
 pair<long long, vector<bool>> max_weight_closure(const vector<long long>& w, const vector<pair<int, int>>& needs) {
     int n = (int)w.size() - 1, s = 0, t = n + 1;

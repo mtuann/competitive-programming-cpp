@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Arrow-head `<marker>`s, one per mark colour, for one SVG. Put it inside the SVG (it renders `<defs>`)
+	 * Arrow-head `<marker>`s, one per mark color, for one SVG. Put it inside the SVG (it renders `<defs>`)
 	 * and point paths at it with `marker-end={arrowUrl(uid, mark, prefix)}` from kit/arrows.ts.
 	 * `uid` = `$props.id()` of the drawing component, so ids are unique per instance and hydration-safe.
 	 */
@@ -11,7 +11,7 @@
 		uid: string;
 		/** Id prefix (default 'cpv-head'); use the same one in `arrowUrl`. */
 		prefix?: string;
-		/** Which colours to define (default: every mark plus `none`). */
+		/** Which colors to define (default: every mark plus `none`). */
 		marks?: readonly ArrowKey[];
 		/** Head length and width in drawing units (default 10). */
 		size?: number;

@@ -14,7 +14,7 @@
 			algo: 'Algorithm',
 			smawk: 'SMAWK',
 			dnc: 'Divide and conquer',
-			note: 'Row i, column j holds A[i][j]. Green = row minimum found; grey = rows or columns outside the current subproblem.',
+			note: 'Row i, column j holds A[i][j]. Green = row minimum found; gray = rows or columns outside the current subproblem.',
 		},
 		vi: {
 			input: 'x (nhà, đã sắp) | y (cửa hàng, đã sắp) | c (giá): A[i][j] = (x[i] − y[j])² + c[j]',

@@ -31,7 +31,7 @@
 
 	interface Props {
 		nodes: TreeNode[];
-		/** Non-tree edges drawn as dashed curves with an arrow head in the mark's colour (suffix / failure links). */
+		/** Non-tree edges drawn as dashed curves with an arrow head in the mark's color (suffix / failure links). */
 		extraEdges?: ExtraEdge[];
 		title?: string;
 		/** Node box width; grows automatically with the longest label. */
@@ -41,7 +41,7 @@
 		 * (DSU forests, parent pointers). Default: plain lines.
 		 */
 		directed?: boolean | 'down' | 'up';
-		/** Horizontal gap between neighbouring slots (default 10). */
+		/** Horizontal gap between neighboring slots (default 10). */
 		slotGap?: number;
 		/** Vertical distance between levels (default 74). */
 		levelHeight?: number;
@@ -68,8 +68,8 @@
 	const badgeH = $derived(nodes.some((n) => n.badge) ? 14 : 0);
 	const sized = $derived(nodes.some((n) => n.width !== undefined));
 	const wOf = (n: TreeNode | undefined) => n?.width ?? NW;
-	/** Centre x and depth per node, from the slot layout (equal widths) or the sized one. */
-	const centres = $derived.by(() => {
+	/** Center x and depth per node, from the slot layout (equal widths) or the sized one. */
+	const centers = $derived.by(() => {
 		const out = new Map<string | number, { x: number; depth: number }>();
 		if (sized) {
 			for (const [id, p] of layoutTreeSized(nodes, wOf, slotGap)) out.set(id, { x: 1 + p.x, depth: p.depth });
@@ -79,11 +79,11 @@
 		return out;
 	});
 	const byId = $derived(new Map(nodes.map((n) => [n.id, n])));
-	const depth = $derived(Math.max(0, ...[...centres.values()].map((p) => p.depth)));
-	const width = $derived(Math.max(NW + 2, ...[...centres.entries()].map(([id, p]) => p.x + wOf(byId.get(id)) / 2 + 1)));
+	const depth = $derived(Math.max(0, ...[...centers.values()].map((p) => p.depth)));
+	const width = $derived(Math.max(NW + 2, ...[...centers.entries()].map(([id, p]) => p.x + wOf(byId.get(id)) / 2 + 1)));
 	const height = $derived(titleH + badgeH + depth * levelHeight + NH + 4);
-	const px = (id: string | number) => centres.get(id)?.x ?? 1 + NW / 2;
-	const py = (id: string | number) => titleH + badgeH + 1 + (centres.get(id)?.depth ?? 0) * levelHeight;
+	const px = (id: string | number) => centers.get(id)?.x ?? 1 + NW / 2;
+	const py = (id: string | number) => titleH + badgeH + 1 + (centers.get(id)?.depth ?? 0) * levelHeight;
 	const svgStyle = $derived(`max-width:${width}px${minScale ? `;min-width:${Math.ceil(width * minScale)}px` : ''}`);
 	const hasParent = (n: TreeNode) => n.parent !== undefined && n.parent !== null && byId.has(n.parent);
 

@@ -3,7 +3,7 @@
 // Source URL: https://vn.spoj.com/problems/VODIVIDE/
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/prefix-constraints/vodivide/
 // Statement (checked 2026-12-02): n coins (n even, n <= 5000, 1 <= a_i, b_i <= 400000); in each of n / 2
-// turns Son puts two coins on the table, Vinh takes the one with the larger a, Son the other. Maximise the
+// turns Son puts two coins on the table, Vinh takes the one with the larger a, Son the other. Maximize the
 // total b that Son gets; print it and the n / 2 pairs in turn order (any optimal plan). This prints each pair
 // as (Son's coin, Vinh's coin), coins numbered 1..n.
 // Idea: sort by a, choose Vinh's coins as a minimum-b subset with at most floor(p / 2) of them among the

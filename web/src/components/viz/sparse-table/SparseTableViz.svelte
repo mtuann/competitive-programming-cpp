@@ -8,7 +8,7 @@
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
-		en: { a: 'Array a (1–10 integers in -99..99)', q: 'Queries l r, 1-based inclusive (up to 4, separated by ;)', err: 'Enter 1–10 integers, and up to 4 queries "l r" with 1 ≤ l ≤ r ≤ n.', note: 'Rows: k (block length 2^k); columns: start index i, 1-based like a[1..n]. Grey cells do not exist: the block would end past n.' },
+		en: { a: 'Array a (1–10 integers in -99..99)', q: 'Queries l r, 1-based inclusive (up to 4, separated by ;)', err: 'Enter 1–10 integers, and up to 4 queries "l r" with 1 ≤ l ≤ r ≤ n.', note: 'Rows: k (block length 2^k); columns: start index i, 1-based like a[1..n]. Gray cells do not exist: the block would end past n.' },
 		vi: { a: 'Mảng a (1–10 số nguyên trong -99..99)', q: 'Truy vấn l r, đánh số từ 1, đoạn đóng (tối đa 4, cách nhau bởi ;)', err: 'Nhập 1–10 số nguyên, và tối đa 4 truy vấn "l r" với 1 ≤ l ≤ r ≤ n.', note: 'Hàng: k (khối độ dài 2^k); cột: chỉ số bắt đầu i, đánh số từ 1 như a[1..n]. Ô xám không tồn tại: khối sẽ vượt quá n.' },
 	};
 	const text = $derived(T[lang]);

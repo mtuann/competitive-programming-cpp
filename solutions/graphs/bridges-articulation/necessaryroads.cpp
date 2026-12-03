@@ -19,7 +19,7 @@ int main() {
 
     int n, m;
     cin >> n >> m;
-    vector<vector<pair<int, int>>> adj(n + 1);  // {neighbour, road id}
+    vector<vector<pair<int, int>>> adj(n + 1);  // {neighbor, road id}
     for (int id = 0; id < m; ++id) {
         int a, b;
         cin >> a >> b;

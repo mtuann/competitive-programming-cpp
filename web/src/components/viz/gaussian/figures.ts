@@ -92,6 +92,6 @@ export function overviewLegend(lang: Lang): { mark: Mark; label: string }[] {
 export function mulModCount(n: number, m: number): number {
 	let total = 0;
 	const r = Math.min(n, m);
-	for (let col = 0; col < r; col++) total += (m + 1 - col) /* normalise */ + (n - 1) * (m + 1 - col) /* eliminate */;
+	for (let col = 0; col < r; col++) total += (m + 1 - col) /* normalize */ + (n - 1) * (m + 1 - col) /* eliminate */;
 	return total;
 }

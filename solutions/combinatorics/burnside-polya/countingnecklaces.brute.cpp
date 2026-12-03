@@ -1,5 +1,5 @@
 // Brute force for CSES Counting Necklaces, independent of the gcd formula.
-// m^n <= 2e6: enumerate every colouring, keep its smallest rotation, count the distinct ones (exact).
+// m^n <= 2e6: enumerate every coloring, keep its smallest rotation, count the distinct ones (exact).
 // Otherwise (n <= 3000): Burnside by walking the cycles of every rotation explicitly, O(n^2).
 #include <algorithm>
 #include <iostream>

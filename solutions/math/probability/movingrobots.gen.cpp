@@ -2,9 +2,9 @@
 // Usage: ./gen <seed> [small|edge|max]   (default small)
 //   small  k in 1..6 (the brute force enumerates up to 4^k walks per robot)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    k = 100 - seed % 3 (k = 100, 99, 98: both parities of the board colouring)
+//   max    k = 100 - seed % 3 (k = 100, 99, 98: both parities of the board coloring)
 // Edge cases:
-//   1. k = 1: every robot changes colour on the chessboard colouring
+//   1. k = 1: every robot changes color on the chessboard coloring
 //   2. k = 2: robots may return to their start
 //   3. k = 3
 //   4. k = 6: the largest k the brute force enumerates quickly

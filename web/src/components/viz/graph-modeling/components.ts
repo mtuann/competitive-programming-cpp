@@ -20,8 +20,8 @@ const L = compLines;
 export const compMessages = {
 	en: {
 		rep: 'Vertex {s} is not visited: a new component starts here, and {s} is its representative.',
-		pop: 'Pop {u}: its unvisited neighbours {list} are marked and pushed.',
-		leaf: 'Pop {u}: no unvisited neighbour.',
+		pop: 'Pop {u}: its unvisited neighbors {list} are marked and pushed.',
+		leaf: 'Pop {u}: no unvisited neighbor.',
 		skip: 'Vertex {s} was reached from an earlier start: skip it.',
 		done: '{c} components, so {k} new roads: join consecutive representatives {reps}.',
 	},

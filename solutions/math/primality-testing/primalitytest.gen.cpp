@@ -6,7 +6,7 @@
 //          2 composites p * (2p - 1) near 1e18 (strong liars for about 1/4 of the bases), 3 the strong pseudoprimes below
 // Edge cases (each small enough for trial division):
 //   1. N = 1, 2, 3, 4 and the sample (1 2 3 4 998244353 1e18)
-//   2. the bases themselves and their neighbours: 2..41
+//   2. the bases themselves and their neighbors: 2..41
 //   3. smallest strong pseudoprimes to the first k prime bases (2047, 1373653, 25326001, 3215031751, 2152302898747,
 //      3474749660383, 341550071728321, 3825123056546413051) and 4759123141 (fools {2, 7, 61})
 //   4. Carmichael numbers 561 ... 252601 (fool the Fermat test)

@@ -1,5 +1,5 @@
 // Stress test: the iterative DFS template vs a recursive DFS on random graphs.
-// Claim checked: with neighbours pushed in reverse and "skip if visited" on pop, the iterative
+// Claim checked: with neighbors pushed in reverse and "skip if visited" on pop, the iterative
 // order is exactly the preorder of the recursive DFS (same adjacency order), and it lists every
 // vertex reachable from the source exactly once. Vertices are 1..n, as in the template.
 #define main template_demo_main

@@ -1,7 +1,7 @@
 // Template: Gale-Shapley stable marriage (deferred acceptance), proposer-optimal stable matching
 // Signal: two sides of equal size n, every person ranks everyone on the other side (strict, complete lists), and the
 //         matching must have no blocking pair ("no two people would both rather be with each other"); the side that
-//         "chooses" or "is favoured" proposes.
+//         "chooses" or "is favored" proposes.
 // Assumes: proposers 1..n and accepters 1..n (two separate numberings); pref[p] = accepters best first (a permutation of
 //          1..n), set_accepter(a, list) takes a's list of proposers best first; 0 = unmatched.
 // Exposes: GaleShapley gs(n); gs.pref[p] = {...}; gs.set_accepter(a, {...}); gs.solve() -> number of proposals;

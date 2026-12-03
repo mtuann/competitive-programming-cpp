@@ -28,9 +28,9 @@ export const messages = {
 		push: 'Edge {u} → {v}: {v} is new, mark it seen and push it. The stack is the current DFS path.',
 		finish: '{u} has no unexplored edge left: it finishes and goes to position {k} of order. Everything reachable from {u} finished before it.',
 		start2: 'Pass 2: the unlabelled vertex with the latest finish is {s}. It starts component {c}.',
-		assign: 'Reversed edge {u} ← {v} (original {v} → {u}): {v} reaches {u} and is not labelled, so {v} joins component {c}.',
+		assign: 'Reversed edge {u} ← {v} (original {v} → {u}): {v} reaches {u} and is not labeled, so {v} joins component {c}.',
 		blocked: 'Original edge {v} → {u} also points into {u}, but {v} already belongs to component {d}: the search stops there. Earlier components cannot be entered.',
-		done: 'Every vertex is labelled: {c} components. Every edge u → v has comp[u] ≤ comp[v], so the ids are a topological order of the condensation.',
+		done: 'Every vertex is labeled: {c} components. Every edge u → v has comp[u] ≤ comp[v], so the ids are a topological order of the condensation.',
 	},
 	vi: {
 		rev: 'Dựng đồ thị ngược radj: mỗi cạnh u → v được lưu thành v → u. Lượt 2 sẽ đi ngược chiều mũi tên.',
@@ -52,7 +52,7 @@ export interface KosarajuResult {
 	order: number[];
 }
 
-/** The template's algorithm, steps labelled 1..n. */
+/** The template's algorithm, steps labeled 1..n. */
 export function* kosarajuSteps(g: GraphInput): Generator<GAStep> {
 	const n = g.n;
 	const adj: { to: number; id: number }[][] = Array.from({ length: n }, () => []);
@@ -210,7 +210,7 @@ const legend: { mark: Mark; label: { en: string; vi: string } }[] = [
 	{ mark: 'active', label: { en: 'current vertex / edge', vi: 'đỉnh / cạnh đang xét' } },
 	{ mark: 'candidate', label: { en: 'on the pass-1 stack', vi: 'trên ngăn xếp lượt 1' } },
 	{ mark: 'visited', label: { en: 'finished in pass 1 (f = finish position)', vi: 'đã kết thúc ở lượt 1 (f = vị trí kết thúc)' } },
-	{ mark: 'done', label: { en: 'component labelled (c = id)', vi: 'thành phần đã gán nhãn (c = nhãn)' } },
+	{ mark: 'done', label: { en: 'component labeled (c = id)', vi: 'thành phần đã gán nhãn (c = nhãn)' } },
 	{ mark: 'bad', label: { en: 'edge into an earlier component', vi: 'cạnh đi vào thành phần trước' } },
 ];
 

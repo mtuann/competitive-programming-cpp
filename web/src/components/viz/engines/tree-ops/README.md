@@ -28,11 +28,11 @@ drawing, pickers and editor (parent array with 0 for the root: `0 1 1 2`, edges 
 
 `TreeInput = { n, parent, root }` with `parent[root] = -1`. Children are drawn in increasing id order.
 
-`TOState`: `nodes[v] = { mark, sub, badge, edgeMark }` (`edgeMark` colours the edge parent → v),
+`TOState`: `nodes[v] = { mark, sub, badge, edgeMark }` (`edgeMark` colors the edge parent → v),
 `extra` dashed arrows `{ from, to, mark, label }` (jumps, links), `panels`, optional `legend`, `result`.
 
 Helpers: `pathBetween(t, a, b)` → `{ nodes, lca, edges }` (edges as child ids, ready for `edgeMark`),
-`TreeCanvas.markPath(a, b, mark)` colours a whole path.
+`TreeCanvas.markPath(a, b, mark)` colors a whole path.
 
 ## Writing a page generator
 
@@ -75,7 +75,7 @@ in `viz/trees/figures.ts`.
 
 ## Do / don't
 
-- **Do** colour paths with `markPath` / `pathBetween` instead of hand-written loops.
+- **Do** color paths with `markPath` / `pathBetween` instead of hand-written loops.
 - **Do** keep `sub` short (≤ 6 characters: `sz=3`, `↓4`, `Σ19`); long subs widen every node box.
   Put tin/tout or depth in `badge`.
 - **Do** show both passes of a rerooting DP with different marks (visited = pass 1, done = pass 2) and say

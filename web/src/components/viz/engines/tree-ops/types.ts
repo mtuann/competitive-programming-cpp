@@ -68,7 +68,7 @@ export function childrenOf(t: TreeInput): number[][] {
 	return ch;
 }
 
-/** Neighbours (children and parent) in increasing id order, like an adjacency list built from sorted edges. */
+/** Neighbors (children and parent) in increasing id order, like an adjacency list built from sorted edges. */
 export function neighboursOf(t: TreeInput): number[][] {
 	const nb: number[][] = Array.from({ length: t.n }, () => []);
 	t.parent.forEach((p, v) => {

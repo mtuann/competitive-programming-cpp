@@ -24,8 +24,8 @@ const L = floodLines;
 export const floodMessages = {
 	en: {
 		room: 'The scan meets floor cell {v}, still unmarked: a new room, rooms = {rooms}. Mark it and push it.',
-		pop: 'Pop {u} (room {rooms}). Its unmarked floor neighbours {list} are marked and pushed.',
-		leaf: 'Pop {u} (room {rooms}). No unmarked floor neighbour: nothing to push.',
+		pop: 'Pop {u} (room {rooms}). Its unmarked floor neighbors {list} are marked and pushed.',
+		leaf: 'Pop {u} (room {rooms}). No unmarked floor neighbor: nothing to push.',
 		skip: 'The scan meets {v}: already marked by room {k}, skip it.',
 		done: 'The scan is over: {rooms} rooms. Each one is one connected component of the cell graph.',
 	},
@@ -38,8 +38,8 @@ export const floodMessages = {
 	},
 };
 
-/** Neighbours of v in the solution's direction order (up, down, left, right) when the cells are known. */
-function neighbours(g: GraphInput): number[][] {
+/** Neighbors of v in the solution's direction order (up, down, left, right) when the cells are known. */
+function neighbors(g: GraphInput): number[][] {
 	const adj = adjacency(g).map((list) => list.map((a) => a.to));
 	const cells = cellsOf(g);
 	if (!cells) return adj;
@@ -52,7 +52,7 @@ function neighbours(g: GraphInput): number[][] {
 }
 
 export function* floodSteps(g: GraphInput): Generator<GAStep> {
-	const nb = neighbours(g);
+	const nb = neighbors(g);
 	const room = Array(g.n).fill(0);
 	const stack: number[] = [];
 	let rooms = 0;

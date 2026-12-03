@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Draws one OdtFrame: the array with one bracket per interval (labelled with its value), the interval set, counters and the legend. */
+	/** Draws one OdtFrame: the array with one bracket per interval (labeled with its value), the interval set, counters and the legend. */
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Chips from '../kit/Chips.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -11,7 +11,7 @@
 	let { frame, lang = 'en' }: { frame: OdtFrame; lang?: Lang } = $props();
 
 	const T = {
-		en: { arr: 'the array; each bracket = one interval, labelled with its value', set: 'the interval set (sorted by l)' },
+		en: { arr: 'the array; each bracket = one interval, labeled with its value', set: 'the interval set (sorted by l)' },
 		vi: { arr: 'mảng; mỗi ngoặc = một đoạn, ghi giá trị của nó', set: 'tập các đoạn (sắp theo l)' },
 	} satisfies Record<Lang, unknown>;
 	const t = $derived(T[lang]);

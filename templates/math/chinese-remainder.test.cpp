@@ -36,7 +36,7 @@ int main() {
         assert(r.ok && r.a == 23 && r.m == 105);
         r = crt_system({});
         assert(r.ok && r.a == 0 && r.m == 1);
-        r = merge_congruence(-1, 4, 7, 8);  // negative residue is normalised
+        r = merge_congruence(-1, 4, 7, 8);  // negative residue is normalized
         assert(r.ok && r.a == 7 && r.m == 8);
         r = linear_congruence(6, 4, 10);  // 6x ≡ 4 (mod 10): x ≡ 4 (mod 5)
         assert(r.ok && r.a == 4 && r.m == 5);

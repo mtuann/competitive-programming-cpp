@@ -1,4 +1,4 @@
-// Test generator for Kattis Travelling Salesperson 2D: 1 <= N <= 1000, real coordinates with |x|, |y| <= 1e6.
+// Test generator for Kattis Traveling Salesperson 2D: 1 <= N <= 1000, real coordinates with |x|, |y| <= 1e6.
 // Prints N, then N lines "x y" (4 decimals, like the sample).
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  N <= 10, integer-valued coordinates in [-r, r] with r <= 5 (duplicates, collinear points, ties)

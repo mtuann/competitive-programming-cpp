@@ -14,7 +14,7 @@
 //   7. equal deadlines, one unit too much (No)
 //   8. sample 2: three jobs (334, 1000) (No)
 //   9. three jobs (1e9, 1e9): No. (Since B <= 1e9, the total passes 2^31 only after a job is already late, so an int
-//      total gives the right answer here, but the overflow is still undefined behaviour: keep long long.)
+//      total gives the right answer here, but the overflow is still undefined behavior: keep long long.)
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>

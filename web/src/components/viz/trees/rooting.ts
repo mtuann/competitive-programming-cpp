@@ -1,7 +1,7 @@
 /**
  * tree-ops definition: root a tree and compute subtree sizes with root_tree() of templates/graphs/tree-rooting.cpp.
  * Phase 1 is the BFS that fills parent / depth / order; phase 2 walks the order backwards and adds every
- * subtree size into the parent. Neighbours are taken in increasing id order (an adjacency list built from
+ * subtree size into the parent. Neighbors are taken in increasing id order (an adjacency list built from
  * sorted edges, as in the template's sample test). The template's vertices are 1..n, so the definition sets
  * `base: 1`: the generator works on the engine's 0-based ids and prints every vertex as id + 1 (root's parent 0).
  */
@@ -33,8 +33,8 @@ export const EXAMPLE: TreeInput = { n: 8, parent: [-1, 4, 0, 4, 0, 2, 2, 3], roo
 export const rootingMessages = {
 	en: {
 		start: 'The root {r} is the first vertex of the BFS order: depth 0, no parent.',
-		pop: 'Take {u} (order[{i}]): its neighbours other than the parent, {list}, become its children at depth {d}.',
-		leaf: 'Take {u} (order[{i}]): its only neighbour is its parent, so it is a leaf.',
+		pop: 'Take {u} (order[{i}]): its neighbors other than the parent, {list}, become its children at depth {d}.',
+		leaf: 'Take {u} (order[{i}]): its only neighbor is its parent, so it is a leaf.',
 		add: 'order[{i}] = {v}: all children of {v} come later in the order, so sub[{v}] = {sv} is final; add it to its parent: sub[{p}] = {sp}.',
 		done: 'Done: sub[{r}] = {n}. Subordinates (sub − 1): {answer}.',
 	},

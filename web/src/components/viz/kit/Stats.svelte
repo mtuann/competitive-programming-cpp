@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** A row of "label = value" counters under a visual; `mark` colours the value. */
+	/** A row of "label = value" counters under a visual; `mark` colors the value. */
 	import type { Stat } from './stepper/demo';
 	let { items }: { items: Stat[] } = $props();
 </script>

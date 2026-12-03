@@ -1,5 +1,5 @@
 // Template: broken profile DP, cell by cell (count domino tilings of an n x m grid).
-// Signal: a grid with one short side (about <= 12); pieces only touch neighbouring cells; count or optimise fillings.
+// Signal: a grid with one short side (about <= 12); pieces only touch neighboring cells; count or optimize fillings.
 // Assumes: rows 0..n-1, columns 0..m-1 (0-based); cells are processed column by column, top to bottom;
 //          bit r of the profile belongs to row r (bit 0 = row 0, the least significant bit).
 //          Before cell (i, j): bit r < i describes cell (r, j+1), bit r >= i describes cell (r, j); 1 = already covered.

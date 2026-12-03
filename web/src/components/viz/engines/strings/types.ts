@@ -43,7 +43,7 @@ export interface StrRow {
 	values: (string | number | null)[];
 	/** Shift the row right by this many columns (pattern[0] under text[offset]). Default 0. */
 	offset?: number;
-	/** With `offset` > 0: a dashed arrow from column 0 to the row's start, labelled (e.g. "shift 3"). */
+	/** With `offset` > 0: a dashed arrow from column 0 to the row's start, labeled (e.g. "shift 3"). */
 	shift?: { label: string; mark?: Mark };
 	marks?: Record<number, Mark | undefined>;
 	/** Small second line inside a cell (a character code, a count). */
@@ -99,7 +99,7 @@ export interface RowLayout {
 	row: StrRow;
 	off: number;
 	titleY: number;
-	/** Bracket entries (row.brackets + the labelled box) with their stacking level. */
+	/** Bracket entries (row.brackets + the labeled box) with their stacking level. */
 	brackets: (StrSpan & { level: number })[];
 	bracketBase: number;
 	arcBase: number;

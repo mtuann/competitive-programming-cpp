@@ -1,6 +1,6 @@
 // Brute force for CSES 1667 Message Route: Bellman-Ford-style relaxation with every edge costing 1.
 // Repeat "dist[b] = min(dist[b], dist[a] + 1)" over all edges until nothing changes (at most n rounds,
-// O(n * m)), then walk back from n through any neighbour whose distance is one less.
+// O(n * m)), then walk back from n through any neighbor whose distance is one less.
 // Different method from the solution (no queue, no first-discovery argument).
 #include <iostream>
 #include <utility>

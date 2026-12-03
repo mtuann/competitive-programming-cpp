@@ -57,7 +57,7 @@ shapeOf(n, layout = 'recursive', split = 'half', base = 0): StShape   // nodes {
 interface StFrame {
   shape: StShape; title?: string; interval?: 'half' | 'closed';
   values: Record<id, string | number>;        // missing = dashed empty box (not built yet)
-  marks?, edgeMarks?: Record<id, Mark>;       // edgeMarks[child] colours the edge parent → child
+  marks?, edgeMarks?: Record<id, Mark>;       // edgeMarks[child] colors the edge parent → child
   tags?: Record<id, { text, mark? }>;         // lazy badge
   pointers?: Record<id, { text, mark? }>;     // replaces the id above-left
   array: { title?, values, marks?, bracket?: { from, to (inclusive), label?, mark? }, pointers? };

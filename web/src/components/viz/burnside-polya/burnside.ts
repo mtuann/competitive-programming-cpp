@@ -1,7 +1,7 @@
 /**
  * Model and visualizer steps of the Burnside / Pólya page: burnside_orbits() of
  * templates/combinatorics/burnside-cyclic-necklaces.cpp on the rotation group of an n-bead necklace.
- * For every rotation r the beads split into cycles (i -> i + r mod n); a colouring fixed by r is constant on
+ * For every rotation r the beads split into cycles (i -> i + r mod n); a coloring fixed by r is constant on
  * each cycle, so fix(r) = m^cycles. The answer is the average of fix(r) over the n rotations.
  */
 import type { Mark } from '../kit/marks';
@@ -15,7 +15,7 @@ export interface NecklaceInput {
 	n: number;
 	m: number;
 }
-/** Worked example: 6 beads, 2 colours -> 14 necklaces. */
+/** Worked example: 6 beads, 2 colors -> 14 necklaces. */
 export const EXAMPLE: NecklaceInput = { n: 6, m: 2 };
 export const LIMITS = { nMax: 8, mMax: 4 };
 
@@ -55,7 +55,7 @@ export function rotationRows({ n, m }: NecklaceInput): RotRow[] {
 }
 export const necklaces = (input: NecklaceInput) => rotationRows(input).at(-1)!.sum / input.n;
 
-/** Brute force: smallest rotation of every colouring, count the distinct ones. */
+/** Brute force: smallest rotation of every coloring, count the distinct ones. */
 export function necklaceBrute({ n, m }: NecklaceInput, flips = false): number {
 	const seen = new Set<string>();
 	const s = Array<number>(n).fill(0);
@@ -98,10 +98,10 @@ export interface BurnsideState {
 
 export const messages: Messages = {
 	en: {
-		start: 'The group has {n} rotations of a necklace with {n} beads and {m} colours. sum = 0.',
+		start: 'The group has {n} rotations of a necklace with {n} beads and {m} colors. sum = 0.',
 		identity: 'r = 0 (the identity) moves nothing: every bead is a cycle of its own, {n} cycles.',
-		cycle: 'r = {r}: cycle {c} is {list} (length {len}). A fixed colouring gives all these beads one colour.',
-		fix: 'r = {r}: {cycles} cycles, so fix = {m}^{cycles} = {fix} colourings are unchanged by this rotation. sum = {sum}.',
+		cycle: 'r = {r}: cycle {c} is {list} (length {len}). A fixed coloring gives all these beads one color.',
+		fix: 'r = {r}: {cycles} cycles, so fix = {m}^{cycles} = {fix} colorings are unchanged by this rotation. sum = {sum}.',
 		done: 'All {n} rotations done: sum = {sum}, and the number of necklaces is {sum} / {n} = {answer}.',
 	},
 	vi: {
@@ -176,7 +176,7 @@ export const VIEW_TEXT: Record<Lang, { beads: (r: number | null) => string; fix:
 			{ mark: 'visited', label: 'earlier cycles of this rotation' },
 			{ mark: 'done', label: 'all rotations counted' },
 		],
-		input: '"n m" with 1 ≤ n ≤ 8 beads and 1 ≤ m ≤ 4 colours',
+		input: '"n m" with 1 ≤ n ≤ 8 beads and 1 ≤ m ≤ 4 colors',
 		err: 'Write two whole numbers "n m" with 1 ≤ n ≤ 8 and 1 ≤ m ≤ 4.',
 	},
 	vi: {

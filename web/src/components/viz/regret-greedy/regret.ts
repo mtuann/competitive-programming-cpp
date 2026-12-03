@@ -186,8 +186,8 @@ export const messages: Messages = {
 	en: {
 		init: '{m} items, each its own node; all are in the min-heap. We can take up to {K} non-adjacent items.',
 		take: 'k = {k}: pop the smallest node, value {v}{skip}. Take it: total = {total}.',
-		takeRegret: 'k = {k}: pop the smallest node, value {v}: a REGRET node{skip}. Taking it gives back the items it took and takes their neighbours instead: total = {total}.',
-		merge: 'Replace the taken node and its two neighbours by one node of value left + right − taken = {nv} (items {lo}..{hi}); push it.',
+		takeRegret: 'k = {k}: pop the smallest node, value {v}: a REGRET node{skip}. Taking it gives back the items it took and takes their neighbors instead: total = {total}.',
+		merge: 'Replace the taken node and its two neighbors by one node of value left + right − taken = {nv} (items {lo}..{hi}); push it.',
 		mergeEnd: 'The taken node touched an end of the line: the merged node (items {lo}..{hi}) gets ∞ and can never be taken back.',
 		done: 'Done: the best totals for k = 1, 2, … are {best}. The green items are an optimal choice for the last k.',
 	},

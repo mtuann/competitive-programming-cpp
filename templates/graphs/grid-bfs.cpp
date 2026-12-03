@@ -1,7 +1,7 @@
 // Template: grid BFS (implicit grid graph)
-// Signal: a map of cells with walls; moves to the 4 side neighbours, every move costs 1.
+// Signal: a map of cells with walls; moves to the 4 side neighbors, every move costs 1.
 // Assumes: a cell is a vertex, a move between two free side-adjacent cells is an edge; nothing is stored
-//          except the grid, neighbours are generated on the fly; rows 0..n-1 and columns 0..m-1 (0-based).
+//          except the grid, neighbors are generated on the fly; rows 0..n-1 and columns 0..m-1 (0-based).
 // Exposes: dist[r][c] = fewest moves from the start cell (-1 = unreachable or wall), from one BFS.
 //          Push several start cells with dist 0 for multi-source BFS.
 // Complexity: O(n * m) time and memory.

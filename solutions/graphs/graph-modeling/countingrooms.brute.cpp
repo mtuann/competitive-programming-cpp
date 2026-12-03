@@ -1,5 +1,5 @@
 // Brute force for CSES 1192 Counting Rooms: label propagation. Every floor cell starts with its own
-// label; repeat "take the smallest label among the cell and its floor neighbours" until nothing
+// label; repeat "take the smallest label among the cell and its floor neighbors" until nothing
 // changes, then count the distinct labels. O((n * m)^2) in the worst case; no traversal, no stack.
 #include <iostream>
 #include <set>

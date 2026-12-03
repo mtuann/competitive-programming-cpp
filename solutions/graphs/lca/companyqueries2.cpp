@@ -27,7 +27,7 @@ struct LCA {
         for (int i = 0; i < static_cast<int>(order.size()); ++i) {
             int u = order[i];
             for (int v : adj[u]) {
-                if (v == up[0][u]) continue;  // the parent (the root's parent is itself, never a neighbour)
+                if (v == up[0][u]) continue;  // the parent (the root's parent is itself, never a neighbor)
                 up[0][v] = u;
                 depth[v] = depth[u] + 1;
                 order.push_back(v);

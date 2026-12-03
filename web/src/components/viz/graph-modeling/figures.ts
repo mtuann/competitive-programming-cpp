@@ -65,7 +65,7 @@ export function floodFrames() {
 	const st = floodRun();
 	const room2 = find(st, 'room', { rooms: 2 });
 	return {
-		/** vertex 0 popped: its neighbours 4 (down) and 1 (right) pushed */
+		/** vertex 0 popped: its neighbors 4 (down) and 1 (right) pushed */
 		popZero: find(st, 'pop', { u: 0 }),
 		/** last step of room 1 (just before the scan finds room 2) */
 		roomOneDone: room2 - 1,

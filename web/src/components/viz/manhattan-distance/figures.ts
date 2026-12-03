@@ -143,7 +143,7 @@ export const trapDemo = staticDemo(
 );
 
 // The octant: from s, the half-open sector of directions [0°, 45°): y_p >= y_s and x_p - y_p > x_s - y_s.
-// Inside it the distance is (x_p + y_p) - (x_s + y_s): the nearest point minimises x + y.
+// Inside it the distance is (x_p + y_p) - (x_s + y_s): the nearest point minimizes x + y.
 export const OCT_S: Pt[] = [[0, 0]];
 export const OCT_IN: Pt[] = [
 	[5, 1],

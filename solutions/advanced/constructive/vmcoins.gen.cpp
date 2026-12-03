@@ -3,7 +3,7 @@
 //
 // Every non-edge test respects the statement's promise exactly. Choose a core S' of N - 2 cells and
 // play a random walk of legal moves from "S' plus two spare coins held off the board" (a spare coin
-// may be put on any empty cell with >= 2 neighbours). The final position is the target. The two
+// may be put on any empty cell with >= 2 neighbors). The final position is the target. The two
 // spare coins are then put on ANY two distinct empty cells to form the start: by the relabelling
 // argument in the note, S' plus two coins anywhere can still reach the target, which is exactly
 // the promise. Conversely every instance meeting the promise has this form.
@@ -42,15 +42,15 @@ mt19937_64 rng;
 ll rnd(ll lo, ll hi) { return lo + (ll)(rng() % (unsigned long long)(hi - lo + 1)); }
 const int DX[4] = {1, -1, 0, 0}, DY[4] = {0, 0, 1, -1};
 
-int neighbours(const set<P> &occ, P c) {
+int neighbors(const set<P> &occ, P c) {
     int k = 0;
     for (int d = 0; d < 4; ++d) k += occ.count({c.first + DX[d], c.second + DY[d]});
     return k;
 }
 
 // Random walk from core + `spare` coins off the board. Each step picks a uniformly random legal move
-// (a spare coin onto a cell with >= 2 neighbours, or a board coin to an empty cell with >= 2
-// neighbours after it has left). After `steps` steps only spare placements are allowed until both are
+// (a spare coin onto a cell with >= 2 neighbors, or a board coin to an empty cell with >= 2
+// neighbors after it has left). After `steps` steps only spare placements are allowed until both are
 // on the board. Returns an empty set when a spare can never be placed.
 // drift != (0, 0): with probability 85% a step picks among the sixth of the moves that push a coin
 // furthest along drift.
@@ -65,7 +65,7 @@ set<P> walk(set<P> cur, int spare, int steps, P drift = {0, 0}) {
         vector<pair<P, P>> moves;  // source (or the spare marker) -> destination
         const P SPARE{LLONG_MIN, LLONG_MIN};
         for (P c : cells) {
-            int k = neighbours(cur, c);
+            int k = neighbors(cur, c);
             if (k < 2) continue;
             if (spare > 0) moves.push_back({SPARE, c});
             if (s >= steps) continue;

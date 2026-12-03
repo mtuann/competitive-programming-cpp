@@ -166,7 +166,7 @@
 	.str-idx {
 		font-size: 9.5px;
 	}
-	/* the mark's colour (theme.css --cp-mark-color) for box tint, brackets, pointers and labels */
+	/* the mark's color (theme.css --cp-mark-color) for box tint, brackets, pointers and labels */
 	.str-box rect {
 		fill: color-mix(in srgb, var(--cp-mark-color, var(--sl-color-accent)) 14%, transparent);
 		stroke: var(--cp-mark-color, var(--sl-color-accent));

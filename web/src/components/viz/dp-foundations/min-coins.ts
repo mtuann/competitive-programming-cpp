@@ -105,7 +105,7 @@ export const NAIVE_CODE = MEMO_CODE.split('\n')
 
 export const tableMessages: Messages = {
 	en: {
-		'tb.init': 'dp[0] = 0: zero coins pay the total 0. Every other cell starts at INF (∞) and is still waiting (grey).',
+		'tb.init': 'dp[0] = 0: zero coins pay the total 0. Every other cell starts at INF (∞) and is still waiting (gray).',
 		'tb.cell': 'dp[{x}] = min({terms}) = {val}: the best last coin is {best}.{skipped}',
 		'tb.none': 'dp[{x}]: {why} dp[{x}] stays ∞.{skipped}',
 		'tb.answer': 'All totals up to {X} are final. The answer is dp[{X}] = {val}.{greedy}',

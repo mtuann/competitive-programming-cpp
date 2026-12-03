@@ -8,7 +8,7 @@
  * - `floydDef`: the graph-algo engine runs `floyd_cycle` (tortoise and hare) on a functional graph.
  * Vertices are 1..n as in the template: a successor array is `next[0..n]` with next[0] = 0 unused, so every
  * function here mirrors the C++ (the graph-algo engine is 0-based inside; `floydDef` converts and sets base: 1).
- * Colours follow viz/GUIDE.md: active = the cell / vertex of this step, visited = cells read or vertices walked,
+ * Colors follow viz/GUIDE.md: active = the cell / vertex of this step, visited = cells read or vertices walked,
  * done = answer, candidate = the hare, bad = a cell read before it was computed (counterexample).
  */
 import template from '../../../../../templates/graphs/functional-graph.cpp?raw';

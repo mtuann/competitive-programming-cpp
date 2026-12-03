@@ -13,7 +13,7 @@ export interface Placed {
 
 /**
  * Tidy layout for a rooted tree: leaves get consecutive slots left to right (in input order),
- * each parent is centred over its children. Returns positions in "slot" units (x) and depth (y).
+ * each parent is centered over its children. Returns positions in "slot" units (x) and depth (y).
  * Works for any number of roots (a forest is laid out side by side).
  */
 export function layoutTree<T extends TreeNodeIn>(nodes: T[]): Map<T['id'], Placed> {
@@ -68,7 +68,7 @@ export function layeredLayout<Id>(layers: Id[][]): Map<Id, { x: number; y: numbe
 
 /**
  * Tidy layout with per-node widths (drawing units): leaves are packed left to right, each `width(id)`
- * wide with `gap` between them; parents are centred over their children. Returns the centre x of each
+ * wide with `gap` between them; parents are centered over their children. Returns the center x of each
  * node and its depth. Used by TreeView when some node sets its own width.
  */
 export function layoutTreeSized<T extends TreeNodeIn>(nodes: T[], width: (n: T) => number, gap: number): Map<T['id'], { x: number; depth: number }> {

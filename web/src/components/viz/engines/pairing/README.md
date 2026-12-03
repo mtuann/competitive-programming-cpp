@@ -41,6 +41,6 @@ Pages: a 5-line wrapper (`KuhnViz.svelte` imports `PairingViz` and the def) hydr
 
 - **Do** return the answer in the last step's `result` and test it against a brute force; test that every emitted
   `msg` exists in both languages, every step has a code `line`, and the example has 8–80 steps.
-- **Do** keep the colour meaning of `kit/marks.ts` (active = now, candidate = waiting, visited = processed,
+- **Do** keep the color meaning of `kit/marks.ts` (active = now, candidate = waiting, visited = processed,
   done = final, bad = rejected, muted = out of play).
 - **Don't** put language-specific text in `sub` or panel values; use `LText` titles.

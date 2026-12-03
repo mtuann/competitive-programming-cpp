@@ -172,7 +172,7 @@
 		stroke: var(--cp-viz-border);
 		stroke-dasharray: 4 3;
 	}
-	/* the mark's colour (theme.css --cp-mark-color) is reused by arrow heads, brackets and labels */
+	/* the mark's color (theme.css --cp-mark-color) is reused by arrow heads, brackets and labels */
 	.arc .head {
 		fill: var(--cp-mark-color, var(--cp-viz-edge));
 	}

@@ -31,7 +31,7 @@ export const markLabels: Record<'en' | 'vi', Record<Mark, string>> = {
 };
 
 /**
- * Stroke/fill colour per mark for SVG `<marker>` arrow heads, which cannot inherit `--cp-mark-color`
+ * Stroke/fill color per mark for SVG `<marker>` arrow heads, which cannot inherit `--cp-mark-color`
  * from the path that uses them. `none` = an unmarked edge.
  */
 export const markStroke: Record<Mark | 'none', string> = {

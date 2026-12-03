@@ -143,7 +143,7 @@ export function kasai(s: string, sa: number[]) {
 	return { lcp, rank, comparisons };
 }
 
-/** Definitions: sort the suffixes as strings; LCP of neighbours by direct comparison. */
+/** Definitions: sort the suffixes as strings; LCP of neighbors by direct comparison. */
 export function bruteSA(s: string) {
 	const sa = Array.from({ length: s.length }, (_, i) => i).sort((a, b) => (s.slice(a) < s.slice(b) ? -1 : 1));
 	const lcp: number[] = [];

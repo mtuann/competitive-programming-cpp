@@ -5,9 +5,9 @@
 //   max    n = 1e9 (seed even) or 999999999 (odd): n^2 is about 1e18 and must stay a long long
 // Edge cases (n <= 1000 so the brute force can walk the cell permutations):
 //   1. the sample 4 -> 16456
-//   2. n = 1 -> 2 (one cell, the centre of every rotation)
+//   2. n = 1 -> 2 (one cell, the center of every rotation)
 //   3. n = 2 -> 6
-//   4. n = 3 -> 140 (odd: the centre is a cycle of its own)
+//   4. n = 3 -> 140 (odd: the center is a cycle of its own)
 //   5. n = 999 (odd, large exponents)
 //   6. n = 1000 (even, large exponents)
 #include <cstdlib>

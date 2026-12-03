@@ -11,8 +11,8 @@ const L = diameterLines;
 export const messages = {
 	en: {
 		start: 'BFS {pass} of 2 from {s}: dist[{s}] = 0. In a tree each node is reached exactly once, by the unique path.',
-		pop: 'BFS {pass}: pop {u} (dist {d}); new neighbours {list} get dist {d1}.',
-		leaf: 'BFS {pass}: pop {u} (dist {d}); no new neighbours.',
+		pop: 'BFS {pass}: pop {u} (dist {d}); new neighbors {list} get dist {d1}.',
+		leaf: 'BFS {pass}: pop {u} (dist {d}); no new neighbors.',
 		far1: 'BFS 1 is over. The farthest node from {s} is a = {a} (dist {d}). Claim: a is an end of some longest path.',
 		done: 'BFS 2 from a = {a} reaches b = {b} at distance {d}: the diameter is {d} edges, along the green path {a} … {b}.',
 	},

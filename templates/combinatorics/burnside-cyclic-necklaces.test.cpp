@@ -8,7 +8,7 @@
 #include <random>
 #include <set>
 
-// All colourings of n positions with m colours, as base-m digit vectors; count distinct canonical forms.
+// All colorings of n positions with m colors, as base-m digit vectors; count distinct canonical forms.
 static long long brute_orbits(int n, int m, bool flips) {
     set<vector<int>> seen;
     vector<int> s(n, 0);

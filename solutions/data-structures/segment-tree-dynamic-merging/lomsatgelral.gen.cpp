@@ -1,17 +1,17 @@
 // Test generator for CF 600E Lomsat gelral (1 <= n <= 1e5, 1 <= c_i <= n, a tree rooted at 1).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints n, c_1 .. c_n, then n - 1 edges "x y".
-//   small  n <= 10; colours in 1..3 (many ties) or 1..n; random tree, edges in random order and direction
+//   small  n <= 10; colors in 1..3 (many ties) or 1..n; random tree, edges in random order and direction
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    n = 1e5; shape by seed % 3: 0 random tree, random colours; 1 a path 1-2-...-n (deep merges, a recursive DFS
-//          would be 1e5 deep), colours 1..n all distinct (every colour dominates: sums up to n(n+1)/2 = 5e9);
-//          2 a star with 2 colours (many leaves merged into the root)
+//   max    n = 1e5; shape by seed % 3: 0 random tree, random colors; 1 a path 1-2-...-n (deep merges, a recursive DFS
+//          would be 1e5 deep), colors 1..n all distinct (every color dominates: sums up to n(n+1)/2 = 5e9);
+//          2 a star with 2 colors (many leaves merged into the root)
 // Edge cases:
 //   1. n = 1
 //   2. the first sample of the statement (n = 4)
 //   3. the second sample of the statement (n = 15)
-//   4. a path where all colours are distinct: every subtree's answer is the sum of its colours (ties everywhere)
-//   5. a star, all leaves the same colour, the root another
-//   6. colour n on a deep leaf (the largest leaf of the value tree)
+//   4. a path where all colors are distinct: every subtree's answer is the sum of its colors (ties everywhere)
+//   5. a star, all leaves the same color, the root another
+//   6. color n on a deep leaf (the largest leaf of the value tree)
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>

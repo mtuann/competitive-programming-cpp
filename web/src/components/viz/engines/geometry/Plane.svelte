@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * 2D plane primitive: grid + axes with auto-fit, points, segments, rays, polygons, circles,
-	 * half-planes and signed-area triangles, coloured by the shared marks. Equal scale on both axes,
+	 * half-planes and signed-area triangles, colored by the shared marks. Equal scale on both axes,
 	 * y up. Pure SVG: renders on the server, scales down to phone width.
 	 */
 	import type { Mark } from '../../kit/marks';

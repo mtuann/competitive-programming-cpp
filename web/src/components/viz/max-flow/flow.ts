@@ -252,7 +252,7 @@ export const flowDef: GraphAlgoDef = {
 	legend: [
 		{ mark: 'candidate', label: { en: 'reached by the phase BFS', vi: 'BFS của pha tới được' } },
 		{ mark: 'active', label: { en: 'augmenting path', vi: 'đường tăng luồng' } },
-		{ mark: 'bad', label: { en: 'flow cancelled (reverse arc) / cut edge', vi: 'luồng bị hủy (cung ngược) / cạnh bị cắt' } },
+		{ mark: 'bad', label: { en: 'flow canceled (reverse arc) / cut edge', vi: 'luồng bị hủy (cung ngược) / cạnh bị cắt' } },
 		{ mark: 'visited', label: { en: 'edge with some flow', vi: 'cạnh có luồng' } },
 		{ mark: 'muted', label: { en: 'full edge', vi: 'cạnh đã đầy' } },
 		{ mark: 'done', label: { en: 'source side S', vi: 'phía nguồn S' } },

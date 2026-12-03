@@ -38,7 +38,7 @@ export const COMB: Pt[] = [
 	[1, 2],
 	[0, 4],
 ];
-/** The counterexample of the half-open rule: the ray from the centre passes through the vertex (3, 0). */
+/** The counterexample of the half-open rule: the ray from the center passes through the vertex (3, 0). */
 export const DIAMOND: Pt[] = [
 	[0, -3],
 	[3, 0],
@@ -238,7 +238,7 @@ function oneFrame(id: string, messages: Messages, build: (lang: Lang) => Step<Ge
 	};
 }
 
-/** Overview: every shoelace triangle at once, coloured by sign, with its term. */
+/** Overview: every shoelace triangle at once, colored by sign, with its term. */
 export const fanOverview = oneFrame(
 	'fan',
 	{
@@ -273,7 +273,7 @@ export const fanOverview = oneFrame(
 export const closedRuleFigure = oneFrame(
 	'closed',
 	{
-		en: { closed: 'Closed rule (an edge counts when min y ≤ q.y ≤ max y): the ray from q = (0, 0) meets the vertex (3, 0), and both edges 0 → 1 and 1 → 2 count it. {c} crossings, even: "outside", but q is the centre of the diamond.' },
+		en: { closed: 'Closed rule (an edge counts when min y ≤ q.y ≤ max y): the ray from q = (0, 0) meets the vertex (3, 0), and both edges 0 → 1 and 1 → 2 count it. {c} crossings, even: "outside", but q is the center of the diamond.' },
 		vi: { closed: 'Quy tắc đóng (một cạnh được đếm khi min y ≤ q.y ≤ max y): tia từ q = (0, 0) gặp đỉnh (3, 0), và cả hai cạnh 0 → 1 và 1 → 2 đều đếm nó. {c} lần cắt, số chẵn: "bên ngoài", nhưng q là tâm của hình thoi.' },
 	},
 	(lang) => {

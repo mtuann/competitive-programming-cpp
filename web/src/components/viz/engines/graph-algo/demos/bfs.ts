@@ -17,9 +17,9 @@ const L = bfsLines;
 export const messages = {
 	en: {
 		start: 'Start: dist[{s}] = 0 and the queue holds only the source {s}.',
-		pop: 'Pop u = {u} from the front. Its distance is {d}, so its new neighbours will be at distance {d1}.',
-		seen: 'Neighbour {v} already has dist = {dv}: it was reached earlier by a path at most as short, skip it.',
-		found: 'Neighbour {v} is new: dist[{v}] = {d1}, parent[{v}] = {u}, push it at the back of the queue.',
+		pop: 'Pop u = {u} from the front. Its distance is {d}, so its new neighbors will be at distance {d1}.',
+		seen: 'Neighbor {v} already has dist = {dv}: it was reached earlier by a path at most as short, skip it.',
+		found: 'Neighbor {v} is new: dist[{v}] = {d1}, parent[{v}] = {u}, push it at the back of the queue.',
 		done: 'The queue is empty. Every reachable node has its shortest distance; green edges form the BFS tree.',
 	},
 	vi: {
@@ -101,7 +101,7 @@ export const bfsDef: GraphAlgoDef = {
 		{ mark: 'candidate', label: { en: 'in the queue', vi: 'trong hàng đợi' } },
 		{ mark: 'visited', label: { en: 'popped; blue edge = BFS tree edge', vi: 'đã lấy ra; cạnh xanh dương = cạnh cây BFS' } },
 		{ mark: 'done', label: { en: 'end: reached, distance final; green edges = BFS tree', vi: 'kết thúc: tới được, khoảng cách đã chốt; cạnh xanh lá = cây BFS' } },
-		{ mark: 'bad', label: { en: 'neighbour already seen', vi: 'đỉnh kề đã thấy rồi' } },
+		{ mark: 'bad', label: { en: 'neighbor already seen', vi: 'đỉnh kề đã thấy rồi' } },
 	],
 	run: bfsSteps,
 };

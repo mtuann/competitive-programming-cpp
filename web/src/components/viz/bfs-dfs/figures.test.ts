@@ -6,7 +6,7 @@ import type { GraphInput } from '../engines/graph-algo/types';
 import { dfsDef, dfsLines } from './dfs';
 import { bfsAnswer, bfsFrames, bfsPageDef, bfsRun, cycle4, dfsAnswer, dfsRun, dfsTreeDepth, example } from './figures';
 
-/** Recursive DFS preorder with neighbours in input order (the brute force of the iterative template). */
+/** Recursive DFS preorder with neighbors in input order (the brute force of the iterative template). */
 function recursiveOrder(g: GraphInput, s: number): number[] {
 	const adj: number[][] = Array.from({ length: g.n }, () => []);
 	for (const e of g.edges) adj[e.u].push(e.v), adj[e.v].push(e.u);

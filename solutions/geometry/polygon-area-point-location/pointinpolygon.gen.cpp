@@ -11,13 +11,13 @@
 // Edge cases (each one polygon with several queries):
 //   1. the sample of the statement
 //   2. the sample polygon clockwise, with the same queries
-//   3. a diamond: the ray from the centre passes through a vertex (one neighbour below, one above): INSIDE
+//   3. a diamond: the ray from the center passes through a vertex (one neighbor below, one above): INSIDE
 //   4. a triangle: rays that touch its peak vertex from outside and from inside
 //   5. a notch (valley vertex on the ray) and points beside it
 //   6. a square: rays along the bottom and top edges, points on the edge lines beyond the edges, the corners
 //   7. collinear consecutive vertices (a vertex in the middle of each side) and rays through them
 //   8. a comb: rays through 4 peaks or 4 valleys at once
-//   9. the square with corners (+-1e9, +-1e9): corners, sides, centre (cross products up to 4e18)
+//   9. the square with corners (+-1e9, +-1e9): corners, sides, center (cross products up to 4e18)
 //  10. a thin triangle (-1e9,-1e9) (1e9,1e9-1) (1e9,1e9): queries 1 / (2e9) away from its long edge
 //  11. n = 3, m = 1: a query far outside, left of the polygon on the line of a vertex
 //  12. the triangle (-1e9,-1e9) (1e9,1e9-1) (1e9,-1e9) and q = (-1e9+1, -1e9+1): the ray meets the long edge

@@ -1,6 +1,6 @@
 // Brute force for Devu and his Brother: no convexity, no search.
 // f(x) is piecewise linear and only bends at input values, so a best x is one of the input values
-// (between two neighbouring values f is linear, so one of the two ends is at least as good).
+// (between two neighboring values f is linear, so one of the two ends is at least as good).
 // Try every input value as x and compute f(x) directly: O((n + m)^2).
 #include <algorithm>
 #include <iostream>

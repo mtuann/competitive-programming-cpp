@@ -118,7 +118,7 @@ export const messages: Messages = {
 		'mid.bad': 'mid = l + (r − l) / 2 = {mid}. a[{mid}] = {value} < {x}, so good({mid}) is false.',
 		'move.r': 'mid is good, so every index after it is good too: move r = {mid}. The right half is discarded.',
 		'move.l': 'mid is bad, so every index before it is bad too: move l = {mid}. The left half is discarded.',
-		stop: 'r − l = 1: l and r are neighbours, so the boundary between bad and good is exactly between them.',
+		stop: 'r − l = 1: l and r are neighbors, so the boundary between bad and good is exactly between them.',
 		'first.found': 'Return r = {answer}: a[{answer}] = {value} is the first value ≥ {x}. Only {probes} probes for {n} elements.',
 		'first.none': 'Return r = {n} = n: no element is ≥ {x}, so the answer is "past the end" (like lower_bound returning end()).',
 		'last.found': 'Return l = {answer}: a[{answer}] = {value} is the last value < {x}. Only {probes} probes for {n} elements.',

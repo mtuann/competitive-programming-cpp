@@ -27,7 +27,7 @@ export interface CallNode {
 	value?: string | number;
 	/** Text in the call-stack panel; default `label`. */
 	frame?: string;
-	/** Overrides the status colour; null draws the node neutral (e.g. a finished leaf that is not a solution). */
+	/** Overrides the status color; null draws the node neutral (e.g. a finished leaf that is not a solution). */
 	mark?: Mark | null;
 	/** Small badge above the node (e.g. the order of the call). */
 	badge?: string;

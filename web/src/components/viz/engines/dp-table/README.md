@@ -5,7 +5,7 @@ arrows and short labels, the option the max/min picked (green arrow), and an opt
 that marks the answer path (green cells + arrows). A page writes only a generator; the engine draws it.
 
 Shared pieces live in `../../kit/stepper/` (player with share link, static figure frame, `lineFinder`,
-`extractBlock`, `dedent`, `missingMessages`). Colours come from `kit/marks.ts` via the `cpv-*` classes.
+`extractBlock`, `dedent`, `missingMessages`). Colors come from `kit/marks.ts` via the `cpv-*` classes.
 
 ## Files
 
@@ -32,15 +32,15 @@ interface DpTableState {
 }
 ```
 
-Arrow colour of a read: `arrowMark` if given, else `done` when `chosen`, else the read's `mark` (`visited`);
-the cell keeps `mark`. Use `arrowMark` when the arrow should say something the cell colour does not (e.g. a blue
+Arrow color of a read: `arrowMark` if given, else `done` when `chosen`, else the read's `mark` (`visited`);
+the cell keeps `mark`. Use `arrowMark` when the arrow should say something the cell color does not (e.g. a blue
 cell whose option was rejected: `arrowMark: 'bad'`). Arrow heads exist for visited, done, bad, active and
 candidate; other marks get a blue head.
 
 Legend: `DpTable`, `DpTableDemo` and `DpTableFigure` take `legend` (bare marks get the engine texts from
 `labels.ts`, `{ mark, label }` items replace them); by default it lists the marks the steps use.
 
-Arrow geometry: straight border-to-border; two cells in one row that are not neighbours get an arc
+Arrow geometry: straight border-to-border; two cells in one row that are not neighbors get an arc
 under the row. Labels are badges on the top edge of the source cell (keep them ≤ 6 characters).
 
 ## Writing a generator (example: grid paths, dp[i][j] = dp[i-1][j] + dp[i][j-1])
@@ -78,7 +78,7 @@ export const steps = collect(gridPaths(3, 4, code));
 <DpTableFigure steps={steps} at={-1} messages={messages} lang="en" />   {/* static, no JS */}
 ```
 
-Steps passed from MDX are serialised into the page; keep them small (≤ 80 steps). For user input
+Steps passed from MDX are serialized into the page; keep them small (≤ 80 steps). For user input
 (Random / Example / own values) write a small Svelte wrapper like `DpTableDemo.svelte` that builds the
 steps itself and passes `controls`, `hashInput` and `onhashinput`.
 
@@ -88,6 +88,6 @@ steps itself and passes `controls`, `hashInput` and `onhashinput`.
 - Do keep tables ≤ 7 × 8 at the default example (390 px phones scale the SVG down).
 - Do use `chosen: true` for the option the max/min picked; keep `done` cells for the answer path.
 - Do find code lines with `lineFinder(code)(needle)`; test that every message key exists (`missingMessages`).
-- Don't colour every computed cell: computed = neutral with its value, not computed = dashed empty.
+- Don't color every computed cell: computed = neutral with its value, not computed = dashed empty.
 - Don't put long text in arrow labels or row headers; put it in the step message.
 - Don't use more than ~4 marks in one step.

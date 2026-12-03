@@ -175,7 +175,7 @@ describe('STL page model', () => {
 describe('memory at the real limits (How Far It Scales)', () => {
 	const LIMIT = 256 * 1024 * 1024; // 256 MB memory limit, in bytes
 	it('bytes printed on the page', () => {
-		const node = 32 + 8; // libstdc++ _Rb_tree_node_base (colour + 3 pointers) + int padded to 8
+		const node = 32 + 8; // libstdc++ _Rb_tree_node_base (color + 3 pointers) + int padded to 8
 		const block = Math.ceil((node + 8) / 16) * 16; // glibc malloc: 8-byte header, 16-byte granularity
 		expect(node).toBe(40);
 		expect(block).toBe(48);

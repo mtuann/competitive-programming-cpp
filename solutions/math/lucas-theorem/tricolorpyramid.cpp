@@ -2,7 +2,7 @@
 // Judge: AtCoder (ARC117 C)
 // Source URL: https://atcoder.jp/contests/arc117/tasks/arc117_c
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/tricolorpyramid/
-// Limits: 1 <= N <= 4 * 10^5 blocks, colors B, W, R; each block above two neighbours has their color if they
+// Limits: 1 <= N <= 4 * 10^5 blocks, colors B, W, R; each block above two neighbors has their color if they
 //         are equal and the third color otherwise; print the color of the top block.
 // Idea: B, W, R = 0, 1, 2 makes the rule top = -(x + y) mod 3, so the top is
 //       (-1)^(N-1) * sum C(N-1, i) c_i mod 3; C(N-1, i) mod 3 by Lucas (the factorials are 0 mod 3).

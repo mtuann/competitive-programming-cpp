@@ -9,8 +9,8 @@
 //   1. n = 2, the single road 1 - 2 (one bridge)
 //   2. a triangle (no bridge)
 //   3. a path 5 - 4 - 3 - 2 - 1 listed from the far end (every road is a bridge)
-//   4. a star centred at 1 (every road is a bridge; the DFS root has four children)
-//   5. a star centred at 3 (the DFS root 1 is a leaf)
+//   4. a star centered at 1 (every road is a bridge; the DFS root has four children)
+//   5. a star centered at 3 (the DFS root 1 is a leaf)
 //   6. a bowtie: triangles 1-2-3 and 3-4-5 (low[child] = tin[3]: no bridge, although 3 is a cut vertex)
 //   7. two triangles joined by the bridge 3 - 4
 //   8. a 6-cycle with a pendant city 7 at city 4

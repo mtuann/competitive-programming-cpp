@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The de Bruijn graph of (n-1)-bit states for n = 2, 3, 4, hand-placed, with loops (kit/GraphView draws no loops).
-	 * Each edge is labelled with its n-bit word. Pure render; marks as in kit/marks.ts.
+	 * Each edge is labeled with its n-bit word. Pure render; marks as in kit/marks.ts.
 	 */
 	import ArrowMarkers from '../kit/ArrowMarkers.svelte';
 	import { arrowUrl } from '../kit/arrows';

@@ -115,7 +115,7 @@ export const edfMessages: Messages = {
 		'job.ok': '{name} (p = {p}) runs [{s}, {f}) with deadline {d}: lateness {l}, on time. worst = {w}.',
 		'job.late': '{name} (p = {p}) runs [{s}, {f}) with deadline {d}: lateness {l}, LATE. worst = {w}.',
 		'done.yes': 'Max lateness in EDF order: {m} ≤ 0, so every job is on time (Megalomania: Yes). Input order had {before}.',
-		'done.no': 'Max lateness in EDF order: {m} > 0. EDF minimises the max lateness, so NO order is on time (Megalomania: No). Input order had {before}.',
+		'done.no': 'Max lateness in EDF order: {m} > 0. EDF minimizes the max lateness, so NO order is on time (Megalomania: No). Input order had {before}.',
 	},
 	vi: {
 		'input.ok': '{n} công việc chạy liền nhau theo thứ tự nhập; cột phải là độ trễ L = thời điểm xong − hạn chót. Độ trễ lớn nhất {m}: thứ tự này đã ổn.',

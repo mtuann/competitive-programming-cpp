@@ -96,7 +96,7 @@ export function dagDpFrames() {
 	return { order: 0, last: st.length - 1, count: st.length };
 }
 
-/* ------------------------------------------------------------------ Kahn, labelled 1..n */
+/* ------------------------------------------------------------------ Kahn, labeled 1..n */
 
 const VERTEX_KEYS = new Set(['u', 'v']);
 function oneBased(st: GAStep): GAStep {

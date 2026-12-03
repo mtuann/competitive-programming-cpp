@@ -7,7 +7,7 @@ import { asRoadConstruction, depths, exampleSteps, linkElementsCounterexample, n
 
 const lg = (n: number) => Math.floor(Math.log2(n));
 
-/** Brute-force labelling of the sets after the unite operations (elements 1..n). */
+/** Brute-force labeling of the sets after the unite operations (elements 1..n). */
 function brute(input: DsuInput) {
 	const label = Array.from({ length: input.n }, (_, i) => i + 1);
 	const at = (x: number) => x - 1;
@@ -43,7 +43,7 @@ describe('dsu visualizer model', () => {
 		for (const [k, v] of Object.entries(L)) expect(v, k).toBeGreaterThan(0);
 	});
 
-	it('matches a brute-force labelling, keeps the invariant and the depth bound on random inputs', () => {
+	it('matches a brute-force labeling, keeps the invariant and the depth bound on random inputs', () => {
 		const rnd = seeded(2024);
 		for (let t = 0; t < 300; t++) {
 			const input = dsuDemo.random(rnd);

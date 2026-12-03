@@ -15,7 +15,7 @@
 static mt19937_64 rng(2764);
 static int rnd(int lo, int hi) { return lo + static_cast<int>(rng() % static_cast<unsigned long long>(hi - lo + 1)); }
 
-// Brute force: choose for u = 1..n a successor (or none) so that no vertex gets two predecessors; maximise edges.
+// Brute force: choose for u = 1..n a successor (or none) so that no vertex gets two predecessors; maximize edges.
 static int best_edges(int u, int n, const vector<vector<int>> &adj, vector<char> &taken) {
     if (u > n) return 0;
     int best = best_edges(u + 1, n, adj, taken);

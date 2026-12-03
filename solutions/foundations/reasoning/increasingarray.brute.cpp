@@ -1,5 +1,5 @@
 // Brute force for CSES 1094 Increasing Array: try every repaired array instead of trusting the greedy.
-// Search over final arrays b with b_i >= x_i and b_1 <= ... <= b_n, minimising sum (b_i - x_i).
+// Search over final arrays b with b_i >= x_i and b_1 <= ... <= b_n, minimizing sum (b_i - x_i).
 // Only values that appear in x need to be tried: lowering any b_i to the largest input value <= b_i
 // keeps b_i >= x_i, keeps b nondecreasing, and does not increase the cost.
 // dp[v] = cheapest repair of the prefix so far that ends with value vals[v]. O(n * k^2), k = distinct values.

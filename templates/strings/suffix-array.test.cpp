@@ -1,5 +1,5 @@
 // Stress test: suffix array, Kasai LCP and LcpQuery vs the definitions on random strings over 1-3
-// letters (and arbitrary bytes): sa = suffixes sorted by std::string comparison, lcp of neighbours
+// letters (and arbitrary bytes): sa = suffixes sorted by std::string comparison, lcp of neighbors
 // by direct comparison, query(i, j) by direct comparison; plus the round count and Kasai's 2n bound.
 #define main template_demo_main
 #include "suffix-array.cpp"

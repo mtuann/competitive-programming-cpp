@@ -25,7 +25,7 @@ struct RootedTree {
 RootedTree root_tree(const vector<vector<int>>& adj, int root) {
     int n = static_cast<int>(adj.size()) - 1;  // vertices 1..n
     RootedTree t;
-    t.parent.assign(n + 1, 0);  // 0 = no parent; 0 is never a neighbour, so the root skips nothing
+    t.parent.assign(n + 1, 0);  // 0 = no parent; 0 is never a neighbor, so the root skips nothing
     t.depth.assign(n + 1, 0);
     t.sub.assign(n + 1, 1);
     t.order.reserve(n);
@@ -33,7 +33,7 @@ RootedTree root_tree(const vector<vector<int>>& adj, int root) {
     for (int i = 0; i < static_cast<int>(t.order.size()); ++i) {
         int u = t.order[i];
         for (int v : adj[u]) {
-            if (v == t.parent[u]) continue;  // the edge back up: the only visited neighbour
+            if (v == t.parent[u]) continue;  // the edge back up: the only visited neighbor
             t.parent[v] = u;
             t.depth[v] = t.depth[u] + 1;
             t.order.push_back(v);

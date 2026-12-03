@@ -1,5 +1,5 @@
-// Template: Manhattan minimum spanning tree in O(n log n) (nearest neighbour in each octant + Kruskal)
-// Signal: "connect all points, cost |dx| + |dy| per link, minimise the total", n up to 2 * 10^5 (the complete graph
+// Template: Manhattan minimum spanning tree in O(n log n) (nearest neighbor in each octant + Kruskal)
+// Signal: "connect all points, cost |dx| + |dy| per link, minimize the total", n up to 2 * 10^5 (the complete graph
 //         has n^2 / 2 edges, too many for Kruskal or Prim).
 // Assumes: integer coordinates with |x|, |y| <= 10^9 (the transformed coordinates and the weights fit in long long);
 //          points in a 0-based vector<Point>, n >= 1; duplicate points are allowed (joined with weight-0 edges).

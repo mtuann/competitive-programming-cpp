@@ -139,7 +139,7 @@ export const messages: Messages = {
 	en: {
 		start: 'a = [{a}]. Cell (l, r) shows dp[l][r] and, in brackets, opt[l][r]. The diagonal: dp[i][i] = 0 and opt[i][i] = i, so every length-2 window is defined.',
 		window: 'Interval [{l}, {r}]: the window is opt[{l}][{r1}] = {lo} … min(opt[{l1}][{r}], r − 1) = {hi} (purple arrows). Try {cnt} split(s), all of them.',
-		windowSkip: 'Interval [{l}, {r}]: the window is opt[{l}][{r1}] = {lo} … min(opt[{l1}][{r}], r − 1) = {hi} (purple arrows). Try {cnt} split(s) instead of {all}: k = {ks} is skipped (grey cells).',
+		windowSkip: 'Interval [{l}, {r}]: the window is opt[{l}][{r1}] = {lo} … min(opt[{l1}][{r}], r − 1) = {hi} (purple arrows). Try {cnt} split(s) instead of {all}: k = {ks} is skipped (gray cells).',
 		better: 'k = {k}: dp[{l}][{k}] + dp[{k1}][{r}] + sum = {x} + {y} + {w} = {cand} ≤ {old}: new best, opt = {k}.',
 		worse: 'k = {k}: dp[{l}][{k}] + dp[{k1}][{r}] + sum = {x} + {y} + {w} = {cand}, worse than {best}.',
 		set: 'dp[{l}][{r}] = {v}, opt[{l}][{r}] = {k}. Windows of length {len} so far: {work} split(s).',
@@ -187,7 +187,7 @@ export function* knuthSteps(arr: number[]): Generator<Step<DpTableState>> {
 			const lo = opt[l][r - 1];
 			const hi = Math.min(opt[l + 1][r], r - 1);
 			const w = cost(l, r);
-			// splits outside the window: their two cells are greyed out
+			// splits outside the window: their two cells are grayed out
 			const skipped: Record<string, Mark> = {};
 			for (let k = l; k < r; k++) if (k < lo || k > hi) {
 				skipped[`${l - 1},${k - 1}`] = 'muted';

@@ -10,7 +10,7 @@
 //   3. salaries 1 and 1e9 with queries that touch exactly one end ([1, 1], [1e9, 1e9], [2, 1e9 - 1])
 //   4. all salaries equal; a query [x, x] and queries just below and above x
 //   5. a change to the same salary (remove, then add back on the same leaf)
-//   6. salaries 2^29 and 2^29 + 1 (neighbours on the two sides of a deep split) and a query between them
+//   6. salaries 2^29 and 2^29 + 1 (neighbors on the two sides of a deep split) and a query between them
 //   7. a query whose range holds no salary at all (answer 0) in a sparse tree
 #include <cstdlib>
 #include <iostream>

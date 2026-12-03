@@ -3,7 +3,7 @@
  * templates/dp/tree-dp-subtree.cpp. Phase 1 is the BFS order (one step), phase 2 walks it backwards:
  * skip[u] = sum of max(skip[v], take[v]) over the children ("base"), take[u] = best "swap in one child".
  * The template's vertices are 1..n, so the definition sets `base: 1`: the generator works on the engine's
- * 0-based ids and prints every vertex as id + 1. Neighbours are taken in increasing id order (an adjacency
+ * 0-based ids and prints every vertex as id + 1. Neighbors are taken in increasing id order (an adjacency
  * list built from sorted edges, as in the template's demo).
  */
 import template from '../../../../../templates/dp/tree-dp-subtree.cpp?raw';

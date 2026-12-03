@@ -16,7 +16,7 @@
 //   7. a path of 5 roads of cost 1e9 (5e9 does not fit in int)
 //   8. all six roads of K4 cost 4: any spanning tree, total 12
 //   9. a cycle 1-2-3-4-5-1 whose heaviest road (listed first) must be skipped
-//  10. a star centre 1 with heavy spokes, and a cheap path through the leaves
+//  10. a star center 1 with heavy spokes, and a cheap path through the leaves
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>

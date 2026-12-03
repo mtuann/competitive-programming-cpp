@@ -122,7 +122,7 @@ describe('worked example: Point in Polygon (CSES 2192 sample)', () => {
 		expect(b.at(-1)!.vars).toMatchObject({ i: 3 });
 		expect(b.length).toBe(5);
 	});
-	it('guided exercise: (4, 2) is boundary at edge 0; (0, 2) has 2 crossings (edges 0 and 3); the diamond centre 1 crossing', () => {
+	it('guided exercise: (4, 2) is boundary at edge 0; (0, 2) has 2 crossings (edges 0 and 3); the diamond center 1 crossing', () => {
 		const v = stepsOf(pipPageDemo, { poly: SAMPLE, q: [4, 2] as Pt }, 'en');
 		expect(v.at(-1)!.msg).toBe('boundary');
 		expect(v.at(-1)!.vars).toMatchObject({ i: 0 });

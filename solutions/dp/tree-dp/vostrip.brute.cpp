@@ -1,4 +1,4 @@
-// Brute force for VNOJ VOSTRIP: exhaustive search over path decompositions, memoised on the
+// Brute force for VNOJ VOSTRIP: exhaustive search over path decompositions, memoized on the
 // remaining edge counts. The first edge that still has a positive count must be covered by some
 // tour, so try every simple path through it whose edges all have positive counts, subtract 1 on
 // the path and recurse. Small inputs only (n <= 7, counts <= 3).

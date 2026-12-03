@@ -1,6 +1,6 @@
 // Template: Huffman Coding (optimal merge tree / optimal binary prefix code)
 // Signal: "merge two piles, pay their total", "cut a stick, pay its length", "shortest prefix code",
-//   minimise sum w[i] * depth[i] over binary trees with the symbols as leaves.
+//   minimize sum w[i] * depth[i] over binary trees with the symbols as leaves.
 // Assumes: n >= 1 symbols with weights w[0..n-1] > 0 in a 0-based vector (symbol i = input position i);
 //   the answer fits long long (it is at most sum(w) * ceil(log2 n), e.g. 2e14 * 18 for n = 2e5, w <= 1e9).
 //   One symbol: cost 0 and the empty codeword "" (a problem that charges 1 bit for it adds that itself).

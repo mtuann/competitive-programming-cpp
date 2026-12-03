@@ -1,6 +1,6 @@
 // Checker for CSES 1679 Course Schedule: ./check <in> <sol-out> <brute-out>; exit 0 = accept.
 // Any valid order is accepted. "IMPOSSIBLE" is accepted only when the graph has a directed cycle, which the
-// checker finds itself by an iterative three-colour DFS (so max tests, with an empty <brute-out>, are checked too).
+// checker finds itself by an iterative three-color DFS (so max tests, with an empty <brute-out>, are checked too).
 // When <brute-out> is not empty, the verdicts (order vs IMPOSSIBLE) must also agree.
 #include <fstream>
 #include <iostream>
@@ -18,19 +18,19 @@ int main(int argc, char **argv) {
     vector<pair<int, int>> e(m);
     for (auto &[a, b] : e) in >> a >> b, adj[a].push_back(b);
 
-    vector<int> colour(n + 1, 0), it(n + 1, 0);  // 0 new, 1 on the stack, 2 finished
+    vector<int> color(n + 1, 0), it(n + 1, 0);  // 0 new, 1 on the stack, 2 finished
     bool cycle = false;
     for (int s = 1; s <= n && !cycle; ++s) {
-        if (colour[s]) continue;
+        if (color[s]) continue;
         vector<int> st = {s};
-        colour[s] = 1;
+        color[s] = 1;
         while (!st.empty() && !cycle) {
             int u = st.back();
             if (it[u] < (int)adj[u].size()) {
                 int v = adj[u][it[u]++];
-                if (colour[v] == 1) cycle = true;
-                else if (colour[v] == 0) colour[v] = 1, st.push_back(v);
-            } else colour[u] = 2, st.pop_back();
+                if (color[v] == 1) cycle = true;
+                else if (color[v] == 0) color[v] = 1, st.push_back(v);
+            } else color[u] = 2, st.pop_back();
         }
     }
 

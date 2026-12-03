@@ -131,7 +131,7 @@ export const segmentSumBytes = 19 * 1024 * 2 * 16;
 export function kthValid(k: number): number {
 	for (let x = 0, c = 0; ; x++) if (validAdj(x) && ++c === k) return x;
 }
-/** Free completions of `rem` digits after a real digit (no equal neighbours): 9^rem. */
+/** Free completions of `rem` digits after a real digit (no equal neighbors): 9^rem. */
 export const freeAfterDigit = (rem: number) => 9 ** rem;
 
 const choose = (n: number, k: number): number => (k < 0 || k > n ? 0 : k === 0 ? 1 : (choose(n - 1, k - 1) * n) / k);

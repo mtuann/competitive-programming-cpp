@@ -76,8 +76,8 @@ export const shoelaceMessages: Messages = {
 		'term.pos': 'Edge {i} → {j}: {xi}·{yj} − {yi}·{xj} = {term}. O, p{i}, p{j} turn counter-clockwise, so the triangle counts as +. area2 = {area2}.',
 		'term.neg': 'Edge {i} → {j}: {xi}·{yj} − {yi}·{xj} = {term}. O, p{i}, p{j} turn clockwise, so the triangle counts as −. area2 = {area2}.',
 		'term.zero': 'Edge {i} → {j}: {xi}·{yj} − {yi}·{xj} = 0. O is on the edge\'s line, the triangle is flat. area2 = {area2}.',
-		'done.ccw': 'area2 = {area2} > 0: the vertices are counter-clockwise. The parts outside the polygon cancelled; area = {abs} / 2 = {area}.',
-		'done.cw': 'area2 = {area2} < 0: the vertices are clockwise. The parts outside the polygon cancelled; area = |area2| / 2 = {area}.',
+		'done.ccw': 'area2 = {area2} > 0: the vertices are counter-clockwise. The parts outside the polygon canceled; area = {abs} / 2 = {area}.',
+		'done.cw': 'area2 = {area2} < 0: the vertices are clockwise. The parts outside the polygon canceled; area = |area2| / 2 = {area}.',
 	},
 	vi: {
 		init: 'Hai lần diện tích có dấu là tổng theo các cạnh: mỗi cạnh i → j cộng thêm cross(p_i, p_j), gấp đôi diện tích có dấu của tam giác O, p_i, p_j.',

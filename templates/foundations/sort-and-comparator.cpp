@@ -4,7 +4,7 @@
 // Assumes: the comparator is a strict weak ordering (it answers "must lhs come strictly before rhs?").
 // Exposes: Item + item_before, sorted_order(a), is_strict_weak_ordering(v, cmp) (debug helper).
 // Complexity: O(n log n) comparisons for a sort; the debug check is O(n^3), small n only.
-// Main trap: `<=` or a non-transitive rule as a comparator (undefined behaviour in std::sort).
+// Main trap: `<=` or a non-transitive rule as a comparator (undefined behavior in std::sort).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/sorting/
 //   Note:  https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/sorting/moviefestival/

@@ -111,7 +111,7 @@ export const quadMessages: Messages = {
 	en: {
 		init: 'dp[i] = length of the longest increasing subsequence that ENDS at a[i]. Every element alone has length 1.',
 		'cell.alone': 'i = {i}: no earlier value is smaller than {ai}, so a[{i}] can only start a subsequence: dp[{i}] = 1.',
-		cell: 'i = {i}: {cnt} earlier value(s) are smaller than {ai} (blue). The best is a[{j}] = {aj} with dp = {dj}: dp[{i}] = {dj} + 1 = {v}. Grey cells are ≥ {ai} and cannot come before it.',
+		cell: 'i = {i}: {cnt} earlier value(s) are smaller than {ai} (blue). The best is a[{j}] = {aj} with dp = {dj}: dp[{i}] = {dj} + 1 = {v}. Gray cells are ≥ {ai} and cannot come before it.',
 		max: 'The answer is the largest dp value: dp[{end}] = {v}. A longest subsequence ends at index {end}.',
 		back: 'Walk back: before a[{i}] = {ai} (dp {di}) comes an earlier a[{j}] = {aj} < {ai} with dp[{j}] = {dj} = {di} − 1.',
 		done: 'One longest increasing subsequence: {list} (length {v}). Total work: one pair (j, i) per j < i, O(n²).',

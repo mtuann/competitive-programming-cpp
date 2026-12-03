@@ -383,7 +383,7 @@ export function areaOptions(items: Item[]): Option[] {
 }
 
 /**
- * Topics (by slug) inside the selected area, labelled by their human topic name. A problem counts for every topic
+ * Topics (by slug) inside the selected area, labeled by their human topic name. A problem counts for every topic
  * it is tagged with, so the counts match what the Topic filter shows. `names` (slug -> label) labels topics that
  * only appear as secondary tags.
  */

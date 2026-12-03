@@ -4,7 +4,7 @@
 // Assumes: 64-bit integer keys; two tables of m slots each, slot index = splitmix64(key ^ seed_t) mod m
 //          (0-based); at most m keys in 2m slots (load <= 1/2), else the tables double.
 // Exposes: CuckooHash(): find(key) -> pointer or nullptr (two probes), assign(key, value), erase(key) -> bool, size().
-// Complexity: find and erase O(1) worst case; assign O(1) expected amortised (an insert may kick keys
+// Complexity: find and erase O(1) worst case; assign O(1) expected amortized (an insert may kick keys
 //             along a path of at most MAX_KICKS slots; a failure rebuilds with new seeds). Memory: 2m slots.
 // Main trap: the kick loop must be bounded, a cycle of kicks never ends; then rebuild with new seeds.
 // Links:

@@ -7,7 +7,7 @@
 //          (long merged nodes), 4 odd n with values near 1e9 (the last number is never paired)
 // Edge cases:
 //   1. n = 2 (one pair)
-//   2. n = 3 (the middle number pairs with its nearer neighbour)
+//   2. n = 3 (the middle number pairs with its nearer neighbor)
 //   3. all numbers equal (every answer 0)
 //   4. 0 5 6 11 shifted by 1: gaps 5 1 5, k = 2 must give back the gap 1 (answer 1 10)
 //   5. the sample

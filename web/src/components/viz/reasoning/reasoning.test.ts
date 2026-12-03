@@ -86,7 +86,7 @@ describe('Increasing Array model', () => {
 		expect(wrongOverwrite([3, 1, 2])).toBe(2);
 		expect(answer([3, 1, 2])).toBe(3);
 		expect(wrongOverwrite([5, 4, 3, 2, 1])).toBe(4);
-		// with at most two elements the left neighbour is the prefix maximum: the wrong code is still right
+		// with at most two elements the left neighbor is the prefix maximum: the wrong code is still right
 		for (let a = 1; a <= 5; a++) for (let b = 1; b <= 5; b++) expect(wrongNeighbour([a, b])).toBe(answer([a, b]));
 	});
 

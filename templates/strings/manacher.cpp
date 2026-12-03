@@ -1,9 +1,9 @@
 // Template: Manacher (odd and even palindrome radii)
 // Signal: one static string; "longest palindromic substring", "count palindromic substrings",
-//         "longest palindrome ending / centred at each position", "is s[l, r] a palindrome" for many queries.
-// Assumes: 0-based std::string; d1[i] = number of odd palindromes centred at i (the radius counted
-//          with the centre: s[i - d1[i] + 1 .. i + d1[i] - 1] is the longest, length 2 d1[i] - 1);
-//          d2[i] = number of even palindromes centred between i - 1 and i (s[i - d2[i] .. i + d2[i] - 1],
+//         "longest palindrome ending / centered at each position", "is s[l, r] a palindrome" for many queries.
+// Assumes: 0-based std::string; d1[i] = number of odd palindromes centered at i (the radius counted
+//          with the center: s[i - d1[i] + 1 .. i + d1[i] - 1] is the longest, length 2 d1[i] - 1);
+//          d2[i] = number of even palindromes centered between i - 1 and i (s[i - d2[i] .. i + d2[i] - 1],
 //          length 2 d2[i]); [l, r] is the inclusive box of the rightmost palindrome found so far.
 // Exposes: manacher_odd(s), manacher_even(s), longest_palindrome_bounds(s) -> {start, length}
 //          (the first longest one; {0, 0} for the empty string).

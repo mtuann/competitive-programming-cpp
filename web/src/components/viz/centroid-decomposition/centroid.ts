@@ -2,8 +2,8 @@
  * tree-ops definition: centroid decomposition with the CentroidDecomposition struct of
  * templates/graphs/centroid-decomposition.cpp. One component is taken from the `todo` stack per round: its sizes are
  * counted from the entry vertex, the walk moves into a piece with more than half of the vertices until none is left,
- * the centroid gets its level (and the letter of Ciel the Commander), and its other neighbours are pushed.
- * Neighbours are taken in increasing id order, like the template on sorted adjacency lists. The template numbers
+ * the centroid gets its level (and the letter of Ciel the Commander), and its other neighbors are pushed.
+ * Neighbors are taken in increasing id order, like the template on sorted adjacency lists. The template numbers
  * vertices 1..n, so the definition sets `base: 1`: the generator works on the engine's 0-based ids and prints id + 1.
  */
 import template from '../../../../../templates/graphs/centroid-decomposition.cpp?raw';
@@ -39,7 +39,7 @@ export const cdMessages = {
 		sizes: 'Pop ({e}, {p}). BFS from {e} over the component: {total} vertices; sz[v] counts v and what hangs below it. A piece may hold at most ⌊{total}/2⌋ = {half}.',
 		single: 'Pop ({e}, {p}). The component is the single vertex {e}: it is its own centroid, level {lv} (letter {ch}).',
 		walk: 'Below {c} hangs a piece of sz = {s} > {half}: the centroid is inside it, so move to {next}.',
-		found: 'No piece next to {c} is larger than {half} (pieces {pieces}). {c} is the centroid: level {lv}, letter {ch}. Remove it and push its {k} remaining neighbours.',
+		found: 'No piece next to {c} is larger than {half} (pieces {pieces}). {c} is the centroid: level {lv}, letter {ch}. Remove it and push its {k} remaining neighbors.',
 		done: 'Every vertex has been removed. The centroid tree has {depth} levels, so the letters A … {last} are enough.',
 	},
 	vi: {

@@ -60,8 +60,8 @@ export function vtFrames() {
 
 const T = {
 	en: {
-		cx: 'Keys 6, 8, 14 of the worked example, given in this input order. Adding the LCA of every pair is correct but costs k(k − 1)/2 calls; neighbours in tin order are enough; neighbours in input order miss lca(6, 14) = 4.',
-		rows: ['every pair', 'neighbours in tin order', 'neighbours in input order'],
+		cx: 'Keys 6, 8, 14 of the worked example, given in this input order. Adding the LCA of every pair is correct but costs k(k − 1)/2 calls; neighbors in tin order are enough; neighbors in input order miss lca(6, 14) = 4.',
+		rows: ['every pair', 'neighbors in tin order', 'neighbors in input order'],
 		cols: ['LCA calls', 'nodes', 'missing'],
 		none: '–',
 	},
@@ -91,13 +91,13 @@ export function lcaMethods(keys: number[] = [6, 8, 14], t: TreeInput = EXAMPLE) 
 	let pairCalls = 0;
 	for (let i = 0; i < ids.length; i += 1)
 		for (let j = i + 1; j < ids.length; j += 1) (pairs.add(lca(ids[i], ids[j])), (pairCalls += 1));
-	const neighbours = (order: number[]) => {
+	const neighbors = (order: number[]) => {
 		const s = new Set(order);
 		for (let i = 0; i + 1 < order.length; i += 1) s.add(lca(order[i], order[i + 1]));
 		return s;
 	};
-	const sorted = neighbours([...ids].sort(byTin));
-	const unsorted = neighbours(ids);
+	const sorted = neighbors([...ids].sort(byTin));
+	const unsorted = neighbors(ids);
 	const fmt = (s: Set<number>) => [...s].sort(byTin).map((x) => x + 1);
 	const truth = fmt(pairs);
 	const row = (calls: number, s: Set<number>) => ({ calls, nodes: fmt(s), missing: truth.filter((x) => !s.has(x - 1)) });

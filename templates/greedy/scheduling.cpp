@@ -1,12 +1,12 @@
 // Template: single-machine scheduling with exchange arguments.
-// Signal: "jobs with a processing time and a deadline", "can all jobs finish on time?", "minimise the largest delay", "do as many jobs on time as possible", one job at a time, no release times.
+// Signal: "jobs with a processing time and a deadline", "can all jobs finish on time?", "minimize the largest delay", "do as many jobs on time as possible", one job at a time, no release times.
 // Assumes: jobs and returned job indices are 0-based; time starts at 0 (long long); min_rooms takes half-open intervals [a, b) (an end and a start at the same time do not overlap).
 // Exposes:
 //   edf_order(jobs)         job indices sorted by deadline (earliest deadline first, ties by index).
 //   max_lateness(jobs, ord) max over jobs of (finish time - deadline) when run back to back in that order.
 //   moore_hodgson(jobs)     indices of a largest set of jobs that can all finish on time; O(n log n).
 //   min_rooms(iv)           interval partitioning: fewest rooms for half-open intervals [a, b) = max overlap.
-// Invariant: EDF minimises the maximum lateness, so all jobs fit iff max_lateness(jobs, edf_order(jobs)) <= 0.
+// Invariant: EDF minimizes the maximum lateness, so all jobs fit iff max_lateness(jobs, edf_order(jobs)) <= 0.
 //   Moore-Hodgson keeps a set that fits in EDF order and, when one more job breaks it, drops the longest job.
 // Complexity: O(n log n) each.
 // Main trap: total time reaches n * max p (2e5 * 1e9): use long long. Finishing exactly at the deadline is on time.

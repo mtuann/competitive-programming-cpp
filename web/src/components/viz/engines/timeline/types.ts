@@ -1,5 +1,5 @@
 /**
- * timeline engine: intervals and events on a number line. One frame = labelled bars (one row per item),
+ * timeline engine: intervals and events on a number line. One frame = labeled bars (one row per item),
  * an optional sweep line, vertical markers (e.g. last_finish), a row of event ticks (start ▲ / end ▼,
  * stacked in processing order at equal times), a result band row (merged intervals, coverage), chip
  * panels (active set), counters and a legend.
@@ -50,7 +50,7 @@ export interface TlFrame {
 	closed?: boolean;
 	/** Fixed axis range; default fits all items, markers and bands. */
 	domain?: [number, number];
-	/** The sweep line (drawn solid, labelled "t = ..."). */
+	/** The sweep line (drawn solid, labeled "t = ..."). */
 	sweep?: TlMarker | null;
 	markers?: TlMarker[];
 	/** Events in processing order; equal times stack top-down in that order. */

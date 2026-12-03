@@ -1,5 +1,5 @@
 // Brute force for VNOJ VMCOINS: breadth-first search over whole configurations (sets of N cells),
-// trying every coin and every empty cell with >= 2 neighbours after the coin has left; stops at the
+// trying every coin and every empty cell with >= 2 neighbors after the coin has left; stops at the
 // first configuration equal to the target (the judge accepts only the target itself) and prints that
 // (shortest) move list.
 // Prints -1 if nothing is found within 300000 states. Small inputs only (the kit: N <= 8).

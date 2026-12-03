@@ -2,7 +2,7 @@
 // Judge: AtCoder (ARC 085 E)
 // Source URL: https://atcoder.jp/contests/arc085/tasks/arc085_c
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/min-cut-modeling/mul/
-// Limits: 1 <= N <= 100; |a_i| <= 10^9; smash any multiples-of-x sets, maximise the sum of the gems kept; 2 s.
+// Limits: 1 <= N <= 100; |a_i| <= 10^9; smash any multiples-of-x sets, maximize the sum of the gems kept; 2 s.
 // The kept set is exactly a set closed under divisors (keep i => keep every divisor of i), so the answer is a
 // maximum-weight closure with rules "i needs d" for every proper divisor d of i: max_weight_closure of
 // templates/graphs/max-weight-closure.cpp (items 1..N, s = 0, t = N + 1). The sum of the positive a_i reaches

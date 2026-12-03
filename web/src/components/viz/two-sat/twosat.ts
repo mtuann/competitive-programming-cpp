@@ -31,7 +31,7 @@ export const messages = {
 		push: 'Edge {u} → {v} ({lu} ⇒ {lv}): {v} is new, mark it seen and push it.',
 		finish: '{u} ({lu}) has no unexplored edge left: it finishes at position {k} of order.',
 		start2: 'Pass 2: the unlabelled vertex with the latest finish is {s} ({ls}). It starts component {c}.',
-		assign: 'Reversed edge: {v} ({lv}) implies {u} ({lu}) and is not labelled, so it joins component {c}.',
+		assign: 'Reversed edge: {v} ({lv}) implies {u} ({lu}) and is not labeled, so it joins component {c}.',
 		blocked: 'Edge {v} → {u} ({lv} ⇒ {lu}) comes from component {d}, which is already finished: the search stops there.',
 		decide: 'x{i}: comp[{t}] = {ct}, comp[{f}] = {cf}. The literal with the larger id comes later in the order, so x{i} = {val}.',
 		conflict: 'x{i}: comp[{t}] = comp[{f}] = {ct}. x{i} and ¬x{i} imply each other: no assignment exists.',
@@ -282,7 +282,7 @@ export function checkImplication(g: GraphInput) {
 const legend: { mark: Mark; label: { en: string; vi: string } }[] = [
 	{ mark: 'active', label: { en: 'current literal / edge', vi: 'literal / cạnh đang xét' } },
 	{ mark: 'candidate', label: { en: 'on the pass-1 stack', vi: 'trên ngăn xếp lượt 1' } },
-	{ mark: 'visited', label: { en: 'finished (pass 1) / labelled (pass 2)', vi: 'đã kết thúc (lượt 1) / đã gán nhãn (lượt 2)' } },
+	{ mark: 'visited', label: { en: 'finished (pass 1) / labeled (pass 2)', vi: 'đã kết thúc (lượt 1) / đã gán nhãn (lượt 2)' } },
 	{ mark: 'done', label: { en: 'true literal', vi: 'literal đúng' } },
 	{ mark: 'bad', label: { en: 'contradiction / edge from a finished component', vi: 'mâu thuẫn / cạnh từ thành phần đã xong' } },
 ];

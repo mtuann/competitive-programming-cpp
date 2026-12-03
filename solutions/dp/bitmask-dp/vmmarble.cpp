@@ -14,7 +14,7 @@ Topic: DP, bitmask DP, assignment, parity counting
 Every box gets a label: the one color it keeps (a box that ends empty can take any
 label). Every color that appears needs at least one box with its label.
 
-K = 1 (M <= 10): every marble outside its labelled box costs exactly one move, so
+K = 1 (M <= 10): every marble outside its labeled box costs exactly one move, so
 maximize the marbles kept in place with a DP over the set of covered colors.
 
 K = 2 (M <= 3): fix the labels. Group (box i, color j != label) holds A[i][j] marbles;

@@ -24,7 +24,7 @@ interface Scene {
   polygons?: { pts; mark?; label?; open?; fill? }[];           // filled, semi-transparent
   circles?: { c; r; mark?; fill? }[];
   halfPlanes?: { a; b; mark?; label? }[];                      // LEFT of a -> b, shaded
-  triangles?: { a; b; c; mark?; label? }[];                    // signed area: + green, − red, 0 grey
+  triangles?: { a; b; c; mark?; label? }[];                    // signed area: + green, − red, 0 gray
   view?: { x: [lo, hi]; y: [lo, hi] }; grid?: boolean; axes?: boolean; title?: string;
 }
 interface GeoFrame { scene: Scene; panels?: Panel[]; stats?: Stat[]; legend?: LegendItem[] }
@@ -64,7 +64,7 @@ export const turnsDemo: EngineDemo<Pt[], GeoFrame> = {
 
 `convex-hull` (Andrew's monotone chain; lower/upper stack panels; signed triangle and cross value per
 check), `segment-intersection` (the four orientations with the half-plane left of each directed segment,
-collinear on-segment checks, intersection point), `shoelace` (triangle O, p_i, p_j per edge coloured by
+collinear on-segment checks, intersection point), `shoelace` (triangle O, p_i, p_j per edge colored by
 sign, accumulating term chips), `point-in-polygon` (ray to the right, half-open crossing rule, crossing
 points). Code panels are the functions from `templates/geometry/`.
 
@@ -72,7 +72,7 @@ points). Code panels are the functions from `templates/geometry/`.
 
 - Do use integer coordinates in −9..9 for inputs: exact cross products, readable grid.
 - Do pass a fixed `view` when consecutive frames should not re-fit (e.g. a point moving off the edge).
-- Do let `triangles` colour themselves by orientation; it teaches the sign of the cross product.
+- Do let `triangles` color themselves by orientation; it teaches the sign of the cross product.
 - Don't draw more than ~3 marks plus the neutral polygon in a frame.
 - Don't use floating results in messages without rounding (`toFixed(2)`).
 

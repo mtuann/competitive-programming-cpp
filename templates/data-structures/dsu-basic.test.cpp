@@ -1,4 +1,4 @@
-// Stress test: DSU (union by size + path compression) vs a brute-force labelling on random operations.
+// Stress test: DSU (union by size + path compression) vs a brute-force labeling on random operations.
 // Also checks the depth bound of the topic page: every tree has depth <= log2(n), and a merge returns
 // false exactly when both elements were already in the same set.
 #define main template_demo_main

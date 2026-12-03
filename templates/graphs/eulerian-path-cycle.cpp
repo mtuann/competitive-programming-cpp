@@ -23,7 +23,7 @@ using namespace std;
 
 struct EulerUndirected {
     int n, m = 0;
-    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbour, edge id}
+    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbor, edge id}
     vector<int> deg;
 
     explicit EulerUndirected(int n) : n(n), adj(n + 1), deg(n + 1, 0) {}

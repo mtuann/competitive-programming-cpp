@@ -22,7 +22,7 @@ using namespace std;
 
 struct Lowlink {
     int n;
-    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbour, edge id}
+    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbor, edge id}
     vector<pair<int, int>> edges;
     vector<int> tin, low, bridges;
     vector<char> is_cut;

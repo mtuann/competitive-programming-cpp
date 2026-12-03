@@ -16,8 +16,8 @@ int main() {
     int x, n;
     cin >> x >> n;
 
-    set<int> lights = {0, x};       // positions, kept sorted: neighbours are predecessor / successor
-    multiset<int> gaps = {x};       // lengths of the passages between neighbouring lights (duplicates matter)
+    set<int> lights = {0, x};       // positions, kept sorted: neighbors are predecessor / successor
+    multiset<int> gaps = {x};       // lengths of the passages between neighboring lights (duplicates matter)
 
     for (int i = 0; i < n; ++i) {
         int p;

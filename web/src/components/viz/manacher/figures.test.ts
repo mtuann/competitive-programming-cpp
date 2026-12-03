@@ -81,7 +81,7 @@ describe('numbers printed on the Palindromes page', () => {
 		const sc = scale();
 		expect(sc.memory).toBe(9_000_000);
 		expect(sc.rows.map((r) => r.manacher)).toEqual([4e3, 4e4, 4e5, 4e6]);
-		// expanding around every centre of a^n: exactly n(n-1)/2 comparisons
+		// expanding around every center of a^n: exactly n(n-1)/2 comparisons
 		expect(bruteCountAll('a'.repeat(1000))).toBe(499500);
 		expect(sc.rows.map((r) => (r.n * (r.n - 1)) / 2)).toEqual([499500, 49995000, 4999950000, 499999500000]);
 	});

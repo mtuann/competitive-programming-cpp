@@ -47,7 +47,7 @@
 	let inputError = $state(false);
 	let limitInput = $state(EXAMPLE_LIMIT);
 	let startIndex = $state(0);
-	// Player honours initialIndex only for its first steps, so remount it once the hash has been read.
+	// Player honors initialIndex only for its first steps, so remount it once the hash has been read.
 	let playerKey = $state(0);
 	let currentIndex = 0;
 	let copied = $state(false);

@@ -25,7 +25,7 @@ int main() {
         auto [flow, cost] = f.min_cost_flow(1, 4, 2);
         assert(flow == 2 && cost == 8);
         auto used = [&](int u, int idx) { auto &e = f.g[u][idx]; return f.g[e.to][e.rev].cap; };
-        assert(used(1, a) == 1 && used(2, c) == 0);  // 2 -> 3 was used and then cancelled
+        assert(used(1, a) == 1 && used(2, c) == 0);  // 2 -> 3 was used and then canceled
     }
 
     for (int it = 0; it < 3000; ++it) {

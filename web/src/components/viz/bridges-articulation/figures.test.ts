@@ -68,7 +68,7 @@ describe('bridges-articulation low-link', () => {
 		// the example with the edge 4-7 replaced by 7-5 closing a triangle 5-4-7: 5 stays a cut? no
 		const tri = { ...c4, n: 8, edges: [[1, 3], [3, 5], [5, 1], [3, 2], [2, 6], [6, 8], [8, 2], [5, 4], [4, 7], [7, 5]].map(([u, v]) => ({ u: u - 1, v: v - 1, w: 1 })) };
 		expect(lowlinkAnswer(tri)).toMatchObject({ bridges: [[3, 2]], cuts: [2, 3, 5] });
-		// a path 1-2-3 with root 1: one child, only 2 is a cut vertex; star centre 1: root rule
+		// a path 1-2-3 with root 1: one child, only 2 is a cut vertex; star center 1: root rule
 		const star = { ...c4, n: 4, edges: [[0, 1], [0, 2], [0, 3]].map(([u, v]) => ({ u, v, w: 1 })) };
 		expect(lowlinkAnswer(star).cuts).toEqual([1]);
 	});

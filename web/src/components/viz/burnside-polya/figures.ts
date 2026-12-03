@@ -147,7 +147,7 @@ export function lyndon(n: number, m: number) {
 	return s / n;
 }
 
-/** Necklaces with no two neighbouring beads of the same colour: fix(r) = (m-1)^c + (-1)^c (m-1). */
+/** Necklaces with no two neighboring beads of the same color: fix(r) = (m-1)^c + (-1)^c (m-1). */
 export function properNecklaces(n: number, m: number) {
 	let s = 0;
 	for (let r = 0; r < n; r++) {

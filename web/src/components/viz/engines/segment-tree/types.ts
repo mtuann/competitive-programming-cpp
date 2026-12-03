@@ -126,7 +126,7 @@ export interface StLayoutResult {
 const textW = (s: string, px: number) => s.length * px;
 
 /**
- * Positions every node: leaves centred over their array cell, recursive nodes centred over their interval
+ * Positions every node: leaves centered over their array cell, recursive nodes centered over their interval
  * (width capped by the interval so one level never overlaps), iterative inner nodes over their children's
  * mean x with a left-to-right sweep that separates wrapped nodes.
  */

@@ -20,7 +20,7 @@ export interface PqPanel {
 	/** Already in pop order; `key` is drawn big, `value` under it (e.g. key = dist, value = "→ 3"). */
 	items: { key: string | number; value: string | number; mark?: Mark }[];
 }
-/** One labelled array (ArrayStrip). */
+/** One labeled array (ArrayStrip). */
 export interface ArrayPanel {
 	kind: 'array';
 	title: LText;

@@ -3,7 +3,7 @@
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  n <= 7, counts 0..3, random tree shape and labels
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    n = 10^6, counts up to 10^12; shape by seed % 3: 0 random tree, 1 a star (the centre's
+//   max    n = 10^6, counts up to 10^12; shape by seed % 3: 0 random tree, 1 a star (the center's
 //          incident sum is 10^18: needs 64-bit), 2 a path
 // Edge cases (small enough for the brute force):
 //   1. n = 1 (no bridges, answer 0)

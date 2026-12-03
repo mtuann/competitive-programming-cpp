@@ -1,16 +1,16 @@
 # Visualizer design guide
 
-Every interactive visualizer on the site follows the same model, look, and behaviour, so a student who
+Every interactive visualizer on the site follows the same model, look, and behavior, so a student who
 has used one already knows how to use the next. The Fenwick tree visualizer (`fenwick/`) is the reference
 implementation: read it before starting a new one.
 
 ## Goals
 
 1. **Teach one idea per step.** Each step changes one thing and says, in one plain sentence, *why*.
-   A beginner should be able to follow it with the sound off and the text hidden, just from the colours.
+   A beginner should be able to follow it with the sound off and the text hidden, just from the colors.
 2. **Show the real code.** The code panel is loaded from the repository template with `?raw`, never a copy.
    The highlighted line is the line that is really executing.
-3. **Beautiful by default.** Use the kit primitives and the mark palette; no hand-picked colours, no
+3. **Beautiful by default.** Use the kit primitives and the mark palette; no hand-picked colors, no
    ad-hoc fonts. It must look right in dark and light mode and at phone width (360 px).
 4. **Let the reader play.** Example input from the article first, a "Random" button, a small free-form
    input with validation, and a shareable link to the current step.
@@ -143,7 +143,7 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 | Primitive | Use for |
 | --- | --- |
 | `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values` (`null` = not computed yet, a dashed empty cell), `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r; optional `mark`), `bracket` / `brackets` (stacked), `arcs` (curved arrows), `box` (`{ from, to, label?, mark? }`: shaded window / Z-box behind the cells, default mark `range`; a label goes on a bracket above), `offset` (shift right), `empty` (text when no values), `subs`, `title`, `minScale`, `caption` |
-| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark colour, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `minScale`, `caption` |
+| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark color, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `minScale`, `caption` |
 | `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend`, or `autoBend` (layout `edgeBends`: split antiparallel pairs, curve around nodes) |
 | `kit/Matrix.svelte` | tables: DP tables, Gaussian elimination, profile masks: `rowHeaders`, `colHeaders`, cell/row/col marks, `separatorBefore`, `overlay` snippet (gets `MatrixGeometry`: `x(c)`, `y(r)`, cell size), `minScale`, `caption` |
 | `kit/Panels.svelte` | side panels of an engine (queue, stack, pq, array, table, forest, chips, text) |
@@ -160,11 +160,11 @@ use `arcPath(xa, xb, baseY, lift, head)` (returns `d` and a label position), as 
 
 Only draw custom SVG when no primitive fits; then use the global classes `cpv-svg`, `cpv-shape`,
 `cpv-text`, `cpv-sub`, `cpv-title`, `cpv-edge`, `cpv-edge-label(-bg)`, `cpv-pointer`, `cpv-bracket` and
-`data-mark` on a `<g>` so the colours stay consistent; inside a `data-mark` element, `var(--cp-mark-color)`
-is that mark's colour (theme.css, both themes) for strokes, arrow heads and labels. Kit changes must stay
+`data-mark` on a `<g>` so the colors stay consistent; inside a `data-mark` element, `var(--cp-mark-color)`
+is that mark's color (theme.css, both themes) for strokes, arrow heads and labels. Kit changes must stay
 backward compatible (new props optional, defaults render as before).
 
-## Colour meaning (`kit/marks.ts`) — use consistently
+## Color meaning (`kit/marks.ts`) — use consistently
 
 | Mark | Meaning | Examples |
 | --- | --- | --- |

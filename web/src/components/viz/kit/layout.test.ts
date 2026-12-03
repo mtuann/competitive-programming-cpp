@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { circleLayout, layeredLayout, layoutTree } from './layout';
 
 describe('kit layout', () => {
-	it('tidy tree: leaves get consecutive slots, parents are centred', () => {
+	it('tidy tree: leaves get consecutive slots, parents are centered', () => {
 		const pos = layoutTree([
 			{ id: 1 },
 			{ id: 2, parent: 1 },

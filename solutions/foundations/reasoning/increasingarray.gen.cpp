@@ -12,7 +12,7 @@
 //   5. strictly decreasing 5 4 3 2 1 (answer 10)
 //   6. 1e9 first, then seven 1s: the answer 6999999993 overflows int
 //   7. strictly decreasing from 1e9 (answer 28, every value is raised)
-//   8. equal neighbours after a drop: 3 1 3 1 3 (answer 4)
+//   8. equal neighbors after a drop: 3 1 3 1 3 (answer 4)
 //   9. n = 2, a drop by one: 2 1 (answer 1)
 #include <cstdlib>
 #include <iostream>

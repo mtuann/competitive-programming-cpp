@@ -17,7 +17,7 @@ export interface Recurrence {
 	f: (n: number) => number;
 }
 
-/** Exact T(n), memoised over the O(log n) sizes that appear. Mirrors Recurrence::T in recurrence-check.cpp. */
+/** Exact T(n), memoized over the O(log n) sizes that appear. Mirrors Recurrence::T in recurrence-check.cpp. */
 export function evalT(r: Recurrence, n: number, memo = new Map<number, number>()): number {
 	if (n <= 1) return 1;
 	const hit = memo.get(n);

@@ -55,8 +55,8 @@ export function egMatrix(d: number[], lang: Lang) {
 /* ------------------------------------------------------------------ the exchange step */
 
 /**
- * A realisation where v = 1 is joined to w = 3 but not to u = 2, although d(u) >= d(w); x = 4 is a neighbour of u
- * that is not a neighbour of w. Swapping v-w, u-x for v-u, w-x keeps every degree.
+ * A realisation where v = 1 is joined to w = 3 but not to u = 2, although d(u) >= d(w); x = 4 is a neighbor of u
+ * that is not a neighbor of w. Swapping v-w, u-x for v-u, w-x keeps every degree.
  */
 export const SWAP = {
 	before: [

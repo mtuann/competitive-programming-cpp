@@ -6,7 +6,7 @@
 // Exposes: vector<int> de_bruijn_cycle(int k, int n): the cyclic sequence, length k^n, starting with n zeros;
 //          vector<int> de_bruijn_linear(int k, int n): the cycle plus its first n - 1 symbols, length k^n + n - 1,
 //          in which every word of length n occurs exactly once; both are the lexicographically smallest.
-// Complexity: O(k^n) time (amortised O(1) per symbol), O(k^n) memory for the output, recursion depth n + 1.
+// Complexity: O(k^n) time (amortized O(1) per symbol), O(k^n) memory for the output, recursion depth n + 1.
 // Main trap: the Lyndon words are those whose length p DIVIDES n; appending every prenecklace gives too much.
 // Demo input: k n. Demo output: the linear sequence, symbols separated by nothing when k <= 10.
 // Links:

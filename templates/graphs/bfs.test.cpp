@@ -1,6 +1,6 @@
 // Stress test: the BFS template vs Bellman-Ford-style relaxation (all edges cost 1) on random graphs.
 // The template's demo main reads a graph from cin and prints dist and parent; we feed it through a
-// stringstream and check: dist equals the true distances, parent[v] is a neighbour with dist one less.
+// stringstream and check: dist equals the true distances, parent[v] is a neighbor with dist one less.
 // Vertices are 1..n, as in the template.
 #define main template_demo_main
 #include "bfs.cpp"

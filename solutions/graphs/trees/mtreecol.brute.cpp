@@ -1,5 +1,5 @@
-// Brute force for VNOJ MTREECOL (Color a Tree): a bitmask DP over the set of already coloured
-// nodes. dp[mask] = minimum cost of colouring exactly the nodes of mask first (mask closed under
+// Brute force for VNOJ MTREECOL (Color a Tree): a bitmask DP over the set of already colored
+// nodes. dp[mask] = minimum cost of coloring exactly the nodes of mask first (mask closed under
 // parents); the next node v needs its parent in mask and finishes at time |mask| + 1.
 // O(2^n * n) per test: only for n <= 15.
 #include <climits>

@@ -2,7 +2,7 @@
  * tree-ops definition: LCA by binary lifting with the LCA struct of templates/graphs/lca-binary-lifting.cpp.
  * Phase 1 is the BFS of the constructor (up[0] and depth, parents first); phase 2 fills one row k of the jump
  * table per step; phase 3 is one query(a, b): lift the deeper vertex, then the k loop from LOG - 1 down to 0.
- * Neighbours are taken in increasing id order (the adjacency list of the template's sample input). The template's
+ * Neighbors are taken in increasing id order (the adjacency list of the template's sample input). The template's
  * vertices are 1..n, so the definition sets `base: 1`: the generator works on the engine's 0-based ids and prints
  * every vertex as id + 1. The root is its own parent (up[k][root] = root).
  */
@@ -46,8 +46,8 @@ const lab = (v: number) => v + 1;
 export const lcaMessages = {
 	en: {
 		start: 'The root {r} is its own parent: up[k][{r}] = {r} in every row. It starts the BFS order with depth 0.',
-		pop: 'Take {u}: its neighbours other than the parent, {list}, get up[0] = {u} and depth {d}.',
-		leaf: 'Take {u}: its only neighbour is its parent, so it is a leaf.',
+		pop: 'Take {u}: its neighbors other than the parent, {list}, get up[0] = {u} and depth {d}.',
+		leaf: 'Take {u}: its only neighbor is its parent, so it is a leaf.',
 		fill: 'Row k = {k}: up[{k}][v] = up[{k1}][up[{k1}][v]] (2^{k} = 2^{k1} + 2^{k1} steps). For example up[{k}][{x}] = up[{k1}][{mid}] = {to}.',
 		query: 'Query lca({a}, {b}): depth[{a}] = {da}, depth[{b}] = {db}. a is the deeper one; lift it by {diff}.',
 		lift: 'Bit {k} of {diff} is set: a = up[{k}][{from}] = {to} ({rest} levels still to go).',

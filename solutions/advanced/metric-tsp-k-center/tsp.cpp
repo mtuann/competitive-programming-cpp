@@ -1,12 +1,12 @@
-// Problem: Travelling Salesperson 2D
-// Judge: Kattis (scored: 0.02^x per test, x = (Val - Opt) / (Naive - Opt), Naive = nearest-neighbour greedy)
+// Problem: Traveling Salesperson 2D
+// Judge: Kattis (scored: 0.02^x per test, x = (Val - Opt) / (Naive - Opt), Naive = nearest-neighbor greedy)
 // Source URL: https://open.kattis.com/problems/tsp
 // Topic: advanced, metric TSP approximation (MST doubling with shortcuts, then 2-opt)
 // Idea: a preorder walk of a minimum spanning tree visits every point and is at most 2 MST <= 2 OPT long (the
 // triangle inequality pays for every shortcut); 2-opt then removes crossings and usually lands within a few
 // percent of OPT. Any permutation is accepted; the score depends on the length.
 // Limits: 1 <= N <= 1000, real coordinates with |x|, |y| <= 1e6; 2 s. Distances on the judge are rounded to the
-// nearest integer; this solution optimises the exact Euclidean length.
+// nearest integer; this solution optimizes the exact Euclidean length.
 
 #include <algorithm>
 #include <cmath>

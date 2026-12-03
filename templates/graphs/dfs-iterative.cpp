@@ -3,7 +3,7 @@
 // Assumes: stack order is acceptable and distance layers are not the proof-critical object; vertices are 1..n
 //          (adj has n + 1 lists, adj[0] unused), so a judge's 1-based edges are read directly.
 // Exposes: one explicit stack traversal skeleton plus visited/order arrays.
-//          Neighbours are pushed in reverse, so `order` is the same preorder as a recursive DFS.
+//          Neighbors are pushed in reverse, so `order` is the same preorder as a recursive DFS.
 // Complexity: O(n + m) time; the stack may hold up to m entries (a vertex can be pushed once per edge).
 // Main trap: expecting BFS-style shortest-path guarantees from a DFS traversal order.
 // Demo input: n m, then m undirected edges "u v" (1 <= u, v <= n), then the source.

@@ -11,9 +11,9 @@
 // Edge cases:
 //   1. n = 2: the only tree, YES
 //   2. the CSES sample (YES, YES)
-//   3. a path of 5 labelled from an end against the same path labelled from the middle, YES
+//   3. a path of 5 labeled from an end against the same path labeled from the middle, YES
 //   4. a path of 4 (two centers) against a star of 4 (one center), NO
-//   5. two centers, halves of different shapes, B labelled so that the first center found in B matches the
+//   5. two centers, halves of different shapes, B labeled so that the first center found in B matches the
 //      other center of A (rooting B only at its first center gives NO), YES
 //   6. same degree sequence (2 vertices of degree 3), different trees, NO
 //   7. a path of 6 against a "spider" with legs 2, 2, 1 (n = 6), NO

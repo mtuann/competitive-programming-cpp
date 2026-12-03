@@ -4,12 +4,12 @@
 //   small  n <= 12, a random tree on random labels, q <= 12
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    n = q = 200 000; shape by seed % 4: 0 random deep tree, 1 a path 1 - 2 - ... - n, 2 a star around a
-//          random centre, 3 a path with node 1 in the middle (two long branches under the root)
+//          random center, 3 a path with node 1 in the middle (two long branches under the root)
 // Edge cases:
 //   1. n = 1: the only query is "1 1", distance 0
 //   2. n = 2: every pair, both orders
 //   3. a = b, and a is the parent of b
-//   4. a star around node 5: two leaves (distance 2) and a leaf with the centre
+//   4. a star around node 5: two leaves (distance 2) and a leaf with the center
 //   5. a path 8 - 7 - ... - 1: node 1 is a leaf, so the root is at one end; the two ends are 7 apart
 //   6. the CSES sample
 //   7. a path 9 - ... - 2 - 1 - 10 - ... - 17 with node 1 in the middle: the LCA of the two ends is the root
@@ -63,7 +63,7 @@ bool edge(int c) {
     return false;
 }
 
-// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier neighbour; `deep` prefers recent
+// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier neighbor; `deep` prefers recent
 // ones (long paths).
 vector<pair<int, int>> random_tree(int n, bool deep) {
     vector<int> lab(n);

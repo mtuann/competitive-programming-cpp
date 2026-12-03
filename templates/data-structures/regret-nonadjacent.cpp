@@ -1,14 +1,14 @@
 // Template: greedy with regret on a line - choose exactly k pairwise non-adjacent items with the smallest sum, for every k.
-// Signal: pick items on a line (or gaps between sorted points) with "no two neighbours", answer for k = 1, 2, ...;
+// Signal: pick items on a line (or gaps between sorted points) with "no two neighbors", answer for k = 1, 2, ...;
 //   n up to 2e5, so an O(nk) DP is too slow.
 // Assumes: items a[0..m-1] in a 0-based vector; inside, nodes are 1..m in a doubly linked list with sentinels 0 and m + 1;
 //   answers for k = 1..(m + 1) / 2 (the most non-adjacent items a line of m can hold).
-// Idea: take the smallest node x with neighbours l, r; then replace l, x, r by ONE node of value l + r - x (the regret item):
+// Idea: take the smallest node x with neighbors l, r; then replace l, x, r by ONE node of value l + r - x (the regret item):
 //   taking it later means "give x back, take l and r instead", which adds exactly l + r - x and keeps the count right.
-//   A node next to a sentinel gets value INF (it can never be taken back: the end has no second neighbour).
+//   A node next to a sentinel gets value INF (it can never be taken back: the end has no second neighbor).
 // Exposes: min_nonadjacent(a) -> best[k - 1] = minimum sum of exactly k non-adjacent items. For a maximum, negate a and the answers.
 // Complexity: O(m log m) time, O(m) memory (heap with lazy deletion + linked list).
-// Main trap: forgetting the regret item (plain "take the smallest, delete its neighbours" is wrong: 5 1 5 with k = 2).
+// Main trap: forgetting the regret item (plain "take the smallest, delete its neighbors" is wrong: 5 1 5 with k = 2).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/#greedy-with-regret-k-non-adjacent-items
 

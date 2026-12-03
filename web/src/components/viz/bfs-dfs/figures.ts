@@ -28,7 +28,7 @@ function oneBased(st: GAStep, n: number): GAStep {
 	return { ...st, args: shift(st.args), vars: shift(st.vars), state: { ...st.state, panels } };
 }
 
-/** The BFS player of the page: the engine's BFS run (templates/graphs/bfs.cpp lines), labelled 1..n. */
+/** The BFS player of the page: the engine's BFS run (templates/graphs/bfs.cpp lines), labeled 1..n. */
 export const bfsPageDef: GraphAlgoDef = {
 	...bfsDef,
 	base: 1,
@@ -55,11 +55,11 @@ const find = (steps: GAStep[], msg: string, args: Record<string, number>) =>
 export function bfsFrames() {
 	const st = bfsRun();
 	return {
-		/** 1 popped, both neighbours found: layer 1 = {2, 3} in the queue. */
+		/** 1 popped, both neighbors found: layer 1 = {2, 3} in the queue. */
 		layer1: find(st, 'found', { u: 1, v: 3 }),
 		/** 2 popped: 4 and 5 found at distance 2. */
 		fromOne: find(st, 'found', { u: 2, v: 5 }),
-		/** 3 popped, neighbour 5 already has dist 2: skipped (mark on push). */
+		/** 3 popped, neighbor 5 already has dist 2: skipped (mark on push). */
 		seenFour: find(st, 'seen', { v: 5 }),
 		/** 8 found from 6 at distance 3. */
 		sevenFound: find(st, 'found', { u: 6, v: 8 }),

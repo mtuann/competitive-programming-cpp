@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PairCanvas, columnLayout } from './types';
 
 describe('pairing engine', () => {
-	it('columnLayout keeps both columns in [0,1] and centres the shorter one', () => {
+	it('columnLayout keeps both columns in [0,1] and centers the shorter one', () => {
 		for (const [nl, nr] of [[1, 1], [4, 4], [2, 6], [6, 3]]) {
 			const lay = columnLayout(nl, nr);
 			expect(lay.left).toHaveLength(nl);

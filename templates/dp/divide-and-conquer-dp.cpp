@@ -1,5 +1,5 @@
 // Template: Divide and conquer DP (layered partition DP with a monotone best split).
-// Signal: "split items 1..n into exactly G contiguous non-empty groups, minimise the sum of group costs":
+// Signal: "split items 1..n into exactly G contiguous non-empty groups, minimize the sum of group costs":
 //   dp[g][i] = min over g - 1 <= k < i of dp[g - 1][k] + cost(k + 1, i), with G * n^2 too slow.
 // Condition: the LEFTMOST best split opt[g][i] is non-decreasing in i. It holds when cost satisfies the
 //   quadrangle inequality cost(a, c) + cost(b, d) <= cost(a, d) + cost(b, c) for all a <= b <= c <= d.

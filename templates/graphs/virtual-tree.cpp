@@ -10,7 +10,7 @@
 //          (b.nodes[0] is the top, the LCA of all keys); b.par[i] = the virtual parent of b.nodes[i] (a vertex id,
 //          0 for b.nodes[0]). Children come after their parent, so a DP can walk i = m - 1 .. 0.
 // Complexity: O(n log n) preprocessing; build O(k log n) for k keys (sort + LCAs); at most 2k - 1 nodes.
-// Main trap: adding LCAs of all pairs, or of unsorted neighbours, and forgetting the final sort + unique.
+// Main trap: adding LCAs of all pairs, or of unsorted neighbors, and forgetting the final sort + unique.
 // Demo input: n, n - 1 edges, then k and the k key vertices; prints every node with its virtual parent.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/virtual-tree/
@@ -31,7 +31,7 @@ struct VirtualTree {
         : n(static_cast<int>(adj.size()) - 1), LOG(1), tin(n + 1, 0), tout(n + 1, 0), depth(n + 1, 0) {
         while ((1 << LOG) < n) ++LOG;
         up.assign(LOG, vector<int>(n + 1, root));
-        vector<int> it(n + 1, 0), st = {root};  // iterative DFS: it[u] = next neighbour of u to look at
+        vector<int> it(n + 1, 0), st = {root};  // iterative DFS: it[u] = next neighbor of u to look at
         int timer = 0;
         tin[root] = ++timer;
         while (!st.empty()) {
@@ -70,7 +70,7 @@ struct VirtualTree {
         auto by_tin = [&](int a, int b) { return tin[a] < tin[b]; };
         sort(v.begin(), v.end(), by_tin);
         int k = static_cast<int>(v.size());
-        for (int i = 0; i + 1 < k; ++i) v.push_back(lca(v[i], v[i + 1]));  // LCAs of neighbours in tin order
+        for (int i = 0; i + 1 < k; ++i) v.push_back(lca(v[i], v[i + 1]));  // LCAs of neighbors in tin order
         sort(v.begin(), v.end(), by_tin);
         v.erase(unique(v.begin(), v.end()), v.end());
         Built b{v, vector<int>(v.size(), 0)};

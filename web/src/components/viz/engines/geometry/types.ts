@@ -57,9 +57,9 @@ export interface GHalfPlane {
 	label?: string;
 }
 /**
- * Signed-area triangle (a, b, c): coloured by orientation — counter-clockwise (cross > 0) `done`,
+ * Signed-area triangle (a, b, c): colored by orientation — counter-clockwise (cross > 0) `done`,
  * clockwise (cross < 0) `bad`, collinear `muted` — with the sign drawn at its centroid.
- * Set `mark` to override the colour.
+ * Set `mark` to override the color.
  */
 export interface GTriangle {
 	a: Pt;

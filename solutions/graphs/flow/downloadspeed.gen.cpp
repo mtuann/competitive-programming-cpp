@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
             for (int v = 2; v < n && (int)es.size() + 2 <= m; ++v) es.push_back({1, v, CMAX}), es.push_back({v, n, CMAX});
             while ((int)es.size() < m) es.push_back({1, n, CMAX});
         } else if (kind == 2) {
-            // 1, then 10 layers of 49 or 50 vertices, then n; edges only between neighbouring layers
+            // 1, then 10 layers of 49 or 50 vertices, then n; edges only between neighboring layers
             auto id = [&](int layer, int j) { return min(n - 1, 2 + layer * 50 + j); };
             for (int j = 0; j < 50; ++j) es.push_back({1, id(0, j), rnd(1, CMAX)});
             for (int j = 0; j < 50; ++j) es.push_back({id(9, j), n, rnd(1, CMAX)});

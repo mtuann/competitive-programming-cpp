@@ -1,6 +1,6 @@
 // Template: metric TSP 2-approximation (MST doubling with shortcuts), 2-opt improvement, greedy k-center 2-approximation
-// Signal: "visit every point and return, minimise the length" with n far beyond Held-Karp (n > 20) and a judge that
-//         accepts any tour or scores its length; "open k centers, minimise the largest distance to the nearest
+// Signal: "visit every point and return, minimize the length" with n far beyond Held-Karp (n > 20) and a judge that
+//         accepts any tour or scores its length; "open k centers, minimize the largest distance to the nearest
 //         center" (k-center). Both are NP-hard; these give a tour <= 2 OPT and a radius <= 2 OPT.
 // Assumes: a METRIC (d(i, i) = 0, symmetric, triangle inequality), given as a callable dist(i, j) on vertices 0..n-1
 //          (Euclidean points, a distance matrix, shortest-path distances); n >= 1, 1 <= k <= n.

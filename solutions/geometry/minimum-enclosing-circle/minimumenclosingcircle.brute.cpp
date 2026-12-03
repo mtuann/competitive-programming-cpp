@@ -1,4 +1,4 @@
-// Brute force for Library Checker Minimum Enclosing Circle, O(N^4), with a different characterisation:
+// Brute force for Library Checker Minimum Enclosing Circle, O(N^4), with a different characterization:
 // a circle that contains every point is the minimum one exactly when its center lies in the convex hull of the
 // input points on it. So the answer is either the circle with diameter a b (for some pair) that contains every
 // point, or the circle through a non-obtuse triangle a b c (its center is inside or on the triangle) that

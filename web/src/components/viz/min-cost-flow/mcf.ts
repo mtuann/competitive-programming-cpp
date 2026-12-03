@@ -236,7 +236,7 @@ export const mcfDef: GraphAlgoDef = {
 	legend: [
 		{ mark: 'candidate', label: { en: 'reached by Dijkstra', vi: 'Dijkstra tới được' } },
 		{ mark: 'active', label: { en: 'cheapest augmenting path', vi: 'đường tăng luồng rẻ nhất' } },
-		{ mark: 'bad', label: { en: 'flow cancelled (reverse arc, cost −c)', vi: 'luồng bị hủy (cung ngược, chi phí −c)' } },
+		{ mark: 'bad', label: { en: 'flow canceled (reverse arc, cost −c)', vi: 'luồng bị hủy (cung ngược, chi phí −c)' } },
 		{ mark: 'done', label: { en: 'edge carrying flow', vi: 'cạnh có luồng' } },
 	],
 	run: (g) => mcfSteps(g),

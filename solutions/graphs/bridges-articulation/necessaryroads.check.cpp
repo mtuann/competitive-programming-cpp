@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
     ifstream in(argv[1]), sol(argv[2]), brute(argv[3]);
     int n, m;
     in >> n >> m;
-    vector<vector<pair<int, int>>> adj(n + 1);  // (neighbour, road id)
+    vector<vector<pair<int, int>>> adj(n + 1);  // (neighbor, road id)
     for (int i = 0; i < m; ++i) {
         int a, b;
         in >> a >> b;

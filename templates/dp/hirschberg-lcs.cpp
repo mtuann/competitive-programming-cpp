@@ -2,7 +2,7 @@
 // Signal: an LCS (or an optimal alignment) must be printed, but the full (n + 1) x (m + 1) table
 //   does not fit in memory (n = m = 50 000: 10^10 bytes).
 // Idea: split a in half at mid; one forward pass gives the LCS lengths of a[0..mid) with every prefix of b,
-//   one backward pass the lengths of a[mid..n) with every suffix of b; the best split k of b maximises
+//   one backward pass the lengths of a[mid..n) with every suffix of b; the best split k of b maximizes
 //   F[k] + B[k]; recurse on (a[0..mid), b[0..k)) and (a[mid..n), b[k..m)).
 // Assumes: 0-based std::string a and b; sub-problems are half-open index ranges [a0, a1) x [b0, b1) of the
 //   original strings (no copies); rows are indexed by prefix length 0..(b1 - b0).

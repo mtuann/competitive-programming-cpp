@@ -1,7 +1,7 @@
 /**
  * Build the Permutation (solutions/advanced/constructive/buildthepermutation.cpp) on the array-pointers
  * engine: the -1 test, the monotone tail, the alternating core value by value (each local maximum or
- * minimum appears when its right neighbour is placed), then the checker's count.
+ * minimum appears when its right neighbor is placed), then the checker's count.
  */
 import type { Mark } from '../kit/marks';
 import type { Lang, Messages, Step } from '../kit/types';
@@ -202,7 +202,7 @@ export function* buildSteps(input: PermInput, lang: Lang): Generator<Step<ApFram
 export const messages: Messages = {
 	en: {
 		feasible: 'n = {n}, a = {a}, b = {b}. a + b = {sum} ≤ n - 2 = {room} interior positions, and |a - b| ≤ 1 (maxima and minima alternate). A permutation exists.',
-		badSum: 'a + b = {sum}, but only n - 2 = {room} positions have two neighbours. No permutation can have that many extrema.',
+		badSum: 'a + b = {sum}, but only n - 2 = {room} positions have two neighbors. No permutation can have that many extrema.',
 		badDiff: '|a - b| = |{a} - {b}| > 1. Between two local maxima there is always a local minimum (and the other way round), so the counts differ by at most 1.',
 		minus: 'Print -1: one of the two proved conditions fails.',
 		tailFront: 'a ≥ b: the core uses the largest m = {m} values. The {len} smaller values {from}..{to} go first, increasing: a rising prefix has no extremum, and its last value is smaller than the core.',

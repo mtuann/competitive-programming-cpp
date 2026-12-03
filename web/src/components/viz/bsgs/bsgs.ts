@@ -60,7 +60,7 @@ export interface ReduceRow {
 }
 export interface Trace {
 	kind: 'trivial' | 'zero' | 'hit' | 'modone' | 'nosol' | 'bsgs';
-	/** a, b, m after normalisation */
+	/** a, b, m after normalization */
 	a: number;
 	b: number;
 	m: number;

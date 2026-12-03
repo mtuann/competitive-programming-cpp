@@ -8,7 +8,7 @@
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
-		en: { coins: 'Coin values (1–4 integers in 1..9)', x: 'Total x (0..12)', err: 'Enter 1–4 coin values from 1 to 9 and a total x from 0 to 12.', note: 'One row: dp[x] for x = 0..X. Grey cells are not final yet; the blue cells are the dp[x − c] the loop reads, the green arrow is the best last coin.' },
+		en: { coins: 'Coin values (1–4 integers in 1..9)', x: 'Total x (0..12)', err: 'Enter 1–4 coin values from 1 to 9 and a total x from 0 to 12.', note: 'One row: dp[x] for x = 0..X. Gray cells are not final yet; the blue cells are the dp[x − c] the loop reads, the green arrow is the best last coin.' },
 		vi: { coins: 'Mệnh giá (1–4 số nguyên trong 1..9)', x: 'Tổng x (0..12)', err: 'Nhập 1–4 mệnh giá từ 1 đến 9 và tổng x từ 0 đến 12.', note: 'Một hàng: dp[x] với x = 0..X. Ô xám chưa chốt; ô xanh dương là các dp[x − c] vòng lặp đọc, mũi tên xanh lá là đồng cuối tốt nhất.' },
 	};
 	const text = $derived(T[lang]);

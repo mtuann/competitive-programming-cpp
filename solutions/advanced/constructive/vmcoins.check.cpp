@@ -2,7 +2,7 @@
 // Usage: ./check <input> <solution-output> <brute-output>   exit code 0 = accepted.
 // The solution prints K <= 10^6, then K moves "x y u v". Each move must take a coin from an occupied
 // cell (x, y) to an empty cell (u, v) that, after the coin has left (x, y), has at least two
-// occupied neighbours (|dx| + |dy| = 1). After the K moves the coins must equal the target exactly.
+// occupied neighbors (|dx| + |dy| = 1). After the K moves the coins must equal the target exactly.
 // The statement also allows a translate of the target, but the VNOJ checker does not (a translate
 // gets Wrong Answer, observed 2026-12-02), so this checker is as strict as the judge. <brute-output> (small and edge tests only; empty on max tests) cross-checks the
 // generator: the brute force must find a plan too, since every generated input is solvable.
@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
         cur.erase(a);
         int nb = 0;
         for (int d = 0; d < 4; ++d) nb += cur.count({b.first + DX[d], b.second + DY[d]});
-        if (nb < 2) return reject(where + "destination has " + to_string(nb) + " neighbour(s)");
+        if (nb < 2) return reject(where + "destination has " + to_string(nb) + " neighbor(s)");
         cur.insert(b);
     }
     string extra;

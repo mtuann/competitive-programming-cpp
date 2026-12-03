@@ -33,7 +33,7 @@ export function workedSteps() {
 
 /**
  * Bytes of one PBDS red-black node on 64-bit libstdc++: three pointers (left, right, parent), the key, the
- * colour bool, the order-statistics metadata (size_t), padded to 8. GCC 16 adds a size_t m_subtree_size.
+ * color bool, the order-statistics metadata (size_t), padded to 8. GCC 16 adds a size_t m_subtree_size.
  * keyBytes / keyAlign: 4/4 for int, 8/4 for pair<int, int>, 8/8 for long long.
  */
 export function pbdsNodeBytes(keyBytes: number, keyAlign: number, gcc16 = false): number {
@@ -44,7 +44,7 @@ export function pbdsNodeBytes(keyBytes: number, keyAlign: number, gcc16 = false)
 	off = align(off, 8) + 8; // m_metadata (size_t)
 	return align(off, 8);
 }
-/** std::set node in libstdc++: colour (int, padded) + 3 pointers = 32 bytes header, then the key, padded to 8. */
+/** std::set node in libstdc++: color (int, padded) + 3 pointers = 32 bytes header, then the key, padded to 8. */
 export const setNodeBytes = (keyBytes: number) => 32 + Math.ceil(keyBytes / 8) * 8;
 /** glibc malloc chunk for a request: request + 8 rounded up to 16, at least 32. */
 export const glibcChunk = (req: number) => Math.max(32, Math.ceil((req + 8) / 16) * 16);

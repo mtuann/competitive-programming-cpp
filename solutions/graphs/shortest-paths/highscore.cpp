@@ -2,7 +2,7 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1673
 // Topic: shortest paths, Bellman-Ford with negative-cycle propagation
-// Idea: maximise the score = minimise the negated score. Bellman-Ford from room 1 on weights -x; a vertex whose distance
+// Idea: maximize the score = minimize the negated score. Bellman-Ford from room 1 on weights -x; a vertex whose distance
 // still improves after n - 1 rounds is on or after a reachable negative cycle, so it is -infinity, and so is everything
 // it reaches (n more rounds spread the mark). Print -1 iff room n is -infinity; a cycle that cannot reach room n is harmless.
 

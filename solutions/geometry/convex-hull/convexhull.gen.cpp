@@ -9,7 +9,7 @@
 //          3 a line of 199 999 points plus one point off it (a thin triangle)
 // Edge cases:
 //   1. n = 3, a triangle
-//   2. a square with the midpoint of every side and its centre (collinear boundary points)
+//   2. a square with the midpoint of every side and its center (collinear boundary points)
 //   3. vertical left and right sides with several points each (ties in x)
 //   4. the corners of [-1e9, 1e9]^2 and points on its sides (an int cross product overflows)
 //   5. (0, 0) on the diagonal between (-1e9, -1e9) and (1e9, 1e9): exact arithmetic needed

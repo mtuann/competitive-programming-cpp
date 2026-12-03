@@ -10,7 +10,7 @@
 //      so undoing the last union is one pop of the history stack.
 // Complexity: O((m + k) log T log n) time for m + k intervals, O((m + k) log T) memory; recursion depth only log2 T.
 // Main trap: path compression (rollback then restores a wrong forest), closed intervals [l, r] (one state too many),
-//            edges not normalised to (min, max) when matching an add with its remove.
+//            edges not normalized to (min, max) when matching an add with its remove.
 // Demo input: CSES 2133 Dynamic Connectivity: n m k, m edges, k events "t a b" (1 = add, 2 = remove).
 // Demo output: k + 1 component counts (before the first event, then after each event).
 // Links:

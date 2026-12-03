@@ -2,7 +2,7 @@
 // Claims checked: (1) for EVERY sequence d[1..n] with n <= 6 and 0 <= d_i <= n, havel_hakimi succeeds exactly when some
 // simple graph on n vertices has these degrees (all 2^(n(n-1)/2) graphs enumerated), and erdos_gallai agrees;
 // (2) every returned edge list is a simple graph (no loop, no repeated pair) with exactly the degrees d;
-// (3) at n = 10^5: the degrees of a random graph, a star plus one edge and a 447-clique are realised quickly,
+// (3) at n = 10^5: the degrees of a random graph, a star plus one edge and a 447-clique are realized quickly,
 // and the same sequences with one degree raised by 2 or set to n are judged consistently by both functions.
 #define main template_demo_main
 #include "havel-hakimi.cpp"

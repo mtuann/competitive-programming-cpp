@@ -1,10 +1,10 @@
 /**
  * tree-ops definitions: the virtual tree of templates/graphs/virtual-tree.cpp, and the greedy of the Kingdom and its
  * Cities solution on top of it.
- * Phase 1 sorts the keys by tin; phase 2 adds the LCA of every pair of neighbours (one step each); phase 3 sorts
+ * Phase 1 sorts the keys by tin; phase 2 adds the LCA of every pair of neighbors (one step each); phase 3 sorts
  * again and removes duplicates; phase 4 is the stack build (one step per node). The Kingdom definition then checks
  * adjacent important cities and runs the greedy bottom-up (one step per node).
- * Neighbours are taken in increasing id order, so tin is the preorder with children by increasing id, as in the
+ * Neighbors are taken in increasing id order, so tin is the preorder with children by increasing id, as in the
  * template on an adjacency list built from sorted edges. The template numbers vertices 1..n: `base: 1`.
  */
 import template from '../../../../../templates/graphs/virtual-tree.cpp?raw';
@@ -50,8 +50,8 @@ const common = {
 	en: {
 		start: 'The DFS from root {r} numbered every vertex in preorder: tin is the small number above it. Keys in input order: {keys}.',
 		sorted: 'Sort the keys by tin: {keys}.',
-		lca_new: 'Neighbours {a} and {b} in tin order: lca({a}, {b}) = {l}, a new node.',
-		lca_dup: 'Neighbours {a} and {b} in tin order: lca({a}, {b}) = {l}, already in the list (removed later).',
+		lca_new: 'Neighbors {a} and {b} in tin order: lca({a}, {b}) = {l}, a new node.',
+		lca_dup: 'Neighbors {a} and {b} in tin order: lca({a}, {b}) = {l}, already in the list (removed later).',
 		unique: 'Sort again by tin and remove duplicates: {nodes}. That is {m} nodes for {k} distinct keys (at most 2k − 1 = {mx}).',
 		top: '{v} comes first: it is an ancestor of every node, the top of the virtual tree. Push it.',
 		attach: 'Top of the stack {p} is an ancestor of {v}: virtual parent of {v} is {p} ({d} edges in the tree). Push {v}.',

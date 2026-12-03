@@ -25,7 +25,7 @@
 			terminal: 'terminal (accepts a suffix)',
 			show: 'Show',
 			views: { both: 'everything', next: 'transitions', link: 'suffix links' },
-			note: 'Solid arrow = transition (labelled by its character). Dashed arrow = suffix link. The prefix states form the main line; clones sit beside it. Small text = the longest string of the state.',
+			note: 'Solid arrow = transition (labeled by its character). Dashed arrow = suffix link. The prefix states form the main line; clones sit beside it. Small text = the longest string of the state.',
 		},
 		vi: {
 			input: 'Xâu (chữ thường, ≤ 10 chữ)',

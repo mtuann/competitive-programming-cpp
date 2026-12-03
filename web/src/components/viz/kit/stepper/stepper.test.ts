@@ -91,7 +91,7 @@ describe('kit/stepper misc', () => {
 	it('rangeLevels stacks overlapping brackets', () => {
 		expect(rangeLevels([{ from: 0, to: 3 }, { from: 2, to: 5 }, { from: 4, to: 6 }, { from: 7, to: 7 }])).toEqual([0, 1, 0, 0]);
 	});
-	it('layoutTreeSized packs leaves by width and centres parents', () => {
+	it('layoutTreeSized packs leaves by width and centers parents', () => {
 		const pos = layoutTreeSized(
 			[
 				{ id: 'r', parent: null, w: 40 },

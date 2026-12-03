@@ -10,7 +10,7 @@
 //   1. the statement sample (answers 4 3)
 //   2. n = 1: a = b = 1, an update in between
 //   3. a path 1-2-...-6 with decreasing values: answers at an endpoint, a = b, queries in both directions
-//   4. a star: every path goes through the centre, which holds the maximum, then is lowered
+//   4. a star: every path goes through the center, which holds the maximum, then is lowered
 //   5. the answer is the LCA alone (the ends hold small values) and the last vertex of a chain
 //   6. values 10^9 and 1, updates to the same vertex twice, the maximum moves after an update
 //   7. the topic page's worked example (12 vertices, five chains) with its three queries, then the root set to

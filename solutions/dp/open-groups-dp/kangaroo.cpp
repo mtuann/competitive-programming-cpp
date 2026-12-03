@@ -9,8 +9,8 @@
 //   dp[i][j] = ways after inserting cells 1..i, with j components.
 // Cell i = cs or cf: it is an end of the route: a new component at that end, or glued to the end component.
 // Other cell i: a new component (it will be a valley) in one of the j - [i > cs] - [i > cf] free gaps (j = pieces
-//   after it), or it merges two neighbouring pieces (it is a peak: both neighbours are smaller): from j + 1 pieces,
-//   j neighbouring pairs. Gluing it to the side of a piece is not allowed (it would be neither peak nor valley).
+//   after it), or it merges two neighboring pieces (it is a peak: both neighbors are smaller): from j + 1 pieces,
+//   j neighboring pairs. Gluing it to the side of a piece is not allowed (it would be neither peak nor valley).
 // Answer dp[N][1]. O(N^2) time, O(N) memory per layer (kept as a full table here: 2001^2 * 8 bytes = 32 MB).
 #include <iostream>
 #include <vector>
@@ -30,7 +30,7 @@ int main() {
             } else {
                 long long gaps = j - (i > cs) - (i > cf);              // places for a new piece
                 long long v = dp[i - 1][j - 1] * max(gaps, 0LL) % MOD;
-                v += dp[i - 1][j + 1] * j % MOD;                       // merge two neighbouring pieces: j ways
+                v += dp[i - 1][j + 1] * j % MOD;                       // merge two neighboring pieces: j ways
                 dp[i][j] = v % MOD;
             }
         }

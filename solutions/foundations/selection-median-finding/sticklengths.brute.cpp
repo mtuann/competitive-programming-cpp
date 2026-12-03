@@ -12,7 +12,7 @@ int main() {
     for (auto &x : p) cin >> x;
     long long lo = *min_element(p.begin(), p.end()), hi = *max_element(p.begin(), p.end());
     long long best = -1;
-    // values far apart (edge cases with 1e9): only the stick lengths themselves and their neighbours
+    // values far apart (edge cases with 1e9): only the stick lengths themselves and their neighbors
     vector<long long> cand;
     if (hi - lo <= 100000) {
         for (long long x = lo; x <= hi; ++x) cand.push_back(x);

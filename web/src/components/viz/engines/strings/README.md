@@ -50,7 +50,7 @@ interface StrRow {
   marks?: Record<i, Mark>; subs?: (string | number | undefined)[];
   pointers?: { at, label, mark? }[];              // at may be values.length (r of [l, r))
   brackets?: { from, to (inclusive), label?, mark? }[];
-  box?: { from, to, label?, mark? } | null;       // tinted window / Z-box (labelled → also a bracket)
+  box?: { from, to, label?, mark? } | null;       // tinted window / Z-box (labeled → also a bracket)
   arcs?: { from, to, label?, mark? }[];           // fall-back arrows above the row
   indexBase?: number | null;                      // row-local indices, null hides them
 }
@@ -114,5 +114,5 @@ hash and collision counts, trie counters vs brute force, parse errors in both la
 - **Do** draw a fall-back as an arc on the row being shifted (`from: j, to: pi[j-1]`) and mark the read cell `candidate`.
 - **Do** count comparisons in `stats` and keep `result` machine-readable for tests.
 - **Do** keep ≤ 16 characters for one-string demos (text ≤ 20), ≤ ~4 marks per frame, 8–120 steps.
-- **Don't** put long numbers in cells (use `showHash`); don't hand-pick colours (marks only).
+- **Don't** put long numbers in cells (use `showHash`); don't hand-pick colors (marks only).
 - **Don't** reuse arrays between frames: copy (`[...pi]`) when you yield.

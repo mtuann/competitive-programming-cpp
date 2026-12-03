@@ -103,7 +103,7 @@ The BFS demo's legend lists `done` (the final step marks every reached vertex an
 - **Do** find code lines with `lineTable` needles and test them (`expect(line).toBeGreaterThan(0)`).
 - **Do** return the answer in the last step's `result` and compare it with a brute force in vitest
   (see `graph-algo.test.ts`), plus: EN/VI keys equal, every emitted `msg` exists, 8–80 steps for the example.
-- **Do** keep colour meaning from `kit/marks.ts`: active = now, candidate = waiting in a queue/heap,
+- **Do** keep color meaning from `kit/marks.ts`: active = now, candidate = waiting in a queue/heap,
   visited = processed / tree edge so far, done = final, bad = rejected, muted = removed / stale.
 - **Don't** emit a step per trivial operation; merge until each step teaches one thing (≤ 80 steps).
 - **Don't** put language-specific text in `sub` or panel values (they are not translated); use

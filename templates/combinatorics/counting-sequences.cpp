@@ -60,7 +60,7 @@ vector<long long> stirling2_row(int n, long long mod) {
 }
 
 // Bell numbers B(0..N) by the Bell triangle: each row starts with the last entry of the row above,
-// and each next entry is left neighbour + the entry above that neighbour. B(n) = first entry of row n.
+// and each next entry is left neighbor + the entry above that neighbor. B(n) = first entry of row n.
 vector<long long> bell_numbers(int N, long long mod) {
     vector<long long> bell(N + 1), row{1 % mod};
     bell[0] = 1 % mod;

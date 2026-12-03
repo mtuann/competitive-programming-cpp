@@ -1,4 +1,4 @@
-// Template: Freivalds' check of A · B == C in O(n^2) per round (randomised, one-sided error)
+// Template: Freivalds' check of A · B == C in O(n^2) per round (randomized, one-sided error)
 // Signal: "is C the product of A and B?" for n up to a few thousand, where computing A · B (n^3) is too slow;
 //   or a self-check of a fast product in a stress test.
 // Assumes: 0-based rows and columns, A is n x m, B is m x p, C is n x p, as vector<vector<long long>>; entries are

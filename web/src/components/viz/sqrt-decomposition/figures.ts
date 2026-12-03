@@ -93,7 +93,7 @@ export function scaling() {
 		maxSum: n * (1e6 + q * 1e6),
 		// lazy segment tree: about 4 nodes per level, ceil(log2 n) = 18 levels
 		segVisits: q * 4 * Math.ceil(Math.log2(n)),
-		// rebuild every K operations (CSES 1648 with prefix sums): q * (n / K + K), minimised at K = sqrt(n)
+		// rebuild every K operations (CSES 1648 with prefix sums): q * (n / K + K), minimized at K = sqrt(n)
 		rebuildK: B,
 		rebuildCost: q * (Math.ceil(n / B) + B),
 		// heavy / light by degree: m edges, threshold sqrt(m)

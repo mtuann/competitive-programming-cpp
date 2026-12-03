@@ -1,6 +1,6 @@
 // Stress test for min-enclosing-circle.cpp:
 //  1. side() against an independent rational computation of the circumcenter (small coordinates);
-//  2. min_enclosing_circle() against a brute force that uses a different characterisation of the answer:
+//  2. min_enclosing_circle() against a brute force that uses a different characterization of the answer:
 //     the minimum circle is the circle with diameter a b that contains every point, or the circle through a
 //     non-obtuse triangle a b c that contains every point (its center lies in the triangle); O(n^4);
 //  3. ties: lattice points on x^2 + y^2 = 25 and 1105^2 (many cocircular points), collinear sets, duplicates;

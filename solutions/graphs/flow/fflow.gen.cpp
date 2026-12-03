@@ -5,7 +5,7 @@
 //          C in 1..5, C in 1..10^9, or a path-like graph with C in 1..10
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    N = 5000, M = 30000, C up to 10^9; by seed % 4: random edges, a layered graph
-//          (50 layers of 100 vertices, edges between neighbouring layers), a long path with
+//          (50 layers of 100 vertices, edges between neighboring layers), a long path with
 //          chords (BFS levels near N), or random edges with C in 1..3 (many augmenting paths)
 // Edge cases:
 //   1. the statement sample (5)

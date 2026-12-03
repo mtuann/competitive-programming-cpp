@@ -36,7 +36,7 @@ export function* rerootSteps(t: TreeInput): Generator<TOStep> {
 	const nb = neighboursOf(t);
 	const n = t.n;
 	const r = t.root;
-	// iterative DFS exactly like the template (neighbours in increasing id order)
+	// iterative DFS exactly like the template (neighbors in increasing id order)
 	const order: number[] = [];
 	const par = Array(n).fill(-1);
 	const st = [r];

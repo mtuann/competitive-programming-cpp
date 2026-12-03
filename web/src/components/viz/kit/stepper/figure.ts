@@ -20,7 +20,7 @@ export function stepCaption<S>(step: Step<S> | undefined, lang: Lang, messages?:
 	return format(messages?.[lang]?.[step.msg] ?? step.msg, { ...step.vars, ...step.args });
 }
 
-/** Legend rows for the marks present, in the shared order, labelled from an engine table. */
+/** Legend rows for the marks present, in the shared order, labeled from an engine table. */
 export function legendFor(used: Iterable<Mark>, labels: Partial<Record<Mark, string>>): { mark: Mark; label: string }[] {
 	const set = new Set(used);
 	return MARK_ORDER.filter((m) => set.has(m)).map((m) => ({ mark: m, label: labels[m] ?? m }));
@@ -28,7 +28,7 @@ export function legendFor(used: Iterable<Mark>, labels: Partial<Record<Mark, str
 
 export type LegendItems = (Mark | { mark: Mark; label: string })[];
 
-/** Normalise a page-supplied legend (bare marks get the engine label). */
+/** Normalize a page-supplied legend (bare marks get the engine label). */
 export function normaliseLegend(items: LegendItems, labels: Partial<Record<Mark, string>>): { mark: Mark; label: string }[] {
 	return items.map((it) => (typeof it === 'string' ? { mark: it, label: labels[it] ?? it } : it));
 }

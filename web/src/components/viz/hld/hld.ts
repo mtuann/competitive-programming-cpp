@@ -2,7 +2,7 @@
  * tree-ops definition: heavy-light decomposition with the HLD struct of templates/graphs/hld-path-max.cpp.
  * Phase 1 is the backward pass over the BFS order (one step per child: sz[u] += sz[v], maybe a new heavy child);
  * phase 2 lays out one chain per step (head, positions); phase 3 is one query(a, b): one step per chain segment.
- * Neighbours are taken in increasing id order (sorted adjacency lists). Vertex values depend only on the id (VALS).
+ * Neighbors are taken in increasing id order (sorted adjacency lists). Vertex values depend only on the id (VALS).
  * The template numbers vertices 1..n, so the definition sets `base: 1`: the generator works on the engine's
  * 0-based ids and prints id + 1; positions are printed 1..n as in the template.
  */

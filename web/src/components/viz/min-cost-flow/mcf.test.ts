@@ -76,7 +76,7 @@ describe('min-cost flow (successive shortest paths) on the graph-algo engine', (
 		expect(r.potentials[1]).toEqual([0, 2, 3, 5]);
 		// round 3: t unreachable
 		expect(r.dists[2][3]).toBe(Infinity);
-		// 1→2, 1→3, 2→3 (cancelled), 2→4, 3→4
+		// 1→2, 1→3, 2→3 (canceled), 2→4, 3→4
 		expect(r.flows).toEqual([1, 1, 0, 1, 1]);
 		const f = mcfFrames();
 		expect(f.start).toBe(0);

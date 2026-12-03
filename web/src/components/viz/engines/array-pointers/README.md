@@ -88,7 +88,7 @@ nearest-smaller problem). The KMP prefix function and Z-function demos that used
 - Do put text that depends on the language in frames via `run(input, lang)`; numbers go in `vars`/`args`.
 - Do keep ≤ 16 cells and ≤ ~4 marks per frame; one idea per step; 8–80 steps for the example.
 - Do use `{\w+}` placeholders only; bracketed names (`a[i]`) are for `vars` display, use `ai` in `args`.
-- Don't hand-pick colours: marks only (`active`, `visited`, `done`, `candidate`, `bad`, `muted`, `range`).
+- Don't hand-pick colors: marks only (`active`, `visited`, `done`, `candidate`, `bad`, `muted`, `range`).
 - Don't pass functions as props to a `client:` component: wrap the engine in a tiny `.svelte` file.
 - Don't use long row titles: they widen the SVG and shrink cells on phones (keep them under ~35 chars).
 

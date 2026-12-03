@@ -35,7 +35,7 @@ export function scan(x: number[]): ScanRow[] {
 export const answer = (x: number[]) => (x.length ? scan(x)[x.length - 1].moves : 0);
 export const repaired = (x: number[]) => scan(x).map((r) => r.need);
 
-/** Mistake 1: compare with the original neighbour, not with the repaired one. */
+/** Mistake 1: compare with the original neighbor, not with the repaired one. */
 export function wrongNeighbour(x: number[]): number {
 	let moves = 0;
 	for (let i = 1; i < x.length; i++) if (x[i] < x[i - 1]) moves += x[i - 1] - x[i];

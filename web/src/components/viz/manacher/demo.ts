@@ -3,8 +3,8 @@
  * templates/strings/manacher.cpp) on the strings engine. Row s carries the box [l, r] of the rightmost
  * palindrome found so far, the palindrome being grown at i, and the mirrored one at j = l + r - i
  * (odd) or l + r - i + 1 (even), with an arc j -> i for the copied value. Convention: 0-based
- * std::string; d1[i] = number of odd palindromes centred at i (radius counted with the centre),
- * d2[i] = number of even palindromes centred between i - 1 and i; the box [l, r] is inclusive.
+ * std::string; d1[i] = number of odd palindromes centered at i (radius counted with the center),
+ * d2[i] = number of even palindromes centered between i - 1 and i; the box [l, r] is inclusive.
  */
 import template from '../../../../../templates/strings/manacher.cpp?raw';
 import { extractBlock, lineOf, randInt, type EngineDemo } from '../kit/stepper/demo';
@@ -49,8 +49,8 @@ const T = {
 	en: {
 		s: 'string s',
 		box: 'box [l, r]',
-		d1: 'd1[i] (odd: radius with the centre)',
-		d2: 'd2[i] (even: centre between i−1 and i)',
+		d1: 'd1[i] (odd: radius with the center)',
+		d2: 'd2[i] (even: center between i−1 and i)',
 		lCmp: 'pair compared: equal',
 		lBad: 'pair compared: different',
 		lCur: 'palindrome at i',
@@ -110,7 +110,7 @@ export function manacher(s: string) {
 	return { d1, d2, c1, c2 };
 }
 
-/** Brute force from the definition (expand around every centre). */
+/** Brute force from the definition (expand around every center). */
 export function bruteRadii(s: string) {
 	const n = s.length;
 	const d1 = new Array(n).fill(0);
@@ -268,9 +268,9 @@ export function* manacherRun(s: string, lang: Lang): Generator<StrStep> {
 
 export const manacherMessages: Messages = {
 	en: {
-		startOdd: 'Odd pass. d1[i] counts the layers of the longest odd palindrome centred at i (1 = just s[i]). [l, r] will be the palindrome found so far that reaches furthest right; it starts empty (r = −1).',
-		startEven: 'Even pass, the same scheme: d2[i] counts the layers of the longest even palindrome centred between i − 1 and i (0 = none). The box starts empty again.',
-		outsideOdd: 'i = {i} > r = {r}: nothing is known about the right side, start with k = 1 (the centre alone).',
+		startOdd: 'Odd pass. d1[i] counts the layers of the longest odd palindrome centered at i (1 = just s[i]). [l, r] will be the palindrome found so far that reaches furthest right; it starts empty (r = −1).',
+		startEven: 'Even pass, the same scheme: d2[i] counts the layers of the longest even palindrome centered between i − 1 and i (0 = none). The box starts empty again.',
+		outsideOdd: 'i = {i} > r = {r}: nothing is known about the right side, start with k = 1 (the center alone).',
 		outsideEven: 'i = {i} > r = {r}: nothing is known, start with k = 0.',
 		inside: 'i = {i} is in the box [{l}, {r}]: its mirror is j = {j} with {a}[j] = {dj} < r − i + 1 = {ri}. The mirror palindrome lies strictly inside the box, so {a}[{i}] = {dj} exactly: the next comparison must fail.',
 		edge: 'i = {i} is in the box [{l}, {r}]: mirror j = {j}, {a}[j] = {dj} = r − i + 1. The copy reaches the edge r: k = {k} is known, and the characters beyond r have never been read, so keep comparing.',

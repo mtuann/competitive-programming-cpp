@@ -1,5 +1,5 @@
-// Template: realise a degree sequence (Havel-Hakimi with a priority queue) and test it (Erdos-Gallai)
-// Signal: "vertex i must have exactly d_i neighbours", "player i plays d_i games, each pair at most once",
+// Template: realize a degree sequence (Havel-Hakimi with a priority queue) and test it (Erdos-Gallai)
+// Signal: "vertex i must have exactly d_i neighbors", "player i plays d_i games, each pair at most once",
 //         "build a simple graph with these degrees, or say it is impossible".
 // Assumes: vertices 1..n; d[0] unused and d[1..n] >= 0 read directly from a 1-based input. Simple graph: no loops,
 //          no multiple edges.

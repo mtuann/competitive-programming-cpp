@@ -3,23 +3,23 @@
 // Source URL: https://oj.vnoi.info/problem/vmcoins
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/constructive/vmcoins/
 //
-// A move takes any coin to an empty cell that has >= 2 occupied neighbours once the coin has left.
+// A move takes any coin to an empty cell that has >= 2 occupied neighbors once the coin has left.
 //
-// 1. Closure invariant. Let <X> be the 2-neighbour bootstrap closure of X (keep adding empty cells
-//    with >= 2 occupied neighbours). A move puts its coin inside <X minus the coin> ⊆ <X>, so the
+// 1. Closure invariant. Let <X> be the 2-neighbor bootstrap closure of X (keep adding empty cells
+//    with >= 2 occupied neighbors). A move puts its coin inside <X minus the coin> ⊆ <X>, so the
 //    closure never grows. Every reachable position, and so the target, lies inside
 //    <start>: a union of rectangles of total area <= N^2 = 900 (the closure's perimeter is at most
 //    the set's, <= 4N). The game is played on <= 900 cells.
 // 2. Finishing lemma. If the target cells that are already occupied grow, by bootstrap INSIDE the
-//    target (only target cells count as neighbours), to the whole target, then one move per missing
+//    target (only target cells count as neighbors), to the whole target, then one move per missing
 //    cell finishes: fill the missing cells in that bootstrap order, each time taking any coin that is
-//    off the target. A filled cell already has >= 2 neighbours on target cells, and those coins never
+//    off the target. A filled cell already has >= 2 neighbors on target cells, and those coins never
 //    move again, so every move is legal.
 // 3. Search. Best-first search over positions (bitsets over the closure cells) until the lemma
 //    applies. Key = sum, over target cells the bootstrap cannot reach yet, of 3 - min(support, 2)
 //    (variant: plus 2 per target cell that would still be unreachable if the coins off the target
 //    stayed put as helpers; or: the sum, over unreached target cells, of a fill-cost estimate,
-//    0 for a coin and 1 + the two smallest neighbour estimates for an empty cell, which sees
+//    0 for a coin and 1 + the two smallest neighbor estimates for an empty cell, which sees
 //    scaffolding several moves before it pays off). Move sets: coins off the target only, then all
 //    legal moves. A reverse search (undo moves from the target: lift a supported coin, drop it
 //    anywhere) runs alongside.
@@ -90,7 +90,7 @@ uint64_t hash_bits(const Bits &b) {
 
 int n;
 vector<P> cell;             // closure cell id -> coordinates
-vector<array<int, 4>> nbr;  // closure cell id -> neighbour ids (-1 outside the closure)
+vector<array<int, 4>> nbr;  // closure cell id -> neighbor ids (-1 outside the closure)
 vector<int> tid;            // target cell ids (target[i] -> tid[i])
 vector<uint32_t> tadj;      // tadj[i]: mask of target cells adjacent to target cell i
 vector<char> on_target;     // closure cell id -> is a target cell
@@ -118,7 +118,7 @@ uint32_t grow(uint32_t m) {  // bootstrap inside the target
     return m;
 }
 // Estimated moves to fill each cell: 0 if it holds a coin, else 1 + the two smallest estimates among
-// its neighbours (a coin needs two supporters). It sees scaffolding that pays off a few moves later.
+// its neighbors (a coin needs two supporters). It sees scaffolding that pays off a few moves later.
 int fill_cost(const Bits &b, vector<int> &dist) {
     const int INF = 30;
     dist.assign(cell.size(), INF);
@@ -155,7 +155,7 @@ int key_of(const Bits &b) {  // 0 exactly when the finishing lemma applies
     for (int i = 0; i < n; ++i) {
         int sup = (g >> i & 1) && !scaffold_key ? 0 : support(b, tid[i]);
         if (!(g >> i & 1)) k += 3 - min(sup, 2);
-        ext[i] = sup - __builtin_popcount(tadj[i] & m);  // neighbours that are off the target
+        ext[i] = sup - __builtin_popcount(tadj[i] & m);  // neighbors that are off the target
     }
     if (!scaffold_key) return k;
     uint32_t a = m;  // bootstrap inside the target with the off-target coins as fixed helpers
@@ -202,7 +202,7 @@ bool search(const Bits &start, size_t budget, bool wrong_only, Moves &moves, Bit
         coins.clear();
         for (int w = 0; w < WORDS; ++w)
             for (uint64_t x = cur[w]; x; x &= x - 1) coins.push_back(w * 64 + __builtin_ctzll(x));
-        dests.clear();  // empty cells with >= 2 occupied neighbours
+        dests.clear();  // empty cells with >= 2 occupied neighbors
         for (int c : coins)
             for (int d = 0; d < 4; ++d) {
                 int e = nbr[c][d];
@@ -231,10 +231,10 @@ bool search(const Bits &start, size_t budget, bool wrong_only, Moves &moves, Bit
     return false;
 }
 
-// Reverse search. Undo a move A -> B: the coin at B needs >= 2 neighbours among the other coins, and
+// Reverse search. Undo a move A -> B: the coin at B needs >= 2 neighbors among the other coins, and
 // it goes back to A, which can be ANY empty cell (the forward rule says nothing about A). So walk from
 // the target back to the start: lift a supported coin, drop it on an empty start cell, or next to a
-// stuck coin (fewer than 2 neighbours) to support it. Reversing that list gives a forward plan.
+// stuck coin (fewer than 2 neighbors) to support it. Reversing that list gives a forward plan.
 vector<char> on_start;  // closure cell id -> start cell
 bool rsearch(const Bits &from, const Bits &goal, size_t budget, bool helpers, Moves &fwd) {
     vector<Node> nodes;
@@ -322,7 +322,7 @@ int main() {
     for (P &p : target) cin >> p.first >> p.second;
     sort(target.begin(), target.end());
 
-    // closure cells (<= 900) and their neighbours
+    // closure cells (<= 900) and their neighbors
     for (const Rect &r : closure_rects(start))
         for (ll x = r.x1; x <= r.x2; ++x)
             for (ll y = r.y1; y <= r.y2; ++y) cell.push_back({x, y});

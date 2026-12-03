@@ -97,7 +97,7 @@ int main() {
     assert(point_in_polygon(sample, {3, 1}) == 0);
     assert(point_in_polygon(sample, {1, 3}) == 1);
 
-    // half-open rule. Diamond: the ray from the centre passes through the vertex (3, 0) (one neighbour below, one
+    // half-open rule. Diamond: the ray from the center passes through the vertex (3, 0) (one neighbor below, one
     // above): one crossing. Counting both edges there would give 2 (the page's counterexample).
     vector<Point> diamond = {{0, -3}, {3, 0}, {0, 3}, {-3, 0}};
     assert(point_in_polygon(diamond, {0, 0}) == 2);
@@ -112,7 +112,7 @@ int main() {
     vector<Point> sq = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};
     assert(point_in_polygon(sq, {-1, 0}) == 0 && point_in_polygon(sq, {-1, 4}) == 0);
     assert(point_in_polygon(sq, {2, 0}) == 1 && point_in_polygon(sq, {5, 0}) == 0 && point_in_polygon(sq, {0, 0}) == 1);
-    // the 1e9 box: corners, edge points, centre (cross products up to 4e18).
+    // the 1e9 box: corners, edge points, center (cross products up to 4e18).
     const long long C = 1000000000;
     vector<Point> box = {{-C, -C}, {C, -C}, {C, C}, {-C, C}};
     assert(point_in_polygon(box, {C, C}) == 1 && point_in_polygon(box, {-C, 0}) == 1);

@@ -11,7 +11,7 @@
 		en: {
 			a: `Numbers (1 to ${MAX_COUNT}, each 0..${MAX_VALUE})`,
 			err: `Enter 1 to ${MAX_COUNT} whole numbers from 0 to ${MAX_VALUE}.`,
-			note: 'Rows basis[b] are the stored vectors; vector basis[b] has its highest set bit at b (amber). The strip below is the input: green = independent (stored), grey = dependent (reduced to 0). After the inserts, max_xor walks the pivots from the top.',
+			note: 'Rows basis[b] are the stored vectors; vector basis[b] has its highest set bit at b (amber). The strip below is the input: green = independent (stored), gray = dependent (reduced to 0). After the inserts, max_xor walks the pivots from the top.',
 		},
 		vi: {
 			a: `Các số (1 đến ${MAX_COUNT} số, mỗi số 0..${MAX_VALUE})`,

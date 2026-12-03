@@ -50,7 +50,7 @@ describe('C++ language page model', () => {
 		expect(weirdPeak(27)).toBe(9232);
 		expect(weirdLength(27) - 1).toBe(111);
 		expect(weirdLength(837799)).toBe(525);
-		// 837799 has the longest sequence below 1e6 (memoised lengths)
+		// 837799 has the longest sequence below 1e6 (memoized lengths)
 		const N = 1e6;
 		const len = new Int32Array(N);
 		len[1] = 1;

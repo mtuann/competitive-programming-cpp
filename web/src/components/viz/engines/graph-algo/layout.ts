@@ -54,7 +54,7 @@ function group(level: number[]): number[][] {
 	return layers.filter(Boolean);
 }
 
-/** Orders each layer by the mean position of its neighbours in the previous layer (fewer crossings). */
+/** Orders each layer by the mean position of its neighbors in the previous layer (fewer crossings). */
 export function orderLayers(g: GraphInput, layers: number[][]): number[][] {
 	const nb: number[][] = Array.from({ length: g.n }, () => []);
 	for (const e of g.edges) {
@@ -86,7 +86,7 @@ export interface GraphLayout {
 
 /**
  * Picks positions: `hand` (if given) > layered (DAG, or BFS layers for mode 'bfs') > circle.
- * Layers run left to right; a layer with one node is centred. Then bends edges that would cross a node
+ * Layers run left to right; a layer with one node is centered. Then bends edges that would cross a node
  * or overlap an antiparallel twin.
  */
 export function autoLayout(g: GraphInput, mode: LayoutMode = 'auto', source = 0, hand?: Pos[]): GraphLayout {

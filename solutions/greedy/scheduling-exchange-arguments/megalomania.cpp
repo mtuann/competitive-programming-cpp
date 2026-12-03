@@ -2,7 +2,7 @@
 // https://atcoder.jp/contests/abc131/tasks/abc131_d
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/greedy/scheduling-exchange-arguments/
 // n jobs, job i takes A_i time and must be finished by time B_i; one job at a time, starting at time 0.
-// Earliest deadline first minimises the maximum lateness, so all jobs fit iff they fit in deadline order.
+// Earliest deadline first minimizes the maximum lateness, so all jobs fit iff they fit in deadline order.
 #include <algorithm>
 #include <iostream>
 #include <utility>

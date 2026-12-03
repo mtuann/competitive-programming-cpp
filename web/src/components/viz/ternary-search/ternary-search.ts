@@ -2,7 +2,7 @@
  * Ternary search page model (array-pointers engine): two demos that run the template's own functions
  * `ternary_min` and `slope_min` (templates/foundations/ternary-search.cpp) on a function given by its values
  * f(1..n), plus the cost function of the motivating problem (Codeforces 439D Devu and his Brother).
- * Colours follow viz/GUIDE.md: the window [lo, hi] is `range`, the probes are `active`, discarded points `muted`,
+ * Colors follow viz/GUIDE.md: the window [lo, hi] is `range`, the probes are `active`, discarded points `muted`,
  * the answer `done`; a true minimum that the search threw away is `bad`.
  */
 import template from '../../../../../templates/foundations/ternary-search.cpp?raw';
@@ -92,7 +92,7 @@ export function slopeRun(lo: number, hi: number, f: (x: number) => number) {
 
 /** Worst-case number of f calls of ternary_min / slope_min on a range of R integers (BigInt: R may be 1e18). */
 export function worstCalls(R: bigint) {
-	// The state of ternary_min is only the window length L = hi - lo + 1; take the worse branch, memoised on L.
+	// The state of ternary_min is only the window length L = hi - lo + 1; take the worse branch, memoized on L.
 	const memo = new Map<bigint, { it: number; calls: number }>();
 	const go = (L: bigint): { it: number; calls: number } => {
 		if (L <= 3n) return { it: 0, calls: 2 * Number(L - 1n) };

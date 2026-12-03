@@ -42,7 +42,7 @@
 	);
 	/** Two cells in one row are joined by an arc under the row; its depth grows with the distance. */
 	const sag = (a: Cell, b: Cell) => Math.min(58, 16 + Math.abs(a[1] - b[1]) * 9);
-	/** Same-row arrows that skip over cells become arcs; neighbours get a straight arrow. */
+	/** Same-row arrows that skip over cells become arcs; neighbors get a straight arrow. */
 	const isArc = (a: Cell, b: Cell) => a[0] === b[0] && Math.abs(a[1] - b[1]) > 1;
 	/** Labels sit as badges on the top edge of the source cell; badges on row 0 need room above the table. */
 	const badgePad = $derived(arrows.some((a) => a.label && a.from[0] === 0) ? BADGE_H / 2 + 2 : 0);

@@ -250,17 +250,17 @@ export const misDef: GraphAlgoDef = {
 	legend: [
 		{ mark: 'done', label: { en: 'chosen', vi: 'đã chọn' } },
 		{ mark: 'active', label: { en: 'vertex being decided', vi: 'đỉnh đang xét' } },
-		{ mark: 'muted', label: { en: 'removed (chosen neighbour or skipped)', vi: 'đã loại (kề đỉnh đã chọn hoặc bị bỏ)' } },
+		{ mark: 'muted', label: { en: 'removed (chosen neighbor or skipped)', vi: 'đã loại (kề đỉnh đã chọn hoặc bị bỏ)' } },
 	],
 	messages: {
 		en: {
 			init: '{n} vertices, {m} edges. cand = every vertex, chosen = ∅. Each call first applies the safe rule, then prunes, then branches.',
-			rule0: 'Vertex {v} has no neighbour left in cand: some maximum set contains it. Take it.',
-			rule1: 'Vertex {v} has one neighbour {u} left: swapping {u} for {v} never hurts, so take {v} and remove {u}.',
+			rule0: 'Vertex {v} has no neighbor left in cand: some maximum set contains it. Take it.',
+			rule1: 'Vertex {v} has one neighbor {u} left: swapping {u} for {v} never hurts, so take {v} and remove {u}.',
 			prune: 'Even taking all {b} remaining vertices gives {a} + {b}, not more than the best size {best}: stop this branch.',
 			leaf: 'cand is empty: chosen = {set} has size {k}, the best so far.',
 			branch: 'Every vertex left has degree ≥ 2. Branch on {v}, a vertex of maximum degree ({d}).',
-			take: 'Branch 1: {v} is in the set, so its neighbours {nb} are not.',
+			take: 'Branch 1: {v} is in the set, so its neighbors {nb} are not.',
 			skip: 'Branch 2: {v} is not in the set: delete it and search the rest.',
 			done: 'Maximum independent set {set}, size {k}, after {calls} calls of rec.',
 		},

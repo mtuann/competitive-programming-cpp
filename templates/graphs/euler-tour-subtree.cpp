@@ -59,7 +59,7 @@ EulerTour euler_tour(const vector<vector<int>>& adj, int root) {
         int u = stack.back();
         if (next[u] < static_cast<int>(adj[u].size())) {
             int v = adj[u][next[u]++];
-            if (v == parent[u]) continue;  // the edge back up; the root's parent 0 is never a neighbour
+            if (v == parent[u]) continue;  // the edge back up; the root's parent 0 is never a neighbor
             parent[v] = u;
             e.tin[v] = ++timer;  // enter v
             e.order[timer] = v;

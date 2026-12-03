@@ -9,8 +9,8 @@
 //   1. n = 1 (no edge: 0)
 //   2. n = 2 (1)
 //   3. the path 1 - 2 - 3 (1; a one-state DP prints 2)
-//   4. a star with centre 1 and 5 leaves (1)
-//   5. a star with centre 6, so the root 1 is a leaf (1)
+//   4. a star with center 1 and 5 leaves (1)
+//   5. a star with center 6, so the root 1 is a leaf (1)
 //   6. a path of 8 vertices with decreasing ids 1 - 8 - 7 - ... - 2 (4)
 //   7. the CSES sample (2)
 //   8. the page's worked example, 8 vertices (3)
@@ -67,7 +67,7 @@ bool edge(int c) {
     return false;
 }
 
-// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier vertex as neighbour.
+// A random tree on labels 1..n: vertex k (in a random order) gets a random earlier vertex as neighbor.
 vector<pair<int, int>> random_tree(int n) {
     vector<int> lab(n);
     iota(lab.begin(), lab.end(), 1);

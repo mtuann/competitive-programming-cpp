@@ -1,7 +1,7 @@
 // Problem: Manhattan MST
 // Judge: Library Checker
 // Source URL: https://judge.yosupo.jp/problem/manhattanmst
-// Topic: geometry, Manhattan distance (octant nearest neighbours + Kruskal)
+// Topic: geometry, Manhattan distance (octant nearest neighbors + Kruskal)
 // Idea: an MST of the complete Manhattan graph only uses, for each point, an edge to its nearest point in each of
 // the 8 half-open octants; 4 sweeps (the other 4 octants are the same edges seen from the other end) find them
 // with a Fenwick tree of min (x + y), then Kruskal runs on <= 4N edges. Duplicate points get weight-0 edges first.

@@ -14,7 +14,7 @@
 //   6. N = 20, no edges -> 20 (no branching at all)
 //   7. path on 20 vertices -> 10 (degree <= 1 rule only)
 //   8. odd cycle C9 -> 4 (every degree is 2: the rule cannot start, one branch needed)
-//   9. star with 15 leaves -> 15 (taking the centre is the greedy trap)
+//   9. star with 15 leaves -> 15 (taking the center is the greedy trap)
 //  10. complete bipartite K_{5,7} -> 7
 //  11. Petersen graph -> 4
 //  12. 6 disjoint triangles + 2 isolated vertices -> 8

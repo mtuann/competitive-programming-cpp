@@ -1,7 +1,7 @@
 // Stress test for closest-pair-sweep.cpp: closest_pair (sweep) and closest_pair_dc (divide and conquer)
 // against the O(n^2) definition on random small sets (duplicates, equal x, equal y, tiny grids), plus
 // fixed cases: n = 2, all points equal, a vertical line, the corners of [-1e9, 1e9]^2 (answer 4e18 and
-// 8e18), isqrt at perfect squares and their neighbours, a 60 x 60 grid, and 1e5 copies of one point
+// 8e18), isqrt at perfect squares and their neighbors, a 60 x 60 grid, and 1e5 copies of one point
 // (time: the sweep must stop at best = 0).
 #define main template_demo_main
 #include "closest-pair-sweep.cpp"

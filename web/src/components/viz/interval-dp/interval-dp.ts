@@ -248,7 +248,7 @@ export function knuthHolds(arr: number[]): boolean {
 
 export const messages: Messages = {
 	en: {
-		start: 'a = [{a}] (a[1..{n}]). dp[l][r] = cheapest way to merge a[l..r] into one; every single pile costs nothing: dp[i][i] = 0 on the diagonal. Grey cells (l > r) are not intervals.',
+		start: 'a = [{a}] (a[1..{n}]). dp[l][r] = cheapest way to merge a[l..r] into one; every single pile costs nothing: dp[i][i] = 0 on the diagonal. Gray cells (l > r) are not intervals.',
 		open: 'Interval [{l}, {r}] (length {len}): start with dp[l][r] = LLONG_MAX and try every first split l ≤ k < r. sum({l}, {r}) = {sum}.',
 		better: 'k = {k}: dp[{l}][{k}] + dp[{k1}][{r}] + sum = {x} + {y} + {sum} = {cand} < {old}: new best, opt = {k}.',
 		worse: 'k = {k}: dp[{l}][{k}] + dp[{k1}][{r}] + sum = {x} + {y} + {sum} = {cand}, not better than {best}.',

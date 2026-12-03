@@ -1,4 +1,4 @@
-// Test generator for VNOJ VMSCALE (queries 1 <= L <= R <= 10000, up to 10^6 queries, as modelled by
+// Test generator for VNOJ VMSCALE (queries 1 <= L <= R <= 10000, up to 10^6 queries, as modeled by
 // vmscale.cpp; the statement page oj.vnoi.info was not reachable when the kit was written).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints q, then q lines "L R".
 //   small  q <= 6, intervals of length <= 40 anywhere in [1, 10000] (the brute force is O(len^3))

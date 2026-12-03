@@ -3,7 +3,7 @@
 //   small  length 1..14 over "ab" or "abc"; half of the time a random palindrome is planted inside a
 //          random string (so long odd and even answers both occur)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    n = 1e6; shape by seed % 5: 0 a^n (every centre expands to the border: the naive worst
+//   max    n = 1e6; shape by seed % 5: 0 a^n (every center expands to the border: the naive worst
 //          case), 1 random "ab", 2 random a-z (answers of length 1-3), 3 the Zimin word abacabadabacaba...
 //          (nested palindromes, many mirror copies), 4 (ab)^(n/2) with one letter changed in the middle
 // Edge cases:
