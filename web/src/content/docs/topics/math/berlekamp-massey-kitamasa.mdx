@@ -1,261 +1,674 @@
 ---
 title: "Berlekamp-Massey / Kitamasa"
-description: "This lane starts when ordinary Linear Recurrence / Matrix Exponentiation is conceptually right, but the matrix route is no longer the cleanest tool."
+description: "Linear recurrences without matrices: Berlekamp-Massey finds the shortest recurrence of a sequence from its first 2d terms in O(n²), and Kitamasa's method reduces x^k modulo the characteristic polynomial to get a_k in O(d² log k) (O(d log d log k) with NTT); proofs, the 2d-term rule, the black-box pipeline 'DP prefix -> BM -> Kitamasa', and when the matrix power is still the right tool."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 105
 prerequisites:
   - topics/math/linear-recurrence
-  - topics/math/fft-ntt
-related:
   - topics/math/modular-arithmetic
+related:
   - topics/math/polynomial-fps
+  - topics/math/fft-ntt
+  - topics/math/gaussian-elimination
+  - topics/math/lagrange-interpolation
+  - topics/math/matrix-multiplication
+  - topics/dp/broken-profile
+templates:
+  - templates/math/berlekamp-massey-kitamasa.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (Level 4 wave 4e-A), pageType technique. Correctness fixes: (1) the old page and note called Library Checker Kth term of Linearly Recurrent Sequence 'solved' by the O(d^2 log k) Kitamasa, but d reaches 1e5 there (about 1.2e12 operations): the solution is now Kitamasa with NTT products and a Newton-inverse division, O(d log d log k), about 1.3 s at d = 1e5, k = 1e18 on this machine; (2) the coefficient convention c[0..d-1] (c[0] multiplies a_{n-1}) differed from Library Checker, Luogu and the Linear Recurrence page: everything now uses c_1..c_d stored by lag (c[0] unused), a_0, a_1, ... indexed by value; (3) the old page never stated that Berlekamp-Massey needs 2d terms (now proved, with the 4-term counterexample); (4) FFT / NTT was a prerequisite although the core never uses it: moved to related. Nothing removed: matrix vs characteristic-polynomial view, coefficient-order trap, discrepancy invariant, fixed prime field, recognition cues and anti-cues (now in At A Glance), stretch routes (Variants), both Library Checker problems, CPH and Guide references (replaced by sources that actually cover the topic: Massey 1969, Berlekamp 1968, Fiduccia 1985, Bostan-Mori 2021, Reeds-Sloane 1985, KACTL, OI Wiki). Added: route line, objectives, start check, key terms, motivating problem Library Checker Find Linear Recurrence (statement, limits, samples and checker read from yosupo06/library-checker-problems other/find_linear_recurrence on 2026-12-03), brute force by Gaussian elimination, How Far It Scales (operation counts and memory, figures.ts), proofs (Kitamasa by the linear functional / ideal argument, Massey's length lemma, BM update and minimality, the 2d rule), 5 common mistakes with tests, variants (BM black box after a DP, fast Kitamasa with NTT and the Bostan-Mori comparison, non-prime moduli, Cayley-Hamilton / sparse matrices, many consecutive terms, rational generating functions). Figure plan: overview yes (terms a(0..12) and the weights of x^12), step figures 6 (BM rows 1, 2, 3, 4 and done; Kitamasa x^3, x^6, x^12; plus the fold figure), visualizers yes (two, dp-table engine: BerlekampMasseyViz 14 steps, KitamasaViz 8 steps on the worked example; numbers asserted in bmk.test.ts). Kits: findlinearrecurrence (Gaussian-elimination brute force, checker, 15 edge cases, 6 max shapes, 0.18 s max), tdpcfibonacci (O(N) window brute, 11 edge cases, 4 max shapes, 0.04 s), kthtermoflinearlyrecurrentsequence (DP / matrix brute, 14 edge cases, 4 max shapes, 1.3 s); template test (BM vs elimination on 3000 sequences, 2000 planted recurrences with 2L terms, Kitamasa vs DP and vs a matrix power at k up to 1e18). Injected bugs caught: 2L < i (template worked-example assert), B = C (same), reversed fold order c[d+1-j] (template DP comparison), m reset to 0 (Find Linear Recurrence edge 1), no ++m on a zero discrepancy (edge 2), exponent N instead of N - 1 in TDPC T (edge 1), NTT size 2d - 2 (kth-term edge 1), remainder without folding modulo x^L - 1 (edge 1); a reversed fold in times_x survives the TDPC T kit (all c_j = 1 there) and is caught only by the template test. VNOJ: none (no VNOI Wiki article on Berlekamp-Massey or Kitamasa in data/vnoj-index.json). Statements: AtCoder TDPC T read on atcoder.jp; Codeforces 222E, 1117D, 1182E and Luogu P5487, P4723 checked against the teacher's saved statements on 2026-12-03. Open questions: the Polynomial / FPS page owns Bostan-Mori (templates/math/fps-bostan-mori.cpp); the hot sheet still shows the old c[0..d-1] convention (integration)."
 ---
 
-This lane starts when ordinary [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) is conceptually right, but the matrix route is no longer the cleanest tool.
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import BerlekampMasseyViz from '~/components/viz/berlekamp-massey-kitamasa/BerlekampMasseyViz.svelte';
+import KitamasaViz from '~/components/viz/berlekamp-massey-kitamasa/KitamasaViz.svelte';
+import { messages as bmMessages } from '~/components/viz/berlekamp-massey-kitamasa/bm';
+import { messages as kitMessages } from '~/components/viz/berlekamp-massey-kitamasa/kitamasa';
+import { overview, reduction, bmExampleSteps, kitExampleSteps, stepIndex } from '~/components/viz/berlekamp-massey-kitamasa/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The two main triggers are:
+export const ov = overview('en');
+export const red = reduction('en');
+export const bm = bmExampleSteps();
+export const kit = kitExampleSteps();
+export const ix = stepIndex();
 
-- the recurrence order `d` is large enough that dense `O(d^3 log k)` matrix powers feel wasteful
-- the recurrence itself is not given directly, but a long enough prefix of terms is
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
 
-The exact combined route in this repo is:
-
-- work over one fixed prime field
-- use **Kitamasa** to jump to the `k`-th term in `O(d^2 log k)` once the recurrence is known
-- use **Berlekamp-Massey** to recover the shortest linear recurrence from a prefix when the coefficients are not given
-
-This is the natural follow-up after the matrix-exponentiation lane, not a replacement for it.
+[Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) jumps to the $k$-th term with a $d \times d$ matrix. This page does the same with **polynomials** of degree below $d$
+(**Kitamasa's method**, $O(d^2 \log k)$ instead of $O(d^3 \log k)$), and solves the inverse problem: given only the first terms, **Berlekamp–Massey** finds the shortest recurrence
+that produces them. Together they turn "compute a few terms by brute force" into "the $10^{18}$-th term".
 
 ## At A Glance
 
-- **Use when:** one sequence satisfies a fixed linear recurrence under one modulus, and you need either the `k`-th term fast or the recurrence itself from a prefix
-- **Core worldview:** reduce powers of `x` modulo the characteristic recurrence, so "advance the sequence by `k` steps" becomes polynomial reduction instead of matrix powering
-- **Main tools:** characteristic polynomial, Kitamasa doubling/combine, Berlekamp-Massey discrepancy updates
-- **Typical complexity:** `O(d^2 log k)` for `k`-th term with known recurrence, plus `O(n^2)` to recover a length-`d` recurrence from `n` prefix terms by Berlekamp-Massey
-- **Main trap:** mixing the coefficient order of the recurrence with the coefficient order of the reduction polynomial
+- **Use when:**
+  - "given $a_0, \dots, a_{d-1}$ and $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$, find $a_k$", $k$ up to $10^{18}$, and $d$ in the hundreds or thousands (too big for a $d^3$ matrix power);
+  - "find the shortest linear recurrence of this sequence" (modulo a prime);
+  - the answer is a linear recurrence you do not know explicitly: a DP whose transition is a fixed linear map (counting walks, tilings, strings avoiding patterns), $n$ huge, the state small enough to compute the first few hundred terms by brute force;
+  - "linearly recurrent sequence", "characteristic polynomial", "minimal polynomial" in the statement.
+- **Do not use when:**
+  - the order is tiny ($d \le 50$) and the coefficients are known: the [matrix power](../linear-recurrence/) is simpler and fast enough;
+  - you only need the next few terms: run the recurrence ($O(dk)$);
+  - the transition is not linear (max, min, products of terms): no recurrence of this kind exists; take logarithms of exponents first if the terms are products ([Variants](#non-prime-moduli));
+  - the modulus is not prime and you need Berlekamp–Massey: it divides; use the matrix or a direct derivation of the recurrence (Kitamasa itself only multiplies, so it works modulo anything);
+  - you need many queries or a whole range of terms: a [generating-function](../polynomial-fps/) view (Bostan–Mori, power-series division) is the better tool ([Variants](#many-terms-and-the-generating-function)).
+- **Key idea:** a linear recurrence means $x^d \equiv c_1 x^{d-1} + \dots + c_d$; reducing $x^k$ to degree below $d$ gives weights $p_i$ with $a_k = \sum p_i a_i$ (Kitamasa). Berlekamp–Massey keeps the current shortest recurrence and, when it mispredicts a term, cancels the error with a shifted copy of an older recurrence.
+- **Complexity:** Berlekamp–Massey $O(n^2)$ time, $O(n)$ memory on $n$ terms; Kitamasa $O(d^2 \log k)$ time, $O(d)$ memory; with NTT products $O(d \log d \log k)$ ([numbers](#how-far-it-scales)).
+- **Template:** [berlekamp-massey-kitamasa.cpp](#the-template): `berlekamp_massey(a)` returns `c` with `c[0] = 0` unused and $a_i = \sum_{j=1}^{d} c_j a_{i-j}$; `kitamasa_xk(c, k)` returns $x^k \bmod f$; `kth_term(a, c, k)` returns $a_k$. Terms are indexed by value from $a_0$ in a 0-based `vector`; coefficients are indexed by lag, `c[1..d]`; modulus 998244353 (any prime).
+- **Main trap:** trusting a recurrence found from fewer than $2d$ terms, and reversing the coefficient order in the reduction ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. compute $a_k$ for an order-$d$ recurrence by reducing $x^k$ modulo the characteristic polynomial, and prove why the weights work;
+  2. run Berlekamp–Massey by hand and code it, and say how many terms it needs;
+  3. prove that its answer is the shortest recurrence (Massey's length lemma);
+  4. (Going Deeper) use the "brute-force prefix, Berlekamp–Massey, Kitamasa" pipeline on a DP, and pick between Kitamasa, NTT Kitamasa, Bostan–Mori and the matrix power.
 
-Strong contest signals:
+## Before You Start
 
-- the statement literally gives the first `d` terms and recurrence coefficients, then asks for the `k`-th term
-- the judge wants "find the shortest recurrence" from a prefix
-- the recurrence order is too large for a comfortable dense matrix route
-- the whole problem is one linear recurrence over a fixed prime modulus
+- **Linear recurrence and the matrix power** ([Linear Recurrence](../linear-recurrence/)): $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$, the companion matrix $T$, and $a_k$ from $T^{k-d+1}$ in $O(d^3 \log k)$.
+- **Modular arithmetic** ([Modular Arithmetic](../modular-arithmetic/)): everything is modulo a prime $p$; division is multiplication by the inverse $b^{p-2}$.
+- **Binary exponentiation:** compute $x^k$ from the bits of $k$, squaring once per bit and multiplying when the bit is 1.
+- **Polynomial division with remainder:** for a monic $f$ of degree $d$, every polynomial $g$ is $g = q f + r$ with $\deg r < d$.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the recurrence width is tiny and the matrix route is already simple and trusted
-- the transition is not linear
-- the modulus is not a field you trust for Berlekamp-Massey arithmetic
-- you only need a small number of next terms, not one giant jump
-- **Practice ladder:** [Berlekamp-Massey / Kitamasa Ladder](../../../practice/ladders/math/berlekamp-massey-kitamasa/)
+1. $a_i = 2a_{i-1} + a_{i-2}$, $a_0 = 0$, $a_1 = 1$. What are $a_2, a_3, a_4$?
+2. What is the remainder of $x^3$ divided by $x^2 - x - 1$?
+3. Modulo 7, what is $3^{-1}$?
 
-## Prerequisites
+<Hint title="Answers">
+1. $2, 5, 12$ ([Linear Recurrence](../linear-recurrence/)).
+2. $x^2 \equiv x + 1$, so $x^3 = x \cdot x^2 \equiv x^2 + x \equiv 2x + 1$. (Fibonacci: $F_3 = 2 F_1 + F_0$.)
+3. $5$, because $3 \cdot 5 = 15 = 2 \cdot 7 + 1$ ([Modular Arithmetic](../modular-arithmetic/)).
+</Hint>
 
-- [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/)
-- [Modular Arithmetic](../modular-arithmetic/)
+**Key terms**
 
-Helpful neighboring topics:
+- **linear recurrence of order $d$:** $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$ for every $i \ge d$; the coefficients $c_j$ are constants. $c_d = 0$ is allowed (the relation simply starts later).
+- **characteristic polynomial:** $f(x) = x^d - c_1 x^{d-1} - \dots - c_d$; the recurrence says "$x^d$ may be replaced by $c_1 x^{d-1} + \dots + c_d$".
+- **connection polynomial:** $C(x) = 1 - c_1 x - \dots - c_d x^d$, the reversed characteristic polynomial; Berlekamp–Massey works with it.
+- **discrepancy:** at step $i$, $d_i = a_i - \sum_j c_j a_{i-j}$, the error of the current recurrence on the new term.
+- **linear complexity:** the length $L$ of the shortest recurrence that generates a given finite sequence.
+- **Kitamasa's method:** $a_k$ from $x^k \bmod f(x)$, by square-and-multiply on polynomials (named in Japanese competitive programming; Fiduccia 1985 is the published form).
 
-- [Polynomial / Formal Power Series](../polynomial-fps/) as a later algebraic compare point
-- [FFT / NTT](../fft-ntt/) only later, if you ever want faster polynomial products than the starter's quadratic combine
+## Motivating Problem: Find Linear Recurrence
 
-## Problem Model And Notation
+> Given $a_0, \dots, a_{N-1}$ modulo $998244353$, find a sequence $c_1, \dots, c_d$ of **minimum** length $d \ge 0$ with $0 \le c_j \lt 998244353$ and
+> $a_i \equiv \sum_{j=1}^{d} c_j a_{i-j} \pmod{998244353}$ for $d \le i < N$. Print $d$, then $c_1 \dots c_d$; any minimal answer is accepted.
+> Limits: $0 \le N \le 10^4$. Time limit 5 s.
 
-Suppose the sequence satisfies:
+This is Library Checker [Find Linear Recurrence](https://judge.yosupo.jp/problem/find_linear_recurrence). Input: `N`, then the terms; output `d`, then the coefficients on one line (empty when $d = 0$).
+Terms are numbered from 0, as in the statement; coefficients from 1, by how far back they look.
 
-$$
-a_n = c_0 a_{n-1} + c_1 a_{n-2} + \dots + c_{d-1} a_{n-d}
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `6`<br />`3 4 6 10 18 34` | `2`<br />`3 998244351` |
+| `6`<br />`3 4 6 10 18 36` | `4`<br />`499122181 499122172 0 0` (one valid answer) |
 
-for all `n >= d`.
+By hand: $a_i = 3a_{i-1} - 2a_{i-2}$ fits the first sample ($6 = 12 - 6$, $10 = 18 - 8$, $18 = 30 - 12$, $34 = 54 - 20$), and $-2 \equiv 998244351$. No recurrence of length 1 fits ($4/3 \ne 6/4$).
+Changing the last term to 36 breaks it, and the shortest recurrence jumps to length 4, not 3: [Massey's lemma](#masseys-length-lemma) explains why one wrong term can double the length.
 
-Define the characteristic reduction:
+## From Brute Force To The Idea
 
-$$
-x^d \equiv c_0 x^{d-1} + c_1 x^{d-2} + \dots + c_{d-1}
-$$
+### Notation
 
-modulo the recurrence relation.
+The sequence is $a_0, a_1, \dots$ (indexed by value). A recurrence of length $d$ is $c_1, \dots, c_d$ (indexed by lag); its characteristic polynomial is $f(x) = x^d - \sum_{j} c_j x^{d-j}$.
+All arithmetic is modulo the prime $p = 998244353$.
 
-This means any power `x^k` can be reduced to a polynomial of degree `< d`.
+### Brute Force
 
-If:
+The answer is monotone: a recurrence of length $d$ is also one of length $d + 1$ (append $c_{d+1} = 0$). So try $d = 0, 1, 2, \dots$ and solve the linear system
+"$a_i = \sum_j c_j a_{i-j}$ for $d \le i < N$" in the unknowns $c_1..c_d$ by [Gaussian elimination](../gaussian-elimination/); the first consistent $d$ is the answer.
+That is $O(N^3)$ per $d$ and $O(N^4)$ in all, $10^{16}$ at $N = 10^4$ (binary search on $d$ still leaves $O(N^3 \log N) \approx 10^{13}$). It is the kit's brute force for $N \le 12$.
 
-$$
-x^k \equiv p_0 + p_1 x + \dots + p_{d-1} x^{d-1},
-$$
+### The Idea, Part 1: Jump With Polynomials (Kitamasa)
 
-then:
-
-$$
-a_k = p_0 a_0 + p_1 a_1 + \dots + p_{d-1} a_{d-1}.
-$$
-
-That is the whole Kitamasa worldview.
-
-Berlekamp-Massey solves the inverse problem:
-
-- given enough prefix terms
-- recover the shortest recurrence that explains them
-
-## First Exact Route In This Repo
-
-The repo starter exposes both halves because the family is naturally two-step:
-
-- `berlekamp_massey(sequence)` -> recover the shortest recurrence over `998244353`
-- `linear_recurrence_kth(initial, recurrence, k)` -> jump to term `k`
-
-But the flagship solved note keeps the first contest contract narrow:
-
-- recurrence coefficients are already given
-- initial values are already given
-- answer the `k`-th term
-
-That first rep is:
-
-- [K-th Term of Linearly Recurrent Sequence](../../../practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/)
-
-## From Matrix Powers To Characteristic Reduction
-
-### The Matrix Route
-
-The previous lane packages one step into:
+Think of a polynomial $\sum g_i x^i$ as the recipe "take $\sum g_i a_i$". Then $x^k$ is the recipe for $a_k$, and the recurrence says that the recipe $x^d$ gives the same number as
+$c_1 x^{d-1} + \dots + c_d$. So we may replace $x^d$ by that lower-degree expression anywhere, any number of times, without changing the number a recipe produces:
 
 $$
-S(n+1) = T S(n)
+x^k \equiv p_0 + p_1 x + \dots + p_{d-1} x^{d-1} \pmod{f(x)} \quad\Longrightarrow\quad a_k = p_0 a_0 + p_1 a_1 + \dots + p_{d-1} a_{d-1}.
 $$
 
-and computes:
+Compute $x^k \bmod f$ by binary exponentiation: one squaring per bit of $k$ (a product of two degree-$(d-1)$ polynomials, then folding degrees $2d-2$ down to $d$ back), and a cheap "times $x$" when the bit is 1.
+Each squaring costs about $2d^2$ operations instead of the $d^3$ of a matrix product. The proof is in [Why It Works](#kitamasa-the-weights-are-right).
+
+### The Idea, Part 2: Find The Recurrence From Its Errors (Berlekamp–Massey)
+
+Read the terms one by one and keep the shortest recurrence $C$ that explains the prefix. When the next term $a_i$ disagrees with the prediction (the **discrepancy** $d_i \ne 0$), do not start over:
+an older recurrence $B$ once failed in the same way, with discrepancy $b$, $m$ steps ago. Shifted by $m$ and scaled by $d_i / b$, its error lands exactly on position $i$ and is zero before it, so
 
 $$
-S(k) = T^k S(0).
+C(x) \leftarrow C(x) - \frac{d_i}{b} \, x^m B(x)
 $$
 
-That is perfect when the recurrence width is small.
+fixes position $i$ and keeps every earlier position right. The length grows only when it must, to $i + 1 - L$, and that is provably the minimum ([Why It Works](#berlekampmassey-is-correct-and-minimal)). Each step costs $O(L)$ to compute the discrepancy and $O(N)$ to update: $O(N^2)$ in all.
 
-### Why Another Route Exists
+<DpTableFigure state={ov.state} legend={ov.legend} caption={ov.caption} lang="en" />
 
-If the sequence is one scalar recurrence of order `d`, then the matrix is just one encoding of the same algebra.
+What to notice: the whole page in one picture. Berlekamp–Massey needs only the 8 blue terms; Kitamasa turns $k = 12$ into three weights and never computes the grey terms $a_8..a_{11}$.
 
-The other encoding is:
+### How Far It Scales
 
-- keep only the coefficients needed to express `x^k` modulo the recurrence
-- multiply and reduce those coefficient polynomials directly
+Multiply-adds at $k = 10^{18}$ (60 bits of $k$; Kitamasa: one squaring of about $2d^2$ per bit; matrix power: 60 squarings plus about 30 products, $d^3$ each), with 1 second ≈ $3 \cdot 10^8$ simple operations:
 
-This avoids dense matrix multiplication and gives:
+| $d$ | Kitamasa | 1 s? | matrix power | 1 s? | memory: Kitamasa / matrix |
+| --- | --- | --- | --- | --- | --- |
+| 6 | 4320 | yes | 19440 | yes | 144 B / 864 B |
+| 100 | 1.2·10⁶ | yes | 9·10⁷ | yes | 2.4 KB / 240 KB |
+| 1000 | 1.2·10⁸ | yes | 9·10¹⁰ | no | 24 KB / 24 MB |
+| 10⁴ | 1.2·10¹⁰ | no | 9·10¹³ | no | 240 KB / 2.4 GB |
+| 10⁵ | 1.2·10¹² | no | 9·10¹⁶ | no | 2.4 MB / 240 GB |
+
+- Memory counts a few `int` arrays of length $2d$ for Kitamasa and three $d \times d$ `long long` matrices for the matrix power.
+- For $d \ge 10^4$ use [Kitamasa with NTT](#fast-kitamasa-with-ntt) ($O(d \log d \log k)$): the kit's solution runs $d = 10^5$, $k = 10^{18}$ in about 1.3 s.
+- **Berlekamp–Massey** at $N = 10^4$: at most $N^2 = 10^8$ simple steps (the motivating problem's max tests run in 0.18 s) and three arrays of $N + 1$ `int`s, 120 KB. The brute force needs $10^{16}$.
+- **AtCoder TDPC T** ($d = 1000$, $k \approx 10^9$, 30 bits): $6 \cdot 10^7$ steps, 0.04 s measured.
+
+## Worked Example, Step By Step
+
+The sequence $0, 1, 1, 1, 2, 3, 4, 6$ (it follows $a_i = a_{i-1} + a_{i-3}$). Berlekamp–Massey runs 8 iterations (14 visualizer steps): its guess changes four times. Then Kitamasa computes $a_{12}$.
+
+### Step 1: The First Nonzero Term Forces Length 2
+
+<DpTableFigure steps={bm} at={ix.bmGrow1} messages={bmMessages} lang="en" />
+
+What to notice: the leading zero is "explained" by the empty recurrence, so the first nonzero term $a_1 = 1$ fails it; the length jumps straight to $i + 1 - L = 2$, not to 1, because no length-1 recurrence $a_1 = c \cdot a_0 = 0$ can produce a 1.
+
+### Step 2: Patching Without Growing
+
+<DpTableFigure steps={bm} at={ix.bmFix2} messages={bmMessages} lang="en" />
+
+What to notice: $2L = 4 > i = 2$, so the length stays 2; subtracting the saved $B$ shifted by one turns $a_i = a_{i-2}$ into the Fibonacci guess $a_i = a_{i-1} + a_{i-2}$.
+
+### Step 3: A Wrong Guess Is Patched Again
+
+<DpTableFigure steps={bm} at={ix.bmFix3} messages={bmMessages} lang="en" />
+
+What to notice: Fibonacci predicts 2 but $a_3 = 1$ (discrepancy $-1$); the patch gives $a_i = a_{i-1}$ with $c_2 = 0$. A zero coefficient is fine: the length is still 2.
+
+### Step 4: The Final Length
+
+<DpTableFigure steps={bm} at={ix.bmGrow4} messages={bmMessages} lang="en" />
+
+What to notice: at $i = 4$, $2L = 4 \le i$, so length 2 can no longer work; the new length is $5 - 2 = 3$ and the guess is $a_i = a_{i-1} + a_{i-3}$. It predicts $a_5, a_6, a_7$ correctly; we used $8 \ge 2 \cdot 3$ terms, so it is [guaranteed](#why-2d-terms-are-enough) to be the true recurrence.
+
+### Step 5: Kitamasa Builds x³
+
+<DpTableFigure steps={kit} at={ix.kitX3} messages={kitMessages} lang="en" />
+
+What to notice: $k = 12 = 1100_2$. The first two bits are 1: square, multiply by $x$, square, multiply by $x$. Multiplying $x^2$ by $x$ reaches degree 3, which folds back: $x^3 \equiv x^2 + 1$.
+
+### Step 6: One Squaring With Its Fold
+
+<DpTableFigure state={red.state} legend={red.legend} caption={red.caption} lang="en" />
+
+<DpTableFigure steps={kit} at={ix.kitX6} messages={kitMessages} lang="en" />
+
+What to notice: the raw square has degree $2d - 2 = 4$; the fold goes from the top down, because folding $x^4$ adds to the $x^3$ coefficient, which is folded next.
+
+### Step 7: x¹² And The Answer
+
+<DpTableFigure steps={kit} at={ix.kitDone} messages={kitMessages} lang="en" />
+
+What to notice: $x^{12} \equiv 19 + 13x + 28x^2$, and $a_{12} = 19 \cdot 0 + 13 \cdot 1 + 28 \cdot 1 = 41$; the DP gives the same ($0, 1, 1, 1, 2, 3, 4, 6, 9, 13, 19, 28, 41$).
+Notice also that $p_2 = 28 = a_{11}$: the weights themselves follow recurrences.
+
+## Guided Exercise
+
+The two players run the template's `berlekamp_massey` and `kitamasa_xk` lines. Values are modulo 998244353, shown in balanced form ($998244352$ appears as $-1$).
+
+<BerlekampMasseyViz client:visible lang="en" />
+
+<KitamasaViz client:visible lang="en" />
+
+1. Before playing: with input `1 2 4 8 16`, how many times does the guess change, and what is the final recurrence?
+2. Enter `0 1 1 1` (the example cut to four terms). What does Berlekamp–Massey return, and what does that recurrence predict for $a_4$?
+3. Enter `1 1 2 3 5 8 13 21 34` (Fibonacci from 1). At which steps is the discrepancy nonzero?
+4. In the Kitamasa player, enter `12; 1 0 1; 0 1 1` and then `13; 1 0 1; 0 1 1`. Predict the extra row for $k = 13$.
+5. Enter `5; 2; 3` ($d = 1$, $a_i = 2a_{i-1}$, $a_0 = 3$). What is each row, and what is $a_5$?
+
+<Hint title="Check 1">
+Twice: $i = 0$ grows to $a_i = a_{i-1}$ ($L = 1$), $i = 1$ patches it to $a_i = 2a_{i-1}$; then the discrepancy is 0 for 4, 8, 16.
+</Hint>
+
+<Hint title="Check 2">
+$a_i = a_{i-1}$ with $L = 2$ (the guess after step 3): it explains $0, 1, 1, 1$ but predicts $a_4 = 1$ instead of 2. Four terms are fewer than $2 \cdot 3$ ([Common Mistakes](#common-mistakes), mistake 1).
+</Hint>
+
+<Hint title="Check 3">
+At $i = 0$ (grow to $a_i = a_{i-1}$) and $i = 2$ (grow to $L = 2$, $a_i = a_{i-1} + a_{i-2}$); every later discrepancy is 0.
+</Hint>
+
+<Hint title="Check 4">
+$13 = 1101_2$: after $x^{6}$ comes the square $x^{12}$ and then "times $x$": $x \cdot (19 + 13x + 28x^2) = 19x + 13x^2 + 28x^3 \equiv 28 + 19x + 41x^2$. Then $a_{13} = 19 + 41 = 60$.
+</Hint>
+
+<Hint title="Check 5">
+With $d = 1$ every remainder is a constant, $x^e \equiv 2^e$. $5 = 101_2$, so the rows are $x^0 = 1$, square $1$, times $x$: $2$, square: $4$, square: $16$, times $x$: $32$; and $a_5 = 32 \cdot 3 = 96$.
+</Hint>
+
+## Why It Works
+
+### Kitamasa: The Weights Are Right
+
+Define the linear map $\varphi$ on polynomials by $\varphi(x^i) = a_i$ (so $\varphi(\sum g_i x^i) = \sum g_i a_i$). For every $j \ge 0$,
 
 $$
-O(d^2 \log k)
+\varphi\big(x^j f(x)\big) = a_{j+d} - c_1 a_{j+d-1} - \dots - c_d a_j = 0
 $$
 
-instead of:
+by the recurrence at $i = j + d \ge d$. By linearity $\varphi(q f) = 0$ for every polynomial $q$. Write $x^k = q f + r$ with $\deg r < d$; then $a_k = \varphi(x^k) = \varphi(r) = \sum_i r_i a_i$. $\square$
+
+The loop computes $r$ correctly because reduction modulo $f$ respects products: if $u \equiv u'$ and $v \equiv v'$ then $uv \equiv u'v'$. Invariant: after processing the top bits of $k$ that form the number $e$, `r` $\equiv x^e$; squaring gives $x^{2e}$, times $x$ gives $x^{2e+1}$.
+The fold `prod[t - j] += prod[t] * c[j]` is the identity $x^t = x^{t-d} x^d \equiv \sum_j c_j x^{t-j}$, applied from the highest $t$ down so that each fold sees the coefficients added by the folds above it.
+The same argument with the companion matrix is the Cayley–Hamilton theorem: $f(T) = 0$, so $T^k = r(T)$ ([Connections](#connections-and-history)).
+
+### Massey's Length Lemma
+
+**Lemma.** If a recurrence of length $L$ generates $a_0..a_{n-1}$ but not $a_n$, then every recurrence that generates $a_0..a_n$ has length at least $n + 1 - L$.
+
+**Proof.** Let $c$ (length $L$) generate $a_0..a_{n-1}$ and fail at $n$, and suppose $c'$ (length $L' \le n - L$) generates $a_0..a_n$. Then
 
 $$
-O(d^3 \log k).
+a_n = \sum_{k=1}^{L'} c'_k a_{n-k} = \sum_{k=1}^{L'} c'_k \sum_{i=1}^{L} c_i a_{n-k-i} = \sum_{i=1}^{L} c_i \sum_{k=1}^{L'} c'_k a_{n-i-k} = \sum_{i=1}^{L} c_i a_{n-i}.
 $$
 
-### Why Berlekamp-Massey Fits Naturally
+The second equality uses $c$ at index $n - k \ge n - L' \ge L$ (and $n - k \le n - 1$); the last uses $c'$ at index $n - i \ge n - L \ge L'$. So $c$ would generate $a_n$, a contradiction. $\square$
 
-Once the sequence is understood through a recurrence relation instead of a matrix, the next obvious question is:
+### Berlekamp–Massey Is Correct And Minimal
 
-- what if the recurrence is not given?
+Let $L_i$ be the linear complexity of $a_0..a_{i-1}$. **Invariant:** after iteration $i$, $C$ generates $a_0..a_i$ and has length $L = L_{i+1}$; and $B$ is the connection polynomial from just before the last length change, which failed at position $i - m$ with discrepancy $b \ne 0$, length $L_B$, where $L = (i - m) + 1 - L_B$ (the rule of that change).
 
-Berlekamp-Massey answers exactly that.
+- **Zero discrepancy:** $C$ also generates $a_i$; nothing changes.
+- **Nonzero discrepancy $d$:** set $C' = C - \frac{d}{b} x^m B$. At position $i$ the error of $x^m B$ is $B$'s error at $i - m$, namely $b$, so the new error is $d - \frac{d}{b} b = 0$; at positions before $i$, $C$ and $x^m B$ both have error 0 (for $x^m B$ that is $B$ at positions before $i - m$, and positions below its length are not constrained). So $C'$ generates $a_0..a_i$, and its length is at most $\max(L, m + L_B) = \max(L, i + 1 - L)$.
+- **Minimality:** by the lemma, any recurrence for $a_0..a_i$ has length at least $i + 1 - L$, and at least $L$ (it also explains the shorter prefix). So $\max(L, i + 1 - L)$ is optimal. It exceeds $L$ exactly when $2L \le i$: that is the `if (2 * L <= i)` branch, which saves the old $C$ as the new $B$.
 
-It scans the prefix, tracks the current best recurrence, and updates it whenever a new term creates a nonzero discrepancy.
+Each iteration costs $O(L)$ for the discrepancy and $O(n)$ for the update: $O(n^2)$ time, $O(n)$ memory.
 
-So the combined lane is:
+### Why 2d Terms Are Enough
 
-1. recover recurrence if needed
-2. jump to a huge index using that recurrence
+Let the infinite sequence satisfy a recurrence of length $d$, and run Berlekamp–Massey on $N \ge 2d$ terms; it returns a recurrence of length $L \le d$. If that recurrence failed at some position $n \ge N$, the lemma would force every recurrence for $a_0..a_n$ to have length at least $n + 1 - L \ge 2d + 1 - d = d + 1$, contradicting the true one. So it predicts **every** later term. The bound is tight: below.
 
-## Core Invariants And Why It Works
+### Counterexample: Fewer Than 2d Terms
 
-### 1. Kitamasa Works In The Quotient Ring
+The worked example cut to $0, 1, 1, 1$ ($4 \lt 2 \cdot 3$) gives $a_i = a_{i-1}$, a perfectly valid shortest recurrence of those four terms that predicts $a_4 = 1$ instead of 2.
+In general, $d$ zeros followed by a 1 have linear complexity $d + 1$, but $2d$ zeros look like the empty recurrence: no number of terms below $2d$ can tell them apart from an order-$d$ sequence whose first nonzero term comes later.
 
-You are no longer multiplying matrices.
+## Implementation
 
-You are multiplying polynomials modulo the characteristic relation.
+### The Template
 
-The invariant is:
+<CodeFromFile path="templates/math/berlekamp-massey-kitamasa.cpp" mark="50-57,58-68,81-82,102-107" />
 
-- every polynomial is reduced to degree `< d`
-- its coefficients mean "how to combine `a_0..a_{d-1}`"
+- **Lines 50–57 (state and discrepancy):** `C` and `B` are connection polynomials ($C_0 = 1$, $C_j = -c_j$) stored with room for the whole input; `m` counts the steps since `B` was saved, `b` is its discrepancy. The discrepancy sums `C[j] * a[i - j]` over $j \le L$; a zero discrepancy only advances `m`.
+- **Lines 58–68 (update):** `T` keeps the old `C`; subtracting `coef * B` shifted by `m` cancels the error. When $2L \le i$ the length becomes $i + 1 - L$ and the **old** `C` (in `T`) becomes `B`. The return converts back to $c_j = -C_j$.
+- **Lines 81–82 (the fold):** degrees $2d - 2$ down to $d$, each pushed into the $d$ lower degrees with $c_1..c_d$ in lag order: `c[j]` goes to degree $t - j$.
+- **Lines 102–107 (square and multiply):** start at the highest set bit of $k$ (so $k = 0$ leaves $r = 1$); square on every bit, `times_x` on the 1-bits. `times_x` is $O(d)$: shift up and fold the single overflowing coefficient.
 
-### 2. Coefficient Order Matters
+`kth_term` returns 0 for $d = 0$ (the empty recurrence makes every term 0) and needs $a_0..a_{d-1}$. For a different prime (for example $10^9 + 7$) change `MOD`; Kitamasa never divides, so it also works modulo a composite number.
 
-For the recurrence
+### Full Solution Of The Motivating Problem
 
-$$
-a_n = c_0 a_{n-1} + \dots + c_{d-1} a_{n-d},
-$$
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.cpp" />
 
-the reduction of `x^d` is:
+Notes: the code is the template's `berlekamp_massey`; for $N = 0$ it prints `0` and an empty line. Any minimal answer is accepted, so the kit uses a [checker](#generate-tests-and-compare).
+The second sample shows why a checker is needed: the brute force prints `499122181 499122172 0 0`, Berlekamp–Massey prints `3 998244351 3 998244349`; both have $d = 4$ and both are right.
 
-$$
-x^d \equiv c_0 x^{d-1} + \dots + c_{d-1}.
-$$
+## Common Mistakes
 
-This reversal of exponent positions is the exact place many implementations drift.
+1. **Too few terms.** Feeding Berlekamp–Massey fewer than $2d$ terms of an order-$d$ sequence returns a recurrence that fits the prefix and is wrong later.
 
-### 3. Berlekamp-Massey Tracks Discrepancy
+   ```cpp
+   vector<Mint> pre(a.begin(), a.begin() + d + 3);   // "d + 3 terms should be plenty"
+   ```
 
-At each new term, evaluate the current recurrence.
+   Tiny test: $0, 1, 1, 1$ gives $a_i = a_{i-1}$ and predicts $a_4 = 1$ (true: 2). When the order is unknown, take an upper bound $D$ (the DP's state count) and feed $2D$ terms, or more.
 
-- if the discrepancy is `0`, the current recurrence still explains the prefix
-- otherwise, patch it using the last best recurrence that had smaller length
+2. **Coefficients in the wrong order in the fold.** $c_1$ multiplies $a_{i-1}$, so `c[1]` lands one degree below the folded term. Reversing it is invisible on symmetric recurrences (Fibonacci, TDPC T where every $c_j = 1$).
 
-That one discrepancy invariant is the heart of the algorithm.
+   ```cpp
+   for (int j = 1; j <= d; ++j) prod[t - j] += prod[t] * c[d + 1 - j];
+   ```
 
-### 4. The Repo Starter Is A Fixed-Prime Field Route
+   Tiny test: $c = (1, 2)$, $a = 0, 1$, $k = 2$. Correct: $x^2 \equiv x + 2$, so $a_2 = 2 \cdot 0 + 1 \cdot 1 = 1$. Reversed: $x^2 \equiv 2x + 1$, which prints $1 \cdot 0 + 2 \cdot 1 = 2$. The worked example's $c = (1, 0, 1)$ is symmetric and would not notice; the template test's random comparison with the DP catches it.
 
-The starter uses `998244353`.
+3. **An off-by-one between the statement's numbering and the template's.** TDPC T gives $a_1 = \dots = a_K = 1$; the template wants $a_0..a_{d-1}$. With $b_i = a_{i+1}$ the answer is $b_{N-1}$, so the exponent is $N - 1$.
 
-That means:
+   ```cpp
+   vector<Mint> p = kitamasa_xk(c, N);   // should be N - 1
+   ```
 
-- division is field inversion
-- Berlekamp-Massey arithmetic is straightforward
-- the flagship Library Checker tasks fit the contract directly
+   Tiny test: `2 10` prints 89 instead of 55 (TDPC T kit, edge case 1).
 
-## Recognition Cues
+4. **The length rule written as `2 * L < i`, or the new `C` saved as `B`.** Both break minimality or validity on the first sequence that needs a length jump at $2L = i$.
 
-Reach for this lane when:
+   ```cpp
+   if (2 * L < i) { L = i + 1 - L; B = C; b = d; m = 1; }   // two bugs: < and B = C
+   ```
 
-- one huge `k` asks for the `k`-th term of a linear recurrence
-- the recurrence order is moderate, but not tiny enough to love dense matrices
-- the judge gives many initial terms and hints that you should infer the shortest recurrence
-- you see "linearly recurrent sequence" explicitly in the statement
+   Tiny test: the worked example $0, 1, 1, 1, 2, 3, 4, 6$; each bug alone returns something other than $(1, 0, 1)$ (the template test's first assert).
 
-## Common Pitfalls
+5. **Berlekamp–Massey modulo a composite number.** The update divides by the saved discrepancy $b$, which may have no inverse.
 
-- using matrix exponentiation when the order is large enough that cubic work is the real bottleneck
-- mixing zero-indexed initial terms with one-indexed paper notation
-- reducing polynomial products with the recurrence coefficients in the wrong order
-- calling Berlekamp-Massey on data that does not live in a field you handle correctly
+   ```cpp
+   static constexpr int MOD = 1000000006;   // p - 1 for exponents: not prime
+   ```
 
-## Stretch Routes After The First Lane
+   Tiny test: modulo 4, the sequence $2, 1$: after step 0, $b = 2$, and step 1 needs $1/2 \bmod 4$, which does not exist (Fermat's `b.pow(MOD - 2)` silently returns garbage). For exponent recurrences modulo $p - 1$ use Kitamasa or the matrix with a recurrence you derived ([Non-Prime Moduli](#non-prime-moduli)).
 
-After the first flagship rep, the natural next openings are:
+## Generate Tests And Compare
 
-- **Find Linear Recurrence**
-  - same field, same Berlekamp-Massey route, but recurrence recovery is the whole task
-- **faster polynomial reduction**
-  - only if one day the repo wants subquadratic recurrence jumping
-- **deeper algebraic bridges**
-  - relation to generating functions and polynomial/FPS viewpoints
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to linear recurrences.
 
-## Solved Example In This Repo
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Find Linear Recurrence (motivating) | the first consistent $d$ by Gaussian elimination, $O(N^4)$; checker for any minimal answer | 15 |
+| AtCoder TDPC T | the definition with a sliding window sum, $O(N)$ | 11 |
+| Kth term of Linearly Recurrent Sequence | the DP for $dk \le 5 \cdot 10^7$, else the companion-matrix power ($d \le 40$) | 14 |
 
-- [K-th Term of Linearly Recurrent Sequence](../../../practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/): known recurrence + Kitamasa jump, with Berlekamp-Massey exposed in the starter as the natural sibling helper
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.gen.cpp" mark="6-21" />
 
-## Related Topics
+The marked lines are the edge list. Small inputs have $N \le 10$ with values in $\{0, 1\}$, $\{0, 1, 2\}$, the full range, or a planted recurrence of order at most 3 (so short recurrences are common).
+Max inputs have $N = 10^4$: random (order 5000), planted orders 100 and 5000, zeros ending in one nonzero term (order $N$), a recurrence followed by zeros, and 0/1 values.
 
-- [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/)
-- [Polynomial / Formal Power Series](../polynomial-fps/)
-- [Modular Arithmetic](../modular-arithmetic/)
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.brute.cpp" />
 
-## Go Deeper
+The checker (`findlinearrecurrence.check.cpp`) accepts any $c$ that satisfies the recurrence on the whole input and has the brute force's $d$; on max tests (no brute output) it checks validity only.
 
-- Reference: [Competitive Programmer's Handbook](https://www.cses.fi/book/book.pdf)
-- Reference: [Guide to Competitive Programming](https://link.springer.com/book/10.1007/978-3-031-61794-2)
-- Practice: [Library Checker - K-th Term of Linearly Recurrent Sequence](https://judge.yosupo.jp/problem/kth_term_of_linearly_recurrent_sequence)
-- Practice: [Library Checker - Find Linear Recurrence](https://judge.yosupo.jp/problem/find_linear_recurrence)
+Run it: `bash ../../../scripts/stress.sh findlinearrecurrence 500` in `solutions/math/berlekamp-massey-kitamasa` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/berlekamp-massey-kitamasa.cpp templates/math/berlekamp-massey-kitamasa.test.cpp solutions/math/berlekamp-massey-kitamasa --max 3` from the repo root.
+The template test compares `berlekamp_massey` with the elimination brute force on 3000 random sequences, checks 2000 planted recurrences fed exactly $2L$ terms, and compares `kth_term` with the DP and with a matrix power for $k$ up to $10^{18}$.
+
+**What the kit caught.** With bugs injected on purpose: `2 * L < i` and `B = C` (mistake 4) failed the template's worked-example assert; the reversed fold (mistake 2) failed the template's DP comparison; resetting `m` to 0 failed Find Linear Recurrence edge case 1 (the checker reported a broken recurrence); skipping `++m` on a zero discrepancy failed its edge case 2; the exponent $N$ (mistake 3) failed TDPC T edge case 1; in the NTT solution, a transform of size for $2d - 2$ coefficients and a remainder taken without folding modulo $x^L - 1$ both failed its edge case 1.
+One bug was **not** caught by a problem kit: a reversed fold in `times_x` passes TDPC T, whose coefficients are all 1. Only the template test (random coefficients) catches it, which is why both exist.
+
+**When a test fails,** print the recurrence you found and the first index where it mispredicts the input (the checker prints it). For Kitamasa, print $x^e \bmod f$ for small $e$ and compare with the direct DP: $x^e$ for $e \lt d$ must be the unit vector, and $x^d$ must be $(c_d, \dots, c_1)$.
+
+**Edge-case checklist for linear recurrences:**
+
+- $N = 0$, $N = 1$, all zeros (order 0), zeros then a nonzero term (order $N$);
+- trailing zeros (order 1 with $c_1 = 0$) and a zero last coefficient $c_d = 0$;
+- $k = 0$, $k = d - 1$, $k = d$; $k = 2^m - 1$ and $k = 2^m$ (every bit / one bit); $k = 10^{18}$;
+- $d = 1$ (geometric sequence) and the largest values ($p - 1$);
+- asymmetric coefficients (to catch a reversed order);
+- exactly $2d$ terms, and fewer.
+
+The generators cover every item; "fewer than $2d$ terms" is not an input of these problems and is covered by the template test's planted recurrences.
+
+## Going Deeper
+
+This layer covers the "compute a prefix, guess the recurrence, jump" pipeline used on DPs, Kitamasa with fast multiplication and its alternative Bostan–Mori, what to do modulo a composite number,
+the matrix and generating-function views of the same algebra, and where the algorithms come from.
+
+## Variants
+
+### Berlekamp–Massey As A Black Box After A DP
+
+Many counting answers are $u^\top A^n v$ for a fixed $s \times s$ matrix $A$ (walks in a graph, strings avoiding patterns, tilings of a $w \times n$ board with profile DP). By Cayley–Hamilton such a sequence satisfies a linear recurrence of order at most $s$.
+So: compute the first $2s$ terms (or a safe margin more) with the ordinary DP, run Berlekamp–Massey, then Kitamasa for $a_n$. You never build $A$ explicitly, and if the true order is much smaller than $s$, Berlekamp–Massey finds the small one.
+
+Example: Codeforces 222E *Decoding Genome* counts strings of length $n \le 10^{15}$ over $m \le 52$ letters with forbidden adjacent pairs. The DP over the last letter has $m$ states; 104 terms (about $104 \cdot 52^2 \approx 2.8 \cdot 10^5$ steps), BM and Kitamasa replace the $52^3 \cdot 100$ matrix power.
+
+**Pitfall:** the guarantee needs a true bound $D$ on the order and at least $2D$ terms. Feeding "as many terms as fit" without a bound is a guess; add 10–20 extra terms and check that the found recurrence predicts them (a cheap sanity check that catches a too-small $D$).
+
+**Pitfall:** the sequence must be linear-recurrent from its **first** given index. If the DP is irregular for small $n$ (special cases at $n = 0, 1$), start the prefix after them.
+
+### Fast Kitamasa With NTT
+
+At $d = 10^5$ (Library Checker *Kth term of Linearly Recurrent Sequence*, Luogu P4723 with $d = 32000$) the quadratic squaring is too slow. Replace both halves of a squaring by fast polynomial arithmetic ([FFT / NTT](../fft-ntt/)):
+
+- square $r$ with one NTT product;
+- reduce modulo $f$ by **division with Newton's inverse**: with $Q(x) = x^d f(1/x) = 1 - c_1 x - \dots - c_d x^d$, the reversed quotient is $\operatorname{rev}(\text{prod}) \cdot Q^{-1} \bmod x^{d-1}$; $Q^{-1}$ is computed once;
+- the remainder $\text{prod} - q f$ has degree below $d$, so it can be computed modulo $x^L - 1$ for any $L \ge d$: a cyclic NTT of half the size.
+
+That is $O(d \log d)$ per bit and $O(d \log d \log k)$ in all; the kit's solution (`kthtermoflinearlyrecurrentsequence.cpp`) runs $d = 10^5$, $k \approx 10^{18}$ in about 1.3 s with a plain NTT. It also starts from $x^e$ for the longest prefix $e \lt d$ of the bits of $k$, which needs no reduction and skips about $\log_2 d$ squarings.
+Power-series inversion and division are taught on [Polynomial / FPS](../polynomial-fps/).
+
+**Bostan–Mori** is the other standard $O(M(d) \log k)$ route and is usually faster: write $\sum a_i x^i = P(x) / Q(x)$ and repeatedly replace $P/Q$ by the even or odd part of $P(x)Q(-x) / Q(x)Q(-x)$, halving $k$ each time.
+It needs no inverse at all. It lives on the [Polynomial / FPS](../polynomial-fps/) page with its template; use it when you already have that page's NTT code.
+
+**Pitfall:** Luogu P4723 gives coefficients and terms in $[-10^9, 10^9]$: read them as `long long` and reduce them; reading into an unsigned type wraps silently.
+
+### Non-Prime Moduli
+
+Kitamasa only adds and multiplies, so it works modulo any number (or over exact integers with `__int128` if values stay small). Berlekamp–Massey divides and needs a field; modulo a composite number use the Reeds–Sloane extension (heavy, rarely needed in contests), or work modulo each prime factor of a squarefree modulus and combine with [CRT](../chinese-remainder/).
+
+Example: Codeforces 1182E *Product Oriented Recurrence*, $f_x = c^{2x-6} f_{x-1} f_{x-2} f_{x-3}$. With $g_x = c^x f_x$ the relation becomes $g_x = g_{x-1} g_{x-2} g_{x-3}$, so the exponents of $g_1, g_2, g_3$ in $g_n$ follow the tribonacci recurrence. Exponents live modulo $p - 1 = 10^9 + 6$ (Fermat), which is not prime: Kitamasa or the $3 \times 3$ matrix, never Berlekamp–Massey.
+
+**Pitfall:** reducing exponents modulo $p$ instead of $p - 1$.
+
+### The Matrix View: Cayley–Hamilton
+
+For the companion matrix $T$, $f(T) = 0$ (Cayley–Hamilton; $f$ is exactly its characteristic polynomial). So $T^k = r(T)$ with $r = x^k \bmod f$, and Kitamasa is the matrix power done in the algebra generated by $T$, which has dimension $d$ instead of $d^2$.
+For a general $s \times s$ matrix $A$ (not a companion), any sequence $u^\top A^n v$ satisfies the recurrence of $A$'s characteristic (or minimal) polynomial; that is the black-box pipeline above. Berlekamp–Massey on $u^\top A^n v$ for random $u, v$ finds the minimal polynomial of $A$ with high probability (Wiedemann's method for sparse linear systems).
+
+### Many Terms And The Generating Function
+
+The generating function of a linear-recurrent sequence is rational: $\sum_i a_i x^i = P(x) / Q(x)$ with $Q = 1 - c_1 x - \dots - c_d x^d$ and $\deg P \lt d$ ($P = Q \cdot (a_0 + \dots + a_{d-1} x^{d-1}) \bmod x^d$).
+So the first $n$ terms are one power-series division, $O(n \log n)$ ([Polynomial / FPS](../polynomial-fps/)), and many terms $a_k, a_{k+1}, \dots, a_{k+t}$ come from $x^k \bmod f$ followed by $t$ cheap `times_x` steps ($O(dt)$), or from Bostan–Mori variants.
+Berlekamp–Massey is then "find the rational function $P/Q$ of smallest degree that matches a power series to order $N$", a Padé approximation problem; the extended Euclidean algorithm on $x^N$ and the series solves it too.
+
+### Kitamasa With The Modulus Of A Sparse Recurrence
+
+When only a few $c_j$ are nonzero ($a_i = a_{i-1} + a_{i-M}$ in Codeforces 1117D *Magic Gems*), the fold costs $O(\text{nonzeros} \cdot d)$ instead of $d^2$. The squaring is still $d^2$, so the total is $O(d^2 \log k)$ either way; for $M \le 100$ and $k \le 10^{18}$ that is 60 squarings of $10^4$ multiply-adds, about $10^6$ steps.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| recurrence known, $d$ up to a few thousand, one $k$ | Kitamasa (the template) | $O(d^2 \log k)$ |
+| recurrence known, $d \ge 10^4$ | NTT Kitamasa, or Bostan–Mori ([Polynomial / FPS](../polynomial-fps/)) | $O(d \log d \log k)$ |
+| recurrence unknown, terms computable | DP prefix of $2D$ terms, Berlekamp–Massey, then Kitamasa | $O(D^2 + D^2 \log k)$ |
+| shortest recurrence of a given sequence | Berlekamp–Massey | $O(N^2)$ |
+| composite modulus | Kitamasa or matrix; BM only per prime factor | as above |
+| first $n$ terms, or a block of consecutive terms | power-series division, or $x^k \bmod f$ then `times_x` | $O(n \log n)$ / $O(d^2 \log k + dt)$ |
+
+## Special Cases And Optimisations
+
+- **$k \lt d$.** No reduction happens; the template returns $a_k$ without a special case.
+- **$d = 0$ and $d = 1$.** The empty recurrence gives 0 for every $k$; $d = 1$ is $a_k = c_1^k a_0$ (the NTT solution handles it apart, since its quotient would be empty).
+- **$c_d = 0$.** Allowed. Then $f$ has the root 0 and $x$ is not invertible modulo $f$, but nothing in the method needs that. Berlekamp–Massey returns such recurrences for sequences like $7, 0, 0, 0$.
+- **Leading zeros.** $m$ zeros then a nonzero term push the length to $m + 1$ at once. If a statement's sequence is only recurrent from some index on, drop the irregular prefix before Berlekamp–Massey.
+- **Constant factor.** In the quadratic squaring, accumulate the $d^2$ products in `unsigned long long` and reduce every 16 terms (or use Barrett / Montgomery multiplication); this roughly halves the time at $d = 5000$ (Luogu P5487 asks for $d$ up to 5000 and $m \le 10^9$: $1.5 \cdot 10^9$ multiply-adds, which the statement says passes with `-O2`).
+- **Memory of Berlekamp–Massey.** The template copies `C` on every nonzero discrepancy ($O(N)$ each, $O(N^2)$ time, $O(N)$ memory); bounding the update loop by the current lengths instead of $N$ speeds it up by a constant.
+
+## Connections And History
+
+- **[Linear Recurrence](../linear-recurrence/)** is the same algebra with matrices; it is simpler and handles general transitions (several sequences, graphs). This page is its specialisation to one scalar recurrence of large order and its inverse problem.
+- **[Gaussian Elimination](../gaussian-elimination/)** finds a recurrence of a given length by solving a linear system ($O(d^3)$, the brute force here). Berlekamp–Massey solves the same Hankel-structured system in $O(d^2)$ by exploiting its shift structure.
+- **[Polynomial / FPS](../polynomial-fps/)**: rational generating functions, power-series inverse and division, Bostan–Mori. **[FFT / NTT](../fft-ntt/)** supplies the fast products.
+- **[Lagrange Interpolation](../lagrange-interpolation/)**: polynomial sequences are linear-recurrent with $f(x) = (x - 1)^{D+1}$, but interpolation needs only $D + 1$ terms instead of $2D + 2$.
+- **[Broken Profile DP](../../dp/broken-profile/)**: tilings of a narrow board with huge length are a typical input of the black-box pipeline.
+- **History.** Berlekamp gave the iterative algorithm for decoding BCH codes (*Algebraic Coding Theory*, 1968). Massey (1969) recast it as synthesising the shortest linear-feedback shift register for a sequence, simplified it, and proved the length lemma used here. Reeds and Sloane (1985) extended it to integers modulo $n$.
+  Fiduccia (1985) gave the $O(M(d) \log k)$ method for the $k$-th term through $x^k \bmod f$; in Japanese competitive programming it is known as Kitamasa's method (きたまさ法). Bostan and Mori (2021) gave the simpler Graeffe-style algorithm.
+
+## Check Yourself
+
+1. Berlekamp–Massey on $1, 3, 9, 27, 81$: what is the recurrence, and how many of the five steps have a nonzero discrepancy?
+
+<Hint title="Answer">
+$a_i = 3a_{i-1}$. Only step 0 (grow to $a_i = a_{i-1}$, $L = 1$) and step 1 (patch to $a_i = 3a_{i-1}$) have nonzero discrepancies.
+</Hint>
+
+2. **Find the bug.** A contestant computes $a_k$ for TDPC T as `kth_term(b, c, N)` with `b` = the $K$ ones and `c[1..K] = 1`. Samples: `2 10` should print 55. What does the code print, and why?
+
+<Hint title="Answer">
+89 = $a_{11}$: the template's terms start at $b_0 = a_1$, so the exponent must be $N - 1$ ([mistake 3](#common-mistakes)).
+</Hint>
+
+3. **Is the guarantee still valid?** A DP has 30 states; you feed Berlekamp–Massey the first 40 terms and it finds a recurrence of length 12. Is it guaranteed to be right? What if it found length 22?
+
+<Hint title="Answer">
+Neither is guaranteed. Apply the [length lemma](#masseys-length-lemma): if the length-12 recurrence failed at some $n \ge 40$, every recurrence for $a_0..a_n$ would need length at least $n + 1 - 12 \ge 29$, and the true one may have length up to 30, so this is not excluded. In general a found length $L$ is safe once $N + 1 - L \gt D$, that is $N \ge D + L$: 42 terms for $L = 12$, 52 for $L = 22$. Feeding $2D = 60$ terms is always enough ([Why 2d Terms Are Enough](#why-2d-terms-are-enough)).
+</Hint>
+
+4. Kitamasa with $f(x) = x^2 - x - 1$ (Fibonacci): what is $x^5 \bmod f$, and how does it give $F_5$?
+
+<Hint title="Answer">
+$x^5 \equiv 5x + 3$ (in general $x^n \equiv F_n x + F_{n-1}$), so $F_5 = 3 F_0 + 5 F_1 = 5$.
+</Hint>
+
+5. Why does `times_x` cost $O(d)$ while a squaring costs $O(d^2)$, and how many of each does $k = 10^{18}$ need?
+
+<Hint title="Answer">
+Multiplying by $x$ shifts and overflows one coefficient, which folds in $d$ steps. $10^{18}$ has 60 bits (24 of them set): 60 squarings and 24 `times_x` ([Implementation](#the-template)).
+</Hint>
+
+6. **Which statement fits this technique?** (a) "$a_i = a_{i-1} + a_{i-2} + \dots + a_{i-K}$, $K \le 1000$, find $a_N$, $N \le 10^9$." (b) "Count strings of length $n \le 10^{18}$ over 26 letters avoiding the substring `ab`." (c) "$f_i = \max(f_{i-1}, f_{i-2}) + i$, find $f_n$." (d) "Fibonacci, $n \le 10^{18}$." (e) "Given 2000 terms of a sequence modulo $998244353$, find its shortest recurrence." (f) "$x_{i+1} = (A x_i + B) \bmod P$, $q$ queries for $x_{k_j}$."
+
+<Hint title="Answer">
+(a) this page: Kitamasa, $d = 1000$ (TDPC T). (b) this page's [black box](#berlekampmassey-as-a-black-box-after-a-dp), or a 2-state [matrix power](../linear-recurrence/); either works. (c) not this page: not linear. (d) the [matrix power](../linear-recurrence/) or fast doubling: $d = 2$ is too small to need Kitamasa. (e) this page: Berlekamp–Massey (the motivating problem). (f) not this page: an affine map, a $2 \times 2$ matrix power per query (or the [Linear Recurrence](../linear-recurrence/) constant-term trick).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Library Checker, AtCoder and Luogu problems are placed by feel; Codeforces problems carry their rating.
+The Codeforces and Luogu notes were checked against the teacher's saved statements and the AtCoder note against the statement on atcoder.jp (2026-12-03).
+No VNOJ problem: the VNOI Wiki articles in the index do not cover Berlekamp–Massey or Kitamasa (their matrix-power problems are on [Linear Recurrence](../linear-recurrence/)).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Find Linear Recurrence', url: 'https://judge.yosupo.jp/problem/find_linear_recurrence', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Throwing Dice', url: 'https://cses.fi/problemset/task/1096', note: 'solved with a 6 × 6 matrix on Linear Recurrence; redo it with kth_term (d = 6, c = 1 1 1 1 1 1), then with Berlekamp–Massey on the first 12 DP terms (The Idea)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'TDPC T - Fibonacci (フィボナッチ)', url: 'https://atcoder.jp/contests/tdpc/tasks/tdpc_fibonacci', note: 'a_1 = … = a_K = 1, a_i = sum of the previous K, 2 ≤ K ≤ 1000, N ≤ 1e9, modulo 1e9+7: Kitamasa with d = 1000; the matrix power is 3·10¹⁰ (The Template)', verified: true },
+		{ judge: 'Codeforces', name: '222E - Decoding Genome', url: 'https://codeforces.com/problemset/problem/222/E', rating: 1900, note: 'count chains of length n ≤ 1e15 over m ≤ 52 nucleotides with k forbidden ordered pairs, modulo 1e9+7: an m-state DP prefix, Berlekamp–Massey, Kitamasa (Black Box After A DP)', verified: true },
+		{ judge: 'Luogu', name: 'P5487 【模板】Berlekamp–Massey 算法 (Chinese)', url: 'https://www.luogu.com.cn/problem/P5487', note: 'n ≤ 10^4 terms modulo 998244353, recurrence order at most 5000 (unique): print the shortest recurrence, then P_m for m ≤ 1e9; the whole template in one problem, with a constant-factor squeeze (Special Cases And Optimisations)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1117D - Magic Gems', url: 'https://codeforces.com/problemset/problem/1117/D', rating: 2100, note: 'N ≤ 1e18 units from gems that are 1 unit or split into M ≤ 100 units, modulo 1e9+7: find f(n) = f(n−1) + f(n−M) yourself, then Kitamasa or the matrix (Sparse Recurrence)', verified: true },
+		{ judge: 'Codeforces', name: '1182E - Product Oriented Recurrence', url: 'https://codeforces.com/problemset/problem/1182/E', rating: 2300, note: 'f_x = c^(2x−6) f_(x−1) f_(x−2) f_(x−3), n ≤ 1e18: exponents follow tribonacci modulo 1e9+6, which is not prime (Non-Prime Moduli)', verified: true },
+		{ judge: 'Library Checker', name: 'Kth term of Linearly Recurrent Sequence', url: 'https://judge.yosupo.jp/problem/kth_term_of_linearly_recurrent_sequence', note: 'd ≤ 1e5, k ≤ 1e18, modulo 998244353: the quadratic Kitamasa is 10¹² operations; NTT Kitamasa or Bostan–Mori (Fast Kitamasa With NTT); solved note with kit', },
+		{ judge: 'Luogu', name: 'P4723 【模板】常系数齐次线性递推 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4723', note: 'n ≤ 1e9, k ≤ 32000, inputs in [−1e9, 1e9] modulo 998244353 (coefficients first, then a_0..a_(k−1)): fast Kitamasa with negative inputs reduced (Fast Kitamasa With NTT)', verified: true },
+	]}
+/>
+
+For *Decoding Genome*:
+
+<Hint n={1}>
+Let $g_n(x)$ be the number of valid chains of length $n$ ending in nucleotide $x$: $g_{n+1}(y) = \sum_{x \to y \text{ allowed}} g_n(x)$. The answer $a_n = \sum_x g_n(x)$ is $\mathbf 1^\top A^{n-1} \mathbf 1$.
+</Hint>
+
+<Hint n={2}>
+So $a_n$ satisfies a recurrence of order at most $m \le 52$. Compute $a_1..a_{110}$ by the DP, run Berlekamp–Massey on them (mod $10^9 + 7$, a prime), and Kitamasa for $a_n$ (shift the index: the template's $a_0$ is the statement's $a_1$).
+</Hint>
+
+For *Magic Gems*:
+
+<Hint n={1}>
+Look at the last unit of space: it is an unsplit magic gem (the rest is a configuration of $N - 1$) or the last of the $M$ normal gems of a split one (the rest is a configuration of $N - M$). So $f(n) = f(n-1) + f(n-M)$ with $f(0) = 1$ and $f(n) = 0$ for $n \lt 0$.
+</Hint>
+
+<Hint n={2}>
+Initial values $f(0..M-1) = 1$; then `kth_term` with $c_1 = c_M = 1$, the other $c_j = 0$. Check: $N = 4$, $M = 2$ gives 5.
+</Hint>
+
+For *Product Oriented Recurrence*:
+
+<Hint n={1}>
+Put $g_x = c^x f_x$. Then $g_x = c^{x + 2x - 6} f_{x-1} f_{x-2} f_{x-3}$, and $c^{3x - 6} = c^{x-1} c^{x-2} c^{x-3}$, so $g_x = g_{x-1}\, g_{x-2}\, g_{x-3}$: the factor $c$ disappears.
+</Hint>
+
+<Hint n={2}>
+$g_n = g_1^{e_1} g_2^{e_2} g_3^{e_3}$ where each exponent sequence follows the tribonacci recurrence (with unit start values). Compute the three exponents with Kitamasa or a $3 \times 3$ matrix **modulo $10^9 + 6$** (Fermat), then $f_n = g_n \cdot c^{-n}$. Berlekamp–Massey is not allowed modulo $10^9 + 6$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Berlekamp–Massey / Kitamasa: contest checklist">
+
+**Key takeaways:**
+
+- $x^d \equiv c_1 x^{d-1} + \dots + c_d$; $x^k \bmod f = \sum p_i x^i$ gives $a_k = \sum p_i a_i$.
+- Kitamasa: square-and-multiply on polynomials, $O(d^2 \log k)$; with NTT $O(d \log d \log k)$.
+- Berlekamp–Massey: fix a discrepancy with $C \leftarrow C - (d/b)\, x^m B$; grow to $i + 1 - L$ only when $2L \le i$; $O(N^2)$, needs a prime.
+- $2d$ terms determine an order-$d$ recurrence; fewer can mislead.
+
+**Recognition cues:** "$k$-th term", huge $k$, order in the hundreds or thousands; "shortest recurrence"; a linear DP with huge $n$ and a small state.
+
+**Core to know by heart:**
+
+```cpp
+for (t = 2d-2; t >= d; --t) for (j = 1..d) prod[t-j] += prod[t] * c[j];
+if (d != 0) { T = C; C -= (d/b) x^m B;
+  if (2*L <= i) L = i+1-L, B = T, b = d, m = 1; else ++m; } else ++m;
+```
+
+**Before submitting:**
+
+- at least $2D$ terms for a bound $D$ on the order, plus a few to check ([mistake 1](#common-mistakes));
+- `c[j]` lands at degree $t - j$ ([mistake 2](#common-mistakes));
+- statement's first index vs the template's $a_0$ ([mistake 3](#common-mistakes));
+- `2 * L <= i`, `B = T` ([mistake 4](#common-mistakes)); prime modulus for BM ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $d \le 50$ → matrix is fine; $d \le 3000$ → Kitamasa; $d \ge 10^4$ → NTT Kitamasa / Bostan–Mori; BM up to $N \approx 2 \cdot 10^4$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Recall the matrix power on Fibonacci and its $d^3$ cost; ask what happens at $d = 1000$.
+2. (10 min) Polynomials as recipes: $x^3 \equiv x^2 + 1$, reduce $x^6$ on the board (worked example step 6), then the linear-map proof.
+3. (10 min) Kitamasa on $k = 12$ with the player; count squarings vs `times_x`.
+4. (15 min) Berlekamp–Massey on $0, 1, 1, 1, 2, 3, 4, 6$ (steps 1–4), stressing that a wrong guess is patched, not restarted.
+5. (5 min) Why $2d$ terms: the $0, 1, 1, 1$ counterexample.
+
+**Homework:** Library Checker Find Linear Recurrence; AtCoder TDPC T.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) Massey's lemma and the minimality proof.
+7. (15 min) The black-box pipeline on Codeforces 222E: DP prefix → BM → Kitamasa.
+8. (10 min) Inject mistakes 2 and 4 into the template and run the kit live.
+
+**Homework:** Codeforces 222E and 1117D; strong students try 1182E (composite modulus) or the NTT version on Library Checker.
+
+**Board example:** the table of guesses for $0, 1, 1, 1, 2, 3, 4, 6$: $0 \to a_{i-2} \to$ Fibonacci $\to a_{i-1} \to a_{i-1} + a_{i-3}$.
+
+**Questions to ask:** "Why may the length jump from 0 to 2?" "Why must `B` be the old `C`?" "Why does Kitamasa work modulo $10^9 + 6$ but Berlekamp–Massey does not?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3; students also forget the $d = 0$ answer (all zeros) and print nothing on the second line.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- J. L. Massey, *Shift-register synthesis and BCH decoding*, IEEE Transactions on Information Theory 15(1), 1969, 122–127: the algorithm in the form used here and the length lemma.
+- E. R. Berlekamp, *Algebraic Coding Theory*, McGraw-Hill, 1968: the original iterative decoding algorithm.
+- C. M. Fiduccia, *An efficient formula for linear recurrences*, SIAM Journal on Computing 14(1), 1985: $a_k$ through $x^k \bmod f$ (Kitamasa's method).
+- A. Bostan, R. Mori, [*A simple and fast algorithm for computing the N-th term of a linearly recurrent sequence*](https://arxiv.org/abs/2008.08822), SOSA 2021 (Primary).
+- J. A. Reeds, N. J. A. Sloane, *Shift-register synthesis (modulo n)*, SIAM Journal on Computing 14(3), 1985: the composite-modulus extension.
+- [KACTL: BerlekampMassey.h and LinearRecurrence.h](https://github.com/kth-competitive-programming/kactl/tree/main/content/numerical) (Reference): the contest implementations; the template's update loop matches `BerlekampMassey.h` (checked 2026-12-03).
+- [Wikipedia: Berlekamp–Massey algorithm](https://en.wikipedia.org/wiki/Berlekamp%E2%80%93Massey_algorithm) (history, the field requirement, Reeds–Sloane).
+- [OI Wiki: 常系数齐次线性递推](https://oi-wiki.org/math/poly/linear-recurrence/) (Chinese): Fiduccia, Bostan–Mori and Berlekamp–Massey in one article.
+- Library Checker problem files: repository `yosupo06/library-checker-problems`, folders `other/find_linear_recurrence` and `other/kth_term_of_linearly_recurrent_sequence` (statements, limits, samples, checkers), read on 2026-12-03.
+
+**Repo anchors:**
+
+- Template: [berlekamp-massey-kitamasa.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/berlekamp-massey-kitamasa.cpp) (with `berlekamp-massey-kitamasa.test.cpp`)
+- Notes: [Find Linear Recurrence](../../../practice/ladders/math/berlekamp-massey-kitamasa/findlinearrecurrence/), [TDPC T - Fibonacci](../../../practice/ladders/math/berlekamp-massey-kitamasa/tdpcfibonacci/), [Kth term of Linearly Recurrent Sequence](../../../practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/), [Berlekamp–Massey / Kitamasa ladder](../../../practice/ladders/math/berlekamp-massey-kitamasa/)
+- [Berlekamp–Massey / Kitamasa hot sheet](../../../notebook/berlekamp-massey-kitamasa-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Polynomial / FPS](../polynomial-fps/) for rational generating functions and Bostan–Mori, [FFT / NTT](../fft-ntt/) for the fast products, and [Gaussian Elimination](../gaussian-elimination/) for general linear systems.

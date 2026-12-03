@@ -2,114 +2,68 @@
 // Judge: Library Checker
 // Source URL: https://judge.yosupo.jp/problem/bitwise_xor_convolution
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/fwht-subset-convolution/bitwisexorconvolution/
+// Limits: 0 <= N <= 20, 0 <= a_i, b_i < 998244353, 5 s. Arrays are 0-based, indexed by mask.
+// Method: fwht_xor from templates/dp/fwht-xor-convolution.cpp: transform both, multiply, inverse, times 1/2^N.
 
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <vector>
 
 using namespace std;
 
-static constexpr int MOD = 998244353;
+static constexpr uint32_t MOD = 998244353;
 
-struct Mint {
-    int value;
-
-    Mint(long long v = 0) {
-        v %= MOD;
-        if (v < 0) v += MOD;
-        value = static_cast<int>(v);
+void fwht_xor(vector<uint32_t>& a, bool inverse) {
+    const int n = static_cast<int>(a.size());
+    for (int len = 1; len < n; len <<= 1)
+        for (int start = 0; start < n; start += 2 * len)
+            for (int j = start; j < start + len; ++j) {
+                uint32_t x = a[j], y = a[j + len];
+                a[j] = x + y >= MOD ? x + y - MOD : x + y;
+                a[j + len] = x >= y ? x - y : x + MOD - y;
+            }
+    if (inverse) {
+        uint64_t inv_n = 1, inv2 = (MOD + 1) / 2;
+        for (int len = 1; len < n; len <<= 1) inv_n = inv_n * inv2 % MOD;
+        for (uint32_t& x : a) x = static_cast<uint32_t>(x * inv_n % MOD);
     }
-
-    Mint& operator+=(const Mint& other) {
-        value += other.value;
-        if (value >= MOD) value -= MOD;
-        return *this;
-    }
-
-    Mint& operator-=(const Mint& other) {
-        value -= other.value;
-        if (value < 0) value += MOD;
-        return *this;
-    }
-
-    Mint& operator*=(const Mint& other) {
-        value = static_cast<int>(1LL * value * other.value % MOD);
-        return *this;
-    }
-
-    friend Mint operator+(Mint a, const Mint& b) {
-        a += b;
-        return a;
-    }
-
-    friend Mint operator-(Mint a, const Mint& b) {
-        a -= b;
-        return a;
-    }
-
-    friend Mint operator*(Mint a, const Mint& b) {
-        a *= b;
-        return a;
-    }
-};
-
-Mint mod_pow(Mint base, long long exp) {
-    Mint result = 1;
-    while (exp > 0) {
-        if (exp & 1LL) result *= base;
-        base *= base;
-        exp >>= 1LL;
-    }
-    return result;
 }
 
-void fwht_xor(vector<Mint>& a, bool inverse) {
-    const int n = static_cast<int>(a.size());
-    for (int len = 1; 2 * len <= n; len <<= 1) {
-        for (int start = 0; start < n; start += 2 * len) {
-            for (int offset = 0; offset < len; ++offset) {
-                Mint x = a[start + offset];
-                Mint y = a[start + len + offset];
-                a[start + offset] = x + y;
-                a[start + len + offset] = x - y;
-            }
-        }
+// Fast input: 2 * 2^20 numbers are about 20 MB; plain cin needs about 2 s of that on some systems.
+static char buf[1 << 16];
+static size_t buf_len = 0, buf_pos = 0;
+static inline int read_char() {
+    if (buf_pos == buf_len) {
+        buf_len = fread(buf, 1, sizeof(buf), stdin);
+        buf_pos = 0;
+        if (buf_len == 0) return -1;
     }
-    if (inverse) {
-        Mint inv_n = mod_pow(Mint(n), MOD - 2);
-        for (Mint& x : a) x *= inv_n;
-    }
+    return buf[buf_pos++];
+}
+static inline uint32_t read_u32() {
+    int c = read_char();
+    while (c != -1 && (c < '0' || c > '9')) c = read_char();
+    uint32_t x = 0;
+    for (; c >= '0' && c <= '9'; c = read_char()) x = x * 10 + static_cast<uint32_t>(c - '0');
+    return x;
 }
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
-    int bits;
-    cin >> bits;
-    const int n = 1 << bits;
-
-    vector<Mint> a(n), b(n);
-    for (int i = 0; i < n; ++i) {
-        long long x;
-        cin >> x;
-        a[i] = Mint(x);
-    }
-    for (int i = 0; i < n; ++i) {
-        long long x;
-        cin >> x;
-        b[i] = Mint(x);
-    }
+    const int N = static_cast<int>(read_u32());
+    const int n = 1 << N;
+    vector<uint32_t> a(n), b(n);
+    for (auto& x : a) x = read_u32();
+    for (auto& x : b) x = read_u32();
 
     fwht_xor(a, false);
     fwht_xor(b, false);
-    for (int i = 0; i < n; ++i) a[i] *= b[i];
+    for (int i = 0; i < n; ++i) a[i] = static_cast<uint32_t>(1ULL * a[i] * b[i] % MOD);
     fwht_xor(a, true);
 
-    for (int i = 0; i < n; ++i) {
-        if (i) cout << ' ';
-        cout << a[i].value;
-    }
-    cout << '\n';
+    for (int i = 0; i < n; ++i) cout << a[i] << (i + 1 == n ? '\n' : ' ');
     return 0;
 }

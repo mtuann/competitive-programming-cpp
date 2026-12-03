@@ -1,221 +1,807 @@
 ---
 title: "Polynomial / Formal Power Series"
-description: "Formal power series: invert a truncated series modulo x^n with Newton doubling over NTT, the first step toward log, exp, pow and sqrt."
+description: "Algebra on truncated power series modulo 998244353 in O(n log n): the inverse by Newton doubling, then log, exp, pow and sqrt, polynomial division with remainder, multipoint evaluation and fast interpolation, the Taylor shift, Bostan-Mori for one far coefficient of a rational series, and composition and Lagrange inversion as reading."
 level: 4
+difficulty: advanced
+pageType: math
+estimatedMinutes: 55
+fullMinutes: 150
 prerequisites:
   - topics/math/fft-ntt
-related:
   - topics/math/modular-arithmetic
+related:
   - topics/math/linear-recurrence
+  - topics/math/berlekamp-massey-kitamasa
+  - topics/math/lagrange-interpolation
+  - topics/math/karatsuba-and-fast-multiplication
+  - topics/math/modular-square-root-discrete-root
+  - topics/combinatorics/special-counting-sequences
+  - topics/combinatorics/counting-basics
+templates:
+  - templates/math/fps-inv-newton.cpp
+  - templates/math/fps-log-exp-pow-sqrt.cpp
+  - templates/math/fps-division.cpp
+  - templates/math/fps-multipoint.cpp
+  - templates/math/fps-taylor-shift.cpp
+  - templates/math/fps-bostan-mori.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType math), wave 4e. Kept from the old page: working modulo x^n, the condition a_0 != 0, the Newton step B <- B(2 - AB) and its doubling, the route inverse -> log/exp/pow/sqrt, Inv of Formal Power Series as the flagship, the anti-cues (one product only: FFT/NTT; unfriendly modulus), every old trap (now mistakes 1-4 and the Pitfalls), the Library Checker and ACL references. Correctness fixes: (1) the old page and template header said the inverse costs O(n log^2 n); it is O(n log n) (T(n) = T(n/2) + O(n log n), a geometric sum; 19 steps at N = 500000, the last step 52.6% of the 1.2e8 butterflies); (2) the old page called 'forgetting to truncate' the main trap: the prefix stays correct without b.resize(2m) (the step identity holds for any B correct mod x^m), it only costs time; the real trap is using A mod x^m instead of x^(2m) (counterexample, mistake 2); (3) in fps-multipoint.cpp the reduction modulo the root product is only a cost measure (an injected removal passed every test: f mod t[child] is right for any f), so the header no longer calls it a trap. Added: roadmap W7 row (log/exp/pow/sqrt templates, division, multipoint evaluation, fast interpolation, Taylor shift, Bostan-Mori) as Going Deeper variants with five new templates (fps-log-exp-pow-sqrt, fps-division, fps-multipoint, fps-taylor-shift, fps-bostan-mori; each .test.cpp checks against an O(n^2) reference); roadmap W8 row (composition, Lagrange inversion) as a reading section; the suggested separate page math/polynomial-multipoint-shift is folded into Going Deeper (open question). Templates build on ntt.cpp's API (mod_pow, ntt, convolution on vector<int>, copied unchanged). Figure plan: overview yes (B after each doubling), step figures 5 (from the visualizer's steps), counterexample figure, Bostan-Mori round table; visualizer yes (dp-table engine running fps_inv line by line on 1 - x - x^2; vitest asserts every printed number). Kits (12, all statements checked 2026-12-03: Library Checker task.md/info.toml/examples from yosupo06/library-checker-problems; CF 1096G and 438E from the saved HTML): inv 8 edge, log 8, exp 8, pow 11, sqrt 9 (+check.cpp), division 8, multipoint 6, interpolation 6, Taylor shift 6, kth term 7, Lucky Tickets 7, The Child and Binary Tree 5. Injected bugs (38 tried, 36 caught; 1 control and the root reduction are not bugs): see Generate Tests And Compare. --max 3 at -O2, sequential: inv 1.27 s, exp 2.0 s, pow 2.4 s, multipoint 2.2 s, interpolation 2.6 s, kth term 2.9 s (Bostan-Mori with the Q(-x) rotation trick, 4.1 s with six NTTs), all within the 10 s Library Checker limits (run with --time-limit 10); the ntt.cpp layer (% per butterfly) dominates. VNOJ: none (no VNOI Wiki article on FPS in data/vnoj-index.json). Open questions: tiers of Library Checker and AtCoder problems by feel; whether multipoint/shift should become its own page; a faster NTT layer for the FPS templates (Integration needed)."
 ---
 
-This lane is about one narrow contest route:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import FpsInverseViz from '~/components/viz/polynomial-fps/FpsInverseViz.svelte';
+import { figSteps, stepIndex, overview, counterexample, counterCaption, bostanFigure, example, scale, messages } from '~/components/viz/polynomial-fps/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- coefficients live under one NTT-friendly prime modulus
-- only the first `n` coefficients matter
-- and you need algebra on truncated series, not just one plain convolution
+export const S = figSteps('en');
+export const F = stepIndex(S);
+export const OV = overview('en');
+export const CE = counterexample('en');
+export const BMF = bostanFigure('en');
+export const EX = example();
+export const SC = scale();
 
-The exact first route in this repo is:
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (150 min):* the whole page.
 
-- invert one formal power series `A(x)` modulo `x^n`
-- under `998244353`
-- with Newton doubling and NTT-backed multiplication
-
-This page is not trying to teach all symbolic polynomial algebra at once.
-
-It is teaching the first reusable FPS doorway that later supports:
-
-- `log`
-- `exp`
-- `pow`
-- `sqrt`
+A **formal power series** is a polynomial that never ends; in contests only its first $n$ coefficients matter, modulo a prime such as $998244353$.
+This page divides by such a series in $O(n \log n)$ with **Newton doubling**: a correct prefix of the answer becomes twice as long with two
+[NTT](../fft-ntt/) products. The same idea then gives log, exp, powers, square roots, division with remainder, evaluation at many points
+and one far coefficient of $P/Q$.
 
 ## At A Glance
 
-- **Use when:** the statement literally asks for inverse / log / exp / pow / sqrt of a truncated formal power series, or the intended solution clearly becomes FPS algebra after one convolution layer
-- **Core worldview:** work modulo `x^n`, so only the first `n` coefficients matter; upgrade one correct prefix of the answer to a longer correct prefix by Newton iteration
-- **Main tools:** NTT convolution, truncation modulo `x^n`, nonzero constant term, Newton doubling
-- **Typical complexity:** `O(n log^2 n)` for the inverse route with repeated NTT products
-- **Main trap:** treating FPS algebra like ordinary full polynomials and forgetting truncation after every doubling step
+- **Use when:** the statement asks for the first $n$ coefficients of $1/A(x)$, $\log A$, $e^{A}$, $A^k$ or $\sqrt{A}$ modulo $998244353$ ("inv / log / exp / pow / sqrt of formal power series", $n$ up to $5 \cdot 10^5$); a counting problem whose generating function satisfies an equation such as $F = 1 + C F^2$, $F = 1/(1 - G)$ or "connected = log of all"; "the product of many factors $(1 + x^{a_i})$"; "divide polynomial $f$ by $g$ with remainder"; "evaluate a polynomial of degree $10^5$ at $10^5$ points" or "find the polynomial through $10^5$ points"; "coefficients of $f(x + c)$"; "the $k$-th term, $k \le 10^{18}$, of a linear recurrence of order $10^5$".
+- **Do not use when:**
+  - you need one product only: [FFT / NTT](../fft-ntt/) (this page calls it many times);
+  - $n$ is at most a few thousand: the $O(n^2)$ coefficient recurrences of this page are shorter and fast enough;
+  - the recurrence has a small order $d$ (up to a few hundred) and you need one far term: [matrix power or Kitamasa](../linear-recurrence/) is simpler; [Berlekamp–Massey](../berlekamp-massey-kitamasa/) finds an unknown recurrence first;
+  - the answer is wanted modulo $10^9 + 7$: the NTT needs $2^k \mid p - 1$; use an [arbitrary-modulus product](../fft-ntt/#arbitrary-modulus-and-exact-big-coefficients) inside the same Newton loops, or a different method;
+  - the values of one polynomial of small degree at many points: [Lagrange interpolation](../lagrange-interpolation/) in $O(d)$ per point.
+- **Key idea:** if $B$ is right modulo $x^m$, then $B(2 - AB)$ is right modulo $x^{2m}$, because the error squares: $1 - A B' = (1 - AB)^2$. Starting from $b_0 = a_0^{-1}$, $\lceil \log_2 n \rceil$ steps give $n$ coefficients, and the costs form a geometric sum.
+- **Complexity:** $O(n \log n)$ time for the inverse, log, exp, pow, sqrt, division and Taylor shift; $O(n \log^2 n)$ for multipoint evaluation and interpolation; $O(d \log d \log k)$ for Bostan-Mori; $O(n)$ memory (26 MB measured at $n = 5 \cdot 10^5$, [numbers](#how-far-it-scales)).
+- **Template:** [fps-inv-newton.cpp](#the-template): `fps_inv(a, n)`; 0-based coefficient vectors (`a[i]` is the coefficient of $x^i$) modulo $998244353$, built on `convolution` from [ntt.cpp](../fft-ntt/#the-template). Going Deeper adds `fps-log-exp-pow-sqrt.cpp`, `fps-division.cpp`, `fps-multipoint.cpp`, `fps-taylor-shift.cpp`, `fps-bostan-mori.cpp`, all with the same convention.
+- **Main trap:** in the step from $m$ to $2m$, use the first $2m$ coefficients of $A$, not $m$ ([counterexample](#counterexample-a-cut-too-short)); and an inverse exists only when $a_0 \ne 0$ ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. compute $1/A \bmod x^n$ by Newton doubling, prove the doubling and the $O(n \log n)$ bound;
+  2. run one doubling step by hand and spot the error term $E$ that it squares;
+  3. test an FPS routine against its $O(n^2)$ coefficient recurrence;
+  4. (Going Deeper) use log, exp, pow and sqrt, divide with remainder, evaluate and interpolate at many points, shift by $c$, and find one far coefficient with Bostan-Mori;
+  5. (Going Deeper) know composition and Lagrange inversion well enough to recognise them.
 
-Strong contest signals:
+## Before You Start
 
-- the statement is literally `Inv / Log / Exp / Pow / Sqrt of Formal Power Series`
-- coefficients are modulo `998244353` or another NTT-friendly prime
-- one direct coefficient-by-coefficient DP feels too slow, but convolution-backed Newton steps fit
+- **NTT** ([FFT / NTT](../fft-ntt/)): `convolution(a, b)` multiplies two coefficient vectors modulo $998244353$ in $O(N \log N)$ with $N \ge |a| + |b| - 1$ a power of two.
+- **Modular inverse** ([Modular Arithmetic](../modular-arithmetic/)): $x^{-1} = x^{p-2} \bmod p$ for $x \not\equiv 0$; a negative number $-v$ is stored as $p - v$.
+- **Geometric series and generating functions** ([Counting Basics](../../combinatorics/counting-basics/)): $\frac{1}{1 - x} = 1 + x + x^2 + \cdots$; a sequence $f_0, f_1, \dots$ is coded as $F(x) = \sum f_i x^i$.
+- **Linear recurrences** ([Linear Recurrence](../linear-recurrence/)): $F_i = F_{i-1} + F_{i-2}$ gives the Fibonacci numbers.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- you only need one convolution -> [FFT And NTT](../fft-ntt/)
-- the modulus is not friendly for your NTT route
-- the task is really recurrence or combinatorics, not FPS algebra
+1. What are the first four coefficients of $\frac{1}{1 - 2x}$?
+2. Multiply $(1 - x - x^2)(1 + x + 2x^2 + 3x^3)$ and keep only $x^0..x^3$.
+3. What is $-3 \bmod 998244353$ as a residue in $[0, p)$?
 
-## Prerequisites
+<Hint title="Answers">
+1. $1, 2, 4, 8$: the geometric series of $2x$.
+2. $1 + 0x + 0x^2 + 0x^3$ (the terms $-5x^4 - 3x^5$ are cut): $1 + x + 2x^2 + 3x^3$ is the inverse of $1 - x - x^2$ modulo $x^4$.
+3. $998244350$ ([Modular Arithmetic](../modular-arithmetic/)).
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [FFT And NTT](../fft-ntt/)
+**Key terms**
 
-Helpful neighboring topics:
+- **formal power series (FPS):** $A(x) = \sum_{i \ge 0} a_i x^i$ with no question of convergence; we only add and multiply coefficients. $[x^k] A$ means the coefficient $a_k$.
+- **modulo $x^n$ (truncation):** keep the coefficients of $x^0..x^{n-1}$; $A \equiv B \pmod{x^n}$ means the first $n$ coefficients agree.
+- **inverse of a series:** $B$ with $A B \equiv 1 \pmod{x^n}$; it exists exactly when $a_0 \ne 0$.
+- **Newton iteration (doubling):** an update that turns an answer correct modulo $x^m$ into one correct modulo $x^{2m}$.
+- **logarithm / exponential of a series:** $\log A = \int A'/A$ for $a_0 = 1$, and $e^{A} = \sum A^k / k!$ for $a_0 = 0$.
+- **subproduct tree:** the binary tree whose node holds $\prod (x - x_i)$ over the points below it (Going Deeper).
+- **reversal:** $\mathrm{rev}(f)(x) = x^{\deg f} f(1/x)$, the coefficients in reverse order (Going Deeper).
 
-- [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) for "coefficient objects under one modulus" instinct
-- [FFT And NTT](../fft-ntt/) when the convolution layer itself still feels less trustworthy than the Newton-doubling wrapper built on top of it
+## Motivating Problem: Inv of Formal Power Series
 
-## Problem Model And Notation
+> You are given $f(x) = \sum_{i=0}^{N-1} a_i x^i$ with $a_0 \ne 0$, coefficients modulo $998244353$. Print the first $N$ coefficients $b_0, \dots, b_{N-1}$ of $1/f(x)$, that is, $f(x) g(x) \equiv 1 \pmod{x^N}$ for $g = \sum b_i x^i$.
+> Limits: $1 \le N \le 500000$, $0 \le a_i < 998244353$, $a_0 \ne 0$. Time limit 10 seconds.
 
-Write
+This is Library Checker [Inv of Formal Power Series](https://judge.yosupo.jp/problem/inv_of_formal_power_series). **Input:** `N`, then $a_0 \dots a_{N-1}$. **Output:** $b_0 \dots b_{N-1}$ on one line.
 
-$$
-A(x) = a_0 + a_1 x + a_2 x^2 + \cdots
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`5 4 3 2 1` | `598946612 718735934 862483121 635682004 163871793` |
 
-and suppose we only care modulo `x^n`.
+By hand: $b_0 = 5^{-1} \bmod p = 598946612$ (because $5 \cdot 598946612 = 2994733060 = 3p + 1$). Then $[x^1] (fg) = a_0 b_1 + a_1 b_0 = 0$ gives $b_1 = -a_1 b_0 / a_0 = -4/25$, which is $718735934$ modulo $p$.
+Every $b_i$ follows from $[x^i](fg) = 0$; this is the brute force below.
 
-That means:
+## From Brute Force To The Idea
 
-- coefficients of degree `>= n` are irrelevant
-- every product is truncated to the first `n` terms
+### Notation
 
-So when we say
+$A(x) = \sum a_i x^i$ is the input series, $B$ the answer, $n$ the number of coefficients wanted. All arithmetic is modulo $p = 998244353$.
+"$B$ is correct modulo $x^m$" means $AB \equiv 1 \pmod{x^m}$. $M(n)$ is the cost of one product of length $n$: $O(n \log n)$ with the NTT.
 
-$$
-B(x) = A(x)^{-1} \pmod{x^n},
-$$
+### Brute Force
 
-we mean:
-
-$$
-A(x)B(x) \equiv 1 \pmod{x^n}.
-$$
-
-The inverse exists exactly when:
-
-$$
-a_0 \ne 0.
-$$
-
-That one condition is the entry ticket for the whole first route.
-
-## Why Newton Doubling Works
-
-Suppose `B(x)` is already correct modulo `x^m`:
-
-$$
-A(x)B(x) \equiv 1 \pmod{x^m}.
-$$
-
-Then define:
-
-$$
-B'(x) = B(x)\left(2 - A(x)B(x)\right).
-$$
-
-This is the Newton step for multiplicative inverse, and it doubles the number of correct coefficients:
+Compare the coefficient of $x^i$ on both sides of $AB = 1$:
 
 $$
-A(x)B'(x) \equiv 1 \pmod{x^{2m}}.
+a_0 b_0 = 1, \qquad \sum_{j=0}^{i} a_j b_{i-j} = 0 \quad (i \ge 1) \;\Longrightarrow\; b_i = -a_0^{-1} \sum_{j=1}^{i} a_j b_{i-j}.
 $$
 
-So the contest loop is:
+Each $b_i$ costs $i$ multiplications: $n(n-1)/2$ in total, {SC.brute.toLocaleString('en-US')} at $n = 5 \cdot 10^5$. At about $3 \cdot 10^8$ modular multiplications per second that is 7 minutes.
+The recurrence is still the right tool for $n$ up to a few thousand, and it is the reference in every test of this page.
 
-1. start with the degree-1 inverse `b_0 = a_0^{-1}`
-2. repeatedly double the trusted prefix length
-3. truncate every intermediate product to the new target length
+### The Idea
 
-That is the whole starter route.
-
-## Worked Example: Inv Of Formal Power Series
-
-In [Inv of Formal Power Series](../../../practice/ladders/math/polynomial-fps/invofformalpowerseries/), the statement gives:
-
-- `n`
-- coefficients `a_0, ..., a_{n-1}`
-
-and asks for:
+Do not find the coefficients one by one; double the number of correct ones. Suppose $AB = 1 - E$ where the error $E$ has no terms below $x^m$. Put
 
 $$
-B(x) = A(x)^{-1} \pmod{x^n}.
+B' = B(2 - AB) = B(1 + E).
 $$
 
-This is the cleanest official first rep because:
+Then $AB' = (1 - E)(1 + E) = 1 - E^2$, and $E^2$ has no terms below $x^{2m}$: $B'$ is correct modulo $x^{2m}$. Starting from $b_0 = a_0^{-1}$ (correct modulo $x^1$), the correct prefix has length $1, 2, 4, 8, \dots$.
+Each step is two products, which the [NTT](../fft-ntt/) does in $O(m \log m)$.
 
-- the series inverse is the whole task
-- the modulus is already the standard NTT prime
-- there is no extra modeling noise hiding the FPS layer
+<DpTableFigure state={OV.state} caption={OV.caption} legend={[{ mark: 'done', label: 'correct coefficients' }, { mark: 'active', label: 'new in this step' }]} lang="en" />
 
-## Variant Chooser
+What to notice: the rows are $1/(1 - x - x^2) = 1 + x + 2x^2 + 3x^3 + 5x^4 + \cdots$ cut at $1, 2, 4, 8$ terms; a step never changes the coefficients that were already right, it only adds as many new ones.
 
-### Use Plain FFT / NTT When
+This is Newton's method $B \leftarrow B - \Phi(B)/\Phi'(B)$ for $\Phi(B) = B^{-1} - A$ (Going Deeper uses it for exp and sqrt): a root-finder that doubles the number of correct digits, here the number of correct coefficients.
 
-- the task is only one convolution or polynomial product
-- no inverse / log / exp / sqrt / power is required
+### How Far It Scales
 
-### Use FPS Inverse When
+For the motivating problem $N = 500000$: the loop runs for $m = 1, 2, 4, \dots, 2^{18}$, that is {SC.steps} steps. In the step from $m$ to $2m$ the two products have lengths $3m - 1$ and $4m - 1$, both padded to $4m$: 6 NTTs of length $4m$, the largest $2^{20}$.
 
-- you need `A(x)^{-1} mod x^n`
-- `a_0 != 0`
-- and repeated truncated products are affordable
+**Time.** All steps together make {SC.butterflies.toLocaleString('en-US')} butterflies, and the last step alone {SC.lastStep.toLocaleString('en-US')} (53%): $T(n) = T(n/2) + O(n \log n) = O(n \log n)$, about twice the last step.
 
-### Use Wider FPS Algebra Later When
+| Motivating problem, $N = 5 \cdot 10^5$ | Work | Fits in 10 seconds? |
+| --- | --- | --- |
+| coefficient recurrence | $1.25 \cdot 10^{11}$ multiplications | no (minutes) |
+| Newton doubling (`fps-inv-newton.cpp`) | $1.2 \cdot 10^8$ butterflies | yes: 1.27 s measured with input and output |
 
-- the inverse route already feels natural
-- and the task wants:
-  - `log F = integral(F' / F)`
-  - `exp F`
-  - `pow F`
-  - `sqrt F`
+**Memory.** The largest step keeps about six `int` arrays of $2^{20}$ entries alive (`f`, `b`, `e` and the two padded copies inside `convolution`): about {(SC.bytes / 2 ** 20).toFixed(0)} MB; measured peak 26 MB. No recursion.
 
-This repo's first starter intentionally stops before those larger routes.
+**Limits.** Lengths up to $2^{23}$ exist modulo $998244353$ ([FFT / NTT](../fft-ntt/#how-far-it-scales)), so $n$ up to about $2 \cdot 10^6$ works in this loop; the log and exp routines also divide by $1, 2, \dots, n$, which needs $n < p$.
 
-## Implementation Notes
+## Worked Example, Step By Step
 
-- keep one NTT-backed convolution helper trusted first
-- represent the answer prefix as a vector of length `m`
-- on each doubling step, truncate to `min(2m, n)`
-- never forget that all equalities are modulo `x^k`, not as full infinite series
+Invert $A = 1 - x - x^2$ modulo $x^8$ with the loop of `fps-inv-newton.cpp`. The answer must be the Fibonacci numbers, because $(1 - x - x^2) \sum F_i x^i = 1$ is the recurrence $F_i = F_{i-1} + F_{i-2}$.
+The figures print residues as signed numbers ($-1$ for $998244352$). Rows: $A$, the current $B$, the product $AB$, $2 - AB$, the new $B$.
 
-The exact in-repo starter keeps the route narrow:
+### Step 1: Start From The Constant Term
 
-- `998244353`
-- one FPS inverse
-- one Newton doubling loop
+<DpTableFigure steps={S} at={F.init} messages={messages} lang="en" />
 
-## Complexity
+What to notice: $b_0 = a_0^{-1} = 1$ is correct modulo $x^1$; nothing else is known yet.
 
-If convolution is `O(t log t)`, then Newton doubling gives:
+### Step 2: From One To Two Coefficients
+
+<DpTableFigure steps={S} at={F.new1} messages={messages} lang="en" />
+
+What to notice: $AB = (1 - x)(1) = 1 - x$ modulo $x^2$, so $E = x$ and $2 - AB = 1 + x$; the new $B = 1 + x$ agrees with $F_0, F_1 = 1, 1$.
+
+### Step 3: From Two To Four
+
+<DpTableFigure steps={S} at={F.new2} messages={messages} lang="en" />
+
+What to notice: $AB = (1 - x - x^2)(1 + x) = 1 - 2x^2 - x^3$; its first $m = 2$ coefficients are $1, 0$, the error is $E = 2x^2 + x^3$, and $B(1 + E) = 1 + x + 2x^2 + 3x^3$ modulo $x^4$.
+
+### Step 4: The Error Of The Last Step
+
+<DpTableFigure steps={S} at={F.ab4} messages={messages} lang="en" />
+
+What to notice: $AB$ is $1, 0, 0, 0$ in the first four places (B is right modulo $x^4$) and the error $E = 5x^4 + 3x^5$ starts exactly at $x^4$: these are $-[x^4]$ and $-[x^5]$ of the product $(1 - x - x^2)(1 + x + 2x^2 + 3x^3)$.
+
+### Step 5: Eight Correct Coefficients
+
+<DpTableFigure steps={S} at={F.new4} messages={messages} lang="en" />
+
+What to notice: $B(1 + E) = (1 + x + 2x^2 + 3x^3)(1 + 5x^4 + 3x^5) = 1 + x + 2x^2 + 3x^3 + 5x^4 + 8x^5 + 13x^6 + 21x^7$ modulo $x^8$: the Fibonacci numbers, after 3 steps instead of 8 rows of the recurrence.
+
+The three steps as numbers:
+
+| step | $AB \bmod x^{2m}$ | $2 - AB$ | new $B$ |
+| --- | --- | --- | --- |
+| $m = 1$ | {EX.steps[0].ab.join(', ')} | {EX.steps[0].e.join(', ')} | {EX.steps[0].bNew.join(', ')} |
+| $m = 2$ | {EX.steps[1].ab.join(', ')} | {EX.steps[1].e.join(', ')} | {EX.steps[1].bNew.join(', ')} |
+| $m = 4$ | {EX.steps[2].ab.join(', ')} | {EX.steps[2].e.join(', ')} | {EX.steps[2].bNew.join(', ')} |
+
+## Guided Exercise
+
+The visualizer runs the template's `fps_inv` on the worked example; each step highlights the line that runs. Enter your own series as small integers (coefficients from $-3$ to $3$, $a_0 = \pm 1$, so every coefficient of the inverse is an integer). Predict, then step.
+
+1. For `1 -1 -1 ; 8`, before step $m = 2 \to 4$ shows $AB$: which coefficients of $AB$ are red, and what are they?
+2. Enter `1 -2 ; 6` ($A = 1 - 2x$). What is $B$ after the step $m = 2 \to 4$?
+3. Enter `-1 1 ; 4`. What is $b_0$, and why are all coefficients of $B$ negative?
+4. Enter `1 -1 -1 ; 5`. How many doubling steps run, and how many coefficients are cut at the end?
+
+<FpsInverseViz client:visible lang="en" />
+
+<Hint title="Check 1">
+The red part is $E$ shown with its sign in $AB$: positions $x^2$ and $x^3$ hold $-2$ and $-1$ ($AB = 1 - 2x^2 - x^3$).
+</Hint>
+
+<Hint title="Check 2">
+$1 + 2x + 4x^2 + 8x^3$: the geometric series of $2x$. After the last step ($m = 4 \to 8$) the loop cuts to $n = 6$: $1, 2, 4, 8, 16, 32$.
+</Hint>
+
+<Hint title="Check 3">
+$b_0 = (-1)^{-1} = -1$. $A = -(1 - x)$, so $1/A = -(1 + x + x^2 + \cdots)$: every coefficient is $-1$.
+</Hint>
+
+<Hint title="Check 4">
+Three steps ($m = 1, 2, 4$, because the loop runs while $m \lt n$), so $B$ has 8 coefficients and 3 are cut by `b.resize(n)`.
+</Hint>
+
+## Why It Works
+
+### Existence And Uniqueness
+
+**Claim.** $A$ has an inverse modulo $x^n$ (for $n \ge 1$) if and only if $a_0 \ne 0$, and then the inverse modulo $x^n$ is unique.
+
+*Proof.* $[x^0](AB) = a_0 b_0$ must be $1$, impossible when $a_0 = 0$. When $a_0 \ne 0$ the brute-force recurrence determines $b_0, b_1, \dots$ one by one, each in exactly one way. So any correct method returns the same coefficients.
+
+### The Newton Step
+
+**Claim.** If $AB \equiv 1 \pmod{x^m}$ and $B' = B(2 - AB)$, then $AB' \equiv 1 \pmod{x^{2m}}$, and $B' \equiv B \pmod{x^m}$.
+
+*Proof.* Write $AB = 1 - E$ with $E \equiv 0 \pmod{x^m}$. Then $AB' = AB(2 - AB) = (1 - E)(1 + E) = 1 - E^2$, and $E^2 \equiv 0 \pmod{x^{2m}}$. Also $B' - B = BE \equiv 0 \pmod{x^m}$.
+
+Only $A \bmod x^{2m}$ enters $AB \bmod x^{2m}$, so the template takes `min(|a|, 2m)` coefficients of $A$ and truncates every product to $2m$ terms; the truncation is allowed because both sides of the claim are taken modulo $x^{2m}$.
+Without the truncation the result is still correct (the identity holds for any $B$ that is correct modulo $x^m$); the arrays just grow and cost time.
+
+### The Cost
+
+Step $m \to 2m$ costs $c \cdot 4m \log(4m)$ for a constant $c$ (six transforms of length $4m$). Summed over $m = 1, 2, 4, \dots$ below $n$:
 
 $$
-O(n \log^2 n)
+\sum_{j} c \cdot 4 \cdot 2^j \log(4 \cdot 2^j) \le c \cdot 4 \log(4n) \sum_{2^j \lt n} 2^j \lt 8 c\, n \log(4n) = O(n \log n).
 $$
 
-for the inverse route in contest-ready form.
+So the inverse costs a constant number of products of length $n$, **not** $O(n \log^2 n)$: the lengths double, and a geometric sum is dominated by its last term.
 
-That is the right mental model for the first lane.
+### Counterexample: A Cut Too Short
 
-## Main Traps
+Drop the condition "use $A \bmod x^{2m}$": in the step $m = 2 \to 4$, use only the first $m = 2$ coefficients of $1 - x - x^2$.
 
-- trying FPS before ordinary convolution is trustworthy
-- forgetting the condition `a_0 != 0`
-- forgetting truncation after each doubling step
-- assuming the same starter works unchanged for an arbitrary modulus
-- overgeneralizing from inverse to `log/exp/pow` without new contracts
+<DpTableFigure state={CE} caption={counterCaption('en')} legend={[{ mark: 'done', label: 'correct inverse modulo x⁴' }, { mark: 'visited', label: 'old prefix (still right)' }, { mark: 'bad', label: 'wrong new coefficients' }]} lang="en" />
 
-## Recommended Practice Flow
+What to notice: the step inverted $1 - x$, the series it was given: $1 + x + x^2 + x^3$ instead of $1 + x + 2x^2 + 3x^3$. The term $-x^2$ of $A$ enters $[x^2](AB)$, which is exactly what the step must correct ([mistake 2](#common-mistakes)).
 
-1. reopen [FFT And NTT](../fft-ntt/) if convolution trust is still low
-2. learn the inverse contract on this page
-3. implement or reuse the starter
-4. verify it on [Inv of Formal Power Series](../../../practice/ladders/math/polynomial-fps/invofformalpowerseries/)
-5. only then reach for `log/exp/pow/sqrt`
+## Implementation
 
-## Reopen Paths
+```text
+fps_inv(A, n):                          # a[0] != 0
+    B = [1 / a0]                        # correct mod x^1
+    m = 1
+    while m < n:
+        F = A mod x^(2m)
+        E = -(F * B) mod x^(2m); E[0] += 2      # 2 - A B
+        B = (B * E) mod x^(2m)                  # correct mod x^(2m)
+        m = 2m
+    return B mod x^n
+```
 
-- Quick refresher -> [Polynomial / FPS hot sheet](../../../notebook/polynomial-fps-hot-sheet/)
-- Exact starter -> [`fps-inv-newton.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-inv-newton.cpp)
-- Practice ladder -> [Polynomial / Formal Power Series ladder](../../../practice/ladders/math/polynomial-fps/)
-- Compare point -> [FFT And NTT](../fft-ntt/)
+### The Template
 
-## Sources
+<CodeFromFile path="templates/math/fps-inv-newton.cpp" mark="92-106" />
 
-- Official docs: [AtCoder Library Convolution](https://atcoder.github.io/ac-library/production/document_en/convolution.html)
-- Official benchmark: [Library Checker - Inv of Formal Power Series](https://judge.yosupo.jp/problem/inv_of_formal_power_series)
-- Official follow-ups: [Library Checker - Log of Formal Power Series](https://judge.yosupo.jp/problem/log_of_formal_power_series), [Library Checker - Exp of Formal Power Series](https://judge.yosupo.jp/problem/exp_of_formal_power_series)
+- **Lines 1–9** (header): the convention (0-based vectors, entries in $[0, p)$, $a_0 \ne 0$) and the cost. The NTT layer above `fps_inv` (`mod_pow`, `ntt`, `convolution`) is copied unchanged from [ntt.cpp](../fft-ntt/#the-template).
+- **Line 94** starts from $b_0 = a_0^{p-2}$; **line 95** loops while the correct prefix $m$ is shorter than $n$.
+- **Line 96** takes $A \bmod x^{2m}$ (fewer coefficients if $A$ is shorter: they are zeros).
+- **Lines 97–100** build $2 - AB$ modulo $x^{2m}$: negate each coefficient (`x ? MOD - x : 0` keeps the value in $[0, p)$) and add $2$ to the constant term.
+- **Lines 101–102** multiply and cut to $2m$; **line 104** cuts the last step's extra coefficients to $n$.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/polynomial-fps/invofformalpowerseries.cpp" mark="101-112" />
+
+Implementation notes:
+
+- The solution is the template plus a `main` that reads $N$ and the coefficients (already in $[0, p)$) and prints `fps_inv(a, N)`.
+- $N$ is not a power of two in general: the loop overshoots to the next power of two and the last line cuts.
+- Up to $5 \cdot 10^5$ numbers are read and printed: `ios::sync_with_stdio(false)` matters.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper) (Pitfall paragraphs).
+
+**1. Calling the inverse when $a_0 = 0$.**
+
+```cpp
+vector<int> b = fps_inv({0, 1}, 4);   // WRONG: x has no inverse; 0^(p-2) = 0 and every step stays 0
+```
+
+Test: $A = x$. Without the `assert`, the result is all zeros and $AB = 0 \ne 1$. When a problem needs "$1/A$" with $a_0 = 0$, divide out the power of $x$ first (as `fps_pow` and `fps_sqrt` do) or rethink the model.
+
+**2. Using $A \bmod x^m$ instead of $A \bmod x^{2m}$.**
+
+```cpp
+vector<int> f(a.begin(), a.begin() + min((int)a.size(), m));   // WRONG: needs 2 * m
+```
+
+Test: $1 - x - x^2$ with $n = 8$ gives $1, 0, 0, \dots$ instead of the Fibonacci numbers ([counterexample](#counterexample-a-cut-too-short)); the kit's edge case 1 (the sample) catches it.
+
+**3. $1 - AB$ instead of $2 - AB$.**
+
+```cpp
+e[0] = (e[0] + 1) % MOD;   // WRONG: B(1 - AB) = BE, the error term itself
+```
+
+Test: $1/(1 - x)$ modulo $x^2$ becomes $0, 1$ instead of $1, 1$. The Newton step is $B(1 + E)$, and $1 + E = 2 - AB$.
+
+**4. Starting from $b_0 = a_0$.**
+
+```cpp
+vector<int> b = {a[0]};   // WRONG unless a[0] = 1 or -1
+```
+
+Test: $A = 5 + 4x + \cdots$ (the sample): every coefficient is off by a factor. Inputs with $a_0 = 1$ hide this bug, so the kit's edge cases include $a_0 = 2$ and random $a_0$.
+
+## Generate Tests And Compare
+
+FPS bugs often survive tiny inputs (with $n = 1$ the loop does not run; with $a_0 = 1$ and $n \le 2$ most mistakes cancel): generate $n$ just above a power of two, $a_0 \ne 1$, values near $p$, and leading zeros where the routine allows them.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Inv of Formal Power Series (motivating) | coefficient recurrence, $O(N^2)$ | 8 |
+| Log / Exp of Formal Power Series | $i b_i = i a_i - \sum j b_j a_{i-j}$ / $i g_i = \sum j a_j g_{i-j}$ | 8 / 8 |
+| Pow of Formal Power Series | binary exponentiation with truncated schoolbook products | 11 |
+| Sqrt of Formal Power Series (`check.cpp`: any root) | Cipolla's root of the lowest coefficient, then one coefficient at a time | 9 |
+| Division of Polynomials | long division | 8 |
+| Multipoint Evaluation / Polynomial Interpolation | Horner at each point / Lagrange basis $O(N^3)$ | 6 / 6 |
+| Polynomial Taylor Shift | Pascal's triangle, $O(N^2)$ | 6 |
+| Codeforces 1096G Lucky Tickets / 438E The Child and Binary Tree | digit DP / tree DP over the root weight | 7 / 5 |
+| the six `fps-*.cpp` templates | $O(n^2)$ references in each `.test.cpp`; long inputs by identities ($AB = 1$, $e^{\log A} = A$) | in the `.test.cpp` files |
+
+<CodeFromFile path="solutions/math/polynomial-fps/invofformalpowerseries.gen.cpp" mark="8-16" />
+
+The marked lines are the edge list. Small inputs have $N \le 12$ with values in $[0, 3]$, anywhere below $p$, or just below $p$ ($a_0$ forced nonzero); max inputs have $N = 5 \cdot 10^5$ random, all values $p - 1$, and $N = 2^{18} + 1$ (the last doubling step computes almost twice what is printed).
+
+<CodeFromFile path="solutions/math/polynomial-fps/invofformalpowerseries.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh invofformalpowerseries 500` in `solutions/math/polynomial-fps` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/fps-inv-newton.cpp templates/math/fps-inv-newton.test.cpp solutions/math/polynomial-fps --max 3 --time-limit 10` from the repo root (the Library Checker limits are 10 s; the slowest kit, Bostan-Mori at $d = 10^5$, $k = 10^{18}$, takes 2.9 s).
+
+**What the kit caught.** Bugs injected on purpose: in the motivating solution, $A \bmod x^m$ ([mistake 2](#common-mistakes)), $1 - AB$ (mistake 3) and $b_0 = a_0$ (mistake 4) were all caught by edge case 1 (the sample). In the Going Deeper kits: the log factor $k \bmod (p - 1)$ and $c^{k \bmod p}$ in `fps_pow` by edge case 6 ($M = p$), a 64-bit overflow of $t \cdot k$ by edge case 11 (ten leading zeros, $k = 10^{18}$), a missing odd-power check in `fps_sqrt` by small seed 21, inverting $g$ instead of its reversal and one quotient coefficient too few by the division sample, the leaf $x + x_i$ instead of $x - x_i$ by multipoint edge case 3, interpolation with $y_i$ instead of $y_i / M'(x_i)$ by edge case 1, an unreversed array or a missing $1/j!$ in the Taylor shift by edge case 1, the even part for odd $k$, $Q(x)$ instead of $Q(-x)$ and an untruncated $P$ in Bostan-Mori by edge case 1, the power $n$ instead of $n/2$ in Lucky Tickets by edge case 1 and a product length $9n/2$ instead of $9n/2 + 1$ by edge case 5 ($n = 2$, all ten digits), and in 438E the missing factor 2 by edge case 1 and a weight equal to $m$ dropped by edge case 5. Every template `.test.cpp` caught its injected bugs on its first fixed example. One removal was *not* caught, correctly: skipping the reduction of $f$ modulo the root of the subproduct tree is only slower.
+
+**When an FPS test fails,** check the identity on the output before reading code: multiply your $B$ by $A$ with the trusted `convolution` and print the first $n$ coefficients of $AB$. The first nonzero position past $x^0$ is the first wrong $b_i$, and its index tells which doubling step broke ($i$ in $[m, 2m)$ means the step $m \to 2m$).
+
+**Edge-case checklist for FPS routines:**
+
+- $n = 1$ (the loop does not run) and $n$ exactly at and one above a power of two;
+- $a_0 \ne 1$ (inverse, division), and $a_0 = p - 1$;
+- the input shorter or longer than $n$, trailing zeros, the zero series;
+- leading zeros ($a_0 = a_1 = 0$) for pow and sqrt; odd lowest power and a non-square lowest coefficient for sqrt;
+- huge exponents ($k = p$, $k = p - 1$, $k = 10^{18}$, $t k$ beyond 64 bits) for pow and Bostan-Mori;
+- repeated points (evaluation), the points $0$ and $p - 1$.
+
+The generators cover all of them: the first three in `invofformalpowerseries.gen.cpp`, the others in the pow, sqrt, division, multipoint and kth-term generators.
+
+## Going Deeper
+
+The core inverted one series. This layer builds the rest of the toolbox on top of the inverse and the NTT: log, exp, powers and square roots (Newton's method again), division with remainder,
+evaluation and interpolation at many points, the Taylor shift, Bostan-Mori for one far coefficient, online convolution, and composition with Lagrange inversion as reading. Each variant has its template, its proof and its pitfalls.
+
+## Variants
+
+### Derivative, Integral And Logarithm
+
+For $a_0 = 1$, $\log A$ is the series $L$ with $L(0) = 0$ and $L' = A'/A$ (the chain rule for $\log$). So
+
+$$
+\log A = \int \frac{A'}{A}, \qquad \frac{d}{dx}\sum a_i x^i = \sum i a_i x^{i-1}, \qquad \int \sum c_i x^i = \sum \frac{c_i}{i + 1} x^{i+1}.
+$$
+
+One inverse and one product: $O(n \log n)$. The integral divides by $1, \dots, n$, so $n \lt p$.
+*Example:* $\log\frac{1}{1 - x} = x + \frac{x^2}{2} + \frac{x^3}{3} + \cdots$; the Library Checker sample input is $e^{x + 2x^2 + 3x^3 + 4x^4}$ and its log is `0 1 2 3 4`.
+*Why it is useful:* a product turns into a sum. $\prod_i A_i = \exp\left(\sum_i \log A_i\right)$, and $\log(1 + x^a) = \sum_{j \ge 1} \frac{(-1)^{j+1}}{j} x^{aj}$ is sparse: for $n$ factors $(1 + x^{a_i})$ grouped by $a$, all the logs together cost $O(n \log n)$ by the harmonic sum.
+
+<CodeFromFile path="templates/math/fps-log-exp-pow-sqrt.cpp" mark="113-137" />
+
+**Pitfall:** $\log A$ needs $a_0 = 1$. For $a_0 = c \ne 1$ there is no logarithm of $c$ in $\mathbb{Z}_p$ that the series could use; divide by $c$ first and keep $c$ aside (as `fps_pow` does).
+
+### Exponential
+
+For $a_0 = 0$, $G = e^{A}$ is the root of $\Phi(G) = \log G - A$. Newton's method gives
+
+$$
+G \leftarrow G - \frac{\log G - A}{1/G} = G\,(1 - \log G + A),
+$$
+
+and the same squaring argument holds: if $\log G = A - E$ with $E \equiv 0 \pmod{x^m}$, the new $G$ is $e^{A}\,e^{-E}(1 + E) = e^{A}(1 - E^2/2 + \cdots)$, correct modulo $x^{2m}$. Each step costs one log at length $2m$: still a geometric sum, $O(n \log n)$, with a large constant (about 2.0 s at $n = 5 \cdot 10^5$ with this NTT layer).
+
+<CodeFromFile path="templates/math/fps-log-exp-pow-sqrt.cpp" mark="140-155" />
+
+*Examples:* $e^{x} = \sum x^i / i!$; the Bell numbers are $n!\,[x^n]\, e^{e^x - 1}$ ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)); labelled structures: if $G$ counts all labelled graphs (exponential generating function), $\log G$ counts the connected ones; the partition numbers are $\prod_k \frac{1}{1 - x^k} = \exp\left(\sum_k \sum_j \frac{x^{kj}}{j}\right)$, or the inverse of Euler's pentagonal series $\sum_k (-1)^k x^{k(3k-1)/2}$ (Library Checker *Partition Function*).
+
+**Pitfall:** $e^{A}$ needs $a_0 = 0$ ($e^{a_0}$ is not in $\mathbb{Z}_p$). An injected `l[0] = l[0]` (without the $+1$) makes $G$ lose its constant term and the next `fps_log` call asserts: caught at once.
+
+### Power
+
+For $0 \le k \le 10^{18}$ and any $A$: write $A = c\,x^t B$ with $c = a_t$ the lowest nonzero coefficient and $b_0 = 1$. Then
+
+$$
+A^k = c^k\, x^{tk}\, \exp(k \log B).
+$$
+
+If $tk \ge n$ the answer is $0$ modulo $x^n$; $k = 0$ gives $1$ (also for $A = 0$, as Library Checker defines $0^0 = 1$).
+
+<CodeFromFile path="templates/math/fps-log-exp-pow-sqrt.cpp" mark="158-175" />
+
+**Why $k$ may be reduced modulo $p$ in the log but not in $c^k$.** $[x^i] B^k$ is a polynomial in $k$ of degree at most $i$ whose coefficients have denominators dividing $i!$ (expand $\exp(k \log B)$); for $i \lt n \lt p$ those denominators are invertible, so $B^k$ depends on $k$ only modulo $p$. But $c^k$ depends on $k$ modulo $p - 1$ (Fermat). Edge case 6 ($k = p$, so $k \bmod p = 0$ but $c^k = c$) catches both mixed-up reductions.
+**Pitfall:** `t * k` with $t \ge 10$ and $k = 10^{18}$ overflows 64 bits and can become small or negative; compare in `__int128` (edge case 11).
+**Pitfall:** when only $A^k$ modulo $x^n$ for one product length is needed and $A$ is a polynomial, raising the NTT *values* to the $k$-th power is simpler: pad to a length above $k \deg A$, transform, power each value, transform back. *Solved: Codeforces 1096G Lucky Tickets* ($n \le 2 \cdot 10^5$ digits, $k \le 10$ allowed digits): $D(x) = \sum x^{d_i}$, $D^{n/2}$ counts half-tickets by digit sum, and the answer is $\sum_s ([x^s] D^{n/2})^2$; the product length is $9n/2 + 1$.
+
+<CodeFromFile path="solutions/math/polynomial-fps/luckytickets.cpp" mark="78-97" />
+
+### Square Root
+
+For $A = c\,x^t B$ ($b_0 = 1$): a root exists iff $A \equiv 0 \pmod{x^n}$, or $t$ is even and $c$ is a quadratic residue modulo $p$ ([Modular Square Root](../modular-square-root-discrete-root/)). Then $\sqrt{A} = \sqrt{c}\, x^{t/2} \sqrt{B}$, and Newton on $\Phi(G) = G^2 - B$ gives
+
+$$
+G \leftarrow G - \frac{G^2 - B}{2G} = \frac{1}{2}\left(G + \frac{B}{G}\right),
+$$
+
+with the error squared again ($G^2 - B$ goes to $(G^2 - B)^2 / (4G^2)$). Each step needs one inverse: $O(n \log n)$.
+
+<CodeFromFile path="templates/math/fps-log-exp-pow-sqrt.cpp" mark="178-219" />
+
+**Pitfall:** the answer is not unique: $-G$ is a root too, and when $t \gt 0$ the top $t/2$ coefficients of $G$ modulo $x^n$ are free (only $G^2 \bmod x^n$ is checked). A judge with "print any" needs a checker; the kit's `check.cpp` squares the output.
+*Solved: Codeforces 438E The Child and Binary Tree* (rating 3100). With $C(x) = \sum x^{c_i}$, a tree is empty or a root of weight $c_i$ with two subtrees: $F = 1 + C F^2$. The root with $F(0) = 1$ is
+
+$$
+F = \frac{1 - \sqrt{1 - 4C}}{2C} = \frac{2}{1 + \sqrt{1 - 4C}},
+$$
+
+(the second form avoids dividing by $C$, whose constant term is $0$): one `fps_sqrt` and one `fps_inv` modulo $x^{m+1}$.
+
+<CodeFromFile path="solutions/math/polynomial-fps/thechildandbinarytree.cpp" mark="212-229" />
+
+### Polynomial Division With Remainder
+
+Given $f$ of degree $n - 1$ and $g$ of degree $m - 1$ with $g_{m-1} \ne 0$, find $q, r$ with $f = qg + r$ and $\deg r \lt \deg g$. Reverse both: with $\mathrm{rev}_d(f) = x^{d} f(1/x)$,
+
+$$
+\mathrm{rev}(f) = \mathrm{rev}(q)\,\mathrm{rev}(g) + x^{n - m + 1}\,\mathrm{rev}(r)\cdot(\ldots),
+$$
+
+so $\mathrm{rev}(q) \equiv \mathrm{rev}(f) / \mathrm{rev}(g) \pmod{x^{n - m + 1}}$. The reversed $g$ has constant term $g_{m-1} \ne 0$, so it is invertible; $q$ has $n - m + 1$ coefficients, and $r = f - qg$ needs only its low $m - 1$ coefficients. Cost: one inverse and two products, $O(n \log n)$.
+*Example:* $x^6 = (x^2 - x - 1)(x^4 + x^3 + 2x^2 + 3x + 5) + (8x + 5)$: the quotient and remainder are Fibonacci numbers, because $1/\mathrm{rev}(x^2 - x - 1) = 1/(1 - x - x^2)$.
+
+<CodeFromFile path="templates/math/fps-division.cpp" mark="112-133" />
+
+**Pitfall:** inverting $g$ instead of $\mathrm{rev}(g)$ fails as soon as $g_0 = 0$ and gives a wrong quotient otherwise; keeping $n - m$ quotient coefficients loses the top one. Both fail the first Library Checker sample. When $\deg f \lt \deg g$, $q = 0$ and $r = f$ (an empty line in the Library Checker output).
+
+### Multipoint Evaluation And Fast Interpolation
+
+**Evaluation.** The value $f(x_i)$ is the remainder of $f$ modulo $x - x_i$. Build the **subproduct tree**: a leaf holds $x - x_i$, a node the product of its children. Going down, replace $f$ by $f \bmod t_v$ at each node $v$: the remainder has the same values at the points of $v$ (because $t_v(x_i) = 0$ there) and degree below their number. At the leaves the remainders are the values. Every level costs $O(n \log n)$ (products and divisions of total length $n$), so $O(n \log^2 n)$.
+**Interpolation.** With $M(x) = \prod (x - x_j)$, Lagrange's formula is $f = \sum_i w_i \frac{M(x)}{x - x_i}$ with $w_i = y_i / M'(x_i)$, because $\frac{M(x)}{x - x_i}$ at $x_i$ equals $\prod_{j \ne i}(x_i - x_j) = M'(x_i)$. Evaluate $M'$ at all points with the same tree, then sum up the tree: a node's polynomial is $L \cdot t_{\mathrm{right}} + R \cdot t_{\mathrm{left}}$. Also $O(n \log^2 n)$.
+*Example:* $f = 1 + 2x + 3x^2 + 4x^3$ at $5, 6, 7, 8, 9$ gives $586, 985, 1534, 2257, 3178$, and interpolating these values returns $1, 2, 3, 4, 0$.
+
+<CodeFromFile path="templates/math/fps-multipoint.cpp" mark="144-204" />
+
+**Pitfall:** interpolation needs distinct points ($M'(x_i) = 0$ for a repeated point); evaluation does not. Reducing $f$ modulo the root first is a cost measure only: $f \bmod t_v$ is right for any $f$, but without it a long $f$ is divided at every node of the first level. Nodes of at most 32 points switch to Horner's rule (cheaper than NTT products there).
+
+### Taylor Shift
+
+The coefficients of $f(x + c)$ are $b_j = \sum_{i \ge j} a_i \binom{i}{j} c^{i-j}$. Multiply by $j!$:
+
+$$
+j!\, b_j = \sum_{i \ge j} (a_i\, i!) \cdot \frac{c^{i-j}}{(i-j)!},
+$$
+
+a correlation of $u_i = a_i i!$ with $v_k = c^k / k!$; reversing $u$ makes it one convolution. $O(n \log n)$, needs $n \lt p$.
+*Example:* $1 + 2x + 3x^2 + 4x^3 + 5x^4$ shifted by $3$ is $547 + 668x + 309x^2 + 64x^3 + 5x^4$ ($547 = f(3)$).
+
+<CodeFromFile path="templates/math/fps-taylor-shift.cpp" mark="89-106" />
+
+*Uses:* (1) the rising product $P_n(x) = x(x+1)\cdots(x+n-1)$, whose coefficients are the unsigned Stirling numbers of the first kind, by doubling: $P_{2m}(x) = P_m(x)\,P_m(x + m)$, one shift and one product per level, $O(n \log n)$ (Library Checker *Stirling Number of the First Kind*); (2) "replace $x$ by $x + 1$" in probability generating functions (Codeforces 923E, see the ladder).
+**Pitfall:** without reversing $u$ the convolution computes sums over $i + k = j$ instead of $i - k = j$; without the final division by $j!$ every coefficient is scaled. Both fail the first sample.
+
+### Bostan-Mori: One Far Coefficient Of P / Q
+
+To find $[x^k] \frac{P(x)}{Q(x)}$ with $q_0 \ne 0$ and $k$ up to $10^{18}$, multiply the numerator and denominator by $Q(-x)$:
+
+$$
+\frac{P(x)}{Q(x)} = \frac{P(x)Q(-x)}{Q(x)Q(-x)} = \frac{U_0(x^2) + x\,U_1(x^2)}{V(x^2)}.
+$$
+
+The denominator $Q(x)Q(-x)$ is even, so it is $V(x^2)$. The coefficient of $x^k$ only sees the part of the numerator with the parity of $k$: $[x^k] \frac{P}{Q} = [x^{\lfloor k/2 \rfloor}] \frac{U_{k \bmod 2}}{V}$. Each round halves $k$ and keeps $\deg P \lt \deg Q = d$; after $\log_2 k$ rounds, $k = 0$ and the answer is $p_0 / q_0$. Cost: $O(d \log d \log k)$ (Bostan and Mori, 2021).
+
+<DpTableFigure state={BMF.state} caption={BMF.caption} legend={[{ mark: 'done', label: 'k = 0: answer P[0] / Q[0]' }]} lang="en" />
+
+What to notice: $k$ goes $10 \to 5 \to 2 \to 1 \to 0$; $Q$ stays of degree 2 ($1 - 3x + x^2$, then $1 - 7x + x^2$, …); the last $P$ starts with $89 = F_{11}$, the coefficient of $x^{10}$ in $1/(1 - x - x^2)$.
+
+**Linear recurrences.** For $a_i = c_1 a_{i-1} + \cdots + c_d a_{i-d}$, the generating function is $A = P/Q$ with $Q = 1 - c_1 x - \cdots - c_d x^d$ and $P = (A \cdot Q) \bmod x^d$ (computed from $a_0..a_{d-1}$): $a_k = [x^k] P/Q$. This is the $O(d \log d \log k)$ route of [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/), shorter than polynomial "$x^k \bmod$ characteristic polynomial" with fast division.
+
+<CodeFromFile path="templates/math/fps-bostan-mori.cpp" mark="94-131" />
+
+**Optimisation used in the template.** $Q(-\omega^t) = Q(\omega^{t + N/2})$ because $\omega^{N/2} = -1$, so the transform of $Q(-x)$ is the transform of $Q$ rotated by $N/2$: 4 NTTs per round instead of 6 (2.9 s instead of 4.1 s at $d = 10^5$, $k = 10^{18}$).
+**Pitfall:** for odd $k$ the odd part $U_1$ must be kept; keeping the even part always fails the Fibonacci sample. $P$ must be truncated to $d$ coefficients ($AQ$ has more), or the generating function is wrong.
+
+### Online (Relaxed) Convolution
+
+When $f_n$ depends on $\sum_{i + j = n} f_i g_j$ with $f$ itself unknown in advance (dp[t] needs earlier dp values convolved with a weight array), Newton is not available unless the relation is a nice equation. **CDQ divide and conquer** on the index range works always: solve the left half, add its contribution to the right half with one product, recurse into the right half: $O(n \log^2 n)$ ([CDQ Divide And Conquer](../../data-structures/cdq-divide-and-conquer/)). AtCoder ABC213 Ex *Stroll* (dp over vertices, weights per road length) is the standard exercise; ABC230 Ex *Bullion* combines it with the Euler transform.
+**Pitfall:** the contribution of the left half to the right half must use the left half's *final* values only; recursing into the right half before adding them gives wrong answers.
+
+### Composition And Lagrange Inversion (Reading)
+
+**Composition.** $f(g(x)) \bmod x^n$ with $g_0 = 0$: Horner's rule with truncated products costs $O(n \cdot M(n))$; Brent and Kung (1978) gave $O((n \log n)^{3/2})$ with baby-step giant-step, and Kinoshita and Li (2024) $O(n \log^2 n)$ with a Bostan-Mori-like bivariate halving. Library Checker *Composition of Formal Power Series* has $N \le 8000$, where the $O(n^2)$-ish methods pass.
+**Compositional inverse.** $g = f^{\langle -1 \rangle}$ with $f(g(x)) = x$ ($f_0 = 0$, $f_1 \ne 0$) by Newton on $\Phi(g) = f(g) - x$, or coefficient by coefficient with **Lagrange inversion**:
+
+$$
+\text{if } F(x) = x\,\varphi(F(x)) \text{ with } \varphi(0) \ne 0, \text{ then } [x^n]\, F^k = \frac{k}{n}\,[w^{n-k}]\, \varphi(w)^n \quad (1 \le k \le n).
+$$
+
+*Example:* nonempty binary trees by node count satisfy $F = x(1 + F)^2$, so $\varphi(w) = (1 + w)^2$ and $[x^n] F = \frac{1}{n}[w^{n-1}](1 + w)^{2n} = \frac{1}{n}\binom{2n}{n-1}$, the Catalan number ($n = 3$: $\frac{1}{3}\binom{6}{2} = 5$). One power of a series gives a whole column $[x^n] F^k$ or a single coefficient without computing $F$.
+*Use:* when the counting equation is "$F = x\,\varphi(F)$" (trees, lattice paths), Lagrange inversion gives the answer in $O(n \log n)$ with `fps_pow`, or in $O(n)$ when $\varphi$ is a binomial.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| first $n$ coefficients of $1/A$, $a_0 \ne 0$ | `fps_inv` (the core) |
+| a product of many factors, "connected from all", $\log$ needed | [`fps_log`](#derivative-integral-and-logarithm) ($a_0 = 1$) |
+| $e^{A}$, Bell numbers, partitions, "all from connected" | [`fps_exp`](#exponential) ($a_0 = 0$) |
+| $A^k$ for huge $k$, leading zeros | [`fps_pow`](#power); NTT values to the power $k$ for one plain polynomial |
+| $\sqrt{A}$, quadratic equations in $F$ ($F = 1 + CF^2$) | [`fps_sqrt`](#square-root) + `fps_inv` |
+| $f = qg + r$ for long polynomials | [`poly_divmod`](#polynomial-division-with-remainder) |
+| one polynomial at many points; polynomial through many points | [subproduct tree](#multipoint-evaluation-and-fast-interpolation) |
+| $f(x + c)$, rising products, Stirling rows | [`taylor_shift`](#taylor-shift) |
+| one far term of a rational series or a recurrence of order up to $10^5$ | [Bostan-Mori](#bostan-mori-one-far-coefficient-of-p--q) |
+| dp that convolves with its own earlier values | [CDQ online convolution](#online-relaxed-convolution) |
+| $f(g(x))$, inverse functions, tree equations $F = x\varphi(F)$ | [composition, Lagrange inversion](#composition-and-lagrange-inversion-reading) |
+
+## Special Cases And Optimisations
+
+- **Small $n$.** Below a few thousand coefficients, the $O(n^2)$ recurrences of the kits' brute forces are shorter, exact and fast enough; they are also the first thing to write in a contest when the limits allow it.
+- **Sparse input.** If $A$ has only $k$ nonzero coefficients, the recurrences for $1/A$, $\log A$, $e^A$ and $A^m$ cost $O(nk)$ (Library Checker has *sparse* versions of each): for $A^m$, use $A \cdot (A^m)' = m A' A^m$.
+- **Arbitrary modulus.** Every routine here only needs products and inverses of $1..n$; with an [arbitrary-modulus product](../fft-ntt/#arbitrary-modulus-and-exact-big-coefficients) (three NTT primes and Garner) they work modulo $10^9 + 7$ too, about three times slower; division by $1..n$ still needs $n \lt p$. The repo has no template for that product yet.
+- **Constant factors.** The repo's NTT computes `%` in every butterfly; a library with precomputed roots, Montgomery or Barrett reduction and radix-4 butterflies is 3–5 times faster. Newton steps can also reuse transforms: in the inverse step the first $m$ coefficients of $AB$ are known to be $1, 0, \dots, 0$, so a cyclic product of length $2m$ (the wrap-around lands only on those known places) replaces the padded product of length $4m$.
+- **Many factors.** $\prod_{i=1}^{k} A_i$ of total degree $D$: multiply in pairs by divide and conquer ($O(D \log D \log k)$), or sum logarithms and take one exponential when the factors have constant term 1.
+- **Exp by divide and conquer.** $G' = A' G$ gives $n g_n = \sum_{i=1}^{n} i a_i g_{n-i}$: an online convolution, $O(n \log^2 n)$ with CDQ, simpler than Newton and often fast enough.
+- **Evaluation at a geometric sequence** $c\,r^i$ (Chirp-Z / Bluestein) is $O(n \log n)$, faster than the subproduct tree; **shifting sample points** (values at $c, c+1, \dots$ from values at $0, 1, \dots$) is one convolution ([Lagrange Interpolation](../lagrange-interpolation/)).
+
+## Connections And History
+
+- **FFT / NTT.** Every routine here is a few NTT products ([FFT / NTT](../fft-ntt/)); the doubling is what turns "one product" into "a whole algebra" at the same $O(n \log n)$ cost.
+- **Generating functions and counting.** Whole rows of Stirling numbers, Bell numbers $e^{e^x - 1}$, partition numbers (the pentagonal series inverted), Bernoulli numbers $\frac{x}{e^x - 1}$ (one inverse; Library Checker *Bernoulli Number*), labelled connected structures (log) and unlabelled multisets (the Euler transform $\exp\sum_k F(x^k)/k$): see [Special Counting Sequences](../../combinatorics/special-counting-sequences/) for the sequences and [Counting Basics](../../combinatorics/counting-basics/) for the models.
+- **Linear recurrences.** $1/Q$ is the generating function of a recurrence with characteristic polynomial $Q$; Bostan-Mori, Kitamasa and division by the characteristic polynomial are three views of the same object ([Linear Recurrence](../linear-recurrence/), [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/)).
+- **Interpolation.** Multipoint evaluation and interpolation are the fast versions of [Lagrange Interpolation](../lagrange-interpolation/); Karatsuba gives an $O(n^{1.585})$ alternative for the products when no NTT prime fits ([Karatsuba](../karatsuba-and-fast-multiplication/)).
+- **History.** Newton iteration for the reciprocal of a power series is due to Sieveking (1972) and Kung (1974); Brent and Kung (1978) gave fast composition and reversion; the subproduct-tree evaluation goes back to Fiduccia (1972) and Moenck and Borodin (1972) ($O(n \log^2 n)$). Bostan and Mori (2021) published the halving algorithm for one coefficient of a rational series; Kinoshita and Li (2024) brought composition to $O(n \log^2 n)$. The standard textbook treatment is von zur Gathen and Gerhard, *Modern Computer Algebra*, chapters 9 (Newton iteration) and 10 (fast evaluation and interpolation).
+
+## Check Yourself
+
+1. How many doubling steps does `fps_inv` run for $n = 1$, $n = 2$, $n = 3$ and $n = 2^{18} + 1$?
+
+<Hint title="Answer">
+$0$ (the loop needs $m \lt n$), $1$, $2$ and $19$: the correct prefix goes $1, 2, 4, \dots, 2^{19}$, and the last step computes almost twice what is printed.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+for (int m = 1; m < n; m <<= 1) {
+    vector<int> f(a.begin(), a.begin() + min((int)a.size(), 2 * m));
+    vector<int> e = convolution(f, b);
+    e.resize(2 * m);
+    for (int& x : e) x = x ? MOD - x : 0;
+    e[0] = (e[0] + 2) % MOD;
+    b = convolution(b, e);
+    b.resize(m);
+}
+```
+
+<Hint title="Answer">
+`b.resize(m)` throws away the $m$ new coefficients that the step just made correct, so $B$ never grows past $b_0$ and the final `resize(n)` pads zeros. Test: $1/(1 - x)$ with $n = 2$ prints `1 0` instead of `1 1`. Cut to `2 * m`.
+</Hint>
+
+3. The doubling proof needs $B$ correct modulo $x^m$. Is the step still valid if $B$ has *extra* wrong coefficients beyond $x^{m-1}$ (no truncation)?
+
+<Hint title="Answer">
+Yes. The proof only uses $AB = 1 - E$ with $E \equiv 0 \pmod{x^m}$, which holds for any $B$ that is right modulo $x^m$, whatever its higher coefficients. Truncation is about cost, not correctness.
+</Hint>
+
+4. Why must the step use $A \bmod x^{2m}$, while $B$ only needs to be right modulo $x^m$?
+
+<Hint title="Answer">
+The new coefficients $b_m..b_{2m-1}$ depend on $a_1..a_{2m-1}$ (from the recurrence $b_i = -a_0^{-1} \sum a_j b_{i-j}$). Cutting $A$ to $m$ terms inverts a different series ([counterexample](#counterexample-a-cut-too-short)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "FPS" (and which routine) or name the better tool.
+
+   - (a) $n \le 5 \cdot 10^5$: print the first $n$ coefficients of $\frac{1}{1 - x - 2x^3}$ modulo $998244353$.
+   - (b) Multiply two polynomials of degree $10^5$ modulo $998244353$.
+   - (c) For every $s \le 10^5$, count binary trees whose node weights (from a set) sum to $s$.
+   - (d) The $10^{18}$-th Fibonacci number modulo $998244353$.
+   - (e) A sequence follows a recurrence of order $5 \cdot 10^4$, $k = 10^{18}$: print $a_k$.
+   - (f) Print $\binom{n}{k} \bmod 998244353$ for $10^5$ queries.
+
+<Hint title="Answer">
+(a) FPS: `fps_inv` (the motivating problem). (b) a trap: one product, [FFT / NTT](../fft-ntt/). (c) FPS: $F = 1 + CF^2$, `fps_sqrt` + `fps_inv` (Codeforces 438E). (d) a trap: order 2, a $2 \times 2$ [matrix power](../linear-recurrence/) (Bostan-Mori works too but is overkill). (e) FPS: [Bostan-Mori](#bostan-mori-one-far-coefficient-of-p--q). (f) a trap: [factorials and inverse factorials](../modular-arithmetic/), $O(1)$ per query.
+</Hint>
+
+6. (Going Deeper) Why can `fps_pow` reduce $k$ modulo $p$ before multiplying the logarithm, but must use the full $k$ (or $k \bmod (p - 1)$) for $c^k$?
+
+<Hint title="Answer">
+$[x^i] B^k$ is a polynomial in $k$ with denominators dividing $i!$, invertible for $i \lt p$: it depends on $k \bmod p$. The scalar $c^k$ depends on $k \bmod (p - 1)$ by Fermat. With $k = p$: $B^p \equiv 1 \pmod{x^n}$ for $b_0 = 1$, $n \lt p$, but $c^p = c$ ([Power](#power)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; Library Checker and AtCoder tiers are by feel (every Codeforces problem on this topic is rated above 1900, so the Easy and Medium tiers are Library Checker exercises of the routines).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Inv of Formal Power Series', url: 'https://judge.yosupo.jp/problem/inv_of_formal_power_series', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Log of Formal Power Series', url: 'https://judge.yosupo.jp/problem/log_of_formal_power_series', note: 'one inverse, one product, one integral (Derivative, Integral And Logarithm); solved with a kit' },
+		{ judge: 'Library Checker', name: 'Exp of Formal Power Series', url: 'https://judge.yosupo.jp/problem/exp_of_formal_power_series', note: 'Newton with one log per step (Exponential); solved with a kit' },
+		{ judge: 'Library Checker', name: 'Division of Polynomials', url: 'https://judge.yosupo.jp/problem/division_of_polynomials', note: 'reversal + inverse; empty lines for q = 0 or r = 0 (Polynomial Division With Remainder); solved with a kit' },
+		{ judge: 'Library Checker', name: 'Polynomial Taylor Shift', url: 'https://judge.yosupo.jp/problem/polynomial_taylor_shift', note: 'one convolution with factorials (Taylor Shift); solved with a kit' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Pow of Formal Power Series', url: 'https://judge.yosupo.jp/problem/pow_of_formal_power_series', note: 'leading zeros, M up to 10^18, M = 0 (Power); solved with a kit' },
+		{ judge: 'Library Checker', name: 'Sqrt of Formal Power Series', url: 'https://judge.yosupo.jp/problem/sqrt_of_formal_power_series', note: 'existence rule, modular square root of the lowest coefficient, -1 (Square Root); solved with a kit and a checker' },
+		{ judge: 'Library Checker', name: 'Multipoint Evaluation', url: 'https://judge.yosupo.jp/problem/multipoint_evaluation', note: 'subproduct tree, N, M up to 2^17 (Multipoint Evaluation And Fast Interpolation); solved with a kit' },
+		{ judge: 'Library Checker', name: 'Polynomial Interpolation', url: 'https://judge.yosupo.jp/problem/polynomial_interpolation', note: 'weights y_i / M\'(x_i) summed up the tree; solved with a kit' },
+		{ judge: 'Library Checker', name: 'Kth term of Linearly Recurrent Sequence', url: 'https://judge.yosupo.jp/problem/kth_term_of_linearly_recurrent_sequence', note: 'd up to 10^5, k up to 10^18 (Bostan-Mori); the solved note and kit are on the Berlekamp-Massey ladder' },
+		{ judge: 'Library Checker', name: 'Partition Function', url: 'https://judge.yosupo.jp/problem/partition_function', note: 'invert the pentagonal series (Exponential, examples)' },
+		{ judge: 'Library Checker', name: 'Bernoulli Number', url: 'https://judge.yosupo.jp/problem/bernoulli_number', note: 'x / (e^x − 1): one inverse of (e^x − 1) / x, then multiply by i!' },
+		{ judge: 'Library Checker', name: 'Stirling Number of the First Kind', url: 'https://judge.yosupo.jp/problem/stirling_number_of_the_first_kind', note: 'P_2m(x) = P_m(x) P_m(x + m) by Taylor shift; signs alternate for the signed numbers' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1096G - Lucky Tickets', url: 'https://codeforces.com/problemset/problem/1096/G', rating: 2400, note: 'solved in Power: D(x)^(n/2) by powering NTT values, then the sum of squares' },
+		{ judge: 'Codeforces', name: '438E - The Child and Binary Tree', url: 'https://codeforces.com/problemset/problem/438/E', rating: 3100, note: 'solved in Square Root: F = 2 / (1 + sqrt(1 − 4C))' },
+		{ judge: 'Codeforces', name: '960G - Bandit Blues', url: 'https://codeforces.com/problemset/problem/960/G', rating: 2900, note: 'a Stirling number of the first kind times a binomial; the row by Taylor shift doubling (Taylor Shift)' },
+		{ judge: 'Codeforces', name: '923E - Perpetual Subtraction', url: 'https://codeforces.com/problemset/problem/923/E', rating: 3100, note: 'shift by +1, divide coefficient i by (i + 1)^M, shift back (Taylor Shift)' },
+		{ judge: 'Codeforces', name: '755G - PolandBall and Many Other Balls', url: 'https://codeforces.com/problemset/problem/755/G', rating: 3200, note: 'closed form with sqrt(1 + 6x + x^2) and a power of a series (Square Root, Power)' },
+		{ judge: 'AtCoder', name: 'ABC213 Ex - Stroll', url: 'https://atcoder.jp/contests/abc213/tasks/abc213_h', note: 'online convolution on a graph, T up to 4·10^4 (Online (Relaxed) Convolution)' },
+		{ judge: 'AtCoder', name: 'ABC230 Ex - Bullion', url: 'https://atcoder.jp/contests/abc230/tasks/abc230_h', note: 'bags of bags: Euler transform plus online convolution or Newton (Online (Relaxed) Convolution, Exponential)' },
+	]}
+/>
+
+For *Bandit Blues*:
+
+<Hint n={1}>
+The bag of weight $N$ is picked from both sides. The $A - 1$ other bags picked from the front and the $B - 1$ from the back are the record-holders of the left and right parts; group each record with the smaller bags behind it into a cycle-like block.
+</Hint>
+
+<Hint n={2}>
+The answer is $c(N - 1, A + B - 2) \binom{A + B - 2}{A - 1}$ with $c$ the unsigned Stirling number of the first kind; one row $c(N - 1, \cdot)$ is the coefficients of $x(x+1)\cdots(x + N - 2)$, by [Taylor shift doubling](#taylor-shift). Check $N = 5$, $A = B = 2$: $c(4, 2) \binom{2}{1} = 11 \cdot 2 = 22$.
+</Hint>
+
+For *Perpetual Subtraction*:
+
+<Hint n={1}>
+With $P(x) = \sum p_i x^i$, one step maps $P$ to $\frac{1}{x - 1}\int_1^x P(t)\,dt$. Substitute $x = y + 1$: in the variable $y$, the coefficient of $y^i$ is simply divided by $i + 1$.
+</Hint>
+
+<Hint n={2}>
+Shift by $+1$, divide coefficient $i$ by $(i + 1)^M$ (with $M$ reduced modulo $p - 1$), shift by $-1$: two Taylor shifts, $O(N \log N)$.
+</Hint>
+
+For *PolandBall and Many Other Balls*:
+
+<Hint n={1}>
+Let $f_n(x)$ count the groupings of $n$ balls by number of groups: $f_n = (1 + x) f_{n-1} + x f_{n-2}$, $f_0 = 1$, $f_1 = 1 + x$. Its characteristic roots are $r_{1,2} = \frac{(1 + x) \pm \sqrt{1 + 6x + x^2}}{2}$.
+</Hint>
+
+<Hint n={2}>
+$f_n = \frac{r_1^{n+1} - r_2^{n+1}}{r_1 - r_2}$. Since $r_2 = O(x)$, $r_2^{n+1} \equiv 0 \pmod{x^{k+1}}$ when $n \ge k$; for $n \lt k$ use the recurrence. So one `fps_sqrt`, one `fps_pow` with $n + 1$ up to $10^9 + 1$ and one inverse modulo $x^{k+1}$.
+</Hint>
+
+For *Stroll*:
+
+<Hint n={1}>
+Let $d_v[t]$ be the number of walks from point 1 to $v$ of length exactly $t$. Then $d_v[t] = \sum_{\text{edges } (u, v)} \sum_{s \ge 1} p_{uv, s}\, d_u[t - s]$: each $d_v$ convolves earlier values of its neighbours.
+</Hint>
+
+<Hint n={2}>
+CDQ on $[0, T]$: after the left half is final, for every edge add the product of the left half of $d_u$ with $p_{uv}$ into the right half of $d_v$ (both directions). $O(M T \log^2 T)$.
+</Hint>
+
+For *Bullion*:
+
+<Hint n={1}>
+Let $F(x)$ count bags by weight and $G(x) = \sum x^{w_i}$. A bag is $1$ kg plus a multiset of bags and blocks: $F = x \cdot \exp\left(\sum_{k \ge 1} \frac{F(x^k) + G(x^k)}{k}\right)$ (the Euler transform).
+</Hint>
+
+<Hint n={2}>
+The terms with $k \ge 2$ only use coefficients of $F$ below the current index, so the equation can be solved online (CDQ with the exp recurrence $n g_n = \sum i a_i g_{n-i}$), or by Newton on the part with $k = 1$ after fixing the rest per doubling step.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Polynomial / FPS: contest checklist">
+
+**Key takeaways:**
+
+- Work modulo $x^n$; the inverse exists iff $a_0 \ne 0$.
+- Newton doubling: $B \leftarrow B(2 - AB)$ squares the error, so the inverse costs $O(n \log n)$, a constant number of products.
+- log, exp, pow, sqrt, division, evaluation, interpolation, shift and Bostan-Mori are all a few inverses and products ([Variant Chooser](#variant-chooser)).
+
+**Recognition cues:** "first $N$ terms of $1/f$, $\log f$, $\exp f$, $f^M$, $\sqrt f$", "modulo $998244353$, $N \le 5 \cdot 10^5$", a counting equation in $F$, "the $k$-th term with $k \le 10^{18}$ and order $10^5$".
+
+**Core to know by heart:**
+
+```cpp
+b = {inv(a[0])};
+for (m = 1; m < n; m *= 2) {
+    e = (A mod x^(2m)) * b mod x^(2m);   // A B
+    e = -e; e[0] += 2;                    // 2 - A B
+    b = b * e mod x^(2m);
+}
+```
+
+**Before submitting:**
+
+- $A \bmod x^{2m}$ in the step ([mistake 2](#common-mistakes)); $2 - AB$ (mistake 3); $b_0 = a_0^{-1}$ (mistake 4); $a_0 \ne 0$ (mistake 1);
+- pow: $k \bmod p$ in the log, full $k$ in $c^k$, $tk$ in `__int128` ([Power](#power)); sqrt: odd lowest power, non-square, any-root checker;
+- run the [edge-case checklist](#generate-tests-and-compare): $n = 1$, $n = 2^j + 1$, $a_0 \ne 1$.
+
+**Limits ↔ complexity:** $N \le 5 \cdot 10^5$ → $O(N \log N)$ routines, 1–3 s with a plain NTT; $N \le 2^{17}$ → multipoint and interpolation $O(N \log^2 N)$; $d \le 10^5$, $k \le 10^{18}$ → Bostan-Mori; $N \le 3000$ → the $O(N^2)$ recurrences.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) $\frac{1}{1 - x - x^2}$ on the board by the recurrence: the Fibonacci numbers; cost $n^2/2$.
+2. (10 min) The doubling identity $1 - AB' = (1 - AB)^2$ with $E = 2x^2 + x^3$ from the worked example.
+3. (15 min) The visualizer on the worked example, then Guided Exercise tasks 1–3.
+4. (5 min) The counterexample: cut $A$ to $m$ terms.
+5. (10 min) Students run the template on the sample, then inject mistake 3 and watch the kit fail.
+
+**Homework:** Inv and Log of Formal Power Series, Check Yourself 1–4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) log and exp: $\log A = \int A'/A$, Newton for exp; Bell numbers $e^{e^x - 1}$.
+7. (10 min) pow with leading zeros and the two reductions of $k$; sqrt and its existence rule; 438E's equation $F = 1 + CF^2$.
+8. (10 min) Division by reversal with $x^6 / (x^2 - x - 1)$; Bostan-Mori on $[x^{10}] 1/(1 - x - x^2)$ with the round table.
+9. (10 min) Subproduct tree: why $f \bmod t_v$ keeps the values; interpolation weights $y_i / M'(x_i)$.
+
+**Homework:** Exp, Pow, Division, Kth term; strong students try Lucky Tickets and The Child and Binary Tree.
+
+**Board example:** the three-step table of the worked example; students fill $AB$, $2 - AB$ and the new $B$ for $m = 2$.
+
+**Questions to ask:** "Why does the error square?" "Why is the total cost not $\log n$ times the last step?" "What does a step do if $A$ is cut too short?" "Why can $k$ be reduced modulo $p$ in the log?"
+
+**Typical mistakes:** Common Mistakes 2 and 3 (both pass $n \le 2$ with $a_0 = 1$), 4 (passes every test with $a_0 = 1$), and in pow the two reductions of $k$.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Operations on polynomials and series](https://cp-algorithms.com/algebra/polynomial.html) (Newton for the inverse, log, exp, division by reversal, multipoint evaluation and interpolation).
+- [Library Checker problems (source)](https://github.com/yosupo06/library-checker-problems) (statements, limits and samples of the kits, read 2026-12-03); [AtCoder Library: convolution](https://atcoder.github.io/ac-library/production/document_en/convolution.html).
+- J. von zur Gathen, J. Gerhard, *Modern Computer Algebra*, 3rd ed., Cambridge University Press, 2013, chapters 9 (Newton iteration) and 10 (fast multipoint evaluation and interpolation).
+- A. Bostan, R. Mori, [A Simple and Fast Algorithm for Computing the N-th Term of a Linearly Recurrent Sequence](https://arxiv.org/abs/2008.08822), SOSA 2021.
+- H. T. Kung, On computing reciprocals of power series, *Numerische Mathematik* 22 (1974); R. P. Brent, H. T. Kung, Fast algorithms for manipulating formal power series, *J. ACM* 25 (1978).
+- Y. Kinoshita, B. Li, [Power Series Composition in Near-Linear Time](https://arxiv.org/abs/2404.05177), FOCS 2024.
+- H. S. Wilf, [*generatingfunctionology*](https://www2.math.upenn.edu/~wilf/gfologyLinked2.pdf), 3rd ed. (free PDF from the author's page): the exponential formula (log/exp of counting series) and Lagrange inversion.
+- Going Deeper (Chinese): [OI Wiki: polynomial (多项式)](https://oi-wiki.org/math/poly/intro/) (Chinese).
+
+**Repo anchors:**
+
+- Templates: [fps-inv-newton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-inv-newton.cpp), [fps-log-exp-pow-sqrt.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-log-exp-pow-sqrt.cpp), [fps-division.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-division.cpp), [fps-multipoint.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-multipoint.cpp), [fps-taylor-shift.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-taylor-shift.cpp), [fps-bostan-mori.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fps-bostan-mori.cpp), each with its `.test.cpp`
+- [Polynomial / FPS ladder](../../../practice/ladders/math/polynomial-fps/) with notes for every solved problem; [Polynomial / FPS hot sheet](../../../notebook/polynomial-fps-hot-sheet/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/) (find the recurrence, then Bostan-Mori), [FWHT / Subset Convolution](../../dp/fwht-subset-convolution/) (the same algebra over subsets), and [Special Counting Sequences](../../combinatorics/special-counting-sequences/) for the sequences whose rows these routines compute.

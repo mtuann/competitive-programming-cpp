@@ -1,0 +1,653 @@
+---
+title: "Pollard-Rho"
+description: "Phân tích số nguyên 64 bit: một cổng Miller-Rabin quyết định nguyên tố hay hợp số, phép đi rho của Pollard x -> x^2 + c (mod n) gặp lại chính nó theo modulo một số nguyên tố ẩn p sau khoảng sqrt(p) bước, và gcd của hiệu với n lộ ra p. Tìm chu trình kiểu Brent với gcd gộp lô, đệ quy tới đa tập số nguyên tố đã sắp xếp, chứng minh, chi phí heuristic O(n^(1/4)), và các biến thể (Floyd, p - 1, Fermat, ước số)."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/math/modular-arithmetic
+  - topics/math/number-theory-basics
+  - topics/math/primality-testing
+related:
+  - topics/math/gcd-lcm
+  - topics/graphs/functional-graphs
+  - topics/advanced/probabilistic-analysis-tail-bounds
+  - topics/advanced/randomized-algorithms
+  - topics/math/primitive-root
+  - topics/math/bsgs-discrete-log
+  - topics/math/modular-square-root-discrete-root
+templates:
+  - templates/math/pollard-rho-factorize.cpp
+translation:
+  sourceHash: "0c918a1b80ac"
+  status: draft
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import PollardRhoViz from '~/components/viz/pollard-rho/PollardRhoViz.svelte';
+import { messages } from '~/components/viz/pollard-rho/pollard-rho';
+import { overview, exampleSteps, stepIndex, counterexample, splitNodes } from '~/components/viz/pollard-rho/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const ce = counterexample('vi');
+export const tree = splitNodes('vi');
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây tới [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), tầng Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (90 phút):* cả trang.
+
+Muốn phân tích $n \approx 10^{18}$ bằng phép chia thử, bạn phải thử tới $10^9$ ước. Rho của Pollard chỉ cần khoảng $\sqrt p$ bước với $p$ là ước nguyên tố nhỏ nhất của $n$, tức nhiều nhất khoảng $4 \cdot 10^4$: nó đi theo $x \to x^2 + c \pmod n$, và theo modulo $p$ (chưa biết) phép đi sớm lặp lại một giá trị. Lần lặp theo modulo $p$ hiện ra dưới dạng $\gcd(x - y, n) > 1$, và gcd này cho ra $p$ mà không bao giờ cần biết $p$.
+
+## Nhìn nhanh
+
+- **Dùng khi:** đề hỏi các ước nguyên tố, số ước hoặc tổng các ước, $\varphi(n)$ hay ước nguyên tố lớn nhất của các số tới $10^{18}$ (hoặc $2^{64} - 1$); "phân tích $n$"; một bước số học cần các ước nguyên tố của một $n$ hay $p - 1$ lớn ([Căn nguyên thủy](../primitive-root/) với $p \le 10^{18}$); chia thử tới $\sqrt n$ tốn $10^9$ bước cho mỗi số.
+- **Không dùng khi:**
+  - $n \le 10^{12}$ hoặc cỡ đó và có ít số: chia thử tới $\sqrt n$ chỉ $10^6$ bước, không cần lý thuyết ([Số học cơ bản](../number-theory-basics/));
+  - rất nhiều số tới $10^7$: sàng ước nguyên tố nhỏ nhất phân tích mỗi số trong $O(\log n)$ ([Số học cơ bản](../number-theory-basics/));
+  - chỉ hỏi "$n$ có nguyên tố không?": chỉ cần [Kiểm tra nguyên tố](../primality-testing/);
+  - $n$ có hơn khoảng 20 chữ số: $n^{1/4}$ bước của rho tăng quá nhanh; khi đó cần ECM hoặc sàng bậc hai, ngoài phạm vi thi ([Liên hệ và lịch sử](#liên-hệ-và-lịch-sử)).
+- **Ý tưởng chính:** nếu $p \mid n$, phép đi $x_{i+1} = x_i^2 + c \bmod n$ rút gọn theo modulo $p$ là một phép đi trên chỉ $p$ giá trị, nên nó lặp lại sau khoảng $\sqrt p$ bước (nghịch lý ngày sinh nhật). Khi $x_i \equiv x_j \pmod p$ nhưng $x_i \ne x_j$, $\gcd(|x_i - x_j|, n)$ là một ước thực sự. Thuật toán tìm chu trình của Brent bắt được lần lặp; một cổng Miller-Rabin dừng đệ quy tại các số nguyên tố.
+- **Độ phức tạp:** kỳ vọng (heuristic) $O(\sqrt p) = O(n^{1/4})$ phép nhân modulo cho mỗi lần tách, tối đa 64 lần tách; bộ nhớ $O(\log n)$ (danh sách thừa số, tối đa 64 số). Đo được 0,5–2 ms cho tích của hai số nguyên tố 9 chữ số ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [pollard-rho-factorize.cpp](#template): `is_prime(n)`, `rho_attempt(n, x0, c)`, `pollard_rho(n)`, `factorize(n)`. **Quy ước:** một số không dấu 64 bit $n$, $1 \le n < 2^{64}$; không có mảng đầu vào; kết quả là một `vector` đánh số từ 0 gồm các số nguyên tố tăng dần, tính cả bội (`factorize(1)` rỗng); GCC / Clang `__int128`.
+- **Bẫy chính:** thiếu cổng kiểm tra nguyên tố (rho không bao giờ tách được một số nguyên tố), điểm đầu và hằng số cố định mà không thử lại, `a * b % m` 64 bit ([Lỗi thường gặp](#lỗi-thường-gặp) 1–3).
+- **Học xong bạn có thể:**
+  1. chạy tay phép đi rho trên một $n$ nhỏ và chỉ ra khi nào gcd lộ ra một ước;
+  2. chứng minh vì sao một lần lặp theo modulo $p$ cho ước thực sự và vì sao vòng lặp Brent tìm được nó;
+  3. phân tích mọi $n \le 10^{18}$ bằng template và biến các số nguyên tố thành danh sách ước, $\sigma(n)$ hay $\varphi(n)$;
+  4. stress-test một hàm phân tích bằng vét cạn và bộ chấm;
+  5. (Đi sâu hơn) chọn giữa Floyd và Brent, dùng phương pháp $p - 1$ của Pollard và phương pháp Fermat, và biết điều gì nằm ngoài 64 bit.
+
+## Trước khi bắt đầu
+
+- **Tích modulo** ([Số học modulo](../modular-arithmetic/)): với $n$ trên $2^{32}$, $a \cdot b \bmod n$ cần `unsigned __int128`.
+- **gcd** ([GCD và LCM](../gcd-lcm/)): thuật toán Euclid, $O(\log n)$; `std::gcd` trong `<numeric>`.
+- **Kiểm tra nguyên tố** ([Kiểm tra nguyên tố](../primality-testing/)): Miller-Rabin tất định với mười hai cơ sở nguyên tố $2..37$ quyết định mọi $n$ 64 bit trong khoảng 11 µs.
+- **Phân tích thừa số** ([Số học cơ bản](../number-theory-basics/)): $n = \prod p_i^{e_i}$; $d(n) = \prod (e_i + 1)$, $\sigma(n) = \prod \frac{p_i^{e_i+1} - 1}{p_i - 1}$.
+- **Chu trình trong đồ thị hàm** ([Đồ thị hàm](../../graphs/functional-graphs/#hình-chữ-rho)): lặp một hàm từ một điểm đầu sẽ vào chu trình sau một phần đuôi; hình vẽ là chữ ρ.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Tính $\gcd(531, 3599)$ bằng thuật toán Euclid.
+2. Vì sao $a \cdot b \bmod n$ có thể sai trong `unsigned long long` khi $n = 10^{18}$?
+3. Lặp $x \to x^2 + 1 \bmod 7$ từ $x_0 = 2$. Sau bao nhiêu bước thì một giá trị lặp lại?
+
+<Hint title="Đáp án">
+1. $3599 = 6 \cdot 531 + 413$, $531 = 413 + 118$, $413 = 3 \cdot 118 + 59$, $118 = 2 \cdot 59$: gcd là $59$.
+2. $a, b < 10^{18}$ khiến $a \cdot b$ lên tới $10^{36}$, vượt xa $2^{64} \approx 1{,}8 \cdot 10^{19}$; tích bị tràn vòng ([Số học modulo](../modular-arithmetic/)).
+3. $2, 5, 26 \bmod 7 = 5$: $x_2 = x_1 = 5$, lặp sau 2 bước (đuôi 1, chu trình độ dài 1). Đọc lại [Đồ thị hàm](../../graphs/functional-graphs/) nếu phần đuôi và chu trình còn chưa rõ.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| factorisation | phân tích thừa số nguyên tố | đa tập các số nguyên tố có tích bằng $n$ (duy nhất theo định lý cơ bản của số học) |
+| proper divisor (nontrivial factor) | ước thực sự (ước không tầm thường) | một ước $d$ với $1 < d < n$ |
+| rho walk | phép đi rho | $x_0$, $x_{i+1} = f(x_i)$ với $f(x) = x^2 + c \bmod n$; theo modulo mọi $p \mid n$ nó là một phần đuôi rồi một chu trình (hình ρ) |
+| tail length / cycle length | độ dài đuôi $\mu$ / độ dài chu trình $\lambda$ | giá trị lặp đầu tiên là $x_\mu = x_{\mu + \lambda}$ |
+| cycle finding | tìm chu trình | phát hiện lần lặp với bộ nhớ $O(1)$: rùa và thỏ của Floyd, hoặc bước nhảy lũy thừa của 2 của Brent |
+| birthday paradox | nghịch lý ngày sinh nhật | trong khoảng $\sqrt{\pi m / 2}$ giá trị ngẫu nhiên lấy từ $m$ khả năng, kỳ vọng có hai giá trị bằng nhau |
+| primality gate | cổng kiểm tra nguyên tố | phép thử Miller-Rabin dừng đệ quy tại các số nguyên tố |
+
+## Bài toán mở đầu: Factorize
+
+> $Q$ truy vấn; mỗi truy vấn cho một số nguyên $a$. In số $k$ các thừa số nguyên tố của nó và các thừa số theo thứ tự **tăng dần** (tính cả bội).
+> Giới hạn: $1 \le Q \le 100$, $1 \le a \le 10^{18}$. Giới hạn thời gian 10 giây.
+
+Đây là bài [Factorize](https://judge.yosupo.jp/problem/factorize) của Library Checker. **Đầu vào:** $Q$, rồi mỗi dòng một $a$. **Đầu ra:** mỗi truy vấn một dòng `k x_0 x_1 ... x_{k-1}`.
+
+| Đầu vào mẫu | Đầu ra mẫu |
+| --- | --- |
+| `10`<br />`1`<br />`2`<br />`3`<br />`4`<br />`5`<br />`6`<br />`7`<br />`8`<br />`9`<br />`10` | `0`<br />`1 2`<br />`1 3`<br />`2 2 2`<br />`1 5`<br />`2 2 3`<br />`1 7`<br />`3 2 2 2`<br />`2 3 3`<br />`2 2 5` |
+
+Làm tay: $1$ không có ước nguyên tố nào nên dòng là `0`; $8 = 2 \cdot 2 \cdot 2$ cho `3 2 2 2`; $10 = 2 \cdot 5$ cho `2 2 5`. Test thật có những số như $999381247093216751 = 999665081 \cdot 999716071$, tích của hai số nguyên tố gần $10^9$: phép chia thử phải tới $10^9$ mới gặp được một trong hai ước.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$n$ là số cần phân tích, $p$ là ước nguyên tố nhỏ nhất của nó (chưa biết). $f(x) = x^2 + c \bmod n$ với hằng số $c$, phép đi là $x_0, x_1 = f(x_0), x_2 = f(x_1), \dots$. "$x \equiv y \pmod p$" nghĩa là $p \mid x - y$.
+
+### Vét cạn
+
+Phép chia thử thử $d = 2, 3, \dots$ khi $d^2 \le n$ và chia hết mọi $d$ là ước của $n$. Nó chính xác và đơn giản, nhưng với $n = p \cdot q$, $p, q \approx 10^9$ nó chạy $10^9$ phép chia cho mỗi số (đo được 0,27 s khi chỉ thử $d$ lẻ); 100 số như vậy mất khoảng 27 s.
+
+### Nhận xét: lặp theo modulo p làm lộ p
+
+Lấy dư theo $p$ giao hoán với $f$: $(x^2 + c \bmod n) \bmod p = ((x \bmod p)^2 + c) \bmod p$ vì $p \mid n$. Vậy dãy $x_i \bmod p$ tự nó là một phép đi $x \to x^2 + c$ trên chỉ $p$ giá trị, và nó phải lặp lại: sau phần đuôi $\mu_p$ bước nó vào một chu trình độ dài $\lambda_p$. Với một $f$ trông như ngẫu nhiên, điều đó xảy ra sau khoảng $\sqrt{\pi p / 2}$ bước (nghịch lý ngày sinh nhật), sớm hơn nhiều so với lần lặp theo modulo $n$.
+
+Ta không nhìn thấy $x_i \bmod p$, nhưng thấy được hệ quả của nó: nếu $x_i \equiv x_j \pmod p$ thì $p$ chia hết $x_i - x_j$ và $n$, nên $\gcd(|x_i - x_j|, n) \ge p > 1$. Nếu thêm $x_i \ne x_j$ (không lặp theo modulo $n$), gcd là một **ước thực sự** của $n$. Để tìm một cặp $(i, j)$ mà không lưu cả phép đi, vòng lặp tìm chu trình so sánh một giá trị được giữ $x$ (con rùa) với một giá trị di chuyển $y$ (con thỏ).
+
+<DpTableFigure state={ov} caption="Phép đi x → x² + 1 từ x₀ = 2 với n = 3599 = 59 · 61. Theo modulo 59 (hàng thứ hai) nó vào chu trình 16, 21, 29 tại i = 6; theo modulo 3599 các giá trị tại i = 6 và i = 12 khác nhau, nhưng hiệu 1255 − 724 = 531 là bội của 59." legend={[{ mark: 'visited', label: 'phần đuôi theo modulo 59' }, { mark: 'candidate', label: 'chu trình theo modulo 59' }, { mark: 'done', label: 'x₆ ≡ x₁₂ (mod 59)' }, { mark: 'active', label: 'các giá trị thuật toán nhìn thấy' }]} lang="vi" />
+
+Điều cần để ý: theo modulo $59$ phần đuôi có 6 giá trị và chu trình có 3; theo modulo $61$ (hàng thứ ba) đuôi là 3 và chu trình là 10; theo modulo $3599$ phép đi chỉ lặp sau $6 + 30$ bước. gcd làm việc với cái ngắn nhất, chính là của số nguyên tố ẩn.
+
+Vậy toàn bộ thuật toán là: nếu $n$ nguyên tố ([Miller-Rabin](../primality-testing/)) thì dừng; ngược lại chạy các phép đi rho tới khi một lần cho ước thực sự $d$, rồi đệ quy trên $d$ và $n / d$.
+
+### Chạy được tới đâu
+
+**Số bước của một lần tách.** Theo heuristic, $x_i \bmod p$ hành xử như một dãy ngẫu nhiên trên $p$ giá trị: độ dài đuôi và độ dài chu trình kỳ vọng đều khoảng $\sqrt{\pi p / 8} \approx 0{,}63\sqrt p$, nên lần lặp đầu tiên đến sau khoảng $\sqrt{\pi p / 2} \approx 1{,}25 \sqrt p$ bước. Với $p \le \sqrt n \le 10^9$ là khoảng $4 \cdot 10^4$ bước; vòng lặp Brent chỉ tốn thêm một hằng số nhỏ ([Vì sao đúng](#vòng-lặp-brent-tìm-được-lần-lặp)). Mỗi bước tốn hai phép nhân modulo 128 bit (một cho $f$, một cho tích gộp lô) và cứ 128 bước một lần gcd.
+
+**Số lần tách.** $n < 2^{64}$ có tối đa 64 thừa số nguyên tố, nên tối đa 63 lần tách, và mỗi lần tách làm việc trên một số nhỏ hơn; với tích của hai số nguyên tố lớn chỉ có một lần tách.
+
+| Bài toán mở đầu ($Q = 100$, $a \le 10^{18}$) | Công việc mỗi số | Kịp 10 giây? |
+| --- | --- | --- |
+| chia thử tới $\sqrt a$ | tới $10^9$ phép chia (đo 0,27 s) | không: khoảng 27 s cho 100 số nửa nguyên tố |
+| rho với Floyd, gcd mỗi bước | khoảng $4 \cdot 10^4$ bước, mỗi bước 3 phép nhân + 1 gcd | có: đo 0,13–0,31 s cho 100 số nửa nguyên tố |
+| rho với Brent và gcd gộp lô (template) | khoảng $4 \cdot 10^4$ bước, mỗi bước 2 phép nhân | có: đo 0,05–0,19 s |
+
+**Bộ nhớ.** $O(\log n)$: danh sách thừa số (tối đa 64 số, 512 byte) và đệ quy sâu tối đa 64; không có gì tăng theo $\sqrt p$.
+
+## Ví dụ minh họa từng bước
+
+Phân tích $n = 3599$ bằng một lời gọi `rho_attempt(3599, 2, 1)`: điểm đầu $x_0 = 2$, hằng số $c = 1$. Con rùa $x$ đợi ở $x_0, x_2, x_6, \dots$; con thỏ $y$ nhảy $r$ bước, rồi đi thêm $r$ bước trong khi mỗi $|x - y|$ được nhân vào $q$; cuối lô vòng lặp lấy $\gcd(q, n)$. Cột cuối là $y \bmod 59$, thứ thuật toán không bao giờ thấy. Mỗi hình là một bước của [trình minh họa](#bài-tập-có-hướng-dẫn).
+
+### Bước 1: vòng r = 1
+
+<DpTableFigure steps={steps} at={ix.round1} messages={messages} lang="vi" />
+
+Điều cần để ý: rùa ở $x_0 = 2$, thỏ nhảy tới $x_1$ và so sánh tại $x_2 = 26$; $\gcd(24, 3599) = 1$, nên chưa có ước và $r$ nhân đôi.
+
+### Bước 2: vòng r = 2
+
+<DpTableFigure steps={steps} at={ix.round2} messages={messages} lang="vi" />
+
+Điều cần để ý: rùa chuyển tới $x_2 = 26$ (chỗ thỏ vừa đứng), thỏ nhảy tới $x_4$ và so sánh $x_5, x_6$; tích $q = 869$ vẫn có $\gcd$ bằng 1 với $n$. Theo modulo 59, tại vị trí của rùa phép đi chưa vào chu trình.
+
+### Bước 3: lần lặp ẩn tại x₁₂
+
+<DpTableFigure steps={steps} at={ix.hit} messages={messages} lang="vi" />
+
+Điều cần để ý: rùa đợi ở $x_6 = 724 \equiv 16 \pmod{59}$, bên trong chu trình theo modulo 59, và thỏ tới $x_{12} = 1255 \equiv 16$. Hiệu $531 = 9 \cdot 59$ được nhân vào tích, $q = 3481 = 59^2$, nhưng gcd chưa được tính cho tới cuối lô.
+
+### Bước 4: gcd lộ ra 59
+
+<DpTableFigure steps={steps} at={ix.found} messages={messages} lang="vi" />
+
+Điều cần để ý: thêm hai thừa số $1539$ và $2668$ được nhân vào, và $q = 1239 = 21 \cdot 59$ vẫn mang $59$: một bội của $p$ vẫn là bội. $\gcd(1239, 3599) = 59$ và $3599 = 59 \cdot 61$.
+
+### Bước 5: đệ quy tới các số nguyên tố
+
+`factorize` gửi cả hai phần đi tiếp: $59$ và $61$ qua cổng kiểm tra nguyên tố và thành lá; danh sách đã sắp là `59 61`. Một lần chạy lớn hơn, với các lần thử tất định $x_0 = 2$, $c = 1, 2, \dots$ thay vì ngẫu nhiên:
+
+<TreeView nodes={tree} directed="down" minScale={0.7} caption="factorize(115902196): số chẵn cho 2 ngay; mỗi hợp số lẻ được tách bằng một lần thử rho; các lá qua phép kiểm tra nguyên tố." />
+<Legend lang="vi" items={[{ mark: 'visited', label: 'hợp số: được tách' }, { mark: 'done', label: 'số nguyên tố: một lá' }]} />
+
+Điều cần để ý: rho trả về *một* ước thực sự nào đó, không nhất thiết là nhỏ nhất ($28975549$ tách thành $97 \cdot 298717$, và $298717$ sau đó thành $4897 \cdot 61$); đa tập các lá là phân tích, và `sort` đưa nó về thứ tự: `2 2 59 61 83 97`.
+
+## Bài tập có hướng dẫn
+
+Trình minh họa mở trên $n = 3599$, $x_0 = 2$, $c = 1$. Mỗi bước tô sáng dòng template đang chạy; ô tím là các bước mà cột ẩn cho thấy $y \equiv x \pmod p$. Hãy dự đoán trước khi bấm.
+
+1. Với $n = 3599$, trước khi vòng $r = 4$ bắt đầu: rùa đợi ở chỉ số nào, và ở hàng nào $y \equiv x \pmod{59}$ lần đầu xảy ra?
+2. Nhập `8051 2 1` ($8051 = 83 \cdot 97$). Sau bao nhiêu vòng thì gcd lớn hơn 1, và ước nào xuất hiện?
+3. Nhập `1517 2 1` ($1517 = 37 \cdot 41$). Hàng của $x_{13}$ có gì đặc biệt, và bước chạy lại làm gì?
+4. Nhập `3599 2 3597`. Điều gì xảy ra với $c = n - 2$, tức $f(x) = x^2 - 2$, từ $x_0 = 2$?
+5. Nhập `25 2 1`, rồi `25 2 2`. Rho có tách được bình phương của một số nguyên tố không?
+
+<PollardRhoViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Rùa đợi ở $x_6 = 724$ (vị trí của thỏ sau vòng 2). Theo modulo 59 chu trình là $16, 21, 29$ độ dài 3 bắt đầu tại $x_6$, nên $x_9 \equiv x_6$ nữa, nhưng $x_9$ bị đi qua trong lúc nhảy (không so sánh); chỉ số đầu tiên được so sánh có cùng số dư là $x_{12}$.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Hai vòng. Vòng 1 so sánh $x_2 = 26$ với $x_0 = 2$; vòng 2 so sánh $x_5 = 2839$ và $x_6 = 871$ với $x_2 = 26$. $2839 - 26 = 2813 = 29 \cdot 97$: theo modulo 97 phép đi là $2, 5, 26, 95, 5, 26, \dots$ (đuôi 1, chu trình 3), nên $x_5 \equiv x_2$. Lô kết thúc với $q = 6305$ và $\gcd(6305, 8051) = 97$.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+$x_{13} = 862 = x_6$: phép đi lặp **theo modulo $n$**, nên $|x - y| = 0$ và $q$ thành $0$. Lô kết thúc với $\gcd(0, 1517) = 1517 = n$. Bước chạy lại đi lại lô đó từ đầu từng bước một và dừng ở $x_{11} = 196$: $\gcd(666, 1517) = 37$.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+$2^2 - 2 = 2$: phép đi kẹt ở $2$, mọi hiệu bằng $0$, và lần thử kết thúc với $\gcd = n$, tức thất bại. Đó là lý do `pollard_rho` rút $x_0$ và $c$ ngẫu nhiên mới sau một lần thất bại ([lỗi 2](#lỗi-thường-gặp)).
+</Hint>
+
+<Hint title="Kiểm tra 5">
+Với $c = 1$ phép đi là $2, 5, 1, 2, \dots$ theo chính modulo $25$: nó lặp theo modulo $25$ đúng lúc lặp theo modulo $5$, nên lần thử thất bại (gcd $= n$ sau bước chạy lại). Với $c = 2$ nó là $2, 6, 13, 21, 18, 1, 3, \dots$ theo modulo 25 và $2, 1, 3, 1, \dots$ theo modulo 5: gcd là $5$. Bình phương vẫn tách được miễn là có một lần thử lặp theo modulo $p$ trước modulo $p^2$; việc thử lại ngẫu nhiên làm điều đó xảy ra.
+</Hint>
+
+## Vì sao đúng
+
+### Lặp theo modulo p cho một ước thực sự
+
+**Bổ đề 1.** Cho $p$ là một ước nguyên tố của $n$. Nếu $x_i \equiv x_j \pmod p$ và $x_i \ne x_j$ (là số dư theo modulo $n$), thì $d = \gcd(|x_i - x_j|, n)$ thỏa $1 < d < n$.
+
+*Chứng minh.* $p$ chia hết cả $x_i - x_j$ và $n$, nên $p \mid d$ và $d > 1$. Vì $0 < |x_i - x_j| < n$ nên $d \le |x_i - x_j| < n$.
+
+**Bổ đề 2.** Với mọi $p \mid n$, $x_{i+1} \bmod p = ((x_i \bmod p)^2 + c) \bmod p$. Do đó các số dư $x_i \bmod p$ tạo thành phép đi của một hàm cố định trên $p$ giá trị: nó tuần hoàn từ một lúc nào đó, với đuôi $\mu_p$ và chu trình $\lambda_p$, và $x_i \equiv x_j \pmod p$ mỗi khi $i, j \ge \mu_p$ và $\lambda_p \mid j - i$.
+
+*Chứng minh.* $x_{i+1} = x_i^2 + c - kn$ với một số nguyên $k$, và $p \mid kn$. Một hàm trên tập hữu hạn, khi lặp, phải trở lại một giá trị đã gặp; từ lần trở lại đầu tiên nó lặp với chu kỳ của chu trình.
+
+### Vòng lặp Brent tìm được lần lặp
+
+Ở vòng $r$ ($r = 1, 2, 4, \dots$) rùa ngồi tại chỉ số $s_r = 2r - 2$ (các chỉ số $0, 2, 6, 14, \dots$: mỗi vòng nó chuyển tới chỗ thỏ vừa dừng), và thỏ được so sánh tại các chỉ số $s_r + r + 1, \dots, s_r + 2r$, tức ở các khoảng cách $r + 1, \dots, 2r$ tính từ rùa.
+
+**Bổ đề 3.** Đặt $m = \max(\mu_p, \lambda_p)$. Vòng đầu tiên có $r \ge \lambda_p$ và $s_r \ge \mu_p$ so sánh một cặp có $x \equiv y \pmod p$, và tới cuối vòng đó phép đi đã đi ít hơn $8m + 6$ bước.
+
+*Chứng minh.* Ở vòng đó rùa đã ở trong chu trình ($s_r \ge \mu_p$), và các khoảng cách $r + 1, \dots, 2r$ là $r \ge \lambda_p$ số nguyên liên tiếp, nên một trong số đó là bội của $\lambda_p$; theo Bổ đề 2 cặp đó đồng dư theo modulo $p$. Vì $s_r = 2r - 2$, cả hai điều kiện đúng khi $r \ge \max(\lambda_p, \mu_p/2 + 1)$, đại lượng này không quá $m + 1$; lũy thừa của 2 đầu tiên lớn như vậy nhỏ hơn $2m + 2$, và tới cuối vòng đó phép đi đã đi $s_r + 2r = 4r - 2 < 8m + 6$ bước.
+
+Cặp đó có thỏa thêm $x \ne y$ theo modulo $n$ hay không là phần may rủi: nếu phép đi theo modulo mọi ước nguyên tố cùng lặp tại một cặp, lần thử thất bại (Bổ đề 4 dưới đây bắt được) và hàm gọi thử lại với $x_0, c$ mới.
+
+### Gộp lô vẫn giữ được ước
+
+**Bổ đề 4.** Gọi $q$ là tích các hiệu của một lô (và của các lô trước có gcd bằng 1), theo modulo $n$. Nếu một hiệu chia hết cho $p$ thì $p \mid \gcd(q, n)$. Nếu $\gcd(q, n) = n$, chạy lại lô từng bước trả về $\gcd(|x - y|, n) > 1$ đầu tiên của lô đó, và giá trị này chỉ bằng $n$ khi hiệu đó bằng $0$ theo modulo $n$.
+
+*Chứng minh.* Lấy dư theo $n$ giữ nguyên tính chia hết cho $p \mid n$, và một tích có một thừa số chia hết cho $p$ thì chia hết cho $p$. Với bước chạy lại: $\gcd(q, n) = n > 1$ trong khi mọi lô trước có gcd bằng $1$, nên một hiệu nào đó của lô cuối có chung một ước nguyên tố với $n$; bước chạy lại dừng ở hiệu đầu tiên như thế và trả về gcd của nó.
+
+**`factorize` dừng.** Mỗi lần thử thành công trả về $1 < d < n$, nên cả hai phần nhỏ hơn $n$ và có tích bằng $n$: cây đệ quy có tối đa 64 lá, mọi lá đều nguyên tố (nhờ cổng), và đa tập các lá là phân tích. Chỉ có số lần thử là ngẫu nhiên.
+
+**Chi phí.** Tính đúng không bao giờ phụ thuộc vào ngẫu nhiên; thời gian chạy thì có. Nếu $x \mapsto x^2 + c$ hành xử như một hàm ngẫu nhiên theo modulo $p$ thì $\mathbb E[\mu_p + \lambda_p] \approx \sqrt{\pi p / 2}$, và theo Bổ đề 3 một lần thử tốn $O(\sqrt p)$ bước. Mô hình hàm ngẫu nhiên này là một heuristic: nó chưa được chứng minh cho $x^2 + c$. Bach (1991) chứng minh rằng với $c$ và $x_0$ ngẫu nhiên và mỗi $k$ cố định, xác suất tìm được $p$ trong $k$ bước ít nhất là $\binom{k}{2}/p - O(p^{-3/2})$: hành vi ngày sinh nhật đúng cho các bước đầu, nhưng chưa có chứng minh nào tới được $k \approx \sqrt p$. Trong thực tế heuristic này rất chính xác.
+
+### Phản ví dụ: bỏ cổng kiểm tra nguyên tố
+
+Thiếu cổng, `factorize` gọi rho trên số nguyên tố. Với $n$ nguyên tố, ước duy nhất là $1$ và $n$: không lần thử nào thành công được.
+
+<DpTableFigure state={ce} caption="rho_attempt(59, 2, 1): 59 nguyên tố. Phép đi lặp theo chính modulo 59 (x₆ = x₁₂ = 16), q thành 0, gcd của lô là 59 = n, và bước chạy lại kết thúc với gcd = n: thất bại." lang="vi" />
+
+Điều cần để ý: theo modulo một số nguyên tố $n$, "lặp theo modulo $p$" và "lặp theo modulo $n$" là cùng một sự kiện, nên điều kiện $x_i \ne x_j$ của Bổ đề 1 không bao giờ đúng; `pollard_rho` sẽ thử lại mãi mãi ([lỗi 1](#lỗi-thường-gặp)).
+
+## Cài đặt
+
+```text
+factorize(n):
+    if n == 1: return {}
+    if is_prime(n): return {n}
+    repeat: d = rho_attempt(n, random x0, random c) until d != n
+    return sorted(factorize(d) + factorize(n / d))
+
+rho_attempt(n, x0, c):            // Brent
+    y = x0, q = 1, g = 1, r = 1
+    while g == 1:
+        x = y; advance y by r steps
+        compare y with x for r more steps, in batches: q *= |x - y|; g = gcd(q, n)
+        r *= 2
+    if g == n: replay the last batch step by step
+    return g
+```
+
+### Template
+
+<CodeFromFile path="templates/math/pollard-rho-factorize.cpp" mark="28-30,44-65,70-92,97-103,105-121" />
+
+- **Dòng 28–30** nhân qua `unsigned __int128`; `pow_mod` (dòng 32–41) là lũy thừa nhanh dựa trên đó.
+- **Dòng 44–65** là phép thử Miller-Rabin tất định của [Kiểm tra nguyên tố](../primality-testing/#template) (mười hai cơ sở nguyên tố, đúng với mọi $n$ 64 bit); ở đây nó là cổng.
+- **Dòng 70–92** là một lần thử rho. Dòng 71 tính $f$ trong 128 bit, nên $v^2 + c$ không thể tràn với mọi $n < 2^{64}$. Dòng 74 đặt rùa, dòng 75 là bước nhảy của thỏ, dòng 76–83 là các phép so sánh gộp lô (tối đa `BATCH` = 128 tích cho mỗi gcd, và `min` bên trong giữ lô cuối của một vòng ngắn lại); dòng 85–90 chạy lại lô cuối khi gcd của nó bằng $n$. Kết quả là một ước thực sự hoặc $n$ (thất bại).
+- **Dòng 97–103** xử lý ngay $n$ chẵn và thử lại với $x_0 \in [0, n)$ và $c \in [1, n)$ ngẫu nhiên mới cho tới khi một lần thử thành công. Bộ sinh được khởi tạo từ đồng hồ: một hạt giống cố định có thể bị tấn công bằng test chuẩn bị sẵn.
+- **Dòng 105–121** đệ quy tới các số nguyên tố (cổng trước tiên) và sắp xếp đa tập.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/math/pollard-rho/factorize.cpp" mark="115-127" />
+
+Ghi chú cài đặt:
+
+- Các hàm là của template, giữ nguyên; `main` đọc mỗi $a$ dưới dạng `unsigned long long` rồi in số lượng và các số nguyên tố đã sắp xếp. $a = 1$ in `0`.
+- `scanf` / `printf` là đủ: 100 dòng đầu ra.
+- Không cần bộ nhớ đệm: truy vấn chậm nhất (hai số nguyên tố 9 chữ số) mất khoảng 2 ms.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một đầu vào nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Thiếu cổng kiểm tra nguyên tố.**
+
+```cpp
+void factor_rec(u64 n, vector<u64>& out) {
+    if (n == 1) return;
+    u64 d = pollard_rho(n);   // SAI: n có thể nguyên tố
+    ...
+```
+
+Test: $a = 2$ (`pollard_rho(2)` trả về $2$, và `factor_rec(2)` đệ quy mãi) hoặc $a = 3$ (mọi lần thử trả về $n$: [phản ví dụ](#phản-ví-dụ-bỏ-cổng-kiểm-tra-nguyên-tố)). Bộ test bị sập hoặc quá thời gian ngay ở trường hợp biên 1.
+
+**2. Điểm đầu và hằng số cố định, không thử lại.**
+
+```cpp
+u64 d = rho_attempt(n, 1, 0);   // SAI: f(x) = x^2 từ x0 = 1 không bao giờ di chuyển
+```
+
+Với $c = 0$ và $x_0 \in \{0, 1\}$, hoặc $c = n - 2$ và $x_0 = 2$, phép đi kẹt ở một điểm bất động và mọi lần thử thất bại; các lựa chọn cố định khác thất bại trên những $n$ cụ thể. Test: $a = 9$ (trường hợp biên 1). Library Checker còn có một test khiến lời giải dùng hạt giống ngẫu nhiên cố định bị quá thời gian: hãy rút $x_0$ và $c$ ngẫu nhiên và khởi tạo từ đồng hồ.
+
+**3. Tích 64 bit.**
+
+```cpp
+u64 mul_mod(u64 a, u64 b, u64 m) { return a * b % m; }              // SAI khi m > 2^32
+auto f = [&](u64 v) { return (mul_mod(v, v, n) + c) % n; };          // SAI khi n > 2^63
+```
+
+Dòng đầu tràn ngay khi $m > 2^{32}$: phép đi không còn là một hàm theo modulo $p$ và gcd không bao giờ lộ ra ước (quá thời gian ở các trường hợp biên 4, 5 và 8, ví dụ $a = 1000003^2$). Dòng thứ hai tràn ở `+ c` khi $n > 2^{63}$; chỉ test của template (tới $2^{64} - 1$) thấy được.
+
+**4. Quên sắp xếp.**
+
+Rho trả về *một* ước nào đó, nên các lá ra theo thứ tự ngẫu nhiên. Test: $a = 12$ có thể in `3 3 2 2`; trình chấm muốn `3 2 2 3`. Trường hợp biên 3 (mọi $a \le 100$) bắt được.
+
+**5. Quá ít cơ sở Miller-Rabin.**
+
+```cpp
+for (u64 a : {2}) ...   // SAI: 2047 = 23 * 89 qua được cơ sở 2
+```
+
+Test: $a = 2047$ (trường hợp biên 5) bị in thành một "số nguyên tố". Hãy dùng mười hai cơ sở ([Kiểm tra nguyên tố](../primality-testing/#phản-ví-dụ-quá-ít-cơ-sở)).
+
+**6. Trả về $d = n$ như một ước.**
+
+Một hàm phân tích in $d$ mà không đệ quy, hoặc dùng riêng `pollard_rho` ("in một ước của $n$"), phải kiểm tra $1 < d < n$: một lần thử thất bại trả về $n$. Trong template phép kiểm tra nằm ở dòng 101; `factor_rec` vẫn sống được khi thiếu nó (nó đệ quy lại trên $n$), nhưng hàm gọi nào tin kết quả sẽ in chính $n$. Test: `rho_attempt(1517, 2, 1)` đi qua bước chạy lại; `rho_attempt(59, 2, 1)` trả về $59$.
+
+## Sinh test và so sánh
+
+Một hàm phân tích hỏng trên những dạng cụ thể: số nguyên tố, bình phương số nguyên tố, số giả nguyên tố, số trên $2^{32}$ hoặc $2^{63}$, và tích của hai số nguyên tố lớn (chậm nhất). Quy trình chung (cấu trúc bộ test, ba chế độ sinh, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) ở trang [Quy trình stress test](../../../notebook/stress-testing-workflow/). Phần này chỉ giữ điều riêng của trang.
+
+| Bài | Vét cạn | Trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Factorize (mở đầu) | chia thử mọi $d$ với $d^2 \le m$ (chính xác; nhanh khi ước nguyên tố lớn nhất dưới khoảng $10^{14}$) | 10 |
+| template | chia thử với mọi $n \le 30000$ và $n \le 10^{12}$ ngẫu nhiên; các phân tích đã biết dựng từ số nguyên tố ngẫu nhiên tới $2^{64} - 1$ | trong `.test.cpp` |
+
+<CodeFromFile path="solutions/math/pollard-rho/factorize.gen.cpp" mark="9-21" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên. Đầu vào nhỏ có tới 6 số tới $10^{12}$ (ngẫu nhiên, tích hai số nguyên tố dưới $10^6$, lũy thừa số nguyên tố). Đầu vào lớn có 100 số tới $10^{18}$ theo năm dạng: ngẫu nhiên, tích hai số nguyên tố trong $[10^8, 10^9]$ (chậm nhất với rho), số nguyên tố gần $10^{18}$ và bình phương số nguyên tố gần $10^9$, lũy thừa số nguyên tố và tích của nhiều số nguyên tố nhỏ, và $p(2p - 1)$, $p(4p - 3)$ (dạng của số giả nguyên tố mạnh).
+Phân tích là duy nhất, nên bộ chấm so với vét cạn khi vét cạn có đáp án; ở test lớn nó kiểm tra từng dòng riêng: tăng dần, mọi thừa số nguyên tố (Miller-Rabin riêng của nó), tích bằng $a$ trong 128 bit. File mẫu thứ hai chứa các số đặc biệt của Library Checker ($4033$, $4681$, $65537^2$, $999381247093216751$, $10^{18}$, $2^{59}$, một số nguyên tố gần $10^{18}$ và $999999929 \cdot 999999937$) cùng phân tích đã biết.
+
+<CodeFromFile path="solutions/math/pollard-rho/factorize.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh factorize 500` trong `solutions/math/pollard-rho` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/math/pollard-rho-factorize.cpp templates/math/pollard-rho-factorize.test.cpp solutions/math/pollard-rho --max 3` từ thư mục gốc repo (0,19 s cho test lớn chậm nhất).
+
+**Bộ test đã bắt được gì.** Với lỗi cố ý chèn vào lời giải: thiếu cổng kiểm tra nguyên tố ([lỗi 1](#lỗi-thường-gặp)) bị sập hoặc quá thời gian ở trường hợp biên 1 và 3–10; `a * b % m` 64 bit ([lỗi 3](#lỗi-thường-gặp)) quá thời gian ở trường hợp biên 4, 5 và 8; thiếu `sort` ([lỗi 4](#lỗi-thường-gặp)) sai ở trường hợp biên 3, 5, 6, 7 và 9; $x_0 = 1$, $c = 0$ cố định ([lỗi 2](#lỗi-thường-gặp)) sai ở mọi trường hợp biên từ 1; Miller-Rabin chỉ với cơ sở 2 ([lỗi 5](#lỗi-thường-gặp)) sai ở trường hợp biên 5 ($2047$). Trong template, chỉ cơ sở 2 bị bắt bởi phép so `is_prime` với chia thử, thiếu sort bởi assert của ví dụ minh họa, và cả hai lỗi tràn 64 bit ($a \cdot b$, và $v^2 + c$ trên $2^{63}$) bởi quá thời gian trên $2^{64} - 1$.
+
+**Khi một test phân tích sai,** hãy in, với $a$ bị sai, các lá theo thứ tự tìm thấy và mỗi lá có qua `is_prime` không; rồi tích các lá. Một lá là hợp số chỉ về cổng; tích khác $a$ chỉ về tràn số; treo máy chỉ về thiếu thử lại hoặc thiếu cổng.
+
+**Danh sách trường hợp biên khi phân tích thừa số:**
+
+- $a = 1$ (dòng ra `0`), $a = 2$, $a = 4$, các số nguyên tố nhỏ;
+- số nguyên tố tới $10^{18}$; bình phương và lập phương số nguyên tố ($65537^2$, $999983^3$);
+- số Carmichael và số giả nguyên tố mạnh ($561$, $2047$, $3215031751$);
+- lũy thừa của 2 và của số nguyên tố nhỏ ($2^{59}$); tích nhiều số nguyên tố nhỏ ($2 \cdot 3 \cdots 47$);
+- một phần nhỏ nhân một số nguyên tố lớn ($6 \cdot 99999999999973$);
+- tích hai số nguyên tố gần $10^9$; truy vấn lặp lại.
+
+Bộ sinh phủ hết; số nguyên tố gần $10^{18}$ và tích hai số nguyên tố gần $10^{18}$ chỉ có ở chế độ lớn và mẫu thứ hai (vét cạn không phân tích nổi).
+
+## Đi sâu hơn
+
+Phần cốt lõi đã phân tích số 64 bit bằng rho kiểu Brent. Tầng này so sánh các cách tìm chu trình, biến phân tích thành các hàm ước số, thêm các phương pháp chuyên dụng (phương pháp $p - 1$ của Pollard, Fermat) thắng rho trên những đầu vào riêng, và nói điều gì nằm ngoài 64 bit.
+Một bài tổng quan dài hơn kèm bài tập: VNOI Wiki, [Phân tích thừa số nguyên tố](https://wiki.vnoi.info/algo/math/integer-factorization); bằng tiếng Trung: OI Wiki, [Pollard-Rho](https://oi-wiki.org/math/number-theory/pollard-rho/) (tiếng Trung).
+
+## Các biến thể
+
+### Rùa và thỏ của Floyd
+
+Rho nguyên bản dùng cách tìm chu trình của Floyd: $x \leftarrow f(x)$, $y \leftarrow f(f(y))$, $d = \gcd(|x - y|, n)$ cho tới khi $d \ne 1$. Sau $i$ bước $y = x_{2i}$, nên khoảng cách $i$ tăng một sau mỗi bước và vòng lặp dừng ở $i \ge \mu_p$ đầu tiên là bội của $\lambda_p$ ([Đồ thị hàm](../../graphs/functional-graphs/#rùa-và-thỏ-của-floyd)).
+
+```cpp
+u64 x = x0, y = x0, d = 1;
+while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+return d;   // n nghĩa là thất bại
+```
+
+*Ví dụ:* $n = 8051$, $x_0 = 2$, $c = 1$: $i = 1$: $|5 - 26|$, gcd 1; $i = 2$: $|26 - 7474| = 7448$, gcd 1; $i = 3$: $|677 - 871| = 194 = 2 \cdot 97$, gcd $97$.
+Nó cần ba lần tính $f$ và một gcd mỗi bước; vòng lặp Brent cần một lần $f$ mỗi bước và một gcd cho 128 bước, và đo được nhanh hơn 1,6–2,6 lần trên 100 số nửa nguyên tố gần $10^{18}$ (0,13–0,31 s so với 0,05–0,19 s). Bản Floyd gõ ngắn hơn, và đủ nhanh cho bài này.
+
+**Cạm bẫy:** gộp lô các gcd của Floyd theo cùng cách cũng cần bước chạy lại; thiếu nó, một tích thành $0$ theo modulo $n$ làm mất một ước mà một bước riêng lẽ đã tìm được.
+
+### Tìm chu trình kiểu Brent
+
+Brent (1980) chỉ di chuyển rùa tại các lũy thừa của 2 và so sánh thỏ ở các khoảng cách $r + 1, \dots, 2r$ ([Bổ đề 3](#vòng-lặp-brent-tìm-được-lần-lặp), [Đồ thị hàm](../../graphs/functional-graphs/#thuật-toán-brent)). Nó tính $f$ một lần mỗi bước, và Brent báo cáo thời gian phân tích ít hơn khoảng 24% so với phương pháp Floyd. Kích thước lô (ở đây 128; CP-Algorithms dùng 128, nhiều thư viện dùng 64–512) cân bằng giữa chi phí một gcd và số bước phí sau khi ước đã xuất hiện: nhiều nhất một lô.
+
+**Cạm bẫy:** quên bước chạy lại. Thiếu nó, lần thử trả về $n$ mỗi khi tích chạm $0$ theo modulo $n$; `pollard_rho` khi đó thử lại, vẫn đúng nhưng có thể lặp rất lâu trên bình phương số nguyên tố.
+
+### Ước số, σ, φ từ phân tích
+
+Với $n = \prod p_i^{e_i}$: số ước $d(n) = \prod (e_i + 1)$, tổng ước $\sigma(n) = \prod \frac{p_i^{e_i + 1} - 1}{p_i - 1}$, $\varphi(n) = n \prod (1 - 1/p_i)$, và mọi ước bằng một tích trên các lũy thừa nguyên tố (một DFS).
+*Ví dụ:* $3599 = 59 \cdot 61$: $d = 4$, $\sigma = 60 \cdot 62 = 3720$, $\varphi = 58 \cdot 60 = 3480$.
+Với $n \le 10^{18}$ số ước tối đa là $103680$, đạt tại $897612484786617600 = 2^8 3^4 5^2 7^2 \cdot 11 \cdot 13 \cdots 37$ (OEIS A066150), nên liệt kê mọi ước là rẻ. SPOJ DIVSUM2 hỏi $\sigma(n) - n$.
+
+**Cạm bẫy:** gom các số nguyên tố bằng nhau trước (template trả về `2 2 3`, không phải `2^2 3`); và $\sigma(n)$ với $n \le 10^{18}$ có thể vượt $2^{63}$, hãy dùng `unsigned __int128` hoặc lấy dư theo số nguyên tố của đề.
+
+### Phương pháp p − 1 của Pollard
+
+Nếu một ước nguyên tố $p \mid n$ có $p - 1$ **trơn** (mọi ước nguyên tố dưới một cận $B$), thì $M = \operatorname{lcm}(1, \dots, B)$ là bội của $p - 1$, nên $a^{M} \equiv 1 \pmod p$ theo Fermat và $\gcd(a^M - 1, n)$ chia hết cho $p$.
+*Ví dụ:* $n = 3599$: $58 = 2 \cdot 29$ và $60 = 2^2 \cdot 3 \cdot 5$; với $B = 5$, $M = 60$, và $2^{60} - 1$ chia hết cho $61$ nhưng không chia hết cho $59$: $\gcd(2^{60} - 1 \bmod 3599, 3599) = 61$.
+Nó tìm $p$ trong $O(B \log B \log n)$ phép nhân, bất kể $p$ lớn cỡ nào, nhưng thất bại khi mọi $p - 1$ đều có một ước nguyên tố lớn (số nguyên tố an toàn). Phương pháp $p + 1$ của Williams dùng $p + 1$ thay vào; ECM của Lenstra thay nhóm cấp $p - 1$ bằng các đường cong elliptic ngẫu nhiên, đó là lý do nó chạy được với mọi $p$.
+
+**Cạm bẫy:** gcd bằng $n$ nghĩa là $p - 1$ của mọi số nguyên tố đều trơn cùng lúc; hãy giảm $B$ hoặc thử từng lũy thừa nguyên tố một.
+
+### Phương pháp Fermat cho hai ước gần nhau
+
+Nếu $n = ab$ với $a \approx b$, viết $n = s^2 - t^2 = (s - t)(s + t)$ và thử $s = \lceil \sqrt n \rceil, \lceil \sqrt n \rceil + 1, \dots$ cho tới khi $s^2 - n$ là số chính phương.
+*Ví dụ:* $3599 = 60^2 - 1^2 = 59 \cdot 61$ ngay lần thử đầu; $999999866000004473 = 999999933^2 - 4^2$ cũng ngay lần đầu, trong khi rho cần khoảng $4 \cdot 10^4$ bước.
+Số lần thử khoảng $(b - a)^2 / (8\sqrt n)$, nên nó vô dụng trừ khi hai ước rất gần nhau; đó là cách tấn công khóa RSA có $|p - q|$ quá nhỏ.
+
+**Cạm bẫy:** dùng căn bậc hai nguyên chính xác (`sqrtl` rồi sửa $\pm 1$), không dùng `sqrt` trên `double`.
+
+### Vượt quá 64 bit
+
+Với $n$ tới khoảng $10^{30}$ (SPOJ FACT1, FACT2) rho vẫn chạy với số 128 bit, nhưng tích cần 256 bit: dùng nhân Montgomery với toán hạng `unsigned __int128` và kiểm tra nguyên tố bằng Miller-Rabin với đủ nhiều cơ sở. Trên khoảng $10^{25}$–$10^{30}$, $n^{1/4}$ bước trở nên quá nhiều và các chương trình phân tích thật dùng ECM (tìm ước tới khoảng 40–60 chữ số), sàng bậc hai (tới khoảng 100 chữ số) và sàng trường số (lớn hơn nữa); không cái nào là kiến thức thi.
+
+**Cạm bẫy:** Miller-Rabin "cơ sở ngẫu nhiên" trên $2^{64}$ là xác suất: không có bộ cơ sở cố định nào được chứng minh ở đó.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| ước nguyên tố của các số tới $10^{18}$ (hoặc $2^{64} - 1$) | template (phần cốt lõi) |
+| code ngắn nhất, thời gian không gắt | [rho của Floyd](#rùa-và-thỏ-của-floyd) |
+| số ước, $\sigma$, $\varphi$, mọi ước | phân tích, rồi [các công thức](#ước-số-σ-φ-từ-phân-tích) |
+| biết có một ước $p$ với $p - 1$ trơn | [phương pháp $p - 1$ của Pollard](#phương-pháp-p--1-của-pollard) |
+| biết hai ước gần nhau | [Fermat](#phương-pháp-fermat-cho-hai-ước-gần-nhau) |
+| số trên $2^{64}$ | [rho 128 bit, Montgomery](#vượt-quá-64-bit) |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **$n = 1$:** không có thừa số (`k = 0`); **$n$ chẵn:** `pollard_rho` trả về $2$ ngay (phép đi cũng chạy được, nhưng cách này miễn phí).
+- **Chia thử cho các số nguyên tố nhỏ trước:** chia hết các số nguyên tố dưới, chẳng hạn, 1000 loại bỏ phần lớn công việc với đầu vào ngẫu nhiên và chỉ để lại cho rho các ước lớn; nó không đổi trường hợp xấu nhất (hai số nguyên tố lớn).
+- **Lũy thừa hoàn hảo:** rho xử lý được $p^k$ (lần lặp theo modulo $p$ đến trước lần theo modulo $p^2$), nhưng một phép thử căn bậc $k$ nguyên chính xác nhanh hơn khi nhiều đầu vào là lũy thừa.
+- **Nhiều số dưới $10^7$:** sàng ước nguyên tố nhỏ nhất một lần, rồi $O(\log n)$ mỗi số ([Số học cơ bản](../number-theory-basics/)).
+- **Truy vấn lặp lại:** nhớ theo $n$ (Library Checker có một test gồm 100 bản sao của $65537^2$).
+- **Nhân Montgomery** thay phép `%` 128 bit (phép chậm nhất của vòng lặp) bằng phép nhân và dịch bit; nó nhanh hơn vài lần mỗi bước ([Kiểm tra nguyên tố](../primality-testing/#trường-hợp-đặc-biệt-và-tối-ưu) đo cho Miller-Rabin).
+- **Hằng số xấu:** $c = 0$ và $c = n - 2$ cho các ánh xạ suy biến $x^2$ và $x^2 - 2$ (đa thức Chebyshev) với chu trình ngắn và có cấu trúc; rút $c$ ngẫu nhiên trong $[1, n - 1]$ để không phụ thuộc vào chúng.
+
+## Liên hệ và lịch sử
+
+- **Tìm chu trình và đồ thị hàm.** Phép đi là một đường đi trong đồ thị hàm của $x \mapsto x^2 + c$ theo modulo $p$; phần đuôi, chu trình, phương pháp Floyd và Brent là những thứ của [Đồ thị hàm](../../graphs/functional-graphs/#hình-chữ-rho), áp dụng cho một đồ thị ta không nhìn thấy.
+- **Nghịch lý ngày sinh nhật.** Thời gian kỳ vọng tới một lần lặp giữa các giá trị ngẫu nhiên từ $p$ khả năng, $\sqrt{\pi p / 2}$, cũng là cận giới hạn va chạm băm ([Phân tích xác suất và chặn đuôi](../../advanced/probabilistic-analysis-tail-bounds/)).
+- **Kiểm tra nguyên tố.** Cổng là Miller-Rabin ([Kiểm tra nguyên tố](../primality-testing/)); một phép thử mạnh thất bại thậm chí giấu một ước (một căn bậc hai không tầm thường của 1), nhưng rho mới là cách chắc chắn để lấy được ước.
+- **Nơi dùng.** Căn nguyên thủy với $p \le 10^{18}$ cần các ước nguyên tố của $p - 1$ ([Căn nguyên thủy](../primitive-root/)); logarit rời rạc Pohlig-Hellman cần các ước nguyên tố của cấp nhóm ([BSGS / Logarit rời rạc](../bsgs-discrete-log/)); hàm nhân tính cần phân tích ([Möbius và hàm nhân tính](../mobius-multiplicative/)).
+- **Rho cho logarit rời rạc.** Pollard (1978) dùng cùng ý tưởng chu trình để tính logarit rời rạc trong thời gian $O(\sqrt{p})$ và bộ nhớ $O(1)$, phương án ít bộ nhớ thay cho [BSGS](../bsgs-discrete-log/).
+- **Lịch sử.** J. M. Pollard, "A Monte Carlo method for factorization", *BIT* 15 (1975): phương pháp rho với cách tìm chu trình của Floyd. R. P. Brent, "An improved Monte Carlo factorization algorithm", *BIT* 20 (1980): tìm chu trình theo lũy thừa của 2 và tích gộp lô; Brent và Pollard đã phân tích số Fermat thứ tám $2^{256} + 1$ bằng nó (1981). Phương pháp $p - 1$ của Pollard có từ 1974; phương pháp đường cong elliptic của Lenstra từ 1987. E. Bach, "Toward a theory of Pollard's rho method", *Information and Computation* 90 (1991), chứng minh cận chặt chẽ đầu tiên.
+
+## Tự kiểm tra
+
+1. Chạy tay rho của Floyd trên $n = 8051$, $x_0 = 2$, $c = 1$. Ở bước nào gcd vượt 1, và ước nào xuất hiện?
+
+<Hint title="Đáp án">
+$x$: $5, 26, 677$; $y$: $26, 7474, 871$. $\gcd(21, 8051) = 1$, $\gcd(7448, 8051) = 1$, $\gcd(194, 8051) = 97$ ở bước 3: $8051 = 97 \cdot 83$.
+</Hint>
+
+2. Tìm lỗi và một đầu vào nhỏ làm lộ nó.
+
+```cpp
+u64 pollard_rho(u64 n) {
+    u64 c = 1, x = 2, y = 2, d = 1;
+    auto f = [&](u64 v) { return (u64)(((u128)v * v + c) % n); };
+    while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+    return d;
+}
+```
+
+<Hint title="Đáp án">
+Chỉ một lần thử cố định và không kiểm tra $d = n$. Với $n = 25$ phép đi từ $2$ với $c = 1$ là $2, 5, 1, 2, \dots$ theo modulo $25$, nên nó lặp theo modulo $25$ đúng lúc lặp theo modulo $5$: ở bước 3, $x = y = 2$ và $d = \gcd(0, 25) = 25$. Hàm phân tích nào tin kết quả sẽ coi $25$ là một ước. Hãy thử lại với $x_0, c$ mới khi $d = n$.
+</Hint>
+
+3. Phương pháp còn đúng không với ánh xạ tuyến tính $f(x) = 2x + 1 \bmod n$?
+
+<Hint title="Đáp án">
+Vẫn đúng (một lần lặp theo modulo $p$ vẫn cho một ước), nhưng không còn nhanh. Ánh xạ tuyến tính $x \mapsto ax + b$ với $p \nmid a$ là một song ánh theo modulo $p$: không có phần đuôi, và độ dài chu trình là cấp của $a$ theo modulo $p$ (hoặc chính $p$), thường cỡ $p$, không phải $\sqrt p$. Phép bình phương trong $x^2 + c$ làm ánh xạ thành hai-một và trông ngẫu nhiên, đó là điều cận ngày sinh nhật cần.
+</Hint>
+
+4. Template lấy một gcd cho 128 bước. Một thừa số $p$ vào tích ở bước 3 của một lô và tích thành $0$ theo modulo $n$ ở bước 90. Lần thử trả về gì?
+
+<Hint title="Đáp án">
+gcd của lô là $n$, nên bước chạy lại đi lại lô từ đầu và dừng ở bước 3, nơi $\gcd(|x - y|, n) \ge p$; kết quả là một ước thực sự trừ khi chính hiệu đó bằng $0$ theo modulo $n$ ([Bổ đề 4](#gộp-lô-vẫn-giữ-được-ước)).
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "Pollard rho" hoặc chỉ ra công cụ tốt hơn.
+
+   - (a) Với 100 số $a \le 10^{18}$, in ước nguyên tố lớn nhất.
+   - (b) Với $10^6$ số $a \le 10^7$, in số ước.
+   - (c) $a \le 10^{18}$ có nguyên tố không?
+   - (d) In $\sigma(a) - a$ cho 500 số $a \le 10^{16}$.
+   - (e) Phân tích một số 60 chữ số.
+   - (f) Đếm số nguyên tố tới $10^{11}$.
+
+<Hint title="Đáp án">
+(a) Pollard rho (Luogu P4718). (b) bẫy: sàng ước nguyên tố nhỏ nhất ([Số học cơ bản](../number-theory-basics/)). (c) bẫy: chỉ cần Miller-Rabin ([Kiểm tra nguyên tố](../primality-testing/)). (d) Pollard rho + [công thức σ](#ước-số-σ-φ-từ-phân-tích) (SPOJ DIVSUM2). (e) bẫy: ngoài tầm của rho; ECM hoặc sàng bậc hai, không phải kiến thức thi ([Vượt quá 64 bit](#vượt-quá-64-bit)). (f) bẫy: không cần phân tích; dùng một phương pháp đếm số nguyên tố ([Min_25 / Du Jiao](../min25-du-jiao/)).
+</Hint>
+
+6. (Đi sâu hơn) Phương pháp nào tìm ước của $999999866000004473$ nhanh nhất, và vì sao?
+
+<Hint title="Đáp án">
+Phương pháp Fermat: $999999866000004473 = 999999929 \cdot 999999937$, hai ước hơn kém nhau $8$, và $\lceil\sqrt n\rceil = 999999933$ cho $s^2 - n = 16 = 4^2$ ngay lần đầu. Rho cần khoảng $\sqrt{\pi \cdot 10^9 / 2} \approx 4 \cdot 10^4$ bước.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu phần mà bài luyện. Bài Codeforces ghi rating Codeforces; với Library Checker, SPOJ và Luogu tầng được chọn theo cảm nhận. Không có bài VNOJ phù hợp: bài viết VNOI Wiki về phân tích thừa số không liên kết bài VNOJ nào.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Library Checker', name: 'Factorize', url: 'https://judge.yosupo.jp/problem/factorize', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'SPOJ', name: 'FACT0 - Integer Factorization (15 digits)', url: 'https://www.spoj.com/problems/FACT0/', note: 'khoảng 10 số tới 15 chữ số, đầu vào kết thúc bằng 0, in các cặp "p^e": template cộng với gom các số nguyên tố bằng nhau (Ước số, σ, φ)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Luogu', name: 'P4718 - 【模板】Pollard-Rho (template)', url: 'https://www.luogu.com.cn/problem/P4718', note: 'T ≤ 350 số 2 ≤ n ≤ 10^18: in Prime, hoặc ước nguyên tố lớn nhất; hằng số gắt (Brent và gộp lô, Template)' },
+		{ judge: 'SPOJ', name: 'DIVSUM2 - Divisor Summation (Hard)', url: 'https://www.spoj.com/problems/DIVSUM2/', note: '500 số tới 10^16: tổng các ước thực sự σ(n) − n (Ước số, σ, φ)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1033D - Divisors', url: 'https://codeforces.com/problemset/problem/1033/D', rating: 2000, note: 'n ≤ 500 số tới 2·10^18, mỗi số có 3 đến 5 ước: số ước của tích theo modulo 998244353 (Ước số, σ, φ; căn nguyên và gcd)' },
+	]}
+/>
+
+Với *P4718*:
+
+<Hint n={1}>
+`is_prime(n)` trước; ngược lại đáp án là phần tử cuối của `factorize(n)`. Để tiết kiệm thời gian, bỏ một nhánh khi số của nó đã không lớn hơn số nguyên tố tốt nhất đã tìm thấy.
+</Hint>
+
+Với *DIVSUM2*:
+
+<Hint n={1}>
+Gom các số nguyên tố bằng nhau, rồi $\sigma(n) = \prod (1 + p + \dots + p^{e})$; in $\sigma(n) - n$. Với $n = 1$ đáp án là $0$.
+</Hint>
+
+Với *Divisors*:
+
+<Hint n={1}>
+3 đến 5 ước nghĩa là $a = p^2$, $p^3$, $p^4$ hoặc $pq$. Căn bậc hai, bậc ba và bậc bốn nguyên chính xác phát hiện ba dạng đầu.
+</Hint>
+
+<Hint n={2}>
+Với $a = pq$, gcd với một số đầu vào khác mà không bằng $1$ cũng không bằng $a$ sẽ lộ ra $p$. Nếu không số nào khác có chung ước, $p$ và $q$ chỉ xuất hiện trong các bản sao của $a$: chúng góp $(\text{số lần} + 1)^2$ mà không cần biết giá trị. Pollard rho trên từng $a$ cũng được, nhưng 500 số nửa nguyên tố khó thì gắt với 1 giây.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Pollard-Rho: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Theo modulo một số nguyên tố ẩn $p \mid n$, phép đi $x \to x^2 + c$ lặp sau khoảng $\sqrt p$ bước; $\gcd(|x - y|, n)$ cho thấy lần lặp.
+- Brent: rùa ở các lũy thừa của 2, thỏ so sánh ở khoảng cách $r + 1..2r$, một gcd mỗi lô, chạy lại khi gcd bằng $n$.
+- Cổng Miller-Rabin, thử lại với $x_0, c$ ngẫu nhiên, đệ quy, sắp xếp.
+
+**Dấu hiệu nhận biết:** "phân tích", ước / $\sigma$ / $\varphi$ / ước nguyên tố lớn nhất của $n \le 10^{18}$; các ước nguyên tố của $p - 1$ với số nguyên tố $p$ lớn.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+u64 rho(u64 n) {                       // Floyd, dạng ngắn
+    if (n % 2 == 0) return 2;
+    for (;;) {
+        u64 x = rng() % n, y = x, c = rng() % (n - 1) + 1, d = 1;
+        auto f = [&](u64 v) { return (u64)(((u128)v * v + c) % n); };
+        while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+        if (d != n) return d;
+    }
+}
+```
+
+**Trước khi nộp:**
+
+- cổng kiểm tra nguyên tố trước mỗi lần tách ([lỗi 1](#lỗi-thường-gặp)); $x_0, c$ ngẫu nhiên và thử lại khi $d = n$ ([lỗi 2](#lỗi-thường-gặp));
+- tích 128 bit, kể cả trong $v^2 + c$ ([lỗi 3](#lỗi-thường-gặp)); sắp xếp các lá ([lỗi 4](#lỗi-thường-gặp));
+- mười hai cơ sở Miller-Rabin ([lỗi 5](#lỗi-thường-gặp)); $a = 1$ in `0`.
+
+**Giới hạn ↔ độ phức tạp:** $n \le 10^{12}$ → chia thử ($10^6$ bước); $n \le 10^{18}$ → rho, khoảng $4 \cdot 10^4$ bước cho mỗi số khó (0,5–2 ms); nhiều nhất vài nghìn số khó mỗi giây.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) "Phân tích $999381247093216751$": vì sao chia thử cần $10^9$ bước.
+2. (10 phút) Phép đi theo modulo 3599, 59 và 61 trên bảng (hình tổng quan); "lặp ở đâu?"; Bổ đề 1 (gcd).
+3. (10 phút) Vòng lặp Brent trên $n = 3599$ với trình minh họa; học sinh dự đoán chỉ số của rùa và hàng có lần lặp ẩn.
+4. (10 phút) Bổ đề 3 (phát hiện) và bổ đề gộp lô; phản ví dụ trên số nguyên tố 59.
+5. (10 phút) Học sinh code dạng ngắn của Floyd và phân tích $8051$, $3599$, $1517$.
+
+**Bài tập về nhà:** SPOJ FACT0, Tự kiểm tra 1–3.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Nghịch lý ngày sinh nhật và ước lượng $\sqrt{\pi p / 2}$; vì sao nó là heuristic.
+7. (10 phút) Template: chạy lại, khởi động lại ngẫu nhiên, cổng, sắp xếp.
+8. (10 phút) Hàm ước số từ phân tích; DIVSUM2.
+9. (15 phút) Chạy bộ test; chèn lỗi 1, 3 và 4 và xem trường hợp biên nào sai. Phương pháp $p - 1$ của Pollard và Fermat trên $3599$ làm câu đố cuối.
+
+**Bài tập về nhà:** SPOJ DIVSUM2, Luogu P4718; học sinh khá thử CF 1033D.
+
+**Ví dụ trên bảng:** $n = 3599 = 59 \cdot 61$, $x_0 = 2$, $c = 1$: ba hàng của hình tổng quan, rồi các hàng của vòng lặp Brent.
+
+**Câu hỏi gợi mở:** "Vì sao phép đi theo modulo 59 tồn tại dù ta không bao giờ tính nó?" "Vì sao một lô có thể trì hoãn gcd mà không mất ước?" "Chuyện gì xảy ra khi $n$ nguyên tố?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (chỉ treo trên số nguyên tố), 3 (qua mọi test dưới $2^{32}$), 2 (qua cho tới khi trình chấm có một trường hợp điểm bất động), và 4.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CP-Algorithms: Integer factorization](https://cp-algorithms.com/algebra/factorization.html) (chia thử, phương pháp $p - 1$ của Pollard, Pollard rho với Floyd và Brent, tích gộp lô, phương pháp Fermat).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, ấn bản 3, §31.9 "Integer factorization" (heuristic rho của Pollard và phân tích $\sqrt p$).
+- J. M. Pollard, A Monte Carlo method for factorization, *BIT Numerical Mathematics* 15 (1975) 331–334.
+- R. P. Brent, An improved Monte Carlo factorization algorithm, *BIT Numerical Mathematics* 20 (1980) 176–184 ([PDF](https://maths-people.anu.edu.au/~brent/pd/rpb051i.pdf)).
+- E. Bach, Toward a theory of Pollard's rho method, *Information and Computation* 90 (1991) 139–155.
+- VNOI Wiki: [Phân tích thừa số nguyên tố](https://wiki.vnoi.info/algo/math/integer-factorization) (Floyd và Brent, bảng phương pháp theo độ lớn của $n$).
+- [CP-Algorithms Library: Factorize](https://lib.cp-algorithms.com/verify/number_theory/factorize.test.cpp.html) (một cài đặt đã được kiểm chứng).
+- OEIS [A066150](https://oeis.org/A066150) (số ước lớn nhất dưới $10^n$).
+
+**Tài liệu trong repo:**
+
+- Template: [pollard-rho-factorize.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/pollard-rho-factorize.cpp) và bài stress test `pollard-rho-factorize.test.cpp`
+- [Lộ trình luyện tập Pollard-Rho](../../../practice/ladders/math/pollard-rho/): [Factorize](../../../practice/ladders/math/pollard-rho/factorize/)
+- [Hot sheet Pollard-Rho](../../../notebook/pollard-rho-hot-sheet/), [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Căn nguyên thủy](../primitive-root/) (phân tích $p - 1$ với $p$ tới $10^{18}$), [Căn bậc hai modulo / Căn rời rạc](../modular-square-root-discrete-root/), và [BSGS / Logarit rời rạc](../bsgs-discrete-log/) (ý tưởng rho của Pollard cho logarit).

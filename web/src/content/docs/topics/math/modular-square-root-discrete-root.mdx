@@ -1,300 +1,655 @@
 ---
 title: "Modular Square Root / Discrete Root"
-description: "Modular square roots (Tonelli-Shanks) and discrete k-th roots: solve x^2 = a or x^k = a modulo a prime."
+description: "Solve x^2 ≡ a (mod p) and x^k ≡ a (mod p) for a prime p: Euler's criterion decides whether a root exists, Tonelli-Shanks finds one in O(log^2 p) by shrinking a power-of-two error, and the gcd reduction with a primitive root and BSGS solves general k-th roots. Proofs, the worked loop for 5 mod 41, Cipolla, prime powers, composite moduli, and the sqrt(5) trick for Fibonacci."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
 prerequisites:
+  - topics/math/modular-arithmetic
+  - topics/math/number-theory-basics
   - topics/math/primitive-root
   - topics/math/bsgs-discrete-log
 related:
-  - topics/math/modular-arithmetic
-  - topics/math/number-theory-basics
   - topics/math/chinese-remainder
+  - topics/math/primality-testing
+  - topics/math/pollard-rho
+  - topics/math/fft-ntt
+  - topics/math/linear-recurrence
+  - topics/math/polynomial-fps
+templates:
+  - templates/math/mod-sqrt-tonelli-shanks.cpp
+  - templates/math/discrete-root.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4e-A. Kept from the old page: the scope (one prime modulus per query, one root or -1), Euler's criterion as the gate, the split p - 1 = q * 2^s, the 'shrinking power-of-two order' invariant, the a = 0 / p = 2 edge cases, the x^2 = 10 (mod 13) example (now in the overview figure), the boundary to composite moduli and prime powers (now Going Deeper with Hensel lifting and CRT), the discrete-root route through a primitive root and BSGS (now a full section with its own template), every link. Correctness fixes: the old page gave no proof and a vague 'O(log^2 p)-style' cost; added proofs of Euler's criterion, the two-roots lemma and the Tonelli-Shanks invariant (r^2 = a t, ord(c) = 2^m, ord(t) | 2^(m-1), m strictly decreasing, at most s - 1 rounds, O(s^2 + log p) multiplications), the cost of finding z (expected 2 tries; the smallest non-residue is at most 2 ln^2 p under GRH), and the k-th root criterion y^((p-1)/gcd(k, p-1)) = 1 with the number of roots. The old text 'the general k-th root needs a primitive root' is refined: when gcd(d, (p-1)/d) = 1 one power suffices. Template rewritten: sqrt_mod(a, p) (was modular_sqrt_prime; legendre_symbol replaced by euler_criterion), the p = 3 (mod 4) shortcut removed (the general loop does no round then), products in __int128 so p < 2^62 works. New template discrete-root.cpp (kth_root, primitive_root, log_in_subgroup with an open-addressing table, inverse_mod). Figure plan: overview yes (squares and Euler's criterion modulo 13), step figures 4 (criterion and split, start state, round 1, round 2 of 5 mod 41), visualizer yes (TonelliShanksViz, dp-table engine, runs sqrt_mod of the template, opens on a = 5, p = 41), counterexample figure yes (the loop on the non-residue 3 mod 41 without the criterion), discrete-root figure (x^10 = 9 mod 13 by indices). Every number is asserted in viz/modular-square-root-discrete-root/tonelli-shanks.test.ts. Kits: sqrtmod (brute = scan of x for P <= 2e6, criterion-only existence above; checker accepts any root and checks existence; 8 edge cases; 3 max shapes; samples: the statement sample and 6 hand cases) and kthrootmod (brute = scan of x, 0^0 = 1; checker; 9 edge cases; 3 max shapes; samples: the statement sample and 6 hand cases). --max 3: sqrtmod 0.46 s, kthrootmod 1.21 s worst (K = 2, P = 1 mod 4 near 1e9, the largest BSGS). Injected bugs, sqrtmod: no a = 0 case (edges 1-5, 7), no criterion (hang on all 8), fixed z = 2 (hang on 3-8), b with one squaring too many (1, 3-8); 64-bit product is harmless for P <= 1e9. kthrootmod: no k = 0 case (edges 2-4), no y = 0 case (3-6), giant step h^n instead of h^-n (5, 7, 8), inverting k instead of k/d (4, 5, 7, 8, 9). Templates: sqrt fixed z = 2 and b off by one (stress test times out), no a = 0 (brute-force assert), 64-bit product (sanitizer overflow at p near 2^62); discrete root: giant step (log_in_subgroup assert), primitive root tested with q = 2 only (smallest-root assert), no k = 0 case (existence assert). Statements checked 2026-12-03: Library Checker Sqrt Mod and Kth Root (Mod) (task.md), Luogu P5491, VNOJ jacobi and newj, ICPC 2023 miền Nam F (statement from the PDF and the teacher, limits and three samples checked 2026-12-03), Timus 1132, CF 1106F, CF 446C (saved statement, 2026-12-03). Open questions: tiers of Luogu / Timus / Library Checker problems are by feel; CF 446C statement is not saved (verified: false); CF 1106F checked against the saved statement (k ≤ 100, n ≤ 10^9, 3 s)."
 ---
 
-This lane starts when modular arithmetic stops being:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import TonelliShanksViz from '~/components/viz/modular-square-root-discrete-root/TonelliShanksViz.svelte';
+import { messages } from '~/components/viz/modular-square-root-discrete-root/tonelli-shanks';
+import { overview, exampleSteps, stepIndex, counterexample, discreteRootFigure } from '~/components/viz/modular-square-root-discrete-root/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-compute powers, inverses, or one residue merge
-```
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const ce = counterexample('en');
+export const dr = discreteRootFigure('en');
 
-and becomes:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page, including [discrete k-th roots](#discrete-k-th-roots).
 
-```text
-recover one root inside the multiplicative structure itself
-```
-
-The repo keeps the first exact route deliberately narrow.
-
-It starts with:
-
-- one odd prime modulus `p`
-- one query of the form:
-
-$$
-x^2 \equiv a \pmod p
-$$
-
-- one contest-clean algorithm:
-  - **Tonelli-Shanks**
-
-This page does **not** start with:
-
-- general prime-power lifting
-- composite-mod square roots
-- full primitive-root theory as the first lesson
-- general `k`-th roots as the starter implementation
-
-The first reusable move is:
-
-```text
-test whether a is a quadratic residue mod p,
-then recover one square root with Tonelli-Shanks
-```
-
-The same family eventually grows into:
-
-- [primitive roots](../primitive-root/)
-- discrete roots of the form `x^k ≡ a (mod p)`
-- reductions to [BSGS / Discrete Log](../bsgs-discrete-log/)
-
-but those are the **follow-up boundary**, not the first snippet to memorize.
+To solve $x^2 \equiv a \pmod p$ for a prime $p$ near $10^9$ you cannot try every $x$. Two facts make it fast. **Euler's criterion** $a^{(p-1)/2} \equiv \pm 1$ tells in $O(\log p)$ whether a root exists. **Tonelli-Shanks** then starts from a candidate $r$ with $r^2 \equiv a \cdot t$, where the error $t$ has an order that is a power of two, and multiplies the error away one power of two at a time. The same group view solves $x^k \equiv a$: write everything as powers of a primitive root.
 
 ## At A Glance
 
-- **Use when:** the statement literally asks for `x^2 ≡ a (mod p)` under one prime modulus, or a larger task reduces to quadratic-residue extraction
-- **Core worldview:** decide whether `a` is a quadratic residue first, then recover one root through repeated squaring structure rather than brute force
-- **Main tools:** fast power, Legendre symbol, Tonelli-Shanks, normalization modulo `p`
-- **Typical complexity:** `O(log^2 p)`-style arithmetic for one odd prime query
-- **Main trap:** overextending a prime-mod square-root snippet to composite moduli, prime powers, or general `k`-th roots without checking the group structure
+- **Use when:** the statement asks for $x$ with $x^2 \equiv a \pmod p$ (any root, both roots, or "no root"); a formula needs $\sqrt d \bmod p$ (for example $\sqrt 5$ in Binet's formula for Fibonacci numbers); the unknown is the **base** of a power, $x^k \equiv a \pmod p$; $p$ is prime and too large to scan ($p \approx 10^9$).
+- **Do not use when:**
+  - the unknown is the **exponent**, $a^x \equiv b$: that is [BSGS / Discrete Log](../bsgs-discrete-log/);
+  - the modulus is composite and its factorisation is unknown: square roots modulo $n = pq$ are as hard as factoring $n$ (Rabin); with the factorisation, solve per prime power and combine ([Composite Moduli](#composite-moduli-and-counting-roots));
+  - $p$ is small (up to about $10^6$) and there are many queries: a table of squares, or a scan, is simpler;
+  - you need a linear congruence $kx \equiv a$: that is an inverse ([Chinese Remainder / Linear Congruences](../chinese-remainder/#one-linear-congruence)).
+- **Key idea:** the nonzero residues form a cyclic group of order $p - 1 = q \cdot 2^s$ ($q$ odd). $a$ is a square iff $a^{(p-1)/2} = 1$. Start with $r = a^{(q+1)/2}$, so $r^2 = a \cdot t$ with $t = a^q$ of order dividing $2^{s-1}$; each round multiplies $r$ by a power $b$ of a non-residue and strictly lowers the order of $t$, until $t = 1$ and $r^2 = a$.
+- **Complexity:** $O(\log p)$ multiplications for the criterion and the powers, plus $O(s^2)$ for the loop ($s \le 26$ for primes up to $10^9$, reached by $469762049 = 7 \cdot 2^{26} + 1$; $s \le 61$ below $2^{62}$), plus about 2 expected tries to find a non-residue; $O(1)$ memory. Library Checker's $10^5$ queries take 0.46 s in the worst case measured ([numbers](#how-far-it-scales)).
+- **Template:** [mod-sqrt-tonelli-shanks.cpp](#the-template): `euler_criterion(a, p)`, `sqrt_mod(a, p)`; [discrete-root.cpp](#discrete-k-th-roots): `kth_root(y, k, p)`. **Convention:** residues are `long long` in $[0, p)$, any input $a$ is reduced first; no arrays; $p$ prime, $2 \le p < 2^{62}$ (products in `__int128`); the result is the smaller root $\min(r, p - r)$, or $-1$.
+- **Main trap:** running the loop on a non-residue (it never ends), forgetting $a = 0$ and $p = 2$, assuming a fixed non-residue such as $z = 2$ ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. decide with Euler's criterion whether $x^2 \equiv a \pmod p$ has a root, and how many;
+  2. run Tonelli-Shanks by hand on a small prime and explain each round with the invariant $r^2 \equiv a \cdot t$;
+  3. answer one root, both roots, or "no root" for $p$ up to $2^{62}$ with the template;
+  4. solve $x^k \equiv y \pmod p$ for any $k$ with the gcd reduction, a primitive root and BSGS;
+  5. stress-test a root finder with a brute force and a checker that accepts any root;
+  6. (Going Deeper) use Cipolla's algorithm, lift roots to $p^e$, combine moduli with CRT, and compute $\sqrt 5$ for Fibonacci formulas.
 
-Strong contest signals:
+## Before You Start
 
-- the modulus is prime or explicitly guaranteed to be one prime per query
-- the unknown appears as:
+- **Fast power and inverses** ([Modular Arithmetic](../modular-arithmetic/)): $a^e \bmod p$ in $O(\log e)$; $a^{-1} = a^{p-2}$ for prime $p$; products of two residues above $3 \cdot 10^9$ need `__int128`.
+- **Fermat's little theorem** ([Number Theory Basics](../number-theory-basics/)): $a^{p-1} \equiv 1 \pmod p$ for $p \nmid a$.
+- **Order and primitive roots** ([Primitive Root](../primitive-root/)): the order of $a$ is the least $e > 0$ with $a^e = 1$; it divides $p - 1$; a primitive root $g$ has order $p - 1$, so every nonzero residue is $g^e$ for exactly one $e \in [0, p-1)$.
+- **Discrete logarithm** ([BSGS / Discrete Log](../bsgs-discrete-log/)): find $e$ with $g^e = b$ in $O(\sqrt p)$; needed only for [discrete k-th roots](#discrete-k-th-roots).
 
-$$
-x^2 \equiv a \pmod p
-$$
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the task wants one valid root or `-1`
-- direct brute force over `x = 0 .. p-1` is impossible
-- a larger number-theory task needs square-root extraction as one subroutine
+1. Compute $3^{20} \bmod 41$ with fast power.
+2. What is the order of $40 \equiv -1$ modulo $41$? And of $9$ (hint: $9^2 = 81$)?
+3. Write $41 - 1$ as $q \cdot 2^s$ with $q$ odd.
 
-Strong anti-cues:
+<Hint title="Answers">
+1. $3^2 = 9$, $3^4 = 81 \equiv 40$, $3^5 = 120 \equiv 38$, $3^{10} = 38^2 = 1444 \equiv 9$, $3^{20} = 81 \equiv 40 \equiv -1$.
+2. $(-1)^2 = 1$, so $-1$ has order 2. $9^2 = 81 \equiv 40 \equiv -1$ and $9^4 \equiv 1$: order 4.
+3. $40 = 5 \cdot 2^3$: $q = 5$, $s = 3$.
+</Hint>
 
-- the unknown is in the exponent -> [BSGS / Discrete Log](../bsgs-discrete-log/)
-- several residue conditions must all hold simultaneously -> [Chinese Remainder / Linear Congruences](../chinese-remainder/)
-- the modulus is composite and you were about to apply the Legendre-symbol test anyway
-- the real target is `x^k ≡ a (mod p)` for general `k`; that is the discrete-root follow-up after primitive-root and discrete-log machinery is ready
-- **Practice ladder:** [Modular Square Root / Discrete Root Ladder](../../../practice/ladders/math/modular-square-root-discrete-root/)
+**Key terms**
 
-## Prerequisites
+- **quadratic residue** modulo $p$: a nonzero $a$ with $x^2 \equiv a$ for some $x$; otherwise a **(quadratic) non-residue**. ($0$ is a square but is usually treated apart.)
+- **Euler's criterion:** for an odd prime $p$ and $p \nmid a$, $a^{(p-1)/2} \equiv 1$ if $a$ is a residue and $\equiv -1$ if not.
+- **Legendre symbol** $\left(\frac{a}{p}\right)$: $1$, $-1$ or $0$, the same value as $a^{(p-1)/2}$ read as $1$, $-1$, $0$.
+- **order** of $a$: the least $e > 0$ with $a^e \equiv 1$; "order $2^i$" means $a^{2^{i-1}} \equiv -1$ and $a^{2^i} \equiv 1$.
+- **2-adic split:** $p - 1 = q \cdot 2^s$ with $q$ odd; $s$ is the number of loop levels of Tonelli-Shanks.
+- **discrete $k$-th root** of $y$: an $x$ with $x^k \equiv y \pmod p$.
+- **primitive root** $g$: an element of order $p - 1$; the **index** of $a$ is the $e$ with $g^e = a$.
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
+## Motivating Problem: Sqrt Mod
 
-Helpful nearby anchors:
+> $T$ queries; each gives $Y$ and a prime $P$. Print any $X$ with $X^2 \equiv Y \pmod P$, or $-1$ if there is none.
+> Limits: $1 \le T \le 10^5$, $2 \le P \le 10^9$, $0 \le Y < P$, $P$ prime. Time limit 10 seconds.
 
-- [BSGS / Discrete Log](../bsgs-discrete-log/)
-- [Primitive Root](../primitive-root/)
-- [Chinese Remainder / Linear Congruences](../chinese-remainder/)
-- [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/)
-- [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/)
+This is Library Checker [Sqrt Mod](https://judge.yosupo.jp/problem/sqrt_mod). **Input:** $T$, then one line `Y P` per query. **Output:** one $X$ (any valid root) or $-1$ per line.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`0 5`<br />`1 5`<br />`2 5`<br />`3 5`<br />`4 5` | `0`<br />`1`<br />`-1`<br />`-1`<br />`2` |
 
-The first exact task is:
+By hand: modulo 5 the squares are $0^2 = 0$, $1^2 = 4^2 = 1$, $2^2 = 3^2 = 4$. So $0 \to 0$, $1 \to 1$ (or $4$), $4 \to 2$ (or $3$), and $2$, $3$ have no root. Any root is accepted, so $4 \to 3$ is also correct: the checker must accept both.
 
-$$
-x^2 \equiv a \pmod p
-$$
+## From Brute Force To The Idea
 
-where `p` is prime.
+### Notation
 
-If a solution exists, there are usually two roots:
+$p$ is an odd prime (we handle $p = 2$ apart), $a$ the number whose root we want, reduced to $[0, p)$. Write $p - 1 = q \cdot 2^s$ with $q$ odd. All arithmetic is modulo $p$; "$t$ has order $2^i$" means $t^{2^{i-1}} = -1$ and $t^{2^i} = 1$.
 
-$$
-x \quad \text{and} \quad p-x
-$$
+### Brute Force
 
-except in degenerate cases like `a = 0` or `p = 2`.
+Try $x = 0, 1, \dots, p - 1$ and stop when $x^2 \bmod p = a$. That is $p$ steps per query: $10^9$ steps, and $10^{14}$ for $10^5$ queries. Even the existence question needs something better.
 
-The first question is not "how do I search for x?"
+### The Observation: Squares Are Exactly Half, And A Power Tells Which
 
-It is:
+Modulo $p$, $x$ and $p - x$ have the same square, and no other $x$ does (if $x^2 \equiv y^2$ then $p \mid (x - y)(x + y)$). So the $p - 1$ nonzero $x$ give exactly $(p-1)/2$ squares. With a primitive root $g$, the squares are the even powers $g^{2j}$, and $a = g^e$ satisfies $a^{(p-1)/2} = g^{e(p-1)/2}$, which is $1$ exactly when $e$ is even ([Why It Works](#eulers-criterion-and-the-two-roots)).
+
+<DpTableFigure state={ov} caption="Modulo 13: the six nonzero squares 1, 3, 4, 9, 10, 12 (green) each have two roots x and 13 − x; the six non-residues (red) have none. Euler's criterion a⁶ mod 13 is 1 exactly on the green columns and 12 ≡ −1 on the red ones." legend={[{ mark: 'done', label: 'square: two roots' }, { mark: 'bad', label: 'non-residue: no root' }, { mark: 'visited', label: 'a = 0: one root' }]} lang="en" />
+
+What to notice: $10$ has the roots $6$ and $7 = 13 - 6$; $2$, $5$, $6$, $7$, $8$, $11$ have none, and for them $a^6 \equiv 12 \equiv -1$.
+
+**Finding a root.** Suppose first $s = 1$ ($p \equiv 3 \pmod 4$). Then $(p+1)/4$ is an integer and $r = a^{(p+1)/4}$ works: $r^2 = a^{(p+1)/2} = a \cdot a^{(p-1)/2} = a$. For general $s$ the same start gives $r = a^{(q+1)/2}$ with $r^2 = a \cdot a^q = a \cdot t$: the **error** $t = a^q$ is not $1$ yet, but it lives in the small subgroup of elements whose order is a power of two. A non-residue $z$ supplies $c = z^q$, an element of order exactly $2^s$, which generates that subgroup. Tonelli-Shanks multiplies $r$ by a power $b$ of $c$, chosen so that the order of the error $t$ drops at every round; after at most $s - 1$ rounds $t = 1$ and $r^2 = a$.
+
+### How Far It Scales
+
+**One query.** The criterion is one fast power ($\log_2 p \approx 30$ squarings). The split takes $s$ divisions by two. A non-residue is found by trying $z = 2, 3, \dots$: half of all residues are non-residues, so about 2 tries are expected, each one power. The loop runs at most $s - 1$ rounds, each with at most $m$ squarings to find the order of $t$ and at most $m$ to build $b$: $O(s^2)$, at most about $2 \cdot 26^2 \approx 1350$ multiplications for $p \le 10^9$ (the NTT prime $998244353$ has $s = 23$).
+
+| Motivating problem ($T = 10^5$, $P \le 10^9$) | Work per query | Fits in 10 seconds? |
+| --- | --- | --- |
+| scan every $x$ | up to $10^9$ steps | no: about $10^{14}$ steps in total |
+| criterion + Tonelli-Shanks (the template) | about $150 + 2s^2 \le 1500$ multiplications | yes: 0.46 s measured (primes with $s = 23..26$) |
+
+**Memory.** $O(1)$: a few `long long` values.
+
+## Worked Example, Step By Step
+
+Solve $x^2 \equiv 5 \pmod{41}$ with `sqrt_mod(5, 41)`. The table has one row per state (row $k = 0$ is the start, row $k$ the state after round $k$): $m$ (the current power-of-two bound), $c$ (an element of order exactly $2^m$), $t$ (the error), $r$ (the candidate), and the two checks $r^2$ and $a \cdot t$, which must always be equal. Each figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: The Criterion And The Split
+
+$5^{20} \equiv 1 \pmod{41}$, so $5$ is a square. $p - 1 = 40 = 5 \cdot 2^3$: $q = 5$, $s = 3$. The smallest non-residue is $z = 3$ ($2$ is a square modulo 41: $17^2 = 289 \equiv 2$).
+
+<DpTableFigure steps={steps} at={ix.z} messages={messages} lang="en" />
+
+What to notice: $2$ is skipped because $2^{20} \equiv 1$. A fixed $z = 2$ would break the algorithm here ([mistake 3](#common-mistakes)).
+
+### Step 2: The Start State
+
+$c = z^q = 3^5 \equiv 38$, $t = a^q = 5^5 \equiv 9$, $r = a^{(q+1)/2} = 5^3 = 125 \equiv 2$. Check: $r^2 = 4$ and $a \cdot t = 45 \equiv 4$.
+
+<DpTableFigure steps={steps} at={ix.init} messages={messages} lang="en" />
+
+What to notice: $t = 9 \ne 1$, so $2$ is not yet a root ($2^2 = 4 \ne 5$). The order of $t$ is at most $2^{s-1} = 4$, because $t^4 = a^{20} = 1$.
+
+### Step 3: Round 1
+
+Square $t$ until it becomes $1$: $9 \to 81 \equiv 40 \to 1600 \equiv 1$, so $t$ has order $2^i$ with $i = 2$. Then $b = c^{2^{m-i-1}} = 38^{2^0} = 38$, and $m = 2$, $c = b^2 \equiv 9$, $t = 9 \cdot 9 \equiv 40$, $r = 2 \cdot 38 = 76 \equiv 35$. Check: $35^2 = 1225 \equiv 36$ and $5 \cdot 40 = 200 \equiv 36$.
+
+<DpTableFigure steps={steps} at={ix.round1} messages={messages} lang="en" />
+
+What to notice: the order of $t$ dropped from $4$ to $2$ ($40 \equiv -1$), and the invariant still holds.
+
+### Step 4: Round 2 And The Root
+
+$t = 40$ has order $2$: $i = 1$, $b = c^{2^{0}} = 9$, $m = 1$, $c = 81 \equiv 40$, $t = 40 \cdot 40 = 1600 \equiv 1$, $r = 35 \cdot 9 = 315 \equiv 28$. Now $t = 1$, so $28^2 = 784 \equiv 5$.
+
+<DpTableFigure steps={steps} at={ix.round2} messages={messages} lang="en" />
+
+The template returns $\min(28, 41 - 28) = 13$; indeed $13^2 = 169 = 4 \cdot 41 + 5$. Two rounds were needed, at most $s - 1 = 2$.
+
+## Guided Exercise
+
+The visualizer opens on $a = 5$, $p = 41$. Each step highlights the template line that runs; the two green columns $r^2$ and $a \cdot t$ must match in every row. Predict before stepping.
+
+1. For $a = 5$, $p = 41$: before round 1, predict $i$ from $t = 9$ (square it in your head).
+2. Enter `10 13`. Here $p - 1 = 12 = 3 \cdot 2^2$. How many rounds can there be at most, and which root is printed?
+3. Enter `2 17`. Here $q = 1$, $s = 4$. Which $i$ does round 1 find, and why is one round enough?
+4. Enter `2 7` ($p \equiv 3 \pmod 4$). Does the loop run at all? Compare the root with $2^{(p+1)/4}$.
+5. Enter `2 97` ($s = 5$). Count the rounds: is it the maximum $s - 1$?
+
+<TonelliShanksViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$9^2 = 81 \equiv 40 \equiv -1$ and $40^2 \equiv 1$: $i = 2$, smaller than $m = 3$ as the proof promises.
+</Hint>
+
+<Hint title="Check 2">
+$s = 2$, so at most one round. $z = 2$, $c = 8$, $t = 10^3 \equiv 12$, $r = 10^2 \equiv 9$; one round with $i = 1$, $b = 8$ gives $r = 72 \equiv 7$, and the template prints $\min(7, 6) = 6$: $6^2 = 36 \equiv 10$.
+</Hint>
+
+<Hint title="Check 3">
+$z = 3$, $c = 3$, $t = 2$, $r = 2$. $2 \to 4 \to 16 \to 1$: $i = 3 = m - 1$. Then $b = c = 3$, $t = 2 \cdot 9 = 18 \equiv 1$ at once, $r = 6$: $6^2 = 36 \equiv 2$. One round is enough because the order of $t \cdot b^2$ happened to drop straight to $1$.
+</Hint>
+
+<Hint title="Check 4">
+$s = 1$, so $t = a^q = 2^3 = 8 \equiv 1$: no round. $r = a^{(q+1)/2} = 2^2 = 4 = 2^{(7+1)/4}$, and the template prints $\min(4, 3) = 3$. The $p \equiv 3 \pmod 4$ formula is the loop with zero rounds.
+</Hint>
+
+<Hint title="Check 5">
+Four rounds, $i = 4, 3, 2, 1$: the maximum $s - 1 = 4$. The root is $\min(83, 14) = 14$; $14^2 = 196 = 2 \cdot 97 + 2$.
+</Hint>
+
+## Why It Works
+
+Let $p$ be an odd prime and $g$ a primitive root modulo $p$ ([it exists](../primitive-root/#a-primitive-root-exists)).
+
+### Euler's Criterion And The Two Roots
+
+**Lemma 1 (two roots).** For $a \not\equiv 0$, $x^2 \equiv a$ has either no solution or exactly two, $x$ and $p - x$.
+
+*Proof.* $x^2 \equiv y^2$ means $p \mid (x - y)(x + y)$, and since $p$ is prime, $y \equiv \pm x$. The two are different because $x \ne 0$ and $p$ is odd.
+
+**Lemma 2 (Euler's criterion).** For $a = g^e \not\equiv 0$: $a$ is a square iff $e$ is even iff $a^{(p-1)/2} \equiv 1$; otherwise $a^{(p-1)/2} \equiv -1$.
+
+*Proof.* If $e = 2j$ then $a = (g^j)^2$. Conversely if $a = x^2$ with $x = g^f$, then $e \equiv 2f \pmod{p-1}$, and $p - 1$ is even, so $e$ is even. Now $a^{(p-1)/2} = g^{e(p-1)/2}$, which is $1$ iff $p - 1$ divides $e(p-1)/2$, iff $e$ is even. Its square is $a^{p-1} = 1$, so the only other possible value is $-1$ (the polynomial $X^2 - 1$ has the two roots $\pm 1$ modulo a prime).
+
+### The Tonelli-Shanks Invariant
+
+Let $z$ be a non-residue. The loop keeps four values $m, c, t, r$ with
+
+1. $r^2 \equiv a \cdot t$;
+2. $c$ has order exactly $2^m$;
+3. the order of $t$ divides $2^{m-1}$.
+
+**Start.** $m = s$, $c = z^q$, $t = a^q$, $r = a^{(q+1)/2}$. (1) $r^2 = a^{q+1} = a \cdot t$. (2) $c^{2^{s-1}} = z^{(p-1)/2} = -1$ by Lemma 2 and $c^{2^s} = z^{p-1} = 1$, so the order is exactly $2^s$. (3) $t^{2^{s-1}} = a^{(p-1)/2} = 1$ because $a$ is a square.
+
+**Lemma 3 (one round).** If $t \ne 1$ has order $2^i$, then $1 \le i \le m - 1$, and with $b = c^{2^{m-i-1}}$ the new values $m' = i$, $c' = b^2$, $t' = t b^2$, $r' = r b$ satisfy the invariant again.
+
+*Proof.* $i \ge 1$ because $t \ne 1$, and $i \le m - 1$ by (3). $b$ has order $2^{m - (m-i-1)} = 2^{i+1}$, so $c' = b^2$ has order exactly $2^i = 2^{m'}$: (2). $r'^2 = r^2 b^2 = a t b^2 = a t'$: (1). For (3): $t^{2^{i-1}} = -1$ (order $2^i$) and $(b^2)^{2^{i-1}} = b^{2^i} = -1$ (order $2^{i+1}$), so $t'^{2^{i-1}} = (-1)(-1) = 1$: the order of $t'$ divides $2^{i-1} = 2^{m'-1}$.
+
+**Termination and cost.** $m$ strictly decreases ($m' = i \le m - 1$), and when $m = 1$, (3) forces $t = 1$. So there are at most $s - 1$ rounds, and when the loop stops, $t = 1$ and $r^2 \equiv a$. Each round costs at most $m$ squarings to find $i$ and $m - i - 1$ to build $b$: $O(s^2)$ in total, plus $O(\log p)$ for the four starting powers. The search for $z$ succeeds on half of all candidates; for the smallest non-residue it takes few tries in practice (at most $2 \ln^2 p$ under the generalised Riemann hypothesis, Bach 1990).
+
+### Counterexample: Skipping The Criterion
+
+Without the criterion the loop also runs on non-residues, where invariant (3) is false from the start: $t = a^q$ has order exactly $2^s$.
+
+<DpTableFigure state={ce} caption="The loop on the non-residue a = 3 modulo 41 (3²⁰ ≡ 40 ≡ −1): t has order 2³ = 2^m, so every round finds i = m (red), m never decreases, and from round 3 on the state repeats with t = 27 forever." lang="en" />
+
+What to notice: Lemma 3 needs $i \le m - 1$; here $i = m = 3$ in every row, $b = c^{2^{-1}}$ is computed as $c$ itself (the loop for $b$ does zero squarings), and $t$ never reaches $1$. The program hangs ([mistake 1](#common-mistakes)).
+
+## Implementation
 
 ```text
-is a even a quadratic residue modulo p?
+sqrt_mod(a, p):
+    a = a mod p
+    if a == 0 or p == 2: return a
+    if a^((p-1)/2) != 1: return -1          // Euler's criterion
+    write p - 1 = q * 2^s, q odd
+    z = smallest non-residue
+    m = s, c = z^q, t = a^q, r = a^((q+1)/2)
+    while t != 1:
+        i = least i with t^(2^i) == 1
+        b = c^(2^(m-i-1))
+        m = i, c = b^2, t = t * c, r = r * b
+    return min(r, p - r)
 ```
 
-For odd prime `p`, Euler's criterion says:
+### The Template
 
-$$
-a^{(p-1)/2} \equiv
-\begin{cases}
-1 \pmod p & \text{if } a \text{ is a nonzero quadratic residue} \\
--1 \pmod p & \text{if } a \text{ is a non-residue}
-\end{cases}
-$$
+<CodeFromFile path="templates/math/mod-sqrt-tonelli-shanks.cpp" mark="36-38,40-68" />
 
-That residue test is the gate before Tonelli-Shanks is even allowed to continue.
+- **Lines 19–33** are `mul_mod` through `__int128` (safe for every $p < 2^{62}$) and fast power.
+- **Lines 36–38** are Euler's criterion: $1$ for a nonzero square, $p - 1$ for a non-residue, $0$ for $a = 0$.
+- **Lines 41–44** normalise $a$, return $a$ itself for $a = 0$ or $p = 2$ (the only cases with one root), and reject non-residues before the loop.
+- **Lines 45–52** split $p - 1 = q \cdot 2^s$ and search the smallest non-residue $z$.
+- **Lines 53–56** set the start state; **lines 57–66** are the rounds of [Lemma 3](#the-tonelli-shanks-invariant): line 59 finds $i$, line 61 builds $b$, lines 62–65 update.
+- **Line 67** returns the smaller root; the other is $p - r$.
 
-## From Brute Force To The Right Idea
+### Full Solution Of The Motivating Problem
 
-### Brute Force: Try Every x
+<CodeFromFile path="solutions/math/modular-square-root-discrete-root/sqrtmod.cpp" mark="64-73" />
 
-The direct approach is:
+Implementation notes:
 
-- test `x = 0 .. p-1`
-- check whether `x^2 mod p == a`
+- The functions are the template's, unchanged; `main` reads each `Y P` and prints `sqrt_mod(Y, P)`.
+- `scanf` / `printf` handle $10^5$ lines easily.
+- For "print both roots" (Luogu P5491, VNOJ, Timus) print $r$ and $p - r$ in increasing order, and only one when $r = 0$ (or $p = 2$).
 
-That is `O(p log p)` or worse and immediately dies for contest-sized primes.
+## Common Mistakes
 
-### The First Shift: Think In The Multiplicative Group
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
 
-For odd prime `p`, the nonzero residues form a cyclic multiplicative group of size:
+**1. Skipping Euler's criterion.**
 
-$$
-p-1
-$$
-
-Square-root extraction is now a group-structure question, not a value search.
-
-The first two moves are:
-
-1. determine whether the target is even reachable as a square
-2. if it is reachable, recover one root by exploiting the factorization:
-
-$$
-p - 1 = q \cdot 2^s
-$$
-
-with `q` odd
-
-That is the Tonelli-Shanks worldview.
-
-## Core Technique
-
-For odd prime `p`:
-
-1. normalize `a mod p`
-2. handle trivial cases:
-   - `a = 0`
-   - `p = 2`
-3. compute the Legendre test:
-
-$$
-a^{(p-1)/2} \pmod p
-$$
-
-4. if the answer is `-1 mod p`, there is no root
-5. otherwise split:
-
-$$
-p - 1 = q \cdot 2^s
-$$
-
-with `q` odd
-
-6. find one quadratic non-residue `z`
-7. run Tonelli-Shanks to maintain:
-   - one current candidate root
-   - one current correction factor
-   - one shrinking power-of-two order
-
-The invariant is:
-
-```text
-the remaining mismatch lives inside a subgroup of 2-power order,
-and each round shrinks that order
+```cpp
+long long sqrt_mod(long long a, long long p) {
+    a %= p;
+    if (a == 0 || p == 2) return a;
+    // WRONG: no "if (euler_criterion(a, p) != 1) return -1;"
+    ...
 ```
 
-## Exact Starter Route In This Repo
+Test: $a = 2$, $p = 5$ (the sample) hangs: on a non-residue $i = m$ in every round ([counterexample](#counterexample-skipping-the-criterion)). The kit times out on every edge case.
 
-- Topic: this page
-- Hot sheet: [Modular Square Root hot sheet](../../../notebook/modular-square-root-hot-sheet/)
-- Starter: [`mod-sqrt-tonelli-shanks.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/mod-sqrt-tonelli-shanks.cpp)
-- Flagship note: [Sqrt Mod](../../../practice/ladders/math/modular-square-root-discrete-root/sqrtmod/)
+**2. Forgetting $a = 0$.**
 
-That starter intentionally assumes:
-
-- one prime modulus per query
-- Tonelli-Shanks is the exact route
-- we want **one** root or `-1`
-
-It does **not** pretend to solve:
-
-- composite-mod square roots
-- Hensel lifting
-- all roots for arbitrary prime powers
-- general discrete roots
-
-## Follow-Up Boundary: Discrete Root
-
-The same family later asks for:
-
-$$
-x^k \equiv a \pmod p
-$$
-
-That is the **discrete-root** lane.
-
-The reusable contest route there is usually:
-
-1. find a primitive root modulo `p`
-2. rewrite every nonzero residue as a power of that primitive root
-3. reduce the root problem to:
-   - one linear congruence over exponents, or
-   - one [BSGS / Discrete Log](../bsgs-discrete-log/) instance
-
-So the conceptual progression is:
-
-```text
-modular arithmetic
--> modular square root
--> primitive root + discrete log
--> general discrete root
+```cpp
+if (p == 2) return a;                       // WRONG: a = 0 falls through
+if (euler_criterion(a, p) != 1) return -1;  // 0^((p-1)/2) = 0, so -1
 ```
 
-Do not jump straight to this second step if square-root extraction itself still feels shaky.
+Test: $a = 0$, $p = 5$ prints $-1$ instead of $0$ (edge cases 1–5 and 7).
 
-## Worked Micro-Example
+**3. A fixed non-residue.**
 
-Solve:
+```cpp
+long long z = 2;   // WRONG: 2 is a square when p = 1 or 7 (mod 8)
+```
 
-$$
-x^2 \equiv 10 \pmod{13}
-$$
+Test: $a = 5$, $p = 41$: $2 \equiv 17^2$, so $c = 2^5$ does not have order $2^s$ and the loop never ends (edge cases 3–8 time out). Search $z$ with the criterion.
 
-Check the squares mod `13`:
+**4. One squaring too many for $b$.**
 
-- `6^2 = 36 ≡ 10`
-- `7^2 = 49 ≡ 10`
+```cpp
+for (int j = 0; j < m - i; ++j) b = mul_mod(b, b, p);   // WRONG: m - i - 1
+```
 
-So the valid roots are `6` and `7`.
+Then $b$ has order $2^i$, $b^2$ order $2^{i-1}$, and the order of $t$ does not drop. Test: $a = 4$, $p = 5$ (the sample) hangs or prints a wrong root (edge cases 1 and 3–8).
 
-The repo starter returns one deterministic representative, typically the smaller root.
+**5. 64-bit products for a big $p$.**
 
-## Main Failure Modes
+`a * b % p` in `long long` overflows once $p > 3.04 \cdot 10^9$. It is harmless for Library Checker ($P \le 10^9$), so the kit does not see it; the template test with $p = 4611686018427387847$ stops on a sanitizer overflow.
 
-- using Euler's criterion under a composite modulus
-- forgetting the `a = 0` and `p = 2` edge cases
-- assuming Tonelli-Shanks gives all roots when the task only needs one
-- treating discrete roots `x^k ≡ a (mod p)` as "just run Tonelli-Shanks with k instead of 2"
-- forgetting that primitive-root / BSGS machinery is the doorway for the follow-up lane, not the starter lane
+**6. Euler's criterion modulo a composite.**
 
-## Retrieval Links
+$a^{(n-1)/2} \equiv 1$ means nothing when $n$ is not prime. Test: $n = 15$, $a = 4 = 2^2$: $4^7 \equiv 4 \pmod{15}$, so the "criterion" says "no root", but $2^2 = 4$. Factor $n$ and use [CRT](#composite-moduli-and-counting-roots).
 
-- [Template Library](../../../template-library/)
-- [Build Kit](../../../docs/build-kit/)
-- [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/)
+## Generate Tests And Compare
 
-## Practice
+A square-root finder fails on specific shapes: $a = 0$, $p = 2$, $p = 3$, primes with a long power-of-two part ($s$ large), primes where $2$ is a square, and non-residues. Any root is accepted, so a **checker** is needed. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-- [Sqrt Mod](../../../practice/ladders/math/modular-square-root-discrete-root/sqrtmod/)
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Sqrt Mod (motivating) | scan every $x$ when $P \le 2 \cdot 10^6$, else only existence by the criterion (prints `R` or `-1`) | 8 |
+| Kth Root (Mod) ([discrete roots](#discrete-k-th-roots)) | scan every $x$ with $0^0 = 1$ when $P \le 2 \cdot 10^6$, else only existence | 9 |
+| templates | every prime below 2000 and every $a$; random squares and non-residues for primes up to $2^{62}$; $k$-th roots for every prime below 300 and every $k \le 2p$ | in the `.test.cpp` |
 
-## External Reading
+<CodeFromFile path="solutions/math/modular-square-root-discrete-root/sqrtmod.gen.cpp" mark="8-18" />
 
-- [CP-Algorithms: Discrete Root](https://cp-algorithms.com/algebra/discrete-root.html)
-- [OI Wiki: Primitive Root](https://en.oi-wiki.org/math/primitive-root/)
-- [Library Checker: Sqrt Mod](https://judge.yosupo.jp/problem/sqrt_mod)
+The marked lines are the edge list. Small inputs have up to 8 queries with primes below 300. Max inputs have $10^5$ queries in three shapes: random primes up to $10^9$; the primes below $10^9$ with the longest power-of-two part ($998244353$, $469762049$, $167772161$, $754974721$), where the loop runs longest; and one prime with every $Y$ a square.
+The checker reads the solution's $X$: it must be $-1$ or satisfy $0 \le X < P$ and $X^2 \equiv Y$; existence must agree with the brute force (or, on max tests, with its own Euler's criterion).
+
+<CodeFromFile path="solutions/math/modular-square-root-discrete-root/sqrtmod.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh sqrtmod 500` in `solutions/math/modular-square-root-discrete-root` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/mod-sqrt-tonelli-shanks.cpp templates/math/mod-sqrt-tonelli-shanks.test.cpp templates/math/discrete-root.cpp templates/math/discrete-root.test.cpp solutions/math/modular-square-root-discrete-root --max 3` from the repo root (0.46 s for the slowest Sqrt Mod max test, 1.21 s for Kth Root).
+
+**What the kit caught.** With bugs injected on purpose into the solution: no $a = 0$ case ([mistake 2](#common-mistakes)) failed edge cases 1–5 and 7; no criterion ([mistake 1](#common-mistakes)) hung on all 8; a fixed $z = 2$ ([mistake 3](#common-mistakes)) hung on edge cases 3–8; one squaring too many for $b$ ([mistake 4](#common-mistakes)) failed 1 and 3–8. In the template, $z = 2$ and the extra squaring made the stress test time out, no $a = 0$ broke the brute-force assert, and the 64-bit product stopped on a sanitizer overflow near $2^{62}$. For Kth Root: no $k = 0$ case failed edge cases 2–4, no $y = 0$ case 3–6, a giant step of $h^{n}$ instead of $h^{-n}$ 5, 7 and 8, and inverting $k$ instead of $k/d$ 4, 5, 7, 8 and 9.
+
+**When a root test fails,** print, for the failing query, $q$, $s$, $z$ and every row $(m, c, t, r, i, b)$ with the two checks $r^2$ and $a t$. A row where they differ points at the update; a row with $i \ge m$ points at the criterion or at $z$; a hang points at the same two.
+
+**Edge-case checklist for modular roots:**
+
+- $Y = 0$; $P = 2$ and $P = 3$; $Y = 1$ and $Y = P - 1$ ($-1$ is a square iff $P \equiv 1 \pmod 4$);
+- $P \equiv 3 \pmod 4$ (no round) and $P \equiv 1 \pmod 8$ ($2$ is a square: $z > 2$);
+- primes with a large $s$: $998244353$ ($s = 23$), $469762049$ ($s = 26$);
+- primes whose smallest non-residue is large ($102001$: $z = 23$);
+- non-residues next to residues; every $Y$ for one small prime;
+- for $k$-th roots: $K = 0$ ($0^0 = 1$), $Y = 0$, $K$ a multiple of $P - 1$, $\gcd(K, P - 1)$ equal to each divisor.
+
+## Going Deeper
+
+The core found one square root modulo a prime. This layer solves the general $x^k \equiv y$, adds Cipolla's algorithm, the special exponents for $p \equiv 3 \pmod 4$ and $p \equiv 5 \pmod 8$, lifts roots to prime powers, handles composite moduli, and computes with $\sqrt 5$ in Fibonacci formulas.
+A longer survey with exercises (in Vietnamese): VNOI Wiki, [Căn bậc hai modulo](https://wiki.vnoi.info/algo/math/sqrt-mod-p); in Chinese: OI Wiki, [二次剩余](https://oi-wiki.org/math/number-theory/quad-residue/) (Chinese).
+
+## Variants
+
+### Discrete k-th Roots
+
+**Problem.** Given a prime $p$, $k \ge 0$ and $y$, find $x$ with $x^k \equiv y \pmod p$ (Library Checker [Kth Root (Mod)](https://judge.yosupo.jp/problem/kth_root_mod): $T \le 5000$, $K \le 10^9$, $P \le 10^9$, $0^0 = 1$).
+
+**Index view.** Write $x = g^e$ and $y = g^v$ with a primitive root $g$. Then $x^k = y$ becomes $k e \equiv v \pmod{p - 1}$, a [linear congruence](../chinese-remainder/#one-linear-congruence): with $d = \gcd(k, p - 1)$ it has a solution iff $d \mid v$, and then exactly $d$ solutions $e$, so $y$ has $d$ roots. $d \mid v$ is the same as $y^{(p-1)/d} = 1$: the **$k$-th power criterion** (Euler's criterion is $k = 2$).
+
+<DpTableFigure state={dr} caption="x¹⁰ ≡ 9 (mod 13) with g = 2: x = 2ᵉ for e = 0..11, and x¹⁰. d = gcd(10, 12) = 2 roots, x = 4 (e = 2) and x = 9 (e = 8), green." lang="en" />
+
+**Algorithm of the template.** Let $d = \gcd(k, p - 1)$ and $m = (p - 1)/d$.
+
+1. $k = 0$: answer $1$ if $y = 1$ ($0^0 = 1$ too), else $-1$. $y = 0$ (and $k > 0$): answer $0$.
+2. If $y^m \ne 1$: no root.
+3. Find $w$ with $w^d = y$. If $\gcd(d, m) = 1$, one power does it: $w = y^{d^{-1} \bmod m}$, because $y$ has order dividing $m$. Otherwise take the primitive root $g$ and $h = g^d$ (order $m$), find $u$ with $h^u = y$ by BSGS inside that subgroup ($O(\sqrt m)$), and put $w = g^u$.
+4. Choose $a$ with $a \cdot (k/d) \equiv 1 \pmod m$, so $a k \equiv d \pmod{p - 1}$; then $x = w^a$ satisfies $x^k = w^{ak} = w^d = y$.
+
+Example: $x^{10} \equiv 9 \pmod{13}$. $d = 2$, $m = 6$, $9^6 \equiv 1$. $\gcd(2, 6) = 2$, so $g = 2$, $h = 4$, and $4^4 = 256 \equiv 9$ gives $u = 4$, $w = 2^4 \equiv 3$ ($3^2 = 9$). $a = 5$ ($5 \cdot 5 \equiv 1 \pmod 6$), $x = 3^5 = 243 \equiv 9$; check $9^{10} \equiv 9$. The other root is $4$.
+
+<CodeFromFile path="templates/math/discrete-root.cpp" mark="43-58,62-86,99-116" />
+
+**Cost.** One fast power for the criterion; when $\gcd(d, m) > 1$, $O(\sqrt p)$ to factor $p - 1$ for the primitive root and $O(\sqrt m)$ for BSGS with an open-addressing hash table. The slowest Library Checker shape is $K = 2$ with $P \equiv 1 \pmod 4$ near $10^9$ ($m = (P-1)/2$): 1.21 s for 5000 queries measured. For $k = 2$ use Tonelli-Shanks instead.
+
+**Pitfalls.** $y = 0$ and $k = 0$ (mistakes caught by edge cases 2–6 of the kit); the criterion is $y^{(p-1)/d}$ with $d = \gcd(k, p - 1)$, not $y^{(p-1)/k}$; $k$ has no inverse modulo $p - 1$ when $d > 1$, only $k/d$ modulo $m$. All roots: multiply one root by the $d$ elements of order dividing $d$, that is by $g^{jm}$ for $j = 0..d-1$. Faster for huge $p$: the Adleman-Manders-Miller algorithm generalises Tonelli-Shanks to each prime factor of $d$ (reading: the OI Wiki page above).
+
+### Both Roots And All Roots
+
+The roots of $x^2 \equiv a$ are $r$ and $p - r$ (Lemma 1). Print both in increasing order, and only once when they coincide ($a = 0$, or $p = 2$). Luogu P5491, VNOJ *jacobi* / *newj* and Timus 1132 ask exactly this; their "no root" strings differ (`Hola!`, `Khong co`, `No root`).
+
+### Cipolla's Algorithm
+
+Find $t$ with $\omega^2 = t^2 - a$ a non-residue (about 2 tries), and compute $x = (t + \omega)^{(p+1)/2}$ in the field $\mathbb F_p[\omega]$ of pairs $u + v\omega$, with $(u_1 + v_1\omega)(u_2 + v_2\omega) = (u_1u_2 + v_1v_2\omega^2) + (u_1v_2 + u_2v_1)\omega$. The result has $v = 0$ and $x^2 = a$. Example: $a = 5$, $p = 41$: $t = 4$, $\omega^2 = 11$, and $(4 + \omega)^{21} = 28$. Cost $O(\log p)$ multiplications of pairs for every $p$, independent of $s$: it wins only when $s$ is large, roughly when $s^2$ exceeds a few times $\log_2 p$.
+
+### Special Exponents
+
+- $p \equiv 3 \pmod 4$: $x = a^{(p+1)/4}$ ($s = 1$, the loop with zero rounds). Example: $2^{2} = 4$ modulo 7.
+- $p \equiv 5 \pmod 8$ (Atkin): $v = (2a)^{(p-5)/8}$, $i = 2av^2$, $x = av(i - 1)$. Example: $a = 10$, $p = 13$: $x = 7$.
+
+### Prime Powers: Hensel Lifting
+
+For an odd prime $p$ and $p \nmid a$, a root $r$ modulo $p^e$ lifts to $r' = r - (r^2 - a)(2r)^{-1} \bmod p^{e+1}$ (Newton's method; $2r$ is invertible). Example: $x^2 \equiv 2$: $3$ mod 7, $10$ mod 49, $108$ mod 343. For $p = 2$ the rules differ: an odd $a$ has a root modulo $2^e$ ($e \ge 3$) iff $a \equiv 1 \pmod 8$, and then four roots (modulo 32, $x^2 \equiv 17$ has $7, 9, 23, 25$). If $p \mid a$, divide out $p^2$ factors first.
+
+### Composite Moduli And Counting Roots
+
+For $n = \prod p_i^{e_i}$, solve modulo each $p_i^{e_i}$ and combine every choice of roots with [CRT](../chinese-remainder/): the number of roots is the product of the counts. Example: $x^2 \equiv 4 \pmod{105}$ has $2 \cdot 2 \cdot 2 = 8$ roots ($2, 23, 37, 47, 58, 68, 82, 103$). Without the factorisation it is hopeless: four square roots of $1$ modulo $n = pq$ give a factor of $n$ (Rabin), so a square-root finder would factor $n$ ([Pollard-Rho](../pollard-rho/)).
+
+### Legendre And Jacobi Symbols
+
+Quadratic reciprocity, $\left(\frac{p}{q}\right)\left(\frac{q}{p}\right) = (-1)^{\frac{p-1}{2}\cdot\frac{q-1}{2}}$, with $\left(\frac{2}{p}\right) = 1$ iff $p \equiv \pm 1 \pmod 8$, computes the symbol like Euclid's gcd. Its generalisation to odd composite $n$, the **Jacobi symbol**, is $-1$ only for non-squares, but $+1$ does not prove a square: $\left(\frac{2}{15}\right) = 1$ and $2$ is not a square modulo 15. The Solovay-Strassen primality test is built on this gap.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one root of $x^2 \equiv a \pmod p$ | the template (the core) |
+| both roots, sorted | $r$ and $p - r$ ([Both Roots](#both-roots-and-all-roots)) |
+| $x^k \equiv y \pmod p$, any $k$ | [discrete-root template](#discrete-k-th-roots) |
+| $s$ huge (for example $p - 1 = c \cdot 2^{60}$) | [Cipolla](#cipollas-algorithm) |
+| modulus $p^e$ | [Hensel lifting](#prime-powers-hensel-lifting) |
+| composite modulus, factorisation known | per prime power + [CRT](#composite-moduli-and-counting-roots) |
+| only "is it a square?" | Euler's criterion, or the [Jacobi symbol](#legendre-and-jacobi-symbols) for a prime modulus |
+
+## Special Cases And Optimisations
+
+- **$a = 0$:** the only root is $0$; **$p = 2$:** $x = a$. Both before the criterion.
+- **$-1$ is a square iff $p \equiv 1 \pmod 4$;** **$2$ is a square iff $p \equiv \pm 1 \pmod 8$.** A table of residue classes saves the criterion for these values.
+- **$\sqrt 5$ for Fibonacci numbers.** $F_n = (\varphi^n - \psi^n)/\sqrt 5$ with $\varphi, \psi = (1 \pm \sqrt 5)/2$. When $5$ is a square modulo $p$ (iff $p \equiv \pm 1 \pmod 5$), $\sqrt 5$ is a residue: modulo $10^9 + 9$ it is $383008016$ (Luogu P5491's sample). Then sums of $F_i$, or of $F_i^k$, become geometric series. Modulo $998244353$ ($\equiv 3 \pmod 5$) $5$ is a non-residue; compute in $\mathbb F_p[\sqrt 5]$, the pairs of [Cipolla](#cipollas-algorithm), instead.
+- **Many queries with one $p$:** precompute $q$, $s$, $z$ and $c = z^q$ once.
+- **Small $p$ (up to about $10^6$), many queries:** a table `root[a]` built by squaring every $x$, $O(p)$ once.
+- **Montgomery multiplication** speeds up the products for $p$ above $2^{32}$, where `__int128` division is slow.
+
+## Connections And History
+
+- **Group structure.** Everything here is the cyclic group of order $p - 1$ ([Primitive Root](../primitive-root/)): squares are even indices, Tonelli-Shanks walks down the 2-part of the group, $k$-th roots are linear congruences on indices.
+- **Discrete logarithms.** $k$-th roots use [BSGS / Discrete Log](../bsgs-discrete-log/) inside a subgroup; for smooth $p - 1$ [Pohlig-Hellman](../bsgs-discrete-log/#pohlig-hellman) is faster.
+- **Polynomials.** The square root of a formal power series needs the square root of its constant term modulo $998244353$ ([Polynomial / FPS](../polynomial-fps/)).
+- **Factoring and primality.** Square roots modulo $n = pq$ reveal the factors (Rabin's cryptosystem); a nontrivial square root of $1$ is what Miller-Rabin looks for ([Primality Testing](../primality-testing/)).
+- **History.** A. Tonelli (1891); D. Shanks, "Five number-theoretic algorithms" (1973) rediscovered and named the RESSOL loop. M. Cipolla (1903). L. Adleman, K. Manders, G. Miller (1977) generalised the loop to $k$-th roots. E. Bach (1990): the smallest non-residue is below $2 \ln^2 p$ under GRH, so Tonelli-Shanks is deterministic polynomial under GRH.
+
+## Check Yourself
+
+1. Is $3$ a square modulo $13$? Use Euler's criterion, then confirm with the [overview](#the-observation-squares-are-exactly-half-and-a-power-tells-which).
+
+<Hint title="Answer">
+$3^6 = 729 = 56 \cdot 13 + 1$: yes. The roots are $4$ and $9$ ($16 \equiv 3$).
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+    long long c = pow_mod(z, q, p);
+    long long t = pow_mod(a, q, p);
+    long long r = pow_mod(a, q / 2, p);     // the rest as in the template
+```
+
+<Hint title="Answer">
+$r$ must start at $a^{(q+1)/2}$, so that $r^2 = a^{q+1} = a \cdot t$ (invariant 1). With $q / 2 = (q - 1)/2$, $r^2 = a^{q-1}$. Test: $a = 2$, $p = 7$: $q = 3$, $t = 8 \equiv 1$, so the loop does not run and the code returns $\min(2, 5) = 2$, but $2^2 = 4 \ne 2$; the roots are $3$ and $4$.
+</Hint>
+
+3. Why does Tonelli-Shanks need $z$ to be a non-residue, and not just "any number different from 1"?
+
+<Hint title="Answer">
+$c = z^q$ must have order exactly $2^s$ (invariant 2). $c^{2^{s-1}} = z^{(p-1)/2}$, which is $-1$ only for a non-residue; for a residue $c$ has a smaller order and cannot cancel an error $t$ of order $2^{s-1}$ ([mistake 3](#common-mistakes)).
+</Hint>
+
+4. How many rounds can Tonelli-Shanks need for $p = 998244353$?
+
+<Hint title="Answer">
+$p - 1 = 119 \cdot 2^{23}$, so at most $s - 1 = 22$ rounds, each with at most 23 squarings for $i$ and 23 for $b$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Tonelli-Shanks", "discrete root", or name the better tool.
+
+   - (a) Given prime $p \le 10^9$ and $a$, print both $x$ with $x^2 \equiv a$.
+   - (b) Find the least $x \ge 0$ with $3^x \equiv a \pmod p$.
+   - (c) Find $x$ with $x^{3} \equiv a \pmod p$, $p \le 10^9$.
+   - (d) Find $x$ with $x^2 \equiv a \pmod n$, $n \le 10^{18}$ composite, factorisation not given.
+   - (e) Find $x$ with $7x \equiv a \pmod p$.
+   - (f) The sum $F_1 + \dots + F_n$ modulo $10^9 + 9$ with $n \le 10^{18}$.
+
+<Hint title="Answer">
+(a) Tonelli-Shanks, then $r$ and $p - r$. (b) a trap: the unknown is the exponent, [BSGS](../bsgs-discrete-log/). (c) discrete root ([template](#discrete-k-th-roots)). (d) a trap: factor $n$ with [Pollard-Rho](../pollard-rho/) first, then roots per prime power and CRT. (e) a trap: a modular inverse ([Modular Arithmetic](../modular-arithmetic/)). (f) either a [matrix power](../linear-recurrence/) or $\sqrt 5$ with geometric series ([Special Cases](#special-cases-and-optimisations)); $5$ is a square modulo $10^9 + 9$.
+</Hint>
+
+6. (Going Deeper) How many solutions has $x^{6} \equiv 1 \pmod{13}$, and how many has $x^{6} \equiv 2 \pmod{13}$?
+
+<Hint title="Answer">
+$d = \gcd(6, 12) = 6$. $1^{12/6} = 1$: six solutions (the elements of order dividing 6: $1, 3, 4, 9, 10, 12$). $2^{2} = 4 \ne 1$: none.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating; for Library Checker, Luogu, Timus and VNOJ the tier is by feel. The VNOJ problems come from the VNOI Wiki article on square roots modulo $p$; their statements were checked on 2026-12-03.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Sqrt Mod', url: 'https://judge.yosupo.jp/problem/sqrt_mod', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Luogu', name: 'P5491 - 【模板】二次剩余 (quadratic residue)', url: 'https://www.luogu.com.cn/problem/P5491', note: 'T ≤ 10^4, odd prime p ≤ 10^9 + 9, 0 ≤ N < p: both roots in increasing order (one if equal), else Hola! (Both Roots)' },
+		{ judge: 'Timus', name: '1132 - Square Root', url: 'https://timus.online/problem.aspx?space=1&num=1132', note: 'K ≤ 10^5 queries, a, n ≤ 32767, n prime: every root in 1..n − 1 ascending, else No root (Both Roots)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'jacobi - Số học 1', url: 'https://oj.vnoi.info/problem/jacobi', verified: true, note: 'K ≤ 10^5, 1 ≤ a, n ≤ 32767, n prime, gcd(a, n) = 1, 0.98 s: every root ascending, else Khong co; reduce a mod n first (Both Roots)' },
+		{ judge: 'VNOJ', name: 'newj - Số học 2', url: 'https://oj.vnoi.info/problem/newj', verified: true, note: 'the same with K ≤ 1.2·10^5 and a, n ≤ 10^6, 1 s: fast input and output (The Template)' },
+		{ judge: 'Library Checker', name: 'Kth Root (Mod)', url: 'https://judge.yosupo.jp/problem/kth_root_mod', note: 'T ≤ 5000, K ≤ 10^9, P ≤ 10^9, 0^0 = 1: any k-th root or −1 (Discrete k-th Roots; solved in the repo)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1106F - Lunar New Year and a Recursive Sequence', url: 'https://codeforces.com/problemset/problem/1106/F', rating: 2400, verified: true, note: 'a multiplicative recurrence modulo 998244353 (k ≤ 100, n ≤ 10^9, f_1..f_{k-1} = 1): logs turn it into a k × k matrix power on exponents modulo p − 1, so f_n = f_k^e, then one discrete e-th root of m (Discrete k-th Roots)' },
+		{ judge: 'Codeforces', name: '446C - DZY Loves Fibonacci Numbers', url: 'https://codeforces.com/problemset/problem/446/C', rating: 2400, verified: true, note: 'n, m ≤ 3·10^5, 4 s: range "add Fibonacci" updates and range sums modulo 10^9 + 9 (statement checked 2026-12-03): √5 exists, so F_i is a difference of two geometric series and a lazy segment tree adds them (Special Cases: √5)' },
+		{ judge: 'VNOJ', name: 'icpc23_mn_f - ICPC 2023 miền Nam F: Fibonacci Power', url: 'https://oj.vnoi.info/problem/icpc23_mn_f', verified: true, note: 'the sum of F(i)^k for 1 ≤ i ≤ n modulo 998244353, n ≤ 10^18, k ≤ 10^6, 2 s (statement from the VNOJ page and its PDF, checked 2026-12-03; the three samples match a brute force): 5 is not a square here, so work in F_p[√5] (Cipolla, Special Cases)' },
+	]}
+/>
+
+For *jacobi* / *newj*:
+
+<Hint n={1}>
+Reduce $a$ modulo $n$. For $n = 2$ the only root is $1$. Otherwise one `sqrt_mod` call gives $r$; print $r$ and $n - r$ in increasing order, or `Khong co`.
+</Hint>
+
+For *Kth Root (Mod)*:
+
+<Hint n={1}>
+Handle $K = 0$ and $Y = 0$ first; then the criterion with $d = \gcd(K, P - 1)$; the primitive root and BSGS only when $\gcd(d, (P-1)/d) > 1$.
+</Hint>
+
+For *Lunar New Year and a Recursion*:
+
+<Hint n={1}>
+With the primitive root $3$ of $998244353$, write $f_i = 3^{h_i}$. The recursion becomes linear on $h_i$ modulo $p - 1$ (matrix power), so $h_n = c \cdot h_k$ for a known $c$.
+</Hint>
+
+<Hint n={2}>
+$f_n = m$ then reads $f_k^{c} = m$: one discrete $c$-th root of $m$.
+</Hint>
+
+For *Fibonacci Power*:
+
+<Hint n={1}>
+Expand $F_i^K = 5^{-K/2} \sum_j \binom{K}{j} (-1)^{K-j} (\varphi^j \psi^{K-j})^i$; for each $j$ the sum over $i$ is a geometric series. Euler's criterion shows that $5$ is not a square modulo $998244353$: do the arithmetic on pairs $u + v\sqrt 5$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Modular Square Root / Discrete Root: contest checklist">
+
+**Key takeaways:**
+
+- $a$ is a square modulo an odd prime iff $a^{(p-1)/2} = 1$; a square $a \ne 0$ has exactly two roots $r$, $p - r$.
+- Tonelli-Shanks: $p - 1 = q 2^s$, non-residue $z$, keep $r^2 = a t$; each round finds the order $2^i$ of $t$ and multiplies by $b = c^{2^{m-i-1}}$; at most $s - 1$ rounds.
+- $x^k = y$: $d = \gcd(k, p - 1)$; a root exists iff $y^{(p-1)/d} = 1$; there are $d$ of them; find one with a power, or a primitive root and BSGS.
+
+**Recognition cues:** "$x^2 \equiv a \pmod p$", "print $-1$ if no root", $\sqrt d$ inside a formula modulo a prime, "$x^k \equiv y$" with the unknown in the base.
+
+**Core to know by heart:**
+
+```cpp
+long long sqrt_mod(long long a, long long p) {   // p prime, mul_mod / pow_mod in 128 bits
+    a %= p; if (a < 0) a += p;
+    if (a == 0 || p == 2) return a;
+    if (pow_mod(a, (p - 1) / 2, p) != 1) return -1;
+    long long q = p - 1; int s = 0;
+    while (q % 2 == 0) q /= 2, ++s;
+    long long z = 2;
+    while (pow_mod(z, (p - 1) / 2, p) != p - 1) ++z;
+    long long c = pow_mod(z, q, p), t = pow_mod(a, q, p), r = pow_mod(a, (q + 1) / 2, p);
+    for (int m = s; t != 1;) {
+        int i = 0;
+        for (long long u = t; u != 1; u = mul_mod(u, u, p)) ++i;
+        long long b = c;
+        for (int j = 0; j < m - i - 1; ++j) b = mul_mod(b, b, p);
+        m = i, c = mul_mod(b, b, p), t = mul_mod(t, c, p), r = mul_mod(r, b, p);
+    }
+    return min(r, p - r);
+}
+```
+
+**Before submitting:**
+
+- criterion before the loop ([mistake 1](#common-mistakes)); $a = 0$ and $p = 2$ ([mistake 2](#common-mistakes));
+- search the non-residue, never fix $z = 2$ ([mistake 3](#common-mistakes)); $m - i - 1$ squarings for $b$ ([mistake 4](#common-mistakes));
+- 128-bit products above $3 \cdot 10^9$; a prime modulus only ([mistakes 5–6](#common-mistakes));
+- both roots sorted when the problem asks for all; the exact "no root" string.
+
+**Limits ↔ complexity:** $p \le 10^6$ with many queries → a table; $p \le 2^{62}$ → Tonelli-Shanks, $O(\log p + s^2)$ per query ($10^5$ queries in under 0.5 s); $k$-th roots → $O(\sqrt p)$ per query in the worst case.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) "Solve $x^2 \equiv 5 \pmod{41}$": students scan by hand and find $13$; why scanning fails for $p = 10^9$.
+2. (10 min) The overview modulo 13: two roots, half of the residues are squares, Euler's criterion (Lemmas 1–2) with a primitive root.
+3. (10 min) The $p \equiv 3 \pmod 4$ formula, then the error $t$ and why its order is a power of two.
+4. (15 min) Tonelli-Shanks on $5 \bmod 41$ with the visualizer; students predict $i$ and check $r^2 = a t$ in every row; Lemma 3.
+5. (5 min) The counterexample: the loop on $3 \bmod 41$ without the criterion.
+
+**Homework:** Library Checker Sqrt Mod, Luogu P5491, Check Yourself 1–4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The template line by line; mistakes 2–4 with their tiny inputs.
+7. (15 min) Discrete $k$-th roots: indices, $d = \gcd(k, p - 1)$, the example $x^{10} \equiv 9 \pmod{13}$ on the board; the template's two branches.
+8. (10 min) Run the kit; inject mistakes 1 and 3 and see which edge cases hang.
+9. (10 min) Cipolla and $\sqrt 5$ for Fibonacci; Hensel lifting $3 \to 10 \to 108$ for $\sqrt 2$ modulo $7^e$.
+
+**Homework:** VNOJ jacobi and newj, Library Checker Kth Root (Mod); strong students try CF 1106F.
+
+**Board example:** $a = 5$, $p = 41$: $q = 5$, $s = 3$, $z = 3$; the rows $(3, 38, 9, 2)$, $(2, 9, 40, 35)$, $(1, 40, 1, 28)$.
+
+**Questions to ask:** "Why must $z$ be a non-residue?" "Why can the order of $t$ never be $2^s$ for a square $a$?" "How many roots has $x^k \equiv y$?"
+
+**Typical mistakes:** Common Mistakes 1 (passes every test with only squares), 3 (passes every $p \equiv 3, 5 \pmod 8$), 2 (the sample catches it), and 6 (composite moduli).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Discrete Root](https://cp-algorithms.com/algebra/discrete-root.html) (the index route with a primitive root and BSGS).
+- [Wikipedia: Tonelli-Shanks algorithm](https://en.wikipedia.org/wiki/Tonelli%E2%80%93Shanks_algorithm) (the loop and its proof) and [Cipolla's algorithm](https://en.wikipedia.org/wiki/Cipolla%27s_algorithm).
+- VNOI Wiki: [Căn bậc hai modulo](https://wiki.vnoi.info/algo/math/sqrt-mod-p) (Euler's criterion, Tonelli-Shanks, Cipolla, Fibonacci with $\sqrt 5$, practice list).
+- K. Ireland, M. Rosen, *A Classical Introduction to Modern Number Theory*, 2nd ed., chapter 5 (quadratic residues, reciprocity).
+- D. Shanks, Five number-theoretic algorithms, *Proc. 2nd Manitoba Conference on Numerical Mathematics* (1973) 51–70.
+- L. Adleman, K. Manders, G. Miller, On taking roots in finite fields, *FOCS* 1977, 175–178.
+- E. Bach, Explicit bounds for primality testing and related problems, *Mathematics of Computation* 55 (1990) 355–380.
+- [Library Checker: Sqrt Mod](https://judge.yosupo.jp/problem/sqrt_mod) and [Kth Root (Mod)](https://judge.yosupo.jp/problem/kth_root_mod).
+
+**Repo anchors:**
+
+- Templates: [mod-sqrt-tonelli-shanks.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/mod-sqrt-tonelli-shanks.cpp) and [discrete-root.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/discrete-root.cpp), each with its stress test `.test.cpp`
+- [Modular Square Root / Discrete Root ladder](../../../practice/ladders/math/modular-square-root-discrete-root/): [Sqrt Mod](../../../practice/ladders/math/modular-square-root-discrete-root/sqrtmod/), [Kth Root (Mod)](../../../practice/ladders/math/modular-square-root-discrete-root/kthrootmod/)
+- [Modular Square Root hot sheet](../../../notebook/modular-square-root-hot-sheet/), [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/), [Template Library](../../../template-library/)
+
+**What to learn next:** [Polynomial / FPS](../polynomial-fps/) (square roots of power series start with one modular square root), [Pollard-Rho](../pollard-rho/) (factor $p - 1$ or a composite modulus), and [Chinese Remainder / Linear Congruences](../chinese-remainder/) (combine roots modulo several primes).

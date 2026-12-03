@@ -1,0 +1,675 @@
+---
+title: "Berlekamp-Massey / Kitamasa"
+description: "Hệ thức truy hồi tuyến tính không cần ma trận: Berlekamp-Massey tìm hệ thức ngắn nhất của một dãy từ 2d số hạng đầu trong O(n²), còn phương pháp Kitamasa rút gọn x^k theo modulo đa thức đặc trưng để có a_k trong O(d² log k) (O(d log d log k) với NTT); chứng minh, quy tắc 2d số hạng, quy trình hộp đen 'đoạn đầu bằng QHĐ -> BM -> Kitamasa', và khi nào lũy thừa ma trận vẫn là công cụ đúng."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 105
+prerequisites:
+  - topics/math/linear-recurrence
+  - topics/math/modular-arithmetic
+related:
+  - topics/math/polynomial-fps
+  - topics/math/fft-ntt
+  - topics/math/gaussian-elimination
+  - topics/math/lagrange-interpolation
+  - topics/math/matrix-multiplication
+  - topics/dp/broken-profile
+templates:
+  - templates/math/berlekamp-massey-kitamasa.cpp
+translation:
+  sourceHash: "c5d10e35b5f4"
+  status: draft
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import BerlekampMasseyViz from '~/components/viz/berlekamp-massey-kitamasa/BerlekampMasseyViz.svelte';
+import KitamasaViz from '~/components/viz/berlekamp-massey-kitamasa/KitamasaViz.svelte';
+import { messages as bmMessages } from '~/components/viz/berlekamp-massey-kitamasa/bm';
+import { messages as kitMessages } from '~/components/viz/berlekamp-massey-kitamasa/kitamasa';
+import { overview, reduction, bmExampleSteps, kitExampleSteps, stepIndex } from '~/components/viz/berlekamp-massey-kitamasa/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const red = reduction('vi');
+export const bm = bmExampleSteps();
+export const kit = kitExampleSteps();
+export const ix = stepIndex();
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (105 phút):* cả trang.
+
+[Truy hồi tuyến tính / lũy thừa ma trận](../linear-recurrence/) nhảy tới số hạng thứ $k$ bằng một ma trận $d \times d$. Trang này làm cùng việc đó bằng **đa thức** bậc nhỏ hơn $d$
+(**phương pháp Kitamasa**, $O(d^2 \log k)$ thay vì $O(d^3 \log k)$), và giải bài toán ngược: khi chỉ biết các số hạng đầu, **Berlekamp–Massey** tìm hệ thức truy hồi ngắn nhất
+sinh ra chúng. Kết hợp lại, chúng biến "tính vài số hạng bằng vét cạn" thành "số hạng thứ $10^{18}$".
+
+## Nhìn nhanh
+
+- **Dùng khi:**
+  - "cho $a_0, \dots, a_{d-1}$ và $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$, tìm $a_k$", $k$ tới $10^{18}$, và $d$ cỡ vài trăm hay vài nghìn (quá lớn cho lũy thừa ma trận $d^3$);
+  - "tìm hệ thức truy hồi tuyến tính ngắn nhất của dãy này" (modulo một số nguyên tố);
+  - đáp án là một hệ thức truy hồi tuyến tính mà bạn không biết tường minh: một bài quy hoạch động (QHĐ) có bước chuyển là một ánh xạ tuyến tính cố định (đếm đường đi, lát gạch, xâu tránh mẫu), $n$ rất lớn, trạng thái đủ nhỏ để tính vài trăm số hạng đầu bằng vét cạn;
+  - đề có cụm "linearly recurrent sequence", "characteristic polynomial", "minimal polynomial".
+- **Không dùng khi:**
+  - bậc rất nhỏ ($d \le 50$) và đã biết hệ số: [lũy thừa ma trận](../linear-recurrence/) đơn giản hơn và đủ nhanh;
+  - bạn chỉ cần vài số hạng tiếp theo: chạy thẳng hệ thức ($O(dk)$);
+  - bước chuyển không tuyến tính (max, min, tích các số hạng): không có hệ thức loại này; nếu các số hạng là tích thì lấy số mũ trước ([Các biến thể](#modulo-không-nguyên-tố));
+  - modulo không nguyên tố mà bạn cần Berlekamp–Massey: thuật toán có phép chia; hãy dùng ma trận hoặc tự suy ra hệ thức (bản thân Kitamasa chỉ cộng và nhân nên chạy được với modulo bất kỳ);
+  - bạn cần nhiều truy vấn hay cả một đoạn số hạng: góc nhìn [hàm sinh](../polynomial-fps/) (Bostan–Mori, chia chuỗi lũy thừa) là công cụ tốt hơn ([Các biến thể](#nhiều-số-hạng-và-hàm-sinh)).
+- **Ý tưởng chính:** hệ thức tuyến tính nghĩa là $x^d \equiv c_1 x^{d-1} + \dots + c_d$; rút gọn $x^k$ xuống bậc nhỏ hơn $d$ cho các trọng số $p_i$ với $a_k = \sum p_i a_i$ (Kitamasa). Berlekamp–Massey giữ hệ thức ngắn nhất hiện tại và, khi nó dự đoán sai một số hạng, triệt tiêu sai số bằng một bản dịch của một hệ thức cũ hơn.
+- **Độ phức tạp:** Berlekamp–Massey thời gian $O(n^2)$, bộ nhớ $O(n)$ trên $n$ số hạng; Kitamasa thời gian $O(d^2 \log k)$, bộ nhớ $O(d)$; với phép nhân NTT là $O(d \log d \log k)$ ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [berlekamp-massey-kitamasa.cpp](#template): `berlekamp_massey(a)` trả về `c` với `c[0] = 0` không dùng và $a_i = \sum_{j=1}^{d} c_j a_{i-j}$; `kitamasa_xk(c, k)` trả về $x^k \bmod f$; `kth_term(a, c, k)` trả về $a_k$. Số hạng được đánh chỉ số theo giá trị từ $a_0$ trong một `vector` đánh số từ 0; hệ số đánh chỉ số theo độ trễ, `c[1..d]`; modulo 998244353 (số nguyên tố bất kỳ).
+- **Bẫy chính:** tin một hệ thức tìm từ ít hơn $2d$ số hạng, và đảo ngược thứ tự hệ số khi rút gọn ([Lỗi thường gặp](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. tính $a_k$ của một hệ thức bậc $d$ bằng cách rút gọn $x^k$ theo modulo đa thức đặc trưng, và chứng minh vì sao các trọng số đúng;
+  2. chạy Berlekamp–Massey bằng tay, cài đặt nó, và nói được nó cần bao nhiêu số hạng;
+  3. chứng minh đáp án của nó là hệ thức ngắn nhất (bổ đề độ dài của Massey);
+  4. (Đi sâu hơn) dùng quy trình "vét cạn đoạn đầu, Berlekamp–Massey, Kitamasa" trên một bài QHĐ, và chọn giữa Kitamasa, Kitamasa với NTT, Bostan–Mori và lũy thừa ma trận.
+
+## Trước khi bắt đầu
+
+- **Hệ thức truy hồi tuyến tính và lũy thừa ma trận** ([Truy hồi tuyến tính](../linear-recurrence/)): $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$, ma trận đồng hành (companion matrix) $T$, và $a_k$ từ $T^{k-d+1}$ trong $O(d^3 \log k)$.
+- **Số học modulo** ([Số học modulo](../modular-arithmetic/)): mọi phép tính lấy modulo một số nguyên tố $p$; phép chia là nhân với nghịch đảo modulo $b^{p-2}$.
+- **Lũy thừa nhị phân:** tính $x^k$ từ các bit của $k$, bình phương một lần mỗi bit và nhân thêm khi bit bằng 1.
+- **Chia đa thức có dư:** với $f$ monic bậc $d$, mọi đa thức $g$ viết được thành $g = q f + r$ với $\deg r < d$.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. $a_i = 2a_{i-1} + a_{i-2}$, $a_0 = 0$, $a_1 = 1$. Tính $a_2, a_3, a_4$.
+2. Số dư của $x^3$ khi chia cho $x^2 - x - 1$ là gì?
+3. Modulo 7, $3^{-1}$ bằng bao nhiêu?
+
+<Hint title="Đáp án">
+1. $2, 5, 12$ ([Truy hồi tuyến tính](../linear-recurrence/)).
+2. $x^2 \equiv x + 1$, nên $x^3 = x \cdot x^2 \equiv x^2 + x \equiv 2x + 1$. (Fibonacci: $F_3 = 2 F_1 + F_0$.)
+3. $5$, vì $3 \cdot 5 = 15 = 2 \cdot 7 + 1$ ([Số học modulo](../modular-arithmetic/)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| linear recurrence of order $d$ | hệ thức truy hồi tuyến tính bậc $d$ | $a_i = c_1 a_{i-1} + \dots + c_d a_{i-d}$ với mọi $i \ge d$, các $c_j$ là hằng số; cho phép $c_d = 0$ (hệ thức chỉ bắt đầu muộn hơn) |
+| characteristic polynomial | đa thức đặc trưng | $f(x) = x^d - c_1 x^{d-1} - \dots - c_d$; hệ thức nói rằng "có thể thay $x^d$ bằng $c_1 x^{d-1} + \dots + c_d$" |
+| connection polynomial | đa thức kết nối | $C(x) = 1 - c_1 x - \dots - c_d x^d$, đa thức đặc trưng viết ngược; Berlekamp–Massey làm việc với nó |
+| discrepancy | độ lệch | ở bước $i$, $d_i = a_i - \sum_j c_j a_{i-j}$, sai số của hệ thức hiện tại trên số hạng mới |
+| linear complexity | độ phức tạp tuyến tính | độ dài $L$ của hệ thức ngắn nhất sinh ra một dãy hữu hạn cho trước |
+| Kitamasa's method | phương pháp Kitamasa | $a_k$ từ $x^k \bmod f(x)$, bằng bình phương-và-nhân trên đa thức (tên gọi trong lập trình thi đấu Nhật Bản; dạng đã công bố là Fiduccia 1985) |
+
+## Bài toán mở đầu: Find Linear Recurrence
+
+> Cho $a_0, \dots, a_{N-1}$ modulo $998244353$, tìm dãy $c_1, \dots, c_d$ có độ dài $d \ge 0$ **nhỏ nhất** với $0 \le c_j \lt 998244353$ và
+> $a_i \equiv \sum_{j=1}^{d} c_j a_{i-j} \pmod{998244353}$ với $d \le i < N$. In $d$, rồi $c_1 \dots c_d$; chấp nhận mọi đáp án tối thiểu.
+> Giới hạn: $0 \le N \le 10^4$. Thời gian 5 giây.
+
+Đây là bài [Find Linear Recurrence](https://judge.yosupo.jp/problem/find_linear_recurrence) của Library Checker. Đầu vào: `N`, rồi các số hạng; đầu ra `d`, rồi các hệ số trên một dòng (dòng trống khi $d = 0$).
+Số hạng đánh số từ 0, như trong đề; hệ số đánh số từ 1, theo khoảng cách lùi lại.
+
+| Ví dụ đầu vào | Ví dụ đầu ra |
+| --- | --- |
+| `6`<br />`3 4 6 10 18 34` | `2`<br />`3 998244351` |
+| `6`<br />`3 4 6 10 18 36` | `4`<br />`499122181 499122172 0 0` (một đáp án hợp lệ) |
+
+Làm bằng tay: $a_i = 3a_{i-1} - 2a_{i-2}$ khớp với ví dụ đầu ($6 = 12 - 6$, $10 = 18 - 8$, $18 = 30 - 12$, $34 = 54 - 20$), và $-2 \equiv 998244351$. Không hệ thức độ dài 1 nào khớp ($4/3 \ne 6/4$).
+Đổi số hạng cuối thành 36 làm nó hỏng, và hệ thức ngắn nhất nhảy lên độ dài 4 chứ không phải 3: [bổ đề của Massey](#bổ-đề-độ-dài-của-massey) giải thích vì sao một số hạng sai có thể nhân đôi độ dài.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+Dãy là $a_0, a_1, \dots$ (đánh chỉ số theo giá trị). Một hệ thức độ dài $d$ là $c_1, \dots, c_d$ (đánh chỉ số theo độ trễ); đa thức đặc trưng của nó là $f(x) = x^d - \sum_{j} c_j x^{d-j}$.
+Mọi phép tính lấy modulo số nguyên tố $p = 998244353$.
+
+### Vét cạn
+
+Đáp án có tính đơn điệu: một hệ thức độ dài $d$ cũng là một hệ thức độ dài $d + 1$ (thêm $c_{d+1} = 0$). Vậy thử $d = 0, 1, 2, \dots$ và giải hệ phương trình tuyến tính
+"$a_i = \sum_j c_j a_{i-j}$ với $d \le i < N$" theo các ẩn $c_1..c_d$ bằng [khử Gauss](../gaussian-elimination/); $d$ đầu tiên cho hệ có nghiệm là đáp án.
+Mỗi $d$ tốn $O(N^3)$, tổng cộng $O(N^4)$, tức $10^{16}$ với $N = 10^4$ (tìm kiếm nhị phân theo $d$ vẫn còn $O(N^3 \log N) \approx 10^{13}$). Đây là vét cạn của bộ test với $N \le 12$.
+
+### Ý tưởng, phần 1: Nhảy bằng đa thức (Kitamasa)
+
+Hãy xem một đa thức $\sum g_i x^i$ như một "công thức": "lấy $\sum g_i a_i$". Khi đó $x^k$ là công thức của $a_k$, và hệ thức truy hồi nói rằng công thức $x^d$ cho cùng một số với
+$c_1 x^{d-1} + \dots + c_d$. Vậy ta được phép thay $x^d$ bằng biểu thức bậc thấp hơn đó ở bất cứ đâu, bao nhiêu lần cũng được, mà không đổi con số công thức cho ra:
+
+$$
+x^k \equiv p_0 + p_1 x + \dots + p_{d-1} x^{d-1} \pmod{f(x)} \quad\Longrightarrow\quad a_k = p_0 a_0 + p_1 a_1 + \dots + p_{d-1} a_{d-1}.
+$$
+
+Tính $x^k \bmod f$ bằng lũy thừa nhị phân: mỗi bit của $k$ một lần bình phương (tích của hai đa thức bậc $d-1$, rồi gập các bậc từ $2d-2$ xuống $d$ trở về), và một phép "nhân với $x$" rẻ khi bit bằng 1.
+Mỗi lần bình phương tốn khoảng $2d^2$ phép tính thay vì $d^3$ của một phép nhân ma trận. Chứng minh ở [Vì sao đúng](#kitamasa-các-trọng-số-là-đúng).
+
+### Ý tưởng, phần 2: Tìm hệ thức từ sai số của nó (Berlekamp–Massey)
+
+Đọc từng số hạng và giữ hệ thức ngắn nhất $C$ giải thích được đoạn đầu. Khi số hạng tiếp theo $a_i$ khác với dự đoán (**độ lệch** $d_i \ne 0$), đừng làm lại từ đầu:
+một hệ thức cũ hơn $B$ từng sai theo cùng cách, với độ lệch $b$, cách đây $m$ bước. Dịch đi $m$ và nhân với $d_i / b$, sai số của nó rơi đúng vào vị trí $i$ và bằng 0 trước đó, nên
+
+$$
+C(x) \leftarrow C(x) - \frac{d_i}{b} \, x^m B(x)
+$$
+
+sửa vị trí $i$ và giữ đúng mọi vị trí trước. Độ dài chỉ tăng khi bắt buộc, lên $i + 1 - L$, và đó chứng minh được là nhỏ nhất ([Vì sao đúng](#berlekampmassey-đúng-và-ngắn-nhất)). Mỗi bước tốn $O(L)$ để tính độ lệch và $O(N)$ để cập nhật: tổng $O(N^2)$.
+
+<DpTableFigure state={ov.state} legend={ov.legend} caption={ov.caption} lang="vi" />
+
+Điều cần để ý: cả trang trong một hình. Berlekamp–Massey chỉ cần 8 số hạng màu xanh; Kitamasa biến $k = 12$ thành ba trọng số và không bao giờ tính các số hạng xám $a_8..a_{11}$.
+
+### Chạy được tới đâu
+
+Số phép nhân-cộng với $k = 10^{18}$ (60 bit của $k$; Kitamasa: mỗi bit một lần bình phương khoảng $2d^2$; lũy thừa ma trận: 60 lần bình phương cộng khoảng 30 phép nhân, mỗi phép $d^3$), với 1 giây ≈ $3 \cdot 10^8$ phép tính đơn giản:
+
+| $d$ | Kitamasa | 1 giây? | lũy thừa ma trận | 1 giây? | bộ nhớ: Kitamasa / ma trận |
+| --- | --- | --- | --- | --- | --- |
+| 6 | 4320 | có | 19440 | có | 144 B / 864 B |
+| 100 | 1.2·10⁶ | có | 9·10⁷ | có | 2.4 KB / 240 KB |
+| 1000 | 1.2·10⁸ | có | 9·10¹⁰ | không | 24 KB / 24 MB |
+| 10⁴ | 1.2·10¹⁰ | không | 9·10¹³ | không | 240 KB / 2.4 GB |
+| 10⁵ | 1.2·10¹² | không | 9·10¹⁶ | không | 2.4 MB / 240 GB |
+
+- Bộ nhớ tính vài mảng `int` độ dài $2d$ cho Kitamasa và ba ma trận `long long` $d \times d$ cho lũy thừa ma trận.
+- Với $d \ge 10^4$ hãy dùng [Kitamasa với NTT](#kitamasa-nhanh-với-ntt) ($O(d \log d \log k)$): lời giải trong bộ test chạy $d = 10^5$, $k = 10^{18}$ trong khoảng 1,3 giây.
+- **Berlekamp–Massey** với $N = 10^4$: nhiều nhất $N^2 = 10^8$ bước đơn giản (các test lớn nhất của bài mở đầu chạy trong 0,18 giây) và ba mảng $N + 1$ số `int`, 120 KB. Vét cạn cần $10^{16}$.
+- **AtCoder TDPC T** ($d = 1000$, $k \approx 10^9$, 30 bit): $6 \cdot 10^7$ bước, đo được 0,04 giây.
+
+## Ví dụ minh họa từng bước
+
+Dãy $0, 1, 1, 1, 2, 3, 4, 6$ (nó tuân theo $a_i = a_{i-1} + a_{i-3}$). Berlekamp–Massey chạy 8 vòng (14 bước trong trình minh họa): phỏng đoán của nó đổi bốn lần. Sau đó Kitamasa tính $a_{12}$.
+
+### Bước 1: Số hạng khác 0 đầu tiên buộc độ dài 2
+
+<DpTableFigure steps={bm} at={ix.bmGrow1} messages={bmMessages} lang="vi" />
+
+Điều cần để ý: số 0 đứng đầu được hệ thức rỗng "giải thích", nên số hạng khác 0 đầu tiên $a_1 = 1$ làm nó sai; độ dài nhảy thẳng lên $i + 1 - L = 2$ chứ không phải 1, vì không hệ thức độ dài 1 nào $a_1 = c \cdot a_0 = 0$ có thể cho ra 1.
+
+### Bước 2: Vá mà không tăng độ dài
+
+<DpTableFigure steps={bm} at={ix.bmFix2} messages={bmMessages} lang="vi" />
+
+Điều cần để ý: $2L = 4 > i = 2$, nên độ dài giữ là 2; trừ đi $B$ đã lưu dịch một vị trí biến $a_i = a_{i-2}$ thành phỏng đoán Fibonacci $a_i = a_{i-1} + a_{i-2}$.
+
+### Bước 3: Một phỏng đoán sai lại được vá
+
+<DpTableFigure steps={bm} at={ix.bmFix3} messages={bmMessages} lang="vi" />
+
+Điều cần để ý: Fibonacci dự đoán 2 nhưng $a_3 = 1$ (độ lệch $-1$); phép vá cho $a_i = a_{i-1}$ với $c_2 = 0$. Hệ số bằng 0 không sao: độ dài vẫn là 2.
+
+### Bước 4: Độ dài cuối cùng
+
+<DpTableFigure steps={bm} at={ix.bmGrow4} messages={bmMessages} lang="vi" />
+
+Điều cần để ý: tại $i = 4$, $2L = 4 \le i$, nên độ dài 2 không còn dùng được; độ dài mới là $5 - 2 = 3$ và phỏng đoán là $a_i = a_{i-1} + a_{i-3}$. Nó dự đoán đúng $a_5, a_6, a_7$; ta đã dùng $8 \ge 2 \cdot 3$ số hạng, nên nó [chắc chắn](#vì-sao-2d-số-hạng-là-đủ) là hệ thức thật.
+
+### Bước 5: Kitamasa dựng x³
+
+<DpTableFigure steps={kit} at={ix.kitX3} messages={kitMessages} lang="vi" />
+
+Điều cần để ý: $k = 12 = 1100_2$. Hai bit đầu bằng 1: bình phương, nhân $x$, bình phương, nhân $x$. Nhân $x^2$ với $x$ chạm bậc 3, nên bị gập về: $x^3 \equiv x^2 + 1$.
+
+### Bước 6: Một lần bình phương và phép gập
+
+<DpTableFigure state={red.state} legend={red.legend} caption={red.caption} lang="vi" />
+
+<DpTableFigure steps={kit} at={ix.kitX6} messages={kitMessages} lang="vi" />
+
+Điều cần để ý: bình phương thô có bậc $2d - 2 = 4$; phép gập đi từ trên xuống, vì gập $x^4$ cộng vào hệ số của $x^3$, mà hệ số này được gập ngay sau đó.
+
+### Bước 7: x¹² và đáp án
+
+<DpTableFigure steps={kit} at={ix.kitDone} messages={kitMessages} lang="vi" />
+
+Điều cần để ý: $x^{12} \equiv 19 + 13x + 28x^2$, và $a_{12} = 19 \cdot 0 + 13 \cdot 1 + 28 \cdot 1 = 41$; QHĐ trực tiếp cho cùng kết quả ($0, 1, 1, 1, 2, 3, 4, 6, 9, 13, 19, 28, 41$).
+Để ý thêm $p_2 = 28 = a_{11}$: chính các trọng số cũng tuân theo hệ thức truy hồi.
+
+## Bài tập có hướng dẫn
+
+Hai trình phát chạy đúng các dòng `berlekamp_massey` và `kitamasa_xk` của template. Giá trị lấy modulo 998244353, hiển thị dạng cân bằng ($998244352$ hiện là $-1$).
+
+<BerlekampMasseyViz client:visible lang="vi" />
+
+<KitamasaViz client:visible lang="vi" />
+
+1. Trước khi chạy: với đầu vào `1 2 4 8 16`, phỏng đoán đổi bao nhiêu lần, và hệ thức cuối là gì?
+2. Nhập `0 1 1 1` (ví dụ cắt còn bốn số hạng). Berlekamp–Massey trả về gì, và hệ thức đó dự đoán $a_4$ bằng bao nhiêu?
+3. Nhập `1 1 2 3 5 8 13 21 34` (Fibonacci bắt đầu từ 1). Ở những bước nào độ lệch khác 0?
+4. Trong trình phát Kitamasa, nhập `12; 1 0 1; 0 1 1` rồi `13; 1 0 1; 0 1 1`. Dự đoán hàng thêm vào với $k = 13$.
+5. Nhập `5; 2; 3` ($d = 1$, $a_i = 2a_{i-1}$, $a_0 = 3$). Mỗi hàng là gì, và $a_5$ bằng bao nhiêu?
+
+<Hint title="Kiểm tra 1">
+Hai lần: $i = 0$ tăng lên $a_i = a_{i-1}$ ($L = 1$), $i = 1$ vá thành $a_i = 2a_{i-1}$; sau đó độ lệch bằng 0 với 4, 8, 16.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+$a_i = a_{i-1}$ với $L = 2$ (phỏng đoán sau bước 3): nó giải thích $0, 1, 1, 1$ nhưng dự đoán $a_4 = 1$ thay vì 2. Bốn số hạng là ít hơn $2 \cdot 3$ ([Lỗi thường gặp](#lỗi-thường-gặp), lỗi 1).
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Tại $i = 0$ (tăng lên $a_i = a_{i-1}$) và $i = 2$ (tăng lên $L = 2$, $a_i = a_{i-1} + a_{i-2}$); mọi độ lệch sau đó bằng 0.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+$13 = 1101_2$: sau $x^{6}$ là bình phương $x^{12}$ rồi "nhân $x$": $x \cdot (19 + 13x + 28x^2) = 19x + 13x^2 + 28x^3 \equiv 28 + 19x + 41x^2$. Khi đó $a_{13} = 19 + 41 = 60$.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+Với $d = 1$ mọi số dư là hằng số, $x^e \equiv 2^e$. $5 = 101_2$, nên các hàng là $x^0 = 1$, bình phương $1$, nhân $x$: $2$, bình phương: $4$, bình phương: $16$, nhân $x$: $32$; và $a_5 = 32 \cdot 3 = 96$.
+</Hint>
+
+## Vì sao đúng
+
+### Kitamasa: các trọng số là đúng
+
+Định nghĩa ánh xạ tuyến tính $\varphi$ trên đa thức bởi $\varphi(x^i) = a_i$ (tức $\varphi(\sum g_i x^i) = \sum g_i a_i$). Với mọi $j \ge 0$,
+
+$$
+\varphi\big(x^j f(x)\big) = a_{j+d} - c_1 a_{j+d-1} - \dots - c_d a_j = 0
+$$
+
+theo hệ thức tại $i = j + d \ge d$. Do tính tuyến tính, $\varphi(q f) = 0$ với mọi đa thức $q$. Viết $x^k = q f + r$ với $\deg r < d$; khi đó $a_k = \varphi(x^k) = \varphi(r) = \sum_i r_i a_i$. $\square$
+
+Vòng lặp tính $r$ đúng vì phép rút gọn modulo $f$ tương thích với phép nhân: nếu $u \equiv u'$ và $v \equiv v'$ thì $uv \equiv u'v'$. Bất biến: sau khi xử lý các bit cao của $k$ tạo thành số $e$, `r` $\equiv x^e$; bình phương cho $x^{2e}$, nhân $x$ cho $x^{2e+1}$.
+Phép gập `prod[t - j] += prod[t] * c[j]` là đẳng thức $x^t = x^{t-d} x^d \equiv \sum_j c_j x^{t-j}$, áp dụng từ $t$ cao nhất xuống để mỗi lần gập thấy các hệ số đã được cộng vào bởi các lần gập phía trên.
+Cùng lập luận với ma trận đồng hành chính là định lý Cayley–Hamilton: $f(T) = 0$, nên $T^k = r(T)$ ([Liên hệ](#liên-hệ-và-lịch-sử)).
+
+### Bổ đề độ dài của Massey
+
+**Bổ đề.** Nếu một hệ thức độ dài $L$ sinh ra $a_0..a_{n-1}$ nhưng không sinh ra $a_n$, thì mọi hệ thức sinh ra $a_0..a_n$ có độ dài ít nhất $n + 1 - L$.
+
+**Chứng minh.** Cho $c$ (độ dài $L$) sinh ra $a_0..a_{n-1}$ và sai tại $n$, và giả sử $c'$ (độ dài $L' \le n - L$) sinh ra $a_0..a_n$. Khi đó
+
+$$
+a_n = \sum_{k=1}^{L'} c'_k a_{n-k} = \sum_{k=1}^{L'} c'_k \sum_{i=1}^{L} c_i a_{n-k-i} = \sum_{i=1}^{L} c_i \sum_{k=1}^{L'} c'_k a_{n-i-k} = \sum_{i=1}^{L} c_i a_{n-i}.
+$$
+
+Đẳng thức thứ hai dùng $c$ tại chỉ số $n - k \ge n - L' \ge L$ (và $n - k \le n - 1$); đẳng thức cuối dùng $c'$ tại chỉ số $n - i \ge n - L \ge L'$. Vậy $c$ sinh ra được $a_n$, mâu thuẫn. $\square$
+
+### Berlekamp–Massey đúng và ngắn nhất
+
+Gọi $L_i$ là độ phức tạp tuyến tính của $a_0..a_{i-1}$. **Bất biến:** sau vòng $i$, $C$ sinh ra $a_0..a_i$ và có độ dài $L = L_{i+1}$; còn $B$ là đa thức kết nối ngay trước lần đổi độ dài gần nhất, nó sai tại vị trí $i - m$ với độ lệch $b \ne 0$, độ dài $L_B$, và $L = (i - m) + 1 - L_B$ (quy tắc của lần đổi đó).
+
+- **Độ lệch bằng 0:** $C$ cũng sinh ra $a_i$; không có gì thay đổi.
+- **Độ lệch $d$ khác 0:** đặt $C' = C - \frac{d}{b} x^m B$. Tại vị trí $i$, sai số của $x^m B$ là sai số của $B$ tại $i - m$, tức $b$, nên sai số mới là $d - \frac{d}{b} b = 0$; tại các vị trí trước $i$, cả $C$ và $x^m B$ đều có sai số 0 (với $x^m B$ đó là $B$ tại các vị trí trước $i - m$, và các vị trí dưới độ dài của nó không bị ràng buộc). Vậy $C'$ sinh ra $a_0..a_i$, và độ dài của nó không quá $\max(L, m + L_B) = \max(L, i + 1 - L)$.
+- **Tính nhỏ nhất:** theo bổ đề, mọi hệ thức của $a_0..a_i$ có độ dài ít nhất $i + 1 - L$, và ít nhất $L$ (nó cũng giải thích đoạn đầu ngắn hơn). Vậy $\max(L, i + 1 - L)$ là tối ưu. Nó lớn hơn $L$ đúng khi $2L \le i$: đó là nhánh `if (2 * L <= i)`, nhánh này lưu $C$ cũ làm $B$ mới.
+
+Mỗi vòng tốn $O(L)$ cho độ lệch và $O(n)$ cho cập nhật: thời gian $O(n^2)$, bộ nhớ $O(n)$.
+
+### Vì sao 2d số hạng là đủ
+
+Giả sử dãy vô hạn thỏa một hệ thức độ dài $d$, và chạy Berlekamp–Massey trên $N \ge 2d$ số hạng; nó trả về một hệ thức độ dài $L \le d$. Nếu hệ thức đó sai tại một vị trí $n \ge N$ nào đó, bổ đề sẽ buộc mọi hệ thức của $a_0..a_n$ có độ dài ít nhất $n + 1 - L \ge 2d + 1 - d = d + 1$, mâu thuẫn với hệ thức thật. Vậy nó dự đoán đúng **mọi** số hạng về sau. Cận này là chặt: xem dưới đây.
+
+### Phản ví dụ: Ít hơn 2d số hạng
+
+Ví dụ minh họa cắt còn $0, 1, 1, 1$ ($4 \lt 2 \cdot 3$) cho $a_i = a_{i-1}$, một hệ thức ngắn nhất hoàn toàn hợp lệ của bốn số hạng đó nhưng dự đoán $a_4 = 1$ thay vì 2.
+Tổng quát, $d$ số 0 rồi một số 1 có độ phức tạp tuyến tính $d + 1$, nhưng $2d$ số 0 trông giống hệ thức rỗng: không số lượng số hạng nào dưới $2d$ phân biệt được chúng với một dãy bậc $d$ có số hạng khác 0 đầu tiên xuất hiện muộn hơn.
+
+## Cài đặt
+
+### Template
+
+<CodeFromFile path="templates/math/berlekamp-massey-kitamasa.cpp" mark="50-57,58-68,81-82,102-107" />
+
+- **Dòng 50–57 (trạng thái và độ lệch):** `C` và `B` là đa thức kết nối ($C_0 = 1$, $C_j = -c_j$) được cấp đủ chỗ cho toàn bộ đầu vào; `m` đếm số bước từ khi `B` được lưu, `b` là độ lệch của nó. Độ lệch là tổng `C[j] * a[i - j]` với $j \le L$; độ lệch bằng 0 chỉ tăng `m`.
+- **Dòng 58–68 (cập nhật):** `T` giữ `C` cũ; trừ `coef * B` dịch `m` vị trí để triệt tiêu sai số. Khi $2L \le i$, độ dài thành $i + 1 - L$ và `C` **cũ** (trong `T`) trở thành `B`. Lệnh trả về đổi lại $c_j = -C_j$.
+- **Dòng 81–82 (phép gập):** các bậc từ $2d - 2$ xuống $d$, mỗi bậc được đẩy vào $d$ bậc thấp hơn với $c_1..c_d$ theo thứ tự độ trễ: `c[j]` đi tới bậc $t - j$.
+- **Dòng 102–107 (bình phương và nhân):** bắt đầu từ bit 1 cao nhất của $k$ (nên $k = 0$ để nguyên $r = 1$); bình phương ở mọi bit, `times_x` ở các bit 1. `times_x` tốn $O(d)$: dịch lên và gập một hệ số bị tràn.
+
+`kth_term` trả về 0 khi $d = 0$ (hệ thức rỗng làm mọi số hạng bằng 0) và cần $a_0..a_{d-1}$. Với số nguyên tố khác (ví dụ $10^9 + 7$) hãy đổi `MOD`; Kitamasa không bao giờ chia, nên nó cũng chạy được với modulo là hợp số.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.cpp" />
+
+Ghi chú: mã nguồn chính là `berlekamp_massey` của template; với $N = 0$ nó in `0` và một dòng trống. Mọi đáp án tối thiểu đều được chấp nhận, nên bộ test dùng một [chương trình chấm](#sinh-test-và-so-sánh).
+Ví dụ thứ hai cho thấy vì sao cần chương trình chấm: vét cạn in `499122181 499122172 0 0`, Berlekamp–Massey in `3 998244351 3 998244349`; cả hai có $d = 4$ và cả hai đều đúng.
+
+## Lỗi thường gặp
+
+1. **Quá ít số hạng.** Đưa cho Berlekamp–Massey ít hơn $2d$ số hạng của một dãy bậc $d$ sẽ nhận về một hệ thức khớp đoạn đầu nhưng sai về sau.
+
+   ```cpp
+   vector<Mint> pre(a.begin(), a.begin() + d + 3);   // "d + 3 terms should be plenty"
+   ```
+
+   Test nhỏ: $0, 1, 1, 1$ cho $a_i = a_{i-1}$ và dự đoán $a_4 = 1$ (đúng là 2). Khi chưa biết bậc, hãy lấy một cận trên $D$ (số trạng thái của bài QHĐ) và đưa $2D$ số hạng, hoặc nhiều hơn.
+
+2. **Hệ số sai thứ tự trong phép gập.** $c_1$ nhân với $a_{i-1}$, nên `c[1]` rơi xuống thấp hơn số hạng bị gập một bậc. Đảo thứ tự sẽ không lộ ra trên các hệ thức đối xứng (Fibonacci, TDPC T nơi mọi $c_j = 1$).
+
+   ```cpp
+   for (int j = 1; j <= d; ++j) prod[t - j] += prod[t] * c[d + 1 - j];
+   ```
+
+   Test nhỏ: $c = (1, 2)$, $a = 0, 1$, $k = 2$. Đúng: $x^2 \equiv x + 2$, nên $a_2 = 2 \cdot 0 + 1 \cdot 1 = 1$. Đảo ngược: $x^2 \equiv 2x + 1$, in ra $1 \cdot 0 + 2 \cdot 1 = 2$. Hệ số $c = (1, 0, 1)$ của ví dụ minh họa là đối xứng nên không phát hiện được; phép so sánh ngẫu nhiên với QHĐ trong test của template bắt được lỗi này.
+
+3. **Lệch một giữa cách đánh số của đề và của template.** TDPC T cho $a_1 = \dots = a_K = 1$; template cần $a_0..a_{d-1}$. Với $b_i = a_{i+1}$, đáp án là $b_{N-1}$, nên số mũ là $N - 1$.
+
+   ```cpp
+   vector<Mint> p = kitamasa_xk(c, N);   // should be N - 1
+   ```
+
+   Test nhỏ: `2 10` in 89 thay vì 55 (bộ test TDPC T, trường hợp biên 1).
+
+4. **Quy tắc độ dài viết thành `2 * L < i`, hoặc lưu `C` mới làm `B`.** Cả hai làm hỏng tính nhỏ nhất hoặc tính hợp lệ ngay ở dãy đầu tiên cần nhảy độ dài tại $2L = i$.
+
+   ```cpp
+   if (2 * L < i) { L = i + 1 - L; B = C; b = d; m = 1; }   // two bugs: < and B = C
+   ```
+
+   Test nhỏ: ví dụ minh họa $0, 1, 1, 1, 2, 3, 4, 6$; mỗi lỗi riêng lẻ đều trả về thứ khác $(1, 0, 1)$ (assert đầu tiên trong test của template).
+
+5. **Berlekamp–Massey với modulo là hợp số.** Bước cập nhật chia cho độ lệch đã lưu $b$, mà $b$ có thể không có nghịch đảo.
+
+   ```cpp
+   static constexpr int MOD = 1000000006;   // p - 1 for exponents: not prime
+   ```
+
+   Test nhỏ: modulo 4, dãy $2, 1$: sau bước 0, $b = 2$, và bước 1 cần $1/2 \bmod 4$, không tồn tại (`b.pow(MOD - 2)` theo Fermat âm thầm trả về giá trị rác). Với hệ thức của số mũ modulo $p - 1$, hãy dùng Kitamasa hoặc ma trận với hệ thức bạn tự suy ra ([Modulo không nguyên tố](#modulo-không-nguyên-tố)).
+
+## Sinh test và so sánh
+
+Quy trình chung (các chế độ của bộ sinh, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+Mục này chỉ giữ phần riêng của hệ thức truy hồi tuyến tính.
+
+| Bài | Vét cạn | Trường hợp biên |
+| --- | --- | --- |
+| Find Linear Recurrence (bài mở đầu) | $d$ đầu tiên cho hệ có nghiệm bằng khử Gauss, $O(N^4)$; chương trình chấm cho mọi đáp án tối thiểu | 15 |
+| AtCoder TDPC T | định nghĩa với tổng cửa sổ trượt, $O(N)$ | 11 |
+| Kth term of Linearly Recurrent Sequence | QHĐ khi $dk \le 5 \cdot 10^7$, ngược lại lũy thừa ma trận đồng hành ($d \le 40$) | 14 |
+
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.gen.cpp" mark="6-21" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên. Test nhỏ có $N \le 10$ với giá trị trong $\{0, 1\}$, $\{0, 1, 2\}$, toàn miền, hoặc một hệ thức cài sẵn bậc không quá 3 (để hệ thức ngắn xuất hiện thường xuyên).
+Test lớn có $N = 10^4$: ngẫu nhiên (bậc 5000), hệ thức cài sẵn bậc 100 và 5000, toàn số 0 kết thúc bằng một số khác 0 (bậc $N$), một hệ thức rồi đến các số 0, và giá trị 0/1.
+
+<CodeFromFile path="solutions/math/berlekamp-massey-kitamasa/findlinearrecurrence.brute.cpp" />
+
+Chương trình chấm (`findlinearrecurrence.check.cpp`) chấp nhận mọi $c$ thỏa hệ thức trên toàn bộ đầu vào và có cùng $d$ với vét cạn; ở test lớn (không có đầu ra vét cạn) nó chỉ kiểm tra tính hợp lệ.
+
+Cách chạy: `bash ../../../scripts/stress.sh findlinearrecurrence 500` trong `solutions/math/berlekamp-massey-kitamasa` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/math/berlekamp-massey-kitamasa.cpp templates/math/berlekamp-massey-kitamasa.test.cpp solutions/math/berlekamp-massey-kitamasa --max 3` từ thư mục gốc của repo.
+Test của template so sánh `berlekamp_massey` với vét cạn khử Gauss trên 3000 dãy ngẫu nhiên, kiểm tra 2000 hệ thức cài sẵn được cho đúng $2L$ số hạng, và so sánh `kth_term` với QHĐ và với lũy thừa ma trận cho $k$ tới $10^{18}$.
+
+**Bộ test đã bắt được gì.** Với các lỗi cố ý cài vào: `2 * L < i` và `B = C` (lỗi 4) làm hỏng assert của ví dụ minh họa trong test template; phép gập đảo ngược (lỗi 2) làm hỏng phép so sánh với QHĐ của test template; đặt lại `m` về 0 làm hỏng trường hợp biên 1 của Find Linear Recurrence (chương trình chấm báo hệ thức sai); bỏ `++m` khi độ lệch bằng 0 làm hỏng trường hợp biên 2; số mũ $N$ (lỗi 3) làm hỏng trường hợp biên 1 của TDPC T; trong lời giải NTT, phép biến đổi có kích thước cho $2d - 2$ hệ số và số dư lấy mà không gập theo modulo $x^L - 1$ đều làm hỏng trường hợp biên 1.
+Có một lỗi bộ test của bài **không** bắt được: gập đảo ngược trong `times_x` vẫn qua TDPC T, vì mọi hệ số ở đó đều bằng 1. Chỉ test của template (hệ số ngẫu nhiên) bắt được, đó là lý do cần cả hai.
+
+**Khi một test sai,** hãy in hệ thức bạn tìm được và chỉ số đầu tiên mà nó dự đoán sai (chương trình chấm in ra chỉ số này). Với Kitamasa, in $x^e \bmod f$ với $e$ nhỏ và so với QHĐ trực tiếp: $x^e$ với $e \lt d$ phải là vector đơn vị, và $x^d$ phải là $(c_d, \dots, c_1)$.
+
+**Danh sách trường hợp biên của hệ thức truy hồi tuyến tính:**
+
+- $N = 0$, $N = 1$, toàn số 0 (bậc 0), các số 0 rồi một số khác 0 (bậc $N$);
+- các số 0 ở cuối (bậc 1 với $c_1 = 0$) và hệ số cuối bằng 0 $c_d = 0$;
+- $k = 0$, $k = d - 1$, $k = d$; $k = 2^m - 1$ và $k = 2^m$ (mọi bit / một bit); $k = 10^{18}$;
+- $d = 1$ (cấp số nhân) và các giá trị lớn nhất ($p - 1$);
+- hệ số không đối xứng (để bắt thứ tự bị đảo);
+- đúng $2d$ số hạng, và ít hơn.
+
+Các bộ sinh bao phủ mọi mục; "ít hơn $2d$ số hạng" không phải là đầu vào của các bài này và được bao phủ bởi các hệ thức cài sẵn trong test của template.
+
+## Đi sâu hơn
+
+Phần này gồm quy trình "tính đoạn đầu, đoán hệ thức, nhảy" dùng trên các bài QHĐ, Kitamasa với phép nhân nhanh và phương án thay thế Bostan–Mori, cách làm khi modulo là hợp số,
+các góc nhìn ma trận và hàm sinh của cùng một đại số, và nguồn gốc của các thuật toán.
+
+## Các biến thể
+
+### Berlekamp–Massey như hộp đen sau một QHĐ
+
+Nhiều đáp án đếm có dạng $u^\top A^n v$ với một ma trận cố định $A$ cỡ $s \times s$ (đường đi trong đồ thị, xâu tránh mẫu, lát gạch bảng $w \times n$ bằng QHĐ chu tuyến). Theo Cayley–Hamilton, dãy như vậy thỏa một hệ thức truy hồi tuyến tính bậc không quá $s$.
+Vậy: tính $2s$ số hạng đầu (hoặc dư ra một chút cho an toàn) bằng QHĐ thông thường, chạy Berlekamp–Massey, rồi Kitamasa cho $a_n$. Bạn không bao giờ phải dựng $A$ tường minh, và nếu bậc thật nhỏ hơn nhiều so với $s$, Berlekamp–Massey tìm ra bậc nhỏ đó.
+
+Ví dụ: Codeforces 222E *Decoding Genome* đếm các xâu độ dài $n \le 10^{15}$ trên $m \le 52$ chữ cái với các cặp kề nhau bị cấm. QHĐ theo chữ cái cuối có $m$ trạng thái; 104 số hạng (khoảng $104 \cdot 52^2 \approx 2.8 \cdot 10^5$ bước), BM và Kitamasa thay cho lũy thừa ma trận $52^3 \cdot 100$.
+
+**Bẫy:** sự bảo đảm cần một cận đúng $D$ cho bậc và ít nhất $2D$ số hạng. Đưa "nhiều số hạng nhất có thể" mà không có cận chỉ là đoán; hãy thêm 10–20 số hạng và kiểm tra hệ thức tìm được dự đoán đúng chúng (một phép kiểm tra rẻ bắt được $D$ quá nhỏ).
+
+**Bẫy:** dãy phải truy hồi tuyến tính ngay từ chỉ số **đầu tiên** được đưa vào. Nếu QHĐ bất thường với $n$ nhỏ (trường hợp đặc biệt ở $n = 0, 1$), hãy bắt đầu đoạn đầu sau các chỉ số đó.
+
+### Kitamasa nhanh với NTT
+
+Với $d = 10^5$ (Library Checker *Kth term of Linearly Recurrent Sequence*, Luogu P4723 với $d = 32000$), phép bình phương bậc hai quá chậm. Thay cả hai nửa của một lần bình phương bằng số học đa thức nhanh ([FFT / NTT](../fft-ntt/)):
+
+- bình phương $r$ bằng một phép nhân NTT;
+- rút gọn modulo $f$ bằng **phép chia với nghịch đảo Newton**: với $Q(x) = x^d f(1/x) = 1 - c_1 x - \dots - c_d x^d$, thương viết ngược là $\operatorname{rev}(\text{prod}) \cdot Q^{-1} \bmod x^{d-1}$; $Q^{-1}$ chỉ tính một lần;
+- số dư $\text{prod} - q f$ có bậc nhỏ hơn $d$, nên có thể tính nó modulo $x^L - 1$ với mọi $L \ge d$: một NTT vòng có kích thước bằng một nửa.
+
+Mỗi bit tốn $O(d \log d)$, tổng cộng $O(d \log d \log k)$; lời giải trong bộ test (`kthtermoflinearlyrecurrentsequence.cpp`) chạy $d = 10^5$, $k \approx 10^{18}$ trong khoảng 1,3 giây với một NTT đơn giản. Nó còn bắt đầu từ $x^e$ với $e \lt d$ là tiền tố dài nhất của các bit của $k$, không cần rút gọn, nên bỏ được khoảng $\log_2 d$ lần bình phương.
+Nghịch đảo và phép chia chuỗi lũy thừa được dạy ở [Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/).
+
+**Bostan–Mori** là con đường $O(M(d) \log k)$ chuẩn còn lại và thường nhanh hơn: viết $\sum a_i x^i = P(x) / Q(x)$ rồi lặp lại việc thay $P/Q$ bằng phần chẵn hoặc lẻ của $P(x)Q(-x) / Q(x)Q(-x)$, mỗi lần chia đôi $k$.
+Nó không cần nghịch đảo nào. Nó nằm ở trang [Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/) cùng với template; hãy dùng nó khi bạn đã có mã NTT của trang đó.
+
+**Bẫy:** Luogu P4723 cho hệ số và số hạng trong $[-10^9, 10^9]$: hãy đọc bằng `long long` rồi lấy modulo; đọc vào kiểu không dấu sẽ âm thầm bị tràn vòng.
+
+### Modulo không nguyên tố
+
+Kitamasa chỉ cộng và nhân, nên chạy được với modulo bất kỳ (hoặc trên số nguyên chính xác với `__int128` nếu giá trị còn nhỏ). Berlekamp–Massey có phép chia và cần một trường; với modulo là hợp số hãy dùng mở rộng Reeds–Sloane (nặng, hiếm khi cần trong thi đấu), hoặc làm theo từng thừa số nguyên tố của một modulo không chính phương rồi ghép bằng [định lý số dư Trung Hoa](../chinese-remainder/).
+
+Ví dụ: Codeforces 1182E *Product Oriented Recurrence*, $f_x = c^{2x-6} f_{x-1} f_{x-2} f_{x-3}$. Với $g_x = c^x f_x$ hệ thức trở thành $g_x = g_{x-1} g_{x-2} g_{x-3}$, nên số mũ của $g_1, g_2, g_3$ trong $g_n$ tuân theo hệ thức tribonacci. Số mũ sống trong modulo $p - 1 = 10^9 + 6$ (Fermat), không phải số nguyên tố: dùng Kitamasa hoặc ma trận $3 \times 3$, không bao giờ dùng Berlekamp–Massey.
+
+**Bẫy:** lấy số mũ modulo $p$ thay vì $p - 1$.
+
+### Góc nhìn ma trận: Cayley–Hamilton
+
+Với ma trận đồng hành $T$, $f(T) = 0$ (Cayley–Hamilton; $f$ chính là đa thức đặc trưng của nó). Vậy $T^k = r(T)$ với $r = x^k \bmod f$, và Kitamasa là lũy thừa ma trận thực hiện trong đại số sinh bởi $T$, có số chiều $d$ thay vì $d^2$.
+Với một ma trận $A$ tổng quát cỡ $s \times s$ (không phải ma trận đồng hành), mọi dãy $u^\top A^n v$ thỏa hệ thức của đa thức đặc trưng (hay đa thức tối tiểu) của $A$; đó là quy trình hộp đen ở trên. Berlekamp–Massey trên $u^\top A^n v$ với $u, v$ ngẫu nhiên tìm được đa thức tối tiểu của $A$ với xác suất cao (phương pháp Wiedemann cho hệ tuyến tính thưa).
+
+### Nhiều số hạng và hàm sinh
+
+Hàm sinh của một dãy truy hồi tuyến tính là hữu tỉ: $\sum_i a_i x^i = P(x) / Q(x)$ với $Q = 1 - c_1 x - \dots - c_d x^d$ và $\deg P \lt d$ ($P = Q \cdot (a_0 + \dots + a_{d-1} x^{d-1}) \bmod x^d$).
+Vậy $n$ số hạng đầu là một phép chia chuỗi lũy thừa, $O(n \log n)$ ([Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/)), và nhiều số hạng $a_k, a_{k+1}, \dots, a_{k+t}$ có được từ $x^k \bmod f$ rồi $t$ bước `times_x` rẻ ($O(dt)$), hoặc từ các biến thể của Bostan–Mori.
+Khi đó Berlekamp–Massey là "tìm hàm hữu tỉ $P/Q$ có bậc nhỏ nhất khớp với một chuỗi lũy thừa tới bậc $N$", một bài toán xấp xỉ Padé; thuật toán Euclid mở rộng trên $x^N$ và chuỗi cũng giải được nó.
+
+### Kitamasa với hệ thức thưa
+
+Khi chỉ vài $c_j$ khác 0 ($a_i = a_{i-1} + a_{i-M}$ trong Codeforces 1117D *Magic Gems*), phép gập tốn $O(s \cdot d)$ với $s$ là số hệ số khác 0, thay vì $d^2$. Phép bình phương vẫn là $d^2$, nên tổng vẫn là $O(d^2 \log k)$; với $M \le 100$ và $k \le 10^{18}$ đó là 60 lần bình phương, mỗi lần $10^4$ phép nhân-cộng, khoảng $10^6$ bước.
+
+### Bảng chọn biến thể
+
+| Tình huống | Công cụ | Chi phí |
+| --- | --- | --- |
+| đã biết hệ thức, $d$ tới vài nghìn, một giá trị $k$ | Kitamasa (template) | $O(d^2 \log k)$ |
+| đã biết hệ thức, $d \ge 10^4$ | Kitamasa với NTT, hoặc Bostan–Mori ([Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/)) | $O(d \log d \log k)$ |
+| chưa biết hệ thức, tính được các số hạng | QHĐ đoạn đầu $2D$ số hạng, Berlekamp–Massey, rồi Kitamasa | $O(D^2 + D^2 \log k)$ |
+| hệ thức ngắn nhất của một dãy cho trước | Berlekamp–Massey | $O(N^2)$ |
+| modulo là hợp số | Kitamasa hoặc ma trận; BM chỉ theo từng thừa số nguyên tố | như trên |
+| $n$ số hạng đầu, hoặc một khối số hạng liên tiếp | chia chuỗi lũy thừa, hoặc $x^k \bmod f$ rồi `times_x` | $O(n \log n)$ / $O(d^2 \log k + dt)$ |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **$k \lt d$.** Không có phép rút gọn nào; template trả về $a_k$ mà không cần trường hợp đặc biệt.
+- **$d = 0$ và $d = 1$.** Hệ thức rỗng cho 0 với mọi $k$; $d = 1$ là $a_k = c_1^k a_0$ (lời giải NTT xử lý riêng, vì thương của nó sẽ rỗng).
+- **$c_d = 0$.** Được phép. Khi đó $f$ có nghiệm 0 và $x$ không khả nghịch modulo $f$, nhưng phương pháp không cần điều đó. Berlekamp–Massey trả về các hệ thức như vậy với dãy kiểu $7, 0, 0, 0$.
+- **Số 0 đứng đầu.** $m$ số 0 rồi một số khác 0 đẩy độ dài lên $m + 1$ ngay lập tức. Nếu dãy của đề chỉ truy hồi từ một chỉ số nào đó trở đi, hãy bỏ đoạn đầu bất thường trước khi chạy Berlekamp–Massey.
+- **Hằng số.** Trong phép bình phương bậc hai, cộng dồn $d^2$ tích vào `unsigned long long` và lấy modulo sau mỗi 16 số hạng (hoặc dùng nhân Barrett / Montgomery); cách này giảm khoảng một nửa thời gian với $d = 5000$ (Luogu P5487 cho $d$ tới 5000 và $m \le 10^9$: $1.5 \cdot 10^9$ phép nhân-cộng, đề nói qua được với `-O2`).
+- **Bộ nhớ của Berlekamp–Massey.** Template sao chép `C` ở mỗi độ lệch khác 0 ($O(N)$ mỗi lần, thời gian $O(N^2)$, bộ nhớ $O(N)$); giới hạn vòng cập nhật theo độ dài hiện tại thay vì $N$ giúp nhanh hơn một hằng số.
+
+## Liên hệ và lịch sử
+
+- **[Truy hồi tuyến tính](../linear-recurrence/)** là cùng đại số đó với ma trận; nó đơn giản hơn và xử lý được bước chuyển tổng quát (nhiều dãy, đồ thị). Trang này là trường hợp riêng cho một hệ thức vô hướng bậc lớn và bài toán ngược của nó.
+- **[Khử Gauss](../gaussian-elimination/)** tìm một hệ thức có độ dài cho trước bằng cách giải hệ tuyến tính ($O(d^3)$, chính là vét cạn ở đây). Berlekamp–Massey giải cùng hệ có cấu trúc Hankel đó trong $O(d^2)$ nhờ khai thác cấu trúc dịch chuyển của nó.
+- **[Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/)**: hàm sinh hữu tỉ, nghịch đảo và phép chia chuỗi lũy thừa, Bostan–Mori. **[FFT / NTT](../fft-ntt/)** cung cấp phép nhân nhanh.
+- **[Nội suy Lagrange](../lagrange-interpolation/)**: dãy đa thức là truy hồi tuyến tính với $f(x) = (x - 1)^{D+1}$, nhưng nội suy chỉ cần $D + 1$ số hạng thay vì $2D + 2$.
+- **[QHĐ chu tuyến](../../dp/broken-profile/)**: lát gạch một bảng hẹp có chiều dài rất lớn là một đầu vào điển hình của quy trình hộp đen.
+- **Lịch sử.** Berlekamp đưa ra thuật toán lặp để giải mã mã BCH (*Algebraic Coding Theory*, 1968). Massey (1969) diễn đạt lại nó thành bài toán tổng hợp thanh ghi dịch hồi tiếp tuyến tính ngắn nhất cho một dãy, đơn giản hóa nó, và chứng minh bổ đề độ dài dùng ở đây. Reeds và Sloane (1985) mở rộng nó cho số nguyên modulo $n$.
+  Fiduccia (1985) đưa ra phương pháp $O(M(d) \log k)$ cho số hạng thứ $k$ qua $x^k \bmod f$; trong lập trình thi đấu Nhật Bản nó được gọi là phương pháp Kitamasa (きたまさ法). Bostan và Mori (2021) đưa ra thuật toán kiểu Graeffe đơn giản hơn.
+
+## Tự kiểm tra
+
+1. Berlekamp–Massey trên $1, 3, 9, 27, 81$: hệ thức là gì, và bao nhiêu trong năm bước có độ lệch khác 0?
+
+<Hint title="Đáp án">
+$a_i = 3a_{i-1}$. Chỉ bước 0 (tăng lên $a_i = a_{i-1}$, $L = 1$) và bước 1 (vá thành $a_i = 3a_{i-1}$) có độ lệch khác 0.
+</Hint>
+
+2. **Tìm lỗi.** Một thí sinh tính $a_k$ cho TDPC T bằng `kth_term(b, c, N)` với `b` là $K$ số 1 và `c[1..K] = 1`. Ví dụ: `2 10` phải in 55. Mã in ra gì, và vì sao?
+
+<Hint title="Đáp án">
+89 = $a_{11}$: số hạng của template bắt đầu từ $b_0 = a_1$, nên số mũ phải là $N - 1$ ([lỗi 3](#lỗi-thường-gặp)).
+</Hint>
+
+3. **Sự bảo đảm còn đúng không?** Một bài QHĐ có 30 trạng thái; bạn đưa cho Berlekamp–Massey 40 số hạng đầu và nó tìm ra hệ thức độ dài 12. Có chắc chắn đúng không? Nếu nó tìm ra độ dài 22 thì sao?
+
+<Hint title="Đáp án">
+Cả hai đều không chắc. Áp dụng [bổ đề độ dài](#bổ-đề-độ-dài-của-massey): nếu hệ thức độ dài 12 sai tại một $n \ge 40$ nào đó, mọi hệ thức của $a_0..a_n$ cần độ dài ít nhất $n + 1 - 12 \ge 29$, mà hệ thức thật có thể dài tới 30, nên khả năng này không bị loại trừ. Tổng quát, độ dài tìm được $L$ là an toàn khi $N + 1 - L \gt D$, tức $N \ge D + L$: 42 số hạng với $L = 12$, 52 với $L = 22$. Đưa $2D = 60$ số hạng luôn đủ ([Vì sao 2d số hạng là đủ](#vì-sao-2d-số-hạng-là-đủ)).
+</Hint>
+
+4. Kitamasa với $f(x) = x^2 - x - 1$ (Fibonacci): $x^5 \bmod f$ bằng gì, và nó cho $F_5$ thế nào?
+
+<Hint title="Đáp án">
+$x^5 \equiv 5x + 3$ (tổng quát $x^n \equiv F_n x + F_{n-1}$), nên $F_5 = 3 F_0 + 5 F_1 = 5$.
+</Hint>
+
+5. Vì sao `times_x` tốn $O(d)$ còn một lần bình phương tốn $O(d^2)$, và $k = 10^{18}$ cần bao nhiêu lần mỗi loại?
+
+<Hint title="Đáp án">
+Nhân với $x$ là dịch lên và làm tràn một hệ số, hệ số này được gập trong $d$ bước. $10^{18}$ có 60 bit (24 bit bằng 1): 60 lần bình phương và 24 lần `times_x` ([Cài đặt](#template)).
+</Hint>
+
+6. **Đề bài nào hợp với kỹ thuật này?** (a) "$a_i = a_{i-1} + a_{i-2} + \dots + a_{i-K}$, $K \le 1000$, tìm $a_N$, $N \le 10^9$." (b) "Đếm các xâu độ dài $n \le 10^{18}$ trên 26 chữ cái không chứa xâu con `ab`." (c) "$f_i = \max(f_{i-1}, f_{i-2}) + i$, tìm $f_n$." (d) "Fibonacci, $n \le 10^{18}$." (e) "Cho 2000 số hạng của một dãy modulo $998244353$, tìm hệ thức ngắn nhất của nó." (f) "$x_{i+1} = (A x_i + B) \bmod P$, $q$ truy vấn $x_{k_j}$."
+
+<Hint title="Đáp án">
+(a) trang này: Kitamasa, $d = 1000$ (TDPC T). (b) [hộp đen](#berlekampmassey-như-hộp-đen-sau-một-qhđ) của trang này, hoặc [lũy thừa ma trận](../linear-recurrence/) 2 trạng thái; cách nào cũng được. (c) không phải trang này: không tuyến tính. (d) [lũy thừa ma trận](../linear-recurrence/) hoặc nhân đôi nhanh: $d = 2$ quá nhỏ để cần Kitamasa. (e) trang này: Berlekamp–Massey (bài mở đầu). (f) không phải trang này: một ánh xạ affine, mỗi truy vấn một lũy thừa ma trận $2 \times 2$ (hoặc mẹo số hạng hằng của [Truy hồi tuyến tính](../linear-recurrence/)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Các bài Library Checker, AtCoder và Luogu được xếp mức theo cảm nhận; các bài Codeforces có kèm rating.
+Các ghi chú Codeforces và Luogu đã được đối chiếu với đề giáo viên lưu lại, ghi chú AtCoder đối chiếu với đề trên atcoder.jp (2026-12-03).
+Không có bài VNOJ: các bài viết VNOI Wiki trong chỉ mục không nói về Berlekamp–Massey hay Kitamasa (các bài lũy thừa ma trận của chúng nằm ở [Truy hồi tuyến tính](../linear-recurrence/)).
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Library Checker', name: 'Find Linear Recurrence', url: 'https://judge.yosupo.jp/problem/find_linear_recurrence', note: 'bài mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Throwing Dice', url: 'https://cses.fi/problemset/task/1096', note: 'đã giải bằng ma trận 6 × 6 ở trang Truy hồi tuyến tính; làm lại bằng kth_term (d = 6, c = 1 1 1 1 1 1), rồi bằng Berlekamp–Massey trên 12 số hạng QHĐ đầu (Ý tưởng)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'AtCoder', name: 'TDPC T - Fibonacci (フィボナッチ)', url: 'https://atcoder.jp/contests/tdpc/tasks/tdpc_fibonacci', note: 'a_1 = … = a_K = 1, a_i = tổng K số trước, 2 ≤ K ≤ 1000, N ≤ 1e9, modulo 1e9+7: Kitamasa với d = 1000; lũy thừa ma trận là 3·10¹⁰ (Template)', verified: true },
+		{ judge: 'Codeforces', name: '222E - Decoding Genome', url: 'https://codeforces.com/problemset/problem/222/E', rating: 1900, note: 'đếm chuỗi độ dài n ≤ 1e15 trên m ≤ 52 loại nucleotide với k cặp có thứ tự bị cấm, modulo 1e9+7: đoạn đầu bằng QHĐ m trạng thái, Berlekamp–Massey, Kitamasa (Hộp đen sau một QHĐ)', verified: true },
+		{ judge: 'Luogu', name: 'P5487 【模板】Berlekamp–Massey 算法 (tiếng Trung)', url: 'https://www.luogu.com.cn/problem/P5487', note: 'n ≤ 10^4 số hạng modulo 998244353, bậc hệ thức không quá 5000 (duy nhất): in hệ thức ngắn nhất, rồi P_m với m ≤ 1e9; cả template trong một bài, cần tối ưu hằng số (Trường hợp đặc biệt và tối ưu)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1117D - Magic Gems', url: 'https://codeforces.com/problemset/problem/1117/D', rating: 2100, note: 'N ≤ 1e18 đơn vị từ các viên đá chiếm 1 đơn vị hoặc tách thành M ≤ 100 đơn vị, modulo 1e9+7: tự tìm f(n) = f(n−1) + f(n−M), rồi Kitamasa hoặc ma trận (Hệ thức thưa)', verified: true },
+		{ judge: 'Codeforces', name: '1182E - Product Oriented Recurrence', url: 'https://codeforces.com/problemset/problem/1182/E', rating: 2300, note: 'f_x = c^(2x−6) f_(x−1) f_(x−2) f_(x−3), n ≤ 1e18: số mũ theo tribonacci modulo 1e9+6, không phải số nguyên tố (Modulo không nguyên tố)', verified: true },
+		{ judge: 'Library Checker', name: 'Kth term of Linearly Recurrent Sequence', url: 'https://judge.yosupo.jp/problem/kth_term_of_linearly_recurrent_sequence', note: 'd ≤ 1e5, k ≤ 1e18, modulo 998244353: Kitamasa bậc hai là 10¹² phép tính; Kitamasa với NTT hoặc Bostan–Mori (Kitamasa nhanh với NTT); có ghi chú lời giải và bộ test', },
+		{ judge: 'Luogu', name: 'P4723 【模板】常系数齐次线性递推 (tiếng Trung)', url: 'https://www.luogu.com.cn/problem/P4723', note: 'n ≤ 1e9, k ≤ 32000, đầu vào trong [−1e9, 1e9] modulo 998244353 (hệ số trước, rồi a_0..a_(k−1)): Kitamasa nhanh, nhớ lấy modulo các số âm (Kitamasa nhanh với NTT)', verified: true },
+	]}
+/>
+
+Với *Decoding Genome*:
+
+<Hint n={1}>
+Gọi $g_n(x)$ là số chuỗi hợp lệ độ dài $n$ kết thúc bằng nucleotide $x$: $g_{n+1}(y) = \sum_{x \to y} g_n(x)$, tổng lấy trên các cặp $x \to y$ được phép. Đáp án $a_n = \sum_x g_n(x)$ bằng $\mathbf 1^\top A^{n-1} \mathbf 1$.
+</Hint>
+
+<Hint n={2}>
+Vậy $a_n$ thỏa một hệ thức bậc không quá $m \le 52$. Tính $a_1..a_{110}$ bằng QHĐ, chạy Berlekamp–Massey trên chúng (modulo $10^9 + 7$, số nguyên tố), và Kitamasa cho $a_n$ (dịch chỉ số: $a_0$ của template là $a_1$ của đề).
+</Hint>
+
+Với *Magic Gems*:
+
+<Hint n={1}>
+Xét đơn vị không gian cuối cùng: nó là một viên đá thần không tách (phần còn lại là một cấu hình của $N - 1$) hoặc là viên cuối trong $M$ viên thường của một viên đã tách (phần còn lại là một cấu hình của $N - M$). Vậy $f(n) = f(n-1) + f(n-M)$ với $f(0) = 1$ và $f(n) = 0$ khi $n \lt 0$.
+</Hint>
+
+<Hint n={2}>
+Giá trị đầu $f(0..M-1) = 1$; rồi `kth_term` với $c_1 = c_M = 1$, các $c_j$ khác bằng 0. Kiểm tra: $N = 4$, $M = 2$ cho 5.
+</Hint>
+
+Với *Product Oriented Recurrence*:
+
+<Hint n={1}>
+Đặt $g_x = c^x f_x$. Khi đó $g_x = c^{x + 2x - 6} f_{x-1} f_{x-2} f_{x-3}$, và $c^{3x - 6} = c^{x-1} c^{x-2} c^{x-3}$, nên $g_x = g_{x-1}\, g_{x-2}\, g_{x-3}$: thừa số $c$ biến mất.
+</Hint>
+
+<Hint n={2}>
+$g_n = g_1^{e_1} g_2^{e_2} g_3^{e_3}$, trong đó mỗi dãy số mũ tuân theo hệ thức tribonacci (với giá trị đầu là các vector đơn vị). Tính ba số mũ bằng Kitamasa hoặc ma trận $3 \times 3$ **modulo $10^9 + 6$** (Fermat), rồi $f_n = g_n \cdot c^{-n}$. Không được dùng Berlekamp–Massey modulo $10^9 + 6$.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Berlekamp–Massey / Kitamasa: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- $x^d \equiv c_1 x^{d-1} + \dots + c_d$; $x^k \bmod f = \sum p_i x^i$ cho $a_k = \sum p_i a_i$.
+- Kitamasa: bình phương-và-nhân trên đa thức, $O(d^2 \log k)$; với NTT $O(d \log d \log k)$.
+- Berlekamp–Massey: sửa một độ lệch bằng $C \leftarrow C - (d/b)\, x^m B$; chỉ tăng lên $i + 1 - L$ khi $2L \le i$; $O(N^2)$, cần số nguyên tố.
+- $2d$ số hạng xác định một hệ thức bậc $d$; ít hơn có thể đánh lừa.
+
+**Dấu hiệu nhận biết:** "số hạng thứ $k$", $k$ rất lớn, bậc vài trăm hay vài nghìn; "hệ thức ngắn nhất"; một QHĐ tuyến tính với $n$ rất lớn và trạng thái nhỏ.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+for (t = 2d-2; t >= d; --t) for (j = 1..d) prod[t-j] += prod[t] * c[j];
+if (d != 0) { T = C; C -= (d/b) x^m B;
+  if (2*L <= i) L = i+1-L, B = T, b = d, m = 1; else ++m; } else ++m;
+```
+
+**Trước khi nộp:**
+
+- ít nhất $2D$ số hạng với một cận $D$ của bậc, thêm vài số để kiểm tra ([lỗi 1](#lỗi-thường-gặp));
+- `c[j]` rơi vào bậc $t - j$ ([lỗi 2](#lỗi-thường-gặp));
+- chỉ số đầu của đề so với $a_0$ của template ([lỗi 3](#lỗi-thường-gặp));
+- `2 * L <= i`, `B = T` ([lỗi 4](#lỗi-thường-gặp)); modulo nguyên tố cho BM ([lỗi 5](#lỗi-thường-gặp)).
+
+**Giới hạn ↔ độ phức tạp:** $d \le 50$ → ma trận là đủ; $d \le 3000$ → Kitamasa; $d \ge 10^4$ → Kitamasa với NTT / Bostan–Mori; BM tới $N \approx 2 \cdot 10^4$.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Nhắc lại lũy thừa ma trận cho Fibonacci và chi phí $d^3$; hỏi điều gì xảy ra khi $d = 1000$.
+2. (10 phút) Đa thức như công thức: $x^3 \equiv x^2 + 1$, rút gọn $x^6$ trên bảng (bước 6 của ví dụ), rồi chứng minh bằng ánh xạ tuyến tính.
+3. (10 phút) Kitamasa với $k = 12$ trên trình phát; đếm số lần bình phương so với `times_x`.
+4. (15 phút) Berlekamp–Massey trên $0, 1, 1, 1, 2, 3, 4, 6$ (bước 1–4), nhấn mạnh rằng một phỏng đoán sai được vá chứ không làm lại.
+5. (5 phút) Vì sao cần $2d$ số hạng: phản ví dụ $0, 1, 1, 1$.
+
+**Bài tập về nhà:** Library Checker Find Linear Recurrence; AtCoder TDPC T.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (20 phút) Bổ đề của Massey và chứng minh tính nhỏ nhất.
+7. (15 phút) Quy trình hộp đen trên Codeforces 222E: QHĐ đoạn đầu → BM → Kitamasa.
+8. (10 phút) Cài lỗi 2 và lỗi 4 vào template và chạy bộ test trực tiếp.
+
+**Bài tập về nhà:** Codeforces 222E và 1117D; học sinh khá thử 1182E (modulo hợp số) hoặc bản NTT trên Library Checker.
+
+**Ví dụ trên bảng:** bảng các phỏng đoán cho $0, 1, 1, 1, 2, 3, 4, 6$: $0 \to a_{i-2} \to$ Fibonacci $\to a_{i-1} \to a_{i-1} + a_{i-3}$.
+
+**Câu hỏi gợi mở:** "Vì sao độ dài có thể nhảy từ 0 lên 2?" "Vì sao `B` phải là `C` cũ?" "Vì sao Kitamasa chạy được modulo $10^9 + 6$ còn Berlekamp–Massey thì không?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1, 2 và 3; học sinh cũng quên đáp án $d = 0$ (toàn số 0) và không in gì ở dòng thứ hai.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- J. L. Massey, *Shift-register synthesis and BCH decoding*, IEEE Transactions on Information Theory 15(1), 1969, 122–127: thuật toán ở dạng dùng ở đây và bổ đề độ dài.
+- E. R. Berlekamp, *Algebraic Coding Theory*, McGraw-Hill, 1968: thuật toán giải mã lặp gốc.
+- C. M. Fiduccia, *An efficient formula for linear recurrences*, SIAM Journal on Computing 14(1), 1985: $a_k$ qua $x^k \bmod f$ (phương pháp Kitamasa).
+- A. Bostan, R. Mori, [*A simple and fast algorithm for computing the N-th term of a linearly recurrent sequence*](https://arxiv.org/abs/2008.08822), SOSA 2021 (nguồn gốc).
+- J. A. Reeds, N. J. A. Sloane, *Shift-register synthesis (modulo n)*, SIAM Journal on Computing 14(3), 1985: mở rộng cho modulo hợp số.
+- [KACTL: BerlekampMassey.h và LinearRecurrence.h](https://github.com/kth-competitive-programming/kactl/tree/main/content/numerical) (tham khảo): các cài đặt dùng trong thi đấu; vòng cập nhật của template khớp với `BerlekampMassey.h` (đối chiếu 2026-12-03).
+- [Wikipedia: Berlekamp–Massey algorithm](https://en.wikipedia.org/wiki/Berlekamp%E2%80%93Massey_algorithm) (lịch sử, yêu cầu về trường, Reeds–Sloane).
+- [OI Wiki: 常系数齐次线性递推](https://oi-wiki.org/math/poly/linear-recurrence/) (tiếng Trung): Fiduccia, Bostan–Mori và Berlekamp–Massey trong một bài.
+- Tệp bài của Library Checker: repository `yosupo06/library-checker-problems`, thư mục `other/find_linear_recurrence` và `other/kth_term_of_linearly_recurrent_sequence` (đề, giới hạn, ví dụ, chương trình chấm), đọc ngày 2026-12-03.
+
+**Tài liệu trong repo:**
+
+- Template: [berlekamp-massey-kitamasa.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/berlekamp-massey-kitamasa.cpp) (kèm `berlekamp-massey-kitamasa.test.cpp`)
+- Ghi chú: [Find Linear Recurrence](../../../practice/ladders/math/berlekamp-massey-kitamasa/findlinearrecurrence/), [TDPC T - Fibonacci](../../../practice/ladders/math/berlekamp-massey-kitamasa/tdpcfibonacci/), [Kth term of Linearly Recurrent Sequence](../../../practice/ladders/math/berlekamp-massey-kitamasa/kthtermoflinearlyrecurrentsequence/), [Lộ trình Berlekamp–Massey / Kitamasa](../../../practice/ladders/math/berlekamp-massey-kitamasa/)
+- [Bảng ghi nhớ Berlekamp–Massey / Kitamasa](../../../notebook/berlekamp-massey-kitamasa-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Đa thức / chuỗi lũy thừa hình thức](../polynomial-fps/) cho hàm sinh hữu tỉ và Bostan–Mori, [FFT / NTT](../fft-ntt/) cho phép nhân nhanh, và [Khử Gauss](../gaussian-elimination/) cho hệ tuyến tính tổng quát.

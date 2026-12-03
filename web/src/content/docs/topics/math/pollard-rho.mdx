@@ -1,313 +1,652 @@
 ---
 title: "Pollard-Rho"
-description: "Pollard's rho with Miller-Rabin: factor 64-bit integers fast with a deterministic primality test and randomized cycle finding."
+description: "Factor 64-bit integers: a Miller-Rabin gate decides prime or composite, Pollard's rho walk x -> x^2 + c (mod n) collides modulo a hidden prime p after about sqrt(p) steps, and the gcd of the difference with n reveals p. Brent's cycle finding with batched gcds, recursion to a sorted prime multiset, proofs, the heuristic cost O(n^(1/4)), and the variants (Floyd, p - 1, Fermat, divisors)."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
 prerequisites:
   - topics/math/modular-arithmetic
   - topics/math/number-theory-basics
+  - topics/math/primality-testing
 related:
+  - topics/math/gcd-lcm
+  - topics/graphs/functional-graphs
+  - topics/advanced/probabilistic-analysis-tail-bounds
+  - topics/advanced/randomized-algorithms
   - topics/math/primitive-root
   - topics/math/bsgs-discrete-log
+  - topics/math/modular-square-root-discrete-root
+templates:
+  - templates/math/pollard-rho-factorize.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4e-A. Kept from the old page: the scope (one 64-bit n, sorted prime multiset; no bignum, ECM or algebraic factorisations), the prime-test-first, nontrivial-split, recursive-multiset and sorted-output invariants (now Why It Works and Implementation), the restart on d = n, the variant chooser (Pollard vs trial division / SPF vs Primitive Root), the practice archetypes (direct factorisation, a subroutine of primitive roots and discrete roots, the 'math is easy once I know the primes' smell), every reference and repo anchor. The Miller-Rabin material now lives on Primality Testing (roadmap W3 item) and is linked, not repeated. Correctness fixes: the old page had no proof and no cost statement ('no simple worst-case bound'); added the gcd lemma, the reduction-mod-p lemma, Brent's detection lemma, the batching lemma, the recursion bound, and the heuristic expected cost sqrt(pi p / 2) with Bach's partial result and the random-mapping caveat. Template rewritten: Floyd with a gcd per step -> Brent's cycle finding with gcds batched over 128 steps and a replay (CP-Algorithms, Brent 1980); f computed as (v*v + c) % n in 128 bits so every n < 2^64 is safe (the old (mul_mod + c) % n overflowed above 2^63); Miller-Rabin replaced by the twelve-prime-base test of Primality Testing; rho_attempt(n, x0, c) exposed so the visualizer and tests can run one deterministic attempt. Measured (Apple M4, clang -O2): 100 semiprimes p*q with 9-digit primes in 0.05-0.19 s (0.13-0.31 s with Floyd); trial division 0.27 s for one such number. Figure plan: overview yes (x_i mod 3599, 59, 61 from viz/pollard-rho/figures.ts), step figures 4 + split tree (TreeView), visualizer yes (PollardRhoViz, dp-table engine, runs rho_attempt of the template, opens on n = 3599, x0 = 2, c = 1), counterexample figure yes (rho_attempt on the prime 59). Every number is asserted in viz/pollard-rho/pollard-rho.test.ts. Kit: solutions/math/pollard-rho/factorize (brute = trial division; checker = uniqueness + Miller-Rabin + product check for max tests; 10 edge cases; 5 max shapes; samples: the statement sample and Library Checker special numbers 4033, 4681, 65537^2, 999381247093216751). Injected bugs, solution: no primality gate (crash / hang on edges 1, 3-10), 64-bit a * b % m (timeouts on edges 4, 5, 8), no sort (edges 3, 5, 6, 7, 9), fixed x0 = 1, c = 0 (every edge from 1), Miller-Rabin with base 2 only (edge 5: 2047). Template test: base 2 only (is_prime vs trial division), no sort (worked-example assert), 64-bit product and f overflow above 2^63 (timeout at 2^64 - 1). --max 3: 0.19 s worst. Statements checked 2026-12-03: Library Checker Factorize (task.md, info.toml), Luogu P4718, Codeforces 1033D, SPOJ FACT0 and DIVSUM2 (saved HTML). VNOJ: none (data/vnoj-index.json has no problem from the VNOI Wiki factorisation article). Open questions: tiers of SPOJ FACT0 / DIVSUM2 / Luogu P4718 are by feel."
 ---
 
-This lane starts when ordinary factorization stops being:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import PollardRhoViz from '~/components/viz/pollard-rho/PollardRhoViz.svelte';
+import { messages } from '~/components/viz/pollard-rho/pollard-rho';
+import { overview, exampleSteps, stepIndex, counterexample, splitNodes } from '~/components/viz/pollard-rho/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-trial divide up to sqrt(n)
-```
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const ce = counterexample('en');
+export const tree = splitNodes('en');
 
-and becomes:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-```text
-factor one 64-bit integer into prime factors fast enough for contest constraints
-```
-
-The repo keeps the first exact route deliberately narrow.
-
-It starts with:
-
-- one integer `n` with:
-
-$$
-1 \le n \le 10^{18}
-$$
-
-- one target:
-
-```text
-return the prime multiset of n
-```
-
-- one contest-clean stack:
-  - deterministic Miller-Rabin for 64-bit primality
-  - Pollard-Rho to split composites
-  - recursion until every piece is prime
-
-This page does **not** start with:
-
-- general-purpose symbolic factorization
-- ECM or very large integer factorization
-- factorization of arbitrary bignums beyond 64-bit contest arithmetic
-
-The first reusable move is:
-
-```text
-test 64-bit primality fast, then recursively split composites with Pollard-Rho until only primes remain
-```
-
-That is the doorway the repo uses when the factorization layer itself becomes the bottleneck.
+To factor $n \approx 10^{18}$ by trial division you try up to $10^9$ divisors. Pollard's rho needs about $\sqrt p$ steps for the smallest prime $p$ of $n$, at most about $4 \cdot 10^4$: it walks $x \to x^2 + c \pmod n$, and modulo the unknown $p$ the walk soon repeats a value. A repeat modulo $p$ shows up as $\gcd(x - y, n) > 1$, which reveals $p$ without ever knowing it.
 
 ## At A Glance
 
-- **Use when:** you need prime factors of one 64-bit integer, or a nearby lane such as [Primitive Root](../primitive-root/) starts failing because factoring `p - 1` is no longer cheap
-- **Core worldview:** factorization becomes "quickly separate prime from composite, then probabilistically split the composite"
-- **Main tools:** deterministic Miller-Rabin on `uint64_t`, Pollard-Rho cycle finding, recursion, final sorting
-- **Typical complexity:** heuristic and fast enough for contest-sized 64-bit inputs; no simple worst-case bound that matters more than the judge reality
-- **Main trap:** thinking Pollard-Rho is the whole story and skipping the primality gate, or forgetting that the returned prime multiset still needs sorting / multiplicity handling
+- **Use when:** the statement asks for the prime factors, the number or sum of divisors, $\varphi(n)$ or the largest prime factor of numbers up to $10^{18}$ (or $2^{64} - 1$); "factor $n$"; a number-theory step needs the primes of a big $n$ or $p - 1$ ([Primitive Root](../primitive-root/) for $p \le 10^{18}$); trial division to $\sqrt n$ is $10^9$ steps per number.
+- **Do not use when:**
+  - $n \le 10^{12}$ or so and there are few numbers: trial division to $\sqrt n$ is $10^6$ steps and needs no theory ([Number Theory Basics](../number-theory-basics/));
+  - many numbers up to $10^7$: a smallest-prime-factor sieve factors each in $O(\log n)$ ([Number Theory Basics](../number-theory-basics/));
+  - only "is $n$ prime?": [Primality Testing](../primality-testing/) alone;
+  - $n$ has more than about 20 digits: rho's $n^{1/4}$ steps grow too fast; that needs ECM or the quadratic sieve, outside contest scope ([Connections And History](#connections-and-history)).
+- **Key idea:** if $p \mid n$, the walk $x_{i+1} = x_i^2 + c \bmod n$ reduced modulo $p$ is a walk on only $p$ values, so it repeats after about $\sqrt p$ steps (birthday paradox). When $x_i \equiv x_j \pmod p$ but $x_i \ne x_j$, $\gcd(|x_i - x_j|, n)$ is a proper divisor. Brent's cycle finding catches the repeat; a Miller-Rabin gate stops the recursion at primes.
+- **Complexity:** heuristic expected $O(\sqrt p) = O(n^{1/4})$ modular multiplications per split, at most 64 splits; $O(\log n)$ memory (the factor list, at most 64 numbers). Measured 0.5–2 ms for a product of two 9-digit primes ([numbers](#how-far-it-scales)).
+- **Template:** [pollard-rho-factorize.cpp](#the-template): `is_prime(n)`, `rho_attempt(n, x0, c)`, `pollard_rho(n)`, `factorize(n)`. **Convention:** one unsigned 64-bit $n$, $1 \le n < 2^{64}$; no input arrays; the result is a 0-based `vector` of primes in ascending order with multiplicity (`factorize(1)` is empty); GCC / Clang `__int128`.
+- **Main trap:** no primality gate (rho never splits a prime), a fixed start and constant with no retry, 64-bit `a * b % m` ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. run the rho walk by hand on a small $n$ and say when the gcd reveals a factor;
+  2. prove why a collision modulo $p$ gives a proper divisor and why Brent's loop finds one;
+  3. factor every $n \le 10^{18}$ with the template and turn the primes into divisors, $\sigma(n)$ or $\varphi(n)$;
+  4. stress-test a factoriser with a brute force and a checker;
+  5. (Going Deeper) choose between Floyd and Brent, use Pollard's $p - 1$ and Fermat's method, and say what lies beyond 64 bits.
 
-Strong contest signals:
+## Before You Start
 
-- the statement literally asks you to factor numbers up to `1e18`
-- trial division to `sqrt(n)` is obviously too slow
-- a nearby number-theory route is mathematically right but `p - 1` or `n` is too large for naive factorization
-- the output wants primes in ascending order with multiplicity
+- **Modular products** ([Modular Arithmetic](../modular-arithmetic/)): for $n$ above $2^{32}$, $a \cdot b \bmod n$ needs `unsigned __int128`.
+- **gcd** ([GCD And LCM](../gcd-lcm/)): Euclid's algorithm, $O(\log n)$; `std::gcd` from `<numeric>`.
+- **Primality** ([Primality Testing](../primality-testing/)): deterministic Miller-Rabin with the twelve prime bases $2..37$ decides every 64-bit $n$ in about 11 µs.
+- **Factorisations** ([Number Theory Basics](../number-theory-basics/)): $n = \prod p_i^{e_i}$; $d(n) = \prod (e_i + 1)$, $\sigma(n) = \prod \frac{p_i^{e_i+1} - 1}{p_i - 1}$.
+- **Cycles in functional graphs** ([Functional Graphs](../../graphs/functional-graphs/#the-rho-shape)): iterating one function from a start enters a cycle after a tail; the picture is the letter ρ.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- `n` is small enough for SPF / trial division and that simpler route is already fine
-- you only need one divisor count or small-prime sieve facts -> [Number Theory Basics](../number-theory-basics/)
-- the real task is exponent recovery -> [BSGS / Discrete Log](../bsgs-discrete-log/)
-- the real task is primitive-root testing after the factorization layer is already available -> [Primitive Root](../primitive-root/)
+1. Compute $\gcd(531, 3599)$ with Euclid's algorithm.
+2. Why can $a \cdot b \bmod n$ be wrong in `unsigned long long` when $n = 10^{18}$?
+3. Iterate $x \to x^2 + 1 \bmod 7$ from $x_0 = 2$. After how many steps does a value repeat?
 
-## Prerequisites
+<Hint title="Answers">
+1. $3599 = 6 \cdot 531 + 413$, $531 = 413 + 118$, $413 = 3 \cdot 118 + 59$, $118 = 2 \cdot 59$: the gcd is $59$.
+2. $a, b < 10^{18}$ makes $a \cdot b$ up to $10^{36}$, far above $2^{64} \approx 1.8 \cdot 10^{19}$; the product wraps around ([Modular Arithmetic](../modular-arithmetic/)).
+3. $2, 5, 26 \bmod 7 = 5$: $x_2 = x_1 = 5$, a repeat after 2 steps (tail 1, cycle length 1). Reread [Functional Graphs](../../graphs/functional-graphs/) if the tail and the cycle are unclear.
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
+**Key terms**
 
-Helpful nearby anchors:
+- **factorisation** of $n$: the multiset of primes whose product is $n$ (unique by the fundamental theorem of arithmetic).
+- **proper divisor** (nontrivial factor): a divisor $d$ with $1 < d < n$.
+- **rho walk:** $x_0$, $x_{i+1} = f(x_i)$ with $f(x) = x^2 + c \bmod n$; modulo any $p \mid n$ it is a tail followed by a cycle (the shape ρ).
+- **tail length** $\mu$ and **cycle length** $\lambda$: the first repeated value is $x_\mu = x_{\mu + \lambda}$.
+- **cycle finding:** detecting a repeat with $O(1)$ memory: Floyd's tortoise and hare, or Brent's power-of-two jumps.
+- **birthday paradox:** among about $\sqrt{\pi m / 2}$ random values from $m$ possibilities, two are expected to be equal.
+- **primality gate:** the Miller-Rabin test that stops the recursion at primes.
 
-- [Primitive Root](../primitive-root/)
-- [BSGS / Discrete Log](../bsgs-discrete-log/)
-- [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/)
+## Motivating Problem: Factorize
 
-## Problem Model And Notation
+> $Q$ queries; each gives an integer $a$. Print the number $k$ of its prime factors and the factors in **ascending** order (with multiplicity).
+> Limits: $1 \le Q \le 100$, $1 \le a \le 10^{18}$. Time limit 10 seconds.
 
-The first exact task is:
+This is Library Checker [Factorize](https://judge.yosupo.jp/problem/factorize). **Input:** $Q$, then one $a$ per line. **Output:** one line `k x_0 x_1 ... x_{k-1}` per query.
+
+| Sample input | Sample output |
+| --- | --- |
+| `10`<br />`1`<br />`2`<br />`3`<br />`4`<br />`5`<br />`6`<br />`7`<br />`8`<br />`9`<br />`10` | `0`<br />`1 2`<br />`1 3`<br />`2 2 2`<br />`1 5`<br />`2 2 3`<br />`1 7`<br />`3 2 2 2`<br />`2 3 3`<br />`2 2 5` |
+
+By hand: $1$ has no prime factor, so the line is `0`; $8 = 2 \cdot 2 \cdot 2$ gives `3 2 2 2`; $10 = 2 \cdot 5$ gives `2 2 5`. The real tests contain numbers like $999381247093216751 = 999665081 \cdot 999716071$, a product of two primes near $10^9$: trial division must reach $10^9$ to find either factor.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$n$ is the number to factor, $p$ its smallest prime factor (unknown). $f(x) = x^2 + c \bmod n$ with a constant $c$, the walk is $x_0, x_1 = f(x_0), x_2 = f(x_1), \dots$. "$x \equiv y \pmod p$" means $p \mid x - y$.
+
+### Brute Force
+
+Trial division tries $d = 2, 3, \dots$ while $d^2 \le n$ and divides out every $d$ that divides $n$. It is exact and simple, but for $n = p \cdot q$ with $p, q \approx 10^9$ it runs $10^9$ divisions per number (0.27 s measured for odd $d$ only); 100 such numbers take about 27 s.
+
+### The Observation: A Repeat Modulo p Leaks p
+
+Reducing modulo $p$ commutes with $f$: $(x^2 + c \bmod n) \bmod p = ((x \bmod p)^2 + c) \bmod p$ because $p \mid n$. So the sequence $x_i \bmod p$ is itself a walk $x \to x^2 + c$ on only $p$ values, and it must repeat: after a tail of $\mu_p$ steps it enters a cycle of length $\lambda_p$. For a random-looking $f$ that happens after about $\sqrt{\pi p / 2}$ steps (the birthday paradox), much sooner than the repeat modulo $n$.
+
+We cannot see $x_i \bmod p$, but we can see its effect: if $x_i \equiv x_j \pmod p$, then $p$ divides $x_i - x_j$ and $n$, so $\gcd(|x_i - x_j|, n) \ge p > 1$. If moreover $x_i \ne x_j$ (no repeat modulo $n$), the gcd is a **proper divisor** of $n$. To find a pair $(i, j)$ without storing the walk, a cycle-finding loop compares a saved value $x$ (the tortoise) with a moving value $y$ (the hare).
+
+<DpTableFigure state={ov} caption="The walk x → x² + 1 from x₀ = 2 for n = 3599 = 59 · 61. Modulo 59 (second row) it enters the cycle 16, 21, 29 at i = 6; modulo 3599 the values at i = 6 and i = 12 differ, but their difference 1255 − 724 = 531 is a multiple of 59." legend={[{ mark: 'visited', label: 'tail modulo 59' }, { mark: 'candidate', label: 'cycle modulo 59' }, { mark: 'done', label: 'x₆ ≡ x₁₂ (mod 59)' }, { mark: 'active', label: 'the values the algorithm sees' }]} lang="en" />
+
+What to notice: modulo $59$ the tail has 6 values and the cycle 3; modulo $61$ (third row) the tail is 3 and the cycle 10; modulo $3599$ the walk only repeats after $6 + 30$ steps. The gcd works with the shortest of these, the one of the hidden prime.
+
+So the whole algorithm is: if $n$ is prime ([Miller-Rabin](../primality-testing/)), stop; otherwise run rho walks until one gives a proper divisor $d$, and recurse on $d$ and $n / d$.
+
+### How Far It Scales
+
+**Steps of one split.** Heuristically $x_i \bmod p$ behaves like a random sequence on $p$ values: the expected tail and cycle lengths are both about $\sqrt{\pi p / 8} \approx 0.63\sqrt p$, so the first repeat comes after about $\sqrt{\pi p / 2} \approx 1.25 \sqrt p$ steps. For $p \le \sqrt n \le 10^9$ that is about $4 \cdot 10^4$ steps; Brent's loop spends at most a small constant factor more ([Why It Works](#brents-loop-finds-the-repeat)). Each step costs two 128-bit modular multiplications (one for $f$, one for the batched product) and every 128 steps one gcd.
+
+**Splits.** $n < 2^{64}$ has at most 64 prime factors, so at most 63 splits, and each split works on a smaller number; for a product of two large primes there is one split.
+
+| Motivating problem ($Q = 100$, $a \le 10^{18}$) | Work per number | Fits in 10 seconds? |
+| --- | --- | --- |
+| trial division to $\sqrt a$ | up to $10^9$ divisions (0.27 s measured) | no: about 27 s for 100 semiprimes |
+| rho with Floyd, a gcd every step | about $4 \cdot 10^4$ steps, 3 products + 1 gcd each | yes: 0.13–0.31 s measured for 100 semiprimes |
+| rho with Brent and batched gcds (the template) | about $4 \cdot 10^4$ steps, 2 products each | yes: 0.05–0.19 s measured |
+
+**Memory.** $O(\log n)$: the factor list (at most 64 numbers, 512 bytes) and a recursion of depth at most 64; nothing grows with $\sqrt p$.
+
+## Worked Example, Step By Step
+
+Factor $n = 3599$ with one call `rho_attempt(3599, 2, 1)`: start $x_0 = 2$, constant $c = 1$. The tortoise $x$ waits at $x_0, x_2, x_6, \dots$; the hare $y$ jumps $r$ steps, then moves $r$ more steps while each $|x - y|$ is multiplied into $q$; at the end of the batch the loop takes $\gcd(q, n)$. The last column shows $y \bmod 59$, which the algorithm never sees. Every figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: Round r = 1
+
+<DpTableFigure steps={steps} at={ix.round1} messages={messages} lang="en" />
+
+What to notice: the tortoise is at $x_0 = 2$, the hare jumped to $x_1$ and compared at $x_2 = 26$; $\gcd(24, 3599) = 1$, so no factor yet and $r$ doubles.
+
+### Step 2: Round r = 2
+
+<DpTableFigure steps={steps} at={ix.round2} messages={messages} lang="en" />
+
+What to notice: the tortoise moved to $x_2 = 26$ (where the hare was), the hare jumped to $x_4$ and compared $x_5, x_6$; the product $q = 869$ still has $\gcd 1$ with $n$. Modulo 59 the walk has not entered its cycle yet at the tortoise.
+
+### Step 3: The Hidden Repeat At x₁₂
+
+<DpTableFigure steps={steps} at={ix.hit} messages={messages} lang="en" />
+
+What to notice: the tortoise waits at $x_6 = 724 \equiv 16 \pmod{59}$, inside the cycle modulo 59, and the hare reaches $x_{12} = 1255 \equiv 16$. The difference $531 = 9 \cdot 59$ enters the product, $q = 3481 = 59^2$, but the gcd is not taken until the batch ends.
+
+### Step 4: The gcd Reveals 59
+
+<DpTableFigure steps={steps} at={ix.found} messages={messages} lang="en" />
+
+What to notice: two more factors $1539$ and $2668$ are multiplied in, and $q = 1239 = 21 \cdot 59$ still carries $59$: a multiple of $p$ stays a multiple. $\gcd(1239, 3599) = 59$ and $3599 = 59 \cdot 61$.
+
+### Step 5: Recursion To Primes
+
+`factorize` sends both parts back: $59$ and $61$ pass the primality gate and become leaves; the sorted list is `59 61`. A bigger run, with deterministic attempts $x_0 = 2$, $c = 1, 2, \dots$ instead of random ones:
+
+<TreeView nodes={tree} directed="down" minScale={0.7} caption="factorize(115902196): even numbers give 2 at once; each odd composite is split by one rho attempt; leaves pass the primality test." />
+<Legend lang="en" items={[{ mark: 'visited', label: 'composite: split' }, { mark: 'done', label: 'prime: a leaf' }]} />
+
+What to notice: rho returns *some* proper divisor, not necessarily the smallest ($28975549$ splits as $97 \cdot 298717$, and $298717$ later as $4897 \cdot 61$); the multiset of leaves is the factorisation, and `sort` puts it in order: `2 2 59 61 83 97`.
+
+## Guided Exercise
+
+The visualizer opens on $n = 3599$, $x_0 = 2$, $c = 1$. Each step highlights the template line that runs; purple cells are the steps where the hidden column says $y \equiv x \pmod p$. Predict before stepping.
+
+1. For $n = 3599$, before the round $r = 4$ starts: at which index does the tortoise wait, and in which row will $y \equiv x \pmod{59}$ first hold?
+2. Enter `8051 2 1` ($8051 = 83 \cdot 97$). How many rounds until the gcd is above 1, and which factor comes out?
+3. Enter `1517 2 1` ($1517 = 37 \cdot 41$). What is special about the row of $x_{13}$, and what does the replay do?
+4. Enter `3599 2 3597`. What happens with $c = n - 2$, that is $f(x) = x^2 - 2$, from $x_0 = 2$?
+5. Enter `25 2 1`, then `25 2 2`. Can rho split a square of a prime?
+
+<PollardRhoViz client:visible lang="en" />
+
+<Hint title="Check 1">
+The tortoise waits at $x_6 = 724$ (it was the hare's position after round 2). Modulo 59 the cycle is $16, 21, 29$ of length 3 starting at $x_6$, so $x_9 \equiv x_6$ too, but $x_9$ is passed during the jump (no comparison); the first compared index with the same residue is $x_{12}$.
+</Hint>
+
+<Hint title="Check 2">
+Two rounds. Round 1 compares $x_2 = 26$ with $x_0 = 2$; round 2 compares $x_5 = 2839$ and $x_6 = 871$ with $x_2 = 26$. $2839 - 26 = 2813 = 29 \cdot 97$: modulo 97 the walk is $2, 5, 26, 95, 5, 26, \dots$ (tail 1, cycle 3), so $x_5 \equiv x_2$. The batch ends with $q = 6305$ and $\gcd(6305, 8051) = 97$.
+</Hint>
+
+<Hint title="Check 3">
+$x_{13} = 862 = x_6$: the walk repeats **modulo $n$**, so $|x - y| = 0$ and $q$ becomes $0$. The batch ends with $\gcd(0, 1517) = 1517 = n$. The replay walks the batch again from its start one step at a time and stops at $x_{11} = 196$: $\gcd(666, 1517) = 37$.
+</Hint>
+
+<Hint title="Check 4">
+$2^2 - 2 = 2$: the walk is stuck at $2$, every difference is $0$, and the attempt ends with $\gcd = n$, a failure. That is why `pollard_rho` draws a new random $x_0$ and $c$ after a failure ([mistake 2](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 5">
+With $c = 1$ the walk is $2, 5, 1, 2, \dots$ modulo $25$ itself: it repeats modulo $25$ exactly when it repeats modulo $5$, so the attempt fails (gcd $= n$ after the replay). With $c = 2$ it is $2, 6, 13, 21, 18, 1, 3, \dots$ modulo 25 and $2, 1, 3, 1, \dots$ modulo 5: the gcd is $5$. Squares are split as long as some attempt repeats modulo $p$ before modulo $p^2$; random restarts make that happen.
+</Hint>
+
+## Why It Works
+
+### A Repeat Modulo p Gives A Proper Divisor
+
+**Lemma 1.** Let $p$ be a prime factor of $n$. If $x_i \equiv x_j \pmod p$ and $x_i \ne x_j$ (as residues modulo $n$), then $d = \gcd(|x_i - x_j|, n)$ satisfies $1 < d < n$.
+
+*Proof.* $p$ divides both $x_i - x_j$ and $n$, so $p \mid d$ and $d > 1$. Since $0 < |x_i - x_j| < n$, $d \le |x_i - x_j| < n$.
+
+**Lemma 2.** For every $p \mid n$, $x_{i+1} \bmod p = ((x_i \bmod p)^2 + c) \bmod p$. Hence the residues $x_i \bmod p$ form a walk of one fixed function on $p$ values: it is eventually periodic, with tail $\mu_p$ and cycle $\lambda_p$, and $x_i \equiv x_j \pmod p$ whenever $i, j \ge \mu_p$ and $\lambda_p \mid j - i$.
+
+*Proof.* $x_{i+1} = x_i^2 + c - kn$ for some integer $k$, and $p \mid kn$. A function on a finite set, iterated, must revisit a value; from the first revisit on it repeats with the cycle's period.
+
+### Brent's Loop Finds The Repeat
+
+In round $r$ ($r = 1, 2, 4, \dots$) the tortoise sits at index $s_r = 2r - 2$ (indices $0, 2, 6, 14, \dots$: each round it moves to where the hare stopped), and the hare is compared at indices $s_r + r + 1, \dots, s_r + 2r$, that is at the distances $r + 1, \dots, 2r$ from the tortoise.
+
+**Lemma 3.** Let $m = \max(\mu_p, \lambda_p)$. The first round with $r \ge \lambda_p$ and $s_r \ge \mu_p$ compares a pair with $x \equiv y \pmod p$, and the walk has made fewer than $8m + 6$ steps by its end.
+
+*Proof.* In that round the tortoise is in the cycle ($s_r \ge \mu_p$), and the distances $r + 1, \dots, 2r$ are $r \ge \lambda_p$ consecutive integers, so one of them is a multiple of $\lambda_p$; by Lemma 2 that pair is congruent modulo $p$. Since $s_r = 2r - 2$, both conditions hold once $r \ge \max(\lambda_p, \mu_p/2 + 1)$, which is at most $m + 1$; the first power of two that large is below $2m + 2$, and by the end of that round the walk has made $s_r + 2r = 4r - 2 < 8m + 6$ steps.
+
+Whether that pair also satisfies $x \ne y$ modulo $n$ is the luck part: if the walk modulo every prime factor repeats at the same pair, the attempt fails (Lemma 4 below catches it) and the caller retries with new $x_0, c$.
+
+### Batching Keeps The Factor
+
+**Lemma 4.** Let $q$ be the product of the differences of a batch (and of earlier batches whose gcd was 1), modulo $n$. If one difference is divisible by $p$, then $p \mid \gcd(q, n)$. If $\gcd(q, n) = n$, replaying the batch one step at a time returns the first $\gcd(|x - y|, n) > 1$ of that batch, which is $n$ only if that difference is $0$ modulo $n$.
+
+*Proof.* Reducing modulo $n$ keeps divisibility by $p \mid n$, and a product with a factor divisible by $p$ is divisible by $p$. For the replay: $\gcd(q, n) = n > 1$ while every earlier batch had gcd $1$, so some difference of the last batch shares a prime with $n$; the replay stops at the first such difference and returns its gcd.
+
+**Termination of `factorize`.** Each successful attempt returns $1 < d < n$, so both parts are smaller than $n$ and their product is $n$: the recursion tree has at most 64 leaves, every leaf is prime (the gate), and the multiset of leaves is the factorisation. Only the number of attempts is random.
+
+**Cost.** Correctness never depends on randomness; the running time does. If $x \mapsto x^2 + c$ behaved like a random function modulo $p$, then $\mathbb E[\mu_p + \lambda_p] \approx \sqrt{\pi p / 2}$, and by Lemma 3 one attempt costs $O(\sqrt p)$ steps. This random-mapping model is a heuristic: it is not proven for $x^2 + c$. Bach (1991) proved that for random $c$ and $x_0$ and each fixed $k$, the probability of finding $p$ within $k$ steps is at least $\binom{k}{2}/p - O(p^{-3/2})$: the birthday behaviour holds for the first steps, but no proof reaches $k \approx \sqrt p$. In practice the heuristic is accurate.
+
+### Counterexample: Dropping The Primality Gate
+
+Without the gate, `factorize` calls rho on primes. For a prime $n$ the only divisors are $1$ and $n$: no attempt can ever succeed.
+
+<DpTableFigure state={ce} caption="rho_attempt(59, 2, 1): 59 is prime. The walk repeats modulo 59 itself (x₆ = x₁₂ = 16), q becomes 0, the batch gcd is 59 = n, and the replay ends with gcd = n: a failure." lang="en" />
+
+What to notice: modulo a prime $n$ "a repeat modulo $p$" and "a repeat modulo $n$" are the same event, so Lemma 1's condition $x_i \ne x_j$ never holds; `pollard_rho` would retry forever ([mistake 1](#common-mistakes)).
+
+## Implementation
 
 ```text
-given one 64-bit integer n, output its prime factor multiset in ascending order
+factorize(n):
+    if n == 1: return {}
+    if is_prime(n): return {n}
+    repeat: d = rho_attempt(n, random x0, random c) until d != n
+    return sorted(factorize(d) + factorize(n / d))
+
+rho_attempt(n, x0, c):            // Brent
+    y = x0, q = 1, g = 1, r = 1
+    while g == 1:
+        x = y; advance y by r steps
+        compare y with x for r more steps, in batches: q *= |x - y|; g = gcd(q, n)
+        r *= 2
+    if g == n: replay the last batch step by step
+    return g
 ```
 
-That means:
+### The Template
 
-$$
-n = p_1 p_2 \cdots p_k
-$$
+<CodeFromFile path="templates/math/pollard-rho-factorize.cpp" mark="28-30,44-65,70-92,97-103,105-121" />
 
-where each `p_i` is prime and multiplicity matters.
+- **Lines 28–30** multiply through `unsigned __int128`; `pow_mod` (lines 32–41) is fast exponentiation on top.
+- **Lines 44–65** are the deterministic Miller-Rabin test of [Primality Testing](../primality-testing/#the-template) (twelve prime bases, exact for every 64-bit $n$); here it is the gate.
+- **Lines 70–92** are one rho attempt. Line 71 computes $f$ in 128 bits, so $v^2 + c$ cannot overflow for any $n < 2^{64}$. Line 74 parks the tortoise, line 75 is the hare's jump, lines 76–83 the batched comparisons (at most `BATCH` = 128 products per gcd, and the inner `min` keeps the last batch of a round short); lines 85–90 replay the last batch when its gcd is $n$. The result is a proper divisor or $n$ (failure).
+- **Lines 97–103** handle even $n$ at once and retry with a fresh random $x_0 \in [0, n)$ and $c \in [1, n)$ until an attempt succeeds. The generator is seeded from the clock: a fixed seed can be attacked by a prepared test.
+- **Lines 105–121** recurse to primes (the gate first) and sort the multiset.
 
-The first question is not:
+### Full Solution Of The Motivating Problem
 
-```text
-which divisor should I try next?
+<CodeFromFile path="solutions/math/pollard-rho/factorize.cpp" mark="115-127" />
+
+Implementation notes:
+
+- The functions are the template's, unchanged; `main` reads each $a$ as `unsigned long long` and prints the count, then the sorted primes. $a = 1$ prints `0`.
+- `scanf` / `printf` are enough: 100 lines of output.
+- No caching is needed: the slowest query (two 9-digit primes) takes about 2 ms.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. No primality gate.**
+
+```cpp
+void factor_rec(u64 n, vector<u64>& out) {
+    if (n == 1) return;
+    u64 d = pollard_rho(n);   // WRONG: n may be prime
+    ...
 ```
 
-It is:
+Test: $a = 2$ (`pollard_rho(2)` returns $2$, and `factor_rec(2)` recurses forever) or $a = 3$ (every attempt returns $n$: [counterexample](#counterexample-dropping-the-primality-gate)). The kit crashes or times out on edge case 1.
 
-```text
-is this number already prime, or do I still need to split it?
+**2. A fixed start and constant, with no retry.**
+
+```cpp
+u64 d = rho_attempt(n, 1, 0);   // WRONG: f(x) = x^2 from x0 = 1 never moves
 ```
 
-That is why Miller-Rabin comes first in the exact route.
+With $c = 0$ and $x_0 \in \{0, 1\}$, or $c = n - 2$ and $x_0 = 2$, the walk is stuck at a fixed point and every attempt fails; other fixed choices fail on specific $n$. Test: $a = 9$ (edge case 1). Library Checker even has a test that makes a solution with a fixed random seed exceed the time limit: draw $x_0$ and $c$ at random and seed from the clock.
 
-The test itself (strong test, proof, deterministic bases, pseudoprimes, kit) is taught on [Primality Testing](../primality-testing/).
+**3. 64-bit products.**
 
-## From Brute Force To The Right Idea
-
-### Brute Force: Trial Division
-
-The naive route is:
-
-- try every divisor up to:
-
-$$
-\lfloor \sqrt{n} \rfloor
-$$
-
-- peel factors as they appear
-
-That collapses as soon as `n` gets close to `10^{18}`.
-
-### The Split-Test Recursion Shift
-
-The contest-grade route changes the question:
-
-1. quickly detect whether `n` is prime
-2. if not, find **one nontrivial factor** `d`
-3. recurse on `d` and `n / d`
-
-This is exactly the Pollard-Rho worldview:
-
-```text
-prime test -> split one composite -> recurse
+```cpp
+u64 mul_mod(u64 a, u64 b, u64 m) { return a * b % m; }              // WRONG for m > 2^32
+auto f = [&](u64 v) { return (mul_mod(v, v, n) + c) % n; };          // WRONG for n > 2^63
 ```
 
-### Why Pollard-Rho Helps
+The first wraps as soon as $m > 2^{32}$: the walk is no longer a function modulo $p$ and the gcd never reveals a factor (timeouts on edge cases 4, 5 and 8, for example $a = 1000003^2$). The second overflows in `+ c` when $n > 2^{63}$; only the template's test (up to $2^{64} - 1$) sees it.
 
-Pollard-Rho generates a pseudorandom sequence modulo `n`, usually:
+**4. Forgetting to sort.**
 
-$$
-f(x) = x^2 + c \pmod n
-$$
+Rho returns *some* divisor, so the leaves come out in random order. Test: $a = 12$ may print `3 3 2 2`; the judge wants `3 2 2 3`. Edge case 3 (every $a \le 100$) catches it.
 
-and watches when two iterates collide modulo some hidden prime factor of `n`.
+**5. Too few Miller-Rabin bases.**
 
-That collision leaks a nontrivial gcd with `n`.
-
-So the algorithm does not need to "guess the factor directly".
-It only needs to force enough modular structure that:
-
-$$
-\gcd(|x-y|, n)
-$$
-
-reveals one proper divisor.
-
-## Core Invariants
-
-## 1. Prime-Test-First Invariant
-
-The recursive factorizer only stops cleanly if it can decide:
-
-```text
-this subproblem is already prime
+```cpp
+for (u64 a : {2}) ...   // WRONG: 2047 = 23 * 89 passes base 2
 ```
 
-So deterministic Miller-Rabin for 64-bit integers is not optional glue.
-It is the gate that turns Pollard-Rho from a loop into a factorizer.
+Test: $a = 2047$ (edge case 5) is printed as one "prime". Use the twelve bases ([Primality Testing](../primality-testing/#counterexample-too-few-bases)).
 
-## 2. Nontrivial-Split Invariant
+**6. Returning $d = n$ as a factor.**
 
-Pollard-Rho is only successful when it returns:
+A factoriser that prints $d$ without recursing, or a `pollard_rho` used alone ("print one divisor of $n$"), must check $1 < d < n$: a failed attempt returns $n$. In the template the check is on line 101; `factor_rec` would survive without it (it recurses on $n$ again), but a caller that trusts the result would print $n$ itself. Test: `rho_attempt(1517, 2, 1)` takes the replay; `rho_attempt(59, 2, 1)` returns $59$.
 
-$$
-1 < d < n
-$$
+## Generate Tests And Compare
 
-If it returns `n`, that run failed, and the polynomial / seed must be restarted.
+A factoriser fails on specific shapes: primes, prime squares, pseudoprimes, numbers above $2^{32}$ or $2^{63}$, and products of two large primes (the slowest). The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-This restart rule is a core part of the exact route, not an edge-case patch.
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Factorize (motivating) | trial division by every $d$ with $d^2 \le m$ (exact; fast while the largest prime factor is below about $10^{14}$) | 10 |
+| template | trial division for every $n \le 30000$ and random $n \le 10^{12}$; known factorisations built from random primes up to $2^{64} - 1$ | in the `.test.cpp` |
 
-## 3. Recursive-Multiset Invariant
+<CodeFromFile path="solutions/math/pollard-rho/factorize.gen.cpp" mark="9-21" />
 
-Once one composite `n` is split into:
+The marked lines are the edge list. Small inputs have up to 6 numbers up to $10^{12}$ (random, products of two primes below $10^6$, prime powers). Max inputs have 100 numbers up to $10^{18}$ in five shapes: random, semiprimes of two primes in $[10^8, 10^9]$ (the slowest for rho), primes near $10^{18}$ and squares of primes near $10^9$, prime powers and products of many small primes, and $p(2p - 1)$, $p(4p - 3)$ (the shape of strong pseudoprimes).
+The factorisation is unique, so the checker compares with the brute force when it has an answer; on max tests it checks each line alone: ascending, every factor prime (its own Miller-Rabin), product equal to $a$ in 128 bits. The second sample file holds Library Checker's special numbers ($4033$, $4681$, $65537^2$, $999381247093216751$, $10^{18}$, $2^{59}$, a prime near $10^{18}$ and $999999929 \cdot 999999937$) with their known factorisations.
 
-$$
-n = d \cdot \frac{n}{d}
-$$
+<CodeFromFile path="solutions/math/pollard-rho/factorize.brute.cpp" />
 
-the prime factors of `n` are exactly the union of the prime factors of those two parts.
+Run it: `bash ../../../scripts/stress.sh factorize 500` in `solutions/math/pollard-rho` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/pollard-rho-factorize.cpp templates/math/pollard-rho-factorize.test.cpp solutions/math/pollard-rho --max 3` from the repo root (0.19 s for the slowest max test).
 
-So the full algorithm is:
+**What the kit caught.** With bugs injected on purpose into the solution: no primality gate ([mistake 1](#common-mistakes)) crashed or timed out on edge cases 1 and 3–10; the 64-bit `a * b % m` ([mistake 3](#common-mistakes)) timed out on edge cases 4, 5 and 8; no `sort` ([mistake 4](#common-mistakes)) failed edge cases 3, 5, 6, 7 and 9; the fixed $x_0 = 1$, $c = 0$ ([mistake 2](#common-mistakes)) failed every edge case from 1; Miller-Rabin with base 2 only ([mistake 5](#common-mistakes)) failed edge case 5 ($2047$). In the template, base 2 only was caught by the `is_prime` check against trial division, no sort by the worked-example assert, and both 64-bit overflows ($a \cdot b$, and $v^2 + c$ above $2^{63}$) by a timeout on $2^{64} - 1$.
 
-```text
-factor(left) + factor(right)
+**When a factorisation test fails,** print, for the failing $a$, the leaves in the order they were found and whether each passes `is_prime`; then the product of the leaves. A leaf that is composite points at the gate; a product that differs from $a$ points at overflow; a hang points at a missing retry or at the gate.
+
+**Edge-case checklist for factorisation:**
+
+- $a = 1$ (empty output line `0`), $a = 2$, $a = 4$, small primes;
+- primes up to $10^{18}$; squares and cubes of primes ($65537^2$, $999983^3$);
+- Carmichael numbers and strong pseudoprimes ($561$, $2047$, $3215031751$);
+- powers of two and of small primes ($2^{59}$); many small primes ($2 \cdot 3 \cdots 47$);
+- a small part times a big prime ($6 \cdot 99999999999973$);
+- products of two primes near $10^9$; repeated queries.
+
+The generator covers all of them; primes near $10^{18}$ and two-prime products near $10^{18}$ only in the max mode and the second sample (the brute force cannot factor them).
+
+## Going Deeper
+
+The core factored 64-bit numbers with Brent's rho. This layer compares the cycle-finding choices, turns factorisations into divisor functions, adds the special-purpose methods (Pollard's $p - 1$, Fermat) that beat rho on particular inputs, and says what lies beyond 64 bits.
+A longer survey with exercises (in Vietnamese): VNOI Wiki, [Phân tích thừa số nguyên tố](https://wiki.vnoi.info/algo/math/integer-factorization); in Chinese: OI Wiki, [Pollard-Rho](https://oi-wiki.org/math/number-theory/pollard-rho/) (Chinese).
+
+## Variants
+
+### Floyd's Tortoise And Hare
+
+The original rho uses Floyd's cycle finding: $x \leftarrow f(x)$, $y \leftarrow f(f(y))$, $d = \gcd(|x - y|, n)$ until $d \ne 1$. After $i$ steps $y = x_{2i}$, so the distance $i$ grows by one per step and the loop stops at the first $i \ge \mu_p$ that is a multiple of $\lambda_p$ ([Functional Graphs](../../graphs/functional-graphs/#floyds-tortoise-and-hare)).
+
+```cpp
+u64 x = x0, y = x0, d = 1;
+while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+return d;   // n means failure
 ```
 
-until every leaf is prime.
+*Example:* $n = 8051$, $x_0 = 2$, $c = 1$: $i = 1$: $|5 - 26|$, gcd 1; $i = 2$: $|26 - 7474| = 7448$, gcd 1; $i = 3$: $|677 - 871| = 194 = 2 \cdot 97$, gcd $97$.
+It needs three evaluations of $f$ and one gcd per step; Brent's loop needs one $f$ per step and one gcd per 128 steps, and measured 1.6–2.6 times faster on 100 semiprimes near $10^{18}$ (0.13–0.31 s against 0.05–0.19 s). Floyd's version is shorter to type, and fast enough for this problem.
 
-## 4. Sorted-Output Invariant
+**Pitfall:** batching Floyd's gcds the same way needs the same replay; without it a product that becomes $0$ modulo $n$ throws away a factor that one step alone would have found.
 
-Verifier-style factorization problems usually require ascending prime factors.
+### Brent's Cycle Finding
 
-The splitting order is not sorted, so the exact route ends with:
+Brent (1980) moves the tortoise only at powers of two and compares the hare at distances $r + 1, \dots, 2r$ ([Lemma 3](#brents-loop-finds-the-repeat), [Functional Graphs](../../graphs/functional-graphs/#brents-algorithm)). It evaluates $f$ once per step, and Brent reported about 24% less time for factorisation than Floyd's method. The batch size (128 here; CP-Algorithms uses 128, many libraries 64–512) trades the cost of a gcd against wasted steps after the factor appeared: at most one batch.
 
-```text
-sort the accumulated prime multiset
+**Pitfall:** forgetting the replay. Without it, the attempt returns $n$ whenever the product hits $0$ modulo $n$; `pollard_rho` then retries, which is correct but can loop for a long time on squares of primes.
+
+### Divisors, σ, φ From The Factorisation
+
+With $n = \prod p_i^{e_i}$: the number of divisors $d(n) = \prod (e_i + 1)$, their sum $\sigma(n) = \prod \frac{p_i^{e_i + 1} - 1}{p_i - 1}$, $\varphi(n) = n \prod (1 - 1/p_i)$, and all divisors by a product over the prime powers (a DFS).
+*Example:* $3599 = 59 \cdot 61$: $d = 4$, $\sigma = 60 \cdot 62 = 3720$, $\varphi = 58 \cdot 60 = 3480$.
+For $n \le 10^{18}$ the number of divisors is at most $103680$, reached at $897612484786617600 = 2^8 3^4 5^2 7^2 \cdot 11 \cdot 13 \cdots 37$ (OEIS A066150), so listing all divisors is cheap. SPOJ DIVSUM2 asks for $\sigma(n) - n$.
+
+**Pitfall:** group equal primes first (the template returns `2 2 3`, not `2^2 3`); and $\sigma(n)$ for $n \le 10^{18}$ can exceed $2^{63}$, use `unsigned __int128` or reduce modulo the judge's prime.
+
+### Pollard's p − 1 Method
+
+If some prime $p \mid n$ has a **smooth** $p - 1$ (all prime factors below a bound $B$), then $M = \operatorname{lcm}(1, \dots, B)$ is a multiple of $p - 1$, so $a^{M} \equiv 1 \pmod p$ by Fermat and $\gcd(a^M - 1, n)$ is divisible by $p$.
+*Example:* $n = 3599$: $58 = 2 \cdot 29$ and $60 = 2^2 \cdot 3 \cdot 5$; with $B = 5$, $M = 60$, and $2^{60} - 1$ is divisible by $61$ but not by $59$: $\gcd(2^{60} - 1 \bmod 3599, 3599) = 61$.
+It finds $p$ in $O(B \log B \log n)$ multiplications, whatever the size of $p$, but fails when every $p - 1$ has a large prime factor (safe primes). Williams' $p + 1$ method uses $p + 1$ instead; Lenstra's ECM replaces the group of order $p - 1$ by random elliptic curves, which is why it works for every $p$.
+
+**Pitfall:** a gcd equal to $n$ means every prime's $p - 1$ was smooth at once; lower $B$ or test the prime powers one by one.
+
+### Fermat's Method For Close Factors
+
+If $n = ab$ with $a \approx b$, write $n = s^2 - t^2 = (s - t)(s + t)$ and try $s = \lceil \sqrt n \rceil, \lceil \sqrt n \rceil + 1, \dots$ until $s^2 - n$ is a square.
+*Example:* $3599 = 60^2 - 1^2 = 59 \cdot 61$ at the first try; $999999866000004473 = 999999933^2 - 4^2$ also at the first try, while rho needs about $4 \cdot 10^4$ steps.
+The number of tries is about $(b - a)^2 / (8\sqrt n)$, so it is useless unless the factors are very close; it is the attack on RSA keys with $|p - q|$ too small.
+
+**Pitfall:** use an exact integer square root (`sqrtl` then fix by $\pm 1$), not `sqrt` on a `double`.
+
+### Beyond 64 Bits
+
+For $n$ up to about $10^{30}$ (SPOJ FACT1, FACT2) rho still works with 128-bit numbers, but products need 256 bits: use Montgomery multiplication with `unsigned __int128` operands and check primality with Miller-Rabin over enough bases. Above about $10^{25}$–$10^{30}$ the $n^{1/4}$ steps become too many and real factorisers use ECM (finds factors up to about 40–60 digits), the quadratic sieve (up to about 100 digits) and the number field sieve (beyond); none of them is contest material.
+
+**Pitfall:** "random bases" Miller-Rabin above $2^{64}$ is probabilistic: no fixed base set is proven there.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| prime factors of numbers up to $10^{18}$ (or $2^{64} - 1$) | the template (the core) |
+| shortest code, time is not tight | [Floyd's rho](#floyds-tortoise-and-hare) |
+| divisor count, $\sigma$, $\varphi$, all divisors | factorise, then [the formulas](#divisors-σ-φ-from-the-factorisation) |
+| a factor $p$ with smooth $p - 1$ is known to exist | [Pollard's $p - 1$](#pollards-p--1-method) |
+| two factors known to be close | [Fermat](#fermats-method-for-close-factors) |
+| numbers above $2^{64}$ | [128-bit rho, Montgomery](#beyond-64-bits) |
+
+## Special Cases And Optimisations
+
+- **$n = 1$:** no factors (`k = 0`); **$n$ even:** `pollard_rho` returns $2$ at once (the walk would also work, but this is free).
+- **Trial division by small primes first:** dividing out primes below, say, 1000 removes most of the work for random inputs and leaves rho only the large factors; it does not change the worst case (two large primes).
+- **Perfect powers:** rho handles $p^k$ (the repeat modulo $p$ comes before the one modulo $p^2$), but an exact integer $k$-th root test is faster when many inputs are powers.
+- **Many numbers below $10^7$:** a smallest-prime-factor sieve once, then $O(\log n)$ per number ([Number Theory Basics](../number-theory-basics/)).
+- **Repeated queries:** cache by $n$ (Library Checker has a test with 100 copies of $65537^2$).
+- **Montgomery multiplication** replaces the 128-bit `%` (the slowest operation of the loop) by multiplications and shifts; it is several times faster per step ([Primality Testing](../primality-testing/#special-cases-and-optimisations) measures it for Miller-Rabin).
+- **Bad constants:** $c = 0$ and $c = n - 2$ give the degenerate maps $x^2$ and $x^2 - 2$ (Chebyshev polynomials) with short, structured cycles; drawing $c$ at random from $[1, n - 1]$ avoids relying on them.
+
+## Connections And History
+
+- **Cycle finding and functional graphs.** The walk is a path in the functional graph of $x \mapsto x^2 + c$ modulo $p$; tails, cycles, Floyd's and Brent's methods are those of [Functional Graphs](../../graphs/functional-graphs/#the-rho-shape), applied to a graph we cannot see.
+- **Birthday paradox.** The expected time to a repeat among random values from $p$ possibilities, $\sqrt{\pi p / 2}$, is the same bound that limits hash collisions ([Probabilistic Analysis And Tail Bounds](../../advanced/probabilistic-analysis-tail-bounds/)).
+- **Primality.** The gate is Miller-Rabin ([Primality Testing](../primality-testing/)); a failed strong test even hides a factor (a nontrivial square root of 1), but rho is the reliable way to get one.
+- **Consumers.** Primitive roots for $p \le 10^{18}$ need the primes of $p - 1$ ([Primitive Root](../primitive-root/)); Pohlig-Hellman discrete logs need the primes of the group order ([BSGS / Discrete Log](../bsgs-discrete-log/)); multiplicative functions need factorisations ([Möbius And Multiplicative Functions](../mobius-multiplicative/)).
+- **Rho for discrete logarithms.** Pollard (1978) used the same cycle idea to compute discrete logarithms in $O(\sqrt{p})$ time and $O(1)$ memory, the low-memory alternative to [BSGS](../bsgs-discrete-log/).
+- **History.** J. M. Pollard, "A Monte Carlo method for factorization", *BIT* 15 (1975): the rho method with Floyd's cycle finding. R. P. Brent, "An improved Monte Carlo factorization algorithm", *BIT* 20 (1980): power-of-two cycle finding and the batched products; Brent and Pollard factored the eighth Fermat number $2^{256} + 1$ with it (1981). Pollard's $p - 1$ method is from 1974; Lenstra's elliptic-curve method from 1987. E. Bach, "Toward a theory of Pollard's rho method", *Information and Computation* 90 (1991), proved the first rigorous bound.
+
+## Check Yourself
+
+1. Run Floyd's rho by hand on $n = 8051$, $x_0 = 2$, $c = 1$. At which step does the gcd exceed 1, and which factor appears?
+
+<Hint title="Answer">
+$x$: $5, 26, 677$; $y$: $26, 7474, 871$. $\gcd(21, 8051) = 1$, $\gcd(7448, 8051) = 1$, $\gcd(194, 8051) = 97$ at step 3: $8051 = 97 \cdot 83$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+u64 pollard_rho(u64 n) {
+    u64 c = 1, x = 2, y = 2, d = 1;
+    auto f = [&](u64 v) { return (u64)(((u128)v * v + c) % n); };
+    while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+    return d;
+}
 ```
 
-## Exact First Route In This Repo
+<Hint title="Answer">
+One fixed attempt and no check for $d = n$. For $n = 25$ the walk from $2$ with $c = 1$ is $2, 5, 1, 2, \dots$ modulo $25$, so it repeats modulo $25$ exactly when it repeats modulo $5$: at step 3, $x = y = 2$ and $d = \gcd(0, 25) = 25$. A factoriser that trusts the result treats $25$ as a factor. Retry with new $x_0, c$ while $d = n$.
+</Hint>
 
-The repo's first exact route is intentionally narrow:
+3. Is the method still valid with the linear map $f(x) = 2x + 1 \bmod n$?
 
-- one `uint64_t` integer
-- one sorted prime-factor multiset
-- one 64-bit Miller-Rabin
-- one Pollard-Rho splitter
+<Hint title="Answer">
+It is still correct (a repeat modulo $p$ still gives a divisor), but no longer fast. A linear map $x \mapsto ax + b$ with $p \nmid a$ is a bijection modulo $p$: there is no tail, and the cycle length is the order of $a$ modulo $p$ (or $p$ itself), typically about $p$, not $\sqrt p$. The square in $x^2 + c$ makes the map two-to-one and random-looking, which is what the birthday bound needs.
+</Hint>
 
-The starter exposes:
+4. The template takes one gcd per 128 steps. A factor of $p$ entered the product at step 3 of a batch and the product became $0$ modulo $n$ at step 90. What does the attempt return?
 
-- `mul_mod(a, b, mod)`
-- `pow_mod(a, e, mod)`
-- `is_prime_u64(n)`
-- `pollard_rho(n)`
-- `factorize_u64(n)`
+<Hint title="Answer">
+The batch gcd is $n$, so the replay walks the batch again from its start and stops at step 3, where $\gcd(|x - y|, n) \ge p$; the result is a proper divisor unless that difference is itself $0$ modulo $n$ ([Lemma 4](#batching-keeps-the-factor)).
+</Hint>
 
-This exact starter is **not** a promise of:
+5. **Which statement fits this technique?** For each, say "Pollard rho" or name the better tool.
 
-- bignum factorization
-- ECM or other advanced integer-factorization machinery
-- special algebraic factorizations beyond one contest-ready 64-bit route
+   - (a) For 100 numbers $a \le 10^{18}$, print the largest prime factor.
+   - (b) For $10^6$ numbers $a \le 10^7$, print the number of divisors.
+   - (c) Is $a \le 10^{18}$ prime?
+   - (d) Print $\sigma(a) - a$ for 500 numbers $a \le 10^{16}$.
+   - (e) Factor a 60-digit number.
+   - (f) Count the primes up to $10^{11}$.
 
-## Variant Chooser
+<Hint title="Answer">
+(a) Pollard rho (Luogu P4718). (b) a trap: a smallest-prime-factor sieve ([Number Theory Basics](../number-theory-basics/)). (c) a trap: Miller-Rabin alone ([Primality Testing](../primality-testing/)). (d) Pollard rho + [the σ formula](#divisors-σ-φ-from-the-factorisation) (SPOJ DIVSUM2). (e) a trap: beyond rho's reach; ECM or the quadratic sieve, not contest material ([Beyond 64 Bits](#beyond-64-bits)). (f) a trap: no factoring at all; a prime-counting method ([Min_25 / Du Jiao](../min25-du-jiao/)).
+</Hint>
 
-### Use Pollard-Rho When
+6. (Going Deeper) Which method finds a factor of $999999866000004473$ fastest, and why?
 
-- you need prime factors of 64-bit integers
-- naive factorization is the real bottleneck
-- a nearby route is mathematically right but blocked by large-factorization cost
+<Hint title="Answer">
+Fermat's method: $999999866000004473 = 999999929 \cdot 999999937$, the factors differ by $8$, and $\lceil\sqrt n\rceil = 999999933$ gives $s^2 - n = 16 = 4^2$ at the first try. Rho needs about $\sqrt{\pi \cdot 10^9 / 2} \approx 4 \cdot 10^4$ steps.
+</Hint>
 
-### Reopen Primitive Root Instead When
+## Practice Ladder
 
-- you already know how to factor `p - 1` cheaply enough
-- the real lesson is generator testing, not factorization
+Each note names the section the problem trains. CF problems show their Codeforces rating; for Library Checker, SPOJ and Luogu the tier is by feel. No VNOJ problem fits: the VNOI Wiki article on factorisation links none.
 
-### Reopen Number Theory Basics Instead When
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Factorize', url: 'https://judge.yosupo.jp/problem/factorize', note: 'the motivating problem, solved in full above' },
+		{ judge: 'SPOJ', name: 'FACT0 - Integer Factorization (15 digits)', url: 'https://www.spoj.com/problems/FACT0/', note: 'about 10 numbers up to 15 digits, input ends with 0, output "p^e" pairs: the template plus grouping equal primes (Divisors, σ, φ)' },
+	]}
+/>
 
-- ordinary trial division or SPF sieve is already enough
-- the numbers are too small to justify the heavier machinery
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4718 - 【模板】Pollard-Rho (template)', url: 'https://www.luogu.com.cn/problem/P4718', note: 'T ≤ 350 numbers 2 ≤ n ≤ 10^18: print Prime, or the largest prime factor; tight constant (Brent and batching, The Template)' },
+		{ judge: 'SPOJ', name: 'DIVSUM2 - Divisor Summation (Hard)', url: 'https://www.spoj.com/problems/DIVSUM2/', note: '500 numbers up to 10^16: the sum of proper divisors σ(n) − n (Divisors, σ, φ)' },
+	]}
+/>
 
-### Push This Lane Later When
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1033D - Divisors', url: 'https://codeforces.com/problemset/problem/1033/D', rating: 2000, note: 'n ≤ 500 numbers up to 2·10^18, each with 3 to 5 divisors: the divisor count of their product modulo 998244353 (Divisors, σ, φ; integer roots and gcds)' },
+	]}
+/>
 
-- factorization is not the bottleneck at all
-- the modulus or integer size is outside the 64-bit contest setting
+For *P4718*:
 
-## Practice Archetypes
+<Hint n={1}>
+`is_prime(n)` first; otherwise the answer is the last element of `factorize(n)`. To save time, stop exploring a branch whose number is already at most the best prime found.
+</Hint>
 
-The most common contest shapes are:
+For *DIVSUM2*:
 
-- direct verifier-style factorization of `n <= 1e18`
-- supporting machinery for primitive-root or discrete-root problems
-- one implementation-heavy number-theory subroutine where trial division TLEs
+<Hint n={1}>
+Group equal primes, then $\sigma(n) = \prod (1 + p + \dots + p^{e})$; print $\sigma(n) - n$. For $n = 1$ the answer is $0$.
+</Hint>
 
-The strongest smell is:
+For *Divisors*:
 
-```text
-the math is easy once I know the prime factors, but sqrt(n) trial division is dead
+<Hint n={1}>
+3 to 5 divisors means $a = p^2$, $p^3$, $p^4$ or $pq$. Exact integer square, cube and fourth roots detect the first three.
+</Hint>
+
+<Hint n={2}>
+For $a = pq$, a gcd with another input that is neither $1$ nor $a$ reveals $p$. If no other input shares a factor, $p$ and $q$ appear only in the copies of $a$: they contribute $(\text{count} + 1)^2$ without being known. Pollard rho on each $a$ also works, but 500 hard semiprimes are tight for 1 second.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Pollard-Rho: contest checklist">
+
+**Key takeaways:**
+
+- Modulo a hidden prime $p \mid n$ the walk $x \to x^2 + c$ repeats after about $\sqrt p$ steps; $\gcd(|x - y|, n)$ shows the repeat.
+- Brent: tortoise at powers of two, hare compared at distances $r + 1..2r$, gcd once per batch, replay when the gcd is $n$.
+- Gate with Miller-Rabin, retry with random $x_0, c$, recurse, sort.
+
+**Recognition cues:** "factor", divisors / $\sigma$ / $\varphi$ / largest prime factor of $n \le 10^{18}$; the primes of $p - 1$ for a big prime $p$.
+
+**Core to know by heart:**
+
+```cpp
+u64 rho(u64 n) {                       // Floyd, short form
+    if (n % 2 == 0) return 2;
+    for (;;) {
+        u64 x = rng() % n, y = x, c = rng() % (n - 1) + 1, d = 1;
+        auto f = [&](u64 v) { return (u64)(((u128)v * v + c) % n); };
+        while (d == 1) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+        if (d != n) return d;
+    }
+}
 ```
 
-## References And Repo Anchors
+**Before submitting:**
 
-Research sweep refreshed on `2026-04-25`.
+- primality gate before every split ([mistake 1](#common-mistakes)); random $x_0, c$ and retry on $d = n$ ([mistake 2](#common-mistakes));
+- 128-bit products, also in $v^2 + c$ ([mistake 3](#common-mistakes)); sort the leaves ([mistake 4](#common-mistakes));
+- twelve Miller-Rabin bases ([mistake 5](#common-mistakes)); $a = 1$ prints `0`.
 
-Reference:
+**Limits ↔ complexity:** $n \le 10^{12}$ → trial division ($10^6$ steps); $n \le 10^{18}$ → rho, about $4 \cdot 10^4$ steps per hard number (0.5–2 ms); thousands of hard numbers per second at most.
 
-- [cp-algorithms: Integer factorization](https://cp-algorithms.com/algebra/factorization.html)
-- [CP-Algorithms Library: Factorize](https://lib.cp-algorithms.com/verify/number_theory/factorize.test.cpp.html)
+</Aside>
 
-Practice / verifier:
+<TeacherNote>
+**45-minute lesson.**
 
-- [Library Checker: Factorize](https://judge.yosupo.jp/problem/factorize)
+1. (5 min) "Factor $999381247093216751$": why trial division needs $10^9$ steps.
+2. (10 min) The walk modulo 3599, 59 and 61 on the board (the overview); "where does it repeat?"; Lemma 1 (the gcd).
+3. (10 min) Brent's loop on $n = 3599$ with the visualizer; students predict the tortoise index and the row of the hidden repeat.
+4. (10 min) Lemma 3 (detection) and the batching lemma; the counterexample on the prime 59.
+5. (10 min) Students code Floyd's short form and factor $8051$, $3599$, $1517$.
 
-Repo anchors:
+**Homework:** SPOJ FACT0, Check Yourself 1–3.
 
-- practice ladder: [Pollard-Rho ladder](../../../practice/ladders/math/pollard-rho/)
-- practice note: [Factorize](../../../practice/ladders/math/pollard-rho/factorize/)
-- starter template: [pollard-rho-factorize.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/pollard-rho-factorize.cpp)
-- notebook refresher: [Pollard-Rho hot sheet](../../../notebook/pollard-rho-hot-sheet/)
+**90-minute lesson.** The 45 minutes above, then:
 
-## Related Topics
+6. (10 min) The birthday paradox and the $\sqrt{\pi p / 2}$ estimate; why it is a heuristic.
+7. (10 min) The template: replay, random restarts, the gate, sorting.
+8. (10 min) Divisor functions from the factorisation; DIVSUM2.
+9. (15 min) Run the kit; inject mistakes 1, 3 and 4 and see which edge cases fail. Pollard $p - 1$ and Fermat on $3599$ as a closing puzzle.
 
-- [Number Theory Basics](../number-theory-basics/)
-- [Primitive Root](../primitive-root/)
-- [BSGS / Discrete Log](../bsgs-discrete-log/)
+**Homework:** SPOJ DIVSUM2, Luogu P4718; strong students try CF 1033D.
+
+**Board example:** $n = 3599 = 59 \cdot 61$, $x_0 = 2$, $c = 1$: the three rows of the overview, then the rows of Brent's loop.
+
+**Questions to ask:** "Why does the walk modulo 59 exist even though we never compute it?" "Why can a batch delay the gcd without losing the factor?" "What happens when $n$ is prime?"
+
+**Typical mistakes:** Common Mistakes 1 (hangs only on primes), 3 (passes every test below $2^{32}$), 2 (passes until the judge has a fixed-point case), and 4.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Integer factorization](https://cp-algorithms.com/algebra/factorization.html) (trial division, Pollard's $p - 1$, Pollard rho with Floyd and Brent, the batched product, Fermat's method).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., §31.9 "Integer factorization" (Pollard's rho heuristic and its $\sqrt p$ analysis).
+- J. M. Pollard, A Monte Carlo method for factorization, *BIT Numerical Mathematics* 15 (1975) 331–334.
+- R. P. Brent, An improved Monte Carlo factorization algorithm, *BIT Numerical Mathematics* 20 (1980) 176–184 ([PDF](https://maths-people.anu.edu.au/~brent/pd/rpb051i.pdf)).
+- E. Bach, Toward a theory of Pollard's rho method, *Information and Computation* 90 (1991) 139–155.
+- VNOI Wiki: [Phân tích thừa số nguyên tố](https://wiki.vnoi.info/algo/math/integer-factorization) (Floyd and Brent, the method table by size of $n$).
+- [CP-Algorithms Library: Factorize](https://lib.cp-algorithms.com/verify/number_theory/factorize.test.cpp.html) (a verified implementation).
+- OEIS [A066150](https://oeis.org/A066150) (the maximal number of divisors below $10^n$).
+
+**Repo anchors:**
+
+- Template: [pollard-rho-factorize.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/pollard-rho-factorize.cpp) and its stress test `pollard-rho-factorize.test.cpp`
+- [Pollard-Rho ladder](../../../practice/ladders/math/pollard-rho/): [Factorize](../../../practice/ladders/math/pollard-rho/factorize/)
+- [Pollard-Rho hot sheet](../../../notebook/pollard-rho-hot-sheet/), [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Primitive Root](../primitive-root/) (factor $p - 1$ for $p$ up to $10^{18}$), [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/), and [BSGS / Discrete Log](../bsgs-discrete-log/) (Pollard's rho idea for logarithms).

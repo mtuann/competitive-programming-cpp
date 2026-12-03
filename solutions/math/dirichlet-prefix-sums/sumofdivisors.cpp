@@ -2,6 +2,8 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1082
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/dirichlet-prefix-sums/sumofdivisors/
+// Idea: sigma = 1 * id, so sum_{k <= n} sigma(k) = sum_{d <= n} d * floor(n / d); group the equal
+// quotients into O(sqrt(n)) blocks and add q * (l + ... + r) for each block.
 
 #include <cstdint>
 #include <iostream>
@@ -10,17 +12,27 @@ using namespace std;
 
 const long long MOD = 1000000007LL;
 
-long long sum_range_mod(long long l, long long r) {
-    __int128 count = r - l + 1;
-    __int128 total = static_cast<__int128>(l) + r;
-    __int128 twice_sum = count * total;
-    if (twice_sum % 2 == 0) {
-        twice_sum /= 2;
-    } else {
-        count /= 2;
-        twice_sum = count * total;
+// 1 + 2 + ... + n modulo MOD (one factor is halved before the multiplication, so nothing overflows).
+long long sum_1_to_n_mod(long long n) {
+    if (n <= 0) {
+        return 0;
     }
-    return static_cast<long long>(twice_sum % MOD);
+    __int128 a = n;
+    __int128 b = n + 1;
+    if (a % 2 == 0) {
+        a /= 2;
+    } else {
+        b /= 2;
+    }
+    return static_cast<long long>((a % MOD) * (b % MOD) % MOD);
+}
+
+long long sum_range_mod(long long l, long long r) {
+    if (l > r) {
+        return 0;
+    }
+    long long value = sum_1_to_n_mod(r) - sum_1_to_n_mod(l - 1);
+    return (value % MOD + MOD) % MOD;
 }
 
 int main() {
@@ -31,10 +43,10 @@ int main() {
     cin >> n;
 
     long long answer = 0;
-    for (long long l = 1; l <= n; ) {
+    for (long long l = 1; l <= n;) {
         long long q = n / l;
         long long r = n / q;
-        answer = (answer + static_cast<long long>((static_cast<__int128>(q % MOD) * sum_range_mod(l, r)) % MOD)) % MOD;
+        answer = static_cast<long long>((answer + static_cast<__int128>(q % MOD) * sum_range_mod(l, r)) % MOD);
         l = r + 1;
     }
 
