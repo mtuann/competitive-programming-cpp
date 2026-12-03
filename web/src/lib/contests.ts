@@ -43,8 +43,12 @@ export interface ContestRound {
 
 export interface ContestEdition {
 	year: number;
+	/** Set when several editions share a year (ICPC WF 2024: 2024a, 2024b, 2024c). */
+	key?: string;
+	/** The year in the contest's own name, when it differs from the year it was held. */
+	season?: number;
 	label: string;
-	links?: { official?: string; solutions?: string; tests?: string; problemset?: string; standings?: string };
+	links?: { official?: string; solutions?: string; tests?: string; problemset?: string; standings?: string; scoreboard?: string; sketches?: string };
 	rounds: ContestRound[];
 }
 
@@ -100,6 +104,14 @@ export const SERIES: SeriesInfo[] = [
 		name: { en: 'ICPC Asia Pacific Championship', vi: 'ICPC Asia Pacific Championship' },
 		who: { en: 'University teams of three that advanced from the Asia Pacific regionals; a path to the World Finals.', vi: 'Đội ba sinh viên vượt qua các vòng Regional châu Á - Thái Bình Dương; một đường tới World Finals.' },
 		data: bySeries.get('apc'),
+	},
+	{
+		key: 'icpc-wf',
+		page: 'contests/icpc-world-finals',
+		short: 'ICPC WF',
+		name: { en: 'ICPC World Finals', vi: 'ICPC World Finals' },
+		who: { en: 'The world championship of university teams of three, who qualify through regional contests.', vi: 'Giải vô địch thế giới của các đội ba sinh viên, vào chung kết qua các kỳ Regional.' },
+		data: bySeries.get('icpc-wf'),
 	},
 ];
 
