@@ -1,10 +1,11 @@
 // Problem: ORDERSET - Order Statistic Set
 // Judge: SPOJ
 // Source URL: https://www.spoj.com/problems/ORDERSET/
-// Topic: GNU PBDS ordered set, k-th smallest, count smaller than x
-// Idea: keep one ordered_set<int>. Use order_of_key(x) for COUNT queries and
-// find_by_order(k - 1) for one-based k-th queries. Since this is a set,
-// duplicate inserts are ignored naturally.
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pbds-order-statistics/orderset/
+// Topic: GNU PBDS ordered set, k-th smallest, count smaller than x (needs GCC)
+// Idea: keep one ordered_set<int>. order_of_key(x) answers C x; the statement's
+// 1-based K k is the 0-based find_by_order(k - 1), "invalid" when k - 1 >= size.
+// Since this is a set, duplicate inserts and deletes of absent values do nothing.
 
 #include <ext/pb_ds/assoc_container.hpp>
 #include <ext/pb_ds/tree_policy.hpp>

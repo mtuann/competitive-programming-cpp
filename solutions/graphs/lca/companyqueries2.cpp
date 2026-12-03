@@ -2,59 +2,44 @@
 // Judge: CSES
 // URL: https://cses.fi/problemset/task/1688
 // Topic: LCA, binary lifting
-// Idea: store up[k][v] = the 2^k-th ancestor of v. For each query, first lift
-// the deeper node to the same depth, then lift both nodes together from large
-// powers to small powers until they become children of the answer.
+// Idea: employee 1 is the root and the bosses give the parent edges. Build up[k][v] = the 2^k-th boss of v
+// once (O(n log n)); each query lifts the deeper employee to the other's depth, then lifts both together
+// from large jumps to small ones while their jumps differ; the answer is the boss of either (O(log n)).
+// Vertices are 1..n as in the input; the LCA struct is templates/graphs/lca-binary-lifting.cpp unchanged.
 
-#include <algorithm>
 #include <iostream>
 #include <vector>
 
 using namespace std;
 
 struct LCA {
-    int n;
-    int logn;
+    int LOG;
     vector<int> depth;
-    vector<vector<int>> up;
-    vector<vector<int>> children;
+    vector<vector<int>> up;  // up[k][v] = 2^k-th ancestor of v (root if above the root)
 
-    explicit LCA(int n) : n(n), logn(1), depth(n + 1, 0), children(n + 1) {
-        while ((1 << logn) <= n) {
-            ++logn;
-        }
-        up.assign(logn, vector<int>(n + 1, 1));
-    }
-
-    void add_child(int parent, int child) {
-        children[parent].push_back(child);
-    }
-
-    void build(int root) {
-        vector<int> order;
-        order.reserve(n);
-        order.push_back(root);
-
-        up[0][root] = root;
-        for (int k = 1; k < logn; ++k) {
-            up[k][root] = root;
-        }
-
+    LCA(const vector<vector<int>>& adj, int root) {
+        int n = static_cast<int>(adj.size()) - 1;  // vertices 1..n
+        LOG = 1;
+        while ((1 << LOG) <= n) ++LOG;  // 2^(LOG-1) <= n < 2^LOG: every jump length fits
+        depth.assign(n + 1, 0);
+        up.assign(LOG, vector<int>(n + 1, root));
+        vector<int> order = {root};  // BFS order: every parent before its children
         for (int i = 0; i < static_cast<int>(order.size()); ++i) {
             int u = order[i];
-            for (int v : children[u]) {
-                depth[v] = depth[u] + 1;
+            for (int v : adj[u]) {
+                if (v == up[0][u]) continue;  // the parent (the root's parent is itself, never a neighbour)
                 up[0][v] = u;
-                for (int k = 1; k < logn; ++k) {
-                    up[k][v] = up[k - 1][up[k - 1][v]];
-                }
+                depth[v] = depth[u] + 1;
                 order.push_back(v);
             }
         }
+        for (int k = 1; k < LOG; ++k)
+            for (int v = 1; v <= n; ++v)
+                up[k][v] = up[k - 1][up[k - 1][v]];  // 2^k = 2^(k-1) + 2^(k-1)
     }
 
     int lift(int u, int dist) const {
-        for (int k = 0; k < logn; ++k) {
+        for (int k = 0; k < LOG; ++k) {
             if (dist & (1 << k)) {
                 u = up[k][u];
             }
@@ -63,47 +48,40 @@ struct LCA {
     }
 
     int query(int a, int b) const {
-        if (depth[a] < depth[b]) {
-            swap(a, b);
-        }
-
-        a = lift(a, depth[a] - depth[b]);
-        if (a == b) {
-            return a;
-        }
-
-        for (int k = logn - 1; k >= 0; --k) {
-            if (up[k][a] != up[k][b]) {
+        if (depth[a] < depth[b]) swap(a, b);
+        a = lift(a, depth[a] - depth[b]);  // same depth now
+        if (a == b) return a;  // b was an ancestor of a
+        for (int k = LOG - 1; k >= 0; --k) {
+            if (up[k][a] != up[k][b]) {  // still below the LCA: jump both
                 a = up[k][a];
                 b = up[k][b];
             }
         }
+        return up[0][a];  // a and b are children of the LCA
+    }
 
-        return up[0][a];
+    int dist(int a, int b) const {
+        return depth[a] + depth[b] - 2 * depth[query(a, b)];
     }
 };
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n, q;
     cin >> n >> q;
-
-    LCA lca(n);
-    for (int employee = 2; employee <= n; ++employee) {
+    vector<vector<int>> adj(n + 1);
+    for (int v = 2; v <= n; ++v) {
         int boss;
         cin >> boss;
-        lca.add_child(boss, employee);
+        adj[boss].push_back(v);
+        adj[v].push_back(boss);
     }
-
-    lca.build(1);
-
+    LCA t(adj, 1);
     while (q--) {
         int a, b;
         cin >> a >> b;
-        cout << lca.query(a, b) << '\n';
+        cout << t.query(a, b) << '\n';
     }
-
     return 0;
 }

@@ -1,0 +1,599 @@
+---
+title: "Lagrange Interpolation"
+description: "Lagrange interpolation for contests: evaluate a polynomial of degree d at any x from its values at 0, 1, ..., d in O(d) time and O(d) memory with prefix and suffix products and inverse factorials; sums of k-th powers, DP values that are polynomials in a huge parameter, Newton differences, arbitrary points, Faulhaber and Bernoulli."
+level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/math/modular-arithmetic
+  - topics/combinatorics/counting-basics
+related:
+  - topics/math/linear-recurrence
+  - topics/math/berlekamp-massey-kitamasa
+  - topics/math/gaussian-elimination
+  - topics/math/polynomial-fps
+  - topics/math/fft-ntt
+  - topics/math/lucas-theorem
+templates:
+  - templates/math/lagrange-interpolation.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W6 of the content revision plan, written in W5). pageType math. Scope covered: Lagrange's formula with existence and uniqueness proofs over Z_p, the O(d) evaluation at consecutive points 0..d (prefix / suffix products, denominators i!(d-i)!, sign (-1)^(d-i), one modular inverse of d! for all inverse factorials), the stored-point case x <= d (template returns y[x]; prefix / suffix products need no division, so the formula stays correct even without the shortcut, checked by the kit), reduction of x modulo p with a proof through the binomial basis (valid for integer-valued polynomials of degree d < p; ABC 208 F sample 3 has N = 10^18 = 49 mod p), sums of k-th powers (degree k + 1 by the binomial-basis proof), Faulhaber with Bernoulli numbers (Connections), arbitrary points O(d^2) (lagrange_general in the template) and barycentric weights, arithmetic progressions, Newton forward differences, polynomial-valued DP (ABC 208 F solved in full), coefficient recovery and fast interpolation / shift of sampling points as pointers to Polynomial / FPS and FFT / NTT, sum of exponential times polynomial as a pointer. Index convention: values indexed by the point, y[i] = f(i) for i = 0..d (math tables indexed by the value), stated in Assumes and the Template line. Measured (Apple M4, Apple clang 21, -O2): lagrange_consecutive 0.039 / 0.36 / 3.6 / 34 / 316 ms at d = 1e3 / 1e4 / 1e5 / 1e6 / 1e7; lagrange_general 4.3 / 40 / 489 / 3839 ms at d = 1e3 / 3e3 / 1e4 / 3e4; direct sum 605 ms per 1e7 terms at k = 1e6; CF 622F solution 0.10 s and 33.5 MB RSS at n = 1e9, k = 1e6; ABC 208 F solution 0.54 s and 81 MB at d = 2.5e6 + 30. Memory 8 (4d + 6) bytes: 32 000 080 at d = 1e6 + 1, 320 000 048 at d = 1e7 (over 256 MB, lean variant described). Figure plan: overview yes (factor row of term i = 2 with pre / suf brackets, ArrayPointersView), step figures 5 (array-pointers engine on S_2 at x = 6), visualizer yes (LagrangeViz, array-pointers engine, runs lagrange_consecutive's lines with exact integers, opens on y = 0 1 5 14, x = 6), counterexample in prose with numbers (one point too few gives 51). Every printed number is asserted in viz/lagrange-interpolation/lagrange.test.ts; measured times are typed from scratchpad benchmarks. Kits: thesumofthekthpowers (8 edge cases, 4 max shapes), cumulativesum (8 edge cases, 4 max shapes, samples incl. N = 10^18); templates/math/lagrange-interpolation.test.cpp (random polynomials at stored, near, random 63-bit and p-congruent points; sums of powers; C(x, d) at x = p + r against Lucas). Injected bugs: sign (-1)^i caught by edge 4 of thesumofthekthpowers; y[0] = 0^0 caught by edge 1; full product divided by (x - i) caught by every ABC 208 F sample and edge 2; removing the x <= d shortcut passes (explained on the page). VNOJ: no relevant problem in data/vnoj-index.json (no interpolation article indexed). Open questions: CF 622F statement, limits (2 s, 256 MB) and samples checked against the official Codeforces statement 2026-12-02; history dates (Newton 1687/1711, Waring 1779, Euler 1783, Lagrange 1795, Faulhaber 1631, Bernoulli 1713): citations checked 2026-12-02 (Wikipedia, Knuth via Wikipedia, Fraser's 'Newton's interpolation formulas'; 'forward-difference' corrected to 'interpolation by differences', Principia Lemma V uses divided differences); tier of CF 622F (rating 2600) as Easy, because it is the plain motivating problem."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import LagrangeViz from '~/components/viz/lagrange-interpolation/LagrangeViz.svelte';
+import { lagrangeDemo } from '~/components/viz/lagrange-interpolation/lagrange';
+import { figureSteps, overview } from '~/components/viz/lagrange-interpolation/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const F = figureSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+A polynomial of degree $d$ is fixed by its values at $d + 1$ points. When the points are $0, 1, \dots, d$,
+Lagrange's formula gives the value at **any** $x$ in $O(d)$ time: prefix and suffix products for the numerators,
+inverse factorials for the denominators, and a sign. That turns "$1^k + 2^k + \dots + n^k$ for $n = 10^9$" into
+$k + 2$ easy values plus one linear pass, and does the same for any count that is a polynomial in a huge parameter.
+
+## At A Glance
+
+- **Use when:** the answer is a polynomial of known (small enough) degree $d$ in a huge parameter $n$ ("$n \le 10^9$" or "$n \le 10^{18}$", answer modulo a prime): a sum $\sum_{i=1}^{n} i^k$, a sum of a polynomial, a DP or count whose value for fixed other inputs grows like a polynomial in $n$ ("$f(n, m) = f(n - 1, m) + f(n, m - 1)$", "values $1..D$ with $D \le 10^9$"); you can compute $f(0), \dots, f(d)$ directly, and $d$ is up to a few million. Also: "$P(0), \dots, P(N)$ are given, find $P(T)$".
+- **Do not use when:**
+  - $n$ itself is small enough to loop to: compute $f(n)$ directly (plain DP);
+  - the sequence is linear-recursive but not a polynomial ($2^n$, Fibonacci): [Linear Recurrence](../linear-recurrence/) (matrix power) or [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/);
+  - you need all coefficients, or the values at many arbitrary points, for $d \approx 10^5$: fast interpolation and multipoint evaluation in [Polynomial / FPS](../polynomial-fps/);
+  - the modulus $p$ is not a prime larger than $d$: $i!$ has no inverse ([special cases](#special-cases-and-optimisations));
+  - a closed form is short and known ($n(n+1)/2$): write it.
+- **Key idea:** $f(x) = \sum_{i=0}^{d} y_i \prod_{j \ne i} \frac{x - j}{i - j}$; with points $0..d$ the numerator is $\text{pre}_i \cdot \text{suf}_{i+1}$ and the denominator is $i! \, (d - i)! \, (-1)^{d - i}$.
+- **Complexity:** $O(d + \log p)$ time, $O(d)$ memory (three extra arrays of about $d$ cells: 32 MB with the values at $d = 10^6$) per evaluation ([numbers](#how-far-it-scales)).
+- **Template:** [lagrange-interpolation.cpp](#the-template): `lagrange_consecutive(y, x)`, `lagrange_general(xs, ys, x)`. **Convention:** values indexed by the point, `y[i]` $= f(i)$ for $i = 0..d$; prime `MOD` $> d$; any $0 \le x < 2^{63}$, reduced modulo `MOD` inside.
+- **Main trap:** one point too few (degree $k + 1$ needs $k + 2$ values), the sign $(-1)^{d - i}$, and dividing the full product $\prod (x - j)$ by $(x - i)$, which breaks when $x$ is one of the points modulo $p$ ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. prove that $d + 1$ values fix a polynomial of degree $\le d$, and write Lagrange's formula;
+  2. evaluate it in $O(d)$ at consecutive points with prefix / suffix products and inverse factorials;
+  3. bound the degree of a sum or a DP and choose the number of points;
+  4. explain why $x$ may be reduced modulo $p$, and handle $x \le d$;
+  5. (Going Deeper) use arbitrary points, Newton differences, polynomial-valued DP, and know Faulhaber's formula and the fast-interpolation tools.
+
+## Before You Start
+
+- **Modular inverses** ([Modular Arithmetic](../modular-arithmetic/)): modulo a prime $p$, $a^{-1} = a^{p-2}$ for $a \not\equiv 0$, one fast power, $O(\log p)$.
+- **Factorials and inverse factorials** ([Counting Basics](../../combinatorics/counting-basics/)): $n!$ forward, one inverse of $n!$, then $1/(i - 1)! = i \cdot 1/i!$ backwards, all in $O(n)$.
+- **Polynomials:** degree, roots; a nonzero polynomial of degree $\le d$ has at most $d$ roots over a field such as the residues modulo a prime.
+- **Small sums:** $1 + 2 + \dots + n = n(n + 1)/2$ (degree 2), $1^2 + \dots + n^2 = n(n + 1)(2n + 1)/6$ (degree 3).
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $2^{-1}$ modulo $10^9 + 7$?
+2. As a polynomial in $n$, what degree has $1^2 + 2^2 + \dots + n^2$? How many values fix it?
+3. You know $1/d!$ modulo $p$. How do you get $1/(d - 1)!$ without another inverse?
+
+<Hint title="Answers">
+1. $500000004$, because $2 \cdot 500000004 = 10^9 + 8 \equiv 1$ ([Modular Arithmetic](../modular-arithmetic/)).
+2. Degree 3, so 4 values (for example at $n = 0, 1, 2, 3$: $0, 1, 5, 14$).
+3. Multiply by $d$: $1/(d - 1)! = d \cdot 1/d!$ ([Counting Basics](../../combinatorics/counting-basics/)).
+</Hint>
+
+**Key terms**
+
+- **interpolation**: finding (or evaluating) the polynomial that passes through given points $(x_i, y_i)$.
+- **degree**: the highest power with a nonzero coefficient; $d + 1$ values fix a polynomial of degree $\le d$.
+- **Lagrange basis polynomial** $\ell_i(x) = \prod_{j \ne i} \frac{x - j}{i - j}$: $1$ at point $i$, $0$ at every other point.
+- **prefix / suffix product**: $\text{pre}_i = \prod_{j < i} (x - j)$ and $\text{suf}_i = \prod_{j \ge i} (x - j)$; their product skips exactly one factor.
+- **inverse factorial** $1/i! \bmod p$: the denominators of the terms.
+- **forward difference** $\Delta f(n) = f(n + 1) - f(n)$: lowers the degree by one.
+- **stored point**: an $x$ in $0..d$ (modulo $p$), where the answer is simply `y[x]`.
+
+## Motivating Problem: The Sum Of The k-th Powers
+
+> Given $n$ and $k$, print $1^k + 2^k + \dots + n^k$ modulo $10^9 + 7$.
+> Limits: $1 \le n \le 10^9$, $0 \le k \le 10^6$.
+
+This is Codeforces [622F The Sum of the k-th Powers](https://codeforces.com/problemset/problem/622/F).
+
+**Input:** one line `n k`. **Output:** the sum modulo $10^9 + 7$.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 1` | `10` |
+| `4 2` | `30` |
+| `4 3` | `100` |
+| `4 0` | `4` |
+
+By hand: $1^3 + 2^3 + 3^3 + 4^3 = 1 + 8 + 27 + 64 = 100$, which is also $(4 \cdot 5 / 2)^2$. For $k = 0$ every term is $1$, so the sum is $n$. Nobody knows a short formula for $k = 10^6$; the page gets the answer from $10^6 + 2$ values.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$S(n) = 1^k + 2^k + \dots + n^k$, with $S(0) = 0$ (the empty sum). $d$ is the degree of the polynomial we interpolate, $y_i = f(i)$ its values at the points $i = 0, 1, \dots, d$, and $p = 10^9 + 7$.
+
+### Brute Force
+
+Add $i^k$ for $i = 1..n$, one fast power each: $n \log k \approx 2 \cdot 10^{10}$ multiplications at $n = 10^9$, $k = 10^6$. Measured: 0.6 s per $10^7$ terms, so about 60 s for $n = 10^9$ ([table](#how-far-it-scales)).
+
+### The Observation: S Is A Polynomial Of Degree k + 1
+
+$S(n) - S(n - 1) = n^k$ has degree $k$, and summing a polynomial raises its degree by one: $S$ is a polynomial in $n$ of degree $d = k + 1$ ([proof](#claim-3-sums-of-powers-are-polynomials)). So $S$ is completely determined by $d + 1 = k + 2$ values, and $S(0), S(1), \dots, S(k + 1)$ cost only $k + 1$ fast powers.
+
+### From d + 1 Values To f(x): Lagrange's Formula
+
+For points $0, 1, \dots, d$ with values $y_0, \dots, y_d$, the polynomial is
+
+$$
+f(x) = \sum_{i=0}^{d} y_i \, \ell_i(x), \qquad \ell_i(x) = \prod_{j \ne i} \frac{x - j}{i - j}.
+$$
+
+$\ell_i$ is $1$ at $x = i$ and $0$ at every other point, so the sum takes the right value everywhere. Computed as written, each $\ell_i$ costs $O(d)$, $O(d^2)$ in all: far too slow for $d = 10^6$. Two facts make it $O(d)$:
+
+- **Numerator.** $\prod_{j \ne i} (x - j)$ is the product of all factors except one: $\text{pre}_i \cdot \text{suf}_{i+1}$, where $\text{pre}_i = (x - 0) \cdots (x - (i - 1))$ and $\text{suf}_{i+1} = (x - (i + 1)) \cdots (x - d)$. Both tables take one pass each, and **no division** is needed.
+- **Denominator.** $\prod_{j < i} (i - j) = i!$ and $\prod_{j > i} (i - j) = (-1)(-2) \cdots (-(d - i)) = (-1)^{d - i} (d - i)!$.
+
+$$
+f(x) = \sum_{i=0}^{d} (-1)^{d - i} \, y_i \, \frac{\text{pre}_i \cdot \text{suf}_{i+1}}{i! \, (d - i)!}.
+$$
+
+<ArrayPointersView frame={overview('en')} lang="en" />
+
+What to notice: for term $i = 2$ of the worked example ($x = 6$, $d = 3$), the blue factors $6 \cdot 5 = 30$ are $\text{pre}_2$, the purple factor $3$ is $\text{suf}_3$, and the red factor $(x - 2)$ is skipped. The denominator row is $2 \cdot 1 \cdot (-1) = -2 = 2! \cdot 1! \cdot (-1)^1$, so the term is $5 \cdot 90 / (-2) = -225$.
+
+### How Far It Scales
+
+**Time.** Building $y$ for the motivating problem costs $k + 1$ fast powers; the interpolation is three linear passes and one modular inverse (of $d!$). Measured on an Apple M4 laptop, Apple clang 21, `-O2`, one evaluation with `lagrange_general` and with `lagrange_consecutive` (judges are often 1.5–3 times slower):
+
+| $d$ | `general`, $O(d^2)$ | `consecutive`, $O(d)$ |
+| --- | --- | --- |
+| $10^3$ | 4.3 ms | 0.039 ms |
+| $10^4$ | 489 ms | 0.36 ms |
+| $10^5$ | about 50 s (extrapolated) | 3.6 ms |
+| $10^6$ | about 1.4 h (extrapolated) | 34 ms |
+| $10^7$ | — | 316 ms |
+
+The full solution of the motivating problem runs in 0.10 s at $n = 10^9$, $k = 10^6$ (the $10^6$ fast powers take most of it), against about 60 s for the direct sum.
+
+**Memory.** `lagrange_consecutive` allocates `pre` and `suf` ($d + 2$ cells each) and `ifact` ($d + 1$); with the caller's `y` ($d + 1$) that is $4d + 6$ cells of 8 bytes. At $d = k + 1 = 10^6 + 1$: $4\,000\,010$ cells, $32\,000\,080$ bytes (32 MB; measured peak 33.5 MB for the whole program), far below 256 MB. At $d = 10^7$ the same layout needs $320\,000\,048$ bytes, **more than 256 MB**: use the lean layout of [Special Cases](#special-cases-and-optimisations) (4-byte cells, no `suf` array: about 120 MB). No recursion.
+
+**Values.** Every factor is reduced below $p < 2^{30}$ before it is multiplied, so each product is below $2^{60}$ and fits `long long`. $x$ itself may be up to $10^{18}$: it is reduced modulo $p$ first ([why that is allowed](#claim-4-reducing-x-modulo-p)).
+
+## Worked Example, Step By Step
+
+$f(i) = 0^2 + 1^2 + \dots + i^2$ (the motivating problem with $k = 2$), so $d = 3$ and `y = [0, 1, 5, 14]`. Evaluate $f(6)$, which should be $6 \cdot 7 \cdot 13 / 6 = 91$. The figures run the template's lines with exact integers instead of residues (every term is an integer here); the template does the same arithmetic modulo $p$.
+
+<ArrayPointersFrame demo={lagrangeDemo} step={F.pre} lang="en" />
+
+What to notice: one left-to-right pass multiplies the factors $x - i = 6, 5, 4, 3$: `pre = [1, 6, 30, 120, 360]`, and `pre[4]` is the product of all four.
+
+<ArrayPointersFrame demo={lagrangeDemo} step={F.suf} lang="en" />
+
+What to notice: one right-to-left pass gives `suf = [360, 60, 12, 3, 1]`; `suf[4] = 1` is the empty product, and `suf[0] = pre[4]`.
+
+<ArrayPointersFrame demo={lagrangeDemo} step={F.term1} lang="en" />
+
+What to notice: term 1 reads `pre[1] = 6` and `suf[2] = 12` (all factors except $x - 1$) and divides by $1! \cdot 2! = 2$: $1 \cdot 72 / 2 = 36$; $d - i = 2$ is even, so it is added.
+
+<ArrayPointersFrame demo={lagrangeDemo} step={F.term2} lang="en" />
+
+What to notice: term 2 is $5 \cdot 30 \cdot 3 / (2! \cdot 1!) = 225$ with $d - i = 1$ odd, so it is **subtracted**: the running sum drops to $36 - 225 = -189$.
+
+<ArrayPointersFrame demo={lagrangeDemo} step={F.end} lang="en" />
+
+What to notice: $0 + 36 - 225 + 280 = 91$. Term 0 is zero only because $y_0 = 0$; with all signs taken as $+$ the sum would be $541$.
+
+## Guided Exercise
+
+The visualizer runs `lagrange_consecutive` line by line on exact integers and opens on `y = 0 1 5 14`, $x = 6$. Predict before each step.
+
+1. Before stepping, predict `pre[3]` and `suf[1]`.
+2. Which terms are subtracted, and why does term 0 not matter here?
+3. Set $x = 2$ and press Run. How many steps run, and what is returned?
+4. Type `y = 1 3 7`, $x = 3$ (sample 1 of AtCoder ARC 033 D). Predict every term and the answer.
+5. Type `y = 0 1 2 3`, $x = 10$: the data come from $f(x) = x$, a polynomial of degree 1, given with 4 points. Predict the answer, then look at the terms.
+
+<LagrangeViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`pre[3]` $= 6 \cdot 5 \cdot 4 = 120$, `suf[1]` $= 5 \cdot 4 \cdot 3 = 60$.
+</Hint>
+
+<Hint title="Check 2">
+Terms with $d - i$ odd: $i = 2$ and $i = 0$. Term 0 is $-y_0 \cdot \dots$ but $y_0 = 0$, so only term 2 is visibly subtracted.
+</Hint>
+
+<Hint title="Check 3">
+Two steps: $x = 2 \le d$, so the template returns the stored value `y[2]` $= 5$ without building anything.
+</Hint>
+
+<Hint title="Check 4">
+$d = 2$: terms $1 \cdot 1 = 1$, $-3 \cdot 3 = -9$, $7 \cdot 3 = 21$ (each $y_i \cdot \text{pre}_i \cdot \text{suf}_{i+1} / (i!(2 - i)!)$ with its sign), total $13$, which is $x^2 + x + 1$ at $3$.
+</Hint>
+
+<Hint title="Check 5">
+The answer is $10$: extra points never hurt, since a polynomial of degree 1 is also one of degree $\le 3$. The terms $0, 280, -630, 360$ are large and cancel; only too **few** points are wrong ([counterexample](#counterexample-one-point-too-few)).
+</Hint>
+
+## Why It Works
+
+### Claim 1: d + 1 Values Fix The Polynomial
+
+> Over a field (the rationals, or the residues modulo a prime $p$), for distinct points $x_0, \dots, x_d$ and any values $y_0, \dots, y_d$ there is **exactly one** polynomial $f$ of degree $\le d$ with $f(x_i) = y_i$, and it is $f = \sum_i y_i \ell_i$.
+
+Proof. *Existence:* $\ell_i(x) = \prod_{j \ne i} \frac{x - x_j}{x_i - x_j}$ has degree $d$ (the denominators are nonzero because the points are distinct), $\ell_i(x_i) = 1$, and $\ell_i(x_j) = 0$ for $j \ne i$ (one factor vanishes). So $\sum_i y_i \ell_i$ takes the value $y_j$ at $x_j$. *Uniqueness:* if $f$ and $g$ both work, $f - g$ has degree $\le d$ and $d + 1$ roots, so it is the zero polynomial. ∎
+
+### Claim 2: The O(d) Formula
+
+> For $x_j = j$, $\prod_{j \ne i}(x - j) = \text{pre}_i \cdot \text{suf}_{i+1}$ and $\prod_{j \ne i} (i - j) = (-1)^{d - i} \, i! \, (d - i)!$.
+
+Proof. The first product splits into $j < i$ and $j > i$, which are $\text{pre}_i$ and $\text{suf}_{i+1}$ by definition. In the second, $j < i$ gives $i \cdot (i - 1) \cdots 1 = i!$, and $j > i$ gives $(-1)(-2)\cdots(-(d - i))$, which is $d - i$ negative factors: $(-1)^{d - i}(d - i)!$. ∎ The template multiplies by $1/i!$ and $1/(d - i)!$ (one inverse of $d!$, then backwards) and negates when $d - i$ is odd. Modulo $p$, the factorials up to $d!$ are invertible exactly when $p > d$.
+
+**The stored points need no special case.** If $x = m \in \{0..d\}$, every term $i \ne m$ contains the factor $(x - m) = 0$ in $\text{pre}_i$ or $\text{suf}_{i+1}$, and term $m$ is $y_m$ times $\prod_{j \ne m} (m - j) / \prod_{j \ne m}(m - j) = 1$. The template's `if (x <= d) return y[x];` is a shortcut, not a requirement. What breaks at stored points is computing the numerator as a *quotient* ([mistake 1](#common-mistakes)).
+
+### Claim 3: Sums Of Powers Are Polynomials
+
+> $S(n) = \sum_{i=1}^{n} i^k$ is a polynomial in $n$ of degree exactly $k + 1$.
+
+Proof. Use the binomial polynomials $\binom{n}{j} = \frac{n(n-1)\cdots(n-j+1)}{j!}$, of degree $j$. They satisfy $\binom{n}{j+1} - \binom{n-1}{j+1} = \binom{n-1}{j}$ (Pascal's rule). Every polynomial of degree $k$ is a combination $\sum_{j=0}^{k} c_j \binom{n-1}{j}$ (the binomials of degrees $0..k$ form a basis). Write $n^k$ this way with $c_k = k! \ne 0$; then $P(n) = \sum_j c_j \binom{n}{j+1}$ has degree $k + 1$, $P(0) = 0$ and $P(n) - P(n-1) = n^k$. $S$ satisfies the same two conditions, so by induction on $n$, $S(n) = P(n)$ for every $n \ge 0$. ∎ The same argument shows: **summing a polynomial of degree $e$ gives one of degree $e + 1$.** That is how a DP's degree is bounded ([polynomial-valued DP](#polynomial-valued-dp)).
+
+### Claim 4: Reducing x Modulo p
+
+> If $f$ is a polynomial of degree $d < p$ that takes integer values at integers, then $f(n) \bmod p$ depends only on $n \bmod p$, and equals the interpolant of $f(0..d) \bmod p$ evaluated at $n \bmod p$.
+
+Proof. Such an $f$ is $\sum_{j=0}^{d} c_j \binom{n}{j}$ with **integer** $c_j$ (they are the forward differences $\Delta^j f(0)$, see [Newton's form](#newton-forward-differences)). For $j \le d < p$, $\binom{n}{j} = n(n-1)\cdots(n-j+1) \cdot (j!)^{-1}$ modulo $p$ is a polynomial in $n$ over the residues, so it depends only on $n \bmod p$. The interpolant modulo $p$ is the unique polynomial of degree $\le d$ over the residues with those $d + 1$ values (Claim 1), so it is this one. ∎ This is why the template starts with `x %= MOD`, and why $N = 10^{18}$ in AtCoder ABC 208 F is evaluated at $10^{18} \bmod p = 49$, a stored point.
+
+### Counterexample: One Point Too Few
+
+Interpolate the sum of squares with only the 3 values $0, 1, 5$ (degree $k = 2$ instead of $k + 1 = 3$): the quadratic through $(0, 0), (1, 1), (2, 5)$ is $\frac{3}{2}x^2 - \frac{1}{2}x$, and at $x = 6$ it gives $51$, not $91$. The formula does not complain: with too few points it silently returns the value of a **different** polynomial. Extra points are harmless ([Check 5](#guided-exercise)); missing ones are not.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `lagrange-interpolation.test.cpp` against Horner evaluation of 3000 random polynomials (degrees up to 300) at stored points, points just above $d$, random 63-bit points and points congruent to a small value modulo $p$; against direct sums of $k$-th powers for $k \le 25$; and against Lucas' theorem for $\binom{p + r}{d}$.
+
+<CodeFromFile path="templates/math/lagrange-interpolation.cpp" mark="37-38,41,43,46-47,51-53" />
+
+- **Lines 37–38:** reduce $x$ first ([Claim 4](#claim-4-reducing-x-modulo-p)); a stored point returns `y[x]` directly.
+- **Lines 40–43:** `pre[i + 1] = pre[i] · (x − i)` left to right, `suf[i] = suf[i + 1] · (x − i)` right to left. After the shortcut $x > d \ge i$, so every factor is positive and below $p$.
+- **Lines 44–47:** $d!$ forward, one Fermat inverse, then $1/(i - 1)! = i \cdot 1/i!$ backwards ([Counting Basics](../../combinatorics/counting-basics/)).
+- **Lines 51–53:** the term $y_i \cdot \text{pre}_i \cdot \text{suf}_{i+1} \cdot \frac{1}{i!} \cdot \frac{1}{(d-i)!}$, negated when $d - i$ is odd ([Claim 2](#claim-2-the-od-formula)).
+- **Lines 59–74:** `lagrange_general` for arbitrary distinct points, $O(d^2)$ ([arbitrary points](#arbitrary-points-and-barycentric-weights)).
+
+### Full Solution Of The Motivating Problem
+
+The solution copies `power` and `lagrange_consecutive` and builds the values.
+
+<CodeFromFile path="solutions/math/lagrange-interpolation/thesumofthekthpowers.cpp" mark="55-59" />
+
+- **Line 55:** $d = k + 1$, the degree of $S$; the table has $d + 1 = k + 2$ values.
+- **Line 57:** $S(0) = 0$, the empty sum, written explicitly: `power(0, 0)` would give $1$ for $k = 0$ ([mistake 4](#common-mistakes)).
+- **Line 58:** $S(i) = S(i - 1) + i^k$, $k + 1$ fast powers.
+- **Line 59:** $n \le 10^9 < p$; when $n \le k + 1$ the stored value is printed. Time and memory: [How Far It Scales](#how-far-it-scales) (0.10 s, 33.5 MB).
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. Dividing the full product by $(x - i)$.**
+
+```cpp
+long long all = pre[d + 1];                                       // (x - 0)...(x - d)
+long long term = y[i] * all % MOD * power(x - i, MOD - 2) % MOD;   // WRONG when x - i = 0 (mod p)
+```
+
+When $x$ is a stored point modulo $p$, $x - i \equiv 0$, `power(0, p − 2)` returns $0$, and every term becomes 0. Test: `y = 0 1 5 14`, $x = 2$ prints $0$ instead of $5$; in the kit, all three samples of ABC 208 F print 0 (sample 3 has $N = 10^{18} \equiv 49$). Fix: prefix × suffix, never a division by a factor that can be zero.
+
+**2. The sign $(-1)^i$ instead of $(-1)^{d - i}$.**
+
+```cpp
+if (i % 2 == 1) term = (MOD - term) % MOD;   // WRONG: the sign depends on d - i
+```
+
+Test: the worked example has odd $d = 3$, so every sign flips and the result is $-91$. It is right whenever $d$ is even, which is why small tests may pass. In the kit, edge case 4 ($k = 1000$, $d = 1001$) fails.
+
+**3. One point too few.** Interpolating $S$ with $d = k$ instead of $k + 1$ gives a different polynomial: $51$ instead of $91$ in the [counterexample](#counterexample-one-point-too-few). Fix: degree of the summand plus one for every summation; when unsure, add a point (extra points are free).
+
+**4. $0^0$ in the table.** `for (int i = 0; ...) y[i] = y[i - 1] + power(i, k)` style code that sets `y[0] = power(0, k)` makes $S(0) = 1$ for $k = 0$, and every answer is off by one. Test: `1 0` prints $2$ instead of $1$ (kit edge case 1). Fix: $S(0) = 0$ explicitly. (Library Checker's *Sum of Exponential Times Polynomial* defines $0^0 = 1$ on purpose: read the statement.)
+
+**5. Not reducing $x$ before multiplying.** With $x = 10^{18}$, `pre[i] * (x - i)` overflows `long long`. Test: ABC 208 F sample 3 under UBSan. Fix: `x %= MOD` first, which is legal by [Claim 4](#claim-4-reducing-x-modulo-p).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to interpolation.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| The Sum of the k-th Powers (motivating) | add $i^k$ for $i = 1..n$ directly, $O(n \log k)$ | 8 |
+| Cumulative Sum (ABC 208 F, [polynomial-valued DP](#polynomial-valued-dp)) | fill the table $f(n, m)$ by its definition, $O(NM + N \log K)$ | 8 |
+
+<CodeFromFile path="solutions/math/lagrange-interpolation/thesumofthekthpowers.gen.cpp" mark="7-11" />
+
+Small inputs have $n \le 60$ and $k \le 8$, and one seed in three has $n \le k + 1$ (a stored point). Max inputs have four shapes: $n = 10^9$ with $k = 10^6$ and with $k = 0$, $n = k + 2$ (the first point that needs interpolation), and random $n$, $k$.
+
+<CodeFromFile path="solutions/math/lagrange-interpolation/thesumofthekthpowers.brute.cpp" />
+
+The brute force never builds a polynomial or an inverse, so it shares no idea with the solution.
+
+Run it: `bash ../../../scripts/stress.sh thesumofthekthpowers 500` in `solutions/math/lagrange-interpolation` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math solutions/math/lagrange-interpolation --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the sign $(-1)^i$ (mistake 2) failed edge case 4 of the sum of powers; `y[0] = power(0, k)` (mistake 4) failed edge case 1; the full-product division (mistake 1) failed every sample of ABC 208 F and its edge case 2. Removing the `x <= d` shortcut **passed** everything, as [Claim 2](#claim-2-the-od-formula) predicts.
+
+**When an interpolation test fails,** print the table `y[0..d]` next to the brute force's values at $0..d$: if they differ, the bug is in the values (the DP, $0^0$); if they agree, evaluate at $x = d + 1, d + 2$ with both the template and `lagrange_general` on the same table: a difference there is in the sign or the factorials; agreement everywhere but at the real $x$ means a wrong degree (too few points).
+
+**Edge-case checklist for interpolation:**
+
+- $x$ inside $0..d$, $x = d$, $x = d + 1$;
+- $x \ge p$, including $x$ congruent to a stored point modulo $p$;
+- $k = 0$ ($0^0$), $n = 1$;
+- odd and even $d$ (the sign);
+- the largest $d$ (time, memory) and the largest values.
+
+The generators cover all five (edge cases 1–8 of both kits and the max shapes; $x \ge p$ through ABC 208 F's samples and max shape 1).
+
+## Going Deeper
+
+The core above evaluates one polynomial at consecutive points. This layer covers arbitrary points, arithmetic progressions,
+Newton's difference form, DP values that are polynomials (with the second solved problem), recovering coefficients and fast
+interpolation, memory and speed tricks, and the Faulhaber–Bernoulli formula with its history.
+
+## Variants
+
+### Arbitrary Points And Barycentric Weights
+
+For distinct points $x_0, \dots, x_d$ (not consecutive), `lagrange_general` evaluates $\sum_i y_i \prod_{j \ne i} \frac{x - x_j}{x_i - x_j}$ directly: $O(d^2)$ time, $d + 1$ inverses, $O(1)$ extra memory. For **many queries** on the same points, precompute the barycentric weights $w_i = 1 / \prod_{j \ne i}(x_i - x_j)$ once ($O(d^2)$); then each $x$ that is not a point costs $O(d)$: $f(x) = \prod_j (x - x_j) \cdot \sum_i \frac{w_i y_i}{x - x_i}$, with one batch inversion of the $x - x_i$ ([many inverses at once](../modular-arithmetic/#many-inverses-at-once)). Example: points $1, 2, 4$ with values $1, 4, 16$ ($f = x^2$): `lagrange_general` returns $9$ at $x = 3$.
+
+**Pitfall:** the barycentric form divides by $x - x_i$; check whether $x$ is one of the points first.
+
+### Arithmetic Progressions
+
+Points $a, a + h, \dots, a + dh$ ($h$ invertible modulo $p$): substitute $t = (x - a) / h$. Then $g(t) = f(a + th)$ has degree $d$ and values $y_0..y_d$ at $t = 0..d$, so `lagrange_consecutive(y, t)` with $t = (x - a) \cdot h^{-1} \bmod p$. Same $O(d)$ time and memory. Example: values at $x = 1..d + 1$ (a common indexing in statements): $t = x - 1$.
+
+**Pitfall:** $t$ is a residue, not an integer in $0..d$; the stored-point check must use the reduced $t$.
+
+### Newton Forward Differences
+
+Write $f(x) = \sum_{j=0}^{d} \Delta^j f(0) \binom{x}{j}$ (Newton's forward formula): build the difference table ($O(d^2)$ time, $O(d)$ memory if overwritten in place), then evaluate the binomials in $O(d)$. For the worked example `y = [0, 1, 5, 14]`: $\Delta y = [1, 4, 9]$, $\Delta^2 y = [3, 5]$, $\Delta^3 y = [2]$, so $f(6) = 0 + 1 \cdot 6 + 3 \cdot 15 + 2 \cdot 20 = 91$. Advantages: the $d$-th difference is constant for degree $d$ (a quick degree test on a brute force's output), adding one more point costs $O(d)$, and over the integers the coefficients stay integers ([Claim 4](#claim-4-reducing-x-modulo-p) uses exactly this).
+
+**Pitfall:** $O(d^2)$ for the table, so this is for $d$ up to a few thousand; use the Lagrange form beyond.
+
+### Polynomial-Valued DP
+
+Many counts are polynomials in one huge parameter when the others are fixed. Bound the degree with "each summation adds one" ([Claim 3](#claim-3-sums-of-powers-are-polynomials)), compute the DP for the first $d + 1$ values of the parameter, and interpolate. AtCoder ABC 208 F *Cumulative Sum*: $f(n, 0) = n^K$ and $f(n, m) = f(n - 1, m) + f(n, m - 1)$ make $f(\cdot, m)$ the $m$-th repeated prefix sum of $n^K$, a polynomial of degree $K + m$. With $N \le 10^{18}$, $M \le 30$, $K \le 2.5 \cdot 10^6$:
+
+<CodeFromFile path="solutions/math/lagrange-interpolation/cumulativesum.cpp" mark="56-62" />
+
+$M$ prefix-sum passes over one row of $d + 1 = K + M + 1$ values ($7.5 \cdot 10^7$ additions) and one interpolation at $N \bmod p$: measured 0.54 s, memory $8(4d + 6) = 80\,001\,008$ bytes at $d = 2\,500\,030$ (81 MB peak; the limit is 1024 MB). Codeforces 995F *Cowmpany Cowmpensation* is the same idea on a tree: the number of salary assignments with values up to $D \le 10^9$ is a polynomial of degree $n$ in $D$.
+
+**Pitfall:** the degree is a property of the **parameter**, with the others fixed; check it by computing $d + 2$ values with a brute force and verifying that interpolation from the first $d + 1$ predicts the last.
+
+### Coefficients, Fast Interpolation, Shifted Samples
+
+- **All coefficients** of $f$ from $d + 1$ values: multiply out $\prod_j (x - x_j)$ once and divide by each $(x - x_i)$ synthetically, $O(d^2)$; or Gaussian elimination on the Vandermonde system, $O(d^3)$ ([Gaussian Elimination](../gaussian-elimination/)).
+- **Fast interpolation and multipoint evaluation** in $O(d \log^2 d)$ with a subproduct tree: Library Checker *Polynomial Interpolation* ($N \le 2^{17}$), in [Polynomial / FPS](../polynomial-fps/).
+- **Shift of sampling points:** $f(c), \dots, f(c + m - 1)$ from $f(0..d)$ is one convolution of $y_i / (i!(d-i)!)$ with $1/(c + t)$ ([FFT / NTT](../fft-ntt/)), $O((d + m) \log)$.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| values at $0..d$, one or a few $x$ | `lagrange_consecutive` (the template) |
+| values at $1..d+1$ or another progression | substitute $t = (x - a)/h$ ([progressions](#arithmetic-progressions)) |
+| arbitrary distinct points, $d \le$ a few thousand | `lagrange_general`; barycentric weights for many queries |
+| $d \le$ a few thousand, need a degree check or exact integers | [Newton differences](#newton-forward-differences) |
+| a DP in a huge parameter | bound the degree, DP on $0..d$, interpolate ([polynomial-valued DP](#polynomial-valued-dp)) |
+| all coefficients or many points, $d \approx 10^5$ | fast interpolation ([Polynomial / FPS](../polynomial-fps/)) |
+
+## Special Cases And Optimisations
+
+- **Memory at $d = 10^7$.** Library Checker *Sum of Exponential Times Polynomial* allows $d \le 10^7$ (modulo $998244353$): four 8-byte arrays need 320 MB. Store residues as 4-byte `int` (they are below $2^{30}$), keep only `y`, `pre` and `ifact`, and run the term loop from $i = d$ down to $0$ while multiplying a running suffix product: three arrays of $d + 1$ ints, $120\,000\,012$ bytes (about 120 MB, under 256 MB).
+- **The values of $i^k$ in $O(d)$.** $i \mapsto i^k$ is completely multiplicative: a linear sieve computes $p^k$ by fast power only for primes $p$ and $i^k = (i/p)^k \cdot p^k$ otherwise. Up to $10^6$ there are $78\,498$ primes, so 13 times fewer fast powers.
+- **Many evaluations of the same table.** The inverse factorials do not depend on $x$; compute them once and pass them in. Each further $x$ costs two linear passes.
+- **$p \le d$.** Some $i!$ is $0$ modulo $p$ and the denominators are not invertible (for example $p = 7$ and $d = 7$). Use [Lucas' theorem](../lucas-theorem/) style digit arguments, Newton's form over the integers, or a different modulus if the problem allows.
+- **$x$ negative or a fraction.** Reduce to a residue in $[0, p)$ first (`((x % p) + p) % p`, or multiply by an inverse); Claim 4 still applies.
+- **Exact values, no modulus.** The values of an integer-valued polynomial may need fractions in the Lagrange form; use Newton's form (integer coefficients) with `__int128` or big integers.
+
+## Connections And History
+
+- **Faulhaber's formula and Bernoulli numbers.** $S_k(n) = \frac{1}{k + 1} \sum_{j=0}^{k} \binom{k + 1}{j} B_j^{+} n^{k + 1 - j}$ with $B_0 = 1$, $B_1^{+} = \frac{1}{2}$, $B_2 = \frac{1}{6}$, $B_3 = 0$, $B_4 = -\frac{1}{30}$, $B_5 = 0$, $B_6 = \frac{1}{42}$. For $k = 2$: $\frac{n^3}{3} + \frac{n^2}{2} + \frac{n}{6}$, at $n = 6$ again $91$. Computing $B_0..B_k$ takes $O(k^2)$ with their recurrence, or $O(k \log k)$ as the series $x / (e^x - 1)$ with [Polynomial / FPS](../polynomial-fps/); for **one** $n$, Lagrange's $O(k)$ is simpler and faster. The coefficients are worth knowing when many $n$ or symbolic sums are needed.
+- **Linear recurrences.** A polynomial of degree $d$ satisfies the linear recurrence with characteristic polynomial $(t - 1)^{d+1}$, so [Linear Recurrence](../linear-recurrence/) (state $(S, i^k, \dots, 1)$ for small $k$) or [Berlekamp–Massey](../berlekamp-massey-kitamasa/) would also work, at $O(k^3 \log n)$ or $O(k^2)$; interpolation is the direct $O(k)$ route when the sequence is known to be polynomial.
+- **Linear algebra.** Interpolation solves a Vandermonde system; Lagrange's formula is its explicit inverse ([Gaussian Elimination](../gaussian-elimination/) does it in $O(d^3)$).
+- **Binomials and Lucas.** The binomial basis of [Claim 3](#claim-3-sums-of-powers-are-polynomials) is the one of [Counting Basics](../../combinatorics/counting-basics/); the template test checks $\binom{p + r}{d}$ against [Lucas' theorem](../lucas-theorem/).
+- **FFT.** Fast polynomial multiplication is evaluation at roots of unity, a pointwise product and interpolation back ([FFT / NTT](../fft-ntt/)); the inverse transform is Lagrange interpolation at those special points.
+- **History.** Newton gave interpolation by differences (the *Principia*, 1687, Book III, Lemma V, and the *Methodus Differentialis*, printed 1711); Edward Waring published the "Lagrange" formula in 1779 (Philosophical Transactions 69), it follows from a formula of Euler of 1783, and Lagrange published it in 1795. Johann Faulhaber knew the power sums up to $k = 17$ (*Academia Algebrae*, 1631); Jacob Bernoulli's *Ars Conjectandi* (1713) introduced the numbers that give them for all $k$.
+
+## Check Yourself
+
+1. Values $f(0), f(1), f(2) = 2, 3, 6$. Compute $f(5)$ with Lagrange's formula, then with Newton's differences.
+
+<Hint title="Answer">
+Lagrange ($d = 2$, $x = 5$): $\text{pre} = [1, 5, 20, 60]$, $\text{suf} = [60, 12, 3, 1]$; terms $2 \cdot 12 / 2 = 12$, $-3 \cdot 5 \cdot 3 = -45$, $6 \cdot 20 / 2 = 60$: $27$. Newton: $\Delta = [1, 3]$, $\Delta^2 = [2]$: $2 + 1 \cdot 5 + 2 \cdot 10 = 27$ ($f = x^2 + 2$).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+for (int i = 0; i <= d; ++i) {
+    long long term = y[i] * pre[i] % MOD * suf[i] % MOD;
+    term = term * ifact[i] % MOD * ifact[d - i] % MOD;
+    if ((d - i) % 2 == 1) term = (MOD - term) % MOD;
+    res = (res + term) % MOD;
+}
+```
+
+<Hint title="Answer">
+`suf[i]` includes the factor $(x - i)$; it must be `suf[i + 1]`. Test: `y = 0 1 5 14`, $x = 6$: term $i$ is multiplied by $6 - i$, so the result is $0 \cdot 6 + 36 \cdot 5 - 225 \cdot 4 + 280 \cdot 3 = 120$ instead of $91$.
+</Hint>
+
+3. A problem asks for the answer modulo $10^6 + 3$ (a prime) with $d = 2 \cdot 10^6$. Is the template still valid?
+
+<Hint title="Answer">
+No: $p \le d$, so $p!$ and every larger factorial is $0$ modulo $p$ and `ifact` is garbage. Claim 1 still holds over the residues, but only $p$ distinct points exist; see [special cases](#special-cases-and-optimisations).
+</Hint>
+
+4. How many points do you need for $\sum_{i=1}^{n} i^2 (i + 1)$? And for $\sum_{a=1}^{n} \sum_{b=1}^{a} b^3$?
+
+<Hint title="Answer">
+The summand has degree 3, the sum degree 4: 5 points. The double sum: $b^3$ (degree 3) summed twice: degree 5, 6 points.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "interpolation" or name the better tool.
+
+   - (a) $\sum_{i=1}^{n} i^{k}$ for $n \le 10^9$, $k \le 10^6$, modulo $10^9 + 7$.
+   - (b) $f(n) = f(n - 1) + 2 f(n - 2)$, $n \le 10^{18}$.
+   - (c) Count colourings of a path of 50 vertices with $D \le 10^9$ colours where adjacent vertices differ, plus extra constraints that make the DP depend on $D$ only through counts of colour choices.
+   - (d) Given $2 \cdot 10^5$ arbitrary points, print all coefficients of the interpolating polynomial modulo $998244353$.
+   - (e) $\sum_{i=1}^{n} 2^i$ for $n \le 10^{18}$.
+
+<Hint title="Answer">
+(a) interpolation, $k + 2$ values (the motivating problem). (b) a trap: $2^n$-like growth, not a polynomial: [Linear Recurrence](../linear-recurrence/). (c) interpolation: the count is a polynomial of degree at most 50 in $D$ ([polynomial-valued DP](#polynomial-valued-dp)). (d) a trap for $O(d^2)$: fast interpolation in [Polynomial / FPS](../polynomial-fps/). (e) a trap: a geometric series, $2^{n+1} - 2$ by [fast exponentiation](../modular-arithmetic/).
+</Hint>
+
+6. (Going Deeper) A DP gives the answer for $D = 0, 1, \dots, 60$, and you believe it is a polynomial in $D$ of degree at most 50. How do you test the belief before trusting it at $D = 10^9$?
+
+<Hint title="Answer">
+Interpolate from $D = 0..50$ and compare the prediction with the computed values at $D = 51..60$; or check that the 51st forward differences are constant ([Newton differences](#newton-forward-differences)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '622F - The Sum of the k-th Powers', url: 'https://codeforces.com/problemset/problem/622/F', rating: 2600, note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ARC 033 D - A Polynomial I Have Never Seen', url: 'https://atcoder.jp/contests/arc033/tasks/arc033_4', note: 'the template as is: P(0..N) given, N ≤ 1e5, print P(T) for T ≤ 1e9 (The Template)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC 208 F - Cumulative Sum', url: 'https://atcoder.jp/contests/abc208/tasks/abc208_f', note: 'solved in full in Polynomial-Valued DP: degree K + M, N up to 1e18 reduced modulo p (Claim 4)' },
+		{ judge: 'Library Checker', name: 'Sum of Exponential Times Polynomial', url: 'https://judge.yosupo.jp/problem/sum_of_exponential_times_polynomial', note: 'sum of r^i i^d, d ≤ 1e7, n ≤ 1e18: lean memory (Special Cases), 0^0 = 1 by definition' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '995F - Cowmpany Cowmpensation', url: 'https://codeforces.com/problemset/problem/995/F', rating: 2700, note: 'tree DP that is a polynomial of degree n in D (Polynomial-Valued DP)' },
+		{ judge: 'Library Checker', name: 'Shift of Sampling Points of Polynomial', url: 'https://judge.yosupo.jp/problem/shift_of_sampling_points_of_polynomial', note: 'f(c..c+M-1) from f(0..N-1), N, M ≤ 2^19: the Lagrange terms as one convolution (Coefficients, Fast Interpolation)' },
+	]}
+/>
+
+For *Sum of Exponential Times Polynomial*:
+
+<Hint n={1}>
+For $r = 1$ it is the motivating problem with $0^0 = 1$. For $r \ne 1$, $\sum_{i<n} r^i i^d$ is not a polynomial in $n$; what is?
+</Hint>
+
+<Hint n={2}>
+It has the form $c + r^n g(n)$ with $g$ a polynomial of degree $\le d$. Compute $g(0..d)$ from the prefix sums up to the unknown constant $c$, which is fixed because the $(d + 1)$-th difference of $g$ is zero; then interpolate $g$ at $n$ with the lean memory layout.
+</Hint>
+
+For *Cowmpany Cowmpensation*:
+
+<Hint n={1}>
+Let $f_v(x)$ be the number of assignments in the subtree of $v$ with salaries $\le x$. How does $f_v$ come from the children's $f$, and what is its degree?
+</Hint>
+
+<Hint n={2}>
+$g_v(x) = \prod_{c} f_c(x)$ for the salary of $v$ equal to $x$, and $f_v(x) = \sum_{t \le x} g_v(t)$: degree (subtree size). Compute $f_{\text{root}}(0..n)$ by DP on $x = 0..n$ ($O(n^2)$), then interpolate at $D$.
+</Hint>
+
+For *Shift of Sampling Points*:
+
+<Hint n={1}>
+Write $f(c + t)$ with the [O(d) formula](#from-d--1-values-to-fx-lagranges-formula): which part depends on $i$ only, which on $c + t - i$ only?
+</Hint>
+
+<Hint n={2}>
+$\text{pre} \cdot \text{suf}$ is $\prod_j (c + t - j)$ divided by $(c + t - i)$; with $a_i = y_i (-1)^{N-1-i} / (i!(N-1-i)!)$ the sum is a convolution of $a$ with $1/(c + t - i)$ (careful when $c + t$ is a stored point). One NTT.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Lagrange interpolation: contest checklist">
+
+**Key takeaways:**
+
+- $d + 1$ values fix a polynomial of degree $\le d$ ([Claim 1](#claim-1-d--1-values-fix-the-polynomial)).
+- Points $0..d$: term $i = (-1)^{d-i} y_i \cdot \text{pre}_i \cdot \text{suf}_{i+1} / (i!(d-i)!)$, $O(d)$ time and memory ([formula](#from-d--1-values-to-fx-lagranges-formula)).
+- Summing raises the degree by one: $\sum i^k$ needs $k + 2$ values ([Claim 3](#claim-3-sums-of-powers-are-polynomials)).
+- $x$ may be reduced modulo $p$ when $p > d$ ([Claim 4](#claim-4-reducing-x-modulo-p)).
+
+**Recognition cues:** a huge parameter ($10^9$, $10^{18}$), an answer modulo a prime, a sum or DP whose values for small parameters are easy.
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 0; i <= d; ++i) pre[i + 1] = pre[i] * (x - i) % MOD;
+for (int i = d; i >= 0; --i) suf[i] = suf[i + 1] * (x - i) % MOD;
+term = y[i] * pre[i] % MOD * suf[i + 1] % MOD * ifact[i] % MOD * ifact[d - i] % MOD;
+if ((d - i) % 2 == 1) term = (MOD - term) % MOD;
+```
+
+**Before submitting:**
+
+- number of points = degree + 1 ([mistake 3](#common-mistakes));
+- sign by $d - i$, no division by $x - i$ ([mistakes 1, 2](#common-mistakes));
+- $S(0) = 0$, reduce $x$ first ([mistakes 4, 5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $d = 10^6$ ↔ 34 ms, 32 MB; $d = 10^7$ ↔ 0.3 s but 320 MB unless the lean layout is used.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) $\sum i$, $\sum i^2$, $\sum i^3$ on the board: degrees 2, 3, 4. Ask: "what about $k = 10^6$?"
+2. (10 min) Two points fix a line, three a parabola; the basis polynomials $\ell_i$ and Claim 1.
+3. (10 min) The overview figure: one factor skipped, pre × suf; denominators $i!(d-i)!$ and the sign.
+4. (10 min) The visualizer on `0 1 5 14`, $x = 6$: students predict each term before stepping.
+5. (10 min) The full solution; inject mistake 2 and watch edge case 4 fail.
+
+**Homework:** CF 622F, ARC 033 D.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Claim 3 with the binomial basis; the counterexample with one point too few.
+7. (10 min) Claim 4: why $x = 10^{18}$ may be reduced, and $10^{18} \bmod p = 49$.
+8. (15 min) ABC 208 F as a polynomial-valued DP: degree $K + M$.
+9. (10 min) Newton's differences on the board, as a degree check.
+
+**Homework:** ABC 208 F, Sum of Exponential Times Polynomial.
+
+**Board example:** `y = [0, 1, 5, 14]`, $x = 6$: pre $[1, 6, 30, 120, 360]$, suf $[360, 60, 12, 3, 1]$, terms $0, 36, -225, 280$, sum $91$.
+
+**Questions to ask:** "Why is no division by $x - i$ needed?" "What changes if the points are $1..d+1$?" "Why may $n = 10^{18}$ be replaced by $n \bmod p$?"
+
+**Typical mistakes:** Common Mistakes 3 (too few points, most frequent), 2 (sign), 1 (division by a zero factor), 4 ($0^0$), 5 (overflow of $x$).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- R. L. Graham, D. E. Knuth, O. Patashnik, *Concrete Mathematics*, 2nd ed., §2.5 (sums of powers), §5.3 and §6.5 (Newton series, Bernoulli numbers).
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, §4.6.4 (evaluation and interpolation of polynomials).
+- [Wikipedia: Lagrange polynomial](https://en.wikipedia.org/wiki/Lagrange_polynomial) (formula, barycentric form, history of Waring, Euler and Lagrange).
+- [AtCoder ABC 208 F](https://atcoder.jp/contests/abc208/tasks/abc208_f) and [ARC 033 D](https://atcoder.jp/contests/arc033/tasks/arc033_4) (statements and limits read); [Library Checker problem repository](https://github.com/yosupo06/library-checker-problems) (statements and limits of the Library Checker problems).
+
+**Repo anchors:**
+
+- Template: [lagrange-interpolation.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/lagrange-interpolation.cpp) and its test `lagrange-interpolation.test.cpp`
+- [The Sum of the k-th Powers note](../../../practice/ladders/math/lagrange-interpolation/thesumofthekthpowers/), [Cumulative Sum note](../../../practice/ladders/math/lagrange-interpolation/cumulativesum/), [Lagrange ladder](../../../practice/ladders/math/lagrange-interpolation/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Linear Recurrence](../linear-recurrence/) for sequences that are linear-recursive but not polynomial, then [FFT / NTT](../fft-ntt/) and [Polynomial / FPS](../polynomial-fps/) for fast interpolation.

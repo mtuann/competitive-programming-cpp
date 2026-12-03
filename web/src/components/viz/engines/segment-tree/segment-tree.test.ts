@@ -7,12 +7,14 @@ import { BUILD_CODE, BUILD_LINES, buildDemo } from './demos/build';
 import { DESCENT_LINES, bruteFirstAtLeast, descentDemo } from './demos/descent';
 import { ITER_QUERY_LINES, ITER_SET_LINES, iterQueryDemo, updateDemo } from './demos/iterative';
 import { LAZY_CODE, LAZY_LINES, bruteLazy, lazyDemo, parseOps, type LazyInput, type LazyOp } from './demos/lazy';
+import { SET_LINES, setDemo } from './demos/point';
 import { MIN_QUERY_CODE, MIN_QUERY_LINES, SUM_QUERY_CODE, SUM_QUERY_LINES, minQueryDemo, sumQueryDemo, type RangeInput } from './demos/query';
 import { stDemos } from './demos';
-import { buildValues, bruteFold, layoutShape, shapeOf, type StFrame, type StShape } from './types';
+import { buildValues, bruteFold, intervalText, layoutShape, shapeOf, type StFrame, type StShape } from './types';
 
 const last = <I,>(demo: EngineDemo<I, StFrame>, input: I) => stepsOf(demo, input, 'en').at(-1)!.state;
 
+/** Random array with a 0-based half-open [l, r) (iterative demo); add 1 to l for the 1-based inclusive [l + 1, r]. */
 function randomRangeInput(rnd: () => number, minN = 2): RangeInput {
 	const n = minN + Math.floor(rnd() * (17 - minN));
 	const a = Array.from({ length: n }, () => Math.floor(rnd() * 41) - 20);
@@ -20,6 +22,7 @@ function randomRangeInput(rnd: () => number, minN = 2): RangeInput {
 	const r = l + 1 + Math.floor(rnd() * (n - l));
 	return { a, l, r };
 }
+const to1 = ({ a, l, r }: RangeInput): RangeInput => ({ a, l: l + 1, r });
 
 /** Canonical decomposition: ≤ 2 used nodes per level, pairwise disjoint, union exactly [l, r). */
 function checkDecomposition(shape: StShape, used: number[], l: number, r: number) {
@@ -38,7 +41,17 @@ function checkDecomposition(shape: StShape, used: number[], l: number, r: number
 }
 
 describe('segment-tree shape and layout', () => {
-	it('recursive shape follows the half-open split of the templates', () => {
+	it('1-based closed shape of the templates: [1, 5] splits into [1, 3] and [4, 5]', () => {
+		const s = shapeOf(5, 'recursive', 'closed', 1);
+		expect(s.base).toBe(1);
+		expect(intervalText(s.byId.get(1)!, 'closed', 1)).toBe('[1,5]');
+		expect(intervalText(s.byId.get(2)!, 'closed', 1)).toBe('[1,3]');
+		expect(intervalText(s.byId.get(3)!, 'closed', 1)).toBe('[4,5]');
+		expect(intervalText(s.byId.get(4)!, 'closed', 1)).toBe('[1,2]');
+		// a leaf shows its 1-based index
+		expect(intervalText(s.nodes.find((x) => x.leaf && x.l === 0)!, 'closed', 1)).toBe('1');
+	});
+	it('recursive shape follows the half-open split', () => {
 		const s = shapeOf(5, 'recursive');
 		expect(s.byId.get(2)).toMatchObject({ l: 0, r: 1 });
 		expect(s.byId.get(3)).toMatchObject({ l: 2, r: 4 });
@@ -89,16 +102,17 @@ describe('segment-tree demos: contract', () => {
 
 describe('segment-tree demos: code panels come from the templates', () => {
 	it('every line needle is found', () => {
-		const tables: Record<string, number>[] = [BUILD_LINES, SUM_QUERY_LINES, MIN_QUERY_LINES, DESCENT_LINES, LAZY_LINES, ITER_SET_LINES, ITER_QUERY_LINES];
+		const tables: Record<string, number>[] = [BUILD_LINES, SET_LINES, SUM_QUERY_LINES, MIN_QUERY_LINES, DESCENT_LINES, LAZY_LINES, ITER_SET_LINES, ITER_QUERY_LINES];
 		for (const t of tables) for (const [k, v] of Object.entries(t)) expect(v, k).toBeGreaterThan(0);
 	});
 	it('panels are the template functions', () => {
-		expect(BUILD_CODE).toContain('void build(int v, int lx, int rx');
-		expect(BUILD_CODE).toContain('void pull(int v)');
+		expect(BUILD_CODE.startsWith('void build(int v, int tl, int tr')).toBe(true);
+		expect(setDemo.code.startsWith('void update(int v, int tl, int tr, int pos')).toBe(true);
 		expect(lineOf(SUM_QUERY_CODE, 'push(v')).toBe(0);
-		expect(SUM_QUERY_CODE).toContain('return range_sum(v * 2, lx, mx, l, r) + range_sum(v * 2 + 1, mx, rx, l, r);');
-		expect(MIN_QUERY_CODE).toContain('return min(range_min(v * 2, lx, mx, l, r), range_min(v * 2 + 1, mx, rx, l, r));');
-		expect(LAZY_CODE).toContain('void push(int v, int lx, int rx)');
+		expect(SUM_QUERY_CODE).toContain('return query(2 * v, tl, tm, l, r) + query(2 * v + 1, tm + 1, tr, l, r);');
+		expect(MIN_QUERY_CODE).toContain('return min(query_min(2 * v, tl, tm, l, r), query_min(2 * v + 1, tm + 1, tr, l, r));');
+		expect(descentDemo.code.startsWith('int first_at_least(int v, int tl, int tr')).toBe(true);
+		expect(LAZY_CODE).toContain('void push(int v, int tl, int tr)');
 		expect(LAZY_CODE.trim().endsWith('}')).toBe(true);
 		expect(updateDemo.code.startsWith('void set_value')).toBe(true);
 		expect(iterQueryDemo.code.startsWith('long long query(int l, int r) const')).toBe(true);
@@ -111,8 +125,8 @@ describe('segment-tree demos: answers vs brute force', () => {
 		for (let k = 0; k < 40; k += 1) {
 			const { a } = randomRangeInput(rnd);
 			const f = last(buildDemo, a);
-			const shape = shapeOf(a.length, 'recursive');
-			for (const x of shape.nodes) expect(f.values[x.id]).toBe(bruteFold('sum', a, x.l, x.r + 1));
+			for (const x of f.shape.nodes) expect(f.values[x.id]).toBe(bruteFold('sum', a, x.l, x.r + 1));
+			expect(f.shape.base).toBe(1);
 		}
 	});
 	it('range sum and range min: answer and canonical decomposition', () => {
@@ -123,7 +137,7 @@ describe('segment-tree demos: answers vs brute force', () => {
 				[sumQueryDemo, 'sum'],
 				[minQueryDemo, 'min'],
 			] as const) {
-				const f = last(demo, input);
+				const f = last(demo, to1(input));
 				expect(f.result!.answer).toBe(bruteFold(op, input.a, input.l, input.r));
 				checkDecomposition(f.shape, f.result!.used as number[], input.l, input.r);
 			}
@@ -151,13 +165,30 @@ describe('segment-tree demos: answers vs brute force', () => {
 			expect(f.result!.array).toEqual(b);
 		}
 	});
+	it('recursive point update: tree equals a rebuild of the updated array', () => {
+		const rnd = seeded(7);
+		for (let k = 0; k < 60; k += 1) {
+			const { a } = randomRangeInput(rnd);
+			const updates = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => [1 + Math.floor(rnd() * a.length), Math.floor(rnd() * 199) - 99] as [number, number]);
+			const f = last(setDemo, { a, updates });
+			const b = [...a];
+			for (const [p, v] of updates) b[p - 1] = v;
+			const want = buildValues(f.shape, 'sum', b);
+			for (const x of f.shape.nodes) expect(f.values[x.id]).toBe(want[x.id]);
+			expect(f.result!.array).toEqual(b);
+		}
+	});
 	it('descent: first index ≥ l with a[i] ≥ x', () => {
 		const rnd = seeded(5);
 		for (let k = 0; k < 150; k += 1) {
 			const { a } = randomRangeInput(rnd);
 			const x = Math.floor(rnd() * 45) - 22;
-			const l = Math.floor(rnd() * a.length);
-			expect(last(descentDemo, { a, x, l }).result!.answer).toBe(bruteFirstAtLeast(a, x, l));
+			const l = 1 + Math.floor(rnd() * a.length);
+			const want = bruteFirstAtLeast(a, x, l);
+			let direct = -1;
+			for (let i = l; i <= a.length; i += 1) if (a[i - 1] >= x) { direct = i; break; }
+			expect(want).toBe(direct);
+			expect(last(descentDemo, { a, x, l }).result!.answer).toBe(want);
 		}
 	});
 	it('lazy range add + range sum', () => {
@@ -165,8 +196,8 @@ describe('segment-tree demos: answers vs brute force', () => {
 		for (let k = 0; k < 120; k += 1) {
 			const { a } = randomRangeInput(rnd);
 			const ops: LazyOp[] = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => {
-				const l = Math.floor(rnd() * a.length);
-				const r = l + 1 + Math.floor(rnd() * (a.length - l));
+				const l = 1 + Math.floor(rnd() * a.length);
+				const r = l + Math.floor(rnd() * (a.length - l + 1));
 				return rnd() < 0.5 ? { kind: 'add', l, r, x: Math.floor(rnd() * 19) - 9 } : { kind: 'sum', l, r };
 			});
 			const input: LazyInput = { a, ops };
@@ -183,19 +214,28 @@ describe('segment-tree demos: answers vs brute force', () => {
 describe('segment-tree demos: parse errors (both languages)', () => {
 	it('build', () => checkErrors(expect, buildDemo, [{ a: '' }, { a: '1' }, { a: '1 x' }, { a: '1.5 2' }, { a: '100 1' }, { a: Array(17).fill(1).join(' ') }]));
 	it('range queries', () => {
-		for (const demo of [sumQueryDemo, minQueryDemo, iterQueryDemo])
+		for (const demo of [sumQueryDemo, minQueryDemo])
 			checkErrors(expect, demo as EngineDemo<unknown, StFrame>, [
-				{ a: '1 2 3', l: '2', r: '2' },
-				{ a: '1 2 3', l: '0', r: '4' },
-				{ a: '1 2 3', l: '-1', r: '2' },
+				{ a: '1 2 3', l: '3', r: '2' },
+				{ a: '1 2 3', l: '0', r: '2' },
+				{ a: '1 2 3', l: '1', r: '4' },
 				{ a: '1 2 3', l: 'a', r: '2' },
-				{ a: '', l: '0', r: '1' },
+				{ a: '', l: '1', r: '1' },
 			]);
+		checkErrors(expect, iterQueryDemo as EngineDemo<unknown, StFrame>, [
+			{ a: '1 2 3', l: '2', r: '2' },
+			{ a: '1 2 3', l: '0', r: '4' },
+			{ a: '1 2 3', l: '-1', r: '2' },
+			{ a: '1 2 3', l: 'a', r: '2' },
+			{ a: '', l: '0', r: '1' },
+		]);
 	});
 	it('update', () => checkErrors(expect, updateDemo, [{ a: '1 2 3', u: '3 1' }, { a: '1 2 3', u: '0' }, { a: '1 2 3', u: '0 1; 1 1; 2 1; 0 2' }, { a: '1 2 3', u: '0 100' }, { a: '1 2 3', u: '' }]));
-	it('descent', () => checkErrors(expect, descentDemo, [{ a: '1 2 3', x: '200', l: '0' }, { a: '1 2 3', x: '1', l: '3' }, { a: '1 2 3', x: 'q', l: '0' }]));
+	it('set', () => checkErrors(expect, setDemo, [{ a: '1 2 3', u: '0 1' }, { a: '1 2 3', u: '4 1' }, { a: '1 2 3', u: '1' }, { a: '1 2 3', u: '1 100' }, { a: '1 2 3', u: '' }]));
+	it('descent', () => checkErrors(expect, descentDemo, [{ a: '1 2 3', x: '200', l: '1' }, { a: '1 2 3', x: '1', l: '0' }, { a: '1 2 3', x: '1', l: '4' }, { a: '1 2 3', x: 'q', l: '1' }]));
 	it('lazy', () => {
-		checkErrors(expect, lazyDemo, [{ a: '1 2 3', ops: 'add 0 4 1' }, { a: '1 2 3', ops: 'mul 0 2 1' }, { a: '1 2 3', ops: 'sum 0 2 5' }, { a: '1 2 3', ops: 'add 0 2 10' }, { a: '1 2 3', ops: '' }]);
-		expect(parseOps('add 0 3 -2; sum 1 3', 3)).toEqual([{ kind: 'add', l: 0, r: 3, x: -2 }, { kind: 'sum', l: 1, r: 3 }]);
+		checkErrors(expect, lazyDemo, [{ a: '1 2 3', ops: 'add 1 4 1' }, { a: '1 2 3', ops: 'add 0 2 1' }, { a: '1 2 3', ops: 'mul 1 2 1' }, { a: '1 2 3', ops: 'sum 1 2 5' }, { a: '1 2 3', ops: 'add 1 2 10' }, { a: '1 2 3', ops: '' }]);
+		expect(parseOps('add 1 3 -2; sum 2 3', 3)).toEqual([{ kind: 'add', l: 1, r: 3, x: -2 }, { kind: 'sum', l: 2, r: 3 }]);
+		expect(parseOps('sum 3 3', 3)).toEqual([{ kind: 'sum', l: 3, r: 3 }]);
 	});
 });

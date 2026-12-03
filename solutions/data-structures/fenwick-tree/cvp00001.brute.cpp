@@ -1,10 +1,10 @@
 // Brute force for VN SPOJ CVP00001 (Ô ăn quan): play every move stone by stone on a copy of the board.
-// Rules as implemented by cvp00001.cpp (the statement page could not be reached; see the topic page):
+// Rules from the statement (sowing starts at the next cell; every query restarts from the original board):
 //   pick up every stone of the current cell and drop them one by one into the following cells, going
 //   around the circle (the picked cell receives stones again on full laps); look at the cell after the
 //   last stone: if it has stones, pick it up and continue; if it is empty, capture the cell after it
-//   (stop if that one is empty too), and keep capturing while "empty cell, then a cell with stones"
-//   repeats. Print the stones captured. Every query starts from the original board.
+//   (stop if that one is empty too: the statement leaves this case open), and keep capturing while
+//   "empty cell, then a cell with stones" repeats. Print the stones captured. Every query starts from the original board.
 #include <iostream>
 #include <vector>
 

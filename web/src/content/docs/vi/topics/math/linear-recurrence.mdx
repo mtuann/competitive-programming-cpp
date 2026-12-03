@@ -1,0 +1,692 @@
+---
+title: "Truy hồi tuyến tính / lũy thừa ma trận"
+description: "Lũy thừa ma trận cho hệ thức truy hồi tuyến tính: gói k giá trị gần nhất vào một vector trạng thái, viết một bước thành ma trận đồng hành, và nhảy tới n lên tới 1e18 bằng lũy thừa nhị phân trong thời gian O(k³ log n) và bộ nhớ O(k²); số hạng hằng, tổng tiền tố, đếm đường đi và khi nào nên dùng công cụ nhẹ hơn."
+level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 75
+prerequisites:
+  - topics/dp/foundations
+  - topics/math/modular-arithmetic
+related:
+  - topics/math/number-theory-basics
+  - topics/math/berlekamp-massey-kitamasa
+  - topics/math/gaussian-elimination
+  - topics/dp/cht-li-chao
+templates:
+  - templates/math/matrix-exponentiation.cpp
+translation:
+  sourceHash: "e47b5f810ce9"
+  status: draft
+---
+
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import MatPowViz from '~/components/viz/linear-recurrence/MatPowViz.svelte';
+import { messages } from '~/components/viz/linear-recurrence/matpow';
+import { overview, exampleSteps, stepIndex, exampleBands, diceTerms, scaleNumbers, nonHomogeneous, walkCount } from '~/components/viz/linear-recurrence/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const bands = exampleBands();
+export const dice = diceTerms(8);
+export const sc = scaleNumbers();
+export const nh = nonHomogeneous(7);
+export const wc = walkCount(3);
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (75 phút):* cả trang.
+
+Có những công thức DP đúng nhưng vô dụng: $f(n)$ là một tổ hợp tuyến tính cố định của $k$ giá trị trước đó, còn $n$ là $10^{18}$.
+Cách sửa là thôi nghĩ từng giá trị một. Hãy gói $k$ giá trị gần nhất vào một **vector trạng thái (state vector)**; khi đó một bước của hệ thức truy hồi là
+phép nhân với một ma trận $k \times k$ cố định $T$, và $n$ bước là $T^n$, tính được bằng $O(\log n)$ phép nhân ma trận nhờ bình phương liên tiếp.
+
+## Nhìn nhanh
+
+- **Dùng khi:** cùng một bước tuyến tính được áp dụng một số lần khổng lồ lên một trạng thái nhỏ. Cụm từ trong đề: "$n \le 10^{18}$" đi cùng một hệ thức "$f(n) = c_1 f(n-1) + \dots + c_k f(n-k)$" có độ rộng cố định; "đếm số cách / dãy / cách lát độ dài $n$ modulo $10^9 + 7$" khi có một DP ngắn trên vài vị trí cuối; "sau $T$ giây / vòng, mỗi số lượng thành một tổ hợp tuyến tính cố định của các số lượng trước đó"; "số đường đi (walk) có đúng $k$ cạnh", $k$ tới $10^9$ hoặc hơn.
+- **Không dùng khi:**
+  - $n$ nhỏ (tới vài triệu): DP thường trong $O(nk)$ đơn giản và nhanh hơn ([Nền tảng DP](../../dp/foundations/));
+  - bước không tuyến tính kể cả sau khi biến đổi (tích, max, phép chia): không có ma trận nào áp dụng trực tiếp ([phản ví dụ](#phản-ví-dụ-một-bước-không-tuyến-tính); đôi khi lấy logarit hoặc xét số mũ làm nó tuyến tính, xem [Tự kiểm tra](#tự-kiểm-tra));
+  - trạng thái lớn ($k$ cỡ hàng trăm hoặc hàng nghìn) và chỉ cần một số hạng của một hệ thức: $k^3 \log n$ quá chậm, dùng [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/) ($O(k^2 \log n)$ hoặc nhanh hơn);
+  - bài chỉ hỏi số Fibonacci: công thức [nhân đôi nhanh](#fibonacci-nhân-đôi-nhanh) nhẹ hơn làm được việc tương tự với ít phép tính hơn;
+  - chưa biết hệ số và phải tìm lại từ các số hạng: [Khử Gauss](../gaussian-elimination/) hoặc Berlekamp–Massey.
+- **Ý tưởng chính:** với $S(i) = (f(i), f(i-1), \dots, f(i-k+1))$, một bước là $S(i+1) = T\,S(i)$ với **ma trận đồng hành (companion matrix)** $T$ (hệ số ở hàng 0, các số 1 ngay dưới đường chéo). Vậy $S(n) = T^{\,n-k+1} S(k-1)$, và $T^e$ tốn khoảng $2 \log_2 e$ phép nhân ma trận: bình phương `base`, nhân nó vào `result` ở mỗi bit 1 của $e$.
+- **Độ phức tạp:** thời gian `O(k³ log n)`, bộ nhớ `O(k²)` (vài ma trận $k \times k$); vét cạn tốn thời gian `O(n k)` ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [matrix-exponentiation.cpp](#template): `Matrix`, `operator*`, `mat_pow`, `multiply_vec`, `nth_term(c, init, n)`. Hàng và cột đánh số từ 0; trạng thái mới nhất trước; `init[i] = f(i)`; `c[j]` nhân với $f(i-1-j)$; modulo `MOD` (mặc định $10^9+7$).
+- **Bẫy chính:** vector trạng thái xếp theo thứ tự khác với các hàng của ma trận, và số mũ lệch một ([Lỗi thường gặp](#lỗi-thường-gặp) 1–3).
+- **Học xong bạn có thể:**
+  1. biến một hệ thức truy hồi tuyến tính độ rộng cố định thành một vector trạng thái và một ma trận đồng hành;
+  2. chứng minh $T^p$ áp dụng hệ thức $p$ lần và lũy thừa nhị phân tính đúng $T^p$;
+  3. tính số mũ và vector gốc không lệch một, code và stress-test bài toán mở đầu;
+  4. ước lượng thời gian và bộ nhớ với $k$ và $n$ cho trước;
+  5. (Đi sâu hơn) thêm số hạng hằng, tổng tiền tố và số hạng đa thức vào trạng thái, đếm đường đi bằng ma trận kề, và chọn nhân đôi nhanh hoặc Kitamasa khi chúng nhẹ hơn.
+
+## Trước khi bắt đầu
+
+- **Một công thức DP** ([Nền tảng DP](../../dp/foundations/)): bạn viết được $f(n)$ từ các giá trị nhỏ hơn cùng các trường hợp cơ sở, ví dụ Dice Combinations.
+- **Lũy thừa nhị phân** ([Số học modulo](../modular-arithmetic/#bất-biến-của-lũy-thừa-nhị-phân)): $a^e$ với $O(\log e)$ phép nhân nhờ bình phương; trang này làm y như vậy với ma trận.
+- **Số học modulo** ([Số học modulo](../modular-arithmetic/)): rút gọn sau mỗi phép nhân và phép cộng; tích của hai số nhỏ hơn $10^9 + 7$ vừa `long long`.
+- **Phép nhân ma trận:** $(AB)_{ij} = \sum_t A_{it} B_{tj}$, $k^3$ phép nhân với ma trận $k \times k$; nó có tính kết hợp nhưng **không** giao hoán.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. Viết DP cho "số cách có thứ tự viết $n$ thành tổng các số 1 và 2" cùng các trường hợp cơ sở. Giá trị với $n = 0..5$ là gì?
+2. Lũy thừa nhị phân làm bao nhiêu phép nhân để tính $a^{13}$?
+3. Tính $\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}^2$.
+
+<Hint title="Đáp án">
+1. $g(n) = g(n-1) + g(n-2)$, $g(0) = g(1) = 1$: $1, 1, 2, 3, 5, 8$ (dãy Fibonacci dịch một vị trí).
+2. $13 = 1101_2$: 3 phép bình phương và 3 phép nhân vào kết quả (template còn làm thêm một phép bình phương cuối không dùng tới).
+3. $\begin{pmatrix} 2 & 1 \\ 1 & 1 \end{pmatrix}$.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| linear recurrence | hệ thức truy hồi tuyến tính | bậc $k$: $f(i) = c_1 f(i-1) + \dots + c_k f(i-k)$ với các hệ số $c_j$ là hằng số |
+| state vector | vector trạng thái | $S(i)$: $k$ giá trị mà bước tiếp theo cần, ở đây mới nhất trước: $(f(i), f(i-1), \dots, f(i-k+1))$ |
+| transition matrix | ma trận chuyển trạng thái | ma trận cố định $T$ với $S(i+1) = T\,S(i)$; với một hệ thức truy hồi nó là **ma trận đồng hành (companion matrix)** |
+| matrix exponentiation | lũy thừa ma trận | tính $T^e$ bằng $O(\log e)$ phép nhân nhờ bình phương liên tiếp (lũy thừa nhị phân trên ma trận) |
+| identity matrix | ma trận đơn vị | $I$: số 1 trên đường chéo, 0 ở chỗ khác; $I A = A I = A$, và $T^0 = I$ |
+| base vector | vector gốc | trạng thái đầu tiên mà mọi phần tử đều biết từ các trường hợp cơ sở, ở đây $S(k-1) = (f(k-1), \dots, f(0))$ |
+
+## Bài toán mở đầu: Throwing Dice
+
+> Đếm số dãy lần gieo xúc xắc có thứ tự (mỗi lần $1..6$) có tổng bằng $n$, modulo $10^9 + 7$.
+> Giới hạn: $1 \le n \le 10^{18}$. Giới hạn thời gian 1 giây.
+
+Đây là bài CSES [1096 - Throwing Dice](https://cses.fi/problemset/task/1096). **Đầu vào:** một số nguyên $n$. **Đầu ra:** số cách modulo $10^9 + 7$. Thứ tự có ý nghĩa: $1 + 4 + 1 + 4$ và $4 + 1 + 1 + 4$ là khác nhau.
+
+| Ví dụ đầu vào | Ví dụ đầu ra |
+| --- | --- |
+| `8` | `125` |
+
+Làm tay: gọi $f(s)$ là đáp án với tổng $s$. Lần gieo cuối là $d \in \{1, \dots, 6\}$, nên $f(s) = f(s-1) + \dots + f(s-6)$ với $f(0) = 1$ và $f$ của số âm bằng $0$.
+Ta được $f(0..8) = $ {dice.join(', ')}, và $f(8) = {dice[8]}$. Hệ thức là phần dễ; $n = 10^{18}$ mới là vấn đề.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$k$ là bậc của hệ thức (ở đây là 6), $c_1, \dots, c_k$ là các hệ số, $S(i) = (f(i), f(i-1), \dots, f(i-k+1))^{\mathsf T}$ là trạng thái, $T$ là ma trận chuyển $k \times k$, $e$ là số mũ truyền vào `mat_pow`.
+
+### Vét cạn
+
+Tính lần lượt $f(0), f(1), \dots, f(n)$: thời gian $O(n k)$, bộ nhớ $O(k)$ nếu dùng cửa sổ trượt. Như vậy ổn với $n$ tới vài triệu (Dice Combinations có $n \le 10^6$) và vô vọng với $n = 10^{18}$: $6 \cdot 10^{18}$ phép cộng.
+
+### Ý tưởng
+
+Bước từ $S(i)$ sang $S(i+1)$ không bao giờ thay đổi: tính một giá trị mới theo một tổ hợp cố định, rồi dịch cửa sổ xuống một vị trí. Cả hai phần đều tuyến tính, nên cả bước là một ma trận:
+
+$$
+S(i+1) = T\, S(i),
+$$
+
+$$
+T = \begin{pmatrix}
+c_1 & c_2 & \cdots & c_{k-1} & c_k \\
+1 & 0 & \cdots & 0 & 0 \\
+0 & 1 & \cdots & 0 & 0 \\
+\vdots & & \ddots & & \vdots \\
+0 & 0 & \cdots & 1 & 0
+\end{pmatrix}.
+$$
+
+Hàng 0 tính $f(i+1)$; hàng $r \ge 1$ chép phần tử $r - 1$ của trạng thái cũ vào phần tử $r$. Áp dụng bước $p$ lần là $T^p$, và **$T^p$ tính được bằng khoảng $2 \log_2 p$ phép nhân** nhờ bình phương liên tiếp, y như $a^p$ với số. Các trường hợp cơ sở cho $S(k-1)$, nên
+
+$$
+S(n) = T^{\,n-k+1}\, S(k-1) \quad (n \ge k - 1),
+$$
+
+và $f(n)$ là phần tử trên cùng. Với Throwing Dice: $S(n) = T^{\,n-5} S(5)$ với $S(5) = (16, 8, 4, 2, 1, 1)$.
+
+<Matrix {...ov.matrix} />
+<Legend lang="vi" items={ov.legend} />
+
+Điều cần để ý: hàng 0 (màu hổ phách) cộng cả trạng thái cũ: $16 + 8 + 4 + 2 + 1 + 1 = {ov.S6[0]} = f(6)$; các số 1 màu xanh dưới đường chéo dời $f(5), \dots, f(1)$ xuống một vị trí, và $f(0)$ rơi ra ngoài. Toàn bộ hệ thức nằm trong một ma trận này.
+
+### Chạy được tới đâu
+
+**Số phép nhân ma trận.** `mat_pow` bình phương `base` một lần cho mỗi bit của $e$ và nhân nó vào `result` một lần cho mỗi bit 1. Với Throwing Dice ở $n = 10^{18}$, $e = n - 5$ có {sc.bits} bit, trong đó {sc.ones} bit 1: {sc.products} phép nhân ma trận. Mỗi phép nhân hai ma trận $k \times k$ là $k^3$ bước nhân-cộng-modulo. Trong bảng, *bước* là số phép nhân ma trận $\times k^3$, *byte* là kích thước của một `Matrix`, *chạy* là thời gian của một lần `mat_pow` với $e = 10^{18} - 5$ đo trên một laptop với `-O2` (máy chấm có thể chậm hơn 2–3 lần).
+
+<table>
+	<thead>
+		<tr><th>k</th><th>bước</th><th>byte</th><th>chạy</th><th>1 s?</th></tr>
+	</thead>
+	<tbody>
+		{sc.rows.map((r, i) => (
+			<tr><td>{r.k}</td><td>{r.opsText}</td><td>{r.matBytes.toLocaleString('en-US')}</td><td>{['—', '0.001 s', '0.08 s', '0.43 s', '3.5 s'][i]}</td><td>{r.fits ? '✓' : '✗'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+Vét cạn cần $6 \cdot 10^{18}$ bước với cùng $n$. Quy tắc ngón tay cái: một lần lũy thừa ma trận dày ổn tới $k \approx 100$ trong một giây; lớn hơn thế, hoặc khi có nhiều test, xem [Kitamasa](#kitamasa-và-berlekampmassey) và [nhiều truy vấn](#nhiều-truy-vấn-với-cùng-một-ma-trận).
+
+**Bộ nhớ.** Một `Matrix` lưu $k^2$ số `long long` (8 byte) cộng một header `vector` (24 byte) cho mỗi hàng: {sc.rows[1].matBytes} byte với $k = 6$, khoảng {Math.round(sc.rows[4].matBytes / 1024)} KB với $k = 200$. `mat_pow` giữ khoảng bốn ma trận cùng lúc (`result`, `base`, tích đang dựng, bản sao tham số), nên kể cả $k = 200$ cũng chỉ cần khoảng 1,3 MB trong 256 MB thường gặp. Không có đệ quy. Vét cạn với cả mảng cần $8 n$ byte, bất khả thi ở $10^{18}$; với cửa sổ trượt là $O(k)$.
+
+## Ví dụ minh họa từng bước
+
+Chạy demo của template, `mat_pow(T, 9)` với $T = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}$ (Fibonacci, $c_1 = c_2 = 1$), rồi nhân với $S(1) = (F_1, F_0) = (1, 0)$ để được $S(10) = (F_{10}, F_9)$.
+Số mũ là $9 = 1001_2$. Mỗi dải hai hàng là một vòng lặp: `e` và bit cuối của nó, `result` (R) sau lệnh `if`, và `base` (B) sau phép bình phương. Mỗi hình là một bước của [trình minh họa](#bài-tập-có-hướng-dẫn).
+
+### Bước 1: bắt đầu
+
+<DpTableFigure steps={steps} at={ix.init} messages={messages} lang="vi" />
+
+Điều cần để ý: `result` bắt đầu là ma trận đơn vị $I = T^0$ và `base` là $T = T^1$. Bất biến của vòng lặp, $\mathit{result} \cdot \mathit{base}^{e} = T^{9}$, đã đúng ngay từ đầu.
+
+### Bước 2: bit 0 bằng 1
+
+<DpTableFigure steps={steps} at={ix.firstMul} messages={messages} lang="vi" />
+
+Điều cần để ý: $e = 9$ lẻ, nên `result` nhận `base` hiện tại: $\mathit{result} = T^1$. Bit 0 của 9 đóng góp $2^0 = 1$ vào số mũ.
+
+### Bước 3: bit 1 bằng 0
+
+<DpTableFigure steps={steps} at={ix.skip} messages={messages} lang="vi" />
+
+Điều cần để ý: sau một lần bình phương `base` là $T^2$ và $e = 4$ chẵn: `result` giữ nguyên $T^1$ (các ô xám). Phép bình phương không bao giờ dừng: `base` đi qua $T^1, T^2, T^4, T^8$, còn `result` chỉ gom những lũy thừa có bit bằng 1.
+
+### Bước 4: bit 3 bằng 1
+
+<DpTableFigure steps={steps} at={ix.lastMul} messages={messages} lang="vi" />
+
+Điều cần để ý: $e = 1$: `result` $= T^1 \cdot T^8 = T^9 = \begin{pmatrix} 55 & 34 \\ 34 & 21 \end{pmatrix}$, đọc từ dải phía trên (R) và từ `base` hiện tại $T^8 = \begin{pmatrix} 34 & 21 \\ 21 & 13 \end{pmatrix}$.
+
+### Bước 5: lần bình phương thừa
+
+<DpTableFigure steps={steps} at={ix.waste} messages={messages} lang="vi" />
+
+Điều cần để ý: vòng lặp vẫn bình phương `base` thành $T^{16} = \begin{pmatrix} 1597 & 987 \\ 987 & 610 \end{pmatrix}$ trước khi $e$ về 0. Tích này không bao giờ được dùng; nó tốn một trong {sc.products} phép nhân đã đếm ở trên và vô hại ([tối ưu](#trường-hợp-đặc-biệt-và-tối-ưu)).
+
+### Bước 6: đáp án
+
+<DpTableFigure steps={steps} at={ix.vec} messages={messages} lang="vi" />
+
+Điều cần để ý: $S(10) = T^9 S(1) = (55 \cdot 1 + 34 \cdot 0,\ 34 \cdot 1 + 21 \cdot 0) = (55, 34)$, nên $F_{10} = 55$. **Cột** đầu tiên của $T^9$ là đáp án vì $S(1) = (1, 0)$.
+
+Toàn bộ quá trình dưới dạng bảng tính (lũy thừa mà mỗi ma trận giữ sau vòng lặp):
+
+<table>
+	<thead>
+		<tr><th>e</th><th>bit</th><th>result</th><th>base sau khi bình phương</th></tr>
+	</thead>
+	<tbody>
+		{bands.map((b) => (
+			<tr><td>{b.e}</td><td>{b.bit}</td><td>T<sup>{b.rPow}</sup> = [{b.R[0].join(' ')}; {b.R[1].join(' ')}]</td><td>T<sup>{b.bPow}</sup> = [{b.B[0].join(' ')}; {b.B[1].join(' ')}]</td></tr>
+		))}
+	</tbody>
+</table>
+
+## Bài tập có hướng dẫn
+
+Trình minh họa mở ở ví dụ minh họa `1 1 0 1 10` (tức $c_1, c_2, f(0), f(1), n$). Mỗi bước tô sáng dòng của template đang chạy.
+
+1. Trước mỗi bước, nói xem `result` có đổi không, và sau đó nó giữ lũy thừa nào của $T$.
+2. Nhập `1 1 0 1 17`. `mat_pow` làm bao nhiêu phép nhân ma trận, và bao nhiêu trong số đó làm đổi `result`?
+3. Nhập `1 2 0 1 6` ($f(i) = f(i-1) + 2 f(i-2)$, dãy Jacobsthal $0, 1, 1, 3, 5, 11, 21$). Đoán đáp án.
+4. Nhập `2 0 1 1 11`. Đây là dãy gì, và vì sao cột thứ hai của `result` không quan trọng?
+
+<MatPowViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+$e = 9$: `result` thành $T^1$, giữ nguyên $T^1$ khi $e = 4$ và $e = 2$, thành $T^9$ khi $e = 1$. `base` là $T^2, T^4, T^8, T^{16}$ sau các lần bình phương.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+$e = 16 = 10000_2$: năm phép bình phương và một phép nhân (ở bit cuối). Chỉ một phép nhân làm đổi `result`: $T^{16}$, và $F_{17} = 1597$.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+$S(6) = T^5 S(1)$ với $T = \begin{pmatrix} 1 & 2 \\ 1 & 0 \end{pmatrix}$: $f(6) = 21$. $e = 5 = 101_2$: `result` đổi ở bit 0 và bit 2.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+$c_2 = 0$ cho $f(i) = 2 f(i-1)$ với $f(1) = 1$: $f(11) = 2^{10} = 1024$. Vì $c_2 = 0$, $f(0)$ không bao giờ ảnh hưởng, thể hiện ở cột thứ hai bằng 0 của $T$ (và của các lũy thừa của nó).
+</Hint>
+
+## Vì sao đúng
+
+### Một bước là một phép nhân
+
+Hàng 0 của $T S(i)$ là $c_1 f(i) + \dots + c_k f(i-k+1) = f(i+1)$ theo hệ thức. Hàng $r \ge 1$ chỉ có một số 1 ở cột $r - 1$, nên nó bằng phần tử $r - 1$ của $S(i)$, tức $f(i - r + 1) = f((i+1) - r)$: đúng phần tử $r$ của $S(i+1)$. Vậy $T S(i) = S(i+1)$ với mọi $i \ge k - 1$.
+
+### Lũy thừa áp dụng bước nhiều lần
+
+Quy nạp theo $p$: $S(i + 0) = I S(i)$, và nếu $S(i + p) = T^p S(i)$ thì $S(i + p + 1) = T S(i + p) = T \cdot T^p S(i) = T^{p+1} S(i)$ (tính kết hợp của phép nhân ma trận). Với $i = k - 1$ và $p = n - k + 1$ ta được $S(n) = T^{n-k+1} S(k-1)$.
+
+### Bất biến vòng lặp của `mat_pow`
+
+Gọi $e_0$ là số mũ truyền vào. Trước mỗi vòng lặp,
+
+$$
+\mathit{result} \cdot \mathit{base}^{\,e} = T^{\,e_0}.
+$$
+
+Nó đúng lúc bắt đầu ($I \cdot T^{e_0}$). Nếu $e$ lẻ, $\mathit{base}^{e} = \mathit{base} \cdot (\mathit{base}^2)^{(e-1)/2}$, nên chuyển một thừa số sang `result`, bình phương `base` và chia đôi $e$ giữ nguyên tích; nếu $e$ chẵn, $\mathit{base}^{e} = (\mathit{base}^2)^{e/2}$. Khi $e = 0$, $\mathit{result} = T^{e_0}$. Mọi thừa số đều là lũy thừa của cùng một ma trận $T$, nên chúng giao hoán và `result * base` hay `base * result` cho cùng một ma trận; với các ma trận khác nhau thì thứ tự có ý nghĩa. Mỗi vòng lặp chia đôi $e$, nên có $\lfloor \log_2 e_0 \rfloor + 1$ vòng: đó là số phép nhân ở [Chạy được tới đâu](#chạy-được-tới-đâu).
+
+### Phản ví dụ: một bước không tuyến tính
+
+Phương pháp cần bước là **tuyến tính**: $\mathrm{step}(u + v) = \mathrm{step}(u) + \mathrm{step}(v)$ và $\mathrm{step}(\lambda u) = \lambda\,\mathrm{step}(u)$. Lấy $g(i) = g(i-1) \cdot g(i-2)$ với $g(0) = 1$, $g(1) = 2$: $1, 2, 2, 4, 8, 32, \dots$
+Nếu một ma trận cố định $A$ cho $(g(i+1), g(i)) = A (g(i), g(i-1))$ thì nhân đôi trạng thái sẽ nhân đôi giá trị tiếp theo; nhưng từ $(2, 2)$ giá trị tiếp theo là $4$, còn từ $(4, 4)$ là $16$, không phải $8$. Không có ma trận nào như vậy. Ở đây các **số mũ** mới tuyến tính: $g(i) = 2^{F_i}$, nên lũy thừa ma trận trên số mũ (modulo $p - 1$ theo Fermat) giải được bài, đó là mẹo của [Product Oriented Recurrence](#lộ-trình-luyện-tập).
+
+## Cài đặt
+
+```text
+nth_term(c[0..k-1], init[0..k-1], n):
+    if n < k: return init[n]
+    T = ma trận 0 cỡ k x k; T[0][j] = c[j]; T[i][i-1] = 1 với i >= 1
+    S = (init[k-1], init[k-2], ..., init[0])      # S(k-1), mới nhất trước
+    return (mat_pow(T, n - (k - 1)) * S)[0]        # S(n) = T^(n-k+1) S(k-1)
+
+mat_pow(base, e):
+    result = I
+    while e > 0:
+        if e lẻ: result = result * base
+        base = base * base; e = e / 2
+    return result
+```
+
+### Template
+
+<CodeFromFile path="templates/math/matrix-exponentiation.cpp" mark="31-42,46-54,67-76" />
+
+- **Dòng 31–42**, phép nhân: thứ tự vòng lặp `i, k, j` đọc `other.a[k]` theo từng hàng (thân thiện với cache) và bỏ qua các phần tử 0 của `a` (ma trận đồng hành phần lớn là số 0). Mỗi số hạng được rút gọn qua `__int128`, nên mọi `MOD` dưới $2^{62}$ đều dùng được.
+- **Dòng 46–54**, `mat_pow`: đúng [bất biến vòng lặp](#bất-biến-vòng-lặp-của-mat_pow) ở trên; `result` bắt đầu là ma trận đơn vị.
+- **Dòng 67–76**, `nth_term`: dựng ma trận đồng hành (dòng 71 là hàng của hệ thức, dòng 72 là phép dịch), vector gốc **mới nhất trước** (dòng 74 đảo ngược `init`), và dùng số mũ $n - (k - 1)$ (dòng 75). $n$ nhỏ trả về trực tiếp trường hợp cơ sở (dòng 69).
+- `multiply_vec` (dòng 56–64) áp một ma trận lên một vector trạng thái: $k^2$ bước thay vì cả một phép nhân $k^3$.
+
+Hãy ghi thứ tự trạng thái thành chú thích ngay cạnh ma trận; khi tự dựng $T$ cho một bài mới, kiểm tra $T S(i) = S(i+1)$ trên vài giá trị cơ sở đầu tiên trước khi chạy gì lớn.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.cpp" mark="73-78" />
+
+Ghi chú cài đặt:
+
+- Cả bài là một lời gọi: hệ số $c = (1, 1, 1, 1, 1, 1)$, trường hợp cơ sở $f(0..5) = 1, 1, 2, 4, 8, 16$, lấy từ DP thường với $s \le 5$ (có ít hơn sáu số hạng trước đó, các số hạng thiếu bằng 0).
+- Vector gốc được chọn ở chỉ số đầu tiên mà **mọi** tọa độ đều đã biết, $S(5)$; bắt đầu sớm hơn sẽ cần $f$ của số âm trong trạng thái.
+- $n \le 5$ trả về một giá trị cơ sở; $n \ge 6$ dùng $T^{n-5}$, tối đa {sc.products} phép nhân ma trận $6 \times 6$: khoảng $2 \cdot 10^4$ bước.
+- Phần ma trận là template giữ nguyên, nên stress test của template phủ luôn nó.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một đầu vào nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó ở phần [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Thứ tự trạng thái không khớp với ma trận.**
+
+```cpp
+vector<long long> s = {init[0], init[1]};   // SAI: cũ nhất trước, nhưng hàng 0 của T tính giá trị mới nhất
+```
+
+Test: Fibonacci với `init = {0, 1}`, $n = 10$: $T^9 (F_0, F_1) = (34, 21)$, nên code in `34` thay vì `55`. Ma trận và vector phải dùng cùng một thứ tự; trang này dùng mới nhất trước.
+
+**2. Số mũ lệch một.**
+
+```cpp
+return multiply_vec(mat_pow(T, n - k), s)[0];   // SAI: S(n) = T^(n-k+1) S(k-1)
+```
+
+Test: Throwing Dice với $n = 6$: code trả về $f(5) = 16$ thay vì $32$. Hãy đếm số mũ là "chỉ số cần tìm trừ chỉ số của vector gốc": $n - (k - 1)$.
+
+**3. Không có trường hợp cơ sở cho $n$ nhỏ.**
+
+```cpp
+long long nth(long long n) { return multiply_vec(mat_pow(T, n - 5), s)[0]; }   // SAI khi n < 5
+```
+
+Test: $n = 1$. Số mũ là $-4$, `mat_pow` trả về ma trận đơn vị, và code in $f(5) = 16$ thay vì $1$. Trả về `init[n]` khi $n < k$.
+
+**4. Phần tử kiểu `int`.**
+
+```cpp
+int a[6][6], b[6][6], c[6][6];
+c[i][j] = (c[i][j] + a[i][t] * b[t][j]) % MOD;   // SAI: tích được tính trong int
+```
+
+Test: Throwing Dice với $n = 50$: các phần tử sớm vượt $46341$, tích tràn `int` (hành vi không xác định) và đáp án là rác. Dùng `long long` (tích hai số nhỏ hơn $10^9 + 7$ vừa) hoặc `__int128` với modulo lớn hơn.
+
+**5. `result` không bắt đầu là ma trận đơn vị.**
+
+```cpp
+Matrix result(base.n);   // SAI: ma trận 0; result * base mãi bằng 0
+```
+
+Test: mọi $n \ge 6$ đều in `0`. $T^0 = I$, phần tử trung hòa của phép nhân, giống như `1` với số.
+
+## Sinh test và so sánh
+
+Với lũy thừa ma trận, vét cạn chính là DP mà nó thay thế: chạy nó với mọi $n$ tới một triệu rồi so sánh. Quy trình chung
+(cấu trúc kit, ba chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của trang.
+
+| Bài | Vét cạn | Số trường hợp biên trong generator |
+| --- | --- | --- |
+| Throwing Dice (mở đầu) | DP $O(n)$: $f(s) = f(s-1) + \dots + f(s-6)$ | 8 |
+| template | nhân lặp, DP trên hệ thức ngẫu nhiên, nhân đôi nhanh ở $10^{18}$ | trong file `.test.cpp` |
+
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.gen.cpp" mark="6-14" />
+
+Các dòng được tô là danh sách trường hợp biên: ví dụ mẫu, các giá trị cơ sở $n = 1$ và $n = 5$, các số mũ đầu tiên 1 và 2, một số mũ mọi bit đều bằng 1 và một số mũ chỉ có một bit 1, và một $n$ lớn mà DP vẫn chạy được. Test nhỏ có $n \le 60$; test lớn có $n = 10^{18}$, một $n$ ngẫu nhiên trong $[10^{17}, 10^{18}]$, và số mũ $2^{59} - 1$ (mọi bit bằng 1, nhiều phép nhân nhất).
+
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh throwingdice 500` trong `solutions/math/linear-recurrence` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/math/linear-recurrence --max 3` từ thư mục gốc của repo.
+
+**Kit đã bắt được gì.** Với lỗi cài cố ý: số mũ `n - k` ([lỗi 2](#lỗi-thường-gặp)) và vector gốc bị đảo ([lỗi 1](#lỗi-thường-gặp)) đều bị trường hợp biên 1 (ví dụ mẫu) bắt. Trong template, đặt các số 1 trên thay vì dưới đường chéo bị các phép kiểm tra Fibonacci của `matrix-exponentiation.test.cpp` bắt.
+
+**Khi một test lũy thừa ma trận sai,** hãy in $T$, vector gốc, và $T S$ của hai bước đầu cạnh các giá trị DP $f(k), f(k+1)$: một hàng sai của $T$ hay một thứ tự sai lộ ra ngay. Sau đó so sánh `mat_pow(T, e)` với $e$ phép nhân lặp, $e \le 10$.
+
+**Danh sách trường hợp biên của lũy thừa ma trận:**
+
+- $n$ nhỏ hơn $k$ (một trường hợp cơ sở) và $n = k - 1$ (số mũ 0);
+- các số mũ đầu tiên 1 và 2;
+- một số mũ là lũy thừa của 2 và một số mũ mọi bit bằng 1;
+- $n$ lớn nhất ($10^{18}$, nên $e$ có 60 bit);
+- hệ số hoặc giá trị cơ sở bằng $0$, và giá trị gần `MOD` (tràn số khi nhân);
+- $k = 1$ (cấp số nhân).
+
+Generator phủ bốn mục đầu; số 0, giá trị gần `MOD` và $k = 1$ được test của template phủ.
+
+## Đi sâu hơn
+
+Phần cốt lõi đã biến một hệ thức thành một lần lũy thừa ma trận. Tầng này là phần tra cứu: trạng thái phong phú hơn (số hạng hằng, tổng tiền tố, số hạng đa thức), đếm đường đi và các nửa vành khác,
+các công thức Fibonacci nhẹ hơn, nhiều truy vấn với cùng một ma trận, bước thay đổi tuần hoàn, Kitamasa, các trường hợp đặc biệt và tối ưu, và nguồn gốc của phương pháp.
+
+## Các biến thể
+
+### Số hạng hằng
+
+$f(i) = f(i-1) + f(i-2) + d$: thêm một hằng số 1 vào trạng thái. Với $S(i) = (f(i), f(i-1), 1)$,
+
+$$
+T = \begin{pmatrix} 1 & 1 & d \\ 1 & 0 & 0 \\ 0 & 0 & 1 \end{pmatrix},
+$$
+
+hàng cuối giữ số 1. *Ví dụ* ($d = 1$, $f(0) = f(1) = 1$): $f(0..7) = $ {nh.dp.join(', ')}, bằng ma trận hay bằng DP đều như nhau. Thời gian $O((k+1)^3 \log n)$.
+
+**Điều cần tránh:** vector gốc phải chứa hằng số: $S(1) = (f(1), f(0), 1)$, không phải $(f(1), f(0), 0)$.
+
+### Tổng tiền tố và số hạng đa thức
+
+Để có $\sum_{i \le n} f(i)$, thêm tổng chạy $P(i)$ vào trạng thái: $P(i+1) = P(i) + f(i+1)$, và $f(i+1)$ là hàng 0 của $T$, nên hàng mới là hàng 0 cộng một số 1 ở vị trí $P$. Một số hạng $i^2$ trong hệ thức cần $(i^2, i, 1)$ trong trạng thái, cập nhật bằng các hàng nhị thức $(i+1)^2 = i^2 + 2i + 1$, $(i+1) = i + 1$, $1 = 1$. Tổng quát, một đa thức bậc $d$ thêm $d + 1$ phần tử.
+
+**Điều cần tránh:** mỗi phần tử thêm vào cũng phải đi theo một bước tuyến tính; ví dụ $i \cdot f(i)$ cần cả $f$ và $i f$ trong trạng thái.
+
+### Đường đi trong đồ thị
+
+Nếu $A$ là ma trận kề của một đồ thị ($A_{uv}$ = số cạnh $u \to v$) thì $(A^k)_{uv}$ đếm số đường đi (walk) từ $u$ tới $v$ có đúng $k$ cạnh: một đường đi độ dài $k + 1$ là một đường đi độ dài $k$ cộng một cạnh, tức thêm một phép nhân. *Ví dụ:* các cạnh $1 \to 2$, $2 \to 3$, $3 \to 1$, $1 \to 3$: $(A^3)_{11} = {wc.closed}$ (đường đi khép kín độ dài 3 duy nhất là $1 \to 2 \to 3 \to 1$; liệt kê vét cạn cũng cho kết quả này). Đây là cùng một cách nhìn với hệ thức truy hồi: một bước tuyến tính cố định, lặp nhiều lần ([CSES Graph Paths I](https://cses.fi/problemset/task/1723)).
+
+Thay $(+, \times)$ bằng $(\min, +)$ cho đường đi ngắn nhất có đúng $k$ cạnh ([Graph Paths II](https://cses.fi/problemset/task/1724)): phép nhân vẫn có tính kết hợp, nên `mat_pow` chạy nguyên vẹn với một `operator*` khác (phần tử đơn vị: 0 trên đường chéo, $\infty$ ở chỗ khác).
+
+**Điều cần tránh:** "paths" trong các đề như vậy thường là walk (đỉnh được lặp lại). Đếm đường đi đơn là một bài toán khác, khó.
+
+### Fibonacci nhân đôi nhanh
+
+Từ $T^{2m} = (T^m)^2$ với $T^m = \begin{pmatrix} F_{m+1} & F_m \\ F_m & F_{m-1} \end{pmatrix}$:
+
+$$
+F_{2m} = F_m\,(2F_{m+1} - F_m),
+$$
+
+$$
+F_{2m+1} = F_m^2 + F_{m+1}^2 .
+$$
+
+Đi qua các bit của $n$ từ bit cao nhất cho $F_n$ với vài phép nhân mỗi bit thay vì tới hai phép nhân ma trận $2 \times 2$ (16 phép nhân) mỗi bit. Test của template dùng nó làm phép kiểm tra độc lập cho `nth_term` ở $n = 10^{18}$. Xem [CP-Algorithms: Fibonacci numbers](https://cp-algorithms.com/algebra/fibonacci-numbers.html).
+
+**Điều cần tránh:** $2F_{m+1} - F_m$ có thể âm theo modulo $p$; cộng `MOD` trước khi rút gọn.
+
+### Nhiều truy vấn với cùng một ma trận
+
+Với $q$ truy vấn $f(n_1), \dots, f(n_q)$, tính sẵn $T, T^2, T^4, \dots, T^{2^{59}}$ một lần ($60$ phép nhân, $O(k^3 \log n)$), rồi trả lời mỗi truy vấn bằng cách nhân **vector** với các lũy thừa cần thiết: $O(k^2 \log n)$ mỗi truy vấn thay vì $O(k^3 \log n)$. Với $k = 50$, $q = 1000$, $n \le 10^{18}$: khoảng $1{,}25 \cdot 10^{10}$ bước theo cách ngây thơ ($100 \cdot 50^3$ mỗi truy vấn), $1{,}5 \cdot 10^8$ theo cách này ($60 \cdot 50^2$ mỗi truy vấn).
+
+**Điều cần tránh:** áp các lũy thừa lên vector theo một thứ tự nhất quán (các lũy thừa của cùng một $T$ giao hoán, nên ở đây thứ tự bit nào cũng được, nhưng không còn đúng khi các ma trận khác nhau).
+
+### Bước thay đổi tuần hoàn
+
+Nếu bước $s$ dùng ma trận $A_{(s-1) \bmod M}$ (vài quy tắc áp dụng xoay vòng, như bài VNOJ THBAC trong bài viết của VNOI Wiki), tích của một chu kỳ $P = A_{M-1} \cdots A_1 A_0$ là cố định: $t$ bước là $P^{\lfloor t/M \rfloor}$ rồi $t \bmod M$ ma trận đầu. Lúc này thứ tự có ý nghĩa: các bước sau được nhân vào **bên trái** của vector cột.
+
+**Điều cần tránh:** nhân chu kỳ sai thứ tự; với vector hàng (như trong bài viết của VNOI) thứ tự bị đảo ngược.
+
+### Kitamasa và Berlekamp–Massey
+
+Để tính một số hạng của hệ thức bậc $k$, phương pháp Kitamasa làm việc với đa thức modulo đa thức đặc trưng $x^k - c_1 x^{k-1} - \dots - c_k$ thay vì ma trận $k \times k$: $O(k^2 \log n)$, hoặc $O(k \log k \log n)$ với FFT. Berlekamp–Massey tìm hệ thức ngắn nhất từ $2k$ số hạng đầu. Cả hai nằm ở trang [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/).
+
+**Điều cần tránh:** Kitamasa tính một số hạng của một hệ thức; với các phép chuyển tổng quát (đồ thị, nhiều số lượng) hãy giữ ma trận.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| hệ thức bậc $k$, $k \lesssim 100$, một $n$ tới $10^{18}$ | `nth_term` / `mat_pow` (phần cốt lõi) |
+| có hằng số, tổng tiền tố hoặc $i^d$ trong hệ thức | [mở rộng trạng thái](#số-hạng-hằng) |
+| đường đi đúng $k$ cạnh, hoặc nhiều số lượng phụ thuộc lẫn nhau | [ma trận kề / ma trận chuyển](#đường-đi-trong-đồ-thị) |
+| đường đi ngắn nhất hoặc dài nhất có đúng $k$ cạnh | như trên với $(\min, +)$ |
+| chỉ Fibonacci | [nhân đôi nhanh](#fibonacci-nhân-đôi-nhanh) |
+| nhiều $n$ với một ma trận | [vector nhân các lũy thừa tính sẵn](#nhiều-truy-vấn-với-cùng-một-ma-trận) |
+| quy tắc áp dụng xoay vòng | [tích một chu kỳ](#bước-thay-đổi-tuần-hoàn) |
+| $k$ cỡ hàng trăm hoặc hàng nghìn, một hệ thức | [Kitamasa](#kitamasa-và-berlekampmassey) |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **$n < k$** trả về một giá trị cơ sở; **$e = 0$** trả về ma trận đơn vị, nên $n = k - 1$ không cần xử lý riêng.
+- **Lần bình phương cuối không dùng** ([bước 5](#bước-5-lần-bình-phương-thừa)) có thể bỏ bằng `if (e > 1) base = base * base;` hoặc dừng vòng lặp khi `e == 1`; nó tiết kiệm một trong khoảng $2 \log_2 e$ phép nhân.
+- **Ít phép rút gọn hơn.** Với `MOD` $\approx 10^9$, một tích nhỏ hơn $1{,}0 \cdot 10^{18}$, nên 18 tích vừa một `unsigned long long` (dưới $1{,}8 \cdot 10^{19}$) trước một lần `% MOD`; hoặc cộng dồn cả một hàng trong `unsigned __int128` và rút gọn một lần. Cách này bỏ được phần lớn phép chia, chi phí chính của vòng lặp trong.
+- **Mảng kích thước cố định** (`std::array<std::array<long long, K>, K>` với `K` biết lúc biên dịch) tránh các header của `vector` và chạy nhanh hơn với $k$ nhỏ.
+- **Modulo 2** (đếm tính chẵn lẻ, hoặc phép chuyển trên GF(2)): lưu các hàng bằng `bitset` và nhân bằng AND và popcount, nhanh hơn khoảng 64 lần.
+- **`MOD` là hợp số hoặc không nguyên tố** vẫn được: lũy thừa ma trận không cần nghịch đảo. Giá trị chính xác không lấy modulo tràn số rất nhanh ($F_{93}$ đã vượt $2^{63}$).
+- **Quy ước vector hàng.** Một số tài liệu (trong đó có VNOI Wiki) viết trạng thái thành một hàng và nhân $S \cdot T$; khi đó $T$ là chuyển vị của ma trận ở đây và các tích đọc từ trái sang phải. Mỗi chương trình chỉ chọn một quy ước.
+
+## Liên hệ và lịch sử
+
+- **DP.** Một hệ thức truy hồi tuyến tính là một DP có phép chuyển không phụ thuộc chỉ số; lũy thừa ma trận là cách tổng quát để nhảy DP như vậy về phía trước ([Nền tảng DP](../../dp/foundations/)). Khi phép chuyển là một min trên các đường thẳng thay vì một ánh xạ tuyến tính cố định, đối tượng đại số là một tập đường thẳng ([CHT / Li Chao](../../dp/cht-li-chao/)), một điểm so sánh hữu ích.
+- **Số học modulo.** `mat_pow` là lũy thừa nhị phân với ma trận thay cho số; bất biến vòng lặp vẫn như cũ ([Số học modulo](../modular-arithmetic/)).
+- **Đại số tuyến tính.** Đa thức đặc trưng của ma trận đồng hành là $x^k - c_1 x^{k-1} - \dots - c_k$; theo Cayley–Hamilton, $T^n$ rút gọn được thành một đa thức của $T$ bậc nhỏ hơn $k$, đó là ý tưởng của Kitamasa ([Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/)). Tìm lại hệ số chưa biết từ các số hạng là một hệ phương trình tuyến tính ([Khử Gauss](../gaussian-elimination/)). Các công thức đóng như công thức Binet $F_n = (\varphi^n - \psi^n)/\sqrt 5$ đến từ việc chéo hóa $T$, nhưng số thực dấu phẩy động hỏng với $n$ lớn; lũy thừa ma trận thì chính xác.
+- **Đồ thị.** Đếm đường đi bằng lũy thừa ma trận kề và xích Markov (lũy thừa của ma trận chuyển) là cùng một phép toán.
+- **Lịch sử.** *Liber Abaci* (1202) của Fibonacci có bài toán con thỏ; đẳng thức ma trận $T^n = \begin{pmatrix} F_{n+1} & F_n \\ F_n & F_{n-1} \end{pmatrix}$ là kinh điển (nó cho đẳng thức Cassini dưới dạng $\det T^n = (-1)^n$). Lũy thừa nhanh bằng bình phương được Knuth mô tả trong *TAOCP* tập 2, §4.6.3, có gốc từ các công trình Ấn Độ trước năm 200 TCN. Kỹ thuật ma trận đồng hành trở thành tiêu chuẩn trong thi đấu qua các bài như Throwing Dice và bài viết về nhân ma trận của VNOI Wiki.
+
+## Tự kiểm tra
+
+1. Viết ma trận đồng hành và trạng thái cho $f(i) = 2 f(i-1) + 3 f(i-3)$. Số mũ và vector gốc nào cho $f(n)$?
+
+<Hint title="Đáp án">
+$k = 3$, $S(i) = (f(i), f(i-1), f(i-2))$, $T = \begin{pmatrix} 2 & 0 & 3 \\ 1 & 0 & 0 \\ 0 & 1 & 0 \end{pmatrix}$ (hệ số của $f(i-2)$ bằng 0). $S(n) = T^{n-2} S(2)$ với $S(2) = (f(2), f(1), f(0))$; trong template `c = {2, 0, 3}`.
+</Hint>
+
+2. Tìm lỗi và một đầu vào nhỏ làm lộ nó.
+
+```cpp
+Matrix mat_pow(Matrix base, long long e) {
+    Matrix result(base.n, true);
+    while (e > 1) {
+        if (e & 1) result = result * base;
+        base = base * base;
+        e >>= 1;
+    }
+    return result;
+}
+```
+
+<Hint title="Đáp án">
+Vòng lặp dừng khi $e = 1$, nên bit cao nhất không bao giờ được nhân vào. $e = 1$ trả về $I$ thay vì $T$; Throwing Dice với $n = 6$ in $16$. Điều kiện phải là `e > 0`.
+</Hint>
+
+3. [Bất biến vòng lặp](#bất-biến-vòng-lặp-của-mat_pow) còn đúng không nếu dòng 49 là `result = base * result;`? Còn nếu mỗi vòng lặp `base` là một ma trận khác?
+
+<Hint title="Đáp án">
+Còn: `result` và `base` đều là lũy thừa của $T$ và các lũy thừa của một ma trận giao hoán. Với các ma trận khác nhau (quy tắc tuần hoàn) thì thứ tự có ý nghĩa, và chỉ một thứ tự là đúng.
+</Hint>
+
+4. `mat_pow` làm bao nhiêu phép nhân ma trận với $e = 9$, $e = 16$ và $e = 10^{18} - 5$?
+
+<Hint title="Đáp án">
+Mỗi bit một phép bình phương, mỗi bit 1 một phép nhân: $9 = 1001_2$: $4 + 2 = 6$; $16 = 10000_2$: $5 + 1 = 6$; $10^{18} - 5$: $60 + 40 = 100$.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, nói "lũy thừa ma trận" hoặc nêu công cụ phù hợp hơn.
+
+   - (a) Đếm số cách lát bảng $2 \times n$ bằng các quân domino $1 \times 2$, $n \le 10^{18}$, modulo $10^9 + 7$.
+   - (b) Đếm số cách có thứ tự tạo tổng $n \le 10^6$ bằng xúc xắc ($1..6$).
+   - (c) Trong một đồ thị có hướng 100 đỉnh, đếm số đường đi có đúng $10^9$ cạnh từ 1 tới 100.
+   - (d) $f(i) = f(i-1) + i^2$, $n \le 10^{18}$.
+   - (e) $f(i) = \max(f(i-1), f(i-2)) + 1$.
+
+<Hint title="Đáp án">
+(a) lũy thừa ma trận: $f(n) = f(n-1) + f(n-2)$, một ma trận $2 \times 2$ (VNOJ LATGACH4). (b) bẫy: $n$ nhỏ, DP thường ([Nền tảng DP](../../dp/foundations/)). (c) lũy thừa ma trận kề: $100^3 \cdot 60 \approx 6 \cdot 10^7$. (d) lũy thừa ma trận với trạng thái $(f(i), i^2, i, 1)$ ([số hạng đa thức](#tổng-tiền-tố-và-số-hạng-đa-thức)). (e) bẫy: max không tuyến tính; ở đây chỉ cần $f(i) = f(i-1) + 1$ khi bạn nhận ra $f$ tăng, một công thức đóng.
+</Hint>
+
+6. (Đi sâu hơn) Một hệ thức bậc $1000$ và $n = 10^{18}$. Vì sao không dùng `mat_pow`, và dùng gì thay thế?
+
+<Hint title="Đáp án">
+$1000^3 \cdot 100 = 10^{11}$ bước và 8 MB mỗi ma trận: quá chậm. Dùng [Kitamasa](#kitamasa-và-berlekampmassey): $O(k^2 \log n) \approx 10^8$, hoặc nhanh hơn với FFT.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có kèm độ khó (rating).
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Throwing Dice', url: 'https://cses.fi/problemset/task/1096', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Fibonacci Numbers', url: 'https://cses.fi/problemset/task/1722', note: 'ví dụ minh họa thành một bài: nth_term({1, 1}, {0, 1}, n), hoặc nhân đôi nhanh' },
+		{ judge: 'Codeforces', name: '185A - Plant', url: 'https://codeforces.com/problemset/problem/185/A', rating: 1300, note: 'hai số lượng (tam giác hướng lên và hướng xuống) phụ thuộc lẫn nhau: một ma trận chuyển 2 × 2, không phải một hệ thức' },
+		{ judge: 'VNOJ', name: 'LATGACH4 - Lát gạch 4', url: 'https://oj.vnoi.info/problem/latgach4', note: 'T ≤ 100 test: lát bảng 2 × N (N < 10^9) bằng gạch 1 × 2 và 2 × 1, đáp án modulo 111539786; F(i) = F(i−1) + F(i−2) với F(1) = 1, F(2) = 2, bằng lũy thừa ma trận' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Graph Paths I', url: 'https://cses.fi/problemset/task/1723', note: 'đường đi có đúng k cạnh: lũy thừa ma trận kề (Đường đi trong đồ thị)' },
+		{ judge: 'Codeforces', name: '222E - Decoding Genome', url: 'https://codeforces.com/problemset/problem/222/E', rating: 1900, note: 'các chữ cái được phép đứng sau tạo một ma trận 52 × 52; tổng các phần tử của A^(n−1)' },
+		{ judge: 'Codeforces', name: '691E - Xor-sequences', url: 'https://codeforces.com/problemset/problem/691/E', rating: 1900, note: 'ma trận n × n "được đứng sau" theo popcount của xor, rồi A^(k−1)' },
+		{ judge: 'Codeforces', name: '1117D - Magic Gems', url: 'https://codeforces.com/problemset/problem/1117/D', rating: 2100, note: 'f(i) = f(i−1) + f(i−M) với M ≤ 100: một ma trận đồng hành M × M, 1e6 · 120 bước' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '954F - Runner\'s Problem', url: 'https://codeforces.com/problemset/problem/954/F', rating: 2100, note: 'các ô bị chặn thay đổi ma trận 3 × 3 trên từng đoạn: sắp xếp các sự kiện và lũy thừa từng đoạn' },
+		{ judge: 'Codeforces', name: '1182E - Product Oriented Recurrence', url: 'https://codeforces.com/problemset/problem/1182/E', rating: 2300, note: 'hệ thức dạng tích: các số mũ theo một hệ thức tuyến tính có số hạng hằng, modulo p − 1 (Phản ví dụ, Số hạng hằng)' },
+		{ judge: 'CSES', name: 'Graph Paths II', url: 'https://cses.fi/problemset/task/1724', note: 'đường đi ngắn nhất có đúng k cạnh: cùng phép lũy thừa trên nửa vành (min, +)' },
+	]}
+/>
+
+Với *Plant*:
+
+<Hint n={1}>
+Gọi $u(i)$, $d(i)$ là số tam giác hướng lên và hướng xuống sau $i$ năm. Mỗi tam giác hướng lên thành 3 hướng lên và 1 hướng xuống; mỗi tam giác hướng xuống thành 1 hướng lên và 3 hướng xuống.
+</Hint>
+
+<Hint n={2}>
+$(u, d)(i+1) = \begin{pmatrix} 3 & 1 \\ 1 & 3 \end{pmatrix} (u, d)(i)$, bắt đầu từ $(1, 0)$; đáp án là phần tử trên cùng của $T^n (1, 0)$.
+</Hint>
+
+Với *Magic Gems*:
+
+<Hint n={1}>
+Viên đá cuối hoặc không bị tách (1 đơn vị) hoặc bị tách ($M$ đơn vị): $f(i) = f(i-1) + f(i-M)$, với $f(i) = 1$ khi $0 \le i < M$.
+</Hint>
+
+<Hint n={2}>
+`nth_term` với `c` cỡ $M$ (`c[0] = c[M-1] = 1`, còn lại bằng 0) và `init` toàn số 1; $n$ tới $10^{18}$.
+</Hint>
+
+Với *Product Oriented Recurrence*:
+
+<Hint n={1}>
+Đặt $g_x = c^x f_x$; khi đó $g_x = g_{x-1} g_{x-2} g_{x-3}$, một tích thuần túy.
+</Hint>
+
+<Hint n={2}>
+Viết $g_x = g_1^{a} g_2^{b} g_3^{d}$: mỗi số mũ theo $e(x) = e(x-1) + e(x-2) + e(x-3)$. Tính các số mũ bằng một ma trận $3 \times 3$ **modulo $p - 1$** (Fermat), rồi $f_n = g_n \cdot c^{-n}$.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Truy hồi tuyến tính: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Trạng thái mới nhất trước, $S(i) = (f(i), \dots, f(i-k+1))$; ma trận đồng hành: hệ số ở hàng 0, số 1 dưới đường chéo; $S(i+1) = T S(i)$.
+- $S(n) = T^{\,n-k+1} S(k-1)$; $n < k$ là trường hợp cơ sở.
+- `mat_pow`: `result = I`; bình phương `base` ở mỗi bit, nhân vào `result` ở các bit 1: khoảng $2 \log_2 n$ phép nhân, mỗi phép $k^3$.
+
+**Dấu hiệu nhận biết:** $n \le 10^{18}$ với một hệ thức tuyến tính độ rộng cố định; các số lượng phụ thuộc lẫn nhau theo một quy tắc cố định; đường đi có đúng $k$ cạnh.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+Matrix mat_pow(Matrix b, long long e) {
+    Matrix r(b.n, true);
+    while (e > 0) { if (e & 1) r = r * b; b = b * b; e >>= 1; }
+    return r;
+}
+```
+
+**Trước khi nộp:**
+
+- thứ tự trạng thái khớp với các hàng ([lỗi 1](#lỗi-thường-gặp)); số mũ $n - k + 1$ ([lỗi 2](#lỗi-thường-gặp)); trường hợp cơ sở ([lỗi 3](#lỗi-thường-gặp));
+- tích `long long` / `__int128` ([lỗi 4](#lỗi-thường-gặp)); `result` bắt đầu từ $I$ ([lỗi 5](#lỗi-thường-gặp));
+- kiểm tra tay $T S(k-1) = S(k)$; chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** $n \le 10^{18}$ → khoảng 100 phép nhân ma trận; $k \le 100$ → ổn; $k \ge 200$ hoặc nhiều truy vấn → Kitamasa hoặc vector nhân các lũy thừa.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) DP Dice Combinations trên bảng; rồi hỏi với $n = 10^{18}$.
+2. (10 phút) Vector trạng thái và ma trận đồng hành cho Fibonacci, rồi cho Throwing Dice (hình tổng quan); cùng kiểm tra $T S(5) = S(6)$.
+3. (10 phút) Ôn lũy thừa nhị phân với số, rồi các dải của ví dụ minh họa với $e = 9$.
+4. (5 phút) Chạy thử lỗi 1 và 2: đảo vector, đổi số mũ, so với $f(8) = 125$.
+5. (15 phút) Học sinh code Throwing Dice bằng `nth_term` và thử $n = 1, 6, 8$.
+
+**Bài tập về nhà:** Fibonacci Numbers, Plant, câu 1 và 4 của Tự kiểm tra.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Chứng minh bất biến vòng lặp; vì sao thứ tự `result * base` ở đây không quan trọng.
+7. (10 phút) Chạy được tới đâu: đếm số phép nhân với $10^{18}$, ước lượng $k = 100$ và $k = 200$.
+8. (10 phút) Biến thể: số hạng hằng và đường đi trong đồ thị (Graph Paths I).
+9. (15 phút) Stress test: DP làm vét cạn; cài lỗi 2 và thấy trường hợp biên 1 sai.
+
+**Bài tập về nhà:** Graph Paths I, Magic Gems, Decoding Genome; học sinh khá thử Product Oriented Recurrence.
+
+**Ví dụ trên bảng:** trình minh họa với `1 1 0 1 10` chiếu lên; sau mỗi bước học sinh nói `result` đang giữ lũy thừa nào.
+
+**Câu hỏi gợi mở:** "Vì sao ma trận đơn vị là điểm bắt đầu đúng cho `result`?" "$T$ thay đổi thế nào nếu trạng thái viết cũ nhất trước?" "Vì sao $T S$ tốn $k^2$ còn $T \cdot T$ tốn $k^3$?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1–5 (lỗi 1 và 2 hay gặp nhất; lỗi 3 chỉ lộ với $n$ rất nhỏ), và dựng $T$ với phép dịch nằm trên đường chéo.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CP-Algorithms: Fibonacci numbers](https://cp-algorithms.com/algebra/fibonacci-numbers.html) (dạng ma trận, nhân đôi nhanh), [Binary exponentiation](https://cp-algorithms.com/algebra/binary-exp.html) (ứng dụng: số Fibonacci, áp dụng một phép biến đổi $k$ lần, đường đi có $k$ cạnh).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf) (A. Laaksonen), chương 23 "Matrices": hệ thức truy hồi tuyến tính, đồ thị và ma trận.
+- [VNOI Wiki: Nhân ma trận](https://wiki.vnoi.info/algo/trick/matrix-multiplication) (các bài LATGACH4, THBAC, quy ước vector hàng, Freivalds).
+- D. E. Knuth, *The Art of Computer Programming*, tập 2, §4.6.3 (tính lũy thừa).
+- [CSES Problem Set](https://cses.fi/problemset/) (mục Mathematics).
+
+**Tài liệu trong repo:**
+
+- Template: [matrix-exponentiation.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/matrix-exponentiation.cpp) và file stress test `matrix-exponentiation.test.cpp`
+- [Lộ trình Truy hồi tuyến tính / lũy thừa ma trận](../../../practice/ladders/math/linear-recurrence/): [Throwing Dice](../../../practice/ladders/math/linear-recurrence/throwingdice/)
+- [Ghi nhớ nhanh truy hồi tuyến tính](../../../notebook/linear-recurrence-hot-sheet/), [Ghi nhớ nhanh số học modulo](../../../notebook/modular-arithmetic-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/) cho bậc lớn, [Khử Gauss](../gaussian-elimination/) cho hệ phương trình tuyến tính, và [Định lý thặng dư Trung Hoa / đồng dư tuyến tính](../chinese-remainder/), công cụ toán Level 2 còn lại.

@@ -10,7 +10,7 @@
 | `Plane.svelte` | draws a `Scene` (`scene`, `lang`, `maxWidth` = 440); pure SVG, fine in MDX without `client:` |
 | `GeometryView.svelte` | one `GeoFrame`: plane next to chip panels, counters, legend |
 | `GeometryEngine.svelte` | interactive: `demo`, `lang`, `input?`, `readonly?` |
-| `GeometryFrame.svelte` | static step, **no `client:`**: `demo`, `lang`, `step` (default `-1`), `input`, `bare` |
+| `GeometryFrame.svelte` | static step, **no `client:`**: `demo`, `lang`, `step` (index, negative from the end, or `'last'`; default `-1`), `input`, `bare` |
 | `GeometryDemo.svelte` | `name` + `lang` wrapper over `demos/index.ts` |
 
 ## Scene (`types.ts`)

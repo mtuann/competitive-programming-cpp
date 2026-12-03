@@ -4,7 +4,7 @@ import { extractBlock, lineTable } from '../../../kit/stepper/code';
 import { TreeCanvas, neighboursOf, type Mark, type Panel, type TOStep, type TreeInput, type TreeOpsDef } from '../types';
 import { EXAMPLE_TREE } from './example';
 
-const code = extractBlock(template, 'void solve(int root = 0)', 'int main()');
+const code = extractBlock(template, 'void solve(int root', 'int main()');
 export const rerootLines = lineTable(code, {
 	order: 'order.push_back(u);',
 	up: 'sub_dist[u] += sub_dist[v] + sub_size[v];',

@@ -1,7 +1,11 @@
 ---
 title: "String Hashing"
-description: "String hashing is the contest-friendly way to turn substring comparison into arithmetic."
+description: "Polynomial string hashing: prefix hashes and powers give the hash of any substring in O(1), so substring equality, borders, LCP and comparisons become arithmetic. Choosing base and modulus, collision bounds, double hashing vs 2^61 − 1 vs 2^64, and the Thue–Morse attack."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 90
 prerequisites:
   - topics/foundations/patterns/prefix-sums
   - topics/math/modular-arithmetic
@@ -9,587 +13,672 @@ related:
   - topics/strings/kmp
   - topics/strings/z-function
   - topics/strings/suffix-array-lcp
+  - topics/strings/suffix-automaton
+  - topics/strings/palindromes
+  - topics/foundations/patterns/binary-search
+  - topics/data-structures/segment-tree
+  - topics/graphs/tree-isomorphism
+  - topics/foundations/stl
+templates:
+  - templates/strings/string-hash-61.cpp
+  - templates/strings/rolling-hash.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard and corrected. Correctness fixes: the old page and solution taught one fixed base with unsigned overflow (mod 2^64) as the default; that hash is broken for EVERY base by the Thue-Morse word of length 1024 (proof on the page, checked in rolling-hash.test.cpp and figures.test.ts), so the main template is now templates/strings/string-hash-61.cpp (mod 2^61 - 1, random base, lcp, less_than) and rolling-hash.cpp is kept, re-headed, as the attackable variant (the strings engine's window demo still cuts its code from it). The old claim that double hashing makes correctness 'much stronger' is now quantified: with two primes near 1e9 the guaranteed bound per comparison is ((n-1)/p)^2 = 1e-6 at n = 1e6, weaker than one hash mod 2^61 - 1 (4.3e-13). Nothing removed (checklist in the report): prefix-sum analogy, why powers appear, same-length rule, both directions of the equality implication, Monte Carlo vs Las Vegas, the tradeoff table and rule of thumb (now Do not use when + Connections), the variant table (Variant Chooser), the four worked examples (get on a short string = overview figure, borders = motivating problem, LCP and palindromes = Variants), pseudocode (the template), implementation notes 1-7 (Template notes, Common Mistakes, Special Cases), practice archetypes (Use when), all references and the Tree Isomorphism link. Added: overview figure, 5 step figures and a counterexample figure from the strings engine (viz/hashing/figures.ts, numbers in figures.test.ts), two visualizers (borders demo running the template constructor + the solution loop; the engine's window demo with collisions), collision proofs (polynomial roots, union bound, birthday), computed probability tables, a real birthday collision for B = 31, M = 1e9 + 7, the Thue-Morse and even-base attacks with proofs, LCP / substring comparison / palindromes / k-times repeated substring / Rabin-Karp / hashing under updates / other objects (multisets, trees, splitmix-hash for hash maps), history (Karp-Rabin 1987, Carter-Wegman 1979). Figure plan: overview yes, step figures 5, visualizer yes (two), counterexample figure yes. Kit: findingborders (motivating, 7 edge cases incl. Thue-Morse 2048); injected bugs caught: mod 2^64 fixed base (edge 7), no mod normalisation in get (edge 2), a * b % MOD overflow (edge 2), shifted suffix window (edge 3). Templates: string-hash-61.test.cpp (get vs Horner, lcp, less_than vs brute force), rolling-hash.test.cpp (also asserts both attacks). Index convention pass 2026-12-02: 0-based std::string, half-open s[l, r), value of a character = code + 1. VNOJ SUBSTR, PALINY, DTKSUB: statement checked 2026-12-02. Open questions: none."
 ---
 
-String hashing is the contest-friendly way to turn substring comparison into arithmetic.
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import BordersViz from '~/components/viz/hashing/BordersViz.svelte';
+import WindowsViz from '~/components/viz/hashing/WindowsViz.svelte';
+import { bordersDemo, hashPageDemo } from '~/components/viz/hashing/demos';
+import { overview, borderSteps, collisionStep } from '~/components/viz/hashing/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-It is the right tool when you want:
+export const H = borderSteps();
+export const COL = collisionStep();
 
-- many arbitrary substring equality checks
-- binary search on the first mismatch or longest common prefix
-- a lightweight alternative to heavier exact structures
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-Among the standard string tools:
-
-- [KMP](../kmp/) and [Z-Function](../z-function/) are exact and linear for narrower tasks
-- [Suffix Array And LCP](../suffix-array-lcp/) is exact and structural for static order questions
-- string hashing is the flexible "fast fingerprint" layer for many substring comparisons
-
-This page teaches the contest route that matters most:
-
-1. model a string as a polynomial-like hash
-2. precompute prefix hashes and powers
-3. extract any substring hash in `O(1)`
-4. keep the collision story honest
+String hashing turns a substring into a number, so that comparing two substrings costs one comparison of numbers.
+With prefix hashes and powers of the base, the hash of **any** substring comes out in `O(1)`, exactly like a range sum from prefix sums.
+The price is honesty about collisions: equal hashes mean "equal with high probability". This page shows how high, how to choose the base and
+modulus so that no test can break it, and which popular choice every test can break.
 
 ## At A Glance
 
-Reach for string hashing when:
+- **Use when:** many equality tests between substrings of the **same length** at arbitrary positions: all border lengths, queries "is `s[l1, r1)` equal to `s[l2, r2)`?", the longest common prefix or the lexicographic order of two substrings (binary search on the length), the longest repeated or common substring (binary search on the answer), palindrome checks (a forward and a reversed hash), distinct substrings of one length (a set of hashes), rotations (hash the doubled string), substrings of a string that changes (hashes in a segment tree). A fast, flexible equality oracle, correct with high probability.
+- **Do not use when:**
+  - one pattern in one text, or borders and periods of one string: [KMP](../kmp/) and the [Z-function](../z-function/) are exact and linear (this page's motivating problem is solved exactly there too);
+  - you need the sorted order of all suffixes or many LCPs at once: a [suffix array with LCP](../suffix-array-lcp/) is exact and structural;
+  - the longest palindrome of a static string: [Manacher](../palindromes/) is exact and `O(n)`;
+  - the answer must be certain with no randomness: use an exact algorithm, or check every hash match letter by letter (Las Vegas, [Special Cases](#special-cases-and-optimisations));
+  - you mean a hash **map** with integer keys: that is a different kind of hashing; use [splitmix-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/splitmix-hash.cpp) from [STL](../../foundations/stl/) against anti-hash tests on `unordered_map`.
+- **Key idea:** read a string as a number written in base `B` and reduce it modulo a prime `M`: `pref[i + 1] = pref[i]·B + value(s[i])`. Then `pref[r] = pref[l]·B^(r−l) + hash(s[l, r))`, so `get(l, r) = pref[r] − pref[l]·B^(r−l)` gives the hash of any substring in `O(1)`. Equal strings always have equal hashes; two different strings of length `L` get equal hashes with probability at most `(L − 1)/M` when `B` is random.
+- **Complexity:** `O(n)` time and `O(n)` memory to build (16 bytes per character for `pref` and `power`), `O(1)` time per `get`, `O(log n)` per LCP or comparison; 17 MB at $n = 10^6$ ([numbers](#how-far-it-scales)).
+- **Template:** [string-hash-61.cpp](#the-template): `StringHash` with `get(l, r)`, `lcp(a, b)`, `less_than(l1, r1, l2, r2)`; modulus $2^{61} - 1$, random base, stress-tested. **Convention:** 0-based `std::string`, half-open `s[l, r)` (length `r − l`), the value of a character is its code + 1.
+- **Main trap:** a fixed base with `unsigned long long` overflow (mod $2^{64}$): the Thue–Morse word breaks it for every base; one modulus near $10^9$ with $10^6$ comparisons; forgetting to normalise the subtraction in `get`; comparing hashes of pieces of different lengths ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. derive `get(l, r)` and compute prefix hashes by hand;
+  2. prove the collision bound, compute failure probabilities, and choose the base and modulus;
+  3. code and stress-test Finding Borders, including a test that breaks the mod-$2^{64}$ hash;
+  4. (Going Deeper) compute LCPs and compare substrings by binary search, test palindromes, find repeated substrings, explain double hashing vs $2^{61} - 1$ vs $2^{64}$ and the Thue–Morse attack, and hash under updates.
 
-- the same string is queried many times
-- arbitrary substring equality matters
-- binary search on answer length needs a fast equality primitive
-- exact linear tools exist, but the comparison pattern is more flexible than one-pattern matching
+## Before You Start
 
-Strong contest triggers:
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): a range sum is a difference of two prefix sums. Hashing does the same with one twist: the older part must be shifted by a power of `B` before subtracting. This page uses half-open prefixes (`pref[i]` covers `s[0, i)`), as strings do.
+- **Modular arithmetic** ([Modular Arithmetic](../../math/modular-arithmetic/)): `(a·b) mod M`, subtraction that stays in `[0, M)`, and why a prime modulus makes `Z_M` a field (a nonzero polynomial of degree `d` has at most `d` roots there).
+- **`std::string`:** 0-based, `s[i]` is a `char`; `s.substr(l, len)`; comparing two strings of length `L` costs up to `L` steps.
 
-- "compare these two substrings many times"
-- "longest common prefix of many suffix pairs"
-- "binary search the longest repeated/common substring"
-- "prefix equals suffix?" or "border equality" over many candidate lengths
-- "palindrome queries" with forward + reverse preprocessing
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. With prefix sums over `a = [3, 1, 4, 1, 5]` (half-open, `P[0] = 0`), what is the sum of `a[1, 4)` from `P`?
+2. Compute `(7 − 9) mod 5` so that the result lies in `[0, 5)`.
+3. The decimal number `4271`: how do you get the number formed by its last two digits from `4271` and `42`?
 
-- one exact pattern against one text: KMP or Z is cleaner
-- the problem truly needs exact suffix order or adjacent LCP structure: suffix array is more natural
-- the judge is strongly adversarial and the solution has no clean verification fallback
-- the range of comparisons is tiny enough that direct character checks are already cheap
+<Hint title="Answers">
+1. `P = [0, 3, 4, 8, 9, 14]`, so the sum is `P[4] − P[1] = 9 − 3 = 6` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+2. `−2 mod 5 = 3` (add `5` once); in C++ `(7 − 9) % 5` is `−2`, so write `((a − b) % M + M) % M` ([Modular Arithmetic](../../math/modular-arithmetic/)).
+3. `4271 − 42·100 = 71`: shift the older part by `10²` and subtract. That is exactly `get(l, r)` in base 10.
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can derive the standard `get(l, r)` formula instead of memorizing it
-- you know why substring extraction needs base powers
-- you understand that equal hashes mean "probably equal," not "proved equal"
-- you can choose between one-mod, double hash, and unsigned-64 overflow style
-- you can decide when hashing is the right flexible tool and when an exact algorithm is better
+- **polynomial hash** `hash(w)`: $\sum_i \text{value}(w_i)\, B^{|w|-1-i} \bmod M$, the string read as a number in base `B` modulo `M`.
+- **base** `B`, **modulus** `M`: the parameters; here `M` is a prime and `B` is drawn at random in `[256, M)`.
+- **prefix hash** `pref[i]`: the hash of `s[0, i)`; `pref[0] = 0`. **`power[i]`** = $B^i \bmod M$.
+- **`get(l, r)`**: the hash of `s[l, r)`, computed in `O(1)` from `pref` and `power`.
+- **collision**: two different strings with equal hashes.
+- **Monte Carlo / Las Vegas**: a Monte Carlo algorithm may answer wrongly with small probability (trusting hashes); a Las Vegas algorithm is always right and only its running time is random (verifying every hash match).
+- **birthday paradox**: among `m` random values from `p`, some two are equal with probability about $1 - e^{-m(m-1)/(2p)}$, large once `m` nears $\sqrt{p}$.
+- **anti-hash test** (Going Deeper): an input built so that a particular hash collides.
 
-## Prerequisites
+## Motivating Problem: Finding Borders
 
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [Modular Arithmetic](../../math/modular-arithmetic/)
+> A border of a string is a prefix that is also a suffix of the string but not the whole string.
+> For example, the borders of `abcababcab` are `ab` and `abcab`. Find all border lengths of a given string.
+> Limits: $1 \le n \le 10^6$, lowercase letters `a`–`z`.
 
-Helpful neighboring topics:
+This is CSES [Finding Borders](https://cses.fi/problemset/task/1732) (time limit 1 s).
 
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
-- [Suffix Array And LCP](../suffix-array-lcp/)
+**Input:** one string. **Output:** the border lengths in increasing order.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `abcababcab` | `2 5` |
 
-Let:
+By hand: for each `len = 1 … n − 1`, compare the prefix `s[0, len)` with the suffix `s[n − len, n)`. `ab` = `ab` and `abcab` = `abcab`; every other length fails.
+[KMP](../kmp/) (the border chain) and the [Z-function](../z-function/) solve this exactly; it is here because it is the cleanest problem whose whole difficulty is "compare many pairs of substrings fast".
 
-- `s` be a string of length `n`
-- `val(c)` be the numeric value assigned to character `c`
-- `B` be a fixed base
+## From Brute Force To The Idea
 
-The classic polynomial-style prefix hash is:
+### Notation
 
-$$
-H[i] = \sum_{t=0}^{i-1} val(s_t)\, B^t
-$$
-
-or, in the equivalent rolling-prefix style used by many contest templates:
-
-$$
-pref[i+1] = pref[i] \cdot B + val(s_i).
-$$
-
-The repo template uses the second form with unsigned 64-bit overflow:
-
-- [rolling-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/rolling-hash.cpp)
-
-and stores:
-
-- `pref[i]`: hash of `s[0..i)`
-- `power[i] = B^i`
-
-The core primitive is:
+`s` has length `n`, 0-based; substrings are half-open, `s[l, r)` has length `r − l`. The value of a character is its code plus one (`a` = 98), so no character is worth `0`.
+For a base `B` and a modulus `M`,
 
 $$
-get(l, r) = \text{hash of } s[l..r).
+\operatorname{hash}(w) = \Big(\sum_{i=0}^{|w|-1} \text{value}(w_i)\, B^{\,|w|-1-i}\Big) \bmod M,
 $$
 
-Everything else in substring hashing is built on top of that one operation.
-
-## From Brute Force To The Right Idea
+the string read as a number written in base `B` (first character = most significant digit). Horner's rule computes it left to right: `h = h·B + value(c)`.
 
 ### Brute Force
 
-Suppose you need to compare many substrings:
+Compare letter by letter. For each `len`, the check costs up to `len` steps; on `aaaa…a` every length is a border and every check runs to the end: $\sum_{len=1}^{n-1} len = n(n-1)/2$ steps. At $n = 10^6$ that is $5 \cdot 10^{11}$.
 
-```text
-s[l1..r1) ?= s[l2..r2)
-```
+### The Idea: Prefix Hashes, Like Prefix Sums
 
-The naive method compares characters one by one:
-
-- `O(length)` per query
-
-That is too slow once substring comparison becomes the inner primitive of:
-
-- many queries
-- binary search on answer length
-- or enumeration over many candidates
-
-### The Prefix-Sum Analogy
-
-Hashing is to strings what prefix sums are to arrays.
-
-With prefix sums:
-
-- range sum = difference of two prefix sums
-
-With polynomial hashing:
-
-- substring hash = difference of two prefix hashes, after accounting for the shifted powers
-
-So the right mental model is not "random magic numbers." It is:
-
-- precompute cumulative structure once
-- subtract away the unwanted prefix carefully
-
-### Why Base Powers Appear
-
-If `pref[r]` contains contributions from:
+Store the hash of every prefix, `pref[i] = hash(s[0, i))`, and the powers `power[i] = B^i`. Appending the characters of `s[l, r)` to the prefix `s[0, l)` shifts the prefix's digits up by `r − l` places:
 
 $$
-s_0, s_1, \dots, s_{r-1},
+\text{pref}[r] = \text{pref}[l] \cdot B^{\,r-l} + \operatorname{hash}(s[l, r)) \pmod M,
 $$
 
-then subtracting `pref[l]` alone is not enough, because the prefix part is sitting at the wrong power positions.
-
-You must shift it to match the suffix-aligned contribution:
+so the hash of any substring is a difference of two stored numbers, exactly like a range sum:
 
 $$
-pref[l] \cdot B^{r-l}.
+\operatorname{get}(l, r) = \text{pref}[r] - \text{pref}[l] \cdot B^{\,r-l} \pmod M.
 $$
 
-That is the entire reason power tables are part of the standard template.
+<StringView frame={overview('en')} lang="en" />
 
-One quiet but crucial boundary:
+What to notice: `pref[10]` contains `pref[8]` shifted by two places plus the hash of `ab`. Subtracting `pref[8]·B²` leaves `get(8, 10) = 3137`, the same number as `get(0, 2)`: the two copies of `ab` have equal hashes although they sit at different positions. The power is what makes the hash **position-free**; without it the two differences would not match.
 
-- raw hash equality is the intended primitive only for substrings of the **same length**
+Then a border check is one comparison of numbers: `get(0, len) == get(n − len, n)`, `O(1)` for each `len`, `O(n)` in total.
 
-If the lengths differ, you are not asking a meaningful equality question about the same polynomial shape.
+### How Far It Scales
 
-## Core Invariant And Why It Works
+- **Time:** building `pref` and `power` costs `n` multiplications modulo `M`; the border loop makes `n − 1` comparisons of two `get` values. About $2n$ cheap operations, `O(n)`.
+- **Memory:** `pref` and `power` hold $n + 1$ values of 8 bytes each: $16(n + 1)$ bytes, plus the string. At $n = 10^6$: 17 000 016 bytes, about 17 MB of a 256 MB limit (the template also keeps a copy of `s`: 18 MB). Two independent hashes ([double hashing](#choosing-the-base-and-the-modulus)) double the tables: 33 MB. No recursion.
 
-### 1. Prefix Hashes Store Weighted Prefixes
+Brute force on `a^n` against hashing, at roughly $10^8$ simple operations per second:
 
-In the rolling-prefix formulation:
+| `n` | Brute force `n(n−1)/2` | 1 s? | Hashing `≈ 2n` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 499 500 | yes | 2 000 | yes |
+| 10⁴ | 49 995 000 | yes | 20 000 | yes |
+| 10⁵ | 5·10⁹ | no | 2·10⁵ | yes |
+| 10⁶ | 5·10¹¹ | no | 2·10⁶ | yes |
 
-$$
-pref[i+1] = pref[i] \cdot B + val(s_i),
-$$
+How likely is a wrong answer? That depends on `M` and on how `B` is chosen; [Why It Works](#why-it-works) computes it.
 
-the value `pref[i]` is exactly the hash of the prefix `s[0..i)`.
+## Worked Example, Step By Step
 
-So one more character extends the old polynomial by one base multiplication and one added coefficient.
+`s = abcababcab` (`n = 10`), with `B = 31` and the small modulus `M = 10007` so that every value fits in a cell. The template uses the same formulas with $M = 2^{61} - 1$ and a random `B`.
 
-### 2. Why `get(l, r)` Works
+After the constructor has run over all ten characters:
 
-For the rolling-prefix convention, the substring extraction formula is:
+<StringsFrame demo={bordersDemo} step={H.built} lang="en" />
 
-$$
-get(l, r) = pref[r] - pref[l] \cdot B^{r-l}.
-$$
+What to notice: `pref = [0, 98, 3137, 7284, 5748, 8168, 3131, 7097, 9960, 8648, 8005]`. Each value is the previous one times `31`, plus the next character's value, modulo `10007`: for example `pref[2] = 98·31 + 99 = 3137`.
 
-Why?
+`len = 1`: the prefix `a` against the suffix `b`.
 
-Because `pref[r]` contains:
+<StringsFrame demo={bordersDemo} step={H.len1} lang="en" />
 
-- the prefix `s[0..l)` shifted up by `r-l` powers
-- plus the exact contribution of `s[l..r)`
+What to notice: the hashes are `98` and `99`. **Different hashes prove different strings**: this direction never errs, because equal strings always give equal numbers.
 
-Subtracting:
+`len = 2`: the prefix `ab` against the suffix `s[8, 10) = ab`.
 
-$$
-pref[l] \cdot B^{r-l}
-$$
+<StringsFrame demo={bordersDemo} step={H.len2} lang="en" />
 
-removes the first part and leaves exactly the substring fingerprint.
+What to notice: both hashes are `3137` (the same subtraction as in the overview). Equal hashes; the visualizer also compares the letters, which agree, so `2` is a border. The solution itself trusts the hash, and the next section proves why that is safe for a large prime `M` and a random `B`.
 
-That is the whole correctness proof.
+`len = 3` and `len = 4` fail (`7284` vs `9174`, `5748` vs `6418`). `len = 5`:
 
-### 3. Equal Strings Imply Equal Hashes
+<StringsFrame demo={bordersDemo} step={H.len5} lang="en" />
 
-If two substrings are characterwise equal, then they produce the same polynomial expression, so their hashes match.
+What to notice: `abcab` against `abcab`: both hash to `8168`, a border. Here the prefix `[0, 5)` and the suffix `[5, 10)` touch; for `len ≥ 6` they overlap, which does not matter, because `get` only reads `pref` and `power`.
 
-So:
+<StringsFrame demo={bordersDemo} step={H.done} lang="en" />
 
-$$
-\text{equal strings} \Rightarrow \text{equal hashes}.
-$$
+What to notice: borders `2 5`, the sample output, after nine comparisons of numbers and no collision.
 
-This direction is deterministic.
+## Guided Exercise
 
-### 4. Equal Hashes Do **Not** Necessarily Imply Equal Strings
+The first visualizer runs the template's constructor and the solution's loop (opens on the worked example); the second hashes every window of length `k` and counts collisions.
 
-The reverse implication is only probabilistic:
+1. In the first visualizer, before each `len`, predict whether the two hashes are equal. Which lengths of `abcababcab` give equal hashes?
+2. Type `abcdabca` with `B = 31` and `M = 61`. Which length gives a collision, and what would a solution that trusts the hash print?
+3. Keep `abcdabca` and change `M` to `10007`, then to `2^61-1`. What happens to the collision?
+4. In the second visualizer (`bbaabbabca`, `k = 3`, `M = 61`), step to the end. Which windows collide? Then raise `M` to `1000003`.
 
-$$
-\text{equal hashes} \centernot\Rightarrow \text{proved equal strings}.
-$$
+<BordersViz client:visible lang="en" />
 
-Different strings can collide under the same fingerprint.
+<WindowsViz client:visible lang="en" />
 
-That is the central honesty rule of hashing:
+<Hint title="Check 2">
+`len = 2`: `ab` and `ca` both hash to `26` modulo `61`. A solution that trusts the hash prints `1 2` instead of `1`. With `M = 61` there are only 61 possible values, so collisions are common.
+</Hint>
 
-- hashing is a very strong equality filter
-- not an absolute proof, unless the problem or modulus setup gives a special guarantee
+<Hint title="Check 3">
+It disappears: only the real border `1` is left. A larger modulus does not make collisions impossible, it makes them improbable; for a random `B` the bound is `(len − 1)/M` per comparison.
+</Hint>
 
-So the right mental model is:
+<Hint title="Check 4">
+`bba` appears twice (a real repeat), and `bab` and `bca` share the hash `5`: a collision. With `M = 1000003` the collision is gone.
+</Hint>
 
-- unequal hashes => definitely different
-- equal hashes => extremely plausible match, but still a fingerprint event
+## Why It Works
 
-### 5. Collision Management Is The Real Design Choice
+### The Identity Behind `get`
 
-Contest solutions usually control collision risk by using one of these routes:
+**Claim.** For `0 ≤ l ≤ r ≤ n`: `pref[r] = pref[l]·B^(r−l) + hash(s[l, r)) (mod M)`.
 
-- two independent modular hashes
-- unsigned 64-bit overflow hash
-- hash + direct verification when the candidate count is small enough
+Proof by induction on `r − l`. If `r = l`, `hash` of the empty string is `0` and $B^0 = 1$. Going from `r` to `r + 1`: `pref[r + 1] = pref[r]·B + value(s[r]) = pref[l]·B^(r+1−l) + hash(s[l, r))·B + value(s[r])`, and `hash(s[l, r))·B + value(s[r])` is Horner's step for `hash(s[l, r + 1))`. ∎
 
-The repo starter uses unsigned `unsigned long long` overflow hashing because it is:
+So `get(l, r)` equals `hash(s[l, r))` and depends only on the characters of the piece, not on `l`. For `abcd`, `get(1, 3) = pref[3] − pref[1]·B² = hash(bc)`: the `a` is removed after being shifted by two places. No modular inverse is needed: this form of the hash is already normalised for the piece's length.
 
-- simple
-- fast
-- and often strong enough for normal contest use
+### Equal Strings, Equal Hashes; The Converse Is Probabilistic
 
-### 6. Monte Carlo Versus Las Vegas Mindset
+If two pieces are equal letter by letter, their hashes are the same expression, so they are equal: **unequal hashes prove unequal strings**. The converse fails in general (there are only `M` hash values and far more strings), so equal hashes mean "probably equal".
 
-If your algorithm trusts hash equality directly, it is typically Monte Carlo:
+Comparisons only make sense between pieces of the **same length**: `get` normalises the hash to its own length, and pieces of different lengths are different anyway.
 
-- very likely correct
-- but not logically impossible to fail
+### How Probable Is A Collision?
 
-If a hash match triggers a later exact character check, the final answer can become Las Vegas:
+> **Lemma.** Let `M` be a prime larger than every character value, and `x ≠ y` two strings of length `L`. If `B` is uniform among `K` values of `[0, M)`, then $P(\operatorname{hash}(x) = \operatorname{hash}(y)) \le (L - 1)/K$.
 
-- maybe a few extra verifications
-- but no false equality in the final result
+Proof. $\operatorname{hash}(x) - \operatorname{hash}(y) = \sum_i (\text{value}(x_i) - \text{value}(y_i))\, B^{L-1-i}$ is a polynomial in `B` of degree at most `L − 1`. Its coefficients are differences of character values, smaller than `M` in absolute value, and at least one is nonzero, so it is a nonzero polynomial over the field $\mathbb{Z}_M$. Such a polynomial has at most `L − 1` roots, and a collision happens only if `B` is one of them. ∎
 
-That distinction matters most in pattern matching and binary-search-on-answer problems.
+The template draws `B` uniformly from `[256, M)`, so `K = M − 256` ≈ `M`. For Finding Borders, each of the `n − 1` comparisons fails with probability at most `(n − 1)/M`; by the union bound all of them succeed except with probability at most $(n-1)^2/M$. With $M = 2^{61} - 1$ and $n = 10^6$:
 
-## Complexity And Tradeoffs
+| Hash | One comparison, $L = 10^6$ | All $10^6$ comparisons |
+| --- | --- | --- |
+| one prime near $10^9$, random `B` | $10^{-3}$ | no guarantee (bound ≥ 1) |
+| two primes near $10^9$, random bases | $10^{-6}$ | no guarantee (bound ≥ 1) |
+| $2^{61} - 1$, random `B` | $4.3 \cdot 10^{-13}$ | $4.3 \cdot 10^{-7}$ |
+| $2^{64}$, any `B` | no guarantee | [broken by a fixed input](#choosing-the-base-and-the-modulus) |
 
-With one preprocessed string of length `n`:
+These are worst-case guarantees, valid for every input, including one written by someone who has read your code (but not your random `B`). A heuristic "the hash behaves like a uniform random value" gives `1/M` per comparison instead; it is often true in practice, but no theorem promises it.
 
-- preprocess `pref` and `power`: `O(n)`
-- one substring hash query: `O(1)`
-- one LCP query via binary search + hashing: `O(log n)`
+**Many values in one set (the birthday paradox).** When `m` different strings are hashed and the question is whether **any two** collide (a set of hashes, sorting hashes), the uniform heuristic gives $1 - e^{-m(m-1)/(2M)}$:
 
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main tradeoff |
+| `m` | one $10^9$ prime | two $10^9$ primes | $2^{61} - 1$ |
 | --- | --- | --- | --- |
-| string hashing | many arbitrary substring comparisons | `O(1)` per hash query after preprocess | probabilistic |
-| KMP / Z | one exact matching / border-style task | linear and exact | much narrower |
-| suffix array + LCP | static structural string queries | exact, preprocess-heavy | heavier to build and explain |
-| direct character comparison | few or tiny queries | simplest possible | too slow when nested inside many checks |
+| 10³ | 0.0005 | 5·10⁻¹³ | 2.2·10⁻¹³ |
+| 10⁴ | 0.049 | 5·10⁻¹¹ | 2.2·10⁻¹¹ |
+| 10⁵ | 0.99 | 5·10⁻⁹ | 2.2·10⁻⁹ |
+| 10⁶ | 1 | 5·10⁻⁷ | 2.2·10⁻⁷ |
 
-Rule of thumb:
+So a single modulus near $10^9$ is fine for a few thousand comparisons and hopeless for a set of $10^5$ hashes. Modulo $2^{64}$ the numbers would be 8 times smaller than for $2^{61} - 1$ (2.7·10⁻⁸ at $10^6$) on random inputs, but [it can be broken on purpose](#choosing-the-base-and-the-modulus).
 
-- if the primitive is "compare two substrings quickly," hashing is a natural fit
-- if the primitive is "solve one exact string problem end to end," an exact linear algorithm may be cleaner
+### Why The Base Must Be Random
 
-A practical chooser many contestants use is:
+The lemma needs `B` to be chosen **after** the input is fixed. If `B` and `M` are known constants, anyone can search for a collision: with `B = 31` and $M = 10^9 + 7$, hashing random 8-letter words finds the pair `khdqmiti` / `sbllcbky` (both hash to `550397278`) after 58 421 words, close to the expected $\sqrt{\pi M/2} \approx 39\,633$. On Codeforces, where other contestants read your code and add tests, a fixed base is a target; the template draws `B` from the clock when the program starts.
 
-- `u64` overflow hash for speed and minimal code
-- double hash when the task or judge feels collision-sensitive
-- hash + direct verification when the candidate set is already small after filtering
+### Counterexample: A Small Modulus
 
-## Variant Chooser
+With `M = 61` there are only 61 hash values, and eight windows of length 3 already produce a collision:
 
-| Variant | Use it when | Main idea | Main pitfall |
-| --- | --- | --- | --- |
-| one modular hash | constraints are moderate and collision risk is acceptable | one prefix table, one modulus | treating collisions as impossible |
-| double hash | correctness confidence should be much stronger | two independent fingerprints | bookkeeping gets noisier |
-| unsigned 64-bit overflow hash | speed and simplicity matter most | arithmetic modulo `2^64` by overflow | still probabilistic, no theorem of exactness |
-| forward + reverse hashes | palindrome / mirror checks | preprocess both directions | index mapping mistakes |
-| hash + binary search | longest equal prefix / longest repeated length | use hashes as equality oracle | off-by-one in search bounds |
+<StringsFrame demo={hashPageDemo} step={COL} lang="en" />
 
-## Worked Examples
+What to notice: `bab` (at `5`) and `bca` (at `7`) both hash to `5` modulo `61`. Trusting the hash would call them equal. The window `bba` at `0` and `4` is a real repeat. The algorithm is identical for every `M`; only the probability of this event changes.
 
-### Example 1: Deriving `get(l, r)`
+## Implementation
 
-Suppose:
+### The Template
 
-```text
-s = abcd
+The exact file from `templates/`, checked by `string-hash-61.test.cpp` against direct Horner hashes, letter-by-letter LCPs and `std::string` comparisons on thousands of random strings.
+
+<CodeFromFile path="templates/strings/string-hash-61.cpp" mark="33-50" />
+
+- **Lines 33–37:** `mul` computes `a·b mod (2^61 − 1)` without overflow: the 122-bit product is split at bit 61, and since $2^{61} \equiv 1$, the high part is simply added to the low part; one subtraction brings the sum back below `M`.
+- **Lines 39–45:** the constructor: `pref[i + 1] = pref[i]·B + value`, with value = code + 1 (`unsigned char` so that bytes above 127 stay positive), reduced once; `power[i + 1] = power[i]·B`.
+- **Lines 47–50:** `get(l, r) = pref[r] − pref[l]·power[r − l]`, with the subtraction kept in `[0, M)`: unsigned `pref[r] − sub` would wrap modulo $2^{64}$, not modulo `M`.
+- **Lines 70–71:** `B` is random in `[256, M)`, drawn once per run. `lcp` and `less_than` (lines 52–67) are in [Variants](#lcp-by-binary-search).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/hashing/findingborders.cpp" mark="52-55" />
+
+- **Line 52:** the hashes of the whole string, as in the template (the solution keeps only the constructor and `get`).
+- **Lines 54–55:** `len` is a border exactly when `get(0, len) == get(n − len, n)`; `len` increases, so the output is sorted; `len = n` is excluded (a border is proper).
+- Probability of a wrong output: at most $(n-1)^2/(M - 256) \approx 4.3 \cdot 10^{-7}$ at $n = 10^6$, whatever the test. Memory 17 MB.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. A fixed base with `unsigned long long` overflow (mod $2^{64}$).**
+
+```cpp
+pref[i + 1] = pref[i] * 911382323ULL + s[i] + 1;   // WRONG on hackable tests: arithmetic mod 2^64
 ```
 
-and use the rolling-prefix recurrence:
+Test: the Thue–Morse word of length 2048 (`abbabaab…`). Its first half and its second half differ in every position, yet they have the same hash modulo $2^{64}$ for **every** odd base. Expected `2 8 32 128 512`; this solution prints `2 8 32 128 512 1024 1536` (the length-1536 pieces collide for the same reason). This was the old solution of this page. Fix: a prime modulus and a random base ([proof of the attack](#choosing-the-base-and-the-modulus)).
 
-$$
-pref[i+1] = pref[i] \cdot B + val(s_i).
-$$
+**2. Forgetting to normalise the subtraction.**
 
-Then:
-
-$$
-pref[4] = (((val(a)\cdot B + val(b))\cdot B + val(c))\cdot B + val(d)).
-$$
-
-The substring `s[1..3)` is `"bc"`.
-
-To isolate it, remove the contribution of `"a"` shifted by two places:
-
-$$
-get(1, 3) = pref[3] - pref[1] \cdot B^2.
-$$
-
-That leaves exactly the polynomial for `"bc"`.
-
-Once this identity feels natural, the whole hashing template becomes much easier to trust.
-
-Notice that this extracted value is tied to length `2`. So it should be compared directly only with another substring hash of length `2`.
-
-### Example 2: Borders By Prefix/Suffix Equality
-
-In [Finding Borders](../../../practice/ladders/strings/hashing/findingborders/), for every candidate border length `len`, we check:
-
-$$
-s[0..len) \stackrel{?}{=} s[n-len..n).
-$$
-
-Hashing turns that into:
-
-$$
-get(0, len) \stackrel{?}{=} get(n-len, n).
-$$
-
-So the whole problem reduces to:
-
-- preprocess once
-- compare many prefix/suffix pairs in `O(1)`
-
-This is the cleanest first hashing problem in the repo.
-
-And because both compared pieces have the same candidate length `len`, the raw hash equality check is the right primitive here.
-
-### Example 3: Longest Common Prefix By Binary Search
-
-Suppose we want:
-
-$$
-\mathrm{LCP}(i, j)
-$$
-
-between suffixes starting at `i` and `j`.
-
-Binary search the largest `len` such that:
-
-$$
-get(i, i+len) = get(j, j+len).
-$$
-
-This is the classic "hash + binary search" pattern:
-
-- hashing gives the equality test
-- binary search turns it into a maximal length query
-
-This is one of the main reasons hashing stays so useful even when exact tools like suffix arrays exist.
-
-### Example 4: Palindrome Query With Forward + Reverse Hash
-
-To test whether:
-
-$$
-s[l..r)
-$$
-
-is a palindrome:
-
-1. compare its forward hash
-2. compare the corresponding reversed interval hash
-
-The important part is not the formula itself, but the idea that reverse preprocessing gives another `get(l, r)` oracle over the mirrored string.
-
-So palindrome checks become "compare the substring against its reverse" in `O(1)`.
-
-## Algorithm And Pseudocode
-
-The repo starter implementation is:
-
-- [rolling-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/rolling-hash.cpp)
-
-### Build Prefix Hashes
-
-```text
-build_hash(s):
-    pref[0] = 0
-    power[0] = 1
-
-    for i from 0 to n - 1:
-        pref[i + 1] = pref[i] * BASE + value(s[i])
-        power[i + 1] = power[i] * BASE
+```cpp
+return pref[r] - mul(pref[l], power[r - l]);        // WRONG: wraps modulo 2^64, not modulo M
 ```
 
-### Extract Substring Hash
+Test: `aaaaaa`. Expected `1 2 3 4 5`; equal pieces get different numbers whenever the subtraction goes below zero, so borders are missed. The output depends on the random base: five runs printed `1 2 5`, `1`, `1 3`, `1` and, once, the right answer, which is why the kit runs many tests. Fix: `pref[r] >= sub ? pref[r] - sub : pref[r] + MOD - sub` (or `((a − b) % M + M) % M` for small moduli).
 
-```text
-get(l, r):
-    return pref[r] - pref[l] * power[r - l]
+**3. Multiplying without room for the product.**
+
+```cpp
+return a * b % MOD;                                 // WRONG for MOD = 2^61 - 1: a * b overflows 64 bits
 ```
 
-### Binary Search LCP
+Test: `aaaaaa` again: this prints `1`. `get` no longer equals the hash of the piece, and equal pieces at different positions disagree. The same bug appears with `int` and $M = 10^9 + 7$. Fix: `__uint128_t` as in `mul`, or `long long` for moduli below $2^{31}$.
 
-```text
-lcp(i, j):
-    low = 0
-    high = n - max(i, j)
+**4. Comparing the wrong pieces.**
 
-    while low < high:
-        mid = (low + high + 1) / 2
-        if get(i, i + mid) == get(j, j + mid):
-            low = mid
-        else:
-            high = mid - 1
-
-    return low
+```cpp
+if (h.get(0, len) == h.get(n - len - 1, n - 1)) ...  // WRONG: the "suffix" is shifted by one
 ```
 
-## Implementation Notes
+Test: `abcdef`. Expected an empty line; this prints `5`, because for `len = 5` it compares `s[0, 5)` with itself. Write both pieces as `[l, l + len)` and check that the second ends at `n`. Comparing hashes of pieces of **different** lengths is the same family of bug.
 
-### 1. Keep Endpoints Half-Open
+## Generate Tests And Compare
 
-Use one interval convention everywhere:
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to hashing.
 
-```text
-[l, r)
-```
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Finding Borders (motivating) | compare prefix and suffix letter by letter for every length, `O(n²)` | 7 (listed below) |
 
-This makes:
+<CodeFromFile path="solutions/strings/hashing/findingborders.gen.cpp" mark="9-13" />
 
-- substring length = `r - l`
-- prefix hash arrays cleaner
-- binary search bounds less error-prone
+Small inputs are short blocks over `ab` or `abc` repeated (many borders), sometimes with one letter changed, or random words over 1–3 letters.
+Max inputs have $n = 10^6$ in four shapes: `a^n`, a Thue–Morse prefix, a random block of length 1000 repeated, and random letters with equal ends.
 
-### 2. The Repo Template Uses Unsigned 64-Bit Overflow
+<CodeFromFile path="solutions/strings/hashing/findingborders.brute.cpp" />
 
-The current repo starter chooses:
+Run it: `bash ../../../scripts/stress.sh findingborders 500` in `solutions/strings/hashing` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/hashing --max 3` from the repo root.
 
-- one fixed 64-bit base
-- natural overflow modulo `2^64`
+**What the kit caught.** With bugs injected on purpose: the mod-$2^{64}$ fixed-base hash (mistake 1) failed on edge case 7 (it printed `1024`); the missing normalisation (mistake 2) and `a * b % MOD` (mistake 3) failed on edge case 2 (`aaaaaa`); the shifted suffix (mistake 4) failed on edge case 3 (`abcdef`).
 
-This is a very common contest choice because it is tiny and fast.
+**When a hashing test fails,** first find the smallest failing input, then print `get` of the two pieces next to the pieces themselves. Equal pieces with different hashes mean `get` is broken (normalisation, overflow, a wrong power); different pieces with equal hashes on a tiny input mean the modulus or the base is too weak, or the input is an anti-hash test.
 
-But it is still a fingerprinting scheme, not an exact proof system.
+**Edge-case checklist for hashing:**
 
-### 3. Base Choice Is Part Of The Collision Story
+- `n = 1` (nothing to compare), all letters equal (every comparison is "equal"), no match at all;
+- pieces that overlap, and pieces at the very start and the very end;
+- the subtraction in `get` going below zero (any input with many equal pieces);
+- an anti-hash input: the Thue–Morse word for mod $2^{64}$;
+- pieces of different lengths (must never be compared by hash);
+- characters outside `a`–`z` (values above 127: `unsigned char`).
 
-A bad or predictable base can make collisions easier to engineer.
+The generator covers all items except the last two, which belong to other problems' inputs.
 
-Typical contest routes:
+## Going Deeper
 
-- fixed strong-looking base for convenience
-- randomized base at runtime for harder adversarial attacks
-- double hashing if the problem is especially collision-sensitive
+The core builds prefix hashes, bounds the error, and solves borders. This layer is the reference: LCP and order of substrings, palindromes,
+repeated substrings, how to choose the base and modulus (double hashing, $2^{61} - 1$, $2^{64}$ and the attacks on it), Rabin–Karp, hashing
+under updates and hashing other objects. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-### 4. Normalize Only In The Right Model
+## Variants
 
-With the repo's rolling-prefix formula, `get(l, r)` already returns a normalized substring fingerprint for that exact interval length.
+### LCP By Binary Search
 
-So equal-length substring comparison is direct:
+The longest common prefix of the suffixes `s[a, n)` and `s[b, n)` is the largest `k` with `get(a, a + k) == get(b, b + k)`. The predicate "the first `k` characters agree" is monotone (true up to the LCP, false after), so binary search finds it with `O(log n)` hash comparisons. The template's `lcp` uses the site's [last_false](../../foundations/patterns/binary-search/) idiom: `lo` is a length known to match, `hi` a length known not to (or too long), and the loop keeps `hi − lo > 1`.
+
+**Example.** `abcababcab`, `lcp(2, 7)`: `hi = 10 − 7 + 1 = 4`, `lo = 0`. Probe `2`: `ca` = `ca`, so `lo = 2`; probe `3`: `cab` = `cab`, so `lo = 3`; now `hi − lo = 1`: the LCP is `3`. `lcp(0, 5) = 5` (the border `abcab`).
+
+**Cost:** `O(log n)` time per query, no extra memory; each probe is one comparison, so a query fails with probability at most `log₂(n)·(n − 1)/M`.
+
+**Pitfall:** `hi` must be one more than the longest possible length, `n − max(a, b) + 1`; using `n − max(a, b)` loses the case where one suffix is a prefix of the other.
+
+### Comparing Two Substrings
+
+To decide whether `s[l1, r1) < s[l2, r2)` lexicographically: let `k` be their LCP capped at the shorter length. If `k` reaches the shorter length, the shorter piece is smaller (or they are equal); otherwise compare the characters at offset `k`. That is the template's `less_than`, `O(log n)`.
+
+**Uses.** Sort substrings or suffixes with `std::sort` and this comparator in `O(n log² n)` (a simple alternative to a suffix array for $n \le 10^5$); compare rotations by hashing `s + s` (CSES *Minimal Rotation*: the smallest rotation is the minimum over `n` windows of length `n` of the doubled string, `O(n log n)`).
+
+**Pitfall:** the comparator must be a strict weak order; return `false` for equal pieces (`less_than` does), or `std::sort` may crash.
+
+### Palindromes: A Forward And A Reversed Hash
+
+Build `StringHash` on `s` and on `t = reverse(s)`. The piece `s[l, r)` read backwards is `t[n − r, n − l)`, so `s[l, r)` is a palindrome exactly when `get_s(l, r) == get_t(n − r, n − l)`: `O(1)` per test.
+
+**Longest palindrome** (VNOJ *PALINY*): for odd lengths, "there is a palindrome of length `2k + 1`" is monotone in `k` (remove one letter from each end), so binary search on `k` with an `O(n)` scan per probe: `O(n log n)`; do the same separately for even lengths. Memory: two hash structures, twice that of one. [Manacher](../palindromes/) does it exactly in `O(n)`; hashing wins when palindrome tests are mixed with other substring tests, or under updates.
+
+**Pitfall:** one binary search over all lengths is wrong: `abba` has a palindrome of length 4 but none of length 3, so the predicate is not monotone across parities.
+
+### Longest Substring That Repeats (At Least `k` Times)
+
+"Is there a substring of length `L` that occurs at least `k` times?" is monotone in `L` (a shorter piece of a repeated substring repeats too). For a fixed `L`, compute the `n − L + 1` window hashes, sort them, and look for a run of `k` equal values: `O(n log n)` per probe, `O(n log² n)` in total, `O(n)` memory (VNOJ *DTKSUB*).
+
+**Collision risk:** this is the birthday situation, `m` hashes in one sorted list. With `m = 5·10⁴` windows and one prime near $10^9$, some two different windows collide with probability about 0.71; with $2^{61} - 1$, about $5 \cdot 10^{-10}$.
+
+**Pitfall:** a hash collision here makes a false "repeat"; a single $10^9$ modulus is not enough.
+
+### Choosing The Base And The Modulus
+
+**The value of a character** must be smaller than `M`. It must also be nonzero if hashes of pieces of different lengths are ever mixed (in one set, for example): with `a` = 0, the strings `b` and `ab` get the same hash. Code + 1 avoids the question.
+
+**The base** must be random; its size does not matter for the lemma, which only needs it uniform among many values. A common habit, a fixed prime above the alphabet size (311, 911382323), is fine against random tests and fragile against hacks ([why](#why-the-base-must-be-random)).
+
+**The modulus**, three common choices:
+
+1. **One prime near $10^9$** (`1e9 + 7`, `998244353`) with `long long` products. Fast and simple, but the guarantee per comparison is only `(L − 1)/M ≈ 10⁻³` at $L = 10^6$, and the birthday table above rules it out for large sets of hashes.
+2. **Double hashing**: two such primes with independent random bases; two strings collide only if both hashes collide. Guarantee per comparison $\big((L-1)/10^9\big)^2 \approx 10^{-6}$; birthday behaviour like one modulus near $10^{18}$. Twice the time and memory (33 MB at $10^6$), and pairs of numbers to carry around.
+3. **The Mersenne prime $2^{61} - 1$** with a random base (the template): one hash, guarantee $4.3 \cdot 10^{-13}$ per comparison at $L = 10^6$, products via `__uint128_t` and the fold `(c & M) + (c >> 61)`. The default of this site.
+
+**Modulo $2^{64}$** (unsigned overflow, [rolling-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/rolling-hash.cpp)) is the fastest, and broken. $\mathbb{Z}_{2^{64}}$ is not a field, so the lemma fails, and two explicit attacks work for every base:
+
+- **Even base:** $B^{64} \equiv 0 \pmod{2^{64}}$, so in a string of length 65 the first character is multiplied by zero: `x` followed by 64 `q` and `y` followed by 64 `q` collide.
+- **Odd base, the Thue–Morse attack.** Let $S_0 = $ `a`, $T_0 = $ `b`, $S_{k+1} = S_k T_k$, $T_{k+1} = T_k S_k$ (the Thue–Morse word and its complement, length $2^k$). Since $\operatorname{hash}(xy) = \operatorname{hash}(x)\, B^{|y|} + \operatorname{hash}(y)$, the difference $D_k = \operatorname{hash}(S_k) - \operatorname{hash}(T_k)$ satisfies
 
 $$
-get(l_1, r_1) = get(l_2, r_2).
+D_{k+1} = D_k \,\big(B^{2^k} - 1\big), \qquad D_0 = -1,
 $$
 
-Do not add extra modular inverses or shifting unless your hash convention actually requires them.
+$$
+D_k = -\prod_{i=0}^{k-1} \big(B^{2^i} - 1\big).
+$$
 
-### 5. Hashing Is A Filter, Not A License To Forget Exact Algorithms
+For odd `B`, $B - 1$ is even and $B^{2^i} - 1 = (B^{2^{i-1}} - 1)(B^{2^{i-1}} + 1)$ is divisible by $2^{i+2}$ for $i \ge 1$ (start: $B^2 - 1 = (B - 1)(B + 1)$ is divisible by 8; each step multiplies by another even factor). So $2^{1 + (k-1)(k+4)/2}$ divides $D_k$, and the exponent reaches 64 at $k = 10$: **$S_{10}$ and $T_{10}$, two strings of length 1024, collide modulo $2^{64}$ for every odd base.** `rolling-hash.test.cpp` and the page's tests check this for random bases; the generator's edge case 7 uses $S_{11} = S_{10} T_{10}$, whose prefix and suffix of length 1024 are exactly that pair.
 
-If the problem is really:
+A random base does not help modulo $2^{64}$: the attack works for all bases at once. Use it only where nobody can prepare tests against your code (and you accept the risk), or combine it with a prime modulus.
 
-- exact one-pattern matching
-- exact border computation
-- exact prefix structure
+**Pitfall:** "double hashing" with two moduli where one is $2^{64}$ and the other is a fixed known prime with a fixed base can still be attacked (collide one hash first, then the other); randomise the bases.
 
-then KMP or Z may be the cleaner endorsed tool.
+### Rabin–Karp: One Pattern In A Text
 
-Hashing wins when flexibility matters more than determinism.
+The original use: compare `hash(p)` with the hash of every window `t[i, i + m)`, either through `get` or with a rolling update `h = (h − value(t[i])·B^(m−1))·B + value(t[i + m])`. `O(n + m)` time; with a letter-by-letter check after each hash match it is Las Vegas (always correct), and the expected extra work is tiny unless the answer has many matches. For one pattern, [KMP](../kmp/) is exact with the same cost; Rabin–Karp generalises to many patterns of the **same length** (a set of their hashes) and to 2D patterns.
 
-### 6. Adversarial Judges Change The Recommendation
+### Hashing Under Updates
 
-If a problem is notorious for anti-hash tests, strengthen your policy:
+If characters change, store hashes in a [segment tree](../../data-structures/segment-tree/): each node keeps the hash and the length of its segment, and two children combine as `hash(left)·B^len(right) + hash(right)`. Point update and range hash in `O(log n)`; with a second tree on the reversed string, palindrome queries with updates (CSES *Palindrome Queries*). Memory: about 4 nodes per character.
 
-- double hash
-- randomize base
-- or add exact verification at the final candidate stage
+### Hashing Other Objects
 
-The tool itself does not change. The collision-management discipline does.
+- **Rooted trees:** hash a node from the sorted hashes of its children; equal hashes suggest isomorphic subtrees ([Tree Isomorphism](../../graphs/tree-isomorphism/)).
+- **Multisets and sets:** give each value a random 64-bit number and add (multiset) or XOR (set parity) them; a range of an array becomes a prefix-sum of random numbers. Collisions follow the same birthday arithmetic.
+- **Hash maps with integer keys** (`unordered_map`): a different problem, solved with a randomised mixer, [splitmix-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/splitmix-hash.cpp).
 
-### 7. Hashing Versus Suffix Array
+### Variant Chooser
 
-This is the most useful high-level judgment:
+| Situation | Use | Cost per query |
+| --- | --- | --- |
+| equal-length substring equality, borders | `get(l1, r1) == get(l2, r2)` | `O(1)` |
+| longest common prefix of two suffixes | `lcp(a, b)`, binary search | `O(log n)` |
+| lexicographic order of two substrings, sorting suffixes or rotations | `less_than` | `O(log n)` |
+| palindrome tests | forward + reversed hash | `O(1)` |
+| longest substring occurring `≥ k` times, longest common substring | binary search on the length + sorted hashes | `O(n log n)` per probe |
+| a string that changes | segment tree of hashes | `O(log n)` |
+| hackable tests, one hash | $2^{61} - 1$, random base | — |
+| speed only, trusted tests | mod $2^{64}$ (attackable) | — |
 
-- hashing is lighter and easier when you only need a fast substring equality primitive
-- suffix array is stronger and exact when you need global order or LCP structure
+For situations where hashing is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-If the problem can be solved by:
+## Special Cases And Optimisations
 
-- "compare substrings many times"
+**Las Vegas instead of Monte Carlo.** If the number of hash matches is small, confirm each one letter by letter: the answer becomes certain, and the cost is the total length of the confirmed matches. In Finding Borders on `a^n` every length matches, so confirming would cost `O(n²)`: there the probabilistic bound is the guarantee.
 
-then hashing is often the fastest path to code.
+**No modular inverses.** Some books store $\sum \text{value}(s_i) B^i$ (lowest power first); then two pieces must be brought to the same power by multiplying (or dividing by an inverse) before comparing. The `pref[i + 1] = pref[i]·B + value` form used here is normalised already: `get(l, r)` depends only on the piece.
 
-If the problem is about:
+**No `__int128`.** MSVC lacks `__uint128_t`; use `_umul128`, or split the factors into 31-bit halves, or fall back to double hashing with two primes below $2^{31}$ and `long long` products.
 
-- "what is the sorted structure of all suffixes?"
+**Negative remainders.** In C++ `(a − b) % M` is negative when `a < b`; add `M` (signed types) or compare first (unsigned), as `get` does.
 
-then hashing is usually a helper, not the main structure.
+**Speed.** One `mul` per character to build and one per `get`; avoid `%` in inner loops. At $10^6$ characters, building takes a few milliseconds.
 
-## Practice Archetypes
+**Other alphabets.** For `vector<int>` input, use value = `x + 1` after compressing to `[0, M − 1)`; values must be below `M`.
 
-The most common hashing-flavored tasks are:
+**2D hashing.** For a grid, hash each row with base `B1`, then hash the column of row hashes with base `B2`; a sub-rectangle hash comes from 2D prefix hashes like [2D prefix sums](../../foundations/patterns/prefix-sums/).
 
-- **prefix / suffix equality**
-- **border checks**
-- **substring equality queries**
-- **binary search on longest equal length**
-- **palindrome queries with forward + reverse hashes**
+## Connections And History
 
-The strongest contest smell is:
+- **KMP and Z** ([KMP](../kmp/), [Z-function](../z-function/)) are exact and linear for one pattern, borders and periods; hashing is the flexible tool when the pairs to compare are arbitrary. A rule of thumb: if the primitive is "compare two substrings fast", hash; if the whole problem is one exact string task, use the exact algorithm.
+- **Suffix arrays and LCP** ([Suffix Array And LCP](../suffix-array-lcp/)) give the sorted order of all suffixes and every adjacent LCP exactly; hashing with `less_than` builds the same order in `O(n log² n)`. When the problem is about the global sorted structure of suffixes, the suffix array (or a [suffix automaton](../suffix-automaton/)) is the main structure and hashing a helper.
+- **Manacher** ([Palindromes](../palindromes/)) is the exact `O(n)` answer to palindrome questions on a static string.
+- **History.** R. M. Karp and M. O. Rabin, *Efficient randomized pattern-matching algorithms*, IBM J. Research and Development 31(2), 1987, introduced fingerprints of the text window for pattern matching (Rabin–Karp) and analysed them with random primes. J. L. Carter and M. N. Wegman, *Universal classes of hash functions*, JCSS 18, 1979, founded the analysis of hash functions chosen at random; the polynomial bound on this page is the one-variable case of the root-counting argument. The Thue–Morse attack on overflow hashing became known to competitive programmers through Zlobober's Codeforces blog entry 4898 (2012), which built the test from the parity of `popcount(i)`, used it (length 2048) to break an overflow-hash solution of 7D *Palindrome Degree*, proved that the hash difference is a product $(B - 1)(B^2 - 1)(B^4 - 1)\cdots$ and traced the test back to a 2003 St. Petersburg school contest; the VNOI Wiki article cites it; $2^{61} - 1$ with a random base is the usual recommendation in later contest write-ups.
 
-- many equality checks
-- flexible substring positions
-- exact linear algorithms exist, but the problem shape wants a reusable comparison oracle
+## Check Yourself
 
-## References And Repo Anchors
+1. With `B = 10`, `M = 1000` and value = the digit itself, `s = 4271`: compute `pref` and `get(2, 4)`.
 
-Research sweep refreshed on `2026-04-24`.
+<Hint title="Answer">
+`pref = [0, 4, 42, 427, 271]` (`4271 mod 1000`). `get(2, 4) = pref[4] − pref[2]·B² = 271 − 42·100 = −3929 ≡ 71 (mod 1000)`: the digits `71`. The subtraction went negative, which is why `get` normalises.
+</Hint>
 
-Primary / background:
+2. Why does `get(0, len) == get(n − len, n)` never miss a real border, and when can it report a false one?
 
-- [Karp and Rabin: Efficient Randomized Pattern-Matching Algorithms (bibliographic pointer)](https://cir.nii.ac.jp/crid/1361137044594504832)
+<Hint title="Answer">
+Equal pieces always have equal hashes, so a real border is never missed (as long as `get` is implemented correctly). A false border needs a collision: probability at most `(len − 1)/M` per comparison for a random base and prime `M`, or certainty on an anti-hash test for mod $2^{64}$.
+</Hint>
 
-Course:
+3. A solution inserts all $10^5$ substrings of length 20 of a string into a set of hashes modulo $10^9 + 7$ to count distinct ones. Is that safe?
 
-- [Princeton COS226: Substring Search / Rabin-Karp lecture slides](https://www.cs.princeton.edu/courses/archive/spring12/cos226/lectures/53SubstringSearch.pdf)
-- [CMU 15-451: Karp-Rabin lecture notes](https://www.cs.cmu.edu/afs/cs/academic/class/15451-f14/www/lectures/lec6/karp-rabin-09-15-14.pdf)
+<Hint title="Answer">
+No: by the birthday table, $10^5$ hashes modulo a prime near $10^9$ collide with probability about 0.99, and a collision undercounts. Use $2^{61} - 1$ (probability about $2 \cdot 10^{-9}$) or double hashing.
+</Hint>
 
-Reference:
+4. (Going Deeper) Find the bug, and give a tiny test.
 
-- [CP-Algorithms: String Hashing](https://cp-algorithms.com/string/string-hashing.html)
-- [USACO Guide: Hashing](https://usaco.guide/gold/hashing)
+```cpp
+int lo = 0, hi = n - max(a, b);
+while (hi - lo > 1) { int mid = (lo + hi) / 2; if (get(a, a + mid) == get(b, b + mid)) lo = mid; else hi = mid; }
+return lo;
+```
 
-Practice:
+<Hint title="Answer">
+`hi` must be `n − max(a, b) + 1`: `hi` is a length assumed to fail, but `n − max(a, b)` can be the true LCP. Test `s = aa`, `a = 0`, `b = 1`: `hi = 1`, the loop never runs, the result is `0`; the LCP is `1` ([LCP by binary search](#lcp-by-binary-search)).
+</Hint>
 
-- [CSES Problem Set](https://cses.fi/problemset/)
+5. (Going Deeper) Why does a random base not save the mod-$2^{64}$ hash, while it does save the mod-$(2^{61} - 1)$ hash?
 
-Repo anchors:
+<Hint title="Answer">
+For a prime `M`, a fixed pair of different strings collides only when `B` is a root of a nonzero polynomial over a field: at most `L − 1` bad bases out of about `M`. Modulo $2^{64}$ there is no field: the Thue–Morse difference $\prod (B^{2^i} - 1)$ is divisible by $2^{64}$ for **every** odd `B` once the length is 1024, and every even `B` fails on length 65.
+</Hint>
 
-- practice ladder: [Hashing ladder](../../../practice/ladders/strings/hashing/)
-- practice note: [Finding Borders](../../../practice/ladders/strings/hashing/findingborders/)
-- starter template: [rolling-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/rolling-hash.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
+6. **Which statement fits this technique?** For each, say "hashing", or name the better tool.
 
-## Related Topics
+   - (a) $10^5$ queries: are `s[l1, r1)` and `s[l2, r2)` equal?
+   - (b) Count the occurrences of one pattern in a text, exactly, on a judge with hacks.
+   - (c) The longest substring that occurs at least twice, $n = 10^5$.
+   - (d) Count the distinct integers in an array with `unordered_map`, on Codeforces.
+   - (e) The longest palindromic substring of one fixed string.
+   - (f) Strings change by point updates; queries ask whether a range is a palindrome.
 
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
-- [Suffix Array And LCP](../suffix-array-lcp/)
-- [Suffix Automaton](../suffix-automaton/)
-- [Tree Isomorphism](../../graphs/tree-isomorphism/): hashing applied to rooted subtrees instead of substrings
+<Hint title="Answer">
+(a) Hashing, `O(1)` per query. (b) a trap: [KMP](../kmp/) or Z, exact and linear. (c) hashing with binary search on the length (or a suffix array). (d) a trap: a hash **map**; use the splitmix-hash template. (e) a trap: Manacher (hashing works but is not needed). (f) hashing in a segment tree, forward and reversed.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Borders', url: 'https://cses.fi/problemset/task/1732', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'String Matching', url: 'https://cses.fi/problemset/task/1753', note: 'Rabin–Karp: compare hash(p) with every window (exact with KMP)' },
+		{ judge: 'VNOJ', name: 'SUBSTR - Xâu con', url: 'https://oj.vnoi.info/problem/substr', note: '|A|, |B| ≤ 10^6: print on one line every 1-based position where B occurs in A; the VNOI Wiki hash article solves it with hashing' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Minimal Rotation', url: 'https://cses.fi/problemset/task/1110', note: 'comparing substrings of s + s with lcp / less_than' },
+		{ judge: 'VNOJ', name: 'PALINY - Palindrome dài nhất', url: 'https://oj.vnoi.info/problem/paliny', note: 'length of the longest palindromic substring, N ≤ 5·10^4; forward + reversed hash, binary search per parity' },
+		{ judge: 'Codeforces', name: '126B - Password', url: 'https://codeforces.com/problemset/problem/126/B', rating: 1700, note: 'borders that also occur inside: binary search the length with hashes' },
+		{ judge: 'Codeforces', name: '271D - Good Substrings', url: 'https://codeforces.com/problemset/problem/271/D', rating: 1800, note: 'distinct substrings by a set of hashes: the birthday table decides the modulus' },
+		{ judge: 'Codeforces', name: '1326D2 - Prefix-Suffix Palindrome (Hard version)', url: 'https://codeforces.com/problemset/problem/1326/D2', rating: 1800, note: 'palindrome tests with a forward and a reversed hash' },
+		{ judge: 'Codeforces', name: '514C - Watto and Mechanism', url: 'https://codeforces.com/problemset/problem/514/C', rating: 2000, note: 'set of hashes, change one letter in O(1); a classic anti-hash target, use 2^61 − 1' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'VNOJ', name: 'DTKSUB - Chuỗi con xuất hiện K lần', url: 'https://oj.vnoi.info/problem/dtksub', note: 'N ≤ 50 000, K ≤ 200: length of the longest substring occurring at least K times (occurrences may overlap); binary search + sorted hashes' },
+		{ judge: 'CSES', name: 'Palindrome Queries', url: 'https://cses.fi/problemset/task/2420', note: 'hashing under updates: a segment tree of forward and reversed hashes' },
+		{ judge: 'Codeforces', name: '7D - Palindrome Degree', url: 'https://codeforces.com/problemset/problem/7/D', rating: 2200, note: 'prefix palindromes by forward and reversed hashes, then a DP' },
+		{ judge: 'Codeforces', name: '25E - Test', url: 'https://codeforces.com/problemset/problem/25/E', rating: 2200, note: 'longest overlaps of three strings by hash comparison, try all orders' },
+		{ judge: 'Codeforces', name: '580E - Kefa and Watch', url: 'https://codeforces.com/problemset/problem/580/E', rating: 2500, note: 'period queries under range assignment: lazy segment tree of hashes' },
+	]}
+/>
+
+For *Password*:
+
+<Hint n={1}>
+A candidate answer is a border (prefix = suffix) that also occurs strictly inside the string. List the borders with hashes, longest first.
+</Hint>
+
+<Hint n={2}>
+For a border of length `L`, check whether some `i` in `[1, n − L)` has `get(i, i + L) == get(0, L)`. A faster route: if a border of length `L` occurs inside, so do all shorter borders, so binary search over the sorted list of borders.
+</Hint>
+
+For *Palindrome Queries*:
+
+<Hint n={1}>
+Keep two segment trees of hashes: one over `s`, one over `reverse(s)`. A node stores the hash of its segment and the segment length.
+</Hint>
+
+<Hint n={2}>
+With 0-based inclusive positions, `s[a..b]` is a palindrome iff its forward hash equals the reversed tree's hash of the mirrored range `[n − 1 − b, n − 1 − a]`. Update both trees at mirrored positions (`i` and `n − 1 − i`).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="String Hashing: contest checklist">
+
+**Key takeaways:**
+
+- `pref[i + 1] = pref[i]·B + value(s[i])`, `get(l, r) = pref[r] − pref[l]·B^(r−l)`: any substring's hash in `O(1)`.
+- Unequal hashes prove unequal strings; equal hashes mean equal with probability `≥ 1 − (L − 1)/M` for a random `B` and prime `M`.
+- Use $M = 2^{61} - 1$ with a random base. Mod $2^{64}$ is broken by Thue–Morse for every base; one prime near $10^9$ is too weak for many comparisons or large sets.
+- LCP and order by binary search in `O(log n)`; palindromes with a reversed hash.
+
+**Recognition cues:** "compare these substrings many times", "longest … that repeats / is common", "binary search on the length", "prefix equals suffix for many lengths", "palindrome queries".
+
+**Core to know by heart:**
+
+```cpp
+pref[i + 1] = (mul(pref[i], B) + s[i] + 1) % M;   // build, M = 2^61 - 1, B random
+power[i + 1] = mul(power[i], B);
+uint64_t get(int l, int r) { return (pref[r] + M - mul(pref[l], power[r - l])) % M; }
+```
+
+**Before submitting:**
+
+- random base, prime modulus ([mistake 1](#common-mistakes)); normalised subtraction and 128-bit products ([mistakes 2–3](#common-mistakes));
+- equal-length pieces, half-open ends ([mistake 4](#common-mistakes));
+- count the comparisons or the set size and check the [probability tables](#how-probable-is-a-collision);
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 10^6$ → `O(n)` build, 17 MB; queries `O(1)`, LCP `O(log n)`.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Finding Borders on `abcababcab` by hand; the brute force on `a^n`.
+2. (10 min) Decimal warm-up: `4271` and `42` give `71`. Then the formula `get(l, r)` with powers; the overview figure.
+3. (10 min) Students build `pref` for `abcababcab` with `B = 31`, `M = 10007`; check with the visualizer.
+4. (10 min) Collisions: `abcdabca` with `M = 61` in the visualizer; the root-counting lemma on the board.
+5. (10 min) The template and the solution; the probability table at $n = 10^6$.
+
+**Homework:** Finding Borders, String Matching (hashing), VNOJ SUBSTR.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The Thue–Morse attack: build $S_3$, $T_3$, derive $D_{k+1} = D_k (B^{2^k} - 1)$, count factors of 2.
+7. (10 min) The birthday table: why a set of $10^5$ hashes needs more than one $10^9$ modulus.
+8. (15 min) LCP by binary search and `less_than`; palindromes with a reversed hash.
+9. (5 min) Inject mistake 2 into the solution and run the stress test live.
+
+**Homework:** Minimal Rotation, Password, Good Substrings; strong students Palindrome Queries.
+
+**Board example:** `abcababcab` with the `pref` row and the two copies of `ab` at `[0, 2)` and `[8, 10)`.
+
+**Questions to ask:** "Which direction of 'equal strings ⇔ equal hashes' is certain?" "Why must the base be chosen after the test is fixed?"
+
+**Typical mistakes:** Common Mistakes 1 (students copy a fixed-base overflow hash from old code), 2 and 3 (unsigned subtraction and overflow), 4 (off-by-one windows), and the single small modulus in set-of-hashes problems.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- R. M. Karp, M. O. Rabin, *Efficient randomized pattern-matching algorithms*, IBM J. Res. Dev. 31(2), 1987 ([bibliographic record](https://cir.nii.ac.jp/crid/1361137044594504832)).
+- J. L. Carter, M. N. Wegman, *Universal classes of hash functions*, J. Computer and System Sciences 18(2), 1979.
+- [CP-Algorithms: String Hashing](https://cp-algorithms.com/string/string-hashing.html): the same formulas, collision estimates, applications.
+- [VNOI Wiki: Hash](https://wiki.vnoi.info/algo/string/hash) (in Vietnamese): SUBSTR, PALINY, cyclic shifts, DTKSUB, accuracy estimates and the overflow attack.
+- Zlobober, [Anti-hash test](https://codeforces.com/blog/entry/4898) (Codeforces blog entry 4898, 2012): the Thue–Morse string breaks polynomial hashing modulo $2^{64}$ for every odd base.
+- Course notes: [Princeton COS226: Substring Search (Rabin–Karp)](https://www.cs.princeton.edu/courses/archive/spring12/cos226/lectures/53SubstringSearch.pdf), [CMU 15-451: Karp–Rabin lecture notes](https://www.cs.cmu.edu/afs/cs/academic/class/15451-f14/www/lectures/lec6/karp-rabin-09-15-14.pdf), [USACO Guide: Hashing](https://usaco.guide/gold/hashing).
+- [CSES Problem Set](https://cses.fi/problemset/), string algorithms section.
+
+**Repo anchors:**
+
+- Templates: [string-hash-61.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/string-hash-61.cpp) (test `string-hash-61.test.cpp`), the attackable [rolling-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/rolling-hash.cpp) (test `rolling-hash.test.cpp`), and for hash maps [splitmix-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/splitmix-hash.cpp)
+- [Finding Borders note](../../../practice/ladders/strings/hashing/findingborders/), [Hashing ladder](../../../practice/ladders/strings/hashing/)
+- [String cheatsheet](../../../notebook/string-cheatsheet/), [String hashing hot sheet](../../../notebook/string-hashing-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Palindromes / Manacher](../palindromes/), then [Suffix Array And LCP](../suffix-array-lcp/) (exact order of suffixes) and [Tree Isomorphism](../../graphs/tree-isomorphism/) (hashing trees).

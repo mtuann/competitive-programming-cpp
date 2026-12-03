@@ -9,12 +9,6 @@ Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.gith
 New here? Open [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): it walks you through the Level 0 pages in order and explains how levels, ladders and testing work.
 The [algorithm map on the homepage](https://mtuann.github.io/competitive-programming-cpp/) shows every topic by level and area; hover a topic to see what to learn first.
 
-## Support
-
-If this repo helps your training or saves you time, you can support the project here:
-
-[Support competitive-programming-cpp](https://thanksalot.netlify.app/)
-
 ## Start Here
 
 | If you are... | Start with | Goal |
@@ -147,3 +141,5 @@ This repo is still growing from scaffold to full curriculum, so the highest-valu
 ## License
 
 Code (`templates/`, `solutions/`, `scripts/`, site code) is released under the [MIT License](LICENSE). Written content (topic pages, practice notes, notebook, docs, translations) is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [LICENSE](LICENSE) for details.
+
+© 2026 [Tuan Nguyen](https://mtuann.github.io/).

@@ -1,0 +1,626 @@
+---
+title: "Karatsuba Multiplication"
+description: "Karatsuba multiplication: multiply two n-digit numbers or two length-n polynomials with three half-size products instead of four, O(n^1.585) time and O(n) memory; the crossover with schoolbook, carries, overflow bounds, and why FFT wins for larger n."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 75
+prerequisites:
+  - topics/foundations/recurrences-master-theorem
+  - topics/foundations/cpp-language
+related:
+  - topics/math/fft-ntt
+  - topics/math/polynomial-fps
+  - topics/math/modular-arithmetic
+  - topics/foundations/recursion-backtracking
+  - topics/foundations/patterns/sorting
+templates:
+  - templates/math/karatsuba.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W1 of the content revision plan, written in W5). pageType technique (not math): the page teaches one algorithm with a template, a proof and a kit; its worked example is a call tree, not a calculation table. Scope covered: Karatsuba identity and proof (correctness by induction, cost T(n) = 3T(n/2) + O(n) summed level by level, master theorem linked, not re-derived), crossover threshold measured against schoolbook (Apple M4, Apple clang 21, -O2: Karatsuba ahead from about 48 limbs; cutoff sweep flat between 16 and 48, template uses 32), why FFT wins asymptotically (Connections and Variants, linked to FFT / NTT, not re-taught), template templates/math/karatsuba.cpp (+ karatsuba.test.cpp vs schoolbook, small cutoffs 1, 2, 3, 5, worked example through the recursion, 2^16 limbs of 9999 checked at random points mod 2^61 - 1). Correctness focus: carry only after the recursion (base 10^4 limbs), z1 = mid - z0 - z2, padding to base * 2^k, one preallocated buffer (res 2N + buf 4N, depth log2(N / base)), overflow bound N * 2^k * (B - 1)^2 = 8.32e17 at 5e5 limbs of base 10^4 (and the l1 bound), chunking of unbalanced sizes. Motivating problem: Library Checker Multiplication of Big Integers (2e6 digits each, 5 s): the solution runs 1.62 s at the max all-nines case on the machine above (not submitted to the judge). Figure plan: overview yes (2 x 2 table of half products, Matrix kit), step figures 5 (recursion-tree engine on 1234 * 5678, cutoff 1), visualizer yes (KaratsubaViz, recursion-tree engine, runs kara_rec's lines with the cutoff taken as 1, opens on 1234 5678), counterexample in prose (different split points, numbers asserted). Every printed number is asserted in viz/karatsuba-and-fast-multiplication/karatsuba.test.ts; measured times are typed from scratchpad benchmarks. Kit: multiplicationofbigintegers (brute = decimal schoolbook on digits with carry per row; 8 edge cases; 4 max shapes). Injected bugs: z1 = mid - z0 only (caught by edge 3 and by karatsuba.test.cpp), adding z1 at offset n instead of h (edge 3), printing inner limbs without leading zeros (edge 3). VNOJ: no relevant problem in data/vnoj-index.json (no big-number or FFT problem indexed). SPOJ POLYMUL and SPOJ MUL: statement checked 2026-12-02. History dates (Karatsuba-Ofman 1962, Toom 1963, Cook 1966, Schönhage-Strassen 1971, Harvey-van der Hoeven 2019/2021, Strassen 1969): citations checked 2026-12-02 (Crossref, Wikipedia); corrected 'within weeks' -> 'within a week'. Open questions: Matrix Multiplication (Strassen) is linked from Do not use when and Connections (added in W5 D)."
+---
+
+import RecursionTreeFigure from '~/components/viz/engines/recursion-tree/RecursionTreeFigure.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import KaratsubaViz from '~/components/viz/karatsuba-and-fast-multiplication/KaratsubaViz.svelte';
+import { messages } from '~/components/viz/karatsuba-and-fast-multiplication/karatsuba';
+import { steps, stepIndex, overview, stepLegend } from '~/components/viz/karatsuba-and-fast-multiplication/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = steps();
+export const F = stepIndex(S);
+export const OV = overview('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
+
+Multiplying two $n$-digit numbers digit by digit, as in school, takes $n^2$ digit products. Karatsuba's trick splits each
+number into two halves and gets the full product from **three** half-size products instead of four. Applied
+recursively, that gives $O(n^{\log_2 3}) \approx O(n^{1.585})$: more than 20 times faster than schoolbook at about $2.6 \cdot 10^5$
+digits (measured), with a page of code and exact integer arithmetic. The same code multiplies polynomials.
+
+## At A Glance
+
+- **Use when:** the statement asks for the exact product of two very long numbers ("print $A \cdot B$", $A$ and $B$ with up to $10^5$–$10^6$ digits, no modulus), or for all coefficients of the product of two long coefficient arrays (a convolution $c_k = \sum_{i+j=k} a_i b_j$) with lengths in the tens of thousands up to about $5 \cdot 10^5$, where $O(n^2)$ is too slow and either no NTT-friendly modulus is given or exact integers are wanted without floating-point rounding.
+- **Do not use when:**
+  - the numbers fit in 64 or 128 bits: `long long` or `__int128` (see [C++ For Contests](../../foundations/cpp-language/));
+  - one factor is short (a few limbs): one schoolbook pass is $O(n \cdot m)$ and already linear ([multiply](#the-template) does this by itself);
+  - lengths are in the millions or there are many large products: $O(n \log n)$ with [FFT / NTT](../fft-ntt/);
+  - only the product modulo a small number, or only a few coefficients, is needed: compute those directly (one coefficient is one $O(n)$ sum);
+  - matrices, not numbers: [Matrix Multiplication](../matrix-multiplication/); the same idea gives Strassen's algorithm, which rarely pays off in a contest (see [Connections And History](#connections-and-history)).
+- **Key idea:** with $a = a_1 x^h + a_0$ and $b = b_1 x^h + b_0$, the product is $a_1 b_1 x^{2h} + (a_0 b_1 + a_1 b_0) x^h + a_0 b_0$, and the middle term needs no product of its own: $a_0 b_1 + a_1 b_0 = (a_0 + a_1)(b_0 + b_1) - a_0 b_0 - a_1 b_1$. Three recursive products of size $h = n/2$, plus additions; carries wait until the very end.
+- **Complexity:** $O(n^{\log_2 3}) \approx O(n^{1.585})$ time, $O(n)$ memory (result $2N$ cells plus one shared buffer of $4N$ cells, recursion depth $\log_2(N / \text{base})$, about 15 frames) ([numbers](#how-far-it-scales)).
+- **Template:** [karatsuba.cpp](#the-template): `multiply(a, b)` (schoolbook below the cutoff, chunks for unbalanced sizes), `karatsuba(a, b)`, `kara_rec`. **Convention:** 0-based coefficient vectors, `a[i]` = coefficient of $x^i$; a big integer is a vector of base-$10^4$ limbs, least significant first; no carry inside, one carry pass by the caller.
+- **Main trap:** forgetting to subtract $z_0$ and $z_2$ from the middle product, or adding $z_1$ at offset $n$ instead of $h$; and choosing a limb base so large that intermediate sums overflow `long long` ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. derive Karatsuba's identity and prove that three products suffice;
+  2. compute its cost $T(n) = 3T(n/2) + O(n) = O(n^{1.585})$ and its memory, and pick a cutoff by measuring;
+  3. multiply big integers exactly with limbs, a final carry pass, signs and zero;
+  4. bound every intermediate value so `long long` never overflows;
+  5. (Going Deeper) handle unbalanced sizes, polynomials modulo a prime, the subtractive variant, and know when Toom-Cook or FFT takes over.
+
+## Before You Start
+
+- **Recurrences** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): a recursion tree, summing work level by level, and the master theorem for $T(n) = aT(n/b) + f(n)$.
+- **Recursion** ([Recursion And Backtracking](../../foundations/recursion-backtracking/)): a function that calls itself on smaller inputs, the call stack, base cases.
+- **Integer limits** ([C++ For Contests](../../foundations/cpp-language/)): `long long` holds up to $2^{63} - 1 \approx 9.22 \cdot 10^{18}$; signed overflow is undefined behaviour.
+- **Positional notation:** $1234 = 1 \cdot 10^3 + 2 \cdot 10^2 + 3 \cdot 10 + 4$, so a number is a polynomial evaluated at $x = 10$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Solve $T(n) = 3T(n/2) + n$ with the master theorem.
+2. How many digit products does schoolbook multiplication of two 4-digit numbers make? And of two $n$-digit numbers?
+3. Write $1234$ as the polynomial $a(x)$ with $a(10) = 1234$, coefficients least significant first.
+
+<Hint title="Answers">
+1. $a = 3$, $b = 2$, $f(n) = n = O(n^{\log_2 3 - \varepsilon})$: case 1, $T(n) = \Theta(n^{\log_2 3})$ ([Recurrences](../../foundations/recurrences-master-theorem/)).
+2. $16$, and $n^2$ in general: every digit of one number meets every digit of the other.
+3. $a(x) = 4 + 3x + 2x^2 + 1x^3$, the vector `[4, 3, 2, 1]`.
+</Hint>
+
+**Key terms**
+
+- **limb**: one "digit" of a big integer in a large base (here $10^4$); a number is a vector of limbs, least significant first.
+- **coefficient vector**: `a[i]` = coefficient of $x^i$; a big integer is its limb vector read as a polynomial at $x = $ base.
+- **schoolbook multiplication**: every coefficient of one factor times every coefficient of the other, $n \cdot m$ products.
+- **convolution**: $c_k = \sum_{i+j=k} a_i b_j$, the coefficients of the product polynomial.
+- **carry**: moving the excess of a limb above base $- 1$ into the next limb; done once, after the polynomial product.
+- **cutoff** (threshold): the size below which the recursion switches to schoolbook, chosen by measuring.
+- **half products** $z_0 = a_0 b_0$, $z_2 = a_1 b_1$, and the **middle term** $z_1 = a_0 b_1 + a_1 b_0$.
+
+## Motivating Problem: Multiplication Of Big Integers
+
+> There are $T$ test cases. Each gives two integers $A$ and $B$ (possibly negative). Print $A \cdot B$.
+> Limits: $1 \le T \le 2 \cdot 10^5$; $|A|, |B| < 10^{2 \cdot 10^6}$ (up to two million digits each); the total number of characters of all $A$ and $B$ is at most $4 \cdot 10^6 + 2$. Time limit 5 s.
+
+This is Library Checker [Multiplication of Big Integers](https://judge.yosupo.jp/problem/multiplication_of_big_integers).
+
+**Input:** $T$, then $T$ lines `A B`. **Output:** $T$ lines, each $A \cdot B$ (no leading zeros, `0` for zero, a minus sign for negative products).
+
+**Sample input:**
+
+```text
+9
+47 10
+50 10
+3 -10
+0 -10
+-12 -34
+12345678901234567890 98765432109876543210
+-12345678901234567890 98765432109876543210
+-12345678901234567890 -98765432109876543210
+12345678901234567890 -12345678901234567890
+```
+
+**Sample output:**
+
+```text
+470
+500
+-30
+0
+408
+1219326311370217952237463801111263526900
+-1219326311370217952237463801111263526900
+1219326311370217952237463801111263526900
+-152415787532388367501905199875019052100
+```
+
+By hand on a small case: $-12 \cdot -34$: the signs give $+$, and $12 \cdot 34 = 12 \cdot 30 + 12 \cdot 4 = 360 + 48 = 408$. Signs and zero are bookkeeping; the whole difficulty is the size: two numbers of $2 \cdot 10^6$ digits.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Split a number into **limbs** of 4 decimal digits: $A = \sum_i a_i \cdot 10^{4i}$ with $0 \le a_i < 10^4$, stored as the vector `a = [a_0, a_1, ...]` (least significant first). Then $A$ is the polynomial $a(x) = \sum_i a_i x^i$ at $x = 10^4$, and $A \cdot B = c(10^4)$ with $c = a \cdot b$, $c_k = \sum_{i+j=k} a_i b_j$. Multiplying big integers is multiplying polynomials, followed by **one carry pass** that brings each $c_k$ back into $[0, 10^4)$. In the examples below the base is $10$ so that every limb is one digit.
+
+### Brute Force
+
+Schoolbook: for every pair $(i, j)$ add $a_i b_j$ to $c_{i+j}$, $n \cdot m$ products. With $2 \cdot 10^6$ digits there are $n = 5 \cdot 10^5$ limbs per number and $n^2 = 2.5 \cdot 10^{11}$ products: minutes, not seconds.
+
+### The Observation: Three Products Instead Of Four
+
+Split both factors at the same position $h = n/2$: $a = a_1 x^h + a_0$, $b = b_1 x^h + b_0$, where $a_0, a_1, b_0, b_1$ have $h$ coefficients each. Then
+
+$$
+a \cdot b = z_2 x^{2h} + z_1 x^h + z_0,
+$$
+
+$$
+z_0 = a_0 b_0, \quad z_2 = a_1 b_1, \quad z_1 = a_0 b_1 + a_1 b_0.
+$$
+
+Splitting alone gives four half-size products, $T(n) = 4T(n/2) + O(n) = O(n^2)$: no gain. The trick is that $z_1$ is only needed as a **sum**:
+
+$$
+(a_0 + a_1)(b_0 + b_1) = z_0 + z_1 + z_2,
+$$
+
+so $z_1 = (a_0 + a_1)(b_0 + b_1) - z_0 - z_2$. Three products of size $h$ ($z_0$, $z_2$ and the product of the sums), a few additions of length $n$, done recursively.
+
+<Matrix rows={OV.rows} rowHeaders={OV.rowHeaders} colHeaders={OV.colHeaders} marks={OV.marks} cellWidth={72} caption={OV.caption} />
+
+<Legend lang="en" items={OV.legend} />
+
+What to notice: schoolbook on halves fills all four cells. Karatsuba computes the two green cells and gets the two purple cells only as their **sum**, which is all the result needs (both sit at the same power $x^h$). One fewer product per level is what changes the exponent from $2$ to $\log_2 3$.
+
+### How Far It Scales
+
+**Time.** The recursion tree has $3^d$ calls of size $n/2^d$ on level $d$, each doing $O(n/2^d)$ additions; level $d$ costs $(3/2)^d \cdot n$, a geometric series dominated by the leaves: $T(n) = O(3^{\log_2 n}) = O(n^{\log_2 3})$, $\log_2 3 \approx 1.585$ (master theorem case 1, [Recurrences](../../foundations/recurrences-master-theorem/)). The template stops at a cutoff of 32 limbs and does schoolbook there, so it makes $3^k \cdot \text{base}^2$ limb products, where $n$ is padded to $\text{base} \cdot 2^k$ with $\text{base} \le 32$.
+
+Products made (with the padding of the template):
+
+| limbs $n$ (digits) | schoolbook products $n^2$ | Karatsuba limb products |
+| --- | --- | --- |
+| 1 024 (4 096) | 1 048 576 | 248 832 |
+| 4 096 (16 384) | 16 777 216 | 2 239 488 |
+| 16 384 (65 536) | 268 435 456 | 20 155 392 |
+| 65 536 (262 144) | 4 294 967 296 | 181 398 528 |
+| 500 000 (2 000 000) | $2.5 \cdot 10^{11}$ | 4 596 433 209 |
+
+Measured on an Apple M4 laptop, Apple clang 21, `-O2`, one product of two random $n$-limb arrays (judges are often 1.5–3 times slower):
+
+| limbs $n$ | schoolbook | Karatsuba (cutoff 32) |
+| --- | --- | --- |
+| 1 024 | 0.32 ms | 0.067 ms |
+| 4 096 | 3.8 ms | 0.58 ms |
+| 16 384 | 84 ms | 5.3 ms |
+| 65 536 | 1.2 s | 53 ms |
+| 500 000 | about 1 min (extrapolated) | 1.24 s |
+
+Each 4-fold size step multiplies Karatsuba's time by about 9 to 10 ($3^2 = 9$) and schoolbook's by 12 to 22 ($4^2 = 16$, plus cache misses). The full solution takes 1.62 s on the largest case (two numbers of $2 \cdot 10^6$ nines), within the 5 s limit.
+
+**Memory.** At $n = 5 \cdot 10^5$ limbs the padding gives $N = 31 \cdot 2^{14} = 507\,904$. `karatsuba` holds padded copies of both factors ($2N$), the result ($2N$) and one buffer ($4N$): $8N$ cells of 8 bytes, 32 505 856 bytes (32.5 MB). With the input strings, the limb vectors and the output, the whole program peaked at 74 MB (measured), far below 256 MB. The buffer is enough because a call of size $n$ uses $2n$ cells (`as`, `bs`, `mid`) and passes the rest to its children, which run one at a time and each need the same for size $n/2$: $2n + n + n/2 + \dots < 4n$. The recursion is $k = 14$ calls deep plus the base case: 15 frames.
+
+**Values.** No carry happens inside the recursion, so coefficients grow. At depth $d$ the sums $a_0 + a_1$ have coefficients up to $2^d (B - 1)$ and length $N / 2^d$, so every intermediate is below
+
+$$
+N \cdot 2^k \cdot (B - 1)^2,
+$$
+
+which at $N = 507\,904$, $2^k = 16\,384$, $B = 10^4$ is $8.32 \cdot 10^{17}$, 11 times below $2^{63} - 1$. With base $10^5$ the same bound is $6.7 \cdot 10^{19}$: overflow. That is why the limbs have 4 digits ([mistake 3](#common-mistakes)).
+
+## Worked Example, Step By Step
+
+Multiply $1234 \cdot 5678$ with one-digit limbs, `a = [4, 3, 2, 1]`, `b = [8, 7, 6, 5]`, and the cutoff taken as 1 so that the recursion goes down to single digits (the template's real cutoff, 32, would do this whole product in its base case). Each node shows the call as numbers, $A \cdot B$; its badge says whether it is a $z_0$, $z_2$ or middle (`m`) call.
+
+<RecursionTreeFigure steps={S} at={F.split} messages={messages} lang="en" legend={stepLegend('en')} nodeWidth={82} />
+
+What to notice: the root splits $1234 = 12 \cdot 100 + 34$ and $5678 = 56 \cdot 100 + 78$ (the same split point $h = 2$ for both) and starts with $z_0 = 34 \cdot 78$.
+
+<RecursionTreeFigure steps={S} at={F.z0done} messages={messages} lang="en" legend={stepLegend('en')} nodeWidth={82} />
+
+What to notice: $34 \cdot 78$ itself made three calls: $4 \cdot 8 = 32$, $3 \cdot 7 = 21$, and $(4 + 3)(8 + 7) = 7 \cdot 15 = 105$, so its middle term is $105 - 32 - 21 = 52$ and its coefficients are `[32, 52, 21]`, value $2652$.
+
+<RecursionTreeFigure steps={S} at={F.sums} messages={messages} lang="en" legend={stepLegend('en')} nodeWidth={82} />
+
+What to notice: with $z_0 = 2652$ and $z_2 = 12 \cdot 56 = 672$ done, the root adds the halves **without carrying**: `as = [6, 4]` (46) and `bs = [14, 12]`, whose value is $12 \cdot 10 + 14 = 134$. The coefficient $14$ is above 9; carries wait until the end.
+
+<RecursionTreeFigure steps={S} at={F.middone} messages={messages} lang="en" legend={stepLegend('en')} nodeWidth={82} />
+
+What to notice: the third call computes $46 \cdot 134 = 6164$ with its own three calls ($6 \cdot 14 = 84$, $4 \cdot 12 = 48$, $10 \cdot 26 = 260$), coefficients `[84, 128, 48]`.
+
+<RecursionTreeFigure steps={S} at={F.z1} messages={messages} lang="en" legend={stepLegend('en')} nodeWidth={82} />
+
+What to notice: $z_1 = 6164 - 2652 - 672 = 2840$, which is exactly $34 \cdot 56 + 12 \cdot 78 = 1904 + 936$, the two cross products that were never computed one by one. The root then returns $2652 + 2840 \cdot 100 + 672 \cdot 10^4 = 7006652$, coefficients `[32, 52, 61, 60, 34, 16, 5]`, and one carry pass prints `7006652`. In all: 13 calls and 9 one-digit products, against 16 for schoolbook.
+
+## Guided Exercise
+
+The visualizer runs `kara_rec` of the template line by line, with the cutoff taken as 1, and opens on $1234 \cdot 5678$. Predict before each step.
+
+1. Step to the root's third call. What are `as` and `bs` as coefficient vectors, and which coefficient exceeds 9?
+2. Type `99 99` and press Run. Predict $z_0$, $z_2$ and the middle product before stepping.
+3. Type `1 1000`. How many calls and one-digit products are made, and how many of them multiply zeros? What does this say about padding?
+4. Type `9999 9999`. What is the largest coefficient returned by the root before the carry?
+
+<KaratsubaViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`as = [4 + 2, 3 + 1] = [6, 4]`, `bs = [8 + 6, 7 + 5] = [14, 12]`; the coefficient $14$ (and $12$) exceed 9. The values are $46$ and $134$.
+</Hint>
+
+<Hint title="Check 2">
+$z_0 = 9 \cdot 9 = 81$, $z_2 = 81$, the middle product is $(9 + 9)(9 + 9) = 324$, so $z_1 = 324 - 81 - 81 = 162$ and the coefficients are `[81, 162, 81]`: $81 + 1620 + 8100 = 9801$.
+</Hint>
+
+<Hint title="Check 3">
+`1` is padded to `[1, 0, 0, 0]`, so the tree is the full 13 calls with 9 one-digit products, most of them `0 · x`. Karatsuba pads both factors to the longer length; for really unbalanced sizes the template's `multiply` cuts the long factor into chunks instead ([unbalanced sizes](#unbalanced-sizes-chunking)).
+</Hint>
+
+<Hint title="Check 4">
+`[81, 162, 243, 324, 243, 162, 81]`: the middle coefficient is $4 \cdot 81 = 324$, the number of digit pairs on that diagonal times $81$. After the carry: $99980001$.
+</Hint>
+
+## Why It Works
+
+### Claim 1: The Identity
+
+> For any $a_0, a_1, b_0, b_1$ in a commutative ring (integers, polynomials, residues modulo $m$): $(a_0 + a_1)(b_0 + b_1) - a_0 b_0 - a_1 b_1 = a_0 b_1 + a_1 b_0$.
+
+Proof. Expand the left product: $a_0 b_0 + a_0 b_1 + a_1 b_0 + a_1 b_1$; subtract the two outer terms. ∎ Only addition, subtraction and multiplication are used, never division, so the identity holds modulo any $m$ (unlike NTT, which needs roots of unity).
+
+### Claim 2: `kara_rec` Returns The Product
+
+> For $n = \text{base} \cdot 2^k$, `kara_rec(a, b, n, res, buf)` writes the $2n$ coefficients of $a \cdot b$ (the last one is 0) into `res`, using only `buf[0..4n)` as scratch.
+
+Proof by induction on $k$. If $n \le$ cutoff, the base case is schoolbook. Otherwise $h = n/2$ is again of the form $\text{base} \cdot 2^{k-1}$. By induction the first call writes $z_0 = a_0 b_0$ into `res[0..n)`, the second $z_2 = a_1 b_1$ into `res[n..2n)`, and the third writes $m = (a_0 + a_1)(b_0 + b_1)$ into `mid`. The loop `mid -= z0 + z2` leaves $z_1$ (Claim 1). Then `res` holds $z_0 + z_2 x^n$, and adding $z_1$ at offset $h$ gives $z_0 + z_1 x^h + z_2 x^{2h} = a \cdot b$. Scratch: this call uses `buf[0..2n)` for `as`, `bs`, `mid` and gives `buf + 2n` to its children; they run one after another and each uses $4h = 2n$ cells, so the total is $4n$. ∎
+
+**Cost.** Each call does $O(n)$ additions plus three calls of size $n/2$: $T(n) = 3T(n/2) + O(n)$, solved in [How Far It Scales](#how-far-it-scales).
+
+**Carry at the end.** The polynomial product is exact over the integers; evaluating it at $x = B$ (the carry pass) gives $A \cdot B$ whatever the coefficient sizes, as long as nothing overflowed. Carrying inside the recursion is not needed and would break the equal-length halves.
+
+### Counterexample: Different Split Points
+
+The identity needs **one** split position $h$ for both factors: then $a_0 b_1$ and $a_1 b_0$ both carry $x^h$ and can be merged. Split $1234$ at $h = 2$ ($34$, $12$) but $5678$ at $h = 1$ ($8$, $567$): then $z_0 = 34 \cdot 8 = 272$, $z_2 = 12 \cdot 567 = 6804$, the middle product is $46 \cdot 575 = 26450$, and $z_1 = 19374$. Recombining as $z_0 + z_1 \cdot 10^2 + z_2 \cdot 10^3$ gives $8741672 \ne 7006652$. The true cross terms sit at different powers: $34 \cdot 567 = 19278$ at $10^1$ and $12 \cdot 8 = 96$ at $10^2$ ($272 + 192780 + 9600 + 6804000 = 7006652$), so their sum alone is useless. This is why the template pads both factors to the same length.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `karatsuba.test.cpp` against schoolbook on 600 random pairs (sizes up to 400, unbalanced, negative coefficients) with cutoffs 1, 2, 3, 5 and 32, on the worked example through the recursion, and on $2^{16}$ limbs of 9999 checked at random points modulo $2^{61} - 1$.
+
+<CodeFromFile path="templates/math/karatsuba.cpp" mark="44-52,57-59" />
+
+- **Lines 36–41:** the base case is schoolbook on `n ≤ KARATSUBA_CUTOFF` limbs; it clears its `2n` result cells first.
+- **Lines 42–43:** the buffer layout: `as` and `bs` ($h$ cells each), `mid` ($n$ cells), and the rest for the children ([memory](#how-far-it-scales)).
+- **Lines 44–45:** $z_0$ and $z_2$ go straight into the two halves of `res`, so they need no buffer.
+- **Lines 46–50:** the sums of the halves and the third product.
+- **Lines 51–52:** $z_1 = m - z_0 - z_2$, read from `res` **before** `res` is changed, then added at offset $h$.
+- **Lines 57–59:** padding: the smallest $k$ with $\lceil len / 2^k \rceil \le$ cutoff, then $N = \text{base} \cdot 2^k$; every level halves exactly, and less than one cell per leaf is padding.
+- **Lines 69–80:** `multiply` is what to call: schoolbook when the shorter factor is at most the cutoff, otherwise chunks of the shorter length ([unbalanced sizes](#unbalanced-sizes-chunking)).
+
+`KARATSUBA_CUTOFF` is a variable so the test (and the visualizer) can use 1; keep 32 in a contest ([Special Cases And Optimisations](#special-cases-and-optimisations)).
+
+### Full Solution Of The Motivating Problem
+
+The solution copies the template's functions and adds the limb conversion, the carry and the sign.
+
+<CodeFromFile path="solutions/math/karatsuba-and-fast-multiplication/multiplicationofbigintegers.cpp" mark="78-90,92-112" />
+
+- **Lines 78–90:** cut the digit string into 4-digit limbs from the right, skip the sign, drop zero limbs at the top (so `0` becomes an empty vector).
+- **Lines 92–102:** the carry pass: coefficients up to $5 \cdot 10^5 \cdot 9999^2 \approx 5 \cdot 10^{13}$ become limbs in $[0, 10^4)$.
+- **Lines 104–110:** an empty product prints `0` (never `-0`); every limb but the top one is printed with its leading zeros (`7` inside a number is `0007`).
+- Memory and time: [How Far It Scales](#how-far-it-scales) (74 MB, 1.62 s at the largest case).
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. Forgetting to subtract $z_0$ or $z_2$ from the middle product.**
+
+```cpp
+for (int i = 0; i < n; ++i) mid[i] -= res[i];   // WRONG: z2 still inside
+```
+
+Test: $12 \cdot 34$ with cutoff 1 gives $438$ instead of $408$ ($z_2 = 3$ stays in the middle term, $+30$); $1234 \cdot 5678$ gives $7601062$; in the kit, edge case 3 ($300$ nines squared) fails at once. Fix: `mid[i] -= res[i] + res[n + i]`, and do it **before** `res` is changed.
+
+**2. Adding $z_1$ at the wrong offset.**
+
+```cpp
+for (int i = 0; i < n; ++i) res[n + i] += mid[i];  // WRONG: z1 belongs at x^h
+```
+
+Test: $12 \cdot 34$ with cutoff 1: $z_1 = 10$ lands at $x^2$ and the result is $1308$ instead of $408$. Fix: offset $h = n/2$, the power of $x$ that both cross terms carry.
+
+**3. A limb base so large that intermediates overflow.** Base $10^9$ makes a single limb product $10^{18}$; base $10^5$ passes small tests and overflows at $4 \cdot 10^5$ limbs (bound $6.7 \cdot 10^{19}$, [values](#how-far-it-scales)). Test: two numbers of $2 \cdot 10^6$ nines with base $10^5$: UBSan reports a signed overflow. Fix: base $10^4$ with `long long`, or reduce modulo a prime, or `__int128` accumulators.
+
+**4. Printing inner limbs without their leading zeros.** Test: $10001 \cdot 1$ prints `11`. Fix: pad every limb but the top one to 4 digits.
+
+**5. Zero and signs.** `-0` for $0 \cdot (-5)$, or a sign lost when one factor is zero. Test: sample lines `0 -10` and `3 -10`. Fix: drop zero limbs, print `0` for an empty product, multiply the signs.
+
+**6. Padding only one factor.** `kara_rec` assumes both arrays have $n$ cells; padding only the longer one reads past the end of the shorter. Test: `multiply` of a 33-limb and a 40-limb array under AddressSanitizer. Fix: resize both to $N$.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to Karatsuba.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Multiplication of Big Integers (motivating) | decimal schoolbook on digits with a carry after every row, $O(nm)$ | 8 |
+
+<CodeFromFile path="solutions/math/karatsuba-and-fast-multiplication/multiplicationofbigintegers.gen.cpp" mark="9-14" />
+
+Small inputs have up to 5 cases with 1 to 150 digits and random signs, so they cross the cutoff (32 limbs = 128 digits) and exercise both `schoolbook` and the recursion. Max inputs have four shapes: two numbers of $2 \cdot 10^6$ nines (the largest carries and intermediates), two random $2 \cdot 10^6$-digit numbers, an unbalanced pair of cases ($2 \cdot 10^6 \times 10$ and $1\,999\,990 \times 2$ digits), and $2 \cdot 10^5$ cases of 9 digits.
+
+<CodeFromFile path="solutions/math/karatsuba-and-fast-multiplication/multiplicationofbigintegers.brute.cpp" />
+
+The brute force works on single decimal digits and never builds limbs, so it shares no code (and no limb or carry bug) with the solution.
+
+Run it: `bash ../../../scripts/stress.sh multiplicationofbigintegers 500` in `solutions/math/karatsuba-and-fast-multiplication` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/karatsuba.test.cpp solutions/math/karatsuba-and-fast-multiplication --max 4 --time-limit 5` (the judge allows 5 s; the default 2 s is tight for the two $2 \cdot 10^6$-digit shapes, which take 1.6–1.9 s here) from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: mistake 1 (`mid -= res[i]` only) failed edge case 3 in the solution and the random checks of `karatsuba.test.cpp`; mistake 2 (offset $n$) failed edge case 3; mistake 4 (no leading zeros) failed edge case 3 too. The sample alone caught none of them: its numbers are shorter than the cutoff, so the recursion never runs. That is why the edge list has numbers above 128 digits.
+
+**When a Karatsuba test fails,** print the coefficient vector **before** the carry next to schoolbook's, and rerun with the cutoff set to 1, 2 and 3 on the failing input: the first index where they differ is $h$ or $n$ of some level (an offset bug) or the whole middle (a missing subtraction); a difference that appears only at large sizes is an overflow.
+
+**Edge-case checklist for Karatsuba:**
+
+- zero factors, `-0`, single digits with every sign combination;
+- all nines (every carry chain, the largest intermediates);
+- powers of ten (limbs of zeros, lengths not a multiple of 4);
+- lengths just above the cutoff, odd lengths, a power of two in limbs;
+- very unbalanced sizes ($10^3 \times 3$ digits, and $2 \cdot 10^6 \times 10$ at max);
+- the largest input with the largest limbs (overflow).
+
+The generator covers all six (edge cases 1–8 and the max shapes).
+
+## Going Deeper
+
+The core above derives, proves, codes and tests Karatsuba for big integers. This layer is the reference: unbalanced sizes,
+polynomials modulo a prime, the subtractive form, squaring, Toom-Cook and the FFT family that wins for larger inputs,
+constant-factor tricks, and where the idea comes from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Unbalanced Sizes: Chunking
+
+When $|a| = n \gg |b| = m$, padding $b$ to $n$ costs $O(n^{1.585})$ although the answer has only $n + m$ coefficients. `multiply` cuts $a$ into $\lceil n/m \rceil$ pieces of length $m$, multiplies each by $b$ with Karatsuba and adds piece $s$ at offset $s$: the product is linear in $a$, so the sum of the shifted piece products is $a \cdot b$. Cost $O\bigl(\frac{n}{m} \cdot m^{1.585}\bigr) = O(n \cdot m^{0.585})$ time, $O(n + m)$ memory. Example: $4 \cdot 10^6$ digits times 10 digits takes 0.23 s in the kit's max shape 2 instead of a full $10^6$-limb Karatsuba.
+
+**Pitfall:** when $m \le$ cutoff, one schoolbook pass ($O(nm)$) is better than chunks of size $m$; the template checks this first.
+
+### Polynomials Modulo A Prime
+
+For "coefficients of $a \cdot b$ modulo $p$" with an arbitrary $p$ (for example $10^9 + 7$, where NTT needs three primes and CRT), Karatsuba works unchanged in the ring of residues ([Claim 1](#claim-1-the-identity) uses no division). Reduce in the base case and after each addition and subtraction. Cost is the same $O(n^{1.585})$, memory $O(n)$.
+
+**Pitfall:** residues below $p \approx 10^9$ make a single product about $10^{18}$; the base case may not sum 32 of them in `long long`. Reduce every product (or accumulate in `unsigned __int128`), and write the subtraction as `(x - y + p) % p` so no value goes negative.
+
+### The Subtractive Form
+
+Instead of $(a_0 + a_1)(b_0 + b_1)$, use $z_1 = z_0 + z_2 - (a_1 - a_0)(b_1 - b_0)$. In implementations that keep every number carried (normalised limbs, as libraries do), $|a_1 - a_0| < B^h$ still fits in $h$ limbs while $a_0 + a_1$ may need $h + 1$, so all three products have exactly half size; the price is a sign to track. In the carry-free polynomial form of this page it brings nothing: the coefficients still double in magnitude per level. Proof: expand $(a_1 - a_0)(b_1 - b_0) = a_1 b_1 - a_1 b_0 - a_0 b_1 + a_0 b_0$. Example: $12 \cdot 34$: $z_0 = 2 \cdot 4 = 8$, $z_2 = 1 \cdot 3 = 3$, $(1 - 2)(3 - 4) = 1$, $z_1 = 8 + 3 - 1 = 10$: $8 + 100 + 300 = 408$.
+
+**Pitfall:** the factors of the third product can be negative; code that assumes non-negative limbs (unsigned types, carries inside) breaks.
+
+### Squaring
+
+For $a^2$ all three products are squares: $a_0^2$, $a_1^2$, $(a_0 + a_1)^2$. The recursion is the same; only the base case can halve its work (each pair $i \ne j$ once, doubled). Useful for big-integer exponentiation, where most products are squares.
+
+### Toom-Cook And The FFT Family
+
+Karatsuba is Toom-2: it evaluates the two linear polynomials $a_1 t + a_0$ and $b_1 t + b_0$ at three points ($t = 0, 1, \infty$), multiplies the values, and interpolates the quadratic. Toom-3 splits into 3 parts and uses 5 points: $T(n) = 5T(n/3) + O(n) = O(n^{\log_3 5}) \approx O(n^{1.465})$, with divisions by small constants in the interpolation. Taking the number of parts to $n$ and the points at roots of unity gives [FFT / NTT](../fft-ntt/): $O(n \log n)$. Rough contest guide (measure your own code): schoolbook below about 50 limbs, Karatsuba up to a few $10^5$ limbs, FFT / NTT beyond, or when there are many products. FFT with doubles loses precision for large coefficients and lengths; NTT needs a friendly prime; Karatsuba needs neither.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| exact big integers, up to about $2 \cdot 10^6$ digits, a few products | base-$10^4$ limbs + `multiply` + one carry pass (the motivating problem) |
+| one short factor | schoolbook pass, or chunking ([unbalanced sizes](#unbalanced-sizes-chunking)) |
+| coefficients modulo an arbitrary prime, lengths up to about $10^5$ | Karatsuba modulo $p$ ([polynomials modulo a prime](#polynomials-modulo-a-prime)) |
+| intermediates too large for `long long` | a smaller base, or `__int128` |
+| powers of a big number | squaring in the exponentiation loop ([squaring](#squaring)) |
+
+## Special Cases And Optimisations
+
+- **Choosing the cutoff by measurement.** One product of $2^{16}$ random limbs (Apple M4, clang 21, `-O2`) took 90.5, 61.2, 48.7, 47.6, 46.7, 46.9, 58.3, 75.4 and 103.1 ms for cutoffs 4, 8, 16, 24, 32, 48, 64, 128 and 256: a flat optimum from 16 to 48, so the template uses 32. At $524\,288$ limbs: 1266 ms (16), 1316 ms (32), 1594 ms (64). Small products: schoolbook and Karatsuba tie at 32 limbs (0.24 µs), Karatsuba is ahead from 48 limbs (0.47 vs 0.51 µs) and twice as fast at 256 limbs (6.9 vs 15.0 µs). The crossover depends on the machine and on how well the base case vectorises; rerun the sweep once on a new machine.
+- **One buffer instead of allocations.** A version that returns a fresh `vector` from every call has the same $O(n)$ peak (only one root-to-leaf path is alive), but allocates $(3^{k+1} - 1)/2$ times: 7 174 453 calls at the motivating problem's size, enough allocator work to double the running time.
+- **Padding.** Padding to the next power of two can almost double $N$ and costs up to $3\times$ in time; padding to $\text{base} \cdot 2^k$ wastes less than one cell per leaf. Splitting at $\lceil n/2 \rceil$ with unequal halves avoids padding altogether but needs length bookkeeping in every call.
+- **A second overflow bound.** Every intermediate is a coefficient of a product of polynomials whose absolute sums are at most $\|a\|_1 = \sum |a_i|$ and $\|b\|_1$, so it is at most $\|a\|_1 \|b\|_1$. For count arrays (frequencies summing to $n$) this gives $n^2$, much better than the depth bound; for big integers ($5 \cdot 10^5$ limbs of 9999) it gives $2.5 \cdot 10^{19}$, worse, so use the depth bound there.
+- **Binary limbs.** When the output is not decimal (hashes, bit strings), limbs of $2^{16}$ make the carry a shift; the overflow bound is the same computation with $B = 2^{16}$.
+- **Libraries.** CPython's `int` switches from schoolbook to Karatsuba above a threshold, and GMP goes on to Toom-Cook and FFT-based methods at measured thresholds; Python is far slower than C++ for this problem but is a convenient brute force for small checks.
+
+## Connections And History
+
+- **Recurrences.** Karatsuba is the standard example of case 1 of the master theorem ($a = 3 > b = 2$, leaves dominate); the level sums and the proof are on [Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/), which this page only uses.
+- **Divide and conquer.** Merge sort ($2T(n/2) + n$, [Sorting](../../foundations/patterns/sorting/)) splits into two halves and pays $n$ per level; Karatsuba pays more calls per level but wins because schoolbook is quadratic. The recursion and the call stack are the ones of [Recursion And Backtracking](../../foundations/recursion-backtracking/).
+- **FFT / NTT.** [FFT / NTT](../fft-ntt/) is the end point of the Toom-Cook family: evaluation at $n$ roots of unity, $O(n \log n)$; [Polynomial / FPS](../polynomial-fps/) builds division, inverse and logarithm of series on top of fast multiplication. [Modular Arithmetic](../modular-arithmetic/) gives the residues used by Karatsuba modulo $p$.
+- **Matrices.** Strassen (1969) applied the same "one product fewer" idea to $2 \times 2$ block matrices: 7 block products instead of 8, $O(n^{\log_2 7}) \approx O(n^{2.807})$. Its crossover is far higher, so contest code uses the plain $O(n^3)$ loop; the seven products, a measured cutoff and the cache-friendly $O(n^3)$ loop are on [Matrix Multiplication](../matrix-multiplication/).
+- **Complex numbers.** $(a + bi)(c + di)$ with three real products ($ac$, $bd$, $(a + b)(c + d)$) is the same identity, often attributed to Gauss.
+- **History.** In 1960 Kolmogorov conjectured that multiplying $n$-digit numbers needs $\Omega(n^2)$ operations; Anatoly Karatsuba, then a student, found the $n^{\log_2 3}$ method within a week, and it was published in 1962 (A. Karatsuba, Yu. Ofman, *Multiplication of multidigit numbers on automata*, Doklady Akademii Nauk SSSR 145). Toom (1963) and Cook (1966) generalised it; Schönhage and Strassen (1971) reached $O(n \log n \log \log n)$ with FFT, and Harvey and van der Hoeven $O(n \log n)$ (preprint 2019, *Annals of Mathematics* 2021).
+
+## Check Yourself
+
+1. With the subtractive form, compute $23 \cdot 45$ with one split ($h = 1$).
+
+<Hint title="Answer">
+$z_0 = 3 \cdot 5 = 15$, $z_2 = 2 \cdot 4 = 8$, $(a_1 - a_0)(b_1 - b_0) = (2 - 3)(4 - 5) = 1$, $z_1 = 15 + 8 - 1 = 22$: $15 + 220 + 800 = 1035 = 23 \cdot 45$ ([the subtractive form](#the-subtractive-form)).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+kara_rec(a, b, h, res, next);
+kara_rec(a + h, b + h, h, res + n, next);
+kara_rec(as, bs, h, mid, next);
+for (int i = 0; i < n; ++i) res[h + i] += mid[i];
+for (int i = 0; i < n; ++i) mid[i] -= res[i] + res[n + i];
+```
+
+<Hint title="Answer">
+The subtraction runs **after** `mid` was added to `res`, so `res` no longer holds $z_0$ and $z_2$ when they are subtracted, and the result keeps the whole middle product: $12 \cdot 34$ with cutoff 1 gives $8 + (10 + 8 + 3) \cdot 10 + 300 = 518$ instead of $408$ ([mistake 1](#common-mistakes)). Subtract first, then add.
+</Hint>
+
+3. Is the method still correct if the coefficients are matrices (non-commutative)? Which claim would you check?
+
+<Hint title="Answer">
+Yes: expanding $(a_0 + a_1)(b_0 + b_1)$ keeps every product in the order $a \cdot b$, so $(a_0 + a_1)(b_0 + b_1) - a_0 b_0 - a_1 b_1 = a_0 b_1 + a_1 b_0$ holds without commutativity ([Claim 1](#claim-1-the-identity) only needs the ring laws used in that expansion). Strassen's algorithm relies on this kind of identity for block matrices.
+</Hint>
+
+4. Your numbers have $3 \cdot 10^6$ digits each. Is base $10^4$ with `long long` still safe?
+
+<Hint title="Answer">
+$7.5 \cdot 10^5$ limbs pad to $N = 23 \cdot 2^{15} = 753\,664$, and the bound is $N \cdot 2^{15} \cdot 9999^2 \approx 2.47 \cdot 10^{18} < 9.22 \cdot 10^{18}$: still safe, with less margin. At $10^7$ digits ($N = 20 \cdot 2^{17}$) the bound is $3.4 \cdot 10^{19}$, so it is not: use base $10^3$, `__int128`, or FFT ([values](#how-far-it-scales)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Karatsuba" or name the better tool.
+
+   - (a) Print $A \cdot B$ for $A, B$ with up to $10^5$ digits.
+   - (b) Print $A \cdot B \bmod (10^9 + 7)$ for $A, B < 10^{18}$.
+   - (c) Count pairs $(i, j)$ with $a_i + b_j = s$ for every $s$, values up to $5 \cdot 10^4$, arrays of $2 \cdot 10^5$.
+   - (d) Multiply two polynomials of degree $5 \cdot 10^6$ modulo $998244353$.
+   - (e) Multiply a $10^6$-digit number by $7$.
+   - (f) Coefficients of $a \cdot b$ modulo $10^9 + 7$, lengths $5 \cdot 10^4$.
+
+<Hint title="Answer">
+(a) Karatsuba with limbs. (b) a trap: `__int128` or a modular product, one multiplication. (c) Karatsuba on the two frequency arrays (or FFT); intermediates stay below $n^2$ by the $\ell_1$ bound. (d) a trap: too large for $n^{1.585}$; NTT, the modulus is NTT-friendly. (e) a trap: one schoolbook pass, $O(n)$. (f) Karatsuba modulo $p$ (NTT would need three primes and CRT).
+</Hint>
+
+6. Why does the template's padding make every level halve exactly, and what is $N$ for 33 limbs?
+
+<Hint title="Answer">
+It chooses $N = \text{base} \cdot 2^k$ with $\text{base} \le$ cutoff, so after $k$ halvings the size is exactly `base` and the base case runs. For 33 limbs and cutoff 32: $k = 1$, base $= 17$, $N = 34$: one Karatsuba level over two schoolbook products of 17 limbs.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Multiplication of Big Integers', url: 'https://judge.yosupo.jp/problem/multiplication_of_big_integers', note: 'the motivating problem, solved in full above' },
+		{ judge: 'SPOJ', name: 'POLYMUL - Polynomial Multiplication', url: 'https://www.spoj.com/problems/POLYMUL/', note: 'T ≤ 10 tests, degree n ≤ 10^4, coefficients ≤ 1000: the template on coefficient vectors, no carry' },
+		{ judge: 'SPOJ', name: 'MUL - Fast Multiplication', url: 'https://www.spoj.com/problems/MUL/', note: 'up to 1000 products of two numbers with at most 10^4 decimal digits each; limbs, carry and leading zeros as in the Full Solution' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Convolution (mod 998244353)', url: 'https://judge.yosupo.jp/problem/convolution_mod', note: 'Karatsuba modulo a prime at 5·10^5 (measure first; NTT is the intended tool)' },
+		{ judge: 'Codeforces', name: '993E - Nikita and Order Statistics', url: 'https://codeforces.com/problemset/problem/993/E', rating: 2300, note: 'count arrays of prefix values, one convolution; the l1 overflow bound' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '528D - Fuzzy Search', url: 'https://codeforces.com/problemset/problem/528/D', rating: 2500, note: 'four 0/1 correlations (one per letter) as polynomial products; Karatsuba or FFT' },
+	]}
+/>
+
+For *Convolution (mod 998244353)*:
+
+<Hint n={1}>
+Residues are below $10^9$, so a product is about $10^{18}$: what must change in the base case?
+</Hint>
+
+<Hint n={2}>
+Reduce every product modulo $p$ (or accumulate in `unsigned __int128`) and keep the subtraction non-negative ([polynomials modulo a prime](#polynomials-modulo-a-prime)). Time it at $n = 5 \cdot 10^5$ against the limit before submitting; NTT is $O(n \log n)$.
+</Hint>
+
+For *Nikita and Order Statistics*:
+
+<Hint n={1}>
+Replace each $a_i$ by $1$ if $a_i < x$, else $0$; let $p_j$ be the prefix sums and $f[v]$ the number of prefixes with value $v$. A subarray $(l, r]$ has $k$ small elements when $p_r - p_l = k$.
+</Hint>
+
+<Hint n={2}>
+The count for $k \ge 1$ is $\sum_v f[v] \cdot f[v + k]$, a correlation: multiply $f$ by $f$ reversed. $k = 0$ needs a separate count ($\sum_v f[v](f[v] - 1)/2$). The counts sum to $n + 1$, so every intermediate is at most $(n + 1)^2$.
+</Hint>
+
+For *Fuzzy Search*:
+
+<Hint n={1}>
+For each letter $c$, mark the text positions that have a $c$ within distance $k$, and the pattern positions that hold $c$. When does position $i$ match?
+</Hint>
+
+<Hint n={2}>
+Position $i$ matches when, summed over the four letters, the correlation of the two 0/1 arrays at shift $i$ equals the pattern length: four products of length $2 \cdot 10^5$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Karatsuba: contest checklist">
+
+**Key takeaways:**
+
+- $z_1 = (a_0 + a_1)(b_0 + b_1) - z_0 - z_2$: three half products instead of four ([observation](#the-observation-three-products-instead-of-four), [proof](#why-it-works)).
+- $T(n) = 3T(n/2) + O(n) = O(n^{1.585})$ time, $O(n)$ memory with one buffer.
+- Big integers = polynomial product + one carry pass at the end.
+- Cutoff by measurement (about 32 limbs); FFT / NTT beyond a few $10^5$ limbs.
+
+**Recognition cues:** "print $A \cdot B$" with $10^5$–$10^6$ digits; all coefficients of a product of long arrays; an arbitrary modulus where NTT is awkward.
+
+**Core to know by heart:**
+
+```cpp
+kara_rec(a, b, h, res, next);
+kara_rec(a + h, b + h, h, res + n, next);
+for (int i = 0; i < h; ++i) as[i] = a[i] + a[i + h], bs[i] = b[i] + b[i + h];
+kara_rec(as, bs, h, mid, next);
+for (int i = 0; i < n; ++i) mid[i] -= res[i] + res[n + i];
+for (int i = 0; i < n; ++i) res[h + i] += mid[i];
+```
+
+**Before submitting:**
+
+- subtract both outer products, add at offset $h$ ([mistakes 1, 2](#common-mistakes));
+- base $10^4$ for `long long`, check the bound ([mistake 3](#common-mistakes));
+- leading zeros of inner limbs, `0` and signs ([mistakes 4, 5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $5 \cdot 10^5$ limbs ($2 \cdot 10^6$ digits) ↔ about 1.2 s; memory $8N$ cells, 32.5 MB.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Schoolbook $12 \cdot 34$ on the board: four digit products. Ask: "which products are really needed?"
+2. (10 min) The $2 \times 2$ table of half products; the identity, with $1234 \cdot 5678$.
+3. (10 min) The visualizer on `1234 5678`: students predict each $z$ before stepping.
+4. (10 min) The cost: three calls of half size, the level sums $n, 1.5n, 2.25n, \dots$; link to the master theorem.
+5. (10 min) Limbs and the final carry; inject mistake 1 and watch edge case 3 fail.
+
+**Homework:** Multiplication of Big Integers, POLYMUL.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Memory: the buffer layout and why $4n$ cells suffice; recursion depth.
+7. (10 min) The overflow bound for base $10^4$ and $10^5$.
+8. (10 min) The cutoff sweep: students guess the best cutoff, then run the benchmark.
+9. (10 min) Toom-3 and FFT as "more points"; when to switch.
+
+**Homework:** Convolution mod 998244353 with Karatsuba (and timing), Nikita and Order Statistics.
+
+**Board example:** $1234 \cdot 5678$: $z_0 = 2652$, $z_2 = 672$, $46 \cdot 134 = 6164$, $z_1 = 2840$, result $7006652$.
+
+**Questions to ask:** "Why may coefficients exceed 9 inside the recursion?" "What breaks if the two numbers are split at different places?" "Why is the buffer $4n$ and not $n \log n$?"
+
+**Typical mistakes:** Common Mistakes 1 (missing subtraction, most frequent), 2 (offset), 3 (base too large), 4 (leading zeros), 5 (zero and signs), 6 (padding one factor).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, *Seminumerical Algorithms*, section 4.3.3 (Karatsuba's method, Toom-Cook, the cost analysis).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, ch. 4 (divide and conquer, the master theorem) and ch. 30 (polynomials and the FFT).
+- [CP-Algorithms: Fast Fourier transform](https://cp-algorithms.com/algebra/fft.html): the $O(n \log n)$ alternative and big-number multiplication with FFT.
+- [Library Checker: Multiplication of Big Integers](https://judge.yosupo.jp/problem/multiplication_of_big_integers) (statement and limits from the problem repository).
+- A. Karatsuba, Yu. Ofman, *Multiplication of multidigit numbers on automata*, Soviet Physics Doklady 7 (1963), English translation of the 1962 paper.
+
+**Repo anchors:**
+
+- Template: [karatsuba.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/karatsuba.cpp) and its test `karatsuba.test.cpp`
+- [Multiplication of Big Integers note](../../../practice/ladders/math/karatsuba-and-fast-multiplication/multiplicationofbigintegers/), [Karatsuba ladder](../../../practice/ladders/math/karatsuba-and-fast-multiplication/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [FFT / NTT](../fft-ntt/) (the $O(n \log n)$ multiplication), then [Polynomial / FPS](../polynomial-fps/).

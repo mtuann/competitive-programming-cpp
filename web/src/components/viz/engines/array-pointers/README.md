@@ -77,10 +77,10 @@ Tests: `checkDemoContract(expect, prefixMaxDemo)` plus a brute-force comparison 
 ## Demos (`demos/`)
 
 `next-greater` (monotonic stack, arrows to the answer), `sliding-min` (deque strip, output row aligned
-under each window end via `offset`), `kmp-prefix` (prefix/suffix brackets, `s` shifted so `s[j]` sits under
-`s[i]`), `z-function` (Z-box bracket, `s` shifted under `i`). Code panels come from `templates/` via
-`?raw` + `extractBlock`, except `next-greater`, whose snippet is written in the demo (the template solves
-the mirrored nearest-smaller problem).
+under each window end via `offset`). Code panels come from `templates/` via `?raw` + `extractBlock`,
+except `next-greater`, whose snippet is written in the demo (the template solves the mirrored
+nearest-smaller problem). The KMP prefix function and Z-function demos that used to live here moved to the
+`strings` engine (`engines/strings/`: prefix, kmp, z, z-compare), which the KMP and Z-Function pages use.
 
 ## Do / don't
 

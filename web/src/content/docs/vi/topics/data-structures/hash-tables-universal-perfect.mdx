@@ -1,0 +1,672 @@
+---
+title: "Bảng băm"
+description: "Bảng băm từ bên trong: bucket, chuỗi, hệ số tải và rehash trong std::unordered_map, vì sao O(1) kỳ vọng cần một hàm băm ngẫu nhiên (băm universal), test anti-hash làm hỏng hàm băm mặc định ra sao và splitmix64 với seed chọn lúc chạy ngăn chúng thế nào; rồi địa chỉ mở, gp_hash_table, cuckoo hashing, băm hoàn hảo FKS và tabulation hashing."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 115
+prerequisites:
+  - topics/foundations/stl
+  - topics/foundations/patterns/prefix-sums
+related:
+  - topics/strings/hashing
+  - topics/data-structures/pbds-order-statistics
+  - topics/advanced/meet-in-the-middle
+  - topics/data-structures/offline-tricks
+  - topics/math/modular-arithmetic
+templates:
+  - templates/foundations/splitmix-hash.cpp
+  - templates/data-structures/chained-hash-map.cpp
+  - templates/data-structures/cuckoo-hash.cpp
+translation:
+  sourceHash: "50f67b42992a"
+  status: draft
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import ChainingViz from '~/components/viz/hash-tables/ChainingViz.svelte';
+import { chainDemo } from '~/components/viz/hash-tables/chaining';
+import { workedSteps, overview, antiHash, linearProbingFrame, cuckooFrame } from '~/components/viz/hash-tables/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến [Đi sâu hơn](#đi-sâu-hơn), rồi nhảy tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (115 phút):* cả trang.
+
+Một **bảng băm (hash table)** lưu các khóa trong một mảng gồm $m$ **bucket** và tìm một khóa bằng cách tính bucket của nó, $h(k) \bmod m$, thay vì tìm kiếm. `std::unordered_map` là một bảng băm: mỗi bucket giữ một chuỗi ngắn, và bảng lớn lên khi các chuỗi trung bình trở nên dài.
+Nhờ vậy mỗi thao tác tốn $O(1)$ kỳ vọng, nhưng chỉ khi các khóa trông ngẫu nhiên đối với $h$. Trang này cho bạn thấy bên trong diễn ra gì, một test dựng riêng để chống hàm băm mặc định khiến mọi thao tác thành $O(n)$ ra sao, và một hàm băm ngẫu nhiên có seed khôi phục $O(1)$ thế nào.
+
+## Nhìn nhanh
+
+- **Dùng khi:** bạn cần "đếm theo khóa", "giá trị này đã gặp chưa?" hoặc "giá trị → chỉ số" với khóa quá lớn để làm chỉ số mảng (tới $10^9$ hay $10^{18}$, cặp số, xâu), không cần thứ tự, và $n$ đủ lớn để thừa số $\log n$ của `map` đáng kể. Cụm từ trong đề: "số đoạn con có tổng đúng bằng $x$", "số cặp $i < j$ với $a_i + a_j$ / $a_j - j = \dots$", "giá trị này đã xuất hiện bao nhiêu lần", "từ điển tới $10^6$ khóa"; và trên các judge kiểu Codeforces, bất kỳ dạng nào ở trên khi có hack (test anti-hash).
+- **Không dùng khi:**
+  - khóa là số nguyên nhỏ (chẳng hạn $\le 10^7$): một mảng đếm thường nhanh hơn và không thể bị tấn công;
+  - bạn cần thứ tự: "khóa nhỏ nhất $\ge x$", thứ hạng, duyệt theo thứ tự tăng: [`set` / `map`](../../foundations/stl/) hoặc [thống kê thứ tự](../pbds-order-statistics/);
+  - mọi khóa đã biết trước và bạn chỉ cần so sánh bằng: sắp xếp rồi [nén](../offline-tricks/#nén-tọa-độ), sau đó làm việc với thứ hạng (cũng an toàn trước anti-hash);
+  - bạn so sánh **xâu hoặc xâu con** bằng giá trị băm: đó là [Băm xâu](../../strings/hashing/) (băm đa thức, xác suất đụng độ), một công cụ khác;
+  - bạn cần chặn trên trong trường hợp xấu nhất cho mỗi thao tác, không phải kỳ vọng: cây cân bằng (`map`), hoặc tra cứu $O(1)$ trường hợp xấu nhất của [cuckoo hashing](#cuckoo-hashing) cho từ điển tĩnh.
+- **Ý tưởng chính:** một lần tra cứu chỉ so sánh với các khóa trong một bucket. Nếu hàm băm hành xử như một hàm ngẫu nhiên (nó được rút ra từ một **họ universal**), một bucket chứa kỳ vọng $n / m \le 1$ khóa khác, nên mỗi thao tác tốn $O(1)$ kỳ vọng. `std::hash<long long>` mặc định là hàm đồng nhất, không hề ngẫu nhiên: các khóa là bội của số bucket đều rơi vào bucket 0. `splitmix64` cộng một seed chọn lúc chạy sẽ trải đều bất kỳ tập khóa cố định nào.
+- **Độ phức tạp:** thời gian $O(1)$ kỳ vọng cho mỗi lần chèn, tìm và xóa ($O(n)$ trường hợp xấu nhất), $O(n)$ cho $n$ lần chèn kể cả rehash; bộ nhớ khoảng 40–46 byte mỗi phần tử với `unordered_map<long long, int>` (một nút mỗi khóa cộng một con trỏ mỗi bucket), so với 16 byte của một `vector` đã sắp ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [splitmix-hash.cpp](#template): `unordered_map<long long, int, SplitMixHash>`, đã kiểm thử ngẫu nhiên. **Quy ước:** bucket $0..m-1$, bucket $= h(k) \bmod m$ (một số dư, nên đánh số từ 0); bài toán mở đầu dùng tổng tiền tố $S[0] = 0$, $S[r] = a_1 + \dots + a_r$ và đọc dữ liệu đúng như đề cho.
+- **Bẫy chính:** hàm băm mặc định trên judge có hack: thiếu tham số template thứ ba và lời giải chạy 18 s thay vì 0,02 s trên một test được chuẩn bị sẵn ([Lỗi thường gặp](#lỗi-thường-gặp) 1). Ngoài ra `cnt[key]` với `[]` chèn các khóa chưa có.
+- **Học xong bạn có thể:**
+  1. giải thích bucket, chuỗi, hệ số tải, `rehash` và `reserve`, và đoán trước `unordered_map` làm gì trên một input nhỏ;
+  2. chứng minh rằng móc xích với hàm băm universal cho $O(1)$ kỳ vọng mỗi thao tác, và dựng một test làm hỏng hàm băm đồng nhất;
+  3. giải Subarray Sums II với một hash map an toàn và tính bộ nhớ của nó;
+  4. (Đi sâu hơn) giải thích dò tuyến tính, `gp_hash_table`, cuckoo hashing và băm hoàn hảo FKS, và khi nào mỗi cách đáng dùng.
+
+## Trước khi bắt đầu
+
+- **Container STL** ([STL](../../foundations/stl/#unordered_map-và-unordered_set-các-bucket)): `unordered_map` có `find`, `count`, `operator[]`, `erase`, trung bình $O(1)$, không có thứ tự; `map` là cây tìm kiếm cân bằng với thao tác $O(\log n)$ và duyệt theo thứ tự.
+- **Tổng tiền tố** ([Tổng tiền tố](../../foundations/patterns/prefix-sums/)): với $S[0] = 0$ và $S[r] = a_1 + \dots + a_r$, tổng của $a_{l+1..r}$ là $S[r] - S[l]$.
+- **Số dư:** $k \bmod m \in \{0, \dots, m - 1\}$; các bội của $m$ có số dư 0.
+- **Kỳ vọng** và tính tuyến tính: $E[X + Y] = E[X] + E[Y]$, kể cả khi $X$, $Y$ phụ thuộc nhau.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. `cnt[5]` làm gì với một `unordered_map<int, int> cnt` chưa có khóa 5? Còn `cnt.count(5)`?
+2. Với $a = [2, -1, 3]$, hãy liệt kê $S[0..3]$. Cặp $(l, r)$ nào cho đoạn con có tổng 2?
+3. Bạn ném ngẫu nhiên 10 quả bóng vào 10 hộp. Số bóng kỳ vọng trong hộp 0 là bao nhiêu?
+
+<Hint title="Đáp án">
+1. `cnt[5]` chèn khóa 5 với giá trị 0 và trả về tham chiếu tới nó; `cnt.count(5)` trả về 0 và không chèn gì ([STL](../../foundations/stl/)).
+2. $S = [0, 2, 1, 4]$; $S[r] - S[l] = 2$ với $(l, r) = (0, 1)$ (đoạn $[2]$) và $(1, 3)$ ($[-1, 3]$) ([Tổng tiền tố](../../foundations/patterns/prefix-sums/)).
+3. 1: mỗi quả rơi vào đó với xác suất $1/10$, và kỳ vọng thì cộng được.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| bucket, chain | bucket, chuỗi | bảng là một mảng $m$ bucket; các khóa có cùng $h(k) \bmod m$ tạo thành chuỗi của bucket đó |
+| load factor | hệ số tải | $\alpha = n / m$: số khóa trung bình mỗi bucket; `unordered_map` lớn lên khi $\alpha$ sắp vượt `max_load_factor()` (mặc định 1,0) |
+| rehash | rehash | cấp phát mảng bucket lớn hơn và chuyển mọi khóa sang bucket mới của nó; `reserve(n)` làm việc này một lần, từ trước |
+| collision | đụng độ | hai khóa khác nhau trong cùng một bucket |
+| universal family | họ universal | một tập hàm băm sao cho, khi $h$ được rút ngẫu nhiên, hai khóa cố định bất kỳ $x \ne y$ đụng độ với xác suất không quá $1/m$ |
+| anti-hash test | test chống băm (anti-hash) | một input có các khóa được chọn để đụng độ dưới một hàm băm cố định đã biết |
+| open addressing | địa chỉ mở | không có chuỗi; khóa thấy ô của mình đã bị chiếm sẽ thử các ô khác trong cùng mảng (Đi sâu hơn) |
+
+## Bài toán mở đầu: Subarray Sums II
+
+> Cho mảng $n$ số nguyên $a_1, \dots, a_n$ và số nguyên $x$, đếm số đoạn con có tổng đúng bằng $x$.
+> Giới hạn: $1 \le n \le 2 \cdot 10^5$, $-10^9 \le x, a_i \le 10^9$.
+
+Đây là bài CSES [Subarray Sums II](https://cses.fi/problemset/task/1661). Giá trị có thể âm, nên phương pháp hai con trỏ của bản chỉ có số dương không áp dụng được.
+
+**Input:** `n x`, rồi $a_1 \dots a_n$. **Output:** số đoạn con.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `5 7`<br />`2 -1 3 5 -2` | `2` |
+
+Tính tay: các tổng tiền tố là $S = [0, 2, 1, 4, 9, 7]$. Đoạn $(l, r]$ có tổng 7 khi $S[r] - S[l] = 7$: $(0, 5]$ ($S[5] - S[0] = 7$) và $(1, 4]$ ($9 - 2 = 7$). Đáp án là 2.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$S[r]$ là tổng tiền tố, $S[0] = 0$. Đáp án là số cặp $l < r$ với $S[l] = S[r] - x$. Một bảng băm có $m$ bucket đánh số $0..m-1$; khóa $k$ vào bucket $h(k) \bmod m$; $n$ là số khóa đang lưu và $\alpha = n / m$ là hệ số tải.
+
+### Vét cạn (brute force)
+
+- **Mọi đoạn con.** Hai vòng lặp theo $l$ và $r$ với một tổng chạy: $n(n+1)/2 = 2 \cdot 10^{10}$ bước khi $n = 2 \cdot 10^5$. Quá chậm.
+- **Đếm các tổng tiền tố trước đó trong một `map`.** Duyệt $r$ từ 1 tới $n$; trước khi lưu $S[r]$, cộng số tổng tiền tố trước đó bằng $S[r] - x$. Tức là $n$ lần tra cứu và $n$ lần chèn, $O(n \log n)$ trên cây cân bằng: khoảng $2 \cdot 2 \cdot 10^5 \cdot 18 \approx 7 \cdot 10^6$ phép so sánh. Cách này đủ nhanh, và an toàn.
+- **Như trên nhưng với `unordered_map`.** $O(1)$ kỳ vọng mỗi thao tác: tổng cộng $O(n)$, nhanh hơn `map` vài lần khi $n$ lớn. Khóa là tổng tiền tố với trị tuyệt đối tới $2 \cdot 10^{14}$, quá lớn cho một mảng.
+
+Câu hỏi của trang này là dòng thứ ba: vì sao bảng băm là $O(1)$, khi nào thì không, và làm sao bạn chắc chắn nó là $O(1)$.
+
+### Ý tưởng: bucket, chuỗi và một hàm băm ngẫu nhiên
+
+`unordered_map` (cả trong libstdc++ lẫn libc++) dùng **móc xích (separate chaining)**: một mảng $m$ bucket, mỗi bucket là một danh sách liên kết các khóa có hàm băm cho số dư $i$. Một lần tra cứu tính bucket rồi chỉ đi trên chuỗi của nó.
+Khi một lần chèn sắp làm $n > m \cdot$ `max_load_factor()`, bảng **rehash**: nó cấp phát số bucket khoảng gấp đôi (một số nguyên tố trong libstdc++) và chuyển mọi khóa. Đây là bảng của [ví dụ minh họa](#ví-dụ-minh-họa-từng-bước) sau mọi thao tác: 5 khóa trong 11 bucket, không chuỗi nào dài hơn 1.
+
+<ArrayPointersView frame={overview('vi')} lang="vi" />
+
+Điều cần để ý: mỗi hàng là một bucket (`b0` … `b10`) theo sau là chuỗi của nó. Với 5 khóa trong 11 bucket, hệ số tải là $0{,}45$; một lần tìm tính bucket và so sánh với nhiều nhất một khóa.
+
+Vấn đề nằm ở hàm băm. Nếu $h$ trải các khóa như một hàm ngẫu nhiên, mỗi chuỗi có khoảng $\alpha \le 1$ khóa. Nhưng `std::hash<long long>` của libstdc++ là hàm đồng nhất, $h(k) = k$, nên bucket của $k$ là $k \bmod m$, và **các bội của $m$ đều vào bucket 0**. Cách sửa là một hàm băm xáo trộn các bit và có seed chọn lúc chạy, để không test nào viết trước biết được nó: [template](#template).
+
+### Chạy được tới đâu
+
+Số liệu cho Subarray Sums II với $n = 2 \cdot 10^5$, đo bằng g++ 16 (libstdc++, `-O2`) trên một laptop, ghi trong `viz/hash-tables/figures.ts` và được test của nó kiểm tra. Thời gian thay đổi theo máy; tỉ lệ và số bucket thì không.
+
+- **Số bucket.** Khi chèn vào một `unordered_map<long long, int>` rỗng, số bucket nhảy qua các số nguyên tố $13, 29, 59, 127, 257, 541, \dots, 85\,229, 172\,933, 351\,061$ (mỗi số khoảng gấp đôi số trước). Nó là $172\,933$ trong khi map chứa từ $85\,230$ tới $172\,933$ khóa. `reserve(200001)` đặt ngay nó thành $202\,409$.
+- **Thời gian.** Lời giải làm $n$ lần tìm và $n + 1$ lần chèn. Với `SplitMixHash` nó chạy **0,02 s** trên mọi test lớn nhất. Với hàm băm mặc định trên test anti-hash (mọi tổng tiền tố là bội của $172\,933$, [bộ test](#sinh-test-và-so-sánh)) nó mất **17,8 s**: chậm hơn 890 lần. Trong khi số bucket là $172\,933$, các khóa thứ $85\,230..172\,933$ (87 704 khóa) đều vào cùng một chuỗi, nên một lượt qua chúng đi qua $11\,320\,963\,876$ phần tử chuỗi.
+- **`reserve`.** Chèn $10^6$ khóa ngẫu nhiên mất 0,159 s khi không có `reserve` và 0,078 s khi có; $2 \cdot 10^6$ khóa mất 0,416 s và 0,199 s (nhanh hơn 2,09 lần). Mỗi lần rehash cấp phát lại mảng bucket và nối lại mọi nút.
+- **Bộ nhớ.** Một nút của libstdc++ gồm con trỏ `next` (8 byte), cặp `<const long long, int>` (16 byte kể cả phần đệm) và, với hàm băm tự viết, giá trị băm được lưu sẵn (8 byte): 32 byte; mỗi bucket là một con trỏ (8 byte). Với `reserve(n + 1)` lời giải xin $200\,001 \cdot 32 + 202\,409 \cdot 8 = 8\,019\,304$ byte, khoảng 8 MB: 3% của 256 MB. Đo được: 10,5 MB bộ nhớ thường trú.
+- **Mỗi phần tử khi $n = 2 \cdot 10^5$** (byte heap đã xin): `unordered_map` 46,0 (40,1 khi có `reserve`), `gp_hash_table` 62,9 (94,4 ở đỉnh một lần mở rộng), `map` 48,0, `vector<pair<long long, int>>` đã sắp 16,0.
+- **Đệ quy:** không có.
+
+| $n$ | mọi đoạn con, $n^2/2$ | `map`, $\approx 2n \log_2 n$ phép so sánh | `unordered_map` + `SplitMixHash`, $\approx 2n$ | hàm băm mặc định, test anti-hash |
+| --- | --- | --- | --- | --- |
+| $10^3$ | $5 \cdot 10^5$, được | $2 \cdot 10^4$, được | $2 \cdot 10^3$, được | chuỗi rất ngắn |
+| $2 \cdot 10^5$ | $2 \cdot 10^{10}$, không | $7 \cdot 10^6$, được | $4 \cdot 10^5$, được (0,02 s) | $1{,}1 \cdot 10^{10}$ bước trên chuỗi, không (17,8 s) |
+| $10^6$ | $5 \cdot 10^{11}$, không | $4 \cdot 10^7$, được | $2 \cdot 10^6$, được | không |
+
+## Ví dụ minh họa từng bước
+
+Một bảng làm đúng những gì `unordered_map` làm, đủ nhỏ để quan sát: `ChainedHashMap(5, false)` trong [chained-hash-map.cpp](#mô-hình-móc-xích), 5 bucket, hàm băm đồng nhất, `max_load = 1`. Chèn các khóa $12, 7, 22, 3, 17$ (mỗi khóa với giá trị $10k$), tìm 22, tìm 9, chèn 8, xóa 7.
+Các hình là các bước của [công cụ trực quan](#bài-tập-có-hướng-dẫn), công cụ này chạy đúng các dòng của template.
+
+<ArrayPointersFrame demo={chainDemo} step={W.push22} lang="vi" />
+
+Điều cần để ý: $12, 7, 22$ đều có số dư 2 khi chia cho 5, nên chúng tạo thành một chuỗi trong bucket 2; trong bảng chưa có gì khác.
+
+<ArrayPointersFrame demo={chainDemo} step={W.push17} lang="vi" />
+
+Điều cần để ý: sau $3$ (bucket 3) và $17$ (lại bucket 2), bucket 2 chứa 4 trong 5 khóa. Hệ số tải đúng bằng $1{,}0$ nên chưa rehash, nhưng với các khóa này bảng tệ như một danh sách.
+
+<ArrayPointersFrame demo={chainDemo} step={W.find22} lang="vi" />
+
+Điều cần để ý: `find(22)` so sánh với 12 và 7 rồi mới thấy 22 ở vị trí 3 của chuỗi. Chi phí một lần tra cứu là độ dài phần chuỗi đã đi qua, không phải $n$ và không phải 1.
+
+<ArrayPointersFrame demo={chainDemo} step={W.find9} lang="vi" />
+
+Điều cần để ý: 9 vào bucket 4, bucket này rỗng: "không thấy" sau không lần so sánh nào. Một khóa không có tốn đúng độ dài chuỗi của nó, ở đây là 0.
+
+<ArrayPointersFrame demo={chainDemo} step={W.rehash} lang="vi" />
+
+Điều cần để ý: chèn 8 sẽ làm $n = 6 > 1{,}0 \cdot 5$, nên trước hết bảng rehash lên $2 \cdot 5 + 1 = 11$ bucket và chuyển mỗi khóa tới $k \bmod 11$. Chuỗi dài biến mất: chuỗi dài nhất bây giờ có độ dài 1.
+
+<ArrayPointersFrame demo={chainDemo} step="last" lang="vi" />
+
+Điều cần để ý: 8 vào bucket 8, và `erase(7)` xóa 7 khỏi bucket 7: 5 khóa trong 11 bucket, đúng hình tổng quan. Rehash cứu được ví dụ này chỉ vì 11 tình cờ không chia hết các khóa; phản ví dụ bên dưới cho thấy các khóa được chọn để chống lại nó.
+
+## Bài tập có hướng dẫn
+
+Công cụ trực quan chạy `find`, `assign`, `erase` và `rehash` của [chained-hash-map.cpp](#mô-hình-móc-xích) với hàm băm đồng nhất (khung code chính là file đó). Input: số bucket $m$ và các thao tác: một số đứng riêng là chèn số đó, `?k` là tìm $k$, `-k` là xóa nó. Công cụ mở sẵn ví dụ minh họa.
+
+1. Đi qua năm lần chèn đầu và, trước mỗi lần, nói khóa vào bucket nào và được so sánh với bao nhiêu khóa.
+2. Trước bước rehash, đoán bucket mới của từng khóa trong 5 khóa.
+3. Đặt $m = 7$ và các thao tác `7 14 21 28 35 ?35`. **Đoán trước** độ dài chuỗi dài nhất và số lần so sánh của `?35`.
+4. Với $m = 7$, tìm sáu khóa nhỏ hơn 100 không bao giờ chung bucket, và kiểm tra chúng trong công cụ trực quan.
+5. Đặt $m = 3$ và chèn `1 2 3 4`. **Đoán trước** khi nào rehash xảy ra và số bucket mới.
+
+<ChainingViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+12 → bucket 2 (0 lần so sánh), 7 → 2 (1: với 12), 22 → 2 (2), 3 → 3 (0), 17 → 2 (3). Mỗi lần chèn chạy `find` trước, nên nó đi hết chuỗi.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+$12 \bmod 11 = 1$, $7 \to 7$, $22 \to 0$, $3 \to 3$, $17 \to 6$: năm bucket khác nhau.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Cả năm khóa đều là bội của 7, nên đều ở bucket 0: một chuỗi dài 5, và `?35` so sánh với 7, 14, 21, 28 rồi mới thấy 35 (5 lần so sánh). Không có rehash vì $n = 5 \le 7$.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Sáu khóa bất kỳ có số dư khác nhau khi chia 7, ví dụ $1, 2, 3, 4, 5, 6$ hoặc $7, 15, 23, 31, 39, 47$ (số dư $0, 1, 2, 3, 4, 5$).
+</Hint>
+
+<Hint title="Kiểm tra 5">
+Sau `1 2 3` hệ số tải là $3/3 = 1{,}0$; chèn 4 sẽ làm nó thành $4/3 > 1$, nên bảng rehash lên $2 \cdot 3 + 1 = 7$ bucket trước khi lưu 4.
+</Hint>
+
+## Vì sao đúng
+
+> **Bất biến.** Mỗi khóa đang lưu $k$ nằm trong chuỗi của bucket $h(k) \bmod m$, đúng một lần, và $n \le m \cdot$ `max_load` sau mỗi lần chèn.
+
+*Tính đúng.* `find(k)` chỉ tìm trong bucket $h(k) \bmod m$; theo bất biến, nếu $k$ có được lưu thì nó ở đó. `assign` chạy `find` trước, nên một khóa không bao giờ bị lưu hai lần. `rehash` chuyển mỗi khóa tới bucket của nó theo $m$ mới, khôi phục bất biến với $m$ mới. Tính đúng không đòi hỏi gì ở $h$ ngoài việc nó là một hàm: hàm băm nào, kể cả hàm hằng, cũng cho đáp án đúng. Chỉ có **thời gian** phụ thuộc vào $h$.
+
+### Thời gian kỳ vọng với hàm băm universal
+
+Một họ $\mathcal{H}$ các hàm từ tập khóa vào $\{0, \dots, m - 1\}$ là **universal** nếu với hai khóa bất kỳ $x \ne y$, $\Pr_{h \in \mathcal{H}}[h(x) = h(y)] \le 1/m$ khi $h$ được rút đều từ $\mathcal{H}$.
+
+*Mệnh đề (CLRS Định lý 11.3).* Với $h$ rút từ một họ universal, một bảng có $n$ khóa đang lưu và $m$ bucket: số khóa kỳ vọng mà `find(k)` so sánh không quá $\alpha = n / m$ nếu $k$ không có, và không quá $1 + \alpha$ nếu $k$ có.
+
+*Chứng minh.* Với mỗi khóa đang lưu $y \ne k$, đặt $X_y = 1$ nếu $h(y) = h(k)$, ngược lại 0; $E[X_y] = \Pr[h(y) = h(k)] \le 1/m$. Chuỗi trong bucket của $k$ chứa $\sum_y X_y$ khóa khác $k$, nên theo tính tuyến tính kích thước kỳ vọng của nó không quá $n / m$ (hoặc $(n - 1) / m$ cộng chính $k$ nếu $k$ có được lưu). Các khóa được cố định **trước khi** $h$ được rút; đó là toàn bộ mấu chốt. ∎
+
+Với `max_load = 1`, $\alpha \le 1$, nên một lần tìm so sánh với kỳ vọng nhiều nhất 2 khóa. Với lời giải bài toán mở đầu, $\alpha = 200\,001 / 202\,409 \approx 0{,}99$.
+
+### Rehash tốn O(1) khấu hao
+
+Mỗi lần rehash chuyển cả $n$ khóa, nhưng nó chỉ xảy ra khi $n$ vượt $m$, và sau đó $m$ khoảng gấp đôi. Số lần chuyển qua $n$ lần chèn không quá $n + n/2 + n/4 + \dots < 2n$, nên $n$ lần chèn tốn tổng cộng $O(n)$ (cùng lập luận với `vector::push_back`). `reserve(n)` tránh luôn chi phí đó bằng cách chọn $m \ge n$ ngay từ đầu.
+
+### Phản ví dụ: hàm băm đồng nhất và các bội của m
+
+Định lý cần $h$ ngẫu nhiên **và độc lập với các khóa**. Hàm băm đồng nhất là một hàm cố định, nên người ra test có thể chọn khóa sau khi nhìn thấy nó: với $m = 7$ bucket, các khóa $7, 14, 21, 28, 35, 42$ đều có số dư 0.
+
+<ArrayPointersView frame={antiHash('vi', false)} lang="vi" />
+
+<ArrayPointersView frame={antiHash('vi', true)} lang="vi" />
+
+Điều cần để ý: với hàm băm đồng nhất cả sáu khóa chung bucket 0, nên lần chèn thứ $j$ so sánh với $j - 1$ khóa và $n$ lần chèn tốn khoảng $n^2 / 2$. Cũng các khóa đó băm bằng `splitmix64` (không seed) rơi vào các bucket $2, 5, 2, 4, 6, 5$: chuỗi dài nhất có 2 khóa. Trong một `unordered_map` thật, kẻ tấn công chọn các bội của một số bucket mà bảng sẽ có (với libstdc++, một số nguyên tố như $172\,933$ trong danh sách ở [Chạy được tới đâu](#chạy-được-tới-đâu)).
+
+Chỉ một hàm trộn cố định cũng chưa đủ: ai cũng tính được `splitmix64` và tìm các khóa đụng độ theo modulo $m$. Seed, đọc từ đồng hồ khi chương trình bắt đầu, khiến $h$ không được biết với người ra test, đúng như giả thiết của định lý. (`splitmix64` với seed ngẫu nhiên chưa được chứng minh là universal, nhưng chưa có cách tấn công nào được biết và nó vượt qua mọi kiểm định thống kê; các [họ universal](#họ-hàm-universal-và-k-độc-lập) có chứng minh vẫn tồn tại và chậm hơn một chút.)
+
+## Cài đặt
+
+| Thao tác (`unordered_map<long long, int, SplitMixHash> cnt`) | Chi phí | Điều kiện / ghi chú |
+| --- | --- | --- |
+| `cnt.reserve(n)` | $O(n)$, một lần | $n$ = số khóa bạn sẽ chèn |
+| `cnt.find(k)`, `cnt.count(k)` | $O(1)$ kỳ vọng | không chèn gì |
+| `cnt[k]` | $O(1)$ kỳ vọng | chèn $k$ với giá trị 0 nếu chưa có |
+| `cnt.erase(k)` | $O(1)$ kỳ vọng | trả về số phần tử đã xóa (0 hoặc 1) |
+| `cnt.clear()` | $O(n + m)$ | giữ lại mảng bucket: $O(m)$ kể cả khi rỗng |
+
+### Template
+
+Đúng file trong `templates/`, đã biên dịch với sanitizer và đối chiếu với `std::map` trên 100 000 thao tác ngẫu nhiên và với các giá trị `splitmix64` chuẩn.
+
+<CodeFromFile path="templates/foundations/splitmix-hash.cpp" mark="25-34" />
+
+- **Dòng 25–30:** `splitmix64`, hàm hoàn tất (finaliser) của S. Vigna: cộng một hằng số, rồi ba vòng xor-dịch-nhân. Mỗi bit đầu vào làm đổi khoảng một nửa số bit đầu ra, nên các khóa chỉ khác nhau ở bit cao (các bội của bất kỳ số nào) nhận giá trị băm không liên quan gì nhau.
+- **Dòng 31–34:** seed được đọc từ đồng hồ ở lần gọi đầu tiên; một test viết trước khi chương trình của bạn chạy không thể biết nó. Dùng nó làm tham số template **thứ ba**: `unordered_map<long long, int, SplitMixHash>`.
+
+[Trang STL](../../foundations/stl/#template) dạy cùng file này làm template; trang này là tài liệu đầy đủ đằng sau nó.
+
+### Mô hình móc xích
+
+Những gì `unordered_map` làm bên trong, gói trong một file ngắn để bạn in ra và sửa (công cụ trực quan chạy file này): bucket là các vector, `bucket(key)` với hàm đồng nhất hoặc `splitmix64`, tăng lên $2m + 1$ bucket khi $n + 1 > m$.
+
+<CodeFromFile path="templates/data-structures/chained-hash-map.cpp" mark="36-39,43-47,49-57,71-76" />
+
+- **Dòng 36–39:** bucket là giá trị băm modulo $m$; với `mix = false` nó là `key % m`, đúng hành vi của libstdc++ với số nguyên (`std::hash` của chúng là hàm đồng nhất).
+- **Dòng 43–47:** `find` đi trên một chuỗi.
+- **Dòng 49–57:** `assign` tìm trước (không trùng lặp), rehash khi hệ số tải sắp vượt `max_load`, rồi nối vào cuối.
+- **Dòng 71–76:** `rehash` chuyển mỗi khóa tới bucket của nó theo $m$ mới.
+
+Test của template đối chiếu nó với `std::map` với cả hai hàm băm, kể cả một bảng suy biến thành một chuỗi duy nhất.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.cpp" mark="39-41,47-49" />
+
+- **Dòng 39–41:** map đếm các tổng tiền tố trước đó; `reserve(n + 1)` (có $n + 1$ tổng tiền tố) tránh mọi lần rehash; `cnt[0] = 1` lưu $S[0]$, tiền tố rỗng.
+- **Dòng 47–48:** `find(sum - x)`: số chỉ số $l$ trước đó với $S[l] = S[r] - x$. Dùng `find` chứ không phải `cnt[sum - x]`, để các khóa chưa có không bị chèn.
+- **Dòng 49:** lưu $S[r]$ sau khi tra cứu, để $l < r$.
+- Đáp án đạt $n(n + 1)/2 = 20\,000\,100\,000$ khi mọi giá trị bằng 0 và $x = 0$: `long long`. Thời gian $O(n)$ kỳ vọng, bộ nhớ khoảng 8 MB ([số liệu](#chạy-được-tới-đâu)).
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một test làm lộ nó. Lỗi của các biến thể nằm cạnh các biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Hàm băm mặc định trên judge có hack.**
+
+```cpp
+unordered_map<long long, int> cnt;   // SAI trên các judge kiểu Codeforces: hàm băm đồng nhất
+```
+
+Test: dạng `max` số 2 của bộ sinh ($a_i = 172\,933$, nên mọi tổng tiền tố là bội của số bucket libstdc++ dùng cho $85\,230$–$172\,933$ khóa). Biên dịch bằng g++, chương trình chạy 17,8 s thay vì 0,02 s. Sửa: `unordered_map<long long, int, SplitMixHash>`. `reserve` **không** sửa được: dạng 3 nhắm vào số bucket sau `reserve(200001)`, $202\,409$.
+
+**2. Quên tiền tố rỗng.**
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt;   // SAI: không có cnt[0] = 1
+```
+
+Test: `1 5` / `5`. Đúng là `1` (cả mảng); code này in `0`, vì đoạn con bắt đầu từ vị trí 1 cần $S[0] = 0$ có trong map.
+
+**3. `int` cho đáp án.**
+
+```cpp
+int answer = 0;   // SAI: tới n(n+1)/2 = 2e10
+```
+
+Test: dạng `max` số 1 của bộ sinh ($n = 2 \cdot 10^5$ số 0, $x = 0$). Đúng là $20\,000\,100\,000$; code này in $-1\,474\,736\,480$. Các test nhỏ không thể làm lộ lỗi này.
+
+**4. Tra cứu bằng `[]`.**
+
+```cpp
+answer += cnt[sum - x];   // chèn sum - x khi nó chưa có
+```
+
+Không sai, nhưng mỗi lần tra một khóa chưa có lại chèn nó: tới $2n$ khóa thay vì $n + 1$, vượt kích thước đã reserve, nên bảng rehash và dùng gấp đôi bộ nhớ. Sửa: `find` (dòng 47). Với map `const` thì `[]` không biên dịch được, đó là một gợi ý.
+
+**5. Xóa một bảng đã reserve trong mỗi test.**
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt; cnt.reserve(1 << 20);
+for (int t = 0; t < T; ++t) { cnt.clear(); /* ... */ }   // clear() là O(số bucket)
+```
+
+Test: $T = 10^5$ test, mỗi test $n = 2$. `clear()` đi qua cả $2^{20}$ bucket mỗi lần: khoảng $10^{11}$ bước. Sửa: khai báo map bên trong vòng lặp và `reserve(n)` theo $n$ của test đó.
+
+## Sinh test và so sánh
+
+Test mẫu của CSES qua được với mọi hàm băm và cả với lỗi 3. Quy trình chung (ba chế độ của bộ sinh, vòng lặp đối chiếu `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, đo thời gian ở giới hạn)
+nằm ở [Quy trình kiểm thử đối chiếu](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của trang này.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Subarray Sums II (mở đầu) | mọi đoạn con $O(n^2)$ với tổng chạy; checker tính lại bằng `std::map` | 8 |
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.gen.cpp" mark="15-23" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên. Input nhỏ có $n \le 10$ với giá trị trong $-2..2$ (nhiều tổng tiền tố bằng nhau), $\pm 10^9$, hoặc $-9..9$, và $x$ thường là tổng của một đoạn con thật. Input lớn nhất có $n = 2 \cdot 10^5$ với bốn dạng (dòng 5–12): ngẫu nhiên; toàn số 0 với $x = 0$; và hai dạng **anti-hash**, mọi giá trị bằng một số bucket $P$ của libstdc++ và $x = -P$, để mọi tổng tiền tố là bội của $P$.
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh subarraysums2 500` trong `solutions/data-structures/hash-tables-universal-perfect` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/data-structures/hash-tables-universal-perfect --max 3` từ thư mục gốc của repo.
+
+**Các dạng anti-hash cần GCC.** Các số bucket là của libstdc++; bản build bằng Apple clang (libc++) dùng các số nguyên tố khác, nên cuộc tấn công không xảy ra ở đó. Để thấy nó, hãy build phiên bản dùng hàm băm mặc định bằng g++:
+`g++ -O2 variants/subarraysums2-default-hash.cpp -o slow && ./subarraysums2.gen 2 max | ./slow` (khoảng 18 s), so với 0,02 s của lời giải. Chương trình đo `variants/hash-table-measurements.cpp` in ra danh sách bucket, thời gian của `reserve` và bộ nhớ mỗi phần tử trong [Chạy được tới đâu](#chạy-được-tới-đâu).
+
+**Bộ test đã bắt được gì.** Với các lỗi được cố ý cài vào: thiếu `cnt[0] = 1` ([lỗi 2](#lỗi-thường-gặp)) sai ở trường hợp biên 1; `find(x - sum)` (sai dấu) sai ở trường hợp biên 5; đáp án `int` ([lỗi 3](#lỗi-thường-gặp)) qua mọi test nhỏ và test biên và chỉ sai ở `max` seed 1, nơi checker chờ $20\,000\,100\,000$.
+
+**Khi một test băm chạy chậm,** in `bucket_count()`, `load_factor()` và chuỗi dài nhất (`max theo i của bucket_size(i)`) sau các lần chèn. Chuỗi dài nhất gần $n$ nghĩa là hàm băm hỏng hoặc thiếu; hệ số tải lớn hơn 1 nhiều nghĩa là `max_load_factor` sai. **Khi nó sai,** hàm băm không bao giờ là nguyên nhân (hàm băm nào cũng đúng): so nội dung map với một lần chạy `std::map` trên cùng input.
+
+**Danh sách trường hợp biên cho hash map:**
+
+- $n = 1$, với đáp án 1 và với đáp án 0;
+- nhiều khóa bằng nhau (toàn số 0); khóa âm, $0$, và tới $\pm 2 \cdot 10^{14}$;
+- đáp án lớn nhất (tràn `int`);
+- các khóa đều là bội của một số bucket (cuộc tấn công), có và không có `reserve`;
+- nhiều test nhỏ trong một input (chi phí `clear()`, lỗi 5).
+
+Bộ sinh phủ mọi mục trừ mục cuối (mỗi input một test).
+
+## Đi sâu hơn
+
+Mọi thứ ở trên là phần cốt lõi: `unordered_map` hoạt động ra sao, vì sao một hàm băm ngẫu nhiên có seed làm nó thành $O(1)$ kỳ vọng, và dùng nó an toàn thế nào. Lớp này là tài liệu tra cứu: các họ hàm băm có chứng minh (universal, $k$-độc lập, tabulation), địa chỉ mở và `gp_hash_table`, cuckoo hashing với tra cứu $O(1)$ trường hợp xấu nhất, băm hoàn hảo FKS cho tập tĩnh, và các trường hợp riêng khi băm cặp số và xâu.
+
+## Các biến thể
+
+### Họ hàm universal và k-độc lập
+
+- **Carter–Wegman.** Chọn một số nguyên tố $p$ lớn hơn mọi khóa, rút $a \in \{1, \dots, p - 1\}$ và $b \in \{0, \dots, p - 1\}$, và đặt $h(k) = ((a k + b) \bmod p) \bmod m$. Họ này là universal: với $x \ne y$, cặp $(ax + b, ay + b) \bmod p$ nhận mỗi cặp giá trị khác nhau đúng một lần khi $(a, b)$ thay đổi, và nhiều nhất một phần $1/m$ các cặp đó trùng nhau theo modulo $m$ (CLRS Định lý 11.5). Với khóa 64 bit, $p = 2^{61} - 1$ cùng phép nhân `__int128` dùng được.
+- **Multiply-shift** (Dietzfelbinger và cộng sự): với $m = 2^s$ và khóa 64 bit, $h(k) = (a k \bmod 2^{64}) \gg (64 - s)$ với $a$ lẻ ngẫu nhiên. Một phép nhân; xác suất đụng độ không quá $2/m$ ("2-universal" theo nghĩa yếu hơn). Đây là lựa chọn có chứng minh nhanh nhất.
+- **$k$-độc lập.** Một họ là $k$-độc lập nếu $k$ khóa phân biệt bất kỳ nhận các giá trị băm độc lập và phân bố đều. Universal yếu hơn 2-độc lập; Carter–Wegman có $b$ là 2-độc lập; một đa thức ngẫu nhiên bậc $k - 1$ modulo $p$ là $k$-độc lập. Móc xích chỉ cần universal để có $O(1)$ kỳ vọng; dò tuyến tính cần 5-độc lập để có $O(1)$ lần dò kỳ vọng (Pagh, Pagh và Ružić), và cuckoo hashing cần nhiều hơn.
+- **Tabulation hashing.** Tách khóa 64 bit thành 8 byte $c_0, \dots, c_7$ và đặt $h(k) = T_0[c_0] \oplus \dots \oplus T_7[c_7]$ với 8 bảng gồm 256 từ 64 bit ngẫu nhiên (16 KB). Nó chỉ 3-độc lập, nhưng Pătraşcu và Thorup đã chứng minh nó cho dò tuyến tính và cuckoo hashing cùng các bảo đảm như băm hoàn toàn ngẫu nhiên. Nó nhanh vì các bảng nằm gọn trong cache.
+
+**Bẫy:** `h(k) = (a k + b) mod m` mà không có số nguyên tố. Lấy modulo $m$ trực tiếp (ví dụ $m = 2^{20}$) thì họ không còn universal: các khóa chênh nhau một bội của $m$ luôn đụng độ, bất kể $a$ và $b$.
+
+### Băm cặp số, xâu và các loại khóa khác
+
+`std::hash` không có bản chuyên biệt cho `pair`, nên `unordered_map<pair<int, int>, int>` không biên dịch được. Hãy gộp trước: với hai giá trị 32 bit, `splitmix64(((uint64_t)a << 32) ^ (uint32_t)b + SEED)` băm cặp đã đóng gói, là một đơn ánh. Với ba trường trở lên, gộp dần: `h = splitmix64(h ^ field)` cho mỗi trường.
+
+**Bẫy:** cách gộp đối xứng. `hash(a) ^ hash(b)` cho cùng giá trị với $(a, b)$ và $(b, a)$, và bằng 0 với mọi $(a, a)$: một test anti-hash dễ dựng. Hãy đóng gói hoặc trộn tuần tự.
+
+Khóa xâu dùng `std::hash<string>` (băm theo byte, không phải hàm đồng nhất) và không phải mục tiêu kinh điển, nhưng chi phí băm một khóa bằng độ dài của nó: một map gồm $10^5$ xâu dài $10^4$ phải băm $10^9$ ký tự. Hãy so sánh xâu con bằng [Băm xâu](../../strings/hashing/) thay vì lưu chúng.
+
+### Địa chỉ mở và dò tuyến tính
+
+Lưu các khóa ngay trong mảng ô: khóa $k$ bắt đầu ở ô $h(k) \bmod m$ và, nếu ô đã bị chiếm, thử $h(k) + 1$, $h(k) + 2$, … (quay vòng). Không có nút và không có con trỏ, nên bộ nhớ là một ô mỗi vị trí và các lần dò đi trên vùng nhớ liên tiếp, rất nhanh nhờ cache.
+
+<ArrayPointersView frame={linearProbingFrame('vi')} lang="vi" />
+
+Điều cần để ý: với $m = 11$ và hàm băm đồng nhất, $12, 23, 34$ đều bắt đầu ở ô 1 và lấp các ô 1, 2, 3; rồi 5 vào đúng ô 5 của nó, 16 bắt đầu ở 5 và chuyển sang 6, còn 1 bắt đầu ở ô 1 và đi qua cả **cụm (cluster)** 1–3 tới ô 4 (4 lần dò). Các khóa bắt đầu ở những ô khác nhau vẫn nhập vào cùng một cụm, nên cụm lớn nhanh hơn chuỗi.
+
+*Chi phí.* Với hàm băm ngẫu nhiên và hệ số tải $\alpha < 1$, phân tích của Knuth cho khoảng $\frac12\bigl(1 + \frac{1}{1 - \alpha}\bigr)$ lần dò cho một lần tìm thành công và $\frac12\bigl(1 + \frac{1}{(1 - \alpha)^2}\bigr)$ cho một lần tìm thất bại: 1,5 và 2,5 khi $\alpha = 0{,}5$, nhưng 5,5 và 50,5 khi $\alpha = 0{,}9$. Hãy giữ hệ số tải không quá $1/2$.
+
+**Bẫy:** xóa. Làm rỗng một ô sẽ cắt đứt các dãy dò đi qua nó (lần tìm sau dừng quá sớm). Hãy đánh dấu nó là **bia mộ (tombstone)** (lần tìm bỏ qua, lần chèn dùng lại, bị loại ở lần dựng lại kế tiếp) hoặc dời các khóa phía sau trong cụm lùi lại.
+
+### gp_hash_table (PBDS)
+
+Thư viện cấu trúc dữ liệu dựa trên policy của GCC có `__gnu_pbds::gp_hash_table<K, V, H>`, một bảng địa chỉ mở ([PBDS](../pbds-order-statistics/) giải thích thư viện này). Nó thay thẳng được `unordered_map` trong hầu hết code và là container nhanh nhất đo được ở đây: $2 \cdot 10^6$ lần chèn trong 0,111 s, so với 0,199 s của `unordered_map` có `reserve`.
+
+```cpp
+#include <ext/pb_ds/assoc_container.hpp>
+__gnu_pbds::gp_hash_table<long long, int, SplitMixHash> cnt;   // chỉ có trên GCC
+```
+
+**Bẫy:** nó cũng bị tấn công được. Hàm băm mặc định cho số nguyên của nó cũng yếu và kích thước bảng là lũy thừa của 2, nên hãy truyền `SplitMixHash` y như với `unordered_map`. Nó không có trong libc++ (Apple clang); ở đây nó dùng 62,9 byte mỗi phần tử (94,4 ở đỉnh một lần mở rộng), nhiều hơn `unordered_map`.
+
+### Cuckoo hashing
+
+Hai bảng $T_1, T_2$ gồm $m$ ô và hai hàm băm $h_1, h_2$. Một khóa được lưu ở $T_1[h_1(k)]$ hoặc $T_2[h_2(k)]$, không bao giờ ở chỗ khác, nên **một lần tra cứu đọc nhiều nhất hai ô**. Để chèn $k$, đặt nó vào $T_1[h_1(k)]$; nếu ở đó đã có khóa $y$, $y$ bị đá ra và chuyển sang bảng còn lại của nó; việc đó có thể đá một khóa khác, cứ thế tiếp. Nếu chuỗi đá kéo dài quá lâu (một chu trình), dựng lại với các hàm băm mới.
+
+<ArrayPointersView frame={cuckooFrame('vi')} lang="vi" />
+
+Điều cần để ý: với cặp hàm đồ chơi $h_1(k) = k \bmod 7$ và $h_2(k) = \lfloor k / 7 \rfloor \bmod 7$, các khóa $3, 0, 10$ cho $T_1 = [0, \cdot, \cdot, 10]$ và $T_2 = [3, \dots]$ (10 đá 3 ra khỏi $T_1[3]$ sang $T_2[0]$). Rồi 7 chiếm $T_1[0]$ và đá 0 sang $T_2[0]$, 0 đá 3 về $T_1[3]$, 3 đá 10 sang $T_2[1]$, một ô trống: đường đi $7 \to 0 \to 3 \to 10$ (chú thích đánh dấu khóa mới và các khóa bị đẩy đi). Sau đó mọi khóa đều ở một trong hai vị trí của nó.
+
+<CodeFromFile path="templates/data-structures/cuckoo-hash.cpp" mark="48-54,68-77,82-94" />
+
+*Chi phí.* Với hệ số tải không quá $1/2$ (nhiều nhất $m$ khóa trong $2m$ ô) và các hàm băm đủ ngẫu nhiên, một lần chèn di chuyển kỳ vọng $O(1)$ khóa và cần dựng lại với xác suất $O(1/m)$ mỗi lần chèn (Pagh và Rodler), nên chèn là $O(1)$ kỳ vọng khấu hao; tìm và xóa là $O(1)$ trường hợp xấu nhất. Bộ nhớ: $2m$ ô.
+
+**Bẫy:** vòng đá không giới hạn. Một chu trình đá không bao giờ kết thúc; template dừng sau `MAX_KICKS = 64` lần đá (dòng 84) và dựng lại với seed mới ở cùng kích thước (dòng 75). Trên hệ số tải $1/2$ xác suất thất bại tăng vọt: template gấp đôi $m$ trước khi tới đó.
+
+### Băm hoàn hảo (FKS)
+
+Với một tập **tĩnh** gồm $n$ khóa, FKS (Fredman, Komlós, Szemerédi) dựng một bảng tra cứu $O(1)$ trường hợp xấu nhất với bộ nhớ $O(n)$:
+
+1. Băm $n$ khóa vào $m = n$ bucket bằng $h$ từ một họ universal. Thử lại cho tới khi $\sum_i n_i^2 \le 4n$, trong đó $n_i$ là kích thước bucket $i$. Vì $E[\sum n_i^2] = n + n(n - 1)/m \le 2n - 1$, bất đẳng thức Markov cho mỗi lần thử thành công với xác suất ít nhất $1/2$.
+2. Với mỗi bucket, dựng một bảng cấp hai gồm $n_i^2$ ô với hàm $h_i$ riêng, thử lại cho tới khi không có đụng độ. Với $n_i^2$ ô, số cặp đụng độ kỳ vọng là $\binom{n_i}{2} / n_i^2 < 1/2$, nên mỗi lần thử thành công với xác suất lớn hơn $1/2$.
+
+Một lần tra cứu là hai lần tính hàm băm và một phép so sánh. Việc dựng tốn $O(n)$ kỳ vọng. Bài thi đấu hầu như không bao giờ cần nó (một mảng đã sắp hoặc một hash map là đủ), nhưng nó là đáp án kinh điển cho "tra cứu hằng số trường hợp xấu nhất với bộ nhớ tuyến tính" (CLRS mục 11.5).
+
+**Bẫy:** cấp hai cần $n_i^2$ ô, không phải $n_i$. Với $n_i$ ô, khó có hàm nào không đụng độ (nghịch lý ngày sinh) và vòng thử lại chạy rất lâu.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng | Thời gian, bộ nhớ |
+| --- | --- | --- |
+| đếm theo khóa / đã gặp chưa, khóa lớn, judge có hack | `unordered_map` + `SplitMixHash` + `reserve` | $O(1)$ kỳ vọng, khoảng 40 B mỗi khóa |
+| như trên, GCC, cần tốc độ | `gp_hash_table` + `SplitMixHash` | nhanh hơn khoảng 2 lần, khoảng 63 B mỗi khóa |
+| cần chứng minh thời gian kỳ vọng | Carter–Wegman, multiply-shift hoặc tabulation | $O(1)$ kỳ vọng |
+| từ điển đọc nhiều, tra cứu trường hợp xấu nhất | cuckoo hashing | 2 lần dò mỗi lần tìm, $2m$ ô |
+| tập tĩnh, $O(1)$ trường hợp xấu nhất, bộ nhớ $O(n)$ | băm hoàn hảo FKS | 2 lần băm mỗi lần tìm |
+| khóa số nguyên nhỏ | một mảng thường | $O(1)$ trường hợp xấu nhất |
+
+Với các tình huống mà bảng băm là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+- **`max_load_factor`.** Hạ nó xuống (chẳng hạn 0,25) làm chuỗi ngắn hơn với cái giá gấp 4 lần số bucket; với một hàm băm tốt và `reserve` thì hiếm khi đáng.
+- **`reserve` và `rehash`.** `reserve(n)` dành chỗ cho $n$ khóa ở hệ số tải tối đa hiện tại; `rehash(b)` yêu cầu ít nhất $b$ bucket. Cả hai chia lại bucket ngay lập tức.
+- **Thứ tự duyệt.** Không được đặc tả và khác nhau giữa các thư viện; đừng bao giờ in một hash map theo thứ tự "của nó" khi output phải tất định.
+- **Khác biệt giữa các thư viện.** libstdc++ và libc++ dùng các số nguyên tố và quy tắc tăng kích thước khác nhau; ý tưởng tấn công giống nhau, chỉ các con số thay đổi. Hãy đo bằng trình biên dịch của judge.
+- **Đếm bằng `vector` + sắp xếp.** Với $n$ khóa biết trước, sắp xếp rồi đếm các dãy bằng nhau tốn $O(n \log n)$, 16 byte mỗi phần tử, và không thể bị tấn công: thường là lựa chọn an toàn đơn giản nhất.
+- **Băm một tập cố định một lần.** Nếu các khóa đã biết trước, nén chúng thành thứ hạng $0..k-1$ và dùng mảng.
+
+## Liên hệ và lịch sử
+
+- **Trang STL** ([STL](../../foundations/stl/#unordered_map-và-unordered_set-các-bucket)) giới thiệu `unordered_map`, hàm băm đồng nhất và template; trang này là tài liệu đầy đủ đằng sau nó.
+- **Băm xâu** ([Băm xâu](../../strings/hashing/)) băm các dãy để so sánh chúng; phân tích đụng độ của nó cũng là lập luận kiểu ngày sinh, nhưng các giá trị băm được so sánh trực tiếp chứ không dùng làm số bucket. Nhãn 64 bit ngẫu nhiên cho mỗi phần tử (băm XOR / Zobrist cho tập hợp) kết hợp cả hai ý tưởng.
+- **Meet in the middle** ([Meet in the Middle](../../advanced/meet-in-the-middle/)) đếm các nửa tổng khớp nhau bằng hash map; lời khuyên về anti-hash cũng áp dụng ở đó.
+- **Cây cân bằng và thống kê thứ tự** ([PBDS](../pbds-order-statistics/)) là lựa chọn khi cần thứ tự; [nén](../offline-tricks/#nén-tọa-độ) offline thay cho băm khi mọi khóa đã biết.
+- **Lịch sử.** Móc xích được ghi công cho H. P. Luhn (IBM, 1953) và được A. Dumey công bố (1956); dò tuyến tính (được G. Amdahl, E. McGraw và A. Samuel dùng ở IBM năm 1954) được W. W. Peterson mô tả lần đầu trên ấn phẩm (1957); D. Knuth phân tích dò tuyến tính năm 1963. J. L. Carter và M. Wegman đưa ra băm universal (STOC 1977; bản tạp chí 1979); M. Fredman, J. Komlós và E. Szemerédi đưa ra băm hoàn hảo với tra cứu $O(1)$ trường hợp xấu nhất (FOCS 1982; J. ACM 1984); R. Pagh và F. Rodler đưa ra cuckoo hashing (2001); M. Pătraşcu và M. Thorup chứng minh sức mạnh của tabulation đơn giản (2011). Bộ sinh splitmix64 là của G. Steele, D. Lea và C. Flood (2014); bản C thường dùng là của S. Vigna (2015), với hàm hoàn tất dùng các hằng số của bộ trộn bit "Mix13" của D. Stafford; cách tấn công anti-hash vào `unordered_map` trong thi đấu được phổ biến qua blog Codeforces của neal (2018).
+
+## Tự kiểm tra
+
+1. Một `unordered_map<long long, int>` (libstdc++, hàm băm mặc định) đang chứa 100 000 khóa. Số bucket của nó là $172\,933$. Bạn sẽ chèn những khóa nào để mỗi lần chèn tiếp theo đều chậm, và vì sao chèn thêm nhiều khóa như vậy rốt cuộc lại hết chậm?
+
+<Hint title="Đáp án">
+Các bội của $172\,933$: chúng đều vào bucket 0. Sau $172\,933$ khóa bảng rehash lên $351\,061$ bucket, ở đó các bội này trải ra (chúng không phải bội của $351\,061$); kẻ tấn công khi đó phải chuyển sang bội của số nguyên tố kế tiếp. Dạng 2 của bộ test tấn công đúng khoảng $85\,230$–$172\,933$.
+</Hint>
+
+2. Tìm lỗi, và cho một test nhỏ làm lộ nó.
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt;
+long long sum = 0, answer = 0;
+for (int i = 0; i < n; ++i) {
+    sum += a[i];
+    ++cnt[sum];
+    answer += cnt[sum - x];
+}
+```
+
+<Hint title="Đáp án">
+Hai lỗi: $S[0] = 0$ không bao giờ được lưu (lỗi 2), và $S[r]$ được lưu **trước** khi tra cứu, nên với $x = 0$ mỗi tổng tiền tố tự đếm chính nó ($l = r$, một đoạn rỗng). Test: `1 0` / `5`: đúng là 0, code này in 1. Sửa: `cnt[0] = 1` trước vòng lặp, và tra cứu trước khi lưu.
+</Hint>
+
+3. Chặn $O(1)$ kỳ vọng có còn đúng không nếu seed là một hằng số viết trong code?
+
+<Hint title="Đáp án">
+Không. Định lý cần hàm băm được rút **sau khi** các khóa đã cố định. Với seed hằng, hàm là cố định và công khai (mã nguồn có trên judge khi giai đoạn hack bắt đầu), nên có thể dựng test chống lại nó, như với hàm đồng nhất.
+</Hint>
+
+4. Một bài lưu $10^6$ cặp `(int, int)` trong một hash set, giới hạn bộ nhớ 64 MB. Bạn dùng container và hàm băm nào, và nó tốn khoảng bao nhiêu bộ nhớ?
+
+<Hint title="Đáp án">
+Đóng gói mỗi cặp thành một `uint64_t` và dùng `unordered_set<uint64_t, SplitMixHash>` với `reserve(10^6)`: một nút khoảng 24 byte (con trỏ next, khóa, giá trị băm lưu sẵn) cộng 8 byte mỗi bucket, khoảng 32 MB. Một `vector<uint64_t>` đã sắp cùng `binary_search` tốn 8 MB nếu mọi cặp đã biết trước.
+</Hint>
+
+5. **Đề nào hợp với kỹ thuật này?** Với mỗi câu, trả lời "hash map" hoặc nêu công cụ tốt hơn.
+
+   - (a) $2 \cdot 10^5$ giá trị tới $10^9$; với mỗi giá trị, nó đã xuất hiện bao nhiêu lần trước đó, online.
+   - (b) $10^6$ giá trị trong $[1, 10^6]$; đếm mỗi giá trị.
+   - (c) Đếm số xâu con phân biệt độ dài $k$ của một xâu độ dài $10^5$.
+   - (d) $2 \cdot 10^5$ lần chèn và "giá trị đang lưu nhỏ nhất lớn hơn $x$".
+   - (e) Đếm số cặp $i < j$ với $a_j - j = a_i - i$, giá trị tới $10^9$, trên Codeforces.
+   - (f) Một tập cố định $10^6$ khóa và $10^7$ câu hỏi thuộc / không thuộc, với chặn bảo đảm cho mỗi câu hỏi.
+
+<Hint title="Đáp án">
+(a) hash map với hàm băm an toàn. (b) bẫy: một mảng đếm. (c) băm xâu (rolling hash) cộng một hash set các giá trị băm, hoặc một cấu trúc hậu tố. (d) bẫy: `set::upper_bound`. (e) hash map với `SplitMixHash` (CF 1520D). (f) cuckoo hoặc băm hoàn hảo FKS (Đi sâu hơn), hoặc một mảng đã sắp với tìm kiếm nhị phân nếu $\log n$ chấp nhận được.
+</Hint>
+
+6. (Đi sâu hơn) Vì sao dò tuyến tính với hệ số tải 0,9 tốn nhiều hơn hẳn móc xích với hệ số tải 0,9 cho mỗi lần tìm thất bại?
+
+<Hint title="Đáp án">
+Với móc xích, một lần tìm thất bại đi trên một chuỗi, trung bình $\alpha = 0{,}9$ khóa. Với dò tuyến tính, nó đi tới cuối một cụm, và các cụm nhập vào nhau: chi phí kỳ vọng khoảng $\frac12(1 + 1/(1 - \alpha)^2) = 50{,}5$ lần dò khi $\alpha = 0{,}9$.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài đó luyện. Bài CF có kèm rating Codeforces. Không bài VNOJ nào trong chỉ mục VNOI Wiki nói về hash map (chỉ mục chỉ liệt kê các bài băm xâu, ở trang [Băm xâu](../../strings/hashing/)).
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Subarray Sums II', url: 'https://cses.fi/problemset/task/1661', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Sum of Two Values', url: 'https://cses.fi/problemset/task/1640', note: 'giá trị -> chỉ số trong một hash map, một lượt (Template); hoặc sắp xếp + hai con trỏ' },
+		{ judge: 'Codeforces', name: '1520D - Same Differences', url: 'https://codeforces.com/problemset/problem/1520/D', rating: 1200, note: 'đếm các a_i - i bằng nhau: đúng mẫu của bài mở đầu trên một judge có hack (lỗi 1)' },
+		{ judge: 'Codeforces', name: '4C - Registration System', url: 'https://codeforces.com/problemset/problem/4/C', rating: 1300, note: 'khóa xâu trong unordered_map (Băm cặp số, xâu và các loại khóa khác)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Codeforces', name: '702B - Powers of Two', url: 'https://codeforces.com/problemset/problem/702/B', rating: 1500, note: 'với mỗi a_j, 31 lần tra 2^k - a_j trong các giá trị trước đó (find, không dùng [], lỗi 4)' },
+		{ judge: 'Codeforces', name: '1748C - Zero-Sum Prefixes', url: 'https://codeforces.com/problemset/problem/1748/C', rating: 1600, note: 'tổng tiền tố xuất hiện nhiều nhất trong mỗi đoạn: đếm bằng một map mới cho mỗi đoạn (lỗi 5)' },
+		{ judge: 'Library Checker', name: 'Associative Array', url: 'https://judge.yosupo.jp/problem/associative_array', note: 'set / get trên khóa 64 bit: so sánh unordered_map, gp_hash_table và template cuckoo trên judge' },
+		{ judge: 'Codeforces', name: '1500A - Going Home', url: 'https://codeforces.com/problemset/problem/1500/A', rating: 1800, note: 'tổng cặp: lưu một cặp cho mỗi tổng; chặn theo nguyên lý Dirichlet giữ vòng lặp ngắn' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1418G - Three Occurrences', url: 'https://codeforces.com/problemset/problem/1418/G', rating: 2500, note: 'nhãn 64 bit ngẫu nhiên cho mỗi giá trị (Họ hàm universal và k-độc lập) và một hash map các chữ ký tiền tố' },
+		{ judge: 'Codeforces', name: '1830C - Hyperregular Bracket Strings', url: 'https://codeforces.com/problemset/problem/1830/C', rating: 2400, note: 'nhãn xor ngẫu nhiên cho mỗi đoạn, rồi đếm các vị trí theo nhãn trong một hash map' },
+	]}
+/>
+
+Cho *Sum of Two Values*:
+
+<Hint n={1}>
+Duyệt mảng; trước khi lưu $a_i$, tra $x - a_i$ trong các giá trị trước đó. Map lưu giá trị → chỉ số.
+</Hint>
+
+Cho *Same Differences*:
+
+<Hint n={1}>
+$a_j - a_i = j - i$ nghĩa là $a_j - j = a_i - i$: với mỗi $j$, đếm các chỉ số trước đó có cùng $a_i - i$.
+</Hint>
+
+<Hint n={2}>
+Đáp án có thể tới khoảng $n^2 / 2$: `long long`. Trên Codeforces, dùng hàm băm an toàn; bài này có hack.
+</Hint>
+
+Cho *Powers of Two*:
+
+<Hint n={1}>
+Với mỗi $a_j$ và mỗi $k = 1..31$, cộng số giá trị trước đó bằng $2^k - a_j$ (có thể $\le 0$: bỏ qua).
+</Hint>
+
+Cho *Three Occurrences*:
+
+<Hint n={1}>
+Một đoạn con là tốt khi mỗi giá trị xuất hiện trong nó một số lần chia hết cho 3 **và** không quá 3 lần. Với điều kiện đầu, gán cho mỗi giá trị $v$ một số 64 bit ngẫu nhiên $r_v$ và đặt chữ ký của một tiền tố là $\sum_v r_v \cdot (\text{count}_v \bmod 3)$ (tràn theo modulo $2^{64}$); hai tiền tố có chữ ký bằng nhau thì, với xác suất cao, mọi số đếm chênh nhau một bội của 3.
+</Hint>
+
+<Hint n={2}>
+"Không quá 3 lần" là một biên trái chỉ đi sang phải (hai con trỏ). Giữ một hash map từ chữ ký tới số lượng cho các tiền tố nằm trong cửa sổ, và bỏ các tiền tố ra khi biên di chuyển.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Bảng băm: ghi nhớ khi thi">
+
+**Điểm chính:**
+
+- `unordered_map` = bucket + chuỗi + rehash ở hệ số tải 1: $O(1)$ **kỳ vọng**, chỉ khi hàm băm là ngẫu nhiên đối với test.
+- Hàm băm số nguyên mặc định là hàm đồng nhất: các bội của số bucket đụng độ nhau. Dùng `SplitMixHash` (seed chọn lúc chạy).
+- `reserve(n)` một lần: chèn nhanh hơn khoảng 2 lần, không rehash.
+- Khoảng 40 B mỗi khóa; một `vector` đã sắp tốn 16 B và không thể bị tấn công.
+
+**Dấu hiệu nhận biết:** "đếm theo giá trị", "đã gặp chưa", "giá trị → chỉ số" với khóa tới $10^9$–$10^{18}$; judge có hack.
+
+**Phần cốt lõi cần thuộc:**
+
+```cpp
+struct SplitMixHash {
+    static uint64_t splitmix64(uint64_t x) {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+    size_t operator()(uint64_t x) const {
+        static const uint64_t SEED = chrono::steady_clock::now().time_since_epoch().count();
+        return splitmix64(x + SEED);
+    }
+};
+```
+
+**Trước khi nộp:**
+
+- có tham số template thứ ba ([lỗi 1](#lỗi-thường-gặp)); `reserve(n)`;
+- `find` / `count` để tra cứu, `[]` chỉ để chèn ([lỗi 4](#lỗi-thường-gặp));
+- các trường hợp gốc như $S[0]$ đã được lưu ([lỗi 2](#lỗi-thường-gặp)); biến đếm `long long` ([lỗi 3](#lỗi-thường-gặp));
+- nhiều test: một map mới cho mỗi test ([lỗi 5](#lỗi-thường-gặp)).
+
+**Giới hạn ↔ độ phức tạp:** $n \le 10^6$ khóa: ổn với `reserve` (0,08 s cho $10^6$ lần chèn ở đây); bộ nhớ $\approx 40n$ byte.
+
+</Aside>
+
+<TeacherNote>
+**Buổi học 45 phút.**
+
+1. (5 phút) Subarray Sums II: học sinh quy về "đếm các tổng tiền tố trước đó bằng $S[r] - x$" và đề xuất `map`.
+2. (10 phút) Bucket và chuỗi trên bảng với $m = 5$: ví dụ minh họa tới bước rehash; học sinh đoán từng bucket.
+3. (10 phút) Định lý: biến chỉ báo, tính tuyến tính, $1 + \alpha$; rồi hỏi "ai chọn các khóa, và chọn lúc nào?".
+4. (10 phút) Phản ví dụ: các bội của 7; rồi chạy trực tiếp dạng anti-hash của bộ test với hàm băm mặc định (g++), 18 s so với 0,02 s.
+5. (10 phút) Học sinh viết lời giải bằng template và chạy test của lỗi 2 và lỗi 3.
+
+**Bài về nhà:** Subarray Sums II, Sum of Two Values, Same Differences.
+
+**Buổi học 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) `reserve` và lập luận khấu hao cho rehash; mức tăng tốc 2 lần đo được.
+7. (15 phút) Dò tuyến tính trên bảng (sáu khóa của trang); cụm và chi phí $1/(1 - \alpha)^2$; bia mộ.
+8. (10 phút) Cuckoo hashing: hai ô cho mỗi khóa, đường đá $7 \to 0 \to 3 \to 10$.
+9. (10 phút) FKS hai cấp; vì sao cần $n_i^2$ ô.
+
+**Bài về nhà:** Powers of Two, Zero-Sum Prefixes; học sinh khá thử Three Occurrences.
+
+**Ví dụ trên bảng:** ví dụ minh họa ($m = 5$, khóa $12, 7, 22, 3, 17$, tìm 22 và 9, chèn 8 kèm rehash lên 11, xóa 7).
+
+**Câu hỏi nên đặt:** "Vì sao hàm băm nào cũng đúng?" (tính đúng chỉ cần khóa nằm trong bucket của nó.) "Vì sao seed phải ngẫu nhiên?" (chặn trên giả thiết các khóa cố định trước khi hàm băm được rút.) "Vì sao `reserve` không chặn được cuộc tấn công?" (kẻ tấn công nhắm vào số bucket sau reserve.)
+
+**Lỗi hay gặp:** Lỗi thường gặp 1 (hàm băm mặc định) và 4 (`[]` để tra cứu) phổ biến nhất; 2 lộ ra ngay ở test mẫu có khớp tiền tố; 3 chỉ ở giới hạn; 5 ở bài nhiều test. Trong các biến thể: băm cặp đối xứng và xóa trong dò tuyến tính mà không có bia mộ.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms* (bản 3), chương 11 "Hash Tables": móc xích (Định lý 11.1–11.3), băm universal (Định lý 11.5), địa chỉ mở và các chặn số lần dò, băm hoàn hảo (mục 11.5).
+- neal, [Blowing up unordered_map, and how to stop getting hacked on it](https://codeforces.com/blog/entry/62393) (Codeforces, 2018): danh sách số nguyên tố của libstdc++, cuộc tấn công và hàm băm splitmix64 dùng trong template.
+- [CP-Algorithms: String Hashing](https://cp-algorithms.com/string/string-hashing.html) cho phía băm đa thức; [USACO Guide: Hashmaps](https://usaco.guide/gold/hashmaps) cho `unordered_map`, hàm băm tự viết và `gp_hash_table` trong thi đấu.
+- R. Pagh, F. F. Rodler, *Cuckoo Hashing*, Journal of Algorithms, 2004; M. Pătraşcu, M. Thorup, *The Power of Simple Tabulation Hashing*, JACM 2012; M. L. Fredman, J. Komlós, E. Szemerédi, *Storing a Sparse Table with O(1) Worst Case Access Time*, JACM 1984.
+- Luyện tập: [CSES Problem Set](https://cses.fi/problemset/) (Sorting and Searching), [Library Checker](https://judge.yosupo.jp/) (Data Structure).
+
+**Tài liệu trong repo:**
+
+- Template: [splitmix-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/splitmix-hash.cpp), [chained-hash-map.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/chained-hash-map.cpp), [cuckoo-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/cuckoo-hash.cpp)
+- [Ghi chú Subarray Sums II](../../../practice/ladders/data-structures/hash-tables-universal-perfect/subarraysums2/), [lộ trình bảng băm](../../../practice/ladders/data-structures/hash-tables-universal-perfect/), chương trình đo `solutions/data-structures/hash-tables-universal-perfect/variants/hash-table-measurements.cpp`
+- [Quy trình kiểm thử đối chiếu](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Băm xâu](../../strings/hashing/) (băm các dãy, xác suất đụng độ), rồi [PBDS thống kê thứ tự](../pbds-order-statistics/) cho bản có thứ tự, và [Meet in the Middle](../../advanced/meet-in-the-middle/) cho một bài kinh điển dùng hash map.

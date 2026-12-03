@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <vector>
 
@@ -17,22 +18,46 @@ Key idea:
 - minimum unmatched endpoints left at a vertex is:
     max(sum_incident % 2, 2 * max_incident - sum_incident)
 - total minimum number of paths is half of the sum of those leftovers
+- input is up to 10^6 lines (about 27 MB) under a 1 s limit, so it is read with fread
 */
 
-int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
+namespace {
 
-    int n;
-    cin >> n;
+char buf[1 << 16];
+size_t buf_len = 0, buf_pos = 0;
+
+int read_char() {
+    if (buf_pos == buf_len) {
+        buf_len = fread(buf, 1, sizeof(buf), stdin);
+        buf_pos = 0;
+        if (buf_len == 0) return -1;
+    }
+    return buf[buf_pos++];
+}
+
+long long read_ll() {
+    int c = read_char();
+    while (c != -1 && (c < '0' || c > '9')) c = read_char();
+    long long x = 0;
+    while (c >= '0' && c <= '9') {
+        x = x * 10 + (c - '0');
+        c = read_char();
+    }
+    return x;
+}
+
+}  // namespace
+
+int main() {
+    int n = static_cast<int>(read_ll());
 
     vector<long long> sum_incident(n + 1, 0);
     vector<long long> max_incident(n + 1, 0);
 
     for (int i = 0; i < n - 1; ++i) {
-        int u, v;
-        long long w;
-        cin >> u >> v >> w;
+        int u = static_cast<int>(read_ll());
+        int v = static_cast<int>(read_ll());
+        long long w = read_ll();
 
         sum_incident[u] += w;
         sum_incident[v] += w;

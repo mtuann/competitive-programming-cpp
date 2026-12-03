@@ -11,7 +11,8 @@
 using namespace std;
 
 struct PrefixState {
-    vector<int> st;
+    vector<int> st;   // the stack left by the fixed prefix (bottom first)
+    vector<int> run;  // run[i]: how many of st[i], st[i] + 1, ... sit at i, i - 1, ... (consecutive pops)
     int need;
 };
 
@@ -27,22 +28,38 @@ static PrefixState process_prefix(const vector<int>& perm, int prefix_len) {
             ++state.need;
         }
     }
+
+    state.run.assign(state.st.size(), 1);
+    for (int i = 1; i < (int)state.st.size(); ++i)
+        if (state.st[i - 1] == state.st[i] + 1) state.run[i] = state.run[i - 1] + 1;
     return state;
 }
 
-static bool check_suffix(const PrefixState& base, const vector<int>& suffix, int n) {
-    vector<int> st = base.st;
+// Greedy stack sort of prefix + suffix in O(d): the prefix stack is only read. When the top of it
+// is the next value to output, the whole run of consecutive values below it pops at once.
+static bool check_suffix(const PrefixState& base, const vector<int>& suffix) {
+    int local[16];
+    int top = 0;
+    int ptr = (int)base.st.size() - 1;
     int need = base.need;
 
     for (int x : suffix) {
-        st.push_back(x);
-        while (!st.empty() && st.back() == need) {
-            st.pop_back();
-            ++need;
+        local[top++] = x;
+        while (true) {
+            if (top > 0) {
+                if (local[top - 1] != need) break;
+                --top;
+                ++need;
+            } else if (ptr >= 0 && base.st[ptr] == need) {
+                need += base.run[ptr];
+                ptr -= base.run[ptr];
+            } else {
+                break;
+            }
         }
     }
 
-    return st.empty() && need == n + 1;
+    return top == 0 && ptr < 0;
 }
 
 static long long rank_suffix(vector<int> values, const vector<int>& perm, const vector<long long>& fact) {
@@ -58,15 +75,14 @@ static long long rank_suffix(vector<int> values, const vector<int>& perm, const 
 }
 
 static long long count_block(const vector<int>& perm, long long len, int d) {
-    int n = (int)perm.size();
-    int prefix_len = n - d;
+    int prefix_len = (int)perm.size() - d;
     PrefixState base = process_prefix(perm, prefix_len);
 
     vector<int> suffix(perm.begin() + prefix_len, perm.end());
     long long answer = 0;
 
     for (long long step = 0; step < len; ++step) {
-        if (check_suffix(base, suffix, n)) ++answer;
+        if (check_suffix(base, suffix)) ++answer;
         if (step + 1 == len) break;
         next_permutation(suffix.begin(), suffix.end());
     }

@@ -11,7 +11,7 @@ right (e.g. `f[mask]`) and an optional array strip below (e.g. submasks found, F
 | `bits.ts` | `BitsState`, `BitRow`, `bitMark`, `toBinary`, `popcount`, `lowbit`, `marksIn` |
 | `BitsView.svelte` | draws one state; pure SVG, renders server-side |
 | `Bits.svelte` | interactive player (code, variables, keyboard, share link, legend) |
-| `BitsFigure.svelte` | one step, or a hand-built `state`, as a static figure |
+| `BitsFigure.svelte` | one step, or a hand-built `state`, as a static figure; `at` (or `step`) = index, negative from the end, or `'last'` (default: last) |
 | `labels.ts` | EN/VI legend and header texts |
 | `demos.ts`, `BitsDemo.svelte` | submask enumeration, Fenwick lowbit walk (query / update), SOS DP n = 3 |
 

@@ -1,0 +1,731 @@
+---
+title: "2D Range Queries"
+description: "Rectangle sums and counts on a grid or on points: 2D prefix sums for a static grid, the 2D Fenwick tree for point updates (O(log n log m) per operation), and, in Going Deeper, rectangle updates, offline sweeps, merge-sort trees, 2D segment trees, range trees and k-d trees."
+level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 55
+fullMinutes: 125
+prerequisites:
+  - topics/data-structures/fenwick-tree
+  - topics/foundations/patterns/prefix-sums
+related:
+  - topics/data-structures/segment-tree
+  - topics/data-structures/offline-tricks
+  - topics/foundations/patterns/difference-arrays
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/sqrt-decomposition
+  - topics/data-structures/wavelet-tree
+  - topics/data-structures/persistent-data-structures
+  - topics/geometry/sweep-line
+  - topics/geometry/nearest-pair
+templates:
+  - templates/data-structures/fenwick-2d.cpp
+  - templates/data-structures/fenwick-2d-range-add.cpp
+  - templates/data-structures/offline-rectangle-sum.cpp
+  - templates/data-structures/merge-sort-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (2026-12-02), plan row data-structures/2d-range-queries (W6). Scope covered: 2D Fenwick (core), rectangle add + point query and rectangle add + rectangle sum (four trees), offline rectangle sum by sweep, merge-sort tree, compressed 2D Fenwick, segment tree of segment trees, range tree + fractional cascading (reading), k-d tree (reading), higher dimensions; 2D prefix sums stay on Prefix Sums (recap + link). Convention: 1-based grid a[1..n][1..m], r = row, c = column, inclusive rectangles, four-term formula S[r2][c2] - S[r1-1][c2] - S[r2][c1-1] + S[r1-1][c1-1]; the sweep uses coordinates as values (inclusive) and 1-based ranks; the merge-sort tree uses the Segment Tree convention (node 1 over [1, n]). Figure plan: overview yes (Matrix: sum(7, 6) tiled by 3 x 2 blocks, plus the 9 cells add(3, 5) writes), step figures 5 (Fenwick2dFrame on the CSES sample: build, a read, first answer, last write, second answer), visualizer yes (Fenwick2dViz: bespoke on StepPlayer + two Matrix, runs fenwick-2d.cpp's add / sum / build lines, opens on the worked example). Numbers: every number in How Far It Scales and the figures is computed in viz/2d-range-queries/figures.ts and asserted in figures.test.ts (bit 8,016,008 bytes at 1000 x 1000, solution 16,080,064 bytes with the 0/1 copy, 324 reads per question, 100 writes per toggle, merge-sort tree 3,737,856 values). Times measured with g++ 16 -O2 on the max generators (0.04-0.19 s Forest Queries II, 0.09-0.22 s Rectangle Sum; Apple clang's libc++ streams are 3-8x slower on the same files). Kits: forestqueries2 (CSES 1739, motivating; brute scan, 9 edge cases, 3 max shapes), rectanglesum (Library Checker, Going Deeper; brute scan, 6 edge cases, 3 max shapes); templates fenwick-2d, fenwick-2d-range-add, offline-rectangle-sum, merge-sort-tree each with .test.cpp. Injected bugs: missing corner term (edge 5), j < m in add (edge 1), p < n in build (edge 6), sum(r2, c1) instead of c1 - 1 (edge 1); sweep < instead of <= (edge 1), lower_bound for y2 (edge 1), no half-open conversion (edge 1). Open questions: CSES 1739 statement and sample and the Library Checker Rectangle Sum format were written from memory (the sample of rectanglesum.tests is the page's own example, not the judge's); VNOJ KQUERY and LIS2VN: statement checked 2026-12-02; history dates (Crow 1984, Viola-Jones 2001, Fenwick 1994, IOI 2001 Mobile Phones, Bentley 1975/1979, Lueker 1978, Chazelle-Guibas 1986, Bentley-Ottmann 1979): citations checked 2026-12-02 (Crossref, DMOJ IOI '01 P1); should the merge-sort tree become its own page (it also serves k-th smallest via wavelet trees)?"
+---
+
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import Fenwick2dFrame from '~/components/viz/2d-range-queries/Fenwick2dFrame.svelte';
+import Fenwick2dViz from '~/components/viz/2d-range-queries/Fenwick2dViz.svelte';
+import { workedSteps, overviewMatrix, updateMatrix } from '~/components/viz/2d-range-queries/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+export const OV = overviewMatrix('en');
+export const UP = updateMatrix('en');
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (125 min):* the whole page.
+
+A **2D range query** asks for the sum (or count) of the cells in a rectangle of a grid, or of the points inside a rectangle of the plane. A static grid needs only
+[2D prefix sums](../../foundations/patterns/prefix-sums/#2d-prefix-sums). When cells change between questions, the **2D Fenwick tree** nests two Fenwick loops:
+each update and each prefix rectangle touch $O(\log n \cdot \log m)$ cells. Going Deeper covers rectangle updates, offline sweeps over points, merge-sort trees and the heavier 2D structures.
+
+## At A Glance
+
+- **Use when:** a grid changes one cell at a time and asks rectangle sums or counts in between. Statement phrases: "change the state of square $(y, x)$, then count the trees in the rectangle with corners $(y_1, x_1)$ and $(y_2, x_2)$", "set / add a value at $(r, c)$, sum over a sub-matrix", "$n, m \le 1000$ and $q \le 2 \cdot 10^5$". In Going Deeper: "add $x$ to every cell of a rectangle" (two or four trees), "how many points have $l \le x < r$ and $d \le y < u$" with all queries given first and coordinates up to $10^9$ (offline sweep), "how many values of $a[l..r]$ are at most $k$" (merge-sort tree or sweep: a rectangle in the position × value plane).
+- **Do not use when:**
+  - the grid never changes: [2D prefix sums](../../foundations/patterns/prefix-sums/#2d-prefix-sums) answer in $O(1)$ after an $O(nm)$ build;
+  - the grid has too many cells to store ($n = m = 10^5$, or coordinates up to $10^9$): store only the points; with all queries known, sweep one axis with a 1D [Fenwick tree](../fenwick-tree/) ([Offline Rectangle Sums By Sweep](#offline-rectangle-sums-by-sweep)); online, compress per row ([Compressed 2D Fenwick Tree](#compressed-2d-fenwick-tree)) or use a BIT of [order-statistics trees](../pbds-order-statistics/);
+  - the question is a rectangle minimum or maximum with updates: a Fenwick tree needs subtraction, which min and max lack ([counterexample](#counterexample-a-rectangle-maximum)); use a [2D segment tree](#segment-tree-of-segment-trees);
+  - the query is one-dimensional (a range of an array): a 1D [Fenwick tree](../fenwick-tree/) or [segment tree](../segment-tree/);
+  - the question counts *distinct* values in $a[l..r]$: a right-end sweep from [Offline Tricks](../offline-tricks/);
+  - the question is the nearest point, not a count: a [k-d tree](#k-d-tree-reading) or the [closest-pair sweep](../../geometry/nearest-pair/).
+- **Key idea:** `bit[i][j]` stores the sum of the block of rows $(i - \mathrm{lowbit}(i), i]$ × columns $(j - \mathrm{lowbit}(j), j]$. The prefix rectangle rows $1..r$ × columns $1..c$ is the disjoint union of the blocks of (down path of $r$) × (down path of $c$); the blocks that contain a cell $(r, c)$ are exactly (up path of $r$) × (up path of $c$). Any rectangle is four prefix rectangles by inclusion–exclusion.
+- **Complexity:** time $O(\log n \cdot \log m)$ per update and per rectangle sum, $O(nm)$ to build; memory $(n + 1)(m + 1)$ numbers: 8 MB of `long long` for $1000 \times 1000$ ([numbers](#how-far-it-scales)).
+- **Template:** [fenwick-2d.cpp](#the-template): `add(r, c, delta)`, `sum(r, c)`, `sum(r1, c1, r2, c2)`, `build(a)`, stress-tested. **Convention:** 1-based grid `a[1..n][1..m]` (row 0 and column 0 unused), `r` = row, `c` = column, inclusive rectangles, `sum(r1, c1, r2, c2) = S(r2, c2) − S(r1−1, c2) − S(r2, c1−1) + S(r1−1, c1−1)`; 1-based judge input goes in as read.
+- **Main trap:** the four-term formula: the `+` corner term, and the `− 1` on both indices of a removed strip ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. say which cells of the grid `bit[i][j]` covers, and which `bit` cells an update or a prefix sum touches;
+  2. code and stress-test Forest Queries II with a 2D Fenwick tree, and compute its memory at the limits;
+  3. choose between 2D prefix sums, a 2D Fenwick tree and an offline sweep from the limits;
+  4. (Going Deeper) add to rectangles, answer rectangle sums over $10^5$ points with large coordinates, count values $\le k$ in $a[l..r]$, and know when a 2D segment tree, a range tree or a k-d tree is the tool.
+
+## Before You Start
+
+- **Fenwick tree** ([Fenwick Tree](../fenwick-tree/)): $\mathrm{lowbit}(i) = $ `i & -i`; `bit[i]` covers $(i - \mathrm{lowbit}(i), i]$; `add` climbs $i \mathrel{+}= \mathrm{lowbit}(i)$, a prefix sum descends $i \mathrel{-}= \mathrm{lowbit}(i)$.
+- **2D prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/#2d-prefix-sums)): $P[i][j]$ = sum of rows $1..i$ × columns $1..j$; a rectangle is $P[r_2][c_2] - P[r_1{-}1][c_2] - P[r_2][c_1{-}1] + P[r_1{-}1][c_1{-}1]$, proved there by counting each cell.
+- **Coordinate compression** ([Fenwick Tree](../fenwick-tree/#counting-with-a-fenwick-tree-inversions)): sort the values, remove duplicates, replace each value by its rank (needed only in Going Deeper).
+- **Bytes:** a `long long` is 8 bytes, an `int` 4; $10^6$ `long long` are 8 MB.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Which `bit` cells does a 1D Fenwick tree with $n = 8$ read for `sum_prefix(7)`, and which does `add(3, x)` change?
+2. In the grid `[[1, 2], [3, 4]]` (1-based), what is $P[2][2]$, and what is the sum of the single cell $(2, 2)$ by the four-term formula?
+3. How many megabytes is a $1001 \times 1001$ table of `long long`?
+
+<Hint title="Answers">
+1. `sum_prefix(7)` reads `bit[7]`, `bit[6]`, `bit[4]`; `add(3, x)` changes `bit[3]`, `bit[4]`, `bit[8]` ([Fenwick Tree](../fenwick-tree/)).
+2. $P[2][2] = 10$; the cell is $P[2][2] - P[1][2] - P[2][1] + P[1][1] = 10 - 3 - 4 + 1 = 4$ ([Prefix Sums](../../foundations/patterns/prefix-sums/#2d-prefix-sums)).
+3. $1001^2 \cdot 8 = 8\,016\,008$ bytes, about 8 MB.
+</Hint>
+
+**Key terms**
+
+- **block of `bit[i][j]`:** the cells with rows $(i - \mathrm{lowbit}(i), i]$ and columns $(j - \mathrm{lowbit}(j), j]$; `bit[i][j]` stores their sum.
+- **down path / up path:** the indices a prefix loop visits ($r, r - \mathrm{lowbit}(r), \dots$, down to 0) and the indices an update loop visits ($r, r + \mathrm{lowbit}(r), \dots$, up to $n$).
+- **prefix rectangle:** rows $1..r$ × columns $1..c$; its sum is `sum(r, c)`.
+- **inclusion–exclusion (four terms):** a rectangle as one prefix rectangle minus two strips plus the corner removed twice.
+- **dominance count:** the number (or weight) of points with $x \le X$ and $y \le Y$: a prefix rectangle over points.
+- **offline sweep:** process the questions in an order you choose (sorted by $x$), then print the answers in input order.
+- **merge-sort tree:** a segment tree whose nodes keep the sorted values of their range (Going Deeper).
+
+## Motivating Problem: Forest Queries II
+
+> You are given an $n \times n$ grid that is the map of a forest; each square is empty (`.`) or has a tree (`*`). Process $q$ queries: "1 $y$ $x$": change the state of square $(y, x)$ (a tree is cut, or one is planted); "2 $y_1$ $x_1$ $y_2$ $x_2$": print the number of trees in the rectangle with upper-left corner $(y_1, x_1)$ and lower-right corner $(y_2, x_2)$.
+> Limits: $1 \le n \le 1000$, $1 \le q \le 2 \cdot 10^5$, $1 \le y, x \le n$, $y_1 \le y_2$, $x_1 \le x_2$. Rows $y$ and columns $x$ are 1-based.
+
+This is CSES [Forest Queries II](https://cses.fi/problemset/task/1739). Here $y$ is the row and $x$ the column; the template calls them `r` and `c`.
+
+**Input:** `n q`, $n$ rows of `.` / `*`, then $q$ lines. **Output:** one line per query of type 2.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 3`<br />`.*..`<br />`*.**`<br />`**..`<br />`****`<br />`2 2 2 3 4`<br />`1 3 3`<br />`2 2 2 3 4` | `3`<br />`4` |
+
+By hand: rows 2..3 × columns 2..4 are `.**` and `*..`: 3 trees. After a tree is planted at $(3, 3)$, row 3 becomes `***.`, whose columns 2..4 hold 2 trees, so the count is 4.
+
+## From Brute Force To The Idea
+
+### Notation
+
+The grid is $a[r][c]$ for $1 \le r \le n$ rows and $1 \le c \le m$ columns ($a = 1$ for a tree, else 0; in this problem $m = n$). $S(r, c)$ is the sum of the prefix rectangle rows $1..r$ × columns $1..c$, with $S(0, c) = S(r, 0) = 0$.
+A rectangle $[r_1, r_2] \times [c_1, c_2]$ is inclusive on all four sides. $\mathrm{lowbit}(i)$ is the lowest set bit of $i$ (`i & -i`).
+
+### Brute Force
+
+- **Plain grid.** A toggle is $O(1)$; a question scans up to $n^2 = 10^6$ cells: $2 \cdot 10^{11}$ steps for $q = 2 \cdot 10^5$.
+- **2D prefix sums.** A question is $O(1)$, but one toggle changes $P[r][c]$ for every $r \ge y$, $c \ge x$: up to $10^6$ cells per toggle, $2 \cdot 10^{11}$ again.
+- **One Fenwick tree per row.** A toggle is one row update, $O(\log n)$; a question asks $y_2 - y_1 + 1$ rows: up to $1000 \cdot 2 \cdot 10 \cdot 2 \cdot 10^5 = 4 \cdot 10^9$ steps.
+
+Rows handled one by one are the bottleneck. The Fenwick trick that groups positions into blocks can group the **rows** too.
+
+### The Idea: A Fenwick Tree Of Fenwick Trees
+
+Apply the Fenwick split to both coordinates at once: `bit[i][j]` holds the sum of the block of rows $(i - \mathrm{lowbit}(i), i]$ × columns $(j - \mathrm{lowbit}(j), j]$.
+A prefix rectangle is then glued from blocks, one per pair (row index on the down path of $r$, column index on the down path of $c$), and an update changes one block per pair on the two up paths.
+Here is $S(7, 6)$ on an $8 \times 8$ grid; each cell shows the `bit` cell whose block contains it:
+
+<Matrix {...OV.matrix} />
+<Legend lang="en" items={OV.legend} />
+
+What to notice: rows $1..7$ split into $(6, 7]$, $(4, 6]$, $(0, 4]$ (down path 7, 6, 4) and columns $1..6$ into $(4, 6]$, $(0, 4]$ (down path 6, 4), so the prefix rectangle is exactly 6 blocks: `bit[7][6]`, `bit[7][4]`, `bit[6][6]`, `bit[6][4]`, `bit[4][6]` and `bit[4][4]`, with no cell counted twice.
+
+The other direction: the `bit` cells whose blocks contain the cell $(3, 5)$, which `add(3, 5, d)` changes:
+
+<Matrix {...UP.matrix} />
+<Legend lang="en" items={UP.legend} />
+
+What to notice: the rows are the up path of 3 (3, 4, 8) and the columns the up path of 5 (5, 6, 8): 9 cells, the product of two 1D update paths.
+
+### How Far It Scales
+
+Numbers for the CSES limits $n = m = 1000$, $q = 2 \cdot 10^5$ (computed in `viz/2d-range-queries/figures.ts` and checked by its test).
+
+- **Time per operation:** a prefix loop over $1..1000$ runs at most 9 times (the most one-bits of a number $\le 1000$, e.g. 511), an update loop at most 10 times (from 1: 1, 2, 4, …, 512).
+  A question is 4 prefix sums of at most $9 \cdot 9$ reads: at most **324** reads; a toggle writes at most $10 \cdot 10 =$ **100** cells. All questions together: at most $6.48 \cdot 10^7$ reads, against $2 \cdot 10^{11}$ for the brute force.
+- **Build:** `build()` touches each cell 3 times, $3 \cdot 10^6$ steps; building by $n^2$ calls of `add` costs up to $10^8$.
+- **Memory:** `bit` is $(n + 1)^2$ `long long` = $8\,016\,008$ bytes, plus $1001$ row headers of a `vector<vector>` ($24\,024$ bytes). The solution keeps the 0/1 grid in the same type, so both tables take $16\,080\,064$ bytes, about 16 MB: 6% of a 256 MB limit (CSES allows 512 MB). An `int` table halves it ($4\,008\,004$ bytes); counts up to $10^6$ fit.
+- **Measured:** the solution runs the three max-limit generator inputs in 0.04–0.19 s (g++ 16, `-O2`), with about 20 MB resident.
+- **Bigger grids:** $5000 \times 5000$ is $200\,080\,008$ bytes of `long long` ($100\,040\,004$ as `int`); $10^4 \times 10^4$ is $800\,160\,008$ bytes, which no usual limit allows: store the points instead ([Going Deeper](#offline-rectangle-sums-by-sweep)).
+- **Recursion:** none; two nested loops.
+
+| grid side $n$, $q = 2 \cdot 10^5$ | brute force, $q \cdot n^2$ cells | 2D Fenwick, $4q \cdot (\text{loop})^2$ reads | memory of `bit` (`long long`) |
+| --- | --- | --- | --- |
+| 100 | 2·10⁹, no | 2.88·10⁷, yes | 81 KB |
+| 1000 | 2·10¹¹, no | 6.48·10⁷, yes | 8 MB |
+| 5000 | 5·10¹², no | 1.15·10⁸, yes (fast I/O) | 200 MB: use `int` |
+
+## Worked Example, Step By Step
+
+The CSES sample: the $4 \times 4$ grid `.*..`, `*.**`, `**..`, `****`, then the question rows $2..3$ × columns $2..4$, the toggle of $(3, 3)$ and the same question again.
+The figures are steps of the [visualizer](#guided-exercise), which runs the template's `build`, `sum` and `add`: the grid $a$ on the left, `bit` on the right.
+
+### Part 1: Build
+
+<Fenwick2dFrame step={W.built} lang="en" />
+
+What to notice: `bit[4][4]` = 10 is the whole grid (its block is rows $1..4$ × columns $1..4$), `bit[2][4]` = 4 is rows $1..2$, `bit[3][3]` = 0 is the single empty cell $(3, 3)$.
+
+### Part 2: A Question, Four Prefix Sums
+
+The question rows $2..3$ × columns $2..4$ is $S(3, 4) - S(1, 4) - S(3, 1) + S(1, 1)$. The first prefix sum reads two cells:
+
+<Fenwick2dFrame step={W.read2} lang="en" />
+
+What to notice: `bit[3][4]` (row 3, all four columns: 2 trees) and `bit[2][4]` (rows 1..2: 4 trees) tile rows $1..3$ exactly; $S(3, 4) = 6$.
+
+<Fenwick2dFrame step={W.answer1} lang="en" />
+
+What to notice: the four prefix sums are $6, 1, 2, 0$; the answer $6 - 1 - 2 + 0 = 3$ took 6 reads of `bit` in all.
+
+### Part 3: An Update, One Cell Per Pair Of Paths
+
+Planting a tree at $(3, 3)$ is `add(3, 3, +1)`. The up paths of 3 in a grid of side 4 are 3, 4 for the rows and 3, 4 for the columns:
+
+<Fenwick2dFrame step={W.write4} lang="en" />
+
+What to notice: exactly the 4 cells `bit[3][3]`, `bit[3][4]`, `bit[4][3]`, `bit[4][4]` changed, the four blocks that contain $(3, 3)$; `bit[4][4]` is now 11.
+
+<Fenwick2dFrame step={W.answer2} lang="en" />
+
+What to notice: the same 6 reads now give $7 - 1 - 2 + 0 = 4$; only $S(3, 4)$ changed, because only its block `bit[3][4]` contains $(3, 3)$.
+
+## Guided Exercise
+
+The visualizer runs `build`, then each operation, on a square grid of up to $6 \times 6$; operations use the CSES format with the template's names (`1 r c` toggles a cell, `2 r1 c1 r2 c2` counts). It opens on the worked example.
+
+1. Step through the first question and, before each read, name the rows and columns of the block that `bit[i][j]` covers.
+2. Before the toggle steps, predict which four `bit` cells change and their new values.
+3. Type the grid `****** ****** ****** ****** ****** ******` with the operation `2 1 1 6 6`. **Predict** how many `bit` cells the question reads.
+4. On the same grid, type `1 1 1`. **Predict** how many cells the update writes.
+5. Then type `2 2 2 5 5`. **Predict** the number of reads of each of the four prefix sums.
+
+<Fenwick2dViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`bit[3][4]`: row 3, columns 1..4; `bit[2][4]`: rows 1..2, columns 1..4; `bit[1][4]`: row 1, columns 1..4; `bit[3][1]`: cell (3, 1); `bit[2][1]`: rows 1..2, column 1; `bit[1][1]`: cell (1, 1).
+</Hint>
+
+<Hint title="Check 2">
+`bit[3][3]` 0 → 1, `bit[3][4]` 2 → 3, `bit[4][3]` 2 → 3, `bit[4][4]` 10 → 11.
+</Hint>
+
+<Hint title="Check 3">
+Four: $S(6, 6)$ reads `bit[6][6]`, `bit[6][4]`, `bit[4][6]`, `bit[4][4]` (down path 6, 4 in both directions); the three other terms have a 0 index and read nothing. The answer is 36.
+</Hint>
+
+<Hint title="Check 4">
+Nine: the up path of 1 in a side of 6 is 1, 2, 4 (the next, 8, is beyond 6), for rows and for columns.
+</Hint>
+
+<Hint title="Check 5">
+$S(5, 5)$: 4 reads (5, 4 in both directions); $S(1, 5)$: 2; $S(5, 1)$: 2; $S(1, 1)$: 1. Nine reads; the answer is 16.
+</Hint>
+
+## Why It Works
+
+> **Invariant.** For every $1 \le i \le n$, $1 \le j \le m$: `bit[i][j]` $= \sum a[r][c]$ over $i - \mathrm{lowbit}(i) < r \le i$ and $j - \mathrm{lowbit}(j) < c \le j$.
+
+Two facts of the 1D tree ([Fenwick Tree](../fenwick-tree/)) carry over, one per coordinate:
+
+- **(D)** the intervals $(i - \mathrm{lowbit}(i), i]$ for $i$ on the down path of $r$ are disjoint and their union is $(0, r]$;
+- **(U)** the interval $(i - \mathrm{lowbit}(i), i]$ contains $r$ exactly when $i$ is on the up path of $r$ (and $i \le n$).
+
+### Build: Correct In O(nm)
+
+After the copy, `bit[i][j]` $= a[i][j]$. The row pass treats every row as a 1D array and runs the 1D linear build: afterwards `bit[i][j]` is the sum of row $i$ over columns $(j - \mathrm{lowbit}(j), j]$
+(the 1D build's proof, applied to each row). The column pass runs the same build down every column of these row sums; since the row sums are linear in the cells, `bit[i][j]` becomes the sum over rows
+$(i - \mathrm{lowbit}(i), i]$ of those column blocks, which is the invariant. Each pass touches each cell once: $3nm$ steps.
+
+### Prefix Sum: Correct
+
+`sum(r, c)` adds `bit[i][j]` for $i$ on the down path of $r$ and $j$ on the down path of $c$. By (D) in each coordinate, the row intervals partition $(0, r]$ and the column intervals partition $(0, c]$,
+so their products partition the prefix rectangle: every cell of it lies in exactly one block, and no other cell lies in any. By the invariant the sum is $S(r, c)$. An index 0 gives an empty loop, so $S(0, c) = S(r, 0) = 0$.
+
+### Update: Keeps The Invariant
+
+`add(r, c, d)` adds $d$ to `bit[i][j]` for $i$ on the up path of $r$ and $j$ on the up path of $c$. By (U) in each coordinate, these are exactly the cells whose block contains $(r, c)$; the block sums of all other cells
+do not include $a[r][c]$. So after $a[r][c] \mathrel{+}= d$ the invariant holds again.
+
+### Rectangle: Four Prefix Sums
+
+$\mathrm{sum}(r_1, c_1, r_2, c_2) = S(r_2, c_2) - S(r_1 - 1, c_2) - S(r_2, c_1 - 1) + S(r_1 - 1, c_1 - 1)$: the inclusion–exclusion proved cell by cell on the
+[Prefix Sums page](../../foundations/patterns/prefix-sums/#why-the-2d-formula-is-correct); it needs only the prefix values, whatever structure computes them.
+
+### Cost
+
+A down path from $r$ has $\mathrm{popcount}(r) \le \lfloor \log_2 n \rfloor + 1$ indices (each step clears one bit); an up path has at most $\lfloor \log_2 n \rfloor + 1$ (each step makes the lowest set bit at least twice as large).
+So `add` and `sum(r, c)` touch at most $(\lfloor \log_2 n \rfloor + 1)(\lfloor \log_2 m \rfloor + 1)$ cells, and a rectangle four times that.
+
+### Counterexample: A Rectangle Maximum
+
+Store maxima instead of sums. The prefix part still works when values only grow (take `max` in both loops), but a rectangle needs the subtraction of the strips, and maximum has no inverse.
+Grid with one row, $a = [5, 1]$: the rectangle row 1 × column 2 has maximum 1. The prefix maxima are $M(1, 2) = 5$ and $M(1, 1) = 5$; no combination of 5 and 5 gives 1, because the 5 of column 1 cannot be "removed".
+Rectangle maxima with updates need a [2D segment tree](#segment-tree-of-segment-trees), which only glues pieces that lie inside the rectangle.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `Fenwick2D(n, m)` | $(n + 1)(m + 1)$ numbers | $n, m \ge 1$ |
+| `build(a)` | $O(nm)$ | `a` of size $(n + 1) \times (m + 1)$, cells `a[1..n][1..m]`, tree still empty |
+| `add(r, c, delta)` | $O(\log n \log m)$ | $1 \le r \le n$, $1 \le c \le m$; adds, so a "set" passes the difference |
+| `sum(r, c)` | $O(\log n \log m)$ | $0 \le r \le n$, $0 \le c \le m$ (0 = empty) |
+| `sum(r1, c1, r2, c2)` | $4 \times$ the above | $1 \le r_1 \le r_2 \le n$, $1 \le c_1 \le c_2 \le m$ |
+
+Rectangle updates, point sets with large coordinates and other operations are in [Going Deeper](#variants).
+
+### The Template
+
+The exact file from `templates/`, compiled with sanitizers and checked against a plain grid on random adds and rectangle sums (with and without `build`), including the shapes $1 \times 1$, $1 \times 7$, $7 \times 1$, $8 \times 8$ and $16 \times 17$.
+
+<CodeFromFile path="templates/data-structures/fenwick-2d.cpp" mark="27-30,32-37,39-41,43-52" />
+
+- **Lines 27–30:** `add`: the row index climbs its up path, and for each row the column index climbs its up path (fact U).
+- **Lines 32–37:** `sum(r, c)`: both indices descend their down paths (fact D); a 0 index skips the loop.
+- **Lines 39–41:** the rectangle by the four-term formula; the corner term is added back.
+- **Lines 43–52:** `build` in $O(nm)$: copy, then push every cell into its parent column `j + lowbit(j)`, then every finished row into its parent row `i + lowbit(i)`.
+
+CP-Algorithms and the VNOI Wiki write the same loops (VNOI names the indices `u`, `v`; both build by $nm$ calls of `add`).
+
+### Full Solution Of The Motivating Problem
+
+The template unchanged, plus reading and the toggle:
+
+<CodeFromFile path="solutions/data-structures/2d-range-queries/forestqueries2.cpp" mark="53-60,68-70,74" />
+
+- **Lines 53–60:** read the grid into a 1-based 0/1 table (`row[x - 1]` because a `std::string` is 0-based) and build in $O(n^2)$.
+- **Lines 68–70:** a toggle is an add of $+1$ (plant) or $-1$ (cut), decided by the stored state, which is updated too.
+- **Line 74:** the question uses the judge's $y_1, x_1, y_2, x_2$ as read: row first, as in the template.
+- Total: $O(n^2 + q \log^2 n)$ time and about 16 MB ([numbers](#how-far-it-scales)).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in the CSES format that exposes it. Mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. Forgetting the corner term.**
+
+```cpp
+return sum(r2, c2) - sum(r1 - 1, c2) - sum(r2, c1 - 1);   // WRONG: the corner was removed twice
+```
+
+Test: `2 1` / `**` / `**` / `2 2 2 2 2`. Expected `1`; this prints $4 - 2 - 2 = 0$. Fix: `+ sum(r1 - 1, c1 - 1)`.
+
+**2. A `− 1` on one index of a strip but not the other.**
+
+```cpp
+return sum(r2, c2) - sum(r1 - 1, c2) - sum(r2, c1) + sum(r1 - 1, c1 - 1);   // WRONG: c1, not c1 - 1
+```
+
+Test: `1 1` / `*` / `2 1 1 1 1`. Expected `1`; this prints $1 - 0 - 1 + 0 = 0$, because column $c_1$ itself is removed. Fix: the removed left strip is columns $1..c_1 - 1$; the removed top strip is rows $1..r_1 - 1$.
+
+**3. Toggling with a fixed `+1`.**
+
+```cpp
+fw.add(y, x, 1);   // WRONG: a toggle on a tree must cut it
+```
+
+Test: `1 2` / `*` / `1 1 1` / `2 1 1 1 1`. Expected `0`; this prints `2`. Fix: keep the state of every cell and add $+1$ or $-1$; for a "set to $v$" statement add $v - a[r][c]$.
+
+**4. Swapping row and column.**
+
+```cpp
+cin >> y >> x;
+fw.add(x, y, delta);   // WRONG: the template takes (row, column) = (y, x)
+```
+
+Test: `2 2` / `..` / `..` / `1 1 2` / `2 1 2 1 2`. Expected `1` (the tree is in row 1, column 2); this prints `0`. On a square grid read the right way round, the bug shows only on non-symmetric positions, so test with one.
+
+## Generate Tests And Compare
+
+A wrong `− 1` or a missing corner still passes the CSES sample (its corner term is 0). The general workflow (the three generator modes, the stress loop `stress.sh` / `stress.bat`, shrinking,
+`run_cpp_tests.py`, timing at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Forest Queries II (motivating) | keep the grid, toggle in $O(1)$, scan each rectangle | 9 (listed below) |
+| Rectangle Sum ([Going Deeper](#offline-rectangle-sums-by-sweep)) | scan every point for every rectangle, $O(NQ)$ | 6 |
+
+<CodeFromFile path="solutions/data-structures/2d-range-queries/forestqueries2.gen.cpp" mark="9-19" />
+
+The marked lines are the edge list: $n = 1$ empty and full; the sample; removing every tree of a full $3 \times 3$ grid; corners; a double toggle; $n = 8$ and $n = 9$ (a power of two and just above) with rectangles touching
+row 1 or column 1 (zero-index terms); a tree that rectangles just miss. Small inputs have $n \le 6$, $q \le 8$, three tree densities and about half toggles. Max inputs have $n = 1000$, $q = 2 \cdot 10^5$ in three shapes:
+random; a full grid with toggles at $(1, 1)$ (longest update paths) and whole-grid questions; questions from $(2, 2)$ to cells like 511 and 991 (longest prefix loops, four non-empty terms).
+
+<CodeFromFile path="solutions/data-structures/2d-range-queries/forestqueries2.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh forestqueries2 500` in `solutions/data-structures/2d-range-queries` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/2d-range-queries --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose into the solution: the missing corner ([mistake 1](#common-mistakes)) failed edge case 5; `c1` for `c1 − 1` ([mistake 2](#common-mistakes)) and `j < m` in `add` failed edge case 1;
+`p < n` in the row pass of `build` failed edge case 6. In Rectangle Sum, `<` instead of `<=` in the sweep, `lower_bound` for $y_2$ and a missing half-open conversion all failed edge case 1.
+
+**When a 2D test fails,** print `bit` as a table next to the block sums computed from the grid ($\sum a$ over the block of each cell) after the build and after each update; the first cell that differs points to the build or the update.
+If `bit` is right and an answer is wrong, print the four prefix sums and their brute-force values: the wrong term names the wrong index.
+
+**Edge-case checklist for 2D range queries:**
+
+- $n = 1$ (a single cell); $n$ a power of two and $n$ just above one;
+- rectangles touching row 1 or column 1 (terms with a 0 index), the whole grid, one row, one column, one cell, the corners $(1, 1)$ and $(n, n)$;
+- updates at $(1, 1)$ (longest up paths) and at $(n, n)$; a toggle on a tree and on an empty cell; the same cell twice;
+- an empty grid (all answers 0) and a full grid (largest answer $n^2$);
+- non-symmetric positions (row and column not swapped); several test cases: a fresh tree each time.
+
+The generators cover all items except the last (one test case per file).
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a 2D Fenwick tree with point updates. This layer is the reference: rectangle updates, rectangle sums over points with
+large coordinates (offline sweep, compressed 2D Fenwick), counting values in a range (merge-sort tree), maxima (2D segment tree), and the structures of computational geometry (range trees, k-d trees).
+
+## Variants
+
+### Rectangle Add, Point Query
+
+"Add $x$ to every cell of $[r_1, r_2] \times [c_1, c_2]$; what is $a[r][c]$?" Keep the 2D difference array $D$ with $a[r][c] = \sum D$ over rows $1..r$ × columns $1..c$
+([2D difference arrays](../../foundations/patterns/difference-arrays/)). A rectangle add changes four cells of $D$:
+
+$$
+D[r_1][c_1] \mathrel{+}= x,\quad D[r_1][c_2{+}1] \mathrel{-}= x,
+$$
+
+$$
+D[r_2{+}1][c_1] \mathrel{-}= x,\quad D[r_2{+}1][c_2{+}1] \mathrel{+}= x,
+$$
+
+and $a[r][c]$ is the prefix sum $S_D(r, c)$. So it is the template unchanged: four `add` calls per update (an index $n + 1$ or $m + 1$ makes the loop empty) and one `sum(r, c)` per query. Time $O(\log n \log m)$, memory as before.
+
+**Pitfall:** the point query is the *prefix* sum `sum(r, c)`, not the rectangle `sum(r, c, r, c)` (that one returns $D[r][c]$). Example: CF 869E *The Untended Antiquity* adds a random 64-bit label to each fenced rectangle and removes it again; two cells are connected exactly when their label sums agree.
+
+### Rectangle Add, Rectangle Sum
+
+With $a[r][c] = \sum_{k \le r,\, l \le c} D[k][l]$, the prefix sum of $a$ regroups by how often each $D[k][l]$ is counted:
+
+$$
+S(r, c) = \sum_{k \le r,\, l \le c} (r + 1 - k)(c + 1 - l)\, D[k][l].
+$$
+
+Expanding $(r + 1 - k)(c + 1 - l)$ gives four sums with fixed coefficients: $(r + 1)(c + 1) \sum D - (c + 1) \sum k D - (r + 1) \sum l D + \sum k l D$.
+So four 2D Fenwick trees store $D$, $kD$, $lD$ and $klD$; an update is four point updates on all four, a prefix sum reads all four:
+
+<CodeFromFile path="templates/data-structures/fenwick-2d-range-add.cpp" mark="26-34,43-49" />
+
+Time $O(\log n \log m)$ per operation with a constant 16 times larger than one tree; memory four tables: $32\,064\,032$ bytes at $1000 \times 1000$ in `long long`. This is the VNOI Wiki's construction; the template's test checks it against a plain grid.
+
+**Pitfall:** `x * r * c` overflows `int` already at $x = 10^4$, $r = c = 1000$: keep every product in `long long`. The coefficients are $r + 1$ and $c + 1$, not $r$ and $c$.
+
+### Offline Rectangle Sums By Sweep
+
+**Problem** (Library Checker [Rectangle Sum](https://judge.yosupo.jp/problem/rectangle_sum)): $N \le 2 \cdot 10^5$ weighted points with coordinates up to $10^9$, $Q \le 2 \cdot 10^5$ questions "total weight with $l \le x < r$ and $d \le y < u$".
+A grid of $10^9 \times 10^9$ cells is impossible, but all questions are known in advance ([Offline Tricks](../offline-tricks/)).
+
+**Idea.** A rectangle $[x_1, x_2] \times [y_1, y_2]$ is $F(x_2) - F(x_1 - 1)$, where $F(X)$ = weight of points with $x \le X$ and $y_1 \le y \le y_2$. Sort the $2Q$ events $F(X)$ by $X$ and the points by $x$;
+sweep $X$ upwards, inserting every point with $x \le X$ into a 1D Fenwick tree indexed by the rank of its $y$, and answer each event by a range sum over the ranks of $[y_1, y_2]$.
+
+<CodeFromFile path="templates/data-structures/offline-rectangle-sum.cpp" mark="25-29,36-39,46-53" />
+
+- **Lines 25–29:** compress the $y$ values of the points; ranks are $1..k$, so the Fenwick tree stays 1-based.
+- **Lines 36–39:** each rectangle becomes two signed events, at $x_2$ and at $x_1 - 1$.
+- **Lines 46–53:** before an event at $X$, every point with $x \le X$ is in the tree (`<=`); `lower_bound` of $y_1$ and `upper_bound` of $y_2$ give the ranks inside $[y_1, y_2]$.
+
+The judge's half-open rectangle is converted once, when reading: $[l, r - 1] \times [d, u - 1]$ ([solution](../../../practice/ladders/data-structures/2d-range-queries/rectanglesum/)).
+Time $O((N + Q) \log (N + Q))$; memory $O(N + Q)$, a few MB (measured: 0.09–0.22 s and about 37 MB resident at the limits). The kit runs it against an $O(NQ)$ scan.
+
+**Proof.** By induction over the sorted events: when event $(X, \text{id}, \pm)$ is answered, the tree holds exactly the points with $x \le X$ (the pointer has passed all of them and no other), so the range sum is $F(X)$; the two signed events of a rectangle add up to $F(x_2) - F(x_1 - 1)$.
+
+**Pitfall:** with `<` instead of `<=`, points on the line $x = X$ are missed, and points with $x = x_1$ are counted in neither term. Equal $y$ values must get equal ranks (compress with `unique`).
+Online updates break the sweep: see the next variant, or the [CDQ](../offline-tricks/) style divide and conquer over time.
+
+### Merge-Sort Tree
+
+"How many values of $a[l..r]$ are at most $k$?", online, static array: a rectangle count in the plane of (position, value). Take the [segment tree](../segment-tree/) over positions and let every node keep the **sorted** values of its range (the merge step of merge sort builds them bottom-up).
+A query splits $[l, r]$ into $O(\log n)$ nodes and binary-searches $k$ in each.
+
+<CodeFromFile path="templates/data-structures/merge-sort-tree.cpp" mark="27-36,38-43" />
+
+Time $O(n \log n)$ build, $O(\log^2 n)$ per query. Memory: each value is stored once per level, $3\,737\,856$ values for $n = 2 \cdot 10^5$ ($14\,951\,424$ bytes of `int`), plus $4n$ vector headers ($19\,200\,000$ bytes): about 34 MB.
+Same convention as the [Segment Tree](../segment-tree/) page: node 1 over $[1, n]$, inclusive $[l, r]$.
+
+**Pitfall:** the vector headers cost more than the values; for tight limits store all levels in one flat array per level, or answer offline by a sweep over $k$ (VNOJ KQUERY). **Fractional cascading** removes the repeated binary searches: each node stores, for every position of its sorted list, the matching positions in its children, so one search at the root suffices and a query is $O(\log n)$. The [wavelet tree](../wavelet-tree/) answers the same questions (and the $k$-th smallest) in $O(\log V)$ with $O(n \log V)$ bits.
+
+### Compressed 2D Fenwick Tree
+
+Point updates and rectangle sums on coordinates up to $10^9$, all operations known in advance (online answers, offline knowledge of positions). Row $i$ of the 2D tree is a 1D Fenwick tree over columns, but only the columns that some operation will touch in that row matter.
+First run every operation "dry": record, for each row index $i$ on its up path (update) or down path (query), the column $c$; sort and deduplicate the list of each row. Then run for real, replacing column $c$ by its rank in row $i$'s list.
+
+Memory $O(Q \log N)$ (each operation adds at most $\lfloor \log_2 N \rfloor + 1$ entries), time $O(\log^2 N)$ per operation plus a binary search per visited row. This is the VNOI Wiki's "nén BIT 2 chiều".
+
+**Pitfall:** a query must record its own columns too (on the down path), or `lower_bound` lands on the wrong rank; rows are compressed first, the same way, when they are large.
+Fully online with unknown positions: a Fenwick tree over rows whose cells are [order-statistics trees](../pbds-order-statistics/) (`O(log² N)`, larger constant and memory).
+
+### Segment Tree Of Segment Trees
+
+For operations without an inverse (min, max, gcd) with point updates: a segment tree over rows, each node holding a segment tree over columns for the rows it covers. A query visits $O(\log n)$ row nodes and runs a column query in each: $O(\log n \log m)$; an update rebuilds one column path in each of the $O(\log n)$ row nodes on its path, merging the two children's values cell by cell.
+
+Memory is the catch: $4n \times 4m$ nodes are $128\,000\,000$ bytes of `long long` at $n = m = 1000$; the bottom-up iterative layout ($2n \times 2m$, [Iterative Bottom-Up Tree](../segment-tree/#iterative-bottom-up-tree)) needs $32\,000\,000$. For large sparse coordinates use dynamic (pointer) column trees, created on first touch.
+
+**Pitfall:** an update in a non-leaf row node must take the merge of the two child row nodes at that column, not just add the change (that only works for sums).
+
+### Range Tree And Fractional Cascading (Reading)
+
+The textbook static structure for orthogonal range *reporting*: a balanced tree on $x$ whose every node stores its points sorted by $y$ (the merge-sort tree on points). Counting or reporting in a rectangle costs $O(\log^2 n + k)$ for $k$ reported points, memory $O(n \log n)$; with fractional cascading, $O(\log n + k)$.
+It generalises to $d$ dimensions with $O(\log^{d} n + k)$ query and $O(n \log^{d-1} n)$ memory. Contests use the merge-sort tree or the offline sweep instead; the VNOI Wiki has a "Range Tree" note by Lê Minh Hoàng (PDF).
+
+### k-d Tree (Reading)
+
+Split the points alternately by $x$ and by $y$ at the median: $O(n \log n)$ build, $O(n)$ memory. An orthogonal range query visits $O(\sqrt{n} + k)$ nodes in the worst case (a vertical line meets $O(\sqrt{n})$ cells),
+and nearest-neighbour search is fast on typical inputs (no good worst-case bound). Use it when the questions are not decomposable into prefix rectangles (nearest point, points in a circle) and the data is static or rebuilt now and then.
+
+### Higher Dimensions
+
+A $d$-dimensional Fenwick tree nests $d$ loops: $O(\log^d n)$ per operation and $(n + 1)^d$ numbers ($101^3 \cdot 8 \approx 8.2$ MB for $n = 100$, $d = 3$); a box is $2^d$ prefix boxes with signs $(-1)^{\text{number of lower corners}}$ (8 terms in 3D).
+For 3D dominance over points (count $j$ with $a_j \le a_i$, $b_j \le b_i$, $c_j \le c_i$) sort by the first key, then use a sweep or CDQ divide and conquer for the second and a Fenwick tree for the third: $O(n \log^2 n)$, linear memory.
+
+### Variant Chooser
+
+| Situation | Use | Time, memory |
+| --- | --- | --- |
+| static grid, rectangle sums | 2D prefix sums ([Prefix Sums](../../foundations/patterns/prefix-sums/#2d-prefix-sums)) | $O(1)$ per query, $(n + 1)(m + 1)$ |
+| point update, rectangle sum, grid fits | 2D Fenwick (the template) | $O(\log n \log m)$, $(n + 1)(m + 1)$ |
+| rectangle add, point query | 2D Fenwick over the difference array | $O(\log n \log m)$, $(n + 1)(m + 1)$ |
+| rectangle add, rectangle sum | four 2D Fenwick trees | $O(\log n \log m)$, $4(n + 1)(m + 1)$ |
+| static points, big coordinates, all questions known | offline sweep + 1D Fenwick | $O((N + Q) \log)$, $O(N + Q)$ |
+| point updates on big coordinates, positions known in advance | compressed 2D Fenwick | $O(\log^2)$, $O(Q \log N)$ |
+| static array, online "values $\le k$ in $a[l..r]$" | merge-sort tree (or wavelet tree) | $O(\log^2 n)$, $O(n \log n)$ |
+| rectangle min / max / gcd with point updates | 2D segment tree | $O(\log n \log m)$, $4n \cdot 4m$ or $2n \cdot 2m$ |
+| nearest point, non-rectangular regions | k-d tree | $O(\sqrt{n})$ per box query |
+
+For the situations where none of these is the tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Types.** Counts up to $n m \le 10^6$ fit in `int` (half the memory); sums of values up to $10^9$ over $10^6$ cells need `long long`.
+- **Flat storage.** `vector<long long> bit((n + 1) * (m + 1))` with index `i * (m + 1) + j` saves the row headers and one indirection; keep the row loop outside so the inner loop walks one row.
+- **Thin grids.** When $m$ is tiny (say $m \le 5$), $m$ separate 1D trees over rows are as fast and simpler; when $n$ is tiny, one 1D tree per row.
+- **Other operations.** Xor and sums modulo $p$ work unchanged (they have inverses); prefix maxima with only increasing values work for prefix rectangles only.
+- **Several test cases.** Allocate a tree of the test's size (or clear the first $(n + 1)(m + 1)$ cells), never reuse a global table without clearing it.
+- **Static grid, many queries:** prefer 2D prefix sums even if the statement says "queries"; check whether updates really occur.
+
+## Connections And History
+
+- **Prefix sums and difference arrays** are the static versions; 2D prefix sums are the *summed-area table* (F. Crow, 1984) and the *integral image* of Viola and Jones (2001) ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+- **The Fenwick tree** (P. Fenwick, *A new data structure for cumulative frequency tables*, 1994) extends to any number of dimensions by nesting; the 2D form appears in the IOI 2001 task *Mobile Phones* ($S \times S$ grid, point add, rectangle sum).
+- **Offline sweeps** are the general idea of [Offline Tricks](../offline-tricks/); counting points below and to the left is *dominance counting*, the 2D step of CDQ divide and conquer, and the same sweep counts [inversions](../fenwick-tree/#counting-with-a-fenwick-tree-inversions).
+- **Range trees** (J. L. Bentley, 1979; G. Lueker, 1978) and **fractional cascading** (B. Chazelle and L. Guibas, 1986) are the computational-geometry answer; **k-d trees** are J. L. Bentley's (1975). The merge-sort tree is the contest name for the static 2D range tree.
+- **Segment trees** ([Segment Tree](../segment-tree/)) nest the same way as Fenwick trees and handle operations without inverses; persistent segment trees ([Persistent Data Structures](../persistent-data-structures/)) answer "values $\le k$ in $a[l..r]$" online in $O(\log n)$ by subtracting two versions.
+- **Sweep line in geometry** ([Sweep Line](../../geometry/sweep-line/)) uses the same event order for rectangle union area and segment intersections.
+
+## Check Yourself
+
+1. On a grid with $n = m = 8$, which `bit` cells does `sum(6, 5)` read, and which does `add(6, 5, d)` write?
+
+<Hint title="Answer">
+`sum(6, 5)`: rows 6, 4 × columns 5, 4: `bit[6][5]`, `bit[6][4]`, `bit[4][5]`, `bit[4][4]`. `add(6, 5, d)`: rows 6, 8 × columns 5, 6, 8: six cells.
+</Hint>
+
+2. Find the bug, and give a tiny test that exposes it.
+
+```cpp
+long long sum(int r, int c) const {
+    long long s = 0;
+    for (int i = r; i > 0; i -= i & -i)
+        for (int j = c; j > 0; j -= i & -i) s += bit[i][j];
+    return s;
+}
+```
+
+<Hint title="Answer">
+The inner loop steps by `i & -i` instead of `j & -j`. With $n = m = 2$ and every cell 1, `sum(1, 2)` should be 2: $i = 1$, $j = 2$ reads `bit[1][2]` = 2, then $j \mathrel{-}= 1$ gives $j = 1$ and reads `bit[1][1]` = 1 again: the answer 3 is wrong.
+</Hint>
+
+3. Is the invariant still valid if `add` is called with $r = 0$? With $r = n + 1$?
+
+<Hint title="Answer">
+$r = 0$: `i & -i` is 0, so `i` never changes: an endless loop (keep indices $\ge 1$). $r = n + 1$: the loop does not run, nothing changes; that is what the rectangle-add variant relies on for $D[r_2 + 1]$.
+</Hint>
+
+4. A statement has a $4000 \times 4000$ grid of values up to $10^9$, $10^5$ point sets and rectangle sums, memory limit 256 MB. Does the template fit? What would you change?
+
+<Hint title="Answer">
+`bit` alone is $4001^2 \cdot 8 \approx 128$ MB; with a copy of the grid in `long long` another 128 MB: over the limit. Keep the grid in `int` (64 MB) or do not store it (a set passes the difference, so the old value is needed: store it as `int`). Sums need `long long` in `bit`.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "2D Fenwick tree" or name the better tool.
+
+   - (a) A $1000 \times 1000$ grid, $2 \cdot 10^5$ operations: set a cell, sum a sub-matrix.
+   - (b) A fixed $1000 \times 1000$ grid, $10^6$ rectangle sums.
+   - (c) $2 \cdot 10^5$ points with coordinates up to $10^9$, $2 \cdot 10^5$ rectangle counts, no updates.
+   - (d) A $500 \times 500$ grid, point set, rectangle maximum.
+   - (e) An array of $10^5$ values, online questions "how many of $a[l..r]$ are at most $k$".
+   - (f) Add $x$ to a rectangle, ask a single cell, on a $1000 \times 1000$ grid.
+
+<Hint title="Answer">
+(a) 2D Fenwick tree. (b) a trap: 2D prefix sums. (c) offline sweep with a 1D Fenwick tree (Going Deeper). (d) a trap: 2D segment tree (no subtraction for max). (e) merge-sort tree, wavelet tree or a persistent segment tree (Going Deeper). (f) 2D Fenwick tree over the difference array (Going Deeper).
+</Hint>
+
+6. (Going Deeper) In the offline sweep, a rectangle has $x_1 = 0$. What is the event at $x_1 - 1 = -1$, and is it handled correctly?
+
+<Hint title="Answer">
+It is $F(-1)$: when it is answered no point with $x \le -1$ exists, so the tree is empty for its $y$ range (events are sorted by $X$, and $-1$ comes before every point). The answer is 0, correct; with `int` coordinates make sure $x_1 - 1$ does not underflow (the template uses `long long`).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Forest Queries II', url: 'https://cses.fi/problemset/task/1739', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Forest Queries', url: 'https://cses.fi/problemset/task/1652', note: 'the static version: 2D prefix sums (Do not use when), solved on the Prefix Sums page' },
+		{ judge: 'SPOJ', name: 'MATSUM - Matrix Summation', url: 'https://www.spoj.com/problems/MATSUM/', note: 'The Template with a point *set*: add the difference (mistake 3); several test cases' },
+		{ judge: 'Codeforces', name: '652D - Nested Segments', url: 'https://codeforces.com/problemset/problem/652/D', rating: 1800, note: 'a dominance count: sort by one end, Fenwick over the other (Offline Rectangle Sums By Sweep)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Rectangle Sum', url: 'https://judge.yosupo.jp/problem/rectangle_sum', note: 'Offline Rectangle Sums By Sweep, solved in Going Deeper (kit in the repo)' },
+		{ judge: 'Library Checker', name: 'Point Add Rectangle Sum', url: 'https://judge.yosupo.jp/problem/point_add_rectangle_sum', note: 'Compressed 2D Fenwick Tree (all positions known in advance), or CDQ over time' },
+		{ judge: 'VNOJ', name: 'KQUERY', url: 'https://oj.vnoi.info/problem/kquery', note: 'count the values greater than k in a[i..j], n ≤ 30 000, q ≤ 200 000: an offline sweep over k with a Fenwick tree, or the Merge-Sort Tree online' },
+		{ judge: 'Codeforces', name: '869E - The Untended Antiquity', url: 'https://codeforces.com/problemset/problem/869/E', rating: 2400, note: 'Rectangle Add, Point Query with a random 64-bit label per rectangle' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1093E - Intersection of Permutations', url: 'https://codeforces.com/problemset/problem/1093/E', rating: 2400, note: 'points (position in a, position in b) with swaps: Compressed 2D Fenwick Tree or sqrt blocks' },
+		{ judge: 'Codeforces', name: '785E - Anton and Permutation', url: 'https://codeforces.com/problemset/problem/785/E', rating: 2200, note: 'inversions under swaps: rectangle counts in the (position, value) plane with point moves' },
+		{ judge: 'Codeforces', name: '12D - Ball', url: 'https://codeforces.com/problemset/problem/12/D', rating: 2400, note: 'Higher Dimensions: 3D dominance by sorting one key and a Fenwick maximum over the compressed second' },
+		{ judge: 'VNOJ', name: 'LIS2VN', url: 'https://oj.vnoi.info/problem/lis2vn', note: 'longest subsequence of N ≤ 10^5 pairs, each strictly smaller than the next in both coordinates: Compressed 2D Fenwick Tree with prefix maxima, or CDQ' },
+	]}
+/>
+
+For *MATSUM*:
+
+<Hint n={1}>
+"SET x y num" is a set: keep the current value of each cell and call `add(x + 1, y + 1, num − old)`; the coordinates are 0-based in that statement, so convert once when reading.
+</Hint>
+
+<Hint n={2}>
+Clear the tree between test cases (the grid size changes), and read with fast I/O.
+</Hint>
+
+For *Nested Segments*:
+
+<Hint n={1}>
+Segment $j$ is inside segment $i$ when $l_i < l_j$ and $r_j < r_i$: a dominance count. Sort by $l$ descending and count, with a Fenwick tree over compressed right ends, the earlier segments with $r_j < r_i$.
+</Hint>
+
+For *The Untended Antiquity*:
+
+<Hint n={1}>
+Give each fence (rectangle) a random 64-bit number and add it to all its cells with Rectangle Add, Point Query; removing a fence subtracts the same number.
+</Hint>
+
+<Hint n={2}>
+Two cells are mutually reachable exactly when the sums of the labels of the fences around them are equal (fences never cross). A random 64-bit label makes a false equality very unlikely.
+</Hint>
+
+For *Intersection of Permutations*:
+
+<Hint n={1}>
+Map each value $v$ to the point $(\text{pos}_a(v), \text{pos}_b(v))$. A query counts points in $[l_a, r_a] \times [l_b, r_b]$; a swap in $b$ moves two points.
+</Hint>
+
+<Hint n={2}>
+All operations are known in advance: record the (row, column) pairs each operation will touch, compress per row, and run a Compressed 2D Fenwick Tree with $\pm 1$ updates.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="2D range queries: contest checklist">
+
+**Key takeaways:**
+
+- Static grid: 2D prefix sums. Point updates: 2D Fenwick, `bit[i][j]` = block of rows $(i - \mathrm{lowbit}(i), i]$ × columns $(j - \mathrm{lowbit}(j), j]$.
+- `add`: both up paths; `sum(r, c)`: both down paths; a rectangle is four prefix sums.
+- Too many cells: store points and sweep offline, or compress per row.
+- Min / max: a 2D segment tree, never a Fenwick tree.
+
+**Recognition cues:** "change a cell, count in a rectangle", "points with $x$ in … and $y$ in …", "values of $a[l..r]$ at most $k$", "add to a rectangle".
+
+**Core to know by heart:**
+
+```cpp
+for (int i = r; i <= n; i += i & -i)          // add
+    for (int j = c; j <= m; j += j & -j) bit[i][j] += d;
+for (int i = r; i > 0; i -= i & -i)           // sum(r, c)
+    for (int j = c; j > 0; j -= j & -j) s += bit[i][j];
+```
+
+**Before submitting:**
+
+- the corner term and both `− 1`s ([mistakes 1, 2](#common-mistakes));
+- a toggle or a set adds the difference ([mistake 3](#common-mistakes)); row before column ([mistake 4](#common-mistakes));
+- memory of $(n + 1)(m + 1)$ cells at the limits, `int` when counts fit;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n, m \le 1000$, $q \le 2 \cdot 10^5$: $\le 324$ reads per question; $n m$ above about $2.5 \cdot 10^7$ does not fit as `long long`.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Forest Queries II; students estimate the brute force and the rebuild of 2D prefix sums ($2 \cdot 10^{11}$ both) and the row-by-row Fenwick trees ($4 \cdot 10^9$).
+2. (10 min) Recall the 1D blocks; draw the $8 \times 8$ overview: students list the blocks of $S(7, 6)$ before you colour them.
+3. (10 min) The worked example on the board: build, the six reads of the question, the four writes of the toggle.
+4. (10 min) Why the product of two paths: facts (D) and (U) per coordinate.
+5. (10 min) Students code the solution from the template and run the tests of mistakes 1 and 2.
+
+**Homework:** Forest Queries II, MATSUM, Nested Segments.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Rectangle add with the difference array; derive the four-tree formula for rectangle sums on the board.
+7. (15 min) The offline sweep on the page's five points and three rectangles; why `<=` and $x_1 - 1$.
+8. (10 min) Merge-sort tree for "values $\le k$ in $a[l..r]$"; count its memory for $n = 2 \cdot 10^5$.
+9. (5 min) Inject mistake 1 and run the kit live.
+
+**Homework:** Rectangle Sum, KQUERY, The Untended Antiquity; strong students try Intersection of Permutations.
+
+**Board example:** the worked example: build, question $[2, 3] \times [2, 4]$, toggle $(3, 3)$, the same question.
+
+**Questions to ask:** "Why can a prefix rectangle not be glued from fewer blocks?" (each set bit of $r$ and of $c$ gives one interval.) "Why does a rectangle maximum fail?" (no subtraction.)
+
+**Typical mistakes:** Common Mistakes 1 and 2 are the most frequent and pass the sample; 3 shows up only after the second toggle of a cell; 4 hides on symmetric tests. In variants: `<` in the sweep, `int` products in the four-tree formula, the vector-header memory of the merge-sort tree.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Fenwick Tree](https://cp-algorithms.com/data_structures/fenwick.html), section "Finding sum in two-dimensional array": the same nested loops.
+- [VNOI Wiki: Cây chỉ số nhị phân 2 chiều (BIT 2 chiều)](https://wiki.vnoi.info/algo/data-structures/fenwick-2d) (in Vietnamese): the same 1-based form, rectangle add with point query and with rectangle sum (four BITs), the compressed 2D BIT, and the problem list (MATSUM, 869E, LIS2VN).
+- [VNOI Wiki: Range Tree](https://wiki.vnoi.info/algo/data-structures/range-tree) (Lê Minh Hoàng, PDF) and [Tất tần tật về Cây Phân Đoạn](https://wiki.vnoi.info/algo/data-structures/segment-tree-extend) (merge-sort tree, KQUERY).
+- [USACO Guide: 2D Range Queries](https://usaco.guide/plat/2DRQ) (2D BIT, offline compression, 2D segment trees).
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, chapter 5 "Orthogonal Range Searching": k-d trees, range trees, fractional cascading.
+- P. M. Fenwick, *A new data structure for cumulative frequency tables*, Software: Practice and Experience, 1994.
+- Practice: [CSES Problem Set](https://cses.fi/problemset/) (Range Queries), [Library Checker](https://judge.yosupo.jp/) (Data Structure).
+
+**Repo anchors:**
+
+- Templates: [fenwick-2d.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fenwick-2d.cpp), [fenwick-2d-range-add.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fenwick-2d-range-add.cpp), [offline-rectangle-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/offline-rectangle-sum.cpp), [merge-sort-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/merge-sort-tree.cpp), [prefix-sum-2d.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/prefix-sum-2d.cpp)
+- [Forest Queries II note](../../../practice/ladders/data-structures/2d-range-queries/forestqueries2/), [Rectangle Sum note](../../../practice/ladders/data-structures/2d-range-queries/rectanglesum/), [Forest Queries note (static)](../../../practice/ladders/foundations/prefix-sums/forestqueries/), [2D range queries ladder](../../../practice/ladders/data-structures/2d-range-queries/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Segment Tree](../segment-tree/) and [Lazy Segment Tree](../lazy-segment-tree/) (operations without inverses, range updates), [Offline Tricks](../offline-tricks/) (more sweep orders), then [Persistent Data Structures](../persistent-data-structures/) and the [Wavelet Tree](../wavelet-tree/) for online value-range questions.

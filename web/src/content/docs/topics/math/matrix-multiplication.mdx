@@ -1,0 +1,680 @@
+---
+title: "Matrix Multiplication"
+description: "Multiply dense matrices fast enough for n = 1000: the O(n^3) definition, the cache-friendly i-k-j loop order (measured 14 times faster than i-j-k), one modulo per 16 products, O(n^2) memory; the (min, +) and boolean products, Freivalds' O(n^2) check, Strassen's O(n^2.807), and the order of a chain of products."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 80
+prerequisites:
+  - topics/math/modular-arithmetic
+  - topics/foundations/cpp-language
+related:
+  - topics/math/linear-recurrence
+  - topics/math/karatsuba-and-fast-multiplication
+  - topics/graphs/shortest-paths
+  - topics/foundations/bit-tricks
+  - topics/foundations/recurrences-master-theorem
+  - topics/math/gaussian-elimination
+templates:
+  - templates/math/matrix-multiplication.cpp
+  - templates/math/freivalds.cpp
+  - templates/math/strassen.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content revision plan W1 row math/matrix-multiplication, written in W5). Level 2 as asked; pageType technique. Scope covered: the O(nmp) definition, the cache-friendly i-k-j order with measured times (Apple M4, Apple clang 21, -O2: n = 1000 i-j-k 2.6 s, i-k-j with % per product 0.64 s, i-k-j with one % per 16 products 0.19 s), modular arithmetic with fewer % (unsigned 64-bit accumulators, reduce every 16 products, safe for MOD < 2^30; 18 is the exact limit for 998244353), memory (three n x n long long matrices: 6 MB at n = 500, 24 MB at n = 1000), Strassen's 7-product identity with its own template and a measured cutoff sweep (Going Deeper), omega as reading only, Freivalds verification with the error analysis over a field and with 0/1 vectors over any ring (own template), boolean product with bitset (OR) and the mod-2 product (XOR), (min, +) product, chains of products (parenthesisation). Exponentiation is not repeated: Linear Recurrence is linked. Templates: matrix-multiplication.cpp (+ .test.cpp: 400 random shapes vs the naive order, m around the reduction period, all entries MOD - 1, associativity, min_plus and bool_mul vs brute force), freivalds.cpp (+ .test.cpp), strassen.cpp (+ .test.cpp, cutoffs 1..8 and 256, odd sizes). Convention: 0-based rows and columns (a matrix is vector<vector<long long>>), as the Linear Recurrence page and the common references write it; the statement's a_11 is A[0][0], no conversion needed because the input is read row by row. Motivating problem: Library Checker Matrix Product (statement, limits 1024 and 10 s read from the problem repository); the solution runs 0.38 s and 58 MB at the max random case on the machine above. Figure plan: overview yes (B, A, C in one grid, dp-table engine), step figures 6 (5 for i-k-j, 1 for i-j-k), visualizer yes (MatMulViz: dp-table engine, runs mat_mul or mat_mul_naive line by line, order selector, opens on the worked example), counterexample numbers asserted (reduction every 32 products gives 66192475 instead of 32). Every printed number is asserted in viz/matrix-multiplication/matmul.test.ts; measured times are typed from scratchpad benchmarks. Kit: matrixproduct (brute = i-j-k with exact unsigned __int128 sums; 10 edge cases; 3 max shapes). Injected bugs: reduction every 32 products (caught by edge case 7 and by matrix-multiplication.test.cpp), a sign error in Strassen's C12 (strassen.test.cpp), Freivalds with the all-ones vector (freivalds.test.cpp). VNOJ: VMATRIX (from the VNOI Wiki matrix multiplication article, Freivalds section; statement checked 2026-12-02). History, omega bounds and CLRS sections (3rd ed.; 4th-edition numbers dropped, not confirmed): citations checked 2026-12-02 (Crossref, Wikipedia 'Computational complexity of matrix multiplication', a library copy of the CLRS 3rd ed. table of contents). Open questions: the Linear Recurrence page could link here from its Implementation notes (not edited by this wave)."
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import MatMulViz from '~/components/viz/matrix-multiplication/MatMulViz.svelte';
+import { messages } from '~/components/viz/matrix-multiplication/matmul';
+import { steps, stepIndex, overview, legend } from '~/components/viz/matrix-multiplication/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = steps('ikj');
+export const F = stepIndex(S, 'ikj');
+export const T = steps('ijk');
+export const G = stepIndex(T, 'ijk');
+export const OV = overview('en');
+export const LG = legend('en');
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
+
+The product of two matrices is three nested loops, and every reference writes them the same way. Yet at $n = 1000$
+the textbook order takes 2.6 s and the same loops in another order take 0.19 s on the same machine: the
+difference is how the loops walk memory and how often they take a remainder. This page writes the fast product
+once, proves it, measures it, and then changes the two operations to get shortest walks, reachability and more.
+
+## At A Glance
+
+- **Use when:** the statement asks for $C = A \cdot B$ of dense matrices ("print $AB \bmod 998244353$", $N, M, K \le 1024$); or one step of a computation is a fixed linear map applied to a whole table (a DP whose new row is a matrix times the old row, walks counted through an adjacency matrix), done once or a few times with $n$ up to about $1000$; or the same loop with $(\min, +)$ ("shortest walk with exactly $k$ edges") or with (or, and) ("which pairs are connected by a walk of length 2"); or "is $C$ really $A \cdot B$?" for $n$ in the thousands (Freivalds, Going Deeper).
+- **Do not use when:**
+  - the same matrix is raised to a huge power $k$ (a linear recurrence, $k$ up to $10^{18}$): the product is only the inner step, the method is [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/);
+  - you need $A^{-1}$, a determinant or the solution of $Ax = b$: elimination, [Gaussian Elimination](../gaussian-elimination/);
+  - shortest paths between all pairs, without a fixed number of edges: Floyd–Warshall in [Shortest Paths](../../graphs/shortest-paths/), $O(n^3)$ once instead of a $\log$ factor more;
+  - the matrices are sparse (a few non-zeros per row): loop over the non-zeros only, or treat the matrix as a graph;
+  - the "matrices" are two long numbers or polynomials: [Karatsuba](../karatsuba-and-fast-multiplication/) or FFT.
+- **Key idea:** $C_{ij} = \sum_k A_{ik} B_{kj}$. Swap the two inner loops: row $i$ of $C$ is $\sum_k A_{ik} \cdot (\text{row } k \text{ of } B)$, so the innermost loop reads one row of $B$ and one row of accumulators from left to right (cache friendly). Keep the accumulators in `unsigned long long` and take the remainder once per 16 products instead of once per product.
+- **Complexity:** $O(nmp)$ time ($n^3$ for square matrices: $1.07 \cdot 10^9$ multiply-adds at $1024$, 0.2 s measured), $O(np)$ extra memory for $C$ plus one row of accumulators; three $1000 \times 1000$ `long long` matrices take 24 MB ([numbers](#how-far-it-scales)).
+- **Template:** [matrix-multiplication.cpp](#the-template): `mat_mul(A, B)`, `mat_mul_naive`, `min_plus`, `bool_mul`. **Convention:** 0-based rows and columns, a matrix is `vector<vector<long long>>`, `A[i][j]` = row $i$, column $j$; $A$ is $n \times m$, $B$ is $m \times p$; entries in $[0, \text{MOD})$ with MOD below $2^{30}$.
+- **Main trap:** the textbook `i-j-k` order (walks $B$ down a column: about 14 times slower at $n = 1000$), a remainder on every product, and overflow when the remainder is delayed too long or a product is formed in `int` ([Common Mistakes](#common-mistakes) 1–4).
+- **After this page you can:**
+  1. compute $C = A \cdot B$ modulo a prime for $n = 1024$ well within a second, and explain why the loop order matters;
+  2. bound an accumulator and choose how often to reduce, so nothing overflows;
+  3. estimate time and memory of a product before coding it;
+  4. replace $(+, \times)$ by $(\min, +)$ or by (or, and), with bitsets for the boolean case;
+  5. (Going Deeper) check a product in $O(n^2)$ with Freivalds, know Strassen's $O(n^{2.807})$ and when it pays, and choose the cheapest order of a chain of products.
+
+## Before You Start
+
+- **Modular arithmetic** ([Modular Arithmetic](../modular-arithmetic/)): $(a + b) \bmod p$ and $(a \cdot b) \bmod p$ can be reduced at any moment; for $p \approx 10^9$ one product of residues needs 64 bits.
+- **Integer types** ([C++ For Contests](../../foundations/cpp-language/)): `long long` holds up to $2^{63} - 1 \approx 9.22 \cdot 10^{18}$, `unsigned long long` up to $2^{64} - 1 \approx 1.84 \cdot 10^{19}$ and wraps around instead of overflowing; signed overflow is undefined behaviour.
+- **Arrays in memory:** a `vector<long long>` stores its elements next to each other; `vector<vector<long long>>` is one such block per row, so `a[i][j]` and `a[i][j + 1]` are neighbours while `a[i][j]` and `a[i + 1][j]` are far apart.
+- **The definition:** an $n \times m$ matrix times an $m \times p$ matrix is $n \times p$, and entry $(i, j)$ is row $i$ of the first times column $j$ of the second.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \cdot \begin{pmatrix} 5 & 6 \\ 7 & 8 \end{pmatrix}$?
+2. Is $(10^9 + 6)^2$ below $2^{63}$? Below $2^{64}$? How many such squares fit in `unsigned long long`?
+3. A $3 \times 5$ matrix times a $5 \times 2$ matrix: what shape is the result, and how many multiplications does the definition make?
+
+<Hint title="Answers">
+1. $\begin{pmatrix} 19 & 22 \\ 43 & 50 \end{pmatrix}$: for example $19 = 1 \cdot 5 + 2 \cdot 7$.
+2. $(10^9 + 6)^2 \approx 1.0 \cdot 10^{18}$: yes, yes; about 18 of them fit below $1.84 \cdot 10^{19}$ ([Modular Arithmetic](../modular-arithmetic/), [C++ For Contests](../../foundations/cpp-language/)).
+3. $3 \times 2$, and $3 \cdot 5 \cdot 2 = 30$ multiplications: five for each of the six entries.
+</Hint>
+
+**Key terms**
+
+- **matrix product** $C = A \cdot B$: $C_{ij} = \sum_k A_{ik} B_{kj}$, defined when $A$ has as many columns as $B$ has rows.
+- **dot product**: the sum of products of two equal-length vectors; $C_{ij}$ is the dot product of row $i$ of $A$ and column $j$ of $B$.
+- **row-major order**: rows stored one after another, each row contiguous (C++ arrays and `vector<vector<>>` rows).
+- **cache line**: the block of memory (64 bytes on most x86 machines, 128 bytes on Apple M-series) loaded at once; reading its neighbours afterwards is almost free.
+- **loop order** (`i-j-k`, `i-k-j`): which index runs in the outer, middle and inner loop; every order computes the same sums.
+- **accumulator**: the variable a sum is built in; **lazy reduction** takes its remainder only every few additions.
+- **semiring**: a pair of operations "add" and "multiply" (such as $(\min, +)$ or (or, and)) for which the product of matrices is still associative.
+
+## Motivating Problem: Matrix Product
+
+> Given an $N \times M$ matrix $A$ and an $M \times K$ matrix $B$, print $C = AB \bmod 998244353$.
+> Limits: $1 \le N, M, K \le 1024$; $0 \le a_{ij}, b_{ij} \lt 998244353$. Time limit 10 s.
+
+This is Library Checker [Matrix Product](https://judge.yosupo.jp/problem/matrix_product).
+
+**Input:** `N M K`, then the $N$ rows of $A$ and the $M$ rows of $B$. **Output:** the $N$ rows of $C$, $K$ numbers each.
+
+**Sample input:**
+
+```text
+2 2 2
+1 1
+1 0
+5 2
+3 1
+```
+
+**Sample output:**
+
+```text
+8 3
+5 2
+```
+
+By hand: $C_{00} = 1 \cdot 5 + 1 \cdot 3 = 8$, $C_{01} = 1 \cdot 2 + 1 \cdot 1 = 3$, $C_{10} = 1 \cdot 5 + 0 \cdot 3 = 5$, $C_{11} = 1 \cdot 2 + 0 \cdot 1 = 2$. The method is the definition; the whole difficulty is doing $1024^3 \approx 1.07 \cdot 10^9$ multiply-adds, plus reading two million numbers and printing one million, fast.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$A$ is $n \times m$, $B$ is $m \times p$, $C = A \cdot B$ is $n \times p$ (the statement's $N, M, K$). Rows and columns are numbered from 0, as in the code: the statement's $a_{11}$ is `A[0][0]`. Reading row by row fills the vectors directly, so there is no conversion.
+
+### Brute Force: The Definition
+
+```cpp
+for (int i = 0; i < n; ++i)
+    for (int j = 0; j < p; ++j)
+        for (int k = 0; k < m; ++k) C[i][j] = (C[i][j] + A[i][k] * B[k][j]) % MOD;
+```
+
+This is `mat_mul_naive` of the template and it is correct. It makes $nmp$ multiplications, which no ordinary algorithm can avoid ([Strassen](#strassen-seven-products-instead-of-eight) is the exception, in Going Deeper). So the cost is fixed at $nmp$ operations; the question is the **cost of each one**. Two things make each one slow here.
+
+**The inner loop walks a column of $B$.** For fixed $(i, j)$ the loop over $k$ reads `B[0][j]`, `B[1][j]`, `B[2][j]`, …: one element from each row. Rows are separate blocks, so every read lands on a different cache line, and at $n = 1000$ the matrix $B$ (8 MB) does not fit in the fast caches. Each multiply-add waits for memory.
+
+**A remainder per product.** `%` by a 30-bit number is several times slower than a multiplication and an addition together, and the loop does one per product.
+
+### The Idea: Reorder The Loops, Delay The Remainder
+
+Swap the two inner loops (`i-k-j`):
+
+$$
+\text{row}_i(C) = \sum_{k} A_{ik} \cdot \text{row}_k(B).
+$$
+
+For fixed $(i, k)$ the inner loop over $j$ adds $A_{ik} \cdot B_{kj}$ to `acc[j]`: it reads row $k$ of $B$ and the accumulator row from left to right. One cache line brings 8 or 16 consecutive values, and the compiler can process several $j$ at once with vector instructions.
+
+Then make the remainder rare. A product of two residues below $2^{30}$ is below $2^{60}$, so an `unsigned long long` accumulator can take **16** of them before it could pass $2^{64}$. Reduce `acc[j] %= MOD` once every 16 values of $k$, and once at the end. The sum is the same modulo MOD ([Why It Works](#why-it-works)).
+
+<DpTableFigure state={OV.state} caption={OV.caption} legend={OV.legend} lang="en" />
+
+What to notice: the layout puts every $C_{ij}$ in the row of $A$'s row $i$ and the column of $B$'s column $j$, so the two shaded strips meet at the entry they produce. The `i-j-k` order computes one such meeting at a time (a whole column of $B$ per entry); the `i-k-j` order adds one row of $B$ at a time into a whole row of $C$.
+
+### How Far It Scales
+
+**Operations.** $nmp$ multiply-adds: $1.25 \cdot 10^8$ at $n = 500$, $10^9$ at $n = 1000$, $1.07 \cdot 10^9$ at $n = 1024$, $8 \cdot 10^9$ at $n = 2000$ (square matrices).
+
+**Time.** Measured on an Apple M4 laptop, Apple clang 21, `-O2`, one product of random square matrices modulo 998244353 (judges are often 1.5–3 times slower):
+
+| $n$ | `i-j-k`, `%` per product | `i-k-j`, `%` per product | `i-k-j`, `%` per 16 (template) |
+| --- | --- | --- | --- |
+| 250 | 37 ms | 10 ms | 2.9 ms |
+| 500 | 0.31 s | 80 ms | 23 ms |
+| 1000 | 2.6–2.9 s | 0.64 s | 0.19 s |
+
+The loop order alone gives a factor of about 4, the lazy remainder another 3.4. With lazy reduction but the `i-j-k` order the time stays at 2.5 s: in that order memory is the bottleneck, and saving remainders does not help. The full solution of the motivating problem, with input and output, takes 0.38 s at $1024$ (random entries) and 0.27 s when all entries are $998244352$.
+
+**Memory.** A $1000 \times 1000$ matrix of `long long` holds $8 \cdot 10^6$ bytes, so $A$, $B$ and $C$ need:
+
+| $n$ | three $n \times n$ `long long` matrices |
+| --- | --- |
+| 500 | 6 000 000 bytes (6 MB) |
+| 1000 | 24 000 000 bytes (24 MB) |
+| 1024 | 25 165 824 bytes (25.2 MB) |
+| 2000 | 96 000 000 bytes (96 MB) |
+
+`vector<vector<>>` adds about 24 bytes plus allocator overhead per row, negligible here. The accumulator row is $8p$ bytes. The motivating solution peaked at 58 MB (the three matrices, a 32 MB input buffer and an 11 MB output buffer), far below 256 MB. At $n = 2000$ the matrices still fit, but $8 \cdot 10^9$ operations take about 1.5 s here; `int` entries would halve the memory. No recursion.
+
+**"Fits in 1 second?"** On the machine above: the template up to $n \approx 1500$; the textbook order only up to about $n = 700$.
+
+## Worked Example, Step By Step
+
+$A = \begin{pmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \end{pmatrix}$ ($2 \times 3$), $B = \begin{pmatrix} 7 & 8 \\ 9 & 10 \\ 11 & 12 \end{pmatrix}$ ($3 \times 2$), run through `mat_mul` (`i-k-j`). The figures use the overview's layout: $B$ top right, $A$ bottom left, $C$ bottom right; a $C$ cell shows `acc[j]` while its row is being built. The values stay small, so no remainder changes anything here; with $m = 3$ the reduction every 16 products never triggers.
+
+<DpTableFigure steps={S} at={F.first} messages={messages} lang="en" legend={LG} />
+
+What to notice: the first multiply-add of row 0 reads $A_{00} = 1$ and $B_{00} = 7$ and writes `acc[0]` $= 7$; the shaded band is row 0 of $B$, which the inner loop is walking.
+
+<DpTableFigure steps={S} at={F.k0} messages={messages} lang="en" legend={LG} />
+
+What to notice: one pass of the inner loop ($k = 0$) added $1 \cdot$ (row 0 of $B$) to the accumulators: `acc` $= [7, 8]$. Both entries of row 0 of $C$ grow together.
+
+<DpTableFigure steps={S} at={F.k2} messages={messages} lang="en" legend={LG} />
+
+What to notice: after $k = 1$ the row is $[7 + 2 \cdot 9, 8 + 2 \cdot 10] = [25, 28]$, and after $k = 2$ it is $[25 + 3 \cdot 11, 28 + 3 \cdot 12] = [58, 64]$. Each pass reads a different row of $B$ from left to right; no column of $B$ is ever walked.
+
+<DpTableFigure steps={S} at={F.row0} messages={messages} lang="en" legend={LG} />
+
+What to notice: only now is row 0 of $C$ final (green): `C[0][j] = acc[j] % MOD`. An entry of $C$ is final only after all $m$ passes of its row.
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={LG} />
+
+What to notice: row 1 went the same way, $C = \begin{pmatrix} 58 & 64 \\ 139 & 154 \end{pmatrix}$, after $2 \cdot 3 \cdot 2 = 12$ multiply-adds: exactly as many as the definition.
+
+<DpTableFigure steps={T} at={G.c11} messages={messages} lang="en" legend={LG} />
+
+What to notice: the same product in the textbook `i-j-k` order (`mat_mul_naive`). The last entry $C_{11} = 4 \cdot 8 + 5 \cdot 10 + 6 \cdot 12 = 154$ is built alone, and its inner loop walks **column** 1 of $B$ from top to bottom: one row of $B$, hence one cache line, per multiply-add.
+
+## Guided Exercise
+
+The visualizer runs `mat_mul` or `mat_mul_naive` of the template line by line and opens on the worked example. Predict before each step.
+
+1. With the order `i-k-j`, step to the first step of row 1. What are the accumulators after the pass $k = 0$ of that row?
+2. Switch to `i-j-k`. In which step is $C_{01}$ final, and which cells of $B$ did its inner loop read?
+3. Type `1 0; 0 1 | 3 4; 5 6` and press Run. Predict $C$ before stepping. What changes if you swap $A$ and $B$ (`3 4; 5 6 | 1 0; 0 1`)?
+4. Type `1 2 | 3; 4`. What is the shape of $C$, how many steps does each order take, and why do they differ?
+
+<MatMulViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Row 1 of $A$ is $[4, 5, 6]$; after $k = 0$ the accumulators are $4 \cdot [7, 8] = [28, 32]$, then $[28 + 45, 32 + 50] = [73, 82]$, then $[139, 154]$.
+</Hint>
+
+<Hint title="Check 2">
+$C_{01}$ is final after its third multiply-add (the sixth step of `i-j-k`): it read $B_{01} = 8$, $B_{11} = 10$, $B_{21} = 12$, column 1, while $A$'s row 0 supplied $1, 2, 3$: $8 + 20 + 36 = 64$.
+</Hint>
+
+<Hint title="Check 3">
+$I \cdot B = B$: $C = \begin{pmatrix} 3 & 4 \\ 5 & 6 \end{pmatrix}$. Swapping gives $B \cdot I = B$ as well, but in general $AB \ne BA$: try `1 1; 0 1 | 1 0; 1 1`, which gives $\begin{pmatrix} 2 & 1 \\ 1 & 1 \end{pmatrix}$, and the swapped order gives $\begin{pmatrix} 1 & 1 \\ 1 & 2 \end{pmatrix}$.
+</Hint>
+
+<Hint title="Check 4">
+$1 \times 2$ times $2 \times 1$ is $1 \times 1$: $C = 1 \cdot 3 + 2 \cdot 4 = 11$. `i-j-k` takes 2 multiply-add steps plus the final step (3); `i-k-j` adds the row start and the store step (5). Both make the same 2 multiplications; the extra steps are the accumulator bookkeeping.
+</Hint>
+
+## Why It Works
+
+### Claim 1: Every Loop Order Computes The Same Sums
+
+> For every order of the loops over $i$, $k$, $j$, each entry $C_{ij}$ receives exactly the terms $A_{ik} B_{kj}$, $k = 0, \dots, m - 1$, once each.
+
+Proof. Each order runs the body once for each triple $(i, k, j)$ in $[0, n) \times [0, m) \times [0, p)$, and the body for $(i, k, j)$ adds $A_{ik} B_{kj}$ to the cell of $(i, j)$ only. So cell $(i, j)$ receives the $m$ terms of its definition; addition is commutative and associative (also modulo MOD), so the order of the terms does not change the sum. ∎ In `mat_mul` the cell of $(i, j)$ is `acc[j]` while $i$ is the current row; `fill` resets it before the row, and the store copies it to `C[i][j]` after all $m$ terms.
+
+### Claim 2: The Lazy Remainder Never Overflows And Gives The Right Residue
+
+> If MOD is below $2^{30}$ and every entry is in $[0, \text{MOD})$, every value of `acc[j]` in `mat_mul` is below $2^{64}$, and the stored `C[i][j]` equals $C_{ij} \bmod \text{MOD}$.
+
+Proof. Right after a reduction (or the `fill`) `acc[j]` is below MOD. Until the next reduction at most 16 products are added, each at most $(\text{MOD} - 1)^2$. So `acc[j]` stays below $\text{MOD} + 16 (\text{MOD} - 1)^2 \le 2^{30} + 16 (2^{30} - 1)^2 \lt 2^{64}$: no wrap-around. Every reduction replaces `acc[j]` by a value congruent to it modulo MOD, so at the end `acc[j]` is congruent to the exact sum, and the last `% MOD` gives the residue. ∎ For $\text{MOD} = 998244353$ the exact limit is 18 products ($\lfloor (2^{64} - 1 - (\text{MOD} - 1)) / (\text{MOD} - 1)^2 \rfloor = 18$); 16 makes the test `(k & 15) == 15` a single mask.
+
+### Claim 3: Why The Order Changes The Speed
+
+The cost model: a read is cheap if its cache line is already loaded, expensive otherwise. A line holds $L$ values ($L = 16$ `long long` for 128 bytes, 8 for 64 bytes). In `i-k-j` the inner loop reads $p$ consecutive values of row $k$ of $B$: about $p / L$ line loads for $p$ multiply-adds. In `i-j-k` it reads $m$ values from $m$ different rows: up to $m$ line loads for $m$ multiply-adds, as soon as $B$ (8 MB at $n = 1000$) is larger than the cache. Up to $L$ times more memory traffic per operation, which the measured factor of about 4 reflects (the hardware prefetcher hides part of it). This is a model, not a proof of running time; the measurements in [How Far It Scales](#how-far-it-scales) are the evidence.
+
+### Counterexample: Reducing Every 32 Products
+
+The bound in Claim 2 needs "at most 16 products between reductions". Reduce every 32 instead (`(k & 31) == 31`), with MOD $= 998244353$, $m = 32$ and all entries $998244352$ ($\equiv -1$). The true entry is $\sum (-1)(-1) = 32$. But $32 (\text{MOD} - 1)^2 \approx 3.19 \cdot 10^{19}$ is above $2^{64} \approx 1.84 \cdot 10^{19}$: the accumulator wraps around once, loses $2^{64}$, and the program prints $66192475$ instead of $32$. Random small test values never reach this; only large entries do, which is why the kit's edge cases use all entries $\text{MOD} - 1$ ([mistake 2](#common-mistakes)).
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `matrix-multiplication.test.cpp` against `mat_mul_naive` on 400 random shapes (half of them with entries near MOD), on $m = 1, 15, 16, 17, 31, 32, 33, 100$ with all entries $\text{MOD} - 1$, on associativity $(AB)C = A(BC)$, and `min_plus` / `bool_mul` against their definitions.
+
+<CodeFromFile path="templates/math/matrix-multiplication.cpp" mark="36-45" />
+
+- **Line 33:** the shapes come from the arguments: $n$ rows of $A$, $m$ rows of $B$ (= columns of $A$), $p$ columns of $B$.
+- **Lines 35, 37:** one accumulator row of $p$ cells, reset for every row $i$; $C$ is written only once per entry.
+- **Lines 39–41:** the `i-k-j` inner loop: $A_{ik}$ is a constant for the whole loop, `b` points at row $k$ of $B$, so the loop is "`acc += x · row`", which the compiler vectorises.
+- **Lines 42–43:** the lazy remainder, every 16 values of $k$ ([Claim 2](#claim-2-the-lazy-remainder-never-overflows-and-gives-the-right-residue)).
+- **Line 45:** the final remainder and the store.
+- **Lines 51–58:** `mat_mul_naive`, the definition in the `i-j-k` order, kept as the reference for tests and for the visualizer.
+- **Lines 62–82:** `min_plus` and `bool_mul`, the other semirings ([Going Deeper](#other-semirings-min-plus-and-max-plus)).
+
+For a MOD up to $2^{62}$ (not below $2^{30}$), lazy reduction is not possible: reduce every product through `__int128`, as the [Linear Recurrence](../linear-recurrence/) template does.
+
+### Full Solution Of The Motivating Problem
+
+The solution copies `mat_mul` and adds fast input and output: two million numbers in, one million out.
+
+<CodeFromFile path="solutions/math/matrix-multiplication/matrixproduct.cpp" mark="37-44,47-54,55-67" />
+
+- **Lines 37–44:** the whole input is read into one 32 MB buffer with `fread` and parsed by hand (about 21 MB of text at the limits).
+- **Lines 47–54:** the rows are read straight into the 0-based vectors; then one call to `mat_mul`.
+- **Lines 55–67:** digits are written into one output buffer and printed with a single `fwrite`.
+- Time and memory: [How Far It Scales](#how-far-it-scales) (0.38 s, 58 MB at the largest case).
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. The product of two residues formed in `int`.**
+
+```cpp
+int a = A[i][k], b = B[k][j];
+acc[j] += a * b;          // WRONG: int * int overflows before the conversion
+```
+
+Test: the third sample, $123456 \cdot 789012$: the `int` product overflows (undefined behaviour; with wrap-around it gives a wrong residue instead of $578563231$). Fix: convert one factor to 64 bits first (`(unsigned long long)a * b`), or keep the matrices in `long long`.
+
+**2. Delaying the remainder too long.** Reducing only at the end of the row (or every 32 products) wraps the accumulator. Test: $m = 32$ (or 33), all entries $998244352$: the result must be $32$ (or $33$); the [counterexample](#counterexample-reducing-every-32-products) gives $66192475$. Fix: reduce at least every 16 products for MOD below $2^{30}$, or every product through `__int128` for larger MOD.
+
+**3. The textbook order at $n = 1000$.** `mat_mul_naive` is correct and takes 2.6 s on a fast laptop, more on a judge; with several products it times out. Test: time one product of two $1000 \times 1000$ matrices. Fix: the `i-k-j` order (0.19 s with lazy remainders).
+
+**4. A remainder on every product in the hot loop.** Correct, but 3.4 times slower than the template at $n = 1000$ (0.64 s against 0.19 s). It matters when the product sits inside a matrix power with $\log k \approx 60$ products. Fix: lazy reduction.
+
+**5. Wrong shapes.** Taking $p$ from `A[0].size()` instead of `B[0].size()`, or allocating $C$ as $n \times m$, works for square matrices and fails otherwise. Test: the second sample, $1 \times 2$ times $2 \times 3$ (expected `15 18 21`). Fix: $C$ is (rows of $A$) $\times$ (columns of $B$).
+
+**6. Writing into an input while reading it.** `A = A * A` is fine when `operator*` builds a new matrix, but an in-place loop `A[i][j] = ...` that still reads `A[i][k]` later uses entries that were already overwritten. Test: square $\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}$ in place; the result is not $\begin{pmatrix} 2 & 1 \\ 1 & 1 \end{pmatrix}$. Fix: write into a separate $C$ (the template always does).
+
+**7. Slow input and output.** `cin` without `ios::sync_with_stdio(false)` and `endl` after every number make the I/O of two million numbers take seconds. Fix: one buffer each way, as in the Full Solution, or at least untied fast streams and `'\n'`.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to matrix products.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Matrix Product (motivating) | the definition in the `i-j-k` order, exact sums in `unsigned __int128`, one remainder per entry | 10 |
+
+<CodeFromFile path="solutions/math/matrix-multiplication/matrixproduct.gen.cpp" mark="7-11" />
+
+Small inputs have $n, p \le 6$ and $m \le 40$, so the reduction period of 16 is crossed, with entries either in $0..9$ or within 10 of MOD. Max inputs have three shapes: $1024^3$ random, $1024^3$ with every entry $\text{MOD} - 1$ (the largest accumulators), and a thin $1024 \times 1024$ times $1024 \times 1$ product.
+
+<CodeFromFile path="solutions/math/matrix-multiplication/matrixproduct.brute.cpp" />
+
+The brute force never reduces inside a sum (128-bit sums of up to 1024 products of 60 bits cannot overflow), so it shares no reduction schedule, and no overflow bug, with the solution.
+
+Run it: `bash ../../../scripts/stress.sh matrixproduct 500` in `solutions/math/matrix-multiplication` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math solutions/math/matrix-multiplication --max 3 --time-limit 10` from the repo root (the judge allows 10 s).
+
+**What the kit caught.** With bugs injected on purpose: a reduction every 32 products (mistake 2) failed edge case 7 ($m = 33$, all $\text{MOD} - 1$) and the all-$(\text{MOD} - 1)$ checks of `matrix-multiplication.test.cpp`; random small inputs alone did not catch it. A sign error in Strassen's $C_{12}$ failed the $2 \times 2$ example of `strassen.test.cpp`; Freivalds with the all-ones vector failed the counterexample check of `freivalds.test.cpp`.
+
+**When a matrix test fails,** print the shapes, then the first differing entry $(i, j)$ with the $m$ terms $A_{ik} B_{kj}$; rerun with `mat_mul_naive`. A difference only for large entries is an overflow (mistake 1 or 2); a difference only for non-square shapes is a shape bug (mistake 5).
+
+**Edge-case checklist for matrix products:**
+
+- $1 \times 1 \times 1$, zero, and $(\text{MOD} - 1)^2$;
+- inner dimension $m$ around the reduction period: $15, 16, 17, 33$, all entries $\text{MOD} - 1$;
+- non-square shapes: a row times a column ($1 \times m \times 1$), a column times a row (an outer product);
+- the identity as a factor;
+- the samples, including the large single product;
+- the largest shapes, and the slowest one ($1024^3$) for time.
+
+The generator covers all six (edge cases 1–10 and the max shapes).
+
+## Going Deeper
+
+The core above computes one product fast and proves it. This layer is the reference: the same loop in other semirings,
+bitset products, checking a product in $O(n^2)$, Strassen's algorithm and the exponent $\omega$, the order of a chain of
+products, constant-factor tricks, and where the ideas come from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Other Semirings: Min-Plus And Max-Plus
+
+Replace "$+$" by $\min$ and "$\times$" by $+$: $C_{ij} = \min_k (A_{ik} + B_{kj})$. If $A_{uv}$ is the length of the edge $u \to v$ ($\infty$ if there is none), then $(A \star A)_{uv}$ is the shortest walk with exactly 2 edges, and $A^{\star k}$ the shortest with exactly $k$ edges. **Proof.** A walk of $k + 1$ edges from $u$ to $v$ is a walk of $k$ edges to some $w$ plus the edge $w \to v$; minimising over $w$ is the product. Associativity holds because $\min$ is associative and commutative, $+$ is associative, and $+$ distributes over $\min$ ($a + \min(b, c) = \min(a + b, a + c)$): the same three laws that make the ordinary product associative. So `mat_pow` from [Linear Recurrence](../linear-recurrence/) works unchanged with `min_plus` as the product and, as identity, 0 on the diagonal and $\infty$ elsewhere. *Example:* CSES [Graph Paths II](https://cses.fi/problemset/task/1724) ($n \le 100$, $k \le 10^9$): about $2 \cdot 30$ products of $100^3$. Same cost as the ordinary product: `min_plus` took 71 ms at $n = 500$ and 0.38 s at $n = 1000$ (same machine). $(\max, +)$ works the same way (longest walks with exactly $k$ edges, with $-\infty$).
+
+**Pitfall:** $\infty + \infty$ overflows. The template skips $A_{ik} \ge$ `INF` and $B_{kj} \ge$ `INF` instead of adding them; with `INF = 1e18` and no skip, two infinities already exceed $2^{63}$.
+
+**Pitfall:** "at most $k$ edges" is not "exactly $k$": for that, add a zero self-loop ($A_{uu} = 0$) or keep the minimum over all powers.
+
+### Boolean And Mod 2 Products With Bitsets
+
+For 0/1 matrices, $C_{ij} = \text{OR}_k (A_{ik} \text{ AND } B_{kj})$ says "$j$ is reachable from $i$ in two steps". In the `i-k-j` form, row $i$ of $C$ is the OR of the rows $k$ of $B$ with $A_{ik} = 1$, and a `bitset` ORs 64 entries per machine word: $O(nmp / 64)$ time, $n \cdot p / 8$ bytes. `bool_mul` took 3.9 ms at $n = 1000$ and 15 ms at $n = 2000$ here. The product **modulo 2** ($C_{ij} = \sum_k A_{ik} B_{kj} \bmod 2$, Library Checker [Matrix Product (Mod 2)](https://judge.yosupo.jp/problem/matrix_product_mod_2), $N, M, K \le 4096$) is the same loop with XOR: `C[i] ^= B[k]`. **Proof:** in both cases the rule "row of $C$ = combination of rows of $B$" is Claim 1 with the semiring (OR, AND) or the field $\mathbb{F}_2$ (XOR, AND).
+
+**Pitfall:** `bitset<N>` needs a compile-time $N$: choose the maximum size, and remember that `count()` and `|=` then always touch all $N$ bits.
+
+**Pitfall:** OR and XOR are not interchangeable: reachability uses OR (one walk is enough), parity counts use XOR.
+
+### Freivalds' Verification
+
+To check $A \cdot B = C$ for $n \times n$ matrices without computing $A \cdot B$: pick a random vector $r$, compute $A (B r)$ and $C r$ (three matrix-vector products, $O(n^2)$), and compare. **Proof.** Let $D = AB - C$. If $D = 0$ the two sides are equal for every $r$. If $D \ne 0$, some row $d$ of $D$ has an entry $d_j \ne 0$. Over a field $\mathbb{F}_p$ with $r$ uniform in $\mathbb{F}_p^n$, fix all coordinates but $r_j$: then $d \cdot r = d_j r_j + c$ is zero for exactly one value of $r_j$, so $\Pr[d \cdot r = 0] = 1/p$. With 0/1 entries for $r$, at most one of $r_j \in \lbrace 0, 1 \rbrace$ gives zero (the two values differ by $d_j \ne 0$), so the error is at most $1/2$ per round, in any ring. $k$ independent rounds: error at most $p^{-k}$ (or $2^{-k}$), $O(k n^2)$ time, $O(n)$ extra memory. The template [freivalds.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/freivalds.cpp) uses $r$ uniform modulo a prime near $10^9$ and 2 rounds, error below $10^{-17}$.
+
+*Example (the counterexample of the test):* $A = I$, $B = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}$, $C = \begin{pmatrix} 2 & 1 \\ 3 & 4 \end{pmatrix}$, so $D = \begin{pmatrix} -1 & 1 \\ 0 & 0 \end{pmatrix}$. The all-ones vector gives $D r = 0$ and is fooled; any $r$ with $r_0 \ne r_1$ exposes the error. VNOJ [VMATRIX](https://oj.vnoi.info/problem/vmatrix) asks exactly this for $N \le 1000$.
+
+**Pitfall:** a fixed $r$ (all ones, or a fixed seed) can be defeated by a test built against it, as above; seed from the clock.
+
+**Pitfall:** modulo a **composite** number the "$1/p$" bound fails: modulo 10, an error $d_j = 5$ times a uniform $r_j \in [0, 10)$ is zero for every even $r_j$, so a round misses it with probability $1/2$. Use 0/1 vectors (error $\le 1/2$, more rounds) or a prime modulus.
+
+**Pitfall:** integer matrices compared modulo a fixed prime $q$ can hide an error that is a multiple of $q$; use a large prime and a random $r$, or a random prime.
+
+### Strassen: Seven Products Instead Of Eight
+
+Split each matrix into four $h \times h$ blocks ($h = n/2$). The block product needs 8 block products; Strassen (1969) gets the four blocks of $C$ from **7**:
+
+$$
+\begin{aligned}
+M_1 &= (A_{11} + A_{22})(B_{11} + B_{22}), \\
+M_2 &= (A_{21} + A_{22}) B_{11}, \\
+M_3 &= A_{11} (B_{12} - B_{22}), \\
+M_4 &= A_{22} (B_{21} - B_{11}), \\
+M_5 &= (A_{11} + A_{12}) B_{22}, \\
+M_6 &= (A_{21} - A_{11})(B_{11} + B_{12}), \\
+M_7 &= (A_{12} - A_{22})(B_{21} + B_{22}),
+\end{aligned}
+$$
+
+$$
+\begin{aligned}
+C_{11} &= M_1 + M_4 - M_5 + M_7, \\
+C_{12} &= M_3 + M_5, \\
+C_{21} &= M_2 + M_4, \\
+C_{22} &= M_1 - M_2 + M_3 + M_6.
+\end{aligned}
+$$
+
+**Proof** by expanding: for example $M_3 + M_5 = A_{11} B_{12} - A_{11} B_{22} + A_{11} B_{22} + A_{12} B_{22} = A_{11} B_{12} + A_{12} B_{22} = C_{12}$; the other three are the same bookkeeping, and no step uses commutativity of the blocks (only the ring laws), which is what makes recursion on blocks legal. **Cost:** $T(n) = 7 T(n/2) + O(n^2)$, case 1 of the master theorem ([Recurrences](../../foundations/recurrences-master-theorem/)): $O(n^{\log_2 7}) \approx O(n^{2.807})$ time; memory $O(n^2)$ (each level allocates blocks of a quarter of its size, a geometric series: about $4/3$ of the top level times a constant). *Example:* $\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \begin{pmatrix} 5 & 6 \\ 7 & 8 \end{pmatrix}$ with 1 × 1 blocks: $M_1 = 5 \cdot 13 = 65$, $M_2 = 7 \cdot 5 = 35$, $M_3 = 1 \cdot (-2) = -2$, $M_4 = 4 \cdot 2 = 8$, $M_5 = 3 \cdot 8 = 24$, $M_6 = 2 \cdot 11 = 22$, $M_7 = (-2) \cdot 15 = -30$; $C_{11} = 65 + 8 - 24 - 30 = 19$, $C_{12} = -2 + 24 = 22$, $C_{21} = 35 + 8 = 43$, $C_{22} = 65 - 35 - 2 + 22 = 50$.
+
+The template [strassen.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/strassen.cpp) pads to $\text{base} \cdot 2^k$ and switches to `mat_mul` below a cutoff. Measured (same machine, modulo 998244353):
+
+| | $n = 512$ | $n = 1024$ | $n = 2048$ |
+| --- | --- | --- | --- |
+| `mat_mul` | 25 ms | 203 ms | 1.67 s |
+| Strassen, cutoff 32 | 39 ms | 372 ms | 1.96 s |
+| cutoff 64 | 27 ms | 219 ms | 1.38 s |
+| cutoff 128 | 26 ms | 199 ms | 1.39 s |
+| cutoff 256 | 26 ms | 188 ms | 1.29 s |
+
+So at contest sizes ($n \le 1024$) Strassen gains nothing over a good $O(n^3)$ loop, and with a small cutoff it is slower; at $n = 2048$ it saves about 23 %. The template uses 256.
+
+**Pitfall:** a sign error in one of the eleven sums only shows on inputs that reach that block; test against `mat_mul` on random matrices with tiny cutoffs (1, 2, 4), as `strassen.test.cpp` does.
+
+**Pitfall:** over the integers without a modulus, the sums grow at every level; over doubles, Strassen is less numerically stable than the plain loop.
+
+### Chains Of Products
+
+The product is associative but not commutative: $(AB)C = A(BC)$, while $AB \ne BA$ in general. The **cost** depends on the parenthesisation. With $A$: $m \times n$, $B$: $n \times p$, $C$: $p \times q$, $(AB)C$ costs $mnp + mpq$ and $A(BC)$ costs $npq + mnq$. *Example (from the VNOI Wiki article):* $m = n = 500$, $p = 1000$, $q = 2$: $(AB)C$ needs $500 \cdot 500 \cdot 1000 + 500 \cdot 1000 \cdot 2 = 2.51 \cdot 10^8$, $A(BC)$ only $500 \cdot 1000 \cdot 2 + 500 \cdot 500 \cdot 2 = 1.5 \cdot 10^6$, about 167 times less. Two common cases: a matrix power applied to one vector ($A^k v$) is cheaper as $k$ matrix-vector products ($O(k n^2)$) when $k$ is smaller than about $n \log k$; and for a long chain, the cheapest order is the classic interval DP ("matrix chain multiplication", $O(t^3)$ for $t$ matrices) on [Interval DP](../../dp/interval-dp/).
+
+**Pitfall:** reordering is allowed, commuting is not: $A(BC)$ is fine, $(AC)B$ is a different product.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one or a few dense products modulo a prime, $n \le$ about 1500 | `mat_mul` (the motivating problem) |
+| shortest / longest walk with exactly $k$ edges | `min_plus` (or max-plus) inside a matrix power ([min-plus](#other-semirings-min-plus-and-max-plus)) |
+| reachability in 2 or $k$ steps, products modulo 2 | bitset rows, OR or XOR ([bitsets](#boolean-and-mod-2-products-with-bitsets)) |
+| check a given product, $n$ in the thousands | Freivalds, $O(k n^2)$ ([verification](#freivalds-verification)) |
+| square products of size well above 1000, many of them | Strassen with a cutoff of about 256 ([Strassen](#strassen-seven-products-instead-of-eight)) |
+| a chain of products of different shapes | choose the parenthesisation first ([chains](#chains-of-products)) |
+
+## Special Cases And Optimisations
+
+- **Transposing $B$.** Storing $B^T$ makes the `i-j-k` inner loop read two rows (row $i$ of $A$, row $j$ of $B^T$), as cache friendly as `i-k-j`; it costs one $O(mp)$ transpose. Useful when the dot-product form is more natural (for example with a dot product that stops early).
+- **Flat arrays.** One `vector<long long>` of size $n \cdot p$ indexed `a[i * p + j]` saves the per-row allocations and a pointer chase; the gain is small next to the loop order.
+- **Blocking (tiling).** Processing $B$ in tiles that fit in the L1/L2 cache improves locality further for $n$ in the thousands; contest code rarely needs it.
+- **Smaller types.** With MOD below $2^{30}$ the matrices can be stored as `int` or `unsigned` (half the memory and memory traffic) while the accumulators stay 64-bit; convert one factor before multiplying ([mistake 1](#common-mistakes)).
+- **MOD up to $2^{62}$.** Lazy reduction is impossible (one product needs 124 bits): reduce every product through `__int128`, or use Montgomery / Barrett reduction.
+- **Zero entries.** Skipping $A_{ik} = 0$ saves the whole inner loop; companion matrices of linear recurrences are mostly zeros ([Linear Recurrence](../linear-recurrence/) does this).
+- **Squaring.** $A \cdot A$ needs the same work; only symmetric matrices allow saving about half.
+- **Compiler flags.** The `i-k-j` loop vectorises at `-O2` on current compilers; `#pragma GCC target("avx2")` can help on judges with older defaults (measure; some judges reject unknown targets).
+
+## Connections And History
+
+- **Linear recurrences and walks.** [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) raises a matrix to the power $10^{18}$ with about $2 \log_2 k$ products; this page is the product it repeats. Walk counting with an adjacency matrix and the $(\min, +)$ power are on both pages: there as applications, here as the product itself.
+- **Shortest paths.** Floyd–Warshall ([Shortest Paths](../../graphs/shortest-paths/)) is the $(\min, +)$ closure computed in one $O(n^3)$ pass; repeated min-plus squaring gives all-pairs shortest paths in $O(n^3 \log n)$, slower, but it also answers "exactly $k$ edges".
+- **Karatsuba and divide and conquer.** Strassen's trick is Karatsuba's ([Karatsuba](../karatsuba-and-fast-multiplication/)) for $2 \times 2$ blocks: one product fewer per level changes the exponent; both are case 1 of the master theorem ([Recurrences](../../foundations/recurrences-master-theorem/)).
+- **Linear algebra.** [Gaussian Elimination](../gaussian-elimination/) solves systems and inverts in $O(n^3)$; theory shows that inversion, determinant and multiplication all have the same exponent $\omega$.
+- **Bitsets.** The boolean product is the bitset technique of [Bit Tricks](../../foundations/bit-tricks/) applied to rows; the "Four Russians" method (Arlazarov, Dinic, Kronrod, Faradzev, 1970) adds tables of row combinations for $O(n^3 / \log n)$ boolean products.
+- **History.** Strassen published the 7-product algorithm in 1969 (*Gaussian elimination is not optimal*, Numerische Mathematik 13), the first proof that $n^3$ is not necessary. Winograd's variant uses 15 additions instead of 18. The exponent $\omega$ of matrix multiplication was lowered by Pan, Bini et al., Schönhage, Coppersmith and Winograd (1990, $\omega \lt 2.376$, J. Symbolic Computation 9) and a series of recent papers to $\omega \lt 2.371552$ (Vassilevska Williams, Xu, Xu, Zhou, SODA 2024) and $\omega \lt 2.371339$ (Alman, Duan, Vassilevska Williams, Xu, Xu, Zhou, 2024; a 2026 preprint reports $2.371177$); these algorithms are of theoretical interest only, with constants far too large for practice. Freivalds published the randomised check in 1977 (IFIP Congress 77).
+
+## Check Yourself
+
+1. Is the `k-i-j` order (outer $k$, then $i$, then $j$) cache friendly? Is it correct?
+
+<Hint title="Answer">
+Correct, by [Claim 1](#claim-1-every-loop-order-computes-the-same-sums) (every triple once). The inner loop over $j$ still reads row $k$ of $B$ and row $i$ of $C$ left to right, so it is cache friendly, but $C$ is updated $m$ times per entry from all over the matrix, so a lazy reduction needs a whole $n \times p$ matrix of accumulators. `i-k-j` keeps one row of accumulators.
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+for (int k = 0; k < m; ++k) {
+    unsigned long long x = A[i][k];
+    for (int j = 0; j < p; ++j) acc[j] += x * B[k][j];
+    if ((k & 15) == 15)
+        for (int j = 0; j < p; ++j) acc[j] %= MOD;
+}
+for (int j = 0; j < p; ++j) C[i][j] = acc[j];
+```
+
+<Hint title="Answer">
+The final `% MOD` is missing: when $m$ is not a multiple of 16, up to 15 products stay unreduced and the program prints the raw 64-bit sum. Test: $m = 2$, all entries $\text{MOD} - 1$: expected $2$, printed $2 (\text{MOD} - 1)^2 \approx 2 \cdot 10^{18}$. The bound of [Claim 2](#claim-2-the-lazy-remainder-never-overflows-and-gives-the-right-residue) still holds; only the last step is missing.
+</Hint>
+
+3. Is lazy reduction every 16 products still safe for MOD $= 10^9 + 7$? For MOD $= 2^{31} - 1$?
+
+<Hint title="Answer">
+Yes for $10^9 + 7$: it is below $2^{30} \approx 1.074 \cdot 10^9$, so [Claim 2](#claim-2-the-lazy-remainder-never-overflows-and-gives-the-right-residue) applies (exactly: up to 18 products fit). No for $2^{31} - 1$: one product is about $4.6 \cdot 10^{18}$ and only 4 fit below $2^{64}$, so reduce every 4 products (`(k & 3) == 3`) or every product.
+</Hint>
+
+4. The matrices are $1 \times 10^6$ times $10^6 \times 1$. How long does the template take, and what about $10^6 \times 1$ times $1 \times 10^6$?
+
+<Hint title="Answer">
+The first is one dot product: $10^6$ multiply-adds, instant. The second is an outer product with $10^{12}$ entries: 8 TB of output, impossible; such a problem never wants $C$ itself, only something computed from it (for example $C v = A (B v)$, the [chain](#chains-of-products) idea).
+</Hint>
+
+5. (Going Deeper) Freivalds with $r$ uniform in $\lbrace 0, 1 \rbrace^n$ and 20 rounds: what is the error probability, and how long does it take for $n = 1000$?
+
+<Hint title="Answer">
+At most $2^{-20} \approx 10^{-6}$; each round is three matrix-vector products of $10^6$ multiply-adds, so about $6 \cdot 10^7$ operations in all ([verification](#freivalds-verification)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say "matrix product" (which kind) or name the better tool.
+
+   - (a) Print $A \cdot B \bmod 998244353$ for $1000 \times 1000$ matrices.
+   - (b) The $10^{18}$-th Fibonacci number modulo $10^9 + 7$.
+   - (c) The shortest walk from 1 to $n$ with exactly $k = 10^9$ edges, $n = 100$.
+   - (d) All-pairs shortest paths, $n = 400$, any number of edges.
+   - (e) Which pairs of 2000 vertices are joined by a walk of length exactly 2?
+   - (f) Solve $Ax = b$ modulo a prime, $n = 500$.
+
+<Hint title="Answer">
+(a) `mat_mul` (the motivating problem). (b) a trap: [Linear Recurrence](../linear-recurrence/) (a $2 \times 2$ power; the product is only its step). (c) $(\min, +)$ product inside a matrix power. (d) a trap: Floyd–Warshall, one $O(n^3)$ pass ([Shortest Paths](../../graphs/shortest-paths/)). (e) boolean product with bitsets. (f) a trap: [Gaussian Elimination](../gaussian-elimination/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Matrix Product', url: 'https://judge.yosupo.jp/problem/matrix_product', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Graph Paths I', url: 'https://cses.fi/problemset/task/1723', note: 'the product inside a matrix power: walks counted with the adjacency matrix (Linear Recurrence for the power)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Pow of Matrix', url: 'https://judge.yosupo.jp/problem/pow_of_matrix', note: 'N ≤ 200, K ≤ 10^18: about 120 products of 200^3, so the fast product (How Far It Scales) decides the time' },
+		{ judge: 'CSES', name: 'Graph Paths II', url: 'https://cses.fi/problemset/task/1724', note: 'min-plus product inside a matrix power (Other Semirings), with the INF pitfall' },
+		{ judge: 'Library Checker', name: 'Matrix Product (Mod 2)', url: 'https://judge.yosupo.jp/problem/matrix_product_mod_2', note: 'N ≤ 4096: rows as bitsets, XOR (Boolean And Mod 2 Products)' },
+		{ judge: 'VNOJ', name: 'VMATRIX - VNOI Marathon 2014', url: 'https://oj.vnoi.info/problem/vmatrix', note: 'T ≤ 10 tests, N ≤ 1000, matrices of digits, arithmetic modulo 10: decide whether A · B = C; Freivalds with random 0/1 vectors' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '576D - Flights for Regular Customers', url: 'https://codeforces.com/problemset/problem/576/D', rating: 2700, note: 'boolean matrix powers with bitsets between the times when new edges open (Boolean products)' },
+	]}
+/>
+
+For *Pow of Matrix*:
+
+<Hint n={1}>
+$K$ up to $10^{18}$ means about 60 squarings and up to 60 more products of $200 \times 200$ matrices. How many multiply-adds is that?
+</Hint>
+
+<Hint n={2}>
+About $120 \cdot 8 \cdot 10^6 \approx 10^9$: with a `%` on every product and the `i-j-k` order that is several seconds; with `mat_mul` it is about 0.2 s. Handle $K = 0$ (the identity).
+</Hint>
+
+For *Matrix Product (Mod 2)*:
+
+<Hint n={1}>
+Read each row as a string of 0/1 into a `bitset<4096>`. What is row $i$ of $C$ in terms of the rows of $B$?
+</Hint>
+
+<Hint n={2}>
+`C[i] ^= B[k]` for every $k$ with $A_{ik} = 1$: $4096^3 / 64 \approx 1.1 \cdot 10^9$ word operations, well within 10 s. Print the bits of columns $0..K-1$ in order (a `bitset` prints from the highest bit down).
+</Hint>
+
+For *VMATRIX*:
+
+<Hint n={1}>
+Computing $A \cdot B$ is $10^9$ operations per test. Which product of a matrix and a vector can replace it?
+</Hint>
+
+<Hint n={2}>
+Compare $A (B r)$ with $C r$ for random 0/1 vectors $r$; with arithmetic modulo 10 use 0/1 vectors, not uniform residues ([Freivalds pitfall](#freivalds-verification)), and enough rounds (each halves the error).
+</Hint>
+
+For *Flights for Regular Customers*:
+
+<Hint n={1}>
+Sort the flights by their opening time $d$. Between two consecutive times the graph is fixed; keep the set of vertices reachable at exactly the current time as a 0/1 vector.
+</Hint>
+
+<Hint n={2}>
+Advance the vector by a boolean matrix power over the gap (bitset rows, $O(n^3 / 64 \cdot \log d)$ per gap), then from the reachable set run a BFS to find the earliest arrival at $n$ with the current edges.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Matrix multiplication: contest checklist">
+
+**Key takeaways:**
+
+- $nmp$ multiply-adds is fixed; their cost is not ([How Far It Scales](#how-far-it-scales)).
+- `i-k-j`: row $i$ of $C$ = $\sum_k A_{ik} \cdot$ row $k$ of $B$, read left to right ([idea](#the-idea-reorder-the-loops-delay-the-remainder)).
+- Unsigned 64-bit accumulators, `%` every 16 products for MOD below $2^{30}$ ([Claim 2](#claim-2-the-lazy-remainder-never-overflows-and-gives-the-right-residue)).
+- Same loop, other semiring: $(\min, +)$, (or, and), XOR with bitsets.
+
+**Recognition cues:** "print $AB$"; one linear step on a whole table; walks with exactly $k$ edges; "is $C = AB$?".
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 0; i < n; ++i) {
+    fill(acc.begin(), acc.end(), 0);
+    for (int k = 0; k < m; ++k) {
+        unsigned long long x = A[i][k];
+        for (int j = 0; j < p; ++j) acc[j] += x * B[k][j];
+        if ((k & 15) == 15) for (int j = 0; j < p; ++j) acc[j] %= MOD;
+    }
+    for (int j = 0; j < p; ++j) C[i][j] = acc[j] % MOD;
+}
+```
+
+**Before submitting:**
+
+- 64-bit product, reduction period, final `%` ([mistakes 1, 2](#common-mistakes));
+- loop order and fast I/O at $n \approx 1000$ ([mistakes 3, 7](#common-mistakes));
+- shapes of non-square products, no in-place writes ([mistakes 5, 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n = 1000$ ↔ $10^9$ multiply-adds, 0.19 s with the template; memory 24 MB for three matrices.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The definition on the board with the $2 \times 3$ and $3 \times 2$ example; count the multiplications.
+2. (10 min) Memory layout: draw rows as separate strips; ask which reads of `i-j-k` are neighbours.
+3. (10 min) The visualizer: run `i-j-k`, then `i-k-j`; students describe what the shaded band does.
+4. (10 min) Show the measured table; then the overflow bound for 16 products and the counterexample with 32.
+5. (10 min) Students write `mat_mul` from memory; inject mistake 2 and watch edge case 7 fail.
+
+**Homework:** Matrix Product, Graph Paths I.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Semirings: $(\min, +)$ for Graph Paths II, the identity matrix of that semiring, the INF pitfall.
+7. (10 min) Bitset product for reachability and mod 2.
+8. (10 min) Freivalds: the proof with one non-zero row, the all-ones counterexample.
+9. (10 min) Strassen's 7 products checked on the $2 \times 2$ example; the measured cutoff table.
+
+**Homework:** Graph Paths II, Matrix Product (Mod 2), VMATRIX.
+
+**Board example:** $C = \begin{pmatrix} 58 & 64 \\ 139 & 154 \end{pmatrix}$, row 0 built as $[7, 8] \to [25, 28] \to [58, 64]$.
+
+**Questions to ask:** "Why does the order of the loops not change the answer but change the time?" "How many products of residues fit in 64 bits?" "Why is $(\min, +)$ still associative?"
+
+**Typical mistakes:** Common Mistakes 2 (delayed remainder, the silent one), 1 (`int` product), 3 (textbook order), 5 (shapes), 7 (slow I/O), 4 and 6.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed. (2009), §4.2 *Strassen's algorithm for matrix multiplication* and §15.2 *Matrix-chain multiplication*.
+- [VNOI Wiki: Nhân ma trận](https://wiki.vnoi.info/algo/trick/matrix-multiplication) (definition, complexity, min-plus product with CSES Graph Paths II, order of a chain of products, Freivalds with VMATRIX).
+- [Wikipedia: Strassen algorithm](https://en.wikipedia.org/wiki/Strassen_algorithm) (the seven products, checked against `strassen.test.cpp`) and [Wikipedia: Freivalds' algorithm](https://en.wikipedia.org/wiki/Freivalds%27_algorithm) (the error bound).
+- [Library Checker: Matrix Product](https://judge.yosupo.jp/problem/matrix_product) (statement and limits from the problem repository).
+- V. Strassen, *Gaussian elimination is not optimal*, Numerische Mathematik 13(4), 354–356 (1969), doi:10.1007/BF02165411; R. Freivalds, *Probabilistic machines can use less running time*, Information Processing 77 (IFIP Congress 1977), 839–842.
+
+**Repo anchors:**
+
+- Templates: [matrix-multiplication.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/matrix-multiplication.cpp), [freivalds.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/freivalds.cpp), [strassen.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/strassen.cpp), each with its `.test.cpp`
+- [Matrix Product note](../../../practice/ladders/math/matrix-multiplication/matrixproduct/), [Matrix Multiplication ladder](../../../practice/ladders/math/matrix-multiplication/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) (powers of the product), then [Gaussian Elimination](../gaussian-elimination/).

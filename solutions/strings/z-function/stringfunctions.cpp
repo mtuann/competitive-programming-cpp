@@ -2,8 +2,9 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2107
 // Topic: Z-function, prefix function
-// Idea: compute the Z array with the current best [l, r) prefix-match interval,
-// and compute the prefix-function with standard border fallback links.
+// Idea: compute the Z array with the furthest half-open box [l, r), and the prefix function with
+// the border chain (both exactly as in templates/strings/z-function.cpp and kmp.cpp).
+// Convention: 0-based std::string; z[0] = 0 and pi[0] = 0, as the statement asks.
 
 #include <iostream>
 #include <string>
@@ -11,18 +12,13 @@
 
 using namespace std;
 
-vector<int> build_z(const string& s) {
+vector<int> z_function(const string &s) {
     int n = static_cast<int>(s.size());
     vector<int> z(n, 0);
-    int l = 0;
-    int r = 0;
+    int l = 0, r = 0;
     for (int i = 1; i < n; ++i) {
-        if (i < r) {
-            z[i] = min(r - i, z[i - l]);
-        }
-        while (i + z[i] < n && s[z[i]] == s[i + z[i]]) {
-            ++z[i];
-        }
+        if (i < r) z[i] = min(r - i, z[i - l]);
+        while (i + z[i] < n && s[z[i]] == s[i + z[i]]) ++z[i];
         if (i + z[i] > r) {
             l = i;
             r = i + z[i];
@@ -31,30 +27,20 @@ vector<int> build_z(const string& s) {
     return z;
 }
 
-vector<int> build_prefix_function(const string& s) {
+vector<int> prefix_function(const string &s) {
     int n = static_cast<int>(s.size());
     vector<int> pi(n, 0);
     for (int i = 1; i < n; ++i) {
         int j = pi[i - 1];
-        while (j > 0 && s[i] != s[j]) {
-            j = pi[j - 1];
-        }
-        if (s[i] == s[j]) {
-            ++j;
-        }
+        while (j > 0 && s[i] != s[j]) j = pi[j - 1];
+        if (s[i] == s[j]) ++j;
         pi[i] = j;
     }
     return pi;
 }
 
-void print_array(const vector<int>& arr) {
-    for (int i = 0; i < static_cast<int>(arr.size()); ++i) {
-        if (i) {
-            cout << ' ';
-        }
-        cout << arr[i];
-    }
-    cout << '\n';
+void print(const vector<int> &a) {
+    for (size_t i = 0; i < a.size(); ++i) cout << a[i] << (i + 1 < a.size() ? ' ' : '\n');
 }
 
 int main() {
@@ -63,11 +49,7 @@ int main() {
 
     string s;
     cin >> s;
-
-    vector<int> z = build_z(s);
-    vector<int> pi = build_prefix_function(s);
-
-    print_array(z);
-    print_array(pi);
+    print(z_function(s));
+    print(prefix_function(s));
     return 0;
 }

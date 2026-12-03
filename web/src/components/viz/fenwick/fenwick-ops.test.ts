@@ -77,7 +77,7 @@ describe('fenwick visualizer model', () => {
 				}
 				expect(right).toBe(0);
 			}
-	});
+	}, 30_000); // exhaustive over many n: about 1 s locally, slower on CI runners
 
 	it('worked example numbers', () => {
 		const e = exampleNumbers();

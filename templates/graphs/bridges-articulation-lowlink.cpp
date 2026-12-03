@@ -1,9 +1,14 @@
-// Template: Bridges / Articulation / BCC
-// Signal: undirected graph asks for critical edges, critical vertices, or block-cut style structure.
-// Assumes: undirected graph; vertices are 0-indexed; edge ids distinguish parallel edges safely.
-// Exposes: LowlinkUndirected with add_edge(), build(), bridges, is_cutpoint, and biconnected_components.
-// Complexity: O(n + m).
-// Main trap: mixing up the strict bridge test (>) with the articulation test (>=), or forgetting the root case.
+// Template: Bridges, articulation points and biconnected components (low-link, iterative DFS)
+// Signal: undirected graph; "critical road / city", "still connected after removing one edge / vertex",
+//   2-edge / 2-vertex connectivity, bridge tree or block-cut tree.
+// Assumes: undirected graph, vertices 1..n (arrays of size n + 1, index 0 unused), edges read directly;
+//   edges get ids 0..m-1 in input order, so parallel edges are handled; self-loops are ignored;
+//   the graph may be disconnected (one DFS per component).
+// Exposes: Lowlink(n), add_edge(u, v), build(); then tin[v], low[v] (DFS times from 0), bridges (edge ids),
+//   is_cut[v], blocks (vertex lists of the vertex-biconnected components that contain an edge).
+// Complexity: O(n + m) time, O(n + m) memory; iterative, so a path of 10^6 vertices cannot overflow the stack.
+// Main trap: bridge test is low[child] > tin[v] (strict); cut test is low[child] >= tin[v] for a non-root v;
+//   the root is a cut vertex only when it has at least two DFS children.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/bridges-articulation/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/bridges-articulation/necessaryroads/
@@ -15,158 +20,110 @@
 
 using namespace std;
 
-struct LowlinkUndirected {
-    struct AdjEdge {
-        int to, id;
-    };
-
+struct Lowlink {
     int n;
+    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbour, edge id}
     vector<pair<int, int>> edges;
-    vector<vector<AdjEdge>> g;
+    vector<int> tin, low, bridges;
+    vector<char> is_cut;
+    vector<vector<int>> blocks;
 
-    vector<int> tin, low, parent, parent_edge, iter, child_count;
-    vector<char> is_cutpoint;
-    vector<pair<int, int>> bridges;
-    vector<vector<int>> biconnected_components;
-
-    explicit LowlinkUndirected(int n)
-        : n(n),
-          g(n),
-          tin(n, -1),
-          low(n, -1),
-          parent(n, -1),
-          parent_edge(n, -1),
-          iter(n, 0),
-          child_count(n, 0),
-          is_cutpoint(n, false),
-          seen_vertex(n, -1) {}
+    explicit Lowlink(int n) : n(n), adj(n + 1) {}
 
     void add_edge(int u, int v) {
-        int id = (int)edges.size();
+        adj[u].push_back({v, (int)edges.size()});
+        adj[v].push_back({u, (int)edges.size()});
         edges.push_back({u, v});
-        g[u].push_back({v, id});
-        g[v].push_back({u, id});
     }
 
     void build() {
-        fill(tin.begin(), tin.end(), -1);
-        fill(low.begin(), low.end(), -1);
-        fill(parent.begin(), parent.end(), -1);
-        fill(parent_edge.begin(), parent_edge.end(), -1);
-        fill(iter.begin(), iter.end(), 0);
-        fill(child_count.begin(), child_count.end(), 0);
-        fill(is_cutpoint.begin(), is_cutpoint.end(), false);
-        fill(seen_vertex.begin(), seen_vertex.end(), -1);
+        tin.assign(n + 1, -1);
+        low.assign(n + 1, -1);
+        is_cut.assign(n + 1, 0);
         bridges.clear();
-        biconnected_components.clear();
-        edge_stack.clear();
-
+        blocks.clear();
+        seen.assign(n + 1, -1);
+        vector<int> parent_edge(n + 1, -1), it(n + 1, 0), children(n + 1, 0), st, edge_st;
         int timer = 0;
-        int stamp = 0;
-        vector<int> st;
-        st.reserve(n);
-
-        for (int start = 0; start < n; ++start) {
-            if (tin[start] != -1) {
-                continue;
-            }
-
-            st.push_back(start);
+        for (int root = 1; root <= n; ++root) {
+            if (tin[root] != -1) continue;
+            tin[root] = low[root] = timer++;
+            st.push_back(root);
             while (!st.empty()) {
                 int v = st.back();
-
-                if (tin[v] == -1) {
-                    tin[v] = low[v] = timer++;
-                }
-
-                if (iter[v] < (int)g[v].size()) {
-                    auto [to, id] = g[v][iter[v]++];
-                    if (id == parent_edge[v]) {
-                        continue;
-                    }
-                    if (tin[to] == -1) {
-                        parent[to] = v;
+                if (it[v] < (int)adj[v].size()) {
+                    auto [to, id] = adj[v][it[v]++];
+                    if (id == parent_edge[v]) continue;      // the edge we came down by
+                    if (tin[to] == -1) {                      // tree edge: go down
                         parent_edge[to] = id;
-                        ++child_count[v];
-                        edge_stack.push_back(id);
+                        ++children[v];
+                        edge_st.push_back(id);
+                        tin[to] = low[to] = timer++;
                         st.push_back(to);
-                    } else if (tin[to] < tin[v]) {
+                    } else if (tin[to] < tin[v]) {            // back edge to an ancestor
                         low[v] = min(low[v], tin[to]);
-                        edge_stack.push_back(id);
+                        edge_st.push_back(id);
                     }
                     continue;
                 }
-
-                st.pop_back();
-                int p = parent[v];
-
-                if (p == -1) {
-                    if (child_count[v] > 1) {
-                        is_cutpoint[v] = true;
-                    }
+                st.pop_back();                                // v is finished: low[v] is final
+                if (st.empty()) {                             // v is the root
+                    if (children[v] >= 2) is_cut[v] = 1;
                     continue;
                 }
-
+                int p = st.back();                            // the DFS parent of v
                 low[p] = min(low[p], low[v]);
-
+                if (low[v] > tin[p]) bridges.push_back(parent_edge[v]);
                 if (low[v] >= tin[p]) {
-                    if (parent[p] != -1 || child_count[p] > 1) {
-                        is_cutpoint[p] = true;
-                    }
-                    pop_component_until(parent_edge[v], stamp++);
-                }
-
-                if (low[v] > tin[p]) {
-                    bridges.push_back(edges[parent_edge[v]]);
+                    if (p != root) is_cut[p] = 1;
+                    pop_block(edge_st, parent_edge[v]);
                 }
             }
         }
     }
 
 private:
-    vector<int> edge_stack;
-    vector<int> seen_vertex;
+    vector<int> seen;
 
-    void pop_component_until(int stop_edge_id, int stamp) {
-        vector<int> component;
-        while (!edge_stack.empty()) {
-            int eid = edge_stack.back();
-            edge_stack.pop_back();
-            auto [a, b] = edges[eid];
-            if (seen_vertex[a] != stamp) {
-                seen_vertex[a] = stamp;
-                component.push_back(a);
+    // Pops the edges of one block, down to and including the tree edge `stop`.
+    void pop_block(vector<int>& edge_st, int stop) {
+        int stamp = (int)blocks.size();
+        vector<int> block;
+        while (true) {
+            int e = edge_st.back();
+            edge_st.pop_back();
+            for (int x : {edges[e].first, edges[e].second}) {
+                if (seen[x] != stamp) {
+                    seen[x] = stamp;
+                    block.push_back(x);
+                }
             }
-            if (seen_vertex[b] != stamp) {
-                seen_vertex[b] = stamp;
-                component.push_back(b);
-            }
-            if (eid == stop_edge_id) {
-                break;
-            }
+            if (e == stop) break;
         }
-        if (!component.empty()) {
-            biconnected_components.push_back(std::move(component));
-        }
+        blocks.push_back(block);
     }
 };
 
+// Demo: reads "n m" and m edges "u v"; prints the bridges, the cut vertices and the blocks.
 int main() {
-    LowlinkUndirected low(5);
-    low.add_edge(0, 1);
-    low.add_edge(1, 2);
-    low.add_edge(2, 0);
-    low.add_edge(1, 3);
-    low.add_edge(3, 4);
-    low.build();
-
-    cout << "bridges=" << low.bridges.size() << '\n';
-    cout << "cutpoints:";
-    for (int i = 0; i < 5; ++i) {
-        if (low.is_cutpoint[i]) {
-            cout << ' ' << i;
-        }
+    int n, m;
+    if (!(cin >> n >> m)) return 0;
+    Lowlink g(n);
+    for (int i = 0; i < m; ++i) {
+        int u, v;
+        cin >> u >> v;
+        g.add_edge(u, v);
     }
-    cout << '\n';
+    g.build();
+    cout << "bridges " << g.bridges.size() << '\n';
+    for (int id : g.bridges) cout << g.edges[id].first << ' ' << g.edges[id].second << '\n';
+    cout << "cut vertices:";
+    for (int v = 1; v <= n; ++v)
+        if (g.is_cut[v]) cout << ' ' << v;
+    cout << "\nblocks " << g.blocks.size() << '\n';
+    for (auto block : g.blocks) {
+        sort(block.begin(), block.end());
+        for (size_t i = 0; i < block.size(); ++i) cout << block[i] << (i + 1 < block.size() ? ' ' : '\n');
+    }
     return 0;
 }

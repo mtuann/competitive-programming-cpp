@@ -1,0 +1,533 @@
+---
+title: "Min-Cut Modeling"
+description: "Turn 'choose a subset under rules' into one minimum s-t cut: maximum-weight closure (project selection) with INF edges, reading the chosen set from the residual graph, two-choice problems with pairwise penalties (image segmentation), vertex cuts by splitting, König's vertex cover and baseball elimination."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 90
+prerequisites:
+  - topics/graphs/flow
+  - topics/graphs/graph-modeling
+related:
+  - topics/graphs/matching
+  - topics/graphs/global-min-cut
+  - topics/graphs/min-cost-flow
+  - topics/graphs/flow-lower-bounds
+  - topics/graphs/gomory-hu
+templates:
+  - templates/graphs/max-weight-closure.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content revision plan W6 row graphs/min-cut-modeling). Level 3, not 2: its prerequisite Maximum Flow is level 3 and lint_topics enforces level-monotone prerequisites. pageType technique. Scope: maximum-weight closure / project selection (core, with the proof that finite cuts are exactly closed sets and cut = positives - w(C)), INF edges and how large INF must be (counterexample INF = 1 on two items), reading the chosen set with a residual BFS (min_cut_side), two-choice problems with pairwise penalties (image segmentation, which penalties a cut can express), vertex cuts by splitting (ABC 239 G), König's minimum vertex cover read from the cut, baseball elimination, chains of options (CF 1146G). The algorithm itself (Dinic) is not re-taught: Maximum Flow is linked. Template max-weight-closure.cpp = the repo's Dinic (templates/graphs/dinic.cpp, unchanged) plus min_cut_side and max_weight_closure; convention items 1..n, s = 0, t = n + 1. Its .test.cpp: 3000 random closures vs brute force over all subsets (cycles, self-loops, weights up to 1e9), residual side = a cut of capacity = max flow on 500 random networks, König cover size = brute-force minimum vertex cover on 500 random bipartite graphs. Motivating problem: AtCoder ARC 085 E MUL (statement, limits and samples read from AtCoder). Kit: mul (brute = all 2^N smash sets, N <= 16; 8 edge cases; 3 max shapes, 0.01 s each). Injected bugs: rule edges reversed (d -> i) and INF = 1000: both fail the sample and small seeds. Figure plan: overview yes (the cut frame of the worked example), step figures 5 (start, levels, first push, cut, done), counterexample numbers (INF = 1) worked by hand in the text, visualizer yes (MinCutViz: graph-algo engine, the template's Dinic and min_cut_side on any network with s = 0 and t = n - 1, opens on the worked example); every number of the worked example is asserted in viz/min-cut-modeling/closure.test.ts (paths, flow 5, cut edges 1->7 and 0->6, kept {1, 2, 4, 5}), and the flow equals a brute-force minimum cut on 300 random networks. VNOJ: no matching problem found in data/vnoj-index.json. History and book sections (Picard 1976, Rhys 1970, Balinski 1970, Schwartz 1966, Greig-Porteous-Seheult 1989, Kolmogorov-Zabih 2004, Ford-Fulkerson 1956, König 1931, Kleinberg-Tardos 1st ed. §7.10-7.12): citations checked 2026-12-02 (Crossref, publisher table of contents, Wikipedia)."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import MinCutViz from '~/components/viz/min-cut-modeling/MinCutViz.svelte';
+import { closureDef, closureFrames } from '~/components/viz/min-cut-modeling/closure';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = closureFrames();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+Many statements say "choose some of these items; some choices force others; maximise profit minus cost" and look
+like an exponential search. A minimum $s$-$t$ cut splits the vertices into two sides, and that is exactly a yes/no
+choice for every item at once. This page shows how to put profits, costs and rules on edges so that the cheapest cut
+is the best choice, proves it, and reads the chosen items back from the residual graph. The max-flow algorithm itself
+(Dinic) is on [Maximum Flow](../flow/); here it is a black box that returns the minimum cut.
+
+## At A Glance
+
+- **Use when:** every item gets one of two states (take / skip, side A / side B), the total is a sum of per-item gains or costs, and the constraints are pairwise: "if you take $i$ you must take $j$" (prerequisites, divisors, the two ends of an edge), or "pay $p$ if $i$ and $j$ end on different sides"; $n$ up to a few thousand items and up to about $10^5$ rules.
+- **Do not use when:**
+  - the rules involve three or more items at once in a way that is not "$i$ forces $j$", or a pair penalty is paid when both are on the **same** side (in general that is not a cut; see [which penalties work](#two-choices-with-pairwise-penalties));
+  - the rule graph is a tree or a DAG of small width with a natural order: a [tree DP](../../dp/tree-dp/) is simpler and faster;
+  - you need to maximise a flow, not to choose a set: that is [Maximum Flow](../flow/) directly; with costs on flow units, [Min-Cost Flow](../min-cost-flow/);
+  - the cut has no fixed $s$ and $t$ (cut the graph into any two parts): [Global Min Cut](../global-min-cut/).
+- **Key idea:** source side $S$ = "taken". Edge $s \to i$ with capacity $w_i \gt 0$ (cut = profit lost), edge $i \to t$ with capacity $-w_i$ for $w_i \lt 0$ (cut = cost paid), edge $i \to j$ with capacity $\infty$ for "$i$ needs $j$" (never cut). Then best total $=$ (sum of positive $w_i$) $-$ min cut, and the taken items are the vertices reachable from $s$ in the residual graph.
+- **Complexity:** one max flow on $n + 2$ vertices and $n + R$ edges ($R$ rules): Dinic $O(V^2 E)$ in the worst case, usually far less; the cut read-off is one BFS, $O(V + E)$. Memory $O(V + E)$: 32 bytes per edge (forward and reverse arc), so $10^5$ rules take about 3.2 MB ([numbers](#how-far-it-scales)).
+- **Template:** [max-weight-closure.cpp](#the-template): Dinic with `min_cut_side(s)`, and `max_weight_closure(w, needs)`. **Convention:** items $1..n$ with weights `w[1..n]` (`w[0]` unused), $s = 0$, $t = n + 1$; a rule `{i, j}` means "taking $i$ forces taking $j$".
+- **Main trap:** a rule edge in the wrong direction, or an "infinite" capacity that is not larger than every finite cut ([Common Mistakes](#common-mistakes) 1 and 2); reading the chosen set before the flow is maximum, or from the original graph instead of the residual one (mistake 4).
+- **After this page you can:**
+  1. recognise a maximum-weight closure (project selection) statement and build its network;
+  2. prove that minimum cuts and best choices correspond, and pick a safe value for $\infty$;
+  3. print the chosen set, not only its value;
+  4. model two-choice problems with pairwise penalties, vertex cuts, and bipartite vertex covers as cuts;
+  5. (Going Deeper) decide team elimination with a flow, and model a choice among $k$ ordered options with a chain.
+
+## Before You Start
+
+- **Max flow and min cut** ([Maximum Flow](../flow/)): the value of a maximum $s$-$t$ flow equals the capacity of a minimum $s$-$t$ cut, and after the flow stops, the vertices reachable from $s$ through edges with residual capacity form the source side of a minimum cut.
+- **A max-flow implementation** you trust: here Dinic from `templates/graphs/dinic.cpp`, copied unchanged into the template.
+- **Modeling with graphs** ([Graph Modeling](../graph-modeling/)): turning objects into vertices and relations into edges.
+- **Directed edges:** a cut only counts edges from the source side to the sink side.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A network has edges $s \to a$ (3), $a \to t$ (2), $s \to t$ (1). What is the maximum flow, and which edges form a minimum cut?
+2. In the residual graph after a maximum flow, can $t$ be reachable from $s$?
+3. Edge $u \to v$ has capacity 5 and $u$ is on the sink side, $v$ on the source side. Does it count in the cut?
+
+<Hint title="Answers">
+1. Flow 3: 2 along $s \to a \to t$ and 1 along $s \to t$; a minimum cut is $\lbrace a \to t, s \to t \rbrace$ with capacity 3 ([Maximum Flow](../flow/)).
+2. No: a path from $s$ to $t$ with residual capacity would be an augmenting path, so the flow would not be maximum.
+3. No: only edges from the source side to the sink side count.
+</Hint>
+
+**Key terms**
+
+- **$s$-$t$ cut** $(S, T)$: a split of the vertices with $s \in S$, $t \in T$; its **capacity** is the sum of the capacities of the edges from $S$ to $T$.
+- **closure**: a set $C$ of items such that every rule "$i$ needs $j$" with $i \in C$ also has $j \in C$ (closed under the rules).
+- **maximum-weight closure** (project selection): the closure with the largest total weight.
+- **infinite edge** (INF edge): an edge whose capacity is larger than any cut we could pay for, so a minimum cut never contains it.
+- **residual graph**: the edges that can still carry more flow (forward edges not full, reverse edges of edges that carry flow).
+- **vertex splitting**: replacing vertex $v$ by $v_\text{in} \to v_\text{out}$ so that a capacity on $v$ becomes a capacity on an edge.
+- **vertex cover**: a set of vertices that touches every edge.
+
+## Motivating Problem: MUL
+
+> Gems are labelled $1, 2, \dots, N$; gem $i$ is worth $a_i$ yen (possibly negative). You may repeat any number
+> of times: choose $x \ge 1$ and smash every gem whose label is a multiple of $x$. In the end you get $a_i$ for every
+> gem not smashed. Find the largest amount you can get.
+> Limits: $1 \le N \le 100$; $|a_i| \le 10^9$. Time limit 2 s.
+
+This is AtCoder [ARC 085 E - MUL](https://atcoder.jp/contests/arc085/tasks/arc085_c).
+
+**Input:** $N$, then $a_1 \dots a_N$. **Output:** the maximum amount.
+
+**Sample input:**
+
+```text
+6
+1 2 -6 4 5 3
+```
+
+**Sample output:**
+
+```text
+12
+```
+
+Smash $x = 3$ (gems 3 and 6 break) and keep $1 + 2 + 4 + 5 = 12$. The other samples: `100 -100 -100 -100 100 -100` → 200; all of `-1 -2 -3 -4 -5` → 0 (smash $x = 1$); `-1000 100000` → 99000 (gem 2 cannot be kept without gem 1).
+
+## From Brute Force To The Idea
+
+### Notation
+
+Items (gems) $1..n$ with weight $w_i = a_i$. A rule $(i, j)$ means "if $i$ is kept, $j$ must be kept". $P = \sum_{w_i \gt 0} w_i$, the sum of the positive weights. For a set $C$, $w(C) = \sum_{i \in C} w_i$.
+
+### Brute Force: Every Set
+
+**Which sets can survive?** If gem $i$ survives and $d$ divides $i$, then $d$ survives: any $x$ that would smash $d$ is a divisor of $d$, hence of $i$, and would smash $i$ too. Conversely, any set $C$ closed under divisors survives: smash every $x \notin C$ (its multiples are not in $C$ either, because $C$ is closed under divisors). So the answer is
+
+$$\max \lbrace w(C) : C \text{ closed under "}i \in C \Rightarrow d \in C\text{ for every divisor } d \text{ of } i\text{"} \rbrace.$$
+
+Trying all $2^N$ sets is the brute force of the [test kit](#generate-tests-and-compare); at $N = 100$ that is $2^{100}$ sets. Greedy fails too: gem 1 is needed by every other gem, so whether to pay for a negative $a_1$ depends on everything else.
+
+### The Idea: The Choice Is A Cut
+
+Put each item on a vertex, add a source $s$ ("kept") and a sink $t$ ("smashed"). Any choice $C$ is the cut $S = \lbrace s \rbrace \cup C$, $T$ = the rest. Make the cut capacity equal to what the choice loses compared with the dream value $P$:
+
+- a **profit** $w_i \gt 0$: edge $s \to i$ with capacity $w_i$. It is cut exactly when $i \notin C$: we lose $w_i$.
+- a **cost** $w_i \lt 0$: edge $i \to t$ with capacity $-w_i$. It is cut exactly when $i \in C$: we pay $-w_i$.
+- a **rule** "$i$ needs $j$": edge $i \to j$ with capacity INF. It is cut exactly when $i \in C$ and $j \notin C$, the forbidden case; INF makes that cut too expensive to be minimum.
+
+Then cut$(C) = P - w(C)$ for every closure, so the **minimum cut gives the maximum** $w(C) = P - \text{mincut}$.
+
+<GraphAlgoFrame def={closureDef} step={W.cut} lang="en" />
+
+**What to notice:** the worked example below after the max flow. The green vertices (the source side) are $s$ and gems 1, 2, 4, 5: the kept gems. The two red edges are the only edges from green to white: $1 \to t$ (pay the cost 4 of gem 1) and $s \to 6$ (give up the profit 1 of gem 6), total 5. No INF edge (capacity 11) leaves the green side.
+
+### How Far It Scales
+
+**Size of the network.** $n + 2$ vertices; one edge per nonzero weight plus one per rule. For MUL with $N = 100$: 102 vertices and at most $100 + 382 = 482$ edges (382 = pairs $d \mid i$, $d \lt i \le 100$).
+
+**Time.** Dinic is $O(V^2 E)$ in the worst case ([Maximum Flow](../flow/)), which is a loose bound: on closure networks with a few thousand vertices and $10^5$ edges it is usually well under a second. The max tests of the MUL kit (all three shapes, $N = 100$) take about 0.01 s each (Apple M4, Apple clang 21, `-O2`). A second bound: Dinic needs at most $P$ augmentations in total when weights are integers, useful when $P$ is small.
+
+**Memory.** Each `add_edge` stores two `Edge` structs (`int to, rev; long long cap` = 16 bytes each), so 32 bytes per edge, plus the vector overhead per vertex:
+
+| edges $E$ | arcs stored | memory for arcs |
+| --- | --- | --- |
+| 482 (MUL, $N = 100$) | 964 | about 15 KB |
+| $10^5$ | $2 \cdot 10^5$ | 3.2 MB |
+| $10^6$ | $2 \cdot 10^6$ | 32 MB |
+
+**Values.** The answer and the capacities reach $P \le N \cdot 10^9 = 10^{11}$ in MUL: everything is `long long`, and INF $= P + 1$ still fits easily.
+
+## Worked Example, Step By Step
+
+Six gems with $a = [-4, 3, -2, 5, 1, 1]$. Profits: gems 2, 4, 5, 6 ($P = 3 + 5 + 1 + 1 = 10$). Costs: gem 1 (4) and gem 3 (2). Rules: every gem needs its divisors, 8 rules ($2 \to 1$, $3 \to 1$, $4 \to 1$, $4 \to 2$, $5 \to 1$, $6 \to 1$, $6 \to 2$, $6 \to 3$), each with capacity INF $= P + 1 = 11$. Vertices $0..7$: $s = 0$, gems $1..6$, $t = 7$. The visualizer below runs exactly the template's Dinic on this network.
+
+<GraphAlgoFrame def={closureDef} step={W.start} lang="en" />
+
+**Step 1, the network.** 14 edges: 4 profit edges out of $s$, 2 cost edges into $t$, 8 rule edges. The numbers under the gems are their weights.
+
+<GraphAlgoFrame def={closureDef} step={W.levels} lang="en" />
+
+**Step 2, the first BFS.** Levels: $s$ at 0; gems 2, 4, 5, 6 at 1; gems 1 and 3 at 2; $t$ at 3. Dinic pushes only along edges that go one level deeper.
+
+<GraphAlgoFrame def={closureDef} step={W.push1} lang="en" />
+
+**Step 3, augmenting paths.** $s \to 2 \to 1 \to t$ carries 3 (the profit of gem 2 pays part of gem 1's cost). Then $s \to 4 \to 1 \to t$ carries 1 (only 1 of the cost 4 is left), and $s \to 6 \to 3 \to t$ carries 1. The flow is $3 + 1 + 1 = 5$ and no path is left; the next BFS cannot reach $t$, so 5 is the maximum flow.
+
+<GraphAlgoFrame def={closureDef} step={W.done} lang="en" />
+
+**Step 4, read the cut.** From $s$, residual edges lead to 4 (2 of its 5 units left) and 5 (unused), from 4 to 2 and 1 through rule edges (never full). Gem 6 is not reached: $s \to 6$ is full, and the only edges into 6 come from $s$. Source side $S = \lbrace s, 1, 2, 4, 5 \rbrace$, cut $= 4 + 1 = 5$, answer $10 - 5 = 5$: keep gems 1, 2, 4, 5 ($-4 + 3 + 5 + 1 = 5$). Check by hand: adding gem 6 also needs gem 3, $1 - 2 = -1$; dropping gem 1 drops everything.
+
+## Guided Exercise
+
+The player runs the template's Dinic on any network (s = vertex 0, t = the last vertex), then `min_cut_side`. Edges are `u-v:capacity`, directed.
+
+1. Press Run on the example and stop at each push: which gem's cost is paid by which profit?
+2. Change gem 3's cost to 1 (edge `3-7:1`). Predict the new answer before running.
+3. Enter the MUL sample `1 2 -6 4 5 3` by hand: profit edges `0-1:1 0-2:2 0-4:4 0-5:5 0-6:3`, cost edge `3-7:6`, and the same 8 rule edges with capacity 16. Is the answer 12?
+4. Make the rule capacities 1 instead of 11 in the example. What goes wrong?
+
+<MinCutViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Gem 2's profit 3 and 1 unit of gem 4's profit pay gem 1's cost 4; gem 6's profit 1 pays 1 of gem 3's cost 2. What is not paid for is the cut.
+</Hint>
+
+<Hint title="Check 2">
+Now gem 6 plus gem 3 is worth $1 - 1 = 0$, a tie: the residual BFS reaches 6 and 3 only if $s \to 6$ is not full. The flow is still 5 ($3 + 1 + 1$), the answer is still 5, and the reported set is $\lbrace 1, 2, 4, 5 \rbrace$ (the BFS finds the smallest optimal source side).
+</Hint>
+
+<Hint title="Check 3">
+Yes: flow $P - 12 = 15 - 12 = 3$, through $s \to 6 \to 3 \to t$. The cut is $s \to 6$ (3): give up gem 6, so gem 3 is not needed.
+</Hint>
+
+<Hint title="Check 4">
+A rule edge can now be cut for 1. For example cutting $4 \to 1$ and $4 \to 2$ costs 2 and "keeps 4 without 1 and 2". The flow drops below 5, and $P - \text{cut}$ overstates the answer. This is [Common Mistake 2](#common-mistakes).
+</Hint>
+
+## Why It Works
+
+### Claim 1: Finite Cuts Are Exactly Closures
+
+Let $(S, T)$ be an $s$-$t$ cut and $C = S \setminus \lbrace s \rbrace$. The cut contains an INF edge iff some rule $(i, j)$ has $i \in C$, $j \notin C$, i.e. iff $C$ is **not** a closure. So every cut that avoids INF edges is a closure and every closure gives such a cut.
+
+### Claim 2: A Closure's Cut Is P Minus Its Weight
+
+For $S = \lbrace s \rbrace \cup C$ with $C$ a closure, the cut edges are: $s \to i$ for $i \notin C$ with $w_i \gt 0$, and $i \to t$ for $i \in C$ with $w_i \lt 0$. So
+
+$$\text{cut}(C) = \sum_{i \notin C,\, w_i \gt 0} w_i + \sum_{i \in C,\, w_i \lt 0} (-w_i) = P - \sum_{i \in C,\, w_i \gt 0} w_i - \sum_{i \in C,\, w_i \lt 0} w_i = P - w(C).$$
+
+### Claim 3: INF Equal To P + 1 Is Enough
+
+The cut $S = \lbrace s \rbrace$ ($C = \varnothing$) costs exactly $P$. So the minimum cut is at most $P$, and a cut with an edge of capacity $P + 1$ is never minimum. With Claims 1 and 2: $\text{mincut} = \min_C (P - w(C)) = P - \max_C w(C)$, the minimum over closures. Any value $\ge P + 1$ works; a "big constant" like $10^{18}$ works too as long as sums of capacities cannot overflow.
+
+### Claim 4: The Residual BFS Gives An Optimal Closure
+
+After a maximum flow, let $S$ be the vertices reachable from $s$ in the residual graph. $t \notin S$ (no augmenting path), every edge from $S$ to $T$ is full (otherwise its head would be reachable) and every edge from $T$ to $S$ is empty (otherwise its reverse arc would lead out of $S$). So the flow equals the capacity of $(S, T)$, which is therefore a minimum cut ([Maximum Flow](../flow/), max-flow min-cut theorem), and $C = S \setminus \lbrace s \rbrace$ is a closure of maximum weight by Claims 1 to 3.
+
+### Counterexample: INF Too Small
+
+Two items, $w = [-10, 3]$, rule "2 needs 1". The truth is 0 (keeping 2 costs 10 for gem 1). With INF $= 1$: the cut $S = \lbrace s, 2 \rbrace$ contains only the rule edge $2 \to 1$, capacity 1, so the "answer" is $P - 1 = 2$, and the "chosen set" $\lbrace 2 \rbrace$ breaks the rule. With INF $= P + 1 = 4$ the minimum cut is $s \to 2$ (3) and the answer is 0.
+
+## Implementation
+
+### The Template
+
+`Dinic` is the repository's [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp) with one method added, `min_cut_side(s)`, the residual BFS of Claim 4. `max_weight_closure` builds the network of [the idea](#the-idea-the-choice-is-a-cut).
+
+<CodeFromFile path="templates/graphs/max-weight-closure.cpp" mark="87-100,104-120" />
+
+Notes:
+
+- `needs` lists rules as `{i, j}`: "taking $i$ forces taking $j$", edge $i \to j$. A rule list with cycles is fine (items on a cycle are taken together); a self-rule `{i, i}` does nothing.
+- Weight 0 items get no edge; they end on whichever side the BFS reaches.
+- `chosen` is the **smallest** optimal closure (the residual BFS reaches as little as possible). For the largest one, BFS backwards from $t$ and take the complement.
+- `min_cut_side` must be called after `max_flow` on the same object; it reads the residual capacities left by the flow.
+
+### Full Solution Of The Motivating Problem
+
+The gems are the items, the rules are "$i$ needs $d$" for every proper divisor $d$ of $i$.
+
+<CodeFromFile path="solutions/graphs/min-cut-modeling/mul.cpp" mark="117-125" />
+
+$O(N \log N)$ rules (382 at $N = 100$), one max flow; about 0.01 s.
+
+## Common Mistakes
+
+**1. The rule edge points the wrong way.** "Keeping $i$ forces keeping $j$" is $i \to j$: if $i \in S$ and $j \in T$ the edge goes from $S$ to $T$ and would be cut. Writing $j \to i$ models "keeping $j$ forces keeping $i$" instead. In MUL the reversed edges let gem 2 be kept without gem 1; the fourth sample prints 100000 instead of 99000 (the kit caught it). Test: two items, $w = [-10, 3]$, rule 2 needs 1, answer 0.
+
+**2. INF that is not infinite.** INF must exceed every finite cut; $P + 1$ is always enough ([Claim 3](#claim-3-inf-equal-to-p--1-is-enough)). A fixed `1e9` fails as soon as profits sum past $10^9$, as in MUL ($P$ up to $10^{11}$; the kit's max case 1 has $P = 10^{11}$). With INF = 1000 the kit fails as soon as weights are large.
+
+**3. `int` capacities.** Sums of weights up to $10^{11}$; use `long long` for capacities, the flow and the answer.
+
+**4. Reading the set the wrong way.** The chosen set is "reachable from $s$ through edges with **residual capacity** $\gt 0$" after the flow is maximum. Using original edges, or doing the BFS in the middle of the flow, gives a set that is not closed or not optimal. Also forgetting reverse arcs in that BFS loses vertices reachable only by cancelling flow.
+
+**5. Profit on the wrong side.** Profits go on $s \to i$, costs on $i \to t$; swapping them computes the minimum instead (or nonsense). Quick check: with no rules, the answer must be $P$ and the chosen set exactly the positive items.
+
+**6. Answering the cut instead of $P - \text{cut}$.** The max flow is the loss, not the answer.
+
+## Generate Tests And Compare
+
+The general workflow is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to cut models.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| MUL (motivating) | every set of smashed labels $x$ (all $2^N$, $N \le 16$), simulate the smashing | 8 |
+
+<CodeFromFile path="solutions/graphs/min-cut-modeling/mul.gen.cpp" mark="7-11" />
+
+The brute force simulates the statement (smash multiples), not the closure, so it also checks the reduction "surviving sets = sets closed under divisors". Small inputs have $N \le 16$ and weights in $[-9, 9]$ or up to $\pm 10^9$; max inputs have $N = 100$ with random weights, all $10^9$ (the answer $10^{11}$ needs `long long`), and a gem 1 too expensive to unlock the rest.
+
+<CodeFromFile path="solutions/graphs/min-cut-modeling/mul.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh mul 500` in `solutions/graphs/min-cut-modeling` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs solutions/graphs/min-cut-modeling --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: reversed rule edges (mistake 1) and INF = 1000 (mistake 2) both failed the kit. `max-weight-closure.test.cpp` compares `max_weight_closure` with all subsets on 3000 random rule graphs (cycles and self-rules included), checks that the reported set is closed and has the reported weight, and checks König covers (below) against a brute-force minimum vertex cover.
+
+**When a cut model fails,** first run it with no rules (the answer must be $P$), then with one rule; print the source side and check every rule by hand. A wrong answer only for large weights is INF or `int` (mistakes 2, 3).
+
+**Edge-case checklist for cut models:**
+
+- all weights negative (answer 0, empty set) and all positive (take everything);
+- one item, positive and negative;
+- a negative item that every other item needs (MUL: gem 1), exactly worth it and exactly not worth it (ties);
+- weights near the limit, so $P$ exceeds 32 bits;
+- rules with cycles; zero weights.
+
+The generator covers all of them except cycles, which divisibility cannot produce; `max-weight-closure.test.cpp` covers those.
+
+## Going Deeper
+
+The core above is one model (closure) proved and coded. This layer is the reference: the general two-choice model with
+pairwise penalties and its limits, vertex cuts, König's theorem through cuts, baseball elimination, choosing among $k$
+ordered options, and where the ideas come from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Two Choices With Pairwise Penalties
+
+Each item $i$ goes to side A ($S$) or side B ($T$). Putting $i$ in B costs $b_i$, in A costs $a_i$, and if $i$ and $j$ are on **different** sides you pay $p_{ij}$. Network: $s \to i$ with capacity $b_i$ (cut when $i \in T$), $i \to t$ with capacity $a_i$ (cut when $i \in S$), and $i \to j$ and $j \to i$ both with capacity $p_{ij}$ (one of them is cut when they differ). The minimum cut is the minimum total cost. This is **image segmentation**: pixels choose foreground or background, $a_i, b_i$ measure how well the colour fits, and $p_{ij}$ between neighbouring pixels makes the boundary short.
+
+A one-sided penalty "pay $p$ if $i \in S$ and $j \in T$" is the single edge $i \to j$; with $p = \infty$ it is the closure rule.
+
+**Pitfall:** a penalty for being on the **same** side ("pay if both are in A") cannot be put on one edge. The energies a cut can minimise exactly are the *submodular* ones (penalty for different sides $\ge$ penalty for equal sides). If the items form a bipartite graph, flip the meaning of the sides for one part: "both in A" becomes "different sides" (CF 1404E and König below use this).
+
+**Pitfall:** a negative cost: add the same constant to $a_i$ and $b_i$ (the choice does not change), then subtract it from the answer.
+
+### Vertex Cuts By Splitting
+
+"Delete vertices of cost $c_v$ so that $1$ and $n$ are disconnected": split every vertex into $v_\text{in} \to v_\text{out}$ with capacity $c_v$ (INF for the two ends), and turn each graph edge $u - v$ into $u_\text{out} \to v_\text{in}$ and $v_\text{out} \to u_\text{in}$ with capacity INF. A minimum cut then uses only vertex edges, and the cut vertices are those with $v_\text{in} \in S$, $v_\text{out} \in T$. This is AtCoder [ABC 239 G - Builder Takahashi](https://atcoder.jp/contests/abc239/tasks/abc239_g) ($N \le 100$, print the vertices too). Node splitting is also on [Maximum Flow](../flow/).
+
+**Edge cuts** need no splitting: CSES [Police Chase](https://cses.fi/problemset/task/1695) is a minimum cut with unit capacities, each street in both directions, and the answer edges are the original streets with one end on each side.
+
+### König: Minimum Vertex Cover From A Cut
+
+Bipartite graph, left part $L$, right part $R$. Network: $s \to x$ (1) for $x \in L$, $y \to t$ (1) for $y \in R$, and $x \to y$ (INF) for each edge. A cut never takes an INF edge, so for every edge $xy$, $x \in T$ or $y \in S$: the set $(L \cap T) \cup (R \cap S)$ covers every edge, and its size is the cut. Conversely any cover gives such a cut. So **minimum vertex cover = minimum cut = maximum matching** (König's theorem), and the cover is read from `min_cut_side` (tested in `max-weight-closure.test.cpp`). The complement is a maximum independent set, of size $|L| + |R| - $ matching. [Matching](../matching/) has the matching algorithms.
+
+**Pitfall:** with capacity 1 instead of INF on the middle edges the cut can cut a middle edge, which is not a vertex.
+
+### Baseball Elimination
+
+Team $x$ has $w_x$ wins and $r_x$ games left; $g_{ij}$ games remain between teams $i, j$. Can $x$ still finish with the most wins? Let $x$ win all its games: $W = w_x + r_x$. Every other team $i$ may win at most $W - w_i$ more (if negative, $x$ is out). Network: $s \to$ game node $(i, j)$ with capacity $g_{ij}$, game node $\to i$ and $\to j$ with INF, team $i \to t$ with capacity $W - w_i$. Team $x$ survives iff the maximum flow saturates all edges out of $s$. If not, the teams on the source side of a minimum cut are a certificate: together they must win more games than they can without passing $W$.
+
+### Choosing Among K Ordered Options
+
+Item $i$ takes a value $h_i \in \lbrace 0, \dots, k \rbrace$ with cost $f_i(h)$. Make a chain $s \to v_{i,1} \to v_{i,2} \to \dots \to v_{i,k} \to t$ where the edge after $v_{i,h}$ costs $f_i(h)$ (plus a constant to keep it non-negative), and reverse INF edges along the chain so that it is cut exactly once. A rule "$h_i \ge c \Rightarrow h_j \ge c'$" is an INF edge between the chains. Codeforces [1146G - Zoning Restrictions](https://codeforces.com/problemset/problem/1146/G) is this model.
+
+### Variant Chooser
+
+| Situation | Model |
+| --- | --- |
+| take items, gains and costs, "$i$ needs $j$" | maximum-weight closure (the template) |
+| two labels per item, penalty when neighbours differ | pairwise penalties ([segmentation](#two-choices-with-pairwise-penalties)) |
+| cheapest set of vertices whose removal disconnects $s$ and $t$ | vertex splitting ([vertex cuts](#vertex-cuts-by-splitting)) |
+| fewest edges whose removal disconnects $s$ and $t$ | unit capacities, read the cut (Police Chase) |
+| minimum vertex cover / maximum independent set, bipartite | König through the cut ([König](#könig-minimum-vertex-cover-from-a-cut)) |
+| "can this team still win?" | baseball elimination flow |
+| each item picks a level $0..k$ | a chain per item ([ordered options](#choosing-among-k-ordered-options)) |
+
+## Special Cases And Optimisations
+
+- **Rules forming a DAG of few levels, or a tree:** a DP may be simpler, but the cut is never wrong.
+- **Transitive rules:** you only need a generating set of rules; MUL could use only $i \to i/p$ for primes $p$ (fewer edges, same closures).
+- **Very many rules:** if "$i$ needs every $j$ in a range", connect through a segment-tree-shaped set of auxiliary vertices with INF edges instead of $O(n)$ edges per item.
+- **Several independent components** can be solved together in one network; nothing changes.
+- **Huge $P$:** INF $= P + 1$ needs $P \lt 9 \cdot 10^{18}$; otherwise use a separate "infinite" flag or `__int128`.
+
+## Connections And History
+
+- **Max-flow min-cut.** The model is only useful because a minimum cut is computable by a maximum flow (Ford and Fulkerson, 1956). [Maximum Flow](../flow/) has Dinic and the proof; [Global Min Cut](../global-min-cut/) drops $s$ and $t$; [Gomory–Hu](../gomory-hu/) stores all pairwise cuts.
+- **Matching and covers.** König's theorem (1931) is a special case of max-flow min-cut, as shown above; [Matching](../matching/) and the next page on chains and antichains (Dilworth) build on it.
+- **Closure.** The maximum-weight closure reduction is due to Picard (1976); the "project selection" form appears in Rhys (1970) and Balinski (1970) and in Kleinberg and Tardos, *Algorithm Design* (2005), §7.11 *Project Selection*.
+- **Baseball elimination** as a flow problem: Schwartz (1966, *SIAM Review*); also Kleinberg–Tardos §7.12 *Baseball Elimination*.
+- **Image segmentation** by minimum cut: Greig, Porteous and Seheult (1989); which energies are cut-representable: Kolmogorov and Zabih (2004); also Kleinberg–Tardos §7.10 *Image Segmentation*.
+- **Linear programming.** A minimum cut is the dual of a maximum flow; the closure model is a totally unimodular LP, which is why integral answers come out.
+
+## Check Yourself
+
+1. Items $w = [2, -3, 4]$, rules "1 needs 2" and "3 needs 2". What is the answer, and which edges are cut?
+
+<Hint title="Answer">
+$P = 6$. Keeping all gives $3$; keeping nothing 0; keeping 2 alone $-3$. Answer 3, so the min cut is $6 - 3 = 3$: the cost edge $2 \to t$ (3).
+</Hint>
+
+2. In the template, why `INF = positive + 1` and not `positive`?
+
+<Hint title="Answer">
+Claim 3 needs INF strictly larger than the capacity $P$ of the cut $S = \lbrace s \rbrace$. With INF $= P$ the answer value is still right (a cut through a rule edge costs at least $P$, never less than the empty choice), but a minimum cut may then contain a rule edge, and the reported set can break a rule. $P + 1$ removes that case; with INF $\lt P$ even the value can be wrong ([counterexample](#counterexample-inf-too-small)).
+</Hint>
+
+3. A student writes `d.add_edge(d_, i, INF)` for "gem $i$ needs divisor $d$". On the sample `-1000 100000`, what does the program print?
+
+<Hint title="Answer">
+The edge $1 \to 2$ forces "keep 1 ⇒ keep 2", the opposite rule. The cut $S = \lbrace s, 2 \rbrace$ costs 0, so it prints $100000$ instead of $99000$.
+</Hint>
+
+4. How do you print the gems to keep, and is that set unique?
+
+<Hint title="Answer">
+`min_cut_side(s)` after `max_flow`; the kept gems are $S \setminus \lbrace s \rbrace$. Not unique when there are ties (an item of weight 0, or a group worth exactly 0); the BFS from $s$ gives the smallest optimal set.
+</Hint>
+
+5. Model: $n$ students choose club A or B; student $i$ dislikes A with cost $a_i$ and B with cost $b_i$; friends $i, j$ pay $p_{ij}$ if they are split. Which edges?
+
+<Hint title="Answer">
+$s \to i$ capacity $b_i$, $i \to t$ capacity $a_i$ (source side = A), and $i \to j$, $j \to i$ capacity $p_{ij}$. Answer = minimum cut ([pairwise penalties](#two-choices-with-pairwise-penalties)).
+</Hint>
+
+6. Why can't "pay 5 if friends $i$ and $j$ are **both** in A" be modeled by an edge?
+
+<Hint title="Answer">
+An edge between $i$ and $j$ is cut only when they are on different sides; a penalty for equal sides is not submodular. It works only after flipping the meaning of one side for a bipartite set of items.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'ARC 085 E - MUL', url: 'https://atcoder.jp/contests/arc085/tasks/arc085_c', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Police Chase', url: 'https://cses.fi/problemset/task/1695', note: 'minimum edge cut with unit capacities, print the edges (Vertex Cuts By Splitting, edge cuts)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC 239 G - Builder Takahashi', url: 'https://atcoder.jp/contests/abc239/tasks/abc239_g', note: 'minimum vertex cut by splitting, print the vertices' },
+		{ judge: 'Codeforces', name: '1082G - Petya and Graph', url: 'https://codeforces.com/problemset/problem/1082/G', rating: 2400, note: 'closure: an edge (profit) needs both of its vertices (cost)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1473F - Strange Set', url: 'https://codeforces.com/problemset/problem/1473/F', rating: 2700, note: 'closure with many rules: keep only the necessary ones' },
+		{ judge: 'Codeforces', name: '1146G - Zoning Restrictions', url: 'https://codeforces.com/problemset/problem/1146/G', rating: 2700, note: 'a chain per item (Choosing Among k Ordered Options)' },
+		{ judge: 'Codeforces', name: '1404E - Bricks', url: 'https://codeforces.com/problemset/problem/1404/E', rating: 2800, note: 'maximum independent set in a bipartite conflict graph (König)' },
+	]}
+/>
+
+For *Petya and Graph*:
+
+<Hint n={1}>
+Every edge is an item with profit $w_e$; every vertex an item with cost $a_v$. Which rules?
+</Hint>
+
+<Hint n={2}>
+"Edge $e = uv$ needs $u$" and "needs $v$": two INF edges per graph edge. Answer $= \sum w_e - $ min cut ($n, m \le 1000$, about 2000 vertices).
+</Hint>
+
+For *Builder Takahashi*:
+
+<Hint n={1}>
+Costs are on vertices: split each vertex $v$ into $v_\text{in} \to v_\text{out}$ with capacity $c_v$.
+</Hint>
+
+<Hint n={2}>
+Graph edges become INF in both directions ($u_\text{out} \to v_\text{in}$, $v_\text{out} \to u_\text{in}$). The walls are the vertices with $v_\text{in}$ on the source side and $v_\text{out}$ on the sink side.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Min-cut modeling: contest checklist">
+
+**Key takeaways:**
+
+- A cut is a yes/no choice for every vertex at once; cut edges are what that choice costs.
+- Profit $w \gt 0$: $s \to i$ ($w$). Cost: $i \to t$ ($-w$). "$i$ needs $j$": $i \to j$ (INF). Answer $= P - \text{mincut}$.
+- INF must exceed every finite cut: $P + 1$.
+- The chosen set = reachable from $s$ in the residual graph after the max flow.
+
+**Recognition cues:** "choose a subset", prerequisites / dependencies, "if you take $x$ you must take $y$", profit minus cost; two labels per item with penalties for different neighbours; "remove the cheapest vertices / edges to disconnect"; bipartite vertex cover or independent set.
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 1; i <= n; ++i) {
+    if (w[i] > 0) d.add_edge(s, i, w[i]);
+    if (w[i] < 0) d.add_edge(i, t, -w[i]);
+}
+for (auto [i, j] : needs) d.add_edge(i, j, INF);  // INF = positive + 1
+long long best = positive - d.max_flow(s, t);
+```
+
+**Before submitting:**
+
+- rule direction: taking $i$ forces $j$ is $i \to j$;
+- INF $\gt P$, everything `long long`;
+- answer is $P - $ cut, not the cut;
+- set read after the flow, through residual edges.
+
+**Limits ↔ complexity:** a few thousand items and $10^5$ rules ↔ one Dinic, fast in practice; memory 32 bytes per edge.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The MUL statement; why surviving sets are exactly divisor-closed sets.
+2. (10 min) The three edge types and Claim 2 on the board ($\text{cut} = P - w(C)$).
+3. (10 min) The worked example: three augmenting paths, then the residual BFS.
+4. (10 min) INF: the two-item counterexample.
+5. (10 min) Guided exercise in the player, Check Yourself 1 and 3.
+
+**Homework:** MUL, Police Chase.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+1. (15 min) Pairwise penalties and segmentation; why "same side" penalties fail.
+2. (15 min) Vertex splitting (Builder Takahashi) and König through the cut.
+3. (15 min) Baseball elimination or the chain model.
+
+**Homework:** Builder Takahashi, Petya and Graph.
+
+**Board example:** $a = [-4, 3, -2, 5, 1, 1]$, $P = 10$, paths of 3, 1, 1, cut 5, keep $\lbrace 1, 2, 4, 5 \rbrace$.
+
+**Questions to ask:** "Which choice does the cut $S = \lbrace s \rbrace$ stand for, and what does it cost?" "Why must a rule edge never be cut?"
+
+**Typical mistakes:** Common Mistakes 1 (direction), 2 (INF), 6 (printing the cut), 4 (reading the set).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [AtCoder ARC 085 E - MUL](https://atcoder.jp/contests/arc085/tasks/arc085_c) (statement, limits, samples) and [ABC 239 G - Builder Takahashi](https://atcoder.jp/contests/abc239/tasks/abc239_g) (limits).
+- [CSES - Police Chase](https://cses.fi/problemset/task/1695) (limits).
+- J. Kleinberg, É. Tardos, *Algorithm Design*, Pearson (1st ed., 2005), §7.10 *Image Segmentation*, §7.11 *Project Selection*, §7.12 *Baseball Elimination* (section numbers from the publisher's table of contents).
+- J.-C. Picard, *Maximal closure of a graph and applications to combinatorial problems*, Management Science 22(11), 1268–1272 (1976), doi:10.1287/mnsc.22.11.1268; J. M. W. Rhys, *A selection problem of shared fixed costs and network flows*, and M. L. Balinski, *On a selection problem*, both Management Science 17(3) (1970).
+- [Wikipedia: Closure problem](https://en.wikipedia.org/wiki/Closure_problem) and [Kőnig's theorem (graph theory)](https://en.wikipedia.org/wiki/K%C5%91nig%27s_theorem_(graph_theory)).
+
+**Repo anchors:**
+
+- Template: [max-weight-closure.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/max-weight-closure.cpp) with its `.test.cpp`; the max-flow engine [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp)
+- [MUL note](../../../practice/ladders/graphs/min-cut-modeling/mul/), [Min-Cut Modeling ladder](../../../practice/ladders/graphs/min-cut-modeling/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Matching](../matching/) (König from the matching side), [Min-Cost Flow](../min-cost-flow/), [Flow With Lower Bounds](../flow-lower-bounds/).

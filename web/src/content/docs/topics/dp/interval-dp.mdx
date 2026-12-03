@@ -1,456 +1,718 @@
 ---
 title: "Interval DP"
-description: "Interval DP: solve problems on a contiguous subarray, substring or polygon chain by combining answers of smaller intervals over a split point."
+description: "Interval DP: solve a problem on a contiguous subarray, substring or polygon chain by combining the answers of shorter intervals over a split point or a removed end. dp[l][r], filled by increasing length, O(n^3) time and O(n^2) memory in the split-point form."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 90
 prerequisites:
   - topics/dp/foundations
   - topics/foundations/patterns/prefix-sums
 related:
   - topics/dp/knapsack-family
   - topics/dp/bitmask-dp
+  - topics/dp/knuth-optimization
+  - topics/dp/divide-and-conquer-dp
+  - topics/math/game-theory
+  - topics/foundations/recursion-backtracking
+templates:
+  - templates/dp/interval-dp.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). New motivating problem AtCoder EDPC N Slimes (merge adjacent piles, cost = sum), solved in full with a new solution and kit; Removal Game (the old anchor) is solved in full in Variants with its kit. Nothing removed (checklist in the report): intro and the three transition shapes -> intro, Key idea and Variants; old At A Glance -> At A Glance; Problem Model And Notation (the four meanings of dp[l][r], 'what exactly does dp[l][r] mean?') -> Notation and Why It Works; the brute force and the three shifts (state = remaining interval, every first move gives shorter intervals, precomputed helpers) -> From Brute Force To The Idea; invariants 1-5 -> Why It Works (Lemma 1, 2) and Variants (score difference, prefix sums); old Variant Chooser -> Variant Chooser + Do not use when; worked examples (Removal Game recurrence, the three first splits of [0, 3] now [1, 4], prefix-sum costs) -> Worked Example and Variants; both pseudocode skeletons -> Implementation and Variants; implementation notes -> Common Mistakes, Special Cases (empty intervals, base cases); practice archetypes -> Use when and the ladder; all references kept. Added: How Far It Scales with memory ((n + 1)^2 x 8 bytes: 1.3 MB at n = 400, 200 MB at n = 5000; Removal Game one row), measured times, proofs (merge tree lemma, length order induction, score difference minimax), counterexample 'merge the cheapest pair first' (3 3 2 4: 25 vs 24) with a merge-tree figure, variants with proofs and pitfalls (ends / games, matrix chain, shared-endpoint polygon triangulation, palindromes and empty intervals, match-the-left-end deletion (Clear the String), extra dimension, circular, reconstruction, Knuth and Garsia-Wachs). Figure plan: overview yes (dp-table: dp[1][4] reads its row and column), step figures 6 (dp-table engine on merge_cost), visualizer yes (IntervalDpViz, dp-table engine, runs merge_cost's lines, opens on 3 3 2 4), counterexample figure yes (two merge trees); every number asserted in viz/interval-dp/interval-dp.test.ts. Kit: slimes (9 edge cases, 4 max shapes, brute = every order of adjacent merges), removalgame (9 edge cases, 4 max shapes, brute = plain minimax); template interval-dp.test.cpp (every interval vs brute force, opt tree re-evaluated). Injected bugs: row-major loop in slimes caught by the sample (100 vs 190) and edge 3; reading d[r] for both options in removalgame caught by edge 3 (the sample). Index convention pass 2026-12-02: a[1..n] (a[0] unused), S[0] = 0, sum(l, r) = S[r] - S[l-1], closed intervals [l, r] with 1 <= l <= r <= n, as the common references (VNOI Wiki, USACO Guide) write it; removalgame.cpp rewritten 1-based (one row d[1..n]). VNOJ has no interval-DP problem in data/vnoj-index.json; the ladder lists the VNOJ mirror atcoder_dp_l (EDPC L Deque), statement confirmed on VNOJ 2026-12-02 (N <= 3000, a_i <= 10^9, TL 2 s, ML 1 GB). History dates (Godbole 1973, Knuth 1971, Yao 1980, Hu-Tucker 1971, Garsia-Wachs 1977, Hu-Shing 1982/1984, NOI 1995 circular Stone Merging = Luogu P1880): citations checked 2026-12-02 (Crossref, Luogu; CLRS chapter given for the 3rd edition)."
 ---
 
-Interval DP is the right model when the subproblem is literally:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import IntervalDpViz from '~/components/viz/interval-dp/IntervalDpViz.svelte';
+import { messages, legend } from '~/components/viz/interval-dp/interval-dp';
+import { steps, stepIndex, overview, overviewLegend, counterTrees } from '~/components/viz/interval-dp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- solve this subarray
-- solve this substring
-- solve this polygon chain
-- solve this contiguous segment after choosing a split
+export const S = steps();
+export const F = stepIndex(S);
+export const OV = overview('en');
+export const CT = counterTrees('en');
 
-The keyword is not "DP" by itself.
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-The keyword is:
-
-- **contiguous interval**
-
-Once the problem truly decomposes into smaller intervals, the whole solution becomes about:
-
-- defining `dp[l][r]` correctly
-- processing intervals in dependency-safe order
-- deciding whether the transition is:
-  - split by `k`
-  - remove one end
-  - merge two neighboring solved pieces
+Interval DP solves a problem on a **contiguous** piece of the input (a subarray, a substring, a chain of polygon vertices)
+by combining answers of **shorter** contiguous pieces. The keyword is not "DP" but *contiguous interval*: once every
+choice leaves intervals behind, the whole history is two numbers `l` and `r`, the state is `dp[l][r]`, and the table is
+filled from short intervals to long ones.
 
 ## At A Glance
 
-- **Use when:** every state is a contiguous interval and each transition depends only on smaller nested intervals
-- **Core worldview:** solve small intervals first, then build larger intervals from them
-- **Main tools:** `dp[l][r]`, length-order iteration, split-point transitions, score-difference modeling, interval helper arrays such as prefix sums
-- **Typical complexity:** often `O(n^3)` baseline, sometimes `O(n^2)` with simpler transitions or later optimizations
-- **Main trap:** using interval DP when the problem is not truly contiguous, or writing the right recurrence but filling states in the wrong order
+- **Use when:** every subproblem is a contiguous interval of one line of objects, and each choice (a first split, a removed end, a merge of two neighbouring solved pieces) leaves only shorter intervals. Statement phrases: "merge adjacent piles / slimes / files, the cost is the total", "parenthesize / multiply the chain in the best order", "two players take from either end of the row", "delete a block, the neighbours join", "the substring `s[l..r]` can be reduced / is a palindrome / can be cleared", "triangulate the convex polygon"; limits of about $n \le 500$ for the `O(n³)` form and $n \le 5000$ for the `O(n²)` forms.
+- **Do not use when:**
+  - the chosen elements need not be contiguous (any subset, any order): that is a subset state, use [Bitmask DP](../bitmask-dp/) for small `n` or the [Knapsack Family](../knapsack-family/) when only a total matters;
+  - the order of the chosen elements matters more than their adjacency (a permutation, a path through cities): bitmask DP over "which are used";
+  - the structure is a tree, not a line: [Tree DP](../tree-dp/) (a merge tree is the *output* of interval DP, not its input);
+  - a two-player game splits into independent games that do not share an interval: Sprague–Grundy ([Game Theory](../../math/game-theory/));
+  - the split-point form is too slow ($n$ in the thousands) and the cost satisfies the quadrangle inequality: keep the recurrence, but run [Knuth Optimization](../knuth-optimization/) (`O(n²)`).
+- **Key idea:** `dp[l][r]` = the answer for `a[l..r]` alone. The last decision on `[l, r]` (the last merge, the first move, the first split) cuts it into strictly shorter intervals, so `dp[l][r]` is the best over all such decisions of the shorter answers plus a cost that depends only on the interval. Fill by **increasing length**, so everything read is final. Three transition shapes: **split** at `k` into `[l, k]` and `[k+1, r]`; **remove an end**, leaving `[l+1, r]` or `[l, r-1]`; **match the left end** with a partner `k` inside.
+- **Complexity:** split form `O(n³)` time ($(n^3 - n)/6$ split candidates) and `O(n²)` memory, an $(n+1)^2$ table of 8-byte values: 1.3 MB at $n = 400$; remove-an-end form `O(n²)` time, `O(n)` memory with one row ([numbers](#how-far-it-scales)).
+- **Template:** [interval-dp.cpp](#the-template): `merge_cost(a)` returns `dp` and the best split `opt`, `parenthesize` prints the optimal order. **Convention:** `a[1..n]` (`a[0]` unused), prefix sums `S[0] = 0`, `sum(l, r) = S[r] − S[l−1]`, closed intervals `[l, r]` with `1 ≤ l ≤ r ≤ n`, split `l ≤ k < r`.
+- **Main trap:** filling `dp[l][r]` before the shorter intervals it reads (row by row with `l` increasing), and an inexact state meaning ("the best around this segment") that makes base cases and signs guesswork ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. say in one sentence what `dp[l][r]` means and derive the recurrence from "the last merge" or "the first move";
+  2. fill the table in a safe order and prove it reads only finished cells;
+  3. solve split-point problems (Slimes, matrix chain) in `O(n³)` and reconstruct the optimal order;
+  4. (Going Deeper) handle take-from-the-ends games with a score difference, palindromes with empty intervals, deletions that match the left end, circular arrays and the `O(n²)` speed-ups.
 
-## Prerequisites
+## Before You Start
 
-- [DP Foundations](../foundations/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
+- **DP thinking** ([DP Foundations](../foundations/)): a state with an exact meaning, a recurrence over smaller states, an order in which they are computed, a base case.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): `S[0] = 0`, `S[i] = S[i−1] + a[i]`, so `sum(l, r) = S[r] − S[l−1]` in `O(1)`.
+- **2D vectors** ([C++ For Contests](../../foundations/cpp-language/)): `vector<vector<long long>> dp(n + 1, vector<long long>(n + 1))` and `long long` for sums above $2^{31}$.
 
-Helpful neighboring topics:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- [Knapsack Family](../knapsack-family/)
-- [Bitmask DP](../bitmask-dp/)
+1. With `a = [3, 3, 2, 4]` (1-based), what are `S` and `sum(2, 4)`?
+2. A recurrence reads `f(i − 1)` and `f(i − 2)`. In which order must `f` be computed, and why?
+3. How many intervals `[l, r]` with `1 ≤ l ≤ r ≤ n` are there, and how many of them have length `len`?
 
-## Problem Model And Notation
+<Hint title="Answers">
+1. `S = [0, 3, 6, 8, 12]`, `sum(2, 4) = S[4] − S[1] = 12 − 3 = 9` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+2. Increasing `i`: every value read must already be final ([DP Foundations](../foundations/)). Interval DP needs the same, with "shorter interval" in place of "smaller `i`".
+3. $n(n+1)/2$ in total; $n - len + 1$ of length `len` (the start `l` runs from `1` to `n − len + 1`).
+</Hint>
 
-Let the objects live on a line:
+**Key terms**
+
+- **interval** `[l, r]`: the contiguous elements `a[l], …, a[r]`, both ends included; its **length** is `r − l + 1`.
+- **interval state** `dp[l][r]`: the answer for the elements `a[l..r]` alone, as if the rest did not exist.
+- **split point** `k`: a position `l ≤ k < r` that cuts `[l, r]` into `[l, k]` and `[k+1, r]`.
+- **length order**: computing all intervals of length 2, then 3, …, then `n`, so every shorter interval is final when it is read.
+- **merge tree**: the binary tree of an order of merges; leaves are the elements, every inner node is one merge of two adjacent blocks.
+- **score difference** (Going Deeper): in a two-player game, (mover's total) − (other player's total) with best play.
+- **empty interval** (Going Deeper): `l > r`, a real state in recurrences that remove both ends (palindromes), usually worth `0`.
+
+## Motivating Problem: Slimes
+
+> There are `n` slimes in a row with sizes $a_1, \dots, a_n$. Repeatedly choose two **adjacent** slimes and merge them into one whose size is the sum; the merge costs that sum. Find the minimum total cost to end with one slime.
+> Limits: $2 \le n \le 400$, $1 \le a_i \le 10^9$.
+
+This is AtCoder Educational DP Contest [N - Slimes](https://atcoder.jp/contests/dp/tasks/dp_n) (time limit 2 s).
+
+**Input:** `n`, then $a_1 \dots a_n$. **Output:** the minimum total cost.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`10 20 30 40` | `190` |
+| `6`<br />`7 6 8 6 1 1` | `68` |
+
+By hand on the first sample: merge `10 + 20 = 30` (cost 30), then `30 + 30 = 60` (cost 60), then `60 + 40 = 100` (cost 100): total `190`, and no other order is cheaper. Merging `30 + 40` first costs `70 + 30 + 100 = 200`. The order matters, and adjacent-only merging is what makes it an interval problem.
+
+## From Brute Force To The Idea
+
+### Notation
+
+`a[1..n]` (1-based, `a[0]` unused), prefix sums `S[0] = 0`, `S[i] = S[i−1] + a[i]`, `sum(l, r) = S[r] − S[l−1]`. The state, written as one exact sentence:
+
+> **`dp[l][r]` = the minimum cost to merge `a[l], …, a[r]` into one slime.**
+
+That sentence decides everything else: the base case (one slime costs nothing, `dp[i][i] = 0`), the answer (`dp[1][n]`), and the sign of each term. "The best around this segment" decides nothing. Other problems give the same table other meanings: the maximum score difference on `[l, r]`, whether `s[l..r]` can be erased, the best partition of `[l, r]`; the question is always *what exactly does `dp[l][r]` mean?*
+
+### Brute Force
+
+Try every order: at each step pick one of the adjacent pairs and recurse. With `m` slimes there are `m − 1` choices, so this explores $(n-1)!$ sequences. Many sequences give the same **merge tree** (merging the left pair and then the right pair, or the other way round), and the cost depends only on the tree: the number of different merge trees of `n` leaves is the Catalan number $C_{n-1}$, still about $1.8 \cdot 10^9$ at `n = 20`. The waste is plain: the same block `a[l..r]` is merged optimally over and over inside different global orders.
+
+### The Observation: The Last Merge Splits The Row
+
+Look at the **last** merge of `[l, r]`. It joins two slimes; each of them was built from a contiguous block, so the last merge joins `[l, k]` and `[k+1, r]` for some `k` with `l ≤ k < r`. It costs `sum(l, r)` whatever `k` is, and the two blocks were built independently of each other. So
 
 $$
-a_0, a_1, \dots, a_{n-1}.
+\mathrm{dp}[l][r] = \min_{l \le k < r} \bigl( \mathrm{dp}[l][k] + \mathrm{dp}[k+1][r] \bigr)
 $$
 
-The canonical state is:
-
 $$
-\mathrm{dp}[l][r] = \text{answer for interval } [l, r].
+\qquad + \mathrm{sum}(l, r), \qquad \mathrm{dp}[i][i] = 0.
 $$
 
-Depending on the problem, the state may mean:
+All the history of how the rest of the row was merged is compressed into `l` and `r`: once the block is fixed, the choices inside it do not care how it was reached. Every term on the right is a **shorter** interval, so filling by increasing length makes them ready, and the prefix sums keep the interval cost out of the inner loop.
 
-- minimum merge cost on `[l, r]`
-- maximum score difference on `[l, r]`
-- whether substring `[l, r]` is feasible
-- best partition of `[l, r]`
+<DpTableFigure state={OV.state} legend={overviewLegend('en')} lang="en" caption={OV.caption} />
 
-The most important design question is:
+What to notice: row `l` is "intervals starting at `l`", column `r` is "intervals ending at `r`". The cell `dp[1][4]` pairs the cells **to its left** in its row (`dp[1][k]`) with the cells **below it** in its column (`dp[k+1][4]`), one pair per split `k`. Only the upper triangle `l ≤ r` is used, and each diagonal is one length.
+
+### How Far It Scales
+
+- **Time:** for each length `len` there are `n − len + 1` intervals with `len − 1` splits each; the total is $\sum_{len} (n - len + 1)(len - 1) = (n^3 - n)/6$ split candidates, each `O(1)` with prefix sums. At $n = 400$: 10 666 600.
+- **Memory:** one $(n+1) \times (n+1)$ table of `long long` is $8(n+1)^2$ bytes: 1 286 408 bytes (1.3 MB) at $n = 400$, and the `int` table `opt` for the reconstruction adds half of that. At $n = 5000$ the `long long` table alone is 200 080 008 bytes, close to a 256 MB limit; that is why the `O(n²)`-time forms below keep one row. No recursion in the bottom-up form; a memoised recursion goes at most `n` calls deep.
+- **Values:** the cost of a merge tree is $\sum_i a_i \cdot \mathrm{depth}(i)$, at most $\mathrm{sum} \cdot (n-1) \le 4 \cdot 10^{11} \cdot 399 \approx 1.6 \cdot 10^{14}$: `long long`, never `int` (three slimes of $10^9$ already cost $5 \cdot 10^9$).
+
+At roughly $10^8$ simple operations per second (measured: the solution takes about 0.2 s at $n = 1000$ and 3.5 s at $n = 2000$, where the column reads `dp[k+1][r]` miss the cache):
+
+| `n` | brute: trees $C_{n-1}$ | DP: splits $(n^3-n)/6$ | DP in 1 s? | `dp` bytes |
+| --- | --- | --- | --- | --- |
+| 10 | 4 862 (yes) | 165 | yes | 968 |
+| 20 | 1 767 263 190 (no) | 1 330 | yes | 3 528 |
+| 400 | – | 10 666 600 | yes | 1 286 408 |
+| 1000 | – | 166 666 500 | yes | 8 016 008 |
+| 2000 | – | 1 333 333 000 | no | 32 032 008 |
+| 5000 | – | 20 833 332 500 | no | 200 080 008 |
+
+Beyond about $n = 1000$ the split form needs [Knuth Optimization](#knuth-and-faster) (`O(n²)` for this cost).
+
+## Worked Example, Step By Step
+
+`a = [3, 3, 2, 4]`, `S = [0, 3, 6, 8, 12]`. The diagonal `dp[i][i] = 0` is the base case; the figures show the table after key steps of `merge_cost`.
+
+<DpTableFigure steps={S} at={F.len2} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: a length-2 interval has one split, so `dp[l][l+1] = a[l] + a[l+1]`: `dp[1][2] = 6`, `dp[2][3] = 5`, `dp[3][4] = 6`. The whole second diagonal is done before any length-3 cell is touched.
+
+<DpTableFigure steps={S} at={F.set13} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `dp[1][3]` tried `k = 1` (`0 + 5 + 8 = 13`) and `k = 2` (`6 + 0 + 8 = 14`) and kept `13` with `opt = 1`. Then `dp[2][4]` gets `min(0 + 6 + 9, 5 + 0 + 9) = 14` with `opt = 3`.
+
+<DpTableFigure steps={S} at={F.k1} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: the first split of `[1, 4]`, `k = 1`, reads `dp[1][1]` (left in row 1) and `dp[2][4]` (below in column 4): `0 + 14 + 12 = 26`. Being the first candidate, it becomes the best so far.
+
+<DpTableFigure steps={S} at={F.k2} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `k = 2` reads `dp[1][2] = 6` and `dp[3][4] = 6`: `6 + 6 + 12 = 24 < 26`, the new best.
+
+<DpTableFigure steps={S} at={F.k3} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `k = 3` gives `13 + 0 + 12 = 25`, not better (red arrows). This `25` is exactly what the "merge the cheapest pair first" greedy pays ([counterexample](#counterexample-merge-the-cheapest-pair-first)).
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={legend('en')} />
+
+What to notice: `dp[1][4] = 24`. Following `opt` from `[1, 4]` (split `2`) to `[1, 2]` and `[3, 4]` gives the merge order `((3 3) (2 4))`: two merges of `6`, then `12`. The table took 10 split candidates, $(4^3 - 4)/6$.
+
+## Guided Exercise
+
+The visualizer runs `merge_cost` of the template line by line and opens on the worked example. Predict before each step.
+
+1. Step to `dp[2][4]`. Which two cells does `k = 2` read, and which does `k = 3` read? Which wins?
+2. Type `1 2 3 4 5` and press Apply. Predict `dp[1][5]` before stepping to the end. (Hint: merging from the left is a natural guess; is it optimal?)
+3. Type `5 1 1 5`. Which split does `dp[1][4]` choose, and what is the optimal order?
+4. On any input, count the steps of kind "try a split" and compare with $(n^3 - n)/6$.
+
+<IntervalDpViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`k = 2` reads `dp[2][2] = 0` and `dp[3][4] = 6`: `0 + 6 + 9 = 15`. `k = 3` reads `dp[2][3] = 5` and `dp[4][4] = 0`: `5 + 0 + 9 = 14`, the winner (`opt[2][4] = 3`).
+</Hint>
+
+<Hint title="Check 2">
+`dp[1][5] = 33`, order `(((1 2) 3) (4 5))`: `3 + 6 + 9 + 15 = 33`. Merging from the left all the way costs `3 + 6 + 10 + 15 = 34`, one more.
+</Hint>
+
+<Hint title="Check 3">
+`dp[1][4] = 21`: the splits give `21` (`k = 1`), `24` (`k = 2`) and `21` (`k = 3`). The template keeps the **smallest** `k` on a tie, so `opt = 1` and the order is `(5 ((1 1) 5))`: merge the two `1`s first (`2`), then `2 + 5 = 7`, then `12`. The symmetric `((5 (1 1)) 5)` costs the same; any optimal order is fine for the cost.
+</Hint>
+
+<Hint title="Check 4">
+For `n = 4` there are `10` tries (3 + 4 + 3 by length 2, 3, 4), for `n = 5` there are `20`: $(5^3 - 5)/6 = 20$.
+</Hint>
+
+## Why It Works
+
+### Lemma 1: Every Merge Order Is A Merge Tree With A Root Split
+
+> For any order of adjacent merges of `a[l..r]` (`l < r`), there is a `k` with `l ≤ k < r` such that the last merge joins the slime made of `a[l..k]` with the slime made of `a[k+1..r]`, and the cost of the order is (cost of the merges inside `[l, k]`) + (cost inside `[k+1, r]`) + `sum(l, r)`.
+
+Proof. Every slime at every moment is made of a contiguous block (a merge of two adjacent contiguous blocks is contiguous). Just before the last merge there are exactly two slimes, adjacent, covering `[l, r]`: blocks `[l, k]` and `[k+1, r]`. Every earlier merge happened inside one of the two blocks (a merge across the border would have produced a slime containing both `a[k]` and `a[k+1]`). So the merges split into those inside `[l, k]`, those inside `[k+1, r]`, and the last one, which costs the total size `sum(l, r)`. ∎
+
+**Correctness of the recurrence.** By induction on the length. Length 1: no merge, `dp[i][i] = 0`. For `[l, r]`:
+(≥) an optimal order has some root split `k` (Lemma 1); its merges inside `[l, k]` form an order for that block, so they cost at least `dp[l][k]`, likewise `dp[k+1][r]`; hence the optimum is at least the minimum of the recurrence.
+(≤) for each `k`, doing an optimal order of `[l, k]`, then one of `[k+1, r]`, then the last merge is a valid order of cost `dp[l][k] + dp[k+1][r] + sum(l, r)`. ∎
+
+### Lemma 2: Length Order Reads Only Finished Cells
+
+> When `dp[l][r]` is computed in length order, every cell it reads is final.
+
+Proof. It reads `dp[l][k]` (length `k − l + 1 ≤ r − l`) and `dp[k+1][r]` (length `r − k ≤ r − l`), both shorter than `r − l + 1`; all shorter intervals were completed in earlier rounds of the outer `len` loop, and a cell is never written after its own round. ∎
+
+Any order that finishes every sub-interval before the interval works: "`l` from `n` down to `1`, `r` from `l + 1` up to `n`" also does (row `l` reads its own row further left and rows below it), and the [Removal Game solution](#remove-an-end-score-difference-games) uses it. This is the interval form of the rule "compute states in a topological order of their dependencies".
+
+**Cost as depths.** Each `a[i]` is paid once by every merge above it in the tree, so the cost of a tree is $\sum_i a_i \cdot \mathrm{depth}(i)$. In the worked example: optimal depths `2, 2, 2, 2` give `12 · 2 = 24`.
+
+### Counterexample: Merge The Cheapest Pair First
+
+The proof needs **every** split to be tried. The tempting shortcut is a greedy: always merge the adjacent pair with the smallest sum (it is optimal when any two slimes may be merged, the Huffman setting). On `a = [3, 3, 2, 4]` the pair sums are `6, 5, 6`, so it merges `3 + 2` first:
+
+<div class="cpv-row">
+<TreeView nodes={CT.optimal} title="interval DP" caption={CT.optCaption} />
+<TreeView nodes={CT.greedy} title="greedy" caption={CT.greedyCaption} />
+</div>
+
+<Legend lang="en" items={[{ mark: 'done', label: 'merges of the optimal tree' }, { mark: 'bad', label: 'the greedy first merge' }]} />
+
+What to notice: the greedy's first merge (`5`, red) puts the two middle slimes at depth 3, and the depths `2, 3, 3, 1` cost `6 + 9 + 6 + 4 = 25`. The DP's root split `k = 2` keeps every slime at depth 2: `24`. A locally cheapest merge is not part of every optimal tree, because adjacency restricts what can follow it.
+
+## Implementation
+
+### Pseudocode
 
 ```text
-What exactly does dp[l][r] mean?
+merge_cost(a[1..n]):
+    S[0] = 0; S[i] = S[i-1] + a[i]
+    dp[i][i] = 0 for every i
+    for len = 2 .. n:                        # shorter intervals first
+        for l = 1 .. n - len + 1:
+            r = l + len - 1
+            dp[l][r] = +infinity
+            for k = l .. r - 1:              # the root split
+                cand = dp[l][k] + dp[k+1][r] + S[r] - S[l-1]
+                if cand < dp[l][r]: dp[l][r] = cand; opt[l][r] = k
+    return dp[1][n]
 ```
 
-If that sentence is vague, the recurrence will be vague too.
+The same skeleton serves every split-point problem: only the cost term changes (`p[l−1]·p[k]·p[r]` for a [matrix chain](#matrix-chain-and-other-split-costs)), and `min` may become `max`.
 
-## From Brute Force To The Right Idea
+### The Template
 
-### Brute Force: Enumerate All Parenthesizations Or All Play Sequences
+The exact file from `templates/`, checked by `interval-dp.test.cpp` against a brute force that tries every order of adjacent merges, on every interval of 3000 random arrays (`n ≤ 7`), and by re-evaluating the cost of the tree that `opt` describes.
 
-Many interval problems look exponential at first:
+<CodeFromFile path="templates/dp/interval-dp.cpp" mark="33-45,49-53" />
 
-- every split point is possible
-- every order of merges seems possible
-- every game move sequence seems different
+- **Lines 29–31:** prefix sums and a table of zeros, so the diagonal `dp[i][i] = 0` is already set.
+- **Lines 33–35:** the length loop outside, the start `l` inside, `r` derived from both ([Lemma 2](#lemma-2-length-order-reads-only-finished-cells)).
+- **Lines 36–43:** `LLONG_MAX` is only compared, never added: every `cand` is built from finished cells. `<` keeps the smallest best `k`.
+- **Lines 49–53:** `parenthesize` walks `opt` from `[1, n]`, the [reconstruction](#reconstruction-and-the-merge-tree).
 
-That is because the same smaller intervals appear again and again inside different global choices.
+### Full Solution Of The Motivating Problem
 
-### The First Shift: The State Is The Remaining Interval
+The solution keeps only the cost (no `opt`) and reads `a[1..n]` directly.
 
-In interval DP, all that history is compressed into:
+<CodeFromFile path="solutions/dp/interval-dp/slimes.cpp" mark="25-35" />
 
-- left boundary `l`
-- right boundary `r`
+- **Lines 25–34** are the template's loops with `min` in one line. On the first sample the table ends with `dp[1][4] = 190`.
+- Memory: one `401 × 401` table of `long long`, 1.3 MB ([How Far It Scales](#how-far-it-scales)); about 10.7 million split candidates.
+- `long long` everywhere: the third AtCoder sample (`3` slimes of $10^9$) prints `5000000000`.
 
-because once the interval is fixed, the future choices inside it no longer care how that interval was reached.
+## Common Mistakes
 
-### The Second Shift: Every Legal First Move Produces Smaller Intervals
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
 
-A split point `k` creates:
+**1. Filling row by row with `l` increasing.**
 
-- `[l, k]`
-- `[k+1, r]`
-
-Removing one end creates:
-
-- `[l+1, r]`
-- or `[l, r-1]`
-
-So the recursive structure is always:
-
-- one interval depends on strictly smaller intervals
-
-That is why length order works.
-
-### The Third Shift: Auxiliary Precomputation Often Simplifies The Transition
-
-Many interval transitions need:
-
-- sum of `[l, r]`
-- weight of a segment
-- whether boundaries match
-
-Those helpers are often static and should be precomputed once:
-
-- prefix sums
-- match tables
-- coordinate costs
-
-The interval DP should then focus only on the true combinatorial choice.
-
-## Core Invariants And Why They Work
-
-## 1. Interval Meaning Must Be Exact
-
-The central invariant is:
-
-```text
-dp[l][r] has one precise semantic meaning for every valid interval.
+```cpp
+for (int l = 1; l <= n; ++l)                     // WRONG: dp[k+1][r] (a lower row) is still 0
+    for (int r = l + 1; r <= n; ++r) { ... }
 ```
 
-Typical bad start:
+Test: the first sample prints `100` instead of `190`; `3 3 2 4` prints `12` instead of `24`. Fix: loop by length, or `l` from `n` **down** to `1` ([Lemma 2](#lemma-2-length-order-reads-only-finished-cells)).
 
-- "`dp[l][r]` is kind of the best answer around this segment"
+**2. A vague state, so the base case and the answer are guessed.** "`dp[l][r]` is the cost around `[l, r]`" leaves open whether the last merge is included, whether `dp[i][i]` is `a[i]` or `0`, and whether the answer is `dp[1][n]` or `dp[1][n] + sum`. Test: with `dp[i][i] = a[i]` the first sample prints `290` (each `a[i]` counted once more). Fix: write the one-sentence meaning first, then derive the base case from it.
 
-Typical good start:
+**3. The interval cost written `S[r] − S[l]`.**
 
-- "`dp[l][r]` is the maximum score difference the current player can force on subarray [l, r]`"
-
-That exact wording determines:
-
-- base cases
-- transition signs
-- final extraction formula
-
-## 2. Length Order Guarantees Dependencies Are Ready
-
-If every transition uses only smaller intervals, then processing by increasing interval length is correct.
-
-For example:
-
-- length `1` intervals are base cases
-- length `2` intervals depend on length `1`
-- length `3` intervals depend on lengths `1` and `2`
-
-and so on.
-
-This is the interval analogue of topological order for states.
-
-## 3. Split-Point Recurrences Cover All Decompositions
-
-A very common recurrence shape is:
-
-$$
-\mathrm{dp}[l][r] =
-\min_{l \le k < r}
-\bigl(
-\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r] + \mathrm{extraCost}(l, k, r)
-\bigr).
-$$
-
-Why is this correct?
-
-Because any full decomposition of `[l, r]` has a first split point `k`. Once that split is chosen, the left and right parts are independent subproblems of the same type.
-
-So:
-
-- if you try all legal `k`
-- and each branch combines optimal smaller answers
-
-then every legal decomposition is represented.
-
-## 4. Game Interval DP Often Works Better With Score Difference
-
-For two-player interval games, absolute scores can make the recurrence messy.
-
-The cleaner state is often:
-
-$$
-\mathrm{dp}[l][r] = \text{best score difference current player can force on } [l, r].
-$$
-
-Then if the current player takes `a[l]`, the opponent faces `[l+1, r]` and the net advantage becomes:
-
-$$
-a[l] - \mathrm{dp}[l+1][r].
-$$
-
-This is exactly the modeling trick behind:
-
-- [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
-
-## 5. Prefix Sums Often Remove A Hidden Inner Loop
-
-If each transition needs the sum of `[l, r]`, recomputing that sum inside the DP creates unnecessary work.
-
-Use prefix sums so interval costs become:
-
-$$
-\mathrm{sum}(l, r) = \mathrm{pref}[r+1] - \mathrm{pref}[l].
-$$
-
-That keeps the DP focused on the real combinatorial split.
-
-## Variant Chooser
-
-### Use Split-Point Interval DP When
-
-- the interval is partitioned into two smaller intervals
-- a split point `k` is the main choice
-
-Canonical examples:
-
-- matrix chain multiplication
-- optimal merge/partition costs
-- polygon triangulation style recurrences
-
-### Use Remove-From-Ends Interval DP When
-
-- each move removes the left or right endpoint
-- the remaining problem is still a contiguous interval
-
-Canonical examples:
-
-- optimal play games
-- take-from-ends scoring problems
-
-### Use Merge-On-Interval DP When
-
-- neighboring pieces are merged with some interval-dependent cost
-
-### Do Not Use Interval DP When
-
-- the structure is not contiguous
-- the state is really "subset" rather than interval
-- the order of chosen elements matters more than adjacency
-
-Then you may need:
-
-- [Bitmask DP](../bitmask-dp/)
-- [Knapsack Family](../knapsack-family/)
-
-## Worked Examples
-
-### Example 1: Removal Game
-
-This is the repo's main interval-game anchor:
-
-- [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
-
-Define:
-
-$$
-\mathrm{dp}[l][r] = \text{best score difference current player can force on } [l, r].
-$$
-
-Then:
-
-$$
-\mathrm{dp}[l][r]
-=
-\max(a[l] - \mathrm{dp}[l+1][r],\ a[r] - \mathrm{dp}[l][r-1]).
-$$
-
-This is a perfect example of:
-
-- state meaning first
-- recurrence second
-
-### Example 2: Matrix-Chain Style Split
-
-Suppose you must choose the first split point `k`.
-
-Then the answer on `[l, r]` is:
-
-- optimal left interval
-- plus optimal right interval
-- plus cost caused by joining those two solved parts
-
-That is the archetypal `O(n^3)` interval DP.
-
-Here is the smallest concrete trace worth internalizing.
-
-Suppose the interval is:
-
-```text
-[0, 3]
+```cpp
+cand = dp[l][k] + dp[k + 1][r] + (S[r] - S[l]);  // WRONG: drops a[l]
 ```
 
-and the recurrence is:
+Test: `3 3 2 4` prints `16` instead of `24`; the first sample `150` instead of `190`. Fix: with `S[0] = 0` and `a[1..n]`, `sum(l, r) = S[r] − S[l−1]`.
+
+**4. The split range `k` from `l + 1`, or up to `r`.** Starting at `l + 1` leaves every length-2 interval with no candidate: it stays `LLONG_MAX`, and the next length adds to it (signed overflow; the sanitizer stops the test on `3 3 2 4`). Going up to `k = r` reads `dp[r+1][r]`, outside the table when `r = n`. Fix: `l ≤ k < r`, exactly the splits into two non-empty parts.
+
+**5. `int` for the table or the sums.** Test: `3` slimes of $10^9$: `5000000000` does not fit in `int`. Fix: `long long` ([How Far It Scales](#how-far-it-scales)).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to interval DP.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Slimes (motivating) | every order of adjacent merges, exponential, `n ≤ 8` | 9 |
+| [Removal Game](#remove-an-end-score-difference-games) | plain minimax on the first player's total (no score difference), `O(2^n)`, `n ≤ 12` | 9 |
+
+<CodeFromFile path="solutions/dp/interval-dp/slimes.gen.cpp" mark="7-13" />
+
+Small inputs have `n = 2..8` with values up to `20`, or up to `3` so that several splits tie. Max inputs have `n = 400` in four shapes: all $10^9$ (the largest answer, 3 488 000 000 000), random, increasing `1..400`, and ones with one huge value.
+
+<CodeFromFile path="solutions/dp/interval-dp/slimes.brute.cpp" />
+
+The brute force simulates the merges and never builds a table, so it shares no code (and no loop-order bug) with the solution.
+
+Run it: `bash ../../../scripts/stress.sh slimes 500` in `solutions/dp/interval-dp` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/interval-dp --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the row-major loop of mistake 1 failed on the first sample (`100` instead of `190`) and on edge case 3 (`12` instead of `24`); in Removal Game, reading `d[r]` for both options failed on edge case 3, the sample.
+
+**When an interval DP test fails,** print the whole table (row `l`, column `r`) for the failing input next to the brute force run on every sub-interval (`interval-dp.test.cpp` does this): the first wrong cell in length order is either a wrong recurrence (its inputs are right) or a wrong order (one of its inputs was not final yet).
+
+**Edge-case checklist for interval DP:**
+
+- `n = 1` (no merge, answer `0`) and `n = 2` (one split);
+- all values equal (many tied splits) and values `1..3` (ties everywhere);
+- sorted and reverse-sorted input (the optimal tree leans to one side);
+- the largest values at the largest `n` (overflow of the cost);
+- an input where a greedy differs from the optimum (`3 3 2 4`);
+- for games: negative values, odd and even `n`, `n = 1`.
+
+The Slimes generator covers the first five (its `n ≥ 2` follows the statement); the Removal Game generator covers the game items and `n = 1`.
+
+## Going Deeper
+
+The core above recognises, proves, codes and tests the split-point form. This layer is the reference: the other transition
+shapes (removing an end, matching the left end, shared endpoints), games, palindromes and empty intervals, extra dimensions,
+circular arrays, reconstruction, and the `O(n²)` speed-ups, then where interval DP comes from.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Remove An End: Score-Difference Games
+
+CSES [Removal Game](https://cses.fi/problemset/task/1097): a row of $n \le 5000$ numbers ($|x_i| \le 10^9$); two players alternately take the first or the last number; both play optimally; print the first player's maximum total. Sample: `4 5 1 3` → `8`.
+
+**State.** Absolute scores make the recurrence messy (whose turn is it?). The clean state is the **score difference**:
+
+> **`diff[l][r]` = (mover's total) − (other's total) on `a[l..r]` with best play.**
 
 $$
-\mathrm{dp}[l][r]
-=
-\min_{l \le k < r}
-\bigl(
-\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r] + \mathrm{cost}(l, k, r)
-\bigr).
+\mathrm{diff}[l][r] = \max\bigl(a_l - \mathrm{diff}[l+1][r],
 $$
 
-Then `[0, 3]` has exactly three first-split candidates:
-
-- `k = 0`: split into `[0, 0]` and `[1, 3]`
-- `k = 1`: split into `[0, 1]` and `[2, 3]`
-- `k = 2`: split into `[0, 2]` and `[3, 3]`
-
-So:
-
 $$
-\mathrm{dp}[0][3] =
-\min \begin{cases}
-\mathrm{dp}[0][0] + \mathrm{dp}[1][3] + \mathrm{cost}(0, 0, 3), \\
-\mathrm{dp}[0][1] + \mathrm{dp}[2][3] + \mathrm{cost}(0, 1, 3), \\
-\mathrm{dp}[0][2] + \mathrm{dp}[3][3] + \mathrm{cost}(0, 2, 3).
-\end{cases}
+\qquad a_r - \mathrm{diff}[l][r-1]\bigr).
 $$
 
-This is the right mental model for split-point interval DP:
+**Why.** After taking `a[l]`, the opponent becomes the mover on `[l+1, r]` and gets `diff[l+1][r]` more than us there; so our lead on `[l, r]` is `a[l] − diff[l+1][r]`, and we pick the better end. With `first + second = total` and `first − second = diff[1][n]`, the answer is `(total + diff[1][n]) / 2` (exact: `total + diff = 2 · first`). On the sample, `diff[1][4] = 3` and `(13 + 3) / 2 = 8`.
 
-- do not think "one complicated recurrence"
-- think "try every legal first split, then recurse on the two resulting intervals"
+**Memory.** Two transitions only, `O(n²)` time, but the full table at $n = 5000$ is 200 080 008 bytes. Row `l` reads only row `l + 1` and itself, so one row `d[1..n]` is enough (40 008 bytes): while row `l` is filled from left to right, `d[r]` still holds `diff[l+1][r]` and `d[r−1]` already holds `diff[l][r−1]`.
 
-### Example 3: Interval Cost From Prefix Sums
+<CodeFromFile path="solutions/dp/interval-dp/removalgame.cpp" mark="28-34" />
 
-Suppose merging `[l, r]` costs the total sum on that interval.
+The skeleton of every remove-an-end problem: `dp[i][i]` = base, then for `l` downward and `r` upward, combine `dp[l+1][r]` and `dp[l][r−1]`. AtCoder EDPC L *Deque* asks for the difference itself.
 
-Then prefix sums provide:
+**Pitfall: greedy ends and the printed value.** "Take the larger end" gives `7` on the sample (the opponent then takes `5`), and `3` instead of `101` on `2 100 1 1`. Printing `diff` instead of `(total + diff) / 2` is the other classic slip (Deque wants the difference, Removal Game the total).
+
+### Matrix Chain And Other Split Costs
+
+The split skeleton is unchanged; only the cost of the root depends on `k`. **Matrix chain multiplication:** matrices `A_1 … A_n`, `A_i` of size `p[i−1] × p[i]`; computing `(A_l…A_k)(A_{k+1}…A_r)` last costs `p[l−1] · p[k] · p[r]` scalar products:
 
 $$
-\mathrm{sum}(l, r)
+\mathrm{dp}[l][r] = \min_{l \le k < r} \bigl(\mathrm{dp}[l][k] + \mathrm{dp}[k+1][r]
 $$
 
-in `O(1)`, so the DP does not waste work recomputing interval totals.
+$$
+\qquad + p_{l-1}\, p_k\, p_r\bigr).
+$$
 
-That is one of the most common pairings:
+Example (CLRS): `p = 30 35 15 5 10 20 25` → `15125`. With `p = 10 30 5 60`, `(A_1 A_2) A_3` costs `1500 + 3000 = 4500` and `A_1 (A_2 A_3)` costs `9000 + 18000 = 27000`. The same "first split" view explains the four-interval trace: `[1, 4]` has exactly three root splits, `k = 1, 2, 3`, into `[1, 1] + [2, 4]`, `[1, 2] + [3, 4]`, `[1, 3] + [4, 4]`. Optimal binary search trees (Knuth 1971) have the same shape with the cost `sum of frequencies(l, r)`.
 
-- prefix sums + interval DP
+**Pitfall:** the dimension index is shifted by one (`p[l−1]`, not `p[l]`); test on the 3-matrix example above.
 
-## Algorithms And Pseudocode
+### Shared Endpoints: Polygon Triangulation
 
-### Split-Point Skeleton
+Triangulating a convex polygon with vertices `1..n` (weight of a triangle `i, k, j` = `v_i · v_k · v_j`): the edge `(l, r)` belongs to exactly one triangle `(l, k, r)`, which leaves the polygons `l..k` and `k..r`, sharing the vertex `k`. So
 
-```text
-initialize dp for base intervals
+$$
+\mathrm{dp}[l][r] = \min_{l < k < r} \bigl(\mathrm{dp}[l][k] + \mathrm{dp}[k][r]
+$$
 
-for len from 2 to n:
-    for l from 0 to n-len:
-        r = l + len - 1
-        dp[l][r] = worst_possible_value
-        for k from l to r-1:
-            dp[l][r] = best(
-                dp[l][r],
-                combine(dp[l][k], dp[k+1][r], extra_cost(l, k, r))
-            )
+$$
+\qquad + v_l v_k v_r\bigr),
+$$
+
+with `dp[i][i+1] = 0` (an edge, no triangle).
+
+Examples: `1 2 3` → `6`; `3 7 4 5` → `144`. Same `O(n³)` time and `O(n²)` memory.
+
+**Pitfall:** writing `dp[k+1][r]` here (copied from the slimes form) drops the triangle's edge `(k, k+1)`; decide whether the parts **share** the split element or not before writing `k`'s range (`l < k < r` here, `l ≤ k < r` for slimes).
+
+### Palindromes And Empty Intervals
+
+When both ends are removed at once, the recurrence reads `[l+1, r−1]`, which is **empty** for `r = l + 1`. Make empty intervals real states (value `0`) instead of special-casing length 2. Longest palindromic subsequence:
+
+$$
+\mathrm{dp}[l][r] = \mathrm{dp}[l+1][r-1] + 2 \quad (s_l = s_r),
+$$
+
+$$
+\mathrm{dp}[l][r] = \max(\mathrm{dp}[l+1][r],
+$$
+
+$$
+\qquad \mathrm{dp}[l][r-1]) \quad (s_l \ne s_r),
+$$
+
+with `dp[l][l] = 1` and `dp[l][l−1] = 0`. Examples: `bbbab` → `4` (`bbbb`), `character` → `5` (`carac`). The minimum number of insertions to make `s` a palindrome (IOI 2000 *Palindrome*) is `n − LPS`, or directly `F[l][r] = F[l+1][r−1]` if `s_l = s_r`, else `min(F[l+1][r], F[l][r−1]) + 1`. A table `isPal[l][r] = (s_l = s_r) and isPal[l+1][r−1]` gives every palindromic substring in `O(n²)` (then "cut into fewest palindromes" is a 1D DP over it; the VNOI Wiki palindrome article has these exercises).
+
+**Pitfall:** allocate `n + 2` rows so `dp[l+1][...]` exists for `l = n`, and decide the value of an empty interval once (`0` for lengths and counts).
+
+### Match The Left End: Deletions Where Neighbours Join
+
+CF 1132F *Clear the String*: one operation deletes a block of equal letters; find the fewest operations to delete `s`. Look at `s[l]`: either it is deleted alone (`1 + dp[l+1][r]`), or it is deleted **together** with a later equal letter `s[k] = s[l]`, after everything between them is gone:
+
+$$
+\mathrm{dp}[l][r] = \min\bigl(1 + \mathrm{dp}[l+1][r],
+$$
+
+$$
+\qquad \min_k \mathrm{dp}[l+1][k-1] + \mathrm{dp}[k][r]\bigr),
+$$
+
+where the inner minimum runs over `l < k ≤ r` with `s[k] = s[l]`.
+
+(The letter `s[l]` rides along with `s[k]`'s deletion for free.) Examples: `abaca` → `3`, `abcddcba` → `4`. `O(n³)` time. Zuma (CF 607B), Flood Fill (CF 1114D) and "remove a block, score = length²" problems follow the same "who is deleted together with the left end" idea.
+
+**Pitfall:** when the score of a deletion depends on **how many** equal letters are glued to the left end (Vasya and Binary String, CF 1107E; POJ *Blocks*), `[l, r]` is not enough: add the count `c` of letters already attached, `dp[l][r][c]`, `O(n⁴)` time with `n ≤ 100`.
+
+### Circular Arrays
+
+Merging stones on a **circle** (NOI 1995 *Stone Merging*): the last merge joins two arcs, so some boundary between neighbours is never crossed; cut the circle there and the problem is the line. Doubling the array, `b = a + a` (length `2n`), and filling `dp` for lengths up to `n` covers every cut at once: the answer is $\min_{1 \le i \le n} \mathrm{dp}[i][i+n-1]$. Example: `4 5 9 4` on a circle → `43` (as a line `44`); the maximum version gives `54`. Only lengths up to `n` are filled, about $n^3$ split candidates in total: still `O(n³)` time, and `(2n+1)²` cells of memory, four times the line.
+
+**Pitfall:** filling lengths up to `2n` (wasted work), or taking the minimum over `i ≤ 2n` (windows longer than the circle).
+
+### Reconstruction And The Merge Tree
+
+Store `opt[l][r]`, the `k` that reached the minimum; the optimal order is the tree "split `[l, r]` at `opt[l][r]`", printed recursively (the template's `parenthesize`, `((3 3) (2 4))` in the worked example). An `int` table adds $4(n+1)^2$ bytes (0.6 MB at $n = 400$). For a lexicographically smallest order or a specific tie rule, compare `cand` with `<=` or `<` accordingly and test on all-equal input.
+
+### Knuth And Faster
+
+For costs like `sum(l, r)` (monotone and satisfying the quadrangle inequality) the best split is monotone: $\mathrm{opt}[l][r-1] \le \mathrm{opt}[l][r] \le \mathrm{opt}[l+1][r]$, which the test of this page checks on random slimes. Scanning only that window makes the whole table `O(n²)` (the windows telescope along each diagonal): [Knuth Optimization](../knuth-optimization/) has the proof, the template and its ladder. For Slimes exactly (the optimal alphabetic tree), the Garsia–Wachs algorithm runs in `O(n log n)`. The matrix chain does **not** satisfy the quadrangle inequality; its `O(n log n)` algorithm (Hu–Shing) is a different, polygon-based method.
+
+### Memoised Recursion
+
+The same recurrence as a recursive function with a memo table is often quicker to write (`solve(l, r)`: if `l == r` return 0; try every `k`). It computes only the reachable intervals (all of them here), its recursion depth is at most `n` (each call shrinks the interval), and it needs no loop order at all, which removes mistake 1. Use the iterative form when the recursion depth or the call overhead matters ($n$ in the thousands, one-row memory).
+
+### Variant Chooser
+
+| Situation | Transition | Time / memory |
+| --- | --- | --- |
+| merge adjacent blocks, cost of the merged block | split `l ≤ k < r`, `dp[l][k] + dp[k+1][r]` | `O(n³)` / `O(n²)` |
+| parenthesize a chain, cost depends on `k` | split with cost `f(l, k, r)` | `O(n³)` / `O(n²)` |
+| triangulate a polygon, parts share the split vertex | `l < k < r`, `dp[l][k] + dp[k][r]` | `O(n³)` / `O(n²)` |
+| take from either end, two players | `diff[l+1][r]`, `diff[l][r−1]` | `O(n²)` / `O(n)` one row |
+| palindromes, compare both ends | `dp[l+1][r−1]` with empty intervals | `O(n²)` / `O(n²)` (`O(n)` rows) |
+| delete with the left end's partner | `dp[l+1][k−1] + dp[k][r]` for `s_k = s_l` | `O(n³)` / `O(n²)` |
+| deletion score depends on glued count | `dp[l][r][c]` | `O(n⁴)` / `O(n³)` |
+| circle | double the array, windows of length `n` | `O(n³)` / `O(n²)` |
+| split form, `n` in the thousands, monotone `opt` | Knuth's window | `O(n²)` / `O(n²)` |
+
+For situations where interval DP is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**Base cases.** Decide explicitly whether `dp[l][r]` is defined only for `l ≤ r` (the split forms here) or whether empty intervals are real states (palindromes, deletions); check `l > r`, length 1, and sometimes length 2 separately. The default of this page: non-empty intervals, empty ones introduced only when the recurrence reads them.
+
+**Helpers outside the DP.** Interval costs that are static (sums, weights, "do the ends match?", `isPal[l][r]`, coordinates) are computed once before the DP, so the DP loop is only the combinatorial choice. Prefix sums are the usual one; a cost that needs its own `O(n)` loop inside the split loop makes the whole thing `O(n⁴)`.
+
+**Memory layout.** The split loop reads `dp[l][k]` along a row (cache-friendly) and `dp[k+1][r]` down a column (a cache miss each time at large `n`, the reason for the 3.5 s at $n = 2000$). Keeping a transposed copy `dpT[r][k+1]` makes both reads sequential and is a common constant-factor fix.
+
+**Max instead of min.** Initialise with `LLONG_MIN` (or the first candidate) and use `>`; the order and the proof are unchanged.
+
+## Connections And History
+
+- **DP foundations.** Interval DP is ordinary DP whose states are intervals; "length order" is a topological order of the dependency graph ([DP Foundations](../foundations/)). The merge tree it builds is a binary tree, which is why [Tree DP](../tree-dp/) ideas (a value per subtree) read the same way.
+- **Prefix sums** turn the interval cost into one subtraction ([Prefix Sums](../../foundations/patterns/prefix-sums/)); without them the split form becomes `O(n⁴)`.
+- **Subset states.** When the pieces need not be contiguous, intervals are not enough and the state becomes a set ([Bitmask DP](../bitmask-dp/), [Knapsack Family](../knapsack-family/)).
+- **Games.** The score-difference recurrence is minimax on a game whose positions are intervals; when a game splits into independent sub-games, Sprague–Grundy numbers combine them instead ([Game Theory](../../math/game-theory/)).
+- **Speed-ups.** [Knuth Optimization](../knuth-optimization/) (monotone `opt`, `O(n²)`) for split costs that satisfy the quadrangle inequality; [Divide and Conquer DP](../divide-and-conquer-dp/) for the related "split the row into `k` groups" layered DP.
+- **History.** Matrix-chain ordering by dynamic programming is a textbook example since the 1970s (Godbole 1973, CLRS 3rd ed. §15.2); Knuth (1971) gave the `O(n²)` algorithm for optimal binary search trees, and Yao (1980) the general quadrangle-inequality condition; Hu and Tucker (1971) and Garsia and Wachs (1977) solved the optimal alphabetic tree (Slimes) in `O(n log n)`; Hu and Shing (SIAM J. Computing, 1982 and 1984) did the same for the matrix chain. In Chinese olympiad training this family is called 区间DP, with NOI 1995 *Stone Merging* (circular) as the classic first problem.
+
+## Check Yourself
+
+1. Write the recurrence and base case for "minimum cost to multiply the chain `p = 10 20 5 30`", and compute it.
+
+<Hint title="Answer">
+`dp[l][r] = min over l ≤ k < r of dp[l][k] + dp[k+1][r] + p[l−1]·p[k]·p[r]`, `dp[i][i] = 0`. `dp[1][2] = 10·20·5 = 1000`, `dp[2][3] = 20·5·30 = 3000`, `dp[1][3] = min(0 + 3000 + 10·20·30, 1000 + 0 + 10·5·30) = min(9000, 2500) = 2500` ([matrix chain](#matrix-chain-and-other-split-costs)).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+for (int l = 1; l <= n; ++l)
+    for (int r = l + 1; r <= n; ++r) {
+        dp[l][r] = LLONG_MAX;
+        for (int k = l; k < r; ++k) dp[l][r] = min(dp[l][r], dp[l][k] + dp[k + 1][r] + S[r] - S[l - 1]);
+    }
 ```
 
-### Remove-From-Ends Skeleton
+<Hint title="Answer">
+`dp[k+1][r]` belongs to a later row, not computed yet (still `0`): `10 20 30 40` prints `100` instead of `190` ([mistake 1](#common-mistakes)). Loop `l` from `n` down to `1`, or by length.
+</Hint>
 
-```text
-for i from 0 to n-1:
-    dp[i][i] = base_case(a[i])
+3. The cost of merging is now `max` of the two sizes instead of their sum. Is the split recurrence still valid? And the Knuth window?
 
-for len from 2 to n:
-    for l from 0 to n-len:
-        r = l + len - 1
-        dp[l][r] = combine_take_left_or_right(
-            dp[l+1][r],
-            dp[l][r-1]
-        )
+<Hint title="Answer">
+The recurrence is valid: Lemma 1 only needs the root cost to depend on the two blocks, here `max(sum(l, k), sum(k+1, r))`, which depends on `k`; the split form with that cost is still exact. The Knuth window is not automatically valid: it needs the quadrangle inequality for a cost that does **not** depend on `k`; prove it or test it against the full scan before using it.
+</Hint>
+
+4. (Going Deeper) Removal Game with `n = 5000`: why not a full `diff[l][r]` table, and what does `d[r]` hold in the one-row loop just before it is overwritten?
+
+<Hint title="Answer">
+`5001² · 8 = 200 080 008` bytes, close to the 256 MB limit, while one row is 40 008 bytes. Before the update `d[r]` still holds `diff[l+1][r]` (row `l + 1`), and `d[r−1]` already holds `diff[l][r−1]` ([score-difference games](#remove-an-end-score-difference-games)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "interval DP" (and which shape) or name the better tool.
+
+   - (a) `n ≤ 300` piles in a row; merge two adjacent piles, cost = sum; minimise.
+   - (b) `n ≤ 20` cities; visit all, minimise the total distance.
+   - (c) Two players take a number from either end of a row of `n ≤ 3000`; maximise the first player's total.
+   - (d) `n ≤ 10^5` piles; merge **any** two piles, cost = sum; minimise.
+   - (e) Fewest operations to erase a string, one operation erases a block of equal letters, `n ≤ 500`.
+   - (f) Choose items with total weight `≤ W` to maximise value.
+
+<Hint title="Answer">
+(a) interval DP, split form (Slimes). (b) a trap: no contiguity, bitmask DP over visited cities. (c) interval DP, remove-an-end with score difference. (d) a trap: any two may merge, Huffman's greedy with a priority queue. (e) interval DP, match the left end (Clear the String). (f) a trap: a subset with a weight limit, knapsack.
+</Hint>
+
+6. Why is `dp[1][n]` the answer, and when would it not be?
+
+<Hint title="Answer">
+Because `dp[l][r]` means "the whole of `a[l..r]` merged into one", and the problem asks for the whole row. On a circle the answer is the minimum over windows of the doubled array ([circular arrays](#circular-arrays)); when the problem asks to merge into `k` piles, or about a part of the row, the answer cell changes with the meaning.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'EDPC N - Slimes', url: 'https://atcoder.jp/contests/dp/tasks/dp_n', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Removal Game', url: 'https://cses.fi/problemset/task/1097', note: 'remove an end with a score difference, solved in full in Variants (one row of memory)' },
+		{ judge: 'AtCoder', name: 'EDPC L - Deque', url: 'https://atcoder.jp/contests/dp/tasks/dp_l', note: 'the same game, print the difference itself' },
+		{ judge: 'VNOJ', name: 'atcoder_dp_l', url: 'https://oj.vnoi.info/problem/atcoder_dp_l', note: 'VNOJ mirror of EDPC L Deque (N <= 3000, a_i <= 10^9, 2 s): score difference on a row' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1509C - The Sports Festival', url: 'https://codeforces.com/problemset/problem/1509/C', rating: 1800, note: 'sort, then the chosen set is always an interval: remove an end' },
+		{ judge: 'Codeforces', name: '245H - Queries for Number of Palindromes', url: 'https://codeforces.com/problemset/problem/245/H', rating: 1800, note: 'isPal[l][r] with empty intervals, then a 2D count by inclusion–exclusion' },
+		{ judge: 'Codeforces', name: '607B - Zuma', url: 'https://codeforces.com/problemset/problem/607/B', rating: 1900, note: 'palindromes and matching ends' },
+		{ judge: 'Codeforces', name: '1114D - Flood Fill', url: 'https://codeforces.com/problemset/problem/1114/D', rating: 1900, note: 'compress equal neighbours, then remove an end / match both ends' },
+		{ judge: 'Codeforces', name: '149D - Coloring Brackets', url: 'https://codeforces.com/problemset/problem/149/D', rating: 1900, note: 'interval over matched brackets with colour states of both ends' },
+		{ judge: 'Codeforces', name: '1132F - Clear the String', url: 'https://codeforces.com/problemset/problem/1132/F', rating: 2000, note: 'match the left end with a partner' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1312E - Array Shrinking', url: 'https://codeforces.com/problemset/problem/1312/E', rating: 2100, note: 'can[l][r] (the interval shrinks to one value) by splits, then a 1D DP' },
+		{ judge: 'Codeforces', name: '1025D - Recovering BST', url: 'https://codeforces.com/problemset/problem/1025/D', rating: 2100, note: 'interval + which side the parent is on (an extra flag)' },
+		{ judge: 'Codeforces', name: '1336C - Kaavi and Magic Spell', url: 'https://codeforces.com/problemset/problem/1336/C', rating: 2200, note: 'the built string is an interval of positions: add to an end, counting' },
+		{ judge: 'Codeforces', name: '1107E - Vasya and Binary String', url: 'https://codeforces.com/problemset/problem/1107/E', rating: 2400, note: 'extra dimension: letters glued to the left end' },
+	]}
+/>
+
+For *The Sports Festival*:
+
+<Hint n={1}>
+After sorting, the discrepancy of the first `i` runners is `max − min` of the chosen ones. Which sets can be optimal?
+</Hint>
+
+<Hint n={2}>
+The chosen set is always a sorted interval `[l, r]`, and the last runner added is one of its ends: `dp[l][r] = a[r] − a[l] + min(dp[l+1][r], dp[l][r−1])`.
+</Hint>
+
+For *Clear the String*:
+
+<Hint n={1}>
+Look at the first letter of `[l, r]`. Is it deleted alone, or together with a later equal letter?
+</Hint>
+
+<Hint n={2}>
+The [match-the-left-end](#match-the-left-end-deletions-where-neighbours-join) recurrence; `n ≤ 500` allows `O(n³)`.
+</Hint>
+
+For *Vasya and Binary String*:
+
+<Hint n={1}>
+Deleting a block of length `x` scores `a_x`, so it matters how many equal characters are glued to the block. What must the state remember?
+</Hint>
+
+<Hint n={2}>
+`dp[l][r][c]` = best score on `[l, r]` when `c` characters equal to `s[l]` are glued in front of it: either delete `s[l]` with them (`a[c + 1] + dp[l+1][r][0]`) or keep gluing to a later equal `s[k]` (`dp[l+1][k−1][0] + dp[k][r][c + 1]`).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Interval DP: contest checklist">
+
+**Key takeaways:**
+
+- `dp[l][r]` = the answer for `a[l..r]` alone, written as one exact sentence before any code.
+- The last merge / first move cuts `[l, r]` into shorter intervals ([Lemma 1](#lemma-1-every-merge-order-is-a-merge-tree-with-a-root-split)), so try every split and fill by length ([Lemma 2](#lemma-2-length-order-reads-only-finished-cells)).
+- Split form `O(n³)` / `O(n²)` memory; end-removal `O(n²)` with one row; `opt` gives the order.
+- Games: score difference, answer `(total + diff) / 2`.
+
+**Recognition cues:** "merge adjacent … cost = total", "parenthesize the chain", "take from either end", "delete a block, neighbours join", "substring `l..r` palindrome / erasable", "triangulate"; `n ≤ 500`.
+
+**Core to know by heart:**
+
+```cpp
+for (int len = 2; len <= n; ++len)
+    for (int l = 1; l + len - 1 <= n; ++l) {
+        int r = l + len - 1; dp[l][r] = LLONG_MAX;
+        for (int k = l; k < r; ++k)
+            dp[l][r] = min(dp[l][r], dp[l][k] + dp[k + 1][r] + S[r] - S[l - 1]);
+    }
 ```
 
-## Implementation Notes
+**Before submitting:**
 
-- Write the state meaning in words before coding.
-- Decide explicitly whether `dp[l][r]` is defined only for `l &lt;= r`, or whether empty intervals are real states in your recurrence.
-- Check base cases separately for:
-  - empty intervals if they exist
-  - length `1`
-  - sometimes length `2`
-- The repo default mental model is: `dp[l][r]` is defined for valid non-empty intervals, and empty intervals are introduced only if the recurrence truly needs them.
-- The most common loop bug is getting `len`, `l`, `r` ordering wrong.
-- If the recurrence depends on interval sums, precompute them first.
-- `O(n^3)` is normal for classic interval DP. Do not panic if the structure is correct and constraints allow it.
+- loop by length or `l` downward ([mistake 1](#common-mistakes)); `l ≤ k < r` ([mistake 4](#common-mistakes));
+- `S[r] − S[l−1]`, `long long` ([mistakes 3, 5](#common-mistakes));
+- `n = 1`, empty intervals, circle → doubled array;
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-## Practice Archetypes
+**Limits ↔ complexity:** $n \le 500$ → `O(n³)`; $n \le 5000$ → `O(n²)` (one row, or Knuth); table bytes $8(n+1)^2$.
 
-You should strongly suspect interval DP when you see:
+</Aside>
 
-- subarrays or substrings
-- split point `k`
-- removing from ends
-- recursive definitions over smaller contiguous segments
+<TeacherNote>
+**45-minute lesson.**
 
-Repo anchors:
+1. (5 min) Slimes on the board with `10 20 30 40`: two different orders, two costs. Ask: "what does the last merge look like?"
+2. (10 min) The merge tree and Lemma 1; write the one-sentence state together.
+3. (10 min) Fill the `4 × 4` table for `3 3 2 4` by diagonals with the visualizer; ask for each candidate before stepping.
+4. (10 min) The greedy counterexample: students propose "cheapest pair first", then compare 25 with 24 on the two trees.
+5. (10 min) Code the template from the pseudocode; inject mistake 1 and watch the sample fail.
 
-- [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
+**Homework:** Slimes, Removal Game, Deque.
 
-Starter template:
+**90-minute lesson.** The 45 minutes above, then:
 
-- [interval-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/interval-dp.cpp)
+6. (15 min) Removal Game: score difference, the `(total + diff) / 2` identity, and the one-row memory trick.
+7. (15 min) Palindromes and empty intervals; Clear the String's "who goes with the left end".
+8. (10 min) Circular arrays by doubling; matrix chain as "only the cost changes".
+9. (5 min) How Far It Scales: why `n = 2000` is too slow and where Knuth comes in.
 
-Notebook refresher:
+**Homework:** The Sports Festival, Clear the String, Zuma; strong students Vasya and Binary String.
 
-- [DP cheatsheet](../../../notebook/dp-cheatsheet/)
+**Board example:** `3 3 2 4` with the three root splits of `[1, 4]`: `26`, `24`, `25`.
 
-## References And Repo Anchors
+**Questions to ask:** "Which cells does `dp[l][r]` read, and are they shorter?" "Could the last merge join non-adjacent blocks?" "What changes if any two slimes may be merged?"
 
-Course / tutorial style:
+**Typical mistakes:** Common Mistakes 1 (row-major loop, the most frequent), 2 (vague state), 3 (`S[r] − S[l]`), 4 (split range), 5 (`int`); in games, printing the difference instead of the total.
+</TeacherNote>
 
-- [USACO Guide: Range DP](https://usaco.guide/gold/dp-ranges)
-- [HKUST: Interval DP / Matrix-Chain Multiplication](https://cse.hkust.edu.hk/~dimitris/3711/16_DP_interval.pdf)
-- [AtCoder Educational DP Contest](https://atcoder.jp/contests/dp)
+## References And Next Steps
 
-Reference:
+**References (cross-checked):**
 
-- [CP-Algorithms: Knuth Optimization](https://cp-algorithms.com/dynamic_programming/knuth-optimization.html)
+- [USACO Guide: Range DP](https://usaco.guide/gold/dp-ranges): `dp[l][r]` by length, Removal Game, the standard problem list.
+- [OI Wiki: Interval DP](https://en.oi-wiki.org/dp/interval/): stone merging on a line and a circle (doubling), the length-order loop.
+- [HKUST: Interval DP / Matrix-Chain Multiplication](https://cse.hkust.edu.hk/~dimitris/3711/16_DP_interval.pdf): the split recurrence and its proof.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, ch. 15 (matrix-chain multiplication, optimal BST).
+- [VNOI Wiki: Một vài bài tập về Palindrome](https://wiki.vnoi.info/algo/dp/palindrome-problems) (in Vietnamese): `F[i, j]` over substrings, IOI 2000 *Palindrome*.
+- [CP-Algorithms: Knuth's Optimization](https://cp-algorithms.com/dynamic_programming/knuth-optimization.html): the monotone `opt` window.
+- [AtCoder Educational DP Contest](https://atcoder.jp/contests/dp): problems L (Deque) and N (Slimes).
 
-Practice / repo anchors:
+**Repo anchors:**
 
-- [Interval DP ladder](../../../practice/ladders/dp/interval-dp/)
-- [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
+- Template: [interval-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/interval-dp.cpp) and its test `interval-dp.test.cpp`
+- [Slimes note](../../../practice/ladders/dp/interval-dp/slimes/), [Removal Game note](../../../practice/ladders/dp/interval-dp/removalgame/), [Interval DP ladder](../../../practice/ladders/dp/interval-dp/)
+- [DP cheatsheet](../../../notebook/dp-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-## Related Topics
-
-- [DP Foundations](../foundations/)
-- [Knapsack Family](../knapsack-family/)
-- [Bitmask DP](../bitmask-dp/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [Knuth Optimization](../knuth-optimization/)
-- [Divide and Conquer DP](../divide-and-conquer-dp/)
-- [Game Theory / Sprague-Grundy](../../math/game-theory/): the next step when a two-player game splits into independent impartial subgames instead of one interval
+**What to learn next:** [Knuth Optimization](../knuth-optimization/) (the same table in `O(n²)`), then [Bitmask DP](../bitmask-dp/) (when the pieces are not contiguous) and [Tree DP](../tree-dp/).

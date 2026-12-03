@@ -1,0 +1,705 @@
+---
+title: "Cây thống kê thứ tự (PBDS)"
+description: "Cây thống kê thứ tự với GNU PBDS: một tập có thứ tự mà mỗi nút còn lưu kích thước cây con của nó, nên trả lời 'khóa nhỏ thứ k' (find_by_order) và 'có bao nhiêu khóa nhỏ hơn x' (order_of_key) trong O(log n) trong khi các khóa được thêm và xóa."
+level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
+prerequisites:
+  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/foundations/cpp-language
+  - topics/foundations/stl
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/segment-tree
+  - topics/data-structures/treap-implicit
+  - topics/data-structures/balanced-bsts
+  - topics/data-structures/wavelet-tree
+templates:
+  - templates/data-structures/pbds-ordered-set.cpp
+translation:
+  sourceHash: "c1b4c71ff7de"
+  status: draft
+---
+
+import OsFrame from '~/components/viz/pbds-order-statistics/OsFrame.svelte';
+import OrderStatViz from '~/components/viz/pbds-order-statistics/OrderStatViz.svelte';
+import { workedSteps } from '~/components/viz/pbds-order-statistics/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây đến [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển đến [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+**Cây thống kê thứ tự (order statistics tree)** là một cây nhị phân tìm kiếm cân bằng mà mỗi nút còn lưu kích thước cây con của nó.
+Nhờ các kích thước đó, hai câu hỏi mới chỉ cần một lần đi từ gốc xuống lá: "khóa nhỏ thứ `k` là gì?" và "có bao nhiêu khóa
+nhỏ hơn `x`?". GCC có sẵn một cây như vậy trong thư viện cấu trúc dữ liệu dựa trên chính sách (policy-based data structures, PBDS): `tree` với
+`tree_order_statistics_node_update`, hai phương thức `find_by_order` và `order_of_key`, mỗi phương thức `O(log n)`, trong khi các khóa được thêm và xóa.
+
+## Nhìn nhanh
+
+- **Dùng khi:** một tập (hoặc multiset) khóa thay đổi online và các truy vấn hỏi về **vị trí trong thứ tự đã sắp xếp**: "in giá trị nhỏ thứ `k` còn lại", "có bao nhiêu giá trị đang có `< x`" (hạng của `x`), "có bao nhiêu giá trị nằm trong `[a, b]`", "trung vị của những gì đang lưu", "loại đứa trẻ / phần tử thứ `k` còn lại". Cụm từ trong đề: "thêm / xóa / thứ k / đếm", "còn lại", "còn sống", "hạng", $q$ tới $2 \cdot 10^5$ (hoặc $10^6$), giá trị tới $10^9$ nên mảng đánh chỉ số theo giá trị không vừa.
+- **Không dùng khi:**
+  - chỉ cần các láng giềng của `x` (phần tử liền trước, liền sau, lớn nhất, xóa một bản sao): `set` / `multiset` làm được, khả chuyển và nhỏ hơn ([Heap và tập có thứ tự](../heaps-and-ordered-sets/));
+  - mọi giá trị đã biết trước (hoặc có thể đọc hết trước khi trả lời) và truy vấn là đếm tiền tố hoặc giá trị có mặt thứ `k`: một [cây Fenwick](../fenwick-tree/) trên các giá trị đã nén cùng [phép đi xuống tìm phần tử thứ k](../fenwick-tree/#phần-tử-thứ-k-đi-xuống-theo-lũy-thừa-của-2) dùng 4 byte mỗi giá trị thay vì khoảng 48 byte mỗi khóa, và khả chuyển;
+  - truy vấn hỏi về một **đoạn con** của mảng tĩnh ("phần tử nhỏ thứ `k` trong `a[l..r]`"): [wavelet tree](../wavelet-tree/) hoặc [cây phân đoạn](../segment-tree/) merge-sort;
+  - cấu trúc là một dãy được sửa **theo vị trí** (chèn vào vị trí `p`, đảo một đoạn): [implicit treap](../treap-implicit/);
+  - trình chấm biên dịch bằng MSVC hoặc clang với libc++: ở đó không có PBDS; hãy dùng cây Fenwick, treap, hoặc một [cây BST cân bằng](../balanced-bsts/) tự viết;
+  - giới hạn bộ nhớ rất nhỏ (vài chục MB với $10^6$ khóa): xem [Chạy được tới đâu](#chạy-được-tới-đâu).
+- **Ý tưởng chính:** nếu mỗi nút biết kích thước cây con của nó, thì trong cây con của nút `t`, các khóa nhỏ hơn `t` chính là cây con trái của nó. Vậy khóa thứ `k` tìm được bằng cách so `k` với kích thước trái `L` ở mỗi nút (sang trái, dừng tại đây, hoặc sang phải với `k -= L + 1`), còn hạng của `x` bằng cách cộng `L + 1` mỗi khi đường đi rẽ phải. Một phép quay hay một phép thêm chỉ đổi kích thước trên một đường đi, nên chúng vẫn đúng với chi phí `O(log n)`.
+- **Độ phức tạp:** thời gian `O(log n)` cho mỗi `insert`, `erase`, `order_of_key`, `find_by_order` (chiều cao cây tối đa $2 \log_2(n + 1)$); bộ nhớ một nút mỗi khóa: 40 byte cho khóa `int` trên GCC 13–15, 48 byte trên GCC 16, khoảng 48 byte mỗi khóa tính cả bộ cấp phát, 9.6 MB cho $2 \cdot 10^5$ khóa ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [pbds-ordered-set.cpp](#template): `ordered_set<T>` (khóa không trùng) và `OrderedMultiset<T>` (giá trị trùng qua cặp `(value, id)`: `insert`, `erase_one`, `count_less`, `count_leq`, `count_in_range`, `count_value`, `kth_value`). **Quy ước:** hạng **đánh số từ 0**: `order_of_key(x)` = số khóa `< x`; `find_by_order(k)` = iterator tới khóa có đúng `k` khóa nhỏ hơn, `end()` khi `k ≥ size()`; "phần tử nhỏ thứ `k`" đánh số từ 1 của đề là `find_by_order(k - 1)`. Chỉ có trên GCC.
+- **Bẫy chính:** truyền `k` đánh số từ 1 của đề vào `find_by_order`, giải tham chiếu `end()` khi `k` quá lớn, mất các giá trị trùng trong một set, và mẹo "multiset" bằng `less_equal`, mà `erase(x)` của nó lặng lẽ không làm gì ([Lỗi thường gặp](#lỗi-thường-gặp) 1–4).
+- **Học xong bạn có thể:**
+  1. chạy tay `find_by_order` và `order_of_key` trên một cây có kích thước cây con;
+  2. chứng minh hai phép đi xuống đúng và giải thích vì sao kích thước vẫn đúng sau khi thêm và quay;
+  3. khai báo cây PBDS, giải ORDERSET và stress test nó với vét cạn;
+  4. (Đi sâu hơn) lưu giá trị trùng bằng cặp `(value, id)`, giải các bài loại bỏ kiểu Josephus, viết node update riêng, và chọn giữa PBDS, cây Fenwick và treap dựa vào giới hạn.
+
+## Trước khi bắt đầu
+
+- **Tập có thứ tự** ([Heap và tập có thứ tự](../heaps-and-ordered-sets/)): `set` là một cây nhị phân tìm kiếm cân bằng; `insert`, `erase`, `lower_bound` tốn `O(log n)`; duyệt trung thứ tự cho thứ tự đã sắp xếp; `multiset` giữ các giá trị trùng.
+- **Vì sao `set` chưa đủ:** `std::distance(s.begin(), it)` và `std::next(s.begin(), k)` đi qua từng phần tử một, `O(n)`.
+- **Cây nhị phân tìm kiếm:** mọi khóa trong cây con trái của `t` nhỏ hơn khóa của `t`, mọi khóa trong cây con phải lớn hơn.
+- **Chi tiết C++** ([C++ cho lập trình thi đấu](../../foundations/cpp-language/)): template và bí danh `using`, `size_t` là số không dấu (`0 - 1` quay vòng thành một số rất lớn), `#include <bits/stdc++.h>` cũng chỉ có trên GCC.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu dưới đây khó, hãy đọc trang được liên kết trước.
+
+1. Trong các khóa đã sắp xếp `11 20 29 32 41`, khóa nào có đúng 2 khóa nhỏ hơn, và có bao nhiêu khóa `< 30`?
+2. Một `set<int>` chứa $10^5$ khóa. Vì sao `*next(s.begin(), k)` quá chậm cho $10^5$ truy vấn?
+3. Trong cây nhị phân tìm kiếm, các khóa nhỏ hơn gốc nằm ở đâu?
+
+<Hint title="Đáp án">
+1. `29` (hạng 2, đếm từ 0); có 3 khóa (`11, 20, 29`) `< 30`.
+2. `next` bước qua `k` phần tử từng cái một: tới $10^5 \cdot 10^5 = 10^{10}$ bước ([Heap và tập có thứ tự](../heaps-and-ordered-sets/)).
+3. Tất cả nằm trong cây con trái của nó (và không có khóa nào ở cây con phải).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| order statistics tree | cây thống kê thứ tự | cây BST cân bằng, mỗi nút lưu kích thước cây con; trả lời hạng và phần tử thứ `k` |
+| rank of `x` | hạng của `x` | số khóa nhỏ hơn hẳn `x`, đánh số từ 0 (`order_of_key`) |
+| `k`-th key | khóa thứ `k` | khóa có đúng `k` khóa nhỏ hơn (`find_by_order`) |
+| subtree size | kích thước cây con | số khóa trong cây con, `0` với con rỗng; PBDS lưu nó làm metadata của nút |
+| node update policy | chính sách cập nhật nút | tham số template tính lại metadata của nút từ các con |
+| red-black tree | cây đỏ-đen | cây BST cân bằng của `std::set` và PBDS |
+| PBDS | PBDS | thư viện policy-based data structures của GCC, mở rộng GNU |
+| pair key | khóa cặp (pair key) | lưu `(value, id)` với id duy nhất để giữ giá trị trùng |
+
+## Bài toán mở đầu: ORDERSET
+
+> Duy trì một tập số nguyên `S`, ban đầu rỗng, qua `Q` thao tác:
+> `I x` thêm `x` (không làm gì nếu đã có); `D x` xóa `x` (không làm gì nếu không có);
+> `K k` in phần tử nhỏ thứ `k` của `S` (đánh số từ 1), hoặc `invalid` nếu `k` lớn hơn `|S|`;
+> `C x` in số phần tử của `S` nhỏ hơn `x`.
+> Giới hạn: $1 \le Q \le 2 \cdot 10^5$, $|x| \le 10^9$, $1 \le k \le 10^9$.
+
+Đây là bài SPOJ [ORDERSET](https://www.spoj.com/problems/ORDERSET/) (tóm tắt, giới hạn và ví dụ đã đối chiếu với đề ngày 2026-12-02; giới hạn thời gian 1.5-2 s, bộ nhớ 1536 MB).
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `8`<br />`I -1`<br />`I -1`<br />`I 2`<br />`C 0`<br />`K 2`<br />`D -1`<br />`K 1`<br />`K 2` | `1`<br />`2`<br />`2`<br />`invalid` |
+
+Tính tay: lệnh `I -1` thứ hai không đổi gì, nên `S = {-1, 2}`. `C 0` đếm `-1`: `1`. `K 2` là số lớn hơn: `2`.
+Sau `D -1`, `S = {2}`: `K 1` là `2`, còn `K 2` hỏi phần tử thứ hai không tồn tại: `invalid`.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+`S` là tập, `n = |S|`. **Hạng** của `x` là $\operatorname{rank}(x) = |\{y \in S : y < x\}|$, và **khóa thứ `k`** ($0 \le k < n$) là khóa có hạng `k`:
+trong thứ tự đã sắp xếp $s_0 < s_1 < \dots < s_{n-1}$ đó là $s_k$. Cả hai đều đánh số từ 0, giống tên trong PBDS `order_of_key(x)` và `find_by_order(k)`;
+`K k` của ORDERSET là $s_{k-1}$ còn `C x` là $\operatorname{rank}(x)$.
+
+### Vét cạn (brute force)
+
+Hai cách vét cạn tự nhiên, đều `O(n)` mỗi thao tác:
+
+- một **vector đã sắp xếp**: `K` và `C` là một phép lấy chỉ số và một `lower_bound`, nhưng mỗi lần thêm hay xóa phải dời nửa vector;
+- một **`set`** cộng `std::distance` / `std::next`: cập nhật `O(log n)`, nhưng mỗi `K` và `C` đi qua tới `n` nút.
+
+Với $Q = 2 \cdot 10^5$, cách nào cũng tốn cỡ $10^{10}$ bước cơ bản ([Chạy được tới đâu](#chạy-được-tới-đâu)).
+
+### Ý tưởng: lưu kích thước cây con
+
+Tập vốn đã là một cây nhị phân tìm kiếm cân bằng. Thêm vào mỗi nút một số: kích thước cây con của nó. Khi đó, đứng ở nút `t` có cây con trái
+gồm `L` khóa, các khóa trong cây con của `t` nhỏ hơn `t` chính là `L` khóa đó. Vậy:
+
+- **khóa thứ `k`:** nếu `k < L` đáp án ở cây con trái; nếu `k = L` đáp án là `t`; ngược lại bỏ qua cây con trái và `t`: tìm khóa thứ `k - L - 1` ở bên phải.
+- **hạng của `x`:** nếu khóa của `t` `< x`, cả cây con trái và `t` đều `< x`: cộng `L + 1` rồi sang phải; ngược lại sang trái.
+
+Mỗi phép là một lần đi từ gốc xuống, dài bằng chiều cao cây, `O(log n)`. Giữ các kích thước rất rẻ: một phép thêm hay xóa chỉ đổi kích thước trên đường đi của nó,
+và một phép quay tính lại hai nút từ các con của chúng. Đó chính xác là việc `tree_order_statistics_node_update` của PBDS làm.
+
+<OsFrame step={W.overview} lang="vi" bare />
+
+Điều cần để ý: mười khóa trong một cây cân bằng, mỗi nút có `sz` = kích thước cây con, và bên dưới là chính các khóa đó theo thứ tự đã sắp xếp cùng hạng đánh số từ 0.
+Gốc `41` có 4 khóa bên trái, nên hạng của nó là `4`; mọi câu hỏi về hạng đều được trả lời bằng các kích thước trái như vậy dọc một đường đi. (Cây đỏ-đen của GCC có thể có
+hình dạng khác; đáp án không phụ thuộc vào hình dạng.)
+
+### Chạy được tới đâu
+
+- **Thời gian:** cây đỏ-đen với `n` khóa có chiều cao tối đa $2 \log_2(n + 1)$, nên mỗi thao tác đi qua tối đa khoảng 36 nút ở $n = 2 \cdot 10^5$. Với $Q = 2 \cdot 10^5$ thao tác, khoảng $3.6 \cdot 10^6$ lượt thăm nút.
+- **Bộ nhớ mỗi khóa (libstdc++ 64-bit):** một nút PBDS gồm ba con trỏ (trái, phải, cha: 24 byte), khóa, màu (`bool`) và metadata kích thước (`size_t`, 8 byte), đệm cho tròn 8:
+  **40 byte** cho khóa `int` trên GCC 13–15, bằng một nút `std::set<int>`; GCC 16 thêm một `size_t` nữa (`m_subtree_size`), **48 byte**.
+  Khóa `pair<int, int>` hoặc `long long` tốn 48 byte (56 trên GCC 16). `malloc` làm tròn yêu cầu 40 byte lên một chunk 48 byte (glibc), nên hãy tính **khoảng 48 byte mỗi khóa**;
+  đo trên máy thử: 48 byte mỗi khóa cho cả `std::set<int>` và cây PBDS.
+- **Ở giới hạn:** ORDERSET giữ tối đa $2 \cdot 10^5$ khóa: khoảng 9.6 MB, rất xa giới hạn 1536 MB. $10^6$ khóa tốn khoảng 48 MB (`int`) hoặc 64 MB (cặp, nút 48 byte trong chunk 64 byte).
+  Các phép đi xuống là vòng lặp, nên không có đệ quy và không phải lo về stack.
+- **Phía bên kia:** một cây Fenwick trên $10^6$ giá trị đã nén chỉ 4 MB. Khi giới hạn bộ nhớ nhỏ, đó là lý do để rời PBDS ([Bảng chọn biến thể](#bảng-chọn-biến-thể)).
+
+Số thao tác so với vét cạn (q thao tác, trường hợp xấu nhất toàn là thêm):
+
+| `q` | vector đã sắp xếp: `q²/4` lần dời | cây: `q·⌈log₂ q⌉` lượt thăm nút |
+| --- | --- | --- |
+| 10⁴ | 2.5·10⁷ | 1.4·10⁵ |
+| 10⁵ | 2.5·10⁹ | 1.7·10⁶ |
+| 2·10⁵ | 10¹⁰ | 3.6·10⁶ |
+| 10⁶ | 2.5·10¹¹ | 2·10⁷ |
+
+Đo thực tế (g++ -O2, laptop Apple M-series): trên một input ORDERSET gồm 150 000 lần thêm ngẫu nhiên và 50 000 truy vấn, vector đã sắp xếp mất 0.74 s (dời phần tử
+bằng `memmove` rất nhanh nên nó vẫn qua ở đây), `set` + `distance` 36.1 s, cây PBDS 0.05 s; với $10^6$ lần thêm, vector đã sắp xếp cần 16.4 s còn cây 0.45 s.
+
+## Ví dụ minh họa từng bước
+
+Tập `{11, 20, 29, 32, 41, 50, 65, 72, 91, 99}`, vẽ thành cây cân bằng như ở [hình tổng quan](#ý-tưởng-lưu-kích-thước-cây-con). Ta chạy `find_by_order(5)` (lệnh `K 6` của ORDERSET) và `order_of_key(70)` (lệnh `C 70` của ORDERSET).
+
+### Phần 1: `find_by_order(5)`
+
+<OsFrame step={W.fboRight} lang="vi" />
+
+Điều cần để ý: ở gốc, `L = 4 < k = 5`, nên đáp án không ở bên trái và không phải gốc: 5 khóa nhỏ nhất (hạng xám 0–4) bị bỏ qua và đường đi tìm `k = 0` ở bên phải.
+
+<OsFrame step={W.fboLeft} lang="vi" />
+
+Điều cần để ý: ở `72`, cây con trái có 2 khóa và `k = 0 < 2`, nên đáp án nằm trong số đó; `k` không đổi khi đường đi rẽ trái.
+
+<OsFrame step={W.fboHit} lang="vi" />
+
+Điều cần để ý: ở `50`, `L = 0 = k`: không khóa nào trong cây con này nhỏ hơn, nên `50` là đáp án; hạng của nó là `5 + 0 = 5` (5 khóa đã bỏ qua cộng 0). Đã thăm ba nút.
+
+### Phần 2: `order_of_key(70)`
+
+<OsFrame step={W.ookRight} lang="vi" />
+
+Điều cần để ý: `41 < 70`, nên `41` và cả cây con trái của nó (4 khóa) đều nhỏ hơn `70`: `ord = 5` ngay lập tức, không cần thăm chúng. Rồi sang phải.
+
+<OsFrame step={W.ookLeft} lang="vi" />
+
+Điều cần để ý: `70 < 72`, nên `72` và mọi thứ bên phải nó đều quá lớn: không đếm gì, sang trái.
+
+<OsFrame step={W.ookDone} lang="vi" />
+
+Điều cần để ý: `50 < 70` cộng `1` (cây con trái của nó rỗng), `65 < 70` cộng `1`: `ord = 7`, và 7 hạng màu xanh dương đúng là các khóa `< 70`. Đường đi rơi ra khỏi cây bên dưới `65`.
+
+## Bài tập có hướng dẫn
+
+Trình mô phỏng chạy hai phép đi xuống của PBDS (khung code là vòng lặp của libstdc++ viết lại bằng con trỏ thường) và mở sẵn ví dụ minh họa. Bạn hãy nhập các khóa, `k` và `x`.
+
+1. Chạy từng bước `find_by_order(5)`. Trước mỗi bước, hãy nói `L` và đường đi rẽ trái, dừng, hay rẽ phải với `k` mới.
+2. Giữ nguyên các khóa và đặt `k = 9`, rồi `k = 10`. Dự đoán đường đi và kết quả của từng lần, rồi chạy.
+3. Đặt `x = 41` (một khóa đang lưu). Nhánh nào của `order_of_key` chạy ở gốc, và đáp án là gì?
+4. Khóa `1 2 3 4 5 6 7`, `x = 100`. Bao nhiêu nút được thăm, và vì sao đọc được đáp án mà không cần thăm phần lớn số nút?
+
+<OrderStatViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 2">
+`k = 9`: gốc (`L = 4`, sang phải với `k = 4`), `72` (`L = 2`, sang phải với `k = 1`), `91` (`L = 0`, sang phải với `k = 0`), `99` (`L = 0 = k`): `99`, khóa lớn nhất. `k = 10`: cùng đường đi, rồi rơi ra khỏi cây bên dưới `99`: `end()`. Giải tham chiếu nó là hành vi không xác định ([lỗi 2](#lỗi-thường-gặp)).
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Ở gốc `41 = x`: nhánh thứ ba chỉ cộng kích thước trái `4` rồi dừng. `order_of_key(41) = 4`: các khóa `11, 20, 29, 32`. Một `x` đang được lưu không được đếm (nhỏ hơn hẳn).
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Cây cao 3; đường đi rẽ phải ở `4`, `6`, `7` và cộng `4 + 2 + 1 = 7`. Mỗi lần "rẽ phải" đếm luôn cả một cây con trái: đó là thứ mà các kích thước đã lưu mang lại.
+</Hint>
+
+## Vì sao đúng
+
+### Bất biến
+
+> Mỗi nút `t` lưu `size(t)` = số khóa trong cây con của nó (`0` với con rỗng), và cây là một cây nhị phân tìm kiếm.
+
+### `find_by_order` trả về khóa có hạng `k`
+
+Khẳng định: khi đường đi ở `t` với giá trị hiện tại `k`, đáp án là khóa có hạng `k` **trong cây con của `t`**. Ở gốc, đây chính là định nghĩa.
+Trong cây con của `t`, các khóa theo thứ tự đã sắp xếp là cây con trái (`L` khóa, hạng `0..L-1`), rồi `t` (hạng `L`), rồi cây con phải (hạng `L+1..`).
+Vậy nếu `k < L` đáp án là khóa hạng `k` của cây con trái; nếu `k = L` là `t`; nếu `k > L` là khóa hạng `k - L - 1` trong cây con phải.
+Mỗi trường hợp đều giữ khẳng định. Nếu đường đi rơi ra khỏi cây, cây con chứa ít hơn `k + 1` khóa, điều chỉ xảy ra khi `k ≥ n`: hàm trả về `end()`.
+
+### `order_of_key` đếm các khóa nhỏ hơn `x`
+
+Khẳng định: `ord` + (số khóa `< x` trong cây con hiện tại) = $\operatorname{rank}(x)$. Ở gốc `ord = 0`. Tại `t`:
+nếu `x < key(t)`, thì `t` và cây con phải của nó đều `> x`, nên mọi khóa `< x` của cây con này nằm bên trái: sang trái.
+Nếu `key(t) < x`, thì `t` và cây con trái (`L` khóa) đều `< x`: cộng `L + 1` rồi sang phải.
+Nếu `key(t) = x`, đúng cây con trái là nhỏ hơn: cộng `L` rồi dừng. Khi đường đi rơi ra ngoài, cây con hiện tại rỗng và `ord` là đáp án.
+
+### Thêm, xóa và quay đều giữ kích thước
+
+Một phép thêm tạo một lá: đúng các nút trên đường đi của nó có thêm một khóa bên dưới. Một phép xóa bỏ một nút (sau khi đổi chỗ nó với phần tử liền sau nếu nó có hai con):
+đúng các nút trên một đường đi mất một khóa. Một phép quay chỉ đổi con của hai nút; kích thước của chúng được tính lại từ các con theo
+$\operatorname{size}(t) = 1 + \operatorname{size}(t.\text{left}) + \operatorname{size}(t.\text{right})$, công thức của `tree_order_statistics_node_update::operator()`, con trước.
+Mọi cây con khác giữ nguyên tập khóa. Vậy mọi phép cập nhật chỉ tốn thêm `O(log n)`, và bất biến đúng sau mỗi phép.
+
+### Phản ví dụ: một set có giá trị trùng
+
+Các chứng minh giả sử khóa phân biệt. Thêm `5, 5, 7` vào `ordered_set<int>`: số `5` thứ hai không được lưu, nên `find_by_order(1)` trả về `7`, không phải `5`, và
+kích thước là `2`, không phải `3`. Muốn lưu giá trị trùng cần khóa phân biệt: các cặp `(value, id)` ([biến thể](#multiset-có-thứ-tự-khóa-là-cặp)). Đổi bộ so sánh thành `less_equal`
+sẽ phá phần **tìm kiếm** của bất biến (các khóa bằng nhau không nằm bên trái hay bên phải nhau một cách nhất quán), và xóa theo giá trị không còn hoạt động
+([lỗi 4](#lỗi-thường-gặp)).
+
+## Cài đặt
+
+`tree<Key, Mapped, Compare, Tag, NodeUpdate>`: `Mapped = null_type` tạo một set (một kiểu ở đó tạo một map), `Tag = rb_tree_tag` chọn cây đỏ-đen,
+`NodeUpdate = tree_order_statistics_node_update` thêm kích thước và hai phương thức. Mọi thứ `set` có (`insert`, `erase`, `find`, `lower_bound`, `upper_bound`,
+iterator) vẫn dùng được.
+
+| Thao tác | Chi phí | Kết quả |
+| --- | --- | --- |
+| `insert(x)` | `O(log n)` | không đổi nếu đã có `x` |
+| `erase(x)` | `O(log n)` | `bool`; `erase(it)` theo iterator |
+| `order_of_key(x)` | `O(log n)` | số khóa `< x` (`size_t`) |
+| `find_by_order(k)` | `O(log n)` | hạng `k`; `end()` nếu `k ≥ size()` |
+| `count_less(x)`, `count_leq(x)` | `O(log n)` | multiset: giá trị `< x`, `≤ x` |
+| `kth_value(k, out)` | `O(log n)` | multiset: `false` nếu `k ∉ [0, size)` |
+
+### Template
+
+Đúng file trong `templates/`, được kiểm tra bởi `pbds-ordered-set.test.cpp` so với một `vector` đã sắp xếp trên các thao tác ngẫu nhiên với nhiều giá trị trùng và xóa phần tử không có (300 vòng, mỗi vòng 200 thao tác), cộng ví dụ minh họa và `k = size`.
+
+<CodeFromFile path="templates/data-structures/pbds-ordered-set.cpp" mark="31-33,57-68,70-76,89-95" />
+
+- **Dòng 31–33, `ordered_set`:** toàn bộ khai báo PBDS. Biên dịch bằng GCC; `#include <ext/pb_ds/assoc_container.hpp>` và `tree_policy.hpp` (dòng 21–22) đưa nó vào.
+- **Dòng 57–68, `insert` và `erase_one`:** mỗi giá trị được lưu dưới dạng `(x, next_id++)`, nên các giá trị bằng nhau thành các khóa khác nhau. `erase_one` tìm cặp đầu tiên `≥ (x, INT_MIN)`; nếu giá trị của nó là `x`, nó xóa đúng cặp đó.
+- **Dòng 70–76, `count_less` / `count_leq`:** `order_of_key((x, INT_MIN))` đếm các cặp có giá trị `< x`; `(x, INT_MAX)` đếm thêm các cặp bằng `x`, vì mọi id thật đều nhỏ hơn `INT_MAX`.
+- **Dòng 89–95, `kth_value`:** kiểm tra `0 ≤ k < size()` trước `find_by_order`, nên không bao giờ giải tham chiếu `end()`.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.cpp" mark="18-20,36-49" />
+
+- **Dòng 18–20:** bí danh `ordered_set` (một set: ORDERSET bỏ qua lệnh thêm trùng, đúng như `insert` làm).
+- **Dòng 36–39:** `I` và `D` là `insert` và `erase` theo khóa; xóa một khóa không có thì không làm gì.
+- **Dòng 40–46:** `K k` đánh số từ 1: `find_by_order(k - 1)`, sau khi kiểm tra `k - 1 < size()`; ngược lại in `invalid`.
+- **Dòng 47–48:** `C x` là `order_of_key(x)`, vốn đã là "nhỏ hơn hẳn".
+- Trên ví dụ mẫu nó in `1 2 2 invalid`. Tổng cộng thời gian `O(Q log Q)`, tối đa $2 \cdot 10^5$ khóa, khoảng 9.6 MB.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một input ORDERSET nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó ở phần [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Truyền `k` đánh số từ 1 vào `find_by_order`.**
+
+```cpp
+cout << *s.find_by_order(x) << '\n';             // WRONG: K x is 1-based
+```
+
+Test: `3` / `I 5` / `I 9` / `K 1`. Kết quả đúng `5`; code này in `9`, và `K 2` sẽ giải tham chiếu `end()`. Sửa: `find_by_order(x - 1)`.
+
+**2. Giải tham chiếu `end()` (hoặc `k` âm).**
+
+```cpp
+cout << *s.find_by_order(x - 1) << '\n';         // WRONG: no size check
+```
+
+Test: `2` / `I 5` / `K 2`. Kết quả đúng `invalid`; `find_by_order(1)` là `end()`, và `*end()` là hành vi không xác định (rác hoặc crash). Hãy kiểm tra `0 ≤ k < size()` trước, và giữ `k` có dấu cho tới lúc đó: một `int` âm chuyển sang `size_t` thành số rất lớn, và `order_of_key(x) - 1` khi hạng bằng `0` cũng quay vòng như vậy.
+
+**3. Giá trị trùng trong `ordered_set` thường.**
+
+```cpp
+ordered_set<int> s;  s.insert(5); s.insert(5);   // WRONG for a multiset: size() is 1
+```
+
+Test (một bài multiset: đếm các giá trị `≤ 5` sau `+5 +5`): đúng là `2`, code này cho `1`. Bản thân ORDERSET là set nên nó cần đúng hành vi này; bài có giá trị lặp lại cần `OrderedMultiset` (cặp).
+
+**4. Mẹo multiset bằng `less_equal`.**
+
+```cpp
+tree<int, null_type, less_equal<int>, rb_tree_tag, tree_order_statistics_node_update> s;   // WRONG
+s.erase(5);                                      // does nothing
+```
+
+Đo bằng g++ trên `{2, 5, 5, 5, 7}`: `find(5)` là `end()` và `erase(5)` trả về `false` (kích thước vẫn là 5), vì "bằng nhau" cần `!cmp(a, b) && !cmp(b, a)`, điều mà `<=` không bao giờ cho; `lower_bound(5)` trả về `7` còn `upper_bound(5)` trả về số `5` đầu tiên (đổi chỗ cho nhau); `order_of_key(5)` vẫn đếm các khóa `< 5` (`1`). Bộ so sánh này còn vi phạm thứ tự yếu nghiêm ngặt (strict weak order) mà container đòi hỏi, nên thư viện không đảm bảo hành vi nào. Sửa: dùng cặp `(value, id)` ([Cài đặt](#template)).
+
+**5. Biên dịch ở nơi không có PBDS.**
+
+`fatal error: 'ext/pb_ds/assoc_container.hpp' file not found` dưới MSVC, hoặc dưới clang với libc++ (mặc định trên macOS). PBDS là một phần của libstdc++ của GCC. Trên Codeforces hãy chọn trình biên dịch GNU G++; trên máy bạn hãy cài GCC (`g++-14`, `g++-16`) để kiểm thử; ở chỗ khác dùng một [lựa chọn khả chuyển](#các-lựa-chọn-khả-chuyển).
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ của bộ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) có ở trang
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Phần này chỉ giữ những gì riêng của cây thống kê thứ tự.
+**PBDS cần GCC:** `run_cpp_tests.py` bỏ qua các file này khi dùng clang, nên hãy chạy với `CXX=g++-16` (hoặc GCC của bạn); các lời giải vét cạn thì khả chuyển.
+
+| Bài | Vét cạn | Trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| ORDERSET (mở đầu) | `vector` đã sắp xếp không trùng, `O(Q · n)` | 7 (liệt kê bên dưới) |
+| Josephus Problem II ([biến thể](#josephus-loại-bỏ-theo-hạng)) | `vector` các trẻ còn lại, `erase` theo chỉ số, `O(n²)` | 7 |
+
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.gen.cpp" mark="8-15" />
+
+Input nhỏ có tối đa 14 thao tác trên các giá trị `-5..5`, nên thêm trùng, xóa phần tử không có và `K` vượt kích thước xảy ra thường xuyên. Input lớn có $Q = 2 \cdot 10^5$ với ba dạng: thêm ngẫu nhiên tới $10^9$ rồi truy vấn (tập lớn nhất), trộn ngẫu nhiên bốn thao tác, và thêm tăng dần với `K` đúng bằng kích thước hiện tại và `C` ở $\pm 10^9$.
+
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.brute.cpp" />
+
+Cách chạy: `CXX=g++-16 bash ../../../scripts/stress.sh orderset 500` trong `solutions/data-structures/pbds-order-statistics` (Windows: `stress.bat`), hoặc
+`CXX=g++-16 python3 scripts/run_cpp_tests.py solutions/data-structures/pbds-order-statistics --max 3` từ thư mục gốc của repo.
+
+**Bộ test đã bắt được gì.** Với lỗi được cố ý chèn vào: `find_by_order(x)` thay cho `x - 1` (lỗi 1) sai ở trường hợp biên 2 (ví dụ mẫu: `K 2` và `K 1` in `invalid` thay vì `2`); trong Josephus Problem II, bắt đầu đếm xa thêm một trẻ (`pos + k + 1`) sai ở trường hợp biên 3 (`k = 0`).
+
+**Khi một test thống kê thứ tự sai,** hãy in toàn bộ tập theo thứ tự đã sắp xếp với hạng của từng khóa, cạnh truy vấn sai và đáp án mong đợi: lệch một giữa hạng in ra và đáp án chỉ ra lỗi chuyển đổi đánh số từ 0 / từ 1; thiếu một khóa chỉ ra ngữ nghĩa set (giá trị trùng) hoặc một phép xóa không làm gì (`less_equal`).
+
+**Danh sách trường hợp biên cho cây thống kê thứ tự:**
+
+- tập rỗng: thứ `k` → `invalid`, hạng → `0`;
+- `k = size` (giá trị sai đầu tiên) và `k = size − 1` (giá trị đúng cuối cùng), `k = 0` hoặc âm;
+- thêm trùng, xóa khóa không có, xóa một bản sao của giá trị trùng;
+- giá trị cực trị ($\pm 10^9$) và `x` bằng một khóa đang lưu (nhỏ hơn hẳn);
+- xóa hết, rồi truy vấn;
+- `k` lớn hơn kích thước rất nhiều, lấy modulo kích thước (Josephus).
+
+Các bộ sinh bao phủ mọi mục; "một bản sao của giá trị trùng" là mục của multiset, được bao phủ bởi test của template.
+
+## Đi sâu hơn
+
+Mọi thứ ở trên là phần cốt lõi: nhận ra, chứng minh, viết code và kiểm thử cây thống kê thứ tự PBDS. Tầng này là phần tra cứu: multiset bằng cặp và vì sao
+`less_equal` sai, các bài loại bỏ, nghịch thế và trung vị cửa sổ trượt, map có thứ tự, node update riêng, các tag cây khác, split và join, các lựa chọn
+khả chuyển, và đánh đổi bộ nhớ so với cây Fenwick.
+
+## Các biến thể
+
+### Multiset có thứ tự: khóa là cặp
+
+Lưu `(value, id)` với một `id` duy nhất (bộ đếm lần thêm, chỉ số của phần tử, mã nhân viên). Cặp so sánh theo giá trị trước, nên thứ tự của
+các giá trị được giữ, và các giá trị bằng nhau thành các khóa phân biệt. Khi đó `count_less(x)` = `order_of_key((x, INT_MIN))`, `count_leq(x)` = `order_of_key((x, INT_MAX))`,
+giá trị thứ `k` là `find_by_order(k)->first`, và "xóa một `x`" xóa cặp tìm được bằng `lower_bound((x, INT_MIN))`. Khi đã biết id (chỉ số của chính phần tử),
+hãy xóa đúng cặp đó: `erase({value, id})`.
+
+**Ví dụ: Salary Queries** (CSES [1144](https://cses.fi/problemset/task/1144)). Các nhân viên `1..n` có lương; truy vấn đổi một mức lương hoặc đếm các mức lương trong `[a, b]`.
+Lưu `(salary, employee)`; một lần đổi xóa cặp cũ và thêm cặp mới; một lần đếm là `count_leq(b) - count_less(a)`. Với lương `3 7 2 2 5`, số mức lương trong `[2, 3]` là `3`;
+sau khi nhân viên 3 đổi `2 → 6`, số mức lương trong `[2, 5]` là `3` (`2, 3, 5`). Bài này cũng giải được offline: đọc hết truy vấn, nén mọi mức lương từng xuất hiện, và dùng một
+[cây Fenwick](../fenwick-tree/) đếm ([Kỹ thuật offline](../offline-tricks/)); [ghi chú Salary Queries](../../../practice/ladders/data-structures/balanced-bsts/salaryqueries/) của repo dùng treap với cùng khóa là cặp.
+
+**Cạm bẫy:** id phải duy nhất trong suốt cả lần chạy (một bộ đếm toàn cục, không phải "kích thước hiện tại"), và các lính canh `INT_MIN` / `INT_MAX` phải nằm ngoài các id thật. Bộ nhớ: 48 byte mỗi nút cặp (56 trên GCC 16), chunk 64 byte: 12.8 MB ở $2 \cdot 10^5$ khóa, 64 MB ở $10^6$.
+
+### Vì sao mẹo `less_equal` sai
+
+Nhiều đoạn code thi đấu khai báo `tree<int, null_type, less_equal<int>, ...>` làm multiset. Nó lưu được giá trị trùng, nhưng ([lỗi 4](#lỗi-thường-gặp)): `find` và `erase` theo
+giá trị không bao giờ tìm thấy gì; `lower_bound` và `upper_bound` đổi nghĩa cho nhau; và `less_equal` không phải thứ tự yếu nghiêm ngặt, điều mà mọi container kết hợp
+đòi hỏi, nên phần hành vi còn lại chỉ là tình cờ của cài đặt. Muốn xóa một bản sao cần một iterator, ví dụ `s.erase(s.find_by_order(s.order_of_key(x)))`
+sau khi kiểm tra khóa đó là `x`. Dùng cặp tránh được tất cả với cùng chi phí.
+
+### Josephus: loại bỏ theo hạng
+
+**Bài toán** (CSES [Josephus Problem II](https://cses.fi/problemset/task/2163)): các trẻ `1..n` đứng thành vòng tròn; lặp lại việc bỏ qua `k` trẻ rồi loại trẻ tiếp theo ($n \le 2 \cdot 10^5$, $0 \le k \le 10^9$). In thứ tự bị loại.
+
+**Quy về.** Giữ các trẻ còn lại trong một `ordered_set<int>`. Nếu lần loại trước xảy ra ở hạng `pos`, trẻ kế tiếp bây giờ có hạng `pos` (tập đã lấp chỗ trống), nên
+bỏ qua `k` trẻ dẫn tới hạng `(pos + k) mod size`: xóa `find_by_order` của hạng đó. Với `n = 7`, `k = 2` các hạng là `2, 4, 1, 3, 2, 0, 0` và thứ tự là `3 6 2 7 5 1 4`.
+
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/josephusproblemii.cpp" mark="31-42" />
+
+Thời gian `O(n log n)`, $2 \cdot 10^5$ nút (9.6 MB). Lời giải này có bộ test riêng (vét cạn `O(n²)`, 7 trường hợp biên gồm `k = 0`, `k = n`, $k = 10^9$).
+
+**Cạm bẫy:** `k` tới $10^9$ phải lấy modulo kích thước hiện tại trước; mô phỏng từng bước một trong `k` bước là `O(nk)`. Đọc `k` vào `long long` giữ `pos + k` an toàn với mọi giới hạn.
+CSES [List Removals](https://cses.fi/problemset/task/1749) là cùng ý tưởng với hạng cho sẵn.
+
+### Đếm nghịch thế và "đứng trước mà lớn hơn"
+
+Quét mảng từ trái sang phải và thêm từng phần tử sau khi hỏi `order_of_key`: số phần tử đứng trước `> a[i]` là `i - count_leq(a[i])` (cặp `(a[i], i)` khi có giá trị trùng).
+Như vậy đếm nghịch thế trong `O(n log n)`; VNOJ NKINV là bài tập này. Một [cây Fenwick](../fenwick-tree/#đếm-bằng-cây-fenwick-nghịch-thế) trên các giá trị đã nén làm điều tương tự với ít bộ nhớ hơn;
+PBDS tiết kiệm bước nén khi các giá trị đến online.
+
+### Trung vị cửa sổ trượt và phần tử thứ k trong cửa sổ
+
+Giữ cửa sổ `a[i-k+1..i]` dưới dạng các cặp `(a[j], j)`; khi cửa sổ dịch, xóa `(a[i-k], i-k)` và thêm `(a[i], i)`; trung vị là `find_by_order((k - 1) / 2)` (trung vị dưới).
+CSES [Sliding Window Median](https://cses.fi/problemset/task/1076). Hai multiset làm được điều này một cách khả chuyển ([Heap và tập có thứ tự](../heaps-and-ordered-sets/#trung-vị-cửa-sổ-trượt-bằng-hai-multiset)).
+
+### Map có thứ tự
+
+`tree<Key, Value, less<Key>, rb_tree_tag, tree_order_statistics_node_update>` là một map với cùng hai phương thức: `find_by_order(k)` trỏ tới một `pair<const Key, Value>`
+(`->first` là khóa). Đo thực tế: với `mp[5] = 50; mp[2] = 20;`, `find_by_order(1)` là `5 → 50`.
+
+### Node update riêng: dữ liệu khác của cây con
+
+Kích thước chỉ là một ví dụ về **metadata**. Một chính sách cập nhật nút có thể lưu bất kỳ giá trị nào tính được từ một nút và các con của nó, và thêm phương thức truy vấn.
+Với "tổng các khóa nhỏ hơn `x`" (đã kiểm tra bằng g++ trên `{5, 1, 9, 3, 7}`: `9` với `x = 6`):
+
+```cpp
+template <class Node_CItr, class Node_Itr, class Cmp_Fn, class _Alloc>
+struct sum_update {
+    typedef long long metadata_type;                    // sum of the keys in the subtree
+    void operator()(Node_Itr it, Node_CItr end_it) {    // called children first
+        Node_Itr l = it.get_l_child(), r = it.get_r_child();
+        long long s = **it;
+        if (l != end_it) s += l.get_metadata();
+        if (r != end_it) s += r.get_metadata();
+        const_cast<long long&>(it.get_metadata()) = s;
+    }
+    long long sum_less(int x) {                         // same walk as order_of_key
+        long long s = 0;
+        for (Node_CItr it = node_begin(); it != node_end();) {
+            Node_CItr l = it.get_l_child();
+            if (**it < x) { s += **it + (l != node_end() ? l.get_metadata() : 0); it = it.get_r_child(); }
+            else it = l;
+        }
+        return s;
+    }
+    virtual Node_CItr node_begin() const = 0;
+    virtual Node_CItr node_end() const = 0;
+    virtual ~sum_update() {}
+};
+using sum_tree = tree<int, null_type, less<int>, rb_tree_tag, sum_update>;
+```
+
+**Cạm bẫy:** chính sách này thay cho `tree_order_statistics_node_update`, nên `order_of_key` biến mất trừ khi metadata cũng giữ kích thước (lưu một `pair` gồm kích thước và tổng). Với những gì phức tạp hơn, một [treap](../treap-implicit/) hoặc một [cây phân đoạn](../segment-tree/) trên giá trị đã nén dễ gỡ lỗi hơn.
+
+### Các tag cây khác, split và join
+
+- `splay_tree_tag` dùng được với cùng node update (`O(log n)` khấu hao); `ov_tree_tag` là một vector đã sắp xếp: mỗi lần thêm tốn `O(n)` (đo thực tế: $4 \cdot 10^4$ khóa tăng dần mất 5.4 s, gấp bốn lần 1.35 s của $2 \cdot 10^4$, nên $2 \cdot 10^5$ khóa sẽ mất khoảng hai phút).
+- `a.join(b)` chuyển toàn bộ `b` vào `a` và đòi hỏi mọi khóa của `b` lớn hơn mọi khóa của `a`; nếu không nó ném `container_error` (đã kiểm tra). `a.split(x, b)` chuyển các khóa `> x` sang `b`.
+  Trên GCC 13–15 `split` tính lại kích thước phần bị chuyển bằng `std::distance`, tốn thời gian tuyến tính; GCC 16 giữ một kích thước cây con ở mỗi nút cho việc này. Vì vậy split của PBDS không thay được split `O(log n)` của treap.
+
+### Các lựa chọn khả chuyển
+
+- **Cây Fenwick với phép đi xuống** ([Cây Fenwick](../fenwick-tree/#phần-tử-thứ-k-đi-xuống-theo-lũy-thừa-của-2)): khi mọi giá trị có thể xuất hiện đều đã biết (đọc hết truy vấn trước rồi nén, xem [Kỹ thuật offline](../offline-tricks/)), một mảng đếm với `add`, `sum` và phép đi xuống tìm phần tử thứ `k` trả lời cùng các truy vấn trong `O(log m)` với 4 byte mỗi giá trị.
+- **Treap có kích thước** (`templates/data-structures/treap-key-ordered-set.cpp`, [Treap / Implicit Treap](../treap-implicit/)): online, mọi trình biên dịch, khoảng 20 byte mỗi nút trong một `vector`.
+- **Cây phân đoạn trên giá trị đã nén** ([Cây phân đoạn](../segment-tree/)): đếm theo giá trị, đi xuống để tìm phần tử thứ `k`.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| khóa phân biệt, thứ `k` và hạng online | `ordered_set<T>` |
+| giá trị lặp lại | cặp `(value, id)` (`OrderedMultiset`), không bao giờ `less_equal` |
+| loại phần tử thứ `k` còn lại | `find_by_order` + `erase(it)`, `k` modulo kích thước |
+| nghịch thế, "đứng trước mà lớn hơn", online | `order_of_key` khi quét, cặp nếu có trùng |
+| trung vị hoặc thứ `k` của cửa sổ trượt | cặp `(a[j], j)` + `find_by_order` |
+| giá trị biết trước, hoặc bộ nhớ chật | cây Fenwick đi xuống trên giá trị đã nén |
+| map có hạng | `tree<Key, Value, ...>` |
+| tổng hợp khác trên cây con | node update riêng, hoặc treap / cây phân đoạn |
+
+Với các tình huống mà cây thống kê thứ tự là công cụ sai, xem **Không dùng khi** ở [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+**Kiểu dữ liệu.** `order_of_key` và `size()` trả về `size_t`; hãy ép sang `int` (hoặc `long long`) trước khi trừ. `find_by_order` nhận `size_t`: một `int` âm thành số rất lớn và trả về `end()`.
+
+**Lớn nhất và nhỏ nhất.** `*s.begin()` và `*s.rbegin()` (hoặc `find_by_order(size() - 1)`) như với `set`; `find_by_order(size() / 2)` là trung vị trên.
+
+**Nhiều cây nhỏ.** Một `vector` các cây PBDS (mỗi màu, mỗi khối một cây) tốn bộ nhớ theo nút của tất cả cộng khoảng một header cây rỗng cho mỗi cây; hãy đếm tổng số khóa, không phải số cây.
+
+**Đặt trước bộ nhớ.** Cây PBDS cấp phát một nút cho mỗi lần thêm; không có `reserve`. Khi thời gian cấp phát quan trọng, cây Fenwick hoặc treap trong một `vector` nhanh hơn.
+
+**Bài giới hạn bộ nhớ.** Codeforces [1354D *Multiset*](https://codeforces.com/problemset/problem/1354/D) có tới $10^6$ phần tử ban đầu và $10^6$ truy vấn với giá trị trong `1..n`, giới hạn thời gian 1,5 giây và giới hạn bộ nhớ 28 MB: 48 MB nút PBDS không vừa; một cây Fenwick trên các giá trị `1..n` với phép đi xuống dùng 4 MB.
+
+## Liên hệ và lịch sử
+
+- **Tập có thứ tự.** Cây của PBDS là cùng cây đỏ-đen như `std::set` cộng thêm một trường mỗi nút; [Heap và tập có thứ tự](../heaps-and-ordered-sets/) bao quát mọi thứ không cần hạng.
+- **Cây Fenwick.** Một cây Fenwick đếm, đánh chỉ số theo giá trị, là một cấu trúc thống kê thứ tự trên một tập giá trị đã biết: tổng tiền tố là hạng, phép đi xuống là `find_by_order` ([Cây Fenwick](../fenwick-tree/)). Nó cần biết trước các giá trị, điều mà [xử lý offline](../offline-tricks/) cung cấp.
+- **Treap và các cây cân bằng khác.** Treap, cây AVL, scapegoat tree hay size-balanced tree có trường kích thước đều là cây thống kê thứ tự khả chuyển; size-balanced tree còn cân bằng theo chính kích thước ([Cây BST cân bằng](../balanced-bsts/), [Treap / Implicit Treap](../treap-implicit/)). Implicit treap dùng cùng các kích thước để đánh chỉ số một dãy theo vị trí.
+- **Đoạn tĩnh.** Với "phần tử nhỏ thứ `k` trong `a[l..r]`" của một mảng cố định, thứ tự không phải của một tập mà của mọi đoạn con: [wavelet tree](../wavelet-tree/), cây phân đoạn bền vững (persistent), hoặc merge-sort tree ([Cây phân đoạn](../segment-tree/)).
+- **Lịch sử.** Cây đỏ-đen tăng cường với kích thước cây con là *order-statistic tree* của Cormen, Leiserson, Rivest và Stein, *Introduction to Algorithms*, Chương 14 (bản 3; "Augmenting Data Structures"), với `OS-SELECT` và `OS-RANK`. Thư viện cấu trúc dữ liệu dựa trên chính sách của GCC do Ami Tavory và Vladimir Dreizin (IBM Haifa) cùng Benjamin Kosnik viết và là một phần của libstdc++ từ GCC 4.3 (2008); nó là một mở rộng GNU, không phải ISO C++.
+
+## Tự kiểm tra
+
+1. Trên cây của ví dụ minh họa, hãy chạy `find_by_order(2)` và `order_of_key(30)`. Những nút nào được thăm?
+
+<Hint title="Đáp án">
+`find_by_order(2)`: `41` (`L = 4`, sang trái), `20` (`L = 1 < 2`, sang phải với `k = 0`), `29` (`L = 0 = k`): `29`. `order_of_key(30)`: `41` (sang trái), `20` (`20 < 30`, `ord = 2`, sang phải), `29` (`ord = 3`, sang phải), `32` (`30 < 32`, sang trái, rơi ra ngoài): `3`.
+</Hint>
+
+2. (Tìm lỗi.) Multiset dưới đây cần in số giá trị `≤ x`. Dòng nào sai, và sai trên input nào?
+
+```cpp
+OrderedMultiset<int> m;            // pairs (value, id)
+...
+cout << m.tr.order_of_key({x, 0}) << '\n';
+```
+
+<Hint title="Đáp án">
+`(x, 0)` đếm các cặp `< (x, 0)`: mọi giá trị `< x` cộng các bản sao của `x` có id `< 0`, tức là không có. Với `+5 +5`, `x = 5` nó in `0` thay vì `2`. Dùng `(x, INT_MAX)` (`count_leq`), và `(x, INT_MIN)` cho `< x`.
+</Hint>
+
+3. (Bất biến còn đúng không?) Có người chỉ lưu `size` ở cha của các lá và tính lại một cách lười trong `find_by_order`. Phép đi xuống còn `O(log n)` không?
+
+<Hint title="Đáp án">
+Không. Phép đi xuống cần `size(con trái)` ở mọi nút trong `O(1)`; tính nó khi cần nghĩa là đếm cả một cây con, `O(n)` trong trường hợp xấu nhất. Bất biến "mọi nút đều biết kích thước của mình" là điều khiến mỗi bước tốn thời gian hằng số.
+</Hint>
+
+4. Vì sao `find_by_order(k)` giữ nguyên `k` khi rẽ trái, nhưng trừ `L + 1` khi rẽ phải?
+
+<Hint title="Đáp án">
+Rẽ trái không bỏ qua khóa nhỏ hơn nào: cây con trái chứa `L` khóa nhỏ nhất của cây con hiện tại, nên hạng `k` ở đó là hạng `k` ở đây. Rẽ phải bỏ qua `L` khóa bên trái và chính nút đó, tất cả đều nhỏ hơn mọi khóa bên phải ([chứng minh](#find_by_order-trả-về-khóa-có-hạng-k)).
+</Hint>
+
+5. (Đi sâu hơn) `n = 5`, `k = 7` trong Josephus Problem II: hai trẻ đầu tiên bị loại là ai?
+
+<Hint title="Đáp án">
+`pos = (0 + 7) mod 5 = 2`: trẻ `3`. Còn lại `1 2 4 5`, `pos = (2 + 7) mod 4 = 1`: trẻ `2`.
+</Hint>
+
+6. **Đề nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "cây thống kê thứ tự" hoặc nêu công cụ tốt hơn.
+
+   - (a) $q \le 2 \cdot 10^5$ thao tác: thêm một giá trị, xóa một giá trị, in giá trị nhỏ thứ `k`.
+   - (b) Với mỗi truy vấn `(l, r, k)` trên một mảng cố định, phần tử nhỏ thứ `k` của `a[l..r]`.
+   - (c) Thêm một giá trị, xóa một bản sao, in giá trị lớn nhất `≤ x`.
+   - (d) $10^6$ giá trị trong `1..n`, giới hạn bộ nhớ 28 MB, thêm và "xóa phần tử nhỏ thứ `k`".
+   - (e) Chèn một ký tự vào vị trí `p` của xâu, in ký tự ở vị trí `p`.
+   - (f) Đếm các cặp `i < j` với `a[i] > a[j]`, giá trị tới $10^9$, $n = 2 \cdot 10^5$.
+
+<Hint title="Đáp án">
+(a) cây thống kê thứ tự (cặp nếu giá trị lặp lại). (b) bẫy: đoạn con tĩnh, wavelet tree hoặc cây phân đoạn bền vững. (c) bẫy: chỉ cần láng giềng, `multiset` + `upper_bound`. (d) bẫy: bộ nhớ, cây Fenwick với phép đi xuống. (e) bẫy: vị trí, implicit treap (hoặc rope). (f) cả hai đều được: `order_of_key` với cặp khi quét, hoặc cây Fenwick trên giá trị đã nén (nhẹ hơn).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu phần mà bài đó luyện. Bài CF có kèm rating Codeforces. VNOI Wiki không có bài viết về PBDS; NKINV lấy từ bài viết về cây Fenwick và được liệt kê ở đây như một bài tập `order_of_key`.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'SPOJ', name: 'ORDERSET - Order Statistic Set', url: 'https://www.spoj.com/problems/ORDERSET/', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'CSES', name: 'Josephus Problem II', url: 'https://cses.fi/problemset/task/2163', note: 'loại bỏ theo hạng, giải đầy đủ ở Các biến thể' },
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'xóa phần tử ở vị trí cho trước: find_by_order trên chỉ số' },
+		{ judge: 'VNOJ', name: 'NKINV - Dãy nghịch thế', url: 'https://oj.vnoi.info/problem/nkinv', note: 'đếm nghịch thế, N ≤ 60 000, giá trị ≤ 60 000: order_of_key khi quét' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'khóa là cặp (salary, employee); cũng giải được offline bằng cây Fenwick' },
+		{ judge: 'CSES', name: 'Sliding Window Median', url: 'https://cses.fi/problemset/task/1076', note: 'cặp (a[j], j) và find_by_order((k - 1) / 2)' },
+		{ judge: 'Codeforces', name: '1042D - Petya and Array', url: 'https://codeforces.com/problemset/problem/1042/D', rating: 1800, note: 'tổng tiền tố: đếm các tiền tố trước đó > pref[r] - t, cặp khi có trùng' },
+		{ judge: 'Codeforces', name: '459D - Pashmak and Parmida\'s problem', url: 'https://codeforces.com/problemset/problem/459/D', rating: 1800, note: 'đếm tiền tố và hậu tố, rồi "đứng trước mà lớn hơn" bằng order_of_key' },
+		{ judge: 'Codeforces', name: '61E - Enemy is weak', url: 'https://codeforces.com/problemset/problem/61/E', rating: 1900, note: 'bộ ba: số lớn hơn bên trái nhân số nhỏ hơn bên phải' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1354D - Multiset', url: 'https://codeforces.com/problemset/problem/1354/D', rating: 1900, note: 'bẫy bộ nhớ: PBDS không vừa, cây Fenwick đi xuống thì vừa (Trường hợp đặc biệt)' },
+		{ judge: 'Codeforces', name: '785E - Anton and Permutation', url: 'https://codeforces.com/problemset/problem/785/E', rating: 2200, note: 'hoán đổi và nghịch thế: chia khối căn với các tập có thứ tự, hoặc BIT của các cây' },
+		{ judge: 'Codeforces', name: '1093E - Intersection of Permutations', url: 'https://codeforces.com/problemset/problem/1093/E', rating: 2400, note: 'đếm 2D có cập nhật: Fenwick của các tập có thứ tự (kiểm tra bộ nhớ và thời gian trước)' },
+	]}
+/>
+
+Với *List Removals*:
+
+<Hint n={1}>
+Thêm các chỉ số `1..n`. Phần tử thứ `p` còn lại (đánh số từ 1) là `find_by_order(p - 1)`; in giá trị ở chỉ số đó, rồi xóa nó.
+</Hint>
+
+Với *Salary Queries*:
+
+<Hint n={1}>
+Giữ mức lương hiện tại của mỗi nhân viên trong một mảng, và các cặp `(salary, employee)` trong cây.
+</Hint>
+
+<Hint n={2}>
+`! k x`: xóa `(salary[k], k)`, gán `salary[k] = x`, thêm `(x, k)`. `? a b`: `order_of_key({b, INT_MAX}) - order_of_key({a, INT_MIN})`.
+</Hint>
+
+Với *Petya and Array*:
+
+<Hint n={1}>
+`sum(l..r) < t` nghĩa là `pref[l-1] > pref[r] - t`. Với mỗi `r`, đếm các tiền tố đã lưu `pref[0..r-1]` lớn hơn `pref[r] - t`.
+</Hint>
+
+<Hint n={2}>
+Tổng tiền tố có thể lặp lại và lên tới $2 \cdot 10^{14}$: lưu cặp `(pref, index)` kiểu `long long`; số đếm là `r - order_of_key({pref[r] - t, LLONG_MAX})` và tổng cần `long long`.
+</Hint>
+
+Với *Multiset*:
+
+<Hint n={1}>
+Giá trị là `1..n`: một mảng đếm đánh chỉ số theo giá trị là một cây Fenwick có `n` ô; xóa phần tử nhỏ thứ `k` là một phép đi xuống tìm tổng tiền tố đầu tiên `≥ k`, rồi `add(pos, -1)`.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Cây thống kê thứ tự: ghi nhớ khi thi">
+
+**Điểm chính:**
+
+- Kích thước cây con biến một cây BST cân bằng thành cây thống kê thứ tự: hạng và phần tử thứ `k` bằng một lần đi xuống, `O(log n)`.
+- PBDS: `tree<T, null_type, less<T>, rb_tree_tag, tree_order_statistics_node_update>`, chỉ có trên GCC.
+- Hạng đánh số từ 0: `order_of_key(x)` đếm `< x`; `find_by_order(k)` là hạng `k`, `end()` khi vượt kích thước.
+- Giá trị trùng: cặp `(value, id)`, không bao giờ `less_equal`.
+
+**Dấu hiệu nhận biết:** "phần tử nhỏ thứ k còn lại", "có bao nhiêu số nhỏ hơn", "hạng", "loại phần tử thứ k", cập nhật online, giá trị quá lớn để làm chỉ số.
+
+**Phần cốt lõi cần thuộc:**
+
+```cpp
+#include <ext/pb_ds/assoc_container.hpp>
+#include <ext/pb_ds/tree_policy.hpp>
+using namespace __gnu_pbds;
+template <class T> using ordered_set =
+    tree<T, null_type, less<T>, rb_tree_tag, tree_order_statistics_node_update>;
+```
+
+**Trước khi nộp:**
+
+- `k` đánh số từ 1 → `find_by_order(k - 1)`, kiểm tra kích thước trước ([lỗi 1–2](#lỗi-thường-gặp));
+- giá trị trùng dùng cặp, lính canh `INT_MIN` / `INT_MAX` ([lỗi 3–4](#lỗi-thường-gặp));
+- đã chọn trình biên dịch GNU G++ ([lỗi 5](#lỗi-thường-gặp)); ép kiểu `size_t`;
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** `O(log n)` mỗi thao tác; khoảng 48 byte mỗi khóa `int` (64 với cặp): 9.6 MB ở $2 \cdot 10^5$, 48 MB ở $10^6$ ([các con số](#chạy-được-tới-đâu)).
+
+</Aside>
+
+<TeacherNote>
+**Buổi học 45 phút.**
+
+1. (5 phút) Bài toán mở đầu; hỏi vì sao `set` + `distance` quá chậm ($10^{10}$ bước).
+2. (10 phút) Trên bảng: cây mười khóa; học sinh ghi mọi kích thước cây con, rồi hạng của gốc.
+3. (10 phút) Chạy tay `find_by_order(5)` và `order_of_key(70)`, rồi trên trình mô phỏng.
+4. (10 phút) Khai báo và ORDERSET từng dòng; hỏi "`K 1` nghĩa là gì trong PBDS?" (lỗi 1).
+5. (10 phút) `5, 5, 7` trong một set: mất gì? Giới thiệu cặp; cho xem `erase` với `less_equal` thất bại (lỗi 4).
+
+**Bài về nhà:** ORDERSET, Josephus Problem II.
+
+**Buổi học 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Hai chứng minh (khẳng định giữ ở mọi nút) và vì sao phép quay giữ kích thước.
+7. (15 phút) Bộ nhớ: bố cục nút, 48 byte mỗi khóa, bài 28 MB và lựa chọn cây Fenwick.
+8. (10 phút) Nghịch thế bằng `order_of_key`, rồi cùng bài bằng cây Fenwick.
+9. (5 phút) Chèn lỗi 1 và chạy stress test với `CXX=g++`.
+
+**Bài về nhà:** List Removals, Salary Queries, Sliding Window Median; học sinh khá thêm Petya and Array.
+
+**Ví dụ trên bảng:** khóa `11 20 29 32 41 50 65 72 91 99`; `find_by_order(5) = 50`, `order_of_key(70) = 7`.
+
+**Câu hỏi nên đặt:** "Vì sao rẽ trái thì giữ nguyên `k`?" "`order_of_key` đếm những khóa nào mà không cần thăm chúng?" "Điều gì hỏng nếu hai khóa bằng nhau?"
+
+**Lỗi hay gặp:** Lỗi thường gặp 1 (`k` đánh số từ 1, hay gặp nhất), 2 (`*end()`), 4 (`less_equal` chép từ blog), 5 (clang trên macOS ở máy nhà); trong các biến thể, id không duy nhất.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [GCC libstdc++, thiết kế PBDS, mục node updator (`tree_order_statistics_node_update`)](https://gcc.gnu.org/onlinedocs/libstdc++/manual/policy_data_structures_design.html#container.tree.node.updator) và [hướng dẫn PBDS](https://gcc.gnu.org/onlinedocs/libstdc++/manual/policy_data_structures.html); các phép đi xuống trên trang này theo `ext/pb_ds/detail/tree_policy/order_statistics_imp.hpp` (GCC 16), và bố cục nút theo `rb_tree_map_/node.hpp` của GCC 13, 15 và 16.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, Chương 14 (bản 3), "Dynamic order statistics": `OS-SELECT`, `OS-RANK` và duy trì kích thước qua các phép quay.
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf), mục về cấu trúc dữ liệu dựa trên chính sách (indexed set).
+- [CP-Algorithms: Fenwick tree](https://cp-algorithms.com/data_structures/fenwick.html) cho lựa chọn cây đếm khả chuyển.
+
+**Liên kết trong repo:**
+
+- Template: [pbds-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/pbds-ordered-set.cpp) và test của nó `pbds-ordered-set.test.cpp`
+- [Ghi chú ORDERSET](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/), [ghi chú Josephus Problem II](../../../practice/ladders/data-structures/pbds-order-statistics/josephusproblemii/), [lộ trình PBDS](../../../practice/ladders/data-structures/pbds-order-statistics/)
+- [Hot sheet cây thống kê thứ tự](../../../notebook/order-statistics-tree-hot-sheet/), [Cheatsheet cấu trúc dữ liệu](../../../notebook/data-structures-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học tiếp:** [Kỹ thuật offline](../offline-tricks/) (khi đọc hết truy vấn trước thay được cây bằng cây Fenwick), rồi [Treap / Implicit Treap](../treap-implicit/) (cây khả chuyển có kích thước, và dãy theo vị trí).

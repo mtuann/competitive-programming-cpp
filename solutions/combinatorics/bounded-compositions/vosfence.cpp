@@ -5,6 +5,7 @@
 // Topic: bounded compositions / combinatorial counting
 // Idea: count the B/R skeleton by number of color changes, then distribute W white bars into gaps with upper bounds
 
+#include <algorithm>
 #include <iostream>
 #include <vector>
 
@@ -48,8 +49,13 @@ int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
-    int w, b, r, k, m;
-    cin >> w >> b >> r >> k >> m;
+    int w, b, r;
+    long long k_in, m_in;
+    cin >> w >> b >> r >> k_in >> m_in;
+    // The statement bounds only W, B, R (<= 100). A window longer than W + 1 never binds, and more
+    // than B + R - 1 blue/red pairs is impossible, so clamp K and M before using them as ints.
+    const int k = static_cast<int>(min<long long>(k_in, w + 1));
+    const int m = static_cast<int>(min<long long>(m_in, b + r));
 
     const int colored = b + r;
 

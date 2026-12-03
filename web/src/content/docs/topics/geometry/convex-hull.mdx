@@ -1,611 +1,781 @@
 ---
 title: "Convex Hull"
-description: "Convex hull is the first geometry algorithm that usually feels like a full contest technique rather than just a primitive."
+description: "The smallest convex polygon around a set of points: Andrew's monotone chain (sort, then two stack passes with one orientation test), proved, coded in both collinear policies (corners only or every boundary point), stress-tested; Graham scan, Jarvis march, half hulls, rotating calipers and point-in-hull queries."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 80
 prerequisites:
   - topics/geometry/vector-orientation
   - topics/foundations/patterns/sorting
 related:
   - topics/geometry/polygon-area-point-location
+  - topics/geometry/segment-intersection
+  - topics/geometry/minkowski-sum
+  - topics/geometry/half-plane-intersection
+  - topics/geometry/nearest-pair
+  - topics/dp/cht-li-chao
+templates:
+  - templates/geometry/convex-hull.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). Motivating problem: CSES 2195 Convex Hull (statement read on cses.fi: distinct points, positive hull area, any output order, ALL boundary points), solved in full with a kit (brute O(n^3) supporting-line test, gen 10 edge cases + 4 max shapes, checker because the order is free). Correctness fix: the old page said a cross product 'may exceed long long' for coordinates up to 1e9; it does not: the chain's cross has the value of a three-point orientation, at most 4C^2 = 4e18 < 2^63 - 1, and long long is enough up to C = 1 518 500 249 (computed and asserted; same bound as vector-orientation and segment-intersection); the template keeps __int128 as a margin and states the bound. Template convex-hull.cpp now holds both policies: convex_hull (pop on <= 0, corners only, unchanged so the engine demo is identical) and convex_hull_boundary (pop on < 0, plus the all-collinear branch, which the old repo only had in the CSES solution); Assumes: 0-based vector of points, any order, duplicates allowed, |x|, |y| <= 1e9, y up / cross > 0 = counter-clockwise; output counter-clockwise from the smallest (x, y) point, first point not repeated. New convex-hull.test.cpp (both functions vs an O(n^3) brute force on 12 000 random sets incl. duplicates, all-collinear, vertical lines, n = 1, 2, plus exact checks at 1e9). Engine: additive keepCollinear flag on engines/geometry/demos/convex-hull.ts (default false renders as before) with two new message keys. Index convention pass 2026-12-02: points in a 0-based vector (no index arithmetic; the hull is a cyclic list, the next vertex of h[i] is h[(i + 1) % h.size()]). Figure plan: overview yes (gallery example, both chains), step figures 7 (CSES sample, both policies), visualizer yes (geometry engine, corners and keep-collinear, opens on the sample). Kit: convexhull (brute, gen 10 edge, 4 max shapes, check); injected bugs caught: <= 0 in the solution (edge 2), a double pop_back (edge 1), int coordinates with int products (edge 4, UBSan), the missing all-collinear branch (template test). Open questions: is Kattis convexhull a good Easy item (multi-test, corners only)? VNOJ KMIX (point in hull): statement checked 2026-12-02, kept in Medium. Should rotating calipers get its own page with a template?"
 ---
 
-Convex hull is the first geometry algorithm that usually feels like a full contest technique rather than just a primitive.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import { convexHullDemo } from '~/components/viz/engines/geometry/demos/convex-hull';
+import HullViz from '~/components/viz/convex-hull/HullViz.svelte';
+import { hullBoundaryDemo, hullDemo } from '~/components/viz/convex-hull/hull';
+import { overviewStep, workedSteps } from '~/components/viz/convex-hull/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Given a set of planar points, the convex hull throws away everything interior and keeps only the outer boundary. That one reduction is so powerful because many later problems become easier once only the extreme points remain:
+export const W = workedSteps();
 
-- perimeter or area of the outer envelope
-- farthest pair of points
-- width / diameter style follow-ups
-- point inclusion against the outer boundary
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-This page uses **Andrew's monotone chain** as the main route because it is the cleanest first hull algorithm in contests:
-
-- no angle sorting
-- no trigonometry
-- one trusted orientation predicate
-- a simple stack invariant on two monotone chains
+The convex hull of a set of points is the smallest convex polygon that contains them all: a rubber band snapped around
+nails. It throws away every interior point and keeps the outer boundary, so later questions (perimeter or area of the
+envelope, the farthest pair, width, "is this point inside the cloud?") only look at a few extreme points. This page builds it
+with **Andrew's monotone chain**: sort, then two stack passes driven by one orientation test.
 
 ## At A Glance
 
-Reach for convex hull when:
+- **Use when:** a static set of points and the answer depends only on its outer boundary or extreme points: "the smallest convex polygon containing all points", "wrap a fence / rubber band around the trees", "print all points on the convex hull", "the farthest pair of points", "can this mixture be made from these ingredients?" (a point inside the hull), "keep only the extreme points, then …". Also hidden hulls: the lower envelope of points `(i, prefix_i)`, lines or parabolas turned into points.
+- **Do not use when:**
+  - the input already **is** a polygon and the question is about it (area, point inside): use [Polygon Area And Point Location](../polygon-area-point-location/) directly, no hull needed;
+  - the region is an intersection of half-planes ("the area every constraint allows"): that is [Half-Plane Intersection](../half-plane-intersection/), the dual problem;
+  - points arrive and leave online, or live in 3D: a static 2D hull is wrong or too slow; use a dynamic hull or a 3D algorithm ([Special Cases](#special-cases-and-optimisations));
+  - only the closest pair is asked: interior points matter there, see [Nearest Pair](../nearest-pair/).
+- **Key idea:** sort the points by `(x, y)`. The **lower hull** is a chain that only turns left when walked from left to right, so keep it on a stack and pop the top while the last two stack points and the new point do **not** turn left (`cross ≤ 0`); every point is pushed and popped at most once. The **upper hull** is the same pass from right to left. Join the two chains.
+- **Complexity:** `O(n log n)` time (the sort; the two passes are `O(n)`), `O(n)` memory: about 16 MB at $n = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [convex-hull.cpp](#the-template), stress-tested: `convex_hull(pts)` keeps corners only, `convex_hull_boundary(pts)` keeps every point on the boundary. Points come in a 0-based `vector<Point>` in any order, duplicates allowed, `|x|, |y| ≤ 10^9`, `y` points up; the result is counter-clockwise from the smallest `(x, y)` point, without repeating it at the end.
+- **Main trap:** the pop rule **is** the collinear policy: `≤ 0` drops points in the middle of an edge, `< 0` keeps them, and the judge decides which one is wanted ([Common Mistakes](#common-mistakes) 1, 2).
+- **After this page you can:**
+  1. recognise a hull problem, including hidden ones, and tell it from polygon or half-plane problems;
+  2. prove why sorting plus a local turn test builds the hull, and why the passes are linear;
+  3. code, check and stress-test Andrew's algorithm in both collinear policies (the motivating problem);
+  4. (Going Deeper) use Graham scan and Jarvis march, a single half hull, rotating calipers for the diameter, and `O(log n)` point-in-hull queries.
 
-- the statement asks for the outer boundary of a point set
-- interior points seem irrelevant to the final quantity
-- a later question talks about diameter, fence length, envelope, or extreme points
-- the first simplification step feels like "keep only the boundary"
+## Before You Start
 
-Strong contest triggers:
+- **Cross product and orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(u, v) = u_x v_y - u_y v_x$; for points `a, b, c`, $\operatorname{cross}(b - a, c - a) > 0$ means `a → b → c` turns left (counter-clockwise), $< 0$ right (clockwise), $= 0$ collinear. It is twice the signed area of the triangle.
+- **Sorting** ([Sorting](../../foundations/patterns/sorting/)): sorting a `vector` of structs with `operator<` in `O(n log n)`; `unique` after `sort` removes equal neighbours.
+- **A stack** in a `vector`: `push_back`, `back()`, `pop_back()`; the element under the top is `v[v.size() - 2]`.
 
-- "smallest convex polygon containing all points"
-- "wrap a fence / rubber band around the points"
-- "print all points on the hull"
-- "farthest pair of points"
-- "reduce to extreme points, then solve something on the boundary"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Compute $\operatorname{cross}(b - a, c - a)$ for `a = (0, 0)`, `b = (2, 0)`, `c = (1, 3)`. Is `c` left or right of `a → b`?
+2. Are `(0, 0)`, `(2, 2)`, `(5, 5)` collinear? Which cross product tells you?
+3. After `sort` of `(2, 1), (1, 5), (1, 2), (2, 1)` by `(x, y)` and `unique`, what is left?
 
-- the input is already a polygon and the task is about its own edges, not the hull of a point cloud
-- the problem is really half-plane intersection, not point-set hull construction
-- the hull is only a tiny subroutine and the true challenge is dynamic updates or higher dimensions
+<Hint title="Answers">
+1. $(2, 0) \times (1, 3) = 2 \cdot 3 - 0 \cdot 1 = 6 > 0$: left ([Vector And Orientation](../vector-orientation/)).
+2. Yes: $\operatorname{cross}((2, 2), (5, 5)) = 2 \cdot 5 - 2 \cdot 5 = 0$.
+3. `(1, 2), (1, 5), (2, 1)` ([Sorting](../../foundations/patterns/sorting/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain why sorting plus orientation checks are enough
-- you know what invariant the lower and upper chains maintain
-- you can choose the correct collinear-point policy for the judge
-- you know why Andrew monotone chain is usually the best first implementation
-- you can see rotating calipers as the next step after hull construction
+- **convex set:** with any two of its points it contains the whole segment between them.
+- **convex hull** of a finite set `P`: the smallest convex set containing `P`; in the plane a convex polygon (or a segment or a point when `P` is degenerate), written as its boundary points in cyclic order.
+- **corner (vertex, extreme point):** a hull point that is not inside the segment between two other points of `P`. A **boundary point** is any point of `P` on the hull's boundary, corners and points in the middle of an edge.
+- **collinear:** three points on one line, $\operatorname{cross} = 0$. The **collinear policy** of a task says whether boundary points in the middle of an edge are printed.
+- **lower hull / upper hull:** the part of the hull from the leftmost to the rightmost point going below (counter-clockwise) / above. Together they are the whole hull.
+- **counter-clockwise (CCW):** the order in which the inside is on the left; with `y` pointing up, a left turn has $\operatorname{cross} > 0$.
+- **supporting line** through a point `p`: a line through `p` with all of `P` on one closed side. A point is on the hull's boundary exactly when it has one.
 
-## Prerequisites
+## Motivating Problem: Convex Hull
 
-- [Vector And Orientation](../vector-orientation/)
-- [Sorting](../../foundations/patterns/sorting/)
+> Given `n` points in the plane, determine their convex hull. Print the number `k` of points that lie on the hull, then the
+> `k` points, in any order. Print **all** points that lie on the hull (also those in the middle of an edge).
+> Every point is distinct and the hull has positive area.
+> Limits: $3 \le n \le 2 \cdot 10^5$, $-10^9 \le x, y \le 10^9$; time limit 1 s.
 
-Helpful neighboring topics:
+This is CSES [Convex Hull](https://cses.fi/problemset/task/2195).
 
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Point In Polygon template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/point-in-polygon.cpp)
+**Input:** `n`, then `n` lines `x y`. **Output:** `k`, then `k` lines `x y`.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `6`<br />`2 1`<br />`2 5`<br />`3 3`<br />`4 3`<br />`4 4`<br />`6 3` | `4`<br />`2 1`<br />`6 3`<br />`4 4`<br />`2 5` |
 
-We are given a finite set of planar points:
+By hand: the triangle `(2, 1)`, `(6, 3)`, `(2, 5)` contains every point. `(3, 3)` and `(4, 3)` are strictly inside it, but
+`(4, 4)` lies on the edge from `(6, 3)` to `(2, 5)`: $\operatorname{cross}((2,5) - (6,3), (4,4) - (6,3)) = (-4)(1) - (2)(-2) = 0$, and it
+is between them. So it is a boundary point and must be printed: 4 points. A corners-only hull would print 3 and be wrong here.
 
-$$
-P = \{p_1, p_2, \dots, p_n\}.
-$$
-
-Its convex hull is the smallest convex set containing all points in `P`.
-
-In contest output, the hull is usually represented by its boundary vertices in cyclic order.
-
-The core predicate is orientation:
-
-$$
-cross(b-a,\ c-a).
-$$
-
-Interpretation:
-
-- positive: `a -> b -> c` is a counterclockwise turn
-- negative: clockwise turn
-- zero: collinear
-
-Andrew's monotone chain begins by sorting all points lexicographically:
-
-1. by `x`
-2. then by `y`
-
-Then it builds:
-
-- a lower hull from left to right
-- an upper hull from right to left
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-At a high level, a point lies on the hull if it is extreme in some direction.
+A point `p` is on the boundary exactly when it has a supporting line, and a supporting line can be taken through `p` and another
+input point `q`: then every point `r` satisfies $\operatorname{cross}(q - p, r - p) \ge 0$. Trying every `p`, every `q` and every `r` is
+`O(n^3)`; testing every pair `(p, q)` as a hull edge is the same cubic work. It is easy to trust, so it is the
+[kit's brute force](#generate-tests-and-compare), but at $n = 2 \cdot 10^5$ it would need $8 \cdot 10^{15}$ steps.
 
-That sounds simple, but a direct brute force approach is ugly:
+### The Idea
 
-- guess which points belong to the boundary
-- try all possible supporting lines
-- or test every edge candidate against all other points
+Sort the points by `x` (then `y`). The leftmost point `L` and the rightmost point `R` are on the hull, and they split it into a
+**lower** chain and an **upper** chain. Walked from left to right, the lower chain visits its points **in sorted order** and turns
+**left** at every corner. So build it incrementally on a stack: when a new point `p` arrives, look at the last two stack points
+`a, b`. If `a → b → p` does not turn left, `b` sits on or above the segment `a → p` and cannot be a lower-hull corner any more: pop it,
+and test again. Then push `p`. The upper chain is the same pass from right to left. Global convexity becomes a sequence of local
+turn tests.
 
-These approaches are too slow or too awkward for contest use.
+The frame below is the gallery's 9-point example just before the two chains are joined: the lower chain (green) was built left to
+right, the upper chain (purple) right to left, and the last turn test is drawn as a coloured triangle.
 
-### The Structural Observation
+<GeometryFrame demo={convexHullDemo} step={overviewStep()} lang="en" />
 
-After sorting points from left to right, the lower hull must appear in that same order.
+What to notice: the two chains meet only at the leftmost and the rightmost point, and every interior point was pushed once and
+popped once. The collinear policy hides in "does not turn left": popping on `cross ≤ 0` also removes a point in the middle of a
+straight edge, popping only on `cross < 0` keeps it.
 
-So instead of solving "the whole hull" at once, we can solve:
+### How Far It Scales
 
-- the lower boundary chain
-- the upper boundary chain
+For Convex Hull, $n = 2 \cdot 10^5$, at roughly $10^8$ simple steps per second:
 
-separately.
+- **Andrew:** the sort makes about $n \log_2 n \approx 3.5 \cdot 10^6$ comparisons; each pass does at most `n` pushes and `n` pops,
+  so at most about $4n = 8 \cdot 10^5$ cross products in all. Measured: 0.30–0.47 s CPU on the four max shapes of the
+  [kit](#generate-tests-and-compare) (200 000 points printed on two of them), most of it reading and printing.
+- **Memory:** a `Point` is 16 bytes (`long long x, y`). The input `vector`, the template's sorted copy, `lower`, `upper` and the
+  joined result hold at most `n` points each: at most **16 000 000 bytes** (16 MB) against the usual 256 MB (CSES gives 512 MB).
+  No recursion.
+- **Overflow:** with $|x|, |y| \le C$ the chain's test `cross(b - a, p - b)` has the same value as the three-point orientation
+  $\operatorname{cross}(b - a, p - a)$, twice the area of a triangle inside a $2C \times 2C$ square, so
+  $|\operatorname{cross}| \le 4C^2 = 4 \cdot 10^{18}$ for $C = 10^9$; each of its two products of **differences** (each at most $2C$) is also at most $4C^2$
+  ([Vector Orientation](../vector-orientation/#how-far-it-scales)). That fits `long long` (max $\approx 9.22 \cdot 10^{18}$), but only up to
+  $C = 1\,518\,500\,249$; the template computes in `__int128`, so it does not depend on this margin. The products overflow `int`
+  long before ([Common Mistake 5](#common-mistakes)).
 
-That is the first major simplification.
+| Algorithm | Time | `n` that fits in about 1 s |
+| --- | --- | --- |
+| brute force (supporting lines) | `O(n^3)` | about 460 |
+| Jarvis march ([Variants](#jarvis-march-gift-wrapping)) | `O(n·h)`, `h` = hull size | any `n` if `h` is tiny; about $10^4$ when every point is on the hull |
+| Andrew's monotone chain | `O(n log n)` | several million (input-bound) |
 
-### Why Local Turn Checks Are Enough
+## Worked Example, Step By Step
 
-Suppose we are building the lower hull from left to right, and we currently have the last two chosen hull points `a` and `b`.
+The input is the motivating sample. We run the corners-only template (`convex_hull`) first and then show where the keep-collinear
+version (`convex_hull_boundary`) differs. Points are relabelled `0..5` in sorted order.
 
-Now we want to add a new point `c`.
+**Step 1.** Sort by `(x, y)`: `0 = (2, 1)`, `1 = (2, 5)`, `2 = (3, 3)`, `3 = (4, 3)`, `4 = (4, 4)`, `5 = (6, 3)`.
 
-If the turn `a -> b -> c` is not compatible with the lower hull policy, then `b` cannot remain on that chain:
+<GeometryFrame demo={hullDemo} step={W.sorted} lang="en" />
 
-- either it creates a right turn
-- or it is collinear and the judge wants only corners
+What to notice: with equal `x`, the lower `y` comes first, so the lower pass starts at the lowest of the leftmost points.
 
-So `b` can be popped immediately.
+**Step 2.** The lower pass pushes `0` and `1`. Point `2 = (3, 3)` arrives: $\operatorname{cross}(1 - 0, 2 - 1) = \operatorname{cross}((0, 4), (1, -2)) = -4 < 0$.
 
-This is the key monotone-chain insight:
+<GeometryFrame demo={hullDemo} step={W.firstPop} lang="en" />
 
-- global convexity reduces to repeated local orientation cleanup
+What to notice: a right turn at `1`, so `1 = (2, 5)` is above the segment `0 → 2` and cannot be on the lower hull: it is popped.
+It is not lost: the upper pass will meet it again.
 
-### Why Sorting Is What Makes This Work
+**Step 3.** `2` and `3` are pushed and popped in the same way; `4` makes a left turn and stays for a while. Then `5 = (6, 3)` arrives
+and pops `4` (cross $-2$) and `3` (cross $-4$). The lower pass ends with the stack `0, 5`.
 
-Without sorting, a local turn test would not be enough.
+<GeometryFrame demo={hullDemo} step={W.lowerDone} lang="en" />
 
-Sorting gives a left-to-right order in which:
+What to notice: the lower hull is the single edge `(2, 1) → (6, 3)`; every other point lies above it.
 
-- every candidate for the lower hull arrives in the only order it could appear on that chain
-- every point popped from the stack has become provably redundant for that chain
+**Step 4.** The upper pass runs from `5` back to `0`. It builds `5, 4, 2`, pops `2` when `1` arrives (cross $-3$), and then tests
+`5 → 4 → 1`: $\operatorname{cross} = 0$, the three points are collinear.
 
-So the algorithm is:
+<GeometryFrame demo={hullDemo} step={W.straight} lang="en" />
 
-1. sort points
-2. maintain a stack-like hull
-3. pop while the last turn violates the chosen policy
+What to notice: the corners-only rule pops on `cross ≤ 0`, so `4 = (4, 4)` is removed although it lies on the boundary.
 
-That is the whole technique.
+**Step 5.** `1` is pushed, then `0` (cross 16, a left turn). Drop the last point of each chain (it is the first point of the other)
+and join.
 
-## Core Invariant And Why It Works
+<GeometryFrame demo={hullDemo} step="last" lang="en" />
 
-### Lower Hull Invariant
+What to notice: the corners-only hull is `0 → 5 → 1`, that is `(2, 1), (6, 3), (2, 5)`, counter-clockwise. The run has 22 steps.
+For CSES this is **wrong**: it misses `(4, 4)`.
 
-After processing the first `i` sorted points, the `lower` stack satisfies:
+**Step 6.** The keep-collinear version pops only on `cross < 0`. At the same moment it keeps `4`:
 
-1. its points appear in increasing lexicographic order
-2. every consecutive triple on the stack satisfies the chosen turn policy
-3. the stack is exactly the lower convex chain of the processed prefix
+<GeometryFrame demo={hullBoundaryDemo} step={W.keep} lang="en" />
 
-When a new point `p` arrives:
+What to notice: the stack becomes `5, 4, 1`; the straight turn at `4` is allowed.
 
-- if the last turn is still valid, append `p`
-- otherwise pop the middle point and try again
+**Step 7.** `0` is pushed (cross 8) and the chains are joined.
 
-Why is popping correct?
+<GeometryFrame demo={hullBoundaryDemo} step="last" lang="en" />
 
-If the triple `(a, b, p)` makes a forbidden turn for the lower chain, then point `b` lies inside or on the wrong side of the boundary formed by `a` and `p`. It cannot be a vertex of the lower hull of the processed prefix anymore.
+What to notice: the hull `0 → 5 → 4 → 1`, that is `(2, 1), (6, 3), (4, 4), (2, 5)`: the sample answer, in counter-clockwise order.
 
-So removing it is safe.
+## Guided Exercise
 
-It also can never become useful again later in the same lower pass. Future points only move farther right in sorted order, so once `b` has become redundant between `a` and `p`, no later point can force `b` back onto that lower chain.
+The player runs the template's own lines and opens on the worked example. The first one is `convex_hull` (corners only):
 
-### Upper Hull Invariant
+<HullViz client:visible lang="en" />
 
-The same idea works from right to left for the upper hull.
+The second one is `convex_hull_boundary` (keeps every boundary point):
 
-Nothing fundamentally new happens there; it is the same chain-cleanup logic in the opposite direction.
+<HullViz client:visible lang="en" variant="boundary" />
 
-So the full correctness argument is:
+Predict first, then step.
 
-1. the lower pass constructs the correct lower chain
-2. the upper pass constructs the correct upper chain
-3. removing the duplicated endpoints and concatenating the chains gives the full hull boundary in cyclic order
+1. In the first player, before step 4: which point does `(3, 3)` pop, and what is the cross product?
+2. Type `0 0, 1 2, 2 1, 3 0` into both players. In the upper pass, what happens to `(2, 1)` when `(1, 2)` arrives? What are the two hulls?
+3. Type `0 0, 1 1, 2 2` into the second player. What does it return, and why does it not run the passes?
+4. Type `0 0, 0 0, 1 0, 0 1` into the first player. How many points are left after the sort, and what is the hull?
+5. Type `0 0, 4 0, 4 4, 0 4, 2 0, 4 2, 2 4, 0 2, 2 2` (a square with midpoints and centre). How many points does each player return?
 
-### Why The Whole Algorithm Is Linear After Sorting
+<Hint title="Check 1">
+It pops point 1 = `(2, 5)`: $\operatorname{cross}((0, 4), (1, -2)) = -4$, a right turn.
+</Hint>
 
-Each point is:
+<Hint title="Check 2">
+`(3, 0) → (2, 1) → (1, 2)` is collinear (cross 0). The first player pops `(2, 1)` and returns `(0, 0), (3, 0), (1, 2)`; the second keeps it and returns `(0, 0), (3, 0), (2, 1), (1, 2)`. Then `(0, 0)` makes a left turn (cross 6).
+</Hint>
 
-- pushed onto a chain at most once
-- popped from that chain at most once
+<Hint title="Check 3">
+It returns all three points, sorted. All points are collinear, so both passes would keep every point and the join would print `(1, 1)` twice ([Common Mistake 2](#common-mistakes)); the template returns early.
+</Hint>
 
-So the total chain-construction work is `O(n)`.
+<Hint title="Check 4">
+Three: the duplicate `(0, 0)` is removed by `unique`. The hull is the triangle `(0, 0), (1, 0), (0, 1)`.
+</Hint>
 
-The full complexity is therefore dominated by the sort:
+<Hint title="Check 5">
+The first returns the 4 corners; the second returns the 8 boundary points (corners and midpoints), never the centre `(2, 2)`.
+</Hint>
 
-$$
-O(n \log n).
-$$
+## Why It Works
 
-### The Collinear Policy Is Part Of The Algorithm
+Let `P` have at least two distinct points, sorted by `(x, y)` without duplicates: $p_1 < p_2 < \dots < p_m$. Corners-only
+rule first; the keep-collinear rule is in [Variants](#keep-every-boundary-point).
 
-This is the most important implementation choice.
+**Lemma 1 (the chains).** $p_1$ and $p_m$ are corners of the hull. The lower hull, the hull boundary walked counter-clockwise from
+$p_1$ to $p_m$, visits its corners in increasing `(x, y)` order and turns strictly left at each of them.
 
-If your pop condition is:
+*Proof.* A segment between two other points of `P` that contained $p_1$ would need an endpoint with smaller `x`, or with equal `x`
+and smaller `y`; there is none, so $p_1$ is a corner, and likewise $p_m$. Walk the hull counter-clockwise from $p_1$. A convex
+polygon turns left at every corner, so the edge direction only rotates counter-clockwise, 360° in total. The first edge leaves $p_1$
+with `x` growing (no point lies straight below $p_1$, and the left side is walked last), and the direction keeps a non-negative
+`x` component until the walk reaches the largest `x`; only the last edge of the chain can be vertical, going up to $p_m$. So the
+lower chain visits its corners in increasing `(x, y)` order and turns strictly left at each. ∎
+
+**Lemma 2 (pass invariant).** After the lower pass has handled $p_1, \dots, p_i$, the stack is exactly the list of lower-hull corners of
+$\{p_1, \dots, p_i\}$, from $p_1$ to $p_i$.
+
+*Proof by induction on `i`.* For `i = 1` the stack is $[p_1]$. Step $i - 1 \to i$: $p_i$ is the rightmost point of the prefix (largest
+`(x, y)`), so it is a corner of the prefix's lower hull and ends it. A stack point `b` with predecessor `a` stays a lower-hull corner
+after adding $p_i$ exactly when $a \to b \to p_i$ turns strictly left; otherwise `b` lies on or above the segment from `a` to $p_i$, so it is
+inside the new hull or in the middle of its edge `a … p_i`, not a corner. The loop pops exactly these `b` from the top. Once the
+top triple turns left, the chain below it is unchanged: every earlier triple already turned left (induction), and a convex chain
+that turns left at its last corner toward $p_i$ stays convex, so nothing deeper can be removed. A popped point never returns:
+later points are further right, so the segment that covered it is replaced by segments that still cover it. ∎
+
+**Theorem 3.** The lower pass over $p_1 \dots p_m$ and the same pass over $p_m \dots p_1$ (which builds the upper hull, by the
+symmetric argument: rotate the plane by 180°) give the two chains; removing the last point of each (it is the first point of
+the other) and joining them lists every corner exactly once, counter-clockwise, starting at $p_1$.
+
+**Cost.** Each point is pushed once per pass and popped at most once per pass, and every loop test either pops or ends the loop,
+so the passes do `O(n)` work and the total is `O(n log n)` for the sort, with `O(n)` memory. Sorting cannot be avoided in general:
+the hull of the points $(a_i, a_i^2)$ lists the $a_i$ in sorted order, so any hull algorithm sorts, $\Omega(n \log n)$ in the usual
+comparison model.
+
+### Counterexample: The Same Stack Without Sorting
+
+The proof uses the sorted order twice: the new point is always the rightmost one so far, and a popped point stays covered. Feed
+the same stack the points in input order `(0, 0)`, `(4, 0)`, `(2, -2)`, `(2, 2)`:
+
+- `(2, -2)` pops `(4, 0)`: $\operatorname{cross}((4, 0), (-2, -2)) = -8$;
+- `(2, 2)` is pushed after a left turn: the "chain" is `(0, 0), (2, -2), (2, 2)`.
+
+But `(4, 0)` is a corner of the hull `(0, 0), (2, -2), (4, 0), (2, 2)`: it lies to the right of `(2, -2) → (2, 2)`
+($\operatorname{cross} = -8$), outside the polygon the stack describes. It was popped because a point that comes **later in the input but earlier
+in x** made it look inside. Sorting is what makes a pop final.
+
+## Implementation
+
+Pseudocode of one pass (the other pass is the same over the reversed list):
 
 ```text
-while cross(...) <= 0: pop
+sort points by (x, y), remove duplicates
+for p in points:
+    while stack has >= 2 points and turn(second-from-top, top, p) is not allowed:
+        pop
+    push p
+allowed = left turn (cross > 0)                 corners only
+allowed = left turn or straight (cross >= 0)    every boundary point
 ```
 
-then you remove collinear middle points and keep only the extreme corners.
+### The Template
 
-If your pop condition is:
+<CodeFromFile path="templates/geometry/convex-hull.cpp" mark="49,57,62-64,73-77,81,89" />
 
-```text
-while cross(...) < 0: pop
+Block by block:
+
+- **Lines 24–38:** `Point` with `long long` coordinates and the `(x, y)` order; `cross(a, b)` in `__int128`.
+- **Lines 41–45 (and 69–73):** sort, remove duplicates with `unique`; one point (or, for the boundary version, two) is its own hull.
+- **Lines 47–53:** the lower pass. Line 49 is the pop rule: pop while `cross(top − second, p − top) ≤ 0`, that is, while the turn
+  at the top is not strictly left. Lines 54–61 are the upper pass over the points from right to left, with the same rule (line 57).
+- **Lines 62–64:** each chain ends with the first point of the other: drop it, then append `upper` to `lower`. The result starts at
+  the smallest `(x, y)` point and is counter-clockwise, with no repeated first point.
+- **`convex_hull_boundary`:** the same code with `< 0` on lines 81 and 89 (pop only on a right turn, so straight turns stay), and
+  lines 73–77: when every point is collinear, both passes would keep all points and the join would list the middle ones twice,
+  so it returns the sorted points once.
+
+The stress test `convex-hull.test.cpp` compares both functions with a brute force (supporting lines for boundary points; "not
+strictly between two other points" for corners) on 12 000 random small sets with duplicates, all-collinear sets, vertical lines
+and `n = 1, 2`, checks the start point and the counter-clockwise order, and checks exact results at $\pm 10^9$.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/convex-hull/convexhull.cpp" mark="39-42,46,54,73-74" />
+
+- **Lines 33–63:** `convex_hull_boundary` from the template; CSES wants every boundary point, so the pop rule is `< 0` (lines 46, 54).
+- **Lines 39–42:** the all-collinear branch. CSES promises a positive area, so it never runs here, but it keeps the function safe
+  to copy into other tasks.
+- **Lines 73–74:** print `k` and the points (any order is accepted; this one is counter-clockwise).
+
+For the sample it prints `4`, then `2 1`, `6 3`, `4 4`, `2 5`.
+
+Implementation notes:
+
+- **Name the policy in a comment** next to the pop rule ("pop on `≤ 0`: corners only"): it is the line someone will later "fix"
+  into the wrong policy.
+- **One orientation convention everywhere:** `cross > 0` = counter-clockwise with `y` up, in the primitives, the hull, segment
+  intersection and point-in-polygon. Screen coordinates (`y` down) flip every orientation.
+- **Output convention:** the template returns counter-clockwise, no repeated first point. If a later routine (shoelace, calipers)
+  wants the first point repeated or clockwise order, convert at that routine, not inside the hull builder.
+- **Trust orientation, not pictures:** the whole algorithm is sort, cross-product signs and stack pops; no angles, no floating point.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. The wrong pop rule for the judge.** With `≤ 0` on CSES, the sample prints 3 points and misses `(4, 4)` (kit edge case 2, the
+square with its midpoints, prints 4 instead of 8). With `< 0` on a "corners only" task, the same inputs print too many. Read the
+statement: "all points on the hull" means `< 0`; "vertices of the hull", "minimum number of points" means `≤ 0`.
+
+**2. Keep-collinear rule without the all-collinear branch.** For `(0, 0), (1, 1), (2, 2)` the lower pass keeps all three, the upper
+pass keeps all three in reverse, and the join gives `(0, 0), (1, 1), (2, 2), (1, 1)`: a point printed twice. The corners-only rule
+does not have this problem (it returns `(0, 0), (2, 2)`).
+
+**3. Duplicates not removed.** With the `< 0` rule a repeated point survives: `(0, 0), (0, 0), (0, 1), (1, 0)` leaves the lower stack
+`(0, 0), (0, 0), (1, 0)`, because the zero vector gives `cross = 0`. Always `sort` then `unique` first.
+
+**4. Joining without dropping the chain ends.** Skipping the two `pop_back()` calls before the join lists the leftmost and the
+rightmost point twice: 5 points instead of 3 on the sample (6 instead of 4 with the boundary rule). Popping once too often loses
+a corner (kit edge case 1, the triangle).
+
+**5. `int` arithmetic.** `int` coordinates and `a.x * b.y` overflow at $10^9 \cdot 10^9$ (edge case 4, the sanitizer reports it).
+Read coordinates as `long long` and compute the cross product in `long long` (enough up to $|x|, |y| \le 1\,518\,500\,249$) or, as the
+template does, in `__int128`.
+
+**6. Forgetting to sort, or sorting by angle with `atan2`.** Without the `(x, y)` sort the stack loses corners
+([Counterexample](#counterexample-the-same-stack-without-sorting)); an angle sort with floating `atan2` mis-orders nearly collinear
+points at $10^9$ (that is [Graham scan](#graham-scan), with a cross-product comparator).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing at
+the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is
+specific to this page.
+
+| Problem | Brute force | Kit |
+| --- | --- | --- |
+| Convex Hull (motivating) | supporting line through every pair, `O(n^3)` | 10 edge cases, 4 max shapes, checker (any order) |
+
+The template has its own stress test, `convex-hull.test.cpp` (both policies, see [The Template](#the-template)).
+
+<CodeFromFile path="solutions/geometry/convex-hull/convexhull.gen.cpp" mark="10-20" />
+
+The marked lines are the edge list: the smallest input (a triangle); midpoints on every side of a square; vertical sides (ties in
+`x`); coordinates $\pm 10^9$; a point exactly on a long diagonal and one just inside a long edge (exact arithmetic); a long side full
+of points; points on a convex curve (all corners); only interior points; the sample. Small inputs have 3 to 9 distinct points on a
+grid of radius 2 to 5, so collinear triples are frequent, retried until the hull has positive area. Max inputs have
+$n = 2 \cdot 10^5$ in four shapes: random, every point on the border of a $2 \cdot 10^9$ square, a parabola of 63 245 corners with
+points inside, and a line of 199 999 points with one apex.
+
+<CodeFromFile path="solutions/geometry/convex-hull/convexhull.brute.cpp" />
+
+The checker `convexhull.check.cpp` compares the printed **set** with the brute force (and rejects repeated points); on max tests,
+where no brute output exists, it checks that the points are distinct input points and include the extreme points in `x` and `y`.
+
+Run: `bash ../../../scripts/stress.sh convexhull 300` inside `solutions/geometry/convex-hull` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/geometry/convex-hull --max 4` from the repository root.
+
+**What the kit caught.** The `≤ 0` rule fails edge case 2; an extra `pop_back` before the join fails edge case 1; `int`
+coordinates with `int` products fail edge case 4 (signed overflow); removing the all-collinear branch fails the template test
+(a repeated point). In each case an edge case failed before the first random test was run.
+
+**When a hull test fails,** print the sorted points with their labels and the stack after each push or pop, with the cross value
+of every test: the first pop or push that disagrees with your drawing shows whether the rule, the order or the arithmetic is wrong.
+
+**Edge-case checklist** (the generator covers all but the first three, which CSES excludes and the template test covers):
+
+- `n = 1`, `n = 2`, all points equal (template test);
+- all points collinear, with the keep-collinear rule (template test);
+- duplicates (template test);
+- a triangle, the smallest positive-area input (edge 1);
+- points in the middle of edges, including vertical edges (edges 2, 3, 7);
+- coordinates at $\pm 10^9$, exact collinearity and near-misses (edges 4, 5, 6);
+- every point a corner, and only interior points besides the corners (edges 8, 9).
+
+## Going Deeper
+
+The core built the hull with one algorithm. This layer proves the keep-collinear policy, shows the other classic algorithms and
+the half hulls hidden in DP and parabola problems, and the main things done after a hull: diameter with rotating calipers,
+point-in-hull queries, area and perimeter.
+
+## Variants
+
+### Keep Every Boundary Point
+
+**What changes:** pop only on a strict right turn (`cross < 0`), and return the sorted points when they are all collinear
+(`convex_hull_boundary`).
+
+**Proof.** Repeat Lemma 2 with "lower-hull boundary points" instead of corners: `b` stays on the lower boundary of the prefix plus
+$p_i$ exactly when $a \to b \to p_i$ does not turn right (a straight turn puts `b` on the segment `a … p_i`, which is part of the
+boundary). Points in the middle of a non-vertical edge belong to exactly one chain. A vertical edge can only be the first or the
+last edge of a chain: the lower pass ends with the whole right vertical side (the points of largest `x`, increasing `y`), the
+upper pass with the whole left side, and each chain drops only its last point, so each boundary point appears once — **unless**
+every point is collinear: then the whole input is both chains and every middle point would appear twice. Hence the special case.
+
+**Example:** the [worked example](#worked-example-step-by-step) step 6; kit edge case 3 has vertical sides on both ends.
+
+**Pitfall:** duplicates must be removed first ([Mistake 3](#common-mistakes)); and the all-collinear branch returns the points sorted,
+a segment walked once, not a closed polygon: a routine that needs a cycle must special-case it.
+
+### Graham Scan
+
+**What changes:** pick the lowest point (then leftmost) as a pivot, sort the others by angle around it, then run one stack pass with
+the same left-turn test, closing back at the pivot.
+
+**Proof:** in angular order every hull corner appears in its counter-clockwise position, and the stack argument of Lemma 2 applies
+with "angle" in place of "x". `O(n log n)`, `O(n)` memory.
+
+**Example:** on the sample the pivot is `(2, 1)`; by angle the others come `(6, 3)`, `(4, 3)`, `(4, 4)`, `(3, 3)`, `(2, 5)`.
+
+**Pitfall:** compare angles with the cross product (`cross(a − pivot, b − pivot) > 0` means `a` first), never with `atan2` on large
+coordinates; points at the same angle need a tie rule (nearer first, but on the **last** ray farther first when collinear points are
+kept). Andrew avoids all of this, which is why it is the default here.
+
+### Jarvis March (Gift Wrapping)
+
+**What changes:** start at the leftmost point; repeatedly choose the next point `q` such that every other point is left of
+`current → q` (one `O(n)` scan with the cross product), until you return to the start.
+
+**Cost:** `O(n·h)` time for `h` hull points, `O(n)` memory: faster than sorting when `h` is a small constant, quadratic when every
+point is on the hull (kit max shapes 1 and 3).
+
+**Pitfall:** among collinear candidates pick the farthest (corners only) or the nearest (keep boundary points), and remove duplicates,
+or the walk can loop forever.
+
+### Only The Lower Or The Upper Hull
+
+Many problems need only one chain, and the pass alone is the whole solution:
+
+- **Lower envelope of prefix sums.** "Make each segment's values equal to its average, lexicographically smallest result"
+  (Codeforces 1299C): the answer follows the lower hull of the points $(i, \text{pref}_i)$.
+- **Lines and parabolas as points.** A parabola $y = x^2 + bx + c$ through two points becomes a line after $y \to y - x^2$, so the
+  parabolas with no point above them are the edges of an upper hull (Codeforces 1142C).
+- **Convex hull trick.** The minimum of lines $y = k_i x + m_i$ is a lower envelope, the dual of a hull of points $(k_i, m_i)$:
+  [CHT And Li Chao Tree](../../dp/cht-li-chao/).
+
+**Pitfall:** points with equal `x` (keep only the relevant extreme `y`) and the collinear rule (an edge through three points counts once).
+
+### Rotating Calipers: Diameter And Width
+
+The farthest pair of points is a pair of hull corners (brute force over all pairs is `O(n^2)`). Walk the corners-only hull with two
+indices: for each edge `h[i] → h[i+1]`, advance `j` while the triangle area $\operatorname{cross}(h[i+1] - h[i], h[j+1] - h[i])$ grows; the corners
+`h[j]` reached are **antipodal** to the edge, and the diameter is the largest distance among these pairs. Each index goes around
+once: `O(h)` after the hull. The same walk gives the width (minimum over edges of the farthest corner's distance) and the minimum
+enclosing rectangle.
+
+**Pitfall:** run it on the corners-only hull: the usual argument needs strictly convex corners, and collinear points create
+runs of equal area where "advance while the area grows" can stop early. Indices wrap with `% h`; compare squared distances in
+`long long` ($\le 8 \cdot 10^{18}$ at $\pm 10^9$).
+
+### Point In The Hull In O(log n)
+
+After the hull is built, "is point `q` inside?" takes `O(log n)`: with `h[0]` as a fan centre, binary search the wedge
+`h[0], h[k], h[k+1]` containing `q` by the sign of $\operatorname{cross}(h[k] - h[0], q - h[0])$, then one orientation test against the edge
+`h[k] → h[k+1]`; check the two boundary rays first. This is VNOJ KMIX in the VNOI Wiki article; the general polygon case is on
+[Polygon Area And Point Location](../polygon-area-point-location/).
+
+### Area And Perimeter Of The Hull
+
+Feed the counter-clockwise hull to the shoelace formula ([Polygon Area And Point Location](../polygon-area-point-location/)): twice
+the area is $\sum_i \operatorname{cross}(h_i, h_{i+1})$ with indices modulo `h`, an integer. The perimeter (fence length) is
+$\sum_i |h_{i+1} - h_i|$ in floating point. Both work with either policy (collinear points add zero area and split an edge into parts
+of the same total length).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| the hull's vertices, area, perimeter, calipers later | `convex_hull` (pop on `≤ 0`) |
+| every input point on the boundary (CSES 2195) | `convex_hull_boundary` (`< 0` + all-collinear branch) |
+| a radial (angle) view is natural | Graham scan, cross-product comparator and a tie rule |
+| the hull has very few points | Jarvis march, `O(n·h)` |
+| only a lower or upper envelope matters | one pass of Andrew, equal `x` handled first |
+| farthest pair, width, smallest rectangle | corners-only hull, then rotating calipers |
+| many "inside the hull?" queries | hull, then binary search on a fan, `O(log n)` each |
+
+## Special Cases And Optimisations
+
+- **Degenerate sets.** One distinct point: the hull is that point. Two: a segment (`convex_hull` returns both ends). All collinear:
+  a segment; corners only returns its two ends, the boundary version every point once. A routine that needs a polygon (area,
+  calipers) must accept these.
+- **Other output conventions.** Clockwise order: reverse the result. First point repeated at the end: append `h[0]`. Input order or
+  input indices: sort indices instead of points and print indices; with duplicates, the statement says which copy.
+- **Floating-point coordinates.** Use an epsilon in the pop rule (`cross <= eps` for corners only) and accept that nearly collinear
+  points may go either way; prefer integers when the input allows (scale by a power of ten).
+- **Output-sensitive algorithms.** Kirkpatrick–Seidel and Chan's algorithm build the hull in `O(n log h)`; in contests sorting is
+  fast enough.
+- **Dynamic hulls.** Insert-only: keep the two chains in `std::set` ordered by `x` and erase neighbours that stop being convex
+  (amortised `O(log n)`). Deletions need heavier structures (offline divide and conquer).
+- **Convex layers (onion peeling):** repeatedly remove the hull; `O(n^2)` with Andrew per layer.
+- **3D hulls** are a different problem: a simple gift-wrapping method runs in `O(n^2)`, divide and conquer in `O(n log n)` but is hard
+  to code (VNOI Wiki, SPOJ CH3D).
+
+## Connections And History
+
+**Connections.** The hull is the bridge from a point cloud to a polygon: once it is built, the polygon tools apply
+([Polygon Area And Point Location](../polygon-area-point-location/): shoelace, point location). Its only primitive is the orientation
+test of [Vector And Orientation](../vector-orientation/), the same test as in [Segment Intersection](../segment-intersection/).
+Adding two convex polygons is a merge of their edge vectors by angle ([Minkowski Sum](../minkowski-sum/)); intersecting half-planes is
+the dual problem ([Half-Plane Intersection](../half-plane-intersection/)); a single chain is the lower envelope behind the
+[convex hull trick](../../dp/cht-li-chao/). The closest pair, by contrast, needs interior points ([Nearest Pair](../nearest-pair/)).
+
+**History.** Graham published the angular scan in 1972 ("An efficient algorithm for determining the convex hull of a finite planar
+set"), the first `O(n log n)` hull algorithm; Jarvis described gift wrapping in 1973; Andrew's monotone chain (1979, "Another
+efficient algorithm for convex hulls in two dimensions") replaced the angle sort by an `(x, y)` sort. Shamos (1978) introduced rotating
+calipers for the diameter, and Toussaint (1983) generalised them. Kirkpatrick and Seidel (1986) and Chan (1996) gave `O(n log h)`
+algorithms; the $\Omega(n \log n)$ lower bound comes from the reduction from sorting shown in [Why It Works](#why-it-works).
+
+## Check Yourself
+
+1. Trace the lower pass of the corners-only rule on the sorted points `(0, 0), (1, 1), (2, 0), (3, 2)`. Which point is popped, and with which cross products?
+
+<Hint title="Answer">
+`(2, 0)` arrives: $\operatorname{cross}((1, 1), (1, -1)) = -2 < 0$, pop `(1, 1)`. `(3, 2)` arrives: $\operatorname{cross}((2, 0), (1, 2)) = 4 > 0$, push. Lower hull `(0, 0), (2, 0), (3, 2)`. (`(1, 1)` comes back in the upper pass: all four points are corners.)
+</Hint>
+
+2. Find the bug. It should print every point on the hull (CSES).
+
+```cpp
+sort(p.begin(), p.end());
+vector<Point> h;
+for (int pass = 0; pass < 2; ++pass) {
+    int start = h.size();
+    for (auto &q : p) {
+        while (h.size() >= start + 2 && cross(h.back() - h[h.size() - 2], q - h.back()) <= 0) h.pop_back();
+        h.push_back(q);
+    }
+    h.pop_back();
+    reverse(p.begin(), p.end());
+}
 ```
 
-then collinear boundary points are kept.
+<Hint title="Answer">
+The pop rule `<= 0` drops boundary points in the middle of an edge; CSES needs `< 0` ([Mistake 1](#common-mistakes)), and then the all-collinear case and duplicates need care ([Mistakes 2, 3](#common-mistakes); CSES excludes both). Also `h.size() >= start + 2` compares `size_t` with `int`: fine here, but a warning worth fixing.
+</Hint>
 
-Neither is "more correct" in general. The judge decides which hull representation is wanted.
+3. You sort by `(y, x)` instead of `(x, y)` and run the same two passes. Is the invariant still valid? What do the two chains become?
 
-That means collinear handling is not a cosmetic choice. It is part of the problem specification.
+<Hint title="Answer">
+Yes: Lemma 2 only needs the new point to be the extreme one so far in a fixed direction. The chains become the right chain (bottom to top) and the left chain (top to bottom), and the result is still counter-clockwise, now starting at the lowest point (leftmost on ties).
+</Hint>
 
-In this repo, the two most useful anchors are:
+4. Coordinates are up to $2 \cdot 10^9$ in absolute value. Is `long long` still enough for the chain's cross product?
 
-- [convex-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull.cpp): a corner-only default
-- [Convex Hull practice note](../../../practice/ladders/geometry/convex-hull/convexhull/): boundary-all-points policy for the CSES task
+<Hint title="Answer">
+No: $4C^2 = 1.6 \cdot 10^{19} > 9.22 \cdot 10^{18}$. `long long` is safe only for $C \le 1\,518\,500\,249$ ([How Far It Scales](#how-far-it-scales)); use `__int128`.
+</Hint>
 
-## Complexity And Tradeoffs
+5. **Which statement fits this technique?** For each, say whether a convex hull solves it, and if not, which tool.
 
-For Andrew's monotone chain:
+   - (a) Given a simple polygon, is point `q` inside it?
+   - (b) 10⁵ trees; the shortest fence that encloses all of them.
+   - (c) The largest distance between two of 2·10⁵ points.
+   - (d) The smallest distance between two of 2·10⁵ points.
+   - (e) Which points of the region satisfy all `m` constraints `a_i x + b_i y ≤ c_i`?
+   - (f) Can the requested cocktail be mixed from these `n` cocktails (two concentrations each)?
 
-- sorting: `O(n log n)`
-- lower + upper construction: `O(n)`
-- total: `O(n log n)`
-- memory: `O(n)`
+<Hint title="Answer">
+(a) no: the polygon is given, use point in polygon ([Polygon Area And Point Location](../polygon-area-point-location/)). (b) yes: the perimeter of the hull. (c) yes: hull, then rotating calipers. (d) no: closest pair ([Nearest Pair](../nearest-pair/)). (e) no: [Half-Plane Intersection](../half-plane-intersection/). (f) yes: is the point inside the hull of the cocktails (VNOJ KMIX).
+</Hint>
 
-Practical tradeoffs:
+6. (Going Deeper) Why should rotating calipers run on the corners-only hull?
 
-| Algorithm | Best when | Time | Main tradeoff |
-| --- | --- | --- | --- |
-| Andrew monotone chain | standard contest hull construction | `O(n log n)` | must decide collinear policy carefully |
-| Graham scan | angle-sorting viewpoint is more natural for you | `O(n log n)` | angle sort and tie-breaking are easier to get wrong |
-| Jarvis march / gift wrapping | hull size `h` is tiny and output-sensitive behavior matters | `O(nh)` | worst-case quadratic |
-| hull as preprocessing for rotating calipers | later task is diameter / antipodal pairs | hull build `+` linear follow-up | only helps after hull is already correct |
+<Hint title="Answer">
+A collinear point in the middle of an edge gives a step where the area does not change, and the "advance while the area grows" rule can stop one corner too early; with strictly convex corners the area is unimodal along the hull.
+</Hint>
 
-Rule of thumb:
+7. (Going Deeper) On which max shape of the kit would Jarvis march be fastest, and on which would it time out?
 
-- for static 2D contest input, Andrew monotone chain is usually the best first implementation
-- Graham scan is historically important, but Andrew is usually cleaner in code
-- Jarvis march is conceptually simple, but rarely the first contest choice at large `n`
+<Hint title="Answer">
+Fastest on random points (shape 0: the hull has a few dozen points). It times out on the square border and the line with an apex (every point on the hull, about $4 \cdot 10^{10}$ steps).
+</Hint>
 
-## Variant Chooser
+## Practice Ladder
 
-| Variant | Use it when | Sort key | Main pitfall |
-| --- | --- | --- | --- |
-| Andrew monotone chain | default contest hull | lexicographic `(x, y)` | wrong pop condition for collinear policy |
-| Graham scan | you want an angle-sorted radial view | polar angle around a pivot | tie-breaking among equal angles |
-| keep-only-corners hull | judge wants polygon vertices only | same as chosen algorithm | accidentally removing necessary extreme endpoints |
-| keep-all-boundary-points hull | judge wants every collinear boundary point | same as chosen algorithm | duplicates when all points are collinear |
-| hull + rotating calipers | next task is diameter / farthest pair / width | hull first | forgetting that calipers expects cyclic hull order |
+Each note names the part of the page it trains. Codeforces problems carry their rating.
 
-## Worked Examples
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Convex Hull', url: 'https://cses.fi/problemset/task/2195', note: 'motivating problem, solved in full above: Andrew with the keep-collinear rule' },
+		{ judge: 'Kattis', name: 'Convex Hull', url: 'https://open.kattis.com/problems/convexhull', note: 'the corners-only template with several test cases; degenerate sets (one point, duplicates) from Special Cases' },
+	]}
+/>
 
-### Example 1: A Small Lower-Hull Trace
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '166B - Polygons', url: 'https://codeforces.com/problemset/problem/166/B', rating: 2100, note: 'is polygon B strictly inside convex polygon A? the keep-collinear hull of A ∪ B' },
+		{ judge: 'Codeforces', name: '1299C - Water Balance', url: 'https://codeforces.com/problemset/problem/1299/C', rating: 2100, note: 'a lower hull in disguise: prefix sums as points (Only The Lower Or The Upper Hull)' },
+		{ judge: 'VNOJ', name: 'KMIX', url: 'https://oj.vnoi.info/problem/kmix', note: 'can each requested cocktail be mixed from the given ones? A mix is a convex combination, so this is point in hull with the boundary included, N, M ≤ 10^5: O(log n) per query; the hull can be a point or a segment' },
+		{ judge: 'USACO', name: 'Cow Curling', url: 'http://usaco.org/index.php?page=viewproblem2&cpid=382', note: "count one team's stones inside the hull of the other's: hull + point-in-hull queries" },
+	]}
+/>
 
-Take the sorted points:
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '406D - Hill Climbing', url: 'https://codeforces.com/problemset/problem/406/D', rating: 2200, note: 'the upper-hull stack from the right gives a tree of "next visible hill"; then LCA' },
+		{ judge: 'Codeforces', name: '1142C - U2', url: 'https://codeforces.com/problemset/problem/1142/C', rating: 2400, note: 'parabolas become lines after y − x²: count edges of the upper hull, collinear points dropped' },
+		{ judge: 'Codeforces', name: "605C - Freelancer's Dreams", url: 'https://codeforces.com/problemset/problem/605/C', rating: 2400, note: 'mix projects in time: the target direction meets the hull of the projects' },
+	]}
+/>
 
-$$
-(0,0),\ (1,1),\ (2,0),\ (3,2).
-$$
+For *Kattis Convex Hull*:
 
-Build the lower hull with the policy "remove clockwise turns and also remove collinear middle points", so the pop condition is `cross <= 0`.
+<Hint n={1}>
+Read test cases until `n = 0`. Remove duplicates before anything else; one distinct point is a hull of size 1, and the corners-only rule handles two points and all-collinear sets.
+</Hint>
 
-Start:
+For *Polygons*:
 
-- lower = `[(0,0), (1,1)]`
+<Hint n={1}>
+B is strictly inside A exactly when no point of B is on the boundary of the hull of A ∪ B, counting boundary points in the middle of edges. Use the keep-collinear rule; A is given clockwise, the hull order does not matter here.
+</Hint>
 
-Now add `(2,0)`.
+For *Water Balance*:
 
-Compute:
+<Hint n={1}>
+Plot $(i, \text{pref}_i)$ for $i = 0..n$. Averaging a segment replaces the graph between its ends by a straight line; the lexicographically smallest result is the lower convex hull of these points.
+</Hint>
 
-$$
-cross((1,1)-(0,0),\ (2,0)-(1,1)) = cross((1,1), (1,-1)) = -2.
-$$
+<Hint n={2}>
+One lower pass with a stack (pop while the turn is not strictly left), then each hull edge gives one block of equal values. Compare slopes with cross products in `long long`.
+</Hint>
 
-This is a right turn, so `(1,1)` cannot stay on the lower hull. Pop it.
+For *KMIX*:
 
-Now:
+<Hint n={1}>
+A mixture of cocktails is a convex combination of their points, so a request can be met iff its point lies in the hull (boundary included). Build the hull once, answer each query by binary search on the fan from `h[0]` ([Point In The Hull](#point-in-the-hull-in-olog-n)).
+</Hint>
 
-- lower = `[(0,0)]`
+For *Hill Climbing*:
 
-Append `(2,0)`:
+<Hint n={1}>
+From a hill, a climber goes to the farthest hill to the right that is visible: that is the next point on the upper hull of the hills to its right. Process hills from right to left with the upper-hull stack; the top after popping is the parent.
+</Hint>
 
-- lower = `[(0,0), (2,0)]`
+<Hint n={2}>
+Two climbers meet at the LCA of their hills in this tree (binary lifting).
+</Hint>
 
-Then add `(3,2)`.
+For *U2*:
 
-Compute:
+<Hint n={1}>
+Map $(x, y) \to (x, y - x^2)$: a parabola through two points becomes the line through their images, and "no point strictly above" becomes "no point above the line". Keep only the largest new `y` per `x`, build the upper hull with collinear points dropped, and print its number of edges.
+</Hint>
 
-$$
-cross((2,0)-(0,0),\ (3,2)-(2,0)) = cross((2,0), (1,2)) = 4 > 0.
-$$
+For *Freelancer's Dreams*:
 
-This is a valid left turn for the lower hull, so keep it.
+<Hint n={1}>
+Spending time `t` on projects gives a point in `t` times the hull of the project vectors (plus `(max a, 0)` and `(0, max b)`, which only help). Find the hull point on the ray towards `(p, q)` and scale: binary search on `t` or intersect the ray with the hull's edges.
+</Hint>
 
-Final lower hull:
+## Summary And Contest Checklist
 
-$$
-(0,0),\ (2,0),\ (3,2).
-$$
+<Aside type="tip" title="Convex hull: contest checklist">
 
-### Example 2: Why Collinear Policy Changes The Output
+**Key takeaways:**
 
-Take three collinear points:
+- Sort by `(x, y)`; the lower hull turns left at every corner, so a stack with "pop while not a left turn" builds it; the upper hull is the same pass backwards ([Why It Works](#why-it-works)).
+- `O(n log n)` for the sort, `O(n)` for the passes and memory.
+- The pop rule is the collinear policy: `≤ 0` corners only, `< 0` every boundary point plus the all-collinear branch.
 
-$$
-(0,0),\ (1,0),\ (2,0).
-$$
+**Recognition cues:** outer boundary of a point set, fence / rubber band, farthest pair, "inside the mixture", extreme points.
 
-If the judge wants only the corner hull, the middle point should disappear.
+**Core to know by heart:**
 
-Then the pop condition should remove collinear middle points, typically using `<= 0` in a CCW-formulation.
-
-If the judge wants **all** boundary points, as in [Convex Hull](../../../practice/ladders/geometry/convex-hull/convexhull/), then the middle point must remain.
-
-Then the pop condition must be strict enough to pop only real right turns.
-
-This one detail is responsible for many accepted-vs-wrong-answer geometry submissions.
-
-### Example 3: Upper Hull Uses The Same Invariant
-
-Take the sorted points:
-
-$$
-(0,0),\ (1,2),\ (2,1),\ (3,0).
-$$
-
-For the upper hull, we scan from right to left:
-
-$$
-(3,0),\ (2,1),\ (1,2),\ (0,0).
-$$
-
-The logic is exactly the same as the lower pass:
-
-- keep appending points
-- if the last turn violates the upper-chain policy, pop the middle point
-- continue until every consecutive triple satisfies the chosen orientation rule
-
-So Andrew's algorithm is really one invariant used twice, not two different algorithms glued together.
-
-### Example 4: Why Duplicates Must Be Removed Early
-
-Suppose the input contains repeated copies of the same point.
-
-If duplicates remain:
-
-- the orientation logic may see fake zero-length steps
-- the output may repeat boundary points
-- all-collinear special cases become harder to reason about
-
-So a standard safe workflow is:
-
-1. sort
-2. erase duplicates
-3. build lower and upper hulls
-
-### Example 5: The Bridge To Rotating Calipers
-
-Suppose the problem asks for the farthest pair of points.
-
-Brute force over all pairs is `O(n^2)`.
-
-But after convex hull:
-
-- all interior points are irrelevant
-- the farthest pair must lie on the hull
-
-Then rotating calipers can solve the follow-up on the hull in linear time.
-
-This is why convex hull is often a preprocessing step rather than the final destination.
-
-## Algorithm And Pseudocode
-
-The repo starter implementation is:
-
-- [convex-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull.cpp)
-
-### Andrew Monotone Chain
-
-```text
-convex_hull(points):
-    sort points lexicographically
-    erase duplicates
-    if size <= 1:
-        return points
-
-    lower = empty list
-    for p in points from left to right:
-        while lower has at least 2 points and last turn violates policy:
-            pop lower.back()
-        push p to lower
-
-    upper = empty list
-    for p in points from right to left:
-        while upper has at least 2 points and last turn violates policy:
-            pop upper.back()
-        push p to upper
-
-    remove duplicated endpoints from lower and upper
-    concatenate lower and upper
-    return hull in cyclic order
+```cpp
+sort(p.begin(), p.end()); p.erase(unique(p.begin(), p.end()), p.end());
+for (auto &q : p) {  // lower; upper = same on reversed p
+    while (h.size() >= 2 && cross(h.back() - h[h.size()-2], q - h.back()) <= 0) h.pop_back();
+    h.push_back(q);
+}
 ```
 
-The only algorithmic choice hidden inside "violates policy" is the collinear rule:
+**Before submitting:**
 
-- `<= 0` style pop for corner-only hull
-- `< 0` style pop for keeping boundary-collinear points
+- the policy the statement asks for ([Mistakes 1, 2](#common-mistakes));
+- duplicates removed, chain ends dropped once ([Mistakes 3, 4](#common-mistakes));
+- `long long` coordinates, `__int128` (or `long long` up to $1.07 \cdot 10^9$) cross ([Mistake 5](#common-mistakes)).
 
-Make this choice explicit in code comments. It is one of the highest-value comments in the implementation.
+**Limits ↔ complexity:** $n \le 2 \cdot 10^5$: Andrew, about 16 MB; `O(n^3)` brute only for $n \le 460$.
 
-### All-Collinear Inputs
+</Aside>
 
-This edge case deserves explicit thought.
+<TeacherNote>
+**45-minute lesson.**
 
-If all points are collinear:
+1. (5 min) Nails and a rubber band: students guess the hull of the sample on the board; argue whether `(4, 4)` belongs to it.
+2. (10 min) The cross product as "left or right turn" (recap); the lower and upper chains between the leftmost and rightmost point.
+3. (15 min) The worked example in the first player: stop before each pop and ask for the sign; then step 4 in both players.
+4. (10 min) Why sorting makes a pop final: the counterexample with `(4, 0)`; why every point is pushed and popped once.
+5. (5 min) The two pop rules and the statement words that choose between them.
 
-- the corner-only hull is just the two extreme endpoints
-- the boundary-all-points hull should include every distinct boundary point exactly once
+**Homework:** CSES Convex Hull (with the kit), Kattis Convex Hull.
 
-Many bugs here come from concatenating lower and upper blindly and printing the same line segment twice.
+**90-minute lesson.** The 45 minutes above, then:
 
-### Repo Default Versus Problem-Specific Policy
+6. (15 min) Code the template from memory in pairs; run the stress test; inject the `≤ 0` bug and watch edge case 2 fail.
+7. (15 min) Variants: Graham's angle sort with a cross comparator, Jarvis march and its `O(n·h)`; when a single chain is the whole answer (Water Balance).
+8. (10 min) After the hull: area, perimeter, rotating calipers for the diameter on a drawn octagon.
 
-The repo intentionally keeps two reference flavors side by side:
+**Homework:** Polygons, Water Balance, KMIX; strong students: U2, Hill Climbing.
 
-- [convex-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull.cpp) is the safer **corner-only** default for downstream geometry work
-- [Convex Hull note](../../../practice/ladders/geometry/convex-hull/convexhull/) shows the **keep all boundary points** policy required by the CSES task
+**Board example:** the CSES sample on squared paper, with the stack written next to it after each push or pop.
 
-That split is deliberate.
+**Questions to ask:** "Left turn, right turn or straight?" "Can this popped point ever come back in this pass?" "Does the judge want the middle of an edge?"
 
-If the next step is:
+**Typical mistakes:** Common Mistakes 1 and 2 most often (wrong policy, all collinear), then 4 (chain ends) and 5 (`int` products).
+</TeacherNote>
 
-- rotating calipers
-- diameter / antipodal pairs
-- polygon-style downstream geometry
+## References And Next Steps
 
-then the corner-only hull is usually the cleaner default.
+**References (cross-checked):**
 
-If the judge literally asks for every boundary point, switch the pop condition and handle the all-collinear case carefully.
+- [CP-Algorithms: Convex Hull construction](https://cp-algorithms.com/geometry/convex-hull.html): Graham scan and monotone chain, with the `include_collinear` option and the all-collinear special case.
+- [VNOI Wiki: Bao lồi (Convex Hull)](https://wiki.vnoi.info/translate/wcipeg/Convex-Hull): gift wrapping, Graham, monotone chain, degenerate cases, 3D hull, KMIX.
+- [USACO Guide: Convex Hull](https://usaco.guide/plat/convex-hull), [Jeff Erickson, UIUC: Convex Hulls](https://jeffe.cs.illinois.edu/teaching/compgeom/2022/notes/14-convexhull.pdf), [TJHSST SCT: Convex Hull Algorithms](https://activities.tjhsst.edu/sct/lectures/1415/SCT_Convex_Hull.pdf).
+- de Berg, Cheong, van Kreveld, Overmars, *Computational Geometry: Algorithms and Applications*, Chapter 1 (the incremental upper/lower hull algorithm and its proof); CLRS, Section 33.3 (Graham scan, Jarvis march).
+- Practice sets: [CSES Geometry](https://cses.fi/problemset/), [Kattis Convex Hull](https://open.kattis.com/problems/convexhull).
 
-## Implementation Notes
+**Repo anchors:**
 
-### 1. Trust Orientation More Than Geometry Intuition
+- Template: [convex-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull.cpp) (with `convex-hull.test.cpp`); primitives: [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp).
+- Notes: [Convex Hull](../../../practice/ladders/geometry/convex-hull/convexhull/), [Convex Hull ladder](../../../practice/ladders/geometry/convex-hull/).
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
 
-In contest geometry, the hull algorithm should reduce to:
-
-- sorting
-- orientation signs
-- stack pops
-
-If your reasoning needs floating angles or visual guesswork, the implementation is probably becoming less reliable.
-
-### 2. Use Exact Integer Arithmetic When Coordinates Are Integral
-
-If coordinates can be as large as `10^9`, then a cross product may exceed `long long` during intermediate multiplication.
-
-So for robust contest code:
-
-- keep coordinates as `long long`
-- compute cross products in `__int128`
-
-This is exactly the policy used in the repo note [Convex Hull](../../../practice/ladders/geometry/convex-hull/convexhull/).
-
-### 3. Pick One Orientation Convention And Keep It Everywhere
-
-For example:
-
-- positive cross = counterclockwise
-- negative cross = clockwise
-
-Then keep the same meaning in:
-
-- geometry primitives
-- hull pop condition
-- segment intersection
-- point-in-polygon helpers
-
-Mixing conventions is one of the fastest ways to produce geometry bugs that look random.
-
-### 4. Output Convention Matters
-
-Some downstream algorithms expect:
-
-- cyclic order
-- no repeated first point at the end
-
-Others are happy with a repeated first point.
-
-Choose one convention and document it. The repo templates and notes usually prefer:
-
-- counterclockwise order
-- no repeated starting point
-
-If a downstream routine expects the first point repeated at the end, do that conversion at the boundary of that routine, not inside the base hull builder.
-
-### 5. Graham Scan Versus Andrew
-
-Graham scan and Andrew monotone chain are both `O(n log n)` hull algorithms.
-
-Andrew is often easier because:
-
-- it sorts by `(x, y)`, not by angle
-- it builds lower and upper hulls symmetrically
-- it handles the first implementation with fewer tie-breaking headaches
-
-That is why this page teaches Andrew first.
-
-### 6. Hull Policy Should Be Named In Code Comments
-
-Do not leave the pop condition unexplained.
-
-Write something like:
-
-- `// pop on clockwise or collinear turn -> keep only corners`
-- `// pop only on clockwise turn -> keep boundary-collinear points`
-
-It prevents future-you from "fixing" the comparator into the wrong problem policy.
-
-## After The Hull
-
-Once the hull is available in cyclic order, many point-cloud problems become polygon problems.
-
-That is the real payoff.
-
-Common next steps:
-
-- **rotating calipers** for diameter, width, or antipodal-pair style tasks
-- **shoelace area** on the resulting hull polygon
-- **point-in-polygon** or boundary reasoning on the outer envelope
-
-So convex hull is best viewed as a gateway:
-
-- from an unordered point cloud
-- to an ordered boundary polygon
-
-That bridge is why hull construction appears so often as the first stage of a larger geometry solution.
-
-## Practice Archetypes
-
-The most common hull-flavored tasks are:
-
-- **print the hull**
-- **keep only extreme points first, then continue**
-- **diameter / farthest pair after hull**
-- **boundary policy matters**: all boundary points vs corners only
-- **geometry cleanup**: remove interior points before another algorithm
-
-The strongest contest smell is:
-
-- a large cloud of points
-- the objective depends only on the boundary or extreme points
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [USACO Guide: Convex Hull](https://usaco.guide/plat/convex-hull)
-- [UIUC notes: Convex Hulls](https://jeffe.cs.illinois.edu/teaching/compgeom/2022/notes/14-convexhull.pdf)
-- [TJHSST notes: Convex Hull Algorithms](https://activities.tjhsst.edu/sct/lectures/1415/SCT_Convex_Hull.pdf)
-
-Reference:
-
-- [CP-Algorithms: Convex Hull Construction](https://cp-algorithms.com/geometry/convex-hull.html)
-
-Practice:
-
-- [CSES Problem Set](https://cses.fi/problemset/)
-- [Kattis: Convex Hull](https://open.kattis.com/problems/convexhull)
-
-Repo anchors:
-
-- practice ladder: [Convex Hull ladder](../../../practice/ladders/geometry/convex-hull/)
-- practice note: [Convex Hull](../../../practice/ladders/geometry/convex-hull/convexhull/)
-- starter template: [convex-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull.cpp)
-- primitives: [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp)
-- notebook refresher: [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
-
-## Related Topics
-
-- [Vector And Orientation](../vector-orientation/)
-- [Segment Intersection](../segment-intersection/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Minkowski Sum](../minkowski-sum/): add two convex hulls by merging their edge vectors by angle
+**What to learn next:** [Polygon Area And Point Location](../polygon-area-point-location/) (area and queries on the hull),
+[Minkowski Sum](../minkowski-sum/) (adding hulls), [Half-Plane Intersection](../half-plane-intersection/) (the dual problem).

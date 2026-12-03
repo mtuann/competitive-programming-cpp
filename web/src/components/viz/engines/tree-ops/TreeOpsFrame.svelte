@@ -4,7 +4,7 @@
 	 *   <TreeOpsFrame def={lcaDef} step="last" lang="vi" />
 	 */
 	import Figure from '../../kit/stepper/Figure.svelte';
-	import { pickStep, stepCaption } from '../../kit/stepper/figure';
+	import { pickStep, stepCaption, type StepAt } from '../../kit/stepper/figure';
 	import { collect, type Lang } from '../../kit/types';
 	import TreeOpsStage from './TreeOpsStage.svelte';
 	import { tr, type TreeInput, type TreeOpsDef } from './types';
@@ -13,7 +13,7 @@
 		def: TreeOpsDef;
 		lang?: Lang;
 		/** Step index (0-based; negative counts from the end) or 'last'. */
-		step?: number | 'last';
+		step?: StepAt;
 		input?: TreeInput;
 		sel?: Record<string, number>;
 		caption?: boolean;
@@ -23,7 +23,7 @@
 	const t = $derived(input ?? def.example);
 	const values = $derived({ ...Object.fromEntries((def.selectors ?? []).map((s) => [s.id, s.default ?? 0])), ...sel });
 	const steps = $derived(collect(def.run(t, values), 2000));
-	const s = $derived(pickStep(steps, step === 'last' ? -1 : step));
+	const s = $derived(pickStep(steps, step));
 </script>
 
 {#if s}

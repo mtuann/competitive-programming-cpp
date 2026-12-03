@@ -1,393 +1,731 @@
 ---
 title: "Prefix Constraints"
-description: "Prefix-constraint greedy problems are not \"pick the locally best item\" problems."
+description: "Greedy choices that must keep every prefix feasible: take each item, and when a prefix breaks, give back the worst item kept so far (a heap). Potions, prefix capacities (VODIVIDE), threshold scans (Lemonade Line), hidden sorted sequences (Prefix Sum Addicts), with proofs."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/foundations/patterns/sorting
   - topics/data-structures/heaps-and-ordered-sets
 related:
   - topics/foundations/reasoning
   - topics/foundations/patterns/prefix-sums
+  - topics/greedy/scheduling-exchange-arguments
+  - topics/dp/foundations
+  - topics/advanced/matroid-intersection
   - topics/data-structures/offline-tricks
+templates:
+  - templates/greedy/prefix-heap-repair.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique: one technique, 'take it, give back the worst kept item when a prefix breaks', plus its relatives). New motivating problem Codeforces 1526C2 Potions (Hard Version), the standard heap-repair problem (VNOI Wiki 'Regrettable Greedy' lists it); statement, limits (1 s, 256 MB) and sample checked against the official Codeforces statement 2026-12-02. The three old anchors stay, each as a variant with proof and kit: VODIVIDE (prefix caps), Lemonade Line (threshold scan; statement read on usaco.org), Prefix Sum Addicts (hidden sorted sequence). Nothing removed (checklist in the report): intro ('not pick the locally best', every prefix, global object / prefix proof, spend prefix capacity) -> intro and Key idea; old At A Glance -> At A Glance; Problem Model And Notation (chosenCount(1..p) <= C(p), monotone prefix features, the four objects) -> Notation and Variants; brute force and the three shifts (make prefix feasibility visible, nested constraints make repair safe, hidden feasibility checks) -> From Brute Force To The Idea, Why It Works and the variant on hidden sequences; invariants 1-4 -> Why It Works (explicit prefix rule, sorting makes it monotone, why removing the worst is safe, difference reasoning) with full proofs; Variant Chooser and 'do not use' -> Variant Chooser and Do not use when (DP, flow / matching); worked examples 1-3 (Lemonade Line, Prefix Sum Addicts with s[first] <= len * x, VODIVIDE tiny trace {4, 7, 10} cap 2) -> Variants; three skeletons -> template, Variants; implementation notes (order is part of the proof, what the heap stores, long long, write the invariant first) -> Implementation and Common Mistakes; archetypes -> Use when; repo anchors, sort-and-comparator starter, foundations cheatsheet, references -> References. Added: Potions solved in full with kit, the O(n^2) DP and why the heap is that DP row compressed (the proof), How Far It Scales with memory, counterexample 'skip if it breaks' (2 -2 -1 -1: 2 vs 3) with figures, a new template prefix-heap-repair.cpp (keep_nonneg_prefix, choose_under_caps) with .test.cpp checking the top-k invariant against all subsets, Least Cost Bracket Sequence and Buy Low Sell High as variants, laminar matroids, history. Figure plan: overview yes (final frame of the Potions demo on the sample), step figures 4 (PotionsViz frames), visualizer yes (array-pointers engine, runs keep_nonneg_prefix's lines), counterexample figures 2, variant figures 2 (caps, threshold scan); every number asserted in viz/prefix-constraints/prefix.test.ts. Kits: potions (8 edge, 4 max shapes), lemonadeline (6 edge, 4 max), prefixsumaddicts (7 edge, 5 max incl. t = 1e5; prints Yes / No as the sample), vodivide (8 edge incl. the statement sample, 4 max at N = 5000 and values <= 400000, checker; statement checked 2026-12-02: a line of the output is the two coins Sơn offers, in either order; equal a used only with equal b, as in the a_i = b_i subtask). Injected bugs: naive skip caught by potions edge 3, int health by edge 8, ascending sort by lemonade edge 4, first block of length 1 by prefixsumaddicts edge 3, dropping the cheapest / cap off by one by vodivide edge 2. VNOJ: none in data/vnoj-index.json for this pattern; VODIVIDE is a VN SPOJ problem (statement checked 2026-12-02). Index convention pass 2026-12-02: items in a 0-based vector processed in order; 'prefix p' = the first p items, caps indexed by the prefix length cap[1..n]; stated in Assumes and the Template line. Open questions: VODIVIDE tie rule for equal a (the statement does not say; limits N <= 5000, values <= 400000, statement checked 2026-12-02); tiers of 1779C / 730I (listed from memory)."
 ---
 
-Prefix-constraint greedy problems are not "pick the locally best item" problems.
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import PotionsViz from '~/components/viz/prefix-constraints/PotionsViz.svelte';
+import { potionsDemo, SAMPLE } from '~/components/viz/prefix-constraints/potions';
+import { capsFrame, lemonadeFrame, trapFrame, workedSteps } from '~/components/viz/prefix-constraints/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-They are:
+export const S = workedSteps();
 
-- order the objects so feasibility becomes easy to express
-- maintain a statement about every prefix
-- repair the chosen set only when the current prefix would otherwise break
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-That is why these problems often look confusing at first:
-
-- the final object you want is global
-- but the proof is about all prefixes
-
-The right way to think about them is:
-
-- every decision spends some prefix capacity
-- the greedy algorithm must keep the chosen partial answer as cheap or as permissive as possible
+You walk along a row of items and keep some of them, and a rule must hold on **every prefix**: the health never drops below zero, at
+most $p/2$ of the first $p$ items are chosen, the bracket balance stays non-negative. Deciding each item on the spot fails; trying all
+subsets is hopeless. The fix is a greedy that is allowed to regret: **take every item, and when a prefix breaks, give back the worst
+item taken so far**, found with a heap. This page proves why that is optimal and collects its relatives.
 
 ## At A Glance
 
-- **Use when:** every prefix of the constructed order/set must satisfy a feasibility rule
-- **Core worldview:** sort or reveal items in a proof-friendly order, then maintain the cheapest or most permissive feasible prefix
-- **Main tools:** sorting by threshold, prefix-capacity reasoning, heap-based repair, difference reasoning on known prefix data
-- **Typical complexity:** commonly `O(n \log n)` after sorting
-- **Main trap:** checking only the final chosen set instead of every prefix, or using the wrong ordering so the prefix invariant is no longer monotone
+- **Use when:** the items come in a fixed order (or you may sort them first), you keep a subset, and a condition must hold on every
+  prefix of the kept items; you maximise how many you keep, or the total value of a fixed number. Cues: "at every moment the health
+  must stay non-negative", "never more than ... among the first $p$", "balance never negative", "you may skip items", "as many as
+  possible", $n$ up to $2 \cdot 10^5$.
+- **Do not use when:**
+  - the constraint is not about prefixes of one order (arbitrary subsets, two-dimensional conflicts): the repair is not safe there, use
+    a DP, [matching or flow](../../graphs/flow/);
+  - you choose the **order** of jobs with lengths and deadlines: that is an exchange argument on
+    [Scheduling](../scheduling-exchange-arguments/) (whose Moore–Hodgson variant uses the same heap);
+  - items have weights **and** a count limit per prefix with several kinds of constraints at once: in general a
+    [matroid intersection](../../advanced/matroid-intersection/) or flow;
+  - $n$ is small enough and the state is a number you can index: an $O(n^2)$ DP is simpler to trust ([DP Foundations](../../dp/foundations/)).
+- **Key idea:** after each prefix, the heap of kept items stores the best $k$ choices **for every $k$ at once**; dropping its worst
+  element when a prefix breaks never removes an option that an optimal answer needs.
+- **Complexity:** $O(n \log n)$ time, $O(n)$ memory (the heap) ([numbers](#how-far-it-scales)).
+- **Template:** [prefix-heap-repair.cpp](#the-template): `keep_nonneg_prefix(a, start)` and `choose_under_caps(cost, cap)` over items
+  in a 0-based `vector`, processed in the given order; "prefix $p$" means the first $p$ items, so caps are indexed by the prefix length,
+  `cap[1..n]`. Stress-tested.
+- **Main trap:** skipping the current item when it breaks the prefix, instead of giving back the worst kept item
+  ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. recognise a prefix-feasibility greedy and state its prefix rule as an inequality;
+  2. prove the heap repair with the "best $k$ for every $k$" invariant;
+  3. code and stress-test Potions;
+  4. (Going Deeper) solve the prefix-capacity, threshold-scan and hidden-sequence variants and know which proof each needs.
 
-## Prerequisites
+## Before You Start
 
-- [Sorting](../../foundations/patterns/sorting/)
-- [Reasoning](../../foundations/reasoning/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
+- **Heaps** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `priority_queue` with `greater<T>` pops the
+  smallest; a pair `(value, index)` remembers which item it was.
+- **Sorting with a key** ([Sorting](../../foundations/patterns/sorting/)): some variants choose the order first.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): $S_p = a_1 + \dots + a_p$, and $a_p = S_p - S_{p-1}$.
+- **Exchange arguments** ([Reasoning](../../foundations/reasoning/)): replace part of an optimal answer by the greedy's choice
+  without losing anything.
 
-Helpful neighboring topics:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)
-- [Offline Tricks](../../data-structures/offline-tricks/)
+1. A min-heap of pairs holds `(-3, 2) (1, 0) (-3, 5)`. What does `top()` return?
+2. Kept values `4 -4 1` in this order. Write the three prefix sums. Is any negative?
+3. Prefix sums `S_3 = 6, S_4 = 8, S_5 = 10` are known. What are $a_4$ and $a_5$?
 
-## Problem Model And Notation
+<Hint title="Answers">
+1. `(-3, 2)`: pairs compare by the first element, then the second ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+2. `4 0 1`; none is negative (0 is allowed when the rule is "$\ge 0$").
+3. $a_4 = 8 - 6 = 2$, $a_5 = 10 - 8 = 2$ ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+</Hint>
 
-The usual shape is:
+**Key terms**
 
-- process items in some order
-- maintain a chosen set or a hidden sequence
-- for every prefix of processed items, some inequality must hold
+- **prefix rule:** a condition on the kept items among the first $p$ items, required for every $p$.
+- **feasible:** a kept set that satisfies the prefix rule for every $p$.
+- **break:** the moment the newest prefix violates the rule.
+- **heap repair** (regret greedy): take the item; on a break, remove the worst item kept so far.
+- **prefix capacity** (cap): "at most $\text{cap}(p)$ kept among the first $p$".
+- **nested constraints:** each prefix contains all shorter ones, so a decision that fixes prefix $p$ also counts for every later prefix.
 
-Typical prefix rule:
+## Motivating Problem: Potions
+
+> There are $n$ potions in a row; drinking potion $i$ changes your health by $a_i$ (possibly negative). You start with health 0 and walk
+> from left to right; at each potion you either drink it or skip it. Your health must never be negative. What is the largest number of
+> potions you can drink? Constraints: $1 \le n \le 2 \cdot 10^5$, $-10^9 \le a_i \le 10^9$; time limit 1 s.
+
+This is Codeforces 1526C2 [Potions (Hard Version)](https://codeforces.com/problemset/problem/1526/C2); the easy version C1 has
+$n \le 2000$.
+
+**Input:** `n`, then $a_1 \dots a_n$. **Output:** the largest number of potions.
+
+| Sample input | Sample output |
+| --- | --- |
+| `6`<br />`4 -4 1 -3 1 -3` | `5` |
+
+By hand: drinking all six gives prefix sums `4 0 1 -2 ...`, broken at the fourth potion. Skipping the `-4` instead gives `4 5 2 3 0`:
+five potions, never negative. Skipping the fourth potion (the one that broke the prefix) gives only `4 0 1 2 -1`, so then the last
+`-3` must go too: four. The potion to give up is **not** the one that broke the prefix.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$a_0, \dots, a_{n-1}$ in a 0-based `vector`; "prefix $p$" = the first $p$ potions. A kept set $K$ is feasible when
+$\sum_{i \in K,\, i < p} a_i \ge 0$ for every $p$.
+
+### Brute Force And A DP
+
+Every subset: $2^n \cdot n$ steps, $n \le 20$. A DP is better: let $f(p, k)$ be the **largest health** after the first $p$ potions with
+exactly $k$ of them drunk (and every prefix fine). Then
 
 $$
-\mathrm{chosenCount}(1..p) \le C(p),
+f(p+1, k) = \max\big(f(p, k),\; f(p, k-1) + a_p\big),
 $$
 
-or:
+where the second option is allowed only if $f(p, k-1) + a_p \ge 0$. The answer is the largest $k$ with $f(n, k)$ defined. That is
+$O(n^2)$: the easy version, not $2 \cdot 10^5$.
 
-$$
-\mathrm{prefixFeature}(1..p) \text{ must remain monotone / feasible}.
-$$
+### The Observation: The DP Row Lives In A Heap
 
-The exact object varies by problem:
-
-- a set of chosen items
-- a line of cows
-- a hidden sorted sequence implied by prefix sums
-- a pairing role assignment after sorting
-
-But the common structure is always:
-
-- every prefix has to be legal
-
-## From Brute Force To The Right Idea
-
-### Brute Force: Search Over All Global Choices
-
-The raw statement often looks like:
-
-- choose a subset
-- choose an order
-- choose which side of each pair an item belongs to
-
-That sounds combinatorial.
-
-### The First Shift: Make Prefix Feasibility Visible
-
-After the correct sorting or rewriting, the real condition is usually not global at all.
-
-It becomes:
-
-- after processing the first `p` items, have we used too much capacity?
-- do the forced tail values remain nondecreasing?
-- does the line size still satisfy the next item's tolerance?
-
-Now the problem has become a prefix-invariant problem instead of a search-over-all-orders problem.
-
-### The Second Shift: Greedy Works Only If Feasibility Is Nested
-
-These problems usually work because prefix constraints are laminar or nested:
-
-- every later prefix contains every earlier prefix
-
-So if a prefix is over capacity, the repair you make now matters forever.
-
-That is exactly why heap-based "remove the worst chosen item" repairs can be globally safe.
-
-### The Third Shift: Some Problems Are Hidden Greedy Checks, Not Constructions
-
-Sometimes you do not even build the final object explicitly.
-
-For example, in [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/), the task is only to decide whether a sorted sequence *could* exist.
-
-The whole solution is:
-
-- decode forced tail values from prefix differences
-- check monotonicity
-- verify the first block has enough capacity
-
-That is still a prefix-constraint problem because the hidden sequence must be feasible at every prefix.
-
-## Core Invariants And Why They Work
-
-## 1. Prefix Feasibility Must Be Explicit
-
-The first invariant should be written as an inequality or monotonicity statement.
-
-Examples:
-
-- number of chosen Vinh positions in the first `p` sorted coins is at most `\lfloor p/2 \rfloor`
-- current line size is at most each accepted cow's tolerance
-- consecutive recovered tail values are nondecreasing
-
-If you cannot state the prefix condition explicitly, the greedy proof is not ready yet.
-
-## 2. Sorting Must Make The Prefix Rule Monotone
-
-The chosen order is part of the algorithm.
-
-For [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/), descending tolerance is the right order because:
-
-- once larger tolerances are placed first, the current line length is the only relevant state
-
-For [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/), sorting by `a[i]` reveals the laminar prefix capacities.
-
-So the real invariant is:
+Look at one row $f(p, 0), f(p, 1), \dots$. It turns out (and [Why It Works](#why-it-works) proves) that there is one multiset $K_p$ of
+drunk values such that $f(p, k)$ is the sum of the $k$ **largest** values of $K_p$, for every $k$. A new potion $v$ either joins the
+multiset (if the health stays $\ge 0$), or joins and then the **smallest** element leaves. So the whole DP row is one heap:
 
 ```text
-The sorted order is the order in which the prefix condition becomes checkable.
+health = 0, heap = empty min-heap
+for each potion v, left to right:
+    drink v: push v, health += v
+    if health < 0:            // this prefix broke
+        health -= heap.top()  // give back the most harmful potion drunk so far
+        heap.pop()
+answer heap.size()
 ```
 
-## 3. Why "Remove The Worst Chosen Item" Can Be Safe
+<ArrayPointersFrame demo={potionsDemo} input={SAMPLE} step={-1} lang="en" />
 
-Suppose the current prefix is allowed to contain at most `C` chosen items, but after tentatively adding one more item you now have `C + 1`.
+What to notice: on the sample the fourth potion breaks the prefix and the repair gives back the `-4` (red), an **older** potion. The
+health row never stays below 0, and five potions remain. Removing one element is always enough: the removed value is at most the new
+one, so the health after the repair is at least the health before the new potion, which was $\ge 0$.
 
-You must delete one chosen item from this prefix.
+### How Far It Scales
 
-If the objective is to minimize total cost, the best repair is:
+| $n$ | subsets $2^n n$ | DP $n^2$ | heap $n \log_2 n$ | fits in 1 s |
+| --- | --- | --- | --- | --- |
+| 20 | 2.1·10⁷ | 400 | 86 | all |
+| 2000 | — | 4·10⁶ | 2.2·10⁴ | DP and heap |
+| 2·10⁵ | — | 4·10¹⁰ | 3.5·10⁶ | heap only |
 
-- remove the chosen item with largest cost
+**Memory at the real limits** ($n = 2 \cdot 10^5$): the solution's heap of `long long` is 1,600,000 bytes ≈ 1.6 MB; the template's heap
+of `(value, index)` pairs is 3.2 MB plus 0.2 MB of flags. Far below 256 MB. The health can reach $2 \cdot 10^5 \cdot 10^9 = 2 \cdot 10^{14}$:
+`long long`.
 
-Why?
+## Worked Example, Step By Step
 
-Because every future feasible solution must also satisfy the current prefix cap. Keeping a more expensive chosen item spends exactly the same prefix capacity while making the objective worse.
+The sample with one more potion: `4 -4 1 -3 1 -3 -5` (seven potions, both kinds of repair). The figures are frames of the
+[visualizer](#guided-exercise), which runs the template's `keep_nonneg_prefix`. Purple cells are in the heap, the chips are the heap
+from its top.
 
-This is the standard heap-repair exchange argument.
+**Potion 3 (`-3`) breaks the prefix.**
 
-## 4. Difference Reasoning Can Turn Prefix Data Into Actual Values
+<ArrayPointersFrame demo={potionsDemo} step={S.broke} lang="en" />
 
-In [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/), known suffix prefix sums determine actual tail values by differences.
+What to notice: the health would be $-2$. Four values are in the heap; the top is `-4`, the most harmful one.
 
-If those tail values are not nondecreasing, no sorted hidden array can exist.
+**The repair gives back the `-4`.**
 
-This is a good reminder that some prefix-constraint problems are solved not by choosing items, but by proving a hidden monotone sequence can or cannot exist.
+<ArrayPointersFrame demo={potionsDemo} step={S.dropOld} lang="en" />
 
-## Variant Chooser
+What to notice: still three potions kept (as many as before this step), and the health is $2$, the largest possible with three. Giving
+back the `-3` would leave health $1$.
 
-### Use Sort + Threshold Scan When
+**Potion 6 (`-5`) breaks the prefix again, and it is itself the smallest.**
 
-- each item accepts the current prefix size only if a threshold is large enough
+<ArrayPointersFrame demo={potionsDemo} step={S.dropSelf} lang="en" />
 
-Canonical example:
+What to notice: when the new potion is the worst one, the repair removes it, exactly like "skip it". The heap decides which case
+happened; the code does not need two branches.
 
-- [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/)
+**The end.**
 
-### Use Sort + Heap Repair When
+<ArrayPointersFrame demo={potionsDemo} step={S.done} lang="en" />
 
-- every prefix has a capacity
-- you want the minimum or maximum total value among chosen items
-- if the prefix is too large, deleting one worst chosen item repairs feasibility
+What to notice: five potions (`4 1 -3 1 -3`), final health 0, every prefix $\ge 0$. The brute force over all $2^7$ subsets also
+finds 5.
 
-Canonical example:
+## Guided Exercise
 
-- [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/)
+The visualizer runs `keep_nonneg_prefix` from the template and opens on the worked example. Type your own potions (up to 12, values
+$-9..9$).
 
-### Use Prefix-Difference Feasibility When
+1. Enter `2 -2 -1 -1`. Predict the answer before stepping. Which potion is given back?
+2. Enter `5 -5 -1 -1 -1 -1 -1`. How many potions, and which one leaves?
+3. Enter `-1 -2 -3`. What happens at every step?
+4. Enter `3 -3 3 -3`. Does a health of exactly 0 cause a repair?
+5. Find, by trying, an input where two repairs give back two **different old** potions.
 
-- the statement gives prefix sums or cumulative information
-- the hidden sequence must be sorted or monotone
+<PotionsViz client:visible lang="en" />
 
-Canonical example:
+<Hint title="Check 1">
+3: drink 2 and -2 (health 0); the first -1 breaks it, and the heap gives back -2 (health 1); the second -1 fits (health 0). The rule
+"skip what breaks" gets only 2 ([counterexample](#counterexample-skip-the-item-that-breaks-the-prefix)).
+</Hint>
 
-- [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/)
+<Hint title="Check 2">
+6: the first -1 breaks the prefix and the -5 leaves; after that every -1 fits (health 4, 3, 2, 1, 0).
+</Hint>
 
-### Do Not Use This Family When
+<Hint title="Check 3">
+Each potion breaks the prefix at once and is itself the smallest in the heap, so it is given back: the answer is 0.
+</Hint>
 
-- feasibility is not nested by prefixes
-- the real state depends on arbitrary subsets rather than prefixes
-- local repair does not preserve global feasibility
+<Hint title="Check 4">
+No: the rule is "health $< 0$". All four are drunk; health goes 3, 0, 3, 0.
+</Hint>
 
-Then the problem may actually be:
+<Hint title="Check 5">
+For example `5 -4 -3 -2 -1`: the -3 breaks the prefix and the -4 leaves (health 2); the -2 fits (health 0); the -1 breaks it again and the -3 leaves (health 2). Answer 3.
+</Hint>
 
-- DP
-- flow / matching
-- or a more general optimization problem
+## Why It Works
 
-## Worked Examples
+Let $f(p, k)$ be the largest final health over feasible sets of exactly $k$ potions among the first $p$ (undefined if none exists),
+and let $K_p$ be the multiset the algorithm keeps after $p$ potions, with $m_p = |K_p|$. Write $L_k(K)$ for the sum of the $k$ largest
+values of $K$.
 
-### Example 1: Lemonade Line
+**Invariant.** For every $k \le m_p$: $f(p, k) = L_k(K_p)$, and $f(p, k)$ is undefined for $k > m_p$. Also $K_p$ itself is feasible.
 
-This is the cleanest beginner anchor:
+*Proof by induction on $p$.* For $p = 0$, $K_0$ is empty and only $f(0, 0) = 0$ exists. Step: potion $v$ arrives; let $m = m_p$.
 
-- [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/)
+- **Sizes $k \le m$.** An optimal $k$-set of the first $p + 1$ potions either skips $v$ (best $f(p, k) = L_k$) or drinks it after a
+  $(k-1)$-set (best $L_{k-1} + v$, allowed if $\ge 0$). If $v \ge x_k$, the $k$-th largest of $K_p$, then
+  $L_{k-1} + v \ge L_k \ge 0$, so it is allowed and wins; otherwise $L_k$ wins. In both cases $f(p+1, k)$ is the sum of the $k$ largest
+  values of $K_p \cup \{v\}$.
+- **Size $m + 1$.** It must contain $v$ (no $(m+1)$-set exists among the first $p$), so $f(p+1, m+1) = L_m + v$ if this is $\ge 0$.
+  $L_m$ is the current health.
+- **Larger sizes** are impossible, as above.
 
-Sort tolerances in descending order.
+So if health $+\, v \ge 0$, the new row is the top-$k$ sums of $K_p \cup \{v\}$ up to $m + 1$: keep everything. If health $+\, v < 0$,
+the row stops at $m$, and the top $m$ of $K_p \cup \{v\}$ is that multiset minus its **smallest** element: exactly the repair.
+Feasibility of the kept set: if the removed element $u$ is $v$, $K_p$ remains. Otherwise $u \le v < 0$ (a break needs $v < 0$),
+removing a negative value only raises the prefix sums after it, and the final health is health $+\, v - u \ge$ health $\ge 0$. ∎
 
-Let `cnt` be the current line size.
+**Theorem.** The heap size at the end, $m_n$, is the largest number of potions; the final health is the largest for that number.
 
-Accept the next cow iff:
+The general lesson, used by every variant: **the prefix rule is nested** (a later prefix contains every earlier one), so a repair made
+now stays valid later, and the multiset that is "best for every $k$" can only ever lose its worst element.
 
-$$
-w_i \ge cnt.
-$$
+### Counterexample: Skip The Item That Breaks The Prefix
 
-Why is descending order safe?
+The natural greedy decides each potion on the spot: drink it if the health stays $\ge 0$, else skip it. On `2 -2 -1 -1`:
 
-Because a more tolerant cow is never harmed by standing earlier, while placing a less tolerant cow too early only increases the future prefix size seen by stricter cows.
+<ArrayPointersView frame={trapFrame('en', 'naive')} lang="en" />
 
-### Example 2: Prefix Sum Addicts
+<ArrayPointersView frame={trapFrame('en', 'heap')} lang="en" />
 
-This is the strongest "hidden sequence feasibility" anchor:
+What to notice: the naive rule spends the whole health on the `-2` and then has to skip both `-1`s: 2 potions. The heap repair gives
+back the `-2` when the first `-1` arrives and keeps 3. A decision that looked fine at its own prefix (drinking `-2` was legal) was
+the wrong use of the shared budget; only a later prefix shows it. This is [Common Mistake](#common-mistakes) 1.
 
-- [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/)
+## Implementation
 
-Take differences of the known suffix of prefix sums.
+### The Template
 
-Those differences are forced tail values of the sorted array, so they must already be nondecreasing.
+<CodeFromFile path="templates/greedy/prefix-heap-repair.cpp" mark="28-45" />
 
-Then check whether the unknown first block can fit under the smallest forced tail value.
+- **Line 31:** a min-heap of `(value, index)`; the index tells which flag to clear. Ties go to the smaller index (any tie is fine).
+- **Lines 34–36:** always take the item first. **Lines 37–42:** on a break, pop the smallest kept value, clear its flag, and undo its
+  effect on `sum`. One pop is enough, because the popped value is at most `a[i]` and `sum` was $\ge 0$ before `a[i]`.
+- `start` is the initial health (0 in Potions); it must be $\ge 0$.
+- `choose_under_caps` (lines 47–60) is the [prefix-capacity variant](#prefix-capacities-choose-under-caps).
 
-If:
+### Full Solution Of The Motivating Problem
 
-- the first unknown block has length `len`
-- its total required sum is `s[first]`
-- the next forced tail value is `x`
+<CodeFromFile path="solutions/greedy/prefix-constraints/potions.cpp" mark="21-33" />
 
-then every element in that first block must be at most `x`, so the decisive inequality is:
+- **Lines 21–22:** the heap needs only the values (the count is its size); `health` is `long long`.
+- **Lines 26–31:** the template's loop without flags.
+- **Line 33:** the answer is the number of potions still in the heap.
 
-$$
-s[\text{first}] \le len \cdot x.
-$$
+## Common Mistakes
 
-If that fails, no sorted hidden sequence can exist.
+Mistakes of the variants (caps, threshold scans, hidden sequences, brackets) are written next to each variant in
+[Going Deeper](#going-deeper).
 
-This is greedy reasoning over prefix data, even though no explicit subset is chosen.
+**1. Skipping the item that breaks the prefix.**
 
-### Example 3: VODIVIDE
-
-This is the heap-repair anchor:
-
-- [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/)
-
-After sorting by `a[i]`, the problem becomes:
-
-- choose exactly `n/2` positions for one side
-- in every prefix of length `p`, choose at most `\lfloor p/2 \rfloor`
-- minimize total chosen `b[i]`
-
-The greedy scan:
-
-- tentatively include each item
-- if the current prefix is over capacity, remove the chosen item with largest `b`
-
-works because prefix capacities are nested.
-
-Tiny trace:
-
-- suppose the current prefix cap is `2`
-- the chosen costs after tentative inclusion are `{4, 7, 10}`
-- then the prefix is over capacity by exactly one item
-
-The only legal repair is to remove one chosen item from this prefix.
-
-Removing `10` is always at least as good as removing `7` or `4`, because every later solution must still respect this same prefix cap while using exactly two kept items here.
-
-## Algorithms And Pseudocode
-
-### Threshold-Scan Skeleton
-
-```text
-sort items by the proof-friendly key
-state = 0
-
-for item in sorted order:
-    if item can accept current state:
-        take item
-        update state
+```cpp
+if (health + a >= 0) { health += a; cnt++; }   // WRONG: decides on the spot
 ```
 
-### Heap-Repair Skeleton
+Test: `4` / `2 -2 -1 -1`. Correct 3; this prints 2 ([counterexample](#counterexample-skip-the-item-that-breaks-the-prefix)).
 
-```text
-sort items
-heap = empty
+**2. An `int` health.** Test: `8` / `1e9` four times, then `-1e9` four times. Correct 8; with `int` the health overflows at the third
+potion and the program gives back potions it never needed to. Use `long long`.
 
-for each item in sorted order:
-    tentatively choose item
-    push its cost into heap
+**3. A max-heap (giving back the best potion).**
 
-    if current prefix violates the capacity:
-        remove the worst chosen item from heap
+```cpp
+priority_queue<long long> drunk;   // WRONG: top() is the largest value
 ```
 
-### Hidden-Sequence Feasibility Skeleton
+Test: `3` / `3 -4 1`. Correct 2 (give back the $-4$); the max-heap gives back the 3, the health stays $-4$, and it prints 1.
 
-```text
-recover forced tail values from prefix differences
-check tail monotonicity
-check whether the unknown first block can fit under the first forced tail value
+**4. Checking only the total.** "Drink every potion whose total stays $\ge 0$ at the end" ignores the prefixes. Test: `2` / `-1 5`.
+Correct 1; the total $4 \ge 0$ would claim 2, but the health is $-1$ after the first potion.
+
+**5. Sorting the potions.** The order is fixed by the row. Sorting `-1 5` into `5 -1` also claims 2. Sort only when the statement lets
+you choose the order (as in [Lemonade Line](#threshold-scan-you-choose-the-order)).
+
+## Generate Tests And Compare
+
+The loop is six lines; what breaks it is the on-the-spot rule, a heap direction or a type. The general workflow (the three generator
+modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Potions (motivating) | every subset, $n \le 12$ | 8 (listed below) |
+| VODIVIDE (prefix caps) | every perfect matching, $n \le 10$; a checker validates the pairs | 8 |
+| Lemonade Line (threshold scan) | every arrival order, $n \le 8$ | 6 |
+| Prefix Sum Addicts (hidden sequence) | DP over sorted arrays with small values | 7 |
+
+<CodeFromFile path="solutions/greedy/prefix-constraints/potions.gen.cpp" mark="8-16" />
+
+The marked lines are the edge-case list: one harmful potion, a potion of 0, the naive trap, the sample, all negative, health exactly 0,
+a repair that must drop an old potion, and sums beyond $2^{31}$. Small inputs have $n \le 12$ and values in $[-6, 6]$, so breaks are
+frequent. Max inputs have $n = 2 \cdot 10^5$: random values, one big potion followed by $-1$s, alternating $\pm 10^9$, and a long run
+of growing negatives where every step repairs.
+
+<CodeFromFile path="solutions/greedy/prefix-constraints/potions.brute.cpp" />
+
+The brute force tries every subset: it has no heap and no order of decisions.
+
+Run: `bash ../../../scripts/stress.sh potions 500` in `solutions/greedy/prefix-constraints` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/greedy/prefix-constraints --max 3` from the repo root. The template has its own test,
+`templates/greedy/prefix-heap-repair.test.cpp`: for random inputs of up to 12 items and **every prefix**, it checks the invariant
+itself ($f(p, k)$ from all subsets equals the top-$k$ sum of the kept values), for both functions.
+
+**What the kit caught.** With injected bugs: the on-the-spot rule ([mistake 1](#common-mistakes)) fails edge case 3; the `int` health
+(mistake 2) fails edge case 8. In the variants' kits: sorting Lemonade Line ascending fails its edge case 4; a first-block bound of
+length 1 in Prefix Sum Addicts fails its edge case 3; dropping the cheapest coin or a cap off by one in VODIVIDE fails its edge case 2.
+
+**When a test of this technique fails,** print, for every item, the value, the health (or count) before the repair, and what was
+removed: a repair that removes the current item while an older, worse one is kept points at the heap direction; a prefix that stays
+broken points at the type or the condition.
+
+**Edge-case checklist for prefix-constraint greedies:**
+
+- $n = 1$, with the item allowed and not allowed;
+- a value of exactly 0, and a prefix that lands exactly on the limit (health 0, count equal to the cap);
+- the on-the-spot trap (a legal early choice that blocks two later ones);
+- a repair that removes an old item, and one that removes the current item;
+- every item bad (answer 0);
+- sums or products beyond $2^{31}$;
+- several test cases in one input (reset the heap).
+
+The generators cover every item; the last one only in Prefix Sum Addicts, the one problem here with several tests per input.
+
+## Going Deeper
+
+Everything above is the core: the heap repair, its invariant and its kit. This layer is the reference: prefix capacities with costs
+(VODIVIDE), orders you choose yourself (Lemonade Line), hidden sequences recovered from prefix data (Prefix Sum Addicts), bracket
+balances and repairs that push items back, and the theory behind them. [Check Yourself](#check-yourself) and the
+[Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Prefix Capacities: Choose Under Caps
+
+**Shape:** items in order with costs $c_i$; at most $\text{cap}(p)$ items may be chosen among the first $p$; choose as many as
+possible, and among those the cheapest. **Greedy:** choose each item; while the chosen count exceeds $\text{cap}(p)$, drop the most
+expensive chosen item (max-heap). This is `choose_under_caps`:
+
+<CodeFromFile path="templates/greedy/prefix-heap-repair.cpp" mark="47-60" />
+
+**Proof.** The same induction as Potions with "smallest total" for "largest health": if $g(p, k)$ is the cheapest feasible $k$-set
+among the first $p$, then $g(p, k)$ is the sum of the $k$ cheapest chosen items, for every $k$ up to the chosen count. Adding item $p$
+cannot violate an earlier cap (earlier prefixes do not contain it), and the new cap only limits the size, so the new chosen multiset is
+the $\min(m + 1, \text{cap}(p))$ cheapest of the old one plus the new item. The template's test checks this for arbitrary caps, even
+non-monotone ones. In matroid language, nested prefix caps form a **laminar matroid**, where a greedy by cost is optimal.
+
+**VODIVIDE** (VOI 2015, $n \le 5000$, values up to $4 \cdot 10^5$): $n$ coins ($n$ even) with values $a_i, b_i$
+are split in $n/2$ turns: Sơn offers two coins, Vinh keeps the one with the larger $a$ and Sơn the other; maximise Sơn's total $b$ and print
+the pairs. Sort by $a$. Every Vinh coin needs an earlier Sơn coin, so among the first $p$ sorted coins at most $\lfloor p/2 \rfloor$
+belong to Vinh. Conversely, if the caps hold, scanning left to right with a stack of unpaired Sơn coins always finds a partner for each
+Vinh coin (at each Vinh position, Sơn coins so far $\ge$ Vinh coins so far). So: Vinh's coins are the cheapest set (in $b$) of size
+$n/2$ under the caps $\lfloor p/2 \rfloor$, and Sơn gets the rest. Example (sorted by $a$, the kit's edge case 5): $b$ = `1 9 8 2 7 3`.
+
+<ArrayPointersView frame={capsFrame('en')} lang="en" />
+
+What to notice: Vinh gets the coins with $b = 2, 7, 3$ (total 12), Sơn the rest: $30 - 12 = 18$. Coin 1 ($b = 1$) is cheap, but the
+cap of the first prefix is 0: the smallest coin always goes to Sơn. The old tiny trace says the same: with cap 2 and chosen costs
+`{4, 7, 10}`, the repair drops 10, because every later solution must also fit this prefix.
+
+The solution's lines 52–64 are the heap repair, lines 71–79 the reconstruction:
+
+<CodeFromFile path="solutions/greedy/prefix-constraints/vodivide.cpp" mark="52-64,71-79" />
+
+$O(n \log n)$ time, $O(n)$ memory. **Pitfalls:** the caps are on prefixes **after sorting by $a$**, not on the input order; minimise
+Vinh's total instead of maximising Sơn's directly; keep the original indices for the output; the heap decides roles only, the pairs are
+rebuilt afterwards (any earlier unpaired Sơn coin works).
+
+### Threshold Scan: You Choose The Order
+
+**Lemonade Line** (USACO 2018 US Open, Silver): cow $i$ joins the line only if at most $w_i$ cows are already in it; the arrival order is
+free; minimise the number of cows in line. **Greedy:** sort by $w$ in decreasing order and let each cow join if $w_i \ge$ the current
+size. Sample `7 1 400 2 2`:
+
+<ArrayPointersView frame={lemonadeFrame('en')} lang="en" />
+
+What to notice: 400, 7 and the first 2 join (sizes 0, 1, 2); the second 2 sees 3 cows and leaves, and so does the 1: answer 3.
+
+**Proof.** In the sorted order, once a cow is turned away all later cows (no more patient) are turned away too, so the greedy keeps the
+first $c$ cows. Lower bound for **any** order with final size $m$: a cow who left saw more than $w_i$ cows, so $w_i < m$; hence every
+cow with $w_i \ge m$ joined. If $m < c$, the $c$ most patient cows have $w \ge c - 1 \ge m$ and all join, so $m \ge c$: a
+contradiction. So $m \ge c$, and the greedy reaches $c$. $O(n \log n)$ time, $O(n)$ memory.
+
+**Pitfalls:** the task asks for the **minimum** (the patient cows first fill the line so that impatient ones leave); ascending order
+gives more cows; the state is only the current size. The original judge reads `lemonade.in` and writes `lemonade.out`.
+
+### Hidden Sorted Sequence From Prefix Data
+
+**Prefix Sum Addicts** (Codeforces 1738B): a non-decreasing integer array $a_1 \dots a_n$ has prefix sums $S$; only the last $k$
+values $S_{n-k+1}, \dots, S_n$ are given. Can such an array exist? Nothing is chosen; the prefix rule is "the array is sorted".
+
+- **Forced tail:** $a_i = S_i - S_{i-1}$ for $i \ge n-k+2$. These must be non-decreasing.
+- **The first block** $a_1 \dots a_{\text{len}}$, $\text{len} = n - k + 1$, has sum $S_{n-k+1}$, and each element is at most
+  $x = a_{n-k+2}$. So it is necessary that $S_{n-k+1} \le \text{len} \cdot x$.
+- **Sufficient:** if it holds, split $S_{n-k+1}$ as evenly as possible ($q = \lfloor S / \text{len} \rfloor$ and $q + 1$); this is
+  sorted, and its largest value $\lceil S / \text{len} \rceil \le x$.
+- $k = 1$: always `YES` (split $S_n$ evenly).
+
+Samples: `5 5 / 1 2 3 4 5` YES, `7 4 / -6 -5 -3 0` YES, `3 3 / 2 3 4` NO (first block of length 1 needs $2 \le 1 \cdot 1$),
+`3 2 / 3 4` NO ($3 > 2 \cdot 1$). $O(k)$ per test.
+
+**Pitfalls:** compare differences, not the prefix sums; the bound is an upper bound on the block, not an equality; the difference can
+reach $2 \cdot 10^9$ and $\text{len} \cdot x$ about $2 \cdot 10^{14}$: `long long`.
+
+### Balance Constraints: Brackets With Costs
+
+Codeforces 3D *Least Cost Bracket Sequence*: a pattern of `(`, `)` and `?`; each `?` costs $a_i$ as `(` and $b_i$ as `)`; make a regular
+bracket sequence as cheaply as possible. The prefix rule is "balance $\ge 0$". Make every `?` a `)` (cost $b_i$) and push
+$(a_i - b_i, i)$ into a min-heap; when the balance drops below 0, flip the `?` with the smallest $a_i - b_i$ to `(` (balance $+2$); if the
+heap is empty, print `-1`. At the end the balance must be 0. Same invariant: the heap holds the cheapest flips for every number of
+flips. $O(n \log n)$ time, $O(n)$ memory.
+
+**Pitfall:** the flip may be any earlier `?`, including the current one; and an empty heap at a break means no answer.
+
+### Regret By Pushing Back: Buy Low Sell High
+
+Codeforces 865D: one share per day, buy or sell at the day's price, maximise the profit. For each price $p$: push $p$; if the heap's
+smallest $q < p$, earn $p - q$, pop $q$ and push $p$ again. The second copy of $p$ is a "regret token": selling it later at $r$ turns
+the earlier sale into a sale at $r$ ($(p - q) + (r - p) = r - q$). The repair here is not a removal but a pushed-back option; the
+same idea appears in the VNOI Wiki section "Regrettable Greedy". $O(n \log n)$ time.
+
+### Most Jobs On Time
+
+Jobs with lengths and deadlines, keep as many on time as possible: sort by deadline, add each job, and when the total length passes the
+deadline drop the **longest** kept job (Moore–Hodgson). It is a prefix rule (the kept jobs among the first $p$ deadlines must fit before
+the $p$-th deadline) with lengths instead of a count; the proof and visualizer are on
+[Scheduling And Exchange Arguments](../scheduling-exchange-arguments/#most-jobs-on-time-moorehodgson).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| fixed order, a running sum must stay $\ge 0$, keep the most items | take, then drop the smallest (min-heap) |
+| fixed (or sorted) order, at most $\text{cap}(p)$ among the first $p$, cheapest set | take, then drop the most expensive (max-heap) |
+| pairs where one side must come earlier | sort, caps $\lfloor p/2 \rfloor$, rebuild pairs with a stack |
+| you choose the order and each item checks the current count | sort by the threshold, most permissive first, one scan |
+| prefix data of a hidden sorted array | differences must be sorted, the first block must fit |
+| bracket balance with costs | all `)`, flip the cheapest earlier `?` on a break |
+| jobs with deadlines, most on time | Moore–Hodgson (Scheduling) |
+
+For situations where a prefix greedy is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Start value.** A positive start health only shifts the condition (`start` in the template); a negative start makes even the empty
+  set infeasible.
+- **Values of 0.** A 0 never breaks a prefix and is always kept; on ties in the heap, which equal value leaves does not matter.
+- **Only the count.** Store values only (the solution); store `(value, index)` when the kept set must be printed.
+- **Many tests.** Clear the heap and reset the sum per test.
+- **Caps that drop by more than one.** Use `while`, as `choose_under_caps` does; with "start $\ge 0$" and a sum condition one pop is
+  always enough.
+- **Offline orders.** When the items may be processed in any order but the constraint is on a sorted key (deadlines, $a$ values), sort
+  by that key first; the order is part of the proof ([Offline Tricks](../../data-structures/offline-tricks/) uses the same move for
+  queries).
+
+## Connections And History
+
+- **The DP it compresses.** The heap is the row $f(p, \cdot)$ of the $O(n^2)$ DP stored as a multiset; the same idea (a concave DP row
+  kept as a heap of its differences) is the basis of *slope trick*.
+- **Matroids.** Sets that satisfy nested prefix caps form a laminar matroid, so a greedy by weight is optimal there; the heap repair is
+  that greedy in one left-to-right pass. Unit jobs with deadlines are the scheduling matroid
+  ([Scheduling](../scheduling-exchange-arguments/)); two kinds of constraints at once need
+  [Matroid Intersection](../../advanced/matroid-intersection/).
+- **Moore–Hodgson (1968)** is the oldest well-known algorithm of this shape (drop the longest job).
+- **Regret greedy.** The VNOI Wiki article on greedy calls it *Regrettable Greedy* (tham lam có hối tiếc) and uses Potions and Buy Low
+  Sell High as its examples, with *Time Travel* (make as many elements negative as possible while every prefix sum stays positive).
+- **In this site.** Proof habits come from [Reasoning](../../foundations/reasoning/); prefix data from
+  [Prefix Sums](../../foundations/patterns/prefix-sums/); the exchange argument and Moore–Hodgson from
+  [Scheduling](../scheduling-exchange-arguments/); a greedy that merges instead of scanning is
+  [Huffman coding](../huffman-data-compression/).
+
+## Check Yourself
+
+1. Potions `3 -4 2 -1 -1`. Give the answer and the potion given back.
+
+<Hint title="Answer">
+Drink 3; -4 breaks it (health -1) and is the smallest, so it leaves (health 3); then 2 (5), -1 (4), -1 (3): 4 potions.
+</Hint>
+
+2. Why is one pop always enough in Potions, but not in `choose_under_caps`?
+
+<Hint title="Answer">
+In Potions the popped value is at most the new one, so the health returns to at least its previous value, which was $\ge 0$. With
+caps, the cap of the new prefix can be smaller than the old count minus one (a cap that drops by 2), so several items may have to go.
+</Hint>
+
+3. Find the bug: a solution keeps a **max**-heap of the drunk values' absolute values and pops when the health is negative.
+
+<Hint title="Answer">
+The largest absolute value may be a **positive** potion; giving it back lowers the health further. Test `4` / `3 -2 -2 -1`: correct 3, but at the second $-2$, which
+breaks the prefix, it gives back the 3 (health $-4$) and prints 2.
+Use the smallest signed value ([mistake 3](#common-mistakes)).
+</Hint>
+
+4. Is the invariant still valid if the rule is "health $> 0$" (strictly positive) and the start is 1?
+
+<Hint title="Answer">
+Yes: "$> 0$" for integers is "$\ge 1$", i.e. "health $- 1 \ge 0$" with start $1 - 1 = 0$. The same proof works with the shifted
+threshold.
+</Hint>
+
+5. **Which statements fit this technique?** For each, say "prefix greedy with heap repair" (or the variant), or name the better tool.
+
+   - (a) Walk along a row of rooms; each room changes your money; never go below 0; visit as many rooms as possible.
+   - (b) Choose disjoint intervals of maximum total weight.
+   - (c) Students in a fixed order; at most half of the first $p$ may be chosen; choose $n/2$ with the largest total score.
+   - (d) Jobs with lengths and deadlines; minimise the maximum lateness.
+   - (e) Given the last $k$ prefix sums of a sorted array, can the array exist?
+
+<Hint title="Answer">
+(a) heap repair (Potions). (b) trap: weighted interval scheduling, a DP ([DP Foundations](../../dp/foundations/)). (c) caps
+$\lfloor p/2 \rfloor$, keep the **most** valuable (drop the least valuable: a min-heap of scores). (d) trap: earliest deadline first
+([Scheduling](../scheduling-exchange-arguments/)). (e) the hidden-sequence variant (Prefix Sum Addicts).
+</Hint>
+
+6. (Going Deeper) Lemonade Line with `w = 0 0 0 5 5 5`. What is the answer, and what does ascending order give?
+
+<Hint title="Answer">
+Descending: 5, 5, 5 join (sizes 0, 1, 2), the 0s leave: 3. Ascending: the first 0 joins (size 0), the other 0s leave, then the 5s join:
+4.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems carry their Codeforces rating. No VNOJ problem is listed: the VNOI Wiki
+index of this repo has no problem of this pattern; VODIVIDE is from VN SPOJ (statement checked 2026-12-02).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '1526C2 - Potions (Hard Version)', url: 'https://codeforces.com/problemset/problem/1526/C2', rating: 1600, note: 'motivating problem, solved in full above' },
+		{ judge: 'Codeforces', name: '1526C1 - Potions (Easy Version)', url: 'https://codeforces.com/problemset/problem/1526/C1', rating: 1500, note: 'the O(n^2) DP of From Brute Force To The Idea' },
+		{ judge: 'USACO', name: '2018 Open Silver - Lemonade Line', url: 'https://usaco.org/index.php?cpid=835&page=viewproblem2', note: 'threshold scan, solved in the variant' },
+		{ judge: 'Codeforces', name: '1738B - Prefix Sum Addicts', url: 'https://codeforces.com/problemset/problem/1738/B', rating: 1200, note: 'hidden sorted sequence, solved in the variant' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1779C - Least Prefix Sum', url: 'https://codeforces.com/problemset/problem/1779/C', rating: 1600, note: 'two prefix rules (left and right of m), a heap repair on each side' },
+		{ judge: 'LeetCode', name: '630 - Course Schedule III', url: 'https://leetcode.com/problems/course-schedule-iii/', note: 'Most Jobs On Time (Moore–Hodgson)' },
+		{ judge: 'VN SPOJ', name: 'VODIVIDE - Chia phần (VOI 2015)', url: 'https://vn.spoj.com/problems/VODIVIDE/', note: 'N ≤ 5000 coins (N even), values a_i, b_i ≤ 4·10^5; Vinh keeps the larger a of each pair Sơn offers: prefix caps floor(p/2) and pair rebuilding, solved in the variant' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '3D - Least Cost Bracket Sequence', url: 'https://codeforces.com/problemset/problem/3/D', rating: 2600, note: 'balance constraints, flip the cheapest ?' },
+		{ judge: 'Codeforces', name: '865D - Buy Low Sell High', url: 'https://codeforces.com/problemset/problem/865/D', rating: 2400, note: 'regret by pushing back' },
+		{ judge: 'Codeforces', name: '730I - Olympiad in Programming and Sports', url: 'https://codeforces.com/problemset/problem/730/I', rating: 2000, note: 'regret greedy with several heaps (or min-cost flow)' },
+	]}
+/>
+
+For *Least Prefix Sum*:
+
+<Hint n={1}>
+"$p_m$ is the smallest prefix sum" means: for $i > m$, $a_{m+1} + \dots + a_i \ge 0$, and for $i < m$, $a_{i+1} + \dots + a_m \le 0$.
+</Hint>
+
+<Hint n={2}>
+Scan right of $m$ with the Potions repair (negate the most negative element when a sum breaks), and left of $m$ backwards with the
+mirrored rule; count the operations.
+</Hint>
+
+For *Least Cost Bracket Sequence*:
+
+<Hint n={1}>
+Start with every `?` as `)`. When is the sequence broken, and what can fix it?
+</Hint>
+
+<Hint n={2}>
+A min-heap of $a_i - b_i$ over the `?` seen so far; on a negative balance flip the cheapest one. Check that the final balance is 0.
+</Hint>
+
+For *Buy Low Sell High*:
+
+<Hint n={1}>
+Push every price into a min-heap. If today's price beats the cheapest price seen, sell against it.
+</Hint>
+
+<Hint n={2}>
+After such a sale, push today's price once more: it lets a later, higher price "take over" this sale.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Prefix constraints: contest checklist">
+
+**Key takeaways:**
+
+- Write the prefix rule as an inequality first; it must be nested (later prefixes contain earlier ones).
+- Take every item; when the newest prefix breaks, remove the **worst kept** item (heap), which may be an old one.
+- Why: the kept multiset holds the best $k$ choices for every $k$ at once.
+- Sort only when the statement lets you choose the order; the order is part of the proof.
+
+**Recognition cues:** "never negative at any moment", "at most ... among the first $p$", "balance", "you may skip", "as many as possible".
+
+**Core to know by heart:**
+
+```cpp
+priority_queue<long long, vector<long long>, greater<long long>> kept;
+long long h = 0;
+for (long long a : v) { kept.push(a); h += a; if (h < 0) { h -= kept.top(); kept.pop(); } }
 ```
 
-## Implementation Notes
+**Before you submit:**
 
-- The sorting order is usually the hardest part of the proof, not an implementation detail.
-- When using heap repair, decide clearly whether the heap stores:
-  - chosen item costs
-  - indices
-  - or both
-- For hidden sorted-sequence problems, use `long long` for prefix differences and capacity checks.
-- Prefix-constraint problems are proof-heavy. Write the prefix invariant in plain words before coding.
+- remove the worst kept item, not the current one ([mistake 1](#common-mistakes));
+- `long long` sums ([mistake 2](#common-mistakes));
+- the right heap direction ([mistake 3](#common-mistakes));
+- every prefix, not the total; no sorting of a fixed order ([mistakes 4–5](#common-mistakes));
+- reset per test.
 
-## Practice Archetypes
+**Constraints ↔ complexity:** $n \le 20$ → subsets; $n \le 2000$ → the $O(n^2)$ DP; $n \le 2 \cdot 10^5$ → heap repair, $O(n \log n)$.
 
-You should strongly suspect this family when you see:
+</Aside>
 
-- "every prefix must satisfy..."
-- "at most this many among the first `p` items"
-- "sort first, then maintain feasibility"
-- "if infeasible, remove one bad chosen item and continue"
+<TeacherNote>
+**45-minute lesson.**
 
-Repo anchors:
+1. (5 min) Potions sample by hand; students propose "skip what breaks". Run it on `2 -2 -1 -1` (2 vs 3).
+2. (10 min) The $O(n^2)$ DP $f(p, k)$ on the board for the sample.
+3. (15 min) Observe the DP rows: each is a top-$k$ sum of one multiset. Prove the invariant step (the three cases).
+4. (10 min) Step the visualizer on the worked example: one old potion leaves, one new potion leaves.
+5. (5 min) Code the solution; test mistakes 1 and 3.
 
-- [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/)
-- [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/)
-- [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/)
+**Homework:** Potions (both versions), Prefix Sum Addicts.
 
-Starter bridge:
+**90-minute lesson.** The 45 minutes above, then:
 
-- [sort-and-comparator.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/sort-and-comparator.cpp)
+6. (15 min) VODIVIDE: why the caps $\lfloor p/2 \rfloor$ after sorting, and why the stack always finds a partner.
+7. (10 min) Lemonade Line: the lower-bound proof ($m \ge c$).
+8. (10 min) Brackets with costs and Buy Low Sell High: repairs that flip or push back.
+9. (5 min) Stress testing: inject the on-the-spot rule, watch edge case 3 fail.
 
-Notebook refresher:
+**Homework:** Lemonade Line, Least Prefix Sum; strong students try Least Cost Bracket Sequence.
 
-- [Foundations cheatsheet](../../../notebook/foundations-cheatsheet/)
+**Board example:** `2 -2 -1 -1` and the caps table `1 9 8 2 7 3`.
 
-## References And Repo Anchors
+**Questions to ask:** "Drinking the -2 was legal. Why was it wrong?" (it spent the budget two later potions needed). "Can the repair ever
+remove two potions?" (not in Potions; with caps, yes).
 
-Course / greedy-proof style:
+**Typical mistakes:** Common Mistakes 1–5 (1 is the default intuition; 5 comes from "greedy means sort"), forgetting the original
+indices in VODIVIDE, and the minimum-vs-maximum confusion in Lemonade Line.
+</TeacherNote>
 
-- [Princeton: Greedy Algorithms I](https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf)
-- [OI Wiki: Greedy](https://en.oi-wiki.org/basic/greedy/)
-- [USACO Guide](https://usaco.guide/)
+## References And Next Steps
 
-Practice / repo anchors:
+**References (cross-checked):**
 
-- [Prefix Constraints ladder](../../../practice/ladders/greedy/prefix-constraints/)
-- [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/)
-- [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/)
-- [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/)
+- [VNOI Wiki: Tham lam](https://wiki.vnoi.info/algo/greedy-new) (in Vietnamese), section "Regrettable Greedy": Time Travel, Potions,
+  Buy Low Sell High.
+- [Princeton (Kleinberg–Tardos): Greedy Algorithms I](https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf):
+  exchange arguments and "greedy stays ahead".
+- [OI Wiki: Greedy](https://en.oi-wiki.org/basic/greedy/) (the "regret" greedy with a heap), [USACO Guide](https://usaco.guide/).
+- [USACO 2018 US Open Silver, Lemonade Line](https://usaco.org/index.php?cpid=835&page=viewproblem2) (statement read).
+- J. M. Moore, *An n job, one machine sequencing algorithm for minimizing the number of late jobs*, Management Science 15 (1968).
 
-## Related Topics
+**Repo anchors:**
 
-- [Sorting](../../foundations/patterns/sorting/)
-- [Prefix Sums](../../foundations/patterns/prefix-sums/)
-- [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)
-- [Offline Tricks](../../data-structures/offline-tricks/)
+- Template: [prefix-heap-repair.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/greedy/prefix-heap-repair.cpp);
+  earlier starter [sort-and-comparator.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/sort-and-comparator.cpp)
+- Notes: [Potions](../../../practice/ladders/greedy/prefix-constraints/potions/),
+  [Lemonade Line](../../../practice/ladders/greedy/prefix-constraints/lemonadeline/),
+  [Prefix Sum Addicts](../../../practice/ladders/greedy/prefix-constraints/prefixsumaddicts/),
+  [VODIVIDE](../../../practice/ladders/greedy/prefix-constraints/vodivide/);
+  [Prefix Constraints ladder](../../../practice/ladders/greedy/prefix-constraints/)
+- [Foundations cheatsheet](../../../notebook/foundations-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Huffman coding](../huffman-data-compression/) (a heap greedy that merges), then
+[Matroid Intersection](../../advanced/matroid-intersection/) (when one greedy is not enough).

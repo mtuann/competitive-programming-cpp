@@ -6,9 +6,17 @@
 	import TimelineView from './TimelineView.svelte';
 	import type { TlFrame } from './types';
 
-	let { demo, lang = 'en', input, readonly = false }: { demo: EngineDemo<I, TlFrame>; lang?: Lang; input?: I; readonly?: boolean } = $props();
+	interface Props {
+		demo: EngineDemo<I, TlFrame>;
+		lang?: Lang;
+		input?: I;
+		readonly?: boolean;
+		/** Note column width (overrides the frames' `noteWidth`): a number or 'auto'. */
+		noteWidth?: number | 'auto';
+	}
+	let { demo, lang = 'en', input, readonly = false, noteWidth }: Props = $props();
 </script>
 
 <DemoPlayer {demo} {lang} {input} {readonly}>
-	{#snippet draw(frame: TlFrame)}<TimelineView {frame} {lang} />{/snippet}
+	{#snippet draw(frame: TlFrame)}<TimelineView {frame} {lang} {noteWidth} />{/snippet}
 </DemoPlayer>

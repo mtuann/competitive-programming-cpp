@@ -1,9 +1,10 @@
 // Problem: Meet in the Middle
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1628
-// Topic: meet-in-the-middle, subset sums, exact counting
-// Idea: enumerate all left/right half subset sums, sort one side, and count
-// complement sums with equal_range.
+// Topic: meet in the middle, subset sums, sort + two pointers with multiplicity
+// Idea: list the 2^(n/2) subset sums of each half, sort both lists, and walk them with two pointers;
+//   a run of p equal left sums meeting a run of q equal right sums adds p * q subsets.
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/meet-in-the-middle/meetinthemiddle/
 
 #include <algorithm>
 #include <iostream>
@@ -11,16 +12,34 @@
 
 using namespace std;
 
-vector<long long> enumerate_subset_sums(const vector<long long>& a) {
-    vector<long long> sums = {0};
-    sums.reserve(1ULL << a.size());
-    for (long long x : a) {
-        int current = static_cast<int>(sums.size());
-        for (int i = 0; i < current; ++i) {
-            sums.push_back(sums[i] + x);
-        }
+using ll = long long;
+
+vector<ll> subset_sums(const vector<ll> &a) {
+    vector<ll> sums = {0};
+    sums.reserve(size_t(1) << a.size());
+    for (ll x : a) {
+        size_t half = sums.size();
+        for (size_t i = 0; i < half; ++i) sums.push_back(sums[i] + x);
     }
     return sums;
+}
+
+ll count_pairs_with_sum(const vector<ll> &L, const vector<ll> &R, ll x) {
+    ll pairs = 0;
+    size_t i = 0;
+    size_t j = R.size();
+    while (i < L.size() && j > 0) {
+        ll need = x - L[i];
+        if (R[j - 1] > need) { --j; continue; }
+        if (R[j - 1] < need) { ++i; continue; }
+        size_t i2 = i, j2 = j;
+        while (i2 < L.size() && L[i2] == L[i]) ++i2;
+        while (j2 > 0 && R[j2 - 1] == need) --j2;
+        pairs += ll(i2 - i) * ll(j - j2);
+        i = i2;
+        j = j2;
+    }
+    return pairs;
 }
 
 int main() {
@@ -28,28 +47,17 @@ int main() {
     cin.tie(nullptr);
 
     int n;
-    long long target;
-    cin >> n >> target;
-
-    vector<long long> a(n);
-    for (long long& x : a) {
-        cin >> x;
-    }
+    ll x;
+    cin >> n >> x;
+    vector<ll> t(n);
+    for (ll &v : t) cin >> v;
 
     int mid = n / 2;
-    vector<long long> left_half(a.begin(), a.begin() + mid);
-    vector<long long> right_half(a.begin() + mid, a.end());
+    vector<ll> L = subset_sums(vector<ll>(t.begin(), t.begin() + mid));
+    vector<ll> R = subset_sums(vector<ll>(t.begin() + mid, t.end()));
+    sort(L.begin(), L.end());
+    sort(R.begin(), R.end());
 
-    vector<long long> left = enumerate_subset_sums(left_half);
-    vector<long long> right = enumerate_subset_sums(right_half);
-    sort(right.begin(), right.end());
-
-    long long answer = 0;
-    for (long long left_sum : left) {
-        auto range = equal_range(right.begin(), right.end(), target - left_sum);
-        answer += static_cast<long long>(range.second - range.first);
-    }
-
-    cout << answer << '\n';
+    cout << count_pairs_with_sum(L, R, x) << '\n';
     return 0;
 }

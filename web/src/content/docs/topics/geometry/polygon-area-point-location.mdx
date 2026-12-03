@@ -1,596 +1,829 @@
 ---
 title: "Polygon Area And Point Location"
-description: "This page is the first full \"polygon toolkit\" layer in the repo."
+description: "The polygon toolkit on integer coordinates: the shoelace formula as a sum over edges (doubled area as an exact integer, overflow bounds), point in polygon by ray casting with boundary first and a half-open crossing rule, the winding number, Pick's theorem and point location in a convex polygon in O(log n)."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 80
 prerequisites:
   - topics/geometry/vector-orientation
+related:
+  - topics/geometry/segment-intersection
+  - topics/geometry/convex-hull
+  - topics/geometry/sweep-line
+  - topics/geometry/half-plane-intersection
+  - topics/geometry/minkowski-sum
+  - topics/geometry/counting-geometry
+templates:
+  - templates/geometry/shoelace-area.cpp
+  - templates/geometry/point-in-polygon.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). Motivating problem: the CSES pair Polygon Area (2191) and Point in Polygon (2192), which share one sample polygon; both solved in full, both kitted. Index convention pass 2026-12-02: vertices in a 0-based vector, the edge after p[i] goes to p[(i + 1) % n] (closing edge included), stated in both templates' Assumes and on the Template line; return codes 0 outside, 1 boundary, 2 inside. Correctness fixes: the old page said summing many 1e18 terms 'can exceed a comfortable long long safety margin'; now exact: a term is at most 2C^2 = 2e18 and a simple polygon's final 2A at most 8C^2 = 8e18 (both fit), but the running sum of a simple polygon can pass LLONG_MAX (18-vertex spiral, peak 1.438e19, asserted in C++ and vitest), which is undefined behaviour, so __int128 (or unsigned) accumulation; orientation crosses at most 4C^2 (shared tail), which fits long long exactly while C <= 1 518 500 249, the same bound as vector-orientation and segment-intersection. The old half-open description ('one endpoint strictly below the ray, the other not strictly below') is kept and tied to the code (an edge counts when min y < q.y <= max y) with a perturbation proof; added the closed-rule counterexample (diamond), the double-precision counterexample (kit edge case 12), the parity vs winding counterexample (pentagram). New: point_in_convex (O(log n), in the template, stress-tested against ray casting), boundary_points for Pick's theorem, a proof of the shoelace formula by diagonal splitting. Figure plan: overview yes (signed fan triangles) plus the ray idea figure; step figures 6 (3 shoelace, 3 point in polygon), counterexample figure, variant figures 2 (pentagram, convex wedge); visualizer yes (two geometry-engine players opened on the worked example). Kits: polygonarea (brute: Pick's theorem with lattice counting, trapezoid formula in __int128 for wide boxes; 9 edge cases, 4 max shapes), pointinpolygon (brute: angle-sum winding number; 12 edge cases, 4 max shapes); template stress tests shoelace-area.test.cpp, point-in-polygon.test.cpp. Open questions: keep both CSES problems as one motivating pair? VNOJ GEO_C: statement checked 2026-12-02."
 ---
 
-This page is the first full "polygon toolkit" layer in the repo.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import AreaViz from '~/components/viz/polygon-area-point-location/AreaViz.svelte';
+import PipViz from '~/components/viz/polygon-area-point-location/PipViz.svelte';
+import { areaDemo, closedRuleFigure, COMB, convexFigure, DIAMOND, fanOverview, pipPageDemo, SAMPLE, starFigure, W } from '~/components/viz/polygon-area-point-location/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Up to this point, the geometry story was mostly local:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-- vectors
-- orientation
-- segment intersection
-
-Polygon problems are where those local predicates finally become global structure.
-
-Two questions dominate the beginner-to-intermediate polygon layer:
-
-1. what is the area of this polygon?
-2. where is this query point relative to the polygon?
-
-Both questions look larger than the primitive tools they use. But in contest geometry, the right surprise is:
-
-- polygon area is just a sum over edges
-- point location is just boundary policy plus a crossing or winding rule
+A polygon given by its vertices in boundary order raises two questions: how large is it, and where is a query point
+relative to it (inside, outside, on the boundary)? Both look global, but each reduces to one pass over the edges with
+the exact cross product: the **shoelace formula** sums one signed term per edge, and **ray casting** flips a bit for each
+edge that a ray from the point crosses, after a boundary check.
 
 ## At A Glance
 
-- **Use when:** the input is a polygon in boundary order and the task asks for area, inside/outside/boundary, or nesting
-- **Core invariants:** shoelace for area; boundary-first plus parity/winding logic for point location
-- **Typical complexity:** `O(n)` for one polygon area or one point-in-polygon query
-- **Main trap:** boundary policy and vertex handling, not the big idea itself
-- **Default policy on this page:** simple polygons, integer coordinates, exact arithmetic whenever possible
+- **Use when:** the input is a polygon as a list of vertices **in boundary order** (clockwise or counter-clockwise) and the
+  task asks for its "area", "twice the area" (so the answer stays an integer), the orientation ("clockwise or
+  counter-clockwise?"), or whether points are "inside / outside / on the boundary" (`INSIDE`, `OUTSIDE`, `BOUNDARY`);
+  "how many lattice points lie inside" (Pick's theorem); "is a polygon nested in another".
+- **Do not use when:**
+  - the points come **unordered** and the region is their outer boundary: build the [Convex Hull](../convex-hull/) first (the shoelace sum of an arbitrary order is meaningless);
+  - the polygon **crosses itself** and "inside" means "covered at least once": parity and the plain shoelace sum answer other questions ([Winding Number](#winding-number-and-self-intersecting-polygons));
+  - there are about $10^5$ queries against a general polygon of about $10^5$ vertices: `O(nm)` is too slow, use an offline [Sweep Line](../sweep-line/) (or [O(log n) location](#point-in-a-convex-polygon-in-olog-n) when the polygon is convex);
+  - you need the area of a **union** or **intersection** of shapes: [Sweep Line](../sweep-line/) or [Half-Plane Intersection](../half-plane-intersection/), then the shoelace formula on the result.
+- **Key idea:** twice the signed area is $\sum_i \operatorname{cross}(p_i, p_{i+1})$, one exact integer term per edge, positive
+  for counter-clockwise order. A point is on the boundary if it lies on some edge; otherwise it is inside exactly when a ray
+  from it crosses the boundary an odd number of times, where each edge counts only for `min y < q.y ≤ max y` so a vertex on the
+  ray is counted once.
+- **Complexity:** area `O(n)` time; one point query `O(n)` time (`O(nm)` for `m` queries), `O(log n)` on a convex polygon;
+  `O(n)` memory for the polygon (16 bytes per vertex) and `O(1)` extra memory ([numbers](#how-far-it-scales)).
+- **Template:** [shoelace-area.cpp](#the-template) and [point-in-polygon.cpp](#the-template), both stress-tested. Vertices are a
+  0-based `vector`, the edge after `p[i]` goes to `p[(i + 1) % n]` (so the closing edge `p[n − 1] → p[0]` is included),
+  coordinates are `long long`, products `__int128`; `point_in_polygon` returns 0 outside, 1 boundary, 2 inside.
+- **Main trap:** the vertex on the ray counted twice, and the boundary not tested first ([Common Mistakes](#common-mistakes) 7, 8);
+  the closing edge and the absolute value in the area ([Mistakes](#common-mistakes) 1, 5).
+- **After this page you can:**
+  1. compute twice the area of a polygon exactly with integers and read the orientation from its sign;
+  2. classify points as inside, outside or on the boundary with ray casting, and prove why the half-open rule is right;
+  3. bound every intermediate value for coordinates up to $10^9$ and choose `long long` or `__int128`;
+  4. (Going Deeper) use the winding number, Pick's theorem, the centroid, and `O(log n)` location in a convex polygon.
 
-## Problem Model And Notation
+## Before You Start
 
-Let the polygon vertices be
+- **Cross product** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(a, b) = a_x b_y - a_y b_x$; $\operatorname{cross}(b - a, c - a) > 0$ when `a, b, c` turn counter-clockwise (`c` is left of the directed line `a → b`), `< 0` clockwise, `0` collinear. Its absolute value is twice the area of triangle `abc`.
+- **Point on a segment** ([Segment Intersection](../segment-intersection/)): `p` lies on segment `ab` exactly when $\operatorname{cross}(b - a, p - a) = 0$ and `p` is inside the bounding box of `a` and `b`.
+- **Integer ranges** ([C++ For Contests](../../foundations/cpp-language/)): `long long` holds up to $2^{63} - 1 \approx 9.22 \cdot 10^{18}$; signed overflow is undefined behaviour; `__int128` holds about $1.7 \cdot 10^{38}$.
 
-$$
-p_0, p_1, \dots, p_{n-1}
-$$
+**Can you start?** If one of these is hard, read the linked page first.
 
-in cyclic boundary order, with the implicit closing edge
+1. What is $\operatorname{cross}(b - a, c - a)$ for `a = (1, 1)`, `b = (4, 2)`, `c = (2, 3)`? Is `c` left or right of `a → b`?
+2. Is `(4, 2)` on the segment from `(1, 1)` to `(7, 3)`? Is `(10, 4)`?
+3. Coordinates are at most $10^9$ in absolute value. Does $x_1 y_2 - y_1 x_2$ fit in `long long`?
 
-$$
-p_n = p_0.
-$$
+<Hint title="Answers">
+1. $(3, 1) \times (1, 2) = 3 \cdot 2 - 1 \cdot 1 = 5 > 0$: left, a counter-clockwise turn ([Vector And Orientation](../vector-orientation/)).
+2. `(4, 2)`: cross $(6, 2) \times (3, 1) = 0$ and inside the box, yes. `(10, 4)`: collinear but outside the box, no ([Segment Intersection](../segment-intersection/)).
+3. Yes: each product is at most $10^{18}$, the difference at most $2 \cdot 10^{18} < 9.22 \cdot 10^{18}$. A **sum** of many such terms is another matter ([How Far It Scales](#how-far-it-scales)).
+</Hint>
 
-This "boundary order" assumption matters a lot. The standard formulas here assume:
+**Key terms**
 
-- edges are listed in polygon order
-- the polygon is simple unless stated otherwise
+- **polygon in boundary order:** vertices $p_0, \dots, p_{n-1}$ such that the edges are $p_i p_{i+1}$ with $p_n = p_0$ (the **closing edge**); **simple** when no two edges meet except consecutive edges at their common vertex.
+- **signed area:** the area with a sign, positive when the vertices go counter-clockwise (y axis up), negative when clockwise; **doubled area** `2A` is an integer for integer coordinates.
+- **shoelace formula:** $2A = \sum_{i=0}^{n-1} \operatorname{cross}(p_i, p_{i+1})$.
+- **boundary point:** a point on some edge, vertices included.
+- **ray casting (crossing number, even-odd rule):** count the edges a ray from the point crosses; odd means inside.
+- **half-open rule:** an edge counts for the ray at height `q.y` only when $\min(y) < q_y \le \max(y)$, so it owns one end.
+- **winding number:** how many times the boundary turns around the point counter-clockwise (Going Deeper).
 
-The two main derived quantities are:
+## Motivating Problem: Polygon Area And Point In Polygon
 
-### Signed Polygon Area
+The two CSES problems use the same polygon, so this page solves them as a pair.
 
-$$
-2A_{\mathrm{signed}}
-=
-\sum_{i=0}^{n-1} p_i \times p_{i+1}.
-$$
+> **Polygon Area** ([CSES 2191](https://cses.fi/problemset/task/2191)). A polygon has `n` vertices $(x_i, y_i)$ given in
+> boundary order; it is simple. Print **twice** its area (an integer).
+> Limits: $3 \le n \le 1000$, $-10^9 \le x_i, y_i \le 10^9$.
+>
+> **Point in Polygon** ([CSES 2192](https://cses.fi/problemset/task/2192)). The same kind of polygon and `m` query points;
+> for each print `INSIDE`, `OUTSIDE` or `BOUNDARY`.
+> Limits: $3 \le n \le 1000$, $1 \le m \le 1000$, $-10^9 \le x, y \le 10^9$. Time limit 1 s for both.
 
-Then:
+| Polygon Area: input | output | Point in Polygon: input | output |
+| --- | --- | --- | --- |
+| `4`<br />`1 1`<br />`4 2`<br />`3 5`<br />`1 4` | `16` | `4 3`<br />`1 1`<br />`4 2`<br />`3 5`<br />`1 4`<br />`2 3`<br />`3 1`<br />`1 3` | `INSIDE`<br />`OUTSIDE`<br />`BOUNDARY` |
 
-- counterclockwise order gives positive signed area
-- clockwise order gives negative signed area
-- absolute area is
+By hand: the quadrilateral fits in the box $[1, 4] \times [1, 5]$ of area 12. Cutting off the three corner triangles
+(areas 1.5, 1.5 and 1, the fourth side is the vertical edge $x = 1$) leaves $12 - 4 = 8$, so the output is $2 \cdot 8 = 16$.
+`(2, 3)` is clearly inside, `(3, 1)` lies below the bottom edge from `(1, 1)` to `(4, 2)`, and `(1, 3)` lies on the left
+edge from `(1, 4)` to `(1, 1)`.
 
-$$
-A = \frac{|2A_{\mathrm{signed}}|}{2}.
-$$
+## From Brute Force To The Idea
 
-### Point Classification
+### Brute Force
 
-For a query point `q`, the usual contest output categories are:
+**Area.** Cut the polygon into triangles and add their areas. For a convex polygon a fan from one vertex works; for a
+concave one you first need a triangulation (ear clipping, `O(n²)` and fiddly with collinear vertices). Another brute force
+counts lattice points (Pick's theorem, [Going Deeper](#picks-theorem-and-lattice-points)): with coordinates up to $10^9$ the
+bounding box has $(2 \cdot 10^9 + 1)^2 \approx 4 \cdot 10^{18}$ points, hopeless.
 
-- `INSIDE`
-- `OUTSIDE`
-- `BOUNDARY`
+**Point location.** Add the angles under which each edge is seen from the point: the sum is $\pm 2\pi$ inside and 0
+outside. It is correct, but it needs `atan2` per edge and floating point, and it breaks down when the point lies on an
+edge. Both brute forces are kept as the test kits' references ([Generate Tests And Compare](#generate-tests-and-compare)).
 
-The page policy is:
+### The Idea
 
-- boundary is checked first
-- only then do we run a global inside/outside test
-
-That avoids many corner-case bugs.
-
-## From Brute Force To The Right Idea
-
-### Area: From Triangulation To Edge Sum
-
-A naive geometric thought is:
-
-- triangulate the polygon
-- sum triangle areas
-
-That is mathematically fine, but you do not need explicit triangulation.
-
-The shoelace formula gives the same answer directly from the boundary walk:
-
-$$
-\sum p_i \times p_{i+1}.
-$$
-
-So polygon area becomes an edge-accumulation problem.
-
-### Point Location: From Drawing Rays To A Parity Invariant
-
-For point-in-polygon, the naive picture is:
-
-- draw a ray from the query point
-- count how many times it crosses the polygon boundary
-
-That picture is actually the right algorithmic intuition, but it needs one careful refinement:
-
-- polygon vertices cannot be double-counted
-
-So the mature contest version is:
-
-1. boundary check first
-2. then use a half-open crossing rule for parity
-
-The Jordan-curve intuition behind this is simple:
-
-- a ray from an outside point crosses the boundary an even number of times
-- a ray from an inside point crosses it an odd number of times
-
-For simple polygons, that is the core parity invariant.
-
-## Core Invariant And Why It Works
-
-### Why Shoelace Works
-
-Each term
+**Area as a sum over edges.** Take the origin `O` and the triangle `O, p_i, p_{i+1}` for every edge. Its doubled signed area
+is $\operatorname{cross}(p_i, p_{i+1})$: positive when `O, p_i, p_{i+1}` turn counter-clockwise, negative otherwise. Adding
+all of them, the parts outside the polygon are covered once with each sign and cancel; the inside is covered once more
+positively than negatively:
 
 $$
-p_i \times p_{i+1}
+2A = \sum_{i=0}^{n-1} \bigl(x_i\, y_{i+1} - y_i\, x_{i+1}\bigr), \qquad p_n = p_0 .
 $$
 
-is the signed area contribution of the directed edge from `p_i` to `p_{i+1}`.
+No triangulation is needed, `O` may lie anywhere (here outside the polygon), and every term is an exact integer.
 
-When you sum all edge contributions around the polygon, interior cancellations leave exactly the oriented area of the whole closed curve.
+<GeometryFrame demo={fanOverview} step={0} lang="en" />
 
-So:
+What to notice: the two green triangles (edges `1 → 2`, `2 → 3`) also cover the region between the polygon and `O`, and
+exactly that region is covered by the two red triangles (edges `0 → 1`, `3 → 0`). The sum is $-2 + 14 + 7 - 3 = 16$.
+
+**Point location as a parity.** First ask whether `q` lies on an edge: then the answer is `BOUNDARY` and nothing else is
+computed. Otherwise shoot a ray from `q` to the right. Walking along it from `q` to infinity, every crossing of the boundary
+switches between inside and outside, and far away we are outside; so `q` is inside exactly when the number of crossings is
+odd. On the comb below the ray from `q = (4, 3)` crosses five edges:
+
+<GeometryFrame demo={pipPageDemo} input={{ poly: COMB, q: [4, 3] }} step="last" lang="en" />
+
+What to notice: only edges that **span** the ray's height can cross it (the others are grey), and of those only the ones to
+the right of `q` count (red edges pass left of `q`). The one delicate case is a vertex exactly on the ray, settled by the
+half-open rule in [Why It Works](#why-it-works).
+
+### How Far It Scales
+
+Coordinates are bounded by $C = 10^9$ in absolute value; $2^{63} - 1 \approx 9.22 \cdot 10^{18}$.
+
+- **One shoelace term** $x_i y_{i+1} - y_i x_{i+1}$ is at most $2C^2 = 2 \cdot 10^{18}$: it fits `long long`.
+- **The final 2A** of a simple polygon inside the square $[-C, C]^2$ is at most $2 \cdot (2C)^2 = 8C^2 = 8 \cdot 10^{18}$: it fits
+  `long long`, which is why CSES can ask for it (kit edge case 3 reaches exactly $8 \cdot 10^{18}$).
+- **The running sum does not.** The partial sums are areas of the fan up to `p_k`, not of a sub-polygon, and a simple polygon
+  can wind around `O` several times before unwinding. The 18-vertex spiral strip of kit edge case 7 has $2A = 1.47 \cdot 10^{18}$,
+  but its running sum peaks at $1.438 \cdot 10^{19} > 9.22 \cdot 10^{18}$. In `long long` that is signed overflow, undefined
+  behaviour (the sanitizer stops it; the wrapped value would happen to be right only because the final value fits). The
+  template accumulates in `__int128`: at most $n \cdot 2C^2 = 2 \cdot 10^{21}$, far below $1.7 \cdot 10^{38}$.
+- **One orientation test** $\operatorname{cross}(b - a, q - a)$ is twice the area of a triangle inside the $2C \times 2C$ square, so it is
+  at most $4C^2 = 4 \cdot 10^{18}$, and each of its two products of differences (up to $2C$ each) is also at most $4C^2$
+  ([Vector Orientation](../vector-orientation/#how-far-it-scales)). That fits `long long` exactly while $C \le 1\,518\,500\,249$; for larger
+  coordinates (or differences of differences) `__int128` is required. The template uses `__int128` throughout.
+- **Time.** Area: `n` terms. Point in Polygon: $n \cdot m = 10^6$ edge tests; every max test of the kit runs in under 10 ms.
+- **Memory.** The polygon takes $1000 \cdot 16 = 16\,000$ bytes (`struct Point {long long x, y;}`), queries are read one at a
+  time: far below 256 MB. There is no recursion.
+
+| Task and method | Operations | Fits in 1 s? |
+| --- | --- | --- |
+| area, $n = 10^6$, shoelace | $10^6$ | yes |
+| area, $n = 1000$, $C = 10^9$, lattice counting | $4 \cdot 10^{18}$ | no |
+| point in polygon, $n = m = 1000$, ray casting | $10^6$ | yes (under 10 ms) |
+| point in polygon, $n = m = 10^5$, ray casting | $10^{10}$ | no: sweep line |
+| convex polygon, $n = m = 10^5$, binary search | $1.7 \cdot 10^6$ | yes |
+
+## Worked Example, Step By Step
+
+The sample polygon `p0 = (1, 1)`, `p1 = (4, 2)`, `p2 = (3, 5)`, `p3 = (1, 4)`, first through the shoelace formula, then
+through ray casting with the three sample queries.
+
+**Step 1.** Edge `0 → 1`: $1 \cdot 2 - 1 \cdot 4 = -2$.
+
+<GeometryFrame demo={areaDemo} step={W.afterEdge0} lang="en" />
+
+What to notice: `O, p0, p1` turn clockwise (`p1` is to the right of the ray from `O` through `p0`), so the triangle counts
+negatively. It is the thin sliver under the bottom edge.
+
+**Step 2.** Edge `1 → 2`: $4 \cdot 5 - 2 \cdot 3 = 14$, running sum 12. Edges `2 → 3` and `3 → 0` add $7$ and $-3$.
+
+<GeometryFrame demo={areaDemo} step={W.afterEdge1} lang="en" />
+
+What to notice: a large positive triangle that covers the polygon and more; the next negative terms will remove the excess.
+
+**Step 3.** The sum is 16.
+
+<GeometryFrame demo={areaDemo} step={W.areaDone} lang="en" />
+
+What to notice: $2A = 16 > 0$, so the input is counter-clockwise; Polygon Area prints 16 (the area is 8). Listing the vertices
+in the other direction gives $-16$, which is why the program prints the absolute value.
+
+**Step 4.** Query `q = (2, 3)`. No edge contains `q`. Edges `0 → 1` (`y` from 1 to 2) and `2 → 3` (`y` from 5 to 4) lie on
+one side of $y = 3$ and are skipped. Edge `1 → 2` spans it and goes up with `q` on its left (cross 5): the ray crosses it.
+Edge `3 → 0` spans it, goes down, and `q` is on its left too (cross 3): it passes left of `q`, no crossing.
+
+<GeometryFrame demo={pipPageDemo} step="last" lang="en" />
+
+What to notice: one crossing, odd: `INSIDE`. For a downward edge the test is mirrored: it crosses the ray only when `q` is on
+its **right** (cross `< 0`).
+
+**Step 5.** Query `q = (3, 1)`. Edge `0 → 1` has `y` from 1 to 2: with the half-open rule its lower end `y = 1` does **not**
+belong to it at height 1, so it is skipped like all the others.
+
+<GeometryFrame demo={pipPageDemo} input={{ poly: SAMPLE, q: [3, 1] }} step="last" lang="en" />
+
+What to notice: zero crossings, even: `OUTSIDE`. The ray runs exactly at the height of the vertex `p0`, but `p0` is to the left
+of `q`, and the half-open rule decides consistently anyway.
+
+**Step 6.** Query `q = (1, 3)`. Edges `0 → 1` and `2 → 3` are skipped, edge `1 → 2` is crossed, and then edge `3 → 0`
+contains `q`.
+
+<GeometryFrame demo={pipPageDemo} input={{ poly: SAMPLE, q: [1, 3] }} step="last" lang="en" />
+
+What to notice: the function returns 1 (`BOUNDARY`) at once, whatever the parity collected so far. Without this check the
+parity would say `INSIDE` ([Common Mistake 7](#common-mistakes)).
+
+## Guided Exercise
+
+Both players run the templates' own lines and open on the worked example. Predict first, then step.
+
+<AreaViz client:visible lang="en" />
+
+1. Type the vertices in reverse order: `1 4, 3 5, 4 2, 1 1`. What is `area2`, and what does the last step say?
+2. Move the polygon by `(2, 2)`: `3 3, 6 4, 5 7, 3 6`. Which terms change, and does `area2`?
+
+<PipViz client:visible lang="en" />
+
+3. Query `q = 4 2` (a vertex). At which edge does the run stop?
+4. Query `q = 0 2`. The ray passes through the vertex `(4, 2)`. How many crossings, and which edges are they?
+5. Polygon `0 -3, 3 0, 0 3, -3 0` (a diamond), query `0 0`. The ray hits the vertex `(3, 0)`. Which of the two edges at that vertex counts?
+
+<Hint title="Check 1">
+`area2 = −16`: every term changes sign (`cross(b, a) = −cross(a, b)`), and the last step says the vertices are clockwise. The area is still 8.
+</Hint>
+
+<Hint title="Check 2">
+All four terms change (to −6, 22, 9, −9), but the sum is still 16: shifting every vertex by the same vector does not change the area ([Why It Works](#why-it-works)).
+</Hint>
+
+<Hint title="Check 3">
+At edge `0 → 1`, the first one: `q` is its end `p1`, and `on_segment` includes the ends. Answer 1.
+</Hint>
+
+<Hint title="Check 4">
+Two: edge `0 → 1` (`y` from 1 to 2, so `y = 2` is its upper end, which belongs to it) and edge `3 → 0` (the left side, which lies right of `q`). Edge `1 → 2` starts at `y = 2`, its lower end, and is skipped. Even: `OUTSIDE`, correct. The vertex `(4, 2)` was counted once.
+</Hint>
+
+<Hint title="Check 5">
+Only edge `0 → 1`, from `(0, −3)` up to `(3, 0)`: `(3, 0)` is its upper end. Edge `1 → 2` goes from `(3, 0)` up to `(0, 3)`, so `(3, 0)` is its lower end and it is skipped. One crossing, `INSIDE`. Counting both would give 2: the [counterexample](#counterexample-counting-a-vertex-with-both-of-its-edges).
+</Hint>
+
+## Why It Works
+
+**Lemma 1 (one triangle).** For a triangle `a, b, c`,
+$\operatorname{cross}(a, b) + \operatorname{cross}(b, c) + \operatorname{cross}(c, a) = \operatorname{cross}(b - a, c - a)$,
+twice its signed area.
+
+*Proof.* Expand $\operatorname{cross}(b - a, c - a) = \operatorname{cross}(b, c) - \operatorname{cross}(b, a) - \operatorname{cross}(a, c) + \operatorname{cross}(a, a)$; with $\operatorname{cross}(a, a) = 0$ and antisymmetry this is the left side. ∎
+
+**Lemma 2 (translation).** Shifting every vertex by a vector `o` does not change the shoelace sum:
+$\sum_i \operatorname{cross}(p_i - o, p_{i+1} - o) = \sum_i \operatorname{cross}(p_i, p_{i+1})$.
+
+*Proof.* Expanding, the extra terms are $-\operatorname{cross}(p_i, o) - \operatorname{cross}(o, p_{i+1}) = \operatorname{cross}(o, p_i) - \operatorname{cross}(o, p_{i+1})$, which telescope to 0 around the closed polygon. ∎
+
+**Theorem 3 (shoelace).** For a simple polygon in counter-clockwise order, $\sum_{i} \operatorname{cross}(p_i, p_{i+1}) = 2A$;
+in clockwise order it is $-2A$.
+
+*Proof.* Induction on `n`. For $n = 3$ it is Lemma 1. Every simple polygon with $n \ge 4$ vertices has a **diagonal**, a
+segment between two vertices that lies inside it (the two ears theorem). The diagonal $p_i p_j$ splits it into two simple
+polygons with fewer vertices, both in the same orientation, whose areas add up. Their shoelace sums add up to the sum of the
+whole polygon plus $\operatorname{cross}(p_i, p_j) + \operatorname{cross}(p_j, p_i) = 0$, so the claim follows from the
+induction hypothesis. Reversing the order negates every term. ∎
+
+**Theorem 4 (ray casting with the half-open rule).** Let `q` be on no edge of a simple polygon. Count the edges $a \to b$
+with $\min(a_y, b_y) < q_y \le \max(a_y, b_y)$ that meet the horizontal line $y = q_y$ to the right of `q`. The count is odd
+exactly when `q` is inside.
+
+*Proof.* The boundary of a simple polygon splits the plane into an inside and an outside (the Jordan curve theorem, which
+for polygons has an elementary proof), and `q`, not being on the boundary, has a small disc around it that lies in one of them.
+Move `q` down to $q' = (q_x, q_y - \varepsilon)$ with $\varepsilon$ smaller than 1 and smaller than that disc; `q'` is on the
+same side as `q`. Now no vertex lies on the ray from `q'` (integer `y` coordinates differ from $q_y - \varepsilon$), and an
+edge meets the line $y = q_y - \varepsilon$ exactly when one end has $y < q_y$ and the other has $y \ge q_y$: that is the
+half-open condition. Along the ray from `q'` every meeting is a proper crossing that switches inside and outside, and the
+far end of the ray is outside; so the parity of the crossings decides. Finally, for a spanning edge the meeting point lies right
+of `q'` exactly when it lies right of `q` for small enough $\varepsilon$, because it does not pass through `q`; the code tests
+this with the sign of $\operatorname{cross}(b - a, q - a)$: positive for an upward edge, negative for a downward edge. ∎
+
+The rule is a convention: the [VNOI Wiki](https://wiki.vnoi.info/algo/geometry/basic-geometry-3) uses
+$\min(y) \le q_y < \max(y)$ (the ray moved up instead of down), equally correct. What matters is that each edge owns exactly one
+of its ends. Horizontal edges never span the ray and never count; if `q` lies on one, the boundary test catches it first.
+
+### Counterexample: Counting A Vertex With Both Of Its Edges
+
+The closed rule "an edge counts when $\min(y) \le q_y \le \max(y)$" looks more natural. On the diamond with `q` at its
+centre, the ray passes through the vertex `(3, 0)`, and both edges at that vertex count it:
+
+<GeometryFrame demo={closedRuleFigure} step={0} lang="en" />
+
+What to notice: one real crossing became two, so the parity says `OUTSIDE` for the centre. At a **peak** or a **valley**
+(both neighbours on the same side) the closed rule adds 0 or 2 and happens to be right, which is why the bug survives easy
+tests. With the half-open rule the edge from `(0, −3)` owns `(3, 0)` and the edge to `(0, 3)` does not: one crossing (kit
+edge case 3).
+
+## Implementation
+
+### The Template
+
+The area:
+
+<CodeFromFile path="templates/geometry/shoelace-area.cpp" mark="34-40" />
+
+- **Lines 34–40:** `twice_signed_area`. Line 36 is the closing edge: `j = (i + 1) % n` makes the last vertex pair with
+  `p[0]`. Lines 37–38 cast **before** multiplying, and the sum is `__int128` ([How Far It Scales](#how-far-it-scales)).
+- **`boundary_points`:** $\sum \gcd(|dx|, |dy|)$, the lattice points on the boundary, for
+  [Pick's theorem](#picks-theorem-and-lattice-points).
+- **`print_area_exact`:** prints $|2A| / 2$ with `.0` or `.5`, for statements that want the area itself; there is no floating
+  point anywhere.
+
+Point location:
+
+<CodeFromFile path="templates/geometry/point-in-polygon.cpp" mark="55,56-58,59-62" />
+
+- **Lines 43–47:** `on_segment`, collinear and inside the bounding box.
+- **Line 55:** boundary first; nothing after it runs for a point on an edge.
+- **Lines 56–58:** the half-open test: `below != above` holds exactly when $\min(y) < q_y \le \max(y)$.
+- **Lines 59–62:** the side test. For an upward edge (`b.y > a.y`) the crossing is right of `q` when `q` is left of the edge
+  (cross `> 0`); for a downward edge when `q` is right of it (cross `< 0`). This makes the test independent of the polygon's
+  orientation.
+- **Lines 68–84:** `point_in_convex`, the `O(log n)` variant ([Going Deeper](#point-in-a-convex-polygon-in-olog-n)).
+
+The stress tests compare `twice_signed_area` with Pick's theorem and lattice counting on 3000 random simple polygons (plus
+orientation, cyclic shifts, translations, the 1e9 box and the spiral), and `point_in_polygon` with an angle-sum winding number
+on every lattice point around 2000 random polygons, in both orientations and scaled by $10^8$; `point_in_convex` is checked
+against `point_in_polygon` on random convex polygons from every start vertex.
+
+### Full Solution Of The Motivating Problem
+
+Polygon Area:
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/polygonarea.cpp" mark="57-67" />
+
+- **Lines 57–62:** the shoelace sum in `__int128`; line 60 takes the closing edge.
+- **Lines 64–67:** absolute value (the input may be clockwise), then print. The answer fits `long long`, but printing an
+  `__int128` needs the small `to_string_i128` helper (`cout` cannot print it).
+
+Point in Polygon:
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/pointinpolygon.cpp" mark="50-52,54-58,60-63" />
+
+- **Lines 50–52:** boundary first. **Lines 54–58:** the half-open filter. **Lines 60–63:** the side test and the flip.
+- **Lines 80–91:** each query is read and answered at once, `O(n)` per query.
+
+For the samples they print `16` and `INSIDE`, `OUTSIDE`, `BOUNDARY`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. Forgetting the closing edge.** `for (i = 0; i + 1 < n; ++i)` sums only $-2 + 14 + 7 = 19$ on the sample instead of 16 (kit
+edge case 3 catches it as well). Use `(i + 1) % n`.
+
+**2. `int` coordinates.** Reading into `int` and computing `x1 * y2` overflows at once for $x, y = 10^9$ (edge case 3). Read
+`long long` and cast to `__int128` before multiplying.
+
+**3. A `long long` running sum.** Each term fits, the answer fits, but the partial sums of the spiral (edge case 7) pass
+$9.22 \cdot 10^{18}$: undefined behaviour, caught by the sanitizer. Accumulate in `__int128`.
+
+**4. Dividing too early.** `area2 / 2` in integers prints 0 for the triangle `(0,0) (1,0) (0,1)` (edge case 1, $2A = 1$); a
+`double` area loses the last digits of $8 \cdot 10^{18} / 2$. Keep `2A` as an integer and print `.0` / `.5` if the area is asked.
+
+**5. Forgetting the absolute value.** The clockwise triangle `(0,0) (0,1) (1,0)` gives $-1$ (edge case 2). The sign is the
+orientation; the area is $|2A| / 2$.
+
+**6. Vertices not in boundary order.** The square's corners listed as `(0,0) (4,4) (4,0) (0,4)` (a bow tie) give 0. The
+formulas need the boundary order; for an unordered point set build the [Convex Hull](../convex-hull/) first.
+
+**7. No boundary test first.** Without it the sample query `(1, 3)` on the left edge gets one crossing (edge `1 → 2`) and the
+left edge itself does not count (cross 0): `INSIDE` instead of `BOUNDARY` (edge case 1).
+
+**8. The closed rule.** `min(y) <= q.y && q.y <= max(y)` counts the diamond's vertex twice: the centre comes out `OUTSIDE`
+(edge case 3, the [counterexample](#counterexample-counting-a-vertex-with-both-of-its-edges)).
+
+**9. Computing the crossing `x` in `double`.** For the triangle `(−1e9, −1e9) (1e9, 1e9 − 1) (1e9, −1e9)` and
+`q = (−1e9 + 1, −1e9 + 1)` the ray meets the long edge $5 \cdot 10^{-10}$ right of `q`; in `double` that `x` rounds onto `q.x`,
+the edge is not counted, and `q` comes out `INSIDE` instead of `OUTSIDE` (edge case 12). The cross-product test is exact.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing
+at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is
+specific to this page.
+
+| Problem | Brute force | Edge cases | Max shapes |
+| --- | --- | --- | --- |
+| Polygon Area | Pick's theorem with lattice counting (boxes up to 60 wide); trapezoid formula in `__int128` for wider boxes | 9 | 4 |
+| Point in Polygon | angle-sum winding number in `long double`, boundary by cross and dot product | 12 | 4 |
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/polygonarea.gen.cpp" mark="10-19" />
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/pointinpolygon.gen.cpp" mark="11-24" />
+
+The marked lines are the edge lists. Small inputs have at most 9 vertices with coordinates in $[-6, 6]$: random points sorted
+by angle around their centroid and kept only when the polygon is simple (an exact `O(n²)` check), sometimes with a vertex
+in the middle of an edge, in a random direction from a random start; Point in Polygon adds up to 12 queries, about a third of
+them vertices, edge points or points at a vertex's height. Max inputs have 1000 vertices (994 for the spiral) with coordinates
+up to $10^9$ in four shapes: a star-shaped polygon, a spiral of 124 turns (running sums near $3 \cdot 10^{20}$), the big
+square with 250 collinear vertices per side, and a comb of 499 teeth; Point in Polygon adds 1000 queries.
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/polygonarea.brute.cpp" />
+
+<CodeFromFile path="solutions/geometry/polygon-area-point-location/pointinpolygon.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh pointinpolygon 300` inside `solutions/geometry/polygon-area-point-location` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/geometry/polygon-area-point-location --max 4` from the repository root.
+
+**What the kit caught.** A `long long` running sum fails edge case 7 (sanitizer: signed overflow); dropping the closing edge
+fails edge case 3; the closed rule (`b.y <= p.y`) fails edge case 3 of Point in Polygon; removing the boundary test fails its
+edge case 1. In the templates, the same half-open bug fails the diamond assertion, a missing closing edge fails the sample,
+and dropping the `lo == 1` boundary check of `point_in_convex` fails the convex stress loop.
+
+**When a test of this technique fails,** print, per edge, `i`, the two ends, the half-open verdict (`below`, `above`), the cross
+product and whether it flipped the bit; for the area print every term and the running sum. The first edge where the two
+programs disagree is almost always a vertex on the ray or a horizontal edge.
+
+**Edge-case checklist** (all covered by the generators' edge lists unless marked):
+
+- smallest polygon `n = 3`; both orientations; an odd `2A`;
+- collinear consecutive vertices; a vertex repeated as the last input line (not generated: CSES polygons are simple);
+- coordinates at $\pm 10^9$: the largest `2A`, terms near $2 \cdot 10^{18}$ that cancel, running sums above `LLONG_MAX`;
+- a query at a vertex, on a horizontal edge, on a vertical edge, on an edge's line but outside the edge;
+- a ray through a pass-through vertex, through a peak, through a valley, along a horizontal edge;
+- a query $5 \cdot 10^{-10}$ from an edge (exact arithmetic only).
+
+## Going Deeper
+
+The core is enough for both CSES problems. This layer covers the orientation and the centroid from the same sum, Pick's
+theorem, the winding number and self-intersecting polygons, point location in a convex polygon in `O(log n)`, many queries,
+nested polygons, degenerate inputs, and where all of it comes from.
+
+## Variants
+
+### Orientation From The Sign
+
+The sign of `2A` tells the orientation: positive counter-clockwise, negative clockwise (with the y axis up). Algorithms that
+need a fixed orientation (convex point location, Minkowski sums, half-plane intersection) normalise with
+`if (twice_signed_area(p) < 0) reverse(p.begin(), p.end());`. Kattis *Polygon Area* asks for exactly this pair: the orientation
+and the area. A local alternative: at the vertex with the smallest `y` (smallest `x` among ties) the polygon turns convexly,
+so the sign of the cross product of its two edges is the orientation, in `O(n)` to find the vertex and `O(1)` to decide.
+
+**Pitfall:** screen coordinates (y pointing down) flip every sign; and a self-intersecting polygon has no single orientation
+(a bow tie sums to 0).
+
+### Pick's Theorem And Lattice Points
+
+For a simple polygon with integer vertices, let `I` be the number of lattice points strictly inside and `B` the number on the
+boundary. **Pick's theorem:** $A = I + \frac{B}{2} - 1$, that is $2A = 2I + B - 2$. The boundary count is a sum over edges: the
+edge from $(x_1, y_1)$ to $(x_2, y_2)$ contains $\gcd(|x_2 - x_1|, |y_2 - y_1|)$ lattice points if you count one end only
+(`boundary_points` in the template). So
+$I = \dfrac{2A - B + 2}{2}$, exact in integers. On the sample: $2A = 16$, $B = 1 + 1 + 1 + 3 = 6$, $I = (16 - 6 + 2) / 2 = 6$
+(the template's test checks it by counting).
+
+*Proof sketch.* Both sides are additive when a polygon is split along a lattice diagonal (the points on the diagonal move from
+inside to boundary, and the $-1$ terms account for its two ends), so it is enough to check triangles; a lattice triangle reduces
+to rectangles and right triangles, where both sides are counted directly. The template's stress test checks
+$2A = 2I + B - 2$ on 3000 random polygons. This is CSES [Polygon Lattice Points](https://cses.fi/problemset/task/2193);
+time `O(n log C)` for the gcds, `O(n)` memory.
+
+**Pitfall:** `gcd` of negative numbers (use absolute values; `std::gcd` of `long long` is fine with them, `__gcd` may return a
+negative); the theorem needs a simple polygon with lattice vertices, it fails for polygons with holes (there $A = I + B/2 - 1 + h$
+for `h` holes).
+
+### Centroid Of A Polygon
+
+The same terms give the centroid (centre of mass of the region): with $t_i = \operatorname{cross}(p_i, p_{i+1})$,
 
 $$
-2A_{\mathrm{signed}}
-=
-\sum_{i=0}^{n-1} p_i \times p_{i+1}.
+c_x = \frac{\sum_i (x_i + x_{i+1})\, t_i}{3 \cdot 2A},
 $$
 
-This is why shoelace is best understood as:
-
-- a boundary sum
-- not a memorized coordinate trick
-
-### Why Signed Area Is Useful
-
-Signed area does more than compute size.
-
-It also tells orientation:
-
-- positive -> counterclockwise
-- negative -> clockwise
-
-That means one pass can simultaneously answer:
-
-- polygon area
-- boundary orientation
-
-### Why Point-In-Polygon Needs Boundary First
-
-Before any parity or winding logic, ask:
-
-- does the query lie on some edge?
-
-Because if it does, then:
-
-- the correct answer is `BOUNDARY`
-- and any later crossing logic is both unnecessary and easy to mis-handle
-
-So the clean invariant is:
-
-1. boundary is resolved first
-2. parity / winding only decides inside vs outside for non-boundary points
-
-### Why Ray Casting Works
-
-Fix a ray from the query point, usually horizontally to the right.
-
-For a simple polygon:
-
-- every proper boundary crossing flips whether you are currently inside or outside
-
-So:
-
-- odd number of crossings -> inside
-- even number of crossings -> outside
-
-The entire implementation challenge is making "proper crossing" precise enough that polygon vertices are not counted twice.
-
-### Why Vertex Handling Needs A Half-Open Rule
-
-Suppose the ray passes exactly through a polygon vertex.
-
-Two adjacent edges meet there. If both are counted as crossings, parity breaks.
-
-The standard repair is:
-
-- count one endpoint of each edge
-- exclude the other
-
-That is why implementations usually test something like:
-
-- one endpoint strictly below the ray
-- the other not strictly below
-
-or the symmetric half-open variant.
-
-In the repo starter, this appears as a half-open comparison on the edge endpoints' `y` coordinates against the query `y`, followed by an orientation-side test.
-
-### Winding Number Versus Parity
-
-There are two classic point-in-polygon viewpoints:
-
-- **parity / even-odd rule**
-- **winding number**
-
-For simple polygons and ordinary contest queries:
-
-- parity is usually enough
-
-Winding number becomes attractive when:
-
-- orientation matters
-- self-intersection or signed wrapping ideas matter
-- you want the stronger "how many times does the polygon wrap around the point?" interpretation
-
-This page focuses on parity first, since it is the cleaner default for contest implementation.
-
-## Variant Chooser
-
-### Use Shoelace When
-
-- vertices are already given in cyclic order
-- the task asks for area or doubled area
-- exact integer arithmetic is available
-
-Canonical examples:
-
-- polygon area
-- orientation of polygon boundary
-- cheap first key for nesting / sorting polygons
-
-### Use Boundary-First + Ray Casting When
-
-- the polygon is simple
-- queries ask for inside / outside / boundary
-- you want a straightforward linear-time method
-
-This is the default contest point-in-polygon tool.
-
-### Think About Winding Number When
-
-- the polygon orientation matters
-- the notion of wrapping around the point matters
-- the setting is slightly more topological than pure parity
-
-For most standard judge tasks, parity is simpler and enough.
-
-### Think About Convex-Polygon Point Location When
-
-- the polygon is guaranteed convex
-- there are many queries
-
-Then you can often do better than `O(n)` per query using orientation structure and binary search.
-
-### Think About Sweep Line Or Planar Subdivision Structures Only Later
-
-If you need:
-
-- many segments
-- many polygons
-- many point-location queries
-
-then heavier preprocessing or sweep structures may be appropriate. But this page is about the first exact polygon toolkit, not about large-scale spatial data structures.
-
-## Worked Examples
-
-### Example 1: Shoelace On A Rectangle
-
-Take the polygon:
-
 $$
-(0,0), (4,0), (4,3), (0,3).
+c_y = \frac{\sum_i (y_i + y_{i+1})\, t_i}{3 \cdot 2A}.
 $$
 
-Then:
+It is the area-weighted average of the centroids $(O + p_i + p_{i+1}) / 3$ of the signed fan triangles. On the sample it is
+$(55/24, 35/12)$, the same as from the two triangles of a fan from `p0` (checked in the figure test). Keep the numerators as
+integers (`__int128`: up to $n \cdot 2C \cdot 2C^2$) and divide once.
 
-$$
-\sum p_i \times p_{i+1}
-=
-(0,0)\times(4,0)
- + (4,0)\times(4,3)
- + (4,3)\times(0,3)
- + (0,3)\times(0,0).
-$$
+### Winding Number And Self-Intersecting Polygons
 
-This gives:
+The **winding number** $w(q)$ counts how many times the boundary turns around `q` counter-clockwise. With the same half-open rule
+it is a signed crossing count: an upward edge with `q` on its left adds `+1`, a downward edge with `q` on its right adds `−1`:
 
-$$
-0 + 12 + 12 + 0 = 24.
-$$
-
-So:
-
-$$
-2A = 24, \qquad A = 12.
-$$
-
-This is why CSES `Polygon Area` can ask for doubled area and stay entirely in integer arithmetic.
-
-### Example 2: Boundary First In Point-In-Polygon
-
-Take the square:
-
-$$
-(0,0), (4,0), (4,4), (0,4)
-$$
-
-and query point
-
-$$
-q=(4,2).
-$$
-
-The point lies on the right edge.
-
-So before any ray-casting logic, `on_segment` returns true, and the answer is immediately:
-
-```text
-BOUNDARY
+```cpp
+int winding(const vector<Point> &p, const Point &q) {   // q not on the boundary
+    int w = 0, n = p.size();
+    for (int i = 0; i < n; ++i) {
+        const Point &a = p[i], &b = p[(i + 1) % n];
+        if (a.y <= q.y && b.y > q.y && cross(a, b, q) > 0) ++w;        // upward, q on the left
+        else if (b.y <= q.y && a.y > q.y && cross(a, b, q) < 0) --w;   // downward, q on the right
+    }
+    return w;
+}
 ```
 
-This is the correct workflow. If you skip this step and jump to parity first, you will eventually fight edge-case bugs around horizontal or vertex-adjacent rays.
+For a simple polygon $w$ is $\pm 1$ inside and 0 outside, so the **nonzero rule** ($w \ne 0$) and the **even-odd rule**
+(parity) agree (checked on random polygons in the figure test). For a self-intersecting polygon they differ:
 
-### Example 3: Parity For An Interior Point
+<GeometryFrame demo={starFigure} step={0} lang="en" />
 
-Take the same square and query:
+What to notice: from a point of the central pentagon the ray crosses 2 edges (even-odd: outside) while $|w| = 2$ (nonzero: inside).
+SVG and most drawing libraries let you choose the rule (`fill-rule="nonzero"` or `"evenodd"`); a statement about a
+self-intersecting outline must say which one it means. The plain shoelace sum of a self-intersecting polygon is
+$\int w(x)\,dx$: each region counted with its winding number (the bow tie gives 0).
 
-$$
-q=(2,2).
-$$
+**Pitfall:** the template's `point_in_polygon` uses parity; for a self-intersecting input it answers the even-odd question,
+whatever the statement intends.
 
-Cast a ray to the right.
+### Point In A Convex Polygon In O(log n)
 
-It crosses the polygon boundary once before escaping to infinity, so the number of crossings is odd.
+For a **strictly convex** polygon in counter-clockwise order, the diagonals from `p0` split it into triangles (wedges)
+$p_0, p_k, p_{k+1}$, and the orientation $\operatorname{cross}(p_k - p_0, q - p_0)$ is non-negative for a prefix of `k` and
+negative after it. So:
 
-Therefore the point is:
+1. if `q` is right of $p_0 \to p_1$ or left of $p_0 \to p_{n-1}$, it is outside;
+2. binary search the last `k` with $\operatorname{cross}(p_k - p_0, q - p_0) \ge 0$: `q` lies in the wedge $p_0, p_k, p_{k+1}$;
+3. compare with the edge $p_k \to p_{k+1}$: right of it outside, on it boundary, left of it inside, except that the wedge's
+   sides on $p_0 p_1$ and $p_0 p_{n-1}$ are polygon edges (boundary) while the inner diagonals are not.
 
-```text
-INSIDE
+<GeometryFrame demo={convexFigure} step={0} lang="en" />
+
+What to notice: two probes suffice for six vertices; for $n = 10^5$ about 17. The template's `point_in_convex` (lines 68–84) is
+checked against ray casting on random convex polygons from every start vertex. Time `O(log n)` per query after reading the
+polygon, `O(n)` memory. Practice: Codeforces [166B Polygons](https://codeforces.com/problemset/problem/166/B), where every
+vertex of `B` must be strictly inside `A`.
+
+**Pitfall:** the polygon must be strictly convex and counter-clockwise: remove collinear vertices (or build it with the
+[Convex Hull](../convex-hull/) that drops them) and reverse a clockwise input; `n ≥ 3`.
+
+### Many Queries On A General Polygon
+
+With $n, m \approx 10^5$ the `O(nm)` scan is $10^{10}$ operations. Offline, sort the queries by `y`, sweep a horizontal line and
+keep the edges that span it ordered by `x` in a balanced tree (or a Fenwick tree over compressed `x`); a query's answer is the
+parity of the edges left of it, with the same half-open rule for vertices ([Sweep Line](../sweep-line/)). Online, a trapezoidal
+map or slab decomposition answers in `O(log n)` after `O(n log n)` (expected) preprocessing; it is rarely needed in contests.
+
+### Nested Polygons: Area Is A Hint, Not A Proof
+
+With several polygons that do not cross each other, a polygon can only lie inside one of larger area, so sorting by $|2A|$ gives
+a useful processing order; but a larger area proves nothing by itself. To test whether `P` lies inside `Q` (no crossings), take
+a vertex of `P` that is not on `Q`'s boundary and locate it in `Q`; if every vertex of `P` is on `Q`'s boundary, test a point
+strictly inside `P` (for example the midpoint of a diagonal that is inside). Building the whole nesting tree this way is
+`O(k² n)` for `k` polygons; a sweep line brings it down to `O(N log N)`.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| area or doubled area, orientation | shoelace, `__int128` sum ([The Template](#the-template)) |
+| lattice points inside / on the boundary | [Pick's theorem](#picks-theorem-and-lattice-points) |
+| centre of mass of the region | [centroid formula](#centroid-of-a-polygon) |
+| inside / outside / boundary, simple polygon, few queries | boundary test + half-open ray casting |
+| self-intersecting outline, "covered" means nonzero | [winding number](#winding-number-and-self-intersecting-polygons) |
+| convex polygon, many queries | [binary search on the fan](#point-in-a-convex-polygon-in-olog-n) |
+| general polygon, $10^5$ queries | [offline sweep](#many-queries-on-a-general-polygon) |
+| containment between polygons | [one vertex + point location](#nested-polygons-area-is-a-hint-not-a-proof) |
+
+## Special Cases And Optimisations
+
+- **`n ≤ 2` or all vertices collinear:** the area is 0; `point_in_polygon` never flips (every spanning edge is matched by the way
+  back) and answers boundary or outside. CSES guarantees `n ≥ 3` and a simple polygon; other judges may not.
+- **The first vertex repeated at the end** (some formats close the polygon explicitly): the extra edge has length 0, its
+  shoelace term is $\operatorname{cross}(p, p) = 0$, and it never spans the ray, so both templates are unaffected; but `n` is
+  one larger than the number of corners, which matters for `point_in_convex` (remove it).
+- **Collinear consecutive vertices and duplicate vertices:** harmless for the area and for ray casting (kit edge case 7 of
+  Point in Polygon); remove them before the convex variant.
+- **Smaller numbers:** by [Lemma 2](#why-it-works) you may sum $\operatorname{cross}(p_i - p_0, p_{i+1} - p_0)$ instead; the terms
+  are then twice the fan triangles from `p0`, which helps floating-point inputs, but for integers it does not bound the running
+  sum better than `__int128` does.
+- **Floating-point input:** if coordinates have a fixed number of decimals, multiply by $10^d$ and work in integers (the area
+  scales by $10^{2d}$). Otherwise compare cross products with an epsilon scaled to the coordinates, and decide the boundary
+  policy explicitly; the [Vector And Orientation](../vector-orientation/) page discusses epsilons.
+- **Library shortcut:** there is none in the C++ standard library; Boost.Geometry has `area` and `within` / `covered_by`, but
+  not on contest judges.
+
+## Connections And History
+
+- **Built on [Vector And Orientation](../vector-orientation/)** (the cross product and its sign) and the `on_segment` test of
+  [Segment Intersection](../segment-intersection/).
+- **[Convex Hull](../convex-hull/)** produces a convex polygon in counter-clockwise order: its area is the shoelace sum, and
+  queries against it use the `O(log n)` location. [Half-Plane Intersection](../half-plane-intersection/) and
+  [Minkowski Sum](../minkowski-sum/) also output polygons whose area is then one shoelace pass.
+- **[Sweep Line](../sweep-line/)** handles many queries, unions of rectangles and polygon nesting at scale.
+- **[Counting Geometry](../counting-geometry/)** counts lattice and point configurations; Pick's theorem is the bridge between
+  areas and lattice counts.
+- **History.** The shoelace formula is also called Gauss's area formula or the surveyor's formula; it is a discrete form of
+  Green's theorem, $A = \frac{1}{2}\oint (x\,dy - y\,dx)$. Pick's theorem dates from Georg Pick (1899). The statement that a
+  simple closed curve separates the plane is the Jordan curve theorem; for polygons it has a short elementary proof (Erickson's
+  notes below). The crossing-number test is one of the oldest algorithms of computational geometry; Hormann and Agathos (2001)
+  analysed the vertex cases and the winding-number version for arbitrary polygons.
+
+## Check Yourself
+
+1. A polygon is given clockwise and you need its area. Is anything wrong with summing $\operatorname{cross}(p_i, p_{i+1})$?
+
+<Hint title="Answer">
+Nothing, as long as you take the absolute value at the end: clockwise order gives $-2A$ ([Theorem 3](#why-it-works)).
+</Hint>
+
+2. Find the bug. It should print twice the area for $|x|, |y| \le 10^9$.
+
+```cpp
+long long s = 0;
+for (int i = 0; i + 1 < n; ++i)
+    s += x[i] * y[i + 1] - y[i] * x[i + 1];
+cout << abs(s) << '\n';
 ```
 
-### Example 4: Why Vertex Double Counting Is Dangerous
+<Hint title="Answer">
+Two bugs: the closing edge is missing ([Common Mistake 1](#common-mistakes)), and the running sum is `long long`, which can overflow on a spiral even though the answer fits ([Common Mistake 3](#common-mistakes)). Use `(i + 1) % n` and `__int128`.
+</Hint>
 
-Imagine a ray that passes through a polygon vertex.
+3. The judge changes the rule: the polygon may now touch itself at a vertex (the same point listed twice, not consecutively).
+   Is ray casting with the half-open rule still valid?
 
-If both incident edges are counted as crossings, then one geometric event flips parity twice and cancels itself incorrectly.
+<Hint title="Answer">
+Yes. For any closed polyline the half-open count has the parity of the winding number (each crossing adds ±1, and moving the ray down by ε still removes every vertex case), and a polygon that only touches itself at a vertex has winding number 0 or ±1 around every other point, so odd still means inside. The shoelace sum also stays the area. Only the touching point itself needs a policy (it is on the boundary).
+</Hint>
 
-This is exactly why a half-open rule is used:
+4. How many lattice points lie strictly inside the triangle `(0, 0)`, `(4, 0)`, `(0, 4)`?
 
-- count one endpoint conventionally
-- exclude the other
+<Hint title="Answer">
+$2A = 16$, $B = 4 + 4 + 4 = 12$, so $I = (16 - 12 + 2) / 2 = 3$: the points `(1, 1)`, `(1, 2)`, `(2, 1)` (Going Deeper, [Pick's theorem](#picks-theorem-and-lattice-points)).
+</Hint>
 
-Without that convention, parity-based point location is fragile.
+5. **Which statement fits this technique?** For each, say whether this page solves it, and if not, which tool.
 
-### Example 5: Area As A Nesting Hint, Not A Proof
+   - (a) A fence is given as its corner posts in walking order; print the enclosed area exactly.
+   - (b) 2000 trees are given as points; how long is the shortest fence around all of them?
+   - (c) For 1000 points, say whether each lies in a given lake (a simple polygon of 1000 vertices).
+   - (d) $10^5$ points against one convex polygon of $10^5$ vertices: inside or not?
+   - (e) The area covered by the union of 10 000 axis-parallel rectangles.
+   - (f) A self-crossing star outline drawn with "nonzero" filling: is the centre painted?
 
-Suppose you have several simple polygons and want to reason about containment.
+<Hint title="Answer">
+(a) shoelace. (b) not this page: [Convex Hull](../convex-hull/), then its perimeter. (c) ray casting, $10^6$ edge tests. (d) the `O(log n)` convex variant (Going Deeper). (e) not this page: [Sweep Line](../sweep-line/). (f) the winding number (Going Deeper): yes, $|w| = 2$.
+</Hint>
 
-Area is useful as:
+6. (Going Deeper) Why does `point_in_convex` need special checks for the edges $p_0 p_1$ and $p_0 p_{n-1}$ but not for the
+   other diagonals $p_0 p_k$?
 
-- a cheap sorting key
+<Hint title="Answer">
+The wedge test only compares `q` with the edge $p_k p_{k+1}$. A point on $p_0 p_1$ or $p_0 p_{n-1}$ lies on a side of the polygon (boundary), while a point on an inner diagonal is inside; the cross product with $p_k p_{k+1}$ is positive in both cases, so the two outer sides need their own test.
+</Hint>
 
-But larger area alone does not prove containment.
+## Practice Ladder
 
-The right workflow is often:
+Each note names the part of the page it trains. Codeforces problems carry their rating.
 
-1. sort or group by area as a heuristic/ordering aid
-2. verify containment with point location
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Polygon Area', url: 'https://cses.fi/problemset/task/2191', note: 'motivating problem, solved in full above: shoelace, __int128 sum, absolute value' },
+		{ judge: 'CSES', name: 'Point in Polygon', url: 'https://cses.fi/problemset/task/2192', note: 'motivating problem, solved in full above: boundary first, half-open ray casting' },
+		{ judge: 'Kattis', name: 'Polygon Area', url: 'https://open.kattis.com/problems/polygonarea', note: 'orientation from the sign of 2A and the area with one decimal (Orientation From The Sign)' },
+		{ judge: 'VNOJ', name: 'GEO_C - Diện tích đa giác', url: 'https://oj.vnoi.info/problem/geo_c', note: 'area of a convex polygon, n ≤ 10^5 vertices in counter-clockwise order, |x|, |y| ≤ 10^9, error ≤ 10^-6: the shoelace formula as a fan from p[0]; twice the area is at most 8·10^18, so long long just fits' },
+		{ judge: 'CSES', name: 'Polygon Lattice Points', url: 'https://cses.fi/problemset/task/2193', note: "Pick's theorem with boundary_points (Going Deeper)" },
+	]}
+/>
 
-This is where shoelace and point-in-polygon become a natural pair.
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Point in Polygon', url: 'https://open.kattis.com/problems/pointinpolygon', note: 'in / on / out for several polygons and queries: the template as is, with input parsing' },
+		{ judge: 'Codeforces', name: '166B - Polygons', url: 'https://codeforces.com/problemset/problem/166/B', rating: 2100, note: 'every vertex of B strictly inside convex A: O(log n) location, boundary counts as outside' },
+		{ judge: 'Codeforces', name: 'acmsguru 253 - Theodore Roosevelt', url: 'https://codeforces.com/problemsets/acmsguru/problem/99999/253', note: 'count query points inside a convex polygon: the O(log n) variant' },
+	]}
+/>
 
-## Algorithm And Pseudocode
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '55E - Very simple problem', url: 'https://codeforces.com/problemset/problem/55/E', rating: 2500, note: 'triangles of a convex polygon containing a point: orientation from the point plus two pointers' },
+		{ judge: 'Codeforces', name: '375C - Circling Round Treasures', url: 'https://codeforces.com/problemset/problem/375/C', rating: 2600, note: 'the parity of ray crossings of a closed walk as part of a BFS state (Why It Works)' },
+		{ judge: 'Codeforces', name: '598F - Cut Length', url: 'https://codeforces.com/problemset/problem/598/F', rating: 2900, note: 'length of a line inside a polygon: crossings sorted along the line with the same half-open vertex rule' },
+	]}
+/>
 
-Repo starter templates:
+For *Polygon Area* (Kattis):
 
-- [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp)
-- [point-in-polygon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/point-in-polygon.cpp)
+<Hint n={1}>
+Print `CW` or `CCW` from the sign of the doubled area, then $|2A| / 2$ with one decimal; with integer input, `.0` or `.5` is exact.
+</Hint>
 
-### Shoelace Area
+For *Polygon Lattice Points*:
 
-```text
-area2 = 0
-for i in [0, n):
-    j = (i + 1) mod n
-    area2 += cross(p[i], p[j])
+<Hint n={1}>
+`B = boundary_points(p)`, then $I = (|2A| - B + 2) / 2$. Both fit `long long`.
+</Hint>
 
-signed_area = area2 / 2
-absolute_area = abs(area2) / 2
+For *Polygons* (166B):
+
+<Hint n={1}>
+`A` is given clockwise: reverse it. Then each vertex of `B` must give `point_in_convex == 2`; a vertex on the boundary of `A` means `NO`.
+</Hint>
+
+For *Very simple problem* (55E):
+
+<Hint n={1}>
+For a point inside, count the triangles that do **not** contain it: for each vertex `i`, the vertices `j` such that `i → j` keeps the point on one side form a contiguous range, found with two pointers. Subtract from $\binom{n}{3}$.
+</Hint>
+
+For *Circling Round Treasures* (375C):
+
+<Hint n={1}>
+For each object shoot a ray (for example upward, with a half-open convention) and record which grid moves cross it. The state of a BFS over the grid is (cell, mask of parities); a closed walk encloses exactly the objects with odd parity.
+</Hint>
+
+For *Cut Length* (598F):
+
+<Hint n={1}>
+Intersect the line with every edge, sort the intersection parameters, and add the pieces whose midpoint is inside. Edges lying on the line, and vertices on it, need the same "each edge owns one end" care as ray casting, on both sides of the line.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Polygon area and point location: contest checklist">
+
+**Key takeaways:**
+
+- $2A = \sum \operatorname{cross}(p_i, p_{(i+1) \% n})$: one exact term per edge; the sign is the orientation.
+- Point location: boundary test first, then the parity of edges with $\min y < q_y \le \max y$ that cross the ray to the right.
+- Everything stays in integers: `long long` coordinates, `__int128` products and sums.
+
+**Recognition cues:** vertices in boundary order; "twice the area"; `INSIDE` / `OUTSIDE` / `BOUNDARY`.
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 0; i < n; ++i) {
+    const Point &a = p[i], &b = p[(i + 1) % n];
+    if (on_segment(a, b, q)) return 1;
+    if ((a.y < q.y) != (b.y < q.y)) {
+        i128 c = cross(a, b, q);
+        if ((b.y > a.y && c > 0) || (b.y < a.y && c < 0)) in = !in;
+    }
+}
 ```
 
-### Boundary-First Point In Polygon
+**Before submitting:**
 
-```text
-point_in_polygon(poly, q):
-    inside = false
+- closing edge, `__int128` sum, absolute value, no early division ([Mistakes 1–5](#common-mistakes));
+- boundary first, half-open rule, no `double` crossings ([Mistakes 7–9](#common-mistakes));
+- simple polygon? convex? many queries? ([Variant Chooser](#variant-chooser)).
 
-    for each edge (a, b):
-        if on_segment(a, b, q):
-            return BOUNDARY
+**Limits ↔ complexity:** $n \cdot m \le 10^6$ edge tests is instant; $10^5 \times 10^5$ needs the convex `O(log n)` or a sweep; 16 bytes per vertex.
 
-        if edge passes the half-open vertical filter for q.y:
-            inside = not inside
+</Aside>
 
-    return INSIDE if inside else OUTSIDE
-```
+<TeacherNote>
+**45-minute lesson.**
 
-That half-open filter is exactly what prevents one polygon vertex from contributing two crossings at once.
+1. (5 min) The sample polygon on grid paper: students compute the area by cutting corners from the bounding box (8).
+2. (10 min) The fan from `O`: draw the four signed triangles (the overview figure), then the shoelace sum $-2 + 14 + 7 - 3$.
+3. (10 min) The player on reversed and shifted inputs (Guided Exercise 1–2); the overflow bounds ($2C^2$, $8C^2$, the spiral).
+4. (15 min) Ray casting with the player: queries `(2, 3)`, `(1, 3)`, `(0, 2)`; then the diamond and the closed-rule counterexample.
+5. (5 min) Code: the two templates; boundary first.
 
-## Implementation Notes
+**Homework:** CSES Polygon Area and Point in Polygon (with the kits), Kattis Polygon Area.
 
-### 1. Do Not Forget The Closing Edge
+**90-minute lesson.** The 45 minutes above, then:
 
-Polygon formulas are cyclic.
+6. (15 min) The proof of Theorem 4 by moving the ray down by ε; the VNOI convention (moving it up).
+7. (15 min) Pick's theorem on the sample (`B = 6`, `I = 6`) and CSES Polygon Lattice Points.
+8. (15 min) Convex point location: the wedge figure, the two outer sides; the pentagram and the winding number.
 
-That means:
+**Homework:** Polygon Lattice Points, Codeforces 166B; strong students: 55E, 375C.
 
-- after `p[n-1]`
-- you must include the edge back to `p[0]`
+**Board example:** the sample polygon with the ray from `(0, 2)` through the vertex `(4, 2)`.
 
-This is the single easiest shoelace bug.
+**Questions to ask:** "Which edge owns this vertex?" "Is the point on an edge first?" "What is the largest value this sum can reach?"
 
-### 2. Prefer `__int128` For Cross-Sum Safety
+**Typical mistakes:** Common Mistakes 1 and 7 most often (closing edge, no boundary test), then 8 (closed rule) and 3 (`long long` sum).
+</TeacherNote>
 
-With coordinates around `10^9`, a single cross product can already be near:
+## References And Next Steps
 
-$$
-10^{18}.
-$$
+**References (cross-checked):**
 
-Summing many such terms can exceed a comfortable `long long` safety margin, so `__int128` is the safer contest default for intermediate accumulation.
+- [VNOI Wiki: Hình học tính toán phần 3: Đa giác](https://wiki.vnoi.info/algo/geometry/basic-geometry-3): shoelace and trapezoid formulas, point in convex and in simple polygons (ray casting with the other half-open convention), lattice points and Pick's theorem; GEO_C, CSES 2191–2193.
+- [CP-Algorithms: Oriented area of a triangle](https://cp-algorithms.com/geometry/oriented-triangle-area.html), [Area of simple polygon](https://cp-algorithms.com/geometry/area-of-simple-polygon.html), [Point location in convex polygon](https://cp-algorithms.com/geometry/point-in-convex-polygon.html), [Pick's theorem](https://cp-algorithms.com/geometry/picks-theorem.html).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf) (Laaksonen), Chapter 29 "Geometry": polygon area, point in polygon, Pick's theorem.
+- [Wikipedia: Shoelace formula](https://en.wikipedia.org/wiki/Shoelace_formula), [Point in polygon](https://en.wikipedia.org/wiki/Point_in_polygon), [Pick's theorem](https://en.wikipedia.org/wiki/Pick%27s_theorem).
+- Jeff Erickson, [The Jordan Polygon Theorem](https://jeffe.cs.illinois.edu/teaching/comptop/2023/notes/01-simple-polygons.pdf) (lecture notes, the elementary proof).
+- K. Hormann, A. Agathos, "The point in polygon problem for arbitrary polygons", *Computational Geometry* 20 (2001).
+- Course notes: [HKOI Training: Geometry](https://assets.hkoi.org/training2023/geom.pdf), [Tufts COMP 163: Point inclusion in a polygon](https://www.cs.tufts.edu/comp/163/notes05/), [Rice COMP 360: Applications of vector geometry](https://web.archive.org/web/20251226110128/https://www.clear.rice.edu/comp360/lectures/old/ApplicationsofVG.pdf) (archived); [Sidvind: Point in polygon and the Jordan curve theorem](https://web.archive.org/web/20251025083115/https://sidvind.com/wiki/Point-in-polygon:_Jordan_Curve_Theorem) (archived).
+- Practice set: [CSES Geometry](https://cses.fi/problemset/list/).
 
-### 3. Decide Signed Versus Absolute Area Early
+**Repo anchors:**
 
-Some tasks want:
+- Templates: [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp), [point-in-polygon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/point-in-polygon.cpp) (each with a `.test.cpp`).
+- Notes: [Polygon Area](../../../practice/ladders/geometry/polygon-area-point-location/polygonarea/), [Point in Polygon](../../../practice/ladders/geometry/polygon-area-point-location/pointinpolygon/), [Polygon Area And Point-Location ladder](../../../practice/ladders/geometry/polygon-area-point-location/)
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- signed area
-- doubled area
-- absolute area
-
-Do not normalize too early if the sign still contains useful information.
-
-### 4. Boundary Policy Must Be Explicit
-
-For point location, the first question is not "inside or outside?" It is:
-
-- what does the statement want for boundary points?
-
-The usual contest policy is a three-way answer:
-
-- `INSIDE`
-- `OUTSIDE`
-- `BOUNDARY`
-
-### 5. Horizontal Edges Are Where Ray Casting Gets Slippery
-
-The parity idea is easy.
-
-The correct implementation is not.
-
-Horizontal edges and vertex hits are exactly why:
-
-- you should use a consistent half-open crossing rule
-- and check boundary first
-
-### 6. Simple Polygon Assumption Matters
-
-This page assumes a simple polygon.
-
-If the polygon self-intersects, then:
-
-- area interpretation changes
-- winding and parity semantics become more subtle
-
-Do not silently extend simple-polygon logic beyond its intended model.
-
-### 7. Shoelace And Point Location Reuse The Same Primitive Layer
-
-This topic is a good example of why the earlier geometry pages matter:
-
-- shoelace uses cross sums
-- point location uses orientation and `on_segment`
-
-So polygon problems often feel easier once the primitive layer is already trusted.
-
-### 8. Convex Polygons Are A Special, Faster Subcase
-
-If the polygon is convex and there are many point queries, you should think about:
-
-- orientation-based binary search
-
-instead of doing `O(n)` ray casting every time.
-
-## Beyond Basic Polygon Toolkit
-
-The core contest layer is:
-
-- shoelace area
-- boundary-aware point location
-- parity and winding intuition
-
-Important next-layer directions include:
-
-- convex-polygon point queries
-- polygon clipping
-- sweep-line polygon interaction
-- planar subdivision point location
-- Pick's theorem and lattice-geometry add-ons
-
-The right study order is:
-
-1. learn shoelace as a boundary sum
-2. master boundary-first point-in-polygon
-3. then move to convex-specific or many-query optimizations
-
-## Practice Archetypes
-
-The most common polygon-shaped tasks are:
-
-- **compute polygon area**
-- **classify a point as inside / outside / boundary**
-- **sort or compare polygons by area**
-- **nesting / containment reasoning**
-- **use polygon predicates as building blocks inside a larger geometry solution**
-
-The strongest contest smell is:
-
-- the polygon is already given in cyclic order
-- the solution is global in appearance
-- but every real step is still an edge-based primitive
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course / notes:
-
-- [HKOI Training Geometry Notes](https://assets.hkoi.org/training2023/geom.pdf)
-- [Tufts Computational Geometry Notes: Point Inclusion in a Polygon](https://www.cs.tufts.edu/comp/163/notes05/)
-- [Rice COMP 360: Some Applications of Vector Geometry](https://www.clear.rice.edu/comp360/lectures/old/ApplicationsofVG.pdf)
-
-Reference:
-
-- [CP-Algorithms: Oriented Area of a Triangle](https://cp-algorithms.com/geometry/oriented-triangle-area.html)
-- [Wikipedia: Shoelace Formula](https://en.wikipedia.org/wiki/Shoelace_formula)
-- [Wikipedia: Point in Polygon](https://en.wikipedia.org/wiki/Point_in_polygon)
-
-Essay / theorem context:
-
-- [Jeff Erickson: The Jordan Polygon Theorem](https://jeffe.cs.illinois.edu/teaching/comptop/2023/notes/01-simple-polygons.pdf)
-- [Sidvind: Point-in-polygon and the Jordan Curve Theorem intuition](https://sidvind.com/wiki/Point-in-polygon%3A_Jordan_Curve_Theorem)
-
-Practice:
-
-- [CSES Geometry](https://cses.fi/problemset/list/)
-
-Repo anchors:
-
-- practice ladder: [Polygon Area And Point-Location ladder](../../../practice/ladders/geometry/polygon-area-point-location/)
-- practice note: [Polygon Area](../../../practice/ladders/geometry/polygon-area-point-location/polygonarea/)
-- practice note: [Point in Polygon](../../../practice/ladders/geometry/polygon-area-point-location/pointinpolygon/)
-- starter template: [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp)
-- starter template: [point-in-polygon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/point-in-polygon.cpp)
-- notebook refresher: [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
-
-## Related Topics
-
-- [Vector And Orientation](../vector-orientation/)
-- [Segment Intersection](../segment-intersection/)
-- [Convex Hull](../convex-hull/)
-- [Sweep Line](../sweep-line/)
+**What to learn next:** [Convex Hull](../convex-hull/) (turn a point set into a polygon), [Sweep Line](../sweep-line/) (many
+queries and unions), [Half-Plane Intersection](../half-plane-intersection/) (polygons defined by constraints).

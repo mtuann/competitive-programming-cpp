@@ -3,8 +3,10 @@
 // Source URL: https://vn.spoj.com/problems/QOS/
 // Topic: shortest paths with bounded extra slack and k-th lexicographic reconstruction
 // Idea: run reverse Dijkstra to get dist[u], DP on (u, extra) with extra <= Cmin, then reconstruct greedily
+// Vertices are 1..n as in the input (index 0 unused).
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -14,6 +16,29 @@
 
 using namespace std;
 
+// Input is up to 10^5 lines; read it with fread (plain cin is slow on some libc++ builds).
+static char ibuf[1 << 16];
+static size_t ipos = 0, ilen = 0;
+
+static int read_char() {
+    if (ipos == ilen) {
+        ilen = fread(ibuf, 1, sizeof(ibuf), stdin);
+        ipos = 0;
+        if (ilen == 0) return -1;
+    }
+    return ibuf[ipos++];
+}
+
+static long long read_int() {
+    int c = read_char();
+    while (c != '-' && (c < '0' || c > '9')) c = read_char();
+    bool neg = c == '-';
+    if (neg) c = read_char();
+    long long x = 0;
+    for (; c >= '0' && c <= '9'; c = read_char()) x = x * 10 + (c - '0');
+    return neg ? -x : x;
+}
+
 struct Edge {
     int to;
     int weight;
@@ -21,21 +46,15 @@ struct Edge {
 
 int main() {
     ios::sync_with_stdio(false);
-    cin.tie(nullptr);
 
-    int n, m, target;
-    long long k;
-    cin >> n >> m >> target >> k;
-    --target;
+    int n = (int)read_int(), m = (int)read_int(), target = (int)read_int();
+    long long k = read_int();
 
-    vector<vector<Edge>> graph(n), reverse_graph(n);
+    vector<vector<Edge>> graph(n + 1), reverse_graph(n + 1);
     int cmin = numeric_limits<int>::max();
 
     for (int i = 0; i < m; ++i) {
-        int u, v, w;
-        cin >> u >> v >> w;
-        --u;
-        --v;
+        int u = (int)read_int(), v = (int)read_int(), w = (int)read_int();
         graph[u].push_back({v, w});
         reverse_graph[v].push_back({u, w});
         cmin = min(cmin, w);
@@ -43,7 +62,7 @@ int main() {
 
     if (m == 0) cmin = 0;
 
-    for (int u = 0; u < n; ++u) {
+    for (int u = 1; u <= n; ++u) {
         sort(graph[u].begin(), graph[u].end(),
              [](const Edge& a, const Edge& b) {
                  if (a.to != b.to) return a.to < b.to;
@@ -52,7 +71,7 @@ int main() {
     }
 
     const long long inf = numeric_limits<long long>::max() / 4;
-    vector<long long> dist(n, inf);
+    vector<long long> dist(n + 1, inf);
     priority_queue<pair<long long, int>,
                    vector<pair<long long, int>>,
                    greater<pair<long long, int>>> pq;
@@ -77,13 +96,13 @@ int main() {
         }
     }
 
-    if (dist[0] == inf) {
+    if (dist[1] == inf) {
         cout << -1 << '\n';
         return 0;
     }
 
     vector<int> order(n);
-    for (int i = 0; i < n; ++i) order[i] = i;
+    for (int i = 0; i < n; ++i) order[i] = i + 1;
     sort(order.begin(), order.end(),
          [&](int a, int b) {
              if (dist[a] != dist[b]) return dist[a] < dist[b];
@@ -91,7 +110,7 @@ int main() {
          });
 
     const long long cap = k;
-    vector<vector<long long>> dp(cmin + 1, vector<long long>(n, 0));
+    vector<vector<long long>> dp(cmin + 1, vector<long long>(n + 1, 0));
 
     auto add_capped = [&](long long& current, long long value) {
         current += value;
@@ -117,15 +136,15 @@ int main() {
         }
     }
 
-    if (dp[cmin][0] < k) {
+    if (dp[cmin][1] < k) {
         cout << -1 << '\n';
         return 0;
     }
 
     vector<int> path;
-    path.push_back(0);
+    path.push_back(1);
 
-    int u = 0;
+    int u = 1;
     int extra = cmin;
     long long need = k;
 
@@ -166,7 +185,7 @@ int main() {
     cout << path.size() << '\n';
     for (int i = 0; i < static_cast<int>(path.size()); ++i) {
         if (i) cout << ' ';
-        cout << path[i] + 1;
+        cout << path[i];
     }
     cout << '\n';
     return 0;

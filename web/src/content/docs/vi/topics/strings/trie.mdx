@@ -1,0 +1,756 @@
+---
+title: "Trie"
+description: "Trie (cây tiền tố) lưu một tập từ sao cho mỗi tiền tố khác nhau là một nút: chèn, tìm chính xác và đếm theo tiền tố trong O(|từ|), cùng một đường đi dọc văn bản liệt kê mọi từ trong từ điển bắt đầu tại một vị trí."
+level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 80
+prerequisites:
+  - topics/foundations/stl
+related:
+  - topics/foundations/cpp-language
+  - topics/foundations/patterns/sorting
+  - topics/strings/kmp
+  - topics/strings/aho-corasick
+  - topics/strings/hashing
+  - topics/strings/suffix-tree
+  - topics/data-structures/binary-trie-xor
+  - topics/data-structures/persistent-data-structures
+  - topics/graphs/lca
+templates:
+  - templates/strings/trie-basic.cpp
+translation:
+  sourceHash: "829308cbbe2f"
+  status: draft
+---
+
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import TrieViz from '~/components/viz/trie/TrieViz.svelte';
+import WordCombViz from '~/components/viz/trie/WordCombViz.svelte';
+import { triePageDemo, wordCombDemo } from '~/components/viz/trie/demos';
+import { overview, trieSteps, wcSteps } from '~/components/viz/trie/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const O = overview('vi');
+export const T = trieSteps();
+export const W = wcSteps();
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây xuống tới [Đi sâu hơn](#đi-sâu-hơn), rồi nhảy tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (80 phút):* cả trang.
+
+Trie, hay cây tiền tố (prefix tree), lưu nhiều từ sao cho mỗi **tiền tố** khác nhau là một nút: gốc là tiền tố rỗng và
+mỗi cạnh nối thêm một ký tự. Các từ có chung phần đầu dùng chung một đường đi, nên chèn, tìm kiếm hay đếm số từ có một tiền tố
+cho trước tốn chi phí bằng độ dài của từ, không phụ thuộc số từ. Trie là nền của cả một họ cấu trúc:
+Aho-Corasick, trie nhị phân cho truy vấn xor, trie hậu tố.
+
+## Nhìn nhanh
+
+- **Dùng khi:** nhiều từ (một từ điển) được truy vấn theo từng ký tự: "`w` có trong từ điển không?", "bao nhiêu từ bắt đầu bằng `p`?", gợi ý tự động hoàn thành (autocomplete), "những từ nào trong từ điển bắt đầu tại vị trí `i` của văn bản này?" (đường đi làm nền cho một quy hoạch động trên văn bản, như bài Word Combinations), các từ được chèn và xóa online kèm đếm theo tiền tố, liệt kê các từ theo thứ tự từ điển, một cấu trúc dựng trên nhiều mẫu trước khi so khớp phức tạp hơn.
+- **Không dùng khi:**
+  - từ điển nhỏ, cố định và chỉ hỏi tìm chính xác: một `vector` đã sắp xếp với `binary_search`, hoặc một `unordered_set`, đơn giản hơn; câu hỏi "bao nhiêu từ bắt đầu bằng `p`" trên danh sách đã sắp xếp chỉ cần một khoảng `lower_bound`;
+  - tìm một mẫu trong một văn bản: [KMP](../kmp/) hoặc [hàm Z](../z-function/);
+  - tìm nhiều mẫu **bên trong** một văn bản dài trong một lượt: trie mới chỉ là nửa đầu, cần thêm liên kết thất bại ([Aho-Corasick](../aho-corasick/));
+  - câu hỏi về các xâu con của một xâu (số xâu con khác nhau, các hậu tố đã sắp xếp): dùng [mảng hậu tố](../suffix-array-lcp/) hoặc [ôtômat hậu tố](../suffix-automaton/); trie của mọi hậu tố có `O(n²)` nút;
+  - so sánh bằng nhau giữa nhiều xâu con bất kỳ: [băm xâu](../hashing/);
+  - bảng chữ cái rất lớn hoặc thưa (Unicode, số tới $10^9$): mảng 26 phần tử ở mỗi nút phí bộ nhớ; dùng con dạng map ([Con dạng thưa](#con-dạng-thưa)) hoặc băm;
+  - khóa là số nguyên và câu hỏi là "xor tốt nhất": cùng ý tưởng nhưng trên bit: [Trie nhị phân / truy vấn XOR](../../data-structures/binary-trie-xor/).
+- **Ý tưởng chính:** một nút **là** một tiền tố (các ký tự trên đường đi từ gốc), không phải một ký tự. Mọi từ có tiền tố `p` đều đi qua nút của `p`; nên nút lưu `pass_count` (số từ đi qua nó, trả lời "bao nhiêu từ bắt đầu bằng `p`") và `end_count` (số từ bằng đúng `p`, trả lời "`p` có được lưu không"). Một truy vấn đi một cạnh cho mỗi ký tự và dừng ở cạnh đầu tiên không tồn tại.
+- **Độ phức tạp:** thời gian `O(|w|)` cho mỗi lần chèn, tìm, đếm tiền tố hay xóa, không phụ thuộc số từ; bộ nhớ tối đa `1 + (tổng độ dài)` nút, mỗi nút gồm 26 chỉ số con và hai bộ đếm, 112 byte: 112 MB khi tổng độ dài là $10^6$ ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [trie-basic.cpp](#template): `insert`, `contains`, `count_prefix`, `erase`, đã được stress test. **Quy ước:** `std::string` đánh chỉ số từ 0 trên `a`–`z` (ký tự `c` là con số `c - 'a'`); nút `0` là gốc (tiền tố rỗng); `next[c] == -1` nghĩa là "không có con"; `pass_count` đếm cả ở gốc.
+- **Bẫy chính:** trả lời "`w` có được lưu không?" chỉ dựa vào việc đường đi tồn tại mà không kiểm tra `end_count`, và dùng `pass_count` ở chỗ cần `end_count` (hoặc ngược lại) ([Lỗi thường gặp](#lỗi-thường-gặp) 1–2).
+- **Học xong bạn có thể:**
+  1. dựng trie bằng tay và nói được mỗi nút, `pass_count` và `end_count` nghĩa là gì;
+  2. chứng minh chèn, tìm và đếm tiền tố là đúng, và chặn số nút;
+  3. cài đặt và stress test một trie, và dùng mẫu "đi từ mọi vị trí bắt đầu" cho một quy hoạch động trên văn bản;
+  4. (Đi sâu hơn) xóa từ, liệt kê từ theo thứ tự hoặc tìm từ thứ `k`, chọn con dạng dày hay thưa, và nhận ra trie nhị phân, trie bền vững và trie hậu tố.
+
+## Trước khi bắt đầu
+
+- **Xâu trong C++** ([STL](../../foundations/stl/), [C++ cho thi đấu](../../foundations/cpp-language/)): `std::string` đánh chỉ số từ 0, `s[i] - 'a'` đổi một chữ thường thành `0..25`; `array<int, 26>` là mảng kích thước cố định; `vector::push_back` có thể cấp phát lại.
+- **Cây có gốc** ([Cây](../../graphs/trees/)): mỗi nút có một cha và một số con; độ sâu = khoảng cách tới gốc; một lần DFS thăm các con theo một thứ tự đã chọn.
+- **Tiền tố (prefix):** `p` là tiền tố của `w` khi `w` bắt đầu bằng `p`, tức `p = w[0, |p|)`; xâu rỗng là tiền tố của mọi từ. Xâu con viết dạng nửa mở: `s[i, j)` = `s[i..j-1]`.
+- **Quy hoạch động theo vị trí** ([Nền tảng quy hoạch động](../../dp/foundations/)): `dp[i]` phụ thuộc các chỉ số lớn hơn, nên được tính từ phải sang trái.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu khó, hãy đọc trang được liên kết trước.
+
+1. Những xâu nào trong `ab`, `b`, `abc`, `""` là tiền tố của `abcd`?
+2. Với `s = "ab"`, `s[1] - 'a'` bằng bao nhiêu, và `array<int, 3> a; a.fill(-1);` chứa gì?
+3. `dp[i]` = số cách viết hậu tố `s[i, n)` thành một dãy các từ. `dp[n]` bằng bao nhiêu, vì sao?
+
+<Hint title="Đáp án">
+1. `ab`, `abc` và `""`; `b` thì không (tiền tố bắt đầu ở vị trí 0).
+2. `1` (`'b' - 'a'`); `a = {-1, -1, -1}` ([STL](../../foundations/stl/)).
+3. `dp[n] = 1`: hậu tố rỗng được viết đúng một cách, không dùng từ nào ([Nền tảng quy hoạch động](../../dp/foundations/)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| trie / prefix tree | trie, cây tiền tố | cây có gốc với các cạnh mang ký tự; nút đi tới bằng đường `c₁ c₂ … c_k` biểu diễn tiền tố `c₁…c_k` |
+| root | gốc | nút `0`, tiền tố rỗng |
+| `pass_count` | số từ đi qua | số từ đã chèn có tiền tố của nút này; ở gốc là tổng số từ |
+| `end_count` (terminal) | số từ kết thúc, nút kết thúc | số từ đã chèn bằng đúng tiền tố này; nút có `end_count > 0` là nút kết thúc |
+| dictionary | từ điển | đa tập các từ đã chèn |
+| total length `M` | tổng độ dài | tổng độ dài các từ đã chèn; số nút không vượt quá `M + 1` |
+| dense / sparse children | con dạng dày / thưa | mảng cố định 26 chỉ số con ở mỗi nút, hoặc một map chỉ chứa các cạnh có thật |
+
+## Bài toán mở đầu: Word Combinations
+
+> Cho một xâu độ dài $n$ và một từ điển gồm $k$ từ đôi một khác nhau. Đếm số cách viết xâu thành một phép ghép các từ
+> trong từ điển (mỗi từ dùng bao nhiêu lần cũng được), theo modulo $10^9 + 7$.
+> Giới hạn: $1 \le n \le 5000$, $1 \le k \le 10^5$, tổng độ dài các từ không quá $10^6$, chữ cái thường `a`–`z`.
+
+Đây là bài CSES [Word Combinations](https://cses.fi/problemset/task/1731) (giới hạn thời gian 1 giây).
+
+**Dữ liệu vào:** xâu, rồi `k`, rồi `k` từ. **Kết quả:** số cách theo modulo $10^9 + 7$.
+
+| Ví dụ vào | Ví dụ ra |
+| --- | --- |
+| `ababc`<br />`4`<br />`ab`<br />`abab`<br />`c`<br />`cb` | `2` |
+
+Làm bằng tay: `ab | ab | c` và `abab | c`. Từ `cb` không bao giờ được dùng (`c` là ký tự cuối), và không cách tách nào bắt đầu bằng `b`.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn
+
+Gọi `dp[i]` = số cách tách hậu tố `s[i, n)`; `dp[n] = 1`, và đáp án là `dp[0]`. Một cách tách `s[i, n)` bắt đầu bằng
+một từ `w` trong từ điển xuất hiện tại `i`, theo sau là một cách tách `s[i + |w|, n)`:
+
+$$
+dp[i] = \sum_{w \text{ xuất hiện tại } i} dp[i + |w|].
+$$
+
+Vét cạn (brute force) thử **mọi** từ tại mọi vị trí bắt đầu `i`, so sánh tối đa `|w|` ký tự: khoảng `n · M` phép so sánh
+(`M` = tổng độ dài), $5000 \cdot 10^6 = 5 \cdot 10^9$ ở giới hạn. Phần lớn công sức này là phí: nếu không từ nào bắt đầu bằng
+`s[i] = b`, cả `k` phép so sánh tại `i` đều hỏng ngay ở ký tự đầu, lần lượt từng cái một.
+
+### Nhận xét: dùng chung các tiền tố
+
+Đặt các từ vào một cây mà mỗi nút là một tiền tố. Khi đó các từ xuất hiện tại `i` được tìm bằng **một lần đi**:
+đọc `s[i], s[i+1], …` và đi theo các cạnh; mỗi nút đi tới là tiền tố của một từ nào đó khớp với `s[i, j+1)`, mỗi
+nút kết thúc đi tới là một từ trọn vẹn, và đường đi dừng ở cạnh đầu tiên không tồn tại, khi không từ nào còn khớp được nữa.
+Đường đi từ `i` đọc tối đa `min(n - i, từ dài nhất)` ký tự, dù có bao nhiêu từ đi nữa.
+
+<TreeView {...O.tree} />
+
+<Legend lang="vi" items={O.legend} />
+
+Điều cần để ý: `apple`, `apply` và `apt` dùng chung đường `a → ap`, chỉ lưu một lần: 11 nút cho 16 ký tự. Đường đi
+của truy vấn `ap` dừng ở một nút có `pass_count` bằng `3`, đúng số từ bắt đầu bằng `ap`, mà không cần nhìn
+vào từ nào.
+
+### Chạy được tới đâu
+
+Gọi `M` = tổng độ dài các từ, `L` = độ dài từ dài nhất, `n` = độ dài văn bản.
+
+- **Dựng:** mỗi ký tự của mỗi từ là một bước của `insert`: thời gian `O(M)`. Tối đa `M + 1` nút (mỗi ký tự tạo tối đa một nút).
+- **Một truy vấn** (`contains`, `count_prefix`, `erase`): thời gian `O(|w|)`, không phụ thuộc `k`.
+- **Đường đi của Word Combinations:** từ vị trí `i` tối đa `min(n - i, L)` bước: tối đa $n(n+1)/2 = 12\,502\,500$ bước với $n = 5000$, cộng $10^6$ cho việc dựng.
+- **Bộ nhớ:** một nút là `array<int, 26>` cộng hai bộ đếm `int`, $26 \cdot 4 + 2 \cdot 4 = 112$ byte. Với $M = 10^6$: tối đa $10^6 + 1$ nút, $112\,000\,112$ byte, khoảng 112 MB trên giới hạn 256 MB (CSES cho 512 MB). Khi `vector<Node>` nhân đôi sức chứa lên $2^{20} = 1\,048\,576$ nút, vùng nhớ cũ và mới cùng tồn tại: khoảng 176 MB lúc đỉnh (176 160 768 byte; lời giải đo được tổng cộng khoảng 198 MB). `dp` chiếm $(n + 1) \cdot 8 = 40\,008$ byte. Không có đệ quy.
+
+Với khoảng $10^8$ phép tính đơn giản mỗi giây:
+
+| `n`, tổng độ dài `M` | Vét cạn `n · M` | Trie `n(n+1)/2 + M` |
+| --- | --- | --- |
+| 100, 10⁴ | 10⁶: được | 15 050: được |
+| 1 000, 10⁵ | 10⁸: sát giới hạn | 600 500: được |
+| 5 000, 10⁶ | 5·10⁹: không | 13 502 500: được |
+
+## Ví dụ minh họa từng bước
+
+Một từ điển dùng cho cả ví dụ: `ab`, `abab`, `c`, `cb` (ví dụ của bài toán mở đầu). Ba phần, mỗi phần một thao tác:
+dựng (chèn), tìm kiếm (tìm chính xác và đếm tiền tố), và đường đi của bài toán mở đầu. Các nút được đánh số theo thứ tự
+tạo ra; mỗi nút ghi `p` = `pass_count` và `e` = `end_count`.
+
+### Phần 1: Chèn
+
+<StringsFrame demo={triePageDemo} step={T.endAb} lang="vi" />
+
+Điều cần để ý: `insert("ab")` tạo các nút `1` (`a`) và `2` (`ab`), tăng `pass_count` trên cả đường đi, kể cả gốc, và chỉ đặt `end_count = 1` ở nút cuối.
+
+<StringsFrame demo={triePageDemo} step={T.followAbab} lang="vi" />
+
+Điều cần để ý: `insert("abab")` **đi theo** các cạnh `a`, `b` đã có (không tạo nút mới cho tiền tố chung `ab`, chỉ có `pass_count` tăng lên `2`) và chỉ tạo nút từ ký tự thứ ba trở đi.
+
+<StringsFrame demo={triePageDemo} step={T.endCb} lang="vi" />
+
+Điều cần để ý: sau cả bốn từ, trie có 7 nút cho 9 ký tự (cận là 10). `pass_count` của gốc là `4`, đúng số từ; nút `5` (`c`) vừa là nút kết thúc **vừa** có con, vì `c` là một từ và là tiền tố của `cb`.
+
+### Phần 2: Tìm kiếm và đếm tiền tố
+
+<StringsFrame demo={triePageDemo} step={T.foundAb} lang="vi" />
+
+Điều cần để ý: `contains("ab")` đi `0 → 1 → 2` và thấy `end_count = 1`: true. `count_prefix("ab")` đi cùng đường đó và trả về `pass_count = 2` (`ab` và `abab`).
+
+<StringsFrame demo={triePageDemo} step={T.prefixAba} lang="vi" />
+
+Điều cần để ý: đường đi của `aba` có tồn tại (nút `3`, có một từ đi qua), nhưng `end_count = 0`: `aba` chưa bao giờ được chèn. Một đường đi là một tiền tố, không phải một từ.
+
+<StringsFrame demo={triePageDemo} step={T.noEdgeCa} lang="vi" />
+
+Điều cần để ý: `contains("ca")` dừng ở nút `5`, nút này không có cạnh `a`: không từ nào đã lưu bắt đầu bằng `ca`, false sau một bước. `count_prefix("ca")` trả về `0` cũng tại đó.
+
+### Phần 3: Đường đi của Word Combinations
+
+`dp[5] = 1`; rồi `i = 4`: `c` là một từ, `dp[4] = dp[5] = 1`. Tại `i = 3`, gốc không có cạnh `b`:
+
+<StringsFrame demo={wordCombDemo} step={W.stop3} lang="vi" />
+
+Điều cần để ý: một bước là đường đi kết thúc: không từ nào bắt đầu bằng `b`, nên `dp[3] = 0` mà không phải thử từ nào.
+
+<StringsFrame demo={wordCombDemo} step={W.word2} lang="vi" />
+
+Điều cần để ý: từ `i = 2`, đường đi tới nút `2` sau `ab`, một nút kết thúc: từ `s[2, 4) = ab` cộng thêm `dp[4] = 1`. Ký tự tiếp theo `c` không có cạnh từ nút `2`, nên `dp[2] = 1`.
+
+<StringsFrame demo={wordCombDemo} step={W.word0b} lang="vi" />
+
+Điều cần để ý: từ `i = 0`, một lần đi gặp **hai** từ, `ab` (cộng `dp[2] = 1`) và `abab` (cộng `dp[4] = 1`), nên `dp[0] = 2`, đúng đáp án của ví dụ. Cả năm lần đi cộng lại đọc 11 ký tự.
+
+## Bài tập có hướng dẫn
+
+Trình mô phỏng (visualizer) thứ nhất chạy `insert` và `contains` của `trie-basic.cpp` và mở sẵn ở Phần 1–2; trình thứ hai chạy vòng
+quy hoạch động của lời giải và mở sẵn ở Phần 3. Trước mỗi bước, hãy nói đường đi sẽ tới nút nào và bộ đếm nào thay đổi.
+
+1. Ở trình mô phỏng thứ nhất, trước khi `insert("abab")` bắt đầu, hãy đoán nó tạo bao nhiêu nút và những giá trị `pass_count` nào thay đổi.
+2. Gõ các từ `car card car` và các truy vấn `car card ca`. Đoán `pass_count` và `end_count` của nút `car` trước khi chạy.
+3. Ở trình mô phỏng thứ hai, gõ `s = aaaa` và các từ `a aa`. Đoán toàn bộ `dp` trước khi chạy từng bước. Những số nào xuất hiện?
+4. Gõ `s = abab` và các từ `ab ba aba`. Tại những vị trí bắt đầu nào đường đi gặp hai từ, và nó dừng sớm ở đâu?
+
+<TrieViz client:visible lang="vi" />
+
+<WordCombViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Hai nút (`aba` = nút `3`, `abab` = nút `4`); `pass_count` tăng ở gốc (thành `2`), ở `a` và `ab` (thành `2`), và bằng `1` ở hai nút mới.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Nút `car`: `pass_count = 3` (car, card, car), `end_count = 2` (car hai lần). `contains("card")` là true, `contains("ca")` là false (chỉ là tiền tố, `pass_count = 3`, `end_count = 0`).
+</Hint>
+
+<Hint title="Kiểm tra 3">
+`dp = [5, 3, 2, 1, 1]` (các số Fibonacci): từ mỗi `i`, đường đi gặp từ `a` và, nếu còn hai ký tự, gặp `aa`, nên `dp[i] = dp[i+1] + dp[i+2]`.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Từ `i = 0`, đường đi gặp `ab` (cộng `dp[2] = 1`) và `aba` (cộng `dp[3] = 0`), rồi dừng: `aba` không có con `b`. Từ `i = 1`, nó gặp `ba` (cộng `dp[3] = 0`) và dừng ở ký tự `b` kế tiếp. `dp = [1, 0, 1, 0, 1]`: cách tách duy nhất là `ab | ab`; `aba` có được gặp nhưng để lại `b`, không cách tách nào hoàn tất được.
+</Hint>
+
+## Vì sao đúng
+
+Mỗi thao tác một bất biến. Viết `node(p)` cho nút đi tới từ gốc bằng các ký tự của `p`, nếu nút đó tồn tại.
+
+### Bất biến cấu trúc
+
+> Sau mọi dãy thao tác chèn, `node(p)` tồn tại khi và chỉ khi `p` là tiền tố của một từ đã chèn, và các tiền tố khác nhau có các nút khác nhau.
+
+Chứng minh quy nạp theo số lần chèn. Ban đầu chỉ có gốc, `node("")`. `insert(w)` đi qua các tiền tố `w[0, 0), w[0, 1), …, w[0, |w|)` theo thứ tự và tạo nút của `w[0, j+1)` đúng khi nút đó chưa có, làm con của nút `w[0, j)` qua cạnh `w[j]`. Vậy sau lần chèn, mọi tiền tố của `w` đều có nút, và không nút nào khác được tạo. Hai tiền tố khác nhau thì khác độ dài hoặc khác nhau ở một vị trí đầu tiên; trong cả hai trường hợp, đường đi từ gốc của chúng khác nhau, nên nút khác nhau (mỗi nút chỉ có một đường đi từ gốc, vì mỗi nút có một cha). ∎
+
+**Cận số nút.** Mỗi ký tự của mỗi lần chèn tạo tối đa một nút, nên có tối đa `1 + M` nút với tổng độ dài `M`.
+
+### Các bộ đếm
+
+> `pass_count[node(p)]` = số từ đã chèn (tính cả bội) bắt đầu bằng `p`; `end_count[node(p)]` = số từ đã chèn bằng `p`.
+
+`insert(w)` cộng `1` vào `pass_count` của `node(w[0, j))` với `j = 0..|w|` (kể cả gốc), tức đúng các nút có tiền tố là tiền tố của `w`, và cộng `1` vào `end_count` chỉ của `node(w)`. Cộng lại qua mọi lần chèn ta được cả hai khẳng định. `erase(w)` trừ đúng các lượng đó, nên bất biến vẫn đúng sau khi xóa (vì thế nó đòi hỏi `w` đang được lưu). ∎
+
+### Tìm kiếm và đếm tiền tố
+
+`contains(w)` và `count_prefix(p)` đi theo các ký tự và dừng ở cạnh đầu tiên không tồn tại. Theo bất biến cấu trúc, thiếu cạnh sau `q` nghĩa là `q + c` không phải tiền tố của từ đã chèn nào, nên không từ nào bắt đầu bằng `p` (đếm được `0`) và `w` không được lưu. Nếu đường đi kết thúc tại `node(w)`, các bộ đếm cho đáp án. Mỗi bước là một lần đọc mảng: `O(|w|)`.
+
+### Đường đi của Word Combinations
+
+Từ vị trí `i`, đường đi thăm `node(s[i, j+1))` với `j = i, i+1, …` cho tới `j` đầu tiên mà `s[i, j+1)` không phải tiền tố của từ nào. Mọi từ xuất hiện tại `i` đều là một tiền tố như vậy, nên đường đi tới nút của nó trước khi dừng, và `end_count` của nút đó cho biết bao nhiêu từ trong từ điển bằng `s[i, j+1)`. Vậy vòng trong cộng đúng `dp[j+1]` cho mỗi từ `s[i, j+1)`, chính là công thức truy hồi của [vét cạn](#vét-cạn); `dp[j+1]` với `j + 1 > i` đã là giá trị cuối vì `i` giảm dần.
+
+### Phản ví dụ: tìm kiếm không kiểm tra `end_count`
+
+Bất biến cấu trúc nói một nút là một **tiền tố**, không phải một từ. Một hàm tìm trả lời "có" mỗi khi đường đi tồn tại:
+
+```cpp
+for (char ch : w) { cur = nodes[cur].next[ch - 'a']; if (cur == -1) return false; }
+return true;                                       // SAI: không kiểm tra end_count
+```
+
+Từ điển `car`, `card`, `care`: `contains("ca")` trả về true, nhưng `ca` chưa từng được chèn. Và sau khi xóa `car` khỏi từ điển này, đường đi tới `car` vẫn còn (`card` và `care` đi qua nó) trong khi từ đó không còn: chỉ `end_count` phân biệt được hai trường hợp. Trong [ví dụ minh họa](#phần-2-tìm-kiếm-và-đếm-tiền-tố), cùng lỗi này nói `aba` có được lưu.
+
+## Cài đặt
+
+| Thao tác | Chi phí (`m` = độ dài) | Điều kiện, kết quả |
+| --- | --- | --- |
+| `insert(s)` | `O(m)`, tối đa `m` nút mới | thêm một bản của `s` |
+| `contains(s)` | `O(m)` | có ít nhất một bản được lưu không? |
+| `count_prefix(p)` | `O(m)` | số từ bắt đầu bằng `p`, tính cả bội |
+| `erase(s)` | `O(m)` | cần `contains(s)`; xóa một bản, các nút vẫn giữ |
+
+### Template
+
+Đúng tệp trong `templates/`, được `trie-basic.test.cpp` kiểm tra với một đa tập xâu (hàng nghìn dãy chèn / xóa / tìm ngẫu nhiên trên 1–3 chữ cái, cận số nút, `sizeof(Node) = 112`).
+
+<CodeFromFile path="templates/strings/trie-basic.cpp" mark="34-47,49-59,62-69" />
+
+- **Dòng 24–32, nơi lưu:** mọi nút nằm trong một `vector<Node>` và con là chỉ số vào đó; nút `0` là gốc, được tạo bởi bộ khởi tạo; `-1` nghĩa là "không có con".
+- **Dòng 34–47, `insert`:** dòng 36 đếm từ ở gốc (nên `nodes[0].pass_count` là số từ); dòng 39–42 tạo con còn thiếu; dòng 44 đếm từ trên mọi nút của đường đi; dòng 46 đánh dấu điểm kết thúc.
+- **Dòng 49–59, `contains`:** đường đi dừng ở cạnh thiếu (dòng 54); dòng 58 là phép kiểm tra `end_count` mà [phản ví dụ](#phản-ví-dụ-tìm-kiếm-không-kiểm-tra-end_count) cần.
+- **Dòng 62–69, `count_prefix`:** cùng đường đi, trả về `pass_count`.
+- **Dòng 73–81, `erase`:** trừ dọc đường đi; nó đòi hỏi từ đang được lưu, nếu không các bộ đếm thành âm (xem [Xóa từ](#xóa-từ)).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+Lời giải chép `Trie` của template (chỉ cần `insert`) và thêm đường đi quy hoạch động.
+
+<CodeFromFile path="solutions/strings/trie/wordcombinations.cpp" mark="61-72" />
+
+- **Dòng 64–72:** `i` giảm dần nên `dp[j + 1]` đã là giá trị cuối khi được đọc; `node` bắt đầu lại ở gốc với mỗi vị trí; dòng 68 là điểm dừng sớm; dòng 70 nhân với `end_count` (các từ của CSES khác nhau nên nó bằng `1`, nhưng dòng này vẫn đúng với đa tập).
+- `dp` là `long long` và mỗi phép cộng được lấy modulo $10^9 + 7$; tích `end_count * dp[j + 1]` nhỏ hơn $10^5 \cdot 10^9$.
+- Trên ví dụ, các lần đi cho `dp = [2, 0, 1, 0, 1, 1]`.
+- Bộ nhớ: trie, tối đa 112 MB nút cộng đỉnh lúc cấp phát lại ([Chạy được tới đâu](#chạy-được-tới-đâu)); [Mẹo tiết kiệm bộ nhớ](#mẹo-tiết-kiệm-bộ-nhớ) giảm đỉnh này nếu cần.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một dữ liệu nhỏ làm lộ ra nó. Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Coi "đường đi tồn tại" là "từ được lưu".**
+
+```cpp
+return cur != -1;                                  // SAI: tiền tố không phải là từ
+```
+
+Kiểm tra: chèn `abab`, hỏi `contains("ab")`: true, mong đợi false. Trong Word Combinations, cùng lỗi này cộng `dp[j + 1]` ở mọi nút của đường đi: `s = abba`, các từ `ab aa b`: nó in ra một số dương, đáp án là `0` ([phản ví dụ](#phản-ví-dụ-tìm-kiếm-không-kiểm-tra-end_count)). Sửa: kiểm tra `end_count > 0`.
+
+**2. Nhầm `pass_count` với `end_count`.**
+
+```cpp
+int count_prefix(const string &p) const { /* đi */ return nodes[cur].end_count; }   // SAI
+```
+
+Kiểm tra: chèn `car`, `card`, `car`; `count_prefix("car")` phải là `3` (`pass_count`), hàm này trả về `2` (`end_count`, số bản của chính `car`).
+
+**3. Chỉ số con không được khởi tạo bằng `-1` (hoặc dùng `0` để chỉ "không có con").**
+
+```cpp
+array<int, 26> next{};                             // toàn 0 = "con là gốc"
+if (nodes[cur].next[c] == -1) { /* không bao giờ đúng */ }
+```
+
+Kiểm tra: chèn `ab`, rồi `contains("b")`: `insert` không bao giờ tạo nút (mọi con đều "có" và là gốc), nên từ được đếm ở gốc và `contains("b")` là true. Sửa: `next.fill(-1)` trong hàm khởi tạo, như template. (Một số code dùng `0` cho "không có con", cách này chỉ đúng vì gốc không bao giờ là con của nút nào; khi đó mọi phép kiểm tra phải là `== 0`, không bao giờ là `-1`.)
+
+**4. Giữ tham chiếu tới một nút qua lệnh `push_back`.**
+
+```cpp
+Node &v = nodes[cur];
+v.next[c] = nodes.size(); nodes.push_back(Node()); // SAI: v có thể đã treo
+v.pass_count++;
+```
+
+Kiểm tra: chèn nhiều từ khi bật AddressSanitizer: `heap-use-after-free` ngay khi vector cấp phát lại. Sửa: truy cập bằng `nodes[cur]` sau mỗi `push_back`, như template, hoặc `reserve` số nút trước.
+
+**5. Quên điểm dừng sớm của đường đi, hoặc không bắt đầu lại từ gốc với mỗi vị trí.**
+
+```cpp
+int node = 0;                                      // SAI: nằm ngoài vòng lặp theo i
+for (int i = n - 1; i >= 0; --i) for (int j = i; j < n; ++j) { node = trie.nodes[node].next[...]; ... }
+```
+
+Kiểm tra: ví dụ `ababc` với `ab abab c cb`: vị trí thứ hai đi tiếp từ nút của vị trí thứ nhất (và đọc `next[-1]` sau một cạnh thiếu). Sửa: `int node = 0;` bên trong vòng lặp theo `i`, và `break` khi gặp `-1`.
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ của bộ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Phần này chỉ giữ những gì riêng của trie.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Word Combinations (mở đầu) | cùng quy hoạch động, thử mọi từ tại mọi vị trí bằng `compare`, `O(n · M)` | 9 (liệt kê bên dưới) |
+
+<CodeFromFile path="solutions/strings/trie/wordcombinations.gen.cpp" mark="11-17" />
+
+Test nhỏ là các xâu 1–12 chữ cái trên `ab` hoặc `abc` với 1–6 từ khác nhau dài 1–4 chữ cái, thường cắt ra từ xâu để có cách tách.
+Test lớn có $n = 5000$ với ba dạng: `a^5000` với các từ `a, aa, …, a^1413` (tổng độ dài 998 991, mọi đường đi đều dài, mọi nút đều là một từ),
+một xâu `ab` ngẫu nhiên với $10^5$ từ dài 1–19, và một xâu `a`–`z` ngẫu nhiên với $10^5$ từ ngẫu nhiên dài 10 (một trie khoảng $10^6$ nút: cận bộ nhớ).
+
+<CodeFromFile path="solutions/strings/trie/wordcombinations.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh wordcombinations 500` trong `solutions/strings/trie` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/strings/trie --max 3` từ thư mục gốc của repo (mỗi lần chạy test lớn mất khoảng 0,2 giây).
+
+**Bộ test đã bắt được gì.** Với lỗi cố ý cài vào: cộng `dp[j + 1]` ở mọi nút có `pass_count > 0` (lỗi 1) hỏng ở trường hợp biên 3 (`abba` / `ab aa b`: số dương thay vì `0`); `dp[j]` thay cho `dp[j + 1]` hỏng ở trường hợp biên 1. Một bài học: lần cài thứ nhất, `pass_count > 0` nhưng vẫn giữ thừa số `end_count *`, **không** bị bắt, vì thừa số bằng `0` ở nút không kết thúc; đó không phải là lỗi.
+
+**Khi một test trie hỏng,** hãy in trie thành danh sách `(nút, tiền tố, pass_count, end_count)` (một DFS mang theo tiền tố) cạnh từ điển, và kiểm tra bất biến cấu trúc: mọi tiền tố của mọi từ đều có nút, không có nút nào khác, các bộ đếm khớp với đếm vét cạn. Nếu trie đúng, in `(i, j, nút, dp[i])` ở mỗi bước của đường đi.
+
+**Danh sách trường hợp biên cho trie:**
+
+- `n = 1`, khớp và không khớp; một từ dài hơn văn bản;
+- không có cách tách nào (đáp án `0`); từ duy nhất là cả xâu;
+- các từ là tiền tố của nhau (`a, ab, abc`): một đường đi gặp nhiều điểm kết thúc, một nút kết thúc có con;
+- một ngõ cụt sâu trong trie (đường đi dừng giữa chừng);
+- đáp án cần lấy modulo (`a^80` với `a, aa`);
+- từ trùng nhau (đa tập: `end_count > 1`), từ rỗng, một từ được chèn lại sau khi đã xóa;
+- bộ nhớ ở giới hạn thật (khoảng $10^6$ nút).
+
+Bộ sinh phủ mọi mục của năm dòng đầu; từ trùng và từ rỗng bị loại bởi đề CSES và được `trie-basic.test.cpp` phủ, còn bộ nhớ thì các dạng test lớn phủ.
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên dựng, chứng minh, cài đặt và kiểm thử trie từ điển. Lớp này là phần tra cứu: xóa, các cách lưu con
+khác, những gì thứ tự của cây mang lại (sắp xếp, từ thứ `k`, tiền tố chung dài nhất), trie làm trợ thủ cho quy hoạch động, các trie
+trên bit, trên phiên bản và trên hậu tố, mẹo bộ nhớ, và vị trí của trie giữa các cấu trúc xâu.
+[Tự kiểm tra](#tự-kiểm-tra) và [Lộ trình luyện tập](#lộ-trình-luyện-tập) bao cả hai lớp.
+
+## Các biến thể
+
+### Xóa từ
+
+`erase` của template chỉ giảm các bộ đếm: các nút vẫn được giữ, và một nút có `pass_count = 0` là nút **chết** (cạnh của nó còn đó,
+nhưng không từ nào đi qua). Mọi truy vấn vẫn đúng, vì `count_prefix` của một nút chết bằng `0` và `contains` kiểm tra `end_count`.
+VNOI Wiki thì xóa các nút chết bằng đệ quy từ dưới lên; với một vùng nút đánh chỉ số, điều này chỉ quan trọng khi bộ nhớ chật,
+và các chỉ số đã giải phóng có thể được dùng lại qua một danh sách trống.
+
+**Ví dụ.** Chèn `car`, `card`, `care`, xóa `car`: nút `car` có `pass_count = 2`, `end_count = 0`. Xóa thêm `card` và `care`: bốn nút `c, ca, car, card` (và `care`) đều chết, `count_prefix("c") = 0`.
+
+**Bẫy: xóa một từ không được lưu.**
+
+```cpp
+trie.erase("cat");                                 // SAI nếu "cat" chưa từng được chèn
+```
+
+Kiểm tra: chèn `car`, xóa `cat`: đường đi đọc `next[...] = -1` và truy cập `nodes[-1]`; nếu đường đi tồn tại nhưng `end_count = 0` (xóa `ca`), các bộ đếm thành âm và các lần đếm tiền tố sau đó sai. Hãy kiểm tra `contains(s)` trước khi đề cho phép những thao tác như vậy.
+
+### Con dạng thưa
+
+Hai mươi sáu số `int` mỗi nút là 104 byte, phần lớn là `-1` ở sâu trong cây. Với bảng chữ cái lớn hoặc thưa (toàn bộ ASCII, Unicode,
+số dùng làm ký hiệu), chỉ lưu các cạnh có thật:
+
+- `array<int, 26>` (template): `O(1)` mỗi bước, 104 byte mỗi nút; bảng chữ cái nhỏ cố định, tổng độ dài tới khoảng $10^6$.
+- `map<char, int>`: `O(log σ)` mỗi bước, khoảng 40–50 byte mỗi **cạnh** cộng phần của map; bảng chữ cái lớn, ít cạnh mỗi nút, con có thứ tự.
+- `vector<pair<char, int>>` đã sắp xếp: `O(log deg)` mỗi bước, 8 byte mỗi cạnh; từ điển tĩnh dựng một lần.
+- một `unordered_map<long long, int>` chung với khóa `node · σ + c`: `O(1)` kỳ vọng mỗi bước, vài chục byte mỗi cạnh; bảng chữ cái khổng lồ, nhiều nút.
+- danh sách con đầu / anh em kế tiếp (first-child / next-sibling): `O(deg)` mỗi bước, hai `int` mỗi nút; ưu tiên bộ nhớ, bảng chữ cái nhỏ.
+
+**Bẫy:** duyệt `unordered_map` các con không cho thứ tự nào: duyệt theo thứ tự từ điển cần `map` hoặc sắp xếp.
+
+### Thứ tự từ điển, sắp xếp và từ thứ k
+
+Một DFS thăm các con theo thứ tự ký tự sẽ in các từ đã lưu theo thứ tự từ điển: tại vị trí đầu tiên hai từ khác nhau,
+DFS đã đi cạnh nhỏ hơn trước. In tiền tố của mỗi nút `end_count` lần **trước** các con của nó
+(một tiền tố đứng trước các phần mở rộng của nó). Cách này sắp xếp `k` từ có tổng độ dài `M` trong `O(M · σ)` với con dạng dày.
+
+```cpp
+void dfs(int v, string &cur, vector<string> &out) {
+    for (int t = 0; t < nodes[v].end_count; ++t) out.push_back(cur);
+    for (int c = 0; c < 26; ++c) if (nodes[v].next[c] != -1) {
+        cur.push_back(char('a' + c)); dfs(nodes[v].next[c], cur, out); cur.pop_back();
+    }
+}
+```
+
+**Từ thứ `k`** (đánh số từ 1, tính cả bội) đi xuống thay vì liệt kê: tại nút `v`, nếu `k ≤ end_count[v]` thì đáp án là tiền tố của `v`;
+nếu không, trừ `end_count[v]` và đi vào con đầu tiên (theo thứ tự ký tự) có `pass_count` ít nhất bằng `k` còn lại,
+trừ đi `pass_count` của các con bị bỏ qua. `O(σ · |đáp án|)` mỗi truy vấn, online cùng với chèn và xóa.
+
+**Ví dụ.** Các từ `ab, abab, c, cb`: thứ tự là `ab, abab, c, cb`; từ thứ 3: gốc (`end 0`), con `a` có `pass 2 < 3`, nên `k = 1` và đi tới `c`, có `end_count = 1 ≥ 1`: `c`.
+
+**Bẫy:** đệ quy sâu bằng từ dài nhất ($10^6$ với một từ rất dài): dùng ngăn xếp tự quản lý hoặc tăng giới hạn ngăn xếp khi từ dài.
+
+### Tiền tố chung dài nhất của hai từ đã lưu
+
+Tiền tố chung dài nhất của hai từ đã lưu `u`, `v` là tiền tố của **tổ tiên chung thấp nhất** (LCA) của `node(u)` và `node(v)`: hai
+đường đi trùng nhau đúng tới ký tự khác nhau đầu tiên. Với [nâng nhị phân (binary lifting)](../../graphs/lca/), mỗi truy vấn là `O(log M)` sau `O(M log M)`
+tiền xử lý; đây là ứng dụng LCP trong VNOI Wiki. Với tổng LCP trên **mọi** cặp, cộng `C(pass_count, 2)` trên mọi nút khác gốc
+(mỗi nút là tiền tố chung của mọi cặp đi qua nó).
+
+**Ví dụ.** Trong ví dụ minh họa, LCP(`ab`, `abab`) = nút `2` = `ab`, độ dài 2; LCP(`abab`, `cb`) = gốc, độ dài 0. Tổng trên mọi cặp: các nút `a` và `ab` đều có `pass_count = 2` (mỗi nút một cặp), `c` có `2`: tổng `3`.
+
+### Trie kết hợp quy hoạch động, tham lam hoặc trò chơi
+
+Trong nhiều bài, trie chỉ sinh ứng viên và phần logic chính nằm chỗ khác: Word Combinations (quy hoạch động theo vị trí, đường đi
+liệt kê các chuyển trạng thái), CF 633C *Spy Syndrome 2* (cùng đường đi kèm truy vết), CF 455B *A Lot of Games* (quy hoạch động thắng / thua trên trie
+như một cây trò chơi), CF 965E *Short Code* (tham lam trên các cây con với các heap gộp nhỏ vào lớn). Công thức: định nghĩa quy hoạch động hoặc tham lam trước,
+rồi hỏi bước nào cần "mọi từ bắt đầu ở đây" hoặc "cây con của tiền tố này", và để trie chỉ trả lời phần đó.
+
+**Bẫy:** đi từ mọi vị trí tốn `n · L`; khi các từ dài và văn bản dài ($n = 10^5$, `L` = $10^5$), hãy dùng
+[Aho-Corasick](../aho-corasick/), cấu trúc này báo các từ **kết thúc** tại mỗi vị trí trong `O(n + M + số lần xuất hiện)`.
+
+### Trie nhị phân cho truy vấn XOR
+
+Cùng cấu trúc trên các bit của số nguyên, từ bit cao nhất xuống, với bảng chữ cái `{0, 1}`. Với "giá trị lớn nhất của
+`x xor y` trên các `y` đã lưu", đi tham lam: ở mỗi bit ưu tiên con có bit **ngược** với bit của `x`, vì một bit cao khác nhau
+lớn hơn tất cả các bit thấp cộng lại. Ví dụ: lưu `5 = 0101` và `9 = 1001`, truy vấn `6 = 0110`: ở bit cao nhất `6` có `0`, con `1`
+tồn tại (chỉ có `9`), đi theo nó; đáp án là `6 xor 9 = 15` (so với `6 xor 5 = 3`). Mọi số phải dùng **cùng một độ rộng bit cố định**
+(kể cả các số 0 đứng đầu) và một quy ước có dấu / không dấu, nếu không các đường đi không nhất quán. Đây là một trang riêng:
+[Trie nhị phân / truy vấn XOR](../../data-structures/binary-trie-xor/) (đa tập có đếm, xor nhỏ nhất, xor thứ `k`, xor tiền tố của các đoạn con).
+
+### Trie bền vững
+
+Chỉ sao chép các nút trên đường đi của mỗi lần chèn (`O(L)` nút mới), giữ một gốc cho mỗi phiên bản: phiên bản `t` là trie sau `t`
+lần chèn đầu tiên. Có bộ đếm thì "các từ của phiên bản `r` trừ phiên bản `l - 1`" trả lời các truy vấn đoạn như "xor lớn nhất của `x` với một `a[i]`,
+`l ≤ i ≤ r`" trong `O(số bit)`. Bộ nhớ `O(n · L)` nút. Xem [Cấu trúc dữ liệu bền vững](../../data-structures/persistent-data-structures/).
+
+### Trie hậu tố
+
+Chèn mọi hậu tố của một xâu `s`: mỗi nút là một xâu con khác nhau, nên số nút trừ một là số xâu con khác nhau,
+và "`t` có phải xâu con của `s` không?" là một lần đi. Nó có `O(n²)` nút (`n(n+1)/2 + 1` khi các chữ cái đôi một khác nhau), nên chỉ là công cụ
+cho $n$ tới vài nghìn (CF 271D *Good Substrings*, $n \le 1500$). Nén các chuỗi nút chỉ có một con cho ta
+[cây hậu tố](../suffix-tree/) với `O(n)` nút; [ôtômat hậu tố](../suffix-automaton/) và [mảng hậu tố](../suffix-array-lcp/) làm cùng các việc với bộ nhớ tuyến tính hoặc `n log n`.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| tìm chính xác và đếm tiền tố, chèn online | template |
+| chèn và xóa xen kẽ với đếm tiền tố | `erase` của template (kiểm tra `contains` trước nếu cần) |
+| bảng chữ cái lớn hoặc thưa | con dạng map hoặc băm |
+| các từ theo thứ tự, từ thứ `k`, gợi ý theo thứ tự | DFS theo thứ tự ký tự / đi theo `pass_count` |
+| LCP của hai từ đã lưu, tổng các LCP | LCA trên trie / `C(pass_count, 2)` mỗi nút |
+| "những từ nào bắt đầu tại `i`?" bên trong một quy hoạch động | đường đi từ mỗi vị trí (Word Combinations) |
+| xor lớn nhất / nhỏ nhất với một số đã lưu | [trie nhị phân](../../data-structures/binary-trie-xor/) |
+| truy vấn trên các phiên bản hoặc trên đoạn chỉ số | trie bền vững |
+| xâu con của một xâu ngắn | trie hậu tố (`n` tới vài nghìn) |
+
+Với các tình huống mà trie là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+### Mẹo tiết kiệm bộ nhớ
+
+- **Đặt trước (reserve).** Khi biết tổng độ dài `M` trước khi chèn (đọc mọi từ trước), `nodes.reserve(M + 1)` tránh được đỉnh lúc cấp phát lại: 112 MB thay vì khoảng 176 MB khi $M = 10^6$. Một mảng tĩnh `Node pool[MAXN]` cũng có tác dụng như vậy.
+- **Bỏ các từ vô dụng.** Trong Word Combinations, một từ dài hơn `n` không bao giờ xuất hiện: không chèn nó giúp trie nhỏ đi mà không tốn gì.
+- **Nút nhỏ hơn.** Bỏ những bộ đếm không cần (`pass_count` trong Word Combinations: 108 byte mỗi nút); một cờ `bool` kết thúc khi không thể có từ trùng.
+- **Nhiều test.** Đừng cấp phát một trie mới cho mỗi test nếu tổng độ dài bị chặn nhưng số test lớn; dùng lại một vùng nút và chỉ đặt lại các nút đã dùng (`nodes.resize(1)` cùng `nodes[0] = Node()`). Quên đặt lại một trie dùng chung là lỗi nhiều test kinh điển.
+
+### Bảng chữ cái khác và từ rỗng
+
+- Chữ hoa, chữ số hoặc lẫn lộn: đổi mỗi ký tự thành `0..σ-1` một lần (`c - 'A'`, một bảng tra) và đặt kích thước mảng bằng `σ`; đổi sai sẽ đọc ra ngoài `next`.
+- Từ rỗng được lưu ở gốc: `insert("")` chỉ thay đổi các bộ đếm của gốc, `contains("")` kiểm tra `end_count` của gốc.
+- **Quy ước ở gốc.** Template đếm mọi từ ở gốc (`pass_count[0]` = số từ). Một số code để gốc bằng `0`; khi đó `count_prefix("")` cần một bộ đếm riêng. Hãy quyết định một lần và giữ nguyên.
+
+### Từ điển tĩnh không cần trie
+
+Với một từ điển không bao giờ thay đổi, hãy sắp xếp các từ: các từ có tiền tố `p` tạo thành một khối liên tiếp, từ `lower_bound(p)` tới
+`lower_bound(p + '{')` (ký tự ngay sau `z`), nên đếm tiền tố tốn `O(|p| log k)` mà gần như không cần thêm bộ nhớ. Với Word Combinations,
+băm cũng được: nhóm các từ theo độ dài (tối đa 1413 độ dài khác nhau khi tổng là $10^6$, vì $1 + 2 + \dots + 1414 > 10^6$) và tra mã băm của
+`s[i, i + len)` trong một tập băm cho mỗi độ dài: kỳ vọng `O(n · số độ dài)`.
+
+## Liên hệ và lịch sử
+
+- **Trie là một ôtômat.** Mỗi nút là một trạng thái "tiền tố đã đọc"; [Aho-Corasick](../aho-corasick/) thêm các liên kết thất bại (hàm tiền tố của
+  [KMP](../kmp/) mở rộng cho nhiều mẫu), biến trie thành bộ so khớp cho cả một văn bản. Khi đề nói
+  "nhiều mẫu, một văn bản", trie thuần chưa phải đích đến.
+- **Sắp xếp và băm.** Trie sắp xếp các xâu trong `O(M · σ)` (giống sắp xếp theo cơ số, mỗi ký tự được so một lần); sắp xếp bằng
+  phép so sánh tốn `O(M log k)` phép so sánh ký tự trong trường hợp xấu nhất ([Sắp xếp](../../foundations/patterns/sorting/)). Băm trả lời
+  tìm chính xác với ít bộ nhớ hơn nhưng mất cấu trúc tiền tố ([Băm xâu](../hashing/)).
+- **Bit và phiên bản.** [Trie nhị phân](../../data-structures/binary-trie-xor/) là cùng ý tưởng trên các bit của số nguyên; trie bền vững
+  ([Cấu trúc dữ liệu bền vững](../../data-structures/persistent-data-structures/)) giữ các phiên bản cũ; trie của mọi hậu tố khi nén lại là
+  [cây hậu tố](../suffix-tree/).
+- **Cây.** LCP của hai từ đã lưu là một truy vấn [LCA](../../graphs/lca/) trên trie.
+- **Lịch sử.** R. de la Briandais mô tả cấu trúc này năm 1959 (*File searching using variable length keys*); E. Fredkin đặt tên năm 1960
+  (*Trie Memory*, Communications of the ACM 3(9)), từ "re**trie**val" (ông đọc là "tree"; ngày nay đa số đọc là "try" để phân biệt).
+  PATRICIA của D. R. Morrison (1968) nén các chuỗi nút chỉ có một con, bước tiến tới cây hậu tố.
+
+## Tự kiểm tra
+
+1. Chèn `to`, `tea`, `ted`, `ten`, `i`, `in`, `inn`. Trie có bao nhiêu nút, và `pass_count`, `end_count` của nút `te` là bao nhiêu?
+
+<Hint title="Đáp án">
+Các tiền tố: `""`, `t`, `to`, `te`, `tea`, `ted`, `ten`, `i`, `in`, `inn`: 10 nút (tổng độ dài là 17, cận là 18). Nút `te`: `pass_count = 3` (tea, ted, ten), `end_count = 0`.
+</Hint>
+
+2. Tìm lỗi, và cho một test nhỏ.
+
+```cpp
+int count_prefix(const string &p) {
+    int cur = 0;
+    for (char ch : p) cur = nodes[cur].next[ch - 'a'];
+    return cur == -1 ? 0 : nodes[cur].pass_count;
+}
+```
+
+<Hint title="Đáp án">
+Đường đi không dừng ở cạnh thiếu: sau `cur = -1`, ký tự kế tiếp đọc `nodes[-1]`. Test: chèn `a`, hỏi `count_prefix("bc")`. Phải dừng ở `-1` đầu tiên ([dòng 64–67 của template](#template)).
+</Hint>
+
+3. Từ điển là một đa tập và các từ còn bị **xóa**. Bất biến "`pass_count` = số từ đi qua nút" có còn đúng với `erase` của template không, và cận số nút `1 + M` thì sao?
+
+<Hint title="Đáp án">
+Có, `erase` trừ đúng những gì `insert` đã cộng ([Các bộ đếm](#các-bộ-đếm)). Cận số nút vẫn đúng với `M` = tổng độ dài của mọi lần **chèn** (nút đã xóa không được giải phóng): các nút chết vẫn còn, chỉ có `pass_count = 0` ([Xóa từ](#xóa-từ)).
+</Hint>
+
+4. Word Combinations với $n = 10^5$ và $10^5$ từ, mỗi từ dài tới $10^5$ (tổng $10^6$). Đi từ mọi vị trí có còn đủ nhanh không?
+
+<Hint title="Đáp án">
+Không, trong trường hợp xấu nhất: `s = a^n` với từ `a^L` cho các đường đi dài tới `L`, khoảng $n \cdot L = 10^{10}$ bước. Hãy dùng Aho-Corasick để liệt kê các từ kết thúc tại mỗi vị trí, hoặc băm theo các độ dài khác nhau ([Trie kết hợp quy hoạch động](#trie-kết-hợp-quy-hoạch-động-tham-lam-hoặc-trò-chơi), [Từ điển tĩnh](#từ-điển-tĩnh-không-cần-trie)).
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "trie" (và thao tác nào) hoặc gọi tên công cụ tốt hơn.
+
+   - (a) $10^5$ thao tác online: thêm một từ, xóa một từ, đếm số từ đã lưu bắt đầu bằng một xâu cho trước.
+   - (b) Đếm số lần xuất hiện của $10^4$ mẫu trong một văn bản dài $10^6$.
+   - (c) Cho $10^5$ số, tìm hai số có xor lớn nhất.
+   - (d) Từ `w` có nằm trong một danh sách cố định 100 từ không? (hỏi một lần)
+   - (e) Đếm số cách tách một xâu dài 5000 thành các từ của một từ điển.
+   - (f) Đếm số xâu con khác nhau của một xâu dài $10^5$.
+
+<Hint title="Đáp án">
+(a) trie có `pass_count`, `insert` / `erase` / `count_prefix`. (b) bẫy: nhiều mẫu trong một văn bản, Aho-Corasick. (c) trie nhị phân (Đi sâu hơn). (d) bẫy: quá nhỏ, một vòng lặp hoặc một `set`. (e) đường đi trên trie + quy hoạch động (bài toán mở đầu). (f) bẫy: trie hậu tố có $O(n^2)$ nút; dùng mảng hậu tố hoặc ôtômat hậu tố.
+</Hint>
+
+6. (Đi sâu hơn) Trong trie của ví dụ minh họa, từ thứ 4 theo thứ tự từ điển là gì, và tổng LCP trên mọi cặp từ bằng bao nhiêu?
+
+<Hint title="Đáp án">
+Thứ tự là `ab, abab, c, cb`, nên từ thứ 4 là `cb`. Tổng LCP = `C(2,2)` cho mỗi nút `a`, `ab`, `c` = 3 ([LCP](#tiền-tố-chung-dài-nhất-của-hai-từ-đã-lưu)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu phần mà bài đó luyện. Bài CF có kèm rating Codeforces.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Word Combinations', url: 'https://cses.fi/problemset/task/1731', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'SPOJ', name: 'ADAINDEX - Ada and Indexing', url: 'https://www.spoj.com/problems/ADAINDEX/', note: 'count_prefix cho mỗi truy vấn (dùng template nguyên vẹn); được xếp mức dễ trong bài Trie của VNOI Wiki' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'VNOJ', name: 'voi21_bonus - VOI 2021 Phần thưởng', url: 'https://oj.vnoi.info/problem/voi21_bonus', note: 'n ≤ 3·10^5 thẻ, tổng độ dài nhãn ≤ 10^6, m ≤ 3·10^5 cặp số may mắn: từ một thẻ, nhảy sang phải tới thẻ có nhãn là tiền tố thực sự của nhãn hiện tại hoặc có số tạo thành cặp may mắn; quy hoạch động từ phải sang trái với điểm tốt nhất theo từng nút trie và theo từng số' },
+		{ judge: 'Codeforces', name: '1792D - Fixed Prefix Permutations', url: 'https://codeforces.com/problemset/problem/1792/D', rating: 1700, note: 'trie trên các hoán vị nghịch đảo; đáp án là độ sâu của đường đi (bất biến cấu trúc trên bảng chữ cái số nguyên)' },
+		{ judge: 'Codeforces', name: '271D - Good Substrings', url: 'https://codeforces.com/problemset/problem/271/D', rating: 1800, note: 'số xâu con khác nhau có tối đa k chữ xấu: trie hậu tố, đếm nút mới' },
+		{ judge: 'Codeforces', name: '1902E - Collapsing Strings', url: 'https://codeforces.com/problemset/problem/1902/E', rating: 1900, note: 'tổng pass_count dọc đường đi của mỗi xâu đảo ngược (pass_count như một tổng LCP)' },
+		{ judge: 'Codeforces', name: '633C - Spy Syndrome 2', url: 'https://codeforces.com/problemset/problem/633/C', rating: 1900, note: 'đường đi của Word Combinations kèm truy vết một cách tách' },
+		{ judge: 'Codeforces', name: '455B - A Lot of Games', url: 'https://codeforces.com/problemset/problem/455/B', rating: 1900, note: 'quy hoạch động thắng/thua trên trie như một cây trò chơi (trie kết hợp trò chơi)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '514C - Watto and Mechanism', url: 'https://codeforces.com/problemset/problem/514/C', rating: 2000, note: 'tìm với đúng một ký tự bị đổi: DFS trên trie với cờ "đã đổi" (hoặc băm)' },
+		{ judge: 'Codeforces', name: '965E - Short Code', url: 'https://codeforces.com/problemset/problem/965/E', rating: 2200, note: 'tham lam trên các cây con, đa tập độ sâu gộp nhỏ vào lớn' },
+		{ judge: 'AtCoder', name: 'ARC087 E - Prefix-free Game', url: 'https://atcoder.jp/contests/arc087/tasks/arc087_c', note: 'giá trị Grundy của các cây con còn thiếu của một trie' },
+		{ judge: 'VNOJ', name: 'pvhoi22_5_lcp - PVHOI 2.2 Tiền tố chung dài nhất', url: 'https://oj.vnoi.info/problem/pvhoi22_5_lcp', note: 'n ≤ 5000 xâu, tổng độ dài ≤ 4·10^6: chọn k xâu để tổng LCP của mọi cặp lớn nhất; LCP của hai từ là độ sâu LCA của chúng trên trie, nên quy hoạch động cái túi trên trie (số từ được chọn trong mỗi cây con)' },
+	]}
+/>
+
+Với *Collapsing Strings*:
+
+<Hint n={1}>
+`|C(a, b)| = |a| + |b| - 2 · (tiền tố chung dài nhất của reverse(a) và b)`. Tổng `|a| + |b|` trên mọi cặp có thứ tự thì dễ.
+</Hint>
+
+<Hint n={2}>
+Chèn mọi `b` vào một trie. Đi theo `reverse(a)` xuống trie, tổng `pass_count` trên các nút đã thăm (trừ gốc) là tổng các LCP với mọi `b`.
+</Hint>
+
+Với *Watto and Mechanism*:
+
+<Hint n={1}>
+Chèn các xâu trong bộ nhớ. Một truy vấn phải khớp với đúng một ký tự khác: DFS từ gốc với vị trí `i` và một cờ "đã đổi".
+</Hint>
+
+<Hint n={2}>
+Sau khi đổi, phần còn lại phải khớp chính xác: phần đó là một đường đi `contains` thông thường. Bảng chữ cái là `abc`, nên DFS rẽ nhánh tối đa hai lần mỗi vị trí trước khi đổi.
+</Hint>
+
+Với *Short Code*:
+
+<Hint n={1}>
+Mỗi tên nhận một tiền tố khác nhau làm mã; trên trie, chọn cho mỗi tên một nút trên đường đi của nó, đôi một khác nhau, sao cho tổng độ sâu nhỏ nhất.
+</Hint>
+
+<Hint n={2}>
+Từ dưới lên: giữ một heap lớn nhất các độ sâu đã chọn trong mỗi cây con. Tại một nút không phải điểm kết thúc của từ (và không phải gốc), thay độ sâu lớn nhất đã chọn bằng độ sâu của nút này. Gộp các heap nhỏ vào lớn.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Trie: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Một nút là một tiền tố; cạnh thêm một ký tự; nút `0` là tiền tố rỗng.
+- `pass_count` = số từ có tiền tố này, `end_count` = số từ bằng nó; một đường đi không phải là một từ.
+- Mọi thao tác là `O(|w|)`; tối đa `1 + M` nút, mỗi nút 112 byte với 26 con.
+- Đường đi từ mỗi vị trí liệt kê mọi từ bắt đầu ở đó và dừng ở cạnh thiếu đầu tiên.
+
+**Dấu hiệu nhận biết:** "từ điển", "bắt đầu bằng", "đếm theo tiền tố", "tự động hoàn thành", "tách thành các từ", "thứ tự từ điển của các từ", "xor lớn nhất" (trie nhị phân).
+
+**Đoạn code cần thuộc:**
+
+```cpp
+void insert(const string &s) {
+    int cur = 0; nodes[cur].pass_count++;
+    for (char ch : s) {
+        int c = ch - 'a';
+        if (nodes[cur].next[c] == -1) { nodes[cur].next[c] = nodes.size(); nodes.push_back(Node()); }
+        cur = nodes[cur].next[c]; nodes[cur].pass_count++;
+    }
+    nodes[cur].end_count++;
+}
+```
+
+**Trước khi nộp:**
+
+- `end_count` cho từ, `pass_count` cho tiền tố ([lỗi 1–2](#lỗi-thường-gặp));
+- con bắt đầu bằng `-1`, không giữ tham chiếu qua `push_back` ([lỗi 3–4](#lỗi-thường-gặp));
+- đường đi bắt đầu lại ở gốc và dừng ở `-1` ([lỗi 5](#lỗi-thường-gặp));
+- bộ nhớ: số nút × 112 byte, reserve nếu sát ([Mẹo tiết kiệm bộ nhớ](#mẹo-tiết-kiệm-bộ-nhớ)); đặt lại giữa các test;
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** tổng độ dài $M \le 10^6$ → khoảng 112 MB nút dạng dày; đi từ mọi vị trí `O(n · L)` (ổn với $n \le 5000$); lớn hơn thì Aho-Corasick hoặc băm.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Bài toán mở đầu và vét cạn; hỏi chi phí ở giới hạn ($5 \cdot 10^9$).
+2. (10 phút) Dựng trie của `ab, abab, c, cb` trên bảng, ghi tiền tố của mỗi nút vào trong nút. Hỏi "nút này nghĩa là gì?" cho tới khi học sinh nói "một tiền tố".
+3. (10 phút) `pass_count` và `end_count` với `car, card, car`; rồi `contains("ca")` không có `end_count` (phản ví dụ).
+4. (10 phút) Đường đi của Word Combinations trên `ababc` bằng trình mô phỏng thứ hai; học sinh đoán từng `dp[i]`.
+5. (10 phút) Template: từng dòng, rồi lỗi 3 và 4 (con không khởi tạo, tham chiếu treo).
+
+**Bài tập về nhà:** Word Combinations, Ada and Indexing.
+
+**Tiết 90 phút.** 45 phút trên, rồi:
+
+6. (10 phút) Bất biến cấu trúc và cận số nút `1 + M`; bộ nhớ khi $M = 10^6$ (112 MB, đỉnh lúc cấp phát lại).
+7. (15 phút) DFS theo thứ tự từ điển và từ thứ `k`; LCP = LCA.
+8. (15 phút) Xem trước trie nhị phân: xor lớn nhất của `6` với `{5, 9}`; cho học sinh đọc trang Trie nhị phân.
+9. (5 phút) Cài lỗi 1 vào lời giải và chạy stress test tại lớp.
+
+**Bài tập về nhà:** Collapsing Strings, Spy Syndrome 2; học sinh khá thêm Short Code.
+
+**Ví dụ trên bảng:** `ab, abab, c, cb`, với đường đi từ `i = 0` trên `ababc` gặp hai từ.
+
+**Câu hỏi gợi mở:** "Vì sao một truy vấn không phụ thuộc số từ?" "Bộ đếm nào trả lời 'bao nhiêu từ bắt đầu bằng `p`'?" "Khi nào sắp xếp là đủ?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1–2 (nhầm bộ đếm), 3 (con `0` hay `-1`), 4 (chỉ lộ ra khi bật sanitizer hoặc dữ liệu lớn), 5 trong các đường đi quy hoạch động; việc đặt lại giữa nhiều test trong [Mẹo tiết kiệm bộ nhớ](#mẹo-tiết-kiệm-bộ-nhớ).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [VNOI Wiki: Trie](https://wiki.vnoi.info/algo/string/trie): cài đặt bằng mảng và con trỏ với `exist` / `cnt` (tức `end_count` / `pass_count` ở đây), xóa, sắp xếp, LCP qua LCA, xâu thứ `k`, trie nhị phân, danh sách bài tập với các bài VNOJ.
+- [USACO Guide: Tries (Advanced, String Searching)](https://usaco.guide/adv/string-search#tries) và [OI Wiki: Trie](https://en.oi-wiki.org/string/trie/) (tiếng Anh): cài đặt, trie xor, trie bền vững.
+- [Stanford CS166: Tries and Suffix Trees (slide)](https://web.stanford.edu/class/archive/cs/cs166/cs166.1206/lectures/02/Slides02.pdf): trie, trie Patricia, trie hậu tố và cây hậu tố.
+- E. Fredkin, *Trie Memory*, Communications of the ACM 3(9), 1960; R. de la Briandais, *File searching using variable length keys*, 1959; [mục về trie trong Archive of Formal Proofs](https://www.isa-afp.org/entries/Trie.html) dẫn Fredkin là nguồn gốc.
+- [CSES Problem Set](https://cses.fi/problemset/), phần thuật toán xâu.
+
+**Tài liệu trong repo:**
+
+- Template: [trie-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/trie-basic.cpp) và test `trie-basic.test.cpp`
+- [Ghi chú bài Word Combinations](../../../practice/ladders/strings/trie/wordcombinations/), [lộ trình luyện tập Trie](../../../practice/ladders/strings/trie/)
+- [Bảng tra cứu nhanh về xâu](../../../notebook/string-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Aho-Corasick](../aho-corasick/) (trie với liên kết thất bại), [Trie nhị phân / truy vấn XOR](../../data-structures/binary-trie-xor/) (trie trên bit), rồi các [cấu trúc hậu tố](../suffix-array-lcp/).

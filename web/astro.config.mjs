@@ -139,6 +139,7 @@ export default defineConfig({
 			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css'],
 			components: {
 				PageTitle: './src/components/overrides/PageTitle.astro',
+				Footer: './src/components/overrides/Footer.astro',
 			},
 			head: [
 				{

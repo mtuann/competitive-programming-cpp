@@ -1,0 +1,578 @@
+---
+title: "Primality Testing"
+description: "Primality testing for contests: trial division, the Fermat test and Carmichael numbers, Miller-Rabin with its 1/4 error bound, and deterministic Miller-Rabin for every 64-bit n with the twelve prime bases 2..37 and __int128 products: about 11 µs per 64-bit prime, O(1) memory."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/math/modular-arithmetic
+  - topics/math/number-theory-basics
+related:
+  - topics/math/pollard-rho
+  - topics/math/chinese-remainder
+  - topics/math/gcd-lcm
+  - topics/math/probability
+  - topics/advanced/randomized-algorithms
+  - topics/strings/hashing
+templates:
+  - templates/math/miller-rabin.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W3 of the content revision plan, written in W5). pageType technique: one algorithm with a template, a proof, a visualizer and a kit. Scope covered: trial division (6k ± 1, the i * i overflow), the Fermat test, Fermat pseudoprimes (15 to base 4) and Carmichael numbers with Korselt's criterion (561, 252601), the strong test and its proof (square roots of 1 modulo a prime), Miller-Rabin error <= 1/4 per random base (Monier-Rabin, stated with a sketch; 1891 = 31 * 61 attains exactly 1/4, checked), deterministic witness sets for 32-bit ({2, 7, 61}, first failure 4759123141) and 64-bit (the twelve primes 2..37, first failure psi_12 = 318665857834031151167461 > 2^64, Sorenson-Webster; OEIS A014233), the smallest strong pseudoprimes to the first k prime bases (2047, 1373653, 25326001, 3215031751, 2152302898747, 3474749660383, 341550071728321, 3825123056546413051) all verified by code in miller-rabin.test.cpp and miller-rabin.test.ts, __int128 mulmod and the wrong 64-bit product (224 vs 366338920820244602), the factor hidden in a wrong square root of 1 (gcd), Montgomery multiplication as a measured option, Sinclair's 7-base set, BPSW and AKS as pointers, Pollard-Rho as a pointer. Pollard-Rho page (level 4, not reviewed) still contains its own Miller-Rabin section; it was not rewritten (open question). Measured (Apple M4, Apple clang 21, -O2): is_prime 10.8 µs per prime near 1e18, 0.88 µs per odd composite, 0.71 µs per random n; Montgomery version 2.7 µs per prime; trial division 0.187 / 1.87 / 18.7 ms for primes near 1e12 / 1e14 / 1e16; full solution 1.27 s and 1.5 MB at Q = 1e5 primes near 1e18 (time limit 5 s, from the problem repository info.toml). Figure plan: overview yes (both bases' full chains up to a^(n-1) for 252601, dp-table view), step figures 5 (dp-table engine on 252601), visualizer yes (MillerRabinViz, dp-table engine, runs is_composite_witness + is_prime of the template, opens on 252601, inputs up to 1e7 with at most 5 factors 2 in n - 1 so that every run is at most 74 steps), counterexample figure yes (3215031751 passes 2, 3, 5, 7). Every printed number is asserted in viz/primality-testing/miller-rabin.test.ts; measured times are typed from scratchpad benchmarks. Kit: primalitytest (brute = 6k ± 1 trial division; 6 edge cases incl. all strong pseudoprimes above and Carmichael numbers; 4 max shapes: random, primes near 1e18, p(2p-1), pseudoprimes). Injected bugs: bases {2, 3, 5, 7} only (caught by edge 3), 64-bit product a * b % m (caught by edge 6), both also by miller-rabin.test.cpp. VNOJ: no relevant problem (the VNOJ problems in data/vnoj-index.json about primes are sieve problems of the VNOI Wiki sieve article; the VNOI Wiki primality article lists only SPOJ PON). SPOJ PON: statement checked 2026-12-02. Sinclair's 7-base set (miller-rabin.appspot.com; re-checked against a sieve below 3e6, all 91 base-2 strong pseudoprimes there, and known spsp such as 3825123056546413051) and the history dates: citations checked 2026-12-02 (Crossref, Wikipedia, arXiv 1509.00864); corrected: 561 was first listed by Šimerka (1885), Carmichael published it in 1910. Open questions: should the Miller-Rabin part of the Pollard-Rho page be cut down to a link here when that page is reviewed?"
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import MillerRabinViz from '~/components/viz/primality-testing/MillerRabinViz.svelte';
+import { messages } from '~/components/viz/primality-testing/miller-rabin';
+import { steps, stepIndex, stepLegend, overview, counterSteps } from '~/components/viz/primality-testing/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = steps('en');
+export const F = stepIndex(S);
+export const OV = overview('en');
+export const C = counterSteps('en');
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+Is $n = 10^{18} + 3$ prime? Trial division needs about $10^9$ divisions; a sieve cannot even be allocated. Fermat's little
+theorem gives a fast test that a few composites fool. The **Miller–Rabin** test squares its way to $a^{n-1}$ and watches every
+step for a square root of 1 that cannot exist modulo a prime. With twelve fixed bases it is **exact** for every 64-bit $n$, at about
+1500 modular multiplications per number.
+
+## At A Glance
+
+- **Use when:** the statement asks "is $N$ prime?" (or needs a primality check inside another algorithm) for $N$ up to $10^{18}$ or $2^{64} - 1$; there are many such numbers (up to about $10^5$–$10^6$), or they are too large for trial division ($N > 10^{12}$ or so) and too spread out for a sieve; "print Yes if $N$ is prime"; "find the next prime after $N$"; a randomized algorithm needs a large random prime (hashing moduli, Pollard-Rho's gate).
+- **Do not use when:**
+  - you need primality of **every** number up to $10^7$–$10^8$: a sieve answers all of them at once ([Number Theory Basics](../number-theory-basics/));
+  - you need the **factors**, not a yes/no: a smallest-prime-factor sieve for small numbers ([Number Theory Basics](../number-theory-basics/)), Pollard-Rho for 64-bit numbers ([Pollard-Rho](../pollard-rho/));
+  - one number up to about $10^{12}$: trial division up to $\sqrt{N}$ is $10^6$ steps and needs no theory ([trial division](#trial-division));
+  - $N$ has hundreds of digits: no fixed base set is proven; use random bases (or BPSW) on big integers ([Connections And History](#connections-and-history)).
+- **Key idea:** for an odd prime $n$ write $n - 1 = d \cdot 2^s$ with $d$ odd. For any base $a$ the chain $a^d, a^{2d}, \dots, a^{2^s d} = a^{n-1}$ ends at 1 (Fermat), and modulo a prime the only square roots of 1 are $\pm 1$; so either $a^d = 1$ or some element before the end is $n - 1$. A base whose chain breaks this rule **proves** $n$ composite (a witness).
+- **Complexity:** $O(k \log n)$ modular multiplications for $k$ bases, $O(1)$ memory; with the twelve bases about 11 µs per 64-bit prime and under 1 µs for most composites (measured; [numbers](#how-far-it-scales)).
+- **Template:** [miller-rabin.cpp](#the-template): `mul_mod(a, b, m)`, `pow_mod(a, e, m)`, `is_composite_witness(n, a, d, s)`, `is_prime(n)`. **Convention:** one 64-bit unsigned `n`, $0 \le n < 2^{64}$; no arrays or ranges; GCC / Clang `__int128`.
+- **Main trap:** `a * b % m` in 64 bits overflows for $m > 2^{32}$; too few bases (2047 fools base 2, 3215031751 fools 2, 3, 5, 7); testing only $a^{n-1} = 1$ (the Fermat test), which every Carmichael number passes ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. test small numbers by trial division and know where it stops;
+  2. explain why the Fermat test fails (Carmichael numbers) and what the strong test adds;
+  3. prove that a prime passes the strong test for every base, and run the test by hand;
+  4. implement deterministic Miller–Rabin for all 64-bit $n$ with safe 128-bit products, and state which base sets are proven;
+  5. (Going Deeper) bound the error of random bases, pick the 32-bit set, speed up the products, and know BPSW, AKS and Pollard-Rho.
+
+## Before You Start
+
+- **Fast exponentiation** ([Modular Arithmetic](../modular-arithmetic/)): $a^e \bmod m$ with $O(\log e)$ multiplications by repeated squaring.
+- **Fermat's little theorem** ([Modular Arithmetic](../modular-arithmetic/)): for a prime $p$ and $p \nmid a$, $a^{p-1} \equiv 1 \pmod p$.
+- **Sieve and trial division** ([Number Theory Basics](../number-theory-basics/)): every composite $n$ has a prime factor $\le \sqrt{n}$.
+- **64-bit limits** ([C++ For Contests](../../foundations/cpp-language/)): `unsigned long long` holds values below $2^{64} \approx 1.8 \cdot 10^{19}$; a product of two numbers near $10^{18}$ needs about 120 bits.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Compute $2^{10} \bmod 11$ and $2^{14} \bmod 15$.
+2. Write $560$ as $d \cdot 2^s$ with $d$ odd.
+3. Why is trial division up to $\sqrt{n}$ enough to find a factor of a composite $n$?
+
+<Hint title="Answers">
+1. $2^{10} = 1024 = 93 \cdot 11 + 1$, so $1$ (Fermat, 11 is prime); $2^{14} = 16384 \equiv 4 \pmod{15}$, not 1, so 15 is composite.
+2. $560 = 35 \cdot 2^4$: $d = 35$, $s = 4$.
+3. If $n = ab$ with $1 < a \le b$, then $a^2 \le ab = n$, so $a \le \sqrt{n}$ ([Number Theory Basics](../number-theory-basics/)).
+</Hint>
+
+**Key terms**
+
+- **trial division**: try every divisor candidate up to $\sqrt{n}$; $O(\sqrt{n})$.
+- **witness**: a base $a$ for which the test fails; it **proves** $n$ composite.
+- **liar**: a base $a$ that a composite $n$ passes; a **Fermat liar** passes $a^{n-1} \equiv 1$, a **strong liar** passes the strong test.
+- **pseudoprime**: a composite that passes the test for a given base (a *strong pseudoprime* for the strong test).
+- **Carmichael number**: a composite $n$ with $a^{n-1} \equiv 1 \pmod n$ for every $a$ coprime to $n$ (561 is the smallest).
+- **nontrivial square root of 1**: $x \not\equiv \pm 1$ with $x^2 \equiv 1 \pmod n$; it exists only when $n$ is composite.
+- **deterministic base set**: a fixed list of bases with no common strong pseudoprime below a proven bound.
+
+## Motivating Problem: Primality Test
+
+> Answer $Q$ queries: for each integer $N$, print `Yes` if $N$ is prime and `No` otherwise.
+> Limits: $1 \le Q \le 10^5$, $1 \le N \le 10^{18}$. Time limit 5 s.
+
+This is Library Checker [Primality Test](https://judge.yosupo.jp/problem/primality_test).
+
+**Input:** $Q$, then $Q$ lines with $N$. **Output:** $Q$ lines `Yes` or `No`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `6`<br />`1`<br />`2`<br />`3`<br />`4`<br />`998244353`<br />`1000000000000000000` | `No`<br />`Yes`<br />`Yes`<br />`No`<br />`Yes`<br />`No` |
+
+By hand: $1$ is not prime by definition; $2$ and $3$ are; $4 = 2 \cdot 2$; $10^{18}$ is even. $998244353 = 119 \cdot 2^{23} + 1$ is the well-known NTT prime, but checking it by hand means about $10^4$ trial divisions. The test data also contain Carmichael numbers and products of two large primes, built to catch weak tests.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$n$ is the number tested, odd and at least 3 after the trivial cases. $n - 1 = d \cdot 2^s$ with $d$ odd. For a base $a$, the **chain** is $x_0 = a^d \bmod n$, $x_{r+1} = x_r^2 \bmod n$, so $x_r = a^{2^r d}$ and $x_s = a^{n-1}$.
+
+### Brute Force
+
+Trial division by $2$, $3$ and the numbers $6k \pm 1$ up to $\sqrt{N}$: about $\sqrt{N}/3$ divisions. For a prime near $10^{18}$ that is $10^9/6 = 166666666$ rounds of the loop (two divisions each), about 0.19 s per number (extrapolated from 18.7 ms at $10^{16}$, [table](#how-far-it-scales)); $10^5$ such queries would take hours.
+
+### The Observation: Fermat's Test, And Where It Breaks
+
+If $n$ is prime, $a^{n-1} \equiv 1 \pmod n$ for every $a$ not divisible by $n$. So a single base with $a^{n-1} \not\equiv 1$ proves $n$ composite, in $O(\log n)$ multiplications. The converse fails: $4^{14} \equiv 1 \pmod{15}$ although $15 = 3 \cdot 5$ (15 is a *Fermat pseudoprime* to base 4). Worse, **Carmichael numbers** pass for every coprime base: $561 = 3 \cdot 11 \cdot 17$ satisfies $a^{560} \equiv 1$ for all $320$ bases coprime to it.
+
+### The Fix: Watch The Square Roots
+
+Modulo a prime $p$, $x^2 \equiv 1$ means $p \mid (x - 1)(x + 1)$, so $x \equiv 1$ or $x \equiv -1$. In the chain $x_0, x_1, \dots, x_s = a^{n-1}$ each element is the square of the previous one. If $n$ is prime the chain ends at 1, and the element just before the **first** 1 must be $-1 = n - 1$ (or the chain starts at 1). The **strong test** checks exactly that:
+
+$$
+a^d \equiv 1 \quad \text{or} \quad a^{2^r d} \equiv -1 \ \text{ for some } 0 \le r < s.
+$$
+
+A base that fails it is a **witness**: $n$ is certainly composite. The Fermat test only looks at the last element; the strong test looks at the whole chain.
+
+<DpTableFigure state={OV.state} legend={OV.legend} caption={OV.caption} lang="en" cellWidth={70} />
+
+What to notice: $252601 = 41 \cdot 61 \cdot 101$ is a Carmichael number, so both rows end at 1 (the shaded last column, all the Fermat test sees). Base 2 reaches $n - 1 = 252600$ before the 1s and passes. Base 3 jumps from $67772$ to $1$: $67772^2 \equiv 1$ but $67772 \ne \pm 1$, a square root of 1 that no prime has. Base 3 is a witness.
+
+### How Far It Scales
+
+**Cost per number.** `pow_mod` with a 64-bit exponent makes at most 64 squarings and 64 multiplications, so one base costs at most about $128 + s$ modular multiplications, and twelve bases about 1500. A composite usually stops at the first base. Measured on an Apple M4 laptop, Apple clang 21, `-O2`, $10^5$ numbers each (judges are often 1.5–3 times slower; the 128-bit `%` in `mul_mod` dominates and its speed depends on the machine):
+
+| input | trial division ($6k \pm 1$) | `is_prime` (12 bases) |
+| --- | --- | --- |
+| one prime near $10^{12}$ | 0.187 ms | — |
+| one prime near $10^{14}$ | 1.87 ms | — |
+| one prime near $10^{16}$ | 18.7 ms | — |
+| one prime near $10^{18}$ | about 0.19 s (extrapolated) | 10.8 µs |
+| one odd composite near $10^{18}$ | — | 0.88 µs |
+| one random $N \le 10^{18}$ | — | 0.71 µs |
+
+The full solution of the motivating problem runs in **1.27 s** on its slowest input ($10^5$ primes near $10^{18}$: all twelve bases run every time) and 0.13 s on random numbers, within the 5 s limit. Trial division on the same input would need about $10^5 \cdot 0.19$ s, five hours.
+
+**Memory.** `is_prime` keeps a few 64-bit variables and no arrays: $O(1)$, no recursion. The whole program peaked at 1.5 MB (measured), against 256 MB. A sieve up to $10^{18}$ would need $10^{18}$ bits, about 125 petabytes.
+
+**Values.** Both factors of `mul_mod` are below $n < 2^{64}$, so the product is below $2^{128}$ and fits `unsigned __int128` exactly ([mistake 1](#common-mistakes)).
+
+## Worked Example, Step By Step
+
+Test $n = 252601$ with the template's bases in order. The table has one row per base and one column per chain element $x_r = a^{2^r d}$ that the template computes ($r = 0..s-1$).
+
+<DpTableFigure steps={S} at={F.split} messages={messages} lang="en" legend={stepLegend('en')} cellWidth={76} />
+
+What to notice: $n - 1 = 252600 = 31575 \cdot 2^3$, so $d = 31575$ and $s = 3$: each base computes $a^d$ and squares at most twice.
+
+<DpTableFigure steps={S} at={F.b2pass} messages={messages} lang="en" legend={stepLegend('en')} cellWidth={76} />
+
+What to notice: base 2 gives $x_0 = 227846$, then $x_1 = 227846^2 \bmod n = 252600 = n - 1$. A prime would behave like this, so base 2 passes (it is a strong liar for this $n$).
+
+<DpTableFigure steps={S} at={F.b3pow} messages={messages} lang="en" legend={stepLegend('en')} cellWidth={76} />
+
+What to notice: base 3 starts at $x_0 = 3^{31575} \bmod n = 155732$, neither 1 nor $n - 1$, so the template must square.
+
+<DpTableFigure steps={S} at={F.b3sq} messages={messages} lang="en" legend={stepLegend('en')} cellWidth={76} />
+
+What to notice: the squares are $233814$ and $67772$; neither is $n - 1$, and there are no more squarings ($r < s$). The next square would be $a^{n-1} = 1$, so $67772$ is a nontrivial square root of 1.
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={stepLegend('en')} cellWidth={76} />
+
+What to notice: `is_composite_witness` returns true and `is_prime` returns false after only two bases. The answer "composite" is **certain**: only "prime" depends on the base set.
+
+## Guided Exercise
+
+The visualizer runs `is_composite_witness` and `is_prime` of the template line by line and opens on $252601$. Predict before each step.
+
+1. Before stepping, how many columns will each row have, and why?
+2. Type `561` and press Run. Predict $d$, $s$ and whether base 2 is a witness. (The Fermat test with base 2 says "probably prime".)
+3. Type `2047` ($= 23 \cdot 89$). Which base is the first witness?
+4. Type `97`. How many bases run, and what does every row end with?
+5. Type `37`, then `9`. What happens at a number equal to a base, and at a small odd composite?
+
+<MillerRabinViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Three: $s = 3$ (since $252600 = 31575 \cdot 2^3$), and the template computes $x_0, x_1, x_2$; the last element $x_3 = a^{n-1}$ is never needed.
+</Hint>
+
+<Hint title="Check 2">
+$560 = 35 \cdot 2^4$: $d = 35$, $s = 4$. Base 2's chain is $263, 166, 67$, and the next square is $1$: $67$ is a nontrivial square root of 1, so base 2 is already a witness, although $2^{560} \equiv 1 \pmod{561}$.
+</Hint>
+
+<Hint title="Check 3">
+Base 2 passes ($2^{1023} \equiv 1 \pmod{2047}$: $x_0 = 1$); base 3 is the witness. 2047 is the smallest strong pseudoprime to base 2.
+</Hint>
+
+<Hint title="Check 4">
+All twelve bases run (97 is prime, so none is a witness); every row starts at 1 or contains $96 = n - 1$. Base 2's chain is $8, 64, 22, 96$ ($96 = 3 \cdot 2^5$, $s = 5$).
+</Hint>
+
+<Hint title="Check 5">
+For `37`, the bases $2, \dots, 31$ pass and then `n == a` returns true. For `9`: $8 = 1 \cdot 2^3$, base 2 gives $2, 4, 7$, never $8$: a witness.
+</Hint>
+
+## Why It Works
+
+### Claim 1: A Prime Passes For Every Base
+
+> If $n$ is an odd prime and $n \nmid a$, then $a^d \equiv 1$ or $a^{2^r d} \equiv -1 \pmod n$ for some $0 \le r < s$.
+
+Proof. By Fermat, $x_s = a^{n-1} \equiv 1$. If $x_0 = 1$ we are done. Otherwise let $r + 1$ be the first index with $x_{r+1} = 1$, so $0 \le r < s$ and $x_r \ne 1$. Then $x_r^2 \equiv 1$, so $n \mid (x_r - 1)(x_r + 1)$; since $n$ is prime it divides one factor, and $x_r \not\equiv 1$, so $x_r \equiv -1$. ∎ Consequently a base that fails the test is a proof of compositeness (the answer "composite" is never wrong), and the only possible error is calling a composite "prime".
+
+### Claim 2: The Template Computes The Strong Test
+
+> `is_composite_witness(n, a, d, s)` returns false exactly when $x_0 \in \{1, n - 1\}$ or $x_r = n - 1$ for some $1 \le r < s$.
+
+Proof. Line 39 computes $x_0 = a^d$; line 40 returns false when $x_0$ is $1$ or $n - 1$. The loop computes $x_1, \dots, x_{s-1}$ by squaring and returns false at the first $x_r = n - 1$. Otherwise it returns true. $x_s$ is never computed: if no $x_r$ with $r < s$ is $-1$, the strong condition fails whatever $x_s$ is. ∎ `is_prime` handles $n < 2$, even $n$ and $n$ equal to a base before calling it, so $2 \le a < n$ and $a \bmod n \ne 0$.
+
+### Claim 3: Twelve Bases Are Exact Below 2^64
+
+> No composite $n < 318665857834031151167461 \approx 3.2 \cdot 10^{23}$ is a strong pseudoprime to all of the bases $2, 3, 5, \dots, 37$.
+
+This is a computational theorem (Sorenson and Webster, 2015, building on Pomerance, Selfridge, Wagstaff and Jaeschke); the number is the smallest composite that fools all twelve bases (OEIS A014233), and it is larger than $2^{64} \approx 1.8 \cdot 10^{19}$. With fewer bases the smallest failures are small enough to meet in tests: they are the edge cases of the kit ([counterexample](#counterexample-too-few-bases)). For **random** bases the error is at most $1/4$ per base ([random bases](#random-bases-and-the-error-bound)).
+
+### Counterexample: Too Few Bases
+
+$3215031751 = 151 \cdot 751 \cdot 28351$ passes the strong test for the bases $2$, $3$, $5$ and $7$; base 11 is a witness. A template with the bases $\{2, 3, 5, 7\}$ (enough below $3.2 \cdot 10^9$) answers "prime".
+
+<DpTableFigure steps={C} at="last" messages={messages} lang="en" legend={stepLegend('en')} cellWidth={112} />
+
+What to notice: here $n - 1 = 2 \cdot 1607515875$, so $s = 1$ and each row is just $a^d$: the four first bases all land on $1$ or $n - 1$, and only the fifth row is red. Each further base pushes the first failure much higher: 2047, 1373653, 25326001, 3215031751, 2152302898747, 3474749660383, 341550071728321 for the first 1 to 7 primes, and 3825123056546413051 (below $2^{64}$) for the first 9, 10 and 11.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `miller-rabin.test.cpp` against a sieve for every $n < 2 \cdot 10^6$, against trial division on 3000 random $n < 10^{10}$ and 300 products of two primes near $2^{31}$, on all the strong pseudoprimes above and eight Carmichael numbers, on $2^{61} - 1$, $2^{64} - 59$ (the largest 64-bit prime) and $2^{64} - 1$, and `mul_mod` against a double-and-add product.
+
+<CodeFromFile path="templates/math/miller-rabin.cpp" mark="21-23,38-46,57-60" />
+
+- **Lines 21–23:** `mul_mod` widens to `unsigned __int128` before `%`, so the product of two numbers below $2^{64}$ is exact.
+- **Lines 26–35:** `pow_mod` by repeated squaring ([Modular Arithmetic](../modular-arithmetic/)); `1 % m` keeps $m = 1$ correct.
+- **Lines 38–46:** the strong test of [Claim 2](#claim-2-the-template-computes-the-strong-test): true means "base $a$ is a witness".
+- **Lines 49–56:** the trivial cases ($n < 2$, even $n$), then $n - 1 = d \cdot 2^s$.
+- **Lines 57–60:** the twelve prime bases; `n == a` returns true before the test would compute $a \bmod n = 0$.
+
+### Full Solution Of The Motivating Problem
+
+The solution copies the template's functions and reads the queries with `scanf` / `puts` ($10^5$ lines).
+
+<CodeFromFile path="solutions/math/primality-testing/primalitytest.cpp" mark="38-52,54-60" />
+
+- **Lines 38–52:** `is_prime` as in the template.
+- **Lines 54–60:** one call per query; `N` up to $10^{18}$ fits `unsigned long long` (`%llu`).
+- Time and memory: [How Far It Scales](#how-far-it-scales) (1.27 s on primes, 1.5 MB).
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. A 64-bit product.**
+
+```cpp
+u64 mul_mod(u64 a, u64 b, u64 m) { return a * b % m; }   // WRONG for m > 2^32
+```
+
+The product wraps modulo $2^{64}$ before `%`. Test: $m = 10^{18} + 3$, $a = m - 14$, $b = m - 16$: the true value $(-14)(-16) = 224$, the wrapped product gives $366338920820244602$. In the kit, edge case 6 (primes near $10^{12}$) fails. Fix: `(u128)a * b % m`.
+
+**2. Too few bases.** `{2, 3, 5, 7}` is exact only below 3215031751 ([counterexample](#counterexample-too-few-bases)); `{2}` alone fails at 2047. Test: kit edge case 3 (the strong pseudoprimes). Fix: the twelve primes up to 37 for all 64-bit $n$, or `{2, 7, 61}` only when $n < 2^{32}$ ([32-bit inputs](#32-bit-inputs-2-7-61)).
+
+**3. Testing only $a^{n-1} \equiv 1$ (the Fermat test).**
+
+```cpp
+for (u64 a : {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37})
+    if (pow_mod(a, n - 1, n) != 1) return false;   // WRONG: Carmichael numbers pass
+```
+
+Test: $252601 = 41 \cdot 61 \cdot 101$ passes all twelve bases (none divides it), so it is called prime; kit edge case 4 (Carmichael numbers) fails. Fix: the strong test, which looks at the whole chain.
+
+**4. Forgetting the small cases.** Without `if (n == a) return true`, $n = 3$ computes $3^1 \bmod 3 = 0$, neither 1 nor $n - 1$, and is called composite; without the even check, $n = 2$ gives $d = 1$, $s = 0$ and the same failure. Test: kit edge cases 1 and 2 ($N = 1..4$ and $2..41$). Fix: handle $n < 2$, even $n$ and $n$ equal to a base first.
+
+**5. `i * i <= n` in trial division near $2^{64}$.** For $n \ge (2^{32} - 1)^2$ the loop variable reaches $2^{32}$ and `i * i` wraps to a small number: the loop never ends (or ends wrongly). Test: trial division of $2^{64} - 59$. Fix: `i <= n / i`, or use Miller–Rabin for large $n$.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to primality testing.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Primality Test (motivating) | trial division by 2, 3 and $6k \pm 1$, $O(\sqrt{N})$ per query | 6 |
+
+<CodeFromFile path="solutions/math/primality-testing/primalitytest.gen.cpp" mark="7-14" />
+
+Small inputs have up to 10 numbers drawn from $[1, 100]$, $[1, 10^6]$, $[1, 10^{12}]$, Carmichael numbers or products of two primes below $10^6$. Max inputs have $10^5$ numbers in four shapes: random in $[1, 10^{18}]$, primes near $10^{18}$ (the slowest: all twelve bases run), products $p(2p - 1)$ near $10^{18}$ (many strong liars), and the strong pseudoprimes. Every edge case is small enough, or has a small enough factor, for trial division.
+
+<CodeFromFile path="solutions/math/primality-testing/primalitytest.brute.cpp" />
+
+The brute force uses no modular exponentiation at all, so it shares no bug with the solution.
+
+Run it: `bash ../../../scripts/stress.sh primalitytest 500` in `solutions/math/primality-testing` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math solutions/math/primality-testing --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the bases `{2, 3, 5, 7}` (mistake 2) failed edge case 3; the 64-bit product (mistake 1) failed edge case 6. The sample caught neither: its only large prime, $998244353$, is below $2^{32}$, so even the wrong product is exact, and it contains no pseudoprime.
+
+**When a primality test fails,** print the failing $N$, its factorization from trial division (or a small factor), and for each base the chain $x_0, \dots, x_{s-1}$ with "pass" or "witness": a composite where every base passes means a missing base or a wrong product; a prime with a witness means a wrong chain (loop bound, $d$, $s$) or a missing small case.
+
+**Edge-case checklist for primality testing:**
+
+- $N = 1, 2, 3, 4$, and every base and its neighbours;
+- the strong pseudoprimes to the first $k$ bases, and 4759123141 for the 32-bit set;
+- Carmichael numbers;
+- squares and powers of primes ($9$, $1009^2$, $2^{59}$);
+- primes and semiprimes above $2^{32}$ (the 64-bit product);
+- primes near $10^{18}$ and $2^{64}$ (time, overflow).
+
+The generators cover all six (edge cases 1–6 and max shapes 1–3; $2^{64} - 59$ is in the template test, since the problem stops at $10^{18}$).
+
+## Going Deeper
+
+The core above gives one exact test for every 64-bit number. This layer collects the other tests and base sets (trial division,
+Fermat and Carmichael numbers, random bases and the $1/4$ bound, 32-bit and 7-base sets), faster products, and how primality
+testing connects to factoring, hashing and the theory (BPSW, AKS).
+
+## Variants
+
+### Trial Division
+
+Divide by 2, 3, then $i$ and $i + 2$ for $i = 5, 11, 17, \dots$ while $i \le n / i$: every prime above 3 is $6k \pm 1$, so a third of the candidates suffice. $O(\sqrt{n})$ time, $O(1)$ memory; measured 0.187 ms for a prime near $10^{12}$, ten times more per factor 100 of $n$ ([table](#how-far-it-scales)). It is the right tool for one or a few numbers up to about $10^{12}$, and it also returns the smallest factor. For many numbers up to $10^7$ a sieve is better ([Number Theory Basics](../number-theory-basics/)).
+
+**Pitfall:** `i * i <= n` overflows near $2^{64}$ ([mistake 5](#common-mistakes)).
+
+### The Fermat Test And Carmichael Numbers
+
+Fermat's test (is $a^{n-1} \equiv 1$?) costs one `pow_mod` per base. Every composite that is **not** a Carmichael number has at least half of the coprime bases as witnesses (the liars form a proper subgroup of the units), but Carmichael numbers have none. **Korselt's criterion:** a composite $n$ is a Carmichael number exactly when it is squarefree and $p - 1 \mid n - 1$ for every prime $p \mid n$. Example: $561 = 3 \cdot 11 \cdot 17$ with $2, 10, 16 \mid 560$; $252601 = 41 \cdot 61 \cdot 101$ with $40, 60, 100 \mid 252600$. Below $10^5$ there are 16 Carmichael numbers (561, 1105, 1729, 2465, 2821, 6601, 8911, 10585, 15841, 29341, 41041, 46657, 52633, 62745, 63973, 75361), and there are infinitely many (Alford, Granville and Pomerance, 1994).
+
+**Pitfall:** a Carmichael number is caught by the Fermat test only through a base sharing a factor with it, which random bases almost never hit. Do not use the Fermat test as an exact test.
+
+### Random Bases And The Error Bound
+
+For an odd composite $n > 9$, at most $\varphi(n)/4$ of the bases in $[1, n - 1]$ are strong liars (Monier and Rabin, 1980). So $k$ independent random bases call a composite "prime" with probability at most $4^{-k}$; 20 rounds give at most $10^{-12}$. The bound is attained: $1891 = 31 \cdot 61$ has exactly $450$ strong liars among its $1800$ coprime bases. Usually there are far fewer: $561$ has $10$ strong liars against $320$ Fermat liars, $252601$ has $18750$ against $240000$. *Sketch:* the strong liars lie in a subgroup of the units modulo $n$ (via the Chinese remainder theorem, [Chinese Remainder](../chinese-remainder/)) whose index is at least 4 for every odd composite above 9. Time $O(k \log n)$, $O(1)$ memory; this is the test for numbers beyond $2^{64}$ (with big integers).
+
+**Pitfall:** draw bases in $[2, n - 2]$ from a real generator (`mt19937_64` seeded from the clock); bases $1$ and $n - 1$ always pass and teach nothing.
+
+### 32-Bit Inputs: {2, 7, 61}
+
+For $n < 4759123141$ (above $2^{32}$) the three bases $2, 7, 61$ are exact (Jaeschke, 1993); $4759123141 = 48781 \cdot 97561$ is the first composite that fools all three. With 64-bit `pow_mod` the products are below $2^{64}$, so no `__int128` is needed: a quarter of the work of the twelve-base version. Same $O(\log n)$ time per base, $O(1)$ memory.
+
+**Pitfall:** the set is exact only below 4759123141, not for all 64-bit numbers; keep the `n == a` check (here $n = 7$ or $61$).
+
+### Seven Bases For 64 Bits
+
+Jim Sinclair found the base set $\{2, 325, 9375, 28178, 450775, 9780504, 1795265022\}$, exact for every $n < 2^{64}$ (a computer search, dated 2011 on the deterministic Miller–Rabin records page miller-rabin.appspot.com; this page re-checked it only against a sieve below $3 \cdot 10^6$ and on known strong pseudoprimes to many bases, such as $3825123056546413051$): seven `pow_mod` calls instead of twelve for primes.
+
+**Pitfall:** these bases can be larger than $n$ or divisible by it. Reduce $a \bmod n$ first, and treat $a \equiv 0$ as "pass" (skip the base); otherwise small primes such as $5$ ($325 \equiv 0$) are rejected.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| a few numbers up to about $10^{12}$, or the smallest factor is wanted | [trial division](#trial-division) |
+| any 64-bit $n$, many queries | the template: twelve prime bases (the motivating problem) |
+| $n < 2^{32}$ (or below 4759123141), speed matters | bases $\{2, 7, 61\}$ with 64-bit products ([32-bit inputs](#32-bit-inputs-2-7-61)) |
+| 64-bit, heavy use | seven bases ([Sinclair](#seven-bases-for-64-bits)) and Montgomery products ([below](#special-cases-and-optimisations)) |
+| big integers beyond $2^{64}$ | $k$ random bases, error $\le 4^{-k}$ ([random bases](#random-bases-and-the-error-bound)) |
+
+## Special Cases And Optimisations
+
+- **Faster products.** The 128-bit `%` is the bottleneck. Montgomery multiplication keeps numbers in the form $aR \bmod n$ ($R = 2^{64}$) and replaces the division by two multiplications and a shift; on the machine above a Montgomery version of `is_prime` took 2.7 µs per prime near $10^{18}$ instead of 10.8 µs. Worth it only when the test runs millions of times (Pollard-Rho, many queries); see the plan for [Modular Arithmetic](../modular-arithmetic/).
+- **No `__int128`** (MSVC): multiply by doubling and adding with the overflow checks of the template test (`slow_mul`, about 64 steps per product), or use the `long double` trick $a b - \lfloor ab/m \rfloor m$ with care.
+- **Pre-filter by small primes.** Checking divisibility by the odd primes up to 37 first removes about 70 % of random odd numbers (76 % with the primes up to 100) with a few divisions; the template does not need it but it speeds up random inputs.
+- **Next prime after $N$.** Primes near $N$ are about $\ln N \approx 41$ apart at $10^{18}$; test $N + 1, N + 2, \dots$ (odd only). The composites cost under 1 µs each.
+- **Perfect powers and squares** are composite and are caught like any composite (the kit includes $1009^2$ and $2^{59}$); a separate square check is not needed.
+- **Large random primes for hashing.** Draw a random odd number near the target size and test it; the 61-bit Mersenne prime $2^{61} - 1$ used in [String Hashing](../../strings/hashing/) passes the template.
+
+## Connections And History
+
+- **Modular arithmetic.** The test is one `pow_mod` per base plus squarings; Fermat's little theorem and the 128-bit product come from [Modular Arithmetic](../modular-arithmetic/).
+- **Sieve and factorization.** For all numbers up to $10^7$ a sieve wins; a smallest-prime-factor sieve also factors ([Number Theory Basics](../number-theory-basics/)). For the factors of a 64-bit number, [Pollard-Rho](../pollard-rho/) splits $n$ recursively and calls Miller–Rabin as its gate.
+- **Factors from a failed test.** A nontrivial square root of 1 splits $n$: in the worked example $\gcd(67772 - 1, 252601) = 6161 = 61 \cdot 101$ and $\gcd(67772 + 1, 252601) = 41$ ([GCD / LCM](../gcd-lcm/)). Most witnesses do not produce such a root, which is why factoring needs Pollard-Rho.
+- **Chinese remainder theorem.** Modulo $n = pq$ there are four square roots of 1 ($\pm 1$ in each factor), which is the structure behind Claim 1 failing for composites and behind the $1/4$ bound ([Chinese Remainder](../chinese-remainder/)).
+- **Randomized algorithms.** Miller–Rabin with random bases is the classic Monte Carlo algorithm with one-sided error: "composite" is always right ([Randomized Algorithms](../../advanced/randomized-algorithms/), [Probability](../probability/)).
+- **BPSW and AKS.** The Baillie–PSW test (a strong test to base 2 plus a strong Lucas test) has no known counterexample at any size and is proven correct below $2^{64}$; libraries use it for big numbers. AKS (Agrawal, Kayal, Saxena, 2002, "PRIMES is in P") is deterministic polynomial time for all $n$, but far too slow in practice.
+- **History.** Fermat stated his little theorem in 1640; Korselt gave his criterion in 1899 and Carmichael published 561 in 1910 (Šimerka had already listed it in 1885). Miller (1976) gave a deterministic test assuming the extended Riemann hypothesis; Rabin (1980) made it a randomized test with the $1/4$ bound, also proved by Monier (1980). Pomerance, Selfridge and Wagstaff (1980) and Jaeschke (1993) computed the first strong pseudoprimes to several bases; Sorenson and Webster (2015, *Mathematics of Computation* 2017) extended the table to the first 12 and 13 primes.
+
+## Check Yourself
+
+1. Run the strong test on $n = 91 = 7 \cdot 13$ with base $a = 10$.
+
+<Hint title="Answer">
+$90 = 45 \cdot 2^1$: $d = 45$, $s = 1$. $10^{45} \bmod 91 = 90 = n - 1$ ($10^3 = 1000 \equiv -1 \pmod{91}$, and $45 = 3 \cdot 15$ is an odd multiple of 3), so base 10 is a strong liar for 91: one base is not enough.
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+bool is_composite_witness(u64 n, u64 a, u64 d, int s) {
+    u64 x = pow_mod(a, d, n);
+    if (x == 1) return false;
+    for (int r = 1; r < s; ++r) {
+        x = mul_mod(x, x, n);
+        if (x == n - 1) return false;
+    }
+    return true;
+}
+```
+
+<Hint title="Answer">
+The case $x_0 = n - 1$ is missing: a prime with $a^d \equiv -1$ is called composite. Test: $n = 5$, $a = 2$: $d = 1$, $s = 2$, $x_0 = 2$, $x_1 = 4 = n - 1$, passes; but $n = 7$, $a = 3$: $d = 3$, $s = 1$, $x_0 = 27 \bmod 7 = 6 = n - 1$, the loop does not run, and the function says "witness": 7 is called composite.
+</Hint>
+
+3. A teammate changes the loop to `for (int r = 1; r <= s; ++r)`. Is the test still correct?
+
+<Hint title="Answer">
+For primes yes (nothing new can fail). For composites it may accept $x_s = a^{n-1} \equiv -1$, which no prime produces; such a base would wrongly pass. The condition of [Claim 2](#claim-2-the-template-computes-the-strong-test) is $r < s$; keep it.
+</Hint>
+
+4. Why does the template not need `__int128` when $n < 2^{32}$, and which base set would you use there?
+
+<Hint title="Answer">
+Residues are below $2^{32}$, so products are below $2^{64}$. Use $\{2, 7, 61\}$, exact below 4759123141 ([32-bit inputs](#32-bit-inputs-2-7-61)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Miller–Rabin" or name the better tool.
+
+   - (a) $10^5$ queries "is $N$ prime?", $N \le 10^{18}$.
+   - (b) Count the primes up to $10^7$.
+   - (c) Print the prime factors of one $N \le 10^{18}$.
+   - (d) Is one $N \le 10^9$ prime?
+   - (e) Find the smallest prime above $N = 10^{18}$.
+
+<Hint title="Answer">
+(a) Miller–Rabin (the motivating problem). (b) a trap: a sieve ([Number Theory Basics](../number-theory-basics/)). (c) a trap: [Pollard-Rho](../pollard-rho/) (with Miller–Rabin inside). (d) either; trial division is about $10^4$ rounds and simpler. (e) Miller–Rabin on $N + 1, N + 3, \dots$, about 20 odd candidates on average ([special cases](#special-cases-and-optimisations)).
+</Hint>
+
+6. (Going Deeper) Why can a Carmichael number never be detected by the Fermat test with a base coprime to it, but always by the strong test with some base?
+
+<Hint title="Answer">
+By definition $a^{n-1} \equiv 1$ for every coprime $a$. The strong test fails for at least $3/4$ of the bases of every odd composite above 9 ([random bases](#random-bases-and-the-error-bound)); for $561$, 310 of the 320 coprime bases are witnesses.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Primality Test', url: 'https://judge.yosupo.jp/problem/primality_test', note: 'the motivating problem, solved in full above' },
+		{ judge: 'SPOJ', name: 'PON - Prime or Not', url: 'https://www.spoj.com/problems/PON/', note: 'the template as is: t ≤ 500 numbers, 2 ≤ N ≤ 2^63 − 1 (listed in the VNOI Wiki primality article)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '735D - Taxes', url: 'https://codeforces.com/problemset/problem/735/D', rating: 1600, note: 'answer 1, 2 or 3 by Goldbach: is n prime, is n even, is n − 2 prime (The Template; trial division also fits n ≤ 2·10^9)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: 'Factorize', url: 'https://judge.yosupo.jp/problem/factorize', note: 'Q ≤ 100 numbers up to 1e18: Miller–Rabin as the gate of Pollard-Rho (Connections And History)' },
+	]}
+/>
+
+For *Taxes*:
+
+<Hint n={1}>
+A prime pays 1. Which numbers can be written as a sum of two primes?
+</Hint>
+
+<Hint n={2}>
+Even $n \ge 4$: two primes (Goldbach, checked far beyond $2 \cdot 10^9$). Odd $n$: two primes only as $2 + (n - 2)$, so 2 if $n - 2$ is prime, else 3 ($3 + $ an even number).
+</Hint>
+
+For *Factorize*:
+
+<Hint n={1}>
+If `is_prime(n)` is false, you need one nontrivial factor $f$; then recurse on $f$ and $n / f$.
+</Hint>
+
+<Hint n={2}>
+Pollard-Rho finds a factor in about $n^{1/4}$ steps ([Pollard-Rho](../pollard-rho/)); remove small primes by trial division first and sort the result.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Primality testing: contest checklist">
+
+**Key takeaways:**
+
+- Fermat's test is fooled by Carmichael numbers; the strong test watches the square roots of 1 ([fix](#the-fix-watch-the-square-roots), [Claim 1](#claim-1-a-prime-passes-for-every-base)).
+- "Composite" is always certain; "prime" depends on the bases.
+- Bases $2, 3, \dots, 37$ are exact for every 64-bit $n$; $\{2, 7, 61\}$ below 4759123141 ([Claim 3](#claim-3-twelve-bases-are-exact-below-264)).
+- $O(\log n)$ per base, $O(1)$ memory; about 11 µs per 64-bit prime.
+
+**Recognition cues:** "is $N$ prime" with $N$ up to $10^{18}$; many such $N$; a primality gate inside factoring or hashing.
+
+**Core to know by heart:**
+
+```cpp
+u64 x = pow_mod(a, d, n);
+if (x == 1 || x == n - 1) return false;
+for (int r = 1; r < s; ++r) {
+    x = mul_mod(x, x, n);
+    if (x == n - 1) return false;
+}
+return true;
+```
+
+**Before submitting:**
+
+- `__int128` in `mul_mod` ([mistake 1](#common-mistakes));
+- all twelve bases, or a set proven for your range ([mistake 2](#common-mistakes));
+- the whole chain, not only $a^{n-1}$ ([mistake 3](#common-mistakes));
+- $n < 2$, even $n$, $n$ equal to a base ([mistake 4](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $10^5$ primes near $10^{18}$ ↔ 1.27 s; one $N \le 10^{12}$ ↔ trial division, 0.2 ms.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) "Is $10^{18} + 3$ prime?" Students estimate trial division: $10^9$ divisions.
+2. (10 min) Fermat's test on the board: $2^{10} \bmod 11$, $4^{14} \bmod 15$; then 561 fools every coprime base.
+3. (10 min) Square roots of 1 modulo a prime; the chain and Claim 1; the overview figure of 252601.
+4. (10 min) The visualizer on 252601, 561 and 2047: students predict the witness before stepping.
+5. (10 min) The template; the 64-bit product bug with $m = 10^{18} + 3$; inject mistake 2 and watch edge case 3 fail.
+
+**Homework:** Primality Test, PON.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The table of strong pseudoprimes; the counterexample 3215031751.
+7. (15 min) Random bases and the $1/4$ bound; count liars of 1891 with a small program.
+8. (10 min) Korselt's criterion; find the Carmichael numbers below $10^4$.
+9. (10 min) The factor hidden in a nontrivial square root (gcd); pointer to Pollard-Rho.
+
+**Homework:** Taxes, Factorize (after reading Pollard-Rho).
+
+**Board example:** $252601$: $d = 31575$, $s = 3$; base 2: $227846, 252600$ (pass); base 3: $155732, 233814, 67772$ (witness).
+
+**Questions to ask:** "Why is 'composite' always right?" "What does a square root of 1 that is not $\pm 1$ tell you about $n$?" "Why is the last element $a^{n-1}$ never computed?"
+
+**Typical mistakes:** Common Mistakes 1 (64-bit product, most frequent), 3 (Fermat only), 2 (too few bases), 4 (small cases), 5 (trial-division overflow).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Primality tests](https://cp-algorithms.com/algebra/primality_tests.html) (trial division, Fermat, Miller–Rabin, deterministic bases for 64 bits).
+- [VNOI Wiki: Kiểm tra số nguyên tố](https://wiki.vnoi.info/algo/algebra/primality_check) (the same twelve bases; Fermat pseudoprime 15 to base 4; SPOJ PON).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, §31.8 (primality testing, the Miller–Rabin error bound).
+- [OEIS A014233](https://oeis.org/A014233): smallest odd composite that is a strong pseudoprime to the first $k$ prime bases; J. Sorenson, J. Webster, *Strong pseudoprimes to twelve prime bases*, Math. Comp. 86 (2017).
+- [Library Checker: Primality Test](https://judge.yosupo.jp/problem/primality_test) (statement and limits from the problem repository).
+
+**Repo anchors:**
+
+- Template: [miller-rabin.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/miller-rabin.cpp) and its test `miller-rabin.test.cpp`
+- [Primality Test note](../../../practice/ladders/math/primality-testing/primalitytest/), [Primality Testing ladder](../../../practice/ladders/math/primality-testing/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Pollard-Rho](../pollard-rho/) to factor 64-bit numbers, and [Chinese Remainder](../chinese-remainder/) for the structure behind square roots modulo composites.

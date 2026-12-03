@@ -1,393 +1,698 @@
 ---
 title: "Probability"
-description: "Probability and expected value in contests: model a random process as a finite state space and compute distributions or expectations with linearity and small-state DP."
+description: "Probability and expected value in contests: model the random process in the statement as a distribution over a finite set of states, push the probability mass with a DP, use linearity of expectation, and print the answer either with fixed precision or as P · Q^-1 modulo a prime."
 level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/combinatorics/counting-basics
   - topics/dp/foundations
+  - topics/math/modular-arithmetic
 related:
   - topics/foundations/cpp-language
   - topics/advanced/randomized-algorithms
   - topics/math/linear-recurrence
+  - topics/math/gaussian-elimination
   - topics/dp/digit-dp
+templates:
+  - templates/math/probability-distribution-dp.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType math). Nothing removed: the lane description (deterministic counting / randomized algorithms vs a random process in the statement) is the intro and Do not use when; the statement cues and anti-cues are Use when / Do not use when; the notation (state set, dp_t[x], E[f(X)], 'one random process -> one deterministic table') is in From Brute Force; Monte Carlo and why it fails is the brute force (now with the 1/sqrt(T) error); the four invariants (mass conserved, weighted mass per transition, expectation as weighted sum, linearity) are Why It Works; the Dice / Candy Lottery / Moving Robots examples are the motivating problem and two variants; 'not Randomized Algorithms' is Do not use when + Connections; Routes A-D are the Variant Chooser; complexity O(n M k) time / O(M) memory with the tradeoff is How Far It Scales and Connections; the starter-fit list (no continuous distributions, absorbing chains, Bayes-heavy derivations, transforms) is now covered by variants (absorbing processes, conditioning, matrix power) and Do not use when; the five pitfalls are mistakes 1-6 and the precision section; repo routes and the Stat 110 / MIT 18.600 / CSES references are kept. Correctness: no false claim; added the long double = double caveat (MSVC, ARM), underflow of 6^-1000 in double, the rounding-half-to-even remark, and when a modular answer is required. Template rewritten as a function template over T = long double or Mint (same API), with templates/math/probability-distribution-dp.test.cpp (long double and Mint vs exact integer counts). Figure plan: overview yes (4 x 4 outcome grid), step figures 5 (dp-table engine), visualizer yes (DiceDistViz: k faces, n throws, range), counterexample figure yes (drawing without replacement). Kit: diceprobability brute (enumerate 6^n, n <= 8) + gen (8 edge cases, max n = 100 in 3 shapes) + check (tolerance 1.5e-6, format check on max) + sample test; injected bug (sum a..b-1) caught by edge case 1. Candy Lottery, Moving Robots, Inversion Probability are explained as variants and listed in the ladder without repo solutions (no kit). VNOJ: none, the VNOI Wiki probability article (translated TopCoder tutorial) lists no VNOJ problem. Index convention pass 2026-12-02: every table is indexed by the value itself (dist[s] = probability that the sum is s, s = 0..6n), as in DP Foundations; stated in Assumes and the Template line. Open questions: add repo solutions + kits for Candy Lottery and Moving Robots?"
 ---
 
-This lane is for the moment when a math problem stops being:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import DiceDistViz from '~/components/viz/probability/DiceDistViz.svelte';
+import { legend, messages } from '~/components/viz/probability/dice';
+import { overview, workedSteps, stepIndex, noReplacement, scaling } from '~/components/viz/probability/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- deterministic counting
-- one direct modular/combinatorial identity
-- randomized algorithm design
+export const ov = overview('en');
+export const steps = workedSteps('en');
+export const ix = stepIndex();
+export const ce = noReplacement('en');
+export const sc = scaling();
 
-and becomes:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- a **random process** given directly in the statement
-- with a finite discrete state space or finite support
-- where the right object is a probability distribution or an expectation
-
-In contest terms, the key shift is:
-
-- stop simulating one sample path
-- track the whole distribution or one expectation recurrence
-- use linearity, total probability, and small-state DP to aggregate exactly
-
-This is the exact lane for the repo's first `probability` route.
+Some statements describe a **random process** (throw dice, pick uniformly, move at random) and ask for an exact probability or
+expected value. Do not simulate it. Track the whole **distribution**: for every state, the probability of being there. One
+random process becomes one deterministic table, filled by the law of total probability; expectations are weighted sums of it,
+or shortcuts through linearity of expectation.
 
 ## At A Glance
 
-- **Use when:** the statement itself defines a random experiment and asks for one exact probability or expected value
-- **Core worldview:** treat the process as a distribution over states, not a random simulation
-- **Main tools:** PMFs, expectation, linearity of expectation, total probability, finite-state DP
-- **Typical complexity:** `O(steps * states * transitions)` or one direct summation over a derived PMF
-- **Main trap:** confusing "randomness inside the statement" with [Randomized Algorithms](../../advanced/randomized-algorithms/)
+- **Use when:** the statement itself defines a random experiment over a finite (or bounded) set of states and asks for one exact number. Statement phrases: "what is the probability that …", "the expected number / value of … after …", "each step chooses uniformly at random from …", "the sum of the results of `n` throws / trials", "print the answer rounded to six decimal places", "print the expected value as $P \cdot Q^{-1}$ modulo 998244353".
+- **Do not use when:**
+  - the **algorithm** flips coins (hashing with random bases, randomized pivots, Miller–Rabin): that is [Randomized Algorithms](../../advanced/randomized-algorithms/), a proof about failure probability or running time;
+  - the story only sounds random and the task is a deterministic count or optimisation: [DP Foundations](../../dp/foundations/), [Counting Basics](../../combinatorics/counting-basics/);
+  - one invariant or parity argument settles the answer without any probability;
+  - the state is continuous (a uniform real in $[0, 1]$, geometric probability): an integral, not a finite-state DP;
+  - the number of steps is huge ($10^{18}$) with a small state set: the same transition, but raised to a power ([Linear Recurrence](../linear-recurrence/)).
+- **Key idea:** if $p_t(x)$ is the probability of state `x` after `t` steps, then $p_{t+1}(y) = \sum_x p_t(x) \cdot P(x \to y)$ (total probability). Push each cell's mass to its successors, layer by layer; an expectation is $\sum_x f(x)\,p(x)$, and $\mathbb{E}[X + Y] = \mathbb{E}[X] + \mathbb{E}[Y]$ always.
+- **Complexity:** `O(steps · states · outcomes)` time and `O(states)` memory with two layers; for the motivating problem $178\,800$ inner steps and about 19 KB ([numbers](#how-far-it-scales)).
+- **Template:** [probability-distribution-dp.cpp](#the-template): `advance_distribution`, `repeated_distribution`, `probability_range`, `expectation_value` for `T = long double` or `T = Mint` (modulo 998244353), stress-tested. Every table is indexed by the value itself: `dist[s]` is the probability that the state equals `s`, $s = 0..\text{max}$.
+- **Main trap:** simulating instead of computing, losing probability mass (forgetting the $1/k$ or the reachable range), and printing a double the wrong way ([Common Mistakes](#common-mistakes) 1–6).
+- **After this page you can:**
+  1. turn a random process into a distribution DP and prove it with the law of total probability;
+  2. compute an expected value as a weighted sum, and prove linearity of expectation;
+  3. code and stress-test the motivating problem, with a tolerance checker;
+  4. decide between floating point and an answer modulo a prime, and print either correctly;
+  5. (Going Deeper) use indicators, tail sums, expected-steps recurrences and conditioning.
 
-Strong contest signals:
+## Before You Start
 
-- "what is the probability that ..."
-- "what is the expected number/value after ..."
-- "each step chooses uniformly at random from a small move set"
-- "sum of outcomes after `n` trials"
-- "compute the answer exactly, not by simulation"
+- **Counting outcomes** ([Counting Basics](../../combinatorics/counting-basics/)): with `k` equally likely outcomes per throw, `n` independent throws give $k^n$ equally likely sequences; a probability is "good sequences / all sequences".
+- **DP over values** ([DP Foundations](../../dp/foundations/)): a table `dp[0..x]` indexed by the value itself, filled in an order where every read cell is final.
+- **Modular inverse** ([Modular Arithmetic](../modular-arithmetic/)): for a prime `p` and $p \nmid q$, $q^{-1} = q^{p-2} \bmod p$.
+- **Floating point in C++** ([C++ For Contests](../../foundations/cpp-language/)): `double` has 53 significant bits; `cout << fixed << setprecision(6)` prints six digits after the point.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the algorithm itself uses randomization for speed or correctness -> [Randomized Algorithms](../../advanced/randomized-algorithms/)
-- the task is really deterministic DP or greedy dressed up as a story
-- the state space is continuous or measure-theoretic, not a contest finite-state model
-- the probability can be avoided entirely by one simple invariant or parity argument
+1. Two fair six-sided dice: what is the probability that the sum is 7?
+2. What does `cout << 1 / 6;` print, and what does `cout << 1.0 / 6;` print?
+3. What is $2^{-1} \bmod 7$?
 
-The repo's exact first route for this family is:
+<Hint title="Answers">
+1. $6/36 = 1/6$: the pairs $(1,6), (2,5), \dots, (6,1)$ ([Counting Basics](../../combinatorics/counting-basics/)).
+2. `0` (integer division), then `0.166667` (six significant digits by default) ([C++ For Contests](../../foundations/cpp-language/)).
+3. $4$, because $2 \cdot 4 = 8 \equiv 1$ ([Modular Arithmetic](../modular-arithmetic/)).
+</Hint>
 
-- starter -> [probability-distribution-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/probability-distribution-dp.cpp)
-- flagship note -> [Dice Probability](../../../practice/ladders/math/probability/diceprobability/)
-- compare point -> [Randomized Algorithms](../../advanced/randomized-algorithms/)
+**Key terms**
 
-## Prerequisites
+- **sample space:** the set of all outcomes of the experiment; here finite, often with equally likely outcomes.
+- **random variable** `X`: a number attached to each outcome (the sum of the dice, the number of steps).
+- **distribution** (probability mass function, PMF): $p(x) = P(X = x)$ for every value `x`; the values sum to 1.
+- **independent:** $P(A \cap B) = P(A)\,P(B)$; independent throws do not influence each other.
+- **expected value** $\mathbb{E}[X] = \sum_x x \cdot p(x)$: the probability-weighted average.
+- **linearity of expectation:** $\mathbb{E}[X + Y] = \mathbb{E}[X] + \mathbb{E}[Y]$, with or without independence.
+- **indicator variable** $[A]$: `1` if the event happens, else `0`; $\mathbb{E}[\,[A]\,] = P(A)$.
 
-- [Counting Basics](../../combinatorics/counting-basics/) for sample-space counting and small discrete distributions
-- [Dynamic Programming Foundations](../../dp/foundations/) for state transitions and table reuse
-- [C++ Language For Contests](../../foundations/cpp-language/) for floating-point formatting and careful accumulation
+## Motivating Problem: Dice Probability
 
-Helpful neighboring topics:
+> You throw a fair six-sided die `n` times. What is the probability that the sum of the results is between `a` and `b`
+> (inclusive)? Print it rounded to six decimal places (rounding half to even).
+> Limits: $1 \le n \le 100$, $1 \le a \le b \le 6n$.
 
-- [Randomized Algorithms](../../advanced/randomized-algorithms/): use this when the **algorithm** is random rather than the statement's process
-- [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/): a compare point when repeated transitions become deterministic linear algebra
-- [Digit DP](../../dp/digit-dp/): another finite-state DP lane, but deterministic rather than probabilistic
+This is CSES [Dice Probability](https://cses.fi/problemset/task/1725). **Input:** `n a b`. **Output:** one number with six decimals.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `2 9 10` | `0.194444` |
 
-Let a random process have finite state set:
+By hand: of the 36 equally likely pairs, the sum 9 comes from $(3,6), (4,5), (5,4), (6,3)$ and the sum 10 from $(4,6), (5,5), (6,4)$: $7/36 = 0.19444\ldots$
 
-$$
-S = \{0, 1, \dots, M\}
-$$
+## From Brute Force To The Idea
 
-and let:
+### Notation
 
-$$
-dp_t[x] = \Pr(\text{state } x \text{ after } t \text{ steps})
-$$
-
-Then every exact probability question is really:
-
-- build the relevant distribution
-- sum the mass of the requested outcomes
-
-and every expectation question is really:
-
-$$
-\mathbb{E}[f(X)] = \sum_x f(x)\Pr(X=x)
-$$
-
-or an equivalent recurrence from total expectation.
-
-The mental rewrite is:
-
-```text
-one random process  ->  one deterministic table over probability mass
-```
-
-## From Brute Force To The Right Idea
+The state after `t` throws is the sum $s \in \{0, 1, \dots, 6t\}$. Write $p_t(s)$ for the probability that the sum after `t` throws is `s`; in code it is `dist[s]` (the table is indexed by the sum itself). One throw adds a face $d$ with probability $q(d)$: $q(d) = 1/6$ for $d = 1..6$ and $q(0) = 0$.
 
 ### Brute Force
 
-The tempting route is simulation:
+Two brute forces, both too slow:
 
-- sample random trials
-- approximate the answer by Monte Carlo
+- **Enumerate** all $6^n$ equally likely sequences and count those with $a \le \text{sum} \le b$. Exact, but $6^{100} \approx 6.5 \cdot 10^{77}$ sequences.
+- **Simulate** (Monte Carlo): throw `n` random dice $T$ times and report the fraction of hits. Its error is about $\sqrt{p(1-p)/T} \le 0.5/\sqrt{T}$: with $T = 10^6$ trials, about $5 \cdot 10^{-4}$, a hundred times too large for six decimals. Randomness in the **solver** is the wrong tool for randomness in the **statement**.
 
-That is almost never allowed in standard contest math tasks because:
+### The Idea
 
-- the answer must be exact or numerically stable to tight precision
-- randomness in the solver is unnecessary
-
-### Structural Observation
-
-If the state space is small enough, then after each step:
-
-- every probability mass fragment moves deterministically to successor states
-
-So instead of simulating one run, we propagate the full PMF.
-
-For repeated independent trials, this often looks like:
-
-- one convolution-like DP over sums
-
-For expectations, it often looks like:
-
-- linearity of expectation
-- or one recurrence from conditional expectation
-
-### Why Distribution DP Works
-
-Suppose at step `t` the process is at state `x` with probability `dp_t[x]`.
-
-If one move takes `x` to `y` with transition probability `p(x -> y)`, then:
+Many sequences share the same sum, and the future only depends on the sum. So merge them: keep one number per sum, the total probability of all sequences that reach it. One throw sends the mass at `s` to $s + 1, \dots, s + 6$, a sixth to each:
 
 $$
-dp_{t+1}[y] += dp_t[x] \cdot p(x \to y)
+p_{t+1}(s + d) \mathrel{+}= p_t(s) \cdot q(d).
 $$
 
-That is the law of total probability in DP form.
+<DpTableFigure state={ov.state} legend={ov.legend} lang="en" caption="A four-sided die thrown twice: 16 equally likely outcomes (row = first throw, column = second). The 7 outcomes with sum 5 or 6 are green, so P(5 ≤ sum ≤ 6) = 7/16. The DP keeps one cell per sum (one anti-diagonal of this grid) instead of one per outcome." />
 
-So one random process becomes one deterministic weighted transition table.
+What to notice: all outcomes with the same sum lie on one anti-diagonal; the DP never looks at a single outcome again, only at the 7 sums $2..8$ and their total probabilities $1/16, 2/16, \dots$. The same merge works for any number of throws, where the grid would have $4^n$ cells.
 
-## Core Invariant And Why It Works
+This is the general pattern of the page: **one random process becomes one deterministic table over probability mass.** An exact probability is a sum of cells; an expected value is $\mathbb{E}[f(X)] = \sum_x f(x)\,p(x)$.
 
-### 1. Probability Mass Is Conserved
+### How Far It Scales
 
-At every step:
+For `n` throws the solution loops over $6t + 1$ sums of layer `t` and 6 faces: $\sum_{t=0}^{n-1} 6(6t + 1) = 18n(n-1) + 6n$ inner steps. Two layers of at most $6n + 1$ `long double` values of 16 bytes (GCC on x86-64) are the only memory.
+
+<table>
+	<thead>
+		<tr><th><code>n</code></th><th>steps</th><th>memory</th><th>1 s?</th></tr>
+	</thead>
+	<tbody>
+		{sc.rows.map((r) => (
+			<tr><td>{r.n.toLocaleString('en-US')}</td><td>{r.ops.toLocaleString('en-US')}</td><td>{r.bytes < 1e6 ? `${(r.bytes / 1e3).toFixed(1)} KB` : `${(r.bytes / 1e6).toFixed(1)} MB`}</td><td>{r.ops < 3e8 ? 'yes' : 'no'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+At the real limit $n = 100$: $178\,800$ inner steps and $2 \cdot 9\,616 = 19\,232$ bytes, against $6.5 \cdot 10^{77}$ sequences for the enumeration. Memory is never the problem (256 MB holds the two layers up to $n \approx 1.3 \cdot 10^6$); time grows as $n^2$, so beyond a few thousand throws you need the ideas of [Special Cases](#special-cases-and-optimisations) (FFT; a normal approximation is not exact enough).
+
+## Worked Example, Step By Step
+
+A fair **four-sided** die (faces 1..4) thrown twice; we want $P(5 \le \text{sum} \le 6)$ and $\mathbb{E}[\text{sum}]$. Row `i` of the table is `dist` after `i` throws, column `s` is the sum; every value is shown over $4^i$. Faded cells are sums that row cannot reach. Every figure is one step of the [visualizer](#guided-exercise), running `repeated_distribution(2, die)` from the template.
+
+### Step 1: Push The Start
+
+<DpTableFigure steps={steps} at={ix.push0} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: before any throw all mass (1) sits at sum 0. The loop over `d` sends $1 \cdot \tfrac14$ to each of the sums 1..4 of row 1 (purple).
+
+### Step 2: Row 1 Is Final
+
+<DpTableFigure steps={steps} at={ix.layer1} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: row 1 is the distribution of one throw, $\tfrac14$ on each of 1..4 and 0 at sum 0. Its values add up to 1: no mass was lost.
+
+### Step 3: Push From Sum 2
+
+<DpTableFigure steps={steps} at={ix.push12} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: the cell `cur[0] = 0` was skipped (no mass). The sum 1 already added $\tfrac1{16}$ to sums 2..5; now sum 2 adds $\tfrac1{16}$ to sums 3..6, so sum 3 holds $\tfrac2{16}$ (two ways: $1+2$, $2+1$).
+
+### Step 4: Row 2 Is Final
+
+<DpTableFigure steps={steps} at={ix.layer2} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: the counts $1, 2, 3, 4, 3, 2, 1$ over 16 are exactly the anti-diagonals of the [overview figure](#the-idea): each cell counts the sequences with that sum. The total is again 1.
+
+### Step 5: Read The Answer
+
+<DpTableFigure steps={steps} at={ix.range} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: `probability_range` adds the cells 5 and 6 of the last row: $\tfrac4{16} + \tfrac3{16} = \tfrac7{16} = 0.4375$, the same as the 7 green outcomes of the overview. The last step of the visualizer computes $\mathbb{E}[\text{sum}] = \sum_s s \cdot p(s) = 80/16 = 5$, which is $2 \cdot 2.5$: two throws, each with mean $2.5$.
+
+## Guided Exercise
+
+The visualizer opens on `4 2 5 6` (faces, throws, range). Each step highlights the template line that runs.
+
+1. Step through the example. Before each push, say which cells of the next row will grow and by how much.
+2. Enter `6 2 9 10`, the CSES sample. Predict the four cells that make up the answer before the last step.
+3. Enter `2 3 0 3` (a coin with faces 1 and 2, three throws). Predict row 3 and the answer.
+4. Enter `3 3 9 9`. How many sequences give the sum 9, and what is $\mathbb{E}[\text{sum}]$?
+
+<DiceDistViz client:visible lang="en" />
+
+<Hint title="Check 1">
+The push from sum `s` of row `i` adds $p \cdot \tfrac14$ to the four cells $s+1..s+4$ of row $i + 1$. Sum 0 of row 1 is skipped because its mass is 0.
+</Hint>
+
+<Hint title="Check 2">
+Row 2 over 36: sum 9 has 4 sequences, sum 10 has 3. Answer $\tfrac4{36} + \tfrac3{36} = \tfrac7{36} \approx 0.194444$.
+</Hint>
+
+<Hint title="Check 3">
+Row 3 over 8: sums 3, 4, 5, 6 have $1, 3, 3, 1$ sequences (binomial coefficients). $P(0 \le \text{sum} \le 3) = \tfrac18$: only $1+1+1$.
+</Hint>
+
+<Hint title="Check 4">
+Only $3+3+3$: one of 27 sequences, $P = \tfrac1{27} \approx 0.037037$. $\mathbb{E}[\text{sum}] = 3 \cdot 2 = 6$.
+</Hint>
+
+## Why It Works
+
+### Total Probability Makes One Layer From The Previous One
+
+Fix `t`. The events "the sum after `t` throws is `s`", for $s = 0..6t$, are disjoint and cover every outcome. The next throw is independent of the past, so
 
 $$
-\sum_x dp_t[x] = 1
+\begin{aligned}
+P(\text{sum}_{t+1} = y) = \sum_{s} \; & P(\text{sum}_t = s) \\
+\cdot\; & P(\text{throw} = y - s).
+\end{aligned}
 $$
 
-if the process description is complete.
+This is the law of total probability; `advance_distribution` computes exactly the right-hand side, term by term, pushing from `s` instead of pulling into `y` (the same products, added in another order). By induction on `t`, starting from $p_0(0) = 1$, every layer is the true distribution.
 
-This is the main implementation sanity check.
+The proof used two facts, and both matter: **(1)** the next step depends only on the current state (the sum), not on how it was reached; **(2)** the step probabilities of each state add up to 1. The [counterexample](#counterexample-drawing-without-replacement) breaks (1).
 
-### 2. Each Transition Adds Weighted Mass
+### Mass Is Conserved
 
-If state `x` branches to several next states, each branch contributes:
+If $\sum_s p_t(s) = 1$ then $\sum_y p_{t+1}(y) = \sum_s p_t(s) \sum_d q(d) = 1 \cdot 1 = 1$. So every layer sums to 1: the cheapest sanity check of a probability DP (print the sum of the layer when debugging).
 
-$$
-dp_t[x] \cdot p(x \to y)
-$$
+### Expected Value Is A Weighted Sum, And It Is Linear
 
-to the target state.
+For a random variable `X` on a finite sample space $\Omega$, $\mathbb{E}[X] = \sum_{\omega} X(\omega) P(\omega) = \sum_x x \cdot P(X = x)$ (group the outcomes by the value of `X`). Hence `expectation_value` is correct once the distribution is.
 
-So every update is just:
-
-- current mass times branch probability
-
-### 3. Expectations Are Weighted Sums
-
-Once the final PMF is known, for any value function `f`:
+**Linearity.** For any two random variables on the same space,
 
 $$
-\mathbb{E}[f(X)] = \sum_x f(x)dp[x]
+\begin{aligned}
+\mathbb{E}[X + Y] &= \textstyle\sum_\omega (X(\omega) + Y(\omega)) P(\omega) \\
+&= \mathbb{E}[X] + \mathbb{E}[Y].
+\end{aligned}
 $$
 
-This is why many contest expectation tasks reduce to:
+No independence was used. With $X_i$ = the result of throw `i`, $\mathbb{E}[\text{sum}] = n \cdot 3.5$ for a six-sided die, without any table. Linearity is the shortest route in most expectation problems ([Linearity And Indicators](#linearity-of-expectation-and-indicators)).
 
-- build one PMF
-- or derive one direct probability formula
-- then take one weighted sum
+### Counterexample: Drawing Without Replacement
 
-### 4. Linearity Saves Work
+Draw two cards from $\{1, 2, 3\}$ **without** putting the first back. The second draw depends on *which* card was drawn first, not only on the sum, so fact (1) fails and the sum alone is not a valid state.
 
-For random variables `X_1, X_2, \dots, X_n`:
+<DpTableFigure state={ce.state} legend={ce.legend} lang="en" caption="Distribution of the sum of two cards drawn from {1, 2, 3}. Top: the truth (6 equally likely ordered pairs of different cards). Bottom: the DP with the state 'sum' and the step 'uniform on {1, 2, 3}', as if the card were put back." />
 
-$$
-\mathbb{E}[X_1 + \dots + X_n] = \mathbb{E}[X_1] + \dots + \mathbb{E}[X_n]
-$$
+What to notice: the DP claims $P(\text{sum} = 2) = \tfrac19$, but two different cards can never sum to 2; it is wrong at the sums 2, 3, 5 and 6. The fix is a richer state (here: the set of cards drawn, a bitmask), so that the next step depends only on the state again.
 
-even when full joint distributions are painful.
+## Implementation
 
-This is often the shortest route in harder probability tasks.
+### The Template
 
-## Worked Examples
+<CodeFromFile path="templates/math/probability-distribution-dp.cpp" mark="25-41,44-52,55-59,62-68,71-75" />
 
-### Example 1: Repeated Fair Die Sums
+- **Lines 25–41, `Mint`:** residues modulo the prime 998244353 with `+`, `*`, `pow` and the Fermat inverse; use it when the statement asks for $P \cdot Q^{-1} \bmod p$ ([Expected Value Modulo A Prime](#expected-value-modulo-a-prime)). Line 27 keeps values in $[0, p)$ also for negative input.
+- **Lines 44–52, `advance_distribution`:** one layer of [total probability](#total-probability-makes-one-layer-from-the-previous-one). `step[d]` is the probability that one step adds `d`; the new vector has room for the largest sum. Line 47 skips empty cells (no effect on the result, only on speed).
+- **Lines 55–59, `repeated_distribution`:** start from "sum 0 with probability 1" and advance `steps` times; only two layers are alive at a time.
+- **Lines 62–68, `probability_range`:** clamps `[l, r]` to the table, then adds the cells; an empty range gives 0.
+- **Lines 71–75, `expectation_value`:** $\sum_s s \cdot p(s)$. For a different value function write the same loop with `f(s)`.
 
-This repo's flagship note:
+`templates/math/probability-distribution-dp.test.cpp` compares both types with exact integer counts ($\text{count}/W^{n}$ for random integer weights), checks the worked example ($7/16$, mean 5), the clamped ranges, zero steps, and the residues $7 \cdot 36^{-1}$ and $7 \cdot 2^{-1} = 499122180$.
 
-- [Dice Probability](../../../practice/ladders/math/probability/diceprobability/)
+### Full Solution Of The Motivating Problem
 
-Let:
+<CodeFromFile path="solutions/math/probability/diceprobability.cpp" mark="18-24,26-28" />
 
-$$
-dp[i][s] = \Pr(\text{sum } s \text{ after } i \text{ throws})
-$$
+- **Lines 18–24:** the template's loop with the die written in: `dp[s] / 6` to each of $s + 1..s + 6$. After `n` throws `dp` has $6n + 1$ cells, so `b ≤ 6n` is always a valid index.
+- **Lines 26–28:** add $p(a) + \dots + p(b)$ and print with `fixed` and `setprecision(6)`. All terms are non-negative, so the rounding error stays near $10^{-16}$ relative, far below the $10^{-6}$ printed ([precision](#precision-double-long-double-or-a-residue)).
 
-Then:
+## Common Mistakes
 
-$$
-dp[i+1][s+f] += \frac{dp[i][s]}{6}
-$$
+**1. Simulating.** Random trials give an estimate with error about $0.5/\sqrt{T}$ ([brute force](#brute-force)), never six correct digits within the time limit.
 
-for each face `f in {1,2,3,4,5,6}`.
+```cpp
+for (int trial = 0; trial < 1000000; ++trial) { /* throw n dice, count hits */ }
+```
 
-The final answer is:
+Test: `2 9 10` prints values like `0.1946..` that change from run to run.
 
-$$
-\sum_{s=a}^{b} dp[n][s]
-$$
+**2. Forgetting the probability of the step.** Adding `dp[s]` instead of `dp[s] / 6` counts sequences, not probabilities, and the "probability" grows beyond 1.
 
-This is the cleanest exact first benchmark because:
+```cpp
+nxt[s + f] += dp[s];          // wrong: this is the number of sequences
+```
 
-- the sample space is explicit
-- the state is one bounded sum
-- the answer is directly one PMF range sum
+Test: `1 1 6` prints `6.000000`. Check: every layer must sum to 1.
 
-### Example 2: Expected Maximum
+**3. Integer division.** `dp[s] * (1 / 6)` multiplies by `0`; the answer is always `0.000000`.
 
-In:
+```cpp
+nxt[s + f] += dp[s] * (1 / 6);   // 1 / 6 == 0 in int
+```
 
-- [Candy Lottery](https://cses.fi/problemset/task/1727/)
+Test: the sample `2 9 10` prints `0.000000`. Write `dp[s] / 6` or `1.0L / 6`.
 
-the shortest route is not a DP table over all children.
+**4. A table too small or a range off by one.** The layer after `t` throws needs indices $0..6t$; summing $a..b-1$ or sizing `nxt` as `dp.size() + 5` loses the top cell.
 
-It is:
+```cpp
+for (int s = a; s < b; ++s) ans += dp[s];   // misses dp[b]
+```
 
-- compute the distribution of the maximum
-- then sum `value * probability`
+Test: `1 1 1` prints `0.000000` instead of `0.166667` (this is the bug the kit catches, [below](#generate-tests-and-compare)).
 
-So this is a good compare point for:
+**5. Printing without `fixed`.** Default output has six *significant* digits and switches to scientific notation for small numbers.
 
-- "expectation from a distribution formula" instead of one transition DP
+```cpp
+cout << ans << '\n';    // 5.95374e-07 for "8 8 8"
+```
 
-### Example 3: Many Independent Random Walkers
+Test: `8 8 8` must print `0.000001`. Use `cout << fixed << setprecision(6)` (or `printf("%.6f")`).
 
-In:
+**6. Treating every value as equally likely.** "The sum is between 2 and 12, so $P(\text{sum} = 7) = 1/11$" is wrong: the *outcomes* are equally likely, the sums are not ([overview](#the-idea)).
 
-- [Moving Robots](https://cses.fi/problemset/task/1726/)
+Test: two dice, $P(\text{sum} = 7) = 6/36$, not $1/11$.
 
-one robot's distribution is small enough to track exactly, and the whole answer uses independence plus complementary probabilities.
+## Generate Tests And Compare
 
-This is a stretch route after the flagship.
+A probability is easy to compute slowly by enumeration, so a stress test finds almost every bug. The general workflow (kit
+layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-### Example 4: Why This Is Not Randomized Algorithms
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Dice Probability (motivating) | enumerate all $6^n$ sequences ($n \le 8$) | 8 |
 
-In [Randomized Algorithms](../../advanced/randomized-algorithms/):
+The template has its own stress test ([above](#the-template)).
 
-- the algorithm flips coins
-- the proof is about failure probability or expected runtime
+<CodeFromFile path="solutions/math/probability/diceprobability.gen.cpp" mark="7-15" />
 
-Here:
+The marked lines are the edge list: one throw (one face, all faces), the smallest and largest single sum for $n = 8$ (the tiny $6^{-8}$ that must round up to `0.000001`), the whole range (answer 1), the most likely sum of two dice, an exact decimal, and middle sums. Small inputs have $n \le 6$; max inputs have $n = 100$ with a random range, the whole range $[1, 600]$, and the single sum 350.
 
-- the random process is part of the **problem statement**
-- your solver itself should stay deterministic
+<CodeFromFile path="solutions/math/probability/diceprobability.brute.cpp" />
 
-## Variant Chooser
+The answer is a rounded real number, so two correct programs can differ in the last digit. The checker accepts a difference of $1.5 \cdot 10^{-6}$ and, on max tests (no brute force), checks that the output is one number in $[0, 1]$ with exactly six decimals:
 
-### Route A: One Bounded Sum / One Small State Process
+<CodeFromFile path="solutions/math/probability/diceprobability.check.cpp" />
 
-Use this when:
+Run it: `bash ../../../scripts/stress.sh diceprobability 500` in `solutions/math/probability` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/math/probability --max 3` from the repo root.
 
-- there are `n` independent identical trials
-- or one finite random process with small integer state
+**What the kit caught.** With a bug injected on purpose, summing $a..b-1$ ([mistake 4](#common-mistakes)) failed on edge case 1 (`1 1 1`).
 
-Then a PMF DP is usually the exact route.
+**When a probability test fails,** print the sum of every layer (it must be 1) and the first layer that differs from an enumeration of the first few throws; a layer that sums to more than 1 is a missing division, less than 1 is a lost cell.
 
-This is the repo starter's exact fit.
+**Edge-case checklist for probability DPs:**
 
-### Route B: Expectation From A Known Distribution
+- one step, and the whole range (answer exactly 1);
+- the smallest and largest reachable value (the ends of the table);
+- a tiny probability that must still round correctly, and output format (`fixed`, number of decimals);
+- probability 0 (a range outside the reachable values, if the limits allow it);
+- many steps (precision, underflow) and a long sum of terms;
+- for modular answers: a denominator divisible by the modulus (the statement usually rules it out).
 
-Use this when:
+The Dice Probability generator covers the first four items (a range outside $[n, 6n]$ is allowed by the limits for $a < n$ and is in the random tests); the modular items are in the template test.
 
-- the answer is expected value
-- and deriving the distribution of the target statistic is easier than full state DP
+## Going Deeper
 
-Examples:
+The core solved one process with a small state. This layer collects the other standard shapes of contest probability: an
+expectation read from a distribution, linearity with indicators, answers modulo a prime, expected numbers of steps, conditioning,
+and very long processes; then precision, connections and history.
 
-- expected maximum
-- expected count of marked events
+## Variants
 
-### Route C: Expectation By Linearity
+### Expectation From A Distribution
 
-Use this when:
-
-- the target is a sum of indicator variables or local contributions
-
-Then:
-
-- compute each component expectation separately
-- sum them
-
-Often this is much shorter than a full distribution DP.
-
-### Route D: Not This Lane
-
-Do **not** use this topic first when:
-
-- the algorithm is randomized rather than the statement
-- the process is continuous and the intended route is outside standard contest finite-state modeling
-- the answer is actually deterministic after one invariant
-
-## Complexity And Tradeoffs
-
-For the repo's exact first route:
-
-- `n` steps
-- `M` reachable sum states
-- `k` possible outcomes per step
-
-Time:
+Sometimes the quantity is a function of many variables (the maximum, the minimum) and its distribution has a closed form, so no DP is needed. For a random variable `X` with values in $\{0, 1, 2, \dots\}$ the **tail-sum formula** is
 
 $$
-O(n \cdot M \cdot k)
+\mathbb{E}[X] = \sum_{m \ge 1} P(X \ge m),
 $$
 
-Space:
+because the value `x` is counted once for each $m = 1..x$. For the maximum of `n` independent uniform values in $1..k$, $P(\max \le m) = (m/k)^n$, hence
 
 $$
-O(M)
+\mathbb{E}[\max] = \sum_{m=1}^{k} \Bigl(1 - \bigl(\tfrac{m-1}{k}\bigr)^{n}\Bigr).
 $$
 
-with rolling arrays.
+Example: CSES [Candy Lottery](https://cses.fi/problemset/task/1727) ($n$ children, $1..k$ candies each, expected maximum), sample `2 3`: $1 + \tfrac89 + \tfrac59 = \tfrac{22}{9} \approx 2.444444$. Cost `O(k log n)` or `O(k n)` time, `O(1)` memory.
 
-Tradeoff:
+**Pitfall:** $P(\max = m) = (m/k)^n - ((m-1)/k)^n$ is a difference of close numbers; in floating point that is fine for an absolute error of $10^{-6}$, but never compute it as a difference of huge integers $m^n - (m-1)^n$ in `long long` (overflow for $n = 100$).
 
-- this is great for bounded discrete support
-- it is not the right first snippet for symbolic distributions, continuous variables, or giant-state Markov chains
+### Linearity Of Expectation And Indicators
 
-## Starter Fit
+Write the counted quantity as a sum of **indicators** $X = \sum_j [A_j]$; then $\mathbb{E}[X] = \sum_j P(A_j)$, by linearity, even when the events depend on each other.
 
-The starter in this repo is intentionally narrow:
+- **Fixed points of a random permutation:** $A_i$ = "position `i` keeps its value", $P(A_i) = 1/n$, so the expected number is $n \cdot \tfrac1n = 1$ for every `n`.
+- **Inversions:** CSES [Inversion Probability](https://cses.fi/problemset/task/1728) (independent $x_i$ uniform in $1..r_i$): $\mathbb{E}[\text{inversions}] = \sum_{i<j} P(x_i > x_j)$, each term a small count; `O(n^2 · r)` or `O(n^2)` time, `O(1)` extra memory.
+- **Empty squares:** CSES [Moving Robots](https://cses.fi/problemset/task/1726) (64 robots walk `k` random steps on an $8 \times 8$ board): $\mathbb{E}[\text{empty}] = \sum_{\text{cells}} P(\text{cell empty}) = \sum_{c} \prod_{r} (1 - p_r(c))$. Each $p_r$ is one distribution DP over the 64 cells (`O(k · 64 · 4)` per robot); the **product** uses that robots move independently, the **sum** over cells needs nothing.
+- **Game on a tree** (CF 280C): each node is removed "by itself" with probability $1/\text{depth}(v)$, so the expected number of operations is $\sum_v 1/\text{depth}(v)$.
 
-- one fixed discrete step distribution
-- repeated for many steps
-- one bounded sum state
-- final probability and expectation can be derived from the PMF
+**Pitfall:** linearity holds for sums, not for products or maxima: $\mathbb{E}[XY] = \mathbb{E}[X]\,\mathbb{E}[Y]$ needs independence, and $\mathbb{E}[\max(X, Y)] \ne \max(\mathbb{E}[X], \mathbb{E}[Y])$ in general. For $\mathbb{E}[X^2]$ of a sum, expand: $\mathbb{E}[(\sum X_i)^2] = \sum_{i,j} \mathbb{E}[X_i X_j]$ (the idea of CF 235B *Let's Play Osu!*).
 
-It does **not** directly advertise:
+### Expected Value Modulo A Prime
 
-- arbitrary continuous distributions
-- absorbing Markov-chain linear systems
-- Bayes-heavy conditional-probability derivations
-- high-end expectation/combinatorics transforms
+Many statements say: "the answer is a rational number $P/Q$ with $Q \not\equiv 0 \pmod{998244353}$; print $P \cdot Q^{-1} \bmod 998244353$". Then floating point is **not** allowed: the judge compares residues exactly. Run the same DP with `T = Mint`: every probability $a/b$ becomes $a \cdot b^{-1}$.
 
-## Common Pitfalls
+Why this is well defined: the map $\tfrac{a}{b} \mapsto a \cdot b^{-1} \bmod p$ (for $p \nmid b$) respects addition and multiplication of fractions, because $\tfrac ab + \tfrac cd = \tfrac{ad + bc}{bd}$ and $(ad + bc)(bd)^{-1} = a b^{-1} + c d^{-1}$ modulo `p`. So any computation made of `+`, `−`, `×` and divisions by numbers not divisible by `p` gives the residue of the exact rational answer.
 
-- simulating instead of computing the exact PMF
-- forgetting that probability mass should sum to `1`
-- mixing up probability of a value with expected value of that value
-- using `double` carelessly when a longer accumulation path benefits from `long double`
-- confusing "random experiment in the statement" with [Randomized Algorithms](../../advanced/randomized-algorithms/)
+Example: one fair die has $\mathbb{E} = 7/2$, printed as $7 \cdot 2^{-1} = 7 \cdot 499122177 \bmod p = 499122180$; the sample probability $7/36$ is $27729010$. Cost: the same as the floating DP, plus one `O(log p)` inverse per distinct denominator (precompute $6^{-1}$ once, not in the loop).
 
-## Repo Routes
+**When each is required:**
 
-- topic lane -> [Math overview](../)
-- practice ladder -> [Probability ladder](../../../practice/ladders/math/probability/)
-- exact starter -> [probability-distribution-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/probability-distribution-dp.cpp)
-- flagship note -> [Dice Probability](../../../practice/ladders/math/probability/diceprobability/)
-- hot sheet -> [Probability hot sheet](../../../notebook/probability-hot-sheet/)
-- compare point -> [Randomized Algorithms](../../advanced/randomized-algorithms/)
+| The statement says | Use | Print |
+| --- | --- | --- |
+| "absolute or relative error at most $10^{-6}$", "rounded to `k` decimals" | `double` / `long double` | `fixed`, `setprecision(k)` (or more digits when an error tolerance is given) |
+| "print $P \cdot Q^{-1}$ modulo `p`" | `Mint` | the residue, an integer in $[0, p)$ |
+| "print the probability as an irreducible fraction" | exact integers (`long long`, `__int128`, big integers) | `P/Q` after dividing by $\gcd$ |
 
-## References
+**Pitfall:** do not compute in `double` and convert to a residue at the end (the rational is lost), and do not compare residues for "greater than" or take a maximum of residues (residues have no order). A max or min inside the DP forces floating point or exact fractions.
 
-- [Harvard Stat 110: Probability](https://stat110.hsites.harvard.edu/)
-- [MIT 18.600 Probability and Random Variables notes](https://ocw.mit.edu/courses/18-600-probability-and-random-variables-fall-2019/resources/lecture-notes/)
-- [CSES: Dice Probability](https://cses.fi/problemset/task/1725/)
-- [CSES: Candy Lottery](https://cses.fi/problemset/task/1727/)
-- [CSES: Moving Robots](https://cses.fi/problemset/task/1726/)
+### Expected Steps And Absorbing Processes
+
+"Expected number of throws until …" is a recurrence over states, solved backwards from the absorbing states (where the process stops):
+
+$$
+E(x) = 0 \quad \text{if } x \text{ is absorbing,}
+$$
+
+$$
+E(x) = 1 + \sum_y P(x \to y)\, E(y) \quad \text{otherwise.}
+$$
+
+Proof: condition on the first step (total expectation). If every step moves "forward" (the transition graph is acyclic), fill `E` in reverse topological order: `O(states · outcomes)` time and `O(states)` memory.
+
+- **Self-loop:** if `x` stays at `x` with probability $p_{xx} < 1$, move that term to the left: $E(x) = \bigl(1 + \sum_{y \ne x} P(x \to y) E(y)\bigr) / (1 - p_{xx})$. Special case: the number of tries until the first success with probability `p` has $\mathbb{E} = 1/p$ (6 throws until a six, on average).
+- **General cycles:** the equations form a linear system; solve it with [Gaussian Elimination](../gaussian-elimination/) (`O(states^3)`), or modulo a prime when the answer is asked that way.
+
+**Pitfall:** "expected number of steps to reach `x`" from the start is not "1 / P(reach x)" in general; write the recurrence.
+
+### Conditioning And Bayes
+
+$P(A \mid B) = P(A \cap B) / P(B)$. In a DP, conditioning on "something happens" means: keep only the mass of the outcomes where it happens, then divide by the total kept mass. Example (CF 540D *Bad Luck Island*, three species meeting at random): condition each step on "the meeting changes something", which removes the self-loop; the transition probabilities become $\tfrac{rs}{rs + st + tr}$ and so on. Bayes' rule $P(B \mid A) = P(A \mid B) P(B) / P(A)$ turns "which cause, given the observation" into forward probabilities.
+
+**Pitfall:** after conditioning, the layer must again sum to 1; forgetting the division by $P(B)$ is the usual bug.
+
+### Many Steps: Raising The Transition Matrix
+
+With `m` states and `n` steps, one layer is a vector-matrix product $p_{t+1} = p_t\,M$, where $M_{xy} = P(x \to y)$ (a **Markov chain**). For $n$ up to $10^{18}$ and small `m`, compute $M^n$ by repeated squaring: `O(m^3 log n)` time, `O(m^2)` memory ([Linear Recurrence](../linear-recurrence/)). For the dice sum the state is unbounded, so this applies to processes with a bounded state (a position on a cycle, a value modulo `k`).
+
+### Variant Chooser
+
+| Situation | Route |
+| --- | --- |
+| one process, small integer state, `n` steps, probability or full distribution | distribution DP (the [template](#the-template)) |
+| expected value of a sum of many local contributions | [indicators and linearity](#linearity-of-expectation-and-indicators) |
+| expected max / min / order statistic of independent values | [distribution formula, tail sums](#expectation-from-a-distribution) |
+| "expected number of steps until …" | [backward recurrence](#expected-steps-and-absorbing-processes), linear system if cyclic |
+| "given that …" | [conditioning](#conditioning-and-bayes): keep the mass, renormalize |
+| bounded state, astronomically many steps | [matrix power](#many-steps-raising-the-transition-matrix) |
+| answer "modulo 998244353" | any of the above with [`Mint`](#expected-value-modulo-a-prime) |
+
+## Special Cases And Optimisations
+
+### Precision: Double, Long Double Or A Residue
+
+- **`double`** has a 53-bit significand: relative rounding error $\varepsilon = 2^{-53} \approx 1.1 \cdot 10^{-16}$ per operation. **`long double`** with GCC on x86 (the usual judge) is the 80-bit format, $\varepsilon = 2^{-64} \approx 5.4 \cdot 10^{-20}$, stored in 16 bytes. With MSVC and on ARM (Apple M-series) `long double` is just `double`; do not rely on the extra digits.
+- **Sums of non-negative terms are stable:** each result carries a relative error of at most about (number of operations on its path) $\cdot\ \varepsilon$; for Dice Probability that is below $10^{-13}$, so `double` already suffices. Trouble comes from **subtraction** of close numbers (computing $1 - P$ when $P \approx 1$ and the answer is the small complement; inclusion–exclusion with alternating signs): there the absolute error stays small but the relative error explodes.
+- **Underflow:** $6^{-100} \approx 1.5 \cdot 10^{-78}$ is fine, but $6^{-1000} \approx 7 \cdot 10^{-779}$ is below the smallest `double` ($\approx 4.9 \cdot 10^{-324}$) and becomes 0. For an absolute-error answer that is harmless; for a relative-error answer or a ratio of tiny probabilities, work with logarithms or scale each layer.
+- **Printing:** `fixed` + `setprecision(k)` rounds the stored binary value correctly to `k` decimals; "rounding half to even" can only matter for an exact tie, which a computed `double` almost never hits. Print more digits (`setprecision(10)`) whenever the statement gives an error tolerance instead of a fixed format.
+
+### Other Shortcuts
+
+- **Many range questions on one distribution:** prefix sums over `dist` answer each in `O(1)` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+- **Faster layers:** the distribution of a sum of `n` independent copies is the `n`-fold convolution of the step distribution; for large supports use FFT and repeated squaring of the polynomial ([FFT / NTT](../fft-ntt/)), with NTT when the answer is modulo 998244353.
+- **Symmetry:** the sum of `n` fair dice is symmetric around $3.5n$, so $P(\text{sum} \le s) = P(\text{sum} \ge 7n - s)$.
+- **Uniform choice among `m` equally likely outcomes:** count favourable outcomes with integers and divide once at the end; this avoids rounding entirely when the counts fit (they do not for $6^{100}$).
+
+## Connections And History
+
+- **Randomized Algorithms** ([page](../../advanced/randomized-algorithms/)) uses the same probability theory in the other direction: the program flips coins and you bound the chance of failure or the expected running time; the answers there are proofs, not printed numbers.
+- **DP Foundations and Digit DP** ([DP Foundations](../../dp/foundations/), [Digit DP](../../dp/digit-dp/)) are the same table-filling idea with counts instead of probabilities: a distribution DP over equally likely outcomes is a counting DP divided by the number of outcomes.
+- **Linear Recurrence / Matrix Exponentiation** ([page](../linear-recurrence/)): a Markov chain is a linear recurrence on the vector of probabilities.
+- **Gaussian Elimination** ([page](../gaussian-elimination/)): expected values on cyclic processes are linear systems.
+- **Modular Arithmetic** ([page](../modular-arithmetic/)): the inverses behind $P \cdot Q^{-1}$.
+- **History.** Pascal and Fermat founded the theory in their 1654 letters on dice problems (the "problem of points"); Huygens wrote the first textbook on expectation (1657); Markov introduced the chains named after him in 1906; Kolmogorov's axioms (1933) are the modern foundation. In contests, linearity of expectation and modular expected values ($P \cdot Q^{-1}$) became standard on Codeforces and AtCoder in the 2010s.
+
+## Check Yourself
+
+1. Three fair coins (heads = 1, tails = 0). Write the distribution of the number of heads and its expected value.
+
+<Hint title="Answer">
+$p = \tfrac18, \tfrac38, \tfrac38, \tfrac18$ for $0..3$ heads; $\mathbb{E} = \tfrac{0 + 3 + 6 + 3}{8} = 1.5 = 3 \cdot \tfrac12$ (linearity).
+</Hint>
+
+2. Find the bug, and a tiny input that shows it.
+
+```cpp
+vector<double> dp(6 * n + 1, 0);
+dp[0] = 1;
+for (int t = 0; t < n; ++t)
+    for (int s = 6 * n; s >= 0; --s)
+        for (int f = 1; f <= 6; ++f)
+            if (s + f <= 6 * n) dp[s + f] += dp[s] / 6;
+```
+
+<Hint title="Answer">
+One array updated in place: the mass is never removed from `dp[s]`, so old layers stay in the table and sums of fewer throws are counted too (in-place updates work for unbounded knapsack, not for "exactly `t` steps"). For `n = 1`: `dp[0]` stays 1, total mass 2. Use two layers (`nxt`), or set `dp[s] = 0` after pushing it.
+</Hint>
+
+3. Is the state "current sum" still enough if the die is replaced, after each throw, by a die whose faces depend on the last face shown?
+
+<Hint title="Answer">
+No: the next step depends on the last face, which the sum does not record. Use the state (sum, last face), $6 \cdot 6n$ states; fact (1) of [Why It Works](#total-probability-makes-one-layer-from-the-previous-one) then holds again.
+</Hint>
+
+4. A statement asks for the expected number of distinct values among `n` independent uniform values in $1..k$. Give a formula.
+
+<Hint title="Answer">
+Indicators per value `v`: $P(v \text{ appears}) = 1 - (1 - \tfrac1k)^n$, so $\mathbb{E} = k\bigl(1 - (1 - \tfrac1k)^n\bigr)$ (Going Deeper: Linearity).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "probability DP / expectation", or name the better tool.
+
+   - (a) The probability that the sum of `n` throws of a loaded die is prime.
+   - (b) The expected running time of quicksort with a random pivot.
+   - (c) The number of ways to get the sum `x` with dice throws, modulo $10^9 + 7$.
+   - (d) The expected number of throws of a fair die until two sixes in a row.
+   - (e) The probability that a random point in the unit square lies below the curve $y = x^2$.
+   - (f) The expected value modulo 998244353 of the maximum of `n` dice.
+
+<Hint title="Answer">
+(a) yes, a distribution DP with a non-uniform step. (b) a trap: analysis of a randomized algorithm ([Randomized Algorithms](../../advanced/randomized-algorithms/)). (c) a trap: a counting DP ([DP Foundations](../../dp/foundations/)), no probabilities. (d) yes, expected steps with the state "current run of sixes" (0, 1, 2), solved by the backward recurrence; the answer is 42. (e) a trap: a continuous integral ($1/3$). (f) yes, tail sums with `Mint` (Going Deeper).
+</Hint>
+
+6. (Going Deeper) Why may a solution not print $\max$ of two expected values computed modulo a prime?
+
+<Hint title="Answer">
+Residues do not keep the order of the rationals: $\tfrac12 \mapsto 499122177$ is "larger" than $1 \mapsto 1$. A comparison needs the real values (floating point or exact fractions).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Dice Probability', url: 'https://cses.fi/problemset/task/1725', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Candy Lottery', url: 'https://cses.fi/problemset/task/1727', note: 'distribution of the maximum, tail sums (Expectation From A Distribution)' },
+		{ judge: 'Codeforces', name: '453A - Little Pony and Expected Maximum', url: 'https://codeforces.com/problemset/problem/453/A', rating: 1600, note: 'the same formula with m, n up to 1e5: powers of m/k in floating point' },
+		{ judge: 'Codeforces', name: '518D - Ilya and Escalator', url: 'https://codeforces.com/problemset/problem/518/D', rating: 1700, note: 'distribution DP over (seconds, people on the escalator), then the expected value' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Moving Robots', url: 'https://cses.fi/problemset/task/1726', note: 'one distribution DP per robot, independence for the product, linearity over the cells' },
+		{ judge: 'CSES', name: 'Inversion Probability', url: 'https://cses.fi/problemset/task/1728', note: 'indicators over pairs (Linearity Of Expectation And Indicators)' },
+		{ judge: 'Codeforces', name: '540D - Bad Luck Island', url: 'https://codeforces.com/problemset/problem/540/D', rating: 1900, note: 'distribution DP over (r, s, p) with conditioning on a change (Conditioning And Bayes)' },
+		{ judge: 'Codeforces', name: '235B - Let\'s Play Osu!', url: 'https://codeforces.com/problemset/problem/235/B', rating: 2000, note: 'linearity for a sum of squares: track the expected run length' },
+		{ judge: 'Codeforces', name: '1265E - Beautiful Mirrors', url: 'https://codeforces.com/problemset/problem/1265/E', rating: 2100, note: 'expected steps with restarts, modulo 998244353 (Expected Value Modulo A Prime)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '280C - Game on Tree', url: 'https://codeforces.com/problemset/problem/280/C', rating: 2200, note: 'indicator per node: 1 / depth' },
+		{ judge: 'Codeforces', name: '908D - New Year and Arbitrary Arrangement', url: 'https://codeforces.com/problemset/problem/908/D', rating: 2200, note: 'expected value modulo a prime with an infinite tail closed by a formula' },
+		{ judge: 'Codeforces', name: '1540B - Tree Array', url: 'https://codeforces.com/problemset/problem/1540/B', rating: 2300, note: 'indicators over pairs plus a probability DP on the distances to the LCA' },
+	]}
+/>
+
+No VNOJ problem is listed: the VNOI Wiki probability article (a translation of TopCoder's "Understanding Probabilities") links only TopCoder problems.
+
+For *Candy Lottery*:
+
+<Hint n={1}>
+$P(\max \le m) = (m/k)^n$, since all children must get at most `m`.
+</Hint>
+
+<Hint n={2}>
+$\mathbb{E}[\max] = \sum_{m=1}^{k} \bigl(1 - ((m-1)/k)^n\bigr)$; use `pow` in `long double` and print with six decimals.
+</Hint>
+
+For *Moving Robots*:
+
+<Hint n={1}>
+For one robot, a distribution DP over the 64 cells for `k` steps; a robot in a corner has 2 moves, on an edge 3, inside 4, each equally likely.
+</Hint>
+
+<Hint n={2}>
+A cell is empty when no robot is on it: $\prod_r (1 - p_r(c))$, by independence. Add over the cells (linearity).
+</Hint>
+
+For *Bad Luck Island*:
+
+<Hint n={1}>
+State $(r, s, p)$ with a probability per state; only meetings of two different species change the state.
+</Hint>
+
+<Hint n={2}>
+Condition on a change: from $(r, s, p)$ the next change is "rock kills scissors" with probability $\tfrac{rs}{rs + sp + pr}$, and so on. Push the mass from larger to smaller totals; the answer adds the mass of the states where two species are gone.
+</Hint>
+
+For *Beautiful Mirrors*:
+
+<Hint n={1}>
+Let $E_i$ be the expected number of days when starting at mirror `i`; failing sends you back to mirror 1, so every $E_i$ depends on $E_1$.
+</Hint>
+
+<Hint n={2}>
+Write $E_1 = A + B \cdot E_1$ by going forward through the mirrors, then $E_1 = A / (1 - B)$, all with `Mint`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Probability: contest checklist">
+
+**Key takeaways:**
+
+- A random process with a small state becomes a table of probability mass: $p_{t+1}(y) = \sum_x p_t(x)\,P(x \to y)$; each layer sums to 1.
+- $\mathbb{E}[X] = \sum_x x\,p(x)$, and $\mathbb{E}[X + Y] = \mathbb{E}[X] + \mathbb{E}[Y]$ without independence: split into indicators.
+- Real answer with a tolerance → `double` / `long double`, `fixed`; "$P \cdot Q^{-1}$ modulo `p`" → `Mint`.
+
+**Recognition cues:** "probability that", "expected number / value", "uniformly at random", "rounded to six decimals", "$P \cdot Q^{-1}$ modulo 998244353".
+
+**Core to know by heart:**
+
+```cpp
+vector<long double> dp(1, 1.0L);
+for (int t = 0; t < n; ++t) {
+    vector<long double> nxt(dp.size() + k, 0);
+    for (int s = 0; s < (int)dp.size(); ++s)
+        for (int d = 1; d <= k; ++d) nxt[s + d] += dp[s] / k;
+    dp.swap(nxt);
+}
+```
+
+**Before submitting:**
+
+- divide by the number of outcomes, in floating point ([mistakes 2, 3](#common-mistakes)); table size and range ends ([mistake 4](#common-mistakes));
+- `fixed << setprecision` ([mistake 5](#common-mistakes)); does the next step depend only on the state ([counterexample](#counterexample-drawing-without-replacement))?
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** steps · states · outcomes up to $10^8$; states up to $10^7$ for two `double` layers; $10^{18}$ steps → matrix power.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Two dice: students guess $P(\text{sum} = 7)$; collect the answer $1/11$ ([mistake 6](#common-mistakes)) and resolve it with the 6 × 6 grid.
+2. (10 min) The overview grid for the four-sided die: anti-diagonals = sums; "merge sequences with the same sum" is the DP.
+3. (15 min) The worked example on the board, layer by layer; check that each layer sums to 1; the visualizer for the CSES sample.
+4. (10 min) Linearity with its two-line proof; the fixed points of a permutation (answer 1), to show that dependence does not matter.
+5. (5 min) Students code Dice Probability; test `8 8 8` for the output format.
+
+**Homework:** Dice Probability, Candy Lottery, Little Pony and Expected Maximum.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The counterexample (cards without replacement): what makes a state valid.
+7. (15 min) Expected value modulo a prime: why $P \cdot Q^{-1}$ is well defined; redo the sample with `Mint`.
+8. (10 min) Expected steps: the geometric distribution ($\mathbb{E} = 1/p$) and the self-loop trick.
+9. (10 min) Stress test with the tolerance checker; inject [mistake 4](#common-mistakes).
+
+**Homework:** Moving Robots, Inversion Probability, Bad Luck Island; strong students try Beautiful Mirrors.
+
+**Board example:** the four-sided die thrown twice (worked example), then the same table for a coin thrown three times (Pascal's triangle over $2^n$).
+
+**Questions to ask:** "Why may we merge sequences with the same sum?" "What must be true of the next step for this to work?" "Where did we use independence in the linearity proof?" (nowhere) "Which answers can be printed modulo a prime, and which cannot?"
+
+**Typical mistakes:** Common Mistakes 1–6 (6 is the most common misconception, 5 the most common wrong answer on CSES), the in-place update of Check Yourself 2, and confusing $\mathbb{E}[XY]$ with $\mathbb{E}[X]\mathbb{E}[Y]$ (Going Deeper).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [Harvard Stat 110: Probability](https://stat110.hsites.harvard.edu/) (J. Blitzstein), and Blitzstein & Hwang, *Introduction to Probability*: total probability, expectation, linearity, indicators.
+- [MIT 18.600 Probability and Random Variables, lecture notes](https://ocw.mit.edu/courses/18-600-probability-and-random-variables-fall-2019/resources/lecture-notes/).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf), chapter 24 "Probability" (dice sums, expected values, Markov chains, randomized algorithms).
+- VNOI Wiki: [Xác suất](https://wiki.vnoi.info/translate/topcoder/Hieu-ve-xac-suat) (translation of TopCoder's "Understanding Probabilities": independence, expected value, linearity, step-by-step probability).
+- N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, chapter 4 (error of summation) for the precision section.
+- [CSES: Dice Probability](https://cses.fi/problemset/task/1725/), [Candy Lottery](https://cses.fi/problemset/task/1727/), [Moving Robots](https://cses.fi/problemset/task/1726/), [Inversion Probability](https://cses.fi/problemset/task/1728/).
+
+**Repo anchors:**
+
+- Template: [probability-distribution-dp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/probability-distribution-dp.cpp)
+- [Probability ladder](../../../practice/ladders/math/probability/): [Dice Probability](../../../practice/ladders/math/probability/diceprobability/)
+- [Probability Hot Sheet](../../../notebook/probability-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Game Theory / Sprague-Grundy](../game-theory/) (another "two outcomes, one table" topic), [Linear Recurrence](../linear-recurrence/) for long Markov chains, and [Randomized Algorithms](../../advanced/randomized-algorithms/) for the other side of probability.

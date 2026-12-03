@@ -1,0 +1,692 @@
+---
+title: "Dynamic Segment Tree And Merging"
+description: "Dynamic (sparse) segment tree: create a node only when an update first reaches it, so a tree over [1, 1e9] costs about log2(1e9) nodes per update; node 0 is the null node. Then segment tree merging (union of two value trees in time paid by the dropped nodes) and splitting by value."
+level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 55
+fullMinutes: 120
+prerequisites:
+  - topics/data-structures/segment-tree
+related:
+  - topics/data-structures/lazy-segment-tree
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/dsu-on-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/odt-chtholly
+  - topics/data-structures/balanced-bsts
+templates:
+  - templates/data-structures/dynamic-segment-tree.cpp
+  - templates/data-structures/segment-tree-merge.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content plan row 'Dynamic / sparse (implicit) segment tree; segment tree merging and splitting', W6 checkbox data-structures/segment-tree-dynamic-merging). Convention: recursive, the root covers the judge's inclusive range [lo, hi] (here [1, 1e9]; [1, m] for value trees), node v over [tl, tr] splits at tm = tl + (tr - tl) / 2 (the floor, safe for negative lo), inclusive query [l, r]; nodes in a pool of index arrays with node 0 = null (sum 0, children 0), matching the Segment Tree page's recursive [1, n] form; stated in both templates' Assumes and the Template line. Templates (new, stress-tested): dynamic-segment-tree.cpp (+ .test.cpp: 600 random rounds vs std::map, ranges up to 1e9 and negative, node bounds asserted: <= ceil(log2 N) + 1 new nodes per add, nodes <= sum_d min(2^d, adds), the worked example's 5 / 4 / 1 new nodes) and segment-tree-merge.cpp (insert, merge, split by value, count, kth; + .test.cpp vs std::multiset: merge creates no node, split creates <= ceil(log2 m)). Numbers (computed and asserted in viz/segment-tree-dynamic-merging/segment-tree-dynamic-merging.test.ts): h = ceil(log2 1e9) = 30, path 31 nodes; union-of-paths bound 5 324 287 nodes for 4e5 inserting adds = 85 188 608 bytes at 16 B/node; naive bound 1 + 30 * 4e5 = 12 000 001 nodes = 192 MB. Measured on one laptop (Apple M-series, Apple clang 17 and g++ 16, -O2; 4e5 random distinct adds + 2e5 queries): pool with reserve 80 MB peak RSS, pool without reserve 205 MB (vector doubling), new/pointers 157 MB (24-byte node, 32 B per malloc), all 0.25-0.30 s; random adds created 4 969 816 nodes. Salary Queries max tests: 0.17-0.28 s with g++ 16, 65 MB; Apple clang's libc++ iostream is 3x slower (1.0 s), noted. Lazy dynamic tree measured: q = 3e5 random range adds over [1, 1e9] created 11 817 703 nodes, at most 114 per update (bound 4h = 120). Mistake 1 verified: L[v] = add(...) under -std=c++14 with g++ 16 + ASan is heap-use-after-free; with C++17 it is defined; a reference taken first fails in every standard. Figures: overview yes (the example's final tree, 10 of 31 nodes); step figures 5 (after add 3, add 11, add 12; a null child cut; the query result); merge figures 3 in Going Deeper (tree A, tree B, merged); visualizers yes: DynSegViz (segment-tree engine with a pruned shape, ids = pool indices, runs the template's add / query) and SegMergeViz (the template's merge). Engine used unchanged (a shape with only created nodes works because layoutShape positions by interval and depth). Kits: salaryqueriesonline (CSES 1144, motivating; brute O(nq) array scan, 7 edge cases, 3 max shapes incl. n + q distinct salaries) and lomsatgelral (CF 600E, merging variant; brute O(n^2), 6 edge cases incl. both statement samples, 3 max shapes: random, path of 1e5 with distinct colours, star). Injected bugs: pos < tm -> salary edge 1; missing removal of the old salary -> salary edge 1; tie ignored in pull -> lomsat edge 2; leaf merge with max instead of + -> lomsat edge 3; missing pull after merge -> lomsat edge 2. The Salary Queries kit lives in solutions/data-structures/segment-tree-dynamic-merging/variants/ (a problem has one note and CSES 1144 already has the treap note under balanced-bsts; that note now has a 'Second Solution: Dynamic Segment Tree' section). VNOJ: none listed; VNOI Wiki has no dynamic-segment-tree or merging article in data/vnoj-index.json. Open questions: history of segment tree merging: citations checked 2026-12-02 (CP-Algorithms 'Dynamic segment tree', USACO Guide 'Sparse Segment Tree', OI Wiki seg-merge-split lists P4556 and P5494; 'in the 2010s' dropped, no source gives a date); Luogu P5494: statement checked 2026-12-02 (P4556 is only named in the references); should the lazy dynamic tree get its own template?"
+---
+
+import SegTreeFrame from '~/components/viz/engines/segment-tree/SegTreeFrame.svelte';
+import DynSegViz from '~/components/viz/segment-tree-dynamic-merging/DynSegViz.svelte';
+import SegMergeViz from '~/components/viz/segment-tree-dynamic-merging/SegMergeViz.svelte';
+import { dynDemo, mergeDemo, workedSteps, mergeSteps } from '~/components/viz/segment-tree-dynamic-merging/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+export const M = mergeSteps();
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (120 min):* the whole page.
+
+A **dynamic segment tree** is the [segment tree](../segment-tree/) over a huge index range, say $[1, 10^9]$, in which a node exists only after an update has walked through it.
+Children are stored as indices into a pool, and the index 0 means "no node": a missing subtree holds only zeros. One update creates at most one root-to-leaf path, 31 nodes for $10^9$ positions,
+so memory follows the number of updates, not the size of the range. The same nodes let two value trees be **merged** or **split**.
+
+## At A Glance
+
+- **Use when:** positions or values are large (up to $10^9$ or $10^{18}$, or negative) and the queries come online, so you cannot collect and compress them first; or every vertex or group owns a set of values and groups are united. Statement phrases: "salaries up to $10^9$; change one salary; count the salaries in $[a, b]$", "answer each query before reading the next" (inputs encoded with the last answer), "for every subtree, the most frequent colour" (merging, Going Deeper), "move all values $x$ in $[l, r]$ to $y$" (merge and split, Going Deeper).
+- **Do not use when:**
+  - all queries can be read first: [coordinate compression](../offline-tricks/#coordinate-compression) and a plain [Fenwick tree](../fenwick-tree/) or [segment tree](../segment-tree/) are shorter, faster and use about $n + q$ cells;
+  - the index range is small ($\le 10^6$ or so): a normal segment tree over it;
+  - you need order statistics of one dynamic set (rank, $k$-th) and nothing else: [PBDS order statistics](../pbds-order-statistics/) or a [balanced BST](../balanced-bsts/) are ready-made;
+  - range **assign** on a huge range with few distinct pieces: an interval map ([ODT](../odt-chtholly/)) may be simpler; a dynamic **lazy** tree works but creates up to 4 nodes per level per operation (Going Deeper);
+  - subtree questions where a small-to-large merge of `map`s is fast enough: [DSU on tree](../dsu-on-tree/) is the simpler first try.
+- **Key idea:** the tree has the shape of a full segment tree over $[lo, hi]$, but a node is created the first time `add` reaches it. A missing node stands for a range whose values are all 0 (the identity), so `query` returns 0 for it without looking further.
+- **Complexity:** time $O(\log N)$ per update and query ($N = hi - lo + 1$; at most $\lceil \log_2 N \rceil + 1 = 31$ nodes per update for $N = 10^9$); memory 16 bytes per created node, at most $\sum_{d} \min(2^d, k)$ nodes after $k$ inserting updates: 85 MB for $k = 4 \cdot 10^5$ ([numbers](#how-far-it-scales)); recursion depth 31.
+- **Template:** [dynamic-segment-tree.cpp](#the-template): `DynSegTree(lo, hi, reserve)`, `add(pos, delta)`, `query(l, r)`, `nodes()`, stress-tested. **Convention:** recursive, the root covers the judge's inclusive range $[lo, hi]$ (here $[1, 10^9]$), split $t_m = t_l + \lfloor (t_r - t_l) / 2 \rfloor$ into $[t_l, t_m]$ and $[t_m + 1, t_r]$, inclusive query $[l, r]$; nodes in a pool, node 0 = null. Judge positions go in as read.
+- **Main trap:** the pool grows while the recursion runs: a reference to `L[v]` taken before the recursive call can dangle; store the returned child index in a local first. And size the pool from a proven bound, not a guess ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. explain why a missing node is a range of zeros and write `add` and `query` of a dynamic tree from memory;
+  2. bound the number of created nodes ($\lceil \log_2 N \rceil + 1$ per update, $\sum_d \min(2^d, k)$ in total) and turn it into bytes;
+  3. solve Salary Queries online and stress-test it;
+  4. (Going Deeper) merge and split value trees, and prove that all merges together cost at most the number of nodes ever created;
+  5. (Going Deeper) choose between pool, `new`, lazy dynamic trees, compression and other structures by time and memory.
+
+## Before You Start
+
+- **Segment tree** ([Segment Tree](../segment-tree/)): node $v$ over $[t_l, t_r]$ stores the merge of its range; a point update repairs one root-to-leaf path, a query is glued from at most two nodes per level.
+- **Identity element:** the value that changes nothing in the merge (0 for a sum); an outside node returns it.
+- **Coordinate compression** ([Offline Tricks](../offline-tricks/#coordinate-compression)): if all values are known in advance, replace each by its rank among the distinct values.
+- **Memory arithmetic:** an `int` is 4 bytes, a `long long` 8; $10^6$ of them are 4 MB and 8 MB. A typical limit is 256 MB.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In a sum segment tree over $[1, 8]$, which nodes change when $a_3$ changes?
+2. What does a sum query return for a node that does not meet $[l, r]$, and why?
+3. A full segment tree over $[1, 10^9]$ needs about $2 \cdot 10^9$ nodes. With 16 bytes per node, is that within 256 MB?
+
+<Hint title="Answers">
+1. The four nodes whose range contains 3: $[1, 8]$, $[1, 4]$, $[3, 4]$, $[3, 3]$ ([Segment Tree](../segment-tree/#update-exactly-one-node-per-level)).
+2. 0, the identity of $+$: it must not change the sum ([Segment Tree](../segment-tree/#counterexample-the-wrong-identity)).
+3. No: $2 \cdot 10^9 \cdot 16$ bytes is 32 GB, more than a hundred times the limit. This page fixes that.
+</Hint>
+
+**Key terms**
+
+- **dynamic (sparse) segment tree:** a segment tree whose nodes are created on demand; also called an *implicit* segment tree.
+- **pool:** arrays `L`, `R`, `sum` indexed by node number; `new_node()` appends one entry and returns its index.
+- **null node:** index 0, with no children and sum 0; a child index 0 means "this subtree was never touched".
+- **inserting update:** an `add` that may create nodes (it reaches positions not reached before); removing from an existing position creates none.
+- **value tree:** a dynamic tree indexed by **value** (not position) that counts how many times each value occurs.
+- **merge / split of value trees:** the union of two value trees, node by node; cutting one into values $\le x$ and values $> x$.
+
+## Motivating Problem: Salary Queries
+
+> A company has $n$ employees with salaries $p_1, \dots, p_n$. Process $q$ queries: "! $k$ $x$": the salary of employee $k$ becomes $x$; "? $a$ $b$": print how many employees earn between $a$ and $b$ inclusive.
+> Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le p_i, x, a, b \le 10^9$, $1 \le k \le n$, $a \le b$. Time limit 1 s, memory limit 512 MB.
+
+This is CSES [Salary Queries](https://cses.fi/problemset/task/1144). Employees are numbered from 1.
+
+**Input:** `n q`, the salaries, then `q` lines. **Output:** one line per "?" query.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 3`<br />`3 7 2 2 5`<br />`? 2 3`<br />`! 3 6`<br />`? 2 3` | `3`<br />`2` |
+
+By hand: salaries $3, 7, 2, 2, 5$; three of them ($3, 2, 2$) lie in $[2, 3]$. Employee 3 moves from 2 to 6; now $3, 2$ lie in $[2, 3]$: two.
+
+Count the employees per salary: $c[s]$ = number of employees earning $s$. A change is $c[\text{old}] \mathrel{-}= 1$, $c[\text{new}] \mathrel{+}= 1$, and a question is the range sum $c[a] + \dots + c[b]$. That is point update, range sum, on an array of $10^9$ cells.
+
+## From Brute Force To The Idea
+
+### Notation
+
+The index range is $[lo, hi]$ with $N = hi - lo + 1$ positions (here $lo = 1$, $hi = 10^9$); $a_i$ is the value at position $i$, initially 0. `add(pos, delta)` does $a_{pos} \mathrel{+}= delta$; `query(l, r)` returns $a_l + \dots + a_r$.
+Node $v$ owns $[t_l, t_r]$ and stores $\mathrm{sum}[v] = a_{t_l} + \dots + a_{t_r}$; it splits at $t_m = t_l + \lfloor (t_r - t_l) / 2 \rfloor$. $h = \lceil \log_2 N \rceil$ is the height: a root-to-leaf path has at most $h + 1$ nodes.
+
+### Brute Force
+
+- **Scan the employees.** Each question loops over all $n$ salaries: $nq = 4 \cdot 10^{10}$ steps.
+- **A counting array or a normal segment tree over $[1, 10^9]$.** Fast, but $10^9$ `int` counts are 4 GB, and a segment tree with $4N$ cells is 16 times that.
+- **Compress offline.** Read every query first, collect the $n + q \le 4 \cdot 10^5$ salaries that ever occur, and run a [Fenwick tree](../fenwick-tree/) over their ranks ([Offline Tricks](../offline-tricks/#coordinate-compression)). This works here, and it is the shortest code. It fails when the queries are **forced online** (each query is decoded with the previous answer), and it needs two passes over the input.
+
+### The Idea: Create Nodes On First Touch
+
+Keep the shape of the full tree over $[1, 10^9]$ in mind, but store only the nodes that some update has walked through. A node is created by the first `add` that reaches it; its children are
+indices into a pool, and the index 0 stands for a missing child. Since nothing was ever added below a missing node, its range holds only zeros: a query returns 0 there and stops.
+Each `add` touches one root-to-leaf path, so it creates at most $h + 1$ nodes. Here is the tree over $[1, 16]$ after adding 1 at positions 3, 11 and 12:
+
+<SegTreeFrame demo={dynDemo} step="last" lang="en" />
+
+What to notice: only 10 of the 31 nodes of the full tree exist (the number above a node is its index in the pool, in creation order). Every missing node, such as $[5, 8]$ or $[13, 16]$, holds only zeros.
+The paths of 11 and 12 share four nodes, and every path shares the root.
+
+### How Far It Scales
+
+At the CSES limits, $n = q = 2 \cdot 10^5$ and $N = 10^9$, so $h = \lceil \log_2 10^9 \rceil = 30$ and a path has at most **31** nodes (leaves sit at depth 29 or 30).
+
+- **Time:** an `add` visits at most 31 nodes; a query, like any segment-tree query, at most 4 per level: 124. The input gives at most $n + 2q = 6 \cdot 10^5$ adds (a change is a removal and an insertion) and $q$ questions:
+  at most $6 \cdot 10^5 \cdot 31 + 2 \cdot 10^5 \cdot 124 = 4.34 \cdot 10^7$ node visits, against $4 \cdot 10^{10}$ for the scan.
+- **Nodes:** only the $k = n + q = 4 \cdot 10^5$ inserting adds (initial salaries and new salaries) can create nodes; a removal walks an existing path. Depth $d$ holds at most $2^d$ nodes, and at most one per path, so
+  the total is at most $\sum_{d=0}^{30} \min(2^d, k) = 5\,324\,287$ nodes ([proof](#node-count-bound)). The cruder bound $1 + k h = 12\,000\,001$ is more than twice as large.
+- **Memory:** a node is two `int` children and a `long long` sum, 16 bytes in the pool's three arrays: $5\,324\,288 \cdot 16 = 85\,188\,608$ bytes (with node 0), 33% of a 256 MB limit. The crude bound would be 192 MB, too close to the limit to trust.
+  Measured on the max tests: 65 MB peak, 0.2–0.3 s with g++ ([kit](#generate-tests-and-compare)). A full tree would need $2 \cdot 10^9 - 1$ nodes: 32 GB.
+- **Recursion:** depth 31, a few kilobytes of stack.
+
+| inserting adds $k$, range $N = 10^9$ | bound on nodes $\sum_d \min(2^d, k)$ | bytes at 16 per node |
+| --- | --- | --- |
+| $10^5$ | $1\,531\,071$ | 24 MB |
+| $4 \cdot 10^5$ | $5\,324\,287$ | 85 MB |
+| $10^6$ | $12\,048\,575$ | 193 MB, tight |
+
+| $n = q$ | scan, $nq$ | dynamic tree, $(n + 2q) \cdot 31 + 124q$ |
+| --- | --- | --- |
+| $10^3$ | $10^6$, yes | $2.2 \cdot 10^5$, yes |
+| $10^5$ | $10^{10}$, no | $2.2 \cdot 10^7$, yes |
+| $2 \cdot 10^5$ | $4 \cdot 10^{10}$, no | $4.34 \cdot 10^7$, yes |
+
+## Worked Example, Step By Step
+
+The range is $[1, 16]$; the operations are `add(3, 1)`, `add(11, 1)`, `add(12, 1)`, then `query(2, 12)`. The figures are steps of the [visualizer](#guided-exercise), which runs the template's own `add` and `query`. The structure has two operations: **add** (with node creation) and **query** (with null children).
+
+### Part 1: Add Creates The Missing Path
+
+<SegTreeFrame demo={dynDemo} step={W.add3} lang="en" />
+
+<SegTreeFrame demo={dynDemo} step={W.add11} lang="en" />
+
+<SegTreeFrame demo={dynDemo} step={W.add12} lang="en" />
+
+What to notice: `add(3, 1)` starts from an empty tree (root = 0) and creates the whole path, **5** nodes, $[1, 16] \to [1, 8] \to [1, 4] \to [3, 4] \to [3]$. `add(11, 1)` reuses the root and creates **4**. `add(12, 1)` finds $[9, 16]$, $[9, 12]$ and $[11, 12]$ already there and creates only the leaf: **1**.
+On the way back each node recomputes `sum[v] = sum[L[v]] + sum[R[v]]`, where a missing child is node 0 with sum 0.
+
+### Part 2: Query Cuts At Null Children
+
+<SegTreeFrame demo={dynDemo} step={W.nullRight} lang="en" />
+
+<SegTreeFrame demo={dynDemo} step={W.query} lang="en" />
+
+What to notice: `query(2, 12)` meets three null children, $[1, 2]$, $[5, 8]$ and $[13, 16]$, and returns 0 for each without any further call. It uses the nodes $[3, 4]$ (sum 1) and $[9, 12]$ (sum 2) as they are: the answer is **3**, after visiting only 6 existing nodes.
+
+## Guided Exercise
+
+The visualizer runs `add` and `query` of the template (the code panel is that file) and opens on the worked example. Operations are `add p d` and `sum l r`, separated by `;`. The number above a node is its pool index.
+
+1. Step through `add 11 1` and, before each step, say whether the next node already exists.
+2. Before `add 12 1`, predict how many nodes it creates and which ones.
+3. Set $N = 16$ and the operations `add 1 1; add 16 1; sum 2 15`. **Predict** the number of nodes, the answer, and how many existing nodes the query visits.
+4. Set the operations `add 5 2; add 5 -2; sum 1 16`. **Predict** the number of nodes after the second `add` and the answer.
+
+<DynSegViz client:visible lang="en" />
+
+<Hint title="Check 1">
+The root #1 exists (created by `add 3`); then $[9, 16]$, $[9, 12]$, $[11, 12]$ and the leaf $[11]$ are missing and become #6, #7, #8, #9.
+</Hint>
+
+<Hint title="Check 2">
+One: the leaf $[12]$ (#10). The path $[1, 16] \to [9, 16] \to [9, 12] \to [11, 12]$ already exists.
+</Hint>
+
+<Hint title="Check 3">
+$5 + 4 = 9$ nodes (the paths of 1 and 16 share only the root). The answer is 0, and the query still visits all 9 nodes: the two leaves lie just outside $[2, 15]$, so every node on both paths is only partly inside, and 6 null children are cut. A query near the ends of the occupied positions is the expensive kind, but it stays $O(\log N)$.
+</Hint>
+
+<Hint title="Check 4">
+Still 5: the second `add` walks the existing path and creates nothing. The answer is 0, read from the root alone. Nodes are never removed when their sum returns to 0; memory counts inserting adds, not live values.
+</Hint>
+
+## Why It Works
+
+> **Invariant.** For every created node $v$ with range $[t_l, t_r]$: $\mathrm{sum}[v] = a_{t_l} + \dots + a_{t_r}$. For every missing node (a child index 0): every $a_i$ in its range is 0.
+
+Node 0 itself has $\mathrm{sum}[0] = 0$ and children 0, so reading a missing child gives the right sum.
+
+### Add: Correct And Creating One Path
+
+*Claim.* `add(pos, delta)` keeps the invariant and creates only nodes on the root-to-leaf path of `pos`.
+
+*Proof.* The values change only at `pos`, so only nodes whose range contains `pos` become stale; they form one root-to-leaf path, and `add` walks exactly it (left when $pos \le t_m$). A missing node on the path
+is created with sum 0, which is right because its range was all zeros; the leaf then gets $+delta$, and each ancestor recomputes its sum from its two children on the way back. A missing sibling
+stays missing and its range is still all zeros, since `pos` is not in it. Nodes off the path are untouched and stay correct. ∎
+
+### Query: Correct
+
+*Claim.* `query(v, tl, tr, l, r)` returns the sum of $a_i$ over $[t_l, t_r] \cap [l, r]$.
+
+*Proof.* As for the [segment tree](../segment-tree/#query-correct), by induction on the range length, with one more case: if $v = 0$, every value in $[t_l, t_r]$ is 0 by the invariant, so 0 is the right answer.
+A query still visits at most 4 nodes per level, and null children cost $O(1)$ each, at most 2 per visited node. ∎
+
+### Node Count Bound
+
+*Claim.* One `add` creates at most $h + 1$ nodes, where $h = \lceil \log_2 N \rceil$. After $k$ inserting adds the tree has at most $\sum_{d=0}^{h} \min(2^d, k) \le 1 + k h$ nodes.
+
+*Proof.* A range at depth $d$ has at most $\lceil N / 2^d \rceil$ positions, so every leaf has depth at most $h$ and a path has at most $h + 1$ nodes. Every created node lies on the path of some inserting add.
+At depth $d$ there are at most $2^d$ nodes in the whole tree, and the $k$ paths contribute at most one node each: at most $\min(2^d, k)$. Summing over $d = 0..h$ gives the bound. For the crude form, depth 0 gives 1 and each
+deeper level at most $k$. ∎
+
+For $k = 4 \cdot 10^5$ and $h = 30$, the levels $0..18$ are full ($2^{19} - 1 = 524\,287$ nodes, since $2^{18} < k < 2^{19}$), and the 12 levels $19..30$ hold at most $k$ each: $524\,287 + 12 \cdot 400\,000 = 5\,324\,287$.
+Random distinct salaries come close: 4 969 816 nodes in the measurement above.
+
+### Counterexample: A Null Node That Is Not The Identity
+
+The trick "missing subtree = nothing there" needs a merge whose identity is what an untouched position holds. Take a **minimum** tree over $[1, 16]$ in which untouched positions are "absent" (value $+\infty$), and keep
+node 0 with the stored value 0 from the sum code. After setting $a_9 = 5$, the update's pull computes node $[9, 12]$ as $\min(5, \text{value of node } 0) = 0$, because its right child $[11, 12]$ is missing; the query $\min(a_9..a_{12})$ also reads 0 from the missing root child $[1, 8]$.
+The answer is 0 instead of 5. Fix: node 0 stores the identity of the merge ($+\infty$ for min, $-\infty$ for max), and a null child returns it.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `DynSegTree(lo, hi, reserve)` | $O(1)$; reserves `reserve` nodes | $lo \le hi$; `reserve` from the [bound](#node-count-bound) |
+| `add(pos, delta)` | $O(\log N)$, at most $h + 1$ new nodes | $lo \le pos \le hi$ |
+| `query(l, r)` | $O(\log N)$, no new nodes | any $l, r$ (0 if $l > r$ or outside) |
+| `nodes()` | $O(1)$ | number of created nodes (node 0 not counted) |
+
+### The Template
+
+The exact file from `templates/`, compiled with sanitizers and checked against a `std::map` on random adds and range sums over ranges up to $10^9$ (also negative), with the node bounds asserted. CP-Algorithms ("Dynamic segment tree") and the USACO Guide ("Sparse Segment Trees") write the same tree with pointers; this page uses the index pool.
+
+<CodeFromFile path="templates/data-structures/dynamic-segment-tree.cpp" mark="22-24,45,50-58,63-64" />
+
+- **Lines 22–24:** the pool: `L`, `R`, `sum`, each starting with one entry, node 0 (children 0, sum 0); `root = 0` is the empty tree.
+- **Line 45:** a call that receives 0 creates its node; the new node has sum 0, which matches "all zeros".
+- **Line 50:** $t_m = t_l + \lfloor (t_r - t_l) / 2 \rfloor$ in `long long`: no overflow, and the floor also for negative $lo$.
+- **Lines 51–57:** recurse into one child and store the returned index **after** the call (the pool may have grown during it).
+- **Line 58:** the pull; a missing child contributes `sum[0] = 0`.
+- **Lines 63–64:** a null node or an outside node returns 0, the identity.
+
+### Full Solution Of The Motivating Problem
+
+The template as it is, over the salary range $[1, 10^9]$, counting employees per salary:
+
+<CodeFromFile path="solutions/data-structures/segment-tree-dynamic-merging/variants/salaryqueriesonline.cpp" mark="69-75,83,87,93-96,98" />
+
+- **Lines 69–75:** the [node bound](#node-count-bound) for $n + q$ inserting adds; line 83 reserves it, so the pool never reallocates.
+- **Line 87:** each initial salary is one inserting add.
+- **Lines 93–96:** a change removes the old salary (an existing path, no new node) and inserts the new one.
+- **Line 98:** "? a b" is `query(a, b)` as read.
+- Total: $O((n + q) \log N)$ time, at most 85 MB.
+
+## Common Mistakes
+
+Each mistake comes with a tiny test that exposes it. Mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. A reference into the pool across the recursive call.**
+
+```cpp
+int &c = L[v];                       // WRONG: new_node() below may reallocate L
+c = add(L[v], tl, tm, pos, delta);
+```
+
+Test: the template's demo (`add 3`, `add 1e9`, `add 11`) without `reserve`. Under `-fsanitize=address` this is a heap-use-after-free in every C++ standard. The shorter `L[v] = add(L[v], ...)` is defined since C++17 (the right side is evaluated first),
+but under `-std=c++14` g++ 16 evaluates `L[v]` first and the same test fails. Fix: store the result in a local, then assign (lines 52–53).
+
+**2. A fixed pool sized by a guess.**
+
+```cpp
+const int MAXNODES = 2000000;        // WRONG for n + q = 4e5 inserting adds: up to 5 324 287 nodes
+int L[MAXNODES], R[MAXNODES];
+```
+
+Test: the generator's `max` shape 1 ($n + q$ distinct salaries). Random distinct salaries need about $5 \cdot 10^6$ nodes; the program writes past the arrays. Fix: compute the [bound](#node-count-bound) and size by it (or use vectors).
+
+**3. The midpoint with negative positions.**
+
+```cpp
+long long tm = (tl + tr) / 2;        // WRONG for negative ranges: C++ rounds towards 0
+```
+
+Test: range $[-4, -1]$, `add(-4, 1)`. The node $[-4, -3]$ computes $(-7) / 2 = -3$ in C++ (division rounds towards 0), so its left child is $[-4, -3]$ again and the recursion never ends (stack overflow). Fix: $t_l + (t_r - t_l) / 2$, the floor. With `int` positions near $2^{31}$, $t_l + t_r$ also overflows.
+
+**4. Using index 0 as a real node.**
+
+```cpp
+vector<int> L, R; vector<long long> sum;   // WRONG: empty pool, so the first node gets index 0
+```
+
+Test: `add(3, 1)`, `add(3, 1)`, `query(3, 3)`. The root becomes node 0, which every later call reads as "missing" and creates again, so the second add builds a fresh path and the answer is 1 instead of 2. Fix: start every array with the null entry (`L(1, 0)`).
+
+**5. Growing the pool without `reserve` at the limits.**
+
+Not wrong, but costly: a `vector` doubles its capacity and copies, so its peak memory is up to three times the live size. On $4 \cdot 10^5$ random adds over $[1, 10^9]$ the pool used 205 MB of peak memory without `reserve` and 80 MB with it.
+Fix: reserve the [bound](#node-count-bound), as the solution does.
+
+## Generate Tests And Compare
+
+A dynamic tree passes the sample even with a wrong split or a missing removal, and the bugs above appear only at extreme positions. The general workflow (generator modes, the stress loop `stress.sh` / `stress.bat`,
+shrinking, `run_cpp_tests.py`, timing at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Salary Queries (motivating) | array of salaries, scan per question, $O(nq)$ | 7 |
+| Lomsat gelral ([merging](#segment-tree-merging)) | count the colours of each subtree from scratch, $O(n^2)$ | 6 |
+
+<CodeFromFile path="solutions/data-structures/segment-tree-dynamic-merging/variants/salaryqueriesonline.gen.cpp" mark="7-14" />
+
+The marked lines are the edge list: both ends of the range ($1$ and $10^9$); the sample; queries touching exactly one end; all salaries equal; a change to the same salary; neighbours $2^{29}$ and $2^{29} + 1$ on the two sides of a deep split; an empty range in a sparse tree.
+Small inputs have $n \le 10$, $q \le 12$ with salaries in `1..8` (dense) or up to $10^9$ (sparse, short queries). Max inputs have $n = q = 2 \cdot 10^5$ in three shapes: random; every change to a new distinct salary (the most nodes); salaries clustered at both ends with queries $[1, 10^9]$ and $[x, x]$.
+
+<CodeFromFile path="solutions/data-structures/segment-tree-dynamic-merging/variants/salaryqueriesonline.brute.cpp" />
+
+Run it: `bash ../../../../scripts/stress.sh salaryqueriesonline 500` in `solutions/data-structures/segment-tree-dynamic-merging/variants` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/segment-tree-dynamic-merging solutions/data-structures/segment-tree-dynamic-merging/variants --max 3` from the repo root. The Salary Queries kit sits in `variants/` because the problem's note belongs to the [treap solution](../../../practice/ladders/data-structures/balanced-bsts/salaryqueries/), which now records this solution too; the runner skips `variants/` unless the folder is named.
+
+**What the kit caught.** With bugs injected on purpose: `pos < tm` instead of `pos <= tm` and a change without the removal of the old salary both failed edge case 1; in Lomsat gelral, ignoring ties in the pull and a missing pull after a merge failed edge case 2 (the first sample),
+and a leaf merge with `max` instead of `+` failed edge case 3 (the second sample). The template test catches [mistake 1](#common-mistakes) under the sanitizer and asserts the node bounds.
+
+**When a dynamic tree test fails,** print every created node as `#v [tl, tr] sum L R` after each operation, next to the brute-force sum of its range. A node whose sum differs is the bug (add or pull); a node with a range that does not halve its parent's is the split (mistake 3);
+a node created twice for the same range is mistake 4. Also print `nodes()` after the max tests and compare it with the bound.
+
+**Edge-case checklist for dynamic segment trees:**
+
+- positions $lo$ and $hi$ themselves; a range of one position ($lo = hi$);
+- negative positions (if the statement allows them) and ranges near $2^{31}$;
+- two positions on the two sides of the root's split, and neighbours at maximal depth;
+- a query over an empty part of the range (answer 0), and $[lo, hi]$;
+- a value returning to 0 (the node stays); the same position added many times;
+- the most nodes: all inserting adds at distinct, spread-out positions.
+
+The generator covers all items except negative positions (CSES salaries are positive); the template test covers those.
+
+## Going Deeper
+
+Everything above is the core: a dynamic tree with point add and range sum, its node bound and its memory. This layer is the reference: other operations, range updates on a dynamic tree, descents,
+**segment tree merging** and **splitting** of value trees with their cost proofs, pool versus pointers, and how the idea connects to persistence and to offline compression.
+
+## Variants
+
+### Any Associative Operation
+
+Everything works for any merge with an identity $e$, as long as an untouched position holds $e$: node 0 stores $e$, a null child returns $e$, and `pull` reads $e$ from a missing child. For "absent" positions in a min tree this is $+\infty$
+(the [counterexample](#counterexample-a-null-node-that-is-not-the-identity)). If untouched positions hold some other default $c$ (for example "every value starts at 5"), a missing node over $[t_l, t_r]$ stands for $c$ repeated $t_r - t_l + 1$ times:
+return $c \cdot (t_r - t_l + 1)$ for a sum, $c$ for a min, instead of a stored constant. Time and memory are those of the core.
+
+**Pitfall: point set on a dynamic tree.** A "set" needs the leaf, so it creates the path like an add; a set to the default value still leaves the nodes in place.
+
+### Descent: The k-th Value
+
+In a value tree (counts per value), "the $k$-th smallest value" walks down: go left if the left child's count is at least $k$, else subtract it and go right. A missing child has count 0, so the walk never enters one.
+This is `kth` in [segment-tree-merge.cpp](#segment-tree-merging), $O(\log m)$; with values up to $10^9$ and online inserts and deletes it replaces an order-statistics tree. Precondition $1 \le k \le$ the total count.
+
+**Pitfall: negative counts.** After a removal of a value that was never inserted, a count is negative and the descent goes the wrong way; check the input or clamp.
+
+### Range Updates On A Dynamic Tree
+
+For "add $x$ on $[l, r]$" with $r - l$ up to $10^9$, combine this page with the [lazy segment tree](../lazy-segment-tree/): `push` must create both children before giving them the tag.
+
+```cpp
+void push(int v, long long tl, long long tm, long long tr) {
+    if (!L[v]) { int c = new_node(); L[v] = c; }   // create, then link (Mistake 1)
+    if (!R[v]) { int c = new_node(); R[v] = c; }
+    if (tag[v]) { apply(L[v], tl, tm, tag[v]); apply(R[v], tm + 1, tr, tag[v]); tag[v] = 0; }
+}
+```
+
+*Node bound.* A range update has at most 2 partial nodes per level ([Segment Tree](../segment-tree/#query-at-most-four-nodes-per-level)), and only children of partial nodes are created: at most 4 new nodes per level, $4h$ per operation, and queries that push also create nodes.
+Measured: $3 \cdot 10^5$ random range adds over $[1, 10^9]$ created $11\,817\,703$ nodes, at most 114 in one update ($4h = 120$). With a `long long` sum and tag that is about 280 MB: over a 256 MB limit.
+
+**Pitfall: memory of the lazy version.** Use the smallest types that fit, a sum tag that is never pushed (for add + sum a query can add $\text{tag}[v] \cdot |[t_l, t_r] \cap [l, r]|$ on the way down, so queries create no nodes), or switch tools:
+compress the endpoints offline ($2q$ coordinates, a normal lazy tree), or keep an interval map for range assign (CF 915E is the classic: it fits a dynamic lazy tree only with care).
+
+### Segment Tree Merging
+
+Give every vertex (or group) its own value tree over the same range $[1, m]$, all in one pool. The union of two trees is computed node by node: where only one tree has a node, its whole subtree is taken as it is;
+where both have one, merge the children and drop the second node.
+
+<CodeFromFile path="templates/data-structures/segment-tree-merge.cpp" mark="68-79" />
+
+<SegTreeFrame demo={mergeDemo} step={M.treeA} lang="en" />
+
+<SegTreeFrame demo={mergeDemo} step={M.treeB} lang="en" />
+
+<SegTreeFrame demo={mergeDemo} step={M.done} lang="en" />
+
+What to notice: $A = \{2, 5, 5\}$ (7 nodes) and $B = \{5, 7\}$ (6 nodes) over $[1, 8]$. Only 4 calls meet two nodes ($[1, 8]$, $[5, 8]$, $[5, 6]$ and the leaf 5); each of them drops one node of $B$. The subtree $[7, 8]$ of $B$ moves into $A$ in one step, and $[1, 4]$ of $A$ is never visited.
+The result counts $\{2, 5, 5, 5, 7\}$.
+
+*Cost.* A call with two non-null nodes drops one node for good; every other call returns at once and is the child of such a call. So **all merges together** cost $O(\text{nodes ever created})$, whatever the order. If $n$ values are inserted (at most $\lceil \log_2 m \rceil + 1$ nodes each), every sequence of merges takes $O(n \log m)$ time in total.
+This is why merging the children's trees into each vertex of a tree of $n$ vertices costs $O(n \log m)$, without small-to-large.
+
+**Example: Lomsat gelral** (CF [600E](https://codeforces.com/problemset/problem/600/E)). Each vertex has a colour in $[1, n]$; for every subtree, print the sum of the colours that occur most often. A node stores (largest count, sum of the colours with that count);
+a tie adds the sums. Process vertices children first, insert the vertex's colour, read the answer at the root, merge into the parent:
+
+<CodeFromFile path="solutions/data-structures/segment-tree-dynamic-merging/lomsatgelral.cpp" mark="51-56,58-69,101-106" />
+
+For $n = 10^5$: at most $n (\lceil \log_2 n \rceil + 1) = 1\,800\,000$ nodes; with three `int` fields and a `long long` sum, 20 bytes each, $36\,000\,020$ bytes; measured 40 MB and 0.28 s on the max tests. The DFS order is computed iteratively because a path of $10^5$ vertices is the worst case.
+
+<SegMergeViz client:visible lang="en" />
+
+**Pitfall: a merged tree is destroyed.** `merge(a, b)` reuses the nodes of both; after it, the old root `b` (and `a`, if you keep a copy) describes nothing valid. To keep both versions, copy each node you change (a persistent merge, [Persistent Data Structures](../persistent-data-structures/)), which costs memory per merge.
+
+**Pitfall: answer before merging into the parent.** In Lomsat gelral the answer of $v$ must be read after its children were merged into it and before $v$ is merged into its parent (line 104).
+
+### Splitting By Value
+
+`split(t, x)` cuts a value tree into the values $\le x$ and the values $> x$: walk the path of $x$; a node entirely on one side goes to that side as it is; a node that straddles $x$ is cut in two, the old node keeping the left part and one new node taking the right part.
+
+<CodeFromFile path="templates/data-structures/segment-tree-merge.cpp" mark="81-101" />
+
+*Cost.* Only the nodes on the path of $x$ straddle it, and each creates one node: at most $\lceil \log_2 m \rceil$ new nodes and $O(\log m)$ time. Splits therefore add $O(\log m)$ nodes each to the "nodes ever created" that pay for the merges: $n$ inserts, $s$ splits and any merges cost $O((n + s) \log m)$ in total.
+Example from the template's demo: $\{2, 5, 5, 5, 7\}$ split at 4 gives $\{2\}$ and $\{5, 5, 5, 7\}$; only the root is cut, 1 new node.
+
+The classic use is "move all values in a range from one group to another" (CF 911G *Mass Change Queries*: one tree per value over the positions, split out $[l, r]$ and merge it into the target tree).
+
+**Pitfall: empty nodes after a split.** A cut node may end with sum 0 and no children; queries and merges handle it, but node counts and memory include it.
+
+### Variant Chooser
+
+| Situation | Use | Time, memory |
+| --- | --- | --- |
+| point add / set, range sum / min / max, positions up to $10^9$, online | dynamic tree (this page) | $O(\log N)$, $\le \sum_d \min(2^d, k)$ nodes |
+| $k$-th smallest of a dynamic multiset of large values | value tree + descent | $O(\log m)$, same |
+| range add / assign on a huge range, online | dynamic lazy tree, or never-pushed tags | $O(\log N)$, up to $4h$ new nodes per operation |
+| a value set per vertex, subtree answers | merging up the tree | $O(n \log m)$ total, $n(\lceil \log_2 m \rceil + 1)$ nodes |
+| move a value range between groups | split + merge | $O((n + s) \log m)$ total |
+| several versions of the tree | path copying ([persistent](../persistent-data-structures/)) | $O(\log N)$ new nodes per update |
+
+For the situations where a dynamic tree is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Pool or `new`.** Measured on one laptop (Apple clang and g++ 16, `-O2`; $4 \cdot 10^5$ adds over $[1, 10^9]$, $2 \cdot 10^5$ queries): the index pool with `reserve` peaked at 80 MB, without `reserve` at 205 MB, and a pointer tree (`new Node`, 24 bytes per node, 32 with the allocator's overhead) at 157 MB; all three took 0.25–0.30 s.
+  The pool also makes clearing between test cases one `resize(1)`, and its 32-bit indices are half the size of pointers.
+- **Static arrays.** `static int L[N], R[N]` with `N` from the bound is as good as a reserved `vector`; never size them by a guess ([mistake 2](#common-mistakes)).
+- **Narrow types.** Counts up to $4 \cdot 10^5$ fit in `int`: 12 bytes per node instead of 16, 64 MB instead of 85 MB for Salary Queries.
+- **Several test cases.** Reset the pool to its null entry and the root to 0; do not reuse nodes of an earlier test.
+- **Negative or 64-bit ranges.** Use `long long` positions and the floor midpoint; for $[0, 10^{18}]$ the height is 60 and a path has 61 nodes.
+- **I/O.** Apple clang's `libc++` streams read the Salary Queries max test in about 1 s, g++ in 0.2–0.3 s; on a slow standard library use `scanf` or a custom reader.
+
+## Connections And History
+
+- **Offline alternative.** Whenever the queries can be read first, [coordinate compression](../offline-tricks/#coordinate-compression) shrinks the range to the $n + q$ values that occur, and a [Fenwick tree](../fenwick-tree/) does the rest; Salary Queries is also solved that way, with an order-statistics tree ([PBDS](../pbds-order-statistics/)) and with a [treap](../balanced-bsts/).
+  The dynamic tree is the **online** answer and keeps the familiar segment-tree code.
+- **Persistence.** A [persistent segment tree](../persistent-data-structures/) uses the same pool and null node, but copies each node on the path instead of changing it. A dynamic tree is the special case where a new node is only made for a missing one.
+- **Merging and small-to-large.** [DSU on tree](../dsu-on-tree/) answers subtree questions by merging the smaller map into the larger, $O(n \log n)$ map operations; segment tree merging does the same in $O(n \log m)$ node visits with a structure that also answers range questions on the merged values.
+- **Nesting.** A Fenwick tree whose cells are dynamic trees answers "count values in $[x_1, x_2]$ among positions $[l, r]$" with point updates, online, in $O(\log n \log m)$ and $O(q \log n \log m)$ nodes; the offline and static forms of these 2D questions use compression or a merge-sort tree.
+- **History.** Creating segment-tree nodes on demand is folklore in competitive programming (CP-Algorithms calls it "dynamic segment tree", the USACO Guide "sparse segment tree"). Segment tree merging and splitting are standard in Chinese olympiad training: OI Wiki has a page on them with Luogu's template problems P4556 (merging) and P5494 (splitting), and gives no origin or date.
+
+## Check Yourself
+
+1. A dynamic tree over $[1, 10^9]$ receives `add(1, 1)` and `add(10^9, 1)`. How many nodes exist?
+
+<Hint title="Answer">
+The path of 1 has 31 nodes (leaf at depth 30) and the path of $10^9$ has 30 (leaf at depth 29); they share only the root: $31 + 29 = 60$ nodes. The template's test asserts this.
+</Hint>
+
+2. Find the bug in this `add` for Salary Queries, and give a tiny test that exposes it.
+
+```cpp
+int add(int v, long long tl, long long tr, long long pos, long long delta) {
+    if (v == 0) v = new_node();
+    if (tl == tr) { sum[v] = delta; return v; }
+    long long tm = tl + (tr - tl) / 2;
+    if (pos <= tm) { int c = add(L[v], tl, tm, pos, delta); L[v] = c; }
+    else           { int c = add(R[v], tm + 1, tr, pos, delta); R[v] = c; }
+    sum[v] = sum[L[v]] + sum[R[v]];
+    return v;
+}
+```
+
+<Hint title="Answer">
+The leaf **sets** `sum[v] = delta` instead of adding it, so two employees with the same salary count once, and a removal sets the count to $-1$. Test: `2 1` / `5 5` / `? 5 5`: expected 2, this prints 1. Fix: `sum[v] += delta`.
+</Hint>
+
+3. Is the invariant "a missing node holds only zeros" still true if the statement says every position starts at value 1? What must change?
+
+<Hint title="Answer">
+No: a missing node over $[t_l, t_r]$ holds $t_r - t_l + 1$ ones. The null case must return the length of its intersection with $[l, r]$ (and a new node must start with sum $t_r - t_l + 1$, not 0). See [Any Associative Operation](#any-associative-operation).
+</Hint>
+
+4. A problem has $q = 10^6$ point adds over $[1, 10^9]$ and a 256 MB limit. Does the template fit?
+
+<Hint title="Answer">
+The bound is $\sum_{d=0}^{30} \min(2^d, 10^6) = 2^{20} - 1 + 11 \cdot 10^6 = 12\,048\,575$ nodes; at 16 bytes that is 193 MB, and 145 MB with `int` sums. It fits, with `reserve` (without it the doubling peak would not). If the queries can be read first, compression needs only $10^6$ cells.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "dynamic segment tree" or name the better tool.
+
+   - (a) Point add, range sum, positions up to $10^9$, each query decoded with the previous answer.
+   - (b) The same, but all queries are given in the input at once and the memory limit is 64 MB.
+   - (c) $10^5$ operations "insert $x$", "erase $x$", "how many elements are $\le x$", $x \le 10^9$.
+   - (d) For every vertex of a tree, the number of distinct colours in its subtree.
+   - (e) Range assign on $[1, 10^9]$ with few distinct pieces, then print the final array as runs.
+   - (f) Point set, range minimum on $n = 2 \cdot 10^5$ positions.
+
+<Hint title="Answer">
+(a) dynamic segment tree (forced online). (b) a trap: compress offline and use a Fenwick tree. (c) dynamic segment tree (or PBDS / a balanced BST). (d) segment tree merging (Going Deeper), or DSU on tree. (e) a trap: an interval map (ODT). (f) a trap: a plain segment tree over $[1, n]$.
+</Hint>
+
+6. (Going Deeper) Why does merging the trees of all children into every vertex cost only $O(n \log n)$ in total for Lomsat gelral, even on a path?
+
+<Hint title="Answer">
+Every call that meets two nodes drops one node forever, and every other call is a child of such a call or a top-level call. The tree never gains nodes in a merge, and at most $n(\lceil \log_2 n \rceil + 1)$ nodes are ever created, so the total over all merges is $O(n \log n)$, whatever the shape of the tree.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating. No VNOJ problem in the VNOI Wiki index is about dynamic trees or merging.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Increasing Subsequence II', url: 'https://cses.fi/problemset/task/1748', note: 'The Template over the values [1, 1e9]: dp[i] = 1 + sum of dp over smaller values, modulo 1e9 + 7' },
+		{ judge: 'CSES', name: 'Distinct Colors', url: 'https://cses.fi/problemset/task/1139', note: 'Segment Tree Merging with a presence tree per subtree (also solved on the DSU on tree page)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '474E - Pillars', url: 'https://codeforces.com/problemset/problem/474/E', rating: 2000, note: 'max dp over heights up to 1e15 (Any Associative Operation: max, with the argmax); dynamic tree over the heights' },
+		{ judge: 'Codeforces', name: '208E - Blood Cousins', url: 'https://codeforces.com/problemset/problem/208/E', rating: 2100, note: 'Segment Tree Merging over depths, plus the p-th ancestor' },
+		{ judge: 'Codeforces', name: '600E - Lomsat gelral', url: 'https://codeforces.com/problemset/problem/600/E', rating: 2300, note: 'Segment Tree Merging: solved in full in Going Deeper, with a kit' },
+		{ judge: 'Codeforces', name: '1009F - Dominant Indices', url: 'https://codeforces.com/problemset/problem/1009/F', rating: 2300, note: 'Segment Tree Merging over depths: the first depth with the largest count (a descent)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '915E - Physical Education Lessons', url: 'https://codeforces.com/problemset/problem/915/E', rating: 2300, note: 'Range Updates On A Dynamic Tree: range assign over [1, 1e9]; watch the memory (or use an interval map)' },
+		{ judge: 'Codeforces', name: '817F - MEX Queries', url: 'https://codeforces.com/problemset/problem/817/F', rating: 2300, note: 'range set / clear / flip over [1, 1e18] and the first missing value (a descent); offline compression is the usual route' },
+		{ judge: 'Codeforces', name: '911G - Mass Change Queries', url: 'https://codeforces.com/problemset/problem/911/G', rating: 2500, note: 'Splitting By Value plus merging: one position tree per value, move [l, r] from x to y' },
+		{ judge: 'Luogu', name: 'P5494 - Segment tree splitting (template)', url: 'https://www.luogu.com.cn/problem/P5494', note: 'multisets over the values [1, m]: split the values in [x, y] off into a new set, merge one set into another, add copies, count in a range, k-th smallest (n, m ≤ 2·10^5, counts need long long): Splitting By Value and merging' },
+	]}
+/>
+
+For *Increasing Subsequence II*:
+
+<Hint n={1}>
+Let $f(i)$ be the number of increasing subsequences ending at position $i$. Then $f(i) = 1 + \sum f(j)$ over $j < i$ with $x_j < x_i$.
+</Hint>
+
+<Hint n={2}>
+Scan left to right with a dynamic tree over the values $[1, 10^9]$: $f(i) = 1 + $ `query(1, x_i - 1)`, then `add(x_i, f(i))`; keep sums modulo $10^9 + 7$. The answer is $\sum f(i)$.
+</Hint>
+
+For *Distinct Colors*:
+
+<Hint n={1}>
+A presence tree: a leaf stores 1 if the colour occurs, and a merged leaf stays 1 (take `max`, not `+`).
+</Hint>
+
+<Hint n={2}>
+Colours go up to $10^9$: use the range $[1, 10^9]$ directly (31 nodes per vertex, $6.2 \cdot 10^6$ nodes for $2 \cdot 10^5$ vertices), or compress first; the answer of a vertex is the root's sum after its children are merged in.
+</Hint>
+
+For *Pillars*:
+
+<Hint n={1}>
+$dp[i] = 1 + \max dp[j]$ over $j < i$ with $h_j \le h_i - d$ or $h_j \ge h_i + d$: two range maxima over the heights.
+</Hint>
+
+<Hint n={2}>
+Heights go up to $10^{15}$: a dynamic max tree over $[1, 10^{15}]$ (height 50), storing (best dp, index) to rebuild the sequence.
+</Hint>
+
+For *Mass Change Queries*:
+
+<Hint n={1}>
+Values are at most 100: keep one dynamic tree per value over the positions $[1, n]$.
+</Hint>
+
+<Hint n={2}>
+"Change $x$ to $y$ in $[l, r]$": split the tree of $x$ into $[1, l - 1]$, $[l, r]$, $[r + 1, n]$ (two splits by position), merge the middle part into the tree of $y$, and glue the other two back. At the end, walk each tree's leaves to write the array.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Dynamic segment tree: contest checklist">
+
+**Key takeaways:**
+
+- A node exists only after an update walked through it; child index 0 = missing = all identity.
+- One update creates at most $\lceil \log_2 N \rceil + 1$ nodes; $k$ inserting updates at most $\sum_d \min(2^d, k)$.
+- Pool of index arrays, node 0 = null, `reserve` the bound: 16 bytes per node.
+- Merging drops one node per two-node call: all merges cost $O(\text{nodes created})$; a split adds $O(\log m)$ nodes.
+
+**Recognition cues:** positions or values up to $10^9$ with online queries; per-vertex value sets united up a tree; "move all $x$ in $[l, r]$ to $y$".
+
+**Core to know by heart:**
+
+```cpp
+int add(int v, long long tl, long long tr, long long pos, long long d) {
+    if (v == 0) v = new_node();
+    if (tl == tr) { sum[v] += d; return v; }
+    long long tm = tl + (tr - tl) / 2;
+    if (pos <= tm) { int c = add(L[v], tl, tm, pos, d); L[v] = c; }
+    else           { int c = add(R[v], tm + 1, tr, pos, d); R[v] = c; }
+    sum[v] = sum[L[v]] + sum[R[v]];
+    return v;
+}
+```
+
+**Before submitting:**
+
+- the child index is stored after the call ([mistake 1](#common-mistakes));
+- the pool is sized from the bound and starts with node 0 ([mistakes 2, 4](#common-mistakes));
+- the floor midpoint for negative ranges ([mistake 3](#common-mistakes));
+- null returns the identity of the merge.
+
+**Limits ↔ complexity:** $q \le 4 \cdot 10^5$ inserting adds over $10^9$: 5.3 million nodes, 85 MB; $10^6$: 193 MB, tight.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Salary Queries: students explain why a counting array and a normal segment tree fail (4 GB, 32 GB) and what compression needs (all queries first).
+2. (10 min) Draw the full tree over $[1, 16]$ faintly; perform `add 3`, `add 11`, `add 12`, drawing only the created nodes and numbering them in creation order.
+3. (10 min) `query(2, 12)`: students say for each child whether it is missing, outside, inside or partial.
+4. (10 min) The node bound: one path per add; why depth $d$ holds at most $\min(2^d, k)$ nodes; compute 5 324 287 and 85 MB.
+5. (10 min) Students code the template and run mistake 4's test (index 0 used as a node).
+
+**Homework:** Salary Queries online, Increasing Subsequence II.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Mistake 1 live: compile the reference version under `-fsanitize=address` without `reserve`.
+7. (15 min) Merging: $\{2, 5, 5\}$ and $\{5, 7\}$ on the board; the cost argument "each two-node call drops a node".
+8. (15 min) Lomsat gelral: the node (best count, sum), the tie rule, the order "insert, answer, merge into the parent".
+9. (5 min) Split by value on the same example; where 911G uses it.
+
+**Homework:** Distinct Colors by merging, Lomsat gelral; strong students try Mass Change Queries.
+
+**Board example:** the worked example (range $[1, 16]$, adds at 3, 11, 12, then the query $[2, 12]$), with the pool indices written next to the nodes.
+
+**Questions to ask:** "Why does a missing node not need a value?" (its range is all zeros.) "Why does a removal create no node?" (its path was created by the insertion.) "Why is merging cheap even on a path?" (each two-node call deletes a node.)
+
+**Typical mistakes:** Common Mistakes 1 (reference into a growing pool) and 4 (index 0 used as a real node) are the most frequent; 2 shows up as a crash on the largest tests only; 3 when the statement allows negative positions. In variants: the null identity of a min tree, and using a tree after it was merged away.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Segment Tree](https://cp-algorithms.com/data_structures/segment_tree.html), section "Dynamic segment tree" (creating children on demand, $O(q \log n)$ memory) and "Persistent segment tree".
+- [USACO Guide: Sparse Segment Trees](https://usaco.guide/plat/sparse-segtree): the pointer and the index (pool) implementations; "more commonly called dynamic segment tree".
+- [OI Wiki: 线段树合并 & 分裂](https://oi-wiki.org/ds/seg-merge-split/) (in Chinese): merging value trees in $O(n \log n)$ total, splitting in $O(\log n)$ per split, the template problems Luogu P4556 and P5494.
+- [VNOI Wiki: Tất tần tật về Cây Phân Đoạn](https://wiki.vnoi.info/algo/data-structures/segment-tree-extend) (in Vietnamese): segment tree basics this page builds on; it does not cover dynamic trees.
+- Practice: [CSES Problem Set](https://cses.fi/problemset/) (Range Queries, Tree Algorithms).
+
+**Repo anchors:**
+
+- Templates: [dynamic-segment-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/dynamic-segment-tree.cpp), [segment-tree-merge.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-merge.cpp)
+- [Salary Queries note](../../../practice/ladders/data-structures/balanced-bsts/salaryqueries/), [Lomsat gelral note](../../../practice/ladders/data-structures/segment-tree-dynamic-merging/lomsatgelral/), [Dynamic segment tree ladder](../../../practice/ladders/data-structures/segment-tree-dynamic-merging/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Persistent Data Structures](../persistent-data-structures/) (the same pool, with path copying), then [Lazy Segment Tree](../lazy-segment-tree/) on a dynamic range.

@@ -1,593 +1,723 @@
 ---
 title: "KMP"
-description: "Knuth-Morris-Pratt is the standard deterministic linear-time answer for \"find one pattern inside one text\" when you want a proof-backed exact matcher, not a probabilistic hash and not a heavier…"
+description: "Knuth-Morris-Pratt: the prefix function stores the longest border of every prefix, so after a mismatch the pattern slides forward without re-reading the text. Exact one-pattern matching in O(n + m), plus borders, periods and the prefix automaton."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 85
 prerequisites:
-  - topics/strings/hashing
+  - topics/foundations/cpp-language
+  - topics/foundations/patterns/two-pointers
 related:
   - topics/strings/z-function
+  - topics/strings/hashing
+  - topics/strings/aho-corasick
+  - topics/strings/suffix-automaton
+  - topics/strings/regex-finite-automata
+  - topics/strings/trie
+templates:
+  - templates/strings/kmp.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed (checklist in the report): cues and anti-cues merged into At A Glance, the notation / brute force / 'what survives' sections became From Brute Force To The Idea, the two invariants and both linear-time proofs became Why It Works (now full proofs: border-chain lemma, matcher invariant, potential argument with the 2n bound), the worked examples ababaca (i = 5 chain 3 -> 1 -> 0) and aba in ababa (overlaps) kept, the tradeoff table and rule of thumb moved to Do not use when and Connections And History, implementation notes 1-7 became Common Mistakes 1-4 and Going Deeper variants (concatenation trick, border chain, periods, prefix automaton, empty pattern, separator), practice archetypes went into Use when and the Practice Ladder, all references kept. Added: overview figure, 7 step figures from the strings engine (viz/kmp/figures.ts, numbers asserted in figures.test.ts), two visualizers (prefix function on ababaca, search abab in abababcababab; the engine runs kmp.cpp's lines), counterexample figure (restart at 0 misses aab in aaab), How Far It Scales with memory (6 MB at n = m = 1e6), variants with proofs (all borders, periods, prefix occurrence counts, prefix automaton with DP, distinct substrings, strong failure function / delay), VNOJ SUBSTR, CF ladder with ratings. Figure plan: overview yes, step figures 7, visualizer yes (two), counterexample figure yes. Kit: stringmatching (9 edge cases; injected 'matched = 0' after a full match caught by edge case 5, 'matched = 0' on mismatch caught by edge case 7); templates/strings/kmp.test.cpp (pi and matches vs definitions, 2n comparison bound). Index convention pass 2026-12-02: strings are 0-based std::string; substrings written half-open s[l, r) like the strings engine; pi[i] is a length; positions printed 0-based (SUBSTR wants 1-based: i - m + 2). VNOJ SUBSTR: statement checked 2026-12-02. Open questions: none."
 ---
 
-Knuth-Morris-Pratt is the standard deterministic linear-time answer for "find one pattern inside one text" when you want a proof-backed exact matcher, not a probabilistic hash and not a heavier suffix structure. More importantly, it teaches one of the most reusable ideas in strings:
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import PrefixFunctionViz from '~/components/viz/kmp/PrefixFunctionViz.svelte';
+import KmpSearchViz from '~/components/viz/kmp/KmpSearchViz.svelte';
+import { kmpPagePrefixDemo, kmpPageSearchDemo } from '~/components/viz/kmp/demos';
+import { overview, counterexample, piSteps, searchSteps } from '~/components/viz/kmp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-1. a mismatch does not destroy all previous work
-2. the part that survives is exactly a border
-3. borders themselves form a fallback chain
+export const P = piSteps();
+export const S = searchSteps();
 
-If `Z-function` feels like the "prefix matches everywhere" view, KMP is the "what is the longest prefix that still survives here?" view.
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+Knuth–Morris–Pratt (KMP) is the standard deterministic linear-time answer to "find one pattern inside one text".
+It also teaches one of the most reusable ideas about strings: a mismatch does not destroy the work done so far,
+the part that survives is exactly a **border**, and borders form a **fall-back chain**. The array that stores
+this chain, the prefix function, answers questions about borders and periods long after matching is done.
 
 ## At A Glance
 
-Reach for KMP when:
+- **Use when:** one pattern must be found exactly in one text, overlaps count, and you want a guaranteed worst case `O(n + m)`; or the statement is about the structure of one string: borders, prefix–suffix overlaps, periods, "the longest usable overlap after a mismatch", states "how much of the pattern is matched so far". Statement phrases: "count / list all occurrences of `p` in `t`", "find all borders", "shortest period", "how many times does each prefix occur", "count strings of length `n` that do not contain `p`" (the automaton).
+- **Do not use when:**
+  - many patterns are searched in one text: one KMP per pattern costs `O(k·n)`; use [Aho-Corasick](../aho-corasick/), which is KMP's failure links on a trie;
+  - the question is "how long a prefix matches **starting** at each position": that is the [Z-Function](../z-function/), which reads more directly (both are linear; they convert into each other);
+  - you compare many arbitrary substrings, or binary-search a length: use [String Hashing](../hashing/) (or a [suffix array](../suffix-array-lcp/) for an exact structure);
+  - the match is approximate (up to `k` errors, wildcards): plain KMP is exact only; use edit-distance DP or bit-parallel matching ([Bit Tricks](../../foundations/bit-tricks/));
+  - the input is tiny or matched once: `text.find(pattern)` is simpler (but it is `O(n·m)` in the worst case, see [How Far It Scales](#how-far-it-scales)).
+- **Key idea:** `pi[i]` = length of the longest proper border of `s[0, i+1)` (a prefix that is also a suffix, not the whole string). When `matched` characters of the pattern agree with the text and the next one does not, the only alignments that can still succeed keep a **border** of the matched part under the text; the longest is `pi[matched - 1]`, so jump `matched = pi[matched - 1]` and compare the same text character again. The text pointer never moves back.
+- **Complexity:** `O(m)` time to build `pi` (at most `2m` comparisons), `O(n)` to scan the text, `O(n + m)` in total; `O(m)` extra memory for `pi` (6 MB for both strings and `pi` at $n = m = 10^6$, [numbers](#how-far-it-scales)).
+- **Template:** [kmp.cpp](#the-template): `prefix_function(s)` and `find_matches(text, pattern)`, stress-tested. **Convention:** 0-based `std::string`; a substring is written half-open, `s[l, r)` = `s[l..r-1]`; `pi[i]` is a **length**; `find_matches` returns 0-based start positions, overlaps included.
+- **Main trap:** resetting `matched` to `0` (after a full match, or after a mismatch) instead of falling back to a border, and using `pi[j]` where `pi[j - 1]` is meant ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. compute `pi` by hand and explain each fall-back as "the next shorter border";
+  2. prove the matcher correct and prove the `2n` comparison bound with a potential argument;
+  3. code and stress-test exact matching with overlaps;
+  4. (Going Deeper) list all borders and periods, count the occurrences of every prefix, and build the prefix automaton for DP over generated strings.
 
-- one pattern must be matched exactly inside one text
-- overlaps matter
-- you want deterministic worst-case `O(n + m)`
-- the pattern's own border structure is useful beyond matching
-- the problem talks about borders, prefix-suffix overlaps, periods, or fallback states
+## Before You Start
 
-Strong contest triggers:
+- **Strings in C++** ([C++ For Contests](../../foundations/cpp-language/)): `std::string` is 0-based, `s.size()` is unsigned, `s[i]` is a `char`; read a word with `cin >> s` (fast I/O for $10^6$ characters).
+- **Amortised argument** ([Two Pointers](../../foundations/patterns/two-pointers/)): a pointer that only moves forward makes at most `n` moves in total, even if one step moves it far. KMP's proof is the same idea with a pointer that moves forward one step at a time and back in jumps.
+- **Prefix and suffix:** a prefix of `s` is `s[0, k)`, a suffix is `s[n-k, n)`; "proper" means shorter than `s`.
 
-- "count all exact occurrences of `p` in `t`"
-- "find all borders of a string"
-- "after a mismatch, keep the longest usable overlap"
-- "build an automaton on prefix states"
-- "reuse the overlap between suffix of what matched and prefix of the pattern"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. List all proper prefixes of `abab` that are also suffixes of it.
+2. A loop runs `i = 0..n-1`; inside it, a `while` loop moves a pointer `j` back, and `j` grows by at most `1` per `i`. Why is the total number of `while` iterations at most `n`?
+3. What does `string("abc").substr(1)` return, and what are `s[0, 2)` and `s[1, 3)` for `s = "abc"`?
 
-- many patterns against one text: [Aho-Corasick](../aho-corasick/) is the right multi-pattern machine
-- the problem is more naturally "how much does the whole prefix match at every position?": [Z-Function](../z-function/) may read more cleanly
-- substring equality queries dominate: [String Hashing](../hashing/) or suffix structures may be the real tool
-- approximate matching is needed: plain KMP is exact only
+<Hint title="Answers">
+1. `ab` and the empty string (`a` is a prefix but not a suffix; `abab` itself is not proper).
+2. Every `while` iteration decreases `j` by at least `1`, `j` never goes below `0`, and the total increase is at most `n`: you cannot take away more than was put in ([Two Pointers](../../foundations/patterns/two-pointers/)).
+3. `"bc"`; `s[0, 2) = "ab"` and `s[1, 3) = "bc"` (the right end is not included).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can define `pi[i]` without ambiguity
-- you can explain why only borders matter after a mismatch
-- you can derive both prefix-function construction and text matching from the same invariant
-- you know when to write the classic stateful matcher and when the `pattern + '#' + text` trick is simpler
+- **border** of a string `w`: a string that is both a proper prefix and a suffix of `w`, e.g. `ab` for `abab`. The empty string is always a border.
+- **prefix function** `pi`: `pi[i]` = length of the longest border of `s[0, i+1)`; `pi[0] = 0`.
+- **fall-back** (failure link): the jump `j = pi[j - 1]` from a border of length `j` to the next shorter border.
+- **matched length** `matched` (often `j`): how many leading characters of the pattern agree with the text just read.
+- **overlapping occurrences:** occurrences that share characters, like `aba` at `0` and `2` in `ababa`.
+- **period** `p` of `s` (Going Deeper): `s[i] = s[i + p]` for every valid `i`; `p` is a period exactly when `n - p` is a border.
+- **prefix automaton** (Going Deeper): the table `aut[j][c]` = matched length after reading `c` in state `j`.
 
-## Prerequisites
+## Motivating Problem: String Matching
 
-- [Z-Function](../z-function/) for the neighboring exact-match perspective
-- [String Hashing](../hashing/) for the deterministic-vs-probabilistic tradeoff
+> Given a string (the text) and a pattern, count the positions where the pattern occurs in the string.
+> Limits: $1 \le n, m \le 10^6$ (lengths of the text and the pattern), lowercase letters `a`–`z`.
 
-## Problem Model And Notation
+This is CSES [String Matching](https://cses.fi/problemset/task/1753) (time limit 1 s).
 
-Let:
+**Input:** the text on the first line, the pattern on the second. **Output:** one number, the count.
 
-- `P` be the pattern, length `m`
-- `T` be the text, length `n`
+| Sample input | Sample output |
+| --- | --- |
+| `saippuakauppias`<br />`pp` | `2` |
 
-We use zero-based indexing.
+By hand: `pp` occurs at positions `3` and `10` (0-based): `sai`**`pp`**`uakau`**`pp`**`ias`. Occurrences may overlap: in `aaaaa` the pattern `aa` occurs `4` times.
 
-A **border** of a string is a proper prefix that is also a suffix.
+## From Brute Force To The Idea
 
-For a string `S`, define the prefix function:
+### Notation
+
+The text is `t` of length `n`, the pattern `p` of length `m`, both 0-based `std::string`. A substring is written
+half-open, `t[l, r)` = `t[l..r-1]`, which has `r - l` characters. The prefix function of a string `s`:
 
 $$
-\pi[i] = \text{length of the longest proper prefix of } S[0..i] \text{ that is also a suffix of } S[0..i].
+\pi[i] = \max \{\, k \le i :
 $$
 
-So `pi[i]` is a length, not an index.
-
-Example: if `S = "ababaca"`, then:
-
 $$
-\pi = [0, 0, 1, 2, 3, 0, 1].
+s[0, k) = s[i+1-k,\ i+1) \,\}.
 $$
 
-The KMP matching state is:
-
-$$
-j = \text{current matched prefix length of } P.
-$$
-
-During matching, after reading some prefix of the text, `j` means:
-
-- the last `j` text characters match `P[0..j-1]`
-- no longer prefix of `P` has that property
-
-That is the main invariant of the algorithm.
-
-## From Brute Force To The Right Idea
+So `pi[i]` is the length of the longest **border** of the prefix `s[0, i+1)`: a proper prefix that is also a suffix.
+It is a **length**, not an index. For `s = ababaca`, `pi = [0, 0, 1, 2, 3, 0, 1]`: for example `pi[4] = 3` because
+`aba` is both a prefix and a suffix of `ababa`.
 
 ### Brute Force
 
-The naive exact matcher tries every shift:
+Put the pattern at every start `i = 0..n-m`, compare left to right, stop at the first mismatch, move the pattern by one.
+That costs up to `m` comparisons per start, `O(n·m)` in total. The bad case is repetitive: `t = aaaa…a`, `p = aa…ab`. Every
+start matches `m - 1` characters before failing, and the next start re-reads `m - 2` of them.
 
-- align `P` at every start position in `T`
-- compare characters left to right
-- after a mismatch, move the pattern by one
+### What Survives A Mismatch
 
-Worst-case time is `O(nm)`.
+Suppose `matched = j` characters agree, `p[0, j) = t[i-j, i)`, and then `p[j] ≠ t[i]`. Which shorter alignments can
+still succeed? An alignment that keeps `k` characters (`k < j`) under the text needs `p[0, k)` to equal the last `k` text
+characters `t[i-k, i)`, which are also the last `k` characters of `p[0, j)`. So `p[0, k)` must be **both a prefix and a suffix**
+of `p[0, j)`: a border. Alignments that keep no border are hopeless, and the best one to try first keeps the **longest**
+border, of length `pi[j - 1]`.
 
-The failure mode is easy to see on repetitive strings:
+<StringView frame={overview('en')} lang="en" />
 
-- `T = aaaaaaaaa...`
-- `P = aaaaab`
+What to notice: after `abab` matched and `p[4] = c ≠ t[4] = a`, the pattern slides by `4 − pi[3] = 2`, so its prefix `ab` lands on the text's `ab`
+that was already read. Those two characters are not compared again, and the next comparison is the **same** text character `t[4]` with `p[2]`.
 
-You keep rechecking almost the same prefix of `P` over and over.
+If the longest border also fails against `t[i]`, try the next shorter border: the longest border of the border, `pi[pi[j-1] - 1]`, and so on
+(the [chain lemma](#lemma-1-the-border-chain) proves that this visits every border). The whole algorithm:
 
-### What Actually Survives After A Mismatch
+1. compute `pi` of the pattern (the same fall-back idea, run on the pattern against itself);
+2. scan the text once; on a mismatch follow the chain `matched = pi[matched - 1]`; after a full match also continue from `pi[m - 1]` (overlaps).
 
-Suppose we matched `j` characters:
+### How Far It Scales
 
-$$
-P[0..j-1] = T[i-j..i-1]
-$$
+Let `n` = text length, `m` = pattern length.
 
-and then `P[j] != T[i]`.
+- **Build `pi`:** at most `2m` character comparisons ([proof](#potential-argument-at-most-2n-comparisons)), `O(m)`.
+- **Scan:** at most `2n` comparisons, `O(n)`. Total `O(n + m)`, with no hidden constant beyond `2`.
+- **Memory:** the text and the pattern (one byte per character) plus `pi`, one 4-byte `int` per pattern character: $10^6 + 10^6 + 4 \cdot 10^6 = 6 \cdot 10^6$ bytes, about 6 MB of a 256 MB limit, at $n = m = 10^6$. The [concatenation variant](#the-concatenation-trick) stores a string of $2 \cdot 10^6 + 1$ characters and its `pi`: about 10 MB. No recursion.
 
-What shift is still possible?
+Worst case of the naive scan, `t = a^n`, `p = a^(m-1) b` with `m = n/2`: $(n - m + 1) \cdot m \approx n^2/4$ comparisons. At roughly $10^8$ simple operations per second:
 
-The already matched text suffix can only remain useful if it is also a prefix of the pattern. So after a mismatch, the next candidate state must be a border of `P[0..j-1]`.
+| `n`, `m = n/2` | Naive | 1 s? | KMP `≤ 2n + 2m` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 250 500 | yes | 3 000 | yes |
+| 10⁴ | 25 005 000 | yes | 30 000 | yes |
+| 10⁵ | 2.5·10⁹ | no | 3·10⁵ | yes |
+| 10⁶ | 2.5·10¹¹ | no | 3·10⁶ | yes |
 
-This is the crucial observation:
+`std::string::find` and `strstr` are naive in the worst case on most libraries: fine on random text, too slow on this input.
 
-- after a mismatch, the only survivors are borders
-- among those borders, the best first retry is the longest one
+## Worked Example, Step By Step
 
-That is exactly what `pi[j-1]` stores.
+Two parts: the prefix function of `s = ababaca` (where the fall-back chain has two jumps), then the search of `abab` in
+`abababcababab` (overlapping matches and one mismatch).
 
-### Why Prefix Function Is The Right Cache
+### Part 1: The Prefix Function Of `ababaca`
 
-If we knew, for every prefix `P[0..i]`, the length of its longest border, then on mismatch from state `j` we could jump to:
+After `i = 4` the border `aba` of `ababa` is known: `pi[4] = 3`.
 
-$$
-j \leftarrow \pi[j-1]
-$$
+<StringsFrame demo={kmpPagePrefixDemo} step={P.set4} lang="en" />
 
-instead of restarting from zero.
+What to notice: `pi[4] = pi[3] + 1`: the border `ab` of `abab` grew by one because `s[4] = s[2]`. A border can grow by at most one per step, so `pi[i] ≤ pi[i-1] + 1`.
 
-If that shorter border also fails against the current text character, we jump again:
+Now `i = 5`, `s[5] = c`. Start from `j = pi[4] = 3` and compare `s[5]` with `s[3]`:
 
-$$
-j \leftarrow \pi[\pi[j-1]-1],
-$$
+<StringsFrame demo={kmpPagePrefixDemo} step={P.fall3} lang="en" />
 
-and so on.
+What to notice: `c ≠ b`, so the border `aba` cannot grow. The next candidate is the longest border **of `aba`**, `j = pi[2] = 1`, read from the table, not searched for.
 
-So the whole algorithm becomes:
+<StringsFrame demo={kmpPagePrefixDemo} step={P.fall1} lang="en" />
 
-1. preprocess the pattern into its border fallback table `pi`
-2. scan the text left to right
-3. on mismatch, follow border links instead of moving the text pointer backward
+What to notice: `c ≠ b` again; fall back to `j = pi[0] = 0`. The chain visited the borders `3 → 1 → 0`, exactly the borders of `ababa`, longest first.
 
-This is why KMP is linear: the text pointer never rewinds, and the pattern state only moves along a precomputed border chain.
+<StringsFrame demo={kmpPagePrefixDemo} step={P.zero5} lang="en" />
 
-## Core Invariant And Why It Works
+What to notice: with `j = 0` the last test is `s[5]` against `s[0]`; it fails, so `pi[5] = 0`. Then `s[6] = a = s[0]` gives `pi[6] = 1`, and the build ends with `pi = [0, 0, 1, 2, 3, 0, 1]` after 8 comparisons, within `2n = 14`.
 
-### Invariant For Prefix-Function Construction
+### Part 2: Searching `abab` In `abababcababab`
 
-When building `pi` for a string `S`, suppose we are computing `pi[i]`.
+The pattern's prefix function is `pi = [0, 0, 1, 2]`. The first four characters match:
 
-Let:
+<StringsFrame demo={kmpPageSearchDemo} step={S.found0} lang="en" />
 
-$$
-j = \pi[i-1].
-$$
+What to notice: a full match at `0`. The pattern does not restart at `0`: it keeps its longest border `ab` (`matched = pi[3] = 2`), so the overlapping occurrence at `2` is found two characters later.
 
-Then before comparing `S[i]`, `j` is the length of the longest border of `S[0..i-1]`.
+At `t[6] = c` the matched part is `ab` (after the second occurrence):
 
-If `S[i] == S[j]`, that border extends by one, so:
+<StringsFrame demo={kmpPageSearchDemo} step={S.fallC} lang="en" />
 
-$$
-\pi[i] = j + 1.
-$$
+What to notice: `c ≠ p[2] = a`; the border of `ab` is empty, `matched = pi[1] = 0`, the pattern slides by `2`, and then `c ≠ p[0]` too, so `i` moves on. The text pointer never went back.
 
-If `S[i] != S[j]`, the current border cannot extend. The only smaller candidates worth trying are borders of that border, so we set:
+<StringsFrame demo={kmpPageSearchDemo} step={S.done} lang="en" />
 
-$$
-j \leftarrow \pi[j-1]
-$$
+What to notice: four occurrences, at `0, 2, 7, 9`, with 14 comparisons for 13 text characters, within `2n = 26`.
 
-and try again.
+## Guided Exercise
 
-This works because every suffix of `S[0..i-1]` that is also a prefix must itself be a border of the current longest border chain.
+Both visualizers run the template's own lines (`prefix_function`, then `find_matches` of `kmp.cpp`) and open on the worked examples.
 
-### Invariant For Text Matching
+1. In the first visualizer, step to `i = 5`. Before each step, say which border is tried next and which two characters are compared.
+2. Type `aabaaab` and press Run. Predict all of `pi` before stepping, then check. Where does the chain jump more than once?
+3. In the second visualizer, type the text `ababa` and the pattern `aba`. Predict the value of `matched` right after the first occurrence is reported.
+4. Type the text `aaab` and the pattern `aab`. At `i = 2` the comparison fails with `matched = 2`. What does the algorithm do, and why would "restart at `0`" miss the answer?
 
-While scanning text position `i`, let `j` be the current matched prefix length.
+<PrefixFunctionViz client:visible lang="en" />
 
-The invariant is:
+<KmpSearchViz client:visible lang="en" />
 
-$$
-P[0..j-1] = T[i-j..i-1]
-$$
+<Hint title="Check 2">
+`pi = [0, 1, 0, 1, 2, 2, 3]`. At `i = 5` (`s[5] = a`) the border `aa` of `aabaa` fails (`s[2] = b`), the chain falls back to `pi[1] = 1`, and `s[1] = a` matches: `pi[5] = 2`.
+</Hint>
 
-and `j` is maximal with that property.
+<Hint title="Check 3">
+`matched = pi[2] = 1`: the border `a` of `aba` stays under the text. The next two characters `ba` complete the second occurrence at `2`.
+</Hint>
 
-Now compare `T[i]` with `P[j]`.
+<Hint title="Check 4">
+It falls back to `matched = pi[1] = 1`: the text's last `a` is the border `a` of `aa`. Then `t[2] = a = p[1]`, and `t[3] = b = p[2]`: an occurrence at `1`. Restarting at `0` compares `t[2]` with `p[0]`, gets `matched = 1`, then fails at `t[3] = b ≠ p[1]` and never aligns the pattern at `1` ([counterexample](#counterexample-restart-at-0-after-a-mismatch)).
+</Hint>
 
-- If they match, we extend the invariant to `j + 1`.
-- If they mismatch, the only possible surviving states are borders of `P[0..j-1]`, so we repeatedly replace `j` by `pi[j-1]`.
+## Why It Works
 
-This never misses a match, because any valid next shift must preserve a suffix of the already matched text that is also a prefix of `P`.
+### Lemma 1: The Border Chain
 
-### Why The Algorithm Is Linear
+> Let `u` be the longest border of `w`. Then the borders of `w` shorter than `u` are exactly the borders of `u`.
 
-There are two standard proofs worth remembering.
+Proof. If `v` is a border of `u`, it is a prefix of `u`, hence of `w`, and a suffix of `u`, hence of `w` (because `u` is a suffix of `w`): so `v` is a border of `w`.
+Conversely, let `v` be a border of `w` with `|v| < |u|`. Both `v` and `u` are prefixes of `w`, so `v` is a prefix of `u`; both are suffixes of `w`, so `v` is a suffix of `u`. So `v` is a border of `u`. ∎
 
-#### 1. Prefix-function construction
+Applied again and again: the borders of `s[0, i)`, from the longest down, are `pi[i-1]`, `pi[pi[i-1] - 1]`, …, ending at `0`. Every border appears, none is skipped.
 
-In the build loop:
+### Lemma 2: How `pi[i]` Is Built From A Border Of `s[0, i)`
 
-- `i` increases from left to right exactly once
-- `j` only moves backward through `pi`
+> `s[0, k)` with `k ≥ 1` is a border of `s[0, i+1)` exactly when `s[0, k-1)` is a border of `s[0, i)` and `s[k-1] = s[i]`.
 
-Every backward jump strictly decreases `j`, and every successful character comparison increases it by one. Since `j` never becomes negative, the total number of decreases across the whole run is `O(m)`. Therefore the total build time is `O(m)`.
+Proof. Remove the last character from both the prefix `s[0, k)` and the suffix `s[i+1-k, i+1)`: the two strings are equal exactly when their first `k - 1` characters are equal (a border of length `k - 1` of `s[0, i)`) and their last characters are equal (`s[k-1] = s[i]`). ∎
 
-#### 2. Text matching
+**Correctness of `prefix_function`.** By Lemma 2, `pi[i] = j + 1` for the **longest** border length `j` of `s[0, i)` with `s[j] = s[i]`, or `0` if there is none.
+The loop starts with `j = pi[i-1]`, the longest border, and while `s[j] ≠ s[i]` it moves to the next shorter border `pi[j-1]`; by Lemma 1 it tries every border, longest first, so the first success is the longest. When `j = 0` and `s[0] ≠ s[i]`, no border extends and `pi[i] = 0`.
 
-During matching:
+### Invariant Of The Matcher
 
-- the text index only moves right
-- every failure jump strictly decreases `j`
-- every match increases `j`
+> After reading `t[0, i)`, `matched` is the length of the longest prefix of `p` that is a suffix of `t[0, i)` (and that is shorter than `m` once a full match has been reported).
 
-So the total number of character comparisons is linear in `n + m`. A convenient way to phrase it, also emphasized in course notes, is:
+Proof by induction on `i`. For `i = 0` both are `0`. Step: a prefix `p[0, k)` with `k ≥ 1` is a suffix of `t[0, i+1)` exactly when `p[0, k-1)` is a suffix of `t[0, i)` and `p[k-1] = t[i]`.
+Every prefix of `p` that is a suffix of `t[0, i)` is a suffix of the longest one, `p[0, matched)`, so it is a border of `p[0, matched)` or `p[0, matched)` itself;
+the loop tries `matched`, then its borders longest first (Lemma 1), and stops at the first `k - 1` with `p[k-1] = t[i]`. That is the longest. After a full match, `matched = m` is replaced by its longest border `pi[m-1]`, the longest prefix shorter than `m` that is a suffix of the text read so far. ∎
 
-- each step either advances in the text
-- or strictly shortens the current matched prefix
+So an occurrence ending at `i` is reported exactly when `matched` reaches `m` there: no occurrence is missed, and none is invented.
+In particular every occurrence's start `i - m + 1` is reported once, even when occurrences overlap.
 
-neither can happen too many times overall.
+### Potential Argument: At Most `2n` Comparisons
 
-### Failure Links And Prefix Function Are The Same Spine
+Take `j` (in the build) as a potential. Each iteration of the outer loop `i = 1..n-1`:
 
-Older expositions often describe KMP with a failure-link automaton. Contest code usually stores `pi`.
+- makes **one final comparison** (the one that succeeds and does `++j`, or the failed one with `j = 0`): at most `n - 1` of these in total;
+- makes some **failed comparisons followed by a fall-back**; each fall-back decreases `j` by at least `1`.
 
-These are the same idea in two surface forms:
+`j` starts at `0`, never goes below `0`, and grows by at most `1` per `i`, so the total decrease, and therefore the number of fall-backs, is at most `n - 1`.
+Total comparisons: at most `(n - 1) + (n - 1) < 2n`. The matcher is the same argument with `matched` as the potential and one text character per step: at most `2n` comparisons for a text of length `n`, plus the `2m` of the build.
+One text character can still cause many fall-backs (pattern `aaaab`, text `aaaac`: four at the `c`); the bound is on the **total**, which is what amortised means.
 
-- failure link from state `j` tells where to go after mismatch
-- `pi[j-1]` is exactly that fallback length
+### Counterexample: Restart At 0 After A Mismatch
 
-So when contest notes say:
+The proof needs the fall-back to try **every** border. A common shortcut is "on a mismatch, start over with `matched = 0`" (the text pointer still does not go back). Text `aaab`, pattern `aab`:
+
+<StringView frame={counterexample('en')} lang="en" />
+
+What to notice: at `i = 2`, `matched = 2` and `a ≠ b`. Restarting at `0` puts the pattern at `2` (`a` matches, then `b ≠ a`), and nothing is found. The border `a` of `aa` says that the alignment at `1` is still alive: fall back to `pi[1] = 1`, and `aab` is found at `1`.
+
+## Implementation
+
+### Pseudocode
 
 ```text
-j = pi[j - 1]
-```
-
-they are following one failure edge in the KMP automaton.
-
-## Complexity And Tradeoffs
-
-- prefix-function build: `O(m)`
-- matching one pattern against one text: `O(n + m)`
-- memory: `O(m)` for `pi`
-
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main limitation |
-| --- | --- | --- | --- |
-| naive scan | tiny inputs or one-off scripting | `O(nm)` worst-case | rescans too much |
-| [String Hashing](../hashing/) | many substring comparisons, equality queries, or when probabilistic checks are acceptable | often `O(n + m)` or better per query pattern | collisions unless deterministic safeguards are added |
-| [Z-Function](../z-function/) | prefix-match style tasks, concatenation tricks | `O(n + m)` | border chaining and fallback-state thinking are less direct |
-| KMP | deterministic exact one-pattern matching, borders, fallback states | `O(n + m)` | specialized to exact matching and prefix-border structure |
-| [Aho-Corasick](../aho-corasick/) | many patterns in one text | `O(total text + total patterns + matches)` | heavier preprocessing and automaton |
-
-Rule of thumb:
-
-- one exact pattern, one text, deterministic worst-case guarantee -> KMP
-- one exact pattern, but the statement talks in "prefix match at each shift" language -> Z-function may be the cleaner first lens
-- many patterns -> Aho-Corasick
-- repeated substring equality or binary search on answers -> hashing often plays a different role
-
-## Variant Chooser
-
-| Variant | What changes | When to choose it | Where it gets awkward |
-| --- | --- | --- | --- |
-| classic stateful matcher | keep `j` while scanning `T` | direct text scan, streaming, overlaps | slightly harder to explain on first read |
-| `pattern + '#' + text` prefix-function trick | compute `pi` on one combined string | contest implementation is short and uniform | needs a separator not in the alphabet |
-| border chaining | repeatedly follow `pi[x-1]` | all borders, period checks, prefix occurrence counts | not itself a matcher |
-| prefix automaton | precompute transitions from `pi` states | DP on generated strings, recursive texts, automaton tasks | heavier than plain KMP for simple matching |
-
-The important lesson is that KMP is bigger than "one matcher":
-
-- `pi` is a border table
-- border table gives failure links
-- failure links give a small deterministic automaton
-
-## Worked Examples
-
-### Example 1: Mechanical Trace On `ababaca`
-
-Let:
-
-$$
-S = \text{"ababaca"}.
-$$
-
-We compute `pi` left to right.
-
-Known final answer:
-
-$$
-\pi = [0, 0, 1, 2, 3, 0, 1].
-$$
-
-The instructive step is `i = 5`, where `S[i] = 'c'`.
-
-Before processing `i = 5`, we have:
-
-- prefix `S[0..4] = "ababa"`
-- `j = pi[4] = 3`
-
-So the current best border is `"aba"`.
-
-Try to extend it:
-
-- compare `S[5] = 'c'` with `S[3] = 'b'` -> mismatch
-
-The longest border fails, so fall back to the next border of `"ababa"`:
-
-$$
-j \leftarrow \pi[2] = 1
-$$
-
-Now try border `"a"`:
-
-- compare `S[5] = 'c'` with `S[1] = 'b'` -> mismatch
-
-Fall back again:
-
-$$
-j \leftarrow \pi[0] = 0
-$$
-
-Now there is no nonempty border left. Since `S[5] != S[0]`, we conclude:
-
-$$
-\pi[5] = 0.
-$$
-
-This is the whole algorithm in miniature:
-
-- start from the longest border
-- if it fails, only try borders of that border
-- never retry arbitrary lengths
-
-### Example 2: Contest-Style Matching With Overlaps
-
-Let:
-
-- `P = "aba"`
-- `T = "ababa"`
-
-The prefix function of `P` is:
-
-$$
-\pi = [0, 0, 1].
-$$
-
-Now scan the text with state `j`.
-
-1. Read `a`: `j = 1`
-2. Read `b`: `j = 2`
-3. Read `a`: `j = 3` -> full match ends here
-
-So we found one occurrence ending at this position. But because overlaps are allowed, we do **not** reset to zero. We continue from the longest proper border of the whole pattern:
-
-$$
-j \leftarrow \pi[2] = 1.
-$$
-
-Continue scanning:
-
-4. Read `b`: `j = 2`
-5. Read `a`: `j = 3` -> second full match
-
-So the matches start at positions `0` and `2`.
-
-This is exactly why full-match fallback matters: if you reset to zero blindly, you lose overlapping matches.
-
-## Algorithm And Pseudocode
-
-This repo's starter template is:
-
-- [kmp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/kmp.cpp)
-
-It uses the combined-string trick, but the classic stateful matcher is the right conceptual core.
-
-### Prefix Function
-
-```text
-prefix_function(S):
+prefix_function(s):                  # 0-based, pi[i] is a length
     pi[0] = 0
-    for i from 1 to |S|-1:
-        j = pi[i-1]
-        while j > 0 and S[i] != S[j]:
-            j = pi[j-1]
-        if S[i] == S[j]:
-            j = j + 1
+    for i = 1 .. n-1:
+        j = pi[i-1]                   # longest border of s[0, i)
+        while j > 0 and s[i] != s[j]: j = pi[j-1]
+        if s[i] == s[j]: j = j + 1
         pi[i] = j
-    return pi
+
+find_matches(t, p):
+    pi = prefix_function(p); matched = 0
+    for i = 0 .. n-1:
+        while matched > 0 and t[i] != p[matched]: matched = pi[matched-1]
+        if t[i] == p[matched]: matched = matched + 1
+        if matched == m: report i - m + 1; matched = pi[m-1]
 ```
 
-### Classic KMP Matcher
+### The Template
 
-```text
-match(T, P):
-    pi = prefix_function(P)
-    j = 0
-    for i from 0 to |T|-1:
-        while j > 0 and T[i] != P[j]:
-            j = pi[j-1]
-        if T[i] == P[j]:
-            j = j + 1
-        if j == |P|:
-            report match ending at i
-            j = pi[j-1]
+The exact file from `templates/`, checked by `kmp.test.cpp` against the definitions (all borders by brute force, every start compared) on thousands of small strings over 1–3 letters, and against the `2n` comparison bound.
+
+<CodeFromFile path="templates/strings/kmp.cpp" mark="22-27,43-54" />
+
+- **Lines 22–27, the build loop:** `j = pi[i - 1]` is the longest border of `s[0, i)`; the `while` walks the [border chain](#lemma-1-the-border-chain); `++j` is Lemma 2's extension.
+- **Lines 43–54, the matcher:** the same loop with the text on one side and the pattern on the other. Line 45 is the fall-back; line 52 keeps the longest border after a full match, so overlapping occurrences are found.
+- Lines 34–39 handle the empty pattern (it "occurs" at every position `0..n`); contest statements guarantee `m ≥ 1`.
+
+### Full Solution Of The Motivating Problem
+
+The solution keeps only the count (no position list), and walks the text with a range `for`.
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.cpp" mark="35-46" />
+
+- **Lines 35–46** are the template's matcher with `++count` instead of `push_back`. On the sample, `pi` of `pp` is `[0, 1]` and the count is `2`.
+- The count fits in `int` (at most $10^6$), but `long long` costs nothing.
+- Memory: the two strings and `pi` of the pattern, 6 MB at $n = m = 10^6$ ([How Far It Scales](#how-far-it-scales)); `pi` of the text is never built.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Resetting to `0` after a full match.**
+
+```cpp
+if (matched == m) { ++count; matched = 0; }        // WRONG: overlapping occurrences are lost
 ```
 
-### Combined-String Contest Variant
+Test: `aaaaa` / `aa`. Expected `4`, this prints `2`. Fix: `matched = pi[m - 1]`.
 
-Build:
+**2. Restarting at `0` on a mismatch, or falling back only once (`if` instead of `while`).**
 
-$$
-S = P + \# + T
-$$
-
-where `#` is a separator not appearing in either string.
-
-Then every position in `S` with:
-
-$$
-\pi[i] = |P|
-$$
-
-corresponds to one occurrence of `P` in `T`.
-
-Why this works:
-
-- every prefix of `S` of length `|P|` is exactly the pattern `P`
-- the separator prevents any longer match from leaking across the boundary
-- so when a suffix ending in the text part has prefix-function value `|P|`, it means that suffix ends with one exact copy of `P`
-
-This is often the shortest contest implementation if you already trust your prefix-function builder.
-
-## Implementation Notes
-
-### 1. `pi[i]` Is A Length, Not An Index
-
-This is the easiest off-by-one trap.
-
-If `j = pi[i-1]`, then the next character to compare is `S[j]`, not `S[j-1]`.
-
-### 2. After A Full Match, Fall Back To `pi[m-1]`
-
-If overlaps are possible, do not reset `j` to zero after one full occurrence.
-
-The correct transition is:
-
-```text
-j = pi[m - 1]
+```cpp
+if (j > 0 && s[i] != s[j]) j = pi[j - 1];          // WRONG: one step of the chain only
 ```
 
-### 3. Combined-String KMP Needs A Safe Separator
+Test: `prefix_function("ababaca")`: the `if` version gives `pi[5] = 1` instead of `0` (after one fall-back it keeps `j = 1` although `s[5] = c ≠ s[1] = b`). In the matcher, restarting with `matched = 0` on text `aaab`, pattern `aab` prints `0` instead of `1` ([counterexample](#counterexample-restart-at-0-after-a-mismatch)). Fix: `while`, through `pi[j - 1]`.
 
-For:
+**3. `pi[j]` instead of `pi[j - 1]` (an index where a length is meant).**
 
-```text
-P + '#' + T
+```cpp
+while (matched > 0 && c != pattern[matched]) matched = pi[matched];   // WRONG
 ```
 
-the separator must not appear in either string. In competitive programming this is often easy because the alphabet is lowercase English letters and `#` is safe.
+Test: `aaab` / `aab` (`pi = [0, 1, 0]`): at `t[3] = b` the loop sets `matched = pi[1] = 1` forever, an infinite loop (and `pi[m]` reads past the end when `matched = m`). Fix: `matched` is a length, the border of `p[0, matched)` is `pi[matched - 1]`.
 
-If the alphabet is arbitrary bytes or unrestricted Unicode, the classic matcher is the safer presentation.
+**4. Reporting the end instead of the start (or the wrong base).**
 
-### 4. Empty Pattern Is Usually Excluded By Problem Statements
-
-Most contest problems guarantee `m >= 1`. If you ever write a reusable library outside contest assumptions, decide explicitly what an empty pattern means before coding.
-
-### 5. KMP And Z Solve Some Of The Same Tasks
-
-Both can do:
-
-- exact one-pattern matching
-- borders / periods
-- concatenation tricks
-
-But their mental models differ:
-
-- KMP is best when fallback states or border chains are the story
-- Z is best when "how strongly does the whole prefix match here?" is the story
-
-### 6. Prefix Automaton Is The Next Step, Not The First
-
-For plain matching, do not overbuild.
-
-The automaton form matters when:
-
-- the text is generated recursively
-- you want DP over states
-- you process one stream character at a time with precomputed transitions
-
-For ordinary `String Matching`, the plain matcher or combined-string trick is enough.
-
-### 7. `pi` Can Solve More Than Matching
-
-Once `pi` is computed, you can often answer:
-
-- all border lengths
-- whether a string has a full period
-- how often prefixes occur
-- automaton transitions for generated texts
-
-So the main contest habit is:
-
-- do not think of `pi` as "only the preprocessing for KMP"
-- think of it as "the border structure of the string"
-
-To enumerate all borders of a string `S`, start from:
-
-```text
-x = pi[n - 1]
+```cpp
+if (matched == m) cout << i << ' ';                 // WRONG: i is where the occurrence ends
 ```
 
-and repeatedly jump:
+Test: text `xab`, pattern `ab`: prints `2`, the start is `1` (0-based) or `2` (1-based, as VNOJ SUBSTR asks). Fix: the start is `i - m + 1`; add `1` only when the statement is 1-based.
 
-```text
-x = pi[x - 1]
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to KMP.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| String Matching (motivating) | try every start, compare character by character, `O(n·m)` | 9 (listed below) |
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.gen.cpp" mark="11-17" />
+
+Small inputs are short words over `ab` or `abc` (repetitive, so borders and overlaps are common), often with the pattern cut from the text, sometimes longer than it.
+Max inputs have $n = 10^6$ in four shapes: `a^n` with `a^(n/2)` (500 001 overlapping matches), `a^n` with `a^999 b` (the naive worst case), a random `ab` text with a 20-letter pattern cut from it, and `m = n`.
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh stringmatching 500` in `solutions/strings/kmp` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/kmp --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `matched = 0` after a full match (mistake 1) failed on edge case 5 (`aaaaa` / `aa`: 2 instead of 4); `matched = 0` on a mismatch (mistake 2) failed on edge case 7 (`aaab` / `aab`: 0 instead of 1).
+
+**When a KMP test fails,** print `pi` of the pattern next to the borders computed by brute force (`kmp.test.cpp` has one): if `pi` differs, the build is wrong; if `pi` is right, print `(i, matched)` after every text character and find the first step where `matched` is not the longest prefix of `p` ending there.
+
+**Edge-case checklist for KMP:**
+
+- `n = m = 1`, match and no match; `m > n` (answer `0`); `pattern = text`;
+- all characters equal (`aaaaa` / `aa`): the maximum number of overlaps;
+- a mismatch right after a long partial match (`aaab` / `aab`), and a chain of two or more fall-backs (`ababaca`);
+- an occurrence at the very start and at the very end of the text;
+- the answer can be about `n`: the right integer type for counts and positions;
+- 0-based or 1-based positions in the output.
+
+The generator covers all of these except the last two items, which are about the output format of other problems (the count here is at most $10^6$).
+
+## Going Deeper
+
+The core above recognises, proves, codes and tests KMP matching. This layer is the reference: the concatenation form, everything the prefix
+function says about the structure of one string (borders, periods, prefix counts), the prefix automaton for DP, special cases, and where KMP
+sits among the string algorithms. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### The Concatenation Trick
+
+Compute `pi` of the single string `s = p + '#' + t`, where `#` occurs in neither string. Every position `i` in the text part with `pi[i] = m` ends an occurrence, which starts at `i - 2m` in `s`, that is at `i - 2m` in `t`.
+
+**Why.** No border of a prefix of `s` that reaches into `t` can be longer than `m`: a border of length `m + 1` or more would contain `#` at its position `m` and also at a later position inside `t`, where there is no `#`. So in the text part `pi[i] ≤ m`, and `pi[i] = m` means "`s[0, m) = p` ends at `i`". This is exactly the matcher's invariant, and the matcher is this computation without storing `pi` of the text part.
+
+**Example.** `p = aba`, `t = ababa`: `s = aba#ababa`, `pi = [0, 0, 1, 0, 1, 2, 3, 2, 3]`; `pi = 3` at `i = 6` and `i = 8`, starts `6 − 6 = 0` and `8 − 6 = 2`.
+
+**Cost:** `O(n + m)` time like the matcher, but `O(n + m)` memory for `s` and its `pi` (10 MB at $n = m = 10^6$) instead of `O(m)`.
+
+**Pitfall: a separator that can occur, or none.**
+
+```cpp
+string s = p + t;                                     // WRONG: no separator
 ```
 
-until `x = 0`.
+Test: `p = aa`, `t = a`. `s = aaa`, `pi[2] = 2 = m`, so one "occurrence" is reported, but `aa` does not occur in `a`. Use a character outside the alphabet (`#` for letters, a value like `-1` when the strings are `vector<int>`), or use the matcher.
 
-## Practice Archetypes
+### All Borders Of A String
 
-KMP is the right first tool when the problem feels like one of these:
+By [Lemma 1](#lemma-1-the-border-chain), the borders of `s` (length `n`), longest first, are `b₁ = pi[n-1]`, `b₂ = pi[b₁ - 1]`, … until `0`:
 
-- `single exact pattern`: all matches, count matches, or first match
-- `border chain`: list all borders or follow prefix-suffix links
-- `period / overlap`: reuse the longest suffix-prefix overlap
-- `prefix automaton`: transitions over prefix states instead of raw text rescans
+```cpp
+for (int b = pi[n - 1]; b > 0; b = pi[b - 1]) borders.push_back(b);   // decreasing order
+```
 
-Good internal practice anchors:
+**Example (CSES [Finding Borders](https://cses.fi/problemset/task/1732)).** `abcababcab`: `pi[9] = 5` (`abcab`), then `pi[4] = 2` (`ab`), then `pi[1] = 0`. The borders are `5` and `2`; printed in increasing order, `2 5`. Cost `O(n)` time, `O(n)` memory. The [String Hashing](../hashing/) page solves the same problem with hashes and has its stress-test kit.
 
-- [String Matching](../../../practice/ladders/strings/kmp/stringmatching/): clean first KMP problem, especially for overlaps
-- [Finding Borders](../../../practice/ladders/strings/hashing/findingborders/): same border language, but here KMP gives a deterministic route too
-- [Finding Periods](../../../practice/ladders/strings/z-function/findingperiods/): useful comparison point for `pi` vs `z`
+**Pitfall:** the chain gives the borders **longest first**; reverse it when the output must be increasing.
 
-Suggested progression:
+### Periods
 
-1. build `pi` from memory on short strings
-2. solve exact one-pattern matching
-3. enumerate borders by chaining `pi`
-4. only then move to prefix automata or generated-text DP
+`p` (with `1 ≤ p ≤ n`) is a **period** of `s` when `s[i] = s[i + p]` for every `0 ≤ i < n - p`. This holds exactly when `s[0, n-p) = s[p, n)`, that is, when `n - p` is a border length (or `p = n`).
 
-## References And Repo Anchors
+- The periods are `n - b` for every border `b`, plus `n`. The **smallest** period is `n - pi[n-1]`.
+- `s` is a full repetition of a block (`s = w^k`, `k ≥ 2`) exactly when the smallest period `q` divides `n` and `q < n`. (If any period divides `n`, then the smallest does too: by the Fine–Wilf theorem, two periods `p, q` with `p + q ≤ n + gcd(p, q)` give a period `gcd(p, q)`.)
 
-Research sweep refreshed on `2026-04-24`.
+**Example.** `abcabca` (CSES [Finding Periods](https://cses.fi/problemset/task/1733)): borders `4, 1`, periods `3, 6, 7`. `abcabcab`: `pi[7] = 5`, smallest period `3`, but `8` is not a multiple of `3`, so it is not a full repetition; `abcabc` is `abc` twice.
+The [Z-Function](../z-function/) page solves Finding Periods with `i + z[i] = n` and has its kit.
 
-Primary:
+**Pitfall: partial or full tiling.** "Period" in most statements allows a partial last block (`abcabca` has period `3`); "the string is a power of a shorter string" needs `n % p == 0` as well. Read which one the statement means.
 
-- [Knuth, Morris, Pratt: Fast Pattern Matching in Strings (1977)](https://cs.brown.edu/courses/csci1810/fall-2023/resources/ch2_readings/kmp_strings.pdf)
+### Counting The Occurrences Of Every Prefix
 
-Course:
+Count, for every `k = 1..n`, how many times the prefix `s[0, k)` occurs in `s` (CF 432D, CP-Algorithms).
 
-- [Cornell CS312 lecture notes on string matching](https://www.cs.cornell.edu/courses/cs312/2002sp/lectures/lec25.htm)
-- [Concordia notes: The Knuth-Morris-Pratt string-matching algorithm](https://users.encs.concordia.ca/~chvatal/notes/kmp.html)
-- [COMP 526 string matching slides](https://www.wild-inter.net/teaching/comp526/notes-04-string-matching.pdf)
+```cpp
+vector<int> cnt(n + 1, 0);
+for (int i = 0; i < n; ++i) cnt[pi[i]]++;              // the longest border ending at i
+for (int k = n - 1; k > 0; --k) cnt[pi[k - 1]] += cnt[k];   // ... and every shorter one in its chain
+for (int k = 1; k <= n; ++k) cnt[k]++;                 // the prefix itself
+```
 
-Reference:
+**Why.** An occurrence of `s[0, k)` that ends at position `i` (and is not the prefix itself) is a border of `s[0, i+1)`, so it is in the chain from `pi[i]`. The first loop counts the top of each chain, the second pushes each count down to the next border `pi[k-1]` (from long to short, so each count is final before it is pushed), and the last adds the prefix's own occurrence at `0`.
 
-- [CP-Algorithms: Prefix function / Knuth-Morris-Pratt](https://cp-algorithms.com/string/prefix-function.html)
+**Example.** `ababa`: `cnt[1..5] = 3, 2, 2, 1, 1` (`a` three times, `ab` twice, `aba` twice, …). Time `O(n)`, memory `O(n)`. For occurrences of the prefixes of `p` in another text `t`, run the same with `pi` of `p + '#' + t`, counting only positions in the text part.
 
-Practice:
+**Pitfall:** the push-down must go from `k = n - 1` down to `1`; in increasing order a count is pushed before it has received its own share.
 
-- [CSES Problem Set](https://cses.fi/problemset/)
+### The Prefix Automaton
 
-Repo anchors:
+Precompute, for every state `j = 0..m` (matched length) and every letter `c`, the next state:
 
-- [KMP ladder](../../../practice/ladders/strings/kmp/)
-- [String Matching note](../../../practice/ladders/strings/kmp/stringmatching/)
-- [kmp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/kmp.cpp)
-- [String cheatsheet](../../../notebook/string-cheatsheet/)
+```cpp
+// aut[j][c]: matched length after reading c in state j (alphabet a..z)
+for (int j = 0; j <= m; ++j)
+    for (int c = 0; c < 26; ++c)
+        if (j < m && p[j] == 'a' + c) aut[j][c] = j + 1;
+        else aut[j][c] = (j == 0) ? 0 : aut[pi[j - 1]][c];
+```
 
-## Related Topics
+The `else` row reuses the row of the border `pi[j-1]`, already computed because `pi[j-1] < j`: one step replaces a whole fall-back chain. Time and memory `O(m·σ)` for an alphabet of size `σ` (26·(m + 1) ints), then `O(1)` per text character, with no amortisation.
 
-- [Z-Function](../z-function/)
-- [String Hashing](../hashing/)
-- [Aho-Corasick](../aho-corasick/)
-- [Suffix Automaton](../suffix-automaton/)
+**Example.** `p = aab` over `{a, b}`: rows `j = 0..3` are `(a→1, b→0)`, `(a→2, b→0)`, `(a→2, b→3)`, `(a→1, b→0)`. State `3` is a full match; reading `a` there continues from the border state `1`.
+
+**What it is for.** DP over strings that are **generated** rather than given: "count strings of length `L` over `σ` letters that do not contain `p`" is a DP over (length, automaton state), `O(L·m·σ)`; texts defined recursively (CP-Algorithms' Gray-string example), or `k` copies glued together, are handled by composing automaton runs. CF 808G *Anthem of Berland* is a DP over the text with the automaton as the state.
+
+**Pitfall:** the state `j = m` needs its own row (continue from `pi[m-1]`), otherwise the automaton stops after the first match.
+
+### Distinct Substrings In `O(n²)`
+
+Append the characters one by one. When `c` is appended to `w`, the new substrings are the suffixes of `wc` that did not occur in `w` before: all suffixes except those of length at most `max(pi)` of the reversed string `reverse(wc)` (a suffix of `wc` that occurred earlier is a prefix of the reversed string that occurs again). So the count grows by `|wc| − max(pi(reverse(wc)))`. Example: `abab` has `7` distinct substrings (`a, b, ab, ba, aba, bab, abab`). This is `O(n²)`; a [suffix array](../suffix-array-lcp/) or [suffix automaton](../suffix-automaton/) does it in `O(n log n)` or `O(n)`.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one pattern, one text, count / list occurrences | the matcher (template), `O(m)` memory |
+| same, shortest code, memory is not tight | `pi` of `p + '#' + t` |
+| all borders / all periods / smallest period | the chain from `pi[n-1]` |
+| "is `s` a power of a shorter string?" | smallest period `q = n - pi[n-1]`, check `n % q == 0` |
+| how often each prefix occurs | counts pushed down the chain |
+| DP over generated strings, "avoid `p`", `O(1)` worst case per character | the prefix automaton |
+
+For situations where KMP is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**Other alphabets.** The algorithm only tests characters for equality, so it works unchanged on `vector<int>` (numbers up to $10^9$, differences of consecutive values as in CF 471D *MUH and Cube Walls*) and on any type with `==`. Only the automaton needs a small alphabet (or a map per state).
+
+**Streaming text.** The matcher reads each text character once and keeps only `matched` and `pi` of the pattern, so the text does not need to be stored: read it character by character (`getchar`), `O(m)` memory.
+
+**Worst-case delay and the strong failure function.** One text character can trigger up to about `m` fall-backs (`p = a^(m-1) b`, text `a^(m-1) c`). Knuth's improvement skips a border `k` when `p[k] = p[j]` (that comparison would fail again for the same text character): `next[j] = next[pi[j-1]]` if `p[pi[j-1]] = p[j]`, else `pi[j-1]`. With it, the number of fall-backs per text character is `O(log_φ m)` (φ the golden ratio). Contest code uses plain `pi`; the total is linear either way. The automaton makes every step `O(1)`.
+
+**Empty pattern.** If `m = 0`, the matcher would read `pattern[0]`; the template returns every position `0..n` instead. Contest statements exclude it.
+
+**Separators for 1-based output.** Positions are computed 0-based (`i - m + 1`); print `i - m + 2` for a 1-based statement such as VNOJ SUBSTR. No other part of the algorithm changes.
+
+## Connections And History
+
+- **KMP and Z.** Z answers "how long does the prefix match starting at `i`?", KMP "what is the longest prefix ending at `i`?". Both are linear and solve matching, borders and periods; `pi` and `z` can be converted into each other in `O(n)`. Pick the one whose question matches the statement ([Z-Function](../z-function/)).
+- **Hashing** compares any two substrings in `O(1)` but is probabilistic; KMP is exact and narrower ([String Hashing](../hashing/)). For "find one pattern" KMP is the exact choice; for "compare many substrings" hashing is.
+- **Failure links everywhere.** `pi` is the failure function of the automaton that recognises "the text ends with `p`". [Aho-Corasick](../aho-corasick/) builds the same links on a [trie](../trie/) of many patterns; the [suffix automaton](../suffix-automaton/) has suffix links with the same flavour; the prefix automaton is a deterministic finite automaton in the sense of [Regex And Finite Automata](../regex-finite-automata/).
+- **History.** J. H. Morris found the linear matcher in 1970 (while writing a text editor), and Morris and V. Pratt published it as a technical report; D. E. Knuth found it independently, starting from S. Cook's theorem on two-way pushdown automata, and added the improved failure function and the delay bound, and the three published together: Knuth, Morris, Pratt, *Fast Pattern Matching in Strings*, SIAM J. Computing 6(2), 1977. The prefix function as used today ("the MP failure function") is the 1970 version.
+- **Beyond.** Boyer–Moore (1977) skips text characters and is sublinear on average; Galil (1981) made KMP real-time (`O(1)` worst case per character); Crochemore–Perrin (1991) match in linear time with `O(1)` extra memory.
+
+## Check Yourself
+
+1. Compute `pi` of `aabaaab`. Where does the chain jump?
+
+<Hint title="Answer">
+`[0, 1, 0, 1, 2, 2, 3]`. At `i = 5` the border `aa` of `aabaa` fails (`s[2] = b ≠ a`), the chain falls back to `pi[1] = 1` and `s[1] = a` matches, so `pi[5] = 2`. At `i = 6`, `s[2] = b` extends it to `3`.
+</Hint>
+
+2. What is the smallest period of `abcabcab`, and is the string a power of a shorter string?
+
+<Hint title="Answer">
+`pi[7] = 5`, so the smallest period is `8 − 5 = 3` (`abc` repeated, last block `ab` partial). `8` is not a multiple of `3`, so it is not a power ([Periods](#periods)).
+</Hint>
+
+3. The values are integers up to $10^9$ instead of letters (`vector<int>`). Is the `O(n + m)` bound still valid? And the automaton?
+
+<Hint title="Answer">
+The matcher and the proof use only equality tests, so yes: `O(n + m)` with the same `2n` bound. The automaton needs one row per state and letter; with $10^9$ possible values use a map per state, or compress the values that occur in the pattern (any other value sends every state to `0`).
+</Hint>
+
+4. (Going Deeper) Find the bug, and give a tiny test.
+
+```cpp
+string s = p + t;
+vector<int> pi = prefix_function(s);
+for (int i = m; i < (int)s.size(); ++i) if (pi[i] == m) ++count;
+```
+
+<Hint title="Answer">
+No separator, so a border can run from `p` into `t`. Test `p = aa`, `t = a`: `s = aaa`, `pi[2] = 2`, one false occurrence. Also `pi[i]` can exceed `m` here (`p = a`, `t = aa`: `pi[2] = 2`), so `== m` misses occurrences. Use `p + '#' + t` ([concatenation trick](#the-concatenation-trick)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "KMP" (or "prefix function"), or name the better tool.
+
+   - (a) Count the occurrences of one word of length up to $10^6$ in a text of length up to $10^6$.
+   - (b) Count the occurrences of each of $10^5$ words in one text.
+   - (c) Print all `k` such that the prefix of length `k` equals the suffix of length `k`.
+   - (d) Answer $10^5$ queries "are `s[a, b)` and `s[c, d)` equal?".
+   - (e) For each position `i`, the length of the longest common prefix of `s` and `s[i, n)`.
+   - (f) Count strings of length `L ≤ 1000` over `a..z` that do not contain `p` (`m ≤ 100`).
+
+<Hint title="Answer">
+(a) KMP. (b) a trap: many patterns, Aho-Corasick. (c) prefix function: the border chain (hashing also works). (d) a trap: substring equality queries, string hashing. (e) a trap: that is the Z-function's definition. (f) the prefix automaton with a DP over (length, state).
+</Hint>
+
+6. After a full match of `p = aaa`, what is `matched`, and why not `0`?
+
+<Hint title="Answer">
+`pi[2] = 2`: the last two text characters `aa` are still a prefix of `p`, so one more `a` completes the next (overlapping) occurrence ([mistake 1](#common-mistakes)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'String Matching', url: 'https://cses.fi/problemset/task/1753', note: 'the motivating problem, solved in full above' },
+		{ judge: 'VNOJ', name: 'SUBSTR - Xâu con', url: 'https://oj.vnoi.info/problem/substr', note: '|A|, |B| ≤ 10^6: print on one line every 1-based position where B occurs in A; the VNOI Wiki KMP, Z and hashing articles use it as their test problem. The matcher with i - m + 2' },
+		{ judge: 'Codeforces', name: '1029A - Many Equal Substrings', url: 'https://codeforces.com/problemset/problem/1029/A', rating: 1300, note: 'periods: append s[pi[n-1], n) k - 1 times' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Borders', url: 'https://cses.fi/problemset/task/1732', note: 'all borders: the chain from pi[n-1] (solved with hashing on the String Hashing page)' },
+		{ judge: 'CSES', name: 'Finding Periods', url: 'https://cses.fi/problemset/task/1733', note: 'periods = n - border (solved with Z on the Z-Function page)' },
+		{ judge: 'Codeforces', name: '1137B - Camp Schedule', url: 'https://codeforces.com/problemset/problem/1137/B', rating: 1600, note: 'greedy: after each copy continue from the longest border' },
+		{ judge: 'Codeforces', name: '126B - Password', url: 'https://codeforces.com/problemset/problem/126/B', rating: 1700, note: 'border chain + "does this border occur in the middle?"' },
+		{ judge: 'Codeforces', name: '471D - MUH and Cube Walls', url: 'https://codeforces.com/problemset/problem/471/D', rating: 1800, note: 'KMP on vector<int> of differences (other alphabets)' },
+		{ judge: 'Codeforces', name: '432D - Prefixes and Suffixes', url: 'https://codeforces.com/problemset/problem/432/D', rating: 2000, note: 'border chain + occurrences of every prefix' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1200E - Compress Words', url: 'https://codeforces.com/problemset/problem/1200/E', rating: 2000, note: 'concatenation trick on a bounded suffix of the answer' },
+		{ judge: 'Codeforces', name: '1721E - Prefix Function Queries', url: 'https://codeforces.com/problemset/problem/1721/E', rating: 2200, note: 'prefix automaton for O(1) steps after a fixed string' },
+		{ judge: 'Codeforces', name: '808G - Anthem of Berland', url: 'https://codeforces.com/problemset/problem/808/G', rating: 2300, note: 'DP over the text with the prefix automaton as state' },
+	]}
+/>
+
+For *Password*:
+
+<Hint n={1}>
+The answer is a border of `s`. Which borders also occur somewhere strictly inside `s`?
+</Hint>
+
+<Hint n={2}>
+A border of length `b` occurs in the middle exactly when some `pi[i]` with `0 < i < n - 1` is at least `b`. Take `M = max(pi[1..n-2])`, then walk the chain from `pi[n-1]` to the first border `≤ M`.
+</Hint>
+
+For *Prefixes and Suffixes*:
+
+<Hint n={1}>
+The prefixes that are also suffixes are the border chain plus `n` itself.
+</Hint>
+
+<Hint n={2}>
+The number of occurrences of each of them is the [prefix occurrence count](#counting-the-occurrences-of-every-prefix).
+</Hint>
+
+For *Anthem of Berland*:
+
+<Hint n={1}>
+`dp[i][j]` = the most occurrences so far after reading `i` characters of the text and being in automaton state `j`. A `?` tries all 26 letters.
+</Hint>
+
+<Hint n={2}>
+`n·m` can be $10^7$: store only two rows of `dp`, and use the [prefix automaton](#the-prefix-automaton) so each step is `O(1)`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="KMP: contest checklist">
+
+**Key takeaways:**
+
+- `pi[i]` = length of the longest proper border of `s[0, i+1)`; the borders of a string are the chain `pi[n-1]`, `pi[pi[n-1]-1]`, ….
+- After a mismatch only borders survive: `matched = pi[matched - 1]`, the text pointer never moves back.
+- At most `2n` comparisons, because each fall-back lowers a potential that rises by at most `1` per step.
+- The same `pi` gives borders, periods (`n - pi[n-1]`), prefix counts and the prefix automaton.
+
+**Recognition cues:** "count / list all occurrences of `p` in `t`", "all borders", "shortest period", "each prefix occurs how often", "strings that avoid `p`".
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 1; i < n; ++i) {
+    int j = pi[i - 1];
+    while (j > 0 && s[i] != s[j]) j = pi[j - 1];
+    if (s[i] == s[j]) ++j;
+    pi[i] = j;
+}
+// matcher: same loop over t; on matched == m: report i - m + 1, matched = pi[m - 1]
+```
+
+**Before submitting:**
+
+- `while`, not `if`, and `pi[j - 1]`, not `pi[j]` ([mistakes 2–3](#common-mistakes));
+- after a full match `matched = pi[m - 1]`, not `0` ([mistake 1](#common-mistakes));
+- start `i - m + 1`, plus `1` for 1-based output ([mistake 4](#common-mistakes)); separator not in the alphabet ([concatenation](#the-concatenation-trick));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n, m \le 10^6$ → `O(n + m)` needed; naive `O(n·m)` fails on `a…a` / `a…ab`. Memory `O(m)` (`O(n + m)` with concatenation).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; ask for the naive cost on `a^n` / `a^(n/2-1) b` (about $n^2/4$).
+2. (10 min) The overview on the board: `abababc` / `ababc`. Ask "where can the pattern go after the mismatch?" until students find that the kept part must be a border.
+3. (10 min) Students compute `pi` of `ababaca` by the definition, then with the chain; compare at `i = 5`.
+4. (10 min) The matcher on `abababcababab` / `abab` with the visualizer; ask for `matched` after each occurrence.
+5. (10 min) The potential argument: draw `j` as a staircase that goes up one step at a time and falls in jumps.
+
+**Homework:** String Matching, Many Equal Substrings, VNOJ SUBSTR.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Lemma 1 (border of a border) with two coloured brackets, and the counterexample `aaab` / `aab`.
+7. (15 min) Borders and periods: `abcababcab`, `abcabca`; partial versus full tiling.
+8. (15 min) The prefix automaton for `aab`, then the DP "strings of length `L` avoiding `p`".
+9. (5 min) Inject mistake 1 into the solution and run the stress test live.
+
+**Homework:** Finding Borders, Password, Prefixes and Suffixes; strong students Anthem of Berland.
+
+**Board example:** `ababaca`, with the chain `3 → 1 → 0` at `i = 5` drawn as arcs.
+
+**Questions to ask:** "Why do we never need to try a shift that does not keep a border?" "Can one text character cost many comparisons? Then why is the total linear?"
+
+**Typical mistakes:** Common Mistakes 1–3 (mistake 2 often appears as `if` copied from memory; mistake 3 shows up as an infinite loop), mistake 4 on 1-based judges, and the separator pitfall of the concatenation trick.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- D. E. Knuth, J. H. Morris, V. R. Pratt, [Fast Pattern Matching in Strings](https://cs.brown.edu/courses/csci1810/fall-2023/resources/ch2_readings/kmp_strings.pdf), SIAM J. Computing 6(2), 1977: the algorithm, the delay bound, the history.
+- [CP-Algorithms: Prefix function. Knuth–Morris–Pratt algorithm](https://cp-algorithms.com/string/prefix-function.html): the same build and proofs, counting prefix occurrences, distinct substrings, compression, the automaton and the Gray-string DP.
+- [VNOI Wiki: Thuật toán KMP](https://wiki.vnoi.info/algo/string/kmp) (in Vietnamese): the prefix function from `O(n³)` to `O(n)`, history, the exercise list with VNOJ SUBSTR.
+- Course notes: [Cornell CS312 lecture on string matching](https://www.cs.cornell.edu/courses/cs312/2002sp/lectures/lec25.htm), [V. Chvátal, notes on the Knuth–Morris–Pratt algorithm (Concordia, archived copy)](https://web.archive.org/web/20250813211050/http://users.encs.concordia.ca/~chvatal/notes/kmp.html), [COMP 526 string matching slides (Liverpool, Fall 2023)](https://www.wild-inter.net/teaching/comp526/fall2023/notes-04-string-matching.pdf).
+- [CSES Problem Set](https://cses.fi/problemset/), string algorithms section.
+
+**Repo anchors:**
+
+- Template: [kmp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/kmp.cpp) and its test `kmp.test.cpp`
+- [String Matching note](../../../practice/ladders/strings/kmp/stringmatching/), [KMP ladder](../../../practice/ladders/strings/kmp/)
+- [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Z-Function](../z-function/) (the other linear exact tool), then [String Hashing](../hashing/) (substring comparisons), and [Aho-Corasick](../aho-corasick/) (many patterns).

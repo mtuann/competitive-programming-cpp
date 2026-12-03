@@ -1,9 +1,12 @@
-// Template: rolling hash
-// Signal: same-length substring fingerprints, borders, or LCP via binary search.
-// Assumes: equal hashes are treated as fingerprints, not absolute proof of equality.
-// Exposes: RollingHash with get(l, r) over half-open substring indices.
-// Complexity: O(n) build, O(1) hash extraction.
-// Main trap: comparing hashes of substrings with different lengths as if the fingerprint were position-free.
+// Template: rolling hash modulo 2^64 (unsigned overflow, fixed base) - the fast, ATTACKABLE variant
+// Signal: same-length substring fingerprints, borders, or LCP via binary search, on tests nobody can
+//         prepare against you (no hacks); otherwise use string-hash-61.cpp (mod 2^61 - 1, random base).
+// Assumes: 0-based std::string, half-open substrings s[l, r); compare hashes of equal-length pieces only;
+//          equal hashes are fingerprints, not proof of equality.
+// Exposes: RollingHash(s); get(l, r) = hash of s[l, r).
+// Complexity: O(n) build, O(1) get; memory 16 bytes per character (pref + power).
+// Main trap: trusting it on adversarial tests: the Thue-Morse word of length 1024 and its complement
+//            collide for EVERY odd base, and with an even base B^64 = 0 (rolling-hash.test.cpp checks both).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/hashing/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/hashing/findingborders/

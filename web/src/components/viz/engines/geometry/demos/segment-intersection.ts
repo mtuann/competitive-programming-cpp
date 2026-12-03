@@ -106,7 +106,8 @@ export function* segmentIntersection(input: Pt[], lang: Lang, code = SEG_CODE): 
 	yield {
 		state: frame({ verdict: yes, hit }),
 		line: L.ret,
-		msg: yes ? 'yes' : s1 >= 0 ? 'no.ab' : 'no.cd',
+		// all four orientations 0: both segments lie on one line and no endpoint is on the other segment
+		msg: yes ? 'yes' : signs.ab_c === 0 && signs.ab_d === 0 && signs.cd_a === 0 && signs.cd_b === 0 ? 'no.col' : s1 >= 0 ? 'no.ab' : 'no.cd',
 		vars: { 'ab_c * ab_d': s1, 'cd_a * cd_b': s2, result: String(yes) },
 		args: { x: hit ? +hit[0].toFixed(2) : 0, y: hit ? +hit[1].toFixed(2) : 0 },
 	};
@@ -122,6 +123,7 @@ export const segMessages: Messages = {
 		yes: 'ab_c · ab_d < 0 and cd_a · cd_b < 0: each segment separates the other\'s endpoints. They cross at about ({x}, {y}).',
 		'no.ab': 'ab_c · ab_d ≥ 0: c and d are on the same side of line ab (and no endpoint touches), so the segments do not meet.',
 		'no.cd': 'cd_a · cd_b ≥ 0: a and b are on the same side of line cd (and no endpoint touches), so the segments do not meet.',
+		'no.col': 'All four orientations are 0: both segments lie on one line, but no endpoint lies on the other segment, so there is a gap between them: they do not meet.',
 	},
 	vi: {
 		init: 'Hai đoạn ab = {a}–{b} và cd = {c}–{d}. Chúng cắt nhau đúng khi mỗi đoạn có hai đầu mút của đoạn kia ở hai phía khác nhau.',
@@ -132,6 +134,7 @@ export const segMessages: Messages = {
 		yes: 'ab_c · ab_d < 0 và cd_a · cd_b < 0: mỗi đoạn tách hai đầu mút của đoạn kia. Chúng cắt nhau tại khoảng ({x}, {y}).',
 		'no.ab': 'ab_c · ab_d ≥ 0: c và d cùng phía với đường ab (và không đầu mút nào chạm), nên hai đoạn không gặp nhau.',
 		'no.cd': 'cd_a · cd_b ≥ 0: a và b cùng phía với đường cd (và không đầu mút nào chạm), nên hai đoạn không gặp nhau.',
+		'no.col': 'Cả bốn hướng đều bằng 0: hai đoạn nằm trên cùng một đường thẳng, nhưng không đầu mút nào nằm trên đoạn kia, nên giữa chúng có khoảng hở: hai đoạn không gặp nhau.',
 	},
 };
 

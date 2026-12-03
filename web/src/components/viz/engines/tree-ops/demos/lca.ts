@@ -1,13 +1,13 @@
-/** Demo generator: LCA by binary lifting (build the jump table, then one query). Code = templates/graphs/lca-binary-lifting.cpp. */
+/** Demo generator: LCA by binary lifting (build the jump table vertex by vertex, then one query). Code = struct LCA of templates/graphs/lca-binary-lifting.cpp (the template fills the table row by row; the LCA page's own definition viz/lca/lca.ts follows it exactly). */
 import template from '../../../../../../../templates/graphs/lca-binary-lifting.cpp?raw';
 import { extractBlock, lineTable } from '../../../kit/stepper/code';
 import { TreeCanvas, childrenOf, type Mark, type Panel, type TOState, type TOStep, type TreeInput, type TreeOpsDef } from '../types';
 import { EXAMPLE_TREE } from './example';
 
-const code = extractBlock(template, 'void dfs(int u, int p)', 'int main()');
+const code = extractBlock(template, 'struct LCA {');
 export const lcaLines = lineTable(code, {
-	up0: 'up[0][u] = p;',
-	fill: 'up[k][u] = up[k - 1][up[k - 1][u]];',
+	up0: 'up[0][v] = u;',
+	fill: 'up[k][v] = up[k - 1][up[k - 1][v]];',
 	swap: 'if (depth[a] < depth[b]) swap(a, b);',
 	lift: ['int lift(int u, int dist)', 'u = up[k][u];'],
 	same: 'if (a == b) return a;',
@@ -19,7 +19,7 @@ const L = lcaLines;
 
 export const messages = {
 	en: {
-		build: 'dfs({u}): up[0][{u}] = {p} (the parent; the root points to itself), then up[k][{u}] = up[k-1][up[k-1][{u}]]: column {u} = {col}.',
+		build: 'Vertex {u}: up[0][{u}] = {p} (the parent; the root points to itself), then up[k][{u}] = up[k-1][up[k-1][{u}]]: column {u} = {col}.',
 		query: 'Query lca({a}, {b}). depth[{a}] = {da}, depth[{b}] = {db}; make a the deeper one.',
 		lift: 'Lift a by 2^{k} = {pow}: a = up[{k}][{from}] = {to}. ({rest} levels still to go.)',
 		equalAfterLift: 'After lifting, a = b = {a}: one node was an ancestor of the other, the LCA is {a}.',
@@ -28,7 +28,7 @@ export const messages = {
 		answer: 'a and b are now children of the LCA, so lca = up[0][{a}] = {l}. The green path is {qa} … {l} … {qb}.',
 	},
 	vi: {
-		build: 'dfs({u}): up[0][{u}] = {p} (cha; gốc trỏ về chính nó), rồi up[k][{u}] = up[k-1][up[k-1][{u}]]: cột {u} = {col}.',
+		build: 'Đỉnh {u}: up[0][{u}] = {p} (cha; gốc trỏ về chính nó), rồi up[k][{u}] = up[k-1][up[k-1][{u}]]: cột {u} = {col}.',
 		query: 'Truy vấn lca({a}, {b}). depth[{a}] = {da}, depth[{b}] = {db}; cho a là đỉnh sâu hơn.',
 		lift: 'Nâng a lên 2^{k} = {pow} mức: a = up[{k}][{from}] = {to}. (Còn {rest} mức nữa.)',
 		equalAfterLift: 'Sau khi nâng, a = b = {a}: một đỉnh là tổ tiên của đỉnh kia, LCA là {a}.',
@@ -55,7 +55,7 @@ export function* lcaSteps(t: TreeInput, sel: Record<string, number>): Generator<
 	});
 	const depthPanel = (): Panel => ({ kind: 'array', title: 'depth', values: [...depth] });
 
-	// build: preorder DFS like the template (children in increasing id)
+	// build: vertex by vertex in preorder (children in increasing id)
 	const order: number[] = [];
 	const walk = (u: number) => {
 		order.push(u);

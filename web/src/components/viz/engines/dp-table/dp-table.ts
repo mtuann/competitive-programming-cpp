@@ -16,6 +16,11 @@ export interface DpRead {
 	mark?: Mark;
 	/** The option the max/min picked: the cell stays 'visited', its arrow is drawn green ('done'). */
 	chosen?: boolean;
+	/**
+	 * Mark of this read's arrow only (the cell keeps `mark`). Default: 'done' when `chosen`, else `mark`
+	 * ('visited'). E.g. a blue cell whose arrow is drawn red because the option was rejected.
+	 */
+	arrowMark?: Mark;
 }
 
 export interface DpArrow {
@@ -74,7 +79,7 @@ export function cellMarks(s: DpTableState): Record<string, Mark> {
 export function arrowsOf(s: DpTableState): DpArrow[] {
 	if (s.arrows) return s.arrows;
 	if (!s.active) return [];
-	return (s.reads ?? []).map((r) => ({ from: r.at, to: s.active!, label: r.label, mark: r.chosen ? 'done' : (r.mark ?? 'visited') }));
+	return (s.reads ?? []).map((r) => ({ from: r.at, to: s.active!, label: r.label, mark: r.arrowMark ?? (r.chosen ? 'done' : (r.mark ?? 'visited')) }));
 }
 
 /** An empty rows × cols table. */

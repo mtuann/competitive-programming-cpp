@@ -57,6 +57,8 @@ All engines are on the authoring page [Visualizer Gallery](/docs/authoring/viz-g
    where a still picture helps, the engine's static frame **without** `client:` (`DpTableFigure`,
    `RecursionTreeFigure`, `BitsFigure`, `GraphAlgoFrame`, `TreeOpsFrame`, `ArrayPointersFrame`,
    `TimelineFrame`, `GeometryFrame`, `SegTreeFrame`, `StringsFrame`); it renders as plain SVG with no JavaScript.
+   Pick the step with `step` (`*Frame`) or `at` (`DpTableFigure`, `RecursionTreeFigure`, `BitsFigure`, which
+   also accept `step`): a 0-based index, a negative index from the end (`-1` = last) or `"last"`.
 4. **Test** `viz/<topic>/<name>.test.ts`: answer vs brute force, `missingMessages(steps, messages)` empty,
    step count in bounds (field-based demos: `checkDemoContract(expect, demo)` from `kit/stepper/demo-contract`).
 
@@ -76,12 +78,12 @@ One player shell for every engine (and for new bespoke visualizers):
 | `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`) |
 | `code.ts` | `extractBlock(template, start)` (to the matching brace) or `(template, start, end, inclusive?)`, `lineOf`, `lineFinder`, `lineTable`, `dedent`, `missingMessages` |
 | `rng.ts` | `seeded(seed)` (the one PRNG), `randInt` |
-| `figure.ts` | `pickStep`, `stepCaption`, `legendFor`, `normaliseLegend` |
-| `demo.ts`, `demo-contract.ts` | the `EngineDemo` contract, parsing helpers, vitest contract checks |
+| `figure.ts` | `pickStep(steps, at)` (`at`: index, negative from the end, or `'last'`; type `StepAt`), `stepCaption`, `legendFor`, `normaliseLegend` |
+| `demo.ts`, `demo-contract.ts` | the `EngineDemo` contract, parsing helpers, vitest contract checks (`checkDemoContract` also fails on a placeholder left in a message, `{x}` or bracketed `{z[i]}`; regex `LEFTOVER`) |
 
 Also in `kit/`: `Panels.svelte` (+ `panels.ts`: queue / stack / pq / array / table / forest / chips / text),
 `Chips.svelte`, `Stats.svelte`, `layout.ts` (`layoutTree`, `layoutTreeSized`, `circleLayout`,
-`layeredLayout`, `edgeBends`). The kit Player respects `prefers-reduced-motion` (no smooth scrolling;
+`layeredLayout`, `edgeBends`), `arrows.ts` (`arcPath`, `arrowId`, `arrowUrl`) + `ArrowMarkers.svelte`. The kit Player respects `prefers-reduced-motion` (no smooth scrolling;
 theme.css shortens transitions).
 
 ## Folder layout (bespoke visualizer)
@@ -108,6 +110,7 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
   the terms in `web/src/i18n/glossary.yml` (e.g. "cây phân đoạn", "đỉnh", "cạnh", "luồng").
   Write messages for a student: "mid = 5: a[5] = 9 ≥ 7, so the answer is at 5 or to its left."
 - Placeholders are `{\w+}` only: pass `args` with plain names (`tinv`), keep bracketed names (`tin[v]`) for `vars`.
+  `format` never fills `{z[i]}`; `checkDemoContract` reports it as a leftover placeholder.
 - If the code panel shows a line that is not in the template (e.g. a scan loop the template lacks), mark it with a comment in the panel and say so in the article.
 - Keep steps between ~8 and ~80 for the default example. Merge trivial steps; never emit 500 steps.
 - Pure helpers for the code panel: `extractBlock` from `kit/stepper/code.ts` cuts only the relevant
@@ -131,15 +134,16 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
   `<div class="cpv-row">` (side by side, wraps on phones).
 - Shareable link: use `kit/stepper/StepPlayer.svelte` (`hashKey`, `hashInput`, `onhashinput`) instead of
   writing hash code; validate everything read from the hash.
-- Input limits: keep inputs small enough to read (arrays ≤ 16, graphs ≤ 10 nodes, strings ≤ 12 chars,
-  matrices ≤ 5×6). Reject bad input with `cpv-error` + `aria-invalid`, never throw.
+- Input limits: keep inputs small enough to read (arrays ≤ 16, graphs ≤ 10 nodes, trees ≤ 15 nodes,
+  strings ≤ 16 chars with a text ≤ 20 for pattern demos (strings engine; give wide rows `minScale`),
+  matrices ≤ 5×6, DP tables ≤ 7×8). Reject bad input with `cpv-error` + `aria-invalid`, never throw.
 
 ## Drawing: kit primitives first
 
 | Primitive | Use for |
 | --- | --- |
-| `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values`, `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r; optional `mark`), `bracket` / `brackets` (stacked), `arcs` (curved arrows), `offset` (shift right), `empty` (text when no values), `subs`, `title`, `minScale`, `caption` |
-| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark colour, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `caption` |
+| `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values` (`null` = not computed yet, a dashed empty cell), `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r; optional `mark`), `bracket` / `brackets` (stacked), `arcs` (curved arrows), `box` (`{ from, to, label?, mark? }`: shaded window / Z-box behind the cells, default mark `range`; a label goes on a bracket above), `offset` (shift right), `empty` (text when no values), `subs`, `title`, `minScale`, `caption` |
+| `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark colour, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `minScale`, `caption` |
 | `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend`, or `autoBend` (layout `edgeBends`: split antiparallel pairs, curve around nodes) |
 | `kit/Matrix.svelte` | tables: DP tables, Gaussian elimination, profile masks: `rowHeaders`, `colHeaders`, cell/row/col marks, `separatorBefore`, `overlay` snippet (gets `MatrixGeometry`: `x(c)`, `y(r)`, cell size), `minScale`, `caption` |
 | `kit/Panels.svelte` | side panels of an engine (queue, stack, pq, array, table, forest, chips, text) |
@@ -149,6 +153,10 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 stay readable at 390 px. `caption`: HTML text under the drawing (wraps; never clipped like an SVG title).
 Arrow heads: `markerUnits="userSpaceOnUse"`, 10 units long, and the path stops 10 units before the target
 (`HEAD = 10`), so the tip lands on the border; one `<marker>` per mark (`markStroke` in `kit/marks.ts`).
+Don't hand-write the markers: put `<ArrowMarkers uid={uid} prefix="my" />` inside the SVG (`uid` =
+`$props.id()` of your component, so ids are unique and hydration-safe; `marks`, `size`, `refX` optional) and
+point paths at it with `marker-end={arrowUrl(uid, mark, 'my')}`. For a curved "i points at j" arrow over a row
+use `arcPath(xa, xb, baseY, lift, head)` (returns `d` and a label position), as ArrayStrip does.
 
 Only draw custom SVG when no primitive fits; then use the global classes `cpv-svg`, `cpv-shape`,
 `cpv-text`, `cpv-sub`, `cpv-title`, `cpv-edge`, `cpv-edge-label(-bg)`, `cpv-pointer`, `cpv-bracket` and

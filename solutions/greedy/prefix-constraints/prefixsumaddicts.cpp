@@ -40,7 +40,7 @@ int main() {
             }
         }
 
-        cout << (ok ? "YES" : "NO") << '\n';
+        cout << (ok ? "Yes" : "No") << '\n';  // any case is accepted; the sample prints Yes / No
     }
 
     return 0;

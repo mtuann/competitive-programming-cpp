@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { markStroke, type Mark } from './marks';
+	import ArrowMarkers from './ArrowMarkers.svelte';
+	import { arrowUrl } from './arrows';
+	import type { Mark } from './marks';
 	import { layoutTree, layoutTreeSized } from './layout';
 
 	interface TreeNode {
@@ -43,11 +45,16 @@
 		slotGap?: number;
 		/** Vertical distance between levels (default 74). */
 		levelHeight?: number;
+		/**
+		 * Smallest scale the drawing may shrink to on narrow screens (e.g. 0.8 keeps 14px labels ≥ 11px);
+		 * below it the tree scrolls sideways. Default: shrink freely.
+		 */
+		minScale?: number;
 		/** Text under the drawing, outside the SVG (a <figcaption>; long text wraps instead of being clipped). */
 		caption?: string;
 	}
 
-	let { nodes, extraEdges = [], title, nodeWidth, directed = false, slotGap = 10, levelHeight = 74, caption }: Props = $props();
+	let { nodes, extraEdges = [], title, nodeWidth, directed = false, slotGap = 10, levelHeight = 74, minScale, caption }: Props = $props();
 
 	/** Arrow head length: curves stop this far before the target border so the tip lands on it. */
 	const HEAD = 10;
@@ -77,6 +84,7 @@
 	const height = $derived(titleH + badgeH + depth * levelHeight + NH + 4);
 	const px = (id: string | number) => centres.get(id)?.x ?? 1 + NW / 2;
 	const py = (id: string | number) => titleH + badgeH + 1 + (centres.get(id)?.depth ?? 0) * levelHeight;
+	const svgStyle = $derived(`max-width:${width}px${minScale ? `;min-width:${Math.ceil(width * minScale)}px` : ''}`);
 	const hasParent = (n: TreeNode) => n.parent !== undefined && n.parent !== null && byId.has(n.parent);
 
 	/** Tree edge parent -> child; with `dir` it stops HEAD short of the node the arrow points at. */
@@ -114,25 +122,19 @@
 </script>
 
 {#snippet drawing()}
-<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={title ?? 'tree'}>
-	<defs>
-		{#each Object.entries(markStroke) as [m, color] (m)}
-			<marker id={`cpv-tree-${uid}-${m}`} viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth={HEAD} markerHeight={HEAD} orient="auto">
-				<path d="M0 1 L10 5 L0 9 z" fill={color} />
-			</marker>
-		{/each}
-	</defs>
+<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? 'tree'}>
+	<ArrowMarkers {uid} prefix="cpv-tree" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 
 	{#each nodes as n (n.id)}
 		{#if hasParent(n)}
-			<path class="cpv-edge" data-mark={n.edgeMark} d={treeEdge(n)} marker-end={dir ? `url(#cpv-tree-${uid}-${n.edgeMark ?? 'none'})` : undefined} />
+			<path class="cpv-edge" data-mark={n.edgeMark} d={treeEdge(n)} marker-end={dir ? arrowUrl(uid, n.edgeMark, 'cpv-tree') : undefined} />
 		{/if}
 	{/each}
 
 	{#each extraEdges as e, k (k)}
 		{#if byId.has(e.from) && byId.has(e.to)}
-			<path class="cpv-edge dashed" data-mark={e.mark ?? 'candidate'} d={curve(e.from, e.to)} marker-end={`url(#cpv-tree-${uid}-${e.mark ?? 'candidate'})`} />
+			<path class="cpv-edge dashed" data-mark={e.mark ?? 'candidate'} d={curve(e.from, e.to)} marker-end={arrowUrl(uid, e.mark ?? 'candidate', 'cpv-tree')} />
 		{/if}
 	{/each}
 
@@ -164,8 +166,16 @@
 </svg>
 {/snippet}
 
+{#snippet body()}
+	{#if minScale}
+		<div class="cpv-scroll">{@render drawing()}</div>
+	{:else}
+		{@render drawing()}
+	{/if}
+{/snippet}
+
 {#if caption}
-	<figure class="cpv-kit-figure">{@render drawing()}<figcaption>{caption}</figcaption></figure>
+	<figure class="cpv-kit-figure">{@render body()}<figcaption>{caption}</figcaption></figure>
 {:else}
-	{@render drawing()}
+	{@render body()}
 {/if}

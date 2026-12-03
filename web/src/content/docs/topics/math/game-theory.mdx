@@ -1,7 +1,11 @@
 ---
 title: "Game Theory / Sprague-Grundy"
-description: "Impartial games and Sprague-Grundy: compute Grundy values with mex and combine independent subgames with xor, as in Nim."
+description: "Impartial games under normal play: winning and losing positions, Grundy values computed with mex, and the Sprague-Grundy theorem that combines independent games with xor, as in Nim."
 level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/dp/foundations
   - topics/foundations/bit-tricks
@@ -11,397 +15,642 @@ related:
   - topics/math/xor-basis
   - topics/dp/interval-dp
   - topics/dp/tree-dp
+  - topics/graphs/scc-toposort
+templates:
+  - templates/math/sprague-grundy-subtract-set.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType math). Nothing removed: the lane description (minimax, score DP, parity trick vs impartial normal play with sums) is the intro and Do not use when; the five statement cues and four anti-cues are Use when / Do not use when; the model (move set G(v), terminal = losing, SG = mex, SG = 0 iff losing, xor of sums) is From Brute Force + Why It Works, now with full proofs (P/N by induction, mex characterization, Bouton, the sum theorem); 'why mex is the right compression' ({0,1,3} -> 2) is in Why It Works; the four invariants are proved; Stick Game / S-Nim / Removal Game / pattern games (Nim Game II, Grundy's Game, Dividing Game) are the motivating problem, Do not use when and variants; Routes A-D are the Variant Chooser; complexity O(M |S|) time, O(M) memory, O(heaps) per query is How Far It Scales; the starter-fit list (arbitrary DAG, split games, misere, closed forms) became variants; the five pitfalls are mistakes 1-5 and variant pitfalls; repo routes and the CP-Algorithms / OI Wiki / Kattis / CSES / AtCoder references are kept. Correctness: no false claim; added the mex bound (sg(v) <= number of options, so the seen array has |S| + 1 slots), checked in the template test; misere rule, staircase rule, Dividing Game sg = Omega(x) and Grundy's Game P-positions up to 5000 (last 1222) verified by brute force in a scratch program. Template header rewritten (Assumes states the value-indexed table, positive moves, independence), code simplified (the mex loop needs no bound because mex <= |S|), demo on the S-Nim sample; templates/math/sprague-grundy-subtract-set.test.cpp added (mex vs set, mex bound, xor rule vs minimax over whole positions). Figure plan: overview yes (Nim 3 4 5 on the bits engine), step figures 5 (dp-table engine), visualizer yes (GrundyViz: moves + heaps), counterexample figure yes (two winning heaps, losing sum). Kit: snim brute (minimax on whole positions) + gen (8 edge cases, max at the Kattis limits in 3 shapes) + both Kattis samples; injected bugs: xor of heap sizes caught by edge 2, OR of single-heap wins caught by edge 4. VNOJ: PARIGAME from the VNOI Wiki Sprague-Grundy article (statement checked 2026-12-02: a win / lose DP over positions, Medium kept). Index convention pass 2026-12-02: the Grundy table is indexed by the heap size itself (grundy[x], x = 0..max), stated in Assumes and the Template line. Open questions: add repo solutions for Stick Game / Nim Game II / Stair Game?"
 ---
 
-This lane is for the moment when a game problem stops being:
+import BitsFigure from '~/components/viz/engines/bits/BitsFigure.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import GrundyViz from '~/components/viz/game-theory/GrundyViz.svelte';
+import { legend, messages } from '~/components/viz/game-theory/grundy';
+import { nimOverview, workedSteps, stepIndex, orCounterexample, scaling } from '~/components/viz/game-theory/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- plain minimax over a short state space
-- score-difference DP on one interval
-- one direct parity trick
+export const ov = nimOverview('en');
+export const steps = workedSteps('en');
+export const ix = stepIndex();
+export const ce = orCounterexample('en');
+export const sc = scaling();
 
-and becomes:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- an **impartial** normal-play game
-- with finite acyclic state transitions
-- where positions may split into independent subgames
-- and the right invariant is a `mex`-defined nimber
-
-In contest terms, the key shift is:
-
-- stop asking only "winning or losing?"
-- assign each position one Grundy value
-- xor those values when the position is a sum of independent games
-
-This is the exact lane for the repo's first `Sprague-Grundy` route.
+Two players move alternately, both have the same moves, and the player who cannot move loses. Every position of such a game is
+either won or lost for the player to move, and a DP over positions finds out which. When a position is made of **several
+independent games** (heaps, piles, components), win/lose is not enough: each part gets a **Grundy value**, computed with `mex`,
+and the whole position is lost exactly when the xor of the values is 0.
 
 ## At A Glance
 
-- **Use when:** both players have the same moves from any state, the player with no move loses, and the game decomposes into independent heaps / components or one finite move graph
-- **Core worldview:** every finite impartial normal-play position is equivalent to one Nim heap of size `SG(state)`
-- **Main tools:** `mex`, Grundy recurrence, xor of independent subgames
-- **Typical complexity:** `O(states * transitions)` for one finite precompute, then `O(number of components)` per test
-- **Main trap:** applying Sprague-Grundy to score-maximization, misere play, or non-independent sums
+- **Use when:** an **impartial** game under **normal play**: both players have the same legal moves from every position, the player with no move loses, and every play ends after finitely many moves. Statement phrases: "players move alternately, … the player who cannot move loses", "both play optimally, who wins?", "several heaps / piles / tokens / boards; in one move a player changes one of them", "remove `s` stones where `s` is in the set `S`", "split a heap into two smaller heaps", "print W or L / First or Second for each position".
+- **Do not use when:**
+  - the players maximize a score (take the larger end, collect points): the value is a score difference, not a win/lose bit ([Interval DP](../../dp/interval-dp/), e.g. Removal Game);
+  - the two players have **different** moves (partisan games, like chess or "one player removes only red tokens"): Grundy values do not apply; analyse the game directly or with combinatorial game theory;
+  - the player who makes the last move **loses** (misère play): the xor rule changes ([Misère Nim](#misère-nim));
+  - one move may change several components at once (Wythoff: take from one heap or the same amount from both): the position is not a sum;
+  - the move graph has cycles and a play can go on forever: positions can be draws ([Cycles And Draws](#cycles-and-draws)).
+- **Key idea:** the Grundy value of a position is $\operatorname{sg}(v) = \operatorname{mex}\{\operatorname{sg}(u) : v \to u\}$, the smallest non-negative integer that no move reaches; $\operatorname{sg}(v) = 0$ exactly when the player to move loses. For a sum of independent games, $\operatorname{sg}(G_1 + \dots + G_k) = \operatorname{sg}(G_1) \oplus \dots \oplus \operatorname{sg}(G_k)$ (Sprague–Grundy).
+- **Complexity:** `O(M · |S|)` time and `O(M)` memory for the table of a subtraction game with heaps up to `M`, then `O(heaps)` per position; for the motivating problem $10^6$ steps and about 40 KB ([numbers](#how-far-it-scales)).
+- **Template:** [sprague-grundy-subtract-set.cpp](#the-template): `compute_grundy_subtract_set(M, moves)` and `first_player_wins_sum(heaps, grundy)`, stress-tested against a minimax search. The table is indexed by the heap size itself: `grundy[x]`, $x = 0..M$.
+- **Main trap:** combining the parts by "some part is winning" instead of xor, xoring the heap sizes instead of their Grundy values, and computing `mex` wrongly ([Common Mistakes](#common-mistakes) 1–5).
+- **After this page you can:**
+  1. classify positions as P (lost for the player to move) or N (won) and prove the classification;
+  2. compute Grundy values with `mex` and prove that 0 means lost;
+  3. prove Bouton's theorem for Nim and the Sprague–Grundy theorem for sums of games;
+  4. code and stress-test the motivating problem;
+  5. (Going Deeper) handle split moves, periodic patterns, staircase and misère Nim, and games with cycles.
 
-Strong contest signals:
+## Before You Start
 
-- "players alternately move, same legal moves for both players"
-- "if you cannot move, you lose"
-- "several heaps / piles / components are played together"
-- "the move set is fixed and each heap can be analyzed separately"
-- "one move can split the state into smaller independent games"
+- **DP over values** ([DP Foundations](../../dp/foundations/)): a table `dp[0..x]` indexed by the value, each cell computed from smaller ones.
+- **XOR** ([Bit Tricks](../../foundations/bit-tricks/)): $a \oplus a = 0$, $a \oplus 0 = a$, xor is associative and commutative; the highest set bit of a number.
+- **Induction on a DAG** ([Reasoning](../../foundations/reasoning/)): to prove a statement for every position, prove it for positions whose moves all lead to positions where it already holds.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the game is about maximizing score difference -> [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
-- legal moves depend on which player you are -> not an impartial game
-- the losing condition is misere rather than normal play
-- the move graph can cycle and the statement does not promise a finite acyclic reduction
+1. Compute $3 \oplus 4 \oplus 5$.
+2. A heap of 5 stones; a move removes 1 or 2 stones; the player who cannot move loses. Who wins?
+3. What is the smallest non-negative integer missing from $\{0, 1, 3, 4\}$?
 
-The repo's exact first route for this family is:
+<Hint title="Answers">
+1. $011 \oplus 100 = 111$, then $111 \oplus 101 = 010 = 2$ ([Bit Tricks](../../foundations/bit-tricks/)).
+2. The first player: remove 2, leaving 3 (a multiple of 3); whatever the opponent removes, answer so that the total removed in the round is 3 ([Reasoning](../../foundations/reasoning/)).
+3. $2$. This number is called the `mex` (minimum excluded value).
+</Hint>
 
-- starter -> [sprague-grundy-subtract-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/sprague-grundy-subtract-set.cpp)
-- flagship note -> [S-Nim](../../../practice/ladders/math/game-theory/snim/)
-- compare point -> [Stick Game](https://cses.fi/problemset/task/1729/)
-- compare point -> [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
+**Key terms**
 
-## Prerequisites
+- **impartial game:** both players have the same set of moves from every position (only "whose turn" differs).
+- **normal play:** the player who cannot move loses (equivalently, the player who makes the last move wins).
+- **P-position / N-position:** the **P**revious player (who just moved) wins / the **N**ext player (to move) wins, with optimal play.
+- **mex** of a set of non-negative integers: the smallest non-negative integer not in it; $\operatorname{mex}\{\} = 0$.
+- **Grundy value** (nimber) $\operatorname{sg}(v)$: the mex of the Grundy values of the positions reachable in one move.
+- **sum of games** $G + H$: both games side by side; a move is a move in exactly one of them.
+- **Nim:** heaps of stones, a move removes any positive number of stones from one heap.
 
-- [Reasoning And Implementation Discipline](../../foundations/reasoning/) for state invariants and proof by induction on smaller states
-- [C++ Language For Contests](../../foundations/cpp-language/) for dense table precompute and careful xor bookkeeping
+## Motivating Problem: S-Nim
 
-Helpful neighboring topics:
+> A game is played on several heaps of beads with a fixed set $S = \{s_1, \dots, s_k\}$: a move removes exactly $s_i$ beads from one heap
+> (for some $s_i$ not larger than the heap). The player who cannot move loses. For each of `m` positions, print `W` if the player to move
+> wins with optimal play and `L` otherwise, all on one line.
+> Limits: $1 \le k \le 100$, $1 \le s_i \le 10\,000$, $1 \le m \le 100$, each position has $1 \le l \le 100$ heaps of $0 \le h_i \le 10\,000$ beads.
 
-- [XOR Basis / Linear Basis](../xor-basis/): a compare point for "xor is the invariant," but over vectors rather than Nim heaps
-- [Interval DP](../../dp/interval-dp/): the main anti-cue when a game is really score DP, not impartial normal-play theory
-- [Tree DP](../../dp/tree-dp/): useful later when subgames come from recursive decomposition
+This is Kattis [S-Nim](https://open.kattis.com/problems/snim). **Input:** `k s_1 .. s_k`, then `m`, then `m` lines `l h_1 .. h_l`. **Output:** one line of `m` letters.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `2 2 5`<br />`3`<br />`2 5 12`<br />`3 2 4 7`<br />`4 2 3 7 12` | `LWW` |
 
-Let `G(v)` be the set of positions reachable from position `v` in one move.
+By hand, the second position $\{2, 4, 7\}$: removing 2 from the heap of 2 leaves $\{0, 4, 7\}$. From there, every move of the opponent can be answered so that the opponent eventually has no move; the [worked example](#worked-example-step-by-step) shows how to find such a move without searching.
 
-For a finite impartial normal-play game:
+## From Brute Force To The Idea
 
-- both players share the same move graph
-- terminal positions have no outgoing edges
-- terminal positions are losing
+### Notation
 
-Define the Grundy value:
-
-$$
-\operatorname{SG}(v) = \operatorname{mex} \{ \operatorname{SG}(u) \mid u \in G(v) \}
-$$
-
-where `mex` is the smallest non-negative integer missing from the reachable set.
-
-Key consequences:
-
-- `SG(v) = 0` iff `v` is losing
-- if a position is a sum of independent subgames `v_1 + v_2 + \dots + v_k`, then
-
-$$
-\operatorname{SG}(v_1 + \dots + v_k) =
-\operatorname{SG}(v_1) \oplus \dots \oplus \operatorname{SG}(v_k)
-$$
-
-That is the bridge from one component to many.
-
-## From Brute Force To The Right Idea
+A **position** is the list of heap sizes. From a heap of `x` beads a move goes to $x - s$ for $s \in S$, $s \le x$. Write $\operatorname{sg}(x)$ (in code `grundy[x]`) for the Grundy value of **one** heap of size `x`; the table is indexed by the heap size itself.
 
 ### Brute Force
 
-The naive route is minimax:
+Win/lose is a DP over positions: a position is won if **some** move leads to a lost position, and lost if **every** move leads to a won position (in particular when there is no move). On whole positions this is hopeless: a position of 100 heaps of up to $10^4$ beads is one of $(10^4 + 1)^{100} \approx 10^{400}$ lists. Computing win/lose for each heap separately is cheap, but it does **not** decide the sum: two winning heaps can make a losing position ([counterexample](#counterexample-two-winning-heaps-make-a-losing-position)).
 
-- recursively try all moves
-- mark a state winning if it can move to one losing state
-- mark it losing if all moves go to winning states
+### The Idea
 
-That already works for tiny one-state games, but it breaks down when:
-
-- the same state appears many times
-- multiple heaps are combined
-- you need more than just win/lose, because xor over independent components matters
-
-### The Structural Observation
-
-For impartial normal-play games, a state is not just `winning` or `losing`.
-
-It has one **nimber**:
-
-- `0` means losing
-- nonzero means winning
-- and the exact number matters because independent games combine by xor
-
-So the right object is not only:
-
-- win/lose DP
-
-but:
-
-- `mex`-based Grundy DP
-
-### Why `mex` Is The Right Compression
-
-Suppose a state can move to positions with Grundy values:
+Keep more than one bit per heap. Nim, where a move removes *any* number of stones from one heap, is solved by xor: a position is lost exactly when the xor of the heap sizes is 0 ([Bouton's theorem](#bouton-nim-is-lost-exactly-when-the-xor-is-0)). The Sprague–Grundy theorem says that **every** impartial game behaves like a single Nim heap of some size, its Grundy value:
 
 $$
-\{0,1,3\}
+\operatorname{sg}(x) = \operatorname{mex}\{\operatorname{sg}(x - s) : s \in S,\ s \le x\}.
 $$
 
-Then:
+So: one table of $\operatorname{sg}$ for every heap size, then xor the values of the heaps of a position.
 
-- it can move to Nim-heaps of sizes `0`, `1`, and `3`
-- the smallest missing heap size is `2`
+<BitsFigure state={ov} lang="en" caption="Nim with heaps 3, 4, 5 (in binary). The xor is 010 = 2 ≠ 0, so the player to move wins. The heap 3 has the highest bit of the xor; 3 ⊕ 2 = 1, so taking 2 stones from it leaves 1, 4, 5 with xor 0, a lost position for the opponent." />
 
-So the current position behaves exactly like one Nim heap of size `2`.
+What to notice: the highest set bit of the xor (bit 1, shaded) tells which heap to shrink: any heap with that bit set becomes smaller when xored with the total. In S-Nim the same picture applies to the Grundy values instead of the heap sizes.
 
-That is why:
+### How Far It Scales
+
+The table needs $M \cdot |S|$ steps (each heap size `x` looks at every move; the table below uses $|S| = 100$), the answer one xor per heap. Memory is the table of $M + 1$ `int` values and the `seen` array of $|S| + 1$ values ([mex bound](#the-mex-is-at-most-the-number-of-moves)).
+
+At the Kattis limits, $M = 10^4$ and $|S| = 100$: $10^6$ steps, $40\,004$ bytes for the table and $404$ bytes for `seen`, and $100 \cdot 100 = 10\,000$ xors for all positions, against about $10^{400}$ positions for the brute force.
+
+<table>
+	<thead>
+		<tr><th><code>M</code></th><th>steps</th><th>memory</th><th>1 s?</th></tr>
+	</thead>
+	<tbody>
+		{sc.rows.map((r) => (
+			<tr><td>10<sup>{Math.round(Math.log10(r.M))}</sup></td><td>10<sup>{Math.round(Math.log10(r.ops))}</sup></td><td>{r.bytes < 1e6 ? `${(r.bytes / 1e3).toFixed(1)} KB` : `${(r.bytes / 1e6).toFixed(1)} MB`}</td><td>{r.ops <= 1e8 ? 'yes' : 'no'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+Memory is never the limit (even $M = 10^7$ needs 40 MB of 256 MB); time is. For heaps up to $10^9$ or $10^{18}$ the table is impossible and you need a pattern ([Periodic Patterns](#nim-and-periodic-patterns)).
+
+## Worked Example, Step By Step
+
+The first sample with $S = \{2, 5\}$, the position $\{2, 4, 7\}$. One row: `grundy[x]` for heap sizes $x = 0..7$. Blue cells are the values the moves reach (labelled $-s$); a green arrow is a move to the value 0. Every figure is one step of the [visualizer](#guided-exercise), running the template.
+
+### Step 1: The First Move That Fits
+
+<DpTableFigure steps={steps} at={ix.x2} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: heaps 0 and 1 have no move (2 > 1), so their value is $\operatorname{mex}\{\} = 0$: lost for the player to move. From 2 the move $-2$ reaches the value 0, so $\operatorname{sg}(2) = \operatorname{mex}\{0\} = 1$: won.
+
+### Step 2: Two Options
+
+<DpTableFigure steps={steps} at={ix.x5} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: from 5 the moves reach 3 (value 1) and 0 (value 0). The set $\{0, 1\}$ misses 2 first, so $\operatorname{sg}(5) = 2$. A value larger than 1 says more than "won": this heap acts like a Nim heap of 2.
+
+### Step 3: A Losing Heap
+
+<DpTableFigure steps={steps} at={ix.x7} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: from 7 the moves reach 5 (value 2) and 2 (value 1); 0 is missing, so $\operatorname{sg}(7) = 0$. Every move from 7 hands the opponent a won heap. The table so far is $0, 0, 1, 1, 0, 2, 1, 0$.
+
+### Step 4: Xor The Heaps
+
+<DpTableFigure steps={steps} at={ix.xor} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: the answer for the position reads only three cells: $1 \oplus 0 \oplus 0 = 1 \ne 0$, so `W`. Continuing the table to 12 gives $\operatorname{sg}(12) = 2$, so $\{5, 12\}$ has $2 \oplus 2 = 0$ (`L`) and $\{2, 3, 7, 12\}$ has $1 \oplus 1 \oplus 0 \oplus 2 = 2$ (`W`): the sample output `LWW`.
+
+### Step 5: The Winning Move
+
+<DpTableFigure steps={steps} at={ix.move} messages={messages} legend={legend.en} lang="en" />
+
+What to notice: the xor is 1, and the heap 2 has value 1 with $1 \oplus 1 = 0 < 1$; a move from 2 to a heap of value 0 exists (to 0). After it the position $\{0, 4, 7\}$ has xor 0. The [proof](#the-sprague-grundy-theorem) shows that such a move always exists when the xor is not 0.
+
+## Guided Exercise
+
+The visualizer opens on the moves `2 5` and the heaps `2 4 7`. Each step highlights the template line that runs.
+
+1. Step through the example. Before each cell, list the cells the moves reach and predict the mex.
+2. Enter the moves `1 2 3` and the heaps `5 7 1`. Predict the row (it has a pattern) and the verdict.
+3. Enter the moves `1 3 4` and the heaps `6 6`. Predict the verdict without looking at the values of 6.
+4. Enter the moves `2 5` and the heaps `2 3`. Each heap alone is won; what about the position?
+
+<GrundyViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$0, 0, 1, 1, 0, 2, 1, 0$ for $x = 0..7$: e.g. $x = 6$ reaches 4 (value 0) and 1 (value 0), so $\operatorname{mex}\{0\} = 1$.
+</Hint>
+
+<Hint title="Check 2">
+$\operatorname{sg}(x) = x \bmod 4$: $0, 1, 2, 3, 0, 1, 2, 3$. Position: $1 \oplus 3 \oplus 1 = 3$, `W`; for example take 3 from the heap 7.
+</Hint>
+
+<Hint title="Check 3">
+Two equal heaps always give $g \oplus g = 0$: `L`. The second player copies every move on the other heap.
+</Hint>
+
+<Hint title="Check 4">
+$\operatorname{sg}(2) = \operatorname{sg}(3) = 1$, xor $0$: `L`. This is the [counterexample](#counterexample-two-winning-heaps-make-a-losing-position) to the rule "won if some part is won".
+</Hint>
+
+## Why It Works
+
+Throughout, the game is impartial, under normal play, and **finite**: the moves form a directed acyclic graph (in S-Nim every move makes a heap smaller). Define the **rank** of a position as the length of the longest play from it; every move lowers the rank, so induction on the rank is allowed.
+
+### Every Position Is P Or N
+
+Call a position **P** if every move leads to an N-position (this includes positions with no move), and **N** if some move leads to a P-position. By induction on the rank, every position gets exactly one label (the labels of all successors are already fixed). **Claim:** from an N-position the player to move wins; from a P-position the player to move loses. Proof: from N, move to a P-position; the opponent must then move to an N-position, and the play continues. The rank drops each move, so the play ends, and it can only end at a position with no move, which is P and is reached by the opponent's turn: the opponent cannot move and loses. From P, every move gives the opponent an N-position, which wins for the opponent by the same argument.
+
+### Grundy Value 0 Means Lost
+
+**Claim:** $\operatorname{sg}(v) = 0$ exactly when `v` is a P-position. Induction on the rank. If $\operatorname{sg}(v) = 0$, then 0 is not among the successor values, so every successor has a nonzero value, i.e. (induction) is N: `v` is P. If $\operatorname{sg}(v) = g > 0$, then by the definition of mex every value $0, 1, \dots, g - 1$ is reached, in particular 0: some successor is P, so `v` is N.
+
+This is why `mex` is the right summary: a position with value `g` can move to positions of **every** smaller value and to none of value `g`, exactly like a Nim heap of `g` stones (from $g$ you can reach $0..g-1$, not $g$). Example: successor values $\{0, 1, 3\}$ give $\operatorname{mex} = 2$; the value 3 among them does not matter, since a move to it can be answered by moving back to value 2 ([proof below](#the-sprague-grundy-theorem)).
+
+### Bouton: Nim Is Lost Exactly When The Xor Is 0
+
+Let $x = h_1 \oplus \dots \oplus h_k$. **(a)** If $x = 0$, any move changes one heap $h_i$ to $h_i' \ne h_i$, so the new xor is $h_i \oplus h_i' \ne 0$. **(b)** If $x \ne 0$, let `b` be its highest set bit; some heap $h_i$ has bit `b` set (otherwise bit `b` of the xor would be 0). Then $h_i \oplus x$ has bit `b` cleared and the same higher bits, so $h_i \oplus x < h_i$: removing $h_i - (h_i \oplus x)$ stones from heap `i` gives xor 0. The empty position has xor 0. So the positions with xor 0 satisfy the definition of P (every move leaves them, and from every other position a move enters them), and by the uniqueness of the labelling they are exactly the P-positions. The [overview figure](#the-idea) is case (b).
+
+### The Sprague-Grundy Theorem
+
+**Claim:** for independent games `G` and `H`, $\operatorname{sg}(G + H) = \operatorname{sg}(G) \oplus \operatorname{sg}(H)$; by induction, the same holds for any number of components.
+
+Proof by induction on the rank of $(g, h)$, with $a = \operatorname{sg}(g)$, $b = \operatorname{sg}(h)$. A move from $(g, h)$ goes to $(g', h)$ or $(g, h')$, whose values are $\operatorname{sg}(g') \oplus b$ and $a \oplus \operatorname{sg}(h')$ by the induction hypothesis. We show that the mex of these values is $a \oplus b$.
+
+- **The value $a \oplus b$ is not reached.** $\operatorname{sg}(g') \ne a$ (mex excludes `a` among the successors of `g`), so $\operatorname{sg}(g') \oplus b \ne a \oplus b$; the same on the other side.
+- **Every value $c < a \oplus b$ is reached.** Let $d = c \oplus a \oplus b$ and `t` its highest set bit. Since $c < a \oplus b$, at their highest differing bit `t` the number $a \oplus b$ has a 1 and `c` a 0; so bit `t` is set in `a` or in `b`, say in `a`. Then $a \oplus d < a$ (bit `t` cleared, higher bits unchanged), so by the mex definition some successor $g'$ has $\operatorname{sg}(g') = a \oplus d$, and the move to $(g', h)$ has value $a \oplus d \oplus b = c$.
+
+Together with [Grundy value 0 means lost](#grundy-value-0-means-lost): a position of S-Nim is lost exactly when $\bigoplus_i \operatorname{sg}(h_i) = 0$. The second bullet also constructs the winning move of [Step 5](#step-5-the-winning-move).
+
+### The Mex Is At Most The Number Of Moves
+
+A position with `d` successors has at most `d` distinct successor values, so they cannot contain all of $0, 1, \dots, d$: $\operatorname{sg}(v) \le d$. In a subtraction game $\operatorname{sg}(x) \le |S|$. Hence the template's `seen` array needs only $|S| + 1$ slots, values $\ge |S| + 1$ can be ignored, and the mex loop stops inside the array. The values fit in 7 bits for $|S| \le 100$, and so does any xor of them.
+
+### Counterexample: Two Winning Heaps Make A Losing Position
+
+With $S = \{2, 5\}$, a single heap of 2 and a single heap of 3 are each won (value 1: take 2). Their sum $\{2, 3\}$ is **lost**: $1 \oplus 1 = 0$.
+
+<BitsFigure state={ce} lang="en" caption="S = {2, 5}: sg(2) = 1 and sg(3) = 1, so the sum {2, 3} has xor 0. The rule &quot;won if some heap is won&quot; says W; the truth (checked by a full search in the tests) is L." />
+
+What to notice: whatever the first player does in one heap (it can only take 2, leaving 0 or 1, both of value 0), the second player does the same in the other heap and the first player is left with no move. A win/lose bit per component cannot see this; the Grundy value can.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/math/sprague-grundy-subtract-set.cpp" mark="20-21,23-25,27-36,40-44" />
+
+- **Lines 20–21:** sort the moves and drop duplicates, so the inner loop can `break` at the first move larger than `x`.
+- **Lines 23–25:** `grundy[0] = 0` (no move: $\operatorname{mex}\{\} = 0$); `seen` has $|S| + 1$ slots by the [mex bound](#the-mex-is-at-most-the-number-of-moves).
+- **Lines 27–36:** for each heap size, mark the reached values with the stamp `x` (no clearing between sizes: `seen[g] == x` means "reached from this `x`"), then walk up to the first unmarked value. The walk stays inside `seen` because the mex is at most $|S|$.
+- **Lines 40–44:** xor the values of the heaps; nonzero means the player to move wins ([Sprague–Grundy](#the-sprague-grundy-theorem)).
+
+`templates/math/sprague-grundy-subtract-set.test.cpp` compares the table with a direct mex over a `set`, checks the mex bound, and checks the xor rule against a minimax search over whole positions of up to 3 heaps for 300 random move sets; it also checks both Kattis samples and $\operatorname{sg}(x) = x \bmod 4$ for $S = \{1, 2, 3\}$.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/game-theory/snim.cpp" mark="14-30,44-53,55-61" />
+
+- **Lines 14–30:** the template's table under the name `compute_grundy`.
+- **Lines 44–53:** read every position first and keep the largest heap, so the table is computed **once**, only as far as needed.
+- **Lines 55–61:** one xor per position, one letter each, all on one line.
+
+## Common Mistakes
+
+**1. Combining the parts by "some part is won".** Win/lose per heap, then "W if any heap is W", is wrong for sums.
+
+```cpp
+bool any = false;
+for (int h : heaps) any |= (sg[h] != 0);   // wrong: 1 ^ 1 = 0 is a loss
+```
+
+Test: $S = \{2, 5\}$, position `2 2 3` must print `L` ([counterexample](#counterexample-two-winning-heaps-make-a-losing-position)).
+
+**2. Xoring the heap sizes instead of their values.** That is Nim's rule, valid only when every number of stones may be removed.
+
+```cpp
+for (int h : heaps) x ^= h;                 // wrong outside plain Nim
+```
+
+Test: $S = \{7, 9\}$ and the heaps $\{3, 6\}$: no move exists (`L`), but $3 \oplus 6 = 5$ says `W` (edge case 2 of the kit).
+
+**3. Mex over the reached heap sizes, not their values.** The mex is taken over $\operatorname{sg}(x - s)$, not over $x - s$.
+
+```cpp
+seen[x - s] = x;                            // wrong: marks positions, not values
+```
+
+Test: $S = \{2, 5\}$, heap 5: the reached sizes $\{3, 0\}$ give $\operatorname{mex} = 1$, but the true value is $\operatorname{mex}\{\operatorname{sg}(3), \operatorname{sg}(0)\} = \operatorname{mex}\{1, 0\} = 2$. The heaps $\{2, 5\}$ have the true xor $1 \oplus 2 = 3$ (`W`); the wrong table gives $1 \oplus 1 = 0$ (`L`).
+
+**4. Mex computed as "largest value + 1".** The mex is the *first gap*, not the maximum plus one.
+
+```cpp
+int g = 0; for (int s : moves) if (s <= x) g = max(g, sg[x - s] + 1);   // wrong
+```
+
+Test: $S = \{2, 5\}$, heap 7: the values $\{2, 1\}$ give "max + 1" $= 3$, but the mex is 0. The single heap $\{7\}$ prints `W` instead of `L`.
+
+**5. A table that does not reach the largest heap.** Computing `sg` up to a fixed bound, or up to the largest heap of the *first* position, reads past the end for later positions.
+
+```cpp
+vector<int> sg = compute_grundy(*max_element(positions[0].begin(), positions[0].end()), moves);   // wrong
+```
+
+Test: $S = \{1\}$ and the positions $\{1\}$, then $\{9\}$; under sanitizers the read of `sg[9]` is an error. Read all positions first (as the solution does) or compute up to the limit $10^4$.
+
+## Generate Tests And Compare
+
+A game is easy to decide slowly by trying every move of the whole position, so a stress test checks the Sprague–Grundy theorem
+itself. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| S-Nim (motivating) | minimax over whole positions, no Grundy values | 8 |
+
+The template has its own stress test ([above](#the-template)).
+
+<CodeFromFile path="solutions/math/game-theory/snim.gen.cpp" mark="8-16" />
+
+The brute force keeps a memo on the sorted heap list, so it handles up to 3 heaps of at most 9 beads.
+
+The marked lines are the edge list: no move at all, every move too large, $S = \{1\}$ (parity), $S = \{1, 2, 3\}$ (values $x \bmod 4$), equal heaps, duplicate moves, single heaps of every size, and the counterexample. Small inputs have up to 3 moves in $1..6$ and up to 3 heaps in $0..9$; max inputs have 100 moves, 100 positions of 100 heaps up to $10^4$, with random moves, the moves $1..100$ (values reach the bound 100), or powers of two plus random moves.
+
+<CodeFromFile path="solutions/math/game-theory/snim.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh snim 500` in `solutions/math/game-theory` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/math/game-theory --max 3` from the repo root. Both Kattis samples are in `snim.tests/`.
+
+**What the kit caught.** With bugs injected on purpose: xoring the heap sizes ([mistake 2](#common-mistakes)) failed on edge case 2; "W if some heap is W" ([mistake 1](#common-mistakes)) failed on edge case 4.
+
+**When a game test fails,** print the Grundy table for $x = 0..10$ next to the brute force's verdict on every single heap: if single heaps disagree, the table (mex) is wrong; if single heaps agree but sums disagree, the combination (xor) is wrong.
+
+**Edge-case checklist for Sprague–Grundy:**
+
+- heaps of size 0, and positions where no move exists at all;
+- moves larger than every heap; a single move ($S = \{1\}$);
+- duplicate moves in the input;
+- two equal heaps (xor 0) and two winning heaps with a losing sum;
+- the largest heap appearing only in a later position (table size);
+- move sets where the values reach the bound $|S|$.
+
+The S-Nim generator covers every item (the last one in the max shape `1..100`).
+
+## Going Deeper
+
+The core solved sums of subtraction games with a table. This layer covers the other standard shapes: win/lose-only games, patterns
+that replace the table, staircase Nim, moves that split a game, general state spaces, misère play and games with cycles; then
+memory tricks, connections and history.
+
+## Variants
+
+### Win Or Lose Only
+
+When the game is a single component (no sum), one bit per position is enough: `win[x] = some move reaches a !win position`. Example: CSES [Stick Game](https://cses.fi/problemset/task/1729) (one heap, moves from a set of up to 100 values, print W/L for every heap size $1..n$ with $n \le 10^6$): `O(n · k)` time and `O(n)` bits of memory (a `vector<char>` or `bitset`). This is the P/N labelling of [Why It Works](#every-position-is-p-or-n) as a loop.
+
+**Pitfall:** if a later version of the task asks for several heaps, the bits cannot be combined; recompute with Grundy values.
+
+### Nim And Periodic Patterns
+
+- **Nim** (CSES [Nim Game I](https://cses.fi/problemset/task/1730)): $\operatorname{sg}(x) = x$, so the answer is the xor of the heap sizes ([Bouton](#bouton-nim-is-lost-exactly-when-the-xor-is-0)); `O(heaps)` time, `O(1)` memory, heaps up to $10^9$.
+- **Remove 1 to `k` stones** (CSES [Nim Game II](https://cses.fi/problemset/task/1098), $k = 3$): $\operatorname{sg}(x) = x \bmod (k + 1)$. Proof: from `x` the moves reach $x-1, \dots, x-k$, whose values (induction) are the $k$ residues other than $x \bmod (k+1)$ when $x \ge k$, so the mex is $x \bmod (k+1)$; for $x < k + 1$ they are $0..x-1$.
+- **Any finite subtraction set is eventually periodic.** The value of `x` depends only on the last $s_{\max}$ values, each in $0..|S|$; there are at most $(|S| + 1)^{s_{\max}}$ such windows, so a window repeats, and from then on the sequence repeats. In practice: compute the table far enough, find the period by comparing windows, then answer huge heaps by $x \mapsto$ a smaller equivalent. Example: $S = \{1, 3, 4\}$ gives $0, 1, 0, 1, 2, 3, 2$ repeated with period 7.
+
+**Pitfall:** a period seen in the first few hundred values is a guess until the window argument (or the problem's editorial) confirms it; check the window, not only a few values.
+
+### Staircase Nim
+
+Coins on stairs $1..n$; a move takes any positive number of coins from stair $k \ge 2$ and puts them on stair $k - 1$ (CSES [Stair Game](https://cses.fi/problemset/task/1099)). The position is lost exactly when the xor of the coins on the **even** stairs is 0. Proof idea: the even stairs form a Nim game (moving coins from stair $2j$ down is removing them from that Nim heap); a move from an odd stair to an even one adds coins to a Nim heap, and the opponent can undo it by moving the same coins one stair further, to an odd stair. Checked against a brute force for 4 stairs with up to 3 coins each.
+
+**Pitfall:** which stairs count depends on where coins leave the game: here stair 1 is final, so the even stairs count; if coins could leave from stair 1 to the ground, the odd stairs would count.
+
+### Moves That Split A Game
+
+If a move turns one component into several independent components, the value of that option is the **xor** of their values, taken before the outer mex:
 
 $$
-\operatorname{SG}(v) = \operatorname{mex}(\text{reachable Grundy values})
+\operatorname{sg}(x) = \operatorname{mex}\bigl\{\operatorname{sg}(a) \oplus \operatorname{sg}(b) : x \to a + b\bigr\}.
 $$
 
-and not some other summary.
+- **Grundy's game** (CSES [Grundy's Game](https://cses.fi/problemset/task/2207)): split a heap into two non-empty heaps of **different** sizes. The table costs `O(n^2)`; computed up to 5000 (in this repo's check), the last P-position is 1222 (41 P-positions in all). No proof is known that none follows; published computations reach far larger `n` and find none, so the usual solution precomputes small values and answers "first player wins" above the last P-position.
+- **Lasker's Nim, Kayles, Dawson's chess** are classic split games with eventually periodic values.
 
-## Core Invariant And Why It Works
+**Pitfall:** a split option contributes the xor of its parts, not two separate values; adding both parts to the mex set is wrong.
 
-### 1. Terminal States Have Grundy `0`
+### General State Spaces
 
-If a position has no legal moves, then:
+When a component is not one integer (a grid, a string, a number with its divisors), compute $\operatorname{sg}$ by memoized recursion over states, stored in an array or a hash map: `O(states · moves)` time and `O(states)` memory. Example: AtCoder [ABC368 F Dividing Game](https://atcoder.jp/contests/abc368/tasks/abc368_f) (replace $A_i$ by a proper divisor): the table shows $\operatorname{sg}(x) = \Omega(x)$, the number of prime factors with multiplicity, because a divisor can have any smaller $\Omega$ (checked up to 2000); the answer is the xor of $\Omega(A_i)$ by a sieve.
 
-$$
-\operatorname{SG}(v) = \operatorname{mex}(\emptyset) = 0
-$$
+**Pitfall:** recursion depth equals the longest play; for long plays fill the table iteratively in an order where successors come first (a topological order, [SCC / Toposort](../../graphs/scc-toposort/)).
 
-This matches the game meaning exactly:
+### Misère Nim
 
-- no move available -> losing
+If the player who takes the **last** stone loses: when every heap has at most one stone, the player to move wins exactly when the number of 1-heaps is **even** (xor 0); otherwise the usual rule holds (wins exactly when the xor is not 0). Strategy: play normal Nim until your move would leave only heaps of size $\le 1$; then leave an **odd** number of 1-heaps. Checked by brute force on 3 heaps of up to 5 stones. For general misère games no xor rule exists (the theory of misère quotients is much harder).
 
-### 2. `SG(v) = 0` Means Losing
+**Pitfall:** misère play does not mean "invert the normal answer"; the two rules differ only in the all-small case.
 
-If `SG(v) = 0`, then `0` is missing from the reachable Grundy values.
+### Cycles And Draws
 
-So every legal move goes to a position with nonzero Grundy value.
+If a play can go on forever, label positions by **retrograde analysis**: start from the positions with no move (lost), and repeatedly mark a position won if some move reaches a lost position, lost if **all** its moves reach won positions (count the remaining unknown successors per position); whatever is never labelled is a draw. `O(V + E)` time with a queue (a BFS on the reversed move graph). Grundy values of cyclic games need an extension (the loopy values of Smith and Fraenkel) and are rarely needed in contests.
 
-That means every move hands the opponent a winning state.
+**Pitfall:** a DFS with "visiting" marks does not label cycles correctly; use the counter-based queue.
 
-### 3. `SG(v) != 0` Means Winning
+### Variant Chooser
 
-If `SG(v) = g > 0`, then by `mex` definition every value in:
+| Situation | Route |
+| --- | --- |
+| one component, only W/L needed | [win/lose DP](#win-or-lose-only) |
+| several independent components, each a small integer state | Grundy table + xor (the [template](#the-template)) |
+| a move splits a component | [mex over xors of the parts](#moves-that-split-a-game) |
+| huge heaps | [closed form or period](#nim-and-periodic-patterns) |
+| component state is a structure | [memoized Grundy over states](#general-state-spaces) |
+| last mover loses | [misère rule](#misère-nim) |
+| plays can be infinite | [retrograde analysis](#cycles-and-draws) |
 
-$$
-\{0,1,\dots,g-1\}
-$$
+## Special Cases And Optimisations
 
-appears among reachable positions, in particular `0`.
+- **Memory:** values are at most $|S|$, so a table of $10^7$ heap sizes fits in 10 MB as `uint8_t` instead of 40 MB as `int`; win/lose-only tables fit in bits (`vector<bool>` / `bitset`, $10^7$ positions in 1.25 MB).
+- **The stamp trick** (`seen[g] = x`) avoids clearing an array for every `x`; clearing `seen` of size $|S| + 1$ each time would also be fine, clearing an array of size `M` would cost `O(M^2)`.
+- **Print the table first.** For a new game, print $\operatorname{sg}(0..50)$ with a slow mex: periods, $x \bmod (k+1)$, popcounts or $\Omega(x)$ often jump out.
+- **Many queries, one move set:** compute the table once for the largest heap over all queries (as in S-Nim), not once per query.
+- **A sum of many equal components** contributes 0 when the count is even and $\operatorname{sg}$ when it is odd.
 
-So there exists one move to a losing state.
+## Connections And History
 
-### 4. Why Xor Combines Independent Games
+- **XOR Basis** ([page](../xor-basis/)): the same xor, seen as addition of bit vectors; questions like "can a subset of these Grundy values xor to 0" are linear algebra over GF(2).
+- **Interval DP** ([page](../../dp/interval-dp/)): the tool for games where players collect scores; the state value is a score difference, not a nimber.
+- **Tree DP and SCC / Toposort** ([Tree DP](../../dp/tree-dp/), [SCC / Toposort](../../graphs/scc-toposort/)): Grundy values on trees and DAGs are DPs in a topological order; retrograde analysis is a BFS on the reversed graph.
+- **Reasoning** ([page](../../foundations/reasoning/)): every proof here is an induction on the rank of a position.
+- **Partisan games** (each player has their own moves) are the subject of Conway's combinatorial game theory, where values are surreal numbers; impartial games are the special case where every value is a nimber.
+- **History.** C. L. Bouton solved Nim in 1901 (*Nim, a game with a complete mathematical theory*); R. P. Sprague (1935) and P. M. Grundy (1939) independently proved that every finite impartial game is equivalent to a Nim heap. Berlekamp, Conway and Guy's *Winning Ways for your Mathematical Plays* (1982) is the standard reference for subtraction, split, misère and partisan games.
 
-If a position is the disjoint sum of independent games, one move changes exactly one component while the others stay untouched.
+## Check Yourself
 
-Nim has the same structure:
+1. Compute $\operatorname{sg}(0..9)$ for $S = \{1, 4\}$. Is the position $\{4, 9\}$ won?
 
-- one move changes exactly one heap
+<Hint title="Answer">
+$0, 1, 0, 1, 2, 0, 1, 0, 1, 2$ (period 5). $\operatorname{sg}(4) \oplus \operatorname{sg}(9) = 2 \oplus 2 = 0$: lost.
+</Hint>
 
-So independent impartial games combine exactly like Nim heaps do:
+2. Find the bug, and a tiny input that shows it.
 
-- xor their Grundy values
+```cpp
+for (int x = 1; x <= M; ++x) {
+    vector<bool> seen(moves.size(), false);
+    for (int s : moves) if (s <= x) seen[sg[x - s]] = true;
+    int g = 0; while (seen[g]) ++g;
+    sg[x] = g;
+}
+```
 
-This is the whole payoff of the theorem under contest pressure.
+<Hint title="Answer">
+`seen` has $|S|$ slots, but the mex can be $|S|$ (the bound is $\le |S|$, not $< |S|$). With $S = \{1\}$: at $x = 1$ the value 0 is reached, so the mex loop reads `seen[1]`, past the end; at $x = 2$ the line `seen[sg[1]] = true` writes there. Use $|S| + 1$ slots (and the loop then always stops inside).
+</Hint>
 
-## Worked Examples
+3. In a variant of S-Nim a move may remove $s \in S$ beads from **one or two** heaps (the same `s` from each). Is the xor rule still valid?
 
-### Example 1: Single-Heap Subtraction Game
+<Hint title="Answer">
+No: a move that changes two heaps is not a move in one component, so the position is not a sum of games and the [theorem](#the-sprague-grundy-theorem) does not apply. Compute the game on whole positions, or find a different decomposition.
+</Hint>
 
-This compare problem:
+4. Nim with heaps $1, 2, 3$: who wins? Nim with heaps $1, 2, 4$: give a winning move.
 
-- [Stick Game](https://cses.fi/problemset/task/1729/)
+<Hint title="Answer">
+$1 \oplus 2 \oplus 3 = 0$: the second player. $1 \oplus 2 \oplus 4 = 7$, highest bit 4: the heap 4 becomes $4 \oplus 7 = 3$, i.e. remove 1 stone.
+</Hint>
 
-has one heap and a fixed move set `S`.
+5. **Which statement fits this technique?** For each, say "Sprague–Grundy" (or "win/lose DP"), or name the better tool.
 
-Let `sg[x]` be the Grundy value for a heap of size `x`.
+   - (a) Several piles; a move removes a square number of stones from one pile; the player who cannot move loses.
+   - (b) Players alternately take a number from either end of a row and want the larger total.
+   - (c) Nim, but the player who takes the last stone loses.
+   - (d) A token on a directed graph with cycles; players move it along an edge; who wins, or is it a draw?
+   - (e) One pile; a move splits a pile into two unequal non-empty piles; then the game continues on all piles.
+   - (f) Chess endgame with king and rook against king.
 
-Then:
+<Hint title="Answer">
+(a) Sprague–Grundy with $S$ = squares. (b) a trap: score game, [Interval DP](../../dp/interval-dp/). (c) a trap: [misère Nim](#misère-nim) rule. (d) a trap: [retrograde analysis](#cycles-and-draws). (e) Sprague–Grundy with [split moves](#moves-that-split-a-game). (f) a trap: partisan game (different pieces), retrograde analysis on the full position.
+</Hint>
 
-$$
-sg[x] = \operatorname{mex}\{sg[x-s] \mid s \in S,\ s \le x\}
-$$
+6. (Going Deeper) Why is a subtraction game with a finite set $S$ eventually periodic, and why might the period start late?
+
+<Hint title="Answer">
+The value at `x` is a function of the window of the previous $s_{\max}$ values, each in $0..|S|$; finitely many windows exist, so some window repeats and the sequence repeats from there. Nothing forces the first repeated window to appear early (the bound is $(|S| + 1)^{s_{\max}}$), so a pre-period is possible.
+</Hint>
+
+## Practice Ladder
 
-If you only need win/lose, checking `sg[x] == 0` is enough.
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Nim Game I', url: 'https://cses.fi/problemset/task/1730', note: 'Bouton: xor of the heap sizes (Why It Works)' },
+		{ judge: 'CSES', name: 'Stick Game', url: 'https://cses.fi/problemset/task/1729', note: 'one heap, win/lose DP for every size (Win Or Lose Only)' },
+		{ judge: 'CSES', name: 'Nim Game II', url: 'https://cses.fi/problemset/task/1098', note: 'values x mod 4, then xor (Nim And Periodic Patterns)' },
+		{ judge: 'Codeforces', name: '1194D - 1-2-K Game', url: 'https://codeforces.com/problemset/problem/1194/D', rating: 1700, note: 'find the period of a subtraction game from a printed table' },
+	]}
+/>
 
-This is the cleanest first dynamic-programming doorway.
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'S-Nim', url: 'https://open.kattis.com/problems/snim', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Stair Game', url: 'https://cses.fi/problemset/task/1099', note: 'staircase Nim: xor of the even stairs' },
+		{ judge: 'AtCoder', name: 'ABC368 F - Dividing Game', url: 'https://atcoder.jp/contests/abc368/tasks/abc368_f', note: 'Grundy over divisors, value = number of prime factors (General State Spaces)' },
+		{ judge: 'Codeforces', name: '2004E - Not a Nim Problem', url: 'https://codeforces.com/problemset/problem/2004/E', rating: 2100, note: 'print the table with a slow mex, find the pattern over primes' },
+		{ judge: 'VNOJ', name: 'PARIGAME - Trò chơi chẵn lẻ (VOI 2011)', url: 'https://oj.vnoi.info/problem/parigame', note: 'n × n board, n ≤ 500, several tests: a move deletes the last row or the last column if its sum is even, and a player with no move loses; win / lose DP over (rows, columns) with prefix-sum parities (Win Or Lose Only), not Grundy values' },
+	]}
+/>
 
-### Example 2: Many Heaps With The Same Move Set
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Grundy\'s Game', url: 'https://cses.fi/problemset/task/2207', note: 'split moves, table up to the last P-position (Moves That Split A Game)' },
+		{ judge: 'Codeforces', name: '603C - Lieges of Legendre', url: 'https://codeforces.com/problemset/problem/603/C', rating: 2200, note: 'split option "2x into k heaps of x": parity of k, pattern by hand' },
+		{ judge: 'Codeforces', name: '305E - Playing with String', url: 'https://codeforces.com/problemset/problem/305/E', rating: 2300, note: 'a move splits a run into two independent runs' },
+		{ judge: 'Codeforces', name: '1312F - Attack on Red Kingdom', url: 'https://codeforces.com/problemset/problem/1312/F', rating: 2500, note: 'three-move game with a forbidden repeat: state with the last move, period detection' },
+		{ judge: 'Codeforces', name: '1451F - Nullify The Matrix', url: 'https://codeforces.com/problemset/problem/1451/F', rating: 2700, note: 'xor of anti-diagonals as the invariant (Bouton-style proof)' },
+	]}
+/>
 
-This repo's flagship note:
+For *Stick Game*:
 
-- [S-Nim](../../../practice/ladders/math/game-theory/snim/)
+<Hint n={1}>
+`win[0] = false`; `win[x]` is true when some allowed move `p` with $p \le x$ leads to `!win[x - p]`.
+</Hint>
 
-Each heap uses the same subtraction set `S`, so:
+<Hint n={2}>
+$n \cdot k \le 10^8$ simple steps: one loop over `x`, an inner loop over the moves, a `string` of W/L as output.
+</Hint>
 
-1. precompute `sg[x]` once for every heap size up to the maximum
-2. xor all heap Grundy values in one position
-3. xor `0` means losing, nonzero means winning
+For *Stair Game*:
 
-This is the exact first route for the repo starter.
+<Hint n={1}>
+Moving coins from an odd stair to an even stair can be undone by the opponent; only the even stairs matter.
+</Hint>
 
-### Example 3: Why `Removal Game` Is Not This Lane
+<Hint n={2}>
+Xor the coins on stairs $2, 4, 6, \dots$; nonzero means the first player wins.
+</Hint>
 
-In [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/):
+For *Grundy's Game*:
 
-- players maximize score
-- the value of a state is score difference, not a nimber
-- the opponent's response is modeled by subtraction in the DP
+<Hint n={1}>
+An option of `n` is a pair $a + b = n$, $a \ne b$, with value $\operatorname{sg}(a) \oplus \operatorname{sg}(b)$; compute the table up to a few thousand.
+</Hint>
 
-So although the statement "sounds like game theory," it is not a Sprague-Grundy problem.
+<Hint n={2}>
+Print the P-positions of that table; above the last one, answer "first".
+</Hint>
 
-### Example 4: Bigger Games Often Collapse To Patterns
+For *Dividing Game*:
 
-Problems like:
+<Hint n={1}>
+Print $\operatorname{sg}(x)$ for $x \le 30$ by mex over the proper divisors; compare with the prime factorization of `x`.
+</Hint>
 
-- [Nim Game II](https://cses.fi/problemset/task/1098/)
-- [Grundy's Game](https://cses.fi/problemset/task/2207/)
-- [Dividing Game](https://atcoder.jp/contests/abc368/tasks/abc368_f)
+<Hint n={2}>
+$\operatorname{sg}(x) = \Omega(x)$; compute it for all values with a smallest-prime-factor sieve and xor.
+</Hint>
 
-often start with SG reasoning but then simplify:
+## Summary And Contest Checklist
 
-- to a short periodic pattern
-- to a direct arithmetic invariant
-- or to a known closed form
+<Aside type="tip" title="Game theory: contest checklist">
 
-That is why the starter route stays small and honest.
+**Key takeaways:**
 
-## Variant Chooser
+- Impartial, normal play, finite: every position is P (lost to move) or N; $\operatorname{sg}(v) = \operatorname{mex}$ of the successor values, 0 exactly at P.
+- Independent components combine by xor of their Grundy values; Nim's rule (xor of sizes) is the special case $\operatorname{sg}(x) = x$.
+- $\operatorname{sg}(v) \le$ number of moves; a split option has the xor of its parts.
 
-### Route A: One Heap, Need Only Win/Lose
+**Recognition cues:** "cannot move loses", "both play optimally", "several heaps / piles", "remove `s` from `S`", "split a heap".
 
-Use this when:
+**Core to know by heart:**
 
-- the state is one integer or one small DAG node id
-- there is no sum of independent components in the final answer
+```cpp
+vector<int> sg(M + 1, 0), seen(S.size() + 1, -1);
+for (int x = 1; x <= M; ++x) {
+    for (int s : S) if (s <= x && sg[x - s] <= (int)S.size()) seen[sg[x - s]] = x;
+    int g = 0; while (seen[g] == x) ++g;
+    sg[x] = g;
+}
+```
 
-Often a plain winning/losing DP is enough.
+**Before submitting:**
 
-Still, SG is useful if you want the route to scale later into summed games.
+- xor of Grundy values, not of sizes, not OR of wins ([mistakes 1, 2](#common-mistakes)); mex over values, first gap ([mistakes 3, 4](#common-mistakes));
+- table up to the largest heap of all positions ([mistake 5](#common-mistakes)); normal play, independent parts, finite game?
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-### Route B: Many Independent Heaps / Components
+**Limits ↔ complexity:** $M \cdot |S| \le 10^8$ for a table; heaps up to $10^{9}$ or more → closed form or period; $\operatorname{sg} \le |S|$.
 
-Use this when:
+</Aside>
 
-- each component can be solved in isolation
-- the whole position is their disjoint sum
+<TeacherNote>
+**45-minute lesson.**
 
-Then:
+1. (5 min) Play the "remove 1 or 2" game with a student on 5 stones (Can you start? 2); ask for the losing positions.
+2. (10 min) P/N labels on the line $0..10$ for $S = \{2, 5\}$, then the claim "P = lost" by induction.
+3. (10 min) Two heaps $\{2, 3\}$: both won alone, lost together ([mistake 1](#common-mistakes)). Ask what extra information a heap must carry.
+4. (15 min) Nim and Bouton's proof on $3, 4, 5$ (the overview figure); then mex and the Grundy table for $S = \{2, 5\}$ (worked example).
+5. (5 min) Students code S-Nim from the template and test the sample.
 
-1. compute each component Grundy value
-2. xor them
+**Homework:** Nim Game I, Stick Game, Nim Game II.
 
-This is the repo starter's exact route.
+**90-minute lesson.** The 45 minutes above, then:
 
-### Route C: One Move Splits Into Independent Subgames
+6. (15 min) The Sprague–Grundy proof (both bullets) on the board, with $a = 2$, $b = 3$, $c = 0$.
+7. (10 min) The mex bound and the `seen` stamp in the template; Check Yourself 2.
+8. (10 min) Split moves (Grundy's game) and periodic patterns; print a table together.
+9. (10 min) Stress test: inject [mistake 2](#common-mistakes) and let the kit find edge case 2.
 
-Use this when one move turns a state into:
+**Homework:** S-Nim, Stair Game, Dividing Game; strong students try Grundy's Game and Lieges of Legendre.
 
-$$
-A + B + \dots
-$$
+**Board example:** the table $0, 0, 1, 1, 0, 2, 1, 0$ for $S = \{2, 5\}$ and the position $\{2, 4, 7\}$ with its winning move.
 
-Then that transition contributes:
+**Questions to ask:** "Why is the value of 5 equal to 2 and not just 'won'?" "Which heap do you change in Nim, and why does the highest bit decide?" "Does the theorem hold if a move may touch two heaps?" "Is misère Nim the opposite answer of Nim?"
 
-$$
-\operatorname{SG}(A) \oplus \operatorname{SG}(B) \oplus \dots
-$$
+**Typical mistakes:** Common Mistakes 1–5 (1 and 2 are the most frequent), the `seen` array one slot too small (Check Yourself 2), and using xor on score games (Do not use when).
+</TeacherNote>
 
-before the outer `mex`.
+## References And Next Steps
 
-This is the generalization behind many split-game problems.
+**References (cross-checked):**
 
-### Route D: Not This Lane
+- [CP-Algorithms: Sprague-Grundy theorem. Nim](https://cp-algorithms.com/game_theory/sprague-grundy-nim.html) (Nim, mex, the theorem and its proof, split games).
+- VNOI Wiki: [Trò chơi Nim & Định lý Sprague-Grundy](https://wiki.vnoi.info/algo/math/game-theory) (P/N sets, Bouton, misère Nim, the sum theorem with an appendix of proofs).
+- [OI Wiki: 公平组合游戏 (Impartial Games)](https://oi-wiki.org/math/game-theory/impartial-game/) (in Chinese; Nim, Sprague–Grundy, common impartial games).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf), chapter 25 "Game theory" (game states, Nim, Sprague–Grundy, Grundy's game).
+- E. R. Berlekamp, J. H. Conway, R. K. Guy, *Winning Ways for your Mathematical Plays* (subtraction, split and misère games).
+- [Kattis: S-Nim](https://open.kattis.com/problems/snim); CSES [Stick Game](https://cses.fi/problemset/task/1729/), [Nim Game II](https://cses.fi/problemset/task/1098/), [Grundy's Game](https://cses.fi/problemset/task/2207/); [AtCoder ABC368 F: Dividing Game](https://atcoder.jp/contests/abc368/tasks/abc368_f).
 
-Do **not** use Sprague-Grundy first when:
+**Repo anchors:**
 
-- the game is misere
-- moves differ by player
-- the payoff is total score, not last-move win
-- the state graph is cyclic without a safe finite reduction
+- Template: [sprague-grundy-subtract-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/sprague-grundy-subtract-set.cpp)
+- [Game Theory / Sprague-Grundy ladder](../../../practice/ladders/math/game-theory/): [S-Nim](../../../practice/ladders/math/game-theory/snim/)
+- [Sprague-Grundy Hot Sheet](../../../notebook/sprague-grundy-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-## Complexity And Tradeoffs
-
-For the repo's exact first route:
-
-- precompute all `sg[x]` for `0 <= x <= M`
-- each state checks all legal moves in a fixed set `S`
-
-Time:
-
-$$
-O(M \cdot |S|)
-$$
-
-Space:
-
-$$
-O(M)
-$$
-
-Then each multi-heap query is:
-
-$$
-O(\text{number of heaps})
-$$
-
-Tradeoff:
-
-- this is excellent when one bounded state parameter is reused many times
-- it is not the right exact snippet for arbitrary DAG games or for huge-state split games that need pattern discovery
-
-## Starter Fit
-
-The starter in this repo is intentionally narrow:
-
-- one fixed subtraction move set
-- one integer state per component
-- finite precompute up to one maximum heap size
-- xor of independent heaps afterward
-
-That covers:
-
-- subtraction games
-- `S`-Nim style problems
-- many first SG contest tasks
-
-It does **not** directly advertise:
-
-- arbitrary DAG SG
-- split-interval games with expensive transition enumeration
-- misere variants
-- games whose intended solution is "observe a closed form" instead of table precompute
-
-## Common Pitfalls
-
-- forgetting that xor only combines **independent** subgames
-- using Sprague-Grundy on score-maximization games like [Removal Game](../../../practice/ladders/dp/interval-dp/removalgame/)
-- mixing normal-play and misere rules
-- computing only win/lose states, then later needing exact nimbers for summed games
-- assuming every SG-heavy game is meant to be solved by brute-force precompute all the way to `10^9`
-
-## Repo Routes
-
-- topic lane -> [Math overview](../)
-- practice ladder -> [Game Theory / Sprague-Grundy ladder](../../../practice/ladders/math/game-theory/)
-- exact starter -> [sprague-grundy-subtract-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/sprague-grundy-subtract-set.cpp)
-- flagship note -> [S-Nim](../../../practice/ladders/math/game-theory/snim/)
-- hot sheet -> [Sprague-Grundy hot sheet](../../../notebook/sprague-grundy-hot-sheet/)
-- compare point -> [Interval DP](../../dp/interval-dp/)
-- compare point -> [XOR Basis / Linear Basis](../xor-basis/)
-
-## References
-
-- [cp-algorithms: Sprague-Grundy theorem. Nim](https://cp-algorithms.com/game_theory/sprague-grundy-nim.html)
-- [OI Wiki: Impartial Game](https://en.oi-wiki.org/math/game-theory/impartial-game/)
-- [Kattis: S-Nim](https://open.kattis.com/problems/snim)
-- [CSES: Stick Game](https://cses.fi/problemset/task/1729/)
-- [CSES: Nim Game II](https://cses.fi/problemset/task/1098/)
-- [CSES: Grundy's Game](https://cses.fi/problemset/task/2207/)
-- [AtCoder ABC368 F: Dividing Game](https://atcoder.jp/contests/abc368/tasks/abc368_f)
+**What to learn next:** [Interval DP](../../dp/interval-dp/) for score games, [XOR Basis](../xor-basis/) for xor as linear algebra, and [Probability](../probability/) for the other "random or adversarial opponent" questions.

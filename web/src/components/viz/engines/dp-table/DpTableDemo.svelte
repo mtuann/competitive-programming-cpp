@@ -2,6 +2,7 @@
 	/** Gallery demo for the dp-table engine: knapsack, LCS, coin change with input, Random, Example, share link. */
 	import { collect, type Lang } from '../../kit/types';
 	import { playerLabels } from '../../kit/labels';
+	import type { LegendItems } from '../../kit/stepper/figure';
 	import DpTable from './DpTable.svelte';
 	import {
 		COIN_CODE,
@@ -19,7 +20,16 @@
 	} from './demos';
 
 	type Demo = 'knapsack' | 'lcs' | 'coin';
-	let { demo = 'knapsack', lang = 'en', hashKey }: { demo?: Demo; lang?: Lang; hashKey?: string } = $props();
+	interface Props {
+		demo?: Demo;
+		lang?: Lang;
+		hashKey?: string;
+		/** Legend entries (bare marks get the engine text); default lists the marks the steps use. */
+		legend?: LegendItems;
+		/** Text under the table; default explains the demo's rows and columns. */
+		note?: string;
+	}
+	let { demo = 'knapsack', lang = 'en', hashKey, legend, note }: Props = $props();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -112,7 +122,8 @@
 	hashKey={hashKey ?? `dp-${demo}`}
 	hashInput={input}
 	onhashinput={(s) => apply(s)}
-	note={text.note[demo]}
+	note={note ?? text.note[demo]}
+	{legend}
 >
 	{#snippet controls()}
 		<label class="cpv-field grow">

@@ -1,12 +1,13 @@
 // Template: iterative segment tree
 // Signal: point updates with range sums on a mutable array.
-// Assumes: values are long long sums, identity is 0, and n is the leaf base used by the iterative layout.
+// Assumes: 0-based a[0..n-1], half-open query [l, r) with 0 <= l <= r <= n (the usual convention of the bottom-up tree:
+//          leaf i is node n + i); values are long long sums, identity is 0; any n (not only powers of two).
 // Exposes: SegTree with build(a), set_value(pos, value), query(l, r).
-// Complexity: O(n) build, O(log n) point update, O(log n) range query.
+// Complexity: O(n) build, O(log n) point update, O(log n) range query, 2n numbers of memory, no recursion.
 // Main trap: forgetting the template query is half-open [l, r), then mixing it with inclusive problem statements.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/segment-tree/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree/dynamicrangesumqueries/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries/
 
 #include <iostream>
 #include <vector>

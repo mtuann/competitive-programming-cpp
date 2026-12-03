@@ -90,6 +90,12 @@ In the page: `<BellmanFordViz client:visible lang="vi" />` for the player, and
 `<GraphAlgoFrame def={bellmanFordDef} step="last" lang="vi" />` (no `client:`) for a static figure
 (`step` = index, negative from the end, or `'last'`; optional `input`, `sel`, `caption={false}`).
 
+**Numbering of the gallery demos.** The demos in `demos/` (`bfs`, `dijkstra`, `kruskal`, `topo`) are 0-based
+(no `base`), as shown on the Visualizer Gallery. A page whose code numbers vertices 1..n does not change them:
+it wraps the def with `base: 1` and a `run` that prints every vertex as id + 1 in messages and panels, e.g.
+`bfsPageDef` in `viz/bfs-dfs/figures.ts` (`{ ...bfsDef, base: 1, *run(g, sel) { for (const st of bfsDef.run(g, sel)) yield oneBased(st, g.n); } }`).
+The BFS demo's legend lists `done` (the final step marks every reached vertex and the BFS tree green).
+
 ## Do / don't
 
 - **Do** use `Canvas`: set persistent marks on `c.mark` / `c.edgeMark`, pass one-step highlights through

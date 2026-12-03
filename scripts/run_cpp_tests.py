@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -266,6 +267,11 @@ def check_one(source: Path, cxx: str, flags: list[str], clang: bool, workdir: Pa
     result = Result(source)
     rel = source.relative_to(ROOT)
     text = source.read_text(encoding="utf-8", errors="replace")
+    # A test file that includes a GCC-only template ("pbds-ordered-set.cpp") needs GCC too.
+    for local in re.findall(r'#include\s+"([^"]+)"', text):
+        included = source.parent / local
+        if included.is_file():
+            text += included.read_text(encoding="utf-8", errors="replace")
     if clang and any(marker in text for marker in GCC_ONLY_MARKERS):
         result.status = "skipped"
         result.detail.append("needs GCC (policy-based data structures)")

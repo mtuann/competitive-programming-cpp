@@ -1,14 +1,19 @@
 // Template: PBDS / Order Statistics Tree
 // Signal: online rank / count-smaller / k-th queries on one ordered set, with
 // optional duplicate-safe wrapping when equal values matter.
-// Assumes: GNU++ / libstdc++ PBDS is available; raw ordered_set<T> has unique
-// keys only, while duplicates require the pair-key wrapper below.
+// Assumes: GCC with libstdc++ (PBDS is a GNU extension: not on MSVC, not on
+// clang with libc++). Ranks are 0-based: order_of_key(x) = number of keys < x,
+// find_by_order(k) = iterator to the key with exactly k smaller keys, end() when
+// k >= size(). A statement's 1-based "k-th smallest" is find_by_order(k - 1).
+// Raw ordered_set<T> keeps unique keys only; duplicates use OrderedMultiset<T>,
+// which stores (value, insertion id) pairs (never less_equal<T>).
 // Exposes: ordered_set<T> with find_by_order() and order_of_key(), plus
 // OrderedMultiset<T> with insert(), erase_one(), count_less(), count_leq(),
-// count_in_range(), kth_value(), size(), and empty().
-// Complexity: O(log n) per insert, erase, rank, range-count, or k-th query.
-// Main trap: forgetting PBDS is not standard C++, or using raw ordered_set<T>
-// when duplicates should stay distinct.
+// count_in_range(), count_value(), kth_value() (0-based k), size(), empty().
+// Complexity: O(log n) per insert, erase, rank, range-count, or k-th query;
+// one node of 40 bytes per int key on GCC 13-15 (48 on GCC 16), like std::set.
+// Main trap: forgetting PBDS is not standard C++, passing a 1-based k to
+// find_by_order, or using raw ordered_set<T> when duplicates should stay.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/pbds-order-statistics/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pbds-order-statistics/orderset/

@@ -1,9 +1,11 @@
-// Template: KMP
-// Signal: one exact pattern against one text, or one string where border-chain structure matters.
-// Assumes: matching is exact; no special separator character is needed.
+// Template: KMP (prefix function + matcher)
+// Signal: one exact pattern against one text, or one string where borders / periods matter.
+// Assumes: 0-based std::string; pi[i] = length (not index) of the longest proper border of s[0..i];
+//          find_matches returns the 0-based start of every occurrence, overlaps included.
 // Exposes: prefix_function(s) and find_matches(text, pattern).
-// Complexity: O(n) for prefix function, O(n + m) for matching.
-// Main trap: treating pi[i] as an index instead of a matched-prefix length.
+// Complexity: O(n) time for prefix_function (at most 2n comparisons), O(n + m) for find_matches;
+//             O(m) extra memory for pi.
+// Main trap: treating pi[i] as an index, or resetting matched to 0 after a full match (loses overlaps).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/kmp/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/kmp/stringmatching/

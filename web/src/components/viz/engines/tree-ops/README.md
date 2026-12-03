@@ -65,7 +65,13 @@ export const depthDef: TreeOpsDef = { key: 'depth', code, run, /* example, messa
 ```
 
 Wrap it once (`<TreeOpsViz def={depthDef} {lang} />` in a tiny `DepthViz.svelte`) and hydrate the wrapper
-with `client:visible`; embed a static picture with `<TreeOpsFrame def={depthDef} step="last" />`.
+with `client:visible`; embed a static picture with `<TreeOpsFrame def={depthDef} step="last" />`
+(`step` = index, negative from the end, or `'last'`).
+
+**Numbering of the gallery demos.** The demos in `demos/` (`subtree`, `diameter`, `lca`, `reroot`) are 0-based
+(no `base`), as shown on the Visualizer Gallery. A page whose code numbers vertices 1..n keeps them as they are
+and wraps the def with `base: 1` plus a `run` that prints ids + 1, e.g. `oneBased(engineDiameter, 'tr-diameter')`
+in `viz/trees/figures.ts`.
 
 ## Do / don't
 

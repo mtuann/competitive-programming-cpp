@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Draws one TlFrame. The axis width follows the container (bind:clientWidth); on the server it
-	 * uses a 460 px default, so a static frame still renders without JS.
+	 * uses a 460 px default, so it also renders without JS (used directly, the axis then stays at the
+	 * 460 px layout and there is no figure frame or caption; pages normally use TimelineFrame).
 	 */
 	import Legend from '../../kit/Legend.svelte';
 	import type { Lang } from '../../kit/types';
@@ -10,7 +11,13 @@
 	import { tlLabels } from './labels';
 	import { domainOf, eventStacks, tickStep, type TlFrame } from './types';
 
-	let { frame, lang = 'en' }: { frame: TlFrame; lang?: Lang } = $props();
+	interface Props {
+		frame: TlFrame;
+		lang?: Lang;
+		/** Note column width; overrides `frame.noteWidth` (see TlFrame). */
+		noteWidth?: number | 'auto';
+	}
+	let { frame, lang = 'en', noteWidth }: Props = $props();
 	const t = $derived(tlLabels[lang]);
 
 	let boxW = $state(460);
@@ -18,7 +25,15 @@
 	const BAR = 18;
 	const fmt = (a: number, b: number) => (frame.closed ? `[${a},${b}]` : `[${a},${b})`);
 	const LABEL_W = $derived(Math.max(56, 12 + 7.2 * Math.max(0, ...frame.items.map((i) => `${i.id} ${fmt(i.from, i.to)}`.length))));
-	const RIGHT_W = $derived(frame.items.some((i) => i.note) || frame.noteTitle ? 34 : 10);
+	const hasNotes = $derived(frame.items.some((i) => i.note) || !!frame.noteTitle);
+	const noteW = $derived(noteWidth ?? frame.noteWidth);
+	const RIGHT_W = $derived.by(() => {
+		if (typeof noteW === 'number') return noteW;
+		if (!hasNotes) return 10;
+		if (noteW !== 'auto') return 34;
+		const longest = Math.max(0, ...frame.items.map((i) => (i.note ?? '').length), (frame.noteTitle ?? '').length);
+		return Math.max(34, 10 + 7.2 * longest);
+	});
 	const axisW = $derived(Math.min(Math.max(boxW - LABEL_W - RIGHT_W, 180), 620));
 	const W = $derived(LABEL_W + axisW + RIGHT_W);
 

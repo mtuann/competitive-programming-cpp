@@ -1,504 +1,805 @@
 ---
 title: "Segment Intersection"
-description: "Segment intersection is one of the first geometry topics where a tiny predicate has to carry a lot of weight."
+description: "Do two closed segments share a point? Four orientation signs decide a proper crossing, an inclusive on-segment test handles touching and collinear overlap; exact integer arithmetic with its overflow bounds, a full proof, the strict policy, the intersection point, segment against line, and many segments."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 75
 prerequisites:
   - topics/geometry/vector-orientation
+related:
+  - topics/geometry/polygon-area-point-location
+  - topics/geometry/convex-hull
+  - topics/geometry/sweep-line
+  - topics/geometry/half-plane-intersection
+  - topics/data-structures/fenwick-tree
+templates:
+  - templates/geometry/segment-intersection-basic.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). Motivating problem CSES 2190 Line Segment Intersection (solved in full, kit added: brute = exact line equations with integer fractions, 13 edge cases, 3 max shapes incl. near-collinear points at 1e9). Correctness: the old page said cross products 'involve terms around 1e18, close to long long boundaries'; the exact bounds are now derived and asserted: a shared-vertex cross is at most 4C^2 (4e18 at C = 1e9, fits long long up to C = 1 518 500 249), two free vectors at most 8C^2 (fits up to C = 2^30 - 1 = 1 073 741 823), the intersection point's numerators at most 24C^3 (__int128 up to C ~ 1.9e12); a double cross fails at 1e9 (kit edge 12). The old 'why sufficient' argument is now a full proof (affine sign function). Template: segments_cross_properly (strict) and line_intersection (exact rational point) added and stress-tested (exhaustive 5x5 grid incl. degenerate segments, 390 625 cases; random 1e9; the CP-Algorithms bounding-box form checked equal). Engine demo segment-intersection: new message no.col for collinear disjoint input (was 'c and d on the same side', misleading); default example unchanged. Index convention pass 2026-12-02: no arrays; points are values {x, y} read straight from the input, y up, cross > 0 = counter-clockwise; stated in Assumes and the Template line. Figure plan: overview yes (engine frame), step figures 5 (engine frames on the CSES sample), counterexample figures 2 (collinear gap, bounding-box trap), visualizer yes (geometry engine, opens on sample test 4). VNOJ: none relevant in data/vnoj-index.json (the VNOI Wiki segment article lists only CSES and Codeforces Gym 100168 problems), so no VNOJ entry. Open questions: keep line_intersection in this template or move it to geometry-primitives? CF 14C Four Segments (1700) in the Easy tier?"
 ---
 
-Segment intersection is one of the first geometry topics where a tiny predicate has to carry a lot of weight.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import SegmentIntersectionViz from '~/components/viz/segment-intersection/SegmentIntersectionViz.svelte';
+import { boxTrapDemo, figureSteps, segPageDemo } from '~/components/viz/segment-intersection/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-On paper, the statement sounds small:
+export const F = figureSteps();
 
-- do two closed segments intersect?
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-In practice, almost every bug comes from one of these:
-
-- endpoint touching
-- collinearity
-- overlap on the same supporting line
-- mixing strict and non-strict policies
-
-This is why segment intersection is such an important topic. Once this predicate is trustworthy, many larger geometry algorithms become much less scary.
+Do two segments share a point? The question is tiny, but it is the first place where geometry code fails on the
+**degenerate** inputs, not on the clean ones: endpoints that touch, segments on one line that overlap or just miss,
+segments that are single points. This page builds one exact predicate from the
+[orientation test](../vector-orientation/), proves that it covers every case, and turns it into a primitive that later
+geometry code (polygons, sweep lines) can trust.
 
 ## At A Glance
 
-- **Use when:** you must decide whether two closed segments cross or touch
-- **Core invariant:** orientation signs handle the general case; `on_segment` handles degeneracies
-- **Typical complexity:** `O(1)` per pair
-- **Main trap:** the hard part is not the crossing case, but the collinear policy
-- **Do not use floating point when:** inputs are integers and the task is purely combinatorial
+- **Use when:** two segments are given by integer endpoints and you must decide whether they "intersect", "touch",
+  "cross", "share a point" or "collide": "do the two roads meet?", "does the new wire cross an old one?", "does the
+  robot's next move hit its own path?", "is this polygon simple (no two edges meet)?", "is the query point on an edge?".
+  Also inside larger algorithms: the candidate pairs of a sweep line, the edges of a point-in-polygon test.
+- **Do not use when:**
+  - there are many segments and the question is "does **any** pair intersect?" or "how many intersections?": testing all
+    pairs is `O(n²)`; use a [sweep line](../sweep-line/) (Variants: [Many Segments](#many-segments-sweep-instead-of-all-pairs));
+  - the objects are full lines or half-planes ("is the point on the left of every wall?"): that is the orientation sign
+    alone ([Vector And Orientation](../vector-orientation/)) or [half-plane intersection](../half-plane-intersection/);
+  - the coordinates are real numbers given with decimals: the exact integer predicate does not apply as is; use an
+    `EPS` version ([Floating-Point Input](#floating-point-input)).
+- **Key idea:** two segments `ab` and `cd` that are not on one line cross exactly when `c`, `d` lie on opposite sides
+  of the line `ab` **and** `a`, `b` lie on opposite sides of the line `cd`: four orientation signs. When a sign is 0,
+  that endpoint lies on the other segment's line, and an inclusive bounding-box test decides whether it lies on the
+  segment itself.
+- **Complexity:** `O(1)` time and `O(1)` memory per pair (four cross products); `t` pairs in `O(t)` time and constant
+  memory ([numbers](#how-far-it-scales)).
+- **Template:** [segment-intersection-basic.cpp](#the-template): closed segments (touching and overlap count), integer
+  points `{x, y}` used as values, no arrays (the input is read straight into the points), `y` up so `cross > 0` means
+  counter-clockwise, cross products in `__int128`; a segment may be a single point. It also has the strict test and the
+  exact intersection point. Stress-tested.
+- **Main trap:** a zero orientation means "on the same **line**", not "on the segment": collinear segments can be
+  disjoint, and a bounding-box test is only valid after the collinearity check ([Common Mistakes](#common-mistakes) 1, 3).
+- **After this page you can:**
+  1. decide, with exact integer arithmetic, whether two closed segments share a point, including every degenerate case;
+  2. prove why four signs plus four on-segment tests are enough, and state the overflow bound of each cross product;
+  3. code, test and stress-test the predicate (the motivating problem);
+  4. (Going Deeper) switch to the strict policy, compute the intersection point exactly, test a segment against a line,
+     and know what to do with many segments.
 
-## Problem Model And Notation
+## Before You Start
 
-Let the two closed segments be:
+- **Vectors and the cross product** ([Vector And Orientation](../vector-orientation/)): for vectors `u = (u.x, u.y)`
+  and `v`, $\operatorname{cross}(u, v) = u_x v_y - u_y v_x$, twice the signed area of the triangle they span.
+- **The orientation test**: $\operatorname{cross}(a, b, c) = \operatorname{cross}(b - a, c - a)$ is positive when
+  `c` is left of the directed line `a → b` (the turn `a, b, c` is counter-clockwise, with `y` pointing up), negative when
+  it is right, and 0 when `a, b, c` are collinear.
+- **`__int128`** ([C++ For Contests](../../foundations/cpp-language/)): a 128-bit integer type of GCC and Clang,
+  enough for products of two `long long` values; it has no `cin` / `cout`.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. With `a = (0, 0)`, `b = (4, 0)`: what is the sign of $\operatorname{cross}(a, b, c)$ for `c = (1, 3)`, `c = (2, −1)`
+   and `c = (7, 0)`?
+2. Compute $\operatorname{cross}((2, 1), (1, 3))$.
+3. Is `(6, 3)` on the line through `(0, 0)` and `(2, 1)`? Is it on the segment between them?
+
+<Hint title="Answers">
+1. `+` (left), `−` (right), `0` (collinear, even though `(7, 0)` is past `b`).
+2. $2 \cdot 3 - 1 \cdot 1 = 5$.
+3. On the line: $\operatorname{cross}((2, 1), (6, 3)) = 2 \cdot 3 - 1 \cdot 6 = 0$. Not on the segment: `x = 6` is outside `[0, 2]`. If 1 or 2 failed, read [Vector And Orientation](../vector-orientation/) first.
+</Hint>
+
+**Key terms**
+
+- **closed segment** `ab`: all points $a + t(b - a)$ with $0 \le t \le 1$, endpoints included. A **degenerate** segment
+  has `a = b` and is a single point.
+- **supporting line** of `ab` (with `a ≠ b`): the infinite line through `a` and `b`.
+- **orientation** of `(a, b, c)`: the sign of $\operatorname{cross}(a, b, c)$: counter-clockwise (+), clockwise (−),
+  collinear (0).
+- **proper crossing**: the segments share exactly one point, and it is interior to both (not an endpoint).
+- **touching**: the segments share a point that is an endpoint of at least one of them.
+- **collinear overlap**: both segments lie on one line and share more than one point.
+- **closed / strict policy**: whether touching and overlap count as "intersect" (closed) or not (strict).
+- **bounding box** of `ab`: the axis-parallel rectangle $[\min(a_x, b_x), \max(a_x, b_x)] \times [\min(a_y, b_y), \max(a_y, b_y)]$.
+
+## Motivating Problem: Line Segment Intersection
+
+> There are `t` tests. Each gives two line segments, the first between $(x_1, y_1)$ and $(x_2, y_2)$, the second between
+> $(x_3, y_3)$ and $(x_4, y_4)$. For each test print `YES` if the segments intersect (share at least one point) and `NO`
+> otherwise. Limits: $1 \le t \le 10^5$, $-10^9 \le x, y \le 10^9$, and the two endpoints of a segment are different.
+
+This is CSES [Line Segment Intersection](https://cses.fi/problemset/task/2190) (time limit 1 s).
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`1 1 5 3 1 2 4 3`<br />`1 1 5 3 1 1 4 3`<br />`1 1 5 3 2 3 4 1`<br />`1 1 5 3 2 4 4 1`<br />`1 1 5 3 3 2 7 4` | `NO`<br />`YES`<br />`YES`<br />`YES`<br />`YES` |
+
+All five tests share `ab = (1, 1)–(5, 3)`, the line $y = 1 + (x - 1)/2$. By hand: test 1's segment `(1, 2)–(4, 3)` stays
+above that line (at `x = 1` the line is at 1, at `x = 4` it is at 2.5), so `NO`. Test 2 starts at `(1, 1) = a`: the
+segments **touch**, `YES`. Tests 3 and 4 cross it in the middle. Test 5 starts at `(3, 2)`, which is on `ab`, and
+`(7, 4)` is on the same line: the segments **overlap** on `(3, 2)–(5, 3)`, `YES`. Touching and overlap count: the
+policy is **closed**.
+
+## From Brute Force To The Idea
+
+### Brute Force: Solve The Line Equations
+
+Write the points of the two segments as $a + t\,r$ and $c + u\,s$ with $r = b - a$, $s = d - c$ and $t, u \in [0, 1]$.
+They meet when $a + t\,r = c + u\,s$ for some such `t`, `u`: two linear equations in two unknowns. Crossing both
+sides with `s`, and then with `r`, gives (Cramer's rule)
 
 $$
-\overline{ab}
-\quad\text{and}\quad
-\overline{cd}.
+t = \frac{\operatorname{cross}(c - a,\ s)}{\operatorname{cross}(r,\ s)},
+\qquad
+u = \frac{\operatorname{cross}(c - a,\ r)}{\operatorname{cross}(r,\ s)} .
 $$
 
-We work with the orientation predicate
+If $\operatorname{cross}(r, s) \ne 0$, check $0 \le t, u \le 1$ with integer fractions (compare numerators with the
+denominator, no division). If $\operatorname{cross}(r, s) = 0$ the segments are parallel or one is a point, and the
+formula says nothing: a second case analysis is needed (same line or not? overlapping or not?). This is correct and
+even `O(1)`, and it is the kit's [brute force](#generate-tests-and-compare). But it is a poor contest default: the
+parallel branch is a separate algorithm, and in floating point the comparisons $0 \le t \le 1$ fail exactly at the
+endpoints, where most tests live.
+
+### The Idea: Four Orientation Signs
+
+Look at signs instead of solving. Let $o_1 = \operatorname{cross}(a, b, c)$ and $o_2 = \operatorname{cross}(a, b, d)$
+(the side of `c` and of `d` relative to the line `ab`), and $o_3 = \operatorname{cross}(c, d, a)$,
+$o_4 = \operatorname{cross}(c, d, b)$. The template calls their signs `ab_c`, `ab_d`, `cd_a`, `cd_b`.
+
+- If $o_1 o_2 < 0$ and $o_3 o_4 < 0$, each segment has the other's endpoints on **opposite** sides of its line: the
+  segments cross.
+- If some $o_i = 0$, that endpoint is on the other segment's **line**; it is a common point exactly when it is also
+  inside that segment, an inclusive box test (`on_segment`).
+- Otherwise they do not meet.
+
+Test 4 of the sample, `cd = (2, 4)–(4, 1)`, with all four signs computed:
+
+<GeometryFrame demo={segPageDemo} step={F.overview.step} lang="en" />
+
+What to notice: the signs are `+1, −1` for `c, d` against `ab` and `−1, +1` for `a, b` against `cd`, so both products
+are negative. The crossing point is not needed for the answer; the frame shows it, $(13/4,\ 17/8)$, only as a check.
+Every value is an exact integer, so `t = 9/16` never has to be computed.
+
+### How Far It Scales
+
+**Overflow first.** With $|x|, |y| \le C$, every coordinate difference is at most $2C$ in absolute value.
+
+| Product | Bound | $C = 10^9$ | `long long` up to |
+| --- | --- | --- | --- |
+| orientation | $4C^2$ | $4 \cdot 10^{18}$ | $C = 1\,518\,500\,249$ |
+| two free vectors | $8C^2$ | $8 \cdot 10^{18}$ | $C = 2^{30} - 1$ |
+| point numerators | $24C^3$ | $2.4 \cdot 10^{28}$ | never |
+
+The orientation is $\operatorname{cross}(b - a, c - a)$, three points (the predicate); two free vectors is
+$\operatorname{cross}(b - a, d - c)$, the denominator of the brute force; the numerators of the
+[intersection point](#the-intersection-point-and-the-overlap) need `__int128`, which holds them up to
+$C \approx 1.9 \cdot 10^{12}$. `long long` holds up to $2^{63} - 1 \approx 9.22 \cdot 10^{18}$. The three-point bound is $4C^2$ because the cross
+product is twice the area of the triangle `a, b, c`, and a triangle inside a $2C \times 2C$ square has area at most half
+the square, $2C^2$; it is reached by `a = (−C, −C)`, `b = (C, −C)`, `c = (C, C)`. Two free vectors reach $8C^2$
+(`(2C, 2C)` against `(−2C, 2C)`). So for CSES the predicate fits `long long` with a factor 2.3 to spare; the template
+still multiplies in `__int128`, which keeps it exact for every $|x|, |y| < 2^{62}$ (then $b - a$ still fits
+`long long`). A `double` is **not** enough: near $4 \cdot 10^{18}$ two adjacent doubles are 512 apart, so a cross of
+$\pm 1$ rounds to 0 (kit edge case 12).
+
+**Time and memory.**
+
+| Method | Work per test | Memory |
+| --- | --- | --- |
+| Four signs (template) | 4 cross products, at most 4 box tests | 4 points, 64 bytes |
+| Line equations (brute force) | 3 cross products and a parallel branch | 4 points, 64 bytes |
+
+For $t = 10^5$ tests both do about $10^6$ operations, far below 1 s; the work is reading $8 \cdot 10^5$ numbers. Measured on a max input of the kit: about
+0.05 s for the input with `scanf`, the predicate itself negligible (on macOS, libc++'s `cin` alone needed 0.8 s for
+the same input, sync off; on judges with libstdc++ it is fast). Nothing is stored between tests: memory is constant,
+a few hundred bytes of variables plus the input buffer, far below 256 MB. The brute force is not slower here; it is
+**riskier** (more branches, and wrong in floating point), which is why the sign test is the default.
+
+## Worked Example, Step By Step
+
+We run the predicate on the five sample tests, `ab = (1, 1)–(5, 3)` each time. The players below run the template's own
+`segments_intersect`; the shaded half-plane is the left side of the directed line being tested, and the triangle is
+coloured by the sign of its area.
+
+**Step 1. Test 1, `cd = (1, 2)–(4, 3)`: both on one side.** $o_1 = 4$, $o_2 = 2$: `c` and `d` are both left of `ab`.
+
+<GeometryFrame demo={segPageDemo} input={F.sameSide.input} step={F.sameSide.step} lang="en" />
+
+What to notice: no orientation is 0, so no endpoint can lie on the other segment, and $o_1 o_2 > 0$ already rules out a
+crossing. The answer is `NO` ($o_3 = -3$ and $o_4 = -1$ agree too).
+
+**Step 2. Test 4, `cd = (2, 4)–(4, 1)`: `d` is on the right.** $o_1 = 10$ and now $o_2 = -6$: the triangle `a, b, d`
+is clockwise.
+
+<GeometryFrame demo={segPageDemo} input={F.test4abd.input} step={F.test4abd.step} lang="en" />
+
+What to notice: one opposite pair is not enough. The segment `cd` reaches the **line** `ab`, but it might do so beyond
+`b`; the second pair checks that.
+
+**Step 3. Test 4: `a` against the line `cd`.** $o_3 = -9$, and $o_4 = 7$ (the [overview figure](#the-idea-four-orientation-signs) shows the verdict).
+
+<GeometryFrame demo={segPageDemo} input={F.test4cda.input} step={F.test4cda.step} lang="en" />
+
+What to notice: $o_3 o_4 < 0$, so `a` and `b` are on opposite sides of `cd` as well: `YES`. Test 3,
+`cd = (2, 3)–(4, 1)`, goes the same way with $6, -6, -6, 6$ and crosses at the lattice point `(3, 2)`.
+
+**Step 4. Test 2, `cd = (1, 1)–(4, 3)`: touching at a shared endpoint.** $o_1 = 0$: `c = a` is on the line `ab`.
+
+<GeometryFrame demo={segPageDemo} input={F.touch.input} step={F.touch.step} lang="en" />
+
+What to notice: here the sign test alone would fail: $o_1 o_2 = 0 \cdot 2 = 0$ is not negative. The zero sends us to
+`on_segment(a, b, c)`, and `c` is inside the box of `ab`: `YES`, at the first `if`.
+
+**Step 5. Test 5, `cd = (3, 2)–(7, 4)`: collinear overlap.** All four orientations are 0: the two segments lie on one
+line.
+
+<GeometryFrame demo={segPageDemo} input={F.overlap.input} step={F.overlap.step} lang="en" />
+
+What to notice: with all signs 0 only the box tests can decide. `c = (3, 2)` lies between `a` and `b`, so the segments
+share at least `c`: `YES`. The run takes 7 steps and never reaches the last line. If `cd` were moved to
+`(7, 4)–(9, 5)`, still on the same line, every box test would fail: see the [counterexample](#counterexample-collinear-is-not-intersecting).
+
+## Guided Exercise
+
+The player runs the template's `segments_intersect` line by line and opens on sample test 4. Type four points
+`a, b, c, d` (coordinates from −9 to 9), predict, then step.
+
+<SegmentIntersectionViz client:visible lang="en" />
+
+1. Type test 3: `1 1, 5 3, 2 3, 4 1`. Predict the four signs before stepping. Where do the segments cross?
+2. Type test 5: `1 1, 5 3, 3 2, 7 4`. Which `if` line returns `true`?
+3. Move test 5's segment along the line: `1 1, 5 3, 7 4, 9 5`. How many `on_segment` checks run, and what is the answer?
+4. A T-shape: `1 1, 5 3, 3 2, 3 5`. Which orientation is 0, and is the answer `YES`?
+5. A parallel pair: `1 1, 5 3, 1 2, 5 4`. Which line of the code decides, and why is no `on_segment` check run?
+
+<Hint title="Check 1">
+$o_1 = 6$, $o_2 = -6$, $o_3 = -6$, $o_4 = 6$: both products negative, `YES`, and the crossing is the lattice point `(3, 2)`, the midpoint of `cd`.
+</Hint>
+
+<Hint title="Check 2">
+The first one, `if (ab_c == 0 && on_segment(a, b, c))`: `c = (3, 2)` is collinear with `ab` and inside its box.
+</Hint>
+
+<Hint title="Check 3">
+All four orientations are 0, so all four `on_segment` checks run and all fail: `c` and `d` are past `b`, `a` and `b` are before `c`. The answer is `NO`: collinear segments with a gap ([Counterexample](#counterexample-collinear-is-not-intersecting)).
+</Hint>
+
+<Hint title="Check 4">
+Only $o_1 = 0$: `c = (3, 2)` lies on `ab` (its interior). `on_segment` says yes: `YES`, a T-touch. Under the strict policy this would be `NO`.
+</Hint>
+
+<Hint title="Check 5">
+The last line, `return ab_c * ab_d < 0 && ...`: $o_1 = o_2 = 4$, both endpoints on the left, no orientation is 0, so no box test runs and $o_1 o_2 > 0$ gives `NO`.
+</Hint>
+
+## Why It Works
+
+Write $f(p) = \operatorname{cross}(b - a,\ p - a)$ for the orientation of `p` against the line `ab`. The function `f` is
+**affine**: along a segment, $f(c + u(d - c)) = (1 - u) f(c) + u f(d)$. Its zero set is the line `ab` (if `a ≠ b`).
+
+**Lemma 1 (`on_segment`).** If $f(p) = 0$, then `p` lies on the closed segment `ab` exactly when it lies in the bounding
+box of `ab`.
+
+*Proof.* If `a = b`, then `p` is in the box only when `p = a`. Otherwise $f(p) = 0$ puts `p` on the line `ab`. On a line
+that is not vertical, `x` grows strictly along the line, so `p` is between `a` and `b` iff its `x` is between theirs; for
+a vertical line use `y`. The box test checks both coordinates, and on the line the other coordinate follows. ∎
+
+Without $f(p) = 0$ the box test proves nothing: the box of `ab` contains many points off the segment
+([Common Mistake 3](#common-mistakes)).
+
+**Theorem 2.** The closed segments `ab` and `cd` share a point if and only if (i) one of the four endpoints lies on the
+other segment (an orientation is 0 and `on_segment` holds), or (ii) $o_1 o_2 < 0$ and $o_3 o_4 < 0$.
+
+*Proof.* (⇐) In case (i) that endpoint is a common point. In case (ii), $f(c)$ and $f(d)$ have opposite signs, so the
+affine function vanishes at exactly one point `X` of `cd` (with `u` strictly between 0 and 1); `X` is on the line `ab`.
+In the same way `ab` meets the line `cd` at one point `Y`. The two lines are not parallel (`c`, `d` are on different sides
+of `ab`), so they meet in a single point, and `X = Y` is a point of both segments.
+
+(⇒) Let `P` be a common point and assume no endpoint lies on the other segment; we show (ii). Then `a ≠ b` (otherwise
+`P = a` would be an endpoint on `cd`), and likewise `c ≠ d`. Write $P = c + u(d - c)$, $u \in [0, 1]$. If $f(c) = 0$,
+then $0 = f(P) = u f(d)$: either `u = 0`, so `P = c` and `c` is on `ab`, excluded; or $f(d) = 0$ too, so all of `cd` is on
+the line `ab`, the intersection of two segments on one line is an interval whose ends are endpoints of the segments, and
+such an endpoint lies on the other segment, excluded. So $f(c) \ne 0$, likewise $f(d) \ne 0$, `u` is strictly inside
+`(0, 1)`, and $(1 - u) f(c) + u f(d) = 0$ forces opposite signs: $o_1 o_2 < 0$. The same argument with the roles of the
+segments swapped gives $o_3 o_4 < 0$. ∎
+
+The template checks exactly (i) in its four `if` lines and (ii) in its `return`, so it is correct for every input,
+degenerate segments included (a point `a = b` has all `ab_*` equal to 0 and is handled by (i)).
+
+**Cost.** At most 8 cross products and 4 box tests: `O(1)` time and memory; all values are exact integers bounded as in
+[How Far It Scales](#how-far-it-scales).
+
+### Counterexample: Collinear Is Not Intersecting
+
+Keep `ab = (1, 1)–(5, 3)` and move `cd` along the same line to `(7, 4)–(9, 5)`. All four orientations are 0, as in
+Step 5, but there is a gap between `b = (5, 3)` and `c = (7, 4)`.
+
+<GeometryFrame demo={segPageDemo} input={F.gap.input} step={F.gap.step} lang="en" />
+
+What to notice: the rule "a zero orientation means they touch", or the sign test with `<= 0` instead of `< 0`, answers
+`YES` here. Zero means "on the **line**"; only the box tests (Lemma 1) know about the segment. The opposite shortcut
+fails too: dropping the zero case and keeping only $o_1 o_2 < 0$, $o_3 o_4 < 0$ answers `NO` on Steps 4 and 5. The
+exhaustive test of the template finds the `<= 0` version wrong on collinear disjoint pairs and nowhere else.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/geometry/segment-intersection-basic.cpp" mark="40-44,52-64" />
+
+Block by block:
+
+- **Lines 24–38:** a point is two `long long`; `cross(a, b)` multiplies in `__int128` and `cross(a, b, c)` is the
+  orientation $\operatorname{cross}(b - a, c - a)$. The differences fit `long long` for $|x|, |y| < 2^{62}$.
+- **Lines 40–44:** `on_segment` checks collinearity **first**, then the inclusive box (`<=` on both sides: endpoints
+  count). Inside `segments_intersect` the `ab_c == 0` guard already ensures the first check, but `on_segment` is also
+  called on its own (point-in-polygon, "is the point on an edge?"), where it is essential.
+- **Lines 53–56:** the four signs; **lines 58–61:** case (i) of Theorem 2; **line 63:** case (ii).
+- **Lines 66–84:** the strict test and the exact intersection point ([Variants](#variants)).
+
+The stress test `segment-intersection-basic.test.cpp` compares all three functions with the exact line-equation brute
+force on **every** choice of four points in the grid $\{-2, \dots, 2\}^2$ (390 625 cases, degenerate segments included),
+on 200 000 random tests with coordinates up to $10^9$ and near-collinear triples at $10^9$; it also checks the overflow
+bounds of the table above and the orientation values and the crossing point of the worked example.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/segment-intersection/linesegmentintersection.cpp" mark="21-23,33-45,55-56" />
+
+- **Lines 21–23:** the orientation in one expression, `__int128` products of `long long` differences.
+- **Lines 33–45:** the predicate of the template, unchanged.
+- **Lines 55–56:** the points are read straight from the input, no conversion; one `YES` / `NO` per test.
+
+For the sample it prints `NO YES YES YES YES`.
+
+Implementation notes:
+
+- **No floating point, no `EPS`.** Integer input gives integer orientations; every comparison is exact.
+- **Decide the policy before coding.** "Intersect", "touch", "cross", "overlap": closed (this template) or strict
+  ([Strict Policy](#strict-policy-proper-crossing-only))? Write it in a comment.
+- **Keep the primitive small.** `cross`, `on_segment`, `segments_intersect` are reused by polygon and sweep-line code;
+  a version with extra special cases is harder to trust.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. "Collinear means they meet."** `return cross(a, b, p) == 0;` as `on_segment`, or `<= 0` in the sign test:
+`0 0 2 0 3 0 8 0` (collinear, gap) prints `YES`; correct is `NO` (kit edge case 4).
+
+**2. Strict box comparisons.** `min(a.x, b.x) < p.x && p.x < max(a.x, b.x)` loses the endpoints: `0 0 4 0 4 0 7 3`
+(an L touching at `(4, 0)`) prints `NO`; correct is `YES` (edge case 2). Worse, for a horizontal segment the `y` range
+is empty, so no point is ever on it.
+
+**3. Box test without the collinearity check.** As a stand-alone `on_segment`, the box alone accepts `p = (2, 2)` for
+`ab = (1, 1)–(5, 3)`, but $\operatorname{cross}(a, b, p) = 2$: `p` is off the segment.
+
+<GeometryFrame demo={boxTrapDemo} step={-1} lang="en" />
+
+What to notice: inside `segments_intersect` this mistake is hidden by the `ab_c == 0` guards (the kit does not catch it
+there); it bites when `on_segment` is reused alone, for example on polygon edges. Likewise, "the bounding boxes of the
+two segments overlap" is not an intersection test: sample test 1 has overlapping boxes and answers `NO`.
+
+**4. Only the sign test.** `return ab_c * ab_d < 0 && cd_a * cd_b < 0;` with no zero cases answers `NO` for touching
+and overlap: sample tests 2 and 5 (edge cases 2, 3, 5, 6, 7, 8, 10 fail).
+
+**5. `int` or `double` cross products.** `int` overflows already at $|x| \approx 23\,200$ ($4C^2 > 2^{31} - 1$; the
+sanitizer flags it on edge case 12). A `double` cross product at
+$10^9$ rounds: in edge case 12, `ab = (−10^9, −10^9)–(10^9, 10^9 − 1)` and `c = (10^9 − 1, 10^9 − 2)` give exactly
+$-1$, a `double` gets 0, calls `c` collinear and inside the box, and prints `YES`; correct is `NO`. (`long long` is
+exact here, see [How Far It Scales](#how-far-it-scales).)
+
+**6. One pair of signs only.** `c`, `d` on opposite sides of the line `ab` says that `cd` meets the **line** `ab`, maybe
+beyond `b`: `0 0 1 0 3 1 3 −1` has $o_1 o_2 < 0$ but $o_3 o_4 > 0$; correct is `NO` (edge case 13; it passes the
+sample and the other edge cases).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`,
+timing at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only
+what is specific to this page.
+
+| Problem | Brute force | Edge cases | Max shapes |
+| --- | --- | --- | --- |
+| Line Segment Intersection (motivating) | the line equations with integer fractions | 13 | 3 |
+
+The template has its own exhaustive test, `segment-intersection-basic.test.cpp` ([The Template](#the-template)).
+
+<CodeFromFile path="solutions/geometry/segment-intersection/linesegmentintersection.gen.cpp" mark="9-23" />
+
+The marked lines are the edge list. Small inputs have up to 8 tests with coordinates in −4..4, each random, collinear
+(four points on one line, often overlapping or with a gap) or touching (an endpoint of `cd` placed on a lattice point of
+`ab`), so the zero branches run often. Max inputs have $10^5$ tests with coordinates up to $10^9$: random,
+near-collinear (`c` one step from the end of a long line, orientation −1, 0 or 1 with products near $4 \cdot 10^{18}$),
+and collinear segments on long lines.
+
+<CodeFromFile path="solutions/geometry/segment-intersection/linesegmentintersection.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh linesegmentintersection 300` inside `solutions/geometry/segment-intersection`
+(Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/geometry/segment-intersection --max 3` from the
+repository root.
+
+**What the kit caught.** Strict box comparisons fail edge case 2 (and sample test 2); dropping the four `on_segment`
+lines fails edge case 2 (and sample tests 2, 5). These pass the sample: "collinear means yes" and `<= 0` in the sign
+test fail edge case 4; a `double` cross product fails edge case 12, an `int` one is flagged there by the sanitizer;
+checking only one pair of signs fails edge case 13 and nothing else. A `long long` cross product passes (it is exact up
+to $C = 1\,518\,500\,249$), and so does a box test without the collinearity check inside `segments_intersect`
+([Mistake 3](#common-mistakes) explains why).
+
+**When a segment test fails,** print the four orientation values and which branch returned: a wrong `YES` with a 0
+among them is a collinear or box bug; a wrong answer with no 0 is a sign or overflow bug (print the cross products in
+`__int128` converted to a string, or recompute them in Python).
+
+**Edge-case checklist** (all covered by the generator's edge list, the last one by the template test only): proper
+crossing; touching at a shared endpoint; T-touch; collinear with a gap; collinear touching at one endpoint; partial
+overlap; containment; identical and reversed segments; parallel, not collinear; vertical collinear segments (the box
+along `y`); both endpoints on one side; coordinates $\pm 10^9$ with orientation $\pm 1$; a segment that meets the
+other's line beyond its end; degenerate segments (single points, not allowed by CSES).
+
+## Going Deeper
+
+The core covered the closed two-segment predicate. This layer changes the policy (strict), the output (the
+intersection point or overlap), the second object (a line, a ray), the number of segments, and the number type
+(floating point), and ends with where the predicate comes from.
+
+## Variants
+
+### Strict Policy: Proper Crossing Only
+
+Some statements count only a real crossing: "two wires short-circuit if they cross", "the polygon is simple" (adjacent
+edges share a vertex, which must not count). `segments_cross_properly` keeps case (ii) of Theorem 2 and drops case (i):
 
 $$
-\mathrm{orient}(a,b,c) = \mathrm{cross}(b-a, c-a).
+o_1 o_2 < 0 \quad\text{and}\quad o_3 o_4 < 0 .
 $$
 
-Its sign tells where `c` lies relative to the directed line `a -> b`:
+*Proof.* By the (⇐) half of Theorem 2, case (ii) gives a single common point interior to both segments. Conversely, if
+the only common point is interior to both, no endpoint is on the other segment, and the (⇒) half gives (ii). ∎
 
-- positive: `c` is to the left
-- negative: `c` is to the right
-- zero: `a, b, c` are collinear
+Example: `0 0 4 0 4 0 7 3` is `YES` closed, `NO` strict (the template's demo prints 0). The safe workflow:
+write the closed predicate, then derive the strict one by removing the touching cases, never the other
+way round.
 
-The intersection policy on this page is for **closed segments**:
+**Pitfall:** "strict" is ambiguous. Some problems want "share a point that is not a common endpoint" (a T-touch then
+counts) or "overlap of positive length counts". Translate the statement into which of the cases (crossing, endpoint on
+interior, shared endpoint, overlap) count, and build the answer from the four signs and the four `on_segment` results.
 
-- touching at an endpoint counts
-- collinear overlap counts
+### The Intersection Point And The Overlap
 
-This is the default policy for most contest segment-intersection predicates, including CSES `Line Segment Intersection`.
+When the answer must be the common part itself:
 
-If a problem wants **strict intersection only**, you will need a stricter version later. But the right way to learn the topic is:
+- **Not parallel** ($\operatorname{cross}(r, s) \ne 0$): one point, $P = a + r \cdot t$ with
+  $t = \operatorname{cross}(c - a, s) / \operatorname{cross}(r, s)$ from the [brute force](#brute-force-solve-the-line-equations).
+  `line_intersection` returns it exactly as $(n_x / \mathit{den},\ n_y / \mathit{den})$ with $\mathit{den} > 0$; it is a
+  point of both segments exactly when `segments_intersect` is true. For sample test 4 it gives
+  $\mathit{den} = 16$, $P = (13/4,\ 17/8)$.
+- **On one line** (all orientations 0): the common part is $[\max(\text{lower ends}),\ \min(\text{upper ends})]$ along
+  the line, comparing by `x` (by `y` if the line is vertical): a point, a segment, or empty.
+- **Parallel, different lines:** empty.
 
-1. get the closed-segment predicate perfectly correct
-2. then derive strict variants from it
+Cost `O(1)`; the numerators reach $24C^3$ ([table](#how-far-it-scales)), so they need `__int128` (or exact fractions,
+or `long double` when the output is printed with a tolerance). To print, divide in `long double` at the end, or reduce
+the fraction with `gcd`.
 
-## From Brute Force To The Right Idea
+**Pitfall:** computing $t$ in floating point first and then testing $0 \le t \le 1$ reintroduces every endpoint
+problem the sign test avoided. Decide **whether** with the predicate, then compute **where**.
 
-### Brute Force Through Line Equations
+### Segment Against A Line Or A Ray
 
-A tempting first approach is:
+A segment `ab` meets the full line through `p ≠ q` exactly when
 
-- compute the intersection point of the two infinite lines
-- then check whether that point lies inside both segments
+$$
+\operatorname{cross}(p, q, a) \cdot \operatorname{cross}(p, q, b) \le 0 ,
+$$
 
-This is mathematically valid, but it is a poor contest default because:
+because $g(x) = \operatorname{cross}(p, q, x)$ is affine along `ab` and has a zero on the segment iff its end values do
+not have the same strict sign (here `<= 0` is right: the line is infinite, so there is no gap to miss). For a ray from
+`p` through `q`, first apply this test, then check that the meeting point lies on the forward side: with
+$v = q - p$, the parameter along the ray is $\operatorname{cross}(a - p,\ b - a) / \operatorname{cross}(v,\ b - a)$,
+which must be $\ge 0$ (and when $\operatorname{cross}(v, b - a) = 0$, the segment is on the ray's line: test
+$(a - p) \cdot v \ge 0$ or $(b - p) \cdot v \ge 0$).
 
-- parallel and collinear cases branch awkwardly
-- rational coordinates appear even when inputs are integers
-- boundary precision becomes annoying if you switch to floating point
+**Pitfall:** the line test with `<= 0` is exactly the [counterexample](#counterexample-collinear-is-not-intersecting)'s
+wrong rule when used for two **segments**.
 
-So the better question is:
+### The Bounding-Box Form
 
-- can we decide intersection using only exact sign tests and interval checks?
+[CP-Algorithms](https://cp-algorithms.com/geometry/check-segments-intersection.html) writes the same predicate the
+other way round: the projections of the two segments overlap on the `x` axis **and** on the `y` axis, and
+$o_1 o_2 \le 0$ and $o_3 o_4 \le 0$. The box overlap kills exactly the collinear-gap case that `<= 0` lets through. The
+template test checks this form against the brute force on the whole grid (equal on all 390 625 cases). Use whichever
+you can write without thinking; do not mix the two halves.
 
-Yes. That is exactly what orientation gives us.
+### Many Segments: Sweep Instead Of All Pairs
 
-### The Geometric Picture
+With `n` segments, "does any pair intersect?" by all pairs costs $n(n - 1)/2$ predicate calls: about $5 \cdot 10^9$ for
+$n = 10^5$, too slow. The Shamos–Hoey sweep answers it in `O(n log n)` time and `O(n)` memory: sweep a vertical line,
+keep the active segments ordered by height, and test only **neighbours** in that order (the first intersection makes two
+segments adjacent just before it). Reporting all `k` intersections is Bentley–Ottmann, `O((n + k) log n)`. When all
+segments are horizontal or vertical, counting crossings is a sweep with a [Fenwick tree](../../data-structures/fenwick-tree/)
+(CSES Intersection Points). All of these use this page's predicate as the pair test; see [Sweep Line](../sweep-line/).
 
-For the general case, two segments intersect if:
+**Pitfall:** a sweep that tests only neighbours must order segments exactly at the sweep position, with a consistent
+rule for touching and vertical segments; that ordering is the hard part, not the pair test.
 
-- `c` and `d` lie on different sides of the line through `ab`
-- and `a` and `b` lie on different sides of the line through `cd`
+### Polygon Self-Intersection
 
-This suggests computing:
+A polygon is simple when no two **non-adjacent** edges meet (closed policy) and two adjacent edges meet only at their
+shared vertex (they must not fold back onto each other: an `on_segment` test of the far endpoint). All pairs: `O(n²)`
+predicate calls, fine up to a few thousand vertices; beyond that, Shamos–Hoey. The geometry engine of this site checks
+its input polygons exactly this way.
 
-```text
-o1 = orient(a, b, c)
-o2 = orient(a, b, d)
-o3 = orient(c, d, a)
-o4 = orient(c, d, b)
+### Variant Chooser
+
+| Statement says | Use |
+| --- | --- |
+| "intersect", "touch", "share a point", "collide" | closed: `segments_intersect` |
+| "cross", "properly intersect", wires that must not short | strict: `segments_cross_properly`, check the statement's exact cases |
+| "print the intersection point" | the predicate, then `line_intersection` (or the overlap interval) |
+| a segment against an infinite line or a ray | the line test with `<= 0`, then the ray side |
+| many segments, any pair / count pairs | sweep line, this predicate as the pair test |
+| polygon edges must not cross | all non-adjacent pairs closed, adjacent pairs: no fold-back |
+
+## Special Cases And Optimisations
+
+- **Degenerate segments.** A point `a = b` gives $o_1 = o_2 = 0$ and is handled by case (i): it intersects `cd` iff it
+  lies on `cd`; two points intersect iff they are equal. The template needs no special branch: for example
+  `a = b = (2, 2)` against `(0, 0)–(4, 4)` gives `YES`. CSES excludes such segments, other judges do not.
+- **Identical or reversed segments** are collinear overlap: `YES` in case (i). Direction never matters (the test checks
+  that the predicate is symmetric and direction-free).
+- **Larger coordinates.** Up to $|x|, |y| \approx 1.5 \cdot 10^9$, `long long` is enough for the predicate; above that, or
+  for $10^{18}$ inputs, the `__int128` of the template is required (and enough while $|x|, |y| < 2^{62}$).
+- **Order of tests.** A quick reject by bounding boxes (`max(a.x, b.x) < min(c.x, d.x)` and so on) skips most pairs in a
+  big all-pairs loop; it is an optimisation, not a replacement for the predicate.
+
+### Floating-Point Input
+
+With real coordinates, replace `sgn` by a comparison with a tolerance, $|v| \le \varepsilon \Rightarrow 0$, and the box
+test by $\min - \varepsilon \le p \le \max + \varepsilon$. The answer near touching cases then depends on
+$\varepsilon$, which must match the statement's precision (often $10^{-9}$ times the coordinate scale, since the cross
+product has units of area). If the input has a fixed number of decimals, multiply by $10^k$ and use the exact integer
+predicate instead: that removes the question.
+
+## Connections And History
+
+- **Built on** [Vector And Orientation](../vector-orientation/): the whole predicate is four orientation tests plus a box.
+- **Used by** [Polygon Area And Point Location](../polygon-area-point-location/) (a point on an edge is
+  `on_segment`; ray casting crosses edges), [Convex Hull](../convex-hull/) (the same sign convention), the
+  [Sweep Line](../sweep-line/) (pair tests between neighbours) and [Half-Plane Intersection](../half-plane-intersection/)
+  (line intersection points).
+- **Counting** axis-parallel crossings with a sweep and a [Fenwick Tree](../../data-structures/fenwick-tree/).
+- **History.** The orientation determinant is classical analytic geometry. CLRS presents this exact predicate
+  (`SEGMENTS-INTERSECT` with `DIRECTION` and `ON-SEGMENT`, Section 33.1) and the any-pair sweep. The sweep is due to
+  Shamos and Hoey ("Geometric intersection problems", FOCS 1976); reporting all intersections to Bentley and Ottmann
+  (IEEE Transactions on Computers, 1979). Robust exact predicates for floating-point input are the subject of
+  Shewchuk's adaptive-precision work (1997).
+
+## Check Yourself
+
+1. Is the answer for `ab = (0, 0)–(6, 0)` and `cd = (6, 0)–(6, 0)` (a single point) `YES` or `NO`, and which line of the
+   template decides?
+
+<Hint title="Answer">
+`YES`: `c = (6, 0)` gives $o_1 = 0$ and is in the box of `ab` (inclusive), so the first `if` returns. A degenerate segment needs no special case.
+</Hint>
+
+2. Find the bug. It should print `YES` when the closed segments meet.
+
+```cpp
+long long o1 = cross(a, b, c), o2 = cross(a, b, d);
+long long o3 = cross(c, d, a), o4 = cross(c, d, b);
+if (o1 * o2 <= 0 && o3 * o4 <= 0) puts("YES");
+else puts("NO");
 ```
 
-If:
+<Hint title="Answer">
+Two bugs. `o1 * o2` multiplies two values up to $4 \cdot 10^{18}$: overflow; compare signs instead. And `<= 0` without the box test says `YES` for collinear segments with a gap ([Mistake 1](#common-mistakes)); add the bounding-box overlap ([The Bounding-Box Form](#the-bounding-box-form)) or the four `on_segment` checks.
+</Hint>
 
-- `o1` and `o2` have opposite signs
-- `o3` and `o4` have opposite signs
+3. Is the invariant still valid? Coordinates now go up to $3 \cdot 10^9$. Is the template still exact? Would a
+   `long long` cross product be?
+
+<Hint title="Answer">
+The template is: `__int128` holds $4C^2 = 3.6 \cdot 10^{19}$, and differences up to $6 \cdot 10^9$ fit `long long`. A `long long` cross product is not: the limit is $C = 1\,518\,500\,249$.
+</Hint>
 
-then the two segments cross properly.
+4. Two segments share exactly one point, an endpoint of `ab` that lies in the interior of `cd`. Closed: `YES`. What does
+   the strict test say, and which part of Theorem 2 explains it?
 
-That solves the clean case. The whole difficulty of the topic is what to do when one or more of these values is zero.
+<Hint title="Answer">
+`NO`: that endpoint gives $o_3 = 0$ or $o_4 = 0$, so $o_3 o_4 < 0$ fails. The strict test is case (ii) only; the touch is case (i).
+</Hint>
 
-## Core Invariant And Why It Works
+5. **Which statement fits this technique?** For each, say whether this page's predicate solves it, and if not, which tool.
 
-### The General Case
+   - (a) Given two pipes as segments, do they touch or cross?
+   - (b) Given $2 \cdot 10^5$ segments, do any two of them intersect?
+   - (c) Given a polygon and a point, is the point inside?
+   - (d) Is the point `p` to the left of the directed line `ab`?
+   - (e) A robot draws a path of `n` axis-parallel moves; after which move does it first visit a point twice?
+   - (f) Output the intersection point of two segments with 6 decimals.
 
-Assume none of the four orientations is zero. Then:
+<Hint title="Answer">
+(a) Yes, closed policy. (b) Not by all pairs: a sweep line (Shamos–Hoey) with this predicate as the pair test. (c) Not alone: [point in polygon](../polygon-area-point-location/) (it uses `on_segment` for the boundary). (d) No: one orientation sign ([Vector And Orientation](../vector-orientation/)). (e) This predicate on the new move against earlier moves, made fast with a sweep or binary search (CSES Robot Path). (f) Yes, the predicate and then [the intersection point](#the-intersection-point-and-the-overlap).
+</Hint>
 
-- `c` and `d` lie on opposite sides of line `ab` iff `o1` and `o2` have opposite signs
-- `a` and `b` lie on opposite sides of line `cd` iff `o3` and `o4` have opposite signs
+6. (Going Deeper) Why is `<= 0` correct for a segment against an infinite **line**, while it is wrong for two segments?
 
-So the proper-crossing test is:
+<Hint title="Answer">
+A line has no ends: if the endpoint values of the affine function have different signs or one is 0, the zero is a common point. For two segments, a zero of one sign test only puts a point on the other segment's line, which may be outside that segment.
+</Hint>
 
-$$
-o1 \cdot o2 < 0
-\quad\text{and}\quad
-o3 \cdot o4 < 0.
-$$
+## Practice Ladder
 
-Geometrically:
+Each note names the part of the page it trains. Codeforces problems carry their rating. No VNOJ problem on this topic is
+listed in the VNOI Wiki articles the site indexes; the Codeforces Gym set below is the one the VNOI Wiki recommends.
 
-- each segment must pierce the supporting line of the other
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Line Segment Intersection', url: 'https://cses.fi/problemset/task/2190', note: 'motivating problem, solved in full above: the closed predicate' },
+		{ judge: 'CSES', name: 'Point Location Test', url: 'https://cses.fi/problemset/task/2189', note: 'one orientation sign: LEFT, RIGHT or TOUCH (the building block of The Idea)' },
+		{ judge: 'Codeforces Gym', name: '100168R - point on a segment', url: 'https://codeforces.com/gym/100168', note: 'on_segment alone (Lemma 1): collinear first, then the box; from the VNOI Wiki geometry part 2 list (statement in Russian)' },
+		{ judge: 'Codeforces', name: '14C - Four Segments', url: 'https://codeforces.com/problemset/problem/14/C', rating: 1700, note: 'degenerate segments and shared endpoints (Special Cases): do four segments form an axis-parallel rectangle?' },
+	]}
+/>
 
-If either pair is on the same side, the segments cannot cross in the interior.
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Segment Intersection', url: 'https://open.kattis.com/problems/segmentintersection', note: 'print the common point or the overlap segment (The Intersection Point And The Overlap)' },
+		{ judge: 'Codeforces', name: '593B - Anton and Lines', url: 'https://codeforces.com/problemset/problem/593/B', rating: 1600, note: 'strict crossing inside a strip: compare the order of the lines at both borders (Strict Policy, sorting)' },
+		{ judge: 'CSES', name: 'Intersection Points', url: 'https://cses.fi/problemset/task/1740', note: 'count horizontal-vertical crossings: sweep + Fenwick instead of all pairs (Many Segments)' },
+	]}
+/>
 
-### Why Collinearity Breaks The Sign Test
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Robot Path', url: 'https://cses.fi/problemset/task/1742', note: 'first self-intersection of an axis-parallel path: collinear overlaps of moves count (Many Segments)' },
+		{ judge: 'Codeforces', name: '1036E - Covered Points', url: 'https://codeforces.com/problemset/problem/1036/E', rating: 2400, note: 'lattice points on segments: exact intersection points of all pairs, deduplicated (The Intersection Point)' },
+	]}
+/>
 
-If one orientation is zero, then one point lies exactly on the supporting line of the other segment.
+For *Point Location Test*:
 
-At that point, "different sides" is no longer the right language. The question becomes:
+<Hint n={1}>
+Print `LEFT` for $\operatorname{cross}(a, b, p) > 0$, `RIGHT` for $< 0$, `TOUCH` for 0. With $|x| \le 10^9$ the value fits `long long`, but write it in `__int128` anyway.
+</Hint>
 
-- is the collinear point actually inside the finite segment?
+For *Four Segments*:
 
-That is why every robust segment-intersection predicate has two layers:
+<Hint n={1}>
+Every segment must be horizontal or vertical and not a point; there must be exactly two horizontal and two vertical ones, each of positive length.
+</Hint>
 
-1. orientation for the non-collinear case
-2. `on_segment` for degenerate collinear cases
+<Hint n={2}>
+Count endpoint occurrences: each of the four corners must appear exactly twice among the eight endpoints, and the rectangle must have positive area.
+</Hint>
 
-### The `on_segment` Predicate
+For *Segment Intersection* (Kattis):
 
-Suppose `a, b, p` are collinear. Then `p` lies on the closed segment `ab` iff:
+<Hint n={1}>
+First the predicate. If the segments are not parallel, print `line_intersection`'s point. If all four orientations are 0, sort the four endpoints along the line and print the middle two (one point if they coincide).
+</Hint>
 
-$$
-\min(a_x, b_x) \le p_x \le \max(a_x, b_x)
-$$
+<Hint n={2}>
+Watch `-0.00`: add a tiny value before printing, or print the exact fraction converted at the end.
+</Hint>
 
-and
+For *Anton and Lines*:
 
-$$
-\min(a_y, b_y) \le p_y \le \max(a_y, b_y).
-$$
+<Hint n={1}>
+Two lines cross strictly inside $(x_1, x_2)$ iff their order by `y` at $x_1$ and at $x_2$ differ. Sort by $(y(x_1), y(x_2))$ and look for a decrease in the second key.
+</Hint>
 
-This bounding-box check is enough only after collinearity is already known.
+For *Intersection Points*:
 
-So the correct logic is:
+<Hint n={1}>
+Sweep `x` from left to right. A horizontal segment adds `+1` at its `y` when it starts and `−1` when it ends; a vertical segment at `x` asks for the sum over its `y` range in a Fenwick tree. Process starts, then verticals, then ends at equal `x`.
+</Hint>
 
-- first check `orient(a,b,p) == 0`
-- only then apply the coordinate box test
+For *Robot Path*:
 
-### The Complete Closed-Segment Predicate
+<Hint n={1}>
+Binary search on the number of moves `k`: does the path of the first `k` moves visit a point twice? For a fixed `k`, check whether any two non-consecutive moves meet (consecutive ones may only share their joint, and a move that reverses the previous one overlaps it).
+</Hint>
 
-For closed segments, the logic is:
+<Hint n={2}>
+Check a fixed prefix with a sweep over horizontal and vertical moves (crossings), plus sorting the moves of each row and column for collinear overlaps. Then simulate the last partial move to find the exact time.
+</Hint>
 
-1. if `c` lies on segment `ab`, return true
-2. if `d` lies on segment `ab`, return true
-3. if `a` lies on segment `cd`, return true
-4. if `b` lies on segment `cd`, return true
-5. otherwise return whether the strict opposite-side test holds
+For *Covered Points*:
 
-This is exactly the structure used in the repo starter.
+<Hint n={1}>
+A segment from `a` to `b` has $\gcd(|dx|, |dy|) + 1$ lattice points. Add these, then subtract the overcount at lattice points where several segments meet.
+</Hint>
 
-### Why This Is Sufficient
+<Hint n={2}>
+For every pair, compute the intersection point exactly (`line_intersection`); keep it if both coordinates are integers and it lies on both segments. Collect the points per segment in a set, and for a point shared by `k` segments subtract `k − 1`.
+</Hint>
 
-There are only two possibilities:
+## Summary And Contest Checklist
 
-- the segments are not collinear in the relevant local configuration
-- or at least one endpoint is collinear with the other segment
+<Aside type="tip" title="Segment intersection: contest checklist">
 
-If they are not collinear, the opposite-side test fully decides the answer.
+**Key takeaways:**
 
-If some endpoint is collinear, then intersection can happen only through:
+- Not on one line: they meet iff each segment has the other's endpoints on opposite sides (four signs).
+- A zero orientation means "on the line"; `on_segment` (collinear, then the inclusive box) decides "on the segment".
+- Closed policy: case (i) any endpoint on the other segment, or case (ii) both products negative.
 
-- endpoint touching
-- or collinear overlap
+**Recognition cues:** two segments; "intersect", "touch", "cross", "collide", "is the point on the edge".
 
-and those are exactly what the four `on_segment` checks cover.
+**Core to know by heart:**
 
-So the combined predicate is complete.
-
-## Strict Versus Non-Strict Intersection
-
-This is the policy choice that most often causes bugs.
-
-### Non-Strict / Closed-Segment Intersection
-
-Return true for:
-
-- proper crossing
-- endpoint touching
-- one segment endpoint lying on the other
-- collinear overlap
-
-This is the default page policy.
-
-### Strict Intersection
-
-If a problem wants only interior crossing, then these should usually count as false:
-
-- touching at one endpoint
-- collinear overlap
-
-The easiest safe workflow is:
-
-1. implement the closed-segment predicate first
-2. then specialize carefully for the strict statement
-
-Do not start by trying to write the strict version from scratch.
-
-## Worked Examples
-
-### Example 1: Proper Crossing
-
-Take:
-
-$$
-a=(0,0), \; b=(4,4), \; c=(0,4), \; d=(4,0).
-$$
-
-Then:
-
-- `c` is on one side of line `ab`
-- `d` is on the other side
-- `a` and `b` are also on opposite sides of line `cd`
-
-So the segments intersect properly.
-
-This is the clean case where the sign test alone is enough.
-
-### Example 2: Endpoint Touching
-
-Take:
-
-$$
-a=(0,0), \; b=(4,0), \; c=(4,0), \; d=(7,3).
-$$
-
-The segments touch at `(4,0)`.
-
-One orientation involving `c` becomes zero, and:
-
-- `c` is collinear with `ab`
-- `c` lies inside the box of `ab`
-
-So `on_segment(a,b,c)` returns true.
-
-That is why endpoint touching is handled by the collinear branch, not by the strict sign test.
-
-### Example 3: Collinear But Disjoint
-
-Take:
-
-$$
-a=(0,0), \; b=(2,0), \; c=(5,0), \; d=(8,0).
-$$
-
-All four points are collinear, but the projections do not overlap.
-
-So:
-
-- orientation values are zero
-- none of the `on_segment` checks succeeds
-
-Hence the segments do not intersect.
-
-This is the standard counterexample to the incorrect rule:
-
-- "collinear implies intersecting"
-
-### Example 4: Full Collinear Overlap
-
-Take:
-
-$$
-a=(0,0), \; b=(5,0), \; c=(2,0), \; d=(4,0).
-$$
-
-Again all points are collinear, but now the second segment lies inside the first.
-
-Then:
-
-- `c` is on segment `ab`
-- `d` is also on segment `ab`
-
-So the predicate returns true.
-
-This is why one-dimensional overlap after collinearity is the real degeneracy test.
-
-### Example 5: Degenerate Segment (A Single Point)
-
-Take:
-
-$$
-a=b=(2,2), \quad c=(0,0), \quad d=(4,4).
-$$
-
-The first segment is really just one point.
-
-This still fits the same predicate:
-
-- the point `(2,2)` is collinear with segment `cd`
-- and it lies on that segment
-
-So the closed-segment predicate correctly returns true.
-
-This is worth remembering because some geometry libraries special-case zero-length segments, while the orientation-plus-`on_segment` formulation usually handles them naturally.
-
-## Algorithm And Pseudocode
-
-Repo starter template:
-
-- [segment-intersection-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/segment-intersection-basic.cpp)
-
-### Closed-Segment Predicate
-
-```text
-o1 = sign(orient(a, b, c))
-o2 = sign(orient(a, b, d))
-o3 = sign(orient(c, d, a))
-o4 = sign(orient(c, d, b))
-
-if o1 == 0 and on_segment(a, b, c): return true
-if o2 == 0 and on_segment(a, b, d): return true
-if o3 == 0 and on_segment(c, d, a): return true
-if o4 == 0 and on_segment(c, d, b): return true
-
-return (o1 * o2 < 0) and (o3 * o4 < 0)
+```cpp
+int o1 = sgn(cross(a, b, c)), o2 = sgn(cross(a, b, d));
+int o3 = sgn(cross(c, d, a)), o4 = sgn(cross(c, d, b));
+if ((o1 == 0 && on_segment(a, b, c)) || (o2 == 0 && on_segment(a, b, d)) ||
+    (o3 == 0 && on_segment(c, d, a)) || (o4 == 0 && on_segment(c, d, b))) return true;
+return o1 * o2 < 0 && o3 * o4 < 0;
 ```
 
-### `on_segment`
+**Before submitting:**
 
-```text
-on_segment(a, b, p):
-    if orient(a, b, p) != 0:
-        return false
-    return min(ax, bx) <= px <= max(ax, bx)
-       and min(ay, by) <= py <= max(ay, by)
-```
+- closed or strict? ([Strict Policy](#strict-policy-proper-crossing-only));
+- inclusive `<=` box, after the collinearity check ([Mistakes 2, 3](#common-mistakes));
+- compare signs, never multiply raw cross products; `__int128` or `long long`, never `double` ([Mistake 5](#common-mistakes)).
 
-## Implementation Notes
+**Limits ↔ complexity:** `O(1)` per pair, constant memory; $|x|, |y| \le 10^9$: cross $\le 4 \cdot 10^{18}$; all pairs of
+$n \le 10^4$ segments, beyond that a sweep line.
 
-### 1. Integer Arithmetic Is The Default
+</Aside>
 
-For contest tasks with integer coordinates, the best habit is:
+<TeacherNote>
+**45-minute lesson.**
 
-- stay entirely in integer arithmetic
-- avoid `EPS` unless the problem is genuinely floating-point geometry
+1. (5 min) The sample on the board: students sort the five tests into "crossing", "touching", "overlap", "apart".
+2. (10 min) Four signs with the player on test 4; then test 1 (one side).
+3. (10 min) The zero cases: tests 2 and 5, then the counterexample (move `cd` along the line).
+4. (10 min) Theorem 2: the affine function along a segment, the (⇒) direction.
+5. (10 min) Code: the template, `<=` in the box, `__int128`; the overflow table.
 
-This predicate is fundamentally combinatorial. Floating point only makes the boundary cases harder.
+**Homework:** Line Segment Intersection (with the kit), Point Location Test, Four Segments.
 
-### 2. Use `__int128` For Safety
+**90-minute lesson.** The 45 minutes above, then:
 
-If coordinates can be around `10^9`, then a cross product can involve terms around:
+6. (15 min) Strict policy and the intersection point (exact fraction), sample test 4: $(13/4, 17/8)$.
+7. (15 min) Many segments: why all pairs is too slow, the Shamos–Hoey idea (neighbours only).
+8. (15 min) Students write the kit's edge list themselves before seeing it.
 
-$$
-10^{18}.
-$$
+**Homework:** Kattis Segment Intersection, Anton and Lines; strong students: Robot Path.
 
-That is close enough to `long long` boundaries that using `__int128` for intermediate products is the safer contest default.
+**Board example:** `ab = (1, 1)–(5, 3)` with the five `cd` of the sample and `(7, 4)–(9, 5)`.
 
-### 3. `on_segment` Must Be Inclusive
+**Questions to ask:** "Zero means on the line or on the segment?" "Which side is `d` on?" "Do touches count here?"
 
-For closed segments, the comparisons must be inclusive:
+**Typical mistakes:** Common Mistakes 1 and 2 most often, then 4 (sign test only) and 5 (`double` or multiplied crosses).
+</TeacherNote>
 
-- `<=`, not `<`
+## References And Next Steps
 
-Otherwise endpoint touching breaks immediately.
+**References (cross-checked):**
 
-### 4. Do Not Test Bounding Boxes Before Collinearity
+- [CP-Algorithms: Check if two segments intersect](https://cp-algorithms.com/geometry/check-segments-intersection.html) (the bounding-box form), [Finding the intersection point of two segments](https://cp-algorithms.com/geometry/segments-intersection.html), [Search for a pair of intersecting segments](https://cp-algorithms.com/geometry/intersecting_segments.html) (Shamos–Hoey).
+- [VNOI Wiki: Hình học tính toán phần 2: Sự giao nhau của đường thẳng và các ứng dụng](https://wiki.vnoi.info/algo/geometry/basic-geometry-2): line intersection by Cramer's rule, segment intersection with cross products (three collinear endpoints first, then opposite sides), the Codeforces Gym 100168 practice list.
+- CLRS, *Introduction to Algorithms*, Section 33.1 "Line-segment properties" and 33.2 "Determining whether any pair of segments intersects".
+- [Iowa State Computational Geometry notes: Segment Intersection](https://faculty.sites.iastate.edu/jia/files/inline-files/2.%20segment%20intersect.pdf); [OI Wiki: 2D geometry basics](https://en.oi-wiki.org/geometry/2d/).
+- Practice set: [CSES Geometry](https://cses.fi/problemset/list/).
 
-The box check is not a standalone intersection test.
+**Repo anchors:**
 
-It is only valid after you already know the point is collinear with the segment.
+- Template: [segment-intersection-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/segment-intersection-basic.cpp) (with `segment-intersection-basic.test.cpp`).
+- Notes: [Line Segment Intersection](../../../practice/ladders/geometry/segment-intersection/linesegmentintersection/), [Segment Intersection ladder](../../../practice/ladders/geometry/segment-intersection/).
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
 
-Otherwise many non-collinear points inside the axis-aligned box would be false positives.
-
-### 5. Decide The Touching Policy Early
-
-Before coding, answer:
-
-- does touching count?
-- does collinear overlap count?
-
-If you leave this vague, you will mix strict and non-strict branches halfway through the implementation.
-
-### 6. Zero-Length Segments Need A Conscious Policy
-
-Sometimes a "segment" may degenerate to a single point.
-
-For closed-segment intersection, the standard predicate on this page already handles that case correctly through:
-
-- collinearity
-- `on_segment`
-
-So you usually do not need a separate branch, but you should be aware that the input model may allow it.
-
-### 7. This Predicate Is A Geometry Primitive
-
-Segment intersection is rarely the final goal. More often it is reused inside:
-
-- sweep line
-- polygon validation
-- planar graph checks
-- point-in-polygon edge handling
-
-So it is worth writing once and trusting afterward.
-
-### 8. Line Intersection Point Is A Different Topic
-
-This page is about deciding whether the segments intersect.
-
-Computing the actual intersection point is a separate step, and it needs extra branching for:
-
-- parallel lines
-- collinear overlap
-- exact-rational or floating-point output policy
-
-Do not mix those two tasks unless the problem explicitly asks for the point.
-
-## Beyond Basic Segment Intersection
-
-The core contest layer is:
-
-- orientation sign
-- `on_segment`
-- closed-segment predicate
-- strict vs non-strict policy
-
-Important next-layer directions include:
-
-- segment-line and segment-ray intersection
-- computing the actual intersection point
-- sweep-line algorithms for many segments
-- polygon self-intersection checks
-
-The right study order is:
-
-1. master pairwise closed-segment intersection
-2. internalize why collinear cases are separate
-3. only then build bigger geometry algorithms on top
-
-## Practice Archetypes
-
-The most common segment-intersection-shaped tasks are:
-
-- **does this pair of segments intersect or touch?**
-- **do polygon edges self-intersect?**
-- **does a sweep-line candidate pair really intersect?**
-- **is one segment endpoint on another segment?**
-
-The strongest contest smell is:
-
-- geometry with exact integer input
-- boundary cases dominate correctness
-- and one trusted pair predicate is clearly reusable in a larger solution
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [Iowa State Computational Geometry Notes: Segment Intersect](https://faculty.sites.iastate.edu/jia/files/inline-files/2.%20segment%20intersect.pdf)
-
-Reference:
-
-- [CP-Algorithms: Check if two segments intersect](https://cp-algorithms.com/geometry/check-segments-intersection.html)
-- [OI Wiki: 2D Geometry Basics](https://en.oi-wiki.org/geometry/2d/)
-
-Practice:
-
-- [CSES Geometry](https://cses.fi/problemset/list/)
-
-Repo anchors:
-
-- practice ladder: [Segment Intersection ladder](../../../practice/ladders/geometry/segment-intersection/)
-- practice note: [Line Segment Intersection](../../../practice/ladders/geometry/segment-intersection/linesegmentintersection/)
-- starter template: [segment-intersection-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/segment-intersection-basic.cpp)
-- notebook refresher: [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
-
-## Related Topics
-
-- [Vector And Orientation](../vector-orientation/)
-- [Convex Hull](../convex-hull/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Sweep Line](../sweep-line/)
+**What to learn next:** [Polygon Area And Point Location](../polygon-area-point-location/) (edges and `on_segment` at
+work), [Convex Hull](../convex-hull/), then [Sweep Line](../sweep-line/) for many segments.

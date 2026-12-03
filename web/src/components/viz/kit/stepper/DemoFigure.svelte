@@ -7,12 +7,13 @@
 	import type { Lang, Step } from '../types';
 	import Figure from './Figure.svelte';
 	import { captionOf, pickStep, stepsOf, type EngineDemo } from './demo';
+	import type { StepAt } from './figure';
 
 	interface Props {
 		demo: EngineDemo<I, F>;
 		lang?: Lang;
-		/** Step to show; negative counts from the end (-1 = final step). */
-		step?: number;
+		/** Step to show: 0-based index, negative counts from the end (-1 = final step), or 'last'. */
+		step?: StepAt;
 		input?: I;
 		/** Hide the narration line. */
 		bare?: boolean;

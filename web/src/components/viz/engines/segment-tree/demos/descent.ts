@@ -1,40 +1,44 @@
 /**
- * Demo: descent on a max tree, "first index i ≥ l with a[i] ≥ x". There is no descent template in
- * templates/ yet: the code panel is a sketch in the numbering of the recursive template (see common.ts).
+ * Demo: descent on a max tree, "first index i ≥ l with a[i] ≥ x": first_at_least of
+ * templates/data-structures/segment-tree-min-max-descent.cpp (1-based, -1 when there is none).
  */
 import { lineFinder, type EngineDemo } from '../../../kit/stepper/demo';
 import type { Lang, Messages } from '../../../kit/types';
 import { stErrors, stLabels } from '../labels';
-import { SegCanvas, buildValues, shapeOf, type Chip, type StFrame, type StStep } from '../types';
-import { ARRAY_HINT, DESCENT_CODE, legendOf, parseArray, parseInt1, randomArray, seg } from './common';
+import { SegCanvas, buildValues, type Chip, type StFrame, type StStep } from '../types';
+import { ARRAY_HINT, cseg, descentCode, legendOf, parseArray, parseInt1, randomArray, recShape } from './common';
 
 export interface DescentInput {
+	/** a[1..n] in order. */
 	a: number[];
 	x: number;
-	/** Search starts at index l. */
+	/** Search starts at index l (1-based). */
 	l: number;
 }
 
+export const DESCENT_CODE = descentCode();
 const line = lineFinder(DESCENT_CODE);
 export const DESCENT_LINES = {
-	test: line('if (rx <= l || mx[v] < x)'),
+	test: line('if (tr < l || mx[v] < x)'),
 	fail: line('return -1;'),
-	leaf: line('return lx;'),
-	left: line('int res = first_at_least(v * 2,'),
-	right: line('res = first_at_least(v * 2 + 1'),
+	leaf: line('return tl;'),
+	left: line('int res = first_at_least(2 * v,'),
+	right: line('res = first_at_least(2 * v + 1'),
 	ret: line('return res;'),
 };
 
+/** Smallest 1-based i ≥ l with a[i] ≥ x, or -1. */
 export function bruteFirstAtLeast(a: number[], x: number, l: number): number {
-	for (let i = l; i < a.length; i += 1) if (a[i] >= x) return i;
+	for (let i = l; i <= a.length; i += 1) if (a[i - 1] >= x) return i;
 	return -1;
 }
 
 export function* descentRun({ a, x, l }: DescentInput, lang: Lang): Generator<StStep> {
 	const t = stLabels[lang];
-	const shape = shapeOf(a.length, 'recursive');
+	const shape = recShape(a.length);
 	const c = new SegCanvas(shape, {
 		title: t.maxTree,
+		interval: 'closed',
 		legend: legendOf(lang, [
 			['candidate', 'partial'],
 			['done', 'used'],
@@ -51,9 +55,9 @@ export function* descentRun({ a, x, l }: DescentInput, lang: Lang): Generator<St
 			array: {
 				title: t.array,
 				values: a,
-				marks: Object.fromEntries(a.map((_, i) => [i, i === found ? 'done' : i < l ? 'muted' : undefined])),
-				bracket: { from: l, to: a.length - 1, label: `i ≥ ${l}` },
-				pointers: found >= 0 ? [{ at: found, label: t.found, mark: 'done' }] : [],
+				marks: Object.fromEntries(a.map((_, i) => [i, i + 1 === found ? 'done' : i + 1 < l ? 'muted' : undefined])),
+				bracket: { from: l - 1, to: a.length - 1, label: `i ≥ ${l}` },
+				pointers: found >= 0 ? [{ at: found - 1, label: t.found, mark: 'done' }] : [],
 			},
 			pointers: cur !== undefined ? { [cur]: { text: `v=${cur}`, mark: 'active' } } : {},
 			edgeMarks: cur !== undefined && cur !== 1 ? { [cur]: 'active' } : {},
@@ -68,41 +72,41 @@ export function* descentRun({ a, x, l }: DescentInput, lang: Lang): Generator<St
 
 	yield { state: frame(), line: DESCENT_LINES.test, msg: 'start', args: { x, l } };
 
-	function* rec(v: number, lx: number, rx: number): Generator<StStep, number> {
+	function* rec(v: number, tl: number, tr: number): Generator<StStep, number> {
 		visited += 1;
-		stack.push({ text: String(v), sub: seg(lx, rx), mark: 'active' });
-		const args = { v, seg: seg(lx, rx), max: mx[v], x, l };
-		const vars = { v, lx, rx, 'mx[v]': mx[v] };
-		if (rx <= l || mx[v] < x) {
+		stack.push({ text: String(v), sub: cseg(tl, tr), mark: 'active' });
+		const args = { v, seg: cseg(tl, tr), max: mx[v], x, l };
+		const vars = { v, tl, tr, 'mx[v]': mx[v] };
+		if (tr < l || mx[v] < x) {
 			c.mark(v, 'muted');
-			yield { state: frame(v), line: DESCENT_LINES.fail, msg: rx <= l ? 'left' : 'small', vars, args };
+			yield { state: frame(v), line: DESCENT_LINES.fail, msg: tr < l ? 'left' : 'small', vars, args };
 			stack.pop();
 			return -1;
 		}
-		if (rx - lx === 1) {
-			found = lx;
+		if (tl === tr) {
+			found = tl;
 			c.mark(v, 'done');
-			yield { state: frame(v), line: DESCENT_LINES.leaf, msg: 'leaf', vars, args: { ...args, i: lx } };
+			yield { state: frame(v), line: DESCENT_LINES.leaf, msg: 'leaf', vars, args: { ...args, i: tl } };
 			stack.pop();
-			return lx;
+			return tl;
 		}
-		const mid = Math.floor((lx + rx) / 2);
+		const tm = Math.floor((tl + tr) / 2);
 		c.mark(v, 'candidate');
-		yield { state: frame(v), line: DESCENT_LINES.left, msg: 'down', vars: { ...vars, mid }, args: { ...args, left: 2 * v } };
+		yield { state: frame(v), line: DESCENT_LINES.left, msg: 'down', vars: { ...vars, tm }, args: { ...args, left: 2 * v } };
 		stack[stack.length - 1].mark = 'candidate';
-		let res: number = yield* rec(2 * v, lx, mid);
+		let res: number = yield* rec(2 * v, tl, tm);
 		if (res === -1) {
 			stack[stack.length - 1].mark = 'active';
-			yield { state: frame(v), line: DESCENT_LINES.right, msg: 'right', vars: { ...vars, mid, res }, args: { ...args, right: 2 * v + 1 } };
+			yield { state: frame(v), line: DESCENT_LINES.right, msg: 'right', vars: { ...vars, tm, res }, args: { ...args, right: 2 * v + 1 } };
 			stack[stack.length - 1].mark = 'candidate';
-			res = yield* rec(2 * v + 1, mid, rx);
+			res = yield* rec(2 * v + 1, tm + 1, tr);
 		}
 		if (res >= 0) c.mark(v, 'done');
 		stack.pop();
 		return res;
 	}
-	const ans: number = yield* rec(1, 0, a.length);
-	yield { state: frame(), line: DESCENT_LINES.ret, msg: ans >= 0 ? 'done' : 'none', vars: { res: ans }, args: { i: ans, x, l, visited, ai: ans >= 0 ? a[ans] : '' } };
+	const ans: number = yield* rec(1, 1, a.length);
+	yield { state: frame(), line: DESCENT_LINES.ret, msg: ans >= 0 ? 'done' : 'none', vars: { res: ans }, args: { i: ans, x, l, visited, ai: ans >= 0 ? a[ans - 1] : '' } };
 }
 
 export const descentMessages: Messages = {
@@ -138,10 +142,10 @@ export const descentDemo: EngineDemo<DescentInput, StFrame> = {
 		{ key: 'x', label: { en: 'x', vi: 'x' }, size: 'narrow' },
 		{ key: 'l', label: { en: 'from l', vi: 'từ l' }, size: 'narrow' },
 	],
-	example: { a: [5, 3, 7, 2, 6, 1, 9, 4], x: 8, l: 1 },
+	example: { a: [5, 3, 7, 2, 6, 1, 9, 4], x: 8, l: 2 },
 	random: (rnd) => {
 		const a = randomArray(rnd, 6, 12, 0, 20);
-		return { a, x: Math.floor(rnd() * 22), l: Math.floor(rnd() * Math.ceil(a.length / 2)) };
+		return { a, x: Math.floor(rnd() * 22), l: 1 + Math.floor(rnd() * Math.ceil(a.length / 2)) };
 	},
 	format: ({ a, x, l }) => ({ a: a.join(' '), x: String(x), l: String(l) }),
 	parse: (raw) => {
@@ -149,7 +153,7 @@ export const descentDemo: EngineDemo<DescentInput, StFrame> = {
 		if (!a.ok) return a;
 		const x = parseInt1(raw.x, -99, 99);
 		if (x === null) return { ok: false, error: 'x' };
-		const l = parseInt1(raw.l, 0, a.value.length - 1);
+		const l = parseInt1(raw.l, 1, a.value.length);
 		if (l === null) return { ok: false, error: 'start' };
 		return { ok: true, value: { a: a.value, x, l } };
 	},

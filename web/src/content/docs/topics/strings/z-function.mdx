@@ -1,701 +1,630 @@
 ---
 title: "Z-Function"
-description: "Z-function: for every position, the length of the longest substring starting there that matches a prefix of the string, computed in linear time."
+description: "Z-function: for every position, the length of the longest substring starting there that matches a prefix of the string, computed in linear time with the Z-box. Periods, borders and pattern matching by concatenation."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 80
 prerequisites:
   - topics/strings/kmp
 related:
   - topics/strings/hashing
   - topics/strings/aho-corasick
   - topics/strings/suffix-array-lcp
+  - topics/strings/palindromes
+templates:
+  - templates/strings/z-function.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed (checklist in the report): cues and anti-cues merged into At A Glance, notation and the Z-box definition kept, brute force / structural observation / 'prefix reuse is the whole algorithm' became From Brute Force To The Idea, the two cases and both subcases became Why It Works with a full proof (copy lemma, exactness when z[k] < r - i, the 2n bound), the old worked example aabcaabxaaaz (i = 1, 4, 5, 9) is now the step figures, matching aba in cababac and the border / period examples moved to Variants, implementation notes 1-8 became Common Mistakes 1-4, the Template notes and variant pitfalls, the tradeoff table and rule of thumb went to Do not use when and Connections And History, all references kept. Added: overview figure (box reuse), 5 step figures and a naive-vs-Z figure from the strings engine (viz/z-function/figures.ts, numbers in figures.test.ts), two visualizers (Z on the worked example, naive vs Z), counterexample figure (uncapped copy on aaab), How Far It Scales with memory, variants with proofs (LCP with a pattern at every text position, borders, periods partial vs full, pi from z in O(n), matching with at most one mismatch, distinct substrings), history (Main-Lorentz 1984, Gusfield 1997). Figure plan: overview yes, step figures 5 (+1 comparison figure), visualizer yes (two), counterexample figure yes. Kits: findingperiods (motivating, 7 edge cases), stringfunctions (worked through, 6 edge cases); injected uncapped copy, the mixed inclusive/half-open copy and 'n % p == 0' were all caught by edge case 2 (aaaaaa / aaaaa); templates/strings/z-function.test.cpp checks z against the definition and the 2n bound. Index convention pass 2026-12-02: 0-based std::string, z[0] = 0, half-open Z-box [l, r) and substrings s[l, r). VNOJ SUBSTR: statement checked 2026-12-02. Open questions: none."
 ---
 
-The Z-function is the cleanest exact linear-time string tool when the problem is naturally about:
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import ZViz from '~/components/viz/z-function/ZViz.svelte';
+import ZCompareViz from '~/components/viz/z-function/ZCompareViz.svelte';
+import { zPageDemo, zPageCompareDemo } from '~/components/viz/z-function/demos';
+import { overview, counterexample, zSteps, compareLast } from '~/components/viz/z-function/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the whole prefix of the string
-- matched against every other position
+export const Z = zSteps();
+export const C = compareLast();
 
-That is its core viewpoint:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-- not "what border survives here?" like [KMP](../kmp/)
-- but "how much of the prefix matches starting here?"
-
-If KMP feels like a fallback-chain algorithm, Z-function feels like a **prefix-match landscape** over the string.
-
-This page aims to make three things automatic:
-
-1. understand what `z[i]` means without ambiguity
-2. trust the `[l, r)` Z-box reuse invariant
-3. see immediately when Z is the cleaner lens than KMP
+The Z-function answers one question for every position of a string: **how long a piece starting here matches the
+beginning of the string?** Where [KMP](../kmp/) asks "what border survives here?", Z draws a landscape of prefix matches.
+It runs in linear time by keeping one window, the Z-box, that is already known to copy the prefix, and it makes
+periods, borders and pattern matching one-line checks.
 
 ## At A Glance
 
-Reach for Z-function when:
+- **Use when:** the statement is about the **prefix** of a string appearing at other positions: "how much of the prefix matches starting at `i`", "the suffix `s[i, n)` equals a prefix", periods (with or without a partial last block), borders, one pattern in one text by concatenation `p + '#' + t`, "the longest prefix of `p` that starts at each position of `t`". Exact, deterministic, linear.
+- **Do not use when:**
+  - the problem is about fall-back states, or a DP over "how much of `p` is matched so far": use the prefix function and its automaton ([KMP](../kmp/)), where the state is a border;
+  - many patterns are searched in one text: [Aho-Corasick](../aho-corasick/);
+  - many arbitrary substring pairs are compared (not against the prefix): [String Hashing](../hashing/), or a [suffix array with LCP](../suffix-array-lcp/) for exact order and LCP of any two suffixes;
+  - the question is about palindromes: [Manacher](../palindromes/) is the "Z-box" idea for mirror images.
+- **Key idea:** keep the Z-box `[l, r)`, the match `s[l, r) = s[0, r - l)` that reaches furthest right. For `i` inside it, `s[i, r)` is a copy of `s[i - l, r - l)`, so `z[i]` is at least `min(r - i, z[i - l])` with no comparison; only characters at `r` or beyond are compared, and every successful comparison pushes `r` right.
+- **Complexity:** `O(n)` time, at most `2n` character comparisons ([proof](#the-2n-bound)); `O(n)` memory for `z` (5 MB for the string and `z` at $n = 10^6$, [numbers](#how-far-it-scales)).
+- **Template:** [z-function.cpp](#the-template): `z_function(s)`, stress-tested. **Convention:** 0-based `std::string`; `z[i]` = longest common prefix of `s` and `s[i, n)`; `z[0] = 0` (some books write `z[0] = n`); the Z-box `[l, r)` and substrings `s[l, r)` are half-open.
+- **Main trap:** copying `z[i - l]` without the cap `r - i`, or mixing an inclusive `r` with half-open formulas ([Common Mistakes](#common-mistakes) 1–2); for periods, forgetting `p = n` or adding a divisibility test the statement did not ask for (mistakes 3–4).
+- **After this page you can:**
+  1. compute `z` by hand with the Z-box and say for each `i` which case applies;
+  2. prove the copy rule and the `2n` comparison bound;
+  3. code and stress-test periods and the two string functions;
+  4. (Going Deeper) match a pattern by concatenation, read borders and periods from `z`, convert `z` to `pi`, and find occurrences with at most one mismatch.
 
-- you want prefix-match length at every position
-- the statement is about borders, periods, or repeated prefixes
-- concatenation `pattern + '#' + text` feels natural
-- the problem is exact, not probabilistic, and the prefix viewpoint is the cleanest one
+## Before You Start
 
-Strong contest triggers:
+- **Prefix function and borders** ([KMP](../kmp/)): a border is a proper prefix that is also a suffix; `pi[i]` is the longest border of `s[0, i+1)`. This page compares the two views.
+- **Half-open intervals:** `[l, r)` contains `l, …, r - 1`, length `r - l`; the template and the strings engine use them everywhere.
+- **Amortised counting** ([Two Pointers](../../foundations/patterns/two-pointers/)): a pointer that only moves right moves at most `n` times in total.
 
-- "how much does the prefix match starting at each position?"
-- "find all exact matches of one pattern in one text"
-- "find all borders of a string"
-- "list all valid periods"
-- "detect repeated structure by checking if a suffix is fully covered by the prefix"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. What are the borders of `abcab`?
+2. How many integers are in `[3, 7)`, and is `7` one of them?
+3. A loop runs over `i = 1..n-1`; inside it a pointer `r` only moves right and never passes `n`. How many right moves can there be in total?
 
-- many patterns against one text: [Aho-Corasick](../aho-corasick/) is the right machine
-- substring equality queries dominate: [String Hashing](../hashing/) or suffix structures may be more natural
-- the problem is really about fallback states or automaton transitions: [KMP](../kmp/) may read more directly
+<Hint title="Answers">
+1. `ab` and the empty string ([KMP](../kmp/)).
+2. Four (`3, 4, 5, 6`); `7` is not included.
+3. At most `n`, whatever happens at each `i` ([Two Pointers](../../foundations/patterns/two-pointers/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can define `z[i]` in one sentence
-- you can explain why the Z-box `[l, r)` is reusable
-- you know why the algorithm is linear
-- you can solve pattern matching via concatenation without hesitation
-- you know the difference between "period with full tiling" and "period where the last block may be partial"
+- **Z-function** `z`: `z[i]` = length of the longest common prefix of `s` and its suffix `s[i, n)`; `z[0] = 0` here.
+- **Z-box** `[l, r)`: an interval with `s[l, r) = s[0, r - l)`, the one with the largest `r` found so far.
+- **mirror position** `k = i - l`: where position `i` of the box sits in the prefix copy.
+- **cap** `r - i`: how much of the copy is still inside the box, so known to be equal.
+- **period** `p`: `s[i] = s[i + p]` for all valid `i`; the last block may be partial unless the statement says "repeats exactly".
+- **border** (from [KMP](../kmp/)): a proper prefix that is also a suffix; here, `n - i` for each `i` with `i + z[i] = n`.
+- **separator** (Going Deeper): a character that occurs in neither string, used in `p + '#' + t`.
 
-## Prerequisites
+## Motivating Problem: Finding Periods
 
-- [KMP](../kmp/) for the neighboring exact-matching viewpoint
-- [String Hashing](../hashing/) for the deterministic-versus-probabilistic tradeoff
+> A period of a string is a prefix that can be used to generate the whole string by repeating it; the last repetition may be partial.
+> For example, the periods of `abcabca` are `abc`, `abcabc` and `abcabca`. Find the lengths of all periods of a given string.
+> Limits: $1 \le n \le 10^6$, lowercase letters `a`–`z`.
 
-Helpful neighboring topics:
+This is CSES [Finding Periods](https://cses.fi/problemset/task/1733) (time limit 1 s).
 
-- [Aho-Corasick](../aho-corasick/)
-- [Suffix Array And LCP](../suffix-array-lcp/)
+**Input:** one string. **Output:** all period lengths in increasing order.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `abcabca` | `3 6 7` |
 
-For a string `s` of length `n`, define:
+By hand: a length `p` works when the string shifted by `p` agrees with itself: `abcabca` against `abca` (shift `3`) agrees on all four overlapping letters; shift `6` compares only `a` with `a`; shift `7` compares nothing, so `n` is always a period.
+So `p` is a period exactly when the suffix `s[p, n)` equals the prefix of the same length, `s[0, n - p)`: when **`z[p] = n - p`**.
+
+## From Brute Force To The Idea
+
+### Notation
+
+`s` has length `n`, 0-based. `lcp(x, y)` is the length of the longest common prefix of two strings. Then
 
 $$
-z[i] = \max \{ \ell \mid s[0..\ell-1] = s[i..i+\ell-1] \}.
+z[i] = \operatorname{lcp}(s,\ s[i, n)) \qquad (1 \le i < n),
 $$
 
-In words:
-
-- `z[i]` is the longest prefix length that matches starting at position `i`
-
-By convention, contest implementations usually set:
-
-$$
-z[0] = 0,
-$$
-
-even though the whole string matches itself. This keeps the array focused on proper shifts.
-
-The central invariant uses a half-open interval:
-
-$$
-[l, r)
-$$
-
-such that:
-
-$$
-s[l..r) = s[0..r-l).
-$$
-
-This interval is called the **Z-box**.
-
-It means:
-
-- the substring starting at `l` and ending just before `r`
-- is already known to match the prefix of the same length
-
-## From Brute Force To The Right Idea
+and `z[0] = 0` by convention (the whole string matches itself; leaving it `0` keeps loops over proper shifts simple).
+For `s = aabcaabxaaaz`, `z = [0, 1, 0, 0, 3, 1, 0, 0, 2, 2, 1, 0]`: for example `z[4] = 3` because `aab` starts both `s` and `s[4, n)`, and the next letters `c` and `x` differ.
 
 ### Brute Force
 
-The definition suggests a direct `O(n^2)` algorithm:
+For every `i`, compare `s[0]` with `s[i]`, `s[1]` with `s[i+1]`, … until a mismatch or the end. That is `z[i] + 1` comparisons (or `z[i]` when the match reaches the end).
+On `s = aaaa…a` every `z[i] = n - i`, so the total is $n(n-1)/2$ comparisons: quadratic. Each shift re-reads letters that the previous shift already matched.
 
-For each `i`:
+### The Idea: Reuse The Z-Box
 
-1. compare `s[0]` with `s[i]`
-2. compare `s[1]` with `s[i+1]`
-3. keep going until the first mismatch
+Suppose some earlier position `l` gave a match `s[l, r) = s[0, r - l)`. For `i` inside it (`l ≤ i < r`), the piece `s[i, r)` is a copy of
+`s[i - l, r - l)` in the prefix, a part whose `z` value is already known: `z[k]` with `k = i - l`.
 
-This is too slow on repetitive strings such as:
+<StringView frame={overview('en')} lang="en" />
 
-```text
-aaaaaaa...
+What to notice: position `5` lies in the box `[4, 7)`, which copies `s[0, 3) = aab`. Its mirror is `k = 1`, and `z[1] = 1` fits inside the box (`1 < r - i = 2`), so `z[5] = 1` is known without a single comparison.
+
+Two cases at each `i`:
+
+1. **`i ≥ r`:** nothing is known; compare from scratch.
+2. **`i < r`:** start from `min(r - i, z[i - l])`, which the box guarantees, and compare only from there on. If the copied value stays strictly inside the box, it is already exact.
+
+Whenever the match from `i` ends beyond `r`, it becomes the new box. That is the whole algorithm.
+
+### How Far It Scales
+
+- **Time:** at most `2n` character comparisons for a string of length `n` ([proof](#the-2n-bound)), `O(n)`.
+- **Memory:** the string (one byte per character) plus `z` (one 4-byte `int` each): $10^6 + 4 \cdot 10^6 = 5 \cdot 10^6$ bytes, about 5 MB of a 256 MB limit, at $n = 10^6$. CSES *String Functions* also stores `pi`: 9 MB. Matching by [concatenation](#matching-by-concatenation) with $n = m = 10^6$ stores a string of $2 \cdot 10^6 + 1$ characters and its `z`: about 10 MB. No recursion.
+
+The naive loop on `a^n` against the Z-function, at roughly $10^8$ simple operations per second:
+
+| `n` | Naive `n(n−1)/2` | 1 s? | Z `≤ 2n` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 499 500 | yes | 2 000 | yes |
+| 10⁴ | 49 995 000 | yes | 20 000 | yes |
+| 10⁵ | 5·10⁹ | no | 2·10⁵ | yes |
+| 10⁶ | 5·10¹¹ | no | 2·10⁶ | yes |
+
+On a short example, the counts of both methods side by side (`aaaaaaaaaaab`, `n = 12`):
+
+<StringsFrame demo={zPageCompareDemo} step={C} lang="en" />
+
+What to notice: the naive loop pays 66 comparisons, `z` pays 21, under `2n = 24`. Inside the box `[1, 11)` each `i` costs the Z-function exactly one comparison, the one that fails.
+
+## Worked Example, Step By Step
+
+`s = aabcaabxaaaz` (`n = 12`). The interesting moments are `i = 1` and `4` (new boxes), `5` (an exact copy) and `9` (a copy that touches `r` and must be extended).
+
+At `i = 1`: no box yet, so compare from scratch. `s[0] = a = s[1]`, then `s[1] = a ≠ s[2] = b`.
+
+<StringsFrame demo={zPageDemo} step={Z.box1} lang="en" />
+
+What to notice: `z[1] = 1`, and the match `[1, 2)` reaches further than the empty box, so it becomes the box.
+
+At `i = 4`: outside the box (`r = 2`), compare from scratch: `aab` matches, then `c ≠ x`.
+
+<StringsFrame demo={zPageDemo} step={Z.box4} lang="en" />
+
+What to notice: `z[4] = 3`, and the box is now `[4, 7)`: `s[4, 7) = aab = s[0, 3)`.
+
+At `i = 5`: inside `[4, 7)`, mirror `k = 1`.
+
+<StringsFrame demo={zPageDemo} step={Z.copy5} lang="en" />
+
+What to notice: `z[1] = 1 < r - i = 2`, so the copy ends **inside** the box, at the same mismatch as in the prefix: `z[5] = 1` exactly. The one comparison that follows (`s[1] = a` against `s[6] = b`) fails at once.
+
+At `i = 9`: the box is `[8, 10)` (from `i = 8`, `z[8] = 2`), mirror `k = 1`.
+
+<StringsFrame demo={zPageDemo} step={Z.edge9} lang="en" />
+
+What to notice: `z[1] = 1 = r - i`: the copy reaches the edge of the box, and the box says nothing about `s[10]`. So `z[9]` starts at `1` and the loop compares on from `s[10]`.
+
+<StringsFrame demo={zPageDemo} step={Z.box9} lang="en" />
+
+What to notice: `s[1] = a = s[10]`, then `s[2] = b ≠ s[11] = z`: `z[9] = 2`, and the box moves to `[9, 11)`. This "touches `r`, keep comparing" branch is the one most often misread in code.
+
+<StringsFrame demo={zPageDemo} step={Z.done} lang="en" />
+
+What to notice: `z = [0, 1, 0, 0, 3, 1, 0, 0, 2, 2, 1, 0]` after 18 comparisons, within `2n = 24`.
+
+## Guided Exercise
+
+The first visualizer runs the template's `z_function` and opens on the worked example; the second counts naive and Z comparisons side by side.
+
+1. In the first visualizer, before each `i`, say which case applies: outside the box, inside with an exact copy, or inside and touching `r`.
+2. Type `abcabca` (the motivating sample). Predict `z` before stepping. Which `p` satisfy `p + z[p] = n`?
+3. Type `aaaaa`. How many comparisons does each `i` cost after `i = 1`?
+4. In the second visualizer, type `abababab`. Predict where the Z-function saves comparisons, then check the totals.
+
+<ZViz client:visible lang="en" />
+
+<ZCompareViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`z = [0, 0, 0, 4, 0, 0, 1]`. `3 + 4 = 7` and `6 + 1 = 7`, so `3` and `6` are periods; `7` is always one. Output `3 6 7`.
+</Hint>
+
+<Hint title="Check 3">
+`i = 1` compares 4 times (`z[1] = 4`, the match reaches the end). For `i = 2, 3, 4` the copy `min(r - i, z[i - 1])` already reaches the end of the string, so the loop condition `i + z[i] < n` fails at once: **zero** comparisons.
+</Hint>
+
+<Hint title="Check 4">
+`z[2] = 6` costs 6 comparisons and creates the box `[2, 8)`. Every later even `i` copies a value that reaches the end of the string (0 comparisons); every odd `i` copies `z[1] = 0` and pays one failing comparison.
+</Hint>
+
+## Why It Works
+
+### The Copy Lemma
+
+> Let `[l, r)` be a Z-box (`s[l, r) = s[0, r - l)`), `l < i < r`, and `k = i - l`. Then `z[i] ≥ min(r - i, z[k])`, and if `z[k] < r - i`, then `z[i] = z[k]` exactly.
+
+Proof. Inside the box, position `i + j` holds the same letter as position `k + j` for every `0 ≤ j < r - i` (both are the same position of the box and of its copy).
+Let `c = min(r - i, z[k])`. For `j < c`: `s[i + j] = s[k + j]` (inside the box) and `s[k + j] = s[j]` (because `j < z[k]`), so `s[i + j] = s[j]`: the first `c` letters of `s[i, n)` match the prefix, `z[i] ≥ c`.
+If `z[k] < r - i`, then `j = z[k]` is still inside the box, so `s[i + z[k]] = s[k + z[k]] ≠ s[z[k]]` (that mismatch is what stopped `z[k]`): the match from `i` stops at the same place, `z[i] = z[k]`. ∎
+
+If `z[k] ≥ r - i` the lemma only gives `r - i`: the letters from `r` on were never compared, so the loop must look at them. This is case B of the [worked example](#worked-example-step-by-step) at `i = 9`.
+
+### Correctness Of The Loop
+
+The loop keeps the **invariant**: before iteration `i`, every `z[j]` with `j < i` is correct, and `[l, r)` is a Z-box with `l < i` whose `r` is the largest `j + z[j]` over `j < i` (or `r = 0`).
+At `i`, the starting value is `0` (case `i ≥ r`) or the lemma's `min(r - i, z[i - l])` (case `i < r`), a correct lower bound in both cases; the `while` loop then extends it letter by letter until a mismatch or the end, so `z[i]` is exactly the longest common prefix. Updating `[l, r)` when `i + z[i] > r` keeps the invariant for `i + 1`.
+
+### The 2n Bound
+
+Count the comparisons of the `while` loop in two groups:
+
+- **Failed comparisons:** each `i` stops after at most one: at most `n - 1` in total.
+- **Successful comparisons:** at iteration `i`, a success compares a letter at position `i + z[i]`. If `i < r` and `z[i - l] < r - i`, the lemma says the first comparison fails, so there are no successes. Otherwise the start value puts `i + z[i]` at `r` or beyond (or `i ≥ r`), so every success reads a position `≥ r` that no earlier iteration read successfully, and the new `r` ends past it. `r` never decreases and never exceeds `n`, so there are at most `n` successes in total.
+
+Total: fewer than `2n` comparisons, and `O(1)` other work per `i`. So the Z-function is `O(n)`. The same argument is the potential argument of [KMP](../kmp/#potential-argument-at-most-2n-comparisons) with `r` as the potential.
+
+### Counterexample: Drop The Cap `r - i`
+
+The lemma needs `min(r - i, …)`. Copying `z[i - l]` alone claims letters beyond `r` that were never compared. `s = aaab`:
+
+<StringView frame={counterexample('en')} lang="en" />
+
+What to notice: after `i = 1` the box is `[1, 3)`. At `i = 2`, `z[1] = 2`, but only `r - i = 1` letter of the copy is inside the box. The uncapped copy claims `z[2] = 2`, yet `s[3] = b ≠ s[1] = a`: the true value is `1`.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `z-function.test.cpp` against the definition on thousands of random and periodic strings, with the `2n` comparison bound.
+
+<CodeFromFile path="templates/strings/z-function.cpp" mark="23-30" />
+
+- **Line 23:** the box starts empty, `l = r = 0`.
+- **Line 25:** the copy rule with its cap, only when `i` is inside the box (`i < r`; `r` is exclusive).
+- **Line 26:** compare from `z[i]` on; the bound `i + z[i] < n` stops at the end of the string.
+- **Lines 27–30:** move the box when the new match reaches further right.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/z-function/findingperiods.cpp" mark="37-41" />
+
+- **Line 37:** `z` of the string, as in the template.
+- **Lines 39–40:** `p` is a period exactly when `p + z[p] = n` ([why](#motivating-problem-finding-periods)); `p` increases, so the output is sorted.
+- **Line 41:** `n` itself is always a period (`z[0] = 0` would not report it).
+- Memory 5 MB at $n = 10^6$; with fast I/O, $10^6$ characters are read in a few milliseconds.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Copying without the cap.**
+
+```cpp
+if (i < r) z[i] = z[i - l];                         // WRONG: claims letters past r
 ```
 
-because each shift rechecks a lot of the same prefix characters.
+Test: `aaab` gives `z[2] = 2` instead of `1` ([counterexample](#counterexample-drop-the-cap-r---i)); on `aaaaaa` the periods come out wrong. Fix: `min(r - i, z[i - l])`.
 
-### The Structural Observation
+**2. An inclusive formula on a half-open box.**
 
-Suppose we already know a segment:
-
-$$
-s[l..r) = s[0..r-l).
-$$
-
-Now consider some `i` with:
-
-$$
-l \le i < r.
-$$
-
-Then part of the match at `i` is already implied by the known Z-box.
-
-Why?
-
-Because position `i` inside the box corresponds to position:
-
-$$
-k = i - l
-$$
-
-inside the prefix.
-
-So information about `z[k]` can often be reused.
-
-That is the central optimization:
-
-- reuse what is already certified inside the current Z-box
-- only do fresh comparisons when trying to extend beyond `r`
-
-### Why Prefix Reuse Is The Whole Algorithm
-
-There are only two situations:
-
-1. `i >= r`
-   - no current Z-box covers `i`
-   - we must compare from scratch
-2. `i < r`
-   - `i` lies inside the current Z-box
-   - we inherit a guaranteed starting value from the mirrored prefix position
-
-So the whole Z algorithm is:
-
-- maintain the best known prefix-match window `[l, r)`
-- seed from it when possible
-- extend only beyond the frontier `r`
-
-## Core Invariant And Why It Works
-
-### The Z-Box Invariant
-
-At every step, we maintain a segment `[l, r)` satisfying:
-
-$$
-s[l..r) = s[0..r-l).
-$$
-
-Usually we keep one of the rightmost such segments discovered so far.
-
-This means:
-
-- everything inside that box is already certified as matching the prefix
-- fresh work is needed only when we try to go beyond `r`
-
-In particular, for every `i` with `l <= i < r`, we automatically know the lower bound:
-
-$$
-z[i] \ge \min(r - i, z[i - l]).
-$$
-
-That lower bound is the whole reuse mechanism of the algorithm.
-
-### Case 1: `i >= r`
-
-If the current index `i` lies outside the Z-box, then there is no reusable match information at `i`.
-
-So we start from:
-
-$$
-z[i] = 0
-$$
-
-and compare characters directly until the match stops.
-
-If this new match reaches farther than the old box, we update `[l, r)`.
-
-### Case 2: `i < r`
-
-Now `i` lies inside the current Z-box.
-
-Let:
-
-$$
-k = i - l.
-$$
-
-Position `k` in the prefix mirrors position `i` inside the box.
-
-There are two subcases:
-
-#### Subcase A: `z[k] < r - i`
-
-Then the whole mirrored match fits strictly inside the current box.
-
-So:
-
-$$
-z[i] = z[k].
-$$
-
-Why is this exact?
-
-Because the Z-box already guarantees that those `z[k]` characters match, and the first mismatch that stopped `z[k]` inside the prefix also transfers to position `i` before we reach `r`.
-
-#### Subcase B: `z[k] >= r - i`
-
-Then the mirrored match reaches the right boundary of the current box.
-
-So we may safely initialize:
-
-$$
-z[i] = r - i,
-$$
-
-but we do **not** know whether the match continues beyond `r`.
-
-That is the only place where fresh comparisons are needed.
-
-So the standard initialization is:
-
-$$
-z[i] = \min(r - i, z[i - l]).
-$$
-
-and then we try to extend further by direct comparison.
-
-### Why The Algorithm Is Linear
-
-The easiest amortized view is:
-
-- every time the `while` loop succeeds, the right endpoint `r` increases
-- `r` never decreases
-- `r` can increase at most `n` times overall
-
-So the total number of successful extension comparisons is `O(n)`.
-
-What about failed comparisons?
-
-There is at most one final failed comparison per position after the inherited seed is exhausted, so those also total `O(n)`.
-
-Therefore the whole algorithm runs in:
-
-$$
-O(n).
-$$
-
-### Why Z And KMP Feel Different
-
-This is worth making explicit.
-
-Z-function answers:
-
-$$
-\text{"how much of the prefix matches starting at each position?"}
-$$
-
-KMP / prefix-function answers:
-
-$$
-\text{"what is the longest border ending at each position?"}
-$$
-
-Both are linear. The difference is the reuse mechanism:
-
-- Z reuses a prefix-match window
-- KMP reuses a border fallback chain
-
-That is why some applications feel far cleaner with one than the other.
-
-## Complexity And Tradeoffs
-
-- build Z array: `O(n)`
-- memory: `O(n)` for the output array
-
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main tradeoff |
-| --- | --- | --- | --- |
-| Z-function | prefix-match viewpoint is natural | `O(n)` | less direct for border-chain automaton thinking |
-| KMP / prefix function | fallback links, borders, automaton states | `O(n)` | less visually direct for "prefix against every shift" |
-| String hashing | substring equality queries or many comparisons | often very practical | probabilistic unless collision safeguards are used |
-| suffix structures | richer substring order/statistics questions | often stronger abstraction | more machinery than needed for simple prefix-match problems |
-
-Rule of thumb:
-
-- if the statement keeps talking about the prefix appearing at other positions, Z is often the cleanest exact answer
-- if the statement keeps talking about borders that survive mismatches, KMP is often the cleaner exact answer
-
-## Variant Chooser
-
-| Variant | Use it when | Main trick | Main pitfall |
-| --- | --- | --- | --- |
-| raw Z array | you need prefix-match lengths directly | maintain `[l, r)` | wrong mirrored index or wrong half-open interval |
-| pattern matching via concatenation | one pattern against one text | build `p + '#' + t` | forgetting a delimiter outside the alphabet |
-| borders from Z | suffix fully covered by prefix | check `i + z[i] = n` | confusing borders with full periods |
-| periods with partial last block | suffix must equal prefix remainder | check `i + z[i] = n` | incorrectly adding `n % i = 0` |
-| periods with full tiling only | exact block repetition | require both `i + z[i] = n` and `n % i = 0` | forgetting the stricter divisibility condition |
-
-## Worked Examples
-
-### Example 1: A Small Z-Box Trace
-
-Take:
-
-```text
-s = aabcaabxaaaz
+```cpp
+if (i <= r) z[i] = min(r - i + 1, z[i - l]);         // WRONG with r = i + z[i] (exclusive)
 ```
 
-We process left to right.
+Test: `abcabca` gives `z[6] = 2` instead of `1`, and the periods `3 7` instead of `3 6 7`. Both conventions work alone (CP-Algorithms once wrote an inclusive `r` with `r - i + 1`); mixing them does not. Fix: pick half-open, as in the template, everywhere.
 
-At `i = 1`:
+**3. Forgetting `p = n`, or reading `z[0]` as `n`.**
 
-- compare prefix with suffix starting at `1`
-- only the first `a` matches
-- so `z[1] = 1`
-- current Z-box becomes `[1, 2)`
-
-At `i = 4`:
-
-```text
-s[4..] = aabxaaaz
-prefix = aabcaabxaaaz
+```cpp
+for (int p = 1; p < n; ++p) if (p + z[p] == n) cout << p << ' ';   // WRONG: n is missing
 ```
 
-The match length is `3`, so:
+Test: `abcdef`. Expected `6`, this prints nothing. With the `z[0] = n` convention of some books, a loop from `p = 0` would print `0`. Fix: print `n` separately, as line 41 does.
 
-$$
-z[4] = 3
-$$
+**4. Asking for full repetition when the statement allows a partial block.**
 
-and now the Z-box becomes:
-
-$$
-[4, 7).
-$$
-
-At `i = 5`, we are inside the box.
-
-Mirrored position:
-
-$$
-k = 5 - 4 = 1.
-$$
-
-Since `z[1] = 1` and `r - i = 2`, we may inherit:
-
-$$
-z[5] = \min(2, 1) = 1.
-$$
-
-No fresh extension is needed.
-
-This is the whole reuse idea in miniature.
-
-One step later, at `i = 9`, we hit the other important branch.
-
-At that moment the active box is:
-
-$$
-[8, 10),
-$$
-
-so `i = 9` is still inside it. The mirrored position is:
-
-$$
-k = 9 - 8 = 1.
-$$
-
-Now:
-
-- `z[1] = 1`
-- `r - i = 1`
-
-so the inherited value touches the boundary exactly. We may seed:
-
-$$
-z[9] = 1,
-$$
-
-but now we must continue matching past `r`.
-
-Indeed:
-
-- `s[1] = a` matches `s[10] = a`
-- then `s[2] = b` does **not** match `s[11] = z`
-
-so the final answer is:
-
-$$
-z[9] = 2.
-$$
-
-This is the branch that most often gets misread in code:
-
-- inherit as much as the box guarantees
-- then keep extending if you exactly hit the right boundary
-
-### Example 2: Pattern Matching By Concatenation
-
-Suppose:
-
-```text
-pattern = aba
-text    = cababac
+```cpp
+if (p + z[p] == n && n % p == 0) cout << p << ' ';   // WRONG for Finding Periods
 ```
 
-Build:
+Test: `abcabca`. Expected `3 6 7`, this prints only `7`. "Period" here allows a partial last block; `n % p == 0` is the test for "the string is a power of a block" ([Periods](#periods-partial-or-full-tiling)).
 
-```text
-aba#cababac
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to the Z-function.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Finding Periods (motivating) | test every `p` with `s[i] == s[i + p]`, `O(n²)` | 7 (listed below) |
+| String Functions | `z` and `pi` from their definitions, `O(n²)` and `O(n³)` | 6 |
+
+<CodeFromFile path="solutions/strings/z-function/findingperiods.gen.cpp" mark="8-12" />
+
+Small inputs are short blocks over `ab` or `abc` repeated with a partial last block, sometimes with one letter changed (long Z-boxes and near-periods), or random words over 1–3 letters.
+Max inputs have $n = 10^6$ in four shapes: `a^n` (every `p` is a period), `(ab)^k` with a partial end, a random block of length 1000 repeated with the last letter changed, and random letters.
+
+<CodeFromFile path="solutions/strings/z-function/findingperiods.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh findingperiods 500` in `solutions/strings/z-function` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/z-function --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose, all three failed on edge case 2 (`aaaaaa`, every shift a long match): the uncapped copy (mistake 1), the mixed inclusive copy (mistake 2, also caught in *String Functions*), and `n % p == 0` (mistake 4).
+
+**When a Z test fails,** print `z` next to the brute-force `z` and find the first differing `i`; then print `(l, r)` before that `i`. A value too large means the cap is wrong; a value too small means the loop did not extend past `r`.
+
+**Edge-case checklist for the Z-function:**
+
+- `n = 1` (`z = [0]`), all letters equal (every box reaches the end), no repetition at all;
+- a period with a partial last block (`abcabca`) and a full repetition (`abcabc`);
+- an `i` whose copy touches `r` exactly (`aabcaabxaaaz` at `i = 9`);
+- a near-period: a repeated block with one letter changed at the end;
+- matching by concatenation: a pattern longer than the text, and the separator.
+
+The generators cover all items except the last, which belongs to the [concatenation variant](#matching-by-concatenation).
+
+## Going Deeper
+
+The core computes `z`, proves it linear, and solves periods. This layer is the reference: pattern matching by concatenation and its
+diagnostic values, borders and both kinds of periods, conversion to the prefix function, matching with one mismatch, and how Z relates to
+KMP, Manacher and suffix structures. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Matching By Concatenation
+
+To find `p` (length `m`) in `t` (length `n`), compute `z` of `s = p + '#' + t`, with `#` in neither string. Position `i` of `t` sits at `m + 1 + i` in `s`, and `p` occurs at `i` exactly when `z[m + 1 + i] = m`.
+
+**Why.** `z` there is the longest common prefix of `s` (which starts with `p#`) and `t[i, n)`; it cannot pass `m`, because the letter after `p` in `s` is `#`, which `t` does not contain. So `z = m` means "all of `p` matches at `i`".
+
+**Example.** `p = aba`, `t = cababac`: `s = aba#cababac`, `z = [0, 0, 1, 0, 0, 3, 0, 3, 0, 1, 0]`. `z = 3` at `s`-positions `5` and `7`, so `p` occurs at `1` and `3` in `t`.
+
+**More than occurrences.** The value `z[m + 1 + i]` itself is `lcp(p, t[i, n))`, the longest prefix of the pattern that starts at `i` (here `0, 3, 0, 3, 0, 1, 0`): useful when a statement asks "how much of `p` matches at each position", or for near-matches ([one mismatch](#matching-with-at-most-one-mismatch)). Cost: `O(n + m)` time and memory.
+
+**Pitfall: no separator, or one from the alphabet.**
+
+```cpp
+vector<int> z = z_function(p + t);                     // WRONG: no separator
 ```
 
-Now compute the Z array of this combined string.
+Test: `p = a`, `t = aa`: `z` of `aaa` is `[0, 2, 1]`; at `t`-position `0` the value is `2`, not `1`, so a test `== m` misses that occurrence. A test `>= m` happens to count occurrences correctly, but the values stop being `lcp(p, t[i, n))`, which the diagnostics and the one-mismatch variant need. Use `#` for letters, or a value like `-1` for `vector<int>`.
 
-At every position inside the text part:
+### Borders From `z`
 
-- if `z[i] >= |pattern|`
-- then the whole pattern matches starting there
+`s[0, b)` is a border exactly when the suffix of length `b` matches the prefix: `z[n - b] = b`, that is `i + z[i] = n` with `i = n - b`. Scanning `i` from `n - 1` down to `1` lists the borders in increasing order.
 
-So Z turns one-pattern exact matching into a single prefix-match array computation.
+**Example.** `abcababcab`: `z[8] = 2` and `z[5] = 5` reach the end, so the borders are `2` and `5` (CSES *Finding Borders*, solved with hashing on the [String Hashing](../hashing/) page and with the border chain on the [KMP](../kmp/) page).
 
-This is one of the cleanest applications in all of string algorithms.
+### Periods: Partial Or Full Tiling
 
-The reason this works is that the delimiter prevents matches from leaking across the pattern/text boundary, so a prefix match of length `|pattern|` inside the text part must be a real occurrence of the pattern.
+- **Partial last block allowed** (CSES *Finding Periods*): `p` is a period ⇔ `p + z[p] = n`, or `p = n`.
+- **Full repetition** ("`s` is `w^k`"): additionally `n % p == 0`. The smallest such `p` is the shortest block that builds `s` exactly; `abcabc` has `3` and `6`, `abcabca` only `7`.
 
-### Example 3: Borders
+Z only states facts about prefix coverage; turning them into the statement's condition is a logic step. Read whether the last block may be partial before adding a divisibility test ([mistake 4](#common-mistakes)).
 
-If:
+### The Prefix Function From `z`
 
-$$
-i + z[i] = n,
-$$
+Every `i` with `z[i] > 0` says that `s[i, i + j + 1)` is a border-candidate of `s[0, i + j + 1)` of length `j + 1`, for `j < z[i]`. Going over `i` from left to right and setting `pi[i + j] = j + 1` for `j` from `z[i] - 1` down, stopping at the first cell that is already set, fills `pi` in `O(n)`:
 
-then the suffix starting at `i` matches the prefix all the way to the end.
-
-So the string has a border of length:
-
-$$
-n - i.
-$$
-
-That gives a very clean Z-based border test:
-
-- a suffix is a border exactly when it is fully covered by the prefix
-
-This is one reason [String Functions](../../../practice/ladders/strings/z-function/stringfunctions/) is such a good bridge problem: it lets you compare the Z-view of borders with the prefix-function view on the same input.
-
-### Example 4: Periods With Partial Last Block
-
-This is the idea used in [Finding Periods](../../../practice/ladders/strings/z-function/findingperiods/).
-
-If we test period length `p`, then the suffix `s[p..n)` must match the prefix `s[0..n-p)`.
-
-That condition is:
-
-$$
-p + z[p] = n.
-$$
-
-This is enough when the last block may be partial.
-
-It is **not** the same as full tiling.
-
-If the problem instead demands full repetition by complete blocks, then we also need:
-
-$$
-n \bmod p = 0.
-$$
-
-This distinction is easy to miss and causes many wrong answers.
-
-## Algorithm And Pseudocode
-
-The repo starter implementation is:
-
-- [z-function.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/z-function.cpp)
-
-### Standard Construction
-
-```text
-z_function(s):
-    n = len(s)
-    z = array of n zeros
-    l = 0
-    r = 0
-
-    for i from 1 to n - 1:
-        if i < r:
-            z[i] = min(r - i, z[i - l])
-
-        while i + z[i] < n and s[z[i]] == s[i + z[i]]:
-            z[i]++
-
-        if i + z[i] > r:
-            l = i
-            r = i + z[i]
-
-    return z
+```cpp
+vector<int> pi(n, 0);
+for (int i = 1; i < n; ++i)
+    for (int j = z[i] - 1; j >= 0 && pi[i + j] == 0; --j) pi[i + j] = j + 1;
 ```
 
-### Pattern Matching Wrapper
+**Why.** The longest border ending at `q` starts at the smallest `i ≤ q` whose match covers `q`; that `i` is processed first, so it writes first. Once `pi[i + j]` is set, the cells to its left were set by the same or an earlier `i` too, so the inner loop can stop: each cell is written once, `O(n)` in total. Example: `abacaba` gives `pi = [0, 0, 1, 0, 1, 2, 3]`, the same as the [prefix function](../kmp/).
+The other direction (`z` from `pi`) also exists in `O(n)`, but in contests it is simpler to run the other algorithm on the string.
 
-```text
-matches(pattern, text):
-    combined = pattern + '#' + text
-    z = z_function(combined)
-    for each position i in text-part of combined:
-        if z[i] >= len(pattern):
-            report a match
+### Matching With At Most One Mismatch
+
+Count the positions where `p` occurs in `t` with at most one wrong letter. Forward, `F[i] = lcp(p, t[i, n))` from `z` of `p + '#' + t`. Backward, `G[i]` = the longest common **suffix** of `p` and `t[0, i + m)`, from `z` of `reverse(p) + '#' + reverse(t)`. Then `p` matches at `i` with at most one mismatch exactly when `F[i] + G[i] ≥ m - 1`.
+
+**Why.** If there is at most one mismatch, the part before it is a common prefix and the part after it a common suffix, together at least `m - 1` letters. Conversely, if `F[i] + G[i] ≥ m - 1`, the matched prefix and the matched suffix cover every letter except at most one.
+
+**Example.** `p = abc`, `t = abdabcxbc`: occurrences with at most one mismatch at `0` (`abd`), `3` (`abc`) and `6` (`xbc`). Cost `O(n + m)`. The same idea with hashing handles `k` mismatches in `O(k log m)` per position (jump over equal stretches with LCP queries).
+
+**Pitfall:** the backward array is indexed by the **end** of the window in the reversed text; map it back carefully (`G[i]` reads position `n - (i + m)` of the reversed `z` part).
+
+### Distinct Substrings In `O(n²)`
+
+As on the [KMP](../kmp/#distinct-substrings-in-on) page: append letters one by one; when `t = wc`, the new substrings are the suffixes of `t` longer than `max(z(reverse(t)))`, so the count grows by `|t| - max z(reverse(t))`. `O(n²)` in total; suffix structures do it faster.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| periods, partial last block allowed | `p + z[p] = n`, plus `p = n` |
+| "`s` is a power of a block" | the same and `n % p == 0` |
+| borders | `i + z[i] = n` gives border `n - i` |
+| one pattern, occurrences or "how much matches at each position" | `z` of `p + '#' + t` |
+| occurrences with at most one mismatch | forward and backward `z`, `F + G ≥ m - 1` |
+| need `pi` but have `z` (or the reverse) | convert in `O(n)`, or run the other algorithm |
+
+For situations where Z is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**The `z[0]` convention.** This page and the template use `z[0] = 0`; Gusfield's book and some sites define `z[0] = n` (the whole string is a common prefix). Formulas that loop over `p ≥ 1` do not care; formulas that print `z` (CSES *String Functions* wants `0`) or that treat `n` as a period do.
+
+**Inclusive `r`.** An older CP-Algorithms version keeps `r` inclusive (`r = i + z[i] - 1`, `if (i <= r) z[i] = min(r - i + 1, z[i - l])`). It is correct as a whole; only the mix with the half-open version is wrong ([mistake 2](#common-mistakes)).
+
+**The end of the string.** The test `i + z[i] < n` must come before `s[i + z[i]]`. With `std::string`, `s[n]` is the null character and the bug can hide; with `vector<int>` it reads past the end (the sanitizer catches it).
+
+**Other alphabets.** Only equality is used, so `z_function` works on `vector<int>` (differences, compressed values) unchanged; make it a template over the container.
+
+**Z on a reversed string** gives, for each position, the longest common **suffix** with the whole string: used for suffix-based matches, like the backward half of the [one-mismatch](#matching-with-at-most-one-mismatch) variant.
+
+## Connections And History
+
+- **Z and KMP.** Both are linear and solve matching, borders and periods. Z reuses a window of known prefix matches (`[l, r)`); [KMP](../kmp/) reuses a chain of borders. Statements phrased as "the prefix appears at position `i`" read naturally with Z; statements about fall-back states, automata or "how much is matched so far" read naturally with `pi`. Each array can be computed from the other in `O(n)`.
+- **Hashing** can also compute `lcp(s, s[i, n))` by binary search in `O(log n)` per position ([String Hashing](../hashing/)); Z gives all of them exactly in `O(n)`, while hashing compares any two substrings.
+- **Manacher** ([Palindromes](../palindromes/)) uses the same "rightmost box, mirror inside it, extend beyond `r`" scheme for palindromic radii; the proof of linearity is the same.
+- **Suffix arrays and LCP** ([Suffix Array And LCP](../suffix-array-lcp/)) answer the LCP of **any** two suffixes; Z is the special case where one of them is the whole string.
+- **History.** The values appear in M. G. Main and R. J. Lorentz, *An O(n log n) algorithm for finding all repetitions in a string* (J. Algorithms, 1984), as the "longest prefix" step of their repetition finder; D. Gusfield's textbook *Algorithms on Strings, Trees and Sequences* (1997) named them `Z` values and presented the linear "Z algorithm" as the fundamental preprocessing for exact matching. Competitive programmers call it the Z-function (e-maxx / CP-Algorithms).
+
+## Check Yourself
+
+1. Compute `z` of `abacaba`. Which `i` satisfy `i + z[i] = n`, and what do they give?
+
+<Hint title="Answer">
+`z = [0, 0, 1, 0, 3, 0, 1]`. `i = 4` (`4 + 3 = 7`) and `i = 6` (`6 + 1 = 7`): the borders `aba` and `a`, and the periods `4` and `6` (plus `7`).
+</Hint>
+
+2. At some `i`, the box is `[3, 9)` and `z[i - 3] = 2`. What can you say about `z[i]` for `i = 5`, and for `i = 8`?
+
+<Hint title="Answer">
+`i = 5`: `r - i = 4 > 2`, so `z[5] = 2` exactly (the copy ends inside the box). `i = 8`: `r - i = 1 ≤ 2`, so `z[8] ≥ 1` and the loop must compare from `s[9]` on ([copy lemma](#the-copy-lemma)).
+</Hint>
+
+3. The template updates the box only when `i + z[i] > r`. Is the result still correct if it updates the box at every `i` (`l = i, r = i + z[i]`)? Is it still linear?
+
+<Hint title="Answer">
+Still correct: `[i, i + z[i])` is a valid Z-box, and the copy lemma holds for any valid box. But `r` can move left, so the proof of the `2n` bound (every success moves `r` right) no longer applies: positions already matched can be compared again. Keep the rightmost box.
+</Hint>
+
+4. (Going Deeper) Find the bug, and give a tiny test.
+
+```cpp
+vector<int> z = z_function(p + t);
+for (int i = 0; i + m <= n; ++i) if (z[m + i] == m) ++count;
 ```
 
-### Border / Period Checks
+<Hint title="Answer">
+No separator, so the match from `t[i]` can run on past the end of the copy of `p` and `z[m + i]` can exceed `m`. Test `p = a`, `t = aa`: `z(aaa) = [0, 2, 1]`, so `z[1] = 2 ≠ 1` and the occurrence at `0` is missed (count `1`, expected `2`). Use `p + '#' + t` and `z[m + 1 + i] == m` ([matching by concatenation](#matching-by-concatenation)). Writing `>= m` would count correctly here, but the values would no longer be `lcp(p, t[i, n))`.
+</Hint>
 
-```text
-for i from 1 to n - 1:
-    if i + z[i] == n:
-        suffix starting at i is fully covered by prefix
+5. **Which statement fits this technique?** For each, say "Z-function", or name the better tool.
+
+   - (a) For each `i`, the length of the longest common prefix of `s` and `s[i, n)`.
+   - (b) Print all periods of `s`, the last block may be partial.
+   - (c) Count the strings of length `L` that do not contain `p`.
+   - (d) For $10^5$ pairs `(i, j)`, the longest common prefix of `s[i, n)` and `s[j, n)`.
+   - (e) The longest palindromic substring.
+   - (f) For each position of `t`, how long a prefix of `p` starts there.
+
+<Hint title="Answer">
+(a) Z, by definition. (b) Z: `p + z[p] = n`. (c) a trap: a DP over the KMP prefix automaton. (d) a trap: arbitrary pairs, a suffix array with LCP (or hashing + binary search). (e) a trap: Manacher (or hashing). (f) Z of `p + '#' + t`.
+</Hint>
+
+6. Why must the template's `while` test `i + z[i] < n` before `s[i + z[i]]`, and what happens on `vector<int>` if the order is swapped?
+
+<Hint title="Answer">
+Because `i + z[i]` reaches `n` whenever the match runs to the end; then `s[n]` is outside the data. `std::string` hides it (`s[n]` is `'\0'`), a `vector<int>` reads past the end: undefined behaviour, caught by the sanitizer ([Special Cases](#special-cases-and-optimisations)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Periods', url: 'https://cses.fi/problemset/task/1733', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'String Functions', url: 'https://cses.fi/problemset/task/2107', note: 'z and pi of one string: the template plus the KMP page; kit in the repo' },
+		{ judge: 'CSES', name: 'String Matching', url: 'https://cses.fi/problemset/task/1753', note: 'matching by concatenation (solved with the matcher on the KMP page)' },
+		{ judge: 'VNOJ', name: 'SUBSTR - Xâu con', url: 'https://oj.vnoi.info/problem/substr', note: '|A|, |B| ≤ 10^6: print on one line every 1-based position where B occurs in A (the VNOI Wiki Z article submits its matching code here); z of p + # + t' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Borders', url: 'https://cses.fi/problemset/task/1732', note: 'borders from i + z[i] = n' },
+		{ judge: 'Codeforces', name: '126B - Password', url: 'https://codeforces.com/problemset/problem/126/B', rating: 1700, note: 'borders + the largest z[i] that does not reach the end' },
+		{ judge: 'Codeforces', name: '1968G1 - Division + LCP (easy version)', url: 'https://codeforces.com/problemset/problem/1968/G1', rating: 1900, note: 'z gives lcp(s, s[i, n)); binary search the answer, count greedy pieces' },
+		{ judge: 'Codeforces', name: '432D - Prefixes and Suffixes', url: 'https://codeforces.com/problemset/problem/432/D', rating: 2000, note: 'borders from z, occurrence counts by a suffix sum over z values' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '535D - Tavas and Malekas', url: 'https://codeforces.com/problemset/problem/535/D', rating: 1900, note: 'z of p: two placements are compatible iff the shift is a period' },
+		{ judge: 'Codeforces', name: '1200E - Compress Words', url: 'https://codeforces.com/problemset/problem/1200/E', rating: 2000, note: 'longest suffix of the answer = prefix of the next word, by concatenation' },
+		{ judge: 'Codeforces', name: '1968G2 - Division + LCP (hard version)', url: 'https://codeforces.com/problemset/problem/1968/G2', rating: 2200, note: 'z + harmonic-sum bound over the number of pieces' },
+	]}
+/>
+
+For *Division + LCP (easy)*:
+
+<Hint n={1}>
+For a fixed length `L` of the common prefix, greedily cut the string into pieces that start with `s[0, L)`: a piece can start at `i` when `z[i] ≥ L`.
+</Hint>
+
+<Hint n={2}>
+The number of pieces you get is non-increasing in `L`, so binary search the largest `L` that still gives at least `k` pieces: `O(n log n)`.
+</Hint>
+
+For *Tavas and Malekas*:
+
+<Hint n={1}>
+Two placements of `p` at `x < y` with `y - x < m` overlap; they agree exactly when `y - x` is a period of `p`, i.e. `(y - x) + z[y - x] = m`.
+</Hint>
+
+<Hint n={2}>
+Checking consecutive placements is enough; then count the free positions `f` and print $26^f \bmod (10^9 + 7)$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Z-function: contest checklist">
+
+**Key takeaways:**
+
+- `z[i]` = longest common prefix of `s` and `s[i, n)`; `z[0] = 0` here.
+- The Z-box `[l, r)` copies the prefix: start at `min(r - i, z[i - l])`, compare only past `r`.
+- At most `2n` comparisons: each success moves `r` right, each `i` fails at most once.
+- `p + z[p] = n` ⇔ `p` is a period ⇔ `n - p` is a border; `p + '#' + t` turns matching into `z = m`.
+
+**Recognition cues:** "the prefix appears at position `i`", "suffix equals prefix", "all periods", "how much of `p` matches at each position".
+
+**Core to know by heart:**
+
+```cpp
+int l = 0, r = 0;
+for (int i = 1; i < n; ++i) {
+    if (i < r) z[i] = min(r - i, z[i - l]);
+    while (i + z[i] < n && s[z[i]] == s[i + z[i]]) ++z[i];
+    if (i + z[i] > r) l = i, r = i + z[i];
+}
 ```
 
-That single test powers several periodicity and border problems.
+**Before submitting:**
 
-## Implementation Notes
+- the cap `r - i` and one convention for `r` ([mistakes 1–2](#common-mistakes));
+- `p = n` printed, `z[0]` convention as the statement wants ([mistake 3](#common-mistakes));
+- partial or full tiling read from the statement ([mistake 4](#common-mistakes)); separator in concatenations ([pitfall](#matching-by-concatenation));
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-### 1. Keep `[l, r)` Half-Open
+**Limits ↔ complexity:** $n \le 10^6$ → `O(n)` with 5 MB; the naive `O(n²)` fails on `aaaa…`.
 
-Use:
+</Aside>
 
-- `l` inclusive
-- `r` exclusive
+<TeacherNote>
+**45-minute lesson.**
 
-Then:
+1. (5 min) Finding Periods: by hand on `abcabca`; ask how to test one `p` fast.
+2. (10 min) Define `z`; students compute it naively for `aabcaabxaaaz` and count comparisons.
+3. (10 min) The overview on the board: box `[4, 7)`, mirror of `5` is `1`. Ask "do we need to compare?" Then `i = 9`: "and now?"
+4. (10 min) Code the template together; run the visualizer on the worked example.
+5. (10 min) The `2n` proof: draw `r` as a frontier that only moves right.
 
-- box length is `r - l`
-- mirrored reuse is `min(r - i, z[i - l])`
+**Homework:** Finding Periods, String Functions, VNOJ SUBSTR.
 
-This convention makes the code and proof much cleaner.
+**90-minute lesson.** The 45 minutes above, then:
 
-### 2. `z[0]` Is Usually `0` By Convention
+6. (10 min) The counterexample `aaab`: why the cap is needed.
+7. (15 min) Matching by concatenation (`aba#cababac`) and the diagnostic values; borders from `i + z[i] = n`.
+8. (15 min) Periods partial versus full; then pi from z on `abacaba`.
+9. (5 min) Inject mistake 2 into the solution and run the stress test live.
 
-Some mathematical texts define `z[0] = n`.
+**Homework:** Finding Borders, Password, Division + LCP (easy); strong students Tavas and Malekas.
 
-In contest code, `z[0] = 0` is more common.
+**Board example:** `aabcaabxaaaz` with the boxes `[1, 2)`, `[4, 7)`, `[8, 10)`, `[9, 11)` drawn as brackets.
 
-Be explicit about the convention when comparing with other references.
+**Questions to ask:** "Inside the box, when is the copied value exact, and when only a lower bound?" "Why can't `r` move right more than `n` times?"
 
-### 3. The Mirrored Index Is `i - l`
+**Typical mistakes:** Common Mistakes 1–2 (mistake 2 when students mix code from two sources), mistake 3 on Finding Periods, mistake 4 when they confuse "period" with "power of a string", and the missing separator in concatenations.
+</TeacherNote>
 
-One of the most common bugs is to write the reuse line incorrectly.
+## References And Next Steps
 
-Inside the current Z-box:
+**References (cross-checked):**
 
-$$
-k = i - l
-$$
+- [CP-Algorithms: Z-function and its calculation](https://cp-algorithms.com/string/z-function.html): the same algorithm and proof, matching, distinct substrings, string compression.
+- [VNOI Wiki: Thuật toán Z](https://wiki.vnoi.info/algo/string/z-algo) (in Vietnamese): the Z-box, matching on VNOJ SUBSTR, counting distinct substrings.
+- D. Gusfield, *Algorithms on Strings, Trees and Sequences*, Cambridge University Press, 1997, Chapter 1: Z values and the Z algorithm.
+- Course notes: [UNSW COMP4128 string lecture notes](https://www.cse.unsw.edu.au/~cs4128/18s1/lectures/11-strings.pdf), [USACO Guide: String Searching](https://usaco.guide/adv/string-search?lang=cpp), [OI Wiki: Z Function](https://en.oi-wiki.org/string/z-func/).
+- [CSES Problem Set](https://cses.fi/problemset/), string algorithms section.
 
-is the mirrored prefix position.
+**Repo anchors:**
 
-So the seeded value is:
+- Template: [z-function.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/z-function.cpp) and its test `z-function.test.cpp`
+- [Finding Periods note](../../../practice/ladders/strings/z-function/findingperiods/), [String Functions note](../../../practice/ladders/strings/z-function/stringfunctions/), [Z-Function ladder](../../../practice/ladders/strings/z-function/)
+- [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-$$
-\min(r - i, z[i - l]).
-$$
-
-### 4. The Delimiter In Concatenation Must Be Safe
-
-For `pattern + '#' + text`, the delimiter must not occur in either string.
-
-Otherwise a false match can cross the boundary and corrupt the interpretation.
-
-### 5. Border Versus Period Is A Logic Choice, Not A Z Choice
-
-Z only tells you prefix coverage facts.
-
-You still have to translate those facts into the exact problem condition:
-
-- border?
-- full tiling period?
-- period with partial last block?
-- occurrence count?
-
-Do not smuggle in an extra divisibility condition unless the statement actually asks for it.
-
-### 6. Concatenation Answers Matching, Not Just Existence
-
-For `pattern + '#' + text`, the Z array does more than say whether a match exists:
-
-- every position with `z[i] >= |pattern|` is an occurrence
-- the exact Z value also tells how much of the pattern matches there before a mismatch
-
-That makes Z especially nice for "diagnostic" string problems where near-matches or repeated prefix structure matter.
-
-### 7. Z Is Often The Cleanest Way To Think About Prefix Occurrences
-
-If the problem language is:
-
-- "prefix appears here"
-- "suffix matches prefix"
-- "what is the longest prefix match at this shift?"
-
-then Z is usually more natural than forcing a KMP explanation onto it.
-
-### 8. KMP And Z Are Neighbors, Not Replacements
-
-Many tasks can be solved by either.
-
-Pick the one whose invariant matches the statement language:
-
-- prefix-match window -> Z
-- border fallback chain -> KMP
-
-This is a judgment skill worth building deliberately.
-
-## Practice Archetypes
-
-The most common Z-function patterns are:
-
-- **exact one-pattern matching** via concatenation
-- **prefix diagnostics**: how strongly does the prefix appear at every shift?
-- **borders** from suffixes fully covered by the prefix
-- **period detection** with or without full tiling
-- **string-structure debugging** alongside KMP / prefix function
-
-The strongest contest smell is:
-
-- "the prefix of this string matters at many other positions"
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [UNSW COMP4128 string lecture notes](https://www.cse.unsw.edu.au/~cs4128/18s1/lectures/11-strings.pdf)
-- [USACO Guide: String Searching](https://usaco.guide/adv/string-search?lang=cpp)
-
-Reference:
-
-- [CP-Algorithms: Z-Function](https://cp-algorithms.com/string/z-function.html)
-- [OI Wiki: Z Function](https://en.oi-wiki.org/string/z-func/)
-
-Practice:
-
-- [CSES Problem Set](https://cses.fi/problemset/)
-
-Repo anchors:
-
-- practice ladder: [Z-Function ladder](../../../practice/ladders/strings/z-function/)
-- practice note: [String Functions](../../../practice/ladders/strings/z-function/stringfunctions/)
-- practice note: [Finding Periods](../../../practice/ladders/strings/z-function/findingperiods/)
-- starter template: [z-function.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/z-function.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
-
-## Related Topics
-
-- [KMP](../kmp/)
-- [String Hashing](../hashing/)
-- [Aho-Corasick](../aho-corasick/)
-- [Suffix Array And LCP](../suffix-array-lcp/)
+**What to learn next:** [String Hashing](../hashing/) (compare any two substrings), [Palindromes / Manacher](../palindromes/) (the same box idea for mirrors), then [Suffix Array And LCP](../suffix-array-lcp/).

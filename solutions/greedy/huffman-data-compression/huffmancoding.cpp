@@ -2,82 +2,54 @@
 // Judge: Repo benchmark
 // Source URL: https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/Huffman.html
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/huffman-data-compression/huffmancoding/
+// Input: n (1 <= n <= 2e5), then n frequencies 1 <= f_i <= 1e9 (symbol i = position i, 0-based in code).
+// Output: the minimum weighted code length sum f_i * len_i, then one codeword per symbol; the empty
+// codeword of a single symbol is printed as "-". Any optimal prefix code is accepted (see the checker).
 
-#include <algorithm>
-#include <functional>
 #include <iostream>
 #include <queue>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 using namespace std;
 
 struct HuffmanResult {
-    long long weighted_cost = 0;
+    long long cost = 0;
     vector<string> codes;
 };
 
-struct HuffmanNode {
-    long long freq = 0;
-    int min_symbol = -1;
-    int left = -1;
-    int right = -1;
-    bool leaf = false;
-    int symbol = -1;
-};
-
-HuffmanResult build_huffman_codes(const vector<long long>& freq) {
-    int n = (int)freq.size();
-    HuffmanResult result;
-    result.codes.assign(n, "");
-    if (n == 0) {
-        return result;
+HuffmanResult build_huffman_codes(const vector<long long>& w) {
+    int n = (int)w.size();
+    HuffmanResult res;
+    res.codes.assign(n, "");
+    if (n <= 1) return res;
+    // nodes 0..n-1 are the leaves (symbols), n..2n-2 the merges; the root is 2n-2
+    vector<int> left(2 * n - 1, -1), right(2 * n - 1, -1);
+    using Item = tuple<long long, int, int>;  // (weight, smallest symbol in the subtree, node)
+    priority_queue<Item, vector<Item>, greater<Item>> pq;
+    for (int i = 0; i < n; i++) pq.push({w[i], i, i});
+    for (int u = n; u < 2 * n - 1; u++) {
+        auto [wa, sa, a] = pq.top(); pq.pop();
+        auto [wb, sb, b] = pq.top(); pq.pop();
+        left[u] = a;
+        right[u] = b;
+        res.cost += wa + wb;
+        pq.push({wa + wb, min(sa, sb), u});
     }
-    if (n == 1) {
-        result.codes[0] = "-";
-        return result;
-    }
-
-    vector<HuffmanNode> nodes;
-    nodes.reserve(2 * n);
-    using HeapItem = pair<pair<long long, int>, int>;
-    priority_queue<HeapItem, vector<HeapItem>, greater<HeapItem>> pq;
-
-    for (int i = 0; i < n; i++) {
-        nodes.push_back(HuffmanNode{freq[i], i, -1, -1, true, i});
-        pq.push({{freq[i], i}, i});
-    }
-
-    while ((int)pq.size() > 1) {
-        auto [key_a, a] = pq.top();
-        pq.pop();
-        auto [key_b, b] = pq.top();
-        pq.pop();
-
-        long long merged = nodes[a].freq + nodes[b].freq;
-        int min_symbol = min(nodes[a].min_symbol, nodes[b].min_symbol);
-        nodes.push_back(HuffmanNode{merged, min_symbol, a, b, false, -1});
-        int parent = (int)nodes.size() - 1;
-        pq.push({{merged, min_symbol}, parent});
-        result.weighted_cost += merged;
-    }
-
-    int root = pq.top().second;
-    string path;
-    function<void(int)> dfs = [&](int u) {
-        if (nodes[u].leaf) {
-            result.codes[nodes[u].symbol] = path;
-            return;
+    vector<pair<int, string>> st = {{2 * n - 2, ""}};  // iterative DFS: left = '0', right = '1'
+    while (!st.empty()) {
+        auto [u, code] = st.back();
+        st.pop_back();
+        if (u < n) {
+            res.codes[u] = code;
+            continue;
         }
-        path.push_back('0');
-        dfs(nodes[u].left);
-        path.back() = '1';
-        dfs(nodes[u].right);
-        path.pop_back();
-    };
-    dfs(root);
-    return result;
+        st.push_back({right[u], code + '1'});
+        st.push_back({left[u], code + '0'});
+    }
+    return res;
 }
 
 int main() {
@@ -87,14 +59,10 @@ int main() {
     int n;
     cin >> n;
     vector<long long> freq(n);
-    for (int i = 0; i < n; i++) {
-        cin >> freq[i];
-    }
+    for (long long& f : freq) cin >> f;
 
-    HuffmanResult result = build_huffman_codes(freq);
-    cout << result.weighted_cost << '\n';
-    for (const string& code : result.codes) {
-        cout << code << '\n';
-    }
+    HuffmanResult r = build_huffman_codes(freq);
+    cout << r.cost << '\n';
+    for (const string& code : r.codes) cout << (code.empty() ? "-" : code) << '\n';
     return 0;
 }

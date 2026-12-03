@@ -219,7 +219,7 @@ int main() {
     RangeMax rmq;
     rmq.build(peak_values);
 
-    cout << fixed << setprecision(10);
+    cout << fixed << setprecision(2);  // the statement asks for at least 2 decimals, error <= 1e-2
     for (const Query& query : queries) {
         long double best = -1e100L;
 

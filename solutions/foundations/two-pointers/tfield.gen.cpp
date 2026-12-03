@@ -1,27 +1,28 @@
 // Test generator for TFIELD (VOI 2015, Ruộng bậc thang): m nested convex polygons, each the outer
 // boundary of one terrace with a colour; recolour at most k terraces, maximise one colour's area.
-// Assumed limits (from the repo note): m, n_i <= 1000, |coordinates| <= 1e9, colours in 1..m.
+// Limits (official statement): 1 <= k <= m, m, n_i <= 1000, |coordinates| <= 1e9, colours in 1..m,
+// vertices counter-clockwise. The generator also emits clockwise orders (the solution takes |area|).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints "m k", then per polygon "n c" and
 // n lines "x y".
 //   small  m <= 8 nested rectangles [-x1, x2] x [-y1, y2] (every extent grows by 1..3), some with
 //          the top-right corner cut (odd doubled area, answer ends in .5), sometimes a unit
 //          triangle inside; random vertex order (clockwise or not, any start), shuffled polygon
-//          order, at most 3 colours, k in 0..m
+//          order, at most 3 colours, k in 1..m
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    m = 1000; shape by seed % 3: 0 polygons with 1000 vertices each on circles of radius
 //          1e6 .. 1e9, random colours and k; 1 rectangles up to 1e9 with cut corners, two
-//          alternating colours, k = 500; 2 one colour with a few others, k = 0
+//          alternating colours, k = 500; 2 one colour with a few others, k = 1
 // Edge cases:
-//   1. m = 1, k = 0, the unit triangle: answer 0.5
+//   1. m = 1, k = 1, the unit triangle: answer 0.5
 //   2. m = 1, k = 1, one square
-//   3. k = 0, every colour different: the answer is the largest single ring
+//   3. k = 1, every colour different: the answer is the largest pair of adjacent rings
 //   4. k = m: everything can be recoloured, the answer is the outer polygon
-//   5. k = 0, one colour everywhere: the answer is the outer polygon
+//   5. k = 1, one colour everywhere: the answer is the outer polygon
 //   6. coordinates at +-1e9: doubled areas near 8e18 (64-bit sums sit at the edge)
 //   7. largest polygon listed first, clockwise vertices, shuffled order
-//   8. a huge ring of another colour between two rings of colour 1, k = 0
+//   8. a huge ring of another colour between rings of colours 3 and 1, k = 1
 //   9. colour id m in use (colours 5 5 1 5 5, m = 5), k = 1
-//  10. alternating colours with cut corners (odd areas), k = 0
+//  10. alternating colours with cut corners (odd areas), k = 1
 //  11. colours 1 1 2 2 2 1 1, k = 2: the best window may recolour either colour
 #include <algorithm>
 #include <cmath>
@@ -90,12 +91,12 @@ bool edge(int c) {
     const long long B = 1000000000;
     Field f;
     switch (c) {
-        case 1: f = {0, {unitTriangle()}, {1}}; break;
+        case 1: f = {1, {unitTriangle()}, {1}}; break;
         case 2: f = {1, {square(1)}, {1}}; break;
-        case 3: f = {0, {square(1), square(2), square(4), square(5)}, {1, 2, 3, 4}}; break;
+        case 3: f = {1, {square(1), square(2), square(4), square(5)}, {1, 2, 3, 4}}; break;
         case 4: f = {4, {unitTriangle(), square(2), square(3), rect(4, 5, 4, 5, true)}, {2, 1, 3, 2}}; break;
-        case 5: f = {0, {square(1), square(2), square(3), square(4)}, {3, 3, 3, 3}}; break;
-        case 6: f = {0, {square(B - 2), square(B - 1), square(B)}, {1, 1, 1}}; break;
+        case 5: f = {1, {square(1), square(2), square(3), square(4)}, {3, 3, 3, 3}}; break;
+        case 6: f = {1, {square(B - 2), square(B - 1), square(B)}, {1, 1, 1}}; break;
         case 7: {
             f = {1, {square(1), rect(2, 3, 2, 3, true), square(4), square(6)}, {1, 2, 1, 1}};
             Field g = f;
@@ -105,10 +106,10 @@ bool edge(int c) {
             print(g, false, false);
             return true;
         }
-        case 8: f = {0, {square(3), square(100), square(101)}, {1, 2, 1}}; break;
+        case 8: f = {1, {square(1), square(3), square(100), square(101)}, {3, 1, 2, 1}}; break;
         case 9: f = {1, {square(1), square(2), square(3), square(5), square(6)}, {5, 5, 1, 5, 5}}; break;
         case 10:
-            f = {0, {rect(1, 2, 1, 2, true), rect(2, 3, 2, 3, true), rect(4, 4, 3, 5, true), rect(5, 6, 4, 6, true), rect(6, 8, 5, 7, true), rect(9, 9, 9, 9, true)},
+            f = {1, {rect(1, 2, 1, 2, true), rect(2, 3, 2, 3, true), rect(4, 4, 3, 5, true), rect(5, 6, 4, 6, true), rect(6, 8, 5, 7, true), rect(9, 9, 9, 9, true)},
                  {1, 2, 1, 2, 1, 2}};
             break;
         case 11: f = {2, {square(1), square(2), square(3), square(4), square(5), square(6), square(7)}, {1, 1, 2, 2, 2, 1, 1}}; break;
@@ -140,7 +141,7 @@ int main(int argc, char **argv) {
                 f.polys.push_back(p);
                 f.colours.push_back(rnd(1, 20));
             }
-            f.k = rnd(0, M);
+            f.k = rnd(1, M);
         } else if (shape == 1) {
             f = rectangles(M, 999999, false, 50);
             for (int i = 0; i < M; ++i) f.colours.push_back(1 + i % 2);
@@ -148,7 +149,7 @@ int main(int argc, char **argv) {
         } else {
             f = rectangles(M, 999999, true, 30);
             for (int i = 0; i < M; ++i) f.colours.push_back(rnd(1, 100) <= 3 ? rnd(2, M) : 1);
-            f.k = 0;
+            f.k = 1;
         }
         print(f, true, true);
         return 0;
@@ -157,7 +158,7 @@ int main(int argc, char **argv) {
     f = rectangles(m, 3, rnd(0, 3) == 0, 40);
     int colours = min<long long>(m, rnd(1, 3));
     for (int i = 0; i < m; ++i) f.colours.push_back(rnd(1, colours));
-    f.k = rnd(0, m);
+    f.k = rnd(1, m);
     print(f, true, true);
     return 0;
 }

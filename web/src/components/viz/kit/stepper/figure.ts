@@ -4,10 +4,14 @@ import { clampIndex } from './code';
 
 export const MARK_ORDER: Mark[] = ['active', 'visited', 'done', 'candidate', 'bad', 'range', 'muted'];
 
-/** Step `at` (negative counts from the end: -1 = last). */
-export function pickStep<T>(steps: T[], at: number): T | undefined {
+/** Which step a static figure shows: a 0-based index, negative from the end (-1 = last), or 'last'. */
+export type StepAt = number | 'last';
+
+/** Step `at` (negative counts from the end: -1 = last; 'last' = -1). Out-of-range indices are clamped. */
+export function pickStep<T>(steps: T[], at: StepAt): T | undefined {
 	if (steps.length === 0) return undefined;
-	return steps[clampIndex(at < 0 ? steps.length + at : at, steps.length)];
+	const k = at === 'last' ? -1 : at;
+	return steps[clampIndex(k < 0 ? steps.length + k : k, steps.length)];
 }
 
 /** The step's message in `lang`, with {vars} filled in; the key itself when no table is given. */

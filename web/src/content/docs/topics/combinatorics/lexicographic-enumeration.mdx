@@ -1,569 +1,642 @@
 ---
 title: "Lexicographic Enumeration"
-description: "Lexicographic enumeration is the topic where you stop generating objects one by one and start skipping whole ordered blocks."
+description: "Find the k-th object in lexicographic order, or the rank of a given object, without listing the objects before it: every prefix is one contiguous block of the order, so count the block and skip it. The k-th permutation by the factorial number system (k up to 1e18), ranking, combinations, multisets, constrained objects with DP counts, capped counts and next_permutation."
 level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
   - topics/combinatorics/counting-basics
+related:
+  - topics/combinatorics/inclusion-exclusion
+  - topics/dp/digit-dp
+  - topics/dp/bitmask-dp
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/foundations/recursion-backtracking
+  - topics/foundations/patterns/binary-search
+  - topics/strings/suffix-array-lcp
+templates:
+  - templates/combinatorics/permutation-rank.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType math). Nothing removed: the three canonical questions (k-th object, count under a prefix, rank / unrank without enumeration), count(P) as the central function, the three shifts (blocks, rank and unrank as inverse problems, capped counts), the five invariants (prefix blocks are contiguous with the proof, greedy unranking, ranking in reverse, factorial blocks, DP counts for constrained objects), the variant chooser (closed form incl. multiset multiplicities, prefix-DP with its smells, local next_permutation and VOITSORT with 10!, rank / unrank instead of generation, cap counts), the four worked examples (k-th permutation with the n = 4, k = 15 trace giving 3 2 1 4, binary strings without consecutive ones, ranking a combination, VOITSORT), the three pseudocode blocks, the seven implementation notes (rank convention and the order the statement uses, full completions, capping, iteration order, next_permutation as a local tool, DP state design, blocks matching the order model), the practice archetypes and smells (merged into Use when), the Wiley excerpt, HMC, Kerl and Wikipedia references and the related topics. Correctness: no false claim found; made exact what was vague: 0-based ranks in the template with the judge's k passed as k - 1, 21! > 2^63 - 1, only the last m positions move where m! > r (m <= 20 for r < 1e18), O(n + m^2). Template: new templates/combinatorics/permutation-rank.cpp (fact_capped, kth_permutation, permutation_rank) with .test.cpp. Added: route line, objectives, start check, key terms, motivating problem CSES Permutation Order (task 3397, statement, limits and sample read on CSES), overview figure (the 6 permutations of 1..3 in blocks), 4 unrank step figures + 1 rank figure + two calculation tables from viz/lexicographic-enumeration (array-pointers engine, numbers asserted in perm.test.ts), interactive visualizer, the factorial number system with its uniqueness proof, a counterexample (the d-th value among all values instead of the free ones), combination ranking and the combinatorial number system with a traced example, multiset permutations, the constrained k-th string traced (n = 4, k = 6 gives 1000), next_permutation's algorithm and amortised cost, O(n log n) ranking with a Fenwick tree, the k-th distinct substring as a pointer, history. Figure plan: overview yes, step figures 5, visualizer yes. Kit: permutationorder (brute: next_permutation walk, n <= 8; 6 edge cases; injected k instead of k - 1 caught by edge 1, injected r -= block caught by edge 1); template test (injected removal of the saturation caught by UBSan at 20! * 21). VNOJ: VOITSORT kept (VN SPOJ link as in its ladder note; not in data/vnoj-index.json, so no VNOJ link). Index convention pass 2026-12-02: ranks are 0-based in the template and 1-based in CSES, positions of p are 0-based, values are 1..n; stated in Assumes, the Template bullet and the worked example. Open questions: none."
 ---
 
-Lexicographic enumeration is the topic where you stop generating objects one by one and start skipping whole ordered blocks.
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import PermViz from '~/components/viz/lexicographic-enumeration/PermViz.svelte';
+import { permDemo, RANK_EXAMPLE } from '~/components/viz/lexicographic-enumeration/perm';
+import { overview, stepIndex, unrankRows, rankRows, scaleNumbers } from '~/components/viz/lexicographic-enumeration/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The canonical questions are:
+export const ov = overview('en');
+export const ix = stepIndex();
+export const ur = unrankRows();
+export const rr = rankRows();
+export const sc = scaleNumbers();
 
-- what is the `k`-th object in lexicographic order?
-- how many valid objects start with this prefix?
-- can I rank or unrank objects without enumerating all of them?
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-This topic sits at the intersection of:
-
-- combinatorial counting
-- greedy reconstruction
-- and sometimes DP over prefixes
-
-The essential move is always the same:
-
-- process candidate next choices in lexicographic order
-- count how many full objects lie under each choice
-- skip entire blocks until the target falls inside one of them
+"What is the $k$-th object in lexicographic order?" and "at which position is this object?" are asked about orders far too long to list:
+there are $20! \approx 2.4 \cdot 10^{18}$ permutations of 20 items. **Lexicographic enumeration** answers both without listing: all
+objects that share a prefix sit next to each other in the order, so if you can **count** the objects under a prefix you can **skip** that
+whole block in one step.
 
 ## At A Glance
 
-- **Use when:** lexicographic order matters, but brute-force generation is too large
-- **Core worldview:** a fixed prefix defines one lexicographic block; if you can count that block, you can skip it
-- **Main tools:** block sizes, ranking/unranking, factorial-number-system logic, DP counts under prefixes, cap-at-`k` arithmetic
-- **Typical complexity:** often output length times branching factor, plus the cost of one prefix-count query
-- **Main trap:** confusing "next lexicographic object" generation with direct ranking/unranking
+- **Use when:** the statement asks for the $k$-th object, the rank (index) of a given object, or the lexicographically smallest / largest valid object, in an order far too long to generate, while the number of valid completions of a prefix can be counted (a factorial, a binomial, a multinomial, or a DP over the suffix). Typical shapes: the $k$-th permutation or combination, the rank of a string among its rearrangements, the $k$-th valid string under local constraints, a short window of the order with a large frozen prefix.
+- **Do not use when:**
+  - the order is short (a few million objects): `next_permutation` or [backtracking](../../foundations/recursion-backtracking/) in order is simpler;
+  - the question is about the **values** of a sorted array, not about objects built symbol by symbol: [binary search](../../foundations/patterns/binary-search/) or an [order-statistics set](../../data-structures/pbds-order-statistics/);
+  - the order is not lexicographic (by sum, by number of inversions): blocks under a prefix are then not contiguous, so first check which order the statement uses;
+  - you need the $k$-th distinct substring of a string: the blocks are counted on a [suffix array](../../strings/suffix-array-lcp/) or suffix automaton (Levels 3–4).
+- **Key idea:** for a prefix $P$ let $\mathrm{count}(P)$ be the number of valid full objects that start with $P$. Try the next symbols in increasing order; while $k$ is past the block of a symbol, subtract the block size; otherwise fix that symbol and continue inside its block. For permutations the blocks have size $(n - 1 - i)!$ and the digits form the factorial number system.
+- **Complexity:** the $k$-th permutation in `O(n + m^2)` time and `O(n)` memory, where only the last $m \le 20$ positions move for $k \le 10^{18}$; ranking `O(n^2)` (or `O(n log n)` with a Fenwick tree); in general (length) × (alphabet) × (cost of one count) ([numbers](#how-far-it-scales)).
+- **Template:** [permutation-rank.cpp](#the-template): `kth_permutation(n, r)` and `permutation_rank(p)`; ranks are **0-based** (rank 0 is `1 2 … n`), so a judge's 1-based $k$ is passed as `k - 1`; `p` is a 0-based `vector` holding the values `1..n`.
+- **Main trap:** mixing 0-based and 1-based ranks, computing $21!$ or more in 64 bits, and picking the $d$-th value among **all** values instead of the values still free ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. explain why the objects under one prefix form one contiguous block of the order;
+  2. find the $k$-th permutation and the rank of a permutation by skipping blocks, with $k$ up to $10^{18}$;
+  3. convert between a rank and its factorial digits and prove the conversion is unique;
+  4. stress-test unranking against a `next_permutation` walk;
+  5. (Going Deeper) rank and unrank combinations, multiset permutations and constrained strings with DP counts and capped counts, and rank in $O(n \log n)$.
 
-## Problem Model And Notation
+## Before You Start
 
-Suppose the objects are strings, permutations, or other sequences over an ordered alphabet.
+- **Factorials and binomials** ([Counting Basics](../counting-basics/)): $n!$ arrangements of distinct items, $\binom{n}{k}$ subsets, the multinomial for repeated items.
+- **Lexicographic order** ([STL](../../foundations/stl/)): compare from the left; the first differing position decides; `std::next_permutation` steps to the next permutation.
+- **Integer division with remainder:** $r = d \cdot b + r'$ with $0 \le r' < b$, that is `d = r / b`, `r' = r % b`.
+- **64-bit limits** ([C++ Language](../../foundations/cpp-language/)): `long long` holds up to $2^{63} - 1 \approx 9.2 \cdot 10^{18}$.
 
-Lexicographic order means:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- compare from left to right
-- the first differing position decides the order
+1. List the permutations of $1, 2, 3$ in lexicographic order. Which is the 4th?
+2. How many permutations of $1..5$ start with $3$? With $3, 1$?
+3. $14 = d \cdot 6 + r'$ with $0 \le r' < 6$: what are $d$ and $r'$?
 
-For a prefix `P`, define:
+<Hint title="Answers">
+1. $123, 132, 213, 231, 312, 321$; the 4th is $231$.
+2. $4! = 24$ and $3! = 6$: after a fixed prefix the rest is any arrangement of the remaining values.
+3. $d = 2$, $r' = 2$: the first step of the [worked example](#worked-example-step-by-step).
+</Hint>
+
+**Key terms**
+
+- **lexicographic order:** dictionary order: compare from the left, the first difference decides.
+- **prefix block:** all objects that start with a given prefix; it is one contiguous interval of the order.
+- **count(P):** the number of valid **full** objects that start with prefix $P$ (the size of its block).
+- **rank:** the position of an object in the order; **0-based** (the first object has rank 0) or **1-based** (rank 1).
+- **unranking:** from a rank to the object; **ranking:** from the object to its rank.
+- **free values:** the values not used by the prefix yet; each one leads one sub-block.
+- **factorial number system:** writing $r = \sum_i d_i \cdot (n - 1 - i)!$ with digits $0 \le d_i \le n - 1 - i$.
+- **capped count:** a count replaced by $\min(\text{count}, \text{LIMIT})$ when only comparisons with $k$ matter.
+
+## Motivating Problem: Permutation Order
+
+> Answer $t$ queries about the permutations of $1, 2, \dots, n$ in lexicographic order. A query `1 n k` asks for the $k$-th permutation; a query `2 n p_1 … p_n` asks for the position $k$ of the permutation $p$ (both 1-based).
+> Limits: $1 \le t \le 1000$, $1 \le n \le 20$, $1 \le k \le n!$. Time limit 1 second.
+
+This is CSES [Permutation Order](https://cses.fi/problemset/task/3397). **Input:** $t$, then the queries. **Output:** one line per query.
+
+| Sample input | Sample output |
+| --- | --- |
+| `6`<br />`1 4 1`<br />`1 4 2`<br />`2 4 1 2 3 4`<br />`2 4 1 2 4 3`<br />`1 5 42`<br />`2 5 2 4 5 3 1` | `1 2 3 4`<br />`1 2 4 3`<br />`1`<br />`2`<br />`2 4 5 3 1`<br />`42` |
+
+The two query types are inverse to each other: the 42nd permutation of $1..5$ is `2 4 5 3 1`, and the rank of `2 4 5 3 1` is 42.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Positions are 0-based: $p = (p_0, \dots, p_{n-1})$. Inside the code ranks are 0-based, $r = k - 1$. $\mathrm{count}(P)$ is the number of full objects with prefix $P$; for permutations of $n$ distinct values with a prefix of length $i$ it is $(n - i)!$.
+
+### Brute Force
+
+Start from `1 2 … n` and call `next_permutation` $k - 1$ times; for ranking, walk until you reach $p$. One query can take $n! - 1$ steps: for $n = 20$ that is $2.4 \cdot 10^{18}$ steps per query, centuries.
+
+### The Idea: The Order Comes In Blocks
+
+All permutations that start with $1$ come first, then all that start with $2$, and so on: $n$ blocks of $(n-1)!$ each. Inside the block of $2$, those starting with $2, 1$ come first, then $2, 3$, …: blocks of $(n-2)!$. So to find rank $r$:
+
+- at position $i$ the free values (in increasing order) lead blocks of $b = (n - 1 - i)!$ ranks each;
+- skip $d = \lfloor r / b \rfloor$ whole blocks, take the $d$-th free value (0-based), and continue with $r \bmod b$ inside its block.
+
+Ranking runs the same blocks backwards: at position $i$, every free value smaller than $p_i$ leads a block of $(n - 1 - i)!$ permutations that all come **before** $p$; add them up.
+
+<ArrayPointersView frame={ov} lang="en" />
+
+What to notice: the 6 permutations of $1..3$ form three blocks of $2! = 2$ by the first value. Rank 3 (0-based) is in block $\lfloor 3/2 \rfloor = 1$, the one that starts with 2, at position $3 \bmod 2 = 1$ inside it: $231$. In digits: $3 = 1 \cdot 2! + 1 \cdot 1! + 0 \cdot 0!$.
+
+### How Far It Scales
+
+| Permutation Order worst case ($t = 1000$, $n = 20$) | Work | Fits in 1 second? |
+| --- | --- | --- |
+| brute force: `next_permutation` $k - 1$ times | up to $20! - 1 \approx 2.4 \cdot 10^{18}$ steps per query | no |
+| block skipping | $n$ positions × $O(n)$ to erase from the free list: {sc.perQueryOps} steps per query, {sc.totalOps.toLocaleString('en-US')} in total | yes, instantly |
+
+**Memory.** `O(n)` per query: the answer and the list of free values (two arrays of 20 `int`s). Nothing is stored across queries; no table of all permutations ($20!$ of them would not fit in any memory).
+
+**Bit sizes.** $20! = $ {sc.f20} fits in `long long` (below $2^{63} - 1 \approx 9.22 \cdot 10^{18}$), but $21! = $ {sc.f21} does not: {sc.maxFit} is the largest $m$ with $m!$ in 64 bits. Other problems ask for the $k$-th permutation of $n = 10^5$ values with $k \le 10^{18}$; then $(n-1)!$ cannot be computed at all, but it is not needed: since $20! > 10^{18}$, only the last $m = {sc.mFor1e18}$ positions can move and the prefix stays `1 2 … n−m`. The template finds this $m$ with a **saturating** factorial (`fact_capped`), so it works for any $n$ in $O(n + m^2)$.
+
+## Worked Example, Step By Step
+
+Find the 15th permutation of $1..4$ with `kth_permutation(4, 14)`. Each figure shows the answer `p` being filled (top) and the free values (bottom); under each free value is the range of ranks its block covers. Every figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: Position 0, Blocks Of 3! = 6
+
+<ArrayPointersFrame demo={permDemo} step={ix.choose0} lang="en" />
+
+What to notice: ranks 0–5 start with 1, 6–11 with 2, 12–17 with 3; $r = 14$ is in block $d = \lfloor 14 / 6 \rfloor = 2$. The 2 blocks before it (gray) are skipped without being listed.
+
+### Step 2: Fix 3, Keep The Remainder
+
+<ArrayPointersFrame demo={permDemo} step={ix.place0} lang="en" />
+
+What to notice: $p_0 = 3$, and the rank inside the block of 3 is $14 \bmod 6 = 2$. The value 3 leaves the free list; the order of the remaining values does not change.
+
+### Step 3: Position 1, Blocks Of 2! = 2
+
+<ArrayPointersFrame demo={permDemo} step={ix.choose1} lang="en" />
+
+What to notice: the free values are $1, 2, 4$, with blocks of 2 ranks; $d = \lfloor 2 / 2 \rfloor = 1$ takes the **second free value**, 2. Here it equals $d + 1$ by luck; in general $d$ indexes the list of free values, not $1..n$ ([counterexample](#counterexample-the-d-th-value-of-all-values)).
+
+### Step 4: The Answer
+
+<ArrayPointersFrame demo={permDemo} step={ix.done} lang="en" />
+
+What to notice: the last two digits are $0$ and $0$: `3 2 1 4`. The 15th permutation (rank 14) is $3214$.
+
+The whole calculation, one row per position (the factorial digits of $r = 14$):
+
+<table>
+	<thead>
+		<tr><th>position i</th><th>r</th><th>block (n−1−i)!</th><th>d = r / block</th><th>value taken</th></tr>
+	</thead>
+	<tbody>
+		{ur.map((x) => (
+			<tr><td>{x.i}</td><td>{x.r}</td><td>{x.block}</td><td>{x.d}</td><td>{x.v}</td></tr>
+		))}
+	</tbody>
+</table>
+
+So $14 = 2 \cdot 3! + 1 \cdot 2! + 0 \cdot 1! + 0 \cdot 0!$.
+
+**Ranking, the other direction.** The sample's last query asks for the rank of `2 4 5 3 1`. At each position, count the free values smaller than $p_i$:
+
+<ArrayPointersFrame demo={permDemo} input={RANK_EXAMPLE} step={2} lang="en" />
+
+What to notice: at position 1 the free values are $1, 3, 4, 5$; the two smaller than 4 (1 and 3) each lead a block of $3! = 6$ permutations that come before $p$.
+
+<table>
+	<thead>
+		<tr><th>position i</th><th>p[i]</th><th>smaller free values</th><th>block</th><th>added</th><th>r</th></tr>
+	</thead>
+	<tbody>
+		{rr.map((x) => (
+			<tr><td>{x.i}</td><td>{x.v}</td><td>{x.smaller}</td><td>{x.block}</td><td>{x.add}</td><td>{x.total}</td></tr>
+		))}
+	</tbody>
+</table>
+
+The 0-based rank is {sc.rankSample}; the judge wants $k = r + 1 = 42$.
+
+## Guided Exercise
+
+The visualizer opens on the worked example `1 4 15`. Each step highlights the template line that runs.
+
+1. Before each step, predict the block size, $d$ and the value taken.
+2. Enter `1 4 1` and `1 4 24`. What are all the digits $d_i$ for the first and the last permutation?
+3. Enter `1 5 42`. Check your digits against the sample answer `2 4 5 3 1`.
+4. Enter `2 4 3 2 1 4`. Do you get back 15?
+
+<PermViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Blocks $6, 2, 1, 1$; digits $2, 1, 0, 0$; values $3, 2, 1, 4$.
+</Hint>
+
+<Hint title="Check 2">
+$k = 1$: $r = 0$, all digits 0, `1 2 3 4`. $k = 24$: $r = 23 = 3 \cdot 6 + 2 \cdot 2 + 1 \cdot 1 + 0$, digits $3, 2, 1, 0$ (each at its maximum), `4 3 2 1`.
+</Hint>
+
+<Hint title="Check 3">
+$r = 41 = 1 \cdot 24 + 2 \cdot 6 + 2 \cdot 2 + 1 \cdot 1 + 0$: free $1..5$ take index 1 → 2; free $1, 3, 4, 5$ take index 2 → 4; free $1, 3, 5$ take index 2 → 5; free $1, 3$ take index 1 → 3; then 1.
+</Hint>
+
+<Hint title="Check 4">
+$2 \cdot 6 + 1 \cdot 2 + 0 + 0 = 14$, so $k = 15$: ranking undoes unranking.
+</Hint>
+
+## Why It Works
+
+### Prefix Blocks Are Contiguous
+
+**Claim.** For any prefix $P$, the objects that start with $P$ form one contiguous interval of the lexicographic order.
+
+*Proof.* Let $x < y < z$ in the order with $x$ and $z$ starting with $P$. Compare $y$ with $x$: if they first differ inside the first $|P|$ positions, then $y$ is bigger there, so $y$'s prefix of length $|P|$ is bigger than $P$; but then $y$ is also bigger than $z$ at that first difference with $z$ (which has $P$ there), contradicting $y < z$. So $y$ agrees with $x$ on the first $|P|$ positions, that is $y$ starts with $P$. $\square$
+
+So the sub-blocks of the choices $P c_1, P c_2, \dots$ (in increasing order of $c$) are consecutive intervals of sizes $\mathrm{count}(P c_1), \mathrm{count}(P c_2), \dots$, which partition the block of $P$.
+
+### Greedy Unranking Is Correct
+
+Inside the block of $P$, rank $r$ (0-based) lies in the sub-block of the first $c_j$ with $\mathrm{count}(Pc_1) + \dots + \mathrm{count}(Pc_j) > r$, at the position $r - \sum_{t<j} \mathrm{count}(Pc_t)$ inside it, because the sub-blocks are consecutive and in order. Repeating this until the object is complete gives the unique object of rank $r$. Ranking adds the sizes of the sub-blocks that come before the actual choice at each position, which is exactly the number of objects before it.
+
+### The Factorial Number System
+
+For permutations every sub-block at position $i$ has the same size $b_i = (n - 1 - i)!$, so "subtract until it fits" is a division: $d_i = \lfloor r / b_i \rfloor$, $r \leftarrow r \bmod b_i$. This writes
 
 $$
-\mathrm{count}(P)
-=
-\text{number of valid full objects whose first } |P| \text{ symbols equal } P.
+r = \sum_{i=0}^{n-1} d_i \cdot (n - 1 - i)!, \qquad 0 \le d_i \le n - 1 - i .
 $$
 
-This is the central function of the topic.
+**Uniqueness.** The largest number with these digits is $\sum_{j=0}^{n-1} j \cdot j! = \sum_j \big((j + 1)! - j!\big) = n! - 1$, so the $n!$ digit strings cover $0..n!-1$; at each position the remaining part is at most $(n-1-i)! - 1 < b_i$, so $d_i$ is forced to be $\lfloor r / b_i \rfloor$. Every rank has exactly one digit string, and each digit string is one permutation (take the $d_i$-th free value): unranking is a bijection.
 
-If you know `count(Pc)` for every possible next choice `c` in sorted order, then:
+**Why only the last $m$ positions move.** If $r < m!$, then $d_i = 0$ for every $i < n - m$ (the blocks there are $\ge m!$), so the first $n - m$ positions take the smallest free value: $1, 2, \dots, n - m$. This is the loop `while (m < n && fact_capped(m) <= r) ++m;`.
 
-- the whole lexicographic block under prefix `Pc` has size `count(Pc)`
-- and you can skip it if your target rank is larger than that block
+### Counterexample: The d-th Value Of All Values
 
-## From Brute Force To The Right Idea
+Take the value $d + 1$ instead of the $d$-th **free** value. For $n = 3$, $k = 4$ ($r = 3$): position 0, $d = 1$, value 2; position 1, $r = 1$, $d = 1$: the second free value is 3, but "value $d + 1$" gives 2 again, which is already used, and the output `2 2 1` is not even a permutation. The digits index into the list of values **still free**, not into $1..n$ ([mistake 3](#common-mistakes)).
 
-### Brute Force: Generate Everything In Order
-
-The naive way to answer "what is the `k`-th object?" is:
-
-- generate the 1st object
-- then the 2nd
-- then the 3rd
-- stop at `k`
-
-This is fine only when the object class is tiny.
-
-For permutations, strings, constrained sequences, or ranked combinatorial objects, the full order is usually enormous.
-
-### The First Shift: Lexicographic Order Comes In Blocks
-
-All objects starting with the same first symbol form one contiguous lexicographic block.
-
-Then inside that block:
-
-- all objects starting with the same first two symbols form a smaller contiguous block
-
-and so on.
-
-This is the core structural fact of lexicographic enumeration:
-
-- prefixes partition the order into contiguous intervals
-
-So if you can count a block, you can jump over it without seeing its internal elements.
-
-### The Second Shift: Ranking And Unranking Are Inverse Problems
-
-There are two complementary tasks:
-
-- **ranking:** given an object, find its position
-- **unranking:** given a position `k`, find the object
-
-Both are usually solved with the same block logic.
-
-For unrestricted objects like plain permutations or combinations, the block sizes come from closed formulas.
-
-For constrained objects, the block sizes usually come from:
-
-- DP
-- automaton states
-- prefix-feasibility counting
-
-### The Third Shift: Cap Counts When Only Comparisons Matter
-
-Many contest tasks only need to know whether a block size is:
-
-- less than `k`
-- or at least `k`
-
-Then exact huge counts are unnecessary and dangerous.
-
-A common and correct trick is:
-
-- cap every count at `k` or `k+1`
-
-This avoids overflow and keeps the ranking logic intact.
-
-## Core Invariants And Why They Work
-
-### 1. Prefix Blocks Are Contiguous
-
-Fix any prefix `P`.
-
-All objects beginning with `P` appear consecutively in lexicographic order.
-
-Why?
-
-Because:
-
-- every object with prefix `P` agrees on the first `|P|` positions
-- any object with a smaller prefix decision appears entirely before the block
-- any object with a larger prefix decision appears entirely after the block
-
-This is why a count attached to one prefix can be used as a block size.
-
-### 2. Greedy Unranking By Block Skipping
-
-Suppose we want the `k`-th object.
-
-At one step, try next symbols in increasing order:
-
-- `c_1`
-- `c_2`
-- `c_3`
-- ...
-
-If:
-
-$$
-\mathrm{count}(Pc_1) = b_1,
-$$
-
-then:
-
-- if `k \le b_1`, the answer lies inside that block
-- otherwise skip it and set `k \leftarrow k - b_1`
-
-Then continue to `Pc_2`, and so on.
-
-This greedy procedure is correct because lexicographic blocks are contiguous and disjoint.
-
-### 3. Ranking Is The Same Logic In Reverse
-
-To rank one fixed object:
-
-- walk left to right
-- at each position, sum the sizes of all lexicographically smaller valid next-choice blocks
-- then move into the block matching the actual next symbol
-
-That cumulative sum is the rank offset created by earlier blocks.
-
-### 4. Unrestricted Permutations Use Factorial Blocks
-
-For permutations of `n` distinct items:
-
-- fix the first element
-- the remaining suffix can be any permutation of `n-1` items
-
-So each first-choice block has size:
-
-$$
-(n-1)!.
-$$
-
-Then inside a chosen block, each second-choice block has size:
-
-$$
-(n-2)!,
-$$
-
-and so on.
-
-This is the factorial-number-system viewpoint behind `k`-th permutation algorithms.
-
-### 5. Constrained Objects Replace Closed Form By DP Counts
-
-If the object must satisfy constraints, then `count(P)` is no longer a simple factorial or binomial.
-
-But the same lexicographic logic still holds.
-
-You simply compute:
-
-$$
-\mathrm{count}(P)
-$$
-
-by a DP over the remaining suffix state.
-
-This is why lexicographic enumeration often looks like:
-
-- greedy reconstruction outside
-- DP counting inside
-
-## Variant Chooser
-
-### Use Closed-Form Unranking When
-
-- the objects are unrestricted permutations or combinations
-- or duplicates exist, but the block sizes still come from a clean multiplicity-aware count
-- block sizes come from factorials, binomials, or multinomial-style counts you can evaluate directly
-
-Canonical examples:
-
-- `k`-th permutation
-- rank/unrank combinations
-- multiset permutations only when you explicitly account for repeated-symbol multiplicities
-
-### Use Prefix-DP Enumeration When
-
-- the objects obey local constraints
-- one prefix defines a manageable suffix-count state
-
-Canonical smells:
-
-- strings accepted by an automaton
-- valid parentheses / bounded paths / monotone constraints
-- prefix choices are easy, but suffix counts need DP
-
-This is the right mental model when there is no clean closed-form rank formula, but lexicographic blocks are still well-defined by prefixes.
-
-### Use Local `next_permutation` Only When The Window Is Small
-
-Sometimes the whole object space is huge, but the statement only asks about:
-
-- a short lexicographic interval
-- or a tiny moving suffix
-
-Then local generation can be enough.
-
-This is the pattern in [VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/):
-
-- the full permutation space is enormous
-- but only a suffix block of size at most `10!` needs explicit movement
-
-### Use Rank/Unrank Instead Of Generation When
-
-- `k` is large
-- the order space is huge
-- or generating each previous object would be wasteful
-
-### Cap Counts When
-
-- you only compare against `k`
-- or the full count can overflow
-
-This is one of the most useful contest implementation rules in this topic.
-
-## Worked Examples
-
-### Example 1: `k`-th Permutation
-
-For permutations of `1..n`, the objects split into `n` top-level blocks:
-
-- those starting with `1`
-- those starting with `2`
-- ...
-- those starting with `n`
-
-Each block has size:
-
-$$
-(n-1)!.
-$$
-
-So if we want the `k`-th permutation:
-
-1. find which block contains `k`
-2. choose that first symbol
-3. recurse on the remaining symbols with the residual rank
-
-This is direct unranking from factorial block sizes.
-
-#### Numeric Trace
-
-Take `n = 4` and ask for the `15`-th permutation in `1`-indexed order.
-
-Each first-symbol block has size:
-
-$$
-(4-1)! = 6.
-$$
-
-So the top-level blocks are:
-
-- start with `1`: ranks `1..6`
-- start with `2`: ranks `7..12`
-- start with `3`: ranks `13..18`
-- start with `4`: ranks `19..24`
-
-Since `15` lies in the third block, choose `3` first and subtract the skipped blocks:
-
-$$
-15 - 2 \cdot 6 = 3.
-$$
-
-Now we unrank the `3`-rd permutation of the remaining symbols `{1, 2, 4}`.
-
-Each second-symbol block has size:
-
-$$
-(3-1)! = 2.
-$$
-
-Among suffixes after prefix `3`, the blocks are:
-
-- `31*`: ranks `1..2`
-- `32*`: ranks `3..4`
-- `34*`: ranks `5..6`
-
-So choose `2` next and update the residual rank:
-
-$$
-3 - 1 \cdot 2 = 1.
-$$
-
-Now only `{1, 4}` remains. Each next block has size:
-
-$$
-(2-1)! = 1.
-$$
-
-Residual rank `1` chooses the first remaining symbol `1`, then finally `4`.
-
-So the answer is:
-
-$$
-3214.
-$$
-
-This is the whole unranking mechanic in miniature:
-
-- inspect blocks in order
-- subtract skipped block sizes
-- recurse on the surviving block
-
-The same block-skipping idea is what you use in constrained problems too. The only thing that changes is how `count(prefix + c)` is computed.
-
-### Example 2: Binary Strings With A Constraint
-
-Suppose you want the `k`-th binary string of length `n` with no consecutive ones.
-
-At any prefix `P`, there are at most two next choices:
-
-- append `0`
-- append `1` if allowed
-
-If you know how many valid completions each choice has, then the reconstruction is:
-
-- try `0` first
-- if its suffix count is at least `k`, keep it
-- otherwise subtract that block and move to `1`
-
-This is the standard "greedy reconstruction with DP counts" pattern.
-
-### Example 3: Ranking A Combination
-
-To rank a sorted `k`-subset:
-
-- scan positions left to right
-- at each position, count how many legal smaller choices could have appeared there
-- add all those skipped blocks
-
-This is the combination analogue of permutation ranking.
-
-### Example 4: VOITSORT
-
-[VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/) is a strong example because the lexicographic interval is not attacked by a full rank/unrank formula.
-
-Instead:
-
-- identify the hidden one-stack-sortable property
-- exploit the fact that the interval length `k` is much smaller than `10!`
-- freeze the large prefix
-- enumerate only a tiny suffix block
-
-This is still lexicographic enumeration, but in a "block-local" way rather than a full closed-form unranking way.
-
-## Algorithms And Pseudocode
-
-### Greedy Unranking With Block Counts
+## Implementation
 
 ```text
-prefix = empty
-for each position:
-    iterate legal next choices c in sorted order
-    block = count(prefix + c)
-    if k > block:
-        k -= block
-    else:
-        choose c
-        prefix += c
-        break
+unrank(n, r):                      # r is 0-based
+    free = [1, 2, ..., n]
+    for i = 0 .. n-1:
+        b = (n-1-i)!
+        d = r / b ;  r = r % b
+        p[i] = free[d] ;  remove free[d]
+
+rank(p):
+    r = 0
+    for i = 0 .. n-1:
+        r += (number of free values < p[i]) * (n-1-i)!
+        remove p[i] from free
 ```
 
-### Ranking By Summing Earlier Blocks
+### The Template
 
-```text
-rank = 1   // or 0, depending on convention
-prefix = empty
-for each position of the target object:
-    for each legal smaller next choice c:
-        rank += count(prefix + c)
-    append the actual next choice to prefix
+<CodeFromFile path="templates/combinatorics/permutation-rank.cpp" mark="22-56" />
+
+- **Lines 22–29** compute $m!$ and return `LLONG_MAX` instead of overflowing; any block that large is larger than every 64-bit rank, which is all the comparisons need.
+- **Lines 32–36** find the number $m$ of positions that can move and fill the untouched prefix.
+- **Lines 37–43** are the block skipping: `d` whole blocks, the remainder, the $d$-th **free** value.
+- **Lines 47–56** rank: the free values smaller than $p_i$ are exactly the later values $p_j < p_i$ with $j > i$, counted in $O(n)$ per position.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/combinatorics/lexicographic-enumeration/permutationorder.cpp" mark="62-70" />
+
+Implementation notes:
+
+- The judge's ranks are 1-based: `kth_permutation(n, k - 1)` and `permutation_rank(p) + 1`. Write the conversion once, at the input and output.
+- $k \le n! \le 20!$ fits in `long long`; read it as `long long`, never `int`.
+- With 1000 queries, $O(n^2)$ per query is 400 steps; no need for a faster structure here.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Using the 1-based k as the 0-based rank.**
+
+```cpp
+vector<int> p = kth_permutation(n, k);   // WRONG: the template's ranks start at 0
 ```
 
-### Count Capping
+Test: `1 4 1` prints `1 2 4 3` instead of `1 2 3 4`, and `1 4 24` reaches $r = 24 = 4!$, past the last permutation. Convert once: $r = k - 1$, and print `rank + 1`.
 
-```text
-count = exact_or_dp_value
-count = min(count, LIMIT)
+**2. Computing factorials that overflow.**
+
+```cpp
+long long block = 1; for (int j = 2; j <= n - 1 - i; ++j) block *= j;   // WRONG for n - 1 - i >= 21
 ```
 
-This is correct whenever only comparisons against `LIMIT` matter.
+Test: $n = 25$, $k = 1$: $24!$ overflows (undefined behaviour), the division gives garbage and the output need not be `1 2 … 25`. Saturate (`fact_capped`) or start only at the last $m$ positions.
 
-## Implementation Notes
+**3. Taking value d + 1 instead of the d-th free value.**
 
-### 1. Fix The Rank Convention First
+```cpp
+p[i] = d + 1;   // WRONG: d indexes the list of free values
+```
 
-Decide whether the target rank is:
+Test: `1 3 4` prints `2 2 1` instead of `2 3 1` ([counterexample](#counterexample-the-d-th-value-of-all-values)).
 
-- `0`-indexed
-- or `1`-indexed
+**4. Subtracting one block instead of d blocks.**
 
-Then keep that convention everywhere.
+```cpp
+r -= block;   // WRONG: should be r %= block (that is r -= d * block)
+```
 
-Many lexicographic bugs are just off-by-one errors in rank convention.
+Test: `1 4 15`: after position 0, $r = 8$ instead of 2, and $d = 4$ at position 1 indexes past the 3 free values. Use `r %= block`.
 
-Also decide which order the problem really uses:
+**5. Counting every smaller value in ranking.**
 
-- lexicographic over the statement alphabet
-- or some other ranking convention such as colex / Gray-like order
+```cpp
+r += (p[i] - 1) * fact(n - 1 - i);   // WRONG: values already used are not free
+```
 
-Do not silently assume the standard textbook order if the statement defines another one.
+Test: `2 3 1 3 2` prints 3 instead of 2: at position 1, $p_1 = 3$ has one smaller **free** value (2), not two. Count only $p_j < p_i$ for $j > i$.
 
-### 2. "Prefix Count" Must Mean Full Completions
+## Generate Tests And Compare
 
-When you compute `count(P)`, it must count:
+Unranking bugs often show only at block boundaries (the last rank of a block, the first of the next). The general workflow
+(kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-- all valid full objects extending `P`
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Permutation Order (motivating) | walk `next_permutation` from `1 2 … n` ($n \le 8$) | 6 |
+| template | `next_permutation` for $n \le 8$; large $n$ and $r = 10^{18}$ by the prefix property | in the `.test.cpp` |
 
-not:
+<CodeFromFile path="solutions/combinatorics/lexicographic-enumeration/permutationorder.gen.cpp" mark="7-13" />
 
-- only objects of one exact suffix shape
-- or only immediate next moves
+The marked lines are the edge list. Small inputs have up to 8 queries with $n \le 6$; max inputs have $t = 1000$ and $n = 20$ (random $k$ up to $20!$, $k$ near $20!$ with every digit at its maximum, or random $n \in [15, 20]$). Max inputs are checked by the round trip, since the brute force cannot reach them.
 
-If this semantic slips, the whole skipping logic breaks.
+<CodeFromFile path="solutions/combinatorics/lexicographic-enumeration/permutationorder.brute.cpp" />
 
-### 3. Count Capping Is Usually Better Than Huge Integers
+Run it: `bash ../../../scripts/stress.sh permutationorder 500` in `solutions/combinatorics/lexicographic-enumeration` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/combinatorics/lexicographic-enumeration --max 3` from the repo root.
 
-If you only need to compare against `k`, then exact giant counts are unnecessary.
+**What the kit caught.** With bugs injected on purpose: passing `k` instead of `k − 1` ([mistake 1](#common-mistakes)) and `r -= block` instead of `r %= block` ([mistake 4](#common-mistakes)) were both caught by edge case 1 (the sample). In the template, removing the saturation of `fact_capped` ([mistake 2](#common-mistakes)) was caught by UBSan at $20! \cdot 21$.
 
-Capping makes code:
+**When an unranking test fails,** print one row per position as in the [worked example table](#worked-example-step-by-step): $r$, the block, $d$, the free list and the value taken. Then rank your output: the round trip $\mathrm{rank}(\mathrm{unrank}(r)) = r$ points at the side that is wrong.
 
-- safer
-- faster
-- less overflow-prone
+**Edge-case checklist for lexicographic enumeration:**
 
-### 4. Lexicographic Order Must Match The Choice Iteration Order
+- the first object ($k = 1$) and the last ($k = n!$ or the total count);
+- block boundaries: $k = (n-1)!$ and $(n-1)! + 1$;
+- $n = 1$;
+- ranks that move only the last two positions ($k = 2$, $k = n! - 1$);
+- $k$ near $10^{18}$ with large $n$ (template only);
+- for constrained objects: $k$ larger than the number of valid objects (answer "none").
 
-The order you iterate candidate next symbols must be exactly the lexicographic order used by the statement.
+The generator covers the first four; the template test covers large $n$ and $r = 10^{18}$.
 
-If you iterate the wrong local order, the global ranking is wrong even if every count is correct.
+## Going Deeper
 
-### 5. `next_permutation` Is A Local Tool, Not A Universal Ranking Method
+The core unranked permutations with factorial blocks. This layer is the reference: the same block skipping with other counts
+(combinations, multisets, constrained objects with DP counts), capping, the local tool `next_permutation`, VOITSORT, faster ranking, and the history.
 
-It is perfect when:
+## Variants
 
-- the interval is tiny
-- or only a short suffix moves
+### Combinations And The Combinatorial Number System
 
-It is the wrong abstraction for:
+The $k$-subsets of $\{1..n\}$ written increasingly, in lexicographic order: if the next chosen element is $c$ and $j$ elements are still to choose after it, the block has $\binom{n - c}{j}$ subsets. To rank $\{2, 4, 5\}$ among the 3-subsets of $\{1..5\}$:
 
-- direct `k`-th-object queries in huge spaces
+- position 0, $c = 2$: the smaller choice $1$ leads $\binom{4}{2} = 6$ subsets;
+- position 1, $c = 4$: the smaller choice $3$ (after 2) leads $\binom{2}{1} = 2$ subsets;
+- position 2, $c = 5$: no smaller choice above 4. Rank $6 + 2 = 8$ (0-based): $123, 124, 125, 134, 135, 145, 234, 235, \mathbf{245}$.
 
-### 6. DP State Design Is The Hard Part For Constrained Objects
+Unranking subtracts the same blocks. The **combinatorial number system** writes every $r$ uniquely as $\binom{c_k}{k} + \dots + \binom{c_1}{1}$ with $c_k > \dots > c_1 \ge 0$; it ranks subsets in colexicographic order (compare from the largest element). Kerl (2021) compares lexicographic unranking algorithms.
 
-In constrained lexicographic enumeration, the reconstruction loop is usually easy.
+**Pitfall:** $\binom{n - c}{j}$ can overflow for $n$ around 70; cap it as below.
 
-The real work is designing:
+### Repeated Symbols: Multiset Permutations
 
-- the suffix state
-- the transition rules
-- the count function attached to each prefix
+For the distinct rearrangements of a string with repeated letters, the block of a next letter $c$ is the multinomial of the remaining counts: $\frac{(L - 1)!}{\prod_x \mathrm{cnt}'_x!}$ with $\mathrm{cnt}'_c = \mathrm{cnt}_c - 1$, where $L$ is the remaining length. Try each **distinct** remaining letter once, in increasing order. ABC 202 D (the $k$-th string of $A$ letters `a` and $B$ letters `b`) is the two-letter case with blocks $\binom{A + B - 1}{A - 1}$.
 
-### 7. Prefix Blocks Must Match The Actual Order Model
+**Pitfall:** iterating over positions of equal letters instead of distinct letters counts the same block twice.
 
-Most contest objects are plain strings or permutations, so "all completions of one prefix" really is one contiguous lexicographic block.
+### Constrained Objects: DP Counts
 
-But if the implementation re-encodes the state in a non-obvious way, be careful:
+When validity is a local rule, $\mathrm{count}(P)$ comes from a DP over the suffix whose state is what the prefix leaves behind. Example: binary strings of length 4 with no two adjacent ones. Let $f(L)$ be the completions of length $L$ after a 0 (or at the start): $f = 1, 2, 3, 5, 8$ for $L = 0..4$ (Fibonacci). After a 1 the next symbol is forced to 0. Find the 6th (1-based):
 
-- the counted suffix family must still correspond exactly to one contiguous interval of the statement's order
+- position 0: the block of `0` has $f(3) = 5 < 6$ strings; skip it, $k = 1$, take `1`;
+- position 1: only `0` is allowed; take it, $k = 1$;
+- positions 2, 3: the block of `0` has $f(1) = 2 \ge 1$, then $f(0) = 1 \ge 1$: take `0`, `0`.
 
-If that semantic link breaks, block skipping is no longer justified.
+The answer is `1000`; the order is $0000, 0001, 0010, 0100, 0101, 1000, \dots$. The reconstruction loop never changes; all the work is in the DP state ([Digit DP](../../dp/digit-dp/) is this pattern on numbers).
 
-## Practice Archetypes
+**Pitfalls:** $\mathrm{count}(P)$ must count **full** valid completions, not next moves; the choices must be tried in the statement's order (a reversed alphabet or a custom order changes every block).
 
-The most common lexicographic-enumeration-shaped tasks are:
+### Capped Counts
 
-- **`k`-th permutation / combination**
-- **rank/unrank under a clean combinatorial family**
-- **greedy reconstruction using DP counts**
-- **count and skip lexicographic prefix blocks**
-- **tiny lexicographic interval with large frozen prefix**
+When counts can exceed 64 bits but $k \le 10^{18}$, store $\min(\mathrm{count}, \mathrm{LIMIT})$ with $\mathrm{LIMIT} > k$ (for example $2 \cdot 10^{18}$): in sums use `min(a + b, LIMIT)`, in products test `a > LIMIT / b` first. Only comparisons "$k \le$ block?" are made, and a capped block that is $\ge$ LIMIT is correctly "large". `fact_capped` is the same rule with LIMIT $=$ `LLONG_MAX`.
 
-Strong contest smells include:
+**Pitfall:** subtracting a capped block from $k$ is only done when the block is smaller than $k$, so it is exact; never subtract a capped value.
 
-- "find the `k`-th"
-- "lexicographically smallest / largest valid object"
-- "how many valid objects begin with this prefix?"
-- brute-force generation is too big, but counting under one prefix seems feasible
+### Local Generation: next_permutation And VOITSORT
 
-## References And Repo Anchors
+`next_permutation` finds the largest $i$ with $p_i < p_{i+1}$, swaps $p_i$ with the rightmost larger value after it, and reverses the suffix: $O(n)$ worst case and $O(1)$ amortised over the whole order. Use it when the window of ranks is short or only a short suffix moves.
+[VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/) is this pattern: the interval has length $k \le 10^6 < 10!$, so only the last $\min(n, 10)$ positions move; freeze the prefix, test it once, and enumerate the small suffix block with `next_permutation` (the property tested is one-stack sortability).
 
-Research sweep refreshed on `2026-04-24`.
+### Faster Ranking And Unranking
 
-Course / notes:
+With $n$ up to $2 \cdot 10^5$ and the rank asked modulo a prime, count "free values smaller than $p_i$" with a [Fenwick tree](../../data-structures/fenwick-tree/) over the values: $O(n \log n)$ and the digits are the **Lehmer code** (inversion table). Unranking from given digits uses the $d$-th free value by a Fenwick binary search or an [order-statistics set](../../data-structures/pbds-order-statistics/).
 
-- [Ranking and Unranking of Combinatorial Objects (book excerpt)](https://catalogimages.wiley.com/images/db/pdf/9780470044926.excerpt.pdf)
-- [Harvey Mudd ACM: Kth Permutation](https://www.cs.hmc.edu/ACM/Problems/Spring01/kthperm/kthperm.html)
+### Variant Chooser
 
-Reference / research:
+| Situation | Use |
+| --- | --- |
+| $k$-th / rank of a permutation of distinct values | factorial blocks (core) |
+| $k$-th / rank of a $k$-subset | [binomial blocks](#combinations-and-the-combinatorial-number-system) |
+| repeated letters | [multinomial blocks over distinct letters](#repeated-symbols-multiset-permutations) |
+| local rules (no adjacent ones, balanced brackets, digits) | [DP counts under the prefix](#constrained-objects-dp-counts) |
+| counts beyond 64 bits, $k \le 10^{18}$ | [capped counts](#capped-counts) |
+| a short window of ranks | [`next_permutation`](#local-generation-next_permutation-and-voitsort) |
+| huge $n$, rank modulo $p$ | [Fenwick tree ranking](#faster-ranking-and-unranking) |
 
-- [Lexicographic Unranking of Combinations Revisited](https://wkerl.me/papers/algorithms2021.pdf)
-- [Combinatorial Number System](https://en.wikipedia.org/wiki/Combinatorial_number_system)
+## Special Cases And Optimisations
 
-Practice:
+- **$k$ larger than the total:** check $k \le \mathrm{count}(\varnothing)$ first and print "no answer" (the template's precondition is $r < n!$).
+- **Lexicographically smallest valid object:** unranking with $k = 1$, so only feasibility matters (count $\ge 1$): a greedy with a feasibility check.
+- **The $k$-th largest:** unrank $\mathrm{total} - k + 1$, or try the choices in decreasing order.
+- **Strings vs numbers:** for numbers of different lengths lexicographic order is not numeric order (`10` < `9` as strings); read the statement.
+- **Many queries, same $n$:** precompute the factorials once; with $n \le 20$ an `O(n^2)` query is already fast.
 
-- [VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/)
+## Connections And History
 
-Repo anchors:
+- **Counting** supplies every block size: factorials, binomials and multinomials from [Counting Basics](../counting-basics/), and with forbidden patterns [Inclusion-Exclusion](../inclusion-exclusion/).
+- **DP.** Constrained unranking is "greedy outside, DP inside": [Digit DP](../../dp/digit-dp/) counts numbers below a bound the same way, and [Bitmask DP](../../dp/bitmask-dp/) supplies counts when the state is a set of used items.
+- **Search.** [Recursion And Backtracking](../../foundations/recursion-backtracking/) visits the same tree in order one leaf at a time; block skipping jumps over whole subtrees. Skipping blocks by a count is a search on a monotone prefix sum, like [binary search](../../foundations/patterns/binary-search/).
+- **Data structures.** The $d$-th free value and "how many free values are smaller" are order statistics: [Fenwick Tree](../../data-structures/fenwick-tree/), [PBDS Order Statistics](../../data-structures/pbds-order-statistics/). The $k$-th substring uses a [suffix array](../../strings/suffix-array-lcp/).
+- **History.** The factorial number system (factoradic) was described by Charles-Ange Laisant (1888); D. H. Lehmer used the inversion-table code for permutations (1960); the generation of permutations in lexicographic order by the next-permutation step goes back to Narayana Pandita (14th century). The combinatorial number system is due to D. H. Lehmer and E. Pascal (1887). Kreher and Stinson's *Combinatorial Algorithms* (1999) treats ranking and unranking as a general method.
 
-- ladder: [Lexicographic Enumeration ladder](../../../practice/ladders/combinatorics/lexicographic-enumeration/)
-- practice note: [VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/)
-- notebook refresher: [Combinatorics Cheatsheet](../../../notebook/combinatorics-cheatsheet/)
-- adjacent topic: [Counting Basics](../counting-basics/)
-- adjacent topic: [Bounded Compositions](../bounded-compositions/)
-- adjacent topic: [Bitmask DP](../../dp/bitmask-dp/)
+## Check Yourself
 
-## Related Topics
+1. Find the 100th permutation of $1..5$ (1-based).
 
-- [Counting Basics](../counting-basics/)
-- [Bitmask DP](../../dp/bitmask-dp/)
-- [Binary Search](../../foundations/patterns/binary-search/)
+<Hint title="Answer">
+$r = 99 = 4 \cdot 24 + 0 \cdot 6 + 1 \cdot 2 + 1 \cdot 1 + 0$: free $1..5$ index 4 → 5; free $1..4$ index 0 → 1; free $2, 3, 4$ index 1 → 3; free $2, 4$ index 1 → 4; then 2. Answer `5 1 3 4 2`.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+long long r = k - 1;
+vector<int> freev(n);
+iota(freev.begin(), freev.end(), 1);
+for (int i = 0; i < n; ++i) {
+    long long block = fact[n - i];
+    int d = r / block;
+    r %= block;
+    p[i] = freev[d];
+    freev.erase(freev.begin() + d);
+}
+```
+
+<Hint title="Answer">
+The block at position $i$ is $(n - 1 - i)!$, not $(n - i)!$: every $d$ is 0 at position 0 and the answer is off. Test: `1 3 3` should give `2 1 3`; with blocks $3!, 2!, 1!$ the code gives `1 3 2`.
+</Hint>
+
+3. Prove that the rank of the reversed permutation `n … 2 1` is $n! - 1$ using the digits.
+
+<Hint title="Answer">
+At position $i$ every remaining free value is smaller than $p_i$: $d_i = n - 1 - i$, the maximum digit. $\sum_j j \cdot j! = n! - 1$ by the telescoping sum in [Why It Works](#the-factorial-number-system).
+</Hint>
+
+4. Among the 3-letter strings over $\{a, b, c\}$ with no two equal adjacent letters, which is the 7th in lexicographic order?
+
+<Hint title="Answer">
+Each first letter leads $2 \cdot 2 = 4$ strings, so the 7th is the 3rd in the block of `b`: `bab, bac, bca, bcb` gives `bca`.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "lexicographic enumeration" or name the better tool.
+
+   - (a) Print the $10^{18}$-th permutation of $1..10^5$.
+   - (b) Print all permutations of $1..8$ in order.
+   - (c) Find the rank of a given string among all distinct rearrangements of its letters, modulo $10^9 + 7$, length $10^5$.
+   - (d) Find the $k$-th smallest element of an array after $q$ insertions.
+   - (e) Find the lexicographically smallest balanced bracket string of length $2n$ that is greater than a given one.
+   - (f) Find the $k$-th smallest pair sum $a_i + b_j$.
+
+<Hint title="Answer">
+(a) yes: only the last 20 positions move. (b) a trap: just `next_permutation` ($8! = 40320$). (c) yes, multinomial blocks with a Fenwick tree for "smaller free letters". (d) a trap: an [order-statistics set](../../data-structures/pbds-order-statistics/). (e) yes, with a DP count of bracket completions (try to keep the longest prefix). (f) a trap: [binary search on the answer](../../foundations/patterns/binary-search/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Permutation Order', url: 'https://cses.fi/problemset/task/3397', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ABC276 C - Previous Permutation', url: 'https://atcoder.jp/contests/abc276/tasks/abc276_c', note: 'prev_permutation, or rank − 1 and unrank (Local Generation)' },
+		{ judge: 'AtCoder', name: 'ABC215 C - One More aab aba baa', url: 'https://atcoder.jp/contests/abc215/tasks/abc215_c', note: 'the k-th distinct rearrangement of a string of length ≤ 8: next_permutation on the sorted string (Local Generation)' },
+		{ judge: 'AtCoder', name: 'ABC202 D - aab aba baa', url: 'https://atcoder.jp/contests/abc202/tasks/abc202_d', note: 'the k-th string of A a\'s and B b\'s: binomial blocks (Repeated Symbols)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '513B1 - Permutations (easy)', url: 'https://codeforces.com/problemset/problem/513/B1', rating: 1400, note: 'brute force over n ≤ 8 to find which permutations are optimal' },
+		{ judge: 'Codeforces', name: '513B2 - Permutations (hard)', url: 'https://codeforces.com/problemset/problem/513/B2', rating: 1800, note: 'the optimal permutations are unimodal; each value goes left or right, blocks of 2^(n−1−i): unrank by bits (block skipping)' },
+		{ judge: 'Codeforces', name: '121C - Lucky Permutation', url: 'https://codeforces.com/problemset/problem/121/C', rating: 1900, note: 'k-th permutation of 1..n with n up to 1e9: only the last 13 positions move (Why only the last m positions move)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'VN SPOJ', name: 'VOITSORT', url: 'https://vn.spoj.com/problems/VOITSORT/', note: 'one-stack-sortable permutations in a window of k ≤ 1e6 ranks: freeze the prefix, enumerate the last 10 positions (Local Generation)' },
+		{ judge: 'CSES', name: 'Substring Order II', url: 'https://cses.fi/problemset/task/2109', note: 'the k-th substring counting repeats: block sizes from a suffix automaton or suffix array (a later topic)' },
+	]}
+/>
+
+For *aab aba baa*:
+
+<Hint n={1}>
+At each position try `a` first: its block is the number of strings with one `a` fewer, $\binom{A - 1 + B}{B}$.
+</Hint>
+
+<Hint n={2}>
+If $K \le$ that block, write `a` and decrease $A$; otherwise subtract the block, write `b` and decrease $B$. $\binom{60}{30} < 2^{63}$, so 64-bit binomials suffice (Pascal's triangle up to 60).
+</Hint>
+
+For *Lucky Permutation*:
+
+<Hint n={1}>
+$13! > 10^9 \ge k$, so the first $n - 13$ positions hold $i$ itself; check lucky $i$ there by generating all lucky numbers below $n$ (about 1000).
+</Hint>
+
+<Hint n={2}>
+Unrank the last $m = \min(n, 13)$ positions with the template (first check $k \le m!$ when $n \le 13$, else print $-1$) and test the positions one by one.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Lexicographic Enumeration: contest checklist">
+
+**Key takeaways:**
+
+- The objects under one prefix form one contiguous block; count it and skip it.
+- Permutations: blocks $(n - 1 - i)!$, $d_i = \lfloor r / b \rfloor$, take the $d_i$-th **free** value, $r \leftarrow r \bmod b$.
+- Ranking adds the blocks of the smaller free choices; it is the inverse.
+
+**Recognition cues:** "the $k$-th", "the position / index of", "lexicographically smallest valid", a huge order with countable prefixes.
+
+**Core to know by heart:**
+
+```cpp
+r = k - 1;                                  // 0-based
+for (i = 0; i < n; ++i) {
+    b = fact(n - 1 - i);                    // capped
+    d = r / b; r %= b;
+    p[i] = freev[d]; freev.erase(freev.begin() + d);
+}
+```
+
+**Before submitting:**
+
+- 0-based or 1-based $k$ ([mistake 1](#common-mistakes)); factorials past $20!$ capped ([mistake 2](#common-mistakes));
+- the $d$-th **free** value, `r %= b` ([mistakes 3, 4](#common-mistakes)); only free smaller values in ranking ([mistake 5](#common-mistakes));
+- $k$ larger than the total → no answer; the choices tried in the statement's order.
+
+**Limits ↔ complexity:** total objects $\le 10^7$ → just generate; $n \le 20$, $k \le n!$ → $O(n^2)$ per query; $n$ large, $k \le 10^{18}$ → only the last 20 positions; rank modulo $p$ with $n \le 2 \cdot 10^5$ → Fenwick tree.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) List the permutations of $1..3$; ask for the 5th, then the 20-billionth of $1..15$.
+2. (10 min) The overview figure: blocks by the first value; the contiguity proof in words.
+3. (15 min) The worked example `1 4 15` on the board, then the visualizer; the rank of `3 2 1 4` back to 15.
+4. (10 min) The factorial digits; why $d_i \le n - 1 - i$; the sample `1 5 42`.
+5. (5 min) Students code Permutation Order and test the sample.
+
+**Homework:** ABC 276 C, Check Yourself 1–2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Why only the last $m$ positions move; capped factorials; Lucky Permutation.
+7. (15 min) Combinations and multisets: rank $\{2, 4, 5\}$; ABC 202 D.
+8. (10 min) Constrained strings with DP counts: the no-adjacent-ones example.
+9. (10 min) Stress testing: inject mistake 3 or 4 and watch the sample fail.
+
+**Homework:** ABC 202 D, CF 513 B2, CF 121 C; strong students try VOITSORT.
+
+**Board example:** `1 4 15` → `3 2 1 4` and back; students predict each $d$ before the step.
+
+**Questions to ask:** "Why is the block of every first value the same size?" "What is $r$ after we fix the first value?" "Which value does $d = 1$ mean when 1 is already used?" "Is your $k$ 0-based or 1-based?"
+
+**Typical mistakes:** Common Mistakes 1–5 (mistakes 1 and 3 show on the sample; mistake 2 only for $n > 21$), and iterating the choices in the wrong order for constrained objects.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CSES: Permutation Order](https://cses.fi/problemset/task/3397) (statement and sample).
+- D. L. Kreher and D. R. Stinson, *Combinatorial Algorithms: Generation, Enumeration, and Search*, ch. 2 ([Wiley excerpt: Ranking and Unranking of Combinatorial Objects](https://catalogimages.wiley.com/images/db/pdf/9780470044926.excerpt.pdf)).
+- [Harvey Mudd ACM: Kth Permutation](https://www.cs.hmc.edu/ACM/Problems/Spring01/kthperm/kthperm.html).
+- W. Kerl, [Lexicographic Unranking of Combinations Revisited](https://wkerl.me/papers/algorithms2021.pdf) (Algorithms, 2021).
+- [Wikipedia: Combinatorial number system](https://en.wikipedia.org/wiki/Combinatorial_number_system); [Wikipedia: Factorial number system](https://en.wikipedia.org/wiki/Factorial_number_system).
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 4A, §7.2.1.2 (generating all permutations, Algorithm L).
+
+**Repo anchors:**
+
+- Template: [permutation-rank.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/combinatorics/permutation-rank.cpp) and its stress test `permutation-rank.test.cpp`
+- [Lexicographic Enumeration ladder](../../../practice/ladders/combinatorics/lexicographic-enumeration/): [Permutation Order](../../../practice/ladders/combinatorics/lexicographic-enumeration/permutationorder/), [VOITSORT](../../../practice/ladders/combinatorics/lexicographic-enumeration/voitsort/)
+- [Combinatorics Cheatsheet](../../../notebook/combinatorics-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Digit DP](../../dp/digit-dp/) for counts under a bound, [Bounded Compositions](../bounded-compositions/), then [Fenwick Tree](../../data-structures/fenwick-tree/) ranking for large $n$.

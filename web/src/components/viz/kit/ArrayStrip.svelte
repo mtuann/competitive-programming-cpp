@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { markStroke, rangeLevels, type Mark } from './marks';
+	import ArrowMarkers from './ArrowMarkers.svelte';
+	import { arcPath, arrowUrl } from './arrows';
+	import { rangeLevels, type Mark } from './marks';
 
 	interface Pointer {
 		/** Cell index (in the same numbering as `values`, i.e. 0-based position in the array). */
@@ -17,7 +19,8 @@
 	}
 
 	interface Props {
-		values: (string | number)[];
+		/** Cell values; `null` = not computed yet (dashed empty cell, e.g. a dp / pi / z entry still to fill). */
+		values: (string | number | null)[];
 		/** Mark per 0-based position. */
 		marks?: Record<number, Mark | undefined>;
 		/** Number shown under cell 0 (any integer, e.g. 0 or 1). Use null to hide indices. */
@@ -31,6 +34,11 @@
 		brackets?: Range[];
 		/** Curved arrows above the cells, from cell `from` to cell `to`. */
 		arcs?: Range[];
+		/**
+		 * A shaded box behind the inclusive 0-based cells [from, to] (a window, a Z-box, the block being
+		 * merged), tinted in `mark` (default 'range'); a `label` is drawn on a bracket above it.
+		 */
+		box?: Range | null;
 		/** Shift the cells right by this many empty columns (align a strip under another one). */
 		offset?: number;
 		/** Text in a dashed box when `values` is empty. */
@@ -57,6 +65,7 @@
 		bracketLabel = '',
 		brackets = [],
 		arcs = [],
+		box = null,
 		offset = 0,
 		empty = '∅',
 		title,
@@ -74,15 +83,22 @@
 	/** Hydration-safe id for the arrow-head markers. */
 	const uid = $props.id();
 	const cells = $derived(Math.max(values.length, 1));
-	const widest = $derived(Math.max(1, ...values.map((v) => String(v).length)));
+	const widest = $derived(Math.max(1, ...values.map((v) => String(v ?? '').length)));
 	const W = $derived(cellWidth ?? Math.max(40, 14 + widest * 9));
-	const allBrackets = $derived<Range[]>([...(bracket ? [{ from: bracket[0], to: bracket[1], label: bracketLabel }] : []), ...brackets]);
+	/** Room around the cells for the box outline (only when a box is drawn). */
+	const BOX_OUT = 2.5;
+	const boxPad = $derived(box ? 3 : 0);
+	const allBrackets = $derived<Range[]>([
+		...(bracket ? [{ from: bracket[0], to: bracket[1], label: bracketLabel }] : []),
+		...brackets,
+		...(box?.label ? [{ from: box.from, to: box.to, label: box.label, mark: box.mark ?? 'range' }] : []),
+	]);
 	const levels = $derived(rangeLevels(allBrackets));
 	const nLevels = $derived(allBrackets.length ? Math.max(...levels) + 1 : 0);
 	const titleH = $derived(title ? 18 : 0);
 	const bracketH = $derived(nLevels ? 22 + (nLevels - 1) * LEVEL_H : 0);
 	const arcH = $derived(arcs.length ? ARC_H : 0);
-	const top = $derived(titleH + bracketH + arcH + 2);
+	const top = $derived(titleH + bracketH + arcH + 2 + boxPad);
 	const indexH = $derived(indexBase === null || values.length === 0 ? 0 : 16);
 	const pointerRows = $derived.by(() => {
 		// stack pointers that share a cell
@@ -95,44 +111,27 @@
 	});
 	const pointerH = $derived(pointers.length ? 28 + 14 * Math.max(0, ...pointerRows) : 0);
 	const emptyW = $derived(Math.max(W, 14 + empty.length * 8));
-	const width = $derived(values.length ? (offset + cells) * (W + GAP) - GAP + 2 : offset * (W + GAP) + emptyW + 2);
-	const height = $derived(top + H + indexH + pointerH + 2);
-	const x = (i: number) => 1 + (offset + i) * (W + GAP);
+	const width = $derived((values.length ? (offset + cells) * (W + GAP) - GAP + 2 : offset * (W + GAP) + emptyW + 2) + 2 * boxPad);
+	/** Space under the cells before the pointers: the index row, or the box outline when indices are hidden. */
+	const belowH = $derived(Math.max(indexH, values.length ? boxPad : 0));
+	const height = $derived(top + H + belowH + pointerH + 2);
+	const x = (i: number) => 1 + boxPad + (offset + i) * (W + GAP);
 	const cx = (i: number) => x(i) + W / 2;
 	const svgStyle = $derived(`max-width:${width}px${minScale ? `;min-width:${Math.ceil(width * minScale)}px` : ''}`);
 
 	/** Quadratic arc over the row; ends HEAD before the target so the arrow tip lands on the cell top. */
-	function arc(a: Range) {
-		const xa = cx(a.from);
-		const xb = cx(a.to);
-		const yb = top - 1;
-		const lift = Math.min(ARC_H - 4, 10 + 3 * Math.abs(a.to - a.from));
-		const cy = yb - 2 * lift;
-		const mx = (xa + xb) / 2;
-		const len = Math.hypot(xb - mx, yb - cy) || 1;
-		const ex = xb - ((xb - mx) / len) * HEAD;
-		const ey = yb - ((yb - cy) / len) * HEAD;
-		return { d: `M${xa} ${yb} Q${mx} ${cy} ${ex} ${ey}`, lx: mx, ly: yb - lift - 3 };
-	}
+	const arc = (a: Range) => arcPath(cx(a.from), cx(a.to), top - 1 - boxPad, Math.min(ARC_H - 4, 10 + 3 * Math.abs(a.to - a.from)), HEAD);
 </script>
 
 {#snippet drawing()}
-	<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? (values.length ? values.join(', ') : empty)}>
-		{#if arcs.length}
-			<defs>
-				{#each Object.entries(markStroke) as [m, color] (m)}
-					<marker id={`cpv-strip-${uid}-${m}`} viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth={HEAD} markerHeight={HEAD} orient="auto">
-						<path d="M0 1 L10 5 L0 9 z" fill={color} />
-					</marker>
-				{/each}
-			</defs>
-		{/if}
+	<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? (values.length ? values.map((v) => v ?? '_').join(', ') : empty)}>
+		{#if arcs.length}<ArrowMarkers {uid} prefix="cpv-strip" size={HEAD} />{/if}
 		{#if title}<text class="cpv-title" x="1" y="11">{title}</text>{/if}
 
 		{#each allBrackets as b, k (k)}
 			{@const x1 = x(b.from)}
 			{@const x2 = x(b.to) + W}
-			{@const base = top - arcH - levels[k] * LEVEL_H}
+			{@const base = top - boxPad - arcH - levels[k] * LEVEL_H}
 			<g class="strip-mk" data-mark={b.mark}>
 				<path class="cpv-bracket" d={`M${x1} ${base - 4} V${base - 12} H${x2} V${base - 4}`} />
 				{#if b.label}
@@ -144,11 +143,22 @@
 		{#each arcs as a, k (k)}
 			{@const g = arc(a)}
 			<g class="strip-mk" data-mark={a.mark}>
-				<path class="cpv-edge" data-mark={a.mark} d={g.d} marker-end={`url(#cpv-strip-${uid}-${a.mark ?? 'none'})`} />
+				<path class="cpv-edge" data-mark={a.mark} d={g.d} marker-end={arrowUrl(uid, a.mark, 'cpv-strip')} />
 				{#if a.label}<text class="cpv-pointer" x={g.lx} y={g.ly} text-anchor="middle">{a.label}</text>{/if}
 			</g>
 		{/each}
 
+		{#if box && values.length}
+			<g class="strip-box" data-mark={box.mark ?? 'range'}>
+				<rect
+					x={x(box.from) - BOX_OUT}
+					y={top - BOX_OUT}
+					width={(box.to - box.from + 1) * (W + GAP) - GAP + 2 * BOX_OUT}
+					height={H + 2 * BOX_OUT}
+					rx="9"
+				/>
+			</g>
+		{/if}
 		{#if values.length === 0}
 			<g class="strip-empty">
 				<rect x={x(0)} y={top} width={emptyW} height={H} rx="7" />
@@ -157,8 +167,10 @@
 		{/if}
 		{#each values as value, i (i)}
 			<g data-mark={marks[i]}>
-				<rect class="cpv-shape" x={x(i)} y={top} width={W} height={H} rx="7" />
-				<text class="cpv-text" x={cx(i)} y={top + (subs?.[i] !== undefined ? 18 : H / 2 + 5)} text-anchor="middle">{value}</text>
+				<rect class="cpv-shape" class:pending={value === null} x={x(i)} y={top} width={W} height={H} rx="7" />
+				{#if value !== null}
+					<text class="cpv-text" x={cx(i)} y={top + (subs?.[i] !== undefined ? 18 : H / 2 + 5)} text-anchor="middle">{value}</text>
+				{/if}
 				{#if subs?.[i] !== undefined}
 					<text class="cpv-sub" x={cx(i)} y={top + 32} text-anchor="middle">{subs[i]}</text>
 				{/if}
@@ -169,7 +181,7 @@
 		{/each}
 
 		{#each pointers as p, k (k)}
-			{@const y0 = top + H + indexH + 2}
+			{@const y0 = top + H + belowH + 2}
 			{@const ty = y0 + 24 + 14 * pointerRows[k]}
 			<g class="strip-mk" data-mark={p.mark}>
 				{#if pointerRows[k] === 0}
@@ -206,6 +218,16 @@
 	}
 	.strip-mk[data-mark] .cpv-pointer-line {
 		stroke: var(--cp-mark-color);
+	}
+	.pending {
+		fill: none;
+		stroke-dasharray: 4 3;
+		filter: none;
+	}
+	.strip-box rect {
+		fill: color-mix(in srgb, var(--cp-mark-color, var(--sl-color-accent)) 14%, transparent);
+		stroke: var(--cp-mark-color, var(--sl-color-accent));
+		stroke-width: 1.4;
 	}
 	.strip-empty rect {
 		fill: none;

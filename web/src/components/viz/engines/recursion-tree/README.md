@@ -12,7 +12,7 @@ not called yet = faded (`muted`).
 | `recursion-tree.ts` | `CallTree` recorder, `RecursionTreeState`, `CallNode`, `markOf`, `subOf`, `marksIn` |
 | `RecursionTreeView.svelte` | tree (kit/TreeView) + call stack + memo strip; pure SVG, renders server-side |
 | `RecursionTree.svelte` | interactive player (code, variables = current arguments, keyboard, share link, legend) |
-| `RecursionTreeFigure.svelte` | one chosen step (or a hand-built `state`) as a static figure; `hideStack` for small figures |
+| `RecursionTreeFigure.svelte` | one chosen step (or a hand-built `state`) as a static figure; `at` (or `step`) = index, negative from the end, or `'last'` (default: last); `hideStack` for small figures |
 | `labels.ts` | EN/VI legend and panel texts |
 | `demos.ts`, `RecursionTreeDemo.svelte` | fib with / without memo, subset sum with pruning, merge sort |
 

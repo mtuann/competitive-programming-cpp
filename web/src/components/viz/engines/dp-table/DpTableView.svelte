@@ -3,6 +3,8 @@
 	 * Draws one DpTableState as SVG: a Matrix-style grid plus transition arrows.
 	 * Pure render (no state, no effects): works server-side without client:*.
 	 */
+	import ArrowMarkers from '../../kit/ArrowMarkers.svelte';
+	import { arrowUrl } from '../../kit/arrows';
 	import type { Mark } from '../../kit/marks';
 	import { arrowsOf, cellMarks, type Cell, type DpTableState } from './dp-table';
 
@@ -17,6 +19,8 @@
 
 	let { state: s, cellWidth, cellHeight = 34, label }: Props = $props();
 
+	/** Hydration-safe id for this table's arrow-head markers. */
+	const uid = $props.id();
 	const GAP = 10;
 	const BADGE_H = 15;
 	const HEAD_MARKS: Mark[] = ['visited', 'done', 'bad', 'active', 'candidate'];
@@ -78,13 +82,7 @@
 	role="img"
 	aria-label={label ?? s.title ?? 'DP table'}
 >
-	<defs>
-		{#each HEAD_MARKS as m (m)}
-			<marker id={`cpv-dpt-head-${m}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
-				<path class={`head head-${m}`} d="M0 1 L10 5 L0 9 z" />
-			</marker>
-		{/each}
-	</defs>
+	<ArrowMarkers {uid} prefix="cpv-dpt-head" marks={HEAD_MARKS} size={9} refX={9} />
 	{#if s.title}<text class="cpv-title" x="1" y="12">{s.title}</text>{/if}
 	{#if s.corner}
 		<text class="cpv-sub" x={rowHeadW - 8} y={titleH + headH - 6} text-anchor="end">{s.corner}</text>
@@ -107,7 +105,7 @@
 	{/each}
 	{#each arrows as a, k (k)}
 		{@const m = a.mark ?? 'visited'}
-		<path class="cpv-edge dpt-arrow" data-mark={m} d={arrowPath(a.from, a.to)} marker-end={`url(#cpv-dpt-head-${HEAD_MARKS.includes(m) ? m : 'visited'})`} />
+		<path class="cpv-edge dpt-arrow" data-mark={m} d={arrowPath(a.from, a.to)} marker-end={arrowUrl(uid, HEAD_MARKS.includes(m) ? m : 'visited', 'cpv-dpt-head')} />
 	{/each}
 	{#each arrows as a, k (k)}
 		{#if a.label}
@@ -127,20 +125,5 @@
 	}
 	.dpt-arrow {
 		stroke-linecap: round;
-	}
-	.head {
-		fill: var(--cp-viz-visited);
-	}
-	.head-done {
-		fill: var(--cp-mark-done);
-	}
-	.head-bad {
-		fill: var(--cp-mark-bad);
-	}
-	.head-active {
-		fill: var(--cp-viz-active);
-	}
-	.head-candidate {
-		fill: var(--cp-mark-candidate);
 	}
 </style>

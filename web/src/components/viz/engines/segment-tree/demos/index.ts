@@ -3,10 +3,12 @@ import { buildDemo } from './build';
 import { descentDemo } from './descent';
 import { iterQueryDemo, updateDemo } from './iterative';
 import { lazyDemo } from './lazy';
+import { setDemo } from './point';
 import { minQueryDemo, sumQueryDemo } from './query';
 
 export const stDemos = {
 	build: buildDemo,
+	set: setDemo,
 	update: updateDemo,
 	sum: sumQueryDemo,
 	min: minQueryDemo,

@@ -1,231 +1,776 @@
 ---
 title: "Huffman / Data Compression"
-description: "Huffman coding: build an optimal prefix code by repeatedly merging the two lightest weights with a priority queue, and reason about weighted depth."
+description: "Huffman coding: repeatedly merge the two lightest weights with a min-heap to build an optimal merge tree, which is both the cheapest way to cut a stick (CSES Stick Divisions) and the shortest prefix code. Exchange proof, ties, k-ary and length-limited variants."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/data-structures/heaps-and-ordered-sets
+  - topics/greedy/scheduling-exchange-arguments
 related:
   - topics/foundations/patterns/sorting
   - topics/greedy/prefix-constraints
+  - topics/dp/interval-dp
+  - topics/strings/trie
   - topics/graphs/mst
+templates:
+  - templates/greedy/huffman-coding.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). New motivating problem CSES 1161 Stick Divisions (the canonical judge problem for optimal merging; statement and sample read on cses.fi), solved in full with a new solution and kit; the old flagship (Huffman Coding Benchmark, codes) stays as the worked example's code part and keeps its kit with a checker. Nothing removed (checklist in the report): lane intro and 'what it is / is not' -> intro, Use when, Do not use when; old At A Glance (core worldview, main tools, complexity, main trap) -> At A Glance; strong signals / anti-cues -> Use when / Do not use when; prerequisites and compare points -> Before You Start and Connections And History; Problem Model -> Notation; The Greedy Pivot -> Why It Works (Lemma 2 + 3, now a full proof); invariants 1-4 -> Lemma 1 (merge sum), the template walk-through (heap = forest with its tie key) and Special Cases (one symbol); Complexity And Tradeoffs -> How Far It Scales; worked example 45 13 12 16 9 5 (224, the six codes) -> Worked Example; pitfalls -> Common Mistakes and Ties; exit criteria -> After this page you can; references kept. Added: Stick Divisions with proof of the reduction, overview figure, How Far It Scales with memory (1.6 MB / 3.2 MB / 6.4 MB) and the depth bound (42 for a total <= 1e9, 68 for 2e14), counterexample (left-to-right chain 9 vs 8) and Shannon-Fano (89 vs 87), ties figure (1 1 2 2: lengths 3 3 2 1 or 2 2 2 2), variants (two queues O(n) after sorting, k-ary with dummy zeros, shortest longest codeword, length-limited / package-merge, canonical codes, one leftover piece, adjacent-only = interval DP), history. Template rewritten: huffman_cost + build_huffman_codes (iterative DFS, the single-symbol code is now the empty string and the benchmark prints '-'), Assumes line, .test.cpp (subset DP, ties, overflow). Figure plan: overview yes (Stick Divisions sample as a merge tree), step figures 5 (HuffmanFrame on the worked example), visualizer yes (HuffmanViz, bespoke on kit/stepper DemoPlayer: forest TreeView + heap strip; runs build_huffman_codes' lines; no engine draws a growing forest), counterexample figure yes (two trees), ties figure yes; every number asserted in viz/huffman-data-compression/huffman.test.ts. Kits: stickdivisions (9 edge cases, 4 max shapes, brute = subset DP over first cuts), huffmancoding (7 edge cases, 4 max shapes, checker: prefix-free, cost = optimum). Injected bugs: int total caught by edge 8, max-heap caught by edge 3 (the sample). VNOJ: none, data/vnoj-index.json has no Huffman / optimal-merge problem. Index convention pass 2026-12-02: symbols are positions 0..n-1 of a 0-based vector (input order), as in the common references' vector + priority_queue code; stated in Assumes and the Template line. Open questions: Medium/Hard tiers (POJ 1521 Entropy, ABC252 F Bread, CF 884D, NOI 2015 Homer, CF 700D) are listed from memory of their statements; the depth bound theorem is cited, the tests check it only for totals <= 22."
 ---
 
-This lane is for the point where a greedy problem stops being:
+import HuffmanFrame from '~/components/viz/huffman-data-compression/HuffmanFrame.svelte';
+import HuffmanViz from '~/components/viz/huffman-data-compression/HuffmanViz.svelte';
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import { chainTrees, overviewTree, tieTrees, workedSteps } from '~/components/viz/huffman-data-compression/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- "keep every prefix feasible"
-- or "repair the worst current choice"
+export const W = workedSteps();
+export const OV = overviewTree('en');
+export const TT = tieTrees();
+export const CH = chainTrees();
 
-and becomes:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-- **merge the two lightest pieces**
-- build one optimal binary prefix-code tree
-- and reason about weighted depth, not about one scan invariant
-
-The repo's exact first route for this family is:
-
-- starter -> [huffman-coding.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/greedy/huffman-coding.cpp)
-- flagship note -> [Huffman Coding Benchmark](../../../practice/ladders/greedy/huffman-data-compression/huffmancoding/)
-- compare point -> [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)
-- compare point -> [Prefix Constraints](../prefix-constraints/)
-
-This lane intentionally teaches the **binary Huffman route first**:
-
-- positive symbol frequencies
-- min-heap over current subtree weights
-- repeated merge of the two smallest trees
-- weighted external path length and one deterministic code assignment
-
-It does **not** start from:
-
-- full file compressors
-- bitstream serialization
-- arithmetic coding
-- LZW or run-length coding
-- entropy proofs beyond the contest-facing greedy story
+Cut a stick into given pieces, paying the length of every stick you cut. Merge piles, paying the size of every merge. Give each
+letter a 0/1 codeword so that the encoded text is as short as possible. All three ask for the same object: a binary tree with the
+given weights at its leaves and the smallest **weighted depth**. Huffman's greedy builds it by merging the two lightest trees, again
+and again, with a min-heap. This page proves why that is optimal and when it is not the right tool.
 
 ## At A Glance
 
-- **Use when:** the objective is one optimal binary prefix code or one optimal merge tree from symbol frequencies
-- **Core worldview:** every merge pays its combined weight once more, so the total optimum is exactly the sum of merge costs
-- **Main tools:** min-heap, merge tree, leaf depths, deterministic tie-break policy
-- **Typical complexity:** `O(n log n)` for `n` symbols
-- **Main trap:** confusing "build one optimal prefix-code tree" with "implement a production compressor"
+- **Use when:** you combine (or split) $n$ items two at a time, any two may be combined, and each combination costs the total weight
+  of what is combined; or you need an optimal binary prefix code from frequencies. Cues: "cost of a cut is the length of the stick",
+  "merge two piles, pay their total", "minimum total cost to join all", "shortest prefix code / minimum expected code length",
+  "weighted path length", $n$ up to $2 \cdot 10^5$.
+- **Do not use when:**
+  - only **adjacent** items may be merged (piles in a row, Slimes): the cheapest pair can be the wrong first merge, use
+    [Interval DP](../../dp/interval-dp/) (or Garsia–Wachs);
+  - the cost of a merge is not the sum of the weights (a max, a product, a fixed fee): the merge-sum lemma breaks, look for a sort or a DP;
+  - you need a real file format (headers, bit packing, LZ77, arithmetic coding): this page builds the coding tree only;
+  - the task is a feasibility scan over ordered input with repairs: that is [Prefix Constraints](../prefix-constraints/);
+  - only priority-queue mechanics are asked, with nothing to prove: [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/).
+- **Key idea:** every merge pays its combined weight once, so the total cost is the sum of the internal nodes of the merge tree; in
+  some optimal tree the two lightest items are siblings, so merging them first loses nothing.
+- **Complexity:** $O(n \log n)$ time, $O(n)$ memory (the heap and the tree); codewords add their total length
+  ([numbers](#how-far-it-scales)).
+- **Template:** [huffman-coding.cpp](#the-template): `huffman_cost(w)` and `build_huffman_codes(w)` over a 0-based `vector` of
+  positive weights (symbol $i$ = input position $i$); one symbol costs 0 and gets the empty codeword; ties broken by
+  (weight, smallest symbol), first popped = left = `0`. Stress-tested.
+- **Main trap:** an `int` total (the answer passes $2^{31}$ long before the input does) and a max-heap by default
+  ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. turn a cutting or merging story into "minimise $\sum w_i \cdot \text{depth}_i$" and solve it with a min-heap;
+  2. prove Huffman's greedy with an exchange argument and the merge lemma;
+  3. build the codewords and explain why ties give different codes of the same cost;
+  4. code and stress-test CSES Stick Divisions;
+  5. (Going Deeper) adapt it to $k$-ary trees, a bounded code length, or a sorted input in $O(n)$.
 
-Strong study signals:
+## Before You Start
 
-- "repeatedly take the two smallest weights"
-- "optimal prefix code"
-- "weighted path length / expected code length"
-- "classic Huffman coding from the data-compression chapter"
+- **Min-heap** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `priority_queue<T, vector<T>, greater<T>>`
+  pops the smallest element in $O(\log n)$; the default `priority_queue` pops the **largest**.
+- **Exchange arguments** ([Scheduling And Exchange Arguments](../scheduling-exchange-arguments/)): take an optimal answer, swap two
+  elements towards the greedy choice, show the cost does not grow.
+- **Binary trees:** a **full** binary tree has 0 or 2 children at every node; the **depth** of a node is the number of edges from the
+  root. A tree with $n$ leaves has $n - 1$ internal nodes.
+- **Overflow** ([C++ for contests](../../foundations/cpp-language/)): `int` stops at about $2.1 \cdot 10^9$.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the task is really one range or prefix feasibility scan -> [Prefix Constraints](../prefix-constraints/)
-- the point is actual byte-level compression format details
-- the alphabet changes online and merge history is not the right object
-- **Practice ladder:** [Huffman / Data Compression Ladder](../../../practice/ladders/greedy/huffman-data-compression/)
+1. A min-heap holds `5 2 7`. You pop twice and push the sum of the two popped values. What does it hold now?
+2. A full binary tree has 6 leaves. How many internal nodes does it have?
+3. Is $10^5 \cdot 10^9$ inside the range of `int`? Of `long long`?
 
-## Prerequisites
+<Hint title="Answers">
+1. Pop `2`, pop `5`, push `7`: the heap holds `7 7` ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+2. 5: every internal node joins two trees into one, and 6 single leaves need 5 joins.
+3. $10^{14}$: not in `int` (about $2.1 \cdot 10^9$), well inside `long long` (about $9.2 \cdot 10^{18}$).
+</Hint>
 
-- [Greedy overview](../), because you should already be comfortable with exchange-style greedy thinking
-- [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/), because the implementation route is one disciplined min-heap process
-- [Sorting](../../foundations/patterns/sorting/) helps as a lighter compare point, because many merge problems begin by asking what order matters
+**Key terms**
 
-Helpful compare points:
+- **weight** $w_i$: the frequency of symbol $i$, the length of piece $i$, the size of pile $i$.
+- **merge tree:** a full binary tree whose leaves are the $n$ items; each internal node is one merge (or one cut, read backwards) and
+  weighs the sum of its leaves.
+- **weighted depth** (weighted external path length) $\sum_i w_i \cdot \text{depth}_i$: the cost to minimise.
+- **prefix code:** a set of 0/1 codewords where no codeword is the beginning of another, so a bit string decodes in one way only;
+  codewords are root-to-leaf paths of a binary tree (left = `0`, right = `1`).
+- **Huffman tree:** the merge tree built by always merging the two lightest current trees.
+- **forest:** the current set of trees; the heap holds one entry per tree.
 
-- [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/): use this when the main question is only priority-queue mechanics, not greedy optimality
-- [Prefix Constraints](../prefix-constraints/): use that family when feasibility lives in one scan over ordered input, not one merge forest
-- [Minimum Spanning Tree](../../graphs/mst/): another greedy tree-building family, but the proof lens is cut safety rather than weighted depth
+## Motivating Problem: Stick Divisions
 
-## Problem Model
+> You have a stick of length $x$ and want to divide it into $n$ sticks with given lengths $d_1, \dots, d_n$, whose total is $x$. In
+> one move you take any stick and divide it into two; the cost of the move is the length of the stick you divide. What is the
+> minimum total cost? Constraints: $1 \le x \le 10^9$, $1 \le n \le 2 \cdot 10^5$, $\sum d_i = x$.
 
-The canonical task in this lane is:
+This is CSES 1161 [Stick Divisions](https://cses.fi/problemset/task/1161).
 
-- you have `n` symbols
-- symbol `i` has frequency `f[i] > 0`
-- build one binary prefix code minimizing:
+**Input:** `x n`, then $d_1 \dots d_n$. **Output:** the minimum cost.
 
-```text
-sum(f[i] * code_length[i])
-```
+| Sample input | Sample output |
+| --- | --- |
+| `8 3`<br />`2 3 3` | `13` |
 
-Equivalently:
+By hand: cut 8 into 3 and 5 (cost 8), then 5 into 2 and 3 (cost 5): 13. Cutting 8 into 2 and 6 first costs $8 + 6 = 14$, because the
+piece that is cut again is longer. The order of the pieces along the stick does not matter; only which groups are separated first.
 
-- build one full binary tree whose leaves are the symbols
-- minimize weighted leaf depth
+## From Brute Force To The Idea
 
-That is the exact first model this repo teaches.
+### Notation
 
-## The Greedy Pivot
+Weights $w_0, \dots, w_{n-1} > 0$ (the code reads them into a 0-based `vector`; the examples name them `a`, `b`, `c`, ...). Any
+sequence of cuts is a **merge tree** read from the top: the root is the whole stick, each internal node is one cut, its two children are
+the two parts, and the leaves are the final pieces. The cost of a cut is the weight of its node.
 
-The central greedy fact is:
+### Brute Force
 
-- in some optimal tree, the two lightest symbols can be made siblings at maximum depth
+Try every first cut: split the set of pieces into two groups, solve each group recursively, add the total. Over subsets this is a DP
+`best[S] = sum(S) + min over splits S = A | B of best[A] + best[B]`, with $O(3^n)$ steps: fine for $n \le 15$, hopeless for
+$2 \cdot 10^5$.
 
-So if you merge those two symbols into one combined weight:
+### The Observation: Pay Per Level
 
-```text
-w = x + y
-```
+A piece at depth $d$ (it was inside $d$ cut sticks) contributes its length to each of those $d$ cuts. So
 
-the remaining problem is the same problem on one smaller instance.
+$$
+\text{cost} = \sum_{\text{internal nodes}} \text{weight} = \sum_i w_i \cdot \text{depth}_i .
+$$
 
-That is why the algorithm becomes:
-
-1. keep all current trees in a min-heap by weight
-2. remove the two lightest
-3. merge them
-4. push their parent back
-5. repeat until one tree remains
-
-This is the exact greedy backbone of Huffman coding.
-
-## Core Invariants
-
-The repo starter keeps four contest-facing invariants.
-
-### 1. The Heap Stores The Current Forest
-
-Every heap item means:
-
-- one subtree
-- one total frequency
-- one deterministic tie-break key for reproducible output
-
-So the heap is not just "numbers"; it is the current reduced instance.
-
-### 2. Every Merge Adds Its Weight Once To The Final Objective
-
-If two subtrees of weights `a` and `b` are merged, then all leaves inside them go one level deeper.
-
-So that merge increases the final weighted path length by exactly:
-
-```text
-a + b
-```
-
-This is the fastest sanity check in the whole lane.
-
-### 3. The Final Cost Equals The Sum Of All Merge Costs
-
-You can compute the optimum either by:
-
-- DFS on final leaf depths
-- or summing every internal merge weight
-
-Those two numbers must agree.
-
-### 4. One-Symbol Input Needs A Convention
-
-If `n = 1`, the mathematically clean codeword is the empty string.
-
-This repo prints:
-
-- weighted cost `0`
-- code `-`
-
-so the output stays visible and unambiguous.
-
-## Complexity And Tradeoffs
-
-With `n` symbols:
-
-- heap-based build: `O(n log n)`
-- DFS to assign codes: `O(n)`
-- memory: `O(n)`
-
-Rule of thumb:
-
-- one optimal merge / prefix-code tree -> this lane
-- one scan with prefix feasibility -> [Prefix Constraints](../prefix-constraints/)
-- one PQ process without a proof obligation -> reopen [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)
-
-## Worked Example
-
-Classic frequencies:
+Heavy pieces should be shallow, light pieces deep. Read the cuts **backwards**: start from the pieces and glue two sticks into one,
+paying the length of the result. The two lightest sticks should be glued first, because whatever they are glued into, they will sit
+at the bottom. The [proof](#why-it-works) turns this into a theorem. The algorithm:
 
 ```text
-45 13 12 16 9 5
+put every weight into a min-heap
+cost = 0
+while the heap has at least 2 elements:
+    a = pop smallest, b = pop smallest
+    cost += a + b
+    push a + b
+answer cost
 ```
 
-The deterministic repo starter builds one valid optimal code such as:
+The sample backwards: glue 2 and 3 into 5 (cost 5), glue 3 and 5 into 8 (cost 8): 13.
 
-```text
-0
-101
-100
-111
-1101
-1100
+<TreeView nodes={OV.nodes} title="8 = 2 + 3 + 3 as a merge tree" caption="Each internal node is one cut and costs its own length: 8 + 5 = 13. The 2 and the first 3 sit two cuts deep, the other 3 one cut deep: 2·2 + 3·2 + 3·1 = 13." />
+
+<Legend lang="en" items={[{ mark: 'active', label: 'internal node = one cut (its cost)' }, { mark: 'done', label: 'final piece, with its depth' }]} />
+
+What to notice: the two numbers in the caption are the same sum counted two ways, by cut and by piece. Huffman's greedy only has to
+decide the **shape** of the tree; the cost follows.
+
+### How Far It Scales
+
+$n$ items. The subset DP costs $O(3^n)$; the heap does $n - 1$ rounds of two pops and one push, $O(n \log n)$. At roughly $10^8$
+simple steps per second:
+
+| $n$ | subset DP $3^n$ | heap $n \log_2 n$ | fits in 1 s |
+| --- | --- | --- | --- |
+| 10 | 59,049 | 33 | both |
+| 15 | 1.4·10⁷ | 59 | both |
+| 20 | 3.5·10⁹ | 86 | heap only |
+| 2·10⁵ | — | 3.5·10⁶ | heap only |
+
+**Size of the answer.** The answer is at most $\sum w_i \cdot \lceil \log_2 n \rceil$ (a balanced tree is one candidate). In Stick
+Divisions that is $10^9 \cdot 18 = 1.8 \cdot 10^{10}$; with $2 \cdot 10^5$ weights up to $10^9$ it is $3.6 \cdot 10^{15}$. Both need
+`long long`; neither comes near $9.2 \cdot 10^{18}$.
+
+**Depth.** A Huffman tree can be deep only if the weights grow like Fibonacci numbers: with integer weights and a total of at most
+$10^9$, no codeword is longer than 42 bits (68 for a total of $2 \cdot 10^{14}$). The template still walks the tree with an explicit
+stack, so depth never matters for the call stack.
+
+**Memory at the real limits** ($n = 2 \cdot 10^5$), against the usual 256 MB:
+
+| Program | Largest structures | Bytes |
+| --- | --- | --- |
+| Stick Divisions | heap: $n$ `long long` | 1.6 MB |
+| `build_huffman_codes` | `left`, `right` ($2n - 1$ ints each) + heap (16-byte tuples) | 3.2 + 3.2 MB |
+| codewords | one 32-byte `std::string` per symbol | 6.4 MB + long codes |
+
+Memory is never the bottleneck.
+
+## Worked Example, Step By Step
+
+The classic example (CLRS 16.3): six symbols `a`–`f` with frequencies `45 13 12 16 9 5` (in thousands; or a stick of length 100 cut
+into these pieces). The figures are frames of the [visualizer](#guided-exercise), which runs the template's `build_huffman_codes`. The
+heap row lists the trees in pop order; the letters under a weight are the symbols in that tree.
+
+**Start: six one-leaf trees.**
+
+<HuffmanFrame step={W.init} lang="en" />
+
+What to notice: the heap key is the pair (weight, smallest symbol), so `f 5` comes out first and `e 9` second.
+
+**Merge 1: 5 + 9 = 14.**
+
+<HuffmanFrame step={W.merge1} lang="en" />
+
+What to notice: the new tree `14` goes back into the heap like any other weight. The cost grows by 14, because `e` and `f` each moved
+one level down.
+
+**After merge 3:** 12 + 13 = 25, then 14 + 16 = 30.
+
+<HuffmanFrame step={W.merge3} lang="en" />
+
+What to notice: the cost is $14 + 25 + 30 = 69$ and three trees remain (`25`, `30`, `45`). The heaviest symbol `a` has not been
+touched yet: it will end up closest to the root.
+
+**The last merge: 45 + 55 = 100.**
+
+<HuffmanFrame step={W.last} lang="en" />
+
+What to notice: the merges were 14, 25, 30, 55, 100, and their sum $224$ is the answer. The root weighs the total, 100, as every root does.
+
+**The codewords.**
+
+<HuffmanFrame step={W.codes} lang="en" />
+
+What to notice: `a` = `0`, `b` = `101`, `c` = `100`, `d` = `111`, `e` = `1101`, `f` = `1100`. Check:
+$45 \cdot 1 + 13 \cdot 3 + 12 \cdot 3 + 16 \cdot 3 + 9 \cdot 4 + 5 \cdot 4 = 224$, the sum of the merges. A fixed-length code needs 3
+bits per symbol, $3 \cdot 100 = 300$.
+
+## Guided Exercise
+
+The visualizer runs `build_huffman_codes` from the template. It opens on the worked example; type your own weights (1 to 10 of them).
+
+1. Enter `2 3 3` (the Stick Divisions sample). Before stepping, predict both merges and the cost.
+2. Enter `1 1 1 1`. Predict the shape of the tree. What would a "merge the newest tree with the next weight" rule cost?
+3. Enter `1 1 2 2`. Which tree does the template merge second, the new `2` or the leaf `2`? Write the code lengths.
+4. Enter `1 1 2 3 5 8`. Predict the depth of the tree before you step.
+5. Enter one weight, `7`. What is the cost, and what is the codeword?
+
+<HuffmanViz client:visible lang="en" />
+
+<Hint title="Check 1">
+5 = 2 + 3 (cost 5), then 8 = 3 + 5 (cost 13): the sample's answer.
+</Hint>
+
+<Hint title="Check 2">
+Two merges of `1 + 1`, then `2 + 2`: cost $2 + 2 + 4 = 8$, a perfect tree of depth 2. The chain `((1 + 1) + 1) + 1` costs
+$2 + 3 + 4 = 9$ ([counterexample](#counterexample-merge-the-newest-tree-with-the-next-weight)).
+</Hint>
+
+<Hint title="Check 3">
+After `1 + 1 = 2` the heap holds three trees of weight 2. The new one contains symbol `a`, the smallest, so it is popped first, with
+the leaf `c`: lengths 3, 3, 2, 1. Another tie rule gives 2, 2, 2, 2. Both cost 12 ([Ties](#ties-and-the-shape-of-the-tree)).
+</Hint>
+
+<Hint title="Check 4">
+Each merge takes the tree just built: 2, 4, 7, 12, 20. The two `1`s end at depth 5, the tree is a chain. Fibonacci-like weights are
+the deepest possible ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+<Hint title="Check 5">
+Cost 0 and the empty codeword (the benchmark prints `-`). Whether one symbol needs one bit is a convention of the problem
+([Special Cases](#special-cases-and-optimisations)).
+</Hint>
+
+## Why It Works
+
+Call a binary tree with the $n$ items as leaves a **code tree**; its cost is $\sum w_i \cdot \text{depth}_i$.
+
+**Lemma 1 (merge sum).** The cost of a full code tree equals the sum of the weights of its internal nodes, where a node weighs the sum of
+the leaves below it. *Proof.* A leaf at depth $d$ lies below exactly $d$ internal nodes (its ancestors), so summing the internal nodes
+counts $w_i$ exactly $\text{depth}_i$ times. ∎ This is why `cost += a + b` per merge is the whole answer, and why the Stick Divisions
+cost (one term per cut) is a code-tree cost.
+
+**Lemma 2 (full trees).** Some optimal code tree is full. *Proof.* If an internal node has one child, replace it by that child: every
+leaf below moves up one level and the cost drops (weights are positive). ∎
+
+**Lemma 3 (exchange: the two lightest are siblings).** Let $x$ and $y$ be two items of smallest weight. Some optimal tree has $x$ and
+$y$ as **sibling leaves at the maximum depth**. *Proof.* Take an optimal full tree $T$ and a deepest internal node; its two children
+$p, q$ are leaves at the maximum depth $D$ (a deeper node would contradict "deepest"). Swap $x$ with $p$: the cost changes by
+
+$$
+(w_x - w_p)(D - \text{depth}_x) \le 0,
+$$
+
+because $w_x \le w_p$ and $\text{depth}_x \le D$. Swap $y$ with $q$ the same way. The tree stays optimal, and now $x, y$ are the
+siblings $p, q$. ∎ Ties do not matter here: any two items of the two smallest weights work.
+
+**Lemma 4 (merge lemma).** Let $T$ be a full tree in which $x, y$ are sibling leaves with parent $z$. Replace the pair by one leaf $z$
+of weight $w_x + w_y$; call the result $T'$. Then
+
+$$
+\text{cost}(T) = \text{cost}(T') + w_x + w_y .
+$$
+
+*Proof.* By Lemma 1, $T$ and $T'$ have the same internal nodes except $z$, which weighs $w_x + w_y$ and is internal only in $T$. ∎
+The map works in both directions: every tree for the reduced instance (with $z$ as an item) expands to a tree for the original one by
+hanging $x$ and $y$ under $z$, with cost exactly $w_x + w_y$ more.
+
+**Theorem.** Huffman's tree is optimal. *Proof by induction on $n$.* For $n \le 2$ there is only one full tree. For $n > 2$, Huffman
+merges the two lightest items $x, y$ into $z$ and then builds a Huffman tree $H'$ for the $n - 1$ items with $z$; by induction $H'$ is
+optimal for them, and $\text{cost}(H) = \text{cost}(H') + w_x + w_y$ (Lemma 4). Take an optimal tree $T$ with $x, y$ siblings
+(Lemma 3) and reduce it to $T'$: $\text{cost}(T) = \text{cost}(T') + w_x + w_y \ge \text{cost}(H') + w_x + w_y = \text{cost}(H)$. ∎
+
+**Corollary (Stick Divisions).** Every division plan is a full code tree over the pieces (Lemma 1), and every full tree is a plan
+(cut the root stick into its two subtrees, recursively). So the minimum cost is the Huffman cost.
+
+**Prefix codes.** Codewords that are root-to-leaf paths form a prefix code, because symbols are only at leaves. Conversely, a prefix
+code defines a binary tree (a [trie](../../strings/trie/) of its codewords) with the symbols at the leaves and
+$\text{len}_i = \text{depth}_i$. So the shortest prefix code is the cheapest code tree: Huffman again.
+
+### Ties And The Shape Of The Tree
+
+When weights tie, the heap may pop either; Lemma 3 holds for any choice, so **every tie rule gives an optimal cost**, but the trees
+(and the codeword lengths) can differ. `1 1 2 2`:
+
+<div class="cpv-row">
+<TreeView nodes={TT.template.nodes} title="template rule: lengths 3 3 2 1" />
+<TreeView nodes={TT.leavesFirst.nodes} title="leaves first: lengths 2 2 2 2" />
+</div>
+
+What to notice: $1 \cdot 3 + 1 \cdot 3 + 2 \cdot 2 + 2 \cdot 1 = 12$ and $1 \cdot 2 + 1 \cdot 2 + 2 \cdot 2 + 2 \cdot 2 = 12$: the same cost, different trees. A checker must
+accept any optimal code; when a problem asks for the code with the shortest longest codeword, the tie rule matters
+([variant](#shortest-longest-codeword)). The template's rule (weight, smallest symbol) is only there to make the output reproducible.
+
+### Counterexample: Merge The Newest Tree With The Next Weight
+
+A tempting shortcut: sort the weights once and glue them left to right, always onto the tree just built. On `1 1 1 1` it builds a
+chain:
+
+<div class="cpv-row">
+<TreeView nodes={CH.chain.nodes} title="chain: 2 + 3 + 4 = 9" />
+<TreeView nodes={CH.huffman.nodes} title="Huffman: 2 + 2 + 4 = 8" />
+</div>
+
+<Legend lang="en" items={[{ mark: 'bad', label: 'merge of the chain' }, { mark: 'done', label: 'merge of the Huffman tree' }]} />
+
+What to notice: after the first merge the new tree weighs 2 while two `1`s are still waiting. The chain glues the 2 to a 1, which keeps
+the first two leaves sinking; Huffman glues the two `1`s. Lemma 3 needs the two **current** lightest trees, and a merged tree can be
+heavier than a waiting leaf. The same mistake is [Common Mistake](#common-mistakes) 3.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/greedy/huffman-coding.cpp" mark="26-36,49-60,61-71" />
+
+- **Lines 26–36, `huffman_cost`:** the whole algorithm when only the cost is asked. `greater<long long>` makes it a **min**-heap; the
+  constructor from the range builds the heap in $O(n)$. `cost` is `long long`.
+- **Lines 49–60, building the tree:** nodes `0..n-1` are the leaves, node `u = n, n+1, ...` is the $(u - n + 1)$-th merge, and the root
+  is `2n - 2`. A heap entry is (weight, smallest symbol in the tree, node); `tuple` compares in that order, so ties are broken by
+  the smallest symbol and the output is deterministic. The first tree popped becomes `left[u]`.
+- **Lines 61–71, the codewords:** an explicit stack of (node, path so far); a leaf stores its path. Left adds `0`, right adds `1`. For
+  $n = 1$ the function returns before (line 47) with cost 0 and the empty codeword.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/greedy/huffman-data-compression/stickdivisions.cpp" mark="18-20,28-35" />
+
+- **Lines 18–20:** the input starts with `x` and then `n`. `x` itself is not needed: it is the root's weight, and the last merge
+  adds it automatically.
+- **Lines 28–35:** `huffman_cost` inlined. For $n = 1$ the loop never runs and the answer is 0 (no cut).
+- On the sample the heap pops 2, 3 (cost 5), then 3, 5 (cost 13).
+
+## Common Mistakes
+
+Mistakes of the variants ($k$-ary, limited length, adjacent merges) are written next to each variant in [Going Deeper](#going-deeper).
+
+**1. An `int` total.**
+
+```cpp
+int cost = 0;   // WRONG: ten pieces of 1e8 cost 3.4e9
 ```
 
-with weighted cost:
+Test: `1000000000 10` / ten times `100000000`. Correct `3400000000`; an `int` prints garbage. The input fits `int`; the answer does not.
 
-```text
-224
+**2. The default `priority_queue` (a max-heap).**
+
+```cpp
+priority_queue<long long> pq;   // WRONG: pops the two largest
 ```
 
-The exact codes depend on the tie policy, but the minimum cost is the real invariant.
+Test: the sample `8 3` / `2 3 3`. Correct 13; merging 3 + 3 first gives $6 + 8 = 14$.
 
-## Common Pitfalls
+**3. Sorting once and merging along the sorted order.**
 
-- proving only that the smallest pair "looks good" instead of using the sibling-at-maximum-depth reduction
-- forgetting that multiple optimal code assignments can exist under ties
-- trying to teach file headers, byte packing, or decompression formats in the first lane
-- mishandling the one-symbol case
+```cpp
+sort(w.begin(), w.end());
+long long cur = w[0], cost = 0;
+for (int i = 1; i < n; i++) { cur += w[i]; cost += cur; }   // WRONG: a chain
+```
 
-## Exit Criteria
+Test: `4 4` / `1 1 1 1`. Correct 8; the chain gives 9 ([counterexample](#counterexample-merge-the-newest-tree-with-the-next-weight)). A
+sorted input still needs the heap (or the [two-queue method](#two-queues-on-sorted-input-on)), because merged trees must be compared
+with waiting ones.
 
-After this section, you should be able to:
+**4. `while (!pq.empty())` instead of `while (pq.size() > 1)`.** The loop pops two elements when only one is left: undefined behaviour
+on every input, a crash or garbage on `7 1` / `7`. The loop stops when **one** tree is left.
 
-- explain why the two smallest weights are merged first
-- compute weighted path length both from merge sums and from final depths
-- implement one deterministic binary Huffman builder with a min-heap
-- know why this lane is about greedy optimal merge, not about industrial compression tooling
+**5. Charging a single symbol.** Test: `7 1` / `7`. Stick Divisions wants 0 (no cut). A problem that counts bits of an encoded text may
+want 1 bit per character when only one distinct character occurs; read the statement and special-case it
+([Special Cases](#special-cases-and-optimisations)).
 
-## Go Deeper
+## Generate Tests And Compare
 
-- Reference: [Algorithms 4/e - Huffman](https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/Huffman.html)
-- Reference: [Algorithms 4/e - Data Compression slides](https://algs4.cs.princeton.edu/lectures/keynote/55DataCompression.pdf)
-- Reference: [Cornell CS312 - Priority Queues, Heaps, Huffman Coding](https://www.cs.cornell.edu/courses/cs312/2002sp/lectures/lec19.asp)
-- Practice: [Greedy ladders](../../../practice/ladders/greedy/)
+The loop is five lines; what breaks it is a type, a heap direction or a shortcut that the samples do not catch. The general workflow
+(the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Stick Divisions (motivating) | subset DP over first cuts, $n \le 12$ | 9 (listed below) |
+| Huffman Coding Benchmark (worked example, codes) | the same DP for the cost; a checker validates the codes | 7 |
+
+<CodeFromFile path="solutions/greedy/huffman-data-compression/stickdivisions.gen.cpp" mark="7-16" />
+
+The marked lines are the edge-case list: one piece, two pieces, the sample, four equal pieces (the chain trap), ties, Fibonacci
+lengths (a deep tree), one long piece, ten pieces of $10^8$ (the overflow) and twelve equal pieces. Small inputs have $n \le 10$ and
+lengths up to 9 (often only 1 and 2, so ties are common). Max inputs have $n = 2 \cdot 10^5$ and $x$ up to $10^9$: all equal, a random
+split, one long piece and ones, and Fibonacci lengths followed by ones.
+
+<CodeFromFile path="solutions/greedy/huffman-data-compression/stickdivisions.brute.cpp" />
+
+The brute force tries every first cut (every split of the set into two non-empty groups): it knows nothing about lightest pieces.
+
+Run: `bash ../../../scripts/stress.sh stickdivisions 500` in `solutions/greedy/huffman-data-compression` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/greedy/huffman-data-compression --max 3` from the repo root. The benchmark's checker
+(`huffmancoding.check.cpp`) accepts any optimal prefix code: every codeword is 0/1, none is a prefix of another, and
+$\sum w_i \cdot \text{len}_i$ equals the printed cost and the optimum. The template has its own test, `templates/greedy/huffman-coding.test.cpp`
+(the subset DP on 3000 random inputs, the worked example's codes, ties, a total of $2.2 \cdot 10^{15}$).
+
+**What the kit caught.** With injected bugs: an `int` total ([mistake 1](#common-mistakes)) fails edge case 8; the max-heap
+(mistake 2) fails edge case 3, the sample; a cost that is off for $n = 3$ only fails small seed 5.
+
+**When a test of this technique fails,** print every merge as `a + b = s` and the running cost: a merge that is not of the two smallest
+current values points at the heap; a correct merge list with a wrong total points at the type or the loop condition.
+
+**Edge-case checklist for optimal merging:**
+
+- $n = 1$ (cost 0, or the problem's convention) and $n = 2$;
+- all weights equal, with $n$ a power of two and not;
+- ties between a merged tree and a waiting leaf;
+- Fibonacci-like weights (the deepest tree);
+- one heavy weight and many light ones;
+- a total beyond $2^{31}$;
+- weight 0, if the statement allows it (Huffman still works; such a symbol gets a long codeword).
+
+The generators cover every item except weight 0 (not allowed in Stick Divisions or the benchmark).
+
+## Going Deeper
+
+Everything above is the core: the merge-sum view, the exchange proof, the heap and its kit. This layer is the reference: an $O(n)$
+build for sorted input, $k$-ary trees, the shortest longest codeword and length limits, canonical codes, what changes when only
+neighbours may merge, and where Huffman coding comes from. [Check Yourself](#check-yourself) and the
+[Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Two Queues On Sorted Input, O(n)
+
+If the weights come sorted, keep two FIFO queues: the leaves (sorted) and the merged trees. Merged weights are created in
+non-decreasing order (each merge takes the two smallest of everything, so the next merge is at least as heavy), so the second queue
+stays sorted too, and the two smallest trees are always among the two queue fronts. $O(n)$ time after sorting, $O(n)$ memory. This is
+van Leeuwen's method (1976).
+
+**Pitfall: unsorted input.** The method needs both queues sorted; on unsorted input, sort first ($O(n \log n)$, the same as the heap).
+
+### k-ary Huffman Trees
+
+Each merge combines up to $k$ trees (a code over $k$ symbols, or "split a stick into up to $k$ parts"). Greedy: merge the $k$ lightest.
+A full $k$-ary tree with $m$ leaves needs $(m - 1) \bmod (k - 1) = 0$, so first **add zero-weight dummy leaves** until
+$(n - 1) \bmod (k - 1) = 0$. The proof is Lemma 3 with $k$ siblings at the bottom; the dummies make sure the bottom level is full,
+where the lightest items belong. $O(n \log n)$ time, $O(n)$ memory. Example: `1 1 1 1` with $k = 3$: $n - 1 = 3$ is odd, add one dummy
+0; merge $0 + 1 + 1 = 2$, then $1 + 1 + 2 = 4$: cost 6. Without the dummy, merging $1 + 1 + 1 = 3$ first and then $1 + 3$ costs 7.
+
+**Pitfall: no dummies.** Merging the $k$ lightest without padding leaves a root with fewer than $k$ children while light items sit
+deep; Codeforces 884D *Boxes And Balls* ($k = 3$) is exactly this trap.
+
+### Shortest Longest Codeword
+
+Among optimal trees, some problems want the one with the smallest height (NOI 2015 *Homer's Epic*, together with $k$-ary). Break
+weight ties by **height**: pop the tree with the smaller height first (equivalently, among equal weights, prefer the older trees).
+`1 1 2 2` then gives lengths 2 2 2 2 instead of 3 3 2 1 ([Ties](#ties-and-the-shape-of-the-tree)). Every tie rule is optimal for the
+cost, so this one changes only the shape. $O(n \log n)$ time, $O(n)$ memory.
+
+**Pitfall: two answers.** Such a problem prints the cost and the height; both must come from the same run with this tie rule.
+
+### Length-Limited Codes
+
+If no codeword may be longer than $L$ (DEFLATE uses $L = 15$), Huffman's tree may be too deep, and simply cutting it is not optimal. The
+**package-merge** algorithm (Larmore and Hirschberg, 1990) finds the optimal code with lengths at most $L$ in $O(nL)$ time: it treats
+each symbol as $L$ coins of denominations $2^{-1}, \dots, 2^{-L}$ and solves a coin-collector problem by repeatedly pairing
+("packaging") the cheapest items of one denomination and merging them into the next. Contest use is rare; know that it exists.
+
+### Canonical Codes
+
+Only the code **lengths** matter for the cost. Given the lengths, assign codewords in order of (length, symbol): the first codeword is
+all zeros, each next one is the previous plus one, shifted left when the length grows. Every prefix code with these lengths has the same
+cost, and the canonical one can be sent as just the list of lengths (DEFLATE, JPEG). Kraft's inequality $\sum 2^{-\text{len}_i} \le 1$
+says when lengths are achievable at all; a full tree gives equality.
+
+### One Leftover Piece
+
+AtCoder ABC252 F *Bread*: one bread of length $L \ge \sum A_i$ is cut into the children's pieces, and a leftover may remain. The leftover
+is just one more piece: add $L - \sum A_i$ as a weight when it is positive, then run Huffman. The proof is unchanged (the leftover is a
+leaf like any other).
+
+### Adjacent Merges Only
+
+Piles in a row, and only neighbours may merge (Slimes, stone merging): the cheapest adjacent pair can be the wrong first merge
+(`3 3 2 4`: 25 by the greedy, 24 by the DP, on [Interval DP](../../dp/interval-dp/#counterexample-merge-the-cheapest-pair-first)).
+Lemma 3 fails because the two lightest items may not be neighbours in an optimal tree. The DP is $O(n^3)$, $O(n^2)$ with Knuth's
+optimisation, and the Garsia–Wachs algorithm (also Hu–Tucker for alphabetic codes) does it in $O(n \log n)$.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| any two items may merge, cost = sum (cuts, piles, prefix code) | Huffman, min-heap |
+| the same, input already sorted | two queues, $O(n)$ |
+| up to $k$ items per merge | pad with zeros to $(n - 1) \bmod (k - 1) = 0$, merge $k$ at a time |
+| also minimise the height | ties by height (older trees first) |
+| codeword length at most $L$ | package-merge, $O(nL)$ |
+| send the code compactly | canonical code from the lengths |
+| a leftover piece | one more weight |
+
+For situations where Huffman is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **One symbol.** The merge tree is a single leaf: cost 0, codeword empty. Stick Divisions and Add All want 0. A problem that counts the
+  bits of an encoded text may require 1 bit per character when the text has one distinct character (POJ 1521 *Entropy* expects the
+  text length in that case). The template returns 0 and `""`; the caller applies the problem's convention.
+- **Weight 0.** Allowed by the algorithm (Lemma 2 still holds for the cost); a zero-weight symbol gets a long codeword. Drop symbols that
+  never occur unless the problem wants a code for them.
+- **Building the heap.** `priority_queue pq(w.begin(), w.end())` heapifies in $O(n)$ instead of $n$ pushes; the merges still cost
+  $O(n \log n)$.
+- **Only the cost.** No tree, no codes: `huffman_cost`, $8n$ bytes.
+- **The total as a check.** The last merge always weighs $\sum w_i$; for Stick Divisions that is $x$, a free sanity check.
+- **Codes for long inputs.** Store lengths (or parents) instead of strings when $n$ is large and only lengths are needed.
+
+## Connections And History
+
+- **Huffman (1952).** David A. Huffman found the algorithm as a student, in a term paper for Robert Fano's information theory course at
+  MIT, and published it as *A Method for the Construction of Minimum-Redundancy Codes* (Proc. IRE 40, 1952). The earlier top-down
+  method of **Shannon and Fano** splits the sorted symbols into two halves of nearly equal weight, recursively; it is not optimal:
+  `15 7 6 6 5` costs 89 with Shannon–Fano and 87 with Huffman.
+- **Entropy.** With probabilities $p_i = w_i / W$, the average Huffman codeword length $L$ satisfies $H \le L < H + 1$, where
+  $H = -\sum p_i \log_2 p_i$ is Shannon's entropy. Arithmetic coding gets closer to $H$ by not rounding each symbol to whole bits;
+  dictionary methods (LZ77, LZW) exploit repeated substrings instead. Real formats (DEFLATE = LZ77 + canonical length-limited Huffman)
+  are outside this page.
+- **Optimal merge patterns.** Merging $n$ sorted files two at a time, where a merge costs the total length, is the same problem
+  (Horowitz–Sahni). So is CSES Stick Divisions read backwards, and UVa *Add All*.
+- **Trees and tries.** A prefix code is a binary [trie](../../strings/trie/) of its codewords; Huffman picks the trie shape.
+- **Other greedy trees.** [Minimum Spanning Tree](../../graphs/mst/) is another greedy that builds a tree by merging, but its proof
+  is the cut property and its cost is per edge, not per level. Interval and alphabetic versions (fixed leaf order) need
+  [Interval DP](../../dp/interval-dp/) or Hu–Tucker / Garsia–Wachs.
+- **In this site.** The exchange argument starts on [Scheduling And Exchange Arguments](../scheduling-exchange-arguments/); the heap is
+  [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/); scan-and-repair greedies are
+  [Prefix Constraints](../prefix-constraints/).
+
+## Check Yourself
+
+1. Stick Divisions with `20 4` / `4 4 6 6`. Give the merges and the answer.
+
+<Hint title="Answer">
+4 + 4 = 8, then 6 + 6 = 12, then 8 + 12 = 20: $8 + 12 + 20 = 40$.
+</Hint>
+
+2. In Lemma 3, why must $p$ and $q$ be at the **maximum** depth?
+
+<Hint title="Answer">
+The swap changes the cost by $(w_x - w_p)(\text{depth}_p - \text{depth}_x)$. With $w_x \le w_p$ this is $\le 0$ exactly when
+$\text{depth}_p \ge \text{depth}_x$, and a leaf at the maximum depth is at least as deep as every $x$ ([Lemma 3](#why-it-works)).
+</Hint>
+
+3. Find the bug: a solution sorts the weights, puts them in a `vector` and repeatedly merges `v[0] + v[1]`, appending the sum at the
+   end and erasing the two first elements.
+
+<Hint title="Answer">
+The appended sum can be smaller than values still waiting, so `v[0], v[1]` are no longer the two smallest. On `1 1 3 3` it merges
+1 + 1 = 2 (appended after the 3s), then 3 + 3 = 6, then 2 + 6: $2 + 6 + 8 = 16$. Huffman merges 2 + 3 = 5 second: $2 + 5 + 8 = 15$.
+Keep a heap, or a second queue for the sums (the [two-queue method](#two-queues-on-sorted-input-on)).
+</Hint>
+
+4. Does the proof still work if the cost of merging $a$ and $b$ is $\max(a, b)$ instead of $a + b$?
+
+<Hint title="Answer">
+No. Lemma 1 (the cost is the sum of the internal nodes, so each leaf pays once per level) needs a merge to cost the sum. With $\max$
+the cost is no longer $\sum w_i \cdot \text{depth}_i$, the exchange in Lemma 3 has nothing to compare, and the problem needs its own
+analysis ([Do not use when](#at-a-glance)).
+</Hint>
+
+5. **Which statements fit this technique?** For each, say "Huffman" or name the better tool.
+
+   - (a) $n$ ropes; joining two ropes costs the sum of their lengths; join all of them as cheaply as possible.
+   - (b) $n$ piles in a row; merge two **neighbouring** piles, paying their total; merge all.
+   - (c) Choose codeword lengths for 26 letters with given frequencies to minimise the encoded length.
+   - (d) Join $n$ ropes; joining two ropes costs the **product** of their lengths.
+   - (e) Split a stick into the given pieces, each cut costs the length of the stick, at most three parts per cut.
+
+<Hint title="Answer">
+(a) Huffman. (b) trap: neighbours only, [Interval DP](../../dp/interval-dp/). (c) Huffman (lengths = depths). (d) trap: not a sum;
+every order pays $\sum_{i < j} a_i a_j$ (each pair of original ropes is multiplied exactly once, when their groups meet), so no
+algorithm is needed. (e) ternary Huffman with zero padding ([k-ary](#k-ary-huffman-trees)).
+</Hint>
+
+6. (Going Deeper) Ternary Huffman on `1 2 3 4`: how many dummies, which merges, what cost?
+
+<Hint title="Answer">
+$n - 1 = 3$ is odd, so add one 0: merge $0 + 1 + 2 = 3$, then $3 + 3 + 4 = 10$: cost 13.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems carry their Codeforces rating. No VNOJ problem is listed: the VNOI Wiki
+index of this repo has no Huffman or optimal-merge problem.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Stick Divisions', url: 'https://cses.fi/problemset/task/1161', note: 'motivating problem, solved in full above' },
+		{ judge: 'Repo', name: 'Huffman Coding Benchmark', url: 'https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/greedy/huffman-data-compression/huffmancoding.cpp', note: 'the codewords of the worked example; any optimal prefix code is accepted' },
+		{ judge: 'UVa', name: '10954 - Add All', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=1895', note: 'merge sum, several tests per input' },
+		{ judge: 'POJ', name: '3253 - Fence Repair', url: 'http://poj.org/problem?id=3253', note: 'Stick Divisions again; the answer needs long long (mistake 1)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC252 F - Bread', url: 'https://atcoder.jp/contests/abc252/tasks/abc252_f', note: 'one leftover piece as one more weight' },
+		{ judge: 'POJ', name: '1521 - Entropy', url: 'http://poj.org/problem?id=1521', note: 'bits of an encoded text, the one-character convention' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '884D - Boxes And Balls', url: 'https://codeforces.com/problemset/problem/884/D', rating: 2300, note: 'ternary Huffman with a zero dummy' },
+		{ judge: 'LOJ', name: 'NOI 2015 - Homer\'s Epic (荷马史诗)', url: 'https://loj.ac/p/2132', note: 'k-ary Huffman, then the shortest longest codeword' },
+		{ judge: 'Codeforces', name: '700D - Huffman Coding on Segment', url: 'https://codeforces.com/problemset/problem/700/D', rating: 3100, note: 'Huffman cost of many subarrays: Mo\'s algorithm and counting by value' },
+	]}
+/>
+
+For *Entropy*:
+
+<Hint n={1}>
+Count how often each character occurs; the Huffman cost of these counts is the number of bits. The 8-bit ASCII size is $8 \cdot$ length.
+</Hint>
+
+<Hint n={2}>
+If only one distinct character occurs, the expected answer is one bit per character, not 0.
+</Hint>
+
+For *Boxes And Balls*:
+
+<Hint n={1}>
+Read the process backwards: putting a group of balls into 2 or 3 boxes costs the group's size. That is a merge tree with 2 or 3
+children per node.
+</Hint>
+
+<Hint n={2}>
+Merge the three lightest each time. If $n$ is even, first add one ball count 0 so that $(n - 1) \bmod 2 = 0$.
+</Hint>
+
+For *Homer's Epic*:
+
+<Hint n={1}>
+$k$-ary Huffman with dummies of weight 0; the heap key is (weight, height).
+</Hint>
+
+<Hint n={2}>
+Print the sum of the merges and the height of the final tree.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Huffman coding: contest checklist">
+
+**Key takeaways:**
+
+- Cost of a merge tree = sum of its internal nodes = $\sum w_i \cdot \text{depth}_i$.
+- Always merge the **two lightest current** trees (min-heap); merged trees go back into the heap.
+- Proof: the two lightest are siblings at the bottom of some optimal tree (exchange), and merging them reduces to $n - 1$ items.
+- Ties: any rule gives the optimal cost; codes and heights may differ.
+
+**Recognition cues:** "cut costs the stick's length", "merge two, pay the total", "join all ropes", "prefix code", "expected code length".
+
+**Core to know by heart:**
+
+```cpp
+priority_queue<long long, vector<long long>, greater<long long>> pq(w.begin(), w.end());
+long long cost = 0;
+while (pq.size() > 1) { long long a = pq.top(); pq.pop(); long long b = pq.top(); pq.pop(); cost += a + b; pq.push(a + b); }
+```
+
+**Before you submit:**
+
+- `long long` cost ([mistake 1](#common-mistakes));
+- `greater<>`, not the default max-heap ([mistake 2](#common-mistakes));
+- heap, not one sorted pass ([mistake 3](#common-mistakes));
+- loop while `size() > 1`; one symbol = the problem's convention ([mistakes 4–5](#common-mistakes));
+- only neighbours may merge? not Huffman: [Interval DP](../../dp/interval-dp/).
+
+**Constraints ↔ complexity:** $n \le 15$ → subset DP; $n \le 2 \cdot 10^5$ → heap, $O(n \log n)$; sorted input → two queues, $O(n)$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Stick Divisions sample by hand: two cut orders, 13 and 14. Why does the order matter?
+2. (10 min) Draw the cuts as a tree; count the cost by cut and by piece (Lemma 1). Students guess the greedy.
+3. (15 min) The exchange (Lemma 3) on the board with the swap formula, then the merge lemma and the induction.
+4. (10 min) Step the visualizer on the worked example; read the codewords; check 224 two ways.
+5. (5 min) Code `huffman_cost`; test `1 1 1 1` against the chain idea.
+
+**Homework:** Stick Divisions, Add All, Fence Repair.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Ties: `1 1 2 2` in the visualizer; two trees of cost 12. What does a checker have to verify?
+7. (15 min) Ternary Huffman: why dummies; `1 1 1 1` with $k = 3$ (6 vs 7).
+8. (10 min) Adjacent merges: `3 3 2 4` (Interval DP page), where the proof breaks.
+9. (5 min) Stress testing: inject `int cost`, watch edge case 8 fail.
+
+**Homework:** Bread, Entropy; strong students try Boxes And Balls.
+
+**Board example:** `2 3 3` (the overview tree) and `45 13 12 16 9 5`.
+
+**Questions to ask:** "Which pieces are inside the most cuts?" (the deepest ones). "After merging 1 + 1 into 2, why not glue that 2 to
+the next 1?" (two 1s are lighter: the counterexample).
+
+**Typical mistakes:** Common Mistakes 1–5 (2 is the most frequent with `priority_queue` beginners, 3 with students who "already
+sorted"), dummies forgotten in $k$-ary Huffman, and confusing Huffman with adjacent stone merging.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, Section 16.3 "Huffman codes" (3rd ed.;
+  15.3 in the 4th): the example `45 13 12 16 9 5`, Lemmas 16.2 and 16.3 (siblings at maximum depth, the reduction).
+- D. A. Huffman, *A Method for the Construction of Minimum-Redundancy Codes*, Proceedings of the IRE 40(9), 1952.
+- [Algorithms 4/e: Huffman](https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/Huffman.html) and the
+  [data compression slides](https://algs4.cs.princeton.edu/lectures/keynote/55DataCompression.pdf) (Sedgewick and Wayne).
+- [Cornell CS312: Priority Queues, Heaps, Huffman Coding](https://www.cs.cornell.edu/courses/cs312/2002sp/lectures/lec19.asp).
+- [CSES 1161 Stick Divisions](https://cses.fi/problemset/task/1161) (statement read).
+- J. van Leeuwen, *On the construction of Huffman trees*, ICALP 1976 (two queues); L. L. Larmore and D. S. Hirschberg,
+  *A fast algorithm for optimal length-limited Huffman codes*, J. ACM 37(3), 1990 (package-merge).
+
+**Repo anchors:**
+
+- Template: [huffman-coding.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/greedy/huffman-coding.cpp)
+- [Stick Divisions note](../../../practice/ladders/greedy/huffman-data-compression/stickdivisions/),
+  [Huffman Coding Benchmark note](../../../practice/ladders/greedy/huffman-data-compression/huffmancoding/),
+  [Huffman ladder](../../../practice/ladders/greedy/huffman-data-compression/),
+  [hot sheet](../../../notebook/huffman-hot-sheet/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Prefix Constraints](../prefix-constraints/) (heap greedies that repair a scan), then
+[Interval DP](../../dp/interval-dp/) (merging when only neighbours may merge).

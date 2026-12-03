@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Hydratable wrapper selecting a registered demo by name (props must be serializable for `client:`).
-	 * `<ArrayPointersDemo client:visible name="kmp-prefix" lang="vi" />`
+	 * `<ArrayPointersDemo client:visible name="sliding-min" lang="vi" />`
 	 */
 	import type { Lang } from '../../kit/types';
 	import ArrayPointersEngine from './ArrayPointersEngine.svelte';

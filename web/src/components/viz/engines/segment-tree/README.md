@@ -1,51 +1,59 @@
 # segment-tree engine
 
-Draws a segment tree over its array: every node shows its value and interval (half-open `[l,r)` like the
-repo templates, or closed `[l,r]`), its node id above-left (or a pointer such as `v=5`, `l`, `r`), an
+Draws a segment tree over its array: every node shows its value and interval (closed `[l,r]` like the
+recursive repo templates, or half-open `[l,r)`), its node id above-left (or a pointer such as `v=5`, `l`, `r`), an
 optional lazy-tag badge above-right, and per-node / per-edge marks. The leaves sit exactly above a kit
 `ArrayStrip` of the array (same cell width and gap, one scroll wrapper), so `a[i]` is under its leaf.
 Under the drawing: the answer accumulator (chips), the recursion stack (chips, bottom → top), extra kit
 `Panels`, counters and a legend. Two layouts:
 
-- `recursive`: node 1 = root, children `2v`, `2v + 1`, split `mid = (lx + rx) / 2` (the templates);
-- `iterative`: the bottom-up array of size `2n`, leaf `i` = node `n + i`. Any n works; when n is not a
+- `recursive`: node 1 = root, children `2v`, `2v + 1`. The repo templates are 1-based: node 1 over `[1, n]`,
+  split `tm = (tl + tr) / 2`, left child `[tl, tm]`: `shapeOf(n, 'recursive', 'closed', 1)` (`recShape(n)` in
+  `demos/common.ts`). Node `l` / `r` / `cover` stay 0-based array positions; `base` only shifts the labels
+  (node intervals, leaf indices, the strip's index row);
+- `iterative`: the bottom-up array of size `2n`, leaf `i` = node `n + i` (0-based, half-open `[l, r)`, like
+  `segment-tree-iterative.cpp`). Any n works; when n is not a
   power of two some inner nodes cover a wrapped set of leaves, drawn as `{0,3,4}`.
 
 n ≤ 16 stays readable at 390 px: below 0.8 scale the tree and the strip scroll sideways together.
 
 ```
 segment-tree/
-  types.ts             shapeOf (recursive / iterative), layoutShape (pure, tested), StFrame, SegCanvas,
+  types.ts             shapeOf (recursive / iterative, index base), layoutShape (pure, tested), StFrame, SegCanvas,
                        buildValues, bruteFold, combine / identity (sum, min, max)
   labels.ts            stLabels (UI + legend texts), stErrors (parse errors, EN + VI)
   SegTreeView.svelte   draws one StFrame (usable directly in MDX for a hand-made figure)
   SegTreeEngine.svelte interactive player: DemoPlayer (input fields, Run / Random / Example, share link)
   SegTreeFrame.svelte  one step as a static figure, NO client: directive (step: index, negative, 'last')
   SegTreeDemo.svelte   name + lang wrapper over demos/index.ts (serializable props for client:visible)
-  demos/               build, update (iterative set_value), sum, min (canonical decomposition),
-                       descent (first i ≥ l with a[i] ≥ x, max tree), lazy (range add + range sum),
-                       iterative (query on [l, r)); common.ts cuts the code panels from the templates
+  demos/               build, set (recursive point update), update (iterative set_value), sum, min
+                       (canonical decomposition), descent (first i ≥ l with a[i] ≥ x, max tree), lazy
+                       (range add + range sum), iterative (query on [l, r)); common.ts cuts the code
+                       panels from the templates
 ```
 
 ## Code panels and templates
 
+Every panel is a function cut out of a template (no hand-written code). Recursive demos read and write 1-based
+inclusive ranges (inputs, messages, intervals); the iterative ones are 0-based half-open.
+
 | Demo | Code panel |
 | --- | --- |
-| `build` | `build` + `pull` of `templates/data-structures/segment-tree-lazy-range-add-sum.cpp` |
-| `sum` | its `range_sum` with the `push(v, lx, rx);` line removed (marked in a comment) |
-| `min` | the same function with `+ → min`, `0 → INF` (string transform, marked in a comment): **no min template** |
-| `descent` | hand-written sketch in the template's numbering, marked "Not in templates/ yet": **no descent template** |
-| `lazy` | `apply` … `range_sum` of the lazy template |
+| `build` | `build` of `templates/data-structures/segment-tree-recursive-sum.cpp` |
+| `set` | its recursive `update(v, tl, tr, pos, val)` |
+| `sum` | its recursive `query(v, tl, tr, l, r)` |
+| `min` | `query_min` of `templates/data-structures/segment-tree-min-max-descent.cpp` |
+| `descent` | `first_at_least` of the same file |
+| `lazy` | `apply` … `range_sum` of `templates/data-structures/segment-tree-lazy-range-add-sum.cpp` |
 | `update`, `iterative` | `set_value`, `query` of `templates/data-structures/segment-tree-iterative.cpp` |
 
-There is no plain recursive (non-lazy) template; the recursive demos use the lazy template's functions.
-Lazy tags are drawn on inner nodes only: the template also writes `lazy[]` on leaves, but `push` never
-reads it.
+Lazy tags are drawn on inner nodes only: the template also writes `lazy[]` on leaves, but `push` is never
+called on a leaf.
 
 ## API
 
 ```ts
-shapeOf(n, layout = 'recursive', split = 'half'): StShape   // nodes { id, l, r (inclusive), cover, parent, children, depth, leaf }
+shapeOf(n, layout = 'recursive', split = 'half', base = 0): StShape   // nodes { id, l, r (inclusive, 0-based), cover, parent, children, depth, leaf }
 interface StFrame {
   shape: StShape; title?: string; interval?: 'half' | 'closed';
   values: Record<id, string | number>;        // missing = dashed empty box (not built yet)
@@ -67,25 +75,25 @@ Mark meaning in this engine: `active` = being visited, `candidate` = partial ove
 
 ```ts
 // viz/my-topic/point-query.ts: walk from the root to leaf p
-import template from '../../../../../templates/data-structures/segment-tree-lazy-range-add-sum.cpp?raw';
+import template from '../../../../../templates/data-structures/segment-tree-recursive-sum.cpp?raw';
 import { extractBlock, lineFinder, parseIntList, type EngineDemo } from '../kit/stepper/demo';
 import { stErrors } from '../engines/segment-tree/labels';
 import { SegCanvas, buildValues, shapeOf, type StFrame } from '../engines/segment-tree/types';
 
-const CODE = extractBlock(template, 'long long range_sum(int v, int lx');
+const CODE = extractBlock(template, 'long long query(int v, int tl, int tr');
 const line = lineFinder(CODE);
 export const pointDemo: EngineDemo<number[], StFrame> = {
   id: 'point', code: CODE, errors: stErrors,
-  messages: { en: { go: 'Node {v} contains index 2.' }, vi: { go: 'Nút {v} chứa chỉ số 2.' } },
+  messages: { en: { go: 'Node {v} contains a[3].' }, vi: { go: 'Nút {v} chứa a[3].' } },
   fields: [{ key: 'a', label: { en: 'Array', vi: 'Mảng' } }],
   example: [5, 3, 7, 2], random: (r) => Array.from({ length: 6 }, () => Math.floor(r() * 10)),
   format: (a) => ({ a: a.join(' ') }), parse: (raw) => parseIntList(raw.a, { min: -99, max: 99, minCount: 3, maxCount: 16 }),
   *run(a) {
-    const c = new SegCanvas(shapeOf(a.length), { title: 'sum tree' });
+    const c = new SegCanvas(shapeOf(a.length, 'recursive', 'closed', 1), { title: 'sum tree', interval: 'closed' });
     Object.assign(c.values, buildValues(c.shape, 'sum', a));
     for (let v = 1; ; ) {
       c.mark(v, 'active');
-      yield { line: line('if (l <= lx && rx <= r)'), msg: 'go', vars: { v }, state: c.frame({ array: { values: a, bracket: { from: 2, to: 2 } } }) };
+      yield { line: line('if (l <= tl && tr <= r)'), msg: 'go', vars: { v }, state: c.frame({ array: { values: a, bracket: { from: 2, to: 2 } } }) };
       c.mark(v, 'visited');
       const x = c.node(v);
       if (x.leaf) break;
@@ -114,8 +122,9 @@ Tests: `checkDemoContract(expect, demo, { minSteps: 8, maxSteps: 120 })`, a brut
 
 ## Do / don't
 
-- **Do** match the code: half-open `interval: 'half'` with the repo templates, `'closed'` only with a
-  `[l, r]` template, and `shapeOf(n, 'recursive', 'closed')` when the code splits at `(l + r) / 2` on `[l, r]`.
+- **Do** match the code: `interval: 'closed'` and `shapeOf(n, 'recursive', 'closed', 1)` with the 1-based
+  recursive templates; `'half'` only with a half-open `[l, r)` code (the iterative template). Array marks,
+  brackets and pointers are 0-based strip positions: pass `i - 1` for a 1-based index `i`.
 - **Do** put the running answer in `acc` (one chip per used node) and the live calls in `stack`, and keep
   `result` machine-readable for tests.
 - **Do** show the current node with `pointers[v] = { text: 'v=5', mark: 'active' }` plus an `active` edge

@@ -1,59 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Player from '../kit/Player.svelte';
-	import ArrayStrip from '../kit/ArrayStrip.svelte';
-	import Matrix from '../kit/Matrix.svelte';
-	import Legend from '../kit/Legend.svelte';
+	import DigitDpView from './DigitDpView.svelte';
 	import { playerLabels } from '../kit/labels';
-	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/dp/digit-dp-skeleton.cpp?raw';
-	import { digitDp, EXAMPLE_BOUND, EXAMPLE_RULE, extractCode, MEMO_COLS, messages, stateName, type ChoiceStatus, type DigitDpState, type Rule } from './digit-dp';
+	import { digitDp, EXAMPLE_BOUND, EXAMPLE_RULE, extractCode, messages, type DigitDpState, type Rule } from './digit-dp';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
-		en: {
-			rule: 'Count numbers that…',
-			adj: 'no equal adjacent digits',
-			all: 'any number (template as is)',
-			bound: 'Upper bound x (1 – 9999)',
-			boundStrip: 'Upper bound x',
-			prefixStrip: 'Prefix so far',
-			tightLabel: 'tight',
-			tryDigits: (s: DigitDpState) => `${stateName(s.pos, s.tight, s.started, s.prev)}: try dig = 0..${s.limit}`,
-			start: 'solve(0, 1, 0, 0) is called first',
-			memo: 'memo[pos][state]',
-			memoNote: 'Columns: T = the tight state (prefix equals the bound), ∅ = only leading zeros so far, 0–9 = free (tight = 0) with prev_digit = that digit.',
-			current: 'current state / digit',
-			stack: 'on the call stack (waiting)',
-			hit: 'memo hit (reused)',
-			done: 'computed and stored',
-			pruned: 'skipped: equals prev_digit',
-			over: 'above limit',
-			result: 'Answer',
-		},
-		vi: {
-			rule: 'Đếm các số…',
-			adj: 'không có 2 chữ số kề nhau bằng nhau',
-			all: 'mọi số (đúng như template)',
-			bound: 'Cận trên x (1 – 9999)',
-			boundStrip: 'Cận trên x',
-			prefixStrip: 'Tiền tố đã chọn',
-			tightLabel: 'tight',
-			tryDigits: (s: DigitDpState) => `${stateName(s.pos, s.tight, s.started, s.prev)}: thử dig = 0..${s.limit}`,
-			start: 'Gọi solve(0, 1, 0, 0) đầu tiên',
-			memo: 'memo[pos][trạng thái]',
-			memoNote: 'Các cột: T = trạng thái tight (tiền tố bằng cận trên), ∅ = mới chỉ có số 0 đứng đầu, 0–9 = đã tự do (tight = 0) với prev_digit là chữ số đó.',
-			current: 'trạng thái / chữ số đang xét',
-			stack: 'đang chờ trên ngăn xếp đệ quy',
-			hit: 'lấy lại từ memo',
-			done: 'đã tính và lưu',
-			pruned: 'bỏ qua: bằng prev_digit',
-			over: 'vượt quá limit',
-			result: 'Kết quả',
-		},
+		en: { rule: 'Count numbers that…', adj: 'no equal adjacent digits', all: 'any number (allowed() returns true)', bound: 'Upper bound x (1 – 9999)' },
+		vi: { rule: 'Đếm các số…', adj: 'không có 2 chữ số kề nhau bằng nhau', all: 'mọi số (allowed() luôn đúng)', bound: 'Cận trên x (1 – 9999)' },
 	};
 	const text = $derived(T[lang]);
 	const HASH_KEY = '#digit-dp=';
@@ -113,71 +72,6 @@
 		startIndex = Number(stepPart) || 0;
 	});
 
-	const colHeaders = ['T', '∅', ...Array.from({ length: 10 }, (_, d) => String(d))];
-
-	function memoView(s: DigitDpState) {
-		const rows = s.memo.map((row, r) => row.map((v, c) => (v !== null ? v : s.stack.includes(`${r},${c}`) ? '…' : '')));
-		const marks: Record<string, Mark> = {};
-		s.memo.forEach((row, r) =>
-			row.forEach((v, c) => {
-				if (v !== null) marks[`${r},${c}`] = 'done';
-			}),
-		);
-		for (const k of s.stack) marks[k] = 'candidate';
-		for (const k of s.hits) marks[k] = 'visited';
-		if (s.current && s.result === null) marks[s.current] = 'active';
-		return { rows, marks };
-	}
-
-	const choiceMark: Record<ChoiceStatus, Mark | undefined> = {
-		todo: undefined,
-		over: 'muted',
-		pruned: 'bad',
-		hit: 'visited',
-		base: 'done',
-		calc: 'done',
-		running: 'active',
-	};
-	function choiceView(s: DigitDpState) {
-		const marks: Record<number, Mark | undefined> = {};
-		const subs = s.choices.map((c) => {
-			marks[c.d] = choiceMark[c.status];
-			if (c.status === 'pruned') return '✗';
-			if (c.status === 'running') return '…';
-			if (c.val !== undefined) return `+${c.val}`;
-			return '';
-		});
-		return { values: s.choices.map((c) => c.d), marks, subs };
-	}
-
-	function prefixView(s: DigitDpState) {
-		const n = s.bound.length;
-		const firstReal = s.prefix.findIndex((d) => d !== 0);
-		const marks: Record<number, Mark | undefined> = {};
-		const values = Array.from({ length: n }, (_, i) => {
-			if (i < s.prefix.length) {
-				if (firstReal === -1 || i < firstReal) marks[i] = 'muted';
-				return s.prefix[i];
-			}
-			if (i === s.pos && s.result === null) {
-				marks[i] = 'active';
-				return '?';
-			}
-			return '·';
-		});
-		return { values, marks };
-	}
-
-	const legendItems = $derived(
-		[
-			{ mark: 'active' as Mark, label: text.current },
-			{ mark: 'candidate' as Mark, label: text.stack },
-			{ mark: 'visited' as Mark, label: text.hit },
-			{ mark: 'done' as Mark, label: text.done },
-			...(rule === 'adj' ? [{ mark: 'bad' as Mark, label: text.pruned }] : []),
-			{ mark: 'muted' as Mark, label: text.over },
-		],
-	);
 </script>
 
 <Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
@@ -209,54 +103,7 @@
 	{/snippet}
 
 	{#snippet visual(s: DigitDpState)}
-		{@const n = s.bound.length}
-		{@const pre = prefixView(s)}
-		{@const ch = choiceView(s)}
-		{@const memo = memoView(s)}
-		<div class="cpv-stack">
-			<div class="cpv-row">
-				<div class="strip">
-					<ArrayStrip
-						title={text.boundStrip}
-						values={s.bound}
-						marks={s.result === null ? { [s.pos]: 'active' } : {}}
-						pointers={s.result === null ? [{ at: s.pos, label: `pos = ${s.pos}` }] : []}
-						bracket={s.tight && s.prefix.length > 0 && s.result === null ? [0, s.prefix.length - 1] : null}
-						bracketLabel={text.tightLabel}
-						cellWidth={44}
-					/>
-				</div>
-				<div class="strip">
-					<ArrayStrip title={text.prefixStrip} values={pre.values} marks={pre.marks} cellWidth={44} />
-				</div>
-				{#if s.result !== null}
-					<div class="answer" role="status">
-						<span>{text.result}</span>
-						<strong>{s.result}</strong>
-					</div>
-				{/if}
-			</div>
-
-			{#if s.choices.length}
-				<ArrayStrip title={text.tryDigits(s)} values={ch.values} marks={ch.marks} subs={ch.subs} indexBase={null} cellWidth={40} />
-			{:else}
-				<p class="hint">{text.start}</p>
-			{/if}
-
-			<div>
-				<Matrix
-					title={text.memo}
-					rows={memo.rows}
-					rowHeaders={Array.from({ length: n }, (_, r) => `pos ${r}`)}
-					{colHeaders}
-					marks={memo.marks}
-					cellWidth={MEMO_COLS > 10 ? 38 : 40}
-					cellHeight={30}
-				/>
-				<p class="note">{text.memoNote}</p>
-			</div>
-			<Legend {lang} items={legendItems} />
-		</div>
+		<DigitDpView {s} {lang} {rule} />
 	{/snippet}
 </Player>
 
@@ -267,39 +114,5 @@
 	}
 	.rule select {
 		max-width: 100%;
-	}
-	.strip {
-		flex: 0 1 auto;
-		min-width: 9rem;
-	}
-	.answer {
-		display: grid;
-		align-content: center;
-		justify-items: start;
-		gap: 0.1rem;
-		padding: 0.5rem 0.9rem;
-		border-radius: 0.6rem;
-		background: var(--cp-mark-done);
-		color: var(--cp-mark-done-text);
-		align-self: center;
-	}
-	.answer span {
-		font-size: var(--sl-text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-	}
-	.answer strong {
-		font-size: 1.5rem;
-		font-family: var(--sl-font-mono);
-		line-height: 1.1;
-	}
-	.hint,
-	.note {
-		margin: 0;
-		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
-	}
-	.note {
-		margin-top: 0.35rem;
 	}
 </style>

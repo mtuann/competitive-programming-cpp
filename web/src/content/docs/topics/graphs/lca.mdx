@@ -1,684 +1,677 @@
 ---
 title: "LCA"
-description: "Lowest Common Ancestor is the standard preprocessing layer for repeated path and ancestor queries on a rooted tree."
+description: "Lowest common ancestor by binary lifting: a jump table up[k][v] built once in O(n log n), then every LCA, k-th ancestor and tree distance query in O(log n), without recursion. Then path formulas, tin/tout, path maxima, rerooting, Euler tour + sparse table and Tarjan's offline LCA."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 80
 prerequisites:
   - topics/graphs/trees
-  - topics/data-structures/sparse-table
 related:
   - topics/graphs/bfs-dfs
-  - topics/graphs/virtual-tree
+  - topics/data-structures/sparse-table
+  - topics/graphs/euler-tour-subtree
+  - topics/data-structures/dsu
   - topics/graphs/hld
+  - topics/graphs/virtual-tree
+  - topics/dp/tree-dp
+templates:
+  - templates/graphs/lca-binary-lifting.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed: the old intro list (distance, ancestor checks, meeting point, k steps up, later techniques) is in Use when, Variants and Connections; cues and anti-cues are Use when / Do not use when; the success list is After this page you can; notation (parent, depth, up[k][v], up[0] parent / up[1] grandparent / up[2] 4th ancestor, LCA definition, ancestor case) is in Before You Start and Key terms; the brute force (mark ancestors, walk up, O(height)) is From Brute Force and the kit's brute; the observations (unique paths, 13 = 8 + 4 + 1, depth equalisation) and invariants 1-4 are From Brute Force and Why It Works with proofs; the tin/tout ancestor check and the CP-Algorithms style lifting are a variant; the complexity list and the tradeoffs table (naive, binary lifting, Euler + RMQ, Tarjan offline, HLD O(log^2 n)) are How Far It Scales and the Variant Chooser; old worked examples 1-5 are: k-th ancestor by bits (Variants, plus 13 = 8 + 4 + 1 in the idea), plain LCA and the ancestor case (worked example on a bigger tree, guided exercise lca(8, 2)), the distance formula (worked example, dist = 9), why LCA is not enough for path aggregates (Variants, Path Queries II); the four contest formulas (distance, k-th ancestor, k-th node on a path with its two cases, x on the path) are Variants with tested numbers; pseudocode replaced by the tested template; implementation notes 1-7 are Special Cases (root convention self vs sentinel, LOG), Common Mistakes 2, 4, 5, 6 and Variants (tin/tout optional, formulas); practice archetypes are Use when and the ladder; all references kept (CS 491 CAP, USACO Guide Binary Jumping, MCPT notes, CP-Algorithms, CSES, Library Checker) plus VNOI Wiki. Prerequisite sparse-table moved to related (only the Euler + RMQ variant needs it). Added: motivating problem Company Queries II solved with the template's struct, kit (brute = mark the ancestors of a, walk up from b; 9 edge cases; 4 max shapes: random deep tree, chain, star, two chains with decreasing ids), new iterative 1-based template with lift / query / dist and lca-binary-lifting.test.cpp (1500 random relabelled trees, every pair, every k, any root; a 2*10^5 path), How Far It Scales with memory (up table 14.4 MB, total 22.4 MB at n = 2*10^5; 80 MB at 10^6; Euler + sparse table 30.4 MB), counterexample figure (stop at the first equal ancestor answers 1 instead of 2), variants path maximum by lifting, path updates by differences, LCA under another root, Tarjan offline, history. Figure plan: overview yes (the full jump table, engine frame), step figures 6 (BFS done, row k = 1, lifted, skip at k = 2, jump at k = 1, answer), counterexample yes (Matrix), visualizer yes: tree-ops engine with viz/lca/lca.ts running the template's own lines (BFS, row-by-row fill, one query; random relabelled trees, any pair). Kit: companyqueries2; injected bugs: early return removed (caught by edge case 2, query 2 2), k loop upwards (caught by edge case 8), one row short (LOG = floor(log2 n), not caught by 100 small seeds because the joint climb often makes up for the missing jump; edge case 9 was added for it and catches it). VNOJ: PWALK (Easy), HBTLCA (Medium), LUBENICA (Hard), found through the VNOI Wiki articles lca-binlift and lubenica-vnoj; statement checked 2026-12-02 for all three. Engine change: engines/tree-ops/demos/lca.ts now cuts struct LCA from the rewritten template (needles and the build message updated; it still builds vertex by vertex). Index convention pass 2026-12-02 (final): vertices 1..n, adj of size n + 1, read directly; the root is its own parent (up[k][root] = root); the solution reads bosses directly; figures and visualizer use base: 1. Open questions: should Company Queries I and Distance Queries get repo solutions (kit) here, or stay ladder-only? Glossary: confirm nâng nhị phân (binary lifting), bảng nhảy (jump table), tổ tiên chung thấp nhất (LCA)."
 ---
 
-Lowest Common Ancestor is the standard preprocessing layer for repeated path and ancestor queries on a rooted tree.
+import TreeOpsFrame from '~/components/viz/engines/tree-ops/TreeOpsFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import LcaViz from '~/components/viz/lca/LcaViz.svelte';
+import { lcaPageDef, lcaFrames, stopAtEqualMatrix } from '~/components/viz/lca/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-It is worth learning as more than "that one binary lifting trick", because once LCA becomes automatic, several other formulas become immediate:
+export const lf = lcaFrames();
 
-- tree distance
-- ancestor checks
-- path decomposition through a meeting point
-- "move upward by `k` steps"
-- many later tree techniques, especially [Virtual Tree / Auxiliary Tree](../virtual-tree/) and [Heavy-Light Decomposition](../hld/)
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-This page treats LCA as a reusable tree-query toolkit, not just one function.
+The **lowest common ancestor** (LCA) of two vertices of a rooted tree is the deepest vertex that is an ancestor of both. Once a
+table of "jump `2^k` levels up" is built (`O(n log n)`), every LCA, every "go up `k` levels" and every tree distance costs `O(log n)`.
+That is why LCA is less one function than a preprocessing layer: distances, ancestor tests, the `k`-th vertex of a path and
+later techniques ([Virtual Tree](../virtual-tree/), [HLD](../hld/)) all start from it.
 
 ## At A Glance
 
-Reach for LCA when:
+- **Use when:** one static tree (or one that can be rooted once) and **many** queries about pairs of vertices: their common boss, the distance between them, whether one is above the other, the vertex `k` levels up, the vertex `k` steps along the path, the point where two paths meet. Statement phrases: "lowest common ancestor", "lowest common boss", "distance between two nodes of the tree", "is `u` an ancestor of `v`?", "the `k`-th boss of employee `x`", "split the path `u → v` at its highest point".
+- **Do not use when:**
+  - there is only one query (or very few): walk up from both vertices in `O(depth)` and skip the table (the [brute force](#brute-force-walk-up));
+  - the question is about whole subtrees (sum of a subtree, count below `u`): intervals of an Euler tour are lighter, see [Euler Tour / Subtree Queries](../euler-tour-subtree/);
+  - values on the path change between queries, or you need path sums / maxima with updates: the LCA only gives the meeting point; use [Heavy-Light Decomposition](../hld/);
+  - the graph has cycles (it is not a tree, so paths and ancestors are not unique): [BFS And DFS](../bfs-dfs/) or [Shortest Paths](../shortest-paths/);
+  - the tree changes (edges cut and linked online): the table goes stale; see [Link-Cut Tree](../link-cut-tree/).
+- **Key idea:** store `up[k][v]`, the `2^k`-th ancestor of `v`, with `up[k][v] = up[k−1][up[k−1][v]]`. To answer `lca(a, b)`, lift the deeper vertex by the depth difference (one jump per set bit), then lift both together from the largest jump down, taking a jump only when it lands on **different** vertices; they stop just below the LCA.
+- **Complexity:** `O(n log n)` time and memory to build, `O(log n)` time per query ([numbers](#how-far-it-scales)).
+- **Template:** [lca-binary-lifting.cpp](#the-template), stress-tested: vertices `1..n` (adjacency of size `n + 1`, edges read directly), built from any root without recursion; the root is its own parent (`up[k][root] = root`); `lift`, `query`, `dist`.
+- **Main trap:** jumping when `up[k][a] == up[k][b]` (a common ancestor, but maybe not the lowest), and forgetting that after lifting `a` may already equal `b` ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. define `up[k][v]`, build it in BFS order and prove the recurrence;
+  2. answer `lca(a, b)` in `O(log n)` and prove why it stops just below the answer;
+  3. derive the distance formula and code and stress-test the motivating problem;
+  4. (Going Deeper) find the `k`-th ancestor and the `k`-th vertex of a path, test "is `x` on the path?", carry path maxima in the table, reroot an LCA query, and choose between binary lifting, Euler tour + sparse table and Tarjan's offline LCA.
 
-- the input is a rooted tree, or can be rooted once
-- there are many queries about two vertices
-- the query asks about common ancestor, distance, or path structure
-- upward movement by powers of two sounds natural
+## Before You Start
 
-Strong contest triggers:
+- **Rooting a tree** ([Trees](../trees/)): from a root, BFS gives every vertex its `parent` and `depth`, and lists every parent before its children; no recursion needed.
+- **Ancestors** ([Trees](../trees/#before-you-start)): `u` is an ancestor of `v` when `u` lies on the path from `v` to the root (`v` itself included); between two vertices of a tree there is exactly one simple path.
+- **Binary representation** ([Bit Tricks](../../foundations/bit-tricks/)): every `d ≥ 0` is a sum of distinct powers of two, its set bits; bit `k` of `d` is `d & (1 << k)`.
+- **Adjacency lists** ([BFS And DFS](../bfs-dfs/)): `vector<vector<int>> adj(n + 1)` for vertices `1..n`, an undirected edge stored in both lists.
 
-- "lowest common ancestor"
-- "lowest common boss"
-- "distance between two tree nodes"
-- "is `u` an ancestor of `v`?"
-- "`k`-th ancestor of a node"
-- "split the path `u -> v` through one meeting point"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. In the tree with edges `1–2`, `1–3`, `2–4`, rooted at 1, what are `depth[4]` and the ancestors of 4?
+2. Which powers of two add up to 13, and how many jumps does "13 levels up" need if you can jump 1, 2, 4, 8, … levels?
+3. Why does BFS from the root give every parent before its children?
 
-- there is only one query, so a simple climb may be enough
-- the real task is subtree aggregation, not path ancestry
-- the path query needs online updates or associative aggregates, which is more [HLD](../hld/) than plain LCA
-- the graph is not a tree and rooting does not produce a unique-path structure
+<Hint title="Answers">
+1. `depth[4] = 2`; its ancestors are 4, 2, 1 ([Trees](../trees/)).
+2. 13 = 8 + 4 + 1: three jumps, one per set bit ([Bit Tricks](../../foundations/bit-tricks/)).
+3. A vertex is appended to the order while its parent is being processed, so after it ([Trees](../trees/#why-it-works)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can define `up[k][v]` cleanly and build it without guessing
-- you know why equalizing depths is the first step of `lca(u, v)`
-- you can derive tree distance from LCA immediately
-- you know when binary lifting is enough and when Euler-tour RMQ is worth considering
-- you can treat LCA as a preprocessing layer for other tree problems
+- **ancestor / descendant:** `u` is an ancestor of `v` (and `v` a descendant of `u`) when `u` is on the path from `v` to the root; every vertex is its own ancestor.
+- **lowest common ancestor `lca(a, b)`:** the common ancestor of `a` and `b` with the largest depth. If `a` is an ancestor of `b`, it is `a`.
+- **depth:** the number of edges from the root (`depth[root] = 0`).
+- **`k`-th ancestor:** the vertex `k` levels above `v` (`0`-th = `v`, `1`-st = parent).
+- **jump table `up[k][v]`:** the `2^k`-th ancestor of `v`: `up[0]` = parent, `up[1]` = grandparent, `up[2]` = 4th ancestor, …; above the root it stays at the root.
+- **binary lifting:** moving up by a distance `d` with one table jump per set bit of `d`.
+- **`LOG`:** the number of rows, the smallest `L` with `2^L > n`, so every depth difference fits in `L` bits.
 
-## Prerequisites
+## Motivating Problem: Company Queries II
 
-- [Trees](../trees/)
-- [BFS And DFS](../bfs-dfs/)
+> A company has `n` employees numbered `1 … n`. Employee 1 is the general director; every other employee has exactly one direct boss.
+> Answer `q` queries: for employees `a` and `b`, who is the **lowest common boss**, the lowest employee that is a boss of both (an
+> employee counts as their own boss here)? Limits: $1 \le n, q \le 2 \cdot 10^5$.
 
-Helpful neighboring topics:
+This is CSES [Company Queries II](https://cses.fi/problemset/task/1688) (time limit 1 s).
 
-- [Virtual Tree / Auxiliary Tree](../virtual-tree/) when each query only marks a small subset but still needs LCAs and one compressed tree
-- [Heavy-Light Decomposition](../hld/) when path queries also need online updates or aggregates
-- [Sparse Table](../../data-structures/sparse-table/) for the Euler-tour RMQ viewpoint
+**Input:** `n q`, then the bosses of employees `2 … n`, then `q` lines `a b`. **Output:** one employee per query.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `5 3`<br />`1 1 3 3`<br />`4 5`<br />`2 5`<br />`1 4` | `3`<br />`1`<br />`1` |
 
-Let the tree be rooted at some node `root`.
+By hand: 2 and 3 report to 1; 4 and 5 report to 3. Query `4 5`: both are under 3, and 3 is the lowest such boss. Query `2 5`: the bosses
+of 5 are 5, 3, 1 and of 2 are 2, 1; the lowest common one is 1. Query `1 4`: 1 is a boss of 4 (and of itself), so the answer is 1.
 
-We use:
+## From Brute Force To The Idea
 
-- `parent[v]`: the direct parent of `v`
-- `depth[v]`: the number of edges from the root to `v`
+### Brute Force: Walk Up
 
-For binary lifting, define:
+For one query: walk up from `a` to the root marking every vertex, then walk up from `b` until the first marked vertex. That is
+`O(depth)` per query, fine for one query, but on a chain of $2 \cdot 10^5$ employees $2 \cdot 10^5$ queries cost about
+$4 \cdot 10^{10}$ steps. (The [test kit](#generate-tests-and-compare) uses exactly this as its brute force.)
 
-$$
-up[k][v] = \text{the } 2^k\text{-th ancestor of } v.
-$$
+### The Idea: Jump By Powers Of Two
 
-So:
-
-- `up[0][v]` is the parent
-- `up[1][v]` is the grandparent
-- `up[2][v]` is the `4`-th ancestor
-- and so on
-
-The **lowest common ancestor** of two nodes `u` and `v` is the deepest node that is an ancestor of both.
-
-If one node is already an ancestor of the other, then that ancestor is the answer.
-
-## From Brute Force To The Right Idea
-
-### Brute Force
-
-Suppose we only have one query.
-
-A direct method is:
-
-1. walk from `u` to the root, marking all ancestors
-2. walk from `v` to the root until you hit a marked vertex
-
-This is easy, but costs `O(height)` or `O(n)` in a deep tree.
-
-With many queries, that becomes too slow.
-
-### First Observation: Trees Have Unique Paths
-
-In a rooted tree:
-
-- every node has one ancestor chain to the root
-- any two nodes meet at exactly one deepest common ancestor
-
-So LCA is really a question about comparing two ancestor chains efficiently.
-
-### Second Observation: Upward Movement Can Be Decomposed Into Powers Of Two
-
-If you want to move up `13` steps, you do not need a separate precomputed jump for `13`.
-
-Just write:
+Walking up one level at a time is slow because a long climb is many small steps. But any climb `d` is a sum of powers of two:
+`13 = 8 + 4 + 1`. If we store, for every vertex, its ancestors **1, 2, 4, 8, … levels up**, then "go up 13" is three jumps. The table
+fills itself: going up `2^k` is going up `2^(k−1)` twice,
 
 $$
-13 = 8 + 4 + 1 = 2^3 + 2^2 + 2^0.
+\mathrm{up}[k][v] = \mathrm{up}[k-1][\,\mathrm{up}[k-1][v]\,].
 $$
 
-Then:
+A query then has two phases:
 
-- jump by `8`
-- then by `4`
-- then by `1`
+1. **Equalise depths.** The LCA of `a` and `b` is also an ancestor of the deeper one at the other's depth, so lift the deeper vertex by
+   `depth[a] − depth[b]` (one jump per set bit). If now `a = b`, that vertex is the answer.
+2. **Lift together.** For `k` from the largest down to 0: if `up[k][a] ≠ up[k][b]`, both jumps land **below** the LCA, so take them.
+   If they are equal, the jump would reach a common ancestor, possibly above the lowest one, so do not. At the end `a` and `b` are
+   different children of the LCA, and the answer is `up[0][a]`.
 
-That is the core reason binary lifting works.
+<TreeOpsFrame def={lcaPageDef} step={lf.tableDone} lang="en" caption={false} />
 
-### Why LCA Reduces To Controlled Upward Jumps
+What to notice: the worked example tree (12 vertices, root 1) with its whole jump table. Column `v` lists the ancestors of `v` 1, 2, 4 and 8 levels up; the dashed arrows show the last row being made for vertex 12: its 4th ancestor is 4, and the 4th ancestor of 4 is the root (above the root a jump stays at the root).
 
-If `u` and `v` are at different depths, the deeper one must climb first.
+### How Far It Scales
 
-After depth equalization:
+- **Build:** the BFS reads every adjacency entry once (`O(n)`), then fills `LOG − 1` rows of `n` entries: about `n · LOG` steps, `LOG = 18` for $n = 2 \cdot 10^5$, so $3.6 \cdot 10^6$.
+- **Query:** at most `LOG` jumps to equalise depths and `LOG` comparisons together: `2 · LOG = 36` steps; $2 \cdot 10^5$ queries are $7.2 \cdot 10^6$ steps.
+- **Brute force:** `q · n` on a chain, $4 \cdot 10^{10}$ at the limits.
+- **Memory:** the table has `LOG · (n + 1)` ints: 18 · 200 001 · 4 bytes = 14.4 MB for $n = 2 \cdot 10^5$. With the adjacency lists (6.4 MB: $2(n-1)$ ints plus a 24-byte `vector` header per vertex), `depth` and the BFS order, about **22.4 MB**, against the usual 256 MB. At $n = 10^6$ the table alone is 80 MB (`LOG = 20`): still fine, but it is the largest array of the program.
+- **Recursion:** none. A recursive DFS on a chain of $2 \cdot 10^5$ vertices keeps that many calls pending, more stack than many judges give; the template uses the BFS order instead.
 
-- either the two nodes are already equal, so that node is the LCA
-- or they are distinct but lie at the same depth below their LCA
+The table compares the brute force on a chain (`q · n` steps) with binary lifting (`n · LOG + 2q · LOG` steps; `LOG` = 10, 14, 18, 20 for the four rows).
 
-At that point, the right strategy is:
+| `n = q` | walk up | in 1 s? | lifting | in 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | yes | 3·10⁴ | yes |
+| 10⁴ | 10⁸ | about | 4.2·10⁵ | yes |
+| 2·10⁵ | 4·10¹⁰ | no | 1.08·10⁷ | yes |
+| 10⁶ | 10¹² | no | 6·10⁷ | yes |
 
-- try large jumps first
-- only take a jump when it keeps the two nodes distinct
-- stop just below the LCA
+## Worked Example, Step By Step
 
-This becomes a logarithmic algorithm once powers-of-two jumps are precomputed.
+The tree has 12 vertices `1..12` and root 1; its edges are `1–2`, `1–3`, `2–4`, `3–5`, `4–6`, `5–7`, `6–8`, `2–9`, `8–10`, `5–11`, `10–12`
+(a long branch `2–4–6–8–10–12`, a short branch `3–5` with leaves 7 and 11, and the leaf 9 under 2). `n = 12`, so `LOG = 4` (2⁴ = 16 > 12).
+We run the template's own constructor and then `query(12, 7)`. The run has 25 steps: 1 start, 12 BFS steps, 3 rows, then 9 query steps.
 
-## Core Invariant And Why It Works
+### Step 1: The BFS Fills Parents And Depths
 
-### Invariant 1: `up[k][v]` Really Is The `2^k`-th Ancestor
+<TreeOpsFrame def={lcaPageDef} step={lf.bfsDone} lang="en" />
 
-The recurrence is:
+What to notice: the BFS order is `1 2 3 4 9 5 6 7 11 8 10 12`, every parent before its children; row `k = 0` holds the parents and the root's own entry is `1` (the root is its own parent). Depths go from 0 to 6 (vertex 12).
 
-$$
-up[k][v] = up[k-1][\;up[k-1][v]\;].
-$$
+### Step 2: Row k = 1, The Grandparents
 
-Why it is correct:
+<TreeOpsFrame def={lcaPageDef} step={lf.row1} lang="en" />
 
-- `up[k-1][v]` moves up `2^{k-1}` steps
-- applying the same jump again moves up another `2^{k-1}` steps
-- total jump length is `2^k`
+What to notice: `up[1][12] = up[0][up[0][12]] = up[0][10] = 8`. The whole row only reads row 0, which is complete, so the order of the vertices does not matter any more. Rows 2 and 3 follow the same way; the [overview figure](#the-idea-jump-by-powers-of-two) shows the result.
 
-So the table is valid by induction on `k`.
+### Step 3: Lift The Deeper Vertex
 
-### Invariant 2: Lifting By Bits Gives The Correct `k`-th Ancestor
+<TreeOpsFrame def={lcaPageDef} step={lf.lifted} lang="en" />
 
-Suppose we want to move node `v` upward by `dist`.
+What to notice: `depth[12] = 6`, `depth[7] = 3`, difference 3 = 2 + 1. Bit 0: `12 → up[0][12] = 10`; bit 1: `10 → up[1][10] = 6`. Now `a = 6` and `b = 7` are both at depth 3 and differ, so the second phase starts.
 
-Write:
+### Step 4: Equal Ancestors: Do Not Jump
 
-$$
-dist = \sum b_k 2^k,
-$$
+<TreeOpsFrame def={lcaPageDef} step={lf.skip2} lang="en" />
 
-where each `b_k` is a bit.
+What to notice: at `k = 3` and `k = 2` the 8th and 4th ancestors of 6 and 7 are both the root 1. That is a common ancestor, but we cannot tell yet whether it is the lowest one, so neither vertex moves.
 
-Then jumping on exactly those set bits moves upward by:
+### Step 5: Different Ancestors: Jump Both
 
-$$
-\sum b_k 2^k = dist.
-$$
+<TreeOpsFrame def={lcaPageDef} step={lf.jump1} lang="en" />
 
-That is why binary lifting is also a general `k`-th ancestor tool, not just an LCA trick.
+What to notice: `up[1][6] = 2` and `up[1][7] = 3` differ, so both are still below the LCA: `a = 2`, `b = 3`. At `k = 0` their parents are both 1: skip.
 
-### Invariant 3: Equalizing Depth Preserves The True LCA
+### Step 6: The Answer Is One Step Up
 
-Assume `depth[u] > depth[v]`.
+<TreeOpsFrame def={lcaPageDef} step={lf.last} lang="en" />
 
-If we lift `u` upward until:
+What to notice: `a = 2` and `b = 3` are children of the LCA, so `lca(12, 7) = up[0][2] = 1`. The distance is `depth[12] + depth[7] − 2·depth[1] = 6 + 3 − 0 = 9`, the 9 green edges `12–10–8–6–4–2–1–3–5–7`.
 
-$$
-depth[u] = depth[v],
-$$
+## Guided Exercise
 
-then the true LCA of the original pair is still the true LCA of the new pair.
+The player runs the template's own lines: the BFS, one row of the table per step, then one query. Pick `a` and `b` under the drawing;
+Random builds a random tree with shuffled ids (root 1); you can also type a parent array or edges.
 
-Why?
+<LcaViz client:visible lang="en" />
 
-- every lifted version of `u` remains on the ancestor chain from the original `u` to the root
-- the LCA must lie on that chain
-- all we did was remove the unmatched suffix below the depth of `v`
+1. Before stepping, write `depth` of every vertex and `up[1][v]` for `v = 8, 10, 12`. Check them at the end of the build.
+2. Set `a = 12`, `b = 9`. Predict the depth difference, its bits, and the vertex `a` reaches after lifting. Which `k` (if any) jumps in the second phase?
+3. Set `a = 8`, `b = 2`. What happens right after the lift, and which line of the code returns?
+4. Press Random. Before running the query, find the LCA by eye; then count the jumps the second phase takes.
 
-So equalizing depth throws away irrelevant edges, not the answer.
+<Hint title="Check 1">
+Depths: `1:0, 2:1, 3:1, 4:2, 5:2, 9:2, 6:3, 7:3, 11:3, 8:4, 10:5, 12:6`. `up[1][8] = 4`, `up[1][10] = 6`, `up[1][12] = 8`.
+</Hint>
 
-### Invariant 4: Simultaneous Lifting Stops Just Below The LCA
+<Hint title="Check 2">
+Difference `6 − 2 = 4`, one bit (`k = 2`): `up[2][12] = 4`. Then `4` and `9` differ but their ancestors are equal at every `k` (1, 1, 1, then 2): no jump, and the answer is `up[0][4] = 2`. Distance `6 + 2 − 2 = 6`.
+</Hint>
 
-After equalizing depths, suppose `u != v`.
+<Hint title="Check 3">
+Lift 8 by `4 − 1 = 3`: `8 → 6 → 2`. Now `a = b = 2`, so `if (a == b) return a;` returns 2 at once: 2 is an ancestor of 8.
+</Hint>
 
-We iterate `k` from large to small and do:
+<Hint title="Check 4">
+The second phase jumps exactly once per set bit of `(depth after lifting) − depth[lca] − 1`.
+</Hint>
 
-- if `up[k][u] != up[k][v]`, lift both nodes by `2^k`
+## Why It Works
 
-The invariant is:
+### The Table: `up[k][v]` Is The `2^k`-th Ancestor
 
-- the true LCA remains an ancestor of both current nodes
-- the current nodes stay strictly below the LCA
+By induction on `k`. Row 0 is the parent (the BFS sets it; the root keeps itself). If row `k − 1` is right, `up[k−1][v]` is `2^(k−1)`
+levels above `v` and `up[k−1]` of that vertex is another `2^(k−1)` levels up: `2^k` in total. Above the root everything stays at the
+root, so a jump longer than the depth ends at the root. Rows are filled in increasing `k`, so row `k − 1` is complete when row `k` reads it.
 
-Why this is safe:
+### Lifting By Bits Reaches The `d`-th Ancestor
 
-- if `up[k][u] == up[k][v]`, then lifting by `2^k` would jump to or above the meeting point too early
-- if `up[k][u] != up[k][v]`, then both jumps remain below the LCA, so we can safely take them
+Write $d = \sum_k b_k 2^k$ with bits $b_k \in \{0, 1\}$. `lift` applies `up[k]` exactly for the set bits, so it climbs $\sum b_k 2^k = d$
+levels (the order of the jumps does not matter: each one just climbs). `LOG` rows are enough because $d \le n - 1 < 2^{\mathrm{LOG}}$.
 
-After the loop, the nodes are distinct children of the LCA, so:
+### Equalising Depths Keeps The Answer
 
-$$
-\text{LCA}(u, v) = up[0][u].
-$$
+Let `depth[a] > depth[b]` and `a'` the ancestor of `a` at depth `depth[b]`. Every common ancestor of `a` and `b` has depth at most
+`depth[b]`, and it lies on the path from `a` to the root, so it is also an ancestor of `a'`; conversely every ancestor of `a'` is one of `a`.
+So `a` and `a'` have the same common ancestors with `b`, hence the same lowest one. If `a' = b`, then `b` is an ancestor of `a` and the answer.
 
-### Optional Enhancement: Ancestor Checks With Euler Tour Time
+### The Joint Climb Stops Just Below The LCA
 
-Another common LCA toolbox item is:
+Now `a ≠ b` have equal depth, and `L = lca(a, b)` is `h ≥ 1` levels above both. Two vertices at the same depth have the same `j`-th ancestor
+exactly when `j ≥ h` (the paths to the root merge at `L` and stay merged). **Invariant:** `a ≠ b`, same depth, and the remaining
+`h − 1` (the levels from the current `a` to the child of `L`) has no set bit above the current `k`.
+At step `k`: if `up[k][a] ≠ up[k][b]`, then `2^k < h`, the jump keeps them below `L` and removes bit `k` from `h − 1`; if they are equal,
+`2^k ≥ h`, and bit `k` of `h − 1` is 0 (all higher bits are already gone and `h − 1 < 2^k`). After `k = 0` the remaining distance is 0:
+`a` and `b` are distinct children of `L`, and `up[0][a] = L`. Each `k` is tried once: `O(LOG)`.
 
-- `tin[v]`: entry time in DFS
-- `tout[v]`: exit time in DFS
+### Counterexample: Stopping At The First Equal Ancestor
 
-Then:
+<Matrix {...stopAtEqualMatrix('en')} />
 
-$$
-u \text{ is an ancestor of } v
-$$
+What to notice: in `lca(12, 9)` the lift brings `12` to `4`, next to `9`. A tempting shortcut, "go from the top and return the first
+`k` where `up[k][a] == up[k][b]`", stops at `k = 3` and answers the root 1. An equal entry only proves that the vertex is **a** common
+ancestor; the lowest one, 2, is only found by skipping equal rows and taking the different ones.
 
-if and only if:
+## Implementation
 
-$$
-tin[u] \le tin[v] \quad \text{and} \quad tout[v] \le tout[u].
-$$
+### The Template
 
-This is useful because:
+The template takes an undirected adjacency list (vertices `1..n`) and a root. It is checked against walking up parent pointers on
+1500 random trees with shuffled ids and any root (every pair, every `k` of `lift`) and on a path of $2 \cdot 10^5$ vertices
+(`templates/graphs/lca-binary-lifting.test.cpp`).
 
-- ancestor checks become `O(1)`
-- one binary-lifting flavor uses those checks directly during the LCA climb
+<CodeFromFile path="templates/graphs/lca-binary-lifting.cpp" mark="30-33,34-43,44-46,58-68" />
 
-You do not strictly need `tin/tout` for binary lifting, but they are often worth carrying in the same preprocessing pass.
+- **Lines 30–33:** `LOG` rows, the smallest with `2^LOG > n`; every entry starts at `root`, which makes the root its own parent and every jump past the root stop there.
+- **Lines 34–43:** the BFS of [Trees](../trees/) (the `order` vector doubles as the queue). Skipping `up[0][u]` skips the parent; the root's "parent" is itself, never a neighbour.
+- **Lines 44–46:** row `k` from row `k − 1`, row by row. Each row only needs the previous one, so no order of vertices is required here.
+- **Lines 58–68:** `query`: swap so `a` is deeper, lift by the difference, early return, then the joint climb from the top. `dist` (lines 71–73) is the distance formula.
 
-## Complexity And Tradeoffs
+### Full Solution Of The Motivating Problem
 
-For binary lifting:
+<CodeFromFile path="solutions/graphs/lca/companyqueries2.cpp" mark="74-80" />
 
-- preprocessing: `O(n log n)`
-- one `k`-th ancestor query: `O(log n)`
-- one LCA query: `O(log n)`
-- memory: `O(n log n)`
+- The `struct LCA` (lines 15–66) is the template's, unchanged.
+- **Lines 74–80:** each boss gives one edge, stored in both lists; employees keep their numbers `1..n` (arrays of size `n + 1`), and the tree is rooted at the director, employee 1.
+- Each query prints `t.query(a, b)`: $2 \cdot 10^5$ queries of 36 steps each.
 
-Practical tradeoffs:
+## Common Mistakes
 
-| Tool | Best when | Query time | Main tradeoff |
-| --- | --- | --- | --- |
-| naive ancestor climb | one or very few queries | `O(height)` | no reusable preprocessing |
-| binary lifting | standard contest default for repeated tree queries | `O(log n)` | `O(n log n)` memory |
-| Euler tour + RMQ | many pure LCA queries and you want very fast queries | `O(1)` after RMQ preprocessing | conceptually heavier |
-| Tarjan offline LCA | all queries known in advance | near-linear total | offline-only and less reusable as a toolkit |
-| HLD | path aggregates or updates matter | often `O(log^2 n)` | more machinery than plain LCA |
+Each mistake comes with a tiny test. Mistakes of the variants (path maxima, rerooting, Euler tour) are next to those variants in [Going Deeper](#going-deeper).
 
-Rule of thumb:
+**1. Climbing together before the depths are equal.**
 
-- if the tree is static and you need LCA, distance, ancestor jumps, or ancestry logic, binary lifting is usually the cleanest first choice
-- if the only task is raw LCA at massive query volume, Euler tour + RMQ is a strong alternative
-- if the path also carries values and updates, LCA alone is not the whole solution anymore
-
-## Variant Chooser
-
-| Variant | Use it when | Main data kept | Where it gets awkward |
-| --- | --- | --- | --- |
-| plain binary lifting | repeated LCA, distance, and `k`-th ancestor queries | `depth`, `up` | `O(log n)` per query, not `O(1)` |
-| binary lifting + `tin/tout` | ancestor checks are frequent too | `depth`, `up`, `tin`, `tout` | slightly more preprocessing state |
-| Euler tour + RMQ | LCA is the star query and static | Euler tour, depth array, RMQ | heavier to teach and implement correctly |
-| offline Tarjan LCA | all queries known in advance | DSU + DFS state | not a good general reusable contest layer |
-
-## Worked Examples
-
-### Example 1: `k`-th Ancestor By Bits
-
-Suppose node `v` is at depth `20`, and we want its `13`-th ancestor.
-
-Write:
-
-$$
-13 = 8 + 4 + 1.
-$$
-
-So we apply:
-
-- `up[3][v]`
-- then `up[2][...]`
-- then `up[0][...]`
-
-This is worth internalizing because LCA queries rely on the exact same decomposition idea.
-
-### Example 2: Plain LCA Query
-
-Consider this rooted tree:
-
-```text
-1
-├── 2
-│   ├── 4
-│   └── 5
-└── 3
-    ├── 6
-    └── 7
+```cpp
+for (int k = LOG - 1; k >= 0; --k)            // WRONG: no lift first
+    if (up[k][a] != up[k][b]) a = up[k][a], b = up[k][b];
+return up[0][a];
 ```
 
-Find `lca(4, 7)`.
+Test: the example, `12 9` (depths 6 and 2). Expected 2; this loop moves 12 to 4 and 9 to the root, then returns 1. Fix: swap so `a` is deeper and `a = lift(a, depth[a] − depth[b])` first.
 
-Depths:
+**2. No early return after lifting.** If `b` is an ancestor of `a`, the lift makes `a == b`, and the loop then returns `up[0][a]`, the **parent** of the answer. Test: `2 1` / `1` / `2 2` (two employees, query `2 2`): expected 2, prints 1. The kit's edge case 2 caught this.
 
-- `depth[4] = 2`
-- `depth[7] = 2`
+**3. Jumping (or stopping) when the ancestors are equal.** `if (up[k][a] == up[k][b]) return up[k][a];` returns a common ancestor that may be too high. Test: the example, `12 9`: expected 2, prints 1 ([counterexample](#counterexample-stopping-at-the-first-equal-ancestor)).
 
-They are already at the same depth.
+**4. One row short.** `LOG = __lg(n)` (or a constant that is too small) leaves out the top row, and `lift` silently drops the highest bit of the depth difference. Test: `7 1` / `1 2 3 1 4 6` / `7 5` (a chain `1–2–3–4–6–7` and the leaf 5 under 1): the lift by 4 needs row 2, but `__lg(7) = 2` gives rows 0 and 1 only; expected 1, prints 2. The kit's edge case 9 is this test. Fix: the smallest `LOG` with `2^LOG > n`, as the template computes it (`__lg(n) + 1`).
 
-Now inspect powers from large to small. At the smallest meaningful jump:
+**5. Recursion on a chain.** A recursive `dfs(u, p)` that fills the table is the common textbook form; on a chain of $2 \cdot 10^5$ employees it keeps that many calls pending and may crash. Test: the kit's max chain. Fix: the BFS order (the old repo note of Company Queries II already used it).
 
-- parent of `4` is `2`
-- parent of `7` is `3`
+**6. Arrays of size `n` for vertices `1..n`.** `vector<int>(n)` has no slot for vertex `n`. Test: `1 1` / (no bosses) / `1 1`: index 1 is out of range (the sanitizer reports it). Fix: size `n + 1`, as the template does.
 
-These are still different, so both nodes can be lifted once:
+## Generate Tests And Compare
 
-- `4 -> 2`
-- `7 -> 3`
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to LCA.
 
-Now their parents are both `1`, so:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Company Queries II (motivating) | mark the ancestors of `a`, walk up from `b` | 9 |
 
-$$
-\text{LCA}(4, 7) = 1.
-$$
+<CodeFromFile path="solutions/graphs/lca/companyqueries2.gen.cpp" mark="7-16" />
 
-### Example 3: One Node Is An Ancestor Of The Other
+The marked lines are the edge list: `n = 1`, `n = 2` with every pair, `a = b` and a boss with its subordinate, a star, a chain (one
+vertex always above the other), a chain with **decreasing** ids, the sample, two long chains under the root (depth difference
+7 = 4 + 2 + 1), and a lift that needs the top row of the table. Small trees have `n ≤ 12`, shuffled ids and up to 12 queries.
+Max tests have $n = q = 2 \cdot 10^5$ in four shapes: a random deep tree, a chain (depth $n - 1$), a star, and two chains with decreasing ids.
 
-Find `lca(2, 5)` in the same tree.
+<CodeFromFile path="solutions/graphs/lca/companyqueries2.brute.cpp" />
 
-Depths differ, so lift `5` by one step:
+Run it: `bash ../../../scripts/stress.sh companyqueries2 500` in `solutions/graphs/lca` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/lca --max 3` from the repo root.
 
-- `5 -> 2`
+**What the kit caught.** With bugs injected on purpose: removing the early return (mistake 2) failed on edge case 2 (`2 2`); running the
+`k` loop upwards (`k = 0, 1, …`) failed on edge case 8 (the two long chains); one row short (mistake 4) failed only on edge case 9, which was added for it: random small trees did not catch it,
+because the joint climb often makes up for one missing jump. The template test catches all three.
 
-Now the nodes are equal, so:
+**When an LCA test fails,** print `depth` and the table rows for the failing input (`n ≤ 12`, so it fits on one screen) and check row 0
+against the input; then print `a`, `b` after the lift and after every `k`, next to the brute force's answer. A wrong row or a missing
+early return is visible on 5 vertices.
 
-$$
-\text{LCA}(2, 5) = 2.
-$$
+**Edge-case checklist for LCA:**
 
-This is why every clean implementation checks:
+- `n = 1`; `a = b`; `a` an ancestor of `b` and the other way round;
+- a star (every LCA is the root) and a chain (depth `n − 1`: recursion, the top row of the table);
+- a depth difference with several set bits, and one that needs the highest row;
+- parents with larger ids than their children; a root that is not vertex 1;
+- edges given in either direction.
 
-- after depth equalization, if the nodes are equal, return immediately
+The generators cover every item except "a root that is not vertex 1" and "edges in either direction", which the template test covers (any root, shuffled adjacency lists).
 
-### Example 4: Tree Distance From LCA
+## Going Deeper
 
-Once LCA is known, the distance formula is immediate:
+Everything above is the core: build the table, answer LCA and distance queries, prove them and test them. This layer is the reference:
+the path formulas, ancestor tests with `tin`/`tout`, values carried in the table, LCA under another root, the `O(1)` Euler tour method,
+Tarjan's offline LCA, and when LCA alone is not enough. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-$$
-dist(u, v) = depth[u] + depth[v] - 2 \cdot depth[\text{lca}(u, v)].
-$$
+## Variants
 
-For `u = 4`, `v = 7`:
+### K-th Ancestor
 
-$$
-dist(4, 7) = 2 + 2 - 2 \cdot 0 = 4.
-$$
+`lift(v, k)` climbs `k` levels with one jump per set bit of `k`: for `k = 13 = 8 + 4 + 1` it applies `up[3]`, `up[2]`, `up[0]`, three jumps
+whatever the depth. This is binary lifting without any LCA, and it answers CSES *Company Queries I* ("the boss `k` levels above `x`, or −1").
+Cost: `O(log n)` per query, the same table.
 
-This one formula is responsible for a large fraction of "tree distance" problems becoming trivial after LCA preprocessing.
+**Pitfall:** the template returns the root when `k > depth[v]`; when the statement wants −1, test `k > depth[v]` first. `lift` is only defined for `k ≤ n` (bits above `LOG − 1` are ignored).
 
-### Example 5: Why LCA Is Not Yet Enough For Path Aggregates
+### Distance, The K-th Vertex Of A Path, And "Is X On The Path?"
 
-Suppose the query changes from:
-
-- "what is the LCA of `u` and `v`?"
-
-to:
-
-- "what is the maximum value on the path from `u` to `v`, with updates?"
-
-LCA still helps conceptually because the path splits through the meeting point, but plain LCA does not maintain path aggregates.
-
-That is the signal to move to [Heavy-Light Decomposition](../hld/), as in [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/).
-
-## Common Contest Formulas
-
-Once `l = lca(u, v)` is known, several formulas become immediate.
-
-### 1. Tree Distance
+With `l = lca(u, v)` the unique path goes up from `u` to `l` and down to `v`:
 
 $$
-dist(u, v) = depth[u] + depth[v] - 2 \cdot depth[l].
+\mathrm{dist}(u, v) = \mathrm{depth}[u] + \mathrm{depth}[v] - 2\,\mathrm{depth}[l].
 $$
 
-This is usually the first derived formula you should memorize.
+Let `left = depth[u] − depth[l]` and `right = depth[v] − depth[l]`. The vertex `k` edges from `u` along the path (`0 ≤ k ≤ left + right`) is
+`lift(u, k)` when `k ≤ left` (it is on the way up from `u`), and otherwise the vertex `left + right − k` edges from `v`, that is
+`lift(v, left + right − k)`.
 
-### 2. `k`-th Ancestor
+On the example, the path `12 → 7` is `12 10 8 6 4 2 1 3 5 7` (`left = 6`, `right = 3`): `kth(12, 7, 4) = lift(12, 4) = 4` and
+`kth(12, 7, 7) = lift(7, 2) = 3`. And `x` lies on the path from `u` to `v` exactly when `dist(u, x) + dist(x, v) = dist(u, v)`:
+for `x = 4`, `4 + 5 = 9` (yes); for `x = 9`, `6 + 5 = 11 ≠ 9` (no). Each costs a constant number of LCA queries, `O(log n)`.
+With edge weights, store the weighted depth `wdepth[v]` (`long long`) and use it in the distance formula; the LCA itself ignores weights.
 
-To move node `v` upward by `k` edges, decompose `k` into binary and apply the corresponding jumps:
+**Pitfall:** `k` counts edges from `u` starting at 0; an off-by-one in the case split (`k < left` instead of `k ≤ left`) gives the wrong vertex exactly at `l`.
 
-$$
-v \leftarrow up[i][v] \quad \text{for every set bit } i \text{ in } k.
-$$
+### Ancestor Tests With Tin/Tout
 
-This is binary lifting in its most direct form.
+A DFS that numbers vertices on entry (`tin`) and records the timer on exit (`tout`) gives every subtree one interval, so
 
-### 3. `k`-th Node On The Path From `u` To `v`
+`u` is an ancestor of `v` exactly when `tin[u] ≤ tin[v]` and `tout[v] ≤ tout[u]`: an `O(1)` test ([Trees](../trees/#depth-ancestors-and-tintout-intervals), [Euler Tour / Subtree Queries](../euler-tour-subtree/)). CP-Algorithms
+builds its LCA on it: if `u` is an ancestor of `v` return `u`, if `v` is an ancestor of `u` return `v`; otherwise for `k` from the top,
+`if (!is_ancestor(up[k][u], v)) u = up[k][u];` and return `up[0][u]`. No depths are needed, the same `O(log n)`, and `tin`/`tout` are
+cheap to fill in the same pass. Plain binary lifting does not need them; add them when ancestor tests are part of the problem
+(CF *Tree Queries* is exactly that).
 
-Let:
+**Pitfall:** the two conventions of `tout` (last `tin` inside the subtree, or the timer after leaving it) need `≤` or `<` accordingly; mixing them breaks the test on leaves.
 
-$$
-l = lca(u, v),
-$$
+### Values On The Path: Maximum Edge By Lifting
 
-and define:
-
-$$
-left = depth[u] - depth[l], \qquad right = depth[v] - depth[l].
-$$
-
-If `k` counts edges from `u` starting at `0`, then:
-
-- if `k <= left`, the node lies on the segment `u -> l`, so it is the `k`-th ancestor of `u`
-- otherwise it lies on the segment `l -> v`
-
-The second case can be rewritten as an upward jump from `v`:
+Any associative value of the path can ride along the jumps. With `mx[k][v]` = the largest edge weight on the `2^k` edges above `v`:
 
 $$
-kth\_node(u, v, k) =
-\begin{cases}
-\text{lift}(u, k), & k \le left \\
-\text{lift}(v, left + right - k), & k > left
-\end{cases}
+\begin{aligned}
+\mathrm{mx}[k][v] = \max\big(&\mathrm{mx}[k-1][v],\\
+&\mathrm{mx}[k-1][\mathrm{up}[k-1][v]]\big).
+\end{aligned}
 $$
 
-This pattern appears often in tree-routing and path-index problems.
+A query does the same lift and joint climb and takes the maximum of every `mx` it jumps over, plus the two last edges into the LCA.
+This answers "largest / smallest edge on the path" on a static tree (VNOJ *LUBENICA*, CF *Minimum spanning tree for each edge*) in
+`O(log n)` per query, with a second table of the same size (memory doubles: about 29 MB of tables at $n = 2 \cdot 10^5$).
 
-### 4. Check Whether `x` Lies On The Path From `u` To `v`
+**Pitfall:** the value must be stored on the **child** end of each edge, and the last step `up[0][a]`, `up[0][b]` must add the two edges into the LCA; forgetting them misses one or two edges. Updates of edge weights are not possible here: that is [HLD](../hld/).
 
-In a tree, `x` lies on the unique path from `u` to `v` if and only if:
+### Path Updates Offline: Differences On The Tree
 
-$$
-dist(u, x) + dist(x, v) = dist(u, v).
-$$
+"Add 1 to every vertex on the path `a – b`" for many paths, then read every vertex once (CSES *Counting Paths*): with `l = lca(a, b)`
+do `cnt[a] += 1`, `cnt[b] += 1`, `cnt[l] −= 1`, `cnt[parent(l)] −= 1` (skip the last one at the root), then sum `cnt` over every
+subtree in reverse BFS order ([Trees](../trees/)). The value of `v` is the number of paths through it. `O((n + q) log n)` time,
+`O(n log n)` memory: the [difference array](../../foundations/patterns/difference-arrays/) of a tree.
 
-LCA turns that condition into an `O(log n)` test, or better if distances are already cached from repeated queries.
+**Pitfall:** for edge counts instead of vertex counts, use `cnt[l] −= 2` and no `parent(l)` term.
 
-## Algorithm And Pseudocode
+### LCA Under Another Root
 
-The repo starter implementation is:
+Queries "root the tree at `r`, then `lca(u, v)`" do not need a new table: build it once from vertex 1 and take, among
+`lca(u, v)`, `lca(u, r)`, `lca(v, r)`, the **deepest** one (two of the three always coincide; VNOI Wiki, *HBTLCA*). On the example with
+root 7: `lca(12, 9) = 2`, `lca(12, 7) = 1`, `lca(9, 7) = 1`; the deepest is 2, and indeed the paths from 12 and 9 to 7 first meet at 2.
 
-- [lca-binary-lifting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/lca-binary-lifting.cpp)
+**Pitfall:** "deepest" is measured with the depths of the original root; with three equal answers, any of them is right.
 
-### Preprocessing
+### Euler Tour And A Sparse Table: O(1) Per Query
 
-```text
-build(root):
-    compute depth[root] = 0
-    traverse the tree once
-    set up[0][v] = parent[v]
-    for each k from 1 to LOG-1:
-        up[k][v] = up[k-1][ up[k-1][v] ]
+Write the vertex every time a DFS enters or returns to it: a sequence of `2n − 1` vertices, `first[v]` its first position. The LCA of `u`
+and `v` is the vertex of smallest depth between `first[u]` and `first[v]` (the DFS climbs exactly to the LCA between them and never higher).
+A [Sparse Table](../../data-structures/sparse-table/) over the tour answers that minimum in `O(1)` after `O(n log n)` preprocessing:
+at $n = 2 \cdot 10^5$ the tour has 399 999 entries and the table 19 levels, about 30.4 MB, a little more than the binary-lifting table.
+Use it when the only query is the raw LCA and there are many millions of queries. The Farach-Colton–Bender method reaches `O(n)` preprocessing
+with `O(1)` queries (VNOI Wiki *LCA*, method 2, uses a segment tree on the same tour instead: `O(log n)` per query).
+
+**Pitfall:** this is the **full** Euler tour (a vertex appears once per visit), not the single-entry order of [Euler Tour / Subtree Queries](../euler-tour-subtree/); the RMQ must return the vertex (or its index), not only its depth.
+
+### Tarjan's Offline LCA
+
+When all queries are known in advance, one DFS with a [DSU](../../data-structures/dsu/) answers them all: after finishing a child, union
+it into its parent and point the set's `anc` to the parent; when the DFS finishes `u`, for every query `(u, v)` with `v` already finished,
+the answer is `anc[find(v)]`. Total `O((n + q) α(n))`, `O(n + q)` memory (R. E. Tarjan, 1979).
+
+**Pitfall:** it is offline and recursive in its usual form (convert it to an explicit stack for deep trees); it gives no `k`-th ancestor or distance by itself, so it is rarely the reusable layer.
+
+### When LCA Is Not Enough
+
+The LCA only gives the meeting point. If the path also carries values that change ("maximum on the path `u → v`, with updates"), split the
+path at the LCA and hand both halves to [Heavy-Light Decomposition](../hld/) (`O(log² n)` per query), as in [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/).
+If each query marks only a few vertices and needs a DP on them, add the LCAs of consecutive marked vertices by `tin` and build a [Virtual Tree](../virtual-tree/).
+
+### Variant Chooser
+
+| Situation | Tool | Query; memory |
+| --- | --- | --- |
+| very few queries | walk up | `O(depth)`; none |
+| LCA, distance, `k`-th ancestor | binary lifting | `O(log n)`; `O(n log n)` |
+| ancestor tests too | + `tin`/`tout` | `O(1)` test; `+O(n)` |
+| static path max / min / sum | lifting with values | `O(log n)`; 2 tables |
+| paths updated, read at the end | LCA + differences | `O(log n)`; `O(n)` |
+| another root per query | deepest of three LCAs | `O(log n)`; none |
+| raw LCA, millions of queries | Euler tour + sparse table | `O(1)`; `O(n log n)` |
+| all queries known first | Tarjan + DSU | `O(α(n))`; `O(n + q)` |
+| path values with updates | [HLD](../hld/) | `O(log² n)`; `O(n)` |
+
+## Special Cases And Optimisations
+
+- **Root convention.** The template makes the root its own parent: every jump past the root stops there, and no index check is needed. The other common choice is a sentinel `0` (vertex 0 unused, `up[k][0] = 0`, the root's parent 0): the query still works because depths are equalised first and two vertices that jump above the root both land on 0 (equal, so no jump), but `lift` past the root then returns 0, so `k`-th ancestor code must check `k ≤ depth[v]`. Pick one and keep it.
+- **How many rows.** `LOG` must satisfy `2^LOG > max depth`; the template's "smallest `L` with `2^L > n`" (= `__lg(n) + 1`) is safe, and `while ((1 << LOG) < n)` is also enough (depth ≤ `n − 1`). `__lg(n)` is one row short ([mistake 4](#common-mistakes)). A missing top row is a quiet bug: when the shorter vertex reaches the root during the joint climb, the climb makes up for the lost jump, so most random tests still pass.
+- **Layout.** `up[k][v]` (rows by `k`) fills one row at a time and reads memory in order; VNOI Wiki writes `up[v][k]` with the fill inside the DFS. Both are correct; with `int up[N][20]` as a global array, the table is 16 MB for $N = 2 \cdot 10^5$.
+- **Forest.** Root every component and store a component id; two vertices of different components have no LCA.
+- **Weighted distances** need `long long` depths: $2 \cdot 10^5$ edges of weight $10^9$ sum to $2 \cdot 10^{14}$.
+- **Recursive DFS** to fill the table is fine when the depth is small or the judge has a large stack; otherwise use the BFS order or an explicit stack ([BFS And DFS](../bfs-dfs/)).
+- **Keep one indexing.** The adjacency lists, `depth`, `up` and the query input all use vertices `1..n`; never convert some of them.
+
+## Connections And History
+
+- **Trees** ([Trees](../trees/)): the BFS that roots the tree is the first half of the constructor; the distance through the LCA is introduced there.
+- **Euler tours** ([Euler Tour / Subtree Queries](../euler-tour-subtree/)): the single-entry order gives the `tin`/`tout` ancestor test; the full tour plus a [Sparse Table](../../data-structures/sparse-table/) gives `O(1)` LCA.
+- **DSU** ([DSU](../../data-structures/dsu/)): Tarjan's offline LCA. **Tree DP** ([Tree DP](../../dp/tree-dp/)): bottom-up sums after path differences, rerooting.
+- **Heavier tree tools** start from LCA: [Heavy-Light Decomposition](../hld/) (path aggregates with updates), [Virtual Tree](../virtual-tree/) (LCAs of consecutive marked vertices), centroid decomposition. Binary lifting itself is a general "jump `2^k` steps" tool, also used on [Functional Graphs](../functional-graphs/) and for binary search on an ancestor chain.
+- **History.** The LCA problem was posed by A. V. Aho, J. E. Hopcroft and J. D. Ullman (1973). R. E. Tarjan gave the offline DSU algorithm (1979); D. Harel and R. E. Tarjan the first `O(1)` query after `O(n)` preprocessing (1984), simplified by B. Schieber and U. Vishkin (1988) and by M. A. Bender and M. Farach-Colton (2000), whose Euler tour + RMQ method is the one used in contests. Jump pointers (binary lifting) for level-ancestor queries are described by Bender and Farach-Colton (2004).
+
+## Check Yourself
+
+1. In the worked example, what are `up[0][10]`, `up[1][10]`, `up[2][10]` and `up[3][10]`?
+
+<Hint title="Answer">
+8, 6, 2, 1: the 1st, 2nd and 4th ancestors of 10 (depth 5), and the root for the 8th (above the root a jump stays at the root).
+</Hint>
+
+2. **Find the bug.** The joint climb is written `for (int k = 0; k < LOG; ++k) if (up[k][a] != up[k][b]) a = up[k][a], b = up[k][b];`. What does it return for `lca(12, 7)` in the example?
+
+<Hint title="Answer">
+2 instead of 1. After the lift, `a = 6`, `b = 7`; at `k = 0` they jump to 4 and 5, then every larger jump lands on the root for both, and `up[0][4] = 2`. Small jumps first can never be undone; the largest jumps must be tried first ([the proof](#the-joint-climb-stops-just-below-the-lca)).
+</Hint>
+
+3. **Is the invariant still valid?** You switch to the sentinel convention (`up[k][root] = 0`, vertex 0 unused, `up[k][0] = 0`). Does `query` stay correct? Does `lift`?
+
+<Hint title="Answer">
+`query` yes: after equalising, two vertices whose `2^k`-th ancestors are both above the root both get 0, equal, so no jump, exactly like the root. `lift(v, k)` with `k > depth[v]` now returns 0 instead of the root, so callers must check `k ≤ depth[v]` ([Special Cases](#special-cases-and-optimisations)).
+</Hint>
+
+4. A problem has $n = 10^6$ and a 256 MB limit. How large is the table, and what else would you check?
+
+<Hint title="Answer">
+`LOG = 20`, 20 · (10⁶ + 1) ints = 80 MB: it fits. Check the rest (adjacency lists about 32 MB) and use the BFS order, not recursion ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+5. (Going Deeper) In the example, root the tree at 7. What is the LCA of 12 and 9 now?
+
+<Hint title="Answer">
+2: among `lca(12, 9) = 2`, `lca(12, 7) = 1`, `lca(9, 7) = 1` the deepest is 2 ([LCA under another root](#lca-under-another-root)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say whether binary lifting LCA is the right tool, or name the tool.
+
+   - (a) A family tree and $10^5$ questions "how many generations separate person `x` from person `y`?".
+   - (b) A fixed tree with vertex values and $10^5$ queries "sum of the values in the subtree of `u`", with value updates.
+   - (c) A fixed tree and $10^5$ queries "who is the boss `k` levels above employee `x`?".
+   - (d) A fixed tree, $10^5$ updates "set the value of vertex `v`" mixed with queries "maximum value on the path `u – v`".
+   - (e) A road network with cycles and queries "fewest roads from `u` to `v`".
+
+<Hint title="Answer">
+(a) yes: the distance through the LCA. (b) no: an Euler tour and a Fenwick tree ([Euler Tour / Subtree Queries](../euler-tour-subtree/)). (c) yes: `lift(x, k)`, the k-th ancestor. (d) no: path values with updates need [HLD](../hld/). (e) no: not a tree; [BFS](../bfs-dfs/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Company Queries II', url: 'https://cses.fi/problemset/task/1688', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Company Queries I', url: 'https://cses.fi/problemset/task/1687', note: 'k-th ancestor with lift; print −1 when k > depth (Variants: k-th ancestor)' },
+		{ judge: 'CSES', name: 'Distance Queries', url: 'https://cses.fi/problemset/task/1135', note: 'the distance formula; the tree is given as edges, root it at 1' },
+		{ judge: 'Library Checker', name: 'Lowest Common Ancestor', url: 'https://judge.yosupo.jp/problem/lca', note: 'raw LCA at n, q = 5·10⁵: a speed test for the template (or Euler tour + sparse table)' },
+		{ judge: 'VNOJ', name: 'PWALK - Dạo chơi đồng cỏ', url: 'https://oj.vnoi.info/problem/pwalk', note: 'a weighted tree, N ≤ 1000, and Q ≤ 1000 queries "length of the path between p1 and p2"; weighted depth + LCA (Variants: distance)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Counting Paths', url: 'https://cses.fi/problemset/task/1136', note: 'path updates by differences on the tree, then subtree sums (Variants)' },
+		{ judge: 'Codeforces', name: '1328E - Tree Queries', url: 'https://codeforces.com/problemset/problem/1328/E', rating: 1900, note: 'replace each vertex by its parent, then tin/tout ancestor tests against the deepest one' },
+		{ judge: 'Codeforces', name: '1702G2 - Passable Paths (hard version)', url: 'https://codeforces.com/problemset/problem/1702/G2', rating: 2000, note: '"x on the path" with distances through the LCA' },
+		{ judge: 'Codeforces', name: '1304E - 1-Trees and Queries', url: 'https://codeforces.com/problemset/problem/1304/E', rating: 2000, note: 'three candidate path lengths from LCA distances, parity check' },
+		{ judge: 'VNOJ', name: 'HBTLCA', url: 'https://oj.vnoi.info/problem/hbtlca', note: 'queries "! r" (change the root) and "? u v" (LCA under the current root), N, M ≤ 10⁵, several test cases ended by 0 (Variants: LCA under another root)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '609E - Minimum spanning tree for each edge', url: 'https://codeforces.com/problemset/problem/609/E', rating: 2100, note: 'maximum edge on an MST path by lifting with values' },
+		{ judge: 'Codeforces', name: '519E - A and B and Lecture Rooms', url: 'https://codeforces.com/problemset/problem/519/E', rating: 2100, note: 'the middle vertex of the path (k-th vertex on a path) and subtree sizes' },
+		{ judge: 'VNOJ', name: 'LUBENICA', url: 'https://oj.vnoi.info/problem/lubenica', note: 'a weighted tree, N ≤ 10^5, and K ≤ 10^5 queries "shortest and longest road on the path D – E"; min and max carried in the jump table' },
+		{ judge: 'Codeforces', name: '932D - Tree', url: 'https://codeforces.com/problemset/problem/932/D', rating: 2200, note: 'binary lifting on a tree that only grows, with sums along the jumps' },
+		{ judge: 'Codeforces', name: '916E - Jamie and Tree', url: 'https://codeforces.com/problemset/problem/916/E', rating: 2400, note: 'changing root: LCA under another root plus subtree updates on an Euler tour' },
+	]}
+/>
+
+For *Tree Queries*:
+
+<Hint n={1}>
+A vertex at distance at most 1 from the path is on the path or its parent is. Replace every query vertex by its parent (the root stays).
+</Hint>
+
+<Hint n={2}>
+Now all the vertices must lie on one root path: they are all ancestors of the deepest one. Test each with `tin`/`tout`.
+</Hint>
+
+For *Minimum spanning tree for each edge*:
+
+<Hint n={1}>
+Build one MST of weight `W`. For an edge `(u, v, w)` outside it, forcing it in removes the heaviest MST edge on the path `u – v`.
+</Hint>
+
+<Hint n={2}>
+The answer is `W − maxEdge(u, v) + w`: lift with a second table of path maxima.
+</Hint>
+
+For *A and B and Lecture Rooms*:
+
+<Hint n={1}>
+If `dist(a, b)` is odd, the answer is 0. Otherwise the points at equal distance hang around the middle vertex `m` of the path.
+</Hint>
+
+<Hint n={2}>
+Find `m` with the k-th vertex formula; the answer is `size(subtree of m)` minus the subtrees of the neighbours of `m` towards `a` and `b` (or `n` minus those when `a` and `b` are at equal depth).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="LCA: contest checklist">
+
+**Key takeaways:**
+
+- `up[k][v]` = the `2^k`-th ancestor; `up[k][v] = up[k−1][up[k−1][v]]`; build once in `O(n log n)`.
+- Query: lift the deeper vertex by the depth difference, return if equal, then jump both from the top only while the ancestors differ; answer `up[0][a]`.
+- `dist = depth[u] + depth[v] − 2·depth[lca]`; `lift(v, k)` is the `k`-th ancestor.
+- Values on the path ride in a second table; updates need HLD.
+
+**Recognition cues:** many queries on one tree about a common boss, a distance, "ancestor of", "`k` levels up", "where two paths meet".
+
+**Core to know by heart:**
+
+```cpp
+if (depth[a] < depth[b]) swap(a, b);
+a = lift(a, depth[a] - depth[b]);
+if (a == b) return a;
+for (int k = LOG - 1; k >= 0; --k)
+    if (up[k][a] != up[k][b]) a = up[k][a], b = up[k][b];
+return up[0][a];
 ```
 
-If you also want ancestor checks:
+**Before submitting:**
 
-```text
-dfs(v, p):
-    tin[v] = timer++
-    up[0][v] = p
-    fill higher jumps
-    visit children
-    tout[v] = timer++
-```
+- equalise depths first, early return, largest `k` first, jump only on different ancestors ([mistakes 1–3](#common-mistakes));
+- `LOG` = `__lg(n) + 1`, not `__lg(n)` ([mistake 4](#common-mistakes)); BFS order, no deep recursion ([mistake 5](#common-mistakes));
+- arrays of size `n + 1` for vertices `1..n` ([mistake 6](#common-mistakes)); `long long` for weighted depths; run the [edge-case checklist](#generate-tests-and-compare).
 
-### Lift By Distance
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ → `O((n + q) log n)`, table 14.4 MB; walking up is `O(q · n)` on a chain.
 
-```text
-lift(v, dist):
-    for k from 0 to LOG-1:
-        if dist has bit k:
-            v = up[k][v]
-    return v
-```
+</Aside>
 
-### LCA By Depth Equalization
+<TeacherNote>
+**45-minute lesson.**
 
-```text
-lca(a, b):
-    if depth[a] < depth[b]:
-        swap(a, b)
+1. (5 min) Company Queries II: the sample by hand; ask for the brute force and its cost on a chain.
+2. (10 min) 13 = 8 + 4 + 1 and the table recurrence; students fill row 1 of the 12-vertex example on paper.
+3. (10 min) The query on `lca(12, 7)` with the player: lift, two skips, one jump, answer.
+4. (10 min) The proof of the joint climb (same `j`-th ancestor exactly when `j ≥ h`); the counterexample `lca(12, 9)`.
+5. (10 min) Students code the solution from the template and test `2 2` on two employees.
 
-    a = lift(a, depth[a] - depth[b])
+**Homework:** Company Queries I, Distance Queries, PWALK.
 
-    if a == b:
-        return a
+**90-minute lesson.** The 45 minutes above, then:
 
-    for k from LOG-1 down to 0:
-        if up[k][a] != up[k][b]:
-            a = up[k][a]
-            b = up[k][b]
+6. (15 min) The path formulas: distance, k-th vertex of a path, "x on the path", on the example.
+7. (10 min) Values in the table (maximum edge) and path differences (Counting Paths).
+8. (10 min) Euler tour + sparse table vs binary lifting: memory and query time from How Far It Scales.
+9. (10 min) Inject mistake 2 into the solution and run the kit live (edge case 2 fails).
 
-    return up[0][a]
-```
+**Homework:** Counting Paths, Tree Queries, HBTLCA; strong students try Minimum spanning tree for each edge and LUBENICA.
 
-### Ancestor Check With Euler Times
+**Board example:** the 12-vertex tree with the four rows of the table under it; arrows for the jumps of vertex 12.
 
-```text
-is_ancestor(u, v):
-    return tin[u] <= tin[v] and tout[v] <= tout[u]
-```
+**Questions to ask:** "Why must the largest jumps be tried first?" (A small jump cannot be undone; see Check Yourself 2.) "Why does an equal ancestor not mean we found the answer?"
 
-This enables another binary-lifting style:
+**Typical mistakes:** Common Mistakes 1–3 (2 is the most frequent wrong answer on Company Queries II), and 4–5 on deep tests.
+</TeacherNote>
 
-- first test ancestor cases directly
-- then lift one node upward while preserving "still not ancestor"
+## References And Next Steps
 
-That version is especially popular in CP-Algorithms style writeups.
+**References (cross-checked):**
 
-## Implementation Notes
+- [VNOI Wiki: Lowest Common Ancestor - Binary Lifting](https://wiki.vnoi.info/algo/data-structures/lca-binlift): the naive methods, binary lifting for the k-th ancestor and LCA (`up[v][j]`, depth equalisation, the joint climb), PWALK, FSELECT, HBTLCA; [VNOI Wiki: Các phương pháp giải bài toán LCA](https://wiki.vnoi.info/algo/data-structures/lca): sparse table, Euler tour + interval tree, HLD, offline; [VNOI Wiki: LUBENICA](https://wiki.vnoi.info/algo/graph-theory/lubenica-vnoj): min / max carried in the table.
+- [CP-Algorithms: Lowest Common Ancestor - Binary Lifting](https://cp-algorithms.com/graph/lca_binary_lifting.html) (the `tin`/`tout` version) and [Lowest Common Ancestor - O(sqrt(N)) and O(log N) with O(N) preprocessing](https://cp-algorithms.com/graph/lca.html) (Euler tour + RMQ).
+- [USACO Guide: Binary Jumping](https://usaco.guide/plat/binary-jump); [CS 491 CAP: Least Common Ancestor and Binary Lifting](https://cs491-web-fa24.pages.dev/lectures/lca_binary_lifting/); [MCPT LCA notes](https://mcpt.ca/media/Lowest_Common_Ancestor.pdf).
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Chapter 18 "Tree queries": ancestors, subtrees, LCA (two methods), offline algorithms.
+- M. A. Bender, M. Farach-Colton, *The LCA Problem Revisited* (LATIN 2000); R. E. Tarjan, *Applications of path compression on balanced trees* (J. ACM, 1979).
+- Practice sets: [CSES Problem Set](https://cses.fi/problemset/) (Tree Algorithms), [Library Checker: Lowest Common Ancestor](https://judge.yosupo.jp/problem/lca).
 
-### 1. Pick One Root Convention And Make It Total
+**Repo anchors:**
 
-Two common safe choices:
+- Template: [lca-binary-lifting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/lca-binary-lifting.cpp) and its [test](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/lca-binary-lifting.test.cpp)
+- [Company Queries II note](../../../practice/ladders/graphs/lca/companyqueries2/), [LCA ladder](../../../practice/ladders/graphs/lca/), [Path Queries II note](../../../practice/ladders/graphs/hld/pathqueries2/)
+- [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- `up[0][root] = root`
-- every higher ancestor of the root also equals `root`
-
-or:
-
-- use a sentinel parent like `-1`
-- then guard every jump carefully
-
-The first approach is often simpler in contest code.
-
-### 2. Compute `LOG` Carefully
-
-You need enough levels so that the largest possible upward jump is covered.
-
-Typical pattern:
-
-```text
-LOG = 1
-while (1 << LOG) <= n:
-    LOG++
-```
-
-Off-by-one mistakes here are very common.
-
-### 3. Return Early After Equalizing Depths
-
-If one node is an ancestor of the other, then after the deeper node is lifted:
-
-- the nodes become equal
-- that equal node is the answer
-
-If you skip this early return, later logic may still work in some implementations, but the proof becomes uglier and bugs become easier.
-
-### 4. Recursive DFS Is Fine Until It Is Not
-
-For large contest limits like `n = 2 * 10^5`, a long chain can blow the recursion stack.
-
-So:
-
-- recursive preprocessing is pedagogically clean
-- iterative DFS/BFS is often the safer production choice
-
-The repo note [Company Queries II](../../../practice/ladders/graphs/lca/companyqueries2/) explicitly uses an iterative traversal for that reason.
-
-### 5. `tin/tout` Is Optional, Not Mandatory
-
-You can solve plain LCA perfectly well with:
-
-- `depth`
-- `up`
-
-and no Euler times.
-
-Add `tin/tout` when:
-
-- ancestor checks are themselves useful
-- you like the ancestor-test style of binary lifting
-
-### 6. Distances, Path Lengths, And "Meet Point" Questions Usually Reduce Immediately
-
-Once LCA is built, many queries stop being tree-specific mysteries.
-
-Examples:
-
-- tree distance
-- number of edges on the path
-- is one node on the path between two others?
-
-That is why LCA is best learned as a toolkit layer rather than an isolated problem.
-
-### 7. Keep Node Indexing Stable
-
-If the judge is `1`-indexed, decide once:
-
-- either keep everything `1`-indexed throughout
-- or convert everything to `0`-indexed immediately
-
-Do not mix conventions across:
-
-- adjacency lists
-- `depth`
-- `up`
-- query input
-
-## Practice Archetypes
-
-The most common LCA-flavored patterns are:
-
-- **plain LCA queries**: direct ancestor meeting point
-- **distance queries**: apply the depth formula after LCA
-- **ancestor checks**: root one tree, then answer "is `u` above `v`?"
-- **`k`-th ancestor**: binary lifting directly, even without an LCA question
-- **path decomposition**: split a path around the LCA, then hand the pieces to another technique
-
-The contest smell is usually:
-
-- rooted tree
-- many pair queries
-- repeated use of ancestry or path structure
-
-If the statement says "many path queries" but also includes:
-
-- online updates
-- path maxima/sums/minima
-
-then LCA is often only the prelude, not the full answer.
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [CS 491 CAP: Least Common Ancestor and Binary Lifting](https://cs491-web-fa24.pages.dev/lectures/lca_binary_lifting/)
-- [USACO Guide: Binary Jumping](https://usaco.guide/plat/binary-jump)
-- [MCPT LCA notes](https://mcpt.ca/media/Lowest_Common_Ancestor.pdf)
-
-Reference:
-
-- [CP-Algorithms: Lowest Common Ancestor - Binary Lifting](https://cp-algorithms.com/graph/lca_binary_lifting.html)
-
-Practice:
-
-- [CSES Tree Algorithms](https://cses.fi/problemset/)
-- [Library Checker: Lowest Common Ancestor](https://judge.yosupo.jp/problem/lca)
-
-Repo anchors:
-
-- practice ladder: [LCA ladder](../../../practice/ladders/graphs/lca/)
-- practice note: [Company Queries II](../../../practice/ladders/graphs/lca/companyqueries2/)
-- starter template: [lca-binary-lifting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/lca-binary-lifting.cpp)
-- notebook refresher: [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
-- next path-query layer: [Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/)
-
-## Related Topics
-
-- [Trees](../trees/)
-- [Heavy-Light Decomposition](../hld/)
-- [Sparse Table](../../data-structures/sparse-table/)
-- [Tree DP](../../dp/tree-dp/)
+**What to learn next:** [Euler Tour / Subtree Queries](../euler-tour-subtree/), then [Heavy-Light Decomposition](../hld/) and [Virtual Tree](../virtual-tree/).

@@ -4,7 +4,8 @@
 // Topic: point in polygon, ray casting, boundary handling
 // Idea: first test whether the query point lies on any polygon edge. Otherwise
 // use parity of horizontal ray crossings with a half-open y-interval rule so
-// polygon vertices are never double-counted.
+// polygon vertices are never double-counted (an edge counts when min y < q.y <= max y).
+// Vertices are a 0-based vector, the edge after poly[i] goes to poly[(i + 1) % n].
 
 #include <algorithm>
 #include <iostream>
@@ -44,7 +45,7 @@ int classify_point(const vector<Point>& poly, const Point& p) {
     int n = static_cast<int>(poly.size());
     for (int i = 0; i < n; ++i) {
         const Point& a = poly[i];
-        const Point& b = poly[(i + 1 == n) ? 0 : i + 1];
+        const Point& b = poly[(i + 1) % n];
 
         if (on_segment(a, b, p)) {
             return 1;

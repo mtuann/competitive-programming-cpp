@@ -17,7 +17,11 @@ export type { Chip, LegendItem, Mark, Panel, Stat };
  * interval. `iterative`: the bottom-up layout of size 2n, leaf i is node n + i, node v = 2v ⊕ 2v + 1.
  */
 export type StLayout = 'recursive' | 'iterative';
-/** How the recursive layout splits a node: `half` = the repo templates' half-open `mid = (lx + rx) / 2`, `closed` = `mid = (l + r) / 2` on [l, r]. */
+/**
+ * How the recursive layout splits a node: `closed` = the repo templates' `tm = (tl + tr) / 2` on [tl, tr] (left child
+ * [tl, tm]), `half` = `mid = (lx + rx) / 2` on a half-open [lx, rx). With 1-based closed ranges the split of [1, n] is the
+ * same as `closed` on 0-based positions, so a 1-based tree is `shapeOf(n, 'recursive', 'closed', 1)`.
+ */
 export type StSplit = 'half' | 'closed';
 
 export interface StShapeNode {
@@ -37,13 +41,15 @@ export interface StShape {
 	layout: StLayout;
 	n: number;
 	split: StSplit;
+	/** Index of the first array element in labels (0 or 1). Node l / r / cover stay 0-based positions. */
+	base: number;
 	/** In id order. */
 	nodes: StShapeNode[];
 	byId: Map<number, StShapeNode>;
 	root: number;
 }
 
-export function shapeOf(n: number, layout: StLayout = 'recursive', split: StSplit = 'half'): StShape {
+export function shapeOf(n: number, layout: StLayout = 'recursive', split: StSplit = 'half', base = 0): StShape {
 	const nodes: StShapeNode[] = [];
 	if (layout === 'recursive') {
 		const rec = (v: number, l: number, r: number, parent: number | null, depth: number) => {
@@ -75,7 +81,7 @@ export function shapeOf(n: number, layout: StLayout = 'recursive', split: StSpli
 		}
 		nodes.sort((a, b) => a.id - b.id);
 	}
-	return { layout, n, split, nodes, byId: new Map(nodes.map((x) => [x.id, x])), root: 1 };
+	return { layout, n, split, base, nodes, byId: new Map(nodes.map((x) => [x.id, x])), root: 1 };
 }
 
 const range = (l: number, r: number) => Array.from({ length: r - l + 1 }, (_, i) => l + i);
@@ -83,11 +89,13 @@ const range = (l: number, r: number) => Array.from({ length: r - l + 1 }, (_, i)
 /** True when the node's covered indices are one block (always, except wrapped iterative nodes). */
 export const contiguous = (x: StShapeNode) => x.cover.length === x.r - x.l + 1;
 
-/** The interval text of a node: `[l,r]` (closed), `[l,r+1)` (half), a leaf's index, or `{0,3,4}` when wrapped. */
-export function intervalText(x: StShapeNode, style: 'closed' | 'half'): string {
-	if (x.leaf) return String(x.l);
-	if (!contiguous(x)) return `{${x.cover.join(',')}}`;
-	return style === 'half' ? `[${x.l},${x.r + 1})` : `[${x.l},${x.r}]`;
+/** The interval text of a node: `[l,r]` (closed), `[l,r+1)` (half), a leaf's index, or `{0,3,4}` when wrapped; indices shifted by `base`. */
+export function intervalText(x: StShapeNode, style: 'closed' | 'half', base = 0): string {
+	const l = x.l + base;
+	const r = x.r + base;
+	if (x.leaf) return String(l);
+	if (!contiguous(x)) return `{${x.cover.map((i) => i + base).join(',')}}`;
+	return style === 'half' ? `[${l},${r + 1})` : `[${l},${r}]`;
 }
 
 /* ------------------------------------------------------------------ layout (pure, tested) */
@@ -127,7 +135,7 @@ export function layoutShape(shape: StShape, values: Record<number, string | numb
 	const W = Math.max(34, Math.ceil(14 + widest * 8.6));
 	const cellX = (i: number) => 1 + i * (W + CELL_GAP);
 	const span = (l: number, r: number) => (r - l + 1) * (W + CELL_GAP) - CELL_GAP;
-	const need = (x: StShapeNode) => Math.ceil(Math.max(W, textW(String(values[x.id] ?? ''), 8.8) + 12, textW(intervalText(x, interval), 6.3) + 12, 56));
+	const need = (x: StShapeNode) => Math.ceil(Math.max(W, textW(String(values[x.id] ?? ''), 8.8) + 12, textW(intervalText(x, interval, shape.base), 6.3) + 12, 56));
 	const boxes = new Map<number, NodeBox>();
 	const yOf = (d: number) => TOP + d * LEVEL_H;
 	if (shape.layout === 'recursive') {

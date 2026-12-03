@@ -1,477 +1,675 @@
 ---
 title: "Lazy Segment Tree"
-description: "Lazy segment tree: extend the segment tree with a pending tag per node so range updates and range queries both run in O(log n)."
+description: "Lazy segment tree: a segment tree whose nodes also keep a pending tag for their children, so a range update fixes O(log n) fully covered nodes in O(1) each instead of every leaf; range add and range sum both run in O(log n)."
 level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 55
+fullMinutes: 120
 prerequisites:
   - topics/data-structures/segment-tree
   - topics/foundations/patterns/difference-arrays
 related:
   - topics/data-structures/fenwick-tree
+  - topics/data-structures/segment-tree-beats
+  - topics/data-structures/sqrt-decomposition
+  - topics/data-structures/odt-chtholly
+  - topics/data-structures/persistent-data-structures
+  - topics/graphs/euler-tour-subtree
   - topics/graphs/hld
   - topics/graphs/trees
+templates:
+  - templates/data-structures/segment-tree-lazy-range-add-sum.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Rewritten to the data-structure standard (2026-12-02). Corrections: the template and the page were 0-based half-open [l, r) while the parent Segment Tree page, CP-Algorithms and VNOI Wiki write the recursive lazy tree 1-based with node 1 over [1, n]; the template is now 1-based inclusive (range_add(l, r, x), range_sum(l, r)) with a .test.cpp; the old 'memory O(n) or O(4n)' is now 8n numbers with numbers for N = 1e5; the invariant is stated precisely (t[v] plus length times the tags of the strict ancestors equals the true sum) instead of 'children deferred' in words only. Index convention pass 2026-12-02 (final): 1-based a[1..n], node 1 over [1, n], children 2v and 2v + 1, split tm = (tl + tr) / 2, inclusive [l, r]; HORRIBLE input used as read. Lost-nothing: three-step mindset and 'node correct, children deferred' contract -> intro, Key idea, Why It Works (invariant); cues and anti-cues -> Use when / Do not use when; prerequisites list -> Before You Start and front matter (Fenwick, HLD, trees in related); notation with lazy[v] meaning -> Notation; playground and visual reading guide (apply, push, pull map) -> overview figure, worked example and the engine visualizer (st-lazy) with the template's code; boundary 'add + sum only' -> Variants; brute force O(r - l), point tree O((r - l) log n), difference arrays offline only -> From Brute Force; sections 1-7 (node meaning, tag meaning, full cover, push, pull, query, complexity) -> Why It Works (invariant, apply, push, operations, complexity); Variant Chooser rows (add, assign, add + assign, affine / ACL lazy_segtree, tree paths via Euler / HLD) -> Variants and Variant Chooser; Example 1 (node of sum 10 over 4 elements, +5 -> 30) -> Before You Start check 2 and From Brute Force; Example 2 HORRIBLE -> motivating problem (now 1-based, input used as read); Example 3 CSES Range Updates and Sums tag composition -> Variants: Assign And Add Together; tradeoffs table -> Do not use when, Variant Chooser and Connections; pseudocode -> the template (apply, push, range_add, range_sum, same names); implementation notes (one convention, apply is the only writer, push only before partial descent, long long, reset per test, redesign tags for assign) -> Common Mistakes 1-5, template notes, Variants pitfalls; practice archetypes (direct, subtree via Euler, HLD, tag composition) -> Practice Ladder; references kept (ACL lazy_segtree and appendix, CP-Algorithms, OI Wiki) plus VNOI Wiki, USACO Guide, Cornell notes. Figures: overview (add on [3, 14] over 16 values: four tags, 11 visited nodes); step figures 6 (engine lazy demo on the template's code: root full cover, root push, node 5 full cover, state after two adds, push during the query, the answer 24); counterexample in numbers (no push in range_sum: 13 instead of 21); visualizer yes (SegTreeDemo name lazy). Old LazySegmentTreeViz (0-based) removed; figures in components/viz/lazy-segment-tree/figures.ts with 4 tests. Kit: horriblequeries (motivating) with brute, gen (8 edge cases, 3 max shapes), statement sample; injected bugs caught: no push in range_sum (edge 2), tr - tl as the length (edge 1), tag not cleared in push (edge 2), one tree reused across test cases (edge 4), int sums (edge 7). Open questions: HORRIBLE statement checked 2026-12-02 (summary, limits and sample match; time limit 2.329 s; p <= q is not promised, the solution swaps p > q). VNOJ ITLAZY and QMAX2 are from the VNOI Wiki article (statement checked 2026-12-02)."
 ---
 
-import LazySegmentTreeViz from '~/components/viz/lazy-segment-tree/LazySegmentTreeViz.svelte';
+import SegTreeFrame from '~/components/viz/engines/segment-tree/SegTreeFrame.svelte';
+import SegTreeDemo from '~/components/viz/engines/segment-tree/SegTreeDemo.svelte';
+import { lazyDemo, workedSteps, OVERVIEW_INPUT, overviewStep } from '~/components/viz/lazy-segment-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Lazy segment tree is the first real answer when:
+export const W = workedSteps();
+export const OV = overviewStep();
 
-- updates hit whole intervals, not single points
-- queries still ask for interval aggregates online
-- the update effect can be summarized at a node without touching every leaf immediately
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (120 min):* the whole page.
 
-It is best learned as an extension of the ordinary [Segment Tree](../segment-tree/), not as a separate black box.
-
-The mindset is:
-
-1. keep the same segment-tree interval invariant
-2. add one `pending update tag` per node
-3. postpone pushing that tag to children until a later operation actually needs them
+A **lazy segment tree** is a [segment tree](../segment-tree/) whose nodes also keep a **pending tag** (`lazy[v]`): an update that their children still owe. A range update
+fixes each fully covered node in $O(1)$, here `t[v] += x · length`, writes the tag, and stops there; the tag is pushed one level down only when a later operation has to look inside the node.
+The node is always correct, its children may be behind. Range add and range sum then both cost $O(\log n)$.
 
 ## At A Glance
 
-- **Use when:** range updates and range queries are interleaved online, and a whole covered segment can absorb the update through a closed-form node adjustment
-- **Core worldview:** a node can stay correct for its whole segment even if its children are temporarily stale, as long as the pending update tag records what they still owe
-- **Main tools:** segment sums or other mergeable summaries, lazy tags, `apply`, `push`, `pull`
-- **Typical complexity:** `O(log n)` per update/query
-- **Main trap:** forgetting that “lazy” means `node correct, children deferred`, not “skip correctness until later”
+- **Use when:** range updates and range queries are interleaved, online, and a fully covered node can absorb the update in closed form. Statement phrases: "add $v$ to every element in $[p, q]$, then ask the sum of $[p, q]$", "increase all values on a segment, ask the maximum on a segment", "assign $x$ on a range, ask a sum" (assign tag, Going Deeper), "flip all bits in a range, count the ones".
+- **Do not use when:**
+  - all updates come before all queries: a [difference array](../../foundations/patterns/difference-arrays/) then prefix sums, $O(n + q)$;
+  - updates are range adds but queries ask single values: one [Fenwick tree](../fenwick-tree/) on the differences (CSES Range Update Queries); range add with range sum also fits two Fenwick trees;
+  - updates touch single positions only: the plain [segment tree](../segment-tree/);
+  - updates are `chmin` / `chmax` on a range: the tags do not compose into one value, use [segment tree beats](../segment-tree-beats/);
+  - the data lives on a tree (subtrees, paths): flatten it first with an [Euler tour](../../graphs/euler-tour-subtree/) or [heavy-light decomposition](../../graphs/hld/), then use this tree on the array.
+- **Key idea:** `t[v]` is the true sum of node $v$'s range; `lazy[v]` is an amount that every element of the range still owes to the **children**. A fully covered node gets `apply`: `t[v] += x · len`, `lazy[v] += x`. A partly covered node first `push`es its tag to both children, recurses, then recomputes `t[v]` from them (pull).
+- **Complexity:** time $O(n)$ to build, $O(\log n)$ per range add and per range sum (at most 4 nodes per level, $O(1)$ extra work per node); memory $8n$ numbers (`t` and `lazy`, $4n$ each), recursion depth $\lceil \log_2 n \rceil + 1$ ([numbers](#how-far-it-scales)).
+- **Template:** [segment-tree-lazy-range-add-sum.cpp](#the-template): `build(a)`, `range_add(l, r, x)`, `range_sum(l, r)`, stress-tested. **Convention:** as on [Segment Tree](../segment-tree/): 1-based `a[1..n]` (`a[0]` unused), node 1 over `[1, n]`, children `2v` and `2v + 1`, split `tm = (tl + tr) / 2`, inclusive ranges `[l, r]`; judge input goes in as read.
+- **Main trap:** reading the children of a node that still holds a tag: every operation that goes below a partly covered node must `push` first, in `range_sum` as well as in `range_add` ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. state what `t[v]` and `lazy[v]` mean and write `apply`, `push`, `range_add`, `range_sum` from memory;
+  2. prove that the root is always correct and that a node read by an operation is correct;
+  3. code and stress-test the motivating problem;
+  4. (Going Deeper) design tags for range add with max, range assign, assign with add, affine maps, and know when a lazy tree is the wrong tool.
 
-Strong contest signals:
+## Before You Start
 
-- "add `x` to every element in `[l, r]`, then answer sums online"
-- "many long interval updates plus many interval queries"
-- "point-update segment tree would touch too many leaves"
-- "difference arrays would work only if all queries came after all updates"
+- **Segment tree** ([Segment Tree](../segment-tree/)): node $v$ owns $[t_l, t_r]$, children $2v$ and $2v + 1$; a query uses a node that is inside the range, ignores one that is outside, and asks both children of one that is partly inside: at most 4 nodes per level.
+- **Difference arrays** ([Difference Arrays](../../foundations/patterns/difference-arrays/)): "add $x$ on $[l, r]$" is two marks, $d_l \mathrel{+}= x$ and $d_{r+1} \mathrel{-}= x$; the values come back with one prefix-sum pass, so this works only when updates come first.
+- **Closed form of an update:** if every element of a block of length $L$ grows by $x$, the block's sum grows by $x \cdot L$, its minimum and maximum by $x$.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- all updates are known first and you only need the final array -> [Difference Arrays](../../foundations/patterns/difference-arrays/)
-- updates are range add but queries are only point queries -> difference-array / Fenwick routes are lighter
-- the statement needs both `range assign` and `range add`, but you only have a simple additive tag skeleton
-- the statement now asks for `range chmin` / `range chmax`, so the update family is no longer one simple lazy-tag algebra -> compare [Segment Tree Beats](../segment-tree-beats/)
-- the real structure is a tree, so you first need Euler flattening or HLD before any array lazy tree matters
+1. On a segment tree with $n = 8$, which nodes does `query(3, 6)` use as they are?
+2. A range of four elements $3, 1, 4, 2$ has sum 10. What is its sum after adding 5 to each element?
+3. Why can a difference array not answer "sum of $[l, r]$" between two range adds in $O(1)$?
 
-## Prerequisites
+<Hint title="Answers">
+1. Nodes 5 ($[3, 4]$) and 6 ($[5, 6]$). See [Segment Tree](../segment-tree/).
+2. $10 + 5 \cdot 4 = 30$: the new sum follows from the old sum and the length alone.
+3. The values exist only after a prefix-sum pass over $d$, which is $O(n)$; repeating it between updates costs $O(n)$ per query ([Difference Arrays](../../foundations/patterns/difference-arrays/)).
+</Hint>
 
-- [Segment Tree](../segment-tree/)
-- [Difference Arrays](../../foundations/patterns/difference-arrays/)
-- [Fenwick Tree](../fenwick-tree/) for the lighter neighboring range-update lanes
+**Key terms**
 
-Helpful neighboring topics:
+- **pending tag (`lazy[v]`):** an update that node $v$ has already applied to itself but not yet passed to its children.
+- **apply:** update one node in $O(1)$ as if all its elements received the update: fix `t[v]`, add to `lazy[v]`.
+- **push (propagation):** move `lazy[v]` to both children by `apply`ing it to them, then clear it.
+- **pull:** recompute a parent from its two children after a recursion, `t[v] = t[2v] + t[2v + 1]`.
+- **fully covered / partly covered:** a node whose range is inside the update or query range, or meets it without being inside.
+- **range update:** an operation on every element of $[l, r]$; here `range_add(l, r, x)`.
 
-- [Heavy-Light Decomposition](../../graphs/hld/) when the lazy tree lives on decomposed paths
-- [Trees](../../graphs/trees/) once subtree flattening becomes the real reduction
+## Motivating Problem: HORRIBLE - Horrible Queries
 
-## Problem Model And Notation
+> An array of $N$ elements is initially all 0. Process $C$ commands: "0 $p$ $q$ $v$": add $v$ to every element with index between $p$ and $q$ inclusive; "1 $p$ $q$": print the sum of the elements with index between $p$ and $q$ inclusive.
+> Input starts with the number of test cases $T$; each test case has $N$ and $C$, then the commands. Limits: $N \le 10^5$, $C \le 10^5$, $1 \le p, q \le N$, $1 \le v \le 10^7$.
 
-Assume an array:
+This is SPOJ [HORRIBLE](https://www.spoj.com/problems/HORRIBLE/). Indices are 1-based.
 
-$$
-a_0, a_1, \dots, a_{n-1}
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `1`<br />`8 6`<br />`0 2 4 26`<br />`0 4 8 80`<br />`0 4 5 20`<br />`1 8 8`<br />`0 5 7 14`<br />`1 4 8` | `80`<br />`508` |
 
-We want to support:
+By hand: position 8 received only the add of 80. For $[4, 8]$: position 4 has $26 + 80 + 20 = 126$, position 5 has $80 + 20 + 14 = 114$, positions 6 and 7 have $80 + 14 = 94$ each, position 8 has 80; $126 + 114 + 94 + 94 + 80 = 508$.
 
-- `range_add(l, r, delta)` on a half-open interval `[l, r)`
-- `range_sum(l, r)` on the same interval convention
+A sum can reach $10^5 \cdot 10^5 \cdot 10^7 = 10^{17}$: everything is `long long`. A point-update [segment tree](../segment-tree/) would have to change every leaf of $[p, q]$.
 
-The ordinary segment-tree invariant is still:
+## From Brute Force To The Idea
 
-$$
-\text{sum}[v] = \sum_{i=L}^{R-1} a_i
-$$
+### Notation
 
-for the interval `[L, R)` owned by node `v`.
-
-The new ingredient is a lazy tag:
-
-$$
-\text{lazy}[v]
-$$
-
-meaning:
-
-```text
-every element in this segment still owes +lazy[v] before the children are individually up to date
-```
-
-The key point is that the node itself can already be correct even while the children are deferred.
-
-That is the lazy-propagation contract.
-
-## Lazy Propagation Playground
-
-<LazySegmentTreeViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- a full-cover update does not descend to leaves; it repairs the covered node immediately and records deferred work in its lazy tag
-- a partial-overlap query or update forces a `push` because the children must become truthful before the algorithm can reason about them individually
-
-Why it matters:
-
-- this is the exact place where lazy propagation stops being "segment tree but faster" and becomes a real invariant discipline
-- once this contract is clear, many lazy-tree bugs become easy to spot: either the parent was never made correct, or the children were trusted before a needed push
-
-Code bridge:
-
-- `apply` is the operation that updates one node summary and one lazy tag together
-- `push` moves deferred work from a parent to its children before a partial descent
-- `pull` rebuilds a parent summary from its children after recursion returns
-- the highlighted tree state is meant to map directly onto `apply / push / pull / range_add / range_sum`
-
-Boundary:
-
-- this visual covers only `range add + range sum`
-- once tags stop being one additive number, such as `range assign` or multiple update families with precedence rules, the recursion skeleton survives but the tag algebra must be redesigned carefully
-
-## From Brute Force To The Right Idea
+The array is $a_1, \dots, a_n$ (1-based), node $v$ owns $[t_l, t_r]$ of length $\mathrm{len}(v) = t_r - t_l + 1$, exactly as on [Segment Tree](../segment-tree/). Each node stores two numbers:
+`t[v]`, the sum of its range, and `lazy[v]`, the amount each element of its range still owes to the children of $v$. Operations: `range_add(l, r, x)` adds $x$ to $a_l, \dots, a_r$;
+`range_sum(l, r)` returns $a_l + \dots + a_r$, for $1 \le l \le r \le n$.
 
 ### Brute Force
 
-Suppose each update says:
+- **Plain array.** Both operations loop over $[l, r]$: $O(n)$ each, up to $C \cdot N = 10^{10}$ steps per test case.
+- **Point-update segment tree.** A range add becomes $r - l + 1$ point updates: $O((r - l + 1) \log n)$, worse than the array.
+- **Difference array.** A range add is $O(1)$, but a range sum needs the values, an $O(n)$ prefix pass: fine offline, not when queries come between updates.
 
-- add `delta` to every index in `[l, r)`
+### The Idea: Fix The Covered Node, Defer The Rest
 
-and each query asks:
+A range add decomposes $[l, r]$ into the same $O(\log n)$ fully covered nodes as a query. For a covered node the new sum is known at once: $t[v] + x \cdot \mathrm{len}(v)$.
+So fix the node, write "my children still owe $+x$ each" into `lazy[v]`, and **do not go down**. When a later operation must look inside the node, it first pushes the tag one level.
+Here is one `range_add(3, 14, +1)` on 16 values:
 
-- sum of `[l, r)`
+<SegTreeFrame demo={lazyDemo} input={OVERVIEW_INPUT} step={OV} lang="en" />
 
-The naive approach does:
+What to notice: the add stopped at the four fully covered nodes $[3, 4]$, $[5, 8]$, $[9, 12]$, $[13, 14]$, each now carrying the tag $+1$; it visited 11 of the 31 nodes. Their ancestors were recomputed on the way back
+(the root went from 76 to 88). The leaves below the tags still show their old values: they are behind, and nothing reads them until a tag is pushed.
 
-- range update: `O(r - l)`
-- range query: `O(r - l)`
+### How Far It Scales
 
-This is too slow once both happen many times.
+The numbers are for $N = C = 10^5$ in one test case. The tree has $\lceil \log_2 N \rceil + 1 = 18$ levels.
 
-### Why A Basic Segment Tree Is Still Too Eager
+- **Time per operation:** a range add or a range sum visits at most 4 nodes per level, as a segment-tree query does ([why](#complexity)): at most **72** nodes, each with $O(1)$ extra work (one `push` is two `apply`s).
+  A test case costs at most $C \cdot 72 = 7.2 \cdot 10^6$ node visits plus the $O(N)$ build, against $10^{10}$ for the plain array.
+- **Memory:** `t` and `lazy` have $4N$ `long long` each: $8 \cdot 4N \cdot 2 = 6\,400\,000$ bytes, about 6.4 MB, 2.5% of a 256 MB limit; the largest node index for $N = 10^5$ is $262\,141 < 4N$.
+- **Recursion:** depth 18; no risk.
 
-An ordinary point-update segment tree helps only if each update changes one leaf.
-
-If you try to implement `range_add(l, r, delta)` by descending to every affected leaf, the cost becomes:
-
-$$
-O((r-l)\log n)
-$$
-
-which defeats the whole purpose.
-
-So the real question is:
-
-```text
-can one fully covered node be updated in O(1) without touching its children yet?
-```
-
-For range add + range sum, yes.
-
-If a node covers `[L, R)` and we add `delta` to every element in that segment, then:
-
-$$
-\text{sum}[v] \leftarrow \text{sum}[v] + \delta \cdot (R-L)
-$$
-
-So one node can absorb the whole update immediately.
-
-### Why Difference Arrays Are Not Enough
-
-Difference arrays also compress range adds, but only in the offline sense:
-
-- you accumulate updates
-- then reconstruct later
-
-They break as soon as queries are interleaved with updates.
-
-Lazy segment tree is the online version of the same compression instinct:
-
-- compress the update at the largest fully covered segments
-- defer detail work until a later query/update actually needs the children
-
-## Core Invariant And Why It Works
-
-## 1. Node Meaning
-
-For every node `v` owning interval `[L, R)`:
-
-```text
-sum[v] is the true sum of the whole interval [L, R) after all updates already applied to that node
-```
-
-This must stay correct at all times.
-
-The children are allowed to lag behind if the lazy tag explains that lag.
-
-## 2. Lazy Tag Meaning
-
-The lazy tag `lazy[v] = x` means:
-
-```text
-every leaf in the segment of v still needs +x before the children become individually up to date
-```
-
-Equivalently:
-
-- the parent summary already includes this effect
-- the children summaries may not
-- pushing the tag later will repair that mismatch
-
-So “lazy” never means “temporarily wrong node value.”
-
-It means:
-
-- parent correct
-- descendants deferred
-
-## 3. Full-Cover Update
-
-If the update interval fully covers node `v` on `[L, R)`, then we do **not** recurse.
-
-Instead:
-
-$$
-\text{sum}[v] \leftarrow \text{sum}[v] + \delta \cdot (R-L)
-$$
-
-and:
-
-$$
-\text{lazy}[v] \leftarrow \text{lazy}[v] + \delta
-$$
-
-Why is that enough?
-
-Because every element of the segment got the same delta, so the aggregate can be updated in closed form, and the children can wait.
-
-This is the entire reason lazy propagation exists.
-
-## 4. Push
-
-When an operation partially overlaps node `v`, we cannot keep the children stale anymore.
-
-So before descending, we `push(v)`:
-
-- apply the pending tag to the left child
-- apply the pending tag to the right child
-- clear the parent's tag
-
-After the push:
-
-- both children become correct for their full segments
-- the parent tag becomes neutral again
-
-Then recursion can safely continue.
-
-## 5. Pull
-
-After partial recursion returns, recompute:
-
-$$
-\text{sum}[v] = \text{sum}[left] + \text{sum}[right]
-$$
-
-This is exactly the same pull step as an ordinary segment tree.
-
-So lazy propagation adds one extra discipline:
-
-- `apply`
-- `push`
-
-but does **not** replace the ordinary merge invariant.
-
-## 6. Why Query Still Works
-
-Range query uses the same three-way overlap split:
-
-- no overlap -> return identity
-- full cover -> use `sum[v]` directly
-- partial overlap -> `push`, recurse, merge
-
-This is sound because whenever we use `sum[v]` directly, it is already the true answer for the whole segment.
-
-Whenever we need finer granularity, `push` makes the children truthful before we inspect them.
-
-## 7. Why Complexity Stays Logarithmic
-
-Each operation only visits nodes on `O(log n)` root-to-boundary paths plus a logarithmic number of fully covered segments.
-
-At each visited node, the extra lazy work is `O(1)`:
-
-- maybe one push
-- maybe one pull
-
-So:
-
-- range add: `O(log n)`
-- range sum: `O(log n)`
-
-The point of laziness is not asymptotically faster than a basic segment tree on point updates.
-
-The point is that range updates stop exploding into leaf-by-leaf work.
-
-## Variant Chooser
-
-| If the statement asks... | Tag type | First route |
+| `N = C` | plain array, $NC$ | lazy segment tree, $4C(\lceil \log_2 N \rceil + 1)$ |
 | --- | --- | --- |
-| add one delta to every value in a range, then ask sums | additive tag | this page + range-add/sum starter |
-| assign every value in a range to `x`, then ask sums | overwrite tag with precedence | topic first, then custom assign-capable lazy tree |
-| both range add and range assign exist | layered tag semantics | do **not** drop in the add-only starter unchanged |
-| affine transforms on a range | function composition tag | ACL `lazy_segtree` lens, then a specialized implementation |
-| subtree/path updates on a tree | lazy tag on a flattened/decomposed array | Euler/HLD first, then lazy tree |
+| 10³ | 10⁶, yes | 4.4·10⁴, yes |
+| 10⁵ | 10¹⁰, no | 7.2·10⁶, yes |
+| 10⁶ | 10¹², no | 8.4·10⁷, yes (fast I/O) |
 
-The repo starter for this lane is intentionally narrow:
+## Worked Example, Step By Step
 
-- `range add`
-- `range sum`
+The array $a = [5, 3, 7, 2, 6, 1, 4, 8]$ (sum 36), operations `range_add(1, 8, +2)`, `range_add(3, 6, +1)`, `range_sum(4, 7)`. The figures are steps of the [visualizer](#guided-exercise),
+which runs the template's code. Two operations matter: **range add** and **range sum**; build is the plain segment-tree build.
 
-That is the cleanest first lazy tree.
+### Part 1: Range Add, Full Cover Stops Early
 
-## Worked Examples
+<SegTreeFrame demo={lazyDemo} step={W.rootFull} lang="en" />
 
-### Example 1: Why A Fully Covered Node Can Stop Early
+What to notice: $[1, 8]$ is the whole range, so the root is fully covered: `t[1]` $= 36 + 2 \cdot 8 = 52$ and `lazy[1]` $= +2$. The add ends here after one node; the 14 other nodes are untouched.
 
-Suppose a node covers `[2, 6)` and currently stores:
+### Part 2: Range Add, Partial Cover Pushes First
 
-$$
-3 + 1 + 4 + 2 = 10
-$$
+`range_add(3, 6, +1)`: the root is only partly covered, and it still carries $+2$.
 
-If the update is:
+<SegTreeFrame demo={lazyDemo} step={W.rootPush} lang="en" />
 
-$$
-[2, 6) += 5
-$$
+<SegTreeFrame demo={lazyDemo} step={W.full5} lang="en" />
 
-then the new sum is:
+<SegTreeFrame demo={lazyDemo} step={W.add2Done} lang="en" />
 
-$$
-10 + 5 \cdot 4 = 30
-$$
+What to notice: before going down, the root pushes $+2$: nodes 2 and 3 become $17 + 2 \cdot 4 = 25$ and $19 + 2 \cdot 4 = 27$ and take the tag; the root drops it. Node 2 pushes in turn, then node 5 ($[3, 4]$) is fully covered:
+$13 + 1 \cdot 2 = 15$, tag $+2 + 1 = +3$. At the end four nodes hold tags (4: $+2$, 5: $+3$, 6: $+3$, 7: $+2$), every node on the paths was pulled (root 56 $= 36 + 16 + 4$), and leaf 11 still shows the old $a_4 = 2$.
 
-So the node can be fixed immediately in `O(1)`.
+### Part 3: Range Sum, Push Where You Look Inside
 
-There is no need to touch each child yet.
+<SegTreeFrame demo={lazyDemo} step={W.push5} lang="en" />
 
-That is the first mental checkpoint for lazy propagation:
+<SegTreeFrame demo={lazyDemo} step={W.sumDone} lang="en" />
 
-```text
-full cover means “repair here and defer below”
+What to notice: node 5 ($[3, 4]$) is partly inside $[4, 7]$ and carries $+3$, so the query pushes it: leaves 10 and 11 become $7 + 3 = 10$ and $2 + 3 = 5$. Node 6 ($[5, 6]$) is fully inside, and its value 13 is used
+**with** its tag still on it: the tag concerns only its children. The answer is $5 + 13 + 6 = 24$, the true $a_4 + \dots + a_7 = 5 + 9 + 4 + 6$.
+
+## Guided Exercise
+
+The visualizer runs `apply`, `push`, `range_add` and `range_sum` of the template (the code panel is that file) and opens on the worked example. Operations are `add l r x` and `sum l r`, separated by `;`, at most three.
+
+1. Step through the example and, before each `push`, say which two children receive which tag.
+2. Change the operations to `add 1 8 2; sum 1 8`. **Predict** how many nodes the sum visits.
+3. Change them to `add 1 8 2; sum 4 4`. **Predict** the pushes and the answer.
+4. Type `add 2 7 1; add 3 6 1; sum 1 8` on the same array. **Predict** which inner nodes hold a tag after the two adds.
+
+<SegTreeDemo client:visible name="lazy" lang="en" />
+
+<Hint title="Check 1">
+The root pushes $+2$ to 2 and 3; node 2 pushes $+2$ to 4 and 5; node 3 pushes $+2$ to 6 and 7 (all during the second add); in the sum, node 5 pushes $+3$ to the leaves 10 and 11, node 7 pushes $+2$ to the leaves 14 and 15.
+</Hint>
+
+<Hint title="Check 2">
+One: the root is fully covered and holds $52$, already correct although it carries $+2$. No push happens.
+</Hint>
+
+<Hint title="Check 3">
+The root pushes $+2$ to 2 and 3, node 2 pushes to 4 and 5, node 5 pushes to 10 and 11; leaf 11 is then $2 + 2 = 4$, the answer.
+</Hint>
+
+<Hint title="Check 4">
+After `add 2 7 1`: tags on nodes 5 ($[3, 4]$) and 6 ($[5, 6]$) (the leaves 9 and 14 were fixed directly). `add 3 6 1` covers exactly nodes 5 and 6 again: they hold $+2$ each. Nothing else. The sum is the root: $36 + 6 + 4 = 46$.
+</Hint>
+
+## Why It Works
+
+> **Invariant.** For every node $v$, with $P(v)$ the sum of `lazy[u]` over the **strict ancestors** $u$ of $v$:
+> $$\texttt{t}[v] + \mathrm{len}(v) \cdot P(v) = a_{t_l} + \dots + a_{t_r} \quad \text{(the true current sum).}$$
+
+In words: a node is correct up to the tags waiting **above** it. The root has no ancestors, so `t[1]` is always the true total; and any node whose ancestors carry no tag is exactly correct.
+The tag of $v$ itself is not in $P(v)$: `t[v]` already includes it, it is owed to the children.
+
+### Apply And Push Keep The Invariant
+
+*`apply(v, x)` when all elements of $v$'s range receive $+x$.* The true sum of $v$ grows by $x \cdot \mathrm{len}(v)$, and so does `t[v]`. For a descendant $w$, the true sum grows by $x \cdot \mathrm{len}(w)$
+and $P(w)$ grows by $x$ (the new `lazy[v]`), so both sides grow by the same amount. Nodes outside $v$'s subtree are untouched. ∎
+
+*`push(v)`.* With tag $g$ = `lazy[v]`: each child $c$ gets `t[c]` $+= g \cdot \mathrm{len}(c)$ while $P(c)$ drops by $g$, so $\texttt{t}[c] + \mathrm{len}(c) P(c)$ is unchanged. For a deeper node $w$,
+$P(w)$ loses $g$ at $v$ and gains $g$ at the child: unchanged. `t[v]` and $P(v)$ are unchanged. No true value changes, and the invariant holds. ∎
+
+### Operations Read Only Correct Nodes
+
+*Claim.* When `range_add` or `range_sum` reaches a node $v$, $P(v) = 0$, so `t[v]` is the true sum.
+
+*Proof.* Both functions start at the root ($P = 0$) and enter the children of $v$ only after `push(v)`, which sets `lazy[v]` $= 0$; the ancestors of $v$ were pushed on the way down. So when a child is entered,
+all its strict ancestors have tag 0. ∎
+
+Consequences: `range_sum` returns `t[v]` for a fully covered node and it is correct, even if `lazy[v]` $\ne 0$; outside nodes return 0; partial nodes split, so the answer is the true sum of $[l, r]$ by the same induction as on
+[Segment Tree](../segment-tree/#query-correct). In `range_add`, a fully covered node gets `apply`, which is exact for it; a partial node, after the recursion, has two children that are correct ($P = 0$ for them), and the pull
+`t[v] = t[2v] + t[2v + 1]` makes $v$ correct. Nodes outside $[l, r]$ need no change. ∎
+
+### Complexity
+
+`range_add` and `range_sum` visit exactly the nodes a segment-tree query on $[l, r]$ visits (outside, inside, partial: [at most four per level](../segment-tree/#query-at-most-four-nodes-per-level)), and each visit does $O(1)$
+extra work: at most one `push` (two `apply`s) and one pull. So both are $O(\log n)$. The build is the plain build, $O(n)$, with every tag 0.
+
+### Counterexample: A Query Without Push
+
+Delete the `push` in `range_sum` only. On the worked array, `range_add(1, 8, +2)` leaves $+2$ on the root; then `range_sum(4, 7)` goes below the root without pushing and reads children that never received the $+2$:
+it returns $2 + 7 + 4 = 13$ (the old $a_4$, $a_5 + a_6$, $a_7$) instead of $13 + 2 \cdot 4 = 21$. Pushing in `range_add` alone is not enough; any function that looks below a tagged node must push.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `LazySegTree(n)` | $O(n)$ memory | $n \ge 1$ |
+| `build(a)` | $O(n)$ | `a.size()` $= n + 1$, `a[1..n]`; also clears every tag |
+| `range_add(l, r, x)` | $O(\log n)$ | $1 \le l \le r \le n$; adds $x$ to $a_l..a_r$ |
+| `range_sum(l, r)` | $O(\log n)$ | $1 \le l \le r \le n$ |
+| other update / summary | change `apply`, the merge and the tag | see [Variants](#variants) |
+
+### The Template
+
+The exact file from `templates/`, compiled with sanitizers and checked against a plain array on random range adds and range sums (and on sums up to $10^{17}$).
+CP-Algorithms and the VNOI Wiki write the same tree with the same structure (`push` before going down, pull on the way back).
+
+<CodeFromFile path="templates/data-structures/segment-tree-lazy-range-add-sum.cpp" mark="22,41-44,46-54,56-69,71-81" />
+
+- **Line 22:** `t` and `lazy`, $4n$ each, all 0.
+- **Lines 41–44:** `apply`, the only place that writes a tag: the sum grows by $x \cdot$ length (`tr - tl + 1`), the tag by $x$.
+- **Lines 46–54:** `push`: hand the tag to both children with `apply`, then clear it (line 53).
+- **Lines 56–69:** `range_add`: outside returns, inside `apply`s and stops (line 61), partial pushes (line 64), recurses, pulls (line 68).
+- **Lines 71–81:** `range_sum`: the segment-tree query with one more line, the `push` before going down (line 78).
+
+### Full Solution Of The Motivating Problem
+
+The template unchanged; `main` reads the test cases:
+
+<CodeFromFile path="solutions/data-structures/lazy-segment-tree/horriblequeries.cpp" mark="90-91,95,96-102" />
+
+- **Lines 90–91:** a fresh all-zero tree for every test case, so no sum or tag of the previous test survives.
+- **Line 95:** if a command had $p > q$, swap (the statement as recorded does not promise $p \le q$; the swap is harmless otherwise).
+- **Lines 96–102:** "0 p q v" is `range_add(p, q, v)`, "1 p q" prints `range_sum(p, q)`; indices go in as read.
+- Total: $O(N + C \log N)$ time per test case, 6.4 MB at $N = 10^5$.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in the HORRIBLE format that exposes it. Mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. No push in the query.**
+
+```cpp
+long long range_sum(int v, int tl, int tr, int l, int r) {
+    if (r < tl || tr < l) return 0;
+    if (l <= tl && tr <= r) return t[v];
+    int tm = (tl + tr) / 2;                       // WRONG: push(v, tl, tr) missing
+    return range_sum(2 * v, tl, tm, l, r) + range_sum(2 * v + 1, tm + 1, tr, l, r);
+}
 ```
 
-### Example 2: HORRIBLE
+Test: `1` / `8 2` / `0 1 8 2` / `1 4 7`. Expected `8`; this prints `0`: the $+2$ stayed on the root. Fix: `push(v, tl, tr)` before going down, in every function that goes down.
 
-In [HORRIBLE - Horrible Queries](../../../practice/ladders/data-structures/lazy-segment-tree/horriblequeries/), the operations are exactly:
+**2. The wrong length in apply.**
 
-- add `v` to every index in `[p, q]`
-- ask the sum on `[p, q]`
-
-The statement is one-based inclusive, but internally the reusable form is:
-
-- update `[p - 1, q)`
-- query `[p - 1, q)`
-
-This is the cleanest flagship note for this lane because:
-
-- the update type matches the starter exactly
-- there is no extra assignment tag
-- the only real new idea is lazy propagation itself
-
-### Example 3: Why `Range Updates and Sums` Is Already A Next Variant
-
-In [Range Updates and Sums](https://cses.fi/problemset/task/1735), one update adds while another assigns.
-
-That changes the tag logic completely:
-
-- `assign x` must override any earlier pending add
-- `add d` after `assign x` becomes `assign (x + d)` at the same node
-
-So this problem is not just “more tests for the same starter.”
-
-It is the first strong proof that lazy trees are about **tag semantics**, not only about recursion boilerplate.
-
-## Complexity And Tradeoffs
-
-For the repo starter `range add + range sum`:
-
-- build: `O(n)`
-- range add: `O(log n)`
-- range sum: `O(log n)`
-- memory: `O(n)` or `O(4n)` depending on layout
-
-Practical tradeoffs:
-
-| Structure | Best when | Update | Query | Main limitation |
-| --- | --- | --- | --- | --- |
-| [Difference Arrays](../../foundations/patterns/difference-arrays/) | all range adds known first | `O(1)` per offline mark | reconstruct later | cannot answer online interval queries |
-| [Fenwick Tree](../fenwick-tree/) | additive prefix/range patterns with lighter formulas | `O(log n)` | `O(log n)` | much narrower update/query family |
-| [Segment Tree](../segment-tree/) | point updates + general range queries | `O(log n)` | `O(log n)` | range updates still need leaf work |
-| Lazy Segment Tree | online range updates + range queries | `O(log n)` | `O(log n)` | heavier implementation and tag semantics matter |
-
-## Pseudocode
-
-```text
-apply(v, seg_len, delta):
-    sum[v] += delta * seg_len
-    lazy[v] += delta
-
-push(v, left_len, right_len):
-    if lazy[v] == 0:
-        return
-    apply(left child of v, left_len, lazy[v])
-    apply(right child of v, right_len, lazy[v])
-    lazy[v] = 0
-
-range_add(v, L, R, ql, qr, delta):
-    if qr <= L or R <= ql:
-        return
-    if ql <= L and R <= qr:
-        apply(v, R - L, delta)
-        return
-    push(v, mid - L, R - mid)
-    recurse on children
-    sum[v] = sum[left] + sum[right]
-
-range_sum(v, L, R, ql, qr):
-    if qr <= L or R <= ql:
-        return 0
-    if ql <= L and R <= qr:
-        return sum[v]
-    push(v, mid - L, R - mid)
-    return range_sum(left child) + range_sum(right child)
+```cpp
+t[v] += x * (tr - tl);   // WRONG: the range [tl, tr] has tr - tl + 1 elements
 ```
 
-## Implementation Notes
+Test: `1` / `1 2` / `0 1 1 5` / `1 1 1`. Expected `5`; this prints `0` (a leaf has length 1, not 0). Fix: `tr - tl + 1`. (With a half-open layout the length is `tr - tl`; this is where mixed conventions bite.)
 
-- Keep one internal interval convention. The repo starter uses zero-based half-open `[l, r)`.
-- `apply` should be the only place that changes both `sum` and `lazy` together.
-- `push` should happen only before partial descent, not blindly on every visit.
-- Use `long long`; a range add can multiply by segment length.
-- For multiple test cases, fully reset both `sum` and `lazy`.
-- If the statement later adds `range assign`, do not bolt it onto an additive tag casually. Redesign the tag semantics first.
+**3. Not clearing the tag after push.**
 
-## Practice Archetypes
+```cpp
+apply(2 * v, tl, tm, lazy[v]);
+apply(2 * v + 1, tm + 1, tr, lazy[v]);
+// WRONG: lazy[v] = 0; missing
+```
 
-- direct `range add + range sum` online tasks
-- subtree add / subtree sum after Euler flattening
-- HLD path updates with a lazy base structure
-- advanced variants where the real challenge is composing tags correctly
+Test: `1` / `2 3` / `0 1 2 1` / `1 1 1` / `1 1 1`. Expected `1` and `1`; this prints `1` and `2`: the second query pushes the same $+1$ again. Fix: `lazy[v] = 0` at the end of `push`.
 
-## References And Repo Anchors
+**4. Reusing one tree across test cases.**
 
-Research sweep refreshed on `2026-04-24`.
+```cpp
+LazySegTree st(100005);   // WRONG: global, built once; the next test starts with old sums and tags
+```
 
-Primary / official:
+Test: `2` / `2 1` / `0 1 2 5` / `2 1` / `1 1 2`. Expected `0` (the second test starts from zeros); this prints `10`. Fix: a fresh tree per test (lines 90–91), or rebuild it with zeros, which also clears every tag.
 
-- [AtCoder ACL lazy_segtree](https://atcoder.github.io/ac-library/production/document_en/lazysegtree.html)
-- [AtCoder ACL appendix on Segtree / LazySegtree](https://atcoder.github.io/ac-library/production/document_en/appendix.html)
+**5. Sums in int.**
 
-Reference:
+```cpp
+vector<int> t;   // WRONG: sums reach 1e17
+```
 
-- [cp-algorithms segment tree](https://cp-algorithms.com/data_structures/segment_tree.html)
-- [OI Wiki segment tree](https://en.oi-wiki.org/ds/seg/)
+Test: `1` / `1000 2` / `0 1 1000 10000000` / `1 1 1000`. Expected `10000000000`; this prints `1410065408` (the sum wrapped modulo $2^{32}$). Fix: `long long` for `t`, `lazy`, `x` and the return value; also `x * (tr - tl + 1)` must be computed in `long long` (here `x` is).
 
-Repo anchors:
+## Generate Tests And Compare
 
-- [Segment Tree](../segment-tree/)
-- [Lazy Segment Tree hot sheet](../../../notebook/lazy-segment-tree-hot-sheet/)
-- [Lazy Segment Tree ladder](../../../practice/ladders/data-structures/lazy-segment-tree/)
-- [HORRIBLE - Horrible Queries](../../../practice/ladders/data-structures/lazy-segment-tree/horriblequeries/)
+A lazy tree passes the sample with half its pushes missing. The general workflow (the three generator modes, the stress loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`,
+timing at the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| HORRIBLE (motivating) | plain array per test case, add and sum by loops, $O(NC)$ | 8 (listed below) |
+
+<CodeFromFile path="solutions/data-structures/lazy-segment-tree/horriblequeries.gen.cpp" mark="7-15" />
+
+The marked lines are the edge list: $N = 1$; the statement's sample; the worked example (a tag waits on a node, then a partial query pushes it); two test cases (the second must start from zeros);
+questions before any add and on $[N, N]$; a command with $p > q$; sums above $2^{31}$; nested adds then every one-element question (tags pushed down to the leaves). Small inputs have up to 3 test cases with $N, C \le 12$
+and $v$ in `1..5` or up to $10^7$. Max inputs have $N = C = 10^5$ in three shapes: random; every add on $[1, N]$ with $v = 10^7$ and every question on $[1, N]$ (sums near $10^{17}$); short ranges around the middle (many pushes).
+
+<CodeFromFile path="solutions/data-structures/lazy-segment-tree/horriblequeries.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh horriblequeries 500` in `solutions/data-structures/lazy-segment-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/lazy-segment-tree --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: no push in `range_sum` ([mistake 1](#common-mistakes)) and a tag not cleared ([mistake 3](#common-mistakes)) failed edge case 2; `tr - tl` as the
+length ([mistake 2](#common-mistakes)) failed edge case 1; a tree reused across tests ([mistake 4](#common-mistakes)) failed edge case 4; `int` sums ([mistake 5](#common-mistakes)) failed edge case 7.
+
+**When a lazy test fails,** print every node as `v [tl, tr] t[v] lazy[v]` after each operation, next to the brute-force sum of its range and the sum of the tags of its strict ancestors. The first node where
+`t[v] + len · (tags above)` differs from the true sum is the bug; if every node satisfies it and an answer is wrong, a function went below a tagged node without pushing.
+
+**Edge-case checklist for lazy segment trees:**
+
+- $N = 1$ (the root is a leaf: `apply` on a leaf, length 1);
+- an add on the whole array, then a query on a part (the root's tag must be pushed);
+- a query between two adds on overlapping ranges; the same position queried twice (a tag pushed twice);
+- several test cases (fresh tree, tags cleared); queries before any update;
+- maximal values: sums above $2^{31}$, products `x · len` in `long long`;
+- $l > r$ in the input if the statement allows it.
+
+The generator covers every item.
+
+## Going Deeper
+
+Everything above is the core: enough to recognise, prove, code and test a lazy tree for range add and range sum. This layer is the reference: the rule for designing a tag, other update and summary pairs
+(add with max, assign, assign with add, affine maps, arithmetic progressions, flips), updates on trees, and the cases where laziness is the wrong tool; then special cases and history.
+
+## Variants
+
+### The Rule For A New Tag
+
+A lazy tree needs, besides the segment-tree monoid (summary $S$, merge, identity), a set of **updates** $F$ with three properties, the interface of the AtCoder Library `lazy_segtree`:
+
+1. **apply in closed form:** for a node summary $s$ and an update $f$, the new summary $f(s)$ is computable in $O(1)$ from $s$ alone (with the length stored or passed in);
+2. **composition:** two pending updates on one node combine into one tag ("$f$ then $g$" is again in $F$), so a node never holds a list;
+3. **distributes over the merge:** $f(s_1 \circ s_2) = f(s_1) \circ f(s_2)$, so a pushed tag gives the same parent after the pull.
+
+Range add on sums: $f_x(s) = s + x \cdot \mathrm{len}$, composition $f_y \circ f_x = f_{x + y}$, and $(s_1 + s_2) + x(\ell_1 + \ell_2) = (s_1 + x\ell_1) + (s_2 + x\ell_2)$. Each variant below is a different triple.
+
+**Pitfall: a tag that cannot be applied in closed form.** "Set every element to $\max(a_i, x)$" on a sum tree fails property 1: the new sum depends on how many elements are below $x$. That is the
+territory of [segment tree beats](../segment-tree-beats/), not of a plain tag.
+
+### Range Add, Range Min Or Max
+
+`apply`: `mn[v] += x` (no length: every element grows by $x$, so the minimum does too); tag as before. Example: minima $[3, 1]$ under one node, add $+2$: the node's minimum $1 \to 3$, correct.
+Used by VNOJ ITLAZY / QMAX2 (range add, range max) and CF Circular RMQ (range add, range min on a circle: split a wrapped range into two). Time and memory as in the core.
+
+**Pitfall: copying `x * len` into a min tree.** That gives $\min + x \cdot \mathrm{len}$, wrong for any node longer than 1; the closed form depends on the summary.
+
+### Range Assign, Range Sum
+
+The tag is "assign $c$" or "nothing". `apply(v, c)`: `t[v] = c · len`, `tag[v] = c` (a new assignment overwrites the old tag). Composition: the later assignment wins.
+Example: a node over $[3, 1, 4]$ assigned 2 becomes $6$, whatever it held before.
+
+**Pitfall: 0 as "no tag".** "Assign 0" is a legal update; with `lazy == 0` meaning "nothing", it is silently skipped. Use a flag (`bool has`) or a value outside the input range as the sentinel.
+
+### Assign And Add Together
+
+CSES Range Updates and Sums has both. Keep the tag as a pair (assign $c$ or none, add $d$), meaning "first assign $c$ if present, then add $d$". Composition with a new update:
+
+- a new **assign $c'$** overrides everything: tag becomes $(c', 0)$;
+- a new **add $d'$** on $(c, d)$ becomes $(c, d + d')$; on $(\text{none}, d)$ becomes $(\text{none}, d + d')$.
+
+`apply` of $(c, d)$: `t[v] = (has c ? c · len : t[v]) + d · len`. Example: assign 5 then add 2 on a node of length 3: tag $(5, 2)$, sum $5 \cdot 3 + 2 \cdot 3 = 21$; an add of 2 after an assign of 5 is "assign 7", as the old page put it.
+
+**Pitfall: the order inside a tag.** Storing "add then assign" with the same two fields gives a different function; pick one order, write it as a comment next to the tag, and derive the composition from it.
+
+### Affine Maps
+
+Updates $x \mapsto b x + c$ on a sum tree (Library Checker Range Affine Range Sum): `apply`: `t[v] = b · t[v] + c · len`; tag $(b, c)$ composes "first $(b_1, c_1)$, then $(b_2, c_2)$" into $(b_2 b_1, b_2 c_1 + c_2)$;
+the neutral tag is $(1, 0)$. Assign $c$ is $(0, c)$ and add $d$ is $(1, d)$, so this one variant covers the previous ones. Arithmetic is usually modulo a prime.
+
+**Pitfall: composing in the wrong order.** $(b_2 b_1, b_2 c_1 + c_2)$ is "old first, new second"; the other order is a different map. Test on a single node with two different updates.
+
+### Arithmetic Progressions And Flips
+
+- **Add an arithmetic progression** (CSES Polynomial Queries: add $1, 2, \dots$ on $[l, r]$): the tag is (first term, step); two progressions add term-wise; `apply` adds the progression's sum
+  $\mathrm{len} \cdot \text{first} + \text{step} \cdot \mathrm{len}(\mathrm{len} - 1)/2$, and `push` gives the right child the first term shifted by $\text{step} \cdot \mathrm{len}(\text{left})$.
+- **Flip bits on a range** (CF XOR on Segment: xor $x$ on a range, ask sums): keep, per bit, the count of ones; a flip of bit $b$ sets $\mathrm{ones}_b = \mathrm{len} - \mathrm{ones}_b$; tags compose by xor.
+  CF Lucky Queries flips 4 and 7 and asks the longest non-decreasing subsequence: the node stores the answer and the answer after a flip, and a flip swaps them.
+- **Sort a substring** (CF A Simple Task): 26 trees of counts with "assign 0/1" tags; sorting $[l, r]$ is 26 assigns of consecutive blocks.
+
+### Range Updates On Trees
+
+Subtree updates: an [Euler tour](../../graphs/euler-tour-subtree/) maps every subtree to a contiguous range, and the lazy tree runs on that array (CF Water Tree: assign on subtrees, assign on paths to the root).
+Path updates: [heavy-light decomposition](../../graphs/hld/) cuts a path into $O(\log n)$ ranges, each one handled by the lazy tree: $O(\log^2 n)$ per path operation.
+
+### Variant Chooser
+
+| Situation | Tag | Time, memory |
+| --- | --- | --- |
+| range add, range sum | add $x$ (this page's template) | $O(\log n)$, $8n$ |
+| range add, range min / max | add $x$, `apply` without length | $O(\log n)$, $8n$ |
+| range assign, range sum / min | assign $c$ + "has" flag | $O(\log n)$, $8n$ plus flags |
+| range assign and range add | pair (assign, add), assign first | $O(\log n)$, $12n$ |
+| range affine $bx + c$ | pair $(b, c)$, composition $(b_2 b_1, b_2 c_1 + c_2)$ | $O(\log n)$, $12n$ |
+| add an arithmetic progression | (first, step) | $O(\log n)$, $12n$ |
+| xor / flip on a range | xor mask, counts per bit | $O(B \log n)$ for $B$ bits |
+| subtree / path updates on a tree | as above, on the Euler / HLD array | $O(\log n)$ / $O(\log^2 n)$ |
+| range `chmin` / `chmax` with sums | not a plain tag: [segment tree beats](../segment-tree-beats/) | amortized $O(\log^2 n)$ |
+| range add, point query only | none: [Fenwick tree](../fenwick-tree/) on differences | $O(\log n)$, $n + 2$ |
+
+For the situations where a lazy tree is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Additive tags without push.** For range add with range sum, a tag can stay on its node forever: the query adds `lazy[u] · (overlap length)` for every tagged ancestor it passes. This saves the pushes and is the basis of
+  persistent lazy trees (no node is ever modified after creation). It works only when updates commute (adds do; assigns do not).
+- **Skip empty pushes.** `push` returns at once when `lazy[v] == 0` (the template does); for pair tags compare with the neutral tag.
+- **Iterative lazy trees.** The AtCoder Library `lazy_segtree` is iterative (bottom-up, $2N$ with $N$ a power of two, pushes along the two boundary paths first); faster, harder to adapt by hand.
+- **Several test cases.** Build a fresh tree, or rebuild with `build`, which also clears tags (line 30 of the template).
+- **When a lazy tree is too slow.** Two Fenwick trees answer range add with range sum with a smaller constant ([Fenwick Tree](../fenwick-tree/)); an [ODT / Chtholly tree](../odt-chtholly/) handles random assigns;
+  [sqrt decomposition](../sqrt-decomposition/) handles updates whose tags do not compose.
+
+## Connections And History
+
+- **Difference arrays and Fenwick trees** handle range add when queries are offline or point-only; the lazy tree is the online version of the same "mark the range, not the elements" idea.
+- **Segment tree beats** extend the tag idea to `chmin` / `chmax` by storing more per node ([Segment Tree Beats](../segment-tree-beats/)); **sqrt decomposition** does the same with $O(\sqrt n)$ blocks, each with a tag ([Sqrt Decomposition](../sqrt-decomposition/)).
+- **Trees:** [Euler tour](../../graphs/euler-tour-subtree/) for subtrees, [HLD](../../graphs/hld/) for paths; **persistence:** tags without push give [persistent](../persistent-data-structures/) range-update trees.
+- **History.** Deferred ("lazy") updates on segment trees spread through contest practice in the 2000s; the AtCoder Library (2020) fixed the abstract interface (monoid, map, mapping, composition, identity) that
+  most modern references, including the ACL appendix, describe. Vietnamese contestants call it "IT lazy" or "cây phân đoạn lười".
+
+## Check Yourself
+
+1. On the worked example after `range_add(1, 8, +2)` and `range_add(3, 6, +1)`, which inner nodes hold a tag, and what is `t[5]`?
+
+<Hint title="Answer">
+Nodes 4 ($+2$), 5 ($+3$), 6 ($+3$), 7 ($+2$); the root, 2 and 3 have no tag. `t[5]` $= 2 + 7 + 2 \cdot 2 + 1 \cdot 2 = 15$.
+</Hint>
+
+2. Find the bug, and give a tiny test that exposes it.
+
+```cpp
+void range_add(int v, int tl, int tr, int l, int r, long long x) {
+    if (r < tl || tr < l) return;
+    if (l <= tl && tr <= r) { apply(v, tl, tr, x); return; }
+    push(v, tl, tr);
+    int tm = (tl + tr) / 2;
+    range_add(2 * v, tl, tm, l, r, x);
+    range_add(2 * v + 1, tm + 1, tr, l, r, x);
+}
+```
+
+<Hint title="Answer">
+The pull `t[v] = t[2 * v] + t[2 * v + 1]` is missing, so a partial node keeps its old sum. Test: `1` / `2 2` / `0 1 1 5` / `1 1 2`: expected 5, it prints 0 (the root is fully covered by the query and still holds 0).
+</Hint>
+
+3. Why may `range_sum` return `t[v]` of a fully covered node that still carries a tag?
+
+<Hint title="Answer">
+The tag of $v$ is owed to its children; `t[v]` already includes it. What matters is the tags **above** $v$, and those were all pushed on the way down, so `t[v]` is the true sum (the invariant with $P(v) = 0$).
+</Hint>
+
+4. You switch the template to "assign $c$ on a range" by changing `apply` to `t[v] = c * len; lazy[v] = c;` and keep everything else. Give a test where it fails.
+
+<Hint title="Answer">
+`push` still skips when `lazy[v] == 0`, so "assign 0" is never pushed: on $N = 2$, add 5 on $[1, 2]$, assign 0 on $[1, 2]$ (root tag 0, sum 0), then ask $[1, 1]$: the root is not pushed and the leaf still holds the old value. Use a flag for "has a tag" (Variants: Range Assign).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "lazy segment tree" or name the better tool.
+
+   - (a) Add $x$ on a range, ask one element; online.
+   - (b) Add $x$ on a range, ask the sum of a range; online, $n, q \le 2 \cdot 10^5$.
+   - (c) All adds are given first, then all sum queries.
+   - (d) Set $a_i = \min(a_i, x)$ on a range, ask range sums.
+   - (e) Assign on a range, ask the minimum of a range; online.
+   - (f) Add $x$ to every node of a subtree, ask the sum of a subtree.
+
+<Hint title="Answer">
+(a) a trap: Fenwick tree on differences. (b) lazy segment tree. (c) a trap: difference array, then prefix sums. (d) a trap: segment tree beats. (e) lazy segment tree with an assign tag (Going Deeper). (f) Euler tour, then a lazy tree (or two Fenwick trees) on the array (Going Deeper).
+</Hint>
+
+6. (Going Deeper) A node holds the tag "assign 5, then add 2". A new "add 3" arrives, then a new "assign 1". Write the tag after each step.
+
+<Hint title="Answer">
+After add 3: (assign 5, add 5). After assign 1: (assign 1, add 0); the earlier parts are gone.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'SPOJ', name: 'HORRIBLE - Horrible Queries', url: 'https://www.spoj.com/problems/HORRIBLE/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'VNOJ', name: 'ITLAZY', url: 'https://oj.vnoi.info/problem/segtree_itlazy', note: 'Variants: Range Add, Range Min Or Max (range add, range max) on a given array, n, q ≤ 10^5, |a[i]|, val ≤ 10^9: values need long long' },
+		{ judge: 'CSES', name: 'Range Update Queries', url: 'https://cses.fi/problemset/task/1651', note: 'a lazy tree works, but a Fenwick tree on the differences is lighter (Do not use when)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'QMAX2', url: 'https://oj.vnoi.info/problem/qmax2', note: 'range add, range max on an array of zeros, n ≤ 50 000, m ≤ 10^5 operations' },
+		{ judge: 'CSES', name: 'Range Updates and Sums', url: 'https://cses.fi/problemset/task/1735', note: 'Variants: Assign And Add Together (also solved on the Sqrt Decomposition page)' },
+		{ judge: 'Codeforces', name: '52C - Circular RMQ', url: 'https://codeforces.com/problemset/problem/52/C', rating: 2200, note: 'range add, range min on a circle: split a wrapped range in two' },
+		{ judge: 'Codeforces', name: '242E - XOR on Segment', url: 'https://codeforces.com/problemset/problem/242/E', rating: 2000, note: 'Arithmetic Progressions And Flips: counts per bit, xor tag' },
+		{ judge: 'Codeforces', name: '343D - Water Tree', url: 'https://codeforces.com/problemset/problem/343/D', rating: 2100, note: 'Range Updates On Trees: Euler tour, assign tags' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Polynomial Queries', url: 'https://cses.fi/problemset/task/1736', note: 'Arithmetic Progressions And Flips: tag (first term, step)' },
+		{ judge: 'Library Checker', name: 'Range Affine Range Sum', url: 'https://judge.yosupo.jp/problem/range_affine_range_sum', note: 'Affine Maps: composition order, modulo 998244353; 0-based half-open input, convert once' },
+		{ judge: 'Codeforces', name: '558E - A Simple Task', url: 'https://codeforces.com/problemset/problem/558/E', rating: 2300, note: '26 count trees with assign tags' },
+		{ judge: 'Codeforces', name: '145E - Lucky Queries', url: 'https://codeforces.com/problemset/problem/145/E', rating: 2400, note: 'flip tag; a node keeps the answer and the answer after a flip' },
+	]}
+/>
+
+For *Range Updates and Sums*:
+
+<Hint n={1}>
+The tag is (assign $c$ or none, add $d$), meaning "assign first, then add". An assign resets the pair to $(c, 0)$; an add increases $d$.
+</Hint>
+
+<Hint n={2}>
+`apply`: `t = (has ? c · len : t) + d · len`. Sums reach $2 \cdot 10^5 \cdot 10^9$ plus adds: `long long`.
+</Hint>
+
+For *Circular RMQ*:
+
+<Hint n={1}>
+With $lf > rg$ the range wraps: it is $[lf, n - 1] \cup [0, rg]$ in the statement's 0-based indices, two calls each.
+</Hint>
+
+<Hint n={2}>
+Range add with range min: `apply` is `mn += x`, no length. Read the lines with `getline`: a query has two numbers, an update three.
+</Hint>
+
+For *XOR on Segment*:
+
+<Hint n={1}>
+Values are below $10^6 < 2^{20}$: keep 20 counters per node, the number of ones of each bit in the range. The sum is $\sum_b 2^b \cdot \mathrm{ones}_b$.
+</Hint>
+
+<Hint n={2}>
+Xor with $x$ flips every bit $b$ set in $x$: $\mathrm{ones}_b \leftarrow \mathrm{len} - \mathrm{ones}_b$. Tags compose by xor.
+</Hint>
+
+For *Polynomial Queries*:
+
+<Hint n={1}>
+"Increase $a_l$ by 1, $a_{l+1}$ by 2, …" adds the progression with first term $1 + (t_l - l)$ and step 1 to a node $[t_l, t_r]$ inside $[l, r]$.
+</Hint>
+
+<Hint n={2}>
+Tag (first, step), summed term-wise; push gives the right child first $+ \text{step} \cdot \mathrm{len}(\text{left})$. A node's sum grows by $\mathrm{len} \cdot \text{first} + \text{step} \cdot \mathrm{len}(\mathrm{len} - 1) / 2$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Lazy segment tree: contest checklist">
+
+**Key takeaways:**
+
+- `t[v]` is the true sum of node $v$; `lazy[v]` is owed to its children. The root is always correct.
+- Fully covered: `apply` (`t += x · len`, `lazy += x`) and stop. Partly covered: `push`, recurse, pull.
+- Every function that goes below a node pushes first, the query too.
+- A new update type needs: closed-form apply, tag composition, distribution over the merge.
+
+**Recognition cues:** "add / assign on $[l, r]$" and "sum / min / max on $[l, r]$", interleaved; long ranges, many operations.
+
+**Core to know by heart:**
+
+```cpp
+void apply(int v, int tl, int tr, long long x) { t[v] += x * (tr - tl + 1); lazy[v] += x; }
+void push(int v, int tl, int tr) {
+    if (lazy[v] == 0) return;
+    int tm = (tl + tr) / 2;
+    apply(2 * v, tl, tm, lazy[v]); apply(2 * v + 1, tm + 1, tr, lazy[v]); lazy[v] = 0;
+}
+```
+
+**Before submitting:**
+
+- `push` in `range_sum` and in `range_add` ([mistake 1](#common-mistakes)); `lazy[v] = 0` after the push ([mistake 3](#common-mistakes));
+- length `tr - tl + 1` ([mistake 2](#common-mistakes)); `long long` everywhere ([mistake 5](#common-mistakes));
+- a fresh tree per test case ([mistake 4](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $N, C \le 10^5$ (or $10^6$): $O(N + C \log N)$; memory $64n$ bytes for `t` and `lazy` in `long long`.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) HORRIBLE: students estimate the plain array ($10^{10}$) and the point-update tree, and say why a difference array fails online.
+2. (10 min) On the board, a node over 4 elements with sum 10 receives $+5$: what is its sum? Then: what do its children still need to know? Introduce `lazy`.
+3. (15 min) The worked example: students predict each step of `range_add(3, 6, +1)` (push at the root, full cover at node 5) and the tags at the end.
+4. (10 min) The query `range_sum(4, 7)`: which nodes must push? Why is node 6 used with its tag on?
+5. (5 min) The counterexample: delete the push in `range_sum`, get 13 instead of 21.
+
+**Homework:** HORRIBLE (from the template), ITLAZY.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The invariant $\texttt{t}[v] + \mathrm{len} \cdot P(v)$ and why `apply` and `push` keep it.
+7. (15 min) Students code HORRIBLE; run mistakes 3 and 4 from Common Mistakes live.
+8. (15 min) Tag design: range add with max (no length), then assign and add together (composition table on the board).
+9. (5 min) Stress test with the kit.
+
+**Homework:** Range Updates and Sums, Circular RMQ; strong students try Polynomial Queries.
+
+**Board example:** the worked example: $[5, 3, 7, 2, 6, 1, 4, 8]$, add $(1, 8, +2)$, add $(3, 6, +1)$, sum $(4, 7) = 24$; write `t` and `lazy` next to each node and update them with the class.
+
+**Questions to ask:** "Is a node with a tag correct?" (yes; its children are behind.) "Why does the query push?" (it is about to read the children.) "What is the length of $[t_l, t_r]$?" ($t_r - t_l + 1$.)
+
+**Typical mistakes:** Common Mistakes 1 (no push in the query) is the most frequent, then 4 (no reset between tests) and 5 (`int`). In variants: 0 as "no assign tag", and composing two tags in the wrong order.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Segment Tree, range updates (lazy propagation)](https://cp-algorithms.com/data_structures/segment_tree.html#range-updates-lazy-propagation): the same recursive form with `push` before descending; addition, assignment, add with max.
+- [VNOI Wiki: Cây Phân Đoạn (cơ bản)](https://wiki.vnoi.info/algo/data-structures/segment-tree-basic) and [Tất tần tật về Cây Phân Đoạn](https://wiki.vnoi.info/algo/data-structures/segment-tree-extend) (in Vietnamese): lazy propagation 1-based, the problems ITLAZY and QMAX2.
+- [AtCoder Library: lazy_segtree](https://atcoder.github.io/ac-library/production/document_en/lazysegtree.html) and the [ACL appendix](https://atcoder.github.io/ac-library/production/document_en/appendix.html): the abstract interface (op, e, mapping, composition, id) and its required properties.
+- [OI Wiki: Segment tree](https://en.oi-wiki.org/ds/seg/); [USACO Guide: Range Update Range Query](https://usaco.guide/plat/RURQ); [Cornell CS 5199 Segment Trees](https://www.cs.cornell.edu/courses/cs5199/2019fa/resource/SegmentTrees.pdf).
+- Practice: [SPOJ HORRIBLE](https://www.spoj.com/problems/HORRIBLE/), [CSES Problem Set](https://cses.fi/problemset/) (Range Queries).
+
+**Repo anchors:**
+
+- Template: [segment-tree-lazy-range-add-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-lazy-range-add-sum.cpp)
+- [HORRIBLE note](../../../practice/ladders/data-structures/lazy-segment-tree/horriblequeries/), [Lazy Segment Tree ladder](../../../practice/ladders/data-structures/lazy-segment-tree/)
+- [Lazy Segment Tree hot sheet](../../../notebook/lazy-segment-tree-hot-sheet/), [Segment Tree hot sheet](../../../notebook/segment-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Segment Tree Beats](../segment-tree-beats/) (chmin / chmax), [Heavy-Light Decomposition](../../graphs/hld/) (path updates), [persistent segment trees](../persistent-data-structures/).

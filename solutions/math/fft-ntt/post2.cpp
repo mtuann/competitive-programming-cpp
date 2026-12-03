@@ -25,17 +25,22 @@ static void fft(vector<cd>& a, bool invert) {
         if (i < j) swap(a[i], a[j]);
     }
 
+    // Every root of unity is computed directly with cos / sin (not by repeated w *= wlen), so the
+    // rounding error stays small: the pair counts reach 10^10 and must round to exact integers.
+    vector<cd> root(n / 2);
+    for (int j = 0; j < n / 2; ++j) {
+        double ang = 2 * PI * j / n * (invert ? -1 : 1);
+        root[j] = cd(cos(ang), sin(ang));
+    }
+
     for (int len = 2; len <= n; len <<= 1) {
-        double ang = 2 * PI / len * (invert ? -1 : 1);
-        cd wlen(cos(ang), sin(ang));
+        int step = n / len;
         for (int i = 0; i < n; i += len) {
-            cd w(1);
             for (int j = 0; j < len / 2; ++j) {
                 cd u = a[i + j];
-                cd v = a[i + j + len / 2] * w;
+                cd v = a[i + j + len / 2] * root[j * step];
                 a[i + j] = u + v;
                 a[i + j + len / 2] = u - v;
-                w *= wlen;
             }
         }
     }

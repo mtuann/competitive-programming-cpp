@@ -1,14 +1,15 @@
-// Template: Eulerian path / cycle
-// Signal: use every edge exactly once in a static graph, either undirected or directed.
-// Assumes: vertices are 0-indexed; isolated vertices are ignored by existence
-// checks; this starter adopts the contest convention that an empty graph with
-// n > 0 returns {0}.
-// Exposes: EulerianUndirected with add_edge(), eulerian_path(), eulerian_cycle();
-// EulerianDirected with add_edge(), eulerian_path(), eulerian_cycle().
-// Complexity: O(n + m).
-// Main trap: checking only degree conditions and forgetting the final
-// path-size == m + 1 guard, or forgetting to adapt the empty-graph convention
-// if the statement wants a different sentinel.
+// Template: Eulerian path / cycle (Hierholzer's algorithm, iterative)
+// Signal: a walk that uses every edge exactly once: "every road / street / teleporter / domino once".
+// Assumes: vertices 1..n (adjacency of size n + 1, index 0 unused), edges read directly; edges get ids
+//   0..m-1, so parallel edges and self-loops are fine; isolated vertices are ignored; with m = 0 the walk
+//   is the single start vertex.
+// Exposes: EulerUndirected(n) / EulerDirected(n) with add_edge(u, v);
+//   walk(s): Hierholzer from s, the m + 1 vertices of the walk, or {} when some edge cannot be reached
+//   (a valid trail only when the degree conditions hold for a walk from s: cycle() and path() check them);
+//   cycle(s = 0), path(s = 0): {} when no Eulerian cycle / path exists (from s; s = 0 lets the code choose).
+// Complexity: O(n + m) time, O(n + m) memory; the stack is explicit, so a walk of 10^6 edges cannot overflow it.
+// Main trap: degrees alone do not prove existence: the edges must be connected, so check size == m + 1
+//   (walk does it); an undirected edge sits in two lists, so mark it used by id.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/eulerian-path-cycle/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/eulerian-path-cycle/maildelivery/
@@ -20,214 +21,134 @@
 
 using namespace std;
 
-struct EulerianUndirected {
-    int n;
-    vector<vector<pair<int, int>>> g;
-    vector<pair<int, int>> edges;
-    vector<int> degree;
+struct EulerUndirected {
+    int n, m = 0;
+    vector<vector<pair<int, int>>> adj;  // adj[v] = {neighbour, edge id}
+    vector<int> deg;
 
-    explicit EulerianUndirected(int n) : n(n), g(n), degree(n, 0) {}
+    explicit EulerUndirected(int n) : n(n), adj(n + 1), deg(n + 1, 0) {}
 
     void add_edge(int u, int v) {
-        int id = static_cast<int>(edges.size());
-        edges.push_back({u, v});
-        g[u].push_back({v, id});
-        g[v].push_back({u, id});
-        ++degree[u];
-        ++degree[v];
+        adj[u].push_back({v, m});
+        adj[v].push_back({u, m});
+        ++deg[u], ++deg[v], ++m;
     }
 
-    vector<int> eulerian_path() const {
-        if (edges.empty()) {
-            return n == 0 ? vector<int>() : vector<int>{0};
+    vector<int> walk(int s) const {
+        vector<int> ptr(n + 1, 0), st = {s}, path;
+        vector<char> used(m, 0);
+        while (!st.empty()) {
+            int v = st.back();
+            while (ptr[v] < (int)adj[v].size() && used[adj[v][ptr[v]].second]) ++ptr[v];
+            if (ptr[v] == (int)adj[v].size()) {   // no unused edge left at v: v is final
+                path.push_back(v);
+                st.pop_back();
+            } else {                              // follow one unused edge
+                auto [to, id] = adj[v][ptr[v]++];
+                used[id] = 1;
+                st.push_back(to);
+            }
         }
+        if ((int)path.size() != m + 1) return {};  // some edge was never reached
+        reverse(path.begin(), path.end());
+        return path;
+    }
 
+    vector<int> cycle(int s = 0) const {
+        for (int v = 1; v <= n; ++v)
+            if (deg[v] % 2) return {};
+        return walk(s ? s : any_vertex_with_edge());
+    }
+
+    vector<int> path(int s = 0) const {
         vector<int> odd;
-        for (int v = 0; v < n; ++v) {
-            if (degree[v] % 2 == 1) {
-                odd.push_back(v);
-            }
-        }
-        if (!(odd.empty() || odd.size() == 2)) {
-            return {};
-        }
-
-        int start = odd.empty() ? first_non_isolated() : odd[0];
-        return build_from(start);
-    }
-
-    vector<int> eulerian_cycle() const {
-        if (edges.empty()) {
-            return n == 0 ? vector<int>() : vector<int>{0};
-        }
-        for (int v = 0; v < n; ++v) {
-            if (degree[v] % 2 == 1) {
-                return {};
-            }
-        }
-        vector<int> path = build_from(first_non_isolated());
-        if (path.empty() || path.front() != path.back()) {
-            return {};
-        }
-        return path;
+        for (int v = 1; v <= n; ++v)
+            if (deg[v] % 2) odd.push_back(v);
+        if (odd.empty()) return walk(s ? s : any_vertex_with_edge());
+        if (odd.size() != 2 || (s && s != odd[0] && s != odd[1])) return {};
+        return walk(s ? s : odd[0]);
     }
 
 private:
-    int first_non_isolated() const {
-        for (int v = 0; v < n; ++v) {
-            if (degree[v] > 0) {
-                return v;
-            }
-        }
-        return 0;
-    }
-
-    vector<int> build_from(int start) const {
-        vector<int> ptr(n, 0);
-        vector<char> used(edges.size(), false);
-        vector<int> st{start}, path;
-        path.reserve(edges.size() + 1);
-
-        while (!st.empty()) {
-            int v = st.back();
-            while (ptr[v] < static_cast<int>(g[v].size()) && used[g[v][ptr[v]].second]) {
-                ++ptr[v];
-            }
-            if (ptr[v] == static_cast<int>(g[v].size())) {
-                path.push_back(v);
-                st.pop_back();
-            } else {
-                auto [to, id] = g[v][ptr[v]++];
-                if (used[id]) {
-                    continue;
-                }
-                used[id] = true;
-                st.push_back(to);
-            }
-        }
-
-        if (path.size() != edges.size() + 1) {
-            return {};
-        }
-        reverse(path.begin(), path.end());
-        return path;
+    int any_vertex_with_edge() const {
+        for (int v = 1; v <= n; ++v)
+            if (deg[v]) return v;
+        return 1;
     }
 };
 
-struct EulerianDirected {
-    int n;
-    vector<vector<pair<int, int>>> g;
-    vector<pair<int, int>> edges;
-    vector<int> indeg, outdeg;
+struct EulerDirected {
+    int n, m = 0;
+    vector<vector<int>> adj;  // adj[v] = heads of the edges leaving v
+    vector<int> in, out;
 
-    explicit EulerianDirected(int n) : n(n), g(n), indeg(n, 0), outdeg(n, 0) {}
+    explicit EulerDirected(int n) : n(n), adj(n + 1), in(n + 1, 0), out(n + 1, 0) {}
 
     void add_edge(int u, int v) {
-        int id = static_cast<int>(edges.size());
-        edges.push_back({u, v});
-        g[u].push_back({v, id});
-        ++outdeg[u];
-        ++indeg[v];
+        adj[u].push_back(v);
+        ++out[u], ++in[v], ++m;
     }
 
-    vector<int> eulerian_path() const {
-        if (edges.empty()) {
-            return n == 0 ? vector<int>() : vector<int>{0};
-        }
-
-        int start = -1;
-        int end = -1;
-        for (int v = 0; v < n; ++v) {
-            int diff = outdeg[v] - indeg[v];
-            if (diff == 1) {
-                if (start != -1) {
-                    return {};
-                }
-                start = v;
-            } else if (diff == -1) {
-                if (end != -1) {
-                    return {};
-                }
-                end = v;
-            } else if (diff != 0) {
-                return {};
-            }
-        }
-        if ((start == -1) != (end == -1)) {
-            return {};
-        }
-        if (start == -1) {
-            start = first_with_outgoing();
-        }
-        return build_from(start);
-    }
-
-    vector<int> eulerian_cycle() const {
-        if (edges.empty()) {
-            return n == 0 ? vector<int>() : vector<int>{0};
-        }
-        for (int v = 0; v < n; ++v) {
-            if (indeg[v] != outdeg[v]) {
-                return {};
-            }
-        }
-        vector<int> path = build_from(first_with_outgoing());
-        if (path.empty() || path.front() != path.back()) {
-            return {};
-        }
-        return path;
-    }
-
-private:
-    int first_with_outgoing() const {
-        for (int v = 0; v < n; ++v) {
-            if (outdeg[v] > 0) {
-                return v;
-            }
-        }
-        return 0;
-    }
-
-    vector<int> build_from(int start) const {
-        vector<int> ptr(n, 0);
-        vector<char> used(edges.size(), false);
-        vector<int> st{start}, path;
-        path.reserve(edges.size() + 1);
-
+    vector<int> walk(int s) const {
+        vector<int> ptr(n + 1, 0), st = {s}, path;
         while (!st.empty()) {
             int v = st.back();
-            while (ptr[v] < static_cast<int>(g[v].size()) && used[g[v][ptr[v]].second]) {
-                ++ptr[v];
-            }
-            if (ptr[v] == static_cast<int>(g[v].size())) {
+            if (ptr[v] == (int)adj[v].size()) {   // every edge leaving v is used: v is final
                 path.push_back(v);
                 st.pop_back();
             } else {
-                auto [to, id] = g[v][ptr[v]++];
-                if (used[id]) {
-                    continue;
-                }
-                used[id] = true;
-                st.push_back(to);
+                st.push_back(adj[v][ptr[v]++]);   // each directed edge sits in one list only
             }
         }
-
-        if (path.size() != edges.size() + 1) {
-            return {};
-        }
+        if ((int)path.size() != m + 1) return {};
         reverse(path.begin(), path.end());
         return path;
     }
+
+    vector<int> cycle(int s = 0) const {
+        for (int v = 1; v <= n; ++v)
+            if (in[v] != out[v]) return {};
+        return walk(s ? s : any_vertex_with_edge());
+    }
+
+    // An Eulerian path; it starts at the vertex with out = in + 1 (or anywhere when all are balanced).
+    vector<int> path(int s = 0) const {
+        int start = 0, ends = 0;
+        for (int v = 1; v <= n; ++v) {
+            int d = out[v] - in[v];
+            if (d == 1 && !start) start = v;
+            else if (d == -1) ++ends;
+            else if (d != 0) return {};
+        }
+        if (ends != (start ? 1 : 0)) return {};
+        if (!start) start = s ? s : any_vertex_with_edge();
+        if (s && s != start) return {};
+        return walk(start);
+    }
+
+private:
+    int any_vertex_with_edge() const {
+        for (int v = 1; v <= n; ++v)
+            if (out[v]) return v;
+        return 1;
+    }
 };
 
+// Demo: reads "n m" and m edges "u v" of an undirected graph; prints an Eulerian path or IMPOSSIBLE.
 int main() {
-    EulerianUndirected undirected(4);
-    undirected.add_edge(0, 1);
-    undirected.add_edge(1, 2);
-    undirected.add_edge(2, 0);
-    undirected.add_edge(0, 3);
-    undirected.add_edge(3, 2);
-    vector<int> trail = undirected.eulerian_path();
-    cout << trail.size() << '\n';
+    int n, m;
+    if (!(cin >> n >> m)) return 0;
+    EulerUndirected g(n);
+    for (int i = 0; i < m; ++i) {
+        int u, v;
+        cin >> u >> v;
+        g.add_edge(u, v);
+    }
+    vector<int> p = g.path();
+    if (p.empty()) {
+        cout << "IMPOSSIBLE\n";
+        return 0;
+    }
+    for (size_t i = 0; i < p.size(); ++i) cout << p[i] << (i + 1 < p.size() ? ' ' : '\n');
     return 0;
 }

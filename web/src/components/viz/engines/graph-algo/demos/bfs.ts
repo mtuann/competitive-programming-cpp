@@ -100,6 +100,7 @@ export const bfsDef: GraphAlgoDef = {
 		{ mark: 'active', label: { en: 'u being processed / edge just checked', vi: 'đỉnh u đang xử lý / cạnh vừa xét' } },
 		{ mark: 'candidate', label: { en: 'in the queue', vi: 'trong hàng đợi' } },
 		{ mark: 'visited', label: { en: 'popped; blue edge = BFS tree edge', vi: 'đã lấy ra; cạnh xanh dương = cạnh cây BFS' } },
+		{ mark: 'done', label: { en: 'end: reached, distance final; green edges = BFS tree', vi: 'kết thúc: tới được, khoảng cách đã chốt; cạnh xanh lá = cây BFS' } },
 		{ mark: 'bad', label: { en: 'neighbour already seen', vi: 'đỉnh kề đã thấy rồi' } },
 	],
 	run: bfsSteps,

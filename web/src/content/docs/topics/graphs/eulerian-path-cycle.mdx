@@ -1,380 +1,701 @@
 ---
 title: "Eulerian Path / Cycle"
-description: "Eulerian paths and cycles: decide when a graph has a walk that uses every edge exactly once, and build it with Hierholzer's algorithm."
+description: "Eulerian paths and cycles: a walk that uses every edge exactly once exists exactly when the degrees are even (or balanced) except at the two ends and the edges are connected; Hierholzer's algorithm builds it in O(n + m) with one stack."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 70
 prerequisites:
   - topics/graphs/bfs-dfs
 related:
   - topics/graphs/graph-modeling
   - topics/graphs/bridges-articulation
   - topics/graphs/euler-tour-subtree
+  - topics/graphs/de-bruijn-sequence
+  - topics/graphs/scc-toposort
+  - topics/graphs/flow
+templates:
+  - templates/graphs/eulerian-path-cycle.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed: the intro, 'right object' and anti-cues became the intro, Use when and Do not use when; Problem Model became Before You Start key terms; brute force, structural observation and Fleury vs Hierholzer became From Brute Force To The Idea and Connections; the five invariant sections became Why It Works (degree conditions with proofs, connectivity, Hierholzer's stack invariant, reversed answer); the variant chooser and worked examples 1-3 (undirected path vs cycle, directed path, the m + 1 guard) became the Variants (undirected path, directed / Teleporters Path, de Bruijn), the counterexample and Check Yourself; pseudocode stays in Implementation; implementation notes became Common Mistakes 1-6 and Special Cases (m = 0 convention, edge ids, Euler tour name clash); practice archetypes moved to Use when and the ladder. Correctness: the old Mail Delivery solution started at the first non-isolated crossroad instead of crossroad 1, so with crossroad 1 isolated and a cycle elsewhere it printed a route that does not start at the post office (now Common Mistake 3; caught by edge case 3). The template is now 1-based (vertices 1..n, adj of size n + 1), its API is walk(s) / cycle(s) / path(s) for both directions, and the directed walk needs no used array. Added: Mail Delivery as the motivating problem with its sample, How Far It Scales with memory (8.2 MB at 1e5 / 2e5, asserted) and the recursion-depth argument for the iterative stack, a sufficiency proof by splicing closed trails, the two-triangles counterexample figure, Teleporters Path as a solved variant, minimum number of trails (k = odd / 2, VNOJ DRAW), Chinese postman, lexicographically smallest trail, mixed graphs, BEST theorem, history (Euler 1736, Hierholzer 1873, Fleury 1883). Figure plan: overview yes (final engine frame), step figures 4 (engine frames), counterexample figure yes (two triangles) plus an odd-degree frame, visualizer yes: graph-algo engine, viz/eulerian-path-cycle/hierholzer.ts runs the template's walk() and cycle() lines. Kits: maildelivery (brute = backtracking over streets, checker validates any route and decides IMPOSSIBLE with parity + union-find on max tests, 9 edge cases), teleporterspath (same pattern, 8 edge cases); template test eulerian-path-cycle.test.cpp (4000 random multigraphs vs exhaustive search for path / cycle from every start, a cycle of 10^6 edges). Injected bugs: missing m + 1 check caught by edge 3 (Mail Delivery) and edge 4 (Teleporters); no used mark caught by edge 2; old start rule caught by edge 3; missing reverse caught by Teleporters edge 1; template bugs caught by the stress test. VNOJ: PCYCLE and DRAW (statement checked 2026-12-02). Index convention pass 2026-12-02 (final): vertices 1..n everywhere, edges read directly. Open questions: confirm VNOJ tiers; glossary has no entries yet for đường đi Euler, chu trình Euler, bán bậc vào / bán bậc ra, thuật toán Hierholzer (used here, please add)."
 ---
 
-This topic is about the graph family where the statement is really asking:
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import HierholzerViz from '~/components/viz/eulerian-path-cycle/HierholzerViz.svelte';
+import { hierholzerDef, eulerFrames, twoTriangles, path3 } from '~/components/viz/eulerian-path-cycle/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-can I use every edge exactly once?
-```
+export const ef = eulerFrames();
 
-That question is different from ordinary reachability or shortest paths.
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (70 min):* the whole page.
 
-The right object is not:
-
-- one destination
-- one minimum distance
-- one subtree interval
-
-It is one **trail that consumes every edge exactly once**.
-
-That is why this lane belongs next to traversal and low-link ideas, but still needs its own page.
-
-The core engine is usually **Hierholzer's algorithm** plus the right degree conditions.
+An **Eulerian trail** is a walk that uses every edge of a graph exactly once; an **Eulerian cycle** is one that ends where it
+started. Whether one exists is decided by counting: every visit to a vertex enters and leaves it, so degrees must pair up.
+Building one is a single stack-driven walk, **Hierholzer's algorithm**: follow unused edges until stuck, then splice the
+loops together while backing up. Both take `O(n + m)`.
 
 ## At A Glance
 
-Use this page when:
+- **Use when:** the object to cover is the set of **edges**, each exactly once. Phrases: "use every road / street / bridge / teleporter / domino exactly once", "a route through all streets returning to the post office", "draw the figure without lifting the pen", "chain all dominoes / words so that touching ends match", "a sequence containing every length-`k` string once" (a de Bruijn graph), "fewest strokes / trails to cover all segments".
+- **Do not use when:**
+  - every **vertex** must be visited exactly once: that is a Hamiltonian path, NP-hard in general; use bitmask DP for `n ≤ 20` ([Bitmask DP](../../dp/bitmask-dp/));
+  - edges may be repeated and the goal is a **shortest** closed route covering all edges: that is the Chinese postman problem; Eulerian tests are only its first step ([Variants](#chinese-postman-repeat-edges-cheaply));
+  - the goal is a shortest path between two points: use [Shortest Paths](../shortest-paths/);
+  - "Euler tour" means flattening a tree into an array for subtree queries: a different technique with the same name, [Euler Tour / Subtree Queries](../euler-tour-subtree/);
+  - the graph changes online between questions: one static pass per question is too slow.
+- **Key idea:** an Eulerian cycle exists iff every vertex has even degree (directed: `in = out`) and all edges lie in one connected component; a trail with different ends allows exactly two odd vertices (directed: one vertex with `out = in + 1`, one with `in = out + 1`). Hierholzer: keep a stack; if the top has an unused edge, take it and push; otherwise pop the top into the answer. The answer, reversed, is the trail.
+- **Complexity:** `O(n + m)` time and `O(n + m)` memory, with an explicit stack instead of recursion ([numbers](#how-far-it-scales)).
+- **Template:** [eulerian-path-cycle.cpp](#the-template): vertices **1..n** read directly (`adj` of size `n + 1`), edges numbered `0..m-1`; `EulerUndirected` and `EulerDirected` with `walk(s)`, `cycle(s)`, `path(s)`. Stress-tested.
+- **Main trap:** checking the degrees but not that the walk used all `m` edges (a second, separate cycle passes every degree test), and marking an undirected edge used in only one of its two lists ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. state and prove the existence conditions for cycles and trails, undirected and directed;
+  2. run Hierholzer's algorithm by hand and explain why the answer comes out reversed;
+  3. code, stress-test and submit Mail Delivery, with the `m + 1` check;
+  4. (Going Deeper) solve the directed version with fixed ends (Teleporters Path), cover all edges with the fewest trails, and recognise de Bruijn and Chinese-postman models.
 
-- the walk must use every edge exactly once
-- the statement asks for one route, ordering, or string that consumes all transitions
-- the graph is static and edge-usage, not shortest distance, is the bottleneck
+## Before You Start
 
-Strong contest signals:
+- **Degree** ([BFS And DFS](../bfs-dfs/)): `deg(v)` is the number of edge ends at `v`; a self-loop counts twice. The handshaking lemma: $\sum_v \deg(v) = 2m$, so the number of odd-degree vertices is even.
+- **Directed degrees:** `out(v)` edges leave `v`, `in(v)` edges enter it.
+- **Connectivity** ([connected components](../bfs-dfs/#connected-components-restart-from-every-unvisited-vertex)): for directed graphs we only need **weak** connectivity (ignore directions).
+- **Stacks and edge ids** ([STL](../../foundations/stl/)): `vector` as a stack (`push_back`, `back`, `pop_back`); an undirected edge appears in two adjacency lists, and an id tells both copies apart from parallel edges.
 
-- "use every road / teleporter / domino exactly once"
-- "find a route that traverses all edges"
-- "reconstruct a sequence from overlaps" via a de Bruijn graph, then reopen [De Bruijn Sequence](../de-bruijn-sequence/)
-- the hard part is degree feasibility plus one constructive traversal
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. The undirected edges `1–2, 2–3, 3–1, 3–4`: what are the degrees? How many vertices have odd degree?
+2. Can a graph have exactly one vertex of odd degree?
+3. Edges `1→2, 2→3, 3→1, 3→4`: compute `out − in` for each vertex.
 
-- vertices, not edges, are the objects that must be visited once
-- the task is shortest path, not edge exhaustion
-- the graph changes online
-- the right reduction is subtree flattening, SCC, or matching rather than one all-edge trail
+<Hint title="Answers">
+1. `deg = 2, 2, 3, 1` for `1..4`: two odd vertices, `3` and `4`.
+2. No: the degrees add up to `2m`, an even number, so the odd ones come in pairs.
+3. `out − in = 0, 0, +1, −1` for `1..4`: `3` has one extra exit, `4` one extra entry.
+</Hint>
 
-What success looks like after this page:
+**Key terms**
 
-- you can tell path versus cycle conditions apart in both undirected and directed graphs
-- you know why `Hierholzer`, not `Fleury`, is the contest default
-- you automatically check path length `m + 1` after construction
-- you no longer confuse `Eulerian Path / Cycle` with [Euler Tour / Subtree Queries](../euler-tour-subtree/)
+- **trail:** a walk that repeats no edge (it may repeat vertices).
+- **Eulerian trail (path):** a trail using every edge exactly once.
+- **Eulerian cycle (circuit):** an Eulerian trail that starts and ends at the same vertex.
+- **Eulerian graph:** a graph that has an Eulerian cycle.
+- **balanced vertex:** a vertex of a directed graph with `in = out`.
+- **Hierholzer's algorithm:** builds an Eulerian trail by walking until stuck and splicing in detours, `O(n + m)`.
+- **edge support:** the vertices that touch at least one edge; isolated vertices never matter.
 
-## Prerequisites
+## Motivating Problem: Mail Delivery
 
-- [Graph Modeling](../graph-modeling/)
-- [BFS And DFS](../bfs-dfs/)
+> A town has `n` crossroads and `m` two-way streets. The post office is at crossroad `1`. Find a route that starts and ends at the
+> post office and goes through every street **exactly once**, or report that it is impossible.
+> Limits: $2 \le n \le 10^5$, $1 \le m \le 2 \cdot 10^5$; no street joins a crossroad to itself and no two streets join the same pair.
 
-Helpful neighboring topics:
+This is CSES [Mail Delivery](https://cses.fi/problemset/task/1691) (time limit 1 s, memory 512 MB).
 
-- [Bridges, Articulation Points, And Biconnected Components](../bridges-articulation/) for the "ignore isolated vertices, look at connectivity structure" habit
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/) as the main name-clash compare point
-- [Strings overview](../../strings/) once the graph is built from overlaps
+**Input:** `n m`, then `m` lines `a b`. **Output:** the `m + 1` crossroads of the route, or `IMPOSSIBLE`. Any valid route is accepted.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `6 8`<br />`1 2`<br />`1 3`<br />`2 3`<br />`2 4`<br />`2 6`<br />`3 5`<br />`3 6`<br />`4 5` | `1 2 6 3 2 4 5 3 1` |
 
-An **Eulerian trail** is a walk that uses every edge exactly once.
+By hand: the degrees of `1..6` are `2, 4, 4, 2, 2, 2`, all even. Starting at `1`, walk `1 2 6 3 2`; at `2` turn into `4 5 3`, then `3 1`:
+eight streets, nine crossroads, back at the post office. Our solution prints `1 2 3 5 4 2 6 3 1`, also valid.
 
-An **Eulerian cycle** is an Eulerian trail whose start and end vertices are the same.
-
-We will use:
-
-- `m` = number of edges
-- `deg[v]` for undirected degree
-- `in[v]`, `out[v]` for directed indegree/outdegree
-
-For construction, we keep one stack of the current partial walk and one answer list built in reverse.
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-The naive instinct is:
+Backtracking: from crossroad `1`, try every unused street, recurse, undo when stuck before all streets are used. It is correct and the
+[test kit](#generate-tests-and-compare) uses it, but the number of street orders it may explore grows like `m!`: 3 628 800 for
+`m = 10`, more than $2.4 \cdot 10^{18}$ for `m = 20`. Hopeless at `m = 2·10^5`.
 
-- start from one vertex
-- try edges one by one
-- backtrack whenever the remaining graph gets stuck
+### The Idea
 
-That explodes immediately because edge-order choices branch too much.
+Two observations remove all the guessing.
 
-### The Structural Observation
+1. **Existence is a counting question.** Each time a closed route passes through a vertex it uses one edge to arrive and one to
+   leave, so every degree must be even; and every edge must be reachable from the start. These two conditions are also enough
+   ([Why It Works](#why-it-works)).
+2. **Getting stuck is harmless.** If all degrees are even and we walk along unused edges from `s`, we can only get stuck back at `s`:
+   every other vertex we enter still has an unused edge to leave by. So the walk is a closed loop. If edges remain, some vertex on the
+   loop still has unused edges: start a second loop there and **splice** it in.
 
-If an Eulerian trail exists, then locally traversable edges are not random.
+Hierholzer's algorithm does the splicing with one stack: the top vertex takes an unused edge if it has one (push the neighbour), and
+otherwise it is final and is popped into the answer. Vertices come out in reverse order of the route, so the answer is reversed at the end.
+Each edge is taken once and each vertex is popped once per visit: `O(n + m)`.
 
-What matters first is **feasibility**:
+<GraphAlgoFrame def={hierholzerDef} step="last" lang="en" caption={false} />
 
-- undirected graph: parity of degrees
-- directed graph: balance between indegree and outdegree
+What to notice: the route `1 2 3 5 4 2 5 6 3 1` (the `path` panel holds it reversed) is the loop `1 2 3 1` with the detour
+`3 5 4 2 5 6 3` spliced in at `3`. Every edge is green: used once and final.
 
-Once those conditions are right, the constructive problem becomes:
+### How Far It Scales
+
+Let `n` = vertices, `m` = edges.
+
+- **Time:** the degree check is `O(n)`. In the walk each edge is taken once; the pointer `ptr[v]` only moves forward, so all skips of used entries together cost `2m`; each push is matched by one pop. Total `O(n + m)`.
+- **Memory** (Mail Delivery's solution, 64-bit build, at $n = 10^5$, $m = 2 \cdot 10^5$): adjacency lists $2m$ pairs (3.2 MB) plus $n + 1$ vector headers (2.4 MB); `deg`, `ptr` and `used` 1.0 MB; the stack and the route at most $m + 1$ ints each, 1.6 MB. In all about **8.2 MB**; at $n = 10^6$, $m = 2 \cdot 10^6$ about 82 MB, both below 256 MB.
+- **Recursion depth:** the recursive Hierholzer (`dfs(v)`: take each unused edge, recurse, then append `v`) nests one call per edge of the current walk, up to `m` calls: $2 \cdot 10^5$ frames on a single long cycle, which overflows a 1 MB stack. The template's explicit stack holds the same `m + 1` vertices in a `vector` ([Common Mistakes](#common-mistakes) 6).
+
+At roughly $10^8$ simple operations per second, backtracking (up to `m!` orders) against Hierholzer (`n + m`):
+
+| `m` | `m!` | 1 s? | `n + m` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10 | 3.6·10⁶ | yes | ≈ 20 | yes |
+| 20 | 2.4·10¹⁸ | no | ≈ 40 | yes |
+| 2·10⁵ | — | no | 3·10⁵ | yes |
+| 2·10⁶ | — | no | 3·10⁶ | yes (fast I/O) |
+
+## Worked Example, Step By Step
+
+Six vertices and nine edges, in this input order: `1–2, 2–3, 3–1, 2–4, 4–5, 5–2, 3–5, 5–6, 6–3`: three triangles `1 2 3`, `2 4 5`,
+`3 5 6`. Degrees `2, 4, 4, 2, 4, 2`: all even, so an Eulerian cycle exists. We run the template's `walk(1)`; under each vertex,
+`r` is the number of its unused edges.
+
+### Step 1: The First Loop Closes Too Early
+
+<GraphAlgoFrame def={hierholzerDef} step={ef.loopClosed} lang="en" />
+
+What to notice: the walk `1 → 2 → 3 → 1` is back at `1`, which has no unused edge (`r = 0`), while 6 edges are still unused. That is not a failure: `1` is simply final. It is popped into `path`, and the stack `1 2 3` is now the loop read backwards.
+
+### Step 2: A Detour Starts Where Edges Remain
+
+<GraphAlgoFrame def={hierholzerDef} step={ef.detour} lang="en" />
+
+What to notice: the new top `3` still has unused edges (`r = 2`), so the walk continues from `3` along `3–5`. This is the second loop, which will be spliced into the first one at `3`.
+
+### Step 3: The Detour Returns To Its Start
+
+<GraphAlgoFrame def={hierholzerDef} step={ef.detourBack} lang="en" />
+
+What to notice: the detour `3 → 5 → 4 → 2 → 5 → 6 → 3` ends at `3`, the vertex it started from, exactly as the parity argument predicts. Every edge is now used. On the way, `2` and `5` skipped list entries whose edges had been used from the other end.
+
+### Step 4: Popping Builds The Route Backwards
+
+<GraphAlgoFrame def={hierholzerDef} step={ef.firstPops} lang="en" />
+
+What to notice: `3` has nothing left and is popped: `path = 1 3`. From now on every top is stuck, so the whole stack is popped in order. The edges turn green as their upper end is popped: they are final in the route.
+
+The last frame (the [overview figure](#the-idea)) has `path = 1 3 6 5 2 4 5 3 2 1`; reversed, the route is `1 2 3 5 4 2 5 6 3 1`, ten vertices for nine edges. The player takes 21 steps.
+
+## Guided Exercise
+
+The player runs the template's `walk()` (after `cycle()`'s degree check) on the worked example. Predict, then step.
+
+<HierholzerViz client:visible lang="en" />
+
+1. Before stepping, predict the first vertex popped into `path` and how many edges are unused at that moment.
+2. Set the start to `5` and press Apply. Predict the route before running.
+3. Delete the last edge (`6-3`) from the edge list and press Apply. What does the player report, and about which vertex?
+4. Type two triangles `1-2 2-3 3-1 4-5 5-6 6-4`. Every degree is even; what happens?
+5. Press Random a few times. Can the first popped vertex ever differ from the start vertex?
+
+<Hint title="Check 1">
+`1`, with 6 edges unused: the loop `1 2 3 1` closes first ([Step 1](#step-1-the-first-loop-closes-too-early)).
+</Hint>
+
+<Hint title="Check 2">
+`5 4 2 1 3 2 5 3 6 5`: a closed walk from `5` through all nine edges. The first vertex popped is `5` again, as the lemma of [Why It Works](#hierholzer-is-correct) predicts.
+</Hint>
+
+<Hint title="Check 3">
+Without `6–3`, vertices `3` and `6` have odd degree (3 and 1); the check finds `3` first and `cycle()` returns an empty route before walking.
+</Hint>
+
+<Hint title="Check 4">
+The walk from `1` uses `1 2 3 1` and stops: `path` has 4 vertices, not `m + 1 = 7`. The second triangle is never reached, so there is no Eulerian cycle ([counterexample](#counterexample-even-degrees-two-components)).
+</Hint>
+
+<Hint title="Check 5">
+No. With all degrees even, a walk of unused edges can only get stuck at its own start ([Why It Works](#hierholzer-is-correct)), and the first walk starts at the start vertex.
+</Hint>
+
+## Why It Works
+
+### The Degree Conditions Are Necessary
+
+Take an Eulerian cycle and follow it. Each time it passes through a vertex it uses one edge to come in and one to go out, so the edges
+at every vertex are paired: **every degree is even**. For a trail from `s` to `t ≠ s`, the same holds except that `s` has one unpaired
+exit and `t` one unpaired entry: **exactly `s` and `t` are odd**. Directed: each pass uses one in-edge and one out-edge, so
+`in(v) = out(v)` everywhere for a cycle; for a trail, `out(s) = in(s) + 1`, `in(t) = out(t) + 1`, all others balanced.
+And the trail is one walk, so all edges lie in **one connected component** (weakly connected for directed graphs); isolated vertices
+play no role.
+
+### Hierholzer Is Correct
+
+Assume every degree is even and all edges are in the component of `s`. We show that the algorithm outputs an Eulerian cycle.
+
+**Lemma (stuck only at home).** Suppose every vertex has an even number of unused edges, and a walk starts at `u` taking only unused
+edges. It can get stuck only at `u`. *Proof:* whenever the walk arrives at a vertex `x ≠ u`, it has used an odd number of `x`'s
+previously unused edges (one per pass through, two each, plus the arrival), and `x` had an even number, so at least one is left.
+
+The stack follows such walks. The first one starts at `s` with all degrees even, so it is a closed trail from `s` back to `s`. When the
+top is stuck it is popped; the new top `u` either is stuck too (popped next) or still has unused edges. In the second case every vertex
+still has an even number of unused edges (a closed trail used an even number at each vertex), so by the lemma the new walk from `u` is a
+closed trail ending at `u`. Its vertices are popped before `u` itself, so in the reversed output that closed trail appears exactly at
+`u`'s position: it is **spliced** into the route there. By induction, the reversed output is one closed walk from `s` that uses every
+taken edge once.
+
+**Every edge is taken.** When the stack is empty, every vertex that was ever on it had no unused edge when popped. If an edge were left
+unused, follow a path from `s` to it inside the component: the first vertex on that path with an unused edge was on the route, hence on the
+stack, and was popped with an unused edge, a contradiction. So the output has `m + 1` vertices exactly when all edges are in `s`'s
+component; otherwise it is shorter, which is what the `m + 1` check detects.
+
+**Trails.** With exactly two odd vertices, start at one of them: the first walk can only get stuck at the other odd vertex (the lemma's
+argument), and every later walk is a closed detour. Directed graphs: replace "even degree" by "balanced" and "unused edges" by "unused
+out-edges".
+
+**Why the answer is reversed.** A vertex is appended to `path` when it is final, that is, when nothing after it in the route remains to
+be explored; the end of the route is final first. So `path` lists the route from its end to its start.
+
+### Counterexample: Even Degrees, Two Components
+
+<GraphAlgoFrame def={hierholzerDef} input={twoTriangles} step="last" lang="en" />
+
+What to notice: two separate triangles have all degrees equal to 2, so a degree-only check says "yes". The walk from `1` closes the first triangle and the stack runs empty with `path` of 4 vertices instead of `m + 1 = 7`: the second triangle is unreachable. The connectivity condition cannot be dropped, and checking the length is the cheapest way to test it ([Common Mistake](#common-mistakes) 1).
+
+The other condition fails visibly too: on the path `1 – 2 – 3`, `cycle()` stops before walking.
+
+<GraphAlgoFrame def={hierholzerDef} input={path3} step="last" lang="en" />
+
+## Implementation
 
 ```text
-keep following unused edges until you get stuck,
-then splice smaller cycles/trails together
+check degrees (undirected: all even for a cycle, 0 or 2 odd for a trail;
+               directed: balances), choose the start s
+stack = [s]; path = []
+while stack not empty:
+    v = top
+    skip v's list entries whose edge is already used
+    if v has an unused edge e = v - to:  mark e used; push to
+    else:                                append v to path; pop
+if path has m + 1 vertices: reverse(path) is the trail
+else: some edge is not connected to s -> no trail
 ```
 
-That is exactly the viewpoint behind Hierholzer's algorithm.
+### The Template
 
-### Why Hierholzer, Not Fleury
+`EulerUndirected g(n); g.add_edge(u, v); …` then `g.cycle(s)` (a cycle from `s`, or `{}`), `g.path(s)` (a trail, from `s` if given), or
+`g.walk(s)` (Hierholzer only). `EulerDirected` has the same interface. The demo `main` reads an undirected graph and prints a trail. Checked
+against exhaustive search on 4000 random small multigraphs, both directions, every start, and on a cycle of $10^6$ edges
+(`templates/graphs/eulerian-path-cycle.test.cpp`).
 
-`Fleury` says:
+<CodeFromFile path="templates/graphs/eulerian-path-cycle.cpp" mark="32-34,38-39,42,43-50,52-53,58-60,64-69" />
 
-- never take a bridge unless you must
+- **Lines 32–34:** the edge gets one id, stored in both lists; self-loops add 2 to the degree, as they should.
+- **Lines 38–39:** `ptr[v]` is the next list entry of `v` to look at; `used` is indexed by edge id; the stack starts at `s`.
+- **Line 42:** skip entries whose edge was already taken **from the other end**; `ptr` never moves back, so all skips cost `2m` in total.
+- **Lines 43–50:** stuck: `v` is final, pop it into `path`; otherwise take the edge, mark its **id** used, push the neighbour.
+- **Lines 52–53:** the `m + 1` check (connectivity), then reverse.
+- **Lines 58–60:** the cycle test is parity, then the walk from `s` (or from any vertex with an edge).
+- **Lines 64–69:** a trail: zero odd vertices (then it is a cycle), or exactly two and the walk starts at one of them.
 
-That is mathematically fine, but operationally bad for contests because repeatedly testing "is this edge a bridge right now?" is too expensive.
+The directed walk is the same loop without `used`: each edge is in one list only, so `ptr` alone guarantees it is taken once.
 
-`Hierholzer` avoids that question entirely:
+### Full Solution Of The Motivating Problem
 
-- take any unused outgoing / incident edge
-- when a vertex is exhausted, lock it into the answer
+<CodeFromFile path="solutions/graphs/eulerian-path-cycle/maildelivery.cpp" mark="23-31,33-37,39,43,54-58" />
 
-That gives the clean `O(n + m)` route.
+- **Lines 23–31:** crossroads `1..n` read directly; street `id` is its input line.
+- **Lines 33–37:** an odd degree anywhere means `IMPOSSIBLE`.
+- **Line 39:** the walk starts at crossroad **`1`**, the post office, not at "any vertex with an edge" ([Common Mistake](#common-mistakes) 3).
+- **Line 43:** skip streets already used from the other end.
+- **Lines 54–58:** fewer than `m + 1` crossroads means some street is not connected to crossroad `1`; otherwise reverse and print.
 
-## Core Invariants And Why They Work
+## Common Mistakes
 
-### 1. Undirected Degree Conditions
+Each mistake comes with a tiny input. Mistakes of the variants (directed ends, de Bruijn) are next to those variants in [Going Deeper](#going-deeper).
 
-For an undirected graph:
+**1. Degrees only, no connectivity check.**
 
-- Eulerian **cycle**: every non-isolated vertex has even degree
-- Eulerian **path but not cycle**: exactly two vertices have odd degree
-
-Why?
-
-Every time a trail enters a non-endpoint vertex, it must also leave it.
-
-So internal usage pairs incident edges two by two.
-
-Only the start and end of an open trail may have one unmatched edge-use.
-
-### 2. Directed Balance Conditions
-
-For a directed graph:
-
-- Eulerian **cycle**: `in[v] = out[v]` for every vertex with nonzero degree
-- Eulerian **path from s to t**:
-  - `out[s] = in[s] + 1`
-  - `in[t] = out[t] + 1`
-  - all other vertices satisfy `in[v] = out[v]`
-
-Why?
-
-Each time a directed trail reaches an internal vertex, one incoming edge-use must be matched by one outgoing edge-use.
-
-Only the start may have one extra outgoing edge, and only the end may have one extra incoming edge.
-
-### 3. Ignore Isolated Vertices, But Not Disconnected Edge Components
-
-Vertices with degree `0` do not matter for Eulerian existence.
-
-But all vertices that touch at least one used edge must belong to one connected edge-support:
-
-- one connected component in the undirected case
-- one weakly connected component in the directed case
-
-In contest code, the simplest robust check is often:
-
-- build the trail
-- verify the answer uses exactly `m` edges, so the vertex list has length `m + 1`
-
-If not, some edge component was left behind.
-
-### 4. Hierholzer's Stack Invariant
-
-Maintain:
-
-- `stack` = current walk still being explored
-- `answer` = vertices already finalized in reverse order
-
-At any step:
-
-- if the top vertex still has one unused edge, take it and continue
-- otherwise, that vertex can never contribute another unused edge later, so append it to `answer` and pop it
-
-This is the key invariant:
-
-```text
-once a vertex is popped from the current stack,
-its local unused-edge work is finished forever
+```cpp
+reverse(route.begin(), route.end());          // WRONG: route.size() != m + 1 was never checked
 ```
 
-Because each edge is marked used exactly once, the total work is linear.
+Test: `6 6` / `1 2` / `2 3` / `3 1` / `4 5` / `5 6` / `6 4`. Expected `IMPOSSIBLE`; the program prints `1 2 3 1`, a route that misses three streets ([counterexample](#counterexample-even-degrees-two-components)).
 
-### 5. Why The Answer Is Reversed
+**2. Marking an undirected edge in one list only.**
 
-Vertices are appended when their forward exploration is finished.
-
-So the finished route appears in reverse closure order.
-
-That is why the standard implementation reverses the answer at the end.
-
-## Variant Chooser
-
-### Use Undirected Eulerian Cycle When
-
-- the route must start and end at the same place
-- every edge is undirected
-- all non-isolated degrees should be even
-
-Clean anchor:
-
-- [Mail Delivery](../../../practice/ladders/graphs/eulerian-path-cycle/maildelivery/)
-
-### Use Undirected Eulerian Path When
-
-- the route may start and end at different vertices
-- exactly two odd-degree vertices are allowed
-
-Typical statement:
-
-- "find one way to use every undirected edge exactly once"
-
-### Use Directed Eulerian Path / Cycle When
-
-- edges are one-way
-- `in/out` balance is the real feasibility test
-- the statement may force explicit start and end nodes
-
-Important compare point:
-
-- [CSES - Teleporters Path](https://cses.fi/problemset/task/1693)
-
-### Use de Bruijn Graph Modeling When
-
-- the answer is a string or sequence
-- adjacent blocks overlap by `k - 1`
-- "use each block once" becomes "use each edge once"
-
-Important compare point:
-
-- [De Bruijn Sequence](../de-bruijn-sequence/)
-
-## Worked Examples
-
-### Example 1: Undirected Path Versus Cycle
-
-Suppose the graph has edges:
-
-- `1-2`
-- `2-3`
-- `3-1`
-- `2-4`
-- `4-1`
-
-Degrees:
-
-- `deg(1) = 3`
-- `deg(2) = 3`
-- `deg(3) = 2`
-- `deg(4) = 2`
-
-This graph cannot have an Eulerian cycle because two vertices are odd.
-
-But it can have an Eulerian path, starting at one odd vertex and ending at the other.
-
-That parity check should happen before the constructive pass.
-
-### Example 2: Directed Path
-
-Suppose:
-
-- `1 -> 2`
-- `2 -> 3`
-- `3 -> 1`
-- `1 -> 4`
-
-Balances:
-
-- `out(1) = 2`, `in(1) = 1`
-- `out(4) = 0`, `in(4) = 1`
-- all others balanced
-
-So:
-
-- start must be `1`
-- end must be `4`
-
-This is the exact shape of an Eulerian path in a directed graph.
-
-### Example 3: Why `m + 1` Matters
-
-If the graph has one valid Eulerian component and one separate extra edge component, local degree checks may still look harmless.
-
-Hierholzer from one start vertex only consumes one component.
-
-So after construction:
-
-- if `path.size() != m + 1`, reject
-
-That one check prevents many missed connectivity bugs.
-
-## Algorithm And Pseudocode
-
-### Hierholzer (Iterative)
-
-```text
-choose a valid start vertex
-stack = [start]
-answer = []
-
-while stack is not empty:
-    v = stack.back()
-    if v still has an unused edge e = (v, to):
-        mark e used
-        stack.push(to)
-    else:
-        answer.push_back(v)
-        stack.pop_back()
-
-reverse(answer)
-if answer has length m + 1:
-    answer is a valid Eulerian trail
-else:
-    no valid trail exists from the intended edge-support
+```cpp
+auto to = adj[v][ptr[v]++];                   // WRONG: no edge id, the reverse copy stays "unused"
+st.push_back(to);
 ```
 
-## Complexity And Tradeoffs
+Test: the triangle `3 3` / `1 2` / `2 3` / `3 1`. Expected `1 2 3 1`; without ids every street is walked twice (once from each of its two lists), the walk has 7 crossroads, and the `m + 1` check turns a valid case into `IMPOSSIBLE`. Store the edge id and mark `used[id]`.
 
-- degree checks: `O(n)`
-- Hierholzer traversal: `O(n + m)`
-- memory: `O(n + m)`
+**3. Starting at the wrong vertex.**
 
-Tradeoff summary:
+```cpp
+int start = 1; while (deg[start] == 0) ++start;   // WRONG for Mail Delivery: the route must start at 1
+```
 
-- `Hierholzer` is the standard exact constructive route
-- `Fleury` is mostly educational, not contest-ready
-- directed and undirected versions share the same traversal skeleton, but the feasibility conditions differ
+Test: `4 3` / `2 3` / `3 4` / `4 2`. Expected `IMPOSSIBLE` (crossroad 1 has no street); starting at the first crossroad with a street prints `2 3 4 2`. The old solution of this repository had exactly this bug; the kit's edge case 3 catches it. When the statement fixes the start, use it; when it fixes nothing, any vertex with an edge (or an odd vertex, for a trail) is right.
 
-## Implementation Notes
+**4. Forgetting to reverse.** Harmless for an undirected cycle (its reverse is also valid) but wrong for a trail or a directed graph. Test (directed, Teleporters Path): `2 1` / `1 2`. Expected `1 2`; without the reverse the program prints `2 1`.
 
-- Use **edge ids**, not just neighbor pointers, so multiedges are safe.
-- In undirected graphs, one logical edge appears twice in adjacency lists but should be marked used once.
-- In directed graphs, if the statement fixes the start/end vertices, verify those exact balance conditions rather than only generic existence.
-- `answer.size() == m + 1` is the easiest final correctness guard.
-- When `m = 0`, the statement usually needs its own convention; many tasks never test the degenerate case.
-- This lane is **not** [Euler Tour / Subtree Queries](../euler-tour-subtree/). The name overlap is historical, but the invariant is completely different.
+**5. Wrong start for a trail.** In the undirected trail case the walk must start at an **odd** vertex. Test: `3 2` / `1 2` / `2 3` with start `2` (even): the walk `2 → 1` gets stuck, `2 → 3` follows as a "detour", and the output `2 3 1` has the right length `m + 1` but is not a trail (`3–1` is no edge). The size check cannot catch this: it is valid only when the degree conditions hold for the chosen start. `path()` starts at `odd[0]`.
 
-## Practice Archetypes
+**6. Deep recursion.** The recursive form nests one call per edge of the current walk. A single cycle through $10^5$ crossroads with $2 \cdot 10^5$ streets in one long loop needs $2 \cdot 10^5$ frames. No tiny test shows it; the generator's max shapes do. Use the [iterative template](#the-template).
 
-- undirected closed walk through all streets -> [Mail Delivery](../../../practice/ladders/graphs/eulerian-path-cycle/maildelivery/)
-- directed path from source to sink using every edge -> [CSES - Teleporters Path](https://cses.fi/problemset/task/1693)
-- overlap graph / de Bruijn reconstruction -> [De Bruijn Sequence](../de-bruijn-sequence/)
-- lexicographically constrained Euler trail -> fence / postman-style variants
+## Generate Tests And Compare
 
-## References
+Eulerian bugs pass random tests easily: most random graphs have an odd degree, so the answer is `IMPOSSIBLE` before the walk even starts.
+The generators therefore build half of their small inputs as random **closed walks**, which are Eulerian by construction. The general
+workflow is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps what is specific to Eulerian trails.
 
-- [CP-Algorithms: Finding the Eulerian path in O(M)](https://cp-algorithms.com/graph/euler_path.html)
-- [OI Wiki: Euler graph](https://en.oi-wiki.org/graph/euler/)
-- [CSES - Mail Delivery](https://cses.fi/problemset/task/1691)
-- [CSES - Teleporters Path](https://cses.fi/problemset/task/1693)
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Mail Delivery (motivating) | backtracking over streets from crossroad 1; a checker | 9 |
+| Teleporters Path ([variant](#directed-graphs-teleporters-path)) | backtracking over teleporters from 1 to `n`; a checker | 8 |
 
-## Repo Anchors
+<CodeFromFile path="solutions/graphs/eulerian-path-cycle/maildelivery.gen.cpp" mark="10-19" />
 
-- [Eulerian Path / Cycle ladder](../../../practice/ladders/graphs/eulerian-path-cycle/)
-- [Eulerian hot sheet](../../../notebook/eulerian-hot-sheet/)
-- [Exact starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/eulerian-path-cycle.cpp)
-- [Mail Delivery note](../../../practice/ladders/graphs/eulerian-path-cycle/maildelivery/)
-- Compare points:
-  - [BFS And DFS](../bfs-dfs/)
-  - [De Bruijn Sequence](../de-bruijn-sequence/)
-  - [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-  - [Graph Modeling](../graph-modeling/)
+The marked lines are the edge list: odd degrees, the triangle, crossroad `1` isolated (the start trap), two components with even degrees,
+bowties centred at `1` and elsewhere, `K5`, a path (a trail but no cycle) and the worked example. Small inputs have `n ≤ 6`, `m ≤ 9`; max
+inputs have $n = 10^5$ and about $2 \cdot 10^5$ streets in three shapes: random cycles through crossroad `1` (a route exists), a Hamiltonian
+cycle plus cycles with one street removed (odd degrees), and two halves that are each Eulerian but not connected.
+
+<CodeFromFile path="solutions/graphs/eulerian-path-cycle/maildelivery.brute.cpp" />
+
+Many routes are valid, so the kit has a checker (`maildelivery.check.cpp`): it accepts a route of `m + 1` crossroads from `1` to `1` that
+uses every street once; for `IMPOSSIBLE` it trusts the brute force on small tests and decides by parity and a union-find on max tests.
+
+Run it: `bash ../../../scripts/stress.sh maildelivery 500` in `solutions/graphs/eulerian-path-cycle` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/eulerian-path-cycle --max 3` from the repo root.
+
+**What the kit caught.** The old solution's start rule (mistake 3) failed on edge case 3. Injected on purpose: removing the `m + 1` check
+(mistake 1) failed on edge case 3 as well (Teleporters: edge case 4); removing `used[id] = 1` (mistake 2) failed on edge case 2; removing the
+reverse in Teleporters Path (mistake 4) failed on edge case 1.
+
+**When an Eulerian test fails,** print the degrees (or `out − in`), the start vertex and the length of `path` against `m + 1`; then check the
+printed route edge by edge with the checker. A short `path` means connectivity, a wrong first vertex means the start rule.
+
+**Edge-case checklist for Eulerian trails:**
+
+- an odd degree; exactly two odd vertices (trail but no cycle); a directed graph with the wrong balance at the ends;
+- even degrees but two components; the required start vertex isolated;
+- a vertex visited several times (bowtie, `K5`), so detours must be spliced;
+- parallel edges and self-loops (when allowed); `m = 0`;
+- a long single cycle (recursion depth).
+
+The generators cover the first three lines and the long cycle; this problem excludes parallel edges, self-loops and `m = 0`, which the template's
+own test covers.
+
+## Going Deeper
+
+Everything above is the core: enough to decide, build and test an Eulerian cycle. This layer is the reference: undirected trails, the
+directed version with fixed ends, covering edges with several trails, the Chinese postman, de Bruijn graphs, lexicographic order, mixed
+graphs, counting, and history. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Undirected Trails
+
+A trail that may end elsewhere exists iff zero or two vertices are odd and all edges are connected. With two odd vertices `a, b`, every
+Eulerian trail goes from one to the other; start the walk at `a` (`path()` does). The proof is the [trail paragraph](#hierholzer-is-correct)
+of Why It Works. Example: edges `1–2, 2–3, 3–1, 2–4, 4–1` have degrees `3, 3, 2, 2`: no cycle, but a trail from `1` to `2`, for instance
+`1 2 3 1 4 2`.
+
+**Pitfall:** starting at an even vertex when two are odd ([Common Mistake](#common-mistakes) 5).
+
+### Directed Graphs: Teleporters Path
+
+CSES [Teleporters Path](https://cses.fi/problemset/task/1693): `n` levels, `m` one-way teleporters (distinct pairs), start at level `1`,
+end at level `n`, use every teleporter exactly once ($n \le 10^5$, $m \le 2 \cdot 10^5$). Sample: `1→2, 1→3, 2→4, 2→5, 3→1, 4→2` with
+`n = 5` gives `1 3 1 2 4 2 5`. This is a directed Eulerian trail with fixed ends: `out(1) = in(1) + 1`, `in(n) = out(n) + 1`, every other
+level balanced, then the walk from `1` must use all `m` edges.
+
+<CodeFromFile path="solutions/graphs/eulerian-path-cycle/teleporterspath.cpp" mark="31-33,39-48,50" />
+
+- **Lines 31–33:** the balances at the two fixed ends and everywhere else.
+- **Lines 39–48:** Hierholzer without `used`: `ptr[v]` walks the out-list once.
+- **Line 50:** the `m + 1` check; the kit's edge case 4 is a separate balanced cycle that only this check rejects.
+
+Example from the old page: `1→2, 2→3, 3→1, 1→4` has `out − in = +1` at `1` and `−1` at `4`: the trail must start at `1` and end at `4`
+(`1 2 3 1 4`). Same time and memory as the undirected case, minus the `used` array.
+
+**Pitfall:** when every vertex is balanced, only cycles exist; with `1 ≠ n` that is `IMPOSSIBLE`, not "start anywhere" ([kit edge case 3](#generate-tests-and-compare)).
+
+### Fewest Trails To Cover All Edges
+
+A connected graph with `2k > 0` odd vertices needs exactly `k` trails to cover every edge once: each trail fixes at most two odd vertices,
+and `k` suffice. Construction (VNOJ DRAW, Vietnam TST 2017, from the VNOI Wiki Euler article): add one virtual vertex joined to every odd
+vertex, find an Eulerian cycle in each component of the new graph, and cut it at the virtual edges. Each component contributes
+`max(1, odd vertices / 2)` strokes. Time and memory `O(n + m)`.
+
+**Pitfall:** a component with no odd vertex still needs one trail of its own.
+
+### Chinese Postman: Repeat Edges Cheaply
+
+When edges may be reused and the route must be **shortest** (weighted), duplicate edges until all degrees are even: the cheapest way pairs
+up the odd vertices by shortest paths, a minimum-weight perfect matching on the odd vertices. With few odd vertices (`≤ 20`), bitmask DP over
+the set of unmatched odd vertices does it (CF 21D *Traveling Graph*); in general it is a blossom matching. Then the Eulerian cycle of the
+augmented graph is the route.
+
+**Pitfall:** the answer is the total weight plus the matching cost; the route itself is rarely asked for.
+
+### De Bruijn Graphs And Overlap Chains
+
+"A shortest string containing every length-`k` word over an alphabet" becomes: vertices are the `(k−1)`-letter words, each `k`-letter word is
+an edge from its prefix to its suffix; every vertex is balanced, so an Eulerian cycle exists and spells the sequence
+([De Bruijn Sequence](../de-bruijn-sequence/)). The same model rebuilds a string from its overlapping pieces (CF 508D *Tanya and Password*:
+each 3-letter piece is an edge between its two 2-letter halves) and chains dominoes (each domino is an edge between its two numbers).
+
+**Pitfall:** the directed balance and weak connectivity must be checked on the vertices that actually occur, not on the whole alphabet.
+
+### Lexicographically Smallest Trail
+
+USACO *Riding the Fences* asks for the trail that is smallest when the vertex sequence is read as a word. The usual solution sorts every
+adjacency list, starts at the smallest valid vertex (the smaller odd vertex, or vertex 1), and runs Hierholzer taking the smallest unused
+neighbour first; the reversed output is the smallest trail. Sorting adds `O(m log m)`.
+
+**Pitfall:** sorting by neighbour alone is not enough with parallel edges if the problem distinguishes edge labels; sort by the key the output prints.
+
+### Mixed Graphs And Orientation Problems
+
+When some edges are directed and some undirected, orient the undirected ones so that every vertex is balanced: a flow problem (each
+undirected edge sends one unit to one of its ends), then run the directed algorithm ([Flow](../flow/)). A related classic: orient the edges of
+an undirected graph so that as many vertices as possible have `in = out`. Pair up the odd vertices with virtual edges, then orient along an
+Eulerian cycle: every even vertex becomes balanced (CF 723E *One-Way Reform*).
+
+### Counting Eulerian Cycles
+
+For directed graphs the **BEST theorem** (de Bruijn, van Aardenne-Ehrenfest, Smith, Tutte) counts Eulerian cycles:
+$ec(G) = t_w(G) \prod_v (\deg(v) - 1)!$, where $t_w(G)$ is the number of spanning trees directed towards a fixed vertex `w` (Kirchhoff's
+matrix-tree theorem) and $\deg(v) = \mathrm{out}(v)$. For undirected graphs counting is #P-complete.
+
+### Variant Chooser
+
+| Situation | Conditions | Start |
+| --- | --- | --- |
+| undirected, back to the start | all degrees even, one component | the given start (Mail Delivery) |
+| undirected, ends free | 0 or 2 odd vertices | an odd vertex |
+| directed, ends given | `out(s) = in(s) + 1`, `in(t) = out(t) + 1`, rest balanced | `s` (Teleporters Path) |
+| directed, closed | all balanced, weakly connected | any vertex with an edge |
+| several strokes allowed | `max(1, odd / 2)` per component | virtual vertex |
+| a string from overlaps / all `k`-words | de Bruijn graph, directed balance | the vertex with `out = in + 1` |
+
+For situations where an Eulerian trail is the wrong model (vertices once, shortest paths, tree Euler tours), see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **`m = 0`:** the template returns the single start vertex (a trail of length 0); many statements exclude this case or want a different answer, so read it.
+- **Isolated vertices** do not matter for existence; only check that the vertices with edges are connected (the `m + 1` check does it).
+- **Self-loops:** count 2 toward an undirected degree and 1 toward both `in` and `out`; the walk takes them like any other edge.
+- **Parallel edges:** safe only with edge ids; never deduplicate them.
+- **The undirected "`used` skip" is amortised:** `ptr` never moves back, so the skip loop costs `2m` in total, not per visit.
+- **Fleury's algorithm** (never cross a bridge unless forced) is correct but needs a bridge test at every step, `O(m^2)` or worse in practice; it is of historical interest only.
+- **Output size:** `m + 1` numbers, up to $2 \cdot 10^5$ here: use `'\n'` and fast output, not `endl`.
+
+## Connections And History
+
+- **BFS and DFS:** Hierholzer is a DFS over **edges** instead of vertices; its stack plays the role of the DFS path ([BFS And DFS](../bfs-dfs/)).
+- **Bridges:** Fleury's algorithm is built on bridges; Hierholzer avoids them ([Bridges And Articulation Points](../bridges-articulation/)).
+- **Graph modeling:** the hard part of many Eulerian problems is choosing what the edges are: words, dominoes, segments ([Graph Modeling](../graph-modeling/), [De Bruijn Sequence](../de-bruijn-sequence/)).
+- **Euler tour of a tree** is a different idea (entry/exit times for subtree ranges); the name clash is historical ([Euler Tour / Subtree Queries](../euler-tour-subtree/)).
+- **Hamiltonian paths** (every vertex once) look similar but are NP-hard; bitmask DP handles `n ≤ 20` ([Bitmask DP](../../dp/bitmask-dp/)).
+- **Flows and matchings** solve the mixed-graph and Chinese-postman extensions ([Flow](../flow/), [Matching](../matching/)).
+- **History.** L. Euler's paper on the seven bridges of Königsberg (1736) proved the necessity of the parity condition and is counted as the start of graph theory. C. Hierholzer proved sufficiency and gave the splicing construction (published posthumously, 1873). M. Fleury's algorithm appeared in 1883.
+
+## Check Yourself
+
+1. A connected undirected graph has degrees `2, 4, 3, 3, 2`. Does it have an Eulerian cycle? A trail? Where must the trail start?
+
+<Hint title="Answer">
+No cycle (two odd vertices); a trail exists, starting at one odd vertex (the third or the fourth) and ending at the other.
+</Hint>
+
+2. Directed: `out − in = +1, 0, −1, +1, −1` for vertices `1..5`. Eulerian trail?
+
+<Hint title="Answer">
+No: two vertices have `+1`. A directed trail allows at most one vertex with `out = in + 1` and one with `in = out + 1`.
+</Hint>
+
+3. **Find the bug.** This Mail Delivery solution passes the sample but fails a hidden test. Why?
+
+```cpp
+for (int v = 1; v <= n; ++v) if (deg[v] % 2) { cout << "IMPOSSIBLE\n"; return 0; }
+vector<int> route = hierholzer(1);
+reverse(route.begin(), route.end());
+print(route);
+```
+
+<Hint title="Answer">
+It never checks `route.size() == m + 1`. Two separate triangles (or crossroad 1 isolated with a cycle elsewhere) pass the parity test and print a partial route ([Common Mistake](#common-mistakes) 1).
+</Hint>
+
+4. Is the lemma "a walk on unused edges gets stuck only at its start" still valid when two vertices are odd? Where can the first walk get stuck?
+
+<Hint title="Answer">
+Not as stated. Starting at the odd vertex `a`, the first walk can get stuck only at the other odd vertex `b` (arriving at any other vertex uses an odd number of its edges, and it had an even number). Every later walk starts and ends at the same vertex, because by then all unused degrees are even ([Undirected Trails](#undirected-trails)).
+</Hint>
+
+5. (Going Deeper) Five segments are drawn so that 6 of their endpoints have odd degree, all in one connected figure. How many strokes are needed?
+
+<Hint title="Answer">
+`6 / 2 = 3` strokes ([Fewest Trails](#fewest-trails-to-cover-all-edges)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say "Eulerian cycle", "Eulerian trail", or name the better tool.
+
+   - (a) A snowplough must clear every street once and return to the depot.
+   - (b) Visit every city exactly once.
+   - (c) Arrange dominoes in a line so touching halves match.
+   - (d) A postman may walk a street twice; minimise the total length.
+   - (e) A rooted tree: answer "sum of the subtree of `v`" queries.
+
+<Hint title="Answer">
+(a) Eulerian cycle. (b) a trap: Hamiltonian path, [bitmask DP](../../dp/bitmask-dp/) for small `n`. (c) Eulerian trail on the graph "numbers = vertices, dominoes = edges". (d) a trap: Chinese postman, matching on odd vertices plus an Eulerian cycle ([Variants](#chinese-postman-repeat-edges-cheaply)). (e) a trap: [Euler tour of a tree](../euler-tour-subtree/), a different technique.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Mail Delivery', url: 'https://cses.fi/problemset/task/1691', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Teleporters Path', url: 'https://cses.fi/problemset/task/1693', note: 'directed trail with fixed ends; solved in Variants' },
+		{ judge: 'CSES', name: 'De Bruijn Sequence', url: 'https://cses.fi/problemset/task/1692', note: 'de Bruijn graph: every vertex balanced, one Eulerian cycle' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '788B - Weird journey', url: 'https://codeforces.com/problemset/problem/788/B', rating: 2100, note: 'counting edge pairs that make a trail possible: degree conditions and self-loops' },
+		{ judge: 'Codeforces', name: '723E - One-Way Reform', url: 'https://codeforces.com/problemset/problem/723/E', rating: 2200, note: 'virtual vertex for odd degrees, orient along the cycle' },
+		{ judge: 'Codeforces', name: '1152E - Neko and Flashback', url: 'https://codeforces.com/problemset/problem/1152/E', rating: 2400, note: 'undirected trail on compressed values' },
+		{ judge: 'Codeforces', name: '508D - Tanya and Password', url: 'https://codeforces.com/problemset/problem/508/D', rating: 2500, note: 'directed trail in an overlap (de Bruijn-like) graph' },
+		{ judge: 'VNOJ', name: 'PCYCLE - Mê cung', url: 'https://oj.vnoi.info/problem/pcycle', note: 'simple undirected graph, N ≤ 200, edge weights |c| ≤ 10^4: a cycle through every edge whose running sum never goes negative (print −1 if none); rotate an Eulerian cycle to start right after its minimum prefix sum' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'VNOJ', name: 'DRAW - Vietnam TST 2017', url: 'https://oj.vnoi.info/problem/draw', note: 'n ≤ 1000 axis-parallel segments (|coordinates| ≤ 1000, two segments share at most one point): fewest pen strokes drawing every segment exactly once, and print each stroke; virtual vertex + Eulerian cycle' },
+		{ judge: 'Codeforces', name: '21D - Traveling Graph', url: 'https://codeforces.com/problemset/problem/21/D', rating: 2400, note: 'Chinese postman with bitmask DP over odd vertices' },
+		{ judge: 'Codeforces', name: '1361C - Johnny and Megan\'s Necklace', url: 'https://codeforces.com/problemset/problem/1361/C', rating: 2500, note: 'try the beauty k from 20 down; Eulerian cycle on the low k bits' },
+		{ judge: 'Codeforces', name: '527E - Data Center Drama', url: 'https://codeforces.com/problemset/problem/527/E', rating: 2600, note: 'fix parities, then orient alternately along an Eulerian cycle' },
+	]}
+/>
+
+For *Weird journey*:
+
+<Hint n={1}>
+Doubling every road except two turns the question into "does the multigraph with two roads used once have an Eulerian trail?". Doubled roads keep degrees even.
+</Hint>
+
+<Hint n={2}>
+Count pairs of roads that share an endpoint, plus pairs involving self-loops; first check that all roads lie in one component.
+</Hint>
+
+For *One-Way Reform*:
+
+<Hint n={1}>
+A vertex of odd degree can never be balanced; aim to balance every even vertex.
+</Hint>
+
+<Hint n={2}>
+Join every odd vertex to a new vertex `0`, take an Eulerian cycle of each component, orient edges along it, and ignore the edges to `0`.
+</Hint>
+
+For *Tanya and Password*:
+
+<Hint n={1}>
+Each 3-letter piece `abc` is an edge from `ab` to `bc`; the password is an Eulerian trail of `n` edges.
+</Hint>
+
+<Hint n={2}>
+Check the directed balances, start at the vertex with `out = in + 1` (or any vertex with an edge), and verify the trail has `n + 1` vertices.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Eulerian path and cycle: contest checklist">
+
+**Key takeaways:**
+
+- Cycle ⇔ all degrees even (directed: `in = out`) + edges connected. Trail ⇔ 0 or 2 odd (directed: one `+1`, one `−1`).
+- Hierholzer: take an unused edge and push, or pop into the answer; reverse at the end.
+- Check `path.size() == m + 1`: that is the connectivity test.
+
+**Recognition cues:** "every road / street / teleporter / domino exactly once", "without lifting the pen", "a string with every `k`-word", "fewest strokes".
+
+**Core to know by heart:**
+
+```cpp
+vector<int> ptr(n + 1, 0), st = {s}, path;
+vector<char> used(m, 0);
+while (!st.empty()) {
+    int v = st.back();
+    while (ptr[v] < (int)adj[v].size() && used[adj[v][ptr[v]].second]) ++ptr[v];
+    if (ptr[v] == (int)adj[v].size()) { path.push_back(v); st.pop_back(); }
+    else { auto [to, id] = adj[v][ptr[v]++]; used[id] = 1; st.push_back(to); }
+}
+// path.size() == m + 1 ? reverse(path) : impossible
+```
+
+**Before submitting:**
+
+- the `m + 1` check ([mistake 1](#common-mistakes)); edge ids for undirected edges ([mistake 2](#common-mistakes));
+- the start the statement requires; an odd vertex for a trail ([mistakes 3, 5](#common-mistakes));
+- reverse the answer ([mistake 4](#common-mistakes)); iterative stack ([mistake 6](#common-mistakes));
+- vertices `1..n`, arrays of size `n + 1`; fast output for `m + 1` numbers.
+
+**Limits ↔ complexity:** $m$ up to $10^6$ and more → `O(n + m)` Hierholzer; backtracking only for $m \le 10$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Königsberg's bridges; students try to draw a figure without lifting the pen and guess the rule.
+2. (10 min) The parity argument (enter one edge, leave by another); the handshaking lemma; directed balances.
+3. (15 min) Hierholzer on the worked example on the board: the first loop closes at `1` too early; students find where the detour starts.
+4. (5 min) The counterexample: two triangles. Why the `m + 1` check is the connectivity test.
+5. (10 min) Students code Mail Delivery from the template and test edge cases 3 and 4 of the kit.
+
+**Homework:** Teleporters Path, De Bruijn Sequence.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The correctness proof (stuck only at home, splicing).
+7. (10 min) Fewest strokes with a virtual vertex; DRAW.
+8. (10 min) Modelling: dominoes and overlap graphs (Tanya and Password).
+9. (10 min) Inject mistake 1 or 3 into the solution and run the kit live.
+
+**Homework:** Weird journey, One-Way Reform, PCYCLE; strong students try Data Center Drama.
+
+**Board example:** the three triangles of the worked example, projected with the player; students predict each pop.
+
+**Questions to ask:** "Why can the first walk only get stuck at the start?" (Parity.) "Why does the answer come out reversed?" (A vertex is final only when everything after it is explored.) "Every vertex visits once or every edge once: which is easy?"
+
+**Typical mistakes:** Common Mistakes 1–3 (mistake 3 as "start at the first vertex with an edge" copied from a template), mistake 4 in the directed variant, and the de Bruijn pitfall of checking balances on unused letters.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Finding the Eulerian path in O(M)](https://cp-algorithms.com/graph/euler_path.html): conditions, the stack algorithm, the domino example.
+- [VNOI Wiki: Đường đi - Chu trình Euler](https://wiki.vnoi.info/algo/graph-theory/euler-cycle) (in Vietnamese): the four theorems with proofs, Hierholzer, Teleporters Path, PCYCLE, Ouroboros Snake, DRAW.
+- [OI Wiki: Euler graph](https://en.oi-wiki.org/graph/euler/): Fleury and Hierholzer, BEST theorem.
+- [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf) (Laaksonen), Chapter 19 "Paths and circuits".
+- C. Hierholzer, C. Wiener, *Über die Möglichkeit, einen Linienzug ohne Wiederholung und ohne Unterbrechung zu umfahren* (Mathematische Annalen, 1873); L. Euler, *Solutio problematis ad geometriam situs pertinentis* (1736).
+- CSES [Mail Delivery](https://cses.fi/problemset/task/1691), [Teleporters Path](https://cses.fi/problemset/task/1693).
+
+**Repo anchors:**
+
+- Template: [eulerian-path-cycle.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/eulerian-path-cycle.cpp)
+- [Mail Delivery note](../../../practice/ladders/graphs/eulerian-path-cycle/maildelivery/), [Teleporters Path note](../../../practice/ladders/graphs/eulerian-path-cycle/teleporterspath/), [Eulerian Path / Cycle ladder](../../../practice/ladders/graphs/eulerian-path-cycle/)
+- [Eulerian hot sheet](../../../notebook/eulerian-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [De Bruijn Sequence](../de-bruijn-sequence/) (the main modelling application), then [Flow](../flow/) for mixed-graph orientation and the Chinese postman.

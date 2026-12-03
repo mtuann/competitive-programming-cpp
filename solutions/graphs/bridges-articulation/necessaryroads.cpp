@@ -2,8 +2,9 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2076
 // Topic: bridges, low-link, DFS tree
-// Idea: run one DFS on the undirected graph, compute tin/low, and every tree
-// edge (v, to) with low[to] > tin[v] is a necessary road.
+// Idea: one iterative DFS from city 1 computes tin and low; a tree edge p - v is a necessary road
+// exactly when low[v] > tin[p]. Cities are 1..n, read directly. Bridges are printed as "a b" with
+// a < b, sorted (any order is accepted; sorting makes the output easy to compare).
 
 #include <algorithm>
 #include <iostream>
@@ -12,105 +13,48 @@
 
 using namespace std;
 
-struct LowlinkUndirected {
-    struct AdjEdge {
-        int to, id;
-    };
-
-    int n;
-    vector<pair<int, int>> edges;
-    vector<vector<AdjEdge>> g;
-    vector<int> tin, low, parent, parent_edge, iter;
-    vector<pair<int, int>> bridges;
-
-    explicit LowlinkUndirected(int n)
-        : n(n),
-          g(n),
-          tin(n, -1),
-          low(n, -1),
-          parent(n, -1),
-          parent_edge(n, -1),
-          iter(n, 0) {}
-
-    void add_edge(int u, int v) {
-        int id = (int)edges.size();
-        edges.push_back({u, v});
-        g[u].push_back({v, id});
-        g[v].push_back({u, id});
-    }
-
-    void build() {
-        fill(tin.begin(), tin.end(), -1);
-        fill(low.begin(), low.end(), -1);
-        fill(parent.begin(), parent.end(), -1);
-        fill(parent_edge.begin(), parent_edge.end(), -1);
-        fill(iter.begin(), iter.end(), 0);
-        bridges.clear();
-
-        int timer = 0;
-        vector<int> st;
-        st.reserve(n);
-
-        for (int start = 0; start < n; ++start) {
-            if (tin[start] != -1) {
-                continue;
-            }
-            st.push_back(start);
-            while (!st.empty()) {
-                int v = st.back();
-                if (tin[v] == -1) {
-                    tin[v] = low[v] = timer++;
-                }
-
-                if (iter[v] < (int)g[v].size()) {
-                    auto [to, id] = g[v][iter[v]++];
-                    if (id == parent_edge[v]) {
-                        continue;
-                    }
-                    if (tin[to] == -1) {
-                        parent[to] = v;
-                        parent_edge[to] = id;
-                        st.push_back(to);
-                    } else if (tin[to] < tin[v]) {
-                        low[v] = min(low[v], tin[to]);
-                    }
-                    continue;
-                }
-
-                st.pop_back();
-                int p = parent[v];
-                if (p != -1) {
-                    low[p] = min(low[p], low[v]);
-                    if (low[v] > tin[p]) {
-                        bridges.push_back(edges[parent_edge[v]]);
-                    }
-                }
-            }
-        }
-    }
-};
-
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
     int n, m;
     cin >> n >> m;
-
-    LowlinkUndirected low(n);
-    for (int i = 0; i < m; ++i) {
+    vector<vector<pair<int, int>>> adj(n + 1);  // {neighbour, road id}
+    for (int id = 0; id < m; ++id) {
         int a, b;
         cin >> a >> b;
-        --a;
-        --b;
-        low.add_edge(a, b);
+        adj[a].push_back({b, id});
+        adj[b].push_back({a, id});
     }
 
-    low.build();
-
-    cout << low.bridges.size() << '\n';
-    for (auto [u, v] : low.bridges) {
-        cout << u + 1 << ' ' << v + 1 << '\n';
+    vector<int> tin(n + 1, -1), low(n + 1), parent_edge(n + 1, -1), it(n + 1, 0), st;
+    vector<pair<int, int>> bridges;
+    int timer = 0;
+    tin[1] = low[1] = timer++;  // the graph is connected: one DFS from city 1 reaches everything
+    st.push_back(1);
+    while (!st.empty()) {
+        int v = st.back();
+        if (it[v] < (int)adj[v].size()) {
+            auto [to, id] = adj[v][it[v]++];
+            if (id == parent_edge[v]) continue;
+            if (tin[to] == -1) {
+                parent_edge[to] = id;
+                tin[to] = low[to] = timer++;
+                st.push_back(to);
+            } else {
+                low[v] = min(low[v], tin[to]);
+            }
+            continue;
+        }
+        st.pop_back();
+        if (st.empty()) continue;
+        int p = st.back();
+        low[p] = min(low[p], low[v]);
+        if (low[v] > tin[p]) bridges.push_back({min(p, v), max(p, v)});
     }
+
+    sort(bridges.begin(), bridges.end());
+    cout << bridges.size() << '\n';
+    for (auto [a, b] : bridges) cout << a << ' ' << b << '\n';
     return 0;
 }

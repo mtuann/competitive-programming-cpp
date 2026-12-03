@@ -40,9 +40,13 @@ const text = {
 	vi: { lower: 'bao dưới (ngăn xếp)', upper: 'bao trên (ngăn xếp)', cur: 'điểm p đang thêm', stack: 'trong ngăn xếp', popped: 'bị loại (không rẽ trái)', hull: 'bao lồi' },
 } satisfies Record<Lang, Record<string, string>>;
 
-export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE): Generator<Step<GeoFrame>> {
+/**
+ * `keepCollinear` (default false = the corner-only template): pop only on a clockwise turn (cross < 0), as
+ * `convex_hull_boundary` does, so collinear boundary points stay; an all-collinear input returns every point.
+ */
+export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE, keepCollinear = false): Generator<Step<GeoFrame>> {
 	const t = text[lang];
-	const L = { sort: lineOf(code, 'sort(pts.begin()'), lowerWhile: lineOf(code, 'while (lower.size() >= 2'), lowerPop: lineOf(code, 'lower.pop_back();'), lowerPush: lineOf(code, 'lower.push_back(p)'), upperWhile: lineOf(code, 'while (upper.size() >= 2'), upperPop: lineOf(code, 'upper.pop_back();'), upperPush: lineOf(code, 'upper.push_back(p)'), join: lineOf(code, 'lower.insert('), ret: lineOf(code, 'return lower;') };
+	const L = { sort: lineOf(code, 'sort(pts.begin()'), lowerWhile: lineOf(code, 'while (lower.size() >= 2'), lowerPop: lineOf(code, 'lower.pop_back();'), lowerPush: lineOf(code, 'lower.push_back(p)'), upperWhile: lineOf(code, 'while (upper.size() >= 2'), upperPop: lineOf(code, 'upper.pop_back();'), upperPush: lineOf(code, 'upper.push_back(p)'), join: lineOf(code, 'lower.insert('), ret: lineOf(code, 'return lower;'), line: keepCollinear ? lineOf(code, 'if (line) return pts;') : 0 };
 	const pts = uniq(input);
 	const n = pts.length;
 	const name = (i: number) => `${i}`;
@@ -107,8 +111,12 @@ export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE): Generato
 
 	yield { state: frame({ phase: 'input' }), line: 1, msg: 'input', vars: { n: input.length } };
 	yield { state: frame({ phase: 'lower' }), line: L.sort, msg: n < input.length ? 'sorted.dup' : 'sorted', vars: { n }, args: { removed: input.length - n, last: n - 1 } };
-	if (n <= 1) {
+	if (n <= (keepCollinear ? 2 : 1)) {
 		yield { state: frame({ phase: 'done', hull: pts.map((_, i) => i) }), line: L.ret, msg: 'done.small', vars: { n } };
+		return;
+	}
+	if (keepCollinear && pts.every((p) => orient(pts[0], pts[1], p) === 0)) {
+		yield { state: frame({ phase: 'done', hull: pts.map((_, i) => i) }), line: L.line, msg: 'done.line', vars: { n } };
 		return;
 	}
 	for (const [pass, st] of [
@@ -120,7 +128,7 @@ export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE): Generato
 			while (st.length >= 2) {
 				const [a, b] = [st[st.length - 2], st[st.length - 1]];
 				const cr = orient(pts[a], pts[b], pts[i]);
-				if (cr > 0) break;
+				if (cr > 0 || (keepCollinear && cr === 0)) break;
 				st.pop();
 				yield {
 					state: frame({ phase: pass, cur: i, tri: [a, b, i], popped: b, cross: cr }),
@@ -137,7 +145,7 @@ export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE): Generato
 			yield {
 				state: frame({ phase: pass, cur: i, tri: prev ? [prev[0], prev[1], i] : undefined, cross: cr }),
 				line: pass === 'lower' ? L.lowerPush : L.upperPush,
-				msg: prev ? 'push.left' : 'push',
+				msg: !prev ? 'push' : cr === 0 ? 'push.straight' : 'push.left',
 				vars: { p: name(i), ...(cr !== undefined ? { cross: cr } : {}), [`${pass}.size()`]: st.length },
 				args: { a: prev ? name(prev[0]) : '', b: prev ? name(prev[1]) : '', pc: fmtPt(pts[i]), pass: pass },
 			};
@@ -158,6 +166,8 @@ export const hullMessages: Messages = {
 		'pop.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} are collinear; {b} is not a corner. Pop {b}.',
 		done: 'Drop the last point of each chain (it starts the other) and join: hull {order}, counter-clockwise. O(n log n) for the sort, O(n) for the passes.',
 		'done.small': 'Only {n} distinct point(s): the hull is the input itself.',
+		'push.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} are collinear. This variant keeps boundary points, so {b} stays. Push {p}.',
+		'done.line': 'All {n} points are collinear: both passes would keep every point twice, so the variant returns the sorted points once.',
 	},
 	vi: {
 		input: '{n} điểm. Thuật toán Andrew dựng bao dưới từ trái sang phải, rồi bao trên từ phải sang trái.',
@@ -169,6 +179,8 @@ export const hullMessages: Messages = {
 		'pop.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} thẳng hàng; {b} không phải đỉnh góc. Lấy {b} ra.',
 		done: 'Bỏ điểm cuối của mỗi dây (nó là điểm đầu của dây kia) rồi nối lại: bao lồi {order}, ngược chiều kim đồng hồ. Sắp xếp O(n log n), hai lượt duyệt O(n).',
 		'done.small': 'Chỉ có {n} điểm phân biệt: bao lồi chính là dữ liệu vào.',
+		'push.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} thẳng hàng. Biến thể này giữ các điểm trên biên, nên {b} ở lại. Đẩy {p} vào.',
+		'done.line': 'Cả {n} điểm thẳng hàng: hai lượt duyệt sẽ giữ mỗi điểm hai lần, nên biến thể trả về các điểm đã sắp, mỗi điểm một lần.',
 	},
 };
 

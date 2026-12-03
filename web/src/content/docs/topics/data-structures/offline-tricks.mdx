@@ -1,627 +1,675 @@
 ---
 title: "Offline Tricks"
-description: "Offline tricks: when all queries are known in advance, reorder the work (sort and sweep, process in reverse, parallel binary search) so the state only moves in one easy direction."
+description: "Offline tricks: when every query is known before any answer is printed, reorder the work (sort the queries by a key and sweep, process time in reverse, batch binary searches, reorder ranges) so the state only moves in one easy direction, then put the answers back in input order."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
 prerequisites:
   - topics/foundations/patterns/sorting
   - topics/data-structures/fenwick-tree
+related:
+  - topics/data-structures/dsu
+  - topics/data-structures/segment-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/mos-algorithm
+  - topics/data-structures/dsu-rollback
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/sqrt-decomposition
+  - topics/foundations/patterns/binary-search
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/graphs/graph-modeling
+templates:
+  - templates/data-structures/offline-query-skeleton.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the technique standard (2026-12-02). Corrections: the old page stated the sorted-sweep invariant without proof; Why It Works now proves the generic sweep (induction over the sorted queries, one pass of the pointer) and the distinct-values invariant (each distinct value of a[l..r] has exactly one 1 in [l, r]); the old solution used unordered_map for last occurrences, now coordinate compression with a sorted vector (deterministic, 8 bytes per value instead of about 46 for unordered_map and 48 for map, all measured or derived from g++ 16 / libstdc++ node sizes and bucket counts); the old template was a toy main with hard-coded data, now offline_sweep(events, queries, apply, answer) with the tie rule stated and a stress test for <= and <. Index convention pass 2026-12-02: a[1..n], Fenwick 1-based, queries [l, r] inclusive and 1-based as read, query ids 0..q-1 in input order; stated in the template's Assumes, the Template line and Notation. Lost-nothing: intro (online vs reordered thinking, the list of reductions) -> intro, At A Glance and Key idea; At A Glance (use when, worldview, tools, payoff, main trap) -> At A Glance; problem model (events, queries, key, original index, r and x keys, monotone state) -> Notation; brute force in input order and the three shifts (reordering is the algorithm, a monotone key, one family of shapes) -> From Brute Force; invariants 1-6 -> Why It Works (legality, sweep invariant, restoring order, equal keys) and Variants (Mo locality, parallel binary search batching); variant chooser (right endpoint, threshold DSU/BIT, Mo, PBS, offline deletion) -> Do not use when, Variants and Variant Chooser; worked examples 1-5 -> motivating problem (distinct values), threshold connectivity variant, equal-key policy (Common Mistakes 3 and the threshold variant), Mo variant, parallel binary search variant; pseudocode (generic sweep, PBS, Mo with its add/remove contract, offline deletion with rollback) -> the template and the Variants; implementation notes 1-6 -> Common Mistakes 1-3, the compression variant, the Mo and rollback pitfalls; practice archetypes and smells -> At A Glance and the recognition exercise; references (Eppstein, CF Step, CP-Algorithms, USACO Guide, OI Wiki, AlgoWiki) and practice (CSES, Library Checker, CF 86D) -> References and the ladder; repo anchors -> References; related topics -> related front matter and Connections. Figure plan: overview yes (the sweep at i = 5 answering [2, 5]), step figures 6 (viz/offline-tricks/figures.ts picks steps of the visualizer; numbers asserted in figures.test.ts), visualizer yes (SweepViz on the array-pointers engine, running the solution's sweep loop), counterexample in numbers (first occurrences instead of last). Kits: distinctvaluesqueries (brute: sort each range, 7 edge cases, 3 max shapes, CSES sample from memory); template stress test offline-query-skeleton.test.cpp. Injected bugs: ans[p] instead of ans[id] -> edge case 3; the old mark not removed -> edge case 2; sum(l) instead of sum(l - 1) -> edge case 1. VNOJ: KQUERY (offline by threshold, the VNOI Wiki segment tree article) and DQUERY (same as the motivating problem), statement checked 2026-12-02. Open questions: CSES 1734 sample and limits written from memory; history (Eppstein TR 91-54 1991, Mo Tao, POI XVIII Meteors, Chen Danqi): citations checked 2026-12-02 (eScholarship, OI Wiki, contest blogs; Mo 'around 2009' dropped, no source gives a year; CDQ '2008' reworded: 2008 is her IOI year, not the paper's); should parallel binary search get its own page (it has none in the repo)?"
 ---
 
-Offline techniques are the modeling move where you stop asking:
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import SweepViz from '~/components/viz/offline-tricks/SweepViz.svelte';
+import { sweepDemo } from '~/components/viz/offline-tricks/sweep';
+import { workedSteps } from '~/components/viz/offline-tricks/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- "how do I maintain this online after every query?"
+export const W = workedSteps();
 
-and start asking:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- "if all queries are known first, can I reorder the work so the state only moves in one easy direction?"
-
-That shift is often enough to turn a problem that looks like:
-
-- dynamic range queries
-- dynamic connectivity
-- repeated threshold decisions
-
-into one of:
-
-- a sorted sweep
-- a Fenwick pass
-- a DSU sweep by threshold
-- a batched decision framework such as parallel binary search
-- or a local add/remove order such as Mo's algorithm
-
-This topic is not one algorithm. It is a family of reductions whose common benefit is:
-
-- replace hard online maintenance with easier batched structure changes
+A problem is **offline** when every query is known before any answer has to be printed. Then the queries may be answered in any order we like,
+as long as each answer goes back to its place. Sorting the queries by one key (a right end, a threshold, a time) often makes the maintained state
+only **grow**: a Fenwick tree that only gains marks, a DSU that only merges. Hard online structures become a sort, one sweep, and an array of answers.
 
 ## At A Glance
 
-- **Use when:** all queries are known before any answer must be produced, and reordering them makes the maintained state simpler
-- **Core worldview:** reorder the work, not the output; the answers still go back to original query order
-- **Main tools:** sorting by endpoint or threshold, event sweeps, DSU, Fenwick tree, add/remove range maintenance, batched monotone decisions
-- **Typical payoff:** simpler invariants and lighter data structures than the fully online version
-- **Main trap:** reordering queries whose answers depend on previous answers, or getting equal-key event ordering wrong
+- **Use when:** all queries are given in the input, no query depends on the answer to an earlier one, and the online version needs a heavy structure (deletions, a structure per version, a persistent tree). Cues: "`q` queries `[l, r]` on a static array" with a statistic that is hard to merge (distinct values, values occurring exactly once), "count the elements `≤ x` (or `> k`) in `[l, r]`", "are `u` and `v` connected using edges of weight `≤ x`", "remove edges / elements one by one and report after each removal", "for each query, the first time when …". Limits like $n, q \le 2 \cdot 10^5$ with values up to $10^9$.
+- **Do not use when:**
+  - the queries are **encoded with the previous answer** ("decode `l = l' xor last`"), interactive, or the statement forces an answer before the next query is read: the problem is online; use a [persistent segment tree](../persistent-data-structures/), or an online structure;
+  - the statistic is a plain sum, minimum or count that a [prefix sum](../../foundations/patterns/prefix-sums/), [Fenwick](../fenwick-tree/) or [segment tree](../segment-tree/) answers directly in input order: reordering adds nothing;
+  - no single key makes the state only grow, but moving a range by one element is cheap: [Mo's algorithm](../mos-algorithm/) (another offline order);
+  - updates and deletions alternate and every edge lives on time intervals: offline still, but with [DSU rollback over a segment tree on time](../dsu-rollback/);
+  - you need the `k`-th or rank in a set that changes online and memory is not tight: an [order statistics tree](../pbds-order-statistics/) answers in input order.
+- **Key idea:** choose a key so that "the events that matter for a query" are exactly "the events with key `≤` the query's key". Sort events and queries by that key, apply events with one pointer that only moves forward, answer each query when the pointer reaches it, and store the answer at the query's **original index**.
+- **Complexity:** `O(E log E + Q log Q)` time for the sorts plus `E` updates and `Q` queries of the maintained structure (Distinct Values Queries: `O((n + q) log n)` time), `O(n + q)` memory for the sorted copies, the ids and the answers (6.4 MB at $n = q = 2 \cdot 10^5$, [numbers](#how-far-it-scales)).
+- **Template:** [offline-query-skeleton.cpp](#the-template): `offline_sweep(events, queries, apply, answer)` with the tie rule "key `≤ K`". **Convention:** `a[1..n]`, Fenwick tree 1-based, queries `[l, r]` inclusive and 1-based as read; query ids `0..q-1` in input order, answers printed in that order.
+- **Main trap:** printing answers in sorted order, the wrong tie rule at equal keys (`≤` versus `<`), and reordering a problem whose queries depend on earlier answers ([Common Mistakes](#common-mistakes) 1, 3, 4).
+- **After this page you can:**
+  1. recognise when a query problem may be answered offline, and pick the sweep key;
+  2. solve Distinct Values Queries with a right-end sweep and a Fenwick tree, and prove its invariant;
+  3. write and stress-test the generic sorted sweep with the right tie rule;
+  4. (Going Deeper) use threshold sweeps with a Fenwick tree or a DSU, reverse time, compress coordinates with the least memory, and know when to switch to Mo's algorithm, parallel binary search or offline deletion.
 
-## Problem Model And Notation
+## Before You Start
 
-Think of the input as containing:
+- **Sorting with a comparator** ([Sorting](../../foundations/patterns/sorting/)): sort a `vector` of structs by one field; `stable_sort` keeps equal keys in input order; sort a vector of indices instead of the structs.
+- **Fenwick tree** ([Fenwick Tree](../fenwick-tree/)): 1-based, `add(i, x)` and `sum(r)` in `O(log n)`, range sum `sum(r) − sum(l−1)`. The Fenwick page's template calls these
+  `sum_prefix(r)` and `sum_range(l, r)`; the code on this page (template and solution) uses the short names `sum(r)` and `range_sum(l, r)`.
+- **Coordinate compression:** sort the distinct values, then `lower_bound` gives each value its rank; equal values get equal ranks.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): a range answer is a difference of two prefixes.
 
-- a set of **events** that make information available
-- a set of **queries** that ask for the answer after some subset of those events should have taken effect
+**Can you start?** If one of these is hard, read the linked page first.
 
-Each query has:
+1. Queries come as `(5, 2)`, `(1, 7)`, `(3, 4)` (pairs `l, r`, ids 0, 1, 2). In which id order are they answered when sorted by `r`?
+2. A Fenwick tree over `[1, 8]` holds `1` at positions 3, 4, 5. What are `sum(5) − sum(1)` and `sum(3) − sum(2)`?
+3. Compress `[1000000000, 7, 7, 42]` to ranks starting at 0.
 
-- a **key** that determines when it becomes answerable in the reordered pass
-- an **original index** so the final output can be restored
+<Hint title="Answers">
+1. The `r` values are 2, 7, 4: ids `0, 2, 1` ([Sorting](../../foundations/patterns/sorting/)).
+2. `3` (positions 3, 4, 5 are in `[2, 5]`) and `1` (position 3) ([Fenwick Tree](../fenwick-tree/)).
+3. Sorted distinct values `7, 42, 10^9`: the ranks are `[2, 0, 0, 1]`.
+</Hint>
 
-For a right-endpoint sweep, the key is often:
+**Key terms**
+
+- **offline:** all queries are read before any answer is printed, so they may be answered in another order; **online:** each answer is needed before the next query is read.
+- **event:** a piece of input that changes the maintained state (a position of the array, an edge, a value becoming active).
+- **sweep key:** the number that decides when an event or a query is processed (a right end `r`, a threshold `x`, a time `t`).
+- **sweep pointer:** the index of the next event to apply; it only moves forward.
+- **original index (id):** the position of a query in the input, used to put its answer back.
+- **tie rule:** whether events with key equal to a query's key are applied before the query (`≤`) or after it (`<`).
+- **coordinate compression:** replacing values by their ranks among the distinct values.
+
+## Motivating Problem: Distinct Values Queries
+
+> Given an array `a[1..n]` and `q` queries `(a, b)`, for each query print the number of distinct values among `a[a..b]`.
+> Limits: $1 \le n, q \le 2 \cdot 10^5$, $1 \le a_i \le 10^9$, $1 \le a \le b \le n$.
+
+This is CSES [Distinct Values Queries](https://cses.fi/problemset/task/1734) (the same task as SPOJ / VNOJ DQUERY with smaller limits there). Below the range is written `[l, r]`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 3`<br />`3 2 3 1 2`<br />`1 3`<br />`2 4`<br />`1 5` | `2`<br />`3`<br />`3` |
+
+By hand: `a[1..3] = 3 2 3` has the values `{2, 3}`; `a[2..4] = 2 3 1` has three; `a[1..5]` has `{1, 2, 3}`.
+
+## From Brute Force To The Idea
+
+### Notation
+
+`a[1..n]` is the array, query `j` (`0 ≤ j < q`, in input order) asks about `[l_j, r_j]`, both 1-based and inclusive. `ans[j]` is its answer, printed in the order `j = 0, 1, …`.
+In general an offline solution has **events** (here: position `i` of the array, with key `i`) and **queries** (here: query `j`, with key `r_j`), and maintains a state that holds exactly the events with key `≤` the current key.
+
+### Brute Force
+
+For each query, scan `a[l..r]` and count the distinct values (a `set`, or sort the range). A query costs `O(r − l + 1)` or more; with $q = 2 \cdot 10^5$ queries of average length $n/2 = 10^5$, about $2 \cdot 10^{10}$ steps.
+Answering in input order online needs a heavier structure (a persistent segment tree over "previous occurrence").
+
+### The Idea: Sort The Queries By Their Right End
+
+A value counts in `[l, r]` once, however often it appears. Choose one representative position per value: **its last occurrence up to `r`**. That position is `≤ r`, and it is `≥ l` exactly when the value appears in `[l, r]`. So
 
 $$
-r.
+\text{distinct}(l, r) = \#\{\text{values } v : l \le \text{last}_r(v)\}.
 $$
 
-For a threshold sweep, the key is often:
+The positions $\text{last}_r(v)$ depend on `r`, but only in one direction as `r` grows: when the sweep reaches `i`, the value `a[i]` moves its last occurrence to `i`. So sweep `i = 1..n`, keep `mark[p] = 1` exactly at the current last occurrences (in a Fenwick tree: remove the old `1`, add the new one), and answer every query with `r = i` by the range sum of `mark` over `[l, r]`. The queries are sorted by `r` once; their ids put the answers back.
 
-$$
-x.
-$$
+<ArrayPointersFrame demo={sweepDemo} step={W.answerQ0} lang="en" />
 
-The whole offline idea is to build a pass where:
+What to notice: at `i = 5` the marks sit at positions 3, 4, 5, the last occurrences of `1, 3, 2` so far (green: inside the bracket of the query `[2, 5]`, which counts these three `1`s). The `2` at position 2 does not count: its value has a later occurrence at 5. The chips below are the queries in the order they are answered.
 
-- the maintained state changes monotonically with the key
-- each query is answered exactly when the sweep has incorporated everything that should affect it
+### How Far It Scales
 
-## From Brute Force To The Right Idea
+- **Time:** sorting the queries is $q \log_2 q$ comparisons; each position does at most two Fenwick updates and each query two prefix sums, every one $\lceil \log_2 n \rceil = 18$ steps at $n = 2 \cdot 10^5$: at most $(2n + 2q) \cdot 18 = 1.44 \cdot 10^7$ steps in total, plus the compression sort.
+- **Memory of the solution** at $n = q = 2 \cdot 10^5$: `a` 0.8 MB, the sorted distinct values 0.8 MB, the queries (`l, r, id`: 12 bytes each) 2.4 MB, the Fenwick tree 0.8 MB, `last` 0.8 MB, `ans` 0.8 MB: **6.4 MB** of 256 MB. No recursion.
+- **Finding "the last position of value `v`"** for $m = 2 \cdot 10^5$ distinct values (64-bit libstdc++ and glibc, node sizes and bucket counts measured with g++):
 
-### Brute Force: Answer In Input Order
+| Lookup | Bytes per value | Total |
+| --- | --- | --- |
+| compression (sorted `vector<int>` + `last[]`) | 8 | 1.6 MB |
+| `std::map<int, int>` (40-byte node, 48-byte chunk) | 48 | 9.6 MB |
+| `std::unordered_map<int, int>` (16-byte node in a 32-byte chunk, 351 061 buckets × 8 bytes) | about 46 | 9.2 MB |
+| the same with `reserve(4·10^5)` (410 857 buckets) | about 48 | 9.7 MB |
 
-The most literal reading of many query problems is:
+All fit easily here, but compression is six times smaller, deterministic (no hash collisions an adversary can provoke), and gives dense indices `0..m-1` for plain arrays. Measured on macOS (its allocator rounds to 16 bytes): `map` 48, `unordered_map` about 30 bytes per value.
 
-- read one query
-- update the data structure
-- answer immediately
-- move to the next query
+Brute force against the sweep, at `n = q` (about $10^8$ simple steps per second):
 
-That forces you to solve the fully online version of the problem.
+| `n = q` | Brute force `n·q/2` | 1 s? | Sweep `4·n·⌈log₂ n⌉` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | yes | 4·10⁴ | yes |
+| 10⁴ | 5·10⁷ | yes | 5.6·10⁵ | yes |
+| 10⁵ | 5·10⁹ | no | 6.8·10⁶ | yes |
+| 2·10⁵ | 2·10¹⁰ | no | 1.44·10⁷ | yes |
 
-Sometimes that is necessary.
+## Worked Example, Step By Step
 
-But if:
+`a = [1, 2, 1, 3, 2, 2, 4, 1]` (positions `1..8`) and the queries `q0 = [2, 5]`, `q1 = [1, 3]`, `q2 = [4, 8]`, `q3 = [3, 6]`. Sorted by `r` they are answered in the order `q1` (r = 3), `q0` (5), `q3` (6), `q2` (8).
 
-- all queries are known in advance
-- answers do not affect future queries
-- only the final output order matters
+<ArrayPointersFrame demo={sweepDemo} step={W.remove3} lang="en" />
 
-then insisting on input order is usually self-inflicted difficulty.
+What to notice: at `i = 3` the value `1` was last seen at position 1; that `1` is removed (red) before position 3 gets its mark, so the value `1` keeps exactly one mark.
 
-### The First Shift: Reordering Is Part Of The Algorithm
+<ArrayPointersFrame demo={sweepDemo} step={W.answerQ1} lang="en" />
 
-Offline problems are not "almost online."
+What to notice: `q1 = [1, 3]` ends here; the marks inside it are at 2 and 3 (values `2` and `1`): the answer is `2`. It is stored as `ans[1]`, the input position of the query.
 
-They are problems where the legal algorithm is allowed to:
+<ArrayPointersFrame demo={sweepDemo} step={W.remove6} lang="en" />
 
-- sort queries
-- batch them
-- interleave them with events in a better order
+What to notice: at `i = 6` the value `2` moves again, from 5 to 6. Marks only move right, so a query answered earlier (`q0 = [2, 5]` at `i = 5`) is not affected: it already has its answer.
 
-and only later restore the original order of answers.
+<ArrayPointersFrame demo={sweepDemo} step={W.answerQ3} lang="en" />
 
-This is not bookkeeping around the algorithm. It is the algorithm.
+What to notice: `q3 = [3, 6]` counts the marks at 3, 4, 6 (values `1, 3, 2`): `3`. Position 5 holds a `2` too, but its mark was moved to 6.
 
-### The Second Shift: Look For A Monotone Sweep Key
+<ArrayPointersFrame demo={sweepDemo} step={W.answerQ2} lang="en" />
 
-Most successful offline reductions come from identifying one key that only moves forward:
+What to notice: at `i = 8`, `q2 = [4, 8]` counts four marks (`3, 2, 4, 1` at positions 4, 6, 7, 8): `4`. The value `1` appears at 3 and 8, but only the last mark counts.
 
-- right endpoint
-- left endpoint
-- threshold value
-- time segment in divide-and-conquer over queries
+<ArrayPointersFrame demo={sweepDemo} step={W.done} lang="en" />
 
-Once the key is monotone, the maintained state often becomes simple:
+What to notice: the sweep took one pass over the array (18 steps in the visualizer); the answers in input order are `3 2 4 3`, although they were computed in the order `q1, q0, q3, q2`.
 
-- a Fenwick tree of currently active contributions
-- a DSU containing all edges with weight at most the current threshold
-- a current range `[L, R]` that only moves locally between neighboring queries
+## Guided Exercise
 
-### The Third Shift: One Family, Several Shapes
+The visualizer runs the solution's sweep loop (the values are shown uncompressed: compression does not change which positions hold equal values). It opens on the worked example. Type an array (up to 12 values) and queries as `l-r`.
 
-There are several common offline shapes:
+1. Step through the example. Before each "answer" step, predict which marks lie inside the bracket and the answer.
+2. Type `a = 5 5 5 5`, queries `1-4 2-3 4-4`. Predict every mark move and the three answers.
+3. Type `a = 1 2 3 1 2 3`, queries `1-3 4-6 2-5`. In which order are they answered, and what is printed?
+4. Change the example's queries to `2-5 2-5`. Do both copies get the same answer, and where is each one stored?
 
-- **sorted sweep:** sort queries by a key and process events once
-- **endpoint sweep:** answer range queries when the sweep reaches `r`
-- **threshold sweep:** activate edges/items as a threshold grows
-- **local reordering:** Mo's algorithm minimizes total pointer movement between range queries
-- **batched monotone decisions:** parallel binary search asks many "first time true" questions together
-- **time segmentation:** offline deletion / rollback DSU turns add-delete-query timelines into interval assignments
+<SweepViz client:visible lang="en" />
 
-The unifying skill is recognizing that the online order is not sacred.
+<Hint title="Check 2">
+Each new `5` moves the only mark: it is at 1, then 2, 3, 4. Answers in input order: `1 1 1` (`[2, 3]` is answered at `i = 3` with the mark at 3; `[1, 4]` and `[4, 4]` at `i = 4`).
+</Hint>
 
-## Core Invariants And Why They Work
+<Hint title="Check 3">
+By `r`: `1-3` (r = 3), then `2-5` (r = 5), then `4-6` (r = 6). Printed in input order: `3 3 3` (`[1, 3] = {1, 2, 3}`, `[4, 6] = {1, 2, 3}`, `[2, 5] = {2, 3, 1}`).
+</Hint>
 
-### 1. Reordering Is Legal Only If Query Semantics Are Order-Independent
+<Hint title="Check 4">
+Yes, `3` twice. They have ids 0 and 1, both answered at `i = 5`, and each answer goes to `ans[id]`; equal keys are fine because a query does not change the state.
+</Hint>
 
-You may reorder computation only when each answer depends on:
+## Why It Works
 
-- the underlying input
-- and the query itself
+### Reordering Is Legal
 
-not on previously printed answers or interactive feedback.
+Each answer is a function of the input and of the query only (not of other answers, not of when it is printed). Computing these functions in another order gives the same values; storing them in `ans[id]` and printing `ans[0..q-1]` reproduces the output of the online order. If a query depends on an earlier answer (an encoded query) or on the judge's reaction (interactive), the function is not known until that answer exists, and reordering is impossible.
 
-If the statement is interactive, adaptive, or explicitly depends on earlier outputs, offline processing is not legal.
+### The Sweep Invariant
 
-### 2. Sorted Sweep Invariant
+> After the pointer has applied the events with key `≤ K` (and no other), the state equals the state built from exactly those events.
 
-The basic offline invariant has this shape:
+The events are sorted by key and the queries by key, so when the loop reaches a query with key `K`, the pointer has applied every event with key `≤` the previous query key, and the `while` loop then applies the events with key in `(K_prev, K]`; it stops at the first event with key `> K`. By induction over the sorted queries, the invariant holds when each query is answered. The pointer never moves back, so each event is applied once: `E` updates in total, not `E` per query.
+
+### Distinct Values: Each Value Is Counted Once
+
+> After the sweep has processed position `i`, `mark[p] = 1` exactly when `p ≤ i` and `a[p]` does not occur in `a[p+1..i]` (p is the last occurrence of its value so far).
+
+Processing `i` removes the mark of the previous occurrence of `a[i]` (which now has a later occurrence) and sets `mark[i] = 1`; no other position changes status. Now take a query `[l, r]` answered at `i = r`. Every value `v` in `a[l..r]` has its last occurrence in `[1, r]` at some `p ≥ l` (at least its occurrence inside the range is `≥ l`), so it has exactly one mark in `[l, r]`. A value that does not occur in `a[l..r]` has its last occurrence `< l` or none, so no mark in `[l, r]`. The sum of marks over `[l, r]` is therefore the number of distinct values.
+
+### Counterexample: Mark The First Occurrence
+
+Keep a mark at the **first** occurrence of every value instead (no moving). On `a = [1, 2, 1]` and the query `[2, 3]`, the marks are at 1 and 2, so the sum over `[2, 3]` is `1`, but `a[2..3] = 2 1` has 2 distinct values: the first `1` lies outside the range while a later `1` is inside. With last occurrences (marks at 2 and 3 after `i = 3`) the sum is `2`. The representative must be on the side the sweep is moving towards: last occurrence for a right-end sweep (first occurrence works for a sweep of `l` from right to left).
+
+## Implementation
+
+The sweep in pseudocode:
 
 ```text
-After processing all events with key <= K,
-the data structure represents exactly the contribution of those events.
+attach id j to every query; sort queries by key (and events by key)
+p = 0
+for each query in sorted order:
+    while p < E and key(event[p]) <= key(query):   # tie rule: <= includes equal keys
+        apply(event[p]); p += 1
+    ans[query.id] = answer(query)
+print ans[0], ans[1], ..., ans[q-1]
 ```
 
-Then any query whose answer depends exactly on events with key at most `K` can be answered immediately.
+### The Template
 
-This is why endpoint sweeps and threshold sweeps work.
+The exact file from `templates/`, checked by `offline-query-skeleton.test.cpp` against counting each range directly (2000 random arrays, both tie rules `≤ K` and `< K`), plus an empty event list and an empty query list.
 
-### 3. Original Order Restoration Is Part Of Correctness
+<CodeFromFile path="templates/data-structures/offline-query-skeleton.cpp" mark="25-42" />
 
-Suppose query `q_i` is processed third after sorting, but appears seventeenth in the statement.
+- **Lines 27–30:** sort the events by key; sort the **indices** of the queries (`stable_sort`, so equal keys keep input order), leaving `queries` itself untouched.
+- **Lines 34–38:** the sweep pointer `p` applies every event with key `≤` the query's key. For a strict condition "`< K`", give the query the key `K − 1` (integers) or change `<=` to `<`.
+- **Line 39:** the answer goes to `result[id]`, the input position. The demo `main` counts `a[i] ≤ x` in `[l, r]` with a Fenwick tree (a threshold sweep): on `a = 5 1 4 2 3` it prints `3 1 2 0`.
 
-The correct algorithm does not print the third processed answer in third position. It stores:
+### Full Solution Of The Motivating Problem
 
-$$
-\text{ans}[i].
-$$
+The solution writes the same loop directly: the events are the positions `1..n` (key `i`), so the pointer is the `for` loop itself, and the queries are sorted by `r`.
 
-So every offline query needs one stable identifier:
+<CodeFromFile path="solutions/data-structures/offline-tricks/distinctvaluesqueries.cpp" mark="45-49,51-56,58-70" />
 
-- original query id
+- **Lines 45–49:** coordinate compression: `a[i]` becomes its rank among the distinct values, so `last` is a plain `vector` of size `m` ([memory](#how-far-it-scales)).
+- **Lines 51–56:** read the queries with their ids, sort by `r`.
+- **Lines 58–70:** the sweep: remove the old mark of `a[i]` (line 63), add the new one (64), answer every query with `r = i` (66–69) into `ans[id]`.
+- On the sample it prints `2 3 3`. Total `O((n + q) log n)` time, 6.4 MB.
 
-Without that, the algorithm is not merely inconvenient. It is wrong.
+## Common Mistakes
 
-### 4. Equal-Key Policy Matters
+Each comes with a tiny input in the CSES format that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
 
-When events and queries share the same key, the processing order at ties is often part of the invariant.
+**1. Printing the answers in sorted order.**
 
-Typical examples:
-
-- for threshold `<= x`, activate all events with key `<= x` before answering queries at `x`
-- for a strict `< x` condition, answer first, then activate key `x`
-
-Many offline bugs are not complexity mistakes. They are tie-policy mistakes.
-
-### 5. Mo's Algorithm Uses Locality Instead Of Monotone Activation
-
-Mo's algorithm is still offline, but the invariant is different.
-
-You do not maintain "all events up to key `K`."
-
-Instead you maintain:
-
-- the exact current answer for one active range `[L, R]`
-
-and reorder queries so the total movement of `L` and `R` is small.
-
-It belongs to the same family because:
-
-- all queries are known first
-- reordering them simplifies maintenance cost
-
-### 6. Parallel Binary Search Uses Batched Monotone Decisions
-
-Suppose each query asks:
-
-- what is the first step / threshold / time where a monotone predicate becomes true?
-
-Then instead of binary-searching each query independently, you can:
-
-- group many queries by current midpoint
-- process one batch pass
-- split queries left or right together
-
-The same offline principle appears again:
-
-- spend one structured pass on many queries at once
-
-## Variant Chooser
-
-### Use Right-Endpoint Sweep When
-
-- each query is about a static subarray `[l, r]`
-- the information needed for a query is complete once the sweep reaches `r`
-- updates can be expressed as point/range changes caused by seeing `a[r]`
-
-Canonical examples:
-
-- distinct values in subarrays
-- offline frequency/count questions with a "latest active occurrence" invariant
-
-This is the cleanest first offline pattern to learn.
-
-### Use Threshold Sweep With DSU Or BIT When
-
-- items become active when some threshold is reached
-- queries ask about the world under one threshold `x`
-- activation is monotone in sorted order
-
-Canonical examples:
-
-- connectivity using edges with weight `<= x`
-- counting values `<= x`
-- processing events by compressed coordinate
-
-The state usually becomes:
-
-- DSU for connectivity
-- Fenwick / segment tree for additive counts
-
-### Use Mo's Algorithm When
-
-- the online range structure is hard
-- but adding or removing one endpoint is cheap
-- and queries are all static over the same array
-
-Canonical smells:
-
-- the answer for `[L, R]` can be updated in `O(1)` or `O(log n)` after moving one boundary by one step
-- there is no monotone sweep that makes all updates one-directional
-
-Mo's algorithm is often the right fallback when:
-
-- endpoint sorting alone is not enough
-- but full dynamic maintenance is still too heavy
-
-### Use Parallel Binary Search When
-
-- each query asks for the smallest value where a monotone predicate becomes true
-- checking one midpoint for many queries can be batched efficiently
-
-Canonical smells:
-
-- "first time", "minimum answer", "smallest threshold"
-- decision version is easy
-- optimization version repeated per query would be too expensive
-
-### Use Offline Deletion / Rollback Structures When
-
-- updates and deletions both exist
-- but the whole timeline is known in advance
-- each update is active on an interval of time
-
-Then the right model is often:
-
-- assign each active interval to nodes of a segment tree over time
-- traverse the tree with rollback DSU or another rollback-friendly structure
-
-This is the "next layer" after the simpler sorted sweeps.
-
-## Worked Examples
-
-### Example 1: Distinct Values Queries
-
-This is the canonical right-endpoint sweep in the repo:
-
-- [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/)
-
-Take an array `a[1..n]`. For each value, keep only its **latest active occurrence** marked as `1`; older occurrences are marked as `0`.
-
-When the sweep reaches position `r`:
-
-- every value contributes exactly one active mark at its last occurrence in `[1, r]`
-
-So for a query `[l, r]`, the number of distinct values is exactly:
-
-$$
-\sum_{i=l}^{r} \text{active}[i].
-$$
-
-The invariant is:
-
-```text
-After processing position r,
-Fenwick stores one active 1 at the latest occurrence of each value seen so far.
+```cpp
+ans[p] = bit.sum(qs[p].r) - bit.sum(qs[p].l - 1);   // WRONG: p is the sorted position
 ```
 
-That is why answering a query at its right endpoint is correct.
+Test: `5 3` / `5 1 4 2 3` / `1 5` / `2 4` / `3 3`. Expected `5 3 1`; this prints `1 3 5` (the order of `r`). Fix: `ans[qs[p].id]`.
 
-### Example 2: Threshold Connectivity
+**2. Not removing the older occurrence.**
 
-Suppose each query asks:
-
-- are `u` and `v` connected using only edges with weight `<= x`?
-
-Sort:
-
-- edges by weight
-- queries by threshold `x`
-
-Sweep thresholds upward. Before answering a query at `x`, unite every edge whose weight is at most `x`.
-
-Invariant:
-
-```text
-DSU contains exactly the edges with weight <= current threshold.
+```cpp
+bit.add(i, +1); last[a[i]] = i;                    // WRONG: the old mark of a[i] stays
 ```
 
-Then the query answer is just:
+Test: `5 1` / `4 4 4 4 4` / `1 5`. Expected `1`; this prints `5`. Every value must keep exactly one mark.
 
-- `find(u) == find(v)`
+**3. The wrong tie rule.**
 
-This is far simpler than maintaining general dynamic connectivity online.
+For "count `a[i] ≤ x`" the events with value exactly `x` must be applied before the query; for "count `a[i] < x`" they must not.
 
-### Example 3: Why Equal-Key Policy Matters
+```cpp
+while (p < E && ev[p].key < q.key) apply(ev[p++]);   // WRONG for "<= x": equal values are missing
+```
 
-Suppose the question is:
+Test (template demo): `a = 5 1 4 2 3`, query `(x = 3, [1, 5])`. Expected `3` (values `1, 2, 3`); with `<` it prints `2`. Decide the rule from the inequality in the statement, then test a query whose key equals an event's key.
 
-- count elements with value `<= x`
+**4. Reordering an online problem.**
 
-If an event has key exactly `x`, then it must be activated **before** answering the query.
+Some statements hide the queries: "the real query is `l = (l' + last) mod n + 1`", where `last` is the previous answer. Sorting the encoded `l'` is meaningless. Test: two queries whose decoded ranges differ from the raw ones; an offline solution answers the raw ranges. Such problems need an online structure (a persistent segment tree for distinct values).
 
-If the question were instead:
+**5. An off-by-one in the range sum.**
 
-- count elements with value `< x`
+```cpp
+ans[id] = bit.sum(r) - bit.sum(l);                   // WRONG: drops position l
+```
 
-then equal-key events must be excluded.
+Test: `1 1` / `7` / `1 1`. Expected `1`; this prints `0`. With a 1-based Fenwick tree the range `[l, r]` is `sum(r) − sum(l − 1)`.
 
-So the correct event/query order at tied keys depends on the exact inequality in the statement.
+## Generate Tests And Compare
 
-### Example 4: When Mo's Algorithm Beats A Sweep
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to offline sweeps.
 
-Suppose the answer on `[L, R]` depends on:
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Distinct Values Queries (motivating) | sort each range and count the distinct values, `O(q · n log n)` | 7 (listed below) |
 
-- counts of frequencies inside the current range
-- and changing the range by one endpoint is cheap
+<CodeFromFile path="solutions/data-structures/offline-tricks/distinctvaluesqueries.gen.cpp" mark="7-14" />
 
-But there is no good monotone notion of "all information up to key `K`."
+Small inputs have up to 10 values in `1..5` (many repeats) and up to 8 random ranges, so marks move often and several queries share an `r`. Max inputs have $n = q = 2 \cdot 10^5$ in three shapes: random values up to $10^9$ (compression of many distinct values), values in `1..10` with long ranges (marks move at every step), and only `[1, n]` and `[i, i]` queries.
 
-Then a one-directional sweep may not exist.
+<CodeFromFile path="solutions/data-structures/offline-tricks/distinctvaluesqueries.brute.cpp" />
 
-Mo's algorithm solves this by reordering queries so the active range changes gradually:
+Run it: `bash ../../../scripts/stress.sh distinctvaluesqueries 500` in `solutions/data-structures/offline-tricks` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/offline-tricks --max 3` from the repo root.
 
-- add one element
-- remove one element
-- keep the current answer updated
+**What the kit caught.** With bugs injected on purpose: `ans[p]` instead of `ans[id]` (mistake 1) failed on edge case 3 (all values distinct, queries given in decreasing `r`); not removing the old mark (mistake 2) failed on edge case 2 (all values equal); `sum(l)` instead of `sum(l − 1)` (mistake 5) failed on edge case 1 (`n = 1`).
 
-The invariant is not threshold-based. It is range-based.
+**When an offline test fails,** print, for the failing query, its id, its key, the pointer position when it was answered and the state at that moment (here: the marks), next to the brute-force answer: a correct state with a wrong position in the output is mistake 1; a state that includes one event too many or too few is the tie rule; a wrong state is the update itself.
 
-### Example 5: Parallel Binary Search
+**Edge-case checklist for offline sweeps:**
 
-Suppose many queries ask for the first answer `ans_i` such that a monotone property becomes true.
+- `n = 1`, one query; a query `[i, i]`;
+- several queries with the same key (the same `r`), in any input order, and equal copies of one query;
+- queries given in decreasing key order (answers must still come back in input order);
+- all values equal; all values distinct;
+- an event whose key equals a query's key (the tie rule);
+- extreme values (`1` and $10^9$) for compression.
 
-Instead of doing:
+The generator covers all items; the tie rule at equal keys is covered by the template test (both `≤` and `<`).
 
-- one binary search per query
+## Going Deeper
 
-do this:
+The core above recognises, proves, codes and tests the sorted sweep. This layer is the reference: threshold sweeps with a Fenwick tree or a DSU, reversing time,
+coordinate compression and its memory, other sweep keys, and the offline methods with their own pages (Mo's algorithm, parallel binary search, offline deletion with rollback),
+then special cases and history.
 
-- group all queries whose current midpoint is `mid`
-- run one batch check for `mid`
-- split queries into left/right buckets
+## Variants
 
-The key idea is still offline:
+### Threshold Sweep With A Fenwick Tree
 
-- many queries share the same expensive state-building pass
+**Problem shape** (VNOJ / SPOJ KQUERY): for each query `(l, r, k)`, count the `i ∈ [l, r]` with `a[i] > k`. The key is the value: sort the elements by value and the queries by `k`, both **descending**; before answering `k`, activate (Fenwick `add(i, 1)`) every element with `a[i] > k`; the answer is the range sum over `[l, r]`. Ascending with "`≤ k`" and `(r − l + 1) −` that count works too.
 
-## Algorithm And Pseudocode
+**Example** (the template's demo, "`a[i] ≤ x`"): `a = 5 1 4 2 3`, queries `(x, l, r) = (3, 1, 5), (1, 2, 4), (5, 1, 2), (0, 1, 5)` give `3 1 2 0`. Time `O((n + q) log n)`, memory `O(n + q)`.
 
-Repo starter template:
+**Pitfall:** "`> k`" sorted descending applies the elements with value **strictly** greater than `k`: equal values stay out ([mistake 3](#common-mistakes)). The same sweep answers "how many points with `x ≤ X` and `y ∈ [y1, y2]`" (2D dominance counting), the building block of many sweep-line problems.
 
-- [offline-query-skeleton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/offline-query-skeleton.cpp)
+### Threshold Sweep With A DSU
 
-This starter is intentionally a **sorted-sweep baseline**.
+**Problem shape:** a weighted graph and queries "are `u` and `v` connected using only edges of weight `≤ x`?" (or "how many pairs are connected", CF 1213G *Path Queries*). Sort edges by weight and queries by `x`; before answering `x`, unite every edge of weight `≤ x` ([DSU](../dsu/)). A DSU cannot delete edges, but in this order it never has to.
 
-It is the right place to begin when the invariant is:
+**Example.** Vertices `1..4`, edges `1–2 (3)`, `2–3 (5)`, `3–4 (2)`, `1–4 (7)`; queries `(1, 3, x = 4)`, `(1, 3, x = 5)`, `(2, 4, x = 2)`. Sorted by `x`: the third (only `3–4` is in: `no`), the first (`1–2` and `3–4`: `no`), the second (`2–3` added: `yes`). Output in input order: `no yes no`. Time `O((m + q) log(m + q) + (m + q) α(n))`, memory `O(n + m + q)`.
 
-- "all events with key up to the current query have been activated"
+**Pitfall:** "pairs connected" answers change by `size(a) · size(b)` at each merge; keep them in `long long` (up to $n^2/2$).
 
-It is **not** a universal starter for:
+### Reverse Time: Deletions Become Insertions
 
-- Mo's algorithm
-- parallel binary search
-- rollback-over-time frameworks
+When the input deletes elements or edges one by one and asks a question after each deletion, read everything, start from the **final** state, and add the deleted items back in reverse order: deletions become merges for a DSU or insertions for a set. The answers come out in reverse and are printed reversed. The full treatment with CF 722C *Destroying Array* is on the DSU page ([Reverse The Time](../dsu/#reverse-the-time-deletions-become-additions)).
 
-Those branches need different control flow, even though the modeling move is still "go offline first."
+**Pitfall:** the answer **before** the first restoration is the answer after the last deletion (often `0`); store it first, then one answer per restoration, and drop the one that corresponds to the initial state.
 
-### Generic Sorted Sweep
+### Coordinate Compression
+
+Offline, every value that will ever appear is known, so sort the distinct values once and map each value to its rank (`lower_bound`). Then arrays indexed by rank replace maps: 8 bytes per value against 46–48 for `unordered_map` / `map` ([How Far It Scales](#how-far-it-scales)), no hashing, and a Fenwick or segment tree over `1..m` for value-indexed counts (use `rank + 1` for a 1-based Fenwick tree).
+
+**Pitfall:** compress the values of the **updates and queries** too (Salary Queries changes salaries to new values; KQUERY's `k` may not be in the array: use `upper_bound` on the sorted values to turn "`> k`" into a rank). Compressing only the initial array loses values.
+
+### Other Sweep Keys
+
+- **Left end, from right to left:** keep marks at **first** occurrences while `l` decreases; the same proof mirrored.
+- **Previous occurrence:** "count `i ∈ [l, r]` with `prev[i] < l`" is a threshold sweep on `prev`, another way to count distinct values (sweep `l` and activate positions with `prev[i] < l`).
+- **Time:** sort updates and queries by time when each query asks "after the first `t` updates".
+- **Two keys:** sort by one key and keep a Fenwick tree over the other (2D dominance); with three keys, divide and conquer over one of them (CDQ divide and conquer).
+
+### Mo's Algorithm: When No Key Makes The State Grow
+
+Some statistics (the number of values occurring exactly twice, $\sum c_v^2 \cdot v$ in CF 86D *Powerful Array*) do not allow a one-direction sweep, but adding or removing one element of the current range `[L, R]` is `O(1)`. Mo's algorithm sorts the queries by `(block of l, r)` with block size about $\sqrt{n}$, moves `L` and `R` step by step between consecutive queries, and costs `O((n + q)\sqrt{n})` moves. Full page: [Mo's Algorithm](../mos-algorithm/).
 
 ```text
-attach original id to every query
-sort events by key
-sort queries by key
-
-ptr = 0
+sort queries by (l / B, r)          # B about sqrt(n); alternate the r order per block to save moves
+L = 1, R = 0, current = answer of the empty range
 for q in sorted queries:
-    while ptr < events.size and event[ptr] should be active for q:
-        apply event[ptr] to the data structure
-        ptr++
-    ans[q.id] = answer current query from the data structure
+    while L > q.l: add(--L)          # grow first,
+    while R < q.r: add(++R)
+    while L < q.l: remove(L++)       # then shrink
+    while R > q.r: remove(R--)
+    ans[q.id] = current
 ```
 
-The whole problem is hidden in two design choices:
+**Pitfall:** `add` and `remove` must update the statistic symmetrically, and the range after the four loops must be exactly `[q.l, q.r]`; if `remove` is hard, use the "rollback Mo" variant or another method.
 
-- what the key is
-- what invariant the data structure should represent at each key
+### Parallel Binary Search: Many "First Time" Questions At Once
 
-### Parallel Binary Search Skeleton
+Each query asks for the **first time / threshold** at which a monotone condition becomes true ("after which update does country `i` collect `need_i` meteors", POI 2011 *Meteors*). One binary search per query would rebuild the state per query. Instead, keep `[lo_j, hi_j]` for every query and run rounds: in each round sort the queries by their middle `mid_j`, sweep the events once from the start, and test each query when the sweep reaches its `mid_j`; move `hi_j = mid_j` or `lo_j = mid_j + 1`. After `⌈log₂ T⌉` rounds every interval is a point. Cost: `O(log T · (E · update + Q · query))` time, `O(E + Q)` memory. The same `first_true` convention as [Binary Search](../../foundations/patterns/binary-search/).
 
 ```text
-while some queries still have lo < hi:
-    bucket queries by mid = (lo + hi) / 2
-    rebuild one batched structure pass
-    for mids in increasing order:
-        apply enough events to reach this mid
-        test all queries in this bucket
-        send each query left or right
+repeat ceil(log2 T) times:
+    reset the state; bucket queries by mid = (lo + hi) / 2
+    for t = 1..T:
+        apply event t
+        for j in bucket[t]: if condition(j) then hi[j] = t else lo[j] = t + 1
 ```
 
-This is conceptually different from a sorted sweep, but the same batching mindset appears again.
+**Pitfall:** reset the state at the start of every round (or undo the events), and keep the condition monotone in `t`; otherwise the binary search is meaningless.
 
-### Mo's Algorithm Skeleton
+### Offline Deletion: Segment Tree Over Time With Rollback
+
+When insertions and deletions alternate (an edge exists during time intervals) and queries ask about the current state, give each item its intervals of life, store each interval in the `O(log T)` nodes of a segment tree over time that cover it, and run a DFS over that tree: apply a node's items on entry, answer queries at the leaves, **roll back** on exit. A DSU with union by size and **no path compression** can roll back exactly. Cost `O(T log T · log n)`. Full page: [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/).
 
 ```text
-sort queries by (block_of_L, then R with the chosen block order)
-current range = empty
-current answer = answer on empty range
-
-for q in sorted queries:
-    while current L > q.L: add(--L)
-    while current R < q.R: add(++R)
-    while current L < q.L: remove(L++)
-    while current R > q.R: remove(R--)
-    ans[q.id] = current answer
+for each item: for each life interval [s, e): add item to the nodes covering [s, e)
+dfs(node): apply the node's items (remember how to undo them)
+           if leaf: answer its queries  else: dfs(left), dfs(right)
+           undo the node's items in reverse order
 ```
 
-The hidden contract is:
+**Pitfall:** path compression changes many parents and cannot be undone cheaply; use union by size only.
 
-- `add(pos)` and `remove(pos)` must update the same maintained statistic consistently
-- the active range after the loop really is exactly `[q.L, q.R]`
+### Variant Chooser
 
-The repo now treats this as its own exact lane:
+| Situation | Use |
+| --- | --- |
+| range statistic, the answer is easy once the sweep is at `r` | right-end sweep (Distinct Values Queries) |
+| count values `≤ x` / `> k` in a range, or 2D dominance | threshold sweep + Fenwick tree |
+| connectivity under a weight limit | threshold sweep + DSU |
+| deletions only, all known | reverse time, insertions / merges |
+| values up to $10^9$ used as indices | coordinate compression with a sorted vector |
+| no growing key, cheap add / remove of one element | Mo's algorithm |
+| "first time when …" for every query | parallel binary search |
+| insertions and deletions mixed, offline | segment tree over time + rollback |
 
-- [Mo's Algorithm](../mos-algorithm/)
+For situations where offline processing is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-### Offline Deletion / Rollback DSU Sketch
+## Special Cases And Optimisations
 
-```text
-for each update:
-    determine the time interval where it is active
-    add that update to all segment-tree-over-time nodes covering the interval
+**Choose offline only when the state simplifies.** Having all queries in advance is permission, not an obligation: go offline when reordering buys a growing state, cheap add / remove, batched midpoint tests or rollback over time. If the reordered state is as hard as the online one, the online structure is simpler to write.
 
-dfs(node):
-    apply this node's updates to the rollback-friendly structure
-    if node is a leaf:
-        answer all queries at this time
-    else:
-        dfs(left child)
-        dfs(right child)
-    rollback all updates added at this node
+**Sorting indices, not structs.** Sorting a vector of `int` ids by a key keeps the query array intact (the template does this); with several sweeps over the same queries (parallel binary search) sort the ids once per round.
+
+**Counting sort.** When the key is a position `1..n`, bucket the queries by `r` (`vector<vector<int>> at(n + 1)`) instead of sorting: `O(n + q)`, the same memory.
+
+**Many answers.** With $2 \cdot 10^5$ answers, print through one string or with `'\n'` (not `endl`), as the solution does.
+
+**Online forced.** If the problem is online (encoded queries), the distinct-values question needs a persistent segment tree over `prev[i]` (`O(log n)` per query, `O(n log n)` memory); see [Persistent Data Structures](../persistent-data-structures/).
+
+## Connections And History
+
+- **Sorting and sweep lines.** A sweep is a sort plus a pointer ([Sorting](../../foundations/patterns/sorting/)); geometry's sweep-line algorithms (Bentley and Ottmann, 1979, for segment intersections) process events by `x` in the same way.
+- **Fenwick tree, segment tree, DSU.** The maintained state is usually one of these ([Fenwick Tree](../fenwick-tree/), [Segment Tree](../segment-tree/), [DSU](../dsu/)); the offline order is what lets them avoid deletions.
+- **Order statistics and persistence.** Online alternatives: an [order statistics tree](../pbds-order-statistics/) for rank queries on a changing set, a [persistent segment tree](../persistent-data-structures/) for range questions with versions; offline sweeps usually replace both with less memory.
+- **Mo's algorithm and sqrt decomposition.** Mo's algorithm is offline reordering for locality instead of monotonicity ([Mo's Algorithm](../mos-algorithm/), [Sqrt Decomposition](../sqrt-decomposition/)).
+- **Rollback.** Offline deletion turns a fully dynamic problem into a DFS with undo ([DSU Rollback](../dsu-rollback/)).
+- **Graph modeling.** Threshold sweeps on edges are the offline core of Kruskal's algorithm and of many "under a limit" graph questions ([Graph Modeling](../../graphs/graph-modeling/)).
+- **History.** D. Eppstein's report *Persistence, Offline Algorithms, and Space Compaction* (1991) studies offline algorithms and their relation to persistence. Mo's algorithm is named after Mo Tao, the first to write it up in detail (OI Wiki notes it was used earlier by a few Codeforces users); parallel binary search is contest folklore, well known from *Meteors* (POI XVIII, 2011); CDQ divide and conquer is named after Chen Danqi (IOI 2008 gold medallist), who summarised it in a Chinese training paper built on the problem *Cash*. These attributions come from contest literature (OI Wiki, contest blogs), not original papers.
+
+## Check Yourself
+
+1. `a = [4, 4, 1, 4]`, queries `[1, 2]`, `[2, 4]`, `[1, 4]`. Write the marks after each `i` and the three answers.
+
+<Hint title="Answer">
+`i = 1`: marks at 1; `i = 2`: 2 (the 4 moved); `i = 3`: 2, 3; `i = 4`: 3, 4. `[1, 2]` at `i = 2`: `1`. `[2, 4]` and `[1, 4]` at `i = 4`: `2` and `2`.
+</Hint>
+
+2. (Find the bug.) The queries are sorted by `r`, but answered like this. What goes wrong, and on which input?
+
+```cpp
+for (int i = 1, p = 0; i <= n; ++i) {
+    update(i);
+    if (p < q && qs[p].r == i) { ans[qs[p].id] = query(qs[p]); ++p; }
+}
 ```
 
-This is the cleanest mental model for:
+<Hint title="Answer">
+`if` answers only one query per `i`; a second query with the same `r` is never answered (its answer stays 0) and blocks all later ones. Input: two queries `[1, 3]`, `[2, 3]`. Use `while`.
+</Hint>
 
-- add / delete / query timelines
-- dynamic connectivity asked offline
-- any structure that can undo changes exactly
+3. (Is the invariant still valid?) The sweep processes `i` from `n` down to `1` and keeps marks at last occurrences. Can it answer `[l, r]` when `i = l`?
 
-## Implementation Notes
+<Hint title="Answer">
+No. Going left, the "last occurrence" of a value in `a[i..n]` does not move when a new occurrence appears on the left, and the representative may lie beyond `r`. Mirror the whole idea: sweep `l` from right to left and keep marks at **first** occurrences in `a[l..n]` ([counterexample](#counterexample-mark-the-first-occurrence)).
+</Hint>
 
-### 1. Original Index Is Mandatory
+4. (Going Deeper) For "count `a[i] < x` in `[l, r]`", with integer values, how do you reuse the template unchanged?
 
-Every offline query structure should store:
+<Hint title="Answer">
+Give each query the key `x − 1`: "`a[i] ≤ x − 1`" is "`a[i] < x`" for integers. Or sort descending for "`> k`" ([threshold sweep](#threshold-sweep-with-a-fenwick-tree)).
+</Hint>
 
-- the key used for processing
-- the original query index
+5. **Which statement fits this technique?** For each, say "offline sweep" (with the key) or name the better tool.
 
-Do not leave that to the very end as an afterthought.
+   - (a) $q$ queries: the number of values that occur exactly once in `a[l..r]`, all queries given.
+   - (b) Queries "`l r`" where the real range is decoded with the previous answer.
+   - (c) Range sums on a static array.
+   - (d) For each query `(u, v, x)`: is there a path from `u` to `v` using edges of weight `≤ x`?
+   - (e) Edges are added and removed in time; after each event, the number of components.
+   - (f) The sum of `cnt(v)² · v` over the values `v` of `a[l..r]`.
 
-### 2. Tie Policy Must Match The Inequality In The Statement
+<Hint title="Answer">
+(a) offline sweep by `r` (mark `+1` at the last occurrence and `−1` at the second-to-last; a segment tree works as well). (b) a trap: online, persistent segment tree. (c) a trap: prefix sums. (d) offline threshold sweep with a DSU, key `x`. (e) offline deletion with rollback (segment tree over time). (f) Mo's algorithm (no monotone key; add / remove is `O(1)`).
+</Hint>
 
-Always ask:
+6. Why does the sweep pointer make the total update cost `E`, not `E · Q`?
 
-- should key `x` events be included in a query at `x`?
+<Hint title="Answer">
+Queries are processed in increasing key, so the set of events to apply only grows; the pointer moves forward over each event once across the whole run ([The Sweep Invariant](#the-sweep-invariant)).
+</Hint>
 
-That determines whether equal-key events go:
+## Practice Ladder
 
-- before the query
-- or after it
+Each note names the section the problem trains. CF problems show their Codeforces rating. VNOJ problems come from the VNOI Wiki articles on segment trees (KQUERY is its example of offline processing); their statements were checked on VNOJ.
 
-### 3. Coordinate Compression Often Belongs Naturally Here
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Distinct Values Queries', url: 'https://cses.fi/problemset/task/1734', note: 'the motivating problem, solved in full above' },
+		{ judge: 'VNOJ', name: 'KQUERY', url: 'https://oj.vnoi.info/problem/kquery', note: 'count a[i] > k in [l, r], n ≤ 30 000, q ≤ 200 000: threshold sweep + Fenwick' },
+		{ judge: 'VNOJ', name: 'DQUERY - D-query', url: 'https://oj.vnoi.info/problem/dquery', note: 'the motivating problem with n ≤ 30 000, q ≤ 200 000, a[i] ≤ 10^6: the same right-end sweep' },
+		{ judge: 'Codeforces', name: '722C - Destroying Array', url: 'https://codeforces.com/problemset/problem/722/C', rating: 1600, note: 'reverse time: destructions become merges' },
+	]}
+/>
 
-Offline passes frequently sort:
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '1213G - Path Queries', url: 'https://codeforces.com/problemset/problem/1213/G', rating: 1800, note: 'threshold sweep with a DSU, pairs counted in long long' },
+		{ judge: 'Codeforces', name: '220B - Little Elephant and Array', url: 'https://codeforces.com/problemset/problem/220/B', rating: 1800, note: 'right-end sweep with several marks per value (values that occur exactly x times)' },
+		{ judge: 'Codeforces', name: '1311F - Moving Points', url: 'https://codeforces.com/problemset/problem/1311/F', rating: 1900, note: 'sort by one key, Fenwick over the compressed other key' },
+		{ judge: 'Codeforces', name: '703D - Mishka and Interesting sum', url: 'https://codeforces.com/problemset/problem/703/D', rating: 2100, note: 'right-end sweep: xor of the distinct values of a range' },
+		{ judge: 'Codeforces', name: '301D - Yaroslav and Divisors', url: 'https://codeforces.com/problemset/problem/301/D', rating: 2200, note: 'events are divisor pairs (i, j); sweep by r, Fenwick over the left element' },
+	]}
+/>
 
-- values
-- endpoints
-- thresholds
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '86D - Powerful array', url: 'https://codeforces.com/problemset/problem/86/D', rating: 2200, note: 'no growing key: Mo\'s algorithm' },
+		{ judge: 'Codeforces', name: '1000F - One Occurrence', url: 'https://codeforces.com/problemset/problem/1000/F', rating: 2400, note: 'right-end sweep + segment tree of prev[i] (minimum)' },
+		{ judge: 'SPOJ', name: 'METEORS', url: 'https://www.spoj.com/problems/METEORS/', note: 'parallel binary search over the update sequence' },
+		{ judge: 'Codeforces', name: '813F - Bipartite Checking', url: 'https://codeforces.com/problemset/problem/813/F', rating: 2500, note: 'offline deletion: segment tree over time + parity DSU with rollback' },
+	]}
+/>
 
-So coordinate compression is often almost free and helps:
+For *KQUERY*:
 
-- Fenwick indexing
-- event bucketing
-- value-based sweeps
+<Hint n={1}>
+Sort the elements by value and the queries by `k`, both descending. Before answering `k`, add `1` at the position of every element with value `> k`.
+</Hint>
 
-### 4. Choose Offline Only If The State Truly Simplifies
+<Hint n={2}>
+The answer is the Fenwick range sum over `[l, r]`; store it at the query's id. Strictly greater: an element equal to `k` is not added yet.
+</Hint>
 
-Not every problem with all queries known in advance should be solved offline.
+For *Path Queries*:
 
-Go offline when reordering buys one of:
+<Hint n={1}>
+A pair `(u, v)` counts for limit `x` when the heaviest edge of its path in the minimum spanning forest is `≤ x`: add edges in increasing weight.
+</Hint>
 
-- monotone activation
-- cheap add/remove updates
-- batched midpoint testing
-- rollback over time intervals
+<Hint n={2}>
+When a merge joins components of sizes `s1` and `s2`, the number of good pairs grows by `s1 · s2`. Answer each query (sorted by `x`) after adding the edges of weight `≤ x`.
+</Hint>
 
-If the reordered state is still complicated, the offline move may not be the right abstraction.
+For *Little Elephant and Array*:
 
-### 5. Mo's Algorithm Needs Symmetric Add / Remove Logic
+<Hint n={1}>
+For a value `v`, the range `[l, r]` (with `r` = the current sweep position) contains `v` exactly `v` times when `l` lies between the `v`-th and the `(v+1)`-th occurrence of `v`, counting backwards from `r`.
+</Hint>
 
-Before choosing Mo, verify that you can support both:
+<Hint n={2}>
+At each `i`, for the value `v = a[i]`, put `+1` on the segment of good `l` and remove the previous segment of that value (a Fenwick tree over `l` with range add, point query); answer queries with `r = i` by the point value at `l`.
+</Hint>
 
-- add one element to the current range
-- remove one element from the current range
+For *One Occurrence*:
 
-cleanly and cheaply.
+<Hint n={1}>
+Sweep `r`. A value occurs once in `[l, r]` when its last occurrence `p ≤ r` has `prev[p] < l`. Keep, at each last occurrence `p`, the value `prev[p]`, and `+∞` at the other positions.
+</Hint>
 
-If `add` is easy but `remove` is painful, a different offline strategy may be better.
+<Hint n={2}>
+A segment tree over positions with the minimum (and its position): for a query, the minimum over `[l, r]` is `< l` exactly when some value occurs once there; print that value.
+</Hint>
 
-### 6. Rollback-Friendly Structures Must Avoid Irreversible Compression
+## Summary And Contest Checklist
 
-For rollback DSU and similar patterns, path compression is usually avoided or used carefully because rollback must undo state exactly.
+<Aside type="tip" title="Offline tricks: contest checklist">
 
-This is a common place where "the normal online optimization" stops being compatible with the offline time-segmentation framework.
+**Key takeaways:**
 
-## Practice Archetypes
+- All queries known and independent: answer them in any order, store at `ans[id]`, print in input order.
+- Pick a key so that a query needs exactly the events with key `≤` its key; sort both, sweep with one forward pointer.
+- Distinct values in `[l, r]`: sweep `r`, one mark per value at its last occurrence, Fenwick range sum.
+- Other offline orders: threshold sweeps (Fenwick, DSU), reverse time, Mo, parallel binary search, rollback over time.
 
-The most common offline-tricks-shaped tasks are:
+**Recognition cues:** many static range queries with a hard statistic, "`≤ x` / `> k`", "using edges of weight at most `x`", "after each deletion", "first time when".
 
-- **static range queries answered by endpoint sweep**
-- **threshold activation queries**
-- **range queries with cheap add/remove updates**
-- **first true answer per query via batched binary search**
-- **dynamic add/delete/query timelines handled offline**
+**Core to know by heart:**
 
-Strong contest smells include:
+```cpp
+sort(qs.begin(), qs.end(), [](auto& x, auto& y) { return x.r < y.r; });
+for (int i = 1, p = 0; i <= n; ++i) {
+    if (last[a[i]]) bit.add(last[a[i]], -1);
+    bit.add(i, 1); last[a[i]] = i;
+    while (p < q && qs[p].r == i) { ans[qs[p].id] = bit.sum(i) - bit.sum(qs[p].l - 1); ++p; }
+}
+```
 
-- "all queries are given first"
-- "the online version feels harder than the intended difficulty"
-- sorting by one coordinate seems to make updates one-directional
-- decision checks are easy, but independent searches would repeat too much work
+**Before submitting:**
 
-## References And Repo Anchors
+- answers at `ans[id]` ([mistake 1](#common-mistakes)); old marks removed ([mistake 2](#common-mistakes));
+- tie rule `≤` / `<` checked on an equal key ([mistake 3](#common-mistakes)); not an encoded online problem ([mistake 4](#common-mistakes));
+- `sum(r) − sum(l − 1)` ([mistake 5](#common-mistakes)); compress all values that will be looked up;
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-Research sweep refreshed on `2026-04-24`.
+**Limits ↔ complexity:** `O((n + q) log n)` time, `O(n + q)` memory (6.4 MB at $2 \cdot 10^5$); compression 8 bytes per value against about 48 for `map` / `unordered_map` ([numbers](#how-far-it-scales)).
 
-Research:
+</Aside>
 
-- [David Eppstein: Persistence, Offline Algorithms, and Space Compaction](https://ics.uci.edu/~eppstein/pubs/Epp-TR-91-54.pdf)
+<TeacherNote>
+**45-minute lesson.**
 
-Reference:
+1. (5 min) The motivating problem; the brute-force cost at $2 \cdot 10^5$ ($2 \cdot 10^{10}$).
+2. (10 min) Ask: "if you could choose the order of the queries, which order would you choose?" Lead to "by `r`".
+3. (10 min) Last occurrences on the board with `1 2 1 3 2 2 4 1`; students move the marks.
+4. (10 min) The visualizer; the answers go back by id (mistake 1).
+5. (10 min) The template and the tie rule (mistake 3) with the threshold demo.
 
-- [CF Step: Answering Queries Offline with Sweepline](https://cfstep.com/training/tutorials/general-techniques/answering-queries-offline-with-sweepline/)
-- [CP-Algorithms: Deleting from a data structure in $O(T(n)\log n)$](https://cp-algorithms.com/data_structures/deleting_in_log_n.html)
-- [USACO Guide: Offline Deletion](https://usaco.guide/adv/offline-del)
-- [OI Wiki: Mo's Algorithm](https://en.oi-wiki.org/misc/mo-algo-intro/)
-- [AlgoWiki: Parallel Binary Search](https://wiki.algo.is/Parallel%20binary%20search/)
+**Homework:** Distinct Values Queries, KQUERY.
 
-Practice:
+**90-minute lesson.** The 45 minutes above, then:
 
-- [CSES Range Queries](https://cses.fi/problemset/list/)
-- [Library Checker: Static Range Count Distinct](https://judge.yosupo.jp/problem/static_range_count_distinct)
-- [Codeforces 86D: Powerful Array](https://codeforces.com/problemset/problem/86/D)
+6. (15 min) The proofs: legality, the sweep invariant, one mark per value; the first-occurrence counterexample.
+7. (15 min) Threshold DSU (Path Queries) and reverse time (Destroying Array).
+8. (10 min) Compression and its memory against `map` / `unordered_map`.
+9. (5 min) Mo, parallel binary search and offline deletion: when each one is the right order.
 
-Repo anchors:
+**Homework:** Path Queries, Destroying Array, Mishka and Interesting sum; strong students One Occurrence.
 
-- practice ladder: [Offline Tricks ladder](../../../practice/ladders/data-structures/offline-tricks/)
-- practice note: [Distinct Values Queries](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/)
-- starter template: [offline-query-skeleton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/offline-query-skeleton.cpp)
-- rollback compare lane: [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/)
-- notebook refresher: [Data Structures cheatsheet](../../../notebook/data-structures-cheatsheet/)
-- adjacent practice note: [Road Reparation](../../../practice/ladders/graphs/mst/roadreparation/) for threshold-style DSU sweeps
-- adjacent topic: [Fenwick Tree](../fenwick-tree/)
-- adjacent topic: [DSU](../dsu/)
+**Board example:** `a = 1 2 1 3 2 2 4 1`, queries `[2, 5] [1, 3] [4, 8] [3, 6]` → `3 2 4 3`.
 
-## Related Topics
+**Questions to ask:** "Why must the representative be the last occurrence?" "When is reordering illegal?" "What does the pointer cost in total?"
 
-- [Fenwick Tree](../fenwick-tree/)
-- [DSU](../dsu/)
-- [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/)
-- [Sorting](../../foundations/patterns/sorting/)
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- [Graph Modeling](../../graphs/graph-modeling/)
+**Typical mistakes:** Common Mistakes 1 (sorted order printed), 2 (old mark kept), 3 (tie rule), 4 (encoded queries treated as offline), 5 (range sum off by one).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [VNOI Wiki: Segment Tree](https://wiki.vnoi.info/algo/data-structures/segment-tree-extend) (in Vietnamese), example 2 (KQUERY): "xử lý offline", sorting the queries by `k` and the elements by value; the same page solves KQUERY online with a merge-sort tree.
+- [CP-Algorithms: Deleting from a data structure in O(T(n) log n)](https://cp-algorithms.com/data_structures/deleting_in_log_n.html) and [USACO Guide: Offline Deletion](https://usaco.guide/adv/offline-del).
+- [CF Step: Answering Queries Offline with Sweepline](https://cfstep.com/training/tutorials/general-techniques/answering-queries-offline-with-sweepline/).
+- [OI Wiki: Mo's Algorithm](https://en.oi-wiki.org/misc/mo-algo-intro/) and [AlgoWiki: Parallel binary search](https://wiki.algo.is/Parallel%20binary%20search/).
+- [D. Eppstein, *Persistence, Offline Algorithms, and Space Compaction*](https://ics.uci.edu/~eppstein/pubs/Epp-TR-91-54.pdf), technical report, 1991.
+- Practice collections: [CSES Range Queries](https://cses.fi/problemset/list/), [Library Checker: Static Range Count Distinct](https://judge.yosupo.jp/problem/static_range_count_distinct).
+
+**Repo anchors:**
+
+- Template: [offline-query-skeleton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/offline-query-skeleton.cpp) and its test `offline-query-skeleton.test.cpp`
+- [Distinct Values Queries note](../../../practice/ladders/data-structures/offline-tricks/distinctvaluesqueries/), [Offline Tricks ladder](../../../practice/ladders/data-structures/offline-tricks/)
+- [Offline Tricks hot sheet](../../../notebook/offline-tricks-hot-sheet/), [Mo's hot sheet](../../../notebook/mos-hot-sheet/), [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+- Threshold DSU in practice: [Road Reparation note](../../../practice/ladders/graphs/mst/roadreparation/) (Kruskal)
+
+**What to learn next:** [Mo's Algorithm](../mos-algorithm/) (offline order for locality), then [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/) and [Persistent Data Structures](../persistent-data-structures/) (the online answer when reordering is forbidden).

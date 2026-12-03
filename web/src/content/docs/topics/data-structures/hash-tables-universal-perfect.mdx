@@ -1,0 +1,671 @@
+---
+title: "Hash Tables"
+description: "Hash tables from the inside: buckets, chains, load factor and rehashing in std::unordered_map, why expected O(1) needs a random hash (universal hashing), how anti-hash tests break the default hash and how splitmix64 with a run-time seed stops them; then open addressing, gp_hash_table, cuckoo hashing, FKS perfect hashing and tabulation hashing."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 115
+prerequisites:
+  - topics/foundations/stl
+  - topics/foundations/patterns/prefix-sums
+related:
+  - topics/strings/hashing
+  - topics/data-structures/pbds-order-statistics
+  - topics/advanced/meet-in-the-middle
+  - topics/data-structures/offline-tricks
+  - topics/math/modular-arithmetic
+templates:
+  - templates/foundations/splitmix-hash.cpp
+  - templates/data-structures/chained-hash-map.cpp
+  - templates/data-structures/cuckoo-hash.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content plan W3 row 'Hashing' and checkbox topics/data-structures/hash-tables-universal-perfect; k-wise independence and tabulation hashing from the W8 row). Convention: buckets 0..m-1 (a remainder, so 0-based); the motivating problem uses prefix sums S[0] = 0, S[r] = a_1 + ... + a_r and reads input as given. Templates: the contest template is the existing templates/foundations/splitmix-hash.cpp (the plan's 'safe-unordered-map.cpp' would duplicate it, so no new file; the STL page keeps its short section and links here); new teaching templates chained-hash-map.cpp (the unordered_map layout, identity or splitmix64) and cuckoo-hash.cpp, each with a .test.cpp (vs std::map, rehash and kick-cycle cases). Measured on one laptop (g++ 16 libstdc++, -O2, 2026-12-02; numbers in viz/hash-tables/figures.ts MEASURED and asserted by hash-tables.test.ts): bucket counts 13, 29, 59, ..., 172933, 351061 as the map grows, reserve(200001) -> 202409; inserting 1e6 / 2e6 random keys 0.159 / 0.416 s plain, 0.078 / 0.199 s with reserve, gp_hash_table 0.037 / 0.111 s; the anti-hash test (gen max shape 2, all prefix sums multiples of 172933) takes 17.8 s with the default hash (19.8 s on a second run) and 0.02 s with SplitMixHash; the bench loop 38.5 s (P = 172933) and 68.3 s (P = 202409 with reserve); requested bytes per element at n = 2e5: unordered_map 46.0 (cached hash) / 40.1 with reserve, gp_hash_table 62.9 (peak 94.4), map 48.0, sorted vector 16.0. Figures: overview yes (the example's final chained table), step figures 6 (array-pointers engine frames of chaining.ts, which runs chained-hash-map.cpp's lines), counterexample figures 2 (identity vs splitmix64 on multiples of 7), linear probing and cuckoo figures in Going Deeper; visualizer yes (ChainingViz, array-pointers engine). Kit: subarraysums2 (CSES 1661, motivating): brute O(n^2) over all subarrays, checker recomputes with std::map (also checks max tests), 8 edge cases, 4 max shapes (random, all zeros with answer 2e10, two anti-hash shapes against libstdc++). The kit's runner compiles with Apple clang / libc++, whose bucket counts differ, so the anti-hash shapes slow down only a libstdc++ build of variants/subarraysums2-default-hash.cpp (documented). Injected bugs: no cnt[0] = 1 -> edge 1; find(x - sum) -> edge 5; int answer -> max seed 1 (checker). VNOJ: none (the VNOI Wiki index lists only string-hashing problems). Open questions: CSES 1661 statement and sample, Library Checker Associative Array limits were written from memory. History (Luhn 1953, Dumey 1956, Peterson 1957, Knuth 1963, Carter-Wegman 1977/1979, FKS 1982/1984, Pagh-Rodler 2001, Patrascu-Thorup 2011, Steele-Lea-Flood 2014, neal's blog Oct 2018): citations checked 2026-12-02 (Crossref, Wikipedia, Vigna's splitmix64.c, saved Codeforces blog page); corrected: linear probing predates Peterson (Amdahl-McGraw-Samuel 1954), splitmix64 finaliser constants are Stafford's Mix13, not Vigna's. Other open questions: should FKS and cuckoo hashing move to a Level 4 reading page?"
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import ChainingViz from '~/components/viz/hash-tables/ChainingViz.svelte';
+import { chainDemo } from '~/components/viz/hash-tables/chaining';
+import { workedSteps, overview, antiHash, linearProbingFrame, cuckooFrame } from '~/components/viz/hash-tables/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (115 min):* the whole page.
+
+A **hash table** stores keys in an array of $m$ **buckets** and finds a key by computing its bucket $h(k) \bmod m$ instead of searching. `std::unordered_map` is one: each bucket holds a short chain, and the table grows when the chains get long on average.
+That gives expected $O(1)$ per operation, but only if the keys look random to $h$. This page shows what happens inside, how a test built against the default hash makes every operation $O(n)$, and how a random, seeded hash restores $O(1)$.
+
+## At A Glance
+
+- **Use when:** you need "count by key", "have I seen this value?", or "value → index" with keys that are too large for an array (up to $10^9$ or $10^{18}$, pairs, strings), no order is needed, and $n$ is large enough that the $\log n$ of a `map` matters. Statement phrases: "the number of subarrays whose sum is exactly $x$", "pairs $i < j$ with $a_i + a_j$ / $a_j - j = \dots$", "how many times has this value appeared", "dictionary of up to $10^6$ keys"; and on Codeforces-style judges, any of these with hacks allowed (anti-hash tests).
+- **Do not use when:**
+  - keys are small integers (say $\le 10^7$): a plain array of counts is faster and cannot be attacked;
+  - you need order: "the smallest key $\ge x$", ranks, iteration in sorted order: [`set` / `map`](../../foundations/stl/) or [order statistics](../pbds-order-statistics/);
+  - all keys are known first and you only need equality: sort and [compress](../offline-tricks/#coordinate-compression), then work with ranks (also anti-hash safe);
+  - you compare **strings or substrings** by a hash value: that is [String Hashing](../../strings/hashing/) (polynomial hashes, collision probability), a different tool;
+  - you need a worst-case bound per operation, not an expected one: a balanced tree (`map`), or the worst-case $O(1)$ lookup of [cuckoo hashing](#cuckoo-hashing) for a static dictionary.
+- **Key idea:** a lookup only compares with the keys in one bucket. If the hash behaves like a random function (it is drawn from a **universal family**), a bucket holds $n / m \le 1$ other keys in expectation, so an operation is $O(1)$ expected. The default `std::hash<long long>` is the identity, which is not random: keys that are multiples of the bucket count all land in bucket 0. `splitmix64` plus a seed chosen at run time spreads any fixed set of keys.
+- **Complexity:** time $O(1)$ expected per insert, find and erase ($O(n)$ worst case), $O(n)$ for $n$ inserts including rehashing; memory about 40–46 bytes per element in `unordered_map<long long, int>` (a node per key plus one pointer per bucket), against 16 for a sorted `vector` ([numbers](#how-far-it-scales)).
+- **Template:** [splitmix-hash.cpp](#the-template): `unordered_map<long long, int, SplitMixHash>`, stress-tested. **Convention:** buckets $0..m-1$, bucket $= h(k) \bmod m$ (a remainder, so 0-based); the motivating problem uses prefix sums $S[0] = 0$, $S[r] = a_1 + \dots + a_r$ and reads the input as given.
+- **Main trap:** the default hash on a judge with hacks: the third template argument is missing and the solution takes 18 s instead of 0.02 s on one prepared test ([Common Mistakes](#common-mistakes) 1). Also `cnt[key]` with `[]` inserts missing keys.
+- **After this page you can:**
+  1. explain buckets, chains, load factor, `rehash` and `reserve`, and predict what `unordered_map` does on a small input;
+  2. prove that chaining with a universal hash gives $O(1)$ expected per operation, and build a test that breaks the identity hash;
+  3. solve Subarray Sums II with a safe hash map and compute its memory;
+  4. (Going Deeper) explain linear probing, `gp_hash_table`, cuckoo hashing and FKS perfect hashing, and when each is worth it.
+
+## Before You Start
+
+- **STL containers** ([STL](../../foundations/stl/#unordered_map-and-unordered_set-buckets)): `unordered_map` has `find`, `count`, `operator[]`, `erase`, $O(1)$ on average, no order; `map` is a balanced tree with $O(\log n)$ operations and sorted iteration.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): with $S[0] = 0$ and $S[r] = a_1 + \dots + a_r$, the sum of $a_{l+1..r}$ is $S[r] - S[l]$.
+- **Remainders:** $k \bmod m \in \{0, \dots, m - 1\}$; numbers that are multiples of $m$ have remainder 0.
+- **Expected value** and its linearity: $E[X + Y] = E[X] + E[Y]$, even for dependent $X$, $Y$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What does `cnt[5]` do to an `unordered_map<int, int> cnt` that has no key 5? And `cnt.count(5)`?
+2. For $a = [2, -1, 3]$, list $S[0..3]$. Which pair $(l, r)$ gives the subarray sum 2?
+3. You throw 10 balls into 10 bins at random. What is the expected number of balls in bin 0?
+
+<Hint title="Answers">
+1. `cnt[5]` inserts the key 5 with value 0 and returns a reference to it; `cnt.count(5)` returns 0 and inserts nothing ([STL](../../foundations/stl/)).
+2. $S = [0, 2, 1, 4]$; $S[r] - S[l] = 2$ for $(l, r) = (0, 1)$ (the subarray $[2]$) and $(1, 3)$ ($[-1, 3]$) ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+3. 1: each ball lands there with probability $1/10$, and expectations add.
+</Hint>
+
+**Key terms**
+
+- **bucket, chain:** the table is an array of $m$ buckets; the keys with the same $h(k) \bmod m$ form the chain of that bucket.
+- **load factor** $\alpha = n / m$: keys per bucket on average; `unordered_map` grows when $\alpha$ would exceed `max_load_factor()` (1.0 by default).
+- **rehash:** allocate a larger bucket array and move every key to its new bucket; `reserve(n)` does it once, in advance.
+- **collision:** two different keys in the same bucket.
+- **universal family:** a set of hash functions such that, for $h$ drawn at random, any two fixed keys $x \ne y$ collide with probability at most $1/m$.
+- **anti-hash test:** an input whose keys were chosen to collide under a known, fixed hash function.
+- **open addressing:** no chains; a key that finds its slot taken tries other slots of the same array (Going Deeper).
+
+## Motivating Problem: Subarray Sums II
+
+> Given an array of $n$ integers $a_1, \dots, a_n$ and an integer $x$, count the subarrays whose sum is exactly $x$.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $-10^9 \le x, a_i \le 10^9$.
+
+This is CSES [Subarray Sums II](https://cses.fi/problemset/task/1661). Values may be negative, so the two-pointer method of the positive-only version does not apply.
+
+**Input:** `n x`, then $a_1 \dots a_n$. **Output:** the number of subarrays.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 7`<br />`2 -1 3 5 -2` | `2` |
+
+By hand: the prefix sums are $S = [0, 2, 1, 4, 9, 7]$. A subarray $(l, r]$ has sum 7 when $S[r] - S[l] = 7$: $(0, 5]$ ($S[5] - S[0] = 7$) and $(1, 4]$ ($9 - 2 = 7$). The answer is 2.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$S[r]$ is the prefix sum, $S[0] = 0$. The answer is the number of pairs $l < r$ with $S[l] = S[r] - x$. A hash table has $m$ buckets numbered $0..m-1$; key $k$ goes to bucket $h(k) \bmod m$; $n$ is the number of stored keys and $\alpha = n / m$ the load factor.
+
+### Brute Force
+
+- **All subarrays.** Two loops over $l$ and $r$ with a running sum: $n(n+1)/2 = 2 \cdot 10^{10}$ steps for $n = 2 \cdot 10^5$. Too slow.
+- **Count earlier prefix sums in a `map`.** Scan $r$ from 1 to $n$; before storing $S[r]$, add the number of earlier prefix sums equal to $S[r] - x$. That is $n$ lookups and $n$ inserts, $O(n \log n)$ in a balanced tree: about $2 \cdot 2 \cdot 10^5 \cdot 18 \approx 7 \cdot 10^6$ comparisons. This is fast enough, and safe.
+- **The same with `unordered_map`.** Expected $O(1)$ per operation: $O(n)$ in total, a few times faster than the `map` at large $n$. The keys are prefix sums up to $2 \cdot 10^{14}$ in absolute value, too large for an array.
+
+The question of this page is the third line: why is a hash table $O(1)$, when is it not, and how do you make sure it is.
+
+### The Idea: Buckets, Chains, And A Random Hash
+
+`unordered_map` (in both libstdc++ and libc++) is **separate chaining**: an array of $m$ buckets, each a linked list of the keys whose hash leaves remainder $i$. A lookup computes the bucket and walks only its chain.
+When an insert would make $n > m \cdot$ `max_load_factor()`, the table **rehashes**: it allocates about twice as many buckets (a prime number in libstdc++) and moves every key. Here is the table of the [worked example](#worked-example-step-by-step) after all its operations: 5 keys in 11 buckets, no chain longer than 1.
+
+<ArrayPointersView frame={overview('en')} lang="en" />
+
+What to notice: each row is a bucket (`b0` … `b10`) followed by its chain. With 5 keys in 11 buckets the load is $0.45$; a find computes the bucket and compares with at most one key.
+
+The catch is the hash. If $h$ spreads keys like a random function, each chain has about $\alpha \le 1$ keys. But libstdc++'s `std::hash<long long>` is the identity, $h(k) = k$, so the bucket of $k$ is $k \bmod m$, and **multiples of $m$ all go to bucket 0**. The fix is a hash that scrambles the bits and is seeded at run time, so that no test written in advance knows it: [the template](#the-template).
+
+### How Far It Scales
+
+Numbers for Subarray Sums II at $n = 2 \cdot 10^5$, measured with g++ 16 (libstdc++, `-O2`) on one laptop, recorded in `viz/hash-tables/figures.ts` and checked by its test. Timings vary with the machine; the ratios and bucket counts do not.
+
+- **Bucket counts.** Inserting into an empty `unordered_map<long long, int>`, the bucket count jumps through the primes $13, 29, 59, 127, 257, 541, \dots, 85\,229, 172\,933, 351\,061$ (each about twice the previous). It is $172\,933$ while the map holds $85\,230$ to $172\,933$ keys. `reserve(200001)` sets it to $202\,409$ at once.
+- **Time.** The solution does $n$ finds and $n + 1$ inserts. With `SplitMixHash` it runs in **0.02 s** on every max test. With the default hash on the anti-hash test (all prefix sums multiples of $172\,933$, [kit](#generate-tests-and-compare)) it takes **17.8 s**: 890 times slower. While the bucket count is $172\,933$, keys $85\,230..172\,933$ (87 704 of them) all join one chain, so one pass over them walks $11\,320\,963\,876$ chain entries.
+- **`reserve`.** Inserting $10^6$ random keys takes 0.159 s without `reserve` and 0.078 s with it; $2 \cdot 10^6$ keys take 0.416 s and 0.199 s (2.09 times faster). Each rehash re-allocates the bucket array and relinks every node.
+- **Memory.** A libstdc++ node holds a `next` pointer (8 bytes), the pair `<const long long, int>` (16 with padding) and, for a custom hash, the cached hash value (8): 32 bytes; each bucket is one pointer (8 bytes). With `reserve(n + 1)` the solution requests $200\,001 \cdot 32 + 202\,409 \cdot 8 = 8\,019\,304$ bytes, about 8 MB: 3% of 256 MB. Measured: 10.5 MB resident.
+- **Per element at $n = 2 \cdot 10^5$** (requested heap bytes): `unordered_map` 46.0 (40.1 with `reserve`), `gp_hash_table` 62.9 (94.4 at the peak of a resize), `map` 48.0, sorted `vector<pair<long long, int>>` 16.0.
+- **Recursion:** none.
+
+| $n$ | all subarrays, $n^2/2$ | `map`, $\approx 2n \log_2 n$ compares | `unordered_map` + `SplitMixHash`, $\approx 2n$ | default hash, anti-hash test |
+| --- | --- | --- | --- | --- |
+| $10^3$ | $5 \cdot 10^5$, yes | $2 \cdot 10^4$, yes | $2 \cdot 10^3$, yes | tiny chains |
+| $2 \cdot 10^5$ | $2 \cdot 10^{10}$, no | $7 \cdot 10^6$, yes | $4 \cdot 10^5$, yes (0.02 s) | $1.1 \cdot 10^{10}$ chain steps, no (17.8 s) |
+| $10^6$ | $5 \cdot 10^{11}$, no | $4 \cdot 10^7$, yes | $2 \cdot 10^6$, yes | no |
+
+## Worked Example, Step By Step
+
+A table that does what `unordered_map` does, small enough to watch: `ChainedHashMap(5, false)` from [chained-hash-map.cpp](#the-chaining-model), 5 buckets, the identity hash, `max_load = 1`. Insert the keys $12, 7, 22, 3, 17$ (each with value $10k$), find 22, find 9, insert 8, erase 7.
+The figures are steps of the [visualizer](#guided-exercise), which runs the template's lines.
+
+<ArrayPointersFrame demo={chainDemo} step={W.push22} lang="en" />
+
+What to notice: $12, 7, 22$ all leave remainder 2 when divided by 5, so they form one chain in bucket 2; nothing else is in the table yet.
+
+<ArrayPointersFrame demo={chainDemo} step={W.push17} lang="en" />
+
+What to notice: after $3$ (bucket 3) and $17$ (bucket 2 again), bucket 2 holds 4 of the 5 keys. The load is exactly $1.0$, so no rehash yet, but the table is as bad as a list for these keys.
+
+<ArrayPointersFrame demo={chainDemo} step={W.find22} lang="en" />
+
+What to notice: `find(22)` compares with 12 and 7 before it finds 22 at position 3 of the chain. The cost of a lookup is the length of the chain walked, not $n$ and not 1.
+
+<ArrayPointersFrame demo={chainDemo} step={W.find9} lang="en" />
+
+What to notice: 9 goes to bucket 4, which is empty: "not found" after zero comparisons. An absent key costs the length of its chain, which is 0 here.
+
+<ArrayPointersFrame demo={chainDemo} step={W.rehash} lang="en" />
+
+What to notice: inserting 8 would make $n = 6 > 1.0 \cdot 5$, so the table first rehashes to $2 \cdot 5 + 1 = 11$ buckets and moves every key to $k \bmod 11$. The long chain is gone: the longest chain now has length 1.
+
+<ArrayPointersFrame demo={chainDemo} step="last" lang="en" />
+
+What to notice: 8 went to bucket 8, and `erase(7)` removed 7 from bucket 7: 5 keys in 11 buckets, the overview figure. The rehash fixed this example only because 11 happens not to divide the keys; the counterexample below shows keys chosen against it.
+
+## Guided Exercise
+
+The visualizer runs `find`, `assign`, `erase` and `rehash` of [chained-hash-map.cpp](#the-chaining-model) with the identity hash (the code panel is that file). Input: the number of buckets $m$ and the operations: a plain number inserts it, `?k` finds $k$, `-k` erases it. It opens on the worked example.
+
+1. Step through the first five inserts and, before each, say which bucket the key goes to and how many keys it is compared with.
+2. Before the rehash step, predict the new bucket of each of the 5 keys.
+3. Set $m = 7$ and the operations `7 14 21 28 35 ?35`. **Predict** the length of the longest chain and the number of comparisons of `?35`.
+4. With $m = 7$, find six keys below 100 that never share a bucket, and check them in the visualizer.
+5. Set $m = 3$ and insert `1 2 3 4`. **Predict** when the rehash happens and the new number of buckets.
+
+<ChainingViz client:visible lang="en" />
+
+<Hint title="Check 1">
+12 → bucket 2 (0 comparisons), 7 → 2 (1: with 12), 22 → 2 (2), 3 → 3 (0), 17 → 2 (3). Each insert first runs `find`, so it walks the whole chain.
+</Hint>
+
+<Hint title="Check 2">
+$12 \bmod 11 = 1$, $7 \to 7$, $22 \to 0$, $3 \to 3$, $17 \to 6$: five different buckets.
+</Hint>
+
+<Hint title="Check 3">
+All five keys are multiples of 7, so all are in bucket 0: a chain of 5, and `?35` compares with 7, 14, 21, 28 before it finds 35 (5 comparisons). No rehash happens because $n = 5 \le 7$.
+</Hint>
+
+<Hint title="Check 4">
+Any six keys with different remainders mod 7, for example $1, 2, 3, 4, 5, 6$ or $7, 15, 23, 31, 39, 47$ (remainders $0, 1, 2, 3, 4, 5$).
+</Hint>
+
+<Hint title="Check 5">
+After `1 2 3` the load is $3/3 = 1.0$; inserting 4 would make it $4/3 > 1$, so the table rehashes to $2 \cdot 3 + 1 = 7$ buckets before storing 4.
+</Hint>
+
+## Why It Works
+
+> **Invariant.** Every stored key $k$ is in the chain of bucket $h(k) \bmod m$, exactly once, and $n \le m \cdot$ `max_load` after every insert.
+
+*Correctness.* `find(k)` looks only in bucket $h(k) \bmod m$; by the invariant, $k$ is there if it is stored at all. `assign` runs `find` first, so a key is never stored twice. `rehash` moves every key to its bucket under the new $m$, which restores the invariant for the new $m$. Correctness needs nothing from $h$ except that it is a function: any hash, even a constant, gives right answers. Only the **time** depends on $h$.
+
+### Expected Time With A Universal Hash
+
+A family $\mathcal{H}$ of functions from keys to $\{0, \dots, m - 1\}$ is **universal** if for any two keys $x \ne y$, $\Pr_{h \in \mathcal{H}}[h(x) = h(y)] \le 1/m$ when $h$ is drawn uniformly from $\mathcal{H}$.
+
+*Claim (CLRS Theorem 11.3).* With $h$ drawn from a universal family, a table with $n$ stored keys and $m$ buckets: the expected number of keys compared by `find(k)` is at most $\alpha = n / m$ if $k$ is absent, and at most $1 + \alpha$ if $k$ is present.
+
+*Proof.* For a stored key $y \ne k$ let $X_y = 1$ if $h(y) = h(k)$, else 0; $E[X_y] = \Pr[h(y) = h(k)] \le 1/m$. The chain of $k$'s bucket holds $\sum_y X_y$ keys other than $k$, so by linearity its expected size is at most $n / m$ (or $(n - 1) / m$ plus $k$ itself if $k$ is stored). The keys are fixed **before** $h$ is drawn; that is the whole point. ∎
+
+With `max_load = 1`, $\alpha \le 1$, so a find compares with at most 2 keys in expectation. For the solution of the motivating problem, $\alpha = 200\,001 / 202\,409 \approx 0.99$.
+
+### Rehashing Costs O(1) Amortised
+
+Each rehash moves all $n$ keys, but it happens only when $n$ passes $m$ and then $m$ roughly doubles. The moves over $n$ inserts are at most $n + n/2 + n/4 + \dots < 2n$, so $n$ inserts cost $O(n)$ in total (the same argument as `vector::push_back`). `reserve(n)` avoids even that by choosing $m \ge n$ at the start.
+
+### Counterexample: The Identity Hash And Multiples Of m
+
+The theorem needs $h$ to be random **and independent of the keys**. The identity hash is one fixed function, so the test author can choose the keys after looking at it: with $m = 7$ buckets, the keys $7, 14, 21, 28, 35, 42$ all have remainder 0.
+
+<ArrayPointersView frame={antiHash('en', false)} lang="en" />
+
+<ArrayPointersView frame={antiHash('en', true)} lang="en" />
+
+What to notice: with the identity hash all six keys share bucket 0, so the $j$-th insert compares with $j - 1$ keys and $n$ inserts cost about $n^2 / 2$. The same keys hashed by `splitmix64` (no seed) land in buckets $2, 5, 2, 4, 6, 5$: the longest chain has 2 keys. In a real `unordered_map` the attacker picks multiples of a bucket count the table will have (for libstdc++, a prime such as $172\,933$ from the list in [How Far It Scales](#how-far-it-scales)).
+
+A fixed mixer alone is not enough either: anyone can compute `splitmix64` and search for keys that collide modulo $m$. The seed, read from the clock when the program starts, makes $h$ unknown to the test author, which is what the theorem assumes. (`splitmix64` with a random seed is not provably universal, but no attack on it is known and it passes every statistical test; [universal families](#universal-and-k-independent-families) with a proof exist and are a little slower.)
+
+## Implementation
+
+| Operation (`unordered_map<long long, int, SplitMixHash> cnt`) | Cost | Precondition / note |
+| --- | --- | --- |
+| `cnt.reserve(n)` | $O(n)$, once | $n$ = the number of keys you will insert |
+| `cnt.find(k)`, `cnt.count(k)` | $O(1)$ expected | inserts nothing |
+| `cnt[k]` | $O(1)$ expected | inserts $k$ with value 0 if absent |
+| `cnt.erase(k)` | $O(1)$ expected | returns the number erased (0 or 1) |
+| `cnt.clear()` | $O(n + m)$ | keeps the bucket array: $O(m)$ even when empty |
+
+### The Template
+
+The exact file from `templates/`, compiled with sanitizers and checked against `std::map` on 100 000 random operations and against the reference `splitmix64` values.
+
+<CodeFromFile path="templates/foundations/splitmix-hash.cpp" mark="25-34" />
+
+- **Lines 25–30:** `splitmix64`, S. Vigna's finaliser: add a constant, then three xor-shift-multiply rounds. Every input bit changes about half of the output bits, so keys that differ only in high bits (multiples of anything) get unrelated hash values.
+- **Lines 31–34:** the seed is read from the clock at the first call; a test written before your program runs cannot know it. Use it as the **third** template argument: `unordered_map<long long, int, SplitMixHash>`.
+
+The [STL page](../../foundations/stl/#the-template) teaches the same file as its template; this page is its full reference.
+
+### The Chaining Model
+
+What `unordered_map` does inside, as a short file you can print and modify (the visualizer runs it): buckets as vectors, `bucket(key)` with the identity or `splitmix64`, grow to $2m + 1$ buckets when $n + 1 > m$.
+
+<CodeFromFile path="templates/data-structures/chained-hash-map.cpp" mark="36-39,43-47,49-57,71-76" />
+
+- **Lines 36–39:** the bucket is the hash modulo $m$; with `mix = false` it is `key % m`, exactly the libstdc++ behaviour for integers (whose `std::hash` is the identity).
+- **Lines 43–47:** `find` walks one chain.
+- **Lines 49–57:** `assign` finds first (no duplicates), rehashes when the load would exceed `max_load`, then appends.
+- **Lines 71–76:** `rehash` moves every key to its bucket under the new $m$.
+
+The template's test checks it against `std::map` with both hashes, including a table that degenerates to one chain.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.cpp" mark="39-41,47-49" />
+
+- **Lines 39–41:** the map counts earlier prefix sums; `reserve(n + 1)` (there are $n + 1$ prefix sums) avoids every rehash; `cnt[0] = 1` stores $S[0]$, the empty prefix.
+- **Lines 47–48:** `find(sum - x)`: the number of earlier $l$ with $S[l] = S[r] - x$. `find`, not `cnt[sum - x]`, so missing keys are not inserted.
+- **Line 49:** store $S[r]$ after the lookup, so that $l < r$.
+- The answer reaches $n(n + 1)/2 = 20\,000\,100\,000$ when all values are 0 and $x = 0$: `long long`. Time $O(n)$ expected, memory about 8 MB ([numbers](#how-far-it-scales)).
+
+## Common Mistakes
+
+Each mistake comes with a test that exposes it. Mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. The default hash on a judge with hacks.**
+
+```cpp
+unordered_map<long long, int> cnt;   // WRONG on Codeforces-style judges: identity hash
+```
+
+Test: the generator's `max` shape 2 ($a_i = 172\,933$, so every prefix sum is a multiple of the bucket count libstdc++ uses for $85\,230$–$172\,933$ keys). Built with g++, the program takes 17.8 s instead of 0.02 s. Fix: `unordered_map<long long, int, SplitMixHash>`. `reserve` does **not** fix it: shape 3 targets the bucket count after `reserve(200001)`, $202\,409$.
+
+**2. Forgetting the empty prefix.**
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt;   // WRONG: no cnt[0] = 1
+```
+
+Test: `1 5` / `5`. Expected `1` (the whole array); this prints `0`, because the subarray starting at position 1 needs $S[0] = 0$ in the map.
+
+**3. `int` for the answer.**
+
+```cpp
+int answer = 0;   // WRONG: up to n(n+1)/2 = 2e10
+```
+
+Test: the generator's `max` shape 1 ($n = 2 \cdot 10^5$ zeros, $x = 0$). Expected $20\,000\,100\,000$; this prints $-1\,474\,736\,480$. The small tests cannot show it.
+
+**4. Looking up with `[]`.**
+
+```cpp
+answer += cnt[sum - x];   // inserts sum - x when it is absent
+```
+
+Not wrong, but every lookup of a missing key inserts it: up to $2n$ keys instead of $n + 1$, past the reserved size, so the table rehashes and uses twice the memory. Fix: `find` (line 47). With `const` maps `[]` does not compile, which is a hint.
+
+**5. Clearing a reserved table in every test case.**
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt; cnt.reserve(1 << 20);
+for (int t = 0; t < T; ++t) { cnt.clear(); /* ... */ }   // clear() is O(bucket count)
+```
+
+Test: $T = 10^5$ test cases with $n = 2$ each. `clear()` walks all $2^{20}$ buckets every time: about $10^{11}$ steps. Fix: declare the map inside the loop and `reserve(n)` for that test's $n$.
+
+## Generate Tests And Compare
+
+The CSES sample passes with every hash and with mistake 3. The general workflow (the three generator modes, the stress loop `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing at the limits)
+is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Subarray Sums II (motivating) | all $O(n^2)$ subarrays with a running sum; the checker recomputes with `std::map` | 8 |
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.gen.cpp" mark="15-23" />
+
+The marked lines are the edge list. Small inputs have $n \le 10$ with values in $-2..2$ (many equal prefix sums), $\pm 10^9$, or $-9..9$, and $x$ usually the sum of a real subarray. Max inputs have $n = 2 \cdot 10^5$ in four shapes (lines 5–12): random; all zeros with $x = 0$; and two **anti-hash** shapes, all values equal to a libstdc++ bucket count $P$ and $x = -P$, so that every prefix sum is a multiple of $P$.
+
+<CodeFromFile path="solutions/data-structures/hash-tables-universal-perfect/subarraysums2.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh subarraysums2 500` in `solutions/data-structures/hash-tables-universal-perfect` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/hash-tables-universal-perfect --max 3` from the repo root.
+
+**The anti-hash shapes need GCC.** The bucket counts belong to libstdc++; a build with Apple clang (libc++) uses other primes, so the attack does not trigger there. To see it, build the default-hash version with g++:
+`g++ -O2 variants/subarraysums2-default-hash.cpp -o slow && ./subarraysums2.gen 2 max | ./slow` (about 18 s), against 0.02 s for the solution. The measurement program `variants/hash-table-measurements.cpp` prints the bucket list, the `reserve` timings and the per-element memory of [How Far It Scales](#how-far-it-scales).
+
+**What the kit caught.** With bugs injected on purpose: no `cnt[0] = 1` ([mistake 2](#common-mistakes)) failed edge case 1; `find(x - sum)` (wrong sign) failed edge case 5; an `int` answer ([mistake 3](#common-mistakes)) passed every small and edge test and failed only `max` seed 1, where the checker expected $20\,000\,100\,000$.
+
+**When a hash test is slow,** print `bucket_count()`, `load_factor()` and the longest chain (`max over i of bucket_size(i)`) after the inserts. A longest chain near $n$ means a broken or missing hash; a load far above 1 means a wrong `max_load_factor`. **When it is wrong,** the hash is never the cause (any hash is correct): compare the map's contents with a `std::map` run on the same input.
+
+**Edge-case checklist for hash maps:**
+
+- $n = 1$, with the answer 1 and with the answer 0;
+- many equal keys (all zeros); keys that are negative, $0$, and up to $\pm 2 \cdot 10^{14}$;
+- the largest answer (overflow of `int`);
+- keys that are all multiples of one bucket count (the attack), with and without `reserve`;
+- many small test cases in one input (`clear()` cost, mistake 5).
+
+The generator covers all items except the last (one test per input).
+
+## Going Deeper
+
+Everything above is the core: how `unordered_map` works, why a random seeded hash makes it $O(1)$ expected, and how to use it safely. This layer is the reference: hash families with proofs (universal, $k$-independent, tabulation), open addressing and `gp_hash_table`, cuckoo hashing with $O(1)$ worst-case lookups, FKS perfect hashing for static sets, and the special cases of hashing pairs and strings.
+
+## Variants
+
+### Universal And k-Independent Families
+
+- **Carter–Wegman.** Pick a prime $p$ larger than every key, draw $a \in \{1, \dots, p - 1\}$ and $b \in \{0, \dots, p - 1\}$, and let $h(k) = ((a k + b) \bmod p) \bmod m$. This family is universal: for $x \ne y$, the pair $(ax + b, ay + b) \bmod p$ takes every pair of different values exactly once over the choices of $(a, b)$, and at most a $1/m$ fraction of those pairs agree modulo $m$ (CLRS Theorem 11.5). For 64-bit keys, $p = 2^{61} - 1$ with `__int128` products works.
+- **Multiply-shift** (Dietzfelbinger et al.): for $m = 2^s$ and 64-bit keys, $h(k) = (a k \bmod 2^{64}) \gg (64 - s)$ with a random odd $a$. One multiplication; collision probability at most $2/m$ ("2-universal" in the weaker sense). This is the fastest provable choice.
+- **$k$-independence.** A family is $k$-independent if any $k$ distinct keys get independent, uniform hash values. Universal is weaker than 2-independent; Carter–Wegman with $b$ is 2-independent; a random polynomial of degree $k - 1$ modulo $p$ is $k$-independent. Chaining needs only universality for $O(1)$ expected time; linear probing needs 5-independence for $O(1)$ expected probes (Pagh, Pagh and Ružić), and cuckoo hashing needs more.
+- **Tabulation hashing.** Split a 64-bit key into 8 bytes $c_0, \dots, c_7$ and let $h(k) = T_0[c_0] \oplus \dots \oplus T_7[c_7]$ with 8 tables of 256 random 64-bit words (16 KB). It is only 3-independent, but Pătraşcu and Thorup proved that it gives linear probing and cuckoo hashing the same guarantees as truly random hashing. It is fast because the tables stay in cache.
+
+**Pitfall: `h(k) = (a k + b) mod m` without the prime.** Modulo $m$ directly (for example $m = 2^{20}$) the family is not universal: keys that differ by a multiple of $m$ always collide, whatever $a$ and $b$ are.
+
+### Hashing Pairs, Strings And Other Keys
+
+`std::hash` has no specialisation for `pair`, so `unordered_map<pair<int, int>, int>` does not compile. Combine first: for two 32-bit values, `splitmix64(((uint64_t)a << 32) ^ (uint32_t)b + SEED)` hashes the packed pair, which is injective. For three or more fields, fold: `h = splitmix64(h ^ field)` per field.
+
+**Pitfall: symmetric combinations.** `hash(a) ^ hash(b)` gives the same value for $(a, b)$ and $(b, a)$, and 0 for every $(a, a)$: an easy anti-hash test. Pack or mix sequentially instead.
+
+String keys use `std::hash<string>` (a byte hash, not the identity) and are not the classic target, but the cost of hashing a key is its length: a map of $10^5$ strings of length $10^4$ hashes $10^9$ characters. Compare substrings with [String Hashing](../../strings/hashing/) instead of storing them.
+
+### Open Addressing And Linear Probing
+
+Store the keys in the slot array itself: key $k$ starts at slot $h(k) \bmod m$ and, if it is taken, tries $h(k) + 1$, $h(k) + 2$, … (wrapping around). There are no nodes and no pointers, so the memory is one slot per position and the probes walk consecutive memory, which is fast in cache.
+
+<ArrayPointersView frame={linearProbingFrame('en')} lang="en" />
+
+What to notice: with $m = 11$ and the identity hash, $12, 23, 34$ all start at slot 1 and fill slots 1, 2, 3; then 5 lands in its own slot 5, 16 starts at 5 and moves to 6, and 1 starts at slot 1 and walks through the whole **cluster** 1–3 to slot 4 (4 probes). Keys that start in different slots still join the same cluster, so clusters grow faster than chains.
+
+*Cost.* With a random hash and load $\alpha < 1$, Knuth's analysis gives about $\frac12\bigl(1 + \frac{1}{1 - \alpha}\bigr)$ probes for a successful search and $\frac12\bigl(1 + \frac{1}{(1 - \alpha)^2}\bigr)$ for an unsuccessful one: 1.5 and 2.5 at $\alpha = 0.5$, but 5.5 and 50.5 at $\alpha = 0.9$. Keep the load at most $1/2$.
+
+**Pitfall: deleting.** Emptying a slot breaks the probe sequences that passed through it (a later find stops early). Mark it as a **tombstone** (skipped by finds, reused by inserts, removed at the next rebuild) or shift the following keys of the cluster back.
+
+### gp_hash_table (PBDS)
+
+GCC's policy-based data structures include `__gnu_pbds::gp_hash_table<K, V, H>`, an open-addressing table ([PBDS](../pbds-order-statistics/) explains the library). It is a drop-in replacement for `unordered_map` in most code and was the fastest container measured here: $2 \cdot 10^6$ inserts in 0.111 s, against 0.199 s for `unordered_map` with `reserve`.
+
+```cpp
+#include <ext/pb_ds/assoc_container.hpp>
+__gnu_pbds::gp_hash_table<long long, int, SplitMixHash> cnt;   // GCC only
+```
+
+**Pitfall: it is attackable too.** Its default hash for integers is also weak and its table sizes are powers of two, so pass `SplitMixHash` exactly as for `unordered_map`. It does not exist in libc++ (Apple clang); it used 62.9 bytes per element here (94.4 at the peak of a resize), more than `unordered_map`.
+
+### Cuckoo Hashing
+
+Two tables $T_1, T_2$ of $m$ slots and two hash functions $h_1, h_2$. A key is stored in $T_1[h_1(k)]$ or $T_2[h_2(k)]$, never anywhere else, so a **lookup reads two slots in the worst case**. To insert $k$, put it in $T_1[h_1(k)]$; if a key $y$ was there, $y$ is kicked out and moves to its other table; that may kick another key, and so on. If the kicks go on too long (a cycle), rebuild with new hash functions.
+
+<ArrayPointersView frame={cuckooFrame('en')} lang="en" />
+
+What to notice: with the toy pair $h_1(k) = k \bmod 7$ and $h_2(k) = \lfloor k / 7 \rfloor \bmod 7$, the keys $3, 0, 10$ give $T_1 = [0, \cdot, \cdot, 10]$ and $T_2 = [3, \dots]$ (10 kicked 3 out of $T_1[3]$ into $T_2[0]$). Then 7 takes $T_1[0]$ and kicks 0 into $T_2[0]$, which kicks 3 back to $T_1[3]$, which kicks 10 into $T_2[1]$, an empty slot: the path $7 \to 0 \to 3 \to 10$ (the legend marks the new key and the moved keys). Afterwards every key is at one of its two positions.
+
+<CodeFromFile path="templates/data-structures/cuckoo-hash.cpp" mark="48-54,68-77,82-94" />
+
+*Cost.* With load at most $1/2$ (at most $m$ keys in $2m$ slots) and sufficiently random hash functions, an insert moves $O(1)$ keys in expectation and a rebuild is needed with probability $O(1/m)$ per insert (Pagh and Rodler), so inserts are $O(1)$ expected amortised; finds and erases are $O(1)$ worst case. Memory: $2m$ slots.
+
+**Pitfall: an unbounded kick loop.** A cycle of kicks never ends; the template stops after `MAX_KICKS = 64` kicks (line 84) and rebuilds with new seeds at the same size (line 75). Above load $1/2$ the failure probability rises sharply: the template doubles $m$ before that.
+
+### Perfect Hashing (FKS)
+
+For a **static** set of $n$ keys, FKS (Fredman, Komlós, Szemerédi) builds a table with $O(1)$ worst-case lookups in $O(n)$ space:
+
+1. Hash the $n$ keys into $m = n$ buckets with $h$ from a universal family. Retry until $\sum_i n_i^2 \le 4n$, where $n_i$ is the size of bucket $i$. Since $E[\sum n_i^2] = n + n(n - 1)/m \le 2n - 1$, Markov's inequality makes each try succeed with probability at least $1/2$.
+2. For each bucket, build a second-level table of $n_i^2$ slots with its own $h_i$, retrying until it has no collision. With $n_i^2$ slots, the expected number of colliding pairs is $\binom{n_i}{2} / n_i^2 < 1/2$, so each try succeeds with probability more than $1/2$.
+
+A lookup is two hash evaluations and one comparison. The build is $O(n)$ expected. Contest problems almost never need it (a sorted array or a hash map is enough), but it is the textbook answer to "constant worst-case lookup with linear space" (CLRS Section 11.5).
+
+**Pitfall: the second level needs $n_i^2$ slots, not $n_i$.** With $n_i$ slots a collision-free function is unlikely (birthday paradox) and the retry loop runs for a long time.
+
+### Variant Chooser
+
+| Situation | Use | Time, memory |
+| --- | --- | --- |
+| count by key / seen-before, large keys, hackable judge | `unordered_map` + `SplitMixHash` + `reserve` | $O(1)$ expected, about 40 B per key |
+| the same, GCC, speed matters | `gp_hash_table` + `SplitMixHash` | about 2 times faster, about 63 B per key |
+| need a proof of the expected time | Carter–Wegman, multiply-shift or tabulation | $O(1)$ expected |
+| read-heavy dictionary, worst-case lookup | cuckoo hashing | 2 probes per find, $2m$ slots |
+| static set, $O(1)$ worst case, $O(n)$ space | FKS perfect hashing | 2 hashes per find |
+| small integer keys | a plain array | $O(1)$ worst case |
+
+For the situations where a hash table is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **`max_load_factor`.** Lowering it (say to 0.25) shortens chains at the cost of 4 times as many buckets; with a good hash and `reserve` it rarely pays off.
+- **`reserve` vs `rehash`.** `reserve(n)` makes room for $n$ keys at the current maximum load; `rehash(b)` asks for at least $b$ buckets. Both re-bucket immediately.
+- **Iteration order.** Unspecified and different between libraries; never print a hash map in "its" order when the output must be deterministic.
+- **Library differences.** libstdc++ and libc++ use different bucket-count primes and growth rules; the attack is the same idea, only the numbers change. Measure with the judge's compiler.
+- **Counting with `vector` + sort.** For $n$ keys known in advance, sorting them and counting runs is $O(n \log n)$, 16 bytes per element, and cannot be attacked: often the simplest safe choice.
+- **Hash a fixed set once.** If the keys are known first, compress them to ranks $0..k-1$ and use arrays.
+
+## Connections And History
+
+- **The STL page** ([STL](../../foundations/stl/#unordered_map-and-unordered_set-buckets)) introduces `unordered_map`, the identity hash and the template; this page is the full reference behind it.
+- **String hashing** ([String Hashing](../../strings/hashing/)) hashes sequences to compare them; its collision analysis is the same birthday-type argument, but the hash values are compared directly, not used as bucket numbers. Random 64-bit labels per element (XOR / Zobrist hashing of sets) combine both ideas.
+- **Meet in the middle** ([Meet in the Middle](../../advanced/meet-in-the-middle/)) counts matching half-sums with a hash map; the same anti-hash advice applies.
+- **Balanced trees and order statistics** ([PBDS](../pbds-order-statistics/)) are the choice when order matters; offline [compression](../offline-tricks/#coordinate-compression) replaces hashing when all keys are known.
+- **History.** Chaining is credited to H. P. Luhn (IBM, 1953) and was published by A. Dumey (1956); linear probing (used at IBM in 1954 by G. Amdahl, E. McGraw and A. Samuel) was first described in print by W. W. Peterson (1957); D. Knuth analysed linear probing in 1963. J. L. Carter and M. Wegman introduced universal hashing (STOC 1977; journal version 1979); M. Fredman, J. Komlós and E. Szemerédi perfect hashing with $O(1)$ worst-case lookups (FOCS 1982; J. ACM 1984); R. Pagh and F. Rodler cuckoo hashing (2001); M. Pătraşcu and M. Thorup the power of simple tabulation (2011). The splitmix64 generator is due to G. Steele, D. Lea and C. Flood (2014); the usual C version is S. Vigna's (2015), whose finaliser uses the constants of D. Stafford's "Mix13" bit mixer; the contest anti-hash attack on `unordered_map` was popularised by neal's Codeforces blog (2018).
+
+## Check Yourself
+
+1. An `unordered_map<long long, int>` (libstdc++, default hash) holds 100 000 keys. Its bucket count is $172\,933$. Which keys would you insert to make each further insert slow, and why does inserting more of them eventually stop the slowdown?
+
+<Hint title="Answer">
+Multiples of $172\,933$: they all go to bucket 0. After $172\,933$ keys the table rehashes to $351\,061$ buckets, where those multiples spread out (they are not multiples of $351\,061$); the attacker must then switch to multiples of the next prime. The kit's shape 2 attacks exactly the range $85\,230$–$172\,933$.
+</Hint>
+
+2. Find the bug, and give a tiny test that exposes it.
+
+```cpp
+unordered_map<long long, int, SplitMixHash> cnt;
+long long sum = 0, answer = 0;
+for (int i = 0; i < n; ++i) {
+    sum += a[i];
+    ++cnt[sum];
+    answer += cnt[sum - x];
+}
+```
+
+<Hint title="Answer">
+Two bugs: $S[0] = 0$ is never stored (mistake 2), and $S[r]$ is stored **before** the lookup, so with $x = 0$ every prefix sum counts itself ($l = r$, an empty subarray). Test: `1 0` / `5`: expected 0, this prints 1. Fix: `cnt[0] = 1` before the loop, and look up before storing.
+</Hint>
+
+3. Is the expected $O(1)$ bound still valid if the seed is a fixed constant written in the code?
+
+<Hint title="Answer">
+No. The theorem needs the hash to be drawn **after** the keys are fixed. With a constant seed the function is fixed and public (the source is on the judge after hacking starts), so a test can be built against it, as against the identity.
+</Hint>
+
+4. A problem stores $10^6$ pairs `(int, int)` in a hash set, memory limit 64 MB. Which container and hash do you use, and roughly how much memory does it take?
+
+<Hint title="Answer">
+Pack each pair into one `uint64_t` and use `unordered_set<uint64_t, SplitMixHash>` with `reserve(10^6)`: a node of about 24 bytes (next pointer, key, cached hash) plus 8 bytes per bucket, about 32 MB. A sorted `vector<uint64_t>` with `binary_search` takes 8 MB if all pairs are known first.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "hash map" or name the better tool.
+
+   - (a) $2 \cdot 10^5$ values up to $10^9$; for each, how many times did it occur before, online.
+   - (b) $10^6$ values in $[1, 10^6]$; count each value.
+   - (c) Count the distinct substrings of length $k$ of a string of length $10^5$.
+   - (d) $2 \cdot 10^5$ inserts and "the smallest stored value greater than $x$".
+   - (e) Count pairs $i < j$ with $a_j - j = a_i - i$, values up to $10^9$, on Codeforces.
+   - (f) A fixed set of $10^6$ keys and $10^7$ membership queries, with a guaranteed bound per query.
+
+<Hint title="Answer">
+(a) hash map with a safe hash. (b) a trap: an array of counts. (c) string hashing (rolling hash) plus a hash set of the hash values, or a suffix structure. (d) a trap: `set::upper_bound`. (e) hash map with `SplitMixHash` (CF 1520D). (f) cuckoo or FKS perfect hashing (Going Deeper), or a sorted array with binary search if $\log n$ is fine.
+</Hint>
+
+6. (Going Deeper) Why does linear probing with load 0.9 cost far more per unsuccessful search than chaining with load 0.9?
+
+<Hint title="Answer">
+In chaining an unsuccessful search walks one chain, $\alpha = 0.9$ keys on average. In linear probing it walks to the end of a cluster, and clusters merge: the expected cost is about $\frac12(1 + 1/(1 - \alpha)^2) = 50.5$ probes at $\alpha = 0.9$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating. No VNOJ problem in the VNOI Wiki index is about hash maps (the index lists only string-hashing problems, on [String Hashing](../../strings/hashing/)).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Subarray Sums II', url: 'https://cses.fi/problemset/task/1661', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Sum of Two Values', url: 'https://cses.fi/problemset/task/1640', note: 'value -> index in a hash map, one pass (The Template); or sort + two pointers' },
+		{ judge: 'Codeforces', name: '1520D - Same Differences', url: 'https://codeforces.com/problemset/problem/1520/D', rating: 1200, note: 'count equal a_i - i: the motivating pattern on a hackable judge (mistake 1)' },
+		{ judge: 'Codeforces', name: '4C - Registration System', url: 'https://codeforces.com/problemset/problem/4/C', rating: 1300, note: 'string keys in unordered_map (Hashing Pairs, Strings And Other Keys)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '702B - Powers of Two', url: 'https://codeforces.com/problemset/problem/702/B', rating: 1500, note: 'for each a_j, 31 lookups of 2^k - a_j among earlier values (find, not [], mistake 4)' },
+		{ judge: 'Codeforces', name: '1748C - Zero-Sum Prefixes', url: 'https://codeforces.com/problemset/problem/1748/C', rating: 1600, note: 'the most frequent prefix sum per segment: count with a fresh map per segment (mistake 5)' },
+		{ judge: 'Library Checker', name: 'Associative Array', url: 'https://judge.yosupo.jp/problem/associative_array', note: 'set / get on 64-bit keys: compare unordered_map, gp_hash_table and the cuckoo template against the judge' },
+		{ judge: 'Codeforces', name: '1500A - Going Home', url: 'https://codeforces.com/problemset/problem/1500/A', rating: 1800, note: 'pair sums: store one pair per sum; the pigeonhole bound keeps the loop short' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1418G - Three Occurrences', url: 'https://codeforces.com/problemset/problem/1418/G', rating: 2500, note: 'random 64-bit labels per value (Universal And k-Independent Families) and a hash map of prefix signatures' },
+		{ judge: 'Codeforces', name: '1830C - Hyperregular Bracket Strings', url: 'https://codeforces.com/problemset/problem/1830/C', rating: 2400, note: 'random xor labels per interval, then count positions by label in a hash map' },
+	]}
+/>
+
+For *Sum of Two Values*:
+
+<Hint n={1}>
+Scan the array; before storing $a_i$, look up $x - a_i$ among the earlier values. The map stores value → index.
+</Hint>
+
+For *Same Differences*:
+
+<Hint n={1}>
+$a_j - a_i = j - i$ is $a_j - j = a_i - i$: count, for each $j$, the earlier indices with the same $a_i - i$.
+</Hint>
+
+<Hint n={2}>
+The answer can reach about $n^2 / 2$: `long long`. On Codeforces, use the safe hash; the problem had hacks.
+</Hint>
+
+For *Powers of Two*:
+
+<Hint n={1}>
+For each $a_j$ and each $k = 1..31$, add the number of earlier values equal to $2^k - a_j$ (it may be $\le 0$: skip).
+</Hint>
+
+For *Three Occurrences*:
+
+<Hint n={1}>
+A subarray is good when every value occurs in it a multiple of 3 times **and** at most 3 times. For the first condition, give each value $v$ a random 64-bit number $r_v$ and let the signature of a prefix be $\sum_v r_v \cdot (\text{count}_v \bmod 3)$ (wrapping modulo $2^{64}$); two prefixes with equal signatures differ by a multiple of 3 in every count, with high probability.
+</Hint>
+
+<Hint n={2}>
+"At most 3 times" is a left bound that only moves right (two pointers). Keep a hash map from signature to count for the prefixes inside the window, and remove prefixes as the bound moves.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Hash tables: contest checklist">
+
+**Key takeaways:**
+
+- `unordered_map` = buckets + chains + rehash at load 1: $O(1)$ **expected**, only with a hash that is random to the test.
+- The default integer hash is the identity: multiples of the bucket count collide. Use `SplitMixHash` (seeded at run time).
+- `reserve(n)` once: about 2 times faster inserts, no rehash.
+- About 40 B per key; a sorted `vector` is 16 B and cannot be attacked.
+
+**Recognition cues:** "count by value", "seen before", "value → index" with keys up to $10^9$–$10^{18}$; hackable judge.
+
+**Core to know by heart:**
+
+```cpp
+struct SplitMixHash {
+    static uint64_t splitmix64(uint64_t x) {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+    size_t operator()(uint64_t x) const {
+        static const uint64_t SEED = chrono::steady_clock::now().time_since_epoch().count();
+        return splitmix64(x + SEED);
+    }
+};
+```
+
+**Before submitting:**
+
+- the third template argument is there ([mistake 1](#common-mistakes)); `reserve(n)`;
+- `find` / `count` for lookups, `[]` only to insert ([mistake 4](#common-mistakes));
+- base cases such as $S[0]$ stored ([mistake 2](#common-mistakes)); `long long` counts ([mistake 3](#common-mistakes));
+- many test cases: a fresh map per test ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10^6$ keys: fine with `reserve` (0.08 s per $10^6$ inserts here); memory $\approx 40n$ bytes.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Subarray Sums II: students reduce it to "count earlier prefix sums equal to $S[r] - x$" and propose `map`.
+2. (10 min) Buckets and chains on the board with $m = 5$: the worked example up to the rehash; students predict each bucket.
+3. (10 min) The theorem: indicator variables, linearity, $1 + \alpha$; then ask "who chooses the keys, and when?".
+4. (10 min) The counterexample: multiples of 7; then run the kit's anti-hash shape with the default hash live (g++), 18 s against 0.02 s.
+5. (10 min) Students code the solution with the template and run mistake 2's and mistake 3's tests.
+
+**Homework:** Subarray Sums II, Sum of Two Values, Same Differences.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) `reserve` and the amortised rehash argument; the measured 2 times speed-up.
+7. (15 min) Linear probing on the board (the page's six keys); clusters and the $1/(1 - \alpha)^2$ cost; tombstones.
+8. (10 min) Cuckoo hashing: two slots per key, the kick path $7 \to 0 \to 3 \to 10$.
+9. (10 min) FKS in two levels; why $n_i^2$ slots.
+
+**Homework:** Powers of Two, Zero-Sum Prefixes; strong students try Three Occurrences.
+
+**Board example:** the worked example ($m = 5$, keys $12, 7, 22, 3, 17$, find 22 and 9, insert 8 with the rehash to 11, erase 7).
+
+**Questions to ask:** "Why is any hash correct?" (correctness only needs the key in its bucket.) "Why must the seed be random?" (the bound assumes the keys are fixed before the hash is drawn.) "Why does `reserve` not stop the attack?" (the attacker targets the reserved bucket count.)
+
+**Typical mistakes:** Common Mistakes 1 (default hash) and 4 (`[]` for lookups) are the most frequent; 2 shows up on the first sample with a prefix match; 3 only at the limits; 5 in multi-test problems. In variants: symmetric pair hashes and deleting in linear probing without tombstones.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms* (3rd ed.), chapter 11 "Hash Tables": chaining (Theorem 11.1–11.3), universal hashing (Theorem 11.5), open addressing and its probe bounds, perfect hashing (Section 11.5).
+- neal, [Blowing up unordered_map, and how to stop getting hacked on it](https://codeforces.com/blog/entry/62393) (Codeforces, 2018): the libstdc++ prime list, the attack and the splitmix64 hash used in the template.
+- [CP-Algorithms: String Hashing](https://cp-algorithms.com/string/string-hashing.html) for the polynomial side; [USACO Guide: Hashmaps](https://usaco.guide/gold/hashmaps) for `unordered_map`, custom hashes and `gp_hash_table` in contests.
+- R. Pagh, F. F. Rodler, *Cuckoo Hashing*, Journal of Algorithms, 2004; M. Pătraşcu, M. Thorup, *The Power of Simple Tabulation Hashing*, JACM 2012; M. L. Fredman, J. Komlós, E. Szemerédi, *Storing a Sparse Table with O(1) Worst Case Access Time*, JACM 1984.
+- Practice: [CSES Problem Set](https://cses.fi/problemset/) (Sorting and Searching), [Library Checker](https://judge.yosupo.jp/) (Data Structure).
+
+**Repo anchors:**
+
+- Templates: [splitmix-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/splitmix-hash.cpp), [chained-hash-map.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/chained-hash-map.cpp), [cuckoo-hash.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/cuckoo-hash.cpp)
+- [Subarray Sums II note](../../../practice/ladders/data-structures/hash-tables-universal-perfect/subarraysums2/), [Hash tables ladder](../../../practice/ladders/data-structures/hash-tables-universal-perfect/), measurement program `solutions/data-structures/hash-tables-universal-perfect/variants/hash-table-measurements.cpp`
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [String Hashing](../../strings/hashing/) (hashing sequences, collision probability), then [PBDS order statistics](../pbds-order-statistics/) for the ordered counterpart, and [Meet in the Middle](../../advanced/meet-in-the-middle/) for a classic hash-map consumer.

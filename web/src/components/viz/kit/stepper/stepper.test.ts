@@ -6,6 +6,7 @@ import { fieldParts, parseIntList, partsToFields, type Field } from './demo';
 import { decodeHash, encodeHash } from './hash';
 import { randInt, seeded } from './rng';
 import { pickStep } from './figure';
+import { LEFTOVER } from './demo-contract';
 
 const TEMPLATE = ['#include <x>', 'struct S {', '    void f() {', '        if (a) {', '        }', '    }', '};', 'int main() {', '    return 0;', '}'].join('\n');
 
@@ -79,6 +80,13 @@ describe('kit/stepper misc', () => {
 		expect(pickStep([1, 2, 3], -1)).toBe(3);
 		expect(pickStep([1, 2, 3], 9)).toBe(3);
 		expect(pickStep([], 0)).toBeUndefined();
+		expect(pickStep([1, 2, 3], 'last')).toBe(3);
+		expect(pickStep([1, 2, 3], -2)).toBe(2);
+		expect(pickStep([], 'last')).toBeUndefined();
+	});
+	it('LEFTOVER finds unfilled placeholders, also bracketed ones', () => {
+		for (const t of ['x = {x}', 'z = {z[i]}', '{dp[i][j]}', '{a.len}', "{pi[k-1]}"]) expect(t).toMatch(LEFTOVER);
+		for (const t of ['x = 3', 'set {1, 2}', 'range [l, r]', '{ }', 'O(n log n)']) expect(t).not.toMatch(LEFTOVER);
 	});
 	it('rangeLevels stacks overlapping brackets', () => {
 		expect(rangeLevels([{ from: 0, to: 3 }, { from: 2, to: 5 }, { from: 4, to: 6 }, { from: 7, to: 7 }])).toEqual([0, 1, 0, 0]);

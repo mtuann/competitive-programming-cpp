@@ -1,350 +1,703 @@
 ---
 title: "PBDS / Order Statistics Tree"
-description: "Order statistics tree with GNU PBDS: an ordered set that also answers the k-th smallest element and the rank of a value in O(log n)."
+description: "Order statistics tree with GNU PBDS: an ordered set whose nodes also store their subtree sizes, so it answers 'the k-th smallest' (find_by_order) and 'how many are smaller than x' (order_of_key) in O(log n) while keys are inserted and erased."
 level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/data-structures/heaps-and-ordered-sets
 related:
   - topics/foundations/cpp-language
+  - topics/foundations/stl
   - topics/data-structures/fenwick-tree
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/segment-tree
   - topics/data-structures/treap-implicit
-  - topics/data-structures/wavelet-tree
   - topics/data-structures/balanced-bsts
+  - topics/data-structures/wavelet-tree
+templates:
+  - templates/data-structures/pbds-ordered-set.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the data-structure standard (2026-12-02); operations insert / erase, order_of_key, find_by_order. Corrections and new facts, all measured with g++ 16 (Homebrew) and the libstdc++ headers of GCC 13, 15 and 16: (1) memory per node: the old page said only O(n); a PBDS order-statistics node is 40 bytes for an int key on GCC 13-15 (3 pointers, key, colour, size_t metadata), 48 bytes on GCC 16 (new m_subtree_size field), the same 40 bytes as a std::set<int> node on GCC 13-15; pair<int, int> keys 48 / 56 bytes; malloc keeps 48 bytes per int key (glibc model, and measured 48 B/key on macOS); (2) the less_equal 'multiset' trick: erase(x) and find(x) do nothing, lower_bound and upper_bound swap, order_of_key(x) still counts keys < x, and the comparator breaks the strict weak order the container requires; the page now teaches pair<value, id> instead; (3) portability: GCC / libstdc++ only (not MSVC, not clang with libc++); (4) split of the order-statistics tree recomputes the size with std::distance on GCC <= 15 (linear), join throws container_error when ranges overlap; (5) find_by_order(k) with k >= size returns end() (tested). Index convention pass 2026-12-02: ranks are 0-based (order_of_key = keys < x, find_by_order(k) = key with k smaller keys); a statement's 1-based k-th is find_by_order(k - 1); stated in the template's Assumes, the Template line and Notation. Lost-nothing: intro questions, signals and anti-cues -> Use when / Do not use when; old prerequisites and compare points -> Before You Start and Connections And History; problem model (rank, kth, operations, PBDS names) -> Notation; brute force and the two shifts -> From Brute Force; core invariant and the three 'why' proofs (order_of_key, find_by_order, duplicates) -> Why It Works and the multiset variant; ORDERSET -> motivating problem; Salary Queries -> multiset variant (with the offline Fenwick alternative); Josephus Problem II -> variant with a full solution and kit; complexity and tradeoffs -> At A Glance, How Far It Scales, Variant Chooser; starter fit (API, what the starter does not teach) -> Implementation operation table, custom node update variant, Connections; retrieval layer, exit criteria, references and repo anchors -> References and the contest checklist. Figure plan: overview yes (the balanced tree with subtree sizes over the sorted keys and their ranks), step figures 6 (viz/pbds-order-statistics/figures.ts picks steps of the visualizer; numbers asserted in figures.test.ts), visualizer yes (OrderStatViz: find_by_order and order_of_key on a tree of up to 15 keys; the code panel is the libstdc++ descent rewritten with plain pointers, since PBDS is a library). Kits (need GCC; run with CXX=g++-16): orderset (brute: sorted vector, 7 edge cases, 3 max shapes, SPOJ sample from memory), josephusproblemii (new solution; brute: vector erase, 7 edge cases, 3 max shapes); template stress test pbds-ordered-set.test.cpp (set and multiset vs a sorted vector). Injected bugs: find_by_order(x) instead of x - 1 -> orderset edge case 2; pos + k + 1 -> josephus edge case 3. VNOJ: no PBDS article in VNOI Wiki; NKINV (from the VNOI Wiki Fenwick article) is listed as an order_of_key exercise, statement checked 2026-12-02. Open questions: ORDERSET statement checked 2026-12-02 (limits and sample match; 1 <= k <= 1e9, memory 1536 MB); CF 1354D memory limit (28 MB) from memory; should the Fenwick 'k-th by descent' stay on the Fenwick page only (linked here) or get a portable template here?"
 ---
 
-This lane is for the moment when an ordinary ordered set is almost enough, but the statement keeps asking for:
+import OsFrame from '~/components/viz/pbds-order-statistics/OsFrame.svelte';
+import OrderStatViz from '~/components/viz/pbds-order-statistics/OrderStatViz.svelte';
+import { workedSteps } from '~/components/viz/pbds-order-statistics/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the `k`-th smallest alive element
-- the number of alive elements `< x`
-- rank queries after updates
-- one dynamic ordered set where brute-force indexing is too slow
+export const W = workedSteps();
 
-The repo's exact first route for this family is:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- starter -> [pbds-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/pbds-ordered-set.cpp)
-- flagship note -> [ORDERSET - Order Statistic Set](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/)
-- compare point -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- compare point -> [Fenwick Tree](../fenwick-tree/)
-
-This lane is intentionally about the **contest-useful GNU PBDS route**, not about re-teaching red-black trees from scratch.
+An **order statistics tree** is a balanced binary search tree in which every node also stores the size of its subtree.
+With those sizes, two new questions take one root-to-leaf walk: "what is the `k`-th smallest key?" and "how many keys are
+smaller than `x`?". GCC ships one ready to use in its policy-based data structures (PBDS): `tree` with
+`tree_order_statistics_node_update`, the methods `find_by_order` and `order_of_key`, `O(log n)` each, while keys are inserted and erased.
 
 ## At A Glance
 
-- **Use when:** one dynamic ordered set needs online rank or `k`-th queries
-- **Core worldview:** keep the set sorted and maintain subtree sizes so rank and `k`-th become logarithmic tree descents
-- **Main tools:** `order_of_key`, `find_by_order`, and a pair-key wrapper when duplicates matter
-- **Typical complexity:** `O(log n)` per insert / erase / rank / `k`-th operation
-- **Main trap:** forgetting that raw `tree<T, ...>` is a set, so duplicates need a wrapper such as `(value, unique_id)`
+- **Use when:** one set (or multiset) of keys changes online and the queries ask about **positions in sorted order**: "print the `k`-th smallest remaining value", "how many active values are `< x`" (the rank of `x`), "how many lie in `[a, b]`", "the median of what is stored now", "remove the `k`-th remaining child / element". Statement phrases: "insert / delete / k-th / count", "remaining", "alive", "rank", $q$ up to $2 \cdot 10^5$ (or $10^6$), values up to $10^9$ so an array indexed by value does not fit.
+- **Do not use when:**
+  - only the neighbours of `x` are needed (predecessor, successor, the maximum, erase one copy): a `set` / `multiset` does it, portable and smaller ([Heaps And Ordered Sets](../heaps-and-ordered-sets/));
+  - all values are known in advance (or can be read before answering) and the queries are prefix counts or the `k`-th present value: a [Fenwick tree](../fenwick-tree/) over compressed values with its [k-th descent](../fenwick-tree/#the-k-th-element-a-descent) uses 4 bytes per value instead of about 48 per key, and is portable;
+  - the queries are about a **subarray** of a static array ("`k`-th smallest in `a[l..r]`"): a [wavelet tree](../wavelet-tree/) or a merge-sort [segment tree](../segment-tree/);
+  - the structure is a sequence edited **by position** (insert at position `p`, reverse a range): an [implicit treap](../treap-implicit/);
+  - the judge compiles with MSVC or clang with libc++: PBDS does not exist there; use a Fenwick tree, a treap, or a [balanced BST](../balanced-bsts/) of your own;
+  - the memory limit is tiny (tens of MB with $10^6$ keys): see [How Far It Scales](#how-far-it-scales).
+- **Key idea:** if every node knows its subtree size, the keys smaller than a node `t` inside its subtree are exactly its left subtree. So the `k`-th key is found by comparing `k` with the left size `L` at each node (left, here, or right with `k -= L + 1`), and the rank of `x` by adding `L + 1` every time the walk goes right. A rotation or an insert only changes the sizes on one path, so they stay correct in `O(log n)`.
+- **Complexity:** `O(log n)` time per `insert`, `erase`, `order_of_key`, `find_by_order` (the tree height is at most $2 \log_2(n + 1)$); memory one node per key: 40 bytes for an `int` key on GCC 13–15, 48 on GCC 16, about 48 bytes per key with the allocator, 9.6 MB for $2 \cdot 10^5$ keys ([numbers](#how-far-it-scales)).
+- **Template:** [pbds-ordered-set.cpp](#the-template): `ordered_set<T>` (unique keys) and `OrderedMultiset<T>` (duplicates through `(value, id)` pairs: `insert`, `erase_one`, `count_less`, `count_leq`, `count_in_range`, `count_value`, `kth_value`). **Convention:** ranks are **0-based**: `order_of_key(x)` = number of keys `< x`; `find_by_order(k)` = iterator to the key with exactly `k` smaller keys, `end()` when `k ≥ size()`; a statement's 1-based "`k`-th smallest" is `find_by_order(k - 1)`. GCC only.
+- **Main trap:** passing the statement's 1-based `k` to `find_by_order`, dereferencing `end()` when `k` is too large, losing duplicates in a set, and the `less_equal` "multiset" trick, whose `erase(x)` silently does nothing ([Common Mistakes](#common-mistakes) 1–4).
+- **After this page you can:**
+  1. run `find_by_order` and `order_of_key` by hand on a tree with subtree sizes;
+  2. prove both descents correct and explain why the sizes survive inserts and rotations;
+  3. declare the PBDS tree, solve ORDERSET and stress-test it against a brute force;
+  4. (Going Deeper) store duplicates with `(value, id)` pairs, solve Josephus-type eliminations, write a custom node update, and choose between PBDS, a Fenwick tree and a treap from the limits.
 
-Strong contest signals:
+## Before You Start
 
-- "print the `k`-th remaining element"
-- "how many active values are strictly smaller than `x`?"
-- "maintain salaries / ratings / scores under updates and answer rank-count queries"
-- "ordered set is right, but predecessor alone is not enough"
+- **Ordered sets** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): a `set` is a balanced binary search tree; `insert`, `erase`, `lower_bound` cost `O(log n)`; in-order traversal gives sorted order; `multiset` keeps duplicates.
+- **Why `set` is not enough:** `std::distance(s.begin(), it)` and `std::next(s.begin(), k)` walk the elements one by one, `O(n)`.
+- **Binary search trees:** every key in the left subtree of `t` is smaller than `t`'s key, every key in the right subtree larger.
+- **C++ details** ([C++ Language For Contests](../../foundations/cpp-language/)): templates and `using` aliases, `size_t` is unsigned (`0 - 1` wraps to a huge number), `#include <bits/stdc++.h>` is GCC-only too.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- you only need predecessor / successor / erase-one -> plain [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- the value universe is compressible and only prefix counts matter -> [Fenwick Tree](../fenwick-tree/)
-- the real task is static subarray order statistics -> [Wavelet Tree](../wavelet-tree/)
-- the structure is really a mutable sequence by position rather than a value-ordered set -> [Treap / Implicit Treap](../treap-implicit/)
+1. In the sorted keys `11 20 29 32 41`, what is the key with exactly 2 smaller keys, and how many keys are `< 30`?
+2. A `set<int>` holds $10^5$ keys. Why is `*next(s.begin(), k)` too slow for $10^5$ queries?
+3. In a binary search tree, where are the keys smaller than the root?
 
-## Prerequisites
+<Hint title="Answers">
+1. `29` (rank 2, counting from 0); 3 keys (`11, 20, 29`) are `< 30`.
+2. `next` steps through `k` elements one at a time: up to $10^5 \cdot 10^5 = 10^{10}$ steps ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)).
+3. All in its left subtree (and none in the right one).
+</Hint>
 
-- [C++ Language For Contests](../../foundations/cpp-language/) at the level of reading one GNU-only extension without fear
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/) because you should already know when ordinary `set` / `multiset` is enough
-- [Fenwick Tree](../fenwick-tree/) as the best compare route when compression turns the same rank-count story into prefix sums
+**Key terms**
 
-Helpful compare points:
+- **order statistics tree:** a balanced binary search tree whose nodes store their subtree sizes; answers rank and `k`-th queries.
+- **rank of `x`** (`order_of_key(x)`): the number of stored keys strictly smaller than `x`; `0`-based.
+- **`k`-th key** (`find_by_order(k)`): the key with exactly `k` smaller keys, `0 ≤ k < size`.
+- **subtree size** `size(t)`: the number of keys in the subtree of `t`, `0` for an empty child; PBDS keeps it as the node's **metadata**.
+- **node update policy:** the PBDS template argument that recomputes a node's metadata from its children (`tree_order_statistics_node_update` for sizes).
+- **PBDS** (`__gnu_pbds`): GCC's policy-based data structures library, a GNU extension of libstdc++.
+- **pair key** `(value, id)`: a value with a unique tie-breaker, to keep duplicates in a set.
 
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/): use this first when neighbor queries are enough
-- [Fenwick Tree](../fenwick-tree/): use this when counts live on one compressed coordinate axis and prefix sums already solve the query
-- [Treap / Implicit Treap](../treap-implicit/): use this when split/merge or sequence surgery is the real need, not just order statistics
-- [Wavelet Tree](../wavelet-tree/): use this when the array is static and the query is inside one subarray, not one evolving ordered set
-- [Balanced BSTs For Contests](../balanced-bsts/): use this if you deliberately want the AVL / Red-Black / Scapegoat / SBT compare note and the broader textbook balancing map
+## Motivating Problem: ORDERSET
 
-## Problem Model And Notation
+> Maintain a set `S` of integers, initially empty, under `Q` operations:
+> `I x` inserts `x` (nothing happens if it is already there); `D x` deletes `x` (nothing happens if it is absent);
+> `K k` prints the `k`-th smallest element of `S` (1-based), or `invalid` if `k` is larger than `|S|`;
+> `C x` prints the number of elements of `S` smaller than `x`.
+> Limits: $1 \le Q \le 2 \cdot 10^5$, $|x| \le 10^9$, $1 \le k \le 10^9$.
 
-Let `S` be one dynamic ordered set or multiset.
+This is SPOJ [ORDERSET](https://www.spoj.com/problems/ORDERSET/) (summary, limits and sample checked against the statement on 2026-12-02; time limit 1.5-2 s, memory 1536 MB).
 
-The two canonical order-statistics queries are:
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`I -1`<br />`I -1`<br />`I 2`<br />`C 0`<br />`K 2`<br />`D -1`<br />`K 1`<br />`K 2` | `1`<br />`2`<br />`2`<br />`invalid` |
 
-$$
-\operatorname{rank}(x) = |\{y \in S : y < x\}|
-$$
+By hand: the second `I -1` changes nothing, so `S = {-1, 2}`. `C 0` counts `-1`: `1`. `K 2` is the larger one: `2`.
+After `D -1`, `S = {2}`: `K 1` is `2`, and `K 2` asks for a second element that does not exist: `invalid`.
 
-and
+## From Brute Force To The Idea
 
-$$
-\operatorname{kth}(k)
-$$
+### Notation
 
-for the element with zero-based order `k` in sorted order.
-
-The ordinary online operations are:
-
-- `insert(x)`
-- `erase(x)` or `erase_one(x)`
-- `count_less(x)`
-- `count_leq(x)`
-- `kth(k)`
-
-The exact PBDS primitive names are:
-
-- `order_of_key(x)` -> number of keys strictly smaller than `x`
-- `find_by_order(k)` -> iterator to the zero-based `k`-th key
-
-That is the whole contest contract.
-
-## From Brute Force To The Right Idea
+`S` is the set, `n = |S|`. The **rank** of `x` is $\operatorname{rank}(x) = |\{y \in S : y < x\}|$, and the **`k`-th key** ($0 \le k < n$) is the key with rank `k`:
+in sorted order $s_0 < s_1 < \dots < s_{n-1}$ it is $s_k$. Both are 0-based, like the PBDS names `order_of_key(x)` and `find_by_order(k)`;
+ORDERSET's `K k` is $s_{k-1}$ and its `C x` is $\operatorname{rank}(x)$.
 
 ### Brute Force
 
-Keep all active values in a `vector` and:
+Two natural brute forces, both `O(n)` per operation:
 
-- insert / erase in `O(n)`
-- sort when needed
-- answer `k`-th or rank queries by indexing after re-sort
+- a **sorted vector**: `K` and `C` are an index and a `lower_bound`, but every insert and erase shifts half of the vector;
+- a **`set`** plus `std::distance` / `std::next`: updates are `O(log n)`, but every `K` and `C` walks up to `n` nodes.
 
-This fails as soon as updates and queries interleave many times.
+With $Q = 2 \cdot 10^5$ either one does on the order of $10^{10}$ elementary steps ([How Far It Scales](#how-far-it-scales)).
 
-### The First Shift
+### The Idea: Store Subtree Sizes
 
-The statement is not about one array. It is about **one changing sorted set**.
+The set is already a balanced binary search tree. Add one number to every node: the size of its subtree. Then, standing at a node `t` whose left
+subtree has `L` keys, the keys of `t`'s subtree that are smaller than `t` are exactly those `L`. So:
 
-If the real questions are:
+- **`k`-th key:** if `k < L` the answer is in the left subtree; if `k = L` it is `t`; otherwise skip the left subtree and `t`: look for `k - L - 1` on the right.
+- **rank of `x`:** if `t`'s key is `< x`, the whole left subtree and `t` are `< x`: add `L + 1` and go right; otherwise go left.
 
-- how many active values are `< x`?
-- what is the `k`-th active value right now?
+Each is one walk from the root down, as long as the tree height, `O(log n)`. Keeping the sizes is cheap: an insert or erase changes the sizes only on its path,
+and a rotation recomputes two nodes from their children. This is exactly what PBDS's `tree_order_statistics_node_update` does.
 
-then the sorted order itself is the state that matters.
+<OsFrame step={W.overview} lang="en" bare />
 
-### The Second Shift
+What to notice: ten keys in a balanced tree, each node with `sz` = its subtree size, and under it the same keys in sorted order with their 0-based ranks.
+The root `41` has 4 keys on its left, so its rank is `4`; every rank question is answered by such left sizes along one path. (GCC's red-black tree may have another
+shape; the answers do not depend on the shape.)
 
-An ordinary `set` already keeps sorted order, but it does not expose rank or `k`-th directly.
+### How Far It Scales
 
-PBDS adds exactly that extra layer by attaching an order-statistics policy to the tree.
+- **Time:** a red-black tree with `n` keys has height at most $2 \log_2(n + 1)$, so each operation visits at most about 36 nodes at $n = 2 \cdot 10^5$. With $Q = 2 \cdot 10^5$ operations, about $3.6 \cdot 10^6$ node visits.
+- **Memory per key (64-bit libstdc++):** a PBDS node holds three pointers (left, right, parent: 24 bytes), the key, the colour (`bool`) and the size metadata (`size_t`, 8 bytes), padded to 8:
+  **40 bytes** for an `int` key on GCC 13–15, the same as a `std::set<int>` node; GCC 16 adds one more `size_t` (`m_subtree_size`), **48 bytes**.
+  `pair<int, int>` or `long long` keys take 48 bytes (56 on GCC 16). `malloc` rounds a 40-byte request up to a 48-byte chunk (glibc), so count **about 48 bytes per key**;
+  measured on the test machine: 48 bytes per key for both `std::set<int>` and the PBDS tree.
+- **At the limits:** ORDERSET keeps at most $2 \cdot 10^5$ keys: about 9.6 MB, far below the 1536 MB limit. $10^6$ keys take about 48 MB (`int`) or 64 MB (pairs, a 48-byte node in a 64-byte chunk).
+  The descents are loops, so there is no recursion and no stack to worry about.
+- **The other side:** a Fenwick tree over $10^6$ compressed values is 4 MB. When the memory limit is small, that is the reason to leave PBDS ([Variant Chooser](#variant-chooser)).
 
-So the contest pivot is:
+Operation counts against the brute forces (q operations, all inserts in the worst case):
 
-```text
-ordered set + subtree-size aware rank queries
+| `q` | sorted vector: `q²/4` element moves | tree: `q·⌈log₂ q⌉` node visits |
+| --- | --- | --- |
+| 10⁴ | 2.5·10⁷ | 1.4·10⁵ |
+| 10⁵ | 2.5·10⁹ | 1.7·10⁶ |
+| 2·10⁵ | 10¹⁰ | 3.6·10⁶ |
+| 10⁶ | 2.5·10¹¹ | 2·10⁷ |
+
+Measured (g++ -O2, an Apple M-series laptop): on an ORDERSET input with 150 000 random inserts and 50 000 queries, the sorted vector takes 0.74 s (moving
+elements with `memmove` is fast, so it survives here), `set` + `distance` 36.1 s, the PBDS tree 0.05 s; with $10^6$ inserts the sorted vector needs 16.4 s and the tree 0.45 s.
+
+## Worked Example, Step By Step
+
+The set `{11, 20, 29, 32, 41, 50, 65, 72, 91, 99}`, drawn as the balanced tree of the [overview](#the-idea-store-subtree-sizes). We run `find_by_order(5)` (ORDERSET's `K 6`) and `order_of_key(70)` (ORDERSET's `C 70`).
+
+### Part 1: `find_by_order(5)`
+
+<OsFrame step={W.fboRight} lang="en" />
+
+What to notice: at the root, `L = 4 < k = 5`, so the answer is not on the left and not the root: the 5 smallest keys (grey ranks 0–4) are skipped and the walk looks for `k = 0` on the right.
+
+<OsFrame step={W.fboLeft} lang="en" />
+
+What to notice: at `72`, the left subtree has 2 keys and `k = 0 < 2`, so the answer is among them; `k` does not change when the walk goes left.
+
+<OsFrame step={W.fboHit} lang="en" />
+
+What to notice: at `50`, `L = 0 = k`: no key of this subtree is smaller, so `50` is the answer; its rank is `5 + 0 = 5` (5 skipped keys plus 0). Three nodes were visited.
+
+### Part 2: `order_of_key(70)`
+
+<OsFrame step={W.ookRight} lang="en" />
+
+What to notice: `41 < 70`, so `41` and its whole left subtree (4 keys) are smaller than `70`: `ord = 5` at once, without visiting them. Then go right.
+
+<OsFrame step={W.ookLeft} lang="en" />
+
+What to notice: `70 < 72`, so `72` and everything on its right are too large: nothing is counted, go left.
+
+<OsFrame step={W.ookDone} lang="en" />
+
+What to notice: `50 < 70` adds `1` (its left subtree is empty), `65 < 70` adds `1`: `ord = 7`, and the 7 blue ranks are exactly the keys `< 70`. The walk fell off the tree below `65`.
+
+## Guided Exercise
+
+The visualizer runs the two descents of PBDS (the code panel is the libstdc++ loop written with plain pointers) and opens on the worked example. Type the keys, `k` and `x`.
+
+1. Step through `find_by_order(5)`. Before each step, say `L` and whether the walk goes left, stops, or goes right with the new `k`.
+2. Keep the keys and set `k = 9`, then `k = 10`. Predict the path and the result of each, then run.
+3. Set `x = 41` (a stored key). Which branch of `order_of_key` runs at the root, and what is the answer?
+4. Keys `1 2 3 4 5 6 7`, `x = 100`. How many nodes are visited, and why is the answer read without visiting most of them?
+
+<OrderStatViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`k = 9`: root (`L = 4`, go right with `k = 4`), `72` (`L = 2`, right with `k = 1`), `91` (`L = 0`, right with `k = 0`), `99` (`L = 0 = k`): `99`, the largest key. `k = 10`: the same path, then the walk falls off below `99`: `end()`. Dereferencing it is undefined ([mistake 2](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 3">
+At the root `41 = x`: the third branch adds only the left size `4` and stops. `order_of_key(41) = 4`: the keys `11, 20, 29, 32`. A stored `x` is not counted (strictly smaller).
+</Hint>
+
+<Hint title="Check 4">
+The tree has height 3; the walk goes right at `4`, `6`, `7` and adds `4 + 2 + 1 = 7`. Each "go right" counts a whole left subtree at once: that is what the stored sizes buy.
+</Hint>
+
+## Why It Works
+
+### Invariant
+
+> Every node `t` stores `size(t)` = the number of keys in its subtree (`0` for an empty child), and the tree is a binary search tree.
+
+### `find_by_order` Returns The Key Of Rank `k`
+
+Claim: when the walk is at `t` with the current value `k`, the answer is the key of rank `k` **inside `t`'s subtree**. At the root this is the definition.
+Inside `t`'s subtree, the keys in sorted order are the left subtree (`L` keys, ranks `0..L-1`), then `t` (rank `L`), then the right subtree (ranks `L+1..`).
+So if `k < L` the answer is the rank-`k` key of the left subtree; if `k = L` it is `t`; if `k > L` it is the key of rank `k - L - 1` in the right subtree.
+Each case keeps the claim. If the walk falls off the tree, the subtree held fewer than `k + 1` keys, which happens only when `k ≥ n`: the function returns `end()`.
+
+### `order_of_key` Counts The Keys Smaller Than `x`
+
+Claim: `ord` + (the keys `< x` inside the current subtree) = $\operatorname{rank}(x)$. At the root `ord = 0`. At `t`:
+if `x < key(t)`, then `t` and its right subtree are `> x`, so all keys `< x` of this subtree are on the left: go left.
+If `key(t) < x`, then `t` and its left subtree (`L` keys) are `< x`: add `L + 1` and go right.
+If `key(t) = x`, exactly the left subtree is smaller: add `L` and stop. When the walk falls off, the current subtree is empty and `ord` is the answer.
+
+### Insert, Erase And Rotations Keep The Sizes
+
+An insert adds a leaf: exactly the nodes on its path gain one key below them. An erase removes one node (after swapping it with its successor if it has two children):
+exactly the nodes on one path lose one key. A rotation moves only two nodes' children; their sizes are recomputed from their children with
+$\operatorname{size}(t) = 1 + \operatorname{size}(t.\text{left}) + \operatorname{size}(t.\text{right})$, the formula of `tree_order_statistics_node_update::operator()`, children first.
+Every other subtree keeps the same set of keys. So all updates cost `O(log n)` extra, and the invariant holds after each one.
+
+### Counterexample: A Set With Duplicates
+
+The proofs assume distinct keys. Insert `5, 5, 7` into `ordered_set<int>`: the second `5` is not stored, so `find_by_order(1)` returns `7`, not `5`, and the
+size is `2`, not `3`. Storing duplicates needs distinct keys: `(value, id)` pairs ([variant](#ordered-multiset-pair-keys)). Making the comparator `less_equal` instead
+breaks the **search** part of the invariant (equal keys are neither left nor right of each other in a consistent way), and erasing by value stops working
+([mistake 4](#common-mistakes)).
+
+## Implementation
+
+`tree<Key, Mapped, Compare, Tag, NodeUpdate>`: `Mapped = null_type` makes a set (a type there makes a map), `Tag = rb_tree_tag` picks the red-black tree,
+`NodeUpdate = tree_order_statistics_node_update` adds the sizes and the two methods. Everything a `set` has (`insert`, `erase`, `find`, `lower_bound`, `upper_bound`,
+iterators) still works.
+
+| Operation | Cost | Result |
+| --- | --- | --- |
+| `insert(x)` | `O(log n)` | no change if `x` is present |
+| `erase(x)` | `O(log n)` | `bool`; `erase(it)` by iterator |
+| `order_of_key(x)` | `O(log n)` | keys `< x` (`size_t`) |
+| `find_by_order(k)` | `O(log n)` | rank `k`; `end()` if `k ≥ size()` |
+| `count_less(x)`, `count_leq(x)` | `O(log n)` | multiset: values `< x`, `≤ x` |
+| `kth_value(k, out)` | `O(log n)` | multiset: `false` if `k ∉ [0, size)` |
+
+### The Template
+
+The exact file from `templates/`, checked by `pbds-ordered-set.test.cpp` against a sorted `vector` on random operations with many duplicates and absent erases (300 rounds of 200 operations), plus the worked example and `k = size`.
+
+<CodeFromFile path="templates/data-structures/pbds-ordered-set.cpp" mark="31-33,57-68,70-76,89-95" />
+
+- **Lines 31–33, `ordered_set`:** the whole PBDS declaration. Compile with GCC; `#include <ext/pb_ds/assoc_container.hpp>` and `tree_policy.hpp` (lines 21–22) bring it in.
+- **Lines 57–68, `insert` and `erase_one`:** each value is stored as `(x, next_id++)`, so equal values are different keys. `erase_one` finds the first pair `≥ (x, INT_MIN)`; if its value is `x`, it removes that one pair.
+- **Lines 70–76, `count_less` / `count_leq`:** `order_of_key((x, INT_MIN))` counts the pairs with value `< x`; `(x, INT_MAX)` also counts those equal to `x`, because every real id is below `INT_MAX`.
+- **Lines 89–95, `kth_value`:** checks `0 ≤ k < size()` before `find_by_order`, so `end()` is never dereferenced.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.cpp" mark="18-20,36-49" />
+
+- **Lines 18–20:** the `ordered_set` alias (a set: ORDERSET ignores duplicate inserts, exactly what `insert` does).
+- **Lines 36–39:** `I` and `D` are `insert` and `erase` by key; erasing an absent key is a no-op.
+- **Lines 40–46:** `K k` is 1-based: `find_by_order(k - 1)`, after checking `k - 1 < size()`; otherwise `invalid`.
+- **Lines 47–48:** `C x` is `order_of_key(x)`, already "strictly smaller".
+- On the sample it prints `1 2 2 invalid`. Total `O(Q log Q)` time, at most $2 \cdot 10^5$ keys, about 9.6 MB.
+
+## Common Mistakes
+
+Each comes with a tiny ORDERSET input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. A 1-based `k` passed to `find_by_order`.**
+
+```cpp
+cout << *s.find_by_order(x) << '\n';             // WRONG: K x is 1-based
 ```
 
-not:
+Test: `3` / `I 5` / `I 9` / `K 1`. Expected `5`; this prints `9`, and `K 2` would dereference `end()`. Fix: `find_by_order(x - 1)`.
 
-```text
-invent a new balanced BST from scratch
+**2. Dereferencing `end()` (or a negative `k`).**
+
+```cpp
+cout << *s.find_by_order(x - 1) << '\n';         // WRONG: no size check
 ```
 
-## Core Invariant And Why It Works
+Test: `2` / `I 5` / `K 2`. Expected `invalid`; `find_by_order(1)` is `end()`, and `*end()` is undefined (garbage or a crash). Check `0 ≤ k < size()` first, and keep `k` signed until then: a negative `int` converted to `size_t` becomes huge, and `order_of_key(x) - 1` when the rank is `0` wraps around the same way.
 
-The structural invariant is:
+**3. Duplicates in a plain `ordered_set`.**
 
-```text
-the tree stores all live keys in sorted order
+```cpp
+ordered_set<int> s;  s.insert(5); s.insert(5);   // WRONG for a multiset: size() is 1
 ```
 
-The order-statistics invariant is:
+Test (a multiset problem: count values `≤ 5` after `+5 +5`): expected `2`, this gives `1`. ORDERSET itself is a set, so it wants this behaviour; a problem with repeated values needs `OrderedMultiset` (pairs).
 
-```text
-every node knows the size of its subtree
+**4. The `less_equal` multiset trick.**
+
+```cpp
+tree<int, null_type, less_equal<int>, rb_tree_tag, tree_order_statistics_node_update> s;   // WRONG
+s.erase(5);                                      // does nothing
 ```
 
-That is enough for both core queries.
+Measured with g++ on `{2, 5, 5, 5, 7}`: `find(5)` is `end()` and `erase(5)` returns `false` (the size stays 5), because "equal" needs `!cmp(a, b) && !cmp(b, a)`, which `<=` never gives; `lower_bound(5)` returns `7` and `upper_bound(5)` returns the first `5` (swapped); `order_of_key(5)` still counts the keys `< 5` (`1`). The comparator also violates the strict weak order the container requires, so the behaviour is not guaranteed by the library. Fix: `(value, id)` pairs ([Implementation](#the-template)).
 
-### 1. Why `order_of_key(x)` Works
+**5. Compiling where PBDS does not exist.**
 
-To count how many keys are `< x`, the tree descends by comparisons:
+`fatal error: 'ext/pb_ds/assoc_container.hpp' file not found` under MSVC, or under clang with libc++ (the default on macOS). PBDS is part of GCC's libstdc++. On Codeforces pick a GNU G++ compiler; on your machine install GCC (`g++-14`, `g++-16`) for testing; elsewhere use a [portable alternative](#portable-alternatives).
 
-- if the current key is `< x`, then its whole left subtree also counts
-- otherwise only the left branch can still contribute
+## Generate Tests And Compare
 
-Subtree sizes make those whole-branch contributions `O(1)` at each step.
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to order statistics trees.
+**PBDS needs GCC:** `run_cpp_tests.py` skips these files under clang, so run it with `CXX=g++-16` (or your GCC); the brute forces are portable.
 
-### 2. Why `find_by_order(k)` Works
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| ORDERSET (motivating) | a sorted `vector` without duplicates, `O(Q · n)` | 7 (listed below) |
+| Josephus Problem II ([variant](#josephus-elimination-by-rank)) | a `vector` of the remaining children, `erase` by index, `O(n²)` | 7 |
 
-If the left subtree has size `L`:
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.gen.cpp" mark="8-15" />
 
-- `k < L` -> go left
-- `k = L` -> current node is the answer
-- `k > L` -> go right with `k -= L + 1`
+Small inputs have up to 14 operations on values `-5..5`, so duplicate inserts, absent deletes and `K` past the size are frequent. Max inputs have $Q = 2 \cdot 10^5$ in three shapes: random inserts up to $10^9$ then queries (the largest set), a random mix of the four operations, and increasing inserts with `K` at exactly the current size and `C` at $\pm 10^9$.
 
-Again, the only extra ingredient is subtree size.
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/orderset.brute.cpp" />
 
-### 3. Why Duplicates Need A Wrapper
+Run it: `CXX=g++-16 bash ../../../scripts/stress.sh orderset 500` in `solutions/data-structures/pbds-order-statistics` (Windows: `stress.bat`), or
+`CXX=g++-16 python3 scripts/run_cpp_tests.py solutions/data-structures/pbds-order-statistics --max 3` from the repo root.
 
-Raw PBDS ordered trees are **sets**, not multisets.
+**What the kit caught.** With bugs injected on purpose: `find_by_order(x)` instead of `x - 1` (mistake 1) failed on edge case 2 (the sample: `K 2` and `K 1` printed `invalid` instead of `2`); in Josephus Problem II, starting the count one child too far (`pos + k + 1`) failed on edge case 3 (`k = 0`).
 
-So if duplicates matter, the correct contest trick is:
+**When an order-statistics test fails,** print the whole set in sorted order with each key's rank next to the failing query and its expected answer: an off-by-one between the printed rank and the answer points at the 0-based / 1-based conversion; a missing key points at set semantics (duplicates) or an erase that did nothing (`less_equal`).
 
-$$
-(value, unique\_id)
-$$
+**Edge-case checklist for order statistics trees:**
 
-ordered lexicographically.
+- an empty set: `k`-th → `invalid`, rank → `0`;
+- `k = size` (first invalid) and `k = size − 1` (last valid), `k = 0` or negative;
+- duplicate inserts, erase of an absent key, erase of one copy of a duplicate;
+- extreme values ($\pm 10^9$) and `x` equal to a stored key (strictly smaller);
+- delete everything, then query;
+- `k` much larger than the size, taken modulo the size (Josephus).
 
-That turns equal values into distinct keys while preserving value order.
+The generators cover all items; "one copy of a duplicate" is a multiset item, covered by the template test.
 
-Then:
+## Going Deeper
 
-- `count_less(x)` becomes `order_of_key((x, -INF))`
-- `count_leq(x)` becomes `order_of_key((x, +INF))`
-- `erase_one(x)` means erase the first pair whose first component is `x`
+The core above recognises, proves, codes and tests the PBDS order statistics tree. This layer is the reference: multisets with pair keys and why
+`less_equal` fails, elimination problems, inversions and sliding medians, the ordered map, custom node updates, the other tree tags, split and join, portable
+alternatives, and the memory trade-off against a Fenwick tree.
 
-That is the exact bridge from pure set semantics to duplicate-safe multiset semantics.
+## Variants
 
-## Worked Examples
+### Ordered Multiset: Pair Keys
 
-### Example 1: ORDERSET
+Store `(value, id)` with a unique `id` (an insertion counter, the element's index, the employee number). Pairs compare by value first, so sorted order of
+values is kept, and equal values become distinct keys. Then `count_less(x)` = `order_of_key((x, INT_MIN))`, `count_leq(x)` = `order_of_key((x, INT_MAX))`,
+the `k`-th value is `find_by_order(k)->first`, and "erase one `x`" erases the pair found by `lower_bound((x, INT_MIN))`. When the id is known (the element's own index),
+erase exactly that pair: `erase({value, id})`.
 
-This repo's flagship note:
+**Example: Salary Queries** (CSES [1144](https://cses.fi/problemset/task/1144)). Employees `1..n` have salaries; queries change one salary or count the salaries in `[a, b]`.
+Keep `(salary, employee)`; a change erases the old pair and inserts the new one; a count is `count_leq(b) - count_less(a)`. With salaries `3 7 2 2 5`, the count in `[2, 3]` is `3`;
+after employee 3 changes `2 → 6`, the count in `[2, 5]` is `3` (`2, 3, 5`). This problem is also solved offline: read all queries, compress every salary that ever appears, and use a
+[Fenwick tree](../fenwick-tree/) of counts ([Offline Tricks](../offline-tricks/)); the repo's [Salary Queries note](../../../practice/ladders/data-structures/balanced-bsts/salaryqueries/) uses a treap with the same pair keys.
 
-- [ORDERSET - Order Statistic Set](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/)
+**Pitfall:** ids must be unique for the whole run (a global counter, not "the current size"), and the `INT_MIN` / `INT_MAX` sentinels must lie outside the real ids. Memory: 48 bytes per pair node (56 on GCC 16), 64-byte chunks: 12.8 MB at $2 \cdot 10^5$ keys, 64 MB at $10^6$.
 
-The whole problem is exactly the family:
+### Why The `less_equal` Trick Is Wrong
 
-- insert if absent
-- delete if present
-- print the `k`-th smallest
-- count how many values are `< x`
+Many contest snippets declare `tree<int, null_type, less_equal<int>, ...>` as a multiset. It stores duplicates, but ([mistake 4](#common-mistakes)): `find` and `erase` by
+value never find anything; `lower_bound` and `upper_bound` exchange meanings; and `less_equal` is not a strict weak order, which every associative container
+requires, so the remaining behaviour is an accident of the implementation. Erasing one copy needs an iterator, e.g. `s.erase(s.find_by_order(s.order_of_key(x)))`
+after checking that this key is `x`. Pairs avoid all of it at the same cost.
 
-That is the cleanest first benchmark because no extra modeling hides the PBDS lane.
+### Josephus: Elimination By Rank
 
-### Example 2: Salary Queries
+**Problem** (CSES [Josephus Problem II](https://cses.fi/problemset/task/2163)): children `1..n` stand in a circle; repeatedly skip `k` children and remove the next one ($n \le 2 \cdot 10^5$, $0 \le k \le 10^9$). Print the removal order.
 
-Suppose salaries update online and each query asks:
+**Reduction.** Keep the remaining children in an `ordered_set<int>`. If the last removal happened at rank `pos`, the next child now has rank `pos` (the set closed the gap), so
+skipping `k` children lands on rank `(pos + k) mod size`: remove `find_by_order` of it. For `n = 7`, `k = 2` the ranks are `2, 4, 1, 3, 2, 0, 0` and the order is `3 6 2 7 5 1 4`.
 
-$$
-\#\{salary \in [a, b]\}
-$$
+<CodeFromFile path="solutions/data-structures/pbds-order-statistics/josephusproblemii.cpp" mark="31-42" />
 
-This is still one order-statistics problem.
+`O(n log n)` time, $2 \cdot 10^5$ nodes (9.6 MB). This solution has its own kit (brute force `O(n²)`, 7 edge cases including `k = 0`, `k = n`, $k = 10^9$).
 
-With the duplicate-safe pair wrapper:
+**Pitfall:** `k` up to $10^9$ is taken modulo the current size first; simulating `k` steps one by one is `O(nk)`. Reading `k` into `long long` keeps `pos + k` safe for any limit.
+CSES [List Removals](https://cses.fi/problemset/task/1749) is the same idea with given ranks.
 
-- erase the old salary of employee `i`
-- insert the new salary
-- answer with:
+### Counting Inversions And "Earlier And Larger"
 
-$$
-\operatorname{count\_leq}(b) - \operatorname{count\_less}(a)
-$$
+Sweep the array left to right and insert each element after asking `order_of_key`: the number of earlier elements `> a[i]` is `i - count_leq(a[i])` (pairs `(a[i], i)` for duplicates).
+That counts inversions in `O(n log n)`; VNOJ NKINV is this exercise. A [Fenwick tree](../fenwick-tree/#counting-with-a-fenwick-tree-inversions) over compressed values does the same with less memory;
+PBDS saves the compression when values arrive online.
 
-This is the exact bridge from unique ordered sets to duplicate-safe ordered multisets.
+### Sliding Window Median And k-th In A Window
 
-### Example 3: Josephus Problem II
+Keep the window `a[i-k+1..i]` as `(a[j], j)` pairs; when the window moves, erase `(a[i-k], i-k)` and insert `(a[i], i)`; the median is `find_by_order((k - 1) / 2)` (the lower median).
+CSES [Sliding Window Median](https://cses.fi/problemset/task/1076). Two multisets do it portably ([Heaps And Ordered Sets](../heaps-and-ordered-sets/#sliding-median-with-two-multisets)).
 
-Maintain the alive positions:
+### Ordered Map
 
-$$
-\{1, 2, \dots, n\}
-$$
+`tree<Key, Value, less<Key>, rb_tree_tag, tree_order_statistics_node_update>` is a map with the same two methods: `find_by_order(k)` points at a `pair<const Key, Value>`
+(`->first` is the key). Measured: with `mp[5] = 50; mp[2] = 20;`, `find_by_order(1)` is `5 → 50`.
 
-At each step:
+### Custom Node Update: Other Subtree Data
+
+The size is one example of **metadata**. A node update policy may store any value computed from a node and its children, and add query methods.
+For "the sum of the keys smaller than `x`" (verified with g++ on `{5, 1, 9, 3, 7}`: `9` for `x = 6`):
 
-- compute the next removal index modulo current size
-- remove `*find_by_order(idx)`
+```cpp
+template <class Node_CItr, class Node_Itr, class Cmp_Fn, class _Alloc>
+struct sum_update {
+    typedef long long metadata_type;                    // sum of the keys in the subtree
+    void operator()(Node_Itr it, Node_CItr end_it) {    // called children first
+        Node_Itr l = it.get_l_child(), r = it.get_r_child();
+        long long s = **it;
+        if (l != end_it) s += l.get_metadata();
+        if (r != end_it) s += r.get_metadata();
+        const_cast<long long&>(it.get_metadata()) = s;
+    }
+    long long sum_less(int x) {                         // same walk as order_of_key
+        long long s = 0;
+        for (Node_CItr it = node_begin(); it != node_end();) {
+            Node_CItr l = it.get_l_child();
+            if (**it < x) { s += **it + (l != node_end() ? l.get_metadata() : 0); it = it.get_r_child(); }
+            else it = l;
+        }
+        return s;
+    }
+    virtual Node_CItr node_begin() const = 0;
+    virtual Node_CItr node_end() const = 0;
+    virtual ~sum_update() {}
+};
+using sum_tree = tree<int, null_type, less<int>, rb_tree_tag, sum_update>;
+```
 
-This is the cleanest first `find_by_order`-heavy benchmark.
+**Pitfall:** the policy replaces `tree_order_statistics_node_update`, so `order_of_key` disappears unless the metadata also holds the size (store a `pair` of size and sum). For anything beyond this, a [treap](../treap-implicit/) or a [segment tree](../segment-tree/) over compressed values is easier to debug.
 
-So the same family supports:
+### Other Tree Tags, Split And Join
 
-- rank by value
-- `k`-th by sorted order
-- cyclic elimination on alive indices
+- `splay_tree_tag` works with the same node update (amortised `O(log n)`); `ov_tree_tag` is a sorted vector: every insert is `O(n)` (measured: $4 \cdot 10^4$ increasing keys took 5.4 s, four times the 1.35 s of $2 \cdot 10^4$, so $2 \cdot 10^5$ keys would take about two minutes).
+- `a.join(b)` moves all of `b` into `a` and requires every key of `b` to be greater than every key of `a`; otherwise it throws `container_error` (tested). `a.split(x, b)` moves the keys `> x` into `b`.
+  On GCC 13–15 `split` recomputes the size of the moved part with `std::distance`, which is linear; GCC 16 keeps a subtree size in every node for this. So PBDS split is not a replacement for a treap's `O(log n)` split.
 
-## Complexity And Tradeoffs
+### Portable Alternatives
 
-For the first-order PBDS lane:
+- **Fenwick tree with a descent** ([Fenwick Tree](../fenwick-tree/#the-k-th-element-a-descent)): when every value that can appear is known (read all queries first and compress, see [Offline Tricks](../offline-tricks/)), a count array with `add`, `sum` and the `k`-th descent answers the same queries in `O(log m)` with 4 bytes per value.
+- **Treap with sizes** (`templates/data-structures/treap-key-ordered-set.cpp`, [Treap / Implicit Treap](../treap-implicit/)): online, any compiler, about 20 bytes per node in a `vector`.
+- **Segment tree over compressed values** ([Segment Tree](../segment-tree/)): counts per value, walk down for the `k`-th.
+
+### Variant Chooser
 
-- insert: `O(log n)`
-- erase: `O(log n)`
-- `order_of_key`: `O(log n)`
-- `find_by_order`: `O(log n)`
-- memory: `O(n)`
+| Situation | Use |
+| --- | --- |
+| distinct keys, online `k`-th and rank | `ordered_set<T>` |
+| repeated values | `(value, id)` pairs (`OrderedMultiset`), never `less_equal` |
+| remove the `k`-th remaining element | `find_by_order` + `erase(it)`, `k` modulo the size |
+| inversions, "earlier and larger", online | `order_of_key` in a sweep, pairs for duplicates |
+| median or `k`-th of a sliding window | pairs `(a[j], j)` + `find_by_order` |
+| values known in advance, or memory limit tight | Fenwick tree with a descent over compressed values |
+| map with ranks | `tree<Key, Value, ...>` |
+| other subtree aggregates | custom node update, or a treap / segment tree |
+
+For situations where an order statistics tree is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**Types.** `order_of_key` and `size()` return `size_t`; cast to `int` (or `long long`) before subtracting. `find_by_order` takes a `size_t`: a negative `int` becomes huge and returns `end()`.
+
+**The maximum and minimum.** `*s.begin()` and `*s.rbegin()` (or `find_by_order(size() - 1)`) as in a `set`; `find_by_order(size() / 2)` is the upper median.
+
+**Many small trees.** A `vector` of PBDS trees (one per colour, per block) costs the per-node memory of all of them plus about one empty tree header each; count the total keys, not the trees.
+
+**Reserving.** PBDS trees allocate one node per insert; there is no `reserve`. When allocation time matters, a Fenwick tree or a treap in a `vector` is faster.
+
+**Memory-limited problems.** Codeforces [1354D *Multiset*](https://codeforces.com/problemset/problem/1354/D) has up to $10^6$ initial elements and $10^6$ queries with values in `1..n`, a 1.5 s time limit and a 28 MB memory limit: 48 MB of PBDS nodes do not fit; a Fenwick tree over values `1..n` with the descent uses 4 MB.
+
+## Connections And History
+
+- **Ordered sets.** PBDS's tree is the same red-black tree as `std::set` plus one field per node; [Heaps And Ordered Sets](../heaps-and-ordered-sets/) covers everything that does not need ranks.
+- **Fenwick tree.** A Fenwick tree of counts indexed by value is an order statistics structure on a known universe: prefix sums are ranks, the descent is `find_by_order` ([Fenwick Tree](../fenwick-tree/)). It needs the values in advance, which [offline processing](../offline-tricks/) provides.
+- **Treaps and other balanced trees.** A treap, AVL tree, scapegoat tree or size-balanced tree with a size field is a portable order statistics tree; the size-balanced tree even balances by sizes ([Balanced BSTs](../balanced-bsts/), [Treap / Implicit Treap](../treap-implicit/)). An implicit treap uses the same sizes to index a sequence by position.
+- **Static ranges.** For "`k`-th smallest in `a[l..r]`" of a fixed array, the order is not of one set but of every subarray: [wavelet tree](../wavelet-tree/), persistent segment tree, or a merge-sort tree ([Segment Tree](../segment-tree/)).
+- **History.** The augmented red-black tree with subtree sizes is the *order-statistic tree* of Cormen, Leiserson, Rivest and Stein, *Introduction to Algorithms*, Chapter 14 (3rd ed.; "Augmenting Data Structures"), with `OS-SELECT` and `OS-RANK`. GCC's policy-based data structures library was written by Ami Tavory and Vladimir Dreizin (IBM Haifa) and Benjamin Kosnik and has been part of libstdc++ since GCC 4.3 (2008); it is a GNU extension, not ISO C++.
+
+## Check Yourself
+
+1. In the worked tree, run `find_by_order(2)` and `order_of_key(30)`. Which nodes are visited?
+
+<Hint title="Answer">
+`find_by_order(2)`: `41` (`L = 4`, go left), `20` (`L = 1 < 2`, go right with `k = 0`), `29` (`L = 0 = k`): `29`. `order_of_key(30)`: `41` (go left), `20` (`20 < 30`, `ord = 2`, right), `29` (`ord = 3`, right), `32` (`30 < 32`, left, fall off): `3`.
+</Hint>
+
+2. (Find the bug.) The multiset below should print how many values are `≤ x`. Which line is wrong, and on which input?
+
+```cpp
+OrderedMultiset<int> m;            // pairs (value, id)
+...
+cout << m.tr.order_of_key({x, 0}) << '\n';
+```
+
+<Hint title="Answer">
+`(x, 0)` counts the pairs `< (x, 0)`: all values `< x` plus the copies of `x` with id `< 0`, i.e. none. On `+5 +5`, `x = 5` it prints `0` instead of `2`. Use `(x, INT_MAX)` (`count_leq`), and `(x, INT_MIN)` for `< x`.
+</Hint>
 
-Tradeoffs:
+3. (Is the invariant still valid?) Someone stores `size` only at the leaves' parents and recomputes it lazily in `find_by_order`. Is the descent still `O(log n)`?
 
-- very clean for contest problems that truly want rank or `k`-th online
-- GNU-specific, so it is not portable ISO C++
-- not the best first choice when a compressed Fenwick tree already gives simpler prefix-count logic
-- not a replacement for split/merge BST families such as treap
+<Hint title="Answer">
+No. The descent needs `size(left child)` at every node in `O(1)`; computing it on demand means counting a subtree, `O(n)` in the worst case. The invariant "every node knows its size" is what makes each step constant time.
+</Hint>
 
-## Starter Fit
+4. Why does `find_by_order(k)` leave `k` unchanged when it goes left, but subtract `L + 1` when it goes right?
 
-The starter in this repo is intentionally practical rather than maximal.
+<Hint title="Answer">
+Going left skips no smaller keys: the left subtree contains the `L` smallest keys of the current subtree, so rank `k` there is rank `k` here. Going right skips the `L` left keys and the node itself, all smaller than every key on the right ([proof](#find_by_order-returns-the-key-of-rank-k)).
+</Hint>
 
-It exposes:
+5. (Going Deeper) `n = 5`, `k = 7` in Josephus Problem II: give the first two children removed.
 
-- `ordered_set<T>` for the raw unique-key PBDS route
-- `OrderedMultiset<T>` for duplicate-safe contest use
+<Hint title="Answer">
+`pos = (0 + 7) mod 5 = 2`: child `3`. Remaining `1 2 4 5`, `pos = (2 + 7) mod 4 = 1`: child `2`.
+</Hint>
 
-The duplicate-safe wrapper gives:
+6. **Which statement fits this technique?** For each, say "order statistics tree" or name the better tool.
 
-- `insert(x)`
-- `erase_one(x)`
-- `count_less(x)`
-- `count_leq(x)`
-- `count_in_range(l, r)`
-- `kth_value(k, out)`
+   - (a) $q \le 2 \cdot 10^5$ operations: add a value, remove a value, print the `k`-th smallest value.
+   - (b) For each query `(l, r, k)` on a fixed array, the `k`-th smallest of `a[l..r]`.
+   - (c) Add a value, remove one copy, print the largest value `≤ x`.
+   - (d) $10^6$ values in `1..n`, a 28 MB memory limit, insert and "remove the `k`-th smallest".
+   - (e) Insert a character at position `p` of a string, print the character at position `p`.
+   - (f) Count the pairs `i < j` with `a[i] > a[j]`, values up to $10^9$, $n = 2 \cdot 10^5$.
 
-It does **not** try to teach:
+<Hint title="Answer">
+(a) order statistics tree (pairs if values repeat). (b) a trap: static subarrays, wavelet tree or persistent segment tree. (c) a trap: neighbours only, `multiset` + `upper_bound`. (d) a trap: memory, a Fenwick tree with a descent. (e) a trap: positions, an implicit treap (or a rope). (f) both work: `order_of_key` with pairs in a sweep, or a Fenwick tree over compressed values (lighter).
+</Hint>
 
-- custom node updates
-- portable self-balanced BST implementations
-- split/merge BST design
+## Practice Ladder
 
-If you need those, leave this lane and reopen:
+Each note names the section the problem trains. CF problems show their Codeforces rating. The VNOI Wiki has no PBDS article; NKINV comes from its Fenwick article and is listed here as an `order_of_key` exercise.
 
-- [Treap / Implicit Treap](../treap-implicit/)
-- [Link-Cut Tree](../../graphs/link-cut-tree/) if the ordered set is only preparatory machinery and the real problem has already become dynamic-tree path logic
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'SPOJ', name: 'ORDERSET - Order Statistic Set', url: 'https://www.spoj.com/problems/ORDERSET/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Josephus Problem II', url: 'https://cses.fi/problemset/task/2163', note: 'elimination by rank, solved in full in Variants' },
+		{ judge: 'CSES', name: 'List Removals', url: 'https://cses.fi/problemset/task/1749', note: 'remove the element at a given position: find_by_order on indices' },
+		{ judge: 'VNOJ', name: 'NKINV - Dãy nghịch thế', url: 'https://oj.vnoi.info/problem/nkinv', note: 'count inversions, N ≤ 60 000, values ≤ 60 000: order_of_key in a sweep' },
+	]}
+/>
 
-## Retrieval Layer
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Salary Queries', url: 'https://cses.fi/problemset/task/1144', note: 'pair keys (salary, employee); also offline with a Fenwick tree' },
+		{ judge: 'CSES', name: 'Sliding Window Median', url: 'https://cses.fi/problemset/task/1076', note: 'pairs (a[j], j) and find_by_order((k - 1) / 2)' },
+		{ judge: 'Codeforces', name: '1042D - Petya and Array', url: 'https://codeforces.com/problemset/problem/1042/D', rating: 1800, note: 'prefix sums: count earlier prefixes > pref[r] - t, pairs for duplicates' },
+		{ judge: 'Codeforces', name: '459D - Pashmak and Parmida\'s problem', url: 'https://codeforces.com/problemset/problem/459/D', rating: 1800, note: 'prefix and suffix counts, then "earlier and larger" with order_of_key' },
+		{ judge: 'Codeforces', name: '61E - Enemy is weak', url: 'https://codeforces.com/problemset/problem/61/E', rating: 1900, note: 'triples: larger on the left times smaller on the right' },
+	]}
+/>
 
-- quick sheet -> [Order Statistics Tree hot sheet](../../../notebook/order-statistics-tree-hot-sheet/)
-- exact starter -> [pbds-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/pbds-ordered-set.cpp)
-- flagship note -> [ORDERSET - Order Statistic Set](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/)
-- compare route -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- compare route -> [Fenwick Tree](../fenwick-tree/)
-- broader chooser -> [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/)
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1354D - Multiset', url: 'https://codeforces.com/problemset/problem/1354/D', rating: 1900, note: 'the memory trap: PBDS does not fit, a Fenwick descent does (Special Cases)' },
+		{ judge: 'Codeforces', name: '785E - Anton and Permutation', url: 'https://codeforces.com/problemset/problem/785/E', rating: 2200, note: 'swaps and inversions: sqrt blocks of ordered sets, or a BIT of trees' },
+		{ judge: 'Codeforces', name: '1093E - Intersection of Permutations', url: 'https://codeforces.com/problemset/problem/1093/E', rating: 2400, note: '2D counting with updates: Fenwick of ordered sets (memory and time check first)' },
+	]}
+/>
 
-## Exit Criteria
+For *List Removals*:
 
-You are ready to move on when:
+<Hint n={1}>
+Insert the indices `1..n`. The `p`-th remaining element (1-based) is `find_by_order(p - 1)`; print the value at that index, then erase it.
+</Hint>
 
-- you can explain the difference between predecessor queries and order-statistics queries
-- you know when `order_of_key` beats `lower_bound`-style reasoning
-- you remember that duplicates need the pair-key wrapper
-- you can recognize when compressed prefix counts are simpler than PBDS
+For *Salary Queries*:
 
-## References And Repo Anchors
+<Hint n={1}>
+Keep the current salary of each employee in an array, and the pairs `(salary, employee)` in the tree.
+</Hint>
 
-Research sweep refreshed on `2026-04-25`.
+<Hint n={2}>
+`! k x`: erase `(salary[k], k)`, set `salary[k] = x`, insert `(x, k)`. `? a b`: `order_of_key({b, INT_MAX}) - order_of_key({a, INT_MIN})`.
+</Hint>
 
-Primary / reference:
+For *Petya and Array*:
 
-- [GCC libstdc++: `tree_order_statistics_node_update`](https://gcc.gnu.org/onlinedocs/libstdc%2B%2B/ext/pb_ds/tree_order_statistics_node_update.html)
-- [GCC libstdc++ PBDS manual](https://gcc.gnu.org/onlinedocs/gcc-9.3.0/libstdc%2B%2B/manual/manual/policy_data_structures.html)
-- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf)
+<Hint n={1}>
+`sum(l..r) < t` means `pref[l-1] > pref[r] - t`. For each `r`, count the stored prefixes `pref[0..r-1]` greater than `pref[r] - t`.
+</Hint>
 
-Practice:
+<Hint n={2}>
+Prefix sums repeat and reach $2 \cdot 10^{14}$: store `(pref, index)` pairs of `long long`; the count is `r - order_of_key({pref[r] - t, LLONG_MAX})` and the total needs `long long`.
+</Hint>
 
-- [ORDERSET - Order Statistic Set](https://www.spoj.com/problems/ORDERSET/)
-- [CSES - Josephus Problem II](https://cses.fi/problemset/task/2163)
-- [CSES - Salary Queries](https://cses.fi/problemset/task/1144)
+For *Multiset*:
 
-Repo anchors:
+<Hint n={1}>
+Values are `1..n`: a count array indexed by value is a Fenwick tree with `n` cells; removing the `k`-th smallest is a descent for the first prefix sum `≥ k`, then `add(pos, -1)`.
+</Hint>
 
-- starter template: [pbds-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/pbds-ordered-set.cpp)
-- ladder: [PBDS / Order Statistics Tree ladder](../../../practice/ladders/data-structures/pbds-order-statistics/)
-- notebook refresher: [Order Statistics Tree hot sheet](../../../notebook/order-statistics-tree-hot-sheet/)
-- flagship note: [ORDERSET - Order Statistic Set](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/)
+## Summary And Contest Checklist
 
-## Related Topics
+<Aside type="tip" title="Order statistics tree: contest checklist">
 
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- [Fenwick Tree](../fenwick-tree/)
-- [Treap / Implicit Treap](../treap-implicit/)
-- [Wavelet Tree](../wavelet-tree/)
+**Key takeaways:**
+
+- Subtree sizes turn a balanced BST into an order statistics tree: rank and `k`-th by one walk, `O(log n)`.
+- PBDS: `tree<T, null_type, less<T>, rb_tree_tag, tree_order_statistics_node_update>`, GCC only.
+- Ranks are 0-based: `order_of_key(x)` counts `< x`; `find_by_order(k)` is rank `k`, `end()` past the size.
+- Duplicates: `(value, id)` pairs, never `less_equal`.
+
+**Recognition cues:** "k-th smallest remaining", "how many are smaller", "rank", "remove the k-th", online updates, values too large to index.
+
+**Core to know by heart:**
+
+```cpp
+#include <ext/pb_ds/assoc_container.hpp>
+#include <ext/pb_ds/tree_policy.hpp>
+using namespace __gnu_pbds;
+template <class T> using ordered_set =
+    tree<T, null_type, less<T>, rb_tree_tag, tree_order_statistics_node_update>;
+```
+
+**Before submitting:**
+
+- 1-based `k` → `find_by_order(k - 1)`, size checked first ([mistakes 1–2](#common-mistakes));
+- duplicates as pairs, sentinels `INT_MIN` / `INT_MAX` ([mistakes 3–4](#common-mistakes));
+- a GNU G++ compiler selected ([mistake 5](#common-mistakes)); `size_t` casts;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** `O(log n)` per operation; about 48 bytes per `int` key (64 for pairs): 9.6 MB at $2 \cdot 10^5$, 48 MB at $10^6$ ([numbers](#how-far-it-scales)).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; ask why `set` + `distance` is too slow ($10^{10}$ steps).
+2. (10 min) On the board: the ten-key tree; students write every subtree size, then the rank of the root.
+3. (10 min) `find_by_order(5)` and `order_of_key(70)` by hand, then in the visualizer.
+4. (10 min) The declaration and ORDERSET line by line; ask "what does `K 1` mean in PBDS?" (mistake 1).
+5. (10 min) `5, 5, 7` in a set: what is lost? Introduce pairs; show the `less_equal` erase failing (mistake 4).
+
+**Homework:** ORDERSET, Josephus Problem II.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The two proofs (the claim kept at every node) and why rotations keep the sizes.
+7. (15 min) Memory: node layout, 48 bytes per key, the 28 MB problem and the Fenwick alternative.
+8. (10 min) Inversions with `order_of_key`, then the same with a Fenwick tree.
+9. (5 min) Inject mistake 1 and run the stress test with `CXX=g++`.
+
+**Homework:** List Removals, Salary Queries, Sliding Window Median; strong students Petya and Array.
+
+**Board example:** keys `11 20 29 32 41 50 65 72 91 99`; `find_by_order(5) = 50`, `order_of_key(70) = 7`.
+
+**Questions to ask:** "Why does going left keep `k`?" "Which keys does `order_of_key` count without visiting them?" "What breaks if two keys are equal?"
+
+**Typical mistakes:** Common Mistakes 1 (1-based `k`, the most frequent), 2 (`*end()`), 4 (`less_equal` copied from a blog), 5 (local clang on macOS); in variants, ids that are not unique.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [GCC libstdc++ PBDS design, tree node updators (`tree_order_statistics_node_update`)](https://gcc.gnu.org/onlinedocs/libstdc++/manual/policy_data_structures_design.html#container.tree.node.updator) and the [PBDS manual](https://gcc.gnu.org/onlinedocs/libstdc++/manual/policy_data_structures.html); the descents on this page follow `ext/pb_ds/detail/tree_policy/order_statistics_imp.hpp` (GCC 16), and the node layouts follow `rb_tree_map_/node.hpp` of GCC 13, 15 and 16.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, Chapter 14 (3rd ed.), "Dynamic order statistics": `OS-SELECT`, `OS-RANK` and maintaining sizes under rotations.
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf), the section on policy-based data structures (indexed set).
+- [CP-Algorithms: Fenwick tree](https://cp-algorithms.com/data_structures/fenwick.html) for the portable count-tree alternative.
+
+**Repo anchors:**
+
+- Template: [pbds-ordered-set.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/pbds-ordered-set.cpp) and its test `pbds-ordered-set.test.cpp`
+- [ORDERSET note](../../../practice/ladders/data-structures/pbds-order-statistics/orderset/), [Josephus Problem II note](../../../practice/ladders/data-structures/pbds-order-statistics/josephusproblemii/), [PBDS ladder](../../../practice/ladders/data-structures/pbds-order-statistics/)
+- [Order Statistics Tree hot sheet](../../../notebook/order-statistics-tree-hot-sheet/), [Data structures cheatsheet](../../../notebook/data-structures-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Offline Tricks](../offline-tricks/) (when reading all queries first replaces the tree by a Fenwick tree), then [Treap / Implicit Treap](../treap-implicit/) (the portable tree with sizes, and sequences by position).

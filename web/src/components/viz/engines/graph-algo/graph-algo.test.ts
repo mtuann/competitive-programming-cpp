@@ -147,6 +147,16 @@ describe('algorithms vs brute force', () => {
 		expect(stale).toBeGreaterThan(0);
 		expect(run(dijkstraDef, dijkstraDef.example).some((s) => s.msg === 'stale')).toBe(true);
 	});
+	it('Dijkstra prints vertices 1..n like templates/graphs/dijkstra.cpp (source taken from the selector)', () => {
+		expect(dijkstraDef.base).toBe(1);
+		const steps = run(dijkstraDef, dijkstraDef.example, 2);
+		expect(steps[0].args).toEqual({ s: 3 });
+		const last = steps[steps.length - 1].state.panels[1];
+		expect(last).toMatchObject({ colHeaders: [1, 2, 3, 4, 5, 6] });
+		// from engine vertex 0 (printed 1): dist 0 3 1 4 7 8, parent 0 3 1 2 4 5 (0 = none), as the template's sample
+		const s1 = run(dijkstraDef, dijkstraDef.example, 0);
+		expect(s1[s1.length - 1].state.panels[1]).toMatchObject({ rows: [['0', '3', '1', '4', '7', '8'], [0, 3, 1, 2, 4, 5]] });
+	});
 	it('Kruskal total equals Prim', () => {
 		const rand = rng(13);
 		for (let t = 0; t < 60; t += 1) {

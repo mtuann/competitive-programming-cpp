@@ -1,9 +1,12 @@
 // Template: Z-function
-// Signal: one-string diagnostics, prefix matches, borders, or periods.
-// Assumes: z[i] means longest prefix match starting at i and the maintained box is [l, r).
+// Signal: how long the prefix of s matches starting at every position: matching via p + '#' + t,
+//         borders (i + z[i] == n), periods, prefix occurrences.
+// Assumes: 0-based std::string; z[i] = length of the longest common prefix of s and s[i, n);
+//          z[0] = 0 by convention (some books use z[0] = n); the Z-box [l, r) is half-open:
+//          s[l, r) == s[0, r - l), r = the furthest right end found so far.
 // Exposes: z_function(s).
-// Complexity: O(n).
-// Main trap: mixing inclusive and half-open meaning for the right border r.
+// Complexity: O(n) time (at most 2n character comparisons), O(n) memory for z.
+// Main trap: mixing inclusive and half-open r, or mirroring with z[i - l] without the cap r - i.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/z-function/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/z-function/findingperiods/

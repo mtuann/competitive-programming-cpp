@@ -1,461 +1,768 @@
 ---
 title: "Bridges, Articulation Points, And Biconnected Components"
-description: "This family is the undirected-graph low-link lane."
+description: "One DFS with entry times tin and low-link values low finds every bridge (an edge whose removal disconnects the graph) and every articulation point (such a vertex) of an undirected graph in O(n + m); the same pass builds 2-edge-connected components, biconnected blocks and the block-cut tree."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 80
 prerequisites:
   - topics/graphs/bfs-dfs
 related:
   - topics/graphs/graph-modeling
   - topics/graphs/scc-toposort
   - topics/graphs/trees
+  - topics/graphs/lca
   - topics/graphs/hld
+  - topics/graphs/eulerian-path-cycle
+  - topics/data-structures/dsu
+templates:
+  - templates/graphs/bridges-articulation-lowlink.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard. Nothing removed: the old notation section became Before You Start key terms and From Brute Force; the 'first / second shift' became The Idea; the six numbered invariant sections became Why It Works (meaning of low, bridge proof, cut-vertex proof, root rule) and Going Deeper variants (2-edge-connected components, blocks and block-cut tree with the edge stack); the family chooser became the Variant Chooser; worked examples Necessary Roads / Necessary Cities / Forbidden Cities became the motivating problem, a variant with its own solution, and the block-cut tree variant; pseudocode stays in Implementation; implementation notes became Common Mistakes 1-6 and the variant pitfalls; practice archetypes moved into Use when and the ladder; the visual reading guide became the guided exercise; 'leave this family when' moved into Do not use when. Correctness: the old template was 0-based with a separate parent array; it is now 1-based (vertices 1..n, adj of size n + 1), iterative, skips the parent edge by edge id, returns bridges as edge ids and the blocks; a test found that updating a back edge with low[to] instead of tin[to] misses the bowtie cut vertex (now Common Mistake 5). Added: How Far It Scales with memory (17.3 MB at 1e5 / 2e5, asserted) and recursion depth, a proof by the white-path argument, the bowtie counterexample, the VNOI 'low = num' formulation, NKPOLICE-style removal queries, Robbins' theorem, history (Hopcroft-Tarjan 1973, Tarjan 1974). Figure plan: overview yes (final engine frame), step figures 6 (engine frames of the low-link run), counterexample figure yes (root step), visualizer yes: graph-algo engine, viz/bridges-articulation/lowlink.ts runs the template's build() lines (replaces the old bespoke viz/lowlink). Kits: necessaryroads (brute = delete each road + BFS, 11 edge cases, sorted output so no checker), necessarycities (brute = delete each city + BFS, 11 edge cases); template test bridges-articulation-lowlink.test.cpp (3000 random multigraphs vs deletion brute force for bridges, cut vertices and blocks; a path of 10^6 vertices). Injected bugs: '>=' in the bridge test caught by edge 2 (triangle); no root rule caught by edge 4 (star at 1); root rule missing (p != 1) caught by edge 1; '>' in the cut test caught by edge 6 (bowtie); template: '>=' bridge and missing root check both caught by the stress test. VNOJ: GRAPH_ and NKPOLICE (statement checked 2026-12-02). Index convention pass 2026-12-02 (final): vertices 1..n everywhere, adj of size n + 1, edges read directly; tin starts at 0 (DFS time, not a vertex). Open questions: confirm the tiers of the VNOJ problems; glossary has no entries yet for cầu, khớp, thành phần song liên thông, cây khối-khớp, cạnh ngược (used here, please add)."
 ---
 
-import LowlinkViz from '~/components/viz/lowlink/LowlinkViz.svelte';
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import LowlinkViz from '~/components/viz/bridges-articulation/LowlinkViz.svelte';
+import { lowlinkDef, lowlinkFrames } from '~/components/viz/bridges-articulation/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-This family is the undirected-graph `low-link` lane.
+export const lf = lowlinkFrames();
 
-It answers questions like:
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-- which **edge** is critical?
-- which **vertex** is critical?
-- how do we compress the graph after removing all bridge edges?
-- how do we turn articulation structure into a **block-cut tree**?
-
-So this topic should be learned as:
-
-- one DFS tree
-- one `tin / low` invariant
-- several different structural tests built on top of the same invariant
-
-That is why this is one of the highest-leverage graph families after BFS / DFS, SCC, and trees.
+A **bridge** is an edge whose removal disconnects an undirected graph; an **articulation point** (cut vertex) is such a vertex.
+Deleting each edge or vertex and re-checking connectivity costs `O(m·(n + m))`. One depth-first search does it in `O(n + m)`:
+it records when each vertex is entered (`tin`) and how high its subtree can climb back without the edge it came by (`low`).
+Two comparisons of those numbers answer both questions, and the same pass splits the graph into biconnected pieces.
 
 ## At A Glance
 
-- **Use when:** the graph is undirected and the statement asks for critical roads, critical cities, "still connected after removing one vertex/edge", `2`-edge / `2`-vertex connectivity, or a block-cut style reduction
-- **Core worldview:** one DFS tree plus `low-link` values tells you whether a subtree can reconnect upward without using its parent edge
-- **Main tools:** DFS tree, entry times `tin`, low-link values `low`, root special case, optional edge stack for vertex-biconnected components
-- **Typical complexity:** `O(n + m)`
-- **Main trap:** mixing up the strict bridge test `>` with the articulation test `>=`, or forgetting the root special case
-- **Practice ladder:** [Bridges / Articulation / BCC Ladder](../../../practice/ladders/graphs/bridges-articulation/)
+- **Use when:** the graph is **undirected** and the statement asks what one deletion breaks. Phrases: "critical / necessary roads", "necessary cities", "after removing one road (city), is everything still connected?", "which links have no backup?", "single point of failure", "2-edge-connected / 2-vertex-connected", "contract the parts that survive any one road closure" (bridge tree), "can `a` reach `b` avoiding city `c`?" (block-cut tree), "orient every road so the city stays strongly connected".
+- **Do not use when:**
+  - the graph is **directed** and the question is mutual reachability: low-link on a directed graph is Tarjan's SCC algorithm, with a different test; use [Topological Sort And SCC](../scc-toposort/);
+  - the graph is already a **tree**: every edge is a bridge and every non-leaf is a cut vertex, no DFS trick needed; go to [Trees](../trees/);
+  - edges are **added or removed online** between questions: one static pass per question is too slow; use [DSU](../../data-structures/dsu/) for insert-only connectivity, offline divide-and-conquer with a rollback DSU otherwise;
+  - the question is how many edges or vertices must be removed to disconnect two given vertices (more than one): that is a minimum cut; use [max flow](../flow/).
+- **Key idea:** run one DFS and give each vertex its entry time `tin[v]` and `low[v]`, the smallest `tin` its subtree can reach using at most one back edge, without the tree edge it came by. For a tree edge `p – v`: `low[v] > tin[p]` means the edge is a **bridge**; `low[v] >= tin[p]` means `p` is a **cut vertex** (if `p` is not the root). The root is a cut vertex when it has at least two DFS children.
+- **Complexity:** `O(n + m)` time and `O(n + m)` memory, one iterative DFS with no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [bridges-articulation-lowlink.cpp](#the-template): vertices **1..n** read directly (`adj` of size `n + 1`), edges numbered `0..m-1` so parallel edges are safe; iterative, gives `tin`, `low`, bridges, cut vertices and blocks. Stress-tested.
+- **Main trap:** mixing up the strict bridge test `>` with the cut-vertex test `>=`, and forgetting that the root has its own rule ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. explain `tin` and `low` in words and compute them by hand on a small graph;
+  2. prove the bridge test, the cut-vertex test and the root rule;
+  3. code, stress-test and submit Necessary Roads and Necessary Cities;
+  4. (Going Deeper) build 2-edge-connected components and the bridge tree, biconnected blocks and the block-cut tree, and answer "still connected without this road / city?" queries.
 
-## Prerequisites
+## Before You Start
 
-- [BFS And DFS](../bfs-dfs/)
+- **DFS and its tree** ([BFS And DFS](../bfs-dfs/)): the edges along which DFS first enters each vertex form the **DFS tree**; the iterative DFS keeps the current path from the root on a stack.
+- **Entry times** ([DFS timestamps](../bfs-dfs/#dfs-timestamps-and-the-parenthesis-theorem)): `tin[v]` is the order in which DFS enters `v`; an ancestor is always entered before its descendants.
+- **Components** ([connected components](../bfs-dfs/#connected-components-restart-from-every-unvisited-vertex)): restart the DFS from every unvisited vertex.
+- **Adjacency lists with edge ids:** `adj[v]` holds pairs `{neighbour, id}`, so two parallel edges between the same vertices are told apart.
 
-Helpful neighboring topics:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- [Graph Modeling](../graph-modeling/)
-- [Topological Sort And SCC](../scc-toposort/)
-- [Trees](../trees/) once bridge trees or block-cut reductions become the next object
-- [Heavy-Light Decomposition](../hld/) for later block-cut-tree or bridge-tree work
+1. Run DFS from `1` on the undirected edges `1–2, 2–3, 3–1, 3–4` (neighbours in input order). Which edges are tree edges, which is not?
+2. In an undirected DFS, can a non-tree edge join two vertices where neither is an ancestor of the other?
+3. Deleting vertex `2` from the path `1 – 2 – 3`: how many components are left? And deleting vertex `1`?
 
-## Problem Model And Notation
+<Hint title="Answers">
+1. Tree edges `1–2`, `2–3`, `3–4`; the edge `3–1` is not a tree edge: when DFS stands at `3`, vertex `1` is already visited (it is an ancestor).
+2. No. If `u` is entered first and `v` is unvisited when DFS reaches `u`, the DFS of `u` visits `v` before `u` finishes, so `v` is a descendant of `u`. So undirected DFS has only tree edges and **back edges** to ancestors ([BFS And DFS](../bfs-dfs/#dfs-timestamps-and-the-parenthesis-theorem)).
+3. Two components (`{1}` and `{3}`). Deleting `1` leaves `2 – 3`, one component.
+</Hint>
 
-Let:
+**Key terms**
 
-$$
-G = (V, E)
-$$
+- **bridge (cut edge):** an edge whose removal increases the number of connected components.
+- **articulation point (cut vertex):** a vertex whose removal (with its edges) increases the number of components.
+- **tree edge / back edge:** an edge of the DFS tree / an edge from a vertex to one of its ancestors (the only other kind in an undirected DFS).
+- **`tin[v]`:** the DFS entry time of `v` (0 for the first vertex entered, then 1, 2, …; `-1` = not visited yet). Only the order matters here, so this page starts at 0; [Euler Tour](../euler-tour-subtree/) starts at 1 because there the times are 1-based array positions.
+- **`low[v]`:** the smallest `tin` reachable from the subtree of `v` by tree edges down and then at most one back edge, without using the tree edge into `v`.
+- **2-edge-connected component:** a maximal part that stays connected after deleting any one edge; the pieces left when every bridge is removed.
+- **block (biconnected component):** a maximal part with no cut vertex of its own; blocks share cut vertices and every edge lies in exactly one block.
 
-be an undirected graph.
+## Motivating Problem: Necessary Roads
 
-Run DFS on each connected component and define:
+> There are `n` cities and `m` two-way roads, and every city can reach every other one. A road is **necessary** if, after it is
+> removed, some two cities can no longer reach each other. Find all necessary roads.
+> Limits: $2 \le n \le 10^5$, $1 \le m \le 2 \cdot 10^5$; no road joins a city to itself and no two roads join the same pair.
 
-- `tin[v]`: the DFS entry time of vertex `v`
-- `low[v]`: the smallest entry time reachable from `v` or its DFS subtree using:
-  - zero or more tree edges downward, then
-  - at most one back edge upward
+This is CSES [Necessary Roads](https://cses.fi/problemset/task/2076) (time limit 1 s, memory 512 MB).
 
-This is the one quantity that powers the whole lane.
+**Input:** `n m`, then `m` lines `a b`. **Output:** the number `k` of necessary roads, then `k` lines `a b`, in any order.
 
-The intuition is:
+| Sample input | Sample output |
+| --- | --- |
+| `5 5`<br />`1 2`<br />`1 4`<br />`2 4`<br />`3 5`<br />`4 5` | `2`<br />`3 5`<br />`4 5` |
 
-- `tin[v]` says when `v` entered the DFS tree
-- `low[v]` says how high the subtree under `v` can reconnect without using the parent edge of `v`
+By hand: `1, 2, 4` form a triangle, so removing any one of its roads leaves the other two as a detour. City `3` hangs on `5` and `5`
+hangs on `4`: each of the roads `3–5` and `4–5` is the only link of its side, so both are necessary.
 
-## Low-Link Playground
-
-<LowlinkViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- every inspection is relative to one fixed DFS tree edge `(parent, child)`; the only question is whether the blue child subtree can touch the gold ancestor chain without using that red edge
-- when a green back edge exists, `low[child]` drops to the corresponding ancestor level; when no such edge exists, the subtree is trapped and the red edge becomes a bridge
-
-Why it matters:
-
-- this is the shortest route from memorizing `low[child] > tin[parent]` to actually trusting why that inequality means the subtree has no alternate escape upward
-- it also makes the `>` versus `>=` split feel structural instead of arbitrary: bridge tests ask whether the edge survives, articulation tests ask whether the parent vertex still separates the child subtree
-
-Code bridge:
-
-- the labels on each node are the exact `tin` and `low` values produced by the low-link DFS
-- the widget is reading the same tests as the implementation: `low[to] > tin[v]` for bridges, `low[to] >= tin[v]` for non-root articulation points, and a separate root-child-count rule for the DFS root
-
-Boundary:
-
-- this visual is for undirected low-link only; directed reachability splits into [SCC](../scc-toposort/), not bridge/articulation logic
-- the graph is intentionally fixed so the low-link meaning stays legible; real problems compute these values dynamically during DFS rather than selecting from precomputed cases
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-If the statement asks:
+Delete each road in turn and check with one BFS whether all cities are still connected: `m` searches of `O(n + m)` each, so
+`O(m·(n + m))`. Correct and short; the [test kit](#generate-tests-and-compare) uses it as the brute force. At the limits it is
+$2 \cdot 10^5 \cdot 3 \cdot 10^5 = 6 \cdot 10^{10}$ steps. Deleting each **city** instead (necessary cities) costs `O(n·(n + m))`, $3 \cdot 10^{10}$.
 
-- which roads are necessary?
-- which cities are necessary?
-- after deleting one edge/vertex, is the graph still connected?
+### The Idea
 
-the brute-force instinct is:
+Run **one** DFS from city `1`. In an undirected DFS every non-tree edge is a **back edge** to an ancestor ([Can you start?](#before-you-start) 2).
+Now look at one tree edge `p – v`. The subtree of `v` (everything DFS visited under `v`) is joined to the rest of the graph by
+exactly two kinds of edges:
 
-- remove each edge or vertex
-- run connectivity check again
+1. the tree edge `p – v` itself;
+2. back edges from inside the subtree to `p` or to an ancestor of `p`.
 
-That is:
+So "is `p – v` a bridge?" becomes "does the subtree of `v` have a back edge that climbs to `p` or higher?". Entry times measure
+height: ancestors have smaller `tin`. Let `low[v]` be the smallest `tin` the subtree of `v` can touch with one back edge. Then
 
-- `O(m * (n + m))` for edge checks
-- `O(n * (n + m))` for vertex checks
+- `low[v] > tin[p]`: nothing in the subtree reaches `p` or above, so `p – v` is the only link: **a bridge**;
+- `low[v] >= tin[p]`: nothing in the subtree reaches strictly above `p`, so removing the **vertex** `p` cuts the subtree off: **`p` is a cut vertex** (unless `p` is the root, which has nothing above it).
 
-which is usually far too slow.
+`low` is computed bottom-up in the same DFS: `low[v]` starts at `tin[v]`, drops to `tin[a]` for each back edge `v – a`, and to
+`low[c]` for each finished child `c`. Every adjacency entry is read once: `O(n + m)`.
 
-### First Shift: A DFS Tree Already Encodes Separation
+<GraphAlgoFrame def={lowlinkDef} step="last" lang="en" caption={false} />
 
-When DFS goes from `v` to a child `to`, there are only two ways for the subtree of `to` to stay attached to the rest of the graph:
+What to notice: each vertex shows `tin/low`. The blue tree edges go down from the root `1`; the dashed green back edges climb.
+A red bridge is exactly a tree edge with no dashed edge jumping over it, and the red vertices are where a subtree can climb back
+only to that vertex, not above it.
 
-1. the tree edge `(v, to)` itself
-2. some back edge from inside that subtree to `v` or one of `v`'s ancestors
+### How Far It Scales
 
-So the real question is not:
+Let `n` = vertices, `m` = edges.
 
-- "what happens if I delete this road?"
+- **Time:** each vertex is entered once and each adjacency list is read once (`2m` entries): `O(n + m)`. The bridge and cut tests are `O(1)` per tree edge; collecting blocks pops each edge once.
+- **Memory** (template, 64-bit build, at $n = 10^5$, $m = 2 \cdot 10^5$): adjacency lists $2m$ pairs of `int` (3.2 MB) plus $n + 1$ vector headers (2.4 MB); the edge list 1.6 MB; six `int` arrays and one `char` array of size $n + 1$ (2.5 MB); the DFS stack and the edge stack at most $n + m$ ints (1.2 MB); the outputs (bridges, block lists) at most 6.4 MB. In all about **17.3 MB**, far below 256 MB. At $n = 10^6$, $m = 2 \cdot 10^6$ it is about 173 MB: still fits, but drop the block lists (`pop_block`) if you only need bridges or cut vertices.
+- **Recursion depth:** the textbook recursive DFS nests one call per vertex of the current path, up to `n` calls on a path graph. With $10^5$ vertices that needs several MB of stack, more than the 1 MB default on Windows and some judges; with $10^6$ it can exceed even 8 MB. The template keeps the path in a `vector` (the stack `st`), so its depth is limited only by memory ([Common Mistakes](#common-mistakes) 6).
 
-It is:
+At roughly $10^8$ simple operations per second, with `m = 2n`:
 
-- "can this subtree reconnect upward without that tree edge?"
+| `n`, `m = 2n` | Delete each edge: `m·(n + m)` | In 1 s? | Low-link: `n + m` | In 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 6·10⁶ | yes | 3·10³ | yes |
+| 10⁴ | 6·10⁸ | no | 3·10⁴ | yes |
+| 10⁵ | 6·10¹⁰ | no | 3·10⁵ | yes |
+| 10⁶ | 6·10¹² | no | 3·10⁶ | yes, with fast I/O |
 
-That is exactly what `low[to]` tells us.
+## Worked Example, Step By Step
 
-### Second Shift: One Invariant, Many Tests
+The graph has 8 vertices and 9 edges, in this input order: `1–3, 3–5, 5–1, 3–2, 2–6, 6–8, 8–2, 5–4, 4–7`. It is a triangle
+`1, 3, 5`, a triangle `2, 6, 8` hanging on `3`, and a chain `5 – 4 – 7`. DFS starts at `1` and reads neighbours in input order, so
+it enters `1, 3, 5, 4, 7, 2, 6, 8` with `tin = 0..7`. Every vertex shows `tin/low` under its number.
 
-Once `low` is available:
+### Step 1: A Back Edge Pulls `low` Down
 
-- `low[to] > tin[v]` means `(v, to)` is a **bridge**
-- `low[to] >= tin[v]` means `v` separates that child subtree from higher ancestors, so `v` is an **articulation point** unless `v` is the DFS root
-- if you pop DFS edges whenever `low[to] >= tin[v]`, you obtain **vertex-biconnected components**
+<GraphAlgoFrame def={lowlinkDef} step={lf.backEdge} lang="en" />
 
-So the family is not three unrelated tricks.
+What to notice: at `5` (tin 2) the edge to `1` leads to an **ancestor** (tin 0), so it is a back edge: `low[5]` drops from 2 to 0. The edge `5–3` before it was skipped because it is the tree edge `5` came down by.
 
-It is one DFS invariant plus three different interpretations.
+### Step 2: A Leaf With No Way Up
 
-## Core Invariant And Why It Works
+<GraphAlgoFrame def={lowlinkDef} step={lf.leafBridge} lang="en" />
 
-## 1. What `low[v]` Really Means
+What to notice: `7` (tin 4) has only its tree edge, so it finishes with `low[7] = 4`. Its parent `4` has `tin = 3`, and 4 > 3: the edge `4–7` is a **bridge**, and `4` is a **cut vertex** (it is not the root).
 
-For every vertex `v`:
+### Step 3: The Chain Above
+
+<GraphAlgoFrame def={lowlinkDef} step={lf.chainBridge} lang="en" />
+
+What to notice: `4` finishes with `low[4] = 3` (its child gave 4, no back edge). Against its parent `5` with `tin = 2`: 3 > 2, so `5–4` is a bridge and `5` a cut vertex. Then `low[5]` stays 0: `min(0, 3)`.
+
+### Step 4: Equal Means Cut Vertex, Not Bridge
+
+<GraphAlgoFrame def={lowlinkDef} step={lf.equalCase} lang="en" />
+
+What to notice: in the triangle `2, 6, 8`, the back edge `8–2` gives `low[8] = 5 = tin[2]`, passed up to `low[6] = 5`. When `6` finishes, `low[6] = tin[2]`: the subtree climbs back **to** `2` but not above it. So `2–6` is **not** a bridge (`5 > 5` is false), but `2` **is** a cut vertex (`5 >= 5`). This is the case that separates the two tests.
+
+### Step 5: A Bridge Between Two Cycles
+
+<GraphAlgoFrame def={lowlinkDef} step={lf.blockBridge} lang="en" />
+
+What to notice: `2` finishes with `low[2] = 5` against `tin[3] = 1`: the whole triangle `2, 6, 8` has no edge to `3` or above except `3–2`. So `3–2` is a bridge and `3` a cut vertex. The edge `2–8` seen again from `2` was ignored: `8` was entered **after** `2`, so that back edge was already used from `8`'s side.
+
+### Step 6: The Root Has Its Own Rule
+
+<GraphAlgoFrame def={lowlinkDef} step={lf.root} lang="en" />
+
+What to notice: `3` finished with `low[3] = 0 = tin[1]`, which would make `1` a cut vertex by the `>=` test. But `1` is the root: there is nothing above it to cut off. It has **one** DFS child, so removing it leaves one connected piece: not a cut vertex. Final answer: bridges `4–7, 5–4, 3–2`; cut vertices `2, 3, 4, 5`; the player takes 28 steps.
+
+## Guided Exercise
+
+The player runs the template's own `build()` lines on the worked example. Predict, then step.
+
+<LowlinkViz client:visible lang="en" />
+
+1. Before stepping, predict `low` of every vertex from the picture alone (which back edge can each subtree use?). Then check with the last frame.
+2. Step to the moment `6` finishes. Which of the two tests holds for `2–6`, and why does that make `2` a cut vertex but not `2–6` a bridge?
+3. Add the edge `7-5` (type the edge list with `7-5` at the end) and press Apply. Which bridges and cut vertices disappear?
+4. Type the 4-cycle `1-2 2-3 3-4 4-1`. Predict the answer before running.
+5. Type the star `1-2 1-3 1-4`. Which rule makes `1` a cut vertex?
+
+<Hint title="Check 1">
+`low = 0 5 0 3 0 5 4 5` for vertices `1..8`: the triangle `1, 3, 5` reaches `tin[1] = 0`; the triangle `2, 6, 8` reaches `tin[2] = 5`; `4` and `7` have no back edge and keep their own `tin` (3 and 4).
+</Hint>
+
+<Hint title="Check 2">
+`low[6] = 5 = tin[2]`. The bridge test `low[6] > tin[2]` fails; the cut test `low[6] >= tin[2]` holds. Removing the edge `2–6` leaves the detour `2–8–6`; removing the vertex `2` removes that detour too, and `6, 8` are cut off from `3`.
+</Hint>
+
+<Hint title="Check 3">
+The triangle `5, 4, 7` appears: `5–4` and `4–7` stop being bridges and `4` stops being a cut vertex. The answer becomes bridge `3–2`, cut vertices `2, 3, 5` (`5` still separates the triangle `4, 7` from `1, 3`).
+</Hint>
+
+<Hint title="Check 4">
+No bridge and no cut vertex: the back edge `4–1` gives every vertex `low = 0`, and the root `1` has one child.
+</Hint>
+
+<Hint title="Check 5">
+The root rule: `1` has three DFS children (`2`, `3`, `4` are entered from `1` directly). All three edges are bridges.
+</Hint>
+
+## Why It Works
+
+### What `low` Means
+
+Write $T(v)$ for the subtree of `v` in the DFS tree. By definition
 
 $$
-low[v] = \min\Big(
-tin[v],
-\; tin[p] \text{ for back edges } (v', p) \text{ from the subtree of } v,
-\; low[to] \text{ for DFS children } to
-\Big)
+\begin{aligned}
+\mathrm{low}[v] = \min\Big(&\mathrm{tin}[v],\\
+&\min_{c \text{ child of } v} \mathrm{low}[c],\\
+&\min_{v - a \text{ back edge}} \mathrm{tin}[a]\Big),
+\end{aligned}
 $$
 
-The key semantic meaning is:
+which unfolds to: the smallest `tin` of a vertex reachable from $T(v)$ by going down tree edges and then taking **at most one**
+back edge, without the tree edge into `v`. The template computes exactly this: `low[v]` starts at `tin[v]`, a back edge lowers
+it by `tin[to]` when it is read, and a child's final `low` is passed up when the child is popped (line `low[p] = min(low[p], low[v])`).
+When `v` is popped, all of $T(v)$ is finished, so `low[v]` is final.
+
+Two facts about an undirected DFS are used below ([Can you start?](#before-you-start) 2): **every non-tree edge joins an ancestor and a
+descendant**, and **`tin` grows along every root-to-leaf path**, so "reaches a vertex with `tin` < `tin[p]`" means "reaches a proper
+ancestor of `p`".
+
+### The Bridge Test
+
+**Claim.** A non-tree edge is never a bridge. A tree edge `p – v` is a bridge if and only if `low[v] > tin[p]`.
+
+*Proof.* A non-tree edge `x – a` closes the cycle formed with the tree path between `a` and `x`, so removing it disconnects nothing.
+For a tree edge `p – v`: the vertices of $T(v)$ are joined to the outside only by `p – v` and by back edges leaving $T(v)$, and a
+back edge leaving $T(v)$ goes to an ancestor of `v`, that is, to `p` or above, with `tin` at most `tin[p]`.
+
+- If `low[v] > tin[p]`, no back edge leaves $T(v)$ (any such edge would give `low[v] ≤ tin[p]`). Removing `p – v` leaves $T(v)$ with no link to `p`: a bridge.
+- If `low[v] ≤ tin[p]`, some back edge leaves $T(v)$ and lands at `p` or above; from there the tree path leads back to `p`. That is a route from `v` to `p` without `p – v`: not a bridge. ∎
+
+### The Cut-Vertex Test
+
+**Claim.** A non-root vertex `p` is a cut vertex if and only if it has a DFS child `v` with `low[v] >= tin[p]`.
+
+*Proof.* Let `q` be the parent of `p` (it exists: `p` is not the root).
+
+- If `low[v] >= tin[p]`, every back edge leaving $T(v)$ lands on `p` itself (never above). Removing `p` removes those edges too, so $T(v)$ has no edge to `q`: the graph splits.
+- If every child `c` has `low[c] < tin[p]`, each $T(c)$ has a back edge to a proper ancestor of `p`, which is connected to `q` by tree edges avoiding `p`. Every other vertex outside $T(p)$ is connected to `q` without `p` as well (the tree minus $T(p)$ is connected). So removing `p` leaves one component. ∎
+
+**The root.** The root has no ancestor, so the test above would always fire (`low[v] >= tin[root] = 0` for every child). Instead:
+the root is a cut vertex if and only if it has **at least two DFS children**. With two children $T(c_1)$ and $T(c_2)$, no edge joins
+them (it would be a non-tree edge between two vertices where neither is an ancestor of the other), so they meet only at the root.
+With one child, removing the root leaves $T(c_1)$, which is connected.
+
+### Counterexample: The Root With One Child
+
+<GraphAlgoFrame def={lowlinkDef} step={lf.rootWait} lang="en" />
+
+What to notice: when `3` finishes, `low[3] = 0 = tin[1]`, so the non-root test `low[child] >= tin[p]` holds for `p = 1`. Applied to the root, it would call `1` a cut vertex. But removing `1` leaves `3, 5, 2, …` connected through the edge `3–5`: the DFS reached `5` from `3`, not from `1`, so `1` has one child. Dropping the root rule is [Common Mistake](#common-mistakes) 3.
+
+The other boundary is the equality case of [Step 4](#step-4-equal-means-cut-vertex-not-bridge): using `>=` for bridges would call `2–6` a bridge, although the detour `2–8–6` exists.
+
+## Implementation
+
+The template follows this outline (iterative: the stack `st` is the DFS path).
 
 ```text
-low[v] is the highest ancestor level that the subtree of v can still touch
-without using the parent edge of v.
+for each root r = 1..n not yet visited:
+    tin[r] = low[r] = timer++; push r
+    while stack not empty:
+        v = top
+        if v has an unread adjacency entry (to, id):
+            if id is the edge v came down by: skip
+            else if to is unvisited: tree edge; tin[to] = low[to] = timer++; push to
+            else if tin[to] < tin[v]: back edge; low[v] = min(low[v], tin[to])
+        else:
+            pop v
+            if v is the root: cut vertex iff it has >= 2 children
+            else with p = new top: low[p] = min(low[p], low[v])
+                 low[v] >  tin[p]  -> edge p - v is a bridge
+                 low[v] >= tin[p]  -> p is a cut vertex (p not the root); pop one block
 ```
 
-If `low[v]` stays large, that subtree is trapped lower in the DFS tree.
+### The Template
 
-If `low[v]` reaches a small entry time, that subtree has another route upward.
+`Lowlink g(n); g.add_edge(u, v); … g.build();` then read `g.bridges` (edge ids), `g.is_cut[v]`, `g.tin`, `g.low` and `g.blocks`.
+The demo `main` reads a graph and prints all three. Checked against deletion brute force on 3000 random multigraphs (with
+parallel edges, self-loops and several components) and on a path of $10^6$ vertices (`templates/graphs/bridges-articulation-lowlink.test.cpp`).
 
-## 2. Bridge Criterion
+<CodeFromFile path="templates/graphs/bridges-articulation-lowlink.cpp" mark="25,46-51,55-56,57-66,69-80" />
 
-Suppose `(v, to)` is a DFS tree edge.
+- **Line 25:** vertices `1..n`, so `n + 1` lists (`adj[0]` stays empty); each entry stores the edge **id** with the neighbour.
+- **Lines 46–51:** `tin = -1` means "not visited"; one DFS per component (`root = 1..n`), each starting with `tin = low = timer`.
+- **Lines 55–56:** read the next entry of `v`; skip it only if it is **the same edge** `v` came down by. A second, parallel edge to the parent has another id and counts as a back edge.
+- **Lines 57–66:** an unvisited neighbour is a tree edge (go down, count a child); a visited one with smaller `tin` is an ancestor, a back edge: `low[v]` takes its `tin`. A visited neighbour with larger `tin` is a descendant whose back edge to `v` was already handled from below; it is ignored. Both kinds of edges go on `edge_st` for the blocks.
+- **Lines 69–80:** `v` is finished. At the root, the child count decides. Otherwise the new top is the parent `p`: pass `low` up, then the two tests. When `low[v] >= tin[p]`, the edges above the tree edge `p – v` on `edge_st` form one block ([Variants](#blocks-and-the-block-cut-tree)).
 
-Then:
+### Full Solution Of The Motivating Problem
 
-$$
-low[to] > tin[v]
-$$
+<CodeFromFile path="solutions/graphs/bridges-articulation/necessaryroads.cpp" mark="22-28,33-34,39,44-46,51-53,56" />
 
-if and only if `(v, to)` is a bridge.
+- **Lines 22–28:** cities `1..n` read directly; each road gets the id of its input line.
+- **Lines 33–34:** the graph is connected, so one DFS from city `1` reaches everything (the template loops over all roots instead).
+- **Line 39:** skip only the road we came by, by id. Comparing the neighbour with the parent city is the bug of [Common Mistake](#common-mistakes) 4 when parallel edges exist (not here, but the habit matters).
+- **Lines 44–46:** any visited neighbour lowers `low[v]` by its `tin`. For a descendant this changes nothing (its `tin` is larger), so the `tin[to] < tin[v]` test of the template can be dropped when no blocks are needed.
+- **Lines 51–53:** the bridge test; each bridge is stored as `(min, max)`.
+- **Line 56:** any order is accepted; sorting makes the output comparable token by token, so the kit needs no checker.
 
-Why?
+## Common Mistakes
 
-- `low[to] > tin[v]` means the subtree of `to` cannot reach `v` or any ancestor of `v` by a back edge
-- so the only attachment of that subtree to the rest of the component is exactly the tree edge `(v, to)`
-- deleting that edge disconnects the graph
+Each mistake comes with a tiny graph. Mistakes of the variants (bridge tree, blocks) are next to those variants in [Going Deeper](#going-deeper).
 
-If instead:
+**1. `>=` in the bridge test.**
 
-$$
-low[to] \le tin[v],
-$$
-
-then the subtree already has another route upward, so the edge is not a bridge.
-
-This is the strict test:
-
-```text
-bridge <=> low[child] > tin[parent]
+```cpp
+if (low[v] >= tin[p]) bridges.push_back(parent_edge[v]);   // WRONG: equality means a detour to p exists
 ```
 
-## 3. Articulation Criterion
+Test: the triangle `3 3` / `1 2` / `2 3` / `3 1`. Expected `0`; the wrong test reports `1–2`: when `2` finishes, `low[2] = 0 = tin[1]` (the back edge `3–1` climbs exactly to the root), yet removing `1–2` leaves the detour `1–3–2`.
 
-For a non-root DFS vertex `v`, if some child `to` satisfies:
+**2. `>` in the cut-vertex test.**
 
-$$
-low[to] \ge tin[v],
-$$
-
-then `v` is an articulation point.
-
-Why is the comparison now `>=` instead of `>`?
-
-Because if:
-
-$$
-low[to] = tin[v],
-$$
-
-then the subtree can reconnect upward only through `v` itself, not to a strict ancestor of `v`.
-
-That still means:
-
-- after deleting `v`, the subtree of `to` gets separated from the vertices above `v`
-
-So:
-
-```text
-cut vertex for non-root <=> some child has low[child] >= tin[v]
+```cpp
+if (p != root && low[v] > tin[p]) is_cut[p] = 1;           // WRONG: misses low[v] == tin[p]
 ```
 
-## 4. Root Special Case
+Test: the bowtie `5 6` / `1 2` / `2 3` / `3 1` / `3 4` / `4 5` / `5 3`. Expected cut vertex `3`; the strict test finds none, because both triangles climb back exactly to `3` ([Step 4](#step-4-equal-means-cut-vertex-not-bridge) is the same case).
 
-The DFS root has no parent, so the previous test is not enough.
+**3. No root rule (or the non-root rule applied to the root).** Test: the path `3 2` / `1 2` / `2 3`. Expected cut vertex `2` only; applying `low[2] >= tin[1]` to the root also reports `1`. And the star `4 3` / `1 2` / `1 3` / `1 4`: expected `1`; code that guards the non-root test with `p != root` but has no root rule misses it ([counterexample](#counterexample-the-root-with-one-child)).
 
-The root is an articulation point if and only if it has more than one DFS child.
+**4. Skipping the parent by vertex instead of by edge.**
 
-Why?
-
-- each root child starts a separate DFS subtree
-- if the root has at least two children, those subtrees only meet through the root
-- deleting the root separates them
-
-If the root has only one child, deleting it does not split the already-visited part into multiple pieces.
-
-This root case is the most common low-link bug.
-
-## 5. Edge-Biconnected Components
-
-If you remove all bridges, each remaining connected component is a **2-edge-connected component**:
-
-- no single edge deletion can disconnect it
-
-So for edge-biconnected structure, the simplest route is often:
-
-1. find all bridges
-2. ignore or contract them
-3. flood-fill the remaining graph
-
-This gives a bridge tree / bridge forest view.
-
-## 6. Vertex-Biconnected Components And Block-Cut Trees
-
-For **vertex-biconnected components** (blocks), bridges are not enough.
-
-Articulation points can belong to multiple blocks, so plain contraction is not enough.
-
-The standard DFS-stack route is:
-
-1. push DFS edges onto a stack
-2. whenever a tree edge `(v, to)` satisfies `low[to] >= tin[v]`
-3. pop until `(v, to)` appears
-4. those popped edges form one block
-
-Then:
-
-- each block becomes one node
-- each articulation point becomes one node
-- connect articulation-node `<->` block-node when the articulation belongs to that block
-
-This is the **block-cut tree**.
-
-That is the main next-layer structure built on top of articulation points.
-
-## Family Chooser
-
-| If the statement asks... | Main object | First test / structure | Open first |
-| --- | --- | --- | --- |
-| which edges are critical? | bridges | `low[child] > tin[parent]` | bridge-first low-link |
-| which vertices are critical? | articulation points | `low[child] >= tin[parent]` + root case | articulation low-link |
-| contract everything that survives one edge deletion | 2-edge-connected components | remove bridges, then compress | bridge-first low-link |
-| answer queries about avoiding a cut vertex / build block-cut tree | vertex-BCC / block-cut tree | edge stack + articulation structure | BCC / block-cut route |
-
-Use this family only for **undirected** graphs.
-
-If the graph is directed and the statement smells like mutual reachability:
-
-- reopen [Topological Sort And SCC](../scc-toposort/)
-
-## Worked Examples
-
-### 1. Necessary Roads
-
-Statement shape:
-
-- connected undirected graph
-- output all roads whose removal disconnects the graph
-
-This is the purest bridge test.
-
-For each DFS tree edge `(v, to)`:
-
-- if `low[to] > tin[v]`, print it
-
-Nothing more is needed.
-
-This is why [Necessary Roads](../../../practice/ladders/graphs/bridges-articulation/necessaryroads/) is the flagship bridge note for this lane.
-
-### 2. Necessary Cities
-
-Statement shape:
-
-- connected undirected graph
-- output all vertices whose removal disconnects some other pair
-
-Now we use:
-
-- for non-root `v`: some child with `low[to] >= tin[v]`
-- for root `v`: at least two DFS children
-
-This is the articulation-point branch of the same DFS.
-
-### 3. Forbidden Cities
-
-Statement shape:
-
-- many queries `(a, b, c)`
-- ask whether `a` can still reach `b` without visiting city `c`
-
-Here raw articulation detection is not enough.
-
-The useful route is:
-
-1. build vertex-biconnected components
-2. build the block-cut tree
-3. reduce the query to tree reasoning, often with LCA
-
-This is the best example of why BCC is not just "articulation points but longer."
-
-It is a new structure layer.
-
-## Complexity And Tradeoffs
-
-- one DFS pass: `O(n + m)`
-- bridge list: `O(n + m)`
-- articulation list: `O(n + m)`
-- vertex-BCC via edge stack: still `O(n + m)`
-
-Tradeoffs:
-
-- bridges only: simplest and most robust
-- bridges + articulation points: still standard contest-core
-- full block-cut tree: stronger but more implementation-heavy
-
-If the task only wants bridges, do not overbuild BCC machinery.
-
-## Algorithm And Pseudocode
-
-```text
-run DFS on every connected component
-
-on entry:
-    tin[v] = low[v] = timer++
-
-for each edge (v, to):
-    if edge is the parent edge:
-        skip
-    else if to is unvisited:
-        DFS(to)
-        low[v] = min(low[v], low[to])
-
-        if low[to] > tin[v]:
-            (v, to) is a bridge
-
-        if v is not root and low[to] >= tin[v]:
-            v is an articulation point
-
-        if building vertex-BCC and low[to] >= tin[v]:
-            pop edge stack until (v, to)
-
-    else if to is an ancestor:
-        low[v] = min(low[v], tin[to])
-
-after loop:
-    if v is root and child_count > 1:
-        v is an articulation point
+```cpp
+if (to == parent[v]) continue;                              // WRONG with parallel edges
 ```
 
-## Implementation Notes
+Test (a multigraph, as allowed by many judges and by the template): `2 2` / `1 2` / `1 2`. Expected: no bridge (two roads join `1` and `2`); skipping both copies of the parent makes `1–2` a bridge. Store the edge id and skip only that one edge.
 
-- Use **edge ids**, not just parent vertex, if multi-edges are possible.
-- Bridge test is `>`; articulation test is `>=`.
-- For undirected DFS, only ancestor back edges should update `low` through `tin[to]`.
-- The root articulation rule is separate from the non-root rule.
-- If you build vertex-BCCs, pop an **edge stack**, not a vertex stack.
-- A block-cut tree duplicates articulation points across blocks; simple contraction is not enough.
+**5. `low[to]` instead of `tin[to]` for a back edge.**
 
-## Practice Archetypes
+```cpp
+low[v] = min(low[v], low[to]);                              // WRONG for cut vertices
+```
 
-The most common problems in this family are:
+Test: the bowtie of mistake 2, DFS from `1`. `low[3]` is already 0 (from the back edge `3–1`), so `low[5]` becomes 0 instead of `tin[3]`, and `3` is missed. Bridges happen to stay correct with this bug, which is why it survives in many notes; our stress test caught it on cut vertices.
 
-- **print all bridges**
-- **print all articulation points**
-- **count or compress 2-edge-connected components**
-- **build a bridge tree**
-- **answer path/avoidance queries through a block-cut tree**
+**6. Deep recursion.** A recursive DFS on a path of $10^5$ cities (CSES max test of this shape is legal) nests $10^5$ calls and can overflow a 1 MB stack. No tiny test shows it; the generator's max shape 1 (one long path) does. Use the [iterative template](#the-template).
 
-The strongest smell is:
+## Generate Tests And Compare
 
-- "after deleting one road/city, something disconnects"
+Low-link bugs hide well: the sample, random dense graphs and trees all pass with `>=` instead of `>`, because they rarely contain a
+cycle that returns exactly to a vertex. The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking,
+`run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps what is specific
+to bridges and cut vertices.
 
-## References And Repo Anchors
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Necessary Roads (motivating) | delete each road, BFS from city 1: `O(m·(n + m))` | 11 |
+| Necessary Cities ([variant](#cut-vertices-only-necessary-cities)) | delete each city, BFS: `O(n·(n + m))` | 11 |
 
-- [CP-Algorithms - Finding bridges in a graph in O(N+M)](https://cp-algorithms.com/graph/bridge-searching.html)
-- [CP-Algorithms - Finding articulation points in O(N+M)](https://cp-algorithms.com/graph/cutpoints.html)
-- [USACO Guide - BCCs and 2CCs](https://usaco.guide/adv/BCC-2CC)
-- [OI Wiki - Biconnected components](https://en.oi-wiki.org/graph/bcc/)
-- [CSES - Necessary Roads](https://cses.fi/problemset/task/2076)
-- [CSES - Necessary Cities](https://cses.fi/problemset/task/2077)
-- [CSES - Forbidden Cities](https://cses.fi/problemset/task/1705)
+<CodeFromFile path="solutions/graphs/bridges-articulation/necessaryroads.gen.cpp" mark="8-19" />
 
-Repo anchors:
+The marked lines are the edge list: the smallest graph, a triangle, a path in reverse order, stars centred at the root and away from
+it, the bowtie (the equality case), two triangles joined by a bridge, a cycle with a pendant vertex, the worked example, `K5` and a root
+with two children. Small inputs are a random spanning tree plus up to four extra roads on at most 8 cities, relabelled, so bridges are
+common. Max inputs have $n = 10^5$ in four shapes: random dense (few bridges), one long path (99 999 bridges, DFS depth $10^5$), a chain
+of short cycles joined by bridges, and a tree plus 1000 extra roads.
 
-- flagship note -> [Necessary Roads](../../../practice/ladders/graphs/bridges-articulation/necessaryroads/)
-- starter -> [bridges-articulation-lowlink.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/bridges-articulation-lowlink.cpp)
-- retrieval sheet -> [Low-Link hot sheet](../../../notebook/lowlink-hot-sheet/)
-- graph-family chooser -> [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
-- simpler traversal prerequisite -> [BFS And DFS](../bfs-dfs/)
+<CodeFromFile path="solutions/graphs/bridges-articulation/necessaryroads.brute.cpp" />
 
-## Related Topics
+Both programs print bridges as sorted `(min, max)` pairs, so outputs compare token by token. Necessary Cities has the same generator
+shapes and prints the cities in increasing order.
 
-- [Trees](../trees/)
-- [Heavy-Light Decomposition](../hld/)
-- [Topological Sort And SCC](../scc-toposort/)
+Run it: `bash ../../../scripts/stress.sh necessaryroads 500` in `solutions/graphs/bridges-articulation` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/bridges-articulation --max 4` from the repo root.
 
-Stay in this family when the graph is undirected and the cut structure is the point.
+**What the kit caught.** With bugs injected on purpose: `>=` in the bridge test (mistake 1) failed on edge case 2, the triangle;
+removing the root rule from Necessary Cities failed on edge case 4 (star centred at the root); applying the non-root rule to the root
+failed on edge case 1; `>` in the cut test (mistake 2) failed on edge case 6, the bowtie. The template's stress test also caught
+`low[to]` for back edges (mistake 5) and skipping the parent by vertex (mistake 4).
 
-Leave it when:
+**When a low-link test fails,** print `tin` and `low` of every vertex and the DFS parent of each one, and draw the tree with its back
+edges: the wrong answer is always at a tree edge where `low[child]` equals `tin[parent]` (an equality case), at the root, or at a
+parallel edge.
 
-- the graph is directed -> go to SCC
-- the structure is a tree already -> go to tree topics directly
-- the task becomes online or dynamic -> this static low-link pass is no longer enough
+**Edge-case checklist for bridges and cut vertices:**
+
+- `n = 2` with one edge; a tree (every edge a bridge); a single cycle (none);
+- a cycle that returns exactly to a vertex: bowtie, two triangles sharing a vertex (`>` vs `>=`);
+- the DFS root with one child and with several children; a root that is a leaf;
+- parallel edges and self-loops (when the statement allows them); several components;
+- a long path (recursion depth, $10^5$ bridges); the answer `0`.
+
+The generators cover the first three lines and the long path; this problem excludes parallel edges, self-loops and disconnected
+graphs, which the template's own test covers.
+
+## Going Deeper
+
+Everything above is the core: enough to find bridges and cut vertices, prove the tests and test the code. This layer is the reference:
+the structures built from the same DFS (2-edge-connected components and the bridge tree, blocks and the block-cut tree), queries about
+removing one edge or vertex, the recursive form, other formulations of `low`, and history. [Check Yourself](#check-yourself) and the
+[Practice Ladder](#practice-ladder) after it cover both layers.
+
+## Variants
+
+### Cut Vertices Only: Necessary Cities
+
+CSES [Necessary Cities](https://cses.fi/problemset/task/2077) has the same input and limits as Necessary Roads and asks for every city
+whose removal disconnects the others (sample answer: `4 5`). It is the cut-vertex half of the template, with the root rule written
+out for root `1`.
+
+<CodeFromFile path="solutions/graphs/bridges-articulation/necessarycities.cpp" mark="42,54,56" />
+
+- **Line 42:** count the children of the root `1` when a tree edge leaves it.
+- **Line 54:** the non-root rule, `>=`, guarded by `p != 1`.
+- **Line 56:** the root rule after the DFS.
+
+Time and memory are those of the core. The kit (`necessarycities.{gen,brute}.cpp`) deletes each city and runs a BFS.
+
+**Pitfall:** the root is city `1` only because the DFS starts there; with several components, every DFS start is a root and needs the rule ([Common Mistake](#common-mistakes) 3).
+
+### Counting What A Removal Breaks
+
+The same numbers answer "how many components appear?". For a non-root `p`, let `k` be the number of children `v` with
+`low[v] >= tin[p]`: removing `p` leaves those `k` subtrees as separate components, plus the rest of the graph above `p`, so the
+component of `p` becomes `k + 1` components. For the root it becomes as many components as it has children. A bridge always splits its
+component into exactly two.
+
+**Removal queries** (VNOJ NKPOLICE, from the VNOI Wiki DFS-tree article): "can `a` still reach `b` if the road `g1 – g2` is blocked?"
+If the road is not a bridge, yes. If it is a bridge with child `v`, the answer is yes exactly when `a` and `b` are on the same side, that is,
+both inside $T(v)$ or both outside; test "inside" with `tin[v] ≤ tin[x] ≤ tout[v]` (entry and exit times, `O(1)` per query). For a
+blocked city `c`, `a` and `b` (both `≠ c`) stay connected unless one of them lies in a subtree $T(v)$ of a child `v` with
+`low[v] >= tin[c]` and the other does not lie in that same subtree. Find the child of `c` containing `a` by binary search over the
+children's `tin` values. Time `O(n + m + q log n)`, memory `O(n + m)`.
+
+**Pitfall:** "inside $T(v)$" needs `tout`; the template does not store it, so record `tout[v] = timer - 1` when `v` is popped.
+
+### 2-Edge-Connected Components And The Bridge Tree
+
+Delete every bridge. Each remaining connected component is a **2-edge-connected component**: inside it, no single edge deletion
+disconnects anything (every edge lies on a cycle). Label the components with one more DFS or BFS that never crosses a bridge (or with a
+[DSU](../../data-structures/dsu/) over the non-bridge edges). Contract each component to one node: the bridges join these nodes into a
+**tree** (a forest if the graph is disconnected), the **bridge tree**.
+
+Why a tree: a cycle among components would put each of its bridges on a cycle, so they would not be bridges. Two vertices are joined
+by two edge-disjoint paths if and only if they are in the same component (Menger's theorem for edges).
+
+Uses: the bridges every `a`-to-`b` route must cross are the edges of the tree path between their components (CF 178B3 *Greedy Merchants*,
+with [LCA](../lca/) depth differences); the most bridges on one route is the tree's **diameter** (CF 1000E *We Need More Bosses*);
+"add the fewest edges to remove all bridges" needs `⌈leaves / 2⌉` new edges (one per pair of leaves of the bridge tree, when it has at
+least two nodes). Time `O(n + m)`, memory `O(n + m)`.
+
+An equivalent one-pass method (CP-Algorithms): keep a vertex stack; when `low[v] == tin[v]` after `v` finishes, `v` heads a
+2-edge-connected component, and popping the stack down to `v` lists it.
+
+**Robbins' theorem:** the edges of a connected undirected graph can be oriented so that it becomes strongly connected if and only if it
+has no bridge. The DFS gives the orientation: tree edges downward, back edges upward (CF 118E *Bertown roads*).
+
+**Pitfall:** a 2-edge-connected component can contain cut vertices (the bowtie is one 2-edge-connected component with cut vertex `3`).
+Edge connectivity and vertex connectivity are different questions.
+
+### Blocks And The Block-Cut Tree
+
+A **block** (vertex-biconnected component) is a maximal set of edges where no single vertex removal separates two of them; two edges
+are in the same block exactly when some simple cycle contains both, and a bridge is a block by itself. Blocks partition the edges,
+but a **cut vertex belongs to several blocks**, so blocks cannot be found by deleting vertices and flood-filling.
+
+The template collects them with an **edge stack**: every tree edge and every back edge is pushed when first read; when a child `v`
+finishes with `low[v] >= tin[p]`, the edges pushed since the tree edge `p – v` (inclusive) are exactly the block that `p` separates, and
+`pop_block` pops them. The vertex sets are in `g.blocks` (worked example: `{4, 7}`, `{5, 4}`, `{2, 6, 8}`, `{3, 2}`, `{1, 3, 5}`).
+
+The **block-cut tree** has one node per block and one node per cut vertex, with an edge between a cut vertex and every block that
+contains it. It is a tree (a forest for a disconnected graph). Every simple path from `a` to `b` passes through exactly the cut vertices
+on the tree path between their nodes, so "can `a` reach `b` avoiding city `c`?" becomes "is `c` on that tree path?", answered with
+[LCA](../lca/) (CSES [Forbidden Cities](https://cses.fi/problemset/task/1705)). Path sums on the block-cut tree with updates use
+[Heavy-Light Decomposition](../hld/) (CF 487E *Tourists*). Time `O(n + m)` to build, memory `O(n + m)`: the block lists hold each edge
+once and each vertex once per block containing it, at most `n + m` entries in total.
+
+**Pitfall:** push edges, not vertices: a vertex stack loses the cut vertex that ends one block and begins the next. And an isolated
+vertex is in no block; add it as a one-vertex block if the problem needs it.
+
+### The Recursive Form
+
+CP-Algorithms and the VNOI Wiki write the DFS recursively:
+
+```cpp
+void dfs(int v, int pe) {                     // pe = id of the edge we came by
+    tin[v] = low[v] = timer++;
+    int children = 0;
+    for (auto [to, id] : adj[v]) {
+        if (id == pe) continue;
+        if (tin[to] != -1) low[v] = min(low[v], tin[to]);
+        else {
+            dfs(to, id); ++children;
+            low[v] = min(low[v], low[to]);
+            if (low[to] > tin[v]) /* bridge v - to */;
+            if (low[to] >= tin[v] && pe != -1) /* v is a cut vertex */;
+        }
+    }
+    if (pe == -1 && children > 1) /* root is a cut vertex */;
+}
+```
+
+It is shorter and does the same tests in the same order. Its call depth equals the depth of the DFS tree, up to `n`: fine for
+$n \le 10^4$ or with a raised stack limit, risky for $10^5$ and above ([How Far It Scales](#how-far-it-scales)).
+
+**Pitfall:** `pe` must be the edge **id**; passing the parent vertex is [Common Mistake](#common-mistakes) 4.
+
+### Variant Chooser
+
+| The statement asks for … | Object | Build |
+| --- | --- | --- |
+| every edge whose removal disconnects | bridges | `low[v] > tin[p]` (the motivating problem) |
+| every vertex whose removal disconnects | cut vertices | `low[v] >= tin[p]` + root rule ([Necessary Cities](#cut-vertices-only-necessary-cities)) |
+| the number of pieces after one removal, or many removal queries | counts / `tin`, `tout` | [Counting What A Removal Breaks](#counting-what-a-removal-breaks) |
+| parts that survive any one edge deletion; must-cross edges; a strong orientation | 2-edge-connected components, bridge tree | [bridge tree](#2-edge-connected-components-and-the-bridge-tree) |
+| parts that survive any one vertex deletion; "avoid city `c`" queries | blocks, block-cut tree | [edge stack](#blocks-and-the-block-cut-tree) |
+
+If only bridges are asked, do not build blocks. For situations where this family is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Parallel edges:** two edges between `u` and `v` form a cycle, so neither is a bridge; only skipping by edge id gets this right. Neither makes a cut vertex by itself.
+- **Self-loops:** never bridges, never change connectivity. In the template a self-loop is read twice from the same vertex with `tin[to] == tin[v]`, so it is ignored (and is in no block).
+- **Disconnected graphs:** "increases the number of components" is the right definition; the template starts a DFS (a new root) in every component. An isolated vertex is not a cut vertex.
+- **Another formulation of the bridge test** (VNOI Wiki, with `num` for `tin`): "`p – v` is a bridge iff `low[v] == num[v]`". It is the same test. `low[v]` is the `tin` of a vertex either inside $T(v)$ (then it is at least `tin[v]`) or at `p` or above (then it is at most `tin[p] < tin[v]`). So `low[v] > tin[p]` holds exactly when `low[v] >= tin[v]`, that is, `low[v] == tin[v]`.
+- **`low` with `tin[to]`, always:** for the recursive DFS, `low[to]` on back edges happens to give correct bridges, but not cut vertices ([Common Mistake](#common-mistakes) 5); writing `tin[to]` is right for both.
+- **Memory at $10^6$:** drop the block lists, the edge stack and `seen` when only bridges or cut vertices are needed: about 101 MB at $n = 10^6$, $m = 2 \cdot 10^6$ instead of 173 MB, by the same count as [How Far It Scales](#how-far-it-scales). Read input fast.
+- **Many test cases:** `build()` reassigns every array, so one `Lowlink` per test is enough; with a bounded sum of `n`, this is linear overall.
+
+## Connections And History
+
+- **DFS** gives the tree and the edge classification that make everything here linear ([BFS And DFS](../bfs-dfs/)).
+- **Directed graphs:** the same `tin` / `low` bookkeeping with a stack of vertices is **Tarjan's SCC algorithm**; there, `low[v] == tin[v]` marks the head of a strongly connected component ([Topological Sort And SCC](../scc-toposort/)).
+- **Trees:** the bridge tree and the block-cut tree turn questions about all routes into questions about one tree path, answered with [LCA](../lca/), [Heavy-Light Decomposition](../hld/) or tree DP ([Trees](../trees/)).
+- **Flows and cuts:** a bridge is a minimum edge cut of size 1; for larger cuts between two vertices use [max flow](../flow/) (Menger's theorem), for the global minimum cut Stoer–Wagner ([Global Min Cut](../global-min-cut/)).
+- **Eulerian circuits:** Fleury's algorithm avoids bridges while walking; Hierholzer's algorithm avoids the bridge test altogether ([Eulerian Path / Cycle](../eulerian-path-cycle/)).
+- **Graph modeling:** "is this connection critical?" often hides behind a statement about networks, roads or friendships ([Graph Modeling](../graph-modeling/)).
+- **History.** J. Hopcroft and R. Tarjan gave the linear-time DFS algorithm for biconnected components (*Efficient algorithms for graph manipulation*, CACM 1973); R. Tarjan, *A note on finding the bridges of a graph* (Information Processing Letters, 1974). H. E. Robbins proved the orientation theorem in 1939. The block-cut tree goes back to F. Harary's work on graph theory in the 1960s.
+
+## Check Yourself
+
+1. In the worked example, `low[6] = 5 = tin[2]`. Which of "`2–6` is a bridge" and "`2` is a cut vertex" are true, and which test decides each?
+
+<Hint title="Answer">
+`2` is a cut vertex (`low[6] >= tin[2]`); `2–6` is not a bridge (`low[6] > tin[2]` fails). The subtree of `6` reaches `2` again by the back edge `8–2`, so the edge has a detour but the vertex does not ([Step 4](#step-4-equal-means-cut-vertex-not-bridge)).
+</Hint>
+
+2. A tree edge `p – v` is a bridge. Must `p` be a cut vertex? Must `v`?
+
+<Hint title="Answer">
+Neither must. Each endpoint of a bridge is a cut vertex exactly when its degree is at least 2: removing it separates its other neighbours (on its own side of the bridge) from the far side. Test: the path `1 – 2`: the edge is a bridge, neither endpoint is a cut vertex; in `1 – 2 – 3` the vertex `2` is.
+</Hint>
+
+3. **Find the bug.** This DFS reports `1–2` as a bridge on the input `2 2` / `1 2` / `1 2`. Why?
+
+```cpp
+for (auto [to, id] : adj[v]) {
+    if (to == parent[v]) continue;
+    ...
+}
+```
+
+<Hint title="Answer">
+It skips **both** parallel edges to the parent, so `2` has no back edge and `low[2] = 1 > tin[1] = 0`. Skip only the edge with the id you came by ([Common Mistake](#common-mistakes) 4).
+</Hint>
+
+4. Is the invariant "`low[v]` is final when `v` is popped" still true if the DFS reads the adjacency lists in a different order? Do the answers change?
+
+<Hint title="Answer">
+Yes, it stays true: every vertex of $T(v)$ is finished before `v` is popped, whatever the order. `tin`, `low` and the DFS tree change with the order, but the set of bridges and cut vertices does not: the tests are equivalent to the definitions ([Why It Works](#why-it-works)).
+</Hint>
+
+5. (Going Deeper) In the worked example, how many components does the graph have after removing `5`? After removing `3`?
+
+<Hint title="Answer">
+Removing `5`: its children with `low >= tin[5] = 2` are just `4` (`low[4] = 3`), so `k = 1` and there are 2 components: `{4, 7}` and `{1, 3, 2, 6, 8}`. Removing `3`: the children of `3` are `5` (`low[5] = 0 < 1`) and `2` (`low[2] = 5 >= 1`), so `k = 1`: 2 components, `{2, 6, 8}` and `{1, 5, 4, 7}` ([Counting What A Removal Breaks](#counting-what-a-removal-breaks)).
+</Hint>
+
+6. (Going Deeper) The bowtie (`1–2–3–1` and `3–4–5–3`) has how many 2-edge-connected components, and how many blocks?
+
+<Hint title="Answer">
+One 2-edge-connected component (no bridge), but two blocks, `{1, 2, 3}` and `{3, 4, 5}`, sharing the cut vertex `3`.
+</Hint>
+
+7. **Which statement fits this technique?** For each, say "bridges", "cut vertices", "bridge tree", "block-cut tree", or name the better tool.
+
+   - (a) A network of servers with two-way links: list the links whose failure splits the network.
+   - (b) One-way streets: which intersections can reach each other in both directions?
+   - (c) Remove the fewest roads so that city `1` cannot reach city `n`.
+   - (d) `q` questions: can `a` reach `b` if city `c` is closed?
+   - (e) Add the fewest roads so that no single road closure disconnects the country.
+
+<Hint title="Answer">
+(a) bridges. (b) a trap: directed, mutual reachability is [SCC](../scc-toposort/). (c) a trap: a minimum `s`–`t` cut, [max flow](../flow/) (the answer may be more than 1). (d) block-cut tree with LCA. (e) bridge tree: pair up its leaves, `⌈leaves / 2⌉` new roads.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Necessary Roads', url: 'https://cses.fi/problemset/task/2076', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Necessary Cities', url: 'https://cses.fi/problemset/task/2077', note: 'cut-vertex test and root rule; solved in Variants' },
+		{ judge: 'VNOJ', name: 'GRAPH_ - Tìm khớp và cầu (Cơ bản)', url: 'https://oj.vnoi.info/problem/graph_', note: 'count the cut vertices and the bridges of a simple undirected graph (connectivity is not promised), N ≤ 10^4, M ≤ 5·10^4; the template as is' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '178B3 - Greedy Merchants', url: 'https://codeforces.com/problemset/problem/178/B3', rating: 1800, note: 'bridge tree + LCA: count the bridges on every route' },
+		{ judge: 'Codeforces', name: '118E - Bertown roads', url: 'https://codeforces.com/problemset/problem/118/E', rating: 2000, note: "Robbins' theorem: no bridge, then orient tree edges down and back edges up" },
+		{ judge: 'Codeforces', name: '1000E - We Need More Bosses', url: 'https://codeforces.com/problemset/problem/1000/E', rating: 2100, note: 'bridge tree diameter' },
+		{ judge: 'Library Checker', name: 'Two-Edge-Connected Components', url: 'https://judge.yosupo.jp/problem/two_edge_connected_components', note: '2-edge-connected components with parallel edges allowed' },
+		{ judge: 'Codeforces', name: '652E - Pursuit For Artifacts', url: 'https://codeforces.com/problemset/problem/652/E', rating: 2300, note: 'bridge tree, then one path with a flag' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: 'Forbidden Cities', url: 'https://cses.fi/problemset/task/1705', note: 'block-cut tree + LCA: is c on the tree path between a and b?' },
+		{ judge: 'VNOJ', name: 'NKPOLICE - Police', url: 'https://oj.vnoi.info/problem/nkpolice', note: 'Q queries on a connected graph: can A still reach B if road G1-G2 (type 1) or city C (type 2) is blocked; N ≤ 10^5, E ≤ 5·10^5, Q ≤ 3·10^5; removal queries with tin/tout' },
+		{ judge: 'Codeforces', name: '962F - Simple Cycles Edges', url: 'https://codeforces.com/problemset/problem/962/F', rating: 2400, note: 'blocks: an edge lies on exactly one simple cycle iff its block has as many edges as vertices' },
+		{ judge: 'Codeforces', name: '732F - Tourist Reform', url: 'https://codeforces.com/problemset/problem/732/F', rating: 2300, note: 'largest 2-edge-connected component + Robbins orientation' },
+		{ judge: 'Codeforces', name: '487E - Tourists', url: 'https://codeforces.com/problemset/problem/487/E', rating: 3200, note: 'block-cut tree + heavy-light decomposition with updates' },
+	]}
+/>
+
+For *Greedy Merchants*:
+
+<Hint n={1}>
+A merchant loses a road exactly when that road is a bridge every route between his two cities must use.
+</Hint>
+
+<Hint n={2}>
+Contract the 2-edge-connected components; the answer for `(a, b)` is the distance between their nodes in the bridge tree: `depth[x] + depth[y] - 2·depth[lca]`.
+</Hint>
+
+For *Forbidden Cities*:
+
+<Hint n={1}>
+If `c` is `a` or `b`, the answer is NO. If `c` is not a cut vertex, YES.
+</Hint>
+
+<Hint n={2}>
+Build the block-cut tree; `a` and `b` map to a block node each (or to their own cut-vertex node). Answer NO exactly when the cut-vertex node of `c` lies on the tree path between them: `dist(a, c) + dist(c, b) == dist(a, b)`.
+</Hint>
+
+For *Simple Cycles Edges*:
+
+<Hint n={1}>
+A block with `k` vertices and exactly `k` edges is one simple cycle; a block with more edges has every edge on several cycles.
+</Hint>
+
+<Hint n={2}>
+Use the template's blocks, but keep the edge ids popped by `pop_block` as well as the vertices; print the edges of every block with equal counts.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Bridges and articulation points: contest checklist">
+
+**Key takeaways:**
+
+- One DFS: `tin[v]` = entry time, `low[v]` = lowest `tin` the subtree reaches by one back edge, without the edge into `v`.
+- Bridge `p – v` ⇔ `low[v] > tin[p]`; cut vertex `p` (non-root) ⇔ some child has `low[v] >= tin[p]`; root ⇔ at least two children.
+- Remove bridges → 2-edge-connected components → bridge tree. Edge stack → blocks → block-cut tree.
+
+**Recognition cues:** undirected; "necessary / critical road or city", "still connected after removing one …", "avoid city `c`", "orient so it stays strongly connected".
+
+**Core to know by heart:**
+
+```cpp
+if (id == parent_edge[v]) continue;          // skip by edge id
+if (tin[to] == -1) { /* tree edge, go down */ }
+else low[v] = min(low[v], tin[to]);          // tin, not low
+// when child v of p finishes:
+low[p] = min(low[p], low[v]);
+if (low[v] >  tin[p]) /* bridge p - v */;
+if (low[v] >= tin[p] && p != root) /* p is a cut vertex */;
+// root: cut vertex iff children >= 2
+```
+
+**Before submitting:**
+
+- `>` for bridges, `>=` for cut vertices ([mistakes 1–2](#common-mistakes)); root rule ([mistake 3](#common-mistakes));
+- skip the parent by edge id ([mistake 4](#common-mistakes)); `tin[to]` on back edges ([mistake 5](#common-mistakes));
+- iterative DFS or a raised stack for $n \ge 10^5$ ([mistake 6](#common-mistakes));
+- every component gets a DFS; vertices `1..n`, arrays of size `n + 1`.
+
+**Limits ↔ complexity:** $n, m$ up to $10^6$ → `O(n + m)` low-link; deleting and re-checking is fine only for $n, m \le 10^3$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Necessary Roads; students propose "delete and re-check" and compute $6 \cdot 10^{10}$.
+2. (10 min) On the board: one DFS of the worked example, classify edges into tree and back edges. Ask why there are no cross edges.
+3. (10 min) Define `low` in words; students compute `tin/low` for all 8 vertices before the player confirms.
+4. (10 min) The two tests and the root rule; the equality case at `2` (Step 4) and the root counterexample.
+5. (10 min) Students code Necessary Roads from the template and test the triangle and the bowtie.
+
+**Homework:** Necessary Cities, VNOJ GRAPH_.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) 2-edge-connected components and the bridge tree; Greedy Merchants as the example.
+7. (15 min) Blocks with the edge stack, the block-cut tree, the Forbidden Cities reduction.
+8. (10 min) Inject mistake 1 or 2 into a solution and run the kit live: which edge case catches it?
+9. (5 min) Robbins' theorem in two sentences: tree edges down, back edges up.
+
+**Homework:** Greedy Merchants, Bertown roads, We Need More Bosses; strong students try Forbidden Cities.
+
+**Board example:** the 8-vertex graph of the worked example, projected with the player; one prediction per student before each finish step.
+
+**Questions to ask:** "Why can a tree edge be a bridge but a back edge never?" (A back edge closes a cycle.) "If a vertex has `low == tin`, what does that say about the edge above it?" (It is a bridge.) "Why is the root special?" (Nothing above it to cut off.)
+
+**Typical mistakes:** Common Mistakes 1–3 (the `>` / `>=` swap appears in almost every first attempt; mistake 3 as a root reported on a path), mistake 4 in multigraph problems, mistake 6 on Windows machines, and the vertex-stack pitfall of the block variant.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Finding bridges in a graph in O(N+M)](https://cp-algorithms.com/graph/bridge-searching.html), [Finding articulation points in O(N+M)](https://cp-algorithms.com/graph/cutpoints.html) and [Finding Bridges Online](https://cp-algorithms.com/graph/bridge-searching-online.html): the same tests, the recursive form, the 2-edge-connected component variant.
+- [VNOI Wiki: Cây DFS và ứng dụng](https://wiki.vnoi.info/algo/graph-theory/Depth-First-Search-Tree) (in Vietnamese): the DFS tree, the `low = num` formulation, the root rule, GRAPH_, NKPOLICE (removal queries), KBUILD.
+- [USACO Guide: Biconnected Components](https://usaco.guide/adv/BCC-2CC) and [OI Wiki: Biconnected components](https://en.oi-wiki.org/graph/bcc/): 2-edge-connected components, blocks, block-cut tree.
+- T. H. Cormen et al., *Introduction to Algorithms* (CLRS), 3rd ed., Problem 22-2 "Articulation points, bridges, and biconnected components".
+- J. Hopcroft, R. Tarjan, *Efficient algorithms for graph manipulation* (CACM 1973); R. Tarjan, *A note on finding the bridges of a graph* (IPL 1974).
+- CSES [Necessary Roads](https://cses.fi/problemset/task/2076), [Necessary Cities](https://cses.fi/problemset/task/2077), [Forbidden Cities](https://cses.fi/problemset/task/1705).
+
+**Repo anchors:**
+
+- Template: [bridges-articulation-lowlink.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/bridges-articulation-lowlink.cpp)
+- [Necessary Roads note](../../../practice/ladders/graphs/bridges-articulation/necessaryroads/), [Necessary Cities note](../../../practice/ladders/graphs/bridges-articulation/necessarycities/), [Bridges / Articulation / BCC ladder](../../../practice/ladders/graphs/bridges-articulation/)
+- [Low-Link hot sheet](../../../notebook/lowlink-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Topological Sort And SCC](../scc-toposort/) (the directed low-link), then [LCA](../lca/) for bridge-tree and block-cut-tree queries, and [Eulerian Path / Cycle](../eulerian-path-cycle/).

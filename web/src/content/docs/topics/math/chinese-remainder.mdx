@@ -1,463 +1,697 @@
 ---
 title: "Chinese Remainder / Linear Congruences"
-description: "Chinese remainder theorem and linear congruences: merge several residue conditions into one, or prove that the system has no solution, with extended Euclid."
+description: "Chinese remainder theorem for contests: merge congruences x ≡ a (mod m) one by one with extended Euclid, also when the moduli share factors, detect a system with no solution, keep every product inside 64 bits, and solve one linear congruence a·x ≡ b (mod m)."
 level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 75
 prerequisites:
   - topics/math/gcd-lcm
   - topics/math/modular-arithmetic
 related:
   - topics/math/number-theory-basics
+  - topics/math/lucas-theorem
+  - topics/math/bsgs-discrete-log
+  - topics/math/fft-ntt
+templates:
+  - templates/math/chinese-remainder.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType math). Nothing removed: residue-class model (x = a + t·m), merge invariant, coprime CRT, the general gcd-consistency merge with its proof, reduced congruence modulo m2/g and lcm = (m1/g)·m2, linear congruence a·x ≡ b (mod m) as a Diophantine equation, the variant chooser (plain modular arithmetic / extended Euclid alone / CRT merge / Garner as compare point), the three old worked examples (8 mod 15, the inconsistent 1 mod 4 and 2 mod 6, the Kattis route), the pseudocode, every implementation note (normalise, __int128, canonical output, inverse vs system, stop at the first inconsistency), contest signals and anti-cues, repo anchors and references are kept. Correctness fixes: the old page and the ladder linked a Library Checker problem 'system_of_linear_congruence' that does not exist (checked against the library-checker-problems repository; removed, replaced by Kattis Chinese Remainder); the old template's ext_gcd had a dead sign branch (moduli are positive) and its final '% lcm' was redundant (a1 + m1·t < lcm, proved on the page); the overflow claim 'use __int128 for products like m1·t' was imprecise: m1·t < lcm always fits, and the only product that can overflow is (diff/g)·inv, which stays below the lcm when the larger modulus is m1 (verified by a UBSan stress of 1.9 million merges). Template: linear_congruence added; Assumes states the convention (vector of (a, m) pairs, 0 <= a < m output, lcm < 2^63). Added: route line, objectives, start check, key terms, motivating problem Kattis General Chinese Remainder (statement and limits read on Kattis), overview figure (walking one class, period m/g), 5 step figures + calculation table from viz/chinese-remainder (dp-table engine, numbers asserted in crt.test.ts), interactive visualizer, proofs (merge lemma, uniqueness modulo lcm, pairwise consistency), counterexample figure, 5 common mistakes with tests, Garner / mixed radix, counting solutions in a range, the coprime sum formula, history (Sunzi, Qin Jiushao). Figure plan: overview yes, step figures 5 (+ counterexample), visualizer yes. Kits: generalchineseremainder (8 edge cases, brute walks the class of the larger modulus; injected lcm = n·m caught by edge 1, removed gcd check caught by edge 1); templates/math/chinese-remainder.test.cpp (injected removal of __int128 caught by the huge-second-modulus block). VNOJ: no CRT problem in data/vnoj-index.json; the VNOI Wiki article uses LQDOJ HANTIN (statement checked 2026-12-02). Open questions: keep Garner in Going Deeper only?"
 ---
 
-This lane starts when a problem stops being "do modular arithmetic carefully" and becomes:
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import CrtViz from '~/components/viz/chinese-remainder/CrtViz.svelte';
+import { messages } from '~/components/viz/chinese-remainder/crt';
+import { overview, exampleSteps, badSteps, stepIndex, calcRows, kattisSample, scaleNumbers, counterexample, mixedRadix } from '~/components/viz/chinese-remainder/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-several residue conditions must all hold at once
-```
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const bad = badSteps();
+export const ix = stepIndex();
+export const calc = calcRows();
+export const sample = kattisSample();
+export const sc = scaleNumbers();
+export const ce = counterexample();
+export const mr = mixedRadix();
 
-The first useful shift is to stop treating each congruence separately.
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-Instead:
-
-- one congruence is one residue class
-- two congruences can be merged into one equivalent residue class or declared inconsistent
-- a whole system is solved by repeating that merge
-
-For contest work, this is the clean exact route for:
-
-- `x ≡ a_i (mod m_i)` systems
-- non-coprime modulus merges with gcd consistency checks
-- the same extended-Euclid worldview also explains linear congruences like `a x ≡ b (mod m)`
-
-In this repo, the exact starter and flagship note cover the **congruence-merge side** directly.
-For one standalone `a x ≡ b (mod m)` equation, treat [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/)
-and `extended-gcd-diophantine.cpp` as the compare-point doorway.
+A congruence $x \equiv a \pmod m$ describes one **residue class**: all numbers $a + t m$. When several such conditions must hold at once,
+their classes either have nothing in common or meet in exactly one class modulo the lcm of the moduli. This page merges two classes into one
+with extended Euclid, repeats that for a whole system, and says exactly when there is no solution, also when the moduli share factors.
 
 ## At A Glance
 
-- **Use when:** one or many congruences must hold simultaneously, or a congruence system must be collapsed into one residue modulo lcm
-- **Core worldview:** merge two congruences into one equivalent congruence and repeat
-- **Main tools:** normalization modulo `m`, `gcd` consistency, extended Euclid, Bézout coefficients
-- **Typical complexity:** `O(k log M)` to merge `k` congruences when arithmetic fits in `long long`
-- **Main trap:** assuming CRT only works for pairwise-coprime moduli, then missing the general gcd-consistency merge
+- **Use when:** one number must satisfy several periodic conditions at once. Statement phrases: "$x \equiv a_i \pmod{m_i}$", "leaves remainder $a$ when divided by $n$ and $b$ when divided by $m$", "two calendars / clocks / cycles / schedules line up", "print the combined solution or *no solution*", "the moduli are not necessarily coprime", "solve $a x \equiv b \pmod m$" before anything else can continue, "answer modulo a composite number" assembled from its prime-power parts.
+- **Do not use when:**
+  - the task only needs `powmod`, an inverse or factorials under **one** modulus: [Modular Arithmetic](../modular-arithmetic/) (no system to merge);
+  - you need one Bézout pair or one inverse modulo a composite number: extended Euclid alone, [GCD / LCM](../gcd-lcm/);
+  - the main work is counting, not solving congruences: the counting pages (CRT may appear at the end to combine prime-power answers, see [Lucas Theorem](../lucas-theorem/));
+  - the unknown is in the exponent, $a^x \equiv b \pmod m$: [Baby-Step Giant-Step](../bsgs-discrete-log/);
+  - the merged lcm cannot fit in 64 bits and the problem asks for the answer modulo a prime: [Garner's algorithm](#garners-algorithm-mixed-radix) in Going Deeper, not the plain merge.
+- **Key idea:** a solution of the first congruence is $x = a_1 + m_1 t$. Putting it into the second gives one linear congruence $m_1 t \equiv a_2 - a_1 \pmod{m_2}$. It is solvable iff $g = \gcd(m_1, m_2)$ divides $a_2 - a_1$; then extended Euclid gives $t$ modulo $m_2 / g$, and the two classes merge into one class modulo $\operatorname{lcm}(m_1, m_2)$. A system is folded one congruence at a time.
+- **Complexity:** `O(log max(m1, m2))` time per merge (one extended Euclid), `O(k log M)` for `k` congruences; `O(1)` extra memory, recursion depth at most 91 frames ([numbers](#how-far-it-scales)).
+- **Template:** [chinese-remainder.cpp](#the-template): `merge_congruence`, `crt_system`, `linear_congruence`. Input: a `vector` of `(a, m)` pairs, any order, any integer `a`, `m ≥ 1`; output `{ok, a, m}` with `0 ≤ a < m`. Assumes the merged lcm fits in `long long`.
+- **Main trap:** treating every system as coprime: inverting $m_1$ modulo $m_2$ without the gcd check, or taking the new modulus as $m_1 m_2$ instead of the lcm ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. merge two congruences by hand, with coprime and with non-coprime moduli, and say when no solution exists;
+  2. prove the merge rule and that the solution is unique modulo the lcm;
+  3. fold a whole system with the template and bound every product so that it fits in 64 bits;
+  4. code and stress-test the motivating problem;
+  5. (Going Deeper) solve $a x \equiv b \pmod m$, count solutions in a range, use the coprime sum formula and Garner's mixed radix.
 
-Strong contest signals:
+## Before You Start
 
-- the statement literally gives several conditions like `x ≡ a (mod n)`
-- one answer must satisfy two calendars, clocks, cycles, or repeating schedules at once
-- the modulus is composite, so prime-mod inverse shortcuts are not enough
-- a linear congruence like `a x ≡ b (mod m)` needs to be solved before anything else can continue
+- **Congruences and normalising** ([Modular Arithmetic](../modular-arithmetic/)): $x \equiv a \pmod m$ means $m \mid x - a$; in C++ `x % m` can be negative, so normalise with `((x % m) + m) % m`.
+- **gcd, lcm and extended Euclid** ([GCD / LCM](../gcd-lcm/)): `ext_gcd(a, b, x, y)` returns $g = \gcd(a, b)$ and $a x + b y = g$; $\operatorname{lcm}(a, b) = a / g \cdot b$.
+- **Inverses modulo a composite number** ([Modular Arithmetic](../modular-arithmetic/#why-it-works)): $a$ has an inverse modulo $m$ iff $\gcd(a, m) = 1$, and extended Euclid finds it.
+- **`__int128`** ([C++ For Contests](../../foundations/cpp-language/)): a 128-bit integer type of GCC and Clang for one product of two 64-bit numbers.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the whole task is only repeated `powmod` or inverse under one prime modulus
-- the main work is counting, not solving a congruence system
-- the moduli are huge enough that `lcm` or exact reconstruction no longer fits the intended arithmetic model
+1. What is $\gcd(6, 10)$ and $\operatorname{lcm}(6, 10)$? Write $\gcd(6, 10)$ as $6 x + 10 y$.
+2. What is the inverse of $3$ modulo $5$? Does $2$ have an inverse modulo $6$?
+3. In C++, what is `-9 % 7`? How do you turn it into a value in `[0, 7)`?
 
-## Prerequisites
+<Hint title="Answers">
+1. $2$ and $30$; for example $6 \cdot 2 + 10 \cdot (-1) = 2$.
+2. $2$, because $3 \cdot 2 = 6 \equiv 1$. No: $\gcd(2, 6) = 2 \ne 1$.
+3. `-2`; `((-9 % 7) + 7) % 7 = 5`.
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
+**Key terms**
 
-Helpful nearby anchors:
+- **congruence** $x \equiv a \pmod m$: $m$ divides $x - a$; $a$ is the **residue**, $m \ge 1$ the **modulus**.
+- **residue class** modulo $m$: the set $\{a + t m : t \in \mathbb{Z}\}$ of all numbers congruent to $a$; written by its smallest member in $[0, m)$.
+- **system of congruences:** several congruences in the same unknown $x$ that must all hold.
+- **Chinese remainder theorem (CRT):** for pairwise coprime moduli the system has exactly one solution modulo the product.
+- **merge:** replacing two congruences by one equivalent congruence modulo their lcm (or proving that no $x$ exists).
+- **consistent system:** a system that has at least one solution; the **gcd-consistency check** $\gcd(m_1, m_2) \mid a_2 - a_1$ decides it for two congruences.
+- **linear congruence:** $a x \equiv b \pmod m$ with unknown $x$.
 
-- [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/) for Bézout coefficients
-- [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/)
+## Motivating Problem: General Chinese Remainder
 
-## Problem Model And Notation
+> Given `a, n, b, m`, find the `x` with $x \equiv a \pmod n$ and $x \equiv b \pmod m$. Print `x K`, where $K = \operatorname{lcm}(n, m)$ and $0 \le x < K$, or `no solution`.
+> Limits: $T \le 1000$ test cases, $1 \le n, m \le 10^9$, $0 \le a < n$, $0 \le b < m$. Time limit 1 second.
 
-One congruence
+This is Kattis [generalchineseremainder](https://open.kattis.com/problems/generalchineseremainder) (KTH Popup 2005). **Input:** `T`, then `T` lines `a n b m`. **Output:** one line per case.
+The moduli are **not** guaranteed to be coprime.
 
-$$
-x \equiv a \pmod m
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`10000 23000 9000 23000`<br />`10000 23000 10000 23000`<br />`1234 2000 746 2002` | `no solution`<br />`10000 23000`<br />`489234 2002000` |
 
-means:
+By hand: the first case asks for $x \equiv 10000$ and $x \equiv 9000$ modulo the **same** number, impossible. The second repeats one condition, so $x = 10000$ modulo $23000$.
+In the third, $\gcd(2000, 2002) = 2$ and $746 - 1234 = -488$ is even, so a solution exists; the lcm is $1000 \cdot 2002 = 2\,002\,000$ and the merge below gives $489234$. Check: $489234 = 244 \cdot 2000 + 1234$ and $489234 = 244 \cdot 2002 + 746$.
 
-$$
-x = a + t m
-$$
+## From Brute Force To The Idea
 
-for some integer `t`.
+### Notation
 
-So every congruence describes one residue class.
-
-The system
-
-$$
-\begin{cases}
-x \equiv a_1 \pmod {m_1} \\
-x \equiv a_2 \pmod {m_2} \\
-\dots
-\end{cases}
-$$
-
-asks whether those residue classes intersect, and if they do, to rewrite that intersection as:
-
-$$
-x \equiv a \pmod M
-$$
-
-for one larger modulus `M`.
-
-That is the right mental model for both CRT and the general non-coprime merge.
-
-## From Brute Force To The Right Idea
+$x \equiv a \pmod m$ means $x = a + t m$ for an integer $t$. Two congruences $x \equiv a_1 \pmod{m_1}$ and $x \equiv a_2 \pmod{m_2}$, $g = \gcd(m_1, m_2)$,
+$L = \operatorname{lcm}(m_1, m_2) = (m_1 / g) \cdot m_2$. A system is the list $(a_1, m_1), \dots, (a_k, m_k)$; $M$ is the lcm of the moduli merged so far.
 
 ### Brute Force
 
-For two congruences
+Walk through the first class, $x = a_1, a_1 + m_1, a_1 + 2 m_1, \dots$, and stop at the first $x$ with $x \bmod m_2 = a_2$.
+The remainders $x \bmod m_2$ repeat after $m_2 / g$ steps (adding $m_1$ that many times adds a multiple of $m_2$), so if nothing is found within $m_2 / g$ steps there is no solution.
+That is $O(\min(m_1, m_2))$ work per pair when you walk the class of the larger modulus: up to $10^9$ steps per test case here.
+
+### The Idea
+
+Do not walk; **solve for the step count**. A common solution is $x = a_1 + m_1 t$ with $a_1 + m_1 t \equiv a_2 \pmod{m_2}$, that is
 
 $$
-x \equiv a_1 \pmod {m_1}, \quad x \equiv a_2 \pmod {m_2}
+m_1 t \equiv a_2 - a_1 \pmod{m_2}.
 $$
 
-the naive route is:
-
-- enumerate numbers in one residue class
-- check when one also lands in the other class
-
-That is acceptable only when the moduli are tiny.
-
-### Structural Observation
-
-Any common solution must satisfy:
+This is one linear congruence in $t$. Every left side $m_1 t$ is a multiple of $g$ modulo $m_2$, so it needs $g \mid a_2 - a_1$. If that holds, divide everything by $g$:
 
 $$
-x = a_1 + k m_1
+\frac{m_1}{g}\, t \equiv \frac{a_2 - a_1}{g} \pmod{\frac{m_2}{g}},
 $$
 
-for some integer `k`.
+and now $m_1 / g$ and $m_2 / g$ are coprime, so $m_1 / g$ has an inverse modulo $m_2 / g$. Extended Euclid on $(m_1, m_2)$ already returns it: from $m_1 p + m_2 q = g$, dividing by $g$ shows $p \cdot (m_1/g) \equiv 1 \pmod{m_2/g}$.
+So $t \equiv \frac{a_2 - a_1}{g} \cdot p \pmod{m_2 / g}$, and the merged class is $x \equiv a_1 + m_1 t \pmod L$. A system is folded left to right, starting from $x \equiv 0 \pmod 1$ (every integer).
 
-Plugging into the second congruence gives:
+<ArrayPointersView frame={ov} lang="en" />
 
-$$
-a_1 + k m_1 \equiv a_2 \pmod {m_2}
-$$
+What to notice: walking the class $2 \pmod 6$ hits remainder $4$ modulo $10$ at $k = 2$ ($x = 14$); after $m_2 / g = 10 / 2 = 5$ steps the remainders repeat (the muted cell), so a class either meets the other within $m_2 / g$ steps or never. The idea computes this $k$ (the $t$ above) directly instead of walking.
 
-so:
+### How Far It Scales
 
-$$
-m_1 k \equiv a_2 - a_1 \pmod {m_2}
-$$
+**Time.** One merge is one extended Euclid on $(m_1, m_2)$ plus a few multiplications. For moduli up to $10^9$ Euclid makes at most {sc.kattisWorstEuclid} division steps (consecutive Fibonacci numbers are the worst case, [Lamé's bound](../gcd-lcm/#lamés-bound-on-the-number-of-steps)); for any value below $2^{63}$ at most {sc.llWorstEuclid}.
 
-Now the problem is no longer "search for x."
+| Kattis worst case ($T = 1000$, $n, m \le 10^9$) | Work | Fits in 1 second? |
+| --- | --- | --- |
+| brute force: walk the class of the larger modulus | $T \cdot \min(n, m) = 10^{12}$ steps | no (about 1000 seconds) |
+| merge with extended Euclid | at most {sc.mergeKattis.toLocaleString('en-US')} recursive calls | yes, well under a millisecond |
 
-It becomes:
+**Memory.** A merge uses `O(1)` memory plus the recursion of `ext_gcd`: at most {sc.kattisWorstEuclid + 1} frames for moduli up to $10^9$ and {sc.llWorstEuclid + 1} below $2^{63}$, a few KB at about {sc.frameBytes} bytes per frame, nothing against the 8 MB default stack (1 MB on Windows). A system of $k$ congruences is $16 k$ bytes: $1.6$ MB for $k = 10^5$, against the usual 256 MB.
 
-- solve one linear congruence for `k`
-- reconstruct the merged residue class for `x`
+**Bit sizes.** `long long` holds values up to $2^{63} - 1$, that is {sc.llMaxText} $\approx 9.2 \cdot 10^{18}$. In the merge:
 
-That is why extended Euclid sits at the heart of the general merge.
+- $0 \le a_1 + m_1 t < m_1 \cdot (m_2 / g) = L$, so the merged residue and $L$ itself fit whenever **the lcm fits**; the template assumes this.
+- The only other large product is $\frac{a_2 - a_1}{g} \cdot p$ with $|p| < m_2 / g$: below $\max(m_1, m_2) \cdot m_2 / g^2$. With $n, m \le 10^9$ (Kattis) that is below $10^{18}$; when folding a system with the larger modulus as $m_1$ it is below $L$. It overflows only when the new modulus $m_2$ is above $\sqrt{2^{63}} \approx$ {sc.sqrtLL.toLocaleString('en-US')} and larger than $m_1$; the template multiplies in `__int128` so that this case is safe too (tested in `chinese-remainder.test.cpp`).
 
-## Core Invariant And Why It Works
+## Worked Example, Step By Step
 
-## 1. Merge Invariant
+Run `crt_system({{2, 6}, {4, 10}, {5, 7}})` from the template: find $x$ with $x \equiv 2 \pmod 6$, $x \equiv 4 \pmod{10}$, $x \equiv 5 \pmod 7$.
+The table has one row per congruence; the last two columns hold the merged class $(a, M)$ after that row. Every figure is one step of the [visualizer](#guided-exercise).
 
-After processing some prefix of the system, keep exactly one invariant:
+### Step 1: The First Congruence
 
-```text
-current pair (a, m) means:
-x ≡ a (mod m)
-is equivalent to all congruences processed so far
-```
+<DpTableFigure steps={steps} at={ix.firstMerged} messages={messages} lang="en" />
 
-If the next congruence is compatible, we update `(a, m)` to a new merged pair.
+What to notice: merging into $x \equiv 0 \pmod 1$ just copies the first congruence ($g = 1$, $t = 2$, so $a = 2$, $M = 6$). Starting from "every integer" means the loop needs no special first step.
 
-If it is incompatible, the whole system has no solution.
+### Step 2: The gcd Of The Moduli
 
-## 2. Coprime Textbook CRT
+<DpTableFigure steps={steps} at={ix.gcd2} messages={messages} lang="en" />
 
-If `gcd(m1, m2) = 1`, the classical CRT says the two congruences have a unique solution modulo:
+What to notice: $\gcd(6, 10) = 2$: the moduli are **not** coprime, so textbook CRT does not apply. Extended Euclid also returns $6 \cdot 2 + 10 \cdot (-1) = 2$, and $p = 2$ is the inverse we need below.
 
-$$
-m_1 m_2
-$$
+### Step 3: The Consistency Check
 
-So in the coprime case, the merge always succeeds.
+<DpTableFigure steps={steps} at={ix.check2} messages={messages} lang="en" />
 
-That is the clean theorem version many people remember first.
+What to notice: $\mathit{diff} = 4 - 2 = 2$ is divisible by $g = 2$, so the classes meet. With $\mathit{diff} = 1$ they would not ([counterexample](#counterexample-two-classes-that-never-meet)).
 
-## 3. General Non-Coprime Merge
+### Step 4: Solve For The Step Count
 
-For the general case, let:
+<DpTableFigure steps={steps} at={ix.solve2} messages={messages} lang="en" />
 
-$$
-g = \gcd(m_1, m_2)
-$$
+What to notice: the reduced congruence is $3 t \equiv 1 \pmod 5$; $p = 2$ is the inverse of $3$ modulo $5$, so $t = 2$. This is the $k = 2$ that the overview figure found by walking.
 
-The system
+### Step 5: The Merged Class
 
-$$
-x \equiv a_1 \pmod {m_1}, \quad x \equiv a_2 \pmod {m_2}
-$$
+<DpTableFigure steps={steps} at={ix.merged2} messages={messages} lang="en" />
 
-has a solution **iff**
+What to notice: $x = 2 + 6 \cdot 2 = 14$ and the new modulus is $\operatorname{lcm}(6, 10) = 30$, not $60$. Check: $14 = 2 \cdot 6 + 2$ and $14 = 10 + 4$.
 
-$$
-a_2 - a_1 \equiv 0 \pmod g
-$$
+The third merge works the same way ($\gcd(30, 7) = 1$, $\mathit{diff} = -9$, $t = 6$) and ends at $x \equiv 194 \pmod{210}$:
 
-This is the real consistency test.
+<DpTableFigure steps={steps} at={ix.done} messages={messages} lang="en" />
 
-Why?
+The whole calculation, with the check that the merged residue satisfies every congruence so far:
 
-Because any common solution forces:
+<table>
+	<thead>
+		<tr><th>(a_i, m_i)</th><th>g</th><th>diff</th><th>m_i / g</th><th>inv</th><th>t</th><th>(a, M)</th></tr>
+	</thead>
+	<tbody>
+		{calc.map((r, i) => (
+			<tr><td>({r.a2}, {r.m2})</td><td>{r.g}</td><td>{r.diff}</td><td>{r.mod}</td><td>{r.inv}</td><td>{r.t}</td><td>({r.a}, {r.M})</td></tr>
+		))}
+	</tbody>
+</table>
 
-$$
-x - a_1
-$$
+Check: $194 = 32 \cdot 6 + 2 = 19 \cdot 10 + 4 = 27 \cdot 7 + 5$.
 
-to be divisible by `m1` and:
+## Guided Exercise
 
-$$
-x - a_2
-$$
+The visualizer opens on the worked example `2 6; 4 10; 5 7`. Each step highlights the template line that runs.
 
-to be divisible by `m2`.
+1. Before each `g` step, compute $\gcd(M, m_i)$ yourself; before each `t` step, predict $t$.
+2. Enter `1 4; 2 6`. At which step does it stop, and which cell turns red?
+3. Enter `2 3; 3 5; 2 7` (the oldest known CRT puzzle, [history](#connections-and-history)). What is the answer, and is any merge non-coprime?
+4. Enter `5 12; 11 18` and predict the lcm before running it. Then enter `5 12; 11 18; 3 8`.
 
-Subtracting gives:
+<CrtViz client:visible lang="en" />
 
-$$
-a_2 - a_1
-$$
+<Hint title="Check 1">
+Merge 1: $g = 1$, $t = 2$. Merge 2: $g = 2$, $t = 2$. Merge 3: $g = 1$, $t = 6$ (the inverse of $30 \equiv 2$ modulo $7$ is $4$, and $(-9) \cdot 4 \equiv 6$).
+</Hint>
 
-must be divisible by any common divisor of `m1` and `m2`, in particular by `g`.
+<Hint title="Check 2">
+The second merge: $\gcd(4, 6) = 2$ but $\mathit{diff} = 2 - 1 = 1$ is odd. The `diff` cell turns red, the next step returns `ok = false`.
+</Hint>
 
-If the difference passes that test, divide the equation by `g` and solve:
+<Hint title="Check 3">
+$x \equiv 23 \pmod{105}$. All three moduli are pairwise coprime, so every $g$ is $1$ and the lcm is the product.
+</Hint>
 
-$$
-\frac{m_1}{g} k \equiv \frac{a_2 - a_1}{g} \pmod {\frac{m_2}{g}}
-$$
+<Hint title="Check 4">
+$\gcd(12, 18) = 6$, $\operatorname{lcm} = 36$; $11 - 5 = 6$ is divisible by 6, answer $x \equiv 29 \pmod{36}$. Adding $x \equiv 3 \pmod 8$: $\gcd(36, 8) = 4$ and $3 - 29 = -26$ is not divisible by 4, so no solution ($29 \equiv 1 \pmod 4$ but $3 \not\equiv 1 \pmod 4$).
+</Hint>
 
-Now:
+## Why It Works
 
-$$
-\gcd\!\left(\frac{m_1}{g}, \frac{m_2}{g}\right)=1
-$$
+### The Merge Lemma
 
-so the inverse exists modulo `m2 / g`, and one valid shift `k` can be recovered from extended Euclid.
+**Claim.** Let $g = \gcd(m_1, m_2)$. The system $x \equiv a_1 \pmod{m_1}$, $x \equiv a_2 \pmod{m_2}$ has a solution iff $g \mid a_2 - a_1$.
 
-The merged modulus becomes:
+*Necessary.* If $x$ solves both, then $m_1 \mid x - a_1$ and $m_2 \mid x - a_2$, so $g$ divides both differences and their difference $a_2 - a_1$.
 
-$$
-\mathrm{lcm}(m_1, m_2)=\frac{m_1}{g} m_2
-$$
+*Sufficient.* By Bézout, $m_1 p + m_2 q = g$. If $a_2 - a_1 = g d$, put $x = a_1 + m_1 p d$. Then $x - a_1 = m_1 p d$ is a multiple of $m_1$, and
+$x - a_2 = m_1 p d - g d = -m_2 q d$ is a multiple of $m_2$. The template's $t$ is $p d$ reduced modulo $m_2 / g$, which changes $x$ by multiples of $m_1 \cdot m_2/g = L$.
 
-## 4. Linear Congruence As A Doorway
+### Uniqueness Modulo The LCM
 
-The congruence
+**Claim.** If $x$ and $y$ both solve the system, then $x \equiv y \pmod L$; and every $y \equiv x \pmod L$ is a solution.
 
-$$
-a x \equiv b \pmod m
-$$
+$x - y$ is divisible by $m_1$ and by $m_2$, hence by their lcm. Conversely, adding a multiple of $L$ keeps both congruences because $L$ is a multiple of $m_1$ and of $m_2$.
+So the set of solutions is **exactly one residue class modulo $L$**, and $0 \le a_1 + m_1 t < L$ (because $0 \le a_1 < m_1$ and $0 \le t \le m_2/g - 1$) is its smallest non-negative member: no final `% L` is needed.
 
-is equivalent to:
+### The Fold Invariant
 
-$$
-a x + m y = b
-$$
+`crt_system` keeps one pair $(a, M)$ with the invariant
 
-for some integer `y`.
+> the numbers $x$ with $x \equiv a \pmod M$ are exactly the solutions of the congruences processed so far.
 
-So it is a linear Diophantine equation.
+It holds at the start ($a = 0$, $M = 1$: no condition, every integer). One merge keeps it by the two claims above: the new class is the intersection of the old class and the new congruence's class.
+If a merge fails, the intersection is empty, so the whole system has no solution and the loop may stop. For pairwise coprime moduli every check passes and $M$ is the product: that is the classical **Chinese remainder theorem**.
 
-That means:
+### Counterexample: Two Classes That Never Meet
 
-- if `gcd(a, m)` does not divide `b`, there is no solution
-- otherwise, divide by the gcd and solve using extended Euclid
+Drop the gcd condition and try $x \equiv 1 \pmod 4$, $x \equiv 2 \pmod 6$. Here $g = {ce.g}$ and $\mathit{diff} = {ce.diff}$.
 
-This is why `extended-gcd-diophantine.cpp` is the natural compare point for this lane.
+<DpTableFigure steps={bad} at={-2} messages={messages} lang="en" />
 
-## Variant Chooser
+What to notice: every $x \equiv 1 \pmod 4$ is odd, every $x \equiv 2 \pmod 6$ is even, so the classes are disjoint. Walking the first class modulo 6 gives only the remainders {ce.seen.join(', ')}, never $2$.
+Code that skips the check and inverts $4$ modulo $6$ anyway (there is no inverse) prints some number; it is wrong ([mistake 1](#common-mistakes)).
 
-### Use Plain Modular Arithmetic When
-
-- you only need `powmod`, inverse, or factorial tables under one fixed prime modulus
-- there is no congruence system to merge
-
-That is the lane of:
-
-- [Modular Arithmetic](../modular-arithmetic/)
-
-### Use Extended Euclid Alone When
-
-- you only need one Bézout witness
-- you only need one inverse under a composite modulus
-- you only need to solve one equation `a x + b y = c`
-
-That is the lane of:
-
-- [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/)
-
-### Use Chinese Remainder / Congruence Merging When
-
-- two or more residue conditions must hold together
-- pairwise-coprime CRT is enough, or
-- the moduli are not coprime but gcd consistency may still allow a solution
-
-This is the lane of:
-
-- [General Chinese Remainder](../../../practice/ladders/math/chinese-remainder/generalchineseremainder/)
-
-### Mention Garner Only As A Compare Point
-
-Garner is useful when:
-
-- many pairwise-coprime moduli are already available
-- you want reconstruction in mixed-radix form
-
-That is **not** the first route this repo should teach for standard contest CRT.
-
-## Worked Examples
-
-### Example 1. Coprime Merge
-
-Solve:
-
-$$
-x \equiv 2 \pmod 3,\quad x \equiv 3 \pmod 5
-$$
-
-Write:
-
-$$
-x = 2 + 3k
-$$
-
-Plug into the second congruence:
-
-$$
-2 + 3k \equiv 3 \pmod 5
-$$
-
-so:
-
-$$
-3k \equiv 1 \pmod 5
-$$
-
-The inverse of `3 mod 5` is `2`, so:
-
-$$
-k \equiv 2 \pmod 5
-$$
-
-Take `k = 2`:
-
-$$
-x = 2 + 3 \cdot 2 = 8
-$$
-
-Therefore:
-
-$$
-x \equiv 8 \pmod {15}
-$$
-
-### Example 2. Inconsistent Non-Coprime System
-
-Solve:
-
-$$
-x \equiv 1 \pmod 4,\quad x \equiv 2 \pmod 6
-$$
-
-Here:
-
-$$
-g = \gcd(4,6)=2
-$$
-
-but:
-
-$$
-a_2-a_1 = 1
-$$
-
-is not divisible by `2`.
-
-So there is **no solution**.
-
-This is the standard trap people miss if they only memorize coprime CRT.
-
-### Example 3. Kattis General Chinese Remainder
-
-For one test case:
-
-```text
-x ≡ a (mod n)
-x ≡ b (mod m)
-```
-
-the route is:
-
-1. normalize to `(a, n)` and `(b, m)`
-2. compute `g = gcd(n, m)`
-3. if `(b - a) % g != 0`, print `no solution`
-4. otherwise merge into:
-   - one residue `x`
-   - one modulus `lcm(n, m)`
-
-That is exactly why the note is a clean flagship problem for this lane.
-
-## Pseudocode
+## Implementation
 
 ```text
 merge(a1, m1, a2, m2):
-    normalize a1 into [0, m1)
-    normalize a2 into [0, m2)
-    g, x, y = ext_gcd(m1, m2)
+    normalise a1 into [0, m1), a2 into [0, m2)
+    g, p, q = ext_gcd(m1, m2)            # m1·p + m2·q = g
     diff = a2 - a1
-    if diff % g != 0:
-        return no solution
-    mod = m2 / g
-    t = ((diff / g) * x) mod mod
-    lcm = (m1 / g) * m2
-    ans = a1 + m1 * t
-    ans = ans mod lcm
-    return (ans, lcm)
+    if diff % g != 0: return no solution
+    t = (diff / g) · p  mod (m2 / g)      # in [0, m2/g)
+    return (a1 + m1·t,  (m1 / g)·m2)
 
 crt_system(list):
     cur = (0, 1)
     for (a, m) in list:
-        cur = merge(cur, (a, m))
-        if cur is impossible:
-            return impossible
+        cur = merge(cur, (a, m)); if no solution: return no solution
     return cur
 ```
 
-## Implementation Notes
+### The Template
 
-- Normalize residues immediately into `[0, m)` before merging.
-- Use `__int128` for products like `m1 * t` and `(m1 / g) * m2`.
-- Keep the public result normalized to:
-  - smallest nonnegative residue
-  - modulus equal to the merged lcm
-- Distinguish clearly between:
-  - one inverse under composite modulus
-  - one full congruence-system merge
-- If the problem asks for many congruences, merge left to right and stop at the first inconsistency.
+<CodeFromFile path="templates/math/chinese-remainder.cpp" mark="47-61,64-71" />
 
-## Worked Compare Points In This Repo
+- **Lines 48–49** normalise the residues: any integer, also negative, is accepted.
+- **Lines 51–53** compute $g$ and the Bézout coefficient $p$, then the gcd-consistency check: `diff % g` is `0` exactly when $g \mid \mathit{diff}$, also for negative `diff`.
+- **Lines 54–57** solve the reduced congruence: $p$ normalised modulo $m_2 / g$ is the inverse of $m_1 / g$, and the product goes through `__int128` ([bit sizes](#how-far-it-scales)); `t` is normalised again because `diff` may be negative.
+- **Lines 58–60** build the lcm (dividing **before** multiplying) and the merged residue, already in $[0, L)$.
+- **Lines 64–71** fold the system from $(0, 1)$ and stop at the first inconsistency, so a failed `{false, 0, 0}` is never used as a modulus.
+- `ext_gcd` (lines 33–44) is the one from [GCD / LCM](../gcd-lcm/#the-template); `linear_congruence` (lines 74–83) is explained in [Going Deeper](#one-linear-congruence).
 
-- [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/): one Bézout witness, not a full system merge
-- [General Chinese Remainder](../../../practice/ladders/math/chinese-remainder/generalchineseremainder/): exact non-coprime merge route
-- [Modular Arithmetic](../modular-arithmetic/): the prime-mod toolbox this lane grows out of
+### Full Solution Of The Motivating Problem
 
-## In This Repo
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.cpp" mark="62-67" />
 
-- [Chinese Remainder / Linear Congruences ladder](../../../practice/ladders/math/chinese-remainder/)
-- [Chinese Remainder hot sheet](../../../notebook/chinese-remainder-hot-sheet/)
-- [General Chinese Remainder note](../../../practice/ladders/math/chinese-remainder/generalchineseremainder/)
-- [starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/chinese-remainder.cpp): exact congruence-merge route
-- compare points:
-  - [Modular Arithmetic](../modular-arithmetic/)
-  - [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/)
+Implementation notes:
 
-## References
+- The program is the template's `merge_congruence` with a reading loop; one merge per test case, so the total is {sc.mergeKattis.toLocaleString('en-US')} `ext_gcd` calls at most.
+- The output is the canonical pair: the smallest $x \ge 0$ and $K = \operatorname{lcm}(n, m)$, which is what Kattis compares. Do not print the first matching number you happen to find in some other range.
+- With $n, m \le 10^9$ every product is below $10^{18}$, so this problem does not even need `__int128`; the template keeps it for larger moduli.
+- For one inverse modulo a composite number, this is too much machinery: call `ext_gcd` alone. CRT is for a full system.
 
-- Reference: [cp-algorithms - Chinese Remainder Theorem](https://cp-algorithms.com/algebra/chinese-remainder-theorem.html)
-- Reference: [cp-algorithms - Linear Congruence Equation](https://cp-algorithms.com/algebra/linear_congruence_equation.html)
-- Practice: [Kattis - General Chinese Remainder](https://open.kattis.com/problems/generalchineseremainder)
-- Practice: [Library Checker - System of Linear Congruence](https://judge.yosupo.jp/problem/system_of_linear_congruence)
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Assuming coprime moduli.**
+
+```cpp
+long long t = (a2 - a1) * inverse(m1 % m2, m2) % m2;   // WRONG when gcd(m1, m2) > 1
+```
+
+Test: $x \equiv 2 \pmod 6$, $x \equiv 4 \pmod{10}$. $6$ has no inverse modulo $10$; an inverse routine based on extended Euclid returns $p = 2$ with $6 \cdot 2 \equiv 2 \not\equiv 1$, and the result $2 + 6 \cdot 4 = 26$ is not $\equiv 4 \pmod{10}$. The same code also "solves" the impossible $x \equiv 1 \pmod 4$, $x \equiv 2 \pmod 6$. Check $g \mid \mathit{diff}$ and divide by $g$ first.
+
+**2. Using $m_1 m_2$ as the new modulus.**
+
+```cpp
+long long M = m1 * m2;   // WRONG: the period of the solutions is lcm(m1, m2)
+```
+
+Test: the second Kattis sample line `10000 23000 10000 23000` prints `10000 529000000` instead of `10000 23000`. The solutions repeat every $\operatorname{lcm}$; for coprime moduli the two agree, which is why this survives coprime tests. It also overflows much earlier.
+
+**3. Not normalising a negative step.**
+
+```cpp
+long long t = (diff / g) * inv % mod;   // can be negative: diff may be < 0
+return {true, a1 + m1 * t, lcm};       // WRONG when t < 0
+```
+
+Test: merging $x \equiv 14 \pmod{30}$ with $x \equiv 5 \pmod 7$: $\mathit{diff} = -9$, `(-9) * 4 % 7 = -1`, and the code returns $14 - 30 = -16$. It is a solution, but not the canonical one in $[0, 210)$; the expected output is `194 210`.
+
+**4. The textbook sum formula overflows.**
+
+```cpp
+// x = a1·m2·inv(m2 mod m1) + a2·m1·inv(m1 mod m2)  (coprime case)
+long long x = (a1 * m2 % M * inv1 + a2 * m1 % M * inv2) % M;   // WRONG: a1 * m2 % M * inv1 overflows
+```
+
+Test: Kattis-sized coprime moduli $m_1 = 999999937$, $m_2 = 999999929$: `a1 * m2 % M` is up to $10^{18}$ and times `inv1` (up to $10^9$) is $10^{27}$, far beyond `long long`. The merge formula keeps every product below the lcm ([bit sizes](#how-far-it-scales)); the sum formula needs `__int128` or `mulmod` in every product ([Going Deeper](#the-coprime-sum-formula)).
+
+**5. Continuing after a failed merge.**
+
+```cpp
+for (auto [a, m] : eq) cur = merge_congruence(cur.a, cur.m, a, m);   // WRONG: ignores cur.ok
+```
+
+Test: `{(1, 4), (2, 6), (3, 5)}`. The second merge returns `{false, 0, 0}`, and the third call computes `norm_mod(0, 0)`: a division by zero (or, with a different failure value, a wrong "solution"). Stop at the first `ok == false`.
+
+## Generate Tests And Compare
+
+A CRT bug often hides behind coprime tests: generate moduli that **share factors**, and half of the cases consistent on purpose. The general workflow
+(kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| General Chinese Remainder (motivating) | walk the larger modulus's class $\min(n, m)$ steps | 8 |
+| template | scan $[0, \operatorname{lcm})$; pairwise criterion; huge moduli | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.gen.cpp" mark="8-16" />
+
+The marked lines are the edge list. Small inputs have up to 8 cases with $n, m \le 40$ built as $g \cdot$ (small factor), so gcds above 1 are common, and half of them are consistent by construction ($a = x \bmod n$, $b = x \bmod m$); max inputs have 1000 cases with random moduli up to $10^9$, moduli sharing a large gcd, or two primes near $10^9$ (lcm near $10^{18}$).
+
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh generalchineseremainder 500` in `solutions/math/chinese-remainder` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/math/chinese-remainder --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the lcm written as `m1 * m2` ([mistake 2](#common-mistakes)) and the removed gcd check ([mistake 1](#common-mistakes)) were both caught by edge case 1 (the sample). In the template, removing `__int128` from the product $\frac{\mathit{diff}}{g} \cdot p$ was caught by the block that merges a modulus of 2 or 3 with one near $3 \cdot 10^{18}$ (UBSan reports the signed overflow).
+
+**When a CRT test fails,** print for each merge the row of the [worked example table](#worked-example-step-by-step): $a, M, a_i, m_i, g, \mathit{diff}, t$ and the merged $(a, M)$, and check $a \bmod m_j = a_j$ for every congruence so far. The first row where the check fails is the bug.
+
+**Edge-case checklist for CRT:**
+
+- a modulus equal to `1` (no condition) and the empty system;
+- equal moduli with equal and with different residues;
+- one modulus dividing the other, consistent and inconsistent;
+- coprime moduli (the textbook case) and moduli with a large common factor;
+- residues `0` and `m − 1`, and negative residues if the input allows them;
+- moduli near the limit, where the lcm or a product approaches $2^{63}$;
+- a system where an early merge fails (later congruences must not be touched).
+
+The generator covers the first six items for two congruences; negative residues, overflow at $2^{63}$ and failing systems are covered by the template test.
+
+## Going Deeper
+
+The core merged congruences and proved the merge. This layer is the reference: one linear congruence on its own, counting solutions in a range,
+the pairwise view of consistency, the coprime sum formula, Garner's mixed radix for answers too large for 64 bits, special cases, and the history of the theorem.
+
+## Variants
+
+### One Linear Congruence
+
+$a x \equiv b \pmod m$ is the Diophantine equation $a x + m y = b$. With $g = \gcd(a, m)$: no solution if $g \nmid b$; otherwise exactly $g$ solutions modulo $m$, forming **one class modulo $m / g$**:
+
+$$
+x \equiv \frac{b}{g} \cdot \left(\frac{a}{g}\right)^{-1} \pmod{\frac{m}{g}}.
+$$
+
+*Proof.* $g \mid a x + m y$, so $g \mid b$ is needed. Dividing by $g$ gives $\frac{a}{g} x \equiv \frac{b}{g} \pmod{\frac{m}{g}}$ with $\gcd(\frac{a}{g}, \frac{m}{g}) = 1$, which has the unique solution above modulo $m/g$; the template's `linear_congruence` returns it as `{ok, x, m / g}`.
+*Example:* $6 x \equiv 4 \pmod{10}$: $g = 2$, $3 x \equiv 2 \pmod 5$, $x \equiv 4 \pmod 5$, so $x \in \{4, 9\}$ modulo 10 ($6 \cdot 4 = 24$, $6 \cdot 9 = 54$). And $6 x \equiv 3 \pmod{10}$ has no solution.
+A merge is this variant applied to $m_1 t \equiv a_2 - a_1 \pmod{m_2}$.
+
+**Pitfall:** returning a single $x$ modulo $m$ when the problem asks for all solutions in $[0, m)$: there are $g$ of them, $x, x + m/g, \dots$.
+
+### Smallest Solution At Least L, And Counting In A Range
+
+Once the system is $x \equiv a \pmod M$, the solutions in $[L, R]$ number
+
+$$
+\left\lfloor \frac{R - a}{M} \right\rfloor - \left\lfloor \frac{L - 1 - a}{M} \right\rfloor,
+$$
+
+with floor division (careful with negative numerators in C++), and the smallest one $\ge L$ is $L + ((a - L) \bmod M)$ with a non-negative `mod`. *Example:* $x \equiv 194 \pmod{210}$ has 4 solutions in $[1, 1000]$: $194, 404, 614, 824$.
+This is how "the $k$-th day both events happen" or "how many times do two cycles meet before time $R$" are answered ([Two chandeliers](https://codeforces.com/problemset/problem/1500/B)).
+
+**Pitfall:** C++ `/` rounds toward zero, so $\lfloor -3 / 5 \rfloor$ must be written by hand; an answer that is off by one for $L \le a$ is this bug.
+
+### Consistency Is Pairwise
+
+A system is solvable iff **every pair** is: $a_i \equiv a_j \pmod{\gcd(m_i, m_j)}$ for all $i < j$. Necessity is the merge lemma for each pair.
+Sufficiency follows prime by prime: for each prime $p$, the congruence with the largest power of $p$ in its modulus determines $x$ modulo that power, and pairwise consistency makes every other congruence agree with it modulo their common power of $p$.
+The template test checks this criterion against `crt_system` on 3000 random systems. It is useful when you must report *which* pair conflicts, or when congruences arrive and must be checked without merging.
+
+**Pitfall:** checking only consecutive pairs is not enough: $x \equiv 0 \pmod 2$, $x \equiv 0 \pmod 3$, $x \equiv 1 \pmod 4$ passes $(2, 3)$ and $(3, 4)$ but fails $(2, 4)$.
+
+### The Coprime Sum Formula
+
+For pairwise coprime $m_1, \dots, m_k$ with product $P$, put $P_i = P / m_i$ and $y_i = P_i^{-1} \bmod m_i$. Then
+
+$$
+x \equiv \sum_{i=1}^{k} a_i \, P_i \, y_i \pmod P,
+$$
+
+because the $i$-th term is $\equiv a_i \pmod{m_i}$ and $\equiv 0$ modulo every other $m_j$. For $3, 5, 7$: $P_i = 35, 21, 15$ and $x \equiv 35 a_1 \cdot 2 + 21 a_2 \cdot 1 + 15 a_3 \cdot 1 \pmod{105}$, so $x \equiv 70 a_1 + 21 a_2 + 15 a_3$; for $(2, 3, 2)$ this is $140 + 63 + 30 = 233 \equiv 23$.
+It is the classical proof of CRT and is handy when the same moduli are used with many different residue vectors (the $P_i y_i$ are computed once).
+
+**Pitfall:** it needs pairwise coprime moduli and three-factor products: use `__int128` or a `mulmod` ([mistake 4](#common-mistakes)); for non-coprime moduli use the merge.
+
+### Garner's Algorithm (Mixed Radix)
+
+When the moduli are pairwise coprime but their product does not fit in 64 bits (for example several NTT primes, or "compute the answer modulo each prime power, report it modulo $10^9 + 7$"), write
+
+$$
+\begin{aligned}
+x = d_1 &+ d_2\, m_1 + d_3\, m_1 m_2 \\
+&+ \dots + d_k\, m_1 \cdots m_{k-1},
+\end{aligned}
+$$
+
+with digits $0 \le d_i < m_i$.
+
+Each digit comes from the $i$-th congruence: $d_i \equiv \big(a_i - (d_1 + d_2 m_1 + \dots)\big) \cdot (m_1 \cdots m_{i-1})^{-1} \pmod{m_i}$, computed with residues modulo $m_i$ only. Then evaluate $x$ modulo any target number with Horner's rule.
+*Example:* $x \equiv 2, 3, 2$ modulo $3, 5, 7$ gives digits {mr.digits.join(', ')} and $x = 2 + 2 \cdot 3 + 1 \cdot 15 = {mr.x}$.
+Time $O(k^2)$ multiplications plus $k^2$ inverses (or $O(k^2)$ with precomputed inverses), memory $O(k)$; no number larger than $\max m_i^2$ appears. See [CP-Algorithms: Garner's algorithm](https://cp-algorithms.com/algebra/garners-algorithm.html).
+
+**Pitfall:** Garner needs pairwise coprime moduli. For general moduli, split each modulus into prime powers first and merge the congruences that share a prime.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| two or more congruences, any moduli, lcm fits in 64 bits | `crt_system` / `merge_congruence` (the core) |
+| one equation $a x \equiv b \pmod m$ | [`linear_congruence`](#one-linear-congruence) |
+| the $k$-th common time, or how many common times up to $R$ | merge, then [count in a range](#smallest-solution-at-least-l-and-counting-in-a-range) |
+| which pair of conditions conflicts | [pairwise check](#consistency-is-pairwise) |
+| many residue vectors for the same coprime moduli | [sum formula](#the-coprime-sum-formula) with precomputed $P_i y_i$ |
+| coprime moduli, product beyond 64 bits, answer wanted modulo something | [Garner](#garners-algorithm-mixed-radix) |
+
+## Special Cases And Optimisations
+
+- **Modulus 1** is "no condition": $x \equiv a \pmod 1$ merges into anything; the fold starts there. The **empty system** returns `{true, 0, 1}`.
+- **Equal moduli** need no Euclid: the residues are equal (answer) or not (no solution); the general merge handles it ($g = m$, $m_2 / g = 1$, $t = 0$).
+- **One modulus divides the other** ($m_1 \mid m_2$): the result is the congruence with the larger modulus if consistent.
+- **Residues outside $[0, m)$** and negative residues are normalised on entry; the output is always in $[0, M)$.
+- **The lcm does not fit.** If the problem guarantees a solution $\le 10^{18}$ but the lcm of all moduli is larger, merge with `__int128` throughout and stop growing the modulus once it exceeds the bound (any solution below the bound is then determined); otherwise switch to Garner. Detect it: `(__int128)(m1 / g) * m2 > LLONG_MAX`.
+- **Long long only.** If `__int128` is not available (MSVC), put the **larger modulus first**: then $\frac{\mathit{diff}}{g} \cdot p < L$ and every product fits whenever the lcm fits (checked on 1.9 million random merges under UBSan).
+- **An iterative `ext_gcd`** avoids recursion; the recursion depth is at most 91 anyway.
+- **Many queries on the same moduli:** precompute the inverses once; each query is then $O(k)$ multiplications (sum formula or Garner).
+
+## Connections And History
+
+- **GCD and Bézout.** The merge is one application of extended Euclid: solvability is "$g$ divides the right side" exactly as for $a x + b y = c$ ([GCD / LCM](../gcd-lcm/)). An inverse modulo a composite number is the special case $a x \equiv 1 \pmod m$.
+- **Structure.** For coprime $m, n$, the map $x \mapsto (x \bmod m, x \bmod n)$ is a bijection from $\mathbb{Z}_{mn}$ to $\mathbb{Z}_m \times \mathbb{Z}_n$ that respects $+$ and $\times$ (a ring isomorphism). That is why multiplicative functions such as Euler's $\varphi$ multiply over coprime parts ([Number Theory Basics](../number-theory-basics/)), and why counting modulo a composite number can be done modulo each prime power and glued back with CRT (for example $\binom{n}{k} \bmod m$ via [Lucas Theorem](../lucas-theorem/) and prime powers).
+- **Big numbers and FFT.** Exact convolution with three NTT primes reconstructs each coefficient by Garner ([FFT / NTT](../fft-ntt/)). [Baby-Step Giant-Step](../bsgs-discrete-log/) and Pohlig–Hellman solve discrete logarithms modulo prime powers and combine them by CRT.
+- **History.** The *Sunzi Suanjing* (Master Sun's Mathematical Manual, about the 3rd–5th century) asks for a number leaving remainders 2, 3, 2 when divided by 3, 5, 7: the answer 23. Qin Jiushao's *Mathematical Treatise in Nine Sections* (1247) gives the general method (*dayan qiuyi*, "great extension, finding one"), including non-coprime moduli. In Vietnam the puzzle is known as *Hàn Tín điểm binh*. Gauss gave the modern form in *Disquisitiones Arithmeticae* (1801), §32–36. Garner's algorithm is from H. Garner (1959).
+
+## Check Yourself
+
+1. Solve $x \equiv 3 \pmod 4$, $x \equiv 5 \pmod 6$ by the merge. Then decide $x \equiv 3 \pmod 4$, $x \equiv 4 \pmod 6$.
+
+<Hint title="Answer">
+$g = 2$, $\mathit{diff} = 2$, reduced $2 t \equiv 1 \pmod 3$, $t = 2$, $x = 3 + 8 = 11 \pmod{12}$ (check: $11 = 8 + 3 = 6 + 5$). The second: $\mathit{diff} = 1$ is odd: no solution.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+long long g = ext_gcd(m1, m2, p, q);
+if ((a2 - a1) % g != 0) return {false, 0, 0};
+long long t = (a2 - a1) / g * p % m2;   // reduced modulo m2
+t = norm_mod(t, m2);
+return {true, a1 + m1 * t, m1 / g * m2};
+```
+
+<Hint title="Answer">
+$t$ must be reduced modulo $m_2 / g$, not $m_2$: otherwise $a_1 + m_1 t$ can reach $m_1 m_2 > L$, a solution but not the canonical one. Test: $x \equiv 0 \pmod 6$, $x \equiv 6 \pmod{10}$: $g = 2$, $p = 2$, $t = 3 \cdot 2 \bmod 10 = 6$ and the code returns $36$, outside $[0, 30)$. Correct: $t = 6 \bmod 5 = 1$, $x = 6$. With coprime moduli ($g = 1$) the bug is invisible.
+</Hint>
+
+3. The fold invariant says $(a, M)$ describes exactly the solutions so far. Is it still true if you skip the normalisation of `a2` and the input contains $a_2 \ge m_2$?
+
+<Hint title="Answer">
+Yes for correctness: the check and $t$ only use $a_2 - a_1$ modulo $m_2$ and $g$, and $a_2$ and $a_2 \bmod m_2$ give the same class. But $\mathit{diff}$ may become large, so the product bound of [How Far It Scales](#how-far-it-scales) no longer holds; normalising keeps the numbers small.
+</Hint>
+
+4. Without computing $x$: does $x \equiv 7 \pmod{12}$, $x \equiv 3 \pmod{20}$, $x \equiv 11 \pmod{18}$ have a solution?
+
+<Hint title="Answer">
+Pairwise: $\gcd(12, 20) = 4$, $7 - 3 = 4$ ✓; $\gcd(12, 18) = 6$, $11 - 7 = 4$ ✗. No solution ([consistency is pairwise](#consistency-is-pairwise), Going Deeper).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "CRT merge" or name the better tool.
+
+   - (a) Bus A comes every 12 minutes from minute 5, bus B every 18 minutes from minute 11. When do they first arrive together?
+   - (b) Compute $3^{10^{18}} \bmod (10^9 + 7)$.
+   - (c) A number leaves remainder 1 modulo each of $2, 3, 4, 5, 6$ and is divisible by 7. Find the smallest.
+   - (d) Find all $x$ in $[0, 100)$ with $14 x \equiv 6 \pmod{100}$.
+   - (e) Find the smallest $x \ge 0$ with $2^x \equiv 3 \pmod{11}$.
+
+<Hint title="Answer">
+(a) CRT merge: $x \equiv 5 \pmod{12}$, $x \equiv 11 \pmod{18}$: $x \equiv 29 \pmod{36}$, so minute 29. (b) a trap: binary exponentiation with Fermat's exponent reduction ([Modular Arithmetic](../modular-arithmetic/)). (c) CRT merge with non-coprime moduli: $x \equiv 1 \pmod{60}$ and $x \equiv 0 \pmod 7$ give $301$. (d) the [linear congruence](#one-linear-congruence) variant: $g = 2$, $7 x \equiv 3 \pmod{50}$, $x \equiv 29 \pmod{50}$, so $x = 29, 79$. (e) a trap: the unknown is an exponent, [Baby-Step Giant-Step](../bsgs-discrete-log/) (answer 8).
+</Hint>
+
+6. (Going Deeper) Moduli $998244353$, $1004535809$, $469762049$ (three NTT primes) and residues of a number below $10^{26}$. Why can't `crt_system` reconstruct it, and what do you use?
+
+<Hint title="Answer">
+The lcm is the product, about $4.7 \cdot 10^{26} > 2^{63}$: the template's assumption fails. Use [Garner](#garners-algorithm-mixed-radix) and evaluate the mixed-radix digits modulo the wanted number (or in `__int128` if the result fits).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'General Chinese Remainder', url: 'https://open.kattis.com/problems/generalchineseremainder', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Kattis', name: 'Chinese Remainder', url: 'https://open.kattis.com/problems/chineseremainder', note: 'the coprime case with moduli up to 1e9: the same merge; the product is the lcm' },
+		{ judge: 'LightOJ', name: '1319 - Monkey Tradition', url: 'https://lightoj.com/problem/monkey-tradition', note: 'up to 12 pairwise coprime prime moduli: crt_system or the coprime sum formula' },
+		{ judge: 'LQDOJ', name: 'HANTIN - Hàn Tín điểm binh', url: 'https://lqdoj.edu.vn/problem/hantin', note: 'n ≤ 8 congruences x ≡ a_i (mod m_i), m_i ≤ 100 pairwise coprime, |a_i| ≤ 10^9 (negative allowed): the smallest non-negative x by coprime CRT (not a VNOJ problem: data/vnoj-index.json has no CRT problem)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '687B - Remainders Game', url: 'https://codeforces.com/problemset/problem/687/B', rating: 1800, note: 'the residues modulo c_i determine x mod k iff k divides lcm(c_i): uniqueness modulo the lcm (Why It Works)' },
+		{ judge: 'UVa', name: '11754 - Code Feat', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=2854', note: 'each congruence allows several residues: enumerate combinations and merge, or walk the largest modulus; the S smallest solutions' },
+		{ judge: 'Codeforces', name: '1500B - Two chandeliers', url: 'https://codeforces.com/problemset/problem/1500/B', rating: 2200, note: 'for each colour the days when both show it form one class modulo lcm: merge, then count in a range and binary search' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '710D - Two Arithmetic Progressions', url: 'https://codeforces.com/problemset/problem/710/D', rating: 2500, note: 'common terms of a1·k + b1 and a2·l + b2 in [L, R]: merge, the start condition max(b1, b2), then count in a range' },
+		{ judge: 'Codeforces', name: '982E - Billiard', url: 'https://codeforces.com/problemset/problem/982/E', rating: 2600, note: 'unfold the table: the ball reaches a corner when two linear congruences hold; linear congruence variant and parity' },
+		{ judge: 'Codeforces', name: '338D - GCD Table', url: 'https://codeforces.com/problemset/problem/338/D', rating: 2900, note: 'the row is the lcm; the column j satisfies j ≡ −(l − 1) (mod a_l): a system whose lcm can overflow, so check it' },
+	]}
+/>
+
+For *Remainders Game*:
+
+<Hint n={1}>
+Two numbers $x, y$ with the same residues modulo every $c_i$ differ by a multiple of $L = \operatorname{lcm}(c_i)$.
+</Hint>
+
+<Hint n={2}>
+So the residues determine $x \bmod k$ iff every multiple of $L$ is a multiple of $k$, that is $k \mid L$. $L$ overflows, so keep $h = \operatorname{lcm}(h, \gcd(c_i, k))$ instead: it always divides $k$, and the answer is "Yes" iff $h = k$ at the end.
+</Hint>
+
+For *Two chandeliers*:
+
+<Hint n={1}>
+For a colour present in both sequences at positions $i$ and $j$, the days $d$ with the same colour satisfy $d \equiv i \pmod n$ and $d \equiv j \pmod m$: one merge per colour.
+</Hint>
+
+<Hint n={2}>
+Binary search the answer day $D$: the number of *different* days up to $D$ is $D$ minus the number of same-colour days, which is a sum of [counts in a range](#smallest-solution-at-least-l-and-counting-in-a-range) over the merged classes.
+</Hint>
+
+For *Two Arithmetic Progressions*:
+
+<Hint n={1}>
+$x = a_1 k + b_1 = a_2 l + b_2$ with $k, l \ge 0$ is $x \equiv b_1 \pmod{a_1}$, $x \equiv b_2 \pmod{a_2}$, $x \ge \max(b_1, b_2)$.
+</Hint>
+
+<Hint n={2}>
+Merge, then count the class in $[\max(L, b_1, b_2), R]$ with floor division that is correct for negative numbers (the $b_i$ can be negative).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Chinese Remainder: contest checklist">
+
+**Key takeaways:**
+
+- Two congruences meet iff $g = \gcd(m_1, m_2)$ divides $a_2 - a_1$; then the solutions are one class modulo $\operatorname{lcm} = (m_1/g)\,m_2$.
+- $t = \frac{a_2 - a_1}{g} \cdot p \bmod \frac{m_2}{g}$ with $m_1 p + m_2 q = g$; $x = a_1 + m_1 t$ is already in $[0, \operatorname{lcm})$.
+- Fold a system from $x \equiv 0 \pmod 1$ and stop at the first failure.
+
+**Recognition cues:** "$x \equiv a_i \pmod{m_i}$", "remainder $a$ when divided by $n$", cycles or schedules that line up, "no solution", moduli not coprime, $a x \equiv b \pmod m$.
+
+**Core to know by heart:**
+
+```cpp
+g = ext_gcd(m1, m2, p, q); diff = a2 - a1;
+if (diff % g) return NONE;
+t = norm((__int128)(diff / g) * norm(p, m2 / g) % (m2 / g), m2 / g);
+return {a1 + m1 * t, m1 / g * m2};
+```
+
+**Before submitting:**
+
+- gcd check before any inverse ([mistake 1](#common-mistakes)); lcm, not product ([mistake 2](#common-mistakes));
+- normalise $t$ and the residues ([mistake 3](#common-mistakes)); one `__int128` product, lcm fits ([mistake 4](#common-mistakes));
+- stop at the first failure ([mistake 5](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** moduli up to $10^9$ → every product below $10^{18}$; lcm above $9.2 \cdot 10^{18}$ → Garner; $10^5$ congruences → $10^5$ merges, instant.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The Sunzi puzzle (remainders 2, 3, 2 by 3, 5, 7); students guess by listing numbers.
+2. (10 min) The overview walk for $2 \pmod 6$ and $4 \pmod{10}$; why the remainders repeat after $m_2/g$ steps.
+3. (15 min) The merge lemma on the board, then the worked example table, one student per column.
+4. (5 min) The counterexample $1 \pmod 4$, $2 \pmod 6$ by parity; mistake 1 live.
+5. (10 min) Students code Kattis General Chinese Remainder and test the three sample lines.
+
+**Homework:** Chinese Remainder (Kattis), Monkey Tradition, the Check Yourself questions 1–2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Uniqueness modulo the lcm and the fold invariant; why the fold starts at $(0, 1)$.
+7. (10 min) Bit sizes: which product can overflow; mistake 4 with the sum formula at $10^9$.
+8. (10 min) The linear congruence variant: $6 x \equiv 4 \pmod{10}$ and its two solutions.
+9. (15 min) Stress testing: inject mistake 2, run the kit, see edge case 1 fail.
+
+**Homework:** Remainders Game, Code Feat, Two chandeliers; strong students try Two Arithmetic Progressions.
+
+**Board example:** the visualizer on `2 6; 4 10; 5 7`, projected; students predict $g$ and $t$ before each step.
+
+**Questions to ask:** "Why does every solution of the first congruence look like $a_1 + m_1 t$?" "Why is the answer unique modulo the lcm and not modulo the product?" "What does the fold do with a modulus of 1?"
+
+**Typical mistakes:** Common Mistakes 1–5 (1 and 2 survive tests with coprime moduli only), and printing a solution outside $[0, K)$.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Chinese Remainder Theorem](https://cp-algorithms.com/algebra/chinese-remainder-theorem.html) (merge for non-coprime moduli, Garner), [Linear Congruence Equation](https://cp-algorithms.com/algebra/linear_congruence_equation.html), [Garner's algorithm](https://cp-algorithms.com/algebra/garners-algorithm.html).
+- [VNOI Wiki: Định lý thặng dư Trung Hoa](https://wiki.vnoi.info/algo/math/crt) (Vietnamese; the sum formula, the general merge, history of *Hàn Tín điểm binh*, problem list).
+- [USACO Guide: Extended Euclidean Algorithm](https://usaco.guide/adv/extend-euclid?lang=cpp); Valiors, [[Tutorial] Chinese Remainder Theorem](https://codeforces.com/blog/entry/61290) (Codeforces blog).
+- K. H. Rosen, *Elementary Number Theory*, §4.3 (the theorem, linear congruences, the non-coprime case).
+- C. F. Gauss, *Disquisitiones Arithmeticae* (1801), §32–36.
+
+**Repo anchors:**
+
+- Template: [chinese-remainder.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/chinese-remainder.cpp) and its stress test `chinese-remainder.test.cpp`; one Bézout pair alone: [extended-gcd-diophantine.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/extended-gcd-diophantine.cpp)
+- [Chinese Remainder / Linear Congruences ladder](../../../practice/ladders/math/chinese-remainder/): [General Chinese Remainder](../../../practice/ladders/math/chinese-remainder/generalchineseremainder/)
+- Compare point: [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/) (one Bézout witness, not a system)
+- [Chinese Remainder hot sheet](../../../notebook/chinese-remainder-hot-sheet/), [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Lucas Theorem](../lucas-theorem/) (binomials modulo prime powers, glued by CRT), [Baby-Step Giant-Step](../bsgs-discrete-log/), then [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) for the other Level 2 math tool.

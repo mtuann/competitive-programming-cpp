@@ -4,7 +4,7 @@
 	 * directive, e.g. <GraphAlgoFrame def={dijkstraDef} step="last" lang="vi" />.
 	 */
 	import Figure from '../../kit/stepper/Figure.svelte';
-	import { pickStep, stepCaption } from '../../kit/stepper/figure';
+	import { pickStep, stepCaption, type StepAt } from '../../kit/stepper/figure';
 	import { collect, type Lang } from '../../kit/types';
 	import GraphAlgoStage from './GraphAlgoStage.svelte';
 	import { autoLayout } from './layout';
@@ -15,7 +15,7 @@
 		def: GraphAlgoDef;
 		lang?: Lang;
 		/** Step index (0-based; negative counts from the end) or 'last'. */
-		step?: number | 'last';
+		step?: StepAt;
 		/** Another input than the example. */
 		input?: GraphInput;
 		sel?: Record<string, number>;
@@ -27,7 +27,7 @@
 	const g = $derived(input ?? def.example);
 	const values = $derived({ ...Object.fromEntries((def.selectors ?? []).map((s) => [s.id, s.default ?? 0])), ...sel });
 	const steps = $derived(collect(def.run(g, values), 2000));
-	const s = $derived(pickStep(steps, step === 'last' ? -1 : step));
+	const s = $derived(pickStep(steps, step));
 	const layout = $derived(
 		autoLayout(g, def.layout ?? 'auto', def.selectors?.length ? values[def.selectors[0].id] : 0, def.positions && sameGraph(g, def.example) ? def.positions : undefined),
 	);

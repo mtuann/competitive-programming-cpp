@@ -17,6 +17,12 @@ type Expect = (value: unknown, message?: string) => {
 	not: { toMatch(r: RegExp): void };
 };
 
+/**
+ * A placeholder that `format` left in the text: `{name}` with no value, or `{z[i]}` / `{dp[i][j]}` / `{a.len}`,
+ * which `format` never fills (only `{word}` names are substituted; pass such values as args with plain names).
+ */
+export const LEFTOVER = /\{[\w.']+(?:\[[\w.+\-']*\])*\}/;
+
 export function checkDemoContract<I, F>(expect: Expect, demo: EngineDemo<I, F>, opts: { minSteps?: number; maxSteps?: number; randomRuns?: number } = {}) {
 	const langs: Lang[] = ['en', 'vi'];
 	// message tables
@@ -43,7 +49,7 @@ export function checkDemoContract<I, F>(expect: Expect, demo: EngineDemo<I, F>, 
 			for (const s of stepsOf(demo, input, lang)) {
 				const tpl = demo.messages[lang][s.msg];
 				expect(tpl, `${lang}:${s.msg}`).toBeTruthy();
-				expect(format(tpl, { ...s.vars, ...s.args }), `${lang}:${s.msg}`).not.toMatch(/\{\w+\}/);
+				expect(format(tpl, { ...s.vars, ...s.args }), `${lang}:${s.msg}`).not.toMatch(LEFTOVER);
 				if (s.line !== undefined) {
 					expect(s.line, `line for ${s.msg}`).toBeGreaterThan(0);
 					expect(s.line, `line for ${s.msg}`).toBeLessThanOrEqual(codeLines);

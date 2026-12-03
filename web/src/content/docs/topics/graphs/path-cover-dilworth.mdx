@@ -1,0 +1,729 @@
+---
+title: "Minimum Path Cover And Dilworth"
+description: "Cover every vertex of a DAG with the fewest paths: n minus a maximum matching in the split graph; with shared vertices, chains of the transitive closure, and Dilworth's theorem (fewest chains = largest antichain) with the antichain read from König's cover; Mirsky, Erdős–Szekeres and the 2D case by LIS."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 100
+prerequisites:
+  - topics/graphs/scc-toposort
+related:
+  - topics/graphs/matching
+  - topics/graphs/min-cut-modeling
+  - topics/dp/longest-increasing-subsequence
+  - topics/graphs/flow
+  - topics/graphs/flow-lower-bounds
+  - topics/graphs/graph-modeling
+templates:
+  - templates/graphs/path-cover-dag.cpp
+  - templates/graphs/dilworth.cpp
+  - templates/graphs/chain-cover-2d.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (content revision plan W6 row graphs/path-cover-dilworth). Level 2, pageType technique; Matching and Min-Cut Modeling are level 3, so they are related, not prerequisites, and the page teaches the part of bipartite matching it needs (split graph, augmenting paths, Kuhn, Berge's lemma, König's cover by the alternating search) and links to Matching for Hopcroft-Karp and to Min-Cut Modeling for König through a cut. Scope covered: minimum vertex-disjoint path cover = n - maximum matching (both directions of the bijection, reconstruction of the paths from nxt/prv), Kuhn with the visited stamp, paths that may share vertices = chains of the transitive closure (bitset Warshall), Dilworth with the proof through König and the maximum antichain recovered from the minimum vertex cover, Mirsky (levels = longest chain, by DP in Kahn order), Erdős-Szekeres as a corollary (with a tight example), the 2D dominance case by an LIS-style greedy in O(n log n) (template chain-cover-2d.cpp), which vertices lie in some maximum antichain (River), weighted chain cover on a grid (TJOI 2015), edge covers by flow, cycle covers and NP-hardness in general graphs, Hopcroft-Karp / bitset scaling. Templates: path-cover-dag.cpp (min_path_cover(adj), vertices 1..n), dilworth.cpp (transitive_closure, dilworth, mirsky_levels; vertices 1..n, MAXN 512), chain-cover-2d.cpp (0-based vector of points, like the LIS page); each has a .test.cpp (vs brute force over successor choices, all subsets, and dilworth on the dominance order). Index convention 2026-12-02: graphs 1..n, adj of size n + 1, edges read directly; nxt/prv use 0 = none; the 2D template is a 0-based vector (stated). Figure plan: overview yes (final cover + split graph with the matching), step figures 7 (Kuhn: two edges taken, 5 busy, re-route, paths; Dilworth: chains, König Z, antichain), counterexample figure yes (greedy longest path), visualizer yes: graph-algo engine, viz/path-cover-dilworth/path-cover.ts runs the template's augment / min_path_cover lines (base 1, random DAGs, 21 steps on the example), the Dilworth frames come from dilworth.ts (four phases of dilworth()); every printed number is asserted in figures.test.ts (also How Far It Scales bytes and operation counts). Kits: minimumpathcover (Luogu P2764; brute = all successor choices, n <= 8; checker validates any cover and its count against the brute force or its own BFS matching on max tests; 10 edge cases, 4 max shapes), river (Luogu P4298; brute = all subsets, n <= 10; checker; 9 edge cases, 4 max shapes). Injected bugs caught: first-fit without augmenting (P2764 edge 6), matching on the DAG edges instead of the closure (River edge 3), antichain read as R-in-Z instead of L-in-Z (dilworth.test.cpp), descending ties in the 2D sort (chain-cover-2d.test.cpp). VNOJ: MSTICK (Wooden Sticks, from the VNOI Wiki binary-search article; statement checked 2026-12-02). Statements read: Luogu P2764 (statement, limits, SPJ; the sample is typed from memory because Luogu renders samples with JavaScript), P4298 (statement, note; the sample is typed from memory and agrees with the note), P1020, P2765, P3974, UVA1184 (Luogu mirror), HDU 1051, AtCoder ABC 237 Ex. POJ 2594, Codeforces 1017C, 353E, 590E: statement checked 2026-12-02. History (Dilworth 1950, Fulkerson 1956, Mirsky 1971, Erdős-Szekeres 1935, König 1931, Kuhn 1955, Berge 1957, Hopcroft-Karp 1973; CLRS Problem 26-2 is the 3rd edition): citations checked 2026-12-02 (Crossref, Wikipedia); the Ford-Fulkerson 1962 'Flows in Networks' claim could not be confirmed and was dropped. Edge-cover formula corrected 2026-12-02: sum max(0, out - in) is the minimum for edge-disjoint paths (proof on the page; brute force agreed on random DAGs); with shared edges it is only an upper bound (counterexample 1->3, 2->3, 3->4, 4->5, 4->6: 3 vs 2, found by exhaustive search, none on 5 or fewer vertices). Open questions: tiers (River Medium, Magic Balls Medium, CF 1017C Medium); glossary entries wanted for cặp ghép, đường tăng, phủ đỉnh, phủ đường đi, xích, đối xích, thứ tự bộ phận, bao đóng bắc cầu."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import PathCoverViz from '~/components/viz/path-cover-dilworth/PathCoverViz.svelte';
+import { pathCoverDef, dilworthDef, pathCoverFrames, splitGraph, splitLegend, greedyFigure, greedyLegend } from '~/components/viz/path-cover-dilworth/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const pf = pathCoverFrames();
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+Covering every vertex of a DAG with the fewest paths looks like a search over all ways to cut the graph into paths. It is not:
+a set of path edges is exactly a **matching** in a bipartite "split" graph, so the answer is `n` minus a maximum matching.
+When paths may share vertices, the same count on the transitive closure gives the fewest **chains** of a partial order, and
+**Dilworth's theorem** says this equals the largest set of pairwise unreachable vertices.
+
+## At A Glance
+
+- **Use when:** the graph is a DAG (or a partial order: "is reachable from", "fits inside", "comes before and is not bigger") and the question asks for the fewest paths, chains or workers: "the fewest paratroopers so that every crossing is visited by exactly one", "print a minimum path cover", "the fewest robots / taxis / trucks to serve all jobs when one can do job `j` after job `i`", "the fewest non-increasing sequences that cover the array"; or for the largest set with no two related elements: "choose as many ceremony sites as possible so that no water flows from one to another", "the most strings none of which contains another", "which elements can belong to such a largest set".
+- **Do not use when:**
+  - the graph has directed cycles and the paths must be simple: a cover by one path is a Hamiltonian path, which is NP-hard; first check whether the cycles can be compressed ([Topological Sort And SCC](../scc-toposort/)) or whether cycles are allowed (a cycle cover is a perfect matching, [Variants](#cycle-covers-and-general-graphs));
+  - every **edge** must be covered, not every vertex: that is a flow with lower bounds ([Flow With Lower Bounds](../flow-lower-bounds/)), not a matching;
+  - the graph is undirected: there is no order, and covering by paths is again Hamiltonian-hard; a tree has its own greedy DP ([Tree DP](../../dp/tree-dp/));
+  - the order is a plain sequence with one key (fewest increasing groups of an array): the answer is one LIS, in `O(n log n)` ([Longest Increasing Subsequence](../../dp/longest-increasing-subsequence/)), not a matching.
+- **Key idea:** give each vertex an out-copy (left) and an in-copy (right); a DAG edge `u → v` joins out-copy `u` to in-copy `v`. Choosing path edges means every vertex is left at most once and entered at most once: a **matching**. Every chosen edge glues two paths into one, so paths `= n − |matching|`, and a maximum matching (Kuhn's augmenting paths) gives the minimum cover. On the transitive closure the same count is the fewest chains, which equals the largest antichain (Dilworth); König's vertex cover hands you that antichain.
+- **Complexity:** Kuhn `O(n · (n + m))` time, `O(n + m)` memory, recursion depth at most `n`; Dilworth adds the closure, `O(n³ / 64)` time and `n² / 8` bytes of bitset rows, and runs Kuhn on up to `n(n − 1) / 2` pairs ([numbers](#how-far-it-scales)).
+- **Template:** [path-cover-dag.cpp](#the-path-cover-template) (`min_path_cover(adj)`: `paths`, `nxt[u]`, `prv[v]`) and [dilworth.cpp](#the-dilworth-template) (`transitive_closure`, `dilworth`: `width`, `chains`, `antichain`; `mirsky_levels`), both stress-tested; vertices `1..n`, `adj` of size `n + 1`, edges read directly as the judge gives them, `0` = no successor / predecessor.
+- **Main trap:** a greedy that takes a longest path first ([counterexample](#counterexample-take-the-longest-path-first)); a matching without augmenting paths (first come, first served); and counting vertex-disjoint paths when the paths may share vertices ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. turn a "fewest paths" statement into a maximum matching on the split graph and print the paths;
+  2. prove that paths `= n − |matching|` and that Kuhn's augmenting paths reach the maximum;
+  3. decide between vertex-disjoint paths (the DAG) and chains (the closure), and prove Dilworth's theorem through König, printing a maximum antichain;
+  4. (Going Deeper) use Mirsky's dual theorem, Erdős–Szekeres, the `O(n log n)` two-dimensional case, weighted and edge-covering versions, and Hopcroft–Karp when Kuhn is too slow.
+
+## Before You Start
+
+- **DAGs and reachability** ([Topological Sort And SCC](../scc-toposort/)): a DAG has no directed cycle; `u` **reaches** `v` when there is a directed path; Kahn's algorithm orders a DAG and DP runs along that order.
+- **Adjacency lists, 1-based** ([BFS And DFS](../bfs-dfs/)): `vector<vector<int>> adj(n + 1)`, an edge `u → v` stored in `adj[u]`.
+- **Bipartite graphs** ([BFS And DFS](../bfs-dfs/)): the vertices split into a left and a right part, and every edge joins the two parts.
+- **Recursive DFS with a visited mark** ([BFS And DFS](../bfs-dfs/)): each vertex is entered at most once per search, so one search costs `O(n + m)`.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In the DAG `1 → 2`, `2 → 3`, `1 → 4`: which vertices does 1 reach, and is there a vertex that 4 reaches?
+2. Is the graph with edges `a–x`, `a–y`, `b–x` bipartite? Name the two parts.
+3. A DFS from 1 over `1 → 2`, `1 → 3`, `2 → 3` marks a vertex when it is entered. How many times is vertex 3 entered?
+
+<Hint title="Answers">
+1. 1 reaches 2, 3 and 4; 4 reaches nothing ([Topological Sort And SCC](../scc-toposort/)).
+2. Yes: `{a, b}` and `{x, y}` ([BFS And DFS](../bfs-dfs/)).
+3. Once: it is entered from 2, and the edge `1 → 3` finds it already marked.
+</Hint>
+
+**Key terms**
+
+- **path cover:** a set of paths such that every vertex lies on at least one; **vertex-disjoint** when every vertex lies on exactly one. A single vertex is a path of length 0.
+- **split graph:** the bipartite graph with an out-copy `u` (left) and an in-copy `v′` (right) of every vertex, and an edge `u – v′` for every DAG edge `u → v`.
+- **matching:** a set of edges with no shared endpoint; **maximum** when no matching is larger.
+- **augmenting path:** a path that starts at an unmatched left vertex, alternates non-matched and matched edges, and ends at an unmatched right vertex; flipping it makes the matching one edge larger.
+- **vertex cover:** a set of vertices that touches every edge.
+- **partial order, chain, antichain:** "`u < v` when `u` reaches `v`" on a DAG is a partial order; a **chain** is a set of pairwise comparable elements (they lie on one path, possibly with gaps), an **antichain** a set of pairwise incomparable elements; the **width** is the size of a largest antichain.
+- **transitive closure:** the graph with an edge `u → v` for every pair with `u` reaching `v`.
+
+## Motivating Problem: Minimum Path Cover
+
+> Given a DAG with `n` vertices and `m` edges, find a set of vertex-disjoint paths such that every vertex lies on exactly one of
+> them, using as few paths as possible. A path may start and end anywhere and may consist of a single vertex.
+> Limits: $1 \le n \le 150$, $1 \le m \le 6000$.
+
+This is Luogu [P2764 Minimum Path Cover](https://www.luogu.com.cn/problem/P2764) (a special judge accepts any minimum cover).
+
+**Input:** `n m`, then `m` lines `u v`: an edge `u → v`. **Output:** one path per line (its vertices in order), then the number of paths.
+
+| Sample input | One correct output |
+| --- | --- |
+| `11 12`<br />`1 2`<br />`1 3`<br />`1 4`<br />`2 5`<br />`3 6`<br />`4 7`<br />`5 8`<br />`6 9`<br />`7 10`<br />`8 11`<br />`9 11`<br />`10 11` | `1 2 5 8 11`<br />`3 6 9`<br />`4 7 10`<br />`3` |
+
+By hand: vertex 1 has three successors but can continue only one path, so the branches `3 6 9` and `4 7 10` must be separate paths;
+vertex 11 can end only one of them. Three paths are needed and three suffice. The output may list other covers, such as `1 4 7 10 11`, `2 5 8`, `3 6 9`.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+A vertex-disjoint path cover is fixed by choosing, for every vertex, its successor on its path (one of its out-edges, or none),
+so that no vertex is chosen as a successor twice. In a DAG these choices can never close a cycle, so they always form paths.
+Trying every choice costs $\prod_u (\mathrm{outdeg}(u) + 1)$: already $8! = 40320$ for a complete DAG on 8 vertices, and astronomically many at $n = 150$.
+The [test kit](#generate-tests-and-compare) uses exactly this brute force for $n \le 8$.
+
+### The Idea: Path Edges Are A Matching
+
+Start with `n` paths of one vertex each. Every chosen edge `u → v` glues the path ending at `u` to the path starting at `v`,
+so **the number of paths is `n` minus the number of chosen edges**. The only rule is "each vertex is left at most once and entered at most once".
+Put an out-copy of every vertex on the left, an in-copy on the right, and an edge `u – v′` for each `u → v`: the rule says exactly that
+the chosen edges share no endpoint, so they form a **matching** of this split graph. Fewest paths = largest matching.
+
+A greedy that picks edges one by one cannot be trusted ([counterexample](#counterexample-take-the-longest-path-first)), but matchings have a repair move:
+an **augmenting path** re-routes earlier choices to make room for one more edge. **Kuhn's algorithm** tries, for `u = 1..n`, to give
+`u` a free successor `v`; if `v` is already entered from `w`, it asks `w` (recursively) to move to another successor.
+
+<GraphAlgoFrame def={pathCoverDef} step="last" lang="en" caption={false} />
+
+<GraphView {...splitGraph('en')} />
+
+<Legend lang="en" items={splitLegend('en')} />
+
+What to notice: the worked example (6 vertices, 5 edges) before and after the split. The four chosen edges `1 → 2`, `2 → 3`, `4 → 5`, `5 → 6`
+are four matched pairs `1–2′`, `2–3′`, `4–5′`, `5–6′`; `6 − 4 = 2` paths remain, `1 2 3` and `4 5 6`. Out-copies 3 and 6 and in-copies `1′` and `4′` stay unmatched: they are where the paths end and start.
+
+### How Far It Scales
+
+- **Brute force:** up to $\prod_u (\mathrm{outdeg}(u) + 1)$ choices, $8! = 40320$ on a complete DAG of 8 vertices; hopeless beyond about 12 vertices.
+- **Kuhn:** `n` searches; thanks to the visited stamp each search enters every in-copy at most once and reads every edge at most once, so at most $n(n + m)$ steps: **922 500** for $n = 150$, $m = 6000$ (the motivating problem). Hopcroft–Karp ([Variants](#hopcroftkarp-and-larger-orders)) needs about $m \sqrt{n} \approx 73\,485$ there.
+- **Memory** of the path cover (4-byte `int`, 24-byte `vector` header): `adj` with 6000 entries and 151 headers plus `nxt`, `prv`, `seen`: **29 436 bytes**, against 256 MB. The recursion of `augment` enters each vertex at most once per search, so it is at most `n` calls deep (150 here; a few hundred bytes each).
+- **Dilworth** (paths may share vertices) works on the closure. For $n = 500$: the bitset rows take $501 \cdot 64 =$ **32 064 bytes** (a `bool` matrix would take 251 001), Warshall costs $n^2 \cdot 512 / 64 = 2 \cdot 10^6$ word operations, there are at most $124\,750$ comparable pairs (adjacency lists **511 024 bytes**), and Kuhn is bounded by $n(n + C) = 62\,625\,000$ steps.
+- **Larger orders:** at $n = 2000$ the closure has up to $1\,999\,000$ pairs (8 044 024 bytes of lists, 512 256 bytes of bitsets with `MAXN = 2048`); Kuhn's bound $4 \cdot 10^9$ is too slow, Hopcroft–Karp's $\approx 8.9 \cdot 10^7$ fits. At $n = 10^4$ the pair lists alone would take $199\,980\,000$ bytes: match on the bitset rows directly ([Special Cases](#special-cases-and-optimisations)).
+
+Each cell gives the number of steps and whether it fits in 1 second:
+
+| `n` | brute force | Kuhn on a DAG, `n(n + m)`, `m = 40n` | Kuhn on the closure, `n(n + n²/2)` |
+| --- | --- | --- | --- |
+| 8 | ≤ 4·10⁴, yes | 2.6·10³, yes | 3·10², yes |
+| 150 | no | 9.2·10⁵, yes | 1.7·10⁶, yes |
+| 500 | no | 1·10⁷, yes | 6.3·10⁷, yes |
+| 2000 | no | 1.6·10⁸, yes | 4·10⁹, no: Hopcroft–Karp |
+
+## Worked Example, Step By Step
+
+Part 1 runs `min_path_cover` on the DAG of the overview: vertices `1..6`, edges in this input order `1 → 2`, `2 → 5`, `2 → 3`, `4 → 5`, `5 → 6`
+(21 steps in the player below). Part 2 runs `dilworth` on a second DAG where paths may share vertices.
+
+### Step 1: The First Two Searches Take Free Edges
+
+<GraphAlgoFrame def={pathCoverDef} step={pf.twoTaken} lang="en" />
+
+What to notice: search 1 takes `1 → 2`, search 2 takes the first edge of 2, `2 → 5` (its list says 5 before 3). Two edges, so `6 − 2 = 4` paths for now. Search 3 then fails at once: 3 has no outgoing edge, so 3 will end a path.
+
+### Step 2: Search 4 Finds Its Only Successor Taken
+
+<GraphAlgoFrame def={pathCoverDef} step={pf.busy} lang="en" />
+
+What to notice: 4 has a single edge, `4 → 5`, and 5 is already entered from 2 (`prv[5] = 2`). A greedy would give up and leave 4 alone. Kuhn instead calls `augment(2)`: can 2 move to another successor?
+
+### Step 3: The Augmenting Path Re-Routes Vertex 2
+
+<GraphAlgoFrame def={pathCoverDef} step={pf.reroute} lang="en" />
+
+What to notice: inside `augment(2)` the edge `2 → 5` is skipped (5 was already tried in this search), `2 → 3` is free, so 2 moves to 3 and 5 is handed to 4.
+That is the augmenting path `4 – 5′ = 2 – 3′`: one more edge (3 in total, `6 − 3 = 3` paths). Search 5 then takes `5 → 6`, search 6 fails.
+
+### Step 4: The Paths Are Read From prv And nxt
+
+<GraphAlgoFrame def={pathCoverDef} step={pf.lastPath} lang="en" />
+
+What to notice: a path starts at every vertex nobody enters, `prv[1] = prv[4] = 0`, and follows `nxt`: `1 → 2 → 3` and `4 → 5 → 6`.
+Four edges, `6 − 4 = 2` paths. The longest-path greedy would have used `1 → 2 → 5 → 6` and needed 3.
+
+### Step 5: Shared Vertices: Chains Of The Closure
+
+Now paths may share vertices: a worker may pass through a crossing that another worker also visits. Take the DAG `1 → 2`, `2 → 5`, `3 → 5`, `4 → 5`, `5 → 6`, `5 → 7`.
+Vertex-disjoint paths need 4 (only one path can go through 5). With sharing, a path from 2 may run through 5 to 7 while another path also uses 5:
+what matters is only which vertices a path **visits as its own**, and those form a **chain** (each reaches the next). So we match on the closure: every pair `u < v`.
+
+<GraphAlgoFrame def={dilworthDef} step={1} lang="en" />
+
+What to notice: the closure has 15 comparable pairs instead of 6 edges. Kuhn on them matches 4, so `7 − 4 = 3` chains: `1 < 2 < 7`, `3 < 6`, `4 < 5`.
+The dashed pairs `2 < 7` and `3 < 6` jump over 5, which the chain `4 < 5` owns; as real walks they are `2 → 5 → 7` and `3 → 5 → 6`.
+
+### Step 6: König's Search Marks Z
+
+<GraphAlgoFrame def={dilworthDef} step={2} lang="en" />
+
+What to notice: start from the unmatched out-copies 5, 6, 7 and alternate: any edge to the right, then the matched edge back to the left.
+From `5` the in-copies `6′`, `7′` are reached; they are matched to 3 and 2, which bring in `5′`, matched to 4. So Z holds left copies `2..7` and right copies `5′, 6′, 7′`.
+The minimum vertex cover is "left copies not in Z" plus "right copies in Z": `{1, 5′, 6′, 7′}`, 4 vertices, as many as matched pairs.
+
+### Step 7: The Antichain Avoids The Cover
+
+<GraphAlgoFrame def={dilworthDef} step="last" lang="en" />
+
+What to notice: the vertices with neither copy in the cover are 2, 3 and 4. No two of them reach each other, and there are 3 of them, as many as the chains.
+So 3 is optimal twice over: no chain cover is smaller (each chain holds at most one of 2, 3, 4), and no antichain is larger. That is Dilworth's theorem on this example.
+
+## Guided Exercise
+
+The player runs `min_path_cover` line by line on the worked example. Random builds a small DAG; you can also type edges (`1-2 2-3`). The input must have no directed cycle.
+
+<PathCoverViz client:visible lang="en" />
+
+1. Before stepping, predict at which search the first `augment` call inside another `augment` happens. Check it in the stack panel.
+2. Delete the edge `2-3` and run. How many paths are there now, and which search fails that succeeded before?
+3. Restore the example and add `3-4`. Predict the cover before running.
+4. Restore the example but type `2-3` before `2-5` (so 2 tries 3 first). Does any re-route happen? Is the number of paths the same?
+5. Press Random twice. At the last step, check that the number of paths equals the number of vertices minus the number of `nxt` entries that are not 0.
+
+<Hint title="Check 1">
+Search 4: `4 → 5` is busy, so `augment(4)` calls `augment(2)`; the stack shows `4, 2`.
+</Hint>
+
+<Hint title="Check 2">
+3 paths: `1 2 5 6`, `3`, `4`. Search 4 fails now: 2 has no other successor to move to, so the augmenting path does not exist.
+</Hint>
+
+<Hint title="Check 3">
+One path `1 2 3 4 5 6`: Kuhn matches 5 edges (search 3 takes `3 → 4`, and search 4 again re-routes 2 from 5 to 3).
+</Hint>
+
+<Hint title="Check 4">
+No re-route: 2 takes 3, and 4 takes the free 5. Still 2 paths. The order of the lists changes the work, never the size of a maximum matching.
+</Hint>
+
+<Hint title="Check 5">
+It always holds: every non-zero `nxt[u]` is one matched edge, and the [proof below](#path-edges-and-matchings-are-the-same-thing) shows paths `= n −` matched edges.
+</Hint>
+
+## Why It Works
+
+### Path Edges And Matchings Are The Same Thing
+
+*From a cover to a matching:* in a vertex-disjoint path cover every vertex has at most one successor and at most one predecessor, so the path edges, seen as pairs `u – v′`,
+share no out-copy and no in-copy: a matching. *From a matching to a cover:* give every matched `u – v′` the meaning `nxt[u] = v`. Each vertex has at most one `nxt` and is the
+`nxt` of at most one vertex, so following `nxt` from the vertices with no predecessor splits the vertices into chains of edges; a cycle is impossible in a DAG, so every vertex
+lies on exactly one path. *Counting:* a path with `k` vertices has `k − 1` edges; summing over the paths, edges `= n − paths`. Hence paths `= n − |M|` in both directions, and
+**minimum paths `= n −` maximum matching**.
+
+### Augmenting Paths Reach The Maximum
+
+**Berge's lemma.** A matching `M` is maximum exactly when there is no augmenting path. *If there is one,* flipping it (unmatched edges in, matched edges out) adds one edge.
+*If `M` is not maximum,* take a larger matching `M*` and look at the edges in exactly one of `M`, `M*`: every vertex touches at most one edge of each, so they form paths and even cycles
+that alternate between the two; cycles have as many edges of each, so some path has more `M*` edges, and that path starts and ends at vertices unmatched in `M`: an augmenting path.
+
+**Kuhn.** `augment(u)` is a DFS for an augmenting path from the out-copy `u`: it tries each `u → v`; a free `v′` ends the path, a taken `v′` continues through its owner `prv[v]`.
+The stamp `seen[v] = u` makes every in-copy tried once per search, which bounds the work and is enough: if `v′` was tried and failed in this search, trying it again fails again.
+A vertex whose search fails would fail later too (searches only add matched vertices, and an alternating path that becomes available later would also have given an augmenting path earlier),
+so one pass over `u = 1..n` reaches a maximum matching (CP-Algorithms, *Kuhn's Algorithm*). The recursion depth is at most `n`: each call enters a different out-copy.
+
+### Shared Vertices: Chains Of The Closure
+
+If paths may share vertices, the path through `a → … → b` may pass vertices that another path also uses. Give every vertex to one path that visits it ("owns" it):
+the owned vertices of a path, in path order, are a chain (each reaches the next). Conversely, a partition of the vertices into chains gives paths: join consecutive owned vertices
+by any walk between them. So the fewest covering paths = the fewest chains = `n −` maximum matching on the split graph of the **transitive closure** (every comparable pair `u < v`), by the
+same argument as above (consecutive chain elements play the role of path edges; the closure is transitive, so any matching on it forms chains).
+
+### Dilworth: Fewest Chains = Largest Antichain
+
+*Easy half:* the elements of an antichain lie in pairwise different chains, so every chain partition has at least as many chains as any antichain has elements.
+
+*Hard half (Fulkerson, through König):* let `M` be a maximum matching of the closure's split graph and `Z` the vertices reachable from the unmatched left copies by alternating paths
+(left to right by any edge, right to left by the matched edge), as in [Step 6](#step-6-königs-search-marks-z). Let `C = (L \ Z) ∪ (R ∩ Z)`.
+
+- `C` touches every edge `u – v′`: if `u ∉ Z`, then `u ∈ C`; if `u ∈ Z`, the search followed the edge, so `v′ ∈ Z ⊂ C`.
+- Every vertex of `C` is matched: unmatched left copies are in `Z`; an unmatched right copy in `Z` would end an augmenting path, impossible for a maximum `M`.
+- No matched edge has both ends in `C`: if `v′ ∈ Z`, the search goes back along the matched edge, so its left end is in `Z`, not in `C`.
+
+So `|C| ≤ |M|` (one vertex per matched edge), and `|C| ≥ |M|` for any cover: `|C| = |M|` (König's theorem). Now take `A` = the vertices with **neither** copy in `C`:
+`|A| ≥ n − |C| = n − |M|`, the number of chains. `A` is an antichain: if `u < v` with both in `A`, the edge `u – v′` would not be covered. With the easy half,
+**largest antichain = n − |M| = fewest chains**, and `A` is a largest antichain. In terms of `Z`: `A` is the set of `v` with the left copy in `Z` and the right copy not in `Z`, the template's last loop.
+
+### Counterexample: Take The Longest Path First
+
+<GraphView {...greedyFigure('en')} />
+
+<Legend lang="en" items={greedyLegend('en')} />
+
+What to notice: on the worked example the unique longest path is `1 → 2 → 5 → 6`. Removing it leaves 3 and 4 with no edge between them, so the greedy needs 3 paths;
+the optimum is 2 (`1 2 3`, `4 5 6`). Taking a long path can strand vertices; only re-routing (augmenting paths) repairs that. The same input defeats "match each vertex to its first free successor":
+that is [mistake 1](#common-mistakes).
+
+## Implementation
+
+### The Path Cover Template
+
+<CodeFromFile path="templates/graphs/path-cover-dag.cpp" mark="28-39,47,49-54" />
+
+- **Lines 28–39:** `augment(u)` is Kuhn's search from the out-copy `u`. `seen[v] == stamp` skips in-copies already tried in this search; `prv[v] == 0` means `v` is free; otherwise the owner `prv[v]` is asked to move. On success the edge `u → v` is (re)assigned, overwriting `u`'s old successor if `u` moved.
+- **Line 47:** one search per vertex; the stamp is `u` itself, so `seen` never needs clearing.
+- **Lines 49–54:** a path starts where `prv[s] == 0` and follows `nxt` until `0`.
+
+### The Dilworth Template
+
+<CodeFromFile path="templates/graphs/dilworth.cpp" mark="36-40,67-71,75,86-105" />
+
+- **Lines 36–40:** Warshall with bitset rows: if `i` reaches `k`, `i` reaches everything `k` reaches. `less[u][v]` is the order "`u` reaches `v`, `u ≠ v`".
+- **Lines 67–71, 75:** the split graph of the closure, then the same Kuhn as above (`augment_chain`); `width = n − matched`, chains read like paths.
+- **Lines 86–105:** König's alternating search from the unmatched left copies, and the antichain: left copy in `Z`, right copy not in `Z`.
+
+`mirsky_levels(adj)` (the dual theorem) is explained in [Variants](#mirsky-fewest-antichains--longest-chain).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/path-cover-dilworth/minimumpathcover.cpp" mark="56-66" />
+
+- **Lines 56–61:** vertices are read directly into `adj` of size `n + 1`.
+- **Lines 62–66:** the template's cover, printed one path per line, then the count (the order the judge asks for: paths first).
+
+The [CTSC 2008 River](#practice-ladder) solution in the same folder uses `dilworth.cpp` for all three lines of its output; its third line (which vertices can be in a largest antichain) is a [variant](#which-elements-can-be-in-a-largest-antichain).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input. Mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. First come, first served (no augmenting path).**
+
+```cpp
+for (int v : adj[u])
+    if (prv[v] == 0) { nxt[u] = v; prv[v] = u; break; }   // WRONG: never re-routes
+```
+
+Test: the worked example `6 5` / `1 2` / `2 5` / `2 3` / `4 5` / `5 6`. Expected 2 paths; this gives 3 (4 finds 5 taken). Fix: the recursive `augment` (kit edge case 6).
+
+**2. Forgetting the visited stamp.**
+
+```cpp
+if (prv[v] == 0 || augment(prv[v], ...)) { ... }   // WRONG: no seen[v] check before it
+```
+
+Test: `4 4` / `1 3` / `1 4` / `2 3` / `2 4`. Search 1 takes `1 → 3`; search 2 finds 3 taken and calls `augment(1)`, which tries 3 again and calls `augment(1)` again, forever (a stack overflow).
+Expected 2 paths (the template prints `1 4`, `2 3`, `2`). Fix: one stamp per search, `seen[v] = stamp` before recursing (it also keeps each search linear).
+
+**3. Vertex-disjoint paths when paths may share vertices.** The X shape `1 → 3`, `2 → 3`, `3 → 4`, `3 → 5` needs 3 vertex-disjoint paths but only 2 when vertices may be shared
+(`1 → 3 → 4` and `2 → 3 → 5`). Test: if the statement lets two robots pass the same crossing, the answer is 2. Fix: match on the transitive closure (`dilworth.cpp`).
+
+**4. Checking edges when the question is an antichain.** "No two chosen junctions reach each other" is about reachability, not edges: on `1 → 2 → 3` plus an isolated 4,
+the set `{1, 3, 4}` has no edge inside but `1` reaches `3`. Expected 2, not 3 (River kit edge case 7). Matching on the edges instead of the closure is the same mistake: on the X shape it reports
+width 3 instead of 2 (edge case 6), and on a chain its third line marks no junction as possible (edge case 3). Fix: compute the closure first and match on it.
+
+**5. Printing in the wrong order or forgetting length-0 paths.** P2764 wants the paths first and the count last, and an isolated vertex is a path of its own. Test: `3 1` / `1 2`: expected `1 2`, `3`, `2`.
+
+**6. Reading the antichain from the wrong side.** The largest antichain is "left copy in `Z`, right copy not in `Z`"; "right in, left out" gives vertices of the cover. Test: the X shape must give `{4, 5}` (or another 2-element antichain), never `{3}`.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to covers and antichains.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Minimum Path Cover (motivating) | every choice of successors, `n ≤ 8` | 10 |
+| [CTSC 2008] River ([ladder](#practice-ladder)) | every subset of junctions, `n ≤ 10` | 9 |
+
+Both have a checker, because many covers and many antichains are correct. The path-cover checker accepts any output whose path lines partition `1..n` along DAG edges and whose count
+is the minimum (the brute force's count, or on max tests its own BFS-based matching, written differently from the solution's DFS). The River checker accepts any antichain of size `K`
+and compares `K` and the (unique) third line with the brute force.
+
+<CodeFromFile path="solutions/graphs/path-cover-dilworth/minimumpathcover.gen.cpp" mark="8-17" />
+
+The marked lines are the edge list: the two smallest DAGs (one against the ids), the sample, out- and in-stars, the re-route example, isolated vertices, a parallel edge, the X shape,
+and a transitive tournament with the longest edges listed first. Small inputs have `n ≤ 8`, `m ≤ 12` with shuffled ids; max inputs have $n = 150$, $m = 6000$ in four shapes:
+random, a chain with chords (one path), complete bipartite layers (75 paths) and three dense layers.
+
+<CodeFromFile path="solutions/graphs/path-cover-dilworth/minimumpathcover.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh minimumpathcover 500` in `solutions/graphs/path-cover-dilworth` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/path-cover-dilworth --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: first come, first served (mistake 1) failed on edge case 6 of Minimum Path Cover; matching on the DAG edges instead of the
+closure (mistake 4) failed on edge case 3 of River (a chain: the third line was `00000` instead of `11111`), and also gives `K = 3` on edge case 6; the antichain read from the wrong side (mistake 6) and sorting equal first keys by descending second key
+in the 2D template failed their template tests.
+
+**When a test fails,** print `nxt[1..n]` and `prv[1..n]` next to the brute force's choice, and the augmenting path of the first search that differs (the stack of `augment` calls);
+for Dilworth also print the closure rows of the two vertices that the antichain wrongly contains.
+
+**Edge-case checklist for covers and antichains:**
+
+- one vertex, no edges; isolated vertices (each is a path / belongs to every largest antichain);
+- an order against the ids (`2 → 1`), so no solution may assume `u < v`;
+- stars out and in (many paths), a chain with all chords (one path);
+- a vertex whose first successor must be re-routed (the worked example);
+- parallel edges;
+- the X shape (vertex-disjoint 3, chains 2) and `1 → 2 → 3` + isolated 4 (comparable without an edge).
+
+The generators cover every item.
+
+## Going Deeper
+
+Everything above is the core: vertex-disjoint covers by matching, chains of the closure, and Dilworth through König, with proofs and tests. This layer is the reference:
+the dual theorem (Mirsky) and Erdős–Szekeres, the two-dimensional case in `O(n log n)`, which elements can be in a largest antichain, weighted and edge covers, cycle covers,
+and faster matching. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Mirsky: Fewest Antichains = Longest Chain
+
+The dual of Dilworth (Mirsky, 1971): the fewest antichains that partition a partial order equals the number of elements of a longest chain. *Proof:* a chain meets every antichain at most once, so any
+partition needs at least as many antichains as the longest chain has elements. Conversely let `level[v]` be the number of vertices on a longest chain ending at `v`. If `u < v`, then
+`level[v] ≥ level[u] + 1`, so the vertices of one level are pairwise incomparable; there are exactly `h` levels (`h` = longest chain). No matching is needed: `level` is a longest-path DP in topological order,
+`O(n + m)` time and memory, on the DAG itself (no closure: a longest chain can always be taken along edges). `mirsky_levels(adj)` in `dilworth.cpp` does this with Kahn.
+On the Dilworth worked example the levels are `1 2 1 1 3 4 4`: four antichains `{1, 3, 4}`, `{2}`, `{5}`, `{6, 7}`, and the longest chain `1 < 2 < 5 < 6` has 4 elements.
+
+**Pitfall:** Mirsky's levels are not a maximum antichain. On the same example the largest level has 3 elements by luck; on `1 → 2`, `1 → 3` with an isolated 4, level 1 is `{1, 4}` but the width is 3 (`{2, 3, 4}`).
+
+### Erdős–Szekeres
+
+Every sequence of more than `rs` distinct numbers has an increasing subsequence of length `r + 1` or a decreasing subsequence of length `s + 1` (Erdős and Szekeres, 1935).
+*Proof by Mirsky:* order positions by "`i < j` and `a_i < a_j`"; chains are increasing subsequences and antichains are decreasing ones (for distinct values, two incomparable positions `i < j`
+have `a_i > a_j`). If no chain has `r + 1` elements, the positions split into at most `r` antichains, and one of them has at least `⌈n / r⌉ ≥ s + 1` elements. The bound is tight:
+`r` blocks of `s` decreasing numbers, the blocks increasing (`2 1 4 3` for `r = s = 2`), have length exactly `rs` and neither subsequence.
+Consequence used in constructions: every permutation of `n` has `LIS · LDS ≥ n`, so `LIS + LDS ≥ 2√n`, reached by √n blocks (Codeforces 1017C).
+
+### Two Dimensions: Chains Of Points By LIS
+
+Points `(a, b)` with "`p` before `q` when `a_p ≤ a_q` and `b_p ≤ b_q`" form a partial order where a matching is not needed. Sort by `a`, ties by `b` **ascending**. Two points can share a chain exactly when,
+in this order, the later one has a `b` that is not smaller. So an antichain is a strictly decreasing subsequence of `b`, and by Dilworth the fewest chains equals the longest strictly decreasing
+subsequence of `b`: an LIS in `O(n log n)` time and `O(n)` memory ([Longest Increasing Subsequence](../../dp/longest-increasing-subsequence/), whose patience piles are exactly this greedy for one key).
+`chain-cover-2d.cpp` also returns the chains: each point goes on the chain whose last `b` is the largest one `≤` its own `b`, or opens a new chain. Points are a 0-based `vector`, like the LIS page.
+
+<CodeFromFile path="templates/graphs/chain-cover-2d.cpp" mark="33,38-49" />
+
+Example (Wooden Sticks, length and weight): `(4, 9) (5, 2) (2, 1) (3, 5) (1, 4)` sorted is `(1, 4) (2, 1) (3, 5) (4, 9) (5, 2)`; the `b` sequence `4 1 5 9 2` has a longest strictly decreasing
+subsequence of length 2, and two chains suffice: `(1, 4) (3, 5) (4, 9)` and `(2, 1) (5, 2)`.
+
+**Pitfall:** ties sorted by `b` descending make two points with equal `a` look incomparable: `(1, 1), (1, 2)` would need 2 chains instead of 1 (the injected bug of the 2D test).
+**Pitfall:** strict orders (`a_p < a_q` and `b_p < b_q`) flip the tie rule: sort ties by `b` descending and count the longest non-increasing subsequence.
+**Pitfall:** three or more dimensions have no such shortcut; build the order and use `dilworth.cpp` (or CDQ divide and conquer for counting questions).
+
+### Which Elements Can Be In A Largest Antichain
+
+The third line of [CTSC 2008] River asks, for every `v`, whether some largest antichain contains `v`. Remove `v` and every element comparable with `v`; the rest has width `w′`. Then `v` is possible
+exactly when `1 + w′ = w` (an antichain through `v` consists of `v` plus an antichain of incomparable elements, and conversely). That is `n` more Dilworth computations, `O(n · n · (n + C))` in total;
+at `n = 100` about $5 \cdot 10^7$ steps. On the River sample the width is 2 and junction 2 (reached from every other junction) is the only impossible one: `1011`.
+
+**Pitfall:** "in the antichain the template printed" is not the same as "in some largest antichain": on the sample the template prints `{1, 4}`, but 3 is possible too.
+
+### Weighted Chains On A Grid
+
+[TJOI 2015] *Combinatorics* (Luogu P3974): an `n × m` grid, cell `(i, j)` holds `a[i][j]` treasures, a walk goes right or down from the top-left corner and takes at most one treasure per cell it passes;
+how many walks collect everything? With multiplicities, Dilworth says: the fewest chains equals the heaviest antichain (an element of weight `w` counts `w` times). Two cells are incomparable exactly when one is
+strictly lower-left of the other, so an antichain runs from the bottom-left to the top-right, and the heaviest one is a DP: `f[i][j] = max(f[i − 1][j + 1] + a[i][j], f[i − 1][j], f[i][j + 1])` with rows top to bottom
+and columns right to left. `O(nm)` time; one row of `long long` is enough memory.
+
+**Pitfall:** a matching on `nm · max a` copies is far too large; the structure of the grid is the whole point.
+
+### Covering Edges Instead Of Vertices
+
+If the paths must be **edge-disjoint** (every edge of the DAG on exactly one path), the fewest paths is $\sum_v \max(0, \mathrm{out}(v) - \mathrm{in}(v))$.
+*Lower bound:* a path that passes through `v` uses one edge in and one edge out, so at least $\mathrm{out}(v) - \mathrm{in}(v)$ paths start at `v`. *Achieved:* while edges remain, some vertex has more unused
+edges out than in (the first vertex in topological order that still has an unused edge has none in); walk from it along unused edges until stuck. The walk lowers the sum by exactly 1, since inner vertices lose one
+edge in and one out and the last vertex has no unused edge out.
+
+If paths may **share** edges, fewer can suffice and the sum is only an upper bound: for the edges `1→3, 2→3, 3→4, 4→5, 4→6` it gives 3, but the two paths `1→3→4→5` and `2→3→4→6`
+cover every edge (both use `3→4`). The exact answer is a minimum flow with lower bound 1 on every edge ([Flow With Lower Bounds](../flow-lower-bounds/)); by Dilworth on the edges it equals the largest
+set of edges no two of which lie on one path.
+
+### Cycle Covers And General Graphs
+
+In a directed graph with cycles, a cover by vertex-disjoint **cycles** (every vertex on exactly one cycle, a self-loop allowed) exists exactly when the split graph has a perfect matching: each vertex
+is left once and entered once, and without the DAG condition the `nxt` pointers close into cycles. A cover by vertex-disjoint **paths** in a general graph is NP-hard (one path is a Hamiltonian path).
+If the paths may share vertices, compress the SCCs first ([Topological Sort And SCC](../scc-toposort/)): inside a component one walk can visit everything, and the condensation is a DAG
+(the components become weighted elements; a chain may pass a component on the way).
+
+### Hopcroft–Karp And Larger Orders
+
+Hopcroft–Karp finds a maximum matching in `O(E √V)` by augmenting along many shortest augmenting paths per phase ([Matching](../matching/) has the algorithm and the template `hopcroft-karp.cpp`, which numbers
+both parts from 0; create it with `n + 1` vertices per side and keep the ids `1..n`, part 0 unused). On the closure of `n = 2000` elements this is about $9 \cdot 10^7$ steps instead of Kuhn's $4 \cdot 10^9$ ([numbers](#how-far-it-scales)).
+Dinic on the unit network (source → out-copies → in-copies → sink) has the same bound.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| every vertex on exactly one path, DAG | Kuhn on the split graph ([path-cover-dag.cpp](#the-path-cover-template)) | `O(n(n + m))` |
+| paths may share vertices; fewest chains; largest antichain | closure + Kuhn + König ([dilworth.cpp](#the-dilworth-template)) | `O(n³/64 + n(n + C))` |
+| fewest antichains / "rounds" / levels | Mirsky: longest path DP | `O(n + m)` |
+| points ordered by two keys | sort + LIS greedy ([chain-cover-2d.cpp](#two-dimensions-chains-of-points-by-lis)) | `O(n log n)` |
+| which elements lie in some largest antichain | width after removing comparable elements | `n` Dilworth runs |
+| weights / multiplicities with structure (grid) | heaviest antichain DP | `O(nm)` |
+| every edge covered, edge-disjoint paths | `Σ max(0, out − in)` | `O(n + m)` |
+| every edge covered, paths may share edges | minimum flow with lower bound 1 per edge | one max flow |
+| cycles allowed, every vertex once | perfect matching (cycle cover) | as Kuhn |
+| `n` or `C` too large for Kuhn | Hopcroft–Karp / bitset matching | `O(C √n)` |
+
+The reject rules (general graphs with simple paths, undirected graphs, one-key sequences) stay in [Do not use when](#at-a-glance).
+
+## Special Cases And Optimisations
+
+- **Duplicates and isolated vertices.** Parallel edges are harmless (an in-copy is tried once per search). Isolated vertices are paths of length 0 and belong to every largest antichain.
+- **Equal elements.** In a preorder (two elements may each reach the other, e.g. equal points) chains may contain both; compress equal elements first (SCCs) or break ties by index, as the 2D test does.
+- **Matching on bitsets.** For a closure too large for lists ($n = 10^4$: about 200 MB of pairs), keep `less[u]` as bitset rows and a bitset `free` of untried in-copies; `augment(u)` jumps through `(less[u] & free)._Find_first()` (GCC). Each search is then about $n^2 / 64$ word operations.
+- **Greedy first match.** Seeding the matching greedily (each `u` takes a free successor before the searches) is correct and often halves the work; the searches then only augment.
+- **Recursion.** The depth is at most `n`; for `n` in the tens of thousands write `augment` with an explicit stack or raise the stack limit.
+- **Reconstruction for walks.** When paths may share vertices, the printed chain `2 < 7` stands for a walk `2 → 5 → 7`; recover it with any path search in the DAG between consecutive chain elements.
+
+## Connections And History
+
+- **Matching and flow.** The split graph is the classic reduction from covers to bipartite matching (CLRS 3rd ed., Problem 26-2, *Minimum path cover*); König's theorem is max-flow min-cut on the unit network,
+  derived on [Min-Cut Modeling](../min-cut-modeling/); [Matching](../matching/) has Hopcroft–Karp and the general matching theory; edge covers with lower bounds are on [Flow With Lower Bounds](../flow-lower-bounds/).
+- **DAGs.** Everything assumes the order of [Topological Sort And SCC](../scc-toposort/): the closure is reachability, Mirsky's levels are a DAG DP, and cyclic inputs are compressed first.
+- **Sequences.** The one-dimensional case (fewest monotone subsequences = an LIS) lives on [Longest Increasing Subsequence](../../dp/longest-increasing-subsequence/) as patience piles; this page explains
+  why it is Mirsky and Dilworth, and extends it to two keys.
+- **Modeling.** "One worker can do job `j` after job `i`" (taxis, flights, machine setups) is the edge `i → j` of a DAG whose minimum path cover is the number of workers ([Graph Modeling](../graph-modeling/)).
+- **History.** R. P. Dilworth, *A decomposition theorem for partially ordered sets* (Annals of Mathematics, 1950); D. R. Fulkerson, *Note on Dilworth's decomposition theorem for partially ordered sets*
+  (Proceedings of the AMS, 1956), the proof through bipartite matching used here; L. Mirsky, *A dual of Dilworth's decomposition theorem* (American Mathematical Monthly, 1971); P. Erdős and G. Szekeres,
+  *A combinatorial problem in geometry* (Compositio Mathematica, 1935); D. Kőnig, *Gráfok és mátrixok* (Matematikai és Fizikai Lapok, 1931); H. W. Kuhn, *The Hungarian method for the assignment problem* (Naval Research Logistics Quarterly, 1955), whose augmenting search gives "Kuhn's algorithm";
+  C. Berge, *Two theorems in graph theory* (PNAS, 1957), the augmenting-path lemma; J. Hopcroft and R. Karp, *An $n^{5/2}$ algorithm for maximum matchings in bipartite graphs* (SIAM J. Computing, 1973).
+
+## Check Yourself
+
+1. A DAG has 10 vertices and a maximum matching of its split graph has 7 edges. How many paths does a minimum vertex-disjoint cover have, and how many vertices start a path?
+
+<Hint title="Answer">
+`10 − 7 = 3` paths, and 3 vertices start a path (those with `prv = 0`): every path has exactly one first vertex ([proof](#path-edges-and-matchings-are-the-same-thing)).
+</Hint>
+
+2. **Find the bug.** After the matching, the paths are printed by `for (int s = 1; s <= n; ++s) if (nxt[s] == 0) { for (int v = s; v != 0; v = nxt[v]) print(v); }`. What does it print on `1 → 2`, `2 → 3`?
+
+<Hint title="Answer">
+Only `3`: `nxt[s] == 0` finds where paths **end**, and following `nxt` from an end goes nowhere. Paths start where `prv[s] == 0` ([The Path Cover Template](#the-path-cover-template), lines 49–54).
+</Hint>
+
+3. **Is the condition still valid?** The statement now allows a worker to pass a junction that another worker already serves. Is `n −` (matching on the DAG edges) still the answer?
+
+<Hint title="Answer">
+No: that counts vertex-disjoint paths and can be too large (the X shape: 3 instead of 2). Match on the transitive closure ([Shared Vertices](#shared-vertices-chains-of-the-closure)).
+</Hint>
+
+4. In the Dilworth example, the matching has 4 edges and `C = {1, 5′, 6′, 7′}`. Why is vertex 5 not in the antichain, although its left copy is not in `C`?
+
+<Hint title="Answer">
+Its right copy `5′` is in `C`. The antichain takes the vertices with **neither** copy in `C`; 5 has one copy in it ([Step 6](#step-6-königs-search-marks-z)).
+</Hint>
+
+5. (Going Deeper) A sequence of 10 distinct numbers has no increasing subsequence of length 4. What can you say about its decreasing subsequences?
+
+<Hint title="Answer">
+With `r = 3`, `10 > 3 · 3`, so there is a decreasing subsequence of length 4 ([Erdős–Szekeres](#erdősszekeres)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Jobs with start times and travel times between places; the fewest taxis to serve every job.
+   - (b) Envelopes `(w, h)`; the fewest stacks where each envelope fits inside the next (both sides not smaller).
+   - (c) A road network with cycles; the fewest walks covering every road.
+   - (d) Water channels without cycles; the most junctions such that no water flows from one to another.
+   - (e) An array; the fewest strictly increasing subsequences that cover it.
+   - (f) A directed graph with cycles; one path through every vertex exactly once.
+
+<Hint title="Answer">
+(a) minimum path cover: edge `i → j` when one taxi can do `j` after `i` (this page). (b) 2D chain cover by LIS ([Two Dimensions](#two-dimensions-chains-of-points-by-lis)). (c) not this page: an edge cover / Eulerian argument with flows ([Flow With Lower Bounds](../flow-lower-bounds/)).
+(d) largest antichain by Dilworth (River). (e) not a matching: the longest non-increasing subsequence ([Longest Increasing Subsequence](../../dp/longest-increasing-subsequence/)). (f) not this page: Hamiltonian path, NP-hard in general ([bitmask DP](../../dp/bitmask-dp/) for small `n`).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P2764 Minimum Path Cover', url: 'https://www.luogu.com.cn/problem/P2764', note: 'the motivating problem, solved in full above' },
+		{ judge: 'UVa', name: '1184 - Air Raid', url: 'https://www.luogu.com.cn/problem/UVA1184', note: 'count only, several test cases (The Path Cover Template); reset adj between tests' },
+		{ judge: 'Luogu', name: 'P1020 Missile Interception (NOIP 1999)', url: 'https://www.luogu.com.cn/problem/P1020', note: 'second line: fewest non-increasing groups = longest strictly increasing subsequence (Mirsky / Dilworth on a sequence)' },
+		{ judge: 'HDU', name: '1051 - Wooden Sticks', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=1051', note: 'fewest setups = fewest chains of (length, weight) (Two Dimensions)' },
+		{ judge: 'VNOJ', name: 'MSTICK - Wooden Sticks', url: 'https://oj.vnoi.info/problem/mstick', note: 'T ≤ 100 tests, N ≤ 5000 sticks (l, w): no setup when l ≤ l′ and w ≤ w′, so fewest setups = fewest chains (Two Dimensions)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4298 [CTSC2008] River', url: 'https://www.luogu.com.cn/problem/P4298', note: 'largest antichain, one antichain, and which junctions can be in one (Dilworth Template, Which Elements); kit in this folder' },
+		{ judge: 'POJ', name: '2594 - Treasure Exploration', url: 'http://poj.org/problem?id=2594', note: 'a DAG, N ≤ 500 points, M ≤ 5000 one-way roads, several tests; robots may pass the same point: closure, then path cover (Shared Vertices)' },
+		{ judge: 'Luogu', name: 'P2765 Magic Balls', url: 'https://www.luogu.com.cn/problem/P2765', note: 'balls 1..k, edge i → j when i < j and i + j is a square; grow k while the minimum path cover is at most n' },
+		{ judge: 'Codeforces', name: '1017C - The Phone Number', url: 'https://codeforces.com/problemset/problem/1017/C', rating: 1600, note: 'n ≤ 10^5: print a permutation that minimises LIS + LDS; about √n decreasing blocks (Erdős–Szekeres)' },
+		{ judge: 'AtCoder', name: 'ABC237 Ex - Hakata', url: 'https://atcoder.jp/contests/abc237/tasks/abc237_h', note: 'distinct palindromic substrings ordered by "is a substring of": largest antichain (Dilworth Template)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P3974 [TJOI2015] Combinatorics', url: 'https://www.luogu.com.cn/problem/P3974', note: 'weighted chains on a grid: the heaviest antichain DP (Weighted Chains On A Grid)' },
+		{ judge: 'Codeforces', name: '353E - Antichain', url: 'https://codeforces.com/problemset/problem/353/E', rating: 2200, note: 'n ≤ 10^6 vertices on a cycle, each edge oriented by a 0/1 string (the graph is acyclic): largest antichain by structure, not by matching' },
+		{ judge: 'Codeforces', name: '590E - Birthday', url: 'https://codeforces.com/problemset/problem/590/E', rating: 3200, note: 'n ≤ 750 distinct greetings over {a, b}, total length ≤ 10^7: keep the most so that none is a substring of another; order by "is a substring of" (Aho–Corasick for the order), then Dilworth with a printed antichain' },
+	]}
+/>
+
+For *Magic Balls*:
+
+<Hint n={1}>
+Add balls one at a time. Ball `k` gets an edge from every smaller `i` with `i + k` a perfect square. A pole is a path, so `n` poles hold balls `1..k` exactly when the minimum path cover is at most `n`.
+</Hint>
+
+<Hint n={2}>
+The matching only grows: after adding ball `k`, try `augment` once from each out-copy that is still unmatched (at most one new edge can appear). Re-running `min_path_cover` for every `k` is also fast enough: for `n = 55` the answer is 1567.
+</Hint>
+
+For *Hakata*:
+
+<Hint n={1}>
+A string has at most `|S|` distinct palindromic substrings (at most one new one per position), so there are at most 200 elements.
+</Hint>
+
+<Hint n={2}>
+Build "`p` is a substring of `q`" for every pair (it is already transitive), then the width is `count −` maximum matching.
+</Hint>
+
+For *Combinatorics*:
+
+<Hint n={1}>
+Cells `(i, j)` and `(i′, j′)` with `i < i′` lie on one right/down walk exactly when `j ≤ j′`. An antichain therefore goes from the bottom-left to the top-right.
+</Hint>
+
+<Hint n={2}>
+Dilworth with weights: the answer is the heaviest such antichain, `f[i][j] = max(f[i − 1][j + 1] + a[i][j], f[i − 1][j], f[i][j + 1])`.
+</Hint>
+
+For *The Phone Number*:
+
+<Hint n={1}>
+By Erdős–Szekeres, `LIS · LDS ≥ n` for every permutation, so `LIS + LDS ≥ 2√n`.
+</Hint>
+
+<Hint n={2}>
+Write blocks of size `b ≈ √n`, each block increasing, the blocks in decreasing order of values: LIS = `b`, LDS = the number of blocks.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Minimum Path Cover And Dilworth: contest checklist">
+
+**Key takeaways:**
+
+- Vertex-disjoint path cover of a DAG = `n −` maximum matching of the split graph (`u – v′` per edge).
+- Paths may share vertices ⇒ match on the transitive closure: fewest chains.
+- Dilworth: fewest chains = largest antichain; König's cover gives the antichain (left copy in `Z`, right copy not).
+- Mirsky: fewest antichains = longest chain (a DAG DP); two keys ⇒ an LIS.
+
+**Recognition cues:** "fewest paths / workers / taxis in a DAG", "print the cover", "no element reaches / contains another", "fewest non-increasing groups", "nested pairs".
+
+**Core to know by heart:**
+
+```cpp
+bool augment(int u, int stamp) {                  // vertices 1..n, 0 = none
+    for (int v : adj[u]) {
+        if (seen[v] == stamp) continue;
+        seen[v] = stamp;
+        if (prv[v] == 0 || augment(prv[v], stamp)) { nxt[u] = v; prv[v] = u; return true; }
+    }
+    return false;
+}
+for (int u = 1; u <= n; ++u) matched += augment(u, u);   // paths = n - matched
+```
+
+**Before submitting:**
+
+- augmenting, not first-fit ([mistake 1](#common-mistakes)); one stamp per search ([mistake 2](#common-mistakes));
+- disjoint paths or shared vertices? closure for chains and antichains ([mistakes 3–4](#common-mistakes));
+- output order and length-0 paths ([mistake 5](#common-mistakes)); antichain = left in `Z`, right not ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 500$ with the closure → Kuhn; $n \approx 2000$ → Hopcroft–Karp; points with two keys, $n \le 2 \cdot 10^5$ → `O(n log n)` LIS.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating sample by hand: why vertex 1 and vertex 11 force three paths.
+2. (10 min) "Each chosen edge glues two paths": paths = `n −` edges; the split graph and the matching.
+3. (10 min) The longest-path greedy counterexample, then Kuhn on the worked example with the player (the re-route at search 4).
+4. (10 min) Shared vertices: the X shape, the closure, chains.
+5. (10 min) Dilworth's easy half on the board; König's Z on the 7-vertex example and the antichain `{2, 3, 4}`.
+
+**Homework:** Minimum Path Cover, Air Raid, Missile Interception.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Berge's lemma (symmetric difference) and why Kuhn's stamp is enough.
+7. (10 min) The hard half of Dilworth through König, written out.
+8. (10 min) Mirsky and Erdős–Szekeres; the `2 1 4 3` tight example.
+9. (10 min) Two keys: Wooden Sticks with the LIS greedy, and the tie-order pitfall.
+
+**Homework:** River, Treasure Exploration, Wooden Sticks, Magic Balls; strong students try Hakata and Combinatorics.
+
+**Board example:** the 6-vertex DAG next to its split graph, with the matched pairs `1–2′`, `2–3′`, `4–5′`, `5–6′` and the unmatched `1′`, `4′` (path starts) and `3`, `6` (path ends).
+
+**Questions to ask:** "What does one chosen edge do to the number of paths?" "Why can 4 not simply be left alone?" "When is a set without edges still not an antichain?"
+
+**Typical mistakes:** Common Mistakes 1, 3 and 4 (3, counting vertex-disjoint paths when vertices may be shared, is the most frequent wrong model), and the tie order of the 2D variant.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen et al., *Introduction to Algorithms* (CLRS), 3rd ed. (2009), §26.3 *Maximum bipartite matching* and Problem 26-2 *Minimum path cover*.
+- [CP-Algorithms: Kuhn's Algorithm for Maximum Bipartite Matching](https://cp-algorithms.com/graph/kuhn_maximum_bipartite_matching.html) (the stamp, the "failed vertex stays failed" lemma, Berge's lemma).
+- [Wikipedia: Dilworth's theorem](https://en.wikipedia.org/wiki/Dilworth%27s_theorem) (proof via König, Mirsky's dual, the Erdős–Szekeres corollary) and [Mirsky's theorem](https://en.wikipedia.org/wiki/Mirsky%27s_theorem).
+- [VNOI Wiki: Cặp ghép cực đại trên đồ thị hai phía](https://wiki.vnoi.info/algo/graph-theory/max-matching) (augmenting paths, Kuhn, VNOJ exercises).
+- D. R. Fulkerson, *Note on Dilworth's decomposition theorem for partially ordered sets*, Proceedings of the AMS 7 (1956).
+- Problem statements: [Luogu P2764](https://www.luogu.com.cn/problem/P2764), [Luogu P4298](https://www.luogu.com.cn/problem/P4298).
+
+**Repo anchors:**
+
+- Templates: [path-cover-dag.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/path-cover-dag.cpp), [dilworth.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dilworth.cpp), [chain-cover-2d.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/chain-cover-2d.cpp) (each with a `.test.cpp`)
+- Notes: [Minimum Path Cover](../../../practice/ladders/graphs/path-cover-dilworth/minimumpathcover/), [River](../../../practice/ladders/graphs/path-cover-dilworth/river/), [Minimum Path Cover And Dilworth ladder](../../../practice/ladders/graphs/path-cover-dilworth/)
+- [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Matching](../matching/) (Hopcroft–Karp, König from the matching side), then [Min-Cut Modeling](../min-cut-modeling/) (König and closures through cuts).

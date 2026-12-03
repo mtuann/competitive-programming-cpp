@@ -1,451 +1,691 @@
 ---
 title: "Linear Recurrence / Matrix Exponentiation"
-description: "This lane is for the moment when an ordinary DP recurrence is correct but the index n is too large to iterate one step at a time."
+description: "Matrix exponentiation for linear recurrences: pack the last k values into a state vector, write one step as a companion matrix, and jump to n up to 1e18 with binary exponentiation in O(k³ log n) time and O(k²) memory; constant terms, prefix sums, walk counting and when to use something lighter."
 level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 75
 prerequisites:
   - topics/dp/foundations
   - topics/math/modular-arithmetic
 related:
   - topics/math/number-theory-basics
+  - topics/math/berlekamp-massey-kitamasa
+  - topics/math/gaussian-elimination
   - topics/dp/cht-li-chao
+templates:
+  - templates/math/matrix-exponentiation.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType math). Nothing removed: state vector S(n) = (f(n), ..., f(n-k+1)) and its order, companion matrix (coefficients in the first row, 1s on the subdiagonal), S(n+p) = T^p S(n) with the induction, O(nk) brute force (fine up to about 2e6, hopeless at 1e18), binary exponentiation on matrices, O(k^3 log n) and when it is good (k = 2, 6, 20, 50) or poor, the variant chooser (ordinary DP for Dice Combinations, matrix power for Throwing Dice, Fibonacci fast doubling, large or sparse matrices, Berlekamp-Massey / Kitamasa), the three worked examples (Fibonacci, Throwing Dice, walks with an adjacency matrix), the pseudocode, every implementation note (state order in comments, reduce every cell, __int128, dense is fine for small k, starter generic but not too generic, base vector at the first index where all coordinates are known), contest signals and anti-cues, repo anchors (Throwing Dice, template, hot sheet, Modular Arithmetic, Graph Paths I, Gaussian elimination for unknown coefficients, CHT compare point) and references. Correctness: the old page wrote S(n) = T^(n-1) S(1) and the old solution used the exponent n - 5 with a hand-built base; both right, now derived once as T^(n-k+1) S(k-1); the template's '0' skips in multiply_vec were removed (no gain), and the new nth_term builds the companion matrix (tested against the DP on 2000 random recurrences, and against fast doubling at n = 1e18). Template Assumes states the convention: 0-based rows and columns, newest-first state, init[i] = f(i) indexed by value, MOD < 2^62. Added: route line, objectives, start check, key terms, motivating problem CSES Throwing Dice (statement and limits read on CSES), overview figure (the 6 x 6 companion matrix times S(5)), 6 step figures and a band table of mat_pow on Fibonacci from viz/linear-recurrence (dp-table engine, numbers asserted in matpow.test.ts), interactive visualizer (2 x 2 recurrences), proofs (one step = one product, the loop invariant result·base^e = T^e0, correctness of the companion matrix), counterexample (a non-linear recurrence), 5 common mistakes with tests, How Far It Scales with operation counts and measured times (k = 6, 50, 100, 200 on one laptop at -O2: 0.001 s, 0.08 s, 0.43 s, 3.5 s), variants (constant term, prefix sums, polynomial terms, walk counting and min-plus, fast doubling, many queries, periodic transitions), history. Figure plan: overview yes, step figures 6, visualizer yes. Kits: throwingdice (8 edge cases, O(n) DP brute; injected exponent n - k caught by edge 1, reversed state caught by edge 1); templates/math/matrix-exponentiation.test.cpp (injected transposed shift caught by the Fibonacci asserts). VNOJ: LATGACH4 (from the VNOI Wiki matrix-multiplication article; statement checked 2026-12-02). Open questions: the planned Matrix Multiplication page (later wave) should take over Strassen, cache order and min-plus details; measured times depend on the machine."
 ---
 
-This lane is for the moment when an ordinary DP recurrence is correct but the index `n` is too large to iterate one step at a time.
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import MatPowViz from '~/components/viz/linear-recurrence/MatPowViz.svelte';
+import { messages } from '~/components/viz/linear-recurrence/matpow';
+import { overview, exampleSteps, stepIndex, exampleBands, diceTerms, scaleNumbers, nonHomogeneous, walkCount } from '~/components/viz/linear-recurrence/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The key shift is:
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const bands = exampleBands();
+export const dice = diceTerms(8);
+export const sc = scaleNumbers();
+export const nh = nonHomogeneous(7);
+export const wc = walkCount(3);
 
-- stop thinking of "next value" as one scalar update
-- package the last `k` values into one state vector
-- express one step as multiplication by one fixed matrix
-- jump many steps by exponentiating that matrix
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (75 min):* the whole page.
 
-For contest work, this is the first exact route when the problem really says:
-
-```text
-the transition is linear, the state dimension is small, and n can be huge
-```
+Some DP recurrences are right but useless: $f(n)$ is a fixed linear combination of the previous $k$ values, and $n$ is $10^{18}$.
+The fix is to stop thinking of one value at a time. Pack the last $k$ values into a **state vector**; one step of the recurrence is then
+multiplication by one fixed $k \times k$ matrix $T$, and $n$ steps are $T^n$, computed with $O(\log n)$ matrix products by repeated squaring.
 
 ## At A Glance
 
-- **Use when:** one state is a fixed linear combination of a constant number of previous states, or one small linear state transition repeats many times
-- **Core worldview:** one step is one matrix `T`; many steps are `T^p`
-- **Main tools:** state vector, companion matrix, binary exponentiation on matrices
-- **Typical complexity:** `O(k^3 log n)` for a `k x k` matrix
-- **Main trap:** building the right recurrence but ordering the state vector incorrectly
+- **Use when:** the same linear step is applied a huge number of times to a small state. Statement phrases: "$n \le 10^{18}$" together with a recurrence "$f(n) = c_1 f(n-1) + \dots + c_k f(n-k)$" of constant width; "count the ways / sequences / tilings of length $n$ modulo $10^9 + 7$" where a short DP over the last few positions exists; "after $T$ seconds / rounds, each count becomes a fixed linear combination of the counts before"; "number of walks (paths) with exactly $k$ edges", $k$ up to $10^9$ or more.
+- **Do not use when:**
+  - $n$ is small (up to a few million): plain DP in $O(nk)$ is simpler and faster ([DP Foundations](../../dp/foundations/));
+  - the step is not linear after algebra (products, max, division): no matrix applies directly ([counterexample](#counterexample-a-non-linear-step); sometimes logarithms or exponents make it linear, see [Check Yourself](#check-yourself));
+  - the state is large ($k$ in the hundreds or thousands) and only one term of a recurrence is needed: $k^3 \log n$ is too slow, use [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/) ($O(k^2 \log n)$ or faster);
+  - the task is only Fibonacci numbers: the lighter [fast doubling](#fibonacci-fast-doubling) formulas do the same in fewer operations;
+  - the coefficients are unknown and must be recovered from terms: [Gaussian Elimination](../gaussian-elimination/) or Berlekamp–Massey.
+- **Key idea:** with $S(i) = (f(i), f(i-1), \dots, f(i-k+1))$, one step is $S(i+1) = T\,S(i)$ for the **companion matrix** $T$ (coefficients in row 0, ones below the diagonal). So $S(n) = T^{\,n-k+1} S(k-1)$, and $T^e$ takes about $2 \log_2 e$ matrix products: square `base`, multiply it into `result` for each set bit of $e$.
+- **Complexity:** `O(k³ log n)` time, `O(k²)` memory (a few $k \times k$ matrices); brute force `O(n k)` time ([numbers](#how-far-it-scales)).
+- **Template:** [matrix-exponentiation.cpp](#the-template): `Matrix`, `operator*`, `mat_pow`, `multiply_vec`, `nth_term(c, init, n)`. 0-based rows and columns; state newest first; `init[i] = f(i)`; `c[j]` multiplies $f(i-1-j)$; modulo `MOD` (default $10^9+7$).
+- **Main trap:** a state vector in a different order than the rows of the matrix, and an exponent off by one ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. turn a constant-width linear recurrence into a state vector and a companion matrix;
+  2. prove that $T^p$ applies the recurrence $p$ times and that binary exponentiation computes $T^p$;
+  3. compute the exponent and the base vector without an off-by-one, and code and stress-test the motivating problem;
+  4. estimate time and memory for a given $k$ and $n$;
+  5. (Going Deeper) add constant terms, prefix sums and polynomial terms to the state, count walks with an adjacency matrix, and choose fast doubling or Kitamasa when they are lighter.
 
-Strong contest signals:
+## Before You Start
 
-- `n` is up to `10^18` or similarly too large for linear DP
-- the recurrence has constant width, like `f(n) = c1 f(n-1) + ... + ck f(n-k)`
-- the statement is really "apply the same linear transition many times"
-- a graph path count with exactly `k` edges can be written as repeated multiplication by one adjacency matrix
+- **A DP recurrence** ([DP Foundations](../../dp/foundations/)): you can write $f(n)$ from smaller values and its base cases, for example Dice Combinations.
+- **Binary exponentiation** ([Modular Arithmetic](../modular-arithmetic/#the-invariant-of-binary-exponentiation)): $a^e$ with $O(\log e)$ multiplications by squaring; this page does the same with matrices.
+- **Modular arithmetic** ([Modular Arithmetic](../modular-arithmetic/)): reduce after every product and sum; a product of two values below $10^9 + 7$ fits in `long long`.
+- **Matrix product:** $(AB)_{ij} = \sum_t A_{it} B_{tj}$, $k^3$ multiplications for $k \times k$ matrices; it is associative but **not** commutative.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the transition is not linear after algebraic cleanup
-- the state dimension is large enough that `k^3 log n` is already too expensive
-- the recurrence is special enough for a lighter route like Fibonacci fast doubling
-- the task is ordinary small-`n` DP and you are about to overbuild
-- **Practice ladder:** [Linear Recurrence / Matrix Exponentiation Ladder](../../../practice/ladders/math/linear-recurrence/)
+1. Write the DP for "number of ordered ways to write $n$ as a sum of 1s and 2s" with its base cases. What are the values for $n = 0..5$?
+2. How many multiplications does binary exponentiation do for $a^{13}$?
+3. Compute $\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}^2$.
 
-## Prerequisites
+<Hint title="Answers">
+1. $g(n) = g(n-1) + g(n-2)$, $g(0) = g(1) = 1$: $1, 1, 2, 3, 5, 8$ (Fibonacci shifted by one).
+2. $13 = 1101_2$: 3 squarings and 3 multiplications into the result (the template also does one last, unused squaring).
+3. $\begin{pmatrix} 2 & 1 \\ 1 & 1 \end{pmatrix}$.
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
+**Key terms**
 
-Helpful neighboring topics:
+- **linear recurrence** of order $k$: $f(i) = c_1 f(i-1) + \dots + c_k f(i-k)$ with constant coefficients $c_j$.
+- **state vector** $S(i)$: the $k$ values the next step needs, here newest first: $(f(i), f(i-1), \dots, f(i-k+1))$.
+- **transition matrix** $T$: the fixed matrix with $S(i+1) = T\,S(i)$; for a recurrence it is the **companion matrix**.
+- **matrix exponentiation:** computing $T^e$ with $O(\log e)$ products by repeated squaring (binary exponentiation on matrices).
+- **identity matrix** $I$: ones on the diagonal, zeros elsewhere; $I A = A I = A$, and $T^0 = I$.
+- **base vector:** the first state whose entries are all known from the base cases, here $S(k-1) = (f(k-1), \dots, f(0))$.
 
-- [DP Foundations](../../dp/foundations/) if the hard part is still identifying the right repeated state
-- [Number Theory Basics](../number-theory-basics/) if modulo arithmetic and overflow discipline still feel shaky
-- [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) as a compare point for "DP transition becomes another algebraic object"
+## Motivating Problem: Throwing Dice
 
-## Problem Model And Notation
+> Count the ordered sequences of dice throws (each throw $1..6$) whose sum is $n$, modulo $10^9 + 7$.
+> Limits: $1 \le n \le 10^{18}$. Time limit 1 second.
 
-Suppose the state we want is `f(n)`, and there exists a fixed recurrence:
+This is CSES [1096 - Throwing Dice](https://cses.fi/problemset/task/1096). **Input:** one integer $n$. **Output:** the count modulo $10^9 + 7$. Order matters: $1 + 4 + 1 + 4$ and $4 + 1 + 1 + 4$ are different.
 
-$$
-f(n) = c_1 f(n-1) + c_2 f(n-2) + \dots + c_k f(n-k)
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `8` | `125` |
 
-for all large enough `n`.
+By hand: let $f(s)$ be the answer for sum $s$. The last throw is $d \in \{1, \dots, 6\}$, so $f(s) = f(s-1) + \dots + f(s-6)$ with $f(0) = 1$ and $f$ of a negative number $= 0$.
+That gives $f(0..8) = $ {dice.join(', ')}, and $f(8) = {dice[8]}$. The recurrence is the easy part; $n = 10^{18}$ is the problem.
 
-Define the state vector:
+## From Brute Force To The Idea
 
-$$
-S(n) =
-\begin{pmatrix}
-f(n) \\
-f(n-1) \\
-\vdots \\
-f(n-k+1)
-\end{pmatrix}
-$$
+### Notation
 
-Then one step of the recurrence can be written as:
-
-$$
-S(n+1) = T \cdot S(n)
-$$
-
-for one fixed `k x k` matrix `T`.
-
-That immediately gives:
-
-$$
-S(n+p) = T^p \cdot S(n)
-$$
-
-So once the state is linear and fixed-width, the problem becomes:
-
-- build `T`
-- exponentiate `T`
-- multiply by one base state vector
-
-## From Brute Force To The Right Idea
+$k$ is the order of the recurrence (6 here), $c_1, \dots, c_k$ its coefficients, $S(i) = (f(i), f(i-1), \dots, f(i-k+1))^{\mathsf T}$ the state, $T$ the $k \times k$ transition matrix, $e$ the exponent passed to `mat_pow`.
 
 ### Brute Force
 
-If we compute the recurrence one index at a time, the running time is:
+Compute $f(0), f(1), \dots, f(n)$ in order: $O(n k)$ time, $O(k)$ memory with a rolling window. That is fine for $n$ up to a few million (Dice Combinations has $n \le 10^6$) and hopeless for $n = 10^{18}$: $6 \cdot 10^{18}$ additions.
+
+### The Idea
+
+The step from $S(i)$ to $S(i+1)$ never changes: compute one new value as a fixed combination, and shift the window down by one. Both parts are linear, so the step is one matrix:
 
 $$
-O(nk)
+S(i+1) = T\, S(i),
 $$
 
-That is fine for:
+$$
+T = \begin{pmatrix}
+c_1 & c_2 & \cdots & c_{k-1} & c_k \\
+1 & 0 & \cdots & 0 & 0 \\
+0 & 1 & \cdots & 0 & 0 \\
+\vdots & & \ddots & & \vdots \\
+0 & 0 & \cdots & 1 & 0
+\end{pmatrix}.
+$$
 
-- `n <= 2 * 10^6`
+Row 0 computes $f(i+1)$; row $r \ge 1$ copies entry $r - 1$ of the old state into entry $r$. Applying the step $p$ times is $T^p$, and **$T^p$ can be computed with about $2 \log_2 p$ products** by repeated squaring, exactly like $a^p$ for numbers. The base cases give $S(k-1)$, so
 
-but hopeless for:
+$$
+S(n) = T^{\,n-k+1}\, S(k-1) \quad (n \ge k - 1),
+$$
 
-- `n <= 10^18`
+and $f(n)$ is the top entry. For Throwing Dice: $S(n) = T^{\,n-5} S(5)$ with $S(5) = (16, 8, 4, 2, 1, 1)$.
 
-### Structural Observation
+<Matrix {...ov.matrix} />
+<Legend lang="en" items={ov.legend} />
 
-The recurrence does not change from one step to the next.
+What to notice: row 0 (amber) sums the whole old state: $16 + 8 + 4 + 2 + 1 + 1 = {ov.S6[0]} = f(6)$; the blue ones below the diagonal move $f(5), \dots, f(1)$ down one place, and $f(0)$ falls off. The whole recurrence is in this one matrix.
 
-That is the real opening.
+### How Far It Scales
 
-If one step always transforms:
+**Number of products.** `mat_pow` squares `base` once per bit of $e$ and multiplies it into `result` once per set bit. For Throwing Dice at $n = 10^{18}$, $e = n - 5$ has {sc.bits} bits, {sc.ones} of them set: {sc.products} matrix products. Each product of $k \times k$ matrices is $k^3$ multiply-add-mod steps. In the table, *steps* is products $\times k^3$, *matrix* the bytes of one `Matrix`, *time* one `mat_pow` at $e = 10^{18} - 5$ measured on one laptop with `-O2` (your judge may be 2–3 times slower).
+
+<table>
+	<thead>
+		<tr><th>k</th><th>steps</th><th>matrix</th><th>time</th><th>1 s?</th></tr>
+	</thead>
+	<tbody>
+		{sc.rows.map((r, i) => (
+			<tr><td>{r.k}</td><td>{r.opsText}</td><td>{r.matBytes.toLocaleString('en-US')} B</td><td>{['—', '0.001 s', '0.08 s', '0.43 s', '3.5 s'][i]}</td><td>{r.fits ? 'yes' : 'no'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+The brute force needs $6 \cdot 10^{18}$ steps for the same $n$. Rule of thumb: one dense power is fine up to $k \approx 100$ per second; above that, or with many test cases, see [Kitamasa](#kitamasa-and-berlekampmassey) and [many queries](#many-queries-with-the-same-matrix).
+
+**Memory.** A `Matrix` stores $k^2$ `long long` (8 bytes) plus one `vector` header (24 bytes) per row: {sc.rows[1].matBytes} bytes for $k = 6$, about {Math.round(sc.rows[4].matBytes / 1024)} KB for $k = 200$. `mat_pow` keeps about four matrices alive (`result`, `base`, the product being built, the argument copy), so even $k = 200$ needs about 1.3 MB of the usual 256 MB. There is no recursion. The brute force with a full array needs $8 n$ bytes, impossible at $10^{18}$; with a rolling window $O(k)$.
+
+## Worked Example, Step By Step
+
+Run the template's demo, `mat_pow(T, 9)` with $T = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}$ (Fibonacci, $c_1 = c_2 = 1$), then multiply by $S(1) = (F_1, F_0) = (1, 0)$ to get $S(10) = (F_{10}, F_9)$.
+The exponent is $9 = 1001_2$. Each band of two rows is one loop iteration: `e` and its last bit, `result` (R) after the `if`, and `base` (B) after the squaring. Every figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: The Start
+
+<DpTableFigure steps={steps} at={ix.init} messages={messages} lang="en" />
+
+What to notice: `result` starts as the identity $I = T^0$ and `base` as $T = T^1$. The invariant of the loop, $\mathit{result} \cdot \mathit{base}^{e} = T^{9}$, already holds.
+
+### Step 2: Bit 0 Is 1
+
+<DpTableFigure steps={steps} at={ix.firstMul} messages={messages} lang="en" />
+
+What to notice: $e = 9$ is odd, so `result` takes the current `base`: $\mathit{result} = T^1$. Bit 0 of 9 contributes $2^0 = 1$ to the exponent.
+
+### Step 3: Bit 1 Is 0
+
+<DpTableFigure steps={steps} at={ix.skip} messages={messages} lang="en" />
+
+What to notice: after one squaring `base` is $T^2$ and $e = 4$ is even: `result` stays $T^1$ (the grey cells). Squaring never stops: `base` runs through $T^1, T^2, T^4, T^8$ while `result` only collects the powers whose bit is set.
+
+### Step 4: Bit 3 Is 1
+
+<DpTableFigure steps={steps} at={ix.lastMul} messages={messages} lang="en" />
+
+What to notice: $e = 1$: `result` $= T^1 \cdot T^8 = T^9 = \begin{pmatrix} 55 & 34 \\ 34 & 21 \end{pmatrix}$, read from the band above (R) and from the current `base` $T^8 = \begin{pmatrix} 34 & 21 \\ 21 & 13 \end{pmatrix}$.
+
+### Step 5: The Unused Squaring
+
+<DpTableFigure steps={steps} at={ix.waste} messages={messages} lang="en" />
+
+What to notice: the loop still squares `base` to $T^{16} = \begin{pmatrix} 1597 & 987 \\ 987 & 610 \end{pmatrix}$ before $e$ becomes 0. The product is never used; it costs one of the {sc.products} products counted above and is harmless ([optimisation](#special-cases-and-optimisations)).
+
+### Step 6: The Answer
+
+<DpTableFigure steps={steps} at={ix.vec} messages={messages} lang="en" />
+
+What to notice: $S(10) = T^9 S(1) = (55 \cdot 1 + 34 \cdot 0,\ 34 \cdot 1 + 21 \cdot 0) = (55, 34)$, so $F_{10} = 55$. The first **column** of $T^9$ is the answer because $S(1) = (1, 0)$.
+
+The whole run as a calculation table (the power held by each matrix after the iteration):
+
+<table>
+	<thead>
+		<tr><th>e</th><th>bit</th><th>result</th><th>base after squaring</th></tr>
+	</thead>
+	<tbody>
+		{bands.map((b) => (
+			<tr><td>{b.e}</td><td>{b.bit}</td><td>T<sup>{b.rPow}</sup> = [{b.R[0].join(' ')}; {b.R[1].join(' ')}]</td><td>T<sup>{b.bPow}</sup> = [{b.B[0].join(' ')}; {b.B[1].join(' ')}]</td></tr>
+		))}
+	</tbody>
+</table>
+
+## Guided Exercise
+
+The visualizer opens on the worked example `1 1 0 1 10` (that is $c_1, c_2, f(0), f(1), n$). Each step highlights the template line that runs.
+
+1. Before each step, say whether `result` changes, and which power of $T$ it holds afterwards.
+2. Enter `1 1 0 1 17`. How many products does `mat_pow` do, and how many of them change `result`?
+3. Enter `1 2 0 1 6` ($f(i) = f(i-1) + 2 f(i-2)$, the Jacobsthal numbers $0, 1, 1, 3, 5, 11, 21$). Predict the answer.
+4. Enter `2 0 1 1 11`. What sequence is this, and why is the second column of `result` irrelevant?
+
+<MatPowViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$e = 9$: `result` becomes $T^1$, stays $T^1$ for $e = 4$ and $e = 2$, becomes $T^9$ at $e = 1$. `base` is $T^2, T^4, T^8, T^{16}$ after the squarings.
+</Hint>
+
+<Hint title="Check 2">
+$e = 16 = 10000_2$: five squarings and one multiplication (at the last bit). Only one product changes `result`: $T^{16}$, and $F_{17} = 1597$.
+</Hint>
+
+<Hint title="Check 3">
+$S(6) = T^5 S(1)$ with $T = \begin{pmatrix} 1 & 2 \\ 1 & 0 \end{pmatrix}$: $f(6) = 21$. $e = 5 = 101_2$: `result` changes at bits 0 and 2.
+</Hint>
+
+<Hint title="Check 4">
+$c_2 = 0$ makes $f(i) = 2 f(i-1)$ with $f(1) = 1$: $f(11) = 2^{10} = 1024$. Since $c_2 = 0$, $f(0)$ never matters, which shows as the zero second column of $T$ (and of its powers).
+</Hint>
+
+## Why It Works
+
+### One Step Is One Product
+
+Row 0 of $T S(i)$ is $c_1 f(i) + \dots + c_k f(i-k+1) = f(i+1)$ by the recurrence. Row $r \ge 1$ has a single 1 in column $r - 1$, so it equals entry $r - 1$ of $S(i)$, which is $f(i - r + 1) = f((i+1) - r)$: exactly entry $r$ of $S(i+1)$. Hence $T S(i) = S(i+1)$ for every $i \ge k - 1$.
+
+### Powers Apply The Step Many Times
+
+By induction on $p$: $S(i + 0) = I S(i)$, and if $S(i + p) = T^p S(i)$ then $S(i + p + 1) = T S(i + p) = T \cdot T^p S(i) = T^{p+1} S(i)$ (associativity of the matrix product). With $i = k - 1$ and $p = n - k + 1$ this is $S(n) = T^{n-k+1} S(k-1)$.
+
+### The Loop Invariant Of `mat_pow`
+
+Let $e_0$ be the exponent passed in. Before every iteration,
+
+$$
+\mathit{result} \cdot \mathit{base}^{\,e} = T^{\,e_0}.
+$$
+
+It holds at the start ($I \cdot T^{e_0}$). If $e$ is odd, $\mathit{base}^{e} = \mathit{base} \cdot (\mathit{base}^2)^{(e-1)/2}$, so moving one factor into `result`, squaring `base` and halving $e$ keeps the product; if $e$ is even, $\mathit{base}^{e} = (\mathit{base}^2)^{e/2}$. When $e = 0$, $\mathit{result} = T^{e_0}$. All factors are powers of the same matrix $T$, so they commute and `result * base` or `base * result` give the same matrix; for different matrices the order would matter. Each iteration halves $e$, so there are $\lfloor \log_2 e_0 \rfloor + 1$ iterations: this is the product count of [How Far It Scales](#how-far-it-scales).
+
+### Counterexample: A Non-Linear Step
+
+The method needs the step to be **linear**: $\mathrm{step}(u + v) = \mathrm{step}(u) + \mathrm{step}(v)$ and $\mathrm{step}(\lambda u) = \lambda\,\mathrm{step}(u)$. Take $g(i) = g(i-1) \cdot g(i-2)$ with $g(0) = 1$, $g(1) = 2$: $1, 2, 2, 4, 8, 32, \dots$
+If a fixed matrix $A$ gave $(g(i+1), g(i)) = A (g(i), g(i-1))$, then doubling the state would double the next value; but from $(2, 2)$ the next value is $4$, and from $(4, 4)$ it is $16$, not $8$. No matrix exists. Here the **exponents** are linear: $g(i) = 2^{F_i}$, so a matrix power on the exponents (modulo $p - 1$ by Fermat) solves it, the trick behind [Product Oriented Recurrence](#practice-ladder).
+
+## Implementation
 
 ```text
-current state vector -> next state vector
+nth_term(c[0..k-1], init[0..k-1], n):
+    if n < k: return init[n]
+    T = k x k zero matrix; T[0][j] = c[j]; T[i][i-1] = 1 for i >= 1
+    S = (init[k-1], init[k-2], ..., init[0])      # S(k-1), newest first
+    return (mat_pow(T, n - (k - 1)) * S)[0]        # S(n) = T^(n-k+1) S(k-1)
+
+mat_pow(base, e):
+    result = I
+    while e > 0:
+        if e odd: result = result * base
+        base = base * base; e = e / 2
+    return result
 ```
 
-in the same linear way, then we are repeatedly applying the same operator.
+### The Template
 
-Repeated application of one linear operator is exactly what matrix powers model.
+<CodeFromFile path="templates/math/matrix-exponentiation.cpp" mark="31-42,46-54,67-76" />
 
-### Why Binary Exponentiation Helps
+- **Lines 31–42**, the product: the `i, k, j` loop order reads `other.a[k]` row by row (cache friendly) and skips zero entries of `a` (companion matrices are mostly zeros). Each term is reduced through `__int128`, so any `MOD` below $2^{62}$ works.
+- **Lines 46–54**, `mat_pow`: exactly the [loop invariant](#the-loop-invariant-of-mat_pow) above; `result` starts as the identity.
+- **Lines 67–76**, `nth_term`: builds the companion matrix (line 71 the recurrence row, line 72 the shift), the base vector **newest first** (line 74 reverses `init`), and uses the exponent $n - (k - 1)$ (line 75). Small $n$ returns the base case directly (line 69).
+- `multiply_vec` (lines 56–64) applies a matrix to a state vector: $k^2$ steps instead of a full $k^3$ product.
 
-Ordinary repeated squaring says:
+Keep the state order written in a comment next to the matrix; when you build $T$ by hand for a new problem, check $T S(i) = S(i+1)$ on the first base values before running anything big.
 
-$$
-a^n
-$$
+### Full Solution Of The Motivating Problem
 
-can be computed in `O(log n)` multiplications.
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.cpp" mark="73-78" />
 
-The same idea works for matrices:
+Implementation notes:
 
-$$
-T^n
-$$
+- The whole problem is one call: coefficients $c = (1, 1, 1, 1, 1, 1)$, base cases $f(0..5) = 1, 1, 2, 4, 8, 16$, which come from the plain DP for $s \le 5$ (fewer than six earlier terms exist, the missing ones are 0).
+- The base vector is chosen at the first index where **every** coordinate is known, $S(5)$; starting earlier would need $f$ of negative numbers in the state.
+- $n \le 5$ returns a base value; $n \ge 6$ uses $T^{n-5}$, at most {sc.products} products of $6 \times 6$ matrices: about $2 \cdot 10^4$ steps.
+- The matrix code is the template unchanged, so the template's stress test covers it.
 
-can be computed in `O(log n)` matrix multiplications.
+## Common Mistakes
 
-So the giant index disappears from the loop count.
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
 
-Only the state dimension remains.
+**1. State order does not match the matrix.**
 
-## Core Invariant And Why It Works
-
-## 1. State Vector Meaning
-
-Choose a state ordering and never drift from it.
-
-For the usual recurrence lane:
-
-$$
-S(i) =
-\begin{pmatrix}
-f(i) \\
-f(i-1) \\
-\dots \\
-f(i-k+1)
-\end{pmatrix}
-$$
-
-means:
-
-```text
-the first coordinate is the newest term
-the last coordinate is the oldest term still needed next step
+```cpp
+vector<long long> s = {init[0], init[1]};   // WRONG: oldest first, but row 0 of T computes the newest value
 ```
 
-Everything else depends on preserving that meaning.
+Test: Fibonacci with `init = {0, 1}`, $n = 10$: $T^9 (F_0, F_1) = (34, 21)$, so the code prints `34` instead of `55`. The matrix and the vector must use the same order; this page uses newest first.
 
-## 2. Companion Matrix Meaning
+**2. Exponent off by one.**
 
-For a `k`-order recurrence, the first row of `T` computes the new term.
-
-The remaining rows usually just shift the window:
-
-$$
-\begin{pmatrix}
-f(i) \\
-f(i-1) \\
-\dots
-\end{pmatrix}
-\mapsto
-\begin{pmatrix}
-f(i+1) \\
-f(i) \\
-\dots
-\end{pmatrix}
-$$
-
-So the standard companion matrix has:
-
-- recurrence coefficients in the first row
-- `1`s on the subdiagonal
-
-That is not a trick. It is just the algebraic encoding of:
-
-```text
-compute one new value, then shift the window down by one slot
+```cpp
+return multiply_vec(mat_pow(T, n - k), s)[0];   // WRONG: S(n) = T^(n-k+1) S(k-1)
 ```
 
-## 3. Why Powers Encode Many Steps
+Test: Throwing Dice with $n = 6$: the code returns $f(5) = 16$ instead of $32$. Count the exponent as "target index minus the index of the base vector": $n - (k - 1)$.
 
-If:
+**3. No base case for small $n$.**
 
-$$
-S(i+1) = T S(i)
-$$
-
-then:
-
-$$
-S(i+2) = T S(i+1) = T^2 S(i)
-$$
-
-and by induction:
-
-$$
-S(i+p) = T^p S(i)
-$$
-
-So exponentiating `T` is exactly the same as applying the recurrence `p` times.
-
-## 4. Why Complexity Is Small Enough
-
-For a dense `k x k` matrix:
-
-- one multiplication costs `O(k^3)`
-- exponentiation needs `O(log n)` multiplications
-
-Therefore the standard route is:
-
-$$
-O(k^3 \log n)
-$$
-
-This is excellent when:
-
-- `k` is small, like `2`, `6`, `20`, or even `50`
-
-and usually poor when:
-
-- `k` is large enough that cubic work dominates
-
-## Variant Chooser
-
-### Use Ordinary DP When
-
-- `n` is small enough to iterate directly
-- the recurrence width is small but there is no need to jump huge distances
-
-This is the clean route for the warm-up problem:
-
-- [Dice Combinations](https://cses.fi/problemset/task/1633)
-
-### Use Matrix Exponentiation When
-
-- the recurrence width is fixed and small
-- the same linear transition repeats many times
-- `n` is huge, often `10^18`
-
-This is the first exact route for:
-
-- [Throwing Dice](../../../practice/ladders/math/linear-recurrence/throwingdice/)
-
-### Use A Specialized Formula When
-
-- the recurrence has extra structure
-
-Example:
-
-- Fibonacci numbers can be done by a `2 x 2` matrix
-- but fast doubling is lighter and faster if the task is only Fibonacci
-
-So matrix exponentiation is the general route, not always the lightest route.
-
-### Reopen The Topic Before Reusing The Starter When
-
-- the transition is matrix-shaped but the matrix dimension is large
-- the matrix is sparse enough that a custom multiply should replace the dense `O(k^3)` multiply
-- you really need a stronger recurrence tool like [Berlekamp-Massey / Kitamasa](../berlekamp-massey-kitamasa/)
-
-That is now a shipped follow-up lane, not part of this first matrix route.
-
-## Worked Examples
-
-## 1. Fibonacci
-
-The recurrence is:
-
-$$
-F_n = F_{n-1} + F_{n-2}
-$$
-
-Use state:
-
-$$
-S(n) =
-\begin{pmatrix}
-F_n \\
-F_{n-1}
-\end{pmatrix}
-$$
-
-Then:
-
-$$
-\begin{pmatrix}
-F_{n+1} \\
-F_n
-\end{pmatrix}
-=
-\begin{pmatrix}
-1 & 1 \\
-1 & 0
-\end{pmatrix}
-\begin{pmatrix}
-F_n \\
-F_{n-1}
-\end{pmatrix}
-$$
-
-So:
-
-$$
-S(n) =
-\begin{pmatrix}
-1 & 1 \\
-1 & 0
-\end{pmatrix}^{n-1}
-S(1)
-$$
-
-This is the smallest clean example of the whole lane.
-
-## 2. Throwing Dice
-
-Let `f(n)` be the number of ordered dice sequences summing to `n`.
-
-Then:
-
-$$
-f(n) = f(n-1) + f(n-2) + f(n-3) + f(n-4) + f(n-5) + f(n-6)
-$$
-
-with:
-
-$$
-f(0) = 1
-$$
-
-and `f(n) = 0` for negative `n`.
-
-Take:
-
-$$
-S(i) =
-\begin{pmatrix}
-f(i) \\
-f(i-1) \\
-f(i-2) \\
-f(i-3) \\
-f(i-4) \\
-f(i-5)
-\end{pmatrix}
-$$
-
-Then:
-
-$$
-S(i+1) = T S(i)
-$$
-
-where the first row is all `1`s, and the remaining rows shift the window.
-
-So [Throwing Dice](../../../practice/ladders/math/linear-recurrence/throwingdice/) is not "just a math problem."
-
-It is the first canonical `order-6 recurrence -> companion matrix` route.
-
-## 3. Matrix Transition On A Graph
-
-If `A` is an adjacency matrix, then:
-
-$$
-(A^k)_{u,v}
-$$
-
-counts walks of length `k` from `u` to `v`.
-
-This is the same worldview:
-
-- one step is one fixed linear transition
-- many steps are one matrix power
-
-That is a useful compare point once the recurrence version already feels natural.
-
-## Pseudocode
-
-```text
-build transition matrix T
-build base state vector S(base_index)
-
-if n <= base_index:
-    return direct base answer
-
-P = mat_pow(T, n - base_index)
-answer_state = P * S(base_index)
-return answer_state[0]
+```cpp
+long long nth(long long n) { return multiply_vec(mat_pow(T, n - 5), s)[0]; }   // WRONG for n < 5
 ```
 
-## Implementation Notes
+Test: $n = 1$. The exponent is $-4$, `mat_pow` returns the identity, and the code prints $f(5) = 16$ instead of $1$. Return `init[n]` when $n < k$.
 
-- Keep the state-vector order explicit in comments while building the matrix.
-- If the problem is modulo `MOD`, reduce after every matrix cell update.
-- Use `__int128` inside multiplication if `MOD` or coefficients can make `a * b` overflow `long long`.
-- Dense matrix multiplication is fine for small `k`; do not overengineer sparse variants too early.
-- For contest code, make the starter generic enough for one matrix and one vector, but not so generic that the invariant disappears.
-- The base vector should be chosen at the first index where every coordinate you need is already known.
+**4. `int` entries.**
 
-## Repo Anchors
+```cpp
+int a[6][6], b[6][6], c[6][6];
+c[i][j] = (c[i][j] + a[i][t] * b[t][j]) % MOD;   // WRONG: the product is computed in int
+```
 
-- Topic-adjacent note: [Throwing Dice](../../../practice/ladders/math/linear-recurrence/throwingdice/)
-- Starter template: [`matrix-exponentiation.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/matrix-exponentiation.cpp)
-- Retrieval page: [Linear Recurrence hot sheet](../../../notebook/linear-recurrence-hot-sheet/)
-- Compare point:
-  - [Modular Arithmetic](../modular-arithmetic/)
-  - [CSES - Graph Paths I](https://cses.fi/problemset/task/1723) for the same repeated-linear-transition idea on an adjacency matrix
-- recover the recurrence or solve for unknown coefficients -> [Gaussian Elimination](../gaussian-elimination/)
+Test: Throwing Dice with $n = 50$: entries soon exceed $46341$, the product overflows `int` (undefined behaviour) and the answer is garbage. Use `long long` (a product of two values below $10^9 + 7$ fits) or `__int128` for larger moduli.
 
-## References
+**5. `result` does not start as the identity.**
 
-- Reference: [cp-algorithms - Fibonacci Numbers](https://cp-algorithms.com/algebra/fibonacci-numbers.html)
-- Reference: [Competitive Programmer's Handbook](https://usaco.guide/CPH.pdf)
-- Practice: [CSES - Fibonacci Numbers](https://cses.fi/problemset/task/1722)
-- Practice: [CSES - Throwing Dice](https://cses.fi/problemset/task/1096)
-- Practice: [CSES - Graph Paths I](https://cses.fi/problemset/task/1723)
+```cpp
+Matrix result(base.n);   // WRONG: the zero matrix; result * base stays zero
+```
+
+Test: any $n \ge 6$ prints `0`. $T^0 = I$, the neutral element of the product, just as `1` is for numbers.
+
+## Generate Tests And Compare
+
+For a matrix power the brute force is simply the DP it replaces: run it for every $n$ up to a million and compare. The general workflow
+(kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Throwing Dice (motivating) | the $O(n)$ DP $f(s) = f(s-1) + \dots + f(s-6)$ | 8 |
+| template | repeated multiplication, DP on random recurrences, fast doubling at $10^{18}$ | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.gen.cpp" mark="6-14" />
+
+The marked lines are the edge list: the sample, the base values $n = 1$ and $n = 5$, the first exponents 1 and 2, an exponent with every bit set and one with a single bit, and a large $n$ the DP still handles. Small inputs are $n \le 60$; max inputs are $n = 10^{18}$, a random $n$ in $[10^{17}, 10^{18}]$, and an exponent $2^{59} - 1$ (every bit set, the most products).
+
+<CodeFromFile path="solutions/math/linear-recurrence/throwingdice.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh throwingdice 500` in `solutions/math/linear-recurrence` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/math/linear-recurrence --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the exponent `n - k` ([mistake 2](#common-mistakes)) and the reversed base vector ([mistake 1](#common-mistakes)) were both caught by edge case 1 (the sample). In the template, ones placed above instead of below the diagonal were caught by the Fibonacci checks of `matrix-exponentiation.test.cpp`.
+
+**When a matrix-power test fails,** print $T$, the base vector, and $T S$ for the first two steps next to the DP values $f(k), f(k+1)$: a wrong row of $T$ or a wrong order shows at once. Then compare `mat_pow(T, e)` with $e$ repeated products for $e \le 10$.
+
+**Edge-case checklist for matrix exponentiation:**
+
+- $n$ below $k$ (a base case) and $n = k - 1$ (exponent 0);
+- the first exponents 1 and 2;
+- an exponent that is a power of two and one with every bit set;
+- the largest $n$ ($10^{18}$, so $e$ has 60 bits);
+- coefficients or base values $0$, and values near `MOD` (overflow in products);
+- $k = 1$ (a geometric sequence).
+
+The generator covers the first four items; zeros, values near `MOD` and $k = 1$ are covered by the template test.
+
+## Going Deeper
+
+The core turned one recurrence into one matrix power. This layer is the reference: richer states (constant terms, prefix sums, polynomial terms), walk counting and other semirings,
+the lighter Fibonacci formulas, many queries with one matrix, steps that change periodically, Kitamasa, special cases and optimisations, and where the method comes from.
+
+## Variants
+
+### Constant Term
+
+$f(i) = f(i-1) + f(i-2) + d$: add a constant 1 to the state. With $S(i) = (f(i), f(i-1), 1)$,
+
+$$
+T = \begin{pmatrix} 1 & 1 & d \\ 1 & 0 & 0 \\ 0 & 0 & 1 \end{pmatrix},
+$$
+
+the last row keeps the 1. *Example* ($d = 1$, $f(0) = f(1) = 1$): $f(0..7) = $ {nh.dp.join(', ')}, the same by the matrix and by the DP. Time $O((k+1)^3 \log n)$.
+
+**Pitfall:** the base vector must contain the constant: $S(1) = (f(1), f(0), 1)$, not $(f(1), f(0), 0)$.
+
+### Prefix Sums And Polynomial Terms
+
+To get $\sum_{i \le n} f(i)$, add the running sum $P(i)$ to the state: $P(i+1) = P(i) + f(i+1)$, and $f(i+1)$ is row 0 of $T$, so the new row is row 0 plus a 1 on $P$. A term $i^2$ in the recurrence needs $(i^2, i, 1)$ in the state, updated by the binomial rows $(i+1)^2 = i^2 + 2i + 1$, $(i+1) = i + 1$, $1 = 1$. In general a polynomial of degree $d$ adds $d + 1$ entries.
+
+**Pitfall:** every added entry must itself follow a linear step; $i \cdot f(i)$, for instance, needs both $f$ and $i f$ in the state.
+
+### Walks In A Graph
+
+If $A$ is the adjacency matrix of a graph ($A_{uv}$ = number of edges $u \to v$), then $(A^k)_{uv}$ counts the walks from $u$ to $v$ with exactly $k$ edges: a walk of length $k + 1$ is a walk of length $k$ plus one edge, which is one more product. *Example:* edges $1 \to 2$, $2 \to 3$, $3 \to 1$, $1 \to 3$: $(A^3)_{11} = {wc.closed}$ (the only closed walk of length 3 is $1 \to 2 \to 3 \to 1$; a brute-force enumeration agrees). This is the same worldview as the recurrence: one fixed linear step, many times ([CSES Graph Paths I](https://cses.fi/problemset/task/1723)).
+
+Replacing $(+, \times)$ by $(\min, +)$ gives the shortest walk with exactly $k$ edges ([Graph Paths II](https://cses.fi/problemset/task/1724)): the product is still associative, so `mat_pow` works unchanged with a different `operator*` (identity: 0 on the diagonal, $\infty$ elsewhere).
+
+**Pitfall:** "paths" in such statements usually means walks (vertices may repeat). Counting simple paths is a different, hard problem.
+
+### Fibonacci Fast Doubling
+
+From $T^{2m} = (T^m)^2$ with $T^m = \begin{pmatrix} F_{m+1} & F_m \\ F_m & F_{m-1} \end{pmatrix}$:
+
+$$
+F_{2m} = F_m\,(2F_{m+1} - F_m),
+$$
+
+$$
+F_{2m+1} = F_m^2 + F_{m+1}^2 .
+$$
+
+Walking the bits of $n$ from the top gives $F_n$ with a few multiplications per bit instead of up to two $2 \times 2$ products (16 multiplications) per bit. The template test uses it as an independent check of `nth_term` at $n = 10^{18}$. See [CP-Algorithms: Fibonacci numbers](https://cp-algorithms.com/algebra/fibonacci-numbers.html).
+
+**Pitfall:** $2F_{m+1} - F_m$ can be negative modulo $p$; add `MOD` before reducing.
+
+### Many Queries With The Same Matrix
+
+For $q$ queries $f(n_1), \dots, f(n_q)$, precompute $T, T^2, T^4, \dots, T^{2^{59}}$ once ($60$ products, $O(k^3 \log n)$), then answer each query by multiplying the **vector** by the needed powers: $O(k^2 \log n)$ per query instead of $O(k^3 \log n)$. For $k = 50$, $q = 1000$, $n \le 10^{18}$: about $1.25 \cdot 10^{10}$ steps the naive way ($100 \cdot 50^3$ per query), $1.5 \cdot 10^8$ this way ($60 \cdot 50^2$ per query).
+
+**Pitfall:** apply the powers to the vector in a consistent order (all powers of one $T$ commute, so any order of the bits is fine here, but not when the matrices differ).
+
+### Steps That Change Periodically
+
+If step $s$ uses matrix $A_{(s-1) \bmod M}$ (several rules applied in a cycle, as in VNOJ THBAC from the VNOI Wiki article), the product of one period $P = A_{M-1} \cdots A_1 A_0$ is fixed: $t$ steps are $P^{\lfloor t/M \rfloor}$ followed by the first $t \bmod M$ matrices. Order matters now: later steps are multiplied on the **left** of the column vector.
+
+**Pitfall:** multiplying the period in the wrong order; with row vectors (as in the VNOI article) the order is reversed.
+
+### Kitamasa And Berlekamp–Massey
+
+For one term of an order-$k$ recurrence, Kitamasa's method works with polynomials modulo the characteristic polynomial $x^k - c_1 x^{k-1} - \dots - c_k$ instead of $k \times k$ matrices: $O(k^2 \log n)$, or $O(k \log k \log n)$ with FFT. Berlekamp–Massey finds the shortest recurrence from the first $2k$ terms. Both are on [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/).
+
+**Pitfall:** Kitamasa computes one term of a recurrence; for general transitions (graphs, several counts) keep the matrix.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| order-$k$ recurrence, $k \lesssim 100$, one $n$ up to $10^{18}$ | `nth_term` / `mat_pow` (the core) |
+| a constant, a prefix sum or $i^d$ in the recurrence | [extend the state](#constant-term) |
+| walks of exactly $k$ edges, or several counts that feed each other | [adjacency / transition matrix](#walks-in-a-graph) |
+| shortest or longest walk with exactly $k$ edges | the same with $(\min, +)$ |
+| only Fibonacci | [fast doubling](#fibonacci-fast-doubling) |
+| many $n$ for one matrix | [vector times precomputed powers](#many-queries-with-the-same-matrix) |
+| rules applied in a cycle | [period product](#steps-that-change-periodically) |
+| $k$ in the hundreds or thousands, one recurrence | [Kitamasa](#kitamasa-and-berlekampmassey) |
+
+## Special Cases And Optimisations
+
+- **$n < k$** returns a base value; **$e = 0$** returns the identity, so $n = k - 1$ needs no special case.
+- **The unused last squaring** ([step 5](#step-5-the-unused-squaring)) can be skipped with `if (e > 1) base = base * base;` or by breaking when `e == 1`; it saves one product out of about $2 \log_2 e$.
+- **Fewer reductions.** With `MOD` $\approx 10^9$, a product is below $1.0 \cdot 10^{18}$, so 18 products fit in an `unsigned long long` (below $1.8 \cdot 10^{19}$) before one `% MOD`; or accumulate a whole row in `unsigned __int128` and reduce once. This removes most of the divisions, the main cost of the inner loop.
+- **Fixed-size arrays** (`std::array<std::array<long long, K>, K>` with a compile-time `K`) avoid the `vector` headers and run faster for small $k$.
+- **Modulo 2** (counting parity, or GF(2) transitions): store rows as `bitset` and multiply with AND and popcount, about 64 times faster.
+- **A composite or non-prime `MOD`** is fine: matrix powers need no inverses. Exact values without a modulus overflow quickly ($F_{93}$ is above $2^{63}$).
+- **Row-vector convention.** Some sources (the VNOI Wiki among them) write the state as a row and multiply $S \cdot T$; then $T$ is the transpose of the matrix here and products are read left to right. Pick one convention per program.
+
+## Connections And History
+
+- **DP.** A linear recurrence is a DP whose transition does not depend on the index; matrix exponentiation is the general way to jump such a DP forward ([DP Foundations](../../dp/foundations/)). When the transition is a minimum over lines rather than a fixed linear map, the algebraic object is a set of lines instead ([CHT / Li Chao](../../dp/cht-li-chao/)), a useful compare point.
+- **Modular arithmetic.** `mat_pow` is binary exponentiation with matrices instead of numbers; the loop invariant is the same ([Modular Arithmetic](../modular-arithmetic/)).
+- **Linear algebra.** The characteristic polynomial of the companion matrix is $x^k - c_1 x^{k-1} - \dots - c_k$; by Cayley–Hamilton, $T^n$ reduces to a polynomial in $T$ of degree below $k$, which is Kitamasa's idea ([Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/)). Recovering unknown coefficients from terms is a linear system ([Gaussian Elimination](../gaussian-elimination/)). Closed forms such as Binet's formula $F_n = (\varphi^n - \psi^n)/\sqrt 5$ come from diagonalising $T$, but floating point fails for large $n$; the matrix power is exact.
+- **Graphs.** Walk counting by powers of the adjacency matrix and Markov chains (powers of a transition matrix) are the same operation.
+- **History.** Fibonacci's *Liber Abaci* (1202) has the rabbit problem; the matrix identity $T^n = \begin{pmatrix} F_{n+1} & F_n \\ F_n & F_{n-1} \end{pmatrix}$ is classical (it gives Cassini's identity as $\det T^n = (-1)^n$). Fast exponentiation by squaring is described by Knuth, *TAOCP* Vol. 2, §4.6.3, going back to Indian work before 200 BC. The companion-matrix technique became a contest standard through problems like Throwing Dice and the VNOI Wiki article on matrix multiplication.
+
+## Check Yourself
+
+1. Write the companion matrix and the state for $f(i) = 2 f(i-1) + 3 f(i-3)$. Which exponent and base vector give $f(n)$?
+
+<Hint title="Answer">
+$k = 3$, $S(i) = (f(i), f(i-1), f(i-2))$, $T = \begin{pmatrix} 2 & 0 & 3 \\ 1 & 0 & 0 \\ 0 & 1 & 0 \end{pmatrix}$ (the coefficient of $f(i-2)$ is 0). $S(n) = T^{n-2} S(2)$ with $S(2) = (f(2), f(1), f(0))$; in the template `c = {2, 0, 3}`.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+Matrix mat_pow(Matrix base, long long e) {
+    Matrix result(base.n, true);
+    while (e > 1) {
+        if (e & 1) result = result * base;
+        base = base * base;
+        e >>= 1;
+    }
+    return result;
+}
+```
+
+<Hint title="Answer">
+The loop stops while $e = 1$, so the highest bit is never multiplied in. $e = 1$ returns $I$ instead of $T$; Throwing Dice with $n = 6$ prints $16$. The condition must be `e > 0`.
+</Hint>
+
+3. Is the [loop invariant](#the-loop-invariant-of-mat_pow) still valid if line 49 is `result = base * result;`? And if `base` were a different matrix in each iteration?
+
+<Hint title="Answer">
+Yes: `result` and `base` are both powers of $T$ and powers of one matrix commute. With different matrices (periodic rules) the order matters, and only one order is correct.
+</Hint>
+
+4. How many matrix products does `mat_pow` do for $e = 9$, for $e = 16$ and for $e = 10^{18} - 5$?
+
+<Hint title="Answer">
+One squaring per bit, one product per set bit: $9 = 1001_2$: $4 + 2 = 6$; $16 = 10000_2$: $5 + 1 = 6$; $10^{18} - 5$: $60 + 40 = 100$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "matrix power" or name the better tool.
+
+   - (a) Count the tilings of a $2 \times n$ board by $1 \times 2$ dominoes, $n \le 10^{18}$, modulo $10^9 + 7$.
+   - (b) Count the ordered ways to make sum $n \le 10^6$ with dice ($1..6$).
+   - (c) In a directed graph with 100 vertices, count the walks of exactly $10^9$ edges from 1 to 100.
+   - (d) $f(i) = f(i-1) + i^2$, $n \le 10^{18}$.
+   - (e) $f(i) = \max(f(i-1), f(i-2)) + 1$.
+
+<Hint title="Answer">
+(a) matrix power: $f(n) = f(n-1) + f(n-2)$, a $2 \times 2$ matrix (VNOJ LATGACH4). (b) a trap: $n$ is small, plain DP ([DP Foundations](../../dp/foundations/)). (c) matrix power with the adjacency matrix: $100^3 \cdot 60 \approx 6 \cdot 10^7$. (d) matrix power with the state $(f(i), i^2, i, 1)$ ([polynomial terms](#prefix-sums-and-polynomial-terms)). (e) a trap: max is not linear; here simply $f(i) = f(i-1) + 1$ once you notice $f$ grows, a closed form.
+</Hint>
+
+6. (Going Deeper) An order-$1000$ recurrence and $n = 10^{18}$. Why not `mat_pow`, and what instead?
+
+<Hint title="Answer">
+$1000^3 \cdot 100 = 10^{11}$ steps and 8 MB per matrix: far too slow. Use [Kitamasa](#kitamasa-and-berlekampmassey): $O(k^2 \log n) \approx 10^8$, or with FFT faster.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Throwing Dice', url: 'https://cses.fi/problemset/task/1096', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Fibonacci Numbers', url: 'https://cses.fi/problemset/task/1722', note: 'the worked example as a problem: nth_term({1, 1}, {0, 1}, n), or fast doubling' },
+		{ judge: 'Codeforces', name: '185A - Plant', url: 'https://codeforces.com/problemset/problem/185/A', rating: 1300, note: 'two counts (upward and downward triangles) feed each other: a 2 × 2 transition matrix, not a recurrence' },
+		{ judge: 'VNOJ', name: 'LATGACH4 - Lát gạch 4', url: 'https://oj.vnoi.info/problem/latgach4', note: 'T ≤ 100 tests: tile a 2 × N board (N < 10^9) with 1 × 2 and 2 × 1 bricks, answer modulo 111539786; F(i) = F(i−1) + F(i−2) with F(1) = 1, F(2) = 2, by matrix power' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Graph Paths I', url: 'https://cses.fi/problemset/task/1723', note: 'walks with exactly k edges: power of the adjacency matrix (Walks In A Graph)' },
+		{ judge: 'Codeforces', name: '222E - Decoding Genome', url: 'https://codeforces.com/problemset/problem/222/E', rating: 1900, note: 'allowed next letters form a 52 × 52 matrix; sum of the entries of A^(n−1)' },
+		{ judge: 'Codeforces', name: '691E - Xor-sequences', url: 'https://codeforces.com/problemset/problem/691/E', rating: 1900, note: 'an n × n "can follow" matrix by popcount of xor, then A^(k−1)' },
+		{ judge: 'Codeforces', name: '1117D - Magic Gems', url: 'https://codeforces.com/problemset/problem/1117/D', rating: 2100, note: 'f(i) = f(i−1) + f(i−M) with M ≤ 100: an M × M companion matrix, 1e6 · 120 steps' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '954F - Runner\'s Problem', url: 'https://codeforces.com/problemset/problem/954/F', rating: 2100, note: 'the blocked cells change the 3 × 3 matrix on intervals: sort the events and power each piece' },
+		{ judge: 'Codeforces', name: '1182E - Product Oriented Recurrence', url: 'https://codeforces.com/problemset/problem/1182/E', rating: 2300, note: 'a product recurrence: the exponents follow a linear recurrence with a constant term, modulo p − 1 (Counterexample, Constant Term)' },
+		{ judge: 'CSES', name: 'Graph Paths II', url: 'https://cses.fi/problemset/task/1724', note: 'shortest walk with exactly k edges: the same power in the (min, +) semiring' },
+	]}
+/>
+
+For *Plant*:
+
+<Hint n={1}>
+Let $u(i)$, $d(i)$ be the numbers of upward and downward triangles after $i$ years. Each upward one becomes 3 upward and 1 downward; each downward one 1 upward and 3 downward.
+</Hint>
+
+<Hint n={2}>
+$(u, d)(i+1) = \begin{pmatrix} 3 & 1 \\ 1 & 3 \end{pmatrix} (u, d)(i)$, start $(1, 0)$; answer the top entry of $T^n (1, 0)$.
+</Hint>
+
+For *Magic Gems*:
+
+<Hint n={1}>
+The last gem is either unsplit (1 unit) or split ($M$ units): $f(i) = f(i-1) + f(i-M)$, with $f(i) = 1$ for $0 \le i < M$.
+</Hint>
+
+<Hint n={2}>
+`nth_term` with `c` of size $M$ (`c[0] = c[M-1] = 1`, others 0) and `init` all ones; $n$ up to $10^{18}$.
+</Hint>
+
+For *Product Oriented Recurrence*:
+
+<Hint n={1}>
+Put $g_x = c^x f_x$; then $g_x = g_{x-1} g_{x-2} g_{x-3}$, a pure product.
+</Hint>
+
+<Hint n={2}>
+Write $g_x = g_1^{a} g_2^{b} g_3^{d}$: each exponent follows $e(x) = e(x-1) + e(x-2) + e(x-3)$. Compute the exponents with a $3 \times 3$ matrix **modulo $p - 1$** (Fermat), then $f_n = g_n \cdot c^{-n}$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Linear Recurrence: contest checklist">
+
+**Key takeaways:**
+
+- State newest first, $S(i) = (f(i), \dots, f(i-k+1))$; companion matrix: coefficients in row 0, ones below the diagonal; $S(i+1) = T S(i)$.
+- $S(n) = T^{\,n-k+1} S(k-1)$; $n < k$ is a base case.
+- `mat_pow`: `result = I`; square `base` every bit, multiply into `result` on set bits: about $2 \log_2 n$ products of $k^3$.
+
+**Recognition cues:** $n \le 10^{18}$ with a constant-width linear recurrence; counts that feed each other by a fixed rule; walks with exactly $k$ edges.
+
+**Core to know by heart:**
+
+```cpp
+Matrix mat_pow(Matrix b, long long e) {
+    Matrix r(b.n, true);
+    while (e > 0) { if (e & 1) r = r * b; b = b * b; e >>= 1; }
+    return r;
+}
+```
+
+**Before submitting:**
+
+- state order matches the rows ([mistake 1](#common-mistakes)); exponent $n - k + 1$ ([mistake 2](#common-mistakes)); base cases ([mistake 3](#common-mistakes));
+- `long long` / `__int128` products ([mistake 4](#common-mistakes)); `result` starts at $I$ ([mistake 5](#common-mistakes));
+- check $T S(k-1) = S(k)$ by hand; run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 10^{18}$ → about 100 products; $k \le 100$ → fine; $k \ge 200$ or many queries → Kitamasa or vector-times-powers.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Dice Combinations DP on the board; then ask for $n = 10^{18}$.
+2. (10 min) The state vector and the companion matrix for Fibonacci, then for Throwing Dice (the overview figure); check $T S(5) = S(6)$ together.
+3. (10 min) Binary exponentiation recap with numbers, then the worked example bands for $e = 9$.
+4. (5 min) Mistakes 1 and 2 live: reverse the vector, change the exponent, compare with $f(8) = 125$.
+5. (15 min) Students code Throwing Dice with `nth_term` and test $n = 1, 6, 8$.
+
+**Homework:** Fibonacci Numbers, Plant, Check Yourself 1 and 4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The loop invariant proof; why the order of `result * base` does not matter here.
+7. (10 min) How Far It Scales: count products for $10^{18}$, estimate $k = 100$ and $k = 200$.
+8. (10 min) Variants: constant term and walks in a graph (Graph Paths I).
+9. (15 min) Stress testing: the DP as brute force; inject mistake 2 and watch edge case 1 fail.
+
+**Homework:** Graph Paths I, Magic Gems, Decoding Genome; strong students try Product Oriented Recurrence.
+
+**Board example:** the visualizer on `1 1 0 1 10`, projected; students say after each step which power `result` holds.
+
+**Questions to ask:** "Why is the identity the right start for `result`?" "What changes in $T$ if the state is written oldest first?" "Why does $T S$ cost $k^2$ but $T \cdot T$ cost $k^3$?"
+
+**Typical mistakes:** Common Mistakes 1–5 (1 and 2 are the most frequent; 3 shows only for tiny $n$), and building $T$ with the shift above the diagonal.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Fibonacci numbers](https://cp-algorithms.com/algebra/fibonacci-numbers.html) (matrix form, fast doubling), [Binary exponentiation](https://cp-algorithms.com/algebra/binary-exp.html) (applications: Fibonacci numbers, applying a transformation $k$ times, walks with $k$ edges).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf) (A. Laaksonen), chapter 23 "Matrices": linear recurrences, graphs and matrices.
+- [VNOI Wiki: Nhân ma trận](https://wiki.vnoi.info/algo/trick/matrix-multiplication) (Vietnamese; worked problems LATGACH4, THBAC, row-vector convention, Freivalds).
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 2, §4.6.3 (evaluation of powers).
+- [CSES Problem Set](https://cses.fi/problemset/) (Mathematics section).
+
+**Repo anchors:**
+
+- Template: [matrix-exponentiation.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/matrix-exponentiation.cpp) and its stress test `matrix-exponentiation.test.cpp`
+- [Linear Recurrence / Matrix Exponentiation ladder](../../../practice/ladders/math/linear-recurrence/): [Throwing Dice](../../../practice/ladders/math/linear-recurrence/throwingdice/)
+- [Linear Recurrence hot sheet](../../../notebook/linear-recurrence-hot-sheet/), [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Berlekamp–Massey / Kitamasa](../berlekamp-massey-kitamasa/) for large orders, [Gaussian Elimination](../gaussian-elimination/) for linear systems, and [Chinese Remainder / Linear Congruences](../chinese-remainder/) for the other Level 2 math tool.

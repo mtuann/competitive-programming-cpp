@@ -1,345 +1,697 @@
 ---
 title: "Binary Trie / XOR Queries"
-description: "Binary trie over fixed-width integers: maintain a multiset of numbers and answer maximum or minimum xor queries greedily bit by bit."
+description: "Binary trie over fixed-width integers: every stored number is a root-to-leaf path of its bits, every node counts the numbers below it, and a greedy walk from the highest bit answers maximum xor, minimum xor and 'how many have x xor y < k' in O(B) per operation, with insert and erase."
 level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 90
 prerequisites:
   - topics/foundations/bit-tricks
 related:
-  - topics/foundations/cpp-language
   - topics/strings/trie
   - topics/foundations/patterns/prefix-sums
+  - topics/foundations/cpp-language
   - topics/math/xor-basis
+  - topics/data-structures/x-fast-y-fast-tries
+  - topics/data-structures/persistent-data-structures
   - topics/data-structures/fenwick-tree
   - topics/data-structures/offline-tricks
+  - topics/graphs/mst
+templates:
+  - templates/data-structures/binary-trie-xor.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the data-structure standard (2026-12-02). Corrections: the old page wrote the width as 'B + 1' with bits b_B..b_0, now one name: width B = max_bit + 1, bits max_bit..0; the old erase_one allocated a path vector per call, now it checks count_value first and walks once (same result, tested); the old Assumes line did not name the bit order or the root. Index convention pass 2026-12-02: bit 0 is the least significant, values use the fixed width B read from bit max_bit down to 0, node 0 = root (empty prefix), child -1 = missing, cnt = multiset count below a node; prefix-xor problems use a[1..n] with pref[0] = 0 like Prefix Sums. Template extended with min_xor_value and count_xor_less (both stress-tested), which the old page listed as 'not sold'. Lost-nothing: signals and anti-cues -> Use when / Do not use when; problem model, notation, hidden width contract -> From Brute Force (Notation) and the Assumes line; brute force and the bitwise pivot -> From Brute Force; core invariant and the three 'why' proofs -> Why It Works (now with an induction proof of the greedy); Example 1 Vasiliy -> motivating problem; Example 2 maximum xor subarray -> Variants (full solution + kit); Example 3 plain trie vs binary trie -> Connections And History; complexity and tradeoffs -> At A Glance, How Far It Scales (memory now derived: 74.4 MB bound, 34.3 MB per-level bound), Variant Chooser; starter fit -> Implementation operation table; pseudocode -> Implementation; implementation notes (fix width, seed 0, counts not destruction, erase one copy, widen type) -> Assumes line, Common Mistakes 1-4, Special Cases; references (OI Wiki, USACO Guide, CP Handbook) and practice (706D, CSES 1655, SPOJ SUBXOR) kept; repo anchors kept. Figure plan: overview yes (answer step of max_xor_value(3) on {5, 2, 6}), step figures 7 (strings-engine trie view, viz/binary-trie-xor/figures.ts, numbers asserted in figures.test.ts), visualizer yes (BinaryTrieXorViz: insert / erase_one / max_xor_value from the template, widths 2-4 bits), counterexample in numbers (low bit first on {1, 2}, x = 3). Kits: vasiliysmultiset (brute O(q·|S|), gen 7 edge cases + 4 max shapes, CF sample), maximumxorsubarray (new solution, brute O(n²), gen 7 edge cases + 3 max shapes, hand-made sample 5 1 5 9 -> 13); templates/data-structures/binary-trie-xor.test.cpp (max, min, count_xor_less, count_value, erase vs a multiset, widths 1-5 bits). Injected bugs: cnt check dropped -> vasiliy edge 3 (7 instead of 3) and the template test; pref[0] not inserted -> maximumxorsubarray edge 1 (sanitizer: child -1 read). VNOJ: no binary-trie problem in data/vnoj-index.json (the VNOI Wiki trie article's VNOJ links are string tries), so none is listed. Statement check 2026-12-02: CF 706D statement, limits (q <= 2e5, 1 <= x <= 1e9, 4 s, 256 MB) and sample checked against the official statement: all matched, no change. CSES 1655 limits checked against cses.fi 2026-12-02 (n <= 2e5, 0 <= x <= 1e9, 1 s, 512 MB): match. Open questions: should the persistent binary trie get its own page later?"
 ---
 
-Binary trie is the right answer when:
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import BinaryTrieXorViz from '~/components/viz/binary-trie-xor/BinaryTrieXorViz.svelte';
+import { btxDemo } from '~/components/viz/binary-trie-xor/demo';
+import { OVERVIEW, overviewStep, workedSteps } from '~/components/viz/binary-trie-xor/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the maintained set is a set or multiset of **non-negative integers**
-- every value is read bit by bit under one fixed width
-- the query asks for the best stored number under an xor objective
-- brute-forcing all stored numbers per query is too slow
+export const W = workedSteps();
+export const OV = overviewStep();
 
-This lane is best learned as a **data-structure lane**, not hidden inside plain [Trie](../../strings/trie/).
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-The repo's exact first route for this family is:
-
-- starter -> [binary-trie-xor.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/binary-trie-xor.cpp)
-- flagship note -> [Vasiliy's Multiset](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/)
-- compare point -> [Trie](../../strings/trie/)
-- compare point -> [XOR Basis / Linear Basis](../../math/xor-basis/)
+A **binary trie** stores non-negative integers as root-to-leaf paths of their bits, highest bit first, under one fixed width.
+Every node is a binary prefix and counts the stored numbers that start with it. Because a 1 in a higher bit outweighs all
+lower bits together, "which stored `y` makes `x xor y` largest?" is answered by one greedy walk down the tree, in `O(B)`
+for `B` bits, while numbers are inserted and erased.
 
 ## At A Glance
 
-- **Use when:** insert / erase / query all happen against one evolving multiset of integers and the score is built greedily bit by bit
-- **Core worldview:** every node represents one binary prefix of the stored numbers
-- **Main tools:** fixed bit width, subtree counts, greedy opposite-bit walk for maximum xor
-- **Typical complexity:** `O(B)` per insert, erase, or query where `B` is the chosen bit width
-- **Main trap:** forgetting that deletion needs counts, not just pointers
+- **Use when:** one set or multiset of non-negative integers changes (insert, erase) and each query asks for the **best single partner** under xor: "maximum of `x xor y` over the stored `y`", "minimum xor", "how many stored `y` have `x xor y < k`" (or `≥ k`), "k-th smallest xor". Also when an array statement becomes such a set through **prefix xors**: "maximum xor of a subarray", "count subarrays with xor less than `k`" (insert `pref[0..r-1]`, query with `pref[r]`). Statement phrases: "xor", "maximum / minimum xor", "insert / erase / query", "values up to $10^9$" or $2^{30}$, $q$ up to $2 \cdot 10^5$ or more.
+- **Do not use when:**
+  - the xor is taken over **any subset** of the numbers ("maximum xor of a subset", "is `x` a xor of some elements?"): the answer is a linear-algebra question over bits, use the [XOR basis](../../math/xor-basis/);
+  - the keys are strings and the questions are about words and prefixes: that is the plain [Trie](../../strings/trie/) (the same structure over letters);
+  - the objective is order, not xor ("predecessor", "k-th smallest value", "count values `≤ x`"): an ordered set or [PBDS](../pbds-order-statistics/), a [Fenwick tree](../fenwick-tree/) over compressed values, or [X-fast / Y-fast tries](../x-fast-y-fast-tries/) for `O(log log U)` predecessor;
+  - the partner must come from a **range** `a[l..r]` of an array: a plain trie holds one set; use the persistent binary trie ([Going Deeper](#persistent-binary-trie-a-partner-from-a-range));
+  - the set is tiny or there is one query: a loop over all values is simpler.
+- **Key idea:** compare two xor values from the top: the first bit where they differ decides, because $2^b > 2^b - 1 = 2^{b-1} + \dots + 1$. So walk from the root, at bit `b` take the child with the bit **opposite** to `x`'s bit when that child holds a stored number (`cnt > 0`), else take the other child. `cnt` makes erase a matter of subtracting `1` along a path.
+- **Complexity:** `O(B)` time per insert, erase and query (`B` = number of bits, 31 for values below $2^{31}$); memory at most `1 + B·(number of inserts)` nodes of 12 bytes: 74.4 MB at $2 \cdot 10^5$ inserts, 31 bits, against 256 MB ([numbers](#how-far-it-scales)).
+- **Template:** [binary-trie-xor.cpp](#the-template): `insert(x)`, `erase_one(x)`, `count_value(x)`, `max_xor_value(x)`, `min_xor_value(x)`, `count_xor_less(x, k)`, stress-tested. **Convention:** bit 0 is the least significant; every value is stored with the same width `B = max_bit + 1`, read from bit `max_bit` down to bit 0; node 0 is the root (the empty prefix), `child = -1` means missing, `cnt[v]` counts the stored values below `v` with multiplicity. Prefix-xor problems read `a[1..n]` with `pref[0] = 0`.
+- **Main trap:** walking into a child that **exists** but has `cnt = 0` (all its numbers were erased), forgetting the value `0` that must be in the set (the initial `0`, or `pref[0]`), and a width too small for the values ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. insert, erase and query by hand on a 3-bit trie, keeping `cnt` right;
+  2. prove the greedy maximum-xor walk correct and bound the memory at the real limits;
+  3. code and stress-test the multiset version (Vasiliy's Multiset);
+  4. (Going Deeper) turn subarray xor questions into prefix-xor queries, count `x xor y < k`, take the minimum, handle a global xor, and query a range with a persistent trie.
 
-Strong contest signals:
+## Before You Start
 
-- "insert / erase / max xor query"
-- "find one stored number that maximizes `x xor y`"
-- "prefix xor values are inserted one by one, then each new prefix asks for best xor partner"
-- "the values are integers, but the natural traversal is by bits"
+- **Bits in C++** ([Bit Tricks](../../foundations/bit-tricks/)): bit `b` of `x` is `(x >> b) & 1`, `x |= 1 << b` sets it; `1 << 31` overflows `int`, use `1LL << b` for 64-bit values.
+- **Xor:** `x ^ y` has bit `b` equal to `1` exactly when `x` and `y` differ at bit `b`; `a ^ a = 0`, `a ^ 0 = a`, and xor is associative and commutative.
+- **Comparing numbers in binary:** of two numbers with the same width, the larger one has a `1` at the first (highest) bit where they differ.
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): with `pref[0] = 0`, a range answer is a difference of two prefixes; for xor, `xor(a[l..r]) = pref[r] ^ pref[l-1]`. Used only by a variant.
+- A [trie of words](../../strings/trie/) helps but is not needed: this page builds the binary one from scratch.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the task is about xor against **any subset** rather than against one stored element -> binary trie is the wrong family
-- only one offline batch of values matters and one linear scan or sort trick already works
-- the real task is still string-prefix lookup or dictionary matching -> [Trie](../../strings/trie/)
-- the statement needs counts like "how many prefixes have xor &lt; K" and you have not checked whether the starter's exact API still fits
+1. Write `13` and `6` in 4 bits, and compute `13 ^ 6`.
+2. Which is larger, `0b1000` or `0b0111`, and why does that hold for any width?
+3. For `a = [3, 5, 6]` (positions `1..3`), compute `pref[0..3]` for xor and check `xor(a[2..3]) = pref[3] ^ pref[1]`.
 
-## Prerequisites
+<Hint title="Answers">
+1. `13 = 1101`, `6 = 0110`, `13 ^ 6 = 1011 = 11`.
+2. `0b1000 = 8 > 7 = 0b0111`: a `1` at bit `b` is worth $2^b$, all lower bits together at most $2^b - 1$ ([Bit Tricks](../../foundations/bit-tricks/)).
+3. `pref = [0, 3, 6, 0]`; `pref[3] ^ pref[1] = 0 ^ 3 = 3 = 5 ^ 6` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+</Hint>
 
-- [C++ Language For Contests](../../foundations/cpp-language/) only at the level of reading and writing bits consistently
-- [Trie](../../strings/trie/) as the structural ancestor
-- [Prefix Sums](../../foundations/patterns/prefix-sums/) for the maximum-xor-subarray compare route
+**Key terms**
 
-Helpful compare points:
+- **binary trie** (0-1 trie): a trie whose edges are bits; every stored number is the path of its bits from the root, highest bit first.
+- **width** `B`: the fixed number of bits of every stored value (`B = max_bit + 1`); short numbers get leading zeros.
+- **prefix of a node**: the bits on the path from the root to it; node 0, the root, is the empty prefix, a leaf is a whole number.
+- **`cnt[v]`** (subtree count): how many stored values (with multiplicity) have `v`'s prefix.
+- **dead branch**: a node that still exists but has `cnt = 0`, because every value below it was erased.
+- **xor partner**: the stored `y` that makes `x ^ y` largest (or smallest).
+- **prefix xor** `pref[r] = a[1] ^ … ^ a[r]`, `pref[0] = 0` (Going Deeper).
 
-- [Trie](../../strings/trie/): same prefix-tree idea, but over characters rather than bits
-- [XOR Basis / Linear Basis](../../math/xor-basis/): use this when xor is taken against **any subset** rather than one stored element
-- [Fenwick Tree](../fenwick-tree/): not a fit when the target is "best xor partner" instead of one mergeable prefix aggregate
-- [Offline Tricks](../offline-tricks/): reordering queries does not remove the need for the xor data structure itself
+## Motivating Problem: Vasiliy's Multiset
 
-## Problem Model And Notation
+> A multiset `A` initially contains only the integer `0`. Process `q` queries:
+> `+ x` adds one `x` to `A`; `- x` removes one occurrence of `x` (it is guaranteed to be there);
+> `? x` prints the maximum of `x xor y` over all `y` in `A`.
+> Limits: $1 \le q \le 2 \cdot 10^5$, $1 \le x \le 10^9$.
 
-Let `S` be a multiset of non-negative integers.
+This is Codeforces [706D Vasiliy's Multiset](https://codeforces.com/problemset/problem/706/D) (time limit 4 s, memory 256 MB). Since `x ≥ 1`, the `0` is never removed, so `A` is never empty.
 
-Choose one fixed bit width:
+| Sample input | Sample output |
+| --- | --- |
+| `10`<br />`+ 8`<br />`+ 9`<br />`+ 11`<br />`+ 6`<br />`+ 1`<br />`? 3`<br />`- 8`<br />`? 3`<br />`? 8`<br />`? 11` | `11`<br />`10`<br />`14`<br />`13` |
 
-$$
-B + 1
-$$
+By hand: after the five inserts `A = {0, 8, 9, 11, 6, 1}`. For `? 3` the xors are `3, 11, 10, 8, 5, 2`, the maximum `11 = 3 ^ 8`.
+After `- 8` the best partner of `3` is `9` (`3 ^ 9 = 10`); `8 ^ 6 = 14` and `11 ^ 6 = 13`.
 
-and represent every value using bits:
+## From Brute Force To The Idea
 
-$$
-b_B b_{B-1} \dots b_0
-$$
+### Notation
 
-A binary-trie node corresponds to one binary prefix. Its children are:
-
-- `0` child
-- `1` child
-
-The key metadata is:
-
-- `cnt[v]`: how many stored numbers pass through node `v`
-
-That turns the trie from a static reachability structure into a dynamic multiset structure.
-
-The hidden contract is:
-
-```text
-every inserted value and every query must use the same bit width
-```
-
-Without that, the tree shape itself becomes inconsistent.
-
-## From Brute Force To The Right Idea
+`S` is the stored multiset. Every value has width `B` and bits $x_{B-1} \dots x_1 x_0$, where $x_b$ = `(x >> b) & 1` and bit 0 is the least significant.
+In the template `max_bit = B - 1`; for $x \le 10^9 < 2^{30}$, `B = 30` is enough, and the template's default `max_bit = 30` (`B = 31`) covers every non-negative `int`.
 
 ### Brute Force
 
-For a query value `x`, scan all `y in S` and compute:
+Keep `S` in a vector and answer `? x` by scanning it: `O(|S|)` per query. With half of the `q` operations inserts and the other half queries,
+the scans cost about $q^2 / 4$ steps: $10^{10}$ at $q = 2 \cdot 10^5$, far too slow.
 
-$$
-x \oplus y
-$$
+### The Idea: The Highest Differing Bit Decides
 
-Then take the maximum.
+Take two candidates `y` and `z`. Compare `x ^ y` and `x ^ z` from the top: at the first bit where they differ, the one with a `1` is larger,
+whatever the lower bits are, because $2^b > \sum_{j<b} 2^j = 2^b - 1$. So the best partner is found **bit by bit from the top**:
 
-This is fine for tiny sets, but if there are `q` insert / erase / query operations, the cost becomes:
+1. among the stored values, keep those whose bit `B-1` is the opposite of `x`'s, if there are any (they give a `1` at the top of the xor); otherwise keep all;
+2. among the kept ones, do the same with bit `B-2`, and so on down to bit 0.
 
-$$
-O(q \cdot |S|)
-$$
+"The stored values whose top bits equal a given prefix" is exactly a node of a trie over bit strings. Store every value as the path of its bits from the root,
+and keep in every node `cnt` = the number of stored values below it. Step `b` of the filter is then one move to a child, and "are there any?" is `cnt > 0`.
+Insert adds `1` along a path, erase subtracts `1`; a node is never deleted.
 
-or worse.
+<StringsFrame demo={btxDemo} input={OVERVIEW} step={OV} lang="en" />
 
-### The Bitwise Pivot
+What to notice: the trie of `{5, 2, 6}` (3 bits, `101`, `010`, `110`) has one leaf per value and one node per distinct prefix, each with its `cnt`.
+For `x = 3 = 011` the walk takes the opposite bit twice (green answer bits `11`) and is forced at bit 0, reaching `y = 5`: `3 ^ 5 = 6`, the maximum.
 
-For maximum xor, the most significant differing bit dominates all lower bits.
+### How Far It Scales
 
-So if we inspect bits from high to low:
+- **Time:** each operation visits one node per bit: `B + 1` nodes, `O(B)`. With `B = 31` and $q = 2 \cdot 10^5$, about $6.2 \cdot 10^6$ node visits in total.
+- **Memory:** every insert creates at most `B` new nodes, so there are at most `1 + B·(number of inserts)` nodes. A node is `array<int, 2>` plus an `int`: 12 bytes.
+  For Vasiliy's Multiset (the initial `0` plus up to $2 \cdot 10^5$ inserts, `B = 31`): `1 + 31 · 200001 = 6 200 032` nodes, 74 400 384 bytes, about 74.4 MB of 256 MB.
+  The bound is loose at the top of the tree: level `d` holds at most `min(2^d, number of values)` nodes, and with values below $2^{30}$ the top level has one node; summing level by level gives
+  at most `2 862 157` nodes, 34.3 MB, for any input. No recursion, so no stack.
+- **Vector growth:** `push_back` doubles the capacity; at the moment of a reallocation the old and the new block both exist. `reserve(1 + B·(q + 1))` (the solution does it) avoids that peak.
 
-- at bit `b`, if `x` has bit `0`, we prefer a stored number with bit `1`
-- if `x` has bit `1`, we prefer a stored number with bit `0`
+Brute force (half inserts, then half queries over `q/2` values) against the trie (31 node visits per operation), at about $10^8$ simple steps per second:
 
-That is a greedy choice, but it is safe because winning a higher bit is always better than anything lower bits can compensate for.
+| `q` | Brute force `q²/4` | 1 s? | Trie `31·q` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 250 000 | yes | 31 000 | yes |
+| 10⁴ | 25 000 000 | yes | 310 000 | yes |
+| 10⁵ | 2.5·10⁹ | no | 3.1·10⁶ | yes |
+| 2·10⁵ | 10¹⁰ | no | 6.2·10⁶ | yes |
 
-So instead of treating numbers as indivisible keys, we walk them by binary prefixes.
+## Worked Example, Step By Step
 
-That is exactly what a trie gives us.
+Width `B = 3` (values `0..7`), operations `+5 +2 +6 ?3 -5 ?3`. Nodes are numbered in creation order, as in the template; a leaf also shows its value.
 
-## Core Invariant And Why It Works
+### Part 1: Insert
 
-For every node representing one binary prefix `p`:
+After `insert(5)`, `insert(2)`, `insert(6)`:
+
+<StringsFrame demo={btxDemo} step={W.built} lang="en" />
+
+What to notice: 9 nodes (the root and 8 created). `5 = 101` and `6 = 110` share the prefix `1`, so node `1` has `cnt 2`; the root has `cnt 3`, the number of stored values.
+
+### Part 2: Query `max_xor_value(3)`
+
+`x = 3 = 011`. At bit 2, `x` has `0`, so the preferred child is `1`:
+
+<StringsFrame demo={btxDemo} step={W.take2} lang="en" />
+
+What to notice: the child `1` holds two values (`cnt 2`), so the walk takes it and the answer gets its top bit: `ans = 4`. The value `2` (prefix `0`) can no longer win.
+
+<StringsFrame demo={btxDemo} step={W.take1} lang="en" />
+
+What to notice: at bit 1, `x` has `1`, the preferred child is `0`, and the prefix `10` exists (it is `5`'s path): `ans = 4 + 2 = 6`.
+
+<StringsFrame demo={btxDemo} step={W.answer1} lang="en" />
+
+What to notice: at bit 0, `x` has `1`, but `100` is not stored: the walk is forced into `101`, bit 0 of the xor is `0`. The leaf is `y = 5` and the answer is `3 ^ 5 = 6`.
+
+### Part 3: Erase, Then Query Again
+
+`erase_one(5)` subtracts `1` along the path `1 → 10 → 101`:
+
+<StringsFrame demo={btxDemo} step={W.erased} lang="en" />
+
+What to notice: the nodes of `10` and `101` stay in the array with `cnt 0` (grey): a dead branch. Nothing is deleted; the node count is still 9.
+
+<StringsFrame demo={btxDemo} step={W.dead} lang="en" />
+
+What to notice: the second `max_xor_value(3)` takes `1` at bit 2 (`cnt 1`, the value `6`), then at bit 1 the preferred child `10` **exists but has `cnt 0`**. Looking only at "does the child exist?" would walk into a branch with no value.
+
+<StringsFrame demo={btxDemo} step={W.answer2} lang="en" />
+
+What to notice: forced into `11`, then `110` at bit 0 (opposite of `x`'s `1`): `y = 6`, answer `3 ^ 6 = 5`. A brute force over `{2, 6}` agrees: `3 ^ 2 = 1`, `3 ^ 6 = 5`.
+
+## Guided Exercise
+
+The visualizer runs the template's `insert`, `erase_one` and `max_xor_value` and opens on the worked example. Type the width and the operations (`+x` insert, `-x` erase one, `?x` maximum xor).
+
+1. Step to the first `?3`. Before each step, say which child is preferred, whether it is alive, and the new value of `ans`.
+2. Set `B = 3` and the operations `+0 +7 ?7 ?0 ?5`. Predict the three answers and the number of nodes, then run.
+3. Type `+4 -4 ?3`. What does `max_xor_value(3)` return, and why is that not `3 ^ 4`?
+4. With `B = 3`, how many nodes do `+0 +1` create, and how many `+0 +4`? Explain the difference with the shared prefix.
+
+<BinaryTrieXorViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`7` (`7 ^ 0`), `7` (`0 ^ 7`) and `5` (`5 ^ 0`; `5 ^ 7 = 2`). Seven nodes: the root, then `0` and `1`, then two nodes per level below, since `000` and `111` share nothing.
+</Hint>
+
+<Hint title="Check 3">
+`-1`: after the erase the root has `cnt 0`, the trie is empty, and the template returns `-1` (line `if (empty()) return -1;`). The nodes of `4 = 100` still exist; a walk that ignored `cnt` would answer `3 ^ 4 = 7` for a value that is gone ([mistake 1](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 4">
+`+0 +1`: 5 nodes (`000` and `001` share the prefix `00`, so only the last level splits). `+0 +4`: 7 nodes (they split at the top bit). The bound `1 + B·inserts = 7` is reached when values split at the root.
+</Hint>
+
+## Why It Works
+
+### Invariant
+
+> For every node `v` with prefix `p` (its first `d` bits, from bit `B-1` down), `cnt[v]` = the number of stored values, with multiplicity, whose top `d` bits are `p`. The root counts all stored values.
+
+All three operations keep it, and the query relies on it.
+
+### Insert Keeps The Invariant
+
+`insert(x)` visits exactly the nodes whose prefixes are prefixes of `x` (creating the missing ones with `cnt 0`) and adds `1` to each. One more value now has each of these prefixes, and no other prefix changed.
+
+### Erase Keeps The Invariant
+
+`erase_one(x)` first checks `count_value(x) > 0` (the leaf of `x` is alive), so `x` is stored. Then it subtracts `1` on the same path as `insert(x)`: one value fewer has each prefix of `x`. Nodes are not removed: a node with `cnt 0` stands for a prefix that no stored value has, which the invariant allows. Without the check, erasing a missing value would make counts negative.
+
+### The Query Returns The Maximum
+
+Let `v_b` be the node before bit `b` is decided, `S_b` the stored values below it, and `ans` the bits of the answer above `b`.
+
+> Claim: before bit `b`, `cnt[v_b] > 0`, and every `y` in `S_b` reaches the maximum of `x ^ y` over all of `S` in the bits above `b`.
+
+At the root this holds (`S_{B-1} = S`, non-empty, nothing decided yet). Step at bit `b`: let `w` be the child with the bit opposite to `x_b`.
+If `cnt[w] > 0`, every value below `w` gets a `1` at bit `b` of the xor, and they keep the best higher bits, so no value of `S` does better in the bits down to `b`; the walk moves to `w`.
+If `cnt[w] = 0` (missing or dead), no stored value with the best higher bits has a `1` at bit `b`; all of them sit below the other child, whose `cnt` equals `cnt[v_b] > 0`, so the walk moves there and loses nothing.
+After bit 0 the walk is at a leaf with `cnt > 0`: a stored `y` whose xor with `x` is the maximum in every bit, so `x ^ y` is the maximum. The greedy is correct only because the **highest** bit is decided first ([Key idea](#at-a-glance)).
+
+### Memory
+
+An insert creates at most one node per level, so at most `B` per insert; erase and query create none. Level `d` holds at most $\min(2^d, |S_{\text{inserted}}|)$ nodes. Both bounds give the numbers in [How Far It Scales](#how-far-it-scales).
+
+### Counterexample: Greedy From The Lowest Bit
+
+The proof needs the highest bit first. Decide bit 0 first instead, on `S = {1, 2}` and `x = 3 = 11`:
+
+| order | bit 0: `x` has `1`, prefer `0` | result |
+| --- | --- | --- |
+| lowest bit first | keep `y = 2 = 10` | `3 ^ 2 = 1` |
+| highest bit first | bit 1: `x` has `1`, prefer `0`: keep `y = 1 = 01` | `3 ^ 1 = 2` (the maximum) |
+
+What to notice: winning bit 0 gained `1` but lost bit 1, worth `2`. A low bit never pays for a high bit, so the walk must go from the root (the highest bit) down.
+
+## Implementation
+
+Every operation costs `O(B)` time; `insert` creates at most `B` nodes, the others none. Build with `BinaryTrieXor(max_bit)`, `0 ≤ max_bit ≤ 30`, and store only values `0 ≤ x < 2^(max_bit+1)`.
+
+| Operation | Result |
+| --- | --- |
+| `insert(x)` | one more copy of `x` (duplicates allowed) |
+| `erase_one(x)` | one copy less; `false` and no change if `x` is absent |
+| `count_value(x)` | copies of `x` stored |
+| `max_xor_value(x)` | max of `x ^ y`; `-1` if empty |
+| `min_xor_value(x)` | min of `x ^ y`; `-1` if empty ([variant](#minimum-xor-partner)) |
+| `count_xor_less(x, k)` | how many `y` have `x ^ y < k` ([variant](#counting-how-many-y-have-x-xor-y--k)) |
+
+The query in pseudocode:
 
 ```text
-cnt[p] = number of stored values whose fixed-width binary representation begins with p
-```
-
-This single invariant explains everything.
-
-### 1. Why Insert Works
-
-When inserting one number `x`:
-
-1. start at the root
-2. read bits from most significant to least significant
-3. create missing children as needed
-4. increment `cnt` on every visited node
-
-After that, every prefix on the path correctly records that one more number passes through it.
-
-### 2. Why Erase-One Works
-
-Erasing one occurrence of `x` means:
-
-1. traverse the exact bit path of `x`
-2. decrement `cnt` on every visited node
-
-The children can stay allocated even if `cnt` becomes zero.
-
-That is why deletion in the first starter is about **counts**, not physical node removal.
-
-### 3. Why Maximum-Xor Query Works
-
-Suppose we query value `x`.
-
-At bit `b`:
-
-- let `bit = (x >> b) & 1`
-- the preferred child is `bit ^ 1`
-
-If that preferred child exists and its count is positive, taking it makes the xor bit at position `b` equal to `1`.
-
-If not, we must take the same-bit child and accept xor bit `0`.
-
-This greedy rule is correct because:
-
-- a `1` at a more significant xor bit is always better than any pattern of lower bits
-- subtree counts tell us whether the preferred branch actually contains a live stored number
-
-So the trie turns "best xor partner" into a sequence of locally forced prefix choices.
-
-## Worked Examples
-
-### Example 1: Dynamic Multiset Maximum Xor
-
-This repo's flagship note:
-
-- [Vasiliy's Multiset](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/)
-
-Operations:
-
-- `+ x`: insert one occurrence
-- `- x`: erase one occurrence
-- `? x`: return the maximum value of `x xor y` over stored `y`
-
-This is the cleanest first benchmark because:
-
-- the multiset is truly dynamic
-- duplicates matter
-- maximum xor is the whole query target
-
-### Example 2: Maximum Xor Subarray
-
-Let prefix xors be:
-
-$$
-pref_i = a_0 \oplus a_1 \oplus \dots \oplus a_i
-$$
-
-Then xor of subarray `(l..r)` is:
-
-$$
-pref_r \oplus pref_{l-1}
-$$
-
-So when scanning prefixes left to right:
-
-- insert all previous prefix xors into the binary trie
-- for the current prefix xor, ask for its best xor partner already seen
-
-This is the bridge from "dynamic multiset query" to "bitwise array problem."
-
-### Example 3: Why Plain Trie Is Only The Ancestor
-
-In [Trie](../../strings/trie/), the natural questions are:
-
-- does this word exist?
-- how many words share this prefix?
-
-In binary trie, the natural questions are:
-
-- can I choose a stored branch that optimizes the xor bit here?
-
-So the structure is inherited from trie, but the contest objective is different:
-
-- dictionary logic -> membership / prefix counting
-- binary-trie logic -> numeric optimization under a fixed bit width
-
-## Complexity And Tradeoffs
-
-If the chosen width is `B + 1`, then:
-
-- insert: `O(B)`
-- erase-one: `O(B)`
-- max xor query: `O(B)`
-- memory: `O(number of created trie nodes)`
-
-For the ordinary `0 <= x <= 10^9` contest lane, `B = 30` is common.
-
-Tradeoffs:
-
-- great for "one stored element maximizing xor"
-- not the right tool for xor against arbitrary subsets
-- heavier than a simple sorted container when the statement never asks for bitwise optimization
-
-## Starter Fit
-
-The starter in this repo is intentionally narrow:
-
-- dynamic multiset of non-negative integers
-- fixed bit width chosen once
-- `insert`
-- `erase_one`
-- `count_value`
-- `max_xor_value`
-
-That is enough for:
-
-- `Vasiliy's Multiset`
-- maximum-xor-prefix style scans after a light wrapper
-
-It is **not** sold as:
-
-- a counting-trie for inequalities like `xor < K`
-- a signed-integer xor structure
-- a compressed bitwise Patricia trie
-
-## Pseudocode
-
-```text
-insert(x):
-    v = root
-    cnt[v]++
-    for b from MAX_BIT down to 0:
-        bit = (x >> b) & 1
-        if child[v][bit] missing:
-            create it
-        v = child[v][bit]
-        cnt[v]++
-
-max_xor_value(x):
-    if trie empty:
-        fail
-    v = root
-    ans = 0
-    for b from MAX_BIT down to 0:
-        bit = (x >> b) & 1
-        want = bit ^ 1
-        if child[v][want] exists and cnt[child[v][want]] > 0:
-            ans |= (1 << b)
-            v = child[v][want]
-        else:
-            v = child[v][bit]
+max_xor_value(x):                        # bits max_bit .. 0, root = node 0
+    if cnt[root] == 0: return -1
+    v = root; ans = 0
+    for b = max_bit down to 0:
+        w = child[v][1 - bit_b(x)]        # the opposite bit
+        if w exists and cnt[w] > 0: ans += 2^b; v = w
+        else: v = child[v][bit_b(x)]      # forced; it has cnt[v] > 0
     return ans
 ```
 
-## Implementation Notes
+### The Template
 
-- Fix the bit width once at construction time.
-- Seed the trie with `0` if the problem guarantees queries before any real insertion or if prefix-xor logic wants the empty prefix alive.
-- Deletion should only decrement counts; do not rely on node destruction.
-- If duplicates are allowed, `erase_one(x)` must remove exactly one occurrence.
-- If the statement value range is larger than `2^31`, widen both the stored type and the shift logic consistently.
+The exact file from `templates/`, checked by `binary-trie-xor.test.cpp` against a plain multiset scanned in full (all six operations, widths 1 to 5 bits, thousands of random operation lists), plus edge cases: an empty trie, duplicates, a dead branch, the full 31-bit width.
 
-## References And Repo Anchors
+<CodeFromFile path="templates/data-structures/binary-trie-xor.cpp" mark="37-49,61-70,73-89" />
 
-Research sweep refreshed on `2026-04-25`.
+- **Lines 37–49, `insert`:** `++cnt` on the root (line 39), then for each bit from `max_bit` down create the missing child (lines 42–45; its index is the current size, so node 0 stays the root) and add `1` to it (line 47).
+- **Lines 61–70, `erase_one`:** refuse when `count_value(x)` is `0` (line 62), else subtract `1` on the same path (lines 64–68). Nodes are never freed.
+- **Lines 73–89, `max_xor_value`:** `want = b ^ 1` is the opposite bit (line 79); the test `cnt > 0` on line 81 is what makes erase correct ([mistake 1](#common-mistakes)); line 85 is the forced move.
+- `min_xor_value` and `count_xor_less` (lines 92–125) are in [Going Deeper](#variants).
 
-Course / reference:
+### Full Solution Of The Motivating Problem
 
-- [OI Wiki: Trie](https://en.oi-wiki.org/string/trie/)
-- [USACO Guide: Trie](https://usaco.guide/gold/trie)
-- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf)
+The solution copies the three operations it needs (with `MAX_BIT = 30`, enough for $x \le 10^9$) and drops the checks that the statement makes unnecessary.
 
-Practice:
+<CodeFromFile path="solutions/data-structures/binary-trie-xor/vasiliysmultiset.cpp" mark="72-74,76-87" />
 
-- [Codeforces 706D - Vasiliy's Multiset](https://codeforces.com/problemset/problem/706/D)
-- [CSES - Maximum Xor Subarray](https://cses.fi/problemset/task/1655)
-- [SPOJ - SUBXOR](https://www.spoj.com/problems/SUBXOR/)
+- **Lines 72–74:** reserve `1 + 31·(q + 1)` nodes (74.4 MB at the limit, [How Far It Scales](#how-far-it-scales)), then insert the initial `0`. Since every `x ≥ 1`, the `0` is never erased and the trie is never empty.
+- **Lines 76–87:** `+` is `insert`, `-` is `erase_one` (guaranteed present, so no check), `?` prints `max_xor_value`.
+- On the sample it prints `11 10 14 13`. Total `O(q·B)` time, about $6.2 \cdot 10^6$ node visits.
 
-Repo anchors:
+## Common Mistakes
 
-- practice ladder: [Binary Trie / XOR Queries ladder](../../../practice/ladders/data-structures/binary-trie-xor/)
-- practice note: [Vasiliy's Multiset](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/)
-- starter template: [binary-trie-xor.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/binary-trie-xor.cpp)
-- notebook refresher: [Binary Trie hot sheet](../../../notebook/binary-trie-hot-sheet/)
-- compare point: [Trie](../../strings/trie/)
-- faster predecessor / successor over a bounded integer universe -> [X-Fast / Y-Fast Tries](../x-fast-y-fast-tries/)
+Each comes with a tiny input in the CF 706D format that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Trusting a child that exists but has `cnt = 0`.**
+
+```cpp
+if (to != -1) { ans |= 1 << bit; v = to; }        // WRONG: an erased branch still exists
+```
+
+Test: `3` / `+ 4` / `- 4` / `? 3`. Expected `3` (only `0` is left), this prints `7 = 3 ^ 4`. Fix: `to != -1 && trie[to].cnt > 0`. Removing nodes on erase instead is harder and unnecessary.
+
+**2. Forgetting the value that must be in the set.**
+
+```cpp
+BinaryTrieXor trie;                               // WRONG: no trie.insert(0)
+```
+
+Test: `1` / `? 5`. Expected `5` (`5 ^ 0`). Without the `0` the trie is empty: the template returns `-1`, a hand-written walk reads `child = -1` and crashes. The same mistake in a prefix-xor problem forgets `pref[0]` and misses every subarray that starts at position 1 ([variant](#maximum-xor-subarray-prefix-xor)).
+
+**3. A width that is too small (or a shift that overflows).**
+
+```cpp
+static constexpr int MAX_BIT = 28;                // WRONG for x up to 1e9: bit 29 is ignored
+```
+
+Test: `2` / `+ 536870912` / `? 0`. Expected `536870912` ($2^{29}$); with bits `28..0` both numbers look like `0` and this prints `0`. Fix: `max_bit` must satisfy $2^{\text{max\_bit}+1} > \max x$ (`29` for $10^9$, `30` for any `int`). For 64-bit values use `long long` and `1LL << bit`: `1 << bit` with `bit ≥ 31` is undefined.
+
+**4. Set semantics in a multiset.**
+
+```cpp
+end_flag[leaf] = false;                           // WRONG: removes every copy of x
+```
+
+Test: `4` / `+ 5` / `+ 5` / `- 5` / `? 2`. Expected `7` (one `5` is still there, `2 ^ 5 = 7`); a "present / absent" flag prints `2`. Fix: counts on every node, `erase_one` subtracts exactly one.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to binary tries.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Vasiliy's Multiset (motivating) | keep the multiset in a vector, scan it per query, `O(q · size)` | 7 (listed below) |
+| Maximum Xor Subarray ([variant](#maximum-xor-subarray-prefix-xor)) | every subarray, `O(n²)` | 7 |
+
+<CodeFromFile path="solutions/data-structures/binary-trie-xor/vasiliysmultiset.gen.cpp" mark="9-16" />
+
+Small inputs have up to 14 operations on values `1..15` (4 bits), so prefixes are shared, duplicates are common, and erased branches are queried again.
+Max inputs have $q = 2 \cdot 10^5$ in four shapes: random values up to $10^9$ inserted then queried (the most nodes), one value inserted and erased again and again, a random mix of the three operations, and values that differ only in the low bits under a set bit 29.
+
+<CodeFromFile path="solutions/data-structures/binary-trie-xor/vasiliysmultiset.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh vasiliysmultiset 500` in `solutions/data-structures/binary-trie-xor` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/binary-trie-xor --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: dropping `cnt > 0` (mistake 1) failed on edge case 3 (`+ 4 - 4 ? 3`: `7` instead of `3`) and in `binary-trie-xor.test.cpp`; not inserting `pref[0]` in Maximum Xor Subarray (mistake 2) failed on its edge case 1 (`n = 1`), where the sanitizer reported the read through `child = -1`.
+
+**When a binary-trie test fails,** print every node as `(prefix, cnt)` next to a brute-force count of the stored values with that prefix: a wrong `cnt` points at insert or erase; if all counts are right, print `(bit, preferred child, its cnt, ans)` for the failing query and find the first bit where the walk moved into a node with `cnt = 0` or skipped a live one.
+
+**Edge-case checklist for binary tries:**
+
+- only queries (the set holds just the initial `0`); an empty set if the problem allows it (`-1` or a special answer);
+- duplicates, and erasing one copy of a duplicate;
+- a value inserted and erased, then a query that prefers its branch (a dead branch);
+- the largest value of the width ($10^9$, $2^{29}$, $2^{30} - 1$) and `0`;
+- `pref[0]`: a subarray that starts at position 1, and `n = 1`;
+- all values equal; answers `0`;
+- 64-bit values (`1LL << b`) when the limits exceed $2^{31}$.
+
+The two generators cover all items except the empty set (Vasiliy's set always holds `0`) and 64-bit values (both problems stay below $2^{30}$); the template test covers both.
+
+## Going Deeper
+
+The core above recognises, proves, codes and tests the maximum-xor binary trie. This layer is the reference: prefix-xor reductions,
+the other queries the same tree answers (minimum, counting, k-th, mex under a global xor), the persistent trie for ranges, the trie as a
+divide-and-conquer skeleton, wider values, and where binary tries sit among other structures.
+
+## Variants
+
+### Maximum Xor Subarray (Prefix Xor)
+
+**Problem** (CSES [Maximum Xor Subarray](https://cses.fi/problemset/task/1655)): given `a[1..n]` ($n \le 2 \cdot 10^5$, $0 \le a_i \le 10^9$), find the maximum xor of a subarray.
+
+**Reduction.** With `pref[0] = 0` and `pref[r] = pref[r-1] ^ a[r]`, the xor of `a[l..r]` is `pref[r] ^ pref[l-1]`. For a fixed right end `r`, the best start is the stored `pref[l-1]` (`0 ≤ l-1 < r`) that maximises the xor with `pref[r]`: a maximum-xor query. Insert `pref[0]`, then for `r = 1..n` query `pref[r]` and insert it.
+
+<CodeFromFile path="solutions/data-structures/binary-trie-xor/maximumxorsubarray.cpp" mark="61-71" />
+
+**Example.** `a = [5, 1, 5, 9]`: `pref = [0, 5, 4, 1, 8]`; at `r = 4`, `8 ^ 5 = 13` (the subarray `1 5 9`, `l = 2`), the answer `13`. Time `O(n·B)`, memory at most `1 + 30·(n + 1) = 6 000 031` nodes, 72.0 MB (`MAX_BIT = 29`, `B = 30`). This solution has its own kit (brute force `O(n²)`, 7 edge cases).
+
+**Pitfall:** forgetting `pref[0]` ([mistake 2](#common-mistakes)); on `[1, 2, 4]` the answer `7` is the whole array, which needs `l - 1 = 0`. The same reduction with a counting query solves "how many subarrays have xor `< k`" ([counting](#counting-how-many-y-have-x-xor-y--k)).
+
+### Minimum Xor Partner
+
+Take the child with the **same** bit as `x` when it is alive; only otherwise take the other one, and pay $2^b$ (`min_xor_value`, lines 92–107). The proof is the [query proof](#the-query-returns-the-maximum) with "a `0` at bit `b`" as the preferred outcome.
+
+**Example.** `S = {2, 6}`, `x = 3`: bit 2 same (`0`) gives `2`'s branch, then bits `1` and `0`: `3 ^ 2 = 1`. Codeforces 923C *Perfect Security* pairs each `a_i`, in order, with the stored key that gives the smallest xor, then erases it: `min_xor_value` + `erase_one`.
+
+**Pitfall:** the minimum xor of a **pair inside one set** does not need a trie: it is reached by two neighbours in sorted order (if `a < b < c`, then `a ^ c ≥ min(a ^ b, b ^ c)`), so sort and scan.
+
+### Counting: How Many `y` Have `x xor y < k`
+
+`count_xor_less(x, k)` (lines 110–125) walks the path of `x ^ k`: at bit `b`, if `k_b = 1`, every `y` below the child with `y_b = x_b` makes the xor's bit `b` equal to `0 < 1` while the higher bits equal `k`'s, so all of them count; then the walk continues where the xor bit equals `k_b`. If `k_b = 0` there is only one way to stay equal. Values whose xor equals `k` are not counted.
+
+**Example.** `S = {2, 6}`, `x = 3`, `k = 5`: xors `1` and `5`, so the answer is `1`. Counting `≥ k` is `|S| − count_xor_less(x, k)`; counting `≤ k` is `count_xor_less(x, k + 1)` (watch `k + 1` at the top of the width).
+
+**Uses.** SPOJ [SUBXOR](https://www.spoj.com/problems/SUBXOR/): count subarrays with xor `< k` (prefix xors, query then insert). Codeforces 817E *Choosing The Commander*: warriors join and leave (insert / erase), count those with `p_i xor p_j < l_j`. Codeforces 665E *Beautiful Subarrays*: subarrays with xor `≥ k`.
+
+**Pitfall: the answer overflows `int`.** The number of subarrays is up to `n(n+1)/2`: $5 \cdot 10^9$ for $n = 10^5$. Sum the counts in `long long` (each single query fits `int`).
+
+### k-th Smallest Xor And Mex
+
+The same counts give order statistics of `x ^ y`. **k-th smallest:** at bit `b`, let `c` = `cnt` of the child with `y_b = x_b` (xor bit `0`); if `k ≤ c` go there, else `k -= c` and go to the other child, adding $2^b$. **Mex of a set of distinct values** (the smallest non-negative integer not stored): at bit `b` go left if the left subtree is not full (`cnt < 2^b`), else add $2^b$ and go right; stop at a missing child.
+
+**Global xor (Codeforces 842D *Vitya and Strange Lesson*).** "Xor every element with `z`" is never applied to the nodes: keep `Z`, the xor of all such updates; the stored values are really `y ^ Z`. A query on the real values is the same walk with the preferred direction flipped at every bit where `Z` has a `1`, i.e. a query for `x ^ Z` instead of `x`. Mex with a global xor walks "the child `Z_b`" first.
+
+**Pitfall:** "full subtree" for mex needs **distinct** values (insert each value once); with duplicates `cnt` overcounts.
+
+### Persistent Binary Trie: A Partner From A Range
+
+"Maximum of `x xor a_j` over `l ≤ j ≤ r`" asks a trie of only `a[l..r]`. Insert `a[1..n]` one by one **persistently** (copy the `B + 1` nodes on the insert path, [Persistent Data Structures](../persistent-data-structures/)): version `r` holds `a[1..r]`. The values of `a[l..r]` below a prefix are `cnt_r − cnt_{l−1}` of the two versions' nodes, so walk both versions at once and treat a child as alive when that difference is positive. Time `O(B)` per query, memory `O(n·B)` nodes (the same 12 bytes plus nothing: persistent nodes are never modified).
+
+**Example.** `a = [5, 2, 6]`, query `x = 3`, `[l, r] = [2, 3]`: versions 1 and 3; the branch of `5` has difference `0`, so the answer is `3 ^ 6 = 5`, not `6`.
+
+**Pitfall:** the root of version 0 must be a real empty node, so that `l = 1` works.
+
+### The Trie As A Divide-And-Conquer Skeleton
+
+The node of prefix `p` holds exactly the values that agree above bit `b`. Problems that split a set by the highest bit therefore recurse on the trie.
+**Xor-MST** (Codeforces 888G): in the minimum spanning tree of the complete graph with weights `a_i xor a_j`, each node with two children adds one edge between its two subtrees, the minimum-xor pair across them (Borůvka's idea, see [Minimum Spanning Tree](../../graphs/mst/)); `O(n·B²)` when every value of the smaller side queries the other side: a value is on the smaller side at most once per level. **Codeforces 1285D *Dr. Evil Underscores*:** minimise over `X` the maximum `a_i xor X`; at a node with one child the bit costs `0`, with two children it costs $2^b$ plus the cheaper child.
+
+### Wider Values
+
+Values up to $10^{18}$ need `long long`, `max_bit` up to `62`, and `1LL << bit` (Codeforces 282E *Sausage Maximization*, values up to $10^{12}$: 40 bits). The memory bound grows with `B`: each insert may add `B` nodes.
+Signed values do not fit this order (the sign bit makes negative numbers look large); add an offset or treat the sign bit separately.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| best partner, set changes online | the template: `insert` / `erase_one` / `max_xor_value` |
+| best subarray xor | prefix xors: query `pref[r]`, then insert it; start with `pref[0]` |
+| smallest xor with a given `x` | `min_xor_value` |
+| smallest xor of a pair in one set | sort, adjacent pairs (no trie) |
+| count `x ^ y < k` (or `≥ k`, `≤ k`) | `count_xor_less`, `long long` sums |
+| k-th smallest `x ^ y`, mex | the walk with counts; mex needs distinct values |
+| "xor every element with `z`" | keep `Z`, query with `x ^ Z` |
+| partner from `a[l..r]` | persistent trie, two versions at once |
+| split by the highest bit (Xor-MST, min-max xor) | recurse on the trie |
+
+For situations where a binary trie is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimisations
+
+**Static arrays.** `int ch[MAXNODES][2], cnt[MAXNODES]` with `MAXNODES = 1 + B·(max inserts)` costs the same 12 bytes per node and avoids vector growth; zero the used part between test cases, not the whole array.
+
+**Many tries.** Problems with one trie per key (Codeforces 979D keeps a trie per divisor, with the minimum value below each node to respect a bound) must sum the memory over all tries: count the inserts across all of them.
+
+**The tight width.** Use the smallest `max_bit` with $2^{\text{max\_bit}+1} > \max x$ (`__lg(max x)` for $\max x \ge 1$): fewer levels mean fewer nodes and steps. Every operation must use the same width.
+
+**Static set, one batch of queries.** When nothing is erased and all values are known, sorting the values and narrowing a range of the sorted array bit by bit is the same walk without the tree (each node is a range of the sorted array).
+
+**An empty set.** If the statement allows the set to be empty, decide the answer for that case before calling the query (the template returns `-1`).
+
+## Connections And History
+
+- **Trie of words.** A binary trie is the [Trie](../../strings/trie/) over the alphabet `{0, 1}` with every key of the same length `B`. The word trie answers membership and prefix counts; the binary trie answers optimisation under xor, because numerical order lines up with the bit order from the top. The counter `cnt` is the word trie's `pass_count`.
+- **XOR basis.** "Best xor with one stored value" is a trie; "best xor of any subset" is Gaussian elimination over bits, the [XOR basis](../../math/xor-basis/). Both decide bits from the top greedily.
+- **Prefix sums.** Xor is its own inverse, so prefix xors turn every "subarray xor" into "pair of prefixes", like [Prefix Sums](../../foundations/patterns/prefix-sums/) do for sums.
+- **Other integer tries.** [X-fast and Y-fast tries](../x-fast-y-fast-tries/) are binary tries over the universe with a hash table per level, for predecessor in `O(log log U)`. Patricia trees (compressed binary tries) remove the one-child chains.
+- **What it is not.** A [Fenwick tree](../fenwick-tree/) aggregates prefixes of positions, not bit prefixes of values; [offline tricks](../offline-tricks/) can reorder the queries (and remove erases), but each query still needs the trie.
+- **History.** Tries come from R. de la Briandais (1959) and E. Fredkin (1960, who named them from "retrieval"); D. R. Morrison's PATRICIA (1968) is the compressed binary form. Knuth, *The Art of Computer Programming*, Vol. 3, §6.3 (Digital Searching) treats binary tries and digital search trees. The maximum-xor walk is contest folklore, taught as the "0-1 trie" in the VNOI Wiki and OI Wiki.
+
+## Check Yourself
+
+1. Insert `9, 4, 12` into a 4-bit trie and query `max_xor_value(6)`. Which child is preferred at each bit, and what is the answer?
+
+<Hint title="Answer">
+`6 = 0110`. Bit 3: `x` has `0`, prefer `1`: alive (`9 = 1001`, `12 = 1100`), `ans = 8`. Bit 2: `x` has `1`, prefer `0`: `10` exists (`9`), `ans = 12`. Bit 1: `x` has `1`, prefer `0`: `100` exists, `ans = 14`. Bit 0: `x` has `0`, prefer `1`: `1001` exists, `ans = 15 = 6 ^ 9`.
+</Hint>
+
+2. (Find the bug.) Why does this erase break later queries?
+
+```cpp
+void erase_one(int x) {
+    int v = 0;
+    for (int bit = max_bit; bit >= 0; --bit) {
+        v = trie[v].child[(x >> bit) & 1];
+        --trie[v].cnt;
+    }
+}
+```
+
+<Hint title="Answer">
+The root's `cnt` is never decreased, so `empty()` stays false after the last value is erased, and `max_xor_value` walks into a trie whose root says "1 value" while every child has `cnt 0`: it follows `child[b]`, which may be `-1`. Decrease the root too (template line 64).
+</Hint>
+
+3. (Is the invariant still valid?) The values may now be negative `int`s, stored with `max_bit = 31`. Does the greedy still give the maximum of `x ^ y` as a signed number?
+
+<Hint title="Answer">
+No. Bit 31 is the sign: a `1` there makes the xor **negative**, so "prefer a `1` at the top" now picks the smallest result. The invariant on counts is fine; the ordering argument fails. Use an offset, or flip the preference at the sign bit ([Wider Values](#wider-values)).
+</Hint>
+
+4. (Going Deeper) Count the subarrays of `[3, 3, 3]` with xor `< 1`.
+
+<Hint title="Answer">
+`pref = [0, 3, 0, 3]`. Xor `0` means equal prefixes: pairs `(0, 2)` and `(1, 3)`, so `2` subarrays (`a[1..2]` and `a[2..3]`). With the trie: insert `pref[0]`, then for `r = 1, 2, 3` query `count_xor_less(pref[r], 1)` before inserting `pref[r]`: `0, 1, 1`, sum `2`.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "binary trie" (and which query) or name the better tool.
+
+   - (a) $q \le 2 \cdot 10^5$ operations: add a number, remove a number, print the largest xor of a given number with a stored one.
+   - (b) Maximum xor of a **subset** of $n \le 10^5$ numbers.
+   - (c) Maximum xor of a subarray.
+   - (d) For each query `x`, the number of stored values `≤ x`.
+   - (e) The smallest xor of two different elements of an array.
+   - (f) For each query `(l, r, x)`, the maximum of `x xor a_j` with `l ≤ j ≤ r`.
+
+<Hint title="Answer">
+(a) binary trie, `max_xor_value` with erase. (b) a trap: any subset is the XOR basis. (c) binary trie on prefix xors. (d) a trap: an order query, Fenwick over compressed values or an ordered set. (e) a trap: sort and take adjacent pairs (a trie also works, but is not needed). (f) persistent binary trie.
+</Hint>
+
+6. Why does `cnt` make erase easy, compared to deleting nodes?
+
+<Hint title="Answer">
+A node with `cnt = 0` is already ignored by every query (the `cnt > 0` test), so erase only subtracts along one path in `O(B)`; physically freeing nodes would need parent links and a check of the sibling at every level, for no gain in time ([mistake 1](#common-mistakes)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating. No binary-trie problem from VNOJ is in the repo's VNOI Wiki index (the Trie article's VNOJ problems are word tries, on the [Trie](../../strings/trie/) page).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: '706D - Vasiliy\'s Multiset', url: 'https://codeforces.com/problemset/problem/706/D', rating: 1800, note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Maximum Xor Subarray', url: 'https://cses.fi/problemset/task/1655', note: 'prefix xor reduction, solved in full in Variants' },
+		{ judge: 'Codeforces', name: '923C - Perfect Security', url: 'https://codeforces.com/problemset/problem/923/C', rating: 1800, note: 'minimum xor partner + erase_one' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'SUBXOR', url: 'https://www.spoj.com/problems/SUBXOR/', note: 'counting x ^ y < k on prefix xors; long long total' },
+		{ judge: 'Codeforces', name: '1285D - Dr. Evil Underscores', url: 'https://codeforces.com/problemset/problem/1285/D', rating: 1900, note: 'the trie as a divide-and-conquer skeleton' },
+		{ judge: 'Codeforces', name: '817E - Choosing The Commander', url: 'https://codeforces.com/problemset/problem/817/E', rating: 2000, note: 'counting with insert and erase' },
+		{ judge: 'Codeforces', name: '842D - Vitya and Strange Lesson', url: 'https://codeforces.com/problemset/problem/842/D', rating: 2000, note: 'mex under a global xor' },
+		{ judge: 'Codeforces', name: '665E - Beautiful Subarrays', url: 'https://codeforces.com/problemset/problem/665/E', rating: 2100, note: 'counting xor >= k on prefix xors, memory at n = 1e6' },
+		{ judge: 'Codeforces', name: '282E - Sausage Maximization', url: 'https://codeforces.com/problemset/problem/282/E', rating: 2200, note: 'prefix and suffix xors, 40-bit values (wider values)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '979D - Kuro and GCD and XOR and SUM', url: 'https://codeforces.com/problemset/problem/979/D', rating: 2200, note: 'one trie per divisor with subtree minimum (many tries)' },
+		{ judge: 'Codeforces', name: '888G - Xor-MST', url: 'https://codeforces.com/problemset/problem/888/G', rating: 2300, note: 'divide and conquer on the trie + minimum xor across two subtrees' },
+		{ judge: 'Codeforces', name: '1720D2 - Xor-Subsequence (hard version)', url: 'https://codeforces.com/problemset/problem/1720/D2', rating: 2400, note: 'DP whose best transition is a trie query with extra data per node' },
+	]}
+/>
+
+For *Perfect Security*:
+
+<Hint n={1}>
+To make the message lexicographically smallest, make the first number as small as possible, then the second, and so on: greedy, one position at a time.
+</Hint>
+
+<Hint n={2}>
+Put all keys in the trie; for each `a_i` take `y` with the smallest `a_i ^ y` ([minimum xor](#minimum-xor-partner)), print the xor, and `erase_one(y)`. You need `y` itself: read it from the path (or store the value at the leaf).
+</Hint>
+
+For *SUBXOR*:
+
+<Hint n={1}>
+Subarray xor = `pref[r] ^ pref[l-1]`. For each `r`, count the earlier prefixes `p` with `pref[r] ^ p < k`.
+</Hint>
+
+<Hint n={2}>
+Insert `pref[0] = 0` first, then for each `r` add `count_xor_less(pref[r], k)` to a `long long` total and insert `pref[r]`.
+</Hint>
+
+For *Vitya and Strange Lesson*:
+
+<Hint n={1}>
+Keep one number `Z` = the xor of all updates. The array is really `a_i ^ Z`; the values themselves never change.
+</Hint>
+
+<Hint n={2}>
+Insert each distinct value once. The mex of `{a_i ^ Z}`: at bit `b`, the "left" side is the child `Z_b`; if it is full (`cnt = 2^b`), add $2^b$ and go to the other child, else go into it.
+</Hint>
+
+For *Beautiful Subarrays*:
+
+<Hint n={1}>
+Count pairs of prefixes with `pref[r] ^ pref[l-1] ≥ k`: that is `r − count_xor_less(pref[r], k)` before inserting `pref[r]` (there are `r` stored prefixes).
+</Hint>
+
+<Hint n={2}>
+With $n = 10^6$ and 30 bits the simple bound is `1 + 30·(n + 1)` nodes, 360 MB: too much. The per-level bound gives at most about 12 million nodes (144 MB): use static arrays of that size, not a doubling vector.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Binary trie: contest checklist">
+
+**Key takeaways:**
+
+- Each number is a root-to-leaf path of its bits, highest first, with one fixed width; each node counts the numbers below it.
+- Maximum xor: at each bit take the opposite child if its `cnt > 0`; the highest differing bit decides, so the greedy is optimal.
+- Erase subtracts `1` along a path; dead nodes stay and are skipped by the `cnt` test.
+- Subarray xor = xor of two prefix xors: query, then insert, starting with `pref[0] = 0`.
+
+**Recognition cues:** "maximum / minimum xor with a stored number", "insert / erase / query", "subarray xor", "count pairs with xor `< k`".
+
+**Core to know by heart:**
+
+```cpp
+for (int bit = max_bit; bit >= 0; --bit) {
+    int b = (x >> bit) & 1, to = trie[v].child[b ^ 1];
+    if (to != -1 && trie[to].cnt > 0) ans |= 1 << bit, v = to;
+    else v = trie[v].child[b];
+}
+```
+
+**Before submitting:**
+
+- the `cnt > 0` test, not only `child != -1` ([mistake 1](#common-mistakes));
+- the initial `0` / `pref[0]` inserted ([mistake 2](#common-mistakes));
+- width: $2^{\text{max\_bit}+1} > \max x$, `1LL` for 64-bit ([mistake 3](#common-mistakes)); counts, not flags ([mistake 4](#common-mistakes));
+- counting answers in `long long`; run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** `O(B)` per operation; nodes ≤ `1 + B·inserts`, 12 bytes each (74.4 MB at $2 \cdot 10^5$ inserts, 31 bits); reserve or use static arrays.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; ask for the brute-force cost at $q = 2 \cdot 10^5$ (about $10^{10}$).
+2. (10 min) On the board: `0111` against `1000`. Students explain why the top bit wins, then list `{5, 2, 6}` in 3 bits and filter by hand for `x = 3`.
+3. (10 min) Draw the trie of `{5, 2, 6}` with `cnt`; run the query with the visualizer.
+4. (10 min) Erase `5`, query again: ask "what goes wrong if we only check that the child exists?" (mistake 1).
+5. (10 min) The template line by line; students predict the node count for `+0 +7` and `+0 +1`.
+
+**Homework:** Vasiliy's Multiset, Maximum Xor Subarray.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The proof of the query (claim and induction) and the counterexample "lowest bit first" on `{1, 2}`, `x = 3`.
+7. (15 min) Prefix xors and counting `< k` (SUBXOR on `[3, 3, 3]`, `k = 1`).
+8. (10 min) Memory at the limits: `1 + B·inserts` and the per-level bound; why `reserve`.
+9. (5 min) Inject mistake 1 into the solution and run the stress test live.
+
+**Homework:** Perfect Security, SUBXOR, Choosing The Commander; strong students Vitya and Strange Lesson.
+
+**Board example:** `{5, 2, 6}`, query `3`, erase `5`, query `3` (answers `6`, then `5`).
+
+**Questions to ask:** "Why can a low bit never compensate for a high bit?" "Why do we never need to delete a node?" "Where does the subarray start when we use `pref[0]`?"
+
+**Typical mistakes:** Common Mistakes 1 (the most frequent, invisible without erases in the tests), 2 (forgotten `0` / `pref[0]`), 3 (width and `1 << 31`), 4 (flags in a multiset); in counting variants, `int` totals.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [VNOI Wiki: Trie](https://wiki.vnoi.info/algo/string/trie) (in Vietnamese): the section "Xử lí truy vấn tìm XOR lớn nhất" with the same greedy walk and its proof sketch ($2^i$ beats all lower bits), and the worked problems *Kuro and GCD and XOR and SUM*, *Vitya and Strange Lesson*, *Bitwise Xor*; exercise list "Trie nhị phân" (SUBXOR, XOR Key, Xor Submatrix).
+- [OI Wiki: Trie](https://en.oi-wiki.org/string/trie/): the 0-1 trie for maximum xor and its maintenance with counts.
+- [USACO Guide: Tries (Advanced, String Searching)](https://usaco.guide/adv/string-search#tries): the trie section, with xor-trie practice problems (Set XOR-Min, Xor-MST, Klasika).
+- D. E. Knuth, *The Art of Computer Programming*, Vol. 3, §6.3 *Digital Searching*: binary tries, digital search trees, Patricia.
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf): tries and bit manipulation background.
+- [CSES Problem Set](https://cses.fi/problemset/), Bitwise Operations section.
+
+**Repo anchors:**
+
+- Template: [binary-trie-xor.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/binary-trie-xor.cpp) and its test `binary-trie-xor.test.cpp`
+- [Vasiliy's Multiset note](../../../practice/ladders/data-structures/binary-trie-xor/vasiliysmultiset/), [Maximum Xor Subarray note](../../../practice/ladders/data-structures/binary-trie-xor/maximumxorsubarray/), [Binary Trie ladder](../../../practice/ladders/data-structures/binary-trie-xor/)
+- [Binary Trie hot sheet](../../../notebook/binary-trie-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [XOR Basis](../../math/xor-basis/) (xor of any subset), then [Persistent Data Structures](../persistent-data-structures/) (the range version), and [Minimum Spanning Tree](../../graphs/mst/) for Xor-MST.

@@ -56,7 +56,7 @@
 					<g data-mark={frame.marks?.[x.id]}>
 						<rect class="cpv-shape" class:pending={v === undefined} x={b.x - b.w / 2} y={b.y} width={b.w} height={NODE_H} rx="8" />
 						{#if v !== undefined}<text class="cpv-text" x={b.x} y={b.y + 18} text-anchor="middle">{v}</text>{/if}
-						<text class="cpv-sub" x={b.x} y={b.y + (v === undefined ? 24 : 33)} text-anchor="middle">{intervalText(x, style)}</text>
+						<text class="cpv-sub" x={b.x} y={b.y + (v === undefined ? 24 : 33)} text-anchor="middle">{intervalText(x, style, frame.shape.base ?? 0)}</text>
 					</g>
 					{#if ptr}
 						<g class="st-ptr" data-mark={ptr.mark}><text class="cpv-pointer" x={b.x - b.w / 2 + 1} y={b.y - 4}>{ptr.text}</text></g>
@@ -81,6 +81,7 @@
 					bracketLabel={frame.array.bracket?.label ?? ''}
 					pointers={frame.array.pointers}
 					cellWidth={L.cellW}
+					indexBase={frame.shape.base ?? 0}
 				/>
 			</div>
 		</div>

@@ -1,0 +1,716 @@
+---
+title: "Sequence Alignment: LCS And Edit Distance"
+description: "Compare two sequences with a table over their prefixes: dp[i][j] for a[0..i) and b[0..j). Edit distance (insert, delete, replace) and the longest common subsequence in O(nm) time, two rows of memory for the value, the full table or Hirschberg's linear-space method for the alignment itself, and the bit-parallel speed-up."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 100
+prerequisites:
+  - topics/dp/foundations
+related:
+  - topics/dp/longest-increasing-subsequence
+  - topics/dp/interval-dp
+  - topics/dp/bit-parallelism
+  - topics/strings/hashing
+  - topics/strings/suffix-array-lcp
+  - topics/foundations/recurrences-master-theorem
+templates:
+  - templates/dp/edit-distance.cpp
+  - templates/dp/lcs-with-path.cpp
+  - templates/dp/hirschberg-lcs.cpp
+  - templates/dp/lcs-bit-parallel.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W2 of the content revision plan: LCS, edit distance, reconstruction, Hirschberg, four-Russians idea, bit-parallel LCS). Motivating problem CSES 1639 Edit Distance (solved in full, two rows); AtCoder EDPC F LCS solved in full in Variants (full table + walk back). Scope covered: edit distance recurrence with the alignment proof, the 'diagonal on a match' lemma, LCS with reconstruction, insert/delete-only distance and shortest common supersequence, palindrome insertion via LCS, Hirschberg (time <= 2nm proof, O(n + m) memory, recursion depth ceil(log2 n)), weighted costs / global and local alignment, Damerau transpositions, banded distance, one long string (swap value and index, VNOI Wiki), LCS of permutations -> LIS, bit-parallel LCS (template), four-Russians idea (no code). Figure plan: overview yes (dp-table: dp[4][5] of LOVE -> MOVIE reads its three neighbours), step figures 5 (dp-table engine on edit_table / edit_script), visualizer yes (EditDistanceViz, dp-table engine, runs edit_table + edit_script of the template, opens on LOVE MOVIE), LCS table figure and Hirschberg split figure in Variants; every number asserted in viz/sequence-alignment-lcs-edit-distance/alignment.test.ts. Kits: editdistance (BFS over strings brute, 9 edge cases, 4 max shapes), lcs (every subsequence of the shorter string, check.cpp recomputes the length so max tests are checked too, 8 edge cases, 4 max shapes); templates edit-distance, lcs-with-path, hirschberg-lcs, lcs-bit-parallel each with a .test.cpp. Injected bugs: dropping cur[0] = i in editdistance passes the sample (2) and is caught by edge case 6 (3 instead of 4); walking back on dp values in lcs passes all edge cases and is caught by small seed 3 (prints d for dbbadacd / c). Convention: 0-based std::string, dp[i][j] over prefix lengths, dp[0..n][0..m]. History years and authors, Masek-Paterson (JCSS 1980), Backurs-Indyk (STOC 2015), Abboud-Backurs-Vassilevska Williams (FOCS 2015): citations checked 2026-12-02 (Crossref, Wikipedia, git-diff manual); corrected: Hunt-Szymanski is a variant of the Hunt-McIlroy algorithm of the original diff. Open questions: Catching Cheaters as Medium; CF 56D as Hard (it prints positions); should Damerau / banded distance get templates?"
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import EditDistanceViz from '~/components/viz/sequence-alignment-lcs-edit-distance/EditDistanceViz.svelte';
+import { messages, legend } from '~/components/viz/sequence-alignment-lcs-edit-distance/alignment';
+import { steps, stepIndex, overviewCaption, walkLegend, lcsFigure, hirschbergFigure } from '~/components/viz/sequence-alignment-lcs-edit-distance/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const S = steps('en');
+export const F = stepIndex(S);
+export const LF = lcsFigure('en');
+export const HF = hirschbergFigure('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+Two strings are compared by aligning them: letters are kept, replaced, deleted or inserted, and the cheapest alignment is the
+**edit distance**; the most letters kept in order is the **longest common subsequence** (LCS). Both are one table over the
+two **prefixes**, `dp[i][j]` for `a[0..i)` and `b[0..j)`, filled row by row from three neighbours. This page builds the table,
+proves it, keeps only two rows when the value is enough, and recovers the alignment itself, even in linear memory.
+
+## At A Glance
+
+- **Use when:** two sequences are compared letter by letter, in order, and gaps are allowed. Statement phrases: "fewest insertions, deletions and replacements to turn `a` into `b`", "edit / Levenshtein distance", "longest common subsequence", "longest sequence that appears in both (not necessarily contiguous)", "align two DNA strings with these scores", "fewest characters to delete from both so that they become equal", "shortest string containing both as subsequences", "fewest insertions to make `s` a palindrome"; limits $n, m \le 5000$ (often $3000$) for `O(nm)`.
+- **Do not use when:**
+  - the common part must be **contiguous** (longest common substring): another recurrence, `dp[i][j] = dp[i−1][j−1] + 1` on a match and `0` otherwise, or binary search with [String Hashing](../../strings/hashing/), or a [suffix array](../../strings/suffix-array-lcp/) for long strings;
+  - both sequences are **permutations** of the same values and long ($n \sim 10^5$): rename by positions and take the [Longest Increasing Subsequence](../longest-increasing-subsequence/) in `O(n log n)`;
+  - you only ask whether `s` **is a subsequence** of `t`: one greedy two-pointer scan, `O(n + m)`;
+  - the only operation is **swapping neighbours**: the answer is an inversion count, not an alignment;
+  - $n \cdot m$ is far beyond $10^9$ and only the LCS length is needed: keep the recurrence, but run it [bit-parallel](#bit-parallel-lcs) (`O(nm/64)`).
+- **Key idea:** look at the **last letters** of the two prefixes. In an optimal alignment the last column either pairs `a[i−1]` with `b[j−1]` (keep, or replace for 1), or deletes `a[i−1]`, or inserts `b[j−1]`; each leaves a pair of shorter prefixes. So `dp[i][j]` is the best of three neighbours: diagonal, above, left. Row 0 and column 0 are the empty prefix.
+- **Complexity:** `O(nm)` time; `O(m)` extra memory (two rows) for the distance or the LCS length, `O(nm)` memory for the full table that the walk back needs: $4(n+1)(m+1)$ bytes of `int`, 100 MB at $n = m = 5000$; [Hirschberg](#hirschberg-linear-space-reconstruction) recovers the alignment in `O(nm)` time and `O(n + m)` memory ([numbers](#how-far-it-scales)).
+- **Template:** [edit-distance.cpp](#the-template): `edit_table` (full table), `edit_distance` (two rows), `edit_script` (walk back); LCS in [lcs-with-path.cpp](#lcs-and-its-reconstruction), linear space in [hirschberg-lcs.cpp](#hirschberg-linear-space-reconstruction). **Convention:** 0-based `std::string` `a` (length `n`) and `b` (length `m`); `dp[i][j]` is indexed by **prefix lengths**, `dp[0..n][0..m]`, so cell `(i, j)` looks at the letters `a[i−1]` and `b[j−1]`.
+- **Main trap:** mixing the prefix length `i` with the letter index `i − 1`, and forgetting the base row and column (`dp[i][0] = i`, `dp[0][j] = j`), which a two-row loop must reset in every row ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. write the edit-distance and LCS recurrences from "what happens to the last letters" and prove them;
+  2. fill the table in `O(nm)`, and keep two rows when only the value is needed;
+  3. walk back from `dp[n][m]` to print an optimal script or one LCS;
+  4. (Going Deeper) recover an LCS in `O(n + m)` memory with Hirschberg, and choose between weighted, local, banded, permutation and bit-parallel variants.
+
+## Before You Start
+
+- **DP thinking** ([DP Foundations](../foundations/)): a state with an exact meaning, a recurrence over smaller states, a base case and an order in which every state read is already final.
+- **2D tables in C++** ([DP Foundations](../foundations/)): `vector<vector<int>> dp(n + 1, vector<int>(m + 1))`, and its size in bytes.
+- **Strings** ([C++ For Contests](../../foundations/cpp-language/)): `std::string` is 0-based, `s[k]` for `0 ≤ k < s.size()`, and a **subsequence** keeps letters in order with gaps allowed (`ACE` is a subsequence of `ABCDE`, `CA` is not).
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. How many prefixes does a string of length 4 have, counting the empty one? Which letter is the last one of the prefix of length `i`?
+2. A grid DP reads `dp[i−1][j]` and `dp[i][j−1]`. Which loop order computes every cell after the cells it reads?
+3. How many bytes does a `vector<vector<int>>` of `5001 × 5001` cells use (ignoring the row headers), and does it fit in 256 MB?
+
+<Hint title="Answers">
+1. Five prefixes, of lengths `0, 1, 2, 3, 4`; the prefix of length `i ≥ 1` ends with the letter at index `i − 1`.
+2. Rows from top to bottom, and inside a row from left to right ([DP Foundations](../foundations/)). The diagonal `dp[i−1][j−1]` is then ready too.
+3. $4 \cdot 5001^2 = 100\,040\,004$ bytes, about 100 MB: it fits, but a `long long` table (200 MB) or two such tables would not.
+</Hint>
+
+**Key terms**
+
+- **prefix** `a[0..i)`: the first `i` letters of `a`; `i = 0` is the empty prefix.
+- **subsequence**: letters taken in order, gaps allowed; a **common subsequence** is one of both strings, and the **LCS** is a longest one.
+- **edit operation**: insert one letter, delete one letter, or replace one letter by another, each with cost 1.
+- **edit distance** (Levenshtein distance): the fewest edit operations that turn `a` into `b`.
+- **alignment**: the two strings written one above the other with gaps, column by column; a column is a match, a mismatch (replace), a deletion or an insertion.
+- **walk back** (reconstruction): following, from `dp[n][m]`, a neighbour that produced each value, to list the operations or the LCS.
+- **two-row DP** (rolling array): keeping only rows `i − 1` and `i` of the table.
+
+## Motivating Problem: Edit Distance
+
+> The edit distance between two strings is the minimum number of operations required to transform one string into the other. The allowed operations are: add one character to the string, remove one character from the string, replace one character in the string. Calculate the edit distance between two strings of uppercase letters.
+> Limits: $1 \le n, m \le 5000$.
+
+This is CSES [Edit Distance](https://cses.fi/problemset/task/1639) (time limit 1 s, memory 512 MB).
+
+**Input:** the string `a` (length `n`), then the string `b` (length `m`). **Output:** the edit distance.
+
+| Sample input | Sample output |
+| --- | --- |
+| `LOVE`<br />`MOVIE` | `2` |
+
+By hand: replace `L` by `M` (`MOVE`), then insert `I` before `E` (`MOVIE`): two operations. One is not enough: the lengths differ by one, so one operation would have to be an insertion, and no single inserted letter turns `LOVE` into `MOVIE` (the first letters differ).
+
+## From Brute Force To The Idea
+
+### Notation
+
+`a` has length `n`, `b` has length `m`, both 0-based. The state, as one exact sentence:
+
+> **`dp[i][j]` = the edit distance between the prefixes `a[0..i)` and `b[0..j)`.**
+
+The answer is `dp[n][m]`. Row `i` is about the first `i` letters of `a`; its last letter is `a[i−1]`.
+
+### Brute Force
+
+Every way to turn `a` into `b` with the fewest operations can be drawn as an **alignment**: the letters of `a` that survive stand above the letters of `b` they become (equal: free, different: one replacement), the others are deleted or inserted. Trying all alignments means trying every path from the top-left to the bottom-right corner of an $(n+1) \times (m+1)$ grid with steps right, down and diagonal: the Delannoy number $D(n, m)$, already $D(4, 5) = 681$ for the sample and $D(20, 20) \approx 2.6 \cdot 10^{14}$ for two words of 20 letters. The waste: every path through the cell `(i, j)` re-solves the same pair of prefixes.
+
+### The Observation: Look At The Last Column
+
+Take an optimal alignment of `a[0..i)` and `b[0..j)` and look at its **last column**. There are only three kinds:
+
+- `a[i−1]` above `b[j−1]`: free if they are equal, one replacement otherwise; what is left aligns `a[0..i−1)` with `b[0..j−1)`;
+- `a[i−1]` above a gap: one deletion; what is left aligns `a[0..i−1)` with `b[0..j)`;
+- a gap above `b[j−1]`: one insertion; what is left aligns `a[0..i)` with `b[0..j−1)`.
+
+The rest of the alignment must be optimal for its own pair of prefixes (otherwise swap in a cheaper one). So
+
+$$
+\mathrm{dp}[i][j] = \min\bigl(\mathrm{dp}[i-1][j-1] + [a_{i-1} \ne b_{j-1}],
+$$
+
+$$
+\qquad \mathrm{dp}[i-1][j] + 1,\ \ \mathrm{dp}[i][j-1] + 1\bigr),
+$$
+
+with $\mathrm{dp}[i][0] = i$ (delete everything) and $\mathrm{dp}[0][j] = j$ (insert everything). Each cell reads its **diagonal**, the cell **above** and the cell to the **left**, all of them already computed in row-major order.
+
+<DpTableFigure steps={S} at={F.c45} messages={messages} lang="en" legend={legend('en').slice(0, 3)} caption={overviewCaption('en')} />
+
+What to notice: the three arrows are the three possible last columns. The diagonal is labelled *keep* here because `E = E`; for different letters it is *repl* and costs 1. The green arrow is the option the minimum picked.
+
+### How Far It Scales
+
+- **Time:** one `O(1)` minimum per cell, $n \cdot m$ cells: $25 \cdot 10^6$ at $n = m = 5000$. Measured with `-O2` on an Apple-silicon laptop: 0.02 s for the two-row loop at $5000 \times 5000$, 0.34 s at $20\,000 \times 20\,000$ ($4 \cdot 10^8$ cells).
+- **Memory, full table:** $4(n+1)(m+1)$ bytes of `int`: 100 040 004 bytes (about 100 MB) at $n = m = 5000$, measured 111 MB of resident memory. It fits in 256 MB, but a `long long` table (200 MB) is risky and $n = m = 10\,000$ (400 080 004 bytes) does not fit.
+- **Memory, two rows:** $8(m+1)$ bytes: 40 008 bytes at $m = 5000$. Enough for the **value**, not for the walk back (it needs the rows already thrown away; see [Hirschberg](#hirschberg-linear-space-reconstruction) for the `O(n + m)` way to get both).
+- **Recursion:** none; the loops are iterative. Hirschberg recurses $\lceil \log_2 n \rceil$ levels deep (13 at $n = 5000$).
+- **Values:** at most $\max(n, m)$, so `int` is plenty (even `uint16_t` would do up to 65 535).
+
+The brute force already tries $D(10, 10) = 8\,097\,453$ alignments at $n = m = 10$ and $2.6 \cdot 10^{14}$ at $n = m = 20$; the table:
+
+| $n = m$ | cells | 1 s? | full table | two rows |
+| --- | --- | --- | --- | --- |
+| 10 | 100 | yes | 484 B | 88 B |
+| 20 | 400 | yes | 1 764 B | 168 B |
+| 5 000 | $2.5 \cdot 10^7$ | yes | 100 MB | 40 KB |
+| 20 000 | $4 \cdot 10^8$ | yes | 1.6 GB | 160 KB |
+| 100 000 | $10^{10}$ | no | 40 GB | 800 KB |
+
+Exact bytes: 100 040 004 at 5 000, 1 600 160 004 at 20 000; "1 s?" is for the two-row loop (0.34 s measured at 20 000). At $n = m = 10^5$ only the [bit-parallel](#bit-parallel-lcs) LCS length fits: 156 300 000 word steps.
+
+## Worked Example, Step By Step
+
+`a = LOVE`, `b = MOVIE`. Rows are prefixes of `a` (shown by their last letter, `∅` = empty), columns prefixes of `b`. The figures are steps of `edit_table` and `edit_script` from the template.
+
+<DpTableFigure steps={S} at={F.base} messages={messages} lang="en" legend={legend('en').slice(0, 3)} />
+
+What to notice: before any comparison, row 0 is `0 1 2 3 4 5` (insert `j` letters) and column 0 is `0 1 2 3 4` (delete `i` letters). These are real answers for an empty prefix, not placeholders.
+
+<DpTableFigure steps={S} at={F.c11} messages={messages} lang="en" legend={legend('en').slice(0, 3)} />
+
+What to notice: `L ≠ M`, so the diagonal costs `0 + 1`, and deleting or inserting costs `1 + 1`. `dp[1][1] = 1`: one replacement.
+
+<DpTableFigure steps={S} at={F.c22} messages={messages} lang="en" legend={legend('en').slice(0, 3)} />
+
+What to notice: `O = O`, so the diagonal is free: `dp[2][2] = dp[1][1] = 1`. The matching letters cost nothing; only the earlier `L → M` is paid.
+
+<DpTableFigure steps={S} at={F.c34} messages={messages} lang="en" legend={legend('en').slice(0, 3)} />
+
+What to notice: `V ≠ I`. Replacing costs `2 + 1 = 3`, deleting `V` costs `3 + 1 = 4`, but **inserting** `I` costs `dp[3][3] + 1 = 1 + 1 = 2`: `LOV → MOVI` is `LOV → MOV` plus one insertion.
+
+<DpTableFigure steps={S} at={F.end} messages={messages} lang="en" legend={walkLegend('en')} />
+
+What to notice: `dp[4][5] = 2`. The walk back from the corner follows a neighbour that produced each value: keep `E`, insert `I` (red), keep `V` and `O`, replace `L` by `M` (red). Read forwards: `replace L by M, insert I`, the hand solution.
+
+## Guided Exercise
+
+The visualizer runs `edit_table` and `edit_script` of the template line by line and opens on `LOVE MOVIE`. Predict before each step.
+
+1. Step to `dp[3][4]` (`V` against `I`). Write the three candidates before you look.
+2. Type `ABCDE BCDEA` and press Apply. Predict `dp[5][5]` and the script before stepping to the end. How many positions differ letter by letter?
+3. Type `KITTEN SITTING`. Predict the distance and the operations.
+4. Type `AB BA`. Two scripts of cost 2 exist (two replacements, or delete and insert). Which one does the walk back print, and why?
+
+<EditDistanceViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Replace: `dp[2][3] + 1 = 3`; delete `V`: `dp[2][4] + 1 = 4`; insert `I`: `dp[3][3] + 1 = 2`. The minimum is `2`, from the left.
+</Hint>
+
+<Hint title="Check 2">
+`dp[5][5] = 2`: `delete A, insert A` (the rotation moves one letter). All 5 positions differ letter by letter, which is why comparing position by position fails ([counterexample](#counterexample-comparing-position-by-position)).
+</Hint>
+
+<Hint title="Check 3">
+`3`: `replace K by S, replace E by I, insert G` (the classic example).
+</Hint>
+
+<Hint title="Check 4">
+`replace A by B, replace B by A`. `edit_script` checks the diagonal first, so on a tie it prefers keep / replace over delete and insert. Any neighbour that produced the value gives an optimal script; the order of the tests only picks one of them.
+</Hint>
+
+## Why It Works
+
+### Lemma 1: Every Script Is An Alignment
+
+> The fewest operations turning `a` into `b` equals the smallest number of non-matching columns over all alignments of `a` and `b`.
+
+Proof. (≤) An alignment with `k` non-matching columns gives a script with `k` operations: replace the mismatched pairs, delete the letters above gaps, insert the letters below gaps.
+(≥) Take any script with `k` operations and follow every original letter of `a`. A letter is either deleted at some point (at least one operation charged to it) or survives to the end, possibly changed (at least one operation if it ends as a different letter). Operations never reorder letters, so the surviving letters of `a` end up, in order, at some positions of `b`; every other letter of `b` was inserted (at least one operation each). Writing the survivors above their final positions is an alignment whose non-matching columns are each charged at least one distinct operation, so it has at most `k` of them. ∎
+
+**Correctness of the recurrence.** By induction on `i + j`. The base cases are exact: an empty prefix needs exactly `j` insertions (or `i` deletions). For `i, j ≥ 1`, by Lemma 1 it is enough to minimise over alignments. The last column of any alignment is one of the three kinds above; removing it leaves an alignment of the corresponding shorter prefixes, which costs at least that neighbour's `dp` (induction), so `dp[i][j]` is at least the minimum. Conversely, an optimal alignment of the shorter prefixes plus that last column is an alignment of the right cost, so the minimum is reached. ∎
+
+**Order.** Row-major order computes `(i−1, j−1)`, `(i−1, j)` and `(i, j−1)` before `(i, j)`; so does any order by increasing `i + j`. The two-row version keeps exactly what the next row reads: row `i − 1` and the part of row `i` to the left.
+
+### Lemma 2: Neighbours Differ By At Most One
+
+> $|\mathrm{dp}[i][j] - \mathrm{dp}[i-1][j]| \le 1$ and $|\mathrm{dp}[i][j] - \mathrm{dp}[i][j-1]| \le 1$; hence, when $a_{i-1} = b_{j-1}$, $\mathrm{dp}[i][j] = \mathrm{dp}[i-1][j-1]$.
+
+Proof. One more letter in `a` costs at most one more deletion, and an alignment of the longer prefix minus its column of `a[i−1]` (turned into a deletion or an insertion) is at most one worse. For the consequence: the other two candidates are `dp[i−1][j] + 1 ≥ dp[i−1][j−1]` and `dp[i][j−1] + 1 ≥ dp[i−1][j−1]` by the first part. ∎
+
+So on a match the diagonal is always optimal: the walk back may take it without comparing values, and an LCS walk back may do the same ([LCS](#lcs-and-its-reconstruction)). The lemma needs unit costs; with weights keep the full minimum ([weighted costs](#weighted-costs-and-alignment-scores)).
+
+### Counterexample: Comparing Position By Position
+
+The proof needs the **insert** and **delete** moves; dropping them leaves the Hamming distance, which only compares `a[k]` with `b[k]`. On `ABCDE` and `BCDEA` all 5 positions differ, but the edit distance is `2` (delete the first `A`, insert it at the end). In the table this is the shift between the main diagonal (Hamming) and the diagonal one step to the right, reached by one deletion and left again by one insertion. Any "match greedily left to right" shortcut fails for the same reason: an early local choice fixes a shift that a later part of the strings pays for.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `edit-distance.test.cpp` against a breadth-first search over all strings (every string reachable by one operation is a neighbour), on 3000 random pairs over 1 to 3 letters with lengths up to 6; the walk back is checked to have exactly `dp[n][m]` operations.
+
+<CodeFromFile path="templates/dp/edit-distance.cpp" mark="27-33,39-47,53-63" />
+
+- **Lines 27–28:** the base column and row, the real answers for an empty prefix.
+- **Lines 29–33:** row-major loops over prefix lengths `i = 1..n`, `j = 1..m`; the letters compared are `a[i−1]` and `b[j−1]`. `min({...})` takes an initializer list (`<algorithm>`).
+- **Lines 39–47:** the two-row version: `prev` is row `i − 1`, `cur[0] = i` restarts the base column in **every** row, and after the last `swap` the answer is in `prev[m]`.
+- **Lines 53–63:** the walk back from `(n, m)`: diagonal first (free on a match, a replacement otherwise), then a deletion, else an insertion. It needs the full table.
+
+### Full Solution Of The Motivating Problem
+
+The judge asks only for the number, so the solution keeps two rows (40 KB instead of 100 MB).
+
+<CodeFromFile path="solutions/dp/sequence-alignment-lcs-edit-distance/editdistance.cpp" mark="23-31" />
+
+- **Lines 23–30** are `edit_distance` of the template inlined; the sample prints `2`.
+- Memory: two vectors of `5001` ints; time: $25 \cdot 10^6$ cell updates, 0.02 s ([How Far It Scales](#how-far-it-scales)).
+- Making `b` the shorter string (swap them if needed) shrinks the rows further; the distance is symmetric.
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. The base column is not reset in the two-row loop.**
+
+```cpp
+for (int i = 1; i <= n; ++i) {
+    // cur[0] = i;   WRONG: missing, cur[0] keeps an old value
+    for (int j = 1; j <= m; ++j) cur[j] = min({prev[j - 1] + (a[i - 1] != b[j - 1]), prev[j] + 1, cur[j - 1] + 1});
+    swap(prev, cur);
+}
+```
+
+Test: the sample still prints `2`, but `ABCD DCBA` prints `3` instead of `4`. Fix: `cur[0] = i` at the start of every row, `prev[j] = j` before the first.
+
+**2. The prefix length used as a letter index.** `a[i] != b[j]` instead of `a[i − 1] != b[j − 1]` compares the wrong letters (and `a[n]` is the terminating `'\0'`). Test: `LOVE MOVIE` prints `1`, `A B` prints `0`. Fix: cell `(i, j)` is about prefixes of lengths `i` and `j`; their last letters are `a[i−1]` and `b[j−1]`.
+
+**3. The full table when only the value is needed.** `vector<vector<long long>>` at `5001 × 5001` is 200 MB, and two such tables (or a table per test case) exceed 256 MB. Test: run the max shape of the generator under `ulimit -v` or the judge's limit. Fix: two rows of `int` ([How Far It Scales](#how-far-it-scales)); keep the full table only when you walk back.
+
+**4. Walking back on values instead of letters.** In an LCS walk back, `if (dp[i][j] == dp[i−1][j−1] + 1)` is not the same as "the letters match": the value can grow by one through the cell above.
+
+```cpp
+if (dp[i][j] == dp[i - 1][j - 1] + 1) res += s[i - 1], --i, --j;  // WRONG: test the letters
+```
+
+Test: `dbbadacd` and `c` print `d`, which is not even in `c`. Fix: test `s[i−1] == t[j−1]` first ([LCS](#lcs-and-its-reconstruction)).
+
+**5. The answer read from the wrong row after the swap.** After the last `swap(prev, cur)`, row `n` is in `prev`; `cur[m]` is row `n − 1`. Test: `LOVE MOVIE` prints `3` (`dp[3][5]`). Fix: return `prev[m]`, or swap before the inner loop and return `cur[m]`, consistently.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to sequence alignment.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Edit Distance (motivating) | breadth-first search over strings, one operation per edge, $n, m \le 6$ | 9 |
+| [LCS](#lcs-and-its-reconstruction) (several valid answers, `lcs.check.cpp`) | every subsequence of the shorter string, $\le 10$ letters | 8 |
+
+<CodeFromFile path="solutions/dp/sequence-alignment-lcs-edit-distance/editdistance.gen.cpp" mark="7-12" />
+
+Small inputs have lengths 1 to 6 over 1 to 3 letters, so many prefixes tie. Max inputs have $n = m = 5000$ in four shapes: random `A–Z`, random over `AB`, all `A` against all `B` (answer 5000), and `b` = `a` with 20 random replacements (a small answer far from the diagonal of the worst case).
+
+<CodeFromFile path="solutions/dp/sequence-alignment-lcs-edit-distance/editdistance.brute.cpp" />
+
+The brute force never builds a table: it searches the space of strings, so it shares no recurrence (and no off-by-one) with the solution.
+
+Run it: `bash ../../../scripts/stress.sh editdistance 500` in `solutions/dp/sequence-alignment-lcs-edit-distance` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/dp/sequence-alignment-lcs-edit-distance --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: dropping `cur[0] = i` ([mistake 1](#common-mistakes)) passed the sample and was caught by edge case 6 (`ABCD DCBA`: `3` instead of `4`); in LCS, walking back on values ([mistake 4](#common-mistakes)) passed all 8 edge cases and was caught by small seed 3 (`dbbadacd` and `c`: `d`), rejected by the checker.
+
+**When an alignment test fails,** print the whole table for the failing input with the letters as row and column headers, and the brute force's answer for every pair of prefixes (run it on `a[0..i)`, `b[0..j)`): the first wrong cell in row-major order shows whether the base row or column, the letter index, or one of the three moves is wrong.
+
+**Edge-case checklist for sequence alignment:**
+
+- strings of length 1, equal and different;
+- one string a prefix (or suffix) of the other;
+- equal strings (distance 0, LCS = the string) and no common letter (LCS empty, distance = the longer length);
+- reversed strings, and a rotation (`ABCDE` / `BCDEA`), where position-by-position comparison fails;
+- very different lengths (`A` / `BBBBBA`);
+- an empty LCS: the output line is empty and must still be printed;
+- the largest strings, with a large and a small answer.
+
+Both generators cover every item; CSES guarantees $n, m \ge 1$, so the empty input is tested only in the template tests.
+
+## Going Deeper
+
+The core above recognises, proves, codes and tests edit distance. This layer is the reference: the LCS with its reconstruction,
+the identities that turn other problems into an LCS, Hirschberg's linear-space method, weighted and local alignment, transpositions,
+banded and one-long-string speed-ups, permutations, the bit-parallel and four-Russians ideas, then where it all comes from.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### LCS And Its Reconstruction
+
+AtCoder Educational DP Contest [F - LCS](https://atcoder.jp/contests/dp/tasks/dp_f): print **one** longest common subsequence of `s` and `t` ($1 \le |s|, |t| \le 3000$, lowercase letters); any of them is accepted. Samples: `axyb`, `abyxb` → `axb` (or `ayb`); `abracadabra`, `avadakedavra` → `aaadara`.
+
+**State and recurrence.** `dp[i][j]` = the LCS length of `s[0..i)` and `t[0..j)`;
+
+$$
+\mathrm{dp}[i][j] = \mathrm{dp}[i-1][j-1] + 1 \quad \text{if } s_{i-1} = t_{j-1},
+$$
+
+$$
+\mathrm{dp}[i][j] = \max(\mathrm{dp}[i-1][j],\ \mathrm{dp}[i][j-1])
+$$
+
+otherwise, with row 0 and column 0 equal to `0`. **Proof.** If the last letters are equal, some LCS uses both of them as its last letter: take any LCS; if it does not end by matching `s[i−1]` with `t[j−1]`, its last letter can be re-matched to them (exchange), so `dp[i−1][j−1] + 1` is reached and nothing is better. If they differ, an LCS cannot use both last letters, so one of them can be dropped. This is the alignment picture again with matches worth 1 and everything else 0: the LCS is the alignment that maximises matched columns, and the edit distance with deletions and insertions only is $n + m - 2\,\mathrm{LCS}$.
+
+<DpTableFigure state={LF.state} lang="en" caption={LF.caption} legend={[{ mark: 'done', label: 'a matched letter (diagonal move)' }, { mark: 'visited', label: 'other cells of the walk back' }]} />
+
+What to notice: only the green diagonal moves add a letter; the blue steps just move to a neighbour with the same value. On a tie the template goes **up**, so it finds `BCB`; going left on ties would find another LCS of the same length.
+
+<CodeFromFile path="templates/dp/lcs-with-path.cpp" mark="34-48" />
+
+The template is checked by `lcs-with-path.test.cpp` against all subsequences of the shorter string (4000 random pairs, lengths up to 10). The solution of EDPC F is `lcs_string` with input and output:
+
+<CodeFromFile path="solutions/dp/sequence-alignment-lcs-edit-distance/lcs.cpp" mark="23-34" />
+
+Memory: $4 \cdot 3001^2 = 36\,024\,004$ bytes for the table, fine for 1 GB. The kit's checker (`lcs.check.cpp`) accepts any common subsequence of the right length and recomputes that length with two rows, so even max tests (no brute force) are checked.
+
+**Pitfall:** the walk back must test the **letters**, not the values ([mistake 4](#common-mistakes)); and the empty answer is a blank line, which the judge expects.
+
+### Insert Or Delete Only, Supersequences, Palindromes
+
+Three identities turn problems into one LCS ($L = \mathrm{LCS}(a, b)$):
+
+- **Only insertions and deletions:** the fewest operations is $n + m - 2L$: keep the LCS, delete the other $n - L$ letters of `a`, insert the other $m - L$ of `b`; no alignment keeps more than $L$ letters. For `ABCBDA` / `BDCAB`: $6 + 5 - 6 = 5$.
+- **Shortest common supersequence** (shortest string with both as subsequences): length $n + m - L$; walk back the LCS table and output the shared letters once and the others in order.
+- **Fewest insertions to make `s` a palindrome:** $n - \mathrm{LCS}(s, \mathrm{reverse}(s))$. VNOI Wiki's example `edbabcd` needs 2 (the LCS with its reverse is `dbabd`). The same count comes from the [interval DP on palindromes](../interval-dp/#palindromes-and-empty-intervals).
+
+**Pitfall:** "delete from both to make them equal" is $n + m - 2L$, not $\max(n, m) - L$.
+
+### Hirschberg: Linear-Space Reconstruction
+
+Two rows give the length in `O(m)` memory, but the walk back needs to know which neighbour produced each value along the path, and those rows are gone. At $n = m = 50\,000$ the full table is $10^{10}$ bytes. Hirschberg (1975) recovers an LCS in `O(nm)` time and `O(n + m)` memory by **finding one point of the optimal path at a time**.
+
+Split `a` at `mid = n / 2`. A forward pass of `a[0..mid)` against `b` gives `F[k]` = LCS of the top half with the **first `k`** letters of `b`, for every `k`; a backward pass of `a[mid..n)` against the reversed `b` gives `B[m − k]` = LCS of the bottom half with the **last `m − k`** letters. Every common subsequence crosses the split at some `k`, so
+
+$$
+\mathrm{LCS}(a, b) = \max_{0 \le k \le m} \bigl(F[k] + B[m-k]\bigr),
+$$
+
+and with the best `k` the problem splits into `(a[0..mid), b[0..k))` and `(a[mid..n), b[k..m))`, solved recursively; a one-letter `a` is answered directly.
+
+<DpTableFigure state={HF.state} lang="en" caption={HF.caption} legend={[{ mark: 'visited', label: 'F[k] and B[m − k] at the best k' }, { mark: 'done', label: 'the maximum of F + B' }]} />
+
+What to notice: `F` grows with `k` and the aligned `B` shrinks; their sum peaks at `k = 3`, so `XMJ` is solved with `MZJ` and `YAUZ` with `AWXU`, giving `MJ` + `AU` = `MJAU`. The first split costs two half-tables, not a full one.
+
+<CodeFromFile path="templates/dp/hirschberg-lcs.cpp" mark="24-36,44-52" />
+
+- **Time.** A sub-problem with `p` letters of `a` and `q` of `b` costs about $pq$ (two half passes). Its two children have `p/2` letters of `a` and `k`, `q − k` letters of `b`, so their total area is $\frac p2 k + \frac p2 (q - k) = \frac{pq}{2}$. Summing the levels gives $nm(1 + \frac12 + \frac14 + \dots) \le 2nm$: twice the plain table. Measured: 0.63 s for $20\,000 \times 20\,000$ against 0.34 s for the two-row length.
+- **Memory.** The rows `F` and `B` (`O(m)`) are freed before recursing (the inner block in lines 45–50), sub-problems are index ranges of the original strings (no copies), and the recursion is $\lceil \log_2 n \rceil$ frames deep. Copying substrings at every level instead would add up to $O(m \log n)$ along one branch.
+- **Checked** by `hirschberg-lcs.test.cpp`: the length equals the full-table DP and the result is a common subsequence, on 4000 random pairs (lengths up to 30) and 20 pairs of length 500–1000.
+
+**Pitfall:** pairing `F[k]` with `B[k]` (both indexed from the left) or with `B[m − k − 1]` breaks the split; with the reversed pass, `B[t]` is the LCS with the **last `t`** letters. The same split works for edit distance (minimise `F[k] + B[m − k]`) and for any alignment score.
+
+### Weighted Costs And Alignment Scores
+
+Give each operation its own cost: `ins(c)`, `del(c)`, `sub(c, d)` with `sub(c, c) = 0`. The [last-column argument](#lemma-1-every-script-is-an-alignment) does not change, so
+
+$$
+\mathrm{dp}[i][j] = \min\bigl(\mathrm{dp}[i-1][j-1] + \mathrm{sub}(a_{i-1}, b_{j-1}),
+$$
+
+$$
+\qquad \mathrm{dp}[i-1][j] + \mathrm{del}(a_{i-1}),
+$$
+
+$$
+\qquad \mathrm{dp}[i][j-1] + \mathrm{ins}(b_{j-1})\bigr).
+$$
+
+Biology writes the same table with **scores** to maximise (match bonus, mismatch and gap penalties): global alignment (Needleman–Wunsch). **Local alignment** (Smith–Waterman) asks for the best-scoring pair of **substrings**: add `0` to the maximum (start a fresh alignment anywhere) and take the best cell anywhere in the table. Codeforces *Catching Cheaters* is exactly this, with score `4·LCS − |C| − |D|`: a match is worth $+2$, any skipped letter $-1$. AtCoder ABC 185 E *Sequence Matching* is a weighted form with deletions at cost 1 and a mismatch at cost 1.
+
+**Pitfall:** [Lemma 2](#lemma-2-neighbours-differ-by-at-most-one) (take the diagonal on a match without comparing) is proved for unit costs only; with weights, keep all three candidates. With **affine gaps** (opening a gap costs more than extending it, Gotoh) the state needs a third index, "inside a gap of `a`, of `b`, or neither".
+
+### Adjacent Transpositions
+
+Damerau–Levenshtein distance also allows swapping two **neighbouring** letters for cost 1 (typing errors such as `ab → ba`). The common contest form (optimal string alignment) adds one candidate:
+
+$$
+\mathrm{dp}[i-2][j-2] + 1
+$$
+
+$$
+\text{if } a_{i-1} = b_{j-2} \text{ and } a_{i-2} = b_{j-1}.
+$$
+
+**Pitfall:** this restricted form never edits a substring twice, so it is not a metric (`CA → AC → ABC` costs 2, but the restricted distance from `CA` to `ABC` is 3); the unrestricted Damerau distance needs the last row where each letter occurred and is rarely asked.
+
+### Bounded Distance: The Band
+
+When the answer is known to be at most `k` (spell checking, "are these at distance ≤ k?"), every useful cell has $|i - j| \le k$: leaving that band costs more than `k` insertions or deletions alone. Filling only the band costs $O(k \cdot \min(n, m))$ time; cells outside are treated as $\infty$. If the band's corner is above `k`, the true distance is too. Doubling `k` (1, 2, 4, …) finds the exact distance `d` in $O(d \cdot \min(n, m))$ (Ukkonen).
+
+**Pitfall:** the band must be wide enough to contain both corners: if $|n - m| > k$, the answer is already more than `k`.
+
+### One Long String: Swap Value And Index
+
+VNOI Wiki's LCS variant has $|A| \le 10^6$ and $|B| \le 5000$: the table would have $5 \cdot 10^9$ cells. Since the LCS is at most $L = \min(|A|, |B|)$, swap the roles: `dp[i][l]` = the **smallest prefix length** of `A` whose LCS with `B[0..i)` is `l`. It moves forward with `nextPos(p, c)`, the first position of letter `c` in `A` at or after `p` (a $26 \times |A|$ table): either skip `B[i]` (`dp[i+1][l] ≤ dp[i][l]`) or match it (`dp[i+1][l+1] ≤ nextPos(dp[i][l], B[i]) + 1`). Time $O(|B| \cdot L + 26|A|)$; the answer is the largest `l` that is reachable.
+
+**Pitfall:** the `nextPos` table is $26 \cdot 10^6$ ints (104 MB); store it as `int` and only for the letters that occur, or as positions lists with binary search.
+
+### LCS Of Permutations: Reduce To LIS
+
+If `a` and `b` are permutations of the same `n` values, rename every value by its position in `a`; a common subsequence is then an **increasing** subsequence of the renamed `b`, so the LCS is an LIS, $O(n \log n)$ ([Longest Increasing Subsequence](../longest-increasing-subsequence/)). The general form (Hunt–Szymanski) lists the matching pairs and runs an LIS on them: $O((r + n) \log n)$ for `r` matching pairs, fast when letters are rare and slow ($r \approx nm$) on small alphabets.
+
+**Pitfall:** with repeated values, list the positions of each value in `b` in **decreasing** order before the LIS, so that one letter of `a` is not matched twice.
+
+### Bit-Parallel LCS
+
+In one row of the LCS table, neighbouring values differ by 0 or 1, so a row is a bit vector of `m` "steps". Allison and Dix (1986), and Hyyrö (2004) in this form, update the whole row for the next letter `c` of `a` with a few word operations: with `match[c]` the bit mask of positions of `c` in `b`,
+
+$$
+U = V \mathbin{\&} \mathrm{match}[c], \qquad V \leftarrow (V + U) \mid (V - U),
+$$
+
+starting from all ones; the LCS length is the number of zero bits among the `m` low bits of `V`. Additions and subtractions carry across 64-bit words, so the cost is $O(n \lceil m/64 \rceil)$: $156\,300\,000$ word steps at $n = m = 10^5$, measured 3.5 ms at $20\,000 \times 20\,000$.
+
+<CodeFromFile path="templates/dp/lcs-bit-parallel.cpp" mark="21-41" />
+
+The proof (each zero bit marks a column where the row steps up; the addition propagates a match to the next step) is in the papers; the template is checked against the `O(nm)` table by `lcs-bit-parallel.test.cpp` on 3000 random pairs with `m` often near the 64-bit word border. [Bit-Parallelism](../bit-parallelism/) explains the packing idea for boolean DPs in general. Edit distance has a similar bit-vector algorithm (Myers 1999).
+
+**Pitfall:** the carry and the borrow must cross word borders in the same loop (lines 31–34), and bits above `m − 1` must not be counted.
+
+### The Four-Russians Idea
+
+Masek and Paterson (1980) cut the table into blocks of $t \times t$ cells with $t \approx \log n$ (for a fixed alphabet). By [Lemma 2](#lemma-2-neighbours-differ-by-at-most-one), the bottom row and right column of a block are determined by the block's two substrings and the **differences** (each `−1`, `0` or `1`) along its top row and left column, so all possible blocks can be precomputed in a table of $O(n^{2 - \varepsilon})$ entries and the big table is filled block by block in $O(n^2 / \log n)$ time. It is the classic subquadratic bound for edit distance; in contests the bit-parallel version is the practical form of the same "pack many cells into one machine operation" idea. Under the Strong Exponential Time Hypothesis no algorithm is strongly subquadratic ($O(n^{2 - \varepsilon})$) for edit distance or LCS (Backurs–Indyk 2015; Abboud–Backurs–Vassilevska Williams 2015).
+
+### Variant Chooser
+
+| Situation | Variant | Time / memory |
+| --- | --- | --- |
+| fewest insert / delete / replace, value only | [two rows](#the-template) | `O(nm)` / `O(m)` |
+| print the operations or one LCS, $nm \le$ a few $10^7$ | full table + [walk back](#lcs-and-its-reconstruction) | `O(nm)` / `O(nm)` |
+| print it, but the table does not fit | [Hirschberg](#hirschberg-linear-space-reconstruction) | $\le 2nm$ / `O(n + m)` |
+| operation costs or scores differ | [weighted / alignment scores](#weighted-costs-and-alignment-scores) | `O(nm)` |
+| best pair of substrings | [local alignment](#weighted-costs-and-alignment-scores) | `O(nm)` |
+| swapping neighbours is one operation | [transpositions](#adjacent-transpositions) | `O(nm)` |
+| answer known to be small (≤ `k`) | [band](#bounded-distance-the-band) | $O(k \min(n, m))$ |
+| one string huge, the other ≤ 5000 | [swap value and index](#one-long-string-swap-value-and-index) | $O(|B| L + 26|A|)$ |
+| permutations, or few matching pairs | [LIS reduction](#lcs-of-permutations-reduce-to-lis) | $O((r + n)\log n)$ |
+| LCS length only, $nm \approx 10^{10}$ | [bit-parallel](#bit-parallel-lcs) | $O(nm/64)$ / $O(\sigma m / 64)$ |
+
+## Special Cases And Optimisations
+
+- **The shorter string as the row.** Both distances are symmetric (swap the roles of insert and delete), so put the shorter string in the columns: two rows of $\min(n, m) + 1$ ints.
+- **One row and one variable.** `dp[j]` for the current row plus a variable `diag` holding the old `dp[j−1]` of the previous row: update `tmp = dp[j]; dp[j] = min(diag + cost, dp[j] + 1, dp[j−1] + 1); diag = tmp;`.
+- **Smaller cells.** Values are at most $\max(n, m)$: `uint16_t` halves the full table (50 MB at $5000^2$). For the walk back alone, one byte per cell for the chosen move is enough (25 MB), or 2 bits.
+- **Strip common prefixes and suffixes** first: they are always kept by an optimal alignment (Lemma 2), and long equal ends are common in real data (diff of two versions of a file).
+- **Three strings:** the same last-letters argument gives `dp[i][j][k]` with 7 candidates; $O(nmk)$ time and memory ($4 \cdot 201^3 \approx 32$ MB at $n = m = k = 200$), or two layers for the length only.
+- **Printing positions.** Problems such as Codeforces *Changing a String* ask for the operations with positions in the current string; walk back from the corner and emit operations from the end of the string towards the beginning, so earlier positions are not shifted by later edits.
+- **Counting optimal alignments** or distinct LCS strings needs extra care (paths that give the same string must be counted once); it is a separate counting DP, not a by-product of `dp`.
+
+## Connections And History
+
+- **DP foundations.** The table is a 2D grid DP over pairs of prefixes ([DP Foundations](../foundations/)); the shortest-path view (a grid graph from `(0, 0)` to `(n, m)` with edge costs 0 or 1) explains why Dijkstra or 0-1 BFS also works and why the band trick is a search that stops early.
+- **LIS.** An LIS is the LCS of a sequence with its sorted copy, and an LCS of permutations is an LIS ([Longest Increasing Subsequence](../longest-increasing-subsequence/)).
+- **Interval DP.** Palindromes can be solved over intervals `[l, r]` of one string or as an LCS with the reverse ([Interval DP](../interval-dp/)); the two tables have the same size.
+- **Substrings instead of subsequences.** The longest common **substring** is solved by [String Hashing](../../strings/hashing/) with binary search or by a [suffix array](../../strings/suffix-array-lcp/); approximate matching of a pattern inside a text is edit distance with a free start and end in the text (row 0 set to `0`).
+- **Divide and conquer.** Hirschberg's recurrence $T(p, q) = T(p/2, k) + T(p/2, q - k) + O(pq)$ sums like the level sums of [Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/), and the same "find the middle of the optimal path" trick speeds up other DPs (divide-and-conquer optimisation).
+- **Bit packing.** [Bit-Parallelism](../bit-parallelism/) is the general form of the bit-parallel LCS.
+- **History.** Levenshtein defined the distance in 1965 (English translation 1966); Needleman and Wunsch (1970) aligned protein sequences with this table; Wagner and Fischer (1974) published the string-to-string correction algorithm; Hirschberg (1975) the linear-space LCS; Hunt and Szymanski (1977) the matching-pairs LCS, a variant of the Hunt–McIlroy algorithm (1976) of the original Unix `diff`; Masek and Paterson (1980) the four-Russians bound; Smith and Waterman (1981) local alignment; Ukkonen (1985) the band; Myers (1986) the `O(ND)` difference algorithm behind GNU `diff` and the default algorithm of `git diff`; Allison and Dix (1986), Myers (1999) and Hyyrö (2004) the bit-vector forms; Chowdhury and Ramachandran (2006) cache-oblivious LCS; Backurs and Indyk (2015, edit distance) and Abboud, Backurs and Vassilevska Williams (2015, LCS) the conditional quadratic lower bounds under SETH.
+
+## Check Yourself
+
+1. Compute the edit distance of `SUNDAY` and `SATURDAY`, and give one optimal script.
+
+<Hint title="Answer">
+`3`: keep `S`, insert `A`, insert `T`, keep `U`, replace `N` by `R`, keep `DAY` (a `7 × 9` table; `SATURDAY` has one letter more than the visualizer accepts).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+vector<int> prev(m + 1), cur(m + 1);
+for (int j = 0; j <= m; ++j) prev[j] = j;
+for (int i = 1; i <= n; ++i) {
+    cur[0] = i;
+    for (int j = 1; j <= m; ++j) cur[j] = min({prev[j - 1] + (a[i - 1] != b[j - 1]), prev[j] + 1, cur[j - 1] + 1});
+    swap(prev, cur);
+}
+cout << cur[m] << '\n';
+```
+
+<Hint title="Answer">
+After the last `swap`, row `n` is in `prev`, so `cur[m]` prints row `n − 1`: `LOVE MOVIE` prints `3` ([mistake 5](#common-mistakes)).
+</Hint>
+
+3. Replacements now cost 2 (insertions and deletions still 1). Is the recurrence still right? Is "take the diagonal on a match without comparing" still right?
+
+<Hint title="Answer">
+Both. The recurrence holds for any costs ([weighted costs](#weighted-costs-and-alignment-scores)); with replace = 2 a replacement is never better than delete + insert, and the distance becomes $n + m - 2\,\mathrm{LCS}$. Lemma 2 only used unit insertions and deletions, so the diagonal shortcut on a match still holds. With arbitrary per-letter costs neither neighbour bound is guaranteed: keep all three candidates.
+</Hint>
+
+4. (Going Deeper) Hirschberg on $n = 5000$: how deep is the recursion, and why does the template free `F` and `B` before the recursive calls?
+
+<Hint title="Answer">
+$\lceil \log_2 5000 \rceil = 13$ levels. If every frame kept its two rows, one branch would hold up to $13 \cdot 2(m + 1)$ ints; freeing them keeps the peak at two rows plus the output ([Hirschberg](#hirschberg-linear-space-reconstruction)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "sequence alignment" (and which form) or name the better tool.
+
+   - (a) Fewest single-letter insertions, deletions and replacements turning one word into another, both up to 5000 letters.
+   - (b) The longest string that appears **contiguously** in both of two strings of length $10^5$.
+   - (c) Two permutations of `1..10^5`: the longest common subsequence.
+   - (d) Two DNA strings of length 2000 with match / mismatch / gap scores: print an optimal alignment.
+   - (e) Is `s` (length $10^5$) a subsequence of `t` (length $10^6$)?
+   - (f) Fewest swaps of neighbouring letters turning `a` into its anagram `b`.
+
+<Hint title="Answer">
+(a) sequence alignment, edit distance (two rows). (b) a trap: substring, not subsequence; binary search with hashing or a suffix array. (c) a trap: rename by positions and take an LIS in `O(n log n)`. (d) sequence alignment with weights, full table and walk back (or Hirschberg). (e) a trap: one greedy two-pointer scan. (f) a trap: count inversions (with a Fenwick tree).
+</Hint>
+
+6. The LCS walk back goes **up** on a tie. Would going left also give a correct LCS? Would "go to the larger neighbour, and diagonally only when the value increases by one" be correct?
+
+<Hint title="Answer">
+Left on ties is also correct: any neighbour holding the same value keeps the walk on an optimal path, so a different LCS of the same length comes out. The second rule is [mistake 4](#common-mistakes): a value increase can come from the cell above, not from a match.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Edit Distance', url: 'https://cses.fi/problemset/task/1639', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'EDPC F - LCS', url: 'https://atcoder.jp/contests/dp/tasks/dp_f', note: 'LCS and its reconstruction, solved in full in Variants' },
+		{ judge: 'VNOJ', name: 'atcoder_dp_f', url: 'https://oj.vnoi.info/problem/atcoder_dp_f', note: 'VNOJ mirror of EDPC F (|s|, |t| ≤ 3000, print any one LCS): LCS with reconstruction' },
+		{ judge: 'Codeforces', name: '1382A - Common Subsequence', url: 'https://codeforces.com/problemset/problem/1382/A', rating: 800, note: 'recognition: the shortest non-empty common subsequence is one shared value, no table needed' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC 185 E - Sequence Matching', url: 'https://atcoder.jp/contests/abc185/tasks/abc185_e', note: 'weighted costs: deletions and mismatches each cost 1' },
+		{ judge: 'Codeforces', name: '1446B - Catching Cheaters', url: 'https://codeforces.com/problemset/problem/1446/B', rating: 1800, note: 'local alignment: +2 per match, −1 per skipped letter, restart at 0' },
+		{ judge: 'Codeforces', name: '463D - Gargari and Permutations', url: 'https://codeforces.com/problemset/problem/463/D', rating: 1900, note: 'LCS of up to 5 permutations: positions and a DAG / LIS order' },
+		{ judge: 'Codeforces', name: '682D - Alyona and Strings', url: 'https://codeforces.com/problemset/problem/682/D', rating: 1900, note: 'LCS made of k disjoint substrings: an extra index for the count' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '346B - Lucky Common Subsequence', url: 'https://codeforces.com/problemset/problem/346/B', rating: 2000, note: 'LCS that must avoid a substring: add a KMP state, reconstruct' },
+		{ judge: 'Codeforces', name: '56D - Changing a String', url: 'https://codeforces.com/problemset/problem/56/D', rating: 2100, note: 'edit distance with the script printed with positions (special cases: printing positions)' },
+		{ judge: 'Codeforces', name: '1584F - Strange LCS', url: 'https://codeforces.com/problemset/problem/1584/F', rating: 2600, note: 'LCS of up to 10 strings where each letter occurs at most twice: state = letter + mask of which occurrence' },
+	]}
+/>
+
+For *Catching Cheaters*:
+
+<Hint n={1}>
+`4·LCS(C, D) − |C| − |D|`: every letter of `C` or `D` costs 1, every matched pair earns 4. What does one matched pair add in total, and one skipped letter?
+</Hint>
+
+<Hint n={2}>
+`dp[i][j]` = best score of substrings ending at `A[i−1]` and `B[j−1]`: `max(0, dp[i−1][j] − 1, dp[i][j−1] − 1, dp[i−1][j−1] + 2 if the letters match)`; the answer is the largest cell ([local alignment](#weighted-costs-and-alignment-scores)).
+</Hint>
+
+For *Gargari and Permutations*:
+
+<Hint n={1}>
+A value `x` may come before `y` in a common subsequence only if `x` is before `y` in **every** permutation. Precompute positions.
+</Hint>
+
+<Hint n={2}>
+Order the values as in the first permutation and run an `O(n²)` longest-path DP over the pairs that satisfy all the position checks ($n \le 1000$).
+</Hint>
+
+For *Lucky Common Subsequence*:
+
+<Hint n={1}>
+Besides the two prefixes, what must the state remember to know whether the chosen letters end with a prefix of the forbidden word?
+</Hint>
+
+<Hint n={2}>
+`dp[i][j][k]`: `k` = the length of the longest prefix of the virus that is a suffix of the chosen letters (a KMP automaton state); never enter `k = |virus|`; keep parents for the reconstruction.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Sequence alignment: contest checklist">
+
+**Key takeaways:**
+
+- `dp[i][j]` over prefix lengths, `dp[0..n][0..m]`; the last column of an alignment is keep/replace, delete or insert ([observation](#the-observation-look-at-the-last-column)).
+- Edit distance: min of three neighbours, base `dp[i][0] = i`, `dp[0][j] = j`; LCS: diagonal + 1 on a match, else max ([LCS](#lcs-and-its-reconstruction)).
+- Value: two rows. Alignment: full table + walk back on the letters, or [Hirschberg](#hirschberg-linear-space-reconstruction) in `O(n + m)`.
+
+**Recognition cues:** "insert / delete / replace", "Levenshtein", "longest common subsequence", "align with scores", "delete from both to make equal", "shortest supersequence", "insertions to a palindrome"; $n, m \le 5000$.
+
+**Core to know by heart:**
+
+```cpp
+for (int i = 1; i <= n; ++i) {
+    cur[0] = i;
+    for (int j = 1; j <= m; ++j)
+        cur[j] = min({prev[j - 1] + (a[i - 1] != b[j - 1]), prev[j] + 1, cur[j - 1] + 1});
+    swap(prev, cur);
+}  // answer: prev[m]
+```
+
+**Before submitting:**
+
+- `cur[0] = i` in every row, answer in `prev[m]` ([mistakes 1, 5](#common-mistakes));
+- letters `a[i−1]`, `b[j−1]` ([mistake 2](#common-mistakes)); walk back on letters ([mistake 4](#common-mistakes));
+- table bytes against the limit ([mistake 3](#common-mistakes)); empty LCS prints an empty line;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $nm \le 4 \cdot 10^8$ → `O(nm)`; full `int` table $4(n+1)(m+1)$ bytes (100 MB at 5000²); $nm \approx 10^{10}$ → bit-parallel.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) `LOVE → MOVIE` on the board: students find a 2-step script; ask why 1 step is impossible.
+2. (10 min) Alignments as two rows with gaps; the three kinds of last column; write the one-sentence state.
+3. (10 min) Fill the `5 × 6` table with the visualizer, predicting each cell; stop at `dp[3][4]` (insert wins).
+4. (10 min) Walk back; then the counterexample `ABCDE / BCDEA` (Hamming 5, distance 2).
+5. (10 min) Two rows and the memory table: 100 MB against 40 KB; inject mistake 1 and watch the sample still pass.
+
+**Homework:** Edit Distance, EDPC F LCS, Common Subsequence.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) LCS, its proof by exchange, the walk back on letters (mistake 4 with `dbbadacd / c`).
+7. (10 min) The identities: indel distance $n + m - 2L$, supersequence, palindrome insertions.
+8. (15 min) Hirschberg with the `XMJYAUZ / MZJAWXU` split figure; the $2nm$ area argument.
+9. (5 min) Variant chooser: local alignment (Catching Cheaters), permutations → LIS, bit-parallel.
+
+**Homework:** Sequence Matching, Catching Cheaters, Gargari and Permutations; strong students Lucky Common Subsequence.
+
+**Board example:** the `LOVE / MOVIE` table with the three candidates at `dp[3][4]`: `3`, `4`, `2`.
+
+**Questions to ask:** "What can the last column of an alignment be?" "Which rows does the walk back need?" "What changes if the common part must be contiguous?"
+
+**Typical mistakes:** Common Mistakes 1 (base column in the two-row loop, the most frequent), 2 (`a[i]` instead of `a[i−1]`), 3 (table too big), 4 (walk back on values), 5 (answer in the wrong row after the swap).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., §15.4 "Longest common subsequence" (the recurrence, its optimal-substructure proof, the walk back) and Problem 15-5 "Edit distance".
+- A. Laaksonen, *Competitive Programmer's Handbook*, chapter "Dynamic programming", section "Edit distance": the same recurrence over prefixes.
+- [VNOI Wiki: Quy hoạch động cơ bản (Phần 2)](https://wiki.vnoi.info/algo/dp/basic-dynamic-programming-2) (in Vietnamese): LCS with reconstruction (1.4.1) and the palindrome-insertion identity.
+- [VNOI Wiki: Một số bài toán QHĐ điển hình](https://wiki.vnoi.info/algo/dp/basic-problems) (in Vietnamese): section 3 "Biến đổi xâu" (edit distance with the operations printed) and the LCS model.
+- [VNOI Wiki: Một số kĩ thuật tối ưu hoá thuật toán QHĐ](https://wiki.vnoi.info/algo/dp/Mot-so-ky-thuat-toi-uu-hoa-thuat-toan-Quy-Hoach-Dong) (in Vietnamese): the LCS with $|A| \le 10^6$ by swapping value and index.
+- D. S. Hirschberg, "A linear space algorithm for computing maximal common subsequences", *Communications of the ACM* 18(6), 1975.
+- H. Hyyrö, "Bit-parallel LCS-length computation revisited", 2004; L. Allison and T. I. Dix, "A bit-string longest-common-subsequence algorithm", *Information Processing Letters*, 1986.
+- [Wikipedia: Hirschberg's algorithm](https://en.wikipedia.org/wiki/Hirschberg%27s_algorithm) (the `XMJYAUZ / MZJAWXU` example) and [Levenshtein distance](https://en.wikipedia.org/wiki/Levenshtein_distance).
+
+**Repo anchors:**
+
+- Templates: [edit-distance.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/edit-distance.cpp), [lcs-with-path.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lcs-with-path.cpp), [hirschberg-lcs.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/hirschberg-lcs.cpp), [lcs-bit-parallel.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/lcs-bit-parallel.cpp), each with its `.test.cpp`
+- [Edit Distance note](../../../practice/ladders/dp/sequence-alignment-lcs-edit-distance/editdistance/), [LCS note](../../../practice/ladders/dp/sequence-alignment-lcs-edit-distance/lcs/), [Sequence Alignment ladder](../../../practice/ladders/dp/sequence-alignment-lcs-edit-distance/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Interval DP](../interval-dp/) (a table over one string's intervals instead of two strings' prefixes), then [String Hashing](../../strings/hashing/) for substring questions and [Bit-Parallelism](../bit-parallelism/) for the packed form.

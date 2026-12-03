@@ -1,63 +1,34 @@
 /**
  * Shared pieces of the segment-tree demos: code panels cut from the repository templates, input parsing,
- * random inputs. The recursive templates of the repo are half-open ([lx, rx), node 1 = root).
+ * random inputs. The recursive templates are 1-based: node 1 = root over [1, n], children 2v and 2v + 1,
+ * split tm = (tl + tr) / 2, inclusive query [l, r]. The iterative template is 0-based half-open [l, r).
  */
+import sumTemplate from '../../../../../../../templates/data-structures/segment-tree-recursive-sum.cpp?raw';
+import minMaxTemplate from '../../../../../../../templates/data-structures/segment-tree-min-max-descent.cpp?raw';
 import lazyTemplate from '../../../../../../../templates/data-structures/segment-tree-lazy-range-add-sum.cpp?raw';
 import iterTemplate from '../../../../../../../templates/data-structures/segment-tree-iterative.cpp?raw';
 import { extractBlock, parseIntList, randInt, type ParseResult } from '../../../kit/stepper/demo';
 import type { Lang } from '../../../kit/types';
 import { stLabels } from '../labels';
-import type { Mark } from '../types';
+import { shapeOf, type Mark } from '../types';
 
-export { iterTemplate, lazyTemplate };
+export { iterTemplate, lazyTemplate, minMaxTemplate, sumTemplate };
 
-const RECURSIVE_SRC = 'templates/data-structures/segment-tree-lazy-range-add-sum.cpp';
+/** The 1-based recursive shape of the templates over n elements. */
+export const recShape = (n: number) => shapeOf(n, 'recursive', 'closed', 1);
 
-/** Recursive build + pull (the lazy template's private build). */
-export const buildCode = (src = lazyTemplate) => `${extractBlock(src, 'void build(int v, int lx, int rx')}\n\n${extractBlock(src, 'void pull(int v)')}`;
-
-/** The lazy template's private range_sum without push() (no tags in a plain tree). */
-export function sumQueryCode(src = lazyTemplate): string {
-	const body = extractBlock(src, 'long long range_sum(int v, int lx')
-		.split('\n')
-		.filter((l) => !l.includes('push(v, lx, rx);'))
-		.join('\n');
-	return `// range_sum of the lazy template, push() dropped\n// (a plain tree has no tags)\n${body}`;
-}
-
-/** The same function with + → min and 0 → INF (no recursive min template in the repo yet). */
-export function minQueryCode(src = lazyTemplate): string {
-	const body = extractBlock(src, 'long long range_sum(int v, int lx')
-		.split('\n')
-		.filter((l) => !l.includes('push(v, lx, rx);'))
-		.join('\n')
-		.replace('return 0;', 'return INF;')
-		.replace('return sum[v];', 'return mn[v];')
-		.replace(/return range_sum\((.*)\) \+ range_sum\((.*)\);/, 'return min(range_min($1), range_min($2));')
-		.replace('long long range_sum(', 'long long range_min(');
-	return `// range_sum of the lazy template with + -> min,\n// 0 -> INF, push() dropped (no min template yet)\n${body}`;
-}
-
-/** Descent on a max tree. Not in templates/ yet: written in the style of the recursive template. */
-export const DESCENT_CODE = `// Not in templates/ yet: descent on a max segment tree,
-// same node numbering and [lx, rx) as ${RECURSIVE_SRC}.
-int first_at_least(int v, int lx, int rx, int l, long long x) {
-    if (rx <= l || mx[v] < x) {
-        return -1;
-    }
-    if (rx - lx == 1) {
-        return lx;
-    }
-    int mid = (lx + rx) / 2;
-    int res = first_at_least(v * 2, lx, mid, l, x);
-    if (res == -1) {
-        res = first_at_least(v * 2 + 1, mid, rx, l, x);
-    }
-    return res;
-}`;
-
-/** apply, push, pull, range_add, range_sum of the lazy template. */
-export const lazyCode = (src = lazyTemplate) => extractBlock(src, 'void apply(int v, int seg_len', '};');
+/** Recursive build of the sum template. */
+export const buildCode = (src = sumTemplate) => extractBlock(src, 'void build(int v, int tl, int tr');
+/** Recursive point update (set) of the sum template. */
+export const setCode = (src = sumTemplate) => extractBlock(src, 'void update(int v, int tl, int tr');
+/** Recursive range sum of the sum template. */
+export const sumQueryCode = (src = sumTemplate) => extractBlock(src, 'long long query(int v, int tl, int tr');
+/** Recursive range minimum of the min / max template. */
+export const minQueryCode = (src = minMaxTemplate) => extractBlock(src, 'long long query_min(int v, int tl, int tr');
+/** Descent on the max tree of the min / max template. */
+export const descentCode = (src = minMaxTemplate) => extractBlock(src, 'int first_at_least(int v, int tl, int tr');
+/** apply, push, range_add, range_sum of the lazy template. */
+export const lazyCode = (src = lazyTemplate) => extractBlock(src, 'void apply(int v, int tl', '};');
 
 export const iterSetCode = (src = iterTemplate) => extractBlock(src, 'void set_value(int pos');
 export const iterQueryCode = (src = iterTemplate) => extractBlock(src, 'long long query(int l, int r)');
@@ -84,6 +55,12 @@ export function randomRange(rnd: () => number, n: number): [number, number] {
 	return [l, r];
 }
 
+/** Random inclusive 1-based [l, r] inside [1, n] with r - l ≥ 1 when possible. */
+export function randomRange1(rnd: () => number, n: number): [number, number] {
+	const [l, r] = randomRange(rnd, n);
+	return [l + 1, r];
+}
+
 export const field = (en: string, vi: string, hintEn?: string, hintVi?: string, narrow = false) => ({
 	label: { en, vi },
 	hint: hintEn && hintVi ? { en: hintEn, vi: hintVi } : undefined,
@@ -95,5 +72,7 @@ export const ARRAY_HINT = { en: '2–16 integers in -99..99', vi: '2–16 số n
 /** Legend rows from the engine's label table. */
 export const legendOf = (lang: Lang, rows: [Mark, keyof (typeof stLabels)['en']][]) => rows.map(([mark, k]) => ({ mark, label: stLabels[lang][k] }));
 
-/** Interval text of a half-open call: "[2,6)". */
+/** Interval text of a half-open call: "[2,6)" (iterative tree). */
 export const seg = (l: number, r: number) => `[${l},${r})`;
+/** Interval text of a closed call: "[2,6]" (recursive 1-based trees). */
+export const cseg = (l: number, r: number) => `[${l},${r}]`;

@@ -1,13 +1,19 @@
-// Template: tree DP rerooting
-// Signal: sum of distances to all nodes is needed for every possible root.
-// Assumes: the reroot transition is exactly ans[v] = ans[u] - sub_size[v] + (n - sub_size[v]).
+// Template: tree DP rerooting (sum of distances from every vertex), two passes, no recursion
+// Signal: the same tree question must be answered for every vertex as the root.
+// State: sub_size[u], sub_dist[u] = sum of distances from u to the vertices of its subtree (root 1 view);
+//   all_dist[u] = sum of distances from u to every vertex (u as the root).
+// Assumes: vertices 1..n (vertex 0 unused, parent[root] = 0), undirected tree edges added with add_edge(u, v)
+//   straight from a 1-based input; unit edge lengths. The reroot step is exactly
+//   all_dist[v] = all_dist[u] - sub_size[v] + (n - sub_size[v]) for a child v of u.
 // Exposes: TreeDistanceRerooting with add_edge(u, v), solve(root), and all_dist.
-// Complexity: O(n).
-// Main trap: treating this iterative sum-of-distances skeleton as a fully generic rerooting framework.
+// Complexity: O(n) time and memory; iterative DFS order, so a path of 2 * 10^5 vertices is fine.
+// Main trap: treating this sum-of-distances skeleton as a generic rerooting framework; other merges need
+//   "everything except this child" (prefix / suffix over the children).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/tree-dp/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/tree-dp/treedistances2/
 
+#include <algorithm>
 #include <iostream>
 #include <vector>
 
@@ -24,22 +30,22 @@ struct TreeDistanceRerooting {
 
     explicit TreeDistanceRerooting(int n)
         : n(n),
-          g(n),
-          parent(n, -1),
-          sub_size(n, 1),
-          sub_dist(n, 0),
-          all_dist(n, 0) {}
+          g(n + 1),
+          parent(n + 1, 0),
+          sub_size(n + 1, 1),
+          sub_dist(n + 1, 0),
+          all_dist(n + 1, 0) {}
 
     void add_edge(int u, int v) {
         g[u].push_back(v);
         g[v].push_back(u);
     }
 
-    void solve(int root = 0) {
+    void solve(int root = 1) {
         order.clear();
         order.reserve(n);
         vector<int> stack = {root};
-        parent[root] = -1;
+        parent[root] = 0;
 
         while (!stack.empty()) {
             int u = stack.back();
@@ -84,14 +90,14 @@ struct TreeDistanceRerooting {
 int main() {
     int n = 5;
     TreeDistanceRerooting solver(n);
-    solver.add_edge(0, 1);
-    solver.add_edge(0, 2);
-    solver.add_edge(2, 3);
-    solver.add_edge(2, 4);
-    solver.solve(0);
+    solver.add_edge(1, 2);
+    solver.add_edge(1, 3);
+    solver.add_edge(3, 4);
+    solver.add_edge(3, 5);
+    solver.solve(1);
 
-    for (int i = 0; i < n; ++i) {
-        cout << solver.all_dist[i] << (i + 1 == n ? '\n' : ' ');
+    for (int v = 1; v <= n; ++v) {
+        cout << solver.all_dist[v] << (v == n ? '\n' : ' ');  // 6 9 5 8 8
     }
     return 0;
 }

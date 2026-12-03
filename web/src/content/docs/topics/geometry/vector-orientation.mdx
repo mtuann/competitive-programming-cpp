@@ -1,624 +1,707 @@
 ---
 title: "Vector And Orientation"
-description: "This is the foundation layer of contest geometry."
+description: "The exact base layer of contest geometry: vectors, dot and cross products, the orientation test (left, right or on a directed line), signed area, collinearity, overflow bounds for integer coordinates, and sorting directions by angle without atan2."
 level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 70
 prerequisites:
   - topics/foundations/cpp-language
+related:
+  - topics/geometry/segment-intersection
+  - topics/geometry/polygon-area-point-location
+  - topics/geometry/convex-hull
+  - topics/geometry/sweep-line
+  - topics/geometry/counting-geometry
+  - topics/geometry/half-plane-intersection
+  - topics/foundations/patterns/sorting
+templates:
+  - templates/geometry/geometry-primitives.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType technique). Motivating problem: CSES 2189 Point Location Test (solved in full, kit added: brute = the 3x3 determinant on absolute coordinates, 8 edge cases, 3 max shapes). Correctness: the old page said cross products near 1e9 coordinates are 'near 1e18'; the exact bounds are now derived and asserted (shared-vertex cross <= 4C^2 = 4e18, cross of two free difference vectors <= 8C^2 = 8e18, long long safe up to C = 1 518 500 249 and C = 1 073 741 823 = 2^30 - 1, int only up to 23 170 / 16 383); the double trap is a real input (exact cross 1, double 0); the old angle comparator put the zero vector in the upper half and relied on cross alone inside a half: angle_less is now in the template and tested against atan2. Template geometry-primitives.cpp rewritten: Point (+, -), dot, cross, orientation, norm2, upper, angle_less, demo main = Point Location Test; new geometry-primitives.test.cpp. Index convention pass 2026-12-02: no index arithmetic on this page; several points go in a 0-based vector<Point> (stated in Assumes:). Figure plan: overview yes (the sample, final frame), step figures 5 (from viz/vector-orientation/figures.ts, asserted in figures.test.ts), visualizer yes (geometry engine, PointLocationViz: the solution's lines, 10 steps on the worked example), angle-order figure in Variants. Open questions: Bicycle Race hint sign (which turns are dangerous) is from memory; MTRIAREA: statement checked 2026-12-02 (Hard kept: hull first, n up to 50 000)."
 ---
 
-This is the foundation layer of contest geometry.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import PointLocationViz from '~/components/viz/vector-orientation/PointLocationViz.svelte';
+import { angleSortDemo, pointLocationDemo, SAMPLE, W } from '~/components/viz/vector-orientation/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-If these primitives feel stable, then many later topics stop feeling like "geometry problems" and start feeling like ordinary algorithm problems with a trusted predicate layer underneath:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (70 min):* the whole page.
 
-- segment intersection
-- convex hull
-- polygon area
-- sweep line
-- point-in-polygon
-
-The most important shift is this:
-
-- geometry becomes much easier once you stop thinking in terms of pictures alone
-- and start thinking in terms of a few exact algebraic predicates
-
-For most contest problems with integer coordinates, those predicates are:
-
-- vector subtraction
-- dot product
-- cross product
-- orientation sign
+Contest geometry becomes ordinary algorithmics once pictures are replaced by a few **exact predicates**. With integer
+coordinates the main one is a single number, the **cross product** of two vectors: its sign says whether a point is left of,
+right of, or on a directed line. Segment intersection, polygon area, convex hull and sweep line are all built on it, so this
+page makes it exact, fast and free of floating point.
 
 ## At A Glance
 
-- **Use when:** the statement talks about left/right turn, clockwise/counterclockwise, area, angle order, or side-of-line tests
-- **Core invariant:** `cross(b - a, c - a)` decides the orientation of the triple `(a, b, c)`
-- **Typical complexity:** `O(1)` for the primitive predicates themselves
-- **Main trap:** inconsistent sign conventions or careless overflow in the cross product
-- **Default policy:** prefer exact integer arithmetic when the input coordinates are integers
+- **Use when:** the statement asks on which **side** of a directed line or segment a point lies ("LEFT / RIGHT / TOUCH"),
+  whether a path turns **left or right**, whether three points are **clockwise, counter-clockwise or collinear**, for the
+  (doubled) **area of a triangle** with integer vertices, whether an angle is **right, acute or obtuse**, or to **sort
+  directions by angle** around a point; coordinates are integers, often up to $10^9$.
+- **Do not use when:**
+  - the question is whether two **segments** meet: the orientation test is only the first half, use [Segment Intersection](../segment-intersection/) (it adds the collinear cases);
+  - the area of a whole **polygon** or inside/outside of a polygon: [Polygon Area And Point Location](../polygon-area-point-location/) sums these crosses for you;
+  - the outer boundary of a point set: [Convex Hull](../convex-hull/);
+  - the input itself is real numbers (decimals that cannot be scaled to integers): the predicates need a tolerance, see [Special Cases](#special-cases-and-optimisations).
+- **Key idea:** for vectors $u, v$ the cross product $u \times v = u_x v_y - u_y v_x$ is the signed area of the parallelogram
+  they span: positive when $v$ is counter-clockwise from $u$ (less than half a turn), negative when clockwise, zero when parallel.
+  The point $p$ is left of $a \to b$ exactly when $\mathrm{cross}(b - a,\, p - a) > 0$.
+- **Complexity:** `O(1)` time and `O(1)` memory per predicate; Point Location Test `O(t)` time and `O(1)` memory (48 bytes for the three points) ([numbers](#how-far-it-scales)).
+- **Template:** [geometry-primitives.cpp](#the-template): `Point` with `long long` coordinates, `dot`, `cross`, `orientation`, `norm2`, `angle_less`; every product in `__int128`; y axis up, `cross > 0` = counter-clockwise; several points go in a 0-based `vector<Point>`.
+- **Main trap:** computing the products in `int` or `double` (overflow, or a wrong sign near collinear points), and the argument order: `cross(p − a, b − a)` swaps LEFT and RIGHT ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. compute dot and cross products by hand and say what their signs mean;
+  2. prove that the sign of `cross(b − a, p − a)` decides left / right / on the line, and bound its size for given coordinates;
+  3. code, check and stress-test the orientation test (the motivating problem);
+  4. (Going Deeper) use the dot product for angles and projections, the cross product for triangle area and distance to a line, and sort directions by angle exactly.
 
-## Problem Model And Notation
+## Before You Start
 
-We work in the plane with points
+- **Structs and operators** ([C++ For Contests](../../foundations/cpp-language/)): a `struct Point { long long x, y; };` and an `operator-` that returns a new `Point`.
+- **Integer ranges** ([C++ For Contests](../../foundations/cpp-language/)): `int` holds up to $2^{31} - 1 \approx 2.1 \cdot 10^9$, `long long` up to $2^{63} - 1 \approx 9.22 \cdot 10^{18}$, `__int128` (GCC and Clang) up to $2^{127} - 1 \approx 1.7 \cdot 10^{38}$; a product is computed in the type of its operands.
+- **Comparators** ([Sorting](../../foundations/patterns/sorting/)): `sort` needs a strict weak ordering (`a < b`, never `a <= b`, and transitive), which matters for the angle sort in Going Deeper.
+- **Coordinates:** the plane with the x axis to the right and the y axis **up**, as in mathematics.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $(5, 3) - (1, 1)$, as a vector?
+2. Does $2 \cdot 10^9 \cdot 2 \cdot 10^9$ fit in `long long`? Does it fit in `int`? What does `int x = 2000000000; long long y = x * x;` store?
+3. Why is `sort(v.begin(), v.end(), [](auto a, auto b) { return a.x <= b.x; })` wrong?
+
+<Hint title="Answers">
+1. $(4, 2)$: subtract coordinate by coordinate. It is the displacement from $(1, 1)$ to $(5, 3)$.
+2. $4 \cdot 10^{18}$ fits in `long long` (up to about $9.22 \cdot 10^{18}$), not in `int`. The code multiplies two `int`s, so the product overflows **before** it is converted: undefined behaviour. Cast first: `(long long)x * x` ([C++ For Contests](../../foundations/cpp-language/)).
+3. `<=` is not a strict ordering (an element is "less" than itself), which `sort` forbids; it can crash ([Sorting](../../foundations/patterns/sorting/)).
+</Hint>
+
+**Key terms**
+
+- **vector:** a displacement $(x, y)$; the vector from point $a$ to point $b$ is $b - a = (b_x - a_x, b_y - a_y)$. Code uses one `Point` struct for both points and vectors.
+- **dot product:** $u \cdot v = u_x v_x + u_y v_y = |u||v|\cos\theta$; it measures how much two vectors point the same way.
+- **cross product (2D):** the scalar $u \times v = u_x v_y - u_y v_x = |u||v|\sin\theta$, the determinant of the $2 \times 2$ matrix with columns $u, v$. In 3D the cross product is a vector; in 2D geometry "cross" means this number (the z-component of the 3D one).
+- **orientation** of an ordered triple $(a, b, c)$: the sign of $\mathrm{orient}(a, b, c) = (b - a) \times (c - a)$: counter-clockwise (left turn, $+$), clockwise (right turn, $-$), or collinear ($0$).
+- **directed line** $a \to b$: the infinite line through $a$ and $b$, travelled from $a$ towards $b$; its **left side** is the half-plane you see on your left while walking.
+- **collinear:** three points on one line ($\mathrm{orient} = 0$).
+- **signed area:** an area with a sign that records the orientation; $\mathrm{orient}(a, b, c)$ is twice the signed area of the triangle $a, b, c$.
+
+## Motivating Problem: Point Location Test
+
+> There is a line that goes through the points $p_1 = (x_1, y_1)$ and $p_2 = (x_2, y_2)$. There is also a point
+> $p_3 = (x_3, y_3)$. Determine whether $p_3$ is located on the left or right side of the line, or whether it touches the
+> line, when we are looking from $p_1$ to $p_2$.
+> Limits: $1 \le t \le 10^5$ tests, $-10^9 \le x, y \le 10^9$, $p_1 \ne p_2$.
+
+This is CSES [Point Location Test](https://cses.fi/problemset/task/2189) (time limit 1 s).
+
+**Input:** `t`, then `t` lines `x1 y1 x2 y2 x3 y3`. **Output:** for each test `LEFT`, `RIGHT` or `TOUCH`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`1 1 5 3 2 3`<br />`1 1 5 3 4 1`<br />`1 1 5 3 3 2` | `LEFT`<br />`RIGHT`<br />`TOUCH` |
+
+By hand: walk from $(1, 1)$ to $(5, 3)$, two steps right for every step up. The point $(2, 3)$ is above that walk, on your
+left; $(4, 1)$ is below, on your right; $(3, 2)$ is exactly halfway along it, so it touches the line.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+The school method: write the line as $y = y_1 + \frac{y_2 - y_1}{x_2 - x_1}(x - x_1)$ and compare $y_3$ with the value at
+$x_3$. It needs three cases (vertical line, direction to the left or right, which flips "above" into "right"), a division,
+and floating point: at $|x|, |y| \le 10^9$ the slope is a fraction whose double rounding can flip a near-collinear answer
+([Counterexample](#counterexample-a-double-gets-the-sign-wrong)). The cost is not the problem, `O(1)` per test either way; the
+**casework and the rounding** are.
+
+### The Idea
+
+Translate so that $p_1$ is the origin and compare two vectors with the same tail: $u = p_2 - p_1$ (the direction of the line)
+and $v = p_3 - p_1$. The cross product $u \times v$ is positive exactly when $v$ is counter-clockwise from $u$ by less than half
+a turn, which is what "left of the line" means; negative means right; zero means $v$ is parallel to $u$, so $p_3$ is on the
+line. One multiplication pair, no division, no case for vertical lines, and with integer input the answer is exact.
+
+The figure shows the sample after all three queries, with the line drawn from $a = p_1$ to $b = p_2$ and the query points
+$q_1, q_2, q_3$: the triangle $a, b, q$ is green when its signed area is positive (LEFT), red when negative (RIGHT), and flat
+when zero (TOUCH).
+
+<GeometryFrame demo={pointLocationDemo} input={SAMPLE} step="last" lang="en" />
+
+What to notice: the triangle's colour is the answer. Its signed area, $\frac{1}{2}\,\mathrm{cross}(b - a,\, q - a)$,
+is positive for $(2, 3)$, negative for $(4, 1)$ and zero for $(3, 2)$, whatever the slope of the line.
+
+### How Far It Scales
+
+**Time.** $t = 10^5$ tests at a few arithmetic operations each are about $10^6$ simple steps: nothing next to the 1 s limit.
+On the three max shapes of the [kit](#generate-tests-and-compare) the solution ran in 0.6 s on the author's machine, and a
+program that only reads the $6 \cdot 10^5$ numbers takes the same 0.6 s: all of it is input.
+
+**Memory.** The solution keeps three `Point`s of 16 bytes: **48 bytes**. Even storing all $10^5$ tests would take
+$10^5 \cdot 48 = 4\,800\,000$ bytes, under 5 MB of 256 MB. No recursion.
+
+**Size of the numbers.** This is the real limit of the technique. Let every coordinate satisfy $|x|, |y| \le C$.
+
+- A difference of two coordinates is at most $2C$ in absolute value, so each product in $u_x v_y - u_y v_x$ is at most $4C^2$.
+- With a **shared tail** (the orientation test $\mathrm{cross}(b - a, c - a)$), the result is twice the area of a triangle that fits in a $2C \times 2C$ square, and a triangle in a square covers at most half of it: $|\mathrm{orient}| \le 4C^2$.
+- For **two free difference vectors** $(b - a) \times (d - c)$ the two products can have opposite signs: up to $8C^2$, reached by $(2C, -2C) \times (2C, 2C)$.
+
+| $C$ | shared tail $4C^2$ | free $8C^2$ | type |
+| --- | --- | --- | --- |
+| $10^4$ | $4 \cdot 10^8$ | $8 \cdot 10^8$ | `int` |
+| $10^9$ (CSES) | $4 \cdot 10^{18}$ | $8 \cdot 10^{18}$ | `long long`, barely |
+| $2^{30} - 1$ | | $\approx 9.2234 \cdot 10^{18}$ | `long long`, last $C$ for free vectors |
+| $1\,518\,500\,249$ | $\approx 9.2234 \cdot 10^{18}$ | overflows | `long long`, last $C$ for a shared tail |
+| $< 2^{62}$ | $< 2^{126}$ | $< 2^{127}$ | `__int128` |
+
+`int` ($2^{31} - 1 \approx 2.1 \cdot 10^9$) is enough up to $C = 23\,170$ for a shared tail and $C = 16\,383$ for free
+vectors; `long long` ends at $2^{63} - 1 = 9\,223\,372\,036\,854\,775\,807$, and $2^{30} - 1 = 1\,073\,741\,823$.
+
+So for CSES `long long` is enough with a margin of only about $1.2 \cdot 10^{18}$ for free vectors; `__int128` is needed as
+soon as coordinates exceed about $10^9$, when a formula multiplies **two crosses** (a line-intersection test, comparing two
+fractions: two orientation values give up to $(4C^2)^2 = 1.6 \cdot 10^{37}$ at $C = 10^9$, two free crosses $6.4 \cdot 10^{37}$,
+both below $1.7 \cdot 10^{38}$), or when many squared lengths are summed.
+The template computes every product in `__int128`: it costs nothing here and removes the question.
+
+## Worked Example, Step By Step
+
+The sample line $a = (1, 1) \to b = (5, 3)$ with four query points: the sample's three and $q_4 = (7, 4)$, a point on the line
+beyond $b$. Every query uses the same $u = b - a = (4, 2)$.
+
+**Step 1.** Query 1, $q_1 = (2, 3)$: build both vectors from the tail $a$.
+
+<GeometryFrame demo={pointLocationDemo} step={W.vec1} lang="en" />
+
+What to notice: $u = (4, 2)$ and $v = q_1 - a = (1, 2)$ start at the same point. The orientation test compares two
+**directions**, so the shared tail is what makes the sign meaningful.
+
+**Step 2.** $\mathrm{cross}(u, v) = 4 \cdot 2 - 2 \cdot 1 = 6 > 0$: LEFT.
+
+<GeometryFrame demo={pointLocationDemo} step={W.left} lang="en" />
+
+What to notice: the triangle $a, b, q_1$ is traversed counter-clockwise and its area is $6 / 2 = 3$; the 6 is the area of the
+parallelogram spanned by $u$ and $v$.
+
+**Step 3.** Query 2, $q_2 = (4, 1)$: $v = (3, 0)$, $\mathrm{cross} = 4 \cdot 0 - 2 \cdot 3 = -6 < 0$: RIGHT.
+
+<GeometryFrame demo={pointLocationDemo} step={W.right} lang="en" />
+
+What to notice: same area, opposite sign. The sign carries the side, the absolute value the area.
+
+**Step 4.** Query 3, $q_3 = (3, 2)$: $v = (2, 1)$, $\mathrm{cross} = 4 \cdot 1 - 2 \cdot 2 = 0$: TOUCH.
+
+<GeometryFrame demo={pointLocationDemo} step={W.touchIn} lang="en" />
+
+What to notice: $v = (2, 1)$ is exactly half of $u = (4, 2)$, so the parallelogram is flat. Zero means **parallel**, nothing more.
+
+**Step 5.** Query 4, $q_4 = (7, 4)$: $v = (6, 3)$, $\mathrm{cross} = 4 \cdot 3 - 2 \cdot 6 = 0$: TOUCH as well.
+
+<GeometryFrame demo={pointLocationDemo} step={W.touchOut} lang="en" />
+
+What to notice: $q_4$ is outside the segment from $a$ to $b$, yet the answer is TOUCH, because the problem asks about the
+infinite **line**. Deciding "on the segment" needs one more check ([Common Mistake 4](#common-mistakes)). The output of the
+four queries is `LEFT RIGHT TOUCH TOUCH`.
+
+## Guided Exercise
+
+The player runs the solution's own lines ([Full Solution](#full-solution-of-the-motivating-problem)) and opens on the worked
+example. Predict each answer first, then step.
+
+<PointLocationViz client:visible lang="en" />
+
+1. Swap the line to `5 3, 1 1` (same points, opposite direction). What happens to the four answers?
+2. Add the query `-3 -1`. Which answer, and is it on the segment?
+3. Make the line vertical, `0 0, 0 5`, with queries `-1 2, 3 2`. Which point is LEFT? Check that no special case for vertical lines was needed.
+4. Find a query point with $\mathrm{cross} = 2$ for the example line `1 1, 5 3`. Why can no lattice point give $\mathrm{cross} = 1$ here?
+
+<Hint title="Check 1">
+`RIGHT LEFT TOUCH TOUCH`: reversing the direction negates $u$, so every cross changes sign; TOUCH stays TOUCH.
+</Hint>
+
+<Hint title="Check 2">
+$v = (-4, -2) = -u$, $\mathrm{cross} = 4 \cdot (-2) - 2 \cdot (-4) = 0$: TOUCH, behind $a$, outside the segment.
+</Hint>
+
+<Hint title="Check 3">
+$u = (0, 5)$. For $(-1, 2)$: $0 \cdot 2 - 5 \cdot (-1) = 5 > 0$, LEFT; for $(3, 2)$: $0 \cdot 2 - 5 \cdot 3 = -15$, RIGHT. Walking up the y axis, $x < 0$ is on your left; the formula never divides, so vertical lines are not special.
+</Hint>
+
+<Hint title="Check 4">
+For example $(2, 2)$: $v = (1, 1)$, $4 \cdot 1 - 2 \cdot 1 = 2$. Every cross with $u = (4, 2)$ is $4 v_y - 2 v_x$, an even number; the smallest non-zero value is $\gcd(4, 2) = 2$.
+</Hint>
+
+## Why It Works
+
+**Claim 1 (cross = signed area).** For $u, v$ with angles $\alpha, \beta$ (measured counter-clockwise from the $+x$ axis),
+$u = |u|(\cos\alpha, \sin\alpha)$ and $v = |v|(\cos\beta, \sin\beta)$, so
 
 $$
-p = (x, y).
+u \times v = |u||v|(\cos\alpha \sin\beta - \sin\alpha \cos\beta)
 $$
 
-In contest geometry, the same data type often plays two roles:
-
-- **point**: a location
-- **vector**: a displacement
-
-That is why code usually defines one struct `Point`, then reuses it for vector operations too.
-
-Given two points `a` and `b`, the vector from `a` to `b` is:
-
 $$
-b - a = (b_x - a_x, b_y - a_y).
+= |u||v|\sin(\beta - \alpha).
 $$
 
-The two core bilinear operations are:
+The parallelogram spanned by $u$ and $v$ has base $|u|$ and height $|v||\sin(\beta - \alpha)|$, so $|u \times v|$ is its area,
+and the sign is the sign of $\sin(\beta - \alpha)$. ∎
 
-### Dot Product
+**Claim 2 (the side test).** Let $u = b - a \ne 0$ and $v = p - a$. Then $p$ is left of the directed line $a \to b$ iff
+$u \times v > 0$, right iff $u \times v < 0$, and on the line iff $u \times v = 0$.
 
-$$
-u \cdot v = u_x v_x + u_y v_y
-$$
+*Proof.* $\sin(\beta - \alpha) > 0$ iff $\beta - \alpha \in (0, \pi)$ modulo $2\pi$, that is, iff turning from the direction
+of $u$ to the direction of $v$ counter-clockwise takes less than half a turn: $p$ lies in the open half-plane on the left of
+the line. $\sin(\beta - \alpha) = 0$ iff $v = 0$ or $v$ points along $u$ or against it, which is exactly "$p$ on the line". ∎
 
-It answers questions about:
+A second view, with no angles: the cross product is linear in each argument and $u \times u = 0$, so sliding $p$ parallel to the
+line does not change the value, $u \times (v + k u) = u \times v$. Slide $p$ until $v$ is perpendicular to $u$: then
+$u \times v = \pm |u||v|$, and $|v|$ is the distance from $p$ to the line. So
+$\mathrm{cross}(b - a, p - a) = |b - a| \cdot (\text{signed distance from } p \text{ to the line})$, positive on the left.
+This gives the distance formula in [Variants](#distance-from-a-point-to-a-line).
 
-- projection
-- angle acuteness/obtuseness
-- squared lengths when `u = v`
+**Claim 3 (exactness).** With integer coordinates, $u$, $v$ and $u \times v$ are integers, so the test needs no rounding:
+computed in a type that holds $4C^2$ ([How Far It Scales](#how-far-it-scales)), the printed answer is the true one.
 
-### 2D Cross Product / Determinant
+Useful identities (each follows from the formula): $u \times v = -(v \times u)$; $\mathrm{orient}(a, b, c) =
+\mathrm{orient}(b, c, a) = \mathrm{orient}(c, a, b) = -\mathrm{orient}(b, a, c)$ (a cyclic shift keeps the turn, a swap flips
+it); $\mathrm{orient}$ is unchanged by translating all three points. The template's test checks each of them.
 
-In 2D, we use the scalar quantity
+**Dot product, for contrast.** $u \cdot v = |u||v|\cos(\beta - \alpha)$ does not see sides at all ($\cos$ is even): it says
+whether the angle between the directions is acute ($> 0$), right ($= 0$) or obtuse ($< 0$). Cross answers side, turn and area;
+dot answers angle, projection and length.
 
-$$
-u \times v = u_x v_y - u_y v_x.
-$$
+### Counterexample: A Double Gets The Sign Wrong
 
-This is the signed area of the parallelogram formed by `u` and `v`.
+Drop exactness: compute the same formula in `double`. Take $a = (-10^9, -10^9)$, $b = (999\,999\,999, 999\,999\,998)$,
+$p = (10^9, 999\,999\,999)$, all within the CSES limits.
 
-Its sign is what makes orientation possible.
+| quantity | exact | in `double` |
+| --- | --- | --- |
+| $u = b - a$ | $(1\,999\,999\,999,\ 1\,999\,999\,998)$ | same |
+| $v = p - a$ | $(2\,000\,000\,000,\ 1\,999\,999\,999)$ | same |
+| $u_x v_y$ | $3\,999\,999\,996\,000\,000\,001$ | $3\,999\,999\,996\,000\,000\,000$ |
+| $u_y v_x$ | $3\,999\,999\,996\,000\,000\,000$ | $3\,999\,999\,996\,000\,000\,000$ |
+| cross | $1$: LEFT | $0$: TOUCH |
 
-It is worth saying this explicitly:
+A `double` has a 53-bit significand, so between $2^{61}$ and $2^{62}$ (and $4 \cdot 10^{18}$ is there) consecutive doubles are 512 apart; the $+1$ is
+rounded away. No tolerance `EPS` fixes this: the true answer differs from "on the line" by one unit in $4 \cdot 10^{18}$.
+(A compiler that fuses `a * b - c * d` into one multiply-add, as Clang on ARM may, happens to get this input right, so the
+result even depends on the compiler.) With integers there is nothing to round. The kit's edge case 7 is this input.
 
-- in 3D, the cross product is a vector
-- in 2D contest geometry, "`cross`" usually means this scalar determinant
+## Implementation
 
-That scalar is the right object for sidedness and area predicates.
+### The Template
 
-### Orientation Predicate
+<CodeFromFile path="templates/geometry/geometry-primitives.cpp" mark="29-31,35-38" />
 
-For three points `a, b, c`, define
+Block by block:
 
-$$
-\mathrm{orient}(a,b,c) = (b-a) \times (c-a).
-$$
+- **Lines 22–27:** one `Point` struct for points and vectors, with `long long` coordinates and `+`, `−`.
+- **Lines 29–32:** `dot`, `cross` of two vectors, `cross(a, b, c) = cross(b − a, c − a)` (the orientation value), and
+  `norm2` (squared length). Each product is cast to `__int128` **before** multiplying; casting the result would be too late.
+- **Lines 35–38:** `orientation` returns $+1$, $-1$ or $0$; `(cr > 0) - (cr < 0)` is the sign without branches.
+- **Lines 41–45:** the exact angle order of [Variants](#sorting-directions-by-angle).
+- **Lines 47–59:** the demo `main` is Point Location Test itself.
 
-Then:
+The stress test `geometry-primitives.test.cpp` compares `cross(a, b, c)` with the $3 \times 3$ determinant on absolute
+coordinates on $2 \cdot 10^5$ random triples (small and up to $10^9$), checks the identities above, the extreme values $4 \cdot 10^{18}$
+and $8 \cdot 10^{18}$, the double trap, and `angle_less` against `atan2` on small vectors.
 
-- `orient(a,b,c) > 0` means `a -> b -> c` is counterclockwise
-- `orient(a,b,c) < 0` means clockwise
-- `orient(a,b,c) = 0` means collinear
+### Full Solution Of The Motivating Problem
 
-This single predicate is the workhorse for most first-layer geometry.
+<CodeFromFile path="solutions/geometry/vector-orientation/pointlocationtest.cpp" mark="21,32-35" />
 
-## From Brute Force To The Right Idea
+- **Line 21:** the cross product of two vectors in `__int128` (at $C = 10^9$ `long long` would also do, by
+  [How Far It Scales](#how-far-it-scales); `__int128` costs nothing and needs no thought).
+- **Line 32:** `cross(b − a, p − a)`: direction first, then the point. The order is the answer's orientation.
+- **Lines 33–35:** positive LEFT, negative RIGHT, zero TOUCH.
 
-### The Wrong Mental Model: Casework By Picture
+For the sample it prints `LEFT RIGHT TOUCH` (one per line). `__int128` cannot be printed with `cout`; this program never
+needs to, it only compares it with 0.
 
-Many beginners first attack geometry by visual intuition alone:
+## Common Mistakes
 
-- "this point looks left of the line"
-- "these segments seem to cross"
-- "this polygon seems clockwise"
+Each mistake comes with a tiny input that exposes it.
 
-That quickly breaks down because contest geometry is full of:
+**1. Products in `int`.** With `struct Point { int x, y; }` and `long long c = u.x * v.y - u.y * v.x;` the products are
+computed in `int` and overflow before the assignment: `1 / -1000000000 0 1000000000 0 0 1000000000` needs $2 \cdot 10^9 \cdot 10^9$.
+The difference $2 \cdot 10^9$ still fits `int`; the product does not (kit edge cases 5 and 6; the sanitizer reports it). Store
+coordinates in `long long` and cast to `__int128` before multiplying.
 
-- degenerate cases
-- collinearity
-- large coordinates
-- exact boundary decisions
+**2. `double` (or `atan2`, or slopes) with an `EPS`.** The [Counterexample](#counterexample-a-double-gets-the-sign-wrong) input
+prints TOUCH instead of LEFT (edge case 7). With integer input, never leave integers.
 
-So the right mindset is:
+**3. Arguments in the wrong order.** `cross(p − a, b − a)` is the negative of `cross(b − a, p − a)`: the sample prints
+`RIGHT LEFT TOUCH` (edge case 1). Write the direction of the line first, and fix one convention for the whole program: in this
+repository positive means counter-clockwise, left.
 
-- reduce the picture to one small exact predicate
+**4. Treating TOUCH as "on the segment".** Adding a bounding-box check turns `1 / 1 1 5 3 9 5` (on the line, beyond $p_2$)
+into a wrong answer (edge case 3). Zero cross says **collinear** only; "on the segment" is a second test, used by
+[Segment Intersection](../segment-intersection/).
 
-### Why Cross Product Is The Right Predicate
+**5. Reading `cross = 0` as "same direction".** $u = (1, 0)$ and $v = (-1, 0)$ have cross 0 but point opposite ways. When the
+direction matters (an angle sort, "is $p$ ahead of $a$ on the ray"), check the dot product too: same direction iff
+$u \times v = 0$ and $u \cdot v > 0$.
 
-Take two vectors `u` and `v`.
+## Generate Tests And Compare
 
-The sign of
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing at
+the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is
+specific to this page.
 
-$$
-u \times v
-$$
+| Problem | Brute force | Edge | Max |
+| --- | --- | --- | --- |
+| Point Location Test (motivating) | $3 \times 3$ determinant, rows $(x, y, 1)$, in `__int128` | 8 | 3 |
 
-tells whether `v` lies to the left or to the right of `u`.
+The template has its own stress test, `geometry-primitives.test.cpp` ([The Template](#the-template)).
 
-Geometrically:
+<CodeFromFile path="solutions/geometry/vector-orientation/pointlocationtest.gen.cpp" mark="7-16" />
 
-- positive means a left turn
-- negative means a right turn
-- zero means no turn at all, i.e. collinear
+The marked lines are the edge list. Small inputs have up to 8 queries with coordinates in $-5..5$, one query in three placed
+on the line on purpose (random points are rarely collinear). Max inputs have $t = 10^5$ in three shapes: random points up to
+$10^9$; near-collinear huge points whose cross is exactly $-1$, $0$ or $+1$ with products near $4 \cdot 10^{18}$; and corners
+of the box, where $|\mathrm{cross}|$ reaches $4 \cdot 10^{18}$.
 
-That means many "geometric" questions are really just sign questions on determinants.
+<CodeFromFile path="solutions/geometry/vector-orientation/pointlocationtest.brute.cpp" />
 
-### Why Integer Geometry Is So Friendly
+Run: `bash ../../../scripts/stress.sh pointlocationtest 300` inside `solutions/geometry/vector-orientation` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/geometry/vector-orientation --max 3` from the repository root.
 
-If all coordinates are integers, then:
+**What the kit caught.** The `double` version fails edge case 7; swapping the arguments fails edge case 1; `int` coordinates
+(so the products are computed in `int`) fail edge case 5 (the sanitizer reports `2000000000 * 2000000000` in `int`); an "on the segment"
+check for TOUCH fails edge case 3. Each of the four passes the sample except the swap.
 
-- vector subtraction stays integral
-- dot and cross products stay integral
-- orientation is exact
+**When an orientation test fails,** print $u$, $v$, both products and their difference for the failing query. A difference of
+$\pm 1$ or a product near $10^{18}$ points to precision or overflow; a sign flipped on every query points to the argument order.
 
-So a surprising number of geometry tasks can be solved without:
+**Edge-case checklist** (all generated, numbers as in the list above): $p = a$ and $p = b$ (2); collinear outside the
+segment, both ends (3); vertical and horizontal lines in both directions (4); the largest cross $\pm 4 \cdot 10^{18}$ (5); a
+product that overflows `int` (6); exact cross $\pm 1$ at $4 \cdot 10^{18}$ (7); exactly collinear huge points (8). Not
+generated: $a = b$, which the statement excludes (the formula then gives 0, TOUCH, for every $p$).
 
-- trigonometry
-- floating point
-- `EPS`
+## Going Deeper
 
-That is a major reason contest geometry is tractable.
+The core gave one predicate and its exact arithmetic. This layer collects what the same two products answer beyond the side
+test: angles and projections with the dot product, triangle area and distances with the cross product, sorting directions by
+angle without trigonometry, and the special cases (screen coordinates, real-valued input, coordinates beyond `long long`).
 
-## Core Invariant And Why It Works
+## Variants
 
-### Cross Product As Signed Area
+### Dot Product: Angle Type, Perpendicularity, Projection
+
+$u \cdot v = |u||v|\cos\theta$, so with integers: the angle between $u$ and $v$ is acute iff $u \cdot v > 0$, right iff
+$u \cdot v = 0$, obtuse iff $u \cdot v < 0$. Example: $u = (2, 1)$, $v = (1, -2)$: $2 \cdot 1 + 1 \cdot (-2) = 0$, perpendicular,
+with no trigonometry. Other uses: $|u|^2 = u \cdot u$ (`norm2`, compare squared lengths instead of lengths); the signed length
+of the projection of $v$ on $u$ is $\frac{u \cdot v}{|u|}$; at a vertex $b$ of a triangle, the angle is obtuse iff
+$(a - b) \cdot (c - b) < 0$. The same size bounds apply ($|u \cdot v| \le 8C^2$ for difference vectors). `O(1)` time and memory.
 
-For vectors
+**Pitfall:** `dot` alone cannot tell left from right ($\cos$ is even), and `cross` alone cannot tell "same direction" from
+"opposite" ([Common Mistake 5](#common-mistakes)). Problems that mix side and angle use both.
 
-$$
-u = (u_x, u_y), \qquad v = (v_x, v_y),
-$$
+### Triangle Area And Collinearity
 
-the determinant
+The doubled area of triangle $a, b, c$ is $|\mathrm{orient}(a, b, c)|$, an integer, so the area is that number over 2: for
+$(0, 0), (4, 0), (0, 3)$ the cross is 12 and the area 6; for $(1, 1), (4, 2), (2, 5)$ it is $3 \cdot 4 - 1 \cdot 1 = 11$,
+area 5.5. Collinearity is the zero case: $(1, 1), (3, 3), (7, 7)$ give $(2, 2) \times (6, 6) = 12 - 12 = 0$. Summing these
+signed areas over the edges of a polygon is the shoelace formula ([Polygon Area And Point Location](../polygon-area-point-location/)),
+and a sequence of turns of one sign is what [Convex Hull](../convex-hull/) keeps.
 
-$$
-u_x v_y - u_y v_x
-$$
+**Pitfall:** the area can be a half-integer; keep the doubled area as an integer and print `x/2` with `.0` or `.5` at the end.
+Collinear does not mean "between": on-segment, overlap and containment need the bounding-box test of
+[Segment Intersection](../segment-intersection/).
 
-is the signed area of the parallelogram spanned by `u` and `v`.
+### Distance From A Point To A Line
 
-So:
+From [Why It Works](#why-it-works): the distance from $p$ to the line through $a, b$ is
+$\frac{|\mathrm{cross}(b - a, p - a)|}{|b - a|}$. To a **segment**, first check with dot products whether the foot of the
+perpendicular lies outside: if $(b - a) \cdot (p - a) < 0$ the nearest point is $a$, if $(a - b) \cdot (p - b) < 0$ it is $b$;
+to a **ray** from $a$, only the first check. Keep every test in integers and take one square root at the very end. `O(1)`.
 
-- positive area means one orientation
-- negative area means the opposite orientation
-- zero area means the two vectors are linearly dependent
+**Pitfall:** comparing the distances of several points to **one** line needs no root and no division: compare $|\mathrm{cross}|$
+directly, since $|b - a|$ is common. Comparing distances to **different** lines exactly means comparing
+$\mathrm{cross}^2 \cdot |b' - a'|^2$ with $\mathrm{cross}'^2 \cdot |b - a|^2$, of order $C^6$: beyond even `__int128` at
+$C = 10^9$, so there use `long double` or a big-integer type.
 
-This is the real reason orientation works.
+### Sorting Directions By Angle
 
-### Why `orient(a,b,c)` Decides Left Versus Right
+Sorting by `atan2(y, x)` is a floating-point key: at coordinates up to $10^9$ two different directions can have angles closer
+than a double can separate (the classic victim is Codeforces 598C *Nearest vectors*). The exact order splits the plane into
+two halves and uses the cross product inside each:
 
-The vectors
+1. `upper(u)`: $u_y > 0$, or $u_y = 0$ and $u_x > 0$ — the angles in $[0, \pi)$;
+2. if `upper(u) != upper(v)`, the upper one comes first;
+3. otherwise $u$ comes first iff $u \times v > 0$ (inside one half, the turn from $u$ to $v$ is less than $\pi$, so the sign is the order).
 
-$$
-b-a \quad \text{and} \quad c-a
-$$
+<GeometryFrame demo={angleSortDemo} lang="en" />
 
-share the same tail at `a`.
+What to notice: the order starts at the $+x$ direction $(3, 0)$, runs counter-clockwise through the upper half, continues
+with $(-1, 0)$ (angle exactly $\pi$, in the lower group because $u_y = 0$, $u_x < 0$), and ends at $(2, -1)$. Sorting
+`n` vectors costs `O(n log n)` time and `O(n)` memory (16 bytes per vector).
 
-So their signed area tells whether the ray `a -> c` is:
+**Proof that it is a strict weak ordering.** Inside one half every two directions differ by less than $\pi$, so
+$u \times v > 0$ iff $\mathrm{angle}(u) < \mathrm{angle}(v)$ (Claim 2): the comparator is "compare the angles in $[0, 2\pi)$",
+which is a strict weak ordering. Without step 2 it is not: $(1, 0) \times (0, 1) > 0$, $(0, 1) \times (-1, -1) > 0$ and
+$(-1, -1) \times (1, 0) > 0$ — a cycle, and `sort` may loop or crash.
 
-- to the left of ray `a -> b`
-- to the right
-- or collinear
+**Pitfall:** the zero vector has no angle; remove it first (the template's `upper` puts it in the lower group). Two vectors of
+the same direction compare equal; if a total order is needed, break the tie by `norm2` (near to far) or by index. To sort
+**points** around a centre $c$, sort the vectors $p - c$. To start the order at another direction, rotate the split.
 
-That is why:
+### Variant Chooser
 
-$$
-\mathrm{orient}(a,b,c) = \mathrm{cross}(b-a, c-a)
-$$
+| Situation | Use |
+| --- | --- |
+| side of a directed line, turn direction, clockwise / counter-clockwise | `orientation` (sign of cross) |
+| triangle area, polygon area, collinearity | `cross`, doubled area as an integer |
+| angle acute / right / obtuse, perpendicular, projection, nearer / farther | `dot`, `norm2` |
+| distance from a point to a line, segment or ray | cross for the line, dot for the ends, one `sqrt` at the end |
+| order directions or points around a centre | `angle_less` (half split + cross) |
+| same direction vs opposite on one line | cross = 0 **and** the sign of dot |
 
-is the standard orientation predicate.
+## Special Cases And Optimisations
 
-### Why Dot Product Answers Different Questions
+- **Screen coordinates.** In graphics the y axis often points down; then `cross > 0` means **clockwise** on the screen. Contest
+  statements use the mathematical convention unless they say otherwise; if one flips the axis, flip your reading, not the formula.
+- **Real-valued input.** When coordinates are decimals with a fixed number of digits (say two), multiply by 100 and use
+  integers. When they are truly real, compare with a tolerance (`cross > EPS`), choose `EPS` relative to the size of the
+  products, and expect the near-collinear answers to be unreliable; keep the floating-point layer as small as possible (only for
+  intersection points or distances that must be printed).
+- **Coordinates beyond `long long` range for products.** `__int128` holds every difference product for $|x|, |y| < 2^{62}$.
+  Above that, or for products of crosses at larger coordinates, use a big-integer type or compare fractions by long division.
+- **`__int128` input and output.** `cin` and `cout` do not support it; read into `long long` and convert, print by building the
+  decimal string by hand. It is a GCC / Clang extension (not in MSVC).
+- **Degenerate line.** If $a = b$, every cross is 0; decide what the problem wants before calling the test.
+- **Keep the primitive layer tiny.** `Point`, `+`, `−`, `dot`, `cross`, `orientation`, `norm2`: small and trusted, tested once,
+  reused everywhere, with one fixed sign convention (positive = counter-clockwise).
 
-The dot product does **not** encode sidedness. Instead it encodes angular alignment:
+## Connections And History
 
-$$
-u \cdot v = |u||v|\cos\theta.
-$$
+The 2D cross product is the determinant $\det\begin{pmatrix} u_x & v_x \\ u_y & v_y \end{pmatrix}$, and $\mathrm{orient}(a, b, c)$
+is the $3 \times 3$ determinant of the rows $(x, y, 1)$ (the kit's brute force). It is the z-component of the 3D cross product of
+$(u_x, u_y, 0)$ and $(v_x, v_y, 0)$, which is why the same word is used. In computational geometry the sign of this determinant
+is the basic **orientation predicate**; Knuth's *Axioms and Hulls* (1992) builds hull algorithms on its properties alone, and
+robust floating-point versions of it (Shewchuk's adaptive predicates, 1997) exist because rounding breaks it as in the
+[Counterexample](#counterexample-a-double-gets-the-sign-wrong).
 
-So it is the right primitive for:
+Pages built on it: [Segment Intersection](../segment-intersection/) (four orientations plus collinear checks),
+[Polygon Area And Point Location](../polygon-area-point-location/) (the shoelace formula is a sum of crosses; ray casting uses the
+side test), [Convex Hull](../convex-hull/) (keep only left turns), [Sweep Line](../sweep-line/) (comparisons of segments by side),
+[Half-Plane Intersection](../half-plane-intersection/) (angle sort of directions, side tests), and
+[Counting Geometry](../counting-geometry/) (angle sort around each point). The angle comparator is an ordinary `sort`
+comparator, so the strict-weak-ordering rule of [Sorting](../../foundations/patterns/sorting/) applies.
 
-- checking whether an angle is acute / right / obtuse
-- projection lengths
-- distance formulas with squared norms
+## Check Yourself
 
-This gives the clean division of labor:
+1. $a = (0, 0)$, $b = (3, 0)$. For $c = (2, 1)$ and $c = (2, -1)$, give $\mathrm{orient}(a, b, c)$ and the turn.
 
-- cross -> side / turn / area
-- dot -> angle / projection / length interaction
+<Hint title="Answer">
+$(3, 0) \times (2, 1) = 3 \cdot 1 - 0 \cdot 2 = 3 > 0$: counter-clockwise (left turn). For $(2, -1)$: $-3$, clockwise.
+</Hint>
 
-### The 2D Contest Geometry Meta-Rule
+2. Find the bug. Coordinates are up to $10^9$.
 
-Most first-layer geometry problems can be reduced to one of these:
-
-- sign of a cross product
-- value of a dot product
-- sum of signed cross products
-
-That is why a tiny primitive library carries so much of the subject.
-
-## Worked Examples
-
-### Example 1: Orientation Test
-
-Take:
-
-$$
-a=(0,0), \quad b=(3,0), \quad c=(2,1).
-$$
-
-Then:
-
-$$
-b-a = (3,0), \qquad c-a = (2,1).
-$$
-
-So:
-
-$$
-\mathrm{orient}(a,b,c)
-=
-3 \cdot 1 - 0 \cdot 2
-= 3 > 0.
-$$
-
-So the turn `a -> b -> c` is counterclockwise.
-
-If instead
-
-$$
-c=(2,-1),
-$$
-
-then:
-
-$$
-\mathrm{orient}(a,b,c) = -3 < 0,
-$$
-
-so the turn is clockwise.
-
-### Example 2: Triangle Area
-
-For triangle `(a, b, c)`, the doubled signed area is:
-
-$$
-\mathrm{orient}(a,b,c).
-$$
-
-So the ordinary area is:
-
-$$
-\frac{|\mathrm{orient}(a,b,c)|}{2}.
-$$
-
-This is why polygon area and convex hull both rest on the same primitive.
-
-### Example 3: Collinearity
-
-Take:
-
-$$
-a=(1,1), \quad b=(3,3), \quad c=(7,7).
-$$
-
-Then:
-
-$$
-b-a = (2,2), \qquad c-a = (6,6),
-$$
-
-so:
-
-$$
-\mathrm{orient}(a,b,c)
-=
-2 \cdot 6 - 2 \cdot 6
-= 0.
-$$
-
-The three points are collinear.
-
-This is the exact predicate behind:
-
-- on-segment tests
-- collinear overlap checks
-- many geometry degeneracies
-
-### Example 4: Dot Product And Angle Type
-
-Let
-
-$$
-u=(2,1), \qquad v=(1,-2).
-$$
-
-Then:
-
-$$
-u \cdot v = 2 \cdot 1 + 1 \cdot (-2) = 0.
-$$
-
-So the two vectors are perpendicular.
-
-This is the standard contest way to detect:
-
-- right angles
-- orthogonality constraints
-
-without any trigonometry.
-
-### Example 5: Angle Sorting Without `atan2`
-
-Suppose you want to sort vectors by polar angle.
-
-The naive approach is:
-
-- compute `atan2(y, x)`
-- sort by that floating-point angle
-
-The contest-safe exact approach is:
-
-1. split vectors into two half-planes
-2. sort within the same half-plane by cross-product sign
-
-The usual half-plane predicate is something like:
-
-```text
-upper(v) = (v.y > 0) or (v.y == 0 and v.x >= 0)
+```cpp
+struct P { int x, y; };
+long long orient(P a, P b, P c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
 ```
 
-Then for two vectors in the same half-plane:
+<Hint title="Answer">
+The products are computed in `int` (the differences fit, up to $2 \cdot 10^9$, the products do not): [Common Mistake 1](#common-mistakes). Use `long long` fields and `(__int128)` (or `(long long)`, enough at $10^9$) before each multiplication.
+</Hint>
 
-- `u` comes before `v` if `u × v > 0`
+3. The statement now uses screen coordinates (y grows downwards). Is "`cross > 0` means LEFT" still valid?
 
-If `u × v = 0`, then they are collinear as rays, and the remaining tie-break depends on the task:
+<Hint title="Answer">
+The formula is unchanged, but its meaning flips: mirroring the y axis negates every cross, so `cross > 0` now means a clockwise turn as drawn, which is "right" to someone walking on the screen ([Special Cases](#special-cases-and-optimisations)).
+</Hint>
 
-- by squared length if you want near-to-far order on the same ray
-- by stable index / original position if only a deterministic total order is needed
+4. Coordinates are up to $2 \cdot 10^9$. Is `long long` still enough for the orientation test? For the cross of two free difference vectors?
 
-This is one of the nicest examples of replacing floating-point geometry with exact predicates.
+<Hint title="Answer">
+No for both: $4C^2 = 1.6 \cdot 10^{19}$ and $8C^2 = 3.2 \cdot 10^{19}$ exceed $9.22 \cdot 10^{18}$ (the limits are $C = 1\,518\,500\,249$ and $C = 1\,073\,741\,823$). Use `__int128` ([How Far It Scales](#how-far-it-scales)).
+</Hint>
 
-## Variant Chooser
+5. **Which statement fits this technique?** For each, say whether the orientation test (or dot product) of this page solves it, and if not, which tool.
 
-### Use Cross Product / Orientation When
+   - (a) For each query, is point $P$ on the left or right of the road from $A$ to $B$?
+   - (b) Do two fences (segments) cross or touch?
+   - (c) The area of a field given by its $n$ corners in order.
+   - (d) Is the triangle $ABC$ right-angled at $B$?
+   - (e) The shortest fence around all the trees.
+   - (f) Sort the stars by their direction as seen from the telescope.
 
-- you need left/right-of-line reasoning
-- the problem is about clockwise / counterclockwise order
-- you need triangle or polygon area
-- you are preparing a segment / hull / polygon predicate
+<Hint title="Answer">
+(a) This page: sign of `cross(B − A, P − A)`. (b) [Segment Intersection](../segment-intersection/) (orientations plus collinear checks). (c) [Polygon Area](../polygon-area-point-location/), the shoelace sum of crosses. (d) Dot product: $(A - B) \cdot (C - B) = 0$ ([Variants](#dot-product-angle-type-perpendicularity-projection)). (e) [Convex Hull](../convex-hull/). (f) This page, Going Deeper: [angle sort](#sorting-directions-by-angle) of the vectors star − telescope.
+</Hint>
 
-### Use Dot Product When
+6. (Going Deeper) Why does `sort(v.begin(), v.end(), [](P a, P b) { return cross(a, b) > 0; })` fail on all directions?
 
-- you need angle-type reasoning
-- projection matters
-- perpendicularity matters
-- the geometry is really about lengths and angles, not sidedness
+<Hint title="Answer">
+It is not transitive across more than half a turn: $(1, 0) < (0, 1) < (-1, -1) < (1, 0)$ is a cycle. Split into two halves first ([Sorting Directions By Angle](#sorting-directions-by-angle)).
+</Hint>
 
-### Use Both Together When
+7. (Going Deeper) How far is $p = (2, 3)$ from the line through $(1, 1)$ and $(5, 3)$?
 
-- the problem mixes orientation with length/projection
-- for example, point-to-segment distance or angle classification inside a polygonal task
+<Hint title="Answer">
+$\mathrm{cross} = 6$ (Step 2 of the worked example) and $|b - a| = \sqrt{20}$, so the distance is $6 / \sqrt{20} \approx 1.342$ ([Distance From A Point To A Line](#distance-from-a-point-to-a-line)).
+</Hint>
 
-### Prefer Exact Integer Geometry When
+## Practice Ladder
 
-- coordinates are integers
-- the answer is combinatorial (`YES/NO`, inside/outside, clockwise/counterclockwise)
-- no actual floating-point coordinates are requested
+Each note names the part of the page it trains. Codeforces problems carry their rating.
 
-### Use Floating Point Only When The Problem Truly Demands It
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Point Location Test', url: 'https://cses.fi/problemset/task/2189', note: 'motivating problem, solved in full above: sign of one cross product' },
+		{ judge: 'Codeforces', name: '1030B - Vasya and Cornfield', url: 'https://codeforces.com/problemset/problem/1030/B', rating: 1100, note: 'inside a convex quadrilateral = on the same side of all four edges (side test, boundary included)' },
+		{ judge: 'Codeforces', name: '659D - Bicycle Race', url: 'https://codeforces.com/problemset/problem/659/D', rating: 1500, note: 'classify each turn of a closed route by the sign of the cross product' },
+	]}
+/>
 
-Typical cases:
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '849B - Tell Your World', url: 'https://codeforces.com/problemset/problem/849/B', rating: 1600, note: 'collinearity and parallel directions with cross = 0, no slopes' },
+		{ judge: 'CSES', name: 'Line Segment Intersection', url: 'https://cses.fi/problemset/task/2190', note: 'four orientation tests plus the collinear cases: the next page' },
+		{ judge: 'Codeforces', name: '13B - Letter A', url: 'https://codeforces.com/problemset/problem/13/B', rating: 2000, note: 'cross for "on the segment", dot for the angle, integer ratio checks (Variants: dot product)' },
+		{ judge: 'Codeforces', name: '598C - Nearest vectors', url: 'https://codeforces.com/problemset/problem/598/C', rating: 2300, note: 'angle sort, then the smallest angle between neighbours; atan2 precision fails' },
+	]}
+/>
 
-- actual intersection coordinates
-- distances with square roots
-- optimization over angles or continuous geometry
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1158D - Winding polygonal line', url: 'https://codeforces.com/problemset/problem/1158/D', rating: 2600, note: 'build a path with prescribed left / right turns using only orientation tests' },
+		{ judge: 'Codeforces', name: '1284E - New Year and Castle Construction', url: 'https://codeforces.com/problemset/problem/1284/E', rating: 2500, note: 'angle sort around every point plus counting by half-planes' },
+		{ judge: 'VNOJ', name: 'MTRIAREA - Maximum Triangle Area', url: 'https://oj.vnoi.info/problem/mtriarea', note: 'largest triangle with vertices among n ≤ 50 000 points (|x|, |y| ≤ 10^4, several tests ended by −1, two decimals): the best triangle uses hull vertices, so convex hull, then doubled areas by cross' },
+	]}
+/>
 
-Even then, keep integer predicates where possible and isolate the floating-point layer.
+For *Vasya and Cornfield*:
 
-## Algorithm And Pseudocode
+<Hint n={1}>
+The field is the quadrilateral $(0, d), (d, 0), (n, n - d), (n - d, n)$, listed counter-clockwise. A grasshopper is inside or on the border iff it is not strictly right of any of the four directed edges: every orientation $\ge 0$.
+</Hint>
 
-Repo starter template:
+For *Bicycle Race*:
 
-- [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp)
+<Hint n={1}>
+For every vertex $i$ compute the sign of $\mathrm{cross}(p_i - p_{i-1}, p_{i+1} - p_i)$. A turn is dangerous when going straight on would leave the track into the lake, which happens for the turns of one sign only; decide which sign from the sample.
+</Hint>
 
-### Orientation
+<Hint n={2}>
+In a simple closed rectilinear route the numbers of left and right turns differ by 4, which also gives a closed formula; the cross product version does not need that fact.
+</Hint>
 
-```text
-orient(a, b, c):
-    return cross(b - a, c - a)
+For *Tell Your World*:
+
+<Hint n={1}>
+The points are $(i, y_i)$. If the answer exists, one of the lines goes through point 1 and one of points 2, 3 (or the line 2–3 holds all but point 1). For each candidate direction, keep the points collinear with it (cross = 0) and check that the rest are collinear and parallel to it.
+</Hint>
+
+For *Letter A*:
+
+<Hint n={1}>
+Find the two segments sharing an endpoint (the legs), check the angle between them with $\mathrm{dot} \ge 0$ and $\mathrm{cross} \ne 0$, check that the third segment's ends lie on the legs (cross 0 and inside the box), and compare the split ratio with integers: shorter part $\ge \frac14$ longer part becomes $16 \cdot \text{short}^2 \ge \text{long}^2$ on squared lengths.
+</Hint>
+
+For *Nearest vectors*:
+
+<Hint n={1}>
+Sort by angle with the exact comparator, then compare neighbours (and the last with the first). The angle between neighbours $u, v$ is the direction of the vector $(u \cdot v,\ |u \times v|)$; compare two such angles with one more cross product (coordinates are small, so it fits `long long`), or use `long double` `atan2`, which many accepted solutions do.
+</Hint>
+
+For *Winding polygonal line*:
+
+<Hint n={1}>
+Start from the leftmost point. If the next turn must be L, go to the point such that all remaining points are to its left (the most clockwise one, found with orientation tests); for R, the most counter-clockwise one. Each step is `O(n)`, `O(n²)` in all.
+</Hint>
+
+For *New Year and Castle Construction*:
+
+<Hint n={1}>
+For each point $p$, count the 4-sets of other points that surround it: all $\binom{n-1}{4}$ minus those that fit in an open half-plane through $p$. Sort the other points by angle around $p$; for each point $q$ count, with two pointers, the $k$ points less than half a turn after it, and subtract $\binom{k}{3}$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Vector and orientation: contest checklist">
+
+**Key takeaways:**
+
+- $u \times v = u_x v_y - u_y v_x$: positive = $v$ counter-clockwise from $u$, negative = clockwise, zero = parallel ([Why It Works](#why-it-works)).
+- $p$ is left of $a \to b$ iff $\mathrm{cross}(b - a, p - a) > 0$; zero means on the **line**, not on the segment.
+- Integers in, integers through: never `double`, `atan2` or slopes for a sign ([Counterexample](#counterexample-a-double-gets-the-sign-wrong)).
+
+**Recognition cues:** left / right / touch, clockwise, turn, collinear, triangle area, right angle, sort by angle.
+
+**Core to know by heart:**
+
+```cpp
+__int128 cross(P u, P v) { return (__int128)u.x * v.y - (__int128)u.y * v.x; }
+int orient(P a, P b, P c) { auto r = cross(b - a, c - a); return (r > 0) - (r < 0); }
 ```
 
-### Sign Wrapper
+**Before submitting:**
 
-```text
-sgn(x):
-    if x > 0: return 1
-    if x < 0: return -1
-    return 0
-```
+- `long long` coordinates, cast **before** multiplying ([Mistake 1](#common-mistakes));
+- direction first: `cross(b − a, p − a)` ([Mistake 3](#common-mistakes));
+- collinear vs on-segment vs same direction ([Mistakes 4, 5](#common-mistakes)).
 
-### Triangle Area
+**Limits ↔ complexity:** `O(1)` per test; coordinates $\le 10^9$: `long long` holds $8 \cdot 10^{18}$, barely; larger, or products of crosses: `__int128`.
 
-```text
-twice_area(a, b, c):
-    return abs(orient(a, b, c))
-```
+</Aside>
 
-### Angle Sort Comparator Skeleton
+<TeacherNote>
+**45-minute lesson.**
 
-```text
-upper(v):
-    return (v.y > 0) or (v.y == 0 and v.x >= 0)
+1. (5 min) The sample on squared paper: students decide LEFT / RIGHT / TOUCH by eye, then try $(10^9, 999\,999\,999)$ against the trap line.
+2. (10 min) Cross product as parallelogram area; the sign by rotating $u$ to $v$; the "slide $p$ along the line" argument.
+3. (10 min) The player: worked example, then Guided Exercise tasks 1 and 3 (reversed direction, vertical line).
+4. (10 min) How Far It Scales: derive $4C^2$ and $8C^2$ on the board; the double counterexample table.
+5. (10 min) Code the solution from the template; run the kit; inject Mistake 3 and watch edge case 1 fail.
 
-compare(u, v):
-    if upper(u) != upper(v):
-        return upper(u) > upper(v)
-    return cross(u, v) > 0
-```
+**Homework:** Point Location Test (with the kit), Vasya and Cornfield, Bicycle Race.
 
-## Implementation Notes
+**90-minute lesson.** The 45 minutes above, then:
 
-### 1. `__int128` Is Often The Right Default
+6. (15 min) Dot product: angle type, perpendicular, projection; distance from a point to a segment.
+7. (15 min) Angle sort: the cycle counterexample, the half split, the proof of the strict weak ordering.
+8. (15 min) Start Tell Your World or Letter A in pairs.
 
-If coordinates can be around `10^9`, then a cross product may involve terms near:
+**Homework:** Tell Your World, Letter A; strong students: Nearest vectors, Winding polygonal line.
 
-$$
-10^{18}.
-$$
+**Board example:** the line $(1, 1) \to (5, 3)$ with the four worked-example points and their triangles coloured by sign.
 
-That is close enough to `long long` limits that `__int128` is the safer contest default for intermediate products.
+**Questions to ask:** "Which vector comes first in the cross?" "Does zero mean on the segment?" "What is the largest value this product can take?"
 
-### 2. Fix One Orientation Convention And Never Drift
+**Typical mistakes:** Common Mistakes 3 (order) and 1 (`int` products) most often, then 4 (TOUCH as on-segment) and 2 (`double`).
+</TeacherNote>
 
-This repo uses:
+## References And Next Steps
 
-- positive -> counterclockwise / left turn
-- negative -> clockwise / right turn
+**References (cross-checked):**
 
-If one helper flips that convention, everything built on top becomes fragile.
+- [CP-Algorithms: Basic Geometry](https://cp-algorithms.com/geometry/basic-geometry.html) (dot and cross products, their geometric meaning) and [Oriented area of a triangle](https://cp-algorithms.com/geometry/oriented-triangle-area.html) (the orientation predicate).
+- [VNOI Wiki: Hình học tính toán phần 1: Những khái niệm cơ bản](https://wiki.vnoi.info/algo/geometry/basic-geometry-1): vectors, dot and cross product, distance from a point to a line, segment and ray; practice list (Codeforces Gym 100168, CSES Polygon Area).
+- [Competitive Programmer's Handbook](https://cses.fi/book/book.pdf) (Laaksonen), Chapter 29 "Geometry": points and vectors as complex numbers, cross product, point location, area.
+- [KACTL geometry](https://github.com/kth-competitive-programming/kactl) (`Point.h`: one point struct with `dot`, `cross`, and the three-point `cross`).
+- Course notes: [Iowa State: Geometric Basics](https://faculty.sites.iastate.edu/jia/files/inline-files/1a.%20geometric%20basics.pdf), [UCF Programming Team: Basics of Computational Geometry](https://www.cs.ucf.edu/~dmarino/progcontests/cop4516/notes/Geometry-Nadeem.pdf), [Purdue: Computational Geometry Predicates](https://www.cs.purdue.edu/homes/cs53100/slides/predicates.pdf); [OI Wiki: 2D Geometry Basics](https://en.oi-wiki.org/geometry/2d/). (Link list first collected 2026-04-24.)
+- Practice set: [CSES Geometry](https://cses.fi/problemset/list/).
 
-### 3. Zero Cross Means Collinear, Not Automatically "Inside"
+**Repo anchors:**
 
-This is one of the most common mistakes.
+- Template: [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp) (with `geometry-primitives.test.cpp`).
+- Notes: [Point Location Test](../../../practice/ladders/geometry/vector-orientation/pointlocationtest/), [Vector and orientation ladder](../../../practice/ladders/geometry/vector-orientation/)
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-From:
-
-$$
-\mathrm{orient}(a,b,c) = 0
-$$
-
-you may conclude only:
-
-- the three points are collinear
-
-You still need more checks for:
-
-- on-segment
-- overlap
-- containment
-
-### 4. Screen Coordinates Are Not Math Coordinates
-
-In some UI / graphics contexts, the `y` axis increases downward.
-
-That reverses many visual intuitions.
-
-In contest geometry, coordinates normally use the standard mathematical orientation, but if a custom statement flips the axis, your sign intuition must flip too.
-
-### 5. Keep The Primitive Layer Tiny
-
-The ideal geometry primitive layer is:
-
-- `Point`
-- `+` / `-`
-- dot
-- cross
-- sign
-- maybe norm squared
-
-Small and trusted beats clever and sprawling.
-
-### 6. Orientation Is A Predicate, Not Just A Formula
-
-Do not memorize:
-
-$$
-x_1 y_2 - y_1 x_2
-$$
-
-as a raw expression only.
-
-Interpret it as:
-
-- a decision procedure about sidedness
-- a signed-area primitive
-- the foundation of later geometry algorithms
-
-That interpretation is what makes the topic reusable.
-
-### 7. Angle Sorting Needs A Half-Plane Split
-
-Using only `cross(u, v) > 0` is not enough for a total order on all vectors.
-
-You need to separate upper and lower half-planes first. Otherwise opposite directions cannot be ordered consistently.
-
-Also remember that equal-angle vectors still need a tie-break if the sort key must be total.
-
-## Beyond Basic Vector Geometry
-
-The core contest layer is:
-
-- exact 2D vectors
-- dot product
-- cross product
-- orientation
-- triangle / polygon area basics
-
-Important next-layer directions include:
-
-- line and segment intersection
-- convex hull
-- sweep-line ordering
-- point-in-polygon
-- distance and projection formulas
-
-The right study order is:
-
-1. stabilize orientation and cross-product intuition
-2. learn segment intersection
-3. then build hull / polygon / sweep-line algorithms on top
-
-## Practice Archetypes
-
-The most common vector-orientation-shaped tasks are:
-
-- **clockwise / counterclockwise test**
-- **left/right of line**
-- **triangle or polygon area**
-- **angle sorting**
-- **small exact geometry predicates inside a larger algorithm**
-
-The strongest contest smell is:
-
-- geometry with integer coordinates
-- and the solution depends on one exact sign predicate more than on numeric approximation
-
-## References And Repo Anchors
-
-Research sweep refreshed on `2026-04-24`.
-
-Course:
-
-- [Iowa State: Geometric Basics](https://faculty.sites.iastate.edu/jia/files/inline-files/1.%20geometric%20basics.pdf)
-- [UCF Programming Team: Basics of Computational Geometry](https://www.cs.ucf.edu/~dmarino/progcontests/cop4516/notes/Geometry-Nadeem.pdf)
-- [Purdue Computational Geometry Predicates](https://www.cs.purdue.edu/homes/cs53100/slides/predicates.pdf)
-
-Reference:
-
-- [CP-Algorithms: Basic Geometry](https://cp-algorithms.com/geometry/basic-geometry.html)
-- [OI Wiki: 2D Geometry Basics](https://en.oi-wiki.org/geometry/2d/)
-- [KACTL Geometry Section](https://github.com/kth-competitive-programming/kactl)
-
-Practice:
-
-- [CSES Geometry](https://cses.fi/problemset/list/)
-
-Repo anchors:
-
-- practice ladder: [Vector and orientation ladder](../../../practice/ladders/geometry/vector-orientation/)
-- practice note: [Point Location Test](../../../practice/ladders/geometry/vector-orientation/pointlocationtest/)
-- starter template: [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp)
-- notebook refresher: [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
-
-## Related Topics
-
-- [Segment Intersection](../segment-intersection/)
-- [Convex Hull](../convex-hull/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Sweep Line](../sweep-line/)
+**What to learn next:** [Segment Intersection](../segment-intersection/) (the orientation test applied four times, plus the
+collinear cases), then [Polygon Area And Point Location](../polygon-area-point-location/) and [Convex Hull](../convex-hull/).

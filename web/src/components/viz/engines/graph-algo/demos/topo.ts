@@ -3,7 +3,7 @@ import template from '../../../../../../../templates/graphs/toposort-kahn.cpp?ra
 import { extractBlock, lineTable } from '../../../kit/stepper/code';
 import { Canvas, adjacency, type GAStep, type GraphAlgoDef, type GraphInput, type Panel } from '../types';
 
-const code = extractBlock(template, 'int n = static_cast', 'for (int x : order)');
+const code = extractBlock(template, 'vector<int> topo_sort(');
 export const topoLines = lineTable(code, {
 	indeg: '++indeg[v];',
 	seed: 'if (indeg[i] == 0)',

@@ -14,9 +14,9 @@ Shared pieces live in `../../kit/stepper/` (player with share link, static figur
 | `dp-table.ts` | `DpTableState`, `DpRead`, `DpArrow`, `cellMarks`, `arrowsOf`, `emptyTable`, `copyTable`, `marksUsed` |
 | `DpTableView.svelte` | draws one state (pure SVG, renders server-side) |
 | `DpTable.svelte` | interactive player: code panel, variables, keyboard, share link, legend |
-| `DpTableFigure.svelte` | one chosen step (or a hand-built `state`) as a static figure, no `client:` needed |
+| `DpTableFigure.svelte` | one chosen step (or a hand-built `state`) as a static figure, no `client:` needed; `at` (or `step`) = index, negative from the end, or `'last'` (default: last); `legend` (items or `false`), `caption`, `cellWidth` |
 | `labels.ts` | EN/VI legend texts |
-| `demos.ts`, `DpTableDemo.svelte` | knapsack (2D + walk-back), LCS (+ reconstruction), coin change (1D) |
+| `demos.ts`, `DpTableDemo.svelte` | knapsack (2D + walk-back), LCS (+ reconstruction), coin change (1D); `DpTableDemo` takes `demo`, `lang`, `hashKey`, and optional `legend` / `note` overrides |
 
 ## State
 
@@ -25,12 +25,20 @@ interface DpTableState {
   cells: (string | number | null)[][]; // null = not computed yet (dashed); a 1D table is one row
   rowHeaders?; colHeaders?; corner?: string; title?: string;
   active?: [r, c];                      // amber
-  reads?: { at: [r, c]; label?: string; mark?: Mark; chosen?: boolean }[]; // blue + arrow to active
+  reads?: { at: [r, c]; label?: string; mark?: Mark; chosen?: boolean; arrowMark?: Mark }[]; // blue + arrow to active
   arrows?: { from; to; label?; mark? }[]; // explicit arrows (replace the automatic ones), e.g. walk-back
   path?: [r, c][];                      // green: answer / reconstruction path
   bad?: [r, c][]; muted?: [r, c][]; focusRow?: number; focusCol?: number; marks?: Record<'r,c', Mark>;
 }
 ```
+
+Arrow colour of a read: `arrowMark` if given, else `done` when `chosen`, else the read's `mark` (`visited`);
+the cell keeps `mark`. Use `arrowMark` when the arrow should say something the cell colour does not (e.g. a blue
+cell whose option was rejected: `arrowMark: 'bad'`). Arrow heads exist for visited, done, bad, active and
+candidate; other marks get a blue head.
+
+Legend: `DpTable`, `DpTableDemo` and `DpTableFigure` take `legend` (bare marks get the engine texts from
+`labels.ts`, `{ mark, label }` items replace them); by default it lists the marks the steps use.
 
 Arrow geometry: straight border-to-border; two cells in one row that are not neighbours get an arc
 under the row. Labels are badges on the top edge of the source cell (keep them ≤ 6 characters).

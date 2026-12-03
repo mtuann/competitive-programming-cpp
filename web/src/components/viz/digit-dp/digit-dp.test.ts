@@ -19,8 +19,11 @@ describe('digit dp visualizer model', () => {
 				expect(lineOf(code, needle), needle).toBeGreaterThan(0);
 			}
 		}
-		expect(lineOf(extractCode(template, 'adj'), 'dig == prev_digit) continue')).toBeGreaterThan(0);
-		expect(lineOf(extractCode(template, 'all'), 'dig == prev_digit) continue')).toBe(0);
+		for (const rule of ['adj', 'all'] as Rule[])
+			expect(lineOf(extractCode(template, rule), 'if (!allowed(started, prev, dig)) continue;')).toBeGreaterThan(0);
+		expect(lineOf(extractCode(template, 'adj'), 'return !(started && dig == prev);')).toBeGreaterThan(0);
+		expect(lineOf(extractCode(template, 'all'), 'return !(started && dig == prev);')).toBe(0);
+		expect(lineOf(extractCode(template, 'all'), 'return true;  // panel only')).toBeGreaterThan(0);
 	});
 
 	it('final answer matches brute force', () => {

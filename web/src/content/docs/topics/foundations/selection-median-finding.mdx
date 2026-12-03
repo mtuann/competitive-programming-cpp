@@ -1,0 +1,644 @@
+---
+title: "Selection And Median Finding"
+description: "Find the k-th smallest element (the median, a percentile) without sorting: quickselect with a random pivot in expected O(n), median of medians in worst-case O(n), std::nth_element in practice, and why a fixed pivot is quadratic on a killer input."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/patterns/sorting
+  - topics/foundations/stl
+  - topics/foundations/recurrences-master-theorem
+related:
+  - topics/foundations/patterns/binary-search
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/data-structures/wavelet-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/advanced/randomized-algorithms
+templates:
+  - templates/foundations/quickselect.cpp
+  - templates/foundations/median-of-medians.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "New page (W3 of the content revision plan: quickselect, median of medians, Floyd-Rivest, std::nth_element). Scope covered: quickselect with a random pivot and a three-way partition, expected O(n) proof (phases of 3/4, at most 8n element visits; measured 3.37n for the median, 2.00n for the minimum), the fixed-pivot worst case with an adversary-built killer input (McIlroy style; 15 000 150 000 visits and 7.9 s at n = 2e5 for the middle-element rule, measured), the two-way partition trap on equal values, median of medians with the 3n/10 - 6 bound and T(n) <= T(n/5) + T(7n/10 + 6) + O(n) (theory linked to Recurrences), std::nth_element semantics (0-based k, post-condition, comparator, k-th largest, even-n median) and its implementations (libstdc++ introselect with heap-select fallback, libc++ without a depth limit: both read from the installed headers), Floyd-Rivest sampling, top-k, several ranks, weighted median, related tools (heaps, wavelet tree, binary search on the answer). Convention: 0-based vector, 0-based rank k (0 <= k < n), as std::nth_element; stated in both templates' Assumes. Motivating problem CSES 1074 Stick Lengths (median minimises the sum of absolute deviations), solved with nth_element; kit sticklengths (9 edge cases incl. the n = 10 killer and an overflow case, 5 max shapes incl. a middle-pivot killer at n = 2e5; brute = every target length). Templates quickselect.cpp and median-of-medians.cpp with .test.cpp (30 000 random arrays incl. duplicates, sorted, reverse, all equal; post-condition and permutation checked; n = 2e5 all equal / sorted). Injected bugs: int cost caught by edge 8; skipping nth_element caught by edge 3 (the sample); k > gt instead of k >= gt in quickselect caught by the template test. Groups of 3 in median of medians stays correct (only slower), so the test cannot catch it; the page says so. Figure plan: overview yes (input / after quickselect / sorted), step figures 5 (ArrayPointersFrame of the quickselect demo), visualizer yes (SelectionViz, array-pointers engine, runs the template's loop, opens on the worked example, pivot seed field, seed 0 = fixed middle pivot), counterexample figure yes (killer input, middle pivot, 45 visits). Every number asserted in viz/selection-median-finding/selection.test.ts. Measured times (g++ 16 -O2, one machine): n = 1e7 sort 0.52 s, nth_element 0.040 s, quickselect 0.059 s, median of medians 0.19 s. From memory (verify): Knuth's exact average 2n + 2k ln(n/k) + 2(n-k) ln(n/(n-k)) (matches the measurement), Floyd-Rivest constants n + min(k, n-k) + o(n), history dates (Hoare 1961, BFPRT 1973, Floyd-Rivest 1975, Musser 1997, McIlroy 1999). Open questions: VNOJ 'median' (Phần tử trung vị) is listed from the VNOI wavelet-tree article (statement checked 2026-12-02: sliding-window medians, not range medians); LeetCode 215 as an Easy judge link acceptable?"
+---
+
+import ArrayStrip from '~/components/viz/kit/ArrayStrip.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import SelectionViz from '~/components/viz/selection-median-finding/SelectionViz.svelte';
+import { quickselectDemo } from '~/components/viz/selection-median-finding/quickselect';
+import { overview, stepIndex, KILLER } from '~/components/viz/selection-median-finding/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const F = stepIndex();
+export const OV = overview('en');
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+**Selection** finds the element of a given **rank** (the $k$-th smallest, the median, a percentile) of an unsorted array without sorting it.
+Sorting answers every rank at once in $O(n \log n)$; one rank needs only $O(n)$. The idea is the partition step of quicksort,
+followed into **one** side only. In a contest it is one line, `std::nth_element`; this page explains what that line does, proves its cost,
+and shows when it breaks.
+
+## At A Glance
+
+- **Use when:** the statement needs **one** order statistic (or a few) of a static array: "the median", "the $k$-th smallest / largest", "a value that minimises $\sum |a_i - x|$", "the $k$ smallest elements in any order", "split the array at the median", "the 90th percentile"; or an algorithm needs a **good pivot** (a balanced split) in linear time.
+- **Do not use when:**
+  - you need many ranks, or the whole order: sort once in $O(n \log n)$ ([Sorting](../patterns/sorting/)), then each rank is $O(1)$;
+  - the array changes between queries (insert, erase, ask the median): a heap pair or an ordered set ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/), [PBDS Order Statistics](../../data-structures/pbds-order-statistics/));
+  - the query is the $k$-th smallest of a **subarray** `a[l..r]`, many times: a [Wavelet Tree](../../data-structures/wavelet-tree/) or a persistent segment tree, $O(\log V)$ per query;
+  - the values are implicit (the $k$-th smallest pairwise sum, the $k$-th entry of a sorted matrix): [binary search on the answer](../patterns/binary-search/) with a counting check;
+  - the array does not fit in memory (a stream): a heap of size $k$, or two passes with counting.
+- **Key idea:** pick a pivot, partition the range into `< p`, `= p`, `> p`, and keep **only the part that contains rank $k$**. With a random pivot the kept part shrinks by a constant factor on average, so the total work is a geometric series: $O(n)$ expected. A deterministic pivot (the median of the medians of groups of 5) guarantees the shrink and gives $O(n)$ in the worst case.
+- **Complexity:** quickselect $O(n)$ expected time (at most $8n$ element visits, about $3.4n$ for the median) and $O(1)$ extra memory; median of medians $O(n)$ worst-case time and $O(\log n)$ stack; a fixed pivot is $O(n^2)$ on a killer input ([numbers](#how-far-it-scales)).
+- **Template:** [quickselect.cpp](#the-template) `quickselect(a, k)` and [median-of-medians.cpp](#median-of-medians) `median_of_medians(a, k)`. **Convention:** 0-based `vector`, 0-based rank `k` with `0 ≤ k < n` (`k = 0` is the minimum, `k = n / 2` the upper median), exactly as `std::nth_element(a.begin(), a.begin() + k, a.end())`; the array is reordered.
+- **Main trap:** a 1-based rank passed as `k`, reading neighbours of position $k$ as if the array were sorted, and a fixed pivot or a two-way partition that turns linear into quadratic ([Common Mistakes](#common-mistakes) 1–4).
+- **After this page you can:**
+  1. find the $k$-th smallest with `nth_element` and say exactly what the array looks like afterwards;
+  2. write quickselect with a three-way partition and prove its expected $O(n)$ cost;
+  3. build an input that makes a fixed-pivot quickselect quadratic, and explain why randomness defeats it;
+  4. explain median of medians and why groups of 5 give worst-case $O(n)$;
+  5. (Going Deeper) choose between top-$k$, several ranks, weighted medians, Floyd–Rivest and the data structures for dynamic or range queries.
+
+## Before You Start
+
+- **Sorting and comparators** ([Sorting](../patterns/sorting/)): `sort` costs $O(n \log n)$, and a comparator must be a strict weak ordering (`<`, never `<=`).
+- **STL algorithms on ranges** ([STL](../stl/)): half-open ranges `[first, last)`, `a.begin() + k`, `swap`, `max_element`.
+- **Recurrences** ([Recurrences And The Master Theorem](../recurrences-master-theorem/)): $T(n) = T(n/2) + n$ is $O(n)$, and the level sums of $T(n/5) + T(7n/10) + n$ shrink by $\frac{9}{10}$.
+- **Expected value**: if a trial succeeds with probability at least $\frac12$, the expected number of trials until the first success is at most $2$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. `a = {5, 1, 4, 2, 3}`. What is the 0-based rank-2 element, and what is the median?
+2. Why does $T(n) = T(n/2) + n$ give $O(n)$ and not $O(n \log n)$?
+3. A coin lands heads with probability $\frac12$. How many tosses do you expect until the first head?
+
+<Hint title="Answers">
+1. Sorted: `1 2 3 4 5`, so rank 2 is `3`, which is also the median (`n = 5`, rank `n / 2 = 2`).
+2. The work is $n + n/2 + n/4 + \dots < 2n$: a geometric series ([Recurrences](../recurrences-master-theorem/)).
+3. Two: the number of tosses is geometric with mean $1/p = 2$.
+</Hint>
+
+**Key terms**
+
+- **rank** (order statistic): the 0-based position a value would have in the sorted array; the **$k$-th smallest** has rank $k$.
+- **median**: the middle rank; for even $n$ there are two (the **lower median** rank $n/2 - 1$, the **upper median** rank $n/2$).
+- **pivot**: the value the range is split around.
+- **three-way partition**: rearranging a range into `< p`, `= p`, `> p` in one pass (Dijkstra's Dutch national flag).
+- **quickselect**: partition, then continue in the one part that contains rank $k$.
+- **median of medians**: a pivot rule that guarantees at least about $30\%$ of the range on each side.
+- **killer input** (adversarial input): an input built so that a fixed pivot rule always picks a bad pivot.
+
+## Motivating Problem: Stick Lengths
+
+> There are $n$ sticks with lengths $p_1, \dots, p_n$. You may lengthen or shorten any stick; changing a length by $d$ costs $|d|$. Make all sticks the same length with the minimum total cost.
+> Limits: $1 \le n \le 2 \cdot 10^5$, $1 \le p_i \le 10^9$.
+
+This is CSES [1074 Stick Lengths](https://cses.fi/problemset/task/1074) (time limit 1 s).
+
+**Input:** `n`, then $p_1 \dots p_n$. **Output:** the minimum total cost.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 3 1 5 2` | `5` |
+
+By hand: target length `2` costs $0 + 1 + 1 + 3 + 0 = 5$; target `3` costs $1 + 0 + 2 + 2 + 1 = 6$; target `1` costs $1 + 2 + 0 + 4 + 1 = 8$. The best target is `2`, the median of `1 2 2 3 5`.
+
+## From Brute Force To The Idea
+
+### Notation
+
+`p[0..n)` (0-based), `cost(x) = Σ |p[i] − x|`. Ranks are 0-based: the rank-$k$ element is `sorted(p)[k]`.
+
+### Brute Force
+
+Try every candidate target. Some optimal target is one of the given lengths (shown next), so try each `p[j]` and add up $n$ differences: $O(n^2)$, $4 \cdot 10^{10}$ operations at $n = 2 \cdot 10^5$.
+
+### The Observation: The Median Is Optimal
+
+Move the target from `x` to `x + 1`. Every stick of length `≤ x` gets 1 more expensive, every stick of length `≥ x + 1` gets 1 cheaper:
+
+$$
+\mathrm{cost}(x + 1) - \mathrm{cost}(x) = \#\{p_i \le x\} - \#\{p_i > x\}.
+$$
+
+This difference is negative while fewer than half of the sticks are `≤ x` and non-negative afterwards, so `cost` falls, then rises, and its minimum is at the first `x` with $\#\{p_i \le x\} \ge n/2$: **a median**. With 0-based ranks, the rank-$\lfloor n/2 \rfloor$ element works for odd and even $n$ (for even $n$, every `x` between the two middle values is optimal).
+
+So the problem needs **one order statistic**. Sorting finds it in $O(n \log n)$, which passes here; selection finds it in $O(n)$ and leaves the array only partitioned:
+
+<ArrayStrip {...OV.before} />
+<ArrayStrip {...OV.after} />
+<ArrayStrip {...OV.sorted} />
+
+<Legend lang="en" items={OV.legend} />
+
+What to notice: after selection, position $k = 4$ holds `4`, the value a full sort puts there; everything left of it is `≤ 4` and everything right is `≥ 4`, **in no particular order** (`2 1 3 4` and `6 5 7 9 8`). That weaker result is all the problem needs, and it is why selection can be cheaper than sorting.
+
+### How Far It Scales
+
+- **Selection, expected:** the [proof](#lemma-2-random-pivot-expected-linear-work) bounds the expected number of element visits by $8n$; measured with the template's partition (average of 500 runs), it is $3.37n$ for the median and $2.00n$ for the minimum at $n = 10^4$. At $n = 2 \cdot 10^5$: about $6.7 \cdot 10^5$ visits.
+- **Fixed pivot, worst case:** on the [killer input](#counterexample-a-fixed-pivot-rule) every round removes one element: $n + (n-1) + \dots + (n/2)$ visits, about $3n^2/8$. Measured at $n = 2 \cdot 10^5$: 15 000 150 000 visits and 7.9 s.
+- **Sorting:** about $n \log_2 n \approx 3.5 \cdot 10^6$ comparisons at $n = 2 \cdot 10^5$.
+- **Memory:** the input is $8n$ bytes as `long long` (1.6 MB at $n = 2 \cdot 10^5$, against a 256 MB limit). Quickselect is a loop: $O(1)$ extra memory, no recursion. Median of medians recurses only to choose the pivot, on $\lceil m/5 \rceil$ elements, so its depth is at most $\lceil \log_5 n \rceil$ (8 frames at $n = 2 \cdot 10^5$); its group medians are moved to the front of the range, no extra array. `std::nth_element` and `std::sort` are in place with $O(\log n)$ stack.
+- **Values:** the answer is at most $n \cdot 10^9 = 2 \cdot 10^{14}$: `long long`.
+
+Measured on one machine (g++ -O2, random values, best of 5):
+
+| method | $n = 2 \cdot 10^5$ | $n = 10^7$ |
+| --- | --- | --- |
+| `sort` | 7.9 ms | 0.52 s |
+| `nth_element` | 0.7 ms | 0.040 s |
+| quickselect | 1.1 ms | 0.059 s |
+| median of medians | 4.1 ms | 0.19 s |
+
+All four fit in 1 s at both sizes. The brute force ($n^2$ operations) fits only up to about $n = 10^4$: $4 \cdot 10^{10}$ at $n = 2 \cdot 10^5$.
+
+At contest sizes the gain over sorting is a constant factor (about 10 here), not a verdict: sorting also passes Stick Lengths. Selection matters when the array is huge, when selection runs inside a loop (one median per block, per query, per recursion level), and when the median is the pivot of another algorithm.
+
+## Worked Example, Step By Step
+
+`a = [7, 2, 9, 4, 4, 1, 8, 5, 3, 6]`, `k = 4` (the 5th smallest; sorted: `1 2 3 4 4 5 6 7 8 9`, so the answer is `4`).
+The pivots come from the visualizer's seeded generator (seed 30) instead of the template's clock-seeded one, so the run is reproducible.
+Blue = `< p`, amber = `= p`, purple = `> p`, grey = outside `[lo, hi)`.
+
+<ArrayPointersFrame demo={quickselectDemo} step={F.pivot1} lang="en" />
+
+What to notice: the range is the whole array `[0, 10)`; the random pivot is `a[8] = 3`. Only the pivot **value** matters; its position is forgotten.
+
+<ArrayPointersFrame demo={quickselectDemo} step={F.mid1} lang="en" />
+
+What to notice: after five steps of the partition, `2` went to the "smaller" block on the left, `7` and `9` were swapped to the "larger" block on the right, and `i` checks the value that a swap brought in before moving on. The unscanned values are between `i` and `gt`.
+
+<ArrayPointersFrame demo={quickselectDemo} step={F.round1} lang="en" />
+
+What to notice: round 1 ends with `[0, 2)` = `2 1` smaller, `[2, 3)` = `3` equal, `[3, 10)` larger. Rank `k = 4` is in the larger block, so the next range is `[3, 10)`: three elements are discarded for good, and `k` stays the same (it is a position in the whole array).
+
+<ArrayPointersFrame demo={quickselectDemo} step={F.round2} lang="en" />
+
+What to notice: round 2 picks `p = 7` on `[3, 10)`; the smaller block is `[3, 7)`, the equal block `[7, 8)`, the larger `[8, 10)`. `k = 4 < lt = 7`, so the range becomes `[3, 7)`.
+
+<ArrayPointersFrame demo={quickselectDemo} step={F.end} lang="en" />
+
+What to notice: round 3 picks `p = 4`, and the two copies of `4` form the equal block `[3, 5)`, which contains `k = 4`: the answer is `4` after 3 rounds and $10 + 7 + 4 = 21$ element visits. The final array `2 1 3 4 4 6 5 7 9 8` satisfies the `nth_element` post-condition but is not sorted.
+
+## Guided Exercise
+
+The visualizer runs the loop of `quickselect` from the template and opens on the worked example. Predict before each step.
+
+1. Step through round 1. Before the step where `i` meets `gt`, predict `lt` and `gt` at the end of the round.
+2. Keep the array, set `k = 0` (the minimum) and press Run. Which part is kept after each round? Compare the visits with the median.
+3. Set the array to `5 5 5 5 5 5 5 5` and `k = 3`. How many rounds does the three-way partition need, and why?
+4. Load the killer input `7 8 5 9 6 1 2 10 3 4` (values up to 99 are allowed) with `k = 5` and **seed 0** (the fixed middle-element pivot). Count the rounds. Then change only the seed to `30`.
+
+<SelectionViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Pivot `3`: smaller `2, 1`, equal `3`, larger the other seven, so `lt = 2`, `gt = 3`. Since `k = 4 ≥ gt`, the next range is `[3, 10)`.
+</Hint>
+
+<Hint title="Check 2">
+For `k = 0` the kept part is always the "smaller" block (or the answer is the pivot itself), so only the left side of each split survives. On random inputs the minimum costs about $2n$ visits, the median about $3.4n$ ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+<Hint title="Check 3">
+One round: every value equals the pivot, the equal block is the whole range `[0, 8)`, and it contains `k`. A two-way partition would instead remove one element per round ([mistake 4](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 4">
+Seed 0 takes 6 rounds with pivots `1, 2, 3, 4, 5, 6` and 45 visits: each round removes only the pivot ([counterexample](#counterexample-a-fixed-pivot-rule)). With seed 30 the same input needs 20 visits.
+</Hint>
+
+## Why It Works
+
+### Lemma 1: The Partition Keeps The Answer In Range
+
+> Invariant of the outer loop: rank $k$ lies in `[lo, hi)`, every value left of `lo` is `≤` every value in `[lo, hi)`, and every value right of `hi − 1` is `≥` every value in `[lo, hi)`.
+
+Proof. Initially `[lo, hi) = [0, n)`. The inner loop keeps `[lo, lt) < p`, `[lt, i) = p`, `[gt, hi) > p` (each branch moves one value into its block and shrinks the unscanned part `[i, gt)` by one), so it ends with three blocks. Their sizes are the numbers of values `< p`, `= p`, `> p` in the range, so with the outside values already on the correct sides, the sorted position of every value in `[lo, lt)` is in `[lo, lt)`, and likewise for the other blocks. If $k$ is in the equal block, `a[k] = p` is the answer and the post-condition holds. Otherwise the new range is the block that contains $k$, and the values moved out of it are on the correct sides. Each round removes at least the equal block (non-empty, it contains the pivot), so the loop ends. ∎
+
+### Lemma 2: Random Pivot, Expected Linear Work
+
+> With a pivot chosen uniformly at random from the range, the expected total number of element visits is at most $8n$.
+
+Proof. Call a round **good** if the pivot's rank inside the current range of size $m$ lies in the middle half $[m/4, 3m/4)$. Then each of the blocks `< p` and `> p` has at most $3m/4$ elements, so the next range has at most $3m/4$ elements. A random pivot is good with probability at least $\frac12$ (duplicates only help: the equal block absorbs them).
+
+Group the rounds into **phases**: phase $j$ contains the rounds whose range size is in $\bigl((\frac34)^{j+1} n, (\frac34)^j n\bigr]$. A good round ends the phase, so the number of rounds in a phase is at most a geometric variable with success probability $\ge \frac12$: at most $2$ in expectation. Each round in phase $j$ visits at most $(\frac34)^j n$ elements. By linearity of expectation
+
+$$
+E[\text{visits}] \le \sum_{j \ge 0} 2 \left(\tfrac34\right)^j n = 8n. \qquad ∎
+$$
+
+The bound is loose: the measured averages are $3.37n$ for the median and $2.00n$ for the minimum ([exact constants](#the-exact-average-and-floydrivest)). The randomness is in the algorithm, not in the input, so the bound holds for **every** input, sorted, reversed or adversarial, as long as the adversary cannot predict the random numbers (hence the clock seed in the template).
+
+### Counterexample: A Fixed Pivot Rule
+
+Drop the randomness: take the middle element of the range as the pivot (the first or the last element are just as bad). An adversary can then build an input on which **every** pivot is the smallest value of its range, so every round removes one element. The construction (McIlroy's "killer adversary") runs the algorithm on placeholders and gives each pivot the smallest value not used yet; the generator `sticklengths.gen.cpp` does exactly this. For $n = 10$, $k = 5$ it produces:
+
+<ArrayPointersFrame demo={quickselectDemo} input={KILLER} step={-1} lang="en" />
+
+What to notice: the pivots are `1, 2, 3, 4, 5, 6` in that order, 6 rounds and $10 + 9 + \dots + 5 = 45$ visits; the same input with a random pivot (seed 30) needs 20. At $n = 2 \cdot 10^5$ the same construction costs about $3n^2/8 = 1.5 \cdot 10^{10}$ visits, 7.9 s ([How Far It Scales](#how-far-it-scales)). Lemma 2 needs the pivot to be random **with respect to the input**; a rule the input can see is not.
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`, checked by `quickselect.test.cpp` against `sort` on 30 000 random arrays (`n ≤ 40`, many duplicates, sorted, reversed, all equal), including the post-condition and that `a` stays a permutation, and on $n = 2 \cdot 10^5$ all-equal and sorted arrays.
+
+<CodeFromFile path="templates/foundations/quickselect.cpp" mark="28-39" />
+
+- **Line 24:** one generator seeded from the clock, so a hacker cannot precompute the pivots (a fixed seed is a fixed pivot rule in disguise).
+- **Line 28:** the answer's position is in `[lo, hi)` ([Lemma 1](#lemma-1-the-partition-keeps-the-answer-in-range)); `k` is never shifted, it is a position in the whole array.
+- **Line 30:** the pivot is a **value** copied out, because the partition moves elements around.
+- **Lines 31–36:** the three-way partition. On `p < a[i]` the swapped-in value is unchecked, so `i` does not move.
+- **Lines 37–39:** keep the block containing $k$; when $k$ falls in the equal block, `a[k] == p` is the answer.
+
+### Median Of Medians
+
+Same loop, deterministic pivot: sort each group of 5 (at most 5 elements, so constant time), move the group medians to the front of the range, and select their median **recursively** as the pivot.
+
+<CodeFromFile path="templates/foundations/median-of-medians.cpp" mark="28-35" />
+
+- **Lines 28–34:** `g = ⌈m/5⌉` group medians are swapped into `a[lo .. lo + g)`; the positions they leave belong to groups already processed, so no group is disturbed before it is used.
+- **Line 35:** the recursive call on the $g$ medians is the only recursion; the partition and the choice of side are the same as in quickselect.
+- `median-of-medians.test.cpp` runs the same checks as the quickselect test. Why it is linear in the worst case: [Lemma 3](#median-of-medians-worst-case-linear-time).
+
+### Full Solution Of The Motivating Problem
+
+In a contest, `std::nth_element` is the selection: same 0-based rank, same post-condition.
+
+<CodeFromFile path="solutions/foundations/selection-median-finding/sticklengths.cpp" mark="23-27" />
+
+- **Line 23:** `nth_element(first, nth, last)` puts the rank-`n / 2` element at `p[n / 2]`, smaller-or-equal values before it, larger-or-equal after it. One median serves odd and even $n$ ([the observation](#the-observation-the-median-is-optimal)).
+- **Lines 26–27:** `long long` for the sum; the largest answer at the limits is 99 999 999 900 000 (half the sticks `1`, half $10^9$).
+- About 0.7 ms of selection at $n = 2 \cdot 10^5$; memory 1.6 MB.
+
+## Common Mistakes
+
+Each comes with a tiny test that exposes it. Mistakes of the variants sit next to them in [Going Deeper](#going-deeper).
+
+**1. A 1-based rank passed as `k`.**
+
+```cpp
+nth_element(a.begin(), a.begin() + k, a.end());  // WRONG when the statement's k is 1-based
+cout << a[k];
+```
+
+Test: "the 1st smallest of `5 1 4`" prints `4` instead of `1`. Fix: `a.begin() + (k − 1)` and `a[k − 1]`, or convert `k` once right after reading. For the $k$-th **largest** (1-based) the rank is `n − k`.
+
+**2. Reading other positions as if the array were sorted.** After `nth_element` at `n / 2` only `a[n / 2]` is known; `a[n / 2 − 1]` is **some** value `≤ a[n / 2]`, not necessarily the lower median.
+
+```cpp
+nth_element(a.begin(), a.begin() + n / 2, a.end());
+double med = (a[n / 2 - 1] + a[n / 2]) / 2.0;   // WRONG: a[n/2 - 1] is not the lower median
+```
+
+Test: `n = 4`, `a = {4, 1, 3, 2}`: the true median is `2.5`, but the left part may come out as `2 1` and print `2`. Fix: the lower median is `*max_element(a.begin(), a.begin() + n / 2)` after the call (the left part holds exactly the `n / 2` smallest values), or a second `nth_element` on the left part.
+
+**3. A fixed pivot in a hand-written quickselect.** `p = a[lo]`, `a[hi − 1]` or `a[(lo + hi) / 2]` is quadratic on an [adversarial input](#counterexample-a-fixed-pivot-rule), and `a[lo]` / `a[hi − 1]` with a two-way partition is already quadratic on sorted input. Test: the max shape 4 of `sticklengths.gen.cpp` with the middle-element rule takes 7.9 s at $n = 2 \cdot 10^5$. Fix: a random pivot from a clock-seeded generator, or `nth_element`.
+
+**4. A two-way partition with many equal values.**
+
+```cpp
+// Lomuto: [lo, s) < p, the rest >= p; one element (the pivot) is fixed per round
+for (int i = lo; i < hi; ++i) if (a[i] < p) swap(a[i], a[s++]);
+```
+
+Test: $n = 5 \cdot 10^4$ equal values: each round fixes only the pivot, $9.4 \cdot 10^8$ visits (0.25 s measured; at $n = 2 \cdot 10^5$ sixteen times more), whatever the pivot rule. Fix: the three-way partition of the template (one round on all-equal input), or Hoare's partition, which stops on equal values from both sides.
+
+**5. `int` for the cost.** Test: four sticks of `1` and four of $10^9$: the answer 3 999 999 996 does not fit in `int`. Fix: `long long` ([How Far It Scales](#how-far-it-scales)).
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to selection.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Stick Lengths (motivating) | every target length between the smallest and the largest stick, $O(n \cdot V)$ | 9 |
+
+<CodeFromFile path="solutions/foundations/selection-median-finding/sticklengths.gen.cpp" mark="8-14" />
+
+Small inputs have $n = 1..9$ with values up to `20`, or up to `3` so that equal values are common. Max inputs have $n = 2 \cdot 10^5$ in five shapes: random, sorted, all equal, half `1` / half $10^9$ (the largest answer), and the middle-pivot killer built by the adversary in the generator.
+
+<CodeFromFile path="solutions/foundations/selection-median-finding/sticklengths.brute.cpp" />
+
+The brute force never selects anything: it tries every target, so it does not share the median argument with the solution.
+
+Run it: `bash ../../../scripts/stress.sh sticklengths 500` in `solutions/foundations/selection-median-finding` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/foundations/selection-median-finding --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `int cost` failed on edge case 8 (the overflow case); deleting the `nth_element` line (reading an unpartitioned `p[n / 2]`) failed on edge case 3, the sample. In the template, `k > gt` instead of `k >= gt` failed the template test at once. Groups of 3 instead of 5 in median of medians is **not** caught: the result stays correct, only the bound becomes $O(n \log n)$ (a cost bug needs a timing or a visit counter, as in [How Far It Scales](#how-far-it-scales)).
+
+**When a selection test fails,** print the array, `k`, the sorted copy, and the range `[lo, hi)`, the pivot and `lt`, `gt` of every round: a wrong answer shows up as the first round whose kept block does not contain the sorted copy's value at rank $k$.
+
+**Edge-case checklist for selection:**
+
+- $n = 1$ and $n = 2$;
+- `k = 0`, `k = n − 1` and the middle rank;
+- all values equal, and few distinct values (the equal block);
+- sorted and reverse-sorted input;
+- even $n$ with the two middle values far apart;
+- values whose sum overflows `int`;
+- an adversarial input for a fixed pivot rule.
+
+The Stick Lengths generator covers all of them except `k = 0` / `k = n − 1` (the problem fixes the rank; the template tests cover every `k`).
+
+## Going Deeper
+
+The core above recognises, proves, codes and tests one selection. This layer is the reference: the worst-case linear algorithm in full,
+`std::nth_element` and its implementations, the exact average and Floyd–Rivest, the variants (top-$k$, several ranks, weighted median,
+$k$-th largest) and the tools for dynamic or range queries, then where selection comes from.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Median Of Medians: Worst-Case Linear Time
+
+Blum, Floyd, Pratt, Rivest and Tarjan's pivot rule ([template](#median-of-medians)). Split the $m$ elements of the range into $g = \lceil m/5 \rceil$ groups of at most 5, take each group's median, and let $p$ be the median of these $g$ medians, found by a recursive selection.
+
+**Lemma 3.** At least $\frac{3m}{10} - 6$ elements are `≥ p`, and at least as many are `≤ p`.
+
+Proof. At least half of the $g$ group medians, $\lceil g/2 \rceil$ of them, are `≥ p`. Each such group, except possibly $p$'s own group and the last (short) group, has 3 elements `≥ p` (its median and the two above it). So at least $3(\lceil g/2 \rceil - 2) \ge \frac{3m}{10} - 6$ elements are `≥ p`. The other side is symmetric. ∎
+
+So each block `< p` and `> p` has at most $\frac{7m}{10} + 6$ elements, and
+
+$$
+T(m) \le T\!\left(\lceil m/5 \rceil\right) + T\!\left(\tfrac{7m}{10} + 6\right) + O(m).
+$$
+
+Because $\frac15 + \frac{7}{10} = \frac{9}{10} < 1$, the level sums of the recursion tree shrink geometrically and $T(m) = O(m)$; the full argument (Akra–Bazzi, $T(n)/n \to 10$ for the unit-cost recurrence) is on [Recurrences And The Master Theorem](../recurrences-master-theorem/#unequal-splits-and-akrabazzi).
+
+**Pitfall: groups of 3.** With groups of 3 the bound becomes $T(m/3) + T(2m/3) + O(m)$; the fractions add up to $1$, every level costs $m$, and the total is $\Theta(m \log m)$. Groups of 7 also work ($\frac17 + \frac57 < 1$). The template's test cannot see this mistake, because the answer stays correct.
+
+**Pitfall: the constant.** The measured time is 3 to 5 times that of quickselect ([table](#how-far-it-scales)). Use median of medians when a **guarantee** matters (a deterministic pivot inside another divide and conquer, or a judge that hacks randomness), otherwise use `nth_element`.
+
+### std::nth_element In Practice
+
+`nth_element(first, nth, last[, comp])` rearranges `[first, last)` so that `*nth` is the element a full sort would put there, no element of `[first, nth)` is greater than `*nth`, and no element of `(nth, last)` is smaller. The rank is `nth − first`, **0-based**; `nth == last` does nothing. The C++ standard requires linear time **on average**.
+
+- **$k$-th largest:** `nth_element(a.begin(), a.begin() + k, a.end(), greater<>())` with 0-based `k`, or rank `n − 1 − k` with the default order.
+- **Comparator:** the same strict weak ordering rules as `sort` ([Sorting](../patterns/sorting/)); `<=` is undefined behaviour.
+- **Pairs and structs:** select by key with a lambda; for a stable meaning of ties, compare `(key, index)`.
+- **libstdc++ (g++)** uses *introselect*: a median-of-three pivot (second, middle and last element), and after $2 \lfloor \log_2 n \rfloor$ partition rounds it switches to heap selection, so its worst case is $O(n \log n)$; ranges of at most 3 elements finish with insertion sort.
+- **libc++ (clang, macOS)** uses a median-of-three quickselect with selection sort for ranges of at most 7 elements and **no depth limit**, so in principle it is quadratic on an adversarial input; with g++ on the judge this does not apply.
+
+**Pitfall:** `nth_element` and `partial_sort` look alike. `partial_sort(first, middle, last)` **sorts** the smallest `middle − first` elements in $O(n \log k)$; `nth_element` only partitions in $O(n)$.
+
+### Top-k And Several Ranks
+
+- **The $k$ smallest, any order:** `nth_element` at rank `k − 1` (1-based count $k$), then take `a[0..k)`: $O(n)$.
+- **The $k$ smallest, sorted:** `nth_element` then `sort(a.begin(), a.begin() + k)`, $O(n + k \log k)$, or `partial_sort`, $O(n \log k)$.
+- **A stream, or memory for only $k$ values:** a max-heap of size $k$ (`priority_queue`), $O(n \log k)$ time, $O(k)$ memory ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+- **Several ranks $k_1 < \dots < k_r$:** select the middle requested rank, then recurse on the left part with the smaller ranks and on the right part with the larger ones: $O(n \log r)$. With $r$ close to $n$, sort.
+
+**Pitfall:** "the $k$ smallest" after `nth_element(a.begin(), a.begin() + k, a.end())` is `a[0..k)`: the element at `a[k]` is the next one, rank $k$.
+
+### Weighted Median And Medians In Several Dimensions
+
+- **Weighted median:** minimise $\sum w_i |x_i - x|$. The same slope argument as [the observation](#the-observation-the-median-is-optimal) gives the first `x` (in sorted order) whose prefix weight reaches half the total. Sort by `x` in $O(n \log n)$, or select in $O(n)$ by quickselect on the weights (keep the side that contains the half-weight point).
+- **Shift by the index:** minimising $\sum |a_i - (b + i)|$ is the median of $a_i - i$ (AtCoder ABC 102 C); gathering items into a contiguous block is the median of $pos_i - i$ (Codeforces 1520E).
+- **Manhattan distance in 2D:** $\sum |x_i - x| + |y_i - y|$ separates into $x$ and $y$; each coordinate is its own median, and with even $n$ every point of the rectangle between the two middle values is optimal (Codeforces 1486B counts them).
+
+**Pitfall:** Euclidean distance does not separate; its minimiser (the geometric median) has no closed form, so this trick does not apply.
+
+### The Exact Average And Floyd–Rivest
+
+Knuth computed the exact expected number of comparisons of quickselect for rank $k$ (1-based) among $n$ distinct values: about $2n + 2k \ln\frac{n}{k} + 2(n - k) \ln\frac{n}{n - k}$, which is $2n$ for the minimum and $2(1 + \ln 2)n \approx 3.39n$ for the median; the measurements in [How Far It Scales](#how-far-it-scales) ($2.00n$, $3.37n$) agree.
+
+Floyd and Rivest lowered the median to $1.5n + o(n)$ comparisons, which is optimal for randomised algorithms ($n + \min(k, n - k) + o(n)$ in general): draw a random sample of about $n^{2/3}$ elements, select from the sample two values just below and just above the expected position of rank $k$, and partition the whole array around **both**. With high probability rank $k$ lies between them and the middle part has only $o(n)$ elements, which is then selected recursively. It is the fastest selection in practice on large arrays, but its constants and sample size need tuning; contest code uses `nth_element`.
+
+### Variant Chooser
+
+| Situation | Tool | Time, extra memory |
+| --- | --- | --- |
+| one rank, contest code | `nth_element` | $O(n)$ avg., $O(\log n)$ |
+| one rank, by hand | quickselect (random, 3-way) | $O(n)$ exp., $O(1)$ |
+| a guarantee | median of medians | $O(n)$, $O(\log n)$ |
+| the $k$ smallest | `nth_element` (+ sort $k$) | $O(n + k \log k)$ |
+| a stream | heap of size $k$ | $O(n \log k)$, $O(k)$ |
+| $r$ ranks | multi-select | $O(n \log r)$ |
+| weighted median | weighted quickselect | $O(n)$ exp. |
+
+## Special Cases And Optimisations
+
+- **Small ranges:** a few elements are faster to finish by a simple sort than by more partition rounds; libstdc++ switches to insertion sort at 3 elements, libc++ to selection sort at 7.
+- **Selecting on keys only:** when elements are large structs, select on an array of indices or `(key, index)` pairs to move less data.
+- **Floating-point values:** `NaN` breaks the strict weak ordering (`NaN < x` and `x < NaN` are both false while `NaN` is not equal to `x`): filter it out first.
+- **Small integer values:** with values in $[0, V)$ and small $V$, a counting pass finds rank $k$ in $O(n + V)$ without moving anything.
+- **Deterministic randomness:** if a judge is hacked by precomputed pivots, seed from the clock (as the template does) or shuffle the input once with such a generator.
+
+## Connections And History
+
+- **Sorting.** Selection is quicksort that recurses into one side only; [Sorting](../patterns/sorting/) and [STL](../stl/) introduce `nth_element` as a tool, this page proves it.
+- **Recurrences.** $T(n) = T(n/2) + n$ (a good pivot every time), the phase argument for a random pivot, and $T(n/5) + T(7n/10) + n$ for median of medians are worked on [Recurrences And The Master Theorem](../recurrences-master-theorem/).
+- **Randomised algorithms.** Lemma 2 is the standard "good event with constant probability" argument; [Randomized Algorithms](../../advanced/randomized-algorithms/) collects more of them.
+- **Dynamic and range versions.** A changing multiset with median queries uses two heaps or an ordered set ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/), [PBDS Order Statistics](../../data-structures/pbds-order-statistics/)); the $k$-th smallest of `a[l..r]` uses a [Wavelet Tree](../../data-structures/wavelet-tree/).
+- **Binary search on the answer.** "Is the $k$-th smallest at most $x$?" is a counting question; when values are implicit (pairwise sums, a multiplication table), [binary search](../patterns/binary-search/) on $x$ replaces selection.
+- **History.** Hoare published FIND (quickselect) in 1961 together with quicksort. Blum, Floyd, Pratt, Rivest and Tarjan gave the worst-case linear algorithm in 1973 ("Time bounds for selection"). Floyd and Rivest published their sampling algorithm in 1975. Musser's introsort and introselect (1997) added the depth limit that libstdc++ uses. McIlroy's "A killer adversary for quicksort" (1999) is the construction behind the [counterexample](#counterexample-a-fixed-pivot-rule).
+
+## Check Yourself
+
+1. After `nth_element(a.begin(), a.begin() + 3, a.end())` on `a = {9, 4, 7, 1, 8, 2}`, which statements are guaranteed? (a) `a[3] == 7` (b) `a[0..3)` is `{1, 2, 4}` in some order (c) `a[4] == 8`.
+
+<Hint title="Answer">
+Sorted: `1 2 4 7 8 9`. (a) yes, rank 3 is `7`. (b) yes, the three values before position 3 are the three smallest, in some order. (c) no: `a[4..6)` is `{8, 9}` in some order ([mistake 2](#common-mistakes)).
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+int quickselect(vector<int>& a, int k) {
+    int lo = 0, hi = a.size();
+    while (hi - lo > 1) {
+        int p = a[lo + rng() % (hi - lo)], lt = lo, i = lo, gt = hi;
+        while (i < gt) {
+            if (a[i] < p) swap(a[lt++], a[i++]);
+            else if (p < a[i]) swap(a[i++], a[--gt]);
+            else ++i;
+        }
+        if (k < lt) hi = lt; else if (k >= gt) lo = gt; else return a[k];
+    }
+    return a[k];
+}
+```
+
+<Hint title="Answer">
+`swap(a[i++], a[--gt])` skips the value that the swap brought in, so it is never classified. Test: `{3, 1, 2}`, `k = 0`: when the pivot is `1`, the swap gives `2 1 3`, `i` jumps over `2`, the "equal" block becomes `[0, 2)` and the function returns `2` (about one run in three). Keep `i` in place on that branch, as in the template (line 34).
+</Hint>
+
+3. The pivot is now the median of three random elements of the range. Is Lemma 2 still valid? Does the bound improve?
+
+<Hint title="Answer">
+Valid: the probability of a good round only grows (it is $\frac{11}{16} > \frac12$ for distinct values), so the phase argument gives at most $\frac{16}{11}$ rounds per phase and a smaller constant. It is still random with respect to the input, so no killer input exists.
+</Hint>
+
+4. (Going Deeper) Why are groups of 5 linear but groups of 3 not? What happens with groups of 7?
+
+<Hint title="Answer">
+Groups of 5: $T(n/5) + T(7n/10) + n$, fractions sum to $\frac{9}{10} < 1$, so $O(n)$. Groups of 3: $T(n/3) + T(2n/3) + n$, sum $1$, so $\Theta(n \log n)$. Groups of 7: at least $4 \cdot \frac{n}{14}$ on each side, $T(n/7) + T(5n/7) + n$, sum $\frac67 < 1$: linear ([median of medians](#median-of-medians-worst-case-linear-time)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "selection" (which tool) or name the better tool.
+
+   - (a) $n \le 10^6$ numbers; print the median.
+   - (b) $10^5$ queries "what is the 3rd smallest of `a[l..r]`?" on a static array.
+   - (c) Numbers arrive one by one; after each, print the median so far.
+   - (d) Choose a meeting point on a line minimising the total walking distance of $n$ people.
+   - (e) Find the $k$-th smallest of all $n^2$ pairwise sums $a_i + b_j$, $n = 10^5$.
+   - (f) Print the 10 largest of $10^7$ scores in decreasing order.
+
+<Hint title="Answer">
+(a) selection, `nth_element`. (b) a trap: many range queries, a wavelet tree or a persistent segment tree. (c) a trap: a dynamic median, two heaps. (d) selection: the median minimises $\sum |a_i - x|$ (Stick Lengths). (e) a trap: the values are implicit, binary search on the answer with a two-pointer count. (f) selection then a small sort: `nth_element` with `greater<>()` at rank 9, then sort the first 10 (or a heap of size 10).
+</Hint>
+
+6. In Stick Lengths with $n = 4$ and `p = 1 2 9 10`, which targets are optimal, and does `nth_element` at `n / 2` find one?
+
+<Hint title="Answer">
+Every `x` in `[2, 9]` costs $16$; `nth_element` at rank 2 gives `9`, inside the interval, so the cost is right. For an **even** count any value between the two middle ones is optimal ([the observation](#the-observation-the-median-is-optimal)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Stick Lengths', url: 'https://cses.fi/problemset/task/1074', note: 'the motivating problem, solved in full above' },
+		{ judge: 'LeetCode', name: '215. Kth Largest Element in an Array', url: 'https://leetcode.com/problems/kth-largest-element-in-an-array/', note: 'one rank, k-th largest: the rank conversion of mistake 1 or greater<>()' },
+		{ judge: 'Codeforces', name: '1037B - Reach Median', url: 'https://codeforces.com/problemset/problem/1037/B', rating: 1300, note: 'the nth_element post-condition: fix the values on each side of the median' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC 102 C - Linear Approximation', url: 'https://atcoder.jp/contests/abc102/tasks/arc100_a', note: 'shift by the index, then the median (weighted median and medians section)' },
+		{ judge: 'Codeforces', name: '1520E - Arranging The Sheep', url: 'https://codeforces.com/problemset/problem/1520/E', rating: 1400, note: 'gather into a block: the median of pos - i' },
+		{ judge: 'Codeforces', name: '1486B - Eastern Exhibition', url: 'https://codeforces.com/problemset/problem/1486/B', rating: 1500, note: 'Manhattan medians in 2D; both middle values for even n (mistake 2)' },
+		{ judge: 'Codeforces', name: '1201C - Maximum Median', url: 'https://codeforces.com/problemset/problem/1201/C', rating: 1400, note: 'the median as a start point, then binary search on the answer' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1486D - Max Median', url: 'https://codeforces.com/problemset/problem/1486/D', rating: 2100, note: '"median ≥ x" as a ±1 count: binary search on the answer instead of selection' },
+		{ judge: 'Library Checker', name: 'Range Kth Smallest', url: 'https://judge.yosupo.jp/problem/range_kth_smallest', note: 'the range version from Do not use when: one selection per query is too slow' },
+		{ judge: 'VNOJ', name: 'median - Phần tử trung vị', url: 'https://oj.vnoi.info/problem/median', note: 'sum of the medians of all windows of length k in a generated sequence (n ≤ 250 000, k ≤ 5000, values < 65 536, up to 30 tests): one quickselect per window is too slow; slide a structure over the values instead (two heaps, or a Fenwick tree over the 65 536 values)' },
+	]}
+/>
+
+For *Reach Median*:
+
+<Hint n={1}>
+After sorting (or `nth_element` at `n / 2`), which elements must change so that the middle one becomes `s`?
+</Hint>
+
+<Hint n={2}>
+Set the middle to `s`; every element left of it that is greater than `s` must come down to `s`, every element right of it that is smaller must go up to `s`. The post-condition of `nth_element` already separates the two sides; the answer needs `long long`.
+</Hint>
+
+For *Eastern Exhibition*:
+
+<Hint n={1}>
+The total Manhattan distance splits into an `x` part and a `y` part. How many integer `x` minimise the `x` part?
+</Hint>
+
+<Hint n={2}>
+For odd $n$ one; for even $n$ every integer between the two middle values: `x[n/2] − x[n/2 − 1] + 1`, with both middle values selected correctly. Multiply the counts of `x` and `y`.
+</Hint>
+
+For *Max Median*:
+
+<Hint n={1}>
+Fix a candidate `x`. When is the median of a subarray at least `x`? Replace each value by `+1` (`≥ x`) or `−1` (`< x`).
+</Hint>
+
+<Hint n={2}>
+The median is `≥ x` exactly when the sum is positive; a subarray of length `≥ k` with positive sum exists iff a prefix-sum minimum check succeeds. The check is monotone in `x`: binary search.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Selection: contest checklist">
+
+**Key takeaways:**
+
+- One order statistic costs $O(n)$, a sort $O(n \log n)$: partition and keep only the side with rank $k$.
+- Random pivot: expected $\le 8n$ visits for every input ([Lemma 2](#lemma-2-random-pivot-expected-linear-work)); a fixed pivot has a [killer input](#counterexample-a-fixed-pivot-rule).
+- Median of medians: worst-case $O(n)$ because $\frac15 + \frac{7}{10} < 1$ ([Lemma 3](#median-of-medians-worst-case-linear-time)).
+- The median minimises $\sum |a_i - x|$.
+
+**Recognition cues:** "median", "$k$-th smallest / largest", "minimise total distance on a line", "percentile", "$k$ smallest in any order"; a static array.
+
+**Core to know by heart:**
+
+```cpp
+nth_element(a.begin(), a.begin() + k, a.end());  // k 0-based; a[k] = rank k
+long long m = a[k];                              // a[0..k) <= m <= a(k..n)
+```
+
+**Before submitting:**
+
+- 0-based rank; $k$-th largest is rank `n − k` (1-based $k$) ([mistake 1](#common-mistakes));
+- only `a[k]` is final; lower median = `max_element` of the left part ([mistake 2](#common-mistakes));
+- hand-written: random pivot, three-way partition ([mistakes 3–4](#common-mistakes)); `long long` sums;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n \le 10^7$ → `nth_element` (0.04 s); many ranks → sort; range or dynamic queries → a data structure.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Stick Lengths on the board with `2 3 1 5 2`: try targets 1, 2, 3. Ask: "what changes when the target moves by one?"
+2. (10 min) The slope argument: the median is optimal. Then: do we need the whole sorted order to find it?
+3. (10 min) Quickselect with the visualizer on the worked example; students predict `lt`, `gt` and the kept side each round.
+4. (10 min) Lemma 2 with the phase picture; then seed 0 on the killer input: 6 rounds, 45 visits.
+5. (10 min) `nth_element` and its post-condition; Check Yourself 1.
+
+**Homework:** Stick Lengths, Kth Largest Element, Reach Median.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Median of medians: draw the groups of 5 as columns, shade the $\frac{3n}{10}$ guaranteed elements, write the recurrence; groups of 3 as the question.
+7. (10 min) Two-way vs three-way partition on all-equal input (mistake 4).
+8. (10 min) Weighted median and the index shift (Linear Approximation, Arranging The Sheep).
+9. (10 min) The chooser: when a heap, a wavelet tree or binary search on the answer replaces selection (Check Yourself 5).
+
+**Homework:** Linear Approximation, Arranging The Sheep, Eastern Exhibition; strong students Max Median.
+
+**Board example:** `7 2 9 4 4 1 8 5 3 6`, `k = 4`, pivots `3`, `7`, `4`: ranges `[0, 10)`, `[3, 10)`, `[3, 7)`, answer `4`.
+
+**Questions to ask:** "Which block can contain rank $k$?" "Why must the pivot be random with respect to the input?" "What does the array look like after `nth_element`?"
+
+**Typical mistakes:** Common Mistakes 1 (1-based rank, the most frequent), 2 (reading neighbours as sorted, especially the even-$n$ median), 3 (fixed pivot), 4 (two-way partition with duplicates), 5 (`int` sum).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, ch. 9 "Medians and Order Statistics": randomised select and the groups-of-5 algorithm with the $\frac{3n}{10} - 6$ bound.
+- [CP-Algorithms: K-th order statistic in O(N)](https://cp-algorithms.com/sequences/k-th.html): quickselect and `nth_element`.
+- [cppreference: std::nth_element](https://en.cppreference.com/w/cpp/algorithm/nth_element): post-condition and complexity; the libstdc++ (`bits/stl_algo.h`, `__introselect`) and libc++ (`__algorithm/nth_element.h`) sources were read for the implementation notes.
+- J. Kleinberg, É. Tardos, *Algorithm Design*, §13.5 "Median-Finding and Quicksort": the phase argument of Lemma 2.
+- M. Blum, R. W. Floyd, V. Pratt, R. L. Rivest, R. E. Tarjan, "Time bounds for selection", *JCSS* 7 (1973); R. W. Floyd, R. L. Rivest, "Expected time bounds for selection", *CACM* 18 (1975); M. D. McIlroy, "A killer adversary for quicksort", *Software: Practice and Experience* 29 (1999).
+- [CSES 1074 Stick Lengths](https://cses.fi/problemset/task/1074).
+
+**Repo anchors:**
+
+- Templates: [quickselect.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/quickselect.cpp), [median-of-medians.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/median-of-medians.cpp) and their `.test.cpp` files
+- [Stick Lengths note](../../../practice/ladders/foundations/selection-median-finding/sticklengths/), [Selection ladder](../../../practice/ladders/foundations/selection-median-finding/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/) (medians that change), then the [Wavelet Tree](../../data-structures/wavelet-tree/) (the $k$-th smallest of a range) and [Randomized Algorithms](../../advanced/randomized-algorithms/).

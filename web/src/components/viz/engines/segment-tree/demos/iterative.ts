@@ -283,7 +283,7 @@ export const iterQueryDemo: EngineDemo<RangeInput, StFrame> = {
 		const n = a.value.length;
 		const l = parseInt1(raw.l, 0, n - 1);
 		const r = parseInt1(raw.r, 1, n);
-		if (l === null || r === null || l >= r) return { ok: false, error: 'interval' };
+		if (l === null || r === null || l >= r) return { ok: false, error: 'intervalHalf' };
 		return { ok: true, value: { a: a.value, l, r } };
 	},
 	run: iterQueryRun,

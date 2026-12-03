@@ -1,0 +1,696 @@
+---
+title: "Định lý thặng dư Trung Hoa / đồng dư tuyến tính"
+description: "Định lý thặng dư Trung Hoa cho lập trình thi đấu: gộp lần lượt các phương trình đồng dư x ≡ a (mod m) bằng Euclid mở rộng, kể cả khi các modulo có ước chung, phát hiện hệ vô nghiệm, giữ mọi tích trong 64 bit, và giải một phương trình đồng dư tuyến tính a·x ≡ b (mod m)."
+level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 75
+prerequisites:
+  - topics/math/gcd-lcm
+  - topics/math/modular-arithmetic
+related:
+  - topics/math/number-theory-basics
+  - topics/math/lucas-theorem
+  - topics/math/bsgs-discrete-log
+  - topics/math/fft-ntt
+templates:
+  - templates/math/chinese-remainder.cpp
+translation:
+  sourceHash: "b7426d289059"
+  status: draft
+---
+
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import CrtViz from '~/components/viz/chinese-remainder/CrtViz.svelte';
+import { messages } from '~/components/viz/chinese-remainder/crt';
+import { overview, exampleSteps, badSteps, stepIndex, calcRows, kattisSample, scaleNumbers, counterexample, mixedRadix } from '~/components/viz/chinese-remainder/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const steps = exampleSteps();
+export const bad = badSteps();
+export const ix = stepIndex();
+export const calc = calcRows();
+export const sample = kattisSample();
+export const sc = scaleNumbers();
+export const ce = counterexample();
+export const mr = mixedRadix();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (75 phút):* cả trang.
+
+Một phương trình đồng dư (congruence) $x \equiv a \pmod m$ mô tả một **lớp đồng dư (residue class)**: mọi số $a + t m$. Khi nhiều điều kiện như vậy phải đúng cùng lúc,
+các lớp của chúng hoặc không có phần chung, hoặc gặp nhau trong đúng một lớp theo modulo BCNN của các modulo. Trang này gộp hai lớp thành một
+bằng Euclid mở rộng, lặp lại cho cả hệ, và chỉ ra chính xác khi nào hệ vô nghiệm, kể cả khi các modulo có ước chung.
+
+## Nhìn nhanh
+
+- **Dùng khi:** một số phải thỏa nhiều điều kiện tuần hoàn cùng lúc. Cụm từ trong đề: "$x \equiv a_i \pmod{m_i}$", "chia $n$ dư $a$ và chia $m$ dư $b$", "hai lịch / đồng hồ / chu kỳ / lịch trình trùng nhau", "in nghiệm chung hoặc *no solution*", "các modulo không nhất thiết nguyên tố cùng nhau", "giải $a x \equiv b \pmod m$" trước khi làm tiếp, "đáp án theo modulo một hợp số" ghép từ các phần lũy thừa nguyên tố.
+- **Không dùng khi:**
+  - bài chỉ cần `powmod`, một nghịch đảo hay giai thừa theo **một** modulo: [Số học modulo](../modular-arithmetic/) (không có hệ để gộp);
+  - bạn cần một cặp Bézout hoặc một nghịch đảo theo modulo hợp số: chỉ cần Euclid mở rộng, [ƯCLN / BCNN](../gcd-lcm/);
+  - phần chính là đếm, không phải giải đồng dư: các trang đếm (CRT có thể xuất hiện ở cuối để ghép đáp án theo các lũy thừa nguyên tố, xem [Định lý Lucas](../lucas-theorem/));
+  - ẩn nằm ở số mũ, $a^x \equiv b \pmod m$: [Baby-Step Giant-Step](../bsgs-discrete-log/);
+  - BCNN sau khi gộp không vừa 64 bit và đề hỏi đáp án theo modulo một số nguyên tố: [thuật toán Garner](#thuật-toán-garner-cơ-số-hỗn-hợp) ở phần Đi sâu hơn, không phải phép gộp thường.
+- **Ý tưởng chính:** một nghiệm của phương trình thứ nhất có dạng $x = a_1 + m_1 t$. Thay vào phương trình thứ hai được một phương trình đồng dư tuyến tính $m_1 t \equiv a_2 - a_1 \pmod{m_2}$. Nó có nghiệm khi và chỉ khi $g = \gcd(m_1, m_2)$ chia hết $a_2 - a_1$; khi đó Euclid mở rộng cho $t$ theo modulo $m_2 / g$, và hai lớp gộp thành một lớp theo modulo $\operatorname{lcm}(m_1, m_2)$. Cả hệ được gộp dần từng phương trình một.
+- **Độ phức tạp:** thời gian `O(log max(m1, m2))` mỗi lần gộp (một lần Euclid mở rộng), `O(k log M)` cho `k` phương trình; bộ nhớ thêm `O(1)`, độ sâu đệ quy tối đa 91 khung ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [chinese-remainder.cpp](#template): `merge_congruence`, `crt_system`, `linear_congruence`. Đầu vào: một `vector` các cặp `(a, m)`, thứ tự bất kỳ, `a` là số nguyên bất kỳ, `m ≥ 1`; đầu ra `{ok, a, m}` với `0 ≤ a < m`. Giả định BCNN sau khi gộp vừa `long long`.
+- **Bẫy chính:** coi mọi hệ đều có modulo nguyên tố cùng nhau: lấy nghịch đảo của $m_1$ theo modulo $m_2$ mà không kiểm tra ƯCLN, hoặc lấy modulo mới là $m_1 m_2$ thay vì BCNN ([Lỗi thường gặp](#lỗi-thường-gặp) 1–2).
+- **Học xong bạn có thể:**
+  1. gộp tay hai phương trình đồng dư, với modulo nguyên tố cùng nhau và không nguyên tố cùng nhau, và biết khi nào hệ vô nghiệm;
+  2. chứng minh quy tắc gộp và tính duy nhất của nghiệm theo modulo BCNN;
+  3. gộp cả hệ bằng template và chặn mọi tích để chúng vừa 64 bit;
+  4. viết và stress-test bài toán mở đầu;
+  5. (Đi sâu hơn) giải $a x \equiv b \pmod m$, đếm nghiệm trong một đoạn, dùng công thức tổng cho modulo nguyên tố cùng nhau và cơ số hỗn hợp của Garner.
+
+## Trước khi bắt đầu
+
+- **Đồng dư và chuẩn hóa** ([Số học modulo](../modular-arithmetic/)): $x \equiv a \pmod m$ nghĩa là $m \mid x - a$; trong C++ `x % m` có thể âm, nên chuẩn hóa bằng `((x % m) + m) % m`.
+- **ƯCLN, BCNN và Euclid mở rộng** ([ƯCLN / BCNN](../gcd-lcm/)): `ext_gcd(a, b, x, y)` trả về $g = \gcd(a, b)$ và $a x + b y = g$; $\operatorname{lcm}(a, b) = a / g \cdot b$.
+- **Nghịch đảo theo modulo hợp số** ([Số học modulo](../modular-arithmetic/#vì-sao-đúng)): $a$ có nghịch đảo theo modulo $m$ khi và chỉ khi $\gcd(a, m) = 1$, và Euclid mở rộng tìm ra nó.
+- **`__int128`** ([C++ cho lập trình thi đấu](../../foundations/cpp-language/)): kiểu số nguyên 128 bit của GCC và Clang, dùng cho một tích của hai số 64 bit.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. $\gcd(6, 10)$ và $\operatorname{lcm}(6, 10)$ bằng bao nhiêu? Viết $\gcd(6, 10)$ dưới dạng $6 x + 10 y$.
+2. Nghịch đảo của $3$ theo modulo $5$ là gì? $2$ có nghịch đảo theo modulo $6$ không?
+3. Trong C++, `-9 % 7` bằng bao nhiêu? Làm sao đưa nó về `[0, 7)`?
+
+<Hint title="Đáp án">
+1. $2$ và $30$; ví dụ $6 \cdot 2 + 10 \cdot (-1) = 2$.
+2. $2$, vì $3 \cdot 2 = 6 \equiv 1$. Không: $\gcd(2, 6) = 2 \ne 1$.
+3. `-2`; `((-9 % 7) + 7) % 7 = 5`.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| congruence | phương trình đồng dư | $x \equiv a \pmod m$: $m$ chia hết $x - a$; $a$ là **số dư (residue)**, $m \ge 1$ là **modulo** |
+| residue class | lớp đồng dư | tập $\{a + t m : t \in \mathbb{Z}\}$ các số đồng dư với $a$; viết bằng phần tử nhỏ nhất trong $[0, m)$ |
+| system of congruences | hệ phương trình đồng dư | nhiều phương trình đồng dư cùng ẩn $x$ phải đúng đồng thời |
+| Chinese remainder theorem (CRT) | định lý thặng dư Trung Hoa | với các modulo đôi một nguyên tố cùng nhau, hệ có đúng một nghiệm theo modulo tích |
+| merge | gộp | thay hai phương trình bằng một phương trình tương đương theo modulo BCNN (hoặc chứng minh không có $x$ nào) |
+| consistent system | hệ tương thích | hệ có ít nhất một nghiệm; **phép kiểm tra ƯCLN** $\gcd(m_1, m_2) \mid a_2 - a_1$ quyết định điều này với hai phương trình |
+| linear congruence | phương trình đồng dư tuyến tính | $a x \equiv b \pmod m$ với ẩn $x$ |
+
+## Bài toán mở đầu: General Chinese Remainder
+
+> Cho `a, n, b, m`, tìm `x` với $x \equiv a \pmod n$ và $x \equiv b \pmod m$. In `x K`, trong đó $K = \operatorname{lcm}(n, m)$ và $0 \le x < K$, hoặc `no solution`.
+> Giới hạn: $T \le 1000$ test, $1 \le n, m \le 10^9$, $0 \le a < n$, $0 \le b < m$. Giới hạn thời gian 1 giây.
+
+Đây là bài Kattis [generalchineseremainder](https://open.kattis.com/problems/generalchineseremainder) (KTH Popup 2005). **Đầu vào:** `T`, rồi `T` dòng `a n b m`. **Đầu ra:** mỗi test một dòng.
+Các modulo **không** chắc nguyên tố cùng nhau.
+
+| Ví dụ đầu vào | Ví dụ đầu ra |
+| --- | --- |
+| `3`<br />`10000 23000 9000 23000`<br />`10000 23000 10000 23000`<br />`1234 2000 746 2002` | `no solution`<br />`10000 23000`<br />`489234 2002000` |
+
+Làm tay: test đầu đòi $x \equiv 10000$ và $x \equiv 9000$ theo **cùng** một modulo, không thể. Test thứ hai lặp lại một điều kiện, nên $x = 10000$ theo modulo $23000$.
+Ở test thứ ba, $\gcd(2000, 2002) = 2$ và $746 - 1234 = -488$ là số chẵn, nên có nghiệm; BCNN là $1000 \cdot 2002 = 2\,002\,000$ và phép gộp bên dưới cho $489234$. Kiểm tra: $489234 = 244 \cdot 2000 + 1234$ và $489234 = 244 \cdot 2002 + 746$.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$x \equiv a \pmod m$ nghĩa là $x = a + t m$ với một số nguyên $t$. Hai phương trình $x \equiv a_1 \pmod{m_1}$ và $x \equiv a_2 \pmod{m_2}$, $g = \gcd(m_1, m_2)$,
+$L = \operatorname{lcm}(m_1, m_2) = (m_1 / g) \cdot m_2$. Một hệ là danh sách $(a_1, m_1), \dots, (a_k, m_k)$; $M$ là BCNN của các modulo đã gộp tới lúc đó.
+
+### Vét cạn
+
+Đi dọc lớp thứ nhất, $x = a_1, a_1 + m_1, a_1 + 2 m_1, \dots$, và dừng ở $x$ đầu tiên có $x \bmod m_2 = a_2$.
+Các số dư $x \bmod m_2$ lặp lại sau $m_2 / g$ bước (cộng $m_1$ chừng ấy lần là cộng một bội của $m_2$), nên nếu không tìm thấy trong $m_2 / g$ bước thì hệ vô nghiệm.
+Đó là $O(\min(m_1, m_2))$ cho mỗi cặp nếu bạn đi dọc lớp của modulo lớn hơn: tới $10^9$ bước mỗi test ở bài này.
+
+### Ý tưởng
+
+Đừng đi dọc; hãy **giải ra số bước**. Một nghiệm chung có dạng $x = a_1 + m_1 t$ với $a_1 + m_1 t \equiv a_2 \pmod{m_2}$, tức là
+
+$$
+m_1 t \equiv a_2 - a_1 \pmod{m_2}.
+$$
+
+Đây là một phương trình đồng dư tuyến tính theo $t$. Mọi vế trái $m_1 t$ đều là bội của $g$ theo modulo $m_2$, nên cần $g \mid a_2 - a_1$. Nếu điều đó đúng, chia mọi thứ cho $g$:
+
+$$
+\frac{m_1}{g}\, t \equiv \frac{a_2 - a_1}{g} \pmod{\frac{m_2}{g}},
+$$
+
+và giờ $m_1 / g$ và $m_2 / g$ nguyên tố cùng nhau, nên $m_1 / g$ có nghịch đảo theo modulo $m_2 / g$. Euclid mở rộng trên $(m_1, m_2)$ đã trả về nó: từ $m_1 p + m_2 q = g$, chia cho $g$ thấy $p \cdot (m_1/g) \equiv 1 \pmod{m_2/g}$.
+Vậy $t \equiv \frac{a_2 - a_1}{g} \cdot p \pmod{m_2 / g}$, và lớp sau khi gộp là $x \equiv a_1 + m_1 t \pmod L$. Cả hệ được gộp từ trái sang phải, bắt đầu từ $x \equiv 0 \pmod 1$ (mọi số nguyên).
+
+<ArrayPointersView frame={ov} lang="vi" />
+
+Điều cần để ý: đi dọc lớp $2 \pmod 6$ thì gặp số dư $4$ theo modulo $10$ ở $k = 2$ ($x = 14$); sau $m_2 / g = 10 / 2 = 5$ bước các số dư lặp lại (ô mờ), nên một lớp hoặc gặp lớp kia trong $m_2 / g$ bước, hoặc không bao giờ gặp. Ý tưởng tính thẳng $k$ này (chính là $t$ ở trên) thay vì đi dọc.
+
+### Chạy được tới đâu
+
+**Thời gian.** Một lần gộp là một lần Euclid mở rộng trên $(m_1, m_2)$ cộng vài phép nhân. Với modulo tới $10^9$, Euclid làm tối đa {sc.kattisWorstEuclid} bước chia (hai số Fibonacci liên tiếp là trường hợp xấu nhất, [cận Lamé](../gcd-lcm/#cận-lamé-cho-số-bước)); với mọi giá trị dưới $2^{63}$ tối đa {sc.llWorstEuclid}.
+
+| Trường hợp xấu nhất của Kattis ($T = 1000$, $n, m \le 10^9$) | Khối lượng | Vừa 1 giây? |
+| --- | --- | --- |
+| vét cạn: đi dọc lớp của modulo lớn hơn | $T \cdot \min(n, m) = 10^{12}$ bước | không (khoảng 1000 giây) |
+| gộp bằng Euclid mở rộng | tối đa {sc.mergeKattis.toLocaleString('en-US')} lời gọi đệ quy | có, chưa tới một mili giây |
+
+**Bộ nhớ.** Một lần gộp dùng bộ nhớ `O(1)` cộng với đệ quy của `ext_gcd`: tối đa {sc.kattisWorstEuclid + 1} khung với modulo tới $10^9$ và {sc.llWorstEuclid + 1} khung dưới $2^{63}$, vài KB với khoảng {sc.frameBytes} byte mỗi khung, không đáng kể so với stack mặc định 8 MB (1 MB trên Windows). Một hệ $k$ phương trình tốn $16 k$ byte: $1{,}6$ MB với $k = 10^5$, so với giới hạn thường gặp 256 MB.
+
+**Số bit.** `long long` chứa được tới $2^{63} - 1$, tức {sc.llMaxText} $\approx 9{,}2 \cdot 10^{18}$. Trong phép gộp:
+
+- $0 \le a_1 + m_1 t < m_1 \cdot (m_2 / g) = L$, nên số dư sau khi gộp và chính $L$ vừa `long long` miễn là **BCNN vừa**; template giả định điều này.
+- Tích lớn còn lại duy nhất là $\frac{a_2 - a_1}{g} \cdot p$ với $|p| < m_2 / g$: nhỏ hơn $\max(m_1, m_2) \cdot m_2 / g^2$. Với $n, m \le 10^9$ (Kattis) nó nhỏ hơn $10^{18}$; khi gộp dần một hệ với modulo lớn hơn đặt làm $m_1$ thì nó nhỏ hơn $L$. Nó chỉ tràn khi modulo mới $m_2$ lớn hơn $\sqrt{2^{63}} \approx$ {sc.sqrtLL.toLocaleString('en-US')} và lớn hơn $m_1$; template nhân trong `__int128` để trường hợp này cũng an toàn (đã kiểm tra trong `chinese-remainder.test.cpp`).
+
+## Ví dụ minh họa từng bước
+
+Chạy `crt_system({{2, 6}, {4, 10}, {5, 7}})` của template: tìm $x$ với $x \equiv 2 \pmod 6$, $x \equiv 4 \pmod{10}$, $x \equiv 5 \pmod 7$.
+Bảng có một hàng cho mỗi phương trình; hai cột cuối giữ lớp sau khi gộp $(a, M)$ sau hàng đó. Mỗi hình là một bước của [trình minh họa](#bài-tập-có-hướng-dẫn).
+
+### Bước 1: phương trình đầu tiên
+
+<DpTableFigure steps={steps} at={ix.firstMerged} messages={messages} lang="vi" />
+
+Điều cần để ý: gộp vào $x \equiv 0 \pmod 1$ chỉ chép lại phương trình đầu ($g = 1$, $t = 2$, nên $a = 2$, $M = 6$). Bắt đầu từ "mọi số nguyên" nên vòng lặp không cần bước đầu đặc biệt.
+
+### Bước 2: ƯCLN của các modulo
+
+<DpTableFigure steps={steps} at={ix.gcd2} messages={messages} lang="vi" />
+
+Điều cần để ý: $\gcd(6, 10) = 2$: các modulo **không** nguyên tố cùng nhau, nên CRT trong sách giáo khoa không áp dụng được. Euclid mở rộng còn trả về $6 \cdot 2 + 10 \cdot (-1) = 2$, và $p = 2$ là nghịch đảo ta cần ở dưới.
+
+### Bước 3: kiểm tra tính tương thích
+
+<DpTableFigure steps={steps} at={ix.check2} messages={messages} lang="vi" />
+
+Điều cần để ý: $\mathit{diff} = 4 - 2 = 2$ chia hết cho $g = 2$, nên hai lớp gặp nhau. Với $\mathit{diff} = 1$ chúng sẽ không gặp ([phản ví dụ](#phản-ví-dụ-hai-lớp-không-bao-giờ-gặp-nhau)).
+
+### Bước 4: giải tìm số bước
+
+<DpTableFigure steps={steps} at={ix.solve2} messages={messages} lang="vi" />
+
+Điều cần để ý: phương trình rút gọn là $3 t \equiv 1 \pmod 5$; $p = 2$ là nghịch đảo của $3$ theo modulo $5$, nên $t = 2$. Đây chính là $k = 2$ mà hình tổng quan tìm được bằng cách đi dọc.
+
+### Bước 5: lớp sau khi gộp
+
+<DpTableFigure steps={steps} at={ix.merged2} messages={messages} lang="vi" />
+
+Điều cần để ý: $x = 2 + 6 \cdot 2 = 14$ và modulo mới là $\operatorname{lcm}(6, 10) = 30$, không phải $60$. Kiểm tra: $14 = 2 \cdot 6 + 2$ và $14 = 10 + 4$.
+
+Lần gộp thứ ba làm y như vậy ($\gcd(30, 7) = 1$, $\mathit{diff} = -9$, $t = 6$) và kết thúc ở $x \equiv 194 \pmod{210}$:
+
+<DpTableFigure steps={steps} at={ix.done} messages={messages} lang="vi" />
+
+Toàn bộ phép tính, kèm phép kiểm tra rằng số dư sau khi gộp thỏa mọi phương trình tới lúc đó:
+
+<table>
+	<thead>
+		<tr><th>(a_i, m_i)</th><th>g</th><th>diff</th><th>m_i / g</th><th>inv</th><th>t</th><th>(a, M)</th></tr>
+	</thead>
+	<tbody>
+		{calc.map((r, i) => (
+			<tr><td>({r.a2}, {r.m2})</td><td>{r.g}</td><td>{r.diff}</td><td>{r.mod}</td><td>{r.inv}</td><td>{r.t}</td><td>({r.a}, {r.M})</td></tr>
+		))}
+	</tbody>
+</table>
+
+Kiểm tra: $194 = 32 \cdot 6 + 2 = 19 \cdot 10 + 4 = 27 \cdot 7 + 5$.
+
+## Bài tập có hướng dẫn
+
+Trình minh họa mở ở ví dụ minh họa `2 6; 4 10; 5 7`. Mỗi bước tô sáng dòng của template đang chạy.
+
+1. Trước mỗi bước `g`, tự tính $\gcd(M, m_i)$; trước mỗi bước `t`, đoán $t$.
+2. Nhập `1 4; 2 6`. Nó dừng ở bước nào, và ô nào chuyển đỏ?
+3. Nhập `2 3; 3 5; 2 7` (bài toán CRT cổ nhất được biết, [lịch sử](#liên-hệ-và-lịch-sử)). Đáp án là gì, và có lần gộp nào không nguyên tố cùng nhau không?
+4. Nhập `5 12; 11 18` và đoán BCNN trước khi chạy. Sau đó nhập `5 12; 11 18; 3 8`.
+
+<CrtViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Lần gộp 1: $g = 1$, $t = 2$. Lần gộp 2: $g = 2$, $t = 2$. Lần gộp 3: $g = 1$, $t = 6$ (nghịch đảo của $30 \equiv 2$ theo modulo $7$ là $4$, và $(-9) \cdot 4 \equiv 6$).
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Lần gộp thứ hai: $\gcd(4, 6) = 2$ nhưng $\mathit{diff} = 2 - 1 = 1$ lẻ. Ô `diff` chuyển đỏ, bước sau trả về `ok = false`.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+$x \equiv 23 \pmod{105}$. Ba modulo đôi một nguyên tố cùng nhau, nên mọi $g$ đều bằng $1$ và BCNN là tích.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+$\gcd(12, 18) = 6$, $\operatorname{lcm} = 36$; $11 - 5 = 6$ chia hết cho 6, đáp án $x \equiv 29 \pmod{36}$. Thêm $x \equiv 3 \pmod 8$: $\gcd(36, 8) = 4$ và $3 - 29 = -26$ không chia hết cho 4, nên vô nghiệm ($29 \equiv 1 \pmod 4$ nhưng $3 \not\equiv 1 \pmod 4$).
+</Hint>
+
+## Vì sao đúng
+
+### Bổ đề gộp
+
+**Khẳng định.** Đặt $g = \gcd(m_1, m_2)$. Hệ $x \equiv a_1 \pmod{m_1}$, $x \equiv a_2 \pmod{m_2}$ có nghiệm khi và chỉ khi $g \mid a_2 - a_1$.
+
+*Điều kiện cần.* Nếu $x$ thỏa cả hai thì $m_1 \mid x - a_1$ và $m_2 \mid x - a_2$, nên $g$ chia hết cả hai hiệu và hiệu của chúng là $a_2 - a_1$.
+
+*Điều kiện đủ.* Theo Bézout, $m_1 p + m_2 q = g$. Nếu $a_2 - a_1 = g d$, đặt $x = a_1 + m_1 p d$. Khi đó $x - a_1 = m_1 p d$ là bội của $m_1$, và
+$x - a_2 = m_1 p d - g d = -m_2 q d$ là bội của $m_2$. Giá trị $t$ của template là $p d$ rút gọn theo modulo $m_2 / g$, việc này chỉ đổi $x$ một bội của $m_1 \cdot m_2/g = L$.
+
+### Nghiệm duy nhất theo modulo BCNN
+
+**Khẳng định.** Nếu $x$ và $y$ cùng là nghiệm thì $x \equiv y \pmod L$; và mọi $y \equiv x \pmod L$ đều là nghiệm.
+
+$x - y$ chia hết cho $m_1$ và cho $m_2$, nên chia hết cho BCNN của chúng. Ngược lại, cộng một bội của $L$ vẫn giữ cả hai phương trình vì $L$ là bội của $m_1$ và của $m_2$.
+Vậy tập nghiệm là **đúng một lớp đồng dư theo modulo $L$**, và $0 \le a_1 + m_1 t < L$ (vì $0 \le a_1 < m_1$ và $0 \le t \le m_2/g - 1$) là phần tử không âm nhỏ nhất của nó: không cần `% L` ở cuối.
+
+### Bất biến của phép gộp dần
+
+`crt_system` giữ một cặp $(a, M)$ với bất biến (invariant)
+
+> các số $x$ với $x \equiv a \pmod M$ đúng là các nghiệm của những phương trình đã xử lý.
+
+Nó đúng lúc bắt đầu ($a = 0$, $M = 1$: không có điều kiện, mọi số nguyên). Một lần gộp giữ bất biến nhờ hai khẳng định trên: lớp mới là giao của lớp cũ và lớp của phương trình mới.
+Nếu một lần gộp thất bại, giao rỗng, nên cả hệ vô nghiệm và vòng lặp có thể dừng. Với các modulo đôi một nguyên tố cùng nhau, mọi phép kiểm tra đều qua và $M$ là tích: đó là **định lý thặng dư Trung Hoa** cổ điển.
+
+### Phản ví dụ: hai lớp không bao giờ gặp nhau
+
+Bỏ điều kiện ƯCLN và thử $x \equiv 1 \pmod 4$, $x \equiv 2 \pmod 6$. Ở đây $g = {ce.g}$ và $\mathit{diff} = {ce.diff}$.
+
+<DpTableFigure steps={bad} at={-2} messages={messages} lang="vi" />
+
+Điều cần để ý: mọi $x \equiv 1 \pmod 4$ đều lẻ, mọi $x \equiv 2 \pmod 6$ đều chẵn, nên hai lớp rời nhau. Đi dọc lớp thứ nhất theo modulo 6 chỉ cho các số dư {ce.seen.join(', ')}, không bao giờ có $2$.
+Code bỏ qua phép kiểm tra và vẫn lấy nghịch đảo của $4$ theo modulo $6$ (nghịch đảo không tồn tại) sẽ in ra một số nào đó; số đó sai ([lỗi 1](#lỗi-thường-gặp)).
+
+## Cài đặt
+
+```text
+merge(a1, m1, a2, m2):
+    chuẩn hóa a1 về [0, m1), a2 về [0, m2)
+    g, p, q = ext_gcd(m1, m2)            # m1·p + m2·q = g
+    diff = a2 - a1
+    if diff % g != 0: return vô nghiệm
+    t = (diff / g) · p  mod (m2 / g)      # trong [0, m2/g)
+    return (a1 + m1·t,  (m1 / g)·m2)
+
+crt_system(list):
+    cur = (0, 1)
+    for (a, m) in list:
+        cur = merge(cur, (a, m)); if vô nghiệm: return vô nghiệm
+    return cur
+```
+
+### Template
+
+<CodeFromFile path="templates/math/chinese-remainder.cpp" mark="47-61,64-71" />
+
+- **Dòng 48–49** chuẩn hóa các số dư: nhận mọi số nguyên, kể cả số âm.
+- **Dòng 51–53** tính $g$ và hệ số Bézout $p$, rồi kiểm tra ƯCLN: `diff % g` bằng `0` đúng khi $g \mid \mathit{diff}$, kể cả khi `diff` âm.
+- **Dòng 54–57** giải phương trình rút gọn: $p$ chuẩn hóa theo modulo $m_2 / g$ là nghịch đảo của $m_1 / g$, và tích đi qua `__int128` ([số bit](#chạy-được-tới-đâu)); `t` được chuẩn hóa lại vì `diff` có thể âm.
+- **Dòng 58–60** dựng BCNN (chia **trước** khi nhân) và số dư sau khi gộp, vốn đã nằm trong $[0, L)$.
+- **Dòng 64–71** gộp cả hệ từ $(0, 1)$ và dừng ở lần mâu thuẫn đầu tiên, nên `{false, 0, 0}` không bao giờ bị dùng làm modulo.
+- `ext_gcd` (dòng 33–44) là hàm của trang [ƯCLN / BCNN](../gcd-lcm/#template); `linear_congruence` (dòng 74–83) được giải thích ở [Đi sâu hơn](#một-phương-trình-đồng-dư-tuyến-tính).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.cpp" mark="62-67" />
+
+Ghi chú cài đặt:
+
+- Chương trình là `merge_congruence` của template cộng vòng đọc dữ liệu; mỗi test một lần gộp, nên tổng cộng tối đa {sc.mergeKattis.toLocaleString('en-US')} lời gọi `ext_gcd`.
+- Đầu ra là cặp chuẩn: $x \ge 0$ nhỏ nhất và $K = \operatorname{lcm}(n, m)$, đúng thứ Kattis so sánh. Đừng in số thỏa mãn đầu tiên bạn tình cờ tìm thấy ở một khoảng khác.
+- Với $n, m \le 10^9$ mọi tích đều nhỏ hơn $10^{18}$, nên bài này thậm chí không cần `__int128`; template giữ nó cho các modulo lớn hơn.
+- Nếu chỉ cần một nghịch đảo theo modulo hợp số thì công cụ này quá nặng: chỉ cần gọi `ext_gcd`. CRT dành cho cả một hệ.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một đầu vào nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó ở phần [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Giả định các modulo nguyên tố cùng nhau.**
+
+```cpp
+long long t = (a2 - a1) * inverse(m1 % m2, m2) % m2;   // SAI khi gcd(m1, m2) > 1
+```
+
+Test: $x \equiv 2 \pmod 6$, $x \equiv 4 \pmod{10}$. $6$ không có nghịch đảo theo modulo $10$; một hàm nghịch đảo dựa trên Euclid mở rộng trả về $p = 2$ với $6 \cdot 2 \equiv 2 \not\equiv 1$, và kết quả $2 + 6 \cdot 4 = 26$ không $\equiv 4 \pmod{10}$. Cùng đoạn code đó còn "giải" được hệ vô nghiệm $x \equiv 1 \pmod 4$, $x \equiv 2 \pmod 6$. Hãy kiểm tra $g \mid \mathit{diff}$ và chia cho $g$ trước.
+
+**2. Dùng $m_1 m_2$ làm modulo mới.**
+
+```cpp
+long long M = m1 * m2;   // SAI: chu kỳ của tập nghiệm là lcm(m1, m2)
+```
+
+Test: dòng mẫu thứ hai của Kattis `10000 23000 10000 23000` in `10000 529000000` thay vì `10000 23000`. Tập nghiệm lặp lại sau mỗi $\operatorname{lcm}$; với modulo nguyên tố cùng nhau hai giá trị trùng nhau, nên lỗi này qua được các test nguyên tố cùng nhau. Nó cũng tràn số sớm hơn nhiều.
+
+**3. Không chuẩn hóa bước âm.**
+
+```cpp
+long long t = (diff / g) * inv % mod;   // có thể âm: diff có thể < 0
+return {true, a1 + m1 * t, lcm};       // SAI khi t < 0
+```
+
+Test: gộp $x \equiv 14 \pmod{30}$ với $x \equiv 5 \pmod 7$: $\mathit{diff} = -9$, `(-9) * 4 % 7 = -1`, và code trả về $14 - 30 = -16$. Đó là một nghiệm, nhưng không phải nghiệm chuẩn trong $[0, 210)$; đầu ra đúng là `194 210`.
+
+**4. Công thức tổng trong sách giáo khoa bị tràn số.**
+
+```cpp
+// x = a1·m2·inv(m2 mod m1) + a2·m1·inv(m1 mod m2)  (trường hợp nguyên tố cùng nhau)
+long long x = (a1 * m2 % M * inv1 + a2 * m1 % M * inv2) % M;   // SAI: a1 * m2 % M * inv1 tràn số
+```
+
+Test: modulo cỡ Kattis nguyên tố cùng nhau $m_1 = 999999937$, $m_2 = 999999929$: `a1 * m2 % M` tới $10^{18}$ và nhân `inv1` (tới $10^9$) thành $10^{27}$, vượt xa `long long`. Công thức gộp giữ mọi tích nhỏ hơn BCNN ([số bit](#chạy-được-tới-đâu)); công thức tổng cần `__int128` hoặc `mulmod` ở mọi tích ([Đi sâu hơn](#công-thức-tổng-cho-modulo-nguyên-tố-cùng-nhau)).
+
+**5. Tiếp tục sau một lần gộp thất bại.**
+
+```cpp
+for (auto [a, m] : eq) cur = merge_congruence(cur.a, cur.m, a, m);   // SAI: bỏ qua cur.ok
+```
+
+Test: `{(1, 4), (2, 6), (3, 5)}`. Lần gộp thứ hai trả về `{false, 0, 0}`, và lời gọi thứ ba tính `norm_mod(0, 0)`: chia cho 0 (hoặc, với giá trị báo lỗi khác, một "nghiệm" sai). Hãy dừng ở `ok == false` đầu tiên.
+
+## Sinh test và so sánh
+
+Lỗi CRT hay trốn sau các test nguyên tố cùng nhau: hãy sinh các modulo **có ước chung**, và cố ý cho một nửa số test tương thích. Quy trình chung
+(cấu trúc kit, ba chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của trang.
+
+| Bài | Vét cạn | Số trường hợp biên trong generator |
+| --- | --- | --- |
+| General Chinese Remainder (mở đầu) | đi dọc lớp của modulo lớn hơn $\min(n, m)$ bước | 8 |
+| template | quét $[0, \operatorname{lcm})$; tiêu chí từng cặp; modulo rất lớn | trong file `.test.cpp` |
+
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.gen.cpp" mark="8-16" />
+
+Các dòng được tô là danh sách trường hợp biên. Test nhỏ có tối đa 8 test với $n, m \le 40$ dựng dạng $g \cdot$ (thừa số nhỏ), nên ƯCLN lớn hơn 1 thường gặp, và một nửa tương thích theo cách dựng ($a = x \bmod n$, $b = x \bmod m$); test lớn có 1000 test với modulo ngẫu nhiên tới $10^9$, modulo có ước chung lớn, hoặc hai số nguyên tố gần $10^9$ (BCNN gần $10^{18}$).
+
+<CodeFromFile path="solutions/math/chinese-remainder/generalchineseremainder.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh generalchineseremainder 500` trong `solutions/math/chinese-remainder` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/math/chinese-remainder --max 3` từ thư mục gốc của repo.
+
+**Kit đã bắt được gì.** Với lỗi cài cố ý: BCNN viết thành `m1 * m2` ([lỗi 2](#lỗi-thường-gặp)) và bỏ phép kiểm tra ƯCLN ([lỗi 1](#lỗi-thường-gặp)) đều bị trường hợp biên 1 (ví dụ mẫu) bắt. Trong template, bỏ `__int128` ở tích $\frac{\mathit{diff}}{g} \cdot p$ bị khối test gộp một modulo 2 hoặc 3 với một modulo gần $3 \cdot 10^{18}$ bắt (UBSan báo tràn số có dấu).
+
+**Khi một test CRT sai,** hãy in với mỗi lần gộp một hàng như [bảng của ví dụ minh họa](#ví-dụ-minh-họa-từng-bước): $a, M, a_i, m_i, g, \mathit{diff}, t$ và $(a, M)$ sau khi gộp, rồi kiểm tra $a \bmod m_j = a_j$ với mọi phương trình tới lúc đó. Hàng đầu tiên mà phép kiểm tra sai là chỗ có lỗi.
+
+**Danh sách trường hợp biên của CRT:**
+
+- một modulo bằng `1` (không có điều kiện) và hệ rỗng;
+- hai modulo bằng nhau với số dư bằng nhau và khác nhau;
+- một modulo chia hết modulo kia, tương thích và không tương thích;
+- modulo nguyên tố cùng nhau (trường hợp sách giáo khoa) và modulo có ước chung lớn;
+- số dư `0` và `m − 1`, và số dư âm nếu đầu vào cho phép;
+- modulo gần giới hạn, khi BCNN hoặc một tích gần $2^{63}$;
+- một hệ có lần gộp sớm thất bại (không được đụng tới các phương trình sau).
+
+Generator phủ sáu mục đầu với hai phương trình; số dư âm, tràn số ở $2^{63}$ và hệ thất bại được test của template phủ.
+
+## Đi sâu hơn
+
+Phần cốt lõi đã gộp các phương trình đồng dư và chứng minh phép gộp. Tầng này là phần tra cứu: một phương trình đồng dư tuyến tính riêng lẻ, đếm nghiệm trong một đoạn,
+góc nhìn từng cặp của tính tương thích, công thức tổng cho modulo nguyên tố cùng nhau, cơ số hỗn hợp của Garner cho đáp án quá lớn so với 64 bit, các trường hợp đặc biệt, và lịch sử của định lý.
+
+## Các biến thể
+
+### Một phương trình đồng dư tuyến tính
+
+$a x \equiv b \pmod m$ chính là phương trình Diophantine $a x + m y = b$. Với $g = \gcd(a, m)$: vô nghiệm nếu $g \nmid b$; ngược lại có đúng $g$ nghiệm theo modulo $m$, tạo thành **một lớp theo modulo $m / g$**:
+
+$$
+x \equiv \frac{b}{g} \cdot \left(\frac{a}{g}\right)^{-1} \pmod{\frac{m}{g}}.
+$$
+
+*Chứng minh.* $g \mid a x + m y$, nên cần $g \mid b$. Chia cho $g$ được $\frac{a}{g} x \equiv \frac{b}{g} \pmod{\frac{m}{g}}$ với $\gcd(\frac{a}{g}, \frac{m}{g}) = 1$, có nghiệm duy nhất như trên theo modulo $m/g$; hàm `linear_congruence` của template trả về nó dạng `{ok, x, m / g}`.
+*Ví dụ:* $6 x \equiv 4 \pmod{10}$: $g = 2$, $3 x \equiv 2 \pmod 5$, $x \equiv 4 \pmod 5$, nên $x \in \{4, 9\}$ theo modulo 10 ($6 \cdot 4 = 24$, $6 \cdot 9 = 54$). Còn $6 x \equiv 3 \pmod{10}$ vô nghiệm.
+Một lần gộp chính là biến thể này áp dụng cho $m_1 t \equiv a_2 - a_1 \pmod{m_2}$.
+
+**Điều cần tránh:** trả về một $x$ duy nhất theo modulo $m$ khi đề hỏi mọi nghiệm trong $[0, m)$: có $g$ nghiệm, $x, x + m/g, \dots$.
+
+### Nghiệm nhỏ nhất không nhỏ hơn L, và đếm trong một đoạn
+
+Khi hệ đã thành $x \equiv a \pmod M$, số nghiệm trong $[L, R]$ là
+
+$$
+\left\lfloor \frac{R - a}{M} \right\rfloor - \left\lfloor \frac{L - 1 - a}{M} \right\rfloor,
+$$
+
+với phép chia lấy sàn (cẩn thận tử số âm trong C++), và nghiệm nhỏ nhất $\ge L$ là $L + ((a - L) \bmod M)$ với `mod` không âm. *Ví dụ:* $x \equiv 194 \pmod{210}$ có 4 nghiệm trong $[1, 1000]$: $194, 404, 614, 824$.
+Đây là cách trả lời "ngày thứ $k$ hai sự kiện cùng xảy ra" hay "hai chu kỳ gặp nhau bao nhiêu lần trước thời điểm $R$" ([Two chandeliers](https://codeforces.com/problemset/problem/1500/B)).
+
+**Điều cần tránh:** `/` trong C++ làm tròn về 0, nên $\lfloor -3 / 5 \rfloor$ phải viết tay; đáp án lệch 1 khi $L \le a$ là lỗi này.
+
+### Tính tương thích xét theo từng cặp
+
+Một hệ có nghiệm khi và chỉ khi **mọi cặp** có nghiệm: $a_i \equiv a_j \pmod{\gcd(m_i, m_j)}$ với mọi $i < j$. Điều kiện cần là bổ đề gộp cho từng cặp.
+Điều kiện đủ chứng minh theo từng số nguyên tố: với mỗi số nguyên tố $p$, phương trình có lũy thừa $p$ lớn nhất trong modulo xác định $x$ theo modulo lũy thừa đó, và tính tương thích từng cặp làm mọi phương trình khác khớp với nó theo lũy thừa $p$ chung.
+Test của template kiểm tra tiêu chí này với `crt_system` trên 3000 hệ ngẫu nhiên. Nó hữu ích khi bạn phải báo cặp *nào* mâu thuẫn, hoặc khi các phương trình đến dần và phải kiểm tra mà không gộp.
+
+**Điều cần tránh:** chỉ kiểm tra các cặp liền nhau là chưa đủ: $x \equiv 0 \pmod 2$, $x \equiv 0 \pmod 3$, $x \equiv 1 \pmod 4$ qua cặp $(2, 3)$ và $(3, 4)$ nhưng sai ở $(2, 4)$.
+
+### Công thức tổng cho modulo nguyên tố cùng nhau
+
+Với $m_1, \dots, m_k$ đôi một nguyên tố cùng nhau và tích $P$, đặt $P_i = P / m_i$ và $y_i = P_i^{-1} \bmod m_i$. Khi đó
+
+$$
+x \equiv \sum_{i=1}^{k} a_i \, P_i \, y_i \pmod P,
+$$
+
+vì số hạng thứ $i$ đồng dư $a_i$ theo modulo $m_i$ và đồng dư $0$ theo mọi $m_j$ khác. Với $3, 5, 7$: $P_i = 35, 21, 15$ và $x \equiv 35 a_1 \cdot 2 + 21 a_2 \cdot 1 + 15 a_3 \cdot 1 \pmod{105}$, tức $x \equiv 70 a_1 + 21 a_2 + 15 a_3$; với $(2, 3, 2)$ được $140 + 63 + 30 = 233 \equiv 23$.
+Đây là chứng minh cổ điển của CRT và tiện khi cùng một bộ modulo được dùng với nhiều bộ số dư khác nhau (các $P_i y_i$ chỉ tính một lần).
+
+**Điều cần tránh:** công thức cần modulo đôi một nguyên tố cùng nhau và có tích ba thừa số: dùng `__int128` hoặc `mulmod` ([lỗi 4](#lỗi-thường-gặp)); với modulo không nguyên tố cùng nhau hãy dùng phép gộp.
+
+### Thuật toán Garner (cơ số hỗn hợp)
+
+Khi các modulo đôi một nguyên tố cùng nhau nhưng tích không vừa 64 bit (ví dụ vài số nguyên tố NTT, hoặc "tính đáp án theo từng lũy thừa nguyên tố, in theo modulo $10^9 + 7$"), hãy viết
+
+$$
+\begin{aligned}
+x = d_1 &+ d_2\, m_1 + d_3\, m_1 m_2 \\
+&+ \dots + d_k\, m_1 \cdots m_{k-1},
+\end{aligned}
+$$
+
+với các chữ số $0 \le d_i < m_i$. Mỗi chữ số đến từ phương trình thứ $i$: $d_i \equiv \big(a_i - (d_1 + d_2 m_1 + \dots)\big) \cdot (m_1 \cdots m_{i-1})^{-1} \pmod{m_i}$, chỉ tính với số dư theo modulo $m_i$. Rồi tính $x$ theo modulo bất kỳ bằng sơ đồ Horner.
+*Ví dụ:* $x \equiv 2, 3, 2$ theo modulo $3, 5, 7$ cho các chữ số {mr.digits.join(', ')} và $x = 2 + 2 \cdot 3 + 1 \cdot 15 = {mr.x}$.
+Thời gian $O(k^2)$ phép nhân cộng $k^2$ phép nghịch đảo (hoặc $O(k^2)$ nếu tính sẵn nghịch đảo), bộ nhớ $O(k)$; không số nào lớn hơn $\max m_i^2$ xuất hiện. Xem [CP-Algorithms: Garner's algorithm](https://cp-algorithms.com/algebra/garners-algorithm.html).
+
+**Điều cần tránh:** Garner cần modulo đôi một nguyên tố cùng nhau. Với modulo tổng quát, hãy tách mỗi modulo thành các lũy thừa nguyên tố trước rồi gộp những phương trình có chung số nguyên tố.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| hai phương trình trở lên, modulo bất kỳ, BCNN vừa 64 bit | `crt_system` / `merge_congruence` (phần cốt lõi) |
+| một phương trình $a x \equiv b \pmod m$ | [`linear_congruence`](#một-phương-trình-đồng-dư-tuyến-tính) |
+| thời điểm chung thứ $k$, hoặc số thời điểm chung tới $R$ | gộp, rồi [đếm trong đoạn](#nghiệm-nhỏ-nhất-không-nhỏ-hơn-l-và-đếm-trong-một-đoạn) |
+| cặp điều kiện nào mâu thuẫn | [kiểm tra từng cặp](#tính-tương-thích-xét-theo-từng-cặp) |
+| nhiều bộ số dư với cùng bộ modulo nguyên tố cùng nhau | [công thức tổng](#công-thức-tổng-cho-modulo-nguyên-tố-cùng-nhau) với $P_i y_i$ tính sẵn |
+| modulo nguyên tố cùng nhau, tích vượt 64 bit, đáp án theo một modulo khác | [Garner](#thuật-toán-garner-cơ-số-hỗn-hợp) |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Modulo 1** là "không có điều kiện": $x \equiv a \pmod 1$ gộp vào gì cũng được; phép gộp dần bắt đầu từ đó. **Hệ rỗng** trả về `{true, 0, 1}`.
+- **Hai modulo bằng nhau** không cần Euclid: số dư bằng nhau (đáp án) hoặc khác nhau (vô nghiệm); phép gộp tổng quát vẫn xử lý được ($g = m$, $m_2 / g = 1$, $t = 0$).
+- **Một modulo chia hết modulo kia** ($m_1 \mid m_2$): nếu tương thích, kết quả là phương trình có modulo lớn hơn.
+- **Số dư ngoài $[0, m)$** và số dư âm được chuẩn hóa khi vào; đầu ra luôn trong $[0, M)$.
+- **BCNN không vừa.** Nếu đề bảo đảm có nghiệm $\le 10^{18}$ nhưng BCNN của mọi modulo lớn hơn, hãy gộp với `__int128` từ đầu đến cuối và ngừng tăng modulo khi nó vượt cận (khi đó nghiệm dưới cận đã được xác định); nếu không thì chuyển sang Garner. Phát hiện bằng: `(__int128)(m1 / g) * m2 > LLONG_MAX`.
+- **Chỉ có long long.** Nếu không có `__int128` (MSVC), hãy đặt **modulo lớn hơn trước**: khi đó $\frac{\mathit{diff}}{g} \cdot p < L$ và mọi tích đều vừa miễn là BCNN vừa (đã kiểm tra trên 1,9 triệu phép gộp ngẫu nhiên dưới UBSan).
+- **`ext_gcd` dạng lặp** tránh đệ quy; dù sao độ sâu đệ quy cũng tối đa 91.
+- **Nhiều truy vấn với cùng bộ modulo:** tính sẵn các nghịch đảo một lần; mỗi truy vấn khi đó tốn $O(k)$ phép nhân (công thức tổng hoặc Garner).
+
+## Liên hệ và lịch sử
+
+- **ƯCLN và Bézout.** Phép gộp là một ứng dụng của Euclid mở rộng: điều kiện có nghiệm là "$g$ chia hết vế phải", y như với $a x + b y = c$ ([ƯCLN / BCNN](../gcd-lcm/)). Nghịch đảo theo modulo hợp số là trường hợp riêng $a x \equiv 1 \pmod m$.
+- **Cấu trúc.** Với $m, n$ nguyên tố cùng nhau, ánh xạ $x \mapsto (x \bmod m, x \bmod n)$ là một song ánh từ $\mathbb{Z}_{mn}$ sang $\mathbb{Z}_m \times \mathbb{Z}_n$ bảo toàn $+$ và $\times$ (đẳng cấu vành). Vì vậy các hàm nhân tính như $\varphi$ của Euler nhân được qua các phần nguyên tố cùng nhau ([Số học cơ bản](../number-theory-basics/)), và việc đếm theo modulo hợp số có thể làm theo từng lũy thừa nguyên tố rồi ghép lại bằng CRT (ví dụ $\binom{n}{k} \bmod m$ qua [Định lý Lucas](../lucas-theorem/) và lũy thừa nguyên tố).
+- **Số lớn và FFT.** Tích chập chính xác bằng ba số nguyên tố NTT dựng lại mỗi hệ số bằng Garner ([FFT / NTT](../fft-ntt/)). [Baby-Step Giant-Step](../bsgs-discrete-log/) và Pohlig–Hellman giải logarit rời rạc theo từng lũy thừa nguyên tố rồi ghép bằng CRT.
+- **Lịch sử.** *Tôn Tử toán kinh* (Sunzi Suanjing, khoảng thế kỷ 3–5) hỏi số chia 3, 5, 7 dư 2, 3, 2: đáp án 23. *Số thư cửu chương* của Tần Cửu Thiều (Qin Jiushao, 1247) cho phương pháp tổng quát (*đại diễn cầu nhất*), kể cả modulo không nguyên tố cùng nhau. Ở Việt Nam bài toán được biết với tên *Hàn Tín điểm binh*. Gauss đưa ra dạng hiện đại trong *Disquisitiones Arithmeticae* (1801), §32–36. Thuật toán Garner là của H. Garner (1959).
+
+## Tự kiểm tra
+
+1. Giải $x \equiv 3 \pmod 4$, $x \equiv 5 \pmod 6$ bằng phép gộp. Sau đó xét $x \equiv 3 \pmod 4$, $x \equiv 4 \pmod 6$.
+
+<Hint title="Đáp án">
+$g = 2$, $\mathit{diff} = 2$, rút gọn $2 t \equiv 1 \pmod 3$, $t = 2$, $x = 3 + 8 = 11 \pmod{12}$ (kiểm tra: $11 = 8 + 3 = 6 + 5$). Hệ thứ hai: $\mathit{diff} = 1$ lẻ: vô nghiệm.
+</Hint>
+
+2. Tìm lỗi và một đầu vào nhỏ làm lộ nó.
+
+```cpp
+long long g = ext_gcd(m1, m2, p, q);
+if ((a2 - a1) % g != 0) return {false, 0, 0};
+long long t = (a2 - a1) / g * p % m2;   // rút gọn theo modulo m2
+t = norm_mod(t, m2);
+return {true, a1 + m1 * t, m1 / g * m2};
+```
+
+<Hint title="Đáp án">
+$t$ phải rút gọn theo modulo $m_2 / g$, không phải $m_2$: nếu không $a_1 + m_1 t$ có thể tới $m_1 m_2 > L$, vẫn là nghiệm nhưng không phải nghiệm chuẩn. Test: $x \equiv 0 \pmod 6$, $x \equiv 6 \pmod{10}$: $g = 2$, $p = 2$, $t = 3 \cdot 2 \bmod 10 = 6$ và code trả về $36$, nằm ngoài $[0, 30)$. Đúng: $t = 6 \bmod 5 = 1$, $x = 6$. Với modulo nguyên tố cùng nhau ($g = 1$) lỗi này vô hình.
+</Hint>
+
+3. Bất biến của phép gộp dần nói $(a, M)$ mô tả đúng các nghiệm tới lúc đó. Nó còn đúng không nếu bạn bỏ bước chuẩn hóa `a2` và đầu vào có $a_2 \ge m_2$?
+
+<Hint title="Đáp án">
+Về tính đúng thì còn: phép kiểm tra và $t$ chỉ dùng $a_2 - a_1$ theo modulo $m_2$ và $g$, và $a_2$ với $a_2 \bmod m_2$ cho cùng một lớp. Nhưng $\mathit{diff}$ có thể rất lớn, nên cận tích ở [Chạy được tới đâu](#chạy-được-tới-đâu) không còn đúng; chuẩn hóa giữ các số nhỏ.
+</Hint>
+
+4. Không tính $x$: hệ $x \equiv 7 \pmod{12}$, $x \equiv 3 \pmod{20}$, $x \equiv 11 \pmod{18}$ có nghiệm không?
+
+<Hint title="Đáp án">
+Từng cặp: $\gcd(12, 20) = 4$, $7 - 3 = 4$ ✓; $\gcd(12, 18) = 6$, $11 - 7 = 4$ ✗. Vô nghiệm ([tính tương thích theo từng cặp](#tính-tương-thích-xét-theo-từng-cặp), Đi sâu hơn).
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, nói "gộp CRT" hoặc nêu công cụ phù hợp hơn.
+
+   - (a) Xe buýt A đến mỗi 12 phút từ phút 5, xe buýt B mỗi 18 phút từ phút 11. Lần đầu chúng đến cùng lúc là khi nào?
+   - (b) Tính $3^{10^{18}} \bmod (10^9 + 7)$.
+   - (c) Một số chia cho mỗi số $2, 3, 4, 5, 6$ đều dư 1 và chia hết cho 7. Tìm số nhỏ nhất.
+   - (d) Tìm mọi $x$ trong $[0, 100)$ với $14 x \equiv 6 \pmod{100}$.
+   - (e) Tìm $x \ge 0$ nhỏ nhất với $2^x \equiv 3 \pmod{11}$.
+
+<Hint title="Đáp án">
+(a) gộp CRT: $x \equiv 5 \pmod{12}$, $x \equiv 11 \pmod{18}$: $x \equiv 29 \pmod{36}$, nên phút 29. (b) bẫy: lũy thừa nhị phân với rút gọn số mũ theo Fermat ([Số học modulo](../modular-arithmetic/)). (c) gộp CRT với modulo không nguyên tố cùng nhau: $x \equiv 1 \pmod{60}$ và $x \equiv 0 \pmod 7$ cho $301$. (d) biến thể [đồng dư tuyến tính](#một-phương-trình-đồng-dư-tuyến-tính): $g = 2$, $7 x \equiv 3 \pmod{50}$, $x \equiv 29 \pmod{50}$, nên $x = 29, 79$. (e) bẫy: ẩn nằm ở số mũ, [Baby-Step Giant-Step](../bsgs-discrete-log/) (đáp án 8).
+</Hint>
+
+6. (Đi sâu hơn) Các modulo $998244353$, $1004535809$, $469762049$ (ba số nguyên tố NTT) và số dư của một số nhỏ hơn $10^{26}$. Vì sao `crt_system` không dựng lại được số đó, và bạn dùng gì?
+
+<Hint title="Đáp án">
+BCNN là tích, khoảng $4{,}7 \cdot 10^{26} > 2^{63}$: giả định của template không còn đúng. Dùng [Garner](#thuật-toán-garner-cơ-số-hỗn-hợp) và tính các chữ số cơ số hỗn hợp theo modulo cần tìm (hoặc trong `__int128` nếu kết quả vừa).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có kèm độ khó (rating).
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Kattis', name: 'General Chinese Remainder', url: 'https://open.kattis.com/problems/generalchineseremainder', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'Kattis', name: 'Chinese Remainder', url: 'https://open.kattis.com/problems/chineseremainder', note: 'trường hợp nguyên tố cùng nhau với modulo tới 1e9: cùng phép gộp; tích chính là BCNN' },
+		{ judge: 'LightOJ', name: '1319 - Monkey Tradition', url: 'https://lightoj.com/problem/monkey-tradition', note: 'tối đa 12 modulo nguyên tố đôi một nguyên tố cùng nhau: crt_system hoặc công thức tổng' },
+		{ judge: 'LQDOJ', name: 'HANTIN - Hàn Tín điểm binh', url: 'https://lqdoj.edu.vn/problem/hantin', note: 'n ≤ 8 phương trình x ≡ a_i (mod m_i), m_i ≤ 100 đôi một nguyên tố cùng nhau, |a_i| ≤ 10^9 (có thể âm): x không âm nhỏ nhất bằng CRT với modulo nguyên tố cùng nhau (không phải bài VNOJ: data/vnoj-index.json không có bài CRT nào)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Codeforces', name: '687B - Remainders Game', url: 'https://codeforces.com/problemset/problem/687/B', rating: 1800, note: 'số dư theo các c_i xác định x mod k khi và chỉ khi k chia hết lcm(c_i): tính duy nhất theo modulo BCNN (Vì sao đúng)' },
+		{ judge: 'UVa', name: '11754 - Code Feat', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=2854', note: 'mỗi phương trình cho phép nhiều số dư: duyệt tổ hợp rồi gộp, hoặc đi dọc modulo lớn nhất; S nghiệm nhỏ nhất' },
+		{ judge: 'Codeforces', name: '1500B - Two chandeliers', url: 'https://codeforces.com/problemset/problem/1500/B', rating: 2200, note: 'với mỗi màu, các ngày hai đèn cùng màu đó tạo một lớp theo modulo BCNN: gộp, rồi đếm trong đoạn và tìm kiếm nhị phân' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '710D - Two Arithmetic Progressions', url: 'https://codeforces.com/problemset/problem/710/D', rating: 2500, note: 'các số hạng chung của a1·k + b1 và a2·l + b2 trong [L, R]: gộp, điều kiện bắt đầu max(b1, b2), rồi đếm trong đoạn' },
+		{ judge: 'Codeforces', name: '982E - Billiard', url: 'https://codeforces.com/problemset/problem/982/E', rating: 2600, note: 'trải phẳng bàn: bi vào góc khi hai phương trình đồng dư tuyến tính đúng; biến thể đồng dư tuyến tính và tính chẵn lẻ' },
+		{ judge: 'Codeforces', name: '338D - GCD Table', url: 'https://codeforces.com/problemset/problem/338/D', rating: 2900, note: 'hàng là BCNN; cột j thỏa j ≡ −(l − 1) (mod a_l): một hệ mà BCNN có thể tràn số, nên phải kiểm tra' },
+	]}
+/>
+
+Với *Remainders Game*:
+
+<Hint n={1}>
+Hai số $x, y$ có cùng số dư theo mọi $c_i$ thì sai khác nhau một bội của $L = \operatorname{lcm}(c_i)$.
+</Hint>
+
+<Hint n={2}>
+Nên các số dư xác định $x \bmod k$ khi và chỉ khi mọi bội của $L$ là bội của $k$, tức $k \mid L$. $L$ bị tràn số, nên hãy giữ $h = \operatorname{lcm}(h, \gcd(c_i, k))$: nó luôn là ước của $k$, và đáp án là "Yes" khi và chỉ khi cuối cùng $h = k$.
+</Hint>
+
+Với *Two chandeliers*:
+
+<Hint n={1}>
+Với một màu có trong cả hai dãy ở vị trí $i$ và $j$, các ngày $d$ cùng màu đó thỏa $d \equiv i \pmod n$ và $d \equiv j \pmod m$: mỗi màu một lần gộp.
+</Hint>
+
+<Hint n={2}>
+Tìm kiếm nhị phân ngày đáp án $D$: số ngày *khác màu* tới $D$ bằng $D$ trừ số ngày cùng màu, tức tổng các [lần đếm trong đoạn](#nghiệm-nhỏ-nhất-không-nhỏ-hơn-l-và-đếm-trong-một-đoạn) trên các lớp sau khi gộp.
+</Hint>
+
+Với *Two Arithmetic Progressions*:
+
+<Hint n={1}>
+$x = a_1 k + b_1 = a_2 l + b_2$ với $k, l \ge 0$ là $x \equiv b_1 \pmod{a_1}$, $x \equiv b_2 \pmod{a_2}$, $x \ge \max(b_1, b_2)$.
+</Hint>
+
+<Hint n={2}>
+Gộp, rồi đếm lớp trong $[\max(L, b_1, b_2), R]$ bằng phép chia lấy sàn đúng cả với số âm (các $b_i$ có thể âm).
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Định lý thặng dư Trung Hoa: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Hai phương trình gặp nhau khi và chỉ khi $g = \gcd(m_1, m_2)$ chia hết $a_2 - a_1$; khi đó tập nghiệm là một lớp theo modulo $\operatorname{lcm} = (m_1/g)\,m_2$.
+- $t = \frac{a_2 - a_1}{g} \cdot p \bmod \frac{m_2}{g}$ với $m_1 p + m_2 q = g$; $x = a_1 + m_1 t$ đã nằm trong $[0, \operatorname{lcm})$.
+- Gộp dần cả hệ từ $x \equiv 0 \pmod 1$ và dừng ở lần thất bại đầu tiên.
+
+**Dấu hiệu nhận biết:** "$x \equiv a_i \pmod{m_i}$", "chia $n$ dư $a$", các chu kỳ hoặc lịch trình trùng nhau, "no solution", modulo không nguyên tố cùng nhau, $a x \equiv b \pmod m$.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+g = ext_gcd(m1, m2, p, q); diff = a2 - a1;
+if (diff % g) return NONE;
+t = norm((__int128)(diff / g) * norm(p, m2 / g) % (m2 / g), m2 / g);
+return {a1 + m1 * t, m1 / g * m2};
+```
+
+**Trước khi nộp:**
+
+- kiểm tra ƯCLN trước mọi nghịch đảo ([lỗi 1](#lỗi-thường-gặp)); BCNN, không phải tích ([lỗi 2](#lỗi-thường-gặp));
+- chuẩn hóa $t$ và các số dư ([lỗi 3](#lỗi-thường-gặp)); một tích `__int128`, BCNN phải vừa ([lỗi 4](#lỗi-thường-gặp));
+- dừng ở lần thất bại đầu tiên ([lỗi 5](#lỗi-thường-gặp)); chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** modulo tới $10^9$ → mọi tích dưới $10^{18}$; BCNN trên $9{,}2 \cdot 10^{18}$ → Garner; $10^5$ phương trình → $10^5$ lần gộp, tức thì.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Bài toán Tôn Tử (chia 3, 5, 7 dư 2, 3, 2); học sinh đoán bằng cách liệt kê.
+2. (10 phút) Hình tổng quan đi dọc $2 \pmod 6$ và $4 \pmod{10}$; vì sao các số dư lặp lại sau $m_2/g$ bước.
+3. (15 phút) Bổ đề gộp trên bảng, rồi bảng của ví dụ minh họa, mỗi học sinh một cột.
+4. (5 phút) Phản ví dụ $1 \pmod 4$, $2 \pmod 6$ bằng tính chẵn lẻ; chạy thử lỗi 1.
+5. (10 phút) Học sinh code Kattis General Chinese Remainder và thử ba dòng mẫu.
+
+**Bài tập về nhà:** Chinese Remainder (Kattis), Monkey Tradition, câu 1–2 của Tự kiểm tra.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Tính duy nhất theo modulo BCNN và bất biến của phép gộp dần; vì sao bắt đầu từ $(0, 1)$.
+7. (10 phút) Số bit: tích nào có thể tràn; lỗi 4 với công thức tổng ở $10^9$.
+8. (10 phút) Biến thể đồng dư tuyến tính: $6 x \equiv 4 \pmod{10}$ và hai nghiệm của nó.
+9. (15 phút) Stress test: cài lỗi 2, chạy kit, thấy trường hợp biên 1 sai.
+
+**Bài tập về nhà:** Remainders Game, Code Feat, Two chandeliers; học sinh khá thử Two Arithmetic Progressions.
+
+**Ví dụ trên bảng:** trình minh họa với `2 6; 4 10; 5 7` chiếu lên; học sinh đoán $g$ và $t$ trước mỗi bước.
+
+**Câu hỏi gợi mở:** "Vì sao mọi nghiệm của phương trình thứ nhất có dạng $a_1 + m_1 t$?" "Vì sao nghiệm duy nhất theo modulo BCNN chứ không phải theo modulo tích?" "Phép gộp dần làm gì với modulo 1?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1–5 (lỗi 1 và 2 qua được các test chỉ có modulo nguyên tố cùng nhau), và in nghiệm ngoài $[0, K)$.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CP-Algorithms: Chinese Remainder Theorem](https://cp-algorithms.com/algebra/chinese-remainder-theorem.html) (gộp với modulo không nguyên tố cùng nhau, Garner), [Linear Congruence Equation](https://cp-algorithms.com/algebra/linear_congruence_equation.html), [Garner's algorithm](https://cp-algorithms.com/algebra/garners-algorithm.html).
+- [VNOI Wiki: Định lý thặng dư Trung Hoa](https://wiki.vnoi.info/algo/math/crt) (công thức tổng, phép gộp tổng quát, lịch sử *Hàn Tín điểm binh*, danh sách bài tập).
+- [USACO Guide: Extended Euclidean Algorithm](https://usaco.guide/adv/extend-euclid?lang=cpp); Valiors, [[Tutorial] Chinese Remainder Theorem](https://codeforces.com/blog/entry/61290) (blog Codeforces).
+- K. H. Rosen, *Elementary Number Theory*, §4.3 (định lý, đồng dư tuyến tính, trường hợp không nguyên tố cùng nhau).
+- C. F. Gauss, *Disquisitiones Arithmeticae* (1801), §32–36.
+
+**Tài liệu trong repo:**
+
+- Template: [chinese-remainder.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/chinese-remainder.cpp) và file stress test `chinese-remainder.test.cpp`; chỉ một cặp Bézout: [extended-gcd-diophantine.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/extended-gcd-diophantine.cpp)
+- [Lộ trình Định lý thặng dư Trung Hoa / đồng dư tuyến tính](../../../practice/ladders/math/chinese-remainder/): [General Chinese Remainder](../../../practice/ladders/math/chinese-remainder/generalchineseremainder/)
+- Điểm so sánh: [Euclid Problem](../../../practice/ladders/math/gcd-lcm/euclidproblem/) (một nghiệm Bézout, không phải một hệ)
+- [Ghi nhớ nhanh CRT](../../../notebook/chinese-remainder-hot-sheet/), [Ghi nhớ nhanh số học modulo](../../../notebook/modular-arithmetic-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Định lý Lucas](../lucas-theorem/) (tổ hợp theo modulo lũy thừa nguyên tố, ghép bằng CRT), [Baby-Step Giant-Step](../bsgs-discrete-log/), rồi [Truy hồi tuyến tính / lũy thừa ma trận](../linear-recurrence/), công cụ toán Level 2 còn lại.

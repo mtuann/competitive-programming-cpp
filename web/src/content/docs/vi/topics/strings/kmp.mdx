@@ -1,0 +1,724 @@
+---
+title: "KMP"
+description: "Knuth-Morris-Pratt: hàm tiền tố lưu biên dài nhất của mọi tiền tố, nên khi gặp chỗ không khớp, mẫu trượt về phía trước mà không đọc lại văn bản. So khớp chính xác một mẫu trong O(n + m), cùng với biên, chu kỳ và ôtômat tiền tố."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/cpp-language
+  - topics/foundations/patterns/two-pointers
+related:
+  - topics/strings/z-function
+  - topics/strings/hashing
+  - topics/strings/aho-corasick
+  - topics/strings/suffix-automaton
+  - topics/strings/regex-finite-automata
+  - topics/strings/trie
+templates:
+  - templates/strings/kmp.cpp
+translation:
+  sourceHash: "e241c137e82e"
+  status: draft
+---
+
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import PrefixFunctionViz from '~/components/viz/kmp/PrefixFunctionViz.svelte';
+import KmpSearchViz from '~/components/viz/kmp/KmpSearchViz.svelte';
+import { kmpPagePrefixDemo, kmpPageSearchDemo } from '~/components/viz/kmp/demos';
+import { overview, counterexample, piSteps, searchSteps } from '~/components/viz/kmp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const P = piSteps();
+export const S = searchSteps();
+
+*Lộ trình cốt lõi (55 phút):* đọc từ đây xuống tới [Đi sâu hơn](#đi-sâu-hơn), rồi nhảy tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (85 phút):* cả trang.
+
+Knuth–Morris–Pratt (KMP) là lời giải chuẩn, tất định và tuyến tính cho câu hỏi "tìm một mẫu (pattern) trong một văn bản (text)", tức bài toán so khớp xâu (string matching).
+Nó còn dạy một trong những ý tưởng dùng lại nhiều nhất về xâu: một chỗ không khớp không xóa công sức đã bỏ ra,
+phần còn sống sót đúng là một **biên** (border), và các biên tạo thành một **chuỗi lùi** (fall-back chain). Mảng lưu chuỗi này,
+hàm tiền tố (prefix function), còn trả lời các câu hỏi về biên và chu kỳ rất lâu sau khi việc so khớp đã xong.
+
+## Nhìn nhanh
+
+- **Dùng khi:** cần tìm chính xác một mẫu trong một văn bản, các lần xuất hiện chồng nhau cũng được đếm, và bạn muốn bảo đảm `O(n + m)` trong trường hợp xấu nhất; hoặc đề bài hỏi về cấu trúc của một xâu: biên, phần chồng giữa tiền tố và hậu tố, chu kỳ, "phần chồng dài nhất còn dùng được sau chỗ không khớp", trạng thái "đã khớp được bao nhiêu ký tự của mẫu". Cụm từ trong đề: "đếm / liệt kê mọi lần xuất hiện của `p` trong `t`", "tìm mọi biên", "chu kỳ ngắn nhất", "mỗi tiền tố xuất hiện bao nhiêu lần", "đếm số xâu độ dài `n` không chứa `p`" (ôtômat).
+- **Không dùng khi:**
+  - tìm nhiều mẫu trong một văn bản: chạy KMP cho từng mẫu tốn `O(k·n)`; hãy dùng [Aho-Corasick](../aho-corasick/), chính là các liên kết lùi của KMP đặt trên một trie;
+  - câu hỏi là "tiền tố khớp được bao dài khi **bắt đầu** tại mỗi vị trí": đó là [hàm Z](../z-function/), đọc trực tiếp hơn (cả hai đều tuyến tính và đổi qua lại được);
+  - bạn so sánh nhiều xâu con bất kỳ, hoặc tìm kiếm nhị phân theo độ dài: dùng [băm xâu](../hashing/) (hoặc [mảng hậu tố](../suffix-array-lcp/) nếu cần cấu trúc chính xác);
+  - so khớp gần đúng (sai tối đa `k` ký tự, ký tự đại diện): KMP thuần chỉ so khớp chính xác; hãy dùng QHĐ khoảng cách sửa (edit distance) hoặc so khớp song song bit ([Thủ thuật bit](../../foundations/bit-tricks/));
+  - dữ liệu rất nhỏ hoặc chỉ so khớp một lần: `text.find(pattern)` đơn giản hơn (nhưng trường hợp xấu nhất là `O(n·m)`, xem [Chạy được tới đâu](#chạy-được-tới-đâu)).
+- **Ý tưởng chính:** `pi[i]` = độ dài biên thực sự dài nhất của `s[0, i+1)` (một tiền tố đồng thời là hậu tố, không phải cả xâu). Khi `matched` ký tự của mẫu đã khớp với văn bản và ký tự tiếp theo không khớp, những cách đặt mẫu còn có thể thành công đều giữ một **biên** của phần đã khớp nằm dưới văn bản; biên dài nhất là `pi[matched - 1]`, nên nhảy `matched = pi[matched - 1]` và so lại đúng ký tự văn bản đó. Con trỏ trên văn bản không bao giờ lùi.
+- **Độ phức tạp:** thời gian `O(m)` để xây `pi` (tối đa `2m` phép so sánh), `O(n)` để duyệt văn bản, tổng cộng `O(n + m)`; bộ nhớ thêm `O(m)` cho `pi` (6 MB cho cả hai xâu và `pi` khi $n = m = 10^6$, [số liệu](#chạy-được-tới-đâu)).
+- **Template:** [kmp.cpp](#template): `prefix_function(s)` và `find_matches(text, pattern)`, đã được stress test. **Quy ước:** `std::string` đánh chỉ số từ 0; xâu con viết dạng nửa mở, `s[l, r)` = `s[l..r-1]`; `pi[i]` là một **độ dài**; `find_matches` trả về các vị trí bắt đầu (từ 0), kể cả các lần xuất hiện chồng nhau.
+- **Bẫy chính:** đặt lại `matched` về `0` (sau khi khớp trọn, hoặc sau chỗ không khớp) thay vì lùi về một biên, và dùng `pi[j]` ở chỗ cần `pi[j - 1]` ([Lỗi thường gặp](#lỗi-thường-gặp) 1–3).
+- **Học xong bạn có thể:**
+  1. tính `pi` bằng tay và giải thích mỗi lần lùi là "biên ngắn hơn kế tiếp";
+  2. chứng minh bộ so khớp đúng và chứng minh cận `2n` phép so sánh bằng lập luận thế năng;
+  3. cài đặt và stress test bài so khớp chính xác có chồng nhau;
+  4. (Đi sâu hơn) liệt kê mọi biên và chu kỳ, đếm số lần xuất hiện của mọi tiền tố, và dựng ôtômat tiền tố để làm QHĐ trên các xâu được sinh ra.
+
+## Trước khi bắt đầu
+
+- **Xâu trong C++** ([C++ cho thi đấu](../../foundations/cpp-language/)): `std::string` đánh chỉ số từ 0, `s.size()` là số không dấu, `s[i]` là một `char`; đọc một từ bằng `cin >> s` (nhập xuất nhanh cho $10^6$ ký tự).
+- **Lập luận khấu hao (amortized)** ([Hai con trỏ](../../foundations/patterns/two-pointers/)): một con trỏ chỉ đi tới thì tổng cộng đi không quá `n` bước, dù có bước đi rất xa. Chứng minh của KMP cũng là ý đó, với một con trỏ đi tới từng bước một và lùi theo từng cú nhảy.
+- **Tiền tố và hậu tố:** tiền tố của `s` là `s[0, k)`, hậu tố là `s[n-k, n)`; "thực sự" nghĩa là ngắn hơn `s`.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. Liệt kê mọi tiền tố thực sự của `abab` đồng thời là hậu tố của nó.
+2. Một vòng lặp chạy `i = 0..n-1`; bên trong, một vòng `while` đẩy con trỏ `j` lùi lại, và `j` tăng tối đa `1` cho mỗi `i`. Vì sao tổng số lần lặp của `while` không quá `n`?
+3. `string("abc").substr(1)` trả về gì, và `s[0, 2)`, `s[1, 3)` là gì với `s = "abc"`?
+
+<Hint title="Đáp án">
+1. `ab` và xâu rỗng (`a` là tiền tố nhưng không là hậu tố; bản thân `abab` không phải là thực sự).
+2. Mỗi lần lặp của `while` làm `j` giảm ít nhất `1`, `j` không bao giờ xuống dưới `0`, và tổng lượng tăng tối đa là `n`: không thể lấy ra nhiều hơn những gì đã bỏ vào ([Hai con trỏ](../../foundations/patterns/two-pointers/)).
+3. `"bc"`; `s[0, 2) = "ab"` và `s[1, 3) = "bc"` (đầu phải không được lấy).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| border | biên | xâu vừa là tiền tố thực sự vừa là hậu tố của `w`, ví dụ `ab` của `abab`; xâu rỗng luôn là biên |
+| prefix function | hàm tiền tố `pi` | `pi[i]` = độ dài biên dài nhất của `s[0, i+1)`; `pi[0] = 0` |
+| fall-back (failure link) | lùi (liên kết lùi) | cú nhảy `j = pi[j - 1]` từ biên độ dài `j` sang biên ngắn hơn kế tiếp |
+| matched length | độ dài đã khớp `matched` (hay `j`) | số ký tự đầu của mẫu khớp với phần văn bản vừa đọc |
+| overlapping occurrences | các lần xuất hiện chồng nhau | các lần xuất hiện có chung ký tự, như `aba` tại `0` và `2` trong `ababa` |
+| period | chu kỳ `p` | `s[i] = s[i + p]` với mọi `i` hợp lệ; `p` là chu kỳ khi và chỉ khi `n - p` là một biên (Đi sâu hơn) |
+| prefix automaton | ôtômat tiền tố | bảng `aut[j][c]` = độ dài đã khớp sau khi đọc `c` ở trạng thái `j` (Đi sâu hơn) |
+
+## Bài toán mở đầu: String Matching
+
+> Cho một xâu (văn bản) và một mẫu, đếm số vị trí mà mẫu xuất hiện trong xâu.
+> Giới hạn: $1 \le n, m \le 10^6$ (độ dài văn bản và mẫu), chỉ gồm chữ cái thường `a`–`z`.
+
+Đây là bài CSES [String Matching](https://cses.fi/problemset/task/1753) (giới hạn thời gian 1 giây).
+
+**Dữ liệu vào:** văn bản ở dòng đầu, mẫu ở dòng thứ hai. **Dữ liệu ra:** một số, số lần xuất hiện.
+
+| Ví dụ vào | Ví dụ ra |
+| --- | --- |
+| `saippuakauppias`<br />`pp` | `2` |
+
+Làm tay: `pp` xuất hiện tại vị trí `3` và `10` (tính từ 0): `sai`**`pp`**`uakau`**`pp`**`ias`. Các lần xuất hiện có thể chồng nhau: trong `aaaaa`, mẫu `aa` xuất hiện `4` lần.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+Văn bản là `t` độ dài `n`, mẫu là `p` độ dài `m`, cả hai là `std::string` đánh chỉ số từ 0. Xâu con viết dạng
+nửa mở, `t[l, r)` = `t[l..r-1]`, có `r - l` ký tự. Hàm tiền tố của một xâu `s`:
+
+$$
+\pi[i] = \max \{\, k \le i :
+$$
+
+$$
+s[0, k) = s[i+1-k,\ i+1) \,\}.
+$$
+
+Vậy `pi[i]` là độ dài **biên** dài nhất của tiền tố `s[0, i+1)`: một tiền tố thực sự đồng thời là hậu tố.
+Nó là một **độ dài**, không phải chỉ số. Với `s = ababaca`, `pi = [0, 0, 1, 2, 3, 0, 1]`: ví dụ `pi[4] = 3` vì
+`aba` vừa là tiền tố vừa là hậu tố của `ababa`.
+
+### Vét cạn
+
+Đặt mẫu ở mọi vị trí bắt đầu `i = 0..n-m`, so từ trái sang phải, dừng ở chỗ không khớp đầu tiên, dịch mẫu một ô.
+Mỗi vị trí tốn tới `m` phép so sánh, tổng cộng `O(n·m)`. Trường hợp xấu là xâu lặp: `t = aaaa…a`, `p = aa…ab`. Mỗi
+vị trí khớp `m - 1` ký tự rồi mới hỏng, và vị trí kế tiếp đọc lại `m - 2` ký tự trong số đó.
+
+### Điều gì còn sống sót sau chỗ không khớp
+
+Giả sử `matched = j` ký tự đã khớp, `p[0, j) = t[i-j, i)`, rồi `p[j] ≠ t[i]`. Những cách đặt mẫu ngắn hơn nào còn có thể
+thành công? Một cách đặt giữ lại `k` ký tự (`k < j`) dưới văn bản cần `p[0, k)` bằng `k` ký tự cuối của văn bản
+`t[i-k, i)`, cũng chính là `k` ký tự cuối của `p[0, j)`. Vậy `p[0, k)` phải **vừa là tiền tố vừa là hậu tố**
+của `p[0, j)`: một biên. Những cách đặt không giữ biên nào thì vô vọng, và cách nên thử đầu tiên giữ biên **dài nhất**,
+độ dài `pi[j - 1]`.
+
+<StringView frame={overview('vi')} lang="vi" />
+
+Điều cần để ý: sau khi `abab` đã khớp và `p[4] = c ≠ t[4] = a`, mẫu trượt `4 − pi[3] = 2` ô, nên tiền tố `ab` của nó nằm đúng lên `ab` của văn bản
+đã được đọc. Hai ký tự đó không bị so lại, và phép so sánh tiếp theo vẫn là ký tự văn bản **cũ** `t[4]` với `p[2]`.
+
+Nếu biên dài nhất cũng không khớp với `t[i]`, hãy thử biên ngắn hơn kế tiếp: biên dài nhất của biên đó, `pi[pi[j-1] - 1]`, và cứ thế
+([bổ đề chuỗi biên](#bổ-đề-1-chuỗi-biên) chứng minh rằng cách này đi qua mọi biên). Toàn bộ thuật toán:
+
+1. tính `pi` của mẫu (cùng ý tưởng lùi, chạy mẫu với chính nó);
+2. duyệt văn bản một lần; khi không khớp thì đi theo chuỗi `matched = pi[matched - 1]`; sau khi khớp trọn cũng tiếp tục từ `pi[m - 1]` (để bắt các lần chồng nhau).
+
+### Chạy được tới đâu
+
+Gọi `n` = độ dài văn bản, `m` = độ dài mẫu.
+
+- **Xây `pi`:** tối đa `2m` phép so sánh ký tự ([chứng minh](#lập-luận-thế-năng-tối-đa-2n-phép-so-sánh)), `O(m)`.
+- **Duyệt:** tối đa `2n` phép so sánh, `O(n)`. Tổng `O(n + m)`, không có hằng số ẩn nào ngoài `2`.
+- **Bộ nhớ:** văn bản và mẫu (một byte mỗi ký tự) cộng `pi`, một `int` 4 byte cho mỗi ký tự của mẫu: $10^6 + 10^6 + 4 \cdot 10^6 = 6 \cdot 10^6$ byte, khoảng 6 MB trên giới hạn 256 MB, khi $n = m = 10^6$. [Biến thể ghép xâu](#mẹo-ghép-xâu) lưu một xâu $2 \cdot 10^6 + 1$ ký tự và `pi` của nó: khoảng 10 MB. Không có đệ quy.
+
+Trường hợp xấu nhất của cách ngây thơ, `t = a^n`, `p = a^(m-1) b` với `m = n/2`: $(n - m + 1) \cdot m \approx n^2/4$ phép so sánh. Với khoảng $10^8$ phép tính đơn giản mỗi giây:
+
+| `n`, `m = n/2` | Ngây thơ | 1 giây? | KMP `≤ 2n + 2m` | 1 giây? |
+| --- | --- | --- | --- | --- |
+| 10³ | 250 500 | được | 3 000 | được |
+| 10⁴ | 25 005 000 | được | 30 000 | được |
+| 10⁵ | 2.5·10⁹ | không | 3·10⁵ | được |
+| 10⁶ | 2.5·10¹¹ | không | 3·10⁶ | được |
+
+`std::string::find` và `strstr` trên hầu hết các thư viện là cách ngây thơ trong trường hợp xấu nhất: ổn với văn bản ngẫu nhiên, quá chậm với dữ liệu này.
+
+## Ví dụ minh họa từng bước
+
+Hai phần: hàm tiền tố của `s = ababaca` (chuỗi lùi có hai cú nhảy), rồi tìm `abab` trong
+`abababcababab` (các lần xuất hiện chồng nhau và một chỗ không khớp).
+
+### Phần 1: Hàm tiền tố của `ababaca`
+
+Sau `i = 4` ta đã biết biên `aba` của `ababa`: `pi[4] = 3`.
+
+<StringsFrame demo={kmpPagePrefixDemo} step={P.set4} lang="vi" />
+
+Điều cần để ý: `pi[4] = pi[3] + 1`: biên `ab` của `abab` dài thêm một vì `s[4] = s[2]`. Mỗi bước, một biên dài thêm tối đa một, nên `pi[i] ≤ pi[i-1] + 1`.
+
+Giờ `i = 5`, `s[5] = c`. Bắt đầu từ `j = pi[4] = 3` và so `s[5]` với `s[3]`:
+
+<StringsFrame demo={kmpPagePrefixDemo} step={P.fall3} lang="vi" />
+
+Điều cần để ý: `c ≠ b`, nên biên `aba` không thể dài thêm. Ứng viên tiếp theo là biên dài nhất **của `aba`**, `j = pi[2] = 1`, đọc từ bảng chứ không phải tìm lại.
+
+<StringsFrame demo={kmpPagePrefixDemo} step={P.fall1} lang="vi" />
+
+Điều cần để ý: `c ≠ b` lần nữa; lùi về `j = pi[0] = 0`. Chuỗi đã đi qua các biên `3 → 1 → 0`, đúng là các biên của `ababa`, dài nhất trước.
+
+<StringsFrame demo={kmpPagePrefixDemo} step={P.zero5} lang="vi" />
+
+Điều cần để ý: với `j = 0`, phép thử cuối là `s[5]` với `s[0]`; nó hỏng, nên `pi[5] = 0`. Sau đó `s[6] = a = s[0]` cho `pi[6] = 1`, và quá trình xây kết thúc với `pi = [0, 0, 1, 2, 3, 0, 1]` sau 8 phép so sánh, trong giới hạn `2n = 14`.
+
+### Phần 2: Tìm `abab` trong `abababcababab`
+
+Hàm tiền tố của mẫu là `pi = [0, 0, 1, 2]`. Bốn ký tự đầu khớp:
+
+<StringsFrame demo={kmpPageSearchDemo} step={S.found0} lang="vi" />
+
+Điều cần để ý: khớp trọn tại `0`. Mẫu không bắt đầu lại từ `0`: nó giữ biên dài nhất `ab` (`matched = pi[3] = 2`), nên lần xuất hiện chồng nhau tại `2` được tìm thấy hai ký tự sau đó.
+
+Tại `t[6] = c`, phần đã khớp là `ab` (sau lần xuất hiện thứ hai):
+
+<StringsFrame demo={kmpPageSearchDemo} step={S.fallC} lang="vi" />
+
+Điều cần để ý: `c ≠ p[2] = a`; biên của `ab` là rỗng, `matched = pi[1] = 0`, mẫu trượt `2` ô, rồi `c ≠ p[0]` nữa, nên `i` đi tiếp. Con trỏ văn bản không hề lùi.
+
+<StringsFrame demo={kmpPageSearchDemo} step={S.done} lang="vi" />
+
+Điều cần để ý: bốn lần xuất hiện, tại `0, 2, 7, 9`, với 14 phép so sánh cho 13 ký tự văn bản, trong giới hạn `2n = 26`.
+
+## Bài tập có hướng dẫn
+
+Cả hai trình minh họa chạy đúng các dòng của template (`prefix_function`, rồi `find_matches` của `kmp.cpp`) và mở sẵn trên các ví dụ minh họa.
+
+1. Ở trình minh họa thứ nhất, đi tới `i = 5`. Trước mỗi bước, hãy nói biên nào được thử tiếp và hai ký tự nào được so.
+2. Gõ `aabaaab` rồi bấm Run. Dự đoán toàn bộ `pi` trước khi chạy từng bước, rồi kiểm tra. Chuỗi nhảy nhiều hơn một lần ở đâu?
+3. Ở trình minh họa thứ hai, gõ văn bản `ababa` và mẫu `aba`. Dự đoán giá trị `matched` ngay sau khi lần xuất hiện đầu tiên được báo.
+4. Gõ văn bản `aaab` và mẫu `aab`. Tại `i = 2`, phép so sánh hỏng với `matched = 2`. Thuật toán làm gì, và vì sao "bắt đầu lại từ `0`" bỏ sót đáp án?
+
+<PrefixFunctionViz client:visible lang="vi" />
+
+<KmpSearchViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 2">
+`pi = [0, 1, 0, 1, 2, 2, 3]`. Tại `i = 5` (`s[5] = a`), biên `aa` của `aabaa` hỏng (`s[2] = b`), chuỗi lùi về `pi[1] = 1`, và `s[1] = a` khớp: `pi[5] = 2`.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+`matched = pi[2] = 1`: biên `a` của `aba` vẫn nằm dưới văn bản. Hai ký tự tiếp theo `ba` hoàn thành lần xuất hiện thứ hai tại `2`.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Nó lùi về `matched = pi[1] = 1`: ký tự `a` cuối của văn bản là biên `a` của `aa`. Rồi `t[2] = a = p[1]`, và `t[3] = b = p[2]`: một lần xuất hiện tại `1`. Bắt đầu lại từ `0` thì so `t[2]` với `p[0]`, được `matched = 1`, rồi hỏng ở `t[3] = b ≠ p[1]` và không bao giờ đặt mẫu tại `1` ([phản ví dụ](#phản-ví-dụ-bắt-đầu-lại-từ-0-sau-chỗ-không-khớp)).
+</Hint>
+
+## Vì sao đúng
+
+### Bổ đề 1: Chuỗi biên
+
+> Gọi `u` là biên dài nhất của `w`. Khi đó các biên của `w` ngắn hơn `u` chính là các biên của `u`.
+
+Chứng minh. Nếu `v` là biên của `u`, nó là tiền tố của `u`, nên là tiền tố của `w`, và là hậu tố của `u`, nên là hậu tố của `w` (vì `u` là hậu tố của `w`): vậy `v` là biên của `w`.
+Ngược lại, gọi `v` là một biên của `w` với `|v| < |u|`. Cả `v` và `u` đều là tiền tố của `w`, nên `v` là tiền tố của `u`; cả hai đều là hậu tố của `w`, nên `v` là hậu tố của `u`. Vậy `v` là biên của `u`. ∎
+
+Áp dụng lặp lại: các biên của `s[0, i)`, từ dài nhất trở xuống, là `pi[i-1]`, `pi[pi[i-1] - 1]`, …, kết thúc ở `0`. Mọi biên đều xuất hiện, không biên nào bị bỏ qua.
+
+### Bổ đề 2: `pi[i]` được dựng từ một biên của `s[0, i)` như thế nào
+
+> `s[0, k)` với `k ≥ 1` là biên của `s[0, i+1)` khi và chỉ khi `s[0, k-1)` là biên của `s[0, i)` và `s[k-1] = s[i]`.
+
+Chứng minh. Bỏ ký tự cuối khỏi cả tiền tố `s[0, k)` và hậu tố `s[i+1-k, i+1)`: hai xâu bằng nhau khi và chỉ khi `k - 1` ký tự đầu của chúng bằng nhau (một biên độ dài `k - 1` của `s[0, i)`) và ký tự cuối của chúng bằng nhau (`s[k-1] = s[i]`). ∎
+
+**Tính đúng của `prefix_function`.** Theo bổ đề 2, `pi[i] = j + 1` với `j` là độ dài biên **dài nhất** của `s[0, i)` thỏa `s[j] = s[i]`, hoặc `0` nếu không có biên nào như vậy.
+Vòng lặp bắt đầu với `j = pi[i-1]`, biên dài nhất, và khi `s[j] ≠ s[i]` thì chuyển sang biên ngắn hơn kế tiếp `pi[j-1]`; theo bổ đề 1 nó thử mọi biên, dài nhất trước, nên lần thành công đầu tiên là dài nhất. Khi `j = 0` và `s[0] ≠ s[i]`, không biên nào nối dài được và `pi[i] = 0`.
+
+### Bất biến của bộ so khớp
+
+> Sau khi đọc `t[0, i)`, `matched` là độ dài tiền tố dài nhất của `p` đồng thời là hậu tố của `t[0, i)` (và ngắn hơn `m` một khi đã báo một lần khớp trọn).
+
+Chứng minh quy nạp theo `i`. Với `i = 0` cả hai đều bằng `0`. Bước quy nạp: một tiền tố `p[0, k)` với `k ≥ 1` là hậu tố của `t[0, i+1)` khi và chỉ khi `p[0, k-1)` là hậu tố của `t[0, i)` và `p[k-1] = t[i]`.
+Mọi tiền tố của `p` là hậu tố của `t[0, i)` đều là hậu tố của tiền tố dài nhất `p[0, matched)`, nên nó là một biên của `p[0, matched)` hoặc chính `p[0, matched)`;
+vòng lặp thử `matched`, rồi các biên của nó từ dài nhất (bổ đề 1), và dừng ở `k - 1` đầu tiên có `p[k-1] = t[i]`. Đó là giá trị dài nhất. Sau khi khớp trọn, `matched = m` được thay bằng biên dài nhất của nó `pi[m-1]`, tiền tố dài nhất ngắn hơn `m` là hậu tố của phần văn bản đã đọc. ∎
+
+Vậy một lần xuất hiện kết thúc tại `i` được báo đúng khi `matched` đạt `m` ở đó: không bỏ sót lần nào, cũng không bịa ra lần nào.
+Đặc biệt, vị trí bắt đầu `i - m + 1` của mỗi lần xuất hiện được báo đúng một lần, kể cả khi các lần xuất hiện chồng nhau.
+
+### Lập luận thế năng: tối đa `2n` phép so sánh
+
+Xem `j` (trong lúc xây) là một thế năng. Mỗi lần lặp của vòng ngoài `i = 1..n-1`:
+
+- thực hiện **một phép so sánh cuối** (phép thành công rồi `++j`, hoặc phép hỏng khi `j = 0`): tổng cộng tối đa `n - 1` phép;
+- thực hiện một số **phép so sánh hỏng kèm một lần lùi**; mỗi lần lùi làm `j` giảm ít nhất `1`.
+
+`j` bắt đầu từ `0`, không bao giờ xuống dưới `0`, và tăng tối đa `1` cho mỗi `i`, nên tổng lượng giảm, và do đó số lần lùi, không quá `n - 1`.
+Tổng số phép so sánh: tối đa `(n - 1) + (n - 1) < 2n`. Bộ so khớp dùng đúng lập luận đó với thế năng `matched` và mỗi bước một ký tự văn bản: tối đa `2n` phép so sánh cho văn bản độ dài `n`, cộng `2m` của bước xây.
+Một ký tự văn bản vẫn có thể gây nhiều lần lùi (mẫu `aaaab`, văn bản `aaaac`: bốn lần tại `c`); cận là cận trên **tổng**, đó chính là nghĩa của khấu hao.
+
+### Phản ví dụ: Bắt đầu lại từ 0 sau chỗ không khớp
+
+Chứng minh cần bước lùi thử **mọi** biên. Một lối tắt hay gặp là "khi không khớp, bắt đầu lại với `matched = 0`" (con trỏ văn bản vẫn không lùi). Văn bản `aaab`, mẫu `aab`:
+
+<StringView frame={counterexample('vi')} lang="vi" />
+
+Điều cần để ý: tại `i = 2`, `matched = 2` và `a ≠ b`. Bắt đầu lại từ `0` đặt mẫu tại `2` (`a` khớp, rồi `b ≠ a`), và không tìm thấy gì. Biên `a` của `aa` cho biết cách đặt tại `1` vẫn còn sống: lùi về `pi[1] = 1`, và `aab` được tìm thấy tại `1`.
+
+## Cài đặt
+
+### Mã giả
+
+```text
+prefix_function(s):                  # chỉ số từ 0, pi[i] là một độ dài
+    pi[0] = 0
+    for i = 1 .. n-1:
+        j = pi[i-1]                   # biên dài nhất của s[0, i)
+        while j > 0 and s[i] != s[j]: j = pi[j-1]
+        if s[i] == s[j]: j = j + 1
+        pi[i] = j
+
+find_matches(t, p):
+    pi = prefix_function(p); matched = 0
+    for i = 0 .. n-1:
+        while matched > 0 and t[i] != p[matched]: matched = pi[matched-1]
+        if t[i] == p[matched]: matched = matched + 1
+        if matched == m: report i - m + 1; matched = pi[m-1]
+```
+
+### Template
+
+Đúng tệp trong `templates/`, được `kmp.test.cpp` kiểm tra với định nghĩa (mọi biên tính bằng vét cạn, mọi vị trí bắt đầu được so) trên hàng nghìn xâu nhỏ gồm 1–3 chữ cái, và với cận `2n` phép so sánh.
+
+<CodeFromFile path="templates/strings/kmp.cpp" mark="22-27,43-54" />
+
+- **Dòng 22–27, vòng xây:** `j = pi[i - 1]` là biên dài nhất của `s[0, i)`; vòng `while` đi theo [chuỗi biên](#bổ-đề-1-chuỗi-biên); `++j` là bước nối dài của bổ đề 2.
+- **Dòng 43–54, bộ so khớp:** cùng vòng lặp đó với văn bản một bên và mẫu một bên. Dòng 45 là bước lùi; dòng 52 giữ biên dài nhất sau khi khớp trọn, nên các lần xuất hiện chồng nhau được tìm thấy.
+- Dòng 34–39 xử lý mẫu rỗng (nó "xuất hiện" ở mọi vị trí `0..n`); đề thi bảo đảm `m ≥ 1`.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+Lời giải chỉ giữ số đếm (không lưu danh sách vị trí), và duyệt văn bản bằng `for` theo phạm vi.
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.cpp" mark="35-46" />
+
+- **Dòng 35–46** là bộ so khớp của template với `++count` thay cho `push_back`. Trên ví dụ, `pi` của `pp` là `[0, 1]` và số đếm là `2`.
+- Số đếm vừa trong `int` (tối đa $10^6$), nhưng dùng `long long` cũng không tốn gì.
+- Bộ nhớ: hai xâu và `pi` của mẫu, 6 MB khi $n = m = 10^6$ ([Chạy được tới đâu](#chạy-được-tới-đâu)); `pi` của văn bản không bao giờ được xây.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một dữ liệu nhỏ làm lộ lỗi. Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Đặt lại về `0` sau khi khớp trọn.**
+
+```cpp
+if (matched == m) { ++count; matched = 0; }        // SAI: mất các lần xuất hiện chồng nhau
+```
+
+Test: `aaaaa` / `aa`. Đúng là `4`, đoạn này in `2`. Sửa: `matched = pi[m - 1]`.
+
+**2. Bắt đầu lại từ `0` khi không khớp, hoặc chỉ lùi một lần (`if` thay cho `while`).**
+
+```cpp
+if (j > 0 && s[i] != s[j]) j = pi[j - 1];          // SAI: chỉ một bước của chuỗi
+```
+
+Test: `prefix_function("ababaca")`: bản dùng `if` cho `pi[5] = 1` thay vì `0` (sau một lần lùi nó giữ `j = 1` dù `s[5] = c ≠ s[1] = b`). Trong bộ so khớp, bắt đầu lại với `matched = 0` trên văn bản `aaab`, mẫu `aab` in `0` thay vì `1` ([phản ví dụ](#phản-ví-dụ-bắt-đầu-lại-từ-0-sau-chỗ-không-khớp)). Sửa: `while`, qua `pi[j - 1]`.
+
+**3. `pi[j]` thay cho `pi[j - 1]` (dùng chỉ số ở chỗ cần độ dài).**
+
+```cpp
+while (matched > 0 && c != pattern[matched]) matched = pi[matched];   // SAI
+```
+
+Test: `aaab` / `aab` (`pi = [0, 1, 0]`): tại `t[3] = b`, vòng lặp gán `matched = pi[1] = 1` mãi mãi, một vòng lặp vô hạn (và `pi[m]` đọc ra ngoài mảng khi `matched = m`). Sửa: `matched` là một độ dài, biên của `p[0, matched)` là `pi[matched - 1]`.
+
+**4. Báo vị trí kết thúc thay cho vị trí bắt đầu (hoặc sai gốc chỉ số).**
+
+```cpp
+if (matched == m) cout << i << ' ';                 // SAI: i là chỗ lần xuất hiện kết thúc
+```
+
+Test: văn bản `xab`, mẫu `ab`: in `2`, còn vị trí bắt đầu là `1` (tính từ 0) hoặc `2` (tính từ 1, như VNOJ SUBSTR yêu cầu). Sửa: vị trí bắt đầu là `i - m + 1`; chỉ cộng thêm `1` khi đề đánh chỉ số từ 1.
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ của bộ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của KMP.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| String Matching (bài mở đầu) | thử mọi vị trí bắt đầu, so từng ký tự, `O(n·m)` | 9 (liệt kê bên dưới) |
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.gen.cpp" mark="11-17" />
+
+Test nhỏ là các từ ngắn trên bảng chữ `ab` hoặc `abc` (hay lặp, nên biên và chồng nhau xuất hiện thường xuyên), mẫu thường được cắt ra từ văn bản, đôi khi dài hơn văn bản.
+Test lớn có $n = 10^6$ với bốn dạng: `a^n` với `a^(n/2)` (500 001 lần xuất hiện chồng nhau), `a^n` với `a^999 b` (trường hợp xấu nhất của cách ngây thơ), văn bản `ab` ngẫu nhiên với mẫu 20 chữ cắt từ nó, và `m = n`.
+
+<CodeFromFile path="solutions/strings/kmp/stringmatching.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh stringmatching 500` trong `solutions/strings/kmp` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/strings/kmp --max 3` từ gốc repo.
+
+**Bộ test đã bắt được gì.** Với các lỗi cố ý cài vào: `matched = 0` sau khi khớp trọn (lỗi 1) hỏng ở trường hợp biên 5 (`aaaaa` / `aa`: 2 thay vì 4); `matched = 0` khi không khớp (lỗi 2) hỏng ở trường hợp biên 7 (`aaab` / `aab`: 0 thay vì 1).
+
+**Khi một test KMP hỏng,** in `pi` của mẫu cạnh các biên tính bằng vét cạn (`kmp.test.cpp` có sẵn hàm này): nếu `pi` khác, bước xây sai; nếu `pi` đúng, in `(i, matched)` sau mỗi ký tự văn bản và tìm bước đầu tiên mà `matched` không phải tiền tố dài nhất của `p` kết thúc tại đó.
+
+**Danh sách trường hợp biên của KMP:**
+
+- `n = m = 1`, khớp và không khớp; `m > n` (đáp án `0`); `pattern = text`;
+- mọi ký tự giống nhau (`aaaaa` / `aa`): số lần chồng nhau lớn nhất;
+- một chỗ không khớp ngay sau một đoạn khớp dài (`aaab` / `aab`), và một chuỗi hai lần lùi trở lên (`ababaca`);
+- một lần xuất hiện ở ngay đầu và ở ngay cuối văn bản;
+- đáp án có thể cỡ `n`: kiểu số nguyên đúng cho số đếm và vị trí;
+- vị trí in ra tính từ 0 hay từ 1.
+
+Bộ sinh phủ tất cả các mục trừ hai mục cuối, vốn là chuyện định dạng đầu ra của các bài khác (ở bài này số đếm tối đa $10^6$).
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên giúp bạn nhận ra, chứng minh, cài đặt và kiểm thử bài so khớp KMP. Lớp này là phần tra cứu: dạng ghép xâu, mọi điều hàm tiền tố
+cho biết về cấu trúc của một xâu (biên, chu kỳ, số lần xuất hiện của tiền tố), ôtômat tiền tố cho QHĐ, các trường hợp đặc biệt, và vị trí của KMP
+giữa các thuật toán xâu. [Tự kiểm tra](#tự-kiểm-tra) và [Lộ trình luyện tập](#lộ-trình-luyện-tập) bao quát cả hai lớp.
+
+## Các biến thể
+
+### Mẹo ghép xâu
+
+Tính `pi` của một xâu duy nhất `s = p + '#' + t`, trong đó `#` không xuất hiện trong cả hai xâu. Mỗi vị trí `i` trong phần văn bản có `pi[i] = m` là điểm kết thúc của một lần xuất hiện, bắt đầu tại `i - 2m` trong `s`, tức là tại `i - 2m` trong `t`.
+
+**Vì sao.** Không biên nào của một tiền tố của `s` chạm vào `t` có thể dài hơn `m`: một biên dài `m + 1` trở lên sẽ chứa `#` ở vị trí `m` của nó, và cũng ở một vị trí sau đó nằm trong `t`, nơi không có `#`. Vậy trong phần văn bản `pi[i] ≤ m`, và `pi[i] = m` nghĩa là "`s[0, m) = p` kết thúc tại `i`". Đây đúng là bất biến của bộ so khớp, và bộ so khớp chính là phép tính này mà không lưu `pi` của phần văn bản.
+
+**Ví dụ.** `p = aba`, `t = ababa`: `s = aba#ababa`, `pi = [0, 0, 1, 0, 1, 2, 3, 2, 3]`; `pi = 3` tại `i = 6` và `i = 8`, bắt đầu tại `6 − 6 = 0` và `8 − 6 = 2`.
+
+**Chi phí:** thời gian `O(n + m)` như bộ so khớp, nhưng bộ nhớ `O(n + m)` cho `s` và `pi` của nó (10 MB khi $n = m = 10^6$) thay vì `O(m)`.
+
+**Bẫy: ký tự phân cách có thể xuất hiện, hoặc không có phân cách.**
+
+```cpp
+string s = p + t;                                     // SAI: không có phân cách
+```
+
+Test: `p = aa`, `t = a`. `s = aaa`, `pi[2] = 2 = m`, nên một "lần xuất hiện" được báo, nhưng `aa` không xuất hiện trong `a`. Hãy dùng một ký tự nằm ngoài bảng chữ (`#` cho chữ cái, một giá trị như `-1` khi xâu là `vector<int>`), hoặc dùng bộ so khớp.
+
+### Mọi biên của một xâu
+
+Theo [bổ đề 1](#bổ-đề-1-chuỗi-biên), các biên của `s` (độ dài `n`), dài nhất trước, là `b₁ = pi[n-1]`, `b₂ = pi[b₁ - 1]`, … cho tới `0`:
+
+```cpp
+for (int b = pi[n - 1]; b > 0; b = pi[b - 1]) borders.push_back(b);   // thứ tự giảm dần
+```
+
+**Ví dụ (CSES [Finding Borders](https://cses.fi/problemset/task/1732)).** `abcababcab`: `pi[9] = 5` (`abcab`), rồi `pi[4] = 2` (`ab`), rồi `pi[1] = 0`. Các biên là `5` và `2`; in theo thứ tự tăng, `2 5`. Chi phí thời gian `O(n)`, bộ nhớ `O(n)`. Trang [băm xâu](../hashing/) giải cùng bài này bằng mã băm và có bộ stress test của nó.
+
+**Bẫy:** chuỗi cho các biên theo thứ tự **dài nhất trước**; hãy đảo ngược khi đề yêu cầu in tăng dần.
+
+### Chu kỳ
+
+`p` (với `1 ≤ p ≤ n`) là một **chu kỳ** của `s` khi `s[i] = s[i + p]` với mọi `0 ≤ i < n - p`. Điều này đúng khi và chỉ khi `s[0, n-p) = s[p, n)`, tức là khi `n - p` là độ dài một biên (hoặc `p = n`).
+
+- Các chu kỳ là `n - b` với mọi biên `b`, cộng thêm `n`. Chu kỳ **nhỏ nhất** là `n - pi[n-1]`.
+- `s` là sự lặp lại trọn vẹn của một khối (`s = w^k`, `k ≥ 2`) khi và chỉ khi chu kỳ nhỏ nhất `q` chia hết `n` và `q < n`. (Nếu một chu kỳ nào đó chia hết `n` thì chu kỳ nhỏ nhất cũng vậy: theo định lý Fine–Wilf, hai chu kỳ `p, q` với `p + q ≤ n + gcd(p, q)` cho ra chu kỳ `gcd(p, q)`.)
+
+**Ví dụ.** `abcabca` (CSES [Finding Periods](https://cses.fi/problemset/task/1733)): các biên `4, 1`, các chu kỳ `3, 6, 7`. `abcabcab`: `pi[7] = 5`, chu kỳ nhỏ nhất `3`, nhưng `8` không chia hết cho `3`, nên nó không phải sự lặp lại trọn vẹn; `abcabc` là `abc` lặp hai lần.
+Trang [hàm Z](../z-function/) giải Finding Periods bằng `i + z[i] = n` và có bộ test của nó.
+
+**Bẫy: khối cuối dở dang hay lặp trọn.** "Chu kỳ" trong đa số đề cho phép khối cuối dở dang (`abcabca` có chu kỳ `3`); "xâu là lũy thừa của một xâu ngắn hơn" cần thêm `n % p == 0`. Hãy đọc kỹ đề muốn nghĩa nào.
+
+### Đếm số lần xuất hiện của mọi tiền tố
+
+Với mọi `k = 1..n`, đếm số lần tiền tố `s[0, k)` xuất hiện trong `s` (CF 432D, CP-Algorithms).
+
+```cpp
+vector<int> cnt(n + 1, 0);
+for (int i = 0; i < n; ++i) cnt[pi[i]]++;              // biên dài nhất kết thúc tại i
+for (int k = n - 1; k > 0; --k) cnt[pi[k - 1]] += cnt[k];   // ... và mọi biên ngắn hơn trong chuỗi của nó
+for (int k = 1; k <= n; ++k) cnt[k]++;                 // chính tiền tố đó
+```
+
+**Vì sao.** Một lần xuất hiện của `s[0, k)` kết thúc tại vị trí `i` (khác chính tiền tố) là một biên của `s[0, i+1)`, nên nó nằm trong chuỗi bắt đầu từ `pi[i]`. Vòng đầu đếm đỉnh của mỗi chuỗi, vòng thứ hai đẩy mỗi số đếm xuống biên kế tiếp `pi[k-1]` (từ dài tới ngắn, nên mỗi số đếm đã chốt trước khi được đẩy), và vòng cuối cộng lần xuất hiện của chính tiền tố tại `0`.
+
+**Ví dụ.** `ababa`: `cnt[1..5] = 3, 2, 2, 1, 1` (`a` ba lần, `ab` hai lần, `aba` hai lần, …). Thời gian `O(n)`, bộ nhớ `O(n)`. Để đếm số lần các tiền tố của `p` xuất hiện trong một văn bản `t` khác, làm tương tự với `pi` của `p + '#' + t`, chỉ đếm các vị trí trong phần văn bản.
+
+**Bẫy:** bước đẩy xuống phải đi từ `k = n - 1` về `1`; đi theo thứ tự tăng thì một số đếm bị đẩy đi trước khi nhận đủ phần của nó.
+
+### Ôtômat tiền tố
+
+Tính trước, với mọi trạng thái `j = 0..m` (độ dài đã khớp) và mọi chữ cái `c`, trạng thái tiếp theo:
+
+```cpp
+// aut[j][c]: độ dài đã khớp sau khi đọc c ở trạng thái j (bảng chữ a..z)
+for (int j = 0; j <= m; ++j)
+    for (int c = 0; c < 26; ++c)
+        if (j < m && p[j] == 'a' + c) aut[j][c] = j + 1;
+        else aut[j][c] = (j == 0) ? 0 : aut[pi[j - 1]][c];
+```
+
+Nhánh `else` dùng lại hàng của biên `pi[j-1]`, đã được tính vì `pi[j-1] < j`: một bước thay cho cả một chuỗi lùi. Thời gian và bộ nhớ `O(m·σ)` với bảng chữ kích thước `σ` (26·(m + 1) số `int`), sau đó `O(1)` cho mỗi ký tự văn bản, không cần khấu hao.
+
+**Ví dụ.** `p = aab` trên `{a, b}`: các hàng `j = 0..3` là `(a→1, b→0)`, `(a→2, b→0)`, `(a→2, b→3)`, `(a→1, b→0)`. Trạng thái `3` là khớp trọn; đọc `a` ở đó thì tiếp tục từ trạng thái biên `1`.
+
+**Dùng để làm gì.** QHĐ trên các xâu được **sinh ra** thay vì được cho sẵn: "đếm số xâu độ dài `L` trên `σ` chữ cái không chứa `p`" là QHĐ theo (độ dài, trạng thái ôtômat), `O(L·m·σ)`; các văn bản định nghĩa đệ quy (ví dụ xâu Gray của CP-Algorithms), hoặc `k` bản sao ghép lại, được xử lý bằng cách ghép các lượt chạy ôtômat. CF 808G *Anthem of Berland* là QHĐ trên văn bản với ôtômat làm trạng thái.
+
+**Bẫy:** trạng thái `j = m` cần một hàng riêng (tiếp tục từ `pi[m-1]`), nếu không ôtômat dừng sau lần khớp đầu tiên.
+
+### Số xâu con phân biệt trong `O(n²)`
+
+Thêm từng ký tự một. Khi thêm `c` vào `w`, các xâu con mới là những hậu tố của `wc` chưa xuất hiện trong `w`: mọi hậu tố trừ những hậu tố có độ dài không quá `max(pi)` của xâu đảo `reverse(wc)` (một hậu tố của `wc` đã xuất hiện trước đó là một tiền tố của xâu đảo xuất hiện lại). Vậy số đếm tăng `|wc| − max(pi(reverse(wc)))`. Ví dụ: `abab` có `7` xâu con phân biệt (`a, b, ab, ba, aba, bab, abab`). Cách này là `O(n²)`; [mảng hậu tố](../suffix-array-lcp/) hoặc [ôtômat hậu tố](../suffix-automaton/) làm được trong `O(n log n)` hoặc `O(n)`.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| một mẫu, một văn bản, đếm / liệt kê lần xuất hiện | bộ so khớp (template), bộ nhớ `O(m)` |
+| như trên, code ngắn nhất, bộ nhớ không chặt | `pi` của `p + '#' + t` |
+| mọi biên / mọi chu kỳ / chu kỳ nhỏ nhất | chuỗi từ `pi[n-1]` |
+| "`s` có phải lũy thừa của một xâu ngắn hơn?" | chu kỳ nhỏ nhất `q = n - pi[n-1]`, kiểm tra `n % q == 0` |
+| mỗi tiền tố xuất hiện bao nhiêu lần | số đếm đẩy xuống theo chuỗi |
+| QHĐ trên xâu được sinh, "tránh `p`", `O(1)` xấu nhất cho mỗi ký tự | ôtômat tiền tố |
+
+Với các tình huống mà KMP là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+**Bảng chữ khác.** Thuật toán chỉ kiểm tra các ký tự có bằng nhau không, nên chạy nguyên vẹn trên `vector<int>` (số tới $10^9$, hiệu của các giá trị liên tiếp như CF 471D *MUH and Cube Walls*) và trên mọi kiểu có `==`. Chỉ ôtômat cần bảng chữ nhỏ (hoặc một map cho mỗi trạng thái).
+
+**Văn bản dạng luồng.** Bộ so khớp đọc mỗi ký tự văn bản một lần và chỉ giữ `matched` cùng `pi` của mẫu, nên không cần lưu văn bản: đọc từng ký tự (`getchar`), bộ nhớ `O(m)`.
+
+**Độ trễ xấu nhất và hàm lùi mạnh.** Một ký tự văn bản có thể gây tới khoảng `m` lần lùi (`p = a^(m-1) b`, văn bản `a^(m-1) c`). Cải tiến của Knuth bỏ qua biên `k` khi `p[k] = p[j]` (phép so sánh đó sẽ lại hỏng với cùng ký tự văn bản): `next[j] = next[pi[j-1]]` nếu `p[pi[j-1]] = p[j]`, ngược lại `pi[j-1]`. Với nó, số lần lùi cho mỗi ký tự văn bản là `O(log_φ m)` (φ là tỉ lệ vàng). Code thi đấu dùng `pi` thường; tổng thời gian vẫn tuyến tính trong cả hai cách. Ôtômat làm mọi bước thành `O(1)`.
+
+**Mẫu rỗng.** Nếu `m = 0`, bộ so khớp sẽ đọc `pattern[0]`; template trả về mọi vị trí `0..n`. Đề thi loại trừ trường hợp này.
+
+**In vị trí tính từ 1.** Vị trí được tính từ 0 (`i - m + 1`); hãy in `i - m + 2` khi đề đánh chỉ số từ 1, như VNOJ SUBSTR. Không phần nào khác của thuật toán thay đổi.
+
+## Liên hệ và lịch sử
+
+- **KMP và Z.** Z trả lời "tiền tố khớp được bao dài khi bắt đầu tại `i`?", KMP trả lời "tiền tố dài nhất kết thúc tại `i` là gì?". Cả hai đều tuyến tính và giải được so khớp, biên, chu kỳ; `pi` và `z` đổi qua lại được trong `O(n)`. Hãy chọn cái có câu hỏi khớp với đề ([hàm Z](../z-function/)).
+- **Băm** so sánh hai xâu con bất kỳ trong `O(1)` nhưng mang tính xác suất; KMP chính xác và hẹp hơn ([băm xâu](../hashing/)). Với "tìm một mẫu", KMP là lựa chọn chính xác; với "so sánh nhiều xâu con", hãy dùng băm.
+- **Liên kết lùi ở khắp nơi.** `pi` là hàm lùi của ôtômat nhận biết "văn bản kết thúc bằng `p`". [Aho-Corasick](../aho-corasick/) dựng cùng các liên kết đó trên một [trie](../trie/) chứa nhiều mẫu; [ôtômat hậu tố](../suffix-automaton/) có các liên kết hậu tố cùng tinh thần; ôtômat tiền tố là một ôtômat hữu hạn tất định theo nghĩa của trang [Biểu thức chính quy và ôtômat hữu hạn](../regex-finite-automata/).
+- **Lịch sử.** J. H. Morris tìm ra bộ so khớp tuyến tính năm 1970 (khi viết một trình soạn thảo văn bản), và Morris cùng V. Pratt công bố nó trong một báo cáo kỹ thuật; D. E. Knuth tìm ra nó một cách độc lập, xuất phát từ định lý của S. Cook về ôtômat đẩy xuống hai chiều, và bổ sung hàm lùi cải tiến cùng cận độ trễ; ba người công bố chung: Knuth, Morris, Pratt, *Fast Pattern Matching in Strings*, SIAM J. Computing 6(2), 1977. Hàm tiền tố dùng ngày nay ("hàm lùi MP") là phiên bản năm 1970.
+- **Xa hơn.** Boyer–Moore (1977) bỏ qua các ký tự văn bản và chạy dưới tuyến tính trung bình; Galil (1981) làm KMP thành thời gian thực (`O(1)` xấu nhất cho mỗi ký tự); Crochemore–Perrin (1991) so khớp trong thời gian tuyến tính với bộ nhớ thêm `O(1)`.
+
+## Tự kiểm tra
+
+1. Tính `pi` của `aabaaab`. Chuỗi nhảy ở đâu?
+
+<Hint title="Đáp án">
+`[0, 1, 0, 1, 2, 2, 3]`. Tại `i = 5`, biên `aa` của `aabaa` hỏng (`s[2] = b ≠ a`), chuỗi lùi về `pi[1] = 1` và `s[1] = a` khớp, nên `pi[5] = 2`. Tại `i = 6`, `s[2] = b` nối dài nó thành `3`.
+</Hint>
+
+2. Chu kỳ nhỏ nhất của `abcabcab` là bao nhiêu, và xâu này có phải lũy thừa của một xâu ngắn hơn không?
+
+<Hint title="Đáp án">
+`pi[7] = 5`, nên chu kỳ nhỏ nhất là `8 − 5 = 3` (`abc` lặp lại, khối cuối `ab` dở dang). `8` không chia hết cho `3`, nên nó không phải lũy thừa ([Chu kỳ](#chu-kỳ)).
+</Hint>
+
+3. Các giá trị là số nguyên tới $10^9$ thay vì chữ cái (`vector<int>`). Cận `O(n + m)` còn đúng không? Còn ôtômat?
+
+<Hint title="Đáp án">
+Bộ so khớp và chứng minh chỉ dùng phép kiểm tra bằng nhau, nên vẫn đúng: `O(n + m)` với cùng cận `2n`. Ôtômat cần một hàng cho mỗi trạng thái và mỗi chữ; với $10^9$ giá trị có thể, hãy dùng một map cho mỗi trạng thái, hoặc nén các giá trị có mặt trong mẫu (mọi giá trị khác đưa mọi trạng thái về `0`).
+</Hint>
+
+4. (Đi sâu hơn) Tìm lỗi, và đưa ra một test nhỏ.
+
+```cpp
+string s = p + t;
+vector<int> pi = prefix_function(s);
+for (int i = m; i < (int)s.size(); ++i) if (pi[i] == m) ++count;
+```
+
+<Hint title="Đáp án">
+Không có ký tự phân cách, nên một biên có thể chạy từ `p` sang `t`. Test `p = aa`, `t = a`: `s = aaa`, `pi[2] = 2`, một lần xuất hiện giả. Ngoài ra `pi[i]` ở đây có thể vượt `m` (`p = a`, `t = aa`: `pi[2] = 2`), nên `== m` bỏ sót lần xuất hiện. Hãy dùng `p + '#' + t` ([mẹo ghép xâu](#mẹo-ghép-xâu)).
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "KMP" (hoặc "hàm tiền tố"), hoặc nêu công cụ tốt hơn.
+
+   - (a) Đếm số lần một từ độ dài tới $10^6$ xuất hiện trong một văn bản độ dài tới $10^6$.
+   - (b) Đếm số lần xuất hiện của từng từ trong $10^5$ từ trong một văn bản.
+   - (c) In mọi `k` sao cho tiền tố độ dài `k` bằng hậu tố độ dài `k`.
+   - (d) Trả lời $10^5$ truy vấn "`s[a, b)` và `s[c, d)` có bằng nhau không?".
+   - (e) Với mỗi vị trí `i`, độ dài tiền tố chung dài nhất của `s` và `s[i, n)`.
+   - (f) Đếm số xâu độ dài `L ≤ 1000` trên `a..z` không chứa `p` (`m ≤ 100`).
+
+<Hint title="Đáp án">
+(a) KMP. (b) bẫy: nhiều mẫu, Aho-Corasick. (c) hàm tiền tố: chuỗi biên (băm cũng được). (d) bẫy: truy vấn so sánh xâu con, băm xâu. (e) bẫy: đó chính là định nghĩa của hàm Z. (f) ôtômat tiền tố với QHĐ theo (độ dài, trạng thái).
+</Hint>
+
+6. Sau khi khớp trọn `p = aaa`, `matched` bằng bao nhiêu, và vì sao không phải `0`?
+
+<Hint title="Đáp án">
+`pi[2] = 2`: hai ký tự văn bản cuối `aa` vẫn là một tiền tố của `p`, nên thêm một `a` nữa là hoàn thành lần xuất hiện kế tiếp (chồng lên lần trước) ([lỗi 1](#lỗi-thường-gặp)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có kèm độ khó (rating).
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'String Matching', url: 'https://cses.fi/problemset/task/1753', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'VNOJ', name: 'SUBSTR - Xâu con', url: 'https://oj.vnoi.info/problem/substr', note: '|A|, |B| ≤ 10^6: in trên một dòng mọi vị trí (tính từ 1) mà B xuất hiện trong A; các bài VNOI Wiki về KMP, Z và hash dùng nó làm bài kiểm tra. Bộ so khớp với i - m + 2' },
+		{ judge: 'Codeforces', name: '1029A - Many Equal Substrings', url: 'https://codeforces.com/problemset/problem/1029/A', rating: 1300, note: 'chu kỳ: nối thêm s[pi[n-1], n) k - 1 lần' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Finding Borders', url: 'https://cses.fi/problemset/task/1732', note: 'mọi biên: chuỗi từ pi[n-1] (được giải bằng băm ở trang Băm xâu)' },
+		{ judge: 'CSES', name: 'Finding Periods', url: 'https://cses.fi/problemset/task/1733', note: 'chu kỳ = n - biên (được giải bằng Z ở trang Hàm Z)' },
+		{ judge: 'Codeforces', name: '1137B - Camp Schedule', url: 'https://codeforces.com/problemset/problem/1137/B', rating: 1600, note: 'tham lam: sau mỗi bản sao, tiếp tục từ biên dài nhất' },
+		{ judge: 'Codeforces', name: '126B - Password', url: 'https://codeforces.com/problemset/problem/126/B', rating: 1700, note: 'chuỗi biên + "biên này có xuất hiện ở giữa không?"' },
+		{ judge: 'Codeforces', name: '471D - MUH and Cube Walls', url: 'https://codeforces.com/problemset/problem/471/D', rating: 1800, note: 'KMP trên vector<int> các hiệu (bảng chữ khác)' },
+		{ judge: 'Codeforces', name: '432D - Prefixes and Suffixes', url: 'https://codeforces.com/problemset/problem/432/D', rating: 2000, note: 'chuỗi biên + số lần xuất hiện của mọi tiền tố' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '1200E - Compress Words', url: 'https://codeforces.com/problemset/problem/1200/E', rating: 2000, note: 'mẹo ghép xâu trên một hậu tố giới hạn của đáp án' },
+		{ judge: 'Codeforces', name: '1721E - Prefix Function Queries', url: 'https://codeforces.com/problemset/problem/1721/E', rating: 2200, note: 'ôtômat tiền tố cho các bước O(1) sau một xâu cố định' },
+		{ judge: 'Codeforces', name: '808G - Anthem of Berland', url: 'https://codeforces.com/problemset/problem/808/G', rating: 2300, note: 'QHĐ trên văn bản với ôtômat tiền tố làm trạng thái' },
+	]}
+/>
+
+Với bài *Password*:
+
+<Hint n={1}>
+Đáp án là một biên của `s`. Những biên nào còn xuất hiện ở đâu đó nằm hẳn bên trong `s`?
+</Hint>
+
+<Hint n={2}>
+Một biên độ dài `b` xuất hiện ở giữa khi và chỉ khi có `pi[i]` nào đó với `0 < i < n - 1` không nhỏ hơn `b`. Lấy `M = max(pi[1..n-2])`, rồi đi theo chuỗi từ `pi[n-1]` tới biên đầu tiên `≤ M`.
+</Hint>
+
+Với bài *Prefixes and Suffixes*:
+
+<Hint n={1}>
+Các tiền tố đồng thời là hậu tố là chuỗi biên cộng thêm chính `n`.
+</Hint>
+
+<Hint n={2}>
+Số lần xuất hiện của mỗi tiền tố đó là [số đếm lần xuất hiện của tiền tố](#đếm-số-lần-xuất-hiện-của-mọi-tiền-tố).
+</Hint>
+
+Với bài *Anthem of Berland*:
+
+<Hint n={1}>
+`dp[i][j]` = số lần xuất hiện nhiều nhất tới lúc này sau khi đọc `i` ký tự của văn bản và đang ở trạng thái ôtômat `j`. Một dấu `?` thử cả 26 chữ cái.
+</Hint>
+
+<Hint n={2}>
+`n·m` có thể tới $10^7$: chỉ lưu hai hàng của `dp`, và dùng [ôtômat tiền tố](#ôtômat-tiền-tố) để mỗi bước là `O(1)`.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="KMP: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- `pi[i]` = độ dài biên thực sự dài nhất của `s[0, i+1)`; các biên của một xâu là chuỗi `pi[n-1]`, `pi[pi[n-1]-1]`, ….
+- Sau chỗ không khớp chỉ các biên còn sống: `matched = pi[matched - 1]`, con trỏ văn bản không bao giờ lùi.
+- Tối đa `2n` phép so sánh, vì mỗi lần lùi làm giảm một thế năng chỉ tăng tối đa `1` mỗi bước.
+- Cùng mảng `pi` cho biên, chu kỳ (`n - pi[n-1]`), số đếm tiền tố và ôtômat tiền tố.
+
+**Dấu hiệu nhận biết:** "đếm / liệt kê mọi lần xuất hiện của `p` trong `t`", "mọi biên", "chu kỳ ngắn nhất", "mỗi tiền tố xuất hiện bao nhiêu lần", "xâu tránh `p`".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+for (int i = 1; i < n; ++i) {
+    int j = pi[i - 1];
+    while (j > 0 && s[i] != s[j]) j = pi[j - 1];
+    if (s[i] == s[j]) ++j;
+    pi[i] = j;
+}
+// bộ so khớp: cùng vòng lặp trên t; khi matched == m: báo i - m + 1, matched = pi[m - 1]
+```
+
+**Trước khi nộp:**
+
+- `while` chứ không phải `if`, và `pi[j - 1]` chứ không phải `pi[j]` ([lỗi 2–3](#lỗi-thường-gặp));
+- sau khi khớp trọn `matched = pi[m - 1]`, không phải `0` ([lỗi 1](#lỗi-thường-gặp));
+- vị trí bắt đầu `i - m + 1`, cộng `1` nếu in từ 1 ([lỗi 4](#lỗi-thường-gặp)); ký tự phân cách không thuộc bảng chữ ([ghép xâu](#mẹo-ghép-xâu));
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** $n, m \le 10^6$ → cần `O(n + m)`; cách ngây thơ `O(n·m)` hỏng với `a…a` / `a…ab`. Bộ nhớ `O(m)` (`O(n + m)` khi ghép xâu).
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Bài toán mở đầu; hỏi chi phí của cách ngây thơ trên `a^n` / `a^(n/2-1) b` (khoảng $n^2/4$).
+2. (10 phút) Hình tổng quan trên bảng: `abababc` / `ababc`. Hỏi "sau chỗ không khớp, mẫu có thể đặt ở đâu?" cho tới khi học sinh nhận ra phần giữ lại phải là một biên.
+3. (10 phút) Học sinh tính `pi` của `ababaca` theo định nghĩa, rồi theo chuỗi; so sánh tại `i = 5`.
+4. (10 phút) Bộ so khớp trên `abababcababab` / `abab` với trình minh họa; hỏi `matched` sau mỗi lần xuất hiện.
+5. (10 phút) Lập luận thế năng: vẽ `j` như một cầu thang đi lên từng bậc và rơi theo từng cú nhảy.
+
+**Bài tập về nhà:** String Matching, Many Equal Substrings, VNOJ SUBSTR.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Bổ đề 1 (biên của biên) với hai ngoặc màu, và phản ví dụ `aaab` / `aab`.
+7. (15 phút) Biên và chu kỳ: `abcababcab`, `abcabca`; khối cuối dở dang và lặp trọn.
+8. (15 phút) Ôtômat tiền tố của `aab`, rồi QHĐ "các xâu độ dài `L` tránh `p`".
+9. (5 phút) Cài lỗi 1 vào lời giải và chạy stress test trực tiếp.
+
+**Bài tập về nhà:** Finding Borders, Password, Prefixes and Suffixes; học sinh khá làm Anthem of Berland.
+
+**Ví dụ trên bảng:** `ababaca`, với chuỗi `3 → 1 → 0` tại `i = 5` vẽ thành các cung.
+
+**Câu hỏi gợi mở:** "Vì sao ta không bao giờ cần thử một cách dịch không giữ biên nào?" "Một ký tự văn bản có thể tốn nhiều phép so sánh không? Vậy vì sao tổng vẫn tuyến tính?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1–3 (lỗi 2 hay xuất hiện dưới dạng `if` chép theo trí nhớ; lỗi 3 biểu hiện thành vòng lặp vô hạn), lỗi 4 trên các judge đánh chỉ số từ 1, và bẫy ký tự phân cách của mẹo ghép xâu.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- D. E. Knuth, J. H. Morris, V. R. Pratt, [Fast Pattern Matching in Strings](https://cs.brown.edu/courses/csci1810/fall-2023/resources/ch2_readings/kmp_strings.pdf), SIAM J. Computing 6(2), 1977: thuật toán, cận độ trễ, lịch sử.
+- [CP-Algorithms: Prefix function. Knuth–Morris–Pratt algorithm](https://cp-algorithms.com/string/prefix-function.html): cùng cách xây và chứng minh, đếm số lần xuất hiện của tiền tố, số xâu con phân biệt, nén xâu, ôtômat và QHĐ trên xâu Gray.
+- [VNOI Wiki: Thuật toán KMP](https://wiki.vnoi.info/algo/string/kmp): hàm tiền tố từ `O(n³)` tới `O(n)`, lịch sử, danh sách bài tập có VNOJ SUBSTR.
+- Bài giảng: [Cornell CS312, bài về so khớp xâu](https://www.cs.cornell.edu/courses/cs312/2002sp/lectures/lec25.htm), [V. Chvátal, ghi chú về thuật toán Knuth–Morris–Pratt (Concordia, bản lưu trữ)](https://web.archive.org/web/20250813211050/http://users.encs.concordia.ca/~chvatal/notes/kmp.html), [slide so khớp xâu COMP 526 (Liverpool, Fall 2023)](https://www.wild-inter.net/teaching/comp526/fall2023/notes-04-string-matching.pdf).
+- [CSES Problem Set](https://cses.fi/problemset/), phần thuật toán xâu.
+
+**Tài liệu trong repo:**
+
+- Template: [kmp.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/kmp.cpp) và bài kiểm tra `kmp.test.cpp`
+- [Ghi chú bài String Matching](../../../practice/ladders/strings/kmp/stringmatching/), [lộ trình luyện tập (ladder) KMP](../../../practice/ladders/strings/kmp/)
+- [Bảng tra cứu nhanh (cheatsheet) về xâu](../../../notebook/string-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [hàm Z](../z-function/) (công cụ tuyến tính chính xác còn lại), rồi [băm xâu](../hashing/) (so sánh xâu con), và [Aho-Corasick](../aho-corasick/) (nhiều mẫu).

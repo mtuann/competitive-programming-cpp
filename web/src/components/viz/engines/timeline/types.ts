@@ -60,6 +60,11 @@ export interface TlFrame {
 	bandsTitle?: string;
 	/** Header of the right-hand note column. */
 	noteTitle?: string;
+	/**
+	 * Width of the right-hand note column in drawing units (default 34 when any note or noteTitle is set,
+	 * else 10); 'auto' fits the longest note / noteTitle (at least 34).
+	 */
+	noteWidth?: number | 'auto';
 	panels?: Panel[];
 	stats?: Stat[];
 	legend?: LegendItem[];

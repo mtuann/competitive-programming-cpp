@@ -10,9 +10,15 @@ over coordinates, sorting by keys.
 
 | Component | Use |
 | --- | --- |
-| `TimelineEngine.svelte` | interactive: `demo`, `lang`, `input?`, `readonly?` |
-| `TimelineFrame.svelte` | static step, **no `client:`**: `demo`, `lang`, `step` (default `-1`), `input`, `bare` |
-| `TimelineView.svelte` | draws one `TlFrame`; the axis follows the container width (460 px default on the server) |
+| `TimelineEngine.svelte` | interactive: `demo`, `lang`, `input?`, `readonly?`, `noteWidth?` |
+| `TimelineFrame.svelte` | static step, **no `client:`**: `demo`, `lang`, `step` (index, negative from the end, or `'last'`; default `-1`), `input`, `bare`, `noteWidth?` |
+| `TimelineView.svelte` | draws one `TlFrame` (`frame`, `lang`, `noteWidth?`); the axis follows the container width (460 px default on the server) |
+
+**In MDX use `TimelineFrame`** (or the engine), not `TimelineView`. `TimelineView` is the bare drawing: it does
+render without `client:` (server-side, at the 460 px default axis; checked with an `.astro` and an `.mdx` page),
+but it has no figure border and no caption, and the axis cannot follow the column width without JS. A page
+that wants one hand-built frame writes a tiny `EngineDemo` whose `run` yields that frame (as
+`exchangeDemo` in `viz/scheduling-exchange-arguments/figures.ts` does) and shows it with `TimelineFrame`.
 | `TimelineDemo.svelte` | `name` + `lang` wrapper over `demos/index.ts` |
 
 ## Frame model (`types.ts`)
@@ -27,7 +33,8 @@ interface TlFrame {
   markers?: { at; label; mark? }[];
   events?: { at; kind: 'start' | 'end'; item?; mark? }[]; eventsTitle?: string;
   bands?: { from; to; label?; mark? }[]; bandsTitle?: string;
-  noteTitle?: string; panels?: Panel[]; stats?: Stat[]; legend?: LegendItem[];
+  noteTitle?: string; noteWidth?: number | 'auto'; // note column: default 34 (10 without notes); 'auto' fits the text
+  panels?: Panel[]; stats?: Stat[]; legend?: LegendItem[];
 }
 ```
 

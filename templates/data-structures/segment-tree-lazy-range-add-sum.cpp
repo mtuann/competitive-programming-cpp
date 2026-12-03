@@ -1,9 +1,10 @@
 // Template: lazy segment tree (range add, range sum)
 // Signal: online range additions interleaved with range-sum queries on one array.
-// Assumes: zero-based half-open intervals [l, r); updates are additive only; sums fit in long long.
-// Exposes: LazySegTreeRangeAddSum with build(a), range_add(l, r, delta), and range_sum(l, r).
-// Complexity: O(n) build, O(log n) range update, O(log n) range query.
-// Main trap: forgetting that a fully covered node may be correct while its children are still deferred behind a lazy tag.
+// Assumes: 1-based a[1..n] (a[0] unused); node 1 is the root over [1, n], node v has children 2v and 2v + 1;
+//          inclusive ranges [l, r] with 1 <= l <= r <= n; updates are additive only; sums fit in long long.
+// Exposes: LazySegTree(n), build(a) with a.size() = n + 1, range_add(l, r, x) adds x to a[l..r], range_sum(l, r).
+// Complexity: O(n) build, O(log n) range add and range sum, 8n numbers of memory (t and lazy, 4n each).
+// Main trap: a fully covered node is already correct while its children still owe lazy[v]; push before looking inside.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/lazy-segment-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/lazy-segment-tree/horriblequeries/
@@ -13,94 +14,79 @@
 
 using namespace std;
 
-struct LazySegTreeRangeAddSum {
+struct LazySegTree {
     int n;
-    vector<long long> sum;
-    vector<long long> lazy;
+    vector<long long> t;     // t[v] = true sum of the range of node v
+    vector<long long> lazy;  // lazy[v] = amount every element of the range still owes to the children of v
 
-    explicit LazySegTreeRangeAddSum(int n) : n(n), sum(4 * n, 0), lazy(4 * n, 0) {}
+    explicit LazySegTree(int n) : n(n), t(4 * n, 0), lazy(4 * n, 0) {}
 
-    void build(const vector<long long> &a) {
-        fill(sum.begin(), sum.end(), 0);
-        fill(lazy.begin(), lazy.end(), 0);
-        if (n > 0) {
-            build(1, 0, n, a);
-        }
-    }
-
-    void range_add(int l, int r, long long delta) {
-        range_add(1, 0, n, l, r, delta);
-    }
-
-    long long range_sum(int l, int r) {
-        return range_sum(1, 0, n, l, r);
-    }
+    void build(const vector<long long> &a) { build(1, 1, n, a); }
+    void range_add(int l, int r, long long x) { range_add(1, 1, n, l, r, x); }
+    long long range_sum(int l, int r) { return range_sum(1, 1, n, l, r); }
 
 private:
-    void build(int v, int lx, int rx, const vector<long long> &a) {
-        if (rx - lx == 1) {
-            sum[v] = a[lx];
+    void build(int v, int tl, int tr, const vector<long long> &a) {
+        lazy[v] = 0;
+        if (tl == tr) {
+            t[v] = a[tl];
             return;
         }
-        int mx = (lx + rx) / 2;
-        build(v * 2, lx, mx, a);
-        build(v * 2 + 1, mx, rx, a);
-        pull(v);
+        int tm = (tl + tr) / 2;
+        build(2 * v, tl, tm, a);
+        build(2 * v + 1, tm + 1, tr, a);
+        t[v] = t[2 * v] + t[2 * v + 1];
     }
 
-    void apply(int v, int seg_len, long long delta) {
-        sum[v] += delta * seg_len;
-        lazy[v] += delta;
+    void apply(int v, int tl, int tr, long long x) {
+        t[v] += x * (tr - tl + 1);
+        lazy[v] += x;
     }
 
-    void push(int v, int lx, int rx) {
-        if (lazy[v] == 0 || rx - lx == 1) {
+    void push(int v, int tl, int tr) {
+        if (lazy[v] == 0) {
             return;
         }
-        int mx = (lx + rx) / 2;
-        apply(v * 2, mx - lx, lazy[v]);
-        apply(v * 2 + 1, rx - mx, lazy[v]);
+        int tm = (tl + tr) / 2;
+        apply(2 * v, tl, tm, lazy[v]);
+        apply(2 * v + 1, tm + 1, tr, lazy[v]);
         lazy[v] = 0;
     }
 
-    void pull(int v) {
-        sum[v] = sum[v * 2] + sum[v * 2 + 1];
-    }
-
-    void range_add(int v, int lx, int rx, int l, int r, long long delta) {
-        if (r <= lx || rx <= l) {
+    void range_add(int v, int tl, int tr, int l, int r, long long x) {
+        if (r < tl || tr < l) {
             return;
         }
-        if (l <= lx && rx <= r) {
-            apply(v, rx - lx, delta);
+        if (l <= tl && tr <= r) {
+            apply(v, tl, tr, x);
             return;
         }
-        push(v, lx, rx);
-        int mx = (lx + rx) / 2;
-        range_add(v * 2, lx, mx, l, r, delta);
-        range_add(v * 2 + 1, mx, rx, l, r, delta);
-        pull(v);
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        range_add(2 * v, tl, tm, l, r, x);
+        range_add(2 * v + 1, tm + 1, tr, l, r, x);
+        t[v] = t[2 * v] + t[2 * v + 1];
     }
 
-    long long range_sum(int v, int lx, int rx, int l, int r) {
-        if (r <= lx || rx <= l) {
+    long long range_sum(int v, int tl, int tr, int l, int r) {
+        if (r < tl || tr < l) {
             return 0;
         }
-        if (l <= lx && rx <= r) {
-            return sum[v];
+        if (l <= tl && tr <= r) {
+            return t[v];
         }
-        push(v, lx, rx);
-        int mx = (lx + rx) / 2;
-        return range_sum(v * 2, lx, mx, l, r) + range_sum(v * 2 + 1, mx, rx, l, r);
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        return range_sum(2 * v, tl, tm, l, r) + range_sum(2 * v + 1, tm + 1, tr, l, r);
     }
 };
 
 int main() {
-    vector<long long> a = {1, 2, 3, 4, 5};
-    LazySegTreeRangeAddSum st(static_cast<int>(a.size()));
+    vector<long long> a = {0, 1, 2, 3, 4, 5};  // a[1..5]
+    LazySegTree st(5);
     st.build(a);
-    st.range_add(1, 4, 10);
-    cout << st.range_sum(0, 5) << '\n';
-    cout << st.range_sum(2, 5) << '\n';
+    st.range_add(2, 4, 10);
+    cout << st.range_sum(1, 5) << '\n';  // 15 + 30 = 45
+    cout << st.range_sum(3, 5) << '\n';  // 13 + 14 + 5 = 32
     return 0;
 }

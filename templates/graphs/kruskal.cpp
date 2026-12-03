@@ -1,9 +1,13 @@
 // Template: Kruskal MST
-// Signal: minimum spanning tree from an explicit weighted edge list.
-// Assumes: graph is undirected, weights are sortable, and DSU merges are enough for connectivity.
-// Exposes: one sorted-edge MST skeleton plus embedded DSU.
-// Complexity: O(m log m) for sorting plus near-linear DSU work.
-// Main trap: reaching for it on a path-distance problem that wants shortest paths, not an MST.
+// Signal: connect all vertices of an undirected weighted graph at minimum total cost, edges given as a list.
+// Assumes: vertices 1..n (the DSU has n + 1 slots, slot 0 unused), so a judge's 1-based edges are read directly;
+//          any weights (negative too), self-loops and parallel edges allowed.
+// Exposes: kruskal(n, edges) -> {total, chosen, connected}; chosen = input positions (0-based) of the tree edges in
+//          the order they were taken; equal weights are taken in input order (stable_sort).
+// Complexity: O(m log m) time for the sort plus O(m alpha(n)) DSU work, O(n + m) memory.
+// Main trap: an int total (n - 1 edges of 1e9 overflow) and no connectivity check (fewer than n - 1 edges taken).
+// Demo input: n m, then m undirected edges "a b w".
+// Demo output: the MST weight and, on the next line, the input numbers (1..m) of its edges; or IMPOSSIBLE.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/mst/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/mst/roadreparation/
@@ -17,7 +21,7 @@ using namespace std;
 
 struct DSU {
     vector<int> parent, size;
-    explicit DSU(int n) : parent(n), size(n, 1) {
+    explicit DSU(int n) : parent(n + 1), size(n + 1, 1) {  // elements 1..n
         iota(parent.begin(), parent.end(), 0);
     }
     int find(int x) {
@@ -38,22 +42,48 @@ struct DSU {
 struct Edge {
     int u, v;
     long long w;
+    int id;  // position in the input, kept through the sort
 };
 
-int main() {
-    int n = 4;
-    vector<Edge> edges = {{0, 1, 1}, {1, 2, 2}, {0, 2, 5}, {2, 3, 1}};
-    sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
-        return a.w < b.w;
-    });
+struct KruskalResult {
+    long long total;
+    vector<int> chosen;
+    bool connected;
+};
 
+KruskalResult kruskal(int n, vector<Edge> edges) {
+    stable_sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
+        return a.w < b.w;  // equal weights keep their input order
+    });
     DSU dsu(n);
     long long total = 0;
+    vector<int> chosen;
     for (const Edge &e : edges) {
+        if ((int)chosen.size() == n - 1) break;  // the tree is complete
         if (dsu.unite(e.u, e.v)) {
             total += e.w;
+            chosen.push_back(e.id);
         }
     }
+    return {total, chosen, (int)chosen.size() == n - 1};
+}
+
+int main() {
+    int n, m;
+    cin >> n >> m;
+    vector<Edge> edges(m);
+    for (int i = 0; i < m; ++i) {
+        cin >> edges[i].u >> edges[i].v >> edges[i].w;
+        edges[i].id = i;
+    }
+    KruskalResult r = kruskal(n, edges);
+    if (!r.connected) {
+        cout << "IMPOSSIBLE\n";
+        return 0;
+    }
+    long long total = r.total;
     cout << total << '\n';
+    for (size_t k = 0; k < r.chosen.size(); ++k) cout << r.chosen[k] + 1 << (k + 1 < r.chosen.size() ? " " : "");
+    cout << '\n';
     return 0;
 }

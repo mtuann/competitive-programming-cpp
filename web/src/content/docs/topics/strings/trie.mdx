@@ -1,7 +1,11 @@
 ---
 title: "Trie"
-description: "A trie is the canonical data structure for prefix-shaped search."
+description: "A trie (prefix tree) stores a set of words so that every distinct prefix is one node: insert, exact search and prefix counting in O(|word|), and a walk along a text that lists every dictionary word starting at a position."
 level: 2
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 80
 prerequisites:
   - topics/foundations/stl
 related:
@@ -10,602 +14,742 @@ related:
   - topics/strings/kmp
   - topics/strings/aho-corasick
   - topics/strings/hashing
+  - topics/strings/suffix-tree
   - topics/data-structures/binary-trie-xor
+  - topics/data-structures/persistent-data-structures
+  - topics/graphs/lca
+templates:
+  - templates/strings/trie-basic.cpp
+review:
+  status: reviewed
+  date: "2026-12-02"
+  notes: "Converted to the two-layer standard (pageType data-structure). Nothing removed (checklist in the report): node = prefix, pass_count vs end_count (car/card/car: 3 and 2), path exists vs word exists (car/card/care after deleting car), apple/apply/apt/bat with prefix ap = 3 (now the overview figure), lexicographic DFS, the xor trie as the same idea with the 5/9/6 example (now a short variant linking Binary Trie / XOR Queries), the complexity and tradeoff table (split into Do not use when, How Far It Scales and Connections), dense vs sparse children, the root counting policy, trie as a helper (Word Combinations), memory traps (rebuild per test, dense on sparse alphabets, pooled nodes not reset), bit-width conventions (moved to the binary-trie variant), trie vs Aho-Corasick, practice archetypes (Use when + ladder), all references. Added: motivating problem CSES Word Combinations solved with the template's Trie, overview figure (viz/trie/figures.ts), 6 step figures from the strings engine (insert, search, the DP walk), two visualizers (insert/contains of trie-basic.cpp on {ab, abab, c, cb}; the Word Combinations walk running the solution's DP lines), template now has count_prefix and erase (Assumes: 0-based std::string, a-z, node 0 = root), How Far It Scales with memory (112 bytes per node, 112 MB at total length 1e6, 176 MB peak while vector<Node> reallocates), proofs per operation, counterexample (search without end_count), variants (deletion, sparse children, lexicographic order and k-th word, LCP = LCA, trie + DP, binary trie, persistent trie, suffix trie), VNOJ problems from the VNOI Wiki list. Figure plan: overview yes, step figures 7, visualizer yes (two). Kit: wordcombinations (brute = DP trying every word at every start, 9 edge cases, max 3 shapes up to a 1e6-node trie; injected 'pass_count > 0 adds dp[j+1]' caught by edge case 3, 'dp[j] instead of dp[j+1]' caught by edge case 1); templates/strings/trie-basic.test.cpp (insert/erase/contains/count_prefix vs a multiset, node bound, sizeof(Node) = 112). Index convention pass 2026-12-02: 0-based std::string, alphabet a-z mapped to 0..25, node 0 = root (the empty prefix), next[c] = -1 = no child; dp of Word Combinations indexed 0..n with dp[n] = 1. VNOJ voi21_bonus and pvhoi22_5_lcp: statement checked 2026-12-02 (tiers kept from the VNOI Wiki list). Open questions: SPOJ ADAINDEX summary from memory."
 ---
 
-A trie is the canonical data structure for **prefix-shaped search**.
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import TrieViz from '~/components/viz/trie/TrieViz.svelte';
+import WordCombViz from '~/components/viz/trie/WordCombViz.svelte';
+import { triePageDemo, wordCombDemo } from '~/components/viz/trie/demos';
+import { overview, trieSteps, wcSteps } from '~/components/viz/trie/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-It is the right tool when the important unit is not "the whole string as one comparable object," but rather:
+export const O = overview('en');
+export const T = trieSteps();
+export const W = wcSteps();
 
-- prefixes shared by many strings
-- character-by-character or bit-by-bit traversal
-- dictionary structure that should be reused across many queries
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-Among the standard contest string tools:
-
-- sorting + binary search treats strings as whole ordered keys
-- [KMP](../kmp/) and [Z-Function](../z-function/) treat one string or one pattern structurally
-- [Aho-Corasick](../aho-corasick/) adds failure links on top of a trie
-- trie itself is the base prefix tree underneath that whole family
-
-This page teaches the contest route that matters most:
-
-1. understand a node as a prefix, not a character
-2. know exactly when `pass_count` and `end_count` are the right metadata
-3. separate plain dictionary tries from the dedicated [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/) lane and heavier descendants like Aho-Corasick
+A trie (prefix tree) stores many words so that every distinct **prefix** is one node: the root is the empty prefix and
+each edge appends one character. Words that share a beginning share a path, so inserting, searching or counting the words
+with a given prefix costs the length of the word, not the number of words. It is the base of a whole family:
+Aho-Corasick, the binary trie for xor queries, suffix tries.
 
 ## At A Glance
 
-Reach for a trie when:
+- **Use when:** many words (a dictionary) are queried character by character: "is `w` in the dictionary?", "how many words start with `p`?", autocomplete, "which dictionary words start at position `i` of this text?" (the walk that powers a DP over a text, as in Word Combinations), words inserted and deleted online with prefix counts, words listed in lexicographic order, a structure over many patterns before heavier matching.
+- **Do not use when:**
+  - the dictionary is small and static and only exact lookups are asked: a sorted `vector` with `binary_search`, or an `unordered_set`, is simpler; for "how many words start with `p`" a sorted list answers with one `lower_bound` interval;
+  - one pattern is searched in one text: [KMP](../kmp/) or the [Z-Function](../z-function/);
+  - many patterns are searched **inside** one long text in one pass: the trie is only the first half, add failure links ([Aho-Corasick](../aho-corasick/));
+  - the question is about substrings of one string (distinct substrings, sorted suffixes): a [suffix array](../suffix-array-lcp/) or [suffix automaton](../suffix-automaton/), a trie of all suffixes is `O(n²)` nodes;
+  - many arbitrary substrings are compared for equality: [String Hashing](../hashing/);
+  - the alphabet is huge or sparse (Unicode, numbers up to $10^9$): 26-wide arrays per node waste memory; use map children ([Sparse Children](#sparse-children)) or hashing;
+  - the keys are integers and the query is "best xor": same idea, but with bits: [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/).
+- **Key idea:** a node **is** a prefix (the characters on the path from the root), not a character. Every word with prefix `p` passes through the node of `p`; so the node stores `pass_count` (words through it, the answer to "how many start with `p`") and `end_count` (words equal to `p`, the answer to "is `p` stored"). A query walks one edge per character and stops at the first missing edge.
+- **Complexity:** `O(|w|)` time per insert, search, prefix count or erase, independent of the number of words; memory at most `1 + (total length)` nodes of 26 child indices and two counters, 112 bytes each: 112 MB at a total length of $10^6$ ([numbers](#how-far-it-scales)).
+- **Template:** [trie-basic.cpp](#the-template): `insert`, `contains`, `count_prefix`, `erase`, stress-tested. **Convention:** 0-based `std::string` over `a`–`z` (character `c` is child `c - 'a'`); node `0` is the root (the empty prefix); `next[c] == -1` means "no child"; `pass_count` counts the root too.
+- **Main trap:** answering "is `w` stored?" from the path alone without checking `end_count`, and using `pass_count` where `end_count` is meant (or the reverse) ([Common Mistakes](#common-mistakes) 1–2).
+- **After this page you can:**
+  1. build a trie by hand and say what each node, `pass_count` and `end_count` mean;
+  2. prove insert, search and prefix count correct and bound the node count;
+  3. code and stress-test a trie, and use the "walk from every start" pattern for a DP over a text;
+  4. (Going Deeper) delete words, list words in order or find the `k`-th, choose dense or sparse children, and recognise the binary, persistent and suffix tries.
 
-- you have many strings with shared prefixes
-- prefix queries are frequent
-- operations naturally consume one character or one bit at a time
-- sorting plus binary search keeps re-checking long common prefixes
+## Before You Start
 
-Strong contest triggers:
+- **Strings in C++** ([STL](../../foundations/stl/), [C++ For Contests](../../foundations/cpp-language/)): `std::string` is 0-based, `s[i] - 'a'` maps a lowercase letter to `0..25`; `array<int, 26>` is a fixed-size array; `vector::push_back` may reallocate.
+- **Rooted trees** ([Trees](../../graphs/trees/)): a node has one parent and some children; depth = distance from the root; a DFS visits children in a chosen order.
+- **Prefix:** `p` is a prefix of `w` when `w` starts with `p`, i.e. `p = w[0, |p|)`; the empty string is a prefix of every word. Substrings are written half-open: `s[i, j)` = `s[i..j-1]`.
+- **A DP over positions** ([DP Foundations](../../dp/foundations/)): `dp[i]` depends on larger indices, so it is filled from right to left.
 
-- "how many words start with this prefix?"
-- "is this word in the dictionary?"
-- "autocomplete / prefix counting / dictionary queries"
-- "build a structure over many patterns before doing heavier matching"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Which of `ab`, `b`, `abc`, `""` are prefixes of `abcd`?
+2. For `s = "ab"`, what is `s[1] - 'a'`, and what does `array<int, 3> a; a.fill(-1);` contain?
+3. `dp[i]` = number of ways to write the suffix `s[i, n)` as a sequence of words. What is `dp[n]`, and why?
 
-- the dictionary is tiny and static, so sorting plus binary search is simpler
-- the task is about one pattern against one text: KMP or Z is usually better
-- the task is about sorted suffixes or substring order: suffix array is the right lens
-- the alphabet is huge and sparse enough that raw trie memory would dominate
-- the dictionary is static and even prefix queries can be answered by one sorted interval plus `lower_bound`
+<Hint title="Answers">
+1. `ab`, `abc` and `""`; `b` is not (a prefix starts at position 0).
+2. `1` (`'b' - 'a'`); `a = {-1, -1, -1}` ([STL](../../foundations/stl/)).
+3. `dp[n] = 1`: the empty suffix is written in exactly one way, with no words ([DP Foundations](../../dp/foundations/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain a trie node as the prefix spelled by the root-to-node path
-- you know why insert / query time depends on key length, not number of stored words
-- you can distinguish `pass_count` from `end_count`
-- you know when trie beats sorting and when it does not
-- you can see xor trie and Aho-Corasick as natural variants rather than unrelated tricks
+- **trie** (prefix tree): a rooted tree whose edges carry characters; the node reached by the path `c₁ c₂ … c_k` represents the prefix `c₁…c_k`.
+- **root**: node `0`, the empty prefix.
+- **`pass_count`** of a node: how many inserted words have this node's prefix (pass through it); the root's is the number of words.
+- **`end_count`** (terminal count) of a node: how many inserted words are exactly this prefix; a node with `end_count > 0` is a **terminal** node.
+- **dictionary**: the multiset of inserted words.
+- **total length** `M`: the sum of the lengths of the inserted words; it bounds the number of nodes by `M + 1`.
+- **dense / sparse children**: a fixed array of 26 child indices per node, or a map with only the existing edges.
 
-## Prerequisites
+## Motivating Problem: Word Combinations
 
-- [C++ Language For Contests](../../foundations/cpp-language/)
-- [Sorting](../../foundations/patterns/sorting/)
+> You are given a string of length $n$ and a dictionary of $k$ distinct words. Count the ways to write the string as a
+> concatenation of dictionary words (each word may be used any number of times), modulo $10^9 + 7$.
+> Limits: $1 \le n \le 5000$, $1 \le k \le 10^5$, total length of the words at most $10^6$, lowercase letters `a`–`z`.
 
-Helpful neighboring topics:
+This is CSES [Word Combinations](https://cses.fi/problemset/task/1731) (time limit 1 s).
 
-- [KMP](../kmp/)
-- [Aho-Corasick](../aho-corasick/)
-- [String Hashing](../hashing/)
-- [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/)
+**Input:** the string, then `k`, then the `k` words. **Output:** the number of ways modulo $10^9 + 7$.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `ababc`<br />`4`<br />`ab`<br />`abab`<br />`c`<br />`cb` | `2` |
 
-Let $D$ be a set or multiset of strings over an alphabet $\Sigma$.
+By hand: `ab | ab | c` and `abab | c`. The word `cb` is never used (`c` is the last character), and no split starts with `b`.
 
-A trie node corresponds to one prefix of the stored dictionary:
-
-- the root corresponds to the empty string
-- each edge appends one character
-- the label of a node is the full root-to-node path
-
-So if a node is reached by the path:
-
-```text
-c -> a -> t
-```
-
-then that node represents the prefix:
-
-```text
-cat
-```
-
-The standard node fields in a lowercase trie are:
-
-- `next[v][c]`: child pointer by character `c`
-- `pass_count[v]`: how many inserted words pass through this node
-- `end_count[v]`: how many inserted words end exactly at this node
-
-The key invariant is simple:
-
-- every word with prefix `p` must pass through the node labeled `p`
-- every word equal to `p` must also end there
-
-Everything else in plain trie problems is built on top of that.
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-Suppose you store all words in a vector.
-
-For membership:
-
-- compare the query against many full strings
-
-For prefix count:
-
-- scan all words and test whether each one starts with the query prefix
-
-That wastes work when many words share long prefixes.
-
-For example, if the dictionary contains:
-
-```text
-apple
-apply
-application
-apt
-```
-
-then every query starting with `ap` keeps re-reading the same early characters over and over.
-
-### Prefix Sharing Is The Whole Point
-
-A trie stores shared prefixes once:
-
-- one node for `a`
-- one node for `ap`
-- then branches only where the words diverge
-
-So the work for a query is:
-
-- follow the query path character by character
-- stop as soon as an edge is missing
-
-That makes the runtime depend on the **query length**, not on the total number of stored strings.
-
-### Why Sorting Is Not Always Enough
-
-For a static dictionary, sorting is often a perfectly good solution.
-
-If the dictionary is sorted, prefix counting can often be answered by finding the interval of words starting with that prefix. So trie is not automatically better just because the word "prefix" appears in the statement.
-
-But sorting still treats words as whole comparable objects. A trie becomes more attractive when:
-
-- there are many prefix queries
-- you want online insertions
-- you need extra prefix metadata
-- or the same prefix path is reused repeatedly in later logic
-
-That is the bridge from plain dictionary queries to structures like xor tries and Aho-Corasick.
-
-## Core Invariant And Why It Works
-
-### 1. A Node Represents A Prefix, Not A Character
-
-This is the first thing to internalize.
-
-The edge labels are characters. The node itself represents the whole prefix formed by the path to it.
-
-That is why storing counts at nodes makes sense:
-
-- `pass_count` is about the whole prefix
-- `end_count` is about the whole word equal to that prefix
-
-### 2. Why Membership Query Works
-
-To test whether a word `w` exists:
-
-1. start at the root
-2. follow edges for each character of `w`
-3. if any edge is missing, `w` is absent
-4. otherwise, after the last character, check `end_count`
-
-This is correct because every stored word corresponds to exactly one root-to-node path, and the terminal marker distinguishes:
-
-- "this string is a stored word"
-- from "this string is only a prefix of longer stored words"
-
-### 3. Why Prefix Counting Works
-
-To count how many words start with prefix `p`:
-
-1. walk the trie along `p`
-2. if the path fails, answer `0`
-3. otherwise return `pass_count` at the final node
-
-This works because every word with prefix `p` must pass through that prefix node, and no word without prefix `p` can pass through it.
-
-### 4. `pass_count` And `end_count` Solve Different Questions
-
-This distinction causes many beginner bugs.
-
-If you insert:
-
-```text
-car
-card
-car
-```
-
-then at node `car`:
-
-- `pass_count = 3`
-- `end_count = 2`
-
-So:
-
-- `pass_count` answers prefix-frequency questions
-- `end_count` answers exact-word multiplicity questions
-
-Using one where the other is needed gives a logically wrong but often plausible-looking answer.
-
-### 5. Why Lexicographic Enumeration Works Naturally
-
-If children are traversed in character order, a DFS of the trie outputs the represented words in lexicographic order.
-
-That is because trie edges already encode the first place where strings differ.
-
-This is a useful structural fact even when the contest problem is not explicitly asking for "sort strings."
-
-### 6. Why Xor Trie Is The Same Idea
-
-For bitwise xor problems, replace characters by bits.
-
-Each node now represents:
-
-- one binary prefix of inserted numbers
-
-For maximum xor with query `x`, the greedy rule is:
-
-- at each bit, prefer the opposite bit if it exists
-
-This is still just a prefix walk through a trie. The only difference is:
-
-- the alphabet is `{0, 1}`
-- the optimization target is numeric xor, not dictionary lookup
-
-One practical rule matters a lot here:
-
-- choose one fixed bit width for every inserted value and every query
-
-Otherwise the tree shape itself becomes inconsistent across numbers.
-
-## Complexity And Tradeoffs
-
-If the total length of all inserted strings is $M$, then a plain trie has:
-
-- nodes: $O(M)$
-- insert: $O(|s|)$
-- membership query: $O(|s|)$
-- prefix query: $O(|prefix|)$
-
-Memory depends heavily on the alphabet representation:
-
-- dense arrays: fast transitions, larger memory
-- sparse maps: smaller memory, heavier constants
-
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main tradeoff |
-| --- | --- | --- | --- |
-| trie | many prefix queries / online dictionary operations | by key length | memory-heavy on large sparse alphabets |
-| sorting + binary search | static dictionary, few query types | `O(log n)` comparisons | each comparison still touches characters |
-| hashing | exact membership / equality | light and practical | loses explicit prefix structure |
-| Aho-Corasick | many patterns against one text | linear after preprocessing | heavier automaton layer |
-| xor trie | maximum/minimum xor style tasks | by bit length | specialized to numeric bit problems |
-
-Rule of thumb:
-
-- if the key operation is "walk one prefix path," trie is a natural fit
-- if you only need exact lookup in a small static set, sorting or hashing may be simpler
-
-## Variant Chooser
-
-| Variant | Use it when | Main idea | Main pitfall |
-| --- | --- | --- | --- |
-| lowercase dense trie | alphabet is small and fixed | array children per node | memory blow-up if copied to large alphabets blindly |
-| sparse-map trie | alphabet is large / Unicode-like / sparse | keep only real edges | slower constants and more verbose code |
-| multiset trie | duplicates matter | keep `pass_count` and `end_count` | using booleans where multiplicity matters |
-| xor trie | maximize / minimize xor | greedy bit walk | forgetting signed / bit-width conventions |
-| trie + DP | shared prefixes only make transitions cheaper | trie is not the whole answer | forcing the trie to solve the DP itself |
-| Aho-Corasick descendant | many patterns against one text | add failure links on top of trie | forgetting the base trie meaning under the automaton |
-
-## Worked Examples
-
-### Example 1: Prefix Count
-
-Insert:
-
-```text
-apple
-apply
-apt
-bat
-```
-
-Now query prefix:
-
-```text
-ap
-```
-
-The walk is:
-
-```text
-root -> a -> p
-```
-
-and the final node has:
-
-```text
-pass_count = 3
-```
-
-because exactly three inserted words start with `ap`.
-
-This is the cleanest example of why node metadata belongs on prefixes.
-
-### Example 2: Exact Word Versus Prefix
-
-Insert:
-
-```text
-car
-card
-care
-```
-
-Now query:
-
-```text
-car
-```
-
-The path exists, so `car` is definitely a prefix in the trie.
-
-But to answer exact membership, we must also check:
-
-```text
-end_count("car") > 0
-```
-
-If later we deleted the word `car` but kept `card` and `care`, the path would still exist while exact membership would become false.
-
-That is why "path exists" and "word exists" are different statements.
-
-### Example 3: Why Trie Helps `Word Combinations`
-
-In [Word Combinations](../../../practice/ladders/strings/trie/wordcombinations/), the trie is not the whole solution.
-
-We define:
+Let `dp[i]` = number of ways to split the suffix `s[i, n)`; `dp[n] = 1`, and the answer is `dp[0]`. A split of `s[i, n)` starts with
+some dictionary word `w` that occurs at `i`, followed by a split of `s[i + |w|, n)`:
 
 $$
-dp[i] = \text{number of ways to split } s[i..n-1].
+dp[i] = \sum_{w \text{ occurs at } i} dp[i + |w|].
 $$
 
-Then from each start position `i`, we walk forward through the text and the trie simultaneously.
+The brute force tries **every** word at every start `i`, comparing up to `|w|` characters: about `n · M` comparisons
+(`M` = total length), $5000 \cdot 10^6 = 5 \cdot 10^9$ at the limits. Most of this work is wasted: if no word starts with
+`s[i] = b`, all `k` comparisons at `i` fail on their first character, one by one.
 
-Whenever the current trie node is terminal at position `j`, we add:
+### The Observation: Share The Prefixes
 
-$$
-dp[j + 1]
-$$
+Put the words in a tree where each node is a prefix. Then the words that occur at `i` are found by **one walk**:
+read `s[i], s[i+1], …` and follow the edges; every node reached is a prefix of some word that matches `s[i, j+1)`, every
+terminal node reached is a whole word, and the walk stops at the first missing edge, when no word can match any more.
+The walk from `i` reads at most `min(n - i, longest word)` characters, no matter how many words there are.
 
-into `dp[i]`.
+<TreeView {...O.tree} />
 
-The trie helps because:
+<Legend lang="en" items={O.legend} />
 
-- it explores only prefixes that actually exist in the dictionary
-- it stops immediately when the next text character has no edge
+What to notice: `apple`, `apply` and `apt` share the path `a → ap`, stored once: 11 nodes for 16 characters. The walk
+for the query `ap` stops at a node whose `pass_count` is `3`, the number of words that start with `ap`, without looking at
+any word.
 
-So the trie is acting as a **shared-prefix transition filter** for the DP.
+### How Far It Scales
 
-### Example 4: Xor Trie
+Let `M` = total length of the words, `L` = the longest word, `n` = the length of the text.
 
-Suppose we inserted numbers:
+- **Build:** each character of each word is one step of `insert`: `O(M)` time. At most `M + 1` nodes (each character creates at most one).
+- **One query** (`contains`, `count_prefix`, `erase`): `O(|w|)` time, independent of `k`.
+- **Word Combinations walk:** from start `i` at most `min(n - i, L)` steps: at most $n(n+1)/2 = 12\,502\,500$ steps for $n = 5000$, plus $10^6$ for the build.
+- **Memory:** one node is `array<int, 26>` plus two `int` counters, $26 \cdot 4 + 2 \cdot 4 = 112$ bytes. At $M = 10^6$: at most $10^6 + 1$ nodes, $112\,000\,112$ bytes, about 112 MB of a 256 MB limit (CSES allows 512 MB). While `vector<Node>` doubles its capacity to $2^{20} = 1\,048\,576$ nodes, the old and the new buffer coexist: about 176 MB at the peak (176 160 768 bytes; the solution measured about 198 MB in total). `dp` is $(n + 1) \cdot 8 = 40\,008$ bytes. No recursion.
 
-```text
-5 = 0101
-9 = 1001
+At roughly $10^8$ simple operations per second:
+
+| `n`, total length `M` | Brute force `n · M` | Trie `n(n+1)/2 + M` |
+| --- | --- | --- |
+| 100, 10⁴ | 10⁶: yes | 15 050: yes |
+| 1 000, 10⁵ | 10⁸: borderline | 600 500: yes |
+| 5 000, 10⁶ | 5·10⁹: no | 13 502 500: yes |
+
+## Worked Example, Step By Step
+
+One dictionary through the whole example: `ab`, `abab`, `c`, `cb` (the motivating sample). Three parts, one per operation:
+build (insert), search (contains and prefix count), and the walk of the motivating problem. Nodes are numbered in order of
+creation; each shows `p` = `pass_count` and `e` = `end_count`.
+
+### Part 1: Insert
+
+<StringsFrame demo={triePageDemo} step={T.endAb} lang="en" />
+
+What to notice: `insert("ab")` created nodes `1` (`a`) and `2` (`ab`), raised `pass_count` on the whole path, root included, and set `end_count = 1` only at the last node.
+
+<StringsFrame demo={triePageDemo} step={T.followAbab} lang="en" />
+
+What to notice: `insert("abab")` **follows** the existing edges `a`, `b` (no new node for the shared prefix `ab`, only `pass_count` grows to `2`) and creates nodes only from the third character on.
+
+<StringsFrame demo={triePageDemo} step={T.endCb} lang="en" />
+
+What to notice: after all four words the trie has 7 nodes for 9 characters (the bound is 10). The root's `pass_count` is `4`, the number of words; node `5` (`c`) is terminal **and** has a child, because `c` is a word and a prefix of `cb`.
+
+### Part 2: Search And Prefix Count
+
+<StringsFrame demo={triePageDemo} step={T.foundAb} lang="en" />
+
+What to notice: `contains("ab")` walks `0 → 1 → 2` and finds `end_count = 1`: true. `count_prefix("ab")` makes the same walk and returns `pass_count = 2` (`ab` and `abab`).
+
+<StringsFrame demo={triePageDemo} step={T.prefixAba} lang="en" />
+
+What to notice: the path of `aba` exists (node `3`, one word passes through it), but `end_count = 0`: `aba` was never inserted. A path is a prefix, not a word.
+
+<StringsFrame demo={triePageDemo} step={T.noEdgeCa} lang="en" />
+
+What to notice: `contains("ca")` stops at node `5`, which has no edge `a`: no stored word starts with `ca`, false after one step. `count_prefix("ca")` returns `0` at the same place.
+
+### Part 3: The Walk Of Word Combinations
+
+`dp[5] = 1`; then `i = 4`: `c` is a word, `dp[4] = dp[5] = 1`. At `i = 3` the root has no edge `b`:
+
+<StringsFrame demo={wordCombDemo} step={W.stop3} lang="en" />
+
+What to notice: one step and the walk is over: no word starts with `b`, so `dp[3] = 0` without trying any of the words.
+
+<StringsFrame demo={wordCombDemo} step={W.word2} lang="en" />
+
+What to notice: from `i = 2`, the walk reaches node `2` after `ab`, a terminal node: the word `s[2, 4) = ab` adds `dp[4] = 1`. The next character `c` has no edge from node `2`, so `dp[2] = 1`.
+
+<StringsFrame demo={wordCombDemo} step={W.word0b} lang="en" />
+
+What to notice: from `i = 0` one walk meets **two** words, `ab` (adds `dp[2] = 1`) and `abab` (adds `dp[4] = 1`), so `dp[0] = 2`, the sample answer. All five walks together read 11 characters.
+
+## Guided Exercise
+
+The first visualizer runs `insert` and `contains` of `trie-basic.cpp` and opens on Parts 1–2; the second runs the solution's
+DP loop and opens on Part 3. Before each step, say which node the walk reaches next and which counter changes.
+
+1. In the first visualizer, before `insert("abab")` starts, predict how many nodes it creates and which `pass_count` values change.
+2. Type the words `car card car` and the searches `car card ca`. Predict `pass_count` and `end_count` of the node `car` before you run it.
+3. In the second visualizer, type `s = aaaa` and the words `a aa`. Predict all of `dp` before stepping. Which numbers appear?
+4. Type `s = abab` and the words `ab ba aba`. At which starts does the walk meet two words, and where does it stop early?
+
+<TrieViz client:visible lang="en" />
+
+<WordCombViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Two nodes (`aba` = node `3`, `abab` = node `4`); `pass_count` rises on the root (to `2`), on `a` and `ab` (to `2`), and is `1` on the two new nodes.
+</Hint>
+
+<Hint title="Check 2">
+Node `car`: `pass_count = 3` (car, card, car), `end_count = 2` (car twice). `contains("card")` is true, `contains("ca")` false (a prefix only, `pass_count = 3`, `end_count = 0`).
+</Hint>
+
+<Hint title="Check 3">
+`dp = [5, 3, 2, 1, 1]` (the Fibonacci numbers): from each `i` the walk meets the word `a` and, if two characters remain, `aa`, so `dp[i] = dp[i+1] + dp[i+2]`.
+</Hint>
+
+<Hint title="Check 4">
+From `i = 0` the walk meets `ab` (adds `dp[2] = 1`) and `aba` (adds `dp[3] = 0`), then stops: `aba` has no child `b`. From `i = 1` it meets `ba` (adds `dp[3] = 0`) and stops at the next `b`. `dp = [1, 0, 1, 0, 1]`: the only split is `ab | ab`; `aba` is met but leaves `b`, which no split can finish.
+</Hint>
+
+## Why It Works
+
+One invariant per operation. Write `node(p)` for the node reached from the root by the characters of `p`, if it exists.
+
+### The Structure Invariant
+
+> After any sequence of inserts, `node(p)` exists exactly when `p` is a prefix of an inserted word, and different prefixes have different nodes.
+
+Proof by induction on the inserts. Initially only the root exists, `node("")`. `insert(w)` walks the prefixes `w[0, 0), w[0, 1), …, w[0, |w|)` in order and creates the node of `w[0, j+1)` exactly when it does not exist yet, as the child of the node of `w[0, j)` through the edge `w[j]`. So after the insert every prefix of `w` has a node, and no other node was created. Two different prefixes differ in length or at a first position; in both cases their paths from the root differ, so their nodes differ (a node has one path from the root, because every node has one parent). ∎
+
+**Node bound.** Each character of each insert creates at most one node, so there are at most `1 + M` nodes for total length `M`.
+
+### The Counters
+
+> `pass_count[node(p)]` = number of inserted words (with multiplicity) that start with `p`; `end_count[node(p)]` = number of inserted words equal to `p`.
+
+`insert(w)` adds `1` to `pass_count` of `node(w[0, j))` for `j = 0..|w|` (root included), that is, of exactly the nodes whose prefix is a prefix of `w`, and adds `1` to `end_count` of `node(w)` only. Summing over the inserts gives both statements. `erase(w)` subtracts the same amounts, so the invariant holds after an erase too (that is why it requires `w` to be stored). ∎
+
+### Search And Prefix Count
+
+`contains(w)` and `count_prefix(p)` walk the characters and stop at the first missing edge. By the structure invariant, a missing edge after `q` means that `q + c` is not a prefix of any inserted word, so no word starts with `p` (count `0`) and `w` is not stored. If the walk ends at `node(w)`, the counters give the answers. Each step is one array read: `O(|w|)`.
+
+### The Word Combinations Walk
+
+From start `i`, the walk visits `node(s[i, j+1))` for `j = i, i+1, …` until the first `j` where `s[i, j+1)` is not a prefix of any word. Every word that occurs at `i` is such a prefix, so the walk reaches its node before it stops, and `end_count` of that node says how many dictionary words equal `s[i, j+1)`. So the inner loop adds exactly `dp[j+1]` for each word `s[i, j+1)`, which is the recurrence of the [brute force](#brute-force); `dp[j+1]` with `j + 1 > i` is already final because `i` decreases.
+
+### Counterexample: Search Without `end_count`
+
+The structure invariant says a node is a **prefix**, not a word. A search that returns "found" whenever the path exists:
+
+```cpp
+for (char ch : w) { cur = nodes[cur].next[ch - 'a']; if (cur == -1) return false; }
+return true;                                       // WRONG: no end_count check
 ```
 
-and query with:
+Dictionary `car`, `card`, `care`: `contains("ca")` returns true, but `ca` was never inserted. And after deleting `car` from this dictionary, the path to `car` still exists (`card` and `care` pass through it) while the word does not: only `end_count` tells them apart. In the [worked example](#part-2-search-and-prefix-count) the same bug says `aba` is stored.
 
-```text
-6 = 0110
+## Implementation
+
+| Operation | Cost (`m` = length) | Precondition, result |
+| --- | --- | --- |
+| `insert(s)` | `O(m)`, at most `m` new nodes | adds one copy of `s` |
+| `contains(s)` | `O(m)` | is at least one copy stored? |
+| `count_prefix(p)` | `O(m)` | words that start with `p`, with multiplicity |
+| `erase(s)` | `O(m)` | requires `contains(s)`; removes one copy, nodes stay |
+
+### The Template
+
+The exact file from `templates/`, checked by `trie-basic.test.cpp` against a multiset of strings (thousands of random insert / erase / search sequences over 1–3 letters, the node bound, `sizeof(Node) = 112`).
+
+<CodeFromFile path="templates/strings/trie-basic.cpp" mark="34-47,49-59,62-69" />
+
+- **Lines 24–32, the storage:** all nodes live in one `vector<Node>` and children are indices into it; node `0` is the root, created by the initialiser; `-1` means "no child".
+- **Lines 34–47, `insert`:** line 36 counts the word at the root (so `nodes[0].pass_count` is the number of words); lines 39–42 create a missing child; line 44 counts the word on every node of its path; line 46 marks the end.
+- **Lines 49–59, `contains`:** the walk stops at a missing edge (line 54); line 58 is the `end_count` check the [counterexample](#counterexample-search-without-end_count) needs.
+- **Lines 62–69, `count_prefix`:** the same walk, returning `pass_count`.
+- **Lines 73–81, `erase`:** subtracts along the path; it requires the word to be stored, otherwise counters go negative (see [Deleting Words](#deleting-words)).
+
+### Full Solution Of The Motivating Problem
+
+The solution copies the template's `Trie` (only `insert` is needed) and adds the DP walk.
+
+<CodeFromFile path="solutions/strings/trie/wordcombinations.cpp" mark="61-72" />
+
+- **Lines 64–72:** `i` goes down so `dp[j + 1]` is final when read; `node` restarts at the root for every start; line 68 is the early stop; line 70 multiplies by `end_count` (CSES words are distinct, so it is `1`, but the line stays correct for a multiset).
+- `dp` is `long long` and every addition is reduced modulo $10^9 + 7$; the product `end_count * dp[j + 1]` is below $10^5 \cdot 10^9$.
+- On the sample the walks give `dp = [2, 0, 1, 0, 1, 1]`.
+- Memory: the trie, up to 112 MB of nodes plus the reallocation peak ([How Far It Scales](#how-far-it-scales)); [Memory Tricks](#memory-tricks) halves the peak if needed.
+
+## Common Mistakes
+
+Each comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. "The path exists" taken as "the word is stored".**
+
+```cpp
+return cur != -1;                                  // WRONG: a prefix is not a word
 ```
 
-For maximum xor, inspect bits from most significant to least significant.
+Test: insert `abab`, ask `contains("ab")`: true, expected false. In Word Combinations the same bug adds `dp[j + 1]` at every node of the walk: `s = abba`, words `ab aa b`: it prints a positive count, the answer is `0` ([counterexample](#counterexample-search-without-end_count)). Fix: check `end_count > 0`.
 
-At each bit:
+**2. `pass_count` and `end_count` swapped.**
 
-- if the current bit of `6` is `0`, prefer child `1`
-- if the current bit of `6` is `1`, prefer child `0`
-
-This greedy rule works because a higher differing bit dominates all lower bits in xor value.
-
-So xor trie is not a separate magic trick. It is the same prefix-tree idea applied to binary strings with a greedy objective.
-
-## Algorithm And Pseudocode
-
-The repo starter implementation is:
-
-- [trie-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/trie-basic.cpp)
-
-### Insert
-
-```text
-insert(word):
-    v = root
-    pass_count[v]++
-
-    for character c in word:
-        if next[v][c] missing:
-            create child
-        v = next[v][c]
-        pass_count[v]++
-
-    end_count[v]++
+```cpp
+int count_prefix(const string &p) const { /* walk */ return nodes[cur].end_count; }   // WRONG
 ```
 
-### Exact Membership
+Test: insert `car`, `card`, `car`; `count_prefix("car")` must be `3` (`pass_count`), this returns `2` (`end_count`, the copies of `car` itself).
 
-```text
-contains(word):
-    v = root
-    for character c in word:
-        if next[v][c] missing:
-            return false
-        v = next[v][c]
-    return end_count[v] > 0
+**3. Child indices not initialised to `-1` (or `0` used as "no child").**
+
+```cpp
+array<int, 26> next{};                             // all 0 = "child is the root"
+if (nodes[cur].next[c] == -1) { /* never true */ }
 ```
 
-### Prefix Count
+Test: insert `ab`, then `contains("b")`: `insert` never creates a node (every child "exists" and is the root), so the word is counted at the root and `contains("b")` is true. Fix: `next.fill(-1)` in the constructor, as in the template. (Some codes use `0` as "no child", which works only because the root can never be a child; then every check must be `== 0`, never `-1`.)
 
-```text
-count_prefix(prefix):
-    v = root
-    for character c in prefix:
-        if next[v][c] missing:
-            return 0
-        v = next[v][c]
-    return pass_count[v]
+**4. Holding a reference to a node across `push_back`.**
+
+```cpp
+Node &v = nodes[cur];
+v.next[c] = nodes.size(); nodes.push_back(Node()); // WRONG: v may now dangle
+v.pass_count++;
 ```
 
-### Lexicographic DFS
+Test: insert many words under AddressSanitizer: `heap-use-after-free` once the vector reallocates. Fix: index with `nodes[cur]` after every `push_back`, as the template does, or `reserve` the node count first.
 
-```text
-dfs(v, current_string):
-    output current_string end_count[v] times if terminal
-    for children in character order:
-        dfs(child, current_string + edge_character)
+**5. Forgetting the walk's early stop, or not restarting at the root for each start.**
+
+```cpp
+int node = 0;                                      // WRONG: outside the loop over i
+for (int i = n - 1; i >= 0; --i) for (int j = i; j < n; ++j) { node = trie.nodes[node].next[...]; ... }
 ```
 
-## Implementation Notes
+Test: the sample `ababc` with `ab abab c cb`: the second start continues from the first start's node (and reads `next[-1]` after a missing edge). Fix: `int node = 0;` inside the loop over `i`, and `break` at `-1`.
 
-### 1. Design Node Metadata Intentionally
+## Generate Tests And Compare
 
-Do not copy random trie fields from memory.
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to tries.
 
-Ask what the problem actually needs:
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Word Combinations (motivating) | the same DP, trying every word at every start with `compare`, `O(n · M)` | 9 (listed below) |
 
-- exact membership -> `end_count` or `is_terminal`
-- prefix count -> `pass_count`
-- duplicates -> counts, not booleans
-- later DP / aggregation -> maybe extra metadata
+<CodeFromFile path="solutions/strings/trie/wordcombinations.gen.cpp" mark="11-17" />
 
-This one decision often determines whether the trie code stays simple or becomes messy.
+Small inputs are strings of 1–12 letters over `ab` or `abc` with 1–6 distinct words of 1–4 letters, often cut from the string so that splits exist.
+Max inputs have $n = 5000$ in three shapes: `a^5000` with the words `a, aa, …, a^1413` (total length 998 991, every walk long, every node a word),
+a random `ab` string with $10^5$ words of length 1–19, and a random `a`–`z` string with $10^5$ random words of length 10 (a trie of about $10^6$ nodes: the memory bound).
 
-### 2. Dense Versus Sparse Child Storage
+<CodeFromFile path="solutions/strings/trie/wordcombinations.brute.cpp" />
 
-For lowercase `a-z`:
+Run it: `bash ../../../scripts/stress.sh wordcombinations 500` in `solutions/strings/trie` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/strings/trie --max 3` from the repo root (the max runs take about 0.2 s each).
 
-- `array<int, 26>` is usually the cleanest contest choice
+**What the kit caught.** With bugs injected on purpose: adding `dp[j + 1]` at every node whose `pass_count > 0` (mistake 1) failed on edge case 3 (`abba` / `ab aa b`: positive instead of `0`); `dp[j]` instead of `dp[j + 1]` failed on edge case 1. A useful lesson: the first injection, `pass_count > 0` with the `end_count *` factor kept, was **not** caught, because the factor is `0` on non-terminal nodes; it is not a bug.
 
-For larger alphabets:
+**When a trie test fails,** print the trie as a list of `(node, prefix, pass_count, end_count)` (a DFS that carries the prefix) next to the dictionary, and check the structure invariant: every prefix of every word has a node, no other node exists, the counters match a brute-force count. If the trie is right, print `(i, j, node, dp[i])` for each step of the walk.
 
-- `map`, `unordered_map`, or coordinate compression may be better
+**Edge-case checklist for tries:**
 
-The wrong representation can waste most of your memory budget.
+- `n = 1`, a match and no match; a word longer than the text;
+- no split at all (answer `0`); the only word is the whole string;
+- words that are prefixes of each other (`a, ab, abc`): one walk meets several ends, a terminal node with children;
+- a dead end deep in the trie (the walk stops in the middle);
+- answers that need the modulus (`a^80` with `a, aa`);
+- duplicate words (a multiset: `end_count > 1`), the empty word, a word inserted after being erased;
+- the memory at the real limits (about $10^6$ nodes).
 
-### 3. Root Counts Need A Policy Too
+The generator covers all items of the first five lines; duplicates and the empty word are excluded by the CSES statement and covered by `trie-basic.test.cpp`, the memory by the max shapes.
 
-If `pass_count` is used, decide whether the root should count:
+## Going Deeper
 
-- all inserted words
-- or only be treated as a structural node
+The core above builds, proves, codes and tests the dictionary trie. This layer is the reference: deletion, other
+child representations, what the order of the tree gives (sorting, `k`-th word, LCP), the trie as a helper for DP, the tries
+over bits, versions and suffixes, memory tricks, and where the trie sits among the string structures.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
-The repo starter increments `pass_count` at the root as well. That is a good default, but it should be deliberate.
+## Variants
 
-With that policy:
+### Deleting Words
 
-- `pass_count[root]` equals the total number of inserted words
+The template's `erase` only decrements counters: nodes stay allocated, and a node with `pass_count = 0` is **dead** (its edge
+remains, but no word passes through it). All queries stay correct, because `count_prefix` of a dead node is `0` and `contains` checks `end_count`.
+The VNOI Wiki deletes dead nodes recursively from the bottom instead; with an index-based pool this only matters when memory is tight,
+and freed indices can be reused through a free list.
 
-which can occasionally answer a query directly, but only if you intended root to behave that way.
+**Example.** Insert `car`, `card`, `care`, erase `car`: the node `car` has `pass_count = 2`, `end_count = 0`. Erase `card` and `care` too: the four nodes `c, ca, car, card` (and `care`) are dead, `count_prefix("c") = 0`.
 
-### 4. Trie Is Often A Helper, Not The Whole Solution
+**Pitfall: erasing a word that is not stored.**
 
-In many contest problems, the trie only makes transitions cheap enough. The real logic may still be:
+```cpp
+trie.erase("cat");                                 // WRONG if "cat" was never inserted
+```
 
-- DP
-- greedy
-- offline counting
-- or automaton construction
+Test: insert `car`, erase `cat`: the walk reads `next[...] = -1` and indexes `nodes[-1]`; if the path exists but `end_count = 0` (erase `ca`), counters go negative and later prefix counts are wrong. Check `contains(s)` first when the statement allows such operations.
 
-`Word Combinations` is the perfect reminder: trie filters candidate words, DP does the counting.
+### Sparse Children
 
-### 5. Tries Can Be Much Heavier Than They Look
+Twenty-six `int`s per node is 104 bytes, almost all `-1` deep in the tree. For a large or sparse alphabet (all of ASCII, Unicode,
+numbers as symbols) store only the existing edges:
 
-The asymptotics are good, but node count is proportional to total inserted characters.
+- `array<int, 26>` (the template): `O(1)` per step, 104 bytes per node; a small fixed alphabet, total length up to about $10^6$.
+- `map<char, int>`: `O(log σ)` per step, roughly 40–50 bytes per **edge** plus the map itself; a large alphabet with few edges per node, children in order.
+- sorted `vector<pair<char, int>>`: `O(log deg)` per step, 8 bytes per edge; a static dictionary built once.
+- one global `unordered_map<long long, int>` keyed by `node · σ + c`: `O(1)` expected per step, a few dozen bytes per edge; huge alphabets with many nodes.
+- first-child / next-sibling lists: `O(deg)` per step, two `int`s per node; memory first, alphabet small.
 
-Common practical bugs:
+**Pitfall:** iterating an `unordered_map` of children gives no order: lexicographic traversal needs `map` or a sort.
 
-- rebuilding huge tries per test case unnecessarily
-- using dense arrays for a very sparse alphabet
-- forgetting to reset pooled nodes between test cases
+### Lexicographic Order, Sorting And The `k`-th Word
 
-### 6. Xor Tries Need Bit Conventions Up Front
+A DFS that visits children in character order outputs the stored words in lexicographic order: at the first position where two
+words differ, the DFS has already taken the smaller edge. Output each node's prefix `end_count` times **before** its children
+(a prefix comes before its extensions). This sorts `k` words of total length `M` in `O(M · σ)` with dense children.
 
-For xor tries, decide early:
+```cpp
+void dfs(int v, string &cur, vector<string> &out) {
+    for (int t = 0; t < nodes[v].end_count; ++t) out.push_back(cur);
+    for (int c = 0; c < 26; ++c) if (nodes[v].next[c] != -1) {
+        cur.push_back(char('a' + c)); dfs(nodes[v].next[c], cur, out); cur.pop_back();
+    }
+}
+```
 
-- how many bits are stored
-- whether values are treated as signed or unsigned
-- whether leading zeros are part of the represented path
+**The `k`-th word** (1-based, with multiplicity) walks down instead of listing: at node `v`, if `k ≤ end_count[v]` the answer is `v`'s prefix;
+otherwise subtract `end_count[v]` and go into the first child (in character order) whose `pass_count` is at least the remaining `k`,
+subtracting the `pass_count` of the children skipped. `O(σ · |answer|)` per query, online with inserts and erases.
 
-The greedy xor walk is only correct after those conventions are fixed consistently for both inserts and queries.
+**Example.** Words `ab, abab, c, cb`: the order is `ab, abab, c, cb`; the 3rd word: root (`end 0`), child `a` has `pass 2 < 3`, so `k = 1` and go to `c`, whose `end_count = 1 ≥ 1`: `c`.
 
-### 7. Trie Versus Aho-Corasick
+**Pitfall:** the recursion is as deep as the longest word ($10^6$ for one long word): use an explicit stack or a larger stack limit for long words.
 
-This is the most useful boundary in this area:
+### Longest Common Prefix Of Two Stored Words
 
-- trie stores dictionary prefixes
-- Aho-Corasick adds failure links so the dictionary can be scanned against a long text in one pass
+The longest common prefix of two stored words `u`, `v` is the prefix of the **lowest common ancestor** of `node(u)` and `node(v)`: both
+paths agree exactly up to the first differing character. With [binary lifting](../../graphs/lca/) each query is `O(log M)` after `O(M log M)`
+preprocessing; this is the VNOI Wiki's LCP application. For the sum of LCPs over **all** pairs, add `C(pass_count, 2)` over all non-root nodes
+(each node is a common prefix of every pair passing through it).
 
-So if the task reads like:
+**Example.** In the worked example, LCP(`ab`, `abab`) = node `2` = `ab`, length 2; LCP(`abab`, `cb`) = the root, length 0. Sum over all pairs: nodes `a` and `ab` each have `pass_count = 2` (one pair each), `c` has `2`: total `3`.
 
-- "many patterns, one text"
+### Trie Plus DP, Greedy Or Games
 
-plain trie is usually not the finish line. It is the base structure you must augment.
+In many problems the trie only generates candidates and the real logic is elsewhere: Word Combinations (DP over positions, the walk
+lists the transitions), CF 633C *Spy Syndrome 2* (the same walk with a reconstruction), CF 455B *A Lot of Games* (win / lose DP on the trie
+as a game tree), CF 965E *Short Code* (greedy on subtrees with heaps merged small-to-large). The recipe: define the DP or greedy first,
+then ask which step needs "all words that start here" or "the subtree of this prefix", and let the trie answer only that.
 
-## Practice Archetypes
+**Pitfall:** walking from every start costs `n · L`; when the words are long and the text is long ($n = 10^5$, `L` = $10^5$), use
+[Aho-Corasick](../aho-corasick/), which reports the words **ending** at each position in `O(n + M + occurrences)`.
 
-The most common trie-flavored tasks are:
+### Binary Trie For XOR Queries
 
-- **exact dictionary membership**
-- **count words with a prefix**
-- **shared-prefix transition filtering**
-- **xor maximize / minimize**
-- **base structure for Aho-Corasick**
+The same structure over the bits of integers, from the most significant bit down, with the alphabet `{0, 1}`. For "the maximum of
+`x xor y` over stored `y`", walk greedily: at each bit prefer the child with the **opposite** bit of `x`, because a higher differing bit
+outweighs all lower bits together. Example: stored `5 = 0101` and `9 = 1001`, query `6 = 0110`: at the top bit `6` has `0`, the child `1`
+exists (only `9`), take it; the answer is `6 xor 9 = 15` (against `6 xor 5 = 3`). Every number must use the **same fixed bit width**
+(leading zeros included) and a signed/unsigned convention, otherwise the paths are inconsistent. This is a page of its own:
+[Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/) (multiset with counts, minimum xor, `k`-th xor, prefix xors of subarrays).
 
-The strongest contest smell is:
+### Persistent Trie
 
-- queries are naturally consumed one character or bit at a time
-- shared prefixes are the structural win
+Copy only the nodes on the path of each insert (`O(L)` new nodes), keep a root per version: version `t` is the trie after the first `t`
+inserts. With counts, "words of version `r` minus version `l - 1`" answers range queries such as "maximum xor of `x` with some `a[i]`,
+`l ≤ i ≤ r`" in `O(bits)`. Memory `O(n · L)` nodes. See [Persistent Data Structures](../../data-structures/persistent-data-structures/).
 
-## References And Repo Anchors
+### Suffix Trie
 
-Research sweep refreshed on `2026-04-24`.
+Insert every suffix of one string `s`: every node is a distinct substring, so the node count minus one is the number of distinct
+substrings, and "is `t` a substring of `s`?" is one walk. It has `O(n²)` nodes (`n(n+1)/2 + 1` for distinct letters), so it is a tool
+for $n$ up to a few thousand (CF 271D *Good Substrings*, $n \le 1500$). Compressing chains of single children gives the
+[suffix tree](../suffix-tree/) with `O(n)` nodes; the [suffix automaton](../suffix-automaton/) and [suffix array](../suffix-array-lcp/) do the same jobs in linear or `n log n` space.
 
-Primary:
+### Variant Chooser
 
-- [Archive of Formal Proofs entry citing Fredkin's 1960 trie origin](https://www.isa-afp.org/entries/Trie.html)
+| Situation | Use |
+| --- | --- |
+| exact lookups and prefix counts, online inserts | the template |
+| inserts and deletions mixed with prefix counts | template `erase` (check `contains` first if needed) |
+| large or sparse alphabet | map or hash children |
+| words in order, `k`-th word, autocomplete in order | DFS in character order / walk by `pass_count` |
+| LCP of two stored words, sum of LCPs | LCA on the trie / `C(pass_count, 2)` per node |
+| "which words start at `i`?" inside a DP | the walk from each start (Word Combinations) |
+| maximum / minimum xor with a stored number | [binary trie](../../data-structures/binary-trie-xor/) |
+| queries on versions or on index ranges | persistent trie |
+| substrings of one short string | suffix trie (`n` up to a few thousand) |
 
-Course:
+For situations where a trie is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
 
-- [Stanford CS166: Tries and Suffix Trees slides](https://web.stanford.edu/class/archive/cs/cs166/cs166.1206/lectures/02/Slides02.pdf)
+## Special Cases And Optimisations
 
-Reference:
+### Memory Tricks
 
-- [USACO Guide: Trie](https://usaco.guide/gold/trie)
-- [OI Wiki: Trie](https://en.oi-wiki.org/string/trie/)
+- **Reserve.** When the total length `M` is known before inserting (read all words first), `nodes.reserve(M + 1)` avoids the reallocation peak: 112 MB instead of about 176 MB at $M = 10^6$. A static array `Node pool[MAXN]` does the same.
+- **Skip useless words.** In Word Combinations a word longer than `n` can never occur: not inserting it shrinks the trie for free.
+- **Smaller nodes.** Drop the counters you do not need (`pass_count` in Word Combinations: 108 bytes per node); a `bool` terminal flag when duplicates cannot occur.
+- **Several test cases.** Do not allocate a new trie per test if the sum of lengths is bounded but the number of tests is large; reuse one pool and reset only the nodes used (`nodes.resize(1)` plus `nodes[0] = Node()`). Forgetting to reset a pooled trie is the classic multi-test bug.
 
-Practice:
+### Other Alphabets And The Empty Word
 
-- [CSES Problem Set](https://cses.fi/problemset/)
+- Uppercase, digits or mixed: map each character to `0..σ-1` once (`c - 'A'`, a lookup table) and set the array size to `σ`; a wrong mapping reads outside `next`.
+- The empty word is stored at the root: `insert("")` only changes the root's counters, `contains("")` checks the root's `end_count`.
+- **Root policy.** The template counts every word at the root (`pass_count[0]` = number of words). Some codes leave the root at `0`; then `count_prefix("")` needs a separate counter. Decide once and keep it.
 
-Repo anchors:
+### Static Dictionaries Without A Trie
 
-- practice ladder: [Trie ladder](../../../practice/ladders/strings/trie/)
-- practice note: [Word Combinations](../../../practice/ladders/strings/trie/wordcombinations/)
-- starter template: [trie-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/trie-basic.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
-- xor compare point: [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/)
+For a dictionary that never changes, sort the words: the words with prefix `p` form one contiguous block, from `lower_bound(p)` to
+`lower_bound(p + '{')` (the character after `z`), so prefix counts cost `O(|p| log k)` with almost no extra memory. For Word Combinations,
+hashing works too: group the words by length (at most 1413 distinct lengths when the total is $10^6$, because $1 + 2 + \dots + 1414 > 10^6$) and look up the hash of
+`s[i, i + len)` in a hash set for each length: `O(n · #lengths)` expected.
 
-## Related Topics
+## Connections And History
 
-- [Aho-Corasick](../aho-corasick/)
-- [KMP](../kmp/)
-- [Suffix Automaton](../suffix-automaton/)
-- [String Hashing](../hashing/)
+- **A trie is an automaton.** Each node is a state "the prefix read so far"; [Aho-Corasick](../aho-corasick/) adds failure links (the
+  [KMP](../kmp/) prefix function generalised to many patterns), which turns the trie into a matcher for a whole text. When a statement says
+  "many patterns, one text", the plain trie is not the finish line.
+- **Sorting and hashing.** A trie sorts strings in `O(M · σ)` (radix-sort-like, it compares each character once); sorting with
+  comparisons costs `O(M log k)` character comparisons in the worst case ([Sorting](../../foundations/patterns/sorting/)). Hashing answers
+  exact membership with less memory but loses the prefix structure ([String Hashing](../hashing/)).
+- **Bits and versions.** The [binary trie](../../data-structures/binary-trie-xor/) is the same idea over the bits of integers; the persistent trie
+  ([Persistent Data Structures](../../data-structures/persistent-data-structures/)) keeps old versions; the trie of all suffixes compressed is the
+  [suffix tree](../suffix-tree/).
+- **Trees.** LCP of two stored words is an [LCA](../../graphs/lca/) query on the trie.
+- **History.** R. de la Briandais described the structure in 1959 (*File searching using variable length keys*); E. Fredkin named it in 1960
+  (*Trie Memory*, Communications of the ACM 3(9)), from "re**trie**val" (he pronounced it "tree"; most people now say "try" to tell it apart).
+  D. R. Morrison's PATRICIA (1968) compresses chains of single children, the step towards suffix trees.
+
+## Check Yourself
+
+1. Insert `to`, `tea`, `ted`, `ten`, `i`, `in`, `inn`. How many nodes does the trie have, and what are `pass_count` and `end_count` of the node `te`?
+
+<Hint title="Answer">
+Prefixes: `""`, `t`, `to`, `te`, `tea`, `ted`, `ten`, `i`, `in`, `inn`: 10 nodes (the total length is 17, the bound 18). Node `te`: `pass_count = 3` (tea, ted, ten), `end_count = 0`.
+</Hint>
+
+2. Find the bug, and give a tiny test.
+
+```cpp
+int count_prefix(const string &p) {
+    int cur = 0;
+    for (char ch : p) cur = nodes[cur].next[ch - 'a'];
+    return cur == -1 ? 0 : nodes[cur].pass_count;
+}
+```
+
+<Hint title="Answer">
+The walk does not stop at a missing edge: after `cur = -1` the next character reads `nodes[-1]`. Test: insert `a`, ask `count_prefix("bc")`. Stop at the first `-1` ([template lines 64–67](#the-template)).
+</Hint>
+
+3. The dictionary is a multiset and words are also **erased**. Is the invariant "`pass_count` = words through the node" still valid with the template's `erase`, and what about the node bound `1 + M`?
+
+<Hint title="Answer">
+Yes, `erase` subtracts exactly what `insert` added ([The Counters](#the-counters)). The node bound holds with `M` = total length of all **inserts** (erased nodes are not freed): dead nodes stay, they just have `pass_count = 0` ([Deleting Words](#deleting-words)).
+</Hint>
+
+4. Word Combinations with $n = 10^5$ and $10^5$ words, each of length up to $10^5$ (total $10^6$). Is the walk from every start still fast enough?
+
+<Hint title="Answer">
+Not in the worst case: `s = a^n` with the word `a^L` gives walks of length up to `L`, about $n \cdot L = 10^{10}$ steps. Use Aho-Corasick to list the words ending at each position, or hashing by distinct lengths ([Trie Plus DP](#trie-plus-dp-greedy-or-games), [Static Dictionaries](#static-dictionaries-without-a-trie)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "trie" (and which operation) or name the better tool.
+
+   - (a) $10^5$ online operations: add a word, remove a word, count the stored words that start with a given string.
+   - (b) Count the occurrences of $10^4$ patterns in one text of length $10^6$.
+   - (c) Given $10^5$ numbers, find two whose xor is maximum.
+   - (d) Is the word `w` in a fixed list of 100 words? (once)
+   - (e) Count the ways to split a string of length 5000 into words of a dictionary.
+   - (f) Count the distinct substrings of a string of length $10^5$.
+
+<Hint title="Answer">
+(a) trie with `pass_count`, `insert` / `erase` / `count_prefix`. (b) a trap: many patterns in one text, Aho-Corasick. (c) binary trie (Going Deeper). (d) a trap: too small, a loop or a `set`. (e) trie walk + DP (the motivating problem). (f) a trap: a suffix trie has $O(n^2)$ nodes; use a suffix array or suffix automaton.
+</Hint>
+
+6. (Going Deeper) In the worked example's trie, what is the 4th word in lexicographic order, and the sum of the LCPs over all pairs of words?
+
+<Hint title="Answer">
+The order is `ab, abab, c, cb`, so the 4th is `cb`. Sum of LCPs = `C(2,2)` for each of `a`, `ab`, `c` = 3 ([LCP](#longest-common-prefix-of-two-stored-words)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Word Combinations', url: 'https://cses.fi/problemset/task/1731', note: 'the motivating problem, solved in full above' },
+		{ judge: 'SPOJ', name: 'ADAINDEX - Ada and Indexing', url: 'https://www.spoj.com/problems/ADAINDEX/', note: 'count_prefix per query (the template as is); listed as easy in the VNOI Wiki trie article' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'voi21_bonus - VOI 2021 Phần thưởng', url: 'https://oj.vnoi.info/problem/voi21_bonus', note: 'n ≤ 3·10^5 cards, labels of total length ≤ 10^6, m ≤ 3·10^5 lucky pairs: from a card, jump right to a card whose label is a proper prefix of yours or whose number makes a lucky pair; DP from right to left with the best score per trie node and per number' },
+		{ judge: 'Codeforces', name: '1792D - Fixed Prefix Permutations', url: 'https://codeforces.com/problemset/problem/1792/D', rating: 1700, note: 'a trie over the inverse permutations; the answer is the depth of the walk (the structure invariant on integer alphabets)' },
+		{ judge: 'Codeforces', name: '271D - Good Substrings', url: 'https://codeforces.com/problemset/problem/271/D', rating: 1800, note: 'distinct substrings with at most k bad letters: suffix trie, count new nodes' },
+		{ judge: 'Codeforces', name: '1902E - Collapsing Strings', url: 'https://codeforces.com/problemset/problem/1902/E', rating: 1900, note: 'sum of pass_count along the walk of each reversed string (pass_count as a sum of LCPs)' },
+		{ judge: 'Codeforces', name: '633C - Spy Syndrome 2', url: 'https://codeforces.com/problemset/problem/633/C', rating: 1900, note: 'the Word Combinations walk with reconstruction of one split' },
+		{ judge: 'Codeforces', name: '455B - A Lot of Games', url: 'https://codeforces.com/problemset/problem/455/B', rating: 1900, note: 'win/lose DP on the trie as a game tree (trie plus games)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '514C - Watto and Mechanism', url: 'https://codeforces.com/problemset/problem/514/C', rating: 2000, note: 'search with exactly one changed character: DFS on the trie with a "changed" flag (or hashing)' },
+		{ judge: 'Codeforces', name: '965E - Short Code', url: 'https://codeforces.com/problemset/problem/965/E', rating: 2200, note: 'greedy on subtrees, depth multisets merged small-to-large' },
+		{ judge: 'AtCoder', name: 'ARC087 E - Prefix-free Game', url: 'https://atcoder.jp/contests/arc087/tasks/arc087_c', note: 'Grundy values of the missing subtrees of a trie' },
+		{ judge: 'VNOJ', name: 'pvhoi22_5_lcp - PVHOI 2.2 Tiền tố chung dài nhất', url: 'https://oj.vnoi.info/problem/pvhoi22_5_lcp', note: 'n ≤ 5000 strings, total length ≤ 4·10^6: choose k of them to maximise the sum of pairwise LCPs; the LCP of two words is the depth of their LCA in the trie, so a knapsack DP over the trie (how many chosen words per subtree)' },
+	]}
+/>
+
+For *Collapsing Strings*:
+
+<Hint n={1}>
+`|C(a, b)| = |a| + |b| - 2 · (longest common prefix of reverse(a) and b)`. The sum of `|a| + |b|` over all ordered pairs is easy.
+</Hint>
+
+<Hint n={2}>
+Insert every `b` into a trie. Walking `reverse(a)` down the trie, the sum of `pass_count` over the nodes visited (root excluded) is the sum of the LCPs with all `b`.
+</Hint>
+
+For *Watto and Mechanism*:
+
+<Hint n={1}>
+Insert the memory strings. A query must match with exactly one character different: DFS from the root with the position `i` and a flag "already changed".
+</Hint>
+
+<Hint n={2}>
+After the change, the rest must match exactly: that part is a plain `contains` walk. The alphabet is `abc`, so the DFS branches at most twice per position before the change.
+</Hint>
+
+For *Short Code*:
+
+<Hint n={1}>
+Each name gets a distinct prefix as its code; in the trie, choose for each name a node on its path, all different, minimising the total depth.
+</Hint>
+
+<Hint n={2}>
+Bottom-up: keep a max-heap of the chosen depths in each subtree. At a node that is not a word end (and not the root), replace the deepest chosen depth by this node's depth. Merge the heaps small-to-large.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Trie: contest checklist">
+
+**Key takeaways:**
+
+- A node is a prefix; edges add one character; node `0` is the empty prefix.
+- `pass_count` = words with this prefix, `end_count` = words equal to it; a path is not a word.
+- Every operation is `O(|w|)`; at most `1 + M` nodes, 112 bytes each with 26 children.
+- The walk from each start lists every word that begins there and stops at the first missing edge.
+
+**Recognition cues:** "dictionary", "starts with", "prefix count", "autocomplete", "split into words", "lexicographic order of words", "max xor" (binary trie).
+
+**Core to know by heart:**
+
+```cpp
+void insert(const string &s) {
+    int cur = 0; nodes[cur].pass_count++;
+    for (char ch : s) {
+        int c = ch - 'a';
+        if (nodes[cur].next[c] == -1) { nodes[cur].next[c] = nodes.size(); nodes.push_back(Node()); }
+        cur = nodes[cur].next[c]; nodes[cur].pass_count++;
+    }
+    nodes[cur].end_count++;
+}
+```
+
+**Before submitting:**
+
+- `end_count` for words, `pass_count` for prefixes ([mistakes 1–2](#common-mistakes));
+- children start at `-1`, no references across `push_back` ([mistakes 3–4](#common-mistakes));
+- the walk restarts at the root and stops at `-1` ([mistake 5](#common-mistakes));
+- memory: nodes × 112 bytes, reserve if close ([Memory Tricks](#memory-tricks)); reset between test cases;
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** total length $M \le 10^6$ → about 112 MB of dense nodes; walk from every start `O(n · L)` (fine for $n \le 5000$); beyond that Aho-Corasick or hashing.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem and the brute force; ask for the cost at the limits ($5 \cdot 10^9$).
+2. (10 min) Build the trie of `ab, abab, c, cb` on the board, writing each node's prefix inside it. Ask "what does this node mean?" until students say "a prefix".
+3. (10 min) `pass_count` and `end_count` with `car, card, car`; then `contains("ca")` without `end_count` (the counterexample).
+4. (10 min) The Word Combinations walk on `ababc` with the second visualizer; students predict each `dp[i]`.
+5. (10 min) The template: line by line, then mistakes 3 and 4 (uninitialised children, dangling reference).
+
+**Homework:** Word Combinations, Ada and Indexing.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The structure invariant and the node bound `1 + M`; memory at $M = 10^6$ (112 MB, the reallocation peak).
+7. (15 min) Lexicographic DFS and the `k`-th word; LCP = LCA.
+8. (15 min) The binary trie preview: max xor of `6` with `{5, 9}`; send students to the Binary Trie page.
+9. (5 min) Inject mistake 1 into the solution and run the stress test live.
+
+**Homework:** Collapsing Strings, Spy Syndrome 2; strong students Short Code.
+
+**Board example:** `ab, abab, c, cb`, with the walk from `i = 0` on `ababc` meeting two words.
+
+**Questions to ask:** "Why does a query not depend on the number of words?" "Which counter answers 'how many words start with `p`'?" "When is sorting enough?"
+
+**Typical mistakes:** Common Mistakes 1–2 (counter confusion), 3 (children `0` vs `-1`), 4 (only under sanitizers or on large inputs), 5 in DP walks; the multi-test reset in [Memory Tricks](#memory-tricks).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [VNOI Wiki: Trie](https://wiki.vnoi.info/algo/string/trie) (in Vietnamese): array and pointer implementations with `exist` / `cnt` (our `end_count` / `pass_count`), deletion, sorting, LCP via LCA, `k`-th string, the binary trie, the exercise list with the VNOJ problems.
+- [USACO Guide: Tries (Advanced, String Searching)](https://usaco.guide/adv/string-search#tries) and [OI Wiki: Trie](https://en.oi-wiki.org/string/trie/): implementations, the xor trie, persistent tries.
+- [Stanford CS166: Tries and Suffix Trees (slides)](https://web.stanford.edu/class/archive/cs/cs166/cs166.1206/lectures/02/Slides02.pdf): tries, Patricia tries, suffix tries and trees.
+- E. Fredkin, *Trie Memory*, Communications of the ACM 3(9), 1960; R. de la Briandais, *File searching using variable length keys*, 1959; the [Archive of Formal Proofs entry on tries](https://www.isa-afp.org/entries/Trie.html) cites Fredkin as the origin.
+- [CSES Problem Set](https://cses.fi/problemset/), string algorithms section.
+
+**Repo anchors:**
+
+- Template: [trie-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/trie-basic.cpp) and its test `trie-basic.test.cpp`
+- [Word Combinations note](../../../practice/ladders/strings/trie/wordcombinations/), [Trie ladder](../../../practice/ladders/strings/trie/)
+- [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Aho-Corasick](../aho-corasick/) (the trie with failure links), [Binary Trie / XOR Queries](../../data-structures/binary-trie-xor/) (the trie over bits), then the [suffix structures](../suffix-array-lcp/).

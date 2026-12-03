@@ -6,10 +6,9 @@
 // Idea: sweep by x; active convex polygons form a laminar family of vertical
 // intervals. Order active kingdoms by their lower boundary, take the predecessor
 // below the query y, then climb parents until the upper boundary contains y.
+// All comparisons are exact (__int128 fractions); see Frac below.
 
 #include <algorithm>
-#include <cassert>
-#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -65,18 +64,31 @@ struct Polygon {
     vector<Point> upper;
     long long min_x = 0;
     long long max_x = 0;
-    long long start_y = 0;
 };
 
-static vector<Polygon> polygons;
-static long double sweep_x = 0;
+// Exact rational y-value of a chain at abscissa X2 / 2 (X2 is twice the sweep x, so the sweep can
+// stand at x - 0.5, x or x + 0.5). num is up to ~1.2e19 and den up to 4e9, so cross products of two
+// fractions stay below 5e28: __int128 is enough. Floating point is not: two distinct values at an
+// integer x can differ by only 1 / dx ~ 5e-10 while y itself is ~1e9.
+struct Frac {
+    __int128 num;
+    __int128 den;  // > 0
+};
 
-static int segment_index(const vector<Point>& chain, long double x) {
+static bool frac_less(const Frac& a, const Frac& b) {
+    return a.num * b.den < b.num * a.den;
+}
+
+static vector<Polygon> polygons;
+static long long sweep_x2 = 0;  // twice the sweep-line abscissa
+
+// Last segment whose left end is at or before X2 / 2 (chains are sorted by x).
+static int segment_index(const vector<Point>& chain, long long x2) {
     int left = 0;
     int right = static_cast<int>(chain.size()) - 2;
     while (left < right) {
         int mid = (left + right + 1) >> 1;
-        if (static_cast<long double>(chain[mid].x) <= x) {
+        if (2 * chain[mid].x <= x2) {
             left = mid;
         } else {
             right = mid - 1;
@@ -85,32 +97,20 @@ static int segment_index(const vector<Point>& chain, long double x) {
     return left;
 }
 
-static long double line_y(const vector<Point>& chain, long double x) {
-    int idx = segment_index(chain, x);
+static Frac chain_value(const vector<Point>& chain, long long x2) {
+    int idx = segment_index(chain, x2);
     const Point& a = chain[idx];
     const Point& b = chain[idx + 1];
-    long double dx = static_cast<long double>(b.x - a.x);
-    long double t = (x - static_cast<long double>(a.x)) / dx;
-    return static_cast<long double>(a.y) +
-           (static_cast<long double>(b.y - a.y) * t);
+    __int128 dx = b.x - a.x;  // > 0: the sweep never evaluates a chain at its vertical end
+    return Frac{2 * static_cast<__int128>(a.y) * dx + static_cast<__int128>(b.y - a.y) * (x2 - 2 * a.x), 2 * dx};
 }
 
-static bool lower_less_than_value(int id, long double y) {
-    return line_y(polygons[id].lower, sweep_x) < y;
+static bool lower_less_than(int id, const Frac& y) {
+    return frac_less(chain_value(polygons[id].lower, sweep_x2), y);
 }
 
-static bool upper_greater_than_y(int id, long long x, long long y) {
-    const vector<Point>& chain = polygons[id].upper;
-    int idx = segment_index(chain, static_cast<long double>(x));
-    const Point& a = chain[idx];
-    const Point& b = chain[idx + 1];
-    __int128 orient = static_cast<__int128>(b.x - a.x) * (y - a.y) -
-                      static_cast<__int128>(b.y - a.y) * (x - a.x);
-    return orient < 0;
-}
-
-static bool upper_greater_than_value(int id, long double y) {
-    return line_y(polygons[id].upper, sweep_x) > y;
+static bool upper_greater_than(int id, const Frac& y) {
+    return frac_less(y, chain_value(polygons[id].upper, sweep_x2));
 }
 
 struct Event {
@@ -142,9 +142,10 @@ static unsigned next_rand() {
 
 static bool polygon_less(int lhs, int rhs) {
     if (lhs == rhs) return false;
-    long double yl = line_y(polygons[lhs].lower, sweep_x);
-    long double yr = line_y(polygons[rhs].lower, sweep_x);
-    if (fabsl(yl - yr) > 1e-18L) return yl < yr;
+    Frac yl = chain_value(polygons[lhs].lower, sweep_x2);
+    Frac yr = chain_value(polygons[rhs].lower, sweep_x2);
+    if (frac_less(yl, yr)) return true;
+    if (frac_less(yr, yl)) return false;
     return lhs < rhs;
 }
 
@@ -202,10 +203,10 @@ static Node* erase(Node* root, int id) {
     return root;
 }
 
-static int predecessor_by_value(Node* root, long double y) {
+static int predecessor_by_value(Node* root, const Frac& y) {
     int result = 0;
     while (root != nullptr) {
-        if (lower_less_than_value(root->id, y)) {
+        if (lower_less_than(root->id, y)) {
             result = root->id;
             root = root->right;
         } else {
@@ -237,10 +238,9 @@ int main() {
         polygons[id].upper = build_chain(pts, true);
         polygons[id].min_x = polygons[id].lower.front().x;
         polygons[id].max_x = polygons[id].lower.back().x;
-        polygons[id].start_y = polygons[id].lower.front().y;
 
         events.push_back({polygons[id].max_x, 0, id, 0, 0});
-        events.push_back({polygons[id].min_x, 2, id, polygons[id].start_y, 0});
+        events.push_back({polygons[id].min_x, 2, id, polygons[id].lower.front().y, 0});
     }
 
     vector<long long> qx(q), qy(q);
@@ -265,20 +265,20 @@ int main() {
 
     for (const Event& event : events) {
         if (event.type == 0) {
-            sweep_x = static_cast<long double>(event.x) - 0.5L;
+            sweep_x2 = 2 * event.x - 1;
             active = erase(active, event.id);
             continue;
         }
 
         if (event.type == 2) {
-            sweep_x = static_cast<long double>(event.x) + 0.5L;
-            long double probe = line_y(polygons[event.id].lower, sweep_x);
+            sweep_x2 = 2 * event.x + 1;
+            Frac probe = chain_value(polygons[event.id].lower, sweep_x2);
             int node = predecessor_by_value(active, probe);
-            if (node != 0 && !upper_greater_than_value(node, probe)) {
+            if (node != 0 && !upper_greater_than(node, probe)) {
                 int cur = node;
                 for (int j = LOG - 1; j >= 0; --j) {
                     int anc = up[j][cur];
-                    if (anc != 0 && !upper_greater_than_value(anc, probe)) {
+                    if (anc != 0 && !upper_greater_than(anc, probe)) {
                         cur = anc;
                     }
                 }
@@ -293,17 +293,18 @@ int main() {
             continue;
         }
 
-        sweep_x = static_cast<long double>(event.x);
-        int node = predecessor_by_value(active, static_cast<long double>(event.y));
+        sweep_x2 = 2 * event.x;
+        Frac house{event.y, 1};
+        int node = predecessor_by_value(active, house);
         if (node == 0) {
             answer[event.id] = 0;
             continue;
         }
-        if (!upper_greater_than_y(node, event.x, event.y)) {
+        if (!upper_greater_than(node, house)) {
             int cur = node;
             for (int j = LOG - 1; j >= 0; --j) {
                 int anc = up[j][cur];
-                if (anc != 0 && !upper_greater_than_y(anc, event.x, event.y)) {
+                if (anc != 0 && !upper_greater_than(anc, house)) {
                     cur = anc;
                 }
             }

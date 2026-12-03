@@ -1,84 +1,90 @@
-// Template: Probability distribution DP on repeated discrete steps
-// Signal: one random process with a bounded integer state, repeated independent steps, and the answer is an exact probability or expectation from the final PMF.
-// Assumes: each step distribution is fixed, discrete, and finite; the maximum reachable sum/state is manageable.
-// Exposes: advance_distribution(cur, step_prob), repeated_distribution(steps, step_prob), probability_range(dist, l, r), and expectation_value(dist).
-// Complexity: O(steps * max_state * support) for repeated_distribution, with O(max_state) memory per layer.
+// Template: Probability distribution DP on repeated discrete steps (floating point or modulo a prime)
+// Signal: one random process with a bounded integer state, repeated independent steps, and the answer is an exact
+//         probability or expectation read from the final distribution.
+// Assumes: states are the integers 0..max_state and every table is indexed by the value itself: dist[s] = probability
+//          that the state equals s, step[d] = probability that one step adds d (d = 0..size - 1). The step distribution
+//          is fixed, discrete and finite. T = long double (print with fixed precision) or Mint (the answer P/Q printed as
+//          P * Q^-1 modulo the prime MOD; needs MOD not dividing Q).
+// Exposes: Mint, advance_distribution(cur, step), repeated_distribution(steps, step), probability_range(dist, l, r),
+//          expectation_value(dist).
+// Complexity: O(steps * max_state * support) time for repeated_distribution, O(max_state) memory (two layers).
 // Main trap: simulating random trials instead of propagating exact probability mass.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/probability/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/diceprobability/
 
 #include <algorithm>
+#include <iomanip>
 #include <iostream>
 #include <vector>
 
 using namespace std;
 
-vector<long double> advance_distribution(
-    const vector<long double>& cur,
-    const vector<long double>& step_prob
-) {
-    int max_sum = static_cast<int>(cur.size()) - 1;
-    int max_step = static_cast<int>(step_prob.size()) - 1;
-    vector<long double> nxt(max_sum + max_step + 1, 0.0L);
+const long long MOD = 998244353;  // a prime
 
-    for (int sum = 0; sum <= max_sum; ++sum) {
-        if (cur[sum] == 0.0L) {
-            continue;
-        }
-        for (int step = 0; step <= max_step; ++step) {
-            if (step_prob[step] == 0.0L) {
-                continue;
-            }
-            nxt[sum + step] += cur[sum] * step_prob[step];
-        }
+struct Mint {
+    long long v = 0;
+    Mint(long long x = 0) : v((x % MOD + MOD) % MOD) {}
+    Mint operator+(Mint o) const { return Mint(v + o.v); }
+    Mint operator-(Mint o) const { return Mint(v - o.v); }
+    Mint operator*(Mint o) const { return Mint(v * o.v); }
+    Mint& operator+=(Mint o) { return *this = *this + o; }
+    bool operator==(Mint o) const { return v == o.v; }
+    Mint pow(long long e) const {
+        Mint r(1), b = *this;
+        for (; e > 0; e >>= 1, b = b * b)
+            if (e & 1) r = r * b;
+        return r;
+    }
+    Mint inv() const { return pow(MOD - 2); }  // Fermat; v != 0
+    Mint operator/(Mint o) const { return *this * o.inv(); }
+};
+
+template <class T>
+vector<T> advance_distribution(const vector<T>& cur, const vector<T>& step) {
+    vector<T> nxt(cur.size() + step.size() - 1, T(0));
+    for (int s = 0; s < (int)cur.size(); ++s) {
+        if (cur[s] == T(0)) continue;  // no mass at s
+        for (int d = 0; d < (int)step.size(); ++d)
+            nxt[s + d] += cur[s] * step[d];  // total probability
     }
     return nxt;
 }
 
-vector<long double> repeated_distribution(
-    int steps,
-    const vector<long double>& step_prob
-) {
-    vector<long double> dist(1, 1.0L);
-    for (int i = 0; i < steps; ++i) {
-        dist = advance_distribution(dist, step_prob);
-    }
+template <class T>
+vector<T> repeated_distribution(int steps, const vector<T>& step) {
+    vector<T> dist(1, T(1));  // before any step: state 0 with probability 1
+    for (int i = 0; i < steps; ++i) dist = advance_distribution(dist, step);
     return dist;
 }
 
-long double probability_range(const vector<long double>& dist, int left, int right) {
-    left = max(left, 0);
-    right = min(right, static_cast<int>(dist.size()) - 1);
-    if (left > right) {
-        return 0.0L;
-    }
-
-    long double ans = 0.0L;
-    for (int x = left; x <= right; ++x) {
-        ans += dist[x];
-    }
+template <class T>
+T probability_range(const vector<T>& dist, int l, int r) {
+    l = max(l, 0);
+    r = min(r, (int)dist.size() - 1);
+    T ans(0);
+    for (int s = l; s <= r; ++s) ans += dist[s];
     return ans;
 }
 
-long double expectation_value(const vector<long double>& dist) {
-    long double ans = 0.0L;
-    for (int x = 0; x < static_cast<int>(dist.size()); ++x) {
-        ans += static_cast<long double>(x) * dist[x];
-    }
+template <class T>
+T expectation_value(const vector<T>& dist) {
+    T ans(0);
+    for (int s = 0; s < (int)dist.size(); ++s) ans += T(s) * dist[s];
     return ans;
 }
 
 int main() {
-    vector<long double> fair_die(7, 0.0L);
-    for (int face = 1; face <= 6; ++face) {
-        fair_die[face] = 1.0L / 6.0L;
-    }
+    vector<long double> die(7, 0.0L);  // a fair die: step[d] for d = 0..6
+    for (int f = 1; f <= 6; ++f) die[f] = 1.0L / 6;
+    vector<long double> dist = repeated_distribution(2, die);
+    cout << fixed << setprecision(6) << probability_range(dist, 9, 10) << '\n';  // 0.194444 = 7/36
+    cout << expectation_value(dist) << '\n';                                     // 7.000000
 
-    vector<long double> dist = repeated_distribution(2, fair_die);
-    cout.setf(ios::fixed);
-    cout.precision(6);
-    cout << static_cast<double>(probability_range(dist, 9, 10)) << '\n';
-    cout << static_cast<double>(expectation_value(dist)) << '\n';
+    vector<Mint> dieM(7);
+    for (int f = 1; f <= 6; ++f) dieM[f] = Mint(1) / Mint(6);
+    vector<Mint> distM = repeated_distribution(2, dieM);
+    cout << probability_range(distM, 9, 10).v << '\n';  // 7 * 36^-1 mod 998244353
+    cout << expectation_value(distM).v << '\n';         // 7
     return 0;
 }

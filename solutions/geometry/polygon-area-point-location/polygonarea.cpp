@@ -2,8 +2,10 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2191
 // Topic: shoelace formula, signed area, polygon geometry
-// Idea: sum cross(p[i], p[i+1]) around the polygon, including the closing
+// Idea: sum cross(p[i], p[(i + 1) % n]) around the polygon, including the closing
 // edge. The absolute value of that signed sum is exactly twice the polygon area.
+// Vertices are a 0-based vector; the running sum is __int128 (partial sums can pass
+// 9.2e18 even though the final 2A <= 8e18 fits long long).
 
 #include <algorithm>
 #include <iostream>
@@ -55,7 +57,7 @@ int main() {
     i128 area2 = 0;
     for (int i = 0; i < n; ++i) {
         const Point& a = poly[i];
-        const Point& b = poly[(i + 1 == n) ? 0 : i + 1];
+        const Point& b = poly[(i + 1) % n];  // the closing edge p[n-1] -> p[0] too
         area2 += static_cast<i128>(a.x) * b.y - static_cast<i128>(a.y) * b.x;
     }
 

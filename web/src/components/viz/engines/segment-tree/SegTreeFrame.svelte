@@ -19,9 +19,8 @@
 		bare?: boolean;
 	}
 	let { demo, lang = 'en', step = 'last', input, bare = false }: Props = $props();
-	const index = $derived(step === 'last' ? -1 : step);
 </script>
 
-<DemoFigure {demo} {lang} step={index} {input} {bare}>
+<DemoFigure {demo} {lang} {step} {input} {bare}>
 	{#snippet draw(frame: StFrame)}<SegTreeView {frame} {lang} />{/snippet}
 </DemoFigure>

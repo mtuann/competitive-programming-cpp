@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { markStroke, type Mark } from './marks';
+	import ArrowMarkers from './ArrowMarkers.svelte';
+	import { arrowUrl } from './arrows';
+	import type { Mark } from './marks';
 	import { edgeBends } from './layout';
 
 	interface GNode {
@@ -49,7 +51,6 @@
 	const X = (n: GNode) => PAD + n.x * (width - 2 * PAD);
 	const Y = (n: GNode) => titleH + PAD + n.y * (height - 2 * PAD);
 	const byId = $derived(new Map(nodes.map((n) => [n.id, n])));
-	const MARKS: (Mark | 'none')[] = ['none', 'active', 'visited', 'done', 'candidate', 'bad', 'muted', 'range'];
 	const uid = $props.id();
 	const autoBends = $derived.by(() => {
 		if (!autoBend) return [];
@@ -95,13 +96,7 @@
 </script>
 
 <svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={`max-width:${width}px`} role="img" aria-label={title ?? 'graph'}>
-	<defs>
-		{#each MARKS as m}
-			<marker id={`cpv-arrow-${uid}-${m}`} viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth={HEAD} markerHeight={HEAD} orient="auto">
-				<path d="M0 1 L10 5 L0 9 z" fill={markStroke[m]} />
-			</marker>
-		{/each}
-	</defs>
+	<ArrowMarkers {uid} prefix="cpv-arrow" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 
 	{#each edges as e, k (k)}
@@ -112,7 +107,7 @@
 				class:dashed={e.dashed}
 				data-mark={e.mark}
 				d={g.path}
-				marker-end={directed ? `url(#cpv-arrow-${uid}-${e.mark ?? 'none'})` : undefined}
+				marker-end={directed ? arrowUrl(uid, e.mark, 'cpv-arrow') : undefined}
 			/>
 		{/if}
 	{/each}
