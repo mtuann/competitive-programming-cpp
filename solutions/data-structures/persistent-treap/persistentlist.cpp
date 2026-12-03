@@ -1,7 +1,11 @@
 // Problem: Persistent List
 // Judge: E-olymp
 // Source URL: https://eolymp.com/en/problems/2957
+// Original: HSE Saint Petersburg, 1st year, spring 2020, homework 12 (persistence), problem 12D
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-treap/persistentlist/
+// Solution: one persistent implicit treap; list i is roots[i]. merge -> merge(roots[i], roots[j]);
+// head -> split(roots[i], 1); tail -> split_back(roots[i], 1). Lists may be merged with themselves ("merge 1 1" is in
+// the sample), so the merge coin uses sizes, not stored priorities, and sizes saturate (a list can reach 2^100000).
 
 #include <cstdint>
 #include <iostream>
@@ -14,139 +18,138 @@ using namespace std;
 
 struct PersistentTreapList {
     static constexpr int MOD = 1000000007;
+    static constexpr uint64_t CAP = uint64_t(1) << 62;  // sizes saturate here
 
     struct Node {
-        int value = 0;
-        int sum = 0;
-        int size = 1;
-        uint32_t prior = 0;
-        int left = -1;
-        int right = -1;
+        int left = 0, right = 0;
+        int value = 0, sum = 0;  // modulo MOD
+        uint64_t size = 0;
     };
 
-    vector<Node> nodes;
-    mt19937 rng{712367821u};
+    vector<Node> t;
+    mt19937_64 rng{20261203};
 
-    int singleton(long long value) {
-        int value_mod = static_cast<int>(value % MOD);
-        if (value_mod < 0) {
-            value_mod += MOD;
-        }
-        nodes.push_back(Node{value_mod, value_mod, 1, rng(), -1, -1});
-        return static_cast<int>(nodes.size()) - 1;
+    explicit PersistentTreapList(size_t reserve_nodes = 0) {
+        t.reserve(reserve_nodes + 1);
+        t.push_back(Node{});  // node 0: the empty list
     }
 
-    int size(int root) const {
-        return root == -1 ? 0 : nodes[root].size;
+    uint64_t size(int v) const { return t[v].size; }
+    int sum(int v) const { return t[v].sum; }
+    size_t node_count() const { return t.size() - 1; }
+
+    int make(long long x) {
+        int m = int(((x % MOD) + MOD) % MOD);
+        t.push_back(Node{0, 0, m, m, 1});
+        return int(t.size()) - 1;
     }
 
-    int total_sum(int root) const {
-        return root == -1 ? 0 : nodes[root].sum;
-    }
-
+    // The concatenation a + b as a new version; a and b stay unchanged.
     int merge(int a, int b) {
-        if (a == -1 || b == -1) {
-            return a == -1 ? b : a;
+        if (!a || !b) return a ? a : b;  // nothing is rewritten: share the root itself
+        if (rng() % (size(a) + size(b)) < size(a)) {
+            int c = copy(a);
+            int r = merge(t[a].right, b);
+            t[c].right = r;
+            pull(c);
+            return c;
         }
-        if (nodes[a].prior > nodes[b].prior) {
-            int cur = clone_node(a);
-            nodes[cur].right = merge(nodes[cur].right, b);
-            pull(cur);
-            return cur;
-        }
-        int cur = clone_node(b);
-        nodes[cur].left = merge(a, nodes[cur].left);
-        pull(cur);
-        return cur;
+        int c = copy(b);
+        int l = merge(a, t[b].left);
+        t[c].left = l;
+        pull(c);
+        return c;
     }
 
-    pair<int, int> split_prefix(int root, int k) {
-        if (root == -1) {
-            return {-1, -1};
+    // (first k elements, the rest); requires k <= size(v) and k < CAP.
+    pair<int, int> split(int v, uint64_t k) {
+        if (!v) return {0, 0};
+        int c = copy(v);
+        uint64_t ls = size(t[v].left);
+        if (k <= ls) {
+            auto [a, b] = split(t[v].left, k);
+            t[c].left = b;
+            pull(c);
+            return {a, c};
         }
-        int left_size = size(nodes[root].left);
-        if (k <= left_size) {
-            int cur = clone_node(root);
-            auto [a, b] = split_prefix(nodes[cur].left, k);
-            nodes[cur].left = b;
-            pull(cur);
-            return {a, cur};
+        auto [a, b] = split(t[v].right, k - ls - 1);
+        t[c].right = a;
+        pull(c);
+        return {c, b};
+    }
+
+    // (all but the last k elements, the last k); requires k <= size(v) and k < CAP.
+    pair<int, int> split_back(int v, uint64_t k) {
+        if (!v) return {0, 0};
+        int c = copy(v);
+        uint64_t rs = size(t[v].right);
+        if (k <= rs) {
+            auto [a, b] = split_back(t[v].right, k);
+            t[c].right = a;
+            pull(c);
+            return {c, b};
         }
-        int cur = clone_node(root);
-        auto [a, b] = split_prefix(nodes[cur].right, k - left_size - 1);
-        nodes[cur].right = a;
-        pull(cur);
-        return {cur, b};
+        auto [a, b] = split_back(t[v].left, k - rs - 1);
+        t[c].left = b;
+        pull(c);
+        return {a, c};
+    }
+
+    vector<int> to_vector(int v) const {
+        vector<int> out, st;
+        while (v || !st.empty()) {
+            while (v) st.push_back(v), v = t[v].left;
+            v = st.back();
+            st.pop_back();
+            out.push_back(t[v].value);
+            v = t[v].right;
+        }
+        return out;
     }
 
 private:
-    int clone_node(int v) {
-        nodes.push_back(nodes[v]);
-        return static_cast<int>(nodes.size()) - 1;
+    int copy(int v) {
+        t.push_back(t[v]);  // by value: push_back may reallocate
+        return int(t.size()) - 1;
     }
 
     void pull(int v) {
-        if (v == -1) {
-            return;
-        }
-        nodes[v].size = 1 + size(nodes[v].left) + size(nodes[v].right);
-        long long sum = nodes[v].value;
-        if (nodes[v].left != -1) {
-            sum += nodes[nodes[v].left].sum;
-        }
-        if (nodes[v].right != -1) {
-            sum += nodes[nodes[v].right].sum;
-        }
-        nodes[v].sum = static_cast<int>(sum % MOD);
+        Node& x = t[v];
+        uint64_t s = 1 + t[x.left].size + t[x.right].size;
+        x.size = s < CAP ? s : CAP;
+        x.sum = int((0LL + x.value + t[x.left].sum + t[x.right].sum) % MOD);
     }
 };
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
     int n;
     cin >> n;
-
-    PersistentTreapList treap;
-    vector<int> roots;
-    roots.reserve(n + 2);
-    roots.push_back(-1);
-    for (int i = 0; i < n; i++) {
+    PersistentTreapList pt(size_t(n) + 6000000);  // 144 MB, measured at most 5.2e6 nodes: no regrowth
+    vector<int> roots(1, 0);  // lists are numbered from 1
+    roots.reserve(size_t(n) + 200005);
+    for (int i = 0; i < n; ++i) {
         long long x;
         cin >> x;
-        roots.push_back(treap.singleton(x));
+        roots.push_back(pt.make(x));
     }
-
-    int q;
-    cin >> q;
-    while (q--) {
-        string type;
-        cin >> type;
-        if (type == "merge") {
-            int i, j;
-            cin >> i >> j;
-            int root = treap.merge(roots[i], roots[j]);
-            roots.push_back(root);
-            cout << treap.total_sum(root) << '\n';
-        } else if (type == "head") {
-            int i;
-            cin >> i;
-            auto [a, b] = treap.split_prefix(roots[i], 1);
-            roots.push_back(a);
-            cout << treap.total_sum(a) << '\n';
+    int m;
+    cin >> m;
+    string op;
+    while (m--) {
+        int i, j;
+        cin >> op >> i;
+        if (op == "merge") {
+            cin >> j;
+            roots.push_back(pt.merge(roots[i], roots[j]));
+            cout << pt.sum(roots.back()) << '\n';
+        } else {
+            auto [a, b] = op == "head" ? pt.split(roots[i], 1) : pt.split_back(roots[i], 1);
+            roots.push_back(a);  // the left part gets the smaller number
             roots.push_back(b);
-            cout << treap.total_sum(b) << '\n';
-        } else if (type == "tail") {
-            int i;
-            cin >> i;
-            auto [a, b] = treap.split_prefix(roots[i], treap.size(roots[i]) - 1);
-            roots.push_back(a);
-            cout << treap.total_sum(a) << '\n';
-            roots.push_back(b);
-            cout << treap.total_sum(b) << '\n';
+            cout << pt.sum(a) << '\n' << pt.sum(b) << '\n';
         }
     }
-
     return 0;
 }

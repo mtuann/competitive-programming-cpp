@@ -1,0 +1,725 @@
+---
+title: "X-Fast / Y-Fast Tries"
+description: "X-fast trie và y-fast trie: tập có thứ tự trên các số nguyên W bit, trả lời khóa liền trước và liền sau bằng một lần tìm kiếm nhị phân trên W + 1 độ dài tiền tố, tức O(log W) lần tra bảng băm thay cho một đường đi xuống cây. X-fast lưu mọi tiền tố của mọi khóa (bộ nhớ O(n W), cập nhật O(W)); y-fast chỉ giữ một đại diện cho mỗi nhóm khoảng W khóa (bộ nhớ O(n)). Kèm cây van Emde Boas, fusion tree và cây bitset 64 nhánh, cấu trúc thắng tất cả trong thực tế."
+level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/data-structures/binary-trie-xor
+  - topics/data-structures/hash-tables-universal-perfect
+related:
+  - topics/data-structures/b-trees
+  - topics/data-structures/skip-lists
+  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/balanced-bsts
+  - topics/foundations/bit-tricks
+  - topics/foundations/recurrences-master-theorem
+  - topics/data-structures/fenwick-tree
+templates:
+  - templates/data-structures/x-fast-trie.cpp
+  - templates/data-structures/y-fast-trie.cpp
+  - templates/data-structures/fast-set-64ary.cpp
+translation:
+  sourceHash: "d74ebdfeda96"
+  status: draft
+---
+
+import XFastFrame from '~/components/viz/x-fast-y-fast-tries/XFastFrame.svelte';
+import XFastViz from '~/components/viz/x-fast-y-fast-tries/XFastViz.svelte';
+import { frames } from '~/components/viz/x-fast-y-fast-tries/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const f = frames();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (100 phút):* cả trang.
+
+Khi các khóa là số nguyên nhỏ hơn $2^W$, một tập có thứ tự không nhất thiết phải so sánh khóa. **X-fast trie** lưu mọi tiền tố
+của mọi khóa trong một bảng băm, nên câu hỏi "tiền tố dài nhất của `x` có trong bảng dài bao nhiêu?" được trả lời bằng **tìm kiếm
+nhị phân trên độ dài tiền tố**: khoảng $\log_2 W$ lần tra, 5 lần với khóa 30 bit. **Y-fast trie** làm điều tương tự nhưng chỉ lưu một
+khóa cho mỗi nhóm khoảng $W$ khóa, nên chỉ cần bộ nhớ $O(n)$. Cả hai là lời giải sách giáo khoa cho "tìm khóa liền trước nhanh hơn $\log n$".
+
+## Nhìn nhanh
+
+- **Dùng khi:** các khóa là số nguyên trong một miền cố định $[0, 2^W)$ và các thao tác là chèn, xóa, kiểm tra thuộc, khóa liền trước và liền sau ("giá trị lớn nhất đã lưu `≤ x`", "giá trị nhỏ nhất `≥ x`", "đèn gần nhất ở mỗi phía", "giá trị trước đó gần nhất"); khi bài học chính là bài toán khóa liền trước trên số nguyên (ODS chương 13, một môn học về cấu trúc dữ liệu trên mô hình word-RAM); khi bạn muốn thấy băm và bit thắng $O(\log n)$ dựa trên so sánh như thế nào.
+- **Không dùng khi:**
+  - được dùng `std::set` và nó đủ nhanh: nó làm đúng việc này mà không cần viết code, khoảng 40 byte mỗi khóa, so với 134 MB cho một x-fast trie $2 \cdot 10^5$ khóa ([Heaps And Ordered Sets](../heaps-and-ordered-sets/), [số liệu](#quy-mô-tới-đâu));
+  - miền giá trị đủ nhỏ để mỗi giá trị một bit ($U$ tới khoảng $10^8$–$10^9$, tức $U/8$ byte): **cây bitset 64 nhánh** ([Các biến thể](#cây-bitset-64-nhánh-fast-set)) đơn giản hơn và nhanh hơn 10–100 lần;
+  - bạn cần phần tử nhỏ thứ `k` hay thứ hạng: trie không đếm; hãy dùng [PBDS](../pbds-order-statistics/), [cây Fenwick](../fenwick-tree/) trên giá trị, hoặc [B-tree](../b-trees/) có kích thước cây con;
+  - truy vấn là "cực đại `x xor y`": đó là một lượt đi tham lam xuống [trie nhị phân](../binary-trie-xor/) thường, không cần băm tiền tố;
+  - khóa không phải số nguyên (xâu, cặp, số thực): chỉ dùng được cây dựa trên so sánh ([Balanced BSTs](../balanced-bsts/), [Skip List](../skip-lists/)).
+- **Ý tưởng chính:** một tiền tố độ dài `d` có trong bảng đại diện cho một đoạn khóa liên tiếp, và nếu tiền tố độ dài `d` của `x` có trong bảng thì mọi tiền tố ngắn hơn cũng có. Vì vậy **tiền tố sâu nhất có trong bảng** của `x` tìm được bằng tìm kiếm nhị phân trên `d = 0..W`, mỗi bước một lần tra bảng băm. Bên dưới nó, nút con phía `x` không tồn tại, nên mọi khóa của nó nằm về một phía của `x`: đáp án là **min** hoặc **max** của tiền tố đó, hoặc một bước dọc **danh sách liên kết** các khóa đã sắp xếp. Y-fast trie cắt dãy khóa đã sắp xếp thành các nhóm $\Theta(W)$ khóa và chỉ đưa một đại diện của mỗi nhóm vào x-fast trie.
+- **Độ phức tạp:** x-fast: kiểm tra thuộc $O(1)$, khóa liền trước / liền sau $O(\log W)$, chèn / xóa $O(W)$, tất cả là kỳ vọng (do băm); bộ nhớ $O(nW)$: nhiều nhất $nW + n$ mục 16 byte. Y-fast: các truy vấn như trên trong $O(\log W)$ kỳ vọng, cập nhật $O(\log W)$ kỳ vọng cộng một lần dịch tối đa $2W$ từ máy, bộ nhớ $O(n)$ (đo được khoảng 29 byte mỗi khóa) ([số liệu](#quy-mô-tới-đâu)).
+- **Template:** [x-fast-trie.cpp](#template): `XFastTrie<W>` với `contains`, `insert`, `erase`, `next_ge` (nhỏ nhất `≥ x`), `prev_le` (lớn nhất `≤ x`), `succ` (nhỏ nhất `> x`), `pred` (lớn nhất `< x`), `size`; [y-fast-trie.cpp](#y-fast-trie) và [fast-set-64ary.cpp](#cây-bitset-64-nhánh-fast-set) có cùng các truy vấn. **Quy ước:** khóa là giá trị trong $[0, 2^W)$ với $1 \le W \le 31$ (bắt đầu từ 0); tập không lặp (các khóa phân biệt); các tầng tiền tố đánh số `0..W` (tầng 0 = tiền tố rỗng, tầng `W` = chính các khóa); "không có khóa" là `NONE`.
+- **Bẫy chính:** tìm trên các tầng mà không kiểm tra "`x` có trong tập không", chọn sai phía sau khi tìm, quên cập nhật min hay max của một tiền tố khi xóa, và tốn bộ nhớ $O(nW)$ khi chỉ được phép $O(n)$ ([Lỗi thường gặp](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. chạy tay chèn, xóa, `next_ge` và `prev_le` trên một x-fast trie với $W = 4$;
+  2. chứng minh vì sao tìm kiếm nhị phân trên độ dài tiền tố là hợp lệ và vì sao min, max của tiền tố sâu nhất cùng danh sách lá cho ra đáp án;
+  3. cài và kiểm thử ngẫu nhiên một x-fast trie giải CSES *Traffic Lights*, và tính bộ nhớ của nó bằng byte;
+  4. (Đi sâu hơn) dựng y-fast trie, cây bitset 64 nhánh, giải thích cây van Emde Boas và fusion tree, và chọn giữa chúng với `std::set` dựa trên số liệu đo được.
+
+## Trước khi bắt đầu
+
+- **Tập có thứ tự** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): `lower_bound(x)` (khóa đầu tiên `≥ x`), `upper_bound(x)` (khóa đầu tiên `> x`) và `prev` của một iterator; CSES *Traffic Lights* giải bằng `std::set`.
+- **Trie nhị phân** ([Binary Trie / XOR Queries](../binary-trie-xor/)): một khóa `W` bit là một đường từ gốc tới lá, bit `W − 1` trước; nút ở độ sâu `d` đại diện cho `d` bit đầu.
+- **Bit** ([Bit Tricks](../../foundations/bit-tricks/)): `x >> (W − d)` là tiền tố độ dài `d`; `(x >> (W − 1 − d)) & 1` là bit ngay sau nó.
+- **Bảng băm** ([Hash Tables](../hash-tables-universal-perfect/)): tra cứu $O(1)$ kỳ vọng khi hàm băm hành xử ngẫu nhiên; dò tuyến tính; vì sao một hàm băm cố định có thể bị tấn công.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Với $W = 4$, các tiền tố độ dài 0, 1, 2, 3 và 4 của `x = 6` là gì?
+2. Trong tập `{3, 5, 12}`, `lower_bound(6)` và khóa lớn nhất `≤ 11` là gì?
+3. Một mảng 31 giá trị boolean đã sắp xếp `F F … F T T … T` (vài `F` rồi vài `T`): tìm kiếm nhị phân cần bao nhiêu lần thử để tìm `F` cuối cùng?
+
+<Hint title="Đáp án">
+1. `6 = 0110`: `ε` (rỗng), `0`, `01`, `011`, `0110`.
+2. `12` và `5` ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)).
+3. 5: mỗi lần thử chia đôi khoảng 31 hay 32 vị trí ($2^5 = 32$). Đó chính là phép tìm trên 31 độ dài tiền tố của một khóa 31 bit ([Vì sao đúng](#phép-tìm-trên-các-tầng-là-tìm-kiếm-nhị-phân)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| universe, word size / key width `W` | miền giá trị, độ dài từ / độ rộng khóa `W` | $[0, 2^W)$; mọi khóa có đúng `W` bit, viết kèm các số 0 đầu; $W = 30$ đủ cho $10^9$ |
+| prefix of length `d` (level `d`) | tiền tố độ dài `d` (tầng `d`) | `x >> (W − d)`, `d` bit đầu; tầng 0 là tiền tố rỗng `ε`, tầng `W` là chính khóa |
+| stored prefix | tiền tố có trong bảng | tiền tố của ít nhất một khóa đang lưu; nút trie ở tầng đó tồn tại |
+| deepest stored prefix | tiền tố sâu nhất có trong bảng | tiền tố dài nhất của `x` có trong bảng; nút con của nó về phía `x` không tồn tại |
+| predecessor / successor | liền trước / liền sau | ở đây là `prev_le(x)` (khóa lớn nhất `≤ x`) và `next_ge(x)` (khóa nhỏ nhất `≥ x`); `pred` và `succ` là bản chặt |
+| leaf list | danh sách lá | các khóa đang lưu trong một danh sách liên kết đôi theo thứ tự tăng (`prev`, `next`) |
+| bucket / representative | nhóm (bucket) / đại diện | (y-fast) một đoạn khóa liên tiếp, và giá trị biên của nó được lưu trong x-fast trie |
+
+## Bài toán mở đầu: Traffic Lights
+
+> Một con phố có các vị trí $0, 1, \ldots, x$. Lần lượt đặt đèn giao thông tại $n$ vị trí phân biệt $p_1, \ldots, p_n$ ($0 < p_i < x$).
+> Sau mỗi lần đặt, in độ dài đoạn đường dài nhất không có đèn.
+> Giới hạn: $1 \le x \le 10^9$, $1 \le n \le 2 \cdot 10^5$; giới hạn thời gian 1 giây, bộ nhớ 512 MB.
+
+Đây là bài CSES [Traffic Lights](https://cses.fi/problemset/task/1163) (đề, giới hạn và ví dụ đã đối chiếu trên cses.fi ngày 2026-12-03). Nó cũng là bài toán mở đầu của [Heaps And Ordered Sets](../heaps-and-ordered-sets/), giải ở đó bằng `std::set`; ở đây cùng bài được giải bằng x-fast trie, để hai lời giải đo được với nhau.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `8 3`<br />`3 6 2` | `5 3 3` |
+
+Làm tay: phố `[0, 8]` có đèn ở 3 thì có hai đoạn `[0, 3]` và `[3, 8]`: dài nhất là 5. Đèn ở 6 chia `[3, 8]` thành `[3, 6]` và `[6, 8]`: dài nhất 3. Đèn ở 2 chia `[0, 3]` thành 2 và 1: dài nhất vẫn là 3.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn
+
+Giữ các đèn (cùng hai đầu 0 và $x$) trong một `vector` đã sắp xếp và quét lại mọi khoảng sau mỗi lần chèn: $O(n)$ mỗi đèn, $O(n^2)$ tổng cộng, $2 \cdot 10^{10}$ bước với $n = 2 \cdot 10^5$. Việc thật sự cần làm cho mỗi đèn chỉ là: tìm hai hàng xóm $a < p < b$ của $p$ (khóa liền trước và liền sau), thay khoảng $b - a$ bằng $p - a$ và $b - p$, rồi đọc khoảng lớn nhất từ một multiset. Câu hỏi của trang này là "hàng xóm của $p$" có thể nhanh đến đâu khi khóa là số nguyên nhỏ hơn $2^{30}$.
+
+### Ý tưởng: tìm kiếm nhị phân trên độ dài tiền tố
+
+Viết mọi khóa bằng $W$ bit và đưa chúng vào một [trie nhị phân](../binary-trie-xor/): nút ở độ sâu `d` là một tiền tố độ dài `d`. Đi xuống theo `x` mất $W$ bước và dừng ở **tiền tố sâu nhất có trong bảng** của `x`. Hai sự kiện khiến lượt đi đó không cần thiết:
+
+1. **Các tiền tố đóng theo chiều đi lên.** Nếu tiền tố độ dài `d` của `x` có trong bảng thì mọi tiền tố ngắn hơn của `x` cũng có. Vì vậy câu hỏi "tiền tố độ dài `d` của `x` có trong bảng không?" cho dãy `có có … có không … không` khi `d` chạy từ 0 tới `W`, và chữ `có` cuối cùng tìm được bằng **tìm kiếm nhị phân** trên `d`, nếu mỗi câu hỏi tốn $O(1)$. Hãy lưu mọi tiền tố của mọi khóa trong một **bảng băm** với khóa là (tiền tố, độ dài): mỗi câu hỏi là một lần tra, và phép tìm cần $\lceil \log_2 W \rceil$ lần.
+2. **Một tiền tố phủ một đoạn khóa liên tiếp.** Các khóa bên dưới một tiền tố đúng là các khóa trong một khoảng giá trị, nên chúng liên tiếp nhau theo thứ tự. Hãy lưu kèm mỗi tiền tố **khóa nhỏ nhất và lớn nhất** của nó, và giữ các khóa trong một **danh sách liên kết đôi** theo thứ tự tăng. Tại tiền tố sâu nhất `u` của `x`, nút con về phía `x` không tồn tại. Nếu nút con đó là phía `0`, mọi khóa dưới `u` đều lớn hơn `x`, nên `min(u)` là khóa liền sau của `x` và `prev` của nó trong danh sách là khóa liền trước. Nếu là phía `1`, `max(u)` là khóa liền trước và `next` của nó là khóa liền sau.
+
+Chèn và xóa động đến cả `W` tiền tố của khóa (tạo mới hay nới rộng, xóa hay thu hẹp), nên tốn $O(W)$; truy vấn tốn $O(\log W)$. Đó là **x-fast trie** (Willard, 1983).
+
+<XFastFrame step={f.overview} lang="vi" />
+
+Điều cần để ý: các khóa `3 5 9 12` với $W = 4$. Mỗi nút là một tiền tố có trong bảng kèm min và max các khóa của nó (`01` chỉ phủ 5, `1` phủ 9..12); các khóa là lá, nối theo thứ tự bằng các mũi tên nét đứt. Bảng băm bên dưới trie là thứ chương trình thật sự lưu: 11 tiền tố ở các tầng 0–3 và 4 khóa ở tầng 4, tổng 15 mục, so với cận $nW + n = 20$.
+
+### Quy mô tới đâu
+
+- **Truy vấn.** Tìm kiếm nhị phân trên các tầng `0..W` tốn $\lceil \log_2 W \rceil$ lần tra: 5 lần với $W = 30$. Cộng thêm lần kiểm tra "`x` có trong tập không" ở đầu và các lần tra `u` và một hàng xóm ở cuối, một truy vấn tốn khoảng 8 lần tra bảng băm.
+- **Cập nhật.** Một lần tìm hai hàng xóm (khoảng 7 lần tra), rồi `W` thao tác trên bảng cho các tiền tố, thêm 3 cho lá và hai hàng xóm: khoảng 40 thao tác băm với $W = 30$.
+- **Bộ nhớ.** Mỗi mục trong bảng là 16 byte (khóa (tiền tố, tầng) 8 byte và hai khóa 4 byte), và bảng luôn đầy không quá một nửa, nên mỗi mục tốn 32 đến 64 byte. $n$ khóa có nhiều nhất $nW + n$ mục; các khóa ngẫu nhiên dùng chung $\log_2 n$ tầng trên cùng, nên số mục khoảng $n(W - \log_2 n + 3)$. Đo với $2 \cdot 10^5$ khóa 30 bit ngẫu nhiên: **2,70 triệu mục** (13,5 mục mỗi khóa) trong một bảng $2^{23}$ ô, **134 MB**, và đỉnh 201 MB trong lúc bảng nhân đôi. Các test lớn nhất của bộ kiểm thử Traffic Lights đạt đỉnh 276 MB, dưới giới hạn 512 MB, trong khi `std::set` cần 14 MB.
+
+Vét cạn ($O(n)$ mỗi đèn) so với x-fast trie (khoảng 40 thao tác băm mỗi đèn), với $n$ đèn, ở khoảng $10^8$ bước đơn giản mỗi giây (một thao tác băm trên bảng lớn là một lần trượt bộ nhớ đệm, chậm hơn vài lần):
+
+| `n` | Vét cạn `n²/2` | 1 giây? | X-fast `40·n` | 1 giây? | Bảng x-fast |
+| --- | --- | --- | --- | --- | --- |
+| 10³ | 5·10⁵ | được | 4·10⁴ | được | 0,5 MB |
+| 10⁴ | 5·10⁷ | được | 4·10⁵ | được | 8 MB |
+| 10⁵ | 5·10⁹ | không | 4·10⁶ | được | 67 MB |
+| 2·10⁵ | 2·10¹⁰ | không | 8·10⁶ | được (đo 0,28–0,60 giây) | 134 MB |
+| 10⁶ | 5·10¹¹ | không | 4·10⁷ | được (đo 1,1 giây cho các lần chèn) | 537 MB: giới hạn là bộ nhớ, không phải thời gian |
+
+## Ví dụ minh họa từng bước
+
+$W = 4$ (khóa 0..15), đúng phần demo của template: `insert(3)`, `insert(9)`, `insert(12)`, `insert(5)`, `erase(9)`, rồi `next_ge(6)` và `prev_le(11)`.
+Các hình là các bước của [công cụ trực quan](#bài-tập-có-hướng-dẫn); hình tổng quan ở trên là trạng thái sau bốn lần chèn.
+
+### Phần 1: Chèn, tìm hai khóa kề
+
+<XFastFrame step={f.insProbe} lang="vi" />
+
+Điều cần để ý: trước `insert(5)` (`5 = 0101`) các khóa là `3 9 12`. Phép tìm bắt đầu với `lo = 0`, `hi = 4` và thử tầng giữa 2: tiền tố `01` không có trong bảng (đỏ), nên không tiền tố dài hơn nào của 5 có, và `hi = 2`. Lần thử tiếp theo, tầng 1 (tiền tố `0`), có trong bảng, nên `lo = 1`: hai lần tra, đúng $\log_2 4$.
+
+<XFastFrame step={f.insSide} lang="vi" />
+
+Điều cần để ý: tiền tố sâu nhất có trong bảng là `0` (khóa 3..3), và bit tiếp theo của 5 là `1`, nhánh này thiếu. Vậy mọi khóa dưới `0` đều nhỏ hơn 5: khóa liền trước là `max(0) = 3`, và khóa liền sau là khóa kế tiếp trong danh sách, 9. Một lần tìm cho cả hai hàng xóm.
+
+### Phần 2: Chèn, nối lá và đi qua các tiền tố
+
+<XFastFrame step={f.insPrefixes} lang="vi" />
+
+Điều cần để ý: 5 được nối vào giữa 3 và 9, rồi 4 tiền tố của nó được đi qua từ gốc: `ε` giữ 3..12, `0` nới thành 3..5, còn `01`, `010` là mới với min = max = 5. Số mục trong bảng: 12 trước, 15 sau (hai tiền tố và một khóa).
+
+### Phần 3: Xóa
+
+<XFastFrame step={f.erase} lang="vi" />
+
+Điều cần để ý: `erase(9)` gỡ 9 khỏi danh sách (hai hàng xóm 5 và 12 thành kề nhau), rồi đi qua các tiền tố của 9 từ dưới lên: `100` và `10` chỉ chứa 9 nên bị xóa, `1` có min là 9, giá trị này thành khóa kế tiếp trong danh sách, 12, còn `ε` giữ 3..12. Vì các khóa của một tiền tố liên tiếp nhau trong danh sách, min hay max mới luôn là một hàng xóm của khóa bị xóa: không cần tìm kiếm.
+
+### Phần 4: Truy vấn khóa liền sau
+
+<XFastFrame step={f.ngProbe} lang="vi" />
+
+Điều cần để ý: `next_ge(6)` (`6 = 0110`) không có trong tập. Tầng 2 (`01`) có trong bảng nên `lo = 2`; tầng 3 (`011`) không có, nên `hi = 3`. Phép tìm kết thúc ở tiền tố sâu nhất `01`.
+
+<XFastFrame step={f.ngAnswer} lang="vi" />
+
+Điều cần để ý: dưới `01`, nút con `011` (bit 1) không tồn tại, nên mọi khóa dưới `01` (chỉ có 5) đều nhỏ hơn 6. Max của nó, 5, là khóa liền trước của 6, và một bước dọc danh sách cho đáp án **12**.
+
+### Phần 5: Truy vấn khóa liền trước
+
+<XFastFrame step={f.plAnswer} lang="vi" />
+
+Điều cần để ý: `prev_le(11)` (`11 = 1011`): `10` không có, `1` có (khóa 12..12), và nút con thiếu là phía `0`. Mọi khóa dưới `1` đều lớn hơn 11, nên `min(1) = 12` là khóa liền sau, và lùi một bước cho đáp án **5**. Demo của template in `12 5 -1 -1`: hai đáp án này, rồi `succ(12)` và `pred(3)`, không tồn tại.
+
+## Bài tập có hướng dẫn
+
+Công cụ trực quan chạy `deepest`, `next_ge`, `prev_le`, `insert` và `erase` của template, và mở sẵn ví dụ minh họa. Nhập `W` (3, 4 hoặc 5) và tối đa 12 thao tác: `+x` chèn, `-x` xóa, `>=x` next_ge, `<=x` prev_le.
+
+1. Đi từng bước qua `insert(9)` và `insert(12)`. Trước mỗi lần thử, hãy nói tiền tố có trong bảng không và `lo`, `hi` thành bao nhiêu.
+2. Với $W = 4$, nhập `+0 +15 >=7 <=7`. Dự đoán tiền tố sâu nhất có trong bảng của 7 và hai đáp án, rồi chạy.
+3. Với $W = 5$, nhập `+1 +2 +3 +4 >=31`. Phép tìm thử bao nhiêu tầng, và vì sao đáp án được tìm qua `max` và danh sách?
+4. Với $W = 4$, nhập `+8 +9 -8 -9`. Dự đoán số mục trong bảng sau mỗi thao tác.
+5. Với $W = 3$, nhập `+5 >=5 >=4 <=6`. Truy vấn nào không chạy tìm kiếm nhị phân?
+
+<XFastViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra câu 2">
+`7 = 0111`. Tầng 2 (`01`) không có, tầng 1 (`0`) có với khóa 0..0: sâu nhất là `0`, nhánh bit tiếp theo `1` thiếu, nên mọi khóa bên dưới đều nhỏ hơn. `next_ge(7)`: max 0 là khóa liền trước, khóa kế tiếp trong danh sách là **15**. `prev_le(7)`: chính max, **0**.
+</Hint>
+
+<Hint title="Kiểm tra câu 3">
+Tầng 0..5: `lo = 0`, `hi = 5`, thử tầng 2 (`11`, không có), rồi tầng 1 (`1`, không có): hai lần thử, sâu nhất là `ε`. Bit tiếp theo của 31 là 1 và nhánh `1` thiếu, nên mọi khóa (1..4) đều nhỏ hơn: max 4 là khóa liền trước, và khóa kế tiếp trong danh sách không tồn tại: `NONE`.
+</Hint>
+
+<Hint title="Kiểm tra câu 4">
+`+8` (`1000`): 4 tiền tố + 1 khóa = 5. `+9` (`1001`): nó dùng chung `1`, `10`, `100` với 8, nên chỉ khóa là mới: 6. `-8`: các tiền tố ở lại (9 nằm dưới chúng), min của chúng thành 9: 5. `-9`: mọi thứ biến mất: 0.
+</Hint>
+
+<Hint title="Kiểm tra câu 5">
+`>=5`: 5 có trong tập, nên `next_ge` trả 5 sau một lần tra ở tầng `W` (bước kiểm tra `contains`). Hai truy vấn còn lại chạy tìm kiếm nhị phân: với `4 = 100`, tiền tố sâu nhất là `10` và nhánh `0` của nó thiếu, nên đáp án là `min(10) = 5`; với `6 = 110`, tiền tố `11` không có, sâu nhất là `1` và nhánh `1` của nó thiếu, nên đáp án là `max(1) = 5`.
+</Hint>
+
+## Vì sao đúng
+
+Gọi $S$ là tập đang lưu, $n = |S| \ge 1$, và $\mathrm{pre}_d(y) = \lfloor y / 2^{W-d} \rfloor$ là tiền tố độ dài `d`. **Bất biến của x-fast** gồm ba phần:
+
+1. **Tiền tố chính xác:** với mọi `d < W`, bảng chứa `(p, d)` khi và chỉ khi có khóa `y ∈ S` với $\mathrm{pre}_d(y) = p$, và khi đó lưu $a = \min$ và $b = \max$ của các khóa ấy.
+2. **Danh sách lá:** bảng chứa `(y, W)` đúng với các `y ∈ S`, kèm `prev` và `next` = hai hàng xóm của `y` theo thứ tự (`NONE` ở hai đầu).
+3. **Độ rộng cố định:** mọi khóa và truy vấn nằm trong $[0, 2^W)$, nên tiền tố độ dài `d` luôn mang nghĩa `d` bit như nhau.
+
+### Phép tìm trên các tầng là tìm kiếm nhị phân
+
+> Khẳng định: nếu `x ∉ S` thì `deepest(x)` trả về `d` lớn nhất sao cho $\mathrm{pre}_d(x)$ có trong bảng.
+
+Nếu $\mathrm{pre}_d(x) = \mathrm{pre}_d(y)$ với một `y ∈ S` nào đó thì $\mathrm{pre}_{d'}(x) = \mathrm{pre}_{d'}(y)$ với mọi `d' < d` (tiền tố của một tiền tố). Vậy mệnh đề "tầng `d` có trong bảng" đúng với `d = 0` (gốc chứa mọi khóa), sai với `d = W` (`x ∉ S`), và đơn điệu ở giữa. Vòng lặp giữ `lo` đúng, `hi` sai và chia đôi `hi − lo`, nên dừng với `lo + 1 = hi` ở đúng ranh giới sau $\lceil \log_2 W \rceil$ lần tra.
+
+### Truy vấn trả lời đúng
+
+Gọi `u` = $\mathrm{pre}_d(x)$ là tiền tố sâu nhất có trong bảng và `c` là bit tiếp theo của `x`. Các khóa dưới `u` đúng là các khóa trong khoảng giá trị $I = [u \cdot 2^{W-d}, (u+1) \cdot 2^{W-d})$, khoảng này chứa `x`; vậy các khóa của $S$ dưới `u` liên tiếp nhau theo thứ tự, và mọi khóa khác hoặc nhỏ hơn toàn bộ $I$ hoặc lớn hơn toàn bộ $I$.
+Nút con `2u + c` không có trong bảng (`d` là sâu nhất), nên mọi khóa dưới `u` nằm ở nửa còn lại của $I$:
+
+- `c = 0`: mọi khóa dưới `u` lớn hơn `x`. Khóa nhỏ nhất trong số đó, `a`, là khóa nhỏ nhất `≥ x` bên trong $I$, còn các khóa ở bên phải ngoài $I$ còn lớn hơn nữa, nên `next_ge(x) = a`; khóa đứng trước `a` trong danh sách nằm dưới $I$ hoặc nhỏ hơn `x`, nên `prev_le(x) = prev(a)`.
+- `c = 1`: đối xứng: `prev_le(x) = b` và `next_ge(x) = next(b)`.
+
+Nếu `x ∈ S` thì cả hai đáp án là `x` (bước kiểm tra `contains`). `succ(x) = next_ge(x + 1)` và `pred(x) = prev_le(x − 1)`, xử lý hai đầu miền giá trị trước.
+
+### Chèn và xóa giữ bất biến
+
+- **Chèn `x`.** Hai hàng xóm `p` và `s` có từ một lần tìm như trên, nên lá mới được nối đúng thứ tự (phần 2). Rồi với mỗi `d < W`, tiền tố $\mathrm{pre}_d(x)$ được tạo với `a = b = x`, hoặc min và max của nó được nới bởi `x` (phần 1). Không tiền tố nào khác nhận thêm khóa.
+- **Xóa `x`.** Lá của nó biết `p` và `s`; nối hai khóa này giữ phần 2. Với mỗi `d < W`, nếu `x` là khóa duy nhất dưới $\mathrm{pre}_d(x)$ (`a = b = x`) thì tiền tố bị xóa; ngược lại, nếu `a = x` thì min mới là khóa **đứng sau `x` trong danh sách**, tức `s`: các khóa dưới tiền tố liên tiếp nhau theo thứ tự và `x` là khóa đầu tiên, nên `s` cũng nằm dưới tiền tố đó. Tương tự với `b = x` và `p`.
+
+Chi phí là một lần tìm ($O(\log W)$) cộng `W + 3` thao tác trên bảng, tức $O(W)$ kỳ vọng, và bảng chứa nhiều nhất $nW + n$ mục.
+
+### Phản ví dụ: Quên cập nhật min / max khi xóa
+
+Bỏ dòng `if (u->a == x) u->a = s;` khỏi `erase` (thứ tự vẫn đúng, chỉ một giá trị min bị cũ). Các khóa `3 5 9 12`, $W = 4$, rồi `erase(9)`:
+
+| truy vấn | đúng | thiếu bước cập nhật | vì sao |
+| --- | --- | --- | --- |
+| tiền tố `1` | `12..12` | `9..12` | 9 từng là min của nó |
+| `next_ge(8)` | 12 | **9** | sâu nhất `1`, nhánh `0` thiếu: trả về min cũ, một khóa đã bị xóa |
+| `next_ge(10)` | 12 | **9** | đáp án còn nhỏ hơn cả truy vấn |
+| `prev_le(11)` | 5 | lỗi chạy | tra lá của 9 để lùi một bước: lá đó không còn (con trỏ null) |
+
+Điều cần để ý: mọi test chỉ có chèn đều qua (Traffic Lights không bao giờ xóa), nên bộ kiểm thử không có thao tác xóa không thấy được lỗi này; các số liệu lấy từ một lần chạy template đã sửa sai.
+
+## Cài đặt
+
+| Thao tác | Chi phí (kỳ vọng) | Điều kiện / kết quả |
+| --- | --- | --- |
+| `contains(x)` | $O(1)$ | một lần tra `(x, W)` |
+| `next_ge(x)` / `prev_le(x)` | $O(\log W)$ | nhỏ nhất `≥ x` / lớn nhất `≤ x`; `NONE` nếu không có; `x` trong $[0, 2^W)$ |
+| `succ(x)` / `pred(x)` | $O(\log W)$ | bản chặt; `NONE` ở hai đầu miền giá trị |
+| `insert(x)` | $O(W)$ | `false` và không đổi gì nếu đã có |
+| `erase(x)` | $O(W)$ | `false` và không đổi gì nếu không có |
+| bộ nhớ | $O(nW)$ | nhiều nhất $nW + n$ mục 16 byte, bảng đầy không quá một nửa |
+
+Truy vấn viết bằng mã giả (chèn dùng cùng phép tìm để lấy cả hai hàng xóm):
+
+```text
+next_ge(x):
+    if set is empty: return NONE
+    if (x, W) is stored: return x
+    lo = 0, hi = W                       # level lo is stored, level hi is not
+    while hi - lo > 1:
+        mid = (lo + hi) / 2
+        if (prefix(x, mid), mid) is stored: lo = mid else hi = mid
+    u = entry (prefix(x, lo), lo)
+    if next bit of x after level lo is 0: return u.min
+    else: return next(u.max)            # u.max is the predecessor of x
+```
+
+### Template
+
+Đúng tệp trong `templates/`, được `x-fast-trie.test.cpp` kiểm tra với `std::set` cho $W = 1, \ldots, 6$ (mọi khóa của miền, kể cả 0 và $2^W - 1$) và $W = 31$ (khóa ngẫu nhiên, cụm khóa có tiền tố chung dài, hai đầu miền), kiểm tra toàn bộ bảng băm sau mỗi thao tác (đúng các tiền tố đang có, mỗi tiền tố đúng min và max, và danh sách lá), rồi $2 \cdot 10^5$ lần chèn và xóa theo thứ tự.
+
+<CodeFromFile path="templates/data-structures/x-fast-trie.cpp" mark="104-112,114-121,135-154,156-171" />
+
+- **Dòng 30–87, `PrefixTable`:** địa chỉ mở với dò tuyến tính, đầy không quá một nửa, xóa bằng dịch lùi (không có ô đánh dấu đã xóa). Hàm băm là splitmix64 của khóa cộng một hạt giống lấy từ đồng hồ lúc khởi động, nên không input cố định nào được dựng trước để đụng độ ([Trường hợp đặc biệt](#bảng-băm-kỳ-vọng-và-trường-hợp-xấu-nhất)). `add` có thể làm bảng lớn lên, khiến mọi ô bị dời chỗ: template không bao giờ giữ con trỏ tới một ô qua một lần `add` ([lỗi 5](#lỗi-thường-gặp)).
+- **Dòng 96, `code`:** một bảng cho mọi tầng: khóa là `prefix << 5 | d` (`d ≤ 31` vừa 5 bit), nên tiền tố có độ dài khác nhau không bao giờ trùng nhau.
+- **Dòng 104–112, `deepest`:** phép tìm kiếm nhị phân ở [Vì sao đúng](#phép-tìm-trên-các-tầng-là-tìm-kiếm-nhị-phân); nó cần `n > 0` và `x ∉ S`, điều mà `next_ge`, `prev_le` và `insert` kiểm tra trước ([lỗi 1](#lỗi-thường-gặp)).
+- **Dòng 114–121 và 123–130, `next_ge` / `prev_le`:** phép kiểm tra phía ở dòng 119 và 128 ([lỗi 2](#lỗi-thường-gặp)); `u->a` / `u->b` là min và max, còn `a` / `b` của một lá là `prev` / `next`.
+- **Dòng 135–154, `insert`:** một lần tìm cho cả hai hàng xóm (dòng 138–143), lá được nối (dòng 144–146), rồi cả `W` tiền tố được tạo hoặc nới rộng (dòng 147–151).
+- **Dòng 156–171, `erase`:** gỡ lá (dòng 159–162), rồi từ dưới lên: xóa tiền tố chỉ chứa `x` (dòng 165, `&&`, [lỗi 3](#lỗi-thường-gặp)), nếu không thì thay min `x` bằng `s` và max `x` bằng `p` (dòng 166–167, [phản ví dụ](#phản-ví-dụ-quên-cập-nhật-min--max-khi-xóa)).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+Lời giải chép `PrefixTable` và `XFastTrie`, và giữ độ dài các khoảng trong một `multiset`.
+
+<CodeFromFile path="solutions/data-structures/x-fast-y-fast-tries/variants/trafficlights.cpp" mark="168-180" />
+
+- **Dòng 168–171:** $W = 30$ vì $x \le 10^9 < 2^{30}$; hai đầu 0 và $x$ được chèn như khóa, nên `pred(p)` và `succ(p)` luôn tồn tại với $0 < p < x$; khoảng duy nhất ban đầu là $x$.
+- **Dòng 175–180:** `a = pred(p)`, `b = succ(p)` là bản chặt (`p` mới); khoảng `b − a` được thay bằng `p − a` và `b − p`; khoảng lớn nhất là `*gaps.rbegin()`.
+- Trên ví dụ mẫu chương trình in `5 3 3`. Các test lớn nhất ($n = 2 \cdot 10^5$, $x = 10^9$) chạy 0,28–0,60 giây và tốn nhiều nhất 276 MB; lời giải `std::set` của [Heaps And Ordered Sets](../heaps-and-ordered-sets/) chạy gần bằng thời gian đó (multiset các khoảng chiếm phần lớn ở cả hai) với 14 MB.
+
+## Lỗi thường gặp
+
+Mỗi test nhỏ là một dãy thao tác trên `XFastTrie<4>` (khóa 0..15). Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Tìm trên các tầng khi chính `x` có trong tập.**
+
+```cpp
+uint32_t next_ge(uint32_t x) {
+    if (n == 0) return NONE;              // WRONG: no "if (contains(x)) return x;"
+    int d = deepest(x);
+```
+
+Test: `+3 +5`, rồi `next_ge(5)`. Đúng là `5`, chương trình in `NONE`. Với `x = 5` mọi tầng `d < W` đều có, nên `deepest` trả `W − 1 = 3` (tiền tố `010`), nút con "thiếu" chính là lá 5, bit 1 đưa truy vấn tới `next(max(010)) = next(5)`, không tồn tại. Ví dụ mẫu của Traffic Lights đã sai: một khóa có trong tập phá điều kiện của `deepest`.
+
+**2. Chọn sai phía sau khi tìm.**
+
+```cpp
+if (bit(x, d) == 0) return u->b;          // WRONG: the 0-child is missing, so keys below u are > x: take the min
+```
+
+Test: `+5 +7`, rồi `next_ge(0)`. Đúng là 5. Tiền tố sâu nhất có trong bảng của `0 = 0000` là `0` (khóa 5..7), nút con `00` của nó thiếu, nên cả hai khóa đều lớn hơn 0 và đáp án là min; dòng sai trả về max, **7**. Khi tiền tố chỉ chứa một khóa thì min = max và lỗi không lộ ra: test cần hai khóa dưới cùng một tiền tố. Hãy vẽ hai nút con trước khi viết dòng này.
+
+**3. `||` thay cho `&&` khi xóa một tiền tố.**
+
+```cpp
+if (u->a == x || u->b == x) { t.erase(code(x, d)); continue; }   // WRONG: deletes prefixes that still have keys
+```
+
+Test: `+3 +5 -5`, rồi `next_ge(4)`. Đúng là `NONE`. Lần xóa xóa luôn `0` và `ε` (5 là max của chúng) dù 3 vẫn nằm dưới: gốc mất, `deepest` giả định tầng 0 luôn có, và `next_ge(4)` truy cập một ô null (UndefinedBehaviorSanitizer: member access within null pointer). Ví dụ mẫu của bộ kiểm thử X-Fast Dictionary đã sai.
+
+**4. Chỉ nối một phía của lá mới.**
+
+```cpp
+t.add(code(x, W), p, s);
+// WRONG: forgot  if (p != NONE) t.find(code(p, W))->b = x;
+if (s != NONE) t.find(code(s, W))->a = x;
+```
+
+Test: `+9 +12`, rồi `next_ge(10)`. Đúng là 12, chương trình in `NONE`. Lá 9 vẫn ghi `next = NONE`; `next_ge(10)` tới `max(10) = 9` (nhánh `1` là `101` thiếu) rồi bước sang phải vào chỗ trống. Cả hai ví dụ mẫu của bộ kiểm thử đều sai.
+
+**5. Giữ con trỏ tới một ô qua một lần chèn vào bảng.**
+
+```cpp
+PrefixTable::Slot* leaf = t.add(code(x, W), p, s);
+for (int d = 0; d < W; d++) t.add(code(x, d), x, x);   // may grow the table
+leaf->a = p;                                           // WRONG: the table moved; leaf dangles
+```
+
+AddressSanitizer báo heap-use-after-free ngay khi bảng lớn lên (sau 8 mục). Template tìm lại ô sau mỗi lần `add`.
+
+**6. Chọn `W` quá nhỏ.**
+
+```cpp
+XFastTrie<29> lights;   // WRONG for x up to 1e9: 2^29 = 536870912
+```
+
+Test: `+0 +1000000000`, rồi `pred(600000000)`. Đúng là 0, chương trình in `NONE`. Khóa $10^9$ cần 30 bit; với $W = 29$ các "tiền tố" `x >> (29 − d)` của nó thừa một bit, nên chúng không lồng nhau và phép tìm nhị phân trên các tầng dừng sai tầng. $W = \lceil \log_2(\max + 1) \rceil$: 30 cho $10^9$, 31 cho $2^{31} - 1$.
+
+## Sinh test và so sánh
+
+Quy trình chung (ba chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, `--max`) nằm ở
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của các cấu trúc tìm khóa liền trước trên số nguyên.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Traffic Lights (bài mở đầu) | `vector` đã sắp xếp, quét lại mọi khoảng, $O(n^2)$ | 7 (liệt kê bên dưới) |
+| X-Fast Dictionary (bài chuẩn của repo, [mức Dễ](#lộ-trình-luyện-tập)) | `vector` không sắp xếp, quét tuyến tính | 6 |
+| Predecessor Problem ([mức Khó](#lộ-trình-luyện-tập), cây bitset 64 nhánh) | mảng 0/1, quét tuyến tính | 7 |
+
+<CodeFromFile path="solutions/data-structures/x-fast-y-fast-tries/variants/trafficlights.gen.cpp" mark="3-12" />
+
+Input nhỏ có $x$ tới 41 và tối đa 12 đèn, nên mọi khoảng và cả hai đầu đều được chạm tới. Input lớn có $n = 2 \cdot 10^5$, $x = 10^9$ với bốn dạng: vị trí ngẫu nhiên, vị trí tăng dần, một cụm rộng $4 \cdot 10^5$ (tiền tố chung dài), và liên tục lấy trung điểm của khoảng lớn nhất.
+
+<CodeFromFile path="solutions/data-structures/x-fast-y-fast-tries/variants/trafficlights.brute.cpp" />
+
+Bộ kiểm thử Traffic Lights nằm trong `variants/`: ghi chú của bài thuộc về [Heaps And Ordered Sets](../heaps-and-ordered-sets/), nơi giải bài bằng `std::set`, và các tệp trong `variants/` chỉ chạy khi được gọi tên.
+Chạy: `bash ../../../../scripts/stress.sh trafficlights 500` trong `solutions/data-structures/x-fast-y-fast-tries/variants` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/data-structures/x-fast-trie.cpp templates/data-structures/x-fast-trie.test.cpp solutions/data-structures/x-fast-y-fast-tries solutions/data-structures/x-fast-y-fast-tries/variants --max 3` từ thư mục gốc của repo.
+
+**Bộ kiểm thử đã bắt được gì.** Với các lỗi cố tình cài vào (bắt được tất cả):
+
+| Lỗi cài vào | Traffic Lights | X-Fast Dictionary | Test của template |
+| --- | --- | --- | --- |
+| thiếu kiểm tra `contains` trong `next_ge` (lỗi 1) | ví dụ mẫu, biên 4–6 | cả 6 biên | kiểm tra đáp án |
+| sai phía trong `next_ge` (lỗi 2) | biên 6–7 | biên 4, 6 | kiểm tra đáp án |
+| `\|\|` thay cho `&&` khi xóa (lỗi 3) | không chạm tới (không có xóa) | ví dụ mẫu, biên 2, 4–6 | số mục |
+| không nối khóa liền trước khi chèn (lỗi 4) | ví dụ mẫu, 5 biên | ví dụ mẫu, 4 biên | kiểm tra bảng |
+| không cập nhật min khi xóa ([phản ví dụ](#phản-ví-dụ-quên-cập-nhật-min--max-khi-xóa)) | không chạm tới (không có xóa) | biên 2, 4, 6 | kiểm tra bảng |
+| `hi = W − 1` trong `deepest` (không bao giờ thử tầng cuối) | ví dụ mẫu, biên 2–6 | biên 2–6 | kiểm tra đáp án |
+
+Hai lỗi khi xóa cho thấy vì sao trang có bộ kiểm thử thứ hai có thao tác xóa: Traffic Lights không thể thấy chúng.
+
+**Khi một test x-fast sai,** hãy in bảng theo từng tầng dạng `tiền tố: min..max` và danh sách lá sau mỗi thao tác, trên input sai nhỏ nhất với $W = 4$, rồi so với ba phần của [bất biến](#vì-sao-đúng): thiếu hay thừa tiền tố → vòng lặp chèn / xóa, sai min hay max → bước cập nhật khi xóa, danh sách hỏng → bước nối.
+
+**Danh sách trường hợp biên cho các cấu trúc tìm khóa liền trước trên số nguyên:**
+
+- tập rỗng; truy vấn trước khóa đầu tiên và sau khóa cuối cùng;
+- hai biên 0 và $2^W - 1$ làm khóa và làm truy vấn (`succ` của giá trị lớn nhất, `pred` của 0);
+- truy vấn bằng đúng một khóa đang lưu (`next_ge(x) = x`), và `succ` / `pred` chặt của một khóa đang lưu;
+- các khóa chỉ khác nhau ở bit cao nhất và các khóa chung mọi bit trừ bit cuối ($2^b - 1$, $2^b$, $2^b + 1$);
+- chèn tăng dần và giảm dần; xóa min hay max của một tiền tố; xóa khóa duy nhất của một tiền tố; chèn, xóa, chèn lại cùng một khóa (tiền tố biến mất rồi xuất hiện lại);
+- một cụm dày (tiền tố chung dài) và các khóa cách xa nhau (tiền tố chung ngắn).
+
+Bộ sinh của Traffic Lights phủ các mục chỉ có chèn, bộ sinh của X-Fast Dictionary phủ phần còn lại; các phép kiểm tra bảng nằm trong `x-fast-trie.test.cpp`.
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên đã dựng, chứng minh, cài đặt và kiểm thử x-fast trie. Lớp này là phần tham khảo: y-fast trie đưa bộ nhớ xuống
+$O(n)$, cây bitset 64 nhánh thắng trong thực tế, cây van Emde Boas và fusion tree để đọc thêm, điều bảng băm thật sự bảo đảm, các
+phép đo so với `std::set`, và nguồn gốc của tất cả.
+
+## Các biến thể
+
+### Y-fast trie
+
+**Điều thay đổi.** Cắt dãy khóa đã sắp xếp thành các **nhóm (bucket)** gồm các khóa liên tiếp, mỗi nhóm có nhiều nhất $2W$ và (khi có từ hai nhóm trở lên) ít nhất $\lceil W/4 \rceil$ khóa. Nhóm `i` sở hữu khoảng giá trị $[r_i, r_{i+1})$; chỉ **đại diện** $r_i$ của nó vào x-fast trie, còn bản thân nhóm là một mảng nhỏ đã sắp xếp. $r_0 = 0$ luôn là một đại diện, nên mọi giá trị đều có nhóm: nhóm của `reps.prev_le(x)`.
+
+- **Truy vấn:** tìm nhóm (một lần `prev_le` trên x-fast, $O(\log W)$), tìm kiếm nhị phân trong nhóm ($O(\log W)$). Nếu đáp án không nằm trong nhóm, nó là khóa đầu của nhóm kế tiếp hoặc khóa cuối của nhóm trước; không nhóm nào rỗng khi có từ hai nhóm trở lên.
+- **Chèn / xóa:** tìm nhóm, chèn hay xóa trong mảng đã sắp xếp (dịch tối đa $2W$ từ máy). Nhóm nào lớn hơn $2W$ thì được **tách** đôi (khóa đầu của nửa trên thành đại diện mới: một lần chèn x-fast, $O(W)$); nhóm nào nhỏ hơn $\lceil W/4 \rceil$ thì được **gộp** với một nhóm kề (một lần xóa x-fast), rồi tách lại nếu quá lớn. Sau một lần tách hay gộp, nhóm cách cả hai giới hạn ít nhất khoảng $W/2$ khóa, nên lần tách hay gộp tiếp theo của nó cần $\Theta(W)$ lần cập nhật: phần việc $O(W)$ trên x-fast là **khấu hao (amortized) $O(1)$** mỗi lần cập nhật.
+- **Bộ nhớ:** nhiều nhất $n / \lceil W/4 \rceil + 1$ đại diện, mỗi đại diện $W + 1$ mục: tệ nhất khoảng $4n$ mục, tức $O(n)$; đo với $2 \cdot 10^5$ khóa 30 bit ngẫu nhiên: 4 811 nhóm, 94 608 mục x-fast, **tổng 5,7 MB (28,7 byte mỗi khóa)**, so với 134 MB của x-fast trie.
+
+<CodeFromFile path="templates/data-structures/y-fast-trie.cpp" mark="184,191-198,212-221,223-241,244-252" />
+
+Tệp chép `PrefixTable` và `XFastTrie` (dòng 1–162) rồi thêm `YFastTrie` (dòng 166–253). `y-fast-trie.test.cpp` so sánh nó với `std::set` cho $W = 1, \ldots, 6$ và $W = 31$, và sau mỗi thao tác kiểm tra rằng các nhóm đã sắp xếp, phủ đúng tập khóa, nằm trong khoảng $[r_i, r_{i+1})$ của mình và đúng giới hạn kích thước.
+
+**Các phiên bản trong sách.** Y-fast trie của Willard (1983) giữ mỗi nhóm là một cây cân bằng, nên một lần cập nhật nhóm là $O(\log W)$ và mọi thao tác là $O(\log W)$ (khấu hao với cập nhật, kỳ vọng do băm). ODS §13.3 đưa mỗi khóa vào x-fast trie với xác suất $1/W$ và giữ các nhóm là treap: $O(\log W)$ kỳ vọng mỗi thao tác, bộ nhớ $O(n + W)$. Mảng đã sắp xếp của template làm một lần cập nhật nhóm tốn $O(W)$ lần dời từ máy về lý thuyết, trên thực tế là một lần `memmove` tối đa 62 số nguyên, nhanh hơn mọi loại cây.
+
+**Bẫy:** đại diện là một **biên**, không phải một khóa: xóa khóa bằng $r_i$ không được xóa $r_i$ (nhóm sẽ mất khoảng của mình). Nếu chọn đại diện là max của nửa trái thay cho khóa đầu của nửa phải, các khóa bằng nó rơi vào sai nhóm; test của template bắt được ngay (kiểm tra khoảng của nhóm).
+
+**Bẫy:** không gộp thì nhóm có thể rỗng, và bước "nhóm kế tiếp không bao giờ rỗng" của `next_ge` đọc `front()` của một vector rỗng.
+
+### Cây bitset 64 nhánh ("fast set")
+
+**Điều thay đổi.** Khi miền giá trị $U$ đủ nhỏ để mỗi giá trị một bit, hãy giữ một bitset `a[0]` gồm $U$ bit, phía trên nó là bitset `a[1]` với một bit cho mỗi **từ máy** của `a[0]` (bật khi từ đó khác 0), và cứ thế tới khi chỉ còn một từ: $\lceil \log_{64} U \rceil$ tầng, 4 tầng với $U = 10^7$. `next_ge(i)` tìm một bit bật tại hoặc sau `i` trong từ của nó (một phép dịch và một lệnh đếm số 0 cuối); nếu không có, nó leo lên một tầng sang từ kế tiếp, và khi tìm thấy một bit bật thì đi xuống, mỗi tầng lấy bit bật đầu tiên của từ. Mọi thao tác tốn $O(\log_{64} U)$ phép toán trên từ máy, **trong trường hợp xấu nhất**, không cần băm; bộ nhớ là $U/8 \cdot 64/63$ byte (1,27 MB cho $10^7$, 136 MB cho $2^{30}$).
+
+<CodeFromFile path="templates/data-structures/fast-set-64ary.cpp" mark="44-50,52-68" />
+
+Nó là một cây van Emde Boas được cắt thành các tầng cố định 64 nhánh ([bên dưới](#cây-van-emde-boas)) và là một B-tree có nút là từ máy ([B-Trees](../b-trees/)). `fast-set-64ary.test.cpp` kiểm tra nó với `std::set` tại mọi ranh giới tầng (kích thước 1, 63, 64, 65, 4095, 4096, 4097, $64^3 + 1$) và kiểm tra bất biến "bit `j` của tầng `h + 1` bật khi và chỉ khi từ `j` của tầng `h` khác 0" sau mỗi lần cập nhật. Nó giải Library Checker *Predecessor Problem* ($U \le 10^7$, $Q \le 10^6$) trong 0,22–0,32 giây trên các test lớn nhất của bộ kiểm thử.
+
+**Bẫy:** `erase` chỉ được tắt bit ở tầng trên khi từ vừa thành 0; luôn tắt nó thì mất các khóa khác trong từ (bộ kiểm thử bắt được ở biên 6–7).
+
+### Cây van Emde Boas
+
+**Cây van Emde Boas** (1975) là cấu trúc đầu tiên đạt $O(\log \log U)$ cho chèn, xóa, khóa liền trước và liền sau, trong trường hợp xấu nhất. Một cây vEB trên miền kích thước $U = 2^W$ tách mỗi khóa thành nửa cao và nửa thấp, mỗi nửa $W/2$ bit: nó có $\sqrt{U}$ **cụm** (các cây vEB kích thước $\sqrt{U}$ cho nửa thấp), một cây vEB **tóm tắt** kích thước $\sqrt{U}$ ghi lại cụm nào khác rỗng, và nó lưu **min và max riêng**, không nằm trong cụm nào.
+
+- **Khóa liền sau của `x`:** nếu `x` nhỏ hơn max của cụm chứa nó, đệ quy vào cụm đó; ngược lại hỏi cây tóm tắt cụm khác rỗng tiếp theo và trả về min của cụm đó, đã lưu sẵn, $O(1)$. Đúng một lời gọi đệ quy.
+- **Chèn `x`:** nếu cụm của `x` rỗng, chèn nửa cao vào cây tóm tắt và chỉ gán min của cụm (không đệ quy vào cụm); ngược lại chỉ đệ quy vào cụm. Đúng một lời gọi đệ quy, nhờ min được giữ bên ngoài.
+- **Chi phí:** $T(U) = T(\sqrt{U}) + O(1)$, nên $T(2^W) = T(2^{W/2}) + O(1)$ và $T = O(\log W) = O(\log \log U)$ ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)).
+- **Bộ nhớ:** $\Theta(U)$ khi dùng mảng các cụm, nên bản gốc không dùng được với $W = 32$. Dùng bảng băm cho các cụm khác rỗng thì bộ nhớ thành $O(n)$ kỳ vọng (và thời gian là kỳ vọng); x-fast trie chính là ý tưởng đó với các cụm được trải phẳng thành một bảng tiền tố (ODS §13.4).
+
+Cây bitset 64 nhánh ở trên là dạng thực dụng: thay vì chia đôi $W$ bit ở mỗi tầng, nó tách 6 bit mỗi tầng, nên một "cụm" là một từ máy và phần tóm tắt của nó là một bit ở tầng trên. Độ sâu là $W/6$ thay cho $\log_2 W$, nhưng mỗi tầng chỉ một lệnh máy, và cả cấu trúc chỉ là vài mảng.
+
+### Fusion tree (đọc thêm)
+
+**Fusion tree** (Fredman và Willard, 1993) là một B-tree có bậc phân nhánh $w^{1/5}$ (với từ máy $w$ bit) mà mỗi nút được tìm trong $O(1)$ phép toán trên từ máy: các khóa của một nút khác nhau ở không quá $w^{1/5} - 1$ vị trí bit "quan trọng", nên mỗi khóa được nén thành một **bản phác (sketch)** ngắn gồm các bit đó, mọi bản phác của một nút vừa một từ máy, và truy vấn được so với tất cả chúng cùng lúc bằng một phép nhân và một mặt nạ (mask). Một lần tìm tốn $O(\log_w n)$ và bộ nhớ là $O(n)$. Lấy cái tốt hơn giữa fusion tree và y-fast trie cho $O(\sqrt{\log n})$ mỗi lần tìm với mọi độ dài từ máy (nếu $\log w \le \sqrt{\log n}$ thì y-fast trie tốn $O(\log w)$, ngược lại fusion tree tốn $O(\log n / \log w) \le O(\sqrt{\log n})$; ODS §13.4). Pătraşcu và Thorup (2006) chứng minh rằng với bộ nhớ gần tuyến tính, tổ hợp này, cùng một cận van Emde Boas được làm tinh hơn, là tối ưu tới hằng số. Fusion tree là một kết quả lý thuyết: hằng số lớn và không kỳ thi nào dùng.
+
+### Con trỏ nhảy thay cho min / max
+
+X-fast trie cổ điển (Willard; ODS §13.2) giữ các nút trie thật với con trỏ con, và một nút chỉ có một con lưu một **con trỏ nhảy (jump pointer)**: tới lá lớn nhất của cây con trái nếu chỉ có con trái, tới lá nhỏ nhất của cây con phải nếu chỉ có con phải. Đó đúng là giá trị template đọc (`max` khi thiếu phía `1`, `min` khi thiếu phía `0`), chỉ lưu ở nơi cần. Giữ cả min và max ở mọi tiền tố tốn thêm 8 byte mỗi mục nhưng làm phép xóa đơn giản hơn: min hay max mới luôn là một hàng xóm trong danh sách ([chứng minh](#chèn-và-xóa-giữ-bất-biến)). Template trước đây của repo dùng con trỏ nhảy, nút con trỏ và một `std::unordered_map` cho mỗi tầng; nó đúng nhưng tốn bộ nhớ gấp vài lần.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| khóa số nguyên, khóa liền trước / liền sau, $U/8$ byte vừa bộ nhớ | cây bitset 64 nhánh (`fast-set-64ary.cpp`) |
+| khóa số nguyên tới $2^{31}$, $n$ tới khoảng $2 \cdot 10^5$, dư bộ nhớ, đang học cấu trúc | x-fast trie (`x-fast-trie.cpp`) |
+| khóa số nguyên tới $2^{31}$, $n$ lớn, bộ nhớ $O(n)$ | y-fast trie (`y-fast-trie.cpp`) |
+| khóa số nguyên, lý thuyết $O(\log \log U)$ | cây van Emde Boas (đọc thêm) |
+| multiset (khóa lặp) | bất kỳ cấu trúc nào ở trên, cộng một bộ đếm mỗi khóa (bảng băm hoặc mảng) |
+| khóa tới $2^{64}$ | cùng code với khóa `uint64_t` và trường tầng 7 bit |
+
+Với các tình huống không cấu trúc nào ở đây là công cụ đúng, xem **Không dùng khi** ở [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+### Bảng băm: kỳ vọng và trường hợp xấu nhất
+
+Mọi cận của x-fast và y-fast ở trên là **kỳ vọng**, theo cách chọn ngẫu nhiên hàm băm. Dò tuyến tính với hệ số tải không quá $1/2$ tốn $O(1)$ kỳ vọng mỗi thao tác khi hàm băm 5-độc lập (Pagh, Pagh và Ružić, 2007); splitmix64 với hạt giống ngẫu nhiên là một thay thế nhanh, hành xử như một hàm ngẫu nhiên trên input của các kỳ thi, chứ không phải một họ hàm đã được chứng minh. **Trường hợp xấu nhất** của một lần tra là độ dài dãy dò dài nhất, $O(\log n)$ với xác suất cao khi hàm băm ngẫu nhiên nhưng $O(n)$ với một hàm xui xẻo hoặc bị tấn công.
+
+- **Vì sao hạt giống quan trọng.** Với hàm băm cố định (hàm băm đồng nhất của `std::unordered_map` trên số nguyên, hoặc splitmix64 không có hạt giống), ai biết code đều có thể tính trước các khóa đụng độ và biến mọi lần tra thành một lần quét: các test chống băm (anti-hash) nổi tiếng trên Codeforces ([Hash Tables](../hash-tables-universal-perfect/)). Template trộn thêm một hạt giống lấy từ đồng hồ lúc khởi động.
+- **Bảo đảm trường hợp xấu nhất.** Phân tích gốc của Willard dùng băm hoàn hảo động (Dietzfelbinger và cộng sự, 1994): tra $O(1)$ trong trường hợp xấu nhất và cập nhật $O(1)$ kỳ vọng khấu hao, nên truy vấn x-fast là $O(\log W)$ trong trường hợp xấu nhất. Không ai viết thứ đó trong lúc thi.
+- **Một `std::unordered_map` mỗi tầng** (template cũ): đúng, nhưng mỗi mục là một nút cấp phát riêng trên heap (khoảng 32–48 byte cộng mảng bucket), gấp vài lần bộ nhớ của bảng địa chỉ mở, và chậm hơn.
+
+### Bộ nhớ tính bằng byte
+
+Một mục trong bảng x-fast là 16 byte; với hệ số tải từ $1/4$ tới $1/2$, mỗi mục tốn 32–64 byte, và trong lúc bảng nhân đôi thì mảng cũ và mới cùng tồn tại (1,5 lần kích thước cuối). Với $n$ khóa, hãy dự trù $n \cdot (W - \log_2 n + 3) \cdot 64$ byte: $2 \cdot 10^5$ khóa với $W = 30$ cần khoảng 134 MB, $10^6$ khóa cần 537 MB. Y-fast trie trên cùng các khóa cần 25–30 byte mỗi khóa trong các cấu trúc của nó (đo được 50–56 byte bộ nhớ đỉnh, tính cả bộ cấp phát và lúc bảng nhân đôi); `std::set<int>` khoảng 40 (một nút cây đỏ-đen 32 byte cộng phần tốn của bộ cấp phát); cây bitset 64 nhánh $U/8$ byte bất kể $n$.
+
+### Đo thực tế: nên dùng cấu trúc nào
+
+$n$ khóa ngẫu nhiên được chèn, rồi $n$ thao tác trộn (một phần ba chèn, một phần ba xóa, một phần ba `next_ge`), clang `-O2` trên máy của repo; bộ nhớ là kích thước thường trú đỉnh trừ đi các mảng input.
+
+| Khóa | `std::set` | X-fast | Y-fast | Cây bitset 64 nhánh |
+| --- | --- | --- | --- | --- |
+| $2 \cdot 10^5$ khóa dưới $2^{30}$: thời gian (dựng + thao tác) | 0,06 + 0,11 giây | 0,36 + 0,07 giây | 0,05 + 0,06 giây | 0,03 + 0,004 giây |
+| bộ nhớ | 8,5 MB | 260 MB | 10 MB | 136 MB |
+| $10^6$ khóa dưới $2^{30}$: thời gian | 0,50 + 0,77 giây | 1,14 + 0,40 giây | 0,26 + 0,32 giây | 0,05 + 0,015 giây |
+| bộ nhớ | 43 MB | 1 064 MB | 56 MB | 136 MB |
+| $10^6$ khóa dưới $2^{23}$: thời gian | 0,27 + 0,43 giây | 0,70 + 0,21 giây | 0,25 + 0,22 giây | 0,004 + 0,007 giây |
+| bộ nhớ | 38 MB | 537 MB | 41 MB | 1 MB |
+
+Các con số nói gì:
+
+- **`std::set` là lựa chọn mặc định đúng:** không cần code, mọi kiểu khóa, 40 byte mỗi khóa, và đủ nhanh cho $10^6$ thao tác.
+- **X-fast trie thua** về bộ nhớ ở mọi nơi (gấp 14–31 lần `std::set`) và về thời gian dựng; các thao tác trộn của nó chạy nhanh hơn `std::set` (5 lần thử vào một bảng thay cho khoảng 20 tầng con trỏ), nhưng hiếm khi đủ để có ý nghĩa.
+- **Y-fast trie** bằng hoặc nhanh hơn `std::set` ở đây, vì các nhóm của nó là mảng liên tục; cái giá là khoảng 250 dòng code.
+- **Cây bitset 64 nhánh thắng 10–100 lần** mỗi khi $U/8$ byte vừa bộ nhớ: đó là cấu trúc nên viết cho "khóa liền trước trên các giá trị tới $10^7$ hay $10^8$", và là cấu trúc duy nhất ở đây mà thí sinh viết lại được từ trí nhớ trong 30 dòng.
+
+### Ghi chú khác
+
+- **Tập tĩnh.** Không có cập nhật thì một mảng đã sắp xếp và `lower_bound` là $O(\log n)$ không tốn thêm bộ nhớ và khó bị vượt; bố cục [B-tree](../b-trees/) (Eytzinger hay 16 nhánh) còn nhanh hơn.
+- **Khóa lặp.** Lưu một bộ đếm mỗi khóa cạnh tập (`unordered_map` hoặc một mảng khi $U$ nhỏ); chỉ chèn vào trie ở bản sao đầu tiên, chỉ xóa ở bản sao cuối cùng.
+- **Khóa lớn hơn.** Với khóa 64 bit, dùng `uint64_t`, trường tầng 7 bit và một bảng riêng cho mỗi tầng hoặc khóa 128 bit.
+- **Offline.** Nếu mọi khóa đã biết trước, hãy nén chúng về thứ hạng $0..n-1$ trước: khi đó $U = n$ và cây bitset 64 nhánh chỉ tốn $n/8$ byte.
+
+## Liên hệ và lịch sử
+
+- **Trie nhị phân.** X-fast trie là một [trie nhị phân](../binary-trie-xor/) mà các nút được tìm bằng băm thay vì đi xuống; lượt đi xor cực đại cần đi xuống, phép tìm khóa liền trước thì không.
+- **Tập có thứ tự dựa trên so sánh.** [Balanced BSTs](../balanced-bsts/), [Skip List](../skip-lists/) và [B-tree](../b-trees/) cần $\Omega(\log n)$ phép so sánh mỗi lần tìm (cận cây quyết định). Các cấu trúc trên số nguyên thoát khỏi cận đó nhờ nhìn vào bit: $O(\log W)$ không phụ thuộc $n$.
+- **Hệ thức truy hồi van Emde Boas.** $T(U) = T(\sqrt{U}) + O(1)$ là ví dụ tiêu chuẩn của một hệ thức truy hồi giải bằng đổi biến ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)).
+- **Đếm.** Thứ hạng và phần tử thứ k cần số đếm cho mỗi cây con; trên miền giá trị nhỏ, [cây Fenwick](../fenwick-tree/) trên giá trị cho chúng trong $O(\log U)$.
+- **Lịch sử.** P. van Emde Boas, *Preserving order in a forest in less than logarithmic time* (FOCS 1975), và van Emde Boas, Kaas và Zijlstra, *Design and implementation of an efficient priority queue* (Mathematical Systems Theory 10, 1977): cây phân tầng (stratified tree). D. E. Willard, *Log-logarithmic worst-case range queries are possible in space Θ(N)* (Information Processing Letters 17, 1983): x-fast và y-fast trie, dùng băm để đưa bộ nhớ từ $O(U)$ xuống $O(n)$. M. L. Fredman và D. E. Willard, *Surpassing the information theoretic bound with fusion trees* (JCSS 47, 1993). M. Pătraşcu và M. Thorup, *Time-space trade-offs for predecessor search* (STOC 2006): các cận dưới khớp. Cây bitset 64 nhánh là kiến thức dân gian trong lập trình thi đấu (phổ biến trong các thư viện của người Nhật với tên "fast set").
+
+## Tự kiểm tra
+
+1. Với $W = 5$, `deepest` thử nhiều nhất bao nhiêu tầng, và x-fast trie có bao nhiêu mục sau khi chèn `0` và `31`?
+
+<Hint title="Đáp án">
+Tầng 0..5 với `lo = 0`, `hi = 5`: nhiều nhất 3 lần thử ($\lceil \log_2 5 \rceil = 3$; ví dụ tầng 2, rồi 3, rồi 4). Số mục: `0 = 00000` và `31 = 11111` chỉ chung gốc: gốc + 4 tiền tố của mỗi khóa (tầng 1–4) + 2 khóa = 1 + 8 + 2 = 11.
+</Hint>
+
+2. (Tìm lỗi.) Hàm `prev_le` này được dùng trong một lời giải. Sai ở đâu?
+
+```cpp
+uint32_t prev_le(uint32_t x) {
+    if (n == 0) return NONE;
+    if (contains(x)) return x;
+    int d = deepest(x);
+    PrefixTable::Slot* u = t.find(code(x, d));
+    if (bit(x, d) == 1) return u->b;
+    return t.find(code(u->a, W))->b;
+}
+```
+
+<Hint title="Đáp án">
+Dòng cuối bước sang **phải** (`->b` = next) từ khóa liền sau `u->a` thay vì sang trái (`->a` = prev): nó trả về một khóa lớn hơn `x`. Test: `+3 +12`, `prev_le(10)`: sâu nhất `1` (12..12), phía `0` thiếu, `min = 12` là khóa liền sau, và đáp án phải là `prev` của nó, 3; dòng sai trả `next(12) = NONE`.
+</Hint>
+
+3. (Bất biến còn đúng không?) Có người chỉ lưu min của mỗi tiền tố, không lưu max. Truy vấn còn giữ được $O(\log W)$ không?
+
+<Hint title="Đáp án">
+Không. Khi phía `1` dưới `u` thiếu, khóa liền trước của `x` là `max(u)`. Chỉ có min thì `max(u)` là khóa lớn nhất dưới nút con `0`, lại cần max của nút đó: một lượt đi xuống, $O(W)$ bước. Đáp án vẫn đúng, nhưng mất cận. Mỗi truy vấn cần đầu mút của đoạn khóa về phía `x`: lưu cả hai đầu (hoặc một con trỏ nhảy cho mỗi nút một con, [Các biến thể](#con-trỏ-nhảy-thay-cho-min--max)) là điều giữ truy vấn ở $O(\log W)$.
+</Hint>
+
+4. Các khóa `0..n−1` (tất cả) với $W = 30$, $n = 2^{17}$: x-fast trie có bao nhiêu mục?
+
+<Hint title="Đáp án">
+Các khóa chung 13 bit cao nhất (đều bằng 0). Tầng 0..13 mỗi tầng một tiền tố (14 mục), tầng `13 + j` có $2^j$ tiền tố với $j = 1..16$ ($2^{17} - 2$ mục), cộng $2^{17}$ khóa: $14 + 131070 + 131072 = 262156$ mục, khoảng 2 mục mỗi khóa. Khóa dày đặc là trường hợp tốt nhất của x-fast trie; khóa ngẫu nhiên là tệ nhất (13,5 mục mỗi khóa với $2 \cdot 10^5$ khóa).
+</Hint>
+
+5. (Đi sâu hơn) Vì sao phép chèn vEB vào một cụm rỗng không đệ quy vào cụm đó?
+
+<Hint title="Đáp án">
+Mỗi cây vEB giữ min của nó bên ngoài các cụm. Một cụm rỗng thành khác rỗng chỉ bằng việc gán trường min, $O(1)$; lời gọi đệ quy duy nhất là chèn số hiệu cụm vào cây tóm tắt. Vậy luôn có đúng một lời gọi đệ quy trên miền kích thước $\sqrt{U}$, và $T(U) = T(\sqrt{U}) + O(1)$ ([Cây van Emde Boas](#cây-van-emde-boas)).
+</Hint>
+
+6. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "x-fast / y-fast trie", "cây bitset 64 nhánh", hoặc gọi tên công cụ tốt hơn.
+
+   - (a) $2 \cdot 10^5$ đèn trên con phố dài $10^9$; sau mỗi đèn, đoạn trống dài nhất.
+   - (b) $10^6$ thao tác chèn / xóa / "giá trị nhỏ nhất `≥ k`" trên các giá trị dưới $10^7$, giới hạn thời gian chặt.
+   - (c) $5 \cdot 10^5$ thao tác chèn / xóa / "phần tử nhỏ thứ `k`" trên các giá trị tới $10^9$.
+   - (d) Với mỗi giá trị truy vấn, giá trị đã lưu làm cực đại `value xor query`.
+   - (e) Các xâu dài tới 20; chèn và "xâu tiếp theo theo thứ tự từ điển".
+   - (f) $10^6$ giá trị tới $2^{31}$, chèn và khóa liền trước, giới hạn bộ nhớ 64 MB.
+
+<Hint title="Đáp án">
+(a) x-fast trie (hoặc `std::set`): bài toán mở đầu. (b) cây bitset 64 nhánh: $U/8$ = 1,25 MB, nhanh nhất (Library Checker *Predecessor Problem*). (c) bẫy: phần tử thứ k cần số đếm, dùng PBDS, B-tree có kích thước hoặc cây Fenwick trên giá trị đã nén. (d) bẫy: trie nhị phân thường với lượt đi tham lam xor ([Binary Trie / XOR Queries](../binary-trie-xor/)). (e) bẫy: khóa không phải số nguyên độ rộng cố định; `std::set<string>` hoặc trie theo ký tự. (f) y-fast trie (khoảng 30 MB) hoặc `std::set` (khoảng 40 MB); x-fast trie cần hơn 500 MB và bitset $2^{31}$ bit cần 256 MB.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Mức độ của CSES, Luogu và Library Checker là theo cảm nhận (Luogu đánh dấu P2234 là 普及− và P2286 là 普及). Các cấu trúc tìm khóa liền trước trên số nguyên hiếm khi là lời giải dự kiến: phần lớn các bài dưới đây cũng giải được bằng `std::set`, và lộ trình luyện cách viết cấu trúc và đo nó. Không bài VNOI Wiki nào viết về x-fast / y-fast trie hay cây van Emde Boas, nên không có bài VNOJ ở đây.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Traffic Lights', url: 'https://cses.fi/problemset/task/1163', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'Repo benchmark', name: 'X-Fast Dictionary', url: '../../../practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/', note: 'chèn, xóa, kiểm tra thuộc, pred / succ chặt: mọi thao tác x-fast (Cài đặt)' },
+		{ judge: 'Luogu', name: 'P2234 [HNOI2002] 营业额统计 (Turnover Statistics)', url: 'https://www.luogu.com.cn/problem/P2234', note: 'n ≤ 32767, |a_i| ≤ 10^6: cộng 10^6 để khóa vừa W = 21, rồi prev_le và next_ge (quy ước chỉ số)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Luogu', name: 'P2286 [HNOI2004] 宠物收养场 (Pet Adoption)', url: 'https://www.luogu.com.cn/problem/P2286', note: 'giá trị dưới 2^31 (W = 31): khóa gần nhất ở hai phía, hòa thì lấy khóa nhỏ hơn, rồi xóa nó' },
+		{ judge: 'CSES', name: 'Concert Tickets', url: 'https://cses.fi/problemset/task/1091', note: 'giá tới 10^9, có giá trùng: một bộ đếm mỗi khóa cạnh tập (Trường hợp đặc biệt), prev_le rồi xóa một bản' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Library Checker', name: 'Predecessor Problem', url: 'https://judge.yosupo.jp/problem/predecessor_problem', note: 'U tới 10^7, Q tới 10^6: x-fast trie của 10^7 khóa không vừa bộ nhớ; cây bitset 64 nhánh (Các biến thể) thì vừa, 1,3 MB' },
+	]}
+/>
+
+Với *Turnover Statistics*:
+
+<Hint n={1}>
+Giá trị có thể âm: lưu `a_i + 10^6`, nằm trong $[0, 2 \cdot 10^6] \subset [0, 2^{21})$. Với mỗi ngày sau ngày đầu, đáp án là giá trị nhỏ hơn giữa `x − prev_le(x)` và `next_ge(x) − x` (chỉ những giá trị tồn tại); rồi chèn `x`.
+</Hint>
+
+Với *Pet Adoption*:
+
+<Hint n={1}>
+Mỗi lúc chỉ một loại đang chờ, nên một tập là đủ, cộng một cờ cho biết tập đang chứa loại nào. Khi loại kia đến, lấy `p = prev_le(b)` và `s = next_ge(b)` rồi chọn cái gần hơn, hòa thì chọn `p`; xóa nó và cộng `|b − khóa được chọn|` theo modulo $10^6$.
+</Hint>
+
+Với *Concert Tickets*:
+
+<Hint n={1}>
+Giữ `cnt[price]` trong một bảng băm; trie chứa mỗi giá một lần. Khách có mức tối đa `t` nhận `prev_le(t)`; giảm bộ đếm của nó và xóa khỏi trie khi bộ đếm về 0. Giá tới $10^9$: $W = 30$.
+</Hint>
+
+Với *Predecessor Problem*:
+
+<Hint n={1}>
+Tập ban đầu có tới $10^7$ khóa: x-fast trie sẽ cần hơn $10^7 \cdot 8$ mục. Miền giá trị chỉ là $N \le 10^7$: mỗi giá trị một bit là 1,25 MB.
+</Hint>
+
+<Hint n={2}>
+Dùng cây bitset 64 nhánh: dựng nó từ xâu 0/1, rồi mỗi truy vấn là một lời gọi (`next_ge`, `prev_le`). [Ghi chú](../../../practice/ladders/data-structures/x-fast-y-fast-tries/predecessorproblem/) có bộ kiểm thử.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="X-fast / y-fast trie: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Các tiền tố có trong bảng đóng theo chiều đi lên: tìm kiếm nhị phân trên các tầng `0..W` tìm tiền tố sâu nhất có trong bảng của `x` trong $\lceil \log_2 W \rceil$ lần tra.
+- Bên dưới nó một phía bị thiếu: đáp án là min hay max của nó, hoặc một bước dọc danh sách lá đã sắp xếp.
+- X-fast: truy vấn $O(\log W)$, cập nhật $O(W)$, bộ nhớ $O(nW)$ (134 MB cho $2 \cdot 10^5$ khóa); y-fast: các nhóm $\Theta(W)$ khóa, bộ nhớ $O(n)$.
+- Khi thi: `std::set` trước; cây bitset 64 nhánh khi $U/8$ byte vừa bộ nhớ.
+
+**Dấu hiệu nhận biết:** khóa số nguyên dưới $2^W$, "lớn nhất `≤ x`", "nhỏ nhất `≥ x`", "gần nhất ở mỗi phía", $U$ rất lớn với ít khóa (x-fast / y-fast), $U \le 10^8$ với nhiều truy vấn (cây bitset).
+
+**Đoạn code cần thuộc:**
+
+```cpp
+if (contains(x)) return x;                 // deepest() needs x not stored
+int d = deepest(x);                        // binary search over levels
+auto* u = t.find(code(x, d));
+if (bit(x, d) == 0) return u->a;           // next_ge: 0-side missing -> min
+return t.find(code(u->b, W))->b;           // 1-side missing -> next(max)
+```
+
+**Trước khi nộp:**
+
+- kiểm tra `contains` trước `deepest` ([lỗi 1](#lỗi-thường-gặp)); kiểm tra phía ([lỗi 2](#lỗi-thường-gặp));
+- xóa: `&&` khi bỏ một tiền tố ([lỗi 3](#lỗi-thường-gặp)), min / max thay bằng hàng xóm ([phản ví dụ](#phản-ví-dụ-quên-cập-nhật-min--max-khi-xóa));
+- nối cả hai hàng xóm ([lỗi 4](#lỗi-thường-gặp)); không giữ con trỏ ô qua `add` ([lỗi 5](#lỗi-thường-gặp)); `W` đủ lớn ([lỗi 6](#lỗi-thường-gặp)); hạt giống băm ngẫu nhiên;
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh), có thao tác xóa.
+
+**Giới hạn ↔ độ phức tạp:** $W = 30$: 5 lần thử mỗi truy vấn, khoảng 40 thao tác băm mỗi lần cập nhật; bộ nhớ x-fast khoảng $64 \cdot n(W - \log_2 n + 3)$ byte; cây bitset $U/8$ byte.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Traffic Lights: vét cạn và "hàng xóm của `p`"; nhắc lại lời giải `std::set`.
+2. (10 phút) Trên bảng: trie nhị phân của `3 5 9 12` với $W = 4$; "tiền tố có trong bảng" đơn điệu theo độ dài; tìm kiếm nhị phân trên các tầng.
+3. (10 phút) Min / max mỗi tiền tố và danh sách lá; `next_ge(6)` và `prev_le(11)` với công cụ trực quan (ví dụ minh họa phần 4–5).
+4. (10 phút) Chèn 5 và xóa 9 với công cụ trực quan (phần 1–3); học sinh dự đoán số mục trong bảng.
+5. (10 phút) Bộ nhớ: đếm số mục cho $2 \cdot 10^5$ khóa ngẫu nhiên; vì sao `std::set` thắng trong thực tế.
+
+**Bài tập về nhà:** Traffic Lights dùng template, X-Fast Dictionary.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Đọc template từng dòng; bảng băm, hạt giống và vì sao `deepest` cần `x ∉ S`.
+7. (10 phút) Phản ví dụ: xóa mà không cập nhật min; vì sao bộ kiểm thử Traffic Lights không thấy được.
+8. (10 phút) Y-fast trie: nhóm, đại diện, tách và gộp, khấu hao.
+9. (10 phút) Cây bitset 64 nhánh và hệ thức truy hồi van Emde Boas; bảng số liệu đo.
+
+**Bài tập về nhà:** Turnover Statistics, Pet Adoption; học sinh khá thử Predecessor Problem với cây bitset.
+
+**Ví dụ trên bảng:** $W = 4$, chèn `3 9 12 5`, xóa 9, `next_ge(6)`, `prev_le(11)` (ví dụ minh họa).
+
+**Câu hỏi gợi mở:** "Vì sao một tiền tố độ dài `d` có trong bảng là đủ để biết mọi tiền tố ngắn hơn cũng có?" "Vì sao min mới sau khi xóa chỉ có thể là một hàng xóm trong danh sách?" "Bộ nhớ $O(nW)$ đi đâu, và y-fast lưu gì thay vào?"
+
+**Lỗi học sinh hay mắc:** Lỗi 1 (`x` có trong tập phá `deepest`), 2 (phía), 3 và phản ví dụ (chỉ thấy khi có xóa), 4 (nối), 5 (con trỏ ô treo), 6 (`W` quá nhỏ).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- P. Morin, [Open Data Structures, chương 13 *Data Structures for Integers*](https://opendatastructures.org/newhtml/ods/latex/integers.html): BinaryTrie (Định lý 13.1), XFastTrie (Định lý 13.2: cập nhật $O(w)$ kỳ vọng, tìm $O(\log w)$ kỳ vọng, bộ nhớ $O(nw)$), YFastTrie (Định lý 13.3: $O(\log w)$ kỳ vọng, bộ nhớ $O(n + w)$, lấy mẫu ngẫu nhiên với xác suất $1/w$), và §13.4 về cây van Emde Boas và fusion tree ([bản C++, §13.2](https://opendatastructures.org/ods-cpp/13_2_Searching_in_Doubly_Lo.html)).
+- D. E. Willard, *Log-logarithmic worst-case range queries are possible in space Θ(N)*, Information Processing Letters 17 (1983): x-fast và y-fast trie gốc.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, bản 3, chương 20 *van Emde Boas Trees* (proto-vEB, mẹo giữ min / max, $O(\log \log u)$); bản 4 đã bỏ chương này.
+- E. Demaine, [MIT 6.851 Advanced Data Structures](https://ocw.mit.edu/courses/6-851-advanced-data-structures-spring-2012/), các bài giảng về cấu trúc trên số nguyên: van Emde Boas, x-fast / y-fast, fusion tree, cận dưới cho bài toán khóa liền trước.
+- M. L. Fredman, D. E. Willard, *Surpassing the information theoretic bound with fusion trees*, JCSS 47 (1993); M. Pătraşcu, M. Thorup, *Time-space trade-offs for predecessor search*, STOC 2006.
+- A. Pagh, R. Pagh, M. Ružić, *Linear probing with constant independence*, STOC 2007: vì sao dò tuyến tính là $O(1)$ kỳ vọng với hàm băm 5-độc lập.
+- OI Wiki, [van Emde Boas tree](https://oi-wiki.org/ds/veb/) (tiếng Trung): mô tả hướng thi đấu kèm code.
+- [CSES: Traffic Lights](https://cses.fi/problemset/task/1163); [Library Checker: Predecessor Problem](https://judge.yosupo.jp/problem/predecessor_problem) (đề trong [kho chính thức](https://github.com/yosupo06/library-checker-problems/tree/master/data_structure/predecessor_problem)).
+
+**Tài liệu trong repo:**
+
+- Template: [x-fast-trie.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/x-fast-trie.cpp), [y-fast-trie.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/y-fast-trie.cpp), [fast-set-64ary.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/fast-set-64ary.cpp) (mỗi tệp có một `.test.cpp`)
+- [Ghi chú Traffic Lights](../../../practice/ladders/data-structures/heaps-and-ordered-sets/trafficlights/), [ghi chú X-Fast Dictionary](../../../practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/), [ghi chú Predecessor Problem](../../../practice/ladders/data-structures/x-fast-y-fast-tries/predecessorproblem/), [lộ trình X-Fast / Y-Fast](../../../practice/ladders/data-structures/x-fast-y-fast-tries/)
+- [X-Fast / Y-Fast hot sheet](../../../notebook/x-fast-y-fast-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [B-Trees](../b-trees/) (cấu trúc dựa trên so sánh mà cây bitset giống), [Hash Tables](../hash-tables-universal-perfect/) (băm universal và băm hoàn hảo đứng sau các cận kỳ vọng), [Skip List](../skip-lists/) (một tập có thứ tự ngẫu nhiên khác).

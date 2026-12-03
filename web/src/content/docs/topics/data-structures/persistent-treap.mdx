@@ -1,272 +1,764 @@
 ---
 title: "Persistent Treap"
-description: "Persistent treap: combine split/merge treaps with path copying so whole sequences can be cut, joined and branched while every old version stays usable."
+description: "Persistent treap: split and merge that copy only the nodes they visit, so every old version of a sequence stays readable; merge by a size-weighted coin instead of stored priorities (a list merged with itself stays balanced); Persistent List, persistent range reversal (Luogu P5055) and a persistent ordered multiset (Luogu P3835)."
 level: 4
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 105
 prerequisites:
   - topics/data-structures/treap-implicit
   - topics/data-structures/persistent-data-structures
 related:
+  - topics/data-structures/balanced-bsts
+  - topics/data-structures/splay-tree
+  - topics/data-structures/pbds-order-statistics
   - topics/data-structures/wavelet-tree
   - topics/graphs/euler-tour-tree
-  - topics/data-structures/pbds-order-statistics
+templates:
+  - templates/data-structures/persistent-treap-list-sum.cpp
+  - templates/data-structures/persistent-treap-sequence.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten from a 272-line lane note (no proof, no figures, no tests, no VI) to the two-layer standard as pageType data-structure. Correctness errors fixed: (1) the old template stored a random priority in every node; a copied node keeps it, so merging a list with itself (allowed: the official sample contains 'merge 1 1') compares a node with itself and the depth doubles with every self-merge (C++: 131 092 after 17 doublings of a 1000-list, then a stack overflow; the page's simulation: heights 21, 24, 36, 84, 276, 1044, 4116 at 0..12 doublings); the template now merges by a coin weighted by the sizes (Martinez-Roura), height 142 after 60 doublings. (2) Sizes were int: a list doubled 31 times overflows, and 'tail' as split(size - 1) is then wrong; sizes are now 64-bit and saturate at 2^62, and tail uses split_back (exact for any size). (3) The old page claimed O(log n) per operation for every input; a list doubled d times has depth at least d in any binary tree, so an adversarial Persistent List test (many doublings, then many heads) is beyond any balanced tree: stated, with catenable deques as the real answer. New: the overview figure, 6 step figures on the official sample, the visualizer viz/persistent-treap/PtViz (the template's merge / split / split_back with the size coin), the counterexample table, the Going Deeper layer (lazy tags with copying push and the per-operation stamp, measured 105.6 -> 46.3 nodes per operation; the key-based persistent treap; ropes; exponential sizes; WBLT), templates persistent-treap-list-sum.cpp (rewritten) and persistent-treap-sequence.cpp (new), each with a .test.cpp. Kits: persistentlist (E-olymp 2957, statement checked against the HSE sheet PDF; 9 edge cases, 4 max shapes, 0.02-0.18 s, peak RSS 9-123 MB of 256), persistentliterarybalancedtree (Luogu P5055, 9 edge, 4 max, 0.04-0.34 s, peak 278 MB of 1 GB), persistentbalancedtree (Luogu P3835, 9 edge, 4 max, 0.08-0.69 s, peak 256 MB of 1.5 GB); both Luogu statements checked against saved copies 2026-12-03. Injected bugs: Persistent List: stored priorities -> only max shape 2 (crash, 60 doublings); merge writing into a without copy -> edges 3, 7, 8, 9, 60/100 seeds, max shapes 2 and 3 crash; parts pushed in the wrong order -> edges 1, 3, 5-8, 22/100; sums without long long -> edges 3, 5, 6. P5055: push flipping shared children in place -> edge 6 only (answers are sums, which a wrong order rarely changes); x not decoded -> 8 of 9 edges, 42/100; int sums -> edge 8; no begin_op in reverse -> edge 6, 2/100. P3835: erase removing all copies -> edges 4, 7; predecessor with <= -> edges 3, 4, 5, 7, 7/100; split in place -> edges 4, 6. List template: split in place -> old-version check; stored priorities and reversed weights -> height bound; no saturation -> stack overflow in the saturation test. Sequence template: push in place and missing begin_op -> old-version check; prefix_sum ignoring tags -> prefix check; push without swap -> new-version check. Nothing removed (old fact -> new place): one version = one root, implicit positions, path copying in split / merge, aggregates keep their meaning, empty base case shared -> Why It Works; contest signals and anti-cues -> At A Glance; compare with persistent segment tree and ordinary treap -> From Brute Force, Variant Chooser, Connections; main traps -> Common Mistakes; 'not lazy tags / not key-based in the first route' -> both are now Going Deeper variants. Figure plan: overview yes, step figures 6, visualizer yes, counterexample table. VNOJ: none (no VNOI Wiki article on persistent balanced trees). Luogu and E-olymp tiers by feel. Open questions: the judge tests of Persistent List are unknown (an adversarial doubling test defeats every tree); P8659 is on the ladder without a repo solution (its statement was checked against a saved copy on 2026-12-03 (range add, range copy with possible overlap, range sum, n, m up to 1e5, 1 s, 128 MB); P5586, named there as similar, was left out because its statement could not be checked)."
 ---
 
-Persistent treap is the point where two good ideas finally meet:
+import PtFrame from '~/components/viz/persistent-treap/PtFrame.svelte';
+import PtViz from '~/components/viz/persistent-treap/PtViz.svelte';
+import TreesFigure from '~/components/viz/balanced-bsts/TreesFigure.svelte';
+import { frames, overviewFigure } from '~/components/viz/persistent-treap/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- persistence: old roots stay alive
-- split/merge treap: whole sequences or ordered sets can be rearranged by structural surgery
+export const f = frames();
 
-This lane starts with the most contest-natural persistent treap route in this repo:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
 
-- **implicit split/merge treap**
-- **branching list versions**
-- `merge`
-- split off the **head**
-- split off the **tail**
-- subtree sum as the one carried aggregate
-
-That niche sits directly between:
-
-- [Persistent Data Structures](../persistent-data-structures/) for versioned fixed-array snapshots
-- [Treap / Implicit Treap](../treap-implicit/) for one current split/merge sequence
-
-The repo keeps the first route intentionally narrow:
-
-- one list version is one root
-- updates create new roots instead of mutating old ones
-- split/merge happens on sequences, not fixed index ranges
-- the only starter aggregate is total sum modulo `1e9 + 7`
-
-That is enough to teach the persistent split/merge worldview without pretending the first snippet already covers every lazy-tagged or key-based persistent BST variant.
+A **persistent treap** keeps every version of a sequence. It is the [implicit treap](../treap-implicit/) with one
+rule from [persistent data structures](../persistent-data-structures/): never change a node that a version can see.
+`split` and `merge` copy only the nodes they visit and share everything else, so each operation makes a new version
+with expected $O(\log n)$ new nodes, and old versions can be cut, glued and even merged with themselves.
 
 ## At A Glance
 
-- **Use when:** old sequence/list versions stay alive and new operations are really split/merge edits, not fixed-array updates
-- **Core worldview:** every list version is one immutable treap root; `merge` and `split` return new roots by cloning only the touched path
-- **Main tools:** implicit treap, subtree sizes, subtree sums, path copying on split/merge recursion
-- **Typical complexity:** expected `O(log n)` new nodes per `merge`, `head`, or `tail`
-- **Main trap:** mutating one shared node during split/merge and silently corrupting older versions
+- **Use when:** many versions of a sequence (or of an ordered set) live at once and each new version is cut or glued
+  from old ones: "merge lists `i` and `j` into a new list", "split list `i` into its head and the rest", "apply this
+  edit to version `v`, creating version `i`", "insert / erase / reverse / sum on any earlier version", "copy the range
+  `[l, r]` over another range"; up to about $2 \cdot 10^5$ operations, online.
+- **Do not use when:**
+  - only the current sequence matters: an ordinary [implicit treap](../treap-implicit/) or [splay tree](../splay-tree/) uses no extra memory;
+  - the array has a fixed shape and versions differ by point updates: a [persistent segment tree](../persistent-data-structures/) is shorter and has no randomness;
+  - all operations are known in advance and each version comes from one earlier version: a DFS over the version tree with undo uses $O(n)$ memory ([version tree](../persistent-data-structures/#offline-alternative-a-version-tree));
+  - only stacks or queues are versioned: a linked list per version (persistent stack) or a persistent array is simpler;
+  - lists may be doubled many times and then cut many times: no balanced tree is fast enough ([Exponential Sizes](#exponential-sizes-and-a-lower-bound)).
+- **Key idea:** a version is a root. `merge` and `split` **copy** each node before they change one of its children; the
+  untouched subtrees are shared. `merge` puts the left root on top with probability $\frac{|a|}{|a| + |b|}$ instead of
+  comparing stored priorities, because a copied node would keep its priority.
+- **Complexity:** expected $O(\log n)$ time and $O(\log n)$ new nodes per `merge` / `split`, nodes never freed: memory
+  24 bytes per node, about 10 to 50 nodes per operation in practice ([How Far It Scales](#how-far-it-scales)).
+- **Template:** [persistent-treap-list-sum.cpp](#the-template): `make(x)`, `merge(a, b)`, `split(t, k)` (the first `k`
+  elements), `split_back(t, k)` (the last `k`), `size(t)`, `sum(t)`; a version is a root id, node 0 the empty list;
+  counts, not positions, so no index base. The [sequence template](#lazy-tags-push-must-copy) uses 1-based positions and inclusive ranges.
+- **Main trap:** writing into a node that an old version still uses (a split in place, a lazy push that flips shared
+  children), and stored priorities when a list can meet a copy of itself ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. explain path copying in `split` and `merge`, and count the nodes one operation creates;
+  2. say why stored priorities break under self-merge and what the size coin fixes;
+  3. solve Persistent List and test a persistent structure against arrays, including every old version;
+  4. (Going Deeper) add lazy tags with a copying push (P5055), build a persistent ordered multiset (P3835), and recognize when no tree is fast enough.
 
-Strong contest signals:
+## Before You Start
 
-- "many lists exist at once"
-- "merge two existing lists into a new list"
-- "split one existing list into two new lists"
-- "versions branch instead of replacing one current sequence"
-- "concatenation and prefix/suffix extraction are first-class operations"
+- **Split and merge** ([Treap / Implicit Treap](../treap-implicit/#invariant-of-split)): `split(t, k)` returns the first
+  `k` elements and the rest; `merge(a, b)` concatenates; both walk one path and cost the depth.
+- **Implicit keys** ([Treap / Implicit Treap](../treap-implicit/)): a node's position is the number of nodes before it
+  in in-order, found from subtree sizes.
+- **Expected depth of a treap** ([Treap / Implicit Treap](../treap-implicit/#invariant-of-the-shape-expected-depth)):
+  with independent random priorities, depth below $2 \ln n + 1$ on average.
+- **Path copying** ([Persistent Data Structures](../persistent-data-structures/#invariant-of-update-path-copying)): to
+  change a node, copy it and every ancestor; old roots keep pointing to the old nodes.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the structure is a fixed array and only point updates create new snapshots -> [Persistent Data Structures](../persistent-data-structures/)
-- only one current mutable sequence matters -> [Treap / Implicit Treap](../treap-implicit/)
-- the query is really one ordered-set-by-key job with no historical versions
-- a persistent queue/stack route would be much simpler than full split/merge treap
-- **Practice ladder:** [Persistent Treap Ladder](../../../practice/ladders/data-structures/persistent-treap/)
+1. In an implicit treap, `split(t, 3)` on `a b c d e`: what are the two parts?
+2. A persistent segment tree of 8 leaves gets one point update. How many new nodes, and why?
+3. `merge(a, b)` in an ordinary treap: which root goes on top?
 
-## Prerequisites
+<Hint title="Answers">
+1. `a b c` and `d e`.
+2. 4: the leaf and its 3 ancestors (one root-to-leaf path), everything else is shared.
+3. The one with the larger priority; then merge goes down its right spine (if it is `a`) or the left spine of `b`.
+</Hint>
 
-- [Persistent Data Structures](../persistent-data-structures/)
-- [Treap / Implicit Treap](../treap-implicit/)
+**Key terms**
 
-Helpful neighboring topics:
+- **version:** one root id; everything reachable from it is that version's sequence.
+- **path copying:** copying a node (and so its ancestors on the path) before changing it, instead of changing it.
+- **shared node:** a node reachable from two or more versions; it must never be written.
+- **size coin:** the merge rule "the left root goes on top with probability $\frac{|a|}{|a|+|b|}$".
+- **self-merge:** `merge(t, t)`, or a merge of two versions that share nodes.
+- **saturating size:** a size counter that stops at a cap ($2^{62}$) instead of overflowing.
+- **copying push:** a lazy push that copies both children before it hands them the tag.
 
-- [Wavelet Tree](../wavelet-tree/) when the real job is static range order statistics, not versioned split/merge
-- [Euler Tour Tree](../../graphs/euler-tour-tree/) when split/merge sequence ideas are serving dynamic trees instead of versioned lists
-- [PBDS / Order Statistics Tree](../pbds-order-statistics/) when you only need one current ordered set and GNU-only rank/`k`-th support is enough
+## Motivating Problem: Persistent List
 
-## Problem Model And Notation
+> There are $N$ lists, each holding one element. Each operation creates new lists from existing ones:
+> - `merge i j`: a new list, the concatenation of lists `i` and `j`;
+> - `head i`: two new lists, the first element of list `i` and the rest;
+> - `tail i`: two new lists, everything but the last element of list `i`, and the last element.
+>
+> For each new list print the sum of its elements modulo $10^9 + 7$. Lists are numbered in creation order (the left
+> part of `head` / `tail` first). $1 \le N, M \le 10^5$, elements from 1 to $10^9$; no operation creates an empty list.
 
-We store many list versions:
+This is E-olymp [2957 Persistent list](https://eolymp.com/en/problems/2957), problem 12D of the HSE Saint Petersburg
+persistence homework (2020; 4 s and 256 MB in the HSE sheet, 2 s on E-olymp).
 
-```text
-root[1], root[2], ..., root[k]
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`1 2 3 4`<br />`7`<br />`merge 1 2`<br />`merge 3 4`<br />`merge 6 5`<br />`head 7`<br />`tail 9`<br />`merge 2 3`<br />`merge 1 1` | `3`<br />`7`<br />`10`<br />`3`<br />`7`<br />`5`<br />`2`<br />`5`<br />`2` |
+
+By hand: L5 = `1 2` (3), L6 = `3 4` (7), L7 = `3 4 1 2` (10); `head 7` gives L8 = `3` and L9 = `4 1 2` (3, 7);
+`tail 9` gives L10 = `4 1` and L11 = `2` (5, 2); L12 = `2 3` (5); L13 = `1 1` (2). The last line merges a list with
+**itself**: the statement allows it, and it decides how the merge must be written.
+
+## From Brute Force To The Idea
+
+**Brute force.** Keep every list as an array and copy for each operation. One operation costs the length of the
+lists involved, and lengths grow: a chain of merges makes lists of $5 \cdot 10^4$ elements, and $5 \cdot 10^4$ cuts of
+them copy $2.5 \cdot 10^9$ elements. Worse, `merge k k` doubles a list: 60 doublings make $2^{60}$ elements, which no
+array holds. The sums alone could be kept per list, but `head` of a list needs its second element next time, and so on.
+
+**Shift 1: one tree per list, shared.** Store every list as an implicit treap. `head` is `split(t, 1)`, `tail` is
+"split off the last element", `merge` is `merge`. A list's sum is its root's subtree sum. The only problem: split and
+merge rewrite child pointers, and those nodes belong to older lists.
+
+**Shift 2: copy what you touch.** Make `split` and `merge` non-destructive: before a call changes a child pointer, it
+copies the node and changes the copy. Each call visits one path, so it creates one node per level and shares every
+subtree it does not enter. The old root still points to the old nodes: the old list is unchanged.
+
+**Shift 3: no stored priorities.** Copies share their priority with the original, so `merge(t, t)` compares a node
+with itself and the "random" heap order is no longer random ([counterexample](#counterexample-stored-priorities-under-self-merge)).
+Instead, decide at each merge step by a fresh coin: the left root goes on top with probability $\frac{|a|}{|a|+|b|}$,
+exactly the chance that the largest of $|a| + |b|$ fresh random priorities lies in `a`.
+
+<TreesFigure fig={overviewFigure('en')} lang="en" />
+
+What to notice: `tail 11` on L11 = `1 2 3 4 5 6` copies the three nodes on its path (`1`, `5` and the new `6`, green)
+and **shares** the subtree `2 3 4` (purple, the same node ids `#12`, `#3`, `#11` in both versions). L11 itself is
+unchanged: 3 new nodes made two new lists.
+
+### How Far It Scales
+
+A node holds two child ids, the value and the sum (4 bytes each) and a 64-bit size: **24 bytes**. One `split` or `merge`
+creates as many nodes as the path it walks: about the depth, $O(\log n)$ expected for lists that do not meet copies of
+themselves ([why](#the-cost-and-the-shape)). Measured on the kit's max tests ($N = M = 10^5$, g++ -O2):
+
+| Max shape | brute force (arrays) | persistent treap | nodes per operation | peak memory |
+| --- | --- | --- | --- | --- |
+| random operations on random lists | 0.33 s | 0.02 s | 1.3 | 9 MB |
+| a chain of $5 \cdot 10^4$ merges, then cuts | 27.8 s, 2.7 GB | 0.18 s | 9.6 | 29 MB |
+| a 1000-list doubled 60 times, then random operations | impossible ($2^{70}$ elements) | 0.09 s | 50 | 123 MB |
+| every cut taken from one old list of $5 \cdot 10^4$ | over 40 s, 7.9 GB | 0.02 s | 9.7 | 29 MB |
+
+With the measured maximum of $5.2 \cdot 10^6$ nodes the pool needs 125 MB of the 256 MB. Reserve it once
+(`PersistentTreapList pt(n + 6000000)`): a `vector` that grows by doubling holds the old and the new buffer at the same
+time, 300 MB at this size. The recursion depth is the tree height (142 after 60 doublings in the template test): no
+stack problem.
+
+## Worked Example, Step By Step
+
+The official sample. Each panel is one list version; a node shows its value and, under it, its id. **The same id in
+two panels is one node in memory**, shared by both versions. The coin of the visualizer is a seeded generator, so its
+choices (and ids) differ from a run of the C++ template; the lists and sums do not.
+
+### Part 1: The First Merges
+
+<PtFrame step={f.merge34} lang="en" />
+
+What to notice: `merge 3 4` copied node `#4` into `#6` (green) and hung the shared `#3` (purple) under it; L3 and L4
+still hold one node each. One merge of two one-element lists creates exactly one node.
+
+### Part 2: A Coin With Sizes
+
+<PtFrame step={f.coin65} lang="en" />
+
+What to notice: `merge(#6, #5)` with sizes 2 and 2: the coin lands below 2 out of 4, so L6's root goes on top. The call
+copies `#6` and continues with its right subtree (empty) and `#5`.
+
+### Part 3: L7 Shares Both Inputs
+
+<PtFrame step={f.merge65} lang="en" />
+
+What to notice: L7 = `3 4 1 2` has 4 nodes but only one is new (`#7`); `#3` comes from L6 and the whole L5 (`#5` with
+`#2`) is hung below it, unchanged.
+
+### Part 4: Head
+
+<PtFrame step={f.head7} lang="en" />
+
+What to notice: `split(#7, 1)` copies the two nodes on its path (`#7` becomes `#8`, `#3` becomes `#9`) and returns
+L8 = `3` and L9 = `4 1 2`. L9 shares `#5` and `#2` with L7; L7 still reads `3 4 1 2`.
+
+### Part 5: Tail
+
+<PtFrame step={f.tail9} lang="en" />
+
+What to notice: `split_back(L9, 1)` walks the **right** sizes down to the last element and copies three nodes. It never
+needs the size of the whole list, which matters when that size is $2^{100}$ ([mistake 5](#common-mistakes)).
+
+### Part 6: A List Merged With Itself
+
+<PtFrame step={f.self11} lang="en" />
+
+What to notice: `merge 1 1` copies `#1` into `#14` and hangs the **same** node `#1` below it: L13 = `1 1` contains one
+node twice. Nothing breaks, because nobody ever writes into `#1`. The whole sample used 14 nodes for 13 lists.
+
+## Guided Exercise
+
+The player runs the template's `merge`, `split` and `split_back`: up to 6 one-element lists, then up to 8 operations,
+`i+j` (merge), `hi` (head), `ti` (tail). Every list may hold at most 16 elements.
+
+<PtViz client:visible lang="en" />
+
+1. The default input, step to the end of `t9`. Which nodes does L9 share with L7, and which lists contain node `#2`?
+2. Values `5`, operations `1+1 2+2 3+3 4+4`. How many elements does L5 have, how many nodes are in memory, and how many
+   times does node `#1` occur in L5?
+3. Values `1 2`, operations `1+2 3+3 4+4 h5`. How many nodes does `h5` create, what are the two sums, and does L4 change?
+4. Values `1 2 3 4 5 6`, operations `1+2 7+3 8+4 9+5 10+6 h11 t11`. Both cuts start from L11: how many nodes does each
+   create, and do their results share nodes?
+
+<Hint title="Check 1">
+`#5` and `#2` (the whole old L5 = `1 2`). Node `#2` is in L2, L5, L7 and L9: four versions, one node.
+</Hint>
+
+<Hint title="Check 2">
+16 elements (sum 80), 9 nodes. Node `#1` occurs 6 times in the in-order of L5: four doublings made a 16-element list
+out of 9 nodes, because each merge copies only one path.
+</Hint>
+
+<Hint title="Check 3">
+3 nodes (the left spine of L5 down to its first element); the sums are 1 and 11 (`2 1 2 1 2 1 2`). L4 = `1 2 1 2` is
+unchanged: `h5` only copied nodes.
+</Hint>
+
+<Hint title="Check 4">
+3 each. L13 (the rest after `h11`) and L14 (everything but the last, from `t11`) share only node `#4`: each copied its
+own path. L14 also shares `#7`, `#2` and `#4` with L11. Two operations on the same old version never see each other's copies.
+</Hint>
+
+## Why It Works
+
+Four invariants: nothing published is written, merge and split are correct, sizes and sums are right, and the shape
+stays shallow.
+
+### Invariant Of Immutability
+
+**Claim.** After an operation returns, no node reachable from any earlier root has changed. Hence every version reads
+the same forever.
+
+**Why.** By induction over the operations. `merge` and `split` write only to nodes they created by `copy` in the same
+call (the `t[c]...` assignments); `make` creates a node. The base cases return an existing root (`!a || !b`, or the
+empty tree) without writing. So every write goes to a node that no earlier root can reach. ∎
+
+The same argument shows why **sharing inside one version** is safe: in `merge(t, t)` the node `#1` appears twice in
+L13, but neither occurrence is ever written.
+
+### Invariant Of Merge
+
+**Claim.** `merge(a, b)` returns a tree whose in-order is `in(a)` followed by `in(b)`.
+
+**Why.** If `a`'s root `x` goes on top, its copy keeps `x`'s left subtree, then `x`, then `merge(right(x), b)`; by
+induction that is `in(left(x)) x in(right(x)) in(b)`. The other case is symmetric. The coin decides only the shape,
+never the order, so any coin gives a correct concatenation.
+
+### Invariant Of Split
+
+**Claim.** `split(t, k)` returns the first `k` elements and the rest; `split_back(t, k)` the rest and the last `k`.
+
+**Why.** As in the ordinary treap ([proof](../treap-implicit/#invariant-of-split)): with `ls` the size of the left
+subtree, `k ≤ ls` means the root and its right subtree belong to the second part, so cut the left subtree; otherwise
+the root and its left subtree belong to the first part, so cut the right subtree at `k − ls − 1`. `split_back` is the
+mirror image with the right size. Only the copies get new children.
+
+### Invariant Of Sizes And Sums
+
+`pull(c)` recomputes the size and the sum of a copy from its children after the children are final. Sizes saturate at
+$2^{62}$: a saturated size is a lower bound of the true size, and it is at least $2^{62}$. `split(t, k)`
+only compares `k` with a left size and subtracts it when `k` is larger, so for `k` below $2^{62}$ every number it uses
+is exact. `split_back` does the same from the right. That is why `tail` uses `split_back(t, 1)` and never
+`split(t, size(t) - 1)`.
+
+### The Cost And The Shape
+
+Each call of `merge` or `split` goes down one level and creates one node, so an operation costs the depth of the path
+it walks, in time and in new nodes.
+
+**Why the size coin keeps the tree random.** A treap with independent random priorities is a uniformly random binary
+search tree shape over its sequence, whose expected depth is below $2 \ln n + 1$. Martínez and Roura (1998) proved that
+`merge` with the coin $\frac{|a|}{|a|+|b|}$ applied to two **independent** random trees returns a random tree again: the
+root of the concatenation is the maximum of $|a| + |b|$ fresh priorities, which lies in `a` with exactly that
+probability, and the rest follows by induction. `split` keeps randomness too. When versions share nodes, the inputs are
+no longer independent and the theorem does not apply as stated, but the coin is drawn fresh at every step, so the
+copies are not forced into the same shape. Measured: a 1000-element list merged with itself 60 times ($2^{70}$
+elements) has height 142 in the C++ template test, about 2 per doubling.
+
+**A lower bound.** A list of $N$ elements has height at least $\log_2(N + 1)$ in **any** binary tree. A list doubled
+$d$ times has $N \ge 2^d$ elements, so depth at least $d$. Once sizes saturate (beyond $2^{62}$) the coin is $\frac12$
+between two saturated lists; measured, the height then grows about 5 per doubling instead of 2: still linear in $d$,
+which no tree can avoid ([Exponential Sizes](#exponential-sizes-and-a-lower-bound)).
+
+### Counterexample: Stored Priorities Under Self-Merge
+
+The old template stored a random priority in each node and compared `prior[a] > prior[b]` in `merge`, as an ordinary
+treap does. A copy keeps its priority. In `merge(t, t)` the two roots are the same node, the comparison is false, and
+the right copy goes on top; below it the left tree is merged with the right tree's left subtree, and the same
+priorities meet again at every level. Heights of a 1000-element list merged with itself, from the page's simulation
+(`figures.ts`, checked by its tests):
+
+| self-merges | 0 | 2 | 4 | 6 | 8 | 10 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| stored priorities | 21 | 24 | 36 | 84 | 276 | 1044 | 4116 |
+| size coin | 23 | 26 | 31 | 36 | 41 | 45 | 48 |
+
+With stored priorities the height doubles at every self-merge, and so does the work: the 12th merge alone creates 2056
+nodes against 27 with the coin. In the C++ template the height reached 131 092 after 17 doublings and the 18th merge
+overflowed the stack. On the kit, this bug passes the sample, every edge case and all random tests, and crashes only on
+the doubling max shape ([mistake 1](#common-mistakes)).
+
+## Implementation
+
+| Operation | Cost (expected) | Precondition |
+| --- | --- | --- |
+| `make(x)` | $O(1)$, one node | – |
+| `merge(a, b)` | $O(\text{depth})$ time and new nodes | any two versions, also `a == b` |
+| `split(t, k)` | $O(\text{depth})$ time and new nodes | `k ≤ size(t)`, `k` below $2^{62}$ |
+| `split_back(t, k)` | $O(\text{depth})$ time and new nodes | `k ≤ size(t)`, `k` below $2^{62}$ |
+| `size(t)`, `sum(t)` | $O(1)$ | sizes saturate at $2^{62}$ |
+| `to_vector(t)` | $O(\text{size})$, iterative | for tests |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/persistent-treap-list-sum.cpp" mark="58-106,121-131" />
+
+The marked lines are the whole idea. `merge` returns an existing root when one side is empty (nothing is written), then
+flips the size coin, **copies** the chosen root and sets the copy's child to the result of the recursive call. `split`
+copies the visited node first, then decides by the left size; `split_back` decides by the right size. `copy` pushes a
+copy of the node by value (a reference into the vector would dangle when `push_back` reallocates), and `pull`
+recomputes the size (saturated) and the sum.
+
+**Pitfall: assigning through a reference across a recursive call.** `t[c].right = merge(...)` is fine in C++17 (the
+right side is evaluated first), but `Node& x = t[c]; x.right = merge(...)` is not: the call may reallocate `t`. The
+template stores the result in a local first.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/persistent-treap/persistentlist.cpp" mark="124-155" />
+
+Every list is a root in `roots` (index 0 unused); `head` is `split(r, 1)`, `tail` is `split_back(r, 1)`, and the left
+part gets the smaller number. The pool is reserved once. Measured 0.02–0.18 s on the kit's max tests (g++ -O2).
+
+## Common Mistakes
+
+Each mistake comes with the test that exposes it (the kit's numbers, injected on purpose).
+
+**1. Stored priorities.** `if (prior[a] > prior[b])` in a persistent merge. Right answers, but a list merged with itself
+gets twice as deep at every self-merge ([counterexample](#counterexample-stored-priorities-under-self-merge)). Test:
+max shape 2 (60 doublings) crashed; the sample, all 9 edge cases and 100 random seeds passed.
+
+**2. Writing instead of copying.**
+
+```cpp
+int c = a;                      // should be copy(a)
+t[c].right = merge(t[a].right, b);
 ```
 
-Each root is one immutable implicit-treap sequence.
+The new list is right, but the old list `a` now has a new right subtree. Test: edge case 3 (16 self-merges, then cuts
+of the big list and of its parts); it failed edge cases 3, 7, 8, 9, 60 of 100 seeds, and crashed max shapes 2 and 3.
 
-For the first route, every node stores:
+**3. The two parts in the wrong order.** `head` / `tail` create the **left** part first. Pushing `b` before `a` fails
+the sample (edge case 1), edge cases 3 and 5–8, and 22 of 100 seeds.
 
-- one element value
-- subtree size
-- subtree sum modulo `1e9 + 7`
-- one random priority
+**4. Sums in `int`.** `value + left sum + right sum` is up to $3 \cdot (10^9 + 6)$: compute it in `long long` before
+`% MOD`. Test: edge cases 3, 5, 6 (values $10^9$).
 
-The starter supports:
+**5. Exact sizes and `split(t, size(t) - 1)`.** With `int` sizes a list doubled 31 times overflows; with saturated
+sizes `size(t) - 1` is not the real size minus 1. Cut from the end you need (`split_back`), and saturate.
+The kit's brute force stores lists as arrays, so its edge cases stop at $2^{16}$ elements and cannot show this; the
+template test does (100 doublings past $2^{62}$, then exact cuts from both ends), and an unsaturated size crashes it.
 
-- `singleton(x)` -> new one-element list root
-- `merge(a, b)` -> new root for concatenation of two list versions
-- `split_prefix(root, k)` -> first `k` elements vs the rest
-- `size(root)`
-- `total_sum(root)`
+**6. Growing the pool during the run.** `vector<Node>` without `reserve` doubles its buffer and briefly holds both: at
+$5.2 \cdot 10^6$ nodes that is about 300 MB against 256 MB. Reserve the measured maximum.
 
-That is exactly enough for:
+## Generate Tests And Compare
 
-- `merge L R`
-- `head L`
-- `tail L`
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to
+persistent structures.
 
-in [Persistent List](../../../practice/ladders/data-structures/persistent-treap/persistentlist/).
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Persistent List, E-olymp 2957 (motivating) | one array per list, copy everything | 9 |
+| Persistent Literary Balanced Tree, Luogu P5055 ([lazy tags](#lazy-tags-push-must-copy)) | one array per version | 9 |
+| Persistent Balanced Tree, Luogu P3835 ([key-based](#key-based-persistent-treap)) | one sorted array per version | 9 |
 
-## From Brute Force To The Right Idea
+<CodeFromFile path="solutions/data-structures/persistent-treap/persistentlist.gen.cpp" mark="4-16" />
 
-### Brute Force
+The marked lines are the edge list. Small inputs have at most 5 lists and 10 operations, with self-merges, on random
+old lists. Max inputs have $N = M = 10^5$ in four shapes: random operations; a long chain then cuts of the newest
+pieces; a 1000-list doubled 60 times (sizes saturate) then random operations; every cut taken from one old list.
 
-If every `merge`, `head`, or `tail` copied the whole list, one operation could cost:
+<CodeFromFile path="solutions/data-structures/persistent-treap/persistentlist.brute.cpp" />
 
-$$
-O(n)
-$$
+Run it: `bash ../../../scripts/stress.sh persistentlist 500` in `solutions/data-structures/persistent-treap` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/persistent-treap --max 4` from the repo
+root. The templates have their own tests: `persistent-treap-list-sum.test.cpp` compares random merges and splits with
+arrays, checks the size and sum of every node, **reads every version again at the end**, bounds the height after 60
+self-merges and checks exact cuts after 160; `persistent-treap-sequence.test.cpp` does the same for inserts, erases,
+reversals and sums on random old versions.
 
-or worse across many branching versions.
+**What the kit caught.** Mistakes 2, 3 and 4 failed on the edge cases and seeds listed above; mistake 1 only on the
+doubling max shape. In the list template, a split in place failed the final "every version" check, stored priorities
+and a reversed coin failed the height bound, and an unsaturated size crashed the saturation test.
 
-That is too slow once:
+**When a test fails,** print every version's elements after each operation (`to_vector`) and compare with the arrays:
+if a version that the operation did not create has changed, a node was written instead of copied. If the outputs are
+right but a max test is slow or crashes, print the height ([memoize it by node id](#the-cost-and-the-shape): the DAG
+has exponentially many paths).
 
-- there are up to `1e5` operations
-- old lists remain alive
-- the same base list may branch many times
+**Edge-case checklist for persistent treaps:**
 
-### The Structural Observation
+- a version merged with itself, and with its own parts;
+- many operations on the **same old** version (branching), then every old version read again;
+- cuts at both ends of 1- and 2-element lists;
+- lists far larger than any array (doublings): sizes, cuts from both ends;
+- values at the limit (sum overflow), negative values where allowed;
+- the empty version (version 0), when the problem has one.
 
-Treap already knows how to express sequence surgery by:
+The generators cover every item; the template tests also check old versions and the height.
 
-- `merge`
-- `split`
+## Going Deeper
 
-Persistence already knows how to keep old versions alive by:
+Everything above is the core: path copying in split and merge, the size coin, the proof and the tests. This layer is the
+reference: lazy tags under persistence, the key-based version, ropes, the limit of any tree, and the history.
 
-- cloning only touched nodes
-- sharing untouched subtrees
+## Variants
 
-Put those together and the right question becomes:
+### Lazy Tags: Push Must Copy
 
-```text
-how do I make split/merge non-destructive?
+**Problem** (Luogu [P5055](https://www.luogu.com.cn/problem/P5055), 可持久化文艺平衡树): a sequence, initially empty;
+operation `i` is applied to an earlier version `v` and creates version `i`: insert `x` after position `p`, erase
+position `p`, reverse `[l, r]`, or print the sum of `[l, r]` (the version is then a copy of `v`). Every argument is
+XORed with the last printed answer (online). $n \le 2 \cdot 10^5$, $|x| < 10^6$, 2.5 s, 1 GB.
+
+What changes against the [lazy reverse of the ordinary treap](../treap-implicit/#lazy-reverse-step-by-step):
+
+- **`push` copies both children** before it flips their tags, because the children are shared with other versions.
+  A push is only called on a node the current operation created (split and merge copy first, then push).
+- **Queries create no node.** A range sum does not need pushes: walk down for the prefix sums of `r` and `l − 1`,
+  keeping the parity of the tags met so far to know which child is "left" (`prefix_sum` in the template).
+- **Copy only what this operation did not create.** One reversal is two splits and two merges; the merges would copy
+  again nodes that the splits just made. Each node remembers the operation that made it (a `stamp`, in the padding of a
+  32-byte node, so it costs no memory), and `copy` returns the node itself when its stamp is the current operation.
+  Measured on $2 \cdot 10^5$ inserts and $2 \cdot 10^5$ reversals of old versions: 105.6 nodes per operation without it,
+  46.3 with it. Many solutions get the same effect by copying in `split` and `push` only, never in `merge` (merge then
+  only sees fresh nodes from a split); that is not true for Persistent List, where merge takes old lists directly.
+
+<CodeFromFile path="templates/data-structures/persistent-treap-sequence.cpp" mark="101-131,154-175" />
+
+Solution: [persistentliterarybalancedtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/persistent-treap/persistentliterarybalancedtree.cpp)
+(note: [Persistent Literary Balanced Tree](../../../practice/ladders/data-structures/persistent-treap/persistentliterarybalancedtree/)).
+Measured 0.04–0.34 s and at most 43 nodes per operation on the kit's max tests: 8.6 million nodes, peak 278 MB of the
+1 GB limit.
+
+**Pitfall: a push in place.** Flipping the children's tags without copying them reverses those subtrees in every
+version that shares them. The answers are range sums, and a sum does not change when a part of the range is reversed,
+so this bug is quiet: on the kit it failed only edge case 6 (reversals of old versions, then sums of their parts).
+The template test, which reads every version back, fails at once.
+
+**Pitfall: forgetting the stamp of a new operation.** If `reverse` does not start a new operation number, its `copy`
+believes the nodes of the previous version are its own and writes into them (edge case 6 and 2 of 100 seeds).
+
+### Key-Based Persistent Treap
+
+**Problem** (Luogu [P3835](https://www.luogu.com.cn/problem/P3835), 可持久化平衡树): the six operations of
+[P3369](../../../practice/ladders/data-structures/balanced-bsts/ordinarybalancedtree/) (insert, erase one copy, rank,
+k-th, predecessor, successor) on a multiset, where operation `i` is applied to version `v` and creates version `i`.
+$n \le 5 \cdot 10^5$, $|x| \le 10^9$, 2 s, 1.5 GB.
+
+The tree is ordered by key ([key-based treap](../treap-implicit/#key-based-treap)); `split_less(t, x)` returns the keys
+below `x` and the rest, copying its path. Insert is split, then two merges; erase one copy of `x` splits out the keys
+equal to `x` and replaces that part by the merge of its root's children. If `x` is absent the version is returned
+unchanged (no node at all). Rank, k-th, predecessor and successor only walk down: no node. Equal keys are separate
+nodes, so the coin merge is needed here too. Solution:
+[persistentbalancedtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/persistent-treap/persistentbalancedtree.cpp)
+(note: [Persistent Balanced Tree](../../../practice/ladders/data-structures/persistent-treap/persistentbalancedtree/));
+16-byte nodes, at most 31.5 nodes per operation, 0.08–0.69 s and peak 256 MB on the kit's max tests.
+
+**Pitfall: erasing every copy.** Dropping the whole "equal to `x`" part erases all copies (edge cases 4 and 7). Drop
+only its root.
+
+### Ropes: Persistent Strings And Copy Operations
+
+A **rope** is a balanced tree over a string; with path copying it supports "copy `s[l..r]` and paste it at `p`" in
+$O(\log n)$ while the pasted piece shares nodes with its source. Text editors with undo, and problems like Luogu
+P8659 (range add, **range copy**, range sum on one array), are this: a range copied onto another range makes the same
+subtree appear twice in one version, exactly the self-merge situation, so stored priorities fail and the size coin (or a
+weight-balanced tree, below) is needed. GNU's `__gnu_cxx::rope` (`<ext/rope>`) is a reference-counted tree of string
+pieces: copying a whole rope is $O(1)$ and the copies share structure, so `rope<char> ver[i] = ver[v]` gives versions;
+its constant factor is large and it is not in the C++ standard.
+
+### Exponential Sizes And A Lower Bound
+
+The Persistent List statement allows `merge k k` again and again. After $d$ doublings a list has $2^d$ elements, so
+every binary tree for it has depth at least $d$, and every cut copies at least $d$ nodes. A test with $5 \cdot 10^4$
+doublings followed by $5 \cdot 10^4$ heads of the result needs about $2.5 \cdot 10^9$ new nodes: no tree solves it. The
+kit's doubling shape stops at 60 doublings; the judge's tests are not public.
+
+The full problem is solved by **catenable deques**: Kaplan and Tarjan (1999) give a purely functional deque with
+push, pop at both ends and concatenation, all in $O(1)$ worst-case time, and every old version stays usable. Persistent
+List needs only those operations plus a sum per list (the sum of a concatenation, and of a list minus its first or last
+element, is one addition or subtraction). The structure is long and rarely coded in contests.
+
+### Weight-Balanced Leafy Trees
+
+A **WBLT** keeps the elements in leaves and balances by subtree weights, with no randomness. Merging two trees and
+splitting work by sizes only, so copies and self-merges cause no trouble, and the depth bound is deterministic. Chinese
+write-ups recommend it for persistent sequence problems with range copy for this reason (see the
+[P8659 write-up](https://www.luogu.com.cn/article/va5yw49r), in Chinese). It uses about twice as many nodes (internal
+nodes plus leaves).
+
+### Variant Chooser
+
+| Need | Use | Section |
+| --- | --- | --- |
+| versions of lists cut and glued, sums or other aggregates | size-coin treap, copy in split / merge | [The Template](#the-template) |
+| edits by position on any old version, with lazy tags | copying push, stamps, read-only queries | [Lazy Tags](#lazy-tags-push-must-copy) |
+| an ordered multiset with versions | key-based persistent treap | [Key-Based](#key-based-persistent-treap) |
+| range copy inside one sequence, strings with paste | rope (size coin or WBLT) | [Ropes](#ropes-persistent-strings-and-copy-operations) |
+| doublings without limit, then cuts | catenable deques | [Exponential Sizes](#exponential-sizes-and-a-lower-bound) |
+
+## Special Cases And Optimizations
+
+- **Node 0 as the empty tree.** `size(0) = sum(0) = 0` and both children 0: base cases need no checks, and version 0
+  of P5055 and P3835 is simply root 0.
+- **Plan the memory.** Count the nodes on max tests, then reserve that many once. 24 bytes (list), 32 (sequence with
+  tag and stamp), 16 (key multiset). Structure-of-arrays (`vector<int> lc, rc`) saves padding but not much more.
+- **Reuse is impossible without counting.** Nodes of dropped versions stay in the pool. If memory is the limit and old
+  versions are known to be dead, rebuild the live versions into a new pool ($O(\text{total size})$).
+- **Read-only queries.** Anything that does not change the sequence (sum, rank, k-th, predecessor) should walk down
+  without splitting; split-then-merge for a query creates garbage nodes.
+- **Saturating sizes.** Needed only where sizes can exceed 64 bits (self-merges). In P5055 and P3835 sizes are at most
+  $2 \cdot 10^5$ and $5 \cdot 10^5$, so `int` is enough.
+- **Recursion.** The depth of the recursion is the tree height, about $3 \log_2 n$ (around 50 at $2 \cdot 10^5$); no
+  stack problem unless a bug makes the tree a path.
+
+## Connections And History
+
+- **Persistence in general** ([Persistent Data Structures](../persistent-data-structures/)): path copying, fat nodes and
+  node copying are from Driscoll, Sarnak, Sleator and Tarjan, *Making Data Structures Persistent* (JCSS 1989). A
+  persistent segment tree copies one root-to-leaf path of a fixed shape; a persistent treap copies the paths of split
+  and merge, so the shape itself can change between versions.
+- **Treaps** ([Treap / Implicit Treap](../treap-implicit/)): Seidel and Aragon, *Randomized Search Trees*
+  (Algorithmica 1996). The size-weighted merge is the join of **randomized binary search trees**, Martínez and Roura
+  (JACM 1998), who proved that join and split keep the tree random without stored priorities.
+- **Why not other balanced trees.** Rotation-based trees ([AVL, red-black](../balanced-bsts/)) can be made persistent
+  by copying the rotated nodes, but their insert needs parent information along the path and the code is longer;
+  [splay trees](../splay-tree/) write on every read, so their amortized bound does not survive returning to old
+  versions. Split / merge treaps touch one path and nothing else, which is why they are the usual persistent
+  balanced tree in contests (Chinese sources: 可持久化 FHQ Treap).
+- **Purely functional data structures.** In functional languages every structure is persistent by default; Okasaki,
+  *Purely Functional Data Structures* (1998), and Kaplan and Tarjan, *Purely functional, real-time deques with
+  catenation* (JACM 1999), are the references for lists, queues and deques with old versions.
+- **Neighbors.** Static order statistics on ranges are the job of a [wavelet tree](../wavelet-tree/) or a persistent
+  segment tree; an [Euler tour tree](../../graphs/euler-tour-tree/) uses split / merge sequences for dynamic forests,
+  not for versions.
+
+## Check Yourself
+
+1. `split(t, 3)` on a version of 1000 elements whose path to position 3 has 9 nodes. How many nodes are created, and
+   how many nodes do the two parts have together?
+
+<Hint title="Answer">
+9 new nodes (one per visited node). Together the parts have 1000 nodes: 9 new ones and 991 shared with the old version.
+</Hint>
+
+2. **Find the bug.** A student's persistent `split` starts with `push(v);` and then `int c = copy(v);`, on a treap with
+   lazy reverse. The new versions look right. What is wrong, and which test shows it?
+
+<Hint title="Answer">
+`push(v)` runs on the old node: it swaps the children of a node that older versions use and flips the tags of shared
+children. The old versions change. A test that reverses an old version and then reads (all of) the old versions shows it;
+copy first, then push the copy.
+</Hint>
+
+3. **Is the invariant still valid?** You add an operation `set(t, i, x)` that walks down to position `i` and writes
+   `t[v].value = x` on the node it finds, then pulls on the way back. Old versions still correct?
+
+<Hint title="Answer">
+No: the node at position `i` and its ancestors belong to the old version too. Copy each node on the path (as split does),
+write into the copy, and return the new root.
+</Hint>
+
+4. Why can a list merged with itself stay balanced with the size coin, but not with stored priorities?
+
+<Hint title="Answer">
+With stored priorities the copy and the original have equal priorities, so the heap order between the two halves is
+decided by the same numbers at every level: the self-merge stacks one copy above the other and doubles the depth. The
+coin is drawn fresh at every merge step, so the two halves interleave like two independent random trees.
+</Hint>
+
+5. (Going Deeper) In P5055 a query asks the sum of `[l, r]` on an old version. Why should it not be `split, split, read,
+   merge, merge`?
+
+<Hint title="Answer">
+It would create about 4 paths of new nodes per query (garbage, 2 · 10^5 queries could add millions of nodes), and with
+lazy tags each push copies two more children. A read-only walk with the tag parity gives the same sum with no node.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Version `i` is version `v` with `a[p]` set to `x`; query `a[q]` of any version.
+   - (b) Lists are merged and split; every old list stays usable; print sums.
+   - (c) Reverse `[l, r]` of one string $2 \cdot 10^5$ times, print the result.
+   - (d) Insert / erase / k-th on version `v`, creating version `i`.
+   - (e) All operations known in advance; each version derives from one earlier version; only point updates.
+   - (f) Copy `a[l..r]` over `a[p..p+r-l]` many times, then range sums.
+
+<Hint title="Answer">
+(a) [persistent segment tree](../persistent-data-structures/) (a persistent array). (b) this page. (c) an ordinary
+[implicit treap](../treap-implicit/) or [splay tree](../splay-tree/): no versions. (d) this page, key-based (P3835).
+(e) a DFS over the version tree with undo ([version tree](../persistent-data-structures/#offline-alternative-a-version-tree)).
+(f) this page as a rope with the size coin (or a WBLT): the copied subtree appears twice.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Luogu and E-olymp problems have no Codeforces rating; they are placed
+in a tier by feel (Luogu marks P3835 and P5055 as template problems). No VNOJ problem: VNOI Wiki has no article on
+persistent balanced trees.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'E-olymp', name: '2957 Persistent list', url: 'https://eolymp.com/en/problems/2957', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P3835 【模板】可持久化平衡树 (Persistent Balanced Tree)', url: 'https://www.luogu.com.cn/problem/P3835', note: 'the six ordered-set operations on any old version: key-based persistent treap, solved in the repo (Key-Based Persistent Treap)' },
+		{ judge: 'Luogu', name: 'P5055 【模板】可持久化文艺平衡树 (Persistent Literary Balanced Tree)', url: 'https://www.luogu.com.cn/problem/P5055', note: 'insert, erase, reverse, range sum on old versions, online: copying push, solved in the repo (Lazy Tags: Push Must Copy)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P8659 [蓝桥杯 2017 国 A] 数组操作 (Array Operations)', url: 'https://www.luogu.com.cn/problem/P8659', note: 'range add, range copy (the ranges may overlap), range sum; n, m up to 10^5, 1 s, 128 MB: copying a range onto another makes one subtree appear twice, so a rope with the size coin or a WBLT (Ropes)' },
+	]}
+/>
+
+For *P8659*:
+
+<Hint n={1}>
+Range copy: cut the source range out of the current version (that subtree is shared, not copied), cut the same version
+around the target range, and merge the source piece in its place. Both cuts read the same old root, so overlapping
+ranges need no temporary array. The same subtree is now in two places of one version: never write into it, and merge by the
+size coin.
+</Hint>
+
+<Hint n={2}>
+A range add is a lazy tag; its push must copy both children. Memory grows with every copy and the limit is 128 MB:
+rebuild the whole sequence into a fresh pool when the pool is nearly full (the live sequence is only
+$n$ nodes).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Persistent treap: contest checklist">
+
+**Key takeaways:**
+
+- A version is a root; split and merge copy every node they visit and share the rest.
+- Never write into a node an earlier operation made; push copies the children first.
+- Merge by the size coin, not stored priorities: lists may meet copies of themselves.
+- Cost per operation = depth = new nodes: expected $O(\log n)$; doubled lists are deep by force.
+- Queries walk down read-only.
+
+**Recognition cues:** "based on version `v`", "merge two existing lists into a new one", "split a list into two new lists", "copy a range".
+
+**Core to know by heart:**
+
+```cpp
+int merge(int a, int b) {
+    if (!a || !b) return a ? a : b;
+    if (rng() % (size(a) + size(b)) < size(a)) {
+        int c = copy(a); int r = merge(t[a].right, b);
+        t[c].right = r; pull(c); return c;
+    }
+    int c = copy(b); int l = merge(a, t[b].left);
+    t[c].left = l; pull(c); return c;
+}
 ```
 
-The answer is:
+**Before submitting:**
 
-- never rewrite an existing node in-place
-- clone each node only when the recursion path must change one child pointer
+- copy before every write, push on copies only ([mistake 2](#common-mistakes));
+- no stored priorities ([mistake 1](#common-mistakes)); `long long` sums ([mistake 4](#common-mistakes));
+- reserve the measured node count ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare), and read every old version back.
 
-### Why This Is Not Just Persistent Segment Tree Again
+**Limits ↔ complexity:** $2 \cdot 10^5$ to $5 \cdot 10^5$ operations: under 1 s, 10 to 50 nodes each, 16 to 32 bytes per node.
 
-Persistent segment tree works when:
+</Aside>
 
-- the structure shape is fixed
-- one point update changes one root-to-leaf path
+<TeacherNote>
+**45-minute lesson.**
 
-Persistent treap is different because:
+1. (5 min) Persistent List by hand: what goes wrong with arrays (copies, then `merge k k`).
+2. (10 min) Path copying in split on the board: the head of L7 (Part 4); count new and shared nodes.
+3. (10 min) The player: the sample, then exercise 2 (16 elements in 9 nodes).
+4. (10 min) Stored priorities against the coin: the counterexample table; why a copy keeps its priority.
+5. (10 min) The template and the solution; mistakes 1 and 2.
 
-- the structure shape itself is chosen by treap priorities
-- the sequence can be cut and glued structurally
-- `merge` and `split` are the primary operations, not point updates on a fixed interval tree
+**Homework:** Persistent List with the template; read the Lazy Tags variant.
 
-So the persistence axis is the same, but the structural edit axis is different.
+**90-minute lesson.** The 45 minutes above, then:
 
-## Core Invariants And Why They Work
+6. (15 min) The immutability proof and the cost argument; the lower bound for doubled lists.
+7. (15 min) Lazy tags: why push must copy; read-only sums; the stamp.
+8. (15 min) The key-based version for P3835.
 
-## 1. One Version = One Root
+**Homework:** P3835 and P5055; strong students P8659.
 
-Each list version is represented by one root handle:
+**Board example:** the sample `4 / 1 2 3 4 / merge 1 2, merge 3 4, merge 6 5, head 7, tail 9, merge 2 3, merge 1 1` (the worked example).
 
-```text
-root[v]
-```
+**Questions to ask:** "Which nodes does this split copy?" "Is node #2 in one list or in four?" "What does `merge 1 1` look like in memory?" "Why may a query not push?"
 
-All meaning of that version lives below that root.
+**Typical mistakes:** mistake 2 (writing instead of copying) is the most frequent; mistake 1 passes every small test; mistake 6 fails only at the memory limit.
+</TeacherNote>
 
-## 2. Implicit Position Comes From Subtree Size
+## References And Next Steps
 
-The starter stores no explicit index in a node.
+**References (cross-checked):**
 
-As in ordinary implicit treap, the current position of a node is recovered from:
+- J. R. Driscoll, N. Sarnak, D. D. Sleator, R. E. Tarjan, *Making Data Structures Persistent*, JCSS 38(1), 1989 (path copying, node copying).
+- R. Seidel, C. R. Aragon, *Randomized Search Trees*, Algorithmica 16, 1996 (treaps, expected depth).
+- C. Martínez, S. Roura, *Randomized Binary Search Trees*, JACM 45(2), 1998 (join with probability by sizes keeps the tree random).
+- H. Kaplan, R. E. Tarjan, *Purely functional, real-time deques with catenation*, JACM 46(5), 1999; C. Okasaki, *Purely Functional Data Structures*, Cambridge University Press, 1998.
+- [E-olymp 2957](https://eolymp.com/en/problems/2957) (statement, limits and sample checked against the HSE Saint Petersburg homework 12 sheet, problem 12D, 2026-12-03); [Luogu P3835](https://www.luogu.com.cn/problem/P3835) and [Luogu P5055](https://www.luogu.com.cn/problem/P5055) (statements, limits and samples checked 2026-12-03).
+- Going further (Chinese): [OI Wiki: persistent balanced trees](https://oi-wiki.org/ds/persistent-balanced/) (Chinese; persistent FHQ treap and persistent WBLT, which avoids needless copies with a use counter, like the stamp here), [P8659 write-up on WBLT](https://www.luogu.com.cn/article/va5yw49r) (Chinese).
 
-- size of its left subtree
-- sizes crossed while descending
+**Repo anchors:**
 
-So `split_prefix(root, k)` still means:
+- Templates: [persistent-treap-list-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-treap-list-sum.cpp) and [persistent-treap-sequence.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-treap-sequence.cpp) (each with its `.test.cpp`)
+- Notes: [Persistent List](../../../practice/ladders/data-structures/persistent-treap/persistentlist/), [Persistent Literary Balanced Tree](../../../practice/ladders/data-structures/persistent-treap/persistentliterarybalancedtree/), [Persistent Balanced Tree](../../../practice/ladders/data-structures/persistent-treap/persistentbalancedtree/), [Persistent Treap ladder](../../../practice/ladders/data-structures/persistent-treap/)
+- Solutions: [persistentlist.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/persistent-treap/persistentlist.cpp), [persistentliterarybalancedtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/persistent-treap/persistentliterarybalancedtree.cpp), [persistentbalancedtree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/persistent-treap/persistentbalancedtree.cpp) (each with its kit)
+- [Persistent Treap hot sheet](../../../notebook/persistent-treap-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- left = first `k` elements
-- right = the rest
-
-## 3. Persistence Means Path Copying On Split/Merge
-
-During `merge(a, b)` or `split_prefix(root, k)`:
-
-- unchanged subtrees are reused directly
-- touched nodes are cloned before one child pointer is changed
-
-That is why old roots remain valid forever.
-
-## 4. Aggregates Still Mean The Same Thing
-
-For every node:
-
-```text
-sum[node] = total value of the sequence represented by that subtree
-```
-
-Persistence changes how nodes are produced, not what the aggregate means.
-
-## 5. Empty-Tree Base Cases Can Be Shared
-
-If one side of a `merge` is empty, returning the other root directly is correct because:
-
-- no child pointer is changed
-- no old node is mutated
-
-Persistence only needs copying when a structural rewrite would otherwise happen.
-
-## Exact First Route In This Repo
-
-The repo's first exact route is:
-
-- branching list versions
-- concatenation by `merge`
-- prefix split of size `1`
-- prefix split of size `size - 1`
-- subtree sum as the carried aggregate
-
-Starter:
-
-- [persistent-treap-list-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/persistent-treap-list-sum.cpp)
-
-Flagship rep:
-
-- [Persistent List](../../../practice/ladders/data-structures/persistent-treap/persistentlist/)
-
-## Variant Chooser
-
-### Start Here When
-
-- list versions branch
-- concatenation and prefix/suffix extraction are the real operations
-- old versions remain queryable
-- one carried aggregate such as sum is enough
-
-### Reopen Persistent Segment Tree Instead When
-
-- the structure is a fixed array
-- updates are by fixed index or interval
-- split/merge of whole sequences is not the story
-
-### Reopen Ordinary Treap Instead When
-
-- there is only one current sequence or ordered set
-- no historical version survives after the next update
-- persistence is not part of the statement
-
-## Main Traps
-
-- forgetting that `merge` and `split` must be **non-destructive**
-- thinking persistence means copying the whole tree
-- mixing key-based semantics with implicit-position semantics
-- overclaiming that the first route already supports lazy reversal, affine tags, or ordered-set-by-key persistence
-
-## Reopen Path
-
-- Tutorial: [Persistent Treap](./)
-- Retrieval sheet: [Persistent Treap hot sheet](../../../notebook/persistent-treap-hot-sheet/)
-- Compare tutorials: [Persistent Data Structures](../persistent-data-structures/), [Treap / Implicit Treap](../treap-implicit/)
-- Reusable snippet map: [Template Library](../../../template-library/)
-- Retrieval router: [Build Kit](../../../docs/build-kit/)
+**What to learn next:** [Link-Cut Tree](../../graphs/link-cut-tree/) for dynamic forests (splay trees, not versions), and back to [Persistent Data Structures](../persistent-data-structures/) for the persistent segment tree family (k-th on a range, persistent DSU).

@@ -1,278 +1,181 @@
-// Template: X-Fast Trie
-// Signal: one bounded-universe ordered set where predecessor/successor are the
-// whole lesson, not xor-max or rank/k-th.
-// Assumes: keys are unique non-negative integers in [0, 2^31).
-// Exposes: XFastTrieSet with contains(), insert(), erase_one(),
-// predecessor_strict(), and successor_strict().
-// Complexity: search / predecessor / successor O(log w), updates O(w).
-// Main trap: forgetting that this is an x-fast trie only; y-fast is the
-// bucketed refinement, not this starter.
+// Template: X-fast trie (ordered set of integers from a bounded universe [0, 2^W))
+// Signal: predecessor / successor over integer keys below 2^W, where a binary search over the
+// W + 1 prefix lengths (O(log W) hash lookups) replaces a walk down a tree of height log n.
+// Assumes: set semantics (distinct keys), 1 <= W <= 31, every key and query in [0, 2^W);
+// levels are numbered 0..W (0 = the empty prefix, W = the keys themselves); NONE = "no such key".
+// Exposes: XFastTrie<W> with contains, insert, erase, next_ge (smallest >= x), prev_le
+// (largest <= x), succ (smallest > x), pred (largest < x), size.
+// Complexity: contains O(1), next_ge / prev_le / succ / pred O(log W) hash lookups, insert /
+// erase O(W) hash operations, all expected (the hash is randomized per run); memory O(n W):
+// at most n W + n table entries of 16 bytes, in a table at most half full.
+// Layout: level d < W maps the prefix x >> (W - d) of a stored key to the smallest (a) and the
+// largest (b) stored key with that prefix; level W maps each key to its neighbors in sorted order
+// (a = prev, b = next), a doubly linked list. All levels share one hash table, keyed by (prefix, d).
+// Main trap: a prefix's keys form a contiguous run of the sorted list, so once the deepest stored
+// prefix of x is known, the answer is that prefix's min or max, or one step along the list.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/x-fast-y-fast-tries/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
-#include <unordered_map>
 #include <vector>
 
 using namespace std;
 
-struct XFastTrieSet {
-    static constexpr int BITS = 31;
+// Open addressing with linear probing and backward-shift deletion, at most half full. The hash is
+// splitmix64 of (key + a random seed chosen at start-up), so no fixed input can force long probe
+// chains: each operation is O(1) expected, O(table size) in the (unlikely) worst case.
+struct PrefixTable {
+    static constexpr uint64_t EMPTY = ~0ULL;
+    struct Slot { uint64_t key; uint32_t a, b; };
+    vector<Slot> tab;
+    size_t used = 0, mask = 0;
+    uint64_t seed;
 
-    struct Node {
-        Node* child[2] = {nullptr, nullptr};
-        Node* parent = nullptr;
-        Node* jump = nullptr;
-        Node* min_leaf = nullptr;
-        Node* max_leaf = nullptr;
-        Node* prev = nullptr;
-        Node* next = nullptr;
-        uint32_t key = 0;
-        bool is_leaf = false;
-
-        Node(uint32_t key, bool is_leaf) : key(key), is_leaf(is_leaf) {
-            if (is_leaf) {
-                min_leaf = this;
-                max_leaf = this;
-            }
-        }
-    };
-
-    vector<unordered_map<uint32_t, Node*>> level_maps;
-    Node* root = new Node(0, false);
-    int size_ = 0;
-
-    XFastTrieSet() : level_maps(BITS + 1) {
-        level_maps[0][0] = root;
-        pull(root);
+    PrefixTable() : seed(chrono::steady_clock::now().time_since_epoch().count()) {
+        tab.assign(16, {EMPTY, 0, 0});
+        mask = 15;
     }
-
-    ~XFastTrieSet() { destroy(root); }
-
-    bool contains(uint32_t key) const { return level_maps[BITS].count(key) != 0; }
-
-    bool insert(uint32_t key) {
-        if (contains(key)) {
-            return false;
-        }
-
-        Node* succ = lower_bound_leaf(key);
-        Node* pred = succ != nullptr ? succ->prev : root->max_leaf;
-
-        Node* leaf = new Node(key, true);
-        leaf->prev = pred;
-        leaf->next = succ;
-        if (pred != nullptr) {
-            pred->next = leaf;
-        }
-        if (succ != nullptr) {
-            succ->prev = leaf;
-        }
-
-        Node* cur = root;
-        for (int depth = 1; depth <= BITS; depth++) {
-            uint32_t pref = prefix(key, depth);
-            int bit = next_bit(key, depth - 1);
-            auto it = level_maps[depth].find(pref);
-            if (it == level_maps[depth].end()) {
-                Node* node = depth == BITS ? leaf : new Node(0, false);
-                node->parent = cur;
-                cur->child[bit] = node;
-                level_maps[depth][pref] = node;
-                cur = node;
-            } else {
-                cur = it->second;
-            }
-        }
-
-        for (Node* u = leaf->parent; u != nullptr; u = u->parent) {
-            pull(u);
-        }
-        size_++;
-        return true;
+    uint64_t mix(uint64_t x) const {
+        x += seed + 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
     }
-
-    bool erase_one(uint32_t key) {
-        auto it = level_maps[BITS].find(key);
-        if (it == level_maps[BITS].end()) {
-            return false;
-        }
-
-        Node* leaf = it->second;
-        if (leaf->prev != nullptr) {
-            leaf->prev->next = leaf->next;
-        }
-        if (leaf->next != nullptr) {
-            leaf->next->prev = leaf->prev;
-        }
-
-        Node* cur = leaf;
-        int depth = BITS;
-        while (depth > 0) {
-            Node* parent = cur->parent;
-            int bit = next_bit(key, depth - 1);
-            if (parent->child[bit] == cur) {
-                parent->child[bit] = nullptr;
-            }
-            level_maps[depth].erase(prefix(key, depth));
-            delete cur;
-            cur = parent;
-            depth--;
-            if (cur == root || cur->child[0] != nullptr || cur->child[1] != nullptr) {
-                break;
-            }
-        }
-
-        for (Node* u = cur; u != nullptr; u = u->parent) {
-            pull(u);
-        }
-        size_--;
-        return true;
-    }
-
-    bool predecessor_strict(uint32_t key, uint32_t& out) const {
-        Node* node = predecessor_leaf(key);
-        if (node == nullptr) {
-            return false;
-        }
-        out = node->key;
-        return true;
-    }
-
-    bool successor_strict(uint32_t key, uint32_t& out) const {
-        Node* node = lower_bound_leaf(key);
-        if (node != nullptr && node->key == key) {
-            node = node->next;
-        }
-        if (node == nullptr) {
-            return false;
-        }
-        out = node->key;
-        return true;
-    }
-
-private:
-    static uint32_t prefix(uint32_t key, int len) {
-        if (len == 0) {
-            return 0;
-        }
-        return key >> (BITS - len);
-    }
-
-    static int next_bit(uint32_t key, int consumed) {
-        return int((key >> (BITS - 1 - consumed)) & 1U);
-    }
-
-    void pull(Node* u) {
-        if (u->is_leaf) {
-            u->min_leaf = u;
-            u->max_leaf = u;
-            u->jump = nullptr;
-            return;
-        }
-        Node* left = u->child[0];
-        Node* right = u->child[1];
-        u->min_leaf = left != nullptr ? left->min_leaf : (right != nullptr ? right->min_leaf : nullptr);
-        u->max_leaf = right != nullptr ? right->max_leaf : (left != nullptr ? left->max_leaf : nullptr);
-        if (left != nullptr && right != nullptr) {
-            u->jump = nullptr;
-        } else if (left != nullptr) {
-            u->jump = left->max_leaf;
-        } else if (right != nullptr) {
-            u->jump = right->min_leaf;
-        } else {
-            u->jump = nullptr;
+    size_t home(uint64_t k) const { return mix(k) & mask; }
+    Slot* find(uint64_t k) {
+        for (size_t i = home(k);; i = (i + 1) & mask) {
+            if (tab[i].key == k) return &tab[i];
+            if (tab[i].key == EMPTY) return nullptr;
         }
     }
+    // Returns the slot of k, creating it with (a, b) if absent. The pointer is valid until the next add.
+    Slot* add(uint64_t k, uint32_t a, uint32_t b) {
+        if (2 * (used + 1) > tab.size()) grow();
+        size_t i = home(k);
+        while (tab[i].key != EMPTY && tab[i].key != k) i = (i + 1) & mask;
+        if (tab[i].key == EMPTY) tab[i] = {k, a, b}, used++;
+        return &tab[i];
+    }
+    void erase(uint64_t k) {
+        size_t i = home(k);
+        while (tab[i].key != k) {
+            if (tab[i].key == EMPTY) return;
+            i = (i + 1) & mask;
+        }
+        for (size_t j = i;;) {  // shift later entries of the probe chain back into the hole
+            j = (j + 1) & mask;
+            if (tab[j].key == EMPTY) break;
+            size_t h = home(tab[j].key);
+            bool stays = i <= j ? (i < h && h <= j) : (i < h || h <= j);
+            if (!stays) tab[i] = tab[j], i = j;
+        }
+        tab[i].key = EMPTY;
+        used--;
+    }
+    void grow() {
+        vector<Slot> old;
+        old.swap(tab);
+        tab.assign(old.size() * 2, {EMPTY, 0, 0});
+        mask = tab.size() - 1;
+        used = 0;
+        for (const Slot& s : old)
+            if (s.key != EMPTY) add(s.key, s.a, s.b);
+    }
+};
 
-    int deepest_prefix(uint32_t key) const {
-        int lo = 0;
-        int hi = BITS + 1;
+template <int W>
+struct XFastTrie {
+    static_assert(1 <= W && W <= 31, "keys must fit below 2^31");
+    static constexpr uint32_t NONE = ~0U;
+    PrefixTable t;  // (prefix, d) for d < W: a = min key, b = max key; (key, W): a = prev, b = next
+    int n = 0;
+
+    static uint64_t code(uint32_t x, int d) { return (uint64_t(d == 0 ? 0 : x >> (W - d)) << 5) | d; }
+    static int bit(uint32_t x, int d) { return (x >> (W - 1 - d)) & 1; }  // the bit below level d
+
+    int size() const { return n; }
+    bool contains(uint32_t x) { return t.find(code(x, W)) != nullptr; }
+
+    // Deepest level d < W whose prefix of x is stored. Needs n > 0 and x not stored:
+    // level 0 always matches, level W never does, and the stored prefixes of x are levels 0..d.
+    int deepest(uint32_t x) {
+        int lo = 0, hi = W;
         while (hi - lo > 1) {
             int mid = (lo + hi) / 2;
-            if (level_maps[mid].count(prefix(key, mid)) != 0) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
+            if (t.find(code(x, mid))) lo = mid;
+            else hi = mid;
         }
         return lo;
     }
 
-    Node* lower_bound_leaf(uint32_t key) const {
-        if (size_ == 0) {
-            return nullptr;
-        }
-        auto it = level_maps[BITS].find(key);
-        if (it != level_maps[BITS].end()) {
-            return it->second;
-        }
-
-        int depth = deepest_prefix(key);
-        Node* u = level_maps[depth].at(prefix(key, depth));
-        if (depth == BITS) {
-            return u;
-        }
-
-        int bit = next_bit(key, depth);
-        if (bit == 0) {
-            return u->jump;
-        }
-        Node* pred = u->jump;
-        return pred != nullptr ? pred->next : nullptr;
+    uint32_t next_ge(uint32_t x) {
+        if (n == 0) return NONE;
+        if (contains(x)) return x;
+        int d = deepest(x);
+        PrefixTable::Slot* u = t.find(code(x, d));
+        if (bit(x, d) == 0) return u->a;      // only the 1-side exists: every key below u is > x
+        return t.find(code(u->b, W))->b;      // only the 0-side: u's max is the predecessor; step right
     }
 
-    Node* predecessor_leaf(uint32_t key) const {
-        if (size_ == 0) {
-            return nullptr;
-        }
-        auto it = level_maps[BITS].find(key);
-        if (it != level_maps[BITS].end()) {
-            return it->second->prev;
-        }
-
-        int depth = deepest_prefix(key);
-        Node* u = level_maps[depth].at(prefix(key, depth));
-        if (depth == BITS) {
-            return u->prev;
-        }
-
-        int bit = next_bit(key, depth);
-        if (bit == 1) {
-            return u->jump;
-        }
-        Node* succ = u->jump;
-        return succ != nullptr ? succ->prev : nullptr;
+    uint32_t prev_le(uint32_t x) {
+        if (n == 0) return NONE;
+        if (contains(x)) return x;
+        int d = deepest(x);
+        PrefixTable::Slot* u = t.find(code(x, d));
+        if (bit(x, d) == 1) return u->b;      // only the 0-side exists: every key below u is < x
+        return t.find(code(u->a, W))->a;      // only the 1-side: u's min is the successor; step left
     }
 
-    void destroy(Node* u) {
-        if (u == nullptr) {
-            return;
+    uint32_t succ(uint32_t x) { return x + 1 < (1U << W) ? next_ge(x + 1) : NONE; }
+    uint32_t pred(uint32_t x) { return x > 0 ? prev_le(x - 1) : NONE; }
+
+    bool insert(uint32_t x) {
+        if (contains(x)) return false;
+        uint32_t p = NONE, s = NONE;                   // the neighbors of x: one search finds both
+        if (n > 0) {
+            int d = deepest(x);
+            PrefixTable::Slot* u = t.find(code(x, d));
+            if (bit(x, d) == 0) s = u->a, p = t.find(code(s, W))->a;
+            else p = u->b, s = t.find(code(p, W))->b;
         }
-        destroy(u->child[0]);
-        destroy(u->child[1]);
-        delete u;
+        t.add(code(x, W), p, s);                       // link the new leaf between p and s
+        if (p != NONE) t.find(code(p, W))->b = x;
+        if (s != NONE) t.find(code(s, W))->a = x;
+        for (int d = 0; d < W; d++) {                  // every prefix of x: create it or widen its range
+            PrefixTable::Slot* u = t.add(code(x, d), x, x);
+            if (x < u->a) u->a = x;
+            if (x > u->b) u->b = x;
+        }
+        n++;
+        return true;
+    }
+
+    bool erase(uint32_t x) {
+        PrefixTable::Slot* leaf = t.find(code(x, W));
+        if (!leaf) return false;
+        uint32_t p = leaf->a, s = leaf->b;
+        t.erase(code(x, W));
+        if (p != NONE) t.find(code(p, W))->b = s;      // unlink the leaf
+        if (s != NONE) t.find(code(s, W))->a = p;
+        for (int d = W - 1; d >= 0; d--) {
+            PrefixTable::Slot* u = t.find(code(x, d));
+            if (u->a == x && u->b == x) { t.erase(code(x, d)); continue; }  // x was its only key
+            if (u->a == x) u->a = s;                   // a prefix's keys are contiguous in the list,
+            if (u->b == x) u->b = p;                   // so its new min / max is x's neighbor
+        }
+        n--;
+        return true;
     }
 };
 
 int main() {
-    XFastTrieSet st;
-    st.insert(10);
-    st.insert(5);
-    st.insert(20);
-    cout << st.contains(10) << '\n';
-    uint32_t value = 0;
-    if (st.predecessor_strict(10, value)) {
-        cout << value << '\n';
-    } else {
-        cout << -1 << '\n';
-    }
-    if (st.successor_strict(10, value)) {
-        cout << value << '\n';
-    } else {
-        cout << -1 << '\n';
-    }
-    return 0;
+    XFastTrie<4> s;  // keys 0..15
+    for (uint32_t x : {3u, 9u, 12u, 5u}) s.insert(x);
+    s.erase(9);
+    auto show = [](uint32_t v) { return v == XFastTrie<4>::NONE ? -1 : int(v); };
+    cout << show(s.next_ge(6)) << ' ' << show(s.prev_le(11)) << ' ' << show(s.succ(12)) << ' ' << show(s.pred(3)) << '\n';
+    return 0;  // prints 12 5 -1 -1
 }
