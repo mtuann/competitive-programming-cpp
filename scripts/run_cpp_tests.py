@@ -60,6 +60,7 @@ Usage:
     python3 scripts/run_cpp_tests.py solutions/graphs # a subtree or single files
     python3 scripts/run_cpp_tests.py solutions/foundations --max 3
     CXX=g++-14 python3 scripts/run_cpp_tests.py --no-sanitize
+    python3 scripts/run_cpp_tests.py --shard 2/5     # every 5th file from the 2nd (CI runs 5 shards in parallel)
 """
 
 from __future__ import annotations
@@ -474,12 +475,20 @@ def main() -> int:
     parser.add_argument("--stress-rounds", type=int, default=100, help="small random tests per solution with .gen.cpp + .brute.cpp")
     parser.add_argument("--max", type=int, default=0, metavar="N", help="also run N max-limit inputs per solution with a generator (-O2, timed)")
     parser.add_argument("--time-limit", type=float, default=2.0, help="seconds allowed per max-limit run (default 2)")
+    parser.add_argument("--shard", metavar="K/N", help="run only files K, K+N, K+2N, ... (1-based) of the sorted list; the N shards together cover every file once")
     args = parser.parse_args()
 
     cxx = os.environ.get("CXX", "g++")
     clang = compiler_is_clang(cxx)
     flags = BASE_FLAGS + ([] if args.no_sanitize else SANITIZE_FLAGS)
     sources = collect_sources(args.targets)
+    if args.shard:
+        k, n = (int(x) for x in args.shard.split("/"))
+        if not 1 <= k <= n:
+            sys.exit(f"--shard {args.shard}: need 1 <= K <= N")
+        # Round-robin over the sorted list, so heavy areas are spread over all shards.
+        sources = sorted(sources)[k - 1 :: n]
+        print(f"shard {k}/{n}: {len(sources)} files")
 
     workdir = Path(tempfile.mkdtemp(prefix="cpp-check-"))
     try:

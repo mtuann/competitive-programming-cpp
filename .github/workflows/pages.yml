@@ -16,6 +16,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs next to `build` (about a minute, well under the build), and `deploy` waits for both: a commit that fails a
+  # check is never deployed. These are the checks of web-check.yml minus its build, which `build` already does;
+  # web-check.yml therefore runs only for site-revamp and pull requests.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Catalog sources valid and generated catalogs in sync
+        run: |
+          python3 scripts/generate_problem_catalog.py --validate-only
+          python3 scripts/generate_problem_catalog.py --check
+
+      - name: Topic levels and prerequisites (DAG, level order, existing routes)
+        run: python3 scripts/lint_topics.py --strict
+
+      - name: Sidebar "Learn" group matches topic levels and prerequisites
+        run: python3 scripts/build_sidebar.py --check
+
+      - name: Install site dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Visualizer model tests
+        working-directory: web
+        run: npm test
+
+      - name: Type check
+        working-directory: web
+        run: npm run check
+
+      - name: Translation and review status
+        run: |
+          python3 scripts/translation_status.py
+          python3 scripts/review_status.py
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -37,9 +86,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Validate generated catalogs are in sync
-        run: python3 scripts/generate_problem_catalog.py --check
-
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
@@ -59,7 +105,7 @@ jobs:
           path: web/dist
 
   deploy:
-    needs: build
+    needs: [checks, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
