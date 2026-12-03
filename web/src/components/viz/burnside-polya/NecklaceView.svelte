@@ -18,7 +18,11 @@
 			? []
 			: s.perm.map((to, v) => ({ from: v, to, mark: s.cycleOf[v] === null ? ('muted' as Mark) : marks[v] })),
 	);
-	const fixMarks = $derived(Object.fromEntries(s.fix.map((f, r) => [r, s.done ? 'done' : r === s.r ? 'active' : f !== null ? 'visited' : undefined])));
+	const fixMarks = $derived(
+		Object.fromEntries(
+			s.fix.map((f, r): [number, Mark | undefined] => [r, s.done ? 'done' : r === s.r ? 'active' : f !== null ? 'visited' : undefined]),
+		) as Record<number, Mark | undefined>,
+	);
 </script>
 
 <div class="bn">
