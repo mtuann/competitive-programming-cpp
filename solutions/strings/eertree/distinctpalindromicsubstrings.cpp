@@ -1,6 +1,10 @@
 // Problem: Palindromes and Super Abilities
 // Judge: Timus
 // Source URL: https://acm.timus.ru/problem.aspx?num=1960&space=1
+// Topic: eertree
+// Idea: build the palindromic tree online. One append adds at most one node, and a node is one
+// distinct palindrome, so the number of distinct palindromic substrings of the current prefix is
+// always tree.size() - 2. Print that after every character.
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/eertree/distinctpalindromicsubstrings/
 
 #include <array>
@@ -78,6 +82,7 @@ int main() {
     cin >> s;
 
     Eertree ert;
+    ert.tree.reserve(s.size() + 2);
     for (int i = 0; i < static_cast<int>(s.size()); ++i) {
         ert.add_char(s[i]);
         if (i) {

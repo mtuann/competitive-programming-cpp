@@ -2,6 +2,8 @@
 // Judge: Repo benchmark
 // Source URL: https://algs4.cs.princeton.edu/54regexp/
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/strings/regex-finite-automata/regexmembership/
+// Input: q, then q pairs of lines (regex r, text t; t may be empty). Output: 1 if t matches r fully, else 0.
+// Limits: q <= 10, 1 <= |r| <= 1000, 0 <= |t| <= 10^4. Thompson NFA + state-set simulation, O(|r| * |t|).
 
 #include <iostream>
 #include <string>
@@ -11,86 +13,46 @@
 using namespace std;
 
 struct RegexNFA {
+    enum Type { CHAR, ANY, SPLIT, MATCH };
     struct State {
-        enum Type { CHAR, SPLIT, MATCH } type = CHAR;
-        char ch = 0;
-        int out1 = -1;
-        int out2 = -1;
-    };
-
-    struct Fragment {
-        int start = -1;
-        vector<pair<int, int>> outs;
+        Type type;
+        char ch;
+        int out1, out2;  // CHAR / ANY use out1; SPLIT uses both (epsilon moves); MATCH uses none
     };
 
     vector<State> states;
-    int start_state = -1;
-    int match_state = -1;
+    int start = -1, accept = -1;
 
-    explicit RegexNFA(const string& regexp) { build(regexp); }
+    explicit RegexNFA(const string &re) { build(to_postfix(re)); }
 
-    bool matches(const string& text) const {
-        vector<int> current;
-        vector<char> seen(states.size(), 0);
-        add_state(start_state, current, seen);
-        for (char c : text) {
-            vector<int> next;
-            vector<char> next_seen(states.size(), 0);
-            for (int id : current) {
-                const State& s = states[id];
-                if (s.type == State::CHAR && (s.ch == '.' || s.ch == c)) {
-                    add_state(s.out1, next, next_seen);
-                }
-            }
-            current.swap(next);
-        }
-        for (int id : current) {
-            if (states[id].type == State::MATCH) {
-                return true;
-            }
-        }
-        return false;
+    static constexpr char CONCAT = '\x01';  // internal operator: never a literal of the input
+
+    static bool is_literal(char c) {
+        return c != '(' && c != ')' && c != '|' && c != '*' && c != '+' && c != '?' && c != CONCAT;
     }
 
-private:
-    static bool is_atom(char c) {
-        return c != '(' && c != ')' && c != '|' && c != '*' && c != '&';
-    }
-
-    static int precedence(char op) {
-        if (op == '|') {
-            return 1;
-        }
-        if (op == '&') {
-            return 2;
-        }
-        return -1;
-    }
-
-    static string add_concat(const string& re) {
-        string out;
-        for (int i = 0; i < (int)re.size(); i++) {
-            char c = re[i];
-            out.push_back(c);
-            if (i + 1 == (int)re.size()) {
-                continue;
-            }
-            char d = re[i + 1];
-            bool left = is_atom(c) || c == ')' || c == '*';
-            bool right = is_atom(d) || d == '(';
-            if (left && right) {
-                out.push_back('&');
-            }
-        }
-        return out;
-    }
-
-    static string to_postfix(const string& re) {
-        string with_concat = add_concat(re);
+    // Shunting-yard with an explicit concatenation operator. Postfix operators (* + ?) bind tightest and
+    // go straight to the output; then concatenation (precedence 2); then alternation (precedence 1).
+    static string to_postfix(const string &re) {
         string out;
         vector<char> ops;
-        for (char c : with_concat) {
-            if (is_atom(c)) {
+        auto prec = [](char op) { return op == '|' ? 1 : 2; };
+        auto push_op = [&](char op) {
+            while (!ops.empty() && ops.back() != '(' && prec(ops.back()) >= prec(op)) {
+                out.push_back(ops.back());
+                ops.pop_back();
+            }
+            ops.push_back(op);
+        };
+        for (size_t i = 0; i < re.size(); ++i) {
+            char c = re[i];
+            if (i > 0) {
+                char p = re[i - 1];
+                bool left_ends = is_literal(p) || p == ')' || p == '*' || p == '+' || p == '?';
+                bool right_starts = is_literal(c) || c == '(';
+                if (left_ends && right_starts) push_op(CONCAT);
+            }
+            if (is_literal(c) || c == '*' || c == '+' || c == '?') {
                 out.push_back(c);
             } else if (c == '(') {
                 ops.push_back(c);
@@ -99,18 +61,9 @@ private:
                     out.push_back(ops.back());
                     ops.pop_back();
                 }
-                if (!ops.empty() && ops.back() == '(') {
-                    ops.pop_back();
-                }
-            } else if (c == '*') {
-                out.push_back(c);
+                if (!ops.empty()) ops.pop_back();  // the matching '('
             } else {
-                while (!ops.empty() && ops.back() != '(' &&
-                       precedence(ops.back()) >= precedence(c)) {
-                    out.push_back(ops.back());
-                    ops.pop_back();
-                }
-                ops.push_back(c);
+                push_op(c);  // '|'
             }
         }
         while (!ops.empty()) {
@@ -120,98 +73,118 @@ private:
         return out;
     }
 
-    int new_state(State::Type type, char ch = 0, int out1 = -1, int out2 = -1) {
-        states.push_back(State{type, ch, out1, out2});
+    int add_state(Type type, char ch, int out1, int out2) {
+        states.push_back({type, ch, out1, out2});
         return (int)states.size() - 1;
     }
 
-    void patch(const vector<pair<int, int>>& outs, int target) {
-        for (auto [id, slot] : outs) {
-            if (slot == 1) {
-                states[id].out1 = target;
-            } else {
-                states[id].out2 = target;
-            }
-        }
+    // A fragment: its start state and its dangling exits, encoded as 2 * state + (0 for out1, 1 for out2).
+    struct Fragment {
+        int start;
+        vector<int> outs;
+    };
+
+    void patch(const vector<int> &outs, int target) {
+        for (int e : outs) (e & 1 ? states[e >> 1].out2 : states[e >> 1].out1) = target;
     }
 
-    static vector<pair<int, int>> append_outs(vector<pair<int, int>> a,
-                                              const vector<pair<int, int>>& b) {
-        a.insert(a.end(), b.begin(), b.end());
-        return a;
-    }
-
-    void build(const string& regexp) {
-        string postfix = to_postfix(regexp);
-        if (postfix.empty()) {
-            match_state = new_state(State::MATCH);
-            start_state = match_state;
-            return;
-        }
-
+    void build(const string &postfix) {
         vector<Fragment> st;
         for (char c : postfix) {
-            if (is_atom(c)) {
-                int id = new_state(State::CHAR, c, -1, -1);
-                st.push_back(Fragment{id, {{id, 1}}});
-            } else if (c == '&') {
-                Fragment b = st.back();
-                st.pop_back();
-                Fragment a = st.back();
-                st.pop_back();
+            if (is_literal(c)) {
+                int s = add_state(c == '.' ? ANY : CHAR, c, -1, -1);
+                st.push_back({s, {2 * s}});
+            } else if (c == CONCAT) {
+                Fragment b = std::move(st.back()); st.pop_back();
+                Fragment a = std::move(st.back()); st.pop_back();
                 patch(a.outs, b.start);
-                st.push_back(Fragment{a.start, b.outs});
+                st.push_back({a.start, std::move(b.outs)});
             } else if (c == '|') {
-                Fragment b = st.back();
-                st.pop_back();
-                Fragment a = st.back();
-                st.pop_back();
-                int id = new_state(State::SPLIT, 0, a.start, b.start);
-                st.push_back(Fragment{id, append_outs(a.outs, b.outs)});
+                Fragment b = std::move(st.back()); st.pop_back();
+                Fragment a = std::move(st.back()); st.pop_back();
+                int s = add_state(SPLIT, 0, a.start, b.start);
+                if (a.outs.size() < b.outs.size()) swap(a.outs, b.outs);
+                a.outs.insert(a.outs.end(), b.outs.begin(), b.outs.end());
+                st.push_back({s, std::move(a.outs)});
             } else if (c == '*') {
-                Fragment a = st.back();
-                st.pop_back();
-                int id = new_state(State::SPLIT, 0, a.start, -1);
-                patch(a.outs, id);
-                st.push_back(Fragment{id, {{id, 2}}});
+                Fragment a = std::move(st.back()); st.pop_back();
+                int s = add_state(SPLIT, 0, a.start, -1);
+                patch(a.outs, s);  // loop back
+                st.push_back({s, {2 * s + 1}});
+            } else if (c == '+') {
+                Fragment a = std::move(st.back()); st.pop_back();
+                int s = add_state(SPLIT, 0, a.start, -1);
+                patch(a.outs, s);
+                st.push_back({a.start, {2 * s + 1}});  // at least one pass through a
+            } else {  // '?'
+                Fragment a = std::move(st.back()); st.pop_back();
+                int s = add_state(SPLIT, 0, a.start, -1);
+                a.outs.push_back(2 * s + 1);
+                st.push_back({s, std::move(a.outs)});
             }
         }
-
-        Fragment result = st.back();
-        st.pop_back();
-        match_state = new_state(State::MATCH);
-        patch(result.outs, match_state);
-        start_state = result.start;
+        accept = add_state(MATCH, 0, -1, -1);
+        if (st.empty()) {
+            start = accept;  // the empty regex matches only the empty string
+        } else {
+            patch(st.back().outs, accept);
+            start = st.back().start;
+        }
     }
 
-    void add_state(int id, vector<int>& dst, vector<char>& seen) const {
-        if (id == -1 || seen[id]) {
-            return;
+    // Adds the epsilon closure of s to list: every state reachable through SPLIT moves only.
+    // The list keeps CHAR, ANY and MATCH states; mark[] == stamp means "already in this list".
+    void closure(int s, vector<int> &list, vector<int> &mark, int stamp) const {
+        vector<int> todo = {s};
+        while (!todo.empty()) {
+            int x = todo.back();
+            todo.pop_back();
+            if (x < 0 || mark[x] == stamp) continue;
+            mark[x] = stamp;
+            if (states[x].type == SPLIT) {
+                todo.push_back(states[x].out2);
+                todo.push_back(states[x].out1);
+            } else {
+                list.push_back(x);
+            }
         }
-        seen[id] = 1;
-        const State& s = states[id];
-        if (s.type == State::SPLIT) {
-            add_state(s.out1, dst, seen);
-            add_state(s.out2, dst, seen);
-        } else {
-            dst.push_back(id);
+    }
+
+    bool matches(const string &text) const {
+        vector<int> mark(states.size(), -1), cur, nxt;
+        int stamp = 0;
+        closure(start, cur, mark, stamp);
+        for (char c : text) {
+            ++stamp;
+            nxt.clear();
+            for (int x : cur) {
+                const State &s = states[x];
+                if (s.type == ANY || (s.type == CHAR && s.ch == c)) closure(s.out1, nxt, mark, stamp);
+            }
+            cur.swap(nxt);
+            if (cur.empty()) return false;
         }
+        return mark[accept] == stamp;
     }
 };
+
+static void strip(string &s) {  // tolerate Windows line endings
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
+}
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
-
-    int q;
-    cin >> q;
-    string dummy;
-    getline(cin, dummy);
+    string line;
+    getline(cin, line);
+    int q = stoi(line);
     while (q--) {
-        string regex, text;
-        getline(cin, regex);
+        string re, text;
+        getline(cin, re);
         getline(cin, text);
-        RegexNFA nfa(regex);
+        strip(re);
+        strip(text);
+        RegexNFA nfa(re);
         cout << (nfa.matches(text) ? 1 : 0) << '\n';
     }
     return 0;

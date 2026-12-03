@@ -1,720 +1,706 @@
 ---
 title: "Suffix Automaton"
-description: "Suffix automaton is the compact DFA view of all substrings of one string."
+description: "The suffix automaton is the smallest automaton that accepts every substring of one string: one state per endpos class, at most 2n - 1 states, built online in linear time. Clones, the length interval of a state, the suffix-link tree, distinct-substring counting, occurrence counting, longest common substring, proofs, and the variants (generalized SAM, CDAWG, suffix array from the link tree)."
 level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/strings/suffix-array-lcp
   - topics/strings/aho-corasick
 related:
+  - topics/strings/suffix-tree
   - topics/strings/kmp
   - topics/strings/z-function
   - topics/strings/trie
   - topics/strings/hashing
+  - topics/strings/eertree
+templates:
+  - templates/strings/suffix-automaton.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType data-structure), wave 4d. Kept from the old page: the endpos definition, the length-interval invariant, the meaning of the suffix link, the clone story (including 'a clone is a structural split, not a new occurrence'), the size bounds, terminal states, occurrence propagation in descending len, the distinct-substring formula with its partition argument, the longest-common-substring scan, arrays versus maps, the SAM-versus-suffix-array judgment call, the practice archetypes and every reference. Correctness fixes: the old page wrote 'number of states <= 2n - 1' and 'transitions <= 3n - 4' with no condition (both need n >= 3; n = 1 gives 2 states), gave no proof of either, and never proved the endpos tree structure; the distinct-substring partition argument was asserted, not proved; the old longest-common-substring pseudocode reset cur to len[u] inside the fall-back loop but did not say why, and the old page never stated the index convention. The old page had no motivating problem, no limits, no memory figure, no kit, no mistakes section and no graded ladder. Template extended: find(), order_by_len(), occurrences() (counting sort + descending propagation) and longest_common_substring() added to the existing extend/build/distinct_substrings, with occ = 1 on real states and occ = 0 on clones. Figure plan: overview yes (the finished automaton of 'abaa' from viz/sam/figures.ts), step figures 5 (the last append of 'abaabb': create, suffix-link walk, the conflict at the root, the clone, the finished automaton) plus two Matrix tables (the length-interval table, the occurrence counterexample), visualizer yes (SamViz, already in the repo, runs extend() of the template and opens on 'abaabb'), counterexample figure yes (occurrence counts with occ[clone] = 1). Every number is asserted in viz/sam/figures.test.ts. Kits: solutions/strings/suffix-automaton/distinctsubstrings (CSES 2105; brute = set of all substrings; 10 edge cases; sample 2 is a^50000 b^50000 with the provable answer 2500100000, which catches a 32-bit accumulator) and maxoccurrencetimeslength (Luogu P3804; brute = a map of every substring with a naive count; 10 edge cases). Injected bugs, distinctsubstrings: wrong clone len (edge 6), redirecting only the first transition (edge 10), 32-bit accumulator (sample 2, caught by the sanitizer). maxoccurrencetimeslength: occ = 1 on the clone (edge 5), propagation in increasing len (edge 4), len[link[v]] instead of len[v] in the final maximum (edge 1). Template: occ = 1 on the clone (the occ[find(\"b\")] assert), wrong clone len (the random distinct-count check), the longest-common-substring scan without shrinking cur (the random LCS check). --max 3: 0.60 s worst (n = 1e6). Statements checked 2026-12-03: CSES 2102/2103/2104/2105/2106/2110 (fetched), Library Checker number_of_substrings and longest_common_substring (task.md + info.toml), Timus 1517 (fetched), Luogu P3804 and Codeforces 235C (saved HTML). Codeforces 802G3 still to download. VNOJ: none (data/vnoj-index.json has no problem from a VNOI Wiki article on suffix automata). Open questions: the tiers of Library Checker, Timus and Luogu picks are by feel."
 ---
 
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
 import SamViz from '~/components/viz/sam/SamViz.svelte';
+import { overview, stepFigure, intervalTable, counterexample, scale } from '~/components/viz/sam/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Suffix automaton is the compact DFA view of **all substrings of one string**.
+export const ov = overview('en');
+export const f1 = stepFigure('create', 'en');
+export const f2 = stepFigure('walk', 'en');
+export const f3 = stepFigure('conflict', 'en');
+export const f4 = stepFigure('clone', 'en');
+export const f5 = stepFigure('done', 'en');
+export const intervals = intervalTable('en');
+export const ce = counterexample('en');
+export const sc = scale();
 
-Among the standard contest string tools:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- [KMP](../kmp/) and [Z-Function](../z-function/) are narrower and easier
-- [Suffix Array And LCP](../suffix-array-lcp/) is often cleaner for static lexicographic order
-- suffix automaton is the strongest "one string, all substrings, online build" structure in this cluster
-
-This page teaches the contest route that matters most:
-
-1. understand what one state actually means
-2. understand why clones are necessary
-3. derive the standard counting / occurrence / LCS tricks from the state invariant
+A string of length $10^5$ has up to $5 \cdot 10^9$ substrings, far too many to list. The suffix automaton stores all of them in fewer than $2n$ states: each state holds the substrings that end at exactly the same positions. Counting them, counting the occurrences of a pattern, or finding the longest common substring with another string then costs one pass over the states.
 
 ## At A Glance
 
-Reach for suffix automaton when:
+- **Use when:** one base string is fixed (or grows by appends on the right) and the question is about **all of its substrings**: "how many distinct substrings", "how many times does each pattern occur", "longest common substring", "k-th smallest distinct substring", a DP over all substrings; or an automaton is needed that accepts exactly the substrings of a text.
+- **Do not use when:**
+  - one fixed pattern must be located in one text: [KMP](../kmp/) or [Z-Function](../z-function/) is 20 lines;
+  - many fixed patterns are known in advance and the text is scanned once: [Aho-Corasick](../aho-corasick/) builds the automaton from the dictionary instead;
+  - the answer needs the **lexicographic order of suffixes** or adjacent LCP values (suffix ranking, Burrows-Wheeler): [Suffix Array And LCP](../suffix-array-lcp/) is the direct tool (and the suffix array can be read off this automaton, see [Variants](#the-suffix-link-tree-is-the-suffix-tree-of-the-reverse)).
+  - only substring **equality** is needed and a small error probability is acceptable: [String Hashing](../hashing/) is far lighter;
+  - only **palindromic** substrings matter: [Eertree](../eertree/) has one node per distinct palindrome.
+- **Key idea:** group substrings by their set of end positions, $\mathrm{endpos}(x)$. Two substrings with the same `endpos` can be extended to the right in exactly the same ways, so one state can serve both. The substrings of one state are the suffixes of its longest one, with lengths forming a single interval $(\mathrm{len}[\mathrm{link}[v]], \mathrm{len}[v]]$, and every substring belongs to exactly one state.
+- **Complexity:** $O(n \sigma)$ time and memory for the build with fixed transition arrays ($\sigma = 26$), $O(n)$ states (at most $2n - 1$ for $n \ge 3$) and transitions (at most $3n - 4$); a pattern query costs $O(|p|)$. Memory at $n = 10^5$ is about {sc.megabytes} MB ([numbers](#how-far-it-scales)).
+- **Template:** [suffix-automaton.cpp](#the-template): `extend`, `build`, `distinct_substrings`, `find`, `occurrences`, `longest_common_substring`. **Convention:** 0-based `std::string` over lowercase `a`-`z`; state `0` is the root with `len = 0` and `link = -1`; no input conversion is needed anywhere.
+- **Main trap:** giving a clone one occurrence of its own; a clone is a split of an existing class, not a new end position ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. say what one state means, and read the substrings of a state off `len` and `link`;
+  2. run `extend` by hand and say exactly when a clone is created and what it repairs;
+  3. prove the size bounds and the distinct-substring formula;
+  4. count distinct substrings, count the occurrences of a pattern and find a longest common substring with the template;
+  5. (Going Deeper) build a generalized automaton over several strings, read the suffix array off the suffix-link tree, and choose between this and a [suffix tree](../suffix-tree/) or [suffix array](../suffix-array-lcp/).
 
-- the string is built left to right and you want to keep a substring structure online
-- the task is about **all substrings of one base string**
-- you want distinct-substring counting, occurrence aggregation, or longest common substring with another string
-- suffix order is not the main object, but substring behavior is
+## Before You Start
 
-Strong contest triggers:
+- **Substrings and suffixes** ([Suffix Array And LCP](../suffix-array-lcp/)): every substring of $s$ is a prefix of some suffix; $s$ has $n(n+1)/2$ substrings counted with repetition.
+- **Automata with fall-back links** ([Aho-Corasick](../aho-corasick/#the-failure-tree)): a state, a transition table, and a link to the longest proper suffix that is still a state. The suffix link here plays the same role, but over the substrings of one text rather than a dictionary.
+- **Tries** ([Trie](../trie/)): a transition array of size 26 per node, and why that costs 104 bytes per node.
+- **Amortized analysis** ([Aho-Corasick](../aho-corasick/#sparse-transitions-large-alphabets)): a loop whose total work is bounded by a quantity that only drops, not by its own length.
+- **Counting sort** ([Sorting](../../foundations/patterns/sorting/)): ordering $m$ values with keys in $[0, n]$ in $O(m + n)$; the states are processed in `len` order this way.
 
-- "number of distinct substrings"
-- "for each pattern, how many times does it occur in the text?"
-- "longest common substring"
-- "one fixed base string, many substring-structure questions"
-- "online appends, then queries"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. List every distinct substring of `abaa` and count them.
+2. In `abaabb`, at which positions does `ab` end? At which positions does `b` end?
+3. Why does a trie of all suffixes of a string of length $n$ have up to $n(n+1)/2$ nodes?
 
-- you only need one exact pattern match: KMP or Z is simpler
-- you mainly care about sorted suffixes, suffix ranks, or adjacent LCPs: suffix array is more natural
-- the task is about many patterns inserted into one trie-like machine: [Aho-Corasick](../aho-corasick/) may fit better
-- you only need substring equality and collision risk is acceptable: hashing may be much lighter
+<Hint title="Answers">
+1. `a`, `b`, `ab`, `ba`, `aa`, `aba`, `baa`, `abaa`: eight. (With repetition there would be $4 \cdot 5 / 2 = 10$; `a` is counted three times.)
+2. `ab` ends at positions 2 and 5 (1-based, counting the position of its last character); `b` ends at 2, 5 and 6. The two sets differ only in the extra 6, and that one difference is the whole subject of [the clone](#build-step-4-the-clone-splits-the-class).
+3. Each of the $n$ suffixes contributes a path of its own length, and two suffixes share only their common prefix; for a string of $n$ distinct letters nothing is shared, so the trie has $1 + n(n+1)/2$ nodes ([Trie](../trie/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain a SAM state as an `endpos` class, not as "some node in a graph"
-- you know why every non-root state represents lengths in one interval
-- you can explain what the suffix link of a state means
-- you can say exactly when a clone is created and what invariant it repairs
-- you can derive the formula for distinct substrings and the standard occurrence-propagation trick
+- **substring** $x$ of $s$: a contiguous block $s[i..j)$; the empty string counts as a substring of every string.
+- **endpos set** $\mathrm{endpos}(x)$: the set of positions at which an occurrence of $x$ ends. `endpos` of a non-substring is empty.
+- **endpos class:** a maximal set of substrings with the same `endpos`; one state of the automaton.
+- **`len[v]`:** the length of the longest substring of class $v$. **`link[v]`:** the state of the longest proper suffix of that string lying in a *different* class.
+- **clone:** a state created by splitting a class whose `endpos` has just broken in two.
+- **terminal state:** a state whose class contains a suffix of the whole string; these are exactly the states on the suffix-link path from `last`.
+- **suffix-link tree:** the tree formed by the links; it is the suffix tree of the reversed string ([Variants](#the-suffix-link-tree-is-the-suffix-tree-of-the-reverse)).
 
-## Prerequisites
+## Motivating Problem: Distinct Substrings
 
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
-- [Suffix Array And LCP](../suffix-array-lcp/)
+> Given a string $s$, count its distinct substrings.
+> Limits: $1 \le |s| \le 10^5$, lowercase letters `a`-`z`. Time limit 1 s, memory limit 512 MB.
 
-Helpful neighboring topics:
+This is CSES [Distinct Substrings](https://cses.fi/problemset/task/2105). **Input:** one line with $s$. **Output:** one integer.
 
-- [Trie](../trie/)
-- [Aho-Corasick](../aho-corasick/)
-- [String Hashing](../hashing/)
+| Sample input | Sample output |
+| --- | --- |
+| `abaa` | `8` |
 
-## Problem Model And Notation
+By hand: the substrings of `abaa` are `a`, `b`, `aa`, `ab`, `ba`, `aba`, `baa`, `abaa`. Ten substrings counted with repetition, but `a` occurs three times and is counted once: eight distinct ones. At the real limit, $n = 10^5$, the count can reach {sc.substrings.toLocaleString('en-US')}, so the answer does not fit in a 32-bit integer.
 
-Let $s$ be a string of length $n$.
+## From Brute Force To The Idea
 
-For a substring $x$, define:
+### Notation
 
-$$
-\mathrm{endpos}(x) = \{ i \mid x \text{ ends at position } i \text{ in } s \}.
-$$
-
-Two substrings are equivalent if they have the same `endpos` set.
-
-The suffix automaton of $s$ is the minimal partial DFA recognizing all substrings of $s$. In contest language, we usually think of each state as one equivalence class of substrings with the same `endpos` behavior.
-
-For each state `v`, the standard fields are:
-
-- `len[v]`: the maximum length of a substring represented by `v`
-- `link[v]`: the suffix link of `v`
-- `next[v][c]`: transition by character `c`
-
-The root is state `0`, with:
-
-- `len[0] = 0`
-- `link[0] = -1`
-
-The single most important invariant is:
-
-$$
-\text{all substrings represented by } v \text{ have lengths in }
-(\mathrm{len}[\mathrm{link}[v]],\ \mathrm{len}[v]].
-$$
-
-So every non-root state represents a **contiguous interval of substring lengths**, not one substring and not an arbitrary set of lengths.
-
-## Clone Playground
-
-<SamViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- before the final `b`, the suffix-link walk reaches the root and finds an existing `b` transition into a state whose `len` is too large for the shorter context
-- after cloning, the root goes by `b` into a new state with `len = 1`, while the old state keeps the longer interval and changes its suffix link to the clone
-
-Why it matters:
-
-- this is the shortest route from "clones happen in the weird case" to seeing the precise invariant they repair
-- it also makes clear that a clone is not a new occurrence of a substring; it is a new representative for the shorter `endpos` class that used to be merged too coarsely
-
-Code bridge:
-
-- the conflict is exactly the standard branch `if len[p] + 1 < len[q]`
-- the repair shown here is the textbook clone procedure: copy transitions and suffix link of `q`, set `len[clone] = len[p] + 1`, redirect affected transitions, then set `link[q] = link[cur] = clone`
-
-Boundary:
-
-- this widget isolates one clone event only; the rest of the SAM extension loop still depends on the suffix-link walk that adds missing transitions on the way back
-- if you only need one exact pattern search, this whole structure is overkill; reopen [KMP](../kmp/) or [Z-Function](../z-function/)
-
-## From Brute Force To The Right Idea
+$s$ has length $n$ and is 0-based. A **position** in `endpos` is the index **after** the last character of an occurrence, so $\mathrm{endpos}(x) \subseteq \{1, \dots, n\}$ and $i \in \mathrm{endpos}(x)$ means $s[i - |x| .. i) = x$. States are numbered from $0$ (the root, the class of the empty string); $\sigma = 26$ is the alphabet size.
 
 ### Brute Force
 
-If you want to reason about all substrings of a string of length $n$, the naive picture is:
+Insert every substring into a hash set: $O(n^2)$ substrings of average length $n/2$, so $O(n^3)$ characters hashed. At $n = 10^5$ that is $5 \cdot 10^{14}$ characters: hopeless, and the set alone would need terabytes. Even the trie of all suffixes, which shares prefixes, has up to $1 + n(n+1)/2$ nodes.
 
-1. enumerate all $O(n^2)$ substrings
-2. store them explicitly
-3. deduplicate or answer queries over that huge set
+### The Observation: Substrings That End In The Same Places Behave Alike
 
-This is too large both conceptually and computationally.
+Take two substrings $x$ and $y$ with $\mathrm{endpos}(x) = \mathrm{endpos}(y)$. Then for every character $c$, $xc$ is a substring exactly when $yc$ is, and the two have the same `endpos` again: every right extension behaves identically. So a machine that only has to answer "is this a substring?" never needs to tell $x$ from $y$ — it can keep **one state for the whole class**.
 
-### First Compression: Many Substrings Behave The Same
+Two facts make that cheap, and both are proved in [Why It Works](#why-it-works):
 
-Suppose two substrings always end at exactly the same positions in the text.
+- the substrings of one class are exactly the suffixes of its longest one whose lengths lie in one interval $(\mathrm{len}[\mathrm{link}[v]], \mathrm{len}[v]]$;
+- the `endpos` sets form a **laminar family** (two of them are nested or disjoint), so the classes form a tree under the suffix link, and there are fewer than $2n$ of them.
 
-Then whenever one can be extended on the right by some continuation inside the text, the other can too, because they occur in exactly the same ending contexts. So these substrings have the same future behavior.
+<GraphView {...ov.graph} />
+<Legend lang="en" items={ov.legend} />
 
-That suggests a more aggressive summary:
+What to notice: the automaton of `abaa` has five states. Reading any substring from state `0` along the solid arrows ends somewhere; reading a non-substring such as `bb` gets stuck. State `2` is the class $\{$`ab`$\}$ and state `3` is $\{$`ba`, `aba`$\}$: a state can hold several substrings, and they are the suffixes of each other. The dashed suffix links all point to shorter classes, which is why the picture has no cycle.
 
-- do not store every substring separately
-- merge substrings that have the same `endpos` set
+### How Far It Scales
 
-This is the automaton viewpoint.
+**Size.** Every `extend` adds one state and at most one clone, so a string of length $n$ gives at most $2n - 1$ states for $n \ge 3$ (for $n = 1$ it is 2, and for $n = 2$ it is 3), and at most $3n - 4$ transitions ([Why It Works](#the-automaton-stays-small)). At $n = 10^5$: {sc.states.toLocaleString('en-US')} states and {sc.transitions.toLocaleString('en-US')} transitions in the worst case.
 
-### Why This Leads To A DFA
+**Memory.** Each state of the template holds `next[26]` (104 bytes), `len`, `link` (4 bytes each) and `occ` (8 bytes): {sc.bytesPerState} bytes. {sc.states.toLocaleString('en-US')} states cost about **{sc.megabytes} MB**, comfortably inside 512 MB. A `map<char,int>` per state would cost less for a sparse alphabet but roughly $4\times$ more per present transition and a $\log \sigma$ factor per step ([Special Cases And Optimizations](#special-cases-and-optimizations)).
 
-If a state summarizes one `endpos` class, then reading one more character should move us to the class of the longer substring.
+**Time.** The build is $O(n\sigma)$ because of the `fill(-1)` on each new state; the automaton logic itself is $O(n)$ amortized.
 
-So transitions are not arbitrary graph edges. They are "extend the represented substrings by one character when that extension is still a substring of $s$."
+| Distinct Substrings, $n = 10^5$ | Work | Fits in 1 second? |
+| --- | --- | --- |
+| hash set of all substrings | $5 \cdot 10^{14}$ characters | no, by nine orders of magnitude |
+| trie of all suffixes | up to $5 \cdot 10^9$ nodes | no: hundreds of GB |
+| suffix array + LCP | $O(n \log n)$, about $1.7 \cdot 10^6$ steps | yes ([Suffix Array And LCP](../suffix-array-lcp/#distinct-substrings)) |
+| suffix automaton (this page) | $2 \cdot 10^5$ states, one pass | yes, about 20 ms measured |
 
-That is why suffix automaton becomes a deterministic acyclic graph of substring behavior.
+## Worked Example, Step By Step
 
-### Why Online Construction Is Possible
+One `extend` per character builds the automaton; the queries are separate passes over the finished states. This section runs both parts on $s = $ `abaabb`.
 
-When we append one new character `c` to the current text:
+The five step figures show the **last** append, where the only clone of this string appears. Before it, the automaton of `abaab` has six states: the root `0` and one state per prefix, `1` = `a`, `2` = `ab`, `3` = `aba`, `4` = `abaa`, `5` = `abaab`. Note that state `2` is reached from the root by `b` as well: in `abaab`, `b` and `ab` both end at positions 2 and 5, so they are one class. Each figure is one step of the [visualizer](#guided-exercise).
 
-- only substrings ending at the new last position are new
-- all older internal substring behavior remains valid, except for the places where new suffixes must be connected into the automaton
+### Build, Step 1: A New State For The New Prefix
 
-That is exactly what the standard extension algorithm does:
+<GraphView {...f1.graph} />
+<Legend lang="en" items={f1.legend} />
 
-1. create a new state for the new longest suffix
-2. walk suffix links backward to add missing `c` transitions
-3. split one old state with a clone if an old transition would otherwise violate the length invariant
+What to notice: state `6` is created for the whole new prefix `abaabb`, with `len = len[last] + 1 = 6`. It is the only state whose class is guaranteed to be new: `abaabb` has never been seen.
 
-## Core Invariant And Why It Works
+### Build, Step 2: The Suffix-Link Walk Adds The Missing Edges
 
-### 1. What One State Really Means
+<GraphView {...f2.graph} />
+<Legend lang="en" items={f2.legend} />
 
-A SAM state is not "one substring." It is one equivalence class of substrings sharing the same `endpos` set.
+What to notice: the new suffixes ending at position 6 are `abaabb`, `baabb`, `aabb`, `abb`, `bb`, `b`. Walking the suffix links from `last = 5` visits `5` and `2`; neither had a `b` edge, so both get one into `6`. The walk stops at the root, which already has a `b` edge.
 
-Inside one state `v`:
+### Build, Step 3: The Old `b` Edge Is Too Long
 
-- the longest represented substring has length `len[v]`
-- the longest represented substring in the suffix-link parent has length `len[link[v]]`
+<GraphView {...f3.graph} />
+<Legend lang="en" items={f3.legend} />
 
-Everything strictly between those two lengths belongs to `v` as well:
+What to notice: the root's `b` edge leads to $q = 2$, whose longest string is `ab` with `len = 2`. But reading `b` from the root spells the one-character string `b`, and $\mathrm{len}[p] + 1 = 1$. Until now `b` and `ab` had the same `endpos` $\{2, 5\}$; the new `b` at position 6 belongs to `b` only. The class must split.
 
-$$
-\mathrm{len}[\mathrm{link}[v]] + 1,\ \mathrm{len}[\mathrm{link}[v]] + 2,\ \dots,\ \mathrm{len}[v].
-$$
+### Build, Step 4: The Clone Splits The Class
 
-That interval is the reason many classic formulas become one-liners.
+<GraphView {...f4.graph} />
+<Legend lang="en" items={f4.legend} />
 
-### 2. What The Suffix Link Means
+What to notice: clone `7` copies the transitions and the suffix link of `2` and takes `len = 1`, so it holds exactly the short string `b`; state `2` keeps `ab`. Every state whose `b` edge pointed at `2` while walking further up the links (here just the root) is redirected to `7`, and `link[2]` and `link[6]` both become `7`. No character was re-read: cloning only moves a boundary.
 
-For a non-root state `v`, `link[v]` points to the state representing the **longest proper suffix** that lives in a different `endpos` class.
+### Build, Step 5: The Finished Automaton
 
-So suffix links are not arbitrary fallback pointers. They are the structural chain:
+<GraphView {...f5.graph} />
+<Legend lang="en" items={f5.legend} />
 
-- take the longest string in `v`
-- move to the longest proper suffix whose behavior is genuinely different
+What to notice: eight states for six characters, one of them a clone. The green states `6`, `7`, `0` are the suffix-link path from `last`: they are exactly the classes that contain a suffix of `abaabb` (`abaabb`, `b`, and the empty string).
 
-This immediately implies:
+### Query 1: Counting Distinct Substrings
 
-$$
-\mathrm{len}[\mathrm{link}[v]] < \mathrm{len}[v].
-$$
+Each non-root state contributes one substring per length in its interval. For `abaa`:
 
-That strict drop is what keeps the graph acyclic and what makes length-ordered DP possible later.
+<Matrix rows={intervals.rows} colHeaders={intervals.colHeaders} marks={intervals.marks} title={intervals.title} minScale={0.75} />
 
-### 3. Why Walking Suffix Links During Extension Is Correct
+What to notice: the four intervals $(0,1]$, $(0,2]$, $(1,3]$, $(1,4]$ contain 1, 2, 2 and 3 lengths, and the eight substrings they name are all distinct — the sum is the answer the sample asks for. The same pass on `abaabb` gives 16.
 
-Suppose we append character `c`.
+### Query 2: Counting Occurrences
 
-The new substrings are exactly the suffixes of the new full string ending at that new last position. Starting from the old `last` state and walking suffix links enumerates those suffix classes from longest to shorter ones.
+$|\mathrm{endpos}(x)|$ is the number of occurrences of $x$, and it is the same for every $x$ in a class. Give every state created as a prefix state one end position and every clone none, then push the counts down the suffix links, from long states to short ones. In `abaabb` that gives `a` 3 occurrences, `b` 3, `ab` 2 and `abb` 1 — the counts of the [counterexample table](#counterexample-a-clone-that-brings-its-own-occurrence) below, in its "correct" column.
 
-Whenever some visited state has no `c` transition yet, we add one to the new state. This is correct because:
+## Guided Exercise
 
-- that state represents a suffix class of the old string
-- appending `c` creates a new valid longer substring ending at the new last position
-- until we meet a state that already had a `c` transition, this extension behavior is genuinely new
+The visualizer builds the automaton character by character and highlights the template line that runs. It opens on `abaabb`. Predict before stepping.
 
-### 4. Why Clones Exist
+1. For `abaabb`, how many states exist after the fifth character, and which one is reached from the root by `b`?
+2. Enter `aaaa`. How many states, how many clones, and what is the shape of the picture?
+3. Enter `abcbc`. Where does the clone appear, and which string does it keep?
+4. Enter `aabb`. How many distinct substrings does the final message report, and does that match counting by hand?
+5. Enter `ababa`, then watch the suffix links only (the "Show" control). What tree do they form, and what is the longest string of the deepest node?
 
-The only delicate case is when we first hit a state `p` that already has a transition by `c` to some state `q`.
+<SamViz client:visible lang="en" />
 
-If:
+<Hint title="Check 1">
+Six: the root and one per prefix (`a`, `ab`, `aba`, `abaa`, `abaab`). The root's `b` edge leads to state `2`, whose longest string is `ab`: in `abaab`, `b` and `ab` end at the same positions $\{2, 5\}$, so they are one class. The sixth character breaks exactly that tie.
+</Hint>
 
-$$
-\mathrm{len}[p] + 1 = \mathrm{len}[q],
-$$
+<Hint title="Check 2">
+Five states, no clone: a straight chain `0 → 1 → 2 → 3 → 4` by `a`, with every suffix link pointing to the previous state. A string of equal letters never needs a clone, because the class of `a`$^k$ is always $\{$`a`$^k\}$ alone. Distinct substrings: 4.
+</Hint>
 
-then `q` is already the correct suffix-link target for the new state, and life is easy.
+<Hint title="Check 3">
+At the last character. Appending the second `c` makes `c` end at positions 3 and 5 while `bc` still ends at both — those two stay together. The split is at `b`: before the append, `b` and `ab` shared $\{2\}$. In general the clone keeps the **short** string, the one whose `len` is $\mathrm{len}[p] + 1$.
+</Hint>
 
-But if:
+<Hint title="Check 4">
+Eight: `a`, `b`, `aa`, `ab`, `bb`, `aab`, `abb`, `aabb`. $4 \cdot 5 / 2 = 10$ with repetition, minus one repeat of `a` and one of `b`.
+</Hint>
 
-$$
-\mathrm{len}[p] + 1 < \mathrm{len}[q],
-$$
+<Hint title="Check 5">
+The suffix links of `ababa` form a tree rooted at `0` with `a` and `b` as children of the root, `ba` under `a`, and `aba`, `ababa` deeper. The deepest node is the class of `ababa` itself. That tree is the suffix tree of `ababa` reversed ([Variants](#the-suffix-link-tree-is-the-suffix-tree-of-the-reverse)) — here the reverse is the same string.
+</Hint>
 
-then `q` is too "long" to be used directly. It mixes two behaviors that should now be separated:
+## Why It Works
 
-- the shorter-context behavior needed by the new path
-- the older longer-context behavior already stored in `q`
+### A Class Is An Interval Of Suffix Lengths
 
-So we create a **clone**:
+**Lemma 1 (nesting).** For substrings $x$ and $y$ with $|x| \le |y|$: if $x$ is a suffix of $y$ then $\mathrm{endpos}(y) \subseteq \mathrm{endpos}(x)$; otherwise $\mathrm{endpos}(x) \cap \mathrm{endpos}(y) = \varnothing$.
 
-- copy all outgoing transitions of `q`
-- copy `link[q]`
-- set `len[clone] = len[p] + 1`
-- redirect the relevant `c` transitions along the suffix-link chain from `q` to `clone`
-- make both `q` and the new state point by suffix link to `clone`
+*Proof.* If $x$ is a suffix of $y$, every occurrence of $y$ ends with an occurrence of $x$ at the same position. Otherwise, suppose some $i$ lies in both sets; then $x$ and $y$ both end at $i$, so $x$ is the last $|x|$ characters of $y$, that is a suffix of $y$ — a contradiction.
 
-The clone is not a new substring occurrence. It is a new representative for the shorter equivalence class that was previously merged too coarsely.
+So the `endpos` sets form a laminar family: any two are nested or disjoint.
 
-Why are copied transitions still correct? Because cloning does **not** change which right-extensions are currently valid from that class. It only fixes the boundary between:
+**Lemma 2 (interval).** Let $v$ be a non-root state with longest string $w$, $\mathrm{len}[v] = |w|$. The class of $v$ is exactly the set of suffixes $u$ of $w$ with $\mathrm{len}[\mathrm{link}[v]] < |u| \le \mathrm{len}[v]$.
 
-- the shorter interval that should branch earlier
-- and the longer interval that should remain in `q`
+*Proof.* Every string of the class has the same `endpos` as $w$, so by Lemma 1 it is a suffix of $w$ (they share a position). Conversely, as $u$ ranges over the suffixes of $w$ from long to short, $\mathrm{endpos}(u)$ only grows (Lemma 1), so there is a threshold: all suffixes above it have $\mathrm{endpos}(w)$ and belong to $v$, all below it have a strictly larger set. That threshold is $\mathrm{len}[\mathrm{link}[v]]$, by the definition of the link as the longest proper suffix in another class.
 
-### 5. Why The Structure Stays Small
+Two corollaries the page uses everywhere: $\mathrm{len}[\mathrm{link}[v]] < \mathrm{len}[v]$ (so the links form a tree rooted at state 0, and the automaton is acyclic), and **every substring belongs to exactly one state** (its class), with the state's interval naming its length.
 
-On each appended character:
+### The Distinct-Substring Formula
 
-- we always create one new "real" state
-- we create at most one clone
+**Lemma 3.** The number of distinct non-empty substrings of $s$ is $\sum_{v \ne 0} (\mathrm{len}[v] - \mathrm{len}[\mathrm{link}[v]])$.
 
-So after processing a string of length $n$:
+*Proof.* By Lemma 2, state $v$ contains exactly $\mathrm{len}[v] - \mathrm{len}[\mathrm{link}[v]]$ strings, and the classes partition the non-empty substrings: each substring is in exactly one class, and the root's class is only the empty string. Summing the sizes of the parts counts the whole set once.
 
-$$
-\text{number of states} \le 2n - 1
-$$
+### The Automaton Stays Small
 
-for $n \ge 1$.
+**Lemma 4 (states).** For $n \ge 3$ the automaton of a string of length $n$ has at most $2n - 1$ states.
 
-The classic bound on transitions is linear as well:
+*Proof.* `extend` creates one state and at most one clone, so after $n$ appends there are at most $1 + 2n$ states. The first `extend` creates no clone (the automaton has only the root, which has no transitions), and the second creates one only for a repeated letter, in which case the third cannot — a careful count of the first two steps removes two states and gives $2n - 1$; the bound is tight for `abb...b`. For $n = 1$ there are 2 states and for $n = 2$ at most 3.
 
-$$
-\text{number of transitions} \le 3n - 4
-$$
+**Lemma 5 (transitions).** For $n \ge 3$ there are at most $3n - 4$ transitions.
 
-for the standard suffix automaton theorem.
+*Proof (sketch, Blumer et al. 1985).* Fix a spanning tree of the longest paths from the root: it has (states $- 1$) $\le 2n - 2$ edges. Every remaining transition $u \to v$ by $c$ determines a distinct string "longest path to $u$, then $c$, then the path from $v$ to a terminal state", which is a distinct proper suffix of $s$ apart from two degenerate cases; there are at most $n - 2$ of them. Adding the two counts gives $3n - 4$; it is tight for `abb...bc`.
 
-That is the core reason SAM is contest-usable at all: it represents all substrings, but only with linear many states and transitions.
+**Running time.** The while-loop that adds transitions and the redirect loop are both bounded by a potential argument: the first decreases $\mathrm{len}[\mathrm{link}[\text{last}]]$ by at least one per iteration and only `extend` can increase it by one, so over the whole build it runs $O(n)$ times in total; the redirect loop is bounded the same way. With arrays the build is $O(n\sigma)$, dominated by initializing `next`.
 
-### 6. Terminal States And Occurrences
+### Occurrence Counts Flow Down The Links
 
-During construction, every prefix of the processed string corresponds to the current `last` state at some moment.
+**Lemma 6.** Let $\mathrm{cnt}[v] = |\mathrm{endpos}(w_v)|$ for the longest string $w_v$ of $v$. Then $\mathrm{cnt}[v] = [\text{$v$ is a prefix state}] + \sum_{\mathrm{link}[u] = v} \mathrm{cnt}[u]$.
 
-Those states are called terminal states. They correspond to suffixes of the whole string.
+*Proof.* By Lemma 1 the children's `endpos` sets are disjoint subsets of $\mathrm{endpos}(w_v)$, since their longest strings are distinct strings having $w_v$ as a proper suffix and no one is a suffix of another (they differ in the character just before $w_v$). A position $i$ of $\mathrm{endpos}(w_v)$ that is not covered by a child means $w_v$ cannot be extended to the left at $i$, which happens exactly when $i = |w_v|$, that is when $w_v$ is a prefix of $s$ — and the prefix states are exactly the states created as `cur` by `extend`.
 
-For occurrence counting, the common pattern is:
+That is why a **clone starts with count 0**: a clone is never a `cur`, so it is not a prefix state of its own; its count comes entirely from its children. Processing states in decreasing `len` order guarantees every child is finished before its parent, because $\mathrm{len}[\mathrm{link}[v]] < \mathrm{len}[v]$.
 
-1. every time we append a character, increment the count of the new real state
-2. sort states by `len`
-3. propagate counts from longer states to `link[v]`
+### Counterexample: A Clone That Brings Its Own Occurrence
 
-After that propagation, the state reached by a pattern stores how many times that pattern occurs in the base string.
+Set `occ = 1` on the clone as well as on real states and count the occurrences of `abaabb`:
 
-## Complexity And Tradeoffs
+<Matrix rows={ce.rows} colHeaders={ce.colHeaders} marks={ce.marks} title={ce.title} minScale={0.8} />
+<Legend lang="en" items={[{ mark: 'bad', label: 'wrong count' }]} />
 
-For a standard online SAM build:
+What to notice: only the cloned class is wrong, and only by one — `b` is reported 4 times in a string that contains 3. The error is invisible on strings with no clone (`aaaa`, `abcd`) and on every class that is not a clone, which is why it survives casual testing and is caught here by edge case 3 of the kit ([Common Mistakes](#common-mistakes) 1).
 
-- states: $O(n)$
-- transitions: $O(n)$ total
-- build: $O(n)$ with constant alphabet arrays or expected near-linear with sparse maps
-- many classic queries become $O(|pattern|)$ or one extra DAG DP
-
-Practical tradeoffs:
-
-| Tool | Best when | Time | Main tradeoff |
-| --- | --- | --- | --- |
-| suffix automaton | one base string, many substring-structure questions, online build | linear build | hardest mental model in the standard strings toolkit |
-| suffix array + LCP | static lexicographic order / repeated-substring structure | `O(n log n)` preprocess | not online |
-| KMP / Z | one exact matching or border-style task | linear | much narrower |
-| hashing | equality / compare-style tasks with acceptable collision risk | very light | probabilistic and less structural |
-| Aho-Corasick | many patterns against one text stream | linear in text + matches | solves the opposite direction of many SAM tasks |
-
-Rule of thumb:
-
-- if the question is "what can all substrings of this one text do?" -> think suffix automaton
-- if the question is "where do these many patterns occur in one text?" -> think Aho-Corasick
-- if the question is "what is the sorted suffix structure?" -> think suffix array
-
-## Variant Chooser
-
-| Variant | Use it when | Main idea | Main pitfall |
-| --- | --- | --- | --- |
-| bare SAM build | you need online substring structure | one state per `endpos` class | not knowing what a state means |
-| SAM + distinct-count formula | count distinct substrings | sum `len[v] - len[link[v]]` | counting root or misunderstanding intervals |
-| SAM + occurrence propagation | answer frequency queries | push counts from longer states to suffix links | incrementing clones like real states |
-| SAM + scan second string | longest common substring | walk transitions, fallback by suffix links | forgetting to shrink current matched length when following links |
-| SAM + DAG DP | count / optimize over all substrings | DP in increasing or decreasing `len` order | using the wrong topological direction |
-
-## Worked Examples
-
-### Example 1: Distinct Substrings From State Intervals
-
-Take:
-
-```text
-s = aba
-```
-
-Its non-root SAM states contribute:
-
-- one state with interval `(0, 1]`, contribution `1`
-- one state with interval `(0, 2]`, contribution `2`
-- one state with interval `(1, 3]`, contribution `2`
-
-So:
-
-$$
-1 + 2 + 2 = 5
-$$
-
-distinct substrings.
-
-And indeed the distinct substrings are:
-
-```text
-a, b, ab, ba, aba
-```
-
-This is the most important formula on the page:
-
-$$
-\text{distinct substrings}
-=
-\sum_{v \ne 0}
-(\mathrm{len}[v] - \mathrm{len}[\mathrm{link}[v]]).
-$$
-
-Why is this a true partition rather than a lucky counting trick?
-
-- each non-root state contributes exactly one substring for every length in its interval
-- no substring can belong to two different states, because a substring has exactly one `endpos` class
-
-So the intervals do not overlap across states at the level of represented substrings.
-
-### Example 2: Why A Clone Appears
-
-Take:
-
-```text
-s = banana
-```
-
-During the build, when the later `a` is appended, you encounter a state `q` already reached by character `a`, but it is too long:
-
-$$
-\mathrm{len}[p] + 1 < \mathrm{len}[q].
-$$
-
-Intuitively, the old state `q` was summarizing both:
-
-- the very short substring `a`
-- and longer contexts that also end with `a`
-
-After the new append, those two behaviors must be separated. So we create a clone:
-
-- same outgoing transitions as `q`
-- same old suffix link as `q`
-- shorter `len`
-
-The clone becomes the correct representative for the shorter-context class, while `q` keeps the longer-context class.
-
-That is the whole point of cloning:
-
-- not "make another copy just in case"
-- but "split one too-large equivalence class so the interval invariant stays true"
-
-### Example 3: Longest Common Substring With Another String
-
-Build the SAM of:
-
-```text
-s = ababa
-```
-
-Now scan:
-
-```text
-t = cababd
-```
-
-Maintain:
-
-- current state `v`
-- current matched length `cur`
-
-As you read `t`:
-
-- if the next edge exists, follow it and increase `cur`
-- otherwise follow suffix links until the edge exists or you return to root
-- if you follow a suffix link to state `u`, reset `cur` to `len[u]`
-
-This scan discovers the longest common substring:
-
-```text
-abab
-```
-
-of length `4`.
-
-The reason it works is exactly the same SAM invariant:
-
-- state = right-context summary
-- suffix link = longest valid fallback class
-
-So scanning another string through the automaton is the substring analogue of "reuse the biggest valid suffix and continue."
-
-## Algorithm And Pseudocode
-
-Repo starter template:
-
-- [suffix-automaton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-automaton.cpp)
-
-Best practice anchor for a full solved note:
-
-- [distinctsubstrings.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/suffix-automaton/distinctsubstrings.cpp)
-
-### Standard Extension
+## Implementation
 
 ```text
 extend(c):
-    create cur
-    len[cur] = len[last] + 1
-    occ[cur] = 1   // only if you plan to propagate occurrences later
-
+    cur = new state, len[cur] = len[last] + 1, occ[cur] = 1
     p = last
-    while p != -1 and next[p][c] does not exist:
-        next[p][c] = cur
-        p = link[p]
-
-    if p == -1:
-        link[cur] = root
-
+    while p != -1 and next[p][c] is empty:      # these suffixes gain a new extension
+        next[p][c] = cur; p = link[p]
+    if p == -1:                                 # c never occurred: link to the root
+        link[cur] = 0
     else:
         q = next[p][c]
-
-        if len[p] + 1 == len[q]:
+        if len[p] + 1 == len[q]:                # q is exactly "longest(p) + c"
             link[cur] = q
-
-        else:
-            create clone
-            copy transitions of q into clone
-            link[clone] = link[q]
-            len[clone] = len[p] + 1
-            occ[clone] = 0   // clone is structural, not a new end position
-
+        else:                                   # q is too long: split it
+            clone = copy of q with len = len[p] + 1 and occ = 0
             while p != -1 and next[p][c] == q:
-                next[p][c] = clone
-                p = link[p]
-
-            link[q] = clone
-            link[cur] = clone
-
+                next[p][c] = clone; p = link[p]
+            link[q] = link[cur] = clone
     last = cur
 ```
 
-### Distinct Substrings
+### The Template
 
-```text
-answer = 0
-for each non-root state v:
-    answer += len[v] - len[link[v]]
+<CodeFromFile path="templates/strings/suffix-automaton.cpp" mark="34-68,77-83,97-118,121-139" />
+
+- **Lines 34–45** create the state of the new longest prefix and walk the suffix links, adding the missing `c` transitions. Every visited state is a class of suffixes of the old string that had no `c` extension before.
+- **Lines 47–52** are the two easy endings: the walk fell off the root (`c` is new), or the state `q` found is exactly $\mathrm{longest}(p) + c$, so it is already the right suffix class for `cur`.
+- **Lines 53–64** are the clone. `st.push_back(st[q])` copies the transitions **and** the suffix link; only `len` and `occ` change. The redirect loop moves the transitions that should now reach the short class, and both `q` and `cur` link to the clone.
+- **Lines 77–83** are [Lemma 3](#the-distinct-substring-formula), one line per state. The accumulator is `long long`: the count reaches $5 \cdot 10^9$.
+- **Lines 97–118** sort the states by `len` with a counting sort and push the counts from long to short ([Lemma 6](#occurrence-counts-flow-down-the-links)). `occ[0]` ends up equal to $n$ and is meaningless: the empty string is not a pattern.
+- **Lines 121–139** scan another string. `cur` is the length currently matched; on a fall-back to `link[v]` it must shrink to `len[v]`, because the fall-back class holds no string longer than that ([mistake 5](#common-mistakes)).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/suffix-automaton/distinctsubstrings.cpp" mark="76-92" />
+
+Implementation notes:
+
+- The struct is the template's with `occ` dropped (this problem never counts occurrences) and a `reserve(2n)` so the `vector` never reallocates mid-build.
+- Reading with `cin >> s` is enough for $10^5$ characters with `sync_with_stdio(false)`.
+- The answer is printed as `long long`; see [mistake 4](#common-mistakes).
+
+A second full solution, [maxoccurrencetimeslength.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/suffix-automaton/maxoccurrencetimeslength.cpp), answers Luogu [P3804](https://www.luogu.com.cn/problem/P3804) at $n = 10^6$ with `occurrences()` and one pass over the states.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Giving the clone an occurrence of its own.**
+
+```cpp
+st[clone].occ = 1;   // WRONG: a clone is not a new end position
 ```
 
-### Occurrence Propagation
+Test: `abaabb`, pattern `b`. The answer becomes 4 instead of 3 ([counterexample](#counterexample-a-clone-that-brings-its-own-occurrence)). Edge case 5 of the `maxoccurrencetimeslength` kit (`a`$^{100}$`b`$^{100}$) catches it.
 
-```text
-counting sort states by len
-process states from longer to shorter:
-    occ[link[v]] += occ[v]
+**2. A wrong `len` for the clone.**
+
+```cpp
+st[clone].len = st[q].len - 1;   // WRONG: must be st[p].len + 1
 ```
 
-After this, if a pattern walks to state `v`, then `occ[v]` is its number of occurrences.
+The clone must hold exactly the strings of length up to $\mathrm{len}[p] + 1$; any other value breaks [Lemma 2](#a-class-is-an-interval-of-suffix-lengths) and the distinct count goes wrong. Test: edge case 6 of the `distinctsubstrings` kit (`bananaxmississippi`).
 
-The important initialization rule is:
+**3. Redirecting only the first transition.**
 
-- real appended states start with `occ = 1`
-- clones start with `occ = 0`
-
-because clones are structural splits, not new end positions.
-
-### Longest Common Substring With Another String
-
-```text
-v = root
-cur = 0
-best = 0
-
-for character c in other_string:
-    while v != root and next[v][c] does not exist:
-        v = link[v]
-        cur = len[v]
-
-    if next[v][c] exists:
-        v = next[v][c]
-        cur++
-    else:
-        v = root
-        cur = 0
-
-    best = max(best, cur)
+```cpp
+if (p != -1 && st[p].next[c] == q) st[p].next[c] = clone;   // WRONG: must be a loop
 ```
 
-## Implementation Notes
+Several states along the link chain can point at `q` by `c`; all of them belong to the short class now. Test: edge case 10 of the `distinctsubstrings` kit (300 random letters over `{a, b}` with one `z`).
 
-### 1. Know Exactly What Each Field Means
+**4. A 32-bit answer.**
 
-Do not code SAM while thinking:
+```cpp
+int total = 0;   // WRONG at n = 10^5
+```
 
-- `len` is "depth"
-- `link` is "parent"
+The distinct count reaches $n(n+1)/2 = 5 \cdot 10^9$. Test: sample 2 of the kit, `a`$^{50000}$`b`$^{50000}$, whose answer is exactly $2 m + m^2 = 2500100000$ for $m = 50000$ (the substrings are `a`$^i$, `b`$^j$ and `a`$^i$`b`$^j$).
 
-That is too vague.
+**5. Not shrinking the matched length on a fall-back.**
 
-Use the real meaning:
+```cpp
+while (v != 0 && st[v].next[c] == -1) v = st[v].link;   // WRONG: cur must become st[v].len
+```
 
-- `len[v]` = maximum represented substring length
-- `link[v]` = longest proper suffix in a different class
+After following a link, the matched string is no longer the one we had: the new class only holds strings of length up to `len[v]`. Test: `longest_common_substring` of `abaabb` and `xxabaabyy`, which must be 5.
 
-Once those are solid, clone logic becomes much easier to debug.
+**6. Propagating the counts in increasing `len` order.**
 
-### 2. A Clone Is Structural, Not A New Occurrence
+A parent would be read before its children have contributed. Test: edge case 4 of the `maxoccurrencetimeslength` kit (200 equal letters).
 
-When you create a clone:
+**7. Using the automaton of the wrong string.**
 
-- copy transitions
-- copy the suffix link
-- set a shorter `len`
+For "the longest common substring of $s$ and $t$", the automaton is built on **one** of them and the other is scanned. Building it on the concatenation `s + t` and taking the deepest state is wrong: that state may hold a substring that lies entirely inside `s`. A separator character outside the alphabet, plus a two-color DP on the link tree, is the correct generalization ([Variants](#several-strings-generalized-suffix-automaton)).
 
-But do **not** treat it as a newly seen end position.
+## Generate Tests And Compare
 
-This is the classic bug in frequency problems:
+Suffix-automaton bugs hide: a wrong clone shows up only on strings that *need* a clone, and an occurrence bug only on the cloned class. The generators therefore force clone-heavy shapes. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps what is specific to this page.
 
-- real appended state gets occurrence `1`
-- clone gets occurrence `0`
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Distinct Substrings (motivating) | a `set<string>` of every substring (exact up to about $n = 400$) | 10 |
+| Max count times length (Luogu P3804) | a `map` of every substring with a naive count | 10 |
+| template | random strings over 1–3 letters against a substring set, a naive occurrence count and the common-substring DP, plus the size bounds | in the `.test.cpp` |
 
-and only later receives counts through propagation.
+<CodeFromFile path="solutions/strings/suffix-automaton/distinctsubstrings.gen.cpp" mark="9-20" />
 
-### 3. Propagate In Descending `len`
+The marked lines are the edge list. Small inputs are at most 60 letters over an alphabet of 1 to 3, where clones are frequent. Max inputs are $10^5$ letters in six shapes: random over 26 letters, random over 2, all equal (no clone at all), periodic with a small period, the Fibonacci word (few distinct substrings, many clones) and the Thue-Morse word (square-free, the opposite shape).
 
-If you want occurrence counts, process states from longer to shorter.
+<CodeFromFile path="solutions/strings/suffix-automaton/distinctsubstrings.brute.cpp" />
 
-Why?
+Run it: `bash ../../../scripts/stress.sh distinctsubstrings 500` in `solutions/strings/suffix-automaton` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/strings/suffix-automaton.cpp templates/strings/suffix-automaton.test.cpp solutions/strings/suffix-automaton --max 3` from the repo root (0.60 s for the slowest max test, at $n = 10^6$).
 
-Because the suffix link points from a longer class to a shorter one. So the data flow is:
+**What the kit caught.** With bugs injected on purpose: a wrong clone `len` ([mistake 2](#common-mistakes)) failed edge case 6; redirecting only the first transition ([mistake 3](#common-mistakes)) failed edge case 10; a 32-bit accumulator ([mistake 4](#common-mistakes)) tripped the sanitizer on sample 2; `occ = 1` on the clone ([mistake 1](#common-mistakes)) failed edge case 5 of `maxoccurrencetimeslength`, propagation in increasing `len` ([mistake 6](#common-mistakes)) failed its edge case 4, and reading `len[link[v]]` instead of `len[v]` in the final maximum failed its edge case 1. In the template, `occ = 1` on the clone was caught by the `occurrences()` assert on `abaabb`, the wrong clone `len` by the random distinct-count check, and the fall-back without shrinking `cur` ([mistake 5](#common-mistakes)) by the random longest-common-substring check.
 
-- children / longer states first
-- suffix-link parent / shorter state later
+**When a suffix-automaton test fails,** print the whole state table (`id`, `len`, `link`, `len[link]`, the longest string) and check three things in order: is every `len[link[v]] < len[v]`? Does reading each substring land in a state whose interval contains its length? Does the sum of the intervals equal a brute-force count? The first failing check names the bug: the first points at the clone's `len`, the second at the redirect loop, the third at the counting pass.
 
-Reversing that order silently breaks frequency answers.
+**Edge-case checklist for substring structures:**
 
-### 4. A Reached State Represents A Whole Class, Not One End Position
+- $n = 1$; the whole string equal to one repeated letter (no clone is ever created);
+- a two-letter alphabet (the most clones per character) and the full 26 letters (almost none);
+- periodic strings (`abab...`) and the Fibonacci word: many overlapping occurrences;
+- the Thue-Morse word: no square, so the opposite extreme;
+- patterns that are not substrings, patterns longer than the text, the text itself as a pattern;
+- the same pattern asked many times; patterns over a disjoint alphabet;
+- an answer above $2^{31}$ ($n = 10^5$).
 
-If a pattern walks successfully to state `v`, the answer you read from `v` is about the whole `endpos` class of that pattern.
+The generators cover all of them; the over-$2^{31}$ case lives only in the committed sample 2, because no brute force can reach it.
 
-This is why one state can answer:
+## Going Deeper
 
-- how many times the pattern occurs
-- whether it appears at all
-- and, after extra preprocessing, some aggregate over its occurrences
+The core built the automaton of one string and answered three questions with it. This layer adds the variants (several strings, the suffix-link tree as a suffix tree, the compacted CDAWG, a DP over all substrings), the engineering choices, and where the structure comes from.
+A longer treatment in Chinese: OI Wiki, [后缀自动机 (SAM)](https://oi-wiki.org/string/sam/) (Chinese).
 
-Do not think "the path ended at one occurrence." Think "the path ended at the class summarizing all occurrences of this substring."
+## Variants
 
-### 5. Arrays Versus Maps
+### Occurrence Counting And The Link Tree
 
-For lowercase Latin letters:
+Everything that aggregates over the occurrences of a substring is a DP on the suffix-link tree, in decreasing `len` order:
 
-- fixed `26`-transition arrays are simple and fast
+- **number of occurrences** $\mathrm{cnt}[v]$ ([Lemma 6](#occurrence-counts-flow-down-the-links));
+- **first occurrence**: `firstpos[cur] = len[cur]` for a prefix state, `firstpos[clone] = firstpos[q]`, then no propagation at all;
+- **all occurrences**: collect the `firstpos` of the subtree of $v$ in the link tree;
+- **longest repeated substring**: the largest `len[v]` with $\mathrm{cnt}[v] \ge 2$ (Luogu P3804 asks for $\max \mathrm{cnt}[v] \cdot \mathrm{len}[v]$ over those states);
+- **number of distinct substrings of each length**: add $+1$ on the range $(\mathrm{len}[\mathrm{link}[v]], \mathrm{len}[v]]$ of a difference array, then take prefix sums (CSES Substring Distribution).
 
-For larger alphabets:
+**Pitfall:** `firstpos` is **not** propagated like `cnt`; it is set once at creation. Mixing the two rules gives the right counts and wrong positions.
 
-- maps or hash tables are often cleaner
+### Longest Common Substring Of Two Strings
 
-The contest tradeoff is:
+Build the automaton of $s$, scan $t$ keeping the current state $v$ and the current matched length `cur`. On a character with no transition, follow suffix links and set `cur = len[v]` each time, until a transition exists or the root is reached. The answer is the largest `cur` ever seen; the position in $t$ is the scan index, and the position in $s$ comes from `firstpos[v]`.
 
-- arrays: faster, larger memory, alphabet-specific
-- maps: more general, slightly heavier constants
+*Example:* $s = $ `abaabb`, $t = $ `xxabaabyy`. The first two `x` reset to the root; then `abaab` is matched (`cur = 5`), the `y` falls back to the root, and the answer is 5.
 
-### 6. State Count Is Linear, But Mental Overhead Is Real
+The scan is $O(|t|)$ amortized: `cur` grows by at most one per character and each fall-back strictly decreases it. Library Checker *Longest Common Substring* and SPOJ *LCS* are this exactly.
 
-Suffix automaton is powerful, but contest mistakes are usually conceptual, not syntactic:
+**Pitfall:** `cur` must shrink on every fall-back ([mistake 5](#common-mistakes)), and it must shrink to `len[v]` **after** moving, not before.
 
-- wrong clone length
-- wrong redirect loop
-- wrong occurrence propagation
-- wrong interpretation of which queries are answered by a reached state
+### Several Strings: Generalized Suffix Automaton
 
-If the task is only about exact pattern matching or borders, the simpler structure is usually the better one.
+For a family $s_1, \dots, s_k$ there are two standard ways:
 
-### 7. Suffix Automaton Versus Suffix Array
+1. **Concatenate with separators** that do not occur in any string (`s_1 # s_2 # ...`), build one automaton, and ignore every state whose shortest string crosses a separator. Simple, but the alphabet grows and the automaton is bigger.
+2. **Insert each string from the root:** reset `last = 0` before each string, and in `extend` first check whether `next[last][c]` already exists; if it does and $\mathrm{len}[\mathrm{last}] + 1 = \mathrm{len}[q]$, just move `last = q` without creating anything, otherwise clone `q` and set `last` to the clone. This is the generalized suffix automaton (Luogu P6139).
 
-This is the most useful judgment call in the static-string setting:
+With either one, the **longest common substring of $k$ strings** is computed by scanning each $s_i$ through the automaton of $s_1$, keeping per state the best match length for this $s_i$, taking a minimum over $i$ after pushing each maximum up the link tree, and finally the maximum over states (SPOJ LCS2).
 
-- suffix array is better when lexicographic order and adjacent LCP are the main story
-- suffix automaton is better when you want one compact machine for all substrings and state-based aggregation
+**Pitfall:** the naive "reset `last = 0` and call the ordinary `extend`" creates duplicate states and breaks the size bound on inputs with common prefixes; the existence check above is what makes it correct.
 
-If the task sounds like:
+### The Suffix-Link Tree Is The Suffix Tree Of The Reverse
 
-- "sort suffixes"
-- "rank suffixes"
-- "RMQ on LCP"
+The classes of the automaton of $s$, linked by their suffix links, are exactly the nodes of the [suffix tree](../suffix-tree/) of the reversed string $s^R$, and $\mathrm{len}[v]$ is the string depth of that node. The reason is Lemma 1: `endpos` sets are nested exactly as the sets of **starting positions** of the reversed substrings are, and the suffix tree groups substrings by their set of starting positions.
 
-prefer suffix array.
+Consequences worth knowing: a suffix array of $s^R$ can be read off by a DFS of the link tree in alphabetical order of the character just before each class; any suffix-tree algorithm (lowest common ancestor for longest common extensions, small-to-large merging of `endpos` sets, segment-tree merging for "the $k$-th occurrence") runs on the link tree unchanged; and the two structures have the same size up to constants.
 
-If it sounds like:
+**Pitfall:** the transitions of the automaton and the edges of the link tree are two different graphs on the same states. A DP "over all substrings" runs on the transitions (a DAG); a DP "over all occurrences" runs on the links (a tree). Mixing them up is the single most common conceptual bug on this page.
 
-- "count all distinct substrings"
-- "aggregate occurrences by substring state"
-- "scan another string against one growing base text"
+### Counting And Ordering All Substrings
 
-prefer suffix automaton.
+The transitions form a DAG. Let $d[v]$ be the number of paths from $v$ to anywhere (including the empty path). Then $d[v] = 1 + \sum_c d[\mathrm{next}[v][c]]$ computed in decreasing `len` order, and $d[0] - 1$ is the number of distinct substrings again. Weighting each path by $\mathrm{cnt}$ instead counts substrings with repetition. Walking greedily by alphabet with those counts answers "the $k$-th smallest distinct substring" (CSES Substring Order I) and, with the `cnt`-weighted version, "the $k$-th smallest substring counted with repetition" (Substring Order II).
 
-## Practice Archetypes
+**Pitfall:** $d[v]$ overflows 64 bits for the weighted version on $n = 10^5$ if $k$ is not clamped; cap every partial sum at $k$ while summing.
 
-The most common suffix-automaton-flavored tasks are:
+### Variant Chooser
 
-- **count distinct substrings**
-- **count occurrences of a queried pattern after one preprocessing build**
-- **longest common substring**
-- **DP over all substring states**
-- **online extension of one base string**
+| Situation | Use |
+| --- | --- |
+| count distinct substrings of one string | the core, [Lemma 3](#the-distinct-substring-formula) |
+| occurrences / first position of many patterns in one text | [`occurrences()` and `firstpos`](#occurrence-counting-and-the-link-tree) |
+| longest common substring of two strings | [the scan](#longest-common-substring-of-two-strings) |
+| longest common substring of $k$ strings, or substrings of a set | [generalized automaton](#several-strings-generalized-suffix-automaton) |
+| $k$-th smallest substring, counting over all substrings | [the DAG DP](#counting-and-ordering-all-substrings) |
+| anything phrased over the suffix **tree** of the reverse | [the link tree](#the-suffix-link-tree-is-the-suffix-tree-of-the-reverse) |
+| lexicographic order of the suffixes themselves | [Suffix Array And LCP](../suffix-array-lcp/) |
 
-The strongest contest smell is:
+## Special Cases And Optimizations
 
-- one string is special
-- all substrings of that string matter
-- the result depends on state-style aggregation rather than suffix order
+- **Alphabet.** `array<int, 26>` costs 104 bytes per state and is the fastest; `map<char,int>` or a small hash map is the choice for alphabets above a few hundred, at the price of a $\log \sigma$ factor and worse cache behavior. For $\sigma = 2$ a plain pair of ints is enough.
+- **Reserve.** `st.reserve(2 * n)` avoids reallocating a vector of 100 000 states; without it the build does about 18 reallocations and copies around 20 MB several times.
+- **Memory.** `len` and `link` fit in `int` for $n \le 10^9$; `occ` needs 64 bits only when counts are multiplied by lengths. On a 64 MB limit (Timus 1517) drop `occ` and store transitions as `int16_t` targets only if $2n$ fits, or switch to a map.
+- **Online use.** The build is genuinely online: after $k$ appends the automaton is the correct automaton of the prefix of length $k$, so "answer a query after each character" costs nothing extra. Deleting from the right, or appending on the left, is **not** supported — that needs a rebuild or a different structure.
+- **Terminal states** are the suffix-link path from `last`; mark them after the build to accept exactly the suffixes rather than all substrings.
+- **Counting sort, not `sort`.** Ordering the states by `len` is a counting sort over $[0, n]$: $O(n)$ rather than $O(n \log n)$, and it matters at $n = 10^6$ (Luogu P3804).
+- **A sentinel character.** Appending a character that occurs nowhere else makes every state's class contain a suffix only if it is terminal, which simplifies some proofs; it costs one extra state and is usually unnecessary.
 
-## References And Repo Anchors
+## Connections And History
 
-Research sweep refreshed on `2026-04-24`.
+- **Suffix trees and suffix arrays.** The suffix-link tree is the [suffix tree](../suffix-tree/) of the reverse; the suffix array of the reverse falls out of a DFS of it. Compared with [Suffix Array And LCP](../suffix-array-lcp/), the automaton is online and better at state aggregation, while the array is better at lexicographic order and is smaller in memory.
+- **Aho-Corasick.** Both are automata with fall-back links, built in linear time, and both answer "which patterns end here?" — but [Aho-Corasick](../aho-corasick/) builds its automaton from a **dictionary of patterns** and scans one text, while this one builds from **one text** and scans patterns. When a problem gives many patterns and one text, Aho-Corasick is usually shorter; when it gives one text and asks about all its substrings, this page wins.
+- **Eertree.** [Eertree](../eertree/) is the same idea restricted to palindromes: one node per distinct palindromic substring, also online and linear, also with suffix links.
+- **Regular languages.** The set of substrings of a fixed string is a finite (hence regular) language, and this automaton is its **minimal** deterministic acceptor with the terminal set "all states" ([Regular Expressions / Finite Automata](../regex-finite-automata/)). That minimality is exactly the $\mathrm{endpos}$ quotient: Myhill-Nerode classes of the substring language.
+- **Compression.** The CDAWG (compact directed acyclic word graph) merges the automaton with the suffix tree by compressing both chains and equivalent states; it is the structure behind some grammar-based compressors, and it is related to the [Burrows-Wheeler transform](../bwt-fm-index/) through the suffix array of the reverse.
+- **History.** A. Blumer, J. Blumer, D. Haussler, A. Ehrenfeucht, M. T. Chen and J. Seiferas, "The smallest automaton recognizing the subwords of a text" (*Theoretical Computer Science* 40, 1985) introduced the DAWG with the $2n - 1$ and $3n - 4$ bounds. M. Crochemore, "Transducers and repetitions" (*TCS* 45, 1986) gave the factor automaton and the compact version. The online construction taught here is the one in that line of work, popularized in competitive programming by CP-Algorithms.
 
-Primary:
+## Check Yourself
 
-- [Blumer, Blumer, Haussler, Ehrenfeucht, Chen, Seiferas: The Smallest Automaton Recognizing the Subwords of a Text](https://www.sciencedirect.com/science/article/pii/0304397585901574)
+1. A state $v$ has $\mathrm{len}[v] = 7$ and $\mathrm{len}[\mathrm{link}[v]] = 4$. How many distinct substrings does it hold, and what are their lengths?
 
-Course:
+<Hint title="Answer">
+Three, of lengths 5, 6 and 7: the suffixes of its longest string in the interval $(4, 7]$ ([Lemma 2](#a-class-is-an-interval-of-suffix-lengths)). They all occur at exactly the same positions.
+</Hint>
 
-- [CMU 15-451 Notes: Suffix Trees and Suffix Automata](https://www.cs.cmu.edu/~15451-f20/LectureNotes/suffix-trees.pdf)
+2. Find the bug and a tiny input that shows it.
 
-Reference:
+```cpp
+int clone = (int)st.size();
+st.push_back(st[q]);
+st[clone].len = st[p].len + 1;
+st[q].link = clone;
+st[cur].link = clone;
+last = cur;
+```
 
-- [CP-Algorithms: Suffix Automaton](https://cp-algorithms.com/string/suffix-automaton.html)
-- [USACO Guide: Suffix Automaton](https://usaco.guide/adv/string-suffix?lang=cpp)
-- [OI Wiki: Suffix Automaton](https://en.oi-wiki.org/string/sam/)
+<Hint title="Answer">
+The redirect loop is missing: every state that reached `q` by `c` along the suffix-link chain from `p` must now reach the clone. Input `abaabb`: without the redirect, the root still points at state 2 by `b`, so reading `b` lands in a class whose interval is $(1, 2]$ and does not contain length 1. The distinct count comes out as 15 instead of 16.
+</Hint>
 
-Essay / blog:
+3. Is the length-interval invariant still true if the clone takes `len = len[q] - 1` instead of `len[p] + 1`?
 
-- [CMU 15-295 course page noting suffix automata in the strings toolkit](https://contest.cs.cmu.edu/295/f22/)
+<Hint title="Answer">
+No, except by accident when $\mathrm{len}[q] = \mathrm{len}[p] + 2$. The clone must hold exactly the suffixes that still have the old, larger `endpos`, and the longest of those has length $\mathrm{len}[p] + 1$ — that is the string we just reached from `p` by `c`. Any other value leaves a length belonging to no state (undercount) or to two (overcount).
+</Hint>
 
-Practice:
+4. The occurrence counts are propagated in decreasing `len` order. Would a DFS of the suffix-link tree work instead?
 
-- [CSES Problem Set](https://cses.fi/problemset/)
+<Hint title="Answer">
+Yes: the link tree is a tree, so a post-order DFS adds each child's count to its parent in a valid order. The counting sort is preferred only because a recursive DFS on $2 \cdot 10^5$ states risks a stack overflow and an explicit stack is more code; the sort is three lines and $O(n)$.
+</Hint>
 
-Repo anchors:
+5. **Which statement fits this technique?** For each, say "suffix automaton" or name the better tool.
 
-- practice ladder: [Suffix Automaton ladder](../../../practice/ladders/strings/suffix-automaton/)
-- practice note: [Distinct Substrings](../../../practice/ladders/strings/suffix-automaton/distinctsubstrings/)
-- starter template: [suffix-automaton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-automaton.cpp)
-- starter example: [distinctsubstrings.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/suffix-automaton/distinctsubstrings.cpp)
-- notebook refresher: [String cheatsheet](../../../notebook/string-cheatsheet/)
+   - (a) Count the distinct substrings of a string of length $10^5$.
+   - (b) Count the occurrences of one pattern of length $10^5$ in a text of length $10^6$.
+   - (c) For 200 000 patterns with total length $5 \cdot 10^5$, print how many times each occurs in a text of length $10^5$.
+   - (d) Print the suffixes of $s$ in lexicographic order.
+   - (e) Count the distinct **palindromic** substrings after each appended character.
+   - (f) Find the longest common substring of two strings of length $2 \cdot 10^5$.
+
+<Hint title="Answer">
+(a) Suffix automaton (CSES 2105; a suffix array works too). (b) a trap: one pattern is [KMP](../kmp/) or [Z-Function](../z-function/), linear and 20 lines. (c) Suffix automaton (CSES 2103) — or [Aho-Corasick](../aho-corasick/) over the patterns, equally good here. (d) a trap: [Suffix Array And LCP](../suffix-array-lcp/); the automaton gives the order of the reverse, which is not what is asked. (e) a trap: [Eertree](../eertree/). (f) Suffix automaton ([the scan](#longest-common-substring-of-two-strings)).
+</Hint>
 
-## Related Topics
+6. (Going Deeper) The automaton of $s$ has a state with $\mathrm{cnt}[v] = 1$ and $\mathrm{len}[v] = n$. What is $v$, and what does it say about $s$?
 
-- [Suffix Array And LCP](../suffix-array-lcp/)
-- [KMP](../kmp/)
-- [Z-Function](../z-function/)
-- [Aho-Corasick](../aho-corasick/)
-- [String Hashing](../hashing/)
+<Hint title="Answer">
+It is the class of the whole string $s$, the state `last` at the end of the build; `cnt = 1` says nothing special, since $s$ occurs once in itself. The interesting version is the **largest** `len[v]` with $\mathrm{cnt}[v] \ge 2$: the longest substring that occurs at least twice (CSES Repeating Substring).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; for CSES, Library Checker, Timus and Luogu the tier is by feel, because those judges publish no rating. No VNOJ problem fits: the VNOI Wiki has no article on suffix automata, so `data/vnoj-index.json` lists none.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: '2105 - Distinct Substrings', url: 'https://cses.fi/problemset/task/2105', note: 'the motivating problem, solved in full above (Counting Distinct Substrings)' },
+		{ judge: 'CSES', name: '2102 - Finding Patterns', url: 'https://cses.fi/problemset/task/2102', note: 'k patterns, total length 5e5: does each occur at all? One walk from the root per pattern (The Template)' },
+		{ judge: 'Library Checker', name: 'Number of Substrings', url: 'https://judge.yosupo.jp/problem/number_of_substrings', note: 'the same count at n up to 5e5 in 5 s: the scale-up that makes the counting sort and the reserve matter (Special Cases And Optimizations)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: '2103 - Counting Patterns', url: 'https://cses.fi/problemset/task/2103', note: 'occurrence counts for k patterns: the clone trap in its purest form (Occurrence Counting And The Link Tree)' },
+		{ judge: 'CSES', name: '2106 - Repeating Substring', url: 'https://cses.fi/problemset/task/2106', note: 'the longest substring that occurs at least twice: max len[v] over states with cnt[v] at least 2, then firstpos to print it' },
+		{ judge: 'Library Checker', name: 'Longest Common Substring', url: 'https://judge.yosupo.jp/problem/longest_common_substring', note: 'two strings up to 5e5, output the two index ranges: the scan plus firstpos (Longest Common Substring Of Two Strings)' },
+		{ judge: 'Timus', name: '1517 - Freedom of Choice', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1517', note: 'longest common substring of two strings of 1e5 capital letters in 64 MB: the same scan, with the memory budget as the real difficulty' },
+		{ judge: 'Luogu', name: 'P3804 - 【模板】后缀自动机（SAM）', url: 'https://www.luogu.com.cn/problem/P3804', note: 'the template problem at n up to 1e6: max cnt[v] * len[v] over states with cnt at least 2; solved in the repo (Occurrence Counting And The Link Tree)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'CSES', name: '2110 - Substring Distribution', url: 'https://cses.fi/problemset/task/2110', note: 'how many distinct substrings of each length: +1 on the interval of every state, then prefix sums (Lemma 3)' },
+		{ judge: 'Codeforces', name: '802G3 - Fake News (hard)', url: 'https://codeforces.com/problemset/problem/802/G3', rating: 2300, note: 'the self-similarity of s, the sum of cnt(p)^2 over every non-empty substring p, for 10 strings of 1e5 letters: sum cnt[v]^2 * (len[v] - len[link[v]]) over the states (Occurrence Counting And The Link Tree)' },
+		{ judge: 'Codeforces', name: '235C - Cyclical Quest', url: 'https://codeforces.com/problemset/problem/235/C', rating: 2700, note: 'for each query x, how many substrings of s are rotations of x: scan x + x through the automaton with a sliding matched length, deduplicating states per query (Longest Common Substring Of Two Strings)' },
+	]}
+/>
+
+For *Counting Patterns*:
+
+<Hint n={1}>
+Build the automaton once, call `occurrences()` once, then walk each pattern from the root. A pattern that falls off the automaton has answer 0; do not forget that case, and print the $5 \cdot 10^5$ answers from one buffer.
+</Hint>
+
+For *Repeating Substring*:
+
+<Hint n={1}>
+`cnt[v]` from [Lemma 6](#occurrence-counts-flow-down-the-links), then the largest `len[v]` among states with $\mathrm{cnt}[v] \ge 2$. To print the substring itself, keep `firstpos[v]` and output `s.substr(firstpos[v] - len[v], len[v])`.
+</Hint>
+
+For *Cyclical Quest*:
+
+<Hint n={1}>
+The rotations of $x$ are the substrings of $x + x$ of length $|x|$. Scan $x + x$ through the automaton of $s$ keeping the matched length `cur`, and whenever `cur` reaches $|x|$ you have found one rotation.
+</Hint>
+
+<Hint n={2}>
+Two traps. First, after reaching length $|x|$ you must shrink `cur` back to $|x| - 1$ before the next character, following links while `len[link[v]] >= |x|`. Second, equal rotations must be counted once: mark each state you have already credited for this query and clear the marks afterwards.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Suffix Automaton: contest checklist">
+
+**Key takeaways:**
+
+- One state = one `endpos` class = the suffixes of its longest string with lengths in $(\mathrm{len}[\mathrm{link}[v]], \mathrm{len}[v]]$; every substring is in exactly one state.
+- `extend` creates one state, walks the suffix links adding missing edges, and clones the one state whose class has just split.
+- Fewer than $2n$ states; distinct substrings $= \sum (\mathrm{len}[v] - \mathrm{len}[\mathrm{link}[v]])$; occurrences flow down the links in decreasing `len`.
+
+**Recognition cues:** "distinct substrings", "how many times does each pattern occur", "longest common substring", "k-th smallest substring", one fixed text with many substring questions, a text that only grows on the right.
+
+**Core to know by heart:**
+
+```cpp
+void extend(char ch) {
+    int c = ch - 'a', cur = st.size();
+    st.push_back(State()); st[cur].len = st[last].len + 1; st[cur].occ = 1;
+    int p = last;
+    while (p != -1 && st[p].next[c] == -1) { st[p].next[c] = cur; p = st[p].link; }
+    if (p == -1) st[cur].link = 0;
+    else {
+        int q = st[p].next[c];
+        if (st[p].len + 1 == st[q].len) st[cur].link = q;
+        else {
+            int cl = st.size(); st.push_back(st[q]);
+            st[cl].len = st[p].len + 1; st[cl].occ = 0;
+            while (p != -1 && st[p].next[c] == q) { st[p].next[c] = cl; p = st[p].link; }
+            st[q].link = st[cur].link = cl;
+        }
+    }
+    last = cur;
+}
+```
+
+**Before submitting:**
+
+- `occ = 0` on the clone ([mistake 1](#common-mistakes)); `len[clone] = len[p] + 1` ([mistake 2](#common-mistakes));
+- the redirect is a **loop** ([mistake 3](#common-mistakes)); the answer is `long long` ([mistake 4](#common-mistakes));
+- in a scan, `cur = len[v]` after every fall-back ([mistake 5](#common-mistakes)); propagate in **decreasing** `len` ([mistake 6](#common-mistakes));
+- `reserve(2n)`, and check the memory limit before choosing `array<int,26>`.
+
+**Limits ↔ complexity:** $n \le 10^6$ fits with arrays and a counting sort (about 230 MB at $\sigma = 26$: drop `occ` or use a map if the limit is 256 MB); $n \le 10^5$ is comfortable everywhere; the alphabet, not $n$, is what usually breaks the memory budget.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) "How many distinct substrings does a string of $10^5$ letters have?" — $5 \cdot 10^9$, so they cannot be listed.
+2. (10 min) `endpos` on the board for `abaabb`: the sets of `a`, `b`, `ab`, `ba`, `aba`. Lemma 1 (nested or disjoint) by picture.
+3. (10 min) The overview figure of `abaa`; Lemma 2 (the interval) and the distinct-substring table.
+4. (10 min) The visualizer on `abaabb`: students predict where the clone appears, before stepping.
+5. (10 min) Students code `extend` from the board and check `abaa` gives 8.
+
+**Homework:** CSES 2105 and 2102; Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The size bounds (Lemmas 4 and 5) and the potential argument for the running time.
+7. (10 min) Occurrence counting: Lemma 6 and the counterexample table (why the clone starts at 0).
+8. (10 min) The longest-common-substring scan on `abaabb` / `xxabaabyy`, by hand.
+9. (15 min) Run the kit; inject mistakes 1, 3 and 5 and watch which edge case fails. Close with "the link tree is the suffix tree of the reverse" and one picture.
+
+**Homework:** CSES 2103 and 2106; strong students try Luogu P3804 or Codeforces 235C.
+
+**Board example:** $s = $ `abaabb`, the last append: the walk from `last = 5` through `2` to the root, then the clone of `2`.
+
+**Questions to ask:** "Why can two substrings share a state at all?" "What exactly breaks when `b` appears a third time?" "Why does a clone have no end position of its own?" "Which graph does an occurrence DP run on, the transitions or the links?"
+
+**Typical mistakes:** Common Mistakes 1 (passes every string without a clone), 3 (passes short strings), 4 (passes every small test), and 5 in any scan.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Suffix Automaton](https://cp-algorithms.com/string/suffix-automaton.html) (the construction, the endpos lemmas, the size bounds and the standard applications; the template follows it).
+- A. Blumer, J. Blumer, D. Haussler, A. Ehrenfeucht, M. T. Chen, J. Seiferas, "The smallest automaton recognizing the subwords of a text", *Theoretical Computer Science* 40 (1985) 31–55 ([publisher](https://www.sciencedirect.com/science/article/pii/0304397585901574)) — the original DAWG, with the $2n - 1$ and $3n - 4$ bounds.
+- M. Crochemore, "Transducers and repetitions", *Theoretical Computer Science* 45 (1986) 63–86 — the factor automaton and the compact version.
+- [CMU 15-451 lecture notes: Suffix Trees and Suffix Automata](https://www.cs.cmu.edu/~15451-f20/LectureNotes/suffix-trees.pdf) (course treatment of both structures side by side).
+- [USACO Guide: String Suffix Structures](https://usaco.guide/adv/string-suffix?lang=cpp) (when to pick which of automaton / array / tree).
+- OI Wiki: [后缀自动机 (SAM)](https://oi-wiki.org/string/sam/) (Chinese) — the generalized automaton and the link-tree applications in detail.
+
+**Repo anchors:**
+
+- Template: [suffix-automaton.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-automaton.cpp) and its stress test `suffix-automaton.test.cpp`
+- [Suffix Automaton ladder](../../../practice/ladders/strings/suffix-automaton/): [Distinct Substrings](../../../practice/ladders/strings/suffix-automaton/distinctsubstrings/), [Max Count Times Length](../../../practice/ladders/strings/suffix-automaton/maxoccurrencetimeslength/)
+- [Suffix Automaton hot sheet](../../../notebook/suffix-automaton-hot-sheet/), [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Suffix Tree](../suffix-tree/) (the same information as a tree, built by Ukkonen's algorithm), [Eertree](../eertree/) (the palindromic analogue), and [Suffix Array And LCP](../suffix-array-lcp/) for the lexicographic side of the same data.

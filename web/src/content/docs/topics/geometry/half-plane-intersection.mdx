@@ -1,295 +1,878 @@
 ---
 title: "Half-Plane Intersection"
-description: "Half-plane intersection: compute the convex feasible region cut out by many directed lines, with sorting by angle and a deque."
+description: "The region where many linear constraints hold at once: sort the half-planes by the angle of their boundary, sweep them with a deque, and read the convex polygon off the survivors. Proofs of the two invariants, the bounding box that separates 'empty' from 'unbounded', the feasibility test that catches the empty case, precision and exact integer predicates, and the variants: polygon kernel, convex polygon intersection, 2D linear programming, binary search on the answer, largest inscribed circle, and the duality with convex hulls."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/geometry/convex-hull
   - topics/geometry/segment-intersection
+  - topics/geometry/polygon-area-point-location
 related:
   - topics/geometry/vector-orientation
-  - topics/geometry/polygon-area-point-location
   - topics/geometry/sweep-line
+  - topics/geometry/minkowski-sum
+  - topics/geometry/minimum-enclosing-circle
+  - topics/advanced/simplex
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/geometry/half-plane-intersection.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4d. Kept from the old page: the left-side convention, the three-step route (angle sort, keep the most restrictive of each direction, deque), the polygon-kernel modeling of Big Brother with the orientation rule, the O(n log n) cost, the variant chooser against convex hull / sweep line / point location, and every reference. Correctness fixes to the template: (1) it had no bounding box, so an unbounded intersection was reported as empty; a square box is now always added and an empty result really means empty; (2) the side test compared a raw cross product with an absolute 1e-12, which is below the rounding noise at coordinates 1e7; it now compares a signed DISTANCE (cross divided by the direction length) with 1e-9, and 'parallel' compares the sine of the angle (cross divided by both lengths) with 1e-12; (3) on an empty instance the deque can survive with three or more half-planes and return a polygon that no point satisfies (found by the new template stress test, 40000 random sets); a final feasibility test of the centroid in O(n) fixes it. The old page claimed 'parallel neighbors mean the intersection is empty' without the box, which was only true because the kernel of a polygon is bounded. Figure plan: overview yes (the worked example's floor and kernel), step figures 6 (viz/half-plane-intersection/figures.ts), counterexample figure yes (a floor with an empty kernel), visualizer yes (HalfPlaneViz, geometry engine, runs the template's own lines, 14 steps on the worked example). Every number is asserted in viz/half-plane-intersection/figures.test.ts (10 tests, including 2000 random polygons against an all-pairs brute force). Kit: solutions/geometry/half-plane-intersection/bigbrother (brute = Sutherland-Hodgman clipping of a big square, a completely different route; checker = Kattis' tolerance plus 'the kernel area never exceeds the polygon area'; 12 edge cases; 4 max shapes; the three official samples). Injected bugs, solution: assume clockwise input (edge 10, the sample given counter-clockwise), no dedup of equal directions (edge 1), and the template's four (see the report). --max 3: 0.53 s worst, 82 MB. Statements checked 2026-12-03: Kattis Big Brother (statement and the three sample files from open.kattis.com), Luogu P4196 and P3222 (saved HTML). VNOJ: none (data/vnoj-index.json has no problem from a VNOI Wiki half-plane article). Open questions: the exact integer variant is described with its overflow bound but not shipped as a template; tiers of the two Luogu problems are by feel (both are labeled 省选/NOI−)."
 ---
 
-This lane starts when geometry stops being:
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import HalfPlaneViz from '~/components/viz/half-plane-intersection/HalfPlaneViz.svelte';
+import { hpiDemo, counterDemo, workedSteps } from '~/components/viz/half-plane-intersection/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-reason about one point, one segment, or one polygon boundary
-```
+export const W = workedSteps();
 
-and becomes:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-```text
-recover the whole feasible region cut out by many directed lines
-```
-
-The repo keeps the first exact route deliberately narrow.
-
-It starts with:
-
-- one static set of directed lines
-- one convention:
-  - each half-plane keeps the **left** side of its directed boundary line
-- one target:
-  - return the bounded convex polygon of the intersection, or detect that it is empty
-- one contest-clean algorithm:
-  - **angle sort + deque maintenance**
-
-This page does **not** start with:
-
-- generic linear programming duality
-- arbitrary unbounded half-plane outputs
-- polygon clipping against many windows as the first implementation
-- three-dimensional half-space intersection
-
-The first reusable move is:
-
-```text
-sort half-planes by boundary angle,
-deduplicate equal directions,
-then maintain the surviving intersection with a deque
-```
-
-That same family later connects to:
-
-- polygon kernels
-- convex clipping viewpoints
-- precision-heavy continuous geometry
-
-but the first snippet to trust is still:
-
-```text
-directed half-planes -> bounded polygon output
-```
+A **half-plane** is everything on one side of a line. The set of points that satisfy $n$ such constraints at once is a convex
+region, and it has at most $n$ edges. Sorting the half-planes by the angle of their boundary turns the global question "which
+constraints survive?" into local work at the two ends of a deque, exactly as the angle order does for a convex hull.
 
 ## At A Glance
 
-- **Use when:** the statement is really asking for the common feasible region cut out by many directed lines
-- **Core worldview:** the answer is a convex polygon described by supporting lines, not by an input point cloud
-- **Main tools:** orientation / sidedness, angle sorting, parallel tie-breaking, deque cleanup, polygon area
-- **Typical complexity:** `O(n log n)` for sorting plus linear deque processing
-- **Main trap:** mixing up the kept side, or pretending a bounded-polygon snippet automatically handles every unbounded variant
+- **Use when:** the answer is the region where *all* linear constraints hold: "where can the camera stand so it sees the whole
+  room" (the polygon kernel), "the area common to these convex polygons", "is there a point with $a_i x + b_i y \le c_i$ for every $i$",
+  "the largest circle inside a convex region", or a binary search whose feasibility test is "do these half-planes have a common point?".
+- **Do not use when:**
+  - the boundary comes from input **points**, not from lines: that is the [Convex Hull](../convex-hull/);
+  - you only need to **optimize** a linear function over the constraints, not the region itself: [Simplex](../../advanced/simplex/) in general, or Seidel's randomized $O(n)$ for two variables ([Variants](#feasibility-and-2d-linear-programming));
+  - you already have one convex polygon and want to cut it by a handful of lines: clip it directly in $O(nk)$ ([Variants](#incremental-clipping-sutherland-hodgman));
+  - the geometry changes along a sweep parameter instead of being one static region: [Sweep Line](../sweep-line/);
+  - the question is "is this point inside this polygon?": [Polygon Area And Point Location](../polygon-area-point-location/).
+- **Key idea:** order the half-planes by the angle of their boundary direction. In that order a half-plane can only invalidate the
+  corners at the **two ends** of the current boundary chain, so a deque that pops from both ends keeps the exact region, in $O(n)$ after the sort.
+- **Complexity:** $O(n \log n)$ time (the sort dominates; the sweep and the final feasibility test are $O(n)$) and $O(n)$ memory,
+  about 96 bytes per half-plane, 82 MB measured at $n = 5 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [half-plane-intersection.cpp](#the-template): `HalfPlane(a, b)` keeps the **left** side of the directed line $a \to b$;
+  `halfplane_intersection(hps, box)` returns the clipped region as a 0-based `vector<Point>` in counter-clockwise order, empty when
+  there is no feasible point; `polygon_area(poly)`. `long double` throughout, coordinates and `box` up to about $10^9$.
+- **Main trap:** feeding a right-side constraint without flipping it, leaving out the bounding box (an unbounded region then looks
+  empty), and trusting the deque on an **empty** instance ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. turn "every constraint must hold" into directed half-planes with the right side kept;
+  2. run the angle sort and the deque by hand and say which half-plane each pop removes;
+  3. prove the two invariants that make the local pops correct, and explain why the bounding box is what separates *empty* from *unbounded*;
+  4. implement it with a side test whose epsilon is a distance, and state the coordinate range it is safe for;
+  5. (Going Deeper) recognize the polygon kernel, convex polygon intersection, 2D linear programming, the largest inscribed circle, and the duality with convex hulls.
 
-Strong contest signals:
+## Before You Start
 
-- "find the region where all constraints hold"
-- "camera can be placed anywhere that sees the whole polygon"
-- "intersect all inward edge half-planes"
-- the output is an area, polygon, or emptiness check of a feasible region
-- the correct boundary is made from **lines**, not from selecting extreme input points
+- **Orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(b - a, r - a) > 0$ means $r$ is to the
+  left of the directed line $a \to b$, $= 0$ on it, $< 0$ to the right.
+- **Line intersection** ([Segment And Line Intersection](../segment-intersection/)): two lines $p + t\,d$ and $q + s\,e$ meet at
+  $t = \operatorname{cross}(q - p, e) / \operatorname{cross}(d, e)$, undefined exactly when $\operatorname{cross}(d, e) = 0$.
+- **Angle order** ([Convex Hull](../convex-hull/)): sorting directions by `atan2` puts them in counter-clockwise order starting from
+  the ray pointing left along the negative $x$ axis; the boundary of a convex polygon visits its edge directions in that order.
+- **Polygon area** ([Polygon Area And Point Location](../polygon-area-point-location/)): the shoelace sum, positive for a
+  counter-clockwise polygon.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the input is a set of points and you want the outer envelope -> [Convex Hull](../convex-hull/)
-- the real bottleneck is event ordering over many intersections -> [Sweep Line](../sweep-line/)
-- the task is only polygon area or inside / boundary / outside classification -> [Polygon Area And Point Location](../polygon-area-point-location/)
-- the input is already one convex polygon and clipping is easier than re-deriving a full half-plane engine
-- **Practice ladder:** [Half-Plane Intersection Ladder](../../../practice/ladders/geometry/half-plane-intersection/)
+1. The half-plane keeps the left side of the directed line from $(0, 0)$ to $(1, 0)$. Which inequality in $x$ and $y$ is that?
+2. A polygon is listed clockwise. Is its interior to the left or to the right of each directed edge?
+3. Why can "all points that satisfy every constraint" never be a non-convex set?
 
-## Prerequisites
+<Hint title="Answers">
+1. $\operatorname{cross}((1, 0), (x, y)) = y \ge 0$: the upper half-plane.
+2. To the **right**. Reverse each edge (use $b \to a$) to put the interior on the left ([Polygon Area And Point Location](../polygon-area-point-location/) for the sign of the shoelace sum).
+3. Each half-plane is convex, and an intersection of convex sets is convex: if $p$ and $q$ both satisfy a constraint, so does every point of the segment $pq$, because the constraint is linear.
+</Hint>
 
-- [Vector And Orientation](../vector-orientation/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
+**Key terms**
 
-Helpful nearby anchors:
+- **half-plane:** the set $\{r : \operatorname{cross}(d, r - p) \ge 0\}$, everything on and to the left of the directed line through $p$ with direction $d$.
+- **feasible region:** the intersection of all the half-planes; always convex, possibly empty, possibly unbounded.
+- **kernel** of a simple polygon: the points from which the whole polygon is visible, that is the intersection of the inward half-planes of its edges.
+- **most restrictive** half-plane of a direction: among parallel half-planes pointing the same way, the one whose region is contained in all the others.
+- **bounding box:** four extra half-planes that make the region bounded, so that an empty answer means "no feasible point" and not "unbounded".
+- **corner:** the intersection point of two consecutive boundary lines of the current region.
+- **degenerate region:** a feasible set that is a single point or a segment; it has area 0 and no interior.
 
-- [Convex Hull](../convex-hull/)
-- [Sweep Line](../sweep-line/)
-- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
+## Motivating Problem: Big Brother
 
-## Problem Model And Notation
+> The floor of an office is a simple polygon with $n$ vertices, listed **clockwise**. Print the area of the region where one CCTV
+> camera can stand so that it sees the whole floor (a camera sees a point when the segment to it stays inside the polygon).
+> If no such position exists, print 0.
+> Limits: $3 \le n \le 5 \cdot 10^5$, integer coordinates with $0 \le x, y \le 10^7$. Time limit 3 s, memory 1024 MB.
+> The answer is accepted with a relative error of at most $10^{-6}$ or an absolute error of at most $0.1$.
 
-Each half-plane is represented by one directed boundary line:
+This is Kattis [Big Brother](https://open.kattis.com/problems/bigbrother) (NCPC 2020). The set of such positions is the polygon's
+**kernel**. A point sees the whole polygon exactly when it lies on the inner side of **every** edge line, so the kernel is the
+intersection of $n$ half-planes.
 
-$$
-p + t \cdot d
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`0 0`<br />`0 1`<br />`1 1`<br />`1 2`<br />`2 2`<br />`2 1`<br />`3 1`<br />`3 0` | `1.0` |
+| `8`<br />`0 0`<br />`0 2`<br />`1 2`<br />`1 1`<br />`2 1`<br />`2 2`<br />`3 2`<br />`3 0` | `0.0` |
 
-and the legal side is:
+By hand on the first sample: the floor is a $3 \times 1$ corridor with a $1 \times 1$ bump on top of its middle. The four edge
+directions give only four different constraints: $y \ge 0$ (the bottom), $y \le 1$ (the three pieces of ceiling, of which
+$y \le 1$ is the most restrictive), $x \ge 1$ and $x \le 2$ (the two walls of the bump). That is the unit square $[1, 2] \times [0, 1]$,
+area $1$. In the second sample the bump points **down** on both sides, and the two inner walls force $x \ge 2$ and $x \le 1$ at the same time: no camera position exists.
 
-$$
-\operatorname{cross}(d,\ x - p) \ge 0
-$$
+## From Brute Force To The Idea
 
-That means:
+### Notation
 
-- points on the line are legal
-- points to the **left** of the directed line are legal
-- points to the right are forbidden
+A half-plane is written as a point $p$ and a direction $d \ne 0$; it keeps every $r$ with $\operatorname{cross}(d, r - p) \ge 0$,
+that is everything on or to the **left** of the directed line. Its **angle** is $\operatorname{atan2}(d_y, d_x) \in (-\pi, \pi]$.
+The **signed distance** of a point $r$ from the boundary is $\operatorname{cross}(d, r - p) / |d|$: positive inside, negative outside.
 
-The full feasible set is:
+### Brute Force
 
-$$
-H_1 \cap H_2 \cap \dots \cap H_n
-$$
+Every corner of the feasible region is the meeting point of two boundary lines. So: intersect every pair of lines, keep the points
+that satisfy all $n$ constraints, and take the convex hull of the survivors. It is correct, needs no ordering at all, and is the kit's
+brute force in the template test, but it costs $\binom{n}{2}$ intersections and $n$ tests each: $\Theta(n^3)$, about
+$6 \cdot 10^{16}$ operations at $n = 5 \cdot 10^5$ and still $10^6$ at $n = 100$.
 
-and, when bounded and nonempty, this intersection is a convex polygon.
+### The Observation: In Angle Order, Only The Ends Can Die
 
-That convexity fact is what makes the deque route possible.
+Walk around the boundary of the (convex) feasible region counter-clockwise. The edges you meet are pieces of boundary lines, and
+their directions increase in angle: that is what convexity means. So if we **process the half-planes in increasing angle**, we are
+building the boundary in the order it will appear.
 
-## From Brute Force To The Right Idea
+Keep the surviving boundary in a deque: $\mathrm{dq}[0], \dots, \mathrm{dq}[k-1]$ in angle order, with the corner
+$\mathrm{pts}[i] = \mathrm{dq}[i] \cap \mathrm{dq}[i+1]$ between consecutive ones. When a new half-plane $h$ arrives, every corner it
+rejects is at one of the two ends of that chain ([the proof](#only-the-ends-can-become-infeasible)), so popping from the back while the
+last corner is outside $h$, then from the front while the first corner is outside $h$, is enough.
 
-### Brute Force Thinking
+Two things have to be dealt with before the sweep:
 
-The naive instinct is:
+- **Equal directions.** Among half-planes with the same direction only the most restrictive one can matter; the others are implied.
+  Sorting puts the most restrictive first inside each group, so one pass keeps the first of each.
+- **Unboundedness.** "The intersection has no corners" and "the intersection is empty" are different answers, and a deque of
+  boundary lines cannot tell them apart. Adding a large square as four extra half-planes makes the region bounded always, so an
+  empty result really means *empty*.
 
-- intersect every pair of boundary lines
-- keep only pairwise intersection points that satisfy all constraints
-- somehow recover the polygon from those survivors
+<GeometryFrame demo={hpiDemo} step="last" lang="en" />
 
-This is too slow and too fragile:
+What to notice: the floor (the outline) has a notch at the top; the shaded pentagon is the kernel, the only place a camera sees
+everything. It is bounded by five of the six edge lines, and the box never touches it.
 
-- `O(n^2)` line intersections already hurts
-- reordering the valid vertices is annoying
-- parallel-line handling becomes messy immediately
+### How Far It Scales
 
-### The Structural Observation
+At the limits of the motivating problem ($n = 5 \cdot 10^5$ edges, coordinates up to $C = 10^7$):
 
-The final feasible polygon is supported by lines in cyclic angle order.
+| Route | Work | Fits in 3 seconds? |
+| --- | --- | --- |
+| all pairs of lines, hull of the feasible corners | about $1.25 \cdot 10^{11}$ intersections and $6 \cdot 10^{16}$ side tests | no |
+| sort by angle, then the deque (the template) | about $9.5 \cdot 10^6$ comparisons plus $O(n)$ | yes: 0.18–0.53 s measured on the kit's four max shapes |
 
-So instead of guessing vertices directly, the correct route is:
+**Memory.** One `HalfPlane` is two points plus two scalars: with 16-byte `long double`s that is $4 \cdot 16 + 2 \cdot 16 = 96$ bytes,
+so $48$ MB for one array at $n = 5 \cdot 10^5$. The sweep holds the sorted input, the deduplicated list and the deque at once;
+measured peak resident memory is **82 MB**, well inside the 1024 MB limit. The algorithm has no recursion.
 
-1. sort the half-planes by the angle of their boundary direction
-2. keep only the most restrictive half-plane among equal directions
-3. maintain the current feasible boundary in a deque
+**Precision.** The side test is a distance, not a raw cross product. With $|{\rm coordinates}| \le C$ the direction components are at
+most $C$ and a point of the box is at most $4C$ away, so $\operatorname{cross}(d, r - p)$ is at most $2 \cdot |d| \cdot 4C$ in size.
+`long double` keeps 64 mantissa bits, a relative $2^{-64} \approx 5.4 \cdot 10^{-20}$, so after dividing by $|d|$ the **distance** is
+accurate to about $8C \cdot 5.4 \cdot 10^{-20} \approx 4 \cdot 10^{-12}$ at $C = 10^7$, whatever the length of the direction. The
+template's `EPS_DIST` $= 10^{-9}$ sits about 250 times above that noise and far below any gap a judge builds. The real risk is
+elsewhere: a corner where two boundary lines are **almost** parallel is far away and badly conditioned
+([Special Cases And Optimizations](#special-cases-and-optimizations)).
 
-This is the exact same kind of simplification that makes convex hull easy:
+## Worked Example, Step By Step
 
-- global geometry becomes local cleanup once the order is correct
+The floor $(-6, -4), (6, -4), (6, 2), (3, 1), (0, 0), (-6, 2)$ (area 60), listed counter-clockwise: a rectangle with a V-shaped
+notch cut into its top. Six edges give six inward half-planes, and the box is the square $[-8, 8]^2$. The whole run is 14 steps of the
+[visualizer](#guided-exercise).
 
-### Why Local Cleanup Works
+### Step 1: The Constraints And The Box
 
-Suppose the deque currently stores the active boundary lines of the intersection.
+<GeometryFrame demo={hpiDemo} step={W.start} lang="en" />
 
-When a new half-plane arrives:
+What to notice: the two slanted edges of the notch, $e_2$ from $(6, 2)$ to $(3, 1)$ and $e_3$ from $(3, 1)$ to $(0, 0)$, lie on the
+same line, so they will give the same constraint; the four box sides are parallel to the four rectangle walls.
 
-- if the last intersection point is outside the new half-plane, the back line cannot remain
-- if the first intersection point is outside the new half-plane, the front line cannot remain
+### Step 2: Equal Directions Collapse
 
-So each new constraint only needs local popping from the ends.
+<GeometryFrame demo={hpiDemo} step={W.dedup} lang="en" />
 
-That is the central invariant:
+What to notice: ten half-planes enter the sort and four are dropped at once: $e_3$ repeats the direction of $e_2$, and each of the
+three box sides that is parallel to a wall of the floor is weaker than that wall. Six distinct directions remain.
+
+### Step 3: The First Push
+
+<GeometryFrame demo={hpiDemo} step={W.firstPush} lang="en" />
+
+What to notice: the first half-plane in angle order is the notch constraint at $-162°$. With one half-plane there is no corner yet,
+so nothing can be popped: the deque simply grows while the directions keep turning counter-clockwise.
+
+### Step 4: Six Half-Planes, Five Corners
+
+<GeometryFrame demo={hpiDemo} step={W.lastPush} lang="en" />
+
+What to notice: after the last push the deque holds all six directions, and the top box side ($180°$) has produced a corner far up and
+to the left, outside the picture. No pop has happened yet, because each new constraint cut only beyond the corners already there.
+
+### Step 5: Closing The Cycle Removes The Box
+
+<GeometryFrame demo={hpiDemo} step={W.closeback} lang="en" />
+
+What to notice: the sweep is cyclic, so after the last half-plane the **first** one is checked against the last corner. That corner is
+outside the notch constraint, so the top box side leaves the deque. This closing loop is what makes the box disappear whenever the
+real constraints already bound the region.
+
+### Step 6: The Kernel
+
+<GeometryFrame demo={hpiDemo} step={W.done} lang="en" />
+
+What to notice: five half-planes survive and the last corner closes the polygon: the pentagon $(-6, -4), (6, -4), (6, -2), (0, 0), (-6, -2)$
+of area 36, inside a floor of area 60. A camera anywhere in it sees every corner of the room.
+
+## Guided Exercise
+
+The player runs the template's own `halfplane_intersection` on the inward half-planes of the polygon you type (the box is the square
+that just contains it). Predict before stepping.
+
+<HalfPlaneViz client:visible lang="en" />
+
+1. In the worked example, which half-plane is popped, and at which step: during the sweep or while closing the cycle?
+2. Enter the convex polygon `-5 -3, 5 -3, 5 3, -5 3`. How many half-planes survive, and what is the kernel?
+3. Enter `-6 -4, 6 -4, 6 4, 2 4, 2 0, -2 0, -2 4, -6 4` (two towers with a valley). What does the deque end with?
+4. Enter a triangle, `-6 -4, 6 -4, 0 5`, then push one vertex inwards: `-6 -4, 6 -4, 0 5, -1 0`. Why does the second kernel have a smaller area?
+5. Enter `-6 -4, 6 -4, 6 4, -6 4` and then the same four points in the reverse order. Does the answer change?
+
+<Hint title="Check 1">
+Only one, the top side of the box, and it goes during the **closing** loop: the sweep itself never pops here, because every new
+constraint in angle order cuts beyond the existing corners. The closing loop is not an afterthought; without it the box would stay in
+the answer and the area would be wrong.
+</Hint>
+
+<Hint title="Check 2">
+Four survive and the kernel is the rectangle itself, area 60. Every convex polygon is its own kernel: a convex region is visible from
+each of its points, and each inward edge half-plane already contains the polygon.
+</Hint>
+
+<Hint title="Check 3">
+The deque ends with fewer than three half-planes and the answer is empty. The pillar between the two alcoves has two vertical walls:
+the right one keeps the floor on its right, so the camera needs $x \ge 2$; the left one keeps the floor on its left, so it needs
+$x \le -2$. Those two are opposite and disjoint ([the counterexample](#counterexample-a-floor-with-no-camera-position)).
+</Hint>
+
+<Hint title="Check 4">
+A triangle is convex, so its kernel is the whole triangle, area 54. Pushing one vertex inward makes the polygon non-convex (its own
+area drops to 43.5) and the two edges meeting at the reflex vertex $(-1, 0)$ now cut the region: the kernel becomes the quadrilateral
+$(-1, 0), (-1.8, -4), (6, -4), (1.83, 2.26)$ of area $29.17$. Every reflex vertex adds two constraints that a convex polygon does not have.
+</Hint>
+
+<Hint title="Check 5">
+No. The template detects the orientation from the sign of the shoelace sum and reverses every edge when the polygon is clockwise, so
+the interior is always on the left. A solution that skips that test gets the complement of the region and prints 0
+([mistake 1](#common-mistakes)).
+</Hint>
+
+## Why It Works
+
+Write $H_1, \dots, H_m$ for the half-planes in increasing angle order (after the box has been added and equal directions collapsed),
+and $R_i = H_1 \cap \dots \cap H_i$ for the region after $i$ of them.
+
+### The Deque Holds The Boundary In Angle Order
+
+**Invariant.** After processing $H_1, \dots, H_i$, the deque holds exactly the half-planes among them whose boundary line touches
+$R_i$ in more than one point, in increasing angle order, and $\mathrm{pts}[j]$ is the corner $\mathrm{dq}[j] \cap \mathrm{dq}[j+1]$.
+
+*Why the order is the boundary order.* $R_i$ is convex and bounded (the box is one of the $H_j$ once the sweep passes its angle; before
+that the claim is about the unbounded prefix, which the final closing loop repairs). Walking its boundary counter-clockwise, the outward
+normal turns monotonically, and the edge of $H_j$ has direction equal to $H_j$'s direction: so the edges appear in increasing angle,
+which is the order the sweep inserts them in.
+
+### Only The Ends Can Become Infeasible
+
+**Lemma.** Let $h$ be the next half-plane, with an angle at least that of every half-plane in the deque. The set of corners of $R_i$
+that violate $h$ is a **contiguous** run that contains either the first corner or the last corner of the chain.
+
+*Proof.* The corners of $R_i$ in deque order are consecutive vertices of the convex polygon $R_i$, listed counter-clockwise, starting
+at the vertex that follows the oldest surviving direction. "Violates $h$" means "lies strictly on one side of a line", and a line cuts a
+convex polygon in a contiguous arc of its vertices. The chain stored in the deque is that cyclic vertex list cut open at one place; the
+arc rejected by $h$ therefore appears either as one run inside the chain or as two runs, one at each end — and it cannot be strictly
+inside, because the vertex where the chain is cut open lies on the boundary piece whose direction is closest to $h$'s, which is the part
+$h$ cuts **away** last. Hence popping from the back while the last corner violates $h$, then from the front, removes exactly the
+rejected corners. $\square$
+
+The half-planes whose both corners are gone are exactly the ones whose edge has disappeared from the region, so the invariant is
+restored, and each half-plane is pushed once and popped at most once: the sweep is $O(m)$ in total.
+
+### Closing The Cycle
+
+The angle order is linear, but the boundary is cyclic: the half-planes inserted first were never tested against the ones inserted last.
+After the sweep, two more loops do exactly that — pop from the back while the last corner is outside the **first** half-plane, and pop
+from the front while the first corner is outside the **last** one. Both loops stop when the deque reaches size 2, because with two
+half-planes there is nothing cyclic left to check. Fewer than three survivors means the region has no corner at all, which with the box
+present means it is empty.
+
+### The Bounding Box, And Why Empty Still Needs A Test
+
+Without the box, "the deque ran out" conflates *empty* with *unbounded*: the half-planes $y \ge 0$ and $y \le 1$ leave an infinite
+strip, and a deque of two lines cannot describe it. With the box the region is always bounded, so it is a genuine convex polygon or
+nothing.
+
+That is still not quite enough. The proof above assumes $R_i$ is a nonempty convex polygon; once some prefix becomes **empty**, the
+deque holds lines that no longer bound anything, and the sweep can finish with three or more of them and hand back a polygon that no
+point of the plane satisfies. The template therefore ends with one $O(n)$ check: compute the centroid of the returned polygon and test
+it against every half-plane. If the intersection is empty, no point passes, so the check always fires; if the intersection is a genuine
+region, the centroid is inside it and the check always passes. The cost is one extra linear pass. This is the fix the
+[stress test](#generate-tests-and-compare) forced: on 40000 random half-plane sets the version without it returned infeasible polygons.
+
+### Counterexample: A Floor With No Camera Position
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: a non-convex polygon usually has an empty kernel. Here the two shaded half-planes are exactly opposite, so the sweep
+detects the emptiness as soon as it meets the second one; in general the two conflicting constraints need not be parallel at all, which
+is why the final feasibility test exists. Printing the area of "whatever the deque returned" is wrong here: the answer is 0, and the
+program must be able to say so.
+
+## Implementation
 
 ```text
-after angle ordering, invalidity can only appear at the deque ends
+halfplane_intersection(hps, box):
+    add the four sides of [-box, box]^2 to hps
+    sort hps by angle; inside equal directions, the most restrictive first
+    keep the first half-plane of each direction
+    for h in the kept list:
+        while the last corner is outside h: pop the back
+        while the first corner is outside h: pop the front
+        if h is opposite to the last half-plane: return empty
+        push the corner of (last, h), then push h
+    while size > 2 and the last corner is outside the first half-plane: pop the back
+    while size > 2 and the first corner is outside the last half-plane: pop the front
+    if size < 3: return empty
+    push the corner of (last, first)
+    if the centroid violates any half-plane: return empty
+    return the corners
 ```
 
-## Core Technique
+### The Template
 
-The first exact route in this repo is:
+<CodeFromFile path="templates/geometry/half-plane-intersection.cpp" mark="25-39,45-58,60-73,93-96,98-104,106-134,135-146" />
 
-1. represent every constraint as a directed half-plane that keeps the left side
-2. sort by boundary angle
-3. for equal directions, keep only the most restrictive one
-4. process the sorted half-planes with a deque
-5. drop lines whose consecutive intersection points are outside the new half-plane
-6. after the sweep, close the polygon from the surviving deque
+- **Lines 25–39 (the two epsilons and `Point`).** `EPS_DIST` is a **distance** and `EPS_SIN` is the sine of an angle. Neither grows with
+  the coordinates, which an epsilon on a raw cross product would.
+- **Lines 45–58 (`HalfPlane`).** The constructor stores the point, the direction, its angle and its length. `dist` divides the cross
+  product by that length, so `outside` compares a distance with `EPS_DIST`.
+- **Lines 60–73 (`parallel`, `same_direction`, `halfplane_cmp`).** `parallel` compares $|\operatorname{cross}(d_a, d_b)|$ with
+  $|d_a||d_b|$, which is the sine of the angle between them. In `halfplane_cmp`, `a.dist(b.p) < 0` says that $b$'s boundary point is on
+  the forbidden side of $a$, that is $b$ is **more** restrictive, so $b$ sorts first.
+- **Lines 93–96 (the box).** Four sides of the square $[-\mathrm{box}, \mathrm{box}]^2$, each keeping the inside. Choose `box` so the
+  square cannot cut the real region.
+- **Lines 98–104 (sort and deduplicate).** One pass keeps the first half-plane of each direction, which is the most restrictive one.
+- **Lines 106–134 (the sweep and the closing loops).** After the deduplication no two half-planes share a direction, so `parallel` inside
+  the loop means **opposite** directions with nothing between them: the strip they leave is empty.
+- **Lines 135–146 (the feasibility test).** The $O(n)$ safety net of [Why It Works](#the-bounding-box-and-why-empty-still-needs-a-test).
 
-The reusable data flow is:
+### Full Solution Of The Motivating Problem
 
-- `HalfPlane`
-- `outside(point)`
-- `line_intersection(a, b)`
-- `halfplane_intersection(...) -> vector<Point>`
+<CodeFromFile path="solutions/geometry/half-plane-intersection/bigbrother.cpp" mark="126-157" />
 
-## Exact Starter Route In This Repo
+Implementation notes:
 
-- Topic: this page
-- Hot sheet: [Half-Plane Intersection hot sheet](../../../notebook/half-plane-intersection-hot-sheet/)
-- Starter template: [`half-plane-intersection.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/half-plane-intersection.cpp)
-- Flagship anchor: [Big Brother](../../../practice/ladders/geometry/half-plane-intersection/bigbrother/)
+- The sign of the shoelace sum decides the orientation; the statement promises clockwise input, but detecting it costs $O(n)$ and
+  removes a whole class of bugs.
+- Zero-length edges (a repeated vertex) would make `len` zero and divide by it; the loop skips them.
+- The floor lies in $[0, 10^7]^2$, so the kernel does too, and `box = 2e7` can never cut it.
+- `scanf` reads $10^6$ integers comfortably inside the 3 s limit; the whole run is 0.18–0.53 s.
 
-The starter is intentionally honest:
+## Common Mistakes
 
-- it is a **bounded polygon output** route
-- it uses floating / continuous geometry with `long double`
-- it assumes you already fixed the directed-side convention correctly
+Each mistake comes with an input that exposes it. Mistakes that belong to one variant are written next to it in [Going Deeper](#going-deeper).
 
-If the true task is an unbounded intersection, you usually need:
+**1. Using the edges as given, without checking the orientation.**
 
-- a bounding box trick
-- a different output contract
-- or a clipping-style reduction
+```cpp
+for (int i = 0; i < n; ++i) hps.emplace_back(poly[i], poly[(i + 1) % n]);   // WRONG for clockwise input
+```
 
-## Flagship Modeling: Polygon Kernel
+For a clockwise polygon this keeps the **outside** of every edge, and the intersection is empty: the program prints 0 for every
+floor. Test: kit edge case 10 (the first sample listed counter-clockwise) catches the mirror image of this bug, a solution that
+hard-codes "the input is clockwise".
 
-The cleanest first rep in this repo is:
+**2. No bounding box.**
 
-- [Big Brother](../../../practice/ladders/geometry/half-plane-intersection/bigbrother/)
+```cpp
+vector<Point> poly = halfplane_intersection(hps);   // WRONG: an unbounded region has no corners
+```
 
-Why it fits so well:
+With $y \ge 0$ and $y \le 1$ only, the correct answer is an infinite strip; a deque-only version reports "empty". That is harmless for
+a polygon kernel (it is bounded), and exactly wrong for a feasibility question: `return {}` then means "no solution" when a solution
+exists. Test: the template's `strip` case, whose area is $2 \cdot \mathrm{box}$.
 
-- the camera region is exactly the polygon kernel
-- the kernel is the intersection of all inward edge half-planes
-- the final answer is the area of that intersection polygon
+**3. Trusting the deque on an empty instance.**
 
-The one modeling detail you must get right is edge direction:
+A region that became empty in the middle of the sweep can still leave three or more half-planes in the deque, and the polygon built
+from them satisfies nothing. Test: the template's 40000 random sets found such a case in the first few thousand; the fix is the
+centroid test ([Why It Works](#the-bounding-box-and-why-empty-still-needs-a-test)).
 
-- if the polygon boundary is counterclockwise, the interior is already on the left of each edge
-- if the polygon boundary is clockwise, reverse each edge before creating the half-plane
+**4. An absolute epsilon on a raw cross product.**
 
-That one orientation choice is the whole bridge from polygon input to generic HPI.
+```cpp
+bool outside(const Point &r) const { return cross(pq, r - p) < -1e-12; }   // WRONG at large coordinates
+```
 
-## Complexity And Tradeoffs
+At $C = 10^7$ the cross product reaches $8 \cdot 10^{14}$ and its own rounding error is about $10^{-4}$: a threshold of $10^{-12}$ is
+pure noise, and the same code at $C = 10$ rejects points that are $10^{-13}$ outside. Divide by $|d|$ and compare distances, which is
+what [How Far It Scales](#how-far-it-scales) bounds.
 
-For the deque-based route:
+**5. Keeping the wrong half-plane among equal directions.**
 
-- sorting: `O(n log n)`
-- deque processing: `O(n)`
-- total: `O(n log n)`
-- memory: `O(n)`
+```cpp
+if (!uniq.empty() && same_direction(uniq.back(), h)) uniq.back() = h;   // WRONG: keeps the last, not the tightest
+```
 
-Practical tradeoffs:
+The sort already puts the tightest first; overwriting keeps the loosest and the region comes out too large. Test: kit edge case 1, or
+the template's `duplicates and looser copies` case (area must stay 1).
 
-| Route | Best when | Main tradeoff |
+**6. Printing the polygon of a degenerate region as if it had an interior.**
+
+When the feasible set is a single point or a segment, the answer is an area of 0, but the deque may return a polygon with repeated
+vertices. The area formula gives 0, which is right; code that asserts "at least 3 distinct vertices" or divides by the area is not.
+
+## Generate Tests And Compare
+
+A half-plane intersection fails on specific shapes: empty regions, unbounded regions, parallel and duplicate constraints, degenerate
+regions of area 0, and nearly parallel lines. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`,
+shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is
+specific to this page.
+
+| Problem | Brute force | Edge cases |
 | --- | --- | --- |
-| angle sort + deque HPI | static directed half-planes, bounded convex output | precision and parallel-line policy matter a lot |
-| convex hull | outer envelope of points | wrong family if the input is already constraints, not points |
-| sweep line | event ordering dominates | not the right abstraction for one static feasible region |
+| Big Brother (motivating) | clip a big square by one edge half-plane at a time (Sutherland-Hodgman): no angle sort, no deque | 12 |
+| template | every pair of boundary lines gives a candidate corner; keep the feasible ones and hull them | in the `.test.cpp` |
 
-## Main Pitfalls
+<CodeFromFile path="solutions/geometry/half-plane-intersection/bigbrother.gen.cpp" mark="3-20" />
 
-- forgetting that the starter keeps the **left** side of each directed line
-- using inconsistent strict / non-strict side tests
-- sorting equal-angle half-planes without keeping only the most restrictive one
-- feeding a bounded-polygon snippet an unbounded instance and expecting a meaningful polygon back
-- building polygon-kernel half-planes from edges without first checking boundary orientation
+The marked lines are the edge list. Small inputs are random polygons of 3 to 12 vertices in three families (star-shaped around a
+center, convex, and rectilinear combs), so empty and non-empty kernels both appear often. Max inputs have $n = 5 \cdot 10^5$ in four
+shapes: a near-circular polygon (the kernel keeps almost every half-plane, the longest deque), random radii around a center (a tiny
+kernel), a comb (an empty kernel) and a half disc whose straight base is cut into many collinear vertices (many equal directions).
 
-## Variant Chooser
+The answer is a real number, so the kit needs a checker:
 
-| If the task feels like... | Open first | Why |
-| --- | --- | --- |
-| "outer boundary of points" | [Convex Hull](../convex-hull/) | the boundary comes from input points, not line constraints |
-| "area / inside / boundary on one polygon" | [Polygon Area And Point Location](../polygon-area-point-location/) | you do not need a global feasible-region engine |
-| "camera / visibility region inside a simple polygon" | this page | polygon kernel is a direct HPI model |
-| "many event endpoints and active-set ordering" | [Sweep Line](../sweep-line/) | the geometry is dynamic over one sweep parameter, not one static convex intersection |
+<CodeFromFile path="solutions/geometry/half-plane-intersection/bigbrother.check.cpp" mark="59-83" />
 
-## Practice Roadmap
+It compares with Kattis' own tolerance, and on max tests, where there is no reference answer, it still checks that the printed area is
+finite, non-negative and at most the area of the whole polygon.
 
-1. reopen [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/) if side conventions still feel shaky
-2. trust the exact starter route on [Big Brother](../../../practice/ladders/geometry/half-plane-intersection/bigbrother/)
-3. only after that treat half-plane intersection as a compare point in harder continuous geometry
+Run it: `bash ../../../scripts/stress.sh bigbrother 500` in `solutions/geometry/half-plane-intersection` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/half-plane-intersection.cpp templates/geometry/half-plane-intersection.test.cpp solutions/geometry/half-plane-intersection --max 3`
+from the repo root (0.53 s and 82 MB for the slowest max shape).
 
-## Solved Example In This Repo
+**What the kit caught.** With bugs injected on purpose into the solution: assuming the input is clockwise ([mistake 1](#common-mistakes))
+failed edge case 10, the sample listed counter-clockwise; keeping the loosest half-plane of each direction instead of the tightest, and
+keeping all of them, both ([mistake 5](#common-mistakes)) failed edge case 1, the smallest triangle, where the box sides are parallel to
+two of its edges: the answer came out 0 instead of 0.5. In the template test: removing the bounding box ([mistake 2](#common-mistakes)) failed the
+`strip` case; removing the centroid test ([mistake 3](#common-mistakes)) returned a polygon with an infeasible vertex on a random set;
+reversing the tie-break among equal directions ([mistake 5](#common-mistakes)) made the unit square come out too large; and dropping the
+front pops gave areas that differ by a factor of three from the brute force.
 
-- [Big Brother](../../../practice/ladders/geometry/half-plane-intersection/bigbrother/): polygon kernel as the intersection of inward edge half-planes, then area of the resulting convex region
+**When a test fails,** print the half-planes in sorted order with their angles, then the deque after each push, and the corner each pop
+removed. A wrong area with a plausible polygon points at the tie-break or the dedup; a polygon whose vertices violate a constraint points
+at the empty case; a crash in `line_intersection` points at two parallel neighbors that were not caught.
 
-## Reusable Pattern
+**Edge-case checklist for half-plane intersection:**
 
-Carry forward:
+- no half-plane at all, one half-plane, two opposite half-planes (an empty strip and a non-empty strip);
+- duplicate half-planes, and parallel ones of the same direction with different offsets;
+- an empty intersection that is only discovered late in the sweep;
+- a region that is a single point or a segment (area 0 but not empty);
+- a convex polygon's own edges (every half-plane survives) and a non-convex polygon (reflex vertices cut);
+- nearly parallel boundary lines, whose corner lies far outside the box;
+- the largest coordinates, and a polygon given in the other orientation.
 
-- angle order turns a global polygon reconstruction problem into deque cleanup
-- same-direction tie-breaking is part of correctness, not formatting
-- polygon-kernel tasks are often just HPI in disguise
+The generator covers all of them except the first two, which only make sense for a raw half-plane list: those live in the template test.
 
-This lane adds:
+## Going Deeper
 
-- one trusted bounded HPI template
-- the habit of expressing visibility / feasible-region problems as inward half-plane intersections
+The core built one bounded region from a static list of constraints. This layer collects the problems that reduce to that
+(polygon kernel, convex polygon intersection, feasibility inside a binary search, the largest inscribed circle), the cheaper
+routes when the question is smaller (clipping, 2D linear programming), the exact integer version, and the duality that connects
+half-plane intersection to convex hulls and to the convex hull trick.
 
-## Go Deeper
+A longer treatment: CP-Algorithms, [Half-plane intersection](https://cp-algorithms.com/geometry/halfplane-intersection.html);
+in Chinese: OI Wiki, [半平面交](https://oi-wiki.org/geometry/half-plane/) (Chinese).
 
-- Reference: [cp-algorithms half-plane intersection](https://cp-algorithms.com/geometry/halfplane-intersection.html)
-- Practice: [Kattis Big Brother](https://open.kattis.com/problems/bigbrother)
-- Reference: [Masaryk University half-plane intersection notes](https://is.muni.cz/do/sci/UMS/el/geometricke-alg/pages/05-intersection.html?lang=en)
-- Related: [Minkowski Sum](../minkowski-sum/), the other convex-polygon construction that sorts edges by angle
+## Variants
+
+### The Kernel Of A Simple Polygon
+
+The motivating problem. A point sees the whole polygon exactly when it is on the inner side of every edge line, so the kernel is the
+intersection of the $n$ inward half-planes — and it is empty for most non-convex polygons. The only modeling step is the orientation:
+for a counter-clockwise polygon the interior is already left of each edge, for a clockwise one every edge must be reversed.
+
+*Example:* the first sample above, a corridor with a bump, has kernel $[1, 2] \times [0, 1]$.
+
+Lee and Preparata (1979) compute the kernel in $O(n)$ by walking the boundary once instead of sorting, because the edges of a polygon
+already come in a known cyclic order; the $O(n \log n)$ route is far easier to get right and fast enough.
+
+**Pitfall:** the kernel is *not* the intersection of the half-planes of the **convex hull** edges, and it is not "the polygon minus its
+reflex parts". Only the full set of edge lines gives it.
+
+### Intersection Of Convex Polygons
+
+The common area of $k$ convex polygons with $m$ vertices in total is the intersection of all their edge half-planes: each convex polygon
+*is* the intersection of its own edge half-planes, so the whole question is one call with $m$ constraints, $O(m \log m)$.
+That is Luogu P4196 (at most 10 polygons, at most 50 vertices each, integer coordinates up to 1000).
+
+*Example:* a square and a triangle that overlap in a quadrilateral: 7 half-planes, 4 survive.
+
+**Pitfall:** the polygons must be given counter-clockwise (or be reversed first), and the answer can be empty, a point or a segment —
+all of which must print area 0.
+
+### Feasibility And 2D Linear Programming
+
+If the question is only "is there a point satisfying all constraints?", the polygon is not needed: run the same sweep and report whether
+it returns anything. If the question is "maximize $c \cdot x$ subject to the constraints", building the region and scanning its vertices
+works in $O(n \log n)$, but **Seidel's randomized incremental algorithm** solves it in expected $O(n)$ by adding the constraints in random
+order and recomputing the optimum only when the new constraint is violated — the same backward analysis as
+[Minimum Enclosing Circle](../minimum-enclosing-circle/#expected-on-by-backward-analysis). For more than two variables use
+[Simplex](../../advanced/simplex/).
+
+**Pitfall:** a 2D linear program needs a bounding box too, for the same reason: otherwise the optimum can be at infinity, which is a
+different answer from "infeasible".
+
+### Binary Search Whose Test Is A Half-Plane Intersection
+
+Many problems ask for the largest $k$ such that some family of constraints is still satisfiable, and the constraints are linear in the
+unknowns. Then the answer is monotone in $k$ and each test is one emptiness check.
+
+*Example:* Luogu P3222 *[HNOI2012] 射箭*. An arrow is a parabola $y = ax^2 + bx$ with $a < 0$ and $b > 0$ through the origin; hitting the
+target $(x_i, y_{i1} \dots y_{i2})$ means $y_{i1} \le a x_i^2 + b x_i \le y_{i2}$, which is **two linear constraints in the unknowns
+$(a, b)$**. "Can one arrow hit the first $k$ targets?" is "do $2k$ half-planes have a common point?", and binary search on $k$ gives
+$O(n \log^2 n)$ with $n \le 10^5$ and coordinates up to $10^9$.
+
+**Pitfall:** the unknowns are the *parameters*, not the points of the original picture. Writing the constraint in the dual plane is the
+whole trick; the geometry of the original problem disappears.
+
+### The Largest Circle Inside A Convex Region (Chebyshev Center)
+
+The largest inscribed circle of the region $\{r : \operatorname{dist}_i(r) \ge 0\}$ has radius $\max_r \min_i \operatorname{dist}_i(r)$.
+Pushing every half-plane inwards by $t$ (replace $p$ by $p + t \cdot \hat{n}_i$ with $\hat n_i$ the inward unit normal) gives a region that
+is nonempty exactly when $t \le r^\ast$, so binary search on $t$ with an emptiness test finds the radius in $O(n \log n \log (1/\varepsilon))$.
+With the constraints written as $a_i x + b_i y \le c_i$ and $|(a_i, b_i)| = 1$, this is also a 3-variable linear program
+(maximize $t$ subject to $a_i x + b_i y + t \le c_i$), solvable exactly by [Simplex](../../advanced/simplex/).
+
+**Pitfall:** the offset is along the **unit** normal; offsetting by $t$ in the raw coefficients scales each constraint differently and
+gives a weighted answer.
+
+### Incremental Clipping (Sutherland-Hodgman)
+
+When one convex polygon of $k$ vertices is already in hand and only a few lines cut it, clip directly: walk the polygon, keep the vertices
+on the good side and insert the crossing points. Each clip is $O(k)$, so $n$ clips cost $O(nk)$ — better than $O(n \log n)$ when $n$ is tiny,
+simpler to write, and the kit's brute force.
+
+*Example:* clipping the square $[-20, 20]^2$ by the eight edge half-planes of the first sample gives the unit square in eight passes.
+
+**Pitfall:** Sutherland-Hodgman is only correct when the **clip** region is convex; clipping by a non-convex window produces spurious
+edges. Here the clip region is a half-plane, so it is always safe.
+
+### Exact Integer Half-Plane Intersection
+
+Every decision of the sweep is a sign, so it can be made exactly when the input is integral. Write a half-plane as
+$A x + B y + C \ge 0$ with $(A, B, C) = (-d_y, d_x, d_y p_x - d_x p_y)$, all integers. Then:
+
+- **angle order** without `atan2`: compare by half-plane (is $(A, B)$ in the upper or lower half of the plane?) and then by the sign of
+  $\operatorname{cross}$, exactly as in sorting points by argument;
+- **"the corner of lines 1 and 2 is outside line 3"**: the corner is $\left(\frac{B_1C_2 - B_2C_1}{D}, \frac{C_1A_2 - C_2A_1}{D}\right)$
+  with $D = A_1B_2 - A_2B_1$, so the sign to test is
+  $\operatorname{sign}(D) \cdot \operatorname{sign}\big(A_3(B_1C_2 - B_2C_1) + B_3(C_1A_2 - C_2A_1) + C_3 D\big)$.
+
+```cpp
+// exact, with |x|, |y| <= 1e7: |A|, |B| <= 2e7, |C| <= 4e14, the triple product below 4e29
+__int128 D  = (__int128)A1 * B2 - (__int128)A2 * B1;
+__int128 nx = (__int128)B1 * C2 - (__int128)B2 * C1;
+__int128 ny = (__int128)C1 * A2 - (__int128)C2 * A1;
+__int128 s  = (__int128)A3 * nx + (__int128)B3 * ny + (__int128)C3 * D;   // sign flips with sign(D)
+```
+
+With coordinates up to $10^7$ the largest term is about $2 \cdot 10^7 \cdot 8 \cdot 10^{21} = 1.6 \cdot 10^{29}$, far inside `__int128`
+(limit $1.7 \cdot 10^{38}$); the bound stays safe up to coordinates of about $10^9$. Only the **area** at the end needs floating point.
+
+**Pitfall:** `__int128` holds the predicate, not the corner: the corner itself is a fraction and must never be rounded before being
+compared. Keep the numerators and the denominator, or recompute the sign from the three lines each time.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| "where can one camera / guard stand", a simple polygon | [the kernel](#the-kernel-of-a-simple-polygon) (the core) |
+| the common area of several convex polygons | [one call with all edge half-planes](#intersection-of-convex-polygons) |
+| "is there a point with all these linear constraints?" | the same sweep, keep only "empty or not" |
+| maximize a linear function over the constraints, 2 variables | [Seidel's randomized LP](#feasibility-and-2d-linear-programming), expected $O(n)$ |
+| more than 2 variables | [Simplex](../../advanced/simplex/) |
+| "the largest $k$ such that ... is still possible", linear in the unknowns | [binary search on $k$ with an emptiness test](#binary-search-whose-test-is-a-half-plane-intersection) |
+| the largest circle inside the region | [offset and binary search](#the-largest-circle-inside-a-convex-region-chebyshev-center), or a 3-variable LP |
+| one convex polygon, a handful of cuts | [clip it directly](#incremental-clipping-sutherland-hodgman), $O(nk)$ |
+| integer input, an exact yes/no answer | [the integer predicates](#exact-integer-half-plane-intersection) |
+
+## Special Cases And Optimizations
+
+- **Empty, degenerate, unbounded.** Three different outcomes. The box turns "unbounded" into "clipped to the box"; the centroid test turns
+  "empty" into an empty vector; a region that is a point or a segment comes back as a polygon of area 0 (possibly with repeated vertices).
+  Decide which of the three the problem wants before writing the output line.
+- **Choosing the box.** It must be larger than any coordinate the real region can reach. For a kernel, the polygon's own bounding box
+  (times two) is enough; for a feasibility test with constraints of size $C$, a box of $10 C$ is a safe default, and the answer "the
+  region touches the box" is itself information (the region is unbounded).
+- **Nearly parallel lines.** Two directions whose cross product is 1 (the smallest nonzero integer) meet at a corner up to $|d_1||d_2|$ away.
+  `EPS_SIN` decides when to call them parallel instead; with integer input the exact test is "cross is zero", and the
+  [integer predicates](#exact-integer-half-plane-intersection) avoid the question entirely.
+- **Sorting cost.** `atan2l` per half-plane is one transcendental call; replacing the key by (half-plane, cross product) comparisons is
+  about twice as fast and exact. At $n = 5 \cdot 10^5$ the difference is tens of milliseconds.
+- **Memory.** `long double` costs 16 bytes per number. Using `double` halves the 82 MB at the price of three fewer decimal digits; at
+  coordinates up to $10^7$ the distance error grows from about $4 \cdot 10^{-12}$ to about $2 \cdot 10^{-9}$, which is the same order as
+  `EPS_DIST`, so the epsilon must be raised with it.
+- **Only the area is wanted.** The shoelace sum of the returned polygon; no extra pass is needed, and repeated vertices contribute 0.
+- **Many queries with the same constraints.** Build the polygon once, then answer point queries in $O(\log n)$ with binary search on the
+  convex polygon ([Polygon Area And Point Location](../polygon-area-point-location/)).
+
+## Connections And History
+
+- **Duality with convex hulls.** Under the point-line duality $(a, b) \leftrightarrow y = ax - b$, a set of half-planes
+  $y \ge a_i x - b_i$ becomes a set of points, and their intersection's lower boundary is the **upper convex hull** of those points. So
+  half-plane intersection and [Convex Hull](../convex-hull/) are the same problem seen twice, which also explains the $\Omega(n \log n)$
+  lower bound (sorting reduces to either). The one-sided case — the upper envelope of lines — is the
+  [convex hull trick](../../dp/cht-li-chao/).
+- **Linear programming.** The feasible region of a 2-variable LP *is* a half-plane intersection; [Simplex](../../advanced/simplex/) walks
+  its vertices in higher dimensions, and [Optimization And Duality](../../advanced/optimization-and-duality/) explains what the
+  constraints become when the problem is dualized. Seidel's randomized incremental LP shares its proof with
+  [Minimum Enclosing Circle](../minimum-enclosing-circle/).
+- **Voronoi diagrams.** The Voronoi cell of a site $p$ is the intersection of the half-planes "closer to $p$ than to $q$", one per other
+  site: $n$ half-plane intersections of $n - 1$ constraints give the whole diagram in $O(n^2 \log n)$, which is how the definition is
+  usually checked ([Triangulation And Voronoi](../triangulation-voronoi/) builds it faster).
+- **Minkowski sums.** The other convex construction that merges by angle: [Minkowski Sum](../minkowski-sum/) merges two sorted edge lists,
+  this page sweeps one sorted constraint list. Both rely on the same fact, that a convex polygon's edges appear in angle order.
+- **History.** The deque sweep is folklore in competitive programming and appears in the computational-geometry literature as the
+  "incremental intersection of half-planes in angular order"; the $O(n \log n)$ divide-and-conquer form is in Preparata and Shamos,
+  *Computational Geometry: An Introduction* (1985), §7.2. D. T. Lee and F. P. Preparata, "An optimal algorithm for finding the kernel of
+  a polygon", *Journal of the ACM* 26(3), 1979, gives the $O(n)$ kernel algorithm. Megiddo (1983) and Seidel (1991) gave the linear-time
+  2D linear programs.
+
+## Check Yourself
+
+1. A problem gives a convex polygon counter-clockwise and asks for the area a camera covers from anywhere inside it. What does the
+   sweep return, and how many half-planes survive?
+
+<Hint title="Answer">
+The polygon itself, with all $n$ half-planes surviving: a convex polygon is its own kernel, because each of its inward edge half-planes
+already contains it ([the kernel](#the-kernel-of-a-simple-polygon)).
+</Hint>
+
+2. **Find the bug.** A contestant writes the deduplication as
+
+```cpp
+sort(hps.begin(), hps.end(), halfplane_cmp);
+for (int i = 1; i < (int)hps.size(); ++i)
+    if (same_direction(hps[i - 1], hps[i])) hps[i - 1] = hps[i];   // "keep one of each direction"
+```
+
+What goes wrong, and on which input?
+
+<Hint title="Answer">
+Two things. The loop overwrites the earlier half-plane instead of removing the later one, so the array still has both copies and the
+kept one is the **looser** of the pair (the sort puts the tightest first). On the unit square with an extra constraint $y \ge -5$ the
+region comes out as the whole box instead of the square ([mistake 5](#common-mistakes)).
+</Hint>
+
+3. **Is the invariant still valid?** The sweep is run without the bounding box on the three half-planes $y \ge 0$, $x \ge 0$ and
+   $x + y \ge 1$. What does the deque contain at the end, and what is the right answer?
+
+<Hint title="Answer">
+The true region is unbounded: the whole first quadrant beyond the line $x + y = 1$. The deque keeps all three half-planes, and the
+closing step joins the last to the first, so it returns the **triangle** $(0, 1), (1, 0), (0, 0)$ of area $0.5$ — exactly the piece that
+is *not* feasible. The final feasibility test then sees that its centroid $(1/3, 1/3)$ violates $x + y \ge 1$ and answers "empty", which
+is wrong too. Both symptoms disappear with the box: with `box = 5` the answer is the square minus that triangle, area $24.5$, and with
+`box = 100` it is $9999.5$ ([the box](#the-bounding-box-and-why-empty-still-needs-a-test)).
+</Hint>
+
+4. Why does the sweep need pops from the **front** as well as from the back, when a convex hull scan only pops from one end?
+
+<Hint title="Answer">
+A hull scan builds an open chain from a sorted list of points and never revisits the start. Here the boundary is **cyclic**: the first
+half-planes in angle order are neighbors of the last ones, so a constraint added late can invalidate the oldest corners. Removing the
+front loop makes the region too large (the stress test reported areas off by a factor of three).
+</Hint>
+
+5. The constraints are $2x + 3y \le 12$, $-x + y \le 1$, $x \ge 0$, $y \ge 0$. Which corner maximizes $x + y$, and how would you find it
+   without building the polygon?
+
+<Hint title="Answer">
+The corners are $(0, 0)$, $(6, 0)$, $(1.8, 2.8)$ and $(0, 1)$; $x + y$ is largest at $(1.8, 2.8)$, value $4.6$. Without the polygon, run
+Seidel's randomized incremental 2D LP in expected $O(n)$, or [Simplex](../../advanced/simplex/)
+([Feasibility And 2D Linear Programming](#feasibility-and-2d-linear-programming)).
+</Hint>
+
+6. **Which statement fits this technique?**
+
+   - (a) "Given $n$ points, print the area of their convex hull."
+   - (b) "Given a simple polygon, print the area from which the whole polygon is visible."
+   - (c) "Given $n$ half-planes, is there a point in all of them?"
+   - (d) "Given $n$ segments, count the intersecting pairs."
+   - (e) "Given a convex polygon and a point, is the point inside?"
+   - (f) "Given $n$ linear functions, print $\min_i f_i(x)$ for $q$ values of $x$."
+
+<Hint title="Answer">
+(a) a trap: [Convex Hull](../convex-hull/) — the boundary comes from points. (b) this page, the [kernel](#the-kernel-of-a-simple-polygon).
+(c) this page, emptiness only (or Seidel's LP). (d) a trap: [Sweep Line](../sweep-line/). (e) a trap: binary search on the polygon
+([Polygon Area And Point Location](../polygon-area-point-location/)). (f) a trap in disguise: this is the lower envelope of lines, the
+one-sided dual of this page, handled by the [convex hull trick](../../dp/cht-li-chao/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Half-plane intersection is rare on Codeforces: the feasibility and envelope shapes there
+are usually solved by the convex hull trick or by a 2D linear program, so the ladder leans on Kattis and Luogu, and those tiers are by
+feel (both Luogu problems carry the label 省选/NOI−). No VNOJ problem fits: no VNOI Wiki article on half-planes appears in
+`data/vnoj-index.json`.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Big Brother', url: 'https://open.kattis.com/problems/bigbrother', note: 'the motivating problem, solved in full above (The Kernel Of A Simple Polygon)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4196 【模板】半平面交 / [CQOI2006] 凸多边形 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4196', note: 'the area common to n ≤ 10 convex polygons, each with at most 50 vertices given counter-clockwise, integer coordinates in [−1000, 1000], printed to 3 decimals: one call with every edge half-plane (Intersection Of Convex Polygons)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P3222 [HNOI2012] 射箭 (Chinese)', url: 'https://www.luogu.com.cn/problem/P3222', note: 'N ≤ 1e5 vertical targets with coordinates up to 1e9: the largest k such that one parabola y = ax² + bx hits the first k; each target is two linear constraints on (a, b), so binary search on k with an emptiness test (Binary Search Whose Test Is A Half-Plane Intersection)', verified: true },
+	]}
+/>
+
+For *P4196*:
+
+<Hint n={1}>
+Each convex polygon is the intersection of the half-planes of its own edges, so collecting all the edges of all the polygons into one
+list and running the sweep once is the whole solution. At most $10 \cdot 50 = 500$ constraints: even the $O(n^3)$ brute force passes,
+which makes this a good place to check your template against it.
+</Hint>
+
+<Hint n={2}>
+The answer can be empty: print `0.000`. A bounding box of $2000$ is more than enough for coordinates in $[-1000, 1000]$.
+</Hint>
+
+For *射箭*:
+
+<Hint n={1}>
+A parabola through the origin is $y = ax^2 + bx$. Hitting the target at $x_i$ between $y_{i1}$ and $y_{i2}$ means
+$y_{i1} \le a x_i^2 + b x_i \le y_{i2}$: two half-planes in the unknowns $(a, b)$.
+</Hint>
+
+<Hint n={2}>
+"Can the first $k$ targets all be hit?" is monotone in $k$, so binary search on $k$ and test whether the $2k$ half-planes have a common
+point. The constraints $a < 0$ and $b > 0$ become two more half-planes (use a tiny margin, or the bounding box). The problem is known
+for being tight on both time and precision: sort once outside the binary search, and prefer the exact integer predicates.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Half-plane intersection: contest checklist">
+
+**Key takeaways:**
+
+- A half-plane keeps the left side of a directed line; the feasible region is convex with at most $n$ edges.
+- Sort by the angle of the direction, keep the tightest of each direction, sweep with a deque popping from **both** ends, then close the cycle.
+- Add a bounding box: without it, unbounded and empty are indistinguishable.
+- Finish with one feasibility test of the centroid: on an empty instance the deque can return a polygon that satisfies nothing.
+
+**Recognition cues:** "where can it stand so that it sees everything", "the area common to these convex polygons", "is there a point with
+all these constraints", "the largest $k$ such that ... is still possible" with linear constraints.
+
+**Core to know by heart:**
+
+```cpp
+sort(h.begin(), h.end(), by_angle_then_tightest);
+for (auto& g : h) {                       // after keeping one half-plane per direction
+    while (!pts.empty() && g.outside(pts.back()))  dq.pop_back(),  pts.pop_back();
+    while (!pts.empty() && g.outside(pts.front())) dq.pop_front(), pts.pop_front();
+    if (!dq.empty() && parallel(dq.back(), g)) return {};
+    if (!dq.empty()) pts.push_back(line_intersection(dq.back(), g));
+    dq.push_back(g);
+}
+```
+
+**Before submitting:**
+
+- orientation checked, not assumed ([mistake 1](#common-mistakes)); bounding box added ([mistake 2](#common-mistakes));
+- the empty case tested, not inferred ([mistake 3](#common-mistakes));
+- the epsilon is a distance, not a raw cross product ([mistake 4](#common-mistakes));
+- the tightest half-plane kept per direction ([mistake 5](#common-mistakes)); area 0 printed for a degenerate region ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 500$ → the $O(n^3)$ brute force is a free check; $n \le 5 \cdot 10^5$ → the sweep, about 0.5 s and 82 MB
+with `long double`; a feasibility test inside a binary search → $O(n \log^2 n)$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The Big Brother samples on the board: where can the camera stand? Why is the answer a *region*?
+2. (10 min) From "sees everything" to "left of every edge line"; the orientation rule; the first sample's four constraints by hand.
+3. (10 min) The angle order and the deque on the worked example with the visualizer; students predict which half-plane is popped.
+4. (10 min) The lemma "only the ends can die", and the closing loop.
+5. (10 min) The box, and the question "is empty the same as unbounded?".
+
+**Homework:** Kattis Big Brother; Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Precision: why an epsilon on a cross product is meaningless, and the $4 \cdot 10^{-12}$ bound on the distance.
+7. (10 min) The empty case: show the stress test finding an infeasible polygon, then add the centroid test.
+8. (10 min) Intersection of convex polygons (P4196) and the kernel as the same call.
+9. (15 min) 射箭 as a dual-plane problem: constraints on $(a, b)$, binary search on $k$.
+
+**Homework:** Luogu P4196; strong students try P3222.
+
+**Board example:** the worked floor $(-6, -4), (6, -4), (6, 2), (3, 1), (0, 0), (-6, 2)$: six edges, four dropped directions, one pop, a
+pentagon of area 36 inside a floor of area 60.
+
+**Questions to ask:** "Why can a new constraint never kill a corner in the middle?" "What is the difference between an empty answer and an
+unbounded one?" "Why does a convex polygon equal its own kernel?"
+
+**Typical mistakes:** Common Mistakes 1 (silently prints 0 everywhere), 2 and 3 (both only show up on inputs a small test set misses), and
+4 (passes every small test and fails at $10^7$).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Half-plane intersection](https://cp-algorithms.com/geometry/halfplane-intersection.html) (Reference): the angle sort,
+  the deque, the bounding box and the parallel case; the template follows it, with the distance-based epsilon and the final feasibility
+  test added.
+- F. P. Preparata, M. I. Shamos, *Computational Geometry: An Introduction*, Springer 1985, §7.2 "Intersection of half-planes"
+  (the $O(n \log n)$ divide-and-conquer algorithm and the duality with convex hulls).
+- D. T. Lee, F. P. Preparata, "An optimal algorithm for finding the kernel of a polygon", *Journal of the ACM* 26(3), 1979, 415–421.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., Chapter 4
+  (2D linear programming, the randomized incremental algorithm and its expected $O(n)$ bound).
+- [Masaryk University, computational geometry notes: intersections](https://is.muni.cz/do/sci/UMS/el/geometricke-alg/pages/05-intersection.html?lang=en) (Course).
+- Kattis [Big Brother](https://open.kattis.com/problems/bigbrother) (NCPC 2020): statement, limits and the three sample files, read 2026-12-03.
+- OI Wiki: [半平面交](https://oi-wiki.org/geometry/half-plane/) (Chinese) (the S&I algorithm, the same deque sweep).
+
+**Repo anchors:**
+
+- Template: [half-plane-intersection.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/half-plane-intersection.cpp) (with `half-plane-intersection.test.cpp`)
+- Notes: [Big Brother](../../../practice/ladders/geometry/half-plane-intersection/bigbrother/), [Half-Plane Intersection ladder](../../../practice/ladders/geometry/half-plane-intersection/)
+- [Half-Plane Intersection hot sheet](../../../notebook/half-plane-intersection-hot-sheet/), [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Minkowski Sum](../minkowski-sum/) (the other angle-merge construction),
+[Triangulation And Voronoi](../triangulation-voronoi/) (Voronoi cells are half-plane intersections), and
+[Simplex](../../advanced/simplex/) for linear programs in more than two variables.

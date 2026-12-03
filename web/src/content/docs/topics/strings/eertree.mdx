@@ -1,370 +1,691 @@
 ---
 title: "Eertree / Palindromic Tree"
-description: "Eertree (palindromic tree): keep every distinct palindromic substring of a growing string with suffix links, in linear time."
+description: "The eertree keeps one node per distinct palindromic substring of a growing string, in linear time and at most n + 2 nodes: two roots, suffix links, the at-most-one-new-palindrome lemma, counting distinct palindromes per prefix, palindromes ending at each position, occurrence counting, the half link for k-palindromes, proofs, and the variants."
 level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 90
 prerequisites:
   - topics/strings/palindromes
   - topics/strings/trie
 related:
   - topics/strings/suffix-automaton
+  - topics/strings/suffix-array-lcp
   - topics/strings/hashing
+  - topics/strings/aho-corasick
+templates:
+  - templates/strings/eertree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType data-structure), wave 4d. Kept from the old page: the two-root setup and why it removes the parity special cases, node = one distinct palindrome, answer = node_count - 2, last = longest palindromic suffix as the update frontier, the suffix-link walk as the candidate order, at most one new node per append, the Manacher / hashing / suffix-automaton compare points, the starter description and every reference. Correctness fixes: the old page asserted 'at most one new distinct palindrome per append' and the n-node bound with no proof (both are now Lemma 1 and its corollary, with the reflection argument); it never proved that the suffix-link chain of last lists exactly the palindromic suffixes (Lemma 3), which is what makes the walk correct; it claimed 'total build O(n)' with no argument; it had no index convention, no motivating problem, no limits, no memory figure, no kit, no graded ladder and no occurrence counting at all, so the single most common eertree bug (reading occ before pushing it down the links) was invisible. Template extended: depth (palindromes ending here, maintained as depth[link] + 1), suffix_palindrome_count(), prefix_suffix_counts(), order_by_len() (counting sort) and occurrences() added to the existing add_char/build/distinct_palindrome_count/longest_suffix_length/prefix_distinct_counts; get_link simplified to one loop condition; demo changed to abaabab. Figure plan: overview yes (the finished tree of 'aba', the motivating sample), step figures 5 (the last append of 'abaabab': the frontier, the walk 7 -> 4 -> 2, the new node 'bab', the second walk 1 -> 0 that sets the suffix link, the finished tree) plus a sixth figure for the append of 'aababbaa' that creates nothing, and two Matrix tables (palindromes ending at each position, the occurrence counterexample), visualizer yes (new EertreeViz, runs add_char() of the template and opens on 'abaabab'), counterexample figure yes (occurrence counts with no push down the links). Every number is asserted in viz/eertree/figures.test.ts (28 tests). Kits: solutions/strings/eertree/distinctpalindromicsubstrings (Timus 1960; brute = a set of palindromic substrings; 10 edge cases) and palindromiccharacteristics (Codeforces 835D, new solution; eertree plus the half link; brute = the definition of a k-palindrome; 10 edge cases). Injected bugs, Timus 1960: dropping the len == 1 branch (edge 2, infinite loop), s[pos - len] instead of s[pos - 1 - len] (edge 1, infinite loop), starting the walk at the even root instead of last (edge 2, wrong answer). CF 835D: k[v] = k[half[v]] + 1 without the len/2 test (edge 1), the half-link bound >= instead of > (edge 2, infinite loop), no occurrence push (edge 1). Template: occurrences() pushing in increasing len (the occ assert), depth[now] = depth[cur] + 1 (the prefix_suffix_counts assert), distinct_palindrome_count() off by one (the prefix_distinct_counts assert). --max 3: 0.20 s worst. Statements checked 2026-12-03: Timus 1960 (fetched: 1 s, 64 MB, aba -> 1 2 3, author Mikhail Rubinchik), Library Checker eertree (task.md + info.toml: |S| <= 1e6, 5 s, output is the tree itself), Codeforces 835D, 932G and 17E and Luogu P5496 (teacher's saved HTML, parsed text-only). VNOJ: none (data/vnoj-index.json has no palindromic-tree problem; its only palindrome entries, PALINY and Bipalindrome, belong to the hashing and meet-in-the-middle articles). Open questions: the tiers of the Library Checker and Luogu picks are by feel; APIO 2014 Palindrome is a natural Hard pick but I have no statement for it, so it is only named in References."
 ---
 
-This topic is about the string structure that treats:
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import EertreeViz from '~/components/viz/eertree/EertreeViz.svelte';
+import { overview, stepFigure, reuseFigure, depthTable, counterexample, scale } from '~/components/viz/eertree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- **each distinct palindrome**
-- **its longest proper palindromic suffix**
-- **the current longest palindromic suffix of the processed prefix**
+export const ov = overview('en');
+export const f1 = stepFigure('append', 'en');
+export const f2 = stepFigure('walk', 'en');
+export const f3 = stepFigure('create', 'en');
+export const f4 = stepFigure('link', 'en');
+export const f5 = stepFigure('done', 'en');
+export const fr = reuseFigure('en');
+export const depths = depthTable('en');
+export const ce = counterexample('en');
+export const sc = scale();
 
-as the main objects.
+*Core route (45 minutes):* read to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 minutes):* the whole page.
 
-That worldview is different from the neighboring palindrome lane:
-
-- [Palindromes / Manacher](../palindromes/) is about odd/even radii in one static string
-- `Eertree` is about the **dictionary of distinct palindromic substrings** as one string grows left to right
-
-For contest work, this matters because some palindrome tasks are not really asking:
-
-- "what is the longest palindrome?"
-
-They are asking:
-
-- how many **distinct** palindromes exist?
-- what is the longest palindromic suffix after each append?
-- can we run DP or counting over the set of distinct palindromes?
-
-That is where `Eertree` becomes the clean exact lane.
+A string of length $n$ has up to $5 \cdot 10^9$ substrings, but **at most $n$ of them are distinct palindromes**. The eertree is the structure that makes that bound obvious and useful: one node per distinct palindrome, built one character at a time, with a suffix link from every palindrome to its longest proper palindromic suffix.
 
 ## At A Glance
 
-- **Use when:** one string is processed left to right and you need a node-level structure over distinct palindromic substrings
-- **Core worldview:** every node is one distinct palindrome, and suffix links organize palindromes by longest proper palindromic suffix
-- **Main tools:** two roots, suffix-link walk, extend-by-character transitions, `last` = longest palindromic suffix of the current prefix
-- **Typical complexity:** `O(n)` total for one lowercase string in the repo starter
-- **Main trap:** mixing up "palindromic suffix of the current prefix" with "arbitrary palindrome anywhere in the string"
+- **Use when:** one string is read left to right (or only grows on the right) and the question is about its **distinct palindromic substrings**: how many there are after each character, how often each one occurs, how many palindromes end at each position, or a DP over the palindrome dictionary.
+- **Do not use when:**
+  - the string is static and you only need radii or the single longest palindrome: [Palindromes / Manacher](../palindromes/) is one scan and 20 lines;
+  - the task is many independent "is `s[l..r]` a palindrome?" checks: [String Hashing](../hashing/) answers each in $O(1)$ after one precomputation;
+  - the object is **all** substrings, not just the palindromic ones: [Suffix Automaton](../suffix-automaton/) or [Suffix Array And LCP](../suffix-array-lcp/);
+  - the string also shrinks on the right, or grows on the left: a plain eertree does not support that ([Special Cases And Optimizations](#special-cases-and-optimizations)).
+- **Key idea:** every new palindrome must end at the new position, and there can be **at most one** of them, because a shorter palindromic suffix is also a prefix of the longest one and so occurred earlier. The candidates are the palindromic suffixes of the previous prefix, which are exactly the suffix-link chain of `last`.
+- **Complexity:** $O(n \sigma)$ memory and $O(n)$ amortized time ($\sigma = 26$), with at most $n + 2$ nodes. Memory at $n = 10^5$ is about {sc.megabytes} MB ([the numbers](#how-far-it-scales)).
+- **Template:** [eertree.cpp](#the-template): `add_char`, `build`, `distinct_palindrome_count`, `longest_suffix_length`, `suffix_palindrome_count`, `prefix_distinct_counts`, `prefix_suffix_counts`, `occurrences`. **Convention:** 0-based `std::string` over `a`-`z`; node `0` is the odd root (`len = -1`), node `1` the even root (`len = 0`); no index shifting anywhere.
+- **Main trap:** `occ` counts how often a node was the **longest** palindromic suffix, which is not its number of occurrences; the real count only appears after pushing `occ` down the suffix links ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. say what one node means and why there are never more than $n$ of them;
+  2. run `add_char` by hand and say which of the two walks does what;
+  3. prove the at-most-one-new-palindrome lemma and the suffix-link chain lemma;
+  4. count distinct palindromes per prefix, palindromes ending at each position, and occurrences;
+  5. (Going Deeper) add a half link for $k$-palindromes, a series link for the $O(n \log n)$ partition DP, and choose between this page, Manacher and the suffix automaton.
 
-Strong contest signals:
+## Before You Start
 
-- "after each appended character, report how many distinct palindromes exist"
-- "maintain longest palindromic suffix while scanning one string"
-- "build one structure with one node per distinct palindrome"
-- "Manacher gives radii, but the task really wants the palindrome dictionary itself"
+- **Palindromes and radii** ([Palindromes / Manacher](../palindromes/)): a palindrome reads the same both ways; `d1[i]` and `d2[i]` are the odd and even radii at center `i`. This page needs the definition, not the algorithm.
+- **Trie nodes with a transition table** ([Trie](../trie/)): one node, one array of 26 children, and why that is 104 bytes per node.
+- **Failure links** ([Aho-Corasick](../aho-corasick/#the-failure-tree)): a link to the longest proper suffix that is still a state, and the habit of walking it until something fits. The suffix link here is the same idea restricted to palindromes.
+- **Counting sort by a small key** ([Sorting](../../foundations/patterns/sorting/)): ordering $m$ nodes by a key in $[0, n]$ in $O(m + n)$, which is how the nodes are visited in decreasing `len`.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the string is static and the whole task is just longest palindrome or raw radius arrays -> [Palindromes / Manacher](../palindromes/)
-- the real task is many arbitrary substring-palindrome checks -> compare [String Hashing](../hashing/)
-- the core structure is "all substrings" rather than "all distinct palindromic substrings" -> compare [Suffix Automaton](../suffix-automaton/)
+1. List every distinct palindromic substring of `abaabab`.
+2. In `abaabab`, which palindromes end at position 6 (1-based)?
+3. If `w` is a palindrome and `u` is a shorter palindromic suffix of `w`, where else does `u` occur inside `w`?
 
-The repo's exact first route for this family is:
+<Hint title="Answers">
+1. `a`, `b`, `aa`, `aba`, `bab`, `baab`, `abaaba`: seven palindromes for seven characters.
+2. `bab` and `b`: two of them. That count is exactly `depth[last]` in the template, and the [table below](#query-palindromes-ending-at-each-position) lists it for every position.
+3. At the very start of `w`. Reading `w` backwards gives `w` again, so the last $|u|$ characters reversed are the first $|u|$ characters; and $u$ is a palindrome, so those first $|u|$ characters are $u$ itself. That one observation is the whole [Lemma 1](#at-most-one-new-palindrome-per-character).
+</Hint>
 
-- starter -> [eertree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/eertree.cpp)
-- flagship note -> [Palindromes and Super Abilities](../../../practice/ladders/strings/eertree/distinctpalindromicsubstrings/)
-- compare point -> [Palindromes / Manacher](../palindromes/)
-- **Practice ladder:** [Eertree / Palindromic Tree Ladder](../../../practice/ladders/strings/eertree/)
+**Key terms**
 
-## Prerequisites
+| Term | Meaning |
+| --- | --- |
+| odd root, even root | the two virtual nodes with `len = -1` and `len = 0`; they make the parity cases disappear |
+| `len[v]`, `link[v]` | the length of the palindrome of node `v`, and the node of its longest proper palindromic suffix |
+| `next[v][c]` | the node of `c + pal(v) + c`, if that palindrome occurs in the string |
+| `last` | the node of the longest palindromic suffix of the processed prefix: the update frontier |
+| `depth[v]` | how many palindromic suffixes `pal(v)` has, itself included; `depth[last]` is how many palindromes end at the current position |
+| `occ[v]` | before the push: how often `v` was `last`; after the push down the links: how often `pal(v)` occurs |
+| half link | the longest palindromic suffix of `pal(v)` of length at most `len[v] / 2`, used for $k$-palindromes ([Variants](#k-palindromes-and-the-half-link)) |
 
-- [Strings overview](../)
-- [Palindromes / Manacher](../palindromes/) only as the nearby "static scan" compare point
+## Motivating Problem: Palindromes And Super Abilities
 
-Helpful neighboring topics:
+> Dima appends the letters $s_1, \dots, s_n$ to a word one at a time. After each letter, report how many **different** non-empty palindromic substrings the current word contains.
+> Limits: $1 \le n \le 10^5$, lowercase English letters. Time limit 1 s, memory limit 64 MB.
 
-- [Suffix Automaton](../suffix-automaton/): also one node per substring-equivalence object, but for **all substrings**, not just palindromes
-- [String Hashing](../hashing/): useful compare point when the task is about substring checks rather than a persistent palindrome structure
+This is Timus [1960](https://acm.timus.ru/problem.aspx?space=1&num=1960), set by Mikhail Rubinchik, who invented the structure. **Input:** one line with the string. **Output:** $n$ numbers.
 
-## Problem Model And Notation
+| Sample input | Sample output |
+| --- | --- |
+| `aba` | `1 2 3` |
 
-Let:
+By hand: after `a` the set is $\{$`a`$\}$; after `ab` it is $\{$`a`, `b`$\}$; after `aba` it is $\{$`a`, `b`, `aba`$\}$. Each step adds exactly one — and that is not a coincidence, it is the whole algorithm ([Lemma 1](#at-most-one-new-palindrome-per-character)).
 
-$$
-s = s_0 s_1 \dots s_{n-1}
-$$
+## From Brute Force To The Idea
 
-be processed from left to right.
+### Notation
 
-An `Eertree` stores one node for each **distinct nonempty palindromic substring** of the processed prefix, plus two special roots:
-
-- odd root with length `-1`
-- even root with length `0`
-
-Each ordinary node `v` stores:
-
-- `len[v]`: palindrome length
-- `link[v]`: the node of the longest proper palindromic suffix of `v`
-- `next[v][c]`: the palindrome `c + pal(v) + c` if it exists in the processed string
-
-The critical live pointer is:
-
-- `last`: node of the longest palindromic suffix of the current processed prefix
-
-That pointer is the whole reason updates stay fast:
-
-- new palindromes are always found by walking suffix links from the current longest suffix palindrome
-
-## From Brute Force To The Right Idea
+$s$ has length $n$ and is 0-based. A palindrome **ends at** position $i$ when its last character is $s_i$. The two roots are nodes $0$ (odd, `len = -1`) and $1$ (even, `len = 0`); $\sigma = 26$.
 
 ### Brute Force
 
-Suppose characters are appended one by one and after each append we want:
+After each character, enumerate every substring ending there, test it for a palindrome, and insert it into a hash set: $O(n^2)$ substrings of average length $n/2$, so $O(n^3)$ characters compared. At $n = 10^5$ that is $5 \cdot 10^{14}$ comparisons. Even the set would need hundreds of gigabytes if the palindromes really were quadratically many.
 
-- the number of distinct palindromic substrings in the current prefix
+### The Observation: One Append, One New Palindrome
 
-The brute-force route is ugly:
+They are not. Let $w$ be the **longest** palindromic suffix of the current prefix, and let $u$ be any other palindrome that ends at the new position. Then $|u| < |w|$, so $u$ is a suffix of $w$; and because $w$ is a palindrome, the reflection of that suffix is a prefix of $w$, which is $u$ again. So $u$ already occurred earlier, inside $w$. Only $w$ itself can be new.
 
-1. enumerate all suffixes ending at the new position
-2. test which are palindromes
-3. deduplicate them against everything already seen
+That gives two facts at once:
 
-That is already too slow for `n = 10^5`.
+- a string of length $n$ has **at most $n$** distinct non-empty palindromic substrings, so the whole dictionary fits in $n + 2$ nodes;
+- one append has to create at most one node, and we only need to find $w$.
 
-### The Structural Observation
+Finding $w$ is the second idea. Every palindromic suffix of the new prefix of length $\ge 2$ is `c + v + c` for some palindromic suffix $v$ of the old prefix, so the candidates are the palindromic suffixes of the old prefix in decreasing length — and those are exactly the suffix-link chain of `last` ([Lemma 3](#the-suffix-link-chain-lists-the-palindromic-suffixes)).
 
-When a new character is appended, any new palindrome must:
+<GraphView {...ov.graph} />
+<Legend lang="en" items={ov.legend} />
 
-- end at the new position
+What to notice: the eertree of `aba` has the two roots and one node per palindrome. Node `2` (`a`) and node `3` (`b`) hang under the **odd** root, because stripping the first and last character of a one-letter palindrome leaves `len = -1`; node `4` (`aba`) hangs under `b`... no, under node `3`? It hangs under the node of its **inside**, `b`, by the edge labeled `a`: an edge means "wrap this palindrome with this character on both sides". The dashed suffix links point from each palindrome to its longest proper palindromic suffix, so `aba` links to `a`, and the single letters link to the even root.
 
-So the search space is not "all palindromes in the string."
+### How Far It Scales
 
-It is:
+**Size.** At most $n + 2$ nodes, which the all-equal string `a`$^n$ actually reaches (`a`, `aa`, …, `a`$^n$). There is no separate transition bound to worry about: every node has exactly one incoming transition, the one that created it.
 
-- palindromic suffixes of the new prefix
+**Memory.** The template's node holds `next[26]` (104 bytes), `len`, `link`, `depth`, `first_pos` (4 bytes each) and `occ` (8 bytes): {sc.bytesPerNode} bytes. {sc.nodes.toLocaleString('en-US')} nodes is about **{sc.megabytes} MB**, comfortably inside the 64 MB of the motivating problem.
 
-Even better:
+**Time.** Both `while` loops are amortized $O(1)$ per character, so the build is $O(n)$ on top of the $O(n\sigma)$ spent clearing the transition tables ([Why It Works](#both-walks-are-amortized-o1)).
 
-- there can be **at most one new distinct palindrome** after one append
+| Timus 1960, $n = 10^5$ | Work | Fits 1 second? |
+| --- | --- | --- |
+| hash set of every palindromic substring | $5 \cdot 10^{14}$ characters | no, nine orders of magnitude short |
+| Manacher per prefix, then deduplicate | $O(n^2)$ radii plus deduplication | no |
+| suffix automaton of $s$ and of $s^R$, then intersect | $O(n \log n)$ at best, and fiddly | not worth writing |
+| eertree (this page) | $\le 10^5$ nodes, one pass | yes, measured at about 20 ms |
 
-That is the key contest fact behind the whole structure.
+## Worked Example, Step By Step
 
-So the update problem becomes:
+One `add_char` per character builds the tree; the queries are separate passes over the finished nodes. This section runs both on $s = $ `abaabab`.
 
-- find the longest suffix palindrome that can be extended by the new character
-- either move to an existing transition or create exactly one new node
+The five step figures describe the **last** append. Before it, the eertree of `abaaba` has eight nodes: the two roots and `a` (2), `b` (3), `aba` (4), `aa` (5), `baab` (6), `abaaba` (7), with `last = 7`. Each figure is one step of the [visualizer](#guided-exercise).
 
-### Why Suffix Links Are The Right Search Order
+### Build, Step 1: The Frontier Is `last`
 
-Suppose `last` is the longest palindromic suffix of the current prefix before appending the new character.
+<GraphView {...f1.graph} />
+<Legend lang="en" items={f1.legend} />
 
-If that palindrome cannot be extended by the new character on both ends, then the next best candidate is:
+What to notice: `last = 7` is the node of `abaaba`, the longest palindromic suffix of the prefix so far. Every palindrome that the new `b` can create has the shape `b` + (a palindromic suffix of `abaaba`) + `b`, so the only candidates are node `7` and the nodes below it on the suffix-link chain.
 
-- its longest proper palindromic suffix
+### Build, Step 2: The Suffix-Link Walk Finds What Can Be Wrapped
 
-That is exactly `link[last]`.
+<GraphView {...f2.graph} />
+<Legend lang="en" items={f2.legend} />
 
-So the correct search order is:
+What to notice: the walk tests `s[pos - 1 - len[v]] == s[pos]`, that is, "is the character just before this palindrome the new character?". Node `7` (`abaaba`, len 6) fails because there is no character before position 0. Node `4` (`aba`, len 3) fails because the character before it is `a`, not `b`. Node `2` (`a`, len 1) succeeds: `s[4] = b`. So the new longest palindromic suffix is `b` + `a` + `b`.
 
-- follow suffix links until extension becomes possible
+### Build, Step 3: One New Node
 
-This is the palindrome analogue of failure-link fallback in automaton-style string structures.
+<GraphView {...f3.graph} />
+<Legend lang="en" items={f3.legend} />
 
-## Core Invariant And Why It Works
+What to notice: node `8` gets `len = len[2] + 2 = 3` and the transition `2 —b→ 8`. This is the single new distinct palindrome of this append; by [Lemma 1](#at-most-one-new-palindrome-per-character) there cannot be a second one.
 
-### 1. Two Roots Remove Boundary Special Cases
+### Build, Step 4: A Second Walk Sets The Suffix Link
 
-The odd root has length `-1`.
+<GraphView {...f4.graph} />
+<Legend lang="en" items={f4.legend} />
 
-The even root has length `0`.
+What to notice: the suffix link of `bab` must be its longest **proper** palindromic suffix, so the walk restarts one step below `cur`, at `link[2] = 1` (the even root), and keeps going until the new character fits again. The even root fails (`s[5] = a`), the odd root always succeeds, and wrapping the odd root with `b` gives node `3` (`b`). So `link[8] = 3`. Note the two walks are the *same* loop called twice, from different starting points.
 
-Together they guarantee that the suffix-link walk always bottoms out in a state where extension logic is well-defined.
+### Build, Step 5: The Finished Tree
 
-This is why the update loop does not need many separate edge cases for:
+<GraphView {...f5.graph} />
+<Legend lang="en" items={f5.legend} />
 
-- empty palindrome
-- first character
-- odd versus even start
+What to notice: nine nodes for seven characters — seven palindromes plus the two roots, exactly the bound. Following the dashed links from `last = 8` gives `bab` → `b` → even root, which is why `depth[8] = 2`: two palindromes end at the last position.
 
-### 2. Each Node Is One Distinct Palindrome
+### An Append That Creates Nothing
 
-This is the core semantic contract:
+<GraphView {...fr.graph} />
+<Legend lang="en" items={fr.legend} />
+
+What to notice: this is the last `a` of `aababbaa`. The walk stops at the node of `a`, but the transition `a —a→ aa` already exists, so `last` simply moves to the node of `aa` and **no node is created**. `aababbaa` has eight characters and only seven distinct palindromes. Any code that assumes one new node per character is wrong here ([Common Mistakes](#common-mistakes) 3).
+
+### Query: Palindromes Ending At Each Position
+
+`depth[v] = depth[link[v]] + 1` is maintained when the node is created, so after each `add_char` the answer is simply `depth[last]`:
+
+<Matrix rows={depths.rows} colHeaders={depths.colHeaders} marks={depths.marks} title={depths.title} minScale={0.72} />
+
+What to notice: the column sums to 13, which is the total number of palindromic substring occurrences of `abaabab` — the same 13 that Codeforces 835D prints as its first number. Position 6 is the only one with three, because `abaaba` carries `aba` and `a` beneath it.
+
+### Query: Counting Occurrences
+
+`occ[v]` starts as "how often `v` was `last`", which is one per append. The real occurrence count of `pal(v)` adds every occurrence of every longer palindrome that has `pal(v)` as a suffix, so it is a sum over the children in the suffix-link tree, taken in decreasing `len`. In `abaabab` the result is `a` 4, `b` 3, `aa` 1, `aba` 2, `bab` 1 — see the [counterexample](#counterexample-reading-occ-before-the-push) for what happens without the push.
+
+## Guided Exercise
+
+The visualizer builds the tree one character at a time and highlights the running line of the template. It opens on `abaabab`. Predict, then click.
+
+1. With `abaabab`, how many nodes exist after the sixth character, and which node is `last`?
+2. Type `aaaa`. How many nodes, and what shape is the drawing?
+3. Type `abcdef`. How many nodes, and what do all the suffix links point to?
+4. Type `aababbaa`. Which append creates nothing, and why?
+5. Type `aabaa` and then watch only the suffix links. What chain does the final `last` sit on?
+
+<EertreeViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Eight: the two roots plus `a`, `b`, `aba`, `aa`, `baab`, `abaaba`. `last` is the node of `abaaba`, the longest palindromic suffix of the prefix `abaaba`. The seventh character turns that frontier into `bab`.
+</Hint>
+
+<Hint title="Check 2">
+Six nodes: the two roots and `a`, `aa`, `aaa`, `aaaa`. The drawing is a straight chain under the odd root, every suffix link pointing one step back. A string of equal letters is the worst case of the node bound: $n$ palindromes for $n$ characters.
+</Hint>
+
+<Hint title="Check 3">
+Eight: the two roots and the six single letters, all children of the odd root, all linking to the even root. With all-distinct letters, no palindrome of length $\ge 2$ exists. This is the other extreme of the same bound.
+</Hint>
+
+<Hint title="Check 4">
+The last one. The longest palindromic suffix of `aababbaa` is `aa`, which already appeared at the start, so the walk lands on an existing transition. The count stays at 7 while the length grows to 8.
+</Hint>
+
+<Hint title="Check 5">
+`aabaa` ends with the palindrome `aabaa`, whose chain is `aabaa` → `aa` → `a` → even root. So `depth = 3`: three palindromes end at the last position (`aabaa`, `aa`, `a`). That chain is what [Lemma 3](#the-suffix-link-chain-lists-the-palindromic-suffixes) says you always get.
+</Hint>
+
+## Why It Works
+
+### At Most One New Palindrome Per Character
+
+**Lemma 1.** Let $t = s[0..i]$ and let $w$ be the longest palindromic substring that is a suffix of $t$. Every palindromic substring of $t$ except possibly $w$ already occurs in $s[0..i-1]$.
+
+*Proof.* A palindrome of $t$ that is not a palindrome of $s[0..i-1]$ must contain $s_i$ and, being a substring that ends nowhere else, must end at $i$ — so it is a palindromic suffix of $t$. Let $u$ be such a suffix with $|u| < |w|$. Both end at $i$, so $u$ is a suffix of $w$. Write $w = x u$ with $|x| = |w| - |u|$. Since $w$ is a palindrome, $w = w^R = u^R x^R$, and $u$ is a palindrome, so $u^R = u$ and $w$ starts with $u$. That copy of $u$ ends at position $i - |w| + |u| < i$, so $u$ occurs in $s[0..i-1]$. Hence only $w$ can be new. $\square$
+
+**Corollary.** A string of length $n$ has at most $n$ distinct non-empty palindromic substrings, and the eertree has at most $n + 2$ nodes. The bound is tight for `a`$^n$.
+
+### The Suffix-Link Chain Lists The Palindromic Suffixes
+
+**Lemma 2.** If $u$ is a palindromic suffix of a palindrome $w$ with $|u| < |w|$, then $u$ is also a prefix of $w$.
+
+This is the computation inside the proof of Lemma 1, stated on its own because the next lemma needs it.
+
+**Lemma 3.** For a palindrome $w$, the sequence $w, \mathrm{link}(w), \mathrm{link}^2(w), \dots$ down to the even root lists **exactly** the palindromic suffixes of $w$, in strictly decreasing length.
+
+*Proof.* By definition $\mathrm{link}(w)$ is the longest proper palindromic suffix of $w$, so the sequence is strictly decreasing and every element is a palindromic suffix of $w$ (a suffix of a suffix is a suffix). Conversely, let $u$ be a palindromic suffix of $w$ and suppose it is not in the chain. Take the last chain element $v$ with $|v| > |u|$; then $u$ is a palindromic suffix of $v$, and $|u| < |v|$, so $|u| \le |\mathrm{link}(v)|$, which puts $u$ at or below the next chain element — and since lengths strictly decrease, $u$ must be the next element itself. Contradiction. $\square$
+
+Two consequences the code uses directly: the candidates for the walk really are the chain of `last` and nothing else, and $\mathrm{depth}[v] = \mathrm{depth}[\mathrm{link}[v]] + 1$ counts the palindromic suffixes of $v$, so $\mathrm{depth}[\mathrm{last}]$ is the number of palindromes ending at the current position.
+
+### Why Two Roots
+
+The walk stops at the first node `v` with `s[pos - 1 - len[v]] == s[pos]`. The odd root has `len = -1`, so the test reads `s[pos] == s[pos]`: it is always true, and **the loop always terminates**. The node it then builds has `len = -1 + 2 = 1`, which is the single letter `s[pos]` — exactly right. The even root (`len = 0`) plays the same role for even palindromes: wrapping it gives `len = 2`, and it is where every single letter's suffix link points, since the only proper palindromic suffix of one letter is the empty string. Without the two roots the same code needs four special cases.
+
+### Both Walks Are Amortized $O(1)$
+
+Take the potential $\Phi = \mathrm{len}[\mathrm{last}]$. The first walk moves down the suffix-link chain, and lengths strictly decrease along it, so every iteration drops $\Phi$ by at least 1. Across the whole build $\Phi$ grows by at most 2 per character, because the new `last` is `c + v + c` where `v` is a palindromic suffix of the previous prefix, so $\mathrm{len}[\mathrm{last}_{\text{new}}] \le \mathrm{len}[\mathrm{last}_{\text{old}}] + 2$. Hence the first walk runs at most $2n$ iterations in total. The second walk admits the same kind of argument with the potential $\mathrm{len}[\mathrm{link}[\mathrm{last}]]$; the full accounting is in Rubinchik and Shur's paper. Adding the $O(n\sigma)$ spent on `next.fill(-1)` gives $O(n\sigma)$ overall, with the automaton logic itself linear.
+
+### Counterexample: Reading `occ` Before The Push
+
+`occ[v]` is incremented once per append, on whichever node became `last`. Reading it as an occurrence count gives:
+
+<Matrix rows={ce.rows} colHeaders={ce.colHeaders} marks={ce.marks} title={ce.title} minScale={0.8} />
+<Legend lang="en" items={[{ mark: 'bad', label: 'wrong count' }]} />
+
+What to notice: the raw number is 1 for every node that was `last` exactly once, which is most of them — so the bug looks right on any palindrome that happens to occur once, and is wrong by a factor of 4 on `a`. Nothing but a real occurrence check catches it, which is why the kit tests `occurrences()` against a brute force on every random string.
+
+## Implementation
 
 ```text
-node <-> one distinct palindrome string
+add_char(c):
+    s += c; pos = |s| - 1
+    cur = get_link(last, pos)                 # walk down until c can wrap
+    if next[cur][c] exists:                   # this palindrome is not new
+        last = next[cur][c]; occ[last] += 1; return false
+    now = new node with len = len[cur] + 2, occ = 1
+    next[cur][c] = now
+    if len[now] == 1:
+        link[now] = even root                 # only proper palindromic suffix is empty
+    else:
+        link[now] = next[ get_link(link[cur], pos) ][c]
+    depth[now] = depth[link[now]] + 1
+    last = now; return true
+
+get_link(v, pos):                             # terminates at the odd root
+    while pos - 1 - len[v] < 0 or s[pos - 1 - len[v]] != s[pos]:
+        v = link[v]
+    return v
 ```
 
-So:
+### The Template
 
-- number of ordinary nodes = number of distinct palindromic substrings
+<CodeFromFile path="templates/strings/eertree.cpp" mark="64-71,73-101,145-164" />
 
-That makes counting distinct palindromes trivial once the tree is maintained correctly:
+- **Lines 64–71** are `get_link`, the only loop of the structure. It is called twice per append, from `last` and from `link[cur]`, and it is why the two roots exist: the odd root passes the test unconditionally.
+- **Lines 73–84** handle the easy half of an append: find what the new character can wrap, and if that palindrome already exists just move `last`. The `return false` tells the caller that no new distinct palindrome appeared.
+- **Lines 86–101** create the single new node, set its suffix link (the `len == 1` branch is the one case `get_link` cannot produce), and maintain `depth` incrementally.
+- **Lines 145–155** sort the nodes by decreasing `len` with a counting sort, using `max(len, 0)` so that the odd root's `-1` does not index out of range.
+- **Lines 157–164** push `occ` down the suffix links in that order; every node is finished before its link is read, because `len[link[v]] < len[v]`.
 
-```text
-answer = node_count - 2
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/eertree/distinctpalindromicsubstrings.cpp" mark="77-93" />
+
+Implementation notes:
+
+- The struct is the template's without `depth`, `occ` and `first_pos`, which this problem never reads, plus a `reserve` so the `vector` never reallocates.
+- `tree.size() - 2` after each character is the whole answer, by the corollary of Lemma 1.
+- With 64 MB and $n = 10^5$, the 26-way table costs about {sc.megabytes} MB: fine here, but the first thing to check on a tighter limit ([Special Cases And Optimizations](#special-cases-and-optimizations)).
+
+A second full solution, [palindromiccharacteristics.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/eertree/palindromiccharacteristics.cpp), solves Codeforces [835D](https://codeforces.com/problemset/problem/835/D) with the half link of [Variants](#k-palindromes-and-the-half-link).
+
+## Common Mistakes
+
+Each one comes with a small input that exposes it. Variant-specific mistakes sit next to their variant in [Going Deeper](#going-deeper).
+
+**1. Reading `occ` as an occurrence count.**
+
+```cpp
+cout << tree[v].occ;   // WRONG: that is only how often v was `last`
 ```
 
-### 3. `last` Is The Longest Palindromic Suffix Of The Current Prefix
+`occ` must first be pushed down the suffix links in decreasing `len` ([counterexample](#counterexample-reading-occ-before-the-push)). Test: edge case 1 of the `palindromiccharacteristics` kit (`abba`).
 
-After processing prefix `s[0..i]`, `last` points to the longest palindrome that is also a suffix of that prefix.
+**2. Forgetting the `len == 1` branch.**
 
-This matters because the only palindromes worth checking after appending `s[i+1]` are on the suffix-link chain of `last`.
-
-So `last` is not just one convenience pointer.
-
-It is the update frontier.
-
-### 4. `link[v]` Jumps To The Next Best Extendable Candidate
-
-If palindrome `v` cannot be extended by the new character, the next candidate is:
-
-- the longest proper palindromic suffix of `v`
-
-That is exactly `link[v]`.
-
-So the suffix-link walk is the natural descending chain of candidate suffix palindromes.
-
-### 5. Why At Most One New Node Appears Per Append
-
-After the suffix-link walk finds the first extendable palindrome:
-
-- if the transition by the new character already exists, no new distinct palindrome is created
-- otherwise, that transition creates the unique new longest palindromic suffix, so exactly one new node is added
-
-This is why the structure stays linear in size:
-
-- at most one ordinary node per processed character
-
-Hence a string of length `n` has at most `n` distinct nonempty palindromic substrings, and the Eertree has at most `n + 2` nodes including the roots.
-
-## Worked Examples
-
-### Example 1: Prefix Counts Of Distinct Palindromes
-
-This repo's flagship note:
-
-- [Palindromes and Super Abilities](../../../practice/ladders/strings/eertree/distinctpalindromicsubstrings/)
-
-String:
-
-```text
-aba
+```cpp
+tree[now].link = tree[get_link(tree[cur].link, pos)].next[x];   // WRONG for len == 1
 ```
 
-Prefix by prefix:
+For a single letter, `cur` is the odd root and `link[cur]` is the odd root again, so the second walk returns the odd root and `next[odd][c]` is the node that was just created: the node links to itself and the next walk never terminates. Test: edge case 2 of the Timus kit (`aba`), which hangs.
 
-- `a` -> distinct palindromes: `{a}` -> `1`
-- `ab` -> `{a, b}` -> `2`
-- `aba` -> `{a, b, aba}` -> `3`
+**3. Assuming every append creates a node.**
 
-This is the cleanest first benchmark because:
+```cpp
+cout << i + 1;   // WRONG: the count is not the prefix length
+```
 
-- the structure is append-only
-- every update is visible
-- the answer is literally `nodes - 2`
+`aababbaa` has 8 characters and 7 distinct palindromes ([the figure](#an-append-that-creates-nothing)). Test: edge case 4 of the Timus kit.
 
-### Example 2: Why Manacher Is Not The Same Task
+**4. Off-by-one in the wrap test.**
 
-For one static string:
+```cpp
+while (s[pos - len[v]] != s[pos]) v = link[v];   // WRONG: must be pos - 1 - len[v]
+```
 
-- `Manacher` gives all odd/even radii
+The character to compare sits immediately **before** the candidate palindrome, which starts at `pos - len[v]`. The wrong index compares the first character of the candidate and the loop can run off the roots. Test: edge case 1 of the Timus kit (`a`), which hangs.
 
-But if the real question is:
+**5. Starting the walk somewhere other than `last`.**
 
-- "how many distinct palindromes exist so far after each append?"
+Starting at a root throws away the whole point: the candidates are the palindromic suffixes of the *previous prefix*, which only `last` knows. Test: edge case 2 of the Timus kit, wrong answer.
 
-then raw center radii are the wrong object.
+**6. Propagating in increasing `len`.**
 
-The task wants the **set of distinct palindromes**, not just maximal radii around centers.
+A parent must be read only after all of its suffix-link children have contributed, so the pass must go from long to short. Test: the `occ[v] == want[t]` assert of the template's stress test.
 
-That is the Eertree worldview.
+**7. A 26-way table at a tight memory limit.**
 
-### Example 3: Relation To Suffix Automaton
+At $n = 2 \cdot 10^6$ the table alone is about 214 MB, over a 128 MB limit ([Special Cases And Optimizations](#special-cases-and-optimizations)). Codeforces 17E is exactly that trap.
 
-In [Suffix Automaton](../suffix-automaton/):
+## Generate Tests And Compare
 
-- each state represents an endpos-equivalence class of substrings
+Eertree bugs hide well: the two walks terminate on almost every input even when they are wrong, and the distinct count is right on any string whose palindromes are all single letters. So the generators push toward the structures where the walks are long and nodes are reused. The shared workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`) is in [Stress testing workflow](../../../notebook/stress-testing-workflow/); only what is specific to this page is here.
 
-In `Eertree`:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Palindromes and Super Abilities (motivating) | a `set<string>` of palindromic substrings, exact to about $n = 400$ | 10 |
+| Palindromic characteristics (Codeforces 835D) | the definition of a $k$-palindrome, recursively, over every substring | 10 |
+| template | random strings over 1–3 letters against four brute forces plus the structural invariants | in `.test.cpp` |
 
-- each node represents one exact distinct palindrome
+<CodeFromFile path="solutions/strings/eertree/distinctpalindromicsubstrings.gen.cpp" mark="6-16" />
 
-So both are online substring structures, but they compress different worlds:
+The marked lines are the edge-case list. Small inputs are at most 60 characters over 1 to 3 letters, where the walks are longest; max inputs are $10^5$ characters in six shapes: random over 26 letters, random over 2 letters, all equal (the $n + 2$ node bound), periodic, the Fibonacci word (deeply nested palindromes) and Thue-Morse (square-free, so almost no long palindrome at all).
 
-- suffix automaton -> all substrings
-- Eertree -> only palindromic substrings
+<CodeFromFile path="solutions/strings/eertree/distinctpalindromicsubstrings.brute.cpp" />
 
-## Variant Chooser
+Run: `bash ../../../scripts/stress.sh distinctpalindromicsubstrings 500` inside `solutions/strings/eertree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/strings/eertree.cpp templates/strings/eertree.test.cpp solutions/strings/eertree --max 3` from the repo root (0.20 s for the slowest max test).
 
-### Use Manacher When
+**What the kit caught.** Against deliberately injected bugs: dropping the `len == 1` branch hangs on edge case 2; `s[pos - len]` instead of `s[pos - 1 - len]` hangs on edge case 1; starting the walk at the even root gives a wrong answer on edge case 2; in the 835D solution, `k[v] = k[half[v]] + 1` without the length test fails edge case 1, the half-link bound written `>=` instead of `>` hangs on edge case 2, and dropping the occurrence push fails edge case 1. In the template, propagating in increasing `len` breaks the occurrence assert, `depth[now] = depth[cur] + 1` breaks the per-position count, and an off-by-one in `distinct_palindrome_count()` breaks the per-prefix count.
 
-- the string is static
-- you need longest palindrome or all odd/even center radii
-- the answer comes straight from one scan of center information
+**When an eertree test fails,** print the node table (`id`, `len`, `link`, `len[link]`, the palindrome, `depth`) and check three things in order: is every `len[link[v]] < len[v]`? Is every node's string really a palindrome and really a substring? Does the node count equal the brute-force set size? The first failing check names the bug: the first points at the suffix link, the second at the wrap test, the third at the walk's starting point.
 
-That is the lane of [Palindromes / Manacher](../palindromes/).
+**Edge-case checklist for palindrome structures:**
 
-### Use Eertree When
+- $n = 1$; all characters equal (the $n + 2$ bound, longest suffix-link chain);
+- a 2-letter alphabet (longest walks) and 26 distinct letters (no palindrome of length $\ge 2$);
+- a string where the last append creates nothing (`aababbaa`);
+- even-length and odd-length palindromes crossing each other (`aabaa`, `abaabab`);
+- the Fibonacci word (nested palindromes) and Thue-Morse (square-free);
+- a long palindromic block inside random noise.
 
-- the string grows left to right
-- you need distinct palindromes, palindromic suffix structure, or one node per distinct palindrome
-- the update story is "append one character, then update palindrome state"
+The generators cover all of them.
 
-That is the lane of this page.
+## Going Deeper
 
-### Use String Hashing When
+The core layer built the tree and read three things off it. This layer adds the links that make the harder problems possible — the half link for $k$-palindromes and the series link for the palindrome-partition DP — plus occurrence aggregation, the relation to Manacher and the suffix automaton, and the engineering choices.
+A longer treatment in Chinese: OI Wiki, [回文自动机 (PAM)](https://oi-wiki.org/string/pam/) (Chinese).
 
-- the task is many substring-palindrome checks or comparisons
-- you do not need to maintain the dictionary of distinct palindromes itself
+## Variants
 
-### Use Suffix Automaton When
+### Occurrence Counting And The Link Tree
 
-- the core object is all substrings, not just palindromes
-- you need generic substring counting or occurrence aggregation
+The suffix links form a tree rooted at the even root (with the odd root beside it), and everything aggregated over the *occurrences* of palindromes is a DP on that tree in decreasing `len`:
 
-## Complexity And Tradeoffs
+- **occurrence counts**: `occ[link[v]] += occ[v]`, as in the template;
+- **first occurrence**: set `first_pos` once when the node is created and never push it;
+- **longest palindrome occurring at least twice**: the largest `len[v]` with `occ[v] >= 2` after the push;
+- **sum over palindromes weighted by occurrences**: one pass after the push, for example $\max \mathrm{occ}[v] \cdot \mathrm{len}[v]$.
 
-For one lowercase string processed left to right:
+**Trap:** `depth` and `occ` go in opposite directions. `depth` is computed **downward** when the node is created (`depth[link] + 1`); `occ` is pushed **upward** at the end. Mixing the two gives plausible-looking nonsense.
 
-- total nodes: `O(n)`
-- total suffix-link walk work: `O(n)` in the standard contest implementation
-- total build: `O(n)`
+### $k$-Palindromes And The Half Link
 
-Tradeoffs:
+A string is a 1-palindrome if it is a palindrome, and a $k$-palindrome if its two halves are equal and are $(k-1)$-palindromes. For a palindrome $t$ of length $L$, the two halves are reverses of each other, so they are equal exactly when the prefix of length $\lfloor L/2 \rfloor$ is itself a palindrome.
 
-- perfect for distinct-palindrome structure and append-only updates
-- not the easiest tool if the whole task is just longest palindrome
-- not a direct fit for arbitrary substring queries or range updates
+So add a **half link**: `half[v]` is the longest palindromic suffix of `pal(v)` of length at most $\lfloor \mathrm{len}[v]/2 \rfloor$. It is found by the same walk, started at `half[cur]` and with the extra condition `len + 2 <= len[v] / 2`. Then
 
-## Starter Fit
+$$
+k[v] = \begin{cases} k[\mathrm{half}[v]] + 1 & \text{if } \mathrm{len}[\mathrm{half}[v]] = \lfloor \mathrm{len}[v]/2 \rfloor \\ 1 & \text{otherwise} \end{cases}
+$$
 
-The starter in this repo is intentionally narrow:
+with `half[v] = link[v]` when `len[v] <= 2`. That is Codeforces 835D: count $\mathrm{occ}[v]$ for each $k[v]$, then take suffix sums, because a $k$-palindrome is also a $j$-palindrome for every $j < k$.
 
-- lowercase English letters
-- one string built by repeated appends
-- `add_char`
-- `build`
-- `distinct_palindrome_count`
-- `longest_suffix_length`
-- `prefix_distinct_counts`
+**Trap:** the walk must be started separately for `half`, with its own bound; reusing `get_link` and then truncating afterwards gives a link that is too long. And `len[v] <= 2` needs the special case, or the bound `len + 2 <= len[v] / 2` is unsatisfiable and the loop never ends.
 
-That exact route is enough for:
+### Series Links And The Palindrome-Partition DP
 
-- per-prefix distinct-palindrome counts
-- longest palindromic suffix tracking
-- many first Eertree practice problems
+Palindromic suffixes of one position split into $O(\log n)$ **series**: maximal runs of the suffix-link chain with a common difference `len[v] - len[link[v]]`. A **series link** jumps to the end of the current series. With it, a DP of the form "`dp[i]` = best over all palindromic suffixes of `s[0..i]`" runs in $O(n \log n)$ instead of $O(n \cdot \text{number of palindromic suffixes})$, because each series contributes through one running aggregate.
 
-If the task needs more, treat the starter as the spine and extend carefully:
+That is the standard route for Codeforces 932G (count the ways to cut $s$ into an even number of blocks $p_1 \dots p_k$ with $p_i = p_{k-i+1}$, which becomes a palindromic-factorization DP on `s[0]s[n-1]s[1]s[n-2]...`) and for "minimum number of palindromes" problems.
 
-- occurrence propagation
-- DP on suffix-link tree
-- richer node metadata
+**Trap:** the series aggregates must be reset exactly when the series boundary moves; keeping them across positions is the classic wrong-answer-on-test-7 of this technique.
 
-## Common Pitfalls
+### Online, And What Online Means Here
 
-- forgetting the two-root setup and then drowning in parity edge cases
-- walking suffix links from the wrong starting node
-- confusing "palindrome ending at the current position" with "any palindrome somewhere in the string"
-- assuming every append creates a new palindrome node
-- overusing Eertree when `Manacher` already solves the static version more simply
+The build is genuinely online: after $k$ appends the structure is exactly the eertree of the prefix of length $k$, so "answer a query after each character" costs nothing extra — that is the whole point of Timus 1960 and of Luogu P5496, which encrypts each input character with the previous answer so that an offline solution is impossible.
 
-## Repo Routes
+**Not** supported: removing from the right, or appending on the left. Both need either a rebuild or the "eertree with two ends" variant, which keeps two `last` pointers and one shared node set and is described in the original paper.
 
-- exact starter -> [eertree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/eertree.cpp)
-- quick recall -> [Eertree hot sheet](../../../notebook/eertree-hot-sheet/)
-- flagship note -> [Palindromes and Super Abilities](../../../practice/ladders/strings/eertree/distinctpalindromicsubstrings/)
-- compare static route -> [Palindromes / Manacher](../palindromes/)
-- compare all-substrings route -> [Suffix Automaton](../suffix-automaton/)
+### The Relation To Manacher And To The Suffix Automaton
 
-## References
+- [Manacher](../palindromes/) gives, for each center, the maximal radius: $O(n)$ numbers describing palindrome **occurrences**. The eertree gives one node per **distinct** palindrome. You can get distinct counts from Manacher only with extra machinery (hashing, or a suffix structure); you can get all radii from an eertree only by walking links per position. Neither replaces the other; [Counting Palindromic Substrings](../palindromes/#counting-palindromic-substrings) is the Manacher-side version of the `depth` table above.
+- [Suffix Automaton](../suffix-automaton/) compresses **all** substrings into endpos classes. The eertree is the same spirit restricted to palindromes, and is strictly smaller ($n$ nodes versus $2n$ states) but answers nothing about non-palindromic substrings.
 
-- [Rubinchik and Shur, *EERTREE: An Efficient Data Structure for Processing Palindromes in Strings*](https://arxiv.org/abs/1506.04862)
-- [Timus 1960 - Palindromes and Super Abilities](https://acm.timus.ru/problem.aspx?num=1960&space=1)
-- [Library Checker - Eertree](https://judge.yosupo.jp/problem/eertree)
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| distinct palindromes after each prefix | the core layer, `tree.size() - 2` |
+| how many palindromes end at position $i$ | `depth[last]`, maintained during the build |
+| how often each palindrome occurs | [the push down the links](#occurrence-counting-and-the-link-tree) |
+| $k$-palindromes, "half is a palindrome" | [the half link](#k-palindromes-and-the-half-link) |
+| DP over all palindromic suffixes of each position | [series links](#series-links-and-the-palindrome-partition-dp) |
+| longest palindrome, or all radii, of a static string | [Palindromes / Manacher](../palindromes/) |
+| anything about non-palindromic substrings | [Suffix Automaton](../suffix-automaton/) |
+
+## Special Cases And Optimizations
+
+- **Alphabet.** `array<int, 26>` is 104 bytes per node and the fastest. Switch to a `map<char,int>` or a small hash map above a few hundred letters, or when memory is the binding constraint, at the cost of a $\log \sigma$ factor.
+- **Tight memory limits.** Codeforces 17E allows $n \le 2 \cdot 10^6$ in 128 MB: the 26-way table alone would be about 214 MB, so either use `map` transitions, or store the transitions as a per-node linked list, or drop the eertree and count with Manacher. Always multiply $n \times \sigma \times 4$ before writing the struct.
+- **Reserve.** `tree.reserve(n + 2)` removes about 18 reallocations and the copies that go with them.
+- **`int` is enough for `len` and `link`,** but any sum over occurrences needs 64 bits: at $n = 10^5$ the total occurrence count can reach $5 \cdot 10^9$.
+- **Counting sort, not `std::sort`.** Ordering nodes by `len` is a counting sort over $[0, n]$: $O(n)$ instead of $O(n \log n)$, which matters at $n = 10^6$. A recursive DFS over the link tree would also work but risks a stack overflow at that size.
+- **Resetting between test cases.** `init()` clears the nodes and the string; reusing a dirty `last` across test cases is a subtle multi-test bug.
+- **Input quirks.** Luogu P5496's official data ends with `\r`; reading with `cin >> s` is safe, reading the line is not.
+
+## Connections And History
+
+- **Manacher.** [Palindromes / Manacher](../palindromes/) is the per-center view of the same objects, and is the right tool whenever distinctness does not matter.
+- **Suffix automaton and suffix tree.** [Suffix Automaton](../suffix-automaton/) is the all-substrings analogue, with endpos classes instead of exact strings; the eertree's suffix-link tree plays the same structural role as the automaton's.
+- **Aho-Corasick.** [Aho-Corasick](../aho-corasick/) shares the "fail to the longest proper suffix that is still a state" idea; here the states are palindromes rather than prefixes of patterns.
+- **Hashing.** [String Hashing](../hashing/) answers "is this range a palindrome?" in $O(1)$ and is often enough when the dictionary of distinct palindromes is not needed.
+- **History.** M. Rubinchik and A. M. Shur introduced the structure as *EERTREE* at CPM 2015 (*Eertree: an efficient data structure for processing palindromes in strings*, [arXiv:1506.04862](https://arxiv.org/abs/1506.04862)), with the $n+2$ node bound, the amortized analysis, the two-ends variant and the series links. The same paper reproves the classical result of Droubay, Justin and Pirillo that a string of length $n$ has at most $n$ distinct non-empty palindromic factors. The motivating problem of this page, Timus 1960, was set by Rubinchik himself.
+
+## Check Yourself
+
+1. A string of length 10 has how many distinct palindromic substrings, at most and at least?
+
+<Hint title="Answer">
+At most 10, by the corollary of [Lemma 1](#at-most-one-new-palindrome-per-character), reached by `aaaaaaaaaa`. At least 1, reached by any single letter — but over an alphabet of 10 distinct letters you get exactly 10 as well, the ten single letters. The interesting statement is the upper bound: it is what makes the structure linear.
+</Hint>
+
+2. Find the bug and a small input that exposes it.
+
+```cpp
+int cur = get_link(last, pos);
+int now = tree.size();
+tree.push_back(Node(tree[cur].len + 2));
+tree[cur].next[x] = now;
+tree[now].link = tree[get_link(tree[cur].link, pos)].next[x];
+last = now;
+```
+
+<Hint title="Answer">
+Two bugs. It never checks whether `tree[cur].next[x]` already exists, so a repeated palindrome creates a duplicate node — on `aababbaa` the count comes out 8 instead of 7. And it has no `len == 1` branch: on the very first character, `cur` and `link[cur]` are both the odd root, so `get_link` returns the odd root, `next[odd][x]` is the node just created, and `link[now] = now`. The next walk then loops forever. Input `a` is already enough for the second one.
+</Hint>
+
+3. Why does `get_link` never run off the end of the node list?
+
+<Hint title="Answer">
+Because of the odd root. Its `len` is $-1$, so the test `pos - 1 - len[v] >= 0 && s[pos - 1 - len[v]] == s[pos]` becomes `pos >= 0 && s[pos] == s[pos]`, which always holds. Every chain of suffix links ends at the even root and then the odd root, so the loop stops there at the latest. Give the odd root `len = 0` instead and the loop runs past it.
+</Hint>
+
+4. `depth[v] = depth[link[v]] + 1` is set when the node is created and never updated. Why is that safe, when `occ` has to be pushed at the end?
+
+<Hint title="Answer">
+`depth` looks **down** the chain at nodes that already exist: `link[v]` is created before `v`, and its depth is final the moment it is set, because a node's palindromic suffixes never change. `occ` looks **up**: a node's occurrence count depends on nodes created later, so it can only be finished once the whole string has been read.
+</Hint>
+
+5. **Which statement fits this technique?** For each, answer "eertree" or name the better tool.
+
+   - (a) After each appended character, report the number of distinct palindromic substrings.
+   - (b) Find the longest palindromic substring of a string of $10^6$ characters.
+   - (c) For each position, report how many palindromes end there.
+   - (d) Count the distinct substrings (not just palindromes) of one string.
+   - (e) Answer $10^5$ queries "is `s[l..r]` a palindrome?" on a static string.
+   - (f) Count the substrings that are $k$-palindromes, for every $k$.
+
+<Hint title="Answers">
+(a) Eertree (Timus 1960). (b) trap: [Manacher](../palindromes/), one linear scan; the eertree would work but is far more code. (c) Eertree, `depth[last]` (Luogu P5496). (d) trap: [Suffix Automaton](../suffix-automaton/) — palindromes are the wrong dictionary here. (e) trap: [String Hashing](../hashing/), $O(1)$ per query. (f) Eertree with the [half link](#k-palindromes-and-the-half-link) (Codeforces 835D).
+</Hint>
+
+6. (Going Deeper) At $n = 2 \cdot 10^6$ with a 128 MB limit, what do you change?
+
+<Hint title="Answer">
+The transition table. `array<int,26>` alone is about 214 MB at that size. Options: a `map<char,int>` per node (slower by a $\log \sigma$ factor but a few times smaller in practice, since most nodes have one child), a per-node linked list of (character, child) pairs, or avoiding the eertree entirely — Codeforces 17E is normally solved with Manacher plus prefix sums over palindrome starts and ends.
+</Hint>
+
+## Practice Ladder
+
+Each note names the part of the page it drills. Codeforces problems carry their rating; for Timus, Library Checker and Luogu the tier is an estimate, because those judges publish none. No VNOJ problem fits: the VNOI Wiki has no palindromic-tree article, so `data/vnoj-index.json` lists none (its two palindrome entries, PALINY and Bipalindrome, belong to the hashing and meet-in-the-middle articles).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Timus', name: '1960 - Palindromes and Super Abilities', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1960', note: 'the motivating problem, solved in full above: after each character print tree.size() - 2 (Motivating Problem)' },
+		{ judge: 'Library Checker', name: 'Eertree', url: 'https://judge.yosupo.jp/problem/eertree', note: 'the structure itself is the answer: print the node count, then each node\'s parent and suffix link, then the node of the longest palindromic suffix of every prefix. |S| up to 1e6 in 5 s, so it is also the scaling test (The Template)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '835D - Palindromic characteristics', url: 'https://codeforces.com/problemset/problem/835/D', rating: 1900, note: 'count k-palindromes for every k, each substring counted per occurrence: the half link plus the occurrence push; solved in the repo (k-Palindromes And The Half Link)' },
+		{ judge: 'Luogu', name: 'P5496 - 【模板】回文树 / 回文自动机（PAM）', url: 'https://www.luogu.com.cn/problem/P5496', note: 'print how many palindromes end at each position, with each input character encrypted by the previous answer so the solution must be online. |s| up to 5e5 in 500 ms (Query: Palindromes Ending At Each Position)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '932G - Palindrome Partition', url: 'https://codeforces.com/problemset/problem/932/G', rating: 2900, note: 'count the ways to cut s into an even number of blocks with p_i = p_{k-i+1}: reorder to s[0]s[n-1]s[1]s[n-2]... and run the palindromic-factorization DP with series links, |s| up to 1e6 (Series Links And The Palindrome-Partition DP)' },
+		{ judge: 'Codeforces', name: '17E - Palisection', url: 'https://codeforces.com/problemset/problem/17/E', rating: 2900, note: 'count the crossing pairs of palindrome occurrences, n up to 2e6 in 128 MB: the memory limit is the real difficulty and a 26-way table does not fit (Special Cases And Optimizations)' },
+	]}
+/>
+
+For *Library Checker Eertree*:
+
+<Hint n={1}>
+The judge numbers the nodes in creation order, with the odd root $-1$ and the even root $0$, so if you create nodes exactly as the template does, your indices minus one already match. The "parent" it asks for is the node the transition came from, not the suffix link: remember `cur` when you create the node.
+</Hint>
+
+For *Palindromic characteristics*:
+
+<Hint n={1}>
+Build the eertree and give each node a half link alongside its suffix link. The half is a palindrome exactly when that link has length $\lfloor \mathrm{len}/2 \rfloor$, and then $k$ is one more than the half's $k$.
+</Hint>
+
+<Hint n={2}>
+Each substring is counted per occurrence, so you need `occ` after the push, not before. And a $k$-palindrome is also a $j$-palindrome for $j < k$, so add `occ[v]` into bucket `k[v]` and finish with suffix sums.
+</Hint>
+
+For *Palisection*:
+
+<Hint n={1}>
+Count the complement: pairs that do **not** cross. Two occurrences are disjoint, so sum over each position the number of palindromes ending at or before it times the number starting after it — both arrays come from one pass of palindromes-ending-here and its mirror.
+</Hint>
+
+<Hint n={2}>
+At $n = 2 \cdot 10^6$ the 26-way table does not fit in 128 MB. Either store transitions in a `map`, or take the Manacher route: radii give, for each position, how many palindromes start and end there, by a difference array over the radius intervals.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Eertree: contest checklist">
+
+**The essentials:**
+
+- One node = one distinct palindrome; two roots with `len = -1` and `len = 0`; at most $n + 2$ nodes.
+- One append creates at most one node, and it is the new longest palindromic suffix; the candidates are the suffix-link chain of `last`.
+- `tree.size() - 2` is the distinct count; `depth[last]` is how many palindromes end here; `occ` is only an occurrence count **after** the push down the links.
+
+**Recognition cues:** "distinct palindromic substrings", "after each appended character", "how many palindromes end at position $i$", "each palindrome weighted by how often it occurs", an input encrypted with the previous answer (forces an online solution).
+
+**The snippet to know by heart:**
+
+```cpp
+int get_link(int v, int pos) {
+    while (pos - 1 - t[v].len < 0 || s[pos - 1 - t[v].len] != s[pos]) v = t[v].link;
+    return v;
+}
+bool add_char(char ch) {
+    s += ch; int pos = s.size() - 1, x = ch - 'a';
+    int cur = get_link(last, pos);
+    if (t[cur].next[x] != -1) { last = t[cur].next[x]; ++t[last].occ; return false; }
+    int now = t.size(); t.push_back(Node(t[cur].len + 2));
+    t[now].occ = 1; t[cur].next[x] = now;
+    t[now].link = t[now].len == 1 ? 1 : t[get_link(t[cur].link, pos)].next[x];
+    t[now].depth = t[t[now].link].depth + 1;
+    last = now; return true;
+}
+```
+
+**Before you submit:**
+
+- both roots present, odd root `len = -1` ([Why Two Roots](#why-two-roots));
+- the wrap test is `s[pos - 1 - len[v]]` ([mistake 4](#common-mistakes));
+- the `len == 1` branch exists ([mistake 2](#common-mistakes));
+- the walk starts at `last` ([mistake 5](#common-mistakes));
+- `occ` pushed down the links in **decreasing** `len`, in 64 bits ([mistake 1](#common-mistakes));
+- `n * 26 * 4` bytes checked against the memory limit ([mistake 7](#common-mistakes));
+- `init()` between test cases.
+
+**Limits ↔ complexity:** $n \le 10^6$ fits with the 26-way table in 256 MB (about 122 MB); $n \le 10^5$ fits anywhere, even in 64 MB; it is the alphabet, not $n$, that breaks the memory budget.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) "How many distinct palindromes can a string of 10 letters have?" Collect guesses, then show `aaaaaaaaaa`.
+2. (10 min) The reflection argument on the board: a shorter palindromic suffix of `w` is also a prefix of `w`, so only the longest one can be new. Lemma 1 and its corollary.
+3. (10 min) The overview figure of `aba`: two roots, one node per palindrome, what a transition and what a suffix link mean.
+4. (10 min) The visualizer on `abaabab`: students predict where the walk stops before clicking, and which node is created.
+5. (10 min) Students write `add_char` from the board and check `aba` gives `1 2 3`.
+
+**Homework:** Timus 1960; Check Yourself 1–3.
+
+**90-minute lesson.** The 45 above, then:
+
+6. (10 min) Lemma 3 and why the chain of `last` is exactly the candidate list; `depth` falls out for free.
+7. (10 min) The second walk, and why the `len == 1` branch cannot come from it.
+8. (10 min) Occurrence counting: the counterexample table, then the push in decreasing `len`.
+9. (15 min) Run the kit; inject mistakes 2, 4 and 5 and watch which edge case hangs or fails. Close with the memory arithmetic for Codeforces 17E.
+
+**Homework:** Codeforces 835D; strong students try Luogu P5496 (online) or 932G.
+
+**Board example:** $s = $ `abaabab`, the last append: the walk 7 → 4 → 2, the new node `bab`, the second walk 1 → 0.
+
+**Questions to ask:** "Why can there not be two new palindromes?" "What exactly does the odd root do?" "Why is `depth` set once but `occ` pushed at the end?" "Which is bigger, the eertree or the suffix automaton, and why?"
+
+**Mistakes students make:** Common Mistakes 1 (invisible on strings where every palindrome occurs once), 3 (they print the prefix length), 4 (an off-by-one that hangs rather than fails), and starting the walk at a root.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- M. Rubinchik, A. M. Shur, "Eertree: an efficient data structure for processing palindromes in strings", CPM 2015 ([arXiv:1506.04862](https://arxiv.org/abs/1506.04862)) — the original: the node bound, the amortized analysis, series links and the two-ends variant.
+- X. Droubay, J. Justin, G. Pirillo, "Episturmian words and some constructions of de Luca and Rauzy", *Theoretical Computer Science* 255 (2001) 539–553 — the classical "at most $n$ distinct palindromic factors" result.
+- [CP-Algorithms: Palindromic tree](https://cp-algorithms.com/string/palindromic-tree.html) (the implementation this template follows).
+- [Adilet Zhaxybay, "Palindromic tree"](https://codeforces.com/blog/entry/19193) — the Codeforces write-up that popularized the structure, with the standard problem list.
+- OI Wiki: [回文自动机 (PAM)](https://oi-wiki.org/string/pam/) (Chinese) — series links and the partition DP in detail.
+- Further reading with no statement in this repo: APIO 2014 *Palindrome* ([Luogu P3649](https://www.luogu.com.cn/problem/P3649)), the standard "maximize occurrences times length over palindromes" task.
+
+**Repo material:**
+
+- Template: [eertree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/eertree.cpp) and its stress test `eertree.test.cpp`
+- [Eertree ladder](../../../practice/ladders/strings/eertree/): [Palindromes and Super Abilities](../../../practice/ladders/strings/eertree/distinctpalindromicsubstrings/), [Palindromic characteristics](../../../practice/ladders/strings/eertree/palindromiccharacteristics/)
+- [Eertree hot sheet](../../../notebook/eertree-hot-sheet/), [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress testing workflow](../../../notebook/stress-testing-workflow/)
+
+**What to read next:** [Palindromes / Manacher](../palindromes/) for the per-center view of the same objects, [Suffix Automaton](../suffix-automaton/) for the all-substrings analogue, and [Suffix Array And LCP](../suffix-array-lcp/) when the question turns to lexicographic order.

@@ -1,282 +1,686 @@
 ---
 title: "Regular Expressions / Finite Automata"
-description: "Regular expressions and finite automata: compile a pattern into a Thompson NFA and match by simulating the set of active states."
+description: "Compile a regular expression into a Thompson NFA (at most m + 1 states) and decide full-string membership by simulating the set of active states in O(mn), never by backtracking. Proofs, the subset construction to a DFA, DFA minimization (Moore, Hopcroft, Myhill-Nerode), product automata for intersection and disjointness, counting accepted strings, Glushkov and Brzozowski, and what real regex engines do."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/strings/aho-corasick
 related:
   - topics/strings/kmp
   - topics/strings/trie
   - topics/strings/suffix-automaton
-  - topics/strings/hashing
+  - topics/dp/digit-dp
+  - topics/graphs/shortest-paths
+  - topics/math/matrix-multiplication
+templates:
+  - templates/strings/regex-thompson-nfa.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4d. Kept from the old page: the syntax contract (literals, implicit concatenation, |, *, parentheses, .), full-string membership versus search, the four invariants (postfix makes concatenation explicit, a fragment is one start plus dangling exits, the closure must be complete, match = accept state in the final set), the O(m) / O(mn) costs, the 'not KMP / not Aho-Corasick / not std::regex' boundaries, the Algorithms 4/e reference and the Regex Membership benchmark. Correctness fixes: the old template used '&' as the internal concatenation operator, so a literal '&' in a regex silently broke the parse (now an unprintable byte); its closure was recursive (stack depth = number of chained split states; now an explicit stack, tested on 2000 nested parentheses and 3000 stars); it allocated a fresh visited array per character (now a stamp); the old page claimed 'build in O(m)' while alternation copied exit lists (now the smaller list is appended to the larger); the old page never stated the state bound (m + 1 here, proved), never proved the construction or the simulation, and never said what the empty regex means. Template extended: + and ? operators, '.' as a real ANY state, to_dfa() (subset construction) and DFA::minimize() (Moore). Figure plan: overview yes (the Thompson NFA of (a|b)*abb from viz/regex-finite-automata/figures.ts), step figures 6 (three build steps, three simulation steps on 'aabb') plus the trace table, visualizer yes (RegexViz, new, runs build(), closure() and matches() of the template, opens on (a|b)*abb / aabb), counterexample figure yes (trace without the per-character closure), plus the subset-construction table in Going Deeper; every printed number asserted in figures.test.ts and the model checked against JavaScript RegExp on 400 random regexes in regex.test.ts. Kits: regexmembership (Repo benchmark, motivating; relation brute force on a recursive-descent parse; 10 edge cases; 4 max shapes) and disjointregularexpressions (UVa 1672, new solution: product of two Thompson NFAs with a 0-1 BFS and a non-empty flag; brute = enumeration up to length 10 with a set semantics on the syntax tree; checker; 11 edge cases; 3 max shapes). Injected bugs, regexmembership: no closure after a character (edge 3), no implicit concatenation after ')' (edge 9), star without the loop-back patch (edge 3); disjointregularexpressions: no non-empty flag (edge 2), epsilon moves counted as letters (edge 11, added after plain BFS slipped through), the flag never set (edge 1); template: no closure after a character (the .*ab.* assert), concatenation with the precedence of | (the ab|cb DFA-size assert), + built like * (the random brute-force check), Moore started from one class (the (a|b)*abb size assert). --max 3: 0.69 s worst. Statements checked 2026-12-03: UVa 1672 (official PDF), Timus 1102 (fetched), HackerRank Count Strings (fetched; the constraints block did not render, the limits on the page are the commonly cited ones), LeetCode 10 and 44 from memory of the current statements. VNOJ: none (no VNOI Wiki article on regular expressions or automata in data/vnoj-index.json). Open questions: the tiers of LeetCode, HackerRank, UVa and Timus picks are by feel; the motivating problem is a repo benchmark because no mainstream judge has a plain regex-membership problem with |, *, + and ? (LeetCode 10 has only . and *)."
 ---
 
-This lane is for the moment string matching stops being about:
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import RegexViz from '~/components/viz/regex-finite-automata/RegexViz.svelte';
+import { overview, stepFigure, traceTable, counterexample, dfaTable, scale } from '~/components/viz/regex-finite-automata/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- one fixed literal pattern
-- or many fixed dictionary patterns
+export const ov = overview('en');
+export const f1 = stepFigure('alt', 'en');
+export const f2 = stepFigure('star', 'en');
+export const f3 = stepFigure('accept', 'en');
+export const f4 = stepFigure('closure0', 'en');
+export const f5 = stepFigure('closure2', 'en');
+export const f6 = stepFigure('match', 'en');
+export const tr = traceTable('en');
+export const ce = counterexample('en');
+export const dfa = dfaTable('en');
+export const sc = scale();
 
-and becomes about:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- **a pattern language**
-- Thompson-style epsilon automata
-- and matching by simulating a nondeterministic state set instead of backtracking by hand
-
-The repo's exact first route for this family is:
-
-- starter -> [regex-thompson-nfa.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/regex-thompson-nfa.cpp)
-- flagship note -> [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/)
-- compare point -> [KMP](../kmp/)
-- compare point -> [Aho-Corasick](../aho-corasick/)
-- compare point -> [Suffix Automaton](../suffix-automaton/)
-
-This lane intentionally teaches the **full-string membership route first** for a small regex syntax:
-
-- literal characters
-- concatenation
-- `|`
-- `*`
-- parentheses
-- `.`
-
-It does **not** start from:
-
-- backreferences
-- capture groups
-- lazy quantifiers
-- escaping rules of one industrial regex library
-- or DFA minimization
+When the pattern contains `|`, `*`, `+` or `?`, it is no longer one string but a whole **language** of strings. Trying the choices one by one (backtracking) can take exponential time. This page compiles the pattern into a small automaton with at most one state per pattern character and reads the text once, keeping the **set** of states the automaton could be in: $O(mn)$, whatever the pattern.
 
 ## At A Glance
 
-- **Use when:** the pattern itself is a small regular language, not one fixed literal string
-- **Core worldview:** compile the regex into one epsilon-NFA, then scan the text by maintaining the reachable state set
-- **Main tools:** infix-to-postfix conversion with implicit concatenation, Thompson construction, epsilon-closure, and per-character NFA simulation
-- **Typical complexity:** build in `O(m)`, simulate one text of length `n` in `O(mn)` where `m` is regex length
-- **Main trap:** confusing this lane with industrial regex libraries or with exact fixed-pattern tools that are much simpler
+- **Use when:** the statement gives a pattern with alternation, repetition or wildcards ("does the word match `a(b|c)*d`?", "`?` matches one character, `*` any sequence", "does any word match both expressions?", "how many strings of length $L$ match?"), or a set of allowed words that a text must be cut into; the pattern is a regular language and the question is **full-string membership** (or reduces to it).
+- **Do not use when:**
+  - the pattern is one literal string: [KMP](../kmp/) or [Z-Function](../z-function/) is shorter and linear;
+  - there are many literal patterns and one text: [Aho-Corasick](../aho-corasick/) builds its automaton from the dictionary;
+  - the question is about the substrings of one fixed text: [Suffix Automaton](../suffix-automaton/) is the automaton of all substrings;
+  - the pattern uses backreferences (`(a*)b\1`): the language is not regular and matching is NP-hard in general, no automaton helps;
+  - the judge wants the exact behavior of one library (`std::regex`, PCRE, Python `re`: greedy captures, lazy quantifiers): that is library semantics, not language membership.
+- **Key idea:** a Thompson NFA has one state per literal or operator and at most two outgoing moves per state. After reading a prefix of the text, everything that matters is the **set** of states reachable by that prefix (closed under the epsilon moves). Updating the set costs $O(m)$ per character, so the whole run is $O(mn)$, with no backtracking.
+- **Complexity:** build $O(m)$ time and memory with at most $m + 1$ states; one text of length $n$ in $O(mn)$ time and $O(m)$ extra memory; the optional DFA has up to $2^m$ states ([numbers](#how-far-it-scales)).
+- **Template:** [regex-thompson-nfa.cpp](#the-template): `RegexNFA(re)`, `matches(text)`, `closure`, `to_dfa(alphabet)`, `DFA::minimize()`. **Convention:** 0-based `std::string`; metacharacters `( ) | * + ? .`, every other character a literal; full-string match; states numbered in creation order.
+- **Main trap:** forgetting the epsilon closure after a character (or at the start): a split state in the set reads nothing, and correct matches are lost ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. convert a regex to postfix with explicit concatenation and build its Thompson NFA by hand;
+  2. run the state-set simulation and say why it never needs more than $m + 1$ states per step;
+  3. prove that the construction and the simulation are correct, and explain why backtracking is exponential;
+  4. solve full-match, wildcard and "split into allowed words" problems with the template;
+  5. (Going Deeper) build a DFA by the subset construction, minimize it, intersect two automata, and count accepted strings of length $L$.
 
-Strong study signals:
+## Before You Start
 
-- "the pattern contains `|` or `*`, so the pattern is now a language"
-- "I want the classical regex-as-NFA story from Algorithms 4/e"
-- "the point is to understand automaton simulation, not to call `std::regex`"
+- **Automata with states and transitions** ([Aho-Corasick](../aho-corasick/)): a state remembers what matters about the text read so far, and a character moves it to the next state.
+- **Stacks and operator precedence**: turning `a+b*c` into postfix `abc*+` with an operator stack (the shunting-yard idea); here the operators are `|`, concatenation and the postfix `* + ?`.
+- **Graph search** ([BFS And DFS](../../graphs/bfs-dfs/)): reachability with an explicit stack and a visited mark; the epsilon closure is exactly this.
+- **One literal pattern as an automaton** ([KMP](../kmp/#the-prefix-automaton)): the prefix automaton is the deterministic automaton of a single pattern.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- there is only one literal pattern -> [KMP](../kmp/) or [Z-Function](../z-function/)
-- there are many fixed patterns against one text -> [Aho-Corasick](../aho-corasick/)
-- the real problem is all substrings of one base string -> [Suffix Automaton](../suffix-automaton/) or [Suffix Tree](../suffix-tree/)
-- the task expects PCRE-style features, captures, or backreferences
-- **Practice ladder:** [Regex / Finite Automata Ladder](../../../practice/ladders/strings/regex-finite-automata/)
+1. Convert `a|b c` (with the space meaning concatenation) to postfix, if concatenation binds tighter than `|`.
+2. In a directed graph whose edges are either labeled or unlabeled, which vertices can you reach from `s` without reading any label?
+3. Which of `ab`, `abab`, `aba` match `(ab)*` as a whole string?
 
-## Prerequisites
+<Hint title="Answers">
+1. `abc·|` with `·` for concatenation: `b c` is grouped first, then `a | (bc)`.
+2. Exactly the vertices reachable by a DFS that follows only unlabeled edges (the start included). That set is the **epsilon closure** of `s`.
+3. `ab` and `abab` (and the empty string); `aba` does not, because the whole string must be a sequence of `ab` blocks. If this is unclear, read [Aho-Corasick](../aho-corasick/) for automata and [BFS And DFS](../../graphs/bfs-dfs/) for reachability.
+</Hint>
 
-- [KMP](../kmp/), because you should already know what "one fixed exact pattern" feels like before upgrading to a pattern language
-- [Trie](../trie/) helps as a structural compare point, because automata are still states plus labeled transitions
-- [Aho-Corasick](../aho-corasick/) helps as a compare note, because it is the exact-matching automaton route for many fixed patterns
+**Key terms**
 
-Helpful compare points:
+- **regular expression** (regex): a pattern built from letters with concatenation, alternation `|` and the star `*`; `+` ($X^+ = XX^*$) and `?` ($X? = \varepsilon \mid X$) are shorthands. The set of strings it matches is its **language** $L(R)$.
+- **NFA** (nondeterministic finite automaton): states and moves where one state may have several moves on the same input, including **epsilon moves** that read nothing; it accepts a string if *some* path spelling it reaches an accepting state.
+- **Thompson construction**: builds the NFA of a regex from the NFAs of its parts, one small gadget per operator.
+- **fragment**: a partly built NFA, given by its start state and the list of its **dangling exits** (moves whose target is not set yet).
+- **epsilon closure**: all states reachable from a set by epsilon moves only.
+- **DFA** (deterministic finite automaton): exactly one move per state and letter; the **subset construction** turns an NFA into a DFA whose states are sets of NFA states.
+- **full-string membership**: does the *whole* text belong to $L(R)$? (Searching for a matching substring is a [variant](#search-instead-of-full-match).)
 
-- [KMP](../kmp/): use this when the pattern is one literal string and exact matching is all you need
-- [Aho-Corasick](../aho-corasick/): use this when many literal patterns are known first
-- [Suffix Automaton](../suffix-automaton/): use this when one base string generates the automaton, not one regex
-- [String Hashing](../hashing/): not a fit when exact language membership is the point
+## Motivating Problem: Regex Membership
 
-## Problem Model And Syntax Contract
+> Given $q$ pairs (regex $r$, text $t$), print `1` if the whole of $t$ matches $r$, otherwise `0`.
+> A regex uses lowercase letters and the metacharacters `( ) | * + ? .` with the usual meaning: concatenation is implicit, `*` / `+` / `?` apply to the atom or parenthesized group before them and bind tightest, then concatenation, then `|`; `.` matches any one letter. Regexes are well formed with no empty operand.
+> Limits: $1 \le q \le 10$, $1 \le |r| \le 1000$, $0 \le |t| \le 10^4$ (the text line may be empty). Time limit 1 s.
 
-The canonical task in this lane is:
+This is the repo benchmark [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/), the classical task of Sedgewick and Wayne's [Algorithms 4/e, section 5.4](https://algs4.cs.princeton.edu/54regexp/). **Input:** $q$, then for each query one line with $r$ and one line with $t$. **Output:** one line per query.
 
-- given regex `R`
-- given text `T`
-- decide whether `T` matches `R` **fully**
+| Sample input | Sample output |
+| --- | --- |
+| `a(ab)*b` / `aabab` | `0` |
+| `a(ab)*b` / `aababb` | `1` |
+| `(a\|aa)*b` / `a`$^{40}$ | `0` |
 
-The repo starter gives special meaning only to:
+(The committed sample has 7 queries; these are three of them.) By hand: `a(ab)*b` is `a`, then any number of `ab` blocks, then `b`. `aababb` = `a` + `ab` + `ab` + `b` matches. `aabab` = `a` + `ab` + `ab` and then the final `b` is missing, so no. `(a|aa)*b` cannot match a text without a `b` at all — easy to see by eye, but the next section shows why a program that tries the choices one by one takes forever to find that out.
 
-- `(` and `)`
-- `|`
-- `*`
-- `.`
+## From Brute Force To The Idea
 
-Everything else is treated as a literal character.
+### Notation
 
-The starter semantics are:
+$m = |r|$ is the regex length and $n = |t|$ the text length; $t$ is 0-based and $t[0..i)$ is its prefix of length $i$. States of the NFA are numbered $0, 1, 2, \dots$ in creation order. A **set** of states is written $\{0, 1, 4\}$.
 
-- implicit concatenation
-- `*` applies to the previous atom or parenthesized group
-- `.` matches any single character
-- the whole text must match the whole regex
+### Brute Force: Backtracking
 
-So this lane is **not** teaching the syntax contract of Java / PCRE / Python regex libraries.
+The natural first program walks the regex and the text together and, at every `|` or `*`, **tries one choice and backtracks** if it fails. This is how `std::regex`, Perl, Python and Java match. It is correct, but on `(a|aa)*b` against $a^{40}$ it tries every way to cut the forty `a`s into pieces `a` and `aa` before discovering that no `b` follows. There are $F_{41} = $ {sc.cuts40.toLocaleString('en-US')} such cuts (the Fibonacci numbers: a cut of $a^k$ ends with `a` or `aa`), and the count grows by a factor of about $1.618$ per extra `a`. At $n = 10^4$ the work is beyond any computer.
 
-## From Literal Matching To Regular-Language Matching
+### The Observation: Keep All Choices At Once
 
-### One Literal Pattern
+The backtracker explores one path at a time, but two paths that have read the same prefix and stand in the same automaton state have **the same future**. So instead of a path, keep the **set of states** reachable after the prefix. A set has at most $m + 1$ elements, and the next set depends only on the current set and the next character. That is Thompson's 1968 idea: build an NFA with one state per regex symbol, then simulate it on all branches in parallel.
 
-With KMP or Z, the pattern is one fixed string.
+<GraphView {...ov.graph} />
+<Legend lang="en" items={ov.legend} />
 
-That means:
+What to notice: the whole regex `(a|b)*abb` is eight states. Solid arrows read one letter; dashed arrows are epsilon moves of the two **split** states (2 is the `|`, 3 is the `*`). The text matches if some path from the start state 3 to the accepting state 7 spells it — and the simulation finds out without ever choosing a path.
 
-- every next transition is determined by characters already matched
-- there is no branching from `|`
-- there is no repetition operator creating many possible parse lengths
+### How Far It Scales
 
-### What Changes With Regex
+**Size.** Every literal and every `|`, `*`, `+`, `?` creates exactly one state, concatenation creates none, and one accepting state is added at the end: at most $m + 1$ = {sc.states.toLocaleString('en-US')} states for $m = 1000$, each with at most two moves ([Why It Works](#the-construction-is-small-and-correct)).
 
-The moment the pattern contains:
+**Time.** One simulation step visits each state at most once (a mark per state) and follows at most two moves from each: $O(m)$ per character, $O(mn)$ per text. At the limits that is $m \cdot n = 10^7$ state visits per query and $10^8$ for ten queries, about 0.7 s for the slowest max test of the kit.
 
-- alternation like `a|bc`
-- repetition like `(ab)*`
+**Memory.** A state is `type`, `ch`, `out1`, `out2`: {sc.bytesPerState} bytes, so the NFA takes about {sc.nfaKB} KB; the current set, the next set and the marks are three arrays of $m + 1$ integers. No recursion: the closure uses an explicit stack, so 2000 nested parentheses are fine.
 
-the pattern is no longer one string.
-It is one **set of strings**.
+| Regex Membership, $m = 1000$, $n = 10^4$ | Work per query | Fits in 1 second? |
+| --- | --- | --- |
+| backtracking (`std::regex`, hand-written recursion) | up to exponential: $F_{41} \approx 1.7 \cdot 10^8$ already at $n = 40$ | no |
+| a DFA built in advance (subset construction) | $O(n)$ after a build of up to $2^m$ states | no in the worst case ([exponential blow-up](#subset-construction-from-nfa-to-dfa)) |
+| Thompson NFA, state-set simulation (this page) | $m \cdot n = 10^7$ | yes |
 
-That is why direct prefix-function style matching is no longer the natural lens.
+## Worked Example, Step By Step
 
-### The Thompson Pivot
+The template first turns the regex into postfix with an explicit concatenation operator, written `·` here: `(a|b)*abb` becomes `ab|*a·b·b·`. Then it reads the postfix left to right with a stack of **fragments**. The six figures show three moments of the build and three of the simulation on the text `aabb`; each is one step of the [visualizer](#guided-exercise).
 
-Instead of backtracking over all choices manually:
+### Build, Step 1: Alternation
 
-1. compile the regex into an epsilon-NFA
-2. keep the current epsilon-closed state set
-3. consume the text left to right
+<GraphView {...f1.graph} />
+<Legend lang="en" items={f1.legend} />
 
-This converts:
+What to notice: the literals `a` and `b` became states 0 and 1, each with one dangling exit. The `|` pops both fragments and creates split state 2 with epsilon moves to 0 and 1; the fragment `(a|b)` starts at 2 and still has **two** dangling exits.
 
-- "which parse branch should I try next?"
+### Build, Step 2: Star
 
-into:
+<GraphView {...f2.graph} />
+<Legend lang="en" items={f2.legend} />
 
-- "which NFA states are reachable after this prefix?"
+What to notice: the `*` creates split state 3, which either enters the fragment (to 2) or leaves (its second exit dangles). The exits of 0 and 1 are patched **back to 3**: that loop is what lets the star repeat. The new fragment starts at 3.
 
-That is the core mental upgrade of this lane.
+### Build, Step 3: Concatenation And The Accepting State
 
-## Core Invariants And Why They Matter
+<GraphView {...f3.graph} />
+<Legend lang="en" items={f3.legend} />
 
-The repo starter keeps four contest-facing invariants.
+What to notice: the three literals `a`, `b`, `b` (states 4, 5, 6) were concatenated without creating any state: concatenation only patches the dangling exits of the left fragment to the start of the right one. The last fragment's exit is patched to the new accepting state 7. Eight states for nine regex characters (parentheses make no state).
 
-### 1. Postfix Form Makes Concatenation Explicit
+### Simulate, Step 1: The Start Set
 
-Before building the automaton:
+<GraphView {...f4.graph} />
+<Legend lang="en" items={f4.legend} />
 
-- implicit concatenation is inserted explicitly
-- the regex is converted to postfix
+What to notice: the start state 3 is a split, so it is replaced by everything it reaches by epsilon moves: 3 → 2 → 0, 1 and 3 → 4. The set keeps only states that read a letter (or accept): $\{0, 1, 4\}$.
 
-That is what makes Thompson construction local and stack-based.
+### Simulate, Step 2: After "aa"
 
-### 2. Every Fragment Represents One Regex Subexpression
+<GraphView {...f5.graph} />
+<Legend lang="en" items={f5.legend} />
 
-During Thompson construction, each fragment means:
+What to notice: reading `a` moves 0 back to 3 (closure: 0, 1, 4 again) and 4 on to 5; state 1 dies. After the second `a` the set is the same $\{0, 1, 4, 5\}$: state 5 waits for `b`, and the loop keeps $0, 1, 4$ alive for a later start of `abb`.
 
-- one start state
-- one list of still-unpatched exits
+### Simulate, Step 3: End Of The Text
 
-That is why `concat`, `|`, and `*` can be assembled cleanly without global rewrites.
+<GraphView {...f6.graph} />
+<Legend lang="en" items={f6.legend} />
 
-### 3. Epsilon-Closure Must Be Complete
+What to notice: after `aab` the set is $\{0, 1, 4, 6\}$ and after `aabb` it is $\{0, 1, 4, 7\}$, which contains the accepting state 7: the text matches. The whole run, one row per prefix:
 
-At every text position, the active state set is not just the states reached by characters.
-It must also include everything reachable through epsilon transitions.
+<Matrix rows={tr.rows} colHeaders={tr.colHeaders} marks={tr.marks} title={tr.title} minScale={0.8} />
 
-Missing this closure is the classic bug that makes correct regexes fail spuriously.
+## Guided Exercise
 
-### 4. Match Means Reach The Final Accept State After The Full Text
+The visualizer builds the NFA one postfix symbol at a time, then simulates it on the text, highlighting the template line that runs. It opens on `(a|b)*abb` with the text `aabb`. Predict before stepping.
 
-This starter teaches **full-string membership**.
+1. How many states will `a(b|c)*d` have? Check with the visualizer.
+2. Run `(a|b)*abb` on `babb`. What is the set after `b`, and when does the accepting state appear?
+3. Run `colou?r` on `colour` and on `color`. Which state lets the simulation skip the `u`?
+4. Run `(ab)+` on `ababa`, then `ab` on `ba`. In which run does the early exit `if (cur.empty()) return false` fire, and why does the other run still answer "no match"?
+5. Run `(a|ab)(c|bc)` on `abc`. Two different parses exist (`a`+`bc` and `ab`+`c`). How many times does the simulation handle the final `c`?
 
-So success means:
+<RegexViz client:visible lang="en" />
 
-- after consuming all characters of `T`
-- the epsilon-closed active set contains the accept state
+<Hint title="Check 1">
+Seven: four literals (`a`, `b`, `c`, `d`), one `|`, one `*`, plus the accepting state. Parentheses and concatenation create nothing, so the bound $m + 1 = 9$ is not reached.
+</Hint>
 
-This is different from "find a substring match somewhere inside the line."
+<Hint title="Check 2">
+After `b` the set is $\{0, 1, 4\}$ again: state 1 read `b` and looped back through 3. Nothing has started `abb` yet. The accepting state 7 appears only after the last character, exactly as in the worked example after `aabb`.
+</Hint>
 
-## Complexity And Tradeoffs
+<Hint title="Check 3">
+The split state of `?`. After `colo` the closure contains both the `u` state and the `r` state, because the `?` split moves to `u` or skips it. With `color` the `r` state reads `r`; with `colour` the `u` state reads `u` first.
+</Hint>
 
-With regex length `m` and text length `n`:
+<Hint title="Check 4">
+The early exit fires for `ab` on `ba`: the start set holds only the `a` state, nothing reads `b`, and the set is empty after the first character. For `ababa` the set never becomes empty: after `abab` it holds the `a` state of the loop and the accepting state, and the last `a` leaves only the `b` state. The text ends there, the accepting state is not in the set, so the answer is "no match" without any early exit.
+</Hint>
 
-- construction: `O(m)`
-- simulation of one text: `O(mn)`
-- memory: `O(m)`
+<Hint title="Check 5">
+Once. Both parses arrive at the same moment in the same `c` state, and the set holds each state at most once. This is the whole point of the simulation: different parses that meet in the same state are merged, so the work never multiplies.
+</Hint>
 
-Rule of thumb:
+## Why It Works
 
-- one literal pattern -> [KMP](../kmp/)
-- many literal patterns -> [Aho-Corasick](../aho-corasick/)
-- one regex language with Thompson syntax -> this lane
+### Postfix Makes The Structure Explicit
 
-## Worked Examples
+Concatenation has no symbol in a regex, so the template inserts one (an unprintable byte, never a literal) between every **end of an operand** (a literal, `.`, `)`, `*`, `+`, `?`) and every **start of an operand** (a literal, `.`, `(`). Then the shunting-yard loop outputs operands immediately, outputs the postfix operators `* + ?` immediately (they bind tightest and already follow their operand), and keeps `|` (precedence 1) and concatenation (precedence 2) on a stack, popping operators of greater or equal precedence first (both are left-associative). The output is the postorder of the syntax tree, so the fragment stack in the build always holds exactly the operands that the next operator needs.
 
-### Example 1: Repo Canonical Benchmark
+### The Construction Is Small And Correct
 
-This repo's flagship note:
+Write a fragment as $(s, E)$: start state $s$, list $E$ of dangling exits. For a regex $X$ let $\mathrm{Frag}(X)$ be the fragment built for it.
 
-- [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/)
+**Lemma 1 (fragment invariant).** For every sub-expression $X$, a string $w$ is in $L(X)$ if and only if there is a path from the start of $\mathrm{Frag}(X)$ that spells $w$ (epsilon moves spell nothing) and leaves through one of its dangling exits. Moreover, the fragment's states are new states created while building $X$, one per literal or operator of $X$.
 
-The benchmark is intentionally canonical:
+*Proof* (induction on the postfix order).
 
-- input one regex
-- input one text
-- answer `1/0` for full match
+- *Literal $c$:* one state that reads $c$; its only exit dangles. The only path spells $c$.
+- *Concatenation $XY$:* the exits of $\mathrm{Frag}(X)$ are patched to the start of $\mathrm{Frag}(Y)$, the exits of the result are those of $Y$. A path through the result is a path through $X$ followed by a path through $Y$, which spells $uv$ with $u \in L(X)$, $v \in L(Y)$ — and every such pair gives a path. No new state.
+- *Alternation $X|Y$:* a new split state with epsilon moves to both starts; the exits are the union. A path enters exactly one of the two.
+- *Star $X^*$:* a new split state $s$ that moves to the start of $X$ or leaves; the exits of $X$ are patched back to $s$. A path from $s$ goes around the loop $k \ge 0$ times, each round spelling a word of $L(X)$, then leaves: exactly $L(X)^*$.
+- *Plus and question mark:* $X^+$ is the same loop entered at the start of $X$ (at least one round); $X?$ is a split that enters $X$ or skips it.
 
-So the whole focus is:
+Every case adds at most one state, so the NFA has at most (number of literals and operators) $+ 1 \le m + 1$ states, each with at most two moves. When the last fragment's exits are patched to the accepting state, Lemma 1 for the whole regex says: $w \in L(r)$ iff some path from `start` to `accept` spells $w$.
 
-- parse to postfix
-- build epsilon-NFA
-- simulate the active state set
+### The Simulation Keeps Exactly The Reachable States
 
-### Example 2: Why This Is Not KMP First
+Let $\mathrm{cl}(S)$ be the epsilon closure of a set $S$, restricted (as in the template) to states that read a letter or accept. Define $S_0 = \mathrm{cl}(\{\mathrm{start}\})$ and $S_{i+1} = \mathrm{cl}(\{\mathrm{out}(x) : x \in S_i \text{ reads } t[i]\})$.
 
-If the task is:
+**Lemma 2 (simulation invariant).** $S_i$ is exactly the set of letter-reading or accepting states $y$ such that some path from `start` to $y$ spells $t[0..i)$.
 
-- text `T`
-- literal pattern `P`
-- count or locate exact occurrences
+*Proof.* Induction on $i$. For $i = 0$ the paths spelling the empty string are the epsilon paths, which is the closure. For $i + 1$: a path spelling $t[0..i+1)$ to $y$ ends with one move reading $t[i]$ from some state $x$, followed only by epsilon moves. The part before that move spells $t[0..i)$ and ends in $x$, a letter-reading state, so $x \in S_i$ by induction; the epsilon tail is covered by the closure. Conversely every state the formula adds has such a path.
 
-then the regex language view is unnecessary overhead.
+So $t$ matches iff `accept` $\in S_n$ (Lemma 1 plus Lemma 2), which is the last line of `matches()`. Each step adds a state to the list at most once (the mark) and follows at most two moves per state: $O(m)$ per character. If some $S_i$ is empty, every later set is empty too, which justifies the early exit.
 
-That is:
+### Counterexample: No Closure After A Character
 
-- [KMP](../kmp/)
+Keep the closure at the start but, after reading a character, put the targets $\mathrm{out}(x)$ into the next set as they are:
 
-### Example 3: Why This Is Not Aho-Corasick First
+<Matrix rows={ce.rows} colHeaders={ce.colHeaders} marks={ce.marks} title={ce.title} minScale={0.8} />
+<Legend lang="en" items={[{ mark: 'bad', label: 'wrong set' }]} />
 
-If the task is:
+What to notice: after the first `a`, state 0 moves to the **split** state 3, which reads nothing. Without expanding it, the loop of the star is lost; the second `a` finds no state that reads it, the set becomes empty and `aabb` is rejected although it matches. Lemma 2 fails at $i = 1$: the invariant requires the closure *after every step* ([Common Mistakes](#common-mistakes) 1).
 
-- one text
-- many literal patterns
+## Implementation
 
-then the natural automaton is built from the **dictionary**, not from one regex expression.
+```text
+to_postfix(re):                       # shunting-yard, concatenation made explicit
+    insert CONCAT between (literal . ) * + ?) and (literal . ( )
+    operands and * + ? go to the output; | (prec 1) and CONCAT (prec 2) use the stack
 
-That is:
+build(postfix):                       # one fragment per stack entry: (start, dangling exits)
+    literal c: new CHAR state, push ({s}, exits {s.out1})
+    CONCAT:    pop b, a; patch(a.exits, b.start); push (a.start, b.exits)
+    '|':       pop b, a; s = SPLIT(a.start, b.start); push (s, a.exits + b.exits)
+    '*':       pop a; s = SPLIT(a.start, -); patch(a.exits, s); push (s, {s.out2})
+    '+':       same loop, but push (a.start, {s.out2});  '?': push (s, a.exits + {s.out2})
+    patch(last fragment's exits, new MATCH state)
 
-- [Aho-Corasick](../aho-corasick/)
+matches(t):
+    cur = closure(start)
+    for c in t: cur = closure(out1 of every state in cur that reads c); stop if empty
+    return accept in cur
+```
 
-## Repo Starter Contract
+### The Template
 
-The starter:
+<CodeFromFile path="templates/strings/regex-thompson-nfa.cpp" mark="96-134,151-193,197-228" />
 
-- compiles one regex into one epsilon-NFA
-- supports the Thompson-style syntax listed above
-- answers one full-string membership query
+- **Lines 96–134** are the shunting-yard conversion. Lines 109–114 insert the concatenation operator; line 115 sends operands and the postfix operators straight to the output; `push_op` pops operators of greater or equal precedence first. `CONCAT` is the byte `\x01`, so no input letter can collide with it ([mistake 3](#common-mistakes)).
+- **Lines 151–193** are Thompson's construction, one branch per postfix symbol ([Lemma 1](#the-construction-is-small-and-correct)). A dangling exit is encoded as `2 * state + slot`, so `patch` can fill `out1` or `out2`. Alternation appends the smaller exit list to the larger one, so the total copying stays $O(m \log m)$. The empty regex gives a single state that is both start and accept.
+- **Lines 197–211** are the epsilon closure with an explicit stack and a stamp per state: `mark[x] == stamp` means "already in this list". Only letter-reading and accepting states are stored.
+- **Lines 213–228** are the simulation ([Lemma 2](#the-simulation-keeps-exactly-the-reachable-states)): a closure at the start, a closure after every character, an early exit on an empty set, and the final test `mark[accept] == stamp`.
 
-It does **not** advertise:
+The rest of the file (`to_dfa`, `DFA::minimize`) belongs to [Going Deeper](#going-deeper).
 
-- substring matching by implicit `.*`
-- backreferences
-- captures
-- escapes
-- industrial regex compatibility
+### Full Solution Of The Motivating Problem
 
-## Main Traps
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.cpp" mark="171-191" />
 
-- forgetting that this lane is about a small explicit regex syntax, not library regex behavior
-- trying to use backtracking reasoning instead of state-set simulation
-- missing epsilon-closure transitions
-- choosing this route when one literal exact matcher already solves the task
+Implementation notes:
 
-## Reopen Paths
+- The `RegexNFA` struct is the template's without the DFA part.
+- The text line may be empty, so the input is read with `getline`, never `cin >> t`; trailing `\r` is stripped for files written on Windows.
+- One NFA per query; the work is $O(|r| \cdot |t|)$, at most $10^7$ per query.
 
-- quick recall -> [Regex / Finite Automata hot sheet](../../../notebook/regex-finite-automata-hot-sheet/)
-- one exact literal pattern -> [KMP](../kmp/)
-- many literal patterns -> [Aho-Corasick](../aho-corasick/)
-- one base string as an automaton -> [Suffix Automaton](../suffix-automaton/)
+A second full solution, [disjointregularexpressions.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/regex-finite-automata/disjointregularexpressions.cpp), answers UVa 1672 with the product of two NFAs ([Variants](#intersection-product-automaton-and-disjointness)).
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. No epsilon closure after a character (or at the start).**
+
+```cpp
+if (s.type == CHAR && s.ch == c) nxt.push_back(s.out1);   // WRONG: out1 may be a split state
+```
+
+Test: `(a|b)*abb` on `aabb` must match ([counterexample](#counterexample-no-closure-after-a-character)); with this bug the set dies at the second `a`. Edge case 3 of the kit (`a**` on `aaa`) catches it too.
+
+**2. Concatenation with the precedence of `|`.**
+
+```cpp
+auto prec = [](char op) { return 1; };   // WRONG: concatenation must bind tighter than |
+```
+
+`ab|cd` then parses as `a(b|c)d`. Test: `ab|cd` on `cd` must give 1 (edge case 9).
+
+**3. Missing implicit concatenation after `)`, `*`, `+` or `?`.**
+
+```cpp
+bool left_ends = is_literal(p);   // WRONG: also ')' and the postfix operators
+```
+
+`(a|b)c` then has two operands left on the stack. Test: `(a|b)c` on `bc` (edge case 9). A related trap: using a printable character such as `&` as the internal concatenation operator breaks every regex that contains it.
+
+**4. Searching instead of matching (or the opposite).**
+
+`matches` is **full-string** membership: `ab` does not match `xaby`. If the statement asks "does the line contain a match", wrap the regex as `.*(r).*` or use the [search variant](#search-instead-of-full-match). Test: edge case 6.
+
+**5. Backtracking, or `std::regex`, on adversarial input.**
+
+```cpp
+regex_match(t, regex("(a|aa)*b"));   // exponential on a^40, may overflow the stack on long texts
+```
+
+Library engines backtrack; `(a|aa)*b` on $a^{40}$ takes minutes ([brute force](#brute-force-backtracking)). Test: edge case 4 and max shape 2.
+
+**6. A star without its loop.**
+
+```cpp
+int s = add_state(SPLIT, 0, a.start, -1);   // WRONG if patch(a.outs, s) is missing: X* becomes X?
+```
+
+Test: `(ab)*` must accept `abab`; `a**` on `aaa` (edge case 3).
+
+**7. Recursion in the closure.**
+
+A recursive `add_state` recurses once per chained split state: 3000 stars or 2000 nested `(...|...)` can overflow the default stack on some judges. The template uses an explicit stack (tested on both in `regex-thompson-nfa.test.cpp`).
+
+## Generate Tests And Compare
+
+Regex bugs hide in the parser: precedence, implicit concatenation, nested operators. The brute force therefore parses the regex **in a different way** (recursive descent) and never builds an automaton. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Regex Membership (motivating) | for every syntax-tree node the relation $R[i][j]$ = "$t[i..j)$ matches it": composed for concatenation, united for `\|`, reflexive-transitive closure for `*` | 10 |
+| Disjoint Regular Expressions (UVa 1672) | all strings over the common letters by increasing length up to 10, tested with a set semantics on the syntax tree; a checker accepts any shortest answer | 11 |
+| template | random regexes against the relation brute force, the DFA and the minimal DFA against the NFA on every string up to length 5, minimality by table filling, the $m + 1$ bound | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.gen.cpp" mark="11-21" />
+
+The marked lines are the edge list. Small inputs have up to five queries with about ten operators over `{a, b}` (sometimes `c` and `.`); half of the texts are **sampled from the regex** (a random walk through its syntax tree), because random texts almost never match and would test only the "0" answer. Max inputs have ten queries with $|t| = 10^4$ in four shapes: random regexes up to 1000 characters, the backtracking killers `(a|aa)*b` and `(a*)*b` on $a^{10^4}$, $(a|b)^*a(a|b)^{300}$ (hundreds of active states per character), and 500 nested parentheses with 300 stars.
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.brute.cpp" mark="17-43" />
+
+Run it: `bash ../../../scripts/stress.sh regexmembership 500` in `solutions/strings/regex-finite-automata` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/strings/regex-thompson-nfa.cpp templates/strings/regex-thompson-nfa.test.cpp solutions/strings/regex-finite-automata --max 3` from the repo root (0.69 s for the slowest max test).
+
+**What the kit caught.** With bugs injected on purpose: no closure after a character ([mistake 1](#common-mistakes)) failed edge case 3; no implicit concatenation after `)` ([mistake 3](#common-mistakes)) failed edge case 9; a star without the loop-back patch ([mistake 6](#common-mistakes)) failed edge case 3. In the UVa kit, dropping the non-empty flag failed edge case 2 (`a*` and `a*`), counting epsilon moves as letters failed edge case 11 (added because a plain BFS slipped through the first ten), and a flag that is never set failed edge case 1. In the template, no closure after a character was caught by the `.*ab.*` assert, concatenation with the precedence of `|` by the `ab|cb` DFA-size assert, `+` built like `*` by the random brute-force check, and Moore's refinement started from a single class by the `(a|b)*abb` size assert.
+
+**When a regex test fails,** print the postfix string first (with `·` for concatenation): most bugs are already visible there. Then print the NFA as a list `id: type ch out1 out2`, and the state set after every character. Compare with the brute force's relation on the shortest failing prefix.
+
+**Edge-case checklist for regex matching:**
+
+- the empty text; a one-character regex; `.` against the empty text;
+- stars on stars (`a**`, `(a*)*`), and `+` / `?` on groups;
+- deep nesting (hundreds of parentheses) and long runs of stars: recursion depth;
+- precedence: `ab|cd`, `a|b*`, `(a|b)c`, `ab*`;
+- full match versus search (`ab` against `xaby`);
+- the backtracking killers `(a|aa)*b`, `(a*)*b` on a long run of `a`;
+- letters that never occur in the regex; a text much longer than the regex.
+
+The generators cover all of them.
+
+## Going Deeper
+
+The core decided membership by simulating the NFA. This layer turns the NFA into other machines: a DFA (subset construction) and its minimal form, the product of two automata (intersection, disjointness), automata that count strings; then the other classical constructions (Glushkov, Brzozowski derivatives, back from automata to regexes) and what real engines do.
+A longer treatment in Chinese: OI Wiki, [自动机](https://oi-wiki.org/string/automaton/) (Chinese).
+
+## Variants
+
+### Search Instead Of Full Match
+
+To decide whether **some substring** of $t$ matches, add the start closure to the set before every character (equivalently, match `.*(r).*`). To report where matches end, test `accept` after every character. To find the leftmost-longest match as `grep` does, also remember, for each state in the set, the earliest start position that reached it; when two paths meet, keep the smaller start. All stay $O(mn)$.
+
+**Pitfall:** wrapping as `.*r.*` without parentheses changes the meaning when $r$ contains `|`: `.*a|b.*` is `(.*a)|(b.*)`.
+
+### Subset Construction: From NFA To DFA
+
+Each set that the simulation can reach becomes one **DFA state**; its move on letter $c$ is the next set. `to_dfa(alphabet)` explores the reachable sets with a map from sorted sets to ids; the empty set, if reached, is the dead state. For `(a|b)*abb`:
+
+<Matrix rows={dfa.rows} colHeaders={dfa.colHeaders} marks={dfa.marks} title={dfa.title} minScale={0.8} />
+
+What to notice: four states, and state `D` is accepting because its set contains 7. After the build, matching costs $O(1)$ per character. The price is the size: the language "the $k$-th letter from the end is `a`", $(a|b)^*a(a|b)^{k-1}$, has an NFA with $O(k)$ states but every DFA needs $2^k$ states, because it must remember the last $k$ letters ($k = 3$ gives 8; asserted in the template test).
+
+**When to use it:** the regex is fixed and small, the texts are long or many (Timus 1102: total length $4 \cdot 10^6$, a 31-state NFA whose DFA has fewer than 20 states), or the next step needs determinism (complement, counting). **Lazy DFA** (as in RE2 and grep): build DFA states only when the simulation first reaches them, with a cache that is flushed when it grows too large — the best of both on real inputs.
+
+**Pitfall:** the complement of an NFA is **not** obtained by swapping accepting states (a string may reach both kinds); determinize first, make the DFA complete (dead state), then swap.
+
+### Minimizing A DFA
+
+Two states are **equivalent** if every continuation $w$ leads both to accept or both to reject. Merging equivalent states gives the **minimal DFA**, unique up to renaming of states (Myhill–Nerode theorem): its states are the classes of the relation "$x \equiv y$ iff $xw \in L \Leftrightarrow yw \in L$ for all $w$".
+
+`DFA::minimize()` is **Moore's algorithm**: start from two classes, the accepting and the rejecting states; repeatedly split each class by the classes of its successors (the signature $(\mathrm{cls}[v], \mathrm{cls}[\delta(v, c_1)], \dots)$); stop when the number of classes stops changing. Each round costs $O(D \sigma \log D)$ with the map, and there are at most $D$ rounds. **Hopcroft's algorithm** (1971) refines with the "smaller half" trick in $O(D \sigma \log D)$ total.
+
+*Example:* `ab|cb` over `{a, b, c}` gives a 5-state DFA (start, after `a`, after `c`, accept, dead); the states after `a` and after `c` both need exactly one `b`, so minimization merges them: 4 states (the template's demo prints `5 4`).
+
+*Proof sketch of Moore.* After round $k$, two states are in the same class iff no word of length at most $k$ distinguishes them (induction on $k$). If round $k + 1$ changes nothing, no longer word distinguishes them either, so the classes are exactly the equivalence classes.
+
+**Pitfall:** minimize only reachable states (the subset construction guarantees it); an unreachable state does not change the language but makes the result non-minimal.
+
+### Intersection: Product Automaton And Disjointness
+
+Two regexes $P$ and $D$ share a string iff the **product automaton**, whose states are pairs $(u, v)$, accepts something: an epsilon move on either side moves that side alone, a letter moves both sides on the same letter. UVa 1672 *Disjoint Regular Expressions* asks for the shortest **non-empty** common string.
+
+The repo solution runs a **0-1 BFS** ([Shortest Paths](../../graphs/shortest-paths/#0-1-bfs)) on states $(u, v, \text{used})$: epsilon moves cost 0, letters cost 1, and the bit `used` records that at least one letter was read. Parents rebuild the string. With at most 101 states per NFA there are $2 \cdot 101^2$ product states.
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/disjointregularexpressions.cpp" mark="143-186" />
+
+*Example (the statement's sample):* `a(ab)*a` and `a(a|b)*ba` share `aaba`: `a`·`ab`·`a` and `a`·`a`·`ba`.
+
+**Pitfall 1:** `a*` and `a*` share only the empty string at distance 0 — the answer must be `Wrong` / `a`, so the target is $(\text{accept}, \text{accept}, 1)$, not the first time both accept (edge case 2). **Pitfall 2:** a plain BFS that counts epsilon moves finds the path with the fewest *moves*, not the fewest *letters* (`aaa|b**********` against `aaa|b`: the answer is `b`, edge case 11).
+
+### Counting Strings Of Length L
+
+With a **DFA** (not an NFA: an NFA counts paths, and one string may have many), the number of accepted strings of length $L$ is a path count: $\mathrm{cnt}_{k+1}[v] = \sum_{u, c : \delta(u, c) = v} \mathrm{cnt}_k[u]$. That is $O(L D \sigma)$ by DP, or $O(D^3 \log L)$ with a matrix power ([Matrix Multiplication](../../math/matrix-multiplication/)) when $L$ is up to $10^9$ (HackerRank *Count Strings*). The same "DP over the states of a DFA" is what [digit DP](../../dp/digit-dp/#automaton-state-forbidden-or-required-substrings) and the [Aho-Corasick DP](../aho-corasick/#dp-over-the-automaton) do.
+
+**Pitfall:** the DFA must be complete or the missing moves silently drop strings; and the counts must be taken modulo the judge's modulus at every addition.
+
+### Other Constructions: Glushkov, Brzozowski, Back To A Regex
+
+- **Glushkov (position) automaton** (1961, McNaughton–Yamada 1960): one state per letter occurrence plus a start, no epsilon moves; computed from the sets *first*, *last* and *follow* of the syntax tree. It has exactly (number of letters) $+ 1$ states but up to $O(m^2)$ moves. It is the epsilon-free counterpart of Thompson's NFA.
+- **Brzozowski derivatives** (1964): the derivative $\partial_c L = \{w : cw \in L\}$ is again regular and can be computed on the regex syntactically; $w \in L(r)$ iff the regex $\partial_{w_n} \cdots \partial_{w_1} r$ accepts the empty string. With simplification (associativity, commutativity, idempotence of `|`) there are finitely many derivatives, and they are the states of a DFA built directly from the regex.
+- **Kleene's theorem** (1956): regular expressions and finite automata describe the same languages. The direction "automaton → regex" is **state elimination**: remove states one by one, labeling edges with regexes ($R_{ij} \leftarrow R_{ij} \mid R_{ik} R_{kk}^* R_{kj}$); the result can be exponentially long.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| does the whole text match a regex? | the core: [Thompson simulation](#the-simulation-keeps-exactly-the-reachable-states) |
+| does some substring match? where do matches end? | [search](#search-instead-of-full-match) |
+| a fixed small regex, very long or very many texts | [subset construction](#subset-construction-from-nfa-to-dfa), then $O(1)$ per character |
+| the smallest machine, equivalence of two regexes | [minimization](#minimizing-a-dfa): equal minimal DFAs iff equal languages |
+| a string matching two regexes, or proving there is none | [product automaton](#intersection-product-automaton-and-disjointness) |
+| how many strings of length $L$ match | [DFA + DP or matrix power](#counting-strings-of-length-l) |
+| `?` = one character, `*` = any sequence (glob) | translate to a regex (`?` → `.`, `*` → `.*`), then the core |
+
+## Special Cases And Optimizations
+
+- **Small NFAs as bitsets.** With at most 64 states, a set is one `uint64_t`; precompute, for each letter, the mask of states reading it and, for each single state, its closure mask. One step is then a few word operations per active state, or $O(1)$ per character for Glushkov automata with the Shift-And trick ([Bit Parallelism](../../dp/bit-parallelism/)).
+- **The empty regex and empty operands.** The template treats the empty regex as "matches only the empty string". Empty operands (`()`, `a|`) are not supported; to allow them, push an epsilon fragment (a split with both moves dangling) when an operand is missing.
+- **More syntax.** Character classes `[a-c]` become one state with a set of letters; `{m,n}` repetition expands to $m$ copies plus $n - m$ optional ones, which can multiply the NFA size (`(a|b){1000}` is 2000 literals). Escapes (`\*`) need a lexer before the shunting-yard.
+- **Library regexes.** `std::regex` (ECMAScript, backtracking) is slow to construct and exponential on patterns like `(a|aa)*b`; the libstdc++ implementation also recurses per character and can overflow the stack on long texts. Use it only for small, trusted inputs.
+- **Backreferences** (`(a*)b\1`) leave the regular languages; matching them is NP-complete (Aho 1990), which is why engines that support them must backtrack.
+- **Memory of a DFA.** A complete table costs $D \cdot \sigma$ integers; with $\sigma = 26$ and $D$ up to $10^5$ that is 10 MB. Keep the NFA when $D$ could explode.
+
+## Connections And History
+
+- **The other string automata of the site.** [KMP](../kmp/#the-prefix-automaton) builds the minimal DFA of "contains this one pattern"; [Aho-Corasick](../aho-corasick/) does the same for a dictionary (its trie plus failure links is a DFA after completion); the [Suffix Automaton](../suffix-automaton/) is the minimal DFA of all substrings of a text. All of them are special cases of "a regular language and its automaton"; for those special languages the automaton is built in linear time without any subset construction.
+- **DP over automata.** Counting strings that avoid patterns, [digit DP](../../dp/digit-dp/) with a "remainder" or "forbidden substring" state, and [counting strings of length $L$](#counting-strings-of-length-l) are all DP over the states of a DFA.
+- **Graphs.** Product automata are graph products, and the shortest common string is a [0-1 BFS](../../graphs/shortest-paths/#0-1-bfs).
+- **History.** S. C. Kleene, "Representation of events in nerve nets and finite automata" (1956), introduced regular events and proved their equivalence with automata. M. O. Rabin and D. Scott, "Finite automata and their decision problems" (*IBM J. Res. Dev.* 3, 1959) defined NFAs and the subset construction. R. McNaughton and H. Yamada (1960) and V. M. Glushkov (1961) gave the position automaton; J. A. Brzozowski, "Derivatives of regular expressions" (*JACM* 11, 1964). K. Thompson, "Programming techniques: Regular expression search algorithm" (*CACM* 11(6), 1968) is the construction and simulation of this page, written for the QED editor and later `grep`. J. E. Hopcroft, "An $n \log n$ algorithm for minimizing states in a finite automaton" (1971). R. Cox's articles (2007–2010) revived Thompson's method against backtracking engines and describe RE2.
+
+## Check Yourself
+
+1. How many NFA states does the template build for `(ab|c)*d?`, and why is the bound $m + 1$ not reached?
+
+<Hint title="Answer">
+Literals `a`, `b`, `c`, `d` (4), operators `|`, `*`, `?` (3), plus the accepting state: 8. The regex has $m = 9$ characters; the two parentheses and the implicit concatenations create no state, so 8 is below $m + 1 = 10$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+} else if (c == '*') {
+    Fragment a = std::move(st.back()); st.pop_back();
+    int s = add_state(SPLIT, 0, a.start, -1);
+    patch(a.outs, s);
+    st.push_back({a.start, {2 * s + 1}});
+}
+```
+
+<Hint title="Answer">
+The fragment must start at the split `s`, not at `a.start`: as written, the star can never be skipped, so it behaves like `+`. Input: `a*` against the empty text must match and does not (also `ba*` against `b`).
+</Hint>
+
+3. Is the simulation invariant still true if the closure is computed only once per step, but **before** reading the character instead of after?
+
+<Hint title="Answer">
+Yes, if it is done consistently: keep the raw targets after each character and close the set at the beginning of the next step **and once more at the end** before testing `accept`. The invariant then holds for the closed set at every point where it is used. Forgetting the final closure misses matches that end with an epsilon move into `accept` (for example `a*` on `a`: after reading `a` the raw set is the split of the star, and only its closure contains `accept`).
+</Hint>
+
+4. Two regexes have minimal DFAs with 5 and 7 states. Can they describe the same language?
+
+<Hint title="Answer">
+No. The minimal DFA of a language is unique up to renaming states (Myhill–Nerode), so equal languages have minimal DFAs of the same size. Comparing minimal DFAs (after renaming by a BFS from the start) is an equivalence test for regexes.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "regex automaton" or name the better tool.
+
+   - (a) Does a word match a pattern where `?` stands for one letter and `*` for any sequence?
+   - (b) Count the occurrences of `abc` in a text of length $10^6$.
+   - (c) Can a string of length $4 \cdot 10^6$ be cut into the words `in`, `input`, `one`, `out`, `output`, `puton`?
+   - (d) How many distinct substrings does a string of length $10^5$ have?
+   - (e) Find the shortest non-empty string that matches two given regular expressions.
+   - (f) For 10 000 dictionary words, find which of them occur in a text.
+
+<Hint title="Answer">
+(a) Regex automaton: translate the glob to a regex (LeetCode 44). (b) a trap: one literal pattern, [KMP](../kmp/). (c) Regex automaton: the language is `(in|input|one|out|output|puton)*`; build the DFA once (Timus 1102). (d) a trap: [Suffix Automaton](../suffix-automaton/) or [Suffix Array And LCP](../suffix-array-lcp/). (e) Regex automaton: the [product automaton](#intersection-product-automaton-and-disjointness) (UVa 1672). (f) a trap: [Aho-Corasick](../aho-corasick/).
+</Hint>
+
+6. (Going Deeper) Why does the subset construction of $(a|b)^*a(a|b)^{k-1}$ need $2^k$ DFA states, while the NFA has $O(k)$?
+
+<Hint title="Answer">
+After reading a word, the DFA must know, for each of the last $k$ positions, whether it held an `a`: two different words whose last $k$ letters differ at position $j$ from the end are distinguished by appending $j - 1$ letters. So all $2^k$ possible "last $k$ letters" are pairwise inequivalent (Myhill–Nerode), and the minimal DFA has at least $2^k$ states. The NFA simply guesses which `a` is the $k$-th from the end.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Few judges have pure regex problems; the tiers of LeetCode, HackerRank, UVa and Timus problems are by feel, because those judges publish no rating comparable to Codeforces. No VNOJ problem fits: the VNOI Wiki has no article on regular expressions or automata, so `data/vnoj-index.json` lists none.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Repo benchmark', name: 'Regex Membership', url: '../../../practice/ladders/strings/regex-finite-automata/regexmembership/', note: 'the motivating problem, solved in full above (The Template)' },
+		{ judge: 'LeetCode', name: '10 - Regular Expression Matching', url: 'https://leetcode.com/problems/regular-expression-matching/', note: 'only . and * with the same meaning as here, |s|, |p| at most 20: the template as is; a DP over (i, j) is the usual alternative (Implementation)' },
+		{ judge: 'LeetCode', name: '44 - Wildcard Matching', url: 'https://leetcode.com/problems/wildcard-matching/', note: 'glob syntax: translate ? to . and * to .* first, then full match; lengths up to 2000 (Variant Chooser)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Timus', name: '1102 - Strange Dialog', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1102', note: 'can each string be cut into in, input, one, out, output, puton? The regex (in|input|one|out|output|puton)*, total length 4e6 in 16 MB: build the DFA once (Subset Construction); answers YES / NO' },
+		{ judge: 'UVa', name: '1672 - Disjoint Regular Expressions', url: 'https://onlinejudge.org/external/16/1672.pdf', note: 'shortest non-empty string matching two regexes of up to 100 characters: product of two Thompson NFAs plus 0-1 BFS; solved in the repo (Intersection: Product Automaton And Disjointness)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'HackerRank', name: 'Count Strings', url: 'https://www.hackerrank.com/challenges/count-strings/problem', note: 'how many strings of length L (up to 1e9 in the usual limits) over {a, b} match a fully parenthesized regex: Thompson, subset construction, then a matrix power over the DFA (Counting Strings Of Length L)' },
+	]}
+/>
+
+For *Wildcard Matching*:
+
+<Hint n={1}>
+`?` becomes `.` and every `*` becomes `.*`; the text has only letters, so no escaping is needed. A run of stars `**` becomes `.*.*`, which is harmless for the simulation but explodes a backtracking matcher.
+</Hint>
+
+For *Strange Dialog*:
+
+<Hint n={1}>
+Simulating the 31-state NFA costs about $31 \cdot 4 \cdot 10^6$ steps; building the DFA once with `to_dfa("eintuop")` (the letters of the six words) and then walking it costs one table lookup per character. A letter outside the alphabet means `NO`.
+</Hint>
+
+<Hint n={2}>
+Watch the memory limit (16 MB): read one string at a time; never store all of them.
+</Hint>
+
+For *Count Strings*:
+
+<Hint n={1}>
+The regex has at most 100 characters, so the NFA has at most about 100 states, and in practice the subset construction stays small. Count paths of length $L$ from the start to accepting DFA states with a matrix power, modulo $10^9 + 7$.
+</Hint>
+
+<Hint n={2}>
+Do **not** count on the NFA: `(a|a)` has two paths for one string. Determinize first, keep the dead state, and only then count.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Regular Expressions / Finite Automata: contest checklist">
+
+**Key takeaways:**
+
+- Thompson: one state per literal or operator, at most $m + 1$ states, at most two moves each; concatenation creates no state.
+- Simulate the **set** of states: closure at the start and after every character; match iff `accept` is in the last set. $O(mn)$, never exponential.
+- A DFA (subset construction) is $O(1)$ per character but can have $2^m$ states; minimize with Moore or Hopcroft; intersect with a product.
+
+**Recognition cues:** a pattern with `|`, `*`, `+`, `?`, wildcards or globs; "cut the string into allowed words"; "a string matching both expressions"; "how many strings of length $L$ match".
+
+**Core to know by heart:**
+
+```cpp
+bool matches(const string &text) const {
+    vector<int> mark(states.size(), -1), cur, nxt;
+    int stamp = 0;
+    closure(start, cur, mark, stamp);
+    for (char c : text) {
+        ++stamp; nxt.clear();
+        for (int x : cur)
+            if (states[x].type == ANY || (states[x].type == CHAR && states[x].ch == c))
+                closure(states[x].out1, nxt, mark, stamp);
+        cur.swap(nxt);
+        if (cur.empty()) return false;
+    }
+    return mark[accept] == stamp;
+}
+```
+
+**Before submitting:**
+
+- closure after **every** character ([mistake 1](#common-mistakes)); concatenation binds tighter than `|` ([mistake 2](#common-mistakes));
+- implicit concatenation after `)`, `*`, `+`, `?` ([mistake 3](#common-mistakes)); full match or search? ([mistake 4](#common-mistakes));
+- no `std::regex` on adversarial input ([mistake 5](#common-mistakes)); `getline` for possibly empty lines.
+
+**Limits ↔ complexity:** $m \cdot n$ up to about $10^8$ per test is fine for the simulation; larger total text with a small fixed regex: build the DFA; $L$ up to $10^9$: matrix power over a small DFA.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Run `regex_match` on `(a|aa)*b` against $a^{30}$ live, then $a^{35}$: students watch it slow down. Why?
+2. (10 min) Postfix with explicit concatenation for `(a|b)*abb`, on the board.
+3. (10 min) The three Thompson gadgets (alternation, star, concatenation) and the overview figure; count the states.
+4. (10 min) The visualizer on `aabb`: students predict each state set before stepping.
+5. (10 min) Students code `closure` and `matches` and test `a**`, `(ab)*`, `ab|cd`.
+
+**Homework:** LeetCode 10 and 44 with the template; Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Lemma 1 and Lemma 2 (both inductions), and the counterexample table.
+7. (15 min) The subset construction on `(a|b)*abb` (the DFA table), the $2^k$ blow-up, minimization of `ab|cb`.
+8. (10 min) UVa 1672: the product automaton and the two pitfalls (non-empty, letters versus moves).
+9. (10 min) Run the kit; inject mistakes 1, 2 and 6 and watch which edge case fails.
+
+**Homework:** Timus 1102 and UVa 1672; strong students try HackerRank Count Strings.
+
+**Board example:** `(a|b)*abb` on `aabb`: the sets $\{0,1,4\}$, $\{0,1,4,5\}$, $\{0,1,4,5\}$, $\{0,1,4,6\}$, $\{0,1,4,7\}$.
+
+**Questions to ask:** "Why can two parses never make the work double?" "What does a split state in the set read?" "Why does concatenation create no state?" "Why can't we complement an NFA by swapping accepting states?"
+
+**Typical mistakes:** Common Mistakes 1 (passes regexes without loops), 2 and 3 (pass most hand tests), 4 (statement misread), and 5 whenever a library regex is used.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- K. Thompson, "Programming techniques: Regular expression search algorithm", *Communications of the ACM* 11(6) (1968) 419–422 ([publisher](https://dl.acm.org/doi/10.1145/363347.363387)) — the construction and the simulation of this page.
+- R. Cox, [Regular Expression Matching Can Be Simple And Fast](https://swtch.com/~rsc/regexp/regexp1.html) (2007) — Thompson's method versus backtracking, the $(a?)^n a^n$ benchmark; the template's fragment and patch design follows it.
+- R. Sedgewick and K. Wayne, *Algorithms*, 4th ed., [section 5.4 Regular Expressions](https://algs4.cs.princeton.edu/54regexp/) (Course) — the NFA simulation as taught in a first algorithms course.
+- A. V. Aho, M. S. Lam, R. Sethi, J. D. Ullman, *Compilers: Principles, Techniques, and Tools*, 2nd ed., sections 3.6–3.9 (Reference) — Thompson's construction, the subset construction on `(a|b)*abb`, minimization.
+- J. E. Hopcroft, R. Motwani, J. D. Ullman, *Introduction to Automata Theory, Languages, and Computation*, chapters 2–4 (Reference) — Kleene's theorem, state elimination, Myhill–Nerode, the pumping lemma.
+- M. O. Rabin and D. Scott, "Finite automata and their decision problems", *IBM Journal of Research and Development* 3(2) (1959) 114–125 (Primary) — NFAs and the subset construction.
+- OI Wiki: [自动机](https://oi-wiki.org/string/automaton/) (Chinese) — automata in competitive programming.
+
+**Repo anchors:**
+
+- Template: [regex-thompson-nfa.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/regex-thompson-nfa.cpp) and its stress test `regex-thompson-nfa.test.cpp`
+- [Regex / Finite Automata ladder](../../../practice/ladders/strings/regex-finite-automata/): [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/), [Disjoint Regular Expressions](../../../practice/ladders/strings/regex-finite-automata/disjointregularexpressions/)
+- [Regex / Finite Automata hot sheet](../../../notebook/regex-finite-automata-hot-sheet/), [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Suffix Automaton](../suffix-automaton/) (the minimal DFA of all substrings of one text, built online), [Digit DP](../../dp/digit-dp/) (DP over an automaton's states), and [Aho-Corasick](../aho-corasick/) again, now seen as one more DFA.

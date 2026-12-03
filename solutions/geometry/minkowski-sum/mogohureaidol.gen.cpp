@@ -12,9 +12,15 @@
 // Edge cases:
 //   1. the statement sample
 //   2. three equal triangles, hills at the vertices, at the edge midpoints and just outside
-//   3. coordinates at +-5*10^8 (products of differences need more than 64 bits)
+//   3. coordinates at +-5*10^8 (the largest cross products the problem can produce)
 //   4. parallel edges in different cities (the sum has merged collinear edges), hills on them
 //   5. a hill on every vertex and edge of the sum of three unit squares
+//   6. ALL THREE cities listed CLOCKWISE, with a 10 x 10 grid of hills: catches a solution that
+//      trusts the statement's promise instead of checking the shoelace sign
+//   7. m = 1 and the hill is exactly one third of a vertex of the sum (the fan binary search's corner)
+//   8. three needles at +-5*10^8: almost collinear cities, maximal cross products
+//   9. three cities with identical edge directions: 18 input edges collapse to a 6-gon
+//  10. three equal squares at the coordinate limit, hills at the extremes
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -132,6 +138,44 @@ bool edge(int c) {
         case 5:
             for (auto &x : cs) x = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
             hs = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {2, 0}, {0, 2}, {1, 2}, {2, 1}, {2, 2}, {-1, 0}, {3, 1}};
+            break;
+        case 6:
+            // The statement promises counter-clockwise order; all three cities here are CLOCKWISE,
+            // so this case fails for any solution that trusts the promise instead of checking the
+            // shoelace sign. The brute force hulls all vertex sums and does not care either way.
+            cs[0] = {{0, 6}, {6, 0}, {0, 0}};
+            cs[1] = {{0, 5}, {4, 1}, {1, 0}, {0, 0}};
+            cs[2] = {{2, 4}, {4, 2}, {3, 0}, {0, 1}};
+            for (ll x = -2; x <= 7; ++x)
+                for (ll y = -2; y <= 7; ++y) hs.push_back({x, y});
+            break;
+        case 7:
+            // m = 1, and the single hill is exactly one third of a vertex of the sum: the query
+            // lands on a corner of the polygon, the one place a fan binary search can go wrong.
+            cs[0] = {{0, 0}, {3, 0}, {0, 3}};
+            cs[1] = {{0, 0}, {3, 0}, {0, 3}};
+            cs[2] = {{0, 0}, {3, 0}, {0, 3}};
+            hs = {{3, 0}};
+            break;
+        case 8:
+            // Three needles at the coordinate limit: almost collinear, maximal cross products.
+            cs[0] = {{-L, -L}, {L, -L}, {L, -L + 1}};
+            cs[1] = {{-L, L}, {-L + 1, L}, {-L, L - 1}};
+            cs[2] = {{-L, -L}, {L, L}, {L - 1, L}};
+            hs = {{0, 0}, {L, L}, {-L, -L}, {L, -L}, {-L, L}, {L / 3, L / 3}, {-L / 3, L / 3}};
+            break;
+        case 9:
+            // Every city has the same six edge directions, so the merge takes both pointers at
+            // every step and 18 input edges collapse to a 6-gon.
+            for (auto &x : cs) x = {{0, 0}, {2, 0}, {3, 2}, {2, 4}, {0, 4}, {-1, 2}};
+            hs = {{0, 0}, {2, 0}, {3, 2}, {2, 4}, {0, 4}, {-1, 2}, {1, 2}, {3, 0}, {-1, -1}, {4, 2}, {2, 5}};
+            break;
+        case 10:
+            // The extreme corners of the allowed range, and hills at the extremes too.
+            cs[0] = {{-L, -L}, {L, -L}, {L, L}, {-L, L}};
+            cs[1] = {{-L, -L}, {L, -L}, {L, L}, {-L, L}};
+            cs[2] = {{-L, -L}, {L, -L}, {L, L}, {-L, L}};
+            hs = {{-L, -L}, {L, L}, {L, -L}, {-L, L}, {0, 0}, {L, 0}, {0, -L}};
             break;
         default: return false;
     }

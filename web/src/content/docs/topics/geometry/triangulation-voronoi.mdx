@@ -1,0 +1,919 @@
+---
+title: "Triangulation And Voronoi"
+description: "The Delaunay triangulation (no point inside any triangle's circumcircle) and its dual, the Voronoi diagram (the nearest-site regions): the exact orientation and in-circle predicates and their overflow bounds, Lawson's flips and the lifting map as the proof, the divide-and-conquer template in O(n log n), the Euclidean MST and the largest empty circle as applications, ear clipping for simple polygons, and the 3D convex hull as reading."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 115
+prerequisites:
+  - topics/geometry/convex-hull
+  - topics/geometry/polygon-area-point-location
+  - topics/graphs/mst
+related:
+  - topics/geometry/vector-orientation
+  - topics/geometry/half-plane-intersection
+  - topics/geometry/minimum-enclosing-circle
+  - topics/geometry/nearest-pair
+  - topics/geometry/manhattan-distance
+  - topics/geometry/segment-intersection
+  - topics/dp/interval-dp
+templates:
+  - templates/geometry/delaunay-triangulation.cpp
+  - templates/geometry/ear-clipping.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page, wave 4d (roadmap W8 row: Delaunay / Voronoi, polygon triangulation by ear clipping, 3D hull as reading; Contests gap: ICPC WF 2018 G Panda Preserve). Core: Delaunay triangulation with the empty-circle property, exact predicates (orientation in long long, in-circle in __int128 after translating by d: |det| at most 192 C^4, safe for |x|, |y| up to 9e8; a long long in-circle is safe only up to about 1.48e4), Lawson flips and the lifting map as the proof (flips terminate, locally Delaunay implies Delaunay), the Euclidean MST inside the Delaunay graph as the motivating problem (Library Checker euclidean_mst). Going Deeper: Voronoi from Delaunay, largest empty circle (Panda Preserve, full solution and kit), all nearest neighbors, the proximity-graph chain EMST, RNG, Gabriel, Delaunay, the other construction algorithms (Bowyer-Watson with its super-triangle pitfall, randomized incremental, Fortune, lifting plus 3D hull), ear clipping with the two-ears theorem and its own template, minimum-weight triangulation of a convex polygon, the 3D convex hull as reading. Templates: delaunay-triangulation.cpp (Guibas-Stolfi divide and conquer on an index-based quad-edge, duplicates merged through rep[], edges returned even when every point is collinear, deleted edges reused: 65 MB instead of 141 MB at N = 2e5) and ear-clipping.cpp (O(n^2), either orientation, closed-triangle ear test, 180-degree vertices never clipped). Template tests: Delaunay against the O(n^4) empty-circle brute force with an independent 4x4 determinant (3514 inputs, 2114 with a unique triangulation compared as sets; Euler counts, hull-area equality, separating-axis disjointness; 300 sets at coordinates near 9e8 against a long double in-circle with an error bound); ear clipping by validity (n - 2 triangles, area sum, disjoint interiors, inside the polygon; 5900 random simple polygons in both orientations, comb, spiral, collinear sides). Figure plan: overview yes (Delaunay + Voronoi + one empty circle), step figures 7 (the sweep triangulation, two illegal edges and their flips, the result, the Voronoi dual), counterexample figure yes (a kite whose long diagonal is illegal and misses the MST), ear-clipping figures 3 in Going Deeper; visualizers: TriangulationViz (Lawson flips; the code panel is the flip loop around the template's in_circle, since the template itself merges by divide and conquer) and EarClippingViz (runs the ear_clipping template's own lines). Every number is asserted in viz/triangulation-voronoi/figures.test.ts (16 tests, including 1500 random sets against the O(n^4) brute force and 1500 random polygons). Kits: euclideanmst (brute = Prim O(N^2); checker = spanning tree plus equal sorted weight multisets, as Library Checker judges; 13 edge cases; 6 max shapes) and pandapreserve (brute = every circumcenter of a triple and every bisector crossing a polygon edge, O(n^4); checker = 1e-6 absolute or relative; 12 edge cases; 4 max shapes validated simple by the generator). Injected bugs: see Generate Tests And Compare. --max 3: 0.37 s worst (euclideanmst), 0.33 s (pandapreserve), clang and g++-16. Statements checked 2026-12-03: Library Checker euclidean_mst (task.md, info.toml, example_00.in, checker.cpp from GitHub), Kattis Panda Preserve (statement and the three samples from open.kattis.com), Luogu P4724 (saved HTML). VNOJ: none (data/vnoj-index.json has no problem from a VNOI Wiki article on Delaunay, Voronoi or triangulation). Open questions: (1) the visualizer animates Lawson flips, not the template's divide and conquer (the merge is hard to show in 8 to 80 readable steps); (2) tiers are by feel (Library Checker and Luogu have no rating; Kattis rates Panda Preserve 5.8, Hard); (3) the 3D hull is reading only, no template."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import TriangulationViz from '~/components/viz/triangulation-voronoi/TriangulationViz.svelte';
+import EarClippingViz from '~/components/viz/triangulation-voronoi/EarClippingViz.svelte';
+import { flipDemo, earDemo, overviewDemo, counterDemo, workedSteps, earWorked } from '~/components/viz/triangulation-voronoi/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+export const E = earWorked();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (115 min):* the whole page.
+
+Among all ways to cut a point set into triangles, one is special: the **Delaunay triangulation**, where no point lies inside the
+circle through any triangle's corners. It has at most $3n - 6$ edges, yet it contains every "nearest" relation of the points: the
+nearest neighbor of each point, the Euclidean minimum spanning tree, the largest empty circle. Its dual, the **Voronoi diagram**,
+splits the plane into the regions closest to each point.
+
+## At A Glance
+
+- **Use when:** the statement is about **nearest** points among many: "connect all $n$ points with minimum total length"
+  (Euclidean MST), "the point of a region farthest from every site" (largest empty circle, Voronoi vertices), "for each point,
+  its nearest other point", "the region of the plane served by each station", or "triangulate these points with no thin triangles";
+  and $n$ is too large for the $\Theta(n^2)$ pairs.
+- **Do not use when:**
+  - only **one** closest pair is wanted: [Nearest Pair](../nearest-pair/) is simpler, $O(n \log n)$ with a strip;
+  - the distance is Manhattan or Chebyshev: the Delaunay triangulation is a Euclidean object; use the octant trick of [Manhattan Distance](../manhattan-distance/);
+  - $n$ is a few thousand and the question is one Voronoi cell, or the cells are needed as polygons: $n$ [half-plane intersections](../half-plane-intersection/) of bisectors are $O(n^2 \log n)$ and far simpler to get right;
+  - you must triangulate the inside of one **polygon** (its edges are fixed): that is [ear clipping](#polygon-triangulation-by-ear-clipping), not Delaunay;
+  - the points are in 3D: the 3D analogue needs a [3D convex hull](#the-3d-convex-hull-reading) of lifted points, rarely worth it in a contest.
+- **Key idea:** a triangle is Delaunay when its circumcircle is empty, and an edge is *legal* when the opposite point of its
+  neighbor triangle is outside that circle. Flipping illegal edges always terminates, and a triangulation with no illegal edge is
+  Delaunay. Every MST edge, every nearest-neighbor edge and every Voronoi adjacency is a Delaunay edge.
+- **Complexity:** $O(n \log n)$ time for the triangulation (divide and conquer) and $O(n)$ memory: at most $3n - 6$ edges of 32 bytes,
+  65 MB measured for the whole Euclidean MST at $n = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [delaunay-triangulation.cpp](#the-template): `delaunay(pts)` on a 0-based `vector<Pt>` returns the triangles (counter-clockwise
+  index triples), every Delaunay edge (also when all points are collinear) and `rep[i]`, the copy each duplicate is merged into;
+  integer coordinates with $|x|, |y| \le 9 \cdot 10^8$. [ear-clipping.cpp](#polygon-triangulation-by-ear-clipping): `ear_clipping(poly)`
+  returns the $n - 2$ triangles of a simple polygon.
+- **Main trap:** an in-circle test that overflows (it grows like coordinate$^4$), duplicates left in the input, reading the edges off the
+  triangles (an all-collinear input has none), and treating cocircular points as "inside" ([Common Mistakes](#common-mistakes) 1–4).
+- **After this page you can:**
+  1. write the orientation and in-circle predicates exactly, and state the coordinate range each is safe for;
+  2. run Lawson's flips by hand and prove that they end in the Delaunay triangulation;
+  3. prove that the Euclidean MST uses only Delaunay edges, and solve it in $O(n \log n)$ with the template and Kruskal;
+  4. (Going Deeper) read the Voronoi diagram off the triangulation and find the largest empty circle in a polygon;
+  5. (Going Deeper) triangulate a simple polygon by ear clipping, including 180-degree vertices, and explain the 3D convex hull route.
+
+## Before You Start
+
+- **Orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{orient}(a, b, c) = \operatorname{cross}(b - a, c - a)$ is
+  positive when $a, b, c$ turn counter-clockwise, zero when they are collinear; with integers it is exact.
+- **Convex hull** ([Convex Hull](../convex-hull/)): the smallest convex polygon around the points; a triangulation of a point set always
+  covers exactly its hull.
+- **Point in polygon** ([Polygon Area And Point Location](../polygon-area-point-location/)): the shoelace area and the crossing test.
+- **Minimum spanning tree** ([Minimum Spanning Tree](../../graphs/mst/)): Kruskal sorts the edges and keeps each one that joins two
+  components; the **cycle property** says the heaviest edge of a cycle is in no MST when it is strictly heaviest.
+- **Circumcircle** ([Minimum Enclosing Circle](../minimum-enclosing-circle/)): three non-collinear points have exactly one circle through them.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Is $(1, 1)$ to the left of the directed line from $(0, 0)$ to $(2, 0)$?
+2. A graph has edges of lengths 3, 4 and 5 forming a triangle. Which edge is in no MST, and why?
+3. How many triangles does any triangulation of a convex polygon with $n$ vertices have?
+
+<Hint title="Answers">
+1. Yes: $\operatorname{cross}((2, 0), (1, 1)) = 2 > 0$ ([Vector And Orientation](../vector-orientation/)).
+2. The edge of length 5: it is the strictly heaviest edge of a cycle ([Minimum Spanning Tree](../../graphs/mst/)).
+3. $n - 2$: each diagonal adds one triangle, and the angles of the triangles add up to the polygon's angle sum $(n - 2)\pi$.
+</Hint>
+
+**Key terms**
+
+- **triangulation** of a point set: a set of triangles with corners in the points, interiors disjoint, whose union is the convex hull, using every point as a corner.
+- **circumcircle:** the circle through the three corners of a triangle; **in-circle test:** the sign that says whether a fourth point is inside it.
+- **Delaunay triangulation:** a triangulation in which no point lies strictly inside the circumcircle of any triangle.
+- **illegal edge:** an interior edge $ab$ whose two triangles $abc$ and $bad$ have $d$ strictly inside the circle of $abc$; an **edge flip** replaces $ab$ by $cd$.
+- **site** and **Voronoi cell:** the input points, and the region of the plane closer to one site than to any other; the cells form the **Voronoi diagram**.
+- **cocircular** points: four or more points on one circle; then the Delaunay triangulation is not unique.
+- **lifting map:** $(x, y) \mapsto (x, y, x^2 + y^2)$, which turns "inside a circle" into "below a plane".
+
+## Motivating Problem: Euclidean MST
+
+> Given $N$ points $(x_i, y_i)$, the weight of the edge between points $i$ and $j$ is their Euclidean distance. Print the $N - 1$ edges
+> of a minimum spanning tree of this complete graph, as pairs of 0-based indices; any minimum spanning tree is accepted.
+> Limits: $1 \le N \le 2 \cdot 10^5$, integers with $|x_i|, |y_i| \le 10^4$ (points may coincide). Time limit 5 s.
+
+This is Library Checker [Euclidean MST](https://judge.yosupo.jp/problem/euclidean_mst). The complete graph has $N(N-1)/2 \approx 2 \cdot 10^{10}$
+edges, so neither Kruskal nor Prim can look at all of them.
+
+| Sample input | One accepted output |
+| --- | --- |
+| `5`<br />`-1 -1`<br />`-6 4`<br />`-9 -7`<br />`2 5`<br />`-7 6` | `0 3`<br />`0 1`<br />`1 4`<br />`0 2` |
+
+By hand, with squared lengths (the order of squared lengths is the order of lengths): the ten pairs have squared lengths
+$5\,(1,4)$, $45\,(0,3)$, $50\,(0,1)$, $65\,(1,3)$, $82\,(3,4)$, $85\,(0,4)$, $100\,(0,2)$, $130\,(1,2)$, $173\,(2,4)$, $265\,(2,3)$. Kruskal keeps
+$(1,4)$, $(0,3)$, $(0,1)$, skips $(1,3)$, $(3,4)$ and $(0,4)$ because they close cycles, and keeps $(0,2)$: total length
+$\sqrt5 + \sqrt{45} + \sqrt{50} + 10 \approx 26.015$. The Delaunay triangulation of these five points has 8 of the 10 pairs (it drops
+$(0,4)$ and $(2,3)$) and all four tree edges.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$P$ is the set of $n$ distinct points (duplicates are merged first). $\operatorname{orient}(a, b, c)$ is the cross product above.
+For a counter-clockwise triangle $abc$, $\operatorname{incircle}(a, b, c, d) > 0$ means $d$ is **strictly** inside its circumcircle,
+$= 0$ on it, $< 0$ outside:
+
+$$
+\operatorname{incircle}(a, b, c, d) = \det \begin{pmatrix} a_x - d_x & a_y - d_y & |a - d|^2 \\ b_x - d_x & b_y - d_y & |b - d|^2 \\ c_x - d_x & c_y - d_y & |c - d|^2 \end{pmatrix}.
+$$
+
+The sign flips when $abc$ is clockwise, so the triangle must be counter-clockwise ([mistake 5](#common-mistakes)).
+
+### Brute Force
+
+Prim's algorithm on the complete graph keeps, for each point outside the tree, its distance to the tree, and adds the closest point
+$N - 1$ times: $\Theta(N^2)$ time, $O(N)$ memory. It is correct and is the kit's brute force, but at $N = 2 \cdot 10^5$ that is $4 \cdot 10^{10}$
+distance updates, far beyond the 5 seconds.
+
+### The Observation: The MST Lives Inside The Delaunay Triangulation
+
+If $pq$ is an MST edge, the disk with diameter $pq$ contains no other point: a point $r$ in it would be strictly closer to both $p$
+and $q$ than they are to each other (the angle at $r$ is at least $90°$), and then $pq$ would be the strictly heaviest edge of the cycle
+$p, r, q$. A pair $p, q$ with an empty circle through both is a Delaunay edge ([the proof](#the-mst-uses-only-delaunay-edges)). So it is
+enough to:
+
+1. build the Delaunay triangulation in $O(n \log n)$: at most $3n - 6$ edges;
+2. run Kruskal on those edges only.
+
+<GeometryFrame demo={overviewDemo} lang="en" />
+
+What to notice: each Delaunay triangle has an empty circumcircle (one is drawn), and its center is where three Voronoi cells meet. The
+dashed Voronoi edges cross the Delaunay edges at right angles: the two diagrams are duals of each other.
+
+### How Far It Scales
+
+At the limits of the motivating problem ($N = 2 \cdot 10^5$, coordinates up to $C = 10^4$):
+
+| Route | Work | Fits in 5 seconds? |
+| --- | --- | --- |
+| Prim on the complete graph | $N^2 = 4 \cdot 10^{10}$ distance updates | no |
+| Kruskal on all pairs | $2 \cdot 10^{10}$ edges to sort, 320 GB of memory | no |
+| Delaunay, then Kruskal on its edges (the template) | sort, merge $O(N \log N)$, at most $3N - 6 \approx 6 \cdot 10^5$ edges | yes: 0.26–0.37 s measured on the kit's max shapes |
+
+**Memory.** The template stores each edge as four 8-byte records (an `int` successor and an `int` origin each), 32 bytes, and reuses
+deleted edges, so the at most $6 \cdot 10^5$ live edges take about 19 MB; the whole solution peaks at **65 MB** measured on random points.
+The recursion depth is $\lceil \log_2 N \rceil = 18$.
+
+**Exactness.** Every decision is the sign of a polynomial in the coordinates, so integer input gives exact answers. With
+$|x|, |y| \le C$, a coordinate difference is at most $2C$, so:
+
+- $\operatorname{orient}$ is at most $2 \cdot (2C)^2 = 8C^2$: `long long` is exact up to $C \approx 10^9$;
+- after translating by $d$, each squared length and each $2 \times 2$ minor of the in-circle determinant is at most $8C^2$, each of the
+  three products at most $64C^4$, the sum at most $192C^4$. That fits `long long` ($2^{63}$) only for $C \le 14\,804$, and `__int128`
+  ($2^{127}$) for $C \le 9.7 \cdot 10^8$. The template computes the minors in `long long` and the products in `__int128`, and is
+  stated safe for $|x|, |y| \le 9 \cdot 10^8$.
+
+At $C = 10^4$ even `long long` would be enough, but one more digit in the next problem breaks it silently
+([mistake 3](#common-mistakes)).
+
+## Worked Example, Step By Step
+
+Six points $A(-6, -1)$, $B(-2, 4)$, $C(-1, -4)$, $D(1, 1)$, $E(5, 4)$, $F(6, -2)$; five of them are on the hull, $D$ is inside. Start from any
+triangulation and flip illegal edges until none is left (Lawson's algorithm, the proof route; the template reaches the same result by
+divide and conquer). The whole run is 10 steps of the [visualizer](#guided-exercise).
+
+### Step 1: A Sweep Triangulation
+
+<GeometryFrame demo={flipDemo} step={W.swept} lang="en" />
+
+What to notice: sorting by $x$ and joining each new point to every hull edge it sees gives a valid triangulation with 5 triangles, but
+nothing about it is Delaunay: the long edge $CB$ separates $A$ from $D$, two points that are close to each other.
+
+### Step 2: The First Illegal Edge
+
+<GeometryFrame demo={flipDemo} step={W.illegal1} lang="en" />
+
+What to notice: $D$ lies strictly inside the circle through $C$, $B$, $A$. The quadrilateral $C D B A$ around the edge $CB$ is convex,
+so its other diagonal $AD$ can replace it.
+
+### Step 3: Flip CB Into AD
+
+<GeometryFrame demo={flipDemo} step={W.flip1} lang="en" />
+
+What to notice: the two new triangles $CDA$ and $DBA$ have circles that do not contain each other's fourth corner. A flip never changes
+the number of triangles or edges, only which diagonal a quadrilateral uses.
+
+### Step 4: The Second Illegal Edge
+
+<GeometryFrame demo={flipDemo} step={W.illegal2} lang="en" />
+
+What to notice: the first flip did not fix everything: $F$ is inside the circle through $C$, $E$, $D$, so $CE$ is illegal.
+
+### Step 5: Flip CE Into DF
+
+<GeometryFrame demo={flipDemo} step={W.flip2} lang="en" />
+
+What to notice: after two flips every interior edge is legal. Lawson's theorem ([Why It Works](#locally-delaunay-everywhere-means-delaunay))
+says this local check is enough.
+
+### Step 6: The Delaunay Triangulation
+
+<GeometryFrame demo={flipDemo} step={W.done} lang="en" />
+
+What to notice: all five circumcircles are empty, with radii between 3.28 and 3.69. The MST of the six points (total length 26.29)
+uses only these edges; the sweep triangulation of step 1 missed one of them, and Kruskal on its edges finds a tree of length 26.54.
+
+### Step 7: The Voronoi Diagram
+
+<GeometryFrame demo={flipDemo} step={W.voronoi} lang="en" />
+
+What to notice: 5 triangles give 5 Voronoi vertices (their circumcenters), the 5 interior edges give 5 finite Voronoi edges, and the 5
+hull edges give 5 rays to infinity. The cell of the inner point $D$ is the only bounded one.
+
+## Guided Exercise
+
+The player runs Lawson's flips on the points you type (3 to 8 points, no three on a line, so the sweep stays simple; the template handles
+collinear points). The code panel is the flip loop around the template's own `in_circle`. Predict before stepping.
+
+<TriangulationViz client:visible lang="en" />
+
+1. In the worked example, which edge is flipped first, and which point is inside the circle that makes it illegal?
+2. Enter the square `0 0, 4 0, 4 4, 0 4`. How many flips happen, and what does the Voronoi diagram look like?
+3. Enter the tall kite `-1 0, 1 0, 0 4, 0 -4`. Which diagonal does the sweep choose, and what happens to it?
+4. Enter the hexagon `-6 0, -3 -5, 3 -5, 6 0, 3 5, -3 5`, then add the point `0 1`. How many triangles, finite Voronoi edges and rays
+   are there in each case?
+5. Without running it: $n$ points, $h$ of them on the hull. How many triangles and edges does every triangulation have?
+
+<Hint title="Check 1">
+$CB$, because $D$ is inside the circle through $C$, $B$, $A$. The flip replaces it by $AD$; the second flip then replaces $CE$ by $DF$.
+</Hint>
+
+<Hint title="Check 2">
+No flip at all. The four corners are cocircular, so the in-circle value of the fourth corner is exactly 0: neither diagonal is illegal and
+both are Delaunay. The Voronoi diagram has two "vertices" at the same point $(2, 2)$, joined by an edge of length 0, and four rays: the two
+triangulations have the same Voronoi diagram, a cross ([Special Cases](#special-cases-and-optimizations)).
+</Hint>
+
+<Hint title="Check 3">
+The sweep takes the long vertical diagonal from $(0, -4)$ to $(0, 4)$; $(1, 0)$ is inside the circle of the left triangle, so one flip
+replaces it by the short horizontal diagonal. The short diagonal is also the one the MST needs ([the counterexample](#counterexample-a-triangulation-that-misses-the-mst)).
+</Hint>
+
+<Hint title="Check 4">
+The hexagon: 4 triangles, 3 finite Voronoi edges and 6 rays; every point is on the hull, so every cell is unbounded. With $(0, 1)$ added:
+6 triangles, 6 finite edges and 6 rays; the new point's cell is bounded.
+</Hint>
+
+<Hint title="Check 5">
+$2n - 2 - h$ triangles and $3n - 3 - h$ edges, for **every** triangulation (Euler's formula: $V - E + F = 2$ with $F$ = triangles + the outer
+face, and $3T + h = 2E$). The worked example: $n = 6$, $h = 5$, so 5 triangles and 10 edges. With $h \ge 3$ there are at most $3n - 6$ edges.
+</Hint>
+
+## Why It Works
+
+### The In-Circle Test Is A Lifting Test
+
+Lift every point onto the paraboloid: $\hat p = (p_x, p_y, p_x^2 + p_y^2)$. The points of a circle $|p - o|^2 = r^2$ satisfy
+$p_x^2 + p_y^2 = 2 o_x p_x + 2 o_y p_y + (r^2 - |o|^2)$, a **plane** in the lifted coordinates. So a circle lifts to the intersection of the
+paraboloid with a plane, the inside of the circle lifts to the part of the paraboloid **below** that plane, and
+$\operatorname{incircle}(a, b, c, d)$ is, up to its sign convention, the orientation of the tetrahedron $\hat a \hat b \hat c \hat d$: positive
+exactly when $\hat d$ is below the plane through $\hat a, \hat b, \hat c$.
+
+### Flips Terminate
+
+A triangulation lifts to a piecewise-linear surface over the hull. Flipping an illegal edge $ab$ (with $d$ inside the circle of $abc$)
+replaces the two upper faces of the tetrahedron $\hat a \hat b \hat c \hat d$ by its two lower faces: the surface goes **down** over the
+quadrilateral and stays the same elsewhere. A surface that only goes down never brings back an edge it removed (the removed edge is now
+strictly above the surface), so each of the $\binom{n}{2}$ pairs is flipped away at most once: at most $O(n^2)$ flips.
+
+### Locally Delaunay Everywhere Means Delaunay
+
+**Claim.** If no interior edge is illegal, no point is strictly inside any triangle's circumcircle.
+
+*Proof.* "Edge $ab$ is legal" says the lifted surface bends **upward** across $ab$ (the fourth point is on or above the plane of the
+neighbor triangle). A piecewise-linear function over a convex domain that bends upward across every interior edge is convex. A convex
+function lies on or above each of its tangent planes, so every lifted point is on or above the plane of every triangle: no point is strictly
+inside any circumcircle. $\square$
+
+Together: Lawson's flips stop, and they stop at a Delaunay triangulation. Conversely the lifted surface of a Delaunay triangulation is the
+lower convex hull of the lifted points, which is why [3D convex hulls](#the-3d-convex-hull-reading) also compute it.
+
+### The MST Uses Only Delaunay Edges
+
+**Claim.** Every edge $pq$ of every Euclidean MST is an edge of every Delaunay triangulation.
+
+*Proof.* Let $r$ be any other point in the **closed** disk with diameter $pq$. The angle $prq$ is at least $90°$, so
+$|pr|^2 + |qr|^2 \le |pq|^2$ and both $|pr|$ and $|qr|$ are strictly shorter than $|pq|$. Then $pq$ is the strictly heaviest edge of the cycle
+$p, r, q$ and is in no MST, a contradiction. So the closed disk with diameter $pq$ holds no other point. An edge with such a disk is crossed
+by no edge of any Delaunay triangulation (the circle of the triangle containing the crossing edge would have to contain $p$ or $q$
+strictly inside), so every Delaunay triangulation contains it (de Berg et al., Theorem 9.6). $\square$
+
+Hence Kruskal on the Delaunay edges finds a tree of the same weight as Kruskal on all pairs, and with cocircular points any one of the
+Delaunay triangulations will do.
+
+### Counterexample: A Triangulation That Misses The MST
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: the kite $A(-4, 0)$, $B(4, 0)$, $C(0, 1)$, $D(0, -1)$ triangulated with the long diagonal $AB$ is a perfectly valid
+triangulation, but $D$ is inside the circle of $ABC$ (center $(0, -7.5)$, radius $8.5$). Its edges carry a spanning tree of length
+$3\sqrt{17} \approx 12.37$, while the MST is $CD + AC + BC = 2 + 2\sqrt{17} \approx 10.25$. "Any triangulation" is not enough: the empty-circle
+condition is what the proof uses.
+
+## Implementation
+
+```text
+delaunay(points):
+    sort by (x, y); merge duplicates (remember rep[i])
+    build(l, r):                            # points l..r, sorted
+        2 or 3 points: one edge, or a triangle (just a path if collinear)
+        triangulate the left half and the right half recursively
+        find the lower common tangent: the first cross edge, basel
+        repeat:                             # zip upward
+            left candidate  = next edge around basel's left end
+            right candidate = next edge around basel's right end
+            delete a candidate while the next one around is inside its circle with basel
+            if neither candidate is above basel: stop (upper tangent reached)
+            join basel to the candidate whose circle with basel is empty: the new basel
+    read the edges and the counter-clockwise 3-cycles (the triangles)
+```
+
+Each merge adds or deletes each edge at most once, so it is linear, and the whole construction is $O(n \log n)$
+(Guibas and Stolfi 1985; the quad-edge structure stores each edge with its dual so that "the next edge around a vertex" is one lookup).
+
+### The Template
+
+<CodeFromFile path="templates/geometry/delaunay-triangulation.cpp" mark="36-49,112-125,126-138,139-160,167-186,192-214" />
+
+- **Lines 36–49 (the two predicates).** `orient` in `long long`; `in_circle` translates by `d`, computes the three squared lengths and the
+  three minors in `long long`, and the three products in `__int128`. The comments carry the bounds of [How Far It Scales](#how-far-it-scales).
+- **Lines 112–125 (base cases).** Two points: one edge. Three points: two edges, closed into a triangle unless they are collinear; the
+  two returned edges are the hull edges leaving the leftmost and the rightmost point.
+- **Lines 126–138 (split and the lower tangent).** The halves are separated by $x$ (ties by $y$), so their hulls do not overlap. Walking
+  `ldi` and `rdi` until neither endpoint sees the other's below gives the lowest cross edge `basel`.
+- **Lines 139–160 (the zip).** `lcand` and `rcand` are the next edges around the two ends of `basel`; an edge is deleted while the next
+  candidate lies **strictly** inside its circle with `basel`. The strict test is what makes cocircular points terminate. The new
+  `basel` goes to the candidate whose circle is empty of the other candidate.
+- **Lines 167–186 (duplicates).** Sorting by $(x, y)$ puts copies next to each other; only the first copy (smallest index) enters the
+  triangulation, and `rep` maps every copy to it.
+- **Lines 192–214 (output).** Every live edge, then every face: a 3-cycle of `lnext` with positive orientation is a triangle; the outer
+  face runs clockwise, and an all-collinear input has only the path.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/triangulation-voronoi/euclideanmst.cpp" mark="229-252" />
+
+Implementation notes:
+
+- The candidate edges are the Delaunay edges plus one edge of length 0 from each duplicate to its representative; with them Kruskal
+  always finds exactly $N - 1$ edges.
+- Weights are squared lengths in `long long`: at most $8 \cdot 10^8$ here, exact, and ordered like the lengths.
+- $N = 1$ prints nothing, which is the right answer.
+
+## Common Mistakes
+
+Each mistake comes with an input that exposes it. Mistakes that belong to one variant are written next to it in [Going Deeper](#going-deeper).
+
+**1. Leaving duplicates in the input.**
+
+```cpp
+Delaunay d = delaunay(pts);
+for (auto [a, b] : d.edges) cand.push_back(...);   // WRONG if a point repeats: its copies are never connected
+```
+
+A divide-and-conquer triangulation fed two equal points creates an edge of length 0 and breaks its orientation tests; the template merges
+copies, but then the copies must be joined with edges of length 0. Test: kit edge case 3 (five equal points), where the tree must still
+have 4 edges.
+
+**2. Reading the edges off the triangles.**
+
+```cpp
+for (auto &t : d.tris) for (int k = 0; k < 3; ++k) cand.push_back({t[k], t[(k + 1) % 3]});   // WRONG when everything is collinear
+```
+
+Collinear points have no triangle at all, but they still have a spanning tree: the path in sorted order. Test: kit edge case 2 ($N = 2$)
+and edge case 5 (ten points on a line).
+
+**3. An in-circle test in `long long`.**
+
+```cpp
+ll det = la * (bx * cy - by * cx) + lb * (cx * ay - cy * ax) + lc * (ax * by - ay * bx);   // WRONG above |x| ~ 1.5e4
+```
+
+The determinant grows like $192C^4$, so it overflows `long long` once coordinates pass about $1.48 \cdot 10^4$, and the triangulation
+comes out with the wrong number of triangles. Test: the template test's coordinates near $9 \cdot 10^8$ (the sanitizer reports the overflow,
+and without it the Euler count fails).
+
+**4. Calling cocircular points "inside".**
+
+```cpp
+return det >= 0;   // WRONG: a point ON the circle is not inside it
+```
+
+With four cocircular points each diagonal makes the other illegal, so a flip algorithm flips forever and the divide-and-conquer merge deletes
+edges in a loop. Test: the template test times out on the $6 \times 6$ grid and the lattice circle of radius 5.
+
+**5. Calling the in-circle test with a clockwise triangle.**
+
+The determinant changes sign with the orientation of $abc$, so a clockwise triangle answers "outside" for inside points. Either keep
+triangles counter-clockwise (the template does) or multiply by $\operatorname{sign}(\operatorname{orient}(a, b, c))$. Test: the square
+$(0,0), (4,0), (4,4), (0,4)$ with its center $(2,2)$: from the clockwise triple $(0,0), (0,4), (4,4)$ the determinant is negative although
+the center is inside.
+
+## Generate Tests And Compare
+
+A triangulation fails on specific inputs: duplicates, collinear runs (no triangle at all), cocircular groups (several valid answers),
+thin triangles, and coordinates large enough to overflow the in-circle test. The general workflow (kit layout, the three generator modes,
+`stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This
+section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Euclidean MST (motivating) | Prim on the complete graph, $O(N^2)$; the checker compares the sorted multisets of squared weights, as Library Checker does | 13 |
+| Panda Preserve ([Going Deeper](#largest-empty-circle-panda-preserve)) | every circumcenter of a triple and every bisector crossing a polygon edge, $O(n^4)$, no Delaunay | 12 |
+| template `delaunay` | the $O(n^4)$ empty-circle test of every triple with an independent $4 \times 4$ determinant; Euler counts, hull area, disjoint interiors | in the `.test.cpp` |
+| template `ear_clipping` | no reference answer: $n - 2$ triangles, area sum, disjoint interiors, inside the polygon | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/geometry/triangulation-voronoi/euclideanmst.gen.cpp" mark="3-16" />
+
+The marked lines are the edge list. Small inputs have 1 to 12 points in three coordinate ranges: $[-3, 3]$ (duplicates, collinear and
+cocircular points almost always), $[-30, 30]$ and the full $[-10^4, 10^4]$. Max inputs have $N = 2 \cdot 10^5$ in six shapes: uniform
+random, a $447 \times 447$ grid (cocircular everywhere), one line with duplicates, a strip of height 3, points near a circle, and all points equal.
+
+Run it: `bash ../../../scripts/stress.sh euclideanmst 500` in `solutions/geometry/triangulation-voronoi` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/delaunay-triangulation.cpp templates/geometry/delaunay-triangulation.test.cpp solutions/geometry/triangulation-voronoi --max 3`
+from the repo root (0.37 s for the slowest max shape).
+
+**What the kit caught.** Bugs injected on purpose. Solution: dropping the length-0 duplicate edges ([mistake 1](#common-mistakes)) failed edge
+case 3; taking the edges from the triangles ([mistake 2](#common-mistakes)) failed edge case 2. Template: the `long long` in-circle
+([mistake 3](#common-mistakes)) failed the large-coordinate test (a sanitizer overflow report, and the Euler count without sanitizers);
+`det >= 0` ([mistake 4](#common-mistakes)) ran into the 60-second limit on the cocircular cases; skipping the duplicate merge failed the
+"all duplicates" case; keeping every 3-cycle as a triangle (no orientation check) counted the outer face of a triangle as a triangle and
+failed the $2m - 2 - h$ count. Panda Preserve: forgetting the rays of hull edges failed edge case 7 (a needle triangle, whose answer lies on a
+ray); dropping the edge crossings failed edge case 1 (the first sample, whose answer 50 is on an edge); a ray pointing the wrong way failed
+edge case 1 as well. Ear clipping: an open instead of closed triangle test failed the arrowhead (a 180-degree vertex on the diagonal);
+clipping 180-degree vertices failed the arrowhead listed clockwise; not rechecking the two neighbors after a clip left fewer than $n - 2$
+triangles; assuming counter-clockwise input failed every clockwise polygon.
+
+**When a test fails,** print the points, the triangles with their orientations, and for each triangle the first point the brute force finds
+strictly inside its circle. A triangle count off by one points at the face extraction or a lost hull point; a point inside a circle points at
+the predicate (sign or overflow); a timeout points at cocircular points and a non-strict comparison.
+
+**Edge-case checklist for triangulations:**
+
+- $n = 1$, $n = 2$, all points equal, duplicates mixed with distinct points;
+- all points collinear (horizontal, vertical, diagonal), and a collinear run plus one point off the line;
+- cocircular groups: a square, a grid, the lattice points of one circle, with and without a center point;
+- points in convex position (every point on the hull) and one point inside;
+- very thin triangles, whose circumcenters are far away;
+- the largest coordinates, for the overflow bound.
+
+The generators cover all of them; the $9 \cdot 10^8$ coordinates are in the template test only, since the problems stop at $10^4$.
+
+## Going Deeper
+
+The core built the Delaunay triangulation and used its edges. This layer reads the Voronoi diagram off it and solves the problems that ask
+for Voronoi vertices (the largest empty circle), lists the other structures hidden in the triangulation, compares the construction
+algorithms, triangulates the inside of a simple polygon by ear clipping, and sketches the 3D convex hull.
+
+A longer treatment: CP-Algorithms, [Delaunay triangulation and Voronoi diagram](https://cp-algorithms.com/geometry/delaunay.html); de Berg et
+al., *Computational Geometry*, Chapters 3 (polygon triangulation), 7 (Voronoi diagrams), 9 (Delaunay triangulations) and 11 (3D convex hulls);
+in Chinese: OI Wiki, [三角剖分](https://oi-wiki.org/geometry/triangulation/) (Chinese).
+
+## Variants
+
+### The Voronoi Diagram From The Delaunay Triangulation
+
+The Voronoi cell of a site $s$ is $\{q : |q - s| \le |q - t| \text{ for every site } t\}$, an intersection of $n - 1$ half-planes, so it is
+convex. The two diagrams are **dual**:
+
+- a Voronoi **vertex** is equidistant from three or more sites and has no site closer: it is the center of an empty circle through them,
+  that is the **circumcenter** of a Delaunay triangle;
+- two cells share a Voronoi **edge** exactly when their sites are joined by a Delaunay edge; the Voronoi edge is the piece of the
+  perpendicular bisector between the circumcenters of the two triangles beside that Delaunay edge;
+- for a **hull** edge there is only one triangle: the Voronoi edge is a **ray** from its circumcenter, perpendicular to the hull edge, pointing
+  away from the triangle. The unbounded cells are exactly those of hull points.
+
+So the diagram has $2n - 2 - h$ vertices, $3n - 3 - h$ edges of which $h$ are rays, and it is built in $O(n)$ from the triangulation.
+
+*Example:* the [worked example](#step-7-the-voronoi-diagram): 5 vertices, 5 finite edges, 5 rays.
+
+**Pitfall:** cocircular sites give several Delaunay triangles with the **same** circumcenter, joined by Voronoi edges of length 0; a solution
+that divides by an edge's length or assumes distinct vertices breaks there. A thin triangle has a circumcenter far outside the picture, so keep
+circumcenters in `long double` (or as exact fractions) and never clip them to a box before using them.
+
+### Largest Empty Circle: Panda Preserve
+
+> The **receivers** stand at the $n$ vertices of a simple polygon (counter-clockwise, $3 \le n \le 2000$, integers with $|x|, |y| \le 10^4$).
+> Print the smallest common range that covers every point of the polygon, with an absolute or relative error of at most $10^{-6}$.
+
+This is ICPC World Finals 2018 problem G, Kattis [Panda Preserve](https://open.kattis.com/problems/pandapreserve) (time limit 7 s). The
+answer is $\max_{q \in \text{polygon}} \min_i |q - v_i|$, the radius of the largest circle centered in the polygon with no vertex strictly
+inside. Inside the Voronoi cell of a site $s$ the distance to the nearest site is $|q - s|$, a convex function, so its maximum over
+cell $\cap$ polygon is at a **corner** of that region: a Voronoi vertex inside the polygon, a point where a Voronoi edge crosses a polygon
+edge, or a polygon vertex (distance 0). That gives the solution: build the Delaunay triangulation of the vertices, take every circumcenter that
+lies in the polygon (value: its circumradius), and intersect every Voronoi edge or ray with every polygon edge (value: the distance to either
+site of that edge). $O(n \log n)$ plus $3n \times n = 1.2 \cdot 10^7$ intersections.
+
+<CodeFromFile path="solutions/geometry/triangulation-voronoi/pandapreserve.cpp" mark="253-302" />
+
+The kit's brute force tries every circumcenter of three vertices and every bisector of two vertices crossed with every polygon edge, and
+evaluates the nearest vertex directly: no Delaunay, no Voronoi, $O(n^4)$. The three official samples pass, including the third one with three
+collinear vertices; the four max shapes (a near-circle of radius $10^4$ with almost cocircular vertices, a random star, a 500-tooth comb, a star
+with tiny coordinates) take 0.03–0.33 s.
+
+**Pitfall:** the corners of cell $\cap$ polygon include the crossings with **rays**, not only with finite Voronoi edges: in a needle triangle
+the only Voronoi vertex is far outside the polygon and the answer is where a ray leaves the polygon (kit edge case 7). The general
+**largest empty circle** problem (centers anywhere in the convex hull of the sites) is the same search with the hull as the polygon.
+
+### Nearest Neighbor Of Every Point
+
+Every nearest neighbor $q$ of $p$ is a Delaunay neighbor of $p$. A point $r 
+e p, q$ in the closed disk with diameter $pq$ would see $pq$
+at an angle of at least $90°$, so $|pr| < |pq|$, which contradicts "$q$ is nearest". The closed disk is empty, and by the argument of
+[the MST proof](#the-mst-uses-only-delaunay-edges) $pq$ is in every Delaunay triangulation, even when $p$ has several nearest neighbors.
+So all nearest neighbors cost $O(n \log n)$ for the triangulation plus $O(n)$ to scan the edges, and the closest pair overall is the shortest
+Delaunay edge ([Nearest Pair](../nearest-pair/) finds that one pair more simply).
+
+**Pitfall:** with duplicates, the nearest neighbor of a point is its copy at distance 0; the template's `rep` tells you which points have one.
+
+### The Proximity Graphs Inside Delaunay
+
+$\text{EMST} \subseteq \text{relative neighborhood graph} \subseteq \text{Gabriel graph} \subseteq \text{Delaunay}$. The **Gabriel graph** keeps
+$pq$ when the closed disk with diameter $pq$ is empty (exactly what the MST proof uses), the **relative neighborhood graph** keeps $pq$ when no
+$r$ has $\max(|pr|, |qr|) < |pq|$. Both are filters over the $O(n)$ Delaunay edges. Problems that ask for "all pairs that see each other
+without a closer third point" are one of these.
+
+### Other Ways To Build The Triangulation
+
+| Algorithm | Cost | What it is good for | Trap |
+| --- | --- | --- | --- |
+| Lawson's flips (the [worked example](#worked-example-step-by-step)) | $O(n^2)$ flips worst case | the simplest correct code for $n$ up to a few thousand; also repairs a triangulation after a point moves | needs an edge-adjacency structure; the starting triangulation must be valid |
+| Bowyer–Watson (insert a point, delete every triangle whose circle contains it, re-triangulate the hole) | $O(n^2)$ worst, $O(n \log n)$ expected in random order with point location | the standard incremental method in graphics and meshing | the **super-triangle**: three far vertices around everything; if they are not "infinitely" far, triangles near the hull are wrong (below) |
+| randomized incremental with a history DAG (de Berg et al., Chapter 9) | $O(n \log n)$ expected | a proof-friendly $O(n \log n)$ | the point-location structure is the hard part |
+| divide and conquer, Guibas–Stolfi (the template) | $O(n \log n)$ worst case | contests: exact, deterministic, handles collinear and cocircular points | the quad-edge bookkeeping |
+| Fortune's sweep line (the beach line of parabolas) | $O(n \log n)$ | builds the Voronoi diagram directly | breakpoints of parabolas need floating point; hard to make robust |
+| lifting + 3D convex hull | the hull's cost | one idea for both problems ([below](#the-3d-convex-hull-reading)) | a 3D hull is longer to write than the D&C itself |
+
+**Pitfall (Bowyer–Watson's super-triangle):** with super-triangle corners at, say, $10^5$ for points up to $10^4$, a hull triangle of the real
+points can have a circumcircle that contains a super vertex, so the algorithm keeps a triangle through the super vertex instead and the
+real hull edge disappears when the super vertices are deleted at the end. The fix is symbolic: treat the super vertices as points at
+infinity and give the in-circle test special cases for them, or use one of the other algorithms.
+
+### Polygon Triangulation By Ear Clipping
+
+A different question: triangulate the **inside** of one simple polygon using only its vertices, so that every polygon edge is a triangle edge.
+Every simple polygon with $n$ vertices can be cut into exactly $n - 2$ triangles by $n - 3$ diagonals.
+
+An **ear** is a vertex $v$ with neighbors $u, w$ such that the triangle $uvw$ lies inside the polygon: $v$ is strictly convex
+($\operatorname{orient}(u, v, w)$ has the polygon's orientation, and is not 0) and no other vertex lies in the **closed** triangle $uvw$.
+Cutting off an ear leaves a simple polygon with one vertex fewer, so repeating it $n - 3$ times triangulates the polygon.
+
+**Two ears theorem (Meisters, 1975).** Every simple polygon with $n \ge 4$ vertices has two ears that do not overlap.
+*Proof sketch.* Take a strictly convex vertex $v$ (the lowest-leftmost vertex is one). If $uvw$ contains no other vertex, $v$ is an ear.
+Otherwise let $x$ be the vertex in the closed triangle farthest from the line $uw$: the segment $vx$ is a diagonal, it splits the polygon
+into two smaller simple polygons, and by induction each has an ear away from the diagonal, which is an ear of the whole polygon. A
+180-degree vertex is never an ear (its triangle has area 0), but the induction never needs one.
+
+The template keeps the polygon in a doubly linked ring, computes every ear flag once ($O(n^2)$), and walks around the ring: each clip
+changes the triangles of only its two neighbors, so only those two flags are recomputed in $O(n)$. That is $O(n^2)$ in total.
+
+<CodeFromFile path="templates/geometry/ear-clipping.cpp" mark="32-83" />
+
+On the polygon $(0,-4), (6,-4), (2,2), (-4,0), (-4,-2), (-2,-2), (-6,-4)$ (area 42) the walk meets every kind of vertex:
+
+<GeometryFrame demo={earDemo} step={E.straight} lang="en" />
+
+What to notice: $v_0$ lies on the bottom edge between $v_6$ and $v_1$: a 180-degree vertex, never an ear.
+
+<GeometryFrame demo={earDemo} step={E.blocked} lang="en" />
+
+What to notice: after $v_1$ is cut, $v_2$ is convex but the notch vertex $v_5$ lies inside the triangle $v_0 v_2 v_3$: the diagonal
+$v_0 v_3$ would cross the polygon.
+
+<GeometryFrame demo={earDemo} step={E.last} lang="en" />
+
+What to notice: 5 triangles $= n - 2$, with areas summing to 42; the reflex vertex $v_5$ was skipped once and became a corner of a later ear.
+
+<EarClippingViz client:visible lang="en" />
+
+**Pitfall:** the containment test must be on the **closed** triangle. A vertex lying exactly on the diagonal $uw$ (a collinear vertex) makes
+$uvw$ look empty to an open test, and the cut produces a triangle edge that touches the boundary. The kit's arrowhead with a 180-degree vertex
+on the diagonal catches it. Faster methods exist: splitting into monotone pieces gives $O(n \log n)$ (de Berg et al., Chapter 3), and
+Chazelle's algorithm is $O(n)$ but impractical. A triangulation of a polygon also proves the **art gallery theorem**: $\lfloor n/3 \rfloor$
+guards always suffice (Fisk's proof 3-colors the triangulation).
+
+### Minimum-Weight Triangulation Of A Convex Polygon
+
+For a **convex** polygon every diagonal is valid, and the triangulation that minimizes a sum of triangle costs (perimeters, or a product of
+labels) is an [interval DP](../../dp/interval-dp/): $f(i, j) = \min_{i < k < j} f(i, k) + f(k, j) + \operatorname{cost}(i, k, j)$, $O(n^3)$.
+For a simple polygon the same DP works if $f(i, j) = \infty$ for every chord $ij$ that is not a valid diagonal. For a point set the
+minimum-weight triangulation is NP-hard (Mulzer and Rote, 2008); the Delaunay triangulation is **not** it, although it maximizes the
+smallest angle.
+
+**Pitfall:** "maximize the smallest angle" (Delaunay) and "minimize total edge length" (MWT) are different objectives.
+
+### The 3D Convex Hull (Reading)
+
+The convex hull of $n$ points in space is a convex polyhedron with at most $2n - 4$ triangular faces. The incremental algorithm keeps
+the current hull as a list of faces oriented outward; to add a point $p$, delete every face that $p$ is above (the **visible** faces),
+and connect $p$ to every **horizon** edge (an edge between a visible and an invisible face). That is $O(n^2)$ when the visibility is tested
+against every face, which is fine for $n \le 2000$; with conflict lists and a random insertion order it is $O(n \log n)$ expected
+(de Berg et al., Chapter 11). Gift wrapping is $O(nh)$; Preparata and Hong's divide and conquer is $O(n \log n)$.
+
+The connection to this page: the **lower** hull of the lifted points $(x, y, x^2 + y^2)$, projected back to the plane, is the Delaunay
+triangulation. Its degeneracies are the 3D ones: four coplanar points (the lifted image of four cocircular points), all points coplanar
+(collinear in 2D). Contest codes usually remove them by a tiny random perturbation of the input, which is fine for an area but not for an
+exact combinatorial answer.
+
+*Example:* Luogu P4724 asks for the surface area of the hull of $4 \le n \le 2000$ real points, three decimals: the $O(n^2)$ incremental hull
+with a small perturbation is the standard solution.
+
+**Pitfall:** an orientation test in 3D is a $3 \times 3$ determinant of differences, $O(C^3)$ in size; the lifted coordinate makes it
+$O(C^4)$, the same bound as the 2D in-circle test.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| Euclidean MST, $n$ up to $10^5$ or more | [Delaunay + Kruskal](#the-template) (the core) |
+| the point of a region farthest from all sites | [Voronoi vertices and edge crossings](#largest-empty-circle-panda-preserve) |
+| every point's nearest neighbor | [Delaunay neighbors](#nearest-neighbor-of-every-point) |
+| the Voronoi cells as polygons, $n$ up to a few thousand | one [half-plane intersection](../half-plane-intersection/) per site, or [the dual](#the-voronoi-diagram-from-the-delaunay-triangulation) |
+| a mesh with no thin triangles | Delaunay (it maximizes the minimum angle) |
+| a point moves, the triangulation must be repaired | [Lawson's flips](#other-ways-to-build-the-triangulation) from the old triangulation |
+| triangulate the inside of a simple polygon | [ear clipping](#polygon-triangulation-by-ear-clipping), $O(n^2)$ |
+| cheapest triangulation of a convex polygon | [interval DP](#minimum-weight-triangulation-of-a-convex-polygon), $O(n^3)$ |
+| points in space, hull or surface area | [3D convex hull](#the-3d-convex-hull-reading) |
+
+## Special Cases And Optimizations
+
+- **Duplicates.** Merge them before building; the template does it and returns `rep`. Every consumer must decide what a duplicate means:
+  an edge of length 0 in an MST, distance 0 to its nearest neighbor, nothing for a Voronoi diagram (one site).
+- **All points collinear.** No triangle, no Voronoi vertex; the Delaunay "triangulation" is the path in sorted order, and the Voronoi diagram is
+  $n - 1$ parallel lines. The template returns the path as its edges.
+- **Cocircular points.** Several Delaunay triangulations exist, and all of them have the same Delaunay **graph** (the edges with an empty
+  closed disk) plus some diagonals of the cocircular polygons; the Voronoi diagram is unique. Every application on this page is invariant under
+  that choice. The strict in-circle test (`> 0`) is what makes both the flips and the merge terminate.
+- **Exact or floating point.** With integer input the template is exact up to $9 \cdot 10^8$. With real input use `long double` and an
+  epsilon on the **in-circle value scaled by the magnitudes of its terms**, or Shewchuk's adaptive exact predicates; a fixed epsilon on the raw
+  determinant is meaningless because it grows like $C^4$. Better: scale real input to integers when its decimals allow it.
+- **Circumcenters.** They are rational: $o = a + \frac{(c_y |b'|^2 - b_y' |c'|^2,\; b_x' |c'|^2 - c_x' |b'|^2)}{2 \operatorname{orient}(a, b, c)}$ with
+  $b' = b - a$, $c' = c - a$. Compute them only for output or distances, never feed them back into a predicate.
+- **Memory and speed.** Reusing deleted edges keeps the quad-edge arrays at about $3n$ edges: without it, random input creates about $9n$
+  edges over the whole recursion (141 MB instead of 65 MB at $n = 2 \cdot 10^5$). Sorting once and passing index ranges avoids copying point arrays.
+
+## Connections And History
+
+- **Convex hull.** The Delaunay triangulation is the projected lower hull of the lifted points, and its outer boundary is the 2D
+  [convex hull](../convex-hull/); the divide-and-conquer merge finds the same lower common tangent as the hull merge.
+- **Half-plane intersection.** A Voronoi cell is the intersection of the bisector half-planes of its site, so
+  [Half-Plane Intersection](../half-plane-intersection/) builds one cell in $O(n \log n)$ and checks the diagram on small inputs.
+- **Minimum spanning tree.** The Euclidean MST is [Kruskal](../../graphs/mst/) on at most $3n - 6$ Delaunay edges. In the Manhattan metric the
+  analogue is the octant trick of [Manhattan Distance](../manhattan-distance/), which also leaves $O(n)$ candidate edges.
+- **Nearest pair.** The closest pair is the shortest Delaunay edge; [Nearest Pair](../nearest-pair/) finds it without the triangulation.
+- **Circles.** The in-circle test is the decision of [Minimum Enclosing Circle](../minimum-enclosing-circle/) too, and the empty-circle
+  property is its mirror image (no point inside instead of every point inside).
+- **History.** G. Voronoi (1908) studied the cells for quadratic forms, B. Delaunay (1934) defined the "empty sphere" triangulation;
+  Shamos and Hoey (1975) brought both into algorithms with an $O(n \log n)$ divide and conquer; C. L. Lawson (1977) proved the flip
+  algorithm; Lee and Schachter (1980) and Guibas and Stolfi (1985, the quad-edge structure) gave the divide and conquer used here;
+  Bowyer (1981) and Watson (1981) the incremental method; S. Fortune (1987) the sweep line; Brown (1979) and Edelsbrunner and Seidel (1986)
+  the lifting map. Meisters (1975) proved the two ears theorem; Chazelle (1991) triangulated a simple polygon in linear time; Preparata and
+  Hong (1977) built 3D hulls in $O(n \log n)$.
+
+## Check Yourself
+
+1. Four points $(0, 0)$, $(6, 0)$, $(6, 2)$, $(0, 2)$ form a rectangle. Which diagonal does the Delaunay triangulation use?
+
+<Hint title="Answer">
+Either: the four corners of a rectangle are cocircular (the circle through three corners has the rectangle's diagonal as a diameter), so
+neither diagonal is illegal and both triangulations are Delaunay. The Voronoi diagram is the same for both: a vertex at $(3, 1)$ with four rays.
+</Hint>
+
+2. **Find the bug.** A contestant writes the in-circle test like this:
+
+```cpp
+bool in_circle(Pt a, Pt b, Pt c, Pt d) {
+    long double det = /* the 3x3 determinant, translated by d */;
+    return det > 1e-9;
+}
+```
+
+The input has $|x|, |y| \le 10^6$. What goes wrong?
+
+<Hint title="Answer">
+Two things. The determinant reaches about $192 \cdot 10^{24} \approx 2 \cdot 10^{26}$, and `long double` keeps 64 mantissa bits, so its rounding
+error is around $10^7$: the comparison with $10^{-9}$ is pure noise, and cocircular or nearly cocircular points get random answers (a loop or a
+wrong triangle). Use integers: here the minors fit `long long` and the products fit `__int128` ([mistake 3](#common-mistakes)); with
+real input, compare against an error bound proportional to the magnitudes ([Special Cases](#special-cases-and-optimizations)).
+</Hint>
+
+3. **Is the claim still valid?** "Every MST edge is a Delaunay edge" was proved for the Euclidean distance. Does it hold for the squared
+   distance? For the Manhattan distance?
+
+<Hint title="Answer">
+Squared distance: yes. Kruskal only compares edge weights, and squaring is increasing, so the MSTs are the same trees. Manhattan distance: no,
+because the proof uses Euclidean disks. The points $P_0(6, 4)$, $P_1(0, 4)$, $P_2(1, 2)$, $P_3(5, 6)$ are a counterexample: the Delaunay
+triangulation uses the diagonal $P_2 P_3$, not $P_0 P_1$, and the best Manhattan tree on its edges has length 13, while the Manhattan MST
+$P_0 P_1$ (6), $P_1 P_2$ (3), $P_0 P_3$ (3) has length 12. The Manhattan MST needs the octant trick of [Manhattan Distance](../manhattan-distance/).
+</Hint>
+
+4. Why can the flip algorithm never flip the same pair of points back in?
+
+<Hint title="Answer">
+Each flip lowers the lifted surface over its quadrilateral and changes nothing elsewhere. An edge that was flipped away now lies strictly above
+the surface, and a surface that only goes down cannot rise to it again ([Flips Terminate](#flips-terminate)). So at most $\binom{n}{2}$ flips happen.
+</Hint>
+
+5. A polygon has 12 vertices, 4 of them reflex and 2 of them 180-degree vertices. How many triangles does ear clipping return, and can a
+   reflex vertex ever be clipped?
+
+<Hint title="Answer">
+$12 - 2 = 10$ triangles, always $n - 2$. A reflex vertex is never an ear while it is reflex, but after its neighbors are clipped its new
+neighbors may make it convex, and then it can be clipped (in the [example](#polygon-triangulation-by-ear-clipping) the notch vertex $v_5$ ends
+up as a corner of an ear). The same holds for a 180-degree vertex.
+</Hint>
+
+6. **Which statement fits this technique?**
+
+   - (a) "Given $2 \cdot 10^5$ points, connect them all with minimum total length of straight segments."
+   - (b) "Given $10^5$ points, print the distance of the closest pair."
+   - (c) "Given $n$ towers, find the point of the country farthest from every tower."
+   - (d) "Given a simple polygon, cut it into triangles using only its vertices."
+   - (e) "Given $n$ points, connect them with minimum total Manhattan length."
+   - (f) "Given $n$ points, for each point print the index of its nearest other point."
+
+<Hint title="Answer">
+(a) this page, the [motivating problem](#motivating-problem-euclidean-mst). (b) a trap: [Nearest Pair](../nearest-pair/) is simpler
+(the shortest Delaunay edge works too). (c) this page, [Voronoi vertices](#largest-empty-circle-panda-preserve). (d) this page's
+[ear clipping](#polygon-triangulation-by-ear-clipping), not Delaunay: the polygon edges are fixed. (e) a trap:
+[Manhattan Distance](../manhattan-distance/) (the octant MST). (f) this page, [Delaunay neighbors](#nearest-neighbor-of-every-point).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Delaunay and Voronoi problems are rare in contests: Codeforces has almost none in its main
+problem set, so the ladder is short and leans on Library Checker, Kattis and Luogu, whose tiers are by feel (Kattis rates Panda Preserve
+5.8, Hard; Luogu labels P4724 NOI/NOI+/CTS because 3D hulls are rare, not because the code is long). No VNOJ problem fits: no VNOI Wiki
+article on Delaunay, Voronoi or triangulation appears in `data/vnoj-index.json`.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Euclidean MST', url: 'https://judge.yosupo.jp/problem/euclidean_mst', note: 'the motivating problem, solved in full above (The MST Uses Only Delaunay Edges); duplicates and collinear inputs are in the official tests', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4724 【模板】三维凸包 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4724', note: 'the surface area of the 3D convex hull of 4 ≤ n ≤ 2000 real points, three decimals, 1 s: the O(n²) incremental hull with a small perturbation (The 3D Convex Hull)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Kattis', name: 'Panda Preserve', url: 'https://open.kattis.com/problems/pandapreserve', note: 'ICPC World Finals 2018 G: the largest empty circle centered in a simple polygon with sites at its 3 ≤ n ≤ 2000 vertices; Voronoi vertices plus crossings of Voronoi edges and rays with the polygon (Largest Empty Circle: Panda Preserve)', verified: true },
+	]}
+/>
+
+For *P4724*:
+
+<Hint n={1}>
+Start from four points that are not coplanar (the statement guarantees $n \ge 4$, but not general position). Keep the faces oriented so that
+the inside is behind each face; a new point is outside the hull exactly when it is in front of some face.
+</Hint>
+
+<Hint n={2}>
+Mark the faces the new point sees, find the horizon (edges with a seen face on one side only), delete the seen faces and add one triangle per
+horizon edge. Coplanar points make "sees" ambiguous: perturb every coordinate by a random amount around $10^{-8}$, which changes the area far below
+the three printed decimals.
+</Hint>
+
+For *Panda Preserve*:
+
+<Hint n={1}>
+The answer is the largest distance from a point of the polygon to its **nearest** vertex. Inside one Voronoi cell that distance is convex, so
+the maximum is at a corner of (cell ∩ polygon).
+</Hint>
+
+<Hint n={2}>
+The corners are the Voronoi vertices inside the polygon and the crossings of Voronoi edges **and rays** with polygon edges. With $n \le 2000$,
+testing every Voronoi edge against every polygon edge is only $1.2 \cdot 10^7$ intersections; the full solution and its kit are in
+[Going Deeper](#largest-empty-circle-panda-preserve).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Triangulation and Voronoi: contest checklist">
+
+**Key takeaways:**
+
+- Delaunay = no point strictly inside any circumcircle; at most $3n - 6$ edges; flips of illegal edges end there.
+- It contains the Euclidean MST, every nearest-neighbor edge and the closest pair; its dual is the Voronoi diagram.
+- Voronoi vertices are circumcenters; Voronoi edges join the circumcenters of neighboring triangles; hull edges give rays.
+- Ear clipping triangulates a simple polygon in $O(n^2)$ with a closed-triangle test.
+
+**Recognition cues:** "minimum total length to connect all points" with large $n$, "farthest from every site", "nearest station region",
+"nearest other point for each point", "split this polygon into triangles".
+
+**Core to know by heart:**
+
+```cpp
+// > 0: d strictly inside the circle of counter-clockwise a, b, c
+ll ax = a.x - d.x, ay = a.y - d.y, bx = b.x - d.x, by = b.y - d.y, cx = c.x - d.x, cy = c.y - d.y;
+__int128 det = (__int128)(ax*ax + ay*ay) * (bx*cy - by*cx) + (__int128)(bx*bx + by*by) * (cx*ay - cy*ax)
+             + (__int128)(cx*cx + cy*cy) * (ax*by - ay*bx);
+```
+
+**Before submitting:**
+
+- duplicates merged and reconnected ([mistake 1](#common-mistakes)); edges taken from the edge list, not the triangles ([mistake 2](#common-mistakes));
+- the in-circle test in `__int128`, coordinates within its bound ([mistake 3](#common-mistakes));
+- strict `> 0` for "inside" ([mistake 4](#common-mistakes)); triangles counter-clockwise ([mistake 5](#common-mistakes));
+- Voronoi rays for hull edges, circumcenters kept unrounded ([Variants](#the-voronoi-diagram-from-the-delaunay-triangulation)).
+
+**Limits ↔ complexity:** $n \le 3000$ → Prim $O(n^2)$ is enough for an MST; $n \le 2 \cdot 10^5$ → the template, about 0.4 s and 65 MB;
+Voronoi against a polygon of $m$ edges → $O(nm)$ crossings, fine for $2000 \times 2000$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Euclidean MST on the board with five points: why are $2 \cdot 10^{10}$ edges too many?
+2. (10 min) The empty-circle property; the in-circle determinant; students compute one by hand.
+3. (15 min) Lawson's flips on the worked example with the visualizer; students predict the illegal edge.
+4. (10 min) The proof that MST edges are Delaunay edges (the disk with diameter $pq$), and the kite counterexample.
+5. (5 min) The template as a black box: what it returns, duplicates and collinear inputs.
+
+**Homework:** Library Checker Euclidean MST; Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The lifting map: why flips terminate and why "locally Delaunay" is enough.
+7. (10 min) The overflow bound $192C^4$: which coordinates break `long long`, which break `__int128`.
+8. (10 min) Voronoi from Delaunay and the Panda Preserve candidates.
+9. (10 min) Ear clipping with the second visualizer: the 180-degree vertex and the closed-triangle test.
+
+**Homework:** Kattis Panda Preserve; strong students write the $O(n^2)$ 3D hull for Luogu P4724.
+
+**Board example:** the six points $A(-6, -1)$, $B(-2, 4)$, $C(-1, -4)$, $D(1, 1)$, $E(5, 4)$, $F(6, -2)$: two flips ($CB \to AD$, $CE \to DF$),
+5 triangles, 10 edges, MST 26.29 against 26.54 on the sweep triangulation.
+
+**Questions to ask:** "Why can a flip never come back?" "Why does the MST need the empty-circle condition and not just any triangulation?"
+"What happens to the triangulation when four points are cocircular?"
+
+**Typical mistakes:** Common Mistakes 1 and 2 (pass the random tests, fail the official edge cases), 3 (passes every test at $10^4$, fails
+at $10^6$), and 4 (an infinite loop on a grid).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Delaunay triangulation and Voronoi diagram](https://cp-algorithms.com/geometry/delaunay.html) (Reference): the
+  Guibas–Stolfi divide and conquer on a quad-edge structure; the template follows it, with index-based records, a translated in-circle
+  test with stated bounds, merged duplicates, edges for collinear input and reused deleted edges.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., Springer 2008:
+  Chapter 3 (polygon triangulation), Chapter 7 (Voronoi diagrams, Fortune's algorithm), Chapter 9 (Delaunay triangulations: Theorem 9.6 on
+  Delaunay edges, the flip algorithm, the randomized incremental algorithm, the EMST), Chapter 11 (3D convex hulls).
+- L. Guibas, J. Stolfi, "Primitives for the manipulation of general subdivisions and the computation of Voronoi diagrams", *ACM Transactions
+  on Graphics* 4(2), 1985, 74–123.
+- C. L. Lawson, "Software for C¹ surface interpolation", in *Mathematical Software III*, Academic Press 1977 (the flip algorithm).
+- G. H. Meisters, "Polygons have ears", *American Mathematical Monthly* 82(6), 1975, 648–651.
+- J. R. Shewchuk, "Adaptive precision floating-point arithmetic and fast robust geometric predicates", *Discrete & Computational Geometry*
+  18(3), 1997, 305–363 (exact orientation and in-circle tests on real input).
+- J. R. Shewchuk, [Lecture notes on Delaunay mesh generation](https://people.eecs.berkeley.edu/~jrs/meshpapers/delnotes.pdf), UC Berkeley (Course):
+  the parabolic lifting map and the Delaunay lemma ("locally Delaunay everywhere means Delaunay"), used for Why It Works.
+- A. Lubiw, [CS763 Lecture 11](https://cs.uwaterloo.ca/~alubiw/CS763/2022/CS763-Lecture11-final.pdf), University of Waterloo (Course): legal edges, flips, and their termination.
+- Library Checker [Euclidean MST](https://judge.yosupo.jp/problem/euclidean_mst): statement, limits, sample and checker read from the
+  `library-checker-problems` repository on 2026-12-03. Kattis [Panda Preserve](https://open.kattis.com/problems/pandapreserve): statement,
+  limits and the three samples read 2026-12-03. Luogu P4724: saved statement read 2026-12-03.
+- OI Wiki: [三角剖分](https://oi-wiki.org/geometry/triangulation/) (Chinese).
+
+**Repo anchors:**
+
+- Templates: [delaunay-triangulation.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/delaunay-triangulation.cpp) (with `delaunay-triangulation.test.cpp`),
+  [ear-clipping.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/ear-clipping.cpp) (with `ear-clipping.test.cpp`)
+- Notes: [Euclidean MST](../../../practice/ladders/geometry/triangulation-voronoi/euclideanmst/), [Panda Preserve](../../../practice/ladders/geometry/triangulation-voronoi/pandapreserve/), [Triangulation And Voronoi ladder](../../../practice/ladders/geometry/triangulation-voronoi/)
+- [Triangulation And Voronoi hot sheet](../../../notebook/triangulation-voronoi-hot-sheet/), [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Half-Plane Intersection](../half-plane-intersection/) (a Voronoi cell, one site at a time),
+[Manhattan Distance](../manhattan-distance/) (the MST in another metric), and [Minkowski Sum](../minkowski-sum/) for the other convex
+constructions of this level.

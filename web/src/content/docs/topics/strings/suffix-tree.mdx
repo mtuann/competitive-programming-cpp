@@ -1,201 +1,650 @@
 ---
 title: "Suffix Tree"
-description: "Suffix tree is the compressed suffix-trie view of one static string."
+description: "The compressed trie of all suffixes of one text: at most 2n nodes, built online in linear time by Ukkonen's algorithm, answering 'where does p occur, how often, first where' in O(|p|) by walking edges and reading subtree data. Proofs, the open end and suffix links, generalized trees for several strings, sums over all distinct substrings, the tree as a suffix array with LCP, and the link to the suffix automaton of the reversed string."
 level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
-  - topics/strings/suffix-array-lcp
   - topics/strings/trie
+  - topics/strings/suffix-array-lcp
 related:
   - topics/strings/suffix-automaton
   - topics/strings/aho-corasick
+  - topics/strings/bwt-fm-index
+  - topics/strings/kmp
+  - topics/graphs/lca
+templates:
+  - templates/strings/suffix-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType data-structure), wave 4d. Kept from the old page: the compressed-trie view, the unique terminator '{', edges stored as text intervals s[l, r), a pattern may end in the middle of an edge, min_start (now first[]) as subtree data, Ukkonen's go / split / get_link shape from CP-Algorithms, the compare points (suffix array, suffix automaton, Aho-Corasick), CSES 2104 as the motivating problem and the CP-Algorithms / OI Wiki / USACO Guide references. Correctness fixes: the old page never proved the 2n node bound, the linear time, or why a pattern ending inside an edge is still answered by the node below; the old template exposed only first_position and contains, kept the terminator at the end of the child order (so the leaf order was not the suffix array), recomputed children lists in compute_min_starts and had no stress test at all; the old note claimed 'Difficulty: hard' for the first suffix-tree problem. Template rewritten around the same Ukkonen core: terminator sorted first so that the preorder of the leaves is the suffix array, an optional separator '|' for generalized trees, finalize() with an iterative preorder, depth[], leaves[], first[], plus locate / first_position / count / distinct_substrings / suffix_array. New templates/strings/suffix-tree.test.cpp (structure, suffix links, every substring query, 3000 random texts, separator texts, and five 2 * 10^5 texts checked against a doubling suffix array and Kasai). Figure plan: overview yes (the tree of the CSES sample aybabtu with the query bab ending inside an edge, viz/suffix-tree/figures.ts), step figures 6 (Ukkonen on abab: phase 1, an implicit phase, the split, the split made by get_link, the finished tree with suffix links, the query ba) plus the phase table, visualizer yes (SuffixTreeViz, new, runs go / split / get_link / extend / locate of the template, opens on abab / ba), counterexample figure yes (the tree without the terminator loses the counts of a, b, ab), plus the leaf-order = suffix-array table in Going Deeper; every printed number asserted in figures.test.ts, the model checked against brute force on 300 random texts in ukkonen.test.ts. Kits: patternpositions (CSES 2104, motivating; brute std::string::find; 10 edge cases; 4 max shapes), string (Codeforces 123D, new; brute = map of all substrings; 10 edge cases; committed a^100000 sample for the 64-bit answer 166671666700000), matchandcatch (Codeforces 427D, new, generalized tree; brute by direct counting; 12 edge cases). Injected bugs: template - get_link without skipping the first character below the root (abab size assert), leaf edges with a closed end (abab size assert), queries that compare only the first character of each edge (CSES sample assert), a terminator that is not unique (abab size assert), the terminator leaf counted as a suffix (leaf-count assert on the big texts); patternpositions - a pattern ending inside an edge rejected (sample), first-character-only comparison (sample), first[] of the node above (edge 5); string - terminator counted in the edge length (sample 1), 32-bit products (sample 4), leaf edges skipped (sample 1); matchandcatch - no separator (sample 4), c1 + c2 == 2 instead of one each (small seed 1), depth[v] instead of depth[parent] + 1 (sample 2). --max 3: 0.39 s worst. Statements checked 2026-12-03: CSES 2104 and 2106 (fetched), Codeforces 123D and 427D (teacher's saved HTML, text only), CSES 2105 (already verified in the suffix-automaton review); Codeforces 873F listed from the Codeforces API (title, rating) and added to the download list. VNOJ: none (data/vnoj-index.json has no suffix-tree article). Open questions: the Easy / Medium / Hard split of CSES problems is by feel."
 ---
 
-Suffix tree is the compressed suffix-trie view of one static string.
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import SuffixTreeViz from '~/components/viz/suffix-tree/SuffixTreeViz.svelte';
+import { overview, stepFigure, phaseTable, counterexample, suffixArrayTable, scale } from '~/components/viz/suffix-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Among the heavy exact string structures in this repo:
+export const ov = overview('en');
+export const f1 = stepFigure('p1', 'en');
+export const f2 = stepFigure('stop3', 'en');
+export const f3 = stepFigure('split', 'en');
+export const f4 = stepFigure('linkSplit', 'en');
+export const f5 = stepFigure('final', 'en');
+export const f6 = stepFigure('query', 'en');
+export const ph = phaseTable('en');
+export const ce = counterexample('en');
+export const sat = suffixArrayTable('en');
+export const sc = scale();
 
-- [Suffix Array And LCP](../suffix-array-lcp/) is usually the cleanest static suffix-order tool
-- [Suffix Automaton](../suffix-automaton/) is the strongest online "all substrings of one base string" state machine
-- suffix tree is the direct compressed-index view when you want to walk substring queries on edge intervals
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-This page teaches the contest route that matters most:
-
-1. append one unique terminator
-2. build the compressed suffix tree once
-3. answer substring existence or earliest-occurrence queries by walking compressed edges and reading subtree metadata
+Every occurrence of a pattern in a text is the beginning of some suffix of the text. Put all suffixes into one trie, squeeze every chain of single-child nodes into one edge, and you get the **suffix tree**: at most $2n$ nodes, built in linear time, where "does $p$ occur, how often, and where first?" is a walk of $|p|$ characters from the root plus one stored number.
 
 ## At A Glance
 
-Reach for suffix tree when:
+- **Use when:** one text is fixed and many questions are about its substrings: "find each pattern's first position", "how many times does $p$ occur", "longest substring that repeats", "shortest substring that occurs once in each of two strings", or a sum / maximum over **all distinct substrings** grouped by where they occur.
+- **Do not use when:**
+  - one pattern and one text: [KMP](../kmp/) or [Z-Function](../z-function/) is shorter;
+  - the patterns are known first and the text streams by: [Aho-Corasick](../aho-corasick/) builds the automaton of the patterns;
+  - only the sorted order of suffixes or the LCP of neighbors matters, or memory is tight: [Suffix Array And LCP](../suffix-array-lcp/) has the same power for most tasks in $4n$ integers;
+  - the text grows character by character and you want counts over all substrings: [Suffix Automaton](../suffix-automaton/) is shorter to code (and its suffix links already **are** the suffix tree of the reversed text).
+- **Key idea:** append a unique terminator so that every suffix ends at its own leaf; then a pattern occurs at position $i$ exactly when walking it from the root succeeds and leaf $i$ hangs below the point where it ends. Store per node the number of leaves and the smallest start below it.
+- **Complexity:** at most $2n$ nodes for $n$ characters (terminator included); Ukkonen's construction in $O(n \cdot \sigma)$ time and memory with a child array of size $\sigma$; one query in $O(|p|)$ ([numbers](#how-far-it-scales)).
+- **Template:** [suffix-tree.cpp](#the-template): `build(text)`, `locate(p)`, `first_position(p)`, `count(p)`, `distinct_substrings()`, `suffix_array()`, and the arrays `depth`, `leaves`, `first`, `order`. **Convention:** 0-based `std::string`, terminator `{` (it sorts before `a` in the child order), optional separator `|` to glue two texts, nodes numbered in creation order.
+- **Main trap:** a pattern may end **in the middle of an edge**: the answer is the node just below that point, not a failure and not the node above ([Common Mistakes](#common-mistakes) 4 and 5).
+- **After this page you can:**
+  1. draw the suffix tree of a short string by hand and read occurrences, counts and first positions from it;
+  2. explain the open end, the active point and suffix links, and run Ukkonen's construction phase by phase;
+  3. prove the $2n$ node bound, the query rule and the linear construction time;
+  4. solve "first position of many patterns" and "sum over all distinct substrings" problems with the template;
+  5. (Going Deeper) build a generalized suffix tree for two strings, read the suffix array and the LCP from the tree, and relate the tree to the suffix automaton.
 
-- one text is fixed in advance
-- many substring queries will be asked against that one text
-- you want a literal compressed-index view instead of suffix order
-- earliest occurrence or "does this pattern exist?" can be stored as subtree data on suffix leaves
+## Before You Start
 
-Strong contest triggers:
+- **Tries** ([Trie](../trie/)): a tree where each edge reads one character and each root-to-node path spells a prefix of the stored words.
+- **Suffixes and their order** ([Suffix Array And LCP](../suffix-array-lcp/)): the suffixes $s[i..]$, their sorted order, and the longest common prefix of two of them.
+- **Tree aggregates** ([BFS And DFS](../../graphs/bfs-dfs/)): computing a sum or minimum over every subtree with one post-order pass.
 
-- "one static text, many patterns"
-- "walk a pattern through compressed suffix edges"
-- "find the first position where a pattern appears"
-- "use one static string as an exact substring index"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Insert `ab`, `abc` and `b` into an empty trie. How many nodes does it have, root included?
+2. List the suffixes of `abab` in sorted order.
+3. In a rooted tree with a number on every leaf, how do you get the minimum over every subtree in $O(\text{size})$?
 
-- one exact pattern only: [KMP](../kmp/) or [Z-Function](../z-function/) is lighter
-- many patterns in one text from the pattern-trie direction: [Aho-Corasick](../aho-corasick/) is usually cleaner
-- suffix order, lexicographic ranking, or adjacent LCP is the real object: [Suffix Array And LCP](../suffix-array-lcp/) is the natural fit
-- the base string grows online and substring-state aggregation matters more than tree edges: [Suffix Automaton](../suffix-automaton/) fits better
+<Hint title="Answers">
+1. Five: the root, `a`, `ab`, `abc` and `b`.
+2. `ab`, `abab`, `b`, `bab` (starts 2, 0, 3, 1): this list is the suffix array `[2, 0, 3, 1]`.
+3. Visit the nodes in an order where children come before parents (reverse preorder works) and push each node's value into its parent with `min`. If this is unclear, read [Trie](../trie/) and [Suffix Array And LCP](../suffix-array-lcp/) first.
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain why a unique terminator is mandatory
-- you can walk a pattern across compressed edge intervals instead of node-by-node characters
-- you know why a pattern may end in the middle of an edge and still be fully matched
-- you can store subtree metadata such as earliest suffix start and answer occurrence queries from it
-- **Practice ladder:** [Suffix Tree Ladder](../../../practice/ladders/strings/suffix-tree/)
+- **suffix** $s[i..]$: the text from position $i$ to the end; a text of length $m$ has $m$ non-empty suffixes.
+- **suffix trie**: the trie of all suffixes; it can have $\Theta(m^2)$ nodes.
+- **suffix tree**: the suffix trie with every chain of nodes that have one child compressed into a single edge. An edge stores its label as an interval $s[l, r)$ of the text, two integers whatever its length.
+- **terminator**: a character that occurs nowhere else, appended to the text (`{` here), so that no suffix is a prefix of another and every suffix ends at a **leaf**.
+- **string depth** of a node: the length of the string spelled from the root to it (`depth[v]` in the template).
+- **implicit suffix**: during the construction, a suffix that is a prefix of a longer suffix ends inside the tree, not at a leaf.
+- **active point**: in Ukkonen's algorithm, the place where the longest implicit suffix ends (a node, or a position inside an edge).
+- **suffix link** of a node that spells $c\alpha$: a pointer to the node that spells $\alpha$.
 
-## Prerequisites
+## Motivating Problem: Pattern Positions
 
-- [Trie](../trie/)
-- [Suffix Array And LCP](../suffix-array-lcp/) for neighboring static-string intuition
+> Given a text of length $n$ and $k$ patterns, print for each pattern the position (counting from 1) of its first occurrence in the text, or `-1` if it does not occur.
+> Limits: $1 \le n \le 10^5$, $1 \le k \le 5 \cdot 10^5$, total pattern length at most $5 \cdot 10^5$, lowercase letters only. Time limit 1 s, memory 512 MB.
 
-Helpful neighbors:
+This is [CSES 2104 Pattern Positions](https://cses.fi/problemset/task/2104) (statement checked 2026-12-03). **Input:** the text, then $k$, then one pattern per line. **Output:** one number per pattern.
 
-- [Suffix Automaton](../suffix-automaton/)
-- [Aho-Corasick](../aho-corasick/)
+| Sample input | Sample output |
+| --- | --- |
+| `aybabtu`, 3 patterns: `bab`, `abc`, `a` | `3`, `-1`, `1` |
 
-## Problem Model
+By hand: `bab` starts at the third letter of `aybabtu`; `abc` never occurs; `a` first occurs at the very beginning (and again at position 4).
 
-Let `s` be one string of length `n`.
+## From Brute Force To The Idea
 
-The suffix tree of `s` is the trie of all suffixes after compressing every maximal single-child chain into one edge interval.
+### Notation
 
-To make every suffix end at a unique leaf, we append one character:
+The text is $s$ with $m$ letters; the template works on $s$ plus the terminator, $n = m + 1$ characters. Positions are 0-based in the code and 1-based only in the judge's output. $s[i..]$ is the suffix that starts at $i$; $s[l, r)$ is the substring from $l$ up to but not including $r$. A leaf is labeled $[i]$ when its suffix starts at $i$.
 
-- smaller or larger than every real character is fine
-- but it must be unique
-- and it must not appear inside the original text
+### Brute Force
 
-In this repo's starter, we append `'{'`, which is one step after `'z'` in ASCII and is safe because the text is restricted to lowercase `a-z`.
+For each pattern, scan the text (`text.find(p)`): $O(m \cdot |p|)$ per pattern in the worst case, about $m \cdot (\text{total pattern length}) = 10^5 \cdot 5 \cdot 10^5 = 5 \cdot 10^{10}$ character comparisons for adversarial inputs such as a text `aaaa…a` and patterns `aa…ab`. Far too slow.
 
-So the real built string is:
+### The Observation: An Occurrence Is A Prefix Of A Suffix
+
+$p$ occurs at position $i$ exactly when $p$ is a **prefix of the suffix** $s[i..]$. So put all suffixes into a trie: then $p$ occurs somewhere iff it can be walked from the root, and its occurrences are exactly the suffixes whose leaves lie below the end of that walk. The first occurrence is the smallest start below; the number of occurrences is the number of leaves below. Both can be stored in every node by one pass over the tree.
+
+The trie of all suffixes has up to $m(m+1)/2$ nodes, but almost all of them have one child. Compressing every one-child chain into one edge labeled by an interval of the text leaves only the leaves and the branching nodes:
+
+<TreeView {...ov.tree} />
+<Legend lang="en" items={ov.legend} />
+
+What to notice: eight leaves, one per suffix of `aybabtu{` (the leaf `[7]` is the terminator alone). Only two nodes branch: `a` (suffixes 0 and 3) and `b` (suffixes 2 and 4). The pattern `bab` walks the edge `b`, then stops **inside** the edge `abtu{`. Every leaf below that point (only `[2]`) starts with `bab`, so the answer is $2$, printed as `3`.
+
+### How Far It Scales
+
+**Size.** With the terminator, the $n$ suffixes end at $n$ distinct leaves, and every node other than the root and the leaves has at least two children, so there are at most $n - 1$ of them: at most $2n$ = {sc.maxNodes.toLocaleString('en-US')} nodes for $m = 10^5$ ([Why It Works](#the-tree-has-at-most-2n-nodes)). The template stores four integers and $28$ child slots per node, {sc.bytesPerNode} bytes, so about {sc.mb} MB.
+
+**Time.** Ukkonen's construction is $O(n)$ steps, each touching a child array of $\sigma = 28$ entries when a node is created. A query walks $|p|$ characters, so all queries cost $O(5 \cdot 10^5)$ in total. Compare $5 \cdot 10^{10}$ for the brute force.
+
+## Worked Example, Step By Step
+
+Building the tree by inserting the suffixes one by one into a trie costs $\Theta(m^2)$. **Ukkonen's algorithm** instead reads the text left to right, one character per **phase**, and keeps the suffix tree of the prefix read so far. Three tricks make it linear:
+
+- **Open end.** A leaf edge is stored as $s[l, n)$: it always runs to the end of what has been read, so all leaves grow by one character per phase for free.
+- **Stop early (rule 3).** If the new character already follows the longest implicit suffix, it also follows every shorter one: the phase ends at once.
+- **Suffix links.** After serving one suffix, jump to the next shorter one through a suffix link instead of walking from the root.
+
+The text is `abab`, so the tree is built for `abab{` ($n = 5$). The figures are steps of the [visualizer](#guided-exercise).
+
+<Matrix rows={ph.rows} colHeaders={ph.colHeaders} marks={ph.marks} title={ph.title} minScale={0.8} />
+
+### Phases 0 And 1: New Leaves At The Root
+
+<TreeView {...f1.tree} />
+<Legend lang="en" items={f1.legend} />
+
+What to notice: each of the first two characters is new, so each phase hangs one leaf at the root. Leaf 1 was created in phase 0 as `a`; after phase 1 it reads `ab` without being touched, because its edge ends at the open end. The active point is still the root: every suffix of `ab` is a leaf.
+
+### Phases 2 And 3: The Characters Are Already There
+
+<TreeView {...f2.tree} />
+<Legend lang="en" items={f2.legend} />
+
+What to notice: in phase 2 the suffix `a` (alone) is needed, and it is already in the tree as the beginning of the edge `aba…`. Nothing is created; the suffix stays **implicit** and the active point moves one character down that edge. Phase 3 does the same with `ab`. The amber edge shows where the active point is: two characters down the edge into leaf 1.
+
+### Phase 4: The Terminator Forces The Splits
+
+<TreeView {...f3.tree} />
+<Legend lang="en" items={f3.legend} />
+
+What to notice: `{` does not follow the active point `ab`, which ends inside an edge. The edge is cut after `ab` (new node 3) and the new leaf 4 for the suffix `ab{` hangs there. That serves the longest implicit suffix; the next shorter one is `b`.
+
+<TreeView {...f4.tree} />
+<Legend lang="en" items={f4.legend} />
+
+What to notice: node 3 needs its suffix link, the node that spells `b`. `get_link` walks `b` down from the root, stops inside the edge `bab{`, and splits it: node 5 is created and becomes the link target (dashed). The active point is now node 5, which gets the leaf 6 for `b{`; its own link is the root, where leaf 7 for `{` ends the phase.
+
+### The Finished Tree
+
+<TreeView {...f5.tree} />
+<Legend lang="en" items={f5.legend} />
+
+What to notice: 8 nodes = the root, 2 branching nodes and 5 leaves, one per suffix of `abab{`. The children of each node are in alphabetical order with `{` first, so the leaves read left to right are $[4], [2], [0], [3], [1]$: dropping the terminator's leaf, that is the suffix array `[2, 0, 3, 1]` ([Going Deeper](#the-suffix-array-inside-the-tree)).
+
+### Query: A Pattern That Ends Inside An Edge
+
+<TreeView {...f6.tree} />
+<Legend lang="en" items={f6.legend} />
+
+What to notice: `ba` takes the edge `b` to node 5, then the edge starting with `a`, and ends after its first character. The node just below that point is leaf 2, the suffix starting at $1$; `ba` occurs once, first at 1. Had we required the pattern to end at a node, we would have answered "absent".
+
+## Guided Exercise
+
+The visualizer runs Ukkonen's construction on your text, phase by phase, then looks up your pattern, highlighting the template line that runs. It opens on `abab` with the pattern `ba`. Predict before stepping.
+
+1. Build `aybabtu`. In which phase is the first node split, and why not earlier?
+2. Build `aaaa`. How many phases end with "stop" and what does the tree look like just before the last phase?
+3. Build `banana` and look up `ana`. How many occurrences, and does the walk end at a node or inside an edge?
+4. Build `abaa`. One step says "already has its suffix link". Which node, and why was it not needed earlier?
+5. Build `abcabxabcd`. Which suffix link is followed from node `abc`, and where does it point?
+
+<SuffixTreeViz client:visible lang="en" />
+
+<Hint title="Check 1">
+In phase 4 (the second `b`). Phase 3 reads the second `a`, which already follows the root, so it is a "stop" and the active point becomes `a`. In phase 4, `ab` is not in the tree (only `ay…` is), so the edge `aybab…` is split after `a`.
+</Hint>
+
+<Hint title="Check 2">
+Three: phases 1, 2 and 3 all find `a` already present. Before the terminator the tree is a single leaf `aaaa` with the active point three characters down its edge: the suffixes `aaa`, `aa`, `a` are all implicit. The terminator then creates a chain of branching nodes `aaa`, `aa`, `a`, each with a `{` leaf.
+</Hint>
+
+<Hint title="Check 3">
+Two occurrences (starts 1 and 3). The walk ends exactly at the branching node `ana`, whose subtree holds the leaves $[1]$ and $[3]$; the answer is the smallest, 1.
+</Hint>
+
+<Hint title="Check 4">
+Node 3, which spells `a`. It is created in phase 3 (the last `a`): the active point `a` is followed by `b`, not `a`, so the edge `aba…` is split after `a`, and `get_link` sets its link to the root at once. In the terminator phase the active point is exactly at node 3 again, so `extend` reuses the cached link instead of computing it. Every link is computed once per node.
+</Hint>
+
+<Hint title="Check 5">
+From `abc` to `bc`, the node that spells the same string without its first character. This is what makes the next extension start at `bc` without walking from the root.
+</Hint>
+
+## Why It Works
+
+### The Tree Has At Most 2n Nodes
+
+**Lemma 1.** The suffix tree of a string of $n$ characters whose last character is unique has exactly $n$ leaves and at most $n - 1$ branching nodes besides the root, so at most $2n$ nodes.
+
+*Proof.* Because the last character occurs only once, no suffix is a prefix of another suffix (a prefix of a longer suffix would contain the terminator in the middle). So every suffix ends at a node with no children: $n$ leaves. Every node other than the root and the leaves has at least two children, because compression removed every node with one child. A rooted tree where every internal non-root node has at least two children and the root has at least one has at most (number of leaves) $- 1$ such internal nodes. $\square$
+
+Without the terminator the bound fails in the other direction: suffixes that are prefixes of others end inside edges, so they have no leaf and every count read from leaves is wrong ([counterexample](#counterexample-no-terminator)).
+
+### The Query Rule
+
+**Lemma 2.** Let $p$ be non-empty. $p$ occurs in $s$ iff the walk of $p$ from the root succeeds. If it succeeds and ends at node $v$ or inside the edge into $v$, then the occurrences of $p$ are exactly the starts of the leaves in the subtree of $v$.
+
+*Proof.* $p$ occurs at $i$ iff $p$ is a prefix of $s[i..]$, iff the root-to-leaf path of leaf $[i]$ begins with $p$. All such paths share the walk of $p$; the walk ends at $v$ or inside the edge into $v$, and the paths that continue it are exactly those through $v$, that is, the leaves below $v$. A path that leaves the walk earlier spells a different character at that point, so its suffix does not start with $p$. $\square$
+
+So `first[v]` (the minimum start below $v$) is the first occurrence and `leaves[v]` the number of occurrences. One post-order pass fills both for all nodes in $O(n)$.
+
+### Ukkonen's Invariant
+
+After phase $i$ (characters $s[0..i]$ read), call $T_i$ the tree of all suffixes of $s[0..i]$, where a suffix that is a prefix of a longer suffix ends inside the tree (the **implicit** suffix tree).
+
+**Lemma 3.** (a) Once a suffix ends at a leaf, it stays a leaf forever. (b) The suffixes of $s[0..i]$ that are not leaves are exactly the shortest ones, from the empty suffix up to the longest implicit suffix $\alpha$, whose end is the active point. (c) In phase $i + 1$ with character $c$, the suffixes from $\alpha$ downward need a new leaf until the first one, $\beta$, that is already followed by $c$; then all shorter ones are followed by $c$ too, and the new active point is the end of $\beta c$.
+
+*Proof sketch.* (a) A leaf's suffix ends at the current end of the text; in the next phase it simply grows by $c$, which the open end does for free. (b) If $x\gamma$ occurs twice in $s[0..i]$, so does $\gamma$, so "being implicit" is closed under taking shorter suffixes. (c) If $\beta c$ occurs earlier in the text and $\beta = x\gamma$, then $\gamma c$ occurs there too, one position later. Each suffix between $\alpha$ and $\beta$ is not followed by $c$, so it gets a new leaf (splitting an edge if it ends inside one): after that it is a leaf, consistent with (a). $\square$
+
+When the terminator is read, nothing can be followed by it, so every implicit suffix gets its leaf: the final tree is the real suffix tree.
+
+### Linear Time
+
+There are $n$ phases. Each new leaf is created once (Lemma 3a), so there are at most $n$ leaf creations in total, each with at most one split; each phase also has at most one "stop". The remaining cost is finding the next shorter suffix. The template uses the **suffix link** of the node it just worked on (computed once per node, then cached): from the node spelling $x\gamma$ it jumps to the node spelling $\gamma$, by taking the parent's link and walking down the rest of the edge. That walk compares only the **first character of each edge** and skips whole edges by their length (skip / count), which is valid because $\gamma$ is known to be in the tree.
+
+The standard potential argument: let $d$ be the number of nodes on the path from the root to the active point. Going to the parent and following a link decreases $d$ by at most 2 (a link target is at most one node higher than its source, because every branching node on the path to $x\gamma$ has a branching counterpart on the path to $\gamma$). Each edge skipped increases $d$ by 1, and $d \le n$. Over the whole run $d$ decreases by at most $2 \cdot (2n)$, so the number of skipped edges is at most $n + 4n$: $O(n)$ in total. Every node creation costs $O(\sigma)$ for the child array, which gives $O(n \sigma)$.
+
+### Counterexample: No Terminator
+
+Build the same algorithm on `abab` **without** `{`: after the last phase the suffixes `ab` and `b` are still implicit (inside the edges `abab` and `bab`), so only two leaves exist.
+
+<Matrix rows={ce.rows} colHeaders={ce.colHeaders} marks={ce.marks} title={ce.title} minScale={0.8} />
+
+What to notice: every count read from leaves is too small for the patterns that also occur at the end of the text. The first positions survive, by luck: an implicit suffix is always a prefix of a **longer, earlier** suffix that does have a leaf. Counts, sums over substrings and the suffix array all need the terminator.
+
+## Implementation
 
 ```text
-s + '{'
+extend(i):                                   # phase i: add s[i]
+    loop:
+        if s[i] follows the active point: move it one character down; return   # rule 3
+        mid = split(active point)            # a node where the active point is
+        hang a leaf s[i, n) below mid        # open end: it will grow by itself
+        active point = end of get_link(mid)
+        if mid == root: return
+
+get_link(v):                                 # node spelling the string of v without its first letter
+    if cached: return it
+    to = get_link(parent(v))
+    walk the label of v (minus its first letter if parent is the root) down from to, skip / count
+    split there; cache and return
+
+finalize():  preorder by alphabet; depth; leaves[v] and first[v] bottom-up
+locate(p):   from the root, choose the edge by p[i], compare every character on it
 ```
 
-Every suffix then ends at a distinct leaf.
+### The Template
 
-## Why Compression Changes The Right Mental Model
+<CodeFromFile path="templates/strings/suffix-tree.cpp" mark="49-105,155-166" />
 
-In an ordinary trie, every edge stores one character.
+- **Lines 49–65** are `go`: walk a string from a point, comparing only the first character of each edge (skip / count). It is used for one character (`extend`) and for strings known to be in the tree (`get_link`), never for queries.
+- **Lines 67–79** are `split`: a point inside an edge becomes a node by cutting the edge in two; a point at a node returns that node.
+- **Lines 81–87** are `get_link`: the parent's link, then down the rest of the edge (without its first character when the parent is the root, [mistake 3](#common-mistakes)), split there, cache.
+- **Lines 89–105** are one phase ([Lemma 3](#ukkonens-invariant)): stop as soon as the character is already there; otherwise split, hang a leaf with the open end `n`, follow the link; the phase ends at the root.
+- **Lines 109–153** (not marked) are `build` and `finalize`: the terminator, $n$ phases, then an iterative preorder with the children in code order (terminator first), `depth`, and the bottom-up `leaves` and `first`. The terminator's own leaf counts in neither.
+- **Lines 155–166** are `locate`, the query of [Lemma 2](#the-query-rule): every character on every edge is compared, and the result is the node **below** the end of the pattern.
 
-In a suffix tree, an edge stores an interval:
+### Full Solution Of The Motivating Problem
 
-```text
-s[l..r)
+<CodeFromFile path="solutions/strings/suffix-tree/patternpositions.cpp" mark="185-202" />
+
+Implementation notes:
+
+- The `SuffixTree` struct is the template's, unchanged.
+- $5 \cdot 10^5$ answers: collect them in one string and print once.
+- The answer is `first_position(p) + 1`; `-1` stays `-1`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. No unique terminator.**
+
+```cpp
+s = text;   // WRONG: suffixes that are prefixes of others stay implicit
 ```
 
-inside the original text.
+Test: `abab`, count of `ab` must be 2; without the terminator it is 1 ([counterexample](#counterexample-no-terminator)). The kit's CF 123D sample `aaaa` (answer 20) fails at once.
 
-That means matching is no longer:
+**2. Leaf edges with a closed end.**
 
-- move one node per character
-
-It becomes:
-
-- choose the outgoing edge by its first character
-- then keep consuming characters while you stay inside that edge interval
-
-This is the first trap that makes suffix tree feel harder than suffix array or automaton if the matching model is still too node-centric.
-
-## Core Invariant
-
-Every leaf corresponds to one suffix start.
-
-If a pattern `p` is matched completely while walking from the root:
-
-- whether the match ends exactly at a node
-- or in the middle of a compressed edge
-
-the whole subtree below that point represents suffixes whose prefixes start with `p`.
-
-So many useful answers become subtree aggregates:
-
-- existence -> does the walk succeed?
-- earliest occurrence -> minimum suffix start in that subtree
-- counts -> number of suffix leaves in that subtree
-
-For the exact first route in this repo, the key metadata is:
-
-```text
-min_start[v] = minimum original suffix start among leaves in subtree(v)
+```cpp
+t.push_back(Node(i, i + 1, mid));   // WRONG: the leaf must run to the end (open end n)
 ```
 
-Then:
+Leaves stop growing, so later phases find characters missing that are really there. Test: `abab` must give 8 nodes (the template's size assert).
 
-- if a pattern walk fails, answer is `-1`
-- if a pattern walk succeeds, answer is `min_start` of the last matched edge child
+**3. `get_link` that keeps the first character below the root.**
 
-This stays correct even when the pattern ends in the middle of that child edge, because every leaf below that child still contains the matched prefix.
+```cpp
+return t[v].link = split(go({to, t[to].len()}, t[v].l, t[v].r));   // WRONG: + (t[v].par == 0)
+```
 
-## Ukkonen Route In Contest Terms
+For a child of the root, the link must spell its label **without** the first letter. Test: `abab` must give 8 nodes and the link of node `ab` must be `b`.
 
-You do not need to memorize every proof detail to use the structure.
+**4. Rejecting a pattern that ends inside an edge.**
 
-What matters in contest practice:
+```cpp
+if (i == k && j < t[v].r) return -1;   // WRONG: the pattern is found, the node below is the answer
+```
 
-1. the active point says where the next extension currently ends
-2. `go` walks over compressed edges
-3. `split` creates an explicit node when the active point sits inside an edge
-4. suffix links let the next extension restart from the correct smaller suffix context
+Test: `aybabtu` with `bab` must give 3 (sample 1 of CSES 2104).
 
-The repo starter uses the standard Ukkonen contest shape:
+**5. Answering with the node above the end.**
 
-- nodes store edge interval `[l, r)`
-- transitions are fixed-array for lowercase plus terminator
-- build is linear in the string length for this fixed alphabet
+```cpp
+return v == -1 ? -1 : first[t[v].par];   // WRONG: the parent also holds suffixes that do not match
+```
 
-## Complexity
+Test: `abcabxabcd` with `abx` must give 3 (0-based) but the parent `ab` gives 0 (edge case 5 of the kit).
 
-For the exact route in this repo:
+**6. Skip / count in the query.**
 
-- build: `O(n * alphabet)` with fixed-array transitions, which is linear for the fixed lowercase alphabet
-- one pattern query of length `m`: `O(m)`
-- nodes: `O(n)`
-- memory: `O(n * alphabet)` because each node stores a fixed transition array
+```cpp
+if (j == t[v].l && s[j] != p[i]) return -1;   // WRONG: only valid when p is known to be in the tree
+```
 
-## Main Traps
+`go` may compare only the first character of each edge, a query may not. Test: `aybabtu` with `abc` must give `-1` (sample 1).
 
-- forgetting the unique terminator, so suffixes are no longer guaranteed to end at distinct leaves
-- matching edge-by-edge but forgetting the pattern can finish in the middle of a compressed edge
-- treating suffix tree as a better suffix array for every static-string problem, even when suffix order is the real object
-- storing leaf answers but forgetting many tasks want subtree aggregates over all leaves below a matched edge
+**7. The terminator inside counted substrings.** Edge lengths must stop at $m$: `min(r, m) - l`. Counting the `{` adds one fake substring per leaf. Test: CF 123D, `aaaa` must give 20.
 
-## Exact First Route In This Repo
+**8. 32-bit answers in sums over substrings.** For CF 123D the answer for $a^{100000}$ is {sc.cf123max}. Test: the committed sample `a^100000` of the kit.
 
-Use the starter when the signal is:
+**9. Memory for large alphabets.** A child array of 28 integers is fine for lowercase text; for bytes or integer alphabets, $2n \cdot 256 \cdot 4$ bytes is too much: use a sorted vector or a hash map per node ([Special Cases](#special-cases-and-optimizations)).
 
-- one fixed lowercase text
-- exact substring existence or earliest-occurrence queries
-- compressed edge walking feels more natural than suffix order
+## Generate Tests And Compare
 
-Repo route:
+Suffix-tree bugs hide in rare shapes: an active point deep inside an edge, a split made by `get_link`, a suffix link that is reused. The brute forces therefore never build a tree. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/); this section keeps what is specific to this page.
 
-- hot sheet -> [Suffix Tree hot sheet](../../../notebook/suffix-tree-hot-sheet/)
-- starter -> [suffix-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-tree.cpp)
-- flagship note -> [Pattern Positions](../../../practice/ladders/strings/suffix-tree/patternpositions/)
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Pattern Positions (CSES 2104, motivating) | `text.find(p)` for every pattern | 10 |
+| String (Codeforces 123D) | a `map` from every substring to its number of occurrences | 10 |
+| Match & Catch (Codeforces 427D) | every substring of $s_1$ by increasing length, counted in both strings directly | 12 |
+| template | the structure (one leaf per suffix, branching nodes, suffix links), every substring query against a naive scan on 3000 random texts, separator texts, and five texts of $2 \cdot 10^5$ characters against a doubling suffix array and Kasai's LCP | in the `.test.cpp` |
 
-## Compare Points
+<CodeFromFile path="solutions/strings/suffix-tree/patternpositions.gen.cpp" mark="10-20" />
 
-- choose [Suffix Array And LCP](../suffix-array-lcp/) when lexicographic suffix order or adjacent LCP is the main object
-- choose [Suffix Automaton](../suffix-automaton/) when the string grows online and state aggregation over all substrings matters
-- choose [Aho-Corasick](../aho-corasick/) when many patterns are known first and one text is scanned against the pattern trie
+The marked lines are the edge list. Small inputs have a text of at most 12 letters over one to three letters, and up to 8 patterns, half of them taken from the text (random patterns almost never occur). Max inputs have $n = 10^5$ and $5 \cdot 10^5$ pattern characters in four shapes: $5 \cdot 10^5$ one-letter patterns, $a^n$ with five patterns of length $10^5$ (the deepest walks), $10^5$ patterns of length 5 over two letters, and a Fibonacci word with long patterns.
 
-## Go Deeper
+<CodeFromFile path="solutions/strings/suffix-tree/patternpositions.brute.cpp" />
 
-- Reference: [CP-Algorithms - Suffix Tree (Ukkonen)](https://cp-algorithms.com/string/suffix-tree-ukkonen.html)
-- Reference: [OI Wiki - Suffix Tree](https://en.oi-wiki.org/string/suffix-tree/)
-- Reference: [USACO Guide - String Suffix Structures](https://usaco.guide/adv/string-suffix)
-- Practice: [CSES Pattern Positions](https://cses.fi/problemset/task/2104)
+Run it: `bash ../../../scripts/stress.sh patternpositions 500` in `solutions/strings/suffix-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/strings/suffix-tree.cpp templates/strings/suffix-tree.test.cpp solutions/strings/suffix-tree --max 3` from the repo root (0.39 s for the slowest max test).
+
+**What the kit caught.** With bugs injected on purpose: rejecting a pattern that ends inside an edge ([mistake 4](#common-mistakes)) and comparing only the first character of each edge ([mistake 6](#common-mistakes)) both failed the CSES sample; answering with the node above ([mistake 5](#common-mistakes)) failed edge case 5. In the CF 123D kit, counting the terminator ([mistake 7](#common-mistakes)) failed sample 1, 32-bit products ([mistake 8](#common-mistakes)) failed the `a^100000` sample. In the CF 427D kit, a missing separator failed sample 4, "two occurrences in total" instead of "one in each" failed the first random seed, and `depth[v]` instead of `depth[parent] + 1` failed sample 2. In the template, mistakes 1, 2 and 3 were caught by the node-count assert on `abab`, mistake 6 by the CSES sample assert, and counting the terminator's leaf by the leaf-count assert on the large texts.
+
+**When a suffix-tree test fails,** print every node as `id parent [l, r) link` and the string it spells (`label(v)` in the test), on the shortest failing text. Then check the three invariants: one leaf per suffix, at least two children per branching node, `label(link(v)) == label(v) without its first letter`.
+
+**Edge-case checklist for suffix trees:**
+
+- a text of one letter; a pattern equal to the whole text; a pattern longer than the text;
+- all equal letters (`aaaa`: the longest chain of implicit suffixes) and periodic texts (`abab…`);
+- patterns that end inside an edge and patterns that end exactly at a node;
+- the first occurrence at the very end of the text (`bbbb…ba`);
+- Fibonacci words (many suffix links reused);
+- answers that need 64 bits.
+
+The generators cover all of them.
+
+## Going Deeper
+
+The core layer ends here. What follows is reference material: the variants you meet in contests, the special cases, and the history.
+
+## Variants
+
+### Counting Occurrences: Sums Over All Distinct Substrings
+
+The distinct substrings of $s$ are exactly the points of the tree: for each node $v$, the substrings that end on the edge into $v$ (without the terminator) are `min(r, m) - l` strings, and **all of them occur exactly `leaves[v]` times**, at the same positions. So any sum over distinct substrings that depends only on the occurrence count is a sum over nodes:
+
+$$\sum_{x} g(\mathrm{occ}(x)) = \sum_{v \ne \text{root}} (\min(r_v, m) - l_v) \cdot g(\mathrm{leaves}[v]).$$
+
+With $g = 1$ this is `distinct_substrings()`. [Codeforces 123D String](https://codeforces.com/problemset/problem/123/D) asks for $g(c) = c(c+1)/2$ (the number of runs of consecutive occurrences in a list of $c$):
+
+<CodeFromFile path="solutions/strings/suffix-tree/string.cpp" mark="186-199" />
+
+The same loop gives "the longest substring that occurs at least $k$ times" (the deepest node with `leaves[v] >= k`, its string depth) and "the longest repeated substring" ([CSES 2106](https://cses.fi/problemset/task/2106)): the deepest branching node.
+
+### Several Strings: Generalized Suffix Tree
+
+To ask questions about two strings at once, build one tree of $s_1 + | + s_2$ (with the terminator `{` at the end). Every leaf belongs to $s_1$ (start below $|s_1|$), to $s_2$ (start after the separator) or to the separator suffix itself. Count both kinds per node with one bottom-up pass: a string ending on the edge into $v$ occurs $c_1[v]$ times in $s_1$ and $c_2[v]$ times in $s_2$. Strings that cross the separator lie on leaf edges only, because the separator is unique, so branching nodes are always safe.
+
+[Codeforces 427D Match & Catch](https://codeforces.com/problemset/problem/427/D) wants the shortest string that occurs exactly once in each: a branching node with $c_1 = c_2 = 1$, and the shortest string on its edge has length `depth[parent] + 1`.
+
+<CodeFromFile path="solutions/strings/suffix-tree/matchandcatch.cpp" mark="186-210" />
+
+The longest common substring of two strings is the deepest node with $c_1 \ge 1$ and $c_2 \ge 1$. For more strings, use one distinct separator per string (or one tree per string and a merge); the template has only one separator character.
+
+**Pitfall:** a solution that glues $s_1 s_2$ without a separator sees fake common substrings across the border (sample 4 of 427D, `testsetses` / `teeptes`, then answers 2 instead of 3).
+
+### The Suffix Array Inside The Tree
+
+With the children visited in alphabetical order (terminator first), the leaves appear in the order of their suffixes: the **suffix array**. The LCP of two neighbors is the string depth of their lowest common ancestor.
+
+<Matrix rows={sat.rows} colHeaders={sat.colHeaders} marks={sat.marks} title={sat.title} minScale={0.8} />
+
+The converse also holds: from the suffix array and the LCP array, the suffix tree is built in $O(n)$ with a stack (insert the suffixes in order; pop while the top is deeper than the LCP with the previous suffix, split where the LCP falls inside an edge), exactly like a Cartesian tree. That is the usual way to get a suffix tree when a [suffix array](../suffix-array-lcp/) is already coded, and why the two structures solve the same problems: subtrees of the tree are ranges of the suffix array.
+
+### The Suffix Automaton Of The Reversed Text
+
+The suffix links of the [suffix automaton](../suffix-automaton/) of $s$ form a tree, and that tree **is** the suffix tree of the reversed string ([Suffix Automaton, The Suffix-Link Tree Is The Suffix Tree Of The Reverse](../suffix-automaton/#the-suffix-link-tree-is-the-suffix-tree-of-the-reverse)). So building the automaton of $\mathrm{reverse}(s)$ and keeping only its links gives the suffix tree of $s$, often with less code than Ukkonen. Its nodes are the classes of substrings with the same set of **start** positions in $s$, which is exactly what `leaves[v]` and `first[v]` describe.
+
+### Longest Common Extension And Other Queries
+
+- **LCE** of positions $i$ and $j$ (the longest common prefix of $s[i..]$ and $s[j..]$): the string depth of the LCA of leaves $[i]$ and $[j]$, so $O(1)$ per query after an [LCA](../../graphs/lca/) structure on the tree.
+- **The k-th distinct substring in sorted order:** walk the tree in alphabetical order, skipping a whole subtree when its number of substrings (precomputed bottom-up from the edge lengths) is smaller than $k$.
+- **All occurrences:** the leaves of the subtree of `locate(p)`, listed in $O(\mathrm{occ})$; sorted positions need the leaves' starts sorted, or a suffix-array range.
+
+### Variant Chooser
+
+| The question | Answer from the tree |
+| --- | --- |
+| does $p$ occur / where first / how often | `locate(p)`, then `first[v]` / `leaves[v]` |
+| how many distinct substrings | sum of edge lengths without the terminator |
+| sum of $g(\mathrm{occ})$ over distinct substrings | sum over nodes of edge length times $g(\mathrm{leaves})$ |
+| longest repeated substring (at least $k$ times) | deepest node with `leaves >= k` |
+| two strings: common, unique in each, longest common | generalized tree, counts per string |
+| suffix array, LCP, LCE | leaf preorder, LCA depths |
+| the text grows online and only counts matter | [Suffix Automaton](../suffix-automaton/) instead |
+
+## Special Cases And Optimizations
+
+- **Large alphabets.** Replace `array<int, SIGMA>` by a `std::map<int, int>` (then $O(n \log \sigma)$ time and $O(n)$ memory), a sorted vector, or a global hash table keyed by (node, character). Farach's algorithm (1997) builds the tree in $O(n)$ for integer alphabets, but contest code uses a suffix array instead.
+- **Memory.** $n = 10^6$ with 28 child slots is about 256 MB. Either use a smaller alphabet code, a map, or switch to a [suffix array](../suffix-array-lcp/) ($O(n)$ integers).
+- **Recursion.** `get_link` is recursive, but each node's link is computed once and the recursion stops at the first cached ancestor, so the depth stays small in practice (the stress test runs $a^{200000}$ and Fibonacci words under the sanitizers). `finalize` is iterative because the tree depth can reach $n$.
+- **Online use.** Before the terminator is added, the tree is the implicit suffix tree of the prefix read so far: substring queries ("does $p$ occur?") are already correct at any time; counts need the terminator.
+- **Empty text.** `build("")` gives the root and the terminator's leaf; every query answers "absent".
+
+## Connections And History
+
+P. Weiner introduced the structure in 1973 (his "position tree", built right to left in linear time); E. McCreight (1976) gave a simpler left-to-right construction with suffix links; E. Ukkonen (1995) made it **online**, one character at a time, which is the version taught here and coded in CP-Algorithms. M. Farach (1997) reached linear time for integer alphabets. Suffix arrays (Manber and Myers, 1990) were invented as a space-saving replacement, and the Kasai LCP algorithm (2001) closed the gap: today most contest problems that look like suffix-tree problems are solved with a [suffix array](../suffix-array-lcp/) or a [suffix automaton](../suffix-automaton/). The tree remains the clearest **picture** of all substrings of a text, and the place where proofs about the other two structures are easiest. Gusfield's book (1997) is the classic reference for its applications in string processing and biology.
+
+## Check Yourself
+
+1. How many nodes does the suffix tree of `banana{` have? How many are leaves, how many branching?
+
+<Hint title="Answer">
+Leaves: 7, one per suffix of `banana{`. Branching nodes: `a`, `ana`, `na` (the substrings that occur at least twice and are followed by two different characters): 3. With the root, 11 nodes, below the bound $2n = 14$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+int count(const string &p) const {
+    int v = locate(p);
+    return v == -1 ? 0 : leaves[t[v].par];
+}
+```
+
+<Hint title="Answer">
+It counts the leaves below the node **above** the end of the pattern; the parent may hold suffixes that do not start with $p$. Input: `aybabtu`, pattern `bab`: the parent is node `b` with 2 leaves, but `bab` occurs once.
+</Hint>
+
+3. Why does Ukkonen's phase stop at the first suffix that is already followed by the new character? Give an example where continuing would be wasted work.
+
+<Hint title="Answer">
+If $x\gamma c$ occurs earlier in the text, so does $\gamma c$ (one position later), and so on down to the empty suffix: all shorter suffixes already have $c$. In `aaaa`, each of phases 1–3 stops after looking once; continuing would look at every shorter run of `a`s, $\Theta(n^2)$ in total.
+</Hint>
+
+4. A pattern of length 5 ends inside the edge into node $v$, and `depth[parent(v)] = 3`, `depth[v] = 7`. Which other patterns have exactly the same occurrences?
+
+<Hint title="Answer">
+The prefixes of $v$'s string with lengths 4, 5, 6 and 7: every string that ends on the edge into $v$ has the same set of leaves below it. That is why sums over distinct substrings multiply by the edge length.
+</Hint>
+
+5. **Which statement fits a suffix tree?** For each, say "suffix tree" or name the better tool.
+
+   - (a) First position of $5 \cdot 10^5$ patterns in one text.
+   - (b) One pattern of length $10^6$ in one text of length $10^6$.
+   - (c) Count the distinct substrings of a string of length $10^5$.
+   - (d) Find all dictionary words (total $10^6$ characters) inside a stream of text.
+   - (e) Shortest string that occurs exactly once in each of two strings.
+   - (f) Number of occurrences of each prefix of a string in the string.
+
+<Hint title="Answer">
+(a) Suffix tree (CSES 2104). (b) a trap: [KMP](../kmp/). (c) Suffix tree (`distinct_substrings()`), or equally a [suffix array](../suffix-array-lcp/) or a [suffix automaton](../suffix-automaton/). (d) a trap: [Aho-Corasick](../aho-corasick/). (e) Suffix tree, generalized (Codeforces 427D). (f) a trap: [Z-Function](../z-function/) or the prefix function is simpler.
+</Hint>
+
+6. (Going Deeper) In the generalized tree of $s_1 | s_2$, why can a **leaf** never have $c_1 = c_2 = 1$, and why can a branching node never spell a string that contains `|`?
+
+<Hint title="Answer">
+A leaf is one suffix, so it has exactly one start: $c_1 + c_2 \le 1$. A branching node's string occurs at least twice in $s_1 | s_2 \{$, but `|` and `{` occur once, so the string contains neither.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. The tiers of the CSES problems are by feel; Codeforces ratings are from the Codeforces API. No VNOJ problem fits: the VNOI Wiki has no suffix-tree article, so `data/vnoj-index.json` lists none.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: '2104 - Pattern Positions', url: '../../../practice/ladders/strings/suffix-tree/patternpositions/', note: 'the motivating problem, solved in full above (The Template)' },
+		{ judge: 'CSES', name: '2105 - Distinct Substrings', url: 'https://cses.fi/problemset/task/2105', note: 'distinct_substrings() as is; solved with a suffix automaton in the repo (Sums Over All Distinct Substrings)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: '2106 - Repeating Substring', url: 'https://cses.fi/problemset/task/2106', note: 'the deepest branching node, then print its string; solved with a suffix array in the repo (Sums Over All Distinct Substrings)' },
+		{ judge: 'Codeforces', name: '427D - Match & Catch', url: '../../../practice/ladders/strings/suffix-tree/matchandcatch/', note: '2200; generalized tree of s1 | s2, a branching node with one leaf from each (Generalized Suffix Tree)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '123D - String', url: '../../../practice/ladders/strings/suffix-tree/string/', note: '2300; sum of occ (occ + 1) / 2 over all distinct substrings: edge length times a function of leaves[v] (Sums Over All Distinct Substrings)' },
+		{ judge: 'Codeforces', name: '873F - Forbidden Indices', url: 'https://codeforces.com/problemset/problem/873/F', note: '2400, n up to 2e5; maximize length times the number of occurrences that do not end at a forbidden index: reverse the string so that ends become starts, then leaves[v] counts only allowed leaves (Sums Over All Distinct Substrings)' },
+	]}
+/>
+
+For *Repeating Substring*:
+
+<Hint n={1}>
+A substring repeats iff it ends at or above a branching node. Take the branching node with the largest `depth`; its string is `s.substr(first[v], depth[v])`. No branching node besides the root means `-1`.
+</Hint>
+
+For *Forbidden Indices*:
+
+<Hint n={1}>
+An occurrence "ends at index $i$" in $s$ is a "starts at $n - 1 - i$" in the reversed string. Build the tree of the reversed string, give each leaf weight 1 if its start corresponds to an allowed end, and maximize `depth[v] * weight[v]` over all nodes (for a leaf, use its full length without the terminator).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Suffix Tree: contest checklist">
+
+**Key takeaways:**
+
+- Suffix tree = compressed trie of all suffixes, with a unique terminator: $n$ leaves, at most $n - 1$ branching nodes, edges stored as $[l, r)$.
+- $p$ occurs iff its walk succeeds; its occurrences are the leaves below the end of the walk (which may be inside an edge): `first[v]`, `leaves[v]`.
+- Ukkonen: one phase per character; open-ended leaves grow alone; stop at the first suffix that already has the character; suffix links with skip / count give $O(n)$ steps.
+
+**Recognition cues:** one fixed text and many substring questions; "for every distinct substring, … its number of occurrences"; "longest substring that repeats / occurs in both"; "unique in each string".
+
+**Core to know by heart:**
+
+```cpp
+int locate(const string &p) const {          // the node below the end of p, or -1
+    int v = 0, i = 0, k = (int)p.size();
+    while (i < k) {
+        int to = t[v].next[code(p[i])];
+        if (to == -1) return -1;
+        v = to;
+        for (int j = t[v].l; j < t[v].r && i < k; ++j, ++i)
+            if (s[j] != p[i]) return -1;     // compare EVERY character in a query
+    }
+    return v;                                // answer: first[v], leaves[v]
+}
+```
+
+**Before submitting:**
+
+- the terminator is appended and unique ([mistake 1](#common-mistakes)); leaves use the open end ([mistake 2](#common-mistakes));
+- a pattern that ends inside an edge is found, and the answer is the node below ([mistakes 4, 5](#common-mistakes));
+- edge lengths stop before the terminator; 64-bit sums ([mistakes 7, 8](#common-mistakes));
+- memory: $2n \cdot (16 + 4\sigma)$ bytes.
+
+**Limits ↔ complexity:** $n$ up to a few $10^5$ with lowercase letters is comfortable; $n = 10^6$ needs a smaller node or a [suffix array](../suffix-array-lcp/) / [suffix automaton](../suffix-automaton/).
+
+</Aside>
+
+<TeacherNote>
+**50-minute lesson.**
+
+1. (5 min) The suffix trie of `abab` on the board: how many nodes? Then compress the chains.
+2. (10 min) The query rule on the overview figure (`aybabtu`, `bab`): why the pattern may end inside an edge, and which node answers.
+3. (10 min) Why the terminator: the counterexample table (`abab` without `{`).
+4. (15 min) Ukkonen on `abab` with the phase table and the visualizer: open end, "stop", the two splits in the last phase.
+5. (10 min) Students code `locate` and the post-order for `leaves` / `first`, and test on CSES 2104's sample.
+
+**Homework:** CSES 2104 and 2105 with the template; Check Yourself 1, 2 and 4.
+
+**100-minute lesson.** The 50 minutes above, then:
+
+6. (15 min) Lemma 1 (the $2n$ bound) and Lemma 3 (Ukkonen's invariant), and the potential argument for linear time.
+7. (15 min) Sums over all distinct substrings: CF 123D on `aaaa` by hand (20).
+8. (10 min) The generalized tree for CF 427D and the separator pitfall.
+9. (10 min) Run the kit; inject mistakes 4, 5 and 7 and watch which test fails.
+
+**Homework:** CSES 2106, CF 427D; strong students try CF 123D and CF 873F.
+
+**Board example:** `abab{`: leaves $[4], [2], [0], [3], [1]$ left to right, branching nodes `ab` and `b`, suffix links `ab` to `b` to the root.
+
+**Questions to ask:** "Why can't a suffix tree have more than $2n$ nodes?" "If `bab` ends inside an edge, why is the node below the answer and not the node above?" "Why does a phase stop at the first suffix that already has the character?" "What breaks without the terminator, and what surprisingly does not?"
+
+**Typical mistakes:** Common Mistakes 4 and 5 (pass patterns that happen to end at nodes), 1 (passes existence queries), 7 and 8 in counting problems.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- E. Ukkonen, "On-line construction of suffix trees", *Algorithmica* 14(3) (1995) 249–260 ([publisher](https://doi.org/10.1007/BF01206331)) (Primary) — the construction of this page: open ends, the stop rule, suffix links.
+- P. Weiner, "Linear pattern matching algorithms", *14th Annual Symposium on Switching and Automata Theory* (1973) 1–11 (Primary) — the first linear-time suffix tree.
+- E. M. McCreight, "A space-economical suffix tree construction algorithm", *Journal of the ACM* 23(2) (1976) 262–272 (Primary) — suffix links, left-to-right construction.
+- D. Gusfield, *Algorithms on Strings, Trees, and Sequences*, Cambridge University Press (1997), chapters 5–7 (Reference) — Ukkonen step by step, the $2n$ bound, generalized trees, applications.
+- CP-Algorithms: [Suffix Tree. Ukkonen's Algorithm](https://cp-algorithms.com/string/suffix-tree-ukkonen.html) (Course) — the compact `go / split / get_link` implementation the template follows.
+- OI Wiki: [后缀树](https://oi-wiki.org/string/suffix-tree/) (Chinese) — Ukkonen and applications in competitive programming.
+- USACO Guide: [String Suffix Structures](https://usaco.guide/adv/string-suffix) (Course) — how suffix arrays, automata and trees relate in contests.
+
+**Repo anchors:**
+
+- Template: [suffix-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/suffix-tree.cpp) and its stress test `suffix-tree.test.cpp`
+- [Suffix Tree ladder](../../../practice/ladders/strings/suffix-tree/): [Pattern Positions](../../../practice/ladders/strings/suffix-tree/patternpositions/), [String](../../../practice/ladders/strings/suffix-tree/string/), [Match & Catch](../../../practice/ladders/strings/suffix-tree/matchandcatch/)
+- [Suffix Tree hot sheet](../../../notebook/suffix-tree-hot-sheet/), [String cheatsheet](../../../notebook/string-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Suffix Automaton](../suffix-automaton/) (the same information, built online with less code), [Suffix Array And LCP](../suffix-array-lcp/) (the memory-light twin), and [BWT And FM-Index](../bwt-fm-index/) (pattern search in compressed space).

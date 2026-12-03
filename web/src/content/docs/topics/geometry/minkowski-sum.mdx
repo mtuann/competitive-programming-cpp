@@ -1,265 +1,912 @@
 ---
 title: "Minkowski Sum"
-description: "Minkowski sum of convex polygons: build the sum of two convex polygons in linear time by merging their edge vectors by angle."
+description: "Add two convex polygons by merging their edge vectors in angle order: one linear pass instead of hulling every pairwise sum. The proof that edge directions merge, the orientation and lowest-vertex normalization the merge depends on, the real overflow bound, and the transformations that turn collision, distance, reachability and range-query problems into one membership test."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 85
 prerequisites:
   - topics/geometry/convex-hull
-related:
-  - topics/geometry/vector-orientation
   - topics/geometry/polygon-area-point-location
+  - topics/geometry/vector-orientation
+related:
   - topics/geometry/half-plane-intersection
+  - topics/geometry/minimum-enclosing-circle
+  - topics/geometry/sweep-line
+  - topics/dp/cht-li-chao
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/geometry/minkowski-sum-convex.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Wave 4d rewrite to the two-layer standard. Template rewritten (orientation check, normalized degenerate results, empty guard, computed overflow bound); new stress test against the hull of all pairwise sums; new visualizer and figures; kit grown to 10 edge cases."
 ---
 
-This lane starts when the geometry object is no longer:
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import MinkowskiViz from '~/components/viz/minkowski-sum/MinkowskiViz.svelte';
+import { minkDemo, counterDemo, workedSteps } from '~/components/viz/minkowski-sum/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-one polygon boundary by itself
-```
+export const W = workedSteps();
 
-and becomes:
+*Core path (40 minutes):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full path (85 minutes):* the whole page.
 
-```text
-the convex polygon formed by adding every point of one convex polygon
-to every point of another
-```
-
-The repo keeps the first exact route deliberately narrow:
-
-- two **convex** polygons
-- vertices already in **counterclockwise** order
-- integer coordinates
-- output the convex polygon of their Minkowski sum in linear time after normalization
-
-This page does **not** start with:
-
-- non-convex polygons
-- polygon decomposition
-- three-dimensional polytope sums
-- generic motion planning
-
-The first reusable move is:
-
-```text
-rotate both convex polygons to the same lowest-vertex convention,
-then merge their edge-direction sequences
-```
-
-That same family later connects to:
-
-- collision / intersection checks via `P + (-Q)`
-- distance between convex polygons
-- repeated sums of several convex polygons
-
-but the first snippet to trust is still:
-
-```text
-two CCW convex polygons -> one CCW convex Minkowski sum
-```
+The **Minkowski sum** of two sets is every sum of a point from each: $A + B = \{a + b\}$. When both are convex
+polygons the answer is a convex polygon again, and its edges are exactly the edges of the two inputs, sorted
+by angle. So the whole construction is one merge of two sorted lists — the same move that
+[Convex Hull](../convex-hull/) makes on points, made on edge directions instead.
 
 ## At A Glance
 
-- **Use when:** the statement is really about all sums `a + b` with `a in P`, `b in Q`, or about one follow-up that reduces to that object
-- **Core worldview:** the sum of two convex polygons is itself one convex polygon whose edge directions are the merged edge directions of the inputs
-- **Main tools:** convex polygon order, lowest-vertex normalization, cross-product angle comparison, optional point-in-convex follow-up
-- **Typical complexity:** `O(|P| + |Q|)` after the polygons are already in cyclic CCW order
-- **Main trap:** forgetting that the route assumes **convex + CCW**, not arbitrary polygon clipping
+- **Use when:** the statement picks **one point from each** of several convex regions and asks what the sum
+  (or the average) can be; or asks whether two convex shapes touch after one of them is translated; or asks
+  for the distance between two convex shapes; or grows an obstacle by the shape of a moving robot.
+- **Do not use when:**
+  - the inputs are not convex: the merge is silently wrong ([counterexample](#counterexample-a-non-convex-input-is-silently-wrong));
+  - the boundary comes from the input **points** rather than from adding polygons: [Convex Hull](../convex-hull/);
+  - the region comes from directed line constraints: [Half-Plane Intersection](../half-plane-intersection/);
+  - you already hold the polygon and only need to classify points: [Polygon Area And Point Location](../polygon-area-point-location/);
+  - the sum is of *functions*, not sets, and you want the upper envelope: [Convex Hull Trick](../../dp/cht-li-chao/).
+- **Key idea:** walk both polygons from their lowest vertex. Their edge directions are then sorted by angle,
+  and every edge of $P + Q$ is a translate of an edge of $P$ or of an edge of $Q$. Merge the two sorted lists
+  and emit $P[i] + Q[j]$ at every step.
+- **Complexity:** $O(|P| + |Q|)$ time and memory once both polygons are normalized; the normalization itself
+  is one linear pass each. Summing $k$ polygons costs $O(\sum |P_i|)$ in total.
+- **Template:** [minkowski-sum-convex.cpp](#the-template): `minkowski_sum_convex(P, Q)` returns the sum as a
+  `vector<Point>`, counter-clockwise, free of collinear vertices and rotated to its lowest vertex, so two
+  sums built in a different order compare equal element by element. `ensure_ccw` and
+  `compress_convex_polygon` are exposed separately.
+- **Main trap:** the merge assumes **convex** and it assumes the walk starts at the **lowest vertex**. Break
+  either and it does not fail — it returns a wrong polygon, and without the normalization the loop can even
+  spin forever ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. recognize "one point from each convex region" and write the sum it asks for;
+  2. run the merge by hand and say, at each step, which polygon's edge the sum takes and why;
+  3. prove that the edges of $P + Q$ are exactly the edges of $P$ and $Q$ in angle order;
+  4. state the real overflow bound for the predicates instead of guessing at it;
+  5. (Going Deeper) turn collision, distance, reachability and range-query statements into one membership
+     test on a sum.
 
-Strong contest signals:
+## Before You Start
 
-- "sum of two convex polygons"
-- "choose one point from each convex region and ask what positions are possible"
-- "distance / collision between convex polygons" after reflecting one polygon
-- a point query naturally turns into `q in P + Q` or `q in P + (-Q)`
+- **Orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(a, b) > 0$ means
+  $b$ turns counter-clockwise from $a$; for two directions less than $180°$ apart, the sign tells you which
+  angle is smaller.
+- **Convex hulls and cyclic order** ([Convex Hull](../convex-hull/)): a convex polygon in counter-clockwise
+  order visits its edge directions in increasing angle, and the total turning is $360°$.
+- **Shoelace sign and point location** ([Polygon Area And Point Location](../polygon-area-point-location/)):
+  the sign of the shoelace sum gives the orientation, and `point_in_convex` answers a query in
+  $O(\log n)$.
 
-Strong anti-cues:
+**Are you ready?** If one of these is hard, read the linked page first.
 
-- the boundary comes from input points -> [Convex Hull](../convex-hull/)
-- the region comes from directed line constraints -> [Half-Plane Intersection](../half-plane-intersection/)
-- the polygons are not convex and decomposition would dominate the problem
-- the real problem is just one point-in-polygon query -> [Polygon Area And Point Location](../polygon-area-point-location/)
-- **Practice ladder:** [Minkowski Sum Ladder](../../../practice/ladders/geometry/minkowski-sum/)
+1. A convex polygon is given counter-clockwise. In what order do its edge directions appear?
+2. The square $[0, 1]^2$ plus the square $[0, 1]^2$: what shape is it, and how many vertices does it have?
+3. Two convex sets $A$ and $B$ intersect. What does that say about the set $A + (-B)$?
 
-## Prerequisites
+<Hint title="Answers">
+1. Increasing by angle, over a full turn of $360°$, because every exterior angle of a convex polygon is
+   positive and they add up to $360°$.
+2. The square $[0, 2]^2$: four vertices, four times the area. Adding a convex set to itself scales it.
+3. If $a = b$ for some $a \in A$, $b \in B$, then $0 = a - b \in A + (-B)$: the **origin lies in the
+   difference body**. That single sentence is most of [Going Deeper](#going-deeper).
+</Hint>
 
-- [Vector And Orientation](../vector-orientation/)
-- [Convex Hull](../convex-hull/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
+**Key terms**
 
-Helpful neighboring anchors:
+| Term | Meaning |
+| --- | --- |
+| Minkowski sum | $A + B = \{a + b : a \in A,\ b \in B\}$; convex when $A$ and $B$ are |
+| difference body | $A + (-B) = \{a - b\}$, where $-B$ is $B$ reflected through the origin |
+| edge direction | the vector from one vertex to the next, taken counter-clockwise |
+| normalized polygon | counter-clockwise, no repeated or collinear vertex, listed from its lowest (then leftmost) vertex |
+| support function | $h_P(u) = \max_{p \in P} \langle u, p \rangle$: how far $P$ reaches in direction $u$ |
+| extreme vertex | the vertex of $P$ that attains $h_P(u)$ for a given direction $u$ |
 
-- [Half-Plane Intersection](../half-plane-intersection/)
-- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
+## Motivating Problem: Mogohu-Rea Idol
 
-## Problem Model And Notation
+> Three cities are convex polygons, each given counter-clockwise with no three vertices on a line; they may
+> overlap. An idol stands on a hill $h$; it is safe exactly when one altar can be placed in each city
+> (inside or on the border) so that the center of mass of the three equal-mass altars is exactly $h$.
+> For each of $m$ hills, print `YES` or `NO`.
+> Limits: $3 \le n \le 5 \cdot 10^4$ vertices per city, $1 \le m \le 10^5$ hills, all coordinates at most
+> $5 \cdot 10^8$ in absolute value. Time limit 3 seconds, memory 256 MB.
 
-For two point sets `A` and `B` in the plane, the Minkowski sum is:
-
+This is Codeforces [87E Mogohu-Rea Idol](https://codeforces.com/problemset/problem/87/E) (rating *2600). The
+condition is
 $$
-A + B = \{a + b \mid a \in A,\ b \in B\}.
+\frac{a + b + c}{3} = h \quad\Longleftrightarrow\quad a + b + c = 3h,
 $$
+and the set of achievable left-hand sides is, by definition, $A + B + C$. So every hill is one membership
+test against one fixed convex polygon.
 
-In this lane we restrict to convex polygons `P` and `Q`, represented by their vertices in CCW cyclic order.
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`0 0`<br />`1 0`<br />`1 1`<br /><br />`4`<br />`8 8`<br />`5 5`<br />`6 4`<br />`8 4`<br /><br />`3`<br />`-1 -1`<br />`-3 -1`<br />`-2 -2`<br /><br />`5`<br />`0 0`<br />`2 1`<br />`7 1`<br />`1 1`<br />`5 3` | `NO`<br />`YES`<br />`NO`<br />`YES`<br />`NO` |
 
-Then:
+Check the second hill by hand: $h = (2, 1)$, so $3h = (6, 3)$. Take $a = (1, 0)$ from the first city,
+$b = (8, 4)$ from the second, $c = (-3, -1)$ from the third: $a + b + c = (6, 3)$. Safe. The first hill
+$h = (0, 0)$ needs $a + b + c = (0, 0)$, which no choice reaches, because the second city lies far to the
+upper right and the other two cannot pull the sum back.
 
-- `P + Q` is also a convex polygon
-- its number of vertices is at most `|P| + |Q|`
+## From Brute Force To The Idea
 
-The key structural fact is:
+### Notation
 
-- if both polygons start at the same canonical lowest vertex
-- then their directed edge vectors are already sorted by polar angle
-- so the edge list of `P + Q` is just the merge of those two angle-sorted edge lists
+Write a convex polygon as its vertices in counter-clockwise order, $P[0], \dots, P[n-1]$, with the edge
+vectors $d_i = P[i+1] - P[i]$ (indices cyclic). **Normalized** means: counter-clockwise, no repeated or
+collinear vertex, and $P[0]$ is the lowest vertex, ties broken by the smaller $x$.
 
-## From Brute Force To The Right Idea
+### Brute Force
 
-### Brute Force Thinking
+The definition says: form every sum $a + b$ of a vertex of $P$ and a vertex of $Q$, then take the convex
+hull. That is correct — every extreme point of $P + Q$ is a vertex plus a vertex — and it is the reference
+the [stress test](#generate-tests-and-compare) uses. It costs $|P| \cdot |Q|$ points and a hull on top:
+$2.5 \cdot 10^9$ points already for two cities of the motivating problem, and $1.25 \cdot 10^{14}$ for
+three.
 
-The naive definition suggests:
+### The Observation: The Sum's Edges Are The Inputs' Edges
 
-- take every vertex of `P`
-- take every vertex of `Q`
-- form all pairwise sums
-- then hull those points
-
-That works conceptually, but it is `O(|P||Q|)` points before the hull.
-
-### The Structural Observation
-
-For convex polygons in CCW order, the boundary edges already come in cyclic angle order.
-
-So instead of summing all vertices, the correct route is:
-
-1. rotate each polygon so it starts at the lowest `(y, x)` vertex
-2. walk around both polygons with two pointers
-3. compare the cross product of the current edge vectors
-4. advance the smaller-angle edge (or both on equal angle)
-
-This is the exact same kind of simplification as merging two sorted arrays:
-
-- the hard global geometry becomes one linear local merge
-
-## Core Technique
-
-The first exact route in this repo is:
-
-1. normalize both polygons to start from the lowest `(y, x)` vertex
-2. treat edges cyclically
-3. append the current point sum `P[i] + Q[j]`
-4. compare `(P[i + 1] - P[i])` with `(Q[j + 1] - Q[j])` by cross product
-5. advance:
-   - `P` if cross `>= 0`
-   - `Q` if cross `<= 0`
-6. compress any redundant collinear points if needed
-
-The reusable data flow is:
-
-- `normalize_convex_polygon`
-- `minkowski_sum_convex(P, Q)`
-- optional `point_in_convex` when the final task is one query problem on the sum polygon
-
-## Exact Starter Route In This Repo
-
-- Topic: this page
-- Hot sheet: [Minkowski Sum hot sheet](../../../notebook/minkowski-sum-hot-sheet/)
-- Starter template: [`minkowski-sum-convex.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/minkowski-sum-convex.cpp)
-- Current stretch anchor: [Mogohu-Rea Idol](../../../practice/ladders/geometry/minkowski-sum/mogohureaidol/)
-
-The starter is intentionally honest:
-
-- it is a **two convex polygons** route
-- it assumes CCW boundary order
-- it uses integer geometry with `__int128` cross products
-- it does **not** promise non-convex polygon support
-
-If the true task needs:
-
-- arbitrary polygons
-- decomposition
-- or repeated interval/range queries over many polygons
-
-then more machinery is required than this first route advertises.
-
-## Current Stretch Anchor: Mogohu-Rea Idol
-
-The current in-repo stretch anchor is:
-
-- [Mogohu-Rea Idol](../../../practice/ladders/geometry/minkowski-sum/mogohureaidol/)
-
-Why it fits:
-
-- choose one altar point from each of three convex cities
-- their center of mass must equal the hill point `h`
-- with equal masses this means:
-
+Push a line with outward normal $u$ against $P + Q$ until it touches. The farthest point of the sum in
+direction $u$ is
 $$
-a + b + c = 3h
+h_{P+Q}(u) = \max_{a \in P,\, b \in Q} \langle u, a + b\rangle = h_P(u) + h_Q(u),
 $$
+and it is attained at (extreme point of $P$) + (extreme point of $Q$). So **every vertex of $P + Q$ is a
+vertex of $P$ plus a vertex of $Q$**, and the boundary of $P + Q$ traverses, in angle order, every edge
+direction that occurs in $P$ or in $Q$ — an edge of $P$ with direction $d$ contributes a translate of $d$,
+and two equal directions contribute one edge of their combined length.
 
-So the set of all achievable `a + b + c` is exactly:
+That turns the construction into a merge. Start both walks at the lowest vertex: from there the edge angles
+increase over a full turn, so the two edge lists are sorted. Repeatedly emit $P[i] + Q[j]$ and advance the
+list whose next edge has the smaller angle, or both when the angles are equal. The comparison is a cross
+product, never an `atan2`.
 
-$$
-P_1 + P_2 + P_3
-$$
+<GeometryFrame demo={minkDemo} step="last" lang="en" />
 
-That turns every hill query into:
+What to notice: the quadrilateral $P$ and the triangle $Q$ have $4 + 3 = 7$ edges, but the sum is a hexagon
+— they share one direction (both have a horizontal bottom edge), and the sum merges those two into one.
 
-- scale the hill by `3`
-- test whether that point lies in the repeated Minkowski sum polygon
+### How Far It Scales
 
-So the flagship is:
+At the limits of the motivating problem ($3$ cities, $n = 5 \cdot 10^4$ vertices each, $m = 10^5$ hills,
+coordinates up to $C = 5 \cdot 10^8$):
 
-- repeated Minkowski sum
-- then one `point_in_convex` query family
-
-It is intentionally **not** the first benchmark for the lane.
-
-The first benchmark is still:
-
-- two convex polygons
-- one merged sum polygon
-- one trusted edge-direction merge
-
-## Complexity And Tradeoffs
-
-For the exact starter route:
-
-- normalize + merge: `O(|P| + |Q|)`
-- memory: `O(|P| + |Q|)`
-
-Practical tradeoffs:
-
-| Route | Best when | Main tradeoff |
+| Route | Work | Fits 3 seconds? |
 | --- | --- | --- |
-| convex Minkowski merge | polygons are convex and already ordered | wrong if the real issue is non-convexity or missing order |
-| convex hull of all pairwise sums | tiny inputs or brute-force verification | too slow for contest-scale convex polygons |
-| half-plane intersection | the answer is defined by line constraints, not by point addition | not the same geometric object |
-| point-in-polygon only | you already have the final polygon and only need classification | does not construct the sum polygon |
+| hull of all vertex triples, then query | $1.25 \cdot 10^{14}$ points | no |
+| two merges, then `point_in_convex` per hill | $1.5 \cdot 10^5$ vertices plus $10^5 \cdot 18$ comparisons | yes: measured 0.16 s on the kit's largest shape |
 
-## Main Pitfalls
+**Memory.** A `Point` is two `long long`s, 16 bytes. The three cities and the sum are each at most
+$1.5 \cdot 10^5$ vertices, so the whole run stays near 5 MB against the 256 MB limit. There is no recursion.
 
-- forgetting that the route assumes **convex polygons in CCW order**
-- failing to rotate both polygons to the same lowest-vertex convention
-- comparing edge angles by floating-point angle instead of by cross product
-- forgetting that many collision / distance tricks require `P + (-Q)`, not `P + Q`
-- treating non-convex input as if this linear merge still applied
+**Overflow, computed rather than guessed.** Every predicate here is a cross product of two vectors between
+points of one polygon, which is twice the area of a triangle whose corners lie inside the polygon's bounding
+box. In a box of side $S$ the largest such triangle has area $S^2/2$, so
+$$
+|\operatorname{cross}| \le S^2 .
+$$
+Summing $k$ polygons with coordinates bounded by $C$ gives $S = 2kC$. Here $k = 3$ and $C = 5 \cdot 10^8$,
+so $S = 3 \cdot 10^9$ and $S^2 = 9.0 \cdot 10^{18}$ — which still **fits** a signed 64-bit integer
+($9.223 \cdot 10^{18}$), with 2.4% to spare. That margin is the whole point: a fourth city, or a coordinate
+bound of $10^9$ instead of $5 \cdot 10^8$, and it does not fit. The template uses `__int128` throughout
+because it costs nothing and removes the question; its stress test has a case with $S = 6 \cdot 10^9$, where
+a 64-bit cross product really does lose the sign ([Generate Tests And Compare](#generate-tests-and-compare)).
 
-## Variant Chooser
+## Worked Example, Step By Step
 
-| If the task feels like... | Open first | Why |
+$P$ is the quadrilateral $(-3,-2), (1,-2), (2,1), (-2,2)$ (area 14.5) and $Q$ is the triangle
+$(-2,-1), (1,-1), (0,2)$ (area 4.5). Both have a horizontal bottom edge, so one direction is shared. The
+whole run is {W.total} steps of the [visualizer](#guided-exercise).
+
+### Step 1: Two Polygons, Seven Edges
+
+<GeometryFrame demo={minkDemo} step={W.start} lang="en" />
+
+What to notice: the panels list each polygon's edge angles. $P$: $0°, 72°, 166°, 256°$. $Q$:
+$0°, 108°, 236°$. Within each list the angles increase — that is what makes them mergeable, and it is true
+only because both walks start at the lowest vertex.
+
+### Step 2: Normalized, Both Starting At The Lowest Vertex
+
+<GeometryFrame demo={minkDemo} step={W.normalized} lang="en" />
+
+What to notice: $P$ starts at $(-3,-2)$ and $Q$ at $(-2,-1)$, the lowest vertex of each. The two arrows are
+the current edges; the sum's first vertex will be the sum of the two current points, which is the lowest
+vertex of $P + Q$.
+
+### Step 3: Equal Angles Advance Both
+
+<GeometryFrame demo={minkDemo} step={W.firstBoth} lang="en" />
+
+What to notice: both current edges point at $0°$. The sum takes **one** edge of their combined length, and
+both pointers move. This is the only place where the sum ends up with fewer than $|P| + |Q|$ vertices.
+
+### Step 4: The Smaller Angle Wins
+
+<GeometryFrame demo={minkDemo} step={W.firstMerge + 1} lang="en" />
+
+What to notice: $P$'s edge is at $72°$ and $Q$'s at $108°$, so the cross product is positive and the sum's
+next edge is $P$'s. The emitted vertex $(2,-3)$ is the previous vertex plus $P$'s $0°$ edge.
+
+### Step 5: The Last Merge Step
+
+<GeometryFrame demo={minkDemo} step={W.lastMerge} lang="en" />
+
+What to notice: $Q$'s list is exhausted, so the walk reads $Q$'s first edge again through a sentinel; on the
+merge scale that direction counts as $360°$, which is why it loses to $P$'s $256°$. The sentinels are what
+let the loop close the cycle without a special case.
+
+### Step 6: The Sum
+
+<GeometryFrame demo={minkDemo} step={W.done} lang="en" />
+
+What to notice: six vertices — $(-5,-3), (2,-3), (3,0), (2,3), (-2,4), (-4,1)$ — and area 42, from
+$4 + 3 = 7$ edges with one shared direction. Note that $42 \ne 14.5 + 4.5$: adding convex bodies is not
+adding areas, there is a cross term ([Special Cases](#special-cases-and-optimizations)).
+
+## Guided Exercise
+
+The player runs the template's own `minkowski_sum_convex` on the two polygons you type. Predict before you
+step.
+
+<MinkowskiViz client:visible lang="en" />
+
+1. In the worked example, which step advances both pointers, and what in the input causes it?
+2. Enter the same convex polygon for $P$ and for $Q$, say `-2 -2, 2 -2, 2 2, -2 2` twice. What comes out?
+3. Enter a triangle for $P$ and the same triangle reflected through the origin for $Q$ — for example
+   `0 0, 3 0, 0 3` and `0 0, -3 0, 0 -3`. How many vertices, and what is special about the result?
+4. Enter two triangles with no shared edge direction. How many vertices does the sum have, and why exactly
+   that many?
+5. Keep $P$ and shrink $Q$ to a single point by typing three almost-equal vertices. What does the sum become?
+
+<Hint title="Check 1">
+Step {W.firstBoth} of the run, the first merge step: both current edges point at $0°$ because $P$ and $Q$
+both have a horizontal bottom edge ($(-3,-2) \to (1,-2)$ and $(-2,-1) \to (1,-1)$). The sum gets one
+horizontal edge of length $4 + 3 = 7$, and ends with 6 vertices instead of 7.
+</Hint>
+
+<Hint title="Check 2">
+The same square scaled by two: $[-4, 4]^2$, four vertices, four times the area. For a convex set,
+$P + P = 2P$ — the sum of a body with itself is a dilation. (This is **false** for non-convex sets: the
+L-shape of the [counterexample](#counterexample-a-non-convex-input-is-silently-wrong) plus itself is not a
+scaled L.)
+</Hint>
+
+<Hint title="Check 3">
+Six vertices, and the result is centrally symmetric: $P + (-P)$ always is, because negating it swaps the two
+summands. It also always contains the origin ($p - p = 0$). This is the **difference body**, and it is the
+object behind every collision test in [Going Deeper](#going-deeper).
+</Hint>
+
+<Hint title="Check 4">
+Exactly six: $3 + 3$ edge directions, none shared, and each contributes one edge of the sum. The count is
+"the number of **distinct** edge directions", which is exactly what Codeforces 1195F asks you to compute
+over a range ([Variants](#repeated-sums-and-range-queries)).
+</Hint>
+
+<Hint title="Check 5">
+A translate of $P$: adding a single point $t$ moves the polygon by $t$ and changes nothing else. That is the
+identity element of the sum, and it is why "where can the robot's reference point be" and "where can the
+robot be" are the same question up to a translation.
+</Hint>
+
+## Why It Works
+
+### The Sum Of Two Convex Sets Is Convex
+
+Take $a_1 + b_1$ and $a_2 + b_2$ in $P + Q$ and a weight $t \in [0, 1]$. Then
+$$
+t(a_1 + b_1) + (1-t)(a_2 + b_2) = \big(t a_1 + (1-t) a_2\big) + \big(t b_1 + (1-t) b_2\big),
+$$
+and the two brackets lie in $P$ and in $Q$ by their convexity. So the whole segment lies in $P + Q$.
+
+### Support Functions Add
+
+For a direction $u$, $h_{P+Q}(u) = h_P(u) + h_Q(u)$, as computed in
+[The Observation](#the-observation-the-sums-edges-are-the-inputs-edges). A convex body is determined by its
+support function, so this one identity *is* the theorem; everything below is bookkeeping about where the
+maxima are attained.
+
+A vertex of $P + Q$ is a point that is the unique maximizer for some direction $u$. The maximizer of
+$h_{P+Q}(u)$ is $\arg\max_P(u) + \arg\max_Q(u)$, so it is unique exactly when both are — hence every vertex
+of the sum is a vertex of $P$ plus a vertex of $Q$. An **edge** of the sum appears where the maximizer is
+not unique, which happens for the finitely many $u$ perpendicular to an edge of $P$ or of $Q$: the edge of
+the sum for such a $u$ is the sum of the two faces, i.e. one input edge, or (when both are edges with the
+same direction) the two laid end to end.
+
+**Consequence.** $|V(P+Q)|$ equals the number of **distinct** edge directions among $P$ and $Q$, hence
+$|V(P+Q)| \le |V(P)| + |V(Q)|$, with equality exactly when no direction is shared.
+
+### Why The Lowest Vertex, And Why The Merge Terminates
+
+Starting at the lowest vertex (ties by the smaller $x$) makes the first edge's angle lie in $[0°, 180°)$,
+and walking counter-clockwise then visits angles that increase, staying below that first angle plus $360°$.
+So each list is sorted on one common scale, and merging them is merging two sorted lists.
+
+The merge also needs the angle gap between the two current edges to stay below $180°$, or a cross product
+could not tell which angle is smaller. It does: initially both angles are in $[0°, 180°)$; and when the
+smaller one, say $a_i < b_j$, advances, the new angle satisfies $a_{i+1} < a_i + 180° < b_j + 180°$,
+because every exterior angle of a convex polygon is less than $180°$.
+
+That same fact is what makes the loop **terminate**. Each iteration advances $i$ or $j$ (the test
+`cr >= 0` or `cr <= 0` always fires), unless the one that should advance has already reached its sentinel —
+and that cannot happen while the lists are sorted. Feed the merge an unsorted list and the loop can spin
+forever, which is exactly what the stress test reports when the normalization is removed.
+
+### Counterexample: A Non-Convex Input Is Silently Wrong
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: the merge produces a plausible-looking polygon and no complaint. The marked point $(3, 6)$
+is genuinely reachable — it is $(1,4)$ in $P$ plus $(2,2)$ in $Q$ — but lies outside what the merge returns.
+Nothing in the algorithm can detect this: the only defense is to know the precondition, and to check it when
+the input does not promise it.
+
+## Implementation
+
+```text
+minkowski_sum_convex(P, Q):
+    make both counter-clockwise (reverse if the shoelace sum is negative)
+    drop repeated and collinear vertices; rotate each to its lowest (y, then x) vertex
+    if either is empty: return empty
+    append two sentinels to each, so P[i + 1] always exists
+    i = j = 0
+    while i or j has edges left:
+        emit P[i] + Q[j]
+        cr = cross(P[i + 1] - P[i], Q[j + 1] - Q[j])
+        if cr >= 0 and P has edges left: i += 1
+        if cr <= 0 and Q has edges left: j += 1
+    return the emitted list, compressed and normalized
+```
+
+### The Template
+
+<CodeFromFile path="templates/geometry/minkowski-sum-convex.cpp" mark="50-58,62-72,77-86,91-132,136-160" />
+
+- **Lines 50–58 (`cross`, `dot`).** `__int128` by default. At this problem's limits 64 bits would still fit,
+  but only just ([How Far It Scales](#how-far-it-scales)), and the margin disappears with one more polygon.
+- **Lines 62–72 (`twice_signed_area`, `ensure_ccw`).** The orientation check costs one linear pass and
+  removes a whole class of silent failures. A degenerate polygon has area 0 and is left alone.
+- **Lines 77–86 (`rotate_lowest_vertex`).** The tie-break on $x$ is not cosmetic: with a horizontal bottom
+  edge, starting at its right end makes the first angle larger than the last and the lists stop being sorted.
+- **Lines 91–132 (`compress_convex_polygon`).** Drops repeats and collinear vertices, then normalizes the
+  start. The forward scan never looks back across the start, so the wrap-around joint needs its own pass.
+  Degenerate results (a point, a segment) are normalized too, so the output never depends on the input's
+  rotation.
+- **Lines 136–160 (`minkowski_sum_convex`).** Two sentinels per polygon make `P[i + 1]` always readable and
+  let the walk close the cycle with no special case. `cr == 0` means "same direction", so both pointers move.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/minkowski-sum/mogohureaidol.cpp" mark="159-205" />
+
+Implementation notes:
+
+- Two merges build $A + B + C$ once; the hills then cost $O(\log n)$ each. Summing is associative, so the
+  order does not matter — the template's stress test checks that.
+- The query is `point_in_convex` from
+  [point-in-polygon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/point-in-polygon.cpp),
+  copied in so the file stands alone. The problem accepts altars on the border, so return values 1 and 2 both
+  print `YES`.
+- `scanf` and `puts` for $2.5 \cdot 10^5$ numbers and $10^5$ lines; the whole run takes 0.16 s against 3 s.
+
+## Common Mistakes
+
+Each mistake comes with an input that exposes it. Mistakes that belong to one variant are written next to
+that variant in [Going Deeper](#going-deeper).
+
+**1. Running the merge on a non-convex polygon.**
+
+The merge needs sorted edge directions, and a reflex vertex destroys the order. It returns a wrong polygon
+with no complaint ([counterexample](#counterexample-a-non-convex-input-is-silently-wrong)). If the statement
+really means the convex hull — "a point inside the triangle formed by three people", for instance — take the
+hull first and say so. If it means the non-convex region, decompose it.
+
+**2. Trusting a promised orientation.**
+
+```cpp
+for (auto &c : city) hps.push_back(c);          // WRONG when the input is clockwise
+```
+
+Half the judges that say "counter-clockwise" have one test where it is not, and your own generators will
+produce both. `ensure_ccw` is one linear pass. Test: kit edge case 6, where all three cities are listed
+clockwise and the hills cover a 10×10 grid.
+
+**3. Starting the walk at an arbitrary vertex.**
+
+```cpp
+// WRONG: the lowest vertex, but with no tie-break on x
+if (poly[i].y < poly[start].y) start = i;
+```
+
+With a horizontal bottom edge this can start at its right end, and the edge angles are no longer sorted. The
+sum comes out wrong, and on some inputs the merge loop never terminates. Test: the template's `shape 0 +
+shape 12` case, a point plus a square listed from the bottom-right corner.
+
+**4. A 64-bit cross product without checking the bound.**
+
+The honest statement is a computation, not a reflex: with a coordinate span $S$, a cross product reaches
+$S^2$. Work it out for the actual limits — for Codeforces 87E it is $9.0 \cdot 10^{18}$ and 64 bits survive;
+for a sum of four polygons, or coordinates of $10^9$, they do not. Test: the template's "square at
+$2 \cdot 10^9$ plus a triangle at $10^9$" case, where a 64-bit cross product loses the sign.
+
+**5. Forgetting the transformation.**
+
+The sum is rarely the answer by itself. Mogohu-Rea needs $3h$, not $h$; a collision test needs
+$P + (-Q)$, not $P + Q$; growing an obstacle by a robot needs the robot **reflected**. Test: kit edge case 1,
+the statement sample, fails immediately when the factor 3 is dropped.
+
+**6. Answering each query with a linear scan.**
+
+Building the sum in $O(n)$ and then testing $10^5$ points against $1.5 \cdot 10^5$ edges is
+$1.5 \cdot 10^{10}$ operations. `point_in_convex` is $O(\log n)$; use it.
+
+## Generate Tests And Compare
+
+Minkowski sums go wrong on very specific shapes: clockwise input, a horizontal bottom edge, shared edge
+directions, degenerate polygons, and coordinates at the limit. The general workflow (kit layout, the three
+generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is in
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is
+specific to this page.
+
+| Target | Brute force | Edge cases |
 | --- | --- | --- |
-| "outer envelope of input points" | [Convex Hull](../convex-hull/) | the boundary comes from points, not from polygon addition |
-| "feasible region cut by lines" | [Half-Plane Intersection](../half-plane-intersection/) | the object is one intersection, not one sum |
-| "add convex polygons / reflect one / query the sum polygon" | this page | the edge-merge route is the right abstraction |
-| "just classify points in one polygon" | [Polygon Area And Point Location](../polygon-area-point-location/) | you do not need to build a Minkowski sum first |
+| Mogohu-Rea Idol (motivating) | hull of all $n_1 n_2 n_3$ vertex sums, then test $3h$ against every edge | 10 |
+| template | hull of all pairwise vertex sums (the definition: no angle order, no lowest vertex, no two pointers) | in `.test.cpp` |
 
-## Practice Roadmap
+<CodeFromFile path="solutions/geometry/minkowski-sum/mogohureaidol.gen.cpp" mark="12-23" />
 
-1. trust [Convex Hull](../convex-hull/) and cyclic convex order first
-2. trust the exact starter route on two convex polygons
-3. then use repeated sums plus point-in-convex on the stretch anchor [Mogohu-Rea Idol](../../../practice/ladders/geometry/minkowski-sum/mogohureaidol/)
+The marked lines are the edge-case list. Small inputs are random convex hulls of a few points in
+$[-4, 4]^2$ with a **random start vertex**, and the hills are vertex sums divided by three — so about half of
+them land exactly on the boundary of the sum, the hardest place for a point-in-convex query. Max inputs come
+in three shapes: three $5 \cdot 10^4$-gons built from distinct primitive edge vectors (the sum keeps all
+$1.5 \cdot 10^5$ directions, the longest possible merge), three triangles near $\pm 5 \cdot 10^8$ (the
+largest cross products), and one big polygon with two small ones (a very lopsided merge).
 
-## References And Practice
+The template's own stress test checks more than equality with the brute force: on every case it also asserts
+$P + Q = Q + P$, $|V(P+Q)| \le |V(P)| + |V(Q)|$, and that the result is strictly convex and
+counter-clockwise; and on three-way sums it checks associativity against the $n_1 n_2 n_3$ brute force.
+144 fixed shape pairs cover points, segments, a segment given from the other end, a square in three
+rotations including a clockwise one, a vertex in the middle of an edge, a repeated vertex, collinear
+vertices split across the wrap-around joint, and squares at $10^9$.
 
-- [cp-algorithms - Minkowski sum of convex polygons](https://cp-algorithms.com/geometry/minkowski.html)
-- [Codeforces 87E - Mogohu-Rea Idol](https://codeforces.com/problemset/problem/87/E)
+Run it with:
+
+```bash
+python3 scripts/run_cpp_tests.py templates/geometry/minkowski-sum-convex.cpp \
+    templates/geometry/minkowski-sum-convex.test.cpp solutions/geometry/minkowski-sum --max 3
+```
+
+(0.16 s for the slowest max shape; the template stress is 0.7 s under the sanitizers.)
+
+**What the kit catches.** Injected into the template: dropping `ensure_ccw` fails the clockwise square;
+removing the normalization of degenerate results makes the merge **hang**; a strict `cr > 0` tie-break
+breaks shared directions; choosing the lowest vertex by $y$ only fails the square listed from its
+bottom-right corner; and a 64-bit cross product fails the span-$6 \cdot 10^9$ case. Injected into the
+solution: dropping the factor 3 and treating the border as outside both fail edge case 1, and trusting the
+promised orientation fails edge case 6.
+
+**What the kit does not catch, honestly.** A 64-bit cross product inside the *solution* passes everything,
+because at this problem's limits 64 bits genuinely suffice ([How Far It Scales](#how-far-it-scales)). The
+final `compress_convex_polygon` of the result is likewise defensive: on normalized convex inputs the merge
+never emits a collinear vertex. Both are kept because they cost nothing and the next problem may not be so
+kind.
+
+**When a test fails,** print both normalized polygons with their edge angles, then the merge trace: $i$, $j$,
+the two angles and the emitted vertex. A sum with too many vertices means a tie-break problem; a sum that is
+not convex means the input was not; a sum that is right but rotated means a normalization problem.
+
+**Minkowski sum edge-case list:**
+
+- a single point, a segment, and a segment given from the other end;
+- a polygon given clockwise, and a polygon not starting at its lowest vertex;
+- a horizontal bottom edge (the $x$ tie-break) and collinear vertices, including across the wrap;
+- two polygons sharing one edge direction, and two sharing all of them;
+- the same polygon twice ($P + P = 2P$) and a polygon plus its reflection ($P + (-P)$);
+- coordinates at the limit, and a sum whose span is twice the limit.
+
+## Going Deeper
+
+The core built one sum of two convex polygons. This layer is about what the sum is *for*: a membership test
+that answers collision, reachability and distance questions; a vertex count that answers range queries; and
+the facts that let you sum many polygons, scale them, or give up and decompose.
+
+Longer reading: CP-Algorithms, [Minkowski sum of convex polygons](https://cp-algorithms.com/geometry/minkowski.html);
+Chinese: OI Wiki, [闵可夫斯基和](https://oi-wiki.org/geometry/convex-hull/) (Chinese).
+
+## Variants
+
+### Choosing One Point From Each Region
+
+The motivating problem. "Pick $a \in A$, $b \in B$, $c \in C$ with $a + b + c = t$" is "is $t$ in
+$A + B + C$"; an **average** condition just scales $t$. Sum once, query many times.
+
+*Example:* Codeforces 87E, where the center of mass of three altars must hit a hill, so $t = 3h$.
+
+**Pitfall:** the scale factor. With $k$ regions and an average, the target is $k \cdot h$ — and $k \cdot h$
+can exceed the input's coordinate bound, which is where the overflow analysis starts.
+
+### Collision Of Two Convex Shapes Under Translation
+
+$A$ and $B + d$ intersect exactly when some $a \in A$, $b \in B$ have $a = b + d$, i.e. when
+$$
+d \in A + (-B).
+$$
+So one Minkowski sum of $A$ with the reflection of $B$ answers every translation query in $O(\log n)$. This
+is the "difference body", and it is the standard collision primitive (the same object that GJK searches in
+higher dimensions).
+
+*Example:* Luogu P4557 *[JSOI2018] 战争*. Two tribes of up to $10^5$ people each; a point belongs to a tribe
+when some triangle of its members contains it — that is exactly the convex hull of the tribe. For each of
+$10^5$ shift vectors $d$, decide whether the two territories still meet. Answer: build
+$\operatorname{hull}(A) + (-\operatorname{hull}(B))$ once and test each $d$ against it.
+
+**Pitfall:** the reflection, and its direction. $d \in A + (-B)$, not $(-A) + B$ — those are negatives of
+each other, so getting it backwards passes every symmetric test and fails the asymmetric ones.
+
+### Distance Between Two Convex Shapes
+
+The smallest $|a - b|$ with $a \in A$, $b \in B$ is the distance from the **origin** to $A + (-B)$: if the
+origin is inside, the shapes overlap and the distance is 0; otherwise walk the boundary (or binary search on
+it) for the nearest point. The same object gives the smallest translation that separates them (the
+penetration depth) as the distance from the origin to the boundary.
+
+**Pitfall:** the nearest point of a convex polygon to the origin is not necessarily a vertex — check each
+edge's closest point too.
+
+### Repeated Sums And Range Queries
+
+Summing is associative and commutative, and
+$$
+|V(P_1 + \dots + P_k)| = \#\{\text{distinct edge directions among } P_1, \dots, P_k\}.
+$$
+So a question about the *vertex count* of a range sum never needs the sum: normalize every edge direction
+(divide by the gcd, keep the sign), and count distinct values in the range.
+
+*Example:* Codeforces 1195F *Geometers Anonymous Club*: $10^5$ convex polygons with $3 \cdot 10^5$ vertices
+in total, $10^5$ range queries, each asking for the number of vertices of $P_l + \dots + P_r$. Map each
+direction to the index of its previous occurrence and answer "count of values with previous occurrence
+before $l$" offline with a Fenwick tree, or with a persistent structure.
+
+**Pitfall:** two directions are equal only after dividing by the gcd *and* keeping the sign: $(2, 2)$ and
+$(1, 1)$ are the same direction, $(1, 1)$ and $(-1, -1)$ are not.
+
+### Growing Obstacles For A Moving Robot
+
+A convex robot $R$ with a reference point at the origin collides with a convex obstacle $O$ exactly when its
+reference point lies in $O + (-R)$. Replacing every obstacle by its grown version turns "move a shape
+without collision" into "move a **point** among larger obstacles" — the standard configuration-space
+reduction, and the reason Minkowski sums appear in motion planning.
+
+**Pitfall:** the robot is reflected, not just added. Forgetting the reflection grows the obstacle in the
+wrong direction, which is invisible for a centrally symmetric robot (a disk, a square) and wrong for every
+other.
+
+### Scaling And Repeated Self-Sums
+
+For a convex set, $P + P = 2P$, and more generally the sum of $k$ copies is $kP$ — so "$k$ people each pick a
+point in the same region" is a dilation and needs no merge at all. For a **non-convex** set this is false:
+$L + L$ is not $2L$, and that difference is one way to see what convexity buys.
+
+### Non-Convex Inputs
+
+There are only two honest options. If the statement's object really is the convex hull (containment in some
+triangle of a point set, reachability by convex combinations), hull the input first — that is what the
+collision variant does with each tribe. Otherwise decompose into convex pieces and sum pairwise:
+$(\bigcup A_i) + B = \bigcup (A_i + B)$, which is correct but produces a union, not a polygon, and the number
+of pieces multiplies.
+
+**Pitfall:** the union of the pairwise sums is *not* the same as the sum of the hulls, as the
+[counterexample](#counterexample-a-non-convex-input-is-silently-wrong) shows with areas 48 against 36.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| "one point from each region, with a given sum or average" | [the sum itself](#choosing-one-point-from-each-region), then `point_in_convex` |
+| "do these two shapes overlap after a shift of $d$" | [$d \in A + (-B)$](#collision-of-two-convex-shapes-under-translation) |
+| "how far apart are these two convex shapes" | [distance from the origin to $A + (-B)$](#distance-between-two-convex-shapes) |
+| "how many vertices does the sum over a range have" | [count distinct edge directions](#repeated-sums-and-range-queries); never build the sum |
+| "can this shaped robot pass between the obstacles" | [grow each obstacle by $-R$](#growing-obstacles-for-a-moving-robot) |
+| "$k$ people each choose a point in the same region" | [$kP$](#scaling-and-repeated-self-sums), a dilation |
+| the input is not convex | [hull it, or decompose](#non-convex-inputs) — and say which the statement means |
+
+## Special Cases And Optimizations
+
+- **Degenerate summands.** A single point is the identity (a translation); a segment is a legitimate convex
+  set and the merge handles it, producing a polygon "swept" along that segment. Both are normalized by the
+  template, so results do not depend on the input's rotation — which is what makes `==` on the output lists
+  meaningful.
+- **Equal directions.** Every shared direction removes one vertex from the sum. For $k$ identical polygons
+  the sum has the same vertex count as one of them; for $k$ polygons with disjoint direction sets it has the
+  full $\sum |P_i|$.
+- **Order of summation.** The sum is associative, so summing $k$ polygons in any order costs
+  $O(\sum |P_i|)$ in total — but only because intermediate results never grow beyond that bound. Sorting the
+  polygons by size first buys nothing here, unlike matrix-chain-style problems.
+- **Area.** $\operatorname{area}(P + Q) = \operatorname{area}(P) + 2V(P, Q) + \operatorname{area}(Q)$, where
+  the cross term $2V(P,Q)$ is Minkowski's *mixed area*. In the worked example
+  $42 = 14.5 + 23 + 4.5$. Perimeters, unlike areas, simply add.
+- **Avoid `atan2`.** Comparing directions with a cross product is exact on integers and faster; the only
+  reason to compute an angle is to print one.
+- **Many queries, one polygon.** Build the sum once, then answer each query in $O(\log n)$. If the queries
+  arrive online and the polygons change, rebuild only what changed — the merge is cheap, the hull is not.
+- **Coordinates after summing.** $k$ polygons with bound $C$ produce coordinates up to $kC$ and cross
+  products up to $(2kC)^2$. Write that number down before choosing an integer type.
+
+## Connections And History
+
+- **Convex hulls.** The merge is the same angle-order argument as
+  [Convex Hull](../convex-hull/), applied to edge directions instead of points — and the brute force for the
+  sum *is* a convex hull. Hulling first is also how a non-convex input is made legal.
+- **Half-plane intersection.** [Half-Plane Intersection](../half-plane-intersection/) sweeps one sorted list
+  of constraints; this page merges two sorted lists of edges. Both rest on the single fact that a convex
+  polygon's edges appear in angle order. They are dual constructions: intersecting half-planes meets
+  support *constraints*, summing polygons adds support *functions*.
+- **The convex hull trick.** $h_{P+Q} = h_P + h_Q$ in the language of functions says that the upper envelope
+  of sums of linear functions is the sum of the envelopes — the reason "max-plus convolution" of concave
+  sequences is a linear-time merge, exactly as in [Convex Hull Trick](../../dp/cht-li-chao/) and in
+  knapsack problems with concave item groups.
+- **Optimization.** Support functions are the Legendre–Fenchel transform of the indicator of a convex set, so
+  "support functions add" is "the transform turns sums into infimal convolutions" — see
+  [Optimization And Duality](../../advanced/optimization-and-duality/).
+- **Smallest enclosing circle.** [Minimum Enclosing Circle](../minimum-enclosing-circle/) asks for a
+  different convex functional of one set; the two meet in the fact that a convex body's width in direction
+  $u$ is $h_P(u) + h_P(-u)$, a support-function expression again.
+- **History.** Hermann Minkowski introduced the sum (and mixed volumes) in *Geometrie der Zahlen* (1896) and
+  *Volumen und Oberfläche* (1903); the Brunn–Minkowski inequality
+  $\operatorname{area}(P+Q)^{1/2} \ge \operatorname{area}(P)^{1/2} + \operatorname{area}(Q)^{1/2}$ comes from
+  the same work. The linear-time merge for convex polygons is folklore in computational geometry and appears
+  in Preparata and Shamos, *Computational Geometry: An Introduction* (1985); the configuration-space use in
+  robotics is due to Lozano-Pérez and Wesley (1979).
+
+## Check Yourself
+
+1. Two convex polygons have 7 and 11 vertices. How many vertices can their sum have, at most and at least?
+
+<Hint title="Answer">
+At most $7 + 11 = 18$, when no edge direction is shared. At least 11: the sum has at least as many
+directions as either input, since every direction of $P$ survives. (A direction can only merge with an equal
+one, and each polygon has distinct directions internally.)
+</Hint>
+
+2. **Find the bug.** A solution normalizes like this:
+
+```cpp
+sort(poly.begin(), poly.end(), [](Point a, Point b) {
+    return atan2(a.y, a.x) < atan2(b.y, b.x);        // "sort the vertices by angle"
+});
+```
+
+What is wrong, and on what input does it show?
+
+<Hint title="Answer">
+Two things. It sorts **vertices** by their angle around the origin, but the merge needs **edges** sorted by
+their direction — those orders differ as soon as the polygon does not contain the origin. And it uses
+`atan2`, a floating-point function, where an exact cross product would do. Any polygon in the first quadrant
+breaks it: the vertices are already sorted by angle around the origin and the rotation is left untouched, so
+the walk starts in the wrong place. The correct normalization is `rotate_lowest_vertex`, which costs one
+pass and no arithmetic.
+</Hint>
+
+3. A statement gives two convex polygons and asks, for each of $10^5$ vectors $d$, whether the second one
+   hits the first after moving by $d$. What do you build, and what do you query?
+
+<Hint title="Answer">
+Build $S = A + (-B)$ once, in $O(|A| + |B|)$, and answer each query with "is $d$ in $S$" in $O(\log |S|)$
+([collision](#collision-of-two-convex-shapes-under-translation)). Not $A + B$, and not one sum per query.
+</Hint>
+
+4. **Does the invariant still hold?** Remove `rotate_lowest_vertex` and start both walks at the input's first
+   vertex instead. What breaks, and how would you notice?
+
+<Hint title="Answer">
+The edge lists are no longer sorted on a common scale, so the cross-product comparison picks the wrong side
+and the sum comes out wrong. Worse, the loop's progress argument fails: if the pointer that "should" advance
+is already at its sentinel, neither moves and the merge spins forever. The stress test notices as a **hang**,
+not as a wrong answer, which is a good reason to run kits under a time limit.
+</Hint>
+
+5. You must compute $\operatorname{area}(P + Q)$ for $10^5$ pairs drawn from 20 fixed convex polygons. What
+   do you precompute?
+
+<Hint title="Answer">
+All $\binom{20}{2} + 20$ pairwise sums (there are only 210 of them) and their areas, once. Or, if you want
+the formula, precompute each area and each mixed area $V(P_i, P_j)$ and use
+$\operatorname{area}(P+Q) = \operatorname{area}(P) + 2V(P,Q) + \operatorname{area}(Q)$
+([Special Cases](#special-cases-and-optimizations)). What you must not do is rebuild a sum per query.
+</Hint>
+
+6. **Which statement fits this technique?**
+
+   - (a) "Given $n$ points, print the area of their convex hull."
+   - (b) "Pick one point in each of three convex polygons; can their center of mass be this point?"
+   - (c) "Given $n$ half-planes, is there a point satisfying all of them?"
+   - (d) "Two convex polygons; after shifting the second by $d$, do they overlap?"
+   - (e) "Given a convex polygon and a point, is the point inside?"
+   - (f) "Given $n$ polygons, how many vertices does the sum of polygons $l$ through $r$ have?"
+
+<Hint title="Answer">
+(a) decoy: [Convex Hull](../convex-hull/) — the boundary comes from points.
+(b) this page, [choosing one point from each region](#choosing-one-point-from-each-region).
+(c) decoy: [Half-Plane Intersection](../half-plane-intersection/) — an intersection, not a sum.
+(d) this page, [the difference body](#collision-of-two-convex-shapes-under-translation).
+(e) decoy: one `point_in_convex` query ([Polygon Area And Point Location](../polygon-area-point-location/)).
+(f) this page, but **without building anything**: count distinct edge directions
+([range queries](#repeated-sums-and-range-queries)).
+</Hint>
+
+## Practice Ladder
+
+Each note says which section it drills. Minkowski sums start late on every judge: the easiest Codeforces
+problem tagged with them is rated *2500, so by the repo's tier rule (Codeforces above 1900 is Hard) both
+Codeforces entries below are Hard, and the Luogu entry sits in Easy **by feel** — it is the plainest form of
+the technique, one sum and then point queries, even though Luogu labels it 省选/NOI−. There is no Medium
+rung for that reason. No VNOJ problem matches: `data/vnoj-index.json` has nothing on Minkowski sums.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P4557 [JSOI2018] 战争 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4557', note: 'n, m ≤ 1e5 points per tribe and q ≤ 1e5 shifts, coordinates in [−1e8, 1e8]: hull each tribe, build hull(A) + (−hull(B)) once, answer each shift with one point-in-convex query (Collision of two convex shapes under translation)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '87E Mogohu-Rea Idol', url: 'https://codeforces.com/problemset/problem/87/E', note: 'the motivating problem, solved in full above; three convex polygons of up to 5e4 vertices, 1e5 queries, coordinates up to 5e8 (Choosing one point from each region)', verified: true },
+		{ judge: 'Codeforces', name: '1195F Geometers Anonymous Club', url: 'https://codeforces.com/problemset/problem/1195/F', note: '1e5 convex polygons with 3e5 vertices in total and 1e5 range queries asking for the vertex count of the range sum: never build a sum, count distinct edge directions offline (Repeated sums and range queries)', verified: true },
+	]}
+/>
+
+For *P4557*:
+
+<Hint n={1}>
+"Some triangle of tribe members contains the point" is the same as "the convex hull of the tribe contains
+the point": any point inside a triangle of three members is a convex combination, and conversely a point of
+the hull lies in some triangle of vertices. So hull both tribes first.
+</Hint>
+
+<Hint n={2}>
+War happens for shift $d$ iff some $a \in A$, $b \in B$ satisfy $a = b + d$, i.e. $d = a - b$, i.e.
+$d \in A + (-B)$. Build that once and answer the $10^5$ shifts with `point_in_convex`. Coordinates reach
+$10^8$ and the difference body reaches $2 \cdot 10^8$, so 64-bit arithmetic is comfortable here — but the
+hack tests added in 2024 do include degenerate shapes, so handle a tribe whose hull is a segment.
+The template passes the kit's degenerate cases, but this route has not been submitted to the Luogu judge.
+</Hint>
+
+For *1195F*:
+
+<Hint n={1}>
+The vertex count of a Minkowski sum is the number of **distinct edge directions** in it — the sum never has
+to be built. Reduce every edge vector by its gcd, keeping the sign, and treat it as a token.
+</Hint>
+
+<Hint n={2}>
+Now the question is "how many distinct tokens are in the range $[l, r]$ of the concatenated polygon list?",
+the classic distinct-values-in-a-range problem: map each token occurrence to the position of its previous
+occurrence and count positions with previous occurrence below $l$, offline with a Fenwick tree
+($O((n + q)\log n)$) or with a persistent segment tree online.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Minkowski sum: contest checklist">
+
+**The core:**
+
+- $P + Q$ is convex, and every one of its vertices is a vertex of $P$ plus a vertex of $Q$.
+- Its edges are the edges of $P$ and of $Q$ in angle order; equal directions merge into one.
+  So $|V(P+Q)|$ = number of distinct edge directions $\le |V(P)| + |V(Q)|$.
+- Normalize both (counter-clockwise, no collinear vertices, start at the lowest then leftmost vertex), then
+  merge the two edge lists with a cross-product comparison. $O(|P| + |Q|)$.
+- The normalization is not tidiness: without it the answer is wrong and the loop can hang.
+
+**Recognition cues:** "one point from each region", "center of mass / average of chosen points", "do they
+overlap after moving by $d$", "distance between two convex shapes", "can this shaped robot pass", "vertices
+of the sum over a range".
+
+**The code to know by heart:**
+
+```cpp
+ensure_ccw(P); ensure_ccw(Q);
+P = compress_convex_polygon(P); Q = compress_convex_polygon(Q);   // also rotates to the lowest vertex
+P.push_back(P[0]); P.push_back(P[1]);                             // sentinels
+Q.push_back(Q[0]); Q.push_back(Q[1]);
+for (size_t i = 0, j = 0; i < P.size() - 2 || j < Q.size() - 2; ) {
+    res.push_back(P[i] + Q[j]);
+    i128 cr = cross(P[i + 1] - P[i], Q[j + 1] - Q[j]);
+    if (cr >= 0 && i < P.size() - 2) ++i;
+    if (cr <= 0 && j < Q.size() - 2) ++j;
+}
+```
+
+**Before you submit:**
+
+- the inputs really are convex ([mistake 1](#common-mistakes)) and the orientation is checked, not assumed
+  ([mistake 2](#common-mistakes));
+- the walk starts at the lowest vertex, with the $x$ tie-break ([mistake 3](#common-mistakes));
+- you computed $S^2$ for the real limits before choosing `long long` ([mistake 4](#common-mistakes));
+- the transformation is right: the factor on the target, the reflection on the second body
+  ([mistake 5](#common-mistakes));
+- queries use `point_in_convex`, not a linear scan ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** a few dozen vertices → the $|P||Q|$ hull is a free cross-check; $10^5$ vertices and
+$10^5$ queries → merge once, then $O(\log n)$ per query, about 0.2 s; only the vertex *count* over a range →
+do not build anything, count distinct directions.
+
+</Aside>
+
+<TeacherNote>
+**40-minute lesson.**
+
+1. (5 min) The definition on the board: $A + B$ for two segments, then for two squares. Ask what shape comes
+   out before drawing it.
+2. (10 min) The motivating problem: why "center of mass of three altars" is a Minkowski sum, and why the
+   brute force is hopeless.
+3. (10 min) Support functions add, so edges merge. Run the visualizer on the worked example; students
+   predict which polygon's edge the sum takes at each step.
+4. (10 min) The two normalizations, and the counterexample: a non-convex input, no error message.
+5. (5 min) The overflow computation: $|\operatorname{cross}| \le S^2$, worked out for the real limits.
+
+**Homework:** Luogu P4557; Check Yourself 1–3.
+
+**85-minute lesson.** The 40 minutes above, then:
+
+6. (10 min) The difference body: collision, distance, and the reflection students always forget.
+7. (10 min) Prove $|V(P+Q)|$ = number of distinct directions, and use it on Codeforces 1195F — a problem
+   solved by *never* building a Minkowski sum.
+8. (10 min) Non-convex inputs: hull or decompose, and which one the statement means.
+9. (15 min) Students run the kit, inject "trust the promised orientation", and find edge case 6.
+
+**Board example:** $P = (-3,-2), (1,-2), (2,1), (-2,2)$ and $Q = (-2,-1), (1,-1), (0,2)$: seven edges, one
+shared direction, a hexagon of area 42.
+
+**Questions to ask:** "Why is the sum of two convex sets convex?" "Why can the sum never have more vertices
+than the two inputs together?" "What does $P + (-P)$ look like, and why does it always contain the origin?"
+
+**Common student errors:** Common Mistakes 1 and 2 (both silent), 3 (silent, or a hang), and 5 (the right
+algorithm answering the wrong question).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- [CP-Algorithms: Minkowski sum of convex polygons](https://cp-algorithms.com/geometry/minkowski.html)
+  (Reference): the normalization and the two-pointer merge; this template follows it, adding the orientation
+  check, the normalization of degenerate results and the computed overflow bound.
+- F. P. Preparata, M. I. Shamos, *Computational Geometry: An Introduction*, Springer 1985, §8.3
+  (convex polygon operations, and the linear-time sum).
+- H. Minkowski, *Volumen und Oberfläche*, Mathematische Annalen 57 (1903), 447–495: mixed areas and the
+  identity $\operatorname{area}(P+Q) = \operatorname{area}(P) + 2V(P,Q) + \operatorname{area}(Q)$.
+- T. Lozano-Pérez, M. A. Wesley, "An algorithm for planning collision-free paths among polyhedral
+  obstacles", *Communications of the ACM* 22(10), 1979, 560–570 (configuration space; growing obstacles by
+  the reflected robot).
+- R. Schneider, *Convex Bodies: The Brunn–Minkowski Theory*, 2nd ed., Cambridge 2014, Chapter 1 (support
+  functions; $h_{P+Q} = h_P + h_Q$).
+- Codeforces [87E](https://codeforces.com/problemset/problem/87/E) and
+  [1195F](https://codeforces.com/problemset/problem/1195/F): statements, limits and samples read 2026-12-03.
+- Luogu [P4557](https://www.luogu.com.cn/problem/P4557) (Chinese): statement, limits and the 2024 hack-data
+  note read 2026-12-03.
+
+**In this repo:**
+
+- Template: [minkowski-sum-convex.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/minkowski-sum-convex.cpp)
+  (with `minkowski-sum-convex.test.cpp`)
+- Notes: [Mogohu-Rea Idol](../../../practice/ladders/geometry/minkowski-sum/mogohureaidol/),
+  [Minkowski Sum ladder](../../../practice/ladders/geometry/minkowski-sum/)
+- [Minkowski Sum hot sheet](../../../notebook/minkowski-sum-hot-sheet/),
+  [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/),
+  [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to read next:** [Half-Plane Intersection](../half-plane-intersection/) (the dual construction on the
+same angle order), [Convex Hull Trick](../../dp/cht-li-chao/) (the same "support functions add" in the
+language of functions), and [Optimization And Duality](../../advanced/optimization-and-duality/) for why
+that identity is a Legendre transform.

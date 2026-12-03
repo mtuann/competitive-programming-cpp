@@ -1,0 +1,687 @@
+---
+title: "Biểu thức chính quy / Automaton hữu hạn"
+description: "Dịch một biểu thức chính quy thành NFA Thompson (tối đa m + 1 trạng thái) và kiểm tra khớp toàn bộ xâu bằng cách mô phỏng tập trạng thái đang hoạt động trong O(mn), không bao giờ quay lui. Chứng minh, phép dựng tập con sang DFA, tối thiểu hóa DFA (Moore, Hopcroft, Myhill-Nerode), automaton tích cho phép giao và tính rời nhau, đếm số xâu được nhận, Glushkov và Brzozowski, và các bộ máy regex thật làm gì."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
+prerequisites:
+  - topics/strings/aho-corasick
+related:
+  - topics/strings/kmp
+  - topics/strings/trie
+  - topics/strings/suffix-automaton
+  - topics/dp/digit-dp
+  - topics/graphs/shortest-paths
+  - topics/math/matrix-multiplication
+templates:
+  - templates/strings/regex-thompson-nfa.cpp
+translation:
+  sourceHash: "dc4f85753e2c"
+  status: draft
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import RegexViz from '~/components/viz/regex-finite-automata/RegexViz.svelte';
+import { overview, stepFigure, traceTable, counterexample, dfaTable, scale } from '~/components/viz/regex-finite-automata/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const f1 = stepFigure('alt', 'vi');
+export const f2 = stepFigure('star', 'vi');
+export const f3 = stepFigure('accept', 'vi');
+export const f4 = stepFigure('closure0', 'vi');
+export const f5 = stepFigure('closure2', 'vi');
+export const f6 = stepFigure('match', 'vi');
+export const tr = traceTable('vi');
+export const ce = counterexample('vi');
+export const dfa = dfaTable('vi');
+export const sc = scale();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây tới [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), tầng Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+Khi mẫu chứa `|`, `*`, `+` hay `?`, nó không còn là một xâu mà là cả một **ngôn ngữ** gồm nhiều xâu. Thử từng lựa chọn một (quay lui) có thể tốn thời gian mũ. Trang này dịch mẫu thành một automaton nhỏ với tối đa một trạng thái cho mỗi ký tự của mẫu, rồi đọc văn bản đúng một lần, giữ **tập** các trạng thái mà automaton có thể đang ở: $O(mn)$, với mọi mẫu.
+
+## Nhìn nhanh
+
+- **Dùng khi:** đề cho một mẫu có phép hoặc, phép lặp hay ký tự đại diện ("từ này có khớp `a(b|c)*d` không?", "`?` khớp một ký tự, `*` khớp một dãy bất kỳ", "có từ nào khớp cả hai biểu thức không?", "có bao nhiêu xâu độ dài $L$ khớp?"), hoặc một tập từ hợp lệ mà văn bản phải được cắt thành; mẫu là một ngôn ngữ chính quy và câu hỏi là **khớp toàn bộ xâu** (hoặc quy về đó).
+- **Không dùng khi:**
+  - mẫu là một xâu cố định: [KMP](../kmp/) hay [Hàm Z](../z-function/) ngắn hơn và tuyến tính;
+  - có nhiều mẫu cố định và một văn bản: [Aho-Corasick](../aho-corasick/) dựng automaton từ bộ mẫu;
+  - câu hỏi là về các xâu con của một văn bản cố định: [Automaton hậu tố](../suffix-automaton/) là automaton của mọi xâu con;
+  - mẫu dùng tham chiếu ngược (`(a*)b\1`): ngôn ngữ không còn chính quy và bài toán khớp nói chung là NP-khó, không automaton nào giúp được;
+  - judge muốn đúng hành vi của một thư viện (`std::regex`, PCRE, `re` của Python: nhóm bắt tham lam, lượng từ lười): đó là ngữ nghĩa của thư viện, không phải thuộc về ngôn ngữ.
+- **Ý tưởng chính:** NFA Thompson có một trạng thái cho mỗi ký tự thường hoặc toán tử và mỗi trạng thái có tối đa hai bước đi ra. Sau khi đọc một tiền tố của văn bản, mọi thứ cần biết là **tập** các trạng thái tới được bằng tiền tố đó (đóng theo các bước epsilon). Cập nhật tập tốn $O(m)$ mỗi ký tự, nên cả lượt chạy là $O(mn)$, không có quay lui.
+- **Độ phức tạp:** dựng tốn $O(m)$ thời gian và bộ nhớ với tối đa $m + 1$ trạng thái; một văn bản độ dài $n$ tốn $O(mn)$ thời gian và $O(m)$ bộ nhớ thêm; DFA (nếu dựng) có thể tới $2^m$ trạng thái ([số liệu](#chạy-được-tới-đâu)).
+- **Template:** [regex-thompson-nfa.cpp](#template): `RegexNFA(re)`, `matches(text)`, `closure`, `to_dfa(alphabet)`, `DFA::minimize()`. **Quy ước:** `std::string` đánh số từ 0; các ký tự đặc biệt `( ) | * + ? .`, mọi ký tự khác là ký tự thường; khớp toàn bộ xâu; các trạng thái được đánh số theo thứ tự tạo ra.
+- **Bẫy chính:** quên bao đóng epsilon sau một ký tự (hoặc lúc bắt đầu): một trạng thái rẽ nhánh nằm trong tập không đọc được gì, và các lần khớp đúng bị mất ([Lỗi thường gặp](#lỗi-thường-gặp) 1).
+- **Học xong bạn có thể:**
+  1. chuyển một biểu thức sang dạng hậu tố với phép nối tường minh và dựng NFA Thompson của nó bằng tay;
+  2. chạy mô phỏng theo tập trạng thái và giải thích vì sao mỗi bước không bao giờ cần quá $m + 1$ trạng thái;
+  3. chứng minh phép dựng và phép mô phỏng là đúng, và giải thích vì sao quay lui tốn thời gian mũ;
+  4. giải các bài khớp toàn bộ, ký tự đại diện và "cắt thành các từ hợp lệ" bằng template;
+  5. (Đi sâu hơn) dựng DFA bằng phép dựng tập con, tối thiểu hóa nó, lấy giao hai automaton và đếm số xâu độ dài $L$ được nhận.
+
+## Trước khi bắt đầu
+
+- **Automaton với trạng thái và bước chuyển** ([Aho-Corasick](../aho-corasick/)): một trạng thái nhớ điều cần biết về phần văn bản đã đọc, và một ký tự đưa nó sang trạng thái tiếp theo.
+- **Ngăn xếp và độ ưu tiên toán tử**: biến `a+b*c` thành dạng hậu tố `abc*+` bằng một ngăn xếp toán tử (ý tưởng shunting-yard); ở đây các toán tử là `|`, phép nối và các toán tử đặt sau `* + ?`.
+- **Tìm kiếm trên đồ thị** ([BFS và DFS](../../graphs/bfs-dfs/)): tính tới được bằng một ngăn xếp tường minh và một dấu đã thăm; bao đóng epsilon chính là việc này.
+- **Một mẫu cố định dưới dạng automaton** ([KMP](../kmp/#ôtômat-tiền-tố)): automaton tiền tố là automaton đơn định của một mẫu duy nhất.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu khó, hãy đọc trang được dẫn trước.
+
+1. Chuyển `a|b c` (dấu cách nghĩa là phép nối) sang dạng hậu tố, nếu phép nối ưu tiên cao hơn `|`.
+2. Trong một đồ thị có hướng mà mỗi cạnh có nhãn hoặc không có nhãn, từ `s` bạn tới được những đỉnh nào mà không phải đọc nhãn nào?
+3. Trong `ab`, `abab`, `aba`, xâu nào khớp toàn bộ với `(ab)*`?
+
+<Hint title="Đáp án">
+1. `abc·|` với `·` là phép nối: `b c` được gộp trước, rồi `a | (bc)`.
+2. Đúng các đỉnh tới được bằng một lượt DFS chỉ đi theo cạnh không nhãn (tính cả `s`). Tập đó là **bao đóng epsilon** của `s`.
+3. `ab` và `abab` (và xâu rỗng); `aba` thì không, vì cả xâu phải là một dãy các khối `ab`. Nếu chỗ này chưa rõ, hãy đọc [Aho-Corasick](../aho-corasick/) về automaton và [BFS và DFS](../../graphs/bfs-dfs/) về tính tới được.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| regular expression (regex) | biểu thức chính quy | một mẫu dựng từ các chữ cái bằng phép nối, phép hoặc `\|` và phép sao `*`; `+` ($X^+ = XX^*$) và `?` ($X? = \varepsilon \mid X$) là cách viết tắt. Tập các xâu nó khớp là **ngôn ngữ** $L(R)$ của nó |
+| NFA | automaton hữu hạn không đơn định (NFA) | các trạng thái và bước chuyển, trong đó một trạng thái có thể có nhiều bước trên cùng một ký tự, kể cả **bước epsilon** không đọc gì; nó nhận một xâu nếu *có* một đường đi viết ra xâu đó tới trạng thái chấp nhận |
+| Thompson construction | phép dựng Thompson | dựng NFA của một biểu thức từ NFA của các phần, mỗi toán tử một cụm nhỏ |
+| fragment | mảnh | một NFA đang dựng dở, cho bởi trạng thái đầu và danh sách **lối ra treo** (các bước chưa có đích) |
+| epsilon closure | bao đóng epsilon | mọi trạng thái tới được từ một tập chỉ bằng các bước epsilon |
+| DFA, subset construction | automaton hữu hạn đơn định (DFA), phép dựng tập con | DFA có đúng một bước cho mỗi trạng thái và chữ cái; phép dựng tập con biến NFA thành DFA mà mỗi trạng thái là một tập trạng thái NFA |
+| full-string membership | khớp toàn bộ xâu | *cả* văn bản có thuộc $L(R)$ không? (Tìm một xâu con khớp là một [biến thể](#tìm-kiếm-thay-vì-khớp-toàn-bộ).) |
+
+## Bài toán mở đầu: Regex Membership
+
+> Cho $q$ cặp (biểu thức $r$, văn bản $t$), in `1` nếu toàn bộ $t$ khớp $r$, ngược lại in `0`.
+> Biểu thức gồm chữ cái thường và các ký tự đặc biệt `( ) | * + ? .` với nghĩa thông thường: phép nối viết ngầm, `*` / `+` / `?` tác động lên ký tự hoặc nhóm trong ngoặc đứng trước và ưu tiên cao nhất, rồi đến phép nối, rồi `|`; `.` khớp một chữ cái bất kỳ. Biểu thức viết đúng cú pháp, không có toán hạng rỗng.
+> Giới hạn: $1 \le q \le 10$, $1 \le |r| \le 1000$, $0 \le |t| \le 10^4$ (dòng văn bản có thể rỗng). Giới hạn thời gian 1 s.
+
+Đây là bài mẫu của repo [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/), bài toán kinh điển trong [Algorithms 4/e, mục 5.4](https://algs4.cs.princeton.edu/54regexp/) của Sedgewick và Wayne. **Vào:** $q$, rồi với mỗi truy vấn một dòng chứa $r$ và một dòng chứa $t$. **Ra:** mỗi truy vấn một dòng.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `a(ab)*b` / `aabab` | `0` |
+| `a(ab)*b` / `aababb` | `1` |
+| `(a\|aa)*b` / `a`$^{40}$ | `0` |
+
+(Test mẫu trong repo có 7 truy vấn; đây là ba trong số đó.) Làm tay: `a(ab)*b` là `a`, rồi một số khối `ab`, rồi `b`. `aababb` = `a` + `ab` + `ab` + `b` khớp. `aabab` = `a` + `ab` + `ab` rồi thiếu `b` cuối, nên không khớp. `(a|aa)*b` không thể khớp một văn bản không có chữ `b` nào — nhìn là thấy, nhưng phần sau cho thấy vì sao một chương trình thử từng lựa chọn một phải chạy rất lâu mới nhận ra điều đó.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$m = |r|$ là độ dài biểu thức và $n = |t|$ là độ dài văn bản; $t$ đánh số từ 0 và $t[0..i)$ là tiền tố độ dài $i$. Các trạng thái của NFA được đánh số $0, 1, 2, \dots$ theo thứ tự tạo ra. Một **tập** trạng thái viết là $\{0, 1, 4\}$.
+
+### Vét cạn: quay lui
+
+Chương trình tự nhiên đầu tiên đi trên biểu thức và văn bản cùng lúc, và tại mỗi `|` hay `*` thì **thử một lựa chọn rồi quay lui** nếu thất bại. `std::regex`, Perl, Python và Java khớp đúng theo cách này. Nó đúng, nhưng với `(a|aa)*b` trên $a^{40}$, nó thử mọi cách cắt bốn mươi chữ `a` thành các mảnh `a` và `aa` rồi mới phát hiện ra không có `b` nào theo sau. Có $F_{41} = $ {sc.cuts40.toLocaleString('en-US')} cách cắt như vậy (dãy Fibonacci: một cách cắt $a^k$ kết thúc bằng `a` hoặc `aa`), và số này nhân khoảng $1{,}618$ lần với mỗi chữ `a` thêm vào. Ở $n = 10^4$, khối lượng công việc vượt xa mọi máy tính.
+
+### Nhận xét: giữ mọi lựa chọn cùng lúc
+
+Chương trình quay lui khám phá từng đường một, nhưng hai đường đã đọc cùng một tiền tố và đang đứng ở cùng một trạng thái của automaton thì có **cùng tương lai**. Vậy thay vì một đường, hãy giữ **tập trạng thái** tới được sau tiền tố. Một tập có tối đa $m + 1$ phần tử, và tập tiếp theo chỉ phụ thuộc vào tập hiện tại và ký tự tiếp theo. Đó là ý tưởng năm 1968 của Thompson: dựng một NFA với mỗi ký hiệu của biểu thức một trạng thái, rồi mô phỏng nó trên mọi nhánh song song.
+
+<GraphView {...ov.graph} />
+<Legend lang="vi" items={ov.legend} />
+
+Điều cần để ý: cả biểu thức `(a|b)*abb` chỉ là tám trạng thái. Mũi tên liền đọc một chữ cái; mũi tên nét đứt là bước epsilon của hai trạng thái **rẽ nhánh** (2 là `|`, 3 là `*`). Văn bản khớp nếu có một đường từ trạng thái đầu 3 tới trạng thái chấp nhận 7 viết ra nó — và phép mô phỏng biết được điều này mà không bao giờ phải chọn đường.
+
+### Chạy được tới đâu
+
+**Kích thước.** Mỗi ký tự thường và mỗi `|`, `*`, `+`, `?` tạo đúng một trạng thái, phép nối không tạo trạng thái nào, và cuối cùng thêm một trạng thái chấp nhận: tối đa $m + 1$ = {sc.states.toLocaleString('en-US')} trạng thái khi $m = 1000$, mỗi trạng thái tối đa hai bước đi ra ([Vì sao đúng](#phép-dựng-nhỏ-và-đúng)).
+
+**Thời gian.** Một bước mô phỏng thăm mỗi trạng thái tối đa một lần (một dấu cho mỗi trạng thái) và đi theo tối đa hai bước từ mỗi trạng thái: $O(m)$ mỗi ký tự, $O(mn)$ mỗi văn bản. Ở giới hạn, đó là $m \cdot n = 10^7$ lượt thăm trạng thái mỗi truy vấn và $10^8$ cho mười truy vấn, khoảng 0,7 s với test lớn nhất chậm nhất của bộ test.
+
+**Bộ nhớ.** Một trạng thái gồm `type`, `ch`, `out1`, `out2`: {sc.bytesPerState} byte, nên NFA tốn khoảng {sc.nfaKB} KB; tập hiện tại, tập tiếp theo và các dấu là ba mảng $m + 1$ số nguyên. Không đệ quy: bao đóng dùng ngăn xếp tường minh, nên 2000 cặp ngoặc lồng nhau vẫn ổn.
+
+| Regex Membership, $m = 1000$, $n = 10^4$ | Khối lượng mỗi truy vấn | Chạy kịp 1 giây? |
+| --- | --- | --- |
+| quay lui (`std::regex`, đệ quy tự viết) | tới mức mũ: $F_{41} \approx 1{,}7 \cdot 10^8$ ngay ở $n = 40$ | không |
+| dựng trước một DFA (phép dựng tập con) | $O(n)$ sau khi dựng tới $2^m$ trạng thái | không trong trường hợp xấu nhất ([bùng nổ mũ](#dựng-tập-con-từ-nfa-sang-dfa)) |
+| NFA Thompson, mô phỏng theo tập trạng thái (trang này) | $m \cdot n = 10^7$ | có |
+
+## Ví dụ minh họa từng bước
+
+Template trước hết biến biểu thức thành dạng hậu tố (postfix) với một toán tử nối tường minh, ở đây viết là `·`: `(a|b)*abb` thành `ab|*a·b·b·`. Rồi nó đọc dạng hậu tố từ trái sang phải với một ngăn xếp các **mảnh**. Sáu hình cho thấy ba thời điểm của phép dựng và ba thời điểm của phép mô phỏng trên văn bản `aabb`; mỗi hình là một bước của [trình minh họa](#bài-tập-có-hướng-dẫn).
+
+### Dựng, bước 1: phép hoặc
+
+<GraphView {...f1.graph} />
+<Legend lang="vi" items={f1.legend} />
+
+Điều cần để ý: các ký tự `a` và `b` thành trạng thái 0 và 1, mỗi trạng thái có một lối ra treo. Phép `|` lấy cả hai mảnh ra và tạo trạng thái rẽ nhánh 2 với hai bước epsilon tới 0 và 1; mảnh `(a|b)` bắt đầu ở 2 và vẫn có **hai** lối ra treo.
+
+### Dựng, bước 2: dấu sao
+
+<GraphView {...f2.graph} />
+<Legend lang="vi" items={f2.legend} />
+
+Điều cần để ý: dấu `*` tạo trạng thái rẽ nhánh 3, hoặc vào mảnh (tới 2), hoặc đi ra (lối ra thứ hai của nó còn treo). Lối ra của 0 và 1 được nối **quay về 3**: chính vòng lặp này cho phép dấu sao lặp lại. Mảnh mới bắt đầu ở 3.
+
+### Dựng, bước 3: phép nối và trạng thái chấp nhận
+
+<GraphView {...f3.graph} />
+<Legend lang="vi" items={f3.legend} />
+
+Điều cần để ý: ba ký tự `a`, `b`, `b` (trạng thái 4, 5, 6) được nối mà không tạo trạng thái nào: phép nối chỉ nối các lối ra treo của mảnh trái vào trạng thái đầu của mảnh phải. Lối ra của mảnh cuối cùng được nối vào trạng thái chấp nhận mới 7. Tám trạng thái cho chín ký tự của biểu thức (dấu ngoặc không tạo trạng thái).
+
+### Mô phỏng, bước 1: tập ban đầu
+
+<GraphView {...f4.graph} />
+<Legend lang="vi" items={f4.legend} />
+
+Điều cần để ý: trạng thái đầu 3 là trạng thái rẽ nhánh, nên nó được thay bằng mọi thứ nó tới được bằng bước epsilon: 3 → 2 → 0, 1 và 3 → 4. Tập chỉ giữ các trạng thái đọc một chữ cái (hoặc chấp nhận): $\{0, 1, 4\}$.
+
+### Mô phỏng, bước 2: sau "aa"
+
+<GraphView {...f5.graph} />
+<Legend lang="vi" items={f5.legend} />
+
+Điều cần để ý: đọc `a` đưa 0 về lại 3 (bao đóng: lại 0, 1, 4) và đưa 4 sang 5; trạng thái 1 bị loại. Sau chữ `a` thứ hai, tập vẫn là $\{0, 1, 4, 5\}$: trạng thái 5 chờ `b`, còn vòng lặp giữ $0, 1, 4$ sống để `abb` có thể bắt đầu muộn hơn.
+
+### Mô phỏng, bước 3: hết văn bản
+
+<GraphView {...f6.graph} />
+<Legend lang="vi" items={f6.legend} />
+
+Điều cần để ý: sau `aab` tập là $\{0, 1, 4, 6\}$ và sau `aabb` là $\{0, 1, 4, 7\}$, chứa trạng thái chấp nhận 7: văn bản khớp. Toàn bộ lượt chạy, mỗi tiền tố một dòng:
+
+<Matrix rows={tr.rows} colHeaders={tr.colHeaders} marks={tr.marks} title={tr.title} minScale={0.8} />
+
+## Bài tập có hướng dẫn
+
+Trình minh họa dựng NFA theo từng ký hiệu hậu tố, rồi mô phỏng nó trên văn bản, tô sáng dòng template đang chạy. Nó mở với `(a|b)*abb` và văn bản `aabb`. Hãy đoán trước khi bấm.
+
+1. `a(b|c)*d` sẽ có bao nhiêu trạng thái? Kiểm tra bằng trình minh họa.
+2. Chạy `(a|b)*abb` trên `babb`. Tập sau `b` là gì, và khi nào trạng thái chấp nhận xuất hiện?
+3. Chạy `colou?r` trên `colour` và trên `color`. Trạng thái nào cho phép bỏ qua chữ `u`?
+4. Chạy `(ab)+` trên `ababa`, rồi `ab` trên `ba`. Ở lượt nào lệnh thoát sớm `if (cur.empty()) return false` được kích hoạt, và vì sao lượt còn lại vẫn trả lời "không khớp"?
+5. Chạy `(a|ab)(c|bc)` trên `abc`. Có hai cách phân tích khác nhau (`a`+`bc` và `ab`+`c`). Phép mô phỏng xử lý chữ `c` cuối bao nhiêu lần?
+
+<RegexViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Bảy: bốn ký tự (`a`, `b`, `c`, `d`), một `|`, một `*`, cộng trạng thái chấp nhận. Dấu ngoặc và phép nối không tạo gì, nên chưa chạm tới cận $m + 1 = 9$.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Sau `b`, tập lại là $\{0, 1, 4\}$: trạng thái 1 đọc `b` rồi quay về qua 3. Chưa có gì bắt đầu `abb`. Trạng thái chấp nhận 7 chỉ xuất hiện sau ký tự cuối, giống hệt ví dụ minh họa sau `aabb`.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Trạng thái rẽ nhánh của `?`. Sau `colo`, bao đóng chứa cả trạng thái `u` lẫn trạng thái `r`, vì nhánh rẽ của `?` đi tới `u` hoặc bỏ qua nó. Với `color` thì trạng thái `r` đọc `r`; với `colour` thì trạng thái `u` đọc `u` trước.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Lệnh thoát sớm chạy với `ab` trên `ba`: tập ban đầu chỉ có trạng thái `a`, không gì đọc được `b`, và tập rỗng ngay sau ký tự đầu. Với `ababa` thì tập không bao giờ rỗng: sau `abab` nó chứa trạng thái `a` của vòng lặp và trạng thái chấp nhận, rồi chữ `a` cuối chỉ để lại trạng thái `b`. Văn bản kết thúc ở đó, trạng thái chấp nhận không có trong tập, nên câu trả lời là "không khớp" mà không cần thoát sớm.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+Một lần. Cả hai cách phân tích tới cùng một trạng thái `c` vào cùng một thời điểm, và tập chứa mỗi trạng thái tối đa một lần. Đó chính là mấu chốt của phép mô phỏng: các cách phân tích khác nhau gặp nhau ở cùng trạng thái thì được gộp lại, nên khối lượng công việc không bao giờ nhân lên.
+</Hint>
+
+## Vì sao đúng
+
+### Dạng hậu tố làm lộ cấu trúc
+
+Phép nối không có ký hiệu trong biểu thức, nên template chèn một ký hiệu (một byte không in được, không bao giờ là ký tự thường) vào giữa mọi **điểm kết thúc của một toán hạng** (ký tự thường, `.`, `)`, `*`, `+`, `?`) và mọi **điểm bắt đầu của một toán hạng** (ký tự thường, `.`, `(`). Sau đó vòng lặp shunting-yard đưa toán hạng ra ngay, đưa các toán tử đặt sau `* + ?` ra ngay (chúng ưu tiên cao nhất và đã đứng sau toán hạng của mình), còn `|` (ưu tiên 1) và phép nối (ưu tiên 2) thì giữ trên ngăn xếp, rút các toán tử có độ ưu tiên lớn hơn hoặc bằng ra trước (cả hai đều kết hợp trái). Kết quả là thứ tự duyệt sau của cây cú pháp, nên ngăn xếp mảnh khi dựng luôn chứa đúng các toán hạng mà toán tử tiếp theo cần.
+
+### Phép dựng nhỏ và đúng
+
+Viết một mảnh là $(s, E)$: trạng thái đầu $s$, danh sách $E$ các lối ra treo. Với một biểu thức $X$, gọi $\mathrm{Frag}(X)$ là mảnh dựng cho nó.
+
+**Bổ đề 1 (bất biến của mảnh).** Với mọi biểu thức con $X$, một xâu $w$ thuộc $L(X)$ khi và chỉ khi có một đường đi từ trạng thái đầu của $\mathrm{Frag}(X)$ viết ra $w$ (bước epsilon không viết gì) và rời mảnh qua một lối ra treo. Hơn nữa, các trạng thái của mảnh là các trạng thái mới tạo ra khi dựng $X$, mỗi ký tự thường hoặc toán tử của $X$ một trạng thái.
+
+*Chứng minh* (quy nạp theo thứ tự hậu tố).
+
+- *Ký tự $c$:* một trạng thái đọc $c$; lối ra duy nhất của nó còn treo. Đường đi duy nhất viết ra $c$.
+- *Phép nối $XY$:* các lối ra của $\mathrm{Frag}(X)$ được nối vào trạng thái đầu của $\mathrm{Frag}(Y)$, lối ra của kết quả là của $Y$. Một đường đi qua kết quả là một đường qua $X$ rồi một đường qua $Y$, viết ra $uv$ với $u \in L(X)$, $v \in L(Y)$ — và mọi cặp như vậy cho một đường đi. Không có trạng thái mới.
+- *Phép hoặc $X|Y$:* một trạng thái rẽ nhánh mới với bước epsilon tới cả hai trạng thái đầu; lối ra là hợp của hai danh sách. Một đường đi vào đúng một trong hai mảnh.
+- *Phép sao $X^*$:* một trạng thái rẽ nhánh mới $s$ đi vào trạng thái đầu của $X$ hoặc đi ra; các lối ra của $X$ được nối quay về $s$. Một đường đi từ $s$ đi vòng $k \ge 0$ lần, mỗi vòng viết ra một từ của $L(X)$, rồi đi ra: đúng $L(X)^*$.
+- *Dấu cộng và dấu hỏi:* $X^+$ là cùng vòng lặp đó nhưng vào từ trạng thái đầu của $X$ (ít nhất một vòng); $X?$ là một nhánh rẽ vào $X$ hoặc bỏ qua nó.
+
+Mỗi trường hợp thêm tối đa một trạng thái, nên NFA có tối đa (số ký tự thường và toán tử) $+ 1 \le m + 1$ trạng thái, mỗi trạng thái tối đa hai bước đi ra. Khi lối ra của mảnh cuối được nối vào trạng thái chấp nhận, Bổ đề 1 cho cả biểu thức nói rằng: $w \in L(r)$ khi và chỉ khi có một đường từ `start` tới `accept` viết ra $w$.
+
+### Mô phỏng giữ đúng các trạng thái tới được
+
+Gọi $\mathrm{cl}(S)$ là bao đóng epsilon của tập $S$, giới hạn (như trong template) vào các trạng thái đọc chữ cái hoặc chấp nhận. Định nghĩa $S_0 = \mathrm{cl}(\{\mathrm{start}\})$ và $S_{i+1} = \mathrm{cl}(\{\mathrm{out}(x) : x \in S_i \text{ đọc } t[i]\})$.
+
+**Bổ đề 2 (bất biến của mô phỏng).** $S_i$ đúng bằng tập các trạng thái đọc chữ cái hoặc chấp nhận $y$ sao cho có một đường từ `start` tới $y$ viết ra $t[0..i)$.
+
+*Chứng minh.* Quy nạp theo $i$. Với $i = 0$, các đường viết ra xâu rỗng là các đường epsilon, tức là bao đóng. Với $i + 1$: một đường viết ra $t[0..i+1)$ tới $y$ kết thúc bằng một bước đọc $t[i]$ từ một trạng thái $x$ nào đó, rồi chỉ còn các bước epsilon. Phần trước bước đó viết ra $t[0..i)$ và kết thúc ở $x$, một trạng thái đọc chữ cái, nên $x \in S_i$ theo giả thiết quy nạp; đuôi epsilon được bao đóng phủ. Ngược lại, mọi trạng thái công thức thêm vào đều có một đường như vậy.
+
+Vậy $t$ khớp khi và chỉ khi `accept` $\in S_n$ (Bổ đề 1 cộng Bổ đề 2), chính là dòng cuối của `matches()`. Mỗi bước thêm một trạng thái vào danh sách tối đa một lần (nhờ dấu) và đi theo tối đa hai bước từ mỗi trạng thái: $O(m)$ mỗi ký tự. Nếu một $S_i$ nào đó rỗng thì mọi tập sau đều rỗng, điều này biện minh cho lệnh thoát sớm.
+
+### Phản ví dụ: không lấy bao đóng sau mỗi ký tự
+
+Giữ bao đóng lúc bắt đầu, nhưng sau khi đọc một ký tự thì đưa thẳng các đích $\mathrm{out}(x)$ vào tập tiếp theo:
+
+<Matrix rows={ce.rows} colHeaders={ce.colHeaders} marks={ce.marks} title={ce.title} minScale={0.8} />
+<Legend lang="vi" items={[{ mark: 'bad', label: 'tập sai' }]} />
+
+Điều cần để ý: sau chữ `a` đầu tiên, trạng thái 0 đi tới trạng thái **rẽ nhánh** 3, vốn không đọc gì. Không mở rộng nó thì vòng lặp của dấu sao bị mất; chữ `a` thứ hai không có trạng thái nào đọc, tập thành rỗng và `aabb` bị từ chối dù nó khớp. Bổ đề 2 sai ngay ở $i = 1$: bất biến đòi hỏi bao đóng *sau mỗi bước* ([Lỗi thường gặp](#lỗi-thường-gặp) 1).
+
+## Cài đặt
+
+```text
+to_postfix(re):                       # shunting-yard, phép nối được viết tường minh
+    chèn CONCAT giữa (ký tự . ) * + ?) và (ký tự . ( )
+    toán hạng và * + ? ra thẳng output; | (ưu tiên 1) và CONCAT (ưu tiên 2) dùng ngăn xếp
+
+build(postfix):                       # mỗi phần tử ngăn xếp là một mảnh: (đầu, các lối ra treo)
+    ký tự c:  trạng thái CHAR mới, đẩy ({s}, lối ra {s.out1})
+    CONCAT:   lấy b, a; patch(a.exits, b.start); đẩy (a.start, b.exits)
+    '|':      lấy b, a; s = SPLIT(a.start, b.start); đẩy (s, a.exits + b.exits)
+    '*':      lấy a; s = SPLIT(a.start, -); patch(a.exits, s); đẩy (s, {s.out2})
+    '+':      cùng vòng lặp, nhưng đẩy (a.start, {s.out2});  '?': đẩy (s, a.exits + {s.out2})
+    patch(lối ra của mảnh cuối, trạng thái MATCH mới)
+
+matches(t):
+    cur = closure(start)
+    với mỗi c trong t: cur = closure(out1 của mọi trạng thái trong cur đọc được c); dừng nếu rỗng
+    trả về accept có trong cur
+```
+
+### Template
+
+<CodeFromFile path="templates/strings/regex-thompson-nfa.cpp" mark="96-134,151-193,197-228" />
+
+- **Dòng 96–134** là phép chuyển shunting-yard. Dòng 109–114 chèn toán tử nối; dòng 115 đưa toán hạng và các toán tử đặt sau thẳng ra output; `push_op` rút các toán tử có độ ưu tiên lớn hơn hoặc bằng ra trước. `CONCAT` là byte `\x01`, nên không chữ cái đầu vào nào trùng với nó ([lỗi 3](#lỗi-thường-gặp)).
+- **Dòng 151–193** là phép dựng Thompson, mỗi ký hiệu hậu tố một nhánh ([Bổ đề 1](#phép-dựng-nhỏ-và-đúng)). Một lối ra treo được mã hóa là `2 * state + slot`, nên `patch` có thể điền `out1` hoặc `out2`. Phép hoặc nối danh sách lối ra nhỏ hơn vào danh sách lớn hơn, nên tổng lượng sao chép giữ ở $O(m \log m)$. Biểu thức rỗng cho một trạng thái duy nhất vừa là đầu vừa là chấp nhận.
+- **Dòng 197–211** là bao đóng epsilon với ngăn xếp tường minh và một dấu thời gian (stamp) cho mỗi trạng thái: `mark[x] == stamp` nghĩa là "đã có trong danh sách này". Chỉ lưu các trạng thái đọc chữ cái và trạng thái chấp nhận.
+- **Dòng 213–228** là phép mô phỏng ([Bổ đề 2](#mô-phỏng-giữ-đúng-các-trạng-thái-tới-được)): một bao đóng lúc bắt đầu, một bao đóng sau mỗi ký tự, thoát sớm khi tập rỗng, và phép thử cuối `mark[accept] == stamp`.
+
+Phần còn lại của tệp (`to_dfa`, `DFA::minimize`) thuộc về [Đi sâu hơn](#đi-sâu-hơn).
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.cpp" mark="171-191" />
+
+Ghi chú cài đặt:
+
+- Struct `RegexNFA` là của template, bỏ phần DFA.
+- Dòng văn bản có thể rỗng, nên đầu vào được đọc bằng `getline`, không bao giờ dùng `cin >> t`; ký tự `\r` ở cuối bị bỏ đi cho tệp viết trên Windows.
+- Mỗi truy vấn một NFA; khối lượng là $O(|r| \cdot |t|)$, tối đa $10^7$ mỗi truy vấn.
+
+Một lời giải đầy đủ thứ hai, [disjointregularexpressions.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/strings/regex-finite-automata/disjointregularexpressions.cpp), giải UVa 1672 bằng tích của hai NFA ([Các biến thể](#giao-automaton-tích-và-tính-rời-nhau)).
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một đầu vào nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Không lấy bao đóng epsilon sau một ký tự (hoặc lúc bắt đầu).**
+
+```cpp
+if (s.type == CHAR && s.ch == c) nxt.push_back(s.out1);   // SAI: out1 có thể là trạng thái rẽ nhánh
+```
+
+Test: `(a|b)*abb` trên `aabb` phải khớp ([phản ví dụ](#phản-ví-dụ-không-lấy-bao-đóng-sau-mỗi-ký-tự)); với lỗi này tập chết ở chữ `a` thứ hai. Trường hợp biên 3 của bộ test (`a**` trên `aaa`) cũng bắt được.
+
+**2. Phép nối có cùng độ ưu tiên với `|`.**
+
+```cpp
+auto prec = [](char op) { return 1; };   // SAI: phép nối phải ưu tiên cao hơn |
+```
+
+Khi đó `ab|cd` bị hiểu thành `a(b|c)d`. Test: `ab|cd` trên `cd` phải ra 1 (trường hợp biên 9).
+
+**3. Thiếu phép nối ngầm sau `)`, `*`, `+` hoặc `?`.**
+
+```cpp
+bool left_ends = is_literal(p);   // SAI: còn ')' và các toán tử đặt sau
+```
+
+Khi đó `(a|b)c` còn hai toán hạng trên ngăn xếp. Test: `(a|b)c` trên `bc` (trường hợp biên 9). Một bẫy liên quan: dùng một ký tự in được như `&` làm toán tử nối nội bộ sẽ làm hỏng mọi biểu thức có chứa nó.
+
+**4. Tìm kiếm thay vì khớp toàn bộ (hoặc ngược lại).**
+
+`matches` là khớp **toàn bộ xâu**: `ab` không khớp `xaby`. Nếu đề hỏi "dòng có chứa một đoạn khớp không", hãy bọc biểu thức thành `.*(r).*` hoặc dùng [biến thể tìm kiếm](#tìm-kiếm-thay-vì-khớp-toàn-bộ). Test: trường hợp biên 6.
+
+**5. Quay lui, hoặc `std::regex`, trên đầu vào bất lợi.**
+
+```cpp
+regex_match(t, regex("(a|aa)*b"));   // mũ trên a^40, có thể tràn ngăn xếp với văn bản dài
+```
+
+Các bộ máy của thư viện đều quay lui; `(a|aa)*b` trên $a^{40}$ chạy hàng phút ([vét cạn](#vét-cạn-quay-lui)). Test: trường hợp biên 4 và dạng test lớn 2.
+
+**6. Dấu sao không có vòng lặp.**
+
+```cpp
+int s = add_state(SPLIT, 0, a.start, -1);   // SAI nếu thiếu patch(a.outs, s): X* thành X?
+```
+
+Test: `(ab)*` phải nhận `abab`; `a**` trên `aaa` (trường hợp biên 3).
+
+**7. Đệ quy trong bao đóng.**
+
+Hàm `add_state` đệ quy sẽ đệ quy một lần cho mỗi trạng thái rẽ nhánh nối tiếp nhau: 3000 dấu sao hay 2000 cặp `(...|...)` lồng nhau có thể làm tràn ngăn xếp mặc định trên một số judge. Template dùng ngăn xếp tường minh (đã kiểm tra cả hai trường hợp trong `regex-thompson-nfa.test.cpp`).
+
+## Sinh test và so sánh
+
+Lỗi regex hay nằm ở bộ phân tích cú pháp: độ ưu tiên, phép nối ngầm, toán tử lồng nhau. Vì thế vét cạn phân tích biểu thức **theo một cách khác** (đệ quy xuống) và không bao giờ dựng automaton. Quy trình chung (bố cục bộ test, ba chế độ của bộ sinh, `stress.sh` / `stress.bat`, `run_cpp_tests.py`) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/); phần này chỉ giữ những gì riêng của trang này.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Regex Membership (bài mở đầu) | với mỗi nút của cây cú pháp, quan hệ $R[i][j]$ = "$t[i..j)$ khớp nút đó": hợp thành cho phép nối, hợp tập cho `\|`, bao đóng phản xạ bắc cầu cho `*` | 10 |
+| Disjoint Regular Expressions (UVa 1672) | mọi xâu trên các chữ cái chung theo độ dài tăng dần tới 10, kiểm tra bằng ngữ nghĩa tập trên cây cú pháp; một bộ chấm chấp nhận mọi đáp án ngắn nhất | 11 |
+| template | biểu thức ngẫu nhiên so với vét cạn quan hệ, DFA và DFA tối thiểu so với NFA trên mọi xâu độ dài tới 5, tính tối thiểu bằng bảng phân biệt, cận $m + 1$ | trong `.test.cpp` |
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.gen.cpp" mark="11-21" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên. Test nhỏ có tới năm truy vấn với khoảng mười toán tử trên `{a, b}` (đôi khi thêm `c` và `.`); một nửa số văn bản được **lấy mẫu từ chính biểu thức** (một lượt đi ngẫu nhiên trên cây cú pháp), vì văn bản ngẫu nhiên gần như không bao giờ khớp và chỉ kiểm tra được đáp án "0". Test lớn có mười truy vấn với $|t| = 10^4$ theo bốn dạng: biểu thức ngẫu nhiên tới 1000 ký tự, hai "sát thủ quay lui" `(a|aa)*b` và `(a*)*b` trên $a^{10^4}$, $(a|b)^*a(a|b)^{300}$ (hàng trăm trạng thái hoạt động mỗi ký tự), và 500 cặp ngoặc lồng nhau với 300 dấu sao.
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/regexmembership.brute.cpp" mark="17-43" />
+
+Chạy: `bash ../../../scripts/stress.sh regexmembership 500` trong `solutions/strings/regex-finite-automata` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/strings/regex-thompson-nfa.cpp templates/strings/regex-thompson-nfa.test.cpp solutions/strings/regex-finite-automata --max 3` từ thư mục gốc của repo (0,69 s cho test lớn chậm nhất).
+
+**Bộ test đã bắt được gì.** Với lỗi cố ý chèn vào: không lấy bao đóng sau một ký tự ([lỗi 1](#lỗi-thường-gặp)) hỏng ở trường hợp biên 3; thiếu phép nối ngầm sau `)` ([lỗi 3](#lỗi-thường-gặp)) hỏng ở trường hợp biên 9; dấu sao không nối quay về ([lỗi 6](#lỗi-thường-gặp)) hỏng ở trường hợp biên 3. Trong bộ test UVa, bỏ cờ "không rỗng" hỏng ở trường hợp biên 2 (`a*` và `a*`), đếm bước epsilon như chữ cái hỏng ở trường hợp biên 11 (được thêm vào vì một BFS thường đã lọt qua mười trường hợp đầu), và một cờ không bao giờ được bật hỏng ở trường hợp biên 1. Trong template, thiếu bao đóng sau một ký tự bị bắt bởi assert `.*ab.*`, phép nối có độ ưu tiên của `|` bị bắt bởi assert kích thước DFA của `ab|cb`, `+` dựng giống `*` bị bắt bởi phép so với vét cạn ngẫu nhiên, và thuật toán Moore bắt đầu từ một lớp duy nhất bị bắt bởi assert kích thước của `(a|b)*abb`.
+
+**Khi một test regex hỏng,** hãy in dạng hậu tố trước tiên (với `·` cho phép nối): phần lớn lỗi đã lộ ở đó. Rồi in NFA thành danh sách `id: type ch out1 out2`, và tập trạng thái sau mỗi ký tự. So với quan hệ của vét cạn trên tiền tố hỏng ngắn nhất.
+
+**Danh sách trường hợp biên cho khớp regex:**
+
+- văn bản rỗng; biểu thức một ký tự; `.` trên văn bản rỗng;
+- sao chồng sao (`a**`, `(a*)*`), và `+` / `?` trên nhóm;
+- lồng rất sâu (hàng trăm cặp ngoặc) và chuỗi dài dấu sao: độ sâu đệ quy;
+- độ ưu tiên: `ab|cd`, `a|b*`, `(a|b)c`, `ab*`;
+- khớp toàn bộ so với tìm kiếm (`ab` trên `xaby`);
+- các sát thủ quay lui `(a|aa)*b`, `(a*)*b` trên một dãy dài chữ `a`;
+- chữ cái không bao giờ xuất hiện trong biểu thức; văn bản dài hơn nhiều so với biểu thức.
+
+Các bộ sinh phủ hết những trường hợp này.
+
+## Đi sâu hơn
+
+Phần cốt lõi đã quyết định tính khớp bằng cách mô phỏng NFA. Tầng này biến NFA thành các máy khác: một DFA (phép dựng tập con) và dạng tối thiểu của nó, tích của hai automaton (phép giao, tính rời nhau), automaton dùng để đếm xâu; rồi các phép dựng kinh điển khác (Glushkov, đạo hàm Brzozowski, từ automaton quay về biểu thức) và các bộ máy thật làm gì.
+Một trình bày dài hơn bằng tiếng Trung: OI Wiki, [自动机](https://oi-wiki.org/string/automaton/) (tiếng Trung).
+
+## Các biến thể
+
+### Tìm kiếm thay vì khớp toàn bộ
+
+Để biết **một xâu con nào đó** của $t$ có khớp không, hãy thêm bao đóng của trạng thái đầu vào tập trước mỗi ký tự (tương đương khớp `.*(r).*`). Để báo các vị trí kết thúc của đoạn khớp, kiểm tra `accept` sau mỗi ký tự. Để tìm đoạn khớp trái nhất dài nhất như `grep`, hãy nhớ thêm, cho mỗi trạng thái trong tập, vị trí bắt đầu sớm nhất đã tới được nó; khi hai đường gặp nhau, giữ vị trí bắt đầu nhỏ hơn. Tất cả vẫn là $O(mn)$.
+
+**Bẫy:** bọc thành `.*r.*` mà không có ngoặc sẽ đổi nghĩa khi $r$ chứa `|`: `.*a|b.*` là `(.*a)|(b.*)`.
+
+### Dựng tập con: từ NFA sang DFA
+
+Mỗi tập mà phép mô phỏng có thể tới trở thành một **trạng thái DFA**; bước đi của nó trên chữ cái $c$ là tập tiếp theo. `to_dfa(alphabet)` khám phá các tập tới được bằng một `map` từ tập đã sắp xếp sang chỉ số; tập rỗng, nếu tới được, là trạng thái chết. Với `(a|b)*abb`:
+
+<Matrix rows={dfa.rows} colHeaders={dfa.colHeaders} marks={dfa.marks} title={dfa.title} minScale={0.8} />
+
+Điều cần để ý: bốn trạng thái, và trạng thái `D` là trạng thái chấp nhận vì tập của nó chứa 7. Sau khi dựng, khớp chỉ tốn $O(1)$ mỗi ký tự. Cái giá là kích thước: ngôn ngữ "chữ cái thứ $k$ tính từ cuối là `a`", $(a|b)^*a(a|b)^{k-1}$, có NFA với $O(k)$ trạng thái nhưng mọi DFA cần $2^k$ trạng thái, vì nó phải nhớ $k$ chữ cái cuối ($k = 3$ cho 8; đã assert trong test của template).
+
+**Khi nào dùng:** biểu thức cố định và nhỏ, văn bản dài hoặc rất nhiều (Timus 1102: tổng độ dài $4 \cdot 10^6$, một NFA 31 trạng thái mà DFA có chưa tới 20 trạng thái), hoặc bước sau cần tính đơn định (lấy phần bù, đếm). **DFA lười** (như trong RE2 và grep): chỉ dựng một trạng thái DFA khi phép mô phỏng lần đầu tới nó, với một bộ đệm bị xóa khi quá lớn — tốt nhất của cả hai cách trên đầu vào thực tế.
+
+**Bẫy:** phần bù của một NFA **không** có được bằng cách đổi trạng thái chấp nhận (một xâu có thể tới cả hai loại); hãy đơn định hóa trước, làm DFA đầy đủ (có trạng thái chết), rồi mới đổi.
+
+### Tối thiểu hóa DFA
+
+Hai trạng thái **tương đương** nếu mọi phần tiếp theo $w$ đưa cả hai cùng tới chấp nhận hoặc cùng tới từ chối. Gộp các trạng thái tương đương cho **DFA tối thiểu**, duy nhất tới mức đổi tên trạng thái (định lý Myhill–Nerode): các trạng thái của nó là các lớp của quan hệ "$x \equiv y$ khi và chỉ khi $xw \in L \Leftrightarrow yw \in L$ với mọi $w$".
+
+`DFA::minimize()` là **thuật toán Moore**: bắt đầu từ hai lớp, các trạng thái chấp nhận và các trạng thái từ chối; lặp lại việc tách mỗi lớp theo các lớp của các trạng thái kế tiếp (chữ ký $(\mathrm{cls}[v], \mathrm{cls}[\delta(v, c_1)], \dots)$); dừng khi số lớp không đổi nữa. Mỗi vòng tốn $O(D \sigma \log D)$ với `map`, và có tối đa $D$ vòng. **Thuật toán Hopcroft** (1971) tách theo mẹo "nửa nhỏ hơn" với tổng chi phí $O(D \sigma \log D)$.
+
+*Ví dụ:* `ab|cb` trên `{a, b, c}` cho một DFA 5 trạng thái (đầu, sau `a`, sau `c`, chấp nhận, chết); trạng thái sau `a` và sau `c` đều cần đúng một chữ `b`, nên phép tối thiểu hóa gộp chúng: 4 trạng thái (phần demo của template in `5 4`).
+
+*Phác thảo chứng minh cho Moore.* Sau vòng $k$, hai trạng thái cùng lớp khi và chỉ khi không từ nào độ dài tối đa $k$ phân biệt được chúng (quy nạp theo $k$). Nếu vòng $k + 1$ không đổi gì, thì cũng không từ dài hơn nào phân biệt được chúng, nên các lớp đúng là các lớp tương đương.
+
+**Bẫy:** chỉ tối thiểu hóa các trạng thái tới được (phép dựng tập con bảo đảm điều này); một trạng thái không tới được không làm đổi ngôn ngữ nhưng làm kết quả không còn tối thiểu.
+
+### Giao: automaton tích và tính rời nhau
+
+Hai biểu thức $P$ và $D$ có chung một xâu khi và chỉ khi **automaton tích**, có trạng thái là các cặp $(u, v)$, nhận được một xâu nào đó: một bước epsilon ở bên nào thì chỉ bên đó đi, một chữ cái thì cả hai bên đi trên cùng chữ cái. UVa 1672 *Disjoint Regular Expressions* hỏi xâu **không rỗng** chung ngắn nhất.
+
+Lời giải trong repo chạy **0-1 BFS** ([Đường đi ngắn nhất](../../graphs/shortest-paths/#0-1-bfs)) trên các trạng thái $(u, v, \text{used})$: bước epsilon tốn 0, chữ cái tốn 1, và bit `used` ghi nhận đã đọc ít nhất một chữ cái. Con trỏ cha dựng lại xâu. Với tối đa 101 trạng thái mỗi NFA, có $2 \cdot 101^2$ trạng thái tích.
+
+<CodeFromFile path="solutions/strings/regex-finite-automata/disjointregularexpressions.cpp" mark="143-186" />
+
+*Ví dụ (mẫu của đề):* `a(ab)*a` và `a(a|b)*ba` có chung `aaba`: `a`·`ab`·`a` và `a`·`a`·`ba`.
+
+**Bẫy 1:** `a*` và `a*` chỉ chung xâu rỗng ở khoảng cách 0 — đáp án phải là `Wrong` / `a`, nên đích là $(\text{accept}, \text{accept}, 1)$, chứ không phải lần đầu cả hai cùng chấp nhận (trường hợp biên 2). **Bẫy 2:** một BFS thường đếm cả bước epsilon sẽ tìm đường có ít *bước* nhất, không phải ít *chữ cái* nhất (`aaa|b**********` với `aaa|b`: đáp án là `b`, trường hợp biên 11).
+
+### Đếm số xâu độ dài L
+
+Với một **DFA** (không phải NFA: NFA đếm đường đi, và một xâu có thể có nhiều đường), số xâu độ dài $L$ được nhận là một phép đếm đường đi: $\mathrm{cnt}_{k+1}[v] = \sum_{u, c : \delta(u, c) = v} \mathrm{cnt}_k[u]$. Đó là $O(L D \sigma)$ bằng quy hoạch động (QHĐ), hoặc $O(D^3 \log L)$ bằng lũy thừa ma trận ([Nhân ma trận](../../math/matrix-multiplication/)) khi $L$ tới $10^9$ (HackerRank *Count Strings*). Cùng kiểu "QHĐ trên các trạng thái của một DFA" là thứ mà [Digit DP](../../dp/digit-dp/#trạng-thái-ô-tô-mát-xâu-con-bị-cấm-hoặc-bắt-buộc) và [QHĐ trên Aho-Corasick](../aho-corasick/#quy-hoạch-động-trên-ôtômat) làm.
+
+**Bẫy:** DFA phải đầy đủ, nếu không các bước thiếu sẽ âm thầm làm rơi xâu; và phải lấy modulo theo yêu cầu của đề ở mỗi phép cộng.
+
+### Các phép dựng khác: Glushkov, Brzozowski, quay về biểu thức
+
+- **Automaton Glushkov (automaton vị trí)** (1961, McNaughton–Yamada 1960): mỗi lần xuất hiện của một chữ cái một trạng thái, cộng một trạng thái đầu, không có bước epsilon; tính từ các tập *first*, *last* và *follow* của cây cú pháp. Nó có đúng (số chữ cái) $+ 1$ trạng thái nhưng có thể có $O(m^2)$ bước chuyển. Đây là phiên bản không epsilon của NFA Thompson.
+- **Đạo hàm Brzozowski** (1964): đạo hàm $\partial_c L = \{w : cw \in L\}$ vẫn là chính quy và có thể tính trực tiếp trên biểu thức; $w \in L(r)$ khi và chỉ khi biểu thức $\partial_{w_n} \cdots \partial_{w_1} r$ nhận xâu rỗng. Với phép rút gọn (kết hợp, giao hoán, lũy đẳng của `|`), chỉ có hữu hạn đạo hàm, và chúng là các trạng thái của một DFA dựng thẳng từ biểu thức.
+- **Định lý Kleene** (1956): biểu thức chính quy và automaton hữu hạn mô tả cùng một lớp ngôn ngữ. Chiều "automaton → biểu thức" là **khử trạng thái**: lần lượt xóa các trạng thái, gán nhãn cạnh bằng biểu thức ($R_{ij} \leftarrow R_{ij} \mid R_{ik} R_{kk}^* R_{kj}$); kết quả có thể dài theo hàm mũ.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| cả văn bản có khớp biểu thức không? | phần cốt lõi: [mô phỏng Thompson](#mô-phỏng-giữ-đúng-các-trạng-thái-tới-được) |
+| có xâu con nào khớp không? các đoạn khớp kết thúc ở đâu? | [tìm kiếm](#tìm-kiếm-thay-vì-khớp-toàn-bộ) |
+| một biểu thức nhỏ cố định, văn bản rất dài hoặc rất nhiều | [dựng tập con](#dựng-tập-con-từ-nfa-sang-dfa), rồi $O(1)$ mỗi ký tự |
+| máy nhỏ nhất, hai biểu thức có tương đương không | [tối thiểu hóa](#tối-thiểu-hóa-dfa): DFA tối thiểu bằng nhau khi và chỉ khi ngôn ngữ bằng nhau |
+| một xâu khớp hai biểu thức, hoặc chứng minh không có | [automaton tích](#giao-automaton-tích-và-tính-rời-nhau) |
+| có bao nhiêu xâu độ dài $L$ khớp | [DFA + QHĐ hoặc lũy thừa ma trận](#đếm-số-xâu-độ-dài-l) |
+| `?` = một ký tự, `*` = một dãy bất kỳ (glob) | dịch sang biểu thức (`?` → `.`, `*` → `.*`), rồi phần cốt lõi |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **NFA nhỏ dưới dạng bitset.** Với tối đa 64 trạng thái, một tập là một `uint64_t`; tính trước, cho mỗi chữ cái, mặt nạ (mask) các trạng thái đọc nó và, cho mỗi trạng thái, mặt nạ bao đóng của nó. Một bước khi đó là vài phép toán trên từ máy cho mỗi trạng thái hoạt động, hoặc $O(1)$ mỗi ký tự cho automaton Glushkov với mẹo Shift-And ([Song song bit / Tối ưu bằng bitset](../../dp/bit-parallelism/)).
+- **Biểu thức rỗng và toán hạng rỗng.** Template coi biểu thức rỗng là "chỉ khớp xâu rỗng". Toán hạng rỗng (`()`, `a|`) không được hỗ trợ; để cho phép chúng, hãy đẩy một mảnh epsilon (một trạng thái rẽ nhánh có cả hai bước còn treo) khi thiếu toán hạng.
+- **Thêm cú pháp.** Lớp ký tự `[a-c]` thành một trạng thái với một tập chữ cái; phép lặp `{m,n}` mở rộng thành $m$ bản sao cộng $n - m$ bản tùy chọn, có thể nhân kích thước NFA lên nhiều lần (`(a|b){1000}` là 2000 ký tự). Ký tự thoát (`\*`) cần một bộ tách từ trước shunting-yard.
+- **Regex của thư viện.** `std::regex` (ECMAScript, quay lui) dựng chậm và tốn thời gian mũ trên các mẫu như `(a|aa)*b`; bản cài đặt libstdc++ còn đệ quy theo từng ký tự và có thể tràn ngăn xếp với văn bản dài. Chỉ dùng nó cho đầu vào nhỏ, đáng tin.
+- **Tham chiếu ngược** (`(a*)b\1`) ra khỏi lớp ngôn ngữ chính quy; bài toán khớp với chúng là NP-đầy đủ (Aho 1990), đó là lý do các bộ máy hỗ trợ chúng phải quay lui.
+- **Bộ nhớ của DFA.** Một bảng đầy đủ tốn $D \cdot \sigma$ số nguyên; với $\sigma = 26$ và $D$ tới $10^5$ là 10 MB. Hãy giữ NFA khi $D$ có thể bùng nổ.
+
+## Liên hệ và lịch sử
+
+- **Các automaton xâu khác của trang web.** [KMP](../kmp/#ôtômat-tiền-tố) dựng DFA tối thiểu của "chứa mẫu này"; [Aho-Corasick](../aho-corasick/) làm điều tương tự cho một bộ mẫu (trie cộng liên kết thất bại là một DFA sau khi làm đầy đủ); [Automaton hậu tố](../suffix-automaton/) là DFA tối thiểu của mọi xâu con của một văn bản. Tất cả đều là trường hợp riêng của "một ngôn ngữ chính quy và automaton của nó"; với những ngôn ngữ đặc biệt đó, automaton được dựng trong thời gian tuyến tính mà không cần phép dựng tập con.
+- **QHĐ trên automaton.** Đếm xâu tránh các mẫu, [Digit DP](../../dp/digit-dp/) với trạng thái "số dư" hay "xâu con bị cấm", và [đếm số xâu độ dài $L$](#đếm-số-xâu-độ-dài-l) đều là QHĐ trên các trạng thái của một DFA.
+- **Đồ thị.** Automaton tích là tích đồ thị, và xâu chung ngắn nhất là một bài [0-1 BFS](../../graphs/shortest-paths/#0-1-bfs).
+- **Lịch sử.** S. C. Kleene, "Representation of events in nerve nets and finite automata" (1956), đưa ra các sự kiện chính quy và chứng minh chúng tương đương với automaton. M. O. Rabin và D. Scott, "Finite automata and their decision problems" (*IBM J. Res. Dev.* 3, 1959) định nghĩa NFA và phép dựng tập con. R. McNaughton và H. Yamada (1960) cùng V. M. Glushkov (1961) đưa ra automaton vị trí; J. A. Brzozowski, "Derivatives of regular expressions" (*JACM* 11, 1964). K. Thompson, "Programming techniques: Regular expression search algorithm" (*CACM* 11(6), 1968) là phép dựng và phép mô phỏng của trang này, viết cho trình soạn thảo QED và sau đó là `grep`. J. E. Hopcroft, "An $n \log n$ algorithm for minimizing states in a finite automaton" (1971). Các bài viết của R. Cox (2007–2010) làm sống lại phương pháp Thompson để đối lại các bộ máy quay lui và mô tả RE2.
+
+## Tự kiểm tra
+
+1. Template dựng bao nhiêu trạng thái NFA cho `(ab|c)*d?`, và vì sao không chạm tới cận $m + 1$?
+
+<Hint title="Đáp án">
+Các ký tự `a`, `b`, `c`, `d` (4), các toán tử `|`, `*`, `?` (3), cộng trạng thái chấp nhận: 8. Biểu thức có $m = 9$ ký tự; hai dấu ngoặc và các phép nối ngầm không tạo trạng thái, nên 8 nhỏ hơn $m + 1 = 10$.
+</Hint>
+
+2. Tìm lỗi và một đầu vào nhỏ làm lộ nó.
+
+```cpp
+} else if (c == '*') {
+    Fragment a = std::move(st.back()); st.pop_back();
+    int s = add_state(SPLIT, 0, a.start, -1);
+    patch(a.outs, s);
+    st.push_back({a.start, {2 * s + 1}});
+}
+```
+
+<Hint title="Đáp án">
+Mảnh phải bắt đầu ở trạng thái rẽ nhánh `s`, không phải ở `a.start`: viết như trên thì dấu sao không bao giờ bị bỏ qua được, nên nó hoạt động như `+`. Đầu vào: `a*` trên văn bản rỗng phải khớp nhưng không khớp (cũng như `ba*` trên `b`).
+</Hint>
+
+3. Bất biến của mô phỏng có còn đúng không nếu mỗi bước chỉ lấy bao đóng một lần, nhưng **trước** khi đọc ký tự thay vì sau?
+
+<Hint title="Đáp án">
+Có, nếu làm nhất quán: giữ các đích thô sau mỗi ký tự rồi lấy bao đóng ở đầu bước tiếp theo **và thêm một lần ở cuối** trước khi kiểm tra `accept`. Khi đó bất biến đúng cho tập đã đóng ở mọi chỗ nó được dùng. Quên bao đóng cuối sẽ mất các lần khớp kết thúc bằng một bước epsilon vào `accept` (ví dụ `a*` trên `a`: sau khi đọc `a`, tập thô là trạng thái rẽ nhánh của dấu sao, và chỉ bao đóng của nó mới chứa `accept`).
+</Hint>
+
+4. Hai biểu thức có DFA tối thiểu với 5 và 7 trạng thái. Chúng có thể mô tả cùng một ngôn ngữ không?
+
+<Hint title="Đáp án">
+Không. DFA tối thiểu của một ngôn ngữ là duy nhất tới mức đổi tên trạng thái (Myhill–Nerode), nên hai ngôn ngữ bằng nhau có DFA tối thiểu cùng kích thước. So sánh hai DFA tối thiểu (sau khi đổi tên bằng một lượt BFS từ trạng thái đầu) là một phép kiểm tra tương đương cho biểu thức chính quy.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, trả lời "automaton biểu thức chính quy" hoặc nêu công cụ tốt hơn.
+
+   - (a) Một từ có khớp mẫu trong đó `?` thay cho một chữ cái và `*` cho một dãy bất kỳ không?
+   - (b) Đếm số lần xuất hiện của `abc` trong một văn bản độ dài $10^6$.
+   - (c) Một xâu độ dài $4 \cdot 10^6$ có cắt được thành các từ `in`, `input`, `one`, `out`, `output`, `puton` không?
+   - (d) Một xâu độ dài $10^5$ có bao nhiêu xâu con phân biệt?
+   - (e) Tìm xâu không rỗng ngắn nhất khớp hai biểu thức chính quy cho trước.
+   - (f) Với 10 000 từ trong từ điển, tìm những từ xuất hiện trong một văn bản.
+
+<Hint title="Đáp án">
+(a) Automaton biểu thức chính quy: dịch glob sang biểu thức (LeetCode 44). (b) bẫy: một mẫu cố định, [KMP](../kmp/). (c) Automaton biểu thức chính quy: ngôn ngữ là `(in|input|one|out|output|puton)*`; dựng DFA một lần (Timus 1102). (d) bẫy: [Automaton hậu tố](../suffix-automaton/) hoặc [Mảng hậu tố và LCP](../suffix-array-lcp/). (e) Automaton biểu thức chính quy: [automaton tích](#giao-automaton-tích-và-tính-rời-nhau) (UVa 1672). (f) bẫy: [Aho-Corasick](../aho-corasick/).
+</Hint>
+
+6. (Đi sâu hơn) Vì sao phép dựng tập con của $(a|b)^*a(a|b)^{k-1}$ cần $2^k$ trạng thái DFA, trong khi NFA chỉ có $O(k)$?
+
+<Hint title="Đáp án">
+Sau khi đọc một từ, DFA phải biết, với mỗi vị trí trong $k$ vị trí cuối, ở đó có chữ `a` hay không: hai từ có $k$ chữ cái cuối khác nhau ở vị trí thứ $j$ tính từ cuối được phân biệt bằng cách nối thêm $j - 1$ chữ cái. Vậy cả $2^k$ khả năng của "$k$ chữ cái cuối" đôi một không tương đương (Myhill–Nerode), và DFA tối thiểu có ít nhất $2^k$ trạng thái. NFA thì đơn giản là đoán chữ `a` nào là chữ thứ $k$ tính từ cuối.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú gọi tên phần mà bài đó rèn. Rất ít judge có bài regex thuần; tầng của các bài LeetCode, HackerRank, UVa và Timus là ước lượng, vì các judge đó không công bố rating so sánh được với Codeforces. Không có bài VNOJ nào hợp: VNOI Wiki không có bài viết về biểu thức chính quy hay automaton, nên `data/vnoj-index.json` không liệt kê bài nào.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Repo benchmark', name: 'Regex Membership', url: '../../../practice/ladders/strings/regex-finite-automata/regexmembership/', note: 'bài toán mở đầu, đã giải đầy đủ ở trên (Template)' },
+		{ judge: 'LeetCode', name: '10 - Regular Expression Matching', url: 'https://leetcode.com/problems/regular-expression-matching/', note: 'chỉ có . và * với cùng nghĩa như ở đây, |s|, |p| tối đa 20: dùng template nguyên vẹn; QHĐ trên (i, j) là cách thay thế thường gặp (Cài đặt)' },
+		{ judge: 'LeetCode', name: '44 - Wildcard Matching', url: 'https://leetcode.com/problems/wildcard-matching/', note: 'cú pháp glob: dịch ? thành . và * thành .* trước, rồi khớp toàn bộ; độ dài tới 2000 (Bảng chọn biến thể)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Timus', name: '1102 - Strange Dialog', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1102', note: 'mỗi xâu có cắt được thành in, input, one, out, output, puton không? Biểu thức (in|input|one|out|output|puton)*, tổng độ dài 4e6 trong 16 MB: dựng DFA một lần (Dựng tập con); đáp án YES / NO' },
+		{ judge: 'UVa', name: '1672 - Disjoint Regular Expressions', url: 'https://onlinejudge.org/external/16/1672.pdf', note: 'xâu không rỗng ngắn nhất khớp hai biểu thức tới 100 ký tự: tích của hai NFA Thompson cộng 0-1 BFS; đã giải trong repo (Giao: automaton tích và tính rời nhau)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'HackerRank', name: 'Count Strings', url: 'https://www.hackerrank.com/challenges/count-strings/problem', note: 'có bao nhiêu xâu độ dài L (tới 1e9 theo giới hạn thường gặp) trên {a, b} khớp một biểu thức có đủ ngoặc: Thompson, dựng tập con, rồi lũy thừa ma trận trên DFA (Đếm số xâu độ dài L)' },
+	]}
+/>
+
+Với *Wildcard Matching*:
+
+<Hint n={1}>
+`?` thành `.` và mỗi `*` thành `.*`; văn bản chỉ có chữ cái, nên không cần ký tự thoát. Một dãy sao `**` thành `.*.*`, vô hại với phép mô phỏng nhưng làm nổ tung một bộ khớp quay lui.
+</Hint>
+
+Với *Strange Dialog*:
+
+<Hint n={1}>
+Mô phỏng NFA 31 trạng thái tốn khoảng $31 \cdot 4 \cdot 10^6$ bước; dựng DFA một lần bằng `to_dfa("eintuop")` (các chữ cái của sáu từ) rồi đi trên nó chỉ tốn một lần tra bảng mỗi ký tự. Một chữ cái ngoài bảng chữ cái nghĩa là `NO`.
+</Hint>
+
+<Hint n={2}>
+Chú ý giới hạn bộ nhớ (16 MB): đọc từng xâu một; đừng bao giờ lưu tất cả.
+</Hint>
+
+Với *Count Strings*:
+
+<Hint n={1}>
+Biểu thức có tối đa 100 ký tự, nên NFA có tối đa khoảng 100 trạng thái, và trên thực tế phép dựng tập con cho kết quả nhỏ. Đếm số đường độ dài $L$ từ trạng thái đầu tới các trạng thái chấp nhận của DFA bằng lũy thừa ma trận, modulo $10^9 + 7$.
+</Hint>
+
+<Hint n={2}>
+**Đừng** đếm trên NFA: `(a|a)` có hai đường cho một xâu. Đơn định hóa trước, giữ trạng thái chết, rồi mới đếm.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Biểu thức chính quy / Automaton hữu hạn: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Thompson: mỗi ký tự thường hoặc toán tử một trạng thái, tối đa $m + 1$ trạng thái, mỗi trạng thái tối đa hai bước; phép nối không tạo trạng thái.
+- Mô phỏng **tập** trạng thái: bao đóng lúc bắt đầu và sau mỗi ký tự; khớp khi và chỉ khi `accept` nằm trong tập cuối. $O(mn)$, không bao giờ mũ.
+- DFA (dựng tập con) tốn $O(1)$ mỗi ký tự nhưng có thể có $2^m$ trạng thái; tối thiểu hóa bằng Moore hoặc Hopcroft; lấy giao bằng tích.
+
+**Dấu hiệu nhận biết:** mẫu có `|`, `*`, `+`, `?`, ký tự đại diện hay glob; "cắt xâu thành các từ hợp lệ"; "một xâu khớp cả hai biểu thức"; "có bao nhiêu xâu độ dài $L$ khớp".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+bool matches(const string &text) const {
+    vector<int> mark(states.size(), -1), cur, nxt;
+    int stamp = 0;
+    closure(start, cur, mark, stamp);
+    for (char c : text) {
+        ++stamp; nxt.clear();
+        for (int x : cur)
+            if (states[x].type == ANY || (states[x].type == CHAR && states[x].ch == c))
+                closure(states[x].out1, nxt, mark, stamp);
+        cur.swap(nxt);
+        if (cur.empty()) return false;
+    }
+    return mark[accept] == stamp;
+}
+```
+
+**Trước khi nộp:**
+
+- bao đóng sau **mỗi** ký tự ([lỗi 1](#lỗi-thường-gặp)); phép nối ưu tiên cao hơn `|` ([lỗi 2](#lỗi-thường-gặp));
+- phép nối ngầm sau `)`, `*`, `+`, `?` ([lỗi 3](#lỗi-thường-gặp)); khớp toàn bộ hay tìm kiếm? ([lỗi 4](#lỗi-thường-gặp));
+- không dùng `std::regex` trên đầu vào bất lợi ([lỗi 5](#lỗi-thường-gặp)); `getline` cho các dòng có thể rỗng.
+
+**Giới hạn ↔ độ phức tạp:** $m \cdot n$ tới khoảng $10^8$ mỗi test là ổn cho phép mô phỏng; tổng văn bản lớn hơn với một biểu thức nhỏ cố định: dựng DFA; $L$ tới $10^9$: lũy thừa ma trận trên một DFA nhỏ.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Chạy trực tiếp `regex_match` với `(a|aa)*b` trên $a^{30}$, rồi $a^{35}$: học sinh thấy nó chậm dần. Vì sao?
+2. (10 phút) Dạng hậu tố với phép nối tường minh cho `(a|b)*abb`, trên bảng.
+3. (10 phút) Ba cụm Thompson (phép hoặc, dấu sao, phép nối) và hình tổng quan; đếm số trạng thái.
+4. (10 phút) Trình minh họa trên `aabb`: học sinh đoán mỗi tập trạng thái trước khi bấm.
+5. (10 phút) Học sinh viết `closure` và `matches` rồi thử `a**`, `(ab)*`, `ab|cd`.
+
+**Bài tập về nhà:** LeetCode 10 và 44 bằng template; Tự kiểm tra 1–3.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (10 phút) Bổ đề 1 và Bổ đề 2 (cả hai phép quy nạp), và bảng phản ví dụ.
+7. (15 phút) Phép dựng tập con trên `(a|b)*abb` (bảng DFA), sự bùng nổ $2^k$, tối thiểu hóa `ab|cb`.
+8. (10 phút) UVa 1672: automaton tích và hai cái bẫy (không rỗng, chữ cái so với bước đi).
+9. (10 phút) Chạy bộ test; chèn lỗi 1, 2 và 6 rồi xem trường hợp biên nào hỏng.
+
+**Bài tập về nhà:** Timus 1102 và UVa 1672; học sinh khá thử HackerRank Count Strings.
+
+**Ví dụ trên bảng:** `(a|b)*abb` trên `aabb`: các tập $\{0,1,4\}$, $\{0,1,4,5\}$, $\{0,1,4,5\}$, $\{0,1,4,6\}$, $\{0,1,4,7\}$.
+
+**Câu hỏi gợi mở:** "Vì sao hai cách phân tích không bao giờ làm khối lượng công việc gấp đôi?" "Một trạng thái rẽ nhánh nằm trong tập thì đọc được gì?" "Vì sao phép nối không tạo trạng thái?" "Vì sao không thể lấy phần bù của NFA bằng cách đổi trạng thái chấp nhận?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (qua được các biểu thức không có vòng lặp), 2 và 3 (qua được phần lớn test tay), 4 (đọc nhầm đề), và 5 mỗi khi dùng regex của thư viện.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- K. Thompson, "Programming techniques: Regular expression search algorithm", *Communications of the ACM* 11(6) (1968) 419–422 ([nhà xuất bản](https://dl.acm.org/doi/10.1145/363347.363387)) — phép dựng và phép mô phỏng của trang này.
+- R. Cox, [Regular Expression Matching Can Be Simple And Fast](https://swtch.com/~rsc/regexp/regexp1.html) (2007) — phương pháp Thompson so với quay lui, ví dụ chuẩn $(a?)^n a^n$; thiết kế mảnh và `patch` của template theo bài này.
+- R. Sedgewick và K. Wayne, *Algorithms*, 4th ed., [mục 5.4 Regular Expressions](https://algs4.cs.princeton.edu/54regexp/) (Khóa học) — mô phỏng NFA như được dạy trong một khóa thuật toán đầu tiên.
+- A. V. Aho, M. S. Lam, R. Sethi, J. D. Ullman, *Compilers: Principles, Techniques, and Tools*, 2nd ed., mục 3.6–3.9 (Tham khảo) — phép dựng Thompson, phép dựng tập con trên `(a|b)*abb`, tối thiểu hóa.
+- J. E. Hopcroft, R. Motwani, J. D. Ullman, *Introduction to Automata Theory, Languages, and Computation*, chương 2–4 (Tham khảo) — định lý Kleene, khử trạng thái, Myhill–Nerode, bổ đề bơm.
+- M. O. Rabin và D. Scott, "Finite automata and their decision problems", *IBM Journal of Research and Development* 3(2) (1959) 114–125 (Nguồn gốc) — NFA và phép dựng tập con.
+- OI Wiki: [自动机](https://oi-wiki.org/string/automaton/) (tiếng Trung) — automaton trong lập trình thi đấu.
+
+**Tài liệu trong repo:**
+
+- Template: [regex-thompson-nfa.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/regex-thompson-nfa.cpp) và test stress `regex-thompson-nfa.test.cpp`
+- [Lộ trình Regex / Automaton hữu hạn](../../../practice/ladders/strings/regex-finite-automata/): [Regex Membership](../../../practice/ladders/strings/regex-finite-automata/regexmembership/), [Disjoint Regular Expressions](../../../practice/ladders/strings/regex-finite-automata/disjointregularexpressions/)
+- [Bảng tóm tắt Regex / Automaton hữu hạn](../../../notebook/regex-finite-automata-hot-sheet/), [Sổ tay xâu](../../../notebook/string-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Automaton hậu tố](../suffix-automaton/) (DFA tối thiểu của mọi xâu con của một văn bản, dựng trực tuyến), [Digit DP](../../dp/digit-dp/) (QHĐ trên các trạng thái của một automaton), và [Aho-Corasick](../aho-corasick/) một lần nữa, giờ nhìn như thêm một DFA.
