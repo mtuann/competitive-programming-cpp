@@ -30,6 +30,7 @@ const SIDEBAR_VI = {
 	Greedy: 'Tham lam',
 	Advanced: 'Nâng cao',
 	Practice: 'Luyện tập',
+	Contests: 'Đề thi chính thức',
 	'Build Kit': 'Bộ công cụ',
 	Cheatsheets: 'Bảng tra cứu nhanh (cheatsheet)',
 	Workflows: 'Quy trình',

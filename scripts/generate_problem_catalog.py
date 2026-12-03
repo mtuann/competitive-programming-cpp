@@ -8,6 +8,7 @@ Inputs (all relative to the repo root):
   helpers *.brute.cpp / *.gen.cpp / *.check.cpp / *.interactor.cpp and anything under a variants/ folder are not solutions)
 - data/cses-tasks.json (optional): CSES task id -> name, used to check CSES links
 - data/usaco-index.json (optional): USACO Guide modules, contest archive and Training Gateway (practice/usaco page);
+- data/contests/*.json (optional): official contest archives (contests/ pages), built by scripts/contests/build_*.py;
   checked for topic slugs and ids, and curated USACO problems must carry the archive's name
 
 Page references in the data files and in the generated catalog JSON are *site routes*: the page path
@@ -1664,6 +1665,78 @@ USACO_DIVISIONS = {"bronze", "silver", "gold", "platinum"}
 USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
 
 
+CONTEST_TOPIC_SOURCES = {"editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags"}
+CONTEST_URL_BLOCKLIST = ("apio-olympiad.org",)  # the old APIO domain now serves a gambling site (2026-12-03)
+# Tasks per round of each series, when it is fixed: (first year, last year) -> count.
+CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)]}
+
+
+def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str]) -> None:
+    """data/contests/*.json (read by the contests/ pages): ids unique across series, rounds exist, task counts match the
+    contest format, every topic exists and has a known source (editorial topics need a ref and a quote), at most three
+    topics per task, only http(s) URLs and none on the blocklist."""
+    seen_ids: dict[str, str] = {}
+    for path in sorted((DATA_DIR / "contests").glob("*.json")):
+        data = load_json(path)
+        label = f"data/contests/{path.name}"
+        series = data.get("series")
+        if series != path.stem:
+            append_issue(issues, f"{label}: series {series!r} must match the file name.")
+
+        def check_url(where: str, url: object) -> None:
+            if not isinstance(url, str) or not re.match(r"https?://", url):
+                append_issue(issues, f"{label} {where}: bad URL {url!r}.")
+            elif any(b in url for b in CONTEST_URL_BLOCKLIST):
+                append_issue(issues, f"{label} {where}: blocked domain in {url!r}.")
+
+        rounds: dict[tuple[int, str], int] = {}
+        for edition in data.get("editions", []):
+            year = edition.get("year")
+            for key, url in (edition.get("links") or {}).items():
+                check_url(f"edition {year} {key}", url)
+            for rnd in edition.get("rounds", []):
+                rounds[(year, rnd.get("id"))] = 0
+                for key, url in (rnd.get("links") or {}).items():
+                    check_url(f"edition {year} round {rnd.get('id')} {key}", url)
+        for problem in data.get("problems", []):
+            pid = problem.get("id")
+            where = f"problem {pid!r}"
+            if not isinstance(pid, str) or not pid.startswith(f"{series}-"):
+                append_issue(issues, f"{label} {where}: id must start with '{series}-'.")
+            if pid in seen_ids:
+                append_issue(issues, f"{label} {where}: duplicate id (also in {seen_ids[pid]}).")
+            seen_ids[pid] = label
+            key = (problem.get("year"), problem.get("round"))
+            if key not in rounds:
+                append_issue(issues, f"{label} {where}: no round {key[1]!r} in edition {key[0]!r}.")
+            else:
+                rounds[key] += 1
+            if not str(problem.get("name", "")).strip():
+                append_issue(issues, f"{label} {where}: empty name.")
+            for k, url in (problem.get("links") or {}).items():
+                check_url(f"{where} link {k}", url)
+            topics = problem.get("topics", [])
+            if not isinstance(topics, list) or len(topics) > 3:
+                append_issue(issues, f"{label} {where}: topics must be a list of at most three.")
+                continue
+            slugs = [t.get("slug") for t in topics]
+            if len(set(slugs)) != len(slugs):
+                append_issue(issues, f"{label} {where}: repeated topic.")
+            for t in topics:
+                if t.get("slug") not in topic_resources:
+                    append_issue(issues, f"{label} {where}: unknown topic slug {t.get('slug')!r}.")
+                if t.get("source") not in CONTEST_TOPIC_SOURCES:
+                    append_issue(issues, f"{label} {where}: topic source must be one of {sorted(CONTEST_TOPIC_SOURCES)}.")
+                if t.get("source") == "editorial" and not (t.get("ref") and t.get("quote")):
+                    append_issue(issues, f"{label} {where}: an editorial topic needs a ref and a quote.")
+                if t.get("checked") not in (None, "agent", "teacher"):
+                    append_issue(issues, f"{label} {where}: checked must be 'agent' or 'teacher'.")
+        for (year, rnd), count in rounds.items():
+            for (lo, hi), size in CONTEST_ROUND_SIZES.get(series, []):
+                if lo <= (year or 0) <= hi and count != size:
+                    append_issue(issues, f"{label}: {year} {rnd} has {count} tasks, expected {size}.")
+
+
 def validate_usaco_index(topic_resources: dict[str, dict], external_problem_pools: dict, issues: list[str]) -> None:
     """data/usaco-index.json (optional, read by the practice/usaco page): topic slugs exist, ids are unique,
     contest rows are well formed, and every curated USACO problem in the pools has the archive's name."""
@@ -1758,6 +1831,7 @@ def validate_catalog_inputs() -> None:
     validate_external_problem_pools(external_problem_pools, topic_resources, issues)
     validate_problem_set(topic_resources, external_problem_pools, issues)
     validate_usaco_index(topic_resources, external_problem_pools, issues)
+    validate_contest_archives(topic_resources, issues)
 
     if not issues:
         generated_rows = build_problem_rows()
