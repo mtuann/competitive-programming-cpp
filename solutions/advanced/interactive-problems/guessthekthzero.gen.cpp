@@ -2,7 +2,7 @@
 // 1 <= n <= 2 * 10^5, t = 1, 1 <= k <= n, the hidden 0/1 array has at least k zeros.
 // It prints a test for the local interactor (templates/advanced/local-interactor.cpp), not the
 // solution's input: "n k" on the first line, the hidden array as a 0/1 string on the second.
-// Run it with guessthekthzero.run.py, which joins the solution and the interactor with pipes.
+// scripts/run_cpp_tests.py runs it with guessthekthzero.interactor.cpp, joining solution and interactor with pipes.
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  n 1..20, random bits with at least one zero, k random among the zeros
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one

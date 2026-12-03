@@ -41,6 +41,11 @@ Random tests for solutions (C++ generator + brute force):
                                                  when the solution's output is acceptable (for
                                                  problems with several valid answers); <brute-out>
                                                  is empty for max tests
+    solutions/<area>/<topic>/<name>.interactor.cpp  interactive problems: `./interactor <test-file>`
+                                                 plays the judge, talking to the solution through two
+                                                 pipes; exit 0 = accepted. Tests are the judge test
+                                                 files in <name>.tests/ (*.txt or *.in), then the
+                                                 generator's edge cases and small seeds (no brute force).
 
 The default run compares the solution with the brute force on every edge case, then on small seeds
 1..N (`--stress-rounds`, default 100), token by token (or with the checker). The first failing input
@@ -77,7 +82,7 @@ BASE_FLAGS = ["-std=c++17", "-O1", "-Wall", "-Wextra"]
 SANITIZE_FLAGS = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer"]
 GCC_ONLY_MARKERS = ("ext/pb_ds/",)
 RUN_TIMEOUT_SECONDS = 20
-HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp")
+HELPER_SUFFIXES = (".brute.cpp", ".gen.cpp", ".check.cpp", ".interactor.cpp")
 MAX_FLAGS = ["-std=c++17", "-O2"]
 EDGE_CASE_CAP = 1000  # a generator that never exits 3 in edge mode is a bug
 
@@ -125,6 +130,99 @@ def run_binary(binary: Path, data: bytes, timeout: int) -> subprocess.CompletedP
 def helper_paths(source: Path) -> tuple[Path, Path, Path]:
     stem = source.with_suffix("")
     return tuple(stem.with_name(stem.name + suffix) for suffix in (".brute.cpp", ".gen.cpp", ".check.cpp"))  # type: ignore[return-value]
+
+
+def interactor_path(source: Path) -> Path:
+    return source.with_name(source.stem + ".interactor.cpp")
+
+
+def interact(sol: Path, judge: Path, test: Path, timeout: float) -> tuple[str | None, float]:
+    """Join the solution and the interactor with two pipes. Returns (failure or None, seconds)."""
+    sol_to_judge_r, sol_to_judge_w = os.pipe()
+    judge_to_sol_r, judge_to_sol_w = os.pipe()
+    start = time.perf_counter()
+    s = subprocess.Popen([str(sol)], stdin=judge_to_sol_r, stdout=sol_to_judge_w, stderr=subprocess.PIPE)
+    j = subprocess.Popen([str(judge), str(test)], stdin=sol_to_judge_r, stdout=judge_to_sol_w, stderr=subprocess.PIPE)
+    for fd in (sol_to_judge_r, sol_to_judge_w, judge_to_sol_r, judge_to_sol_w):
+        os.close(fd)
+    try:
+        j_err = j.communicate(timeout=timeout)[1].decode(errors="replace")
+        s_err = s.communicate(timeout=timeout)[1].decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        s.kill(), j.kill()
+        s.communicate(), j.communicate()
+        return f"no verdict after {timeout:.0f} s (deadlock: a query not flushed?)", timeout
+    elapsed = time.perf_counter() - start
+    if j.returncode != 0:
+        return f"interactor exit {j.returncode}: {j_err.strip()[-400:]}", elapsed
+    if s.returncode != 0 or "runtime error" in s_err:
+        return f"solution exit {s.returncode}: {s_err.strip()[-600:]}", elapsed
+    return None, elapsed
+
+
+def interactive_check(source: Path, binary: Path, cxx: str, flags: list[str], workdir: Path, rounds: int, result: Result) -> None:
+    """An interactive solution: <name>.interactor.cpp plays the judge (`./interactor <test-file>`, exit 0 =
+    accepted). Tests: <name>.tests/*.txt or *.in (judge test files), then <name>.gen.cpp edge cases and
+    `rounds` small seeds if the generator exists."""
+    base = workdir / str(source.relative_to(ROOT)).replace(os.sep, "__")
+    judge, gen = Path(f"{base}.interactor.bin"), Path(f"{base}.gen.bin")
+    if not compile_helper(cxx, MAX_FLAGS, interactor_path(source), judge, result):
+        return
+    gen_src = helper_paths(source)[1]
+    if gen_src.exists() and not compile_helper(cxx, MAX_FLAGS, gen_src, gen, result):
+        return
+    tests_dir = source.with_suffix(".tests")
+    fixed = sorted(tests_dir.glob("*.txt")) + sorted(tests_dir.glob("*.in")) if tests_dir.is_dir() else []
+    for t in fixed:
+        result.tests_run += 1
+        fail, _ = interact(binary, judge, t, RUN_TIMEOUT_SECONDS)
+        if fail:
+            result.status = "test-fail"
+            result.detail.append(f"{t.relative_to(ROOT)}: {fail}")
+            return
+    if not gen.exists():
+        return
+    modes = [("edge", k) for k in range(1, EDGE_CASE_CAP + 1)] + [("small", k) for k in range(1, rounds + 1)]
+    for mode, seed in modes:
+        test = Path(f"{base}.{mode}{seed}.txt")
+        with test.open("wb") as f:
+            g = subprocess.run([str(gen), str(seed), mode], stdout=f, check=False)
+        if mode == "edge" and g.returncode == 3:
+            modes = [m for m in modes if m[0] != "edge"]
+            continue
+        if g.returncode != 0:
+            result.status = "test-fail"
+            result.detail.append(f"{gen_src.name} {seed} {mode}: exit {g.returncode}")
+            return
+        result.tests_run += 1
+        result.edge_cases += mode == "edge"
+        fail, _ = interact(binary, judge, test, RUN_TIMEOUT_SECONDS)
+        test.unlink(missing_ok=True)
+        if fail:
+            result.status = "test-fail"
+            result.detail.append(f"{mode} seed {seed} ({reproduce_hint(gen_src, seed, mode)}): {fail}")
+            return
+
+
+def interactive_max(source: Path, cxx: str, workdir: Path, count: int, time_limit: float, result: Result) -> None:
+    base = workdir / str(source.relative_to(ROOT)).replace(os.sep, "__")
+    judge, gen, fast = Path(f"{base}.interactor.bin"), Path(f"{base}.gen.bin"), Path(f"{base}.O2.bin")
+    if not (judge.exists() and gen.exists()) or not compile_helper(cxx, MAX_FLAGS, source, fast, result):
+        return
+    for seed in range(1, count + 1):
+        test = Path(f"{base}.max{seed}.txt")
+        with test.open("wb") as f:
+            subprocess.run([str(gen), str(seed), "max"], stdout=f, check=False)
+        fail, elapsed = interact(fast, judge, test, max(time_limit * 5, 10))
+        test.unlink(missing_ok=True)
+        result.tests_run += 1
+        result.max_times.append(elapsed)
+        if not fail and elapsed > time_limit:
+            fail = f"time {elapsed:.2f} s > limit {time_limit} s"
+        if fail:
+            result.status = "test-fail"
+            result.detail.append(f"max seed {seed} ({reproduce_hint(helper_paths(source)[1], seed, 'max')}): {fail}")
+            return
 
 
 def compile_helper(cxx: str, flags: list[str], src: Path, out: Path, result: Result) -> bool:
@@ -305,6 +403,10 @@ def check_one(source: Path, cxx: str, flags: list[str], clang: bool, workdir: Pa
             result.detail.append(f"stress test: exit {proc.returncode}\n{(out + stderr).strip()[-1500:]}")
         return result
 
+    if interactor_path(source).exists():
+        interactive_check(source, binary, cxx, flags, workdir, rounds, result)
+        return result
+
     stress(source, binary, cxx, flags, workdir, rounds, result)
     if result.status != "ok":
         return result
@@ -386,7 +488,11 @@ def main() -> int:
         if args.max > 0:
             # One solution at a time, so the timings are not disturbed by parallel compiles and runs.
             for r in results:
-                if r.status == "ok" and all(p.exists() for p in helper_paths(r.source)[:2]):
+                if r.status != "ok":
+                    continue
+                if interactor_path(r.source).exists():
+                    interactive_max(r.source, cxx, workdir, args.max, args.time_limit, r)
+                elif all(p.exists() for p in helper_paths(r.source)[:2]):
                     max_check(r.source, cxx, workdir, args.max, args.time_limit, r)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
@@ -399,6 +505,7 @@ def main() -> int:
     templates = [r for r in results if r.source.relative_to(ROOT).parts[0] == "templates" and not r.source.name.endswith(".test.cpp")]
     stressed = {r.source.name.removesuffix(".test.cpp") for r in results if r.source.name.endswith(".test.cpp")}
     with_gen = [r for r in solutions if all(p.exists() for p in helper_paths(r.source)[:2])]
+    interactive = [r for r in solutions if interactor_path(r.source).exists()]
 
     for r in failures:
         print(f"FAIL [{r.status}] {r.source.relative_to(ROOT)}")
@@ -419,7 +526,8 @@ def main() -> int:
         f"solutions with sample tests: {len(tested)}/{len(solutions)}, test cases run: {total_tests}\n"
         f"templates with stress tests: {sum(1 for r in templates if r.source.stem in stressed)}/{len(templates)}\n"
         f"solutions with generator + brute force: {len(with_gen)}/{len(solutions)} "
-        f"({args.stress_rounds} small seeds each, {sum(r.edge_cases for r in with_gen)} edge cases in total)"
+        f"({args.stress_rounds} small seeds each, {sum(r.edge_cases for r in with_gen)} edge cases in total)\n"
+        f"interactive solutions (judged by <name>.interactor.cpp): {len(interactive)}"
         + (f"\nmax-limit runs: {sum(len(r.max_times) for r in timed)} on {len(timed)} solutions" if args.max > 0 else "")
     )
     return 1 if failures else 0
