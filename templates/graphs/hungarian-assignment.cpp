@@ -1,89 +1,81 @@
-// Template: Hungarian / assignment problem
-// Signal: dense square cost matrix, one row per column, minimum total assignment cost.
-// Assumes: the matrix is square and a perfect assignment is required.
-// Exposes: hungarian(cost) -> {minimum cost, assignment}, where assignment[i] is the chosen column for row i.
-// Complexity: O(n^3) for an n x n matrix.
-// Main trap: using this when capacities, sparse forbidden edges, or richer transport structure make min-cost flow the cleaner model.
+// Template: Hungarian algorithm for the assignment problem (minimum-cost perfect matching on a cost matrix)
+// Signal: n workers, m >= n jobs, a full cost matrix, each worker gets exactly one job and each job at most one worker,
+//         minimize (or, with negated costs, maximize) the total; n up to about 500 (n^2 m <= ~10^8..10^9).
+// Assumes: rows 1..n, columns 1..m with n <= m (transpose otherwise); a[i][j] is the cost of row i in column j, read
+//          directly from a 1-based input; index 0 is the algorithm's "virtual column". Forbidden cells: a large cost.
+// Exposes: Hungarian h(n, m); h.a[i][j] = cost; h.solve() -> minimum total cost; h.assignment()[i] = column of row i;
+//          h.p[j] = row in column j (0 = none); potentials h.u[1..n], h.v[1..m] with u[i] + v[j] <= a[i][j] on every
+//          cell and equality on the chosen cells (a certificate: the total equals sum u + sum v).
+// Complexity: O(n^2 * m) time (n row insertions, each at most n + 1 rounds of an O(m) scan); O(n * m) memory.
+// Main trap: n > m loops forever (no free column is ever found); costs and potentials need long long when
+//            n * max|a| exceeds 2^31.
+// Demo input: n m, then n rows of m costs. Demo output: the minimum cost, then "i column" for every row.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/hungarian-assignment/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hungarian-assignment/taskassignment/
 
-#include <cassert>
 #include <iostream>
 #include <limits>
-#include <utility>
 #include <vector>
 
 using namespace std;
 
-pair<long long, vector<int>> hungarian(const vector<vector<long long>> &cost) {
-    int n = static_cast<int>(cost.size());
-    if (n == 0) return {0, {}};
-    for (const auto &row : cost) {
-        assert(static_cast<int>(row.size()) == n);
+struct Hungarian {
+    static constexpr long long INF = numeric_limits<long long>::max() / 4;
+    int n, m;
+    vector<vector<long long>> a;  // a[1..n][1..m]
+    vector<long long> u, v;       // potentials: u[i] + v[j] <= a[i][j]
+    vector<int> p, way;           // p[j] = row in column j (0 = free); way[j] = previous column on the path
+
+    Hungarian(int n, int m) : n(n), m(m), a(n + 1, vector<long long>(m + 1, 0)), u(n + 1, 0), v(m + 1, 0), p(m + 1, 0), way(m + 1, 0) {}
+
+    long long solve() {
+        for (int i = 1; i <= n; ++i) {
+            p[0] = i;  // row i waits in the virtual column 0
+            int j0 = 0;
+            vector<long long> minv(m + 1, INF);  // minv[j] = smallest reduced cost from a visited row to column j
+            vector<char> used(m + 1, 0);
+            do {
+                used[j0] = 1;
+                int i0 = p[j0], j1 = 0;
+                long long delta = INF;
+                for (int j = 1; j <= m; ++j) {
+                    if (used[j]) continue;
+                    long long cur = a[i0][j] - u[i0] - v[j];
+                    if (cur < minv[j]) minv[j] = cur, way[j] = j0;
+                    if (minv[j] < delta) delta = minv[j], j1 = j;
+                }
+                for (int j = 0; j <= m; ++j) {
+                    if (used[j]) u[p[j]] += delta, v[j] -= delta;  // visited rows up, visited columns down
+                    else minv[j] -= delta;
+                }
+                j0 = j1;  // column j1 is now tight
+            } while (p[j0] != 0);
+            do {  // flip the alternating path back to column 0
+                int j1 = way[j0];
+                p[j0] = p[j1];
+                j0 = j1;
+            } while (j0 != 0);
+        }
+        return -v[0];  // = sum of u[i] + v[j] over the chosen cells
     }
 
-    vector<long long> u(n + 1), v(n + 1);
-    vector<int> p(n + 1), way(n + 1);
-
-    for (int i = 1; i <= n; ++i) {
-        p[0] = i;
-        int j0 = 0;
-        vector<long long> minv(n + 1, numeric_limits<long long>::max() / 4);
-        vector<char> used(n + 1, false);
-        do {
-            used[j0] = true;
-            int i0 = p[j0];
-            long long delta = numeric_limits<long long>::max() / 4;
-            int j1 = 0;
-            for (int j = 1; j <= n; ++j) {
-                if (used[j]) continue;
-                long long cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
-                if (cur < minv[j]) {
-                    minv[j] = cur;
-                    way[j] = j0;
-                }
-                if (minv[j] < delta) {
-                    delta = minv[j];
-                    j1 = j;
-                }
-            }
-            for (int j = 0; j <= n; ++j) {
-                if (used[j]) {
-                    u[p[j]] += delta;
-                    v[j] -= delta;
-                } else {
-                    minv[j] -= delta;
-                }
-            }
-            j0 = j1;
-        } while (p[j0] != 0);
-
-        do {
-            int j1 = way[j0];
-            p[j0] = p[j1];
-            j0 = j1;
-        } while (j0 != 0);
+    vector<int> assignment() const {
+        vector<int> ans(n + 1, 0);
+        for (int j = 1; j <= m; ++j)
+            if (p[j]) ans[p[j]] = j;
+        return ans;
     }
-
-    vector<int> assignment(n, -1);
-    for (int j = 1; j <= n; ++j) {
-        assignment[p[j] - 1] = j - 1;
-    }
-    return {-v[0], assignment};
-}
+};
 
 int main() {
-    vector<vector<long long>> cost = {
-        {4, 1, 3},
-        {2, 0, 5},
-        {3, 2, 2},
-    };
-    auto [best, assignment] = hungarian(cost);
-    cout << best << '\n';
-    for (int j : assignment) {
-        cout << j << ' ';
-    }
-    cout << '\n';
+    int n, m;
+    if (!(cin >> n >> m)) return 0;
+    Hungarian h(n, m);
+    for (int i = 1; i <= n; ++i)
+        for (int j = 1; j <= m; ++j) cin >> h.a[i][j];
+    cout << h.solve() << '\n';
+    vector<int> ans = h.assignment();
+    for (int i = 1; i <= n; ++i) cout << i << ' ' << ans[i] << '\n';
     return 0;
 }

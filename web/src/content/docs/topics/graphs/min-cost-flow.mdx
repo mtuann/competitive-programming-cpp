@@ -1,537 +1,647 @@
 ---
 title: "Min-Cost Flow"
-description: "Min-cost flow: send a required amount of flow at minimum total cost by augmenting along cheapest residual paths with potentials."
+description: "Min-cost flow: send k units (or as many as possible) through a network where every unit pays the cost of the edges it uses. Reverse arcs with cost −c, successive shortest paths, Dijkstra with potentials and reduced costs, the negative-cycle optimality proof, reconstruction of the plan on the input edges, and the standard models: assignment, disjoint paths of minimum length, convex costs, profits."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 115
 prerequisites:
   - topics/graphs/flow
   - topics/graphs/shortest-paths
+related:
+  - topics/graphs/hungarian-assignment
+  - topics/graphs/matching
+  - topics/graphs/min-cut-modeling
+  - topics/graphs/flow-lower-bounds
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/graphs/min-cost-flow.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique, Level 3 wave 3a). Motivating problem: VNOJ MINCOST (statement, limits and sample checked against the official VNOJ statement on 2026-12-02, see its note); the sample is traced by hand on the page (paths of cost 3, 7, 15; the third one cancels flow on 2-3). Correctness: the old page justified 'unreached vertices keep their potential' by 'already-safe reduced costs stay safe', which does not cover an arc from an unreached vertex into a reached one (its reduced cost can become negative); the right argument is that a vertex Dijkstra cannot reach stays unreachable for the rest of the run, so such arcs are never scanned (Why It Works, Claim 3). Template: header states the convention (MinCostFlow mcf(n + 1), vertices 1..n as read), the topic link was fixed, add_edge now returns the index of the forward arc (needed to read the flow back), the demo main is the worked example (prints 2 8), and the arc size (24 bytes) is stated. New templates/graphs/min-cost-flow.test.cpp: the worked example (the edge 2->3 ends with flow 0) and 3000 random networks against a brute force over every integral flow, for a fixed need and for need = 10^9. MINCOST solution rewritten on the template struct (saved arc indices, the flow read from the reverse arc); teacher decisions kept: parallel roads are separate edges (one pair of arcs and one output line per input line), totals in long long. Kit (existing: brute over every signed flow, checker accepting any optimal plan, 7 edge cases, 3 max shapes) passes sanitizers, every edge case, 100 small seeds and --max 3 (max tests at most 0.2 s, at most 48 augmentations). Injected bugs: reverse arc cost +c -> edge case 1, the sample (47 instead of 43); int total cost -> max seed 1 (printed cost overflows); pushing the bottleneck without the need - flow cap -> edge case 6 (cost 32, optimum 22). Not caught, and explained on the page: dropping the potential update (the lazy-deletion Dijkstra of the template re-relaxes vertices and still returns exact distances with negative arcs, only the running-time bound is lost); dropping the cancel of opposite flows (the reverse arc of cost -c is cheaper than the opposite edge whenever c > 0, so the template leaves no flow both ways except possibly on zero-cost roads; the cancel is kept). Figure plan: overview yes (residual graph after the first path, reverse arcs of cost -1 dashed, the next path through 3->2), step figures 6 (start, Dijkstra 1, push 1, Dijkstra 2 on reduced costs, push through the reverse arc, done), counterexample figure yes (reverse arcs built with +c: same flow, reported cost 10 instead of 8), visualizer yes: new engine folder viz/min-cost-flow (MinCostFlowViz on graph-algo: the template's Dijkstra with potentials, capacity 1 per edge and the typed number as its cost; panels d, π and the paths). viz/min-cost-flow/mcf.test.ts asserts every printed number (d and π of both rounds, paths $3 and $5, final flows, cost 8, the wrong-reverse cost 10, the residual arcs) and 300 random networks against a brute force over every 0/1 flow. Nothing removed (old -> new): intro and the invariant framing -> intro + Why It Works; triggers / anti-cues / success list -> At A Glance; Quick Route -> At A Glance + Variant Chooser; problem model, fixed value vs min-cost max-flow -> Notation + Variants; reverse arcs -c -> The Idea; Invariant 1 (negative cycles) -> Claim 1; Invariant 2 Facts A/B/C -> Claim 2; Invariant 3 (potential update, path arcs get 0) -> Claim 3; complexity/tradeoffs table -> How Far It Scales + Variant Chooser; variant chooser rows -> Variant Chooser; worked examples 1 (shortest path is right) -> Claim 4 + exercise, 2 (reduced costs make Dijkstra honest) -> Claim 2, 3 (MINCOST reconstruction) -> Full Solution, 4 (assignment modeling trace) -> Variants (Assignment), 5 (potentials as a dual certificate) -> Connections; pseudocode -> Implementation; implementation notes 1-6 -> Common Mistakes 1-5, Variants (negative costs, stop conditions) and the Full Solution (reconstruction on original arcs); practice archetypes -> ladder; every reference and repo anchor kept (+ VNOI Wiki, original papers). VNOJ: HIWAY and KWAY (from the VNOI Wiki article Luồng với chi phí cực tiểu), verified: false. Open questions: (1) MINCOST's checker (mincost.check.cpp) rejects a pair printed twice because the generator never repeats a pair; this agrees with the statement's guarantee but not with the teacher's 'parallel roads are separate edges' reading, so if hidden tests ever repeat a road the checker must be extended; (2) the MINCOST statement gives no explicit bound on k, so the round count is only bounded by k on paper; (3) CSES tiers are by feel (no rating)."
 ---
 
-Min-cost flow is what you use when sending flow is not enough:
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import MinCostFlowViz from '~/components/viz/min-cost-flow/MinCostFlowViz.svelte';
+import { mcfDef, mcfFrames, residualFigureDef, wrongReverseDef, wrongFrames } from '~/components/viz/min-cost-flow/mcf';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- you must also optimize the total transportation cost
-- or prove that among all flows of a required value, your chosen one is the cheapest
+export const F = mcfFrames();
+export const W = wrongFrames();
 
-This page is still contest-facing, but it sits one layer above plain max flow. The core engine is no longer just “augment until no more flow fits.” The real invariant is:
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (115 min):* the whole page.
 
-- augment along a cheapest residual route
-- and preserve a residual graph where that claim remains meaningful
+[Maximum flow](../flow/) answers "how much can get through". Often every unit also pays: a road charges per
+truck, a worker charges per job. Then the question becomes "send $k$ units (or as many as possible) as cheaply as
+possible". The method keeps the residual graph of max flow, gives every reverse arc the cost $-c$ (sending a unit
+back refunds what it paid), and always pushes along the **cheapest** path in the residual graph. Dijkstra finds that
+path once every arc gets a nonnegative **reduced cost** from vertex **potentials**. This page proves why the cheapest
+path each time gives the cheapest total, and how to read the plan back on the input edges.
 
 ## At A Glance
 
-- Use this page when:
-  - you must send exactly `k` units, or maximize flow and minimize cost among those maximum flows
-  - each unit of flow pays a transportation, assignment, or routing cost
-  - the statement sounds like `cheapest way to transport / assign / route under capacities`
-  - plain max flow gets the amount right but loses the objective
-- Prerequisites:
-  - [Maximum Flow](../flow/)
-  - [Shortest Paths](../shortest-paths/)
-  - [Optimization And Duality](../../advanced/optimization-and-duality/)
-  - [Hungarian / Assignment Problem](../hungarian-assignment/) as the compare route when the model is only dense square assignment
-  - [Edmonds Blossom / General Matching](../general-matching/) as the compare route when the graph is undirected and not guaranteed bipartite
-- Strongest cues:
-  - the problem literally asks for `minimum total cost` under a flow or matching-style model
-  - augmenting one more unit has a meaningful path cost
-  - the editorial language says `potentials`, `reduced cost`, or `successive shortest augmenting path`
-  - assignment / transportation / shipment modeling appears, but capacities still matter
-- Strongest anti-cues:
-  - only the amount of flow matters; then [Maximum Flow](../flow/) is enough
-  - the graph is tiny and brute-force DP over states is cleaner than building a residual network
-  - the objective is really one shortest path, not repeated routing under capacities
-  - you have negative costs but no clean plan for initial potentials or Bellman-Ford-style seeding
-  - the model is just a dense square assignment matrix with no extra capacities -> [Hungarian / Assignment Problem](../hungarian-assignment/)
-  - the graph is undirected, unweighted, and the objective is only matching size -> [Edmonds Blossom / General Matching](../general-matching/)
-- Success after studying this page:
-  - you can explain why reverse residual edges carry negative cost
-  - you can explain what reduced costs are preserving
-  - you know when the repo starter template is safe and when it is underpowered
-  - you can distinguish `min-cost flow of value k` from `min-cost max-flow`
-- **Practice ladder:** [Min-Cost Flow Ladder](../../../practice/ladders/graphs/min-cost-flow/)
+- **Use when:** the statement says "send / transport / assign exactly $k$ units at minimum total cost" or "as many as possible, and among those the cheapest"; every edge has a capacity and a cost **per unit**; pairs (worker, job) with prices and limits per worker; "$k$ disjoint routes of minimum total length"; $V$ up to a few hundred, $E$ up to about $10^4$, and the amount of flow (or the number of cheapest-path rounds) is moderate.
+- **Do not use when:**
+  - only the amount matters, no costs: [Maximum Flow](../flow/);
+  - one unit, one route: [Shortest Paths](../shortest-paths/);
+  - a square cost matrix, each worker exactly one job, nothing else: [Hungarian](../hungarian-assignment/) is $O(n^3)$ and shorter to run (min-cost flow also works);
+  - the cost is paid per **edge used**, not per unit (a fixed charge to open a road): that is not a flow cost and is usually NP-hard (Steiner-type);
+  - costs are negative and form a negative cycle: the template is not enough as is ([Negative Costs](#negative-costs-and-profits)).
+- **Key idea:** in the residual graph a forward arc keeps the cost $c$, the reverse arc gets $-c$. Repeat: find the cheapest $s \to t$ path with capacity left (successive shortest paths), push its bottleneck. After every push the flow is the cheapest one of its value, because the residual graph has no negative cycle. With potentials $\pi$, every residual arc has a reduced cost $c + \pi(u) - \pi(v) \ge 0$, so Dijkstra is valid.
+- **Complexity:** $O(F \cdot E \log V)$ for $F$ augmentations (one Dijkstra each with a binary heap); $F \le$ the flow sent, usually far fewer because each push saturates an arc. Memory $O(V + E)$: two arcs of 24 bytes per edge, 475 KB for MINCOST at its largest ([numbers](#how-far-it-scales)).
+- **Template:** [min-cost-flow.cpp](#the-template): `MinCostFlow mcf(n + 1)`, `add_edge(u, v, cap, cost)` returns the index of the forward arc, `min_cost_flow(s, t, need)` returns `{flow, cost}`. **Convention:** vertices $1..n$ as read (vertex 0 unused, or free for a super source); directed edges; capacities and costs $\ge 0$; `long long` everywhere.
+- **Main trap:** a reverse arc with cost $+c$ or $0$ ([Common Mistakes](#common-mistakes) 1), `int` for the total cost (mistake 2), pushing more than `need` (mistake 3), reading the plan from the wrong arc (mistake 4), and negative costs with $\pi = 0$ ([Negative Costs](#negative-costs-and-profits)).
+- **After this page you can:**
+  1. model a "cheapest way to send $k$ units" statement as a network with capacities and costs;
+  2. run successive shortest paths by hand, with reduced costs and potential updates;
+  3. prove that the result is optimal (no negative residual cycle) and that Dijkstra stays valid;
+  4. print the plan on the input edges, and recognise when no plan exists ($-1$);
+  5. model assignment, minimum-length disjoint paths, convex costs and profits (Going Deeper).
 
-## Quick Route
+## Before You Start
+
+- **Maximum flow** ([Maximum Flow](../flow/)): residual graph, reverse arcs, augmenting paths; the flow on an edge is the capacity of its reverse arc.
+- **Dijkstra** ([Shortest Paths](../shortest-paths/)): a priority queue of (distance, vertex); correct only when every edge weight is $\ge 0$.
+- **Telescoping sums**: $(a - b) + (b - c) + (c - d) = a - d$; this is the whole trick behind potentials.
+- **Overflow**: $30\,000$ units at cost $10^9$ each is $3 \cdot 10^{13}$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Edges $1 \to 2$ (2), $1 \to 3$ (5), $3 \to 2$ ($-4$). A Dijkstra that finalises a vertex the first time it is popped: what distance does it give vertex 2, and what is the real one?
+2. In the Dinic template, after `max_flow`, how do you read the flow on an input edge $u \to v$?
+3. What is $(\pi_1 - \pi_2) + (\pi_2 - \pi_3) + (\pi_3 - \pi_4)$?
+
+<Hint title="Answers">
+1. It pops 2 at distance 2 and finalises it; the real distance is $5 - 4 = 1$ through 3. Negative edges break Dijkstra ([Shortest Paths](../shortest-paths/)).
+2. It is the capacity now on the reverse arc: `g[v][g[u][idx].rev].cap`, where `idx` is the forward arc's position in `g[u]` ([Maximum Flow](../flow/#disjoint-paths-and-path-decomposition)).
+3. $\pi_1 - \pi_4$: the middle terms cancel.
+</Hint>
+
+**Key terms**
+
+- **cost** $w(e)$: the price of sending one unit along edge $e$; a flow $f$ costs $\sum_e w(e) f(e)$.
+- **min-cost flow of value $k$**: among all flows of value exactly $k$, one of minimum cost (or "impossible" if the maximum flow is below $k$).
+- **min-cost max-flow**: among all maximum flows, one of minimum cost.
+- **residual cost**: a forward arc $u \to v$ keeps $w$; its reverse arc $v \to u$ has cost $-w$.
+- **potential** $\pi(v)$: a number per vertex; the **reduced cost** of an arc is $w_\pi(u, v) = w(u, v) + \pi(u) - \pi(v)$.
+- **successive shortest paths**: repeatedly push flow along a cheapest $s \to t$ path of the residual graph.
+- **negative cycle**: a directed cycle of the residual graph whose costs sum to less than 0.
+
+## Motivating Problem: MINCOST
+
+> A network has $n$ cities and $m$ two-way roads. Road $u$-$v$ has a cost $c$ per unit and a capacity $d$ (the
+> same in both directions). Ship exactly $k$ units of goods from city $s$ to city $f$ at minimum total cost, and
+> print how many units go along each road in which direction.
+> Limits: $n \le 100$, $d \le 30\,000$, $c \le 10^9$; each road appears at most once. Time limit 2.1 s, memory 512 MB.
+
+This is VNOJ [MINCOST - Luồng với chi phí nhỏ nhất](https://oj.vnoi.info/problem/mincost) ([note](../../../practice/ladders/graphs/min-cost-flow/mincost/)).
+
+**Input:** `n m k s f`, then $m$ lines `u v c d`. **Output:** `-1` if $k$ units cannot be shipped; otherwise the minimum cost, then lines `u v i` ($i$ units on road $u$-$v$ from $u$ to $v$), ending with `0 0 0`. Any optimal plan is accepted.
+
+**Sample input:**
 
 ```text
-1. Do capacities matter?
-   if no -> shortest paths / assignment / greedy may be enough
-
-2. Does each routed unit pay a cost?
-   if no -> plain max flow
-
-3. Is the target "send exactly k" or "among max flows, choose cheapest"?
-   if yes -> min-cost flow is a serious candidate
-
-4. Are initial residual costs nonnegative?
-   if yes on every initially usable residual edge -> Dijkstra + potentials starter is plausible
-   if no -> seed initial potentials first, or use a more general shortest-path phase
+6 8 5 1 6
+1 2 1 2
+1 4 3 4
+2 3 1 4
+2 5 5 2
+3 4 2 4
+3 6 1 2
+4 6 4 1
+5 6 6 2
 ```
 
-## Problem Model And Notation
-
-Take a directed network with:
-
-- capacity `u(e) >= 0`
-- per-unit cost `c(e)`
-- source `s`
-- sink `t`
-
-For a flow `f`, the total cost is:
-
-$$
-\mathrm{cost}(f) = \sum_{e} c(e)\, f(e).
-$$
-
-Two common optimization targets appear in contests.
-
-### Fixed-Value Min-Cost Flow
-
-Find the cheapest flow of some required value `K`.
-
-Contest phrasing:
-
-- send exactly `K` units at minimum cost
-- transport `K` items as cheaply as possible
-
-### Min-Cost Max-Flow
-
-First maximize the flow value, then among all maximum flows choose one of minimum total cost.
-
-Contest phrasing:
-
-- send as much as possible, but do it as cheaply as possible
-
-These are related, but they are not the same question. Many contest tasks are fixed-value first, not full min-cost max-flow.
-
-## From Plain Max Flow To The Right Residual View
-
-Plain max flow says:
-
-- augment any residual `s-t` path that still has capacity
-
-That works because the only objective is value.
-
-Once cost matters, not all residual augmentations are equal. A bad path can lock you into a more expensive flow even if the total amount sent is still feasible.
-
-So the right question becomes:
-
-- among all residual augmentations that increase the required flow, which one is cheapest right now?
-
-This leads to the canonical contest algorithm:
-
-- **successive shortest augmenting paths**
-
-The residual graph must now track two things at once:
-
-- remaining capacity
-- how the objective changes if we push one more unit through an arc
-
-That is why reverse arcs matter so much.
-
-### Why Reverse Residual Arcs Need Negative Cost
-
-If you send one unit through an edge of cost `c`, then undoing that unit should decrease the total cost by exactly `c`.
-
-So the reverse residual edge must carry cost:
-
-$$
--c.
-$$
-
-This is not an implementation trick. It is what makes the residual graph reflect the real “marginal change in objective” correctly.
-
-## Core Invariant And Why It Works
-
-There are three central invariants.
-
-### Invariant 1: Optimality Is About Negative Residual Cycles
-
-For fixed flow value, a feasible flow is optimal iff its residual graph has no negative-cost cycle.
-
-Contest interpretation:
-
-- if a negative residual cycle exists, you can circulate flow around it and strictly reduce total cost without changing the `s-t` flow value
-- if no such cycle exists, there is no local residual improvement of that kind left
-
-This is the right conceptual analogue of “no augmenting path” in plain max flow.
-
-### Invariant 2: Reduced Costs Preserve Which Paths Are Cheapest
-
-Given vertex potentials `\pi(v)`, define the reduced cost:
-
-$$
-c_{\pi}(u, v) = c(u, v) + \pi(u) - \pi(v).
-$$
-
-Three facts matter.
-
-#### Fact A: Cycle Costs Do Not Change
-
-On any directed cycle, the potential terms telescope:
-
-$$
-\sum ( \pi(u) - \pi(v) ) = 0.
-$$
-
-So the reduced cost of a cycle equals its original cost.
-
-That means negative cycles stay negative and nonnegative cycles stay nonnegative.
-
-#### Fact B: Path Costs Shift By An Endpoint Constant
-
-For an `s-t` path `P`,
-
-$$
-c_{\pi}(P) = c(P) + \pi(s) - \pi(t).
-$$
-
-So among all `s-t` paths, the cheapest path in original costs is also the cheapest path in reduced costs.
-
-This is why reweighting is safe.
-
-#### Fact C: If Reduced Costs Are Nonnegative, Dijkstra Becomes Valid
-
-If every residual edge satisfies:
-
-$$
-c_{\pi}(u, v) \ge 0,
-$$
-
-then shortest augmenting paths can be found with Dijkstra on the reweighted residual graph.
-
-This is the whole point of potentials in contest implementations.
-
-### Invariant 3: Potential Updates Keep Reduced Costs Nonnegative
-
-After one shortest-path run in reduced costs, update:
-
-$$
-\pi'(v) = \pi(v) + d(v),
-$$
-
-for every vertex reached by that run, where `d(v)` is the reduced-cost distance from `s`.
-
-Then for every residual edge `(u, v)` whose endpoints were both reached:
-
-$$
-c_{\pi'}(u, v) = c_{\pi}(u, v) + d(u) - d(v) \ge 0.
-$$
-
-Why?
-
-- shortest-path distances satisfy `d(v) <= d(u) + c_{\pi}(u, v)`
-- rearranging gives `c_{\pi}(u, v) + d(u) - d(v) >= 0`
-
-For vertices not reached in the Dijkstra phase, the potential is left unchanged, so already-safe reduced costs stay safe there.
-
-One more post-augmentation fact matters:
-
-- if `(u, v)` lies on the chosen shortest path, then `d(v) = d(u) + c_{\pi}(u, v)`
-- so that edge gets new reduced cost exactly `0`
-- therefore the newly activated reverse edge also gets reduced cost exactly `0`
-
-That is why augmentation does not suddenly create a negative reduced-cost reverse edge on the chosen path.
-
-That is the invariant the code is really maintaining.
-
-## Complexity And Tradeoffs
-
-The standard contest engine is:
-
-- successive shortest augmenting paths
-- Dijkstra on reduced costs
-- one augmentation per shortest residual route
-
-Tradeoffs:
-
-| Pattern | What you gain | Main risk |
-| --- | --- | --- |
-| Dijkstra + potentials | a clean and practical default for many contest instances | assuming it works before you have nonnegative reduced costs |
-| fixed-value min-cost flow | exact control over shipped amount | forgetting that infeasibility must return `flow < need` cleanly |
-| min-cost max-flow | strongest modeling power | heavier than most core flow tasks and easy to overuse |
-| residual reconstruction on original edges | judge-ready transportation plan | reading the answer off residual edges instead of original arcs |
-
-In this repo, the starter template is intentionally the practical contest version:
-
-- Dijkstra + potentials
-- no Bellman-Ford seeding built in
-- therefore it assumes every initially usable residual edge already has nonnegative cost
-
-Operational reading:
-
-- the negative reverse edges do **not** break this at the start, because they begin with zero residual capacity
-- what actually matters is that every forward edge with positive initial residual capacity has nonnegative cost
-
-That is an important boundary, not a footnote.
-
-## Variant Chooser
-
-| Situation | Best first lens | Why it fits | Where it fails |
-| --- | --- | --- | --- |
-| only throughput matters | plain max flow | cost is irrelevant | weak if every unit has a meaningful objective cost |
-| one unit or one path is all you need | shortest path | no repeated capacity-limited routing is needed | weak if multiple units interact through capacities |
-| send exactly `K` units as cheaply as possible | fixed-value min-cost flow | the required value is explicit | weak if the graph cannot support all `K` units |
-| send as much as possible, but cheapest among all max flows | min-cost max-flow | value and cost both matter at optimum | weak if the statement really fixed the amount already |
-| costs may be negative initially | Bellman-Ford/SPFA seeding + potentials, or another more general MCF engine | you need valid initial reduced costs | weak if you assume the repo starter handles this automatically |
-
-## Worked Examples
-
-### Example 1: Why The Shortest Residual Path Is The Right Augmentation
-
-Suppose you must send exactly `2` units from `s` to `t`.
-
-Two residual `s-t` paths are currently available:
-
-- one has path cost `3`
-- one has path cost `9`
-
-If you send one unit on the expensive path first when the cheap path was available, you already overpay by `6` unless the residual structure later compensates through reverse adjustments.
-
-The residual graph does support correction through reverse negative-cost edges, but the whole successive-shortest-path idea is:
-
-- choose the cheapest residual augmentation at each stage
-- so you never create avoidable cost debt in the first place
-
-This is the direct contest intuition for the algorithm.
-
-### Example 2: Reduced Costs Make Dijkstra Honest Again
-
-Suppose all residual reduced costs are nonnegative under current potentials.
-
-If Dijkstra finds a shortest reduced-cost path `P`, then for any other `s-t` path `Q`:
-
-$$
-c_{\pi}(P) \le c_{\pi}(Q).
-$$
-
-But:
-
-$$
-c_{\pi}(P) = c(P) + \pi(s) - \pi(t),
-\qquad
-c_{\pi}(Q) = c(Q) + \pi(s) - \pi(t).
-$$
-
-So:
-
-$$
-c(P) \le c(Q).
-$$
-
-This is the whole safety proof in one line:
-
-- reduced costs make Dijkstra legal
-- the endpoint shift preserves which `s-t` path is actually cheapest
-
-### Example 3: `MINCOST` Is Fixed-Value Min-Cost Flow Plus Reconstruction
-
-Use [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/).
-
-The internal core is standard:
-
-- build the residual network
-- run successive shortest augmenting paths until `K` units are sent or impossible
-
-The extra work is judge-facing:
-
-- roads are given as undirected transport channels
-- after the optimal flow is found, recover the net direction on each original road
-
-This is a good contest reminder:
-
-- the hard part is often not only the engine
-- it is the layer that maps the engine’s residual data back to the statement’s original objects
-
-### Example 4: Tiny Statement-To-Network Modeling Trace
-
-Suppose:
-
-- worker `i` can do at most one job
-- job `j` needs exactly one worker
-- assigning worker `i` to job `j` costs `a_{ij}`
-
-Build:
-
-- `s -> worker_i` with capacity `1`, cost `0`
-- `worker_i -> job_j` with capacity `1`, cost `a_{ij}` when that assignment is allowed
-- `job_j -> t` with capacity `1`, cost `0`
-
-Now:
-
-- one unit of flow means one assignment
-- sending `m` units means completing `m` jobs
-- minimizing total flow cost means minimizing total assignment cost
-
-This is the cleanest contest modeling smell:
-
-- bipartite assignment under capacities, with explicit per-match cost
-
-### Example 5: Potentials Are A Dual-Flavored Certificate, Not Just A Hack
-
-As noted in [Optimization And Duality](../../advanced/optimization-and-duality/), feasible potentials behave like a local certificate:
-
-- they keep every residual reduced cost nonnegative
-- that locally certifies that Dijkstra is valid on the current reweighted graph
-
-This does **not** mean you need to derive the full LP dual every contest time.
-
-It does mean:
-
-- if you treat potentials as “magic numbers that somehow fix Dijkstra,” the page is not finished yet
-
-The right contest understanding is:
-
-- potentials are carrying the certificate that reweighting is safe
-
-## Algorithm And Pseudocode
-
-This is the standard fixed-value pattern.
+**Sample output:**
 
 ```text
-MIN_COST_FLOW(s, t, need):
-    flow = 0
-    cost = 0
-    initialize residual graph with reverse edges of cost -c
-    initialize potentials pi so reduced costs are nonnegative
+43
+1 2 2
+1 4 3
+2 5 2
+4 3 2
+3 6 2
+4 6 1
+5 6 2
+0 0 0
+```
 
+By hand, cheapest path first: $1 \to 2 \to 3 \to 6$ costs $1 + 1 + 1 = 3$ and carries 2 (the roads $1$-$2$ and $3$-$6$ allow 2): cost 6. Next, $1 \to 4 \to 6$ costs 7 and carries 1 ($4$-$6$ allows 1): cost 13. Now $3$-$6$ and $4$-$6$ are full, so the last 2 units must enter 6 from 5. The cheapest way is $1 \to 4 \to 3 \to 2 \to 5 \to 6$: $3 + 2 - 1 + 5 + 6 = 15$ per unit, where $3 \to 2$ **sends back** the 2 units that went $2 \to 3$ and refunds their cost 1. Total $13 + 2 \cdot 15 = 43$. In the final plan nothing moves on $2$-$3$: the units from 2 go to 5, and the units that reach 3 come from 4.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$V$ vertices $1..n$, $E$ directed edges $u \to v$ with capacity $c(u, v) \ge 0$ and cost $w(u, v)$, source $s$, sink $t$. A flow $f$ obeys the [capacity and conservation rules](../flow/#notation); its value is $|f|$ and its cost is
+
+$$\text{cost}(f) = \sum_{u \to v} w(u, v)\, f(u, v).$$
+
+A two-way road becomes two directed edges, each with the road's capacity and cost.
+
+### Brute Force: Every Flow, Or Greedy Paths
+
+**Every flow.** With small integer capacities, try every amount on every edge, keep the balanced ones of value $k$, take the cheapest. This is the brute force of the [test kit](#generate-tests-and-compare); it is exponential in $E$.
+
+**Greedy without undo.** Push along the cheapest path, delete what is used, repeat. On the [worked example](#worked-example-step-by-step) the cheapest path $1 \to 2 \to 3 \to 4$ (cost 3) uses up $1 \to 2$ and $3 \to 4$, and then no second path exists, although 2 units fit. Even when a second path exists, it may cost more than the best plan, because the first choice cannot be changed.
+
+### The Idea: Undo Must Refund
+
+Take the residual graph of max flow and give every arc a cost: the forward arc $u \to v$ costs $w$, the reverse arc $v \to u$ costs $-w$. Sending one unit back along $v \to u$ cancels one unit on $u \to v$, and that unit no longer pays $w$: the total drops by $w$. Now repeat:
+
+1. find a **cheapest** $s \to t$ path among arcs with capacity left;
+2. push its bottleneck (but not more than is still needed);
+3. stop when $k$ units are sent or $t$ is unreachable.
+
+<GraphAlgoFrame def={residualFigureDef} lang="en" />
+
+**What to notice:** this is the worked example after its first unit went along $1 \to 2 \to 3 \to 4$. Solid arcs still have capacity; dashed arcs are reverse arcs of cost $-1$. The next cheapest path $1 \to 3 \to 2 \to 4$ costs $3 - 1 + 3 = 5$: in the real network the unit that went $2 \to 3 \to 4$ now goes $2 \to 4$, and the new unit goes $1 \to 3 \to 4$. Total $3 + 5 = 8$, the optimum.
+
+Residual graphs contain negative arcs, so plain Dijkstra is not allowed. The fix is the **potential** $\pi(v)$: after each round, add the round's distance $d(v)$ to $\pi(v)$. With reduced costs $w + \pi(u) - \pi(v)$, every arc with capacity left is $\ge 0$ ([Claim 3](#claim-3-potential-updates-keep-every-reduced-cost-nonnegative)), and every $s \to t$ path is shifted by the same constant $\pi(s) - \pi(t)$, so the cheapest path does not change ([Claim 2](#claim-2-reduced-costs-keep-the-cheapest-path)). Initially every cost is $\ge 0$ and every reverse arc is empty, so $\pi = 0$ works.
+
+### How Far It Scales
+
+**Size.** Each arc is `int to, rev; long long cap, cost` = 24 bytes; `add_edge` stores two.
+
+| problem | $V$ | arcs stored | memory for arcs |
+| --- | --- | --- | --- |
+| worked example | 4 | 10 | 240 B |
+| MINCOST, complete graph ($m = 4950$ roads) | 100 | 19 800 | 475 KB |
+| $E = 10^5$ directed edges | — | $2 \cdot 10^5$ | 4.8 MB |
+
+**Time.** One round is one Dijkstra, $O(E \log V)$, plus a walk along the path. The number of rounds $F$ is at most the flow sent (each round pushes at least 1). For MINCOST: $E \le 19\,800$ arcs, one round about $2 \cdot 10^5$ heap steps.
+
+| method | worst case | MINCOST at the limits | in 2.1 s? |
+| --- | --- | --- | --- |
+| every flow | exponential in $E$ | hopeless | tiny inputs only |
+| Bellman–Ford per round, no potentials | $O(F \cdot VE)$ | $F \cdot 2 \cdot 10^6$ | if $F \lesssim 10^3$ |
+| Dijkstra with potentials (template) | $O(F \cdot E \log V)$ | $F \cdot 2 \cdot 10^5$ | if $F \lesssim 10^4$ |
+
+The bound in $F$ is the weak point: a network built so that every round pushes 1 unit makes $F = k$. On real tests rounds are few, because each push fills an arc. Measured on the kit's max tests (Apple M4, Apple clang 21, `-O2`): at most 48 rounds and 0.2 s. When $F$ could really be huge, see [Capacity And Cost Scaling](#capacity-and-cost-scaling).
+
+## Worked Example, Step By Step
+
+Four vertices, $s = 1$, $t = 4$, every capacity 1, edges (in this order) $1 \to 2$ (cost 1), $1 \to 3$ (cost 3), $2 \to 3$ (cost 1), $2 \to 4$ (cost 3), $3 \to 4$ (cost 1). Send as much as possible. It is the template's demo `main`. Labels show flow/capacity and then the cost, written after a dollar sign; under each vertex the potential $\pi$ or the round's reduced distance $d$.
+
+<GraphAlgoFrame def={mcfDef} step={F.start} lang="en" />
+
+**What to notice:** every cost is $\ge 0$ and every reverse arc is empty, so $\pi = 0$ already gives nonnegative reduced costs.
+
+<GraphAlgoFrame def={mcfDef} step={F.dij1} lang="en" />
+
+**What to notice:** with $\pi = 0$ the reduced costs are the costs. Dijkstra gives $d = 0, 1, 2, 3$: vertex 3 is cheaper through 2 ($1 + 1$) than directly (3), and 4 through 3 ($2 + 1$) than through 2 ($1 + 3$).
+
+<GraphAlgoFrame def={mcfDef} step={F.push1} lang="en" />
+
+**What to notice:** one unit along $1 \to 2 \to 3 \to 4$, cost 3. The potentials become $\pi = d = 0, 1, 2, 3$; $\pi(4) = 3$ is exactly the cost of this path. The three used edges are full, and their reverse arcs $2 \to 1$, $3 \to 2$, $4 \to 3$ now have capacity 1 and cost $-1$.
+
+<GraphAlgoFrame def={mcfDef} step={F.dij2} lang="en" />
+
+**What to notice:** reduced costs with $\pi = 0, 1, 2, 3$: $1 \to 3$: $3 + 0 - 2 = 1$; reverse $3 \to 2$: $-1 + 2 - 1 = 0$; $2 \to 4$: $3 + 1 - 3 = 1$; reverse $4 \to 3$: $-1 + 3 - 2 = 0$. All $\ge 0$, although $3 \to 2$ really costs $-1$. Dijkstra gives $d = 0, 1, 1, 2$; the real cost of the path is $d(4) - \pi(1) + \pi(4) = 2 - 0 + 3 = 5$.
+
+<GraphAlgoFrame def={mcfDef} step={F.push2} lang="en" />
+
+**What to notice:** one unit along $1 \to 3 \to 2 \to 4$, real cost $3 - 1 + 3 = 5$. The step $3 \to 2$ cancels the unit on $2 \to 3$ (now 0/1). Potentials $\pi = 0, 2, 3, 5$; again $\pi(4) = 5$ is the cost of the path. Total cost $3 + 5 = 8$.
+
+<GraphAlgoFrame def={mcfDef} step={F.done} lang="en" />
+
+**What to notice:** both edges out of 1 are full, so a third Dijkstra cannot leave 1: flow 2, cost 8. The final flow is $1 \to 2 \to 4$ (4) and $1 \to 3 \to 4$ (4). Neither round chose that plan directly; the reverse arc found it.
+
+## Guided Exercise
+
+The player runs the template's `min_cost_flow` with `need` = as much as possible on any network you type (vertices $1..n$, $s = 1$, $t = n$, every capacity 1; edges `u-v:cost`, directed). Predict, then check.
+
+1. Before the second Dijkstra, predict $d$ for every vertex and the real cost of the second path.
+2. Change $2 \to 3$ to cost 5 (`2-3:5`). Predict the two paths, the total, and the reduced distances of round 2.
+3. Add the edge `1-4:10`. Predict the maximum flow, its cost, and the order of the path costs.
+4. Change $3 \to 4$ to cost 0 (`3-4:0`). Predict the two path costs and the total.
+
+<MinCostFlowViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$d = 0, 1, 1, 2$ (see the fourth figure): $d(3) = 1$ by $1 \to 3$, $d(2) = 1 + 0$ by the reverse arc $3 \to 2$, $d(4) = 1 + 1$ by $2 \to 4$. Real cost $d(4) - \pi(1) + \pi(4) = 2 - 0 + 3 = 5$.
+</Hint>
+
+<Hint title="Check 2">
+Round 1: $1 \to 2 \to 4$ (4), round 2: $1 \to 3 \to 4$ (4), total 8, no reverse arc. In round 2 all reduced distances are 0: $\pi$ after round 1 is $0, 1, 3, 4$, and every arc of $1 \to 3 \to 4$ has reduced cost 0 ($3 + 0 - 3$ and $1 + 3 - 4$). A reduced distance of 0 at $t$ means: the next path costs exactly $\pi(t)$, the same as the last one.
+</Hint>
+
+<Hint title="Check 3">
+Flow 3, cost $3 + 5 + 10 = 18$. The path costs come in the order 3, 5, 10: they never decrease ([Claim 4](#claim-4-path-costs-never-decrease)).
+</Hint>
+
+<Hint title="Check 4">
+Paths $1 \to 2 \to 3 \to 4$ (cost 2) and $1 \to 3 \to 2 \to 4$ ($3 - 1 + 3 = 5$), total 7: the plan $1 \to 2 \to 4$ (4) and $1 \to 3 \to 4$ (3).
+</Hint>
+
+## Why It Works
+
+Fix the value: compare flows that send the same amount. Write $G_f$ for the residual graph of $f$ with the residual costs ($w$ forward, $-w$ backward).
+
+### Claim 1: A Flow Is Cheapest For Its Value Iff Its Residual Graph Has No Negative Cycle
+
+*If $G_f$ has a negative cycle:* push 1 unit (or the cycle's bottleneck) around it. Every vertex gets as much as it gives, so the value stays the same, and the cost changes by the cycle's cost $\lt 0$. So $f$ was not cheapest.
+
+*If $G_f$ has no negative cycle:* let $f^*$ be any flow of the same value. On every edge, the difference $f^* - f$ is something $G_f$ can carry: an increase uses the forward arc (room $c - f$), a decrease uses the reverse arc (room $f$). The difference is balanced at **every** vertex, $s$ and $t$ included (same value), so it splits into cycles of $G_f$ (follow a used arc out of any vertex; balance guarantees you can always leave, and you must eventually close a cycle; remove it and repeat). Its cost is $\text{cost}(f^*) - \text{cost}(f)$, a sum of cycle costs, each $\ge 0$. So $\text{cost}(f^*) \ge \text{cost}(f)$.
+
+### Claim 2: Reduced Costs Keep The Cheapest Path
+
+For any potentials $\pi$:
+
+- a cycle's reduced cost equals its real cost: the terms $\pi(u) - \pi(v)$ telescope to 0 around a cycle;
+- an $s \to t$ path's reduced cost is its real cost $+\, \pi(s) - \pi(t)$, the same shift for every path.
+
+So the cheapest path in reduced costs is the cheapest path in real costs. If every arc with capacity left has reduced cost $\ge 0$, Dijkstra finds it, and **$G_f$ has no negative cycle** (every cycle's real cost = its reduced cost $\ge 0$).
+
+### Claim 3: Potential Updates Keep Every Reduced Cost Nonnegative
+
+Suppose every arc with capacity left has $w_\pi \ge 0$, and Dijkstra returns distances $d$. Set $\pi'(v) = \pi(v) + d(v)$ for every vertex it reached.
+
+- **Arcs between reached vertices:** $d(v) \le d(u) + w_\pi(u, v)$ (a shortest distance cannot be beaten by one more arc), so $w_{\pi'}(u, v) = w_\pi(u, v) + d(u) - d(v) \ge 0$.
+- **Arcs on the chosen path:** $d(v) = d(u) + w_\pi(u, v)$, so $w_{\pi'}(u, v) = 0$, and the reverse arc that the push opens has $w_{\pi'}(v, u) = -w_{\pi'}(u, v) = 0$. The push creates no negative arc.
+- **Unreached vertices:** no arc with capacity left goes from a reached vertex to an unreached one (it would have been followed). The push changes only arcs between reached vertices, so this stays true: an unreached vertex can never be reached again, and arcs out of it are never scanned. Keeping its potential unchanged is safe. (The old argument "already-safe arcs stay safe" was not enough: an arc from an unreached vertex into a reached one can get a negative reduced cost, it just never matters.)
+
+At the start all costs are $\ge 0$ and reverse arcs are empty, so $\pi = 0$ satisfies the condition. By induction, every round's Dijkstra is valid, and by Claim 2 every intermediate flow has no negative cycle: **after every push, the flow is the cheapest one of its value** (Claim 1). The last one sends $k$ units (or the maximum) at minimum cost.
+
+### Claim 4: Path Costs Never Decrease
+
+Dijkstra's distances are $\ge 0$, so potentials never decrease, and $d(s) = 0$ keeps $\pi(s) = 0$. After a round, $\pi'(t) = \pi(t) + d(t)$ = the real cost of the path just used (Claim 2 with $\pi(s) = 0$). Hence the costs of successive paths are $\pi(t)$ after each round, a nondecreasing sequence (3, 5 in the worked example). Consequence: the minimum cost of sending $x$ units is a convex function of $x$, and one run gives the answer for every $k$: add up the path costs until $k$ units are sent. Integral capacities give an integral optimal flow, as in max flow.
+
+### Counterexample: Reverse Arcs With +c
+
+Build the reverse arc with cost $+w$ (or 0) and run the same algorithm on the worked example:
+
+<GraphAlgoFrame def={wrongReverseDef} step={W.done} lang="en" />
+
+**What to notice:** the flow on the edges is the optimal plan, but the second path is charged $3 + 1 + 3 = 7$ instead of 5, so the program prints 10 instead of 8. Claim 1 breaks: cancelling a unit should refund $w$, but the code charged it again. In MINCOST the sample prints 47 instead of 43.
+
+## Implementation
+
+The algorithm in pseudocode:
+
+```text
+min_cost_flow(s, t, need):
+    pi[v] = 0 for all v                       // valid: costs >= 0, reverse arcs empty
+    flow = cost = 0
     while flow < need:
-        run shortest path from s to t on reduced costs
-        if t is unreachable:
-            break
-
-        update potentials using the shortest-path distances
-
-        add = bottleneck residual capacity on the chosen path
-        add = min(add, need - flow)
-
-        augment add units on that path
+        Dijkstra from s over arcs with cap > 0, weight w + pi[u] - pi[v]
+        if t unreachable: break               // flow < need: impossible
+        pi[v] += d[v] for every reached v
+        add = min(need - flow, bottleneck of the path)
+        push add along the path: e.cap -= add, reverse(e).cap += add, cost += add * w(e)
         flow += add
-        cost += add * original_path_cost
-
     return (flow, cost)
 ```
 
-The two contest branches afterward are:
+### The Template
 
-- if `flow < need`, the fixed-value problem is infeasible
-- otherwise, the accumulated `cost` is the optimum cost for that shipped value
+<CodeFromFile path="templates/graphs/min-cost-flow.cpp" mark="35-41,50-70,72-75,77-88" />
 
-How this maps onto the repo starter:
+- **`add_edge` (35–41):** the forward arc (capacity `cap`, cost `cost`) goes to `g[u]`, the reverse arc (capacity 0, cost `-cost`) to `g[v]`, each with its partner's index in `rev`. It returns the forward arc's index, so you can read its flow later: `g[v][g[u][idx].rev].cap`.
+- **Dijkstra (50–70):** lazy deletion (`cd != dist[u]` skips stale entries); weights are reduced costs `e.cost + pot[u] - pot[e.to]`; arcs with `cap == 0` are not in the residual graph.
+- **Potentials (72–75):** stop if $t$ is unreachable; otherwise `pot += dist` for reached vertices only (Claim 3).
+- **Augment (77–88):** the bottleneck, capped by `need - flow`, then both arcs of every path edge, and the **real** cost `add * e.cost`; reverse arcs on the path add a negative amount.
+- Call `min_cost_flow` once per object; it consumes the capacities. For min-cost max-flow pass `need` = a value above any possible flow.
 
-- for fixed-value min-cost flow, pass the exact required `need`
-- for min-cost max-flow, either wrap the augmentations yourself or pass a safe upper bound on the maximum possible flow and accept the returned `(flow, cost)` when the routine stops early because no more augmenting path exists
+### Full Solution Of The Motivating Problem
 
-## Implementation Notes
+Every road becomes two directed edges with the road's capacity and cost; send $k$ from $s$ to $f$; print $-1$ if fewer fit.
 
-### 1. Reverse Costs Must Be Exact Negatives
+<CodeFromFile path="solutions/graphs/min-cost-flow/mincost.cpp" mark="100-125" />
 
-If the forward edge has cost `c`, the reverse residual edge must have cost `-c`.
+- Vertices are used as read: `MinCostFlow mcf(n + 1)`.
+- `iuv[i]`, `ivu[i]` keep the arc indices returned by `add_edge`; the flow on an arc is its reverse arc's capacity.
+- If both directions of a road carry flow, the smaller amount is cancelled before printing (flow both ways never helps; on roads with $c > 0$ the template never leaves it, but a zero-cost road can tie, see [Generate Tests](#generate-tests-and-compare)).
+- **Parallel roads** are separate roads: every input line gets its own two arcs and its own output line; nothing is merged or dropped.
+- **Totals in `long long`:** one road can carry $30\,000$ units at $10^9$ each.
 
-Anything else breaks the residual objective.
+## Common Mistakes
 
-### 2. Keep Original Costs Separate In Your Mental Model
+**1. Reverse arc with cost $+c$ (or 0).**
 
-Dijkstra runs on:
+```cpp
+Edge b{u, static_cast<int>(g[u].size()), 0, cost};  // must be -cost
+```
 
-- reduced costs
+Test: the MINCOST sample (edge case 1) prints 47 instead of 43; the worked example prints 10 instead of 8.
 
-but the objective you report is:
+**2. `int` for the total cost or the distances.**
 
-- original total cost
+```cpp
+long long flow = 0; int cost = 0;  // 30000 * 1e9 does not fit
+```
 
-The repo starter gets this right by accumulating `add * e.cost` on the actual chosen residual edges, while potentials are only for shortest-path legality.
+Test: MINCOST max seed 1 ($c$ up to $10^9$): the printed cost overflows and the checker's own sum disagrees.
 
-### 3. `long long` Is The Default
+**3. Pushing the whole bottleneck in the fixed-value version.**
 
-Use `long long` for:
+```cpp
+long long add = INF;  // must start at need - flow
+```
 
-- capacities when they can stack
-- distances
-- total cost
+Test: MINCOST edge case 6 (the cheapest path has room 1, $k = 3$): it ships more than $k$ and reports cost 32 instead of 22.
 
-Overflow here is easy and extremely expensive.
+**4. Reading the plan from the wrong place.** The flow on an input edge is the capacity of its **reverse** arc (or the original capacity minus the forward arc's capacity), not the forward arc's capacity. Keep the index that `add_edge` returns; do not search `g[u]` for an arc to $v$ (with parallel edges or both directions present there may be several).
 
-### 4. The Repo Starter Assumes Initial Nonnegative Residual Costs
+```cpp
+long long used = mcf.g[u][idx].cap;  // this is what is LEFT, not what is used
+```
 
-The starter template:
+Test: MINCOST edge case 1: the checker rejects the plan (it does not balance).
 
-- does **not** run Bellman-Ford or SPFA to seed initial potentials
-- so it is safe only when every initially usable residual edge has nonnegative cost
+**5. 0-based structure, 1-based vertices.** `MinCostFlow mcf(n)` with vertices $1..n$ writes past the end on vertex $n$. Use `mcf(n + 1)`.
 
-If the statement can produce negative-cost residual arcs initially, you need:
+Test: MINCOST edge case 1, where the sink is $f = 6 = n$: the sanitizers in the kit report the out-of-range access.
 
-- initial shortest-path potentials from Bellman-Ford / SPFA
-- or a more general min-cost flow engine
+## Generate Tests And Compare
 
-### 5. Fixed-Value And Min-Cost Max-Flow Are Different Stop Conditions
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`, shrinking a failing case) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to min-cost flow.
 
-For fixed-value flow:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| MINCOST (motivating) | every signed amount on every road; cheapest balanced one | 7 |
 
-- stop once `need` units are sent
+MINCOST accepts any optimal plan, so it has a checker: every printed line must name an input road at most once within its capacity, the plan must balance every vertex and send $k$ from $s$ to $f$, its cost must equal the printed cost, and (on small tests) the printed cost must equal the brute force's. The template has its own test, `min-cost-flow.test.cpp`: the worked example, and 3000 random networks against a brute force over every integral flow, for a fixed `need` and for `need` = $10^9$.
 
-For min-cost max-flow:
+<CodeFromFile path="solutions/graphs/min-cost-flow/mincost.gen.cpp" mark="11-18" />
 
-- continue while any augmenting path exists
+Small inputs have $n \le 5$, at most 5 roads, costs 0–6, capacities 1–2, $k \le 4$. Max inputs have $n = 100$: a complete graph ($m = 4950$, $k = 10^5$); a sparse graph with costs up to $10^9$; a layered graph with $k$ just above the maximum flow (answer $-1$).
 
-Confusing these is a common modeling bug.
+<CodeFromFile path="solutions/graphs/min-cost-flow/mincost.brute.cpp" />
 
-### 6. Reconstruction Belongs To The Original Graph
+Run: `bash ../../../scripts/stress.sh mincost 500` in `solutions/graphs/min-cost-flow` (Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py templates/graphs/min-cost-flow.cpp solutions/graphs/min-cost-flow --max 3` from the repository root.
 
-Residual edges are an optimization object.
+**What the kit caught.** Bugs injected on purpose: reverse cost $+c$ (mistake 1) fails edge case 1; `int cost` (mistake 2) fails max seed 1; no `need - flow` cap (mistake 3) fails edge case 6. Two changes were **not** caught, and both are instructive: removing the potential update (the template's lazy Dijkstra pushes a vertex again whenever its distance improves, so with negative arcs it still returns exact distances, only slower: it degrades to a label-correcting search), and removing the cancelling of opposite flows in the output (a cancel through the reverse arc, cost $-c$, is cheaper than the opposite edge, cost $+c$, whenever $c > 0$; only a zero-cost road can tie, which is why the solution keeps the cancel).
 
-If the problem asks for:
+**When a min-cost flow test fails,** print every input edge with its final flow and cost, then check: capacities, conservation, value, and the total. If those hold but the cost is too high, look for a negative cycle in the final residual graph (Bellman–Ford over arcs with capacity left): it shows which flow should have been rerouted.
 
-- assignments
-- shipments
-- directed use of original undirected roads
+**Edge-case checklist for min-cost flow:**
 
-then reconstruct on the original edges or original bipartite pairs, not by dumping residual arcs directly.
+- $k = 0$ (prints `0`, then only `0 0 0`);
+- $t$ unreachable, and $k$ one above the maximum flow ($-1$), and $k$ equal to it;
+- a road used against its listed direction;
+- the cheapest path too narrow, the rest on a costly path (the `need - flow` cap);
+- zero-cost edges and cycles;
+- the total beyond 32 bits.
 
-`MINCOST` is the internal reminder for this.
+The generator covers all of them.
 
-Generic extraction rule:
+## Going Deeper
 
-- keep a handle to the original forward arc you care about
-- after the algorithm finishes, read used flow as
+The core is one engine (successive shortest paths with potentials) and one theorem (no negative residual cycle).
+This layer is the reference: the other targets (max-flow, any amount, profits), the standard models, other engines and
+their bounds, and where the theory comes from.
 
-$$
-\text{original capacity} - \text{current residual forward capacity}
-$$
+## Variants
 
-on that original forward arc
+### Fixed Value, Max Flow, Or Any Amount
 
-## Practice Archetypes
+- **Exactly $k$ units:** `min_cost_flow(s, t, k)`; if the returned flow is below $k$, there is no solution.
+- **Min-cost max-flow:** `min_cost_flow(s, t, INF)`; it stops when $t$ is unreachable. By Claim 4 the result is the cheapest of all maximum flows.
+- **Any amount, minimum cost** (costs may be negative, usually profits): stop as soon as the next path costs $\ge 0$, that is, when $\pi(t) - \pi(s) \ge 0$ after the potential update (before pushing). By Claim 4 later paths cannot be cheaper.
+- **The whole curve:** the costs of successive paths are the slopes of the convex function "minimum cost for $x$ units". AtCoder Library's `slope` returns exactly these breakpoints.
 
-- exact shipment or transportation with capacities and per-unit costs
-- assignment-style models where both feasibility and total price matter
-- fixed-value routing under capacities
-- flow tasks whose real entry point is `cheapest feasible transport`, not `maximum throughput`
-- problems where the code is standard but output reconstruction is statement-specific
+### Assignment
 
-## References And Repo Anchors
+Workers $1..a$, jobs $1..b$, worker $i$ can do job $j$ at cost $w_{ij}$; each worker up to $p_i$ jobs, each job needs $q_j$ workers. Build $s \to i$ (capacity $p_i$, cost 0), $i \to j$ (1, $w_{ij}$), $j \to t$ ($q_j$, 0) and send $\sum q_j$. One unit = one (worker, job) pair; the cost is the total price. CSES Task Assignment is the case $p = q = 1$; then [Hungarian](../hungarian-assignment/) solves it in $O(n^3)$, and min-cost flow in $O(n \cdot n^2 \log n)$ here. Read the pairs from the middle edges with flow 1.
 
-### Primary / Course
+### Disjoint Paths Of Minimum Total Length
 
-- MIT 6.854 Notes, [Min-Cost Flow](https://courses.csail.mit.edu/6.854/20/Notes/n09-mincostflow.html)
-- MIT 6.854 Notes, [Prices and Reduced Costs](https://courses.csail.mit.edu/6.854/16/Notes/n10-mincostflow.html)
-- CMU 15-451, [Min-Cost Flow lecture notes](https://www.cs.cmu.edu/~15451-f24/lectures/lecture13-min-cost-flow.pdf)
-- Princeton COS 423, [Min-Cost Flows](https://www.cs.princeton.edu/courses/archive/spr11/cos423/Lectures/MinCostFlows.pdf)
+$k$ edge-disjoint paths from $s$ to $t$ with the smallest total length: capacity 1 and cost = length on every edge, send $k$. For vertex-disjoint paths, split every vertex $v_\text{in} \to v_\text{out}$ with capacity 1 and cost 0 ([vertex splitting](../flow/#vertex-capacities-splitting)). The classic "two disjoint paths from $s$ to $t$" (or "go from $s$ to $t$ and back without reusing a road") is this with $k = 2$. To print the paths, walk the edges with flow 1 from $s$, clearing each one as you use it.
 
-### Reference
+### Convex Costs
 
-- [CP-Algorithms: Min-Cost Flow](https://cp-algorithms.com/graph/min_cost_flow.html)
+If sending $x$ units on an edge costs a convex function $g(x)$ (for example $x^2$), replace the edge by parallel arcs of capacity 1 with costs $g(1) - g(0), g(2) - g(1), \dots$ (for $x^2$: 1, 3, 5, ...). The increments grow, so the cheapest arcs fill first and $x$ units cost exactly $g(x)$. Codeforces Almost Permutation (value used $c$ times costs $c^2$) is exactly this.
 
-### Repo Anchors
+**Pitfall:** the costs must be convex. A concave cost (cheaper per unit when more is sent) cannot be modelled this way: the flow would take the expensive first arc last.
 
-- nearby topic: [Maximum Flow](../flow/)
-- nearby topic: [Shortest Paths](../shortest-paths/)
-- duality bridge: [Optimization And Duality](../../advanced/optimization-and-duality/)
-- practice note: [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/)
-- starter template: [min-cost-flow.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/min-cost-flow.cpp)
-- notebook refresher: [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+### Negative Costs And Profits
 
-## Related Topics
+Profits are negative costs. Three ways to keep Dijkstra valid:
 
-- [Maximum Flow](../flow/)
-- [Shortest Paths](../shortest-paths/)
-- [Matching](../matching/)
-- [Optimization And Duality](../../advanced/optimization-and-duality/)
+1. **Bellman–Ford potentials:** before the first round, set $\pi(v)$ = the shortest distance from $s$ over arcs with capacity, by Bellman–Ford ($O(VE)$), which needs no negative cycle. Then reduced costs are $\ge 0$ (triangle inequality) and the template runs unchanged from there. This is Johnson's reweighting (VNOI Wiki calls it *thuật toán Johnson*).
+2. **A constant shift:** if every $s \to t$ path uses the same number $L$ of costed edges (assignment: exactly one middle edge), add a constant $M$ to those edges' costs; every path cost grows by $L \cdot M$, the cheapest path is the same, and you subtract $M$ times the flow at the end.
+3. **DAG potentials:** if the network is acyclic, the initial distances come from one pass in topological order, $O(V + E)$.
+
+With a **negative cycle** in the initial network (a profitable loop), first saturate every negative edge (send its full capacity, which turns it into a positive reverse arc) and fix the imbalances it creates with a super source and sink, as in [Flow With Lower Bounds](../flow-lower-bounds/).
+
+### Capacity And Cost Scaling
+
+Successive shortest paths is pseudo-polynomial: $F$ can be as large as the flow. Polynomial alternatives exist, but are rarely needed in contests:
+
+- **Capacity scaling** runs successive shortest paths with thresholds $\Delta = 2^k, \dots, 1$, pushing only along arcs with room $\ge \Delta$ (and fixing the reduced costs at the start of each phase): $O(E^2 \log U \log V)$ (Edmonds and Karp, 1972, the first polynomial algorithm).
+- **Cycle cancelling** (Klein, 1967) starts from any flow of value $k$ and cancels negative cycles found by Bellman–Ford; with the minimum-mean cycle it becomes polynomial (Goldberg and Tarjan, 1988).
+- **Cost scaling** (Goldberg and Tarjan, 1990) is push-relabel with prices: $O(V^2 E \log(VC))$, and the fastest in practice for large instances; LEMON and OR-tools use it or network simplex.
+- **Network simplex** is the simplex method specialised to flows: very fast in practice, exponential in the worst case.
+
+### Variant Chooser
+
+| Situation | What to build |
+| --- | --- |
+| exactly $k$ units, costs $\ge 0$ | the template, `need` = $k$, $-1$ if flow $\lt k$ |
+| as much as possible, cheapest | `need` = INF ([targets](#fixed-value-max-flow-or-any-amount)) |
+| profits, any amount | negate, seed potentials, stop when the path cost $\ge 0$ |
+| workers and jobs with prices | bipartite network ([assignment](#assignment)); square and plain: Hungarian |
+| $k$ shortest disjoint routes | unit capacities, cost = length ([disjoint paths](#disjoint-paths-of-minimum-total-length)) |
+| cost grows like $x^2$ on an edge | unit parallel arcs with increasing costs ([convex](#convex-costs)) |
+| negative costs, no negative cycle | Bellman–Ford potentials first ([negative](#negative-costs-and-profits)) |
+| dense graph, $V \le 500$ | $O(V^2)$ Dijkstra without a heap ([special cases](#special-cases-and-optimisations)) |
+| the number of rounds could be huge | capacity or cost scaling ([scaling](#capacity-and-cost-scaling)) |
+
+## Special Cases And Optimisations
+
+- **`need` = 0:** the loop does not run; cost 0. MINCOST prints `0` and `0 0 0`.
+- **$s = t$:** Dijkstra reaches $t$ at distance 0 with an empty path; the bottleneck stays `need - flow`, and the loop ends after one round with cost 0. Decide what the statement wants and guard it.
+- **Dense graphs:** with $E \approx V^2$, an $O(V^2)$ Dijkstra (pick the unvisited vertex with the smallest distance by a scan) beats the heap's $O(E \log V)$.
+- **Self-loops:** `add_edge(u, u, ...)` stores a forward arc whose `rev` points at itself (both arcs go into `g[u]`, the index is read before the second push). With cost $\ge 0$ a self-loop is never relaxed (`nd = cd + cost` $\ge$ `dist[u]`), so it is harmless; skip self-loops if costs can be negative.
+- **Zero-cost cycles:** allowed; they never make a path cheaper, and the flow on them stays 0 unless a tie puts some there (any optimal plan is accepted).
+- **Real-valued costs** (distances in the plane, Binary Tree on Plane): use `double` for costs, distances and potentials and compare with a small $\varepsilon$; capacities stay integers.
+- **Library:** AtCoder Library's `mcf_graph` is the same algorithm (`flow(s, t, limit)`, `slope`) with a few constant-factor tricks.
+
+## Connections And History
+
+- **Max flow.** With every cost 0, the algorithm is a max-flow algorithm that finds paths with Dijkstra. Conversely the residual graph, reverse arcs and integrality are those of [Maximum Flow](../flow/).
+- **Shortest paths.** With $k = 1$ it is one shortest path; potentials are Johnson's reweighting, which also turns all-pairs shortest paths with negative edges into $V$ Dijkstras ([Shortest Paths](../shortest-paths/)).
+- **Matching and assignment.** Weighted bipartite matching is a min-cost flow; [Hungarian](../hungarian-assignment/) is successive shortest paths specialised to a complete bipartite graph, with the same potentials (its "labels").
+- **Linear programming and duality.** Min-cost flow is a linear program with an integral optimum; the potentials are its dual variables, and "every reduced cost $\ge 0$ on arcs with capacity left" is complementary slackness. Potentials are therefore a certificate: anyone can check optimality from $f$ and $\pi$ ([Optimization And Duality](../../advanced/optimization-and-duality/)).
+- **History.** The transportation problem goes back to Hitchcock (1941) and Kantorovich (1939). Busacker and Gowen (1960) proposed successive shortest augmenting paths; Klein (1967) cycle cancelling (*Management Science* 14(3)); Tomizawa (1971, *Networks* 1(2)) and Edmonds and Karp (1972, *Journal of the ACM* 19(2)) independently introduced the potentials that let Dijkstra run on the residual graph, and Edmonds and Karp gave the first polynomial algorithm by scaling. Goldberg and Tarjan's cost scaling (1990) and Orlin's strongly polynomial algorithm (1993, *Operations Research* 41(2)) followed; the 2022 almost-linear-time algorithm of Chen, Kyng, Liu, Peng, Probst Gutenberg and Sachdeva solves min-cost flow too. None of the last three is used in contests.
+- **In Chinese:** [OI Wiki: 费用流 (Min-cost flow, Chinese)](https://oi-wiki.org/graph/flow/min-cost/) covers the same algorithm plus the primal-dual and zkw variants.
+
+## Check Yourself
+
+1. The MINCOST sample with $k = 4$ instead of 5: what is the minimum cost?
+
+<Hint title="Answer">
+28: the paths come in the order 3 (2 units), 7 (1 unit), 15 (then 1 unit), so $6 + 7 + 15 = 28$. By Claim 4 the answer for every $k$ comes from the same sequence of paths.
+</Hint>
+
+2. **Find the bug.** A student writes `Edge b{u, static_cast<int>(g[u].size()), 0, cost};` in `add_edge`. What does the MINCOST sample print, and why exactly that number?
+
+<Hint title="Answer">
+47 instead of 43. The first two paths do not use a reverse arc (cost 13). The third path $1 \to 4 \to 3 \to 2 \to 5 \to 6$ uses the reverse arc $3 \to 2$, now charged $+1$: $3 + 2 + 1 + 5 + 6 = 17$ per unit, $13 + 2 \cdot 17 = 47$. The flow is still optimal; the cost is not, because cancelling a unit must refund its cost.
+</Hint>
+
+3. Why does the reverse arc opened by a push always have reduced cost exactly 0 after the potential update, and why does that matter?
+
+<Hint title="Answer">
+Every arc on a shortest path is tight: $d(v) = d(u) + w_\pi(u, v)$, so its new reduced cost is 0, and the reverse arc's is $-0 = 0$. If it were negative, the next Dijkstra would see a negative arc and could return a wrong path. This is Claim 3.
+</Hint>
+
+4. Workers and jobs with **profits** $p_{ij} \ge 0$; each worker one job, each job one worker; maximise the total profit with all $n$ pairs made. How do you use the template, which needs costs $\ge 0$?
+
+<Hint title="Answer">
+Cost $M - p_{ij}$ on the middle edges with $M = \max p_{ij}$, so every cost is $\ge 0$. Every $s \to t$ path uses exactly one middle edge, so each unit pays $M$ more than $-p$: the plan is the same, and the profit is $nM - \text{cost}$. (If not all pairs must be made, stop when the next path's real cost $-p$ would be $\ge 0$, with Bellman–Ford potentials instead.)
+</Hint>
+
+5. A friend says: "after the second path costs 5, a third path might cost 4 if a reverse arc refunds a lot." Is that possible?
+
+<Hint title="Answer">
+No. Path costs are $\pi(t)$ after each round, and potentials never decrease because Dijkstra's distances are $\ge 0$ (Claim 4). Refunds are already counted in the reduced costs.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say *min-cost flow* or name the right tool.
+   a) Ship 50 tonnes from the port to the city; every road has a limit and a price per tonne.
+   b) The most trucks that can go from the port to the city at the same time.
+   c) $n$ workers, $n$ jobs, a price matrix, each worker one job, $n = 400$.
+   d) Two routes from 1 to $n$ with no common road and the smallest total length.
+   e) The cheapest single route from 1 to $n$.
+   f) Choose some projects with profits, some projects need others.
+
+<Hint title="Answer">
+a) min-cost flow, `need` = 50 (MINCOST). b) [Maximum Flow](../flow/). c) [Hungarian](../hungarian-assignment/) ($O(n^3)$; min-cost flow also works but is slower). d) min-cost flow with $k = 2$, capacity 1, cost = length. e) [Shortest Paths](../shortest-paths/). f) a minimum cut ([Min-Cut Modeling](../min-cut-modeling/)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CSES and VNOJ problems have no rating and are tiered by feel; Codeforces tiers follow the rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'VNOJ', name: 'MINCOST', url: 'https://oj.vnoi.info/problem/mincost', note: 'the motivating problem, solved in full above, with a kit' },
+		{ judge: 'CSES', name: 'Parcel Delivery', url: 'https://cses.fi/problemset/task/2121', note: 'exactly k parcels from 1 to n, routes with capacity and cost; -1 if impossible: the template as is' },
+		{ judge: 'CSES', name: 'Task Assignment', url: 'https://cses.fi/problemset/task/2129', note: 'n employees, n tasks, a cost matrix; print the pairs (Assignment)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Distinct Routes II', url: 'https://cses.fi/problemset/task/2130', note: 'k edge-disjoint routes of minimum total cost, print them (Disjoint Paths Of Minimum Total Length)' },
+		{ judge: 'CSES', name: 'Grid Puzzle II', url: 'https://cses.fi/problemset/task/2131', note: 'rows and columns with required counts, maximise the coins: profits (Negative Costs And Profits)' },
+		{ judge: 'VNOJ', name: 'HIWAY - Hai đường đi', url: 'https://oj.vnoi.info/problem/hiway', note: 'two routes, from the title and the VNOI Wiki articles Luồng với chi phí cực tiểu and Ứng dụng của luồng trên mạng: think disjoint paths with k = 2', verified: false },
+		{ judge: 'VNOJ', name: 'KWAY - Trao đổi thông tin', url: 'https://oj.vnoi.info/problem/kway', note: 'listed in the VNOI Wiki articles on max flow and on min-cost flow; think k routes with a cost', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '237E - Build String', url: 'https://codeforces.com/problemset/problem/237/E', rating: 2000, note: 'letters taken from strings with limits and prices; -1 if t cannot be built' },
+		{ judge: 'Codeforces', name: '863F - Almost Permutation', url: 'https://codeforces.com/problemset/problem/863/F', rating: 2200, note: 'cost = sum of squared counts (Convex Costs); -1 if the bounds contradict' },
+		{ judge: 'Codeforces', name: '277E - Binary Tree on Plane', url: 'https://codeforces.com/problemset/problem/277/E', rating: 2400, note: 'each vertex picks a parent above it, each parent at most two children; real-valued costs' },
+		{ judge: 'Codeforces', name: '1913E - Matrix Problem', url: 'https://codeforces.com/problemset/problem/1913/E', rating: 2400, note: 'fix row and column sums by flipping the fewest cells: cost 1 to turn a 0 on, -1 to keep a 1' },
+	]}
+/>
+
+For *Build String*:
+
+<Hint n={1}>
+Units are the letters of $t$. Source $\to$ string $i$ with capacity $a_i$ and cost $i$. What are the middle and last layers?
+</Hint>
+
+<Hint n={2}>
+String $i \to$ letter $x$ with capacity "how many $x$ in $s_i$", cost 0; letter $x \to$ sink with capacity "how many $x$ in $t$". Send $|t|$; if the flow is smaller, print $-1$.
+</Hint>
+
+For *Almost Permutation*:
+
+<Hint n={1}>
+Each position gets one value in its allowed range $[lo_i, hi_i]$. Source $\to$ position (1, 0), position $\to$ allowed value (1, 0). How do you charge $c^2$ for a value used $c$ times?
+</Hint>
+
+<Hint n={2}>
+Value $\to$ sink by $n$ parallel arcs of capacity 1 and costs $1, 3, 5, \dots, 2n - 1$ (Convex Costs). Send $n$; if fewer fit, the bounds contradict: $-1$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Min-cost flow: contest checklist">
+
+**Key takeaways:**
+
+- Reverse arcs cost $-c$: cancelling a unit refunds it.
+- Successive shortest paths: after every push the flow is the cheapest of its value, because the residual graph has no negative cycle ([Claim 1](#claim-1-a-flow-is-cheapest-for-its-value-iff-its-residual-graph-has-no-negative-cycle)).
+- Potentials make every reduced cost $\ge 0$; update $\pi \mathrel{+}= d$ on reached vertices; path arcs become 0.
+- Path costs never decrease; the cost of $x$ units is convex in $x$.
+
+**Recognition cues:** "send $k$ units at minimum cost", "cheapest assignment with limits", "$k$ disjoint routes of minimum total length", "cost grows with the load".
+
+**Core to know by heart:**
+
+```cpp
+MinCostFlow mcf(n + 1);                      // vertices 1..n
+int idx = mcf.add_edge(u, v, cap, cost);     // twice for a two-way road
+auto [flow, cost] = mcf.min_cost_flow(s, t, k);
+if (flow < k) puts("-1");                    // flow on (u, idx): mcf.g[v][mcf.g[u][idx].rev].cap
+```
+
+**Before submitting:**
+
+- reverse cost $-c$ ([mistake 1](#common-mistakes)); `long long` for cost and distances;
+- `need - flow` cap; $-1$ when the flow is short;
+- costs $\ge 0$, or potentials seeded;
+- plan read from the reverse arcs of the input edges; `MinCostFlow mcf(n + 1)`.
+
+**Limits ↔ complexity:** $V \approx 100$–$500$, $E \approx 10^4$, moderate flow ↔ $O(F \cdot E \log V)$; memory 48 bytes per edge.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) MINCOST: the sample by hand, cheapest path first, and the third path that cancels flow on $2$-$3$.
+2. (10 min) Greedy without undo fails (worked example stuck at 1 unit); reverse arcs with cost $-c$.
+3. (15 min) The worked example with the player: two Dijkstra rounds, reduced costs, potentials.
+4. (10 min) Claim 1 (negative cycles) and Claim 3 (why reduced costs stay $\ge 0$) on the board.
+5. (5 min) The template: `add_edge` with `-cost`, the potential update, `need - flow`.
+
+**Homework:** MINCOST, Parcel Delivery.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+1. (15 min) Models: assignment, disjoint paths of minimum length, convex costs.
+2. (15 min) Profits and negative costs: the constant shift and Bellman–Ford potentials.
+3. (15 min) Almost Permutation: the convex-cost model, no code.
+
+**Homework:** Task Assignment, Distinct Routes II, Build String.
+
+**Board example:** the worked example: $1 \to 2$ (cost 1), $1 \to 3$ (cost 3), $2 \to 3$ (cost 1), $2 \to 4$ (cost 3), $3 \to 4$ (cost 1), capacity 1; paths 3 and 5; total 8; $\pi = 0,1,2,3$ then $0,2,3,5$.
+
+**Questions to ask:** "What does a unit on a reverse arc mean in the real network, and why does it cost $-c$?" "Why may Dijkstra run on a graph with negative arcs here?" "Why can the next path never be cheaper than the last one?"
+
+**Typical mistakes:** Common Mistakes 1 (reverse cost), 3 (overshooting `need`), 4 (reading the plan), 2 (overflow).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [VNOJ MINCOST](https://oj.vnoi.info/problem/mincost) (statement, limits and sample checked against the official statement, 2026-12-02); [CSES 2121 - Parcel Delivery](https://cses.fi/problemset/task/2121), [2129 - Task Assignment](https://cses.fi/problemset/task/2129), [2130 - Distinct Routes II](https://cses.fi/problemset/task/2130), [2131 - Grid Puzzle II](https://cses.fi/problemset/task/2131) (statements and limits read 2026-12-03).
+- *Reference:* [CP-Algorithms: Minimum-cost flow](https://cp-algorithms.com/graph/min_cost_flow.html) (successive shortest paths, reverse arcs $-c$).
+- *Course:* MIT 6.854 notes, [Min-Cost Flow](https://courses.csail.mit.edu/6.854/20/Notes/n09-mincostflow.html) and [Prices and Reduced Costs](https://courses.csail.mit.edu/6.854/16/Notes/n10-mincostflow.html) (negative-cycle optimality, potentials); CMU 15-451, [Min-Cost Flow](https://www.cs.cmu.edu/~15451-f24/lectures/lecture13-min-cost-flow.pdf); Princeton COS 423, [Min-Cost Flows](https://www.cs.princeton.edu/courses/archive/spr11/cos423/Lectures/MinCostFlows.pdf).
+- *Reference (Vietnamese):* VNOI Wiki, *Luồng với chi phí cực tiểu* (residual graph, Johnson reweighting, Bellman–Ford and Dijkstra implementations).
+- *Primary:* M. Klein, Management Science 14(3) (1967) 205–220, doi:10.1287/mnsc.14.3.205; N. Tomizawa, Networks 1(2) (1971) 173–194, doi:10.1002/net.3230010206; J. Edmonds, R. M. Karp, J. ACM 19(2) (1972) 248–264, doi:10.1145/321694.321699; A. V. Goldberg, R. E. Tarjan, Math. Oper. Res. 15(3) (1990) 430–466, doi:10.1287/moor.15.3.430; J. B. Orlin, Operations Research 41(2) (1993) 338–350, doi:10.1287/opre.41.2.338 (checked on Crossref 2026-12-03).
+
+**Repo anchors:**
+
+- Template: [min-cost-flow.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/min-cost-flow.cpp) with its `.test.cpp`.
+- Notes: [Min-Cost Flow ladder](../../../practice/ladders/graphs/min-cost-flow/), [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/).
+- Refreshers: [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Hungarian](../hungarian-assignment/) (assignment in $O(n^3)$), [Flow With Lower Bounds](../flow-lower-bounds/), [Optimization And Duality](../../advanced/optimization-and-duality/) (why potentials are a certificate).

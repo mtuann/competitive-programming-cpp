@@ -1,740 +1,704 @@
 ---
 title: "Maximum Flow"
-description: "Maximum flow and minimum cut: model capacities as a network and compute max flow with Edmonds-Karp or Dinic, together with the min-cut duality and common reductions."
+description: "Maximum flow and minimum cut: capacities on directed edges, the residual graph and its reverse arcs, Dinic's algorithm (BFS levels + blocking flow), the max-flow min-cut theorem with the cut read from the residual graph, and the standard reductions: undirected edges, several sources, vertex capacities, disjoint paths, matching."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 60
+fullMinutes: 125
 prerequisites:
   - topics/graphs/bfs-dfs
   - topics/graphs/graph-modeling
 related:
+  - topics/graphs/min-cut-modeling
   - topics/graphs/matching
-  - topics/graphs/shortest-paths
+  - topics/graphs/min-cost-flow
+  - topics/graphs/flow-lower-bounds
   - topics/graphs/global-min-cut
   - topics/graphs/gomory-hu
-  - topics/graphs/min-cost-flow
+  - topics/graphs/shortest-paths
+templates:
+  - templates/graphs/dinic.cpp
+  - templates/graphs/push-relabel-max-flow.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique, Level 3 wave 3a). Motivating problem: CSES 1694 Download Speed (statement, limits 1 s / 512 MB and sample read from CSES on 2026-12-03); new solution solutions/graphs/flow/downloadspeed.cpp with kit (brute = every vertex set S, 7 edge cases, 4 max shapes). Correctness: the old page listed Matching and Shortest Paths as prerequisites although neither is needed (Matching is level 3 and is a sibling, it moves to related); the old template header gave no index convention: dinic.cpp now states 'Dinic d(n + 1), vertices 1..n as read' and gained min_cut_side(s) (the same method max-weight-closure.cpp already had, so that template is now dinic.cpp unchanged plus max_weight_closure); its demo main is the worked example. Police Chase and FFLOW solutions converted to 1-based vertices (edges read directly); Police Chase now uses the template's Dinic + min_cut_side. Kits added: policechase (brute + checker that recomputes the minimum by its own unit-capacity augmentation and checks the printed streets disconnect 1 and n; 7 edge cases; 3 max shapes), maximumflowpushrelabel (AOJ GRL_6_A, 0-based by the judge's protocol; 7 edge cases; 4 max shapes); fflow kit kept. New template tests: dinic.test.cpp (4000 random networks vs brute-force min cut, min_cut_side is a cut of capacity = flow, worked example), push-relabel-max-flow.test.cpp (vs brute force and vs Dinic). All pass sanitizers, every edge case, 100 small seeds and --max 3 (max tests at most 0.25 s, FFLOW). Injected bugs: no reverse-arc update -> Download Speed edge 6 (the worked example, prints 2); int flow -> edge 4; Police Chase printing only streets with side[a] && !side[b] -> edge 6 ('3 1'). Figure plan: overview yes (residual graph after phase 1 with the reverse arc used by the next path), step figures 6 (start, phase-1 levels, first push, phase-2 levels, push through the reverse arc, cut), counterexample figure yes (same state without reverse arcs), visualizers yes: FlowViz (graph-algo engine, the template's Dinic and min_cut_side, vertices 1..n, opens on the worked example) and the older MaxFlowViz kept in Special Cases (BFS queue and DFS dead ends step by step). Every printed number of the worked example is asserted in viz/max-flow/flow.test.ts (levels, paths +2 and +1, flows, cut {1, 5}, cut edges 1->2 and 5->4); 300 random networks equal a brute-force min cut. Nothing removed (old -> new): intro and 'modeling family' framing -> intro; triggers / anti-cues / success list -> At A Glance; Problem Model (capacity, conservation, value, cut) -> Notation; Residual Network Playground and visual reading guide -> Guided Exercise + Special Cases (MaxFlowViz kept); brute force (greedy paths) -> From Brute Force + Counterexample; residual graph, reverse arcs, augmenting paths -> idea + Claims 1-3; integrality -> Claim 4; Dinic invariant -> Variants (Dinic's bound); complexity table (FF, EK, Dinic, push-relabel) -> How Far It Scales + Variants; variant chooser rows -> Variant Chooser; worked examples 1 (reverse edges) -> worked example + counterexample, 2 FFLOW -> Undirected Edges, 3 node splitting with the s/t question -> Vertex Capacities, 4 Police Chase -> Minimum Cut Certificates, 5 matching -> Bipartite Matching, 6 Gomory-Hu MCQUERY -> Connections; pseudocode -> Implementation; implementation notes 1-9 -> Common Mistakes 1-5 and Variants / Special Cases (parallel edges, super nodes, value vs certificate); Dinic vs push-relabel -> Push-Relabel; practice archetypes -> ladder; every reference and repo anchor kept (+ CP-Algorithms Edmonds-Karp and push-relabel, VNOI Wiki, original papers). VNOJ: NKFLOW and FLOW1 (from the VNOI Wiki article Bài toán Luồng cực đại trên mạng) and STNODE (from Ứng dụng của luồng trên mạng), all verified: false. Open questions: (1) CSES Download Speed allows n = 1 (then s = t); the solution prints 0 and the kit does not test it because the judge's expected output is unknown; (2) tiers of the CSES / AOJ / VN SPOJ problems are by feel (no rating); (3) GRL_6_A's time limit is filled in by script on AOJ and could not be read."
 ---
 
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import FlowViz from '~/components/viz/max-flow/FlowViz.svelte';
 import MaxFlowViz from '~/components/viz/max-flow/MaxFlowViz.svelte';
+import { flowDef, flowFrames, residualFigureDef, noReverseFigureDef } from '~/components/viz/max-flow/flow';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Maximum flow is the graph tool you reach for when the statement is really asking:
+export const F = flowFrames();
 
-> How much quantity can move through this network without violating capacities?
+*Core route (60 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (125 min):* the whole page.
 
-That quantity may be:
-
-- traffic
-- data
-- water
-- assignments
-- edge-disjoint routes
-- vertex-disjoint routes
-- or the minimum set of edges you must cut to block all routes
-
-So this topic is not just "learn Dinic." It is a **modeling family** built around one object:
-
-- a feasible flow in a capacitated network
-
-and one theorem:
-
-- **max-flow min-cut**
-
-Inside this repo, this is the canonical `flow family` bridge page before you
-branch into global min-cut, Gomory-Hu, lower-bounded circulation, or min-cost
-flow.
+A network of pipes, roads or cables has a capacity on every link. How much can travel from a source $s$ to a sink
+$t$ at the same time? Choosing paths one by one goes wrong, because an early choice can block a better one. The
+fix is the **residual graph**: it remembers how much more can go forward on every edge and how much can be sent
+back to undo an earlier choice. This page computes maximum flow with Dinic's algorithm, proves that it is optimal,
+and reads the minimum cut from the final residual graph.
 
 ## At A Glance
 
-Reach for maximum flow when:
-
-- capacities live on edges or can be moved onto edges by reduction
-- the question is global throughput, not one shortest route
-- disjoint paths or bottlenecks appear naturally
-- the statement asks for a cut, a blocking set, or "minimum edges to remove"
-- an assignment problem has capacities larger than `1`
-
-Strong contest triggers:
-
-- "send as much as possible"
-- "maximum number of disjoint paths"
-- "minimum number of streets / edges to remove so no path remains"
-- "each worker can take up to `k` jobs"
-- "each node / edge can be used only so many times"
-
-Strong anti-cues:
-
-- the objective is additive path cost, not throughput
-- the graph has no real capacity structure
-- the statement is really bipartite matching without capacities, and matching language is cleaner
-- the graph is tiny and the real target is min-cost flow, not plain max flow
-- the graph is undirected and asks only for the cheapest disconnection cut with no designated `s` or `t` -> [Randomized / Global Min-Cut](../global-min-cut/)
-
-What success looks like after studying this page:
-
-- you can model capacities, source, and sink cleanly
-- you understand residual graphs as the real working object
-- you can explain why reverse edges are logically necessary
-- you can extract a min cut from the final residual graph
-- you know when Dinic is the right default, when push-relabel is the cleaner engine sibling, and when the problem is really matching or min-cost flow instead
-- you can tell whether the statement wants a flow value, a cut certificate, or a reduction target such as matching
-
-## Prerequisites
-
-- [Graph Modeling](../graph-modeling/)
-- [Matching](../matching/)
-- [Shortest Paths](../shortest-paths/)
-
-Helpful neighboring topics:
-
-- [Randomized / Global Min-Cut](../global-min-cut/)
-- [Gomory-Hu Tree](../gomory-hu/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [Graph Cheatsheet](../../../notebook/graph-cheatsheet/)
-
-## Problem Model And Notation
-
-A flow network consists of:
-
-- a directed graph $G = (V, E)$
-- a source $s$
-- a sink $t$
-- a capacity function $c(u, v) \ge 0$ on edges
-
-A flow is a function $f(u, v)$ satisfying:
-
-1. **capacity constraints**
-
-$$
-0 \le f(u, v) \le c(u, v)
-$$
-
-2. **flow conservation** at every internal vertex $v \notin \{s, t\}$
-
-$$
-\sum_{(u, v) \in E} f(u, v) = \sum_{(v, w) \in E} f(v, w)
-$$
-
-The value of the flow is the net amount leaving the source:
-
-$$
-|f| = \sum_{(s, v) \in E} f(s, v) - \sum_{(v, s) \in E} f(v, s)
-$$
-
-An $s$-$t$ cut is a partition $(S, T)$ of $V$ such that:
-
-- $s \in S$
-- $t \in T$
-
-Its capacity is:
-
-$$
-\mathrm{cap}(S, T) = \sum_{u \in S,\ v \in T} c(u, v)
-$$
-
-The whole topic turns on the relationship between:
-
-- a feasible flow
-- a residual graph
-- an $s$-$t$ cut
-
-## Residual Network Playground
-
-<MaxFlowViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- the first augmenting path is a plain forward path, but the second one succeeds only because the residual graph exposes a reverse edge that cancels part of the earlier routing
-- at the final state there is no residual path from `s` to `t`, and the reachable side from `s` itself already certifies the minimum cut
-
-Why it matters:
-
-- this is the shortest route from "reverse edges are part of the template" to "reverse edges are logically necessary because flow choices sometimes need repair"
-- it also shows why max-flow min-cut is read from the final residual graph, not from the history of augmenting paths
-
-Code bridge:
-
-- every implementation stores forward and reverse edges together because residual capacities are updated in both directions on every augmentation
-- the final reachable set from `s` in the residual graph is exactly the set used to print a cut certificate in problems like [Police Chase](../../../practice/ladders/graphs/flow/policechase/)
-
-Boundary:
-
-- this demo uses augmenting-path language, so it is perfect for Dinic or Edmonds-Karp intuition; [Push-Relabel](../../../practice/ladders/graphs/flow/maximumflowpushrelabel/) keeps the same model but changes the engine entirely
-- plain max flow optimizes only throughput; once the statement also optimizes cost, reopen [Min-Cost Flow](../min-cost-flow/)
-
-## From Brute Force To The Right Idea
-
-### Brute Force
-
-The naive story is:
-
-- pick one path from `s` to `t`
-- push as much as possible
-- pick another path
-- keep going
-
-That sounds plausible, but it misses the key difficulty:
-
-- sending flow along one path can block or enable better choices later
-
-So path-by-path greediness is the wrong mental model.
-
-### The Real Compression: Residual Choices
-
-The correct state is not:
-
-- "which paths have I used?"
-
-It is:
-
-- "after the current flow, what additional movement is still possible?"
-
-That is exactly what the **residual graph** encodes.
-
-For each original edge $(u, v)$:
-
-- the forward residual capacity is $c(u, v) - f(u, v)$
-- the backward residual capacity is $f(u, v)$
-
-So the residual graph says two things at once:
-
-- how much more flow can still be sent forward
-- how much previously sent flow can be undone
-
-That second bullet is the whole reason reverse edges exist.
-
-Without them, you could never repair an earlier bad routing choice.
-
-### Augmenting Paths Are Local Improvements
-
-An augmenting path in the residual graph is an `s -> t` path with positive residual capacity on every edge.
-
-If such a path exists, you can increase the flow value by the bottleneck capacity:
-
-$$
-\Delta = \min_{(u, v) \in P} c_f(u, v)
-$$
-
-and update the flow along that path.
-
-So the first deep theorem of the topic is:
-
-- if an augmenting path exists, the current flow is not maximum
-
-The surprising converse is also true:
-
-- if no augmenting path exists, the current flow is maximum
-
-That is the augmenting-path theorem, and it is the gateway to max-flow min-cut.
-
-## Core Invariant And Why It Works
-
-### 1. Residual Graph Is The Working Object
-
-The residual graph $G_f$ contains:
-
-- every forward edge with residual capacity $c(u, v) - f(u, v) > 0$
-- every backward edge with residual capacity $f(u, v) > 0$
-
-Interpretation:
-
-- a forward residual edge means "you may still send more"
-- a backward residual edge means "you may cancel some flow already sent"
-
-That is why every serious implementation stores forward and reverse edges together.
-
-### 2. No Augmenting Path Means Max Flow
-
-Let $A$ be the set of vertices reachable from `s` in the final residual graph.
-
-If `t` is not reachable, then:
-
-- every edge from $A$ to $V \setminus A$ is saturated
-- every edge from $V \setminus A$ back to $A$ carries zero flow
-
-So the flow value equals the cut capacity:
-
-$$
-|f| = \mathrm{cap}(A, V \setminus A)
-$$
-
-By weak duality, no flow can ever exceed any cut capacity. Therefore:
-
-- this flow is maximum
-- this cut is minimum
-
-This is the clean contest proof of max-flow min-cut:
-
-1. no residual path to `t`
-2. reachable set from `s` defines a cut
-3. that cut is tight
-
-### 3. Integrality Is Why Contest Reductions Work So Well
-
-If all capacities are integers, augmenting-path algorithms can keep every flow value integral.
-
-That matters because many reductions want discrete objects:
-
-- number of disjoint paths
-- number of assignments
-- number of chosen edges
-
-So max flow is not only an optimization tool. It is also a way to force combinatorial structure through integrality.
-
-### 4. Dinic's Invariant
-
-Dinic organizes the residual search into phases.
-
-Each phase does:
-
-1. BFS from `s` to build the **level graph**
-2. DFS pushes a **blocking flow** inside that level graph
-
-The level graph keeps only residual edges that move from level `d` to level `d + 1`.
-
-Why this helps:
-
-- every augmenting path in the level graph is currently shortest in edge count
-- once the blocking flow is exhausted, every shortest augmenting path has been killed
-- so the residual distance from `s` to `t` strictly increases before the next phase
-
-That gives the high-level progress measure behind Dinic.
-
-You do not need the sharpest asymptotic proof for most contests. The mental model to keep is:
-
-- BFS isolates the current shortest augmenting-path layer structure
-- DFS drains all useful flow through that structure before rebuilding
-
-## Complexity And Tradeoffs
-
-Typical contest-level view:
-
-| Tool | Best use | Core idea | Main tradeoff |
-| --- | --- | --- | --- |
-| Ford-Fulkerson | conceptual starting point | augment any residual path | can be too slow or depend badly on path choice |
-| Edmonds-Karp | small graphs, proof-friendly baseline | always augment along shortest residual path | simpler analysis, slower in practice |
-| Dinic | standard contest default | level graph + blocking flow | more code, but usually the right balance |
-| Push-relabel | heavy-duty max-flow engineering | local excess pushing | excellent in practice, but less common as first contest implementation |
-
-Repo default:
-
-- **Dinic**
-
-Why Dinic is the first implementation to internalize:
-
-- it is fast enough for a wide range of contest problems
-- the BFS + DFS structure is still teachable
-- it works beautifully with modeling patterns like node splitting and cut extraction
-
-## Variant Chooser
-
-| Situation | Best first model | Why it fits | Main danger |
-| --- | --- | --- | --- |
-| plain throughput from `s` to `t` | max flow | direct network interpretation | forgetting reverse edges |
-| edge-disjoint paths | max flow with unit capacities | integrality gives path count | using plain graph search greedily |
-| vertex-disjoint paths | node splitting + max flow | vertex capacities become edge capacities | splitting source/sink incorrectly |
-| blocking / removal certificate | max flow then residual cut extraction | theorem gives the certificate directly | printing residual edges instead of original edges |
-| simple one-to-one bipartite compatibility | matching first | the statement is already a matching model | overbuilding a full flow reduction too early |
-| bipartite matching with capacities | flow reduction | source-left-right-sink structure is natural | using plain matching when capacities exceed `1` |
-| every edge has mandatory lower and upper flow bounds | lower-bounds circulation reduction | plain max flow becomes the engine after subtracting lowers | sign mistakes in the balance array |
-| minimum cost under capacities | min-cost flow | cost matters, not just amount | using plain max flow and losing the objective |
-| many pairwise min-cuts | Gomory-Hu on top of max flow | compresses all pair min-cuts into one tree | thinking repeated independent flow is the only route |
-
-Two quick reject rules:
-
-- if the objective is additive path cost, think shortest paths before flow
-- if the statement is simple one-to-one bipartite matching, matching language is often cleaner than full flow language
-
-## Worked Examples
-
-### Example 1: Why Reverse Edges Matter
-
-Suppose your first augmenting path sends flow through an edge that later should have been used differently.
-
-Without backward residual edges:
-
-- that choice would be permanent
-
-With backward residual edges:
-
-- a future augmenting path can partially undo the old routing
-- then reroute that amount through a better structure
-
-This is the deepest conceptual difference between:
-
-- "greedily pick paths"
-- and "maintain a residual network"
-
-### Example 2: `FFLOW` Is Plain Throughput Modeling
-
-In [FFLOW](../../../practice/ladders/graphs/flow/fflow/), the statement is really:
-
-- maximize how much quantity can go from `1` to `N`
-- every connection has a capacity
-
-That is already the max-flow problem.
-
-The only modeling wrinkle is that the graph is undirected in the statement, so each undirected edge becomes:
-
-- one directed capacity edge each way
-
-After that, nothing conceptually new remains.
-
-This is the right first reminder that:
-
-- flow problems are often solved at modeling time
-- Dinic is only the engine
-
-### Example 3: Node Splitting Turns Vertex Limits Into Edge Limits
-
-Suppose every internal vertex may be used at most once.
-
-Flow engines know how to enforce edge capacities, not vertex capacities directly.
-
-So split each original vertex `v` into:
-
-- `vin`
-- `vout`
-
-and add the internal edge:
-
-$$
-vin \to vout
-$$
-
-with capacity equal to the allowed usage of `v`.
-
-Then:
-
-- incoming edges point to `vin`
-- outgoing edges leave from `vout`
-
-This is one of the highest-value reductions in the whole topic.
-
-In practice, always pause for one more question:
-
-- are `s` and `t` also capacity-limited, or only the internal vertices?
-
-That small semantic check is where many otherwise-correct reductions go wrong.
-
-### Example 4: `Police Chase` Is Really A Min-Cut Certificate Problem
-
-In [Police Chase](../../../practice/ladders/graphs/flow/policechase/), the object you finally print is not:
-
-- an augmenting path decomposition
-
-It is:
-
-- a minimum cut certificate
-
-The flow computation gives the value.
-
-Then one DFS/BFS from `s` in the final residual graph gives the reachable side `A`.
-
-Every original edge crossing from `A` to `V \setminus A` is part of a valid minimum cut.
-
-This example is perfect for internalizing:
-
-- max flow gives the number
-- the residual graph gives the witness
-
-### Example 5: Matching Is Sometimes Flow In Disguise
-
-For bipartite matching, you can build:
-
-- `s -> left vertices`
-- left-to-right compatibility edges
-- `right vertices -> t`
-
-with unit capacities.
-
-Then an integral max flow corresponds to a matching.
-
-This is extremely useful conceptually, but in contest practice:
-
-- if the problem is plain bipartite matching, use matching language first
-- if capacities or extra supply constraints appear, flow often becomes the cleaner model
-
-That is the right boundary to remember:
-
-- matching is often the cleaner first story
-- flow is the more general capacity language sitting behind it
-
-### Example 6: Gomory-Hu Is "Many Cuts" On Top Of Max Flow
-
-[MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/) is the repo's first solved rep for the dedicated sibling lane [Gomory-Hu Tree](../gomory-hu/), not a new base flow engine.
-
-It is teaching a meta-pattern:
-
-- repeated max-flow computations can compress many pairwise min-cut answers into one cut tree
-
-So flow is not only a terminal tool. It can be a subroutine inside a larger structure.
-
-## Algorithm And Pseudocode
-
-Repo starter template:
-
-- [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp)
-
-### Dinic High-Level Skeleton
+- **Use when:** the statement asks "how much can be sent / downloaded / transported from $A$ to $B$ at once", every link (or vertex) has a limit, and amounts may split over many routes; "the fewest edges (or the cheapest set of edges) to remove so that no route from $A$ to $B$ remains"; "the most edge-disjoint routes"; "each worker can take at most $k$ jobs, each job needs one worker"; $V$ up to a few thousand and $E$ up to about $10^5$.
+- **Do not use when:**
+  - each unit also pays a cost and the total cost matters: [Min-Cost Flow](../min-cost-flow/);
+  - only one best route is wanted (shortest, cheapest, widest): that is a path problem, [Shortest Paths](../shortest-paths/);
+  - plain one-to-one bipartite pairs with no capacities: [Matching](../matching/) (Kuhn or Hopcroft–Karp) is shorter to code, although flow also works;
+  - the cut has no fixed $s$ and $t$ ("split the graph into two parts as cheaply as possible"): [Global Min Cut](../global-min-cut/);
+  - you must choose a subset of items with gains, costs and "needs" rules: the flow is the engine, but the modeling is on [Min-Cut Modeling](../min-cut-modeling/).
+- **Key idea:** keep for every edge a forward residual capacity $c - f$ and a reverse residual capacity $f$; while some $s \to t$ path has positive residual capacity on every arc, push its bottleneck along it. When no such path exists, the vertices still reachable from $s$ form a cut whose capacity equals the flow, so the flow is maximum and the cut is minimum. Dinic finds those paths in phases: BFS levels, then a blocking flow by DFS.
+- **Complexity:** Dinic $O(V^2 E)$ in the worst case (a loose bound; usually far faster), $O(E \sqrt V)$ on unit networks such as matching; the cut is one more BFS, $O(V + E)$. Memory $O(V + E)$: two arcs of 16 bytes per edge, 32 KB for Download Speed ([numbers](#how-far-it-scales)).
+- **Template:** [dinic.cpp](#the-template): `Dinic d(n + 1)` with `add_edge(u, v, cap)`, `max_flow(s, t)`, `min_cut_side(s)`. **Convention:** vertices $1..n$ as read from the input (vertex 0 unused, or free for a super source); directed edges; `long long` capacities and flow.
+- **Main trap:** forgetting the reverse arc or not updating it ([Common Mistakes](#common-mistakes) 1), `int` for the total flow (mistake 2), an undirected edge stored in one direction only (mistake 3), and reading the cut before the flow is maximum or from the original graph (mistake 4).
+- **After this page you can:**
+  1. model a "how much can get through" statement as a flow network with $s$, $t$ and capacities;
+  2. explain why reverse arcs are needed and run Dinic by hand on a small network;
+  3. prove max-flow = min-cut and print a minimum cut from the residual graph;
+  4. reduce undirected edges, several sources and sinks, vertex capacities, disjoint paths and bipartite matching to one max flow (Going Deeper);
+  5. choose between Dinic, Edmonds–Karp, capacity scaling and push-relabel (Going Deeper).
+
+## Before You Start
+
+- **BFS** ([BFS And DFS](../bfs-dfs/)): BFS from $s$ gives every vertex its distance in edges; Dinic's levels are exactly these distances in the residual graph.
+- **DFS with an explicit edge index**: Dinic's DFS resumes each vertex's edge list where it stopped, through a pointer `ptr[u]`.
+- **Graphs as edge lists** ([Graph Modeling](../graph-modeling/)): each edge is stored once in its tail's list; here each edge also stores the index of its partner (the reverse arc).
+- **Overflow**: $10^3$ edges of capacity $10^9$ already add up to $10^{12}$, beyond 32 bits.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In the directed graph $1 \to 2$, $1 \to 3$, $2 \to 4$, $3 \to 2$, $4 \to 5$, what is the BFS distance (in edges) from 1 to 5, and which vertices are at distance 2?
+2. Edges are stored as `g[u].push_back({v, ...})`. Right after adding $u \to v$ and then $v \to u$, at which index of `g[v]` is the second one?
+3. Can `int` hold $1000 \cdot 10^9$?
+
+<Hint title="Answers">
+1. Distance 3 ($1 \to 2 \to 4 \to 5$); at distance 2 there is only vertex 4 (vertex 2 is at distance 1 directly) ([BFS And DFS](../bfs-dfs/)).
+2. At index `g[v].size() - 1` after the push, which is `g[v].size()` read *before* the push: that is exactly how `add_edge` records the partner index.
+3. No: `int` stops near $2.1 \cdot 10^9$; use `long long`.
+</Hint>
+
+**Key terms**
+
+- **flow network**: a directed graph with a **capacity** $c(u, v) \ge 0$ on every edge, a source $s$ and a sink $t$.
+- **flow**: an amount $f(u, v)$ on every edge with $0 \le f \le c$ (capacity rule) and, at every vertex other than $s$ and $t$, as much coming in as going out (**conservation**). Its **value** $|f|$ is the net amount leaving $s$.
+- **residual graph**: for every edge $u \to v$, a forward arc with capacity $c - f$ (how much more can go) and a reverse arc $v \to u$ with capacity $f$ (how much can be sent back, cancelling flow).
+- **augmenting path**: an $s \to t$ path in the residual graph whose arcs all have positive residual capacity; its **bottleneck** is the smallest of them.
+- **$s$-$t$ cut** $(S, T)$: a split of the vertices with $s \in S$, $t \in T$; its **capacity** is the sum of the capacities of the edges from $S$ to $T$.
+- **level graph**: the arcs $u \to v$ of the residual graph with $\text{level}(v) = \text{level}(u) + 1$, where levels are BFS distances from $s$.
+- **blocking flow**: a flow in the level graph after which every $s \to t$ path of the level graph has a full arc.
+
+## Motivating Problem: Download Speed
+
+> A network has $n$ computers and $m$ connections. Connection $i$ lets computer $a$ send data to computer $b$ at
+> speed $c$. Computer 1 is the server, computer $n$ is Kotivalo's. What is the maximum speed at which he can
+> download from the server, using the connections in the network?
+> Limits: $1 \le n \le 500$, $1 \le m \le 1000$, $1 \le a, b \le n$, $1 \le c \le 10^9$. Time limit 1 s, memory 512 MB.
+
+This is CSES [1694 - Download Speed](https://cses.fi/problemset/task/1694).
+
+**Input:** $n$ and $m$, then $m$ lines $a$ $b$ $c$. **Output:** one integer, the maximum speed.
+
+**Sample input:**
 
 ```text
-flow = 0
-while BFS builds a level graph from s to t:
-    reset current-edge pointers
-    while DFS can push positive flow through the level graph:
-        add pushed amount to flow
-return flow
+4 5
+1 2 3
+2 4 2
+1 3 4
+3 4 5
+4 1 3
 ```
 
-### Level-Graph BFS
+**Sample output:**
 
 ```text
-level[*] = -1
-level[s] = 0
-queue q = [s]
-
-while q not empty:
-    u = pop front
-    for each residual edge (u, v) with cap > 0:
-        if level[v] == -1:
-            level[v] = level[u] + 1
-            push v
-
-return level[t] != -1
+6
 ```
 
-### Blocking-Flow DFS
+By hand: 2 units go $1 \to 2 \to 4$ (the edge $2 \to 4$ allows 2) and 4 units go $1 \to 3 \to 4$ (the edge $1 \to 3$ allows 4), together 6. Nothing more is possible: the two edges $1 \to 3$ (4) and $2 \to 4$ (2) separate $\lbrace 1, 2 \rbrace$ from $\lbrace 3, 4 \rbrace$, and every unit must cross one of them, so at most $4 + 2 = 6$. The edge $4 \to 1$ points the wrong way and never helps.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$V$ vertices numbered $1..n$, $E$ directed edges $u \to v$ with capacity $c(u, v)$, source $s = 1$, sink $t = n$. A flow $f$ obeys
+$0 \le f(u, v) \le c(u, v)$ on every edge and conservation at every vertex other than $s$ and $t$; its value is
+
+$$|f| = \sum_{v} f(s, v) - \sum_{v} f(v, s).$$
+
+For a cut $(S, T)$, $\text{cap}(S, T) = \sum c(u, v)$ over edges $u \in S$, $v \in T$.
+
+### Brute Force: Greedy Paths, Or Every Cut
+
+**Greedy paths.** Find any path from $s$ to $t$ with room left, push as much as it allows, repeat until no path is left. On the [worked example](#worked-example-step-by-step) the first path $1 \to 2 \to 4 \to 6$ takes 2 units, and then nothing else gets through, although 3 is possible ([counterexample](#counterexample-no-reverse-arcs)). Greedy path choices cannot be undone.
+
+**Every cut.** As the sample shows, every cut bounds the flow from above. Trying all $2^{n-2}$ cuts finds the best bound; it is the brute force of the [test kits](#generate-tests-and-compare), and it is hopeless for $n = 500$.
+
+### The Idea: Allow Undoing
+
+Keep the **residual graph**. For every edge $u \to v$ carrying $f$ out of $c$:
+
+- the forward arc $u \to v$ has residual capacity $c - f$: we may still send that much;
+- the reverse arc $v \to u$ has residual capacity $f$: sending $x$ along it means **cancelling** $x$ units on $u \to v$.
+
+Now repeat: find an $s \to t$ path in the residual graph (an augmenting path), push its bottleneck, update both arcs of every edge on it. A path may use reverse arcs, so a later path can reroute flow that an earlier path sent badly.
+
+<GraphAlgoFrame def={residualFigureDef} lang="en" />
+
+**What to notice:** this is the worked example after its first path sent 2 units along $1 \to 2 \to 4 \to 6$. Solid arcs show the capacity left, dashed arcs are reverse arcs. The highlighted path $1 \to 5 \to 4 \to 2 \to 3 \to 6$ uses the reverse arc $4 \to 2$: in the real network one unit that went $2 \to 4 \to 6$ is rerouted $2 \to 3 \to 6$, and the unit from 5 takes its place on $4 \to 6$. Without that arc the flow would stay at 2.
+
+When no augmenting path is left, we stop; [Why It Works](#why-it-works) proves the flow is then maximum. **Dinic's algorithm** organises the search: each phase runs one BFS from $s$ over residual arcs to get levels, then pushes flow only along arcs that go one level deeper, by a DFS that never re-scans a dead arc (`ptr[u]`). A phase ends when the level graph is blocked; the next BFS then finds a strictly longer shortest path.
+
+### How Far It Scales
+
+**Size.** `add_edge` stores two arcs (`int to, rev; long long cap` = 16 bytes each), so 32 bytes per input edge, plus three vectors per vertex.
+
+| problem | $V$ | arcs stored | memory for arcs |
+| --- | --- | --- | --- |
+| Download Speed ($m = 1000$) | 501 | 2 000 | 32 KB |
+| FFLOW ($M = 30\,000$ undirected) | 5 001 | 120 000 | 1.9 MB |
+| $E = 10^6$ directed edges | — | $2 \cdot 10^6$ | 32 MB |
+
+**Time.** Bounds for Download Speed ($V = 500$, $E = 1000$, total flow up to $|f| \le 10^{12}$):
+
+| method | worst case | at the limits | in 1 s? |
+| --- | --- | --- | --- |
+| every cut | $2^{V-2} E$ | $2^{498}$ cuts | only $V \le 20$ |
+| any augmenting path (Ford–Fulkerson) | $O(E \lvert f \rvert)$ | $10^{15}$ | not guaranteed |
+| shortest path (Edmonds–Karp) | $O(V E^2)$ | $5 \cdot 10^8$ | yes in practice |
+| Dinic | $O(V^2 E)$ | $2.5 \cdot 10^8$ | yes, under 0.01 s |
+
+The Dinic bound is far from tight on real tests. Measured on the kits of this page (Apple M4, Apple clang 21, `-O2`): Download Speed max tests under 0.01 s; FFLOW ($V = 5000$, $60\,000$ directed edges) 0.05–0.25 s with the template's Dinic. As a rule of thumb, Dinic handles $V \approx 10^4$, $E \approx 10^5$ in contest time limits.
+
+**Recursion.** The DFS goes at most one level per call, so its depth is at most the level of $t$, below $V$: 500 here, 5000 in FFLOW, safe for the default stack.
+
+## Worked Example, Step By Step
+
+Six vertices, $s = 1$, $t = 6$, edges (in this order): $1 \to 2$ (2), $1 \to 5$ (3), $2 \to 4$ (2), $2 \to 3$ (1), $3 \to 6$ (3), $4 \to 6$ (2), $5 \to 4$ (1). It is the template's demo `main` and edge case 6 of the Download Speed kit. Each figure shows flow/capacity on every edge.
+
+<GraphAlgoFrame def={flowDef} step={F.start} lang="en" />
+
+**What to notice:** all flows are 0. Behind each drawn edge, `add_edge` stored two arcs: the forward one with the capacity and a reverse one with 0.
+
+<GraphAlgoFrame def={flowDef} step={F.levels1} lang="en" />
+
+**What to notice:** the first BFS gives levels 1:0; 2 and 5:1; 3 and 4:2; 6:3. Shortest augmenting paths have 3 edges; the DFS may only go from level $k$ to level $k + 1$.
+
+<GraphAlgoFrame def={flowDef} step={F.push1} lang="en" />
+
+**What to notice:** the DFS from 1 tries $1 \to 2$ first, then $2 \to 4$ (it comes before $2 \to 3$ in 2's list), then $4 \to 6$: bottleneck 2. Now $1 \to 2$ and $4 \to 6$ are full. The DFS then tries $1 \to 5 \to 4$, but $4 \to 6$ is full: dead end, and $1 \to 2$ is full too, so phase 1 ends with flow 2. The path $1 \to 2 \to 3 \to 6$ would also have had 3 edges, but $1 \to 2$ is already used up.
+
+<GraphAlgoFrame def={flowDef} step={F.levels2} lang="en" />
+
+**What to notice:** the second BFS uses residual arcs, including reverse ones: 1:0, 5:1, 4:2, then 2 at level 3 through the reverse arc $4 \to 2$ (capacity 2), 3:4, 6:5. The shortest augmenting path now has 5 arcs: longer than before, as Dinic guarantees.
+
+<GraphAlgoFrame def={flowDef} step={F.push2} lang="en" />
+
+**What to notice:** the path $1 \to 5 \to 4 \to 2 \to 3 \to 6$ carries 1. Its step $4 \to 2$ cancels one unit on $2 \to 4$ (now 1/2): the unit that came from 2 into 4 now goes $2 \to 3 \to 6$ instead, and the unit from 5 takes its place on $4 \to 6$. Total flow 3.
+
+<GraphAlgoFrame def={flowDef} step={F.cut} lang="en" />
+
+**What to notice:** a third BFS cannot reach 6, so 3 is the maximum. `min_cut_side(1)` reaches $S = \lbrace 1, 5 \rbrace$ ($1 \to 5$ still has 2 left; $5 \to 4$ and $1 \to 2$ are full). The cut edges are $1 \to 2$ (2) and $5 \to 4$ (1): $2 + 1 = 3$ = the flow. Final flows: $1 \to 2$ 2, $1 \to 5$ 1, $2 \to 4$ 1, $2 \to 3$ 1, $3 \to 6$ 1, $4 \to 6$ 2, $5 \to 4$ 1.
+
+## Guided Exercise
+
+The player runs the template's Dinic on any network you type (vertices $1..n$, $s = 1$, $t = n$; edges `u-v:capacity`, directed), then `min_cut_side`. Predict, then check.
+
+1. Step to the end of phase 1. Which edges are full, and why can the path $1 \to 5 \to 4 \to 6$ not be used in this phase?
+2. Change $2 \to 3$ to capacity 2 (`2-3:2`). Predict the maximum flow and the minimum cut before running.
+3. Change the order: put `2-3:1` before `2-4:2` in the edge list. Does phase 1 still need a reverse arc later? Is the maximum flow the same?
+4. Enter the Download Speed sample (`1-2:3 2-4:2 1-3:4 3-4:5 4-1:3`). How many phases, and which cut is printed?
+
+<FlowViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$1 \to 2$ and $4 \to 6$ are full after the first push. $1 \to 5 \to 4 \to 6$ has 3 edges and fits the levels, but $4 \to 6$ has no residual capacity left, so the DFS reaches a dead end at 4 and advances `ptr`.
+</Hint>
+
+<Hint title="Check 2">
+Flow 3 again. The cut $\lbrace 1 \to 2, 5 \to 4 \rbrace$ still has capacity 3 and every unit must cross it. Only the routing changes: with more room on $2 \to 3$ nothing more can enter 2, because $1 \to 2$ is the limit.
+</Hint>
+
+<Hint title="Check 3">
+Now the DFS from 2 tries $2 \to 3$ first: phase 1 pushes $1 \to 2 \to 3 \to 6$ (1), $1 \to 2 \to 4 \to 6$ (1) and $1 \to 5 \to 4 \to 6$ (1). Flow 3 in one phase, no reverse arc needed. The maximum never depends on the order; the path choices do.
+</Hint>
+
+<Hint title="Check 4">
+One phase with two pushes ($1 \to 2 \to 4$ carries 2, $1 \to 3 \to 4$ carries 4), flow 6. `min_cut_side` reaches $\lbrace 1, 2 \rbrace$ ($1 \to 2$ has 1 left), so the cut is $2 \to 4$ (2) and $1 \to 3$ (4).
+</Hint>
+
+## Why It Works
+
+Let $f$ be any flow and $(S, T)$ any $s$-$t$ cut.
+
+### Claim 1: The Flow Crosses Every Cut
+
+$$|f| = \sum_{u \in S, v \in T} f(u, v) - \sum_{u \in T, v \in S} f(u, v).$$
+
+*Proof.* Add the conservation equations (out minus in = 0) of every vertex of $S$ other than $s$ to the definition of $|f|$ (out of $s$ minus into $s$). An edge with both ends in $S$ appears once with $+$ and once with $-$ and cancels; what remains are the edges leaving $S$ (with $+$) and entering $S$ (with $-$).
+
+### Claim 2: Every Flow Is At Most Every Cut (Weak Duality)
+
+From Claim 1, $|f| \le \sum_{u \in S, v \in T} f(u, v) \le \sum_{u \in S, v \in T} c(u, v) = \text{cap}(S, T)$, because the subtracted term is $\ge 0$ and $f \le c$.
+
+### Claim 3: No Augmenting Path Means Maximum Flow, And The Reachable Set Is A Minimum Cut
+
+Suppose the residual graph has no $s \to t$ path. Let $S$ be the vertices reachable from $s$ through arcs of positive residual capacity, and $T$ the rest; $t \in T$. Then:
+
+- every edge $u \to v$ with $u \in S$, $v \in T$ is **full** ($f = c$): otherwise its forward arc would make $v$ reachable;
+- every edge $u \to v$ with $u \in T$, $v \in S$ is **empty** ($f = 0$): otherwise its reverse arc $v \to u$ would make $u$ reachable.
+
+By Claim 1, $|f| = \text{cap}(S, T)$. By Claim 2 no flow can exceed $\text{cap}(S, T)$, so $f$ is maximum, and no cut can be smaller than $|f|$, so $(S, T)$ is minimum. Conversely, if an augmenting path exists, pushing its bottleneck $\Delta \gt 0$ keeps a valid flow (each arc has room for $\Delta$; conservation holds at every inner vertex of the path because one unit enters and one leaves) and raises $|f|$ by $\Delta$. Together: **a flow is maximum iff it has no augmenting path, and then max flow = min cut** (the max-flow min-cut theorem). This is what `min_cut_side` computes.
+
+### Claim 4: Integral Capacities Give An Integral Maximum Flow
+
+If every capacity is an integer, every residual capacity stays an integer, so every bottleneck is a positive integer: the flow grows by at least 1 per augmentation and stays integral. The algorithm stops (the value is bounded by any cut) with an integral maximum flow. This is why flow can count discrete things: disjoint paths, pairs of a matching, assignments.
+
+Dinic stops too: each phase makes the BFS distance of $t$ strictly larger, so there are at most $V - 1$ phases ([proof in Going Deeper](#dinic-why-at-most-v--1-phases)).
+
+### Counterexample: No Reverse Arcs
+
+Drop the reverse arcs and run the same path search on the worked example. The first path $1 \to 2 \to 4 \to 6$ takes 2 units:
+
+<GraphAlgoFrame def={noReverseFigureDef} lang="en" />
+
+**What to notice:** from 1 only 5 and 4 are reachable; 4's only way out ($4 \to 6$) is full. The search stops at 2, but the maximum is 3. The proof of Claim 3 breaks exactly here: the reachable set $\lbrace 1, 4, 5 \rbrace$ has the edge $2 \to 4$ coming **into** it with 2 units of flow, so by Claim 1 the flow ($2 + 2 - 2 = 2$) is less than the cut's capacity (4). Only the reverse arc $4 \to 2$ would let the search see that this flow can be moved.
+
+## Implementation
+
+The algorithm in pseudocode:
 
 ```text
+max_flow(s, t):
+    flow = 0
+    while BFS from s over arcs with cap > 0 reaches t:      // phase: levels
+        ptr[v] = 0 for all v
+        while (x = dfs(s, +inf)) > 0: flow += x              // blocking flow
+    return flow
+
 dfs(u, pushed):
-    if u == t or pushed == 0:
-        return pushed
-
-    iterate edges from ptr[u] onward:
-        choose residual edge (u, v) with:
-            cap > 0
-            level[v] = level[u] + 1
-        try = dfs(v, min(pushed, cap))
-        if try > 0:
-            decrease forward residual capacity
-            increase reverse residual capacity
-            return try
-
+    if u == t: return pushed
+    for each arc e = u -> v from ptr[u] on:                  // never re-scan a dead arc
+        if e.cap > 0 and level[v] == level[u] + 1:
+            x = dfs(v, min(pushed, e.cap))
+            if x > 0: e.cap -= x; reverse(e).cap += x; return x
+        ptr[u]++
     return 0
 ```
 
-This `ptr[u]` optimization is the practical difference between:
+### The Template
 
-- re-scanning dead edges constantly
-- and treating each phase as near-linear in the level graph size
+<CodeFromFile path="templates/graphs/dinic.cpp" mark="33-38,58-70,72-81,85-97" />
 
-## Implementation Notes
+- **`add_edge` (33–38):** the forward arc goes to the end of `g[u]`, the reverse arc (capacity 0) to the end of `g[v]`; each stores the other's index in `rev`. For an undirected edge call it twice.
+- **`bfs` (40–56):** levels from $s$ over arcs with `cap > 0`, reverse arcs included; returns whether $t$ is reachable.
+- **`dfs` (58–70):** follows only arcs one level deeper. `cid` is a reference to `ptr[u]`, so an arc that led to a dead end is skipped for the rest of the phase. On success it subtracts on the arc and adds on its partner `g[e.to][e.rev]`.
+- **`max_flow` (72–81):** phases until $t$ is unreachable; each phase pushes paths until the DFS returns 0. Call it once per object: it consumes the capacities.
+- **`min_cut_side` (85–97):** after `max_flow`, a BFS over arcs with `cap > 0`: `side[v]` is true for the source side $S$ of a minimum cut. A cut edge is an input edge $u \to v$ with `side[u] && !side[v]`.
 
-### 1. Reverse Edges Are Not Optional
+### Full Solution Of The Motivating Problem
 
-Every added edge must know its reverse partner.
+Every connection is one directed edge; the answer is `max_flow(1, n)`.
 
-The repo template stores:
+<CodeFromFile path="solutions/graphs/flow/downloadspeed.cpp" mark="95-110" />
 
-- `to`
-- `rev`
-- `cap`
+- Vertices are used as read: `Dinic d(n + 1)`, vertex 0 unused.
+- The answer reaches $1000 \cdot 10^9 = 10^{12}$: `long long` everywhere.
+- Self-loops and parallel connections need no special case: a self-loop never goes one level deeper, and parallel edges are just several arcs.
+- $n = 1$ would make $s = t$, where `max_flow` never stops; the solution prints 0 for it.
 
-That `rev` index is the mechanical way to update residual capacities in both directions.
+## Common Mistakes
 
-### 2. Undirected Capacity Statements Still Become Directed Residual Edges
+**1. No reverse arc, or not updating it.** The residual graph is the whole point.
 
-For an undirected edge with capacity `c`, the common contest model is:
+```cpp
+e.cap -= tr;                 // forward arc updated...
+// g[e.to][e.rev].cap += tr; // ...partner forgotten: flow can never be undone
+```
 
-- add directed edge `u -> v` with capacity `c`
-- add directed edge `v -> u` with capacity `c`
+Test: the [worked example](#worked-example-step-by-step) (Download Speed edge case 6) prints 2 instead of 3.
 
-Each of those directed edges still gets its own reverse residual edge in the implementation.
+**2. `int` for capacities or the flow.**
 
-So "undirected edge" and "reverse residual edge" are different concepts. Mixing them up is one of the easiest flow bugs.
+```cpp
+int flow = 0;  // 1000 edges of capacity 1e9 overflow
+```
 
-### 3. Node Splitting Usually Excludes Special Vertices
+Test: $n = 2$ with 1000 parallel edges $1 \to 2$ of capacity $10^9$ (edge case 4); the answer is $10^{12}$.
 
-If the source or sink should not be capacity-limited in the same way as internal nodes:
+**3. An undirected edge stored once.** "Street between $a$ and $b$" is two directed edges, each with its own reverse arc:
 
-- do not blindly split them with the same rule
+```cpp
+d.add_edge(a, b, 1);  // missing: d.add_edge(b, a, 1);
+```
 
-Always read the semantic constraint, not just the syntax of the reduction.
+Test: Police Chase with the street written as `3 1` (its edge case 6): the flow must be able to use it from 1 to 3.
 
-### 4. Long Long Is The Safe Default
+**4. Reading the cut wrongly.** The cut is read **after** `max_flow`, by BFS over **residual** arcs (`cap > 0`, reverse arcs included), and reported as **input** edges with one end on each side. A BFS over the original edges, or before the flow finishes, gives a set that is not a minimum cut. For undirected streets, a street crosses the cut when `side[a] != side[b]`:
 
-Contest capacities often fit in `int`, but total flow may not.
+```cpp
+if (side[a] && !side[b]) print(a, b);  // misses the streets written "b a"
+```
 
-Safe habit:
+Test: Police Chase edge case 6 (`3 1`, `1 2`, `2 3`): the answer is 2 streets, this prints one.
 
-- store capacities and total flow in `long long`
+**5. $s = t$.** `max_flow(s, s)`: the DFS returns `pushed` at once, forever. Guard it (Download Speed with $n = 1$).
 
-### 5. Residual Reachability Happens After Max Flow Finishes
+**6. 0-based structure, 1-based vertices.** `Dinic d(n)` with vertices $1..n$ writes past the end on vertex $n$ (the sanitizers in the kit report it). Use `Dinic d(n + 1)`.
 
-For min-cut certificate tasks, the final DFS/BFS is on the residual graph **after** the algorithm has terminated.
+## Generate Tests And Compare
 
-Doing that traversal early gives meaningless cut information.
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`, shrinking a failing case) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to flow.
 
-### 6. Parallel Edges Are Usually Fine
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Download Speed (motivating) | every vertex set $S$ with $1 \in S$, $n \notin S$: cheapest cut ($n \le 16$) | 7 |
+| Police Chase | every vertex set: fewest crossing streets | 7 |
+| Maximum Flow (AOJ GRL_6_A) | every vertex set, 0-based | 7 |
+| FFLOW | every vertex set, undirected edges | 6 |
 
-Most Dinic implementations handle parallel edges naturally.
+Police Chase accepts any minimum set, so it has a checker: it recomputes the minimum with its own unit-capacity augmentation (independent of Dinic), and checks that the printed streets exist, are distinct, and disconnect 1 from $n$.
 
-Do not over-normalize the graph unless the problem demands it.
+The brute force uses Claim 2 and 3 the other way round: it never builds a flow, it tries every cut. Agreement on hundreds of inputs checks the flow code against the theorem.
 
-### 7. Multi-Source Or Multi-Sink Usually Means Super Nodes
+<CodeFromFile path="solutions/graphs/flow/downloadspeed.gen.cpp" mark="8-15" />
 
-If the statement gives:
+Small inputs have $n \le 8$ with capacities 1–5, up to $10^9$, or a path-like graph with backward edges (reroutes). Max inputs have $n = 500$, $m = 1000$: random edges; $1 \to v \to n$ for every $v$ (answer about $5 \cdot 10^{11}$); a layered graph (BFS distance 11, many phases); a long path with chords.
 
-- several suppliers
-- several consumers
-- multiple allowed starts or exits
+<CodeFromFile path="solutions/graphs/flow/downloadspeed.brute.cpp" />
 
-the usual reduction is:
+Run: `bash ../../../scripts/stress.sh downloadspeed 500` in `solutions/graphs/flow` (Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py templates/graphs/dinic.cpp solutions/graphs/flow --max 3` from the repository root.
 
-- add a super source connected to every real source
-- add a super sink connected from every real sink
+**What the kit caught.** Bugs injected on purpose: no reverse-arc update (mistake 1) fails edge case 6, the worked example (prints 2); `int flow` (mistake 2) fails edge case 4; Police Chase printing only `side[a] && !side[b]` (mistake 4) fails its edge case 6. `dinic.test.cpp` compares the template with the brute-force cut on 4000 random networks and checks that `min_cut_side` is a cut of capacity equal to the flow.
 
-with capacities that match the model.
+**When a flow test fails,** print every input edge with its final flow (`capacity − residual cap of the forward arc`) and the side of each vertex. Check conservation at every vertex, that every cut edge is full, and that every edge back into $S$ is empty: the first violated line points at the bug.
 
-This is often cleaner than trying to special-case the base engine.
+**Edge-case checklist for flow:**
 
-### 8. Cut Extraction Must Be Read On The Original Graph
+- $t$ unreachable from $s$ (answer 0, cut = edges out of the reachable part);
+- edges pointing into $s$ or out of $t$ only;
+- the answer beyond 32 bits;
+- self-loops, parallel edges, antiparallel pairs, an edge $t \to s$;
+- a network where the second phase must use a reverse arc;
+- undirected edges listed in both orders;
+- the smallest network: $n = 2$, one edge.
 
-After max flow finishes:
+The generators cover all of them ($n = 1$ is not generated: see mistake 5).
 
-- run reachability on the **residual graph**
-- but interpret the answer on the **original graph**
+## Going Deeper
 
-For a min-cut certificate, the interesting edges are original edges crossing from the reachable side to the unreachable side.
+The core is one engine (Dinic), one theorem (max-flow min-cut) and one read-off (the cut). This layer is the reference:
+the other max-flow algorithms with their bounds, the standard reductions that turn a statement into a single max flow,
+special inputs and constant-factor tricks, and where the theory comes from.
 
-Printing residual edges directly is almost always wrong.
+## Variants
 
-### 9. Max Flow Is Often Only The First Layer
+### Ford–Fulkerson And Edmonds–Karp
 
-Many contest tasks continue after the base engine:
+**Ford–Fulkerson** is the method of [the idea](#the-idea-allow-undoing) with *any* augmenting path (often found by DFS). With integral capacities it stops after at most $|f^*|$ augmentations (Claim 4), so $O(E \cdot |f^*|)$: fine when the answer is small (unit capacities, $|f^*| \le V$), bad when capacities are $10^9$. With irrational capacities it may not stop at all.
 
-- read a cut
-- reconstruct chosen edges
-- build a Gomory-Hu tree
-- add costs and move to min-cost flow
+**Edmonds–Karp** always takes a *shortest* augmenting path (BFS). The BFS distance of every vertex never decreases, and each augmentation saturates some arc $u \to v$ on a shortest path; before that arc can be used again, the distance of $u$ must grow by 2. So each arc is the bottleneck at most $V/2$ times: $O(VE)$ augmentations of $O(E)$ each, $O(VE^2)$ in total, independent of the capacities (Edmonds and Karp, 1972). It is Dinic with one path per BFS.
 
-So after finding a valid max-flow reduction, always ask:
+**Pitfall:** a DFS that may revisit vertices in one search can loop; mark visited vertices per search.
 
-- is the theorem asking me for the value, the certificate, or a richer structure on top?
+### Dinic: Why At Most V − 1 Phases
 
-This one question often determines whether you should stop at Dinic or keep going into:
+Let $d$ be the BFS distance from $s$ to $t$ at the start of a phase. During the phase, augmentations only use arcs $u \to v$ with $\text{level}(v) = \text{level}(u) + 1$; the reverse arcs they create go one level *up*. So any $s \to t$ path in the residual graph that uses only level-increasing arcs has length exactly $d$, and every path of length $d$ is in the level graph. The blocking flow kills all those paths. Any remaining path must use an arc that does not go one level deeper (same level, upward, or a new reverse arc), so its length is at least $d + 1$. Distances range over $1..V-1$: at most $V - 1$ phases.
 
-- cut extraction
-- decomposition
-- or min-cost / Gomory-Hu style extensions
+**One phase costs $O(VE)$** with the `ptr` pointers: each DFS call either finds a path (at most $V$ arcs long, and it saturates one arc, so at most $E$ paths per phase) or advances a pointer past a dead arc (at most $E$ advances per phase). Total $O(V^2 E)$.
 
-## Beyond Plain Max Flow
+**Unit networks** (every vertex other than $s, t$ has one incoming or one outgoing arc, all capacities 1, as in [bipartite matching](#bipartite-matching-and-assignment)): each phase is $O(E)$ and there are $O(\sqrt V)$ phases, so $O(E \sqrt V)$, the Hopcroft–Karp bound. With unit capacities in general, $O(E \min(\sqrt E, V^{2/3}))$ (CP-Algorithms, *Dinic*).
 
-This page is intentionally centered on the core contest pattern:
+### Capacity Scaling
 
-- single-source, single-sink maximum flow
-- residual graph
-- Dinic as the default engine
-- min-cut extraction and modeling reductions
+Run the phases only on arcs with residual capacity $\ge \Delta$, for $\Delta = 2^k, 2^{k-1}, \dots, 1$ ($2^k$ the largest power of two not above the largest capacity). Large capacities are routed first; at the end of a round with threshold $\Delta$ the remaining flow is less than $2 E \Delta$, so the next round has at most $2E$ augmentations: $O(E^2 \log C)$ in total for scaling Ford–Fulkerson (Kleinberg–Tardos §7.3). The FFLOW solution combines it with Dinic's phases:
 
-Important next-layer topics include:
+<CodeFromFile path="solutions/graphs/flow/fflow.cpp" mark="91-108" />
 
-- [Min-Cost Flow](../min-cost-flow/)
-- [Flow With Lower Bounds](../flow-lower-bounds/)
-- push-relabel engine refinements
-- Gomory-Hu trees for many pairwise cuts
+On FFLOW's max tests the plain template is just as fast (0.05–0.25 s); scaling is insurance against adversarial capacities.
 
-### Engine Sibling: Dinic vs Push-Relabel
+### Push-Relabel
 
-For this repo, the default reopen path is still:
+A different engine for the same problem (Goldberg and Tarjan, 1988). Instead of whole paths it keeps a **preflow** (vertices may hold more inflow than outflow; the surplus is the **excess**) and a **height** per vertex. Start with $h(s) = V$, saturate every edge out of $s$; then repeatedly take an active vertex $u$ (excess $\gt 0$) and either **push** excess along a residual arc to a vertex exactly one lower, or, if none exists, **relabel** $u$ to one more than its lowest residual neighbour. Excess that cannot reach $t$ eventually flows back to $s$. Generic push-relabel is $O(V^2 E)$; processing the highest active vertex first gives $O(V^2 \sqrt E)$; the **gap heuristic** (when no vertex has height $h$, every vertex above $h$ is cut off from $t$ and can be lifted to $V + 1$ at once) makes it fast in practice.
 
-- model the network cleanly
-- use Dinic first
+<CodeFromFile path="templates/graphs/push-relabel-max-flow.cpp" />
 
-That default stays right when:
+The AOJ GRL_6_A solution is this template on a 0-based input (vertices $0..|V|-1$, as the judge numbers them). `push-relabel-max-flow.test.cpp` checks it against the brute force and against Dinic.
 
-- the graph is moderate or sparse
-- you want the cleanest residual-BFS plus blocking-flow story
-- the problem also wants a cut certificate right afterward
+**Pitfall:** this template returns the *value* (`excess[t]`); the preflow left inside is not a valid flow (some excess may stay at vertices of height $\ge V$). To read a minimum cut, take the vertices that can still reach $t$ in the residual graph as $T$, not a BFS from $s$.
 
-Reopen push-relabel when:
+**Pitfall:** conservation does not hold step by step; do not print per-edge flows from the middle of the run.
 
-- the model is still plain static max flow
-- you want a non-augmenting-path engine based on preflow, excess, and height labels
-- you want a dense-graph or hard-benchmark sibling instead of changing the reduction itself
+### Undirected Edges
 
-That is an **engine refinement**, not a new modeling family. If the statement changes the model with:
+An undirected edge of capacity $c$ can carry up to $c$ in either direction. Two directed edges $u \to v$ and $v \to u$, each $c$, model it exactly: if both carry flow, cancel the smaller amount on both and nothing changes. FFLOW and Police Chase do this. A memory saving: one pair of arcs where *both* arcs start with capacity $c$ (call `add_edge(u, v, c)` and then set the partner's capacity to $c$) is equivalent and stores half the arcs.
 
-- edge costs
-- lower bounds
-- or many pairwise cuts
+**Pitfall:** "undirected" refers to the input edge; the reverse residual arc is a different thing. Each directed copy still needs its own partner, unless you use the one-pair trick on purpose.
 
-then the next stop is not push-relabel, but one of:
+### Several Sources And Sinks
 
-- [Min-Cost Flow](../min-cost-flow/)
-- [Flow With Lower Bounds](../flow-lower-bounds/)
-- [Gomory-Hu Tree](../gomory-hu/)
+Add a super source $S$ with an edge $S \to s_i$ for every source and a super sink $T$ with $t_j \to T$ for every sink. Their capacities are the supplies and demands (or $\infty$ when unlimited). Vertex 0 is free for $S$ in the template's convention; use $n + 1$ for $T$ (`Dinic d(n + 2)`).
 
-Those are valuable, but the right study order is:
+**Pitfall:** if supplies must be *exactly* met (not "at most"), check after the flow that every $S \to s_i$ edge is full; exact demands on edges in general are [Flow With Lower Bounds](../flow-lower-bounds/).
 
-1. internalize residual graphs and max-flow min-cut first
-2. make node splitting and cut extraction automatic
-3. then move to richer flow families
+### Vertex Capacities: Splitting
 
-## Practice Archetypes
+"Each vertex may be used at most $k_v$ times" is not an edge limit. Split $v$ into $v_\text{in} \to v_\text{out}$ with capacity $k_v$; every edge into $v$ goes to $v_\text{in}$, every edge out of $v$ leaves from $v_\text{out}$. A convenient numbering: $v_\text{in} = v$, $v_\text{out} = v + n$ (`Dinic d(2 * n + 1)`). VNOJ FLOW1 splits each problem into two vertices this way.
 
-The most common max-flow-shaped tasks are:
+**Pitfall:** decide whether $s$ and $t$ are limited too. Usually they are not: give their split edge capacity $\infty$, or do not split them, and take the source as $s_\text{out}$ and the sink as $t_\text{in}$.
 
-- **plain throughput**
-- **edge-disjoint path count**
-- **vertex-disjoint path count**
-- **minimum cut certificate**
-- **matching with capacities**
-- **many cuts on top of one base flow engine**
+### Disjoint Paths And Path Decomposition
 
-The strongest smell is:
+With all capacities 1, an integral flow of value $k$ is $k$ **edge-disjoint** $s \to t$ paths (Claim 4), and the maximum number of edge-disjoint paths equals the minimum number of edges whose removal disconnects $s$ from $t$ (Menger's theorem; it is max-flow min-cut with unit capacities). With [vertex splitting](#vertex-capacities-splitting) and capacity 1 on every vertex, the paths become **vertex-disjoint**.
 
-- global routing under capacities
-- plus a statement that sounds more like "how much can pass" or "what minimum barrier blocks everything" than like one optimal path
+To print the paths (CSES Distinct Routes): repeat $k$ times, walk from $s$ along edges with flow 1 to $t$, setting each used edge's flow to 0. The flow on an input edge is `capacity − cap of its forward arc`; remember the arc's position (`g[u].size()` before `add_edge`).
 
-## References And Repo Anchors
+**Pitfall:** a flow may contain a cycle of flow-carrying edges; a walk that follows "any edge with flow" may enter it. Clearing each edge as you use it guarantees progress, and a cycle never blocks the walk from reaching $t$ (conservation).
 
-Research sweep refreshed on `2026-04-24`.
+### Minimum Cut Certificates
 
-Primary / course:
+When the statement wants the cut itself (Police Chase: the streets to close), run `max_flow`, then `min_cut_side(s)`, and print the input edges $u \to v$ with $u \in S$, $v \notin S$ (directed), or with exactly one end in $S$ (undirected). Their number (or total capacity) equals the flow by Claim 3.
 
-- [Stanford CS161 Lecture 17: Max Flow, Ford-Fulkerson Algorithm](https://web.stanford.edu/class/archive/cs/cs161/cs161.1172/CS161Lecture17.pdf)
-- [CMU 15-451 Lecture Notes: Introduction to Max Flow](https://www.cs.cmu.edu/~15451-f20/LectureNotes/flowIntro.pdf)
-- [CMU 15-451 Lecture Notes: Dinic's Algorithm](https://www.cs.cmu.edu/afs/cs/academic/class/15451-f14/www/lectures/lec11/dinic.pdf)
-- [Princeton / Kleinberg-Tardos Network Flow I](https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/07NetworkFlowI.pdf)
+<CodeFromFile path="solutions/graphs/flow/policechase.cpp" mark="96-114" />
 
-Reference:
+The cut is not unique. The BFS from $s$ gives the minimum cut with the **smallest** source side; a BFS backwards from $t$ (over arcs that still have capacity *into* the visited set) gives the one with the smallest sink side.
 
-- [CP-Algorithms: Dinic](https://cp-algorithms.com/graph/dinic.html)
+**Pitfall:** "vertices to remove" instead of edges is a vertex cut: [split the vertices](#vertex-capacities-splitting) first ([Min-Cut Modeling](../min-cut-modeling/) has this case in full).
 
-Practice:
+### Bipartite Matching And Assignment
 
-- [CSES Graph Algorithms](https://cses.fi/problemset/)
+Left vertices $L$, right vertices $R$: edges $s \to x$ (1) for $x \in L$, $x \to y$ (1) for each allowed pair, $y \to t$ (1) for $y \in R$. An integral flow of value $k$ is a matching of size $k$: read the pairs from the middle edges with flow 1 (CSES School Dance). Dinic runs in $O(E \sqrt V)$ here. The flow form is worth it when the plain matching language does not fit: a worker may take up to $k$ jobs ($s \to x$ with capacity $k$), a job needs several workers, or pairs have multiplicities. [Matching](../matching/) has Kuhn and Hopcroft–Karp; with costs per pair, [Min-Cost Flow](../min-cost-flow/) or [Hungarian](../hungarian-assignment/).
 
-Repo anchors:
+### Variant Chooser
 
-- practice ladder: [Flow ladder](../../../practice/ladders/graphs/flow/)
-- practice note: [FFLOW](../../../practice/ladders/graphs/flow/fflow/)
-- practice note: [Maximum Flow (Push-Relabel route)](../../../practice/ladders/graphs/flow/maximumflowpushrelabel/)
-- practice note: [Police Chase](../../../practice/ladders/graphs/flow/policechase/)
-- sibling cut-tree rep: [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/)
-- practice note: [Reactor Cooling](../../../practice/ladders/graphs/flow-lower-bounds/reactorcooling/)
-- practice note: [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/)
-- starter template: [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp)
-- starter template: [push-relabel-max-flow.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/push-relabel-max-flow.cpp)
-- notebook refresher: [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
-- notebook refresher: [Push-Relabel hot sheet](../../../notebook/push-relabel-hot-sheet/)
+| Situation | What to build |
+| --- | --- |
+| directed capacities, $s$ and $t$ given | the template as is |
+| undirected edges | two directed edges per input edge ([undirected](#undirected-edges)) |
+| several sources or sinks, supplies and demands | super source / super sink ([several sources](#several-sources-and-sinks)) |
+| limits on vertices | split $v_\text{in} \to v_\text{out}$ ([splitting](#vertex-capacities-splitting)) |
+| count or print disjoint routes | unit capacities, walk the flow ([disjoint paths](#disjoint-paths-and-path-decomposition)) |
+| print the edges to remove | `min_cut_side` ([certificates](#minimum-cut-certificates)) |
+| pairs with capacities | bipartite flow ([matching](#bipartite-matching-and-assignment)) |
+| huge capacities, adversarial tests | capacity scaling ([scaling](#capacity-scaling)) |
+| dense graph, only the value | push-relabel ([push-relabel](#push-relabel)) |
 
-## Related Topics
+## Special Cases And Optimisations
 
-- [Matching](../matching/)
-- [Gomory-Hu Tree](../gomory-hu/)
-- [Shortest Paths](../shortest-paths/)
-- [Flow With Lower Bounds](../flow-lower-bounds/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [Graph Modeling](../graph-modeling/)
+### Dead Ends And The Current-Edge Pointer
+
+Without `ptr`, every DFS call of a phase would re-scan arcs that already led to dead ends; with it, each arc is skipped at most once per phase, which is where the $O(VE)$ per phase comes from. This second player shows Dinic one BFS pop and one DFS move at a time (vertices named by letters), so you can watch dead ends being abandoned:
+
+<MaxFlowViz client:visible lang="en" />
+
+- **$t$ unreachable from the start:** the first BFS fails, the flow is 0, and `min_cut_side` returns the component of $s$: the empty cut if no edge leaves it.
+- **Zero capacities:** allowed (GRL_6_A has $c \ge 0$); such an edge is never used.
+- **Self-loops:** harmless in Dinic (a self-loop never goes one level deeper); the push-relabel template skips them in `add_edge`.
+- **Adding edges after a max flow:** the old flow is still valid; calling `max_flow` again adds only the extra flow. Useful in a binary search over a growing network. Lowering a capacity is not supported this way.
+- **Values near $2^{63}$:** the DFS starts with `max / 4`; with capacities near $10^{18}$ the sum of edges out of $s$ can overflow. Cap capacities at a safe INF.
+- **Many queries on one graph:** rebuild (or keep a copy of the capacities and restore them): `max_flow` consumes the residual capacities. All-pairs minimum cuts of an undirected graph need only $V - 1$ flows: [Gomory–Hu](../gomory-hu/).
+- **Library:** AtCoder Library's `mf_graph` is the same Dinic with `flow(s, t)` and `min_cut(s)`.
+
+## Connections And History
+
+- **Min-cut modeling.** Many problems use only the minimum cut, not the flow: choosing a set under "needs" rules, two labels per item with penalties, vertex covers. [Min-Cut Modeling](../min-cut-modeling/) builds those networks; the engine is this page's template.
+- **Matching and covers.** Bipartite matching is a unit max flow; König's theorem (maximum matching = minimum vertex cover) is max-flow min-cut on that network. See [Matching](../matching/) and [Path Cover And Dilworth](../path-cover-dilworth/).
+- **Costs, lower bounds, many cuts.** Per-unit costs: [Min-Cost Flow](../min-cost-flow/). Edges with a minimum amount: [Flow With Lower Bounds](../flow-lower-bounds/), which reduces to one max flow. All pairwise cuts of an undirected graph: [Gomory–Hu](../gomory-hu/) (VN SPOJ MCQUERY on its ladder). No fixed $s$, $t$: [Global Min Cut](../global-min-cut/).
+- **Linear programming.** Max flow is a linear program and min cut is its dual; Claim 2 is weak duality. [Optimization And Duality](../../advanced/optimization-and-duality/) takes this further.
+- **History.** Harris and Ross (1955) studied the capacity of the Soviet railway network for the US Air Force. Ford and Fulkerson proved the max-flow min-cut theorem and gave the augmenting-path method (*Maximal flow through a network*, Canadian Journal of Mathematics 8, 1956); Elias, Feinstein and Shannon proved the theorem independently the same year (IRE Transactions on Information Theory 2(4), 1956). Menger's theorem on disjoint paths dates from 1927. Dinic (Dinitz) published the level-graph algorithm in 1970 (*Soviet Mathematics Doklady* 11); Edmonds and Karp the shortest-path rule in 1972 (Journal of the ACM 19(2)). Goldberg and Tarjan introduced push-relabel in 1988 (Journal of the ACM 35(4)). Orlin gave an $O(VE)$ algorithm in 2013 (STOC), and Chen, Kyng, Liu, Peng, Probst Gutenberg and Sachdeva an almost-linear-time algorithm in 2022 (FOCS); neither is used in contests.
+- **In Chinese:** [OI Wiki: 最大流 (Maximum flow, Chinese)](https://oi-wiki.org/graph/flow/max-flow/) covers the same algorithms with more variants (HLPP, ISAP).
+
+## Check Yourself
+
+1. A network has edges $1 \to 2$ (5), $1 \to 3$ (5), $2 \to 3$ (5), $2 \to 4$ (3), $3 \to 4$ (4), $s = 1$, $t = 4$. Give the maximum flow and a minimum cut.
+
+<Hint title="Answer">
+7: at most 3 enters 4 from 2 and at most 4 from 3, and both are reachable with enough room ($1 \to 2$ sends 5: 3 to 4 and 2 to 3; $1 \to 3$ sends 2 more). Minimum cut $\lbrace 2 \to 4, 3 \to 4 \rbrace$, capacity 7; $S = \lbrace 1, 2, 3 \rbrace$.
+</Hint>
+
+2. **Find the bug.** A student writes `Edge b{u, static_cast<int>(g[u].size()), cap};` in `add_edge` (the reverse arc starts with the capacity). What does the Download Speed sample print?
+
+<Hint title="Answer">
+9 instead of 6. Every edge can now carry flow both ways, so the network became undirected: $4 \to 1$ also works as $1 \to 4$ (3), and the minimum cut becomes $\lbrace 1, 2 \rbrace$ against $\lbrace 3, 4 \rbrace$ with $1 \to 3$ (4), $2 \to 4$ (2), $1 \to 4$ (3). A reverse arc starts **empty**: it can only send back flow that was sent forward.
+</Hint>
+
+3. After `max_flow`, a student runs BFS from $s$ but only over **forward** arcs with `cap > 0` (skipping reverse arcs). Is the set still the source side of a minimum cut?
+
+<Hint title="Answer">
+No. Edges $1 \to 2$ (1), $2 \to 3$ (1), $1 \to 3$ (1), $3 \to 4$ (1), $t = 4$, and the maximum flow sends its one unit along $1 \to 2 \to 3 \to 4$ (a valid maximum flow; another algorithm or edge order may produce it). The full BFS reaches 3 through $1 \to 3$ and then 2 through the reverse arc $3 \to 2$: $S = \lbrace 1, 2, 3 \rbrace$, cut $\lbrace 3 \to 4 \rbrace = 1$. The forward-only BFS reaches $\lbrace 1, 3 \rbrace$; the edges leaving it are $1 \to 2$ and $3 \to 4$, capacity 2: not a minimum cut. Claim 3 needs the reverse arcs to show that edges entering $S$ are empty.
+</Hint>
+
+4. Capacities are all 1 and the answer is at most 1000, $V = 5000$, $E = 10^5$. Would plain Ford–Fulkerson with DFS be fast enough?
+
+<Hint title="Answer">
+Yes: at most 1000 augmentations of $O(V + E)$ each, about $10^8$ simple steps at worst, usually much less. The $O(E \cdot |f|)$ bound is good when the answer is small.
+</Hint>
+
+5. You must send people from 3 cities (supplies 4, 2, 5) to 2 shelters (room 6 and 5) along roads with capacities. How do you check whether everyone can be placed?
+
+<Hint title="Answer">
+Super source $S \to$ city with capacity = supply, super sink: shelter $\to T$ with capacity = room. Everyone fits iff the max flow equals $4 + 2 + 5 = 11$.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say *max flow* or name the right tool.
+   a) The fewest roads to close so that city 1 cannot reach city $n$.
+   b) The cheapest way to ship 10 units when every road charges per unit.
+   c) The fastest single route from 1 to $n$.
+   d) The most pairs (boy, girl) that can dance, each person in at most one pair.
+   e) The cheapest set of edges whose removal splits the graph into two parts, any parts.
+   f) Choose projects with profits and costs, some projects need others.
+
+<Hint title="Answer">
+a) max flow + cut (Police Chase). b) [Min-Cost Flow](../min-cost-flow/). c) [Shortest Paths](../shortest-paths/). d) max flow or [Matching](../matching/) (School Dance). e) [Global Min Cut](../global-min-cut/). f) a minimum cut built as on [Min-Cut Modeling](../min-cut-modeling/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. No problem here has a Codeforces rating except in the Hard tier; the others are tiered by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Download Speed', url: 'https://cses.fi/problemset/task/1694', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Police Chase', url: 'https://cses.fi/problemset/task/1695', note: 'print a minimum cut (Minimum Cut Certificates); solved with a kit in solutions/graphs/flow' },
+		{ judge: 'AOJ', name: 'GRL_6_A - Maximum Flow', url: 'https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=GRL_6_A', note: 'plain max flow on 0-based input; also a test bed for Push-Relabel' },
+		{ judge: 'VNOJ', name: 'NKFLOW', url: 'https://oj.vnoi.info/problem/nkflow', note: 'the maximum flow of a network with a given source and sink, the plain template (summary from the VNOI Wiki article Bài toán Luồng cực đại trên mạng)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'School Dance', url: 'https://cses.fi/problemset/task/1696', note: 'matching as a unit flow, print the pairs (Bipartite Matching And Assignment)' },
+		{ judge: 'CSES', name: 'Distinct Routes', url: 'https://cses.fi/problemset/task/1711', note: 'edge-disjoint paths and printing them (Disjoint Paths And Path Decomposition)' },
+		{ judge: 'VN SPOJ', name: 'FFLOW - Fast Maximum Flow', url: 'https://vn.spoj.com/problems/FFLOW/', note: 'undirected edges, N = 5000, M = 30000, answer beyond 32 bits (Undirected Edges, Capacity Scaling); solved with a kit' },
+		{ judge: 'VNOJ', name: 'FLOW1', url: 'https://oj.vnoi.info/problem/flow1', note: '2n students of two schools and m problems; pick n problems, each solved by one student of each school, no student twice: split each problem vertex (summary from the VNOI Wiki article Bài toán Luồng cực đại trên mạng)', verified: false },
+		{ judge: 'VNOJ', name: 'STNODE', url: 'https://oj.vnoi.info/problem/stnode', note: 'VOI 2009 "Nút st-xung yếu": vertices that every route from s to t must pass (from the title; listed after disjoint paths in the VNOI Wiki article Ứng dụng của luồng trên mạng); think vertex splitting', verified: false },
+		{ judge: 'Codeforces', name: '965D - Single-use Stones', url: 'https://codeforces.com/problemset/problem/965/D', rating: 1900, note: 'think of the flow, answer with the cut: the minimum over windows (Claim 3)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '546E - Soldier and Traveling', url: 'https://codeforces.com/problemset/problem/546/E', rating: 2100, note: 'split every city into "before" and "after", print the movement matrix from the flows' },
+		{ judge: 'Codeforces', name: '498C - Array and Operations', url: 'https://codeforces.com/problemset/problem/498/C', rating: 2100, note: 'one bipartite flow per prime: odd and even indices (Bipartite Matching And Assignment)' },
+		{ judge: 'Codeforces', name: '653D - Delivery Bears', url: 'https://codeforces.com/problemset/problem/653/D', rating: 2200, note: 'binary search on the load per bear, capacities floor(c / w); cap capacities to avoid overflow' },
+		{ judge: 'Codeforces', name: '510E - Fox And Dinner', url: 'https://codeforces.com/problemset/problem/510/E', rating: 2300, note: 'every fox has two neighbours: s → odd and even → t with capacity 2, prime-sum pairs with capacity 1, then walk the cycles' },
+	]}
+/>
+
+For *Single-use Stones*:
+
+<Hint n={1}>
+Each frog is one unit of flow from the near bank to the far bank; stone $i$ has capacity $a_i$. What is a cut?
+</Hint>
+
+<Hint n={2}>
+Every frog must land in each window of $l$ consecutive positions. So any window's total is a cut; the minimum over all windows is the answer (a sliding sum, no flow code needed).
+</Hint>
+
+For *Soldier and Traveling*:
+
+<Hint n={1}>
+Vertices $i_\text{in}$ (soldiers before) and $i_\text{out}$ (soldiers after): $s \to i_\text{in}$ with $a_i$, $i_\text{out} \to t$ with $b_i$. Which middle edges?
+</Hint>
+
+<Hint n={2}>
+$i_\text{in} \to i_\text{out}$ and $i_\text{in} \to j_\text{out}$ for each road, capacity $\infty$. Answer YES iff $\sum a = \sum b$ = max flow; the flow on $i_\text{in} \to j_\text{out}$ is the matrix entry.
+</Hint>
+
+For *Delivery Bears*:
+
+<Hint n={1}>
+Fix the weight $w$ each bear carries. Edge $i$ can carry $\lfloor c_i / w \rfloor$ bears. Is "at least $x$ bears get through" monotone in $w$?
+</Hint>
+
+<Hint n={2}>
+Yes: binary search $w$ (on doubles, about 100 rounds), each a max flow with integer capacities $\min(\lfloor c_i / w \rfloor, x)$; the answer is $w \cdot x$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Maximum flow: contest checklist">
+
+**Key takeaways:**
+
+- The residual graph has a forward arc $c - f$ and a reverse arc $f$ per edge; reverse arcs undo bad choices.
+- No augmenting path ⇔ maximum flow; the reachable set from $s$ is then a minimum cut ([Claim 3](#claim-3-no-augmenting-path-means-maximum-flow-and-the-reachable-set-is-a-minimum-cut)).
+- Dinic: BFS levels, blocking flow by DFS with `ptr`; at most $V - 1$ phases.
+- Integral capacities give an integral flow: flows count paths and pairs.
+
+**Recognition cues:** "maximum amount from $A$ to $B$", "fewest edges to remove so no route remains", "disjoint routes", "each worker up to $k$ jobs".
+
+**Core to know by heart:**
+
+```cpp
+Dinic d(n + 1);                       // vertices 1..n
+d.add_edge(a, b, c);                  // twice for undirected
+long long f = d.max_flow(1, n);
+vector<bool> S = d.min_cut_side(1);   // cut: side[u] && !side[v]
+```
+
+**Before submitting:**
+
+- reverse arc added and updated ([mistake 1](#common-mistakes));
+- `long long`; undirected = two edges;
+- cut read after the flow, over residual arcs;
+- $s \ne t$; `Dinic d(n + 1)` for 1-based vertices.
+
+**Limits ↔ complexity:** $V \approx 10^4$, $E \approx 10^5$ ↔ Dinic; unit networks $O(E \sqrt V)$; memory 32 bytes per edge.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Download Speed: the sample by hand, the cut that proves 6.
+2. (10 min) Greedy paths fail: the counterexample network; then the residual graph and reverse arcs.
+3. (15 min) Dinic on the worked example with the player: two phases, the reverse arc 4→2.
+4. (10 min) Claim 3 on the board: why the reachable set is a full cut.
+5. (5 min) The template: `add_edge` and `rev`.
+
+**Homework:** Download Speed, Police Chase.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+1. (15 min) Reductions: undirected edges, super source and sink, vertex splitting.
+2. (15 min) Disjoint paths and School Dance as flow; printing paths and pairs.
+3. (15 min) Single-use Stones: reasoning with the cut, no code.
+
+**Homework:** School Dance, Distinct Routes, FFLOW.
+
+**Board example:** the worked example: $1 \to 2$ (2), $1 \to 5$ (3), $2 \to 4$ (2), $2 \to 3$ (1), $3 \to 6$ (3), $4 \to 6$ (2), $5 \to 4$ (1); paths +2, +1; cut $\lbrace 1 \to 2, 5 \to 4 \rbrace$.
+
+**Questions to ask:** "What does sending flow along a reverse arc mean in the real network?" "Why can no flow be bigger than any cut?" "Which arcs does `min_cut_side` follow?"
+
+**Typical mistakes:** Common Mistakes 1 (reverse arc), 3 (undirected), 4 (reading the cut), 2 (overflow).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CSES 1694 - Download Speed](https://cses.fi/problemset/task/1694), [1695 - Police Chase](https://cses.fi/problemset/task/1695), [1696 - School Dance](https://cses.fi/problemset/task/1696), [1711 - Distinct Routes](https://cses.fi/problemset/task/1711) (statements, limits, samples, read 2026-12-03); [AOJ GRL_6_A](https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=GRL_6_A) (statement and sample).
+- *Reference:* [CP-Algorithms: Dinic](https://cp-algorithms.com/graph/dinic.html) ($O(V^2 E)$, fewer than $V$ phases, unit networks $O(E \sqrt V)$), [Ford-Fulkerson and Edmonds-Karp](https://cp-algorithms.com/graph/edmonds_karp.html) ($O(VE^2)$), [Push-relabel (faster version)](https://cp-algorithms.com/graph/push-relabel-faster.html).
+- *Course:* [Stanford CS161 Lecture 17: Max Flow, Ford-Fulkerson](https://web.stanford.edu/class/archive/cs/cs161/cs161.1172/CS161Lecture17.pdf); [CMU 15-451: Introduction to Max Flow](https://www.cs.cmu.edu/~15451-f20/LectureNotes/flowIntro.pdf) and [Dinic's Algorithm](https://www.cs.cmu.edu/afs/cs/academic/class/15451-f14/www/lectures/lec11/dinic.pdf); [Kleinberg–Tardos slides, Network Flow I](https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/07NetworkFlowI.pdf).
+- *Reference (Vietnamese):* VNOI Wiki, *Bài toán Luồng cực đại trên mạng* and *Ứng dụng của luồng trên mạng* (Edmonds–Karp, Dinic with the $O(V^2 E)$ proof, applications).
+- *Primary:* L. R. Ford, D. R. Fulkerson, *Maximal flow through a network*, Canadian J. Math. 8 (1956) 399–404, doi:10.4153/CJM-1956-045-5; J. Edmonds, R. M. Karp, J. ACM 19(2) (1972) 248–264, doi:10.1145/321694.321699; A. V. Goldberg, R. E. Tarjan, J. ACM 35(4) (1988) 921–940, doi:10.1145/48014.61051 (checked on Crossref 2026-12-03).
+
+**Repo anchors:**
+
+- Templates: [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp), [push-relabel-max-flow.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/push-relabel-max-flow.cpp), each with its `.test.cpp`.
+- Notes: [Flow ladder](../../../practice/ladders/graphs/flow/), [FFLOW](../../../practice/ladders/graphs/flow/fflow/), [Maximum Flow (push-relabel route)](../../../practice/ladders/graphs/flow/maximumflowpushrelabel/), [Police Chase](../../../practice/ladders/graphs/flow/policechase/); next families: [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/), [Reactor Cooling](../../../practice/ladders/graphs/flow-lower-bounds/reactorcooling/), [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/).
+- Refreshers: [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Push-Relabel hot sheet](../../../notebook/push-relabel-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Min-Cut Modeling](../min-cut-modeling/) (what the cut can choose), [Matching](../matching/), [Min-Cost Flow](../min-cost-flow/).

@@ -1,307 +1,641 @@
 ---
 title: "Hungarian / Assignment Problem"
-description: "The Hungarian algorithm: find a minimum-cost perfect assignment of workers to jobs from a dense cost matrix in O(n^3)."
+description: "The assignment problem: give each of n rows its own column of a cost matrix at minimum total cost. The Hungarian algorithm keeps row and column potentials, grows the assignment along zero reduced-cost cells, and ends with a dual certificate; O(n^2 m), with maximization, rectangular and forbidden cells, reading the potentials, and the boundary to min-cost flow."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/graphs/matching
+  - topics/graphs/shortest-paths
 related:
   - topics/graphs/min-cost-flow
   - topics/advanced/optimization-and-duality
   - topics/graphs/stable-marriage
   - topics/graphs/flow
+  - topics/graphs/general-matching
+templates:
+  - templates/graphs/hungarian-assignment.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the topic-review standard (Level 3 wave 3a), pageType technique. Correctness: the old page claimed the potential shift makes 'the search frontier strictly advance' without saying why the matched cells stay tight or why the total is -v[0]; both are now proved (visited rows and visited columns move together; the dual sum grows by delta each round). The old template took a 0-based matrix and returned a 0-based assignment around the 1-based e-maxx core; index convention 2026-12-02: the new template is 1-based (rows 1..n, columns 1..m, n <= m, column 0 = the virtual column), reads CSES input directly, supports rectangular matrices and exposes the potentials u, v and p. The old page said rectangular padding is 'intentionally not' supported; the template now handles n <= m directly (v <= 0 is what makes it correct, proved in Why It Works). Template test: bitmask DP brute force (n <= m <= 8, negative, tiny and 1e9 costs), injective assignment, feasibility and tightness of the potentials, sum u + sum v = cost, free columns have v = 0, n = m = 500. Kit for taskassignment.cpp: brute (DP over tasks bitmask, n <= 8, rebuilds one assignment), gen (10 edge cases incl. the greedy trap and all-equal costs, 4 max shapes at n = 200), checker (any optimal assignment: permutation, printed cost = sum of the cells, cost = minimum from the brute or from the checker's own successive-shortest-paths with Dijkstra on potentials), sample .tests. Injected bug: dropping 'minv[j] -= delta' gives 34 on edge case 2 (the sample), caught. Figure plan: overview yes (final frame: potentials under every vertex, tight cells, chosen cells), step figures 6 (pairing engine frames of the run on the CSES sample), counterexample figure yes (row-by-row greedy on [[1, 2], [1, 1000]]), visualizer yes: viz/hungarian-assignment/hungarian.ts on the pairing engine runs the template's solve() lines (30 steps), panels: reduced-cost table, minv / way / p / v per column, u; every printed number is asserted in viz/hungarian-assignment/figures.test.ts. VNOJ: ASSIGN1 (listed in two VNOI Wiki articles with different summaries; statement not checked, verified: false). Statements read 2026-12-03: CSES 2129; Library Checker assignment (task.md); UVa 11383, 1411 (official PDFs); Kattis cordonbleu. Codeforces 1437C (1800) and 1107F (2600): names and ratings checked with the Codeforces API, statements not re-read (bot wall), summaries from memory. Open questions: tiers (Library Checker assignment Easy, UVa 1411 Medium, Cordon Bleu Hard)."
 ---
 
-This lane is for the exact moment a pairing task stops being about **how many pairs** and starts being about:
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import PairingFrame from '~/components/viz/engines/pairing/PairingFrame.svelte';
+import HungarianViz from '~/components/viz/hungarian-assignment/HungarianViz.svelte';
+import { hungarianDef, hungarianFrames, greedyFigure, optimumFigure, trapLegend } from '~/components/viz/hungarian-assignment/figures';
+import { Aside } from '@astrojs/starlight/components';
 
-- one worker per job
-- one job per worker
-- one dense cost matrix
-- minimum total cost among all perfect assignments
+export const hf = hungarianFrames();
 
-The repo's exact first route for this family is:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-- starter -> [hungarian-assignment.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hungarian-assignment.cpp)
-- flagship note -> [Task Assignment](../../../practice/ladders/graphs/hungarian-assignment/taskassignment/)
-- compare point -> [Matching](../matching/)
-- compare point -> [Min-Cost Flow](../min-cost-flow/)
-
-This lane intentionally teaches the **square, dense, contest-useful Hungarian route first**. It does not try to start from arbitrary sparse weighted matchings or richer capacity models.
+Giving each employee one task, each task to at most one employee, so that the total cost is smallest is the **assignment problem**: choose one cell in every row of a cost matrix, no two in the same column.
+The **Hungarian algorithm** puts a price on every row and every column, works only with the cells whose cost equals the two prices together, and moves the prices when it gets stuck.
+When it stops, the prices themselves prove that no other assignment is cheaper.
 
 ## At A Glance
 
-- **Use when:** there are `n` left objects and `n` right objects, each must be used exactly once, and the objective is minimum total assignment cost
-- **Core worldview:** keep dual row/column potentials so reduced costs stay nonnegative, then grow a perfect matching through zero-slack edges
-- **Main tools:** assignment matrix, potentials `u / v`, reduced slack, and one `O(n^3)` primal-dual loop
-- **Typical complexity:** `O(n^3)` for an `n x n` matrix
-- **Main trap:** forcing a plain cardinality matcher onto a weighted assignment problem just because the story still sounds bipartite
+- **Use when:** `n` agents, `m ≥ n` jobs, a cost (or profit) for every agent–job pair, every agent gets exactly one job and every job at most one agent, and the total is minimized or maximized: "assign the tasks to the employees at minimum total cost", "match ant colonies to trees with the shortest total route length", "each dish gets its own minute, minimize the total delay", "the cheapest way to pair `n` items with `n` slots". Also: "numbers on rows and columns with `row(i) + col(j) ≥ w(i, j)` and the smallest sum" (the potentials of the maximum assignment).
+- **Do not use when:**
+  - only the number of pairs matters, not their cost: [Matching](../matching/), much simpler and faster;
+  - a job takes several agents, there are extra layers or the graph is sparse with `10^5` edges: [Min-Cost Flow](../min-cost-flow/);
+  - the matrix is too big for `n^2 m` (`n` in the thousands with a full matrix): look for structure (sorting, DP on sorted objects, convexity); the general algorithm is too slow;
+  - the objective is the largest single cost, not the sum (bottleneck assignment): binary search on the threshold plus [Matching](../matching/);
+  - the goal is stability under preferences, not a cost: [Stable Marriage](../stable-marriage/);
+  - pairs are made inside one group (not bipartite): weighted [general matching](../general-matching/).
+- **Key idea:** keep potentials `u[i]` (rows) and `v[j]` (columns) with `u[i] + v[j] ≤ a[i][j]` on every cell; only **tight** cells (reduced cost `a[i][j] − u[i] − v[j] = 0`) may be chosen. Rows are added one by one: from the new row, grow a tree of tight cells; when it reaches no free column, shift the potentials by the smallest reduced cost `delta` leaving the tree, which makes one more cell tight; when a free column is reached, flip the path. At the end every chosen cell is tight, and any assignment costs at least `Σu + Σv`, which equals the cost found.
+- **Complexity:** `O(n^2 m)` time (`n^3` for a square matrix), `O(n m)` memory ([numbers](#how-far-it-scales)).
+- **Template:** [hungarian-assignment.cpp](#the-template) (`Hungarian h(n, m)`, `h.a[i][j]`, `h.solve()` → minimum cost, `h.assignment()[i]` → column of row `i`, potentials `h.u`, `h.v`), stress-tested; rows `1..n`, columns `1..m` with `n ≤ m`, read directly from a 1-based input; column `0` is the algorithm's virtual column and `p[j] = 0` means column `j` is free.
+- **Main trap:** a greedy "each row takes its cheapest free column" ([counterexample](#counterexample-row-by-row-greedy)); `n > m` (never finds a free column); `int` overflow of the potentials with large costs ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. model a cost-assignment statement as a matrix with rows `≤` columns and print a minimum assignment;
+  2. explain why the potential shift keeps every reduced cost non-negative and every chosen cell tight;
+  3. prove that the result is optimal from the potentials (weak duality) and read the potentials as the answer of the dual problem;
+  4. (Going Deeper) handle maximization, rectangular matrices, forbidden cells and real costs, and decide between the Hungarian algorithm and min-cost flow.
 
-Strong contest signals:
+## Before You Start
 
-- "assign each worker to exactly one job"
-- "there are `n` tasks and `n` employees"
-- "minimize the total cost of a perfect assignment"
-- "the input is already a square cost matrix"
-- "return both the optimum cost and one assignment"
+- **Bipartite matching and augmenting paths** ([Matching](../matching/)): an alternating path from a free left vertex to a free right vertex is flipped to gain one pair.
+- **Dijkstra and non-negative edge weights** ([Shortest Paths](../shortest-paths/)): the closest unfinished vertex is final; the Hungarian scan is the same rule on reduced costs.
+- **Overflow** ([C++ Language](../../foundations/cpp-language/)): a sum of `n` costs of `10^9` needs `long long`.
 
-Strong anti-cues:
+**Ready?** If any of these feels hard, read the linked page first.
 
-- the objective is only maximum number of pairs -> [Matching](../matching/)
-- the objective is stability under strict preferences, not additive cost -> [Stable Marriage](../stable-marriage/)
-- capacities larger than `1` or extra source/sink routing structure matter -> [Maximum Flow](../flow/) or [Min-Cost Flow](../min-cost-flow/)
-- the graph is sparse / partial and you naturally think in edges with missing feasibility -> [Min-Cost Flow](../min-cost-flow/) is often the cleaner first reduction
-- the graph is not bipartite -> this lane is over; switch to [Edmonds Blossom / General Matching](../general-matching/)
+1. In the bipartite graph `1–1′`, `2–1′`, `2–2′`, the matching is `{2–1′}`. Which augmenting path gives a perfect matching?
+2. Every edge weight `w(x, y)` is replaced by `w(x, y) + h(x) − h(y)` for some numbers `h`. Does the shortest path from `s` to `t` change?
+3. `n = 500` costs, each up to `10^9`. Does the sum fit in a 32-bit `int`?
 
-## Prerequisites
+<Hint title="Answers">
+1. `1 – 1′ = 2 – 2′`: 1 takes 1′, 2 moves to 2′ ([Matching](../matching/)).
+2. No: along any `s`–`t` path the `h` terms telescope to `h(s) − h(t)`, the same constant for every path ([Shortest Paths](../shortest-paths/), Johnson's reweighting). The Hungarian potentials are this trick.
+3. No: up to `5 · 10^11`, far above `2^31 − 1 ≈ 2.1 · 10^9`; use `long long`.
+</Hint>
 
-- [Matching](../matching/), because you should already trust one-to-one pairing structure
-- [Min-Cost Flow](../min-cost-flow/) as the best compare route when the assignment story grows extra capacities or richer transport constraints
-- [Optimization And Duality](../../advanced/optimization-and-duality/) at the level of being comfortable with the idea that dual potentials can certify optimality
+**Key terms**
 
-Helpful compare points:
+| Term | Meaning |
+| --- | --- |
+| assignment | a choice of one column for every row, no column used twice (a matching that covers every row) |
+| potential | a number `u[i]` per row and `v[j]` per column with `u[i] + v[j] ≤ a[i][j]` on every cell (a feasible dual solution) |
+| reduced cost | `a[i][j] − u[i] − v[j]`, never negative |
+| tight cell | a cell with reduced cost `0`; only tight cells are chosen |
+| equality graph | the bipartite graph of the tight cells |
+| virtual column 0 | the template's start column: the row being inserted sits there until it gets a real column |
 
-- [Matching](../matching/): use this first when the objective is still cardinality
-- [Stable Marriage](../stable-marriage/): use this when the story is two-sided preferences with a stability objective instead of a cost objective
-- [Min-Cost Flow](../min-cost-flow/): use this when assignment is only one part of a bigger costed flow network
-- [Maximum Flow](../flow/): use this when capacities dominate and costs do not
+## Motivating Problem: Task Assignment
 
-## Problem Model And Notation
+> A company has `n` employees and `n` tasks. Employee `i` doing task `j` costs `c[i][j]`. Every employee gets exactly one task.
+> Find the minimum total cost and one assignment that reaches it.
+> Limits: $1 \le n \le 200$, $1 \le c_{ij} \le 1000$; time limit 1 s.
 
-Given an `n x n` cost matrix `A`, we want a permutation `p` minimizing:
+This is CSES [2129 Task Assignment](https://cses.fi/problemset/task/2129). Employees and tasks are numbered from 1.
 
-$$
-\sum_{i=0}^{n-1} A[i][p(i)].
-$$
+**Input:** `n`, then `n` lines of `n` costs (line `i` = employee `i`). **Output:** the minimum total cost, then `n` lines `a b` (task `b` goes to employee `a`); any optimal assignment is accepted.
 
-Equivalent statement:
+| Sample input | One correct output |
+| --- | --- |
+| `4`<br />`17 8 16 9`<br />`7 15 12 19`<br />`6 9 10 11`<br />`14 7 13 10` | `33`<br />`1 4`<br />`2 1`<br />`3 3`<br />`4 2` |
 
-- left side = workers / rows
-- right side = jobs / columns
-- edge `(i, j)` means assign row `i` to column `j`
-- every row and every column must appear exactly once
+By hand: each employee's cheapest task is `8` (task 2), `7` (task 1), `6` (task 1), `7` (task 2), together 28, but employees 1 and 4 both want task 2 and employees 2 and 3 both want task 1.
+Some of them must take a more expensive task, and the question is who pays least for moving: here `9 + 7 + 10 + 7 = 33`.
 
-This is the **minimum-cost perfect matching** problem in a complete bipartite graph.
-
-The dual potentials view uses arrays:
-
-$$
-u[i],\ v[j]
-$$
-
-such that:
-
-$$
-u[i] + v[j] \le A[i][j].
-$$
-
-Define the reduced slack:
-
-$$
-s(i,j) = A[i][j] - u[i] - v[j].
-$$
-
-Then:
-
-- `s(i, j) >= 0` on every edge
-- edges with `s(i, j) = 0` are **tight**
-- the matching is grown only through this tight-edge structure
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-Enumerate all permutations of columns.
+Try every permutation: $n!$ assignments, $4! = 24$ for the sample, hopeless for $n = 200$. Going employee by employee and remembering the used tasks as a bitmask gives
+$n^2 \cdot 2^n$ steps: $16\,384$ for $n = 8$, $4 \cdot 10^8$ for $n = 20$. The [kit's brute force](#generate-tests-and-compare) uses this DP with $n \le 8$.
 
-That is:
+### The Idea: Prices That Make Zeros
+
+Subtracting the same number from a whole row does not change which assignment is best: every assignment uses exactly one cell of that row, so all totals drop by the same amount. The same holds for a column (for a column that every assignment uses).
+So give every row a price `u[i]` and every column a price `v[j]` and look at the **reduced costs** `a[i][j] − u[i] − v[j]`. If they are all `≥ 0` and you can choose one **zero** cell in every row, no two in the same column, that assignment is optimal: it costs exactly `Σu + Σv`, and every assignment costs at least that.
+
+The Hungarian algorithm builds such prices row by row:
+
+1. Put the new row `i` in a virtual column `0` and grow a tree from it: from a visited row, look at the reduced costs to the unvisited columns.
+2. Let `delta` be the smallest of them. Raise the prices of the visited rows by `delta` and lower the prices of the visited columns by `delta`: reduced costs inside the tree do not change, the ones leaving it drop by `delta`, and the cheapest one becomes `0`.
+3. If that newly tight column is taken, visit it and continue from its row. If it is free, flip the path: every row on it moves one step, and row `i` is placed.
+
+This is Kuhn's augmenting path ([Matching](../matching/)) restricted to tight cells, with Dijkstra's rule choosing which cell becomes tight next. The final state of the sample:
+
+<PairingFrame def={hungarianDef} step="last" />
+
+What to notice: under every row is its price `u`, under every column its price `v`. Chosen cells are green, other tight cells dashed; the table shows that every reduced cost is `≥ 0` and the chosen cells are `0`.
+$\Sigma u + \Sigma v = (9 + 11 + 10 + 8) + (-4 - 1 + 0 + 0) = 33$, the cost of the assignment: the certificate.
+
+### How Far It Scales
+
+- **Time:** row `i` runs at most `i` rounds (each round visits one more column, and only `i − 1` columns are taken), each round scans `m` columns twice: at most about $n^2 m$ steps. CSES: $200^3 = 8 \cdot 10^6$.
+- **Memory:** the matrix of `long long` dominates: $(n + 1)(m + 1)$ cells; for CSES, with the vectors and their headers, **334 665 bytes**, against 512 MB.
+- **Values:** potentials stay within about `n · max|a|`; `long long` is safe up to `|a| ≤ 10^{15}`.
+
+Steps for an `n × n` matrix, and whether 1 second is enough:
+
+| `n` | bitmask DP, `n² 2ⁿ` | Hungarian, `n³` |
+| --- | --- | --- |
+| 8 | 1.6·10⁴, yes | 512, yes |
+| 20 | 4.2·10⁸, barely | 8·10³, yes |
+| 200 | no | 8·10⁶, yes |
+| 500 | no | 1.25·10⁸, yes |
+| 2000 | no | 8·10⁹, no |
+
+The `n³` bound is reached by adversarial matrices; on random matrices most rows finish after a few rounds.
+
+## Worked Example, Step By Step
+
+The sample: employees are rows `1..4`, tasks columns `1′..4′`. The player below runs exactly these 30 steps.
+
+### Step 1: Row 1 Takes Its Cheapest Column
+
+<PairingFrame def={hungarianDef} step={hf.firstShift} />
+
+What to notice: row 1 starts in column 0 with `u[1] = 0`. The smallest reduced cost is `a[1][2] = 8`, so `delta = 8`: `u[1] = 8` and the cell `1 – 2′` becomes tight. Column 2′ is free, so row 1 takes it. The virtual column's price `v[0] = −8` records the total so far.
+
+### Step 2: Row 2 Takes Column 1′
+
+<PairingFrame def={hungarianDef} step={hf.secondFlip} />
+
+What to notice: the same happens with `delta = 7`: `u[2] = 7`, `2 – 1′` is tight and free. Total `8 + 7 = 15`, and `v[0] = −15`. So far every row got its cheapest column, and no potential of a column moved.
+
+### Step 3: Row 3's Cheapest Column Is Taken
+
+<PairingFrame def={hungarianDef} step={hf.busy} />
+
+What to notice: row 3's cheapest cell is `3 – 1′` (cost 6), so `delta = 6`, `u[3] = 6`. But column 1′ belongs to row 2. The algorithm visits column 1′ and continues from row 2: now `minv` holds, for every unvisited column, the smallest reduced cost from row 3 **or** row 2.
+
+### Step 4: Two Shifts Make Column 3′ Tight
+
+<PairingFrame def={hungarianDef} step={hf.thirdShift} />
+
+What to notice: the next `delta = 3` (cell `3 – 2′`) makes column 2′ tight, which belongs to row 1; rows 3, 2 rise by 3 and column 1′ falls by 3. From row 1, the cheapest unvisited cell is reduced cost 1, tied between `1 – 4′` and `3 – 3′`; the scan keeps the first column, 3′, reached from row 3.
+After the shift by `delta = 1` (rows 3, 2, 1 rise, columns 1′, 2′ fall), cell `3 – 3′` is tight and column 3′ is free.
+
+### Step 5: Row 3 Takes Column 3′
+
+<PairingFrame def={hungarianDef} step={hf.thirdFlip} />
+
+What to notice: `way[3] = 0`, so the path is just `3 – 3′`: no one moves. The detour through rows 2 and 1 only proved that moving them would cost at least as much. Total `8 + 7 + 10 = 25`, the best cost for the first three rows (rows 1–3 alone).
+The shifts added `6 + 3 + 1 = 10` to `Σu + Σv`, exactly the cost of row 3's cell.
+
+### Step 6: Row 4 Moves Row 1, And The Potentials Certify 33
+
+<PairingFrame def={hungarianDef} step={hf.lastFlip} />
+
+What to notice: row 4's cheapest cell is `4 – 2′` (8), held by row 1; from row 1, cell `1 – 4′` already has reduced cost 0, so the second `delta` is `0`. The path `4 – 2′ = 1 – 4′` is flipped: row 4 takes 2′, row 1 moves to 4′.
+The total is `9 + 7 + 10 + 7 = 33`, and every reduced cost is `≥ 0`, so no assignment is cheaper ([Why It Works](#why-it-works)).
+
+## Guided Exercise
+
+The player runs the template's `solve()` line by line. Random makes a small matrix; you can also type one: `n m: row / row / …` with `n ≤ m ≤ 5`.
+
+<HungarianViz client:visible />
+
+1. Before running the sample, predict for which row the first potential of a **column** changes. Check.
+2. Type `2 2: 1 2 / 1 1000`. Predict the answer and the path of row 2.
+3. Type `3 3: 5 5 5 / 5 5 5 / 5 5 5`. How many rounds does each row need? What are `u` and `v` at the end?
+4. Type `2 3: 4 1 3 / 2 0 5`. Which column stays free, and what is its `v`?
+5. Change a cost of the sample so that the answer becomes 32. Predict which cell, then check.
+
+<Hint title="Check 1">
+Row 3: its search visits column 1′ (row 2's) and the shift by `delta = 3` lowers `v[1]` to `−3`. Rows 1 and 2 only raise their own `u`.
+</Hint>
+
+<Hint title="Check 2">
+3. Row 1 takes 1′ (cost 1). Row 2's cheapest cell is also 1′; from row 1, column 2′ costs reduced 1, so the path is `2 – 1′ = 1 – 2′` and the total is `2 + 1 = 3`, not the greedy `1 + 1000`.
+</Hint>
+
+<Hint title="Check 3">
+Row 1: one round (`delta = 5`, column 1′ is free). Row 2: two rounds: `delta = 5` on column 1′ (taken), then `delta = 0` on column 2′. Row 3: three rounds, the last two with `delta = 0`. At the end `u = (5, 5, 5)`, `v = (0, 0, 0)`, total 15: equal costs need no column price.
+</Hint>
+
+<Hint title="Check 4">
+Row 1 takes 2′ (cost 1). Row 2's cheapest cell is also 2′ (cost 0); from row 1 the next cheapest is `1 – 3′` (reduced 2) and from row 2 `2 – 1′` (reduced 2): the scan keeps column 1′, so row 2 takes 1′ directly. Total 3. Column 3′ is never visited and keeps `v = 0`, which the proof needs.
+</Hint>
+
+<Hint title="Check 5">
+Lower a cell of the optimal assignment by 1, for example `a[3][3] = 9` (`9 + 7 + 9 + 7 = 32`): every assignment through that cell drops by 1 and the others stay `≥ 33`.
+</Hint>
+
+## Why It Works
+
+### A Lower Bound From Any Feasible Prices
+
+Call `u, v` **feasible** when $u_i + v_j \le a_{ij}$ on every cell, and assume $v_j \le 0$ for every column (true in the template, see below). For any assignment $\sigma$ (row `i` gets column $\sigma(i)$, all different):
 
 $$
-O(n!)
+\sum_i a_{i\sigma(i)} \;\ge\; \sum_i \big(u_i + v_{\sigma(i)}\big) \;\ge\; \sum_i u_i + \sum_{j=1}^{m} v_j .
 $$
 
-and dies immediately.
+The first inequality is feasibility, the second drops the columns not used by $\sigma$, whose $v_j \le 0$. When $n = m$ every column is used and the condition $v_j \le 0$ is not needed.
+So if the algorithm ends with an assignment whose cells are all tight and whose unused columns have $v_j = 0$, its cost equals $\Sigma u + \Sigma v$ and it is **optimal**. This is the weak duality of linear programming: `u, v` is a feasible solution of the dual problem ([Optimization And Duality](../../advanced/optimization-and-duality/)).
 
-### The First Compression
+### The Invariants
 
-This is not a generic graph problem first. It is a **matrix assignment** problem:
+While row `i` is being inserted, with **visited columns** `C` (column `0` included) and **visited rows** `R = { p[j] : j ∈ C }` (row `i` sits in column 0):
 
-- one pick in every row
-- one pick in every column
-- total cost matters
+1. every reduced cost of the rows already inserted is `≥ 0` (row `i` itself after its first round);
+2. every chosen cell `(p[j], j)` is tight;
+3. `minv[j]`, for an unvisited `j`, is the smallest reduced cost from a visited row to `j`, and `way[j]` is the visited column whose row gives it;
+4. `v[j] ≤ 0` for every `j ≥ 1`, and `v[j] = 0` for every free column;
+5. $\sum_r u_r + \sum_{j \ge 1} v_j = -v_0$.
 
-So the right state is not "which path did I route?" but:
+### The Shift Keeps Them
 
-- which columns are already claimed
-- what dual potentials currently certify
-- how far one unmatched row is from a new tight augmenting step
+A shift adds `delta` to `u[r]` for `r ∈ R` and subtracts it from `v[j]` for `j ∈ C`. Look at a cell `(r, j)`:
 
-### The Second Compression
+- `r ∈ R`, `j ∈ C`: `+delta − delta`, unchanged;
+- `r ∈ R`, `j ∉ C`: drops by `delta`; `delta` is the minimum of these reduced costs (that is what `minv` holds), so they stay `≥ 0`, and the minimum one becomes `0`;
+- `r ∉ R`, `j ∈ C`: grows by `delta ≥ 0`, still feasible;
+- `r ∉ R`, `j ∉ C`: unchanged.
 
-Instead of searching directly in original costs, Hungarian maintains potentials so every reduced cost is nonnegative.
+A chosen cell `(p[j], j)` has both ends visited or both unvisited (a row is visited exactly when its column is), so it stays tight. From the second round on `delta ≥ 0`, so `v` only decreases, and only for visited columns, which are always taken: free columns keep `v = 0`.
+For invariant 5: `|R| = |C|` (row `i` pairs with column 0), so $\Sigma u + \Sigma_{j \ge 1} v$ grows by $\delta |R| - \delta (|C| - 1) = \delta$ while $v_0$ falls by $\delta$.
 
-That means:
+### The Flip And The End
 
-- zero-slack edges are the current candidate equality graph
-- one Dijkstra-like / shortest-slack growth step from an unmatched row finds how to extend the matching cheapest
-- when no tight augmenting step exists yet, shift potentials by the smallest uncovered slack
+The newly tight column `j1` is reached from a visited row by a tight cell, and that row is either row `i` or holds its column by a tight cell. Following `way` back from a free column gives an alternating path of tight cells from row `i`; flipping it keeps every chosen cell tight (invariant 2) and places row `i`.
+Each round visits a new column, and only `i − 1` columns are taken, so a free column is reached within `i` rounds. When the last row is placed, the [lower bound](#a-lower-bound-from-any-feasible-prices) holds with equality: the cost is $\Sigma u + \Sigma v = -v_0$, which is what `solve()` returns.
 
-This is the assignment analogue of "preserve a clean residual search space and only move when one local improvement is justified."
+The same argument on the first `k` rows shows that **after `k` rows the partial assignment is optimal for those `k` rows** (25 after three rows in [Step 5](#step-5-row-3-takes-column-3)).
 
-## Core Invariant And Why It Works
+### Counterexample: Row-By-Row Greedy
 
-The repo starter keeps three invariants.
+<GraphView {...greedyFigure('en')} />
 
-### 1. Potentials Are Always Feasible
+<GraphView {...optimumFigure('en')} />
 
-At all times:
+<Legend items={trapLegend('en')} />
 
-$$
-u[i] + v[j] \le A[i][j].
-$$
+What to notice: costs `[[1, 2], [1, 1000]]`. Row 1 takes its cheapest column 1′ (cost 1), and row 2 is forced into 2′ (cost 1000): 1001. The optimum gives 1′ to row 2 and 2′ to row 1: `2 + 1 = 3`.
+The greedy never reconsiders an earlier row; the Hungarian algorithm does, through the path `2 – 1′ = 1 – 2′`, and the potentials tell it that moving row 1 costs only 1 extra (edge case 6 of the kit).
 
-So every reduced slack is nonnegative.
+## Implementation
 
-This is why the algorithm never breaks optimality structure while it grows the matching.
+### The Template
 
-### 2. Only Tight Edges Can Join The Current Equality Matching
+<CodeFromFile path="templates/graphs/hungarian-assignment.cpp" mark="34,38-47,48-51,52-53,54-58,60" />
 
-If:
+- **Line 34:** row `i` waits in the virtual column 0; `p[0] = i` makes the first round scan row `i`.
+- **Lines 38–47:** visit column `j0`, scan from its row `i0`: update `minv[j]` and `way[j]` for every unvisited column, and pick `delta = minv[j1]`, the smallest.
+- **Lines 48–51:** the shift: visited rows up, visited columns down, the other `minv` down, so they stay correct for the new potentials.
+- **Lines 52–53:** go to column `j1`; stop when it is free (`p[j1] == 0`).
+- **Lines 54–58:** flip the path back to column 0 along `way`: each column takes the row of the previous column.
+- **Line 60:** the minimum cost is `−v[0]` (invariant 5).
 
-$$
-A[i][j] - u[i] - v[j] = 0,
-$$
+Rows `1..n` and columns `1..m` (`n ≤ m`) are 1-based; `a` is `(n + 1) × (m + 1)` with row 0 and column 0 unused.
 
-then `(i, j)` is tight.
+### Full Solution Of The Motivating Problem
 
-The Hungarian search only augments through these tight edges.
-That is the primal-dual heart of the method:
+<CodeFromFile path="solutions/graphs/hungarian-assignment/taskassignment.cpp" mark="67-72" />
 
-- the dual potentials define which edges are currently legal equality edges
-- the primal matching grows inside that equality graph
+- **Lines 67–69:** employees are rows, tasks columns, both `1..n`; the costs go straight into `h.a[i][j]`.
+- **Lines 70–72:** print the cost and, for every employee, the column the algorithm chose.
 
-### 3. Potential Shifts Create New Tight Edges Without Breaking Old Feasibility
+## Common Mistakes
 
-When one unmatched row cannot yet reach a free column through tight edges, the algorithm computes the smallest uncovered slack `delta` and shifts:
+Each mistake comes with a small input. Mistakes of the variants sit with the variant in [Going Deeper](#going-deeper).
 
-- matched rows / visited columns potentials one way
-- unvisited columns' tentative distances the other way
+**1. Greedy: each row takes its cheapest free column.**
 
-The effect is:
+```cpp
+for (int i = 1; i <= n; ++i) {               // WRONG: never moves an earlier row
+    int best = 0;
+    for (int j = 1; j <= n; ++j) if (!used[j] && (!best || a[i][j] < a[i][best])) best = j;
+    used[best] = true; total += a[i][best];
+}
+```
 
-- all reduced slacks stay nonnegative
-- at least one new edge becomes tight
-- the search frontier strictly advances
+Test: `2` / `1 2` / `1 1000`. Correct is 3; this prints 1001 ([counterexample](#counterexample-row-by-row-greedy)). Fix: the Hungarian algorithm (edge case 6 of the kit).
 
-That is why the whole method finishes in `O(n^3)` instead of flailing through arbitrary rematch attempts.
+**2. Forgetting to update `minv` after a shift.**
 
-## Complexity And Tradeoffs
+```cpp
+for (int j = 0; j <= m; ++j)
+    if (used[j]) u[p[j]] += delta, v[j] -= delta;   // WRONG: no "else minv[j] -= delta"
+```
 
-The standard dense Hungarian implementation runs in:
+Test: the sample. `minv` keeps reduced costs of old potentials, the next `delta` is too large and the shift breaks feasibility: this prints 34, correct is 33 (the kit caught it on edge case 2).
 
-$$
-O(n^3)
-$$
+**3. More rows than columns.** With `n > m` the last rows never reach a free column and the `do … while` loop runs forever (or reads `p[0]` as a free column and corrupts `way`).
+Test: `2 1: 1 / 2` in the player is refused; in code, transpose the matrix (then columns are the agents) or add dummy columns of cost 0 if some agents may stay unassigned.
 
-for an `n x n` matrix.
+**4. `int` costs with large values.** Potentials reach about `n · max|a|`, and `INF` must exceed every reduced cost.
+Test: Library Checker *Assignment* with `n = 500`, `|a| = 10^9`: `int` overflows. Fix: `long long` for `a`, `u`, `v`, `minv`, and `INF = LLONG_MAX / 4`.
 
-Rule of thumb:
+**5. 0-based rows.** The template uses `p[j] == 0` for "free" and `p[0] = i` for the virtual column; a row numbered 0 is indistinguishable from "no row".
+Test: the sample read into `a[0..3][0..3]` while the loops run over `1..4`: the algorithm solves a different matrix (row 4 and column 4 are zeros) and prints a wrong total. Fix: read into `a[1..n][1..m]`, and shift only when printing (Library Checker's 0-based output needs `ans[i] − 1`).
 
-- dense square cost matrix with exact one-to-one assignment -> Hungarian is the natural first tool
-- sparse edge set, capacities, or broader transport model -> [Min-Cost Flow](../min-cost-flow/) is often easier to reason about
+## Generate Tests And Compare
 
-## Worked Examples
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). Here is only what is specific to the assignment problem.
 
-### Example 1: CSES Task Assignment
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Task Assignment (motivating problem) | DP over employees with a bitmask of used tasks, `n ≤ 8`, rebuilds one optimal assignment | 10 |
 
-This repo's flagship note:
+Several assignments may be optimal, so the kit has a checker: it accepts any output where every employee and every task appears exactly once, the printed cost equals the sum of the chosen cells, and that cost is the minimum
+(the brute force's number, or, on max tests, the checker's own minimum found by successive shortest paths with Dijkstra on potentials, not by the Hungarian algorithm).
 
-- [Task Assignment](../../../practice/ladders/graphs/hungarian-assignment/taskassignment/)
+<CodeFromFile path="solutions/graphs/hungarian-assignment/taskassignment.gen.cpp" mark="8-17" />
 
-The statement is already the assignment problem with almost no disguise:
+The marked lines are the edge-case list: `n = 1`, the sample, all-equal costs, diagonal and anti-diagonal optimum, the greedy trap, every row's minimum in one column, a checkerboard, a matrix where every assignment costs the same, and near-maximum costs.
+Small inputs have `n ≤ 8` with costs `1..1000` or `1..4` (many ties); max inputs have $n = 200$ with four shapes: random, all `1000`, random `1..3`, and the structured `1 + (i·j) mod 1000`.
 
-- `n` employees
-- `n` tasks
-- full `n x n` cost matrix
-- output optimum cost and one assignment
+<CodeFromFile path="solutions/graphs/hungarian-assignment/taskassignment.brute.cpp" />
 
-That is the cleanest first benchmark for this lane.
+Run: `bash ../../../scripts/stress.sh taskassignment 500` in `solutions/graphs/hungarian-assignment` (Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/graphs/hungarian-assignment --max 3` from the repository root.
 
-### Example 2: Maximize Instead Of Minimize
+**What the kit caught.** Dropping `minv[j] -= delta` ([mistake 2](#common-mistakes)) prints 34 on edge case 2, the sample. The template test (`hungarian-assignment.test.cpp`) also checks the potentials: feasible everywhere, tight on the chosen cells, `0` on free columns, and `Σu + Σv` equal to the cost.
 
-If the statement asks for a **maximum-profit** perfect assignment on a square matrix, the standard contest conversion is:
+**When a test fails,** print `u`, `v` and the reduced-cost matrix after each row; the first negative reduced cost or non-tight chosen cell points at the broken line.
 
-$$
-\text{maximize } w(i,j)
-\quad\Longleftrightarrow\quad
-\text{minimize } -w(i,j).
-$$
+**Edge-case checklist for assignment:**
 
-This is still the same lane, but it is a compare point rather than the starter contract.
+- `n = 1`; all costs equal (many optimal answers); costs `1` and the maximum mixed;
+- the optimum is not each row's minimum (greedy trap); every row prefers the same column;
+- `n < m` (free columns), negative costs and zero costs (template test);
+- the largest `n` with large costs (overflow, `INF`).
 
-### Example 3: Rectangular Variant As A Boundary
+The generator covers all of them for this problem; the template test covers the rectangular and negative ones.
 
-If there are `n` workers and `m` jobs with `n != m`, one classical route is padding to a square matrix with dummy rows or columns.
+## Going Deeper
 
-That is a valid extension, but it is intentionally **not** the first-route snippet in this repo.
+Everything above is the core: the model, the potentials, the shift, the certificate. What follows is reference: maximization, rectangular and forbidden cells, using the potentials as an answer, real costs,
+the connection to min-cost flow and Dijkstra, and the boundaries. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both parts.
+Further reading (in Chinese): [OI Wiki: 二分图最大权匹配](https://oi-wiki.org/graph/graph-matching/bigraph-weight-match/), the same algorithm as the "KM algorithm" with slack arrays.
 
-## Implementation Notes
+## Variants
 
-### 1. The Starter Is Narrow On Purpose
+### Maximization
 
-The starter contract is:
+Negate every cost (`a[i][j] = −w[i][j]`) and print `−solve()`, or use `a[i][j] = W − w[i][j]` with `W = max w` and print `n · W − solve()`; both keep the same optimal assignments.
+The template accepts negative costs (its test uses them).
+**Pitfall:** with `W − w`, forgetting that the constant is added `n` times (once per row), not once.
 
-- one square matrix
-- minimum total cost
-- perfect assignment
-- return total cost plus `row -> column` matching
+### Rectangular Matrices, Unassigned Agents And Forbidden Cells
 
-That keeps the lane honest and retrieval fast.
+- **`n < m`** (more jobs than agents): the template handles it directly; free columns keep `v = 0`, which the [lower bound](#a-lower-bound-from-any-feasible-prices) needs.
+- **`n > m`**: transpose, so that the smaller side is the rows.
+- **Agents may stay idle at a cost `c_i`**: add `n` dummy columns, cell `(i, dummy)` costs `c_i` (or 0).
+- **Forbidden cells**: give them a cost `BIG` larger than any valid total (`BIG > n · max a`); if the answer is `≥ BIG`, no valid assignment exists. Keep `n · BIG` inside `long long`.
 
-### 2. Costs May Be Negated For Max Problems
+**Pitfall:** `BIG = LLONG_MAX` overflows as soon as a reduced cost adds to it; use a finite value.
 
-That is safe as a modeling trick, but remember:
+### The Potentials As An Answer
 
-- keep the arithmetic in `long long`
-- think about overflow if raw weights are large
+The potentials solve the **dual problem**: maximize $\Sigma u + \Sigma v$ subject to $u_i + v_j \le a_{ij}$ (for $n = m$). For a maximum-profit matrix `w`, run the template on `−w`: then $(-u_i) + (-v_j) \ge w_{ij}$ on every cell and $\Sigma(-u) + \Sigma(-v)$ is the maximum profit, the smallest possible sum.
+UVa 11383 *Golden Tiger Claw* asks exactly for these numbers: print `−u[1..n]`, `−v[1..n]` and their sum.
+The potentials are also a **certificate** a checker can verify in $O(n^2)$ without trusting the algorithm, and they give the minimum cost of forcing a cell: forcing `(i, j)` costs at least its reduced cost more.
 
-### 3. Sparse Graphs Are A Modeling Fork
+### Real Costs
 
-If many assignments are forbidden, you can:
+Euclidean distances (UVa 1411 *Ants*) need `double` (or `long double`). The algorithm is the same; compare with an epsilon only if you test for ties.
+*Ants* uses a geometric fact: a minimum-total-length perfect matching between `n` white and `n` black points (no three collinear) has no crossing segments, because uncrossing two crossing segments makes the total strictly shorter (triangle inequality). So the minimum assignment of distances is an answer.
 
-- encode them as huge cost / infinity
-- or model the problem as [Min-Cost Flow](../min-cost-flow/)
+### Dijkstra On Reduced Costs, And Min-Cost Flow
 
-The second route is often clearer once sparsity and extra capacities matter.
+Adding row `i` is one step of **successive shortest paths** in the min-cost flow network source → rows → columns → sink: the residual graph has arcs row → column (cost `a`) and column → its row (cost `−a`), and the potentials make all reduced costs non-negative, so the shortest augmenting path is found by Dijkstra.
+`minv` is Dijkstra's tentative distance, `delta` the next settled distance, and the shift is the potential update; the dense $O(m)$ scan per round replaces the heap, which is the better choice on a full matrix. So the Hungarian algorithm is min-cost flow specialised to a complete bipartite graph with unit capacities.
+For sparse graphs (`k` allowed pairs), capacities or extra layers, use [Min-Cost Flow](../min-cost-flow/) with Dijkstra and potentials: $O(n \cdot k \log k)$.
+The kit's checker is such a successive-shortest-path solver.
 
-### 4. This Lane Is Not Blossom
+### Prefix Answers
 
-Hungarian is for weighted **bipartite** assignment.
+Because rows are inserted one at a time and the partial assignment is optimal for the rows inserted ([The Flip And The End](#the-flip-and-the-end)), one run gives the optimum for rows `1..k` for every `k`: read the sum of the chosen cells (or `−v[0]`) after each row.
+This answers "the minimum cost if only the first `k` agents are hired" for all `k` in one $O(n^2 m)$ run.
 
-If odd cycles and general-graph weighted matching matter, that is a different world.
+### Variant Chooser
 
-## References And Repo Anchors
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| full `n × m` matrix, `n ≤ m`, `n` up to ~500 | Hungarian ([template](#the-template)) | `O(n² m)` |
+| maximum profit | Hungarian on `−w` | same |
+| sparse allowed pairs, capacities, layers | [min-cost flow](../min-cost-flow/) with potentials | `O(F · k log k)` |
+| only the number of pairs matters | [Matching](../matching/) | `O(V E)` or `O(E √V)` |
+| minimize the largest cost | binary search + [Matching](../matching/) | `O(log · E √V)` |
+| numbers `row(i) + col(j) ≥ w(i, j)` with smallest sum | potentials of Hungarian on `−w` | `O(n³)` |
+| costs follow a simple order (sorted, `|x − y|`) | sorting / DP | often `O(n log n)` or `O(n²)` |
 
-Research sweep refreshed on `2026-04-25`.
+The exclusions (stability, general graphs) are in [Do not use when](#at-a-glance).
 
-Reference:
+## Special Cases And Optimisations
 
-- [cp-algorithms: Hungarian algorithm](https://cp-algorithms.com/graph/hungarian-algorithm.html)
-- [KACTL WeightedMatching / Hungarian](https://pages.cs.wisc.edu/~dieter/ICPC/21-22/kactl.pdf)
-- [OI Wiki: weighted bipartite matching](https://en.oi-wiki.org/graph/graph-matching/bigraph-weight-match/)
+- **Equal or structured costs.** If the cost is `|x_i − y_j|` on sorted values, matching in sorted order is optimal and no algorithm is needed; check this before using `n³`.
+- **Small integer costs.** Ties are frequent; the algorithm is unaffected, but many optimal answers exist, so the judge needs a checker (CSES has one).
+- **Speed.** At `n = 500` the scan loop dominates: keep `a` as one contiguous array (`vector<long long>` of size `(n + 1)(m + 1)`) and read `u[i0]` once per round.
+- **Shared columns.** Many identical columns (Cordon Bleu's restaurant trips) are still separate columns; the rounds per row stay small in practice (a random `1000 × 1999` instance ran in 0.07 s here).
+- **Multiple test cases.** Build a new `Hungarian` per test; `u`, `v`, `p`, `way` must start at zero.
 
-Practice:
+## Connections And History
 
-- [CSES - Task Assignment](https://cses.fi/problemset/task/2129)
+- **Matching.** The algorithm is Kuhn's augmenting path search ([Matching](../matching/)) restricted to tight cells. Egerváry's theorem (1931), the weighted form of König's theorem, is the statement that the minimum cost equals the maximum of `Σu + Σv`; with 0/1 weights it becomes König's theorem.
+- **Linear programming.** The assignment LP has integral optimal solutions (its matrix is totally unimodular), and the potentials are its dual; [Optimization And Duality](../../advanced/optimization-and-duality/) states weak and strong duality in general.
+- **Min-cost flow.** Successive shortest paths with Dijkstra on potentials ([Min-Cost Flow](../min-cost-flow/)) generalise the algorithm to capacities and sparse graphs.
+- **History.** H. W. Kuhn, *The Hungarian method for the assignment problem* (Naval Research Logistics Quarterly 2, 1955), named after D. Kőnig and J. Egerváry (1931), whose theorems it uses; J. Munkres, *Algorithms for the assignment and transportation problems* (Journal of SIAM 5, 1957), a polynomial bound;
+  N. Tomizawa (1971) and J. Edmonds and R. M. Karp, *Theoretical improvements in algorithmic efficiency for network flow problems* (JACM 19, 1972), the `O(n³)` shortest-path form used here;
+  R. Jonker and A. Volgenant, *A shortest augmenting path algorithm for dense and sparse linear assignment problems* (Computing 38, 1987).
+  In 2006 it was found that C. G. J. Jacobi had described an equivalent method in work published posthumously in 1890.
 
-Repo anchors:
+## Check Yourself
 
-- practice ladder -> [Hungarian / Assignment Problem ladder](../../../practice/ladders/graphs/hungarian-assignment/)
-- flagship note -> [Task Assignment](../../../practice/ladders/graphs/hungarian-assignment/taskassignment/)
-- starter template -> [hungarian-assignment.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hungarian-assignment.cpp)
-- notebook refresher -> [Hungarian hot sheet](../../../notebook/hungarian-hot-sheet/)
-- compare point -> [Matching](../matching/)
-- compare point -> [Min-Cost Flow](../min-cost-flow/)
+1. Why may you subtract 5 from every cost of row 3 without changing which assignment is optimal? And from a column when `n < m`?
 
-## Related Topics
+<Hint title="Answer">
+Every assignment uses exactly one cell of row 3, so every total drops by 5. With `n < m` some assignments do not use a given column, so subtracting from a column changes totals unevenly; that is why the template's free columns keep `v = 0` and the proof needs `v ≤ 0` ([lower bound](#a-lower-bound-from-any-feasible-prices)).
+</Hint>
 
-- [Matching](../matching/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [Optimization And Duality](../../advanced/optimization-and-duality/)
+2. **Find the bug.** A contestant initialises `u[i] = min_j a[i][j]` before the loop (a "row reduction"), then runs the template unchanged. Is the answer still correct?
+
+<Hint title="Answer">
+Yes: the potentials stay feasible (every reduced cost `≥ 0`), and the shifts and the flip keep the invariants. But `−v[0]` no longer equals the cost, because invariant 5 starts with `Σu ≠ 0`: return the sum of the chosen cells (or `Σu + Σv`) instead.
+</Hint>
+
+3. **Does the invariant still hold?** In the sample, after row 2 we have `u = (8, 7, 0, 0)`, `v = 0`. Is cell `3 – 1′` (cost 6) feasible? Why does that not break the algorithm?
+
+<Hint title="Answer">
+Yes: `0 + 0 ≤ 6`. Rows not yet inserted have `u = 0` and `v ≤ 0`, so their cells are feasible when the costs are non-negative; with negative costs the first round of the row sets `u[i]` to its minimum and repairs it. Invariant 1 only speaks about inserted rows.
+</Hint>
+
+4. The final potentials of the sample are `u = (9, 11, 10, 8)`, `v = (−4, −1, 0, 0)`. Without running anything, show that no assignment costs less than 33.
+
+<Hint title="Answer">
+Every reduced cost is `≥ 0` (the table of [Step 6](#step-6-row-4-moves-row-1-and-the-potentials-certify-33)), so any assignment costs at least `Σu + Σv = 38 − 5 = 33`.
+</Hint>
+
+5. (Going Deeper) A matrix has `n = 300` agents and `m = 400` jobs, profits up to `10^9`, maximize. What do you run, and what type holds the answer?
+
+<Hint title="Answer">
+The template on `a = −w` with `n = 300 ≤ m = 400`, printing `−solve()`; `long long` (up to `3 · 10^{11}`). About `300² · 400 = 3.6 · 10^7` steps.
+</Hint>
+
+6. **Which statement fits this technique?** For each, name the tool.
+
+   - (a) `n` workers, `n` jobs, a cost for every pair, minimize the total.
+   - (b) `n` workers, `m` jobs, a list of which worker can do which job; assign as many as possible.
+   - (c) `n ≤ 10^5` points on a line, `n` slots on a line, cost `|x − y|`, minimize the total.
+   - (d) `n` workers, `n` jobs, minimize the largest single cost.
+   - (e) `n` workers, `m` jobs, each job needs 2 workers, costs per pair.
+   - (f) A square matrix; numbers on rows and columns with `row + col ≥ cell`, smallest total.
+
+<Hint title="Answer">
+(a) Hungarian (this page). (b) [Matching](../matching/). (c) sort both and pair in order. (d) binary search on the threshold + [Matching](../matching/). (e) two copies of each job (Hungarian on `n × 2m`) or [Min-Cost Flow](../min-cost-flow/). (f) the potentials of Hungarian on `−w` ([The Potentials As An Answer](#the-potentials-as-an-answer)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the part it trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: '2129 - Task Assignment', url: 'https://cses.fi/problemset/task/2129', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Assignment Problem', url: 'https://judge.yosupo.jp/problem/assignment', note: 'N ≤ 500, |a| ≤ 10^9 (negative costs), 0-based output of the permutation: long long and the index shift (Template)' },
+		{ judge: 'VNOJ', name: 'ASSIGN1', url: 'https://oj.vnoi.info/problem/assign1', verified: false, note: 'listed in the VNOI Wiki matching and Hungarian articles as an assignment exercise; the two articles summarise it differently, statement not checked (Template)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'UVa', name: '11383 - Golden Tiger Claw', url: 'https://onlinejudge.org/external/113/11383.pdf', note: 'N ≤ 500, entries ≤ 100: row and column numbers with row(i) + col(j) ≥ w(i, j) and the smallest sum = the potentials of the maximum assignment (The Potentials As An Answer)' },
+		{ judge: 'UVa', name: '1411 - Ants', url: 'https://onlinejudge.org/external/14/1411.pdf', note: 'n ≤ 100 colonies and trees, no three collinear: the minimum total Euclidean length assignment has no crossings; double costs (Real Costs)' },
+		{ judge: 'Codeforces', name: '1437C - Chef Monocarp', url: 'https://codeforces.com/problemset/problem/1437/C', rating: 1800, note: 'n ≤ 200 dishes, distinct positive minutes, minimize the total |T − t_i|: dishes × minutes 1..2n is a rectangular assignment; a DP after sorting is the intended solution (Rectangular Matrices)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Kattis', name: 'Cordon Bleu', url: 'https://open.kattis.com/problems/cordonbleu', note: 'N bottles, M couriers ≤ 1000, Manhattan distances: a bottle is fetched from a courier base (each at most once, as the first trip) or from the restaurant; rows = bottles, columns = M couriers + N − 1 restaurant trips (Rectangular Matrices)' },
+		{ judge: 'Codeforces', name: '1107F - Vasya and Endless Credits', url: 'https://codeforces.com/problemset/problem/1107/F', rating: 2600, note: 'n ≤ 500 credit offers, one per month: assign offers to "months before the purchase", value a_i − b_i · min(j, k_i), maximize with Hungarian on the negated matrix (Maximization)' },
+	]}
+/>
+
+For *Golden Tiger Claw*:
+
+<Hint n={1}>
+The question asks for the dual of the maximum-weight assignment: run the template on `a = −w`.
+</Hint>
+
+<Hint n={2}>
+Print `−u[i]` for the rows, `−v[j]` for the columns, and `−solve()`; feasibility gives `row(i) + col(j) ≥ w(i, j)`, and the sum equals the maximum assignment, which no smaller sum can beat.
+</Hint>
+
+For *Cordon Bleu*:
+
+<Hint n={1}>
+Every bottle is carried exactly once to the restaurant, so the trip "bottle → restaurant" is a fixed cost. What remains is where the courier comes from: its base (only for its first bottle) or the restaurant.
+</Hint>
+
+<Hint n={2}>
+Rows: bottles. Columns: the `M` couriers (cost `dist(base, bottle) + dist(bottle, restaurant)`) and `N − 1` copies of "from the restaurant" (cost `2 · dist(bottle, restaurant)`); at most `N − 1` copies force at least one courier to be used.
+</Hint>
+
+For *Vasya and Endless Credits*:
+
+<Hint n={1}>
+If offer `i` is taken `j` months before the purchase, it contributes `a_i − b_i · min(j, k_i)`. Each month holds at most one offer.
+</Hint>
+
+<Hint n={2}>
+Offers × months `0..n − 1` is an `n × n` assignment where an offer may also be unused (add value 0 by allowing `max(0, …)`): maximize with the template on the negated matrix, `500³ = 1.25 · 10^8`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Assignment: contest checklist">
+
+**Core facts:**
+
+- One cell per row, distinct columns, minimum total ⇒ the assignment problem; Hungarian `O(n² m)` with `n ≤ m`.
+- Potentials `u + v ≤ a` everywhere; choose only tight cells; any assignment costs `≥ Σu + Σv`.
+- Shift by `delta` = smallest reduced cost leaving the tree: visited rows `+delta`, visited columns `−delta`.
+- Answer `−v[0]`; maximize with `−w`; the potentials of `−w` solve "row + col ≥ cell, smallest sum".
+
+**Recognition cues:** "each worker exactly one task", "minimum total cost", "a full cost matrix", "`n ≤ 500`", "row and column numbers covering every cell".
+
+**Code to memorise:**
+
+```cpp
+for (int i = 1; i <= n; ++i) {                // rows 1..n, columns 1..m, n <= m
+    p[0] = i; int j0 = 0; vector<ll> minv(m + 1, INF); vector<char> used(m + 1, 0);
+    do {
+        used[j0] = 1; int i0 = p[j0], j1 = 0; ll delta = INF;
+        for (int j = 1; j <= m; ++j) if (!used[j]) {
+            ll cur = a[i0][j] - u[i0] - v[j];
+            if (cur < minv[j]) minv[j] = cur, way[j] = j0;
+            if (minv[j] < delta) delta = minv[j], j1 = j;
+        }
+        for (int j = 0; j <= m; ++j)
+            if (used[j]) u[p[j]] += delta, v[j] -= delta; else minv[j] -= delta;
+        j0 = j1;
+    } while (p[j0] != 0);
+    do { int j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+}                                             // cost = -v[0]
+```
+
+**Before you submit:**
+
+- not a greedy ([mistake 1](#common-mistakes)); `else minv[j] -= delta` ([mistake 2](#common-mistakes));
+- `n ≤ m`, transpose otherwise ([mistake 3](#common-mistakes)); `long long` and a finite `INF` ([mistake 4](#common-mistakes));
+- 1-based rows ([mistake 5](#common-mistakes)); maximize ⇒ negate and negate back.
+
+**Limits ↔ complexity:** `n ≤ 500` full matrix → Hungarian; sparse pairs or capacities → min-cost flow; `n ≥ 2000` full matrix → look for structure.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand: everyone's cheapest task, the two conflicts.
+2. (10 min) "Subtract a constant from a row": reduced costs, zeros, the lower bound `Σu + Σv`.
+3. (15 min) The player on the sample: rows 1–2 (no conflict), row 3 (two shifts, no move), row 4 (delta 0, the flip).
+4. (10 min) The shift keeps feasibility: the four kinds of cells on the board.
+5. (5 min) The greedy trap `[[1, 2], [1, 1000]]`.
+
+**Homework:** Task Assignment, Library Checker Assignment.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Invariant 5 and why `−v[0]` is the answer; prefix optimality.
+7. (10 min) Maximization and the dual: Golden Tiger Claw.
+8. (15 min) Modeling: Cordon Bleu (rectangular with copies), Chef Monocarp (rows × minutes).
+9. (10 min) The min-cost flow view: `minv` as Dijkstra distances.
+
+**Homework:** Golden Tiger Claw, Ants, Chef Monocarp; strong students Cordon Bleu.
+
+**Board example:** the 4 × 4 sample with the reduced-cost table after each row; final `u = (9, 11, 10, 8)`, `v = (−4, −1, 0, 0)`, total 33.
+
+**Probing questions:** "Why can we subtract a constant from a row?" "What does a zero in the reduced matrix mean?" "Why did row 3 not move anybody even though two shifts happened?"
+
+**Where students go wrong:** Common Mistakes 1 and 2 (greedy; the missing `minv` update when typing from memory), 3 when the agents outnumber the jobs, and 4 with Library Checker's large costs.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- [CP-Algorithms: Hungarian algorithm for solving the assignment problem](https://cp-algorithms.com/graph/hungarian-algorithm.html) (the `O(n² m)` form with `minv`, `way`, the virtual column; the template follows it).
+- [VNOI Wiki: Thuật toán Hungary](https://wiki.vnoi.info/algo/graph-theory/hungarian) (potentials, VNOJ exercises).
+- [Wikipedia: Hungarian algorithm](https://en.wikipedia.org/wiki/Hungarian_algorithm) (history, Jacobi, the shortest-path form).
+- A. Schrijver, *Combinatorial Optimization* (Springer, 2003), Chapter 17 (weighted bipartite matching, the dual and its integrality).
+- [Princeton Algorithms: AssignmentProblem](https://algs4.cs.princeton.edu/65reductions/AssignmentProblem.java.html) (the successive-shortest-path form with Dijkstra and dual certificate checks).
+- Statements: [CSES 2129](https://cses.fi/problemset/task/2129), [UVa 11383](https://onlinejudge.org/external/113/11383.pdf), [UVa 1411](https://onlinejudge.org/external/14/1411.pdf).
+
+**In this repo:**
+
+- Template: [hungarian-assignment.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/hungarian-assignment.cpp) (with `hungarian-assignment.test.cpp`)
+- Notes: [Task Assignment](../../../practice/ladders/graphs/hungarian-assignment/taskassignment/), [Hungarian ladder](../../../practice/ladders/graphs/hungarian-assignment/)
+- [Hungarian hot sheet](../../../notebook/hungarian-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Min-Cost Flow](../min-cost-flow/) (capacities, sparse graphs), [Optimization And Duality](../../advanced/optimization-and-duality/) (why the potentials certify), then [Edmonds Blossom / General Matching](../general-matching/) (pairs inside one group).

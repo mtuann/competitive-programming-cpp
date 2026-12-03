@@ -1,257 +1,563 @@
 ---
 title: "Stable Marriage"
-description: "Stable marriage: find a matching with no blocking pair between two sides with strict preference lists, using the Gale-Shapley proposal algorithm."
+description: "Stable marriage: pair two equal groups with full preference lists so that no two people would both rather be together than with their partners. Gale-Shapley deferred acceptance finds such a matching in O(n^2), it is the best stable outcome for the proposing side and the worst for the other; with incomplete lists, capacities (hospitals / residents), ties, and the boundary to stable roommates."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
   - topics/graphs/matching
 related:
-  - topics/graphs/graph-modeling
   - topics/graphs/hungarian-assignment
+  - topics/graphs/graph-modeling
   - topics/graphs/min-cost-flow
+  - topics/graphs/general-matching
+templates:
+  - templates/graphs/gale-shapley-stable-marriage.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the topic-review standard (Level 3 wave 3a), pageType technique. Correctness: the old stability proof said a rejected proposer's accepter 'ends with someone at least as preferred', which is right but the page never proved that everyone gets matched or bounded the proposals; added the n^2 - n + 1 bound (and a cyclic instance that reaches it, asserted in the template test), the 'nobody is rejected by a stable partner' proof of proposer-optimality, accepter-pessimality, and order independence. The old page said the template 'expects 0-based ids'; index convention 2026-12-02: the new template is 1-based (proposers 1..n, accepters 1..n, 0 = unmatched), takes lists best first exactly as judges print them, and is the McVitie-Wilson loop (the dumped proposer continues) instead of a queue. Flagship problem changed from the self-made benchmark (which linked an AMS Feature Column article, now behind a bot check) to the real judge problem UVa 1175 Ladies' Choice (official PDF read 2026-12-03: girls' lists first, girls are favoured, so girls propose; blank line between datasets); file names stablemarriage.cpp / stablemarriage.mdx kept. Kit: brute (all n! matchings, keeps stable ones, asserts and prints the girl-optimal one, n <= 7), gen (10 edge cases incl. two stable matchings that differ per side, the cyclic worst case, multi-dataset blank lines; 4 max shapes at n = 1000), checker (perfect, no blocking pair, equal to the brute or to its own queue-order run), sample .tests; the solution reads 2 * 10^6 numbers per dataset with a buffered reader (libc++ cin needed 2.2 s here). Injected bugs: boys propose instead of girls -> rejected on edge case 2 (girl 1 gets boy 3, the boy-optimal answer); comparison flipped (rank[a][p] > rank[a][q]) -> blocking pair on edge case 2. Template test: brute force over all stable matchings (proposer-optimal, accepter-pessimal), queue order gives the same matching, exact n^2 - n + 1 on the cyclic instance, n = 1000. Figure plan: overview yes (an unstable matching with its blocking pair next to the stable one), step figures 5 (pairing engine frames: first take, two swaps, the chain's end, the result), counterexample figure yes (first come, first served: three blocking pairs), visualizer yes: viz/stable-marriage/gale-shapley.ts on the pairing engine runs the template's solve() lines; every printed number (4 stable matchings, 7 proposals, ranks 20 vs 22, blocking pairs) is asserted in viz/stable-marriage/figures.test.ts. VNOJ: no stable-marriage problem found (VNOJ and the VNOI Wiki return 403 to scripts; open question). Statements read 2026-12-03: UVa 1175, UVa 11119 (official PDFs), POJ 3487 (= HDU 1914), SPOJ STABLEMP (Wayback copy 2024-10-12). Open questions: a VNOJ problem for this page; a Hard tier (no readable judge problem for hospitals / residents or roommates was found)."
 ---
 
-This lane is for the moment pairing stops being about:
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import PairingFrame from '~/components/viz/engines/pairing/PairingFrame.svelte';
+import GaleShapleyViz from '~/components/viz/stable-marriage/GaleShapleyViz.svelte';
+import { gsDef, gsFrames, unstableFigure, stableFigure, firstComeFigure, pairLegend } from '~/components/viz/stable-marriage/figures';
+import { Aside } from '@astrojs/starlight/components';
 
-- how many compatible edges you can take
-- or the minimum total cost of a perfect assignment
+export const sf = gsFrames();
 
-and becomes about:
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-- two equal-sized sides
-- strict preference lists on both sides
-- and finding a matching with **no blocking pair**
-
-The repo's exact first route for this family is:
-
-- starter -> [gale-shapley-stable-marriage.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gale-shapley-stable-marriage.cpp)
-- flagship note -> [Stable Marriage](../../../practice/ladders/graphs/stable-marriage/stablemarriage/)
-- compare point -> [Matching](../matching/)
-- compare point -> [Hungarian / Assignment Problem](../hungarian-assignment/)
-
-This lane intentionally teaches the **equal-size, complete, strict-preference Gale-Shapley route first**. It does not start from hospital-residents quotas, ties, incomplete lists, or stable roommates.
+`n` girls and `n` boys each rank everyone of the other group. A pairing is **unstable** if some girl and some boy would both rather be with each other than with their partners: they would leave.
+The **Gale–Shapley** algorithm always finds a pairing with no such pair: one side proposes down its list, the other side holds the best offer so far and trades up when a better one arrives.
+It takes at most `n²` proposals, and the result is the best stable outcome for every proposer.
 
 ## At A Glance
 
-- **Use when:** there are two sides of equal size, every participant ranks every participant on the other side, and the goal is any stable perfect matching
-- **Core worldview:** keep one current proposal frontier per proposer and let each accepter keep only the best proposal seen so far
-- **Main tools:** preference lists, inverse ranking tables, one queue of free proposers, and permanent rejections
-- **Typical complexity:** `O(n^2)` for `n` proposers and `n` accepters
-- **Main trap:** forcing this onto assignment or cardinality-matching tasks where the real objective is size or cost, not stability
+- **Use when:** two groups of equal size, every person ranks everyone in the other group, and the pairing must have no **blocking pair** (two people who prefer each other to their partners): "no two people of opposite sex would both rather have each other than their current partners", "a marriage is stable if there is no pair (m, f) such that…", "residents and hospitals with preference lists". The statement often says which side is favoured ("the best possible choice for the girls", "male-optimal"): that side proposes.
+- **Do not use when:**
+  - the goal is the most pairs from a compatibility list, no preferences: [Matching](../matching/);
+  - the goal is the smallest total cost or total rank: [Hungarian / Assignment Problem](../hungarian-assignment/); a stable matching is usually not the cheapest ([counterexample](#a-stable-matching-is-not-the-cheapest));
+  - people are paired inside one group (roommates, teams of two): a stable pairing may not exist, and Gale–Shapley does not apply ([Stable Roommates](#stable-roommates-one-group));
+  - capacities and costs both matter (quotas with a cost objective): [Min-Cost Flow](../min-cost-flow/).
+- **Key idea:** every free proposer proposes to the best accepter it has not asked yet; the accepter keeps the better of its current partner and the new proposer and rejects the other, who continues down its list. An accepter, once proposed to, always holds someone and only trades up; a proposer only moves down. So no proposal repeats and the process stops, and at the end every rejection was justified, which is exactly stability.
+- **Complexity:** `O(n²)` time (at most `n² − n + 1` proposals, each `O(1)` with a rank table) and `O(n²)` memory ([numbers](#how-far-it-scales)).
+- **Template:** [gale-shapley-stable-marriage.cpp](#the-template) (`GaleShapley gs(n)`, `gs.pref[p]` = list of proposer `p`, `gs.set_accepter(a, list)`, `gs.solve()` → number of proposals, `match_p[p]`, `match_a[a]`), stress-tested; proposers `1..n` and accepters `1..n` are two separate 1-based numberings, lists are best first exactly as judges print them, `0` = unmatched.
+- **Main trap:** letting the wrong side propose (the result is stable but not the one asked for); comparing two proposers by searching the accepter's list (`O(n)` per proposal); reading the two groups' lists in the wrong order ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. recognise a stability statement and decide which side proposes;
+  2. implement Gale–Shapley in `O(n²)` and print the matching in the judge's format;
+  3. prove that it stops, matches everyone, is stable, and is the best stable outcome for the proposers and the worst for the accepters;
+  4. (Going Deeper) adapt it to incomplete lists, capacities and ties, and recognise the roommates case where it fails.
 
-Strong contest signals:
+## Before You Start
 
-- "everyone ranks all candidates on the other side"
-- "find a stable matching"
-- "no unmatched pair should prefer each other over their assigned partners"
-- "any stable pairing is accepted"
-- "which side proposes matters"
+- **Matching in a bipartite graph** ([Matching](../matching/)): two groups, every person in at most one pair; a **perfect** matching pairs everyone.
+- **Inverse permutation:** from a list `list[k]` (the `k`-th choice) build `rank[list[k]] = k`, so "who is preferred" is one comparison.
+- **Reading several test cases** ([C++ Language](../../foundations/cpp-language/)): `cin >>` skips blank lines; printing a blank line *between* datasets is a separate rule.
 
-Strong anti-cues:
+**Ready?** If any of these feels hard, read the linked page first.
 
-- the objective is maximum number of pairs -> [Matching](../matching/)
-- the objective is minimum total additive cost -> [Hungarian / Assignment Problem](../hungarian-assignment/)
-- capacities, quotas, or transport structure dominate -> [Min-Cost Flow](../min-cost-flow/)
-- preference lists have ties, missing entries, or many-to-one quotas -> this exact lane is too narrow
+1. Girl 1's list is `3 1 2` (best first). What is `rank[1][2]`, the position of boy 2 (counting from 0)?
+2. In the matching `1–1′, 2–2′`, girl 1 prefers 2′ to 1′ and boy 2′ prefers girl 1 to girl 2. Is the matching stable?
+3. Three datasets are printed with a blank line between them. How many blank lines are there?
 
-## Prerequisites
+<Hint title="Answers">
+1. `2`: the list is `3 1 2`, so boy 2 is third.
+2. No: girl 1 and boy 2′ both prefer each other to their partners, they form a blocking pair.
+3. Two: one between datasets 1 and 2, one between 2 and 3, none after the last.
+</Hint>
 
-- [Matching](../matching/), because two-sided pairing language should already feel natural
-- [Graph Modeling](../graph-modeling/), at the level of being comfortable turning a story into two sides and one relation
+**Key terms**
 
-Helpful compare points:
+| Term | Meaning |
+| --- | --- |
+| preference list | a person's ranking of the whole other group, best first |
+| blocking pair | a proposer and an accepter, not paired together, who both prefer each other to their partners |
+| stable matching | a perfect matching with no blocking pair |
+| proposer-optimal | every proposer gets the best partner it has in any stable matching |
+| accepter-pessimal | every accepter gets the worst partner it has in any stable matching |
+| deferred acceptance | the accepter's "yes" is only provisional: it can be withdrawn for a better proposal |
 
-- [Matching](../matching/): use this when the objective is still cardinality in a bipartite graph
-- [Hungarian / Assignment Problem](../hungarian-assignment/): use this when the statement is a square cost matrix and total cost is the true objective
-- [Min-Cost Flow](../min-cost-flow/): use this when quotas or richer capacity constraints matter more than stable preferences
+## Motivating Problem: Ladies' Choice
 
-## Problem Model And Notation
+> A class has `n` girls and `n` boys. Every girl ranks all boys and every boy ranks all girls. Set up the dates so that no girl and boy would both
+> rather have each other than their current partners, and since the prom is Ladies' Choice, produce the best possible choice for the girls.
+> Limits: $n \le 1000$, several datasets.
 
-Let:
+This is UVa [1175 Ladies' Choice](https://onlinejudge.org/external/11/1175.pdf). Girls and boys are numbered from 1.
 
-- `P = {0, 1, ..., n - 1}` be the proposers
-- `A = {0, 1, ..., n - 1}` be the accepters
+**Input:** the number of datasets; for each, after a blank line: `n`, then `n` lines with the girls' lists (girl `i`'s list on line `i`, best first), then `n` lines with the boys' lists. **Output:** for each dataset, `n` lines: line `i` is the boy assigned to girl `i`; a blank line between datasets.
 
-Every proposer `p` has a strict total order over all accepters.
-Every accepter `a` has a strict total order over all proposers.
+| Sample input | Sample output |
+| --- | --- |
+| `1`<br /><br />`5`<br />`1 2 3 5 4`<br />`5 2 4 3 1`<br />`3 5 1 2 4`<br />`3 4 2 1 5`<br />`4 5 1 2 3`<br />`2 5 4 1 3`<br />`3 2 4 1 5`<br />`1 2 4 3 5`<br />`4 1 2 5 3`<br />`5 3 2 4 1` | `1`<br />`2`<br />`5`<br />`3`<br />`4` |
 
-A matching `M` is **stable** if there is no blocking pair `(p, a)` such that:
+By hand: girls 3 and 4 both put boy 3 first, and boy 3 prefers girl 4. So girl 3 must settle for her second choice, boy 5, who already had girl 2, and prefers girl 3; girl 2 then takes her second choice, boy 2.
+"The best for the girls" is not a vague wish: there is one stable matching that is simultaneously the best stable one for every girl, and the girls proposing find it.
 
-- `p` prefers `a` over `M(p)`
-- and `a` prefers `p` over `M(a)`
-
-The stable-marriage task is:
-
-- match every proposer to one accepter
-- match every accepter to one proposer
-- and avoid all blocking pairs
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-Enumerate all bijections from proposers to accepters.
+Try all $n!$ pairings and keep a stable one: checking stability looks at all $n^2$ pairs, so $n! \cdot n^2$ steps, $7! \cdot 49 \approx 2.5 \cdot 10^5$ for $n = 7$ and hopeless for $n = 1000$.
+On the sample, 4 of the $5! = 120$ pairings are stable; the [kit's brute force](#generate-tests-and-compare) enumerates them and picks the one every girl likes best ($n \le 7$).
 
-That is:
+### The Idea: Propose, Hold, Trade Up
 
-$$
-O(n!)
-$$
+Why not pair greedily? Two natural attempts fail on the sample:
 
-before stability checking.
+- **Smallest total rank** (Hungarian on the ranks, total 20) leaves girl 4 with her second choice and boy 3 with his fourth, although girl 4 ranks boy 3 first and boy 3 ranks girl 4 third: they block.
+- **First come, first served** (a boy keeps the first girl who asks) leaves three blocking pairs ([counterexample](#counterexample-first-come-first-served)).
 
-Impossible at contest sizes.
+<GraphView {...unstableFigure('en')} />
 
-### The Right Compression
+<GraphView {...stableFigure('en')} />
 
-This problem is not asking for:
+<Legend items={pairLegend('en')} />
 
-- the biggest matching
-- or the cheapest perfect matching
+What to notice: the first figure is the cheapest matching, with the blocking pair `4 – 3′` dashed in red; the second is the Gale–Shapley result (total rank 22, two more than the cheapest), which has no blocking pair. Stability and cost are different objectives.
 
-It asks for a matching that survives every **local deviation test**.
+Gale and Shapley's fix is to make every "yes" **provisional**:
 
-So the useful state is:
+1. A free girl proposes to the best boy she has not asked yet.
+2. A boy holds the best girl who has proposed to him so far: if he is free, he holds her; if he prefers her to the girl he holds, he trades up and the dropped girl is free again; otherwise he rejects her.
+3. Repeat until no girl is free.
 
-- who each free proposer should try next
-- which proposal each accepter is currently holding
-- and whether a rejection is already permanent
+A boy's partner only gets better; a girl's only gets worse. That one-way movement is what makes the process stop and the result stable.
 
-That is exactly what deferred acceptance tracks.
+### How Far It Scales
 
-### The Gale-Shapley Insight
+- **Proposals:** a girl never proposes twice to the same boy, and the process stops as soon as every boy has received a proposal; before that at most `n − 1` boys were proposed to, so at most $n(n - 1) + 1 = n^2 - n + 1$ proposals. A cyclic instance reaches exactly this many (template test); UVa 1175 with $n = 1000$: **999 001** proposals at most.
+- **Memory:** the rank table is $(n + 1)^2$ `int`s, **4 032 028 bytes** with the vector headers for $n = 1000$, plus the same for the lists.
+- **Input:** $2n^2 = 2 \cdot 10^6$ numbers per dataset. With libc++ (macOS clang) `cin` needed 2.2 s for two such datasets here; the solution reads with a buffered `fread` and takes 0.2 s. With GCC's libstdc++ and `sync_with_stdio(false)`, `cin` is usually fast enough.
 
-If proposers make offers in order:
+| `n` | brute force, `n! · n²` | Gale–Shapley, `n²` |
+| --- | --- | --- |
+| 7 | 2.5·10⁵, yes | 49, yes |
+| 12 | 6.9·10¹⁰, no | 144, yes |
+| 1000 | no | 10⁶, yes |
+| 10⁴ | no | 10⁸, yes (400 MB rank table: check the memory limit) |
 
-- every proposer only moves forward through the list
-- every accepter keeps the best proposer seen so far
-- weaker held proposals get discarded forever
+## Worked Example, Step By Step
 
-That monotone process is enough to guarantee:
+The sample: girls `1..5` propose, boys `1′..5′` accept. The player below runs exactly these 7 proposals.
 
-- termination
-- stability
-- and proposer-optimality among all stable matchings
+### Step 1: Girl 1 Proposes To Boy 1
 
-## Core Invariants And Why They Matter
+<PairingFrame def={gsDef} step={sf.firstTake} />
 
-The repo starter keeps four contest-facing invariants.
+What to notice: girl 1's first choice is boy 1, who is free, so he holds her. Girls 2 and 3 do the same with boys 5 and 3 (their first choices, both free).
 
-### 1. Every Proposer Advances Monotonically
+### Step 2: Boy 3 Trades Up
 
-Each proposer has one pointer `next_choice[p]`.
+<PairingFrame def={gsDef} step={sf.firstSwap} />
 
-Whenever proposer `p` gets rejected:
+What to notice: girl 4's first choice is boy 3, who holds girl 3. Boy 3's list is `1 2 4 3 5`: girl 4 is his 3rd choice, girl 3 his 4th, so he trades up. Girl 3 is free again and proposes next (the template's `p = q`).
 
-- `next_choice[p]` increases
-- and `p` never proposes to the same accepter again
+### Step 3: Boy 5 Trades Up, A Chain
 
-So the total number of proposals is at most `n^2`.
+<PairingFrame def={gsDef} step={sf.secondSwap} />
 
-### 2. Every Accepter Keeps The Best Proposal Seen So Far
+What to notice: girl 3's second choice is boy 5, who holds girl 2. Boy 5 ranks girl 3 second and girl 2 third, so girl 2 is dropped. One proposal can start a chain of moves, like an augmenting path in [Matching](../matching/).
 
-If accepter `a` currently holds proposer `p`, then among everyone who has proposed to `a` so far:
+### Step 4: The Chain Ends At A Free Boy
 
-- `a` prefers `p` to all others
+<PairingFrame def={gsDef} step={sf.afterChain} />
 
-That is why the tentative partner of one accepter can only improve over time.
+What to notice: girl 2's second choice, boy 2, is free, so the chain ends. Four boys are now held; each of them will only ever trade up.
 
-### 3. Rejections Are Permanent
+### Step 5: The Result
 
-If accepter `a` rejects proposer `p`, it means `a` is already holding or later receives someone preferred over `p`.
+<PairingFrame def={gsDef} step="last" />
 
-So in the proposer-driven algorithm:
+What to notice: girl 5 proposes to boy 4, who is free: everyone is matched after 7 proposals. The answer `1 2 5 3 4` is the sample output. Girls 1, 4, 5 have their first choice, girls 2, 3 their second, and no girl can do better in **any** stable matching ([Why It Works](#why-it-works)).
 
-- `a` can never be the final partner of `p`
+## Guided Exercise
 
-This is the monotone fact that stops the search from looping.
+The player runs the template's `solve()` line by line. Random makes a small instance; you can also type one: `n: proposers' lists / … ; accepters' lists / …`, each list a permutation of `1..n`, best first.
 
-### 4. When The Process Stops, No Blocking Pair Exists
+<GaleShapleyViz client:visible />
 
-Suppose the final matching had a blocking pair `(p, a)`.
+1. Before running, swap the roles on the sample (boys propose): type the boys' lists before the `;`. Predict girl 1's partner. Check.
+2. Type `3: 1 2 3 / 1 2 3 / 1 2 3 ; 1 2 3 / 1 2 3 / 1 2 3`. How many proposals? Who is rejected most?
+3. Type `2: 1 2 / 2 1 ; 2 1 / 1 2`. Is the result the only stable matching?
+4. Type `3: 1 2 3 / 2 3 1 / 3 1 2 ; 2 3 1 / 3 1 2 / 1 2 3`. How many proposals, and why so few?
+5. Press Random twice. On the result, find each proposer's rank of its partner; can any proposer be matched higher while keeping stability? (Use the definition, not the player.)
 
-Then proposer `p` must have proposed to `a` before settling for a worse final partner.
-At that moment, `a` either:
+<Hint title="Check 1">
+Boy 3. With the boys proposing (now on the left), the result is the boys' best stable matching: girls 1..5 get boys `3 1 2 4 5`. It is stable too, just not the one the problem asks for (this is the kit's injected bug).
+</Hint>
 
-- accepted `p` temporarily
-- or rejected `p` immediately
+<Hint title="Check 2">
+`1 + 2 + 3 = 6` proposals: proposer 1 gets 1′ at once; proposer 2 is rejected by 1′ and takes 2′; proposer 3 is rejected twice. With identical lists everywhere, proposer `i` gets accepter `i` after `i` proposals, `n(n + 1)/2` in total.
+</Hint>
 
-In either case, by the permanent-rejection invariant, `a` ends with someone at least as preferred as `p`.
+<Hint title="Check 3">
+No. The proposers get their first choices (`1 – 1′`, `2 – 2′`); the other stable matching is `1 – 2′`, `2 – 1′`, where the accepters get their first choices. This is edge case 3 of the kit.
+</Hint>
 
-So `(p, a)` cannot block the final matching.
+<Hint title="Check 4">
+3 proposals: every proposer's first choice is different, so nobody is rejected. The result gives proposers their first choices; this instance has three stable matchings (edge case 8 of the kit), and the proposers' one is the extreme.
+</Hint>
 
-That is the whole stability proof.
+<Hint title="Check 5">
+No: Gale–Shapley gives each proposer its best partner over all stable matchings ([Proposer-optimal](#best-for-proposers-worst-for-accepters)).
+</Hint>
 
-## Complexity And Tradeoffs
+## Why It Works
 
-The standard Gale-Shapley implementation here runs in:
+### It Stops, And Everyone Is Matched
 
-$$
-O(n^2).
-$$
+Each proposer goes down its list and never proposes twice to the same accepter, so there are at most `n²` proposals.
+An accepter, once proposed to, always holds someone (it only trades up). If some proposer `p` were rejected by all `n` accepters, all `n` accepters would hold someone other than `p`: `n` different proposers besides `p`, but there are only `n − 1`. So every proposer ends matched, and since both sides have `n` people, everyone is.
+For the sharper bound: the process ends at the proposal that reaches the last accepter nobody has asked yet; before it, only `n − 1` accepters were ever asked, so each proposer made at most `n − 1` proposals: $n(n - 1) + 1$ in total.
 
-Rule of thumb:
+### No Blocking Pair
 
-- full strict preference tables, equal sizes, stability objective -> this lane
-- additive cost objective on a dense matrix -> [Hungarian / Assignment Problem](../hungarian-assignment/)
-- compatibility graph with maximum-cardinality objective -> [Matching](../matching/)
+Suppose proposer `p` and accepter `a` are not paired but `p` prefers `a` to its final partner. Then `p` proposed to `a` before reaching its final partner (it goes down its list). At that moment `a` either rejected `p` or held `p` and later dropped it; in both cases `a` held someone it prefers to `p`, and `a`'s partner only improves afterwards.
+So `a` prefers its final partner to `p`, and `(p, a)` does not block. Every pair is covered, so the result is **stable**.
 
-## Worked Examples
+### Best For Proposers, Worst For Accepters
 
-### Example 1: Repo Canonical Benchmark
+Call `a` a **stable partner** of `p` if some stable matching pairs them.
 
-This repo's flagship note:
+**No proposer is ever rejected by a stable partner.** Suppose the first time this happens, accepter `a` rejects (or drops) `p` for `p'`, and a stable matching `M` pairs `p` with `a`. In `M`, `p'` has some partner `a' ≠ a`.
+Since this is the first rejection by a stable partner, `p'` has not yet been rejected by `a'`, so `p'` reached `a` before `a'` on its list: `p'` prefers `a` to `a'`. And `a` prefers `p'` to `p`. So `(p', a)` blocks `M`, a contradiction.
+Each proposer goes down its list and stops at the first accepter that keeps it, so it ends with its **best stable partner**. This also shows the result does not depend on the order in which free proposers act (a queue gives the same matching; the template test checks it).
 
-- [Stable Marriage](../../../practice/ladders/graphs/stable-marriage/stablemarriage/)
+**Every accepter gets its worst stable partner.** Let the result pair `p` with `a`, and let a stable `M` give `a` a partner `p''` that `a` likes less than `p`. In `M`, `p` has some partner `a'` that `p` likes at most as much as its best stable partner `a`. So `p` prefers `a` to `a'` and `a` prefers `p` to `p''`: `(p, a)` blocks `M`. So `a`'s partner here is its worst.
 
-The benchmark is intentionally stripped down to the exact lane:
+On the sample there are 4 stable matchings; the girls proposing gives `1 2 5 3 4` (boy of girl `i`), the boys proposing gives `3 1 2 4 5`, and every girl's partner in the first is at least as good for her as in any of the four.
 
-- `n` proposers
-- `n` accepters
-- each side gives one full strict preference list
-- print any stable matching
+### A Stable Matching Is Not The Cheapest
 
-That keeps the whole focus on Gale-Shapley itself.
+The matching with the smallest total rank (sum of both partners' ranks, 20 on the sample: `1 2 3 4 5`) is blocked by `4 – 3′`. The Gale–Shapley result has total 22. Minimizing a sum and forbidding blocking pairs are different goals; a page that asks for "the smallest total dissatisfaction" is an [assignment problem](../hungarian-assignment/).
 
-### Example 2: Why This Is Not Assignment
+### Counterexample: First Come, First Served
 
-If a task says:
+<GraphView {...firstComeFigure('en')} />
 
-- "every row and every column must be used exactly once"
-- and "minimize the total dissatisfaction / cost / penalty"
+<Legend items={pairLegend('en')} />
 
-then the right model is not stable marriage first.
-That is a weighted assignment problem:
+What to notice: girls ask in order and a boy keeps the first girl who asks, for good. Girl 4 finds boy 3 already taken and goes to boy 4, girl 5 ends with her fourth choice boy 2. Three pairs block: `4 – 3′`, `5 – 1′`, `5 – 5′`.
+Without "trade up", an early accidental choice is never corrected; the deferred "yes" is the whole trick.
 
-- [Hungarian / Assignment Problem](../hungarian-assignment/)
+## Implementation
 
-Stable marriage cares about **blocking pairs**, not the sum of ranks.
+### The Template
 
-## Repo Starter Contract
+<CodeFromFile path="templates/graphs/gale-shapley-stable-marriage.cpp" mark="33,38-39,41,44-48,49" />
 
-The starter:
+- **Line 33:** `rank[a][p]` = position of `p` in `a`'s list, so "does `a` prefer `p` to `q`" is `rank[a][p] < rank[a][q]`.
+- **Lines 38–39:** proposers enter one at a time; `p` is the one acting now.
+- **Line 41:** `p` proposes to the next accepter on its list; `next[p]` never goes back.
+- **Lines 44–48:** `a` holds `p` if it is free or prefers `p`; the dropped `q` becomes the acting proposer (`p = q`; `0` ends the chain).
+- **Line 49:** otherwise `p` was rejected and proposes again in the next loop round.
 
-- assumes complete strict preference lists on both sides
-- expects all ids to be `0`-based inside the structure
-- returns both `proposer_to_accepter` and `accepter_to_proposer`
+Both sides are 1-based in separate numberings; `pref[p]` stores accepters, `rank[a]` is indexed by proposers. This "the dropped proposer continues" loop is McVitie and Wilson's form (1971); any order of free proposers gives the same matching.
 
-That contract is enough for:
+### Full Solution Of The Motivating Problem
 
-- direct stable-matching output
-- custom stability verification
-- flipping proposer/accepter roles to compare the opposite optimal bias
+<CodeFromFile path="solutions/graphs/stable-marriage/stablemarriage.cpp" mark="72-84" />
 
-## Main Traps
+- **Lines 72–76:** girls propose ("the best possible choice for the girls"), and their lists come first in the input.
+- **Lines 77–81:** the boys' lists become rank tables.
+- **Lines 82–84:** run, then print the boy of each girl; the blank line goes *between* datasets, not after the last.
 
-- confusing "stable" with "minimum total dissatisfaction"
-- forgetting that the proposing side gets its best stable outcome under this route
-- feeding ties or incomplete lists into a starter that assumes strict full rankings
-- rebuilding preference comparisons on the fly instead of precomputing inverse ranks
+## Common Mistakes
 
-## Reopen Paths
+Each mistake comes with a small input. Mistakes of the variants sit with the variant in [Going Deeper](#going-deeper).
 
-- exact starter -> [gale-shapley-stable-marriage.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gale-shapley-stable-marriage.cpp)
-- hot sheet -> [Stable Marriage hot sheet](../../../notebook/stable-marriage-hot-sheet/)
-- practice lane -> [Stable Marriage ladder](../../../practice/ladders/graphs/stable-marriage/)
-- compare point -> [Matching](../matching/)
-- compare point -> [Hungarian / Assignment Problem](../hungarian-assignment/)
-- broader chooser -> [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+**1. The wrong side proposes.**
+
+```cpp
+// WRONG for Ladies' Choice: boys propose, so the result is the BOYS' best stable matching
+for (int b = 1; b <= n; ++b) gs.pref[b] = boy_list[b];
+```
+
+Test: the sample. The output `3 1 2 4 5` is stable but girl 1 gets boy 3 instead of boy 1; correct is `1 2 5 3 4` (the kit caught this on edge case 2). Fix: the favoured side proposes.
+
+**2. Comparing by the list instead of the rank.**
+
+```cpp
+if (q == 0 || pref_a[a][p] < pref_a[a][q])   // WRONG: pref_a[a][k] is the k-th choice, not the rank of k
+```
+
+Test: `3: 1 2 3 / 1 2 3 / 1 2 3 ; 2 3 1 / 1 2 3 / 1 2 3` (accepter 1′ ranks proposer 2 first). With the list stored 0-based, `list[2 − 1] = 3` and `list[1 − 1] = 2`, so 1′ keeps proposer 1 over proposer 2. Correct is `2′ 1′ 3′` (partner of proposers 1, 2, 3); the bug gives `2′ 3′ 1′`, where `2 – 1′` blocks. (On the sample this bug happens to give the right answer, so test it on more than the sample.) Fix: build `rank[a][list[k]] = k` once.
+
+**3. Searching the list on every proposal.** `find(list.begin(), list.end(), p)` inside the loop costs `O(n)` per proposal, `O(n³) = 10^9` for `n = 1000`. Fix: the rank table, `O(1)` per proposal.
+
+**4. Restarting a proposer's list.** Re-proposing from the top after being dropped (forgetting `next[p]`) asks again the accepters that already rejected it; they reject again (their partners only improved), so the answer stays right but the number of proposals can grow far beyond `n²`. Test: the cyclic worst case (edge case 7 of the kit, and max shape 2 with `n = 1000`). Fix: one pointer per proposer that only moves forward.
+
+**5. Output format.** UVa 1175 wants a blank line between datasets and none after the last; SPOJ STABLEMP wants lines `m w`, and each input line starts with the person's own number, which must be skipped.
+Test: edge case 9 of the kit (two datasets). Fix: print `'\n'` before every dataset except the first; read and discard the leading index where the statement has one.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). Here is only what is specific to stable marriage.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Ladies' Choice (motivating problem) | all `n!` pairings, keep the stable ones, print the one that is best for every girl (asserting it exists), `n ≤ 7` | 10 |
+
+The answer is unique (the girl-optimal stable matching), but the kit still has a checker, so that a wrong answer says *why*: it checks that each dataset is a permutation, finds a blocking pair if there is one, and then compares with the brute force (or, on max tests, with its own girls-proposing run in queue order).
+
+<CodeFromFile path="solutions/graphs/stable-marriage/stablemarriage.gen.cpp" mark="8-18" />
+
+The marked lines are the edge-case list: `n = 1`, the sample, two stable matchings that differ per side, no rejection at all, identical lists, reversed lists, the cyclic worst case, a Latin square with three stable matchings, and multi-dataset inputs.
+Small inputs have up to 3 datasets with $n \le 7$; max inputs have two datasets with $n = 1000$ in four shapes: random, identical lists, the cyclic worst case, and every girl with the same list.
+
+<CodeFromFile path="solutions/graphs/stable-marriage/stablemarriage.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh stablemarriage 500` in `solutions/graphs/stable-marriage` (Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/graphs/stable-marriage --max 3` from the repository root.
+
+**What the kit caught.** Boys proposing ([mistake 1](#common-mistakes)) is rejected on edge case 2, the sample ("stable, but girl 1 gets boy 3, girl-optimal is 1"); a flipped comparison (`rank[a][p] > rank[a][q]`) is rejected on the same case with a blocking pair. The template test (`gale-shapley-stable-marriage.test.cpp`) also checks proposer-optimality and accepter-pessimality against every stable matching for $n \le 7$.
+
+**When a test fails,** print the proposals in order (`p → a: take / swap q / reject`) and the first blocking pair; the proposal that created it shows the broken comparison.
+
+**Edge-case checklist for stable marriage:**
+
+- `n = 1`; identical lists (`n(n+1)/2` proposals); every first choice different (no rejection);
+- several stable matchings (the side that proposes matters);
+- the worst case `n² − n + 1` proposals;
+- several datasets (blank lines), the largest `n` (input speed, memory).
+
+The generator covers all of them.
+
+## Going Deeper
+
+Everything above is the core: the model, deferred acceptance, the proofs, the side that proposes. What follows is reference: the structure of all stable matchings, incomplete lists, capacities (hospitals and residents), ties, strategy, and the roommates problem where stability can fail.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both parts.
+
+## Variants
+
+### All Stable Matchings
+
+The stable matchings form a **distributive lattice**: if `M1` and `M2` are stable, giving every proposer the better of its two partners is again a stable matching (and the accepters get the worse of theirs). The top is the proposer-optimal matching, the bottom the accepter-optimal one; the sample has 4.
+Their number can be exponential in `n`, but after `O(n²)` preprocessing they can be listed in `O(n)` time each through "rotations" (Gusfield and Irving). Contest use: "is the stable matching unique?" Run both sides proposing and compare: unique exactly when both give the same matching.
+
+### Incomplete Lists And Unequal Sides
+
+If people may list only acceptable partners, or the sides have different sizes, run the same algorithm: a proposer who exhausts its list stays single, and an accepter rejects any proposer not on its list. The result is stable (no blocking pair among acceptable pairs), but not necessarily perfect.
+**Rural hospitals theorem:** the same people are matched in every stable matching, so "how many pairs" does not depend on which stable matching you pick.
+**Pitfall:** the `n² − n + 1` bound and "everyone is matched" need complete lists; with incomplete lists, check `next[p] < len(pref[p])` before proposing.
+
+### Capacities: Hospitals And Residents
+
+Each hospital `h` takes up to `c_h` residents. Residents propose; a hospital holds its best `c_h` proposals and rejects the worst when it is over capacity (a max-heap by rank, or a sorted set). The result is resident-optimal and stable in the many-to-one sense. Equivalently, split hospital `h` into `c_h` copies with the same list.
+This is the algorithm of the US National Resident Matching Program (and school-choice systems in several cities). In UVa 11119 *Chemical Attraction* a mixture repeats ion types, and copies of one type behave like copies of one hospital.
+
+### Ties And Strategy
+
+With ties in the lists, break them arbitrarily and run Gale–Shapley: the result is **weakly stable** (no pair strictly prefers each other). Stronger notions may have no solution, and finding the largest weakly stable matching with ties and incomplete lists is NP-hard.
+Strategy (reading): proposers can never gain by lying about their lists; accepters sometimes can (Dubins and Freedman, Roth). This is why real matching markets let the applicants propose.
+
+### Stable Roommates (One Group)
+
+If everyone is in one group (pair `2n` people into rooms), a stable pairing may not exist. Example: `A` ranks `B C D`, `B` ranks `C A D`, `C` ranks `A B D`, and `D` is last for everyone. Whoever rooms with `D`, the person who ranks them first (`C` for `A`, `A` for `B`, `B` for `C`) would rather be with them, and they would rather leave `D`: every pairing is blocked.
+Irving's algorithm (1985) finds a stable roommates pairing or reports that none exists in `O(n²)`; it is rarely needed in contests. The bipartite structure is what makes Gale–Shapley work, as in [general matching](../general-matching/).
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| two groups, full strict lists, any stable matching | Gale–Shapley (either side) | `O(n²)` |
+| "best for side X" | X proposes | `O(n²)` |
+| is the stable matching unique? | run both sides, compare | `O(n²)` |
+| incomplete lists, unequal sizes | same, a proposer may run out | `O(Σ list lengths)` |
+| quotas (hospitals / residents) | residents propose, hospitals hold best `c_h` | `O(Σ list lengths · log c)` |
+| smallest total rank or cost | [Hungarian](../hungarian-assignment/) | `O(n³)` |
+| one group (roommates) | Irving's algorithm; Gale–Shapley does not apply | `O(n²)` |
+
+## Special Cases And Optimisations
+
+- **Input size.** `2n²` numbers per dataset dominate the time; use a buffered reader (the solution) or `sync_with_stdio(false)` with libstdc++.
+- **Memory.** Two `(n + 1) × (n + 1)` `int` tables for `n = 1000` are 8 MB; for `n` near `10^4` they need 800 MB, so check the memory limit (SPOJ STABLEMP allows 1536 MB for `n ≤ 500`).
+- **Order of proposers.** Any order works (same result); the stack-like `p = q` chain avoids a queue.
+- **Names instead of numbers.** POJ 3487 uses letters (`a..z` for men, `A..Z` for women) with lists like `a:BAC`: map them to `1..n` once.
+- **Reversed scales.** Some statements give "attraction from weak (1) to strong (n)" (UVa 11119): the best choice has the **largest** number; convert to "best first" before using the template.
+
+## Connections And History
+
+- **Matching.** A stable matching is a perfect matching in the complete bipartite graph; the chain of drops in one proposal looks like an augmenting path ([Matching](../matching/)), but the objective is stability, not size.
+- **Assignment.** Minimizing total rank is the assignment problem ([Hungarian](../hungarian-assignment/)); its optimum can be unstable, as the sample shows.
+- **History.** D. Gale and L. S. Shapley, *College Admissions and the Stability of Marriage* (American Mathematical Monthly 69, 1962), the algorithm, the proofs, and the roommates counterexample;
+  D. G. McVitie and L. B. Wilson, *The stable marriage problem* (Communications of the ACM 14, 1971), the recursive form used in the template; D. E. Knuth, *Mariages stables* (1976), the analysis of the number of proposals;
+  R. W. Irving, *An efficient algorithm for the "stable roommates" problem* (Journal of Algorithms 6, 1985); D. Gusfield and R. W. Irving, *The Stable Marriage Problem: Structure and Algorithms* (MIT Press, 1989).
+  A. E. Roth showed in 1984 that the US resident matching used since 1952 was already the hospital-proposing algorithm; Roth and Shapley received the 2012 Nobel Memorial Prize in Economic Sciences for this theory and its use.
+
+## Check Yourself
+
+1. In a run with `n = 4`, a proposer has been rejected three times. Can it be rejected a fourth time?
+
+<Hint title="Answer">
+No: it would then have been rejected by all 4 accepters, and each of them would hold one of the other 3 proposers, which is impossible ([It Stops](#it-stops-and-everyone-is-matched)).
+</Hint>
+
+2. **Find the bug.** A contestant makes the accepter accept every proposal immediately and drop the old partner, without comparing. Does the algorithm stop? Is the result stable?
+
+<Hint title="Answer">
+It stops: each proposer still goes down its list, so there are at most `n²` proposals, and everyone ends matched by the same counting argument. But it is not stable in general: an accepter ends with the *last* proposer, not the best, so an earlier proposer it prefers can block. The comparison is what makes every rejection justified.
+</Hint>
+
+3. **Does the invariant still hold?** "An accepter's partner only improves" — is this true for the proposer side?
+
+<Hint title="Answer">
+No, the opposite: a proposer's partner only gets worse (it moves down its list). The two monotone movements together prove both stability and the optimality statements.
+</Hint>
+
+4. On the sample, list the boy of each girl in the girls-proposing and boys-proposing results. Is the stable matching unique?
+
+<Hint title="Answer">
+Girls propose: `1 2 5 3 4`. Boys propose: `3 1 2 4 5`. They differ, so it is not unique; there are 4 stable matchings in total ([All Stable Matchings](#all-stable-matchings)).
+</Hint>
+
+5. (Going Deeper) Hospitals with capacities 2 and 1, three residents. How do you run Gale–Shapley with the template?
+
+<Hint title="Answer">
+Make two copies of the first hospital with the same list (accepters 1, 2) and one of the second (accepter 3), and give every resident a list where the copies are adjacent (copy 1 before copy 2). Residents propose. Or keep `c_h` held proposals per hospital directly.
+</Hint>
+
+6. **Which statement fits this technique?** For each, name the tool.
+
+   - (a) `n` girls, `n` boys, full lists; no couple would both rather swap; best for the boys.
+   - (b) `n` workers, `n` jobs, a cost for each pair; smallest total cost.
+   - (c) `2n` students, each ranks all others; pair them into rooms with no two who prefer each other.
+   - (d) Compatibility list only; most pairs.
+   - (e) Students rank schools, schools rank students, each school has a capacity.
+
+<Hint title="Answer">
+(a) Gale–Shapley, boys propose (this page). (b) [Hungarian](../hungarian-assignment/). (c) stable roommates: Irving's algorithm, may have no answer. (d) [Matching](../matching/). (e) hospitals / residents: students propose, schools hold their best `c` ([Capacities](#capacities-hospitals-and-residents)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the part it trains.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'UVa', name: "1175 - Ladies' Choice", url: 'https://onlinejudge.org/external/11/1175.pdf', note: 'the motivating problem, solved in full above' },
+		{ judge: 'POJ', name: '3487 - The Stable Marriage Problem', url: 'http://poj.org/problem?id=3487', note: 'n < 27, men are lowercase letters and women uppercase, lists like a:BAC; male-optimal, pairs in lexicographic order of the men, blank line between tests; also on HDU as 1914 (Template, names)' },
+		{ judge: 'SPOJ', name: 'STABLEMP - Stable Marriage Problem', url: 'https://web.archive.org/web/20241012193413/https://www.spoj.com/problems/STABLEMP/', note: '(archived copy) t ≤ 100 tests, n ≤ 500, women\'s lists first and every line starts with its own index; print "m w" for each man; any stable matching (Output format)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'UVa', name: '11119 - Chemical Attraction', url: 'https://onlinejudge.org/external/111/11119.pdf', note: 'up to 100 cation and anion types with attraction scales from weak (1) to strong, mixtures of up to 100 compounds with repeated ions: re-pair the ions of each mixture into a stable mixture (Reversed scales, Capacities)' },
+	]}
+/>
+
+For *The Stable Marriage Problem* (POJ 3487):
+
+<Hint n={1}>
+Map `a..z` to `1..26` for the men and `A..Z` to `1..26` for the women; a list line `a:BAC` gives man `a` the women `B, A, C`.
+</Hint>
+
+<Hint n={2}>
+Men propose (male-optimal). Print the men in alphabetical order with their wives, and a blank line between test cases.
+</Hint>
+
+For *Chemical Attraction*:
+
+<Hint n={1}>
+A mixture is a multiset of cations and a multiset of anions of the same size; ions of the same type are interchangeable. Turn "attraction from weak (1) to strong" into lists best first.
+</Hint>
+
+<Hint n={2}>
+Run Gale–Shapley on the ions of the mixture (copies of a type share one list), cations proposing; any stable result is accepted.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Stable marriage: contest checklist">
+
+**Core facts:**
+
+- Two groups, full strict lists, no blocking pair ⇒ Gale–Shapley, `O(n²)`, always succeeds.
+- Free proposer asks the next on its list; accepter holds the better one and drops the other.
+- Result: best stable partner for every proposer, worst for every accepter; any proposing order gives the same matching.
+- Not the cheapest matching; not for one group (roommates).
+
+**Recognition cues:** "would both rather have each other", "stable", "best for the girls / male-optimal", "ranks all members of the other group", "residents and hospitals".
+
+**Code to memorise:**
+
+```cpp
+for (int s = 1; s <= n; ++s)              // proposers 1..n, accepters 1..n, 0 = free
+    for (int p = s; p != 0;) {
+        int a = pref[p][next[p]++];        // best accepter not yet asked
+        int q = match_a[a];
+        if (q == 0 || rank[a][p] < rank[a][q]) {
+            match_a[a] = p; match_p[p] = a;
+            if (q) match_p[q] = 0;
+            p = q;                         // the dropped one continues
+        }
+    }
+```
+
+**Before you submit:**
+
+- the favoured side proposes ([mistake 1](#common-mistakes)); `rank`, not the list ([mistake 2](#common-mistakes));
+- `O(1)` comparisons ([mistake 3](#common-mistakes)); `next[p]` never resets ([mistake 4](#common-mistakes));
+- blank lines and leading indices ([mistake 5](#common-mistakes)); input speed for `n = 1000`.
+
+**Limits ↔ complexity:** `n ≤ 1000` with full lists → `n²` proposals and `2n²` input numbers, fine; the rank table is the memory bottleneck for larger `n`.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Blocking pairs: the definition on a 2 × 2 example; why the cheapest matching can be unstable (the sample, total rank 20 vs 22).
+2. (15 min) The player on the sample: 7 proposals, two trades up, the chain.
+3. (10 min) Proofs on the board: it stops, everyone is matched, no blocking pair.
+4. (10 min) Proposer-optimal: "nobody is rejected by a stable partner"; run the boys proposing and compare.
+5. (5 min) First come, first served and its three blocking pairs.
+
+**Homework:** Ladies' Choice, The Stable Marriage Problem (POJ 3487).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Accepter-pessimal; uniqueness test by running both sides.
+7. (15 min) Incomplete lists and capacities: hospitals / residents, the rural hospitals theorem.
+8. (10 min) Roommates: the 4-person example with no stable pairing.
+9. (10 min) Modeling: Chemical Attraction (reversed scales, repeated ions).
+
+**Homework:** STABLEMP, Chemical Attraction.
+
+**Board example:** the sample with the 7 proposals in a table (girl, boy, take / swap / reject), and the four stable matchings ordered from best for the girls to best for the boys.
+
+**Probing questions:** "Why can a boy's partner only get better?" "Why can a girl not be rejected by everyone?" "If the boys propose, who gains and who loses?"
+
+**Where students go wrong:** Common Mistakes 1 and 2 (the wrong side proposes; comparing list positions instead of ranks), 4 when they restart a list, and 5 with SPOJ's leading indices.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- [Wikipedia: Gale–Shapley algorithm](https://en.wikipedia.org/wiki/Gale%E2%80%93Shapley_algorithm) and [Stable marriage problem](https://en.wikipedia.org/wiki/Stable_marriage_problem) (optimality, lattice, strategy, history).
+- J. Kleinberg and É. Tardos, *Algorithm Design* (Pearson, 2006), Sections 1.1 and 2.3 (the algorithm, the proofs and an `O(n²)` implementation).
+- D. Gusfield and R. W. Irving, *The Stable Marriage Problem: Structure and Algorithms* (MIT Press, 1989) (lattice, rotations, roommates).
+- [Wikipedia: Stable roommates problem](https://en.wikipedia.org/wiki/Stable_roommates_problem) (Irving's algorithm and the counterexample).
+- Statements: [UVa 1175](https://onlinejudge.org/external/11/1175.pdf), [UVa 11119](https://onlinejudge.org/external/111/11119.pdf), [POJ 3487](http://poj.org/problem?id=3487), [SPOJ STABLEMP (archived copy)](https://web.archive.org/web/20241012193413/https://www.spoj.com/problems/STABLEMP/).
+
+**In this repo:**
+
+- Template: [gale-shapley-stable-marriage.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gale-shapley-stable-marriage.cpp) (with `gale-shapley-stable-marriage.test.cpp`)
+- Notes: [Ladies' Choice](../../../practice/ladders/graphs/stable-marriage/stablemarriage/), [Stable Marriage ladder](../../../practice/ladders/graphs/stable-marriage/)
+- [Stable Marriage hot sheet](../../../notebook/stable-marriage-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Hungarian / Assignment Problem](../hungarian-assignment/) (when the goal is a cost), [Matching](../matching/) (when it is the number of pairs), then [Min-Cost Flow](../min-cost-flow/) (quotas with costs).

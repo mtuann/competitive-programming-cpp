@@ -1,83 +1,46 @@
 // Problem: School Dance
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1696
-// Topic: bipartite matching, Hopcroft-Karp, matching reconstruction
-// Idea: model boys and girls as the two sides of a bipartite graph, run
-// Hopcroft-Karp, and print every matched left-side vertex with its partner.
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/matching/schooldance/
+// Topic: maximum bipartite matching (Kuhn's augmenting paths), printing the pairs
+// Idea: boys are the left side 1..n, girls the right side 1..m, every potential pair an edge, read directly.
+// Kuhn: n searches of O(m + k) each, at most 500 * 1500 = 7.5 * 10^5 steps; any maximum matching is accepted.
 
 #include <iostream>
-#include <queue>
 #include <vector>
 
 using namespace std;
 
-struct HopcroftKarp {
-    int n_left, n_right;
-    vector<vector<int>> g;
-    vector<int> dist, match_left, match_right;
+struct Kuhn {
+    int nl, nr;
+    vector<vector<int>> adj;
+    vector<int> match_l, match_r, seen;
+    int stamp = 0;
 
-    HopcroftKarp(int n_left, int n_right)
-        : n_left(n_left),
-          n_right(n_right),
-          g(n_left),
-          dist(n_left),
-          match_left(n_left, -1),
-          match_right(n_right, -1) {}
+    Kuhn(int nl, int nr) : nl(nl), nr(nr), adj(nl + 1), match_l(nl + 1, 0), match_r(nr + 1, 0), seen(nr + 1, 0) {}
 
-    void add_edge(int u, int v) {
-        g[u].push_back(v);
-    }
+    void add_edge(int u, int v) { adj[u].push_back(v); }
 
-    bool bfs() {
-        queue<int> q;
-        fill(dist.begin(), dist.end(), -1);
-        for (int u = 0; u < n_left; ++u) {
-            if (match_left[u] == -1) {
-                dist[u] = 0;
-                q.push(u);
-            }
-        }
-
-        bool found = false;
-        while (!q.empty()) {
-            int u = q.front();
-            q.pop();
-            for (int v : g[u]) {
-                int mate = match_right[v];
-                if (mate == -1) {
-                    found = true;
-                } else if (dist[mate] == -1) {
-                    dist[mate] = dist[u] + 1;
-                    q.push(mate);
-                }
-            }
-        }
-        return found;
-    }
-
-    bool dfs(int u) {
-        for (int v : g[u]) {
-            int mate = match_right[v];
-            if (mate == -1 || (dist[mate] == dist[u] + 1 && dfs(mate))) {
-                match_left[u] = v;
-                match_right[v] = u;
+    bool try_kuhn(int u) {
+        for (int v : adj[u]) {
+            if (seen[v] == stamp) continue;
+            seen[v] = stamp;
+            if (match_r[v] == 0 || try_kuhn(match_r[v])) {
+                match_l[u] = v;
+                match_r[v] = u;
                 return true;
             }
         }
-        dist[u] = -1;
         return false;
     }
 
     int max_matching() {
-        int matching = 0;
-        while (bfs()) {
-            for (int u = 0; u < n_left; ++u) {
-                if (match_left[u] == -1 && dfs(u)) {
-                    ++matching;
-                }
-            }
+        int size = 0;
+        for (int u = 1; u <= nl; ++u) {
+            ++stamp;
+            if (try_kuhn(u)) ++size;
         }
-        return matching;
+        return size;
     }
 };
 
@@ -87,20 +50,15 @@ int main() {
 
     int n, m, k;
     cin >> n >> m >> k;
-
-    HopcroftKarp hk(n, m);
+    Kuhn km(n, m);
     for (int i = 0; i < k; ++i) {
         int a, b;
         cin >> a >> b;
-        hk.add_edge(a - 1, b - 1);
+        km.add_edge(a, b);
     }
 
-    int matching = hk.max_matching();
-    cout << matching << '\n';
-    for (int u = 0; u < n; ++u) {
-        if (hk.match_left[u] != -1) {
-            cout << u + 1 << ' ' << hk.match_left[u] + 1 << '\n';
-        }
-    }
+    cout << km.max_matching() << '\n';
+    for (int u = 1; u <= n; ++u)
+        if (km.match_l[u]) cout << u << ' ' << km.match_l[u] << '\n';
     return 0;
 }

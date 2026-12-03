@@ -1,511 +1,676 @@
 ---
 title: "2-SAT"
-description: "2-SAT: decide boolean constraints with at most two literals each by building the implication graph, finding SCCs and reading an assignment from their order."
+description: "Decide a conjunction of two-literal clauses (\"a or b\", \"if a then b\", \"not both\", \"exactly one\") in linear time: turn every clause into two implications, find the strongly connected components of the implication graph, report a contradiction when a variable shares a component with its negation, and otherwise read one valid assignment from the component order."
 level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/graphs/scc-toposort
 related:
   - topics/graphs/graph-modeling
+  - topics/data-structures/dsu
+  - topics/graphs/bfs-dfs
+  - topics/foundations/patterns/binary-search
+  - topics/advanced/complexity-and-hardness
   - topics/foundations/reasoning
+templates:
+  - templates/graphs/two-sat.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard as pageType technique. Correctness: the old page used 0-based variables with literals 2i / 2i+1 and an unproved 'later component' rule; the template is now 1-based as the statement (variables 1..n, literal x_i = vertex i, not x_i = vertex i + n, the VNOI Wiki encoding), runs the same iterative Kosaraju as scc-kosaraju.cpp (ids in topological order), and the page proves both directions (same SCC => impossible; comp[x] > comp[not x] => every implication holds) with the skew-symmetry lemma; Tarjan's reverse comparison is a variant. Nothing removed (old fact -> new place): intro (feasibility, binary variables, two literals, SCC reduction) -> intro + At A Glance; cues / triggers / anti-cues -> Use when / Do not use when; success list -> After this page you can; notation (literals, 2-CNF, implication graph) -> Key terms + From Brute Force; brute force 2^n -> Brute Force + How Far It Scales; why clause structure is special, why SCCs appear -> The Idea; invariants 1-4 -> Why It Works (with full proofs, the old 'reverse-topological' sketch replaced by the chain-of-inequalities proof); clause rewrites (at least one, implication, not both, exactly one) -> Clause Rewrites variant (plus equal, forced, at most one of k); worked examples Giant Pizza / two time slots / exactly one of two modes -> motivating problem, Clause Rewrites, mistake 5; complexity and tradeoffs -> How Far It Scales, Do not use when; pseudocode -> tested template; implementation notes (encoding, v ^ 1, statement semantics, trusted SCC order) -> Literal Encoding, mistakes 2-4, Tarjan variant; practice archetypes -> Use when; references (Aspvall-Plass-Tarjan, CP-Algorithms, OI Wiki, CSES, CF 776D, Library Checker) kept, OI Wiki moved to Going Deeper reading as a labelled Chinese source. Added: kit for Giant Pizza (brute 2^m, Tarjan-based checker so max tests are judged, 9 edge cases, 4 max shapes, sample + worked example tests), template .test.cpp (4000 random formulas vs 2^n, three entry points, 10^6 chain sat/unsat), How Far It Scales with memory (14.7 MB at n = m = 10^5), counterexample (one edge per clause misses the 4-clause contradiction), variants (Tarjan order, unit propagation / Even-Itai-Shamir, fixing values and lexicographic, at most one of k with prefix variables, binary search + 2-SAT, xor/equality constraints vs parity DSU, why 3-SAT, Max-2-SAT, #2-SAT and min-weight 2-SAT are hard), history (Krom 1967, Even-Itai-Shamir 1976, Aspvall-Plass-Tarjan 1979, Cook 1971, Valiant 1979). Figure plan: overview yes (final frame of the worked example), step figures 5 (pass 1 done, first component, blocked edge, pass 2 done, first decision), counterexample yes (Matrix), visualizer yes: viz/two-sat on the graph-algo engine runs TwoSat::solve() of the template (base 1, literal names as subtitles, editor accepts implication graphs only, random formulas checked against a brute force in vitest). Kit injected bugs caught: comparison reversed (edge 2 = sample), second edge of a clause dropped (edge 5). VNOJ: ELECT (Easy), BEDAO_OI4_D (Medium), both from the VNOI Wiki article Bài toán 2-SAT, unverified. Statement checked against cses.fi 2026-12-03. Open questions: tiers of ELECT and BEDAO_OI4_D; glossary entries wanted for literal, mệnh đề (clause), dạng chuẩn hội 2-CNF, thỏa mãn được (satisfiable); the Two-SAT hot sheet (notebook) still speaks of the old API only in words, no change needed."
 ---
 
-2-SAT is the cleanest graph tool for feasibility problems where:
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import TwoSatViz from '~/components/viz/two-sat/TwoSatViz.svelte';
+import { workedDef, frames, counterexampleMatrix } from '~/components/viz/two-sat/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- every variable is binary
-- every constraint talks about at most two literals
-- the task asks for `possible / impossible` or any one valid assignment
+export const f = frames();
 
-The reason it belongs in the graph section is not aesthetic. The real engine is:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-- build the implication graph
-- compress it into SCCs
-- detect contradictions
-- extract one assignment from the condensation order
-
-So 2-SAT should be learned as a **specialized SCC reduction**, not as "Boolean logic for its own sake."
+Many feasibility problems hide boolean choices: include a topping or not, put a road inside or outside, pick candidate A or B.
+When every constraint mentions at most two of these choices, the problem is **2-SAT**, and it is solved in linear time by a
+graph: each constraint becomes two implications, the strongly connected components of the implication graph expose every
+contradiction, and their order hands you one valid assignment. The hard part is usually the modeling, not the code.
 
 ## At A Glance
 
-Use this page when:
+- **Use when:** every object has exactly two states ("include or not", "left or right", "inside or outside", "candidate A or B", "flip or not") and every condition talks about at most two of them: "at least one of my two wishes", "if `a` then `b`", "not both", "exactly one", "these two must be equal / different"; the output is "any valid assignment, or IMPOSSIBLE".
+- **Do not use when:**
+  - a constraint needs three or more literals at once ("at least one of these three"): that is 3-SAT, NP-complete; look for structure, [Meet In The Middle](../../advanced/meet-in-the-middle/) or search ([Complexity And Hardness](../../advanced/complexity-and-hardness/));
+  - you must **optimise** (fewest true variables, maximum number of satisfied clauses) or **count** the assignments: Max-2-SAT and minimum-weight 2-SAT are NP-hard and #2-SAT is #P-complete ([Hardness Of Nearby Problems](#hardness-of-nearby-problems)); 2-SAT only decides and finds one assignment;
+  - a variable has more than two values and no binary encoding: model it first ([Graph Modeling](../graph-modeling/)), or use flow / matching;
+  - every constraint is "equal" or "different": a parity [DSU](../../data-structures/dsu/) or a two-colouring ([BFS And DFS](../bfs-dfs/)) is simpler (2-SAT still works).
+- **Key idea:** a clause $(a \lor b)$ is false only when both are false, so it is the pair of implications $\lnot a \Rightarrow b$ and $\lnot b \Rightarrow a$. On the graph of these implications, $x$ and $\lnot x$ in one strongly connected component (SCC) is a contradiction; otherwise setting $x$ true exactly when its component comes **later** in topological order than $\lnot x$'s satisfies every clause.
+- **Complexity:** `O(n + m)` time for `n` variables and `m` clauses (`2n` vertices, `2m` edges); `O(n + m)` memory (the graph, its reversed copy and five arrays), no recursion ([numbers](#how-far-it-scales)).
+- **Template:** [two-sat.cpp](#the-template): `TwoSat ts(n)`, `add_or(a, va, b, vb)`, `add_imply`, `force`, `solve()`, then `value[1..n]`; variables `1..n` read directly, literal $x_i$ is vertex `i` and $\lnot x_i$ is vertex `i + n`.
+- **Main trap:** adding only one of the two edges of a clause, reading the assignment with the comparison of a different SCC algorithm, and mixing up which count is the number of variables ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. recognise a 2-SAT statement and rewrite "or", "if-then", "not both", "exactly one", "equal" as clauses;
+  2. build the implication graph and prove both halves of the theorem (contradiction in one SCC; the component order gives an assignment);
+  3. code the template and solve the motivating problem, with a checker for "any valid answer";
+  4. (Going Deeper) use Tarjan's order, unit propagation, fixed values, "at most one of `k`" with prefix variables, binary search plus 2-SAT, and know which nearby problems are hard.
 
-- each object has exactly two modes
-- each condition says at least one of two literals must be true
-- pairwise logical constraints dominate the statement
-- you only need one feasible assignment, not the optimal one
+## Before You Start
 
-Strong contest triggers:
+- **SCCs and Kosaraju** ([Topological Sort And SCC](../scc-toposort/)): `kosaraju(adj)` labels every vertex with `comp[v]` in `1..count`, and the ids are a topological order of the condensation: every edge `u → v` has `comp[u] ≤ comp[v]`.
+- **The condensation is a DAG** ([Topological Sort And SCC](../scc-toposort/)): vertices that reach each other form one component; between components, paths go one way.
+- **Implication** ([Reasoning And Implementation Discipline](../../foundations/reasoning/)): $p \Rightarrow q$ is false only when $p$ is true and $q$ false, so it equals $\lnot p \lor q$, and it equals its **contrapositive** $\lnot q \Rightarrow \lnot p$.
+- **Modeling** ([Graph Modeling](../graph-modeling/)): write down what each vertex and edge means before writing code.
 
-- choose `yes / no`, `left / right`, `on / off`, `take / skip`
-- each person gives two wishes and at least one must hold
-- each item must choose one of two slots or sides
-- constraints look like `a or b`, `if a then b`, `not both`, `exactly one`
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Which assignments make $(\lnot a \lor b)$ false? Write the clause as an implication.
+2. Kosaraju gives `comp = 1 2 2 3` for vertices `1..4`. Can there be an edge `4 → 2`? An edge `1 → 4`?
+3. Is $p \Rightarrow q$ the same statement as $q \Rightarrow p$? As $\lnot q \Rightarrow \lnot p$?
 
-- clauses regularly contain `3` or more literals
-- variables have many states and there is no clean binary encoding yet
-- the task is optimization-heavy rather than feasibility-heavy
-- the bottleneck is counting all assignments, not finding one
+<Hint title="Answers">
+1. Only $a$ true and $b$ false; the clause is $a \Rightarrow b$ ([Reasoning](../../foundations/reasoning/)).
+2. `4 → 2` no (it would go from component 3 back to component 2); `1 → 4` yes ([Topological Sort And SCC](../scc-toposort/)).
+3. Not the same as the converse $q \Rightarrow p$; the same as the contrapositive $\lnot q \Rightarrow \lnot p$.
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can turn a clause into implication-graph edges without hesitation
-- you can explain why `x` and `not x` in the same SCC is impossible
-- you can recover one assignment from SCC order instead of only checking feasibility
-- you know when to stop and say "this is no longer 2-SAT"
-- **Practice ladder:** [Two-SAT Ladder](../../../practice/ladders/graphs/two-sat/)
+- **literal:** a variable or its negation: $x_i$ or $\lnot x_i$.
+- **clause:** an "or" of literals; a **2-clause** has at most two, for example $(x_1 \lor \lnot x_3)$; a **unit clause** $(a \lor a)$ forces $a$.
+- **2-CNF formula:** an "and" of 2-clauses. 2-SAT asks whether one is **satisfiable** (some assignment makes every clause true) and, if so, for one such assignment.
+- **implication graph:** one vertex per literal ($2n$ vertices), and for every clause $(a \lor b)$ the edges $\lnot a \to b$ and $\lnot b \to a$.
+- **strongly connected component (SCC):** a maximal set of vertices that all reach each other.
+- **contrapositive / skew symmetry:** the implication graph contains $u \to v$ exactly when it contains $\lnot v \to \lnot u$.
+- **condensation:** the DAG of the SCCs; its topological order is what the assignment is read from.
 
-## Prerequisites
+## Motivating Problem: Giant Pizza
 
-- [Graph Modeling](../graph-modeling/)
-- [Topological Sort And SCC](../scc-toposort/)
+> Uolevi's family orders a pizza. There are `n` family members and `m` possible toppings (numbered `1..m`); the pizza may
+> have any number of toppings. Each member gives two wishes of the form "topping `x` is good" (`+ x`) or "topping `x` is bad"
+> (`- x`). Choose the toppings so that **at least one** wish of every member comes true (a good topping is included, a bad
+> one is not). Print `m` symbols, `+` (included) or `-` (not included), any valid solution; or `IMPOSSIBLE`.
+> Limits: $1 \le n, m \le 10^5$, $1 \le x \le m$.
 
-Helpful neighboring topics:
+This is CSES [Giant Pizza](https://cses.fi/problemset/task/1684) (time limit 1 s, memory 512 MB).
+**Careful with the letters:** in the statement `n` counts the clauses (members) and `m` the variables (toppings), the reverse of the rest of this page.
 
-- [Reasoning And Implementation Discipline](../../foundations/reasoning/)
-- [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+| Sample input | Sample output |
+| --- | --- |
+| `3 5`<br />`+ 1 + 2`<br />`- 1 + 3`<br />`+ 4 - 2` | `- + + + -` |
 
-## Problem Model And Notation
+By hand: topping 2 in satisfies member 1; member 2 is happy with topping 1 out; member 3 then needs topping 4 in. Topping 3
+and 5 are free, so `- + + + -`, `- + - + -` and also `+ + + + +` are all valid: the judge accepts any. Each member is one
+clause, "`+ x`" is the literal $x_x$ and "`- x`" is $\lnot x_x$: the sample is $(x_1 \lor x_2) \land (\lnot x_1 \lor x_3) \land (x_4 \lor \lnot x_2)$.
 
-Let there be boolean variables:
-
-$$
-x_0, x_1, \dots, x_{n-1}.
-$$
-
-Each variable contributes two literals:
-
-- `x_i`
-- `not x_i`
-
-A 2-CNF formula is a conjunction of clauses:
-
-$$
-(\ell_1 \lor r_1)\ \land\ (\ell_2 \lor r_2)\ \land\ \cdots
-$$
-
-where each `\ell_k` and `r_k` is a literal.
-
-The implication graph has one vertex for every literal. For one clause:
-
-$$
-(a \lor b),
-$$
-
-we add two implications:
-
-$$
-\neg a \to b,\qquad \neg b \to a.
-$$
-
-This graph is the whole problem. Feasibility and assignment extraction both come from it.
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-If there are `n` binary variables, brute force tries all:
+Try all $2^m$ topping sets and check the `n` members against each: $2^m \cdot n$ steps. The [kit's brute force](#generate-tests-and-compare)
+does exactly this for $m \le 6$. At $m = 30$ it is already $10^9 \cdot n$; at $m = 10^5$ it is hopeless.
 
-$$
-2^n
-$$
+### The Idea: Clauses Are Implications
 
-assignments and checks every clause.
+1. **One clause, two implications.** $(a \lor b)$ fails only when $a$ and $b$ are both false. So "if $a$ is false, $b$ must be true"
+   and "if $b$ is false, $a$ must be true": the edges $\lnot a \to b$ and $\lnot b \to a$. The [rewrite table](#clause-rewrites) turns
+   "if-then", "not both", "exactly one" and "equal" into clauses the same way.
+2. **Follow the arrows.** In a satisfying assignment, every edge goes from a false literal or into a true one: truth flows along
+   paths. If $x \leadsto \lnot x$ and $\lnot x \leadsto x$ (one SCC), neither value of $x$ survives.
+3. **Otherwise read the order.** Compute the SCCs with Kosaraju (ids in topological order) and set $x$ true when
+   `comp[x] > comp[¬x]`: the literal **later** in the order, which can no longer force anything false. [Why It Works](#why-it-works) proves this.
 
-That is already hopeless at contest scales.
+Here is the whole pipeline on the worked example below (4 toppings, 5 members): vertices `1..4` are $x_1..x_4$ (top row), `5..8` are $\lnot x_1..\lnot x_4$.
 
-### Why The Clause Structure Is Special
+<GraphAlgoFrame def={workedDef} step="last" lang="en" caption={false} />
 
-A clause:
+What to notice: 10 edges for 5 clauses, always in pairs ($\lnot x_1 \to x_2$ with $\lnot x_2 \to x_1$, and so on). The pair
+$x_2, x_4$ and the pair $\lnot x_2, \lnot x_4$ are SCCs; every other literal is alone. Green literals are true: $x_1 = 0$, $x_2 = x_3 = x_4 = 1$, printed `- + + +`.
 
-$$
-(a \lor b)
-$$
+### How Far It Scales
 
-fails only in one case:
+- **Brute force:** $2^m \cdot n$ checks (each check one comparison per wish).
+- **2-SAT:** building `adj` writes $2n_c$ edges for $n_c$ clauses; the reversed graph, Kosaraju's two passes and the final loop each read every vertex and edge once more: about $8 n_c + 9 n_v$ simple steps for $n_v$ variables, `O(n + m)`.
+- **Memory** at $10^5$ variables and $10^5$ clauses (4-byte ints, 24-byte `vector` headers): `adj` and `radj` hold $2 \cdot 10^5$ ints each and $2 \cdot 10^5 + 1$ headers each (11.2 MB), `comp`, `it`, `order`, `st` are four int arrays of $2 \cdot 10^5 + 1$ (3.2 MB), `seen` and `value` 0.3 MB: about **14.7 MB** against 512 MB.
+- **Recursion:** none; both passes use explicit stacks. A recursive Tarjan on the chain of the max tests (an implication path through all $10^5$ toppings) keeps $10^5$ calls pending, enough to break a 1 MB Windows stack.
 
-- `a = false`
-- `b = false`
+| variables = clauses | brute force: `2^m · n` | 1 s? | 2-SAT: about `17n` | 1 s? |
+| --- | --- | --- | --- | --- |
+| 20 | 2·10⁷ | yes | 340 | yes |
+| 25 | 8·10⁸ | tight | 425 | yes |
+| 30 | 3·10¹⁰ | no | 510 | yes |
+| 10⁵ | – | no | 1.7·10⁶ | yes |
+| 10⁶ | – | no | 1.7·10⁷ | yes |
 
-Equivalently:
+## Worked Example, Step By Step
 
-- if `a` is false, then `b` must be true
-- if `b` is false, then `a` must be true
+Four toppings and five members: `+ 1 + 2`, `- 1 + 3`, `- 3 - 1`, `- 2 + 4`, `- 4 + 2`, that is
+$(x_1 \lor x_2)$, $(\lnot x_1 \lor x_3)$, $(\lnot x_3 \lor \lnot x_1)$, $(\lnot x_2 \lor x_4)$, $(\lnot x_4 \lor x_2)$. The edges in the
+template's order are `5→2 6→1 1→3 7→5 3→5 1→7 2→4 8→6 4→2 6→8`. We run `solve()` line by line ({f.count} steps).
 
-So each clause is really a pair of implications.
+### Step 1: Pass 1 Records The Finish Order
 
-This changes the problem from:
+<GraphAlgoFrame def={workedDef} step={f.pass1Done} lang="en" />
 
-- search over assignments
+What to notice: the DFS from $x_1$ walks $x_1 \to x_3 \to \lnot x_1 \to x_2 \to x_4$, so the finish order is `4 2 5 3 7 1` and then `8 6`
+from the second start: $\lnot x_2$ (vertex 6) finishes last, so its component is a source of the condensation.
 
-into:
+### Step 2: Pass 2 Peels Off The First Component
 
-- reason about forced consequences in a directed graph
+<GraphAlgoFrame def={workedDef} step={f.firstComp} lang="en" />
 
-### Why SCCs Appear Naturally
+What to notice: pass 2 starts at vertex 6 ($\lnot x_2$) and follows edges backwards: only $\lnot x_4$ (vertex 8) implies it. Component 1 is
+$\{\lnot x_2, \lnot x_4\}$: "topping 2 out" and "topping 4 out" force each other.
 
-If the graph contains both:
+### Step 3: Edges From Finished Components Stop The Search
 
-$$
-x \leadsto \neg x
-$$
+<GraphAlgoFrame def={workedDef} step={f.firstBlocked} lang="en" />
 
-and
+What to notice: the next start is $x_1$ (component 2). The edge $\lnot x_2 \to x_1$ points into it, but $\lnot x_2$ is already in component 1, so the
+search does not cross it. This happens {f.blocked} times in total; the components keep their topological numbering.
 
-$$
-\neg x \leadsto x,
-$$
+### Step 4: All Components Are Numbered
 
-then `x` and `not x` force each other. That means:
+<GraphAlgoFrame def={workedDef} step={f.pass2Done} lang="en" />
 
-- assuming `x` true eventually forces `x` false
-- assuming `x` false eventually forces `x` true
+What to notice: six components, `comp = 2 6 4 6 5 1 3 1` for vertices `1..8`. No variable shares a component with its negation
+(`comp[i] ≠ comp[i + 4]` for every `i`), so the formula is satisfiable.
 
-So the contradiction is not local to one clause. It is structural across the implication graph.
+### Step 5: Reading The Assignment
 
-That is exactly what SCCs capture.
+<GraphAlgoFrame def={workedDef} step={f.firstDecide} lang="en" />
 
-## Core Invariant And Why It Works
+What to notice: `comp[1] = 2 < comp[5] = 5`, so $\lnot x_1$ comes later and $x_1 = 0$. That is forced: $x_1 \to x_3 \to \lnot x_1$ is a path, so
+"topping 1 in" would imply "topping 1 out". The other three variables come out true; the [first figure](#the-idea-clauses-are-implications) shows the end.
 
-### 1. Clause-To-Implication Equivalence
+## Guided Exercise
 
-For one clause:
+The player runs `solve()` of the template on the worked example. Random builds a formula with 3 to 5 variables; you can also edit
+the edges, but every edge `u-v` needs its partner (the editor says which), because every clause gives two.
 
-$$
-(a \lor b),
-$$
+<TwoSatViz client:visible lang="en" />
 
-the only invalid assignment is:
+1. Before stepping, predict which literal finishes first in pass 1, and which vertex starts pass 2.
+2. Add the unit clause $(x_1 \lor x_1)$ ("topping 1 must be in"): it is the single edge `5-1`. Predict the verdict, then run.
+3. Restore the example and delete the clause $(\lnot x_3 \lor \lnot x_1)$ (edges `3-5` and `1-7`). Predict the new assignment.
+4. Add $(x_1 \lor x_3)$ (edges `5-3` and `7-1`) to the original example. Which two literals now share a component, and what is forced?
+5. Press Random three times. At the last step, pick any edge `u → v` and check that `u` is false or `v` is true.
 
-$$
-a = false,\quad b = false.
-$$
+<Hint title="Check 1">
+$x_4$ (vertex 4) finishes first: it is the deepest point of the first DFS. Pass 2 starts at vertex 6 ($\lnot x_2$), the last to finish.
+</Hint>
 
-So:
+<Hint title="Check 2">
+IMPOSSIBLE: $\lnot x_1 \to x_1 \to x_3 \to \lnot x_1$ is a cycle, so $x_1$ and $\lnot x_1$ share a component and `solve()` stops at `x1`.
+</Hint>
 
-- if `a` is false, `b` must be true
-- if `b` is false, `a` must be true
+<Hint title="Check 3">
+All true: `+ + + +`. Without that clause nothing forces $x_1$ out, and the order now puts $x_1$ after $\lnot x_1$.
+</Hint>
 
-Therefore:
+<Hint title="Check 4">
+$x_3$ and $\lnot x_1$ (vertices 3 and 5): $\lnot x_1 \to x_3 \to \lnot x_1$. Since $x_1$ is still false, $x_3$ must be true; the assignment stays `- + + +`.
+</Hint>
 
-$$
-(a \lor b)\quad\Longleftrightarrow\quad (\neg a \to b)\ \land\ (\neg b \to a).
-$$
+<Hint title="Check 5">
+It always holds: that is the theorem of [Why It Works](#the-later-literal-is-a-valid-assignment).
+</Hint>
 
-This is the one rewrite you must trust completely.
+## Why It Works
 
-### 2. Why `x` And `not x` In One SCC Means Impossible
+Write `comp[v]` for Kosaraju's ids: every edge `u → v` has `comp[u] ≤ comp[v]`, so a path $u \leadsto v$ gives `comp[u] ≤ comp[v]` too.
 
-Suppose `x` and `not x` lie in the same SCC.
+### Clauses And Implications Are The Same Constraint
 
-Then:
+An assignment satisfies $(a \lor b)$ exactly when it satisfies both $\lnot a \Rightarrow b$ and $\lnot b \Rightarrow a$: all three are false
+only for $a = b = \text{false}$. So an assignment satisfies the formula exactly when **every edge** $u \to v$ of the implication graph has
+$u$ false or $v$ true, and then, by induction along a path, every path $u \leadsto v$ with $u$ true ends in a true $v$.
 
-$$
-x \leadsto \neg x
-$$
+### Skew Symmetry
 
-and
+**Lemma.** If $u \leadsto v$, then $\lnot v \leadsto \lnot u$.
+Each clause adds the pair $\lnot a \to b$, $\lnot b \to a$, and each edge of the pair is the contrapositive of the other. So every edge
+$u \to v$ comes with $\lnot v \to \lnot u$; reversing a path $u \to w_1 \to \dots \to v$ edge by edge gives $\lnot v \to \dots \to \lnot w_1 \to \lnot u$.
+Consequence: $u$ and $v$ are in one SCC exactly when $\lnot u$ and $\lnot v$ are, and with Kosaraju ids, `comp[u] ≤ comp[v]` along a path
+gives `comp[¬v] ≤ comp[¬u]`.
 
-$$
-\neg x \leadsto x.
-$$
+### Same Component Means Impossible
 
-If you set `x = true`, the implications force `not x = true`.
-If you set `x = false`, then `not x = true`, and the implications force `x = true`.
+If $x$ and $\lnot x$ are in one SCC, then $x \leadsto \lnot x$ and $\lnot x \leadsto x$. With $x$ true, the path forces $\lnot x$ true; with $x$ false,
+$\lnot x$ is true and the other path forces $x$ true. Both values contradict themselves: no assignment exists.
 
-So either choice forces a contradiction.
+### The Later Literal Is A Valid Assignment
 
-Hence:
+Assume `comp[x] ≠ comp[¬x]` for every variable and set $x$ true exactly when `comp[x] > comp[¬x]`. Then for every literal $u$:
+$u$ is true $\iff$ `comp[u] > comp[¬u]` (for $u = \lnot x$ this is the same rule read from the other side).
 
-> A 2-SAT instance is unsatisfiable if some variable and its negation belong to the same SCC.
+Suppose some edge $p \to q$ had $p$ true and $q$ false. Then
 
-### 3. Why Separation Of SCCs Is Enough
+- $p$ true: `comp[¬p] < comp[p]`;
+- the edge $p \to q$: `comp[p] ≤ comp[q]`;
+- $q$ false: `comp[q] < comp[¬q]`;
+- the partner edge $\lnot q \to \lnot p$ (skew symmetry): `comp[¬q] ≤ comp[¬p]`.
 
-Now assume every variable `x` satisfies:
+Chained: `comp[¬p] < comp[p] ≤ comp[q] < comp[¬q] ≤ comp[¬p]`, so `comp[¬p] < comp[¬p]`, a contradiction. So every edge has a false start
+or a true end, and by the first lemma every clause holds (Aspvall, Plass, Tarjan, 1979; CP-Algorithms, *2-SAT*; VNOI Wiki, *Bài toán 2-SAT*).
+Together: **satisfiable $\iff$ no variable shares an SCC with its negation**, and the template finds an assignment whenever one exists.
 
-$$
-\mathrm{SCC}(x) \ne \mathrm{SCC}(\neg x).
-$$
+### Counterexample: Only One Edge Per Clause
 
-Compress the implication graph into its condensation DAG.
+<Matrix {...counterexampleMatrix('en')} />
 
-Because the condensation graph is a DAG, its components have a topological order. If we process SCCs in reverse topological order and decide a variable by whichever literal appears later than its complement, we never create a forward contradiction.
+What to notice: the four clauses on $x_1, x_2$ are unsatisfiable (every assignment breaks one), and with both edges all four literals form one
+component. Keeping only $\lnot a \to b$ leaves four separate components: the check passes, the comparison reads $x_1 = x_2 = 1$, and the clause
+$(\lnot x_1 \lor \lnot x_2)$ is broken. The proof above used the partner edge in its last step; without it, nothing holds.
 
-Contest implementation version:
-
-- run SCC decomposition
-- if `comp[x] == comp[not x]`, answer `IMPOSSIBLE`
-- otherwise assign:
-
-$$
-x = true \quad\text{iff}\quad \mathrm{comp}(x) > \mathrm{comp}(\neg x)
-$$
-
-when the SCC ids come from the standard Kosaraju/Tarjan extraction order used in the starter
-
-The real idea is not the comparison sign itself. The real idea is:
-
-- choose the literal whose component is later in the condensation order
-- that choice cannot be forced false by any still-unresolved implication
-
-### 4. Why Assignment Extraction Works
-
-Take a variable `x`.
-
-Its two literals live in different SCCs. One of those SCCs appears later in the condensation DAG than the other. Set the later one to `true` and the earlier one to `false`.
-
-Why is this safe?
-
-- if a chosen true literal implied some false chosen literal, then there would be a path from the later SCC to an earlier SCC that should already have forced the earlier choice
-- reverse-topological choice prevents that
-
-This is why 2-SAT is more than a yes/no SCC test: the same condensation order also gives a witness assignment.
-
-## Common Clause Rewrites
-
-These are the rewrites you want to do almost mechanically.
-
-### At Least One
-
-$$
-a \lor b
-$$
-
-Add:
-
-- `not a -> b`
-- `not b -> a`
-
-### Implication
-
-$$
-a \to b
-$$
-
-Rewrite as:
-
-$$
-\neg a \lor b
-$$
-
-### Not Both
-
-$$
-\neg(a \land b)
-$$
-
-Rewrite as:
-
-$$
-\neg a \lor \neg b
-$$
-
-### Exactly One
-
-Exactly one of `a` and `b` means:
-
-$$
-(a \lor b)\ \land\ (\neg a \lor \neg b).
-$$
-
-So `exactly one` is two 2-SAT clauses, not one magical primitive.
-
-## Worked Examples
-
-### 1. Giant Pizza
-
-Let variable `x_i` mean:
-
-- topping `i` is included
-
-Then:
-
-- `+ i` becomes literal `x_i`
-- `- i` becomes literal `not x_i`
-
-If one family member says:
-
-$$
-(+1)\ \text{or}\ (-3),
-$$
-
-the clause is:
-
-$$
-x_1 \lor \neg x_3.
-$$
-
-So we add:
-
-- `not x_1 -> not x_3`
-- `x_3 -> x_1`
-
-After all clauses are added, the problem is exactly:
-
-- feasibility of one 2-CNF formula
-- plus extraction of one assignment
-
-### 2. Two Time Slots For One Event
-
-Suppose event `i` may be placed in:
-
-- early slot
-- late slot
-
-Let `x_i = true` mean early.
-
-If events `i` and `j` cannot both be early, that is:
-
-$$
-\neg(x_i \land x_j),
-$$
-
-which becomes:
-
-$$
-\neg x_i \lor \neg x_j.
-$$
-
-This is still a 2-SAT clause.
-
-### 3. Exactly One Of Two Modes
-
-If an object must choose exactly one of `A` or `B`, then one boolean variable already encodes that:
-
-- `x = true` means `A`
-- `x = false` means `B`
-
-Do **not** create two unrelated booleans unless the statement really needs them.
-
-That modeling discipline often decides whether the reduction stays small and clean.
-
-## Complexity And Tradeoffs
-
-With `n` boolean variables and `m` clauses:
-
-- vertices = `2n`
-- edges = `2m`
-
-Using SCC on the implication graph:
-
-- time: `O(n + m)`
-- memory: `O(n + m)`
-
-This is why 2-SAT is contest-core while general SAT is not.
-
-Tradeoffs:
-
-- 2-SAT is great for feasibility with binary choices
-- it is the wrong tool when clause width grows
-- it is also the wrong tool when the real problem is optimization rather than satisfiability
-
-## Algorithm And Pseudocode
-
-```text
-build graph on 2 * n literals
-
-for each clause (a or b):
-    add edge (not a -> b)
-    add edge (not b -> a)
-
-run SCC decomposition
-
-for each variable x:
-    if scc(x) == scc(not x):
-        return impossible
-
-for each variable x:
-    x = (scc(x) comes later than scc(not x))
-
-return assignment
-```
-
-## Implementation Notes
+## Implementation
 
 ### Literal Encoding
 
-A standard encoding is:
+| literal | vertex | negation |
+| --- | --- | --- |
+| $x_i$ ("variable `i` is true") | `i` | `i + n` |
+| $\lnot x_i$ ("variable `i` is false") | `i + n` | `i` |
 
-- `2 * i` = literal `x_i`
-- `2 * i + 1` = literal `not x_i`
+`lit(var, val)` returns the vertex of "$x_{var}$ = `val`", `neg(v)` the vertex of the opposite literal. Variables are `1..n` as in the
+statement, so the input is used without conversion. (CP-Algorithms and KACTL use 0-based `2i` / `2i + 1` with `v ^ 1`; the idea is identical.)
 
-Then the complement is just:
+### The Template
+
+`two-sat.test.cpp` compares `solve()` with a brute force over all $2^n$ assignments on 4000 random formulas ($n \le 8$, unit clauses included,
+each clause added through `add_or`, `add_imply` or `force`), checks that every returned assignment satisfies every clause, and runs a chain
+of $10^6$ implications (satisfiable, then closed into a contradiction) without recursion.
+
+<CodeFromFile path="templates/graphs/two-sat.cpp" mark="33-43,45-49,94-98" />
+
+- **Lines 33–34:** the encoding above. **Lines 36–43:** `add_or` writes the two edges of a clause; `add_imply(p, q)` is the clause $\lnot p \lor q$, and `force(p)` the unit clause $p \lor p$ (one edge $\lnot p \to p$, added twice).
+- **Lines 45–49:** the reversed graph; lines 51–92 are Kosaraju exactly as in [scc-kosaraju.cpp](../scc-toposort/#the-template), on vertices `1..2n`.
+- **Lines 94–98:** the theorem as code: equal ids mean IMPOSSIBLE, otherwise the literal with the larger (later) id is true.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/two-sat/giantpizza.cpp" mark="97-105,106-110" />
+
+- **Lines 97–105:** the statement's `n` is the number of members (clauses) and `m` the number of toppings (variables), so the solver is `TwoSat ts(m)`. A wish `+ x` is "$x_x$ = true", `- x` is "$x_x$ = false"; toppings are read directly, no `- 1`.
+- **Lines 106–110:** `IMPOSSIBLE`, or one symbol per topping separated by spaces, as in the sample output.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input in Giant Pizza format. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. One edge per clause.**
 
 ```cpp
-v ^ 1
+void add_or(int a, bool va, int b, bool vb) {
+    int p = lit(a, va), q = lit(b, vb);
+    adj[neg(p)].push_back(q);          // WRONG: the partner neg(q) -> p is missing
+}
 ```
 
-That keeps clause code small and reliable.
+Test: `4 2` / `+ 1 + 2` / `- 1 + 2` / `+ 1 - 2` / `- 1 - 2`. Expected `IMPOSSIBLE`; this prints `+ +` ([counterexample](#counterexample-only-one-edge-per-clause), kit edge case 5).
 
-### Keep Statement Semantics Explicit
+**2. The comparison of another SCC algorithm.** Kosaraju numbers components in topological order (later = larger), Tarjan in reverse topological order
+(later = smaller). `value[i] = comp[i] < comp[i + n]` with Kosaraju ids picks the earlier literal. Test: `1 1` / `+ 1 + 1` (topping 1 forced in). Expected `+`; the wrong comparison prints `-`.
 
-Always write down:
+**3. Swapping `n` and `m`.** `TwoSat ts(n)` with `n` members builds `2n + 1` vertices, but literals go up to `2m`. Test: the sample (`3 5`): topping 5 is out of range (a sanitizer catches it; without one, anything happens).
 
-- what `true` means
-- what `false` means
+**4. The wrong sign meaning.** Decide once that "true = included" and map `+` to `true`. Mapping `-` to `true` but printing `+` for true solves the mirrored problem. Test: `1 1` / `+ 1 + 1`: expected `+`.
 
-before you build the graph.
+**5. "Exactly one" as one clause.** "Exactly one of `a`, `b`" is $(a \lor b) \land (\lnot a \lor \lnot b)$: two clauses, four edges. Only the first allows both. Test (as a formula): exactly one of $x_1, x_2$ plus `force(x1)`, `force(x2)` must be impossible.
 
-Most 2-SAT bugs are not SCC bugs. They are:
+**6. Forgetting a forced value.** "Topping 1 must be in" is a clause too: `force(1, true)` (edge $\lnot x_1 \to x_1$). Setting `value[1] = 1` after `solve()` breaks every clause that depended on it. Test: `1 2` / `- 1 + 2` with topping 1 forced: topping 2 must be in.
 
-- wrong modeling of the boolean meaning
-- wrong complement edges
-- wrong statement-to-literal translation
+## Generate Tests And Compare
 
-### Assignment Extraction Needs A Trusted SCC Order
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to 2-SAT.
 
-Do not compare SCC ids blindly unless you trust the decomposition order used by your starter.
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Giant Pizza (motivating) | all $2^m$ topping sets, $m \le 6$ | 9 |
 
-The repo starter uses the standard SCC-order extraction where:
+Any valid pizza is accepted, so the kit has a checker: it verifies that every member has a fulfilled wish, and it accepts `IMPOSSIBLE` only when its
+**own** SCC algorithm (an iterative Tarjan, not the solution's Kosaraju) finds a variable in one component with its negation. Max tests, where the brute force
+is not run, are therefore judged too.
+
+<CodeFromFile path="solutions/graphs/two-sat/giantpizza.gen.cpp" mark="8-17" />
+
+The marked lines are the edge list: one member with a self-contradicting pair of wishes, the sample, a topping forced both ways, a forced value that forces another, the
+smallest two-variable contradiction, toppings nobody mentions, a contradiction spread over four toppings, a literal that reaches its negation (forced, but satisfiable),
+and duplicate members. Small inputs have up to 8 members and 6 toppings with random signs, so both verdicts occur. Max inputs have $n = m = 10^5$ in four shapes:
+random wishes, wishes planted on a hidden pizza (satisfiable), one implication chain through all toppings (the deepest DFS), and that chain closed into a contradiction.
+
+<CodeFromFile path="solutions/graphs/two-sat/giantpizza.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh giantpizza 500` in `solutions/graphs/two-sat` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/two-sat --max 4` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the reversed comparison (mistake 2) failed on edge case 2 (the sample); dropping the partner edge (mistake 1)
+failed on edge case 5. Both also fail the template test.
+
+**When a test fails,** print every clause next to its two edges, the `comp` of both literals of every variable, and the first clause the solution's assignment breaks.
+Three toppings are enough to see any of these bugs.
+
+**Edge-case checklist for 2-SAT:**
+
+- a clause with the same variable twice: $(a \lor a)$ forces $a$, $(a \lor \lnot a)$ is always true;
+- a variable forced both ways (IMPOSSIBLE) and a literal that only reaches its negation (forced, still satisfiable);
+- the smallest contradiction on two variables, and one spread over a long cycle;
+- variables that no clause mentions (any value), duplicate clauses;
+- `n ≠ m` in the input (the letters of the statement);
+- a long implication chain (no recursion).
+
+The generator covers every item; the long chain is in the max shapes and in the template test.
+
+## Going Deeper
+
+Everything above is the core: the implication graph, the proof in both directions, the template and its tests. This layer is the reference:
+the catalogue of clause rewrites, Tarjan's order, other algorithms (unit propagation), fixing values and the lexicographically smallest
+assignment, "at most one of `k`" in linear size, binary search on top of 2-SAT, and why the nearby problems are hard.
+[Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Clause Rewrites
+
+| Constraint | Clauses | Template calls |
+| --- | --- | --- |
+| at least one of $a$, $b$ | $(a \lor b)$ | `add_or(a, b)` |
+| if $a$ then $b$ | $(\lnot a \lor b)$ | `add_imply(a, b)` |
+| not both | $(\lnot a \lor \lnot b)$ | `add_or(¬a, ¬b)` |
+| exactly one ($a \ne b$) | $(a \lor b)$, $(\lnot a \lor \lnot b)$ | two `add_or` |
+| equal ($a = b$) | $(\lnot a \lor b)$, $(a \lor \lnot b)$ | two `add_imply` |
+| $a$ must be true | $(a \lor a)$ | `force(a)` |
+| at least two of $a, b, c$ | $(a \lor b)$, $(a \lor c)$, $(b \lor c)$ | three `add_or` |
+
+The last row is a 3-literal condition that still fits: "at least two of three" fails exactly when two are false, which one 2-clause per pair forbids
+(VNOJ *Thi tuyển dụng*, CF 1971H). "At least one of three" does not fit: it is a true 3-clause.
+
+**Modeling discipline.** An object with exactly two modes is **one** variable ("`x` = early, `¬x` = late"), not two variables plus an "exactly one" constraint: half the
+graph, and one class of bugs gone. **Pitfall:** "exactly one" written as one clause (mistake 5).
+
+### Tarjan's Order
+
+Tarjan's algorithm closes a component when its root finishes, so its ids come out in **reverse** topological order (sinks first). The rule then flips:
+$x$ is true when `comp[x] < comp[¬x]` (VNOI Wiki, *Bài toán 2-SAT*, uses this form with vertices `i` and `i + n`). One DFS, no reversed graph, `O(n + m)`.
+**Pitfall:** copying a Tarjan-based snippet and a Kosaraju-based reading rule together (mistake 2); and the recursive Tarjan needs a big stack on long implication chains.
+
+### Unit Propagation (Even, Itai, Shamir)
+
+The oldest polynomial method needs no SCCs: pick an unset variable, try $x$ = true and propagate every implication (BFS along edges); if a contradiction appears, undo
+and try false; if both fail, the formula is unsatisfiable. A successful propagation never needs to be undone, because the clauses it does not touch still have
+both literals unset (Even, Itai, Shamir, 1976). Done naively this is `O(n · m)`; alternating the two tries in parallel brings it to `O(n + m)`.
+It is the natural method when values are fixed **incrementally**, as below.
+
+### Fixing Values And The Lexicographically Smallest Assignment
+
+To force $x$ = `v`, add `force(x, v)` and solve again. To find the lexicographically smallest assignment (false before true), go through `x_1, x_2, …`: try forcing
+false; if the formula stays satisfiable keep it, otherwise force true. That is `n` solves, `O(n (n + m))`, fine for a few thousand variables; with unit
+propagation the tries become incremental. A variable is forced in **every** solution exactly when its literal reaches its negation ($x \leadsto \lnot x$ forces false),
+which one reachability check per variable answers.
+**Pitfall:** "lexicographically smallest" with "true first" or 1-based output in reverse order: read the statement's order.
+
+### At Most One Of k (Prefix Variables)
+
+"At most one of $a_1, \dots, a_k$ is true" as all pairs is $k^2 / 2$ clauses. With $k$ extra variables $p_i$ = "some $a_j$ with $j \le i$ is true":
+$a_i \Rightarrow p_i$, $p_{i-1} \Rightarrow p_i$, and $p_{i-1} \Rightarrow \lnot a_i$: $3k$ clauses, the same solutions on the $a$'s (Sinz, 2005, sequential counter).
+Used in problems like CF 587D *Duff In Mafia* where each vertex may own at most one chosen edge.
+**Pitfall:** forgetting $p_{i-1} \Rightarrow p_i$ lets two $a$'s far apart both be true.
+
+### Binary Search Plus 2-SAT
+
+When the question is "the largest `D` such that a valid assignment exists" and a larger `D` only adds clauses, feasibility is monotone in `D`:
+[binary search](../../foundations/patterns/binary-search/) on `D` with a 2-SAT check, `O((n + m) log C)`. Typical: place labels or choose one of two positions so that
+chosen points are at least `D` apart (CF 1903F *Babysitting* combines it with a segment-tree-shaped implication graph to keep `m` small).
+
+### Equal / Different Constraints Only
+
+When every constraint is $a = b$ or $a \ne b$ (CF 776D *The Door Problem*, CF 228E, CF 1475F), the implication graph splits into pairs of mirror components and the
+problem is a bipartite / parity check: a [parity DSU](../../data-structures/dsu/#parity-weighted-dsu-bipartite-checks-and-relations) or a
+[two-colouring](../bfs-dfs/#two-colouring-bipartite-check) answers it in near-linear time. 2-SAT is still correct; the simpler tool is less code.
+
+### Hardness Of Nearby Problems
+
+- **3-SAT** (clauses of three literals) is NP-complete (Cook, 1971), so no "3-SAT graph" exists.
+- **Max-2-SAT** (satisfy as many clauses as possible) is NP-hard (Garey, Johnson, Stockmeyer, 1976), and so is choosing a satisfying assignment with the fewest true variables (it contains vertex cover: one clause $(x_u \lor x_v)$ per edge).
+- **#2-SAT** (count the assignments) is #P-complete (Valiant, 1979). For `n ≤ 20` a $2^n$ loop is the honest answer.
+
+See [Complexity And Hardness](../../advanced/complexity-and-hardness/).
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| any valid assignment or IMPOSSIBLE | template (Kosaraju, later literal true) | `O(n + m)` |
+| one DFS, no reversed graph | Tarjan, earlier id true | `O(n + m)` |
+| one or a few values fixed | `force`, solve again | `O(n + m)` per solve |
+| lexicographically smallest assignment | fix variables one by one | `O(n (n + m))` |
+| "at most one of `k`" | prefix variables | `3k` clauses |
+| "largest `D` that still works" | binary search + 2-SAT | `O((n + m) log C)` |
+| only equal / different constraints | parity DSU (or 2-SAT) | near `O(n + m)` |
+
+## Special Cases And Optimisations
+
+- **Tautologies** $(a \lor \lnot a)$ add the self-loops $\lnot a \to \lnot a$ and $a \to a$: harmless, but they can be skipped.
+- **Duplicate clauses** add parallel edges: harmless (Kosaraju marks vertices, not edges).
+- **Unmentioned variables** are isolated pairs of vertices; the rule gives them some value, and any value is valid.
+- **Memory.** `radj` doubles the edges; a CSR (one array of edge targets plus offsets) or Tarjan without `radj` halves it when $m$ is in the millions.
+- **Implicit graphs.** When clauses come from intervals or tree paths ("any two chosen in this range conflict"), add the edges through a segment tree or prefix variables instead of
+  all pairs; the proof needs only that every implication still has its contrapositive.
+
+## Connections And History
+
+- **From SCCs:** 2-SAT is the best-known application of [Topological Sort And SCC](../scc-toposort/): the condensation's order is exactly what the assignment is read from.
+- **From modeling:** most of the work is deciding what "true" means and which constraints are clauses ([Graph Modeling](../graph-modeling/)); parity-only constraints are a
+  [DSU](../../data-structures/dsu/) or bipartite check, and the line between 2 and 3 literals is the line between linear time and NP-completeness ([Complexity And Hardness](../../advanced/complexity-and-hardness/)).
+- **History.** Krom studied 2-CNF formulas in 1967 (they are also called *Krom formulas*). Even, Itai and Shamir gave the propagation algorithm in 1976
+  (*On the complexity of timetable and multicommodity flow problems*, SIAM Journal on Computing 5(4)). Aspvall, Plass and Tarjan published the linear-time SCC method
+  in 1979 (*A linear-time algorithm for testing the truth of certain quantified Boolean formulas*, Information Processing Letters 8(3)), including quantified 2-CNF.
+  Cook's theorem (1971) made 3-SAT the first NP-complete problem; Valiant (1979) showed counting is #P-complete even for 2-CNF.
+- **Further reading:** OI Wiki *2-SAT* (Chinese) collects more modeling exercises.
+
+## Check Yourself
+
+1. A formula has $x_3 \leadsto \lnot x_3$ but not $\lnot x_3 \leadsto x_3$. Is it satisfiable? What is $x_3$ in every solution?
+
+<Hint title="Answer">
+Possibly (other variables may still clash), and if so $x_3$ is false in every solution: $x_3$ true would force $\lnot x_3$ ([Same Component Means Impossible](#same-component-means-impossible) and [Fixing Values](#fixing-values-and-the-lexicographically-smallest-assignment)).
+</Hint>
+
+2. **Find the bug.** A solution reads `value[i] = comp[i] > comp[i + n]` after a Tarjan SCC. On which tiny input does it fail?
+
+<Hint title="Answer">
+`1 1` / `+ 1 + 1`: the only edge is $\lnot x_1 \to x_1$; Tarjan closes the sink $\{x_1\}$ first (id 1), so `comp[1] = 1 < comp[2] = 2` and the code prints `-` ([mistake 2](#common-mistakes)).
+</Hint>
+
+3. **Is the invariant still valid?** You add the edges $\lnot a \to b$ for a clause but, to "save memory", write the partner as $\lnot b \to \lnot a$. Does the proof survive?
+
+<Hint title="Answer">
+No. The partner of $\lnot a \to b$ must be $\lnot b \to a$. The edge $\lnot b \to \lnot a$ is a different implication (it says "$b$ false forces $a$ false"), so the graph is no longer skew-symmetric for this clause and both directions of the theorem can fail.
+</Hint>
+
+4. Rewrite "if event `i` is early then event `j` is late, and at least one of `i`, `j` is early" as clauses, with $x$ = early.
+
+<Hint title="Answer">
+$(\lnot x_i \lor \lnot x_j)$ and $(x_i \lor x_j)$: exactly one of them is early ([Clause Rewrites](#clause-rewrites)).
+</Hint>
+
+5. (Going Deeper) Why can you not simply run 2-SAT on "at least one of `a`, `b`, `c`" by adding $(a \lor b)$, $(b \lor c)$, $(a \lor c)$?
+
+<Hint title="Answer">
+Those three clauses mean "at least two of three", a stronger condition: `a` true, `b` and `c` false satisfies the original but breaks $(b \lor c)$. A real 3-clause has no 2-CNF equivalent in general (3-SAT is NP-complete).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Each of `n` lamps is on or off; each of `m` people names two lamps and wants at least one of them on. Find a setting.
+   - (b) Each of `n` switches toggles some doors; every door is toggled by exactly two switches; open every door.
+   - (c) Each person names three lamps and wants at least one of them on.
+   - (d) Choose on/off for every lamp to satisfy as many people as possible.
+   - (e) `n` chords on a circle, each drawn inside or outside; no two may cross.
+   - (f) Split people into two teams so that given pairs are in different teams.
+
+<Hint title="Answer">
+(a) 2-SAT (Giant Pizza). (b) 2-SAT, or more simply a parity DSU: each door says "the two switches differ" or "are equal" (The Door Problem). (c) not this page: 3-SAT, NP-complete. (d) not this page: Max-2-SAT, NP-hard. (e) 2-SAT: crossing chords must be on different sides (Ring Road 2). (f) not this page: bipartite check by BFS / DSU ([BFS And DFS](../bfs-dfs/)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Giant Pizza', url: 'https://cses.fi/problemset/task/1684', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Two SAT', url: 'https://judge.yosupo.jp/problem/two_sat', note: 'the template on DIMACS-style input, up to 5·10^5 variables and clauses (The Template)' },
+		{ judge: 'VNOJ', name: 'ELECT - Thống nhất đất nước', url: 'https://oj.vnoi.info/problem/elect', note: 'N ≤ 8000 parties, each picks one of its two members 2i-1, 2i; M ≤ 20000 pairs who hate each other cannot both be picked: one variable per party, one "not both" clause per pair (summary from the VNOI Wiki article Bài toán 2-SAT)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '228E - The Road to Berland is Paved With Good Intentions', url: 'https://codeforces.com/problemset/problem/228/E', rating: 1900, note: 'flip a city or not; every road gives "equal" or "different" (Clause Rewrites; Equal / Different Constraints Only)' },
+		{ judge: 'Codeforces', name: '1475F - Unusual Matrix', url: 'https://codeforces.com/problemset/problem/1475/F', rating: 1900, note: 'xor a row or not, a column or not: each cell is an equal/different clause' },
+		{ judge: 'Codeforces', name: '780D - Innokenty and a Football League', url: 'https://codeforces.com/problemset/problem/780/D', rating: 1900, note: 'two possible short names per club; distinctness and the "second option blocks the first" rule as clauses' },
+		{ judge: 'VNOJ', name: 'BEDAO_OI4_D - Thi tuyển dụng', url: 'https://oj.vnoi.info/problem/bedao_oi4_d', note: 'a binary string of length n ≤ 10^5 and q ≤ 10^5 properties "bits i1, i2, i3 equal v1, v2, v3", at least two of three must hold: three 2-clauses per property (Clause Rewrites; summary from the VNOI Wiki article Bài toán 2-SAT)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '776D - The Door Problem', url: 'https://codeforces.com/problemset/problem/776/D', rating: 2000, note: 'every door has exactly two switches: equal or different (Equal / Different Constraints Only)' },
+		{ judge: 'Codeforces', name: '1971H - ±1', url: 'https://codeforces.com/problemset/problem/1971/H', rating: 2100, note: '"at least two of three" per column (Clause Rewrites)' },
+		{ judge: 'Codeforces', name: '875C - National Property', url: 'https://codeforces.com/problemset/problem/875/C', rating: 2100, note: 'capitalise a letter or not; adjacent words give an implication or a forced value' },
+		{ judge: 'Codeforces', name: '27D - Ring Road 2', url: 'https://codeforces.com/problemset/problem/27/D', rating: 2200, note: 'each new road inside or outside the ring; crossing roads must differ' },
+		{ judge: 'Codeforces', name: '1903F - Babysitting', url: 'https://codeforces.com/problemset/problem/1903/F', rating: 2500, note: 'binary search on the answer, 2-SAT check with range implications (Binary Search Plus 2-SAT)' },
+	]}
+/>
+
+For *The Road to Berland*:
+
+<Hint n={1}>
+Variable $x_v$ = "city `v` is chosen an odd number of times". A road `(a, b)` with asphalt `c` ends asphalted exactly when $x_a \oplus x_b = 1 - c$.
+</Hint>
+
+<Hint n={2}>
+$x_a \oplus x_b = 1$ is "different", $= 0$ is "equal": two clauses each. Print the cities with $x_v$ = true (one day each).
+</Hint>
+
+For *National Property*:
+
+<Hint n={1}>
+Compare adjacent words at the first differing position, letters `a` and `b`. If `a < b`: capitalising `b` forces capitalising `a`. If `a > b`: `a` must be capital and `b` must not.
+</Hint>
+
+<Hint n={2}>
+If there is no differing position and the first word is longer, the answer is No whatever you do. Otherwise `force` and `add_imply`, then print the true variables.
+</Hint>
+
+For *Ring Road 2*:
+
+<Hint n={1}>
+Two chords `(a, b)` and `(c, d)` with all four ends distinct cross when exactly one of `c`, `d` lies strictly between `a` and `b` on the circle.
+</Hint>
+
+<Hint n={2}>
+For each crossing pair add "exactly one is inside". `m ≤ 100`, so checking all pairs is fine.
+</Hint>
+
+For *±1*:
+
+<Hint n={1}>
+After sorting a column of three values in $\{-1, 1\}$, the middle is 1 exactly when at least two of the three are 1.
+</Hint>
+
+<Hint n={2}>
+A cell shows $a_i$ or $-a_i$: it is the literal $x_i$ or $\lnot x_i$. Add the three pair clauses of each column ([Clause Rewrites](#clause-rewrites)).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="2-SAT: contest checklist">
+
+**Key takeaways:**
+
+- A clause $(a \lor b)$ is the two implications $\lnot a \to b$, $\lnot b \to a$.
+- Unsatisfiable exactly when some $x$ and $\lnot x$ share an SCC.
+- With Kosaraju ids (topological), $x$ is true when `comp[x] > comp[¬x]`; with Tarjan ids the comparison flips.
+- `O(n + m)` time and memory, no recursion.
+
+**Recognition cues:** two states per object, "at least one of my two", "if … then", "not both", "exactly one", "inside or outside", "any valid assignment or IMPOSSIBLE".
+
+**Core to know by heart:**
 
 ```cpp
-assignment[i] = comp[true_literal] > comp[false_literal];
+int lit(int var, bool val) { return val ? var : var + n; }   // vertices 1..2n
+int neg(int v) { return v <= n ? v + n : v - n; }
+void add_or(int a, bool va, int b, bool vb) {
+    int p = lit(a, va), q = lit(b, vb);
+    adj[neg(p)].push_back(q); adj[neg(q)].push_back(p);
+}
+// after Kosaraju: comp[i] == comp[i + n] -> IMPOSSIBLE; else value[i] = comp[i] > comp[i + n]
 ```
 
-is correct.
+**Before submitting:**
 
-## Practice Archetypes
+- two edges per clause ([mistake 1](#common-mistakes)); the comparison matches the SCC algorithm ([mistake 2](#common-mistakes));
+- the solver size is the number of **variables** ([mistake 3](#common-mistakes)); `+` means true ([mistake 4](#common-mistakes));
+- "exactly one" is two clauses, forced values are `force` ([mistakes 5–6](#common-mistakes)); run the [edge-case checklist](#generate-tests-and-compare).
 
-The most common 2-SAT tasks look like:
+**Limits ↔ complexity:** $n, m \le 10^6$ → `O(n + m)`; $2^n$ brute force only for $n \le 25$; "fix variables one by one" `O(n (n + m))` for $n \le$ a few thousand.
 
-- each item has two modes
-- pairwise constraints eliminate some combinations
-- the output is `YES/NO` or any one valid assignment
-- scheduling / seating / switch / sign choices reduce to two literals per clause
+</Aside>
 
-The strongest smell is:
+<TeacherNote>
+**45-minute lesson.**
 
-- feasibility with binary choices and pairwise logical constraints
+1. (5 min) Giant Pizza sample by hand; students find two different valid pizzas.
+2. (10 min) "When is $(a \lor b)$ false?" → the two implications; draw the implication graph of the worked example.
+3. (10 min) Same SCC ⇒ impossible (force $x_1$ in the player: the cycle appears).
+4. (15 min) The proof that the later literal is true: the chain of four inequalities on the board, then the player's last steps.
+5. (5 min) The one-edge counterexample.
 
-## References And Repo Anchors
+**Homework:** Giant Pizza, Library Checker Two SAT, ELECT.
 
-Research sweep refreshed on `2026-04-24`.
+**90-minute lesson.** The 45 minutes above, then:
 
-Primary:
+6. (15 min) Clause rewrites: students rewrite five statements (exactly one, equal, forced, at least two of three, not both).
+7. (10 min) Tarjan vs Kosaraju ids: the `1 1` / `+ 1 + 1` test.
+8. (10 min) Equal/different only: The Door Problem by DSU and by 2-SAT.
+9. (10 min) Code Giant Pizza from the template; inject mistake 1 and run the kit live.
 
-- [Aspvall, Plass, Tarjan - A linear-time algorithm for testing the truth of certain quantified Boolean formulas](https://collaborate.princeton.edu/en/publications/a-linear-time-algorithm-for-testing-the-truth-of-certain-quantifi-2/)
+**Homework:** The Road to Berland, Unusual Matrix, BEDAO_OI4_D; strong students try National Property and Ring Road 2.
 
-Reference:
+**Board example:** the 8-vertex implication graph in two rows ($x_i$ above $\lnot x_i$), the two SCCs $\{x_2, x_4\}$ and $\{\lnot x_2, \lnot x_4\}$ circled, the path $x_1 \to x_3 \to \lnot x_1$ in red.
 
-- [CP-Algorithms - 2-SAT](https://cp-algorithms.com/graph/2SAT.html)
-- [OI Wiki - 2-SAT](https://en.oi-wiki.org/graph/2-sat/)
+**Questions to ask:** "Why does every clause give two edges?" "If $x$ reaches $\lnot x$ only one way, what do we know?" "Why does the proof need the partner edge?"
 
-Practice:
+**Typical mistakes:** Common Mistakes 1–3 (mistake 2 is the most frequent when students copy code from different sources), and mistake 5 in modeling problems.
+</TeacherNote>
 
-- [CSES - Giant Pizza](https://cses.fi/problemset/task/1684)
-- [Codeforces - The Door Problem](https://codeforces.com/problemset/problem/776/D)
-- [Library Checker - two_sat](https://judge.yosupo.jp/problem/two_sat)
+## References And Next Steps
 
-Repo anchors:
+**References (cross-checked):**
 
-- flagship note -> [Giant Pizza](../../../practice/ladders/graphs/two-sat/giantpizza/)
-- starter -> [two-sat.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/two-sat.cpp)
-- retrieval sheet -> [Two-SAT hot sheet](../../../notebook/two-sat-hot-sheet/)
-- SCC foundation -> [Topological Sort And SCC](../scc-toposort/)
-- modeling bridge -> [Graph Modeling](../graph-modeling/)
+- B. Aspvall, M. F. Plass, R. E. Tarjan, *A linear-time algorithm for testing the truth of certain quantified Boolean formulas*, Information Processing Letters 8(3), 1979 ([publisher record](https://doi.org/10.1016/0020-0190(79)90002-4)).
+- S. Even, A. Itai, A. Shamir, *On the complexity of timetable and multicommodity flow problems*, SIAM Journal on Computing 5(4), 1976.
+- [CP-Algorithms: 2-SAT](https://cp-algorithms.com/graph/2SAT.html) (the proof by component order, 0-based `2i` / `2i + 1` encoding).
+- [VNOI Wiki: Bài toán 2-SAT](https://wiki.vnoi.info/algo/graph-theory/2-SAT) (Tarjan form with vertices `i` and `i + n`, exercises Thi tuyển dụng and ELECT).
+- [KACTL 2-SAT](https://github.com/kth-competitive-programming/kactl/blob/main/content/graph/2sat.h) (Tarjan, with an "at most one" helper).
+- Going Deeper reading: [OI Wiki: 2-SAT](https://oi-wiki.org/graph/2-sat/) (Chinese).
+- Practice sets: [CSES Graph Algorithms](https://cses.fi/problemset/), [Library Checker: Two SAT](https://judge.yosupo.jp/problem/two_sat).
 
-## Related Topics
+**Repo anchors:**
 
-- [Topological Sort And SCC](../scc-toposort/)
-- [Graph Modeling](../graph-modeling/)
-- [Graphs ladder](../../../practice/ladders/graphs/)
+- Template: [two-sat.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/two-sat.cpp) (with `two-sat.test.cpp`)
+- Notes: [Giant Pizza](../../../practice/ladders/graphs/two-sat/giantpizza/), [Two-SAT ladder](../../../practice/ladders/graphs/two-sat/)
+- [Two-SAT hot sheet](../../../notebook/two-sat-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Maximum Flow](../flow/) and [Matching](../matching/) for the choices that are not binary, and [Complexity And Hardness](../../advanced/complexity-and-hardness/) for why 3-SAT has no such graph.

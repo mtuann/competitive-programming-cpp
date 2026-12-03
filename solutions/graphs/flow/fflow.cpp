@@ -3,7 +3,9 @@
 // Source URL: https://vn.spoj.com/problems/FFLOW/
 // English URL: https://vn.spoj.com/problems/FFLOW/en/
 // Topic: Maximum flow / minimum cut on an undirected graph
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
 // Idea: model each undirected edge as capacity c in both directions and run capacity-scaling Dinic
+//   (phases only use residual capacities >= lim, lim = 2^k, 2^(k-1), ..., 1); vertices 1..n as read.
 
 #include <algorithm>
 #include <iostream>
@@ -113,19 +115,17 @@ int main() {
     int n, m;
     cin >> n >> m;
 
-    Dinic dinic(n, 4 * m + 5);
+    Dinic dinic(n + 1, 4 * m + 5);  // vertices 1..n as read (vertex 0 unused)
     long long max_cap = 0;
 
     for (int i = 0; i < m; ++i) {
         int a, b;
         long long c;
         cin >> a >> b >> c;
-        --a;
-        --b;
         max_cap = max(max_cap, c);
         dinic.add_undirected(a, b, c);
     }
 
-    cout << dinic.max_flow(0, n - 1, max_cap) << '\n';
+    cout << dinic.max_flow(1, n, max_cap) << '\n';
     return 0;
 }

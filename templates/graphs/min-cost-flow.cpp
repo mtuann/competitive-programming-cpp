@@ -1,11 +1,15 @@
-// Template: min-cost flow
-// Signal: flow value and edge costs both matter, not just max-flow value.
-// Assumes: residual reverse edges stay paired, reduced costs are maintained with potentials, and the initial residual costs are already nonnegative for Dijkstra.
-// Exposes: MinCostFlow with add_edge(u, v, cap, cost) and min_cost_flow(s, t, need).
-// Complexity: problem-dependent; successive shortest augmenting paths with Dijkstra + potentials.
-// Main trap: using negative-cost edges without seeding initial potentials via Bellman-Ford or SPFA first.
+// Template: min-cost flow by successive shortest paths (Dijkstra on reduced costs with potentials)
+// Signal: send `need` units from s to t (or as many as possible) when every unit pays the cost of the edges it uses.
+// Assumes: MinCostFlow g(N) has vertices 0..N-1; for 1-based input create MinCostFlow g(n + 1) and use the vertex
+//   numbers as read. Directed edges with capacity >= 0 and cost >= 0 (initial potentials 0 are then valid; negative
+//   costs need Bellman-Ford potentials first); an undirected edge = two directed edges. long long everywhere.
+// Exposes: MinCostFlow with add_edge(u, v, cap, cost) -> index of the forward arc in g[u], and
+//   min_cost_flow(s, t, need) -> {flow, cost}; flow < need means `need` units cannot be sent.
+//   Flow on an edge afterwards: g[v][g[u][idx].rev].cap (the reverse arc's capacity).
+// Complexity: O(F * E log V) for F augmentations (at most `need`, one per path); memory 2 arcs of 24 bytes per edge.
+// Main trap: a reverse arc must cost -cost; potentials of vertices Dijkstra did not reach stay unchanged.
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/min-cost-flow/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/min-cost-flow/mincost/
 
 #include <functional>
@@ -28,11 +32,12 @@ struct MinCostFlow {
 
     explicit MinCostFlow(int n) : n(n), g(n) {}
 
-    void add_edge(int u, int v, long long cap, long long cost) {
+    int add_edge(int u, int v, long long cap, long long cost) {
         Edge a{v, static_cast<int>(g[v].size()), cap, cost};
         Edge b{u, static_cast<int>(g[u].size()), 0, -cost};
         g[u].push_back(a);
         g[v].push_back(b);
+        return static_cast<int>(g[u].size()) - 1;
     }
 
     pair<long long, long long> min_cost_flow(int s, int t, long long need) {
@@ -88,12 +93,14 @@ struct MinCostFlow {
 };
 
 int main() {
-    MinCostFlow mcf(4);
-    mcf.add_edge(0, 1, 2, 1);
-    mcf.add_edge(0, 2, 1, 4);
-    mcf.add_edge(1, 3, 2, 2);
+    // The topic page's worked example: vertices 1..4, s = 1, t = 4, every capacity 1; send 2 units.
+    MinCostFlow mcf(5);
+    mcf.add_edge(1, 2, 1, 1);
+    mcf.add_edge(1, 3, 1, 3);
     mcf.add_edge(2, 3, 1, 1);
-    auto [flow, cost] = mcf.min_cost_flow(0, 3, 2);
-    cout << flow << ' ' << cost << '\n';
+    mcf.add_edge(2, 4, 1, 3);
+    mcf.add_edge(3, 4, 1, 1);
+    auto [flow, cost] = mcf.min_cost_flow(1, 4, 2);
+    cout << flow << ' ' << cost << '\n';  // 2 8
     return 0;
 }

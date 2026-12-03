@@ -1,9 +1,12 @@
-// Template: Dinic max flow
-// Signal: max-flow / min-cut on a moderate network with repeated blocking-flow phases.
-// Assumes: capacities are integral, reverse edges stay paired, and the network is static during the run.
-// Exposes: Dinic with add_edge(u, v, cap) and max_flow(s, t).
-// Complexity: fast in practice; common contest bound O(m * n^2), better on many sparse networks.
-// Main trap: mutating only the forward edge and forgetting the reverse edge carries the residual invariant.
+// Template: Dinic max flow (BFS level graph + blocking flow by DFS with current-edge pointers) and the min cut
+// Signal: max-flow / min-cut on a moderate network: "how much can get from s to t", "fewest edges to cut".
+// Assumes: Dinic d(N) has vertices 0..N-1; for 1-based input (vertices 1..n) create Dinic d(n + 1) and use the
+//   vertex numbers as read (vertex 0 unused, or free for a super source). Directed edges with integral
+//   capacities >= 0 (an undirected edge = two directed edges); s != t; long long capacities and flow.
+// Exposes: Dinic with add_edge(u, v, cap), max_flow(s, t), min_cut_side(s) (call after max_flow).
+// Complexity: O(V^2 E) worst case, O(E sqrt(V)) on unit networks (matching); memory 2 arcs of 16 bytes per edge.
+// Main trap: forgetting the reverse arc (cap 0) or updating only the forward arc; reading the cut before the flow
+//   is maximum; max_flow(s, s) never stops.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/flow/policechase/
@@ -76,15 +79,34 @@ struct Dinic {
         }
         return flow;
     }
+
+    // After max_flow(s, t): side[v] = true iff v is reachable from s in the residual graph (the source side S of
+    // a minimum cut). The cut edges are the original edges u -> v with side[u] && !side[v].
+    vector<bool> min_cut_side(int s) {
+        vector<bool> side(n, false);
+        queue<int> q;
+        side[s] = true;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front();
+            q.pop();
+            for (const Edge &e : g[u])
+                if (e.cap > 0 && !side[e.to]) side[e.to] = true, q.push(e.to);
+        }
+        return side;
+    }
 };
 
 int main() {
-    Dinic dinic(4);
-    dinic.add_edge(0, 1, 3);
-    dinic.add_edge(0, 2, 2);
-    dinic.add_edge(1, 2, 1);
-    dinic.add_edge(1, 3, 2);
-    dinic.add_edge(2, 3, 4);
-    cout << dinic.max_flow(0, 3) << '\n';
+    // The topic page's worked example: vertices 1..6, s = 1, t = 6 (vertex 0 unused).
+    int n = 6;
+    Dinic d(n + 1);
+    int eu[] = {1, 1, 2, 2, 3, 4, 5}, ev[] = {2, 5, 4, 3, 6, 6, 4};
+    long long ec[] = {2, 3, 2, 1, 3, 2, 1};
+    for (int i = 0; i < 7; ++i) d.add_edge(eu[i], ev[i], ec[i]);
+    cout << d.max_flow(1, n) << '\n';  // 3
+    vector<bool> side = d.min_cut_side(1);
+    for (int i = 0; i < 7; ++i)
+        if (side[eu[i]] && !side[ev[i]]) cout << eu[i] << ' ' << ev[i] << '\n';  // cut: 1 2 and 5 4
     return 0;
 }

@@ -1,87 +1,88 @@
-// Problem: Stable Marriage
-// Judge: Repo benchmark
-// Source URL: https://www.ams.org/publicoutreach/feature-column/fc-2015-03
+// Problem: Ladies' Choice
+// Judge: UVa 1175
+// Source URL: https://onlinejudge.org/external/11/1175.pdf
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/stable-marriage/stablemarriage/
+// Idea: "the best possible choice for the girls" = the girl-optimal stable matching, so the girls propose
+//       (templates/graphs/gale-shapley-stable-marriage.cpp). Girls' lists come first. O(n^2) per test, n <= 1000.
+//       Input has 2 n^2 numbers per test (2 * 10^6), so it is read with a buffered reader.
 
+#include <cstdio>
 #include <iostream>
-#include <queue>
-#include <utility>
+#include <string>
 #include <vector>
 
 using namespace std;
 
-struct StableMarriage {
+struct GaleShapley {
     int n;
-    vector<vector<int>> proposer_pref, accepter_rank;
-    vector<int> next_choice, proposer_to_accepter, accepter_to_proposer;
+    vector<vector<int>> pref;  // pref[p][k] = k-th choice of proposer p (k = 0 is the best)
+    vector<vector<int>> rank;  // rank[a][p] = position of p in accepter a's list (smaller = better)
+    vector<int> next, match_p, match_a;
 
-    StableMarriage(const vector<vector<int>> &proposer_pref,
-                   const vector<vector<int>> &accepter_pref)
-        : n(static_cast<int>(proposer_pref.size())),
-          proposer_pref(proposer_pref),
-          accepter_rank(n, vector<int>(n, -1)),
-          next_choice(n, 0),
-          proposer_to_accepter(n, -1),
-          accepter_to_proposer(n, -1) {
-        for (int a = 0; a < n; ++a) {
-            for (int rank = 0; rank < n; ++rank) {
-                accepter_rank[a][accepter_pref[a][rank]] = rank;
-            }
-        }
+    GaleShapley(int n) : n(n), pref(n + 1), rank(n + 1, vector<int>(n + 1, 0)), next(n + 1, 0), match_p(n + 1, 0), match_a(n + 1, 0) {}
+
+    void set_accepter(int a, const vector<int> &list) {
+        for (int k = 0; k < n; ++k) rank[a][list[k]] = k;
     }
 
-    vector<int> solve() {
-        queue<int> free_proposers;
-        for (int p = 0; p < n; ++p) {
-            free_proposers.push(p);
-        }
-
-        while (!free_proposers.empty()) {
-            int p = free_proposers.front();
-            free_proposers.pop();
-            int a = proposer_pref[p][next_choice[p]++];
-            int current = accepter_to_proposer[a];
-            if (current == -1) {
-                proposer_to_accepter[p] = a;
-                accepter_to_proposer[a] = p;
-            } else if (accepter_rank[a][p] < accepter_rank[a][current]) {
-                proposer_to_accepter[p] = a;
-                accepter_to_proposer[a] = p;
-                proposer_to_accepter[current] = -1;
-                free_proposers.push(current);
-            } else {
-                free_proposers.push(p);
+    long long solve() {
+        long long proposals = 0;
+        for (int s = 1; s <= n; ++s) {
+            int p = s;  // the free proposer who acts now
+            while (p != 0) {
+                int a = pref[p][next[p]++];  // best accepter p has not asked yet
+                ++proposals;
+                int q = match_a[a];
+                if (q == 0 || rank[a][p] < rank[a][q]) {  // a holds p and drops q (if any)
+                    match_a[a] = p;
+                    match_p[p] = a;
+                    if (q) match_p[q] = 0;
+                    p = q;  // q is free again and proposes next (0: nobody)
+                }  // otherwise a rejects p, who proposes again
             }
         }
-        return proposer_to_accepter;
+        return proposals;
     }
 };
 
+// Reads the next non-negative integer (blank lines between datasets are skipped like any whitespace).
+static int read_int() {
+    static char buf[1 << 16];
+    static size_t len = 0, pos = 0;
+    auto get = [&]() -> int {
+        if (pos == len) {
+            len = fread(buf, 1, sizeof buf, stdin);
+            pos = 0;
+            if (len == 0) return -1;
+        }
+        return buf[pos++];
+    };
+    int c = get();
+    while (c != -1 && (c < '0' || c > '9')) c = get();
+    int x = 0;
+    while (c >= '0' && c <= '9') x = x * 10 + (c - '0'), c = get();
+    return x;
+}
+
 int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
-    int n;
-    cin >> n;
-    vector<vector<int>> proposer_pref(n, vector<int>(n));
-    vector<vector<int>> accepter_pref(n, vector<int>(n));
-    for (int p = 0; p < n; ++p) {
-        for (int j = 0; j < n; ++j) {
-            cin >> proposer_pref[p][j];
-            --proposer_pref[p][j];
+    int t = read_int();
+    string out;
+    for (int tc = 0; tc < t; ++tc) {
+        int n = read_int();
+        GaleShapley gs(n);  // proposers = girls 1..n, accepters = boys 1..n
+        for (int g = 1; g <= n; ++g) {
+            gs.pref[g].resize(n);
+            for (int &b : gs.pref[g]) b = read_int();
         }
-    }
-    for (int a = 0; a < n; ++a) {
-        for (int j = 0; j < n; ++j) {
-            cin >> accepter_pref[a][j];
-            --accepter_pref[a][j];
+        vector<int> list(n);
+        for (int b = 1; b <= n; ++b) {
+            for (int &g : list) g = read_int();
+            gs.set_accepter(b, list);
         }
+        gs.solve();
+        if (tc) out += '\n';  // a blank line BETWEEN datasets
+        for (int g = 1; g <= n; ++g) out += to_string(gs.match_p[g]) + '\n';
     }
-
-    StableMarriage solver(proposer_pref, accepter_pref);
-    vector<int> match = solver.solve();
-    for (int p = 0; p < n; ++p) {
-        cout << (p + 1) << ' ' << (match[p] + 1) << '\n';
-    }
+    fputs(out.c_str(), stdout);
     return 0;
 }
