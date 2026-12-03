@@ -1,394 +1,675 @@
 ---
 title: "Gaussian Elimination / Linear Algebra"
-description: "Gaussian elimination: model a statement as a linear system Ax = b, pick pivots column by column, and read rank and solution count, modulo a prime or over GF(2)."
+description: "Solve n linear equations in m unknowns modulo a prime with Gauss-Jordan elimination: pivots, free variables, the 0 = nonzero test and p^(m − rank) solutions; then determinant, rank and inverse mod p, LUP decomposition for many right-hand sides, bitset elimination over GF(2), real numbers with partial pivoting and composite moduli."
 level: 3
+difficulty: core
+pageType: math
+estimatedMinutes: 45
+fullMinutes: 90
 prerequisites:
   - topics/math/modular-arithmetic
+  - topics/math/matrix-multiplication
 related:
-  - topics/math/number-theory-basics
   - topics/math/xor-basis
   - topics/math/linear-recurrence
+  - topics/math/probability
+  - topics/math/chinese-remainder
+  - topics/math/berlekamp-massey-kitamasa
+  - topics/math/number-theory-basics
+templates:
+  - templates/math/gaussian-elimination-mod-prime.cpp
+  - templates/math/linear-algebra-mod-prime.cpp
+  - templates/math/gauss-xor-bitset.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (wave 3e), pageType math. Roadmap W7 row 'Determinant, inverse, and rank mod p; GF(2) bitset Gauss; LUP' done here: Going Deeper sections plus two new templates (linear-algebra-mod-prime.cpp: det_mod, rank_mod, inverse_mod, lup_decompose, lup_solve; gauss-xor-bitset.cpp: gauss_xor, rank_xor), each with a .test.cpp. Main template rewritten: entries assumed in [0, mod) and mod < 2^31 (plain long long products instead of __int128 and repeated norm_mod), inconsistency check only on rows rank..n-1, status 2 = many solutions when rank < m (was: any column without pivot, same thing). Correctness fixes of the old page: the old 'Typical complexity O(min(n, m) * n * m)' kept and made exact (rank * n * m; 6.3e7 multiply-mods at 500); the old example (x + y = 3, 2x + y = 4) showed no swap, no free variable and no contradiction: replaced by a 3 x 3 mod 7 example that has all three; the number of solutions p^(m - rank) is now stated and proved; the composite-modulus warning is now a proved counterexample (mod 4). Old facts kept: row operations preserve solutions, pivot/free/inconsistent, any solution = free variables 0, prime-mod first, contrast with XOR basis and matrix exponentiation, CP-Algorithms and OI Wiki links (OI Wiki labelled Chinese, Going Deeper). Motivating problem CSES 3154 System of Linear Equations: statement, limits (n, m <= 500, 1 s) and sample read from cses.fi on 2026-12-03; 0-based rows and columns (the input is read row by row, no conversion). Figure plan: overview yes (the matrix before and after, Matrix kit), step figures 6 (swap, normalise, eliminate x, eliminate y, zero row / free z, result) generated from viz/gaussian/gaussian.ts via figures.ts, visualizer yes (existing GaussianViz, updated to the new template lines and opening on the worked example), counterexample as a table (mod 4). vitest asserts every printed number (inverses, rows, 7 solutions, 62 875 000 multiply-mods, det 84). Kit: brute = independent forward elimination + back substitution (enumeration over (1e9+7)^m is impossible), checker verifies any assignment by substitution and decides solvability itself (rank A vs rank [A|b]); 15 edge cases, 5 max shapes; --max: 0.3 s, 5.6 MB at 500 x 500. Injected bugs: solution: row advanced on a column without pivot (edge 2), no 0 = nonzero check (edge 2), int products (edge 3/4, sanitizer), eliminating only below the pivot without back substitution (edge 4 = sample); template: status from rank < n (random brute test), missing swap (worked example), inconsistency loop from row + 1 (worked example with b3 = 5), det without the swap sign (2 x 2 swap test), LUP storing 0 instead of the multiplier (P A = L U check), XOR elimination of the pivot row itself (brute count). Equivalent mutant found: normalising the pivot row from col + 1 changes nothing observable (the pivot column is never read again) - noted in Special Cases. VNOJ: none (no VNOI Wiki article on Gaussian elimination in data/vnoj-index.json). Open questions: Vietnamese terms (phần tử trụ, ma trận mở rộng, biến tự do, định thức, ma trận nghịch đảo) need glossary entries; glossary has pivot = chốt (quickselect sense), this page keeps phần tử trụ as the viz does."
 ---
 
 import GaussianViz from '~/components/viz/gaussian/GaussianViz.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import { stepFigures, overview, legend, overviewLegend } from '~/components/viz/gaussian/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-This lane starts when modular arithmetic stops being about one scalar identity and becomes about a whole system:
+export const SF = stepFigures('en');
+export const OV = overview('en');
+export const LG = legend('en');
+export const OL = overviewLegend('en');
 
-$$
-Ax = b
-$$
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-The reusable contest move is usually not "do linear algebra in general."
-
-It is:
-
-- model the statement as one linear system
-- pick pivots one column at a time
-- eliminate everything else in that column
-- recover one solution, or prove that no solution exists
-
-Gaussian elimination is a **field** technique. The same worldview appears:
-
-- over the reals
-- over a prime modulus
-- over `GF(2)` in xor-basis problems
-
-The repo keeps the exact first route deliberately narrow:
-
-```text
-solve one linear system modulo one prime with Gaussian elimination
-```
-
-That route is contest-clean, exact, and avoids the extra noise of floating-point `eps` handling.
+A system of linear equations is solved by rewriting it, not by searching: three row moves never change the set of solutions,
+and with them every column gets one **pivot** equal to 1 and zeros elsewhere. Then the answer can be read off: one solution, a whole family
+($p^{m - \text{rank}}$ of them modulo a prime $p$), or a row that says $0 = 1$. The same loop gives determinants, ranks, inverses and,
+with bitsets, XOR systems.
 
 ## At A Glance
 
-- **Use when:** the statement gives many linear equations in many unknowns and one field structure is explicit or easy to model
-- **Core worldview:** row operations preserve the solution set, so we can reshape the augmented matrix until each pivot column is isolated
-- **Main tools:** augmented matrix, pivot row selection, row normalization, row elimination, free-variable detection
-- **Typical complexity:** `O(min(n, m) * n * m)`
-- **Main trap:** forgetting that "every nonzero pivot is invertible" is a field property, so the clean first route needs a prime modulus or another field
-
-Strong contest signals:
-
-- "find any values `x1 ... xm` satisfying all equations"
-- the equations are modulo one prime such as `1e9+7`
-- the statement allows any valid assignment, not one special lexicographic optimum
-- the real object is an augmented matrix, not a graph or DP state
-- `GF(2)` reasoning feels close, but the coefficients are not just `0/1`
-
-Strong anti-cues:
-
-- the task is really xor-subset span over bits -> [XOR Basis / Linear Basis](../xor-basis/)
-- the matrix only describes one repeated transition -> [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/)
-- the modulus is composite and you were about to invert every nonzero pivot with Fermat
-- numerical conditioning under real numbers is the real challenge, not exact contest algebra
-
-## Prerequisites
-
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
-
-Helpful neighboring routes:
-
-- [XOR Basis / Linear Basis](../xor-basis/): Gaussian elimination specialized to `GF(2)` bitmasks
-- [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/): repeated linear transitions, not system solving
-- [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/)
-
-## Problem Model And Notation
-
-We want to solve:
-
-$$
-Ax = b
-$$
-
-where:
-
-- `A` is an `n x m` coefficient matrix
-- `x` is the unknown vector of size `m`
-- `b` is the right-hand side vector of size `n`
-
-Contest code usually stores this as one augmented matrix:
-
-$$
-[A \mid b]
-$$
-
-The central question is not just "what is the answer?"
-
-It is:
-
-- does a solution exist?
-- if yes, is it unique or are there free variables?
-- can we output one valid assignment quickly and safely?
-
-In this repo's first route, the arithmetic lives in:
-
-$$
-\mathbb{F}_p
-$$
-
-for one prime modulus `p`. That means every nonzero pivot is invertible, so row normalization is always legal.
-
-## From Brute Force To The Right Idea
-
-### Why Brute Force Dies Immediately
-
-If there are `m` variables and each one can take many values modulo `p`, brute force is hopeless.
-
-Even for tiny-looking systems, the state space is:
-
-$$
-p^m
-$$
-
-which is not a contest route.
-
-### The Structural Observation
-
-Every equation is linear.
-
-So instead of searching assignments directly, we transform the equations themselves.
-
-Allowed row moves:
-
-- swap two rows
-- multiply one row by a nonzero scalar
-- add a multiple of one row to another row
-
-Each move preserves the solution set.
-
-That means we can keep changing the matrix shape without changing which `x` vectors are valid.
-
-### The Pivoting View
-
-Process the matrix column by column.
-
-For one column:
-
-1. find a row with a nonzero coefficient there
-2. swap it into the current pivot row
-3. normalize that row so the pivot becomes `1`
-4. eliminate the same column from every other row
-
-Repeat until no more pivot columns can be created.
-
-Then the matrix tells us immediately:
-
-- which variables are fixed by pivots
-- which variables are free
-- whether some row says `0 = nonzero`, which means no solution
-
-## Core Invariants And Why They Work
-
-## 1. Row Operations Preserve The Solution Set
-
-If one vector `x` satisfies the old system, it also satisfies every row-equivalent system, because each new row is just a linear combination of old ones.
-
-That is why elimination is not a heuristic.
-
-It is an exact transformation.
-
-## 2. One Pivot Means One Dependent Variable
-
-When column `c` gets a pivot row, that column is now controlled by one distinguished equation.
-
-After elimination:
-
-- the pivot row has `1` in column `c`
-- every other row has `0` in column `c`
-
-So that variable is no longer ambiguous relative to previously processed pivot columns.
-
-## 3. Free Variables Are Real Structure, Not Failure
-
-If a column never gets a pivot, then that variable is free.
-
-For contest tasks that ask for **any** valid solution, the usual first route is:
-
-- set every free variable to `0`
-- recover the pivot variables from the row-reduced matrix
-
-That gives one canonical solution quickly.
-
-## 4. Inconsistency Has One Simple Signature
-
-After elimination, if some row becomes:
-
-$$
-0x_1 + 0x_2 + \dots + 0x_m = c
-$$
-
-with `c != 0`, then the system is impossible.
-
-In matrix terms:
-
-```text
-all-zero left side + nonzero RHS -> no solution
-```
-
-## Why The Repo Starts With Prime-Mod Elimination
-
-Gaussian elimination itself is broader than this.
-
-But the first exact contest route is best taught over one prime modulus because:
-
-- every nonzero pivot has an inverse
-- the arithmetic is exact, not `eps`-driven
-- many contest statements already live modulo a prime
-- the compare point to `GF(2)` xor-basis becomes very clean
-
-This first route intentionally does **not** try to teach all of:
-
-- floating-point stability and partial pivoting over reals
-- composite-mod systems where not every nonzero pivot is invertible
-- determinant / inverse / rank as separate full lanes
-- sparse matrix engineering
-
-## Elimination Playground
-
-<GaussianViz client:visible lang="en" />
-
-### Visual Reading Guide
-
-What to notice:
-
-- one pivot column is processed at a time; once a pivot is chosen, the goal is to make that column `1` at the pivot row and `0` everywhere else
-- the augmented `rhs` column changes together with the coefficient columns, because row operations preserve the whole solution set, not just the left side
-
-Why it matters:
-
-- this is the shortest route from the abstract phrase "row operations preserve solutions" to the exact contest loop structure you implement
-- it also makes the prime-mod first route feel justified: normalization is safe exactly because every nonzero pivot is invertible
-
-Code bridge:
-
-- each stage is one template move: choose pivot row, optionally swap, normalize by inverse, eliminate the pivot column from other rows
-- the `where[col]` mapping in code is just the bookkeeping version of the highlighted pivot map in the widget
-
-Boundary:
-
-- this example is intentionally tiny and consistent, so it does not show row swaps, free variables, or inconsistency rows
-- those cases use the same mechanics, but after elimination you must additionally detect missing pivots and rows of the form `0 = nonzero`
-
-## Worked Micro Example
-
-Solve modulo `7`:
+- **Use when:** the statement gives $n$ equations $a_{i1} x_1 + \dots + a_{im} x_m = b_i$ "modulo $10^9 + 7$" (or $998244353$, or any prime)
+  and asks for any solution or `-1`; or asks for "the determinant", "the rank", "the inverse matrix" modulo a prime; or for the number of
+  solutions / ways ("how many subsets of switches turn every lamp off", "count the assignments"); or the unknowns are expected values or
+  probabilities that depend on each other in cycles ("expected number of steps on a graph with cycles"); or every equation is a XOR / parity
+  ("pressing a lamp flips its neighbours"); $n, m$ up to about 500 (a few thousand over GF(2) with bitsets).
+- **Do not use when:**
+  - the equations only say "this XOR of chosen numbers": the question is about the span of numbers, not a system: [XOR Basis](../xor-basis/) (the same elimination, kept as a basis);
+  - the matrix is one transition applied $10^{18}$ times: you need its power, not its inverse: [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/);
+  - the modulus is composite: a nonzero pivot may have no inverse ([counterexample](#counterexample-a-composite-modulus)); split it with the [Chinese Remainder Theorem](../chinese-remainder/) into prime powers, or use the Euclid-style elimination in [Variants](#composite-modulus-and-the-determinant-modulo-any-m);
+  - $n$ is $10^5$ with a few nonzeros per row (a tree, a path, a band): elimination fills the matrix in; use the structure (tridiagonal sweep, [Special Cases](#special-cases-and-optimisations)) or a sparse method.
+- **Key idea:** swapping two rows, scaling a row by a nonzero number and adding a multiple of one row to another are invertible, so they keep the solution set. Use them to give each column one pivot 1 with zeros above and below; columns without a pivot are free variables; a row $0 = c \ne 0$ means no solution.
+- **Complexity:** $O(\text{rank} \cdot n \cdot m)$ time, about $n \cdot m \cdot \min(n, m) / 2$ multiply-mods ($6.3 \cdot 10^7$ at $n = m = 500$, 0.3 s); memory is the $n \times (m + 1)$ matrix, 2 MB at 500 ([numbers](#how-far-it-scales)).
+- **Template:** [gaussian-elimination-mod-prime.cpp](#the-template): `gauss_mod_prime(a, mod)` on the augmented matrix `a` ($n$ rows, $m + 1$ columns, the last one is $b$), rows and columns **0-based**, entries already in $[0, \text{mod})$; returns `status` (0 none, 1 unique, 2 many), `rank`, one solution `x` and `where`.
+- **Main trap:** printing `x` without checking the rows below the last pivot for $0 = \text{nonzero}$, and using Fermat inverses with a composite modulus ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. reduce a system modulo a prime by hand and in code, and say whether it has none, one or $p^{m - \text{rank}}$ solutions;
+  2. prove that row operations keep the solutions and that the free variables can be chosen at will;
+  3. test the solver with a substitution checker and an independent second implementation;
+  4. (Going Deeper) compute determinants, ranks, inverses and an LUP factorization modulo $p$, solve XOR systems with bitsets, and handle real numbers and composite moduli.
+
+## Before You Start
+
+- **Modular inverse** ([Modular Arithmetic](../modular-arithmetic/)): for a prime $p$ and $a \not\equiv 0$, $a^{-1} \equiv a^{p-2} \pmod p$ (Fermat), computed by fast power in $O(\log p)$.
+- **Products modulo $p$:** for $p < 2^{31}$ the product of two residues is below $2^{62}$ and fits in `long long`; in `int` it overflows.
+- **Matrices** ([Matrix Multiplication](../matrix-multiplication/)): an $n \times m$ matrix is `vector<vector<long long>>`; $A x$ is the vector of row-times-$x$ dot products.
+- **Linear combination:** "row $R_3$ is $2R_2 + R_1$" means every entry of $R_3$ is twice the entry of $R_2$ plus the entry of $R_1$ in the same column.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $3^{-1} \bmod 7$? And $2^{-1} \bmod 10^9 + 7$?
+2. Is $(10^9 + 6)^2$ below $2^{63} \approx 9.2 \cdot 10^{18}$?
+3. Write the system $x + 2y = 5$, $3x + 4y = 6$ as a matrix $A$, a vector $b$, and the product $Ax$.
+
+<Hint title="Answers">
+1. $5$, because $3 \cdot 5 = 15 \equiv 1 \pmod 7$; $500000004$, because $2 \cdot 500000004 = 10^9 + 8 \equiv 1$ ([Modular Arithmetic](../modular-arithmetic/)).
+2. Yes: about $1.0 \cdot 10^{18}$. It fits in `long long`, not in `int`.
+3. $A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}$, $b = (5, 6)$, $Ax = (x + 2y, 3x + 4y)$ ([Matrix Multiplication](../matrix-multiplication/)).
+</Hint>
+
+**Key terms**
+
+- **augmented matrix** $[A \mid b]$: the coefficients with the right-hand side as an extra last column; one row per equation.
+- **row operation:** swap two rows, multiply a row by a nonzero number, or add a multiple of one row to another.
+- **pivot:** the entry chosen to clear its column; after normalising it is 1 and its column is 0 in every other row.
+- **free variable:** a variable whose column never gets a pivot; any value works for it, and the pivot variables follow.
+- **rank:** the number of pivots (= the number of independent equations).
+- **reduced row echelon form (RREF):** the final shape: pivots 1, staircase from top left, zeros above and below each pivot, zero rows at the bottom.
+- **inconsistent system:** a system with no solution; elimination shows it as a row $0 = c$ with $c \ne 0$.
+
+## Motivating Problem: System of Linear Equations
+
+> You are given $n$ equations in $m$ unknowns $x_1, \dots, x_m$:
+> $a_{i,1} x_1 + a_{i,2} x_2 + \dots + a_{i,m} x_m = b_i \pmod{10^9 + 7}$. Find any values $0 \le x_j < 10^9 + 7$ that satisfy all of them,
+> or print `-1` if there are none. Limits: $1 \le n, m \le 500$, $0 \le a_{i,j}, b_i < 10^9 + 7$. Time limit 1 s.
+
+This is CSES [System of Linear Equations](https://cses.fi/problemset/task/3154) (task 3154). Input: `n m`, then $n$ lines with $m$ coefficients
+and $b_i$. Output: $m$ numbers, or `-1`. Any valid solution is accepted. On this page rows and columns are **0-based** (row $i$ = equation $i + 1$);
+the input is read row by row, so no conversion is needed.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3 3`<br />`2 0 1 7`<br />`1 2 0 0`<br />`1 3 1 2` | `2 1000000006 3` |
+
+By hand, the output says $x_1 = 2$, $x_2 = -1$ (that is $10^9 + 6$), $x_3 = 3$. Check: $2 \cdot 2 + 0 + 3 = 7$; $2 + 2 \cdot (-1) + 0 = 0$; $2 + 3 \cdot (-1) + 3 = 2$.
+All three equations hold.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Trying every assignment costs $p^m$ checks: already $(10^9 + 7)^2 \approx 10^{18}$ for two unknowns. Even with $p = 7$ and $m = 20$ it is $8 \cdot 10^{16}$.
+Cramer's rule with determinants by cofactor expansion is $m!$ terms per determinant. Neither uses the fact that the equations are **linear**.
+
+### The Observation: Change The Equations, Not The Unknowns
+
+Three moves on the equations never change which $x$ satisfy them:
+
+1. **swap** two equations;
+2. **scale** an equation by a nonzero $c$ (undo: scale by $c^{-1}$);
+3. **add** $f$ times one equation to another (undo: subtract it again).
+
+Each move can be undone by a move of the same kind, so a solution of the new system is a solution of the old one and conversely
+([proof](#row-operations-keep-the-solution-set)). So we may reshape $[A \mid b]$ freely. The target shape: in each column, at most one
+nonzero entry, equal to 1. Process the columns left to right; in column `col`:
+
+1. find a row at or below the current pivot row with a nonzero entry there (none: the column is **free**, go to the next column);
+2. swap it up into the pivot row;
+3. multiply the pivot row by the inverse of its entry, so the pivot becomes 1;
+4. subtract the right multiple of the pivot row from **every** other row, so the column becomes 0 everywhere else.
+
+This is **Gauss–Jordan elimination**. Afterwards each pivot row reads "pivot variable + (free variables) = value", and the rows without a pivot
+read $0 = c$. The overview shows the worked example below before and after:
+
+<Matrix rows={OV.before.rows} rowHeaders={OV.before.rowHeaders} colHeaders={OV.before.colHeaders} separatorBefore={OV.before.separatorBefore} marks={{}} caption={OV.before.caption} cellWidth={44} />
+<Matrix rows={OV.after.rows} rowHeaders={OV.after.rowHeaders} colHeaders={OV.after.colHeaders} separatorBefore={OV.after.separatorBefore} marks={OV.after.marks} caption={OV.after.caption} cellWidth={44} />
+<Legend lang="en" items={OL} />
+
+What to notice: everything the problem asks can be read from the final shape: which variables are pinned (pivot columns), which are free
+(no pivot), and whether a contradiction exists (a zero row with a nonzero right side). Setting every free variable to 0 gives one solution in $O(m)$.
+
+### How Far It Scales
+
+- **Cost.** A pivot in column `col` costs $m + 1 - \text{col}$ multiplications to normalise and $(n - 1)(m + 1 - \text{col})$ to eliminate. With
+  pivots in the first $r = \min(n, m)$ columns this sums to $n \sum_{c < r} (m + 1 - c)$: for $n = m = 500$ that is $500 \cdot 125\,750 = 62\,875\,000$
+  multiply-mods; in general about $n \cdot m \cdot \min(n, m) / 2$, that is $O(nm \min(n, m))$. The $r$ inverses cost $O(r \log p)$, nothing.
+- **Measured:** the solution below takes 0.28–0.44 s on the five max shapes of the kit (Apple M-series laptop, `-O2`), under the 1 s limit.
+- **Memory:** $500 \times 501$ `long long` = 2 004 000 bytes, about 2 MB (5.6 MB peak for the whole program), far below 256 MB. No recursion.
+
+| $n = m$ | brute force $p^m$ ($p = 7$) | 1 s? | Gauss–Jordan multiply-mods | 1 s? |
+| --- | --- | --- | --- | --- |
+| 5 | $1.7 \cdot 10^4$ | yes | $100$ | yes |
+| 20 | $8 \cdot 10^{16}$ | no | $4.6 \cdot 10^3$ | yes |
+| 500 | — | no | $6.3 \cdot 10^7$ | yes (0.3 s) |
+| 2000 | — | no | $4.0 \cdot 10^9$ | no (about 20 s): GF(2) with bitsets, or structure |
+
+## Worked Example, Step By Step
+
+Modulo 7, with unknowns $x, y, z$:
 
 $$
 \begin{aligned}
-x + y &= 3 \\
-2x + y &= 4
+3y + 6z &\equiv 5 \\
+2x + y + 4z &\equiv 3 \\
+4x + 5y &\equiv 4
 \end{aligned}
 $$
 
-Augmented matrix:
+It has all three situations: the first pivot needs a swap, one equation depends on the others, and one variable ends up free.
+The figures are states of the visualizer's model, which runs the template line by line. Every number is taken mod 7.
 
-$$
-\left[
-\begin{array}{cc|c}
-1 & 1 & 3 \\
-2 & 1 & 4
-\end{array}
-\right]
-$$
+### Step 1: Column x Needs A Swap
 
-Use the first row as the pivot for column `0`.
+<Matrix rows={SF[0].rows} rowHeaders={SF[0].rowHeaders} colHeaders={SF[0].colHeaders} separatorBefore={SF[0].separatorBefore} marks={SF[0].marks} rowMarks={SF[0].rowMarks} caption={SF[0].caption} cellWidth={44} />
+<Legend lang="en" items={LG} />
 
-Eliminate column `0` from row `1`:
+What to notice: R1 has a 0 in column $x$, so it cannot be the pivot; R2 has $2 \ne 0$ and moves up. Without the swap the loop would divide by 0.
 
-$$
-R_2 \leftarrow R_2 - 2R_1
-$$
+### Step 2: Normalise The Pivot Row
 
-giving:
+<Matrix rows={SF[1].rows} rowHeaders={SF[1].rowHeaders} colHeaders={SF[1].colHeaders} separatorBefore={SF[1].separatorBefore} marks={SF[1].marks} rowMarks={SF[1].rowMarks} caption={SF[1].caption} cellWidth={44} />
 
-$$
-\left[
-\begin{array}{cc|c}
-1 & 1 & 3 \\
-0 & -1 & -2
-\end{array}
-\right]
-\equiv
-\left[
-\begin{array}{cc|c}
-1 & 1 & 3 \\
-0 & 6 & 5
-\end{array}
-\right]
-\pmod 7
-$$
+What to notice: dividing by 2 modulo 7 is multiplying by $4$; the whole row, including the right-hand side, is scaled.
 
-Normalize the second row by multiplying with `6^{-1} ≡ 6 (mod 7)`:
+### Step 3: Clear Column x Below
 
-$$
-\left[
-\begin{array}{cc|c}
-1 & 1 & 3 \\
-0 & 1 & 2
-\end{array}
-\right]
-$$
+<Matrix rows={SF[2].rows} rowHeaders={SF[2].rowHeaders} colHeaders={SF[2].colHeaders} separatorBefore={SF[2].separatorBefore} marks={SF[2].marks} rowMarks={SF[2].rowMarks} caption={SF[2].caption} cellWidth={44} />
 
-Eliminate column `1` from row `0`:
+What to notice: R3 is now **equal** to R2. That is the dependence: the original R3 was $2 \cdot$R2 + R1 (before the swap), and elimination exposes it.
 
-$$
-R_1 \leftarrow R_1 - R_2
-$$
+### Step 4: Pivot On y, Clear Above And Below
 
-So:
+<Matrix rows={SF[3].rows} rowHeaders={SF[3].rowHeaders} colHeaders={SF[3].colHeaders} separatorBefore={SF[3].separatorBefore} marks={SF[3].marks} rowMarks={SF[3].rowMarks} caption={SF[3].caption} cellWidth={44} />
 
-$$
-\left[
-\begin{array}{cc|c}
-1 & 0 & 1 \\
-0 & 1 & 2
-\end{array}
-\right]
-$$
+What to notice: R2 was scaled by $3^{-1} = 5$ first (to $[0, 1, 2 \mid 4]$); Gauss–Jordan clears the pivot column **above** the pivot too, so $x$ no longer depends on $y$.
 
-and the solution is:
+### Step 5: A Zero Row And A Free Column
 
-$$
-x = 1,\quad y = 2
-$$
+<Matrix rows={SF[4].rows} rowHeaders={SF[4].rowHeaders} colHeaders={SF[4].colHeaders} separatorBefore={SF[4].separatorBefore} marks={SF[4].marks} rowMarks={SF[4].rowMarks} caption={SF[4].caption} cellWidth={44} />
 
-## Recognition Cues
+What to notice: R3 became $0 = 0$, which is no contradiction. Column $z$ has nothing nonzero left at or below the pivot row, so $z$ gets no pivot: it is free, and the rank is 2.
 
-Reach for Gaussian elimination when:
+### Step 6: Read The Answer
 
-- the variables interact only linearly
-- the statement asks for any satisfying assignment
-- a matrix model appears directly or after a simple reformulation
-- free variables are allowed by the problem contract
-- "rank / consistency / affine solution space" is the real substructure
+<Matrix rows={SF[5].rows} rowHeaders={SF[5].rowHeaders} colHeaders={SF[5].colHeaders} separatorBefore={SF[5].separatorBefore} marks={SF[5].marks} rowMarks={SF[5].rowMarks} caption={SF[5].caption} cellWidth={44} />
 
-The strongest smell in this repo's first lane is:
+What to notice: the rows say $x + z = 3$ and $y + 2z = 4$, so every choice of $z$ gives one solution: $x = 3 - z$, $y = 4 - 2z$. That is $7^{3 - 2} = 7$ solutions; the template prints the one with $z = 0$: $(3, 4, 0)$.
 
-- "solve one linear system modulo one prime"
+## Guided Exercise
 
-## Implementation Notes
+The visualizer runs `gauss_mod_prime` of the template. It opens on the worked example; type rows as `coefficients right-side`, separated by `;`, pick the prime, or press Random.
 
-- Use an augmented matrix with `m + 1` columns.
-- Track `where[col] = pivot_row` so you know which variables are fixed by pivots.
-- Over a prime modulus, normalize each pivot row with Fermat inverse:
+<GaussianViz client:visible lang="en" />
 
-$$
-a^{-1} \equiv a^{p-2} \pmod p
-$$
+1. Before you press play: which row becomes the pivot row of column $x$, and which inverse will normalise it?
+2. Change the last right-hand side from 4 to 5 (`0 3 6 5; 2 1 4 3; 4 5 0 5`). Predict the last row after elimination and the verdict.
+3. Keep the rows of the worked example but switch the modulus to 5. Is $z$ still free?
+4. Enter `1 1 3; 2 1 4` with modulus 7. How many steps have no swap and why is the answer unique?
+5. Enter `0 1 5; 0 2 3` (two equations in $x, y$). Which column is free, and what does the template print?
 
-- For "any solution" tasks, set all free variables to `0`.
-- Check for inconsistency after elimination before printing anything.
+<Hint title="Check 1">
+R2 (entry 2), after a swap with R1; it is multiplied by $2^{-1} = 4$ ([Step 2](#step-2-normalise-the-pivot-row)).
+</Hint>
 
-## Common Pitfalls
+<Hint title="Check 2">
+The third row ends as $[0, 0, 0 \mid 1]$: $0 = 1$, no solution. The change of one right-hand side broke the dependence $R_3 = 2R_2 + R_1$ only on the right.
+</Hint>
 
-- treating composite-mod elimination like prime-mod elimination
-- forgetting to normalize negative values back into `[0, MOD)`
-- assuming every variable gets a pivot
-- forgetting the inconsistency check after elimination
-- confusing this lane with xor-basis elimination, which has much stronger `GF(2)` structure
+<Hint title="Check 3">
+No: modulo 5 the three rows are independent and the solution is unique, $(1, 4, 3)$. Over the integers the determinant of the coefficients is $84 = 7 \cdot 12$: it is 0 modulo 7 but $4 \ne 0$ modulo 5. Rank depends on the modulus.
+</Hint>
 
-## Exit Criteria
+<Hint title="Check 4">
+No swap at all (both pivots are already nonzero in place); two pivots for two unknowns, so the answer $x = 1$, $y = 2$ is unique.
+</Hint>
 
-You are ready to move on when you can:
+<Hint title="Check 5">
+Column $x$ is free (0 in both rows) and the pivot row stays R1. Column $y$ takes its pivot in R1, and R2 becomes $[0, 0 \mid 3 - 2 \cdot 5] = [0, 0 \mid 0]$ modulo 7 ($-7 \equiv 0$). No contradiction: the template prints $x = 0$, $y = 5$, one of 7 solutions. Modulo 5 the same rows end with $0 = 3$: no solution.
+</Hint>
 
-- explain why row operations preserve the solution set
-- detect pivot columns versus free columns without guessing
-- produce one valid assignment by setting free variables to `0`
-- explain why prime-mod elimination is safe but composite-mod elimination needs extra care
-- distinguish this lane from both [XOR Basis / Linear Basis](../xor-basis/) and [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/)
+## Why It Works
 
-## Retrieval And Practice
+### Row Operations Keep The Solution Set
 
-- Starter template: [`gaussian-elimination-mod-prime.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/gaussian-elimination-mod-prime.cpp)
-- Hot sheet: [Gaussian Elimination hot sheet](../../../notebook/gaussian-elimination-hot-sheet/)
-- Practice ladder: [Gaussian Elimination / Linear Algebra ladder](../../../practice/ladders/math/gaussian-elimination/)
-- Flagship note: [System of Linear Equations](../../../practice/ladders/math/gaussian-elimination/systemoflinearequations/)
+Write the system as $Ax = b$ over a field $F$ (here $\mathbb{F}_p$, $p$ prime). Each row operation is multiplication on the left by an invertible
+matrix $E$ (a permutation, a diagonal matrix with one entry $c \ne 0$, or the identity plus one off-diagonal $f$). If $Ax = b$ then $EAx = Eb$; if
+$EAx = Eb$ then multiplying by $E^{-1}$ gives $Ax = b$. So the two systems have exactly the same solutions, and so does any sequence of them.
+Invertibility is the whole point: scaling by $c = 0$, or by a $c$ with no inverse, can create new solutions ([counterexample](#counterexample-a-composite-modulus)).
 
-## Go Deeper
+### The Loop Reaches Reduced Row Echelon Form
 
-- Reference: [cp-algorithms - Gauss & System of Linear Equations](https://cp-algorithms.com/linear_algebra/linear-system-gauss.html)
-- Reference: [OI Wiki - Gaussian elimination](https://en.oi-wiki.org/math/gauss/)
-- Practice: [CSES - System of Linear Equations](https://cses.fi/problemset/task/3154/)
+**Invariant** (after the column `col` has been processed): rows $0..\text{row}-1$ are pivot rows; the pivot of row $k$ is in column `where`$^{-1}(k)$, equal to 1;
+every pivot column is 0 in all other rows; and rows $\text{row}..n-1$ are 0 in every column $\le$ `col`.
+
+- When a nonzero entry exists at or below `row` in column `col`, the swap brings it to row `row`, scaling makes it 1 (the inverse exists because $p$ is prime and the entry is nonzero), and elimination makes the column 0 elsewhere. Adding a multiple of the pivot row to another row does not touch the earlier pivot columns, because the pivot row is 0 there.
+- When none exists, rows $\text{row}..n-1$ are 0 in column `col` already: the invariant holds without doing anything, and `row` must **not** move.
+
+### Reading The Answer
+
+At the end, rows $\text{rank}..n-1$ are 0 on the left. Then:
+
+- **No solution** if some such row has $b_i \ne 0$: it says $0 = b_i$.
+- **Otherwise every choice of the free variables extends uniquely.** Pivot row $k$ with pivot column $c$ says $x_c + \sum_{f \text{ free}} a_{kf} x_f = b_k$, so $x_c$ is determined by the free variables, and the zero rows say $0 = 0$. Hence there are exactly $p^{m - \text{rank}}$ solutions, one for each assignment of the $m - \text{rank}$ free variables; the template takes them all 0, so $x_c = b_k$.
+- **Unique** exactly when $\text{rank} = m$ (no free variable).
+
+The rank does not depend on the choices made (which nonzero row was picked): it is the dimension of the row space, which row operations keep.
+
+### Counterexample: A Composite Modulus
+
+Drop "$p$ is prime". Modulo 4, the single equation $2x \equiv 1$ has a nonzero pivot, so the loop would "normalise" it, but 2 has no inverse modulo 4.
+Fermat's formula gives the wrong number silently: $2^{4-2} \bmod 4 = 0$.
+
+| equation mod 4 | what the prime-mod code concludes | the truth (try $x = 0..3$) |
+| --- | --- | --- |
+| $2x \equiv 1$ | rank 1, unique $x = 1 \cdot 0 = 0$ | no solution |
+| $2x \equiv 2$ | rank 1, unique $x = 0$ | two solutions, $x = 1$ and $x = 3$ |
+
+What to notice: with a zero divisor the count $p^{m - \text{rank}}$ and the test "$0 = c$" both lose their meaning. The fix is in [Composite Modulus](#composite-modulus-and-the-determinant-modulo-any-m).
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/math/gaussian-elimination-mod-prime.cpp" mark="44-47,48-50,51-55,56-57,59-64" />
+
+- **Lines 44–47 (find a pivot):** `sel` scans from `row` down; if every entry is 0 the column is free and `continue` skips it **without** moving `row`.
+- **Lines 48–50 (swap and normalise):** after the swap the pivot is `a[row][col]`; its inverse by Fermat scales the row (the loop may start at `col`: earlier entries are 0).
+- **Lines 51–55 (eliminate):** every other row loses `factor` times the pivot row; `+ mod` keeps the value non-negative before the final `% mod`. Products are below $2^{62}$ because entries stay in $[0, \text{mod})$.
+- **Lines 56–57:** record the pivot row of this column and move to the next row.
+- **Lines 59–64 (verdict):** rows `row..n-1` are zero on the left, so a nonzero right side there means no solution; otherwise pivot variables take the right-hand side and free ones stay 0. `status` is 2 when `rank < m`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/gaussian-elimination/systemoflinearequations.cpp" />
+
+Notes: CSES gives entries already in $[0, 10^9 + 7)$, so the matrix is read as is. Any solution is accepted, so free variables are 0.
+Output is at most 500 numbers: plain `cout` is fast enough.
+
+## Common Mistakes
+
+1. **No inconsistency check.** The loop finishes for any input; without the final test it prints pivot values even when a row says $0 = 5$.
+
+   ```cpp
+   vector<long long> x(m, 0);   // printed straight after the elimination loop
+   ```
+
+   Tiny test: `1 1` / `0 5` (one equation $0x = 5$): must print `-1`, prints `0` (kit edge case 2).
+
+2. **Advancing `row` on a column without a pivot.** The next pivot then lands one row too low, and the zero rows that hold the contradiction are never checked.
+
+   ```cpp
+   if (sel == n) { ++row; continue; }
+   ```
+
+   Tiny test: `1 1` / `0 5` again: `row` becomes 1, the check loop starts at row 1 and finds nothing (prints `0`). Or `2 2` / `0 1 5` / `0 3 6` ($y = 5$ and $3y = 6$ contradict): the bug prints `0 2` instead of `-1` (the shape of edge case 5).
+
+3. **`int` products.** $(10^9 + 6)^2 \approx 10^{18}$ overflows `int`; a cast inside the product is enough to break it.
+
+   ```cpp
+   a[i][j] = (a[i][j] - (int)factor * (int)a[row][j] % mod + mod) % mod;
+   ```
+
+   Tiny test: the sample (edge case 4); the sanitizer reports "signed integer overflow: 3 * 750000005". Keep every entry `long long`.
+
+4. **Eliminating only below the pivot, then reading `x` from the last column.** That is row echelon form, not reduced: the pivot rows still contain later variables, and the right-hand side is not the value yet.
+
+   ```cpp
+   for (int i = row + 1; i < n; ++i) { /* eliminate */ }   // no back substitution afterwards
+   ```
+
+   Tiny test: the sample prints `500000007 250000000 3` instead of `2 1000000006 3`. Either eliminate in every row (Gauss–Jordan) or add a back substitution pass ([Variants](#forward-elimination-and-back-substitution)).
+
+5. **Negative or unreduced input.** The template assumes entries in $[0, \text{mod})$; a problem with $-3$ or $10^{18}$ in the input breaks the `== 0` test and the products.
+
+   ```cpp
+   cin >> a[i][j];                      // a[i][j] = -7 with mod 7: not recognised as 0
+   ```
+
+   Tiny test: modulo 7, `1 1` / `-7 3`: $-7 \equiv 0$, so there is no solution, but the pivot $-7$ is "nonzero" and the code prints a number. Reduce once while reading: `a[i][j] = (v % mod + mod) % mod`.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, the injected-bug check) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to linear systems.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| System of Linear Equations (motivating) | an independent forward elimination + back substitution; the checker substitutes every answer | 15 |
+
+A brute force that tries all $(10^9 + 7)^m$ assignments does not exist, so the kit relies on two things: the **checker** verifies any printed
+assignment by substitution and decides by itself whether a solution exists (rank of $A$ against rank of $[A \mid b]$, the Rouché–Capelli
+criterion), and the brute force is written differently (row echelon form, then back substitution) so a shared mistake is unlikely. The template
+test does use real enumeration: all $p^m$ assignments for $p \le 7$, $m \le 4$.
+
+<CodeFromFile path="solutions/math/gaussian-elimination/systemoflinearequations.gen.cpp" mark="10-25" />
+
+The marked lines are the edge list. Small inputs have $n, m \le 6$, entries either 0..3 (many zeros and accidental dependences) or anywhere in $[0, p)$, half with a planted solution and some with a dependent row whose right side is shifted.
+Max inputs are $500 \times 500$ in five shapes: random with a planted solution, rank 250 consistent, rank 250 with one shifted $b$ (the contradiction appears only at the end), random $A$ and $b$, and all entries $p - 1$ (largest products).
+
+<CodeFromFile path="solutions/math/gaussian-elimination/systemoflinearequations.check.cpp" mark="1-6" />
+
+Run it: `bash ../../../scripts/stress.sh systemoflinearequations 500` in `solutions/math/gaussian-elimination` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/gaussian-elimination-mod-prime.cpp templates/math/gaussian-elimination-mod-prime.test.cpp solutions/math/gaussian-elimination --max 3` from the repo root.
+
+**What the kit caught.** Bugs injected on purpose into the solution: no $0 = c$ check (mistake 1) and advancing `row` on a free column (mistake 2) failed on edge case 2;
+`int` products (mistake 3) on edge cases 3 and 4 (sanitizer); eliminating only below the pivot (mistake 4) on edge case 4, the sample. In the templates: a status computed from
+`rank < n` instead of `rank < m` failed the enumeration test, a missing swap and an inconsistency loop starting one row too late failed on the worked example, a determinant
+that forgets the sign of a swap failed on $\begin{pmatrix} 0 & 1 \\ 1 & 0 \end{pmatrix}$, an LUP that stores 0 instead of the multiplier failed $PA = LU$, and a XOR elimination that also clears the pivot row failed the count $2^{m - \text{rank}}$.
+
+**When a test fails,** print the matrix after each pivot with `where`; check the invariant of [Why It Works](#the-loop-reaches-reduced-row-echelon-form): pivot columns 0 outside their row, rows below `row` zero on the left. Then substitute the printed `x` into the original (not the reduced) equations.
+
+**Edge-case checklist for linear systems:**
+
+- $n = m = 1$ with $a = 0$ (both $b = 0$ and $b \ne 0$);
+- a first pivot that needs a swap; a column that is zero everywhere (free variable at the start or in the middle);
+- more equations than unknowns (consistent and not), more unknowns than equations;
+- a contradiction that shows only after elimination (a dependent row with a shifted right side, placed first);
+- the zero matrix with zero and nonzero right sides;
+- every entry $p - 1$ (overflow of products);
+- an upper-triangular matrix with a zero on the diagonal.
+
+The generator covers every item.
+
+## Going Deeper
+
+This layer collects the other things the same elimination computes (all solutions, determinant, rank, inverse, an LUP factorization),
+the other number systems (GF(2) with bitsets, real numbers, composite moduli) and where systems of equations come from in contest problems.
+Each subsection says what changes in the loop and why it is still correct.
+
+## Variants
+
+### Forward Elimination And Back Substitution
+
+Eliminate only **below** each pivot (row echelon form), then solve from the last pivot upwards: $x_c = (b_k - \sum_{j > c} a_{kj} x_j) / a_{kc}$.
+For a square full-rank system this costs about $n^3/3$ multiplications instead of $n^3/2$ for Gauss–Jordan, because each elimination only touches the rows below.
+It is what the kit's brute force does and what LUP stores. **Pitfall:** the back substitution must use the pivot **column** of each row (`pivcol[k]`), not the
+row index, when there are free variables.
+
+### All Solutions: A Particular Solution Plus The Null Space
+
+The Library Checker version of the problem asks for the whole family: $x = c + \sum_k t_k d_k$. After Gauss–Jordan, $c$ is the template's `x`.
+For each free column $f$, the vector $d$ with $d_f = 1$, $d_{f'} = 0$ for the other free columns and $d_c = -a[\text{where}[c]][f]$ for each pivot column $c$ solves $Ax = 0$
+(pivot row $k$ says $x_c + \sum a_{kf} x_f = 0$). These $m - \text{rank}$ vectors are independent (each has its own 1 in its free column) and every
+solution of $Ax = 0$ is a combination of them, so they are a basis of the **null space**. Return the reduced matrix together with `where` to build them.
+
+### Counting Solutions
+
+A consistent system modulo a prime has exactly $p^{m - \text{rank}}$ solutions ([proof](#reading-the-answer)); an inconsistent one has 0.
+"How many ways" problems (Codeforces *Vasya and Shifts*: each group used $0..4$ times, everything modulo 5) are exactly this count, often
+for many right-hand sides with one matrix: eliminate $A$ once together with all right-hand sides as extra columns.
+
+### Determinant Modulo A Prime
+
+Forward elimination turns $A$ into an upper-triangular $U$. A swap multiplies the determinant by $-1$; adding a multiple of a row changes nothing;
+so $\det A = (-1)^{\text{swaps}} \prod_k u_{kk}$, and $\det A = 0$ as soon as a column has no pivot. $O(n^3)$, `det_mod` in the template below.
+**Pitfall:** forgetting the sign of each swap gives $-\det A$ on half of the inputs; scaling a row by $c$ would multiply the determinant by $c$ (the template never scales).
+
+### Rank, Inverse, And Linear Independence
+
+- **Rank** = number of pivots of forward elimination, for any $n \times m$ matrix (`rank_mod`). Vectors are independent iff the matrix with them as rows has full row rank.
+- **Inverse:** run Gauss–Jordan on $[A \mid I]$. If every column of $A$ gets a pivot, the left half becomes $I$ and the right half is $A^{-1}$ (the row operations, multiplied together, are $A^{-1}$); otherwise $A$ is singular (`inverse_mod` returns `false`). $O(n^3)$ with $2n$ columns.
+
+### LUP Decomposition: Many Right-Hand Sides
+
+Forward elimination with row swaps is a factorization $PA = LU$: $P$ the permutation of the swaps, $U$ the final upper-triangular matrix, and
+$L$ unit lower-triangular with $l_{ik}$ = the multiplier used to clear row $i$ with pivot $k$. Store $L$ in the cleared positions (they are 0 anyway).
+Then each new $b$ costs $O(n^2)$: solve $Ly = Pb$ forward, then $Ux = y$ backward. Use it when the same matrix meets $q$ right-hand sides one at a time
+($O(n^3 + qn^2)$ instead of $O(qn^3)$). **Why it is correct:** each elimination step multiplies by a unit lower-triangular matrix, and their product is again unit lower-triangular.
+A swap exchanges whole rows, including the multipliers already stored in them, so every multiplier stays attached to its equation; at the end the stored
+multipliers are exactly $L$ for the permuted matrix $PA$ (CLRS §28.1 writes the proof in full).
+
+<CodeFromFile path="templates/math/linear-algebra-mod-prime.cpp" mark="30-50,105-124" />
+
+The template (with `linear-algebra-mod-prime.test.cpp`) checks the determinant against the Leibniz formula, the rank against counting solutions of $Ax = 0$, the inverse by $A \cdot A^{-1} = I$, and the factorization by $PA = LU$.
+
+### GF(2): XOR Systems With Bitsets
+
+Over GF(2) (bits, $+$ is XOR, $\cdot$ is AND) every nonzero pivot is 1, so there is nothing to normalise, and "subtract the pivot row" is `a[i] ^= a[row]`.
+With rows as `bitset<W>` one row operation is $W/64$ machine words: $O(n \cdot m \cdot \min(n, m) / 64)$. At $n = m = 4096$ (Library Checker's mod-2 problems)
+that is about $10^9$ word operations, a few seconds. The determinant modulo 2 is 1 iff the rank is $n$. **Pitfall:** `W` is a compile-time size and must exceed $m$, because bit $m$ holds the right-hand side.
+This is the same loop as [XOR Basis](../xor-basis/); there the rows are kept as a basis to answer span questions, here they are equations.
+
+<CodeFromFile path="templates/math/gauss-xor-bitset.cpp" mark="20-40" />
+
+### Real Numbers: Partial Pivoting
+
+With `double` the arithmetic is approximate, and a tiny pivot multiplies the rounding errors. **Partial pivoting:** in each column pick the row with the
+**largest** $|a_{i,\text{col}}|$, and treat $|a| < \varepsilon$ (for example $10^{-9}$) as 0. The rest of the loop is unchanged. Expected-value systems
+(random walks on graphs with cycles, Codeforces *Museum*) are the usual source. **Pitfall:** picking the first nonzero row as modulo $p$; with $\begin{pmatrix} 10^{-20} & 1 \\ 1 & 1 \end{pmatrix}$ the first pivot is $10^{-20}$, and in `double` the second equation is lost entirely.
+When the probabilities are given modulo a prime (as fractions $P \cdot Q^{-1}$), solve modulo the prime instead: exact and no $\varepsilon$.
+
+### Composite Modulus And The Determinant Modulo Any m
+
+When the modulus $m$ is composite, either factor it and solve modulo each prime power, then combine with the [Chinese Remainder Theorem](../chinese-remainder/)
+(prime powers still need care: modulo $p^k$ only units can be inverted), or avoid inverses altogether. For the **determinant modulo any $m$**
+(Library Checker *Determinant of Matrix (Arbitrary Mod)*), clear a column by the Euclidean algorithm on two rows: while the lower entry is nonzero,
+subtract $\lfloor a/b \rfloor$ times one row from the other and swap them (each swap flips the sign). Only integer multiples are used, so no inverse is needed.
+$O(n^3 \log m)$ as written, $O(n^3 + n^2 \log m)$ with a careful count.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| one system mod a prime, any solution | Gauss–Jordan (template) | $O(\text{rank} \cdot nm)$ |
+| all solutions / count of solutions | the same + null-space basis / $p^{m - \text{rank}}$ | same |
+| determinant, rank mod a prime | forward elimination (`det_mod`, `rank_mod`) | $O(n^3)$ |
+| inverse mod a prime | Gauss–Jordan on $[A \mid I]$ | $O(n^3)$ |
+| one matrix, many $b$ arriving online | LUP once, then substitution | $O(n^3 + qn^2)$ |
+| XOR / parity equations | bitset elimination | $O(nm\min(n,m)/64)$ |
+| expected values with `double` | partial pivoting with $\varepsilon$ | $O(n^3)$ |
+| composite modulus | CRT over prime powers, or Euclid-style elimination | $O(n^3 \log m)$ |
+
+## Special Cases And Optimisations
+
+- **Tridiagonal and banded systems.** If each equation involves only $x_{i-1}, x_i, x_{i+1}$ (a path, one row of a grid), elimination without pivoting touches only the band: $O(n)$ (the Thomas algorithm; safe without row swaps when every diagonal entry dominates its row, as in random-walk systems). Codeforces *Broken robot* solves one such system per row of the board.
+- **Fewer remainders.** Delay the `% mod` in the elimination of a row: accumulate in `unsigned long long` and reduce every few terms, as in [Matrix Multiplication](../matrix-multiplication/). Rarely needed at 500.
+- **Skip what is known to be 0.** The template skips rows whose entry in the pivot column is already 0; normalising the pivot row could even start at `col + 1` (the pivot column is never read again; the kit's injected-bug run confirmed it changes nothing), but writing the 1 keeps the matrix readable.
+- **Gauss–Jordan vs forward elimination:** $\approx n^3/2$ against $n^3/3$ multiplications for $n \times n$; choose Gauss–Jordan when you want `x` without a second pass.
+- **Many right-hand sides at once:** append them all as columns; the elimination is shared.
+- **Fraction-free integer elimination (Bareiss):** computes an exact integer determinant with all intermediate values bounded by minors, using exact divisions; useful for exact rational answers without a modulus.
+- **Random primes for "is it zero?"** To test whether an integer determinant (or rank) is nonzero, compute it modulo a random large prime: a nonzero value is detected unless the prime divides it ([Randomized Algorithms](../../advanced/randomized-algorithms/)).
+
+## Connections And History
+
+- **XOR basis.** [XOR Basis](../xor-basis/) is elimination over GF(2) where each row is a number; the basis is the set of pivot rows. The GF(2) variant above is the same with a right-hand side.
+- **Matrix powers.** [Linear Recurrence / Matrix Exponentiation](../linear-recurrence/) multiplies a matrix by itself; this page undoes a matrix. [Berlekamp–Massey](../berlekamp-massey-kitamasa/) finds a recurrence from terms without solving the $k \times k$ system explicitly, and Wiedemann's algorithm uses it to solve sparse systems.
+- **Probability and expected values.** "$E_v = 1 + \sum_u p_{vu} E_u$" on a graph with cycles is a linear system ([Probability](../probability/)); on a DAG it is a DP instead.
+- **Graphs.** The number of spanning trees is a determinant (Kirchhoff's matrix-tree theorem): one `det_mod` of the Laplacian with a row and column removed.
+- **Interpolation.** Finding a polynomial through $n$ points is a (Vandermonde) linear system; [Lagrange Interpolation](../lagrange-interpolation/) solves it in $O(n^2)$ without elimination.
+- **History.** Chapter 8 of the Chinese *Nine Chapters on the Mathematical Art* (*fangcheng*, compiled by the first century) solves systems by column operations on a counting board, the same method. Gauss used elimination for least-squares orbit computations (1809–1810); Wilhelm Jordan's geodesy handbook (1888) popularised the variant that clears above the pivot too. Turing (1948) described elimination as the LU factorization. Bunch and Hopcroft (1974) showed that elimination, the determinant and the inverse cost the same as matrix multiplication, $O(n^\omega)$. Grcar (2011) traces the whole history.
+
+## Check Yourself
+
+1. A system modulo 11 has $m = 6$ unknowns and rank 4 and is consistent. How many solutions does it have? How many if $m = 4$?
+
+<Hint title="Answer">
+$11^{6-4} = 121$; with $m = 4$ the rank equals $m$: exactly one ([Reading The Answer](#reading-the-answer)).
+</Hint>
+
+2. **Find the bug.** A contestant writes the verdict as `for (int i = 0; i < row; ++i) if (a[i][m] != 0) return {0, ...};`. What happens?
+
+<Hint title="Answer">
+It checks the pivot rows, whose right side is the value of a pivot variable and may be anything, and skips the zero rows `row..n-1` where a contradiction lives. Correct systems with a nonzero value get `-1`, and real contradictions pass ([mistake 1](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** You solve modulo $998244353$ instead of $10^9 + 7$. And modulo $10^9$?
+
+<Hint title="Answer">
+$998244353$ is prime, below $2^{31}$: everything holds. $10^9$ is composite ($2^9 5^9$): a pivot divisible by 2 or 5 has no inverse ([counterexample](#counterexample-a-composite-modulus)); use CRT over $2^9$ and $5^9$ or the Euclid-style elimination.
+</Hint>
+
+4. The matrix $\begin{pmatrix} 0 & 1 \\ 1 & 0 \end{pmatrix}$: what do `det_mod` and the template's rank give, and why is the determinant not 1?
+
+<Hint title="Answer">
+Rank 2; determinant $-1$ (one swap, then the diagonal is $1 \cdot 1$). Modulo $998244353$ it prints $998244352$ ([Determinant](#determinant-modulo-a-prime)).
+</Hint>
+
+5. You must answer $q = 10^4$ queries "solve $Ax = b_t$" with the same $200 \times 200$ invertible $A$, each $b_t$ known only after the previous answer. What do you do?
+
+<Hint title="Answer">
+LUP once ($\approx n^3/3 = 2.7 \cdot 10^6$ operations), then $O(n^2) = 4 \cdot 10^4$ per query: $4 \cdot 10^8$ in all, instead of $10^4$ eliminations of about $4 \cdot 10^6$ each ([LUP](#lup-decomposition-many-right-hand-sides)). Computing $A^{-1}$ once and multiplying costs the same per query.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "25 lamps in a 5 × 5 grid; pressing one toggles it and its neighbours; can all be turned off?" (b) "Maximum XOR of a subset of $n$ numbers." (c) "$f(n) = 3f(n-1) + 2f(n-2)$, find $f(10^{18}) \bmod p$." (d) "Expected number of moves of a random walk on a 20-vertex graph with cycles until it reaches vertex 1." (e) "Determinant of a $500 \times 500$ matrix modulo $998244353$." (f) "Is there an assignment of $10^5$ booleans with $x_i \lor x_j$ clauses?"
+
+<Hint title="Answer">
+(a) this page, GF(2) bitset system. (b) not this page: [XOR Basis](../xor-basis/) (span, not a system). (c) not this page: [Matrix Exponentiation](../linear-recurrence/). (d) this page: a linear system over the reals (or modulo a prime). (e) this page: `det_mod`. (f) not this page: OR is not linear, use [2-SAT](../../graphs/two-sat/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; CSES and Library Checker problems are placed by feel.
+No VNOJ problem was found: the VNOI Wiki index used by this site has no article on Gaussian elimination.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'System of Linear Equations', url: 'https://cses.fi/problemset/task/3154', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Determinant of Matrix', url: 'https://judge.yosupo.jp/problem/matrix_det', note: 'N ≤ 500 modulo 998244353: det_mod (Determinant Modulo A Prime)' },
+		{ judge: 'Library Checker', name: 'Rank of Matrix', url: 'https://judge.yosupo.jp/problem/matrix_rank', note: 'N·M ≤ 2.5·10^5, N or M may be 0: rank_mod, handle the empty matrix (Rank, Inverse)' },
+		{ judge: 'Library Checker', name: 'Inverse Matrix', url: 'https://judge.yosupo.jp/problem/inverse_matrix', note: 'Gauss–Jordan on [A | I], -1 when singular (Rank, Inverse)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'System of Linear Equations', url: 'https://judge.yosupo.jp/problem/system_of_linear_equations', note: 'print the rank, a particular solution and a basis of the null space (All Solutions)' },
+		{ judge: 'Library Checker', name: 'System of Linear Equations (Mod 2)', url: 'https://judge.yosupo.jp/problem/system_of_linear_equations_mod_2', note: 'N, M ≤ 4096 as 0/1 strings: bitset rows, plus the null-space basis (GF(2))' },
+		{ judge: 'Library Checker', name: 'Determinant of Matrix (Mod 2)', url: 'https://judge.yosupo.jp/problem/matrix_det_mod_2', note: 'N ≤ 4096: rank_xor == N (GF(2))' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '24D - Broken robot', url: 'https://codeforces.com/problemset/problem/24/D', rating: 2400, note: 'expected steps, one tridiagonal system per row of the board in doubles (Special Cases: banded systems)' },
+		{ judge: 'Codeforces', name: '832E - Vasya and Shifts', url: 'https://codeforces.com/problemset/problem/832/E', rating: 2600, note: 'a system modulo 5 with many right-hand sides; answer 5^(n − rank) or 0 (Counting Solutions)' },
+		{ judge: 'Codeforces', name: '113D - Museum', url: 'https://codeforces.com/problemset/problem/113/D', rating: 2700, note: 'pairs of positions as unknowns, about 484 of them, a real system with partial pivoting (Real Numbers)' },
+		{ judge: 'Library Checker', name: 'Determinant of Matrix (Arbitrary Mod)', url: 'https://judge.yosupo.jp/problem/matrix_det_arbitrary_mod', note: 'no inverses: Euclid on pairs of rows, count the swaps (Composite Modulus)' },
+	]}
+/>
+
+For *Vasya and Shifts*:
+
+<Hint n={1}>
+Letters a..e are numbers 0..4; using a group $k$ times adds $k$ times its string, and $k \in \{0, \dots, 4\}$ covers every residue modulo 5. So "number of ways" = number of solutions modulo 5 of a system with one unknown per group and one equation per position.
+</Hint>
+
+<Hint n={2}>
+The matrix is the same for every query: eliminate it once with all $q$ target strings as extra right-hand-side columns. Each query is $5^{n - \text{rank}}$ if its column has no nonzero entry in the zero rows, else 0.
+</Hint>
+
+For *Broken robot*:
+
+<Hint n={1}>
+From the bottom row upwards: $E[i][j]$ depends on $E[i][j-1]$, $E[i][j]$, $E[i][j+1]$ (same row, unknown) and $E[i+1][j]$ (known). Each row is a tridiagonal system of $m$ equations; $m = 1$ is a special case (only "stay" and "down").
+</Hint>
+
+<Hint n={2}>
+Solve each row in $O(m)$ by eliminating left to right, then substituting right to left (Thomas algorithm); $n, m \le 1000$ makes a full $O(m^3)$ elimination per row too slow.
+</Hint>
+
+For *Museum*:
+
+<Hint n={1}>
+State = (position of Petya, position of Vasya), $n^2 \le 484$ unknowns: the expected number of times each state is visited before they meet. Meeting states are absorbing; the answer for room $i$ is the expected number of visits to $(i, i)$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Gaussian elimination: contest checklist">
+
+**Key takeaways:**
+
+- Swap, scale by a nonzero, add a multiple: the solutions never change.
+- Each column: find a nonzero, swap up, scale to 1, clear the column; no nonzero → free variable, `row` stays.
+- Zero row with nonzero right side → no solution; otherwise $p^{m - \text{rank}}$ solutions, free variables 0 give one.
+- Determinant = signed product of pivots; inverse = Gauss–Jordan on $[A \mid I]$; GF(2) = XOR of bitset rows.
+
+**Recognition cues:** "equations modulo a prime", "any solution or -1", "determinant / rank / inverse", "how many assignments", "expected value with cycles", "pressing toggles neighbours".
+
+**Core to know by heart:**
+
+```cpp
+int sel = row;
+while (sel < n && a[sel][col] == 0) ++sel;
+if (sel == n) continue;
+```
+
+**Before submitting:**
+
+- the $0 = c$ check on rows `rank..n-1` ([mistake 1](#common-mistakes)); `row` unchanged on a free column ([mistake 2](#common-mistakes));
+- products in `long long`, entries reduced into $[0, p)$ when read ([mistakes 3 and 5](#common-mistakes));
+- the modulus is prime ([counterexample](#counterexample-a-composite-modulus)); reduced form or back substitution ([mistake 4](#common-mistakes)).
+
+**Limits ↔ complexity:** $n, m \le 500$ → $O(n^3)$ mod $p$; $\le 4096$ over GF(2) → bitsets; $10^5$ with a band → $O(n)$ sweep.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The CSES sample: check the given answer by substitution; ask how one would search for it.
+2. (10 min) The three row moves and why each can be undone; the overview figure (before and after).
+3. (15 min) The worked example on the board, mod 7, steps 1–6; the class predicts every inverse.
+4. (10 min) Reading the answer: pivot, free, $0 = c$; the count $p^{m - \text{rank}}$; the mod 4 counterexample.
+5. (5 min) The template, block by block.
+
+**Homework:** CSES System of Linear Equations; Library Checker Determinant of Matrix.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Run the kit with mistake 2 injected; read the failing edge case together.
+7. (15 min) Determinant and inverse from the same loop; LUP for many right-hand sides.
+8. (15 min) GF(2) with bitsets (lights-out style), and partial pivoting for doubles.
+
+**Homework:** Library Checker System of Linear Equations (null-space basis); strong students: Codeforces 832E.
+
+**Board example:** the worked example's matrix, with a `where` row underneath that fills in after each pivot.
+
+**Questions to ask:** "Why must `row` not move when a column has no pivot?" "Why is the count a power of $p$?" "What goes wrong modulo 4?" "Why is the rank of the worked example 2 modulo 7 but 3 modulo 5?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 5; students also mix up "free variable" with "no solution".
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- CP-Algorithms: [Gauss method for solving a system of linear equations](https://cp-algorithms.com/linear_algebra/linear-system-gauss.html) (Gauss–Jordan with `where`, the modular and GF(2) versions, the count of solutions), [Determinant by Gauss](https://cp-algorithms.com/linear_algebra/determinant-gauss.html), [Rank of a matrix](https://cp-algorithms.com/linear_algebra/rank-matrix.html).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., Chapter 28 *Matrix Operations*: §28.1 solving systems by LUP decomposition, §28.2 inverting matrices (and the equivalence with multiplication).
+- J. R. Bunch, J. E. Hopcroft, *Triangular factorization and inversion by fast matrix multiplication*, Mathematics of Computation 28, 1974; E. H. Bareiss, *Sylvester's identity and multistep integer-preserving Gaussian elimination*, Mathematics of Computation 22, 1968.
+- J. F. Grcar, *Mathematicians of Gaussian Elimination*, Notices of the AMS 58(6), 2011 (the history above: *Nine Chapters*, Gauss, Jordan, Turing).
+- Problem statements: [CSES 3154](https://cses.fi/problemset/task/3154) (read 2026-12-03); Library Checker repository `yosupo06/library-checker-problems`, folder `linear_algebra` (limits of the ladder problems).
+- Going Deeper reading: OI Wiki *高斯消元* (Chinese), including the composite-modulus determinant.
+
+**Repo anchors:**
+
+- Templates: [gaussian-elimination-mod-prime.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/gaussian-elimination-mod-prime.cpp), [linear-algebra-mod-prime.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/linear-algebra-mod-prime.cpp), [gauss-xor-bitset.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/gauss-xor-bitset.cpp) (each with a `.test.cpp`)
+- Notes: [System of Linear Equations](../../../practice/ladders/math/gaussian-elimination/systemoflinearequations/), [Gaussian Elimination ladder](../../../practice/ladders/math/gaussian-elimination/), [hot sheet](../../../notebook/gaussian-elimination-hot-sheet/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [XOR Basis](../xor-basis/) for span questions over bits, [Linear Recurrence](../linear-recurrence/) and [Berlekamp–Massey](../berlekamp-massey-kitamasa/) for repeated linear maps.

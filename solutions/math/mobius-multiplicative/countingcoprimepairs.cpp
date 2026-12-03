@@ -2,6 +2,8 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2417
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/mobius-multiplicative/countingcoprimepairs/
+// Mobius over divisors (templates/math/mobius-linear-sieve.cpp): answer = sum_d mu(d) * C(cnt[d], 2), where
+// cnt[d] = how many x_i are divisible by d. Linear sieve O(MAX), multiples loop O(MAX log MAX), MAX <= 10^6.
 
 #include <algorithm>
 #include <iostream>
@@ -10,11 +12,8 @@
 using namespace std;
 
 vector<int> build_mobius(int n) {
-    vector<int> mu(n + 1, 0);
-    vector<int> lp(n + 1, 0);
-    vector<int> primes;
+    vector<int> mu(n + 1, 0), lp(n + 1, 0), primes;
     mu[1] = 1;
-
     for (int i = 2; i <= n; ++i) {
         if (lp[i] == 0) {
             lp[i] = i;
@@ -22,19 +21,11 @@ vector<int> build_mobius(int n) {
             mu[i] = -1;
         }
         for (int p : primes) {
-            long long v = 1LL * i * p;
-            if (v > n) {
-                break;
-            }
-            lp[v] = p;
-            if (i % p == 0) {
-                mu[v] = 0;
-                break;
-            }
-            mu[v] = -mu[i];
+            if (p > lp[i] || 1LL * i * p > n) break;
+            lp[i * p] = p;
+            mu[i * p] = (p == lp[i]) ? 0 : -mu[i];
         }
     }
-
     return mu;
 }
 
@@ -44,7 +35,6 @@ int main() {
 
     int n;
     cin >> n;
-
     vector<int> values(n);
     int max_v = 0;
     for (int& x : values) {
@@ -53,19 +43,16 @@ int main() {
     }
 
     vector<int> freq(max_v + 1, 0);
-    for (int x : values) {
-        ++freq[x];
-    }
+    for (int x : values) ++freq[x];
 
     vector<int> mu = build_mobius(max_v);
 
     long long answer = 0;
     for (int d = 1; d <= max_v; ++d) {
-        int divisible = 0;
-        for (int multiple = d; multiple <= max_v; multiple += d) {
-            divisible += freq[multiple];
-        }
-        answer += 1LL * mu[d] * divisible * (divisible - 1) / 2;
+        if (mu[d] == 0) continue;  // weight 0: cnt[d] is not needed
+        long long cnt = 0;
+        for (int multiple = d; multiple <= max_v; multiple += d) cnt += freq[multiple];
+        answer += mu[d] * (cnt * (cnt - 1) / 2);
     }
 
     cout << answer << '\n';

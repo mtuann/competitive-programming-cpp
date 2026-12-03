@@ -1,6 +1,8 @@
 // Problem: Convolution
-// Judge: AtCoder Library Practice Contest
+// Judge: AtCoder Library Practice Contest F (same statement and limits as Library Checker convolution_mod)
 // Source URL: https://atcoder.jp/contests/practice2/tasks/practice2_f
+// Also: https://judge.yosupo.jp/problem/convolution_mod
+// Limits: 1 <= N, M <= 524288, 0 <= a_i, b_i < 998244353; time limit 5 s (AtCoder) / 5 s (Library Checker).
 // Topic: NTT, exact modular convolution
 // Idea: use iterative radix-2 NTT under modulus 998244353, multiply pointwise,
 // inverse transform, and print the first n + m - 1 coefficients.

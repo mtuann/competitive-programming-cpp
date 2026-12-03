@@ -2,6 +2,8 @@
 // Judge: SPOJ
 // Source URL: https://www.spoj.com/problems/XMAX/
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/xor-basis/xmax/
+// XOR basis (templates/math/xor-basis.cpp): insert every a_i, then the greedy max_xor. a_i <= 10^18 < 2^60,
+// so bits 0..59 are enough (MAX_BIT = 60 keeps one spare). O(60 n).
 
 #include <iostream>
 #include <vector>

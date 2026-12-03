@@ -1,794 +1,756 @@
 ---
 title: "FFT And NTT"
-description: "FFT and NTT: multiply polynomials and compute convolutions in O(n log n) by evaluating at roots of unity, with complex FFT or exact modular NTT."
+description: "Multiply two polynomials, or compute every pair-sum count at once, in O(N log N): evaluate at the powers of a root of unity, multiply pointwise, interpolate back. Complex FFT with safe rounding, exact NTT modulo 998244353, the even/odd split and bit reversal, pair sums and differences by reversing an array, pattern matching with wildcards, and arbitrary moduli."
 level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 55
+fullMinutes: 110
 prerequisites:
   - topics/math/modular-arithmetic
+  - topics/math/karatsuba-and-fast-multiplication
 related:
-  - topics/math/number-theory-basics
+  - topics/math/primitive-root
+  - topics/math/chinese-remainder
   - topics/math/polynomial-fps
+  - topics/dp/fwht-subset-convolution
+  - topics/dp/knapsack-family
+  - topics/strings/kmp
+  - topics/advanced/randomized-algorithms
+templates:
+  - templates/math/ntt.cpp
+  - templates/math/fft.cpp
+  - templates/math/wildcard-matching.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType math), wave 3e. Kept from the old page: polynomial product = convolution, pair-sum counting by frequency arrays, the geometric-series lemma, DFT/IDFT and orthogonality, the convolution theorem, the radix-2 even/odd split and the recurrence, bit reversal as the flattened recursion, why NTT exists (an element of order N when N | p - 1, p = c * 2^k + 1, 998244353 = 119 * 2^23 + 1, g = 3, w_len = g^((p-1)/len)), the ACL condition, linear vs cyclic ([1,1] * [1,1] example, now the counterexample [1,1,1]^2 with N = 4), the [1,1,0,0] complex example (now Check Yourself 3), the difference-counting example by reversal (Variants), POST2 as the pipeline example, the FFT-or-NTT decision rule, the validation loop, all old mistakes and every reference. Correctness fixes: (1) templates/math/fft.cpp computed twiddles by w *= wlen; measured error 1.9 at result length 2^19 with coefficients near 2.6e11 and 139 at length 2^17 with coefficients near 5.9e13, so rounding gave wrong integers well inside the range the old page called safe; the roots are now computed from their own angles (error 0.02 at 5.9e13), fft.test.cpp checks 4.7e13 at length 2^20 and 1.0e14 at 2^19 exactly, and the header states the bound. (2) fft.cpp took vector<int> and its demo main shadowed the page; it now takes long long. (3) The old page said the transform 'naturally gives cyclic convolution' only in Implementation; it is now proved (counterexample) and mistake 1. Added: route line, objectives, start check, key terms, motivating problem Convolution (AtCoder practice2_f, statement read from the saved HTML 2026-12-03; same as Library Checker convolution_mod, limits read from its info.toml), overview figure, 6 step figures and an evaluation table from viz/fft/figures.ts (numbers asserted in figures.test.ts, cross-checked with the visualizer's run), the existing visualizer with 5 guided tasks, proofs, 6 common mistakes with tests, Pattern Matching With Wildcards (roadmap W1: Clifford-Clifford sum p t (p - t)^2 with random letter values and the Schwartz-Zippel bound 4/p, Hamming counting per letter, CF 528D solved in full; new template wildcard-matching.cpp), arbitrary modulus (3 primes + Garner, split FFT; reading only, no template yet: roadmap W6), squaring, two-for-one real FFT, many-polynomial products, history. Figure plan: overview yes, step figures 6 (+ counterexample, + wildcard figure), visualizer yes (existing FftViz, NTT mod 97). Kits: convolution (8 edge cases; injected padding to result_size - 1 caught by edge 6, missing inverse root and missing n^-1 caught by edge 1), fuzzysearch (8 edge cases; window end q + k instead of q + k + 1 caught by edge 1, unreversed pattern caught by edge 1, '>= m - 1' caught by edge 1), post2 (existing kit, 5 edge cases); templates: fft.test.cpp (w *= wlen caught by the 2^20 precision block, missing conj caught by the worked example), ntt.test.cpp (missing inverse root caught by sample 1, int product in the butterfly caught by UBSan), wildcard-matching.test.cpp (unreversed pattern and wrong sign of the middle term caught by the demo case). --max 5: convolution 1.41 s worst (5 s limit), fuzzysearch 0.42 s, post2 0.40 s. VNOJ: POST2 (not in data/vnoj-index.json, already a repo note; verified: false). Open questions: tier of POST2 (Medium by feel); whether to add the arbitrary-mod template now or in W6."
 ---
 
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
 import FftViz from '~/components/viz/fft/FftViz.svelte';
+import { example, overview, steps, counterexample, wildcardFigure, scale } from '~/components/viz/fft/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-FFT and NTT are the standard way to turn one expensive quadratic pair-combination into a near-linear-logarithmic pipeline:
+export const ex = example();
+export const ov = overview('en');
+export const st = steps('en');
+export const ce = counterexample('en');
+export const wf = wildcardFigure('en');
+export const sc = scale();
 
-1. encode the problem as a convolution
-2. transform the coefficient arrays
-3. multiply pointwise
-4. inverse-transform back
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
 
-This topic is really about one core idea, `convolution via evaluation at roots of unity`, with two implementation variants:
-
-- `FFT`: complex numbers, flexible, but rounding-sensitive
-- `NTT`: modular arithmetic, exact, but only under friendly modulus conditions
+Multiplying two polynomials coefficient by coefficient touches every pair of terms. This page does it in $O(N \log N)$: evaluate both polynomials
+at the $N$ powers of a root of unity, multiply the values, and interpolate back. The same pipeline counts all pair sums of two arrays at once.
+Over the complex numbers it is the **FFT**; modulo a prime such as $998244353$ it is the exact **NTT**.
 
 ## At A Glance
 
-Suspect this topic when:
+- **Use when:** the brute force is "for every $i$, for every $j$" and what you need depends only on $i + j$ (or $i - j$). Statement phrases: "multiply two polynomials", "$c_k = \sum_{i + j = k} a_i b_j$", "print the coefficients of the product modulo $998244353$", "for every $s$, how many pairs have sum $s$", "how many triples with $A_i + B_j = C_k$", "count matches of a pattern at **every** shift", "with wildcards", "values up to $10^5$ or $10^6$, $n$ up to $2 \cdot 10^5$".
+- **Do not use when:**
+  - the combining rule is xor, or a union of subsets: [FWHT / Subset Convolution](../../dp/fwht-subset-convolution/) (the index law is not addition);
+  - one array is tiny or the product length is below about 60: the schoolbook loop or [Karatsuba](../karatsuba-and-fast-multiplication/) is shorter and as fast;
+  - you need inverse, log, exp or a power of a series: [Polynomial / FPS](../polynomial-fps/) (it calls this page's convolution);
+  - exact matching of one pattern without wildcards: [KMP](../../strings/kmp/) is linear and exact;
+  - you need only one coefficient, or the pairs are sparse: count them directly.
+- **Key idea:** a polynomial of degree below $N$ is fixed by its values at $N$ points, and the product's values are the products of the values. At the powers of a primitive $N$-th root of unity $\omega$, splitting into even and odd coefficients halves the problem ($\omega^2$ is an $N/2$-th root), so evaluation and interpolation cost $O(N \log N)$ instead of $O(N^2)$.
+- **Complexity:** $O(N \log N)$ time with $N$ the smallest power of two $\ge |a| + |b| - 1$; $O(N)$ memory: about 8 MB for the NTT and 40 MB for the complex FFT at $N = 2^{20}$ ([numbers](#how-far-it-scales)).
+- **Template:** [ntt.cpp](#the-template) (exact, modulo $998244353$) and [fft.cpp](#the-template) (complex, rounded to `long long`): `convolution(a, b)`. Coefficient vectors are 0-based (`a[i]` is the coefficient of $x^i$), both non-empty; NTT needs $|a| + |b| - 1 \le 2^{23}$, FFT is exact while every result coefficient is below about $10^{14}$.
+- **Main trap:** a transform of length $N$ computes the **cyclic** product: pad to $N \ge |a| + |b| - 1$, use the inverse root and multiply by $N^{-1}$ at the end ([Common Mistakes](#common-mistakes) 1–3); in the complex FFT, compute every root from its angle ([mistake 4](#common-mistakes)).
+- **After this page you can:**
+  1. turn a pair-counting statement into a polynomial product and pick the array sizes and the offset;
+  2. run one NTT of length 4 by hand: bit reversal, butterflies, pointwise product, inverse;
+  3. prove the inversion formula, the convolution theorem and the $O(N \log N)$ recurrence;
+  4. choose between FFT and NTT from the statement and code both from the templates;
+  5. (Going Deeper) count pair differences, match patterns with wildcards (Codeforces 528D), and convolve modulo any number.
 
-- the brute force is "for every `i`, for every `j`"
-- the quantity you need depends on `i + j`, `i - j`, or another additive index relation
-- values can be bucketed into frequency arrays
-- the statement is secretly asking for polynomial multiplication or generating-function coefficients
+## Before You Start
 
-Strong contest triggers:
+- **Polynomial product** ([Karatsuba](../karatsuba-and-fast-multiplication/)): $(1 + 2x + 3x^2)(4 + 5x)$ by the schoolbook loop costs $|a| \cdot |b|$ multiplications; Karatsuba gets $O(n^{1.585})$ by splitting into halves.
+- **Modular arithmetic** ([Modular Arithmetic](../modular-arithmetic/)): `powmod`, the inverse $x^{p-2} \bmod p$ by Fermat for a prime $p$, keeping every product of two residues in `long long`.
+- **Recurrences** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): $T(N) = 2T(N/2) + O(N)$ gives $O(N \log N)$.
+- **Complex numbers:** $e^{i\theta} = \cos\theta + i \sin\theta$, and multiplying two of them adds the angles.
 
-- count all pair sums or pair differences
-- count matches between two shifted histograms
-- multiply two large coefficient arrays
-- compute every answer for all sums at once, not one sum at a time
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. Multiply $(1 + x)(1 + x + x^2)$ by hand. How many multiplications does the schoolbook loop make?
+2. Compute $5^{24} \bmod 97$ and $4^{-1} \bmod 97$.
+3. Solve $T(N) = 2T(N/2) + N$ with $T(1) = 1$ for $N = 8$.
 
-- the data is sparse and the direct method is already small enough
-- the combination rule is not additive after indexing, especially if the real law is xor or exact subset split on the boolean cube -> [FWHT / XOR Convolution / Subset Convolution](../../dp/fwht-subset-convolution/)
-- the main bottleneck is graph structure, DP state explosion, or geometry rather than pair aggregation
-- you only need one or two query values and there is a much lighter direct method
+<Hint title="Answers">
+1. $1 + 2x + 2x^2 + x^3$; $2 \cdot 3 = 6$ multiplications.
+2. $5^{24} \equiv 22 \pmod{97}$ (the root $w_4$ of the worked example) and $4^{-1} \equiv 73$, because $4 \cdot 73 = 292 = 3 \cdot 97 + 1$.
+3. $T(8) = 32 = 8 \cdot \log_2 8 + 8$ ([Recurrences](../../foundations/recurrences-master-theorem/)).
+</Hint>
 
-What success looks like after studying this page:
+**Key terms**
 
-- you can explain why polynomial multiplication and convolution are the same object
-- you know the difference between `linear` and `cyclic` convolution
-- you can derive radix-2 FFT from the even/odd split
-- you know exactly when to trust `FFT(double)` and when to move to `NTT`
+- **convolution** of arrays $a, b$: the array $c_k = \sum_{i + j = k} a_i b_j$; it is the coefficient list of the polynomial product.
+- **linear vs cyclic convolution:** linear has length $|a| + |b| - 1$; cyclic of length $N$ adds index $k$ and $k + N$ together (indices modulo $N$).
+- **primitive $N$-th root of unity** $\omega$: $\omega^N = 1$ and $\omega^t \ne 1$ for $0 < t < N$; over $\mathbb{C}$, $\omega = e^{2\pi i / N}$; modulo $p$, an element of order $N$.
+- **discrete Fourier transform (DFT):** $\hat a_t = \sum_j a_j \omega^{jt}$, the values $A(\omega^t)$ for $t = 0, \dots, N - 1$.
+- **FFT / NTT:** the $O(N \log N)$ algorithm for the DFT over the complex numbers / modulo a prime (number-theoretic transform).
+- **butterfly:** the step $(u, v) \mapsto (u + w v,\ u - w v)$ that combines two half-size transforms.
+- **bit-reversal permutation:** putting entry $i$ at the position whose binary digits are those of $i$ reversed, so the butterflies can run in place.
 
-## Prerequisites
+## Motivating Problem: Convolution
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
+> Given $a_0, \dots, a_{N-1}$ and $b_0, \dots, b_{M-1}$, print $c_0, \dots, c_{N+M-2}$ with $c_i = \sum_{j=0}^{i} a_j b_{i-j} \bmod 998244353$.
+> Limits: $1 \le N, M \le 524288 = 2^{19}$, $0 \le a_i, b_i < 998244353$. Time limit 5 seconds.
 
-Helpful neighboring topics:
+This is AtCoder Library Practice Contest [F - Convolution](https://atcoder.jp/contests/practice2/tasks/practice2_f), the same problem as Library Checker [Convolution](https://judge.yosupo.jp/problem/convolution_mod). **Input:** `N M`, then the two arrays. **Output:** the $N + M - 1$ numbers on one line.
 
-- [Polynomial / Formal Power Series](../polynomial-fps/)
+| Sample input | Sample output |
+| --- | --- |
+| `4 5`<br />`1 2 3 4`<br />`5 6 7 8 9` | `5 16 34 60 70 70 59 36` |
+| `1 1`<br />`10000000`<br />`10000000` | `871938225` |
 
-## Problem Model And Notation
+By hand: $c_0 = 1 \cdot 5 = 5$, $c_1 = 1 \cdot 6 + 2 \cdot 5 = 16$, $c_2 = 1 \cdot 7 + 2 \cdot 6 + 3 \cdot 5 = 34$, and $c_7 = 4 \cdot 9 = 36$. In the second sample $10^7 \cdot 10^7 = 10^{14}$ is reduced modulo the prime.
+Each $c_i$ is a sum over the pairs $(j, i - j)$: exactly the coefficient of $x^i$ in $A(x) B(x)$ with $A(x) = \sum a_j x^j$, $B(x) = \sum b_j x^j$.
 
-Let
+## From Brute Force To The Idea
 
-$$
-A(x) = \sum_{i=0}^{n-1} a_i x^i,
-\qquad
-B(x) = \sum_{j=0}^{m-1} b_j x^j
-$$
+### Notation
 
-and define the `linear convolution` of the coefficient arrays by
+$A(x) = \sum_{j<n} a_j x^j$ and $B(x) = \sum_{j<m} b_j x^j$; $C = AB$ has the $n + m - 1$ coefficients $c_k$. $N$ is a power of two with $N \ge n + m - 1$; the arrays are padded with zeros to length $N$.
+$\omega$ is a primitive $N$-th root of unity and $\hat a_t = A(\omega^t)$.
 
-$$
-c_k = \sum_{i=0}^{k} a_i b_{k-i},
-\qquad
-0 \le k \le n + m - 2,
-$$
+### Brute Force
 
-where coefficients outside range are treated as `0`.
+Two nested loops, `c[i + j] += a[i] * b[j]`: $n m$ multiplications. At the limits that is $524288^2 \approx 2.7 \cdot 10^{11}$, about a minute and a half at $3 \cdot 10^9$ simple operations per second, against 5 seconds.
+Karatsuba brings it to about $n^{1.585} \approx 10^9$ multiplications: still too slow here, and it does not count all pair sums of large value ranges either.
 
-Then the product polynomial is
+### The Idea
 
-$$
-A(x)B(x) = \sum_{k=0}^{n+m-2} c_k x^k.
-$$
+A polynomial of degree below $N$ is determined by its values at $N$ distinct points (two different polynomials of degree below $N$ differ by a nonzero polynomial with fewer than $N$ roots). So:
 
-So `convolution` is not just analogous to polynomial multiplication. It is polynomial multiplication, written in coefficient language.
+1. **evaluate** $A$ and $B$ at the same $N$ points;
+2. **multiply** the values: $C(x_t) = A(x_t) B(x_t)$, $N$ multiplications;
+3. **interpolate** $C$ from its $N$ values.
 
-When using a length-`N` transform, we also need an `N`-th primitive root of unity, written as $\omega$, meaning:
+Step 2 is cheap; steps 1 and 3 cost $O(N^2)$ at arbitrary points. At the **powers of a root of unity** they cost $O(N \log N)$: write $A(x) = E(x^2) + x \, O(x^2)$ with the even and odd coefficients. The squares of the $N$ points $\omega^t$ are only $N/2$ different points (the powers of $\omega^2$), so evaluating $A$ at $N$ points needs $E$ and $O$ at $N/2$ points: two problems of half the size plus $O(N)$ work. Interpolation is the same transform with $\omega^{-1}$, divided by $N$.
 
-- $\omega^N = 1$
-- $\omega^t \ne 1$ for every `0 < t < N`
+<DpTableFigure state={ov.state} caption={ov.caption} legend={[{ mark: 'visited', label: 'values at 1, w, w², w³' }, { mark: 'active', label: 'pointwise product: n multiplications' }, { mark: 'done', label: 'coefficients of the product' }, { mark: 'muted', label: 'zero padding' }]} lang="en" />
 
-For complex FFT we use
+What to notice: the expensive pair work of the brute force is gone; the only row computed cell by cell is $\hat c = \hat a \cdot \hat b$, and the last row is the schoolbook result $(1 + 2x + 3x^2)(4 + 5x) = 4 + 13x + 22x^2 + 15x^3$.
 
-$$
-\omega = e^{2\pi i / N}.
-$$
+Over $\mathbb{C}$, $\omega = e^{2\pi i/N}$ and the results are rounded (FFT). Modulo a prime $p$ with $N \mid p - 1$ there is an element of order $N$ and everything is exact (NTT). The figure uses the NTT modulo $97$, where $w_4 = 5^{24} \bmod 97 = 22$.
 
-For NTT we work in a finite field, usually $\mathbb{F}_p$, and need an element of exact order `N`.
+### How Far It Scales
 
-## Butterfly Playground
+For the motivating problem $N, M \le 2^{19}$, so the product has length up to {sc.len.toLocaleString('en-US')} and the transform length is $N = 2^{20}$ = {sc.n.toLocaleString('en-US')}.
+
+**Time.** One transform makes $\frac{N}{2} \log_2 N$ = {sc.butterflies.toLocaleString('en-US')} butterflies (one modular multiplication each). Convolution needs three transforms and $N$ pointwise products: about $3.3 \cdot 10^7$ multiplications.
+
+| Motivating problem at the limits | Work | Fits in 5 seconds? |
+| --- | --- | --- |
+| schoolbook loop | $nm$ = {sc.brute.toLocaleString('en-US')} multiplications | no (about 90 seconds) |
+| Karatsuba | about $10^9$ multiplications plus additions | no (several seconds, and memory heavy) |
+| NTT (`ntt.cpp`) | about $3.3 \cdot 10^7$ multiplications | yes: 1.2 s measured with input and output, mostly the `%` and the I/O |
+
+**Memory.** The NTT keeps two `int` arrays of length $2^{20}$: {(sc.bytesNtt / 2 ** 20).toFixed(0)} MB. The complex FFT keeps two arrays of `complex<double>` (16 bytes each) and $N/2$ roots: {(sc.bytesFft / 2 ** 20).toFixed(0)} MB. Both are far below the usual 256 MB; the iterative loops use no recursion.
+
+**Length limit.** $998244353 - 1 = 119 \cdot 2^{23}$, so radix-2 lengths up to $2^{23} \approx 8.4 \cdot 10^6$ exist: products of length up to $8.4$ million.
+
+**FFT precision.** With doubles, the error after the inverse grows with the length and the size of the values. With roots computed from their angles, `fft.test.cpp` gets exact results for coefficients up to $4.7 \cdot 10^{13}$ at length $2^{20}$ and $1.0 \cdot 10^{14}$ at $2^{19}$. Past about $10^{14}$ use the NTT (with several primes if needed, [Going Deeper](#arbitrary-modulus-and-exact-big-coefficients)).
+
+## Worked Example, Step By Step
+
+Multiply $A(x) = 1 + 2x + 3x^2$ by $B(x) = 4 + 5x$ with the loops of `ntt.cpp`, but modulo the small prime $97 = 3 \cdot 2^5 + 1$ with primitive root $5$, so that every number fits in a cell (the template uses $998244353$ and $3$; the loops are identical).
+The product has $3 + 2 - 1 = 4$ coefficients, so $N = 4$ and $w_4 = 5^{96/4} \bmod 97 = 22$.
+
+### Step 1: Pad To A Power Of Two
+
+<DpTableFigure state={st.pad} caption="a and b padded with zeros to length N = 4." legend={[{ mark: 'muted', label: 'zero padding' }]} lang="en" />
+
+What to notice: $N = 4 \ge |a| + |b| - 1 = 4$; a length of 2 would make the product wrap around ([counterexample](#counterexample-a-transform-that-is-too-short)).
+
+### Step 2: Bit Reversal
+
+<DpTableFigure state={st.bitrev} caption="Index i goes to the index whose 2 binary digits are reversed: 01 ↔ 10, so entries 1 and 2 swap." legend={[{ mark: 'visited', label: 'before' }, { mark: 'active', label: 'swapped' }]} lang="en" />
+
+What to notice: the new order $[a_0, a_2, a_1, a_3]$ puts the even coefficients in the first half and the odd ones in the second, which is exactly the split of [the idea](#the-idea), applied again inside each half.
+
+### Step 3: Butterflies Of Length 2
+
+<DpTableFigure state={st.len2} caption="len = 2, twiddle 1: (1, 3) → (1 + 3, 1 − 3) = (4, 95) and (2, 0) → (2, 2), modulo 97." legend={[{ mark: 'visited', label: 'block 0 (inputs)' }, { mark: 'active', label: 'block 0 (outputs)' }, { mark: 'candidate', label: 'block 1' }]} lang="en" />
+
+What to notice: each block of length 2 is a transform of length 2 of one polynomial of degree 1: $(1 + 3y)$ at $y = \pm 1$ gives $4$ and $-2 \equiv 95$. These are $E(\pm 1)$ for $E(y) = 1 + 3y$, the even part.
+
+### Step 4: Butterflies Of Length 4
+
+<DpTableFigure state={st.len4} caption="len = 4, w = 22: (4, 2) → (4 + 2, 4 − 2) = (6, 2) with twiddle 1; (95, 2) with twiddle 22: 95 + 22·2 ≡ 42 and 95 − 22·2 ≡ 51 (mod 97)." legend={[{ mark: 'visited', label: 'twiddle w = 22 used' }, { mark: 'active', label: 'output with twiddle 22' }, { mark: 'done', label: 'output with twiddle 1' }]} lang="en" />
+
+What to notice: the last row is $\hat a = [6, 42, 2, 51]$, the values $A(1), A(22), A(96), A(75)$. Check one: $A(22) = 1 + 44 + 3 \cdot 484 = 1497 \equiv 42 \pmod{97}$.
+
+### Step 5: Pointwise Product
+
+<DpTableFigure state={st.mul} caption="b̂ comes from the same loops; ĉ[k] = â[k] · b̂[k] mod 97, four multiplications." legend={[{ mark: 'visited', label: 'transforms' }, { mark: 'active', label: 'product of values' }]} lang="en" />
+
+What to notice: this row is the only place the two inputs meet, and it costs $N$ multiplications instead of $|a| \cdot |b|$.
+
+### Step 6: Inverse Transform
+
+<DpTableFigure state={st.inv} caption="The same loops with the inverse root 75 = 22⁻¹ give N · c; multiplying by 4⁻¹ = 73 gives c." legend={[{ mark: 'visited', label: 'N · c (before scaling)' }, { mark: 'done', label: 'the product' }]} lang="en" />
+
+What to notice: $16 \cdot 73 = 1168 \equiv 4$ and $52 \cdot 73 \equiv 13$: the result is $[4, 13, 22, 15]$, the schoolbook product. Without the factor $N^{-1}$ the output would be $[16, 52, 88, 60]$ ([mistake 3](#common-mistakes)).
+
+The whole calculation as evaluation at the four roots:
+
+| $k$ | $w_4^k$ | $\hat a_k = A(w_4^k)$ | $\hat b_k = B(w_4^k)$ | $\hat c_k = \hat a_k \hat b_k$ |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | {ex.A[0]} | {ex.B[0]} | {ex.C[0]} |
+| 1 | {ex.w4} | {ex.A[1]} | {ex.B[1]} | {ex.C[1]} |
+| 2 | {ex.w2} $= -1$ | {ex.A[2]} | {ex.B[2]} | {ex.C[2]} |
+| 3 | {ex.w4inv} | {ex.A[3]} | {ex.B[3]} | {ex.C[3]} |
+
+Check: $\hat c_0 = C(1)$ is the sum of the product's coefficients, $4 + 13 + 22 + 15 = 54$; $\hat c_2 = C(-1) = 4 - 13 + 22 - 15 = -2 \equiv 95$.
+
+## Guided Exercise
+
+The visualizer runs the template's `ntt` and `convolution` modulo $97$ on the worked example; each step highlights the line that runs. Predict, then step.
+
+1. Before the bit reversal of $\hat b$: what is the order of $[4, 5, 0, 0]$ after it?
+2. Before the first stage ends: what is $\hat a_0$, without any butterfly? And $\hat a_2$?
+3. Enter `a = 1 1` and `b = 1 1`. Which $N$ does `convolution` choose, and what is $\hat a$?
+4. Enter `a = 1 2 3 4 5` and `b = 1 1 1 1`. How long is the result, and how many padded zeros are cut at the end?
+5. At the inverse transform, which `wlen` does the stage `len = 4` use, and why?
 
 <FftViz client:visible lang="en" />
 
-### Visual Reading Guide
+<Hint title="Check 1">
+$[4, 0, 5, 0]$: indices 1 and 2 swap, so the 5 moves to position 2.
+</Hint>
 
-What to notice:
+<Hint title="Check 2">
+$\hat a_0 = A(1) = 1 + 2 + 3 = 6$, the sum of the coefficients. $\hat a_2 = A(-1) = 1 - 2 + 3 = 2$, because $w_4^2 = 96 \equiv -1$.
+</Hint>
 
-- the algorithm never mixes all four coefficients at once; each stage only combines local pairs inside one block
-- the first butterfly stage uses twiddle `1`, but later stages multiply one branch by a nontrivial root of unity before combining
+<Hint title="Check 3">
+The result has length $3$, so $N = 4$. $\hat a = [2, 1 + w_4, 0, 1 - w_4] = [2, 23, 0, 76]$ modulo 97, and the product is $[1, 2, 1]$.
+</Hint>
 
-Why it matters:
+<Hint title="Check 4">
+Length $5 + 4 - 1 = 8 = N$: nothing is padded and nothing is cut. The result is $[1, 3, 6, 10, 14, 12, 9, 5]$.
+</Hint>
 
-- this is the shortest route from the recursive even/odd proof to the iterative in-place code you actually write in contests
-- it also makes bit-reversal feel less magical: it is simply the layout that lets those local butterflies run in the correct order
+<Hint title="Check 5">
+$w_4^{-1} = 22^{-1} \equiv 75 \pmod{97}$: the inverse transform evaluates at the inverse roots ([why](#inversion)).
+</Hint>
 
-Code bridge:
+## Why It Works
 
-- each local pair in the visual is the standard rule `(u, v) -> (u + wv, u - wv)` modulo `p`
-- the iterative loops in NTT are just these butterflies repeated over `len = 2, 4, 8, ...` blocks after bit-reversal reordering
+### The Sum Of A Root's Powers
 
-Boundary:
+**Lemma.** For a primitive $N$-th root of unity $\omega$ and an integer $r$: $\sum_{t=0}^{N-1} \omega^{rt} = N$ if $N \mid r$, and $0$ otherwise.
 
-- this widget stops at the forward transform only; convolution still needs two forward transforms, one pointwise multiplication, and one inverse transform
-- for xor-style pair laws on the boolean cube, this is the wrong family entirely; reopen [FWHT / XOR Convolution / Subset Convolution](../../dp/fwht-subset-convolution/)
+*Proof.* If $N \mid r$, every term is $1$. Otherwise $q = \omega^r \ne 1$ and $q^N = 1$, so the geometric sum is $\frac{q^N - 1}{q - 1} = 0$. Over $\mathbb{Z}_p$ the same algebra holds because $q - 1$ is invertible.
 
-## From Brute Force To The Right Idea
+### Inversion
 
-### Running Problem: Count All Pair Sums
+**Claim.** If $\hat a_t = \sum_{j} a_j \omega^{jt}$, then $a_j = \frac{1}{N} \sum_t \hat a_t \omega^{-jt}$.
 
-Suppose we have two arrays of values, and we want to count how many ordered pairs produce each sum.
-
-The direct brute force is:
-
-```text
-for every i:
-    for every j:
-        answer[a[i] + b[j]]++
-```
-
-That is `O(n^2)` pair work.
-
-If the values lie in a manageable range, a better model is:
-
-- `f[u]`: how many times value `u` appears in the first array
-- `g[v]`: how many times value `v` appears in the second array
-
-Then the number of pairs with sum `s` is
+*Proof.* Substitute and swap the sums:
 
 $$
-h[s] = \sum_u f[u] g[s-u].
+\frac{1}{N} \sum_{t} \sum_{k} a_k \omega^{kt} \omega^{-jt} = \frac{1}{N} \sum_{k} a_k \sum_{t} \omega^{(k - j)t}.
 $$
 
-That formula is exactly a convolution.
+By the lemma the inner sum is $N$ for $k = j$ and $0$ otherwise ($|k - j| < N$). So the inverse is the same transform with $\omega^{-1}$ (also a primitive $N$-th root), followed by a division by $N$: that is why `ntt(a, true)` inverts `wlen` and multiplies by `inv_n`.
 
-### Convolution Before Fourier
+### The Convolution Theorem
 
-This modeling step is the real gateway:
+**Claim.** If $|a| + |b| - 1 \le N$ and $c$ is the linear convolution, then $\hat c_t = \hat a_t \hat b_t$ for every $t$.
 
-- values become indices
-- frequencies become coefficients
-- pair combinations become coefficient multiplication
+*Proof.* $\hat a_t = A(\omega^t)$, $\hat b_t = B(\omega^t)$ and $C = AB$ as polynomials, so $C(\omega^t) = A(\omega^t) B(\omega^t)$. Since $C$ has degree below $N$, its $N$ coefficients are exactly the array that the transform of length $N$ sees, and inversion returns them.
 
-At this point the problem is no longer "count pairs". It is "multiply two coefficient arrays fast".
+Without the length condition, the transform sees $C(x) \bmod (x^N - 1)$, because $x^N = 1$ at every $\omega^t$: the coefficient of $x^{k + N}$ is added to the one of $x^k$. That is the **cyclic** convolution.
 
-### Polynomial View
+### The Even/Odd Split And The Recurrence
 
-Associate the frequency arrays with polynomials:
+For $N = 2^k$ write $A(x) = E(x^2) + x \, O(x^2)$ where $E$ and $O$ hold the even and odd coefficients (degree below $N/2$). For $0 \le t < N/2$:
 
 $$
-F(x) = \sum_u f[u]x^u,
-\qquad
-G(x) = \sum_v g[v]x^v.
+\begin{aligned}
+A(\omega^t) &= E(\omega^{2t}) + \omega^t O(\omega^{2t}), \\
+A(\omega^{t + N/2}) &= E(\omega^{2t}) - \omega^t O(\omega^{2t}),
+\end{aligned}
 $$
 
-Then
+because $\omega^{N/2} = -1$ (its square is $1$ and it is not $1$) and $\omega^{2(t + N/2)} = \omega^{2t}$.
+$\omega^2$ is a primitive $(N/2)$-th root, so $E(\omega^{2t})$ and $O(\omega^{2t})$ are two transforms of length $N/2$. Each pair $(E_t, O_t)$ gives two outputs by one **butterfly** with twiddle $\omega^t$.
+The cost satisfies $T(N) = 2T(N/2) + \Theta(N)$, so $T(N) = \Theta(N \log N)$.
 
-$$
-F(x)G(x) = \sum_s \left( \sum_u f[u]g[s-u] \right)x^s,
-$$
-
-so the coefficient of $x^s$ is exactly the number of pairs producing sum `s`.
-
-That is the central bridge:
-
-`quadratic pair counting -> polynomial multiplication -> convolution`
-
-### Why Roots Of Unity Help
-
-Naively, multiplying two degree-`d` polynomials is still quadratic.
-
-The escape hatch is to stop thinking in coefficient form and temporarily switch to value form:
-
-- evaluate both polynomials at many points
-- multiply those values pointwise
-- interpolate the product back
-
-Roots of unity are the special evaluation points that make both evaluation and interpolation fast.
-
-## Core Invariant And Why It Works
-
-### The One Geometric-Series Lemma
-
-If $\omega$ is a primitive `N`-th root of unity, then
-
-$$
-\sum_{t=0}^{N-1} \omega^{rt}
-=
-\begin{cases}
-N, & N \mid r, \\
-0, & N \nmid r.
-\end{cases}
-$$
-
-Why this is true:
-
-- if `N | r`, every term is `1`
-- otherwise it is a nontrivial geometric series whose ratio is not `1`, so the sum collapses to `0`
-
-This lemma is the algebraic reason the inverse transform exists.
-
-### DFT, IDFT, And Orthogonality
-
-For a length-`N` array `a`, define its transform by
-
-$$
-\widehat{a}_t = \sum_{j=0}^{N-1} a_j \omega^{jt}.
-$$
-
-Then the inverse formula is
-
-$$
-a_j = \frac{1}{N} \sum_{t=0}^{N-1} \widehat{a}_t \omega^{-jt}.
-$$
-
-The proof is one line after expanding the definition:
-
-$$
-\frac{1}{N}\sum_{t=0}^{N-1} \left( \sum_{k=0}^{N-1} a_k \omega^{kt} \right)\omega^{-jt}
-=
-\frac{1}{N}\sum_{k=0}^{N-1} a_k \sum_{t=0}^{N-1} \omega^{(k-j)t},
-$$
-
-and the inner sum is `N` when `k = j` and `0` otherwise, by the lemma above.
-
-### Why Convolution Becomes Pointwise Multiplication
-
-Let `deg A + deg B < N`, so there is no wrap-around.
-
-If we evaluate both polynomials at the same `N` roots of unity, then for each `t`:
-
-$$
-(AB)(\omega^t) = A(\omega^t)B(\omega^t).
-$$
-
-So if $\widehat{a}$ and $\widehat{b}$ are the transforms of the coefficient arrays, then:
-
-$$
-\widehat{c}_t = \widehat{a}_t \widehat{b}_t
-$$
-
-is the transform of the product polynomial. Applying the inverse transform recovers the coefficient array `c`, which is the convolution.
-
-This is the convolution theorem in the exact form contest code uses.
-
-### Why Radix-2 FFT Is Fast
-
-Now assume `N = 2^k`.
-
-Split the polynomial into even and odd coefficients:
-
-$$
-A(x) = A_{\text{even}}(x^2) + x A_{\text{odd}}(x^2),
-$$
-
-where
-
-$$
-A_{\text{even}}(x) = a_0 + a_2x + a_4x^2 + \cdots,
-\qquad
-A_{\text{odd}}(x) = a_1 + a_3x + a_5x^2 + \cdots.
-$$
-
-Evaluate at $\omega_N^t$:
-
-$$
-A(\omega_N^t)
-=
-A_{\text{even}}(\omega_N^{2t})
-+
-\omega_N^t A_{\text{odd}}(\omega_N^{2t}).
-$$
-
-But $\omega_N^2$ is a primitive `(N/2)`-th root of unity, so the even and odd pieces are just two transforms of length `N/2`.
-
-Also, since $\omega_N^{t + N/2} = -\omega_N^t$,
-
-$$
-A(\omega_N^{t+N/2})
-=
-A_{\text{even}}(\omega_N^{2t})
--
-\omega_N^t A_{\text{odd}}(\omega_N^{2t}).
-$$
-
-So one pair of half-size transforms gives two outputs at once:
-
-$$
-Y_t = E_t + \omega_N^t O_t,
-\qquad
-Y_{t+N/2} = E_t - \omega_N^t O_t.
-$$
-
-That yields the recurrence
-
-$$
-T(N) = 2T(N/2) + O(N),
-$$
-
-so
-
-$$
-T(N) = O(N \log N).
-$$
-
-### From Recursive Splits To Bit-Reversal And Butterflies
-
-The proof above is recursive, but most contest implementations are iterative.
-
-Those two views are the same computation laid out differently.
-
-- the recursive view says "first separate by the last bit of the index: even vs odd"
-- the next level separates by the second-last bit
-- after `k` levels, the coefficients have been grouped by all `k` low bits
-
-If we reorder the array by reversing the binary representation of each index, then the leaves of that recursion appear in the exact order the iterative butterflies expect.
-
-That is why iterative FFT starts with a `bit-reversal permutation`: it linearizes the recursion tree so that stage `len = 2, 4, 8, ...` can perform all butterflies in-place.
-
-Each butterfly is just the local rule
-
-$$
-(u, v) \mapsto (u + \omega v,\; u - \omega v),
-$$
-
-where the twiddle factor $\omega$ depends on the stage and the position inside the block.
-
-When you debug FFT code, this bridge matters:
-
-- the proof tells you why the butterfly formulas are correct
-- the bit-reversal layout tells you why the iterative loops touch the entries in the order they do
+**Bit reversal.** The recursion first separates indices by their lowest bit, then by the next, and so on; the leaves appear in the order of the reversed binary index. Permuting once by bit reversal lets the iterative loops run the stages `len = 2, 4, …, N` in place, each stage combining blocks of length `len/2`.
 
 ### Why NTT Exists
 
-The same algebra works over a finite field as long as the field contains an `N`-th primitive root of unity.
+For a prime $p$ the nonzero residues form a cyclic group of order $p - 1$ generated by a **primitive root** $g$ ([Primitive Root](../primitive-root/)). If $N \mid p - 1$, then $w = g^{(p-1)/N}$ has order exactly $N$: $w^N = g^{p-1} = 1$, and $w^t = 1$ for $0 < t < N$ would mean $g$ has order below $p - 1$.
+So the proofs above hold modulo $p$ word for word. For $998244353 = 119 \cdot 2^{23} + 1$ with $g = 3$, the stage root of length `len` is $3^{(p-1)/\mathit{len}}$, defined for every `len` up to $2^{23}$ (checked in `ntt.test.cpp`).
+The NTT result is the true convolution **modulo $p$**: exact when the problem asks for the answer modulo $p$, or when every true coefficient is below $p$.
 
-For a prime `p`, the nonzero elements of $\mathbb{F}_p$ form a cyclic multiplicative group of size `p - 1`. Therefore:
+### Counterexample: A Transform That Is Too Short
 
-- if `N | (p - 1)`, there exists an element of order `N`
-- if `g` is a primitive root modulo `p`, then
+Drop the length condition: square $1 + x + x^2$ with $N = 4$ instead of $N \ge 5$.
 
-$$
-\omega = g^{(p-1)/N}
-$$
+<DpTableFigure state={ce} caption="The linear product has 5 coefficients; a transform of length 4 adds the x⁴ coefficient onto x⁰." legend={[{ mark: 'visited', label: 'x⁰ and x⁴ of the true product' }, { mark: 'bad', label: 'wrong: 1 + 1' }, { mark: 'muted', label: 'lost' }]} lang="en" />
 
-has exact order `N`
+What to notice: the result $[2, 2, 3, 2]$ is $C(x) \bmod (x^4 - 1)$; the true product is $[1, 2, 3, 2, 1]$. Padding to $\max(|a|, |b|)$ instead of $|a| + |b| - 1$ produces this ([mistake 1](#common-mistakes)).
 
-That is the whole reason NTT is possible.
-
-For radix-2 NTT, we want `N = 2^k`, so the practical condition becomes:
-
-$$
-2^k \mid (p - 1).
-$$
-
-This is why contest NTT implementations use primes of the form
-
-$$
-p = c \cdot 2^k + 1.
-$$
-
-## Complexity And Tradeoffs
-
-- direct convolution: `O(nm)`
-- FFT / NTT transform: `O(N log N)`
-- convolution after padding to length `N`: `O(N log N)`
-- memory: `O(N)`
-
-Practical tradeoffs:
-
-- `FFT(double)` is flexible and often easiest when there is no modulus in the problem
-- `NTT` is exact and avoids rounding bugs
-- `NTT` is constrained by modulus and transform length
-- if the frequency range is tiny or sparse enough, direct counting can still win
-
-## Variant Chooser
-
-| Approach | Exact? | Best use case | What it needs | Main risk |
-| --- | --- | --- | --- | --- |
-| Direct nested loops | yes | tiny arrays or tiny value range | no transform | wastes time on large quadratic pair work |
-| `FFT(double)` | no, but usually accurate enough | unrestricted integer convolution, pair counting, histogram products | zero-padding, rounding discipline | floating-point noise |
-| `NTT(mod p)` | yes | exact convolution modulo a friendly prime | prime `p`, root of unity, `N | (p-1)` | not every modulus works |
-| Reverse-one-array convolution | yes | difference counting or correlation-style tasks | same transform machinery | indexing mistakes |
-| Cyclic convolution | yes | problems that really wrap modulo `N` | no zero-padding | wrong for ordinary polynomial multiplication |
-
-Keep the topic boundary tight:
-
-- this page covers ordinary linear convolution by radix-2 FFT/NTT
-- CRT across multiple NTT primes and Bluestein belong later
-- formal power series now lives in the sibling lane [Polynomial / Formal Power Series](../polynomial-fps/)
-
-Two indexing changes are worth seeing once before they appear in a contest:
-
-- `difference / correlation` tasks often become convolution only after reversing one array. If you want counts of `a_i - b_j = d`, then after shifting indices into nonnegative range, convolving `f` with `reverse(g)` turns differences into coefficient positions.
-- `cyclic convolution` is genuinely different from linear convolution. For example, multiplying `[1, 1]` by `[1, 1]` with transform length `2` gives cyclic result `[2, 2]`, while the ordinary polynomial product is linear result `[1, 2, 1]`. Zero-padding is exactly what prevents that wrap-around.
-
-## Worked Examples
-
-### Example 1: Tiny Polynomial Multiply, And Why Padding Matters
-
-Let
-
-$$
-A(x) = 1 + 2x + 3x^2,
-\qquad
-B(x) = 4 + 5x.
-$$
-
-Then the coefficient arrays are `[1, 2, 3]` and `[4, 5]`, and the linear convolution is:
-
-$$
-[4, 13, 22, 15].
-$$
-
-You can verify the coefficients directly:
-
-- coefficient of $x^0$: `1 * 4 = 4`
-- coefficient of $x^1$: `1 * 5 + 2 * 4 = 13`
-- coefficient of $x^2$: `2 * 5 + 3 * 4 = 22`
-- coefficient of $x^3$: `3 * 5 = 15`
-
-So
-
-$$
-(1 + 2x + 3x^2)(4 + 5x) = 4 + 13x + 22x^2 + 15x^3.
-$$
-
-Now the important implementation point:
-
-- the result has length `3 + 2 - 1 = 4`
-- if you use a transform shorter than `4`, the coefficients wrap around and you get cyclic convolution instead of linear convolution
-
-That is why zero-padding is not a cosmetic detail. It is part of the correctness proof.
-
-If you want to see one transform pipeline fully spelled out, use an even smaller pair:
-
-- `a = [1, 1, 0, 0]`
-- `b = [1, 1, 0, 0]`
-- `N = 4`
-- complex root $\omega = i$
-
-Then the forward transforms are:
-
-$$
-\widehat{a} = [2,\; 1+i,\; 0,\; 1-i],
-\qquad
-\widehat{b} = [2,\; 1+i,\; 0,\; 1-i].
-$$
-
-Pointwise multiplication gives:
-
-$$
-\widehat{c} = [4,\; 2i,\; 0,\; -2i].
-$$
-
-Applying the inverse transform recovers:
-
-$$
-c = [1,\; 2,\; 1,\; 0].
-$$
-
-So the nonzero coefficients are exactly the linear convolution of `[1, 1]` with `[1, 1]`.
-
-This is the whole algorithm in miniature:
-
-1. zero-pad to a legal transform length
-2. transform both arrays
-3. multiply pointwise
-4. inverse-transform
-5. discard the padded tail
-
-### Example 1B: Difference Counting Needs A Reversal
-
-Suppose:
-
-```text
-A = {0, 2}
-B = {1, 2}
-```
-
-and we want counts of:
-
-$$
-a - b = d.
-$$
-
-Use frequency arrays over values `0..2`:
-
-```text
-f = [1, 0, 1]
-g = [0, 1, 1]
-```
-
-Reverse `g`:
-
-```text
-reverse(g) = [1, 1, 0].
-```
-
-Now convolve:
-
-```text
-[1, 0, 1] * [1, 1, 0] = [1, 1, 1, 1, 0].
-```
-
-If `M = 2` is the maximum original value, then coefficient `M + d` counts pairs with difference `d`.
-
-So:
-
-- coefficient `3` counts `d = 1`, giving the single pair `(2, 1)`
-- coefficient `2` counts `d = 0`, giving the single pair `(2, 2)`
-- coefficient `0` counts `d = -2`, giving the single pair `(0, 2)`
-
-The transform did not magically understand subtraction. The reversal is exactly what turned subtraction into coefficient alignment.
-
-### Example 2: `POST2` And The Modeling Pipeline
-
-In [POST2](../../../practice/ladders/math/fft-ntt/post2/), we want to count ordered triples `(i, j, k)` such that
-
-$$
-A_i + B_j = C_k.
-$$
-
-The direct `O(n^2)` pair enumeration is too slow.
-
-The right modeling pipeline is:
-
-1. build frequency arrays for `A`, `B`, and `C`
-2. shift by a fixed offset because values can be negative
-3. convolve the frequency arrays of `A` and `B`
-4. interpret the coefficient at index `s` as "how many ordered pairs sum to `s`"
-5. multiply by the frequency of `C = s`
-
-So the hard part is not the transform itself. The hard part is recognizing that a pair-sum count over values is exactly a coefficient product.
-
-That is why `POST2` is the right repo anchor for this topic:
-
-- it exercises value shifting
-- it separates modeling from transform mechanics
-- it shows how the final coefficients still need problem-specific interpretation
-
-## Algorithm And Pseudocode
-
-The contest skeleton for both FFT and NTT is the same. Only the underlying arithmetic changes.
+## Implementation
 
 ```text
 convolution(a, b):
-    choose n as the smallest power of two with n >= |a| + |b| - 1
-    resize a and b to length n with zeros
+    N = smallest power of two >= |a| + |b| - 1
+    pad a and b with zeros to length N
+    transform(a, forward); transform(b, forward)
+    for k in 0..N-1: a[k] = a[k] * b[k]
+    transform(a, inverse)            # uses w^-1, then multiplies by N^-1
+    return the first |a| + |b| - 1 entries
 
-    transform(a, invert = false)
-    transform(b, invert = false)
-
-    for i from 0 to n - 1:
-        a[i] = a[i] * b[i]
-
-    transform(a, invert = true)
-    truncate to the first |a_original| + |b_original| - 1 entries
-    return a
-
-transform(v, invert):
-    bit-reverse permute v
-
-    for len = 2, 4, 8, ..., n:
-        choose the principal len-th root w_len
-        if invert:
-            replace w_len by its inverse
-
-        for each block of length len:
-            w = 1
-            for j from 0 to len/2 - 1:
-                u = v[block + j]
-                t = v[block + j + len/2] * w
-                v[block + j] = u + t
-                v[block + j + len/2] = u - t
-                w = w * w_len
-
-    if invert:
-        divide every entry by n
+transform(v, dir):
+    bit-reverse v
+    for len = 2, 4, ..., N:
+        w_len = root of order len (inverted for the inverse transform)
+        for each block start i (step len), w = 1:
+            for j in 0..len/2-1:
+                u = v[i+j]; t = w * v[i+j+len/2]
+                v[i+j] = u + t; v[i+j+len/2] = u - t; w = w * w_len
 ```
 
-For `FFT(double)`, `w_len` is a complex root of unity.
+### The Template
 
-For `NTT`, `w_len` is a modular root of unity, and "divide by `n`" means multiply by `n^{-1} mod p`.
+The NTT template (exact, modulo $998244353$):
 
-## Implementation Notes
+<CodeFromFile path="templates/math/ntt.cpp" mark="37-42,45-46,48-59,62-65,68-83" />
 
-### Linear vs Cyclic Convolution
+- **Lines 37–42** do the bit reversal in $O(N)$: `j` is the reversed counter of `i`, incremented from the top bit; each pair is swapped once (`i < j`).
+- **Lines 45–46** pick the stage root $w_{\mathit{len}} = 3^{(p-1)/\mathit{len}}$ and invert it for the inverse transform.
+- **Lines 48–59** are the butterflies: `v` is the twiddled odd value; `u + v` and `u - v` are reduced by one comparison each (both stay below $2p < 2^{31}$). The product `a[...] * w` is computed in `long long` because `w` is `long long`.
+- **Lines 62–65** multiply by $N^{-1} = N^{p-2}$ after the inverse transform.
+- **Lines 68–83** are the convolution: pad to the smallest power of two $\ge$ `result_size`, two forward transforms, $N$ products, one inverse, cut to `result_size`.
 
-This is the first question to ask before coding.
+The complex FFT template, for products without a modulus (rounded with `llround`):
 
-The transform itself naturally gives cyclic convolution modulo the transform length. To recover ordinary linear convolution, you must pad with zeros until
+<CodeFromFile path="templates/math/fft.cpp" mark="36-37,39-50" />
 
-$$
-N \ge |a| + |b| - 1.
-$$
+- **Lines 36–37** compute every root from its own angle with `polar`; the stage of length `len` uses `root[j * n / len]`, and the inverse uses the conjugate (the inverse root on the unit circle). The old version multiplied `w *= wlen` and lost precision ([mistake 4](#common-mistakes)).
+- **Lines 39–50** are the NTT loops with complex numbers; the stage root is `root[j * step]`, line 43.
+- Everything else is the same as in the NTT. Use it only while every result coefficient is below about $10^{14}$ ([How Far It Scales](#how-far-it-scales)).
 
-If this condition fails, high-degree coefficients wrap around and contaminate low-degree ones.
+### Full Solution Of The Motivating Problem
 
-### Array Bounds And Shifts
+<CodeFromFile path="solutions/math/fft-ntt/convolution.cpp" mark="85-105" />
 
-If the values can be negative, shift them before turning them into indices.
+Implementation notes:
 
-If the maximum shifted value is `V`, then the result can go up to roughly `2V`, so size the frequency arrays and final interpretation logic accordingly.
-
-### FFT Rounding Policy
-
-The repo template uses `llround` after inverse FFT. This is appropriate only when:
-
-- the true result is integral
-- coefficient growth stays within safe floating-point tolerance
-
-If the coefficients become very large, or the problem already lives modulo a prime, prefer NTT.
-
-### FFT Or NTT In A Contest
-
-Use this decision rule:
-
-- if the statement already asks for answers modulo a friendly prime, prefer `NTT`
-- if the final coefficients must be exact integers and coefficient growth is large, prefer `NTT`
-- if there is no modulus and coefficient growth is moderate, `FFT(double)` is usually the simplest valid choice
-
-In other words, `FFT(double)` is the flexible default for real-number evaluation, while `NTT` is the trustworthy default for exact modular arithmetic.
-
-A crisp contest heuristic is:
-
-- answer required modulo a friendly prime like `998244353` -> use `NTT`
-- exact integer coefficients with very large counts or tight correctness requirements -> prefer `NTT` (or multiple NTT primes + CRT later)
-- no modulus, real-valued interpretation, or moderate integral coefficients that are safe to round -> `FFT(double)`
-
-The standard anti-example for casual FFT use is a counting problem whose true coefficients are huge and must be exact: a tiny floating error after the inverse transform can round to the wrong integer, while NTT would stay exact by construction.
-
-### Choosing An NTT Modulus
-
-For a radix-2 NTT of length `N = 2^k`, you need:
-
-- `p` prime
-- `N | (p - 1)`
-
-The official AtCoder Library convolution docs express this as:
-
-$$
-2^c \mid (m - 1),
-\qquad
-|a| + |b| - 1 \le 2^c.
-$$
-
-That is exactly the contest-friendly condition for a length-`2^c` NTT modulo `m`.
-
-### Friendly-Primes Mindset
-
-In practice, competitive programmers often use primes like
-
-$$
-998244353 = 119 \cdot 2^{23} + 1
-$$
-
-because a large power of two divides `p - 1`, which supports radix-2 lengths up to that power.
-
-### One Concrete NTT Setup
-
-The repo template [ntt.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/ntt.cpp) uses:
-
-- `MOD = 998244353`
-- primitive root `g = 3`
-
-For a stage of length `len`, the principal stage root is
-
-$$
-w_{\mathrm{len}} = g^{(MOD - 1)/\mathrm{len}} \pmod{MOD}.
-$$
-
-For example, when `len = 8`, the stage uses
-
-$$
-w_8 = 3^{(998244353 - 1)/8} \pmod{998244353}.
-$$
-
-The inverse transform uses $w_{\mathrm{len}}^{-1}$ instead, and the very end multiplies every coefficient by
-
-$$
-n^{-1} \pmod{MOD}.
-$$
-
-That is the concrete implementation meaning of the abstract condition `N | (p - 1)`.
-
-### Bit-Reversal And Butterfly Bugs
-
-Most wrong implementations fail in one of four places:
-
-- incorrect bit-reversal permutation
-- wrong sign or inverse root in the inverse transform
-- forgetting the final normalization by `n`
-- choosing `n` too small
-
-If the output looks almost right but not exactly, suspect the transform layer.
-
-If the output is wildly wrong, suspect the modeling layer first.
-
-### Validation Loop
-
-Whenever you write or modify a transform implementation, validate it against naive convolution on tiny random arrays.
-
-The standard loop is:
-
-1. generate many random arrays of length at most `8` or `10`
-2. compute convolution with the transform code
-3. compute convolution with the `O(nm)` double loop
-4. compare every coefficient
-
-For `FFT(double)`, this is how you catch rounding or normalization bugs early.
-
-For `NTT`, this is how you catch wrong stage roots, inverse roots, or missing normalization.
+- The input is already in $[0, p)$, so no reduction is needed on reading; the output is the template's `convolution` printed on one line.
+- With $N = M = 2^{19}$ the transform length is $2^{20}$: the program reads about one million numbers, so `ios::sync_with_stdio(false)` matters as much as the transform.
+- The same program solves Library Checker *Convolution*; for a different prime with a large power of two in $p - 1$ (for example $469762049 = 7 \cdot 2^{26} + 1$, root 3) only `MOD` and `PRIMITIVE_ROOT` change.
 
 ## Common Mistakes
 
-- forgetting that the default transform computes cyclic, not linear, convolution
-- padding to `max(|a|, |b|)` instead of `|a| + |b| - 1`
-- forgetting to shift negative values before building frequencies
-- using FFT when exact modular arithmetic is required
-- forgetting self-pair, unordered-pair, or diagonal corrections in the problem interpretation
-- assuming every modulus supports NTT
-- treating "polynomial multiplication" and "pair counting" as separate ideas instead of the same coefficient identity
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
 
-## Practice Archetypes
+**1. Padding to the longer input instead of the product length.**
 
-### Warm-Up
+```cpp
+int n = 1; while (n < max(a.size(), b.size())) n <<= 1;   // WRONG: needs n >= |a| + |b| - 1
+```
 
-- multiply two small polynomials:
-  why it fits: this isolates the coefficient identity before any modeling noise
-- pair-sum frequency counting:
-  why it fits: the cleanest bridge from nested loops to convolution
+Test: $[1, 1, 1] \cdot [1, 1, 1]$ gives $[2, 2, 3, 2]$ instead of $[1, 2, 3, 2, 1]$ ([counterexample](#counterexample-a-transform-that-is-too-short)). The kit's edge case 6 ($|a| + |b| - 1 = 9$, one more than a power of two) catches `n < result_size - 1`.
 
-### Core
+**2. Forgetting the inverse root.**
 
-- histogram matching or correlation by reversing one array:
-  why it fits: teaches the difference between sums and differences
-- exact convolution modulo a friendly prime:
-  why it fits: this is where NTT starts to feel natural instead of magical
+```cpp
+int wlen = mod_pow(PRIMITIVE_ROOT, (MOD - 1) / len);   // WRONG in the inverse: no "if (invert) wlen = inverse"
+```
 
-### Stretch
+Test: $(1 + 2x + 3x^2)(4 + 5x)$ modulo 97 comes back as $[4, 15, 22, 13]$: the transform with $\omega$ twice reverses indices $1..N-1$. Sample 1 of the motivating problem fails.
 
-- [POST2](../../../practice/ladders/math/fft-ntt/post2/):
-  why it fits: full contest pipeline with negative shifts, duplicate counts, and coefficient interpretation
-- larger coefficient-growth tasks:
-  why it fits: forces the judgment call between `FFT(double)` and `NTT`
+**3. Forgetting the factor $N^{-1}$.**
 
-## References And Repo Anchors
+Test: the worked example returns $[16, 52, 88, 60]$, that is $4 \cdot c$ modulo 97. Every output is multiplied by $N$; sample 1 fails at once.
 
-- Repo anchor: [FFT ladder](../../../practice/ladders/math/fft-ntt/)
-- Repo anchor: [Canonical FFT template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fft.cpp)
-- Repo anchor: [Canonical NTT template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/ntt.cpp)
-- Repo anchor: [Strong repo note - POST2](../../../practice/ladders/math/fft-ntt/post2/)
-- Primary: [Cooley and Tukey, 1965](https://web.stanford.edu/class/cme324/classics/cooley-tukey.pdf)
-- Course: [Stanford CS168 - Fourier Transform and Convolution](https://web.stanford.edu/class/cs168/l15.pdf)
-- Course: [MIT 6.046J - FFT, IFFT, and Polynomial Multiplication](https://ocw.mit.edu/courses/6-046j-design-and-analysis-of-algorithms-spring-2015/3dc84e78914f226665357234d6f4e25c_MIT6_046JS15_lec03.pdf)
-- Course: [MIT 18.310 - The Finite Fourier Transform](https://math.mit.edu/~djk/18.310/Lecture-Notes/23_finite_fourier.html)
-- Course: [MIT 18.310 - Implementing the FFT and Multiplying Numbers](https://math.mit.edu/~djk/18.310/Lecture-Notes/fft_mult.html)
-- Reference: [AtCoder Library - convolution](https://atcoder.github.io/ac-library/production/document_en/convolution.html)
-- Reference: [CP-Algorithms - Fast Fourier transform](https://cp-algorithms.com/algebra/fft.html)
-- Essay / Blog: [Mark Newman - How the Cooley-Tukey FFT Algorithm Works, Part 1](https://www.dsprelated.com/showarticle/1709.php)
-- Essay / Blog: [Mark Newman - How the Cooley-Tukey FFT Algorithm Works, Part 2](https://www.dsprelated.com/showarticle/1710.php)
-- Background: [MIT 18.781 - Primitive Roots](https://www.ocw.mit.edu/courses/18-781-theory-of-numbers-spring-2012/resources/mit18_781s12_lec7/)
+**4. Twiddles by repeated multiplication in the complex FFT.**
 
-## Related Topics
+```cpp
+complex<double> w(1);
+for (int j = 0; j < len / 2; ++j) { /* butterfly with w */ w *= wlen; }   // WRONG for long inputs
+```
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
-- [Combinatorics](../../combinatorics/)
+Each `w *= wlen` adds a rounding error, and after $\mathit{len}/2$ steps the root has drifted. Test: two arrays of $2^{16}$ values near $30000$ (coefficients near $5.9 \cdot 10^{13}$): this loop is off by about $139$, roots computed from their angles are off by $0.02$. Small tests pass; `fft.test.cpp`'s precision block catches it. (The NTT has no such issue: it is exact.)
+
+**5. Using the NTT with a modulus that has no large power of two in $p - 1$.**
+
+```cpp
+static constexpr int MOD = 1000000007, PRIMITIVE_ROOT = 5;   // WRONG: 10^9 + 6 = 2 · 500000003
+```
+
+Test: any product of length 3 or more. $4 \nmid p - 1$, so `(MOD - 1) / len` rounds down and the "root" $5^{250000001}$ does not have order 4: $[1, 1] \cdot [1, 1]$ does not give $[1, 2, 1]$. Use [an arbitrary-modulus method](#arbitrary-modulus-and-exact-big-coefficients).
+
+**6. Overflow in the butterfly product.**
+
+```cpp
+int v = a[i + j + len / 2] * (int)w % MOD;   // WRONG: product of two residues near 10^9 overflows int
+```
+
+Test: values near $p - 1$ (the kit's edge case 5): the product reaches $10^{18}$; one factor must be `long long` before the multiplication. UBSan reports it in `ntt.test.cpp`.
+
+## Generate Tests And Compare
+
+A transform bug often survives tiny tests (length 1 or 2 has trivial twiddles): generate lengths that are one above and exactly at a power of two, values near the modulus, and long inputs for the FFT's precision.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Convolution (motivating) | schoolbook product modulo $p$ | 8 |
+| POST2 (pair sums, FFT) | $O(N^2)$ pair loop with a hash of $C$ | 5 |
+| Codeforces 528D Fuzzy Search ([wildcards](#pattern-matching-with-wildcards)) | scan the window of every letter | 8 |
+| `ntt.cpp`, `fft.cpp`, `wildcard-matching.cpp` | schoolbook / direct match; long inputs by evaluation at random points | in the `.test.cpp` files |
+
+<CodeFromFile path="solutions/math/fft-ntt/convolution.gen.cpp" mark="9-17" />
+
+The marked lines are the edge list. Small inputs have $N, M \le 10$ with values in $[0, 9]$, anywhere below $p$, or just below $p$; max inputs have $N = M = 2^{19}$ (transform length $2^{20}$), all values $p - 1$, an unbalanced $1 \times 2^{19}$ product, and a product length one above $2^{19}$.
+
+<CodeFromFile path="solutions/math/fft-ntt/convolution.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh convolution 500` in `solutions/math/fft-ntt` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/ntt.cpp templates/math/ntt.test.cpp solutions/math/fft-ntt --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: padding to `result_size - 1` ([mistake 1](#common-mistakes)) was caught by edge case 6; the missing inverse root and the missing $N^{-1}$ (mistakes 2–3) by edge case 1 (sample 1). In `fuzzysearch.cpp`, a window ending at `q + k` instead of `q + k + 1` and an unreversed pattern were both caught by edge case 1 (the statement sample). In the templates, `w *= wlen` ([mistake 4](#common-mistakes)) was caught by the length-$2^{20}$ precision block of `fft.test.cpp`, and an `int` product in the butterfly ([mistake 6](#common-mistakes)) by UBSan in `ntt.test.cpp`.
+
+**When a transform test fails,** first run the transform alone: forward then inverse must return the input. If it does, compare $\hat a_0$ with the sum of the coefficients and $\hat a_{N/2}$ with the alternating sum ($A(1)$ and $A(-1)$); if those match, the bug is in the padding or in the problem's modelling, not in the transform.
+
+**Edge-case checklist for convolution:**
+
+- $|a| = |b| = 1$, and one array of length 1 (the product is a scaled copy);
+- $|a| + |b| - 1$ exactly a power of two, and one more than a power of two;
+- values $0$ and $p - 1$; all zeros; leading and trailing zeros;
+- the largest length (here $2^{20}$), for time and for FFT precision;
+- for pair counting: negative values (offset), sums outside the value range, the answer $N^3$ (all equal).
+
+The generators cover all of them: the first four in `convolution.gen.cpp`, the last in `post2.gen.cpp`.
+
+## Going Deeper
+
+The core multiplied two polynomials exactly or with safe rounding. This layer collects the modelling patterns (pair sums, differences, matching with wildcards),
+the arbitrary-modulus methods for answers that no single NTT prime can hold, the tricks that save transforms, and where the algorithm comes from.
+
+## Variants
+
+### Pair Sums And Differences
+
+**Pair sums.** For two multisets of values in $[0, V]$, put $f[u]$ = how many times $u$ occurs in the first and $g[v]$ in the second. Then
+
+$$
+h[s] = \sum_u f[u] \, g[s - u]
+$$
+
+is the number of pairs with sum $s$: the convolution of the two frequency arrays, of length $2V + 1$. The cost depends on the value range, not on how many numbers there are.
+
+**Negative values.** Shift by an offset $D$: index $u + D$. A sum $s$ then sits at index $s + 2D$.
+*Example ([POST2](../../../practice/ladders/math/fft-ntt/post2/)):* count triples $A_i + B_j = C_k$ with every value in $[-50000, 50000]$: offset $D = 50000$, convolve the two frequency arrays (length $2 \cdot 10^5 + 1$), then add $h[c + 2D]$ over every $c$ in $C$. One pair count reaches $N^2 = 10^{10}$, above $998244353$, so one NTT prime is not enough; the complex FFT is exact at this size (below $10^{14}$), and the answer, up to $10^{15}$, is summed in `long long`.
+
+**Differences.** To count pairs with $a - b = d$, convolve $f$ with the **reversed** $g$: with values in $[0, M]$, put $g^R[v] = g[M - v]$; then $\sum_u f[u] g^R[t - u] = \sum_u f[u] g[M - t + u]$, which counts pairs with $u - b = t - M$. So $d = t - M$ sits at index $M + d$.
+*Example:* $A = \{0, 2\}$, $B = \{1, 2\}$, $M = 2$: $f = [1, 0, 1]$, $g = [0, 1, 1]$, $g^R = [1, 1, 0]$, $f \cdot g^R = [1, 1, 1, 1, 0]$; index $3$ is $d = 1$ (the pair $(2, 1)$), index $2$ is $d = 0$ ($(2, 2)$), index $0$ is $d = -2$ ($(0, 2)$).
+The same reversal turns a **correlation** $\sum_j x_{i+j} y_j$ (a pattern slid along a text) into a convolution: coefficient $i + m - 1$ of $x \cdot y^R$.
+
+**Pitfall:** pairs inside **one** array: $f \cdot f$ counts ordered pairs including $(i, i)$. For unordered pairs of different indices subtract the diagonal ($f[u]$ at index $2u$) and halve.
+
+### Pattern Matching With Wildcards
+
+**Problem.** Text $t$ of length $n$, pattern $p$ of length $m$, both may contain a wildcard `?` that matches any letter. Report every $i$ with $t_{i+j} = p_j$ or one of them `?` for all $j$. KMP does not work: "matches" is no longer transitive (`a` matches `?`, `?` matches `b`).
+
+**The Clifford-Clifford sum.** Give each letter a nonzero value and `?` the value $0$, and define
+
+$$
+S_i = \sum_{j=0}^{m-1} p_j \, t_{i+j} \, (p_j - t_{i+j})^2 .
+$$
+
+Each term is $0$ exactly when $p_j = 0$, $t_{i+j} = 0$ or $p_j = t_{i+j}$, that is when the characters match; over the integers every term is $\ge 0$, so **$S_i = 0$ iff position $i$ matches**.
+Expanding, $S_i = \sum p_j^3 t_{i+j} - 2 \sum p_j^2 t_{i+j}^2 + \sum p_j t_{i+j}^3$: three correlations, so three convolutions with the reversed pattern, $O((n + m) \log (n + m))$ in total (Clifford and Clifford, 2007).
+
+<DpTableFigure state={wf} caption="t = abcab?ab, p = a?b with a = 1, b = 2, c = 3, ? = 0: S = [6, 4, 12, 0, 4, 0]. Zero at i = 3 (ab?) and i = 5 (?ab)." legend={[{ mark: 'done', label: 'S_i = 0: match' }, { mark: 'bad', label: 'S_i > 0: mismatch' }, { mark: 'muted', label: 'pattern does not fit' }]} lang="en" />
+
+What to notice: at $i = 0$ the only mismatch is `c` against `b`, and $S_0 = 2 \cdot 3 \cdot (2 - 3)^2 = 6$; one mismatch is enough to make the sum positive.
+
+**Modulo a prime.** The NTT computes $S_i \bmod p$, and a positive sum can be a multiple of $p$. The template [wildcard-matching.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/wildcard-matching.cpp) gives each letter a **random** value modulo $998244353$. For a mismatching position, $S_i$ is a nonzero polynomial of degree 4 in the letter values (the monomial $r_x^2 r_y^2$ of a mismatch $x \ne y$ has coefficient $-2$ times the number of such mismatches, never $0$), so by the Schwartz-Zippel lemma it vanishes with probability at most $4/p \approx 4 \cdot 10^{-9}$ per position; matches are never missed ([Randomized Algorithms](../../advanced/randomized-algorithms/)).
+With small fixed values ($1..26$) and the complex FFT instead, every sum stays below $26^4 m \approx 4.6 \cdot 10^{10}$ for $m = 10^5$, well inside the FFT's exact range, and the method is deterministic.
+
+<CodeFromFile path="templates/math/wildcard-matching.cpp" mark="62-65,71-84" />
+
+**Counting per letter (Hamming distance).** For a small alphabet there is a second method: for each letter $c$, correlate the indicator of $c$ in the text with the indicator of $c$ in the pattern. Summed over the letters, coefficient $i + m - 1$ is the number of positions where the window **agrees** with the pattern; $m$ minus it is the Hamming distance. Cost: $\sigma$ convolutions for an alphabet of size $\sigma$. A wildcard in the pattern is simply left out of every indicator and counted as a match.
+
+**Solved: Codeforces 528D *Fuzzy Search*.** Strings over `ACGT`, $1 \le |T| \le |S| \le 2 \cdot 10^5$, $0 \le k \le 2 \cdot 10^5$. $T$ occurs at $i$ if for every $j$ some $S[p] = T[j]$ has $|(i + j) - p| \le k$. Count the occurrences. Sample: `10 4 1`, `AGCAATTCAT`, `ACAT` → `3` (positions 2, 3, 6).
+*Model.* For each letter $c$, let $\mathit{near}_c[q] = 1$ if some $S[p] = c$ lies within distance $k$ of $q$ (a difference array over $[p - k, p + k]$). Then $i$ is an occurrence iff $\sum_c \sum_j \mathit{near}_c[i + j] [T_j = c] = |T|$: the per-letter count with "text has $c$" replaced by "text has $c$ nearby". Four correlations, added in the frequency domain (8 forward NTTs, 1 inverse). Every count is at most $|T| < p$, so the NTT is exact.
+
+<CodeFromFile path="solutions/math/fft-ntt/fuzzysearch.cpp" mark="63-84" />
+
+**Pitfall:** a window must be clipped to $[0, |S|)$ and closed at $q + k$: `diff[q + k + 1]--`. Ending it at `q + k` fails the statement sample (the kit's edge case 1); forgetting to reverse $T$ fails it too.
+
+### Arbitrary Modulus And Exact Big Coefficients
+
+When the answer is wanted modulo $10^9 + 7$ (no large power of two in $p - 1$), or the exact coefficients exceed both one NTT prime and $10^{14}$:
+
+- **Three NTT primes + Garner.** Every true coefficient is below $n \cdot (m-1)^2 < 2^{19} \cdot 10^{18} \approx 5 \cdot 10^{23}$ for inputs below $m = 10^9 + 7$. Compute the convolution modulo $998244353$, $167772161$ and $469762049$ (product about $7.9 \cdot 10^{25}$), then rebuild each coefficient modulo $10^9 + 7$ by [Garner's algorithm](../chinese-remainder/#garners-algorithm-mixed-radix) without leaving 64-bit arithmetic. Nine transforms.
+- **Split FFT.** Write each value as $x = x_1 \cdot 2^{15} + x_0$ with $x_0, x_1 < 2^{15}$; the four products $x_i y_j$ have coefficients below $2^{30} \cdot n \approx 5 \cdot 10^{14}$, at the edge of double precision, so implementations use `long double` or the "FFT with 4 complex transforms" trick (real and imaginary parts packed). Faster than three NTTs, but precision must be tested.
+- **Exact big coefficients** (no modulus, coefficients up to about $10^{23}$): two or three NTT primes and CRT in `__int128`.
+
+**Pitfall:** the three primes must each have $2^{\lceil \log_2(n + m - 1) \rceil}$ dividing $p - 1$ (the three above have $2^{23}$, $2^{25}$ and $2^{26}$); a fourth prime is needed only if the bound above exceeds their product. The repo has no template for this yet (roadmap W6); test against the schoolbook product modulo $10^9 + 7$ on random inputs.
+
+### Big-Integer Multiplication
+
+Write each integer in base $B$ (for example $B = 10$ or $10^3$) as a polynomial in $B$, convolve the digit arrays, then **propagate the carries** from the low digit up. With the complex FFT, digits up to $10^3$ and lengths up to $10^5$ keep every coefficient below $10^{11}$; the carry pass is $O(n)$.
+**Pitfall:** do not reduce the coefficients modulo $B$ before carrying; the carry of one position goes into the next.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| product wanted modulo $998244353$ (or another prime $c \cdot 2^k + 1$) | NTT, `ntt.cpp` (the core) |
+| counts or products without a modulus, coefficients below about $10^{14}$ | FFT, `fft.cpp` (the core) |
+| how many pairs with each sum / difference | [frequency arrays, reversal](#pair-sums-and-differences) |
+| pattern at every shift, with wildcards | [Clifford-Clifford](#pattern-matching-with-wildcards), `wildcard-matching.cpp` |
+| "near" matches or Hamming distance over a small alphabet | [one correlation per letter](#pattern-matching-with-wildcards) |
+| modulo $10^9 + 7$ or coefficients above $10^{14}$ | [three primes + Garner, or split FFT](#arbitrary-modulus-and-exact-big-coefficients) |
+| big integers | [digits as coefficients, then carries](#big-integer-multiplication) |
+
+## Special Cases And Optimisations
+
+- **Small inputs.** Below a product length of about 60 the schoolbook loop is faster; many libraries (the AtCoder Library among them) switch to it when $\min(|a|, |b|) \le 60$.
+- **Squaring.** $A^2$ needs one forward transform, not two.
+- **Reusing a transform.** When one array is multiplied by many others, transform it once; in 528D the four letter products are added in the frequency domain and inverted once.
+- **Two real arrays with one complex FFT.** Pack $z_j = a_j + i\, b_j$; then $\hat a_t = (\hat z_t + \overline{\hat z_{N-t}})/2$ and $\hat b_t = (\hat z_t - \overline{\hat z_{N-t}})/(2i)$: two transforms for the price of one.
+- **Many polynomials.** To multiply $k$ polynomials of total degree $D$, multiply them in pairs by divide and conquer (or always the two smallest, as in Huffman's algorithm): $O(D \log D \log k)$ instead of $O(D^2)$.
+- **Non-power-of-two lengths.** A cyclic convolution of exact length $L$ (when the wrap-around is wanted) can be done by Bluestein's algorithm with a power-of-two transform of length $\ge 2L$; for linear convolution just pad.
+- **Constant factor.** Precompute all roots once for the largest length; use Montgomery multiplication or `unsigned` arithmetic; the decimation-in-frequency forward transform followed by a decimation-in-time inverse skips both bit reversals. The AtCoder Library uses radix-4 butterflies.
+- **Precision of the FFT.** Prefer `polar(1.0, angle)` for every root (or `long double`); keep inputs small (split large values); check against the NTT on random long inputs.
+
+## Connections And History
+
+- **Karatsuba and divide and conquer.** [Karatsuba](../karatsuba-and-fast-multiplication/) splits a product into three half-size products ($n^{1.585}$); the FFT splits the *evaluation* into two half-size evaluations ($n \log n$). Both are instances of $T(N) = aT(N/2) + O(N)$ ([Recurrences](../../foundations/recurrences-master-theorem/)).
+- **Primitive roots and CRT.** The NTT needs an element of order $N$ modulo $p$, built from a [primitive root](../primitive-root/); exact large results combine several primes with the [Chinese remainder theorem](../chinese-remainder/) and Garner.
+- **Other index laws.** If the index law is xor, or "union of disjoint subsets", the right transform is the Walsh-Hadamard or the ranked zeta transform ([FWHT / Subset Convolution](../../dp/fwht-subset-convolution/)): the same evaluate-multiply-interpolate idea over a different group.
+- **Power series.** Inverse, log, exp and powers of a series are built from convolutions by Newton's method ([Polynomial / FPS](../polynomial-fps/)); subset sums with large counts are a product of generating functions ([Knapsack Family](../../dp/knapsack-family/)).
+- **Strings.** Pattern matching with wildcards and per-letter counting replace KMP when equality is not transitive or the match is approximate ([KMP](../../strings/kmp/)).
+- **History.** Gauss used the even/odd split around 1805 to interpolate asteroid orbits (published posthumously). Cooley and Tukey rediscovered it for signal processing in 1965; Schönhage and Strassen (1971) used it for integer multiplication in $O(n \log n \log\log n)$, and Harvey and van der Hoeven (2019/2021) reached $O(n \log n)$. Pollard (1971) described the transform over finite fields (the NTT). Clifford and Clifford (2007) gave the simple deterministic wildcard matching with three convolutions.
+
+## Check Yourself
+
+1. Which transform length does `convolution` use for $|a| = 300$ and $|b| = 213$? And for $|a| = 300$, $|b| = 214$?
+
+<Hint title="Answer">
+$300 + 213 - 1 = 512$, so $N = 512$. With $214$ the product has length $513$ and $N = 1024$: one more coefficient doubles the transform.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+for (int len = 2; len <= n; len <<= 1) {
+    int wlen = mod_pow(PRIMITIVE_ROOT, (MOD - 1) / len);
+    if (invert) wlen = mod_pow(wlen, MOD - 2);
+    for (int i = 0; i < n; i += len) {
+        long long w = 1;
+        for (int j = 0; j < len / 2; ++j) {
+            int u = a[i + j], v = a[i + j + len / 2] * w % MOD;
+            a[i + j] = (u + v) % MOD;
+            a[i + j + len / 2] = (u - v) % MOD;
+            w = w * wlen % MOD;
+        }
+    }
+}
+```
+
+<Hint title="Answer">
+`(u - v) % MOD` is negative when $u < v$: C++ `%` keeps the sign, and the negative residue then poisons the next products. Test: $[0, 1] \cdot [1]$: the length-2 butterfly gives $0 - 1 = -1$. Add `MOD` before the `%` (or compare and add as the template does).
+</Hint>
+
+3. Transform $a = [1, 1, 0, 0]$ with the complex FFT ($\omega = i$), square the values, and invert. What do you get, and why is it the product $(1 + x)^2$?
+
+<Hint title="Answer">
+$\hat a = [2, 1 + i, 0, 1 - i]$, the squares are $[4, 2i, 0, -2i]$, and the inverse gives $[1, 2, 1, 0]$. The product $1 + 2x + x^2$ has length 3, below $N = 4$, so no wrap-around ([convolution theorem](#the-convolution-theorem)).
+</Hint>
+
+4. The convolution theorem needs $N \ge |a| + |b| - 1$. Is a shorter $N$ ever correct?
+
+<Hint title="Answer">
+Yes, when the cyclic product is what you want: the transform of length $N$ always computes $C(x) \bmod (x^N - 1)$. Problems about necklaces, rotations or indices modulo $N$ want exactly that (and then $N$ need not be padded, only be a supported length). For the ordinary product, no.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "FFT / NTT" or name the better tool.
+
+   - (a) $n, m \le 2 \cdot 10^5$: print the coefficients of $A(x) B(x)$ modulo $998244353$.
+   - (b) For an array of $10^5$ values below $2^{17}$, count the pairs whose xor is $s$, for every $s$.
+   - (c) Count the pairs $(i, j)$ with $a_i + b_j \le K$ for one given $K$, $n \le 2 \cdot 10^5$.
+   - (d) For each shift of a binary string, count positions where both strings have a 1.
+   - (e) Find all occurrences of a pattern with `?` in a text, $n \le 3 \cdot 10^5$.
+   - (f) Compute $\frac{1}{1 - x - x^2}$ up to $x^{10^5}$ modulo $998244353$.
+
+<Hint title="Answer">
+(a) NTT (the motivating problem). (b) a trap: the index law is xor, [FWHT](../../dp/fwht-subset-convolution/). (c) a trap: one threshold, so sort and use two pointers in $O(n \log n)$; no need for all sums. (d) FFT / NTT: a correlation, convolve with the reversed string (CSES One Bit Positions). (e) FFT / NTT with the [wildcard sum](#pattern-matching-with-wildcards). (f) a trap at first sight: it is a series inverse, [Polynomial / FPS](../polynomial-fps/), built on NTT (or simply the Fibonacci recurrence).
+</Hint>
+
+6. (Going Deeper) In the wildcard sum, why are the letter values random when computing modulo $p$, and what can go wrong with values $1, 2, 3, \dots$?
+
+<Hint title="Answer">
+Modulo $p$ a positive $S_i$ can be $\equiv 0$: for example one mismatch $a \ne b$ contributes $ab(a - b)^2$, and several mismatches can sum to a multiple of $p$ on purpose (an adversarial test). With random values, a mismatch makes $S_i$ a nonzero polynomial of degree 4 in the values, which vanishes with probability at most $4/p$ ([Schwartz-Zippel](#pattern-matching-with-wildcards)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating; for CSES, Kattis and Library Checker the tier is by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'Practice Contest F - Convolution', url: 'https://atcoder.jp/contests/practice2/tasks/practice2_f', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Kattis', name: 'Polynomial Multiplication 2', url: 'https://open.kattis.com/problems/polymul2', note: 'the same product with small integer coefficients and no modulus: fft.cpp or ntt.cpp (Implementation)' },
+		{ judge: 'CSES', name: '2111 - Apples and Bananas', url: 'https://cses.fi/problemset/task/2111', note: 'for every weight s, the number of pairs with sum s: frequency arrays (Pair Sums And Differences)' },
+		{ judge: 'CSES', name: '2112 - One Bit Positions', url: 'https://cses.fi/problemset/task/2112', note: 'for every distance, pairs of ones at that distance: correlation with the reversed string' },
+		{ judge: 'CSES', name: '2113 - Signal Processing', url: 'https://cses.fi/problemset/task/2113', note: 'slide the mask over the signal: correlation, all n + m − 1 values' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'POST2 - A cộng B version 2', url: 'https://oj.vnoi.info/problem/post2', verified: true, note: 'three arrays, count triples A_i + B_j = C_k with |values| ≤ 50000: offset, convolve the frequencies, look up C (N ≤ 10^5; statement from the VNOJ page, checked 2026-12-03)' },
+		{ judge: 'Kattis', name: 'Golf Bot', url: 'https://open.kattis.com/problems/golfbot', note: 'which distances are reachable with one or two shots: square the indicator polynomial' },
+		{ judge: 'Library Checker', name: 'Convolution (mod 1,000,000,007)', url: 'https://judge.yosupo.jp/problem/convolution_mod_1000000007', note: 'the arbitrary-modulus variant: three NTT primes and Garner' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '528D - Fuzzy Search', url: 'https://codeforces.com/problemset/problem/528/D', rating: 2500, note: 'solved in full in Pattern Matching With Wildcards: one correlation per letter with "letter nearby"' },
+		{ judge: 'Codeforces', name: '1334G - Substring Search', url: 'https://codeforces.com/problemset/problem/1334/G', rating: 2200, note: 'each pattern letter matches two letters of the text: a Clifford-style sum with random values' },
+		{ judge: 'Codeforces', name: '954I - Yet Another String Matching Problem', url: 'https://codeforces.com/problemset/problem/954/I', rating: 2200, note: 'for each pair of letters (a, b), a correlation says where a in S meets b in T; then DSU per window' },
+		{ judge: 'Codeforces', name: '993E - Nikita and Order Statistics', url: 'https://codeforces.com/problemset/problem/993/E', rating: 2300, note: 'count subarrays by prefix counts: pairs of prefix values with a given difference, by reversal' },
+	]}
+/>
+
+For *POST2*:
+
+<Hint n={1}>
+Values are in $[-50000, 50000]$: shift by $50000$, so a sum $A_i + B_j$ sits at index $s + 100000$ of the product of the two frequency arrays.
+</Hint>
+
+<Hint n={2}>
+The pair counts reach $N^2 = 10^{10}$, above $998244353$: use the complex FFT (exact below $10^{14}$ at this length) or two primes. The answer needs `long long`.
+</Hint>
+
+For *Substring Search*:
+
+<Hint n={1}>
+Position $i$ fits if each pattern letter $s_j$ equals $t_{i+j}$ or $p(s_j)$. A term $(t - x)(t - y)$ vanishes for either of two letters.
+</Hint>
+
+<Hint n={2}>
+Sum $\sum_j (t_{i+j} - r(s_j))^2 (t_{i+j} - r(p(s_j)))^2$ with random letter values $r$: expand into a few correlations; zero means a match, with error probability as in the [wildcard section](#pattern-matching-with-wildcards).
+</Hint>
+
+For *Yet Another String Matching Problem*:
+
+<Hint n={1}>
+For every ordered pair of letters $(a, b)$ with $a \ne b$, one correlation of "$S = a$" with the reversed "$T = b$" says at which windows $a$ must be merged with $b$. That is $6 \cdot 5 = 30$ correlations over an alphabet of 6.
+</Hint>
+
+<Hint n={2}>
+For each window, union the letter pairs that occur in a DSU of 6 letters; the answer is 6 minus the number of components.
+</Hint>
+
+For *Nikita and Order Statistics*:
+
+<Hint n={1}>
+Mark $b_i = 1$ if $a_i < x$. With prefix sums $P$, a subarray has $k$ such elements iff $P_r - P_{l-1} = k$.
+</Hint>
+
+<Hint n={2}>
+Let $f[v]$ = how many prefixes have value $v$. For $k \ge 1$ the answer is $\sum_v f[v] f[v + k]$: convolve $f$ with its reverse. $k = 0$ is counted directly from runs of zeros.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="FFT And NTT: contest checklist">
+
+**Key takeaways:**
+
+- Pair work that depends only on $i + j$ is a polynomial product: evaluate at the $N$ roots, multiply, interpolate.
+- The even/odd split makes evaluation $O(N \log N)$; the inverse is the same transform with $\omega^{-1}$ and a factor $N^{-1}$.
+- Length $N$ gives the cyclic product: pad to $N \ge |a| + |b| - 1$.
+
+**Recognition cues:** "coefficients of the product", "for every sum $s$", "$A_i + B_j = C_k$", "at every shift", wildcards, modulo $998244353$.
+
+**Core to know by heart:**
+
+```cpp
+while (n < (int)(a.size() + b.size() - 1)) n <<= 1;
+wlen = pow(3, (MOD - 1) / len); if (invert) wlen = inv(wlen);
+u = a[i+j]; v = a[i+j+len/2] * w % MOD;
+a[i+j] = (u + v) % MOD; a[i+j+len/2] = (u - v + MOD) % MOD;
+```
+
+**Before submitting:**
+
+- padding to the product length ([mistake 1](#common-mistakes)); inverse root and $N^{-1}$ (mistakes 2–3);
+- FFT: roots from angles and coefficients below $10^{14}$ (mistake 4); NTT: a prime $c \cdot 2^k + 1$ (mistake 5);
+- `long long` products (mistake 6); offsets for negative values; run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $n, m \le 5 \cdot 10^5$ → length $2^{20}$, about $3 \cdot 10^7$ multiplications; values up to $10^6$ → a product of length $2 \cdot 10^6$, still fine; 26 letters → 26 correlations, often too many: use random values.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) POST2 on the board: the $O(N^2)$ loop, then frequency arrays; "this is a polynomial product".
+2. (10 min) Evaluate-multiply-interpolate with points $\pm 1, \pm 2$; why arbitrary points cost $N^2$; why $\pm$ pairs help.
+3. (15 min) The worked example modulo 97 with the visualizer: bit reversal, two stages, product, inverse.
+4. (5 min) The counterexample $(1 + x + x^2)^2$ with $N = 4$.
+5. (10 min) Students run the template on the motivating samples, then inject mistake 3 and watch it fail.
+
+**Homework:** Polynomial Multiplication 2, Apples and Bananas, Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The proofs: the lemma, inversion, the convolution theorem, the even/odd recurrence.
+7. (10 min) Why NTT exists: $g^{(p-1)/N}$ and $998244353 = 119 \cdot 2^{23} + 1$; why $10^9 + 7$ fails.
+8. (10 min) Differences by reversal (One Bit Positions); the wildcard sum on `abcab?ab`.
+9. (10 min) FFT precision: mistake 4 and the measured error.
+
+**Homework:** POST2, Golf Bot, Signal Processing; strong students try Fuzzy Search.
+
+**Board example:** the overview table for $(1 + 2x + 3x^2)(4 + 5x)$ modulo 97, students fill $\hat a$ by evaluating $A(1), A(22), A(-1), A(75)$.
+
+**Questions to ask:** "Why are $N$ values enough to recover a polynomial?" "What does a transform of length $N$ do to the coefficient of $x^{N+1}$?" "Why must $N$ divide $p - 1$?"
+
+**Typical mistakes:** Common Mistakes 1–3 (all three pass length-1 tests), 4 (passes every small test), and forgetting the offset for negative values in pair counting.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Fast Fourier transform](https://cp-algorithms.com/algebra/fft.html) (the even/odd split, bit reversal, NTT, multiplication modulo any number, applications such as all sums and string matching with wildcards).
+- [AtCoder Library: convolution](https://atcoder.github.io/ac-library/production/document_en/convolution.html) (the condition $2^c \mid m - 1$, $|a| + |b| - 1 \le 2^c$; the small-size switch to the naive product).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., chapter 30 (DFT, the halving lemma, the iterative FFT).
+- J. W. Cooley, J. W. Tukey, [An algorithm for the machine calculation of complex Fourier series](https://web.stanford.edu/class/cme324/classics/cooley-tukey.pdf), *Math. Comp.* 19 (1965).
+- J. M. Pollard, The fast Fourier transform in a finite field, *Math. Comp.* 25 (1971).
+- P. Clifford, R. Clifford, Simple deterministic wildcard matching, *Information Processing Letters* 101 (2007).
+- Courses: [MIT 6.046J lecture 3: FFT](https://ocw.mit.edu/courses/6-046j-design-and-analysis-of-algorithms-spring-2015/3dc84e78914f226665357234d6f4e25c_MIT6_046JS15_lec03.pdf), [Stanford CS168: Fourier transform and convolution](https://web.stanford.edu/class/cs168/l15.pdf), [MIT 18.310: the finite Fourier transform](https://math.mit.edu/~djk/18.310/Lecture-Notes/23_finite_fourier.html) and [implementing the FFT](https://math.mit.edu/~djk/18.310/Lecture-Notes/fft_mult.html), [MIT 18.781: primitive roots](https://www.ocw.mit.edu/courses/18-781-theory-of-numbers-spring-2012/resources/mit18_781s12_lec7/).
+- Essay / Blog: Mark Newman, How the Cooley-Tukey FFT algorithm works, [part 1](https://www.dsprelated.com/showarticle/1709.php) and [part 2](https://www.dsprelated.com/showarticle/1710.php).
+
+**Repo anchors:**
+
+- Templates: [ntt.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/ntt.cpp), [fft.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/fft.cpp), [wildcard-matching.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/wildcard-matching.cpp), each with its `.test.cpp`
+- [FFT ladder](../../../practice/ladders/math/fft-ntt/): [Convolution](../../../practice/ladders/math/fft-ntt/convolution/), [POST2](../../../practice/ladders/math/fft-ntt/post2/), [Fuzzy Search](../../../practice/ladders/math/fft-ntt/fuzzysearch/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Polynomial / FPS](../polynomial-fps/) (inverse, log, exp on top of the NTT), [FWHT / Subset Convolution](../../dp/fwht-subset-convolution/) for xor and subset index laws, and [Primitive Root](../primitive-root/) for where the root $3$ comes from.

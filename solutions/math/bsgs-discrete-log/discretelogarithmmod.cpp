@@ -2,6 +2,9 @@
 // Judge: Library Checker
 // Source URL: https://judge.yosupo.jp/problem/discrete_logarithm_mod
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/bsgs-discrete-log/discretelogarithmmod/
+// Limits: T <= 100 cases, 0 <= X, Y < M <= 10^9, 0^0 = 1; print the least K >= 0 with X^K = Y (mod M) or -1. TL 10 s.
+// Idea: divide out gcd(X, M) while it is > 1 (each step forces one factor X and may already hit Y),
+//       then baby-step giant-step on the coprime rest: x = p n + q with X^q = Y' X^(-p n). O(sqrt(M)) per case.
 
 #include <cmath>
 #include <cstdint>

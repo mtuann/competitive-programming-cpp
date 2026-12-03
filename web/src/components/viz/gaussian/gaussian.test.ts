@@ -21,22 +21,26 @@ function seeded(seed: number) {
 describe('gaussian elimination visualizer model', () => {
 	it('code panel lines come from the real template', () => {
 		expect(code.startsWith('GaussResult gauss_mod_prime')).toBe(true);
-		for (const needle of ['vector<int> where(m, -1)', 'while (sel < n && norm_mod(a[sel][col], mod) == 0)', 'if (sel == n)', 'swap(a[sel], a[row])', 'long long inv = pow_mod', 'a[i][j] = norm_mod(a[i][j] - delta, mod)', 'return {0, row, {}, where}', 'return {status, row, x, where}']) {
+		for (const needle of ['vector<int> where(m, -1)', 'while (sel < n && a[sel][col] == 0)', 'if (sel == n) continue;', 'swap(a[sel], a[row])', 'long long inv = pow_mod', 'a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod', 'return {0, row, {}, where}', 'return {row < m ? 2 : 1, row, x, where}']) {
 			expect(lineOf(code, needle), needle).toBeGreaterThan(0);
 		}
 	});
 
-	it('the article example: x = 1, y = 2 (mod 7)', () => {
+	it('the worked example: rank 2, z free, x = (3, 4, 0) (mod 7)', () => {
 		const steps = collect(gauss(EXAMPLE_ROWS, EXAMPLE_MOD, code));
+		expect(steps.map((s) => s.msg)).toEqual(['start', 'search', 'swap', 'normalize', 'eliminate', 'searchHere', 'normalize', 'eliminate', 'eliminate', 'noPivot', 'many']);
 		const final = steps.at(-1)!;
-		expect(final.msg).toBe('unique');
-		expect(final.state.x).toEqual([1, 2]);
+		expect(final.state.x).toEqual([3, 4, 0]);
+		expect(final.state.where).toEqual([0, 1, -1]);
 		expect(final.state.a).toEqual([
-			[1, 0, 1],
-			[0, 1, 2],
+			[1, 0, 1, 3],
+			[0, 1, 2, 4],
+			[0, 0, 0, 0],
 		]);
-		expect(steps.length).toBeGreaterThanOrEqual(8);
-		expect(steps.length).toBeLessThanOrEqual(80);
+		expect(bruteSolutions(EXAMPLE_ROWS, 7).length).toBe(7);
+		const bad = collect(gauss([[0, 3, 6, 5], [2, 1, 4, 3], [4, 5, 0, 5]], 7, code));
+		expect(bad.at(-1)!.msg).toBe('inconsistent');
+		expect(bad.at(-1)!.state.a[2]).toEqual([0, 0, 0, 1]);
 	});
 
 	it('powMod gives inverses', () => {
@@ -65,8 +69,8 @@ describe('gaussian elimination visualizer model', () => {
 	});
 
 	it('parses and validates input', () => {
-		expect(parseMatrix('1 1 3; 2 1 4')).toEqual(EXAMPLE_ROWS);
-		expect(formatMatrix(EXAMPLE_ROWS)).toBe('1 1 3; 2 1 4');
+		expect(parseMatrix('0 3 6 5; 2 1 4 3; 4 5 0 4')).toEqual(EXAMPLE_ROWS);
+		expect(formatMatrix(EXAMPLE_ROWS)).toBe('0 3 6 5; 2 1 4 3; 4 5 0 4');
 		expect(parseMatrix('1 2; 3')).toBeNull();
 		expect(parseMatrix('1')).toBeNull();
 		expect(parseMatrix('1 a 3')).toBeNull();

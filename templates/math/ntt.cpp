@@ -1,9 +1,13 @@
-// Template: NTT convolution
-// Signal: exact convolution modulo 998244353.
-// Assumes: transform length is a power of two supported by MOD - 1 and coefficients live modulo 998244353.
-// Exposes: ntt(a, invert) and convolution(a, b).
-// Complexity: O(n log n).
-// Main trap: copying it to a modulus without the required primitive root structure.
+// Template: NTT convolution (exact, modulo 998244353)
+// Signal: convolution / polynomial product whose answer is asked modulo 998244353, or exact
+//   integer coefficients below 998244353 (counts, indicator correlations).
+// Assumes: coefficient vectors are 0-based (a[i] is the coefficient of x^i), both non-empty, with
+//   entries in [0, MOD); |a| + |b| - 1 <= 2^23 (MOD - 1 = 119 * 2^23); 3 is a primitive root mod MOD.
+// Exposes: ntt(a, invert) on a power-of-two length, convolution(a, b) -> vector<int> modulo MOD.
+// Complexity: O(N log N) time with N = the smallest power of two >= |a| + |b| - 1;
+//   O(N) memory (two int arrays of N entries).
+// Main trap: copying it to a modulus without a large power of two in MOD - 1 (10^9 + 7 has only 2^1),
+//   or forgetting the inverse root / the final multiplication by n^(-1).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/fft-ntt/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/fft-ntt/convolution/

@@ -1,0 +1,623 @@
+---
+title: "Minimum Enclosing Circle"
+description: "The smallest circle that contains a set of points: why at most three points define it, Welzl's randomized incremental algorithm in expected O(n) with the backward-analysis proof, exact integer in-circle tests instead of epsilons, and the relatives: Seidel's randomized LP, Megiddo's deterministic O(n), enclosing spheres, a center on a line, and covering with a fixed radius."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/geometry/vector-orientation
+  - topics/advanced/randomized-algorithms
+related:
+  - topics/geometry/convex-hull
+  - topics/geometry/nearest-pair
+  - topics/geometry/half-plane-intersection
+  - topics/advanced/simplex
+  - topics/advanced/metric-tsp-k-center
+  - topics/foundations/patterns/ternary-search
+templates:
+  - templates/geometry/min-enclosing-circle.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3f; roadmap W3 'geometry/minimum-enclosing-circle'; CP-Algorithms Minimum Enclosing Circle cited per the 2026-12-03 audit), pageType technique. Core: at most three points define the circle (proved), Welzl's three nested loops with the support lemma (proved, with existence), expected O(n) by backward analysis (<= 10n side tests in expectation; measured about 7n), exact predicates (Thales dot product for a diameter, the in-circle determinant for three points) with derived bounds (long long at 1e4, __int128 up to 5e8), the double trap at R = 5e8 (power exactly 1, invisible to double). Motivating problem: Library Checker Minimum Enclosing Circle (which points lie on the circle), statement, limits, sample and reference solution read from yosupo06/library-checker-problems geo/minimum_enclosing_circle on 2026-12-03; exact output, no checker needed. The roadmap named SPOJ ALIENS; SPOJ answered 403 to automated access, so it is a ladder item and Library Checker is the motivating problem. Going Deeper: recursive Welzl, real coordinates with an epsilon, Seidel's randomized incremental 2D LP (same backward analysis), Megiddo's prune-and-search, enclosing spheres in 3D, a center restricted to a line (convex in the position), covering the most points with a fixed radius (angular sweep), the farthest-point Voronoi view. Figure plan: overview yes (the sample's final circle), step figures 5 (viz/minimum-enclosing-circle/figures.ts, numbers asserted in figures.test.ts), counterexample figure (farthest pair), visualizer yes (geometry engine, WelzlViz: the template's loops in the given order, 37 steps on the sample). Kit: brute O(n^4) with a different characterisation (diameter pair or non-obtuse triangle that contains everything), 12 edge cases, 6 max shapes; template test: side() against a rational center, 30 000 random sets and 300 sets of 10-40 points vs the brute force, cocircular lattice rings (x^2 + y^2 = 25 and 1105^2, 108 points), collinear sets, duplicates, coordinates up to 5e8. Injected bugs caught: no shuffle (max seed 1, killed after 10 s), inner circle through j, k only (edge 2), int predicates (edge 10, UBSan overflow), 'on' counted as inside in the Thales test (edge 1); template: no orientation fix of the determinant (side vs rational), wrong middle support, inner loop k < i, middle loop j + 1 < i (all vs brute). VNOJ: none found (no VNOI Wiki article on the topic in data/vnoj-index.json). Open questions: the AtCoder ABC151 F, SPOJ ALIENS, Luogu P1742 and Codeforces 1059D notes are from memory (statements not fetchable); Vietnamese terms (đường tròn bao nhỏ nhất, điểm tựa, phân tích ngược) need glossary entries."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import WelzlViz from '~/components/viz/minimum-enclosing-circle/WelzlViz.svelte';
+import { welzlDemo, counterDemo, workedSteps } from '~/components/viz/minimum-enclosing-circle/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+The **minimum enclosing circle** of a point set is the smallest circle that contains every point. It is unique, and at most three of the
+points lie on it "by force". **Welzl's algorithm** adds the points in random order and rebuilds the circle only when a point falls outside;
+a short probability argument (backward analysis) shows that this costs expected $O(n)$. With integer coordinates every decision is an exact sign.
+
+## At A Glance
+
+- **Use when:** "the smallest circle (disc) containing all points", "one tower / one depot / one sensor that reaches everyone, minimise its range",
+  "the Euclidean 1-center", "which points lie on that circle", "the smallest radius $r$ such that some disc of radius $r$ covers all points".
+- **Do not use when:**
+  - the center must lie on a given line or segment: the cost is convex in the position, use [ternary search](../../foundations/patterns/ternary-search/) ([Variants](#a-center-on-a-line));
+  - the radius is fixed and you want the most points covered: an angular sweep around each point, $O(n^2 \log n)$ ([Variants](#the-most-points-under-a-circle-of-fixed-radius));
+  - you need $k \ge 2$ circles: the $k$-center problem, NP-hard in general ([Metric TSP And k-Center](../../advanced/metric-tsp-k-center/));
+  - the distance is Manhattan or Chebyshev: the "circle" is a square, and the answer comes from the bounding box (after the 45° rotation for Manhattan; [Manhattan Distance](../manhattan-distance/)).
+- **Key idea:** if a new point is outside the current circle, it lies **on** the new minimum circle; fixing it reduces the problem to one with fewer
+  free points, down to three fixed points. In a random order a point is outside with probability at most $3/i$.
+- **Complexity:** expected $O(n)$ time (at most $10n$ inside/outside tests in expectation), worst case $O(n^3)$ for an unlucky order; $O(n)$ memory for the shuffled copy, 3.2 MB at $n = 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [min-enclosing-circle.cpp](#the-template): `min_enclosing_circle(pts)` returns the circle as its 1–3 **support** points, `side(C, q)` says inside / on / outside exactly, `center_radius(C)` gives the center and radius for printing; points in a 0-based `vector<Point>`, integer coordinates up to $5 \cdot 10^8$.
+- **Main trap:** forgetting the random shuffle (sorted or adversarial input makes it quadratic or worse), and deciding "inside / on" with doubles and an epsilon ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. explain why the minimum circle is unique and defined by at most three points;
+  2. run Welzl's algorithm by hand and code it with exact integer predicates;
+  3. prove its expected $O(n)$ running time by backward analysis;
+  4. (Going Deeper) adapt the idea to a 2D linear program (Seidel), to spheres, to a center on a line, and to a fixed radius.
+
+## Before You Start
+
+- **Orientation and dot product** ([Vector And Orientation](../vector-orientation/)): `cross(b − a, c − a)` says left / right / collinear, `dot` says acute / right / obtuse, both exactly in integers.
+- **Expected running time** ([Randomized Algorithms](../../advanced/randomized-algorithms/)): a Las Vegas algorithm always answers correctly; its running time is a random variable, and we bound its expectation with linearity of expectation.
+- **Circles:** a circle is a center $O$ and a radius $r$; a point $q$ is inside when $|q - O| < r$. Three points that are not collinear lie on exactly one circle (the circumcircle); two points lie on infinitely many, the smallest being the one with the segment as diameter.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Is the point $(1, 1)$ inside, on or outside the circle with diameter $(0, 0)$–$(2, 0)$? Answer without computing a square root.
+2. Points $(0, 0)$, $(2, 0)$, $(4, 0)$: how many circles pass through all three?
+3. A loop runs $n$ times; in round $i$ it does $i$ units of work with probability $1/i$ and 1 unit otherwise. What is the expected total work?
+
+<Hint title="Answers">
+1. On it: $(0 - 1, 0 - 1) \cdot (2 - 1, 0 - 1) = -1 + 1 = 0$, a right angle, so the point is on the circle (Thales' theorem). Negative would be inside, positive outside ([Vector And Orientation](../vector-orientation/)).
+2. None: three collinear points lie on no circle. The smallest circle that **contains** them is the one with diameter $(0, 0)$–$(4, 0)$.
+3. At most $\sum_i (i \cdot \tfrac{1}{i} + 1) = 2n$: linearity of expectation, round by round ([Randomized Algorithms](../../advanced/randomized-algorithms/)).
+</Hint>
+
+**Key terms**
+
+- **minimum enclosing circle (MEC):** the circle of smallest radius that contains every point (on or inside).
+- **support:** the 1–3 input points that define the circle: one point (radius 0), two points (a diameter), or three points (the circle through them).
+- **randomized incremental algorithm:** add the input in random order and repair the answer after each addition.
+- **backward analysis:** bound the probability that the last added item changed the answer by looking at the answer *after* it was added: only the few items that define it could have changed it.
+- **in-circle test:** the sign of a 3 × 3 determinant that says whether a point is inside, on or outside the circle through three points.
+- **Las Vegas algorithm:** always correct, with a random running time (Welzl's algorithm is one).
+
+## Motivating Problem: Minimum Enclosing Circle
+
+> Given $N$ distinct points $p_i = (x_i, y_i)$ with integer coordinates, let $C$ be the minimum enclosing circle of the points.
+> For each $i = 0, 1, \dots, N - 1$, print `1` if $p_i$ lies on the circumference of $C$ and `0` otherwise, as one string of length $N$.
+> Limits: $2 \le N \le 10^5$, $|x_i|, |y_i| \le 10^4$. Time limit 5 s.
+
+This is Library Checker [Minimum Enclosing Circle](https://judge.yosupo.jp/problem/minimum_enclosing_circle). Input: `N`, then `N` lines `x y`; output one 0/1 string.
+Points are numbered from 0, as in the statement. The answer depends only on exact signs, so the judge compares the string as it is: there is no tolerance to hide behind.
+
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`-1 1`<br />`0 0`<br />`0 -1`<br />`1 3`<br />`1 -2`<br />`2 0`<br />`3 2`<br />`4 1` | `10011001` |
+
+By hand: the circle with center $(1.5, 0.5)$ and $r^2 = 6.5$ passes through $p_0 = (-1, 1)$ (squared distance $2.5^2 + 0.5^2 = 6.5$), $p_3 = (1, 3)$, $p_4 = (1, -2)$ and $p_7 = (4, 1)$.
+The other points are closer: $p_6 = (3, 2)$ is at squared distance $1.5^2 + 1.5^2 = 4.5$. These four boundary points do not all lie in one half of the circle, so no smaller circle can contain them ([Why It Works](#the-minimum-circle-is-unique-and-has-at-most-three-defining-points)). Answer `10011001`.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+The minimum circle touches at least two points (otherwise shrink it). If it touches exactly two, they are a diameter; otherwise three of its points define it.
+So try every pair as a diameter and every triple as a circumcircle, keep the circles that contain all points, and take the smallest:
+about $n^4 / 6$ point tests, $1.7 \cdot 10^{19}$ at $n = 10^5$. Hopeless, but it is the kit's brute force (with an exact way to pick "the smallest", [below](#generate-tests-and-compare)).
+
+### Grow The Circle One Point At A Time
+
+Keep the minimum circle of the points seen so far. Add the next point $p_i$:
+
+- if $p_i$ is inside or on the circle, the circle is still the minimum one: nothing to do;
+- if $p_i$ is outside, the new minimum circle must pass **through** $p_i$ ([the support lemma](#the-support-lemma)). Recompute it from scratch for the points $p_0..p_i$ with $p_i$ forced onto the circle.
+
+The recomputation is the same procedure one level down: grow a circle through $p_i$ by adding $p_0, p_1, \dots$; when some $p_j$ falls outside, both $p_i$ and $p_j$ are forced onto the circle;
+one more level and three points are forced, and three points determine the circle. That is the whole algorithm: three nested loops.
+
+<GeometryFrame demo={welzlDemo} step="last" lang="en" />
+
+What to notice: the final circle of the sample is defined by three **support** points (here 7, 4 and 0), a fourth point (3) happens to lie on it too, and the other four are inside; the algorithm never computes a square root to decide this.
+
+### Why The Order Must Be Random
+
+A rebuild of the outer loop costs $O(i)$ (or more, with its own inner rebuilds). If every new point lands outside (points sorted by distance from the center, for example), the work is $\Theta(n^2)$ or worse.
+In a **random** order, $p_i$ is outside the circle of $p_0..p_{i-1}$ only if it is one of the at most three points that define the circle of $p_0..p_i$: probability at most $3/i$.
+A rebuild that costs $O(i)$ and happens with probability $3/i$ costs $O(1)$ on average, so the whole algorithm is expected $O(n)$ ([the proof](#expected-on-by-backward-analysis)).
+
+### How Far It Scales
+
+Counting inside/outside tests ($n$ points):
+
+- **brute force:** about $n^4 / 6$;
+- **Welzl, random order:** at most $n + 3n + 6n = 10n$ in expectation (one test per point per loop level, weighted by the rebuild probabilities $3/i$ and $2/j$); measured about $7n$ on random inputs, $7.2 \cdot 10^5$ tests at $n = 10^5$;
+- **Welzl, sorted by distance from the origin (no shuffle):** the kit's max test with $10^5$ points did not finish in 10 seconds.
+- **Memory:** the input (16 bytes per point, 1.6 MB at $n = 10^5$) and the shuffled copy (another 1.6 MB): about **3.2 MB**. No recursion.
+- **Number size:** each test is a sign of an integer expression. With $|x|, |y| \le C$ the in-circle determinant is at most $3 \cdot 8C^2 \cdot 8C^2 = 192 C^4$: $1.92 \cdot 10^{18}$ at $C = 10^4$ (fits `long long`, limit $9.22 \cdot 10^{18}$), $1.2 \cdot 10^{37}$ at $C = 5 \cdot 10^8$ (fits `__int128`, limit $1.7 \cdot 10^{38}$). A single product already reaches $6.4 \cdot 10^{17}$ at $C = 10^4$: `int` overflows.
+
+| n | brute force | 1 s? | Welzl (expected) | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10 | 1.7·10³ | yes | 100 | yes |
+| 100 | 1.7·10⁷ | yes | 10³ | yes |
+| 10³ | 1.7·10¹¹ | no | 10⁴ | yes |
+| 10⁵ | 1.7·10¹⁹ | no | 10⁶ | yes |
+
+The kit's solution runs the $10^5$-point max tests in under 0.2 s including input.
+
+## Worked Example, Step By Step
+
+The sample, processed in the given order (the template shuffles first; here the order is fixed so that you can follow it). There are 35 inside/outside tests; the outer loop rebuilds 6 times,
+the middle loop 9 times, the inner loop once.
+
+### Step 1: The First Diameter
+
+<GeometryFrame demo={welzlDemo} step={W.firstDiameter} lang="en" />
+
+What to notice: point 1 was outside the one-point circle of point 0, so it is forced onto the circle; re-adding point 0 forces it too, and two forced points give the circle with diameter 1–0.
+
+### Step 2: The Middle Loop Grows The Circle
+
+<GeometryFrame demo={welzlDemo} step={W.grow} lang="en" />
+
+What to notice: with point 3 forced, point 2 is outside the diameter circle 3–1, so the new circle is the diameter 3–2; the inner loop then checks points 0 and 1 against it (both inside).
+
+### Step 3: A Point On The Circle Does Not Trigger A Rebuild
+
+<GeometryFrame demo={welzlDemo} step={W.restart} lang="en" />
+
+What to notice: point 6 was exactly **on** the circle with diameter 4–3 (a right angle at 6, dot product 0) and caused nothing; point 7 is outside, so the outer loop restarts with point 7 forced.
+
+### Step 4: Point 7 Forces A Diameter
+
+<GeometryFrame demo={welzlDemo} step={W.diameter74} lang="en" />
+
+What to notice: re-adding points 0..3 around point 7 first gives the diameter 7–0 ($r^2 = 6.25$); point 4 is outside it, so the circle becomes the diameter 7–4 ($r^2 = 4.5$), smaller than before: the forced points change, so the radius need not grow inside a rebuild.
+
+### Step 5: Three Forced Points
+
+<GeometryFrame demo={welzlDemo} step={W.three} lang="en" />
+
+What to notice: point 0 is outside the diameter circle 7–4, so 7, 4 and 0 are all forced: the circle through them, $r^2 = 6.5$, center $(1.5, 0.5)$. The remaining tests find points 1, 2, 5 and 6 inside and point 3 on it: that is the answer `10011001`.
+
+## Guided Exercise
+
+The player runs the template's three loops on your points **in the order you type them** (no shuffle), with the exact `side()` test. Edit the points or press Random.
+
+<WelzlViz client:visible lang="en" />
+
+1. Before playing: in the sample order, which point causes the last outer rebuild, and how many outer rebuilds are there?
+2. Enter `0 0, 6 0, 0 8`. Which loop level does the final circle come from, and what is the answer string?
+3. Enter `0 0, 8 0, 4 7`. Predict the support of the final circle, then check.
+4. Enter the sample points sorted by distance from the origin: `0 0, 0 -1, -1 1, 2 0, 1 -2, 1 3, 3 2, 4 1`. Count the outer rebuilds and compare with the sample order.
+5. Enter four points of a square, `0 0, 2 0, 2 2, 0 2`. How many points end up on the circle, and how many support points does the algorithm keep?
+
+<Hint title="Check 1">
+Point 7, the sixth outer rebuild (points 0, 1, 2, 3, 4 and 7 rebuild; 5 and 6 do not).
+</Hint>
+
+<Hint title="Check 2">
+The middle loop: the right triangle's hypotenuse $(6, 0)$–$(0, 8)$ is a diameter, and $(0, 0)$ is exactly on that circle (dot product 0). Answer `111`.
+</Hint>
+
+<Hint title="Check 3">
+All three points: the triangle is acute (no dot product at a vertex is negative), so no diameter contains the third point; this is the [counterexample](#counterexample-the-farthest-pair-is-not-enough) triangle.
+</Hint>
+
+<Hint title="Check 4">
+Seven outer rebuilds out of eight points and 51 side tests, against 6 rebuilds and 35 tests in the sample order: almost every new point extends the circle. A random order avoids this on average; sorted input on purpose is how an adversary would attack a version without the shuffle.
+</Hint>
+
+<Hint title="Check 5">
+All four corners are on the circle (answer `1111`), but the support has only two points, the diagonal 2–0 as a diameter: the other two corners test "on" (a right angle), which counts as covered.
+</Hint>
+
+## Why It Works
+
+Write $\mathrm{mec}(P)$ for the minimum enclosing circle of a point set $P$, and $\mathrm{mec}(P, R)$ for the smallest circle that contains $P$ and has every point of $R$ **on** it (when such a circle exists).
+
+### The Minimum Circle Is Unique And Has At Most Three Defining Points
+
+**Uniqueness.** Suppose two different circles of the same minimum radius $r$ contain $P$. Then $P$ lies in their intersection (a lens). The circle with the lens's chord as diameter,
+centered at the midpoint of the two centers, contains the lens and has radius $\sqrt{r^2 - d^2/4} < r$ ($d$ = distance between the centers). Contradiction.
+
+**A characterisation.** A circle that contains $P$ is the minimum one exactly when its center lies in the convex hull of the points of $P$ **on** it. If the center were outside that hull,
+a line separates them, and moving the center a little towards the boundary points (and shrinking) keeps everything inside: not minimal. Conversely, if the center is in the hull of the
+boundary points, every other circle of the same or smaller radius misses one of them.
+
+**At most three.** By Carathéodory's theorem in the plane, a point in the convex hull of a set lies in the hull of at most three of them. So the minimum circle is the circle through
+two boundary points that are a diameter, or through three boundary points whose triangle contains the center (a non-obtuse triangle). These are the **support** points.
+
+### The Support Lemma
+
+**Lemma.** Let $p \in P$ and let $R$ be a set of points such that $\mathrm{mec}(P, R)$ exists. If $p$ is not inside or on $\mathrm{mec}(P \setminus \{p\}, R)$, then $\mathrm{mec}(P, R) = \mathrm{mec}(P \setminus \{p\}, R \cup \{p\})$: the point $p$ lies on the new circle.
+
+**Proof.** Describe a circle with center $O$ and radius $r$ by its **power function** $f(q) = |q - O|^2 - r^2$ (negative inside, zero on the circle, positive outside). Let $D_0 = \mathrm{mec}(P \setminus \{p\}, R)$ and $D_1 = \mathrm{mec}(P, R)$ with power functions $f_0, f_1$,
+and suppose $p$ is strictly inside $D_1$. For $0 \le \lambda \le 1$, $f_\lambda = (1 - \lambda) f_0 + \lambda f_1$ is again the power function of a circle $D_\lambda$ (the $|q|^2$ terms add up to $|q|^2$), with center $O_\lambda = (1 - \lambda) O_0 + \lambda O_1$ and
+
+$$
+r_\lambda^2 = (1 - \lambda) r_0^2 + \lambda r_1^2 - \lambda (1 - \lambda) |O_0 - O_1|^2 .
+$$
+
+Every point of $P \setminus \{p\}$ has $f_0 \le 0$ and $f_1 \le 0$, hence $f_\lambda \le 0$; every point of $R$ has $f_0 = f_1 = 0$, hence stays on $D_\lambda$. Since $f_\lambda(p)$ is continuous, positive at $\lambda = 0$ and negative at $\lambda = 1$,
+some $\lambda^* < 1$ has $p$ on $D_{\lambda^*}$, so $D_{\lambda^*}$ contains $P$ with $R$ on it. Now $r_0 \le r_1$ ($D_1$ is also a candidate for the smaller problem), and $D_0 \ne D_1$ (otherwise $p$ would be inside $D_0$), so the formula gives $r_{\lambda^*} < r_1$.
+That contradicts the minimality of $D_1$. So $p$ is on $D_1$.
+
+**The algorithm follows the lemma.** The outer loop keeps $\mathrm{mec}(\{p_0..p_{i}\})$. When $p_i$ is outside, the middle loop computes $\mathrm{mec}(\{p_0..p_{i-1}\}, \{p_i\})$ by the same rule one level down,
+and the inner loop computes $\mathrm{mec}(\{p_0..p_{j-1}\}, \{p_i, p_j\})$; with three forced points the circle is determined. **Existence:** the circle of the level above contains the current prefix and has the forced points on it, so each
+constrained circle exists. In particular the inner loop never has to build a circle through three **collinear** points: a point beyond the segment $p_i p_j$ is outside every circle through $p_i$ and $p_j$, which would contradict existence.
+
+### Expected O(n) By Backward Analysis
+
+Fix the set of the first $i + 1$ points; in a random order, every one of them is equally likely to be the last one, $p_i$. The circle $\mathrm{mec}(p_0..p_i)$ is determined by at most three support points.
+If $p_i$ is not one of them, removing it does not change the circle, so $p_i$ is inside the previous circle and nothing happens. Hence
+
+$$
+\Pr[p_i \text{ triggers a rebuild}] \le \frac{3}{i + 1}.
+$$
+
+The same argument inside a rebuild, with $p_i$ already forced, needs only two more support points: $\Pr[p_j \text{ triggers the inner loop}] \le \frac{2}{j + 1}$. The inner loop costs $j$ tests, so a middle loop over $i$ points costs at most
+$i + \sum_{j < i} \frac{2}{j+1} \cdot j \le 3i$ tests in expectation, and the whole algorithm at most
+
+$$
+n + \sum_{i} \frac{3}{i + 1} \cdot 3i \le 10n.
+$$
+
+This is **backward analysis**: instead of asking "will the new point be outside?" (hard), look at the situation after the step and ask "was the last point one of the few that matter?" (easy). Measured: about $7n$ tests.
+The bound is on the **expectation**; any single run may be slower, but a run much slower than $10n$ is unlikely (Markov's inequality: more than $100n$ tests with probability at most $1/10$).
+
+### Counterexample: The Farthest Pair Is Not Enough
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: a tempting shortcut is "take the two farthest points as a diameter". For the acute triangle $(0, 0)$, $(8, 0)$, $(4, 7)$ the farthest pair is at distance $\sqrt{65}$, but the third point is outside that circle; the true answer passes through all three points. The diameter shortcut is only right when every point lies inside it, which is exactly the middle loop's check.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/geometry/min-enclosing-circle.cpp" mark="45-51,52-57,60-62,65-78" />
+
+- **Lines 45–51 (one point, a diameter):** a one-point circle contains only that point; for a diameter $a b$, $q$ is inside exactly when the angle $a q b$ is obtuse, so the sign of `dot(q, a, b)` decides (Thales' theorem). No center, no square root.
+- **Lines 52–57 (three points):** the in-circle determinant is positive exactly when $q$ is inside the circle through $a, b, c$ **taken counter-clockwise**; for a clockwise triple the sign flips, which line 56 corrects.
+- **Lines 60–62 (shuffle):** the random order is what makes the bound hold. A time-seeded generator also protects you from inputs built against a fixed seed ([Anti-Hack Workflow](../../../notebook/anti-hack-workflow/)).
+- **Lines 65–78 (the three loops):** each loop rebuilds the circle with its forced points and re-adds the earlier points. A test result of 0 (on the circle) counts as covered.
+
+`center_radius` is only for printing: the decisions never use rounded numbers. With $|x|, |y| \le 5 \cdot 10^8$ every predicate is exact in `__int128` ([numbers](#how-far-it-scales)).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/minimum-enclosing-circle/minimumenclosingcircle.cpp" />
+
+Notes: the function shuffles its **copy**, so `pts` keeps the input order for the answer string. A point is printed as `1` when `side()` returns 0; points that are on the circle but not in the support (like point 3 of the sample) are found the same way.
+At $|x|, |y| \le 10^4$ `long long` would suffice; `__int128` costs little and keeps the template safe for larger inputs.
+
+## Common Mistakes
+
+1. **No shuffle, or a fixed seed.** The bound is an average over random orders. Sorted input (by $x$, or by distance from a center) makes almost every point a rebuild.
+
+   ```cpp
+   Circle C;                       // no shuffle(pts...) before the loops
+   for (int i = 0; i < n; ++i) { ... }
+   ```
+
+   Tiny test: the kit's max shape 1 (random points sorted by distance from the origin) runs more than 10 s instead of 0.2 s.
+
+2. **Doubles and an epsilon for "inside / on".** The gap between "on" and "just outside" can be far below double precision. With $R = 5 \cdot 10^8$, the point $(R, 1)$ is outside the circle $x^2 + y^2 = R^2$ by a power of exactly 1, but `R * R + 1 == R * R` in `double`, so the computed distance equals the radius and any epsilon calls it "on".
+
+   ```cpp
+   bool inside(Pt c, double r, Pt q) { return hypot(q.x - c.x, q.y - c.y) <= r + 1e-9; }
+   ```
+
+   Tiny test: the circle through $(R, 0)$, $(0, R)$, $(-R, 0)$ and the point $(R, 1)$. At Library Checker's $10^4$ the only guaranteed lower bound on a nonzero gap $|q - O|^2 - r^2$ is $1/|d|$, where $d = 2\,\mathrm{cross}$ (the denominator of the center) can reach $1.6 \cdot 10^9$; that is why the template uses exact signs instead of choosing an epsilon.
+
+3. **The inner circle without the outer forced point.** In the innermost loop the circle must pass through $p_i$, $p_j$ **and** $p_k$; building it through $p_j$ and $p_k$ only (or resetting the middle loop to `{p[j]}`) breaks the lemma.
+
+   ```cpp
+   C.k = 2, C.p[0] = pts[j], C.p[1] = pts[k];   // forgot pts[i]
+   ```
+
+   Tiny test: the sample (kit edge case 2) prints a wrong string.
+
+4. **`int` in the predicates.** The diameter test fits in `int` at $10^4$ ($8 \cdot 10^8$), the in-circle determinant does not (one product is $6.4 \cdot 10^{17}$).
+
+   ```cpp
+   int det = (ax * ax + ay * ay) * (bx * cy - by * cx) + ...;
+   ```
+
+   Tiny test: kit edge case 10 (108 cocircular points of radius 1105); the sanitizer reports the overflow.
+
+5. **"On the circle" counted as outside (or as inside where the problem asks for "on").** In the loops, a point on the circle is covered (`>= 0`); in the answer, "on" must be told apart from "inside". Mixing the two up either prints wrong flags or rebuilds forever on cocircular points.
+
+   ```cpp
+   return d <= 0 ? 1 : -1;   // the Thales test can no longer say "on"
+   ```
+
+   Tiny test: kit edge case 1 ($N = 2$: both points must print `1`).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to the minimum enclosing circle.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Minimum Enclosing Circle (motivating) | every pair as a diameter, every non-obtuse triangle as a circumcircle, $O(n^4)$ | 12 |
+
+The brute force does not compare radii (that would need fractions): it uses the [characterisation](#the-minimum-circle-is-unique-and-has-at-most-three-defining-points) instead. A circle that contains every point is the minimum one when its center is in the hull of its support,
+so the first containing diameter, or the first containing circle through a non-obtuse triangle, **is** the answer. The output is unique, so outputs are compared token by token.
+
+<CodeFromFile path="solutions/geometry/minimum-enclosing-circle/minimumenclosingcircle.gen.cpp" mark="11-23" />
+
+The marked lines are the edge list. Small inputs have at most 9 points on a grid of side at most 11, so cocircular and collinear points are common. Max inputs have $10^5$ points in six shapes:
+uniform, sorted by distance from the origin (the no-shuffle killer), lattice points within 1 of a large circle, the 108-point ring plus inner points, a thin strip, and a 316 × 316 grid.
+
+<CodeFromFile path="solutions/geometry/minimum-enclosing-circle/minimumenclosingcircle.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh minimumenclosingcircle 500` in `solutions/geometry/minimum-enclosing-circle` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/min-enclosing-circle.cpp templates/geometry/min-enclosing-circle.test.cpp solutions/geometry/minimum-enclosing-circle --max 6` from the repo root.
+The template test (`min-enclosing-circle.test.cpp`) checks `side()` against an independent rational computation of the center, then the whole algorithm against the brute force on random sets, cocircular lattice rings, collinear sets, duplicates and coordinates up to $5 \cdot 10^8$.
+
+**What the kit caught.** With bugs injected on purpose: removing the shuffle was killed after 10 s on max seed 1; building the inner circle through $p_j, p_k$ only (mistake 3) failed on edge case 2; `int` predicates (mistake 4) failed on edge case 10 with an overflow report;
+a Thales test that cannot say "on" (mistake 5) failed on edge case 1. In the template test, dropping the orientation fix of the determinant failed the rational check, and a wrong middle support, an inner loop over `k < i` and a middle loop that skips the last point all failed against the brute force.
+
+**When a test fails,** print the support points of your circle and of the brute force's, and the sign of `side()` for each input point against both circles. A point that is "outside" your final circle means a loop skipped a point; two different circles that both contain everything mean a predicate sign is wrong.
+
+**Edge-case checklist for the minimum enclosing circle:**
+
+- $n = 1$ and $n = 2$; duplicate points (when the problem allows them);
+- all points collinear (horizontal, vertical, diagonal): only the two ends are on the circle;
+- a right triangle (a point exactly on the diameter circle), an obtuse triangle (the third point inside), an acute triangle (all three on it);
+- many cocircular points (lattice points of $x^2 + y^2 = 25$ or $1105^2$), and points within 1 of the circle;
+- the largest coordinates (overflow of the predicates);
+- input sorted so that every point extends the circle (the shuffle).
+
+The generator covers every item except duplicates, which the problem excludes; the template test covers duplicates and $n = 1$.
+
+## Going Deeper
+
+This layer collects the variants of the problem and of the method: the recursive form of Welzl's algorithm, real coordinates, the same randomized incremental idea for 2D linear programming,
+deterministic linear time, higher dimensions, a constrained center, a fixed radius, and where the problem sits among facility-location questions.
+
+## Variants
+
+### Welzl's Recursive Formulation
+
+Welzl's original paper writes the algorithm as one recursive function `welzl(P, R)` = the smallest circle containing $P$ with $R$ on it: if $P$ is empty or $|R| = 3$, return the circle defined by $R$;
+otherwise remove a random $p$, compute $D = $ `welzl(P \ {p}, R)`, and if $p \notin D$ return `welzl(P \ {p}, R ∪ {p})`. It is the same computation as the three loops (the loops are its iterative unrolling with a fixed random order),
+with the same expected $O(n)$ bound; the recursion depth is $n$, so in C++ the loop version is the safe one.
+
+**Pitfall:** the recursive version with depth $10^5$ overflows the default stack on many judges; use the loops.
+
+### Real Coordinates And An Epsilon
+
+When the input has real coordinates (SPOJ *ALIENS*, Luogu P1742), exact signs are not available. Use `long double` centers and radii and a relative tolerance in the "outside" test:
+`dist2(c, q) > r2 * (1 + 1e-12)` (a squared comparison avoids a square root). This is the form on CP-Algorithms. Because the decisions only rebuild the circle when a point is clearly outside, a slightly too generous
+tolerance changes the radius by about the tolerance, which is fine when the answer is printed with a few decimals.
+
+**Pitfall:** an absolute epsilon such as `1e-9` is meaningless when coordinates reach $10^6$ (the squared distances are $10^{12}$); scale the tolerance with the numbers, or compare squared distances with a relative bound.
+
+### Seidel's Randomized Incremental 2D Linear Program
+
+The same proof pattern solves a linear program in two variables: maximise $c \cdot x$ subject to $n$ half-planes $a_i \cdot x \le b_i$. Add the half-planes in random order and keep the optimum $v_i$ of the first $i$.
+If $v_{i-1}$ satisfies the new constraint, nothing changes. Otherwise the new optimum lies **on** the new line (the analogue of the support lemma), which is a 1D LP over the earlier $i - 1$ constraints, $O(i)$.
+The optimum is defined by two constraints, so by backward analysis the rebuild probability is at most $2/i$, and the expected time is $O(n)$ (Seidel 1991; in $d$ dimensions $O(d!\, n)$).
+To avoid an unbounded start, add a large bounding box first. The [Simplex](../../advanced/simplex/) and [Half-Plane Intersection](../half-plane-intersection/) pages cover the general LP and the feasible region itself.
+
+### Megiddo's Deterministic O(n)
+
+Megiddo (1983) solved the minimum enclosing circle in **worst-case** linear time by prune and search: pair up the points, use the perpendicular bisectors of the pairs and a median to decide on which side of a test line the center lies,
+and throw away a constant fraction of the points each round. It is a landmark of computational geometry and a heavy implementation; in contests the randomized algorithm is always preferred.
+
+### Spheres In Three Dimensions
+
+The algorithm extends to the minimum enclosing sphere in $d$ dimensions: up to $d + 1$ support points, $d + 1$ nested levels, and expected $O((d+1)!\, n)$ time; in 3D, four loops and the circumsphere of four points
+(or the circumcircle of three points in their plane, or a diameter). The exact predicate is the 4 × 4 in-sphere determinant. In practice 3D implementations use floating point with care, or a
+simple **iterative shrinking** heuristic (move the center a shrinking step towards the farthest point) when only an approximation is needed.
+
+### A Center On A Line
+
+If the center must lie on a line (a river, a road), the radius needed at position $t$ along the line is $f(t) = \max_i |q(t) - p_i|$, a maximum of convex functions, hence convex.
+[Ternary search](../../foundations/patterns/ternary-search/) on $t$ gives $O(n \log(1/\varepsilon))$. Codeforces 1059D *Nature Reserve* is the "circle must touch the river" version, usually solved by binary search on the radius.
+
+**Pitfall:** ternary search on a convex function that is flat on an interval still works for the value but not for the position; return the value.
+
+### The Most Points Under A Circle Of Fixed Radius
+
+The dual question "a circle of radius $r$ is given; place it to cover as many points as possible" has a different algorithm. Some optimal circle has a point on its boundary. For each point $p$, the
+centers of radius-$r$ circles through $p$ form a circle around $p$; each other point $q$ within $2r$ is covered on an arc of angles. An angular sweep over these arcs finds the best angle: $O(n^2 \log n)$ in all.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| integer coordinates, exact answer or "which points are on it" | the template (exact predicates) | expected $O(n)$ |
+| real coordinates, print the radius | the same loops with `long double` and a relative tolerance | expected $O(n)$ |
+| linear objective, half-plane constraints, two variables | Seidel's randomized incremental LP | expected $O(n)$ |
+| 3D points | four nested loops with the in-sphere test | expected $O(n)$ |
+| center restricted to a line | ternary search on the position | $O(n \log(1/\varepsilon))$ |
+| fixed radius, cover the most points | angular sweep per point | $O(n^2 \log n)$ |
+| several centers | $k$-center ([Metric TSP And k-Center](../../advanced/metric-tsp-k-center/)) | NP-hard; greedy 2-approximation |
+
+## Special Cases And Optimisations
+
+- **$n = 1$, duplicates.** One point gives a circle of radius 0; duplicates test "on" and are covered. The template handles both.
+- **All points collinear.** The answer is the diameter between the two extreme points; the algorithm finds it without a special case, because a third point is never outside a diameter circle through collinear points.
+- **Many cocircular points.** The loops keep only three support points; the others test "on". Counting all points on the circle (the motivating problem) is one more pass.
+- **Bounding the work.** A quick preliminary circle (for example the diameter of the two extreme points in $x$) does not change the expected bound; the shuffle does all the work.
+- **Speed.** The expected $\le 10n$ tests are each a dozen multiplications: $10^6$ points run in well under a second. Reading the input dominates.
+
+## Connections And History
+
+- **Randomized incremental algorithms.** The same "add in random order, backward analysis" proof gives expected $O(n)$ for 2D linear programming (Seidel), expected $O(n \log n)$ for Delaunay triangulation and convex hulls in 3D (Clarkson and Shor), and the expected cost of building a treap by insertion. See [Randomized Algorithms](../../advanced/randomized-algorithms/).
+- **Geometry primitives.** The diameter test is a [dot product](../vector-orientation/); the in-circle determinant is the lifting of points to the paraboloid $z = x^2 + y^2$, where "inside the circle" becomes "below the plane through three lifted points": an orientation test one dimension up. The same predicate drives Delaunay triangulation.
+- **Facility location.** The minimum enclosing circle is the Euclidean **1-center**. With $k$ centers it becomes $k$-center, NP-hard and approximable within a factor 2 by the farthest-first greedy ([Metric TSP And k-Center](../../advanced/metric-tsp-k-center/)). The farthest-point Voronoi diagram is the classical deterministic route: the center is a vertex of it or the midpoint of a diameter pair.
+- **Related point-set problems.** [Convex Hull](../convex-hull/): only hull vertices can be support points, so computing the hull first is valid but unnecessary. [Nearest Pair](../nearest-pair/): the "smallest" problem on pairs rather than on a covering circle.
+- **History.** Sylvester posed the problem in 1857. Megiddo (1983) gave the first deterministic linear-time algorithm. Welzl (1991) gave the short randomized algorithm used here, building on Seidel's randomized LP (1991); the backward-analysis style of proof is from Seidel and from Clarkson and Shor (1989).
+
+## Check Yourself
+
+1. Points $(0, 0)$, $(4, 0)$, $(2, 1)$: what are the support points of the minimum circle and its radius?
+
+<Hint title="Answer">
+The obtuse angle is at $(2, 1)$ ($(-2, -1) \cdot (2, -1) = -3 < 0$), so it is inside the circle with diameter $(0, 0)$–$(4, 0)$: support $(0, 0)$, $(4, 0)$, radius 2 ([Why It Works](#the-minimum-circle-is-unique-and-has-at-most-three-defining-points)).
+</Hint>
+
+2. **Find the bug.** A contestant writes the middle loop as `for (int j = 0; j < i; ++j) if (side(C, pts[j]) < 0) { C = Circle{2, {pts[j], pts[i]}}; for (int k = 0; k < i; ++k) ... }`. What is wrong?
+
+<Hint title="Answer">
+The inner loop must run over `k < j`, not `k < i`: the points between `j` and `i` have not been checked against the circle with $p_i$ forced yet, and the inner loop's circle (three forced points) may then exclude them. The kit's template test catches it against the brute force ([What the kit caught](#generate-tests-and-compare)). The order `{pts[j], pts[i]}` itself is fine.
+</Hint>
+
+3. **Is the bound still valid?** An adversary gives the points sorted by angle around the origin and the solution does not shuffle. Does the expected $O(n)$ bound still apply?
+
+<Hint title="Answer">
+No: the bound is an expectation over the algorithm's **own** random order. Without a shuffle there is no randomness, and an adversarial order makes it quadratic or worse ([mistake 1](#common-mistakes)). With the shuffle, the input order does not matter at all.
+</Hint>
+
+4. Why is the probability bound $3/i$ in the outer loop but $2/j$ in the middle loop?
+
+<Hint title="Answer">
+In the outer loop the circle of the first $i$ points has up to three support points, any of which could be the last one added. In the middle loop $p_i$ is already forced onto the circle, so only two more support points are free ([backward analysis](#expected-on-by-backward-analysis)).
+</Hint>
+
+5. In 3D the minimum enclosing sphere has up to how many support points, and how many nested loops does the algorithm need?
+
+<Hint title="Answer">
+Four support points (a circumsphere of a tetrahedron) and four nested loops ([Spheres In Three Dimensions](#spheres-in-three-dimensions)).
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Build one radio tower that reaches all $n$ villages; minimise the range." (b) "Build two towers; minimise the larger range." (c) "A circle of radius 5 is given; cover as many points as possible." (d) "The tower must stand on the highway $y = 0$; minimise its range." (e) "Find the smallest square (axis-parallel) that contains all points." (f) "Which of the input points lie on the smallest enclosing circle?"
+
+<Hint title="Answer">
+(a) this page. (b) not this page: 2-center (a harder special case of [k-center](../../advanced/metric-tsp-k-center/); exact algorithms exist for $k = 2$ but are heavy). (c) not this page: angular sweep ([Variants](#the-most-points-under-a-circle-of-fixed-radius)). (d) this page's [line variant](#a-center-on-a-line): ternary or binary search. (e) not this page: the bounding box, side $\max(\Delta x, \Delta y)$. (f) this page (the motivating problem).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Library Checker, AtCoder, SPOJ and Luogu problems are placed by feel; the Codeforces problem carries its rating.
+The AtCoder, SPOJ, Luogu and Codeforces statements could not be fetched automatically; their notes are marked unverified until the teacher has checked them.
+No VNOJ problem on the minimum enclosing circle was found (the VNOI Wiki articles in the index do not cover it).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Minimum Enclosing Circle', url: 'https://judge.yosupo.jp/problem/minimum_enclosing_circle', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ABC151 F - Enclose All', url: 'https://atcoder.jp/contests/abc151/tasks/abc151_f', note: 'print the minimum radius for at most 50 points: the brute force over pairs and triples is enough, Welzl is shorter (Brute Force)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'ALIENS - Aliens', url: 'https://www.spoj.com/problems/ALIENS/', note: 'many test cases, print the radius and the center: the loops with a floating tolerance (Real Coordinates And An Epsilon)', verified: false },
+		{ judge: 'Luogu', name: 'P1742 最小圆覆盖 (Chinese)', url: 'https://www.luogu.com.cn/problem/P1742', note: 'the classic statement with real coordinates: shuffle, then the loops with a floating tolerance (Real Coordinates And An Epsilon)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1059D - Nature Reserve', url: 'https://codeforces.com/problemset/problem/1059/D', rating: 2200, note: 'the circle must touch the line y = 0 and contain all points: search on the radius or the center position (A Center On A Line)', verified: false },
+	]}
+/>
+
+For *ABC151 F*:
+
+<Hint n={1}>
+With $N \le 50$, trying every pair (as a diameter) and every triple (as a circumcircle) and keeping the smallest circle that contains everything is about $50^4 / 6 \approx 10^6$ tests. Print the radius with enough digits (the statement allows a small error).
+</Hint>
+
+For *Nature Reserve*:
+
+<Hint n={1}>
+If points lie on both sides of the river, print $-1$. Otherwise reflect them all to $y > 0$. A circle touching $y = 0$ at $x = t$ with radius $r$ has center $(t, r)$; point $(x, y)$ is inside when $r \ge \frac{(x - t)^2 + y^2}{2y}$.
+</Hint>
+
+<Hint n={2}>
+For a fixed $t$ the needed radius is the maximum of these, a convex function of $t$: ternary search on $t$ (about 100 iterations with `long double`), or binary search on $r$ and intersect the allowed intervals of $t$. Precision is the whole difficulty: compute $\frac{(x - t)^2 + y^2}{2y}$ as $\frac{(x-t)^2}{2y} + \frac{y}{2}$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Minimum enclosing circle: contest checklist">
+
+**Key takeaways:**
+
+- The minimum circle is unique and defined by 2 or 3 support points (a diameter, or a non-obtuse triangle).
+- A point outside the current circle lies on the new one: three nested loops with 1, 2 and 3 forced points.
+- Random order: rebuild probability $\le 3/i$ and $\le 2/j$, expected $\le 10n$ tests (backward analysis).
+- Decide inside / on / outside with exact signs: the Thales dot product and the in-circle determinant.
+
+**Recognition cues:** "smallest circle containing all points", "one tower covering everyone", "1-center", "which points are on the circle".
+
+**Core to know by heart:**
+
+```cpp
+shuffle(pts.begin(), pts.end(), rng);
+for (i) if (side(C, p[i]) < 0) { C = {p[i]};
+  for (j < i) if (side(C, p[j]) < 0) { C = {p[i], p[j]};
+    for (k < j) if (side(C, p[k]) < 0) C = {p[i], p[j], p[k]}; } }
+```
+
+**Before submitting:**
+
+- shuffled with a time seed ([mistake 1](#common-mistakes));
+- exact predicates or a relative tolerance, never a bare `1e-9` ([mistake 2](#common-mistakes));
+- the inner circle passes through all forced points ([mistake 3](#common-mistakes));
+- `long long` / `__int128` for the determinant ([mistake 4](#common-mistakes)); "on" handled as the problem asks ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10^6$ → Welzl; $n \le 50$ → brute force over pairs and triples is enough.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand: the circle through four points, and the question "why can't it be smaller?".
+2. (10 min) At most three support points: the shrink argument and the center-in-hull characterisation; the farthest-pair counterexample.
+3. (10 min) The three loops on the board (worked example steps 1–5), stressing that a point on the circle is covered.
+4. (15 min) Backward analysis: $3/i$ and $2/j$, the sum $\le 10n$; then why sorted input breaks a version without the shuffle.
+5. (5 min) Exact predicates: Thales and the in-circle determinant; the double trap at $R = 5 \cdot 10^8$.
+
+**Homework:** Library Checker Minimum Enclosing Circle.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) Code the template; inject mistake 3 and mistake 1 and run the kit live.
+7. (15 min) Seidel's 2D LP as the same proof on a different problem.
+8. (10 min) The variants: a center on a line (ternary search), fixed radius (angular sweep), $k$ centers (NP-hard; link to k-center).
+
+**Homework:** AtCoder ABC151 F; strong students try Codeforces 1059D.
+
+**Board example:** the triangle $(0, 0)$, $(8, 0)$, $(4, 7)$ with the farthest-pair circle and the true circle, then the sample's 8 points.
+
+**Questions to ask:** "Why may the circle shrink inside a rebuild?" "Why can the inner loop never meet three collinear points?" "What does the shuffle protect against?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3; students also forget that the answer string needs the input order, not the shuffled order.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- E. Welzl, *Smallest enclosing disks (balls and ellipsoids)*, in New Results and New Trends in Computer Science, LNCS 555, 1991: the algorithm, the support lemma and the expected linear bound.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., Section 4.7 "Smallest Enclosing Discs" (MiniDisc, MiniDiscWithPoint, MiniDiscWith2Points, the lemma with existence, the backward-analysis bound) and Section 4.4 for Seidel's randomized incremental LP.
+- [CP-Algorithms: Minimum Enclosing Circle](https://cp-algorithms.com/geometry/enclosing-circle.html) (Reference): the iterative algorithm with floating-point centers and the expected-time argument.
+- R. Seidel, *Small-dimensional linear programming and convex hulls made easy*, Discrete & Computational Geometry 6, 1991; N. Megiddo, *Linear-time algorithms for linear programming in R³ and related problems*, SIAM Journal on Computing 12(4), 1983.
+- Library Checker problem files: repository `yosupo06/library-checker-problems`, folder `geo/minimum_enclosing_circle` (statement, limits, sample, generators, reference solution), read on 2026-12-03.
+- [Wikipedia: Smallest-circle problem](https://en.wikipedia.org/wiki/Smallest-circle_problem) (history from Sylvester 1857).
+
+**Repo anchors:**
+
+- Template: [min-enclosing-circle.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/min-enclosing-circle.cpp) (with `min-enclosing-circle.test.cpp`)
+- Notes: [Minimum Enclosing Circle](../../../practice/ladders/geometry/minimum-enclosing-circle/minimumenclosingcircle/), [Minimum Enclosing Circle ladder](../../../practice/ladders/geometry/minimum-enclosing-circle/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/), [Anti-Hack Workflow](../../../notebook/anti-hack-workflow/)
+
+**What to learn next:** [Half-Plane Intersection](../half-plane-intersection/) and [Simplex](../../advanced/simplex/) for linear programs, [Metric TSP And k-Center](../../advanced/metric-tsp-k-center/) for several centers, and [Manhattan Distance](../manhattan-distance/) for the same questions in the $L_1$ metric.

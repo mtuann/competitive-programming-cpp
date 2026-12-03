@@ -1,0 +1,749 @@
+---
+title: "Probabilistic Analysis And Tail Bounds"
+description: "Prove what a random process does on average and how rarely it does worse: indicator variables and linearity of expectation, the expected comparisons of randomized quicksort, Markov, Chebyshev and Chernoff bounds, the union bound, birthday collisions, the hiring problem, and the Schwartz-Zippel lemma for polynomial identity testing."
+level: 3
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 55
+fullMinutes: 110
+prerequisites:
+  - topics/math/probability
+  - topics/foundations/reasoning
+related:
+  - topics/advanced/randomized-algorithms
+  - topics/foundations/selection-median-finding
+  - topics/foundations/patterns/sorting
+  - topics/strings/hashing
+  - topics/data-structures/hash-tables-universal-perfect
+  - topics/math/primality-testing
+  - topics/math/matrix-multiplication
+  - topics/data-structures/treap-implicit
+  - topics/graphs/tree-isomorphism
+templates:
+  - templates/advanced/quicksort-comparisons.cpp
+  - templates/advanced/polynomial-identity-test.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (roadmap W3 'advanced/probabilistic-analysis-tail-bounds', Theory-Led, with the Schwartz-Zippel section from the 'Beyond The Course' table). pageType theory. Core: indicator variables and linearity (the proof stays on the Probability page, linked), the pair lemma and E[C_n] = 2(n+1)H_n - 4n for randomized quicksort (proved; also Var[C_n] by Knuth's formula, checked against the exact distribution), Markov and Chebyshev (proved), the union bound (proved), the multiplicative Chernoff bound (proved via Markov on e^{tX}), the counterexample 'small expectation, heavy tail'. Motivating problem CSES 1728 Inversion Probability (statement, limits 1 <= n, r_i <= 100, 1 s, 512 MB, 'rounded to six decimal places, rounding half to even' and the sample checked on cses.fi 2026-12-03), solved by one indicator per pair; 1-based positions as the statement. Going Deeper: hiring problem / records, birthday bound (union-bound upper and e^{-x} lower bound), coupon collector with its tail, balls into bins max load, quicksort O(n log n) with probability 1 - 1/n^2 (Chernoff + union bound), amplification (one-sided, Las Vegas to Monte Carlo by Markov, two-sided majority by Chernoff), Schwartz-Zippel with proof, multiset fingerprints, Freivalds and string hashing as degree-1 / degree-n cases, Tutte matrix, Hoeffding, pairwise independence. Figure plan: overview yes (the pair matrix of the sample, dp-table engine), step figures 5 (three quicksort frames from the visualizer's model, the pair-probability matrix for n = 5, the exact distribution of C_5 with its tail), visualizer yes (QuicksortViz: array-pointers engine running quicksort_count of the template line by line, seeded pivots, opens on the worked example). Every printed number is asserted in viz/probabilistic-analysis-tail-bounds/figures.test.ts (sample pairs 7/10, 2/7, 1/14 = 37/35; worked run pivots 3, 1, 5 and 6 comparisons; seeds 12 and 4 of the exercise; E[C_5] = 37/5, Var = 46/25, the distribution 1/3, 4/15, 1/5, 1/15, 2/15; Markov 0.74, Chebyshev 0.272; n = 10^5 mean 2018053, sd 64812; the Bin(100, 1/2) comparison; birthday numbers; H_10, H_1000). Kit: inversionprobability (brute enumerates every array and rounds the exact fraction half to even with integers; 10 edge cases incl. the exact ties 1/128 and 191/128; 4 max shapes); templates quicksort-comparisons.test.cpp (sorting, exact mean and variance for n <= 40, the pair lemma for n <= 7 by enumerating every pivot choice, Markov / Chebyshev on exact distributions, Chernoff on exact binomial tails, birthday brackets, empirical mean) and polynomial-identity-test.test.cpp (mod 2^61 - 1 arithmetic, fingerprints incl. same-size same-sum multisets, the lemma exhaustively over F_101 in 1 and 2 variables with a tight example, fresh points per call). Injected bugs caught: integer division count / (r_a r_b) (edge 3), counting x_a >= x_b (edge 2), manual round-half-up (edge 4); template: hi - lo comparisons per partition (sorting test), fixed last pivot (empirical-mean test), 2nH_n - 4n (exact-mean test), truncating mulmod (arithmetic test), a fixed evaluation point (fresh-point test), a sum instead of a product fingerprint (same-sum test). VNOJ: none found (no VNOI Wiki article on probabilistic analysis). Open questions: Vietnamese terms (biến chỉ thị, chặn đuôi, chặn hợp, với xác suất cao are this page's choices; glossary entries needed); the Probability page could link here from its Linearity variant (not edited)."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import QuicksortViz from '~/components/viz/probabilistic-analysis-tail-bounds/QuicksortViz.svelte';
+import { quicksortDemo, EXAMPLE } from '~/components/viz/probabilistic-analysis-tail-bounds/quicksort';
+import { overview, stepIndex, pairMatrix, distTable } from '~/components/viz/probabilistic-analysis-tail-bounds/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const OV = overview('en');
+export const IX = stepIndex();
+export const PM = pairMatrix('en');
+export const DT = distTable('en');
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+A randomized solution comes with two claims: "on average it does this" and "it rarely does much worse". This page gives the
+tools for both. Write the random count as a sum of 0/1 **indicators** and add their probabilities (linearity of
+expectation); then bound the **tail**, the chance of a large deviation, with Markov, Chebyshev or Chernoff, and add up
+the chances of many bad events with the union bound.
+
+## At A Glance
+
+- **Use when:**
+  - the statement asks for "the expected number of …" of something you can count pair by pair or item by item: inversions, fixed points, records, comparisons, empty cells, colliding pairs;
+  - you must justify a randomized solution: "expected $O(n \log n)$", "with high probability", "how many random trials are enough", "how likely is a hash collision among $m$ values", "how many rounds make the error below $10^{-9}$";
+  - two big expressions (products, multisets, matrices, polynomials) must be compared and evaluating them at a random point is cheap.
+- **Do not use when:**
+  - you need the whole distribution or a probability of an exact value: push the probability mass with a DP ([Probability](../../math/probability/));
+  - the quantity is a maximum, a minimum or a product of dependent variables: linearity does not apply; compute the distribution (for example $P(\max \le k)$);
+  - the input is chosen by an adversary and your algorithm has no randomness of its own (fixed seed, fixed pivot): there is nothing to average; use a worst-case bound ([Complexity And Hardness](../complexity-and-hardness/));
+  - a short deterministic algorithm with the same cost exists: use it ([Randomized Algorithms](../randomized-algorithms/) explains when randomness pays).
+- **Key idea:** $X = \sum_i X_i$ with $X_i \in \lbrace 0, 1 \rbrace$ gives $\mathbb{E}[X] = \sum_i P(X_i = 1)$, even when the $X_i$ depend on each other. A tail bound then turns the mean (Markov), the variance (Chebyshev) or independence (Chernoff, exponentially small) into "$X$ is rarely far from its mean", and the union bound adds the failure chances of all checks.
+- **Complexity:** the analysis is pen and paper. The motivating solution is $O(n^2)$ time and $O(n)$ memory ([numbers](#how-far-it-scales)); the template's randomized quicksort is expected $O(n \log n)$ time, $O(n)$ memory.
+- **Template:** [quicksort-comparisons.cpp](#the-template): randomized quicksort on a 0-based `vector` range `[lo, hi)` that counts its comparisons, the exact mean $2(n+1)H_n - 4n$ and variance, and the Markov / Chebyshev / Chernoff / birthday bounds as functions; [polynomial-identity-test.cpp](#schwartzzippel-and-polynomial-identity-testing) (Going Deeper).
+- **Main trap:** treating an expectation as a guarantee ("the mean is small, so it is always small"), and multiplying probabilities of events that are not independent ([Wrong Reasoning](#wrong-reasoning) 1 and 2).
+- **After this page you can:**
+  1. write a count as a sum of indicators and compute its expectation, as in Inversion Probability;
+  2. prove that randomized quicksort makes $2(n+1)H_n - 4n \approx 1.39\, n \log_2 n$ comparisons on average;
+  3. choose between Markov, Chebyshev, Chernoff and the union bound, prove the first three, and budget the failure probability of a randomized solution;
+  4. (Going Deeper) compute birthday, coupon-collector and hiring-problem numbers, and prove that quicksort is $O(n \log n)$ with high probability;
+  5. (Going Deeper) test polynomial identities with the Schwartz–Zippel lemma.
+
+## Before You Start
+
+- **Expectation and indicators** ([Probability](../../math/probability/#linearity-of-expectation-and-indicators)): $\mathbb{E}[X] = \sum_x x \cdot P(X = x)$; an indicator $[A]$ is 1 when $A$ happens, else 0, and $\mathbb{E}[\,[A]\,] = P(A)$; linearity $\mathbb{E}[X + Y] = \mathbb{E}[X] + \mathbb{E}[Y]$ is proved there.
+- **Independence:** $A$ and $B$ are independent when $P(A \cap B) = P(A)\,P(B)$; only then may you multiply.
+- **Harmonic numbers:** $H_n = 1 + \frac12 + \dots + \frac1n$, and $\ln n < H_n \le \ln n + 1$; $H_n \approx \ln n + 0.577$.
+- **One inequality:** $1 + x \le e^{x}$ for every real $x$ (the tangent line of $e^x$ at 0).
+- **Quicksort** ([Sorting](../../foundations/patterns/sorting/)): pick a pivot, split the range into smaller and larger values, recurse on both sides.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is the expected value of one fair six-sided die?
+2. Two fair dice: are the events "the first die shows 6" and "the sum is 7" independent?
+3. What is $H_4$?
+
+<Hint title="Answers">
+1. $(1 + 2 + \dots + 6)/6 = 3.5$ ([Probability](../../math/probability/)).
+2. Yes: $P(\text{both}) = P(6, 1) = \frac1{36} = \frac16 \cdot \frac16$.
+3. $1 + \frac12 + \frac13 + \frac14 = \frac{25}{12} \approx 2.08$.
+</Hint>
+
+**Key terms**
+
+- **indicator variable:** a random variable equal to 1 when an event happens and 0 otherwise.
+- **linearity of expectation:** the expectation of a sum is the sum of the expectations, with or without independence.
+- **variance:** $\mathrm{Var}[X] = \mathbb{E}[(X - \mathbb{E}[X])^2]$, the mean squared distance from the mean.
+- **tail bound:** an upper bound on the probability that a random variable is far from its mean, such as $P(X \ge a)$.
+- **union bound:** $P(A_1 \cup \dots \cup A_m) \le \sum_i P(A_i)$, for any events.
+- **with high probability (w.h.p.):** with probability at least $1 - 1/n^c$ for a constant $c \ge 1$.
+- **polynomial identity testing:** deciding whether two polynomials are equal by evaluating them at random points.
+
+## Motivating Problem: Inversion Probability
+
+[CSES 1728 Inversion Probability](https://cses.fi/problemset/task/1728). An array has $n$ integers $x_1, \dots, x_n$; each
+$x_i$ is chosen uniformly at random from $1, 2, \dots, r_i$, independently. An **inversion** is a pair $a < b$ with
+$x_a > x_b$. Print the expected number of inversions, rounded to six decimal places (rounding half to even).
+
+Limits: $1 \le n \le 100$, $1 \le r_i \le 100$; 1 second, 512 MB.
+
+```text
+input        output
+3            1.057143
+5 2 7
+```
+
+**The sample by hand.** There are three pairs. For $(1, 2)$: $x_1 \in 1..5$, $x_2 \in 1..2$, 10 equally likely
+outcomes; $x_1 > x_2$ in $4 + 3 = 7$ of them ($x_2 = 1$: $x_1 \in 2..5$; $x_2 = 2$: $x_1 \in 3..5$), so the pair is an
+inversion with probability $\frac{7}{10}$. Likewise $(1, 3)$ gives $\frac{10}{35} = \frac27$ and $(2, 3)$ gives $\frac{1}{14}$
+(only $x_2 = 2, x_3 = 1$). The answer is $\frac{7}{10} + \frac27 + \frac{1}{14} = \frac{37}{35} = 1.057143$.
+
+## From Brute Force To The Idea
+
+### Brute Force: Every Possible Array
+
+The arrays are equally likely, so the expectation is (total inversions over all arrays) / (number of arrays). There are
+$r_1 r_2 \cdots r_n$ arrays: up to $100^{100}$. Even $n = 5$ with all $r_i = 100$ is $10^{10}$ arrays. The kit's brute
+force does exactly this on tiny inputs.
+
+### The Observation: One Indicator Per Pair
+
+Let $I_{ab} = 1$ when $x_a > x_b$ and 0 otherwise. The number of inversions is $X = \sum_{a < b} I_{ab}$, so by linearity
+
+$$
+\mathbb{E}[X] = \sum_{a < b} \mathbb{E}[I_{ab}] = \sum_{a < b} P(x_a > x_b).
+$$
+
+Each term involves only **two** positions. With $m = \min(r_a - 1, r_b)$, the number of pairs $(u, v)$ with $u > v$ is
+$\sum_{v=1}^{m} (r_a - v) = m\,r_a - \frac{m(m+1)}{2}$, out of $r_a r_b$. The figure is the whole computation for the sample:
+one cell per pair, and the answer is the sum of the cells.
+
+<DpTableFigure state={OV.state} legend={OV.legend} lang="en" caption="CSES Inversion Probability, sample r = 5 2 7. Each cell above the diagonal is the probability that the pair (a, b) is an inversion. The expected number of inversions is the sum of the cells: 7/10 + 2/7 + 1/14 = 37/35 = 1.057143." />
+
+What to notice: the pairs are **not** independent ($I_{12}$ and $I_{13}$ share $x_1$), and the sum does not care. Linearity
+turns a problem about $10^{200}$ arrays into $\binom{n}{2}$ small counts.
+
+### How Far It Scales
+
+| method | work at $n = 100$, $r_i = 100$ | largest $n$ in 1 s (about $10^8$ simple steps) |
+| --- | --- | --- |
+| all arrays | $100^{100} = 10^{200}$ | $n = 4$ ($10^8$ arrays) |
+| one indicator per pair, closed-form count | $\binom{100}{2} = 4950$ terms | about $n = 14\,000$ ($10^8$ pairs) |
+| one indicator per pair, counting $v = 1..r_b$ in a loop | $4950 \cdot 100 \approx 5 \cdot 10^5$ | about $n = 1400$ |
+
+Memory: the $n$ values $r_i$ ($n + 1$ `long long`, 808 bytes) and one accumulator. The answer is at most $\binom{100}{2} = 4950$,
+so a `long double` keeps far more than the 6 decimals needed (see [Implementation](#full-solution-of-the-motivating-problem) for ties).
+
+## Worked Example, Step By Step
+
+The same pair trick answers the classic question: **how many comparisons does randomized quicksort make?** Take the values
+$1, \dots, 5$ (call them by their **ranks**), stored as `4 1 5 3 2`. Every comparison is between a pivot and another value of
+the pivot's range. Here is one run of the template; the pivot seed makes the run reproducible.
+
+<ArrayPointersFrame demo={quicksortDemo} input={EXAMPLE} step={IX.pick1} lang="en" />
+
+What to notice: the first pivot (3) will be compared with the other four values of the range, once each, and never again.
+
+<ArrayPointersFrame demo={quicksortDemo} input={EXAMPLE} step={IX.place1} lang="en" />
+
+What to notice: 3 sits between 1, 2 (left) and 4, 5 (right). A value on the left and a value on the right are **never** compared:
+the pair (2, 4) is separated forever because a value **between** them was picked first.
+
+<ArrayPointersFrame demo={quicksortDemo} input={EXAMPLE} step={IX.end} lang="en" />
+
+What to notice: this run made $4 + 1 + 1 = 6$ comparisons, the compared pairs are listed in the panel, and no pair appears
+twice. Another seed gives other pivots and another count: the count is a random variable $C_5$.
+
+**Every pair at once.** Ranks $i < j$ are compared exactly when the first pivot chosen among $i, i+1, \dots, j$ is $i$ or $j$
+(proved in [Why It Works](#the-pair-lemma)). That has probability $\frac{2}{j - i + 1}$:
+
+<DpTableFigure state={PM.state} legend={PM.legend} lang="en" caption="P(ranks i and j are compared) for n = 5. Adjacent ranks are always compared; the pair (1, 5) only when 1 or 5 is the first of the five values chosen. The sum of the cells is E[C_5] = 37/5 = 7.4." />
+
+What to notice: the expectation is the sum of the matrix: $4 \cdot 1 + 3 \cdot \frac23 + 2 \cdot \frac12 + 1 \cdot \frac25 = 7.4$, although the
+indicators of different pairs are far from independent.
+
+**The whole distribution, and how much the tail bounds give away.** For $n = 5$ the exact distribution of $C_5$ can be listed
+(the template's test builds it from $C_n = (n - 1) + C_L + C_{n-1-L}$ with the left size $L$ uniform):
+
+<DpTableFigure state={DT.state} legend={DT.legend} lang="en" caption="The exact distribution of the number of comparisons C_5. Mean 37/5 = 7.4, variance 46/25 = 1.84. The red cell is the tail C ≥ 10, of probability 2/15 ≈ 0.133." />
+
+What to notice: the true tail $P(C_5 \ge 10) = \frac{2}{15} \approx 0.133$. Markov, from the mean alone, promises at most
+$7.4 / 10 = 0.74$; Chebyshev, from the variance, promises $P(|C_5 - 7.4| \ge 2.6) \le 1.84 / 2.6^2 \approx 0.272$. Both are true,
+both are loose; Chebyshev is tighter because it uses more information.
+
+## Guided Exercise
+
+The visualizer runs `quicksort_count` from the template, one comparison per step; the panel lists the compared pairs. It opens on
+the worked example.
+
+1. Before you press play: which pairs of the five values will **never** be compared in this run? Check with the panel at the end.
+2. Set the pivot seed to **12**. Predict the comparison count once you see the first pivot. Why is this the worst case for $n = 5$?
+3. Seed **4**: the first pivot is 2. Without running, list the pairs that can still be compared after that partition.
+4. Try a few random inputs with 8 values. Is the pair of ranks 1 and 2 (adjacent) ever **not** compared? Is the pair (1, 8)?
+
+<QuicksortViz client:visible lang="en" />
+
+<Hint title="Check 1">
+(1, 4), (1, 5), (2, 4), (2, 5): every pair with one value on each side of the first pivot 3. The other $10 - 4 = 6$ pairs are compared, matching the count 6.
+</Hint>
+
+<Hint title="Check 2">
+The pivots are 1, 2, 3, 5: each one is the smallest or largest value of its range, so every partition is as unbalanced as possible: $4 + 3 + 2 + 1 = 10 = \binom{5}{2}$ comparisons, every pair. Its probability is the cell $\frac{2}{15}$ of the distribution.
+</Hint>
+
+<Hint title="Check 3">
+Left of 2: only 1. Right: 3, 4 and 5. Only pairs inside $\lbrace 3, 4, 5 \rbrace$ can still be compared: (3, 4) and (4, 5) surely (adjacent ranks), (3, 5) only if 4 is not the first pivot among them. The run picks 5, then 4: total $4 + 2 + 1 = 7$.
+</Hint>
+
+<Hint title="Check 4">
+Adjacent ranks are always compared: no value lies strictly between them, so one of them is the first pivot of their common range ($\frac{2}{2} = 1$). The pair (1, 8) is compared with probability only $\frac{2}{8} = \frac14$.
+</Hint>
+
+## Why It Works
+
+### Linearity Without Independence
+
+For any random variables, $\mathbb{E}[\sum_i X_i] = \sum_i \mathbb{E}[X_i]$: the proof sums $x \cdot P(X = x)$ over the outcomes
+and splits the sum ([Probability](../../math/probability/#linearity-of-expectation-and-indicators)). No independence is used,
+which is why one indicator per pair works even when the pairs share values.
+
+### The Pair Lemma
+
+Let the values be the ranks $1, \dots, n$ and $Z_{ij} = \lbrace i, \dots, j \rbrace$ for $i < j$.
+
+**Lemma.** Ranks $i$ and $j$ are compared if and only if the first pivot chosen from $Z_{ij}$ is $i$ or $j$; this happens with
+probability $\frac{2}{j - i + 1}$.
+
+*Proof.* As long as no value of $Z_{ij}$ has been a pivot, every pivot is below $i$ or above $j$, so it sends all of $Z_{ij}$ to the
+same side: $Z_{ij}$ stays inside one range. Look at the first moment a pivot $p \in Z_{ij}$ is chosen. If $p = i$ or $p = j$, it is
+compared with every other value of its range, including the other end. If $i < p < j$, it sends $i$ left and $j$ right, and
+values in different ranges are never compared afterwards. Two values are compared only when one is the pivot, so before that
+moment $i$ and $j$ were not compared either. Finally, the pivot is uniform over its range, and conditioned on landing in
+$Z_{ij}$ it is uniform over $Z_{ij}$ ($j - i + 1$ values), so it is an end with probability $\frac{2}{j - i + 1}$. ∎
+
+### Expected Comparisons Of Randomized Quicksort
+
+**Theorem.** $\mathbb{E}[C_n] = \sum_{i < j} \frac{2}{j - i + 1} = 2(n+1)H_n - 4n$.
+
+*Proof.* Group the pairs by $d = j - i$: there are $n - d$ pairs with difference $d$. With $k = d + 1$:
+
+$$
+\begin{aligned}
+\mathbb{E}[C_n] &= \sum_{d=1}^{n-1} (n - d) \frac{2}{d + 1} = 2 \sum_{k=2}^{n} \frac{n + 1 - k}{k} \\
+&= 2(n+1)(H_n - 1) - 2(n - 1) = 2(n+1)H_n - 4n.
+\end{aligned}
+$$
+
+Since $H_n \le \ln n + 1$, $\mathbb{E}[C_n] \le 2n \ln n + 2 \ln n + 2 - 2n < 2n \ln n \approx 1.39\, n \log_2 n$ for $n \ge 2$. ∎ For $n = 5$: $12 \cdot \frac{137}{60} - 20 = 7.4$.
+The variance is also known in closed form, $\mathrm{Var}[C_n] = 7n^2 - 4(n+1)^2 H_n^{(2)} - 2(n+1) H_n + 13n$ with
+$H_n^{(2)} = \sum_{k \le n} 1/k^2$, which tends to $(7 - \frac{2\pi^2}{3}) n^2 \approx 0.42\, n^2$; the template's test checks it against the exact distribution for every $n \le 40$.
+
+### Markov's Inequality
+
+**Theorem.** If $X \ge 0$ and $a > 0$, then $P(X \ge a) \le \dfrac{\mathbb{E}[X]}{a}$.
+
+*Proof.* $X \ge a \cdot [X \ge a]$ for every outcome (if $X \ge a$ the right side is $a$, otherwise 0, and $X \ge 0$). Take
+expectations: $\mathbb{E}[X] \ge a\,P(X \ge a)$. ∎
+
+Use: "a Las Vegas algorithm with expected time $T$ runs more than $2T$ with probability at most $\frac12$". It needs only the mean,
+and only for a non-negative variable.
+
+### Chebyshev's Inequality
+
+**Theorem.** For any $X$ with mean $\mu$ and $t > 0$: $P(|X - \mu| \ge t) \le \dfrac{\mathrm{Var}[X]}{t^2}$.
+
+*Proof.* Apply Markov to the non-negative variable $(X - \mu)^2$ and the threshold $t^2$. ∎
+
+For a sum of indicators that are **pairwise** independent, $\mathrm{Var}[\sum X_i] = \sum \mathrm{Var}[X_i] \le \sum \mathbb{E}[X_i] = \mu$,
+so $P(|X - \mu| \ge \varepsilon \mu) \le \frac{1}{\varepsilon^2 \mu}$: the relative error shrinks as the mean grows. For quicksort at
+$n = 10^5$, $\mathbb{E}[C_n] \approx 2\,018\,053$ and the standard deviation is about $64\,812$, so
+$P(C_n \ge 1.5\,\mathbb{E}[C_n]) \le 0.0041$.
+
+### The Union Bound
+
+**Theorem.** For any events, $P(A_1 \cup \dots \cup A_m) \le P(A_1) + \dots + P(A_m)$.
+
+*Proof.* $[A_1 \cup \dots \cup A_m] \le [A_1] + \dots + [A_m]$ for every outcome (the left side is 1 only if some term on the right is 1); take
+expectations. ∎ It needs no independence. Use: $m$ checks, each wrong with probability at most $p$, are all right with probability at
+least $1 - mp$.
+
+### The Chernoff Bound
+
+**Theorem.** Let $X = X_1 + \dots + X_n$ with **independent** $X_i \in \lbrace 0, 1 \rbrace$, $P(X_i = 1) = p_i$, and $\mu = \mathbb{E}[X]$.
+For every $\delta > 0$,
+
+$$
+P\big(X \ge (1 + \delta)\mu\big) \le \left( \frac{e^{\delta}}{(1 + \delta)^{1 + \delta}} \right)^{\mu},
+$$
+
+and for $0 < \delta \le 1$ this is at most $e^{-\delta^2 \mu / 3}$; the lower tail is $P\big(X \le (1 - \delta)\mu\big) \le e^{-\delta^2 \mu / 2}$.
+
+*Proof (upper tail).* For any $t > 0$, $X \ge a$ exactly when $e^{tX} \ge e^{ta}$, so by Markov
+$P(X \ge a) \le \mathbb{E}[e^{tX}] / e^{ta}$. Independence turns the expectation of the product into a product:
+
+$$
+\mathbb{E}[e^{tX}] = \prod_i \mathbb{E}[e^{tX_i}] = \prod_i \big(1 + p_i (e^t - 1)\big) \le \prod_i e^{p_i (e^t - 1)} = e^{\mu (e^t - 1)},
+$$
+
+using $1 + x \le e^x$. Put $a = (1 + \delta)\mu$ and $t = \ln(1 + \delta)$: the bound becomes $e^{\mu\delta} / (1 + \delta)^{(1 + \delta)\mu}$. ∎
+(The simplified forms follow from $\ln(1 + \delta) \ge \frac{2\delta}{2 + \delta}$; see Mitzenmacher–Upfal, chapter 4.)
+
+**The three bounds on one question.** $X$ = heads in 100 fair coin flips, $\mu = 50$. How likely is $X \ge 75$?
+
+| bound | uses | gives |
+| --- | --- | --- |
+| Markov | $\mathbb{E}[X] = 50$ | $\le 50/75 \approx 0.667$ |
+| Chebyshev | $\mathrm{Var}[X] = 25$ | $P(\lvert X - 50 \rvert \ge 25) \le 25/625 = 0.04$ |
+| Chernoff | independence, $\delta = \frac12$ | $\le 0.0045$ |
+| exact | the binomial distribution | $\approx 2.8 \cdot 10^{-7}$ |
+
+Each extra assumption buys a much smaller bound. Chernoff's is exponential in $\mu$: doubling the number of flips squares it.
+
+### Counterexample: Small Expectation, Heavy Tail
+
+Let $X = n^2$ with probability $\frac1n$ and $X = 0$ otherwise. Then $\mathbb{E}[X] = n$, but one run in $n$ costs $n^2$.
+Markov is **exact** here: $P(X \ge n^2) = \frac1n = \mathbb{E}[X] / n^2$. A "linear on average" algorithm can still be quadratic
+quite often; the mean alone cannot exclude it. The variance can: $\mathrm{Var}[X] = n^3 - n^2$ is huge, and Chebyshev correctly
+says nothing useful. Randomized quicksort is different: its standard deviation (about $0.65n$) is small next to its mean (about $2n \ln n$),
+which is why [Chebyshev](#chebyshevs-inequality) already gives a small tail.
+
+## Implementation
+
+### The Template
+
+The template sorts a 0-based `vector` range `[lo, hi)` of **distinct** values with a uniformly random pivot and returns the number
+of comparisons; the remaining functions are the closed forms and bounds of this page, so a claimed number can be checked in a
+few lines.
+
+<CodeFromFile path="templates/advanced/quicksort-comparisons.cpp" mark="31-40,48-48,55-61" />
+
+- **Lines 31–40:** Lomuto partition with a random pivot moved to the end. The loop makes exactly `hi - lo - 1` comparisons, all with the pivot; the pivot lands in its final place `m` and is excluded from both recursive calls, which is the "compared at most once" fact of the [pair lemma](#the-pair-lemma).
+- **Line 48:** the exact expectation. `harmonic` adds the small terms first to keep the rounding error low.
+- **Lines 55–61:** each bound is capped at 1 (a "probability bound" above 1 says nothing). `chernoff_upper` uses `log1pl` for accuracy when $\delta$ is small.
+- The generator is passed by reference and seeded **once**; `main` sorts an already sorted array, the input that kills a fixed "last element" pivot, and prints the mean, the standard deviation and the largest of 20 runs next to the bounds.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/probabilistic-analysis-tail-bounds/inversionprobability.cpp" mark="22-29" />
+
+- Positions are $1..n$ as in the statement; each pair is counted once ($a < b$).
+- **Line 26:** the count of $(u, v)$ with $u > v$, in `long long` (at most $100 \cdot 100$ here, but the formula is the general one).
+- **Line 27:** convert to floating point **before** dividing; `count / (r[a] * r[b])` in integers is 0 for almost every pair.
+- **Line 29:** "rounding half to even" matters only for exact ties at the seventh decimal. A tie needs a denominator with the factor $2^7$; for instance $r = (2, 64)$ gives exactly $\frac{1}{128} = 0.0078125$, which must print as `0.007812`. Such dyadic values are stored exactly in binary, and `printf` rounds an exact tie to even. Adding $5 \cdot 10^{-7}$ and truncating prints `0.007813` (kit edge case 4).
+
+## Wrong Reasoning
+
+Each tempting argument comes with the test that refutes it.
+
+**1. "The expected count is 1.06, so a random array has about one inversion."** An expectation is an average, not a typical value.
+In the sample, the number of inversions is 0 with probability $\frac{19}{70} \approx 0.27$ and 2 or more with probability $\frac{20}{70} \approx 0.29$ (enumerate the 70 arrays). For a
+running time, "expected $O(n \log n)$" says nothing about one run until a [tail bound](#markovs-inequality) is added.
+
+**2. "P(1 and 5 are compared) = P(1 is the first pivot) × P(...)"**, multiplying probabilities along the run. The events of a run
+are dependent: whether 5 is ever compared with 1 depends on which values were pivots before. Test: the product guesses disagree
+with the exact $\frac25$ for $n = 5$; the [pair lemma](#the-pair-lemma) avoids multiplying anything.
+
+**3. "Linearity needs independence, and the inversions share positions, so I must compute joint probabilities."** No: linearity holds for
+any variables. Only variances (Chebyshev) and Chernoff need independence (pairwise for the variance sum, full for Chernoff).
+
+**4. "$\mathbb{E}[\max(X, Y)] = \max(\mathbb{E}[X], \mathbb{E}[Y])$" or "$\mathbb{E}[1/X] = 1/\mathbb{E}[X]$".** Linearity is about sums only.
+Two fair coins: $\mathbb{E}[\max] = \frac34 \ne \frac12$. Test: CF 453A *Little Pony and Expected Maximum* fails on its samples with that guess.
+
+**5. "The union bound gives $10^6 \cdot 10^{-3} = 1000$, so failure is certain."** A bound above 1 is **vacuous**, not a proof of failure.
+The true probability may be tiny or large; you need a smaller $p$ per check (a bigger modulus, more rounds) to say anything.
+
+**6. "Quicksort's comparisons are a sum of indicators, so Chernoff applies to $C_n$."** The pair indicators are not independent (one
+pivot decides many pairs at once). Chernoff needs independent summands; for quicksort use Chebyshev with the known variance, or
+apply Chernoff to the independent pivot choices of one element ([quicksort w.h.p.](#quicksort-with-high-probability)).
+
+## Generate Tests And Compare
+
+| problem | brute force | edge cases | max shapes |
+| --- | --- | --- | --- |
+| Inversion Probability | every array, exact fraction rounded half to even with integers | 10 | 4 (random, all 100, all 1, alternating 1 and 100) |
+
+The brute force does not use floating point at all: it adds the inversions of all $r_1 \cdots r_n$ arrays as an integer and rounds
+$S / T$ to six decimals with integer division, so a wrong rounding rule cannot hide:
+
+<CodeFromFile path="solutions/advanced/probabilistic-analysis-tail-bounds/inversionprobability.brute.cpp" mark="26-30" />
+
+<CodeFromFile path="solutions/advanced/probabilistic-analysis-tail-bounds/inversionprobability.gen.cpp" mark="7-17" />
+
+Small tests keep $n \le 6$ and the product of the $r_i$ at most 20 000 (so the brute force enumerates every array); max tests use
+$n = 100$. Run everything (templates and kit) with:
+
+```bash
+python3 scripts/run_cpp_tests.py templates/advanced/quicksort-comparisons.cpp templates/advanced/quicksort-comparisons.test.cpp templates/advanced/polynomial-identity-test.cpp templates/advanced/polynomial-identity-test.test.cpp solutions/advanced/probabilistic-analysis-tail-bounds
+```
+
+**What the kit caught.** Bugs injected on purpose: the integer division `count / (r_a r_b)` failed edge case 3 (the sample); counting
+$x_a \ge x_b$ failed edge case 2 (all $r_i = 1$ must give 0); "round half up" failed edge case 4 (`0.007813` instead of `0.007812`). In the
+templates: `hi - lo` comparisons per partition failed the sorting test (more than $\binom{n}{2}$ comparisons); a fixed last-element
+pivot failed the empirical-mean test (sorted input); $2nH_n - 4n$ failed the exact-mean test; a truncating `mulmod`, a fixed
+evaluation point and a sum-based fingerprint each failed their own test in `polynomial-identity-test.test.cpp`.
+
+**When a test fails,** print the pair table: for each pair $a < b$ the count and the probability, next to the brute force's total
+$S$ and $T$. A wrong cell points at the counting formula; all cells right but a wrong last digit points at the rounding.
+
+**Edge-case checklist** (all in the generator): $n = 1$ (no pairs); all $r_i = 1$ (answer 0); $r_a = 1$ or $r_b = 1$ in one pair;
+increasing and decreasing $r$; all $r_i$ equal; exact ties at the seventh decimal ($\frac{1}{128}$, $\frac{191}{128}$); the official sample.
+For an analysis claim, the checklist is: the exact distribution for small $n$, the closed form for several $n$, and an empirical mean
+within a few standard errors, as in `quicksort-comparisons.test.cpp`.
+
+## Going Deeper
+
+Everything above is the core: expectations by indicators, the quicksort analysis, the three tail bounds and the union bound. This
+layer applies them to the classic random processes (records, birthdays, coupons, bins), proves quicksort's high-probability bound,
+turns error bounds into a number of repetitions, and adds the Schwartz–Zippel lemma for testing identities.
+
+## Variants
+
+### Records And The Hiring Problem
+
+Candidates arrive in random order and you hire each one who is better than everyone seen so far (CLRS §5.1). Candidate $i$ is hired
+exactly when it is the best of the first $i$, which by symmetry has probability $\frac1i$. So $\mathbb{E}[\text{hires}] = H_n$: about
+$2.93$ for $n = 10$ and $7.49$ for $n = 1000$. The same indicators count the **left-to-right maxima** (records) of a random permutation.
+
+The pattern "$v$ comes first among a set of $k$ items in a random order, probability $\frac1k$" is the whole of CF 280C *Game on Tree*:
+vertex $v$ is removed by its own operation exactly when it is chosen before all its ancestors, so the expected number of operations is
+$\sum_v \frac{1}{\mathrm{depth}(v)}$ (root depth 1).
+
+**Pitfall:** "first among $k$" needs a uniformly random order of those $k$ items; it holds for a random permutation or random priorities, not for an order an adversary chose.
+
+### Birthday Bounds For Hash Collisions
+
+Draw $m$ values independently and uniformly from $M$ possibilities (hashes modulo $M$).
+
+- **Upper bound.** There are $\binom{m}{2}$ pairs, each equal with probability $\frac1M$, so by the union bound $P(\text{some collision}) \le \frac{m(m-1)}{2M}$.
+- **Lower bound.** All distinct: $\prod_{i=1}^{m-1} \left(1 - \frac{i}{M}\right) \le \prod_i e^{-i/M} = e^{-m(m-1)/(2M)}$, so $P(\text{some collision}) \ge 1 - e^{-m(m-1)/(2M)}$.
+
+So collisions become likely once $m$ reaches about $\sqrt{M}$; the probability is $\frac12$ near $m \approx \sqrt{2 \ln 2 \cdot M} \approx 1.18\sqrt{M}$
+(37 233 values for $M = 10^9 + 7$).
+
+| $m$ hashes in one set | modulus $M$ | $P(\text{collision})$ |
+| --- | --- | --- |
+| $10^5$ | $10^9 + 7$ | at least 0.993 |
+| $10^5$ | $2^{61} - 1$ | at most $2.2 \cdot 10^{-9}$ |
+| $10^6$ | $2^{61} - 1$ | at most $2.2 \cdot 10^{-7}$ |
+
+[String Hashing](../../strings/hashing/) uses this table to choose the modulus; [Hash Tables](../../data-structures/hash-tables-universal-perfect/) uses the same
+pair count for the expected cost of chaining.
+
+**Pitfall:** "one comparison fails with probability $\frac1M$" is the right model for **two** given strings; "is any pair among $m$ equal" is a birthday question and is $\binom{m}{2}$ times worse.
+
+### Coupon Collector
+
+Each draw gives one of $n$ coupons uniformly. While $k$ coupons are still missing, a draw is new with probability $\frac{k}{n}$, so
+the wait is geometric with mean $\frac{n}{k}$; adding over $k = n, \dots, 1$ gives $\mathbb{E}[T] = n H_n \approx n \ln n$.
+Tail: a fixed coupon is still missing after $t$ draws with probability $(1 - \frac1n)^t \le e^{-t/n}$; by the union bound over the $n$ coupons,
+$P(T > n \ln n + cn) \le n \cdot e^{-\ln n - c} = e^{-c}$.
+
+Use: "how many random samples until every residue / every color appears", and the number of random restarts until every case is hit.
+
+### Balls Into Bins: The Maximum Load
+
+Throw $n$ balls into $n$ bins uniformly. A fixed bin gets at least $k$ balls with probability at most $\binom{n}{k} n^{-k} \le \frac{1}{k!} \le \left(\frac{e}{k}\right)^k$.
+For $k = \frac{3 \ln n}{\ln \ln n}$ this is at most $\frac{1}{n^2}$ for large $n$; by the union bound over the $n$ bins, the fullest bin has fewer than
+$k$ balls with probability at least $1 - \frac1n$. So hashing $n$ keys into $n$ chains gives expected chain length 1 but a longest chain of
+$\Theta(\frac{\log n}{\log \log n})$ (the matching lower bound is in Mitzenmacher–Upfal, chapter 5).
+
+**Pitfall:** the expected load of a bin is 1, but the expected **maximum** is not; the maximum is the case of [Wrong Reasoning](#wrong-reasoning) 4.
+
+### Quicksort With High Probability
+
+**Claim.** Randomized quicksort makes at most $24\, n \ln n$ comparisons with probability at least $1 - \frac{1}{n^2}$.
+
+*Proof.* Charge each comparison to its non-pivot value; a value is charged once per level of recursion in which its range has at least two values and it is not the pivot.
+Call a pivot **good** when both sides get at most $\frac34$ of the range; at least half of the values of any range are good pivots, and
+each choice is fresh, so the number $G$ of good pivots among a fixed value's first $k$ levels is at least a sum of $k$ independent
+fair coins. After $\log_{4/3} n < 3.48 \ln n$ good pivots the value's range has size 1. With $k = 24 \ln n$, $\mu = 12 \ln n$, and the
+Chernoff lower tail with $\delta = 0.71$ gives $P(G < 3.48 \ln n) \le e^{-0.71^2 \cdot 12 \ln n / 2} < n^{-3}$. A union bound over the $n$ values:
+all of them finish within $24 \ln n$ levels with probability at least $1 - n^{-2}$, and then $C_n \le n \cdot 24 \ln n$. ∎
+
+The constant is loose (the mean is $2n \ln n$); the point is that the tail is polynomially small, so a judge with 100 tests will not see a slow run.
+
+### Amplification: How Many Repetitions
+
+- **One-sided error** (a "yes" is always right, a "no" is wrong with probability at most $p$): $k$ independent runs are all wrong with probability $p^k$. With $p = \frac12$, 30 runs give $< 10^{-9}$.
+- **Las Vegas to Monte Carlo:** stop a Las Vegas algorithm with expected time $T$ after $2T$ steps and report "unknown"; by Markov this happens with probability at most $\frac12$, so $k$ restarts fail with probability $2^{-k}$ in time $2kT$.
+- **Two-sided error** at most $\frac13$: take the majority of $k$ runs. The number $W$ of wrong runs has $\mathbb{E}[W] \le \frac{k}{3}$, and the majority is wrong only if $W \ge \frac{k}{2} = (1 + \frac12)\frac{k}{3}$; Chernoff gives probability at most $e^{-k/36}$.
+- **Sampling a witness:** if at least a fraction $q$ of the candidates are good, $k$ independent samples all miss with probability $(1 - q)^k \le e^{-qk}$; $k = \frac{1}{q} \ln \frac{1}{\varepsilon}$ samples reach error $\varepsilon$. [Randomized Algorithms](../randomized-algorithms/) solves Kattis *Finding Lines* this way.
+
+**Pitfall:** the runs must use **independent** randomness: re-running with the same seed repeats the same mistake.
+
+### Schwartz–Zippel And Polynomial Identity Testing
+
+**Lemma (Schwartz–Zippel).** Let $P$ be a nonzero polynomial in $x_1, \dots, x_k$ of total degree $d$ over a field $F$, and $S \subseteq F$ finite.
+If each $x_i$ is chosen independently and uniformly from $S$, then $P(P(x_1, \dots, x_k) = 0) \le \dfrac{d}{|S|}$.
+
+*Proof by induction on $k$.* For $k = 1$, a nonzero polynomial of degree $d$ has at most $d$ roots. For $k > 1$ write
+$P = \sum_{i=0}^{t} x_1^{i} Q_i(x_2, \dots, x_k)$ with $Q_t \ne 0$; then $\deg Q_t \le d - t$. Let $A$ be the event $Q_t(x_2, \dots, x_k) = 0$: by induction
+$P(A) \le \frac{d - t}{|S|}$. If $A$ does not happen, $P$ is a nonzero polynomial of degree $t$ in $x_1$ alone, which vanishes for at most $t$ of the $|S|$
+values of $x_1$. So $P(P = 0) \le P(A) + P(P = 0 \mid \text{not } A) \le \frac{d - t}{|S|} + \frac{t}{|S|} = \frac{d}{|S|}$. ∎
+
+**Identity testing.** To decide whether $f = g$ as polynomials, evaluate $f - g$ at a random point of $F_p^k$: if $f \ne g$, the values differ
+except with probability $\frac{d}{p}$. Work modulo a large prime: the template uses $p = 2^{61} - 1$, so a degree-$10^6$ test errs with
+probability below $10^{-12}$ per round.
+
+<CodeFromFile path="templates/advanced/polynomial-identity-test.cpp" mark="35-39,42-56" />
+
+- **Lines 35–39:** multiplication modulo $2^{61} - 1$ with one `unsigned __int128` product and the identity $2^{61} \equiv 1$.
+- **Lines 42–46:** the **multiset fingerprint** $\prod_i (x - a_i)$. Two multisets are equal exactly when these polynomials are equal, so a random $x$ separates different multisets of size $n$ except with probability $\frac{n}{p}$. Unlike a sum of values, it cannot be fooled by $\lbrace 3, 1, 4, 1, 5 \rbrace$ against $\lbrace 3, 1, 4, 2, 4 \rbrace$ (same size and sum).
+- **Lines 48–56:** the general test, a fresh random point every round, error $(d/p)^{\text{rounds}}$.
+
+Where the lemma appears on this site:
+
+- **Freivalds' check** of $A B = C$ ([Matrix Multiplication](../../math/matrix-multiplication/#freivalds-verification)) is the degree-1 case: $r \mapsto (AB - C)r$ is linear in $r$.
+- **Polynomial string hashing** ([String Hashing](../../strings/hashing/)): two different strings of length $L$ give two different polynomials in the base $B$ of degree below $L$, so they collide for at most $L - 1$ bases: probability $\frac{L-1}{M}$ for a random base.
+- **Tree hashing** ([Tree Isomorphism](../../graphs/tree-isomorphism/)) multiplies factors $(x_h + h(c))$ over the children: a multiset fingerprint per level.
+- **Perfect matchings (Tutte, Lovász 1979):** a graph has a perfect matching exactly when the determinant of its Tutte matrix (entry $x_{ij}$ above the diagonal and $-x_{ij}$ below it for every edge $ij$) is a nonzero polynomial, of degree $n$. Substitute random values modulo $p$ and compute the determinant by [Gaussian Elimination](../../math/gaussian-elimination/) in $O(n^3)$: a nonzero result proves a matching exists; a zero is wrong with probability at most $\frac{n}{p}$.
+
+**Pitfall:** the bound needs a **field** and $|S| \gg d$. Modulo $2^{64}$ (a ring with zero divisors) a nonzero polynomial such as $2^{63} x$ vanishes for half of all $x$; with a small prime close to $d$ the bound says nothing.
+
+### Variant Chooser
+
+| you know | and need | use |
+| --- | --- | --- |
+| a count as a sum of 0/1 events | its expectation | [indicators + linearity](#the-observation-one-indicator-per-pair) |
+| only the mean of $X \ge 0$ | "rarely more than $c$ times the mean" | [Markov](#markovs-inequality) |
+| the variance (pairwise independence is enough) | a relative error that shrinks with $\mu$ | [Chebyshev](#chebyshevs-inequality) |
+| a sum of independent 0/1 variables | an exponentially small tail | [Chernoff](#the-chernoff-bound) |
+| many bad events, any dependence | "none of them happens" | [union bound](#the-union-bound) |
+| $m$ random hashes in one set | the chance of any collision | [birthday bounds](#birthday-bounds-for-hash-collisions) |
+| an error probability per run | the number of runs | [amplification](#amplification-how-many-repetitions) |
+| two polynomials, products, multisets | "are they equal?" | [Schwartz–Zippel](#schwartzzippel-and-polynomial-identity-testing) |
+
+## Special Cases And Optimisations
+
+### Tightness And Weaker Independence
+
+- **Markov is tight** for two-valued variables ([counterexample](#counterexample-small-expectation-heavy-tail)); **Chebyshev is tight** for $X$ equal to $\mu - t$, $\mu$, $\mu + t$ with probabilities $\frac{q}{2}, 1 - q, \frac{q}{2}$: then $\mathrm{Var}[X] = q t^2$ and $P(|X - \mu| \ge t) = q$ exactly.
+- **Pairwise independence suffices for Chebyshev.** Hash families that are only 2-universal ([Hash Tables](../../data-structures/hash-tables-universal-perfect/)) give pairwise independent indicators, enough for variance bounds but not for Chernoff.
+- **Hoeffding:** for independent $X_i \in [a_i, b_i]$, $P(X - \mu \ge t) \le \exp\left(-\frac{2t^2}{\sum_i (b_i - a_i)^2}\right)$: the additive form, used when the summands are not 0/1. Chernoff-type bounds also hold for some dependent sums (negatively associated variables, martingales via Azuma's inequality); see Mitzenmacher–Upfal.
+
+### Exact Distributions For Small Cases
+
+When a claim matters (a judge's error budget, a constant in a bound), compute the exact distribution for small $n$ by a recurrence over the
+random choices, as the template's test does for quicksort ($C_n = n - 1 + C_L + C_{n-1-L}$). It checks the closed forms and shows how loose the
+bounds are, which simulations cannot do for tiny tails.
+
+### Floating Point
+
+Probabilities like $10^{-12}$ underflow nothing in `double`, but $1 - 10^{-18}$ rounds to 1: compute the failure probability, not the success
+probability, and use `log1p` / `expm1` for terms near 0. Exact fractions (as in the brute force above) settle any doubt for small inputs.
+
+## Connections And History
+
+- **Where these tools are used.** Expected linear time of quickselect ([Selection](../../foundations/selection-median-finding/)) and expected depth of a [treap](../../data-structures/treap-implicit/) are the same pair-indicator argument; [Miller–Rabin](../../math/primality-testing/) is amplification with error $4^{-k}$; [String Hashing](../../strings/hashing/) and [Hash Tables](../../data-structures/hash-tables-universal-perfect/) use the birthday and union bounds; [Randomized Algorithms](../randomized-algorithms/) is the hub that routes to all of them.
+- **Expectations in contest problems.** [Probability](../../math/probability/) computes whole distributions by DP; this page handles the counts that are sums.
+- **Running time on average versus in the worst case.** [Recurrences](../../foundations/recurrences-master-theorem/) solve worst-case recurrences; here the recurrence $C_n = n - 1 + C_L + C_{n-1-L}$ has a random split.
+- **History.** The variance inequality is named after Chebyshev (1867), though Bienaymé formulated it first; the first-moment inequality appeared in Chebyshev's work and is named after his student Markov. Chernoff's bound is from *A measure of asymptotic efficiency for tests of a hypothesis based on the sum of observations* (Annals of Mathematical Statistics 23(4), 1952), and Hoeffding's from 1963. Hoare published quicksort in 1961–62 with an average-case analysis. The polynomial identity lemma was found independently by DeMillo and Lipton (Information Processing Letters 7(4), 1978), Zippel (EUROSAM 1979) and Schwartz (*Fast probabilistic algorithms for verification of polynomial identities*, Journal of the ACM 27(4), 1980); Lovász (1979) applied it to matchings through the Tutte matrix.
+
+## Check Yourself
+
+1. A random permutation of $1..n$. What is the expected number of indices $i$ with $p_i > p_{i+1}$ (descents)?
+
+<Hint title="Answer">
+One indicator per adjacent position, each with probability $\frac12$ by symmetry: $\frac{n-1}{2}$.
+</Hint>
+
+2. **Spot the bug.** "Randomized quicksort is $O(n \log n)$ with probability $1 - 1/n$: by Markov, $P(C_n \ge n \log n) \le \mathbb{E}[C_n] / (n \log n)$, which is small."
+
+<Hint title="Answer">
+$\mathbb{E}[C_n] / (n \log_2 n) \approx 1.39$ for large $n$: the bound is above 1, vacuous. Markov needs a threshold well above the mean ($P(C_n \ge 100\,\mathbb{E}[C_n]) \le 0.01$, still only a constant). A polynomially small tail needs [Chernoff](#quicksort-with-high-probability).
+</Hint>
+
+3. **Is the condition still valid?** Each value of an array is hashed with a function from a 2-universal family (pairwise independent). Can you use Chernoff to bound the number of keys in one bucket? Chebyshev?
+
+<Hint title="Answer">
+Not Chernoff: it needs full independence. Chebyshev yes: the indicators "key $i$ lands in bucket $b$" are pairwise independent, so their variances add ([Special Cases](#tightness-and-weaker-independence)).
+</Hint>
+
+4. You compare $2 \cdot 10^5$ pairs of substrings with one hash modulo $10^9 + 7$, each pair of length up to $10^5$. Bound the probability that some answer is wrong.
+
+<Hint title="Answer">
+One pair fails with probability at most $\frac{10^5 - 1}{10^9 + 7} \approx 10^{-4}$; union bound over $2 \cdot 10^5$ pairs: about 20, **vacuous**. Use two moduli or $2^{61} - 1$: then $2 \cdot 10^5 \cdot \frac{10^5}{2^{61}} \approx 10^{-8}$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say whether indicators + linearity (or a tail bound) is the tool, or what is.
+
+   - (a) Expected number of distinct values among $n$ dice throws.
+   - (b) Expected value of the maximum of $n$ dice throws.
+   - (c) Probability that a random walk of $k$ steps ends at 0.
+   - (d) How many random pivots until one lies in the middle half, with probability $1 - 10^{-9}$?
+   - (e) Are two multisets of $10^6$ numbers equal, in one pass and $O(1)$ memory?
+
+<Hint title="Answer">
+(a) Indicators, one per face: $6(1 - (5/6)^n)$. (b) Not linearity: $\mathbb{E}[\max] = \sum_k P(\max \ge k)$ with $P(\max \le k) = (k/6)^n$. (c) A distribution: probability DP ([Probability](../../math/probability/)). (d) Amplification: each try succeeds with probability $\ge \frac12$, so 30 tries. (e) Schwartz–Zippel: the multiset fingerprint.
+</Hint>
+
+6. (Going Deeper) Why does the Schwartz–Zippel test fail modulo $2^{64}$ for $f(x) = 2^{63} x$ and $g(x) = 0$?
+
+<Hint title="Answer">
+$f(x) \equiv 0 \pmod{2^{64}}$ for every even $x$: half of all points. $\mathbb{Z}/2^{64}$ is not a field, so "a nonzero polynomial of degree 1 has at most 1 root" is false there.
+</Hint>
+
+## Practice Ladder
+
+Expectation problems train the indicator decomposition; the hard tier adds tail bounds and error budgets. Each line names the
+section it trains. CF problems show their Codeforces rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Inversion Probability', url: 'https://cses.fi/problemset/task/1728', note: 'solved in full above (Motivating Problem): one indicator per pair' },
+		{ judge: 'Codeforces', name: '1459A - Red-Blue Shuffle', url: 'https://codeforces.com/problemset/problem/1459/A', rating: 800, note: 'symmetry of a random permutation: compare position by position, no expectation needed (The Observation)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '453A - Little Pony and Expected Maximum', url: 'https://codeforces.com/problemset/problem/453/A', rating: 1600, note: 'the expectation of a maximum is not linear: use P(max ≤ k) = (k/m)^n (Wrong Reasoning 4)' },
+		{ judge: 'Codeforces', name: '621C - Wet Shark and Flowers', url: 'https://codeforces.com/problemset/problem/621/C', rating: 1700, note: 'one indicator per neighbouring pair on a circle (The Observation)' },
+		{ judge: 'Codeforces', name: '696B - Puzzles', url: 'https://codeforces.com/problemset/problem/696/B', rating: 1700, note: 'a random DFS order: each sibling comes first with probability 1/2 (The Observation)' },
+		{ judge: 'CSES', name: 'Moving Robots', url: 'https://cses.fi/problemset/task/1726', note: 'Medium by feel: one indicator per cell, each a product over independent robots (The Observation)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: "235B - Let's Play Osu!", url: 'https://codeforces.com/problemset/problem/235/B', rating: 2000, note: 'the square of a run length as a sum of pair indicators, summed in O(n) with a running expectation (The Observation)' },
+		{ judge: 'Codeforces', name: '280C - Game on Tree', url: 'https://codeforces.com/problemset/problem/280/C', rating: 2200, note: 'first among its ancestors in a random order: 1/depth (Records And The Hiring Problem)' },
+		{ judge: 'Codeforces', name: '1305F - Kuroni and the Punishment', url: 'https://codeforces.com/problemset/problem/1305/F', rating: 2500, note: 'a random element is "cheap" with probability at least 1/2; enough samples make missing all of them negligible (Amplification)' },
+		{ judge: 'Codeforces', name: '1746F - Kazaee', url: 'https://codeforces.com/problemset/problem/1746/F', rating: 2800, note: 'random subsets of values and a union bound over queries: error 2^-30 per query (Amplification, Union Bound)' },
+	]}
+/>
+
+For *Game on Tree*:
+
+<Hint n={1}>
+Write the number of operations as a sum over vertices: $X_v = 1$ when $v$ is removed by choosing $v$ itself.
+</Hint>
+
+<Hint n={2}>
+$v$ is chosen itself exactly when, among $v$ and its ancestors, $v$ is chosen first; the chosen order restricted to these $\mathrm{depth}(v)$ vertices is uniform, so $P(X_v = 1) = 1/\mathrm{depth}(v)$.
+</Hint>
+
+For *Kuroni and the Punishment*:
+
+<Hint n={1}>
+Making every value even costs at most $n$, so in an optimal answer at least half of the values are changed by at most 1. A random value $a_i$ is such a value with probability at least $\frac12$.
+</Hint>
+
+<Hint n={2}>
+For a sampled $a_i$, try every prime factor of $a_i - 1$, $a_i$, $a_i + 1$ as the common divisor. With 30 samples, the chance that all miss is at most $2^{-30}$ per test.
+</Hint>
+
+For *Kazaee*:
+
+<Hint n={1}>
+"Every value occurs a multiple of $k$ times in $[l, r]$" implies: for any subset $S$ of values, the number of positions in $[l, r]$ whose value is in $S$ is a multiple of $k$. Keep one Fenwick tree per random subset.
+</Hint>
+
+<Hint n={2}>
+If some value's count is not a multiple of $k$, a random subset catches it with probability at least $\frac12$; 30 subsets fail with probability $2^{-30}$, and the union bound over $3 \cdot 10^5$ queries keeps the total below $3 \cdot 10^{-4}$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Probabilistic analysis: contest checklist">
+
+**Key takeaways:**
+
+- Count = sum of indicators; expectation = sum of probabilities, with or without independence.
+- Quicksort: ranks $i < j$ are compared with probability $\frac{2}{j - i + 1}$; $\mathbb{E}[C_n] = 2(n+1)H_n - 4n \approx 1.39\, n \log_2 n$.
+- Markov uses the mean, Chebyshev the variance, Chernoff independence; each step gives a much smaller tail.
+- Union bound: add the failure probabilities; a sum above 1 says nothing.
+
+**Recognition cues:** "expected number of", "with high probability", "how many random tries", "probability of a collision", "are these products / multisets equal".
+
+**Core to know by heart:**
+
+```text
+E[sum X_i] = sum E[X_i]               (always)
+P(X >= a)        <= E[X] / a          (X >= 0)
+P(|X - mu| >= t) <= Var[X] / t^2
+P(X >= (1+d)mu)  <= exp(-d^2 mu / 3)  (independent 0/1, 0 < d <= 1)
+P(any of m)      <= m * p
+m hashes mod M collide with prob <= m^2 / (2M)
+```
+
+**Before submitting:**
+
+- linearity only for sums, never for a max, a product of dependent terms or $1/X$ ([4](#wrong-reasoning));
+- union-bound every comparison of the whole run, not one ([Check Yourself](#check-yourself) 4);
+- random seed from the clock, one generator, independent runs;
+- floating answer: convert before dividing; rounding rule as stated.
+
+**Limits ↔ complexity:** pairs: $n \le 10^4$; $m$ hashes need $M \gg m^2$; error $p$ per run needs $\log(1/\varepsilon) / \log(1/p)$ runs.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample of Inversion Probability by hand; ask how many arrays there are.
+2. (10 min) Indicators and linearity; fill the 3 × 3 pair matrix together.
+3. (10 min) Quicksort on 4 1 5 3 2 with the visualizer; students predict which pairs are never compared.
+4. (10 min) The pair lemma and the $n = 5$ matrix; derive $2(n+1)H_n - 4n$.
+5. (10 min) Markov and Chebyshev on the exact distribution of $C_5$; the heavy-tail counterexample.
+
+**Homework:** Inversion Probability, Wet Shark and Flowers, Little Pony and Expected Maximum.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Chernoff: the proof via $e^{tX}$; the coin table.
+7. (10 min) Union bound and the birthday table; choose a hash modulus for $10^5$ strings.
+8. (10 min) Amplification: Kuroni and the Punishment.
+9. (10 min) Schwartz–Zippel with the multiset fingerprint; why not modulo $2^{64}$.
+
+**Board example:** the 5 × 5 matrix of $\frac{2}{j - i + 1}$ next to the distribution row $\frac13, \frac{4}{15}, \frac15, \frac{1}{15}, \frac{2}{15}$.
+
+**Questions to ask:** "What is the random experiment?", "Which values separate this pair?", "What does the bound use: mean, variance or independence?", "How many bad events are there in the whole run?"
+
+**Typical mistakes:** Wrong Reasoning 1 (mean read as typical value), 2 (multiplying dependent probabilities), 4 (expectation of a maximum), 5 (a vacuous union bound).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*: chapter 5 (indicator random variables, the hiring problem, the birthday paradox, balls and bins) and §7.4 (the expected comparisons of randomized quicksort via the pair lemma).
+- M. Mitzenmacher, E. Upfal, *Probability and Computing*, 2nd ed. (2017): chapter 1 (verifying polynomial identities and matrix products), chapter 3 (Markov, Chebyshev, coupon collector), chapter 4 (Chernoff and Hoeffding bounds, with the simplified forms used here), chapter 5 (balls into bins).
+- R. Motwani, P. Raghavan, *Randomized Algorithms* (1995): chapter 4 (tail inequalities) and §7.2 (the Schwartz–Zippel lemma, perfect matchings).
+- J. T. Schwartz, *Fast probabilistic algorithms for verification of polynomial identities*, J. ACM 27(4), 701–717 (1980); R. Zippel, *Probabilistic algorithms for sparse polynomials*, EUROSAM 1979; R. A. DeMillo, R. J. Lipton, *A probabilistic remark on algebraic program testing*, IPL 7(4), 193–195 (1978).
+- H. Chernoff, Annals of Mathematical Statistics 23(4), 493–507 (1952); W. Hoeffding, J. American Statistical Association 58 (1963).
+- [CSES 1728 Inversion Probability](https://cses.fi/problemset/task/1728) (statement checked 2026-12-03); [Wikipedia: Schwartz–Zippel lemma](https://en.wikipedia.org/wiki/Schwartz%E2%80%93Zippel_lemma) (citations), [Wikipedia: Quicksort](https://en.wikipedia.org/wiki/Quicksort) ($2n \ln n \approx 1.39\, n \log_2 n$, Hoare 1961–62, Lomuto's partition).
+
+**Repo anchors:**
+
+- Templates: [quicksort-comparisons.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/quicksort-comparisons.cpp), [polynomial-identity-test.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/polynomial-identity-test.cpp), each with its `.test.cpp`.
+- Kit: [solutions/advanced/probabilistic-analysis-tail-bounds/](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/advanced/probabilistic-analysis-tail-bounds); ladder: [Probabilistic Analysis ladder](../../../practice/ladders/advanced/probabilistic-analysis-tail-bounds/).
+
+**What to learn next:** [Randomized Algorithms](../randomized-algorithms/) for designing with these guarantees, [Hash Tables](../../data-structures/hash-tables-universal-perfect/) for universal hashing, and [Selection](../../foundations/selection-median-finding/) for the same analysis applied to quickselect.

@@ -1,557 +1,653 @@
 ---
 title: "Algorithm Engineering"
-description: "Algorithm engineering is the layer between “the theorem is right” and “the submission is accepted for the right reasons.”"
+description: "Turn a correct algorithm into an accepted, trusted submission: keep a reference solution alive, change one thing at a time, measure in the judge's build mode; better representations (strings to machine words, xor + popcount), flat loops the compiler vectorizes, build modes and sanitizers, fast I/O, memory layout, target pragmas and where they break, bitsets, benchmark discipline and reproducible failures."
 level: 3
+difficulty: advanced
+pageType: tool
+estimatedMinutes: 40
+fullMinutes: 90
 prerequisites:
+  - topics/foundations/cpp-language
+  - topics/foundations/bit-tricks
   - topics/foundations/reasoning
+related:
+  - topics/dp/bit-parallelism
   - topics/foundations/stl
+  - topics/advanced/randomized-algorithms
+  - topics/geometry/nearest-pair
+  - topics/graphs/flow
+templates:
+  - templates/advanced/min-pair-hamming.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard, pageType tool. Nothing removed from the old page: the boundary with contest engineering, the use / avoid cues, the R / F / W / E / A model, the naive and the disciplined engineering loops, the four invariants (one trusted oracle, one delta per experiment, benchmark in the environment that matters, same semantics different shape) with the comparator pseudocode, the layers and the levers table, the -Og / -O2 / -Ofast boundary, the variant chooser table, both worked examples (closest-pair sweep, FFLOW residual graph), the ENGINEER pseudocode, the implementation notes (build modes, sanitizers, I/O policy, layout and allocation, benchmark discipline with the workload recipe and the false win, reproducibility), the practice archetypes (now the ladder and the repo anchors) and all references (ICPC WF environment, GCC Optimize Options, Clang ASan / UBSan, KACTL, cppreference sync_with_stdio). Correctness: the old closest-pair trace quoted 'seed 184, R = 25, F = 36'; no generator in the repo reproduces it, so the trace is kept without the numbers; the ICPC WF line (g++ 13.2.0, -g -O2 -std=gnu++20 -static) is kept as dated to the old check (2026-04-24) and marked to re-check. Template: new templates/advanced/min-pair-hamming.cpp (pack_bits, min_pair_hamming with the early stop, the string reference, Timer; strings 0-based, bit c = character c) with .test.cpp (3000 random sets with duplicates and k up to 64). Added: route line, objectives, start check, key terms, motivating problem CSES 2136 Hamming Distance (statement and limits read on cses.fi), overview figure (the distance matrix of the sample), 4 step figures from viz/algorithm-engineering (dp-table engine, numbers asserted in hamming.test.ts), interactive visualizer, measured timings for six builds on one machine (Apple M4, Apple clang 21), Vectorization in C++ (the roadmap item from the USACO Guide audit: pragmas, KACTL notes, the Codeforces timings quoted from the USACO Guide, where pragmas fail), bitsets (linked to Bit-Parallelism), why xor + popcount is the Hamming distance. Figure plan: overview yes, step figures 4, visualizer yes. Kit: hammingdistance (brute: character-by-character pair scan; 8 edge cases, 4 max shapes; injected bugs: early stop at best > 1 caught by edge 2, j starting at i caught by edge 1, the last row skipped caught by edge 2); template test (injected 32-bit shift caught by the k = 64 assertion, j = i + 2 caught by the random comparison). VNOJ: none: the VNOI Wiki testing articles returned 403, and no saved statement is an engineering exercise. Open questions: re-check the ICPC WF toolchain line; x86 timings (popcnt, avx2) were not measured, only cited."
 ---
 
-Algorithm engineering is the layer between “the theorem is right” and “the submission is accepted for the right reasons.”
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import HammingViz from '~/components/viz/algorithm-engineering/HammingViz.svelte';
+import { messages } from '~/components/viz/algorithm-engineering/hamming';
+import { exampleSteps, legendAt, legendOf, overview, stepIndex, TIMINGS } from '~/components/viz/algorithm-engineering/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-It is about turning a correct high-level idea into code that is:
+export const OV = overview('en');
+export const steps = exampleSteps();
+export const F = stepIndex();
+export const T = TIMINGS;
 
-- trustworthy
-- fast enough on the real judge
-- stable under edge cases
-- debuggable when something goes wrong
+*Core route (40 min):* read from here to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-This is not a page about inventing a new asymptotic algorithm. It is about keeping correctness while improving everything around the hot path: layout, constants, build modes, validation, and reproducibility.
-
-Boundary note:
-
-- `Algorithm engineering` is per-solution trust and performance work **after** you already believe the model choice.
-- `Contest engineering` is the wider system around repeated contests: triage, notebook retrieval, team workflow, review loops, and format-specific process.
+Algorithm engineering is the layer between "the idea is right" and "the submission is accepted for the right reasons". The asymptotic algorithm is
+already chosen; what remains is to write it so that it is **trustworthy** (checked against a reference), **fast enough on the real judge**
+(measured in the judge's build mode), and **debuggable** (every failure leaves a saved input). The levers are representation, memory layout,
+loop shape, build mode and I/O, never a new theorem. Contest engineering, the process around whole contests (triage, notebook, team workflow), is a
+different page: [Contest Engineering](../../../notebook/contest-engineering/).
 
 ## At A Glance
 
-- Use this page when:
-  - the algorithm family is already known
-  - you already know whether the job is ordinary stress testing, local-judge simulation, or release-mode tuning
-  - samples pass, but trust or performance is still low
-  - two implementations with the same big-O behave very differently
-  - TLE, MLE, or stubborn WA now feels more like an engineering problem than a modeling problem
-- Prerequisites:
-  - [C++ Language For Contests](../../foundations/cpp-language/)
-  - [Reasoning And Implementation Discipline](../../foundations/reasoning/)
-  - [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
-  - [Local Judge Workflow](../../../notebook/local-judge-workflow/)
-- Strongest cues:
-  - “the idea is right, but the code is fragile”
-  - “same algorithm, different constants”
-  - “I need a checker, harness, or benchmark more than a new theorem”
-- Strongest anti-cues:
-  - you still do not know the right topic
-  - the current bottleneck is discovering the recurrence / graph model / reduction itself
-  - you are trying to fix a bad asymptotic choice with micro-optimizations
-- Success after studying this page:
-  - you can maintain one trusted oracle while optimizing
-  - you can separate debug builds from release builds cleanly
-  - you can justify one performance change by workload and environment, not by folklore
-  - you can stop an engineering loop only after the first unexplained mismatch is gone
+- **Use when:** the algorithm family is known and samples pass, but the code is too slow by a constant factor, or you do not trust it yet: "same $O(n^2)$, 20× too slow", "two implementations with the same big-O behave very differently", TLE or MLE that is not a modelling problem, a stubborn WA you cannot localise.
+- **Do not use when:**
+  - you still do not know the right model (recurrence, graph, reduction): no constant factor fixes a wrong $O(\cdot)$;
+  - the limits already rule the complexity out ($n = 10^5$ and $O(n^2)$ is $10^{10}$: find a better algorithm first);
+  - the code has an unexplained wrong answer: find it with a brute force before you touch performance ([Stress-testing workflow](../../../notebook/stress-testing-workflow/)).
+- **Key idea:** keep a slow reference $R$ next to the fast candidate $F$; change one thing at a time; after each change rerun the same checks and the same timing in the judge's build mode. The biggest wins are representation changes that keep the semantics: strings into machine words, pointers into flat arrays, a branchy inner loop into a flat one the compiler can vectorize.
+- **Complexity:** the asymptotics do not change; the constant does. On the motivating problem the same $2 \cdot 10^8$-pair scan takes {T.stringO2} s over strings and {T.packedO2} s over packed words; memory drops from one string per item to one word per item ([measured](#how-far-it-scales)).
+- **Template:** [min-pair-hamming.cpp](#the-template): `pack_bits(s)`, `min_pair_hamming(masks)`, the string reference `min_pair_hamming_strings(v)` and a `Timer`; strings indexed `0..n−1`, bit $c$ = character $c$.
+- **Main trap:** timing a debug build, changing several things at once, and trusting a pragma (`target("avx2")`, `popcnt`) or `-Ofast` without knowing the judge's machine and the program's floating-point needs ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. keep one trusted oracle alive while optimising, and freeze the first failing input;
+  2. turn a correct but slow loop into a fast one by changing representation and loop shape, measuring each step;
+  3. pick build flags for debugging, sanitizing and judging, and explain the gap between them;
+  4. (Going Deeper) judge when pragmas, vectorization and bitsets are worth it, and run a fair benchmark.
 
-Freshness-sensitive note:
+## Before You Start
 
-- local compiler and contest-environment claims in this page were rechecked on `2026-04-24`
+- **Bit operations** ([Bit Tricks](../../foundations/bit-tricks/)): `x ^ y`, `1u << c`, `__builtin_popcount(x)` counts the set bits.
+- **C++ build basics** ([C++ For Contests](../../foundations/cpp-language/)): what `-O2` does, what undefined behaviour is, `ios::sync_with_stdio(false)`.
+- **Stress testing** ([Stress-testing workflow](../../../notebook/stress-testing-workflow/)): generator, brute force, compare.
+- **Counting operations**: roughly $10^8$ simple operations per second is the usual budget; $\binom{n}{2}$ pairs for $n = 2 \cdot 10^4$ is $2 \cdot 10^8$.
 
-## Problem Model And Operating Assumptions
+**Can you start?** If one of these is hard, read the linked page first.
 
-This topic is easier to reason about if we name the moving parts.
+1. What is `__builtin_popcount(0b1011 ^ 0b0110)`?
+2. How many pairs $i < j$ are there for $n = 2 \cdot 10^4$?
+3. Why can `1 << 40` be wrong for an `int`?
 
-Let:
+<Hint title="Answers">
+1. $1011 \oplus 0110 = 1101$, three ones: 3 ([Bit Tricks](../../foundations/bit-tricks/)).
+2. $n(n-1)/2 = 199{,}990{,}000 \approx 2 \cdot 10^8$.
+3. `1` is a 32-bit `int`; shifting it by 32 or more is undefined behaviour. Write `1LL << 40` or `uint64_t(1) << 40`.
+</Hint>
 
-- $R$ be a trusted reference artifact:
-  - a brute-force solver
-  - a slower clear implementation
-  - or a property validator for many-answer problems
-- $F$ be the fast candidate you actually want to submit
-- $W$ be a representative workload:
-  - real samples
-  - saved adversarial cases
-  - or seeded random tests that hit the right edge regime
-- $E$ be the execution environment that matters:
-  - compiler
-  - optimization flags
-  - memory limit
-  - runtime model
-  - protocol quirks
-- $A$ be the first useful artifact of failure:
-  - one seed
-  - one transcript
-  - one benchmark result
-  - one minimal counterexample
+**Key terms**
 
-The whole page is about preserving a sane relationship between these objects.
+- **reference (oracle) $R$:** a slow, obviously correct solution or a checker; the source of truth while $F$ changes.
+- **candidate $F$:** the fast version you want to submit.
+- **workload $W$ and environment $E$:** the inputs you time on and the compiler, flags, machine and limits that matter (ideally the judge's).
+- **failure artifact $A$:** the first input, seed or transcript that shows a bug; saved, never regenerated.
+- **engineering delta:** one change of representation, layout, loop shape, build mode or I/O, made and measured alone.
+- **vectorization:** the compiler turning a loop into SIMD instructions that process several elements per instruction.
 
-One concrete example matters here:
+## Motivating Problem: Hamming Distance
 
-- the current ICPC World Finals environment is still a one-workstation setup, not three independent machines
-- current World Finals C++ compilation uses `g++ 13.2.0` with `-g -O2 -std=gnu++20 -static`
-- the judge machine executes inside a memory-limited sandbox
+> You are given $n$ bit strings, each of length $k$. Find the minimum Hamming distance between two of them (the number of positions where they differ).
+> Limits: $2 \le n \le 2 \cdot 10^4$, $1 \le k \le 30$. Time 1 s, memory 512 MB.
 
-Use that as a reminder, not a universal default.
+This is CSES [Hamming Distance](https://cses.fi/problemset/task/2136). **Input:** `n k`, then $n$ strings of `0` and `1`. **Output:** one integer.
 
-The real rule is:
+| Sample input | Sample output |
+| --- | --- |
+| `5 6` / `110111` / `001000` / `100001` / `101000` / `101110` | `1` |
 
-- match **your actual judge** first
-- mirror World Finals details only if you are explicitly training for that format
+The algorithm is not in question: compare every pair, $\binom{n}{2} \approx 2 \cdot 10^8$ comparisons. Every faster idea needs structure the
+problem does not give. The question is how much one comparison costs.
 
-So “fast enough” is never purely theoretical. It means fast enough under the real build, memory, and protocol model the target judge uses.
+## From Brute Force To The Idea
 
-## From Ad Hoc Tuning To The Right Engineering Loop
+### The Brute Force Is Already The Algorithm
 
-The naive engineering loop looks like this:
+Store the strings, compare every pair character by character, keep the minimum. That is $\binom{n}{2} \cdot k = 6 \cdot 10^9$ character comparisons:
+{T.stringO2} s at `-O2` on the machine measured below, three times over the limit. Keep this program: it is the reference $R$.
 
-1. write one fast-looking version
-2. run the samples
-3. if something feels wrong, add random prints
-4. if it TLEs, swap in a faster container or add `pragma`s
-5. if it still fails, rewrite the whole thing
+### Change The Representation, Not The Meaning
 
-This loop wastes time because it loses information:
+A string of $k \le 30$ bits fits in one 32-bit word: bit $c$ = character $c$. Then "positions where $a$ and $b$ differ" are the one bits of
+`a ^ b`, and `__builtin_popcount` counts them. One comparison becomes one xor and one popcount instead of $k$ character comparisons.
 
-- no trusted oracle survives long enough
-- no representative workload is fixed
-- no single change can be blamed for success or failure
+<DpTableFigure state={OV.state} legend={legendOf([OV.state], 'en')} caption={OV.caption} />
 
-The right idea is to turn engineering into a disciplined loop:
+What to notice: the table is the same for both programs; only the price of one cell changed. That is the shape of most engineering wins.
 
-1. write the clearest version that actually matches the chosen model
-2. keep or build $R$
-3. produce one concrete failure artifact $A$ when trust is low
-4. identify the actual bottleneck under $W$ and $E$
-5. apply one engineering delta at a time
-6. rerun the same checks after every delta
+### Shape The Hot Loop
 
-This is the process analogue of an invariant-driven algorithm:
+For a fixed $i$, the inner loop runs over a contiguous array `masks[i+1..n-1]` and keeps a running minimum. No branch, no function call, no pointer:
+the compiler can process several $j$ per instruction (vectorization). Measured, vectorization alone halves the time. Stopping the outer loop when
+the best distance is already 0 is safe (nothing beats 0) and makes the duplicate-heavy tests instant.
 
-- every iteration keeps one source of truth alive
-- every optimization is accountable to one benchmark or one failing case
-- every “faster” version remains connected to a correctness witness
+### One Change At A Time, Against The Reference
 
-## Core Invariants And Why They Work
+Each step above is one delta. After each one, rerun the brute-force comparison on small random inputs and the timing on a max input. If two changes
+are made together and the answer breaks, you do not know which one broke it.
 
-This topic is theory-led, so the proof is about workflow rather than a single recurrence.
+### How Far It Scales
 
-### Invariant 1: Keep One Trusted Oracle Alive
+Measured on one machine ({T.machine}), $n = 2 \cdot 10^4$, $k = 30$, uniform random strings, best of three runs including input:
 
-At every meaningful optimization step, at least one of these must remain available:
+| Build of the same pair scan | Time | Within 1 s? |
+| --- | --- | --- |
+| strings, `-O0` | {T.stringO0} s | no |
+| strings, `-O2` (the reference $R$) | {T.stringO2} s | no |
+| packed words, `-O0` | {T.packedO0} s | barely (debug builds lie about speed) |
+| packed words, `-O2 -fsanitize=address,undefined` | {T.packedSan} s | yes, but not a submission build |
+| packed words, `-O2`, vectorization disabled | {T.packedNoVec} s | yes |
+| packed words, `-O2` (the solution $F$) | {T.packedO2} s | yes |
 
-- a brute-force solver on tiny inputs
-- a slower but clearer implementation
-- a property validator
-- a protocol simulator
+- **Time.** About 70× between the reference and the solution at the same flags, 16× between `-O0` and `-O2` of the same code.
+- **Memory.** $n$ words: 80 KB; the strings cost more (a heap block each once they outgrow the short-string buffer). Neither matters here; on other problems layout does ([Going Deeper](#layout-and-allocation)).
+- **Other machines.** Judges are usually x86-64. There, without `-mpopcnt` (or a `target("popcnt")` pragma), GCC compiles `__builtin_popcount` to a library call instead of one instruction; measure on the judge (custom invocation) before trusting a local number.
 
-Why this works:
+## Worked Example, Step By Step
 
-- if $F$ differs from $R$ on the same input, the problem is now local
-- if $F$ matches $R$ on many representative small cases, semantic trust rises before constant-factor tuning begins
-- if the problem has many valid outputs, a validator still gives a yes/no certificate even when direct diff is impossible
+The CSES sample, five strings of length 6. Each figure is one step of the [visualizer](#guided-exercise); cell $(i, j)$ is the distance of strings $i$ and $j$.
 
-Without this invariant, “optimization” often means replacing known code with unknown code.
+### Step 1: The First Pair
 
-Minimal comparator pattern:
+<DpTableFigure steps={steps} at={F.first} messages={messages} lang="en" legend={legendAt(F.first, 'en')} />
+
+What to notice: `110111 ^ 001000 = 111111`: the strings differ everywhere, distance 6. One xor, one popcount.
+
+### Step 2: A New Row Minimum
+
+<DpTableFigure steps={steps} at={F.newMin} messages={messages} lang="en" legend={legendAt(F.newMin, 'en')} />
+
+What to notice: the inner loop only keeps `row = min(row, …)`; there is no `if` to branch on, which is what lets the compiler vectorize it.
+
+### Step 3: The Row Ends
+
+<DpTableFigure steps={steps} at={F.row0} messages={messages} lang="en" legend={legendAt(F.row0, 'en')} />
+
+What to notice: `best` is updated once per row, outside the hot loop. Two pairs tie at 3; both are marked.
+
+### Step 4: The Answer
+
+<DpTableFigure steps={steps} at={F.best} messages={messages} lang="en" legend={legendAt(F.best, 'en')} />
+
+What to notice: `001000 ^ 101000 = 100000`, distance 1, found in row 1. The remaining rows cannot go below 1, but only a 0 would let the scan stop early.
+
+## Guided Exercise
+
+The visualizer runs the template's `min_pair_hamming`. Type 2–6 bit strings of the same length (at most 8), press Random, or step through the sample.
+
+<HammingViz client:visible lang="en" />
+
+1. Run the sample. Before each cell, predict the xor string and the distance.
+2. Run `0110 1001 0110 1111`. When does the scan stop, and which rows are skipped?
+3. Run `000 011 101 110`. Every pair has the same distance: which cells end green?
+4. Run `1 0 1`. Why must two strings of length 1 among three be equal (answer 0)?
+5. If $k$ were 50, which type would `masks` need, and which popcount builtin?
+
+<Hint title="Check 1">
+Row 0: 6, 3, 5, 3; row 1: 3, 1, 3; row 2: 2, 4; row 3: 2. The answer 1 is the pair (1, 3).
+</Hint>
+
+<Hint title="Check 2">
+Row 0 finds `0110` = `0110` (distance 0) at $j = 2$; the row ends with best 0, and the outer loop stops before row 1.
+</Hint>
+
+<Hint title="Check 3">
+All six distances are 2; every cell above the diagonal is a closest pair. The answer is 2.
+</Hint>
+
+<Hint title="Check 4">
+Only two strings of length 1 exist (pigeonhole). The scan sees `1` and `1` in row 0 and stops.
+</Hint>
+
+<Hint title="Check 5">
+`uint64_t` and `__builtin_popcountll`, with `uint64_t(1) << c` when packing (the template does this).
+</Hint>
+
+## Why It Works
+
+### xor + popcount Is The Hamming Distance
+
+Bit $c$ of `a ^ b` is 1 exactly when bit $c$ of $a$ and of $b$ differ, that is when characters $c$ differ. The packing is a bijection between strings of length
+$k$ and $k$-bit numbers, so the popcount of the xor is the Hamming distance. Both programs compute the same minimum over the same pairs. $\square$
+
+### The Early Stop Is Safe
+
+Distances are nonnegative, so once `best` is 0 no later pair can lower it; skipping the rest returns the same minimum. The stop is checked between rows,
+so the hot loop stays branch-free. $\square$
+
+### The Reference Invariant
+
+If $F$ and $R$ agree on a set of inputs, every bug left in $F$ lives outside that set; if they disagree on one input, that input is a complete, local
+bug report. Keeping $R$ unchanged while $F$ changes is what makes each delta testable. (This is the "keep one trusted oracle alive" invariant; the
+other three are in [Going Deeper](#the-engineering-loop-in-full).)
+
+## Implementation
 
 ```text
-for each seed or saved test:
-    build input I
-    run reference R on I
-    run fast candidate F on I
-    compare outputs or validate F(I)
-    if mismatch:
-        freeze this seed/test immediately
-        stop random exploration
+R = the obvious slow solution (keep it)
+F = R
+repeat:
+    pick ONE change to F (representation, layout, loop shape, flags, I/O)
+    compare F with R on many small random inputs   -> stop at the first mismatch, save it
+    time F on max inputs in the judge's build mode -> keep the change only if it helps
+until F is fast enough
 ```
 
-That tiny loop is often the highest-ROI engineering tool on the entire page.
+### The Template
 
-### Invariant 2: One Engineering Delta Per Experiment
+<CodeFromFile path="templates/advanced/min-pair-hamming.cpp" mark="27-32,34-44" />
 
-Each serious change should be one of these, not five at once:
+- **Lines 27–32 (`pack_bits`):** bit $c$ = character $c$; the shift is done on `uint64_t`, so strings up to 64 characters work.
+- **Lines 34–44 (`min_pair_hamming`):** line 36 is the early stop between rows; lines 39–40 are the flat inner loop (contiguous reads, a running minimum, no branch).
+- `min_pair_hamming_strings` is the reference $R$ kept next to it, and `Timer` measures one variant at a time.
 
-- switch container
-- flatten memory layout
-- remove recursion
-- replace floating point with exact integer arithmetic
-- narrow one hot loop
-- change build mode
+### Full Solution Of The Motivating Problem
 
-Why this works:
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.cpp" mark="27-28,32-37" />
 
-- when the next mismatch appears, attribution is immediate
-- when the timing changes, you know which choice caused it
-- rollback becomes cheap
+Implementation notes:
 
-If you change data layout, I/O mode, indexing policy, and arithmetic type in one jump, you have created a new problem instead of debugging the old one.
+- $k \le 30$, so 32-bit words suffice; `uint32_t(1) << c` keeps the shift unsigned.
+- Fast I/O is set once, before any read; it barely matters here ($n$ short strings) but costs nothing.
+- `best` starts at $k$, the largest possible distance.
 
-### Invariant 3: Benchmark In The Environment That Matters
+## Common Mistakes
 
-The workload $W$ and environment $E$ determine whether a “fast” trick is real or imaginary.
+**1. Timing the debug build.**
 
-Why this works:
+```text
+g++ -O0 sol.cpp && time ./a.out < max.in   # WRONG: 0.78 s here, 0.047 s at -O2
+```
 
-- a micro-optimization that helps on tiny uniform random inputs may do nothing on the actual judge regime
-- a change that looks neutral at `-O0` may matter at `-O2`
-- memory-heavy choices behave differently under `-static` and contest memory limits than under a relaxed local setup
+Test: the table above. Debug builds are for stepping through code; the judge compiles with `-O2` (or its own flags). Time what the judge runs.
 
-This is why contest engineering is not the same as isolated microbenchmark worship. The target is the judge, not an abstract machine.
+**2. Two changes in one step.**
 
-### Invariant 4: Preserve Semantics While Changing Shape
+```cpp
+// packed the strings AND changed the loop bounds AND switched to printf in one edit
+for (int j = i; j < n; ++j) ...   // WRONG: j = i compares a string with itself
+```
 
-Most engineering wins should change representation first, not meaning.
+Test: edge 1 (the sample) prints 0. With one delta per step, the brute-force comparison would have blamed the loop at once.
 
-Safe examples:
+**3. An unsigned shift that is not wide enough.**
 
-- nested graph objects -> flat edge arrays
-- recursive DFS with fragile depth -> iterative traversal
-- floating-point pruning radius -> integer-safe floor-sqrt helper
-- repeated allocations inside the hot loop -> one reserved buffer outside it
+```cpp
+mask |= 1u << c;   // WRONG for c >= 32: undefined, and the bit is lost
+```
 
-Unsafe examples:
+Test: the template test's 64-character assertion. CSES has $k \le 30$, so the bug hides there and appears on the next problem.
 
-- changing the model and the optimization together
-- using `-Ofast` before proving the program tolerates relaxed semantics
-- introducing a generic abstraction whose contract is now less clear than the direct code it replaced
+**4. An early stop with the wrong condition.**
 
-The closer a change is to “same semantics, different shape,” the easier it is to validate.
+```cpp
+for (int i = 0; i + 1 < n && best > 1; ++i)   // WRONG: 1 is not unbeatable, 0 is
+```
 
-## Complexity And Tradeoffs
+Test: edge 2 (`1` and `1`, answer 0) prints 1: the scan never starts.
 
-Algorithm engineering does not replace asymptotic analysis. It sits below it.
+**5. A pragma the judge cannot run.**
 
-Think in layers:
+```cpp
+#pragma GCC target("avx2")   // RISKY: crashes (illegal instruction) on judges whose CPU lacks AVX2
+```
 
-1. asymptotic family
-2. data representation
-3. hot-loop cost
-4. build mode and environment
-5. validation cost
+Test: none locally; the USACO Guide reports runtime errors from `sse4` / `avx` targets on InfoArena and Szkopuł ([Vectorization in C++](#vectorization-in-c)). Use a target pragma only where it is known to work.
 
-Typical levers and what they buy:
+## Generate Tests And Compare
 
-| Lever | Typical payoff | Main risk |
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on the
+[stress-testing workflow](../../../notebook/stress-testing-workflow/) page. Here the kit *is* the engineering loop: $R$ is the brute force, $F$ the solution.
+
+| Problem | Brute force | Edge cases |
 | --- | --- | --- |
-| better asymptotic algorithm | huge | harder implementation |
-| flatter memory layout | large | less ergonomic code |
-| fewer allocations / less indirection | medium to large | manual state bugs |
-| iterative rewrite | medium | loss of readability if rushed |
-| fast I/O | small to medium | stream misuse or ordering bugs |
-| sanitizers and local harnesses | huge correctness payoff | slower local runs |
-| ad hoc `pragma` / `-Ofast` tricks | uncertain | semantic drift or non-portable behavior |
+| Hamming Distance (motivating) | the character-by-character pair scan, no packing, no early stop | 8 |
+| template | the string scan on 3000 random sets (uniform, duplicate-heavy, sparse; $k$ up to 64) | in `.test.cpp` |
 
-Important boundary:
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.gen.cpp" mark="8-16" />
 
-- `-Og` is designed for the standard edit-compile-debug cycle
-- `-O2` is the baseline contest optimization level in many real environments, including the current ICPC World Finals C++ toolchain
-- `-Ofast` explicitly discards strict standards compliance and enables optimizations that are not valid for all standard-conforming programs
+The marked lines are the edge-case list. Small tests have $n \le 30$, $k \le 8$ and a random density of ones, so duplicates and near-duplicates are common. Max tests have $n = 2 \cdot 10^4$, $k = 30$: uniform random, one close pair placed last, all equal, and sparse.
 
-So the default safe contract is:
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.brute.cpp" />
 
-- debug with clarity and instrumentation
-- submit with judge-like release flags
-- use `-Ofast` only if you can explain why its relaxed semantics are harmless for the exact problem
+Run: `bash ../../../scripts/stress.sh hammingdistance 500` inside `solutions/advanced/algorithm-engineering` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/min-pair-hamming.cpp templates/advanced/min-pair-hamming.test.cpp solutions/advanced/algorithm-engineering --max 3`.
 
-## Variant Chooser
+**What the kit caught.** With injected bugs: the early stop at `best > 1` ([mistake 4](#common-mistakes)) and skipping the last row fail edge 2; the inner loop starting at $j = i$ ([mistake 2](#common-mistakes)) fails edge 1.
+In the template test, a 32-bit shift ([mistake 3](#common-mistakes)) breaks the 64-character assertion and an inner loop starting at $i + 2$ breaks the random comparison.
 
-This page is really a chooser among engineering decisions.
+**When a test fails,** save the input first (the seed is printed), then print the distance matrix of $R$ and $F$ for it, as in the [worked example](#worked-example-step-by-step); the first differing cell names the pair and the bug.
 
-| Situation | Best first move | Why it fits | Where it fails |
-| --- | --- | --- | --- |
-| semantics are untrusted on an ordinary batch task | keep $R$ alive and freeze the first bad artifact | localizes the bug before tuning starts | weak when you still do not have any oracle at all |
-| semantics are untrusted on an interactive or many-answer task | promote the validator / simulator to first-class status | gives a yes/no certificate even when raw diff is meaningless | weak if the simulator is looser than the real protocol |
-| the code is correct but too slow | inspect layout, allocations, and build mode under representative release workload | attacks the real hot path | weak if the asymptotic choice is already wrong |
-| two same-big-O variants compete | benchmark them on the same regime and keep only one delta at a time | turns style arguments into evidence | weak if the workload is not representative |
-| the bug appears only on one narrow edge regime | save the first seed / transcript / counterexample permanently | makes the failure reproducible tomorrow | weak if you keep regenerating cases instead of freezing the first one |
-| the code is almost trusted but not yet submission-safe | separate debug mode from release mode and rerun the same checks in both | prevents “works only in debug” or “only fast in synthetic mode” mistakes | weak if your release tests still do not resemble the judge |
+**Edge-case checklist for an engineered pair scan:**
 
-Support tools for this topic:
+- $n = 2$ (one pair: the last row is the first row);
+- duplicates (answer 0, the early stop) and no duplicates;
+- the closest pair last in the input (the stop must not skip it);
+- the widest key ($k = 30$ here, 64 in the template) and the narrowest ($k = 1$);
+- max $n$ in the judge's build mode, for time.
 
-- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
-- [Local Judge Workflow](../../../notebook/local-judge-workflow/)
-- [Build Kit](../../../docs/build-kit/)
-- [Template Library](../../../template-library/)
+The generator covers all five.
 
-## Worked Examples
+## Going Deeper
 
-### Example 1: Closest Pair Sweep That Is “Theoretically Done” But Still Fragile
+The core made one representation change and measured it. This layer is the reference: the full engineering loop and its invariants, build modes and
+sanitizers, I/O, memory layout, vectorization and target pragmas, bitsets, benchmark discipline and reproducibility, and two case studies.
 
-Use [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/).
+## Variants
 
-High-level theorem:
+### The Engineering Loop In Full
 
-- sort by `x`
-- keep an active strip
-- scan only nearby `y`
+Name the moving parts: $R$ a trusted reference (brute force, slower clear version, or a validator for many-answer problems), $F$ the fast candidate,
+$W$ a representative workload (samples, saved adversarial cases, seeded random tests that hit the right regime), $E$ the environment that matters
+(compiler, flags, memory limit, runtime model, protocol quirks), and $A$ the first useful failure artifact (one seed, one transcript, one benchmark,
+one minimal counterexample).
 
-That theorem alone is not enough for accepted code.
+The naive loop (write something fast-looking, run samples, add prints, swap containers, add pragmas, rewrite) loses information: no oracle survives,
+no workload is fixed, no change can be blamed. The disciplined loop keeps four invariants:
 
-The engineering loop is:
-
-1. let $R$ be an $O(n^2)$ closest-pair checker on small $n$
-2. let $F$ be the sweep-line implementation
-3. let $W$ contain:
-   - duplicate points
-   - nearly equal coordinates
-   - narrow strips
-   - points whose best pair changes late
-4. produce the first mismatch seed
-
-The specific engineering risks are not “does closest pair exist?” but:
-
-- floor-sqrt drift in pruning
-- active-set key collisions
-- overflow in squared differences
-- candidate scanning logic that is almost right
-
-One representative end-to-end trace looks like this:
-
-1. generate random point sets with `n <= 80`, coordinates in a narrow integer box, and a deliberate duplicate bias
-2. seed `184` produces `R(I) = 25` but `F(I) = 36`
-3. freeze that seed instead of generating more
-4. inspect the mismatch and notice the strip radius came from a raw floating `sqrt(best)` cast instead of a corrected integer floor-sqrt helper
-5. apply exactly one delta: keep the same sweep, same active set, same checker, but replace the radius computation with an integer-safe helper
-6. rerun the frozen seed first, then rerun the same stress regime
-7. keep the delta only after the mismatch disappears and the release-mode timing stays acceptable
-
-This is a pure algorithm-engineering anchor because the theorem is standard; the real work is preserving the theorem in code.
-
-### Example 2: Same Max-Flow Family, Different Residual-Graph Engineering
-
-Use [FFLOW](../../../practice/ladders/graphs/flow/fflow/).
-
-At the theory level, “find augmenting flow in a residual graph” is already settled.
-
-The engineering question becomes:
-
-- how is the residual graph stored?
-- how much allocation happens per BFS/DFS phase?
-- how cheap is edge reversal?
-- are capacities and indices stored in a cache-friendly way?
-
-The winning changes usually look boring:
-
-- one flat edge array
-- integer indices instead of pointer-heavy structures
-- manual queues or preallocated buffers
-- one narrow contract for each helper
-
-An engineering-safe trace here is:
-
-1. keep a tiny trusted max-flow oracle for very small graphs
-2. start from the clear residual-graph implementation
-3. change only the representation layer:
-   - adjacency objects -> flat edge array plus reverse-edge indices
-4. rerun the tiny oracle checks before touching scaling, queue tricks, or parser changes
-5. only after semantics stay clean do you keep the representation change as a real performance win
-
-This is the recurring pattern of algorithm engineering:
-
-- preserve the same mathematical object
-- change the representation until the machine likes it better
-
-## Algorithm And Pseudocode
-
-There is no single “algorithm engineering algorithm,” but there is a reusable loop.
+1. **Keep one trusted oracle alive.** If $F$ differs from $R$ on an input, the problem is local; many agreements build trust before tuning; for many-answer problems a validator still gives yes/no.
+2. **One engineering delta per experiment**: switch a container, flatten a layout, remove recursion, replace floating point with integers, narrow one hot loop, or change the build mode, never several at once. Attribution and rollback stay cheap.
+3. **Benchmark in the environment that matters.** A trick that helps on tiny uniform inputs may do nothing on the judge's regime; `-O0` and `-O2` disagree; `-static` and tight memory limits change allocation costs.
+4. **Preserve semantics while changing shape.** Safe: nested objects to flat arrays, recursive DFS to iterative, floating-point pruning to an integer floor-sqrt, allocations hoisted out of the hot loop. Unsafe: changing the model and the optimisation together, `-Ofast` on code that needs exact floating point, a generic abstraction with a vaguer contract than the code it replaced.
 
 ```text
 ENGINEER(problem P):
-    choose model M and target constraints
-    build reference artifact R if possible
-    implement clear fast candidate F
-    run hand cases
-
-    if F fails on hand cases:
-        isolate semantic bug first
-        return to model M
-
-    if R exists:
-        compare F against R on small representative cases
-        stop at the first unexplained mismatch
-
-    choose representative workload W
-    choose target environment E
-    measure or inspect the bottleneck under W and E
-
-    while performance or robustness is still insufficient:
-        apply one engineering delta
-        rerun the same semantic checks
-        rerun the same workload
+    choose model M; build reference R if possible; implement clear candidate F
+    if F fails hand cases: fix semantics first, return to M
+    compare F with R on small representative cases; stop at the first unexplained mismatch
+    choose workload W and environment E; find the bottleneck under W and E
+    while performance or robustness is insufficient:
+        apply one delta; rerun the same checks and the same workload
         keep the delta only if it improves the right thing
-
-    stop when:
-        no reproducible semantic bug remains
-        representative release-mode tests pass cleanly
-        the next optimization no longer has a named hypothesis
+    stop when no reproducible bug remains, release-mode tests pass,
+         and the next optimisation has no named hypothesis
 ```
 
-The key word is “same”:
+The key word is *same*: same checks, same workload, same environment assumptions.
 
-- same checks
-- same workload
-- same environment assumptions
+### Build Modes And Sanitizers
 
-If those keep drifting, your measurements stop meaning anything.
+| Mode | Flags | Use |
+| --- | --- | --- |
+| debug | `-Og -g` (GCC's level for the edit-compile-debug cycle) or `-O0 -g` | stepping, stack traces |
+| sanitize | `-O1 -g -fsanitize=address,undefined` | out-of-bounds, use-after-free, signed overflow, bad shifts; {T.packedSan} s vs {T.packedO2} s here |
+| judge-like | the judge's flags, usually `-O2` | timing |
+| aggressive | `-Ofast`, `-march=native` | only with a reason: `-Ofast` drops strict standard compliance (fast-math), `-march=native` targets your CPU, not the judge's |
 
-## Implementation Notes
+The ICPC World Finals environment (official page, version of 2026-07-28 for the 50th World Finals; checked 2026-12-03) is `g++ 13.2.0` with `-g -O2 -std=gnu++20 -static` on one workstation inside a
+memory-limited sandbox; re-check the current page before relying on it, and match *your* judge first. Link sanitizer builds through the compiler driver
+(`clang++` / `g++`), never `ld` directly, and never submit them: they buy signal, not speed.
 
-### Build Modes
-
-Use distinct local modes on purpose:
-
-- `debug / trust-building`
-  - prioritize error messages, stack traces, and smaller semantic jumps
-  - `-Og` is the GCC level explicitly designed for the standard debug cycle
-- `release / judge-like`
-  - match the judge as closely as practical
-  - one current ICPC World Finals example is `-g -O2 -std=gnu++20 -static`
-
-Do not benchmark only the debug build and then draw conclusions about contest performance.
-
-### Sanitizers
-
-Local sanitizer builds are high-ROI engineering tools:
-
-- AddressSanitizer catches out-of-bounds, use-after-free, invalid free, and related memory bugs
-- UndefinedBehaviorSanitizer catches misaligned/null dereference, signed overflow, invalid shifts, and more
-
-Important practical rules:
-
-- compile and link sanitizer builds with a compiler driver such as `clang++` or `g++`, not `ld` directly
-- if you follow the Clang sanitizer docs, let `clang++` do the final link so the runtime is added correctly
-- treat sanitizer builds as local verification tools, not submission builds
-- accept the slowdown; it buys signal, not speed
+**Pitfall:** a program that is only correct at `-O0` usually has undefined behaviour that `-O2` exploits; the sanitize build finds it.
 
 ### I/O Policy
-
-For standard fast C++ I/O:
 
 ```cpp
 ios::sync_with_stdio(false);
 cin.tie(nullptr);
 ```
 
-Do this before any stream I/O starts.
-
-Why this is an engineering topic:
-
-- turning off sync can be faster
-- but calling it after I/O has started is implementation-defined
-- once unsynchronized, casual mixing of C and C++ I/O becomes easier to get wrong
-
-So the rule is simple:
-
-- pick one I/O discipline early
-- set it once
-- avoid “maybe I will mix `printf` later” unless you really mean it
+Call both before the first read or write: calling `sync_with_stdio` after I/O has started is implementation-defined. Once unsynchronised, do not mix
+`printf` / `scanf` with `cin` / `cout`. Pick one discipline at the start. For $10^6$ numbers or more, this (or a custom reader) is the difference between 0.1 s and 1 s;
+for a few thousand lines it is noise.
 
 ### Layout And Allocation
 
-Before reaching for compiler tricks, check the plain structural costs:
+Before compiler tricks, remove structural costs: pointer chasing, per-operation allocation, rebuilding large temporaries, deep recursion, genericity
+in the hot path. Typical wins: edges in one contiguous array with reverse-edge indices, vectors reserved once, indices instead of heavy wrappers,
+helper contracts narrow enough to reason about. **Case study:** in [FFLOW](../../../practice/ladders/graphs/flow/fflow/) the max-flow theory is settled; the engineering is
+the residual graph: adjacency objects become a flat edge array with reverse indices, BFS queues are preallocated, and a tiny max-flow oracle on small graphs is rerun
+after the representation change and before any scaling or parser change.
 
-- pointer chasing
-- per-operation allocation
-- rebuilding large temporary objects
-- recursion depth and stack behavior
-- unnecessary genericity in the hot path
+**Pitfall:** `vector<vector<int>>` with millions of tiny inner vectors costs an allocation each; build CSR (offsets + one array) instead.
 
-Many contest wins come from:
+### Vectorization In C++
 
-- storing edges contiguously
-- reserving vectors once
-- carrying indices instead of heavyweight wrappers
-- keeping helper contracts narrow enough that you can still reason about them under pressure
+Compilers turn simple loops (contiguous arrays, no data-dependent branches, no calls, a reduction such as sum or min) into SIMD code. On the
+motivating problem disabling it (`-fno-vectorize -fno-slp-vectorize` with Clang) took {T.packedNoVec} s instead of {T.packedO2} s. Pragmas push further:
 
-### Benchmark Discipline
+```cpp
+#pragma GCC optimize("Ofast")      // auto-vectorize harder, relaxed floating point (assumes associativity)
+#pragma GCC target("avx2")         // allow 256-bit AVX2 instructions; crashes on CPUs without AVX2
+#pragma GCC optimize("unroll-loops")
+```
 
-Use benchmarking only after correctness trust is real enough.
+The USACO Guide module "Vectorization in C++" collects evidence from Codeforces (x86 judges; quoted, not measured here: `avx2` and `sse4` targets cannot run on the Apple M4 used for this page's own timings). On 855F *Nagini*: no pragmas TLE on test 30; `O3` 3509 ms; `Ofast` 3525 ms;
+`Ofast` + `avx` 2339 ms; `Ofast` + `avx2` 1544 ms; `Ofast` + `sse4` 2479 ms. On 896E *Welcome home, Chtholly*: `Ofast` alone TLE, `avx2` 1684 ms. On 1270F *Awesome Substrings*:
+`sse4` / `avx` TLE, `avx2` 6894 ms. It also reports that `Ofast` with `avx2` works on Codeforces and DMOJ, that `sse4` and `avx` cause runtime errors on InfoArena and
+Szkopuł, and quotes KACTL: `Ofast` makes GCC auto-vectorize loops and optimise floating point (assuming associativity, turning off denormals), and `target("avx,avx2")` can double
+the speed of vectorized code but crashes on old machines.
 
-A good benchmark question is:
+When to use: a naive $O(n^2)$ or $O(nq)$ loop over flat arrays that is 2–4× too slow, on a judge known to support the target. When not: as boilerplate at the top of
+every file (pragmas can be ignored, crash, or make code slower), on judges with unknown hardware, or on floating-point code whose answer depends on rounding.
+These timings are quoted, not reproduced: this page's machine is arm64, where `avx2` does not exist.
 
-- “Which of these two semantically equivalent representations is better on the workload I actually care about?”
+**Pitfall:** a pragma does nothing for a loop with a branch, a function call or an indirect index (`a[idx[j]]`) in it; reshape the loop first.
 
-A bad benchmark question is:
+### Bitsets
 
-- “Can I force a tiny timing win on a synthetic case while still not trusting the solution?”
+When the data is boolean, pack 64 of them per word and let one machine operation handle 64 elements: `std::bitset<N>` with `&`, `|`, `<<`, `.count()`.
+CSES *Beautiful Subgrids* (rows as bitsets, popcount of the AND of two rows) and *Reachable Nodes* (one bitset of reachable nodes per node, OR-ed in reverse topological order)
+are the standard exercises; the technique has its own page: [Bit-Parallelism](../../dp/bit-parallelism/).
 
-If you microbenchmark:
+**Pitfall:** `bitset` sizes are compile-time; $5 \cdot 10^4$ bitsets of $5 \cdot 10^4$ bits are 312 MB, which fits 512 MB but not 256 MB.
 
-- record the machine/context
-- warm up when cache effects matter
-- compare variants on the same data regime
+### Benchmark Discipline And Reproducibility
 
-Minimal workload recipe:
+Benchmark only once the code is trusted, and ask "which of two equivalent versions is faster on the workload I care about", never "can I squeeze a win on a synthetic case".
+Record the machine and flags, warm up when caches matter, compare on the same data. A workload recipe:
 
-- size regime:
-  - tiny for oracle comparison
-  - medium for frequent reruns
-  - near-max for real hot-path behavior
-- structure regime:
-  - duplicates vs unique values
-  - sparse vs dense instances
-  - sorted / nearly sorted / adversarial order
-  - narrow strips, deep trees, high-degree nodes, or whatever stresses the specific invariant
-- environment regime:
-  - same compiler family
-  - same optimization tier
-  - memory pressure that resembles the judge
+- **size:** tiny (for the oracle), medium (frequent reruns), near-max (the real hot path);
+- **structure:** duplicates vs unique values, sparse vs dense, sorted / nearly sorted / adversarial order, narrow strips, deep trees, high-degree nodes, whatever stresses the invariant;
+- **environment:** the same compiler family, optimisation level and memory pressure as the judge.
 
-Typical false win:
+A typical false win: uniform random inputs crown one container, and the judge's duplicate-heavy or skewed tests have a completely different bottleneck. The first useful
+artifact is sacred: save the failing seed, transcript, benchmark case or minimal counterexample, and do not throw it away after the next random run.
 
-- benchmarking only uniform random inputs may convince you that one container choice is best, then the judge sends duplicate-heavy or skewed cases where the real bottleneck is completely different
+**Case study:** [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/). The sweep (sort by $x$, keep an active strip, scan nearby $y$) is standard;
+the risks are a floating `sqrt` in the pruning radius, key collisions in the active set, overflow in squared differences and an almost-right candidate scan. With
+$R$ an $O(n^2)$ checker on small $n$ and a workload of duplicates, near-equal coordinates and narrow strips, the first mismatching seed is frozen; the fix is one
+delta (an integer floor-sqrt for the radius), checked on the frozen seed first and then on the whole regime. Release-mode timing is rechecked last.
 
-### Reproducibility
+### Variant Chooser
 
-The first useful artifact is sacred:
+| Situation | First move | Why | Where it fails |
+| --- | --- | --- | --- |
+| untrusted semantics, ordinary batch task | keep $R$, freeze the first bad input | localises the bug before tuning | no oracle at all |
+| untrusted, interactive or many-answer | make the validator / simulator first-class | yes/no without a diff | a simulator looser than the real protocol |
+| correct but too slow | representation and layout under a release-mode max workload | attacks the real hot path | the asymptotics are wrong |
+| two same-big-O variants | benchmark both on one regime, one delta at a time | evidence instead of style | an unrepresentative workload |
+| a bug on one narrow regime | save the first seed / transcript permanently | reproducible tomorrow | regenerating instead of freezing |
+| almost trusted, not yet safe | rerun the same checks in debug and release builds | catches "works only at -O0" | release tests unlike the judge |
+| a naive loop 2–4× too slow on a known judge | flat loop + vectorization (+ target pragma if supported) | SIMD | unknown judge CPU |
 
-- save the failing seed
-- save the transcript
-- save the benchmark case
-- save the minimal counterexample
+## Special Cases And Optimisations
 
-Do not throw it away after the next random run. That artifact is the shortest route back to the bug.
+- **Integers before floating point.** Exact integer arithmetic removes a whole class of "almost equal" bugs and is often faster; see the floor-sqrt case study.
+- **Iterative instead of recursive.** Deep recursion ($10^6$ levels) can overflow the stack on judges with small stacks; an explicit stack keeps the same semantics.
+- **Memory limits.** Count bytes before coding: `int` vs `long long` doubles a table; `vector<bool>` and `bitset` divide by 8.
+- **Interactive problems.** The reference becomes a local interactor; see the [Local judge workflow](../../../notebook/local-judge-workflow/).
 
-## Practice Archetypes
+## Connections And History
 
-- `warm-up`: one known theorem, one fragile implementation
-  - [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
-  - why it belongs here: the geometry is standard; the engineering load is in integer safety, active-strip maintenance, and validating pruning logic
-- `core`: one heavy data structure whose representation matters
-  - [FFLOW](../../../practice/ladders/graphs/flow/fflow/)
-  - why it belongs here: the residual-graph math is known; layout, queues, and capacity handling dominate real performance
-- `core`: one topic where alternate implementations expose constant-factor choices
-  - [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/)
-  - why it belongs here: it is good for comparing equivalent-looking approaches and deciding which operations deserve exact arithmetic or buffering care
-- `process anchor`: one page to reopen when the issue is no longer the theorem
-  - [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
-  - [Local Judge Workflow](../../../notebook/local-judge-workflow/)
-  - [Contest Checklist](../../../notebook/contest-checklist/)
+- **Stress testing** is the correctness half of this page ([Stress-testing workflow](../../../notebook/stress-testing-workflow/)); **contest engineering** is the process around whole contests ([Contest Engineering](../../../notebook/contest-engineering/)).
+- **Bit tricks and bit-parallelism** supply most representation changes ([Bit Tricks](../../foundations/bit-tricks/), [Bit-Parallelism](../../dp/bit-parallelism/)).
+- **Randomized algorithms** use randomness inside the algorithm, not only in the test generator ([Randomized Algorithms](../randomized-algorithms/)).
+- **History.** "Algorithm engineering" became a research field in the late 1990s (the Workshop on Algorithm Engineering, WAE, from 1997, later part of ESA; the ACM Journal of Experimental Algorithmics from 1996): design, analysis, implementation and experiment as one cycle. KACTL, the KTH team notebook, documents the contest-side lore such as the pragmas above.
 
-## References And Repo Anchors
+## Check Yourself
 
-Freshness-sensitive sources in this page were rechecked on `2026-04-24`.
+1. Your $O(n \log n)$ solution gets TLE at $n = 10^6$ with `cin >> x` in a loop and no other work. What do you change first, and how do you know it helped?
 
-- `Primary`
-  - [ICPC World Finals Programming Environment](https://docs.icpc.global/worldfinals-programming-environment/)
-  - [GCC Optimize Options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)
-  - [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html)
-  - [Clang UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html)
-- `Reference`
-  - [KACTL README](https://github.com/kth-competitive-programming/kactl)
-  - [cppreference: sync_with_stdio](https://en.cppreference.com/w/cpp/io/ios_base/sync_with_stdio.html)
-- `Practice`
-  - [CSES Problem Set](https://cses.fi/problemset/)
-- `Repo anchors`
-  - [Algorithm Engineering ladder](../../../practice/ladders/advanced/algorithm-engineering/)
-  - [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
-  - [Template Library](../../../template-library/)
-  - [Build Kit](../../../docs/build-kit/)
-  - [Notebook](../../../notebook/)
-  - [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
-  - [Local Judge Workflow](../../../notebook/local-judge-workflow/)
-  - [Contest Playbooks](../../../practice/contest-playbooks/)
+<Hint title="Answer">
+Add `ios::sync_with_stdio(false); cin.tie(nullptr);` before the first read (one delta), then time the max input in `-O2` before and after. If the time does not drop, the bottleneck is elsewhere.
+</Hint>
 
-## Related Topics
+2. **Spot the bug.** `uint64_t m = 0; for (int c = 0; c < k; ++c) if (s[c] == '1') m |= 1 << c;` with $k = 40$. What goes wrong?
 
-- [Contest Engineering](../../../notebook/contest-engineering/): contest-format process and track-specific operating manuals
-- [Randomized Algorithms](../randomized-algorithms/): when randomness is part of the algorithm itself, not just the test harness
-- [Constructive](../constructive/): many-answer tasks where validation and protocol discipline matter a lot
+<Hint title="Answer">
+`1 << c` is computed in 32-bit `int`. For $c = 31$ it is `INT_MIN`, which converts to `0xFFFFFFFF80000000` and sets 33 bits at once; for $c \ge 32$ the shift is undefined behaviour. Write `uint64_t(1) << c`.
+</Hint>
+
+3. **Does the condition still hold?** You add `#pragma GCC target("avx2")` and get AC on Codeforces. Can you submit the same file to a judge whose machine you do not know?
+
+<Hint title="Answer">
+No: on a CPU without AVX2 the binary dies with an illegal instruction (the USACO Guide reports runtime errors from `sse4` / `avx` on InfoArena and Szkopuł). Remove the pragma or test it with the judge's custom invocation first.
+</Hint>
+
+4. In the worked example, why is `best` updated after the inner loop rather than inside it?
+
+<Hint title="Answer">
+Inside, the loop would compare against `best` and maybe branch, which blocks vectorization; outside, the inner loop is a pure minimum over a contiguous array. The answer is identical.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "algorithm engineering" or name the real fix.
+
+   - (a) $O(n^2)$ with $n = 2 \cdot 10^4$, 3× too slow over `vector<string>`.
+   - (b) $O(n^2)$ with $n = 2 \cdot 10^5$.
+   - (c) Correct locally, wrong answer on test 7, no idea why.
+   - (d) MLE with `vector<vector<int>>` adjacency for $10^7$ edges.
+   - (e) A DP whose recurrence you are not sure of.
+   - (f) A $10^6$-line input read with `cin` without `sync_with_stdio(false)`.
+
+<Hint title="Answer">
+(a) Yes: pack and flatten. (b) Trap: $2 \cdot 10^{10}$ operations; find a better algorithm. (c) First a brute force and a generator (stress testing), then engineering. (d) Yes: CSR or a flat edge list. (e) Trap: modelling, not engineering. (f) Yes: one line of I/O policy.
+</Hint>
+
+6. (Going Deeper) A benchmark on uniform random inputs shows `unordered_map` 3× faster than `map`. Why might the judge disagree?
+
+<Hint title="Answer">
+Adversarial tests can force hash collisions (anti-hash tests), turning $O(1)$ into $O(n)$ per operation; and skewed or duplicate-heavy data changes the bottleneck. Benchmark on the regimes the judge uses, and use a randomized hash ([Anti-hack workflow](../../../notebook/anti-hack-workflow/)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section it practises. Codeforces problems carry their rating; CSES problems are placed by feel. No VNOJ problem is listed: none of the
+saved statements is a constant-factor exercise, and the VNOI Wiki articles on testing could not be fetched.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Hamming Distance', url: 'https://cses.fi/problemset/task/2136', note: 'motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Beautiful Subgrids', url: 'https://cses.fi/problemset/task/2137', note: 'rows as bitsets, popcount of AND over all row pairs: n = 3000 (Bitsets)' },
+		{ judge: 'CSES', name: 'Reachable Nodes', url: 'https://cses.fi/problemset/task/2138', note: 'one bitset per node in reverse topological order; count the memory first (Bitsets)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '855F - Nagini', url: 'https://codeforces.com/problemset/problem/855/F', rating: 3100, note: 'a flat naive loop with Ofast + avx2 passed in 1544 ms, per the USACO Guide; solve it properly afterwards (Vectorization in C++)' },
+		{ judge: 'Codeforces', name: '1270F - Awesome Substrings', url: 'https://codeforces.com/problemset/problem/1270/F', rating: 2600, note: 'a vectorized quadratic passed only with avx2 (6894 ms), per the USACO Guide (Vectorization in C++)' },
+	]}
+/>
+
+For *Beautiful Subgrids*:
+
+<Hint n={1}>
+A subgrid is beautiful when two rows share two black columns: for each row pair, $c$ = popcount(row$_a$ AND row$_b$) columns give $\binom{c}{2}$ subgrids.
+</Hint>
+
+<Hint n={2}>
+$\binom{3000}{2} \approx 4.5 \cdot 10^6$ pairs × 47 words each is $2 \cdot 10^8$ word operations; store rows as `bitset<3000>` and keep the loop flat.
+</Hint>
+
+For *Reachable Nodes*:
+
+<Hint n={1}>
+Process nodes in reverse topological order: $reach[v] = \{v\} \cup$ the reach of every successor. With `bitset<50000>` per node the ORs are $m \cdot n / 64 \approx 8 \cdot 10^7$ word operations.
+</Hint>
+
+For *Nagini* and *Awesome Substrings*:
+
+<Hint n={1}>
+Write the naive loop over flat arrays first and measure it; only then try the pragmas, on Codeforces' custom invocation. Learn the intended solution afterwards: the pragma route is a fallback, not a plan.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Algorithm engineering: contest checklist">
+
+**Key takeaways:**
+
+- keep the slow reference; compare after every change;
+- one change at a time, timed in the judge's build mode;
+- the big wins are representation and layout, then loop shape, then flags.
+
+**Recognition cues:** right complexity but TLE by a small factor, two equal-big-O versions with different times, MLE from containers, a WA you cannot localise.
+
+**Core to know by heart:**
+
+```cpp
+ios::sync_with_stdio(false); cin.tie(nullptr);       // before any I/O
+uint32_t m = 0; for (int c = 0; c < k; ++c) m |= uint32_t(s[c] == '1') << c;
+for (int j = i + 1; j < n; ++j) row = min(row, __builtin_popcount(x ^ a[j]));
+```
+
+**Before submitting:**
+
+- timed at `-O2`, not `-O0` ([mistake 1](#common-mistakes)); one delta at a time ([mistake 2](#common-mistakes));
+- shifts on unsigned wide types ([mistake 3](#common-mistakes)); early stops only at an unbeatable value ([mistake 4](#common-mistakes));
+- no target pragma on an unknown judge ([mistake 5](#common-mistakes)); sanitizer build passed locally.
+
+**Limits ↔ complexity:** about $10^8$ simple operations per second at `-O2`; vectorized or bit-parallel loops reach several times that; debug builds 10× less.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The problem: $2 \cdot 10^8$ pairs; is there a better algorithm? (No.)
+2. (10 min) Run the string version live: 3.3 s. Save it as $R$.
+3. (10 min) Pack into words, xor + popcount; prove it is the same distance.
+4. (10 min) The visualizer: the flat inner loop, `best` outside, the early stop.
+5. (10 min) Time the six builds of the table; discuss `-O0` vs `-O2` and sanitizers.
+
+**Homework:** Hamming Distance with the stress kit, Check Yourself 1–2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The engineering loop and its four invariants; the closest-pair case study.
+7. (10 min) Vectorization and pragmas: the USACO Guide timings and where they crash.
+8. (10 min) Bitsets: Beautiful Subgrids.
+9. (10 min) Inject mistake 4 and watch edge 2 catch it.
+
+**Homework:** Beautiful Subgrids, Reachable Nodes; strong students try one of the Hard problems with and without pragmas.
+
+**Board example:** the 5 × 5 distance matrix of the sample, a row of `x ^ masks[j]` values, and the timing table.
+
+**Questions to ask:** "Which change made the biggest difference, and why?" "When is an early stop safe?" "Why does a debug build mislead?"
+
+**Typical mistakes:** timing `-O0` builds, changing several things at once, `1 << c` on `int`.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CSES: Hamming Distance](https://cses.fi/problemset/task/2136), [Beautiful Subgrids](https://cses.fi/problemset/task/2137), [Reachable Nodes](https://cses.fi/problemset/task/2138) (statements and limits read 2026-12-03).
+- [USACO Guide: Vectorization in C++](https://usaco.guide/adv/vectorization) (pragmas, KACTL quotes, Codeforces timings and judge compatibility; read 2026-12-03).
+- [ICPC World Finals programming environment](https://docs.icpc.global/worldfinals-programming-environment/) (checked 2026-04-24; re-check before use).
+- [GCC: Optimize Options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html) (`-Og`, `-O2`, `-Ofast`), [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html), [Clang UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html).
+- [cppreference: std::ios_base::sync_with_stdio](https://en.cppreference.com/w/cpp/io/ios_base/sync_with_stdio.html), [KACTL](https://github.com/kth-competitive-programming/kactl) (pragmas section).
+
+**Repo anchors:**
+
+- Template: [min-pair-hamming.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/min-pair-hamming.cpp) and `min-pair-hamming.test.cpp`
+- [Algorithm Engineering ladder](../../../practice/ladders/advanced/algorithm-engineering/): [Hamming Distance](../../../practice/ladders/advanced/algorithm-engineering/hammingdistance/), [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/), [FFLOW](../../../practice/ladders/graphs/flow/fflow/), [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/)
+- [Stress-testing workflow](../../../notebook/stress-testing-workflow/), [Local judge workflow](../../../notebook/local-judge-workflow/), [Contest checklist](../../../notebook/contest-checklist/), [Build kit](../../../docs/build-kit/), [Template library](../../../template-library/)
+
+**What to learn next:** [Bit-Parallelism](../../dp/bit-parallelism/) for bitset DP, [Contest Engineering](../../../notebook/contest-engineering/) for the process around a contest, and [Randomized Algorithms](../randomized-algorithms/) for randomness inside the algorithm.

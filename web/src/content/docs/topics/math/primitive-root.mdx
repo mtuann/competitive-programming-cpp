@@ -1,303 +1,625 @@
 ---
 title: "Primitive Root"
-description: "Primitive roots: find a generator of the multiplicative group modulo p and use it to turn multiplication into addition of exponents."
+description: "A primitive root modulo a prime p is an element whose powers run through every nonzero residue. Find the smallest one by factoring p - 1 and testing g^((p-1)/q) != 1 for each prime q, prove that it exists, compute orders, count roots, and use them for discrete logs, k-th roots, NTT roots of unity and moduli p^k and 2p^k."
 level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
   - topics/math/modular-arithmetic
   - topics/math/number-theory-basics
 related:
   - topics/math/bsgs-discrete-log
+  - topics/math/fft-ntt
   - topics/math/modular-square-root-discrete-root
   - topics/math/pollard-rho
+  - topics/math/primality-testing
+  - topics/math/chinese-remainder
+templates:
+  - templates/math/primitive-root-prime.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType math), wave 3e. Kept from the old page: definition (ord_p(g) = p - 1), the cyclic-group view, the prime-divisor test and its proof idea, the brute force by listing powers, p = 2 -> 1, factoring p - 1 as the real bottleneck (trial division in the template, Pollard rho in the Library Checker solution), the boundary against BSGS / modular square root / Pollard rho, deterministic smallest root, the contest shapes, every reference and repo anchor. Correctness: the old page had no proof that a primitive root exists modulo a prime and no statement of the composite case; both added (psi(d) = phi(d) counting proof; existence iff m = 1, 2, 4, p^k, 2p^k with the lifting rule). The template header now states the range (trial division up to about 10^12-10^14) and that the result is the smallest root; the old 'Typical complexity' omitted the factorisation. Added: route line, objectives, start check, key terms, motivating problem Library Checker Primitive Root (task.md and info.toml read from the library-checker-problems repository 2026-12-03: Q <= 100, p <= 10^18, any root accepted, 10 s), overview figure (powers of 2 and 3 mod 11), 5 step figures + a calculation table for p = 41 from viz/primitive-root (numbers asserted in primitive-root.test.ts), new visualizer PrimitiveRootViz (dp-table engine, runs the template's primitive_root_prime), proofs (order divides p - 1, the test, existence), counterexample (testing only q = 2 accepts 3 mod 41, order 8), 6 common mistakes, Going Deeper: order of an element, all roots and their number phi(p - 1), composite moduli and lifting, index calculus view (discrete log, k-th roots), NTT roots, random search, bounds on the least root. Figure plan: overview yes, step figures 5 (+ counterexample), visualizer yes. Kits: primitiveroot (8 edge cases, checker accepts any root; brute = order by all divisors of p - 1; injected 'only q = 2' caught by edge 3, missing p = 2 case and 'drop one prime factor' caught by edge 1, 64-bit mulmod caught by edge 6 (Pollard rho never ends: timeout)); templates/math/primitive-root-prime.test.cpp (only q = 2 caught by the worked example asserts; trial loop d < n / d caught by the factorisation check). --max 4: 0.17 s worst. VNOJ: none in data/vnoj-index.json. Open question: the CF 284A tier (rating 1400 = Medium by the rule)."
 ---
 
-This lane starts when modular arithmetic stops being:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import PrimitiveRootViz from '~/components/viz/primitive-root/PrimitiveRootViz.svelte';
+import { messages } from '~/components/viz/primitive-root/primitive-root';
+import { overview, exampleSteps, stepIndex, calcRows, counterexample, numbers } from '~/components/viz/primitive-root/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-compute powers, inverses, or one root
-```
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const ix = stepIndex();
+export const calc = calcRows();
+export const ce = counterexample('en');
+export const nb = numbers();
 
-and becomes:
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-```text
-find one generator of the multiplicative group modulo p
-```
-
-The repo keeps the first exact route deliberately narrow.
-
-It starts with:
-
-- one prime modulus `p`
-- one task of the form:
-
-$$
-\text{find } g \text{ such that } \operatorname{ord}_p(g) = p-1
-$$
-
-- one contest-clean test:
-  - factor `p - 1`
-  - reject a candidate `g` if:
-
-$$
-g^{(p-1)/q} \equiv 1 \pmod p
-$$
-
-for any distinct prime divisor `q` of `p - 1`
-
-This page does **not** start with:
-
-- arbitrary composite moduli that happen to admit primitive roots
-- full discrete-root solving as the starter implementation
-- cryptographic-scale factorization as the main lesson
-
-The first reusable move is:
-
-```text
-for prime p, factor p-1 and test candidate generators against the prime divisors of p-1
-```
-
-That is the doorway the repo uses before later lanes such as general discrete roots.
+Modulo a prime $p$, some number $g$ has powers $g, g^2, \dots, g^{p-1}$ that run through **every** nonzero residue. Such a $g$ is a primitive root:
+with it, every nonzero $x$ is $g^k$ for one exponent $k$, and multiplication becomes addition of exponents. This page finds the smallest one with a test that needs only the prime divisors of $p - 1$, and proves that it always exists.
 
 ## At A Glance
 
-- **Use when:** the modulus is prime, you need one generator of the nonzero residues, or a later reduction wants a primitive root first
-- **Core worldview:** modulo a prime, the nonzero residues form a cyclic group of size `p - 1`, so generator testing is really order testing
-- **Main tools:** fast power, distinct prime divisors of `p - 1`, order divisibility
-- **Typical complexity:** after factorizing `p - 1`, each candidate test costs `O(k log p)` where `k` is the number of distinct prime divisors
-- **Main trap:** overextending the prime-mod generator test to composite moduli, or forgetting that the factorization layer can be the real bottleneck
+- **Use when:** the statement says "primitive root", "generator", "an element of order $p - 1$", or a later step needs every nonzero residue as a power of one base: discrete logarithms, "solve $x^k \equiv a \pmod p$", "an $N$-th root of unity modulo $p$" for the NTT, "how many elements generate the group".
+- **Do not use when:**
+  - the unknown is the exponent, $a^x \equiv b \pmod m$, and $a$ is given: [Baby-Step Giant-Step](../bsgs-discrete-log/) directly (no generator needed);
+  - the task is $x^2 \equiv a \pmod p$ only: Tonelli-Shanks in [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/);
+  - the modulus is composite and not $4$, $p^k$ or $2p^k$: there is **no** primitive root ([Going Deeper](#composite-moduli)); work modulo each prime power and use [CRT](../chinese-remainder/);
+  - you only need powers or inverses: [Modular Arithmetic](../modular-arithmetic/).
+- **Key idea:** the order of any $g$ divides $p - 1$. If the order is a proper divisor, it divides $(p-1)/q$ for some **prime** $q \mid p - 1$. So $g$ is a primitive root iff $g^{(p-1)/q} \ne 1$ for every prime $q$ dividing $p - 1$: a handful of fast powers per candidate. Try $g = 2, 3, \dots$; a root comes quickly.
+- **Complexity:** factoring $p - 1$ ($O(\sqrt p)$ by trial division, about $p^{1/4}$ steps with Pollard rho), then $O(k \log p)$ time per candidate with $k \le 15$ distinct primes; $O(k)$ memory ([numbers](#how-far-it-scales)).
+- **Template:** [primitive-root-prime.cpp](#the-template): `primitive_root_prime(p)` returns the smallest root (1 for $p = 2$). Values are residues, no arrays; $p$ prime below $2^{63}$, $p - 1$ factored by trial division (up to about $10^{12}$–$10^{14}$).
+- **Main trap:** testing only $q = 2$ or exponents other than $(p-1)/q$ for prime $q$ ([Common Mistakes](#common-mistakes) 1–2); factoring $p \approx 10^{18}$ by trial division ([mistake 5](#common-mistakes)).
+- **After this page you can:**
+  1. decide by hand whether $g$ is a primitive root modulo a small prime;
+  2. prove the prime-divisor test and that a primitive root exists modulo every prime;
+  3. find the smallest root with the template, and with Pollard rho for $p$ up to $10^{18}$;
+  4. code and stress-test the motivating problem with a checker;
+  5. (Going Deeper) compute orders, count and list all roots, handle $p^k$ and $2p^k$, and turn discrete logs and $k$-th roots into linear congruences.
 
-Strong contest signals:
+## Before You Start
 
-- the statement asks for a primitive root or generator modulo a prime
-- the next step wants to rewrite nonzero residues as powers of one base
-- a later `x^k ≡ a (mod p)` reduction clearly needs generator language first
-- the judge accepts **any** valid primitive root
+- **Fast power and Fermat** ([Modular Arithmetic](../modular-arithmetic/)): $a^e \bmod m$ in $O(\log e)$; for prime $p$ and $p \nmid a$, $a^{p-1} \equiv 1$.
+- **Factorisation** ([Number Theory Basics](../number-theory-basics/)): trial division up to $\sqrt n$ lists the distinct prime divisors; Euler's $\varphi$.
+- **64-bit products** ([Modular Arithmetic](../modular-arithmetic/)): for moduli above $3 \cdot 10^9$, multiply in `__int128`.
+- **Primality and Pollard rho** ([Primality Testing](../primality-testing/), [Pollard-Rho](../pollard-rho/)): needed only when $p - 1$ is too large for trial division.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the unknown is in the exponent -> [BSGS / Discrete Log](../bsgs-discrete-log/)
-- the task is only `x^2 ≡ a (mod p)` -> [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/)
-- the modulus is composite and you were about to reuse the prime-only generator test unchanged
-- the true bottleneck is 64-bit factorization rather than the generator test itself
+1. Compute $3^{8} \bmod 41$ with repeated squaring.
+2. List the distinct prime divisors of $40$ and of $998244352$.
+3. Why is $a^{p-1} \equiv 1 \pmod p$ for prime $p$ and $p \nmid a$?
 
-## Prerequisites
+<Hint title="Answers">
+1. $3^2 = 9$, $3^4 = 81 \equiv -1$, $3^8 \equiv 1$.
+2. $40 = 2^3 \cdot 5$: $\{2, 5\}$. $998244352 = 2^{23} \cdot 7 \cdot 17$: $\{2, 7, 17\}$.
+3. Fermat's little theorem: multiplying the residues $1, \dots, p - 1$ by $a$ permutes them, so $a^{p-1} (p-1)! \equiv (p-1)!$ and $(p-1)!$ is invertible ([Modular Arithmetic](../modular-arithmetic/)).
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Number Theory Basics](../number-theory-basics/)
+**Key terms**
 
-Helpful nearby anchors:
+- **order** of $a$ modulo $p$, $\operatorname{ord}_p(a)$: the smallest $d \ge 1$ with $a^d \equiv 1 \pmod p$.
+- **primitive root** (generator) modulo $p$: an element of order $p - 1$; its powers are all the nonzero residues.
+- **multiplicative group** modulo $p$: the residues $1, \dots, p - 1$ with multiplication; it is **cyclic** because a generator exists.
+- **prime-divisor test:** $g$ is a primitive root iff $g^{(p-1)/q} \not\equiv 1$ for every prime $q \mid p - 1$.
+- **index** (discrete logarithm) of $x$ to base $g$: the $k \in [0, p - 2]$ with $g^k \equiv x$.
+- **Euler's totient** $\varphi(n)$: how many of $1..n$ are coprime to $n$; there are $\varphi(p - 1)$ primitive roots modulo $p$.
 
-- [BSGS / Discrete Log](../bsgs-discrete-log/)
-- [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/)
-- [Pollard-Rho](../pollard-rho/)
-- [Modular Arithmetic hot sheet](../../../notebook/modular-arithmetic-hot-sheet/)
-- [Number Theory cheatsheet](../../../notebook/number-theory-cheatsheet/)
+## Motivating Problem: Primitive Root
 
-## Problem Model And Notation
+> $Q$ queries; each gives a prime $p$. Print one primitive root $r$ modulo $p$, $0 \le r < p$ (any root is accepted).
+> Limits: $1 \le Q \le 100$, $2 \le p \le 10^{18}$. Time limit 10 seconds.
 
-For a prime `p`, a **primitive root modulo p** is a number `g` such that every nonzero residue modulo `p` is some power of `g`.
+This is Library Checker [Primitive Root](https://judge.yosupo.jp/problem/primitive_root). **Input:** $Q$, then one prime per line. **Output:** one root per line.
 
-Equivalently:
+| Sample input | A correct output |
+| --- | --- |
+| `8`<br />`2`<br />`3`<br />`5`<br />`7`<br />`11`<br />`13`<br />`17`<br />`19` | `1`<br />`2`<br />`2`<br />`3`<br />`2`<br />`2`<br />`3`<br />`2` |
 
-$$
-\operatorname{ord}_p(g) = p - 1
-$$
+By hand for $p = 7$: the powers of $2$ are $2, 4, 1$, so $2$ has order 3 and is not a root; the powers of $3$ are $3, 2, 6, 4, 5, 1$, all six nonzero residues, so $3$ is the smallest root. For $p = 2$ the only nonzero residue is $1$, and $1$ generates it.
+The second sample has $998244353$, $10^9 + 7$ and $999999999999999989$; the smallest roots are $3$, $5$ and $2$. The checker accepts any root, so a different correct output (for example $5$ instead of $3$ for $p = 7$; but not $6$, whose order is 2) is also accepted.
 
-because the multiplicative group of nonzero residues modulo `p` has size `p - 1`.
+## From Brute Force To The Idea
 
-So the first exact contest question is:
+### Notation
+
+$p$ is prime, $n = p - 1 = q_1^{e_1} \cdots q_k^{e_k}$ with distinct primes $q_i$. All arithmetic is modulo $p$. $\operatorname{ord}(g)$ is the order of $g$.
+
+### Brute Force
+
+For each candidate $g = 2, 3, \dots$, compute $g, g^2, \dots$ until the value returns to $1$; $g$ is a root iff that takes $p - 1$ steps. One candidate costs up to $p - 1$ multiplications: $10^{18}$ for the largest $p$, hopeless; even $p = 10^9$ costs a second per candidate.
+
+### The Idea
+
+The order of $g$ always **divides** $p - 1$ ([proof](#the-order-divides-p--1)). So "$g$ is not a root" means $\operatorname{ord}(g) = d$ for a proper divisor $d$ of $p - 1$. Every proper divisor misses at least one prime factor: there is a prime $q$ with $d \mid (p-1)/q$, and then $g^{(p-1)/q} = (g^d)^{\dots} = 1$.
+So we do not need all $p - 1$ powers, only the $k$ powers $g^{(p-1)/q_i}$, each by fast exponentiation. A candidate is a root iff none of them is $1$.
+
+<DpTableFigure state={ov} caption="Powers of 2 and 3 modulo 11. The powers of 2 visit all ten nonzero residues: 2 is a primitive root. The powers of 3 return to 1 after 5 steps and then repeat." legend={[{ mark: 'done', label: 'every residue once: order 10' }, { mark: 'visited', label: 'the cycle of 3' }, { mark: 'bad', label: '3⁵ = 1: order 5' }, { mark: 'muted', label: 'repeats' }]} lang="en" />
+
+What to notice: the order of $3$ is $5$, a divisor of $10$; the test sees it through $3^{10/2} = 3^5 = 1$. For $2$, both $2^{10/2} = 10$ and $2^{10/5} = 4$ differ from $1$, so the order is $10$.
+
+### How Far It Scales
+
+**Candidates.** Among $1..p-1$ there are $\varphi(p-1)$ roots ([Going Deeper](#all-primitive-roots-and-their-number)); the smallest is small in practice: $6$ for $p = 41$, at most $73$ for all primes below $10^6$ (at $p = 760321$), $2$ for the largest sample prime. So the search loop runs a few dozen times at most.
+
+**Tests per candidate.** $p - 1 < 2^{63}$ has at most $15$ distinct prime divisors (the product of the first 16 primes exceeds $2^{63}$); each test is one fast power, about 60 squarings with `__int128`.
+
+| Motivating problem ($Q = 100$, $p \le 10^{18}$) | Work per query | Fits in 10 seconds? |
+| --- | --- | --- |
+| brute force: list the powers | up to $10^{18}$ multiplications per candidate | no |
+| trial division of $p - 1$, then the test | $\sqrt{p} = 10^9$ divisions | no ($10^{11}$ in total) |
+| Pollard rho for $p - 1$, then the test | about $p^{1/4} \approx 3 \cdot 10^4$ steps per factor, plus about $10^3$ products | yes: 0.17 s measured for 100 queries |
+
+**Memory.** $O(k)$: the list of distinct primes, at most 15 numbers. Nothing depends on $p$'s size except the 128-bit products.
+
+## Worked Example, Step By Step
+
+Find the smallest primitive root modulo $p = 41$ with `primitive_root_prime`. Here $p - 1 = 40 = 2^3 \cdot 5$, so the exponents are $40/2 = 20$ and $40/5 = 8$. Each row is one candidate; the columns hold $g^{20}$ and $g^{8}$. Every figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: Factor p − 1
+
+<DpTableFigure steps={steps} at={ix.factor} messages={messages} lang="en" />
+
+What to notice: only the **distinct** primes $2$ and $5$ matter, not the exponent $3$ of $2^3$; the table needs one column per prime.
+
+### Step 2: g = 2 Fails The q = 2 Test
+
+<DpTableFigure steps={steps} at={ix.reject2} messages={messages} lang="en" />
+
+What to notice: $2^{20} \equiv 1$, so the order of $2$ divides $20$ (it is $20$); the candidate is dropped after one power and $2^8$ is never computed.
+
+### Step 3: g = 3 Passes q = 2 But Fails q = 5
+
+<DpTableFigure steps={steps} at={ix.reject3} messages={messages} lang="en" />
+
+What to notice: $3^{20} \equiv 40 \equiv -1$ passes the first test, but $3^8 \equiv 1$: the order of $3$ is $8$. A test with $q = 2$ alone would have accepted $3$ ([counterexample](#counterexample-testing-only-q--2)).
+
+### Step 4: g = 4 And g = 5
+
+<DpTableFigure steps={steps} at={ix.reject5} messages={messages} lang="en" />
+
+What to notice: a square is never a root, and here $4^{20} = 2^{40} \equiv 1$ by Fermat; $5^{20} \equiv 1$ as well (its order is $20$). Both fall at the first column.
+
+### Step 5: g = 6 Is The Smallest Root
+
+<DpTableFigure steps={steps} at={ix.found} messages={messages} lang="en" />
+
+What to notice: $6^{20} \equiv 40$ and $6^{8} \equiv 10$; neither is $1$, so the order of $6$ is $40 = p - 1$. The template returns $6$.
+
+The whole calculation, with the true order of each candidate (by listing powers) for comparison:
+
+<table>
+	<thead>
+		<tr><th>g</th><th>g^20 mod 41</th><th>g^8 mod 41</th><th>order</th><th>root?</th></tr>
+	</thead>
+	<tbody>
+		{calc.map((r) => (
+			<tr><td>{r.g}</td><td>{r.e20}</td><td>{r.e8}</td><td>{r.ord}</td><td>{r.ord === 40 ? 'yes' : 'no'}</td></tr>
+		))}
+	</tbody>
+</table>
+
+There are $\varphi(40) = {nb.count41}$ primitive roots modulo 41; $6$ is the smallest.
+
+## Guided Exercise
+
+The visualizer opens on $p = 41$. Each step highlights the template line that runs. Predict before stepping.
+
+1. For $p = 41$, before step 3: is $3^{20}$ equal to $1$? (Hint: $3^4 = 81$.)
+2. Enter $p = 7$. Which columns appear, and which candidate wins?
+3. Enter $p = 17$. How many columns? Predict the smallest root.
+4. Enter $p = 2$. What happens, and why is the answer $1$?
+5. Enter $p = 23$ ($22 = 2 \cdot 11$). Predict the result for $g = 2$ before stepping.
+
+<PrimitiveRootViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$3^4 = 81 \equiv -1$, so $3^{20} = (3^4)^5 \equiv -1 = 40$: not $1$. But $3^8 \equiv 1$.
+</Hint>
+
+<Hint title="Check 2">
+$6 = 2 \cdot 3$: columns $g^3$ and $g^2$. $2^3 = 8 \equiv 1$ rejects $2$; $3^3 = 27 \equiv 6$ and $3^2 = 9 \equiv 2$ pass, so $3$ wins.
+</Hint>
+
+<Hint title="Check 3">
+$16 = 2^4$: one column, $g^8$. $2^8 = 256 \equiv 1$ rejects $2$; $3^8 \equiv 16 \equiv -1$, so $3$ is the root.
+</Hint>
+
+<Hint title="Check 4">
+The template returns $1$ at once: the group has one element, $1$, and it is generated by $1$. The loop from $g = 2$ would never run.
+</Hint>
+
+<Hint title="Check 5">
+Columns $g^{11}$ and $g^2$. $2^{11} = 2048 = 89 \cdot 23 + 1 \equiv 1$: rejected ($2$ is a square modulo 23). $3^{11} \equiv 1$ too; $5^{11} \equiv 22$ and $5^2 = 25 \equiv 2$: the root is $5$.
+</Hint>
+
+## Why It Works
+
+### The Order Divides p − 1
+
+**Lemma 1.** Let $d = \operatorname{ord}(g)$. Then $g^m \equiv 1$ iff $d \mid m$. In particular $d \mid p - 1$.
+
+*Proof.* Write $m = s d + r$ with $0 \le r < d$. Then $g^m = (g^d)^s g^r = g^r$, which is $1$ iff $r = 0$ (any smaller positive $r$ would contradict the minimality of $d$). Fermat gives $g^{p-1} \equiv 1$, so $d \mid p - 1$.
+
+### The Prime-Divisor Test
+
+**Lemma 2.** $g$ is a primitive root iff $g^{(p-1)/q} \not\equiv 1$ for every prime $q \mid p - 1$.
+
+*Proof.* If $g$ is a root, $\operatorname{ord}(g) = p - 1$ does not divide $(p-1)/q < p - 1$, so by Lemma 1 the power is not $1$.
+Conversely, if $g$ is not a root, $d = \operatorname{ord}(g)$ is a proper divisor of $p - 1$, so $(p-1)/d > 1$ has a prime factor $q$. Then $q \mid (p-1)/d$ means $d \mid (p-1)/q$, and Lemma 1 gives $g^{(p-1)/q} \equiv 1$: the test rejects $g$.
+
+### A Primitive Root Exists
+
+**Theorem.** For every prime $p$ there is an element of order $p - 1$; more precisely, for every $d \mid p - 1$ there are exactly $\varphi(d)$ elements of order $d$.
+
+*Proof.* Let $\psi(d)$ be the number of elements of order $d$. If some $a$ has order $d$, then $1, a, \dots, a^{d-1}$ are $d$ different roots of $x^d - 1$, which has at most $d$ roots modulo a prime (a polynomial over a field); so these are **all** the roots, and the ones of order exactly $d$ are $a^j$ with $\gcd(j, d) = 1$: $\varphi(d)$ of them. Hence $\psi(d) \in \{0, \varphi(d)\}$.
+Every element has some order dividing $p - 1$, so $\sum_{d \mid p-1} \psi(d) = p - 1 = \sum_{d \mid p-1} \varphi(d)$ (the classical divisor-sum identity for $\varphi$). Since $\psi(d) \le \varphi(d)$ termwise, equality holds everywhere, and $\psi(p-1) = \varphi(p-1) \ge 1$.
+
+So the search loop of the template always ends with a root, and the group of nonzero residues is **cyclic**.
+
+### Counterexample: Testing Only q = 2
+
+Drop "every prime" and keep only $q = 2$, the test $g^{(p-1)/2} \ne 1$ (it says that $g$ is a quadratic non-residue).
+
+<DpTableFigure state={ce} caption="Powers of 3 modulo 41: 3⁴ = 40 = −1 and 3⁸ = 1. The q = 2 test sees 3²⁰ = −1 ≠ 1 and accepts 3, but 3 only generates 8 residues." legend={[{ mark: 'visited', label: '3⁴ = −1' }, { mark: 'bad', label: '3⁸ = 1: order 8' }]} lang="en" />
+
+What to notice: $3^{20} = (3^8)^2 \cdot 3^4 \equiv -1$ passes, yet the order is $8$; only $q = 5$ ($3^{40/5} = 3^8 = 1$) exposes it. When $p - 1$ is a power of two ($p = 3, 5, 17, 257, 65537$) the $q = 2$ test alone is exact; otherwise it is not ([mistake 1](#common-mistakes)).
+
+## Implementation
 
 ```text
-given prime p, output one g whose order modulo p is p-1
+primitive_root(p):
+    if p == 2: return 1
+    qs = distinct prime divisors of p - 1
+    for g = 2, 3, ...:
+        if g^((p-1)/q) != 1 for every q in qs: return g
 ```
 
-The special case `p = 2` is trivial:
+### The Template
 
-- the only nonzero residue is `1`
-- so the answer is `1`
+<CodeFromFile path="templates/math/primitive-root-prime.cpp" mark="27-29,44-65,67-86" />
 
-## From Brute Force To The Right Idea
+- **Lines 27–29** multiply modulo $p$ through `unsigned __int128`, so $p$ up to $2^{63}$ is safe; `pow_mod` (lines 31–42) is ordinary fast exponentiation on top.
+- **Lines 44–65** list the **distinct** primes of $n = p - 1$ by trial division: divide out $2$, then odd $d$ while $d \le n / d$ (written as a division to avoid overflow of `d * d`); what remains above $1$ is one last prime.
+- **Lines 67–86** are the search: $p = 2$ returns $1$; otherwise each $g$ is tested against every $(p-1)/q$ and the first $g$ that passes is returned, so the answer is the **smallest** root. The final `return 0` is unreachable for prime $p$ ([existence](#a-primitive-root-exists)).
 
-### Brute Force: Test All Powers
+### Full Solution Of The Motivating Problem
 
-The naive test for one candidate `g` is:
+For $p$ up to $10^{18}$ trial division of $p - 1$ is too slow, so the solution replaces it by deterministic Miller-Rabin and Pollard rho ([Pollard-Rho](../pollard-rho/)); the search is the template's.
 
-- compute:
+<CodeFromFile path="solutions/math/primitive-root/primitiveroot.cpp" mark="123-150" />
 
-$$
-g^1, g^2, \dots, g^{p-1} \pmod p
-$$
+Implementation notes:
 
-- check whether all nonzero residues appear
+- `distinct_prime_divisors` (lines 123–129) collects the prime factors found by `factor_rec`, then sorts them and removes duplicates; the test needs each prime once.
+- Any root is accepted, so printing the smallest is a choice that keeps the output deterministic (and the kit's checker accepts any root anyway).
+- Every product goes through `__int128`: with 64-bit `a * b % mod`, products above $1.8 \cdot 10^{19}$ wrap around, and Pollard rho can loop forever ([mistake 4](#common-mistakes)).
 
-That is far too slow once `p` becomes contest-sized.
+## Common Mistakes
 
-### The Order Test Shift
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
 
-For prime `p`, every candidate order divides `p - 1`.
+**1. Testing only q = 2.**
 
-So instead of testing every smaller exponent, we factor:
-
-$$
-p - 1 = \prod q_i^{e_i}
-$$
-
-and only check the distinct prime divisors `q_i`.
-
-The key theorem is:
-
-$$
-g \text{ is primitive mod } p
-\iff
-g^{(p-1)/q_i} \not\equiv 1 \pmod p
-\quad \text{for every distinct prime divisor } q_i \mid (p-1)
-$$
-
-So the route becomes:
-
-```text
-factor p-1 -> test candidates with fast powers -> return the first valid g
+```cpp
+if (pow_mod(g, (p - 1) / 2, p) != 1) return g;   // WRONG: only says g is a non-residue
 ```
 
-## Core Invariants
+Test: $p = 41$ returns $3$, whose order is $8$ ([counterexample](#counterexample-testing-only-q--2)). The kit's edge case 3 catches it.
 
-## 1. Prime-Mod Cyclic-Group Invariant
+**2. Testing the wrong exponents.**
 
-For prime `p`, the nonzero residues modulo `p` form a cyclic multiplicative group of size `p - 1`.
-
-That is why primitive roots exist here at all, and why "generator of the group" is the right mental model.
-
-## 2. Distinct-Prime-Divisor Test Invariant
-
-Let:
-
-$$
-\phi = p - 1
-$$
-
-and let `q` range over the distinct prime divisors of `\phi`.
-
-Then a candidate `g` is primitive iff:
-
-$$
-g^{\phi/q} \not\equiv 1 \pmod p
-$$
-
-for all such `q`.
-
-This is the entire reusable contest test.
-
-## 3. Deterministic-Smallest-Generator Invariant
-
-Contest judges usually accept any primitive root, but this repo's exact route scans candidates in increasing order.
-
-That gives a deterministic answer and keeps smoke tests stable.
-
-## 4. Practical Boundary Invariant
-
-This lane is only correct as an *algorithmic fit* when the factorization of `p - 1` is already cheap enough for the intended constraints, or when a stronger factorization helper has already been supplied.
-
-The generator test itself is light.
-The real cost can be:
-
-```text
-factor p-1 well enough to know its distinct prime divisors
+```cpp
+for (u64 d = 1; d < p - 1; ++d) if (pow_mod(g, d, p) == 1) ok = false;   // correct but O(p log p)
+if (pow_mod(g, p - 1, p) != 1) return g;                                  // WRONG: always 1 by Fermat
 ```
 
-## Exact First Route In This Repo
+The first line is the brute force (too slow); the second rejects every candidate and returns $0$ for every $p > 2$. The exponents are exactly $(p-1)/q$ for the **distinct primes** $q$; testing $(p-1)/q^2$ or $(p-1)/9$ instead of $(p-1)/3$ is a weaker test that can accept a non-root.
 
-The repo's first exact route is intentionally narrow:
+**3. Forgetting p = 2.**
 
-- one prime modulus `p`
-- one primitive root modulo `p`
-- one starter that assumes factoring `p - 1` by trial division is still acceptable
+The loop `for g = 2; g < p` does not run for $p = 2$, and the function returns $0$, which is not a generator. Test: sample 1 (first query $p = 2$); answer $1$.
 
-The starter exposes:
+**4. 64-bit overflow in the products.**
 
-- `pow_mod(a, e, mod)`
-- `distinct_prime_divisors_trial(n)`
-- `primitive_root_prime(p)`
-
-This exact starter is **not** a promise of:
-
-- composite-mod primitive-root existence testing
-- discrete-root solving
-- 64-bit factorization at verifier scale
-
-That broader factorization layer may appear in individual flagship solutions, but it is not the starter contract.
-
-## Variant Chooser
-
-### Use Primitive Root When
-
-- the modulus is prime
-- you need one generator of the nonzero residues
-- a later reduction wants to linearize multiplicative structure into exponents
-
-### Reopen BSGS / Discrete Log Instead When
-
-- the unknown is the exponent in:
-
-$$
-a^x \equiv b \pmod m
-$$
-
-- square-root meet-in-the-middle storage is the real issue
-
-### Reopen Modular Square Root Instead When
-
-- the exact task is:
-
-$$
-x^2 \equiv a \pmod p
-$$
-
-- Tonelli-Shanks is the direct route
-
-### Push This Lane Later When
-
-- the modulus is not prime
-- the real bottleneck is factorization of `p - 1`, not generator testing; reopen [Pollard-Rho](../pollard-rho/)
-- the task has already crossed into full discrete-root solving
-
-## Practice Archetypes
-
-The most common contest shapes are:
-
-- direct verifier-style primitive-root output under a prime modulus
-- a preprocessing step before general `k`-th root solving modulo `p`
-- one math task that wants to rewrite residues as exponents of one generator
-
-The strongest smell is:
-
-```text
-I need one base g so every nonzero residue mod p becomes g^t.
+```cpp
+u64 mul_mod(u64 a, u64 b, u64 m) { return a * b % m; }   // WRONG for m > 2^32
 ```
 
-## References And Repo Anchors
+Test: $p = 999999999959$ (edge case 6): $a \cdot b$ reaches $10^{24}$ and wraps; the powers are wrong and Pollard rho never finds a factor (the kit reports a timeout). Use `unsigned __int128`.
 
-Research sweep refreshed on `2026-04-25`.
+**5. Factoring p − 1 by trial division when p is near $10^{18}$.**
 
-Reference:
+Test: $p = 999999999999999989$ from sample 2: $p - 1 = 4 \cdot 11 \cdot 22727272727272727$, and trial division runs up to $\sqrt{2.3 \cdot 10^{16}} \approx 1.5 \cdot 10^8$ odd numbers per query; for a safe prime $p = 2q + 1$ it is $\sqrt{p}/2 = 5 \cdot 10^8$. With 100 queries that is far beyond 10 seconds: use Pollard rho.
 
-- [cp-algorithms: Primitive Root](https://cp-algorithms.com/algebra/primitive-root.html)
-- [OI Wiki: Primitive Root](https://en.oi-wiki.org/math/primitive-root/)
+**6. Using the test for a composite modulus.**
 
-Practice / verifier:
+```cpp
+primitive_root_prime(15);   // WRONG: 15 has no primitive root
+```
 
-- [Library Checker: Primitive Root](https://judge.yosupo.jp/problem/primitive_root)
+Test: $m = 15$: $m - 1 = 14 = 2 \cdot 7$, and $2^{7} = 128 \equiv 8$, $2^{2} = 4$ are not $1$, so the function returns $2$; but the order of $2$ modulo 15 is $4$ and $\varphi(15) = 8$. For composite moduli see [Composite Moduli](#composite-moduli).
 
-Repo anchors:
+## Generate Tests And Compare
 
-- practice ladder: [Primitive Root ladder](../../../practice/ladders/math/primitive-root/)
-- practice note: [Primitive Root](../../../practice/ladders/math/primitive-root/primitiveroot/)
-- starter template: [primitive-root-prime.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/primitive-root-prime.cpp)
-- notebook refresher: [Primitive Root hot sheet](../../../notebook/primitive-root-hot-sheet/)
+Several answers are valid, so the kit has a checker; and a bug in the test often hides behind small primes whose smallest root is $2$ or $3$. Generate primes where small candidates fail for different primes $q$ (like $41$), primes with many small factors in $p - 1$, and safe primes.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-## Related Topics
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Primitive Root (motivating) | order of $g$ = smallest divisor $d$ of $p - 1$ with $g^d = 1$, all divisors by trial division ($p \le 10^{12}$) | 8 |
+| template | the definition (all powers distinct) for every prime below 3000; orders by divisors up to $10^{12}$ | in the `.test.cpp` |
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [BSGS / Discrete Log](../bsgs-discrete-log/)
-- [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/)
-- [Pollard-Rho](../pollard-rho/)
-- [Number Theory Basics](../number-theory-basics/)
+<CodeFromFile path="solutions/math/primitive-root/primitiveroot.gen.cpp" mark="8-16" />
+
+The marked lines are the edge list. Small inputs have up to 6 primes below 2000; max inputs have 100 primes up to $10^{18}$: random, safe primes $2q + 1$ (the slowest factorisation), $223092870x + 1$ (nine small primes in $p - 1$) and NTT-style $c \cdot 2^k + 1$.
+The checker accepts any root: it factors $p - 1$ by trial division up to $2 \cdot 10^6$, treats the cofactor as one more divisor, and runs the test. That is exact whenever $p - 1$ has at most one prime factor above $2 \cdot 10^6$ (every edge case and both samples).
+
+<CodeFromFile path="solutions/math/primitive-root/primitiveroot.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh primitiveroot 500` in `solutions/math/primitive-root` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/primitive-root-prime.cpp templates/math/primitive-root-prime.test.cpp solutions/math/primitive-root --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: testing only $q = 2$ ([mistake 1](#common-mistakes)) was caught by edge case 3 ($p = 41$); the missing $p = 2$ case ([mistake 3](#common-mistakes)) and dropping one prime of $p - 1$ by edge case 1; the 64-bit `mul_mod` ([mistake 4](#common-mistakes)) by edge case 6 (timeout). In the template, testing only $q = 2$ was caught by the worked-example asserts, and the trial loop `d < n / d` (it misses $d^2 = n$, e.g. $n = 9$) by the factorisation check of `primitive-root-prime.test.cpp`.
+
+**When a primitive-root test fails,** print the factor list of $p - 1$ and, for the reported $g$, each $g^{(p-1)/q}$; then compute the true order by the brute force. A wrong factor list (a composite "prime", a missing prime) is the usual cause.
+
+**Edge-case checklist for primitive roots:**
+
+- $p = 2$ and $p = 3$;
+- a prime where a small candidate passes $q = 2$ and fails another $q$ ($41$, candidate $3$);
+- $p - 1$ a power of two ($17$, $65537$) and $p - 1$ with many small primes;
+- $p - 1 = 2q$ with $q$ prime (safe primes): a huge prime factor;
+- $p$ near $10^{12}$ and near $10^{18}$ (overflow, factorisation speed);
+- many queries (repeated factorisation cost).
+
+The generator covers all of them; $p$ near $10^{18}$ only in the max mode and the second sample (no brute force there).
+
+## Going Deeper
+
+The core found one primitive root modulo a prime and proved the test. This layer computes orders, counts and lists all roots, handles moduli $p^k$ and $2p^k$
+(and says why others have none), and shows what a primitive root buys: discrete logarithms, $k$-th roots and NTT roots of unity. A longer survey with more exercises: OI Wiki, [Primitive Root](https://oi-wiki.org/math/number-theory/primitive-root/) (Chinese).
+
+## Variants
+
+### Order Of An Element
+
+To compute $\operatorname{ord}(a)$ for one $a$: start with $t = p - 1$; for each prime $q \mid p - 1$, while $q \mid t$ and $a^{t/q} \equiv 1$, set $t \leftarrow t / q$. The final $t$ is the order (Lemma 1: the set of exponents with $a^t = 1$ is the multiples of the order, so removing a prime factor keeps $a^t = 1$ exactly while $t$ is still a multiple of it).
+*Example:* $a = 3$, $p = 41$: $t = 40$; $3^{20} = 40 \ne 1$, keep the $2$s; $3^{8} = 1$, so $t = 8$; $8$ has no $5$ left. Order $8$. Cost $O(\sum e_i \log p)$.
+This is AtCoder ABC335 G's main step: the orders of many elements, then counting pairs by divisibility of orders.
+
+**Pitfall:** dividing by $q$ only once per prime; for $q^e \parallel p - 1$ the loop may need up to $e$ divisions.
+
+### All Primitive Roots And Their Number
+
+If $g$ is a root, $g^j$ is a root iff $\gcd(j, p - 1) = 1$ (the order of $g^j$ is $(p-1)/\gcd(j, p-1)$). So there are exactly $\varphi(p - 1)$ roots, and they are $\{g^j : \gcd(j, p-1) = 1\}$.
+*Example:* $p = 11$, $g = 2$, $j \in \{1, 3, 7, 9\}$: the roots are $2, 8, 7, 6$, that is $\{2, 6, 7, 8\}$; $\varphi(10) = 4$.
+Codeforces 284A *Cows and Primitive Roots* asks for this count.
+
+**Pitfall:** listing roots as $g^j$ with $j$ coprime to $p$ instead of to $p - 1$.
+
+### Composite Moduli
+
+The group of units modulo $m$ (residues coprime to $m$, $\varphi(m)$ of them) is cyclic, i.e. a primitive root exists, **iff** $m \in \{1, 2, 4, p^k, 2p^k\}$ with $p$ an odd prime (Gauss).
+*Why others fail:* if $m = ab$ with coprime $a, b > 2$, both $\varphi(a)$ and $\varphi(b)$ are even, and by CRT every unit satisfies $x^{\operatorname{lcm}(\varphi(a), \varphi(b))} = 1$ with $\operatorname{lcm} < \varphi(a)\varphi(b)$. For $2^k$, $k \ge 3$, every odd $x$ has $x^{2^{k-2}} \equiv 1$.
+
+*Finding one.* Take a root $g$ modulo $p$. If $g^{p-1} \not\equiv 1 \pmod{p^2}$ then $g$ is a root modulo every $p^k$; otherwise $g + p$ is. Modulo $2p^k$, use whichever of $g$ and $g + p^k$ is odd. The test for general $m$ is the same as Lemma 2 with $\varphi(m)$ in place of $p - 1$ and the extra condition $\gcd(g, m) = 1$.
+*Example:* $m = 9$: $2$ is a root modulo $3$ and $2^2 = 4 \not\equiv 1 \pmod 9$, so $2$ is a root modulo $9$ (powers $2, 4, 8, 7, 5, 1$).
+
+**Pitfall:** running the prime test with $m - 1$ instead of $\varphi(m)$ ([mistake 6](#common-mistakes)), or on a modulus that has no root at all.
+
+### Indices: Discrete Logs And k-th Roots
+
+With a root $g$, write $x = g^{\operatorname{ind}(x)}$. Then $\operatorname{ind}(xy) \equiv \operatorname{ind}(x) + \operatorname{ind}(y) \pmod{p - 1}$: multiplication modulo $p$ becomes addition modulo $p - 1$.
+
+- **$x^k \equiv a \pmod p$** ($a \ne 0$) becomes $k \cdot \operatorname{ind}(x) \equiv \operatorname{ind}(a) \pmod{p - 1}$: a [linear congruence](../chinese-remainder/#one-linear-congruence) with $\gcd(k, p - 1)$ solutions or none. $\operatorname{ind}(a)$ comes from [Baby-Step Giant-Step](../bsgs-discrete-log/). This is the route of [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/) and of Codeforces 1106F.
+- **Counting:** $a$ is a $k$-th power iff $a^{(p-1)/\gcd(k, p-1)} \equiv 1$ (Euler's criterion for $k = 2$).
+- **Small $p$:** precompute `ind[]` and `pw[]` tables by listing the powers of $g$ once, $O(p)$; then every multiplication is an addition of indices (used for products of many residues, or for convolution over the multiplicative group with the [FFT](../fft-ntt/)).
+
+**Pitfall:** $0$ has no index; treat $a = 0$ (and $x = 0$) separately.
+
+### Roots Of Unity For The NTT
+
+An element of order exactly $N$ exists iff $N \mid p - 1$, and $w = g^{(p-1)/N}$ is one. With $998244353 = 119 \cdot 2^{23} + 1$ and $g = 3$ this gives the stage roots of [FFT / NTT](../fft-ntt/#why-ntt-exists).
+**Pitfall:** $3$ is not a root for every NTT prime; check it with the test (it is for $998244353$, $167772161$ and $469762049$; for $10^9 + 7$ the smallest root is $5$).
+
+### Random Search And The Size Of The Smallest Root
+
+A random $g$ is a root with probability $\varphi(p-1)/(p-1) = \prod_i (1 - 1/q_i)$, at least about $1/(e^{\gamma} \ln\ln p)$, so a random search needs $O(\log\log p)$ tries in expectation. The smallest root is unconditionally $O(p^{1/4 + \varepsilon})$ (Burgess) and $O(\log^6 p)$ under the generalised Riemann hypothesis (Shoup); in practice it is tiny (at most 73 below $10^6$).
+Random search avoids an adversarial prime whose small residues are all non-roots; the sequential search is deterministic and in practice as fast.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one root modulo a prime, $p \le 10^{12}$ | the template (the core) |
+| one root, $p$ up to $10^{18}$ | the template's search + Pollard rho (the full solution) |
+| the order of given elements | [order by removing prime factors](#order-of-an-element) |
+| how many roots / all of them | [$\varphi(p-1)$ and $g^j$, $\gcd(j, p-1) = 1$](#all-primitive-roots-and-their-number) |
+| modulus $p^k$ or $2p^k$ | [lifting](#composite-moduli) |
+| $x^k \equiv a$, or products as sums | [indices](#indices-discrete-logs-and-k-th-roots) |
+| an element of order $N$ | [$g^{(p-1)/N}$](#roots-of-unity-for-the-ntt) |
+
+## Special Cases And Optimisations
+
+- **$p = 2$:** the answer is $1$; **$p = 3$:** $p - 1 = 2$, the answer is $2$.
+- **$p - 1$ a power of two** (Fermat primes $3, 5, 17, 257, 65537$): one test, $g^{(p-1)/2} \ne 1$, that is "$g$ is a quadratic non-residue"; $3$ is a root for each of them except $p = 3$ (there it is $2$).
+- **Many queries with the same $p$:** factor $p - 1$ once and cache the root.
+- **Many different $p \le 10^7$:** sieve smallest prime factors once; each $p - 1$ is then factored in $O(\log p)$.
+- **Known moduli:** the NTT primes $998244353$, $167772161$, $469762049$ have root $3$; $10^9 + 7$ has $5$; $10^9 + 9$ has $13$. Hard-coding them is safe, but run the test once in a debug build.
+- **Speed of the powers:** for $p < 2^{32}$ plain 64-bit products suffice and are several times faster than `__int128`; for very many tests Montgomery multiplication helps.
+
+## Connections And History
+
+- **Group theory.** Lemma 1 is Lagrange's theorem for a cyclic subgroup; the existence proof shows that every finite subgroup of the multiplicative group of a field is cyclic. The count $\varphi(d)$ of elements of order $d$ is the identity $\sum_{d \mid n} \varphi(d) = n$ seen as a partition of the group ([Number Theory Basics](../number-theory-basics/)).
+- **Discrete logarithms.** A root turns the multiplicative group into $\mathbb{Z}_{p-1}$; computing that isomorphism is the discrete logarithm ([Baby-Step Giant-Step](../bsgs-discrete-log/), Pohlig-Hellman when $p - 1$ is smooth). Diffie-Hellman key exchange relies on it being hard for large $p$.
+- **NTT and CRT.** Roots of unity modulo $p$ come from a primitive root ([FFT / NTT](../fft-ntt/)); for composite moduli, CRT splits the unit group into the groups of the prime powers ([Chinese Remainder](../chinese-remainder/)).
+- **Factoring.** The test needs the prime divisors of $p - 1$; for large $p$ that is the expensive part ([Pollard-Rho](../pollard-rho/), [Primality Testing](../primality-testing/)).
+- **History.** Euler named primitive roots (1773) and stated their existence for primes; Lagrange and Legendre gave proofs; Gauss proved existence and classified the moduli with primitive roots in *Disquisitiones Arithmeticae* (1801), §52–57 and §82–92. Artin's conjecture (1927), still open, says that $2$ is a primitive root for infinitely many primes.
+
+## Check Yourself
+
+1. Is $2$ a primitive root modulo $13$? Modulo $31$?
+
+<Hint title="Answer">
+$12 = 2^2 \cdot 3$: $2^6 = 64 \equiv 12 \ne 1$ and $2^4 = 16 \equiv 3 \ne 1$, so yes. $30 = 2 \cdot 3 \cdot 5$: $2^{6} = 64 \equiv 2$, $2^{10} \equiv 1$ (since $2^5 = 32 \equiv 1$), so no: its order is 5.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+vector<u64> qs;
+for (u64 d = 2; d * d <= n; ++d)
+    if (n % d == 0) qs.push_back(d);   // n = p - 1
+if (qs.empty()) qs.push_back(n);
+```
+
+<Hint title="Answer">
+It collects every divisor up to $\sqrt n$, composite ones too, and misses prime divisors above $\sqrt n$. For $p = 23$, $n = 22$: `qs = {2}`, the prime $11$ is missing, so $g = 2$ (order 11) passes ($2^{11} \equiv 1$ is never tested). Divide out each prime and keep the cofactor, as the template does.
+</Hint>
+
+3. The test uses only primes $q$. Is it still correct if you also test some composite divisors $q$ of $p - 1$?
+
+<Hint title="Answer">
+Yes: for a composite $c \mid p - 1$, $(p-1)/c$ divides $(p-1)/q$ for a prime $q \mid c$, so $g^{(p-1)/c} = 1$ implies $g^{(p-1)/q} = 1$; an extra test never rejects a root. It is only slower. What breaks correctness is *missing* a prime.
+</Hint>
+
+4. Without searching: how many primitive roots does $p = 998244353$ have?
+
+<Hint title="Answer">
+$\varphi(p - 1) = \varphi(2^{23} \cdot 7 \cdot 17) = 2^{22} \cdot 6 \cdot 16 = 402653184$, about 40% of the residues.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "primitive root" or name the better tool.
+
+   - (a) Print a generator of the multiplicative group modulo a given prime $p \le 10^{18}$.
+   - (b) Find the smallest $x \ge 0$ with $2^x \equiv 3 \pmod{11}$.
+   - (c) Find all $x$ with $x^{5} \equiv 7 \pmod{101}$.
+   - (d) Compute $\binom{n}{k} \bmod p$ for $n$ up to $10^{18}$ and a small prime $p$.
+   - (e) For each of $10^5$ numbers, its order modulo $998244353$.
+   - (f) Solve $x^2 \equiv 5 \pmod{10^9 + 9}$.
+
+<Hint title="Answer">
+(a) primitive root (the motivating problem). (b) a trap: the base is given, use [Baby-Step Giant-Step](../bsgs-discrete-log/) directly (answer 8). (c) primitive root + indices: $5 \cdot \operatorname{ind}(x) \equiv \operatorname{ind}(7) \pmod{100}$ ([indices](#indices-discrete-logs-and-k-th-roots)). (d) a trap: [Lucas' theorem](../lucas-theorem/). (e) [order of an element](#order-of-an-element) with the primes $2, 7, 17$ of $p - 1$. (f) a trap: Tonelli-Shanks ([Modular Square Root](../modular-square-root-discrete-root/)).
+</Hint>
+
+6. (Going Deeper) Does $8$ have a primitive root? $18$? $20$?
+
+<Hint title="Answer">
+$8$: no ($2^3$, every odd $x$ has $x^2 \equiv 1$). $18 = 2 \cdot 3^2$: yes, for example $5$ (order $\varphi(18) = 6$). $20 = 4 \cdot 5$: no (two coprime parts above 2; every unit has $x^4 \equiv 1$).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating; for Library Checker, SPOJ and AtCoder the tier is by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Primitive Root', url: 'https://judge.yosupo.jp/problem/primitive_root', note: 'the motivating problem, solved in full above' },
+		{ judge: 'SPOJ', name: 'PROOT - Primitive Root', url: 'https://www.spoj.com/problems/PROOT/', note: 'given p and several numbers, say which are primitive roots: the prime-divisor test (Why It Works)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '284A - Cows and Primitive Roots', url: 'https://codeforces.com/problemset/problem/284/A', rating: 1400, note: 'count the primitive roots modulo p < 2000: φ(p − 1) (All Primitive Roots And Their Number)' },
+		{ judge: 'AtCoder', name: 'ABC335 G - Discrete Logarithm Problems', url: 'https://atcoder.jp/contests/abc335/tasks/abc335_g', note: 'pairs (i, j) with A_i^k = A_j: compare orders (Order Of An Element)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1106F - Lunar New Year and a Recursive Sequence', url: 'https://codeforces.com/problemset/problem/1106/F', rating: 2400, note: 'take indices to base 3 modulo 998244353: the recurrence becomes linear (matrix power), then a k-th root by a linear congruence' },
+		{ judge: 'Library Checker', name: 'Kth Root (Mod)', url: 'https://judge.yosupo.jp/problem/kth_root_mod', note: 'x^k ≡ y (mod p) for p up to 10^9: indices and BSGS, or Adleman-Manders-Miller' },
+	]}
+/>
+
+For *Discrete Logarithm Problems*:
+
+<Hint n={1}>
+$A_j$ is a power of $A_i$ iff $A_j$ lies in the subgroup generated by $A_i$, iff $\operatorname{ord}(A_j)$ divides $\operatorname{ord}(A_i)$ (the group is cyclic).
+</Hint>
+
+<Hint n={2}>
+Compute each order by [removing prime factors](#order-of-an-element) of $p - 1$, count equal orders, then sum over pairs of distinct orders with divisibility (the number of distinct orders is the number of divisors of $p - 1$).
+</Hint>
+
+For *Lunar New Year and a Recursive Sequence*:
+
+<Hint n={1}>
+$f_i = \prod f_{i-j}^{b_j}$; write $f_i = 3^{h_i}$ ($3$ is a primitive root of $998244353$). Then $h_i = \sum b_j h_{i-j} \pmod{p - 1}$, a linear recurrence with $h_1 = \dots = h_{k-1} = 0$ and unknown $h_k$.
+</Hint>
+
+<Hint n={2}>
+Matrix power gives $h_n = c \cdot h_k \pmod{p - 1}$; with $\operatorname{ind}(m)$ from BSGS solve $c \cdot h_k \equiv \operatorname{ind}(m) \pmod{p - 1}$ as a linear congruence; print $3^{h_k}$ or $-1$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Primitive Root: contest checklist">
+
+**Key takeaways:**
+
+- The order of $g$ divides $p - 1$; $g$ is a root iff $g^{(p-1)/q} \ne 1$ for every **prime** $q \mid p - 1$.
+- A root always exists modulo a prime (and modulo $2, 4, p^k, 2p^k$, nothing else); there are $\varphi(p - 1)$ of them.
+- The smallest root is small: search $g = 2, 3, \dots$; the cost is factoring $p - 1$.
+
+**Recognition cues:** "primitive root", "generator", "order $p - 1$", $x^k \equiv a \pmod p$, roots of unity modulo $p$.
+
+**Core to know by heart:**
+
+```cpp
+if (p == 2) return 1;
+auto qs = distinct_primes(p - 1);
+for (g = 2;; ++g) {
+    bool ok = true;
+    for (q : qs) if (pow_mod(g, (p - 1) / q, p) == 1) { ok = false; break; }
+    if (ok) return g;
+}
+```
+
+**Before submitting:**
+
+- every distinct prime of $p - 1$, not only $2$ ([mistake 1](#common-mistakes)); exponents $(p-1)/q$ ([mistake 2](#common-mistakes));
+- $p = 2$ ([mistake 3](#common-mistakes)); `__int128` products ([mistake 4](#common-mistakes));
+- Pollard rho when $p > 10^{12}$ ([mistake 5](#common-mistakes)); composite $m$ needs $\varphi(m)$ and may have no root ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $p \le 10^{12}$ → trial division ($10^6$ steps); $p \le 10^{18}$ → Pollard rho ($3 \cdot 10^4$ steps per factor); at most 15 tests per candidate.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Powers of 2 and 3 modulo 11 on the board (the overview); "which numbers generate everything?".
+2. (10 min) Lemma 1 (order divides $p - 1$) with the division argument.
+3. (10 min) The prime-divisor test and its proof; the counterexample $3 \bmod 41$.
+4. (10 min) The worked example $p = 41$ with the visualizer, students predict each cell.
+5. (10 min) Students code the template and check $p = 7, 17, 41, 998244353$.
+
+**Homework:** SPOJ PROOT, Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Existence: $\psi(d) \le \varphi(d)$ and the divisor sum.
+7. (10 min) All roots $g^j$, $\gcd(j, p - 1) = 1$; CF 284A.
+8. (10 min) Indices: $x^k \equiv a$ becomes a linear congruence; why NTT uses $3^{(p-1)/N}$.
+9. (10 min) The motivating problem: why trial division fails at $10^{18}$; run the kit, inject mistake 1.
+
+**Homework:** CF 284A, ABC335 G; strong students try CF 1106F.
+
+**Board example:** $p = 41$, the table of $g^{20}$ and $g^8$ for $g = 2..6$.
+
+**Questions to ask:** "Why can the order not be $7$ when $p = 41$?" "Why is $q = 2$ alone not enough?" "Why does the loop always stop?"
+
+**Typical mistakes:** Common Mistakes 1 (passes when $p - 1$ is a power of two), 3, 4 (passes all small tests), and applying the test to a composite modulus (6).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Primitive Root](https://cp-algorithms.com/algebra/primitive-root.html) (definition, existence for $1, 2, 4, p^k, 2p^k$, the test with the prime divisors of $\varphi(n)$, the count $\varphi(\varphi(n))$, the size of the smallest root).
+- K. H. Rosen, *Elementary Number Theory*, chapter 9 (order, primitive roots, existence for primes and the classification, indices).
+- C. F. Gauss, *Disquisitiones Arithmeticae* (1801), §52–57 and §82–92.
+- V. Shoup, Searching for primitive roots in finite fields, *Math. Comp.* 58 (1992) (the $O(\log^6 p)$ bound under GRH).
+- Course: [MIT 18.781: primitive roots](https://www.ocw.mit.edu/courses/18-781-theory-of-numbers-spring-2012/resources/mit18_781s12_lec7/).
+
+**Repo anchors:**
+
+- Template: [primitive-root-prime.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/primitive-root-prime.cpp) and its stress test `primitive-root-prime.test.cpp`
+- [Primitive Root ladder](../../../practice/ladders/math/primitive-root/): [Primitive Root](../../../practice/ladders/math/primitive-root/primitiveroot/)
+- [Primitive Root hot sheet](../../../notebook/primitive-root-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Baby-Step Giant-Step](../bsgs-discrete-log/) (indices of given residues), [Modular Square Root / Discrete Root](../modular-square-root-discrete-root/) ($k$-th roots), and [FFT / NTT](../fft-ntt/) (roots of unity in action).

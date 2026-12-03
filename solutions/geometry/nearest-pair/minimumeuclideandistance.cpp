@@ -2,96 +2,56 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2194/
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/nearest-pair/minimumeuclideandistance/
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/nearest-pair/
+// 2 <= n <= 2e5 distinct points, |x|, |y| <= 1e9; print the squared minimum distance (an integer up to 8e18).
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
-#include <iostream>
-#include <limits>
+#include <cstdio>
+#include <numeric>
 #include <set>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace std;
 
 struct Point {
-    long long x;
-    long long y;
-    int id;
+    long long x, y;
 };
 
-long long squared_distance(const Point &a, const Point &b) {
-    __int128 dx = static_cast<__int128>(a.x) - b.x;
-    __int128 dy = static_cast<__int128>(a.y) - b.y;
-    return static_cast<long long>(dx * dx + dy * dy);
+long long dist2(const Point &a, const Point &b) {
+    long long dx = a.x - b.x, dy = a.y - b.y;
+    return dx * dx + dy * dy;
 }
 
-long long floor_sqrt(long long value) {
-    long long root = static_cast<long long>(sqrtl(static_cast<long double>(value)));
-    while (static_cast<__int128>(root + 1) * (root + 1) <= value) {
-        ++root;
-    }
-    while (static_cast<__int128>(root) * root > value) {
-        --root;
-    }
-    return root;
+long long isqrt(long long v) {
+    long long r = (long long)sqrtl((long double)v);
+    while (r > 0 && r * r > v) --r;
+    while ((r + 1) * (r + 1) <= v) ++r;
+    return r;
 }
 
 int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
     int n;
-    cin >> n;
+    if (scanf("%d", &n) != 1) return 0;
+    vector<Point> p(n);
+    for (auto &q : p) scanf("%lld %lld", &q.x, &q.y);
+    sort(p.begin(), p.end(), [](const Point &a, const Point &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
 
-    vector<Point> points(n);
-    for (int i = 0; i < n; ++i) {
-        cin >> points[i].x >> points[i].y;
-        points[i].id = i;
-    }
-
-    if (n < 2) {
-        cout << 0 << '\n';
-        return 0;
-    }
-
-    sort(points.begin(), points.end(), [](const Point &a, const Point &b) {
-        if (a.x != b.x) {
-            return a.x < b.x;
-        }
-        if (a.y != b.y) {
-            return a.y < b.y;
-        }
-        return a.id < b.id;
-    });
-
-    long long best = squared_distance(points[0], points[1]);
-    set<tuple<long long, long long, int>> active;
+    long long best = dist2(p[0], p[1]);
+    set<pair<long long, int>> strip;  // (y, index in sorted order)
     int left = 0;
-
-    for (int i = 0; i < n; ++i) {
-        const Point &current = points[i];
-
-        while (left < i) {
-            long long dx = current.x - points[left].x;
-            if (static_cast<__int128>(dx) * dx > best) {
-                active.erase({points[left].y, points[left].x, points[left].id});
-                ++left;
-            } else {
-                break;
-            }
+    for (int k = 0; k < n && best > 0; ++k) {
+        long long d = isqrt(best);
+        while (p[left].x < p[k].x - d) {
+            strip.erase({p[left].y, left});
+            ++left;
         }
-
-        long long limit = floor_sqrt(best);
-        auto it = active.lower_bound({current.y - limit, numeric_limits<long long>::lowest(), numeric_limits<int>::lowest()});
-        while (it != active.end() && get<0>(*it) <= current.y + limit) {
-            Point candidate{get<1>(*it), get<0>(*it), get<2>(*it)};
-            best = min(best, squared_distance(current, candidate));
-            ++it;
-        }
-
-        active.insert({current.y, current.x, current.id});
+        for (auto it = strip.lower_bound({p[k].y - d, INT_MIN}); it != strip.end() && it->first <= p[k].y + d; ++it)
+            best = min(best, dist2(p[k], p[it->second]));
+        strip.insert({p[k].y, k});
     }
-
-    cout << best << '\n';
+    printf("%lld\n", best);
     return 0;
 }

@@ -1,9 +1,12 @@
-// Template: Discrete log via baby-step giant-step
-// Signal: solve a^x ≡ b (mod m) when the unknown is the exponent and O(sqrt(m)) memory is acceptable.
-// Assumes: modulus is positive, arithmetic fits in long long with __int128 products, and the contest can afford a square-root hash table.
-// Exposes: pow_mod(a, e, mod), mod_inverse(a, mod), bsgs_coprime(a, b, mod), and discrete_log(a, b, mod).
-// Complexity: O(sqrt(m)) time and memory after O(log^2 m)-style arithmetic overhead.
-// Main trap: skipping the gcd-reduction stage and then trying to invert a modulo a non-coprime modulus.
+// Template: Discrete log via baby-step giant-step (BSGS), with the gcd reduction for any modulus
+// Signal: the unknown is the exponent: the least x >= 0 with a^x = b (mod m), or "no solution".
+// Assumes: m >= 1 and sqrt(m) residues fit in a hash table (m up to about 10^12; products use __int128);
+//          a and b may be any integers (reduced mod m first); 0^0 = 1, so b = 1 gives x = 0 for every a.
+// Exposes: pow_mod(a, e, mod), mod_inverse(a, mod) (-1 when gcd != 1), bsgs_coprime(a, b, mod) for
+//          gcd(a, mod) = 1, and discrete_log(a, b, mod) -> optional<long long> (nullopt = no solution).
+// Complexity: O(sqrt(m)) time and memory per call, plus O(log^2 m) for the gcd reduction.
+// Main trap: calling the coprime BSGS when gcd(a, m) > 1 (no inverse), and losing minimality by
+//            storing the last instead of the first q for a repeated baby-step value.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/bsgs-discrete-log/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/bsgs-discrete-log/discretelogarithmmod/

@@ -1,6 +1,9 @@
 // Problem: Primitive Root
 // Judge: Library Checker
 // Source URL: https://judge.yosupo.jp/problem/primitive_root
+// Limits: 1 <= Q <= 100, 2 <= p <= 10^18, p prime; any primitive root 0 <= r < p is accepted; 10 s.
+// Idea: factor p - 1 with Miller-Rabin + Pollard rho, then test g = 2, 3, ... with the prime-divisor
+//   test g^((p-1)/q) != 1 for every prime q dividing p - 1 (prints the smallest root).
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/primitive-root/primitiveroot/
 
 #include <algorithm>

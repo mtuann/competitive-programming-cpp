@@ -1,0 +1,529 @@
+---
+title: "Metric TSP And k-Center"
+description: "Two NP-hard problems with provable factor-2 answers: the travelling salesman tour by doubling a minimum spanning tree and taking shortcuts (and Christofides' 3/2 with its proof), why TSP without the triangle inequality cannot be approximated at all, and the farthest-first greedy for k-center with its proof and the matching hardness of doing better."
+level: 3
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/graphs/mst
+  - topics/dp/bitmask-dp
+  - topics/advanced/complexity-and-hardness
+related:
+  - topics/advanced/approximation-and-relaxation
+  - topics/graphs/general-matching
+  - topics/geometry/minimum-enclosing-circle
+  - topics/geometry/manhattan-distance
+  - topics/graphs/eulerian-path-cycle
+  - topics/graphs/shortest-paths
+templates:
+  - templates/advanced/metric-tsp-k-center.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 3 wave 3f; roadmap W4 'advanced/metric-tsp-k-center': MST doubling with shortcutting, Christofides proof, inapproximability of general TSP, Karlin-Klein-Oveis Gharan as reading, k-center greedy 2-approximation; template checked against Held-Karp), pageType theory. Proved: MST <= OPT, the shortcut preorder <= 2 MST (triangle inequality), Christofides <= 3/2 OPT (matching <= OPT/2 by splitting the shortcut tour on the odd vertices), no polynomial alpha-approximation for TSP without the triangle inequality unless P = NP (from Hamiltonian cycle), farthest-first k-center <= 2 OPT (k + 1 points pairwise >= r, pigeonhole), no (2 - eps)-approximation for k-center unless P = NP (from dominating set). Cited, not proved: metric TSP is NP-hard to approximate within 123/122 (Karpinski, Lampis, Schmied 2015), Karlin-Klein-Oveis Gharan 2021 (3/2 - 1e-36), Arora / Mitchell PTAS for Euclidean TSP, 2-opt worst case (Chandra, Karloff, Tovey 1999). Motivating problem: Kattis Travelling Salesperson 2D (tsp), statement, limits, scoring rule and sample read from open.kattis.com on 2026-12-03 (plain User-Agent); scored problem, any permutation accepted, so the kit checks the guarantee: L <= 2 OPT (Held-Karp brute force) on small and edge inputs, L <= 2 MST on max inputs. Measured on the sample with exact lengths: MST 181.66, doubling 332.11, after 2-opt 276.75 = OPT, the statement's greedy 323.65; on the max shapes doubling is 1.33-2.00 MST (2.000 on ten far clusters), 2-opt 1.01-1.39 MST. Figure plan: overview yes (final tour over the MST), step figures 5 (viz/metric-tsp-k-center/figures.ts, numbers asserted in figures.test.ts), k-center figures 2 (final frame, the tight line example), visualizers yes (geometry engine: TspViz for mst_doubling_tour, KCenterViz for k_center_greedy, code panels cut from the template). Kit: tsp (brute Held-Karp, checker, 10 edge cases, 4 max shapes, --max 0.18 s). Template test: 4000 random metrics (Euclidean and shortest-path closures of random graphs, n <= 10) vs Held-Karp and brute-force k-center, the tight line example. Injected bugs caught: solution: 2-opt accepting worse moves (edge 3, longer than 2 OPT), 1-based output (edge 1); NOT caught by the kit because 2-opt repairs them (recorded on the page as Wrong Reasoning 6): Prim's insertion order instead of the preorder, 2-opt on squared distances; template: Prim's insertion order (vs 2 MST), 2-opt reversing the wrong range (2-opt made the tour longer), k-center opening the nearest point (vs 2 OPT); the reversed child order is a valid preorder and correctly passes. VNOJ: none found (no VNOI Wiki article on approximation in data/vnoj-index.json). Open questions: the AtCoder ABC180 E note is from memory (statement not fetchable); no judge problem with an exact checker for greedy k-center was found; Vietnamese terms (thuật toán xấp xỉ, tỉ số xấp xỉ, đường tắt, k-tâm, bất đẳng thức tam giác) need glossary entries."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import TspViz from '~/components/viz/metric-tsp-k-center/TspViz.svelte';
+import KCenterViz from '~/components/viz/metric-tsp-k-center/KCenterViz.svelte';
+import { tourDemo, kcDemo, workedSteps, KC_TIGHT } from '~/components/viz/metric-tsp-k-center/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page, including Christofides' algorithm and the hardness proofs in full.
+
+The travelling salesman problem (TSP) and the $k$-center problem are NP-hard: no polynomial algorithm is known, and none exists unless P = NP. When $n$ is too large for an exact
+exponential algorithm, an **approximation algorithm** still gives an answer with a **proven** bound. Both problems here have a factor-2 answer that rests on one assumption, the
+**triangle inequality** $d(a, c) \le d(a, b) + d(b, c)$: double a minimum spanning tree and take shortcuts for TSP, open the farthest point again and again for $k$-center.
+Both bounds are close to the best possible, and without the triangle inequality TSP cannot be approximated at all.
+
+## At A Glance
+
+- **Use when:** "visit all $n$ points and return, minimise the length" with $n$ far above 20 and a judge that accepts any tour or scores the length; "open $k$ facilities, minimise the largest distance from a client to its nearest facility"; a heuristic contest where you need a **safe** first answer before improving it.
+- **Do not use when:**
+  - $n \le 20$ or so: [Held-Karp bitmask DP](../../dp/bitmask-dp/) gives the exact optimum in $O(2^n n^2)$;
+  - the distances do **not** satisfy the triangle inequality (arbitrary edge costs, missing edges): no constant factor is possible ([Theorem 4](#tsp-without-the-triangle-inequality-cannot-be-approximated)); first take shortest-path distances if revisiting vertices is allowed;
+  - the judge wants the exact optimum: an approximation is not an answer to an exact problem;
+  - $k = 1$ in the Euclidean plane with centers anywhere: that is the [minimum enclosing circle](../../geometry/minimum-enclosing-circle/), solvable exactly.
+- **Key idea:** a lower bound you can compute (the MST for TSP; $k + 1$ points pairwise far apart for $k$-center) and an answer that is at most twice that lower bound.
+- **Complexity:** $O(n^2)$ time and $O(n)$ memory for both (Prim on the complete graph, then a DFS; $k$ rounds of $O(n)$ for $k$-center); 2-opt costs $O(n^2)$ per pass.
+- **Template:** [metric-tsp-k-center.cpp](#implementation): `mst_doubling_tour(n, dist)`, `tour_length`, `two_opt`, `k_center_greedy(n, k, dist)`; vertices $0..n-1$, `dist(i, j)` any callable metric.
+- **Main trap:** using the bounds where the triangle inequality fails; outputting Prim's insertion order instead of the DFS preorder; believing a local-search improvement (2-opt) carries a guarantee of its own ([Wrong Reasoning](#wrong-reasoning)).
+- **After this page you can:**
+  1. prove that the shortcut MST tour is at most twice the optimum, and Christofides' bound of $3/2$;
+  2. prove that general TSP has no polynomial approximation within any factor unless P = NP;
+  3. run and prove the farthest-first greedy for $k$-center, and explain why factor 2 is the best possible;
+  4. (Going Deeper) know the landscape: Christofides with blossom matching, local search, the Euclidean PTAS, the 2021 improvement below $3/2$.
+
+## Before You Start
+
+- **Minimum spanning trees** ([MST](../../graphs/mst/)): Prim's algorithm, in $O(n^2)$ on a complete graph without an edge list.
+- **Held-Karp** ([Bitmask DP](../../dp/bitmask-dp/)): `f[mask][v]` = shortest path from 0 visiting `mask` and ending at `v`, $O(2^n n^2)$; it is the exact reference for small $n$.
+- **NP-hardness and reductions** ([Complexity And Hardness](../complexity-and-hardness/)): to show "no polynomial algorithm unless P = NP", turn an NP-hard decision problem into the one at hand.
+- **Metric:** $d(a, a) = 0$, $d(a, b) = d(b, a) \ge 0$, and the triangle inequality. Euclidean and Manhattan distances are metrics; so are shortest-path distances in a graph with non-negative weights.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Four points at the corners of a unit square: what is the weight of an MST, and the length of the optimal tour?
+2. A complete graph on 4 vertices has edge weights 1, except $d(0, 2) = 5$. Is it a metric?
+3. Why does Held-Karp not scale to $n = 1000$?
+
+<Hint title="Answers">
+1. MST 3 (three sides); optimal tour 4 (the perimeter). Note $3 \le 4 \le 2 \cdot 3$.
+2. No: $d(0, 2) = 5 > d(0, 1) + d(1, 2) = 2$ violates the triangle inequality ([Before You Start](#before-you-start)).
+3. $2^{1000} \cdot 1000^2$ states and steps: astronomically many. That is why we approximate ([Bitmask DP](../../dp/bitmask-dp/)).
+</Hint>
+
+**Key terms**
+
+- **approximation algorithm:** a polynomial algorithm whose answer is within a proven factor of the optimum.
+- **approximation ratio $\alpha$:** for minimisation, the answer is at most $\alpha \cdot \mathrm{OPT}$ on **every** input.
+- **metric TSP:** TSP on a complete graph whose distances satisfy the triangle inequality.
+- **shortcut:** going directly from $a$ to $b$ instead of along a walk $a \to \dots \to b$; by the triangle inequality never longer.
+- **preorder:** the order in which a depth-first search first visits the vertices of a tree.
+- **$k$-center:** choose $k$ centers among the points to minimise the radius, the largest distance from a point to its nearest center.
+- **farthest-first traversal** (Gonzalez's algorithm): open the point farthest from the centers chosen so far, $k$ times.
+
+## Motivating Problem: Travelling Salesperson 2D
+
+> Given $N$ points in the plane, output an order in which to visit them (a permutation of $0..N-1$); the tour returns to the start. Shorter is better.
+> Limits: $1 \le N \le 1000$, real coordinates with absolute value at most $10^6$. Time limit 2 s.
+> Distances are Euclidean, rounded to the nearest integer. Each test scores $0.02^x$ with $x = (\mathrm{Val} - \mathrm{Opt}) / (\mathrm{Naive} - \mathrm{Opt})$, where Naive is the nearest-neighbour greedy tour: an optimal tour scores 1, the greedy tour 0.02.
+
+This is Kattis [Travelling Salesperson 2D](https://open.kattis.com/problems/tsp) (KTH, Per Austrin). Input: `N`, then `N` lines `x y`; output `N` lines, the visiting order. Any permutation is accepted; only the score depends on the length.
+
+| Sample input | Sample output (the greedy tour) |
+| --- | --- |
+| `10`<br />`95.0129 61.5432`<br />`23.1139 79.1937`<br />`60.6843 92.1813`<br />`48.5982 73.8207`<br />`89.1299 17.6266`<br />`76.2097 40.5706`<br />`45.6468 93.5470`<br />`1.8504 91.6904`<br />`82.1407 41.0270`<br />`44.4703 89.3650` | `0`<br />`8`<br />`5`<br />`4`<br />`3`<br />`9`<br />`6`<br />`2`<br />`1`<br />`7` |
+
+The statement gives the greedy tour's length as 323 (rounded distances). With exact lengths: the MST weighs 181.66, the greedy tour 323.65, the shortcut MST tour 332.11, and after 2-opt the template's tour is 276.75, which Held-Karp confirms is optimal.
+On this sample the doubling tour alone is **worse** than the greedy one: the factor-2 guarantee is a worst-case promise, not a promise to beat every heuristic. Its value is that it **never** exceeds 2·OPT, while the greedy tour can be a factor growing like $\log n$ away on bad inputs ([Variants](#local-search-2-opt-and-friends)).
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Trying all $(N - 1)!/2$ tours is hopeless beyond $N \approx 12$. Held-Karp brings it down to $2^N N^2$: $4 \cdot 10^8$ at $N = 20$, impossible at 1000. And no algorithm polynomial in $N$ is known; TSP is NP-hard ([Complexity And Hardness](../complexity-and-hardness/)).
+
+### A Lower Bound We Can Compute
+
+Delete any edge from an optimal tour: what remains is a path through all points, which is a spanning tree. So **MST $\le$ OPT**, and an MST costs only $O(N^2)$.
+Now turn the tree into a tour. Walk around the tree (depth-first, going down each edge and back up): every tree edge is used twice, length $2 \cdot \mathrm{MST}$. The walk visits vertices repeatedly;
+whenever it would come back to a vertex already seen, jump straight to the next new one. By the triangle inequality a jump is never longer than the stretch of walk it replaces. The visiting order is the DFS **preorder**, and
+
+$$
+\text{tour} \le 2 \cdot \mathrm{MST} \le 2 \cdot \mathrm{OPT}.
+$$
+
+<GeometryFrame demo={tourDemo} step="last" lang="en" />
+
+What to notice: the tour (green arrows) follows tree edges where it can and jumps where the walk would climb back up the tree (3 → 4 and 6 → 5); the closing edge 5 → 0 happens to be a tree edge. Its length 33.14 lies between the MST 22.94 and $2 \cdot \mathrm{MST} = 45.88$; the optimum is 28.06.
+
+### k-Center: The Same Shape Of Argument
+
+Choose $k$ of the points as centers to minimise the radius $r$, the largest distance from a point to its nearest center. Greedy: start with any point; $k - 1$ times, open the point farthest from the current centers.
+The lower bound is again something the algorithm builds: if the radius is $r$, the $k$ centers and the farthest remaining point are $k + 1$ points pairwise at distance $\ge r$, and any $k$ centers must serve two of them with one center, which forces $\mathrm{OPT} \ge r/2$ ([Theorem 5](#k-center-farthest-first-is-a-2-approximation)).
+
+<GeometryFrame demo={kcDemo} step="last" lang="en" />
+
+What to notice: three centers (0, 4 and 6) cover all nine points within radius 6.40; the best three centers among the points achieve 5.83. The ratio 1.10 is far below the guaranteed 2.
+
+### How Far It Scales
+
+- **Exact:** Held-Karp $2^N N^2$; $N = 20$ is about $4 \cdot 10^8$ steps and 8 MB per `double` layer of size $2^{20}$ (the full table is $2^{20} \cdot 20$ doubles, 168 MB): the limit of exact methods in contests.
+- **MST doubling:** $N^2$ distance evaluations for Prim, then $O(N)$ for the DFS; $10^6$ at $N = 1000$, well under 10 ms. Memory $O(N)$ (the kit's solution stores the $N^2$ distance matrix, 8 MB, only to speed up 2-opt).
+- **2-opt:** $N^2/2$ pairs per pass; the kit's solution runs at most 30 passes and finishes the $N = 1000$ max tests in 0.18 s.
+- **k-center greedy:** $k$ rounds of $N$ distance evaluations, $O(Nk)$.
+
+Measured on the kit's max shapes ($N = 1000$; lengths relative to the MST, so 2.0 is the worst the guarantee allows): the doubling tour was 1.53 (uniform), **2.00** (ten tight clusters far apart), 1.33 (circle) and 1.46 (grid); after 2-opt 1.22, 1.39, 1.01 and 1.08.
+
+## Worked Example, Step By Step
+
+The 7 points $(0, 0), (2, 3), (5, 1), (7, 4), (1, 7), (-3, 4), (4, 7)$, vertex 0 first. Prim's tree has parents $1 \to 0$, $2 \to 1$, $3 \to 2$, $4 \to 1$, $5 \to 0$, $6 \to 4$; the preorder is $0, 1, 2, 3, 4, 6, 5$.
+
+### Step 1: The Minimum Spanning Tree
+
+<GeometryFrame demo={tourDemo} step={W.mst} lang="en" />
+
+What to notice: 6 edges, weight 22.94. No tour can be shorter: removing one edge of any tour leaves a spanning path, which weighs at least as much as the MST.
+
+### Step 2: Down The Tree
+
+<GeometryFrame demo={tourDemo} step={W.firstChild} lang="en" />
+
+What to notice: from the root the walk goes down to its first child, 1. While the walk only goes down, tour edges are tree edges (here 0–1, length 3.61; then 1–2 and 2–3).
+
+### Step 3: The First Shortcut
+
+<GeometryFrame demo={tourDemo} step={W.firstShort} lang="en" />
+
+What to notice: after the leaf 3 the walk climbs back $3 \to 2 \to 1$ and goes down to 4: length 11.33. The tour goes straight from 3 to 4, length 6.71. The triangle inequality, applied once per skipped vertex, says the jump is never longer.
+
+### Step 4: The Second Shortcut
+
+<GeometryFrame demo={tourDemo} step={W.lastShort} lang="en" />
+
+What to notice: after 6 (a child of 4) the walk would climb $6 \to 4 \to 1 \to 0$ and go down to 5, length 15.73; the jump 6 → 5 costs 7.62.
+
+### Step 5: Closing The Tour
+
+<GeometryFrame demo={tourDemo} step={W.total - 1} lang="en" />
+
+What to notice: the tour closes with 5 → 0, which is the tree edge 0–5 itself. Total 33.14: the full walk was $2 \cdot 22.94 = 45.88$, and each shortcut only removed length. The optimum (Held-Karp) is 28.06, so this tour is 1.18 times the optimum.
+
+## Guided Exercise
+
+The first player runs `mst_doubling_tour` on your points (vertex 0 first), the second runs `k_center_greedy` (point 0 is the first center). Edit the points or press Random.
+
+<TspViz client:visible lang="en" />
+
+<KCenterViz client:visible lang="en" />
+
+1. Before playing: in the worked example, which tree edges does the tour **not** use?
+2. Enter `0 0, 1 0, 2 0, 3 0, 4 0` (points on a line, vertex 0 at an end). Is the doubling tour optimal?
+3. Same line, but vertex 0 in the middle: `2 0, 0 0, 1 0, 3 0, 4 0`. Predict the tour and compare it with the optimum.
+4. In the $k$-center player, enter `-4 0, 0 0, 4 0` with $k = 1$. What radius does the greedy find, and what is the optimum?
+5. In the $k$-center player, take the example and set $k = 9$. What is the radius?
+
+<Hint title="Check 1">
+Only 1–4. The tour uses the tree edges 0–1, 1–2, 2–3 and 4–6, closes with 5–0 (the tree edge 0–5), and replaces the walks $3 \to 2 \to 1 \to 4$ and $6 \to 4 \to 1 \to 0 \to 5$ by the jumps 3–4 and 6–5.
+</Hint>
+
+<Hint title="Check 2">
+Yes: the MST is the path, the preorder walks to the far end, and the closing edge comes straight back: $4 + 4 = 8 = 2 \cdot \mathrm{MST}$, which is optimal here, so the factor 2 bound is **attained** as a ratio to the MST (not to OPT).
+</Hint>
+
+<Hint title="Check 3">
+Prim from $(2, 0)$ attaches vertices 2 and 3 to the root and 1 below 2, 4 below 3; the preorder is $0, 2, 1, 3, 4$, i.e. $(2,0) \to (1,0) \to (0,0) \to (3,0) \to (4,0) \to (2,0)$: $1 + 1 + 3 + 1 + 2 = 8$. Optimal again: on a line every tour that visits both ends has length at least $2 \cdot$ span $= 8$.
+</Hint>
+
+<Hint title="Check 4">
+The greedy starts at $(-4, 0)$ and stops ($k = 1$): radius 8. The best center among the points is $(0, 0)$ with radius 4. The ratio is exactly 2: the bound of [Theorem 5](#k-center-farthest-first-is-a-2-approximation) is tight.
+</Hint>
+
+<Hint title="Check 5">
+0: every point is its own center. (The template never opens a point twice, even when duplicates make the farthest distance 0.)
+</Hint>
+
+<GeometryFrame demo={kcDemo} input={KC_TIGHT} step="last" lang="en" />
+
+What to notice: the tight case of the greedy. Starting from an end of the line, one center gives radius 8; the middle point would give 4.
+
+## Why It Works
+
+Write $\mathrm{OPT}$ for the optimum and assume the distances form a metric.
+
+### Lemma 1: MST Is A Lower Bound
+
+**Lemma 1.** $\mathrm{MST} \le \mathrm{OPT}_{\mathrm{TSP}}$.
+
+**Proof.** Remove one edge from an optimal tour. The rest is a Hamiltonian path, a spanning tree, so its weight is at least the MST's; the removed edge has non-negative length. $\blacksquare$
+
+### Theorem 2: Shortcutting The Doubled Tree
+
+**Theorem 2.** The DFS preorder of an MST, closed into a cycle, has length at most $2 \cdot \mathrm{MST} \le 2 \cdot \mathrm{OPT}$.
+
+**Proof.** The DFS walk $W$ that goes down and back up every tree edge is a closed walk of length exactly $2 \cdot \mathrm{MST}$ that visits every vertex. List its vertices in order and delete every occurrence of a vertex after its first one (and add the return to the root): the remaining sequence is the preorder $v_1, \dots, v_n$.
+Consecutive vertices $v_i, v_{i+1}$ are joined in $W$ by a sub-walk, and these sub-walks (plus the last one back to $v_1$) are disjoint pieces of $W$. By the triangle inequality, applied along each sub-walk, $d(v_i, v_{i+1})$ is at most the sub-walk's length. Summing, the tour is at most $|W| = 2 \cdot \mathrm{MST}$, and Lemma 1 finishes. $\blacksquare$
+
+The same proof works for any closed walk that visits every vertex: this is the **shortcutting lemma** used again in Christofides' algorithm.
+
+### Theorem 3: Christofides' 3/2
+
+**Algorithm.** (1) Compute an MST $T$. (2) Let $O$ be the vertices of odd degree in $T$; $|O|$ is even (the degrees sum to $2(n - 1)$). (3) Find a minimum-weight perfect matching $M$ on $O$. (4) $T \cup M$ has all degrees even: take an Euler circuit ([Eulerian Path / Cycle](../../graphs/eulerian-path-cycle/)). (5) Shortcut it.
+
+**Theorem 3 (Christofides 1976, Serdyukov 1978).** The tour has length at most $\tfrac32 \mathrm{OPT}$.
+
+**Proof.** The Euler circuit has length $|T| + |M|$, and shortcutting does not increase it (as in Theorem 2). $|T| \le \mathrm{OPT}$ by Lemma 1. For $M$: shortcut an optimal tour to visit only the vertices of $O$; it is a cycle $C$ on $O$ with $|C| \le \mathrm{OPT}$.
+Since $|O|$ is even, the edges of $C$ split alternately into two perfect matchings on $O$, $M_1$ and $M_2$, with $|M_1| + |M_2| = |C|$. The lighter one has weight $\le |C|/2 \le \mathrm{OPT}/2$, and $M$ is a minimum perfect matching, so $|M| \le \mathrm{OPT}/2$. Total $\le \tfrac32 \mathrm{OPT}$. $\blacksquare$
+
+The bottleneck in practice is step (3): a minimum-weight perfect matching in a general graph needs the weighted blossom algorithm, $O(n^3)$ ([General Matching](../../graphs/general-matching/) covers the unweighted version).
+
+### TSP Without The Triangle Inequality Cannot Be Approximated
+
+**Theorem 4.** If there is a polynomial algorithm that returns a tour of length at most $\alpha \cdot \mathrm{OPT}$ for every TSP instance with arbitrary non-negative distances (for some polynomial-time computable $\alpha \ge 1$), then P = NP.
+
+**Proof.** Reduce from Hamiltonian cycle, which is NP-complete. Given a graph $G$ on $n$ vertices, build a complete graph with $d(u, v) = 1$ if $uv$ is an edge of $G$ and $d(u, v) = \alpha n + 1$ otherwise.
+If $G$ has a Hamiltonian cycle, $\mathrm{OPT} = n$ and the algorithm returns a tour of length $\le \alpha n$, which therefore uses only edges of $G$. If $G$ has none, every tour uses a non-edge and has length $> \alpha n$.
+So comparing the returned length with $\alpha n$ decides Hamiltonicity in polynomial time. $\blacksquare$
+
+The constructed distances break the triangle inequality badly; that is exactly the room Theorem 2 needs. Even with the triangle inequality, metric TSP is NP-hard to approximate within $\tfrac{123}{122}$ (Karpinski, Lampis and Schmied, 2015).
+
+### k-Center: Farthest-First Is A 2-Approximation
+
+**Theorem 5 (Gonzalez 1985).** In a metric, the farthest-first greedy returns $k$ centers with radius $r \le 2 \cdot \mathrm{OPT}$.
+
+**Proof.** Let $c_1, \dots, c_k$ be the centers in the order opened and $p$ a point at distance $r$ from its nearest center (if $r = 0$ there is nothing to prove). When $c_j$ was opened it was the farthest point from $c_1, \dots, c_{j-1}$, and this "farthest distance" never increases as centers are added; it is $\ge r$ at every step, because $p$ was always at least $r$ away.
+So the $k + 1$ points $c_1, \dots, c_k, p$ are pairwise at distance $\ge r$. An optimal solution has $k$ centers, so by pigeonhole two of these points, $a$ and $b$, share an optimal center $o$: $r \le d(a, b) \le d(a, o) + d(o, b) \le 2 \cdot \mathrm{OPT}$. $\blacksquare$
+
+The proof does not care where the optimal centers are, so the bound also holds against optimal centers placed anywhere in a larger metric space (for example anywhere in the plane).
+
+### Doing Better For k-Center Is NP-Hard
+
+**Theorem 6 (Hsu and Nemhauser 1979).** For every $\varepsilon > 0$, a polynomial $(2 - \varepsilon)$-approximation for $k$-center would give P = NP.
+
+**Proof.** Reduce from dominating set (does $G$ have $k$ vertices such that every vertex is one of them or adjacent to one?), which is NP-complete. Set $d(u, v) = 1$ for edges and $2$ for non-edges: a metric, since every triangle has sides in $\{1, 2\}$.
+A dominating set of size $k$ exists iff $\mathrm{OPT} = 1$; otherwise $\mathrm{OPT} = 2$. A $(2 - \varepsilon)$-approximation returns radius $< 2$, hence 1, exactly when a dominating set exists. $\blacksquare$
+
+So for $k$-center the greedy is optimal among polynomial algorithms (unless P = NP); for metric TSP the gap between $\tfrac{123}{122}$ and about $\tfrac32$ is still open.
+
+## Implementation
+
+<CodeFromFile path="templates/advanced/metric-tsp-k-center.cpp" mark="28-57,65-81,83-99" />
+
+- **Lines 28–57 (`mst_doubling_tour`):** Prim in $O(n^2)$ with `par[]`, then each vertex is attached to its parent's child list when it joins the tree; an explicit stack gives the preorder (a path-shaped tree of 1000 vertices would be a deep recursion). The order of the children does not matter: any DFS preorder satisfies Theorem 2.
+- **Lines 65–81 (`two_opt`):** for edges $(a, b)$ and $(c, d)$ of the tour, if $d(a, c) + d(b, d) < d(a, b) + d(c, d)$, reverse the segment $b..c$. Each move strictly shortens the tour, so it can only keep the guarantee of whatever it starts from.
+- **Lines 83–99 (`k_center_greedy`):** `near[i]` is the distance from $i$ to its nearest open center; each round opens the farthest point that is not a center yet (so duplicates never make it open a point twice) and updates `near` in $O(n)$.
+
+`dist` is any callable: Euclidean points, a precomputed matrix, or shortest-path distances. The bounds need it to be a metric; the code itself runs on anything.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/metric-tsp-k-center/tsp.cpp" />
+
+Notes: the solution precomputes the $N \times N$ distance matrix (8 MB at $N = 1000$) because 2-opt evaluates each distance many times. It optimises exact Euclidean lengths; the judge rounds each distance, which changes a tour's length by at most $N/2$ and does not change which tours are good.
+
+## Wrong Reasoning
+
+Each tempting argument comes with the test that refutes it.
+
+**1. "Prim adds the vertices one by one, so that order is a fine tour."** Prim's insertion order jumps between branches of the tree with no shortcut argument behind it. The template test, with the preorder replaced by the insertion order, fails the check `tour <= 2 MST` on random small metrics.
+
+**2. "The doubling bound holds for any distances, the triangle inequality is a technicality."** Every shortcut in Theorem 2 uses it. Without it no factor is possible at all ([Theorem 4](#tsp-without-the-triangle-inequality-cannot-be-approximated)). If the input is a graph where revisiting is allowed, replace the distances by shortest-path distances first (they form a metric) and expand each tour edge into its path at the end.
+
+**3. "After 2-opt the tour is within 3/2 (or 1.1) of optimal."** 2-opt is a local search: a 2-optimal tour has no improving pair of edges, nothing more. Its worst-case ratio on Euclidean inputs grows with $n$ (Chandra, Karloff and Tovey, 1999). It is excellent in practice (on the sample it reaches the optimum) but the guarantee comes from the starting tour.
+
+**4. "Distances are rounded on the judge, so all the bounds hold exactly for the judge's lengths."** Rounded Euclidean distances are not a metric: $\mathrm{round}(0.4) + \mathrm{round}(0.4) = 0 < 1 = \mathrm{round}(0.8)$. The bounds hold for exact lengths; the rounded total differs from the exact one by at most $N/2$.
+
+**5. "For $k$-center, any starting point is equally good, and with luck the greedy is optimal for $k = 1$."** For $k = 1$ the greedy just returns its starting point; on three points of a line starting at an end it is exactly twice the optimum ([Guided Exercise check 4](#guided-exercise)). The factor 2 is tight, for every $k$.
+
+**6. "The kit's checker accepted it, so the tour construction is right."** The kit checks the guarantee of the final output. Injected bugs in the construction (Prim's insertion order instead of the preorder, 2-opt run on squared distances) still passed, because 2-opt repaired the tours. Test the construction itself, before improvement: that is what the template test does.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to approximation algorithms: the output is not unique, so a **checker** verifies the promise instead of comparing with an expected answer.
+
+| Problem | Brute force | Checker | Edge cases |
+| --- | --- | --- | --- |
+| Travelling Salesperson 2D (motivating) | Held-Karp, $O(2^N N^2)$, $N \le 12$ | a permutation of $0..N-1$; length $\le 2 \cdot$ the brute force's tour ($\le 2 \cdot \mathrm{MST}$ on max tests) | 10 |
+
+<CodeFromFile path="solutions/advanced/metric-tsp-k-center/tsp.check.cpp" />
+
+<CodeFromFile path="solutions/advanced/metric-tsp-k-center/tsp.gen.cpp" mark="9-19" />
+
+The marked lines are the edge list; all edge cases have at most 12 points so that Held-Karp can judge them. Max inputs have 1000 points in four shapes: uniform, ten tight clusters far apart (where the doubling tour is almost exactly $2 \cdot \mathrm{MST}$), a circle in random order, and a grid with 100 duplicates.
+
+Run it: `bash ../../../scripts/stress.sh tsp 500` in `solutions/advanced/metric-tsp-k-center` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/metric-tsp-k-center.cpp templates/advanced/metric-tsp-k-center.test.cpp solutions/advanced/metric-tsp-k-center --max 4` from the repo root.
+The template test runs 4000 random metrics with $n \le 10$, half Euclidean (small integer grids: ties, collinear points, duplicates) and half shortest-path closures of random weighted graphs, and checks MST $\le$ OPT (Held-Karp), tour $\le 2 \cdot$ MST, 2-opt never longer, and the $k$-center radius $\le 2 \cdot$ the brute-force optimum for every $k$. No judge problem checks greedy $k$-center, so this test is its only check: it verifies the factor-2 guarantee against the exact optimum on small inputs, not an exact answer.
+
+**What the kit caught.** With bugs injected on purpose: 2-opt accepting worsening moves failed on edge case 3 (longer than $2 \cdot \mathrm{OPT}$); 1-based output failed on edge case 1. Prim's insertion order and 2-opt on squared distances were **not** caught by the kit ([Wrong Reasoning 6](#wrong-reasoning)); the template test caught the insertion order (tour $> 2 \cdot \mathrm{MST}$), a 2-opt that reverses the wrong range (the tour got longer), and a $k$-center that opens the nearest point instead of the farthest (radius $> 2 \cdot \mathrm{OPT}$). Reversing the order of the children passed, correctly: it is another valid preorder.
+
+**When a test fails,** print the MST (parent of each vertex) and the tour, and compare the tour with the preorder you compute by hand; for $k$-center print `near[]` after each round.
+
+## Going Deeper
+
+This layer collects the rest of the landscape: Christofides in practice, local search, exact and near-exact methods, other TSP variants, and the relatives of $k$-center.
+
+## Variants
+
+### Christofides In Practice
+
+Steps (1), (2), (4), (5) are easy; step (3), minimum-weight perfect matching on the odd vertices, needs Edmonds' weighted blossom algorithm ($O(n^3)$, a long implementation). In contests a greedy matching (repeatedly match the closest pair) is a common substitute: it loses the $\tfrac32$ proof but keeps the tour valid.
+Karlin, Klein and Oveis Gharan (2021) improved the factor to $\tfrac32 - 10^{-36}$ with a randomised choice of the spanning tree (sampling from a max-entropy distribution); it was the first improvement in 45 years and is reading, not contest material.
+
+### Local Search: 2-opt And Friends
+
+2-opt (reverse a segment), Or-opt (move a run of 1–3 vertices elsewhere) and Lin-Kernighan (variable-depth sequences of exchanges) are the practical tools. On random Euclidean inputs, 2-opt from a good start lands about 5% above optimal and Lin-Kernighan about 2%.
+Speed-ups: neighbour lists (only try the 5–10 nearest points as the new partner), don't-look bits, and a time limit. In scored problems like the motivating one, start from a guaranteed tour, then improve until the clock runs out.
+The nearest-neighbour greedy (the problem's "Naive") has no constant factor: its ratio grows like $\log n$ on bad metric inputs (Rosenkrantz, Stearns and Lewis, 1977).
+
+### Exact And Near-Exact Methods
+
+Held-Karp ($n \le 20$, [Bitmask DP](../../dp/bitmask-dp/)); branch and bound with the MST (or the 1-tree) as the bound; integer programming with subtour cuts (Concorde solves instances with tens of thousands of cities to optimality). For points in the plane, Arora (1998) and Mitchell (1999) gave a **PTAS**: a $(1 + \varepsilon)$-approximation in polynomial time for every fixed $\varepsilon$, by dividing the plane into a quadtree with portals.
+
+### Other TSP Variants
+
+- **Path TSP** (fixed start and end, no return): double the MST but keep the tree path between the endpoints single; the same shortcut argument gives factor 2.
+- **Asymmetric TSP** ($d(a, b) \ne d(b, a)$): much harder; a constant factor was found only in 2018 (Svensson, Tarnawski and Végh).
+- **Graph TSP with revisits:** take shortest-path distances (a metric), solve, and expand the edges back into paths.
+- **Steiner tree:** connect a subset of terminals, extra vertices allowed: the MST of the terminals in the shortest-path metric is a 2-approximation, by the same doubling-and-shortcut argument.
+
+### Relatives Of k-Center
+
+- **Centers anywhere in the plane:** the greedy bound still holds (the proof never uses where the optimal centers are); $k = 1$ is the [minimum enclosing circle](../../geometry/minimum-enclosing-circle/), exact in expected $O(n)$.
+- **Binary search on the radius (Hochbaum and Shmoys 1985):** for a guess $r$, greedily pick an uncovered point, mark everything within $2r$ as covered; if more than $k$ picks are needed, $\mathrm{OPT} > r$. The candidate radii are the $O(n^2)$ pairwise distances, so binary search over them gives another 2-approximation.
+- **$k$-median and $k$-means** minimise the sum (of distances, of squared distances) instead of the maximum; the farthest-first traversal is the seeding idea behind $k$-means++ (which samples proportionally to the squared distance).
+- **Manhattan metric:** distances $|dx| + |dy|$; for $k = 1$ with centers anywhere the answer comes from the extremes of $x + y$ and $x - y$ ([Manhattan Distance](../../geometry/manhattan-distance/)).
+
+## Special Cases And Optimisations
+
+- **$n \le 3$:** every permutation is optimal; the template returns one.
+- **Points on a line:** every tour is at least twice the span, and the doubling tour achieves it: optimal.
+- **Duplicates:** distance 0; Prim attaches them with weight-0 edges and the tour visits them consecutively; $k$-center never opens the same point twice.
+- **A graph instead of points:** run Floyd-Warshall or $n$ Dijkstras ([Shortest Paths](../../graphs/shortest-paths/)) to get a metric first.
+- **Speed:** both algorithms are $O(n^2)$ distance evaluations; precompute the matrix only when something (2-opt) evaluates distances repeatedly and $n^2$ doubles fit in memory.
+
+## Connections And History
+
+- **Lower bounds as the engine of approximation.** Every proof here compares the answer with a quantity that is at most OPT and easy to compute (the MST, a matching, $k + 1$ far-apart points). Linear-programming relaxations generalise the idea ([Approximation And Relaxation](../approximation-and-relaxation/)).
+- **Hardness of approximation.** Theorem 4 and Theorem 6 are "gap" reductions: the reduction leaves a gap between yes- and no-instances that an approximation would detect ([Complexity And Hardness](../complexity-and-hardness/)).
+- **Graph algorithms used:** [MST](../../graphs/mst/), [Euler circuits](../../graphs/eulerian-path-cycle/) and [matching](../../graphs/general-matching/) in Christofides; [Bitmask DP](../../dp/bitmask-dp/) as the exact reference.
+- **History.** The doubling bound is folklore from the 1970s (Rosenkrantz, Stearns and Lewis analysed insertion heuristics in 1977). Christofides (1976) and independently Serdyukov (1978) gave $\tfrac32$. Sahni and Gonzalez (1976) proved that general TSP cannot be approximated. Gonzalez (1985) and Hochbaum and Shmoys (1985) gave the 2-approximations for $k$-center; Hsu and Nemhauser (1979) the matching hardness.
+
+## Check Yourself
+
+1. An MST of a metric instance weighs 40. What can you say about OPT, and about the doubling tour?
+
+<Hint title="Answer">
+$40 \le \mathrm{OPT}$ ([Lemma 1](#lemma-1-mst-is-a-lower-bound)) and the doubling tour is at most 80 ([Theorem 2](#theorem-2-shortcutting-the-doubled-tree)); so $\mathrm{OPT} \in [40, 80]$ and the tour is within a factor 2 of it.
+</Hint>
+
+2. **Find the bug.** A contestant prints the vertices in the order Prim's algorithm adds them to the tree and claims the factor-2 bound. Why is the claim unjustified?
+
+<Hint title="Answer">
+The bound needs consecutive tour vertices to be joined by disjoint stretches of the doubled walk, which holds for a DFS preorder only. Prim's order can alternate between distant branches ([Wrong Reasoning 1](#wrong-reasoning)); the template test catches it.
+</Hint>
+
+3. In Christofides' algorithm, why does the set $O$ of odd-degree vertices have even size?
+
+<Hint title="Answer">
+The degrees of a tree with $n$ vertices sum to $2(n - 1)$, an even number, so the number of odd degrees is even (handshake lemma). Hence a perfect matching on $O$ exists in the complete graph ([Theorem 3](#theorem-3-christofides-32)).
+</Hint>
+
+4. Why can the proof of Theorem 4 not be repeated for metric TSP?
+
+<Hint title="Answer">
+Its non-edges have length $\alpha n + 1$, far above $1 + 1$: the instance violates the triangle inequality. Metric instances cannot hide such a gap, which is why factor 2 (and $\tfrac32$) is possible there ([Theorem 4](#tsp-without-the-triangle-inequality-cannot-be-approximated)).
+</Hint>
+
+5. In the proof of Theorem 5, why are the $k + 1$ points pairwise at distance $\ge r$?
+
+<Hint title="Answer">
+Each center was the farthest point when opened, at distance $\ge$ the final farthest distance $r$ from all earlier centers (that distance only decreases over time), and $p$ is at distance $\ge r$ from every center ([Theorem 5](#k-center-farthest-first-is-a-2-approximation)).
+</Hint>
+
+6. **Which statement fits this page?** (a) "Visit 15 cities and return, minimise the cost, print it." (b) "Visit 1000 points in the plane; scored by length." (c) "Place 5 fire stations among 2000 houses, minimise the longest response distance; any answer within factor 2 is accepted." (d) "Edge costs are arbitrary and some pairs are not connected; find a tour within factor 10." (e) "One tower anywhere in the plane covering all points, minimise its radius."
+
+<Hint title="Answer">
+(a) not this page: exact Held-Karp ([Bitmask DP](../../dp/bitmask-dp/)). (b) this page: MST doubling plus 2-opt (the motivating problem). (c) this page: farthest-first greedy. (d) impossible in general unless P = NP ([Theorem 4](#tsp-without-the-triangle-inequality-cannot-be-approximated)); if revisiting is allowed, use shortest-path distances and then this page. (e) not this page: the [minimum enclosing circle](../../geometry/minimum-enclosing-circle/), exact.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Kattis and CSES problems are placed by feel.
+The AtCoder statement could not be fetched automatically; its note is marked unverified until the teacher has checked it.
+No VNOJ problem on approximation algorithms was found (the VNOI Wiki articles in the index do not cover it), and no judge problem with an exact checker for greedy $k$-center was found: use the $k$-center player and the template test instead.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Collecting Beepers', url: 'https://open.kattis.com/problems/beepers', note: 'at most 10 beepers, Manhattan distances: the exact optimum by Held-Karp, the reference every approximation is measured against (Brute Force)' },
+		{ judge: 'CSES', name: '1690 - Hamiltonian Flights', url: 'https://cses.fi/problemset/task/1690', note: 'count Hamiltonian paths with a bitmask DP: why the exact problem stops at n = 20 (Brute Force)' },
+		{ judge: 'AtCoder', name: 'ABC180 E - Traveling Salesman among Aerial Cities', url: 'https://atcoder.jp/contests/abc180/tasks/abc180_e', note: 'Held-Karp with an asymmetric cost, n up to 17 (Brute Force)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Travelling Salesperson 2D', url: 'https://open.kattis.com/problems/tsp', note: 'the motivating problem: MST doubling, then 2-opt until the time limit (Local Search: 2-opt And Friends)' },
+	]}
+/>
+
+There is no Hard tier: no judge problem with a verified statement fits this page. For harder work, take the Stretch items of the [ladder](../../../practice/ladders/advanced/metric-tsp-k-center/) (Christofides, the two hardness reductions, local search under a time limit).
+
+For *Travelling Salesperson 2D*:
+
+<Hint n={1}>
+Any permutation is accepted, so start with the template's `mst_doubling_tour`: it already guarantees at most twice the optimum, and scores some points.
+</Hint>
+
+<Hint n={2}>
+Spend the rest of the 2 seconds on 2-opt with neighbour lists (only the 8–10 nearest points as partners) and Or-opt moves; stop by checking the clock. Precompute the distance matrix.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Metric TSP and k-center: contest checklist">
+
+**Key takeaways:**
+
+- MST $\le$ OPT; the DFS preorder of the MST is a tour $\le 2 \cdot \mathrm{MST} \le 2 \cdot \mathrm{OPT}$ (shortcuts use the triangle inequality).
+- Christofides: MST + minimum perfect matching on odd vertices + Euler circuit + shortcuts $\le \tfrac32 \mathrm{OPT}$.
+- Without the triangle inequality, no factor at all unless P = NP (Hamiltonian cycle with huge non-edges).
+- $k$-center: farthest-first $\le 2 \cdot \mathrm{OPT}$; $2 - \varepsilon$ is NP-hard (dominating set).
+
+**Recognition cues:** "visit all points, $n$ large, any tour accepted / scored", "$k$ facilities, minimise the maximum distance", "within a factor of 2".
+
+**Core to know by heart:**
+
+```cpp
+// tour: Prim -> children lists -> preorder from 0
+// k-center: centers = {0}; repeat k-1 times: open argmax near[i]; near[i] = min(near[i], d(new, i))
+```
+
+**Before submitting:**
+
+- the distances are a metric (or replaced by shortest-path distances) ([Wrong Reasoning 2](#wrong-reasoning));
+- the tour is the preorder, not Prim's order ([Wrong Reasoning 1](#wrong-reasoning));
+- 2-opt only after a guaranteed start, with a time check ([Wrong Reasoning 3](#wrong-reasoning));
+- output indices as the judge wants them (0-based here).
+
+**Limits ↔ complexity:** $n \le 20$ → Held-Karp exactly; $n \le 5000$ → $O(n^2)$ doubling, plus local search in the remaining time.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; why exact is hopeless (Held-Karp's $2^N N^2$).
+2. (10 min) Lemma 1 and Theorem 2 on the board, with the worked example's two shortcuts.
+3. (10 min) Theorem 4: the Hamiltonian-cycle reduction; the role of the triangle inequality.
+4. (15 min) $k$-center: the greedy, the pigeonhole proof, the tight line example, Theorem 6 by dominating set.
+5. (5 min) Wrong Reasoning 1 and 3: preorder versus Prim's order, 2-opt has no guarantee.
+
+**Homework:** Kattis Collecting Beepers (exact) and Travelling Salesperson 2D (approximate).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) Christofides: odd vertices, the matching bound by splitting the shortcut tour, Euler circuit.
+7. (15 min) Local search: 2-opt by hand on a crossing tour; measure on the kit's max shapes.
+8. (10 min) The landscape: 123/122 hardness, the 2021 improvement, the Euclidean PTAS, $k$-median versus $k$-center.
+
+**Homework:** improve the Kattis score with Or-opt and neighbour lists; strong students implement Christofides with a greedy matching and compare.
+
+**Board example:** the worked example's 7 points: MST 22.94, doubling 33.14, optimum 28.06.
+
+**Questions to ask:** "Where exactly does the proof use the triangle inequality?" "Why is $|O|$ even?" "Can a 2-approximation for $k$-center ever be improved by a better start point?"
+
+**Typical mistakes:** Wrong Reasoning 1, 2 and 6; students also forget that the tour must close back to the start when computing its length.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- V. V. Vazirani, *Approximation Algorithms*, Springer 2001: Chapter 3 (metric TSP: doubling, Christofides, inapproximability of general TSP) and Chapter 5 ($k$-center: the 2-approximation and its hardness).
+- D. P. Williamson, D. B. Shmoys, *The Design of Approximation Algorithms*, Cambridge 2011, Sections 2.2 ($k$-center) and 2.4 (TSP).
+- N. Christofides, *Worst-case analysis of a new heuristic for the travelling salesman problem*, report 388, Carnegie-Mellon University, 1976.
+- T. F. Gonzalez, *Clustering to minimize the maximum intercluster distance*, Theoretical Computer Science 38, 1985; W.-L. Hsu, G. L. Nemhauser, *Easy and hard bottleneck location problems*, Discrete Applied Mathematics 1, 1979.
+- A. R. Karlin, N. Klein, S. Oveis Gharan, *A (slightly) improved approximation algorithm for metric TSP*, STOC 2021 (reading).
+- M. Karpinski, M. Lampis, R. Schmied, *New inapproximability bounds for TSP*, Journal of Computer and System Sciences 81(8), 2015.
+- Kattis problem page [Travelling Salesperson 2D](https://open.kattis.com/problems/tsp) (statement, limits, scoring, sample), read on 2026-12-03.
+
+**Repo anchors:**
+
+- Template: [metric-tsp-k-center.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/metric-tsp-k-center.cpp) (with `metric-tsp-k-center.test.cpp`)
+- Notes: [Travelling Salesperson 2D](../../../practice/ladders/advanced/metric-tsp-k-center/tsp/), [Metric TSP And k-Center ladder](../../../practice/ladders/advanced/metric-tsp-k-center/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Approximation And Relaxation](../approximation-and-relaxation/) for LP-based approximation, [General Matching](../../graphs/general-matching/) for the matching step of Christofides, and [Bitmask DP](../../dp/bitmask-dp/) for exact TSP on small inputs.

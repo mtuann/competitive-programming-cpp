@@ -1,7 +1,11 @@
 ---
 title: "Nearest Pair of Points"
-description: "Closest pair of points: find the globally nearest pair in a planar point set in O(n log n) with a sweep line and an ordered set by y."
+description: "The closest pair of a static planar point set in O(n log n): sort by x, keep a strip of recent points ordered by y, check only a constant-size window per point; proved with the packing argument, coded in exact integer arithmetic and stress-tested; the divide-and-conquer route with its recurrence T(n) = 2T(n/2) + O(n), randomized linear-time grids, other metrics and the minimum-perimeter triangle."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/geometry/vector-orientation
   - topics/data-structures/heaps-and-ordered-sets
@@ -10,287 +14,723 @@ related:
   - topics/geometry/sweep-line
   - topics/geometry/convex-hull
   - topics/foundations/recurrences-master-theorem
+templates:
+  - templates/geometry/closest-pair-sweep.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). Motivating problem CSES 2194 Minimum Euclidean Distance (statement read on cses.fi 2026-12-03: 2 <= n <= 2e5 distinct points, |x|, |y| <= 1e9, print d^2; 1 s, 512 MB). Correctness: the old template kept long double coordinates and a floating sqrt for the strip; it is now exact integer code (dist2 in long long, at most 8e18 < 2^63 - 1, computed; isqrt with correction loops), returns the 0-based input indices of the pair, stops at best = 0 (without the stop, n copies of one point make the window scan quadratic: caught by the template test), and also has the divide-and-conquer route closest_pair_dc (merge by y, T(n) = 2T(n/2) + O(n), roadmap W1 item: derivation and link to the recurrences page). The packing bound is proved with 6 cells of d/2 x 2d/3 (diameter 5d/6 < d), so at most 6 window checks per point (CP-Algorithms states 7 with 4 squares per h x h half; both are constants); vitest checks <= 6 on 2000 random inputs. AOJ CGL_5_A (real coordinates, 6 decimals, |x|, |y| <= 100) now scales by 1e6 to integers and uses the same sweep. Figure plan: overview yes (strip band, window, muted points; k = 7 of the worked example), step figures 6, visualizer yes (geometry engine; viz/nearest-pair/sweep.ts runs closest_pair line by line; figures.test.ts asserts every number). Kits: minimumeuclideandistance (brute O(n^2), 11 edge cases, 4 max shapes, 0.03-0.04 s each), closestpair (brute O(n^2) long double, 8 edge cases, 4 max shapes, checker with 1e-6). Injected bugs caught: solution: open window end `<` (edge 7), removal with `<=` (edge 6), int dx (edge 3, UBSan), double distance (edge 10), no y-window (max shape 1, killed at 10 s); template: no stop at best = 0 (1e5 equal points, timeout), removal `<=` (random test), D&C without the merge by y (random test), D&C strip checking only 2 neighbours (random test). Old facts kept: static batch only, squared-distance contract, active set by y, duplicates give 0, anti-cues (hull, half-planes, generic sweep, online queries), both practice notes, the hot sheet link. VNOJ: none (no VNOI Wiki article on closest pair in data/vnoj-index.json). Open questions: SPOJ CLOPPAIR and UVa 10245 statements could not be fetched (403 / not tried); summaries from memory, please confirm; Kattis closestpair2 tier set Medium by feel (Kattis 5.2)."
 ---
 
-This lane starts when point-set geometry stops being:
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import NearestPairViz from '~/components/viz/nearest-pair/NearestPairViz.svelte';
+import { nearestPairDemo } from '~/components/viz/nearest-pair/sweep';
+import { workedSteps } from '~/components/viz/nearest-pair/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-keep the outer boundary or test one predicate
-```
+export const W = workedSteps();
 
-and becomes:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-```text
-find the globally closest pair in one static planar point set
-```
-
-The repo keeps the first exact route deliberately narrow.
-
-It starts with:
-
-- one static batch of 2D points
-- Euclidean distance
-- one contest-clean algorithm:
-  - **x-sorted sweep with an active strip ordered by y**
-- one reusable output contract:
-  - return the minimum squared distance, or take one final square root if the judge wants the true distance
-
-This page does **not** start with:
-
-- dynamic nearest-neighbor queries
-- kd-trees or general nearest-neighbor data structures
-- higher-dimensional closest-pair variants
-- Delaunay triangulations or randomized expected-time approaches
-
-The first reusable move is:
-
-```text
-sort points by x,
-remove every point too far in x to help,
-then scan only the small y-window that can still beat the current best
-```
-
-That same family later branches into:
-
-- implementation-clinic versions like [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
-- divide-and-conquer proofs of the same packing bound
-- richer proximity problems
-
-but the first snippet to trust is still:
-
-```text
-static point set -> one closest-pair sweep
-```
+Given `n` points in the plane, which two are closest? Checking every pair costs $n^2/2$ distance computations. Sorting by `x`
+and sweeping from left to right cuts this to a constant number of checks per point: only recent points in a narrow vertical
+**strip** can still beat the best distance found so far, and among them only a small **window** in `y`. The result is an exact
+`O(n log n)` algorithm with integer arithmetic.
 
 ## At A Glance
 
-- **Use when:** the statement asks for one global closest pair or one minimum Euclidean distance over a static point set
-- **Core worldview:** after sorting by `x`, only a narrow active strip can still improve the answer
-- **Main tools:** sorting, active set ordered by `y`, strip pruning by current best distance, squared-distance bookkeeping
-- **Typical complexity:** `O(n log n)`
-- **Main trap:** mixing squared and unsquared distance when pruning the strip
+- **Use when:** one static set of points and the statement asks for "the minimum distance between two points", "the closest pair",
+  "the two nearest towns / stars / sensors", or a quantity that is a squared distance in disguise: `(i − j)² + (S_j − S_i)²` over
+  pairs of indices (points `(i, S_i)`), or "flip the signs to make `|v_i + v_j|` small" (points `(|x|, |y|)`).
+- **Do not use when:**
+  - the answer is the **farthest** pair, or depends only on the outer boundary: the interior points do not matter, use
+    [Convex Hull](../convex-hull/) and rotating calipers;
+  - points are inserted, deleted or queried online ("nearest point to each query"): one sweep gives one global answer, not a
+    data structure; use a kd-tree, a grid or offline tricks ([Special Cases](#special-cases-and-optimisations));
+  - the objects are segments or rectangles and the hard part is the order of events: that is the general [Sweep Line](../sweep-line/);
+  - the distance is Manhattan or Chebyshev and many pairs or a spanning tree are needed: the 45° rotation and sorting tricks of those
+    metrics are simpler ([Variants](#other-metrics)).
+- **Key idea:** sort by `x`. With `best` the smallest squared distance so far and `d = ⌊√best⌋`, a point more than `d` to the left
+  of the current point can never help again, so keep a strip of points with `x ≥ p.x − d` in a set ordered by `y`, and check only
+  the strip points with `|y − p.y| ≤ d`. At most 6 such points exist (a packing argument), so each point costs `O(log n)`.
+- **Complexity:** `O(n log n)` time, `O(n)` memory: about 14 MB at $n = 2 \cdot 10^5$ ([numbers](#how-far-it-scales)).
+- **Template:** [closest-pair-sweep.cpp](#the-template), stress-tested: `closest_pair(pts)` returns the squared distance and the
+  0-based input indices of one closest pair; `closest_pair_dc(pts)` is the divide-and-conquer route. Points come in a 0-based
+  `vector<Point>`, `n ≥ 2`, any order, duplicates allowed, integer `|x|, |y| ≤ 10^9`.
+- **Main trap:** mixing squared and unsquared distances: `best` is a square, `d = ⌊√best⌋` is a length, and both comparisons
+  (strip and window) use `d` ([Common Mistakes](#common-mistakes) 1, 2).
+- **After this page you can:**
+  1. recognise a closest-pair problem, also when it is disguised as a formula over pairs of indices;
+  2. prove why the strip and the window keep every useful candidate and why each point checks at most 6 of them;
+  3. code, check and stress-test the exact integer sweep (the motivating problem);
+  4. (Going Deeper) derive `T(n) = 2T(n/2) + O(n)` for the divide-and-conquer route, use the randomized grid, other metrics,
+     and the minimum-perimeter triangle.
 
-Strong contest signals:
+## Before You Start
 
-- "closest pair"
-- "minimum Euclidean distance among all points"
-- the input is just one static set of points
-- the brute force is `O(n^2)` pair checking
-- sorting by one coordinate and keeping a small active strip feels plausible
+- **Squared distance** ([Vector And Orientation](../vector-orientation/)): for integer points, $\operatorname{dist}^2(a, b) = (a_x - b_x)^2 + (a_y - b_y)^2$ is
+  an exact integer, and comparing squared distances compares distances. A square root is taken once, at output, if at all.
+- **Sorting with a custom order** ([Sorting](../../foundations/patterns/sorting/)): sort indices by `(x, y)` with a lambda.
+- **An ordered set** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `std::set<pair<long long, int>>`
+  with `insert`, `erase` and `lower_bound` in `O(log n)`, iterated in increasing order; pairs `(y, index)` keep equal `y` values apart.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the task asks for the outer envelope of the points -> [Convex Hull](../convex-hull/)
-- the statement is about one feasible region defined by lines -> [Half-Plane Intersection](../half-plane-intersection/)
-- the geometry is mostly event ordering over segments or rectangles -> [Sweep Line](../sweep-line/)
-- the data changes online, or there are many nearest-neighbor queries after preprocessing
-- **Practice ladder:** [Nearest Pair Ladder](../../../practice/ladders/geometry/nearest-pair/)
+1. What is $\operatorname{dist}^2((2, 1), (1, 2))$? And the distance?
+2. In a `set<pair<long long, int>>` holding `(0, 3), (2, 0), (2, 5), (7, 1)`, which element does `lower_bound({2, INT_MIN})` return, and which elements have first component in `[1, 6]`?
+3. Is `4 · 10^18` below the largest `long long`? Is `8 · 10^18`?
 
-## Prerequisites
+<Hint title="Answers">
+1. $1 + 1 = 2$; the distance is $\sqrt 2 \approx 1.414$ ([Vector And Orientation](../vector-orientation/)).
+2. `(2, 0)`; the elements with first component in `[1, 6]` are `(2, 0)` and `(2, 5)` ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+3. Both: the largest `long long` is $2^{63} - 1 \approx 9.22 \cdot 10^{18}$.
+</Hint>
 
-- [Vector And Orientation](../vector-orientation/)
-- [Sorting](../../foundations/patterns/sorting/)
+**Key terms**
 
-Helpful nearby anchors:
+- **closest pair:** two different points (different indices) at the smallest Euclidean distance; with duplicate points the answer is 0.
+- **squared distance** `best`: the smallest $\operatorname{dist}^2$ found so far; always the distance of a real pair.
+- **sweep:** processing the points in sorted `x` order, as if a vertical line moved from left to right.
+- **strip:** the processed points with $x \ge p_x - d$, where $d = \lfloor \sqrt{best} \rfloor$; kept in a set ordered by `y`.
+- **window:** the strip points with $|y - p_y| \le d$; only these are compared with the current point `p`.
+- **packing argument:** points that are pairwise at least `δ` apart cannot crowd a small region; it bounds the window by 6 points.
 
-- [Sweep Line](../sweep-line/)
-- [Convex Hull](../convex-hull/)
-- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
+## Motivating Problem: Minimum Euclidean Distance
 
-## Problem Model And Notation
+> Given a set of `n` points in the two-dimensional plane, find the minimum Euclidean distance `d` between two distinct points.
+> Print $d^2$ (it is always an integer). All points are distinct.
+> Limits: $2 \le n \le 2 \cdot 10^5$, $-10^9 \le x, y \le 10^9$; time limit 1 s, memory 512 MB.
 
-We are given points:
+This is CSES [Minimum Euclidean Distance](https://cses.fi/problemset/task/2194/).
 
-$$
-P = \{p_1, p_2, \dots, p_n\}
-$$
+**Input:** `n`, then `n` lines `x y`. **Output:** one integer, $d^2$.
 
-in the plane, and we want:
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`2 1`<br />`4 4`<br />`1 2`<br />`6 3` | `2` |
 
-$$
-\min_{i \ne j} \|p_i - p_j\|
-$$
+By hand: the six pairs have squared distances `(2,1)–(4,4)`: 13, `(2,1)–(1,2)`: 2, `(2,1)–(6,3)`: 20, `(4,4)–(1,2)`: 13,
+`(4,4)–(6,3)`: 5, `(1,2)–(6,3)`: 26. The minimum is 2, between `(2, 1)` and `(1, 2)`. The answer is printed squared, so it stays an
+integer even though the distance $\sqrt 2$ is not.
 
-or sometimes its squared form:
-
-$$
-\min_{i \ne j} \|p_i - p_j\|^2
-$$
-
-The first exact route in this repo stores the best value as a **squared** distance. That keeps comparisons exact and postpones square roots to the very end when a judge truly asks for the ordinary distance.
-
-## From Brute Force To The Right Idea
+## From Brute Force To The Idea
 
 ### Brute Force
 
-The direct approach is:
+Compute $\operatorname{dist}^2$ for every pair and keep the minimum: $\binom{n}{2}$ pairs, `O(n^2)` time, `O(1)` extra memory. It is the
+[kit's brute force](#generate-tests-and-compare). At $n = 2 \cdot 10^5$ that is $1.99999 \cdot 10^{10}$ pairs, about 200 seconds.
 
-- check every pair of points
-- keep the smallest distance
+### The Idea
 
-That is:
+Sort the points by `x` and visit them from left to right. Let `best` be the smallest squared distance found so far and
+$d = \lfloor \sqrt{best} \rfloor$. For the current point `p`, a previous point `q` can only give a smaller distance if
 
-$$
-O(n^2)
-$$
+- $p_x - q_x \le d$: otherwise $(p_x - q_x)^2 > best$ already. Later points have even larger `x`, so such a `q` is useless
+  **forever**: erase it. The survivors form the **strip**, a vertical band of width `d` left of `p`.
+- $|p_y - q_y| \le d$: for the same reason in `y`. Keep the strip ordered by `y`, find the first point with $y \ge p_y - d$ with
+  `lower_bound`, and walk up while $y \le p_y + d$. This is the **window**, a $d \times 2d$ box.
 
-and dies immediately for contest-sized `n`.
+The strip can be large (on a vertical line it holds every point), but the window cannot: all strip points are pairwise at least
+$\sqrt{best} \ge d$ apart, and at most 6 such points fit in a $d \times 2d$ box ([Why It Works](#why-it-works)).
 
-### The Structural Observation
+The frame below is the [worked example](#worked-example-step-by-step) at point 7: the blue band is the strip, the purple box is the
+window, faded points have left the strip, the dashed green segment is the best pair so far.
 
-After sorting by `x`, a point can only be helped by earlier points whose horizontal distance is already small enough.
+<GeometryFrame demo={nearestPairDemo} step={W.overview} lang="en" />
 
-If the current best squared distance is `best2`, then any earlier point with:
+What to notice: of the two strip points, only point 5 is inside the window, so point 7 computes one distance. Points 0–4 are never
+looked at again, and point 6 is in the strip but too far in `y`.
 
-$$
-(x_i - x_j)^2 > best2
-$$
+### How Far It Scales
 
-is already too far away horizontally to improve the answer.
+For Minimum Euclidean Distance, $n = 2 \cdot 10^5$, at roughly $10^8$ simple steps per second:
 
-So the correct active set is not:
+- **Sweep:** the sort makes about $n \log_2 n \approx 3.5 \cdot 10^6$ comparisons; each point is inserted into and erased from the
+  set once and does one `lower_bound`, all `O(log n)`; the window adds at most 6 distance computations per point. Measured: 0.03–0.04 s
+  on the four max shapes of the [kit](#generate-tests-and-compare), most of it reading the input.
+- **Memory:** a `Point` is 16 bytes and `ord` 4 bytes per point; a `set` node holds a 16-byte `pair` plus about 32 bytes of tree
+  links and colour, about 48 bytes. In total about $16n + 4n + 48n = 13\,600\,000$ bytes (14 MB) against 512 MB. No recursion in the
+  sweep; the divide-and-conquer route recurses $\lceil \log_2 n \rceil = 18$ levels deep.
+- **Overflow:** with $|x|, |y| \le 10^9$ a coordinate difference is at most $2 \cdot 10^9$ and a squared distance at most
+  $2 \cdot (2 \cdot 10^9)^2 = 8 \cdot 10^{18} < 2^{63} - 1 \approx 9.22 \cdot 10^{18}$: `long long` is enough, `int` is not
+  ([Common Mistake 3](#common-mistakes)). A `double` has 53 bits of mantissa and cannot hold every integer near $10^{18}$
+  ([Common Mistake 4](#common-mistakes)).
 
-- all earlier points
-
-It is:
-
-- only the earlier points still within the active `x`-strip allowed by `best2`
-
-### Why The Y-Window Becomes Small
-
-Among the points still in that strip, we also only care about candidates with:
-
-$$
-|y_i - y_j| \le \sqrt{best2}
-$$
-
-because any larger `y` gap already loses.
-
-This turns the all-pairs search into:
-
-- one monotone sweep in `x`
-- one active structure ordered by `y`
-- one small candidate scan for each point
-
-That is the exact route to `O(n log n)`.
-
-## Core Technique
-
-Sort all points by `(x, y)`, then sweep from left to right.
-
-Maintain:
-
-- `best2`: the smallest squared distance found so far
-- `left`: the first point still inside the active `x`-strip
-- one active set ordered by `y`
-
-For each current point `p`:
-
-1. remove every old point whose horizontal distance from `p` is already larger than `sqrt(best2)`
-2. among the remaining active points, only inspect those with `y` in:
-
-$$
-[p.y - \sqrt{best2},\ p.y + \sqrt{best2}]
-$$
-
-3. update `best2`
-4. insert `p` into the active set
-
-The packing argument guarantees that this local scan stays bounded overall, so the full algorithm remains `O(n log n)`.
-
-## Exact Starter Route In This Repo
-
-- Topic: this page
-- Hot sheet: [Nearest Pair hot sheet](../../../notebook/nearest-pair-hot-sheet/)
-- Starter template: [`closest-pair-sweep.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/closest-pair-sweep.cpp)
-- Flagship anchor: [Closest Pair](../../../practice/ladders/geometry/nearest-pair/closestpair/)
-
-The starter is intentionally honest:
-
-- static points only
-- Euclidean metric only
-- one global answer only
-- active strip ordered by `y`
-
-If the real task is dynamic nearest neighbor, many queries, or higher dimensions, this is not the right first tool.
-
-## Flagship Modeling
-
-The cleanest first rep in this lane is:
-
-- [Closest Pair](../../../practice/ladders/geometry/nearest-pair/closestpair/)
-
-Why it fits:
-
-- the statement is exactly the canonical problem
-- there is no extra modeling noise
-- the only job is to trust the sweep invariant and output the distance correctly
-
-For a harder engineering-flavored sibling, compare against:
-
-- [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
-
-That note is about implementation discipline on the same family, not the first geometry route itself.
-
-## Complexity And Tradeoffs
-
-For the sweep route:
-
-- sorting: `O(n log n)`
-- active-set insert / erase / range start: `O(log n)` each
-- total: `O(n log n)`
-- memory: `O(n)`
-
-Practical tradeoffs:
-
-| Route | Best when | Main tradeoff |
+| Algorithm | Time | `n` that fits in about 1 s |
 | --- | --- | --- |
-| x-sorted sweep with y-ordered active set | one static nearest pair in 2D | careful squared-vs-unsquared strip logic |
-| divide-and-conquer closest pair | you want the textbook recursive proof | harder to retrieve quickly under contest pressure |
-| brute force | `n` is tiny | useless at contest scale |
+| brute force over all pairs | `O(n^2)` | about 14 000 ($n^2/2 \approx 10^8$) |
+| strip sweep without the `y`-window | `O(n^2)` in the worst case (all points on a vertical line) | about 14 000 in the worst case |
+| strip sweep with the window | `O(n log n)` | several million (input-bound) |
 
-## Main Pitfalls
+## Worked Example, Step By Step
 
-- mixing `best2` with `sqrt(best2)` inconsistently
-- storing the active set by `x` instead of `y`
-- forgetting duplicate points imply answer `0`
-- using floating point unnecessarily when the judge asks for squared distance on integer coordinates
-- pretending this is a hull problem because the input is a point set
+The input has 9 points (the visualizer's example). The template relabels them `0..8` in `(x, y)` order:
+`0 = (−8, 2)`, `1 = (−6, −3)`, `2 = (−5, 5)`, `3 = (−2, 0)`, `4 = (−1, 6)`, `5 = (1, 1)`, `6 = (3, −4)`, `7 = (4, 3)`, `8 = (6, 0)`.
 
-## Variant Chooser
+**Step 1.** Sort and start with the first two points: `best = dist²(0, 1) = 4 + 25 = 29`.
 
-| If the task feels like... | Open first | Why |
+<GeometryFrame demo={nearestPairDemo} step={W.sorted} lang="en" />
+
+What to notice: `best` is the distance of a real pair from the start, so every later value is too; no "infinity" is needed.
+
+**Step 2.** Point 2 = `(−5, 5)`: $d = \lfloor \sqrt{29} \rfloor = 5$, the window is $y \in [0, 10]$. Point 0 (`y = 2`) is inside,
+point 1 (`y = −3`) is not. $\operatorname{dist}^2(0, 2) = 9 + 9 = 18 < 29$: the new best pair is `(0, 2)`.
+
+<GeometryFrame demo={nearestPairDemo} step={W.firstBetter} lang="en" />
+
+What to notice: point 1 is in the strip but is never compared with point 2; its `y` gap alone is 8 > 5.
+
+**Step 3.** Point 3 = `(−2, 0)`: $d = \lfloor \sqrt{18} \rfloor = 4$, so the strip keeps only $x \ge -6$. Point 0 has $x = -8$: erased.
+
+<GeometryFrame demo={nearestPairDemo} step={W.firstRemove} lang="en" />
+
+What to notice: the erase is final. Every later point has $x \ge -2$, so its `x` gap to point 0 is at least 6 > 4.
+
+**Step 4.** Point 3 checks point 1 (25, no change); point 4 = `(−1, 6)` erases point 1 and improves to `dist²(2, 4) = 17`.
+Point 5 = `(1, 1)` erases point 2 ($x = -5 < 1 - 4$), and its window $y \in [-3, 5]$ holds only point 3: $\operatorname{dist}^2(3, 5) = 9 + 1 = 10$.
+
+<GeometryFrame demo={nearestPairDemo} step={W.best10} lang="en" />
+
+What to notice: `best` went 29 → 18 → 17 → 10, and `d` went 5 → 4 → 4 → 3: as the answer improves, the strip gets narrower.
+
+**Step 5.** Point 6 = `(3, −4)`: $d = 3$, points 3 and 4 have $x < 0$ and leave the strip. The window $y \in [-7, -1]$ is empty.
+
+<GeometryFrame demo={nearestPairDemo} step={W.emptyWindow} lang="en" />
+
+What to notice: point 5 is in the strip but 5 units away in `y`: the point is processed without a single distance computation.
+
+**Step 6.** Points 7 and 8 each check one point (13 both times, no change). The answer is `(3, 5)` = `(−2, 0)`, `(1, 1)`,
+squared distance 10.
+
+<GeometryFrame demo={nearestPairDemo} step="last" lang="en" />
+
+What to notice: the sweep computed 7 distances instead of the 36 pairs of the brute force, and erased 6 points. The run has
+{W.total} steps.
+
+## Guided Exercise
+
+The player runs the template's own lines (`closest_pair`) and opens on the worked example.
+
+<NearestPairViz client:visible lang="en" />
+
+Predict first, then step.
+
+1. Before point 4 is processed: what are `best` and `d`, and which points will its window contain?
+2. Type `0 0, 0 3, 0 6, 0 9, 0 12` (a vertical line). Does any point ever leave the strip? How many distances are computed?
+3. Type `0 0, 5 5, 0 0, 9 9`. What happens after the sort?
+4. Type `0 10, 3 5, 4 0`. Which point lies exactly on the edge of the window, and does it matter?
+5. Type the motivating sample `2 1, 4 4, 1 2, 6 3`. Which pair is found, and how many distances does the sweep compute?
+
+<Hint title="Check 1">
+`best = 18`, `d = 4`. Point 4 = `(−1, 6)` erases point 1 ($x = -6 < -5$); its window $y \in [2, 10]$ contains point 2 (`y = 5`) but not point 3 (`y = 0`).
+</Hint>
+
+<Hint title="Check 2">
+No: all `x` are equal, so nothing is erased and the strip ends up holding every point. But `best = 9`, `d = 3`, and each window holds only the previous point: 4 distances. The window, not the strip, keeps the cost low.
+</Hint>
+
+<Hint title="Check 3">
+The sorted list starts with `(0, 0), (0, 0)`, so `best = 0` at once and the loop stops before the first point ("nothing can be closer").
+</Hint>
+
+<Hint title="Check 4">
+After the sort, `(0, 10), (3, 5)` give `best = 34`, `d = 5`. For `(4, 0)` the window is $y \in [-5, 5]$ and `(3, 5)` sits exactly on its top edge; it gives $1 + 25 = 26 < 34$, the answer. With an open window (`<` instead of `≤`) the sweep would print 34 ([Common Mistake 2](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 5">
+Sorted: `(1, 2), (2, 1), (4, 4), (6, 3)`, `best = 2` from the first two, `d = 1`. Point `(2, 1)` checks `(1, 2)` (2); `(4, 4)` erases both earlier points ($x < 3$) and finds an empty window; `(6, 3)` erases `(4, 4)` ($4 < 5$). One distance computation, answer 2 between `(2, 1)` and `(1, 2)`.
+</Hint>
+
+## Why It Works
+
+Let $p_0, \dots, p_{n-1}$ be the points sorted by `(x, y)`. Write $best_k$ for `best` when the loop reaches $p_k$, and $d_k = \lfloor \sqrt{best_k} \rfloor$.
+
+**Lemma 1 (erased points are useless forever).** If $p_i$ is erased while processing $p_k$, then $\operatorname{dist}^2(p_i, p_m) > best_m$ for every $m \ge k$.
+
+*Proof.* It was erased because $p_k.x - p_i.x > d_k$, so $p_k.x - p_i.x \ge d_k + 1 > \sqrt{best_k}$ and $(p_k.x - p_i.x)^2 > best_k$. For $m \ge k$,
+$p_m.x \ge p_k.x$ (sorted) and $best_m \le best_k$ (`best` never grows), so $\operatorname{dist}^2(p_i, p_m) \ge (p_m.x - p_i.x)^2 \ge (p_k.x - p_i.x)^2 > best_k \ge best_m$. ∎
+
+**Lemma 2 (the window keeps every useful candidate).** A strip point `q` outside the window has $|q_y - p_y| \ge d_k + 1 > \sqrt{best_k}$,
+so $\operatorname{dist}^2(q, p_k) > best_k$: it cannot improve `best`.
+
+**Theorem 3 (correctness).** After processing $p_k$, `best` is the minimum of $\operatorname{dist}^2(p_i, p_j)$ over all $i < j \le \max(k, 1)$.
+
+*Proof by induction on `k`.* At the start `best` is $\operatorname{dist}^2(p_0, p_1)$, the only pair with $j \le 1$. When $p_k$ is processed, the new pairs are
+$(p_i, p_k)$ with $i < k$. By Lemmas 1 and 2 every such pair that is not compared has squared distance greater than $best_k$, so it cannot
+be the new minimum; every compared pair updates `best`. When `best` reaches 0 the loop stops, and 0 is the minimum possible. ∎
+
+**Lemma 4 (packing: at most 6 checks).** If $best_k > 0$, the window of $p_k$ contains at most 6 points.
+
+*Proof.* The window is the closed box $[p_x - d, p_x] \times [p_y - d, p_y + d]$ with $d = d_k \ge 1$. Every two strip points are at distance at
+least $\sqrt{best_k} \ge d$ (Theorem 3: `best` is the minimum over pairs already seen). Cut the box into 2 columns and 3 rows of closed cells
+of size $\frac d2 \times \frac{2d}{3}$. A cell has diameter $\sqrt{\frac{d^2}{4} + \frac{4d^2}{9}} = \frac{5d}{6} < d$, so it holds at most one
+strip point. Six cells cover the box: at most 6 points. ∎
+
+**Cost.** Sorting is `O(n log n)`. Each point is inserted once and erased at most once, `O(log n)` each; each point does one
+`lower_bound` and at most 6 window steps plus one step that ends the walk. Total `O(n log n)` time and `O(n)` memory. It is optimal in
+the algebraic decision tree model: deciding whether `n` numbers are distinct (closest pair 0 on a line) needs $\Omega(n \log n)$.
+
+### Counterexample: The Same Sweep Without Sorting
+
+Lemma 1 uses "later points have larger `x`". Feed the loop the points in input order `(0, 0)`, `(3, 0)`, `(20, 0)`, `(2, 0)`:
+
+- `best = dist²((0,0), (3,0)) = 9`, `d = 3`;
+- `(20, 0)` erases `(0, 0)` and `(3, 0)` ($x < 17$);
+- `(2, 0)` arrives with only `(20, 0)` in the strip: the answer stays 9.
+
+The true answer is 1, between `(3, 0)` and `(2, 0)`. A point that comes later in the input but further left needed a point that was
+already erased. Sorting is what makes an erase final.
+
+## Implementation
+
+Pseudocode:
+
+```text
+sort the points by (x, y)
+best = dist2(p0, p1); left = 0; strip = empty set of (y, index)
+for each point p in order, while best > 0:
+    d = floor(sqrt(best))
+    while p[left].x < p.x - d: erase p[left] from strip; left++
+    for q in strip with p.y - d <= q.y <= p.y + d:   (lower_bound, then walk up)
+        best = min(best, dist2(p, q))
+    insert (p.y, index of p) into strip
+```
+
+### The Template
+
+<CodeFromFile path="templates/geometry/closest-pair-sweep.cpp" mark="29-30,34-38,50-53,56,58-62,63-66,67" />
+
+Block by block:
+
+- **Lines 24–39:** `Point` with `long long` coordinates; `dist2` is exact up to $8 \cdot 10^{18}$; `isqrt` takes the floating square root and
+  corrects it with two short loops, so $d = \lfloor \sqrt{best} \rfloor$ is exact whatever the library's rounding (a correctly rounded
+  `double` square root is already exact in this range, but the loops cost nothing and remove the doubt).
+- **Lines 46–53:** sort indices (not points), so the result can name the 0-based input indices `i, j`; `best` starts as the first two
+  sorted points, a real pair.
+- **Line 56:** the loop stops as soon as `best` is 0 (duplicate points): then every window would contain all copies of the point and the
+  packing bound fails.
+- **Lines 58–62:** the strip removal: `x < p.x − d` is exactly $dx > d$, that is $dx^2 > best$ for integers. Comparing with `d` avoids a
+  squared product here.
+- **Lines 63–66:** the window: `lower_bound({p.y − d, INT_MIN})` is the first strip point with $y \ge p_y - d$, then walk while $y \le p_y + d$
+  (closed on both ends). `d` is not recomputed inside the walk; a stale, larger `d` only scans a superset.
+- **Line 67:** insert the current point; the pair `(y, index)` keeps points with equal `y` apart.
+- **Lines 72–103:** `closest_pair_dc`, the divide-and-conquer route of [Variants](#divide-and-conquer-shamoshoey); the stress test
+  checks it against the same brute force.
+
+The stress test `closest-pair-sweep.test.cpp` compares both functions with the `O(n^2)` definition on 30 000 small random sets
+(duplicates, vertical lines, tiny grids) and 300 sets of up to 400 points at $\pm 10^9$, checks that `i, j` really have the returned
+distance, checks `isqrt` around perfect squares up to $8 \cdot 10^{18}$, and runs $10^5$ copies of one point (it must stop at once).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/nearest-pair/minimumeuclideandistance.cpp" mark="40,42,45-53,55" />
+
+- **Line 40:** CSES needs only the value, so the solution sorts the points themselves (no index array).
+- **Lines 42–53:** the template's loop with indices into the sorted array.
+- **Line 55:** print `best`, already the squared distance; no square root at all.
+
+For the sample it prints `2`.
+
+Implementation notes:
+
+- **One unit per variable.** Name squared quantities `best`, `d2`, `c` and lengths `d`; never compare across.
+- **Real coordinates with a fixed number of decimals** (AOJ CGL_5_A: 6 decimals): multiply by $10^6$ with `llround` and run the same
+  integer code; take `sqrt(best) / 1e6` at the end ([closestpair.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/geometry/nearest-pair/closestpair.cpp)).
+- **Printing the pair:** the template returns input indices; with duplicates, it returns two different indices of equal points.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. Erasing too much: `<=` in the strip test, or comparing `dx` with `best`.** The test is `x < p.x − d`. With `<=`, a point exactly `d`
+to the left is erased although $d^2 \le best$ may still improve: on `(10, 0), (11, 5), (15, 0)`, `best = 26`, `d = 5`, and `(10, 0)` is
+erased just before `(15, 0)` needs it (25): the output is 26 (kit edge case 6). Comparing `dx * dx > d` (a square with a length) erases
+even more.
+
+**2. An open window.** `it->first < p.y + d` instead of `<=`: on `(0, 10), (3, 5), (4, 0)` the point `(3, 5)` sits exactly on the top edge
+of the window of `(4, 0)` and gives 26, the answer; the open window prints 34 (edge case 7). A window built from `best` instead of `d` (`p.y + best`) is
+correct but scans far too much.
+
+**3. `int` arithmetic.** `int dx = a.x − b.x` overflows at `(−10^9, −10^9), (10^9, 10^9)` (answer $8 \cdot 10^{18}$, edge case 3; the
+sanitizer reports it). Use `long long` for coordinates, differences and squares.
+
+**4. `double` distances printed as integers.** For `(0, 0)` and `(999999999, 999999998)` the answer is $1\,999\,999\,994\,000\,000\,005$; a
+`double` holds only $1\,999\,999\,994\,000\,000\,000$ (edge case 10). Keep the squared distance in `long long`; `sqrt` only for output.
+
+**5. No `y`-window: scanning the whole strip.** Correct, but on a vertical line nothing is ever erased and point `k` compares with all `k`
+previous points: $n^2/2 = 2 \cdot 10^{10}$ checks at $n = 2 \cdot 10^5$ (kit max shape 1: killed after 10 s). The strip alone is not enough.
+
+**6. Forgetting the sort, or sorting by `y` and keeping the strip by `x`.** Without the `x` sort, erased points come back
+([Counterexample](#counterexample-the-same-sweep-without-sorting)). Ordering the strip by `x` makes the window walk scan the whole strip, as in mistake 5.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing at
+the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is specific to this page.
+
+| Problem | Brute force | Kit |
 | --- | --- | --- |
-| "one global minimum distance over a static point set" | this page | nearest pair is the exact family |
-| "many segment / rectangle events" | [Sweep Line](../sweep-line/) | event logic dominates more than proximity itself |
-| "outer envelope / extreme points" | [Convex Hull](../convex-hull/) | the answer is a boundary, not a closest pair |
-| "same nearest-pair family, but code robustness is the real lesson" | [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/) | that note is the implementation-clinic compare point |
+| Minimum Euclidean Distance (CSES 2194, motivating) | every pair, `O(n^2)` | 11 edge cases, 4 max shapes |
+| Closest Pair (AOJ CGL_5_A) | every pair in `long double`, `O(n^2)` | 8 edge cases, 4 max shapes, checker (error $< 10^{-6}$) |
 
-## Practice Roadmap
+The template has its own stress test, `closest-pair-sweep.test.cpp` (both routes, see [The Template](#the-template)).
 
-1. reopen [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/) if coordinate or metric conventions still drift
-2. trust the exact sweep route on [Closest Pair](../../../practice/ladders/geometry/nearest-pair/closestpair/)
-3. only after that reopen the engineering case study on [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
+<CodeFromFile path="solutions/geometry/nearest-pair/minimumeuclideandistance.gen.cpp" mark="9-20" />
 
-## Solved Example In This Repo
+The marked lines are the edge list: `n = 2`; the sample; opposite corners ($8 \cdot 10^{18}$); a vertical and a horizontal line; a point exactly
+at the strip edge and one exactly at the window edge; the corners and side midpoints of the $2 \cdot 10^9$ square; a grid with ties; the
+`double` trap; a closest pair that is not adjacent in `x`. Small inputs have 2 to 10 distinct points on a grid of radius 3, 10 or $10^9$.
+Max inputs have $n = 2 \cdot 10^5$ in four shapes: random; one vertical line (the strip never shrinks); a $447 \times 447$ grid (answer 1);
+a coarse grid with the only close pair at the far right (`best` stays large until the end).
 
-- [Closest Pair](../../../practice/ladders/geometry/nearest-pair/closestpair/): the canonical closest-pair sweep over a static 2D point set
+<CodeFromFile path="solutions/geometry/nearest-pair/minimumeuclideandistance.brute.cpp" />
 
-## Reusable Pattern
+Run: `bash ../../../scripts/stress.sh minimumeuclideandistance 300` inside `solutions/geometry/nearest-pair` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/geometry/nearest-pair --max 4` from the repository root.
 
-Carry forward:
+**What the kit caught.** In the solution: `<` instead of `<=` at the window's top (edge 7), `<=` in the strip removal (edge 6), `int`
+differences (edge 3, signed overflow), `double` distances (edge 10), no `y`-window (max shape 1, time limit). In the template: no stop at
+`best = 0` (the $10^5$ equal points, time limit), `<=` in the removal, the divide-and-conquer route without the merge by `y`, and its strip
+compared with only two neighbours (random tests). Every solution bug failed an edge case or a max shape before the first random test.
 
-- x-sorting plus one active `y`-structure is enough
-- the active strip should contain exactly the points still capable of improving the answer
-- squared distances are often the safest internal contract
+**When a closest-pair test fails,** print the sorted points with their labels, then for each point `d`, the strip after the removals (as
+`(y, label)`) and every distance computed: the first point whose window misses the brute force's pair shows whether the strip, the window
+or the arithmetic is wrong.
 
-This lane adds:
+**Edge-case checklist** (the generators cover all but the first, which CSES excludes and the template test covers):
 
-- one trusted nearest-pair starter
-- one explicit bridge from brute-force pair checking to sweep-line pruning
+- duplicate points, many copies of one point (answer 0; template test);
+- `n = 2`, and the answer between the two extreme points (edges 1, 3);
+- all points on one vertical or horizontal line (edges 4, 5; max shape 1);
+- a needed point exactly on the strip edge or the window edge (edges 6, 7);
+- coordinates at $\pm 10^9$, answers near $8 \cdot 10^{18}$ and not exact in `double` (edges 3, 8, 10);
+- many ties in `x` and `y` (edge 9, max shape 2);
+- the closest pair far apart in sorted order, or found last (edge 11, max shape 3).
 
-## Go Deeper
+## Going Deeper
 
-- Reference: [cp-algorithms closest pair](https://cp-algorithms.com/geometry/nearest_points.html)
-- Practice: [AOJ CGL_5_A - Closest Pair](https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=CGL_5_A)
-- Compare point: [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/)
+The core solved the problem with one sweep. This layer derives the divide-and-conquer route and its recurrence, shows the randomized
+linear-time grid, other metrics and outputs, the minimum-perimeter triangle, and what changes for many queries, higher dimensions or two colours.
+
+## Variants
+
+### Divide And Conquer (Shamos–Hoey)
+
+**What changes:** sort by `x` once. Split the points at the median index `m` (dividing line $x = x_m$), solve both halves recursively, and
+let `best` be the smaller answer. A pair across the line can only be better if both points are within `d` of the line, so collect the
+**strip** $|x - x_m| \le d$ in `y` order and compare each strip point only with the previous strip points whose `y` is at most `d` below
+it. The template's `closest_pair_dc` does this; each call also returns its points sorted by `y`, by merging the two halves.
+
+**Proof.** A pair on one side is covered by the recursion. A crossing pair at squared distance below `best` has both $|x - x_m| < \sqrt{best}$,
+so both points are in the strip, and their `y` gap is at most `d`, so the later one in `y` order meets the earlier one in the backward walk.
+For the cost of the walk: the points of the strip with `y` in $[q_y - d, q_y]$ lie in a $2d \times d$ box, each half of it a $d \times d$ square
+whose points (all from one side) are pairwise at least `d` apart, so at most 4 per square, at most 8 in the box, and the walk stops after
+at most 7 other points (CP-Algorithms counts the same way).
+
+**The recurrence.** With the merge, one call on `n` points does `O(n)` work besides its two calls on `n/2` points:
+
+$$
+T(n) = 2\,T(n/2) + c\,n, \qquad T(3) = O(1).
+$$
+
+Unroll it as a recursion tree: level `j` has $2^j$ calls of size $n / 2^j$, each costing $c\,n / 2^j$, so every level costs $c\,n$; there are
+$\log_2 n$ levels, so $T(n) = c\,n \log_2 n + O(n) = O(n \log n)$. This is case 2 of the master theorem ($a = b = 2$, $f(n) = n = n^{\log_b a}$);
+see [Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/#common-contest-recurrences), where this exact row is checked with code.
+If each call **sorted** its strip by `y` instead of merging, $f(n) = n \log n$ and the same tree gives
+$T(n) = \sum_j c\,n \log (n / 2^j) = \Theta(n \log^2 n)$ ([the log-factor rule](../../foundations/recurrences-master-theorem/#log-factors-of-every-sign)).
+
+**Example:** on the CSES sample, the left half `(1, 2), (2, 1)` gives 2; the right half `(4, 4), (6, 3)` gives 5; the strip around
+$x = 4$ with $d = 1$ holds only `(4, 4)`, so the answer is 2.
+
+**Pitfall:** the strip must be taken from the points **merged by `y`**, and the merge must happen before the strip scan; skipping the merge
+leaves the strip out of order and loses pairs (the template test catches it). The base case of 2 or 3 points must also sort by `y`.
+
+### Randomized Linear-Time Grids
+
+**Rabin (1976), Khuller–Matias (1995) and the incremental grid** reach expected `O(n)` time with hashing: with a candidate distance `δ`,
+put each point in the grid cell $(\lfloor x/δ \rfloor, \lfloor y/δ \rfloor)$; a pair at distance below `δ` lies in the same or a neighbouring cell.
+The **incremental** version shuffles the points, starts with `δ` = the distance of the first two, inserts points one by one into a hash grid
+of side `δ`, checks the 9 cells around each new point, and rebuilds the grid when `δ` shrinks. After a random shuffle, the `i`-th point
+changes the answer with probability at most $2/i$ (backward analysis: it must be one of the two points of the closest pair among the first `i`),
+so the expected rebuild cost is $\sum_i i \cdot \frac{2}{i} = O(n)$.
+
+**Pitfall:** use an anti-hack hash (random seed) on adversarial judges, and integer cell indices from `floor` on negative coordinates
+(`-1 / 2` is 0 in C++, not −1). In contests the sweep is usually as fast and needs no hashing.
+
+### Other Metrics
+
+- **Chebyshev** ($\max(|dx|, |dy|)$): the same sweep with `d = best` (no square root): erase when $p_x - q_x > d$, window $|q_y - p_y| \le d$.
+  Only the packing constant changes: closed cells of side $d/2$ have max-norm diameter $d/2 < d$, and 8 of them cover the
+  $d \times 2d$ window, so at most 8 checks per point.
+- **Manhattan** ($|dx| + |dy|$): rotate by 45°, $(x, y) \to (x + y, x - y)$, which turns Manhattan distance into Chebyshev distance, then use the
+  line above. The rotation also gives the Manhattan minimum spanning tree and the farthest Manhattan pair; see [Manhattan Distance](../manhattan-distance/)
+  and [CP-Algorithms: Manhattan distance](https://cp-algorithms.com/geometry/manhattan-distance.html).
+
+### Returning The Pair, Or Every Closest Pair
+
+The template returns one pair (the first one found in sweep order). To list **all** pairs at the minimum distance, run the sweep once for
+`best`, then a second sweep that keeps `d = ⌊√best⌋` fixed and reports every window pair with $\operatorname{dist}^2 = best$; the packing bound still gives
+`O(n)` reports. With duplicates, decide whether equal points count as a pair (CSES excludes them).
+
+### Minimum-Perimeter Triangle And Closest Triple
+
+Three points with the smallest perimeter (GCJ 2009 Finals *Min Perimeter*, SPOJ *CLOSEST*): the same divide and conquer works. If `P` is the
+best perimeter so far, a triangle with perimeter below `P` has all sides below `P/2`, so only points within `P/2` of the dividing line and
+within `P/2` in `y` of each other are combined; a packing argument again bounds the number of candidates per point by a constant
+([CP-Algorithms](https://cp-algorithms.com/geometry/nearest_points.html)).
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one static point set, minimum Euclidean distance (or its square) | `closest_pair`, the sweep |
+| a recursive proof or a recursion is natural (minimum-perimeter triangle) | `closest_pair_dc`, divide and conquer |
+| very large `n`, expected linear time wanted | the randomized hash grid |
+| Chebyshev metric | the same sweep with `d = best` |
+| Manhattan metric | rotate by 45°, then Chebyshev |
+| real coordinates with a fixed number of decimals | scale to integers, then the sweep |
+| all pairs at the minimum distance | a second sweep with `d` fixed |
+
+## Special Cases And Optimisations
+
+- **Duplicates** give 0; the template stops at once. If equal points must be ignored, remove them first with `sort` + `unique`.
+- **Points already sorted by `x`** (`(i, S_i)` in Tricky Function): skip the sort; the strip and window are unchanged.
+- **Floating coordinates without a fixed precision:** keep `double`, use `d = sqrt(best)` and an epsilon on both comparisons; prefer scaling.
+- **Many nearest-neighbour queries** (the nearest input point to each of `q` query points): a kd-tree (expected fast, worst case
+  $O(\sqrt n)$ per query), a grid for uniform data, or the Voronoi diagram with point location (`O(log n)` per query after
+  `O(n log n)` preprocessing).
+- **All nearest neighbours** (for every point, its nearest other point): the Delaunay triangulation contains every nearest-neighbour edge,
+  so `O(n log n)` after building it; in contests a kd-tree is the practical choice.
+- **Bichromatic closest pair** (closest red–blue pair): the packing argument fails, since points of one colour can be arbitrarily close to
+  each other. Use the Voronoi diagram of one colour, a kd-tree, or divide and conquer on a structure that exploits the problem.
+- **Higher dimensions:** divide and conquer generalises to `O(n log n)` in any fixed dimension (Bentley–Shamos 1976); the hash grid to
+  expected `O(n)` with $3^k$ neighbouring cells.
+
+## Connections And History
+
+**Connections.** The sweep is the simplest example of the [Sweep Line](../sweep-line/) pattern: events are the points in `x` order, the
+active set is the strip ordered by `y`, and the answer so far decides which objects stay active. The ordered set is the one from
+[Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/). The divide-and-conquer route is the merge-sort recursion of
+[Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/) with a linear combine step, like counting inversions.
+The opposite question, the farthest pair, lives on the [Convex Hull](../convex-hull/) (rotating calipers); interior points never matter
+there, while here they always do. The randomized incremental grid uses the same backward analysis as Welzl's minimum enclosing circle.
+
+**History.** Shamos and Hoey gave the `O(n log n)` divide-and-conquer algorithm in 1975 ("Closest-point problems", FOCS) together with the
+$\Omega(n \log n)$ lower bound by reduction from element uniqueness; Bentley and Shamos extended it to higher dimensions in 1976. Rabin's
+randomized `O(n)` algorithm (1976) is one of the first randomized algorithms in computational geometry; Khuller and Matias (1995) gave a
+simpler sieve version. The strip sweep with a balanced tree is the plane-sweep form popularised by Hinrichs, Nievergelt and Schorn (1988).
+
+## Check Yourself
+
+1. On the sorted points `(0, 0), (2, 3), (3, 0), (5, 2)`, run the sweep: `best` after each point, and which points leave the strip?
+
+<Hint title="Answer">
+`best = 13`, `d = 3` from the first two. `(2, 3)` checks `(0, 0)` (13). `(3, 0)`: nothing erased ($0 \ge 0$), window $[-3, 3]$: `(0, 0)` gives 9, then `(2, 3)` gives 10; `best = 9`, `d = 3`. `(5, 2)`: erases `(0, 0)` ($0 < 2$), window $[-1, 5]$: `(3, 0)` gives 8, `(2, 3)` gives 10; `best = 8`. Answer 8.
+</Hint>
+
+2. Find the bug. It should print the minimum squared distance (CSES).
+
+```cpp
+long long best = dist2(p[0], p[1]);  // p sorted by (x, y)
+for (int k = 0; k < n; ++k) {
+    long long d = isqrt(best);
+    while (p[left].x < p[k].x - d) strip.erase({p[left].y, left}), ++left;
+    // each pair is looked at once, so look only upward
+    for (auto it = strip.lower_bound({p[k].y, INT_MIN}); it != strip.end() && it->first <= p[k].y + d; ++it)
+        best = min(best, dist2(p[k], p[it->second]));
+    strip.insert({p[k].y, k});
+}
+```
+
+<Hint title="Answer">
+The window must start at `p[k].y - d`. The strip holds only points to the **left**, so each pair is met once anyway, from its right point, and the needed point can be below. On `(0, 10), (1, 1), (2, 3)` the code prints 53 instead of 5 (`(1, 1)` is below `(2, 3)`). "Look only one way" is right in the divide-and-conquer route, where the strip is walked in `y` order ([Variants](#divide-and-conquer-shamoshoey)).
+</Hint>
+
+3. The invariant says strip points are pairwise at least $\sqrt{best}$ apart. Is that still true if `best` is initialised to a value **smaller**
+   than every real distance (say 0 by mistake, or a guess)? What breaks?
+
+<Hint title="Answer">
+No. The packing argument needs `best` to be a real minimum over processed pairs. With a too-small `best` the windows become too narrow and the true pair is never compared: the output is the wrong initial value. Always start from a real pair.
+</Hint>
+
+4. A judge gives coordinates up to $3 \cdot 10^9$. Is `long long` still enough for `dist2`?
+
+<Hint title="Answer">
+No: $2 \cdot (6 \cdot 10^9)^2 = 7.2 \cdot 10^{19} > 9.22 \cdot 10^{18}$. Use `__int128` for the square (or `unsigned long long` up to $1.8 \cdot 10^{19}$, still not enough here).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say whether the closest-pair sweep solves it, and if not, which tool.
+
+   - (a) The two farthest of $2 \cdot 10^5$ points.
+   - (b) Minimise $(i - j)^2 + (a_{i+1} + \dots + a_j)^2$ over $i < j$, $n = 10^5$.
+   - (c) For each of $10^5$ query points, the nearest of $10^5$ fixed points.
+   - (d) The smallest distance between two of $2 \cdot 10^5$ sensors, coordinates with 2 decimals.
+   - (e) Does any pair of $10^5$ segments intersect?
+   - (f) The smallest Manhattan distance between two of $10^5$ points.
+
+<Hint title="Answer">
+(a) no: [Convex Hull](../convex-hull/) and rotating calipers. (b) yes: points $(i, S_i)$ with prefix sums (Codeforces 429D). (c) no: a kd-tree or Voronoi point location ([Special Cases](#special-cases-and-optimisations)). (d) yes: scale by 100, then the integer sweep. (e) no: the segment sweep of [Sweep Line](../sweep-line/). (f) yes, after the 45° rotation and the Chebyshev sweep ([Other Metrics](#other-metrics)).
+</Hint>
+
+6. (Going Deeper) In the divide-and-conquer route, why is the strip compared only with points **below** in `y`, and what does the recurrence
+   become if every call sorts its strip?
+
+<Hint title="Answer">
+Every crossing pair is found once, from its upper point, so looking downward suffices. Sorting each strip makes the combine step $O(n \log n)$ and the total $\Theta(n \log^2 n)$; merging keeps it $O(n)$ and the total $O(n \log n)$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the part of the page it trains. Codeforces problems carry their rating; no VNOI Wiki article covers closest pair, so there
+is no VNOJ problem here.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Minimum Euclidean Distance', url: 'https://cses.fi/problemset/task/2194/', note: 'motivating problem, solved in full above: the integer sweep, squared answer' },
+		{ judge: 'AOJ', name: 'CGL_5_A - Closest Pair', url: 'https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=CGL_5_A', note: 'real coordinates with 6 decimals: scale to integers (Implementation notes); print the distance with error below 1e-6' },
+		{ judge: 'SPOJ', name: 'CLOPPAIR - Closest Point Pair', url: 'https://www.spoj.com/problems/CLOPPAIR/', note: 'print the two indices and the distance: the template already returns the indices' },
+		{ judge: 'UVa', name: '10245 - The Closest Pair Problem', url: 'https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=1186', note: 'several test cases and a cut-off ("INFINITY" when the distance is at least 10000)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '120J - Minimum Sum', url: 'https://codeforces.com/problemset/problem/120/J', rating: 1900, note: 'sign flips turn |v_i + v_j| into a closest pair of reflected points; return the pair (Returning The Pair)' },
+		{ judge: 'Kattis', name: 'Closest Pair (Hard)', url: 'https://open.kattis.com/problems/closestpair2', note: 'many test cases up to 1e5 points, 2 decimals, print a closest pair: scaling, fast input, the template indices' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '429D - Tricky Function', url: 'https://codeforces.com/problemset/problem/429/D', rating: 2200, note: 'a closest pair in disguise: points (i, prefix sum), already sorted by x' },
+		{ judge: 'SPOJ', name: 'CLOSEST - Closest Triple', url: 'https://www.spoj.com/problems/CLOSEST/', note: 'minimum-perimeter triangle by divide and conquer (Going Deeper)' },
+		{ judge: 'Code Jam', name: '2009 Finals - Min Perimeter', url: 'https://github.com/google/coding-competitions-archive/blob/main/codejam/2009/world_finals/min_perimeter/statement.pdf', note: 'the same triangle problem at contest scale (archive)' },
+	]}
+/>
+
+For *CLOPPAIR*:
+
+<Hint n={1}>
+The template's `ClosestPair` already holds the 0-based input indices; print the smaller one first if the judge asks for order, and the square root of `d2` with the required decimals.
+</Hint>
+
+For *UVa 10245*:
+
+<Hint n={1}>
+Read sets until `n = 0`; with `n = 1` there is no pair, so print `INFINITY`. Coordinates are real: either scale them or keep a floating sweep with `d = sqrt(best)` and a small epsilon.
+</Hint>
+
+For *Minimum Sum*:
+
+<Hint n={1}>
+Flipping signs means you may replace $v_i$ by any of $(\pm x_i, \pm y_i)$. Map every vector to $(|x_i|, |y_i|)$: then $v_i + v_j$ can be made equal to $a_i - a_j$ for the mapped points, and its length is their distance.
+</Hint>
+
+<Hint n={2}>
+Find the closest pair of the mapped points with their indices, then choose the sign codes for $v_i$ and $v_j$ so that the sum equals the difference of the two mapped points.
+</Hint>
+
+For *Closest Pair (Hard)*:
+
+<Hint n={1}>
+Multiply by 100 and round: integer coordinates up to $10^7$. Read with a fast reader; reuse the arrays between test cases and print the original coordinates of the two returned indices.
+</Hint>
+
+For *Tricky Function*:
+
+<Hint n={1}>
+With $S_k = a_1 + \dots + a_k$, $g(i, j)^2 = (S_j - S_i)^2$ up to the index convention, so $f(i, j)$ is $\operatorname{dist}^2$ between the points $(i, S_i)$ and $(j, S_j)$.
+</Hint>
+
+<Hint n={2}>
+The points are already sorted by `x` = `i`; run the sweep without sorting. $|S_k| \le 10^9$, so the squares fit in `long long`.
+</Hint>
+
+For *Closest Triple*:
+
+<Hint n={1}>
+Divide and conquer by `x`; with `P` the best perimeter so far, only points within `P/2` of the dividing line matter, and in `y` order only points less than `P/2` apart are combined into triangles ([Minimum-Perimeter Triangle](#minimum-perimeter-triangle-and-closest-triple)).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Nearest pair: contest checklist">
+
+**Key takeaways:**
+
+- Sort by `x`; a point more than `d = ⌊√best⌋` to the left is useless forever; among the rest, check only `|Δy| ≤ d` ([Why It Works](#why-it-works)).
+- At most 6 checks per point (packing), so `O(n log n)` time and `O(n)` memory.
+- Divide and conquer gives the same bound with `T(n) = 2T(n/2) + O(n)` when the halves are merged by `y` ([Variants](#divide-and-conquer-shamoshoey)).
+
+**Recognition cues:** minimum distance among points, closest pair, a formula $(i - j)^2 + (S_j - S_i)^2$ over pairs.
+
+**Core to know by heart:**
+
+```cpp
+long long d = isqrt(best);
+while (p[left].x < p[k].x - d) strip.erase({p[left].y, left}), ++left;
+for (auto it = strip.lower_bound({p[k].y - d, INT_MIN}); it != strip.end() && it->first <= p[k].y + d; ++it)
+    best = min(best, dist2(p[k], p[it->second]));
+strip.insert({p[k].y, k});
+```
+
+**Before submitting:**
+
+- `<` in the removal, `<=` at the window top ([Mistakes 1, 2](#common-mistakes));
+- `long long` everywhere, no `double` in the answer ([Mistakes 3, 4](#common-mistakes));
+- the strip is ordered by `y`, the points by `x`; stop at `best = 0` if duplicates are allowed ([Mistakes 5, 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 2 \cdot 10^5$: the sweep, about 14 MB; `O(n^2)` only for $n \le 14\,000$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Students find the closest pair of the CSES sample by hand; count the pairs for $n = 2 \cdot 10^5$.
+2. (10 min) The two observations: too far in `x` is too far forever; too far in `y` is too far now. Draw the strip and the window.
+3. (15 min) The worked example in the player: before each window, students predict which points are inside and whether `best` improves.
+4. (10 min) Why at most 6: the six cells of $\frac d2 \times \frac{2d}3$ on the board; why sorting makes an erase final (the counterexample).
+5. (5 min) Squared versus unsquared: the two comparisons and where `d` comes from.
+
+**Homework:** CSES Minimum Euclidean Distance (with the kit), AOJ Closest Pair.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Code the sweep from memory in pairs; run the kit; inject `<` at the window top and watch edge case 7 fail.
+7. (15 min) Divide and conquer: the strip around the median, the merge by `y`, and the recursion tree for $T(n) = 2T(n/2) + cn$; what happens with a sort in each call.
+8. (10 min) Disguised closest pairs: Tricky Function and Minimum Sum.
+
+**Homework:** CLOPPAIR, Minimum Sum, Tricky Function; strong students: Closest Triple.
+
+**Board example:** the 9-point worked example on squared paper, with the strip as a shaded band and the window as a box for points 2, 5 and 6.
+
+**Questions to ask:** "Can this erased point ever come back?" "Which strip points are outside the window?" "Is this number a square or a length?"
+
+**Typical mistakes:** Common Mistakes 1 and 2 most often (boundaries), then 4 (`double`) and 5 (no window, time limit).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Finding the nearest pair of points](https://cp-algorithms.com/geometry/nearest_points.html): divide and conquer with the merge by `y` and its recurrence, the packing count, the randomized grid and incremental algorithms, the minimum-perimeter triangle, practice list.
+- CLRS, Section 33.4 "Finding the closest pair of points" (divide and conquer, the $\delta \times 2\delta$ rectangle argument); de Berg et al., *Computational Geometry*, Chapter 2 (plane sweep).
+- M. I. Shamos, D. Hoey, "Closest-point problems", FOCS 1975 (algorithm and lower bound); S. Khuller, Y. Matias, "A simple randomized sieve algorithm for the closest-pair problem", *Information and Computation* 118 (1995).
+- [USACO Guide: Sweep Line (closest pair)](https://usaco.guide/plat/sweep-line), [Jeff Erickson, UIUC lecture notes](https://jeffe.cs.illinois.edu/teaching/algorithms/) (divide and conquer, recursion trees).
+
+**Repo anchors:**
+
+- Template: [closest-pair-sweep.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/closest-pair-sweep.cpp) (with `closest-pair-sweep.test.cpp`).
+- Notes: [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/), [Closest Pair](../../../practice/ladders/geometry/nearest-pair/closestpair/), [Nearest Pair ladder](../../../practice/ladders/geometry/nearest-pair/).
+- [Nearest Pair hot sheet](../../../notebook/nearest-pair-hot-sheet/), [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Sweep Line](../sweep-line/) (the general pattern with segments and rectangles), [Convex Hull](../convex-hull/)
+(the farthest pair), [Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/) (the divide-and-conquer bound).

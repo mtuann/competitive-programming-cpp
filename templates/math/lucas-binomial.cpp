@@ -1,12 +1,14 @@
-// Template: Lucas theorem binomial
-// Signal: compute nCk mod p for prime p when some queries may cross n >= p.
-// Assumes: p is prime and small enough that O(p) precompute for 0..p-1 is feasible.
-// Exposes: LucasCombPrime(p) with small_binom(n, k) and binom(n, k).
-// Complexity: build O(p), query O(log_p n).
-// Main trap: using Lucas under a huge prime modulus where the O(p) digit table is not contest-safe.
+// Template: Lucas theorem binomial (prime modulus, n and k far larger than p)
+// Signal: C(n, k) mod p for a small prime p while n, k can reach 10^18, so n! is divisible by p.
+// Assumes: p prime with p <= about 10^7 (two tables of p numbers); 0 <= n, k < 2^63; k > n or k < 0 gives 0.
+//          Digits are taken base p from the lowest: n = sum n_i p^i, k = sum k_i p^i.
+// Exposes: LucasCombPrime(p) with small_binom(n, k) for 0 <= n, k < p and binom(n, k).
+// Complexity: build O(p) time and memory, query O(log_p n).
+// Main trap: n!/(k!(n-k)!) with factorial tables when n >= p (the factorials are 0 mod p), and using
+//            Lucas for a composite modulus (it needs a prime; prime powers need Granville / exLucas).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/lucas-theorem/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/binomialcoefficientprimemod/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/lucas-theorem/tricolorpyramid/
 
 #include <cstdint>
 #include <iostream>
@@ -70,7 +72,7 @@ struct LucasCombPrime {
 };
 
 int main() {
-    LucasCombPrime comb(5);
-    cout << comb.binom(10, 3) << '\n';
+    LucasCombPrime comb(7);
+    cout << comb.binom(1000, 456) << '\n';  // digits 2626 and 1221 in base 7: 2 * 1 * 1 * 6 = 12 = 5 (mod 7)
     return 0;
 }

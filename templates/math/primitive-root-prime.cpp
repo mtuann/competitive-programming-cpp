@@ -1,9 +1,16 @@
-// Template: primitive root modulo one prime
-// Signal: find one generator g of the nonzero residues modulo prime p.
-// Assumes: p is prime, p - 1 can be factored cheaply enough by trial division, and one primitive root is enough.
-// Exposes: mul_mod(a, b, mod), pow_mod(a, e, mod), distinct_prime_divisors_trial(n), primitive_root_prime(p).
-// Complexity: trial division factorization of p - 1 plus O(k log p) per candidate, where k is the number of distinct prime divisors.
-// Main trap: reusing this starter unchanged when the real bottleneck is 64-bit factorization of p - 1, or when the modulus is composite.
+// Template: primitive root modulo one prime (smallest generator by the prime-divisor test)
+// Signal: "print a primitive root / generator modulo p", or a later step needs every nonzero
+//   residue written as g^k (discrete logs, k-th roots, NTT roots of unity).
+// Assumes: p is prime (2 <= p < 2^63); values are residues 0..p-1 (no arrays); p - 1 is factored by
+//   trial division, so p up to about 10^12-10^14 (sqrt(p) steps); for p up to 10^18 replace
+//   distinct_prime_divisors_trial by Pollard rho (solutions/math/primitive-root/primitiveroot.cpp).
+// Exposes: mul_mod(a, b, mod) (__int128), pow_mod(a, e, mod), distinct_prime_divisors_trial(n),
+//   primitive_root_prime(p): the SMALLEST primitive root (1 for p = 2).
+// Complexity: O(sqrt(p)) for the factorisation, then O(k log p) per candidate, k = number of
+//   distinct prime divisors of p - 1 (k <= 15 below 2^63); the smallest root is small (73 is the
+//   largest for p < 10^6). O(k) memory.
+// Main trap: testing g^((p-1)/q) only for q = 2, or for exponents that are not (p - 1)/q with q a
+//   PRIME divisor; and using the test unchanged for a composite modulus.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/primitive-root/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/primitive-root/primitiveroot/

@@ -8,7 +8,7 @@
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/math/gaussian-elimination-mod-prime.cpp?raw';
-	import { EXAMPLE_MOD, EXAMPLE_ROWS, MODS, extractCode, formatMatrix, gauss, messages, parseMatrix, randomMatrix, varNames, type GaussState } from './gaussian';
+	import { EXAMPLE_MOD, EXAMPLE_ROWS, MODS, extractCode, gaussCellMarks, gaussRowMarks, formatMatrix, gauss, messages, parseMatrix, randomMatrix, varNames, type GaussState } from './gaussian';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 
@@ -95,33 +95,8 @@
 		startIndex = Math.max(0, Math.floor(Number(stepPart) || 0));
 	});
 
-	function cellMarks(s: GaussState): Record<string, Mark | undefined> {
-		const out: Record<string, Mark | undefined> = {};
-		s.where.forEach((r, c) => {
-			if (r >= 0) out[`${r},${c}`] = 'done';
-		});
-		const n = s.a.length;
-		if (s.kind === 'search') {
-			for (let r = s.row; r < s.other; r++) out[`${r},${s.col}`] = 'bad';
-			out[`${s.other},${s.col}`] = 'active';
-		} else if (s.kind === 'noPivot') {
-			for (let r = s.row; r < n; r++) out[`${r},${s.col}`] = 'bad';
-		} else if (s.kind === 'normalize' || s.kind === 'eliminate') {
-			out[`${s.row},${s.col}`] = 'done';
-		} else if (s.kind === 'result') {
-			s.where.forEach((r) => {
-				if (r >= 0) out[`${r},${m}`] = 'done';
-			});
-		}
-		return out;
-	}
-	function rowMarks(s: GaussState): Record<number, Mark | undefined> {
-		if (s.kind === 'swap') return { [s.row]: 'active', [s.other]: 'active' };
-		if (s.kind === 'normalize') return { [s.row]: 'active' };
-		if (s.kind === 'eliminate') return { [s.row]: 'visited', [s.other]: 'active' };
-		if (s.kind === 'inconsistent') return { [s.other]: 'bad' };
-		return {};
-	}
+	const cellMarks = (s: GaussState) => gaussCellMarks(s);
+	const rowMarks = (s: GaussState) => gaussRowMarks(s);
 	/** One row as an equation, e.g. "x + 6y ≡ 5". */
 	function equation(r: number[]): string {
 		const terms = r

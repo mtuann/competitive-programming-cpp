@@ -1,547 +1,735 @@
 ---
 title: "Counting Geometry"
-description: "Counting geometry problems are the place where simple predicates meet huge tuple spaces."
+description: "Count geometric tuples without enumerating them: fix an anchor, reduce every vector to a canonical integer direction, and count matching classes. Right triangles in O(n^2 log n) with exact keys, proved and stress-tested; collinear triples, canonical line keys, midpoint pairs, angular sweeps, lattice-point arithmetic (Pick) and sweep-order counting."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
 prerequisites:
   - topics/geometry/vector-orientation
   - topics/combinatorics/counting-basics
+  - topics/foundations/patterns/sorting
 related:
   - topics/geometry/segment-intersection
   - topics/geometry/polygon-area-point-location
   - topics/geometry/sweep-line
+  - topics/data-structures/hash-tables-universal-perfect
   - topics/combinatorics/lexicographic-enumeration
+templates:
+  - templates/geometry/direction-counting.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique; the old page was a family essay with no template). Motivating problem PRAVO (VN SPOJ 2098, COCI 2007; statement read from the saved copy 2026-12-03: 3 <= n <= 1500 distinct points, |x|, |y| <= 1e9, 1 s; three samples 1, 0, 7). New template templates/geometry/direction-counting.cpp: line_dir (gcd + sign fix), perp, direction_classes, count_right_triangles (each pair of perpendicular classes once, from the smaller key: no /2), count_collinear_triples (/3), with direction-counting.test.cpp (key asserts, the PRAVO samples, legs of length about 2e9, a line of 6 points, 4000 random sets vs the O(n^3) definitions in __int128, a 9 x 9 grid vs brute, a 39 x 39 grid at full range for time: 0.08 s). pravo.cpp rewritten on the template (long long keys, each class pair once); the two buffered variants kept unchanged. Correctness: the old page said nothing wrong, but it never proved the count (each right triangle has exactly one right angle; parallel iff equal reduced key; perpendicular iff key(v) = perp(key(u))): now Lemmas 1-3 and Theorem 4. New counterexample: floating slopes dy/dx merge the directions (999999998, 999999999) and (999999999, 1000000000) and miss the perpendicular (-999999999, 999999998); a double-slope program prints 0 instead of 1 (checked in C++). Figure plan: overview yes (anchor B, classes (0, 1) and (1, 0)), step figures 5, visualizer yes (geometry engine; viz/counting-geometry/directions.ts runs count_right_triangles anchor by anchor; figures.test.ts asserts every number and agrees with the brute force on 1500 random sets). Kit: pravo (brute O(n^3) in __int128, 7 edge cases, 3 max shapes, 0.12-0.31 s at n = 1500). Injected bugs caught: solution: no gcd (edge 3: 3 instead of 7), no sign fix (edge 1: 0), unnormalised perpendicular (edge 3: 1), each pair counted twice (edge 1: 2); template: no gcd, no sign fix for verticals (the right-triangle count survives it, the collinear count does not: random test), unnormalised perp, no /3, no once-per-pair check (all by asserts). Old facts kept (old -> new place): the modelling habit 'normalize, then count' -> intro + Key idea; three families (anchor + directions, sweep order, lattice arithmetic) -> The Idea, Variants, Variant Chooser; direction normalization formula and lines vs rays -> Key terms + Lemma 1; boundary-count and Pick formulas -> Variants (Lattice Points) with a link to Polygon Area And Point Location; complementary classes and exactly-once decomposition -> Why It Works; sweep-order counting (H/V crossings) -> Variants, now solved on Sweep Line; complexity/tradeoff table and sorting vs hashing, integer vs float -> How Far It Scales, Special Cases, Common Mistake 4; anti-cues -> Do not use when; implementation notes -> The Template + Common Mistakes; old references and practice links kept (OI Wiki labelled Chinese). Added from outside: collinear triples (3SUM-hardness remark), canonical line keys (CF 1163C2), midpoint pairs (CF 660D), angular sweep for triangles containing a point (CF 1025F). VNOJ: no counting-geometry problem in data/vnoj-index.json; QBPOINT (collinear triples) listed from memory, verified: false. Open questions: Codeforces 2009D, 552D, 660D, 1163C2, 1025F summarised from memory (Codeforces blocks automated access); QBPOINT statement not saved."
 ---
 
-Counting geometry problems are the place where simple predicates meet huge tuple spaces.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import CountingGeometryViz from '~/components/viz/counting-geometry/CountingGeometryViz.svelte';
+import { rightDemo } from '~/components/viz/counting-geometry/directions';
+import { workedSteps } from '~/components/viz/counting-geometry/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The geometry itself is often local and exact:
+export const W = workedSteps();
 
-- orientation
-- perpendicularity
-- same line
-- same slope
-- point inside polygon
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-The hard part is usually elsewhere:
-
-- there are too many pairs, triples, or quadruples to test directly
-- one local geometric relation repeats across many candidate tuples
-- the winning move is to convert geometry into grouping, frequency counting, or sweep-order counting
-
-So this page is not about one algorithm.
-
-It is about one modeling habit:
-
-> normalize the geometric relation first, then count on the normalized objects.
+Counting problems in geometry ask how many triples (or pairs, or quadruples) of points satisfy a simple exact predicate: a right
+angle, three points on a line, two segments with the same midpoint. Testing every tuple is correct and hopeless: $1500$ points
+already have $5.6 \cdot 10^8$ triples. The working habit is **normalize, then count**: fix one point as an **anchor**, turn every
+other point into a vector from it, reduce each vector to a **canonical direction**, and the geometric predicate becomes "these two
+keys are equal" or "these two keys are perpendicular", which sorting counts in bulk.
 
 ## At A Glance
 
-- **Use when:** the statement asks for numbers of triangles, right angles, intersections, visible relations, or lattice-point quantities, and the raw tuple space is too large.
-- **Core worldview:** many geometry-counting tasks collapse into one of three families:
-  - fix an anchor and count normalized directions
-  - sort or sweep an event order and count structural changes
-  - convert polygon data into arithmetic counts such as area and lattice-boundary formulas
-- **Main tools:** direction normalization, complementary class counting, sweep-order counting, shoelace area, `gcd`-based boundary counts, Pick's theorem on lattice polygons.
-- **Main trap:** using a non-canonical key or a fuzzy boundary policy and then blaming the counting logic.
-- **Success after studying this page:** you can decide whether the problem is really about direction classes, order changes, or lattice arithmetic before writing any heavy code.
+- **Use when:** the statement asks "how many right triangles / collinear triples / parallelograms / pairs of crossing lines" among
+  points with integer coordinates, `n` up to a few thousand, and the predicate is **local to one point** (the right-angle vertex, a
+  point on the line, a shared midpoint).
+- **Do not use when:**
+  - one exact test on one pair or one query point answers the question: that is [Vector And Orientation](../vector-orientation/) or
+    [Segment Intersection](../segment-intersection/);
+  - the question is the area or the lattice points of one polygon: [Polygon Area And Point Location](../polygon-area-point-location/)
+    (Pick's theorem, see [Lattice Points](#lattice-points-area-and-boundary-arithmetic));
+  - the hard part is maintaining a moving order of segments or rectangles: [Sweep Line](../sweep-line/);
+  - `n` is $10^5$ or more: $O(n^2)$ anchors × points is too slow; look for structure (a sweep, a small coordinate range, a special
+    shape such as all points on two lines).
+- **Key idea:** a right triangle has exactly one right angle. For each anchor `a`, reduce every vector $p_j - p_a$ to
+  $(dx/g, dy/g)$ with $g = \gcd(|dx|, |dy|)$ and one fixed sign; points on one line through `a` share a key. A class `d` and its
+  perpendicular class `perp(d)` give $c_d \cdot c_{perp(d)}$ right triangles with the right angle at `a`.
+- **Complexity:** $O(n^2 \log n)$ time (one sort of $n - 1$ keys per anchor), $O(n)$ extra memory; 0.12–0.31 s at $n = 1500$
+  ([numbers](#how-far-it-scales)).
+- **Template:** [direction-counting.cpp](#the-template), stress-tested: `line_dir(dx, dy)`, `perp(d)`, `count_right_triangles(pts)`,
+  `count_collinear_triples(pts)`. Points come in a 0-based `vector<Pt>`, pairwise distinct, integer `|x|, |y| ≤ 10^9`.
+- **Main trap:** a key that is not canonical: `(2, 4)` and `(1, 2)` unreduced, `(1, −2)` and `(−1, 2)` with two signs for one line, or a
+  floating slope `dy / dx` ([Common Mistakes](#common-mistakes) 1–4).
+- **After this page you can:**
+  1. recognise a counting problem whose predicate is local to one point and pick the anchor;
+  2. build a canonical integer direction key and prove that it separates exactly the right classes;
+  3. code, check and stress-test the right-triangle count (the motivating problem);
+  4. (Going Deeper) count collinear triples, lines through pairs, midpoint pairs and triangles around a point, and connect to
+     lattice-point arithmetic and sweep-order counting.
+
+## Before You Start
+
+- **Vectors, dot and cross products** ([Vector And Orientation](../vector-orientation/)): `u ⟂ v` exactly when
+  $u_x v_x + u_y v_y = 0$; `u ∥ v` exactly when $u_x v_y - u_y v_x = 0$.
+- **Counting pairs** ([Counting Basics](../../combinatorics/counting-basics/)): a class of `c` objects has $\binom{c}{2}$ pairs; two classes
+  of sizes `c` and `e` have $c \cdot e$ cross pairs.
+- **Sorting and grouping** ([Sorting](../../foundations/patterns/sorting/)): sort keys, then equal keys are consecutive runs.
+- **gcd** (`std::gcd` in `<numeric>`): $\gcd(0, b) = b$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Are `(3, −6)` and `(−1, 2)` parallel? Are `(2, 1)` and `(−1, 2)` perpendicular?
+2. 4 points lie on one line through `a` and 3 points on the perpendicular line through `a`. How many right triangles with the right
+   angle at `a`?
+3. What are $\gcd(12, 18)$, $\gcd(0, 7)$ and $\gcd(0, 0)$?
+
+<Hint title="Answers">
+1. Yes: $3 \cdot 2 - (-6) \cdot (-1) = 0$. Yes: $2 \cdot (-1) + 1 \cdot 2 = 0$ ([Vector And Orientation](../vector-orientation/)).
+2. $4 \cdot 3 = 12$: one leg from each line ([Counting Basics](../../combinatorics/counting-basics/)).
+3. 6, 7, and 0 (dividing by it is undefined: a zero vector has no direction).
+</Hint>
+
+**Key terms**
+
+- **anchor:** the point fixed in the outer loop; here, the candidate right-angle vertex.
+- **line direction (key):** the reduced vector $(dx/g, dy/g)$, $g = \gcd(|dx|, |dy|)$, with the sign fixed by $dx > 0$, or $dx = 0$ and
+  $dy > 0$. Opposite rays share one key. A **ray direction** keeps the sign (no sign fix).
+- **direction class:** the points (other than the anchor) whose vectors have one key; its size is `c`.
+- **perpendicular key** `perp(d)`: the key of $(-d_y, d_x)$, the line at 90 degrees.
+- **canonical:** two vectors get equal keys exactly when they lie on one line through the anchor.
+
+## Motivating Problem: Right Triangles (PRAVO)
+
+> Given `n` points in the plane, count the right triangles whose three vertices are among the points.
+> Limits: $3 \le n \le 1500$, $-10^9 \le x_i, y_i \le 10^9$, no two points are equal; time limit 1 s.
+
+This is VN SPOJ [PRAVO](https://vn.spoj.com/problems/PRAVO/) (Croatian Open 2007).
+
+**Input:** `n`, then `n` lines `x y`. **Output:** one integer, the number of right triangles.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`4 2`<br />`2 1`<br />`1 3` | `1` |
+| `4`<br />`5 0`<br />`2 6`<br />`8 6`<br />`5 7` | `0` |
+| `5`<br />`-1 1`<br />`-1 0`<br />`0 0`<br />`1 0`<br />`1 1` | `7` |
+
+By hand for the first sample: at `(2, 1)` the vectors to the other points are `(2, 1)` and `(−1, 2)`, with dot product
+$-2 + 2 = 0$: a right angle. The other two corners have nonzero dot products, so the answer is 1. The third sample is the
+[worked example](#worked-example-step-by-step).
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Try every triple and test the dot product at each of its three corners: $\binom{n}{3}$ triples, at $n = 1500$ that is
+$561\,375\,500$ triples and three dot products each, several seconds. It is the [kit's brute force](#generate-tests-and-compare)
+(in `__int128`, since a dot product reaches $8 \cdot 10^{18}$).
+
+### The Idea
+
+Every right triangle has its right angle at exactly one vertex. So fix that vertex, the **anchor** `a`, and count the pairs `(b, c)` with
+$(p_b - p_a) \perp (p_c - p_a)$. Summed over all anchors, each right triangle is counted once.
+
+For one anchor, testing all pairs is still $O(n^2)$. But perpendicularity only depends on the **line** each vector lies on: if `b` and `b'`
+lie on one line through `a`, they have exactly the same perpendicular partners. So:
+
+- reduce each vector to its line direction (divide by the gcd, fix the sign): points on one line through `a` get one key;
+- sort the keys and group them into classes with sizes `c`;
+- for each class `d`, look up the class `perp(d)`; the two classes give $c_d \cdot c_{perp(d)}$ right angles at `a`.
+
+The frame below is the [worked example](#worked-example-step-by-step) at anchor `B`: the orange point is the anchor, the two dashed lines
+are the perpendicular classes `(0, 1)` (one point) and `(1, 0)` (two points), so `B` is the right-angle vertex of $1 \cdot 2 = 2$ triangles.
+
+<GeometryFrame demo={rightDemo} step={W.matchB} lang="en" />
 
-Current repo support is strongest for:
+What to notice: `C` and `D` are at different distances from `B` but on one line, so they share the key `(1, 0)`; the count multiplies class
+sizes and never looks at individual pairs. `E` is in a class of its own with no perpendicular partner.
 
-- normalized-direction counting
-- polygon/lattice arithmetic primitives
+### How Far It Scales
 
-The sweep-order branch is taught here as a real family, but its heavier implementation detail still lives mainly in [Sweep Line](../sweep-line/).
+For PRAVO, $n = 1500$, at roughly $10^8$ simple steps per second:
 
-## Quick Route
+- **Per anchor:** $n - 1 = 1499$ keys, each one gcd (about 45 steps at most for numbers up to $2 \cdot 10^9$) and a sort of about
+  $1499 \log_2 1499 \approx 1.6 \cdot 10^4$ comparisons; then one binary search per class.
+- **In total:** $1500 \cdot 1499 = 2\,248\,500$ keys and about $2.4 \cdot 10^7$ comparisons. Measured: 0.12–0.31 s on the three max shapes of
+  the [kit](#generate-tests-and-compare) (the first, cold run is the slowest).
+- **Memory:** one vector of 1499 keys of 16 bytes and the classes, reused for every anchor: under 100 KB.
+- **Overflow:** differences reach $2 \cdot 10^9$; `long long` keys are safe (they even fit in `int`, since $2 \cdot 10^9 < 2^{31} - 1$,
+  [Check Yourself](#check-yourself) 4). The answer is at most $\binom{1500}{3} \approx 5.6 \cdot 10^8$; it is kept in `long long` anyway.
 
-```text
-1. The property is local to one chosen point.
-   Fix that point, normalize vectors to all others, and count matching or perpendicular classes.
-
-2. The answer depends on the order of many geometric objects as a sweep moves.
-   Reopen Sweep Line and count events or order changes instead of all pairs.
-
-3. The polygon has integer coordinates and the question asks about area or lattice points.
-   Use shoelace, boundary-point counts, and possibly Pick's theorem.
-   In this repo, this branch is currently primitive-backed more than note-backed.
-
-4. The problem is only asking one exact predicate on one pair or one query point.
-   This page is too big; reopen Vector/Orientation, Segment Intersection, or Polygon Area first.
-```
-
-## Prerequisites
-
-- [Vector And Orientation](../vector-orientation/)
-- [Segment Intersection](../segment-intersection/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Counting Basics](../../combinatorics/counting-basics/)
-
-Helpful neighboring topics:
-
-- [Sweep Line](../sweep-line/)
-- [Lexicographic Enumeration](../../combinatorics/lexicographic-enumeration/)
-
-## Problem Model And Notation
-
-Let the input be a set of geometric objects:
-
-$$
-\mathcal{O} = \{o_1, o_2, \dots, o_n\}.
-$$
-
-A counting-geometry problem usually asks for the number of tuples satisfying some predicate:
-
-$$
-\#\{(o_{i_1}, \dots, o_{i_k}) : \Phi(o_{i_1}, \dots, o_{i_k})\}.
-$$
-
-The brute force is often:
-
-$$
-O(n^k).
-$$
-
-The compression step is to replace raw objects by one smaller counting representation:
-
-- a **normalized key** such as slope, direction, or line class
-- an **event order** under a sweep
-- an **arithmetic summary** such as doubled area or number of lattice points on an edge
-
-Two formulas recur often enough to state explicitly.
-
-### Direction Normalization
-
-For a nonzero vector `(dx, dy)`, a common canonical direction key is:
-
-$$
-\left(\frac{dx}{g}, \frac{dy}{g}\right),
-\qquad
-g = \gcd(|dx|, |dy|),
-$$
-
-plus one fixed sign convention.
-
-If the problem is about **undirected lines through an anchor**, then opposite directions should be merged into the same key.
-
-If the problem is about **oriented rays**, they should not.
-
-### Lattice Boundary Counts
-
-For one lattice edge from `p_i = (x_i, y_i)` to `p_{i+1} = (x_{i+1}, y_{i+1})`, the number of lattice points on that closed segment is:
-
-$$
-\gcd(|x_{i+1} - x_i|, |y_{i+1} - y_i|) + 1.
-$$
-
-When summing polygon boundary points edge-by-edge, the shared vertices are naturally double-counted once each, so the total boundary-point count of a simple lattice polygon becomes:
-
-$$
-B = \sum_i \gcd(|\Delta x_i|, |\Delta y_i|).
-$$
-
-If the polygon is simple and all vertices lie on the integer lattice, Pick's theorem says:
-
-$$
-A = I + \frac{B}{2} - 1,
-$$
-
-where:
-
-- $A$ is the area
-- $I$ is the number of interior lattice points
-- $B$ is the number of boundary lattice points
-
-This gives the integer-only formula:
-
-$$
-I = A - \frac{B}{2} + 1.
-$$
-
-If you already have doubled area `area2 = 2A`, then:
-
-$$
-I = \frac{area2 - B + 2}{2}.
-$$
-
-## From Brute Force To The Right Idea
-
-### Brute Force: Test Every Tuple
-
-Naively, many geometry-counting tasks say:
-
-- try every pair
-- try every triple
-- try every quadruple
-
-and test the geometric predicate directly.
-
-That is often correct and completely unusable.
-
-### The Real Compression
-
-Most workable solutions make one of three moves.
-
-#### 1. Fix One Anchor
-
-If the geometric condition is local to one vertex, point, or line, fix it first.
-
-Then the remaining candidates become:
-
-- vectors from the anchor
-- directions around the anchor
-- distances from the anchor
-
-This is the trick behind counting:
-
-- right triangles by right-angle vertex
-- equal-angle or equal-slope configurations around one point
-
-#### 2. Replace Geometry By Ordered Events
-
-If the statement is really about:
-
-- crossings
-- nesting
-- visible order
-- active intervals under a moving line
-
-then the right model is often a sweep, not tuple testing.
-
-You stop asking "which pairs intersect?" and start asking:
-
-- "when does the order change?"
-- "which objects are active now?"
-
-#### 3. Replace Shapes By Arithmetic Summaries
-
-If the objects are lattice polygons or ordered polygon boundaries, the geometry often collapses into:
-
-- cross sums
-- `gcd` boundary counts
-- area + boundary formulas
-
-Then the hard geometry is already gone; what remains is exact arithmetic.
-
-## Core Invariant And Why It Works
-
-This page is really about five reusable counting-geometry moves.
-
-### 1. Canonicalization Must Happen Before Counting
-
-If two geometric objects represent the same relation, they must map to the same key.
-
-Examples:
-
-- slopes differing by a common scale factor
-- vectors `(2, 4)` and `(1, 2)`
-- opposite rays that should collapse into one undirected line direction
-
-The invariant is:
-
-> equal geometric relations must become equal keys, and unequal relations that matter to the count must stay distinguishable.
-
-If this fails, the counting is wrong even when the hash table or sort is flawless.
-
-### 2. Anchor-First Counting Works When The Predicate Is Local
-
-Suppose the property depends on one chosen pivot `P`.
-
-Then:
-
-- fix `P`
-- rewrite all other objects relative to `P`
-- count compatible pairs or groups in that local representation
-
-This is why [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/) becomes a direction-counting problem instead of a triangle-enumeration problem.
-
-The correctness argument is usually:
-
-- every desired configuration has exactly one anchor of the chosen type
-- for that anchor, the local compatibility relation is complete
-
-That turns a global geometric count into many local frequency counts.
-
-### 3. Complementary Classes Are Often The Whole Counting Problem
-
-After normalization, many tasks reduce to:
-
-- same direction
-- opposite direction
-- perpendicular direction
-- same line class
-- same active-order bucket
-
-At that point, the geometry is over.
-
-The problem is now:
-
-- frequency counting
-- two-sum style complementary counting
-- map/sort + group
-
-The essential proof obligation is not geometric anymore. It is:
-
-- why every valid tuple is represented exactly once in the counting decomposition
-
-### 4. Sweep-Order Counting Works When Only Local Changes Matter
-
-For crossing-like tasks, the key invariant is often:
-
-> between consecutive events, the combinatorial order is stable.
-
-Then the answer is not counted by raw pair testing.
-
-It is counted by:
-
-- event insertions / removals
-- neighbor swaps
-- order statistics in the active structure
-
-This is the natural bridge to [Sweep Line](../sweep-line/).
-
-Counting geometry often needs sweep line not for reporting one intersection, but for counting many of them without enumerating all tuples explicitly.
-
-### 5. Lattice Geometry Adds Arithmetic Certificates
-
-For lattice polygons, exact arithmetic gives stronger structure.
-
-Two particularly useful facts are:
-
-- boundary-point count per edge comes from `gcd(|dx|, |dy|)`
-- area comes from shoelace
-
-When both are available, Pick's theorem turns geometry into counting:
-
-$$
-I = A - \frac{B}{2} + 1.
-$$
-
-This is not a generic polygon theorem.
-
-It needs:
-
-- simple polygon
-- integer-coordinate vertices
-
-Under those assumptions, many "count lattice points" problems become arithmetic post-processing on top of area and boundary counts.
-
-## Complexity And Tradeoffs
-
-Typical tradeoffs:
-
-| Strategy | Typical win | Main risk |
+| Algorithm | Time | `n` that fits in about 1 s |
 | --- | --- | --- |
-| fix anchor + hash/sort normalized directions | `O(n^2)` or `O(n^2 \log n)` instead of `O(n^3)` | wrong canonical key or double-counting |
-| sweep-order counting | `O((n+k)\log n)` or `O(n \log n)` style event processing | event policy and active-order bugs |
-| lattice formulas | exact `O(n)` or `O(n \log C)` arithmetic after geometry preprocessing | applying Pick's theorem outside its assumptions |
+| every triple | $O(n^3)$, $3\binom{n}{3}$ dot products | about 600 |
+| every anchor, every pair of other points | $O(n^3)$, $n \binom{n-1}{2}$ dot products | about 580 |
+| every anchor, sorted direction classes | $O(n^2 (\log n + \log C))$ | about 2500 (measured: 0.29 s at 1500, 1.19 s at 3000, random points at $\pm 10^9$) |
+| every anchor, hashed direction classes | $O(n^2 \log C)$ expected (the gcds remain) | somewhat more |
 
-Sorting versus hashing:
+## Worked Example, Step By Step
 
-- sorting is often easier to trust and debug
-- hashing may remove a `log n`, but only after the canonical key is obviously correct
+The input is the third sample, 5 points named in input order: `A = (−1, 1)`, `B = (−1, 0)`, `C = (0, 0)`, `D = (1, 0)`, `E = (1, 1)`.
+The answer is 7.
 
-Integer versus floating-point geometry:
+**Step 1.** Anchor `A`. The vectors to `B, C, D, E` are `(0, −1)`, `(1, −1)`, `(2, −1)`, `(2, 0)`; their keys, sorted:
+`(0, 1)`, `(1, −1)`, `(1, 0)`, `(2, −1)`, one point each.
 
-- counting geometry strongly prefers exact integer representations whenever the input allows it
-- floating equality is almost always the wrong default for exact-input contest tasks
+<GeometryFrame demo={rightDemo} step={W.anchorA} lang="en" />
 
-## Variant Chooser
+What to notice: `(0, −1)` became `(0, 1)` (sign fix for a vertical line) and `(2, 0)` became `(1, 0)` (gcd 2).
 
-| Situation | Default move | When to choose it | Where it fails |
-| --- | --- | --- | --- |
-| right-angle / local-angle counting around one point | fix anchor + normalize directions | the property is local to one distinguished vertex | if no unique local anchor exists |
-| same-slope / parallel / perpendicular grouping | canonical direction or line key | geometry relation can be expressed as a reduced integer pair | if the sign convention is ambiguous or inconsistent |
-| crossing / nesting / visible-order counting | sweep line | only event coordinates matter and local order drives the count | if the active comparator is unstable or events are ill-defined |
-| lattice polygon area / boundary / interior counts | shoelace + boundary gcd + Pick | polygon is simple and vertices are integral | if polygon is non-lattice, self-intersecting, or has holes without extra care |
+**Step 2.** At `A`, the class `(0, 1)` has the perpendicular class `(1, 0)`: $1 \cdot 1 = 1$ triangle (`B, A, E`). The class `(1, −1)` would need
+`(1, 1)` and `(2, −1)` would need `(1, 2)`; neither is present. `total = 1`.
 
-Anti-cues:
+<GeometryFrame demo={rightDemo} step={W.matchA} lang="en" />
 
-- if one exact predicate on one pair solves the whole task, reopen [Vector And Orientation](../vector-orientation/) or [Segment Intersection](../segment-intersection/) instead
-- if the problem is really polygon membership or area only, reopen [Polygon Area And Point Location](../polygon-area-point-location/)
-- if the hard part is maintaining a moving order, use [Sweep Line](../sweep-line/) as the main topic and use this page only as a counting bridge
+What to notice: the pair is found from `(0, 1)`, the smaller key. When the loop reaches `(1, 0)`, its perpendicular `(0, 1)` is smaller, so it
+is skipped: each pair of classes is counted once.
 
-## Worked Examples
+**Step 3.** Anchor `B`: keys `(0, 1)` ×1 (`A`), `(1, 0)` ×2 (`C`, `D`), `(2, 1)` ×1 (`E`). The perpendicular pair gives $1 \cdot 2 = 2$ (the
+overview frame above). `total = 3`.
 
-### Example 1: Right Triangles By Fixed Pivot
+<GeometryFrame demo={rightDemo} step={W.anchorB} lang="en" />
 
-Take [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/).
+What to notice: `(2, 1)` needs `(1, −2)`; it is absent, so `E` contributes nothing at `B`.
 
-Brute force would try all triples of points and test whether one angle is right.
+**Step 4.** Anchor `C`: keys `(1, −1)` ×1 (`A`), `(1, 0)` ×2 (`B`, `D`), `(1, 1)` ×1 (`E`). The diagonals `(1, −1)` and `(1, 1)` are perpendicular:
+1 triangle (`A, C, E`). `(1, 0)` would need `(0, 1)`. `total = 4`.
 
-That is `O(n^3)`.
+<GeometryFrame demo={rightDemo} step={W.matchC} lang="en" />
 
-The right compression is:
+What to notice: `B` and `D` lie on opposite sides of `C` and still share the key `(1, 0)`: the sign fix merges the two rays of one line.
 
-1. fix one point `P` as the candidate right-angle vertex
-2. replace every other point by the vector from `P`
-3. normalize those vectors into undirected direction classes
-4. count perpendicular class pairs
+**Step 5.** Anchors `D` and `E` mirror `B` and `A`: 2 and 1 more. `total = 7`.
 
-Why does this work?
+<GeometryFrame demo={rightDemo} step="last" lang="en" />
 
-- every right triangle has exactly one right-angle vertex
-- once that vertex is fixed, the remaining condition is purely about two perpendicular directions
+What to notice: per anchor the counts are 1, 2, 1, 2, 1. The run has {W.total} steps; the brute force tests $\binom{5}{3} = 10$ triples.
 
-So the geometry reduces to local complementary counting.
+## Guided Exercise
 
-### Example 2: Lattice Polygon Interior Points
+The player runs the template's own lines (`count_right_triangles`) and opens on the worked example.
 
-Suppose a problem gives a simple polygon with integer coordinates and asks for the number of lattice points strictly inside it.
+<CountingGeometryViz client:visible lang="en" />
 
-The direct brute force idea:
+Predict first, then step.
 
-- scan a bounding box
-- test every lattice point with point-in-polygon
+1. Before anchor `D`: which keys will it have, with which counts, and how many triangles does it add?
+2. Type `0 0, 2 0, 0 2, 2 2, 1 1` (a square and its center). How many right angles at the center, and at each corner?
+3. Type `0 0, 3 0, 6 0, 0 4`. How many classes does the anchor `(0, 0)` have, and how many triangles does one product count there?
+4. Type `0 0, 1 2, -2 1, 2 4`. Which anchor has a right angle, and why are `(1, 2)` and `(2, 4)` one class?
+5. Type the first sample `4 2, 2 1, 1 3`. At which anchor is the right angle, and with which keys?
 
-is usually terrible.
+<Hint title="Check 1">
+From `D = (1, 0)`: `A` gives `(−2, 1)` → `(2, −1)`, `B` and `C` give `(1, 0)` (×2), `E` gives `(0, 1)`. The pair `(0, 1)`–`(1, 0)` adds $1 \cdot 2 = 2$.
+</Hint>
 
-The right route is:
+<Hint title="Check 2">
+The center sees `(1, 1)` ×2 and `(1, −1)` ×2: $2 \cdot 2 = 4$. Each corner sees `(1, 0)`, `(0, 1)` and `(1, 1)` ×2: 1 triangle (the two sides). Total 8, the kit's edge case 7.
+</Hint>
 
-1. compute doubled area `area2` by shoelace
-2. compute
+<Hint title="Check 3">
+Two classes, `(1, 0)` ×2 and `(0, 1)` ×1: one product $2 \cdot 1 = 2$ counts the triangles with legs to `(3, 0)` and to `(6, 0)`. No other anchor has a right angle; the answer is 2.
+</Hint>
 
-$$
-B = \sum_i \gcd(|\Delta x_i|, |\Delta y_i|)
-$$
+<Hint title="Check 4">
+`(0, 0)`: `(1, 2)` and `(2, 4)` reduce to the same key `(1, 2)` (gcd 2), and `(−2, 1)` becomes `(2, −1)` = `perp((1, 2))`. So $2 \cdot 1 = 2$ triangles; the answer is 2.
+</Hint>
 
-3. apply
+<Hint title="Check 5">
+At `(2, 1)`: keys `(2, 1)` (to `(4, 2)`) and `(1, −2)` (to `(1, 3)`, vector `(−1, 2)` with the sign fixed). `perp((1, −2)) = (2, 1)`, and `(1, −2)` is the smaller key: 1 triangle.
+</Hint>
 
-$$
-I = \frac{area2 - B + 2}{2}
-$$
+## Why It Works
 
-This is a counting-geometry solution because:
+Fix an anchor `a`. For a nonzero integer vector `u`, write `key(u)` for `line_dir(u)`: $u / \gcd(|u_x|, |u_y|)$, negated if needed so that
+$x > 0$, or $x = 0$ and $y > 0$.
 
-- geometry provided the exact formulas
-- the final answer is obtained by arithmetic counting, not region enumeration
+**Lemma 1 (keys are canonical).** For nonzero integer vectors `u`, `v`: `key(u) = key(v)` if and only if `u ∥ v` (they lie on one line
+through `a`).
 
-### Example 3: Counting Intersections By Sweep Order
+*Proof.* If `u ∥ v`, then $v = \lambda u$ for a real $\lambda \neq 0$. Dividing an integer vector by the gcd of its components gives a
+**primitive** vector (components with gcd 1), and the primitive vectors on one line through the origin are exactly two, $w$ and $-w$:
+if $w$ and $w'$ are primitive with $w' = \mu w$, writing $\mu = r/s$ in lowest terms gives $s\,w' = r\,w$, so `s` divides every component
+of `w` and `r` every component of `w'`; both gcds are 1, so $|r| = |s| = 1$. The sign rule picks one of $\pm w$ (the zero vector is excluded),
+so the keys are equal. Conversely, equal keys mean both vectors are nonzero multiples of one vector, hence parallel. ∎
 
-Take the classic problem:
+**Lemma 2 (perpendicular classes).** `u ⟂ v` if and only if `key(v) = perp(key(u))`.
 
-- count intersections between many horizontal segments and many vertical segments
+*Proof.* In the plane, `v` is perpendicular to `u` exactly when `v` is parallel to $(-u_y, u_x)$ (both are the nonzero solutions of
+$u_x v_x + u_y v_y = 0$, a line through the origin). `key(u)` is parallel to `u`, so $(-key(u)_y, key(u)_x)$ is parallel to $(-u_y, u_x)$; by
+Lemma 1 its key, `perp(key(u))`, equals `key(v)` exactly when `v` is parallel to it. ∎
 
-The brute force is:
+**Lemma 3 (one right angle).** A triangle has at most one right angle: the angles sum to 180 degrees, and two right angles would leave 0
+for the third. Three distinct collinear points form no triangle and no right angle (the vectors from the middle point are opposite, those from
+an end point are parallel).
 
-- test every horizontal segment against every vertical segment
+**Theorem 4 (correctness).** `count_right_triangles` returns the number of right triangles.
 
-which is quadratic.
+*Proof.* By Lemma 3, the right triangles are in bijection with the pairs (anchor `a`, unordered pair `{b, c}`) with
+$(p_b - p_a) \perp (p_c - p_a)$. For a fixed `a`, by Lemma 2 such a pair has `b` in some class `d` and `c` in `perp(d)` (or the other way
+round). A key is never perpendicular to itself (a nonzero vector has $u \cdot u > 0$), so `d ≠ perp(d)`, and since `perp(perp(d)) = d`, the
+classes split into unordered pairs `{d, perp(d)}`. The loop visits each such pair exactly once, from the smaller key, and adds
+$c_d \cdot c_{perp(d)}$, the number of unordered pairs `{b, c}` with one point in each class. ∎
 
-The right sweep picture is:
+**Cost.** Each anchor computes $n - 1$ gcds ($O(\log C)$ each), one sort ($O(n \log n)$) and one binary search per class. Total
+$O(n^2 (\log n + \log C))$ time and $O(n)$ extra memory.
 
-1. sweep from left to right
-2. when a horizontal segment starts, activate its `y`
-3. when a horizontal segment ends, deactivate its `y`
-4. when a vertical segment at `x` is processed, count how many active horizontals have `y` inside its vertical span
+### Counterexample: Floating Slopes
 
-Now the answer is no longer "sum over all segment pairs."
+A tempting key is the slope `dy / dx` as a `double` (with a special case for vertical lines). With anchor `(0, 0)` and the points
+`(999999998, 999999999)`, `(999999999, 1000000000)`, `(−999999999, 999999998)`:
 
-It becomes:
+- the first two slopes are $999999999/999999998$ and $1000000000/999999999$; they differ by $10^{-18}$ relative to 1, below the precision
+  of a `double` (about $2.2 \cdot 10^{-16}$), so both become `1.0000000010000000827`: two different lines share one key;
+- the perpendicular slope `-1.0 / s` is `-0.99999999899999991726`, while the slope of the third point is `-0.99999999900000002828`: the
+  perpendicular partner is not found.
 
-- insert/delete active horizontal levels
-- range-count active `y` values on each vertical event
+The true answer is 1 (the first and third vectors are perpendicular: $-999999998 \cdot 999999999 + 999999999 \cdot 999999998 = 0$); a
+double-slope program prints 0. Integer keys have neither problem.
 
-So the geometry has been compressed into:
+## Implementation
 
-- event ordering
-- active-set maintenance
-- one range counting query per vertical segment
-
-That is the sweep-order branch in its purest counting form.
-
-For a repo-native bridge where sweep order supports a harder geometry structure, see [KINGDOMS](../../../practice/ladders/geometry/sweep-line/kingdoms/).
-
-## Algorithm And Pseudocode
-
-Because this is a family page, the right pseudocode is a chooser skeleton.
-
-### Anchor-Based Counting
-
-```text
-answer = 0
-for each anchor P:
-    clear frequency structure
-    for each other point Q:
-        key = normalize(Q - P)
-        record key
-    for each key class:
-        add the contribution of matching/complementary classes
-```
-
-The key design choice is what `normalize` means:
-
-- directed or undirected
-- slope or full direction
-- complementary by negation, rotation, or equality
-
-### Lattice-Polygon Counting
+Pseudocode:
 
 ```text
-area2 = shoelace(vertices)
-B = 0
-for each edge (p[i], p[i+1]):
-    B += gcd(abs(dx), abs(dy))
-I = (abs(area2) - B + 2) / 2
+total = 0
+for each anchor a:
+    keys = [ line_dir(p[j] - p[a]) for j != a ]
+    sort keys; group equal keys into classes (key d, count c)
+    for each class (d, c):
+        q = perp(d)
+        if d < q and q is a class with count e:     (each pair of classes once)
+            total += c * e
 ```
 
-Use this only when the assumptions of Pick's theorem hold.
+### The Template
 
-## Implementation Notes
+<CodeFromFile path="templates/geometry/direction-counting.cpp" mark="35-37,41,61,63-64,67" />
 
-- Normalize integer directions with one fixed sign convention before counting.
-- Decide whether opposite directions should merge or stay distinct.
-- Handle the zero vector explicitly when duplicate points are possible.
-- Prefer `long long` for coordinates and counts; prefer `__int128` for large cross products or doubled areas.
-- In lattice formulas, keep everything in doubled-area integer form as long as possible.
-- Sorting is usually easier to debug than hashing when the canonical key is new.
-- In this repo, the lattice-counting branch is currently backed mainly by polygon primitives rather than a dedicated solved note, so treat it as a geometry-to-arithmetic bridge, not yet as its own mature note cluster.
-- Good starter templates:
-  - [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp)
-  - [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp)
-- If the active-order invariant becomes the real difficulty, reopen [Sweep Line](../sweep-line/) instead of overloading this page.
+Block by block:
 
-## Practice Archetypes
+- **Lines 24–32:** `Pt` and `Dir` with `long long` components; `Dir` compares lexicographically, so sorting groups equal keys.
+- **Lines 34–39:** `line_dir`: divide by the gcd (`std::gcd` of the absolute values), then fix the sign so that the key has $x > 0$, or
+  $x = 0$ and $y > 0$. The argument must not be `(0, 0)` (distinct points).
+- **Line 41:** `perp` rotates by 90 degrees and normalizes again; the rotated vector is already reduced, but its sign must be fixed.
+- **Lines 43–55:** `direction_classes`: the sorted keys from one anchor as runs `(key, count)`.
+- **Lines 58–71:** `count_right_triangles`: for each class, its perpendicular key, the `d < q` test that visits each pair of classes once,
+  a binary search for `q`, and the product of the two counts.
+- **Lines 73–79:** `count_collinear_triples`, the variant of [Collinear Triples](#collinear-triples-and-non-degenerate-triangles).
 
-- **Warm-up**
-  - [Point Location Test](../../../practice/ladders/geometry/vector-orientation/pointlocationtest/)
-    Why: reinforces the exact orientation predicate that many counting tasks build on.
-  - [Polygon Area](../../../practice/ladders/geometry/polygon-area-point-location/polygonarea/)
-    Why: first exact polygon-arithmetic primitive before moving to lattice counting formulas.
-- **Core**
-  - [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/)
-    Why: canonical anchor-and-direction counting problem.
-- **Stretch**
-  - [KINGDOMS](../../../practice/ladders/geometry/sweep-line/kingdoms/)
-    Why: good bridge from counting geometry into full sweep-line state maintenance; the main implementation ownership still belongs to the sweep-line family.
-  - [Point in Polygon](../../../practice/ladders/geometry/polygon-area-point-location/pointinpolygon/)
-    Why: not a counting problem by itself, but a useful reminder that exact boundary policy often decides whether counting reductions are trustworthy.
+The stress test `direction-counting.test.cpp` checks the keys directly, the PRAVO samples, a right angle with legs of length about
+$2 \cdot 10^9$, six points on one line, both functions against the $O(n^3)$ definitions (exact `__int128` dot and cross products) on 4000
+random sets (tiny boxes for many ties, and boxes scaled to $\pm 10^9$), a full $9 \times 9$ grid, and times a $39 \times 39$ grid at full
+range (0.08 s).
 
-## References And Repo Anchors
+### Full Solution Of The Motivating Problem
 
-- **Course**
-  - [MIT 6.046J lecture notes on computational geometry](https://courses.csail.mit.edu/6.046/spring03/handouts/lec19.pdf)
-  - [CMU computational geometry notes on line-segment intersection / sweep line](https://www.cs.cmu.edu/afs/cs/academic/class/15456-s10/ClassNotes/lecture4.pdf)
-- **Reference**
-  - [CP-Algorithms: Basic Geometry](https://cp-algorithms.com/geometry/basic-geometry.html)
-  - [CP-Algorithms: Pick's Theorem](https://cp-algorithms.com/geometry/picks-theorem.html)
-  - [OI Wiki: Geometry](https://en.oi-wiki.org/geometry/)
-- **Practice**
-  - [CSES Geometry tasks](https://cses.fi/problemset/list/)
-  - [VN SPOJ / VNOI geometry practice](https://oj.vnoi.info/problems/)
-- **Repo anchors**
-  - [Counting-Geometry Ladder](../../../practice/ladders/geometry/counting-geometry/) (currently strongest on the normalization branch)
-  - [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/)
-  - [Polygon Area](../../../practice/ladders/geometry/polygon-area-point-location/polygonarea/)
-  - [Polygon Area And Point Location](../polygon-area-point-location/)
-  - [Sweep Line](../sweep-line/)
-  - [Geometry Cheatsheet](../../../notebook/geometry-cheatsheet/)
-  - [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp)
-  - [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp)
+<CodeFromFile path="solutions/geometry/counting-geometry/pravo.cpp" mark="45-46,52-55" />
 
-## Related Topics
+- **Lines 42–50:** per anchor, the keys are built, sorted and grouped into `cls` and `cnt`, reusing the vectors across anchors.
+- **Lines 51–56:** the template's loop inlined: the perpendicular key, the once-per-pair test, `lower_bound`, the product.
 
-- [Vector And Orientation](../vector-orientation/)
-- [Segment Intersection](../segment-intersection/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Sweep Line](../sweep-line/)
-- [Counting Basics](../../combinatorics/counting-basics/)
+For the three samples it prints `1`, `0` and `7`.
+
+Implementation notes:
+
+- **Sort, then group** is simpler to trust than a hash map; switch to hashing only for speed, with a randomized hash on judges that
+  allow hacks ([Hash Tables](../../data-structures/hash-tables-universal-perfect/)).
+- **Lines or rays.** Right angles and collinearity need **line** keys (sign fixed). Angles measured as rays (for example "the angle
+  `bac` is acute") need **ray** keys: skip the sign fix, and `perp` then has two ray answers.
+- **Points with multiplicity** (duplicates allowed): skip `j` with the same coordinates as `a` and handle them separately; `gcd(0, 0) = 0`
+  would divide by zero.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. Unreduced keys.** Without the division by the gcd, `(2, 0)` and `(1, 0)` are different keys for one line. On the third sample the anchor
+`B` sees `(1, 0)` and `(2, 0)` as two classes and finds only `C`'s triangle: the program prints 3 instead of 7 (kit edge case 3).
+
+**2. Two signs for one line.** Without the sign fix, `(1, −2)` and `(−1, 2)` are different keys. On the first sample the right angle at `(2, 1)`
+has the key `(2, 1)` and the key `(−1, 2)`, whose perpendicular is computed as `(−2, −1)`: no match, the program prints 0 instead of 1
+(edge case 1).
+
+**3. An unnormalized perpendicular.** `q = (−d.y, d.x)` without `line_dir` usually has the wrong sign: `(0, 1)` rotates to `(−1, 0)`, which is never
+a key. On the third sample only the diagonal pair at `C` survives: 1 instead of 7 (edge case 3).
+
+**4. Floating slopes.** See the [counterexample](#counterexample-floating-slopes): two different lines collide, and the perpendicular slope is
+not found exactly; 0 instead of 1.
+
+**5. Counting each pair of classes twice.** Without the `d < q` test, the pair is found from both sides: the first sample prints 2 instead of 1
+(edge case 1). Either skip one side or divide the total by 2, never both.
+
+**6. Overflow in the brute force or in a cross-product key.** The keys only divide, so they stay below $2 \cdot 10^9$. A dot product of two
+differences reaches $2 \cdot (2 \cdot 10^9)^2 = 8 \cdot 10^{18}$: it fits `long long` just barely, and a check that adds one more term does not;
+the kit's brute force uses `__int128`.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing at
+the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is specific to this page.
+
+| Problem | Brute force | Kit |
+| --- | --- | --- |
+| PRAVO (VN SPOJ, motivating) | every triple, three dot products in `__int128`, $O(n^3)$ | 7 edge cases, 3 max shapes |
+
+The template has its own stress test, `direction-counting.test.cpp` (see [The Template](#the-template)).
+
+<CodeFromFile path="solutions/geometry/counting-geometry/pravo.gen.cpp" mark="10-14" />
+
+The marked lines are the edge list: the three samples; all points on one line (0); legs whose reduced directions are close to $2 \cdot 10^9$;
+axis-parallel and slanted legs at one vertex; a square with its center (8). Small inputs have 3 to 9 points in a box of radius 3 (many right
+angles), in a box of radius 20, or on a small grid scaled into the full range. Max inputs have $n = 1500$: random points in the full range, a
+$39 \times 39$ grid (millions of right triangles, large classes), or a scaled grid at the corners of the range.
+
+<CodeFromFile path="solutions/geometry/counting-geometry/pravo.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh pravo 300` inside `solutions/geometry/counting-geometry` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/geometry/counting-geometry --max 3` from the repository root.
+
+**What the kit caught.** In the solution: no gcd (edge 3, 3 instead of 7), no sign fix (edge 1, 0 instead of 1), an unnormalized perpendicular
+(edge 3, 1 instead of 7), each pair counted twice (edge 1, 2 instead of 1). In the template: the same four, plus a sign fix that forgets vertical
+lines (`dx < 0` only) and a missing division by 3 in the collinear count. The vertical-only sign bug does **not** change the right-triangle count
+(both halves of a vertical line pair with the same horizontal class), but it splits collinear classes: the random collinear test catches it.
+
+**When a counting test fails,** print, for the first anchor whose count differs from the brute force's count of right angles at that anchor, the
+sorted keys with the points behind them: a line split into two keys, or a missing perpendicular key, is visible at once.
+
+**Edge-case checklist** (the generator and the template test cover all of them):
+
+- vertical and horizontal legs, slanted legs, both at one vertex (edges 6, 7);
+- points on both sides of the anchor on one line (the sign fix; samples 1 and 3);
+- several points on one line from the anchor (class sizes above 1; edge 7, the grid shape);
+- all points collinear (answer 0; edge 4);
+- coordinates at $\pm 10^9$, differences near $2 \cdot 10^9$ (edge 5, max shapes 1 and 3).
+
+## Going Deeper
+
+The core counted right triangles with sorted direction classes. This layer reuses the anchor and the canonical keys for collinear triples,
+lines through pairs and midpoint pairs, replaces equal keys by angular order for triangles around a point, and connects to the two other
+counting families: lattice-point arithmetic and sweep-order counting.
+
+## Variants
+
+### Collinear Triples And Non-Degenerate Triangles
+
+**What changes:** a class of size `c` at anchor `a` is a line through `a` with `c` other points, so it holds $\binom{c}{2}$ collinear triples
+containing `a`. Summing over all anchors counts each triple three times (once from each of its points):
+
+$$
+\#\text{collinear triples} = \frac{1}{3} \sum_a \sum_{\text{classes at } a} \binom{c}{2},
+\qquad
+\#\text{triangles with positive area} = \binom{n}{3} - \#\text{collinear triples}.
+$$
+
+The template's `count_collinear_triples` does this (lines 73–79). Example: the $3 \times 3$ grid has 8 collinear triples (3 rows, 3 columns, 2
+diagonals), so $\binom{9}{3} - 8 = 76$ triangles. Codeforces 552D *Vanya and Triangles* asks exactly this.
+
+**Pitfall:** deciding whether **some** three points are collinear is 3SUM-hard (Gajentaan and Overmars, 1995): no algorithm much faster than
+$n^2$ is known, so the $O(n^2 \log n)$ count is close to the best possible in general.
+
+### Lines Through Pairs: Canonical Line Keys
+
+To count **distinct lines** through at least two points (and pairs of them that cross), a line needs a key of its own, not only a direction.
+With the direction key $(d_x, d_y)$ of the line through `p`, every point `q` on it has the same value $d_y q_x - d_x q_y$; the pair
+$(d, \; d_y p_x - d_x p_y)$ is a canonical line key. Collect the keys of all $\binom{n}{2}$ pairs, deduplicate, and:
+
+$$
+\#\text{crossing pairs of lines} = \binom{L}{2} - \sum_{\text{directions}} \binom{L_d}{2},
+$$
+
+where `L` is the number of distinct lines and $L_d$ the number with direction `d` (parallel lines never cross). This is Codeforces 1163C2
+*Power Transmission (Hard Edition)*. With $|x|, |y| \le 10^9$ the offset is at most $2 \cdot 2 \cdot 10^9 \cdot 10^9 = 4 \cdot 10^{18}$, inside `long long`.
+
+### Pairs By Midpoint: Parallelograms
+
+A quadrilateral is a parallelogram exactly when its diagonals share a midpoint. Group the $\binom{n}{2}$ pairs by the key
+$(x_i + x_j, \; y_i + y_j)$ (twice the midpoint, an integer): a group of `m` pairs gives $\binom{m}{2}$ parallelograms, provided no
+two pairs of one group are collinear (four points on one line also share a midpoint). Codeforces 660D *Number of Parallelograms* rules that out
+in its statement; otherwise subtract the degenerate ones with a line key.
+
+### Angular Sweep: Triangles Containing A Point
+
+Count the triangles (from `n` points) that contain a point `O` strictly inside, assuming no two points are collinear with `O`. Sort the points
+by polar angle around `O`. A triangle does **not** contain `O` exactly when its three vertices lie in an open half-plane through `O`; then exactly
+one of them, `i`, has the other two within the next half-turn counterclockwise. If $k_i$ points lie strictly within the half-turn after `i`,
+
+$$
+\#\text{containing } O = \binom{n}{3} - \sum_i \binom{k_i}{2},
+$$
+
+and two pointers over the doubled angular order compute every $k_i$ in $O(n)$ after the $O(n \log n)$ sort (compare angles with half-plane tests
+and cross products, no `atan2`). Codeforces 1025F *Disjoint Triangles* builds on this count for every point as `O`.
+
+### Lattice Points: Area And Boundary Arithmetic
+
+For a lattice polygon (integer vertices) the counting is pure arithmetic: an edge with differences $(\Delta x, \Delta y)$ carries
+$\gcd(|\Delta x|, |\Delta y|) + 1$ lattice points, so the boundary has $B = \sum \gcd(|\Delta x_i|, |\Delta y_i|)$ points, and Pick's theorem
+$A = I + B/2 - 1$ gives the interior points from the doubled area: $I = (2A - B + 2)/2$. It needs a **simple** polygon with integer vertices.
+The full treatment, with `boundary_points` and CSES *Polygon Lattice Points*, is on
+[Polygon Area And Point Location](../polygon-area-point-location/#picks-theorem-and-lattice-points).
+
+### Sweep-Order Counting
+
+When the objects are segments or rectangles and the count depends on which objects are active at a coordinate, the anchor is replaced by a
+moving line: count crossings of horizontal and vertical segments with a Fenwick tree over `y`, in $O(n \log n)$. That count is solved in full on
+[Sweep Line](../sweep-line/); this page keeps only the counting view: the answer is a sum of range counts, one per query event.
+
+### Variant Chooser
+
+| Situation | Key and count |
+| --- | --- |
+| right angle at one vertex | line key, pairs of perpendicular classes: `count_right_triangles` |
+| three points on a line, triangles with positive area | line key, $\binom{c}{2}$ per class, divided by 3: `count_collinear_triples` |
+| distinct lines, pairs of crossing lines | line key with offset over all pairs |
+| parallelograms, symmetric pairs | midpoint key over all pairs |
+| triangles containing a point, angles around a point | angular order and two pointers |
+| lattice points of a polygon | gcd boundary count and Pick's theorem |
+| crossings of axis-parallel segments | [Sweep Line](../sweep-line/) with a Fenwick tree |
+
+## Special Cases And Optimisations
+
+- **Hashing instead of sorting:** an `unordered_map` from key to count makes each anchor $O(n)$ expected; pack the key into one 64-bit
+  value and use a randomized hash. Sorting with reused vectors is often as fast for $n \le 2000$.
+- **Small coordinates** (say $|x|, |y| \le 100$): the number of distinct keys is small; an array indexed by `(dx, dy)` replaces the map.
+- **Special shapes:** when all points lie on two horizontal lines (Codeforces 2009D *Satyam and Counting*), right angles only appear at a
+  vertex with a vertical leg or at the apex of an isosceles right triangle of height 1: count them with presence arrays in $O(n)$.
+- **Rational input:** scale fixed-decimal coordinates to integers first; never key on floating values.
+- **3D:** a direction key is the triple divided by the gcd of all three components with a sign fix on the first nonzero one; perpendicularity
+  is no longer a single partner key (a plane of directions), so count with dot products per pair of classes.
+
+## Connections And History
+
+**Connections.** The keys are the exact predicates of [Vector And Orientation](../vector-orientation/) turned into equality tests; the counts
+are the class-pair products of [Counting Basics](../../combinatorics/counting-basics/). Sorting or [hashing](../../data-structures/hash-tables-universal-perfect/)
+the keys is the same "group equal objects" step as in string or graph counting. [Sweep Line](../sweep-line/) counts by order instead of by
+key; [Polygon Area And Point Location](../polygon-area-point-location/) counts lattice points by arithmetic. Angular sorting around a point also
+drives [Convex Hull](../convex-hull/) algorithms.
+
+**History.** PRAVO is from the Croatian Open Competition in Informatics 2007/2008. Pick's theorem dates from 1899. Gajentaan and Overmars (1995)
+showed that detecting three collinear points is 3SUM-hard, which explains why quadratic counting is the norm for collinearity problems.
+
+## Check Yourself
+
+1. Give the line keys of `(6, −4)`, `(−3, 2)`, `(0, −5)` and `(−7, 0)`. Which of them share a class?
+
+<Hint title="Answer">
+`(3, −2)`, `(3, −2)`, `(0, 1)`, `(1, 0)`. The first two share a class (opposite rays of one line).
+</Hint>
+
+2. Find the bug. It should count right triangles.
+
+```cpp
+for (const auto &[d, c] : cls) {
+    Dir q = {-d.y, d.x};
+    if (!(d < q)) continue;
+    auto it = lower_bound(cls.begin(), cls.end(), make_pair(q, 0LL), byKey);
+    if (it != cls.end() && it->first == q) total += c * it->second;
+}
+```
+
+<Hint title="Answer">
+`q` is not normalized: `(0, 1)` becomes `(−1, 0)`, and `(1, 2)` becomes `(−2, 1)`, neither of which is ever a key. Use `q = perp(d)` (= `line_dir(-d.y, d.x)`). On the third sample the code prints 1 instead of 7.
+</Hint>
+
+3. Why is each right triangle counted exactly once, and not three times like collinear triples?
+
+<Hint title="Answer">
+A triangle has exactly one right angle (Lemma 3), and it is counted only at that vertex. Collinear triples are found at every one of their three points, hence the division by 3.
+</Hint>
+
+4. In PRAVO, would `int` components be enough for the keys? What if coordinates went up to $1.1 \cdot 10^9$?
+
+<Hint title="Answer">
+Yes: differences are at most $2 \cdot 10^9 < 2^{31} - 1 \approx 2.147 \cdot 10^9$ (kit edge case 5 is the extreme). With $1.1 \cdot 10^9$, a difference of $2.2 \cdot 10^9$ overflows `int`; compute differences in `long long` before reducing.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say whether anchor + direction classes solves it, and if not, which tool.
+
+   - (a) The number of right triangles among 2000 points.
+   - (b) The number of triangles with positive area among 2000 points.
+   - (c) The area of a polygon with $10^5$ vertices.
+   - (d) The number of crossing pairs among $10^5$ horizontal and vertical segments.
+   - (e) Whether three of $10^5$ points are collinear.
+   - (f) The number of parallelograms with vertices among 2000 points, no three collinear.
+
+<Hint title="Answer">
+(a) yes, `count_right_triangles`. (b) yes, $\binom{n}{3}$ minus `count_collinear_triples`. (c) no: the shoelace formula ([Polygon Area And Point Location](../polygon-area-point-location/)). (d) no: [Sweep Line](../sweep-line/). (e) not in general at $10^5$: the $O(n^2 \log n)$ method is too slow and the problem is 3SUM-hard; look for special structure. (f) yes, with midpoint keys over pairs ([Pairs By Midpoint](#pairs-by-midpoint-parallelograms)).
+</Hint>
+
+6. (Going Deeper) In the angular sweep, why does each triangle that misses `O` have exactly one vertex `i` with the other two in the half-turn after `i`?
+
+<Hint title="Answer">
+The three points lie in an open half-plane through `O`, so in angular order they span less than a half-turn. The first of them in counterclockwise order within that span sees the other two within its next half-turn; the second and third do not (the first is more than a half-turn ahead of them). With no two points collinear with `O`, there are no ties.
+</Hint>
+
+## Practice Ladder
+
+Each note names the part of the page it trains. Codeforces problems carry their rating; no VNOI Wiki article in the repository's index covers
+counting geometry, so the VNOJ problem *QBPOINT* is listed from memory and has not been checked against its statement yet.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'VN SPOJ', name: 'PRAVO - Tam giác vuông', url: 'https://vn.spoj.com/problems/PRAVO/', note: 'motivating problem, solved in full above: anchors and perpendicular direction classes' },
+		{ judge: 'CSES', name: 'Polygon Lattice Points', url: 'https://cses.fi/problemset/task/2193', note: "gcd boundary count and Pick's theorem (Lattice Points; solved on Polygon Area And Point Location)" },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '2009D - Satyam and Counting', url: 'https://codeforces.com/problemset/problem/2009/D', rating: 1400, note: 'right triangles when every point has y = 0 or y = 1: presence arrays (Special Cases)' },
+		{ judge: 'Codeforces', name: '552D - Vanya and Triangles', url: 'https://codeforces.com/problemset/problem/552/D', rating: 1900, note: 'triangles with positive area: C(n, 3) minus collinear triples' },
+		{ judge: 'Codeforces', name: '660D - Number of Parallelograms', url: 'https://codeforces.com/problemset/problem/660/D', rating: 1900, note: 'group pairs by midpoint (Pairs By Midpoint)' },
+		{ judge: 'Codeforces', name: '1163C2 - Power Transmission (Hard Edition)', url: 'https://codeforces.com/problemset/problem/1163/C2', rating: 1900, note: 'canonical line keys, crossing pairs = all pairs minus parallel pairs' },
+		{ judge: 'VNOJ', name: 'QBPOINT', url: 'https://oj.vnoi.info/problem/qbpoint', note: 'collinear triples among points (Collinear Triples)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1025F - Disjoint Triangles', url: 'https://codeforces.com/problemset/problem/1025/F', rating: 2700, note: 'angular sweep around every point (Angular Sweep)' },
+	]}
+/>
+
+For *Polygon Lattice Points*:
+
+<Hint n={1}>
+Compute $2A$ with the shoelace formula and $B$ as the sum of $\gcd(|\Delta x|, |\Delta y|)$ over the edges; then $I = (2A - B + 2)/2$.
+</Hint>
+
+For *Satyam and Counting*:
+
+<Hint n={1}>
+Two kinds of right angle: a vertex with a point straight above or below it (any third point on the other line completes the triangle), and a vertex at `(x, k)` with points at `(x − 1, 1 − k)` and `(x + 1, 1 − k)`.
+</Hint>
+
+<Hint n={2}>
+Mark which `x` are present on each line; both counts are sums over `x` in $O(n)$. Use `long long`.
+</Hint>
+
+For *Vanya and Triangles*:
+
+<Hint n={1}>
+Count collinear triples with line keys from every anchor, divide by 3, subtract from $\binom{n}{3}$. With coordinates up to 100 the keys are small.
+</Hint>
+
+For *Number of Parallelograms*:
+
+<Hint n={1}>
+For every pair, the key $(x_i + x_j, y_i + y_j)$; sort the keys and add $\binom{m}{2}$ for each run of length `m`.
+</Hint>
+
+For *Power Transmission (Hard Edition)*:
+
+<Hint n={1}>
+For every pair of points, build the line key (direction, offset) and deduplicate: `L` lines. Group them by direction.
+</Hint>
+
+<Hint n={2}>
+Answer $\binom{L}{2} - \sum_d \binom{L_d}{2}$: every two non-parallel lines cross.
+</Hint>
+
+For *QBPOINT*:
+
+<Hint n={1}>
+`count_collinear_triples` as it is; check the limits in the statement to choose sorting or a hash map.
+</Hint>
+
+For *Disjoint Triangles*:
+
+<Hint n={1}>
+Two disjoint triangles can be separated by a line through one vertex of each (an inner common tangent): count pairs of points `(a, b)` and, for each, the choices of two more points on each side.
+</Hint>
+
+<Hint n={2}>
+For each `a`, sort the others by angle around `a` and sweep with two pointers to know how many points lie on each side of the line `ab`; each pair of triangles is counted a fixed number of times, which you divide out.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Counting geometry: contest checklist">
+
+**Key takeaways:**
+
+- Fix the point where the predicate is local; reduce vectors to canonical integer keys; count classes, not tuples ([Why It Works](#why-it-works)).
+- A right triangle is counted once, at its right angle: $\sum_a \sum_{\{d, perp(d)\}} c_d \cdot c_{perp(d)}$.
+- Collinear triples: $\frac13 \sum_a \sum_d \binom{c_d}{2}$; other families use midpoint keys, line keys, angular order or Pick's theorem.
+
+**Recognition cues:** "how many right / non-degenerate triangles", "collinear", "parallelograms", "pairs of lines that cross", `n` up to a few
+thousand with exact integer coordinates.
+
+**Core to know by heart:**
+
+```cpp
+Dir line_dir(long long dx, long long dy) {
+    long long g = gcd(llabs(dx), llabs(dy));
+    dx /= g, dy /= g;
+    if (dx < 0 || (dx == 0 && dy < 0)) dx = -dx, dy = -dy;
+    return {dx, dy};
+}
+// per anchor: sort keys, group; for each class d with d < perp(d): total += c[d] * c[perp(d)]
+```
+
+**Before submitting:**
+
+- keys reduced by the gcd and with one sign per line ([Mistakes 1, 2](#common-mistakes));
+- `perp` normalized; each pair of classes counted once ([Mistakes 3, 5](#common-mistakes));
+- no floating slopes; `long long` differences ([Mistakes 4, 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 2500$: $O(n^2 \log n)$; $n \le 600$: $O(n^3)$ still fits; $n \ge 10^5$: a different idea.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Students count the right triangles of the third sample by hand; estimate the triples for $n = 1500$.
+2. (10 min) The anchor: why each right triangle has one right-angle vertex; why points on one line through the anchor behave the same.
+3. (10 min) The key: gcd and sign; students reduce `(6, −4)`, `(−3, 2)`, `(0, −5)`; the floating-slope counterexample.
+4. (15 min) The worked example in the player: at each anchor, students list the classes and predict the products.
+5. (5 min) Once per pair: `d < perp(d)`, or divide by 2, never both.
+
+**Homework:** PRAVO (with the kit), Polygon Lattice Points.
+
+**85-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Code `line_dir` and the count from memory in pairs; run the kit; remove the sign fix and watch edge case 1 fail.
+7. (15 min) Collinear triples and the division by 3; triangles with positive area; the 3SUM remark.
+8. (10 min) Other keys: midpoints for parallelograms, line keys for crossing lines; the angular-sweep formula on the board.
+
+**Homework:** Vanya and Triangles, Number of Parallelograms, Power Transmission; strong students: Disjoint Triangles.
+
+**Board example:** the five points of the third sample on squared paper, with the classes at `B` drawn as two lines.
+
+**Questions to ask:** "Which point is special in every right triangle?" "Do these two vectors get the same key, and should they?" "How many times
+is this triple counted?"
+
+**Typical mistakes:** Common Mistakes 2 and 3 most often (signs), then 5 (counting twice) and 4 (floating slopes).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Basic Geometry](https://cp-algorithms.com/geometry/basic-geometry.html) (dot and cross products), [CP-Algorithms: Pick's Theorem](https://cp-algorithms.com/geometry/picks-theorem.html), [CP-Algorithms: Lattice points inside a non-lattice polygon](https://cp-algorithms.com/geometry/lattice-points.html).
+- Course notes: [MIT 6.046J lecture notes on computational geometry](https://courses.csail.mit.edu/6.046/spring03/handouts/lec19.pdf), [CMU computational geometry, lecture 4](https://www.cs.cmu.edu/afs/cs/academic/class/15456-s10/ClassNotes/lecture4.pdf) (sweep line).
+- A. Gajentaan, M. H. Overmars, "On a class of O(n²) problems in computational geometry", *Computational Geometry* 5 (1995).
+- Further reading: [OI Wiki: Geometry](https://en.oi-wiki.org/geometry/) (Chinese original, machine-translated mirror).
+- Practice lists: [CSES Geometry](https://cses.fi/problemset/list/), [VNOJ problems](https://oj.vnoi.info/problems/).
+
+**Repo anchors:**
+
+- Template: [direction-counting.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/direction-counting.cpp) (with `direction-counting.test.cpp`); related: [geometry-primitives.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/geometry-primitives.cpp), [shoelace-area.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/shoelace-area.cpp).
+- Notes: [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/), [Counting-Geometry ladder](../../../practice/ladders/geometry/counting-geometry/), [Polygon Area](../../../practice/ladders/geometry/polygon-area-point-location/polygonarea/), [Point Location Test](../../../practice/ladders/geometry/vector-orientation/pointlocationtest/), [KINGDOMS](../../../practice/ladders/geometry/sweep-line/kingdoms/).
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Sweep Line](../sweep-line/) (counting by order), [Polygon Area And Point Location](../polygon-area-point-location/) (lattice
+arithmetic), [Convex Hull](../convex-hull/) (angular order around points), [Nearest Pair](../nearest-pair/) (another exact pairwise question solved without all pairs).

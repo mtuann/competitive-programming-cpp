@@ -1,9 +1,11 @@
 import type { Messages, Step } from '../kit/types';
+import type { Mark } from '../kit/marks';
 
-/** The micro example from topics/math/gaussian-elimination: x + y = 3, 2x + y = 4 (mod 7). */
+/** The worked example of topics/math/gaussian-elimination (mod 7): 3y + 6z = 5, 2x + y + 4z = 3, 4x + 5y = 4. */
 export const EXAMPLE_ROWS = [
-	[1, 1, 3],
-	[2, 1, 4],
+	[0, 3, 6, 5],
+	[2, 1, 4, 3],
+	[4, 5, 0, 4],
 ];
 export const EXAMPLE_MOD = 7;
 export const MODS = [2, 3, 5, 7, 11, 13];
@@ -100,13 +102,13 @@ export function* gauss(input: number[][], mod: number, code: string): Generator<
 	const where = Array<number>(m).fill(-1);
 	const lines = {
 		start: lineOf(code, 'vector<int> where(m, -1)'),
-		search: lineOf(code, 'while (sel < n && norm_mod(a[sel][col], mod) == 0)'),
-		noPivot: lineOf(code, 'if (sel == n)'),
+		search: lineOf(code, 'while (sel < n && a[sel][col] == 0)'),
+		noPivot: lineOf(code, 'if (sel == n) continue;'),
 		swap: lineOf(code, 'swap(a[sel], a[row])'),
 		normalize: lineOf(code, 'long long inv = pow_mod'),
-		eliminate: lineOf(code, 'a[i][j] = norm_mod(a[i][j] - delta, mod)'),
+		eliminate: lineOf(code, 'a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod'),
 		inconsistent: lineOf(code, 'return {0, row, {}, where}'),
-		result: lineOf(code, 'return {status, row, x, where}'),
+		result: lineOf(code, 'return {row < m ? 2 : 1, row, x, where}'),
 	};
 	const snap = (kind: GaussKind, row: number, col: number, other = -1, x: number[] | null = null): GaussState => ({
 		kind,
@@ -167,8 +169,8 @@ export function* gauss(input: number[][], mod: number, code: string): Generator<
 		row++;
 	}
 
-	for (let i = 0; i < n; i++) {
-		if (a[i].slice(0, m).every((v) => v === 0) && a[i][m] !== 0) {
+	for (let i = row; i < n; i++) {
+		if (a[i][m] !== 0) {
 			yield { state: snap('inconsistent', -1, -1, i), line: lines.inconsistent, msg: 'inconsistent', vars: { status: 0, rank: row }, args: { r: R(i), b: a[i][m] } };
 			return;
 		}
@@ -232,3 +234,35 @@ export const messages: Messages = {
 		many: 'Không có mâu thuẫn, nhưng {free} không có phần tử trụ (biến tự do). Hệ có nhiều nghiệm; cho biến tự do bằng 0 ta được {answer}.',
 	},
 };
+
+/** Cell marks of one state (shared by the visualizer and the static figures). */
+export function gaussCellMarks(s: GaussState): Record<string, Mark | undefined> {
+	const out: Record<string, Mark | undefined> = {};
+	const n = s.a.length;
+	const m = s.a[0].length - 1;
+	s.where.forEach((r, c) => {
+		if (r >= 0) out[`${r},${c}`] = 'done';
+	});
+	if (s.kind === 'search') {
+		for (let r = s.row; r < s.other; r++) out[`${r},${s.col}`] = 'bad';
+		out[`${s.other},${s.col}`] = 'active';
+	} else if (s.kind === 'noPivot') {
+		for (let r = s.row; r < n; r++) out[`${r},${s.col}`] = 'bad';
+	} else if (s.kind === 'normalize' || s.kind === 'eliminate') {
+		out[`${s.row},${s.col}`] = 'done';
+	} else if (s.kind === 'result') {
+		s.where.forEach((r) => {
+			if (r >= 0) out[`${r},${m}`] = 'done';
+		});
+	}
+	return out;
+}
+
+/** Whole-row marks of one state. */
+export function gaussRowMarks(s: GaussState): Record<number, Mark | undefined> {
+	if (s.kind === 'swap') return { [s.row]: 'active', [s.other]: 'active' };
+	if (s.kind === 'normalize') return { [s.row]: 'active' };
+	if (s.kind === 'eliminate') return { [s.row]: 'visited', [s.other]: 'active' };
+	if (s.kind === 'inconsistent') return { [s.other]: 'bad' };
+	return {};
+}

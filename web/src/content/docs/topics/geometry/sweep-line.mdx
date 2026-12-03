@@ -1,513 +1,811 @@
 ---
 title: "Sweep Line"
-description: "Sweep line is the algorithmic idea of turning a 2D geometric problem into a 1D event stream."
+description: "Turn a 2D problem into a sorted stream of events: an active set that only changes at endpoints, a tie order at equal coordinates that encodes open or closed boundaries, and a data structure that answers questions about the active set. Horizontal-vertical intersections with a Fenwick tree, union area of rectangles with a cover-count segment tree, any-intersection detection (Shamos–Hoey), Bentley–Ottmann, nesting sweeps and interval sweeps."
 level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 95
 prerequisites:
   - topics/geometry/segment-intersection
+  - topics/data-structures/fenwick-tree
+  - topics/foundations/patterns/sorting
+related:
+  - topics/geometry/nearest-pair
+  - topics/geometry/counting-geometry
+  - topics/geometry/polygon-area-point-location
+  - topics/data-structures/segment-tree
   - topics/data-structures/heaps-and-ordered-sets
+  - topics/data-structures/2d-range-queries
+  - topics/data-structures/offline-tricks
+  - topics/foundations/patterns/difference-arrays
+templates:
+  - templates/geometry/sweep-line-events.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique). The old page was a conceptual essay with no code (it said there was no starter template); it now has one: templates/geometry/sweep-line-events.cpp with count_hv_intersections (events sorted by (x, type), insert < query < remove at equal x = closed segments, Fenwick 1-based over compressed y) and union_area (cover-count segment tree, cnt never pushed down), with sweep-line-events.test.cpp (brute force on 20 000 + 5 000 random sets, equal-x touching cases, 2.5e9 crossings, area 4e18). Motivating problem CSES 1740 Intersection Points (statement read on cses.fi 2026-12-03: n <= 1e5, |c| <= 1e6, no parallel segments intersect, no endpoint is an intersection point; 1 s). CSES 1741 Area of Rectangles (read 2026-12-03) solved in Going Deeper. Correctness: the old page said neighbour checks after insert, delete or swap find intersections without saying the comparator must be evaluated where both segments are active and that the any-intersection sweep stops at the first hit (otherwise the order is no longer valid); both are now stated and proved (CP-Algorithms intersecting_segments: adds before removes, comparator at the larger left x). Figure plan: overview yes (V2 query at x = -2, count 4), step figures 6, visualizer yes (geometry engine; viz/sweep-line/sweep.ts runs count_hv_intersections event by event; figures.test.ts asserts every number, including the wrong tie order giving 6 instead of 8), union-area slab table (asserted in the same test). Kits: intersectionpoints (brute O(h v), 11 edge cases, 4 max shapes incl. 2.5e9 crossings, checker that verifies the complete-grid max answer; 0.02-0.19 s), areaofrectangles (brute O(n^3) on compressed cells, 8 edge cases, 3 max shapes; 0.05-0.20 s). Injected bugs caught: solution: int count printed with %d (max shape 1 checker), offset 1e6 instead of 1e6 + 1 (edge 10), no remove events (small random tests; edge 11 added for it); area: len = 0 whenever cnt = 0, also at inner nodes (edge 1), int area (small seed 2), +1 on lengths (edge 1); template: tie order reversed (touch test), rank(b) instead of rank(b + 1) (assert line 43), area added after the update (sample), len += instead of = (sample). Old facts kept (old -> new place): events / active set / local order -> Key terms + The Idea; stability invariant -> Why It Works Lemma 1; neighbour checks and the comparator caveat -> Variants (Shamos–Hoey); equal-coordinate policy, before/after semantics, closed vs open -> Lemma 1, the wrong-tie counterexample, Implementation notes (open boundaries), Common Mistake 1; simpler sweeps (one counter) -> Interval Sweeps; offline mindset -> Connections; nesting sweeps (KINGDOMS) -> Variants; Bentley–Ottmann, rectangle union, Fortune, topological sweep -> Variants and Special Cases; all old references kept, OI Wiki labelled Chinese. VNOJ: AREA (VNOI Wiki Sweep-Line article), verified: false; KINGDOMS and VOTELPH keep their solved notes. Open questions: VNOJ AREA statement not saved; Codeforces 1000C, 652D, 1194E, 610D summarised from memory (Codeforces blocks automated access), please confirm."
 ---
 
-Sweep line is the algorithmic idea of turning a 2D geometric problem into a 1D event stream.
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import SweepLineViz from '~/components/viz/sweep-line/SweepLineViz.svelte';
+import { hvDemo } from '~/components/viz/sweep-line/sweep';
+import { workedSteps } from '~/components/viz/sweep-line/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The mental picture is:
+export const W = workedSteps();
 
-- move a conceptual line across the plane
-- process only the coordinates where something changes
-- maintain the current active objects in an ordered structure
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-This is one of the most powerful geometry paradigms in competitive programming, but also one of the easiest to get wrong, because correctness depends on:
-
-- event ordering
-- active-set meaning
-- comparator validity
-- before/after-event timing
-
-So this topic is less about one formula and more about one disciplined worldview.
+Many geometry problems compare every object with every other object: does this segment cross that one, is this point inside that
+rectangle. A **sweep line** moves a vertical line from left to right and stops only where something changes: an object starts,
+an object ends, a question is asked. Between stops nothing changes, so the 2D problem becomes a sorted list of **events** and a
+1D **active set** that a data structure can answer questions about. This page builds the method on one concrete task, counting
+crossings of horizontal and vertical segments, and then reuses the same skeleton for areas, intersection detection and nesting.
 
 ## At A Glance
 
-- **Use when:** the geometry only changes at finitely many event coordinates
-- **Core invariant:** between consecutive events, the combinatorial structure is stable
-- **Typical pattern:** sort events, maintain active set, inspect only local neighbors
-- **Typical complexity:** often `O(n log n)` or `O((n+k)\log n)` depending on the task
-- **Main trap:** unstable event order or an active comparator that is not valid at the current sweep position
+- **Use when:** pairwise checking is too slow and the objects live on an axis: segments, rectangles, intervals or polygons that
+  start and stop at some `x`. Statements: "count the intersection points", "the area covered by the rectangles", "does any pair of
+  segments cross", "how many intervals contain each point", "which region contains each query point".
+- **Do not use when:**
+  - one static point set and the minimum distance: that is the special sweep of [Nearest Pair](../nearest-pair/);
+  - the active state is one number (how many intervals are open): sort the endpoints and keep a counter, or use a
+    [difference array](../../foundations/patterns/difference-arrays/) when the coordinates are small; no tree is needed
+    ([Interval Sweeps](#interval-sweeps-one-counter));
+  - the queries arrive online and change the objects: a sweep processes everything in one sorted pass (offline);
+  - you only test two segments: that is one call of [Segment Intersection](../segment-intersection/).
+- **Key idea:** cut every object into events (insert at its start, remove at its end, query where the question is asked), sort
+  them by `x` and, at equal `x`, by a **type order that encodes the boundary rule**. Keep the active objects in a structure keyed by
+  `y` (a Fenwick tree, a segment tree or an ordered set) and answer each query against it.
+- **Complexity:** `O(n log n)` time, `O(n)` memory for the two template functions; at most 0.2 s and 8 MB on the largest
+  [motivating input](#how-far-it-scales).
+- **Template:** [sweep-line-events.cpp](#the-template), stress-tested: `count_hv_intersections(segs)` (closed axis-parallel segments,
+  touching counts) and `union_area(rects)`. Segments and rectangles come in a 0-based `vector`, integer coordinates up to $10^9$ in absolute value;
+  the Fenwick tree inside is 1-based over the sorted distinct `y`.
+- **Main trap:** the order of events with equal `x`. Insert, then query, then remove makes segments closed (touching counts);
+  any other order silently drops or adds the touching cases ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. model a problem as events, an active set and queries, and say what the active set means between two events;
+  2. choose the tie order at equal coordinates from the statement's boundary rule and prove it;
+  3. code, check and stress-test the horizontal-vertical crossing count with a Fenwick tree (the motivating problem);
+  4. (Going Deeper) compute the union area of rectangles, detect any intersection among general segments with neighbour checks, and
+     recognise Bentley–Ottmann, nesting sweeps and interval sweeps.
+
+## Before You Start
+
+- **Sorting with a tie rule** ([Sorting: Event Sorting With A Tie Rule](../../foundations/patterns/sorting/#event-sorting-with-a-tie-rule)):
+  sort by a key `(x, type)` so that equal `x` falls back to a chosen type order.
+- **Fenwick tree** ([Fenwick Tree](../../data-structures/fenwick-tree/)): point add and prefix sum in `O(log m)`, 1-based; a range count
+  is `pre(r) − pre(l − 1)`.
+- **Coordinate compression** ([Offline Tricks: Coordinate Compression](../../data-structures/offline-tricks/#coordinate-compression)):
+  sort the distinct values, then `lower_bound` gives a value's rank.
+- **Orientation tests** ([Segment Intersection](../segment-intersection/)): only for the general-segment variant in Going Deeper.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Closed intervals `[1, 5]` and `[5, 8]`: at time 5, how many are open? Which tie order of "start" and "end" events gives that answer?
+2. A Fenwick tree over positions `1..8` holds a 1 at positions 2, 3 and 7. What is `pre(7) − pre(2)`, and which positions does it count?
+3. The sorted distinct values are `ys = {−3, 2, 6}`. What is `lower_bound(ys, 3) − ys.begin()`, and how many values are below 3?
+
+<Hint title="Answers">
+1. Two: both contain 5. Process the start before the end at the same time ([Sorting](../../foundations/patterns/sorting/#event-sorting-with-a-tie-rule)).
+2. Positions 3..7: the 1s at 3 and 7, so 2 ([Fenwick Tree](../../data-structures/fenwick-tree/)).
+3. 2: the values −3 and 2 are below 3, so `lower_bound` returns index 2 (the position of 6).
+</Hint>
+
+**Key terms**
+
+- **sweep line:** a vertical line `x = t` moving from left to right; the algorithm only looks at it at event positions.
+- **event:** a position `x` where the state changes or a question is asked, with a **type** (insert, query, remove).
+- **active set:** the objects the sweep line currently crosses; here, the horizontal segments with $x_1 \le t \le x_2$, keyed by their `y`.
+- **tie order:** the order of event types at equal `x`; it decides whether boundaries are **closed** (touching counts) or **open**.
+- **slab:** the open strip between two consecutive event positions; nothing enters or leaves the active set inside it.
+- **local order:** the order of the active objects along the sweep line (by `y`); for general segments it is the order that neighbour checks use.
 
-## Problem Model And Notation
+## Motivating Problem: Intersection Points
 
-A sweep algorithm chooses one axis as "time", usually `x`.
+> Given `n` horizontal and vertical line segments, count their intersection points. No parallel segments intersect, and no endpoint
+> of a segment is an intersection point.
+> Limits: $1 \le n \le 10^5$, $-10^6 \le x_1 \le x_2 \le 10^6$, $-10^6 \le y_1 \le y_2 \le 10^6$, each segment has $x_1 = x_2$ or
+> $y_1 = y_2$ (and is not a single point); time limit 1 s.
 
-Then:
+This is CSES [Intersection Points](https://cses.fi/problemset/task/1740/).
 
-- the sweep line moves from left to right
-- each object becomes active over some interval of `x`
-- only certain `x`-coordinates matter, namely the event coordinates
+**Input:** `n`, then `n` lines `x1 y1 x2 y2`. **Output:** one integer, the number of intersection points.
 
-Typical ingredients:
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`2 3 7 3`<br />`3 1 3 5`<br />`6 2 6 6` | `2` |
 
-### Events
+By hand: the first segment is horizontal at $y = 3$ from $x = 2$ to $x = 7$. The vertical at $x = 3$ spans $y \in [1, 5]$, which contains 3,
+and $2 \le 3 \le 7$: one crossing at `(3, 3)`. The vertical at $x = 6$ spans $[2, 6]$, also containing 3, and $2 \le 6 \le 7$: a crossing at
+`(6, 3)`. Two verticals never cross each other (parallel), so the answer is 2.
 
-Discrete moments where the active set can change, such as:
+Since parallel segments never meet, every intersection is a horizontal crossing a vertical: the task is to count pairs `(h, v)` with
+$h.x_1 \le v.x \le h.x_2$ and $v.y_1 \le h.y \le v.y_2$.
 
-- segment start
-- segment end
-- interval start/end
-- polygon enter/leave event
-- discovered intersection point
+## From Brute Force To The Idea
 
-### Active Set
+### Brute Force
 
-The collection of objects currently intersected or relevant at the current sweep position.
+Test every horizontal against every vertical with the two inequalities above: $h \cdot v$ pair tests, at most
+$5 \cdot 10^4 \cdot 5 \cdot 10^4 = 2.5 \cdot 10^9$, about 25 seconds. It is the [kit's brute force](#generate-tests-and-compare).
 
-Typical data structures:
+### The Idea
 
-- ordered set / balanced BST
-- Fenwick / segment tree after coordinate compression
-- heap or multiset in simpler 1D sweep variants
+Fix a vertical `v` at $x = v.x$. The horizontals that can cross it are exactly those with $h.x_1 \le v.x \le h.x_2$: the horizontals
+the vertical line $x = v.x$ crosses. Call them **active**. Among the active ones, `v` crosses those with $v.y_1 \le h.y \le v.y_2$: a
+**range count over `y`**.
 
-### Local Order
+So move a line from left to right and maintain the set of active horizontals as a multiset of `y` values:
 
-At a fixed sweep position, active objects are often ordered by:
+- at $x = h.x_1$, **insert** `h.y`; at $x = h.x_2$, **remove** it;
+- at $x = v.x$, **query** how many active `y` lie in $[v.y_1, v.y_2]$.
 
-- current `y`-coordinate
-- interval endpoint
-- some problem-specific priority
+These are the **events**: $2h + v \le 2n$ of them. Sorted by `x`, a Fenwick tree over the compressed `y` values makes each one
+`O(log n)`. The only subtle point is the **tie order**: at equal `x`, the template inserts first, then queries, then removes, so a
+vertical exactly at a horizontal's end still sees it (closed segments, touching counts).
 
-The whole sweep-line trick is that this local order is often enough to avoid all-pairs checking.
+The frame below is the [worked example](#worked-example-step-by-step) at the query of `V2`: the dashed line is the sweep line at
+$x = -2$, the blue horizontals are active, and the three new crossings are highlighted.
 
-## From Brute Force To The Right Idea
+<GeometryFrame demo={hvDemo} step={W.overview} lang="en" />
 
-### Brute Force: Compare Everything With Everything
+What to notice: the query looks only at the active horizontals' `y` values (the panel), never at their `x` ranges; the `x` part of
+the test was done by the insert and remove events. `H4` is not active yet, so it costs nothing.
 
-Many sweep-line problems start from a hopeless baseline:
+### How Far It Scales
 
-- every segment against every segment
-- every interval against every interval
-- every polygon against every other polygon
+For Intersection Points, $n = 10^5$, at roughly $10^8$ simple steps per second:
 
-This gives:
+- **Sweep:** at most $2 \cdot 10^5$ events; sorting them is about $2 \cdot 10^5 \log_2 (2 \cdot 10^5) \approx 3.5 \cdot 10^6$ comparisons;
+  each event is one or two Fenwick walks of at most about 21 steps ($\log_2$ of the $2 \cdot 10^6$ indices). Measured: 0.02–0.03 s on the [kit's](#generate-tests-and-compare) max shapes
+  (0.19 s on the first, cold run), most of it reading the input.
+- **Memory:** the CSES solution skips compression and indexes the Fenwick tree directly by $y + 1\,000\,001$: $2\,000\,003$ `int`s, that is
+  $8\,000\,012$ bytes, plus 16 bytes per event (3.2 MB). The template compresses `y` instead: $O(n)$ memory for any coordinate range.
+- **Overflow:** the answer reaches $5 \cdot 10^4 \cdot 5 \cdot 10^4 = 2.5 \cdot 10^9 > 2^{31} - 1$ (kit max shape 1): the count must be
+  `long long` ([Common Mistake 3](#common-mistakes)).
 
-$$
-O(n^2)
-$$
+| Algorithm | Time | `n` that fits in about 1 s |
+| --- | --- | --- |
+| every horizontal against every vertical | $O(h \cdot v)$, up to $n^2/4$ | about 20 000 |
+| sweep, active set as a plain list scanned per query | $O(n^2)$ in the worst case | about 14 000 |
+| sweep with a Fenwick tree over `y` | `O(n log n)` | several million (input-bound) |
 
-or worse.
+## Worked Example, Step By Step
 
-But usually the geometry is not changing everywhere at once.
+The input has 4 horizontals and 4 verticals (the visualizer's example), named by kind in input order:
 
-### The Key Observation
+| Segment | From | To | | Segment | From | To |
+| --- | --- | --- | --- | --- | --- | --- |
+| `H1` | `(−8, 2)` | `(4, 2)` | | `V1` | `(−6, −4)` | `(−6, 3)` |
+| `H2` | `(−5, −3)` | `(7, −3)` | | `V2` | `(−2, −7)` | `(−2, 7)` |
+| `H3` | `(−2, 6)` | `(2, 6)` | | `V3` | `(4, −5)` | `(4, 5)` |
+| `H4` | `(1, −6)` | `(8, −6)` | | `V4` | `(7, −8)` | `(7, −3)` |
 
-As the sweep line moves continuously, the combinatorial state usually changes only when it reaches a critical coordinate.
+There are 8 crossings, and 3 of them are at an endpoint: `V2` touches the left end of `H3`, `V3` the right end of `H1`, and `V4` ends on
+the right end of `H2`.
 
-Between two consecutive events:
+**Step 1.** Make the events and sort them by `(x, type)`, with insert = 0, query = 1, remove = 2:
+`−8 ins H1`, `−6 qry V1`, `−5 ins H2`, `−2 ins H3`, `−2 qry V2`, `1 ins H4`, `2 rem H3`, `4 qry V3`, `4 rem H1`, `7 qry V4`, `7 rem H2`, `8 rem H4`.
 
-- no object enters
-- no object leaves
-- no relevant order change happens
+<GeometryFrame demo={hvDemo} step={W.sorted} lang="en" />
 
-So it is wasteful to recompute the whole geometric configuration at every `x`.
+What to notice: two places have equal `x`: at $x = -2$ the insert of `H3` comes before the query of `V2`; at $x = 4$ and $x = 7$ the query
+comes before the remove.
 
-Instead:
+**Step 2.** `H1` is inserted ($y = 2$). `V1` at $x = -6$ asks for active `y` in $[-4, 3]$: only `H1`. `count = 1`.
 
-1. sort the event coordinates
-2. jump from event to event
-3. update only the local structure that changed
+<GeometryFrame demo={hvDemo} step={W.v1} lang="en" />
 
-That is the sweep-line compression of 2D geometry into event processing.
+What to notice: `H2` starts at $x = -5$, so it is not active yet and is never compared with `V1`; it does not reach `V1` either.
 
-### Why Local Neighbors Often Matter
+**Step 3.** `H2` ($y = -3$) and `H3` ($y = 6$) are inserted. `H3` starts exactly at $x = -2$, the `x` of `V2`.
 
-In many sweep-line tasks, if two active objects can newly interact, they must become adjacent in the active order.
+<GeometryFrame demo={hvDemo} step={W.insH3} lang="en" />
 
-This is the key reason you often only inspect:
+What to notice: because inserts come before queries at equal `x`, `H3` is in the active set when `V2` asks.
 
-- predecessor
-- successor
-- or a few nearby active objects
+**Step 4.** `V2` asks for $[-7, 7]$: `H2`, `H1`, `H3` (the overview frame above). `count = 4`. Then `H4` is inserted at $x = 1$ and `H3`
+is removed at $x = 2$.
 
-That local-neighbor principle is what powers line-segment-intersection sweeps and many nesting or enclosure sweeps.
+<GeometryFrame demo={hvDemo} step={W.remH3} lang="en" />
 
-## Core Invariant And Why It Works
+What to notice: after its remove event `H3` never takes part again; every later query has a larger `x`.
 
-### The Stability Invariant
+**Step 5.** `V3` at $x = 4$ asks for $[-5, 5]$: active are `H4` ($-6$, outside), `H2` ($-3$) and `H1` ($2$): 2 more, `count = 6`. Only then is
+`H1` removed at the same $x = 4$.
 
-Between consecutive event coordinates, the active-set membership and its order are stable unless a new event occurs.
+<GeometryFrame demo={hvDemo} step={W.v3} lang="en" />
 
-This means:
+What to notice: `V3` touches `H1` at `H1`'s right end `(4, 2)`. With removes before queries this crossing would be lost.
 
-- we do not need to reason about every real-valued sweep position
-- only the event coordinates matter
+**Step 6.** `V4` at $x = 7$ asks for $[-8, -3]$: `H4` ($-6$) and `H2` ($-3$, the top end of `V4` and the right end of `H2`). `count = 8`.
+The remaining events remove `H2` and `H4`.
 
-That is the high-level theorem behind the paradigm.
+<GeometryFrame demo={hvDemo} step={W.v4} lang="en" />
 
-### Why Events Are Enough
+<GeometryFrame demo={hvDemo} step="last" lang="en" />
 
-Suppose nothing starts, ends, or swaps relevance in the open slab between `x_i` and `x_{i+1}`.
+What to notice: 8 crossings, the brute force's answer. The sweep did 16 Fenwick operations against 16 pair tests: on 8 segments it is
+no faster, but at $n = 10^5$ it is $\approx 6 \cdot 10^6$ steps against $2.5 \cdot 10^9$. The run has {W.total} steps.
 
-Then every object present in that slab:
+## Guided Exercise
 
-- stays present throughout the slab
-- preserves its relative structure relevant to the problem
+The player runs the template's own lines (`count_hv_intersections`) and opens on the worked example.
 
-So any answer that depends only on that combinatorial structure will also stay unchanged in that slab.
+<SweepLineViz client:visible lang="en" />
 
-This is why processing only the event sequence is sound.
+Predict first, then step.
 
-### Why Neighbor Checks Are Often Sufficient
+1. Before `V3`'s query: which horizontals are active, and which of them does `V3` count?
+2. Type `0 0 5 0, 5 0 5 3` (a vertical starting at a horizontal's right end). What does the sweep count, and in which order are the
+   two events at $x = 5$?
+3. Type `0 5 9 5, 3 0 3 4` (a vertical ending one unit below). What does the query return?
+4. Type `0 0 4 0, 4 0 8 0, 4 -2 4 2` (two horizontals meeting at $x = 4$ on the same `y`). How many crossings, and what does CSES's
+   "no parallel segments intersect" rule out here?
+5. Type the motivating sample `2 3 7 3, 3 1 3 5, 6 2 6 6`. Which event order does the sort produce?
 
-For segment-intersection sweeps, the famous idea is:
+<Hint title="Check 1">
+`H1` ($y = 2$), `H2` ($y = -3$) and `H4` ($y = -6$); `H3` was removed at $x = 2$. `V3` spans $[-5, 5]$: it counts `H1` and `H2`, not `H4`.
+</Hint>
 
-- if two segments become the next pair that could intersect, they must become adjacent in the active order just before that event
+<Hint title="Check 2">
+1: the events at $x = 5$ are the query of the vertical (type 1) and then the remove of the horizontal (type 2), so the horizontal is still active. The touching point `(5, 0)` counts.
+</Hint>
 
-So after an insertion, deletion, or swap, it is enough to inspect nearby neighbors.
+<Hint title="Check 3">
+0: the only active `y` is 5, outside $[0, 4]$. Near misses by one unit are exactly what the range bounds `rank(a)` and `rank(b + 1)` must get right.
+</Hint>
 
-This does **not** mean "neighbor checks are always enough" for every sweep-line problem. It means:
+<Hint title="Check 4">
+2: both horizontals contain `(4, 0)`, and the vertical crosses each of them there, so the template counts the point twice (it counts pairs, not distinct points). CSES forbids this input: two parallel segments that touch "intersect", so the case never occurs there.
+</Hint>
 
-- for the right active-order invariant, global interactions reduce to local adjacency
+<Hint title="Check 5">
+`2 ins`, `3 qry`, `6 qry`, `7 rem`: the answer is 2, as by hand.
+</Hint>
 
-Recognizing when that is true is the essence of sweep-line modeling.
+## Why It Works
 
-### The Comparator Caveat
+Let the events be sorted by `(x, type)` with insert < query < remove. Write $A(e)$ for the set of horizontals in the active set when event
+`e` is processed.
 
-This is one of the most important correctness boundaries:
+**Lemma 1 (the active set is exact).** When the query of a vertical `v` is processed, $A$ is exactly the set of horizontals `h` with
+$h.x_1 \le v.x \le h.x_2$.
 
-- the active-set comparator must describe order at the current sweep position
+*Proof.* `h` is in $A$ if and only if its insert event came before the query and its remove event did not. Its insert `(h.x_1, 0)` comes before
+`(v.x, 1)` if and only if $h.x_1 < v.x$, or $h.x_1 = v.x$ (type 0 < 1): that is $h.x_1 \le v.x$. Its remove `(h.x_2, 2)` comes after `(v.x, 1)`
+if and only if $h.x_2 > v.x$, or $h.x_2 = v.x$ (type 2 > 1): that is $h.x_2 \ge v.x$. ∎
 
-If you store segments in an ordered set by a comparator that silently changes as `x` moves, then:
+This is the **stability invariant** of every sweep: between two consecutive event positions (inside a slab) no object enters or leaves,
+so the state needs to be updated only at events. Lemma 1 adds the boundary: the tie order decides which objects count as present **at**
+an event position.
 
-- the container invariant may become invalid
+**Lemma 2 (the range count).** With `ys` the sorted distinct `y` values of the horizontals and `rank(y)` = the number of values in `ys`
+below `y` (`lower_bound`), the active horizontals with $a \le h.y \le b$ number `pre(rank(b + 1)) − pre(rank(a))`, where `pre(i)` sums
+the counts of the first `i` values.
 
-So a sweep-line implementation must always be explicit about:
+*Proof.* For integers, $h.y \le b$ is $h.y < b + 1$. The values below $b + 1$ are the first `rank(b + 1)` of `ys`, the values below `a` the
+first `rank(a)`; the difference is the values in $[a, b]$. The Fenwick tree stores, at index `rank(y) + 1`, how many active horizontals
+have this `y`. ∎
 
-- what `x` the comparator is meant to represent
-- whether updates happen just before or just after the event
+**Theorem 3 (correctness).** `count_hv_intersections` returns the number of pairs `(h, v)` of a horizontal and a vertical with a common point.
 
-## Event Ordering And Timing
+*Proof.* A horizontal and a vertical share a point if and only if $h.x_1 \le v.x \le h.x_2$ and $v.y_1 \le h.y \le v.y_2$. By Lemma 1 the
+query of `v` sees exactly the horizontals satisfying the first condition, by Lemma 2 it counts exactly those satisfying the second, and every
+vertical has one query. ∎
 
-This is where most implementation bugs live.
+**Cost.** Compression and the sort are `O(n log n)`; each of the at most $2n$ events does one `lower_bound` and one or two Fenwick walks,
+`O(log n)` each. Total `O(n log n)` time and `O(n)` memory.
 
-### Equal-Coordinate Events Need A Policy
+### Counterexample: The Wrong Tie Order
 
-At the same sweep coordinate, the order of events matters.
+Sort only by `x` and break ties the other way, remove before query. On the worked example the two queries at $x = 4$ and $x = 7$ run after
+`H1` and `H2` have left: the sweep prints 6 instead of 8. The input `0 0 5 0, 5 0 5 3` gives 0 instead of 1. On CSES 1740 the bug is
+invisible, because no endpoint lies on another segment there; on a judge that counts touching points it fails, which is why the kit and the
+template test include equal-`x` cases.
 
-Typical examples:
+## Implementation
 
-- should a segment ending at `x` be removed before another starting at the same `x` is inserted?
-- if two polygons share a boundary coordinate, which enter/leave event comes first?
-- for interval sweeps, should opening events come before closing events?
-
-There is no universal answer. The rule must match the statement's boundary convention.
-
-### Before-Event Versus After-Event Semantics
-
-Many sweeps implicitly need one of these viewpoints:
-
-- active set means objects relevant just **before** processing `x`
-- active set means objects relevant just **after** processing `x`
-
-If you do not choose this explicitly, predecessor/successor logic becomes slippery very quickly.
-
-### Closed Versus Open Boundaries
-
-A recurring modeling question is:
-
-- if two objects meet exactly at one event coordinate, should they count as simultaneously active?
-
-This is the sweep-line analogue of strict vs non-strict geometry predicates.
-
-## Variant Chooser
-
-### Use Sweep Line When
-
-- the problem is geometric or interval-like
-- changes happen only at endpoints / event coordinates
-- local order matters more than full pairwise comparison
-
-Canonical examples:
-
-- segment-intersection reporting
-- interval overlap counting
-- rectangle union / covered length
-- enclosure or nesting sweeps
-
-If the full sweep is just:
-
-- one static point set
-- one global nearest Euclidean pair
-
-then reopen the dedicated lane:
-
-- [Nearest Pair of Points](../nearest-pair/)
-
-### Use Simpler Sorting / Prefix Methods Instead When
-
-- the active state can be represented by one counter or one prefix sum
-- no dynamic ordered set is really needed
-
-Many "sweep line" problems in easier contests are really just:
-
-- sort endpoints
-- scan once
-- maintain a count
-
-### Use Full Geometry Predicate Sweeps When
-
-- active objects need a geometric order, not just a numeric count
-- local neighbor relations drive correctness
-
-That is the harder, more delicate sweep-line family.
-
-### Use Offline Event Processing As A Sweep Mindset
-
-Not every sweep is geometric.
-
-The same idea appears in:
-
-- offline query processing by value
-- interval stabbing queries
-- rectangle-add / point-query transforms
-
-So it is useful to think of sweep line as a general event-processing paradigm, not only a geometry trick.
-
-## Worked Examples
-
-### Example 1: Interval Sweep
-
-Suppose each interval contributes:
-
-- `+1` at its left endpoint
-- `-1` at its right endpoint
-
-Sort those events, scan left to right, and maintain the active count.
-
-This is the simplest sweep:
-
-- event list
-- one scalar active state
-- no geometric comparator
-
-It is the best entry point before harder geometry sweeps.
-
-### Example 2: Segment-Intersection Detection
-
-For line segments:
-
-- left endpoint = insert into active set
-- right endpoint = remove from active set
-
-The active set is ordered by segment height at one chosen sweep position consistent with the event policy.
-
-In practice, that usually means one of two viewpoints:
-
-- order segments just after processing all events at coordinate `x`
-- or order them in the open slab immediately to the right of `x`
-
-After insertion or deletion, only predecessor/successor pairs need to be checked as new candidates.
-
-This is the classical local-neighbor sweep insight.
-
-### Example 3: Why Event Order Matters
-
-Suppose one segment ends exactly where another starts.
-
-If the statement counts touching as intersection, then the event policy must preserve that possibility.
-
-If the policy instead treats one endpoint as inactive too early, the algorithm may silently miss a valid interaction.
-
-So "sort by `x`" is not enough. You also need:
-
-- a tie-break order consistent with the problem's closed/open semantics
-
-### Example 4: Nested Region / Parent-Child Sweep
-
-In polygon nesting or kingdom-enclosure style problems, the active set may mean:
-
-- which regions currently contain the sweep point
-- ordered by the `y`-position of the lower boundary where each region meets the sweep line
-
-Then the predecessor or nearest enclosing active object can determine:
-
-- the parent region
-- or the next containment relation
-
-This is a different use of sweep line than segment intersection, but the event-processing skeleton is the same.
-
-## Algorithm And Pseudocode
-
-There is no single "starter template" for all sweep-line problems in this repo, because the active structure depends heavily on the problem family.
-
-The generic skeleton is:
+Pseudocode:
 
 ```text
-build event list
-sort events by primary coordinate and tie-break policy
-initialize active structure
-
-for each batch of equal-coordinate events:
-    interpret active set according to chosen timing policy
-    process the batch in the tie-break order required by the proof
-    update answer / check local neighbors if needed
-    insert, remove, or modify active objects
+for each horizontal h: event (h.x1, INSERT, h.y), event (h.x2, REMOVE, h.y)
+for each vertical v:   event (v.x, QUERY, v.y1, v.y2)
+sort events by (x, type) with INSERT < QUERY < REMOVE     (closed segments)
+for each event e in order:
+    INSERT: fenwick.add(rank(e.y) + 1, +1)
+    REMOVE: fenwick.add(rank(e.y) + 1, -1)
+    QUERY:  count += fenwick.pre(rank(e.y2 + 1)) - fenwick.pre(rank(e.y1))
 ```
 
-For geometry-heavy sweeps, the real work is defining:
+### The Template
 
-- event type
-- tie-break order
-- active-set meaning
-- local-neighbor invariant
+<CodeFromFile path="templates/geometry/sweep-line-events.cpp" mark="31-34,50,53-55" />
 
-## Implementation Notes
+Block by block:
 
-### 1. The Comparator Must Match One Sweep Position
+- **Lines 24–34:** compress the horizontals' `y` values; the Fenwick tree is 1-based (`bit[0]` unused); `rank(y)` is the number of distinct
+  values below `y`, so a value's own index is `rank(y) + 1`.
+- **Lines 36–49:** one insert and one remove event per horizontal, one query per vertical; a query stores its `y` range.
+- **Line 50:** the sort key `(x, type)`: the type order is the boundary rule (Lemma 1). For open segments (touching does not count)
+  number the types the other way round: remove = 0, query = 1, insert = 2 ([Implementation notes](#full-solution-of-the-motivating-problem)).
+- **Lines 53–55:** the three event kinds; the query is a range count by Lemma 2, accumulated in `long long`.
+- **Lines 60–104:** `union_area`, the area variant of [Union Of Rectangles](#union-of-rectangles-area-and-perimeter).
 
-If the active-set comparator depends on the current sweep coordinate, then you must be precise about:
+The stress test `sweep-line-events.test.cpp` compares both functions with their definitions on 20 000 and 5 000 small random sets with many
+shared coordinates, plus fixed cases: the CSES samples, touching at equal `x`, a vertical ending exactly on a horizontal and one missing it by 1,
+$2.5 \cdot 10^9$ crossings and an area of $4 \cdot 10^{18}$.
 
-- which `x` it represents
-- when the structure is updated
+### Full Solution Of The Motivating Problem
 
-An ordered container with a comparator that changes meaning silently is a recipe for undefined behavior or logical corruption.
+<CodeFromFile path="solutions/geometry/sweep-line/intersectionpoints.cpp" mark="18,38,41-43" />
 
-### 2. Tie-Break Policy Is Part Of The Algorithm
+- **Line 18:** coordinates are at most $10^6$ in absolute value, so the solution skips compression and uses $y + 1\,000\,001$ as the
+  Fenwick index ($1..2\,000\,001$).
+- **Line 38:** the template's sort; CSES guarantees no endpoint is an intersection, so any tie order would pass here, but the closed order
+  costs nothing.
+- **Lines 41–43:** the range count is `pre(b + OFF) − pre(a + OFF − 1)`, the uncompressed form of Lemma 2.
 
-Do not treat equal-coordinate event ordering as a small implementation detail.
+For the sample it prints `2`.
 
-It is part of the proof.
+Implementation notes:
 
-Whenever two events share the same sweep coordinate, ask:
+- **Events as small structs** sorted with one comparator beat several separate lists merged by hand.
+- **Equal `x`, several events of one type:** their order does not matter for counting; it matters when a query must see an object
+  inserted at the same `x`, which the type order already handles.
+- **Open boundaries** (touching does not count): number the types remove = 0, query = 1, insert = 2, so that a vertical at a horizontal's
+  end does not see it (strict in `x`), and query $[y_1 + 1, y_2 - 1]$ instead of $[y_1, y_2]$ (strict in `y`).
 
-- which must happen first for the active-set invariant to stay true?
+## Common Mistakes
 
-### 3. Local Neighbors Are Powerful But Conditional
+Each mistake comes with a tiny input that exposes it.
 
-In the right problems, checking only predecessor/successor is enough.
+**1. The default tie order.** Sorting events by `x` alone (or by `(x, ±1)` with remove $= -1$) puts removes first at equal `x`. On
+`0 0 5 0, 5 0 5 3` the vertical touches the horizontal's right end; the closed answer is 1, the wrong order prints 0 (the template test's
+touch case; the worked example prints 6 instead of 8). Decide open or closed from the statement, then encode it in the type numbers.
 
-In the wrong problems, it is not.
+**2. Off-by-one in the range count.** `pre(rank(b)) − pre(rank(a))` counts $[a, b)$: on `0 5 9 5, 3 0 3 5` (a vertical ending exactly on the
+horizontal) it prints 0 instead of 1. The upper end needs `rank(b + 1)`; in the uncompressed solution, `pre(b + OFF) − pre(a + OFF − 1)`.
 
-So never cargo-cult "check neighbors only" without stating why the active order makes that valid.
+**3. `int` count.** 50 000 long horizontals against 50 000 long verticals give $2.5 \cdot 10^9$ crossings (kit max shape 1, which the
+checker verifies). An `int` counter overflows; so does `printf("%d")` on a `long long`.
 
-### 4. Simpler Sweeps Exist
+**4. An offset that is one too small.** With $|y| \le 10^6$ and Fenwick index `y + 1000000`, the lowest horizontal $y = -10^6$ lands on index 0,
+which a Fenwick tree never stores: the crossing at the bottom border is lost (kit edge case 10). Use `y + 1000001`, or compress.
 
-Not every sweep line needs:
+**5. Forgetting the remove events.** Without them every horizontal stays active forever: on the sample with an extra vertical far right,
+`2 3 7 3, 3 1 3 5, 6 2 6 6, 9 0 9 5` prints 3 instead of 2. The sample itself still passes (both verticals are inside the horizontal's
+range); the kit's edge case 11, a vertical just right of a horizontal's end, fails.
 
-- balanced BST
-- geometric comparator
-- neighbor swaps
+**6. Compressing over the wrong values.** The Fenwick tree is indexed by the horizontals' `y`; a query's ends `y1`, `y2` need not be among
+them. Looking them up with `find` instead of `lower_bound` returns `end()` for a missing value and empties the range: on the CSES sample
+(`ys = {3}`, the first vertical asks $[1, 5]$) both ends map to rank 1 and the program prints 0.
 
-Sometimes the correct solution is only:
+## Generate Tests And Compare
 
-- sort events
-- maintain a count
+The general workflow (the three generator modes, the `stress.sh` / `stress.bat` loop, shrinking, `run_cpp_tests.py`, timing at
+the limits) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is specific to this page.
 
-That still counts as sweep line.
+| Problem | Brute force | Kit |
+| --- | --- | --- |
+| Intersection Points (CSES 1740, motivating) | every horizontal against every vertical, $O(h \cdot v)$ | 11 edge cases, 4 max shapes, checker (the max shape with every pair crossing has a known answer) |
+| Area of Rectangles (CSES 1741, Going Deeper) | covered elementary cells of the compressed grid, $O(n^3)$ | 8 edge cases, 3 max shapes |
+| KINGDOMS, VOTELPH (VNOJ) | point in every polygon / every parabola per query | their own kits ([notes](#practice-ladder)) |
 
-### 5. Equal-Coordinate Events Often Need Batch Reasoning
+The template has its own stress test, `sweep-line-events.test.cpp` (see [The Template](#the-template)).
 
-When many events share the same coordinate, thinking one event at a time can be misleading.
+<CodeFromFile path="solutions/geometry/sweep-line/intersectionpoints.gen.cpp" mark="12-22" />
 
-Often the right invariant is about the whole batch:
+The marked lines are the edge list: the sample; a single horizontal or vertical; only horizontals; verticals one unit inside a
+horizontal's ends; coordinates at $\pm 10^6$; a $3 \times 3$ grid; a vertical ending one unit below a horizontal; verticals at the `x` of a
+horizontal's end but outside its `y` (equal-`x` events); horizontals at the lowest and highest `y`; a vertical just after a horizontal's end. Small inputs have up to 8 segments in a
+box of radius 3 to 6, retried until they satisfy the CSES guarantees. Max inputs have $n = 10^5$ in four shapes: random (endpoints on a
+parity grid so that no endpoint is ever a crossing); every horizontal crossing every vertical ($2.5 \cdot 10^9$); only 3 distinct `y`
+values; only 3 distinct `x` values (many equal-`x` events).
 
-- remove all objects that should already be inactive
-- answer queries at this coordinate
-- then insert all objects that become active here
+<CodeFromFile path="solutions/geometry/sweep-line/intersectionpoints.brute.cpp" />
 
-or the opposite order, depending on the problem's boundary convention.
+Run: `bash ../../../scripts/stress.sh intersectionpoints 300` inside `solutions/geometry/sweep-line` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/geometry/sweep-line --max 4` from the repository root.
 
-So "equal `x`" is not a tiny implementation detail. It is frequently a proof obligation.
+**What the kit caught.** In the solution: an `int` count printed with `%d` (max shape 1, by the checker), the offset $10^6$ instead of
+$10^6 + 1$ (edge 10), no remove events (edge 11, added after small random tests caught it first). In `areaofrectangles.cpp`: `len = 0` whenever
+`cnt = 0`, also at inner nodes (edge 1, the sample), an `int` area (a small test with coordinates near $10^6$), a `+ 1` on lengths
+(edge 1). In the template: the reversed tie order (touch test), `rank(b)` instead of `rank(b + 1)` (the near-miss test), adding the slab
+area after the update instead of before (sample), `len +=` instead of `len =` (sample).
 
-### 6. Closed/Open Semantics Decide Correctness
+**When a sweep test fails,** print the sorted events as `x type id`, and after each query the active `y` values and the count it added:
+the first query whose count differs from the brute force's count for that vertical shows whether the tie order, the range bounds or the
+removals are wrong.
 
-Many bugs are really policy bugs:
+**Edge-case checklist** (the generators and the template test cover all of them):
 
-- is an object active at its left endpoint?
-- at its right endpoint?
-- both?
-- neither?
+- a vertical exactly at a horizontal's start or end, and one ending exactly on a horizontal (touching; template test, edge 9);
+- a near miss by one unit in `x` or `y` (edges 5, 8);
+- coordinates at the limits, the lowest and highest Fenwick index (edges 6, 10);
+- many events with equal `x`, many active segments with equal `y` (max shapes 2, 3);
+- an answer above $2^{31} - 1$ (max shape 1);
+- only one kind of segment, or `n = 1` (edges 2–4).
 
-This is the sweep-line version of boundary policy in point-in-polygon or segment intersection.
+## Going Deeper
 
-### 7. Sweep Line Is Often A Modeling Tool First
+The core counted horizontal-vertical crossings with one sweep and a Fenwick tree. This layer keeps the event skeleton and changes the active
+structure: a cover-count segment tree for the union of rectangles, an ordered set of segments with neighbour checks for general segments
+(Shamos–Hoey, Bentley–Ottmann), nesting sweeps, interval sweeps with one counter, and the wider family of sweeps.
 
-The biggest contest value of sweep line is not memorizing Bentley–Ottmann.
+## Variants
 
-It is learning to ask:
+### Union Of Rectangles: Area And Perimeter
 
-- what is the sweep coordinate?
-- what are the events?
-- what stays stable between them?
-- what is the smallest active structure that captures the needed local information?
+**Problem (CSES [Area of Rectangles](https://cses.fi/problemset/task/1741/)):** $n \le 10^5$ axis-parallel rectangles, coordinates up to
+$10^6$ in absolute value; print the area of their union.
 
-## Beyond Basic Sweep Line
+**What changes:** each rectangle is an insert event at $x_1$ and a remove event at $x_2$ for its `y` range $[y_1, y_2)$. Inside a slab between
+two consecutive event positions the active set is constant, so the covered area of the slab is (covered length on the sweep line) × (slab
+width). The covered length is maintained by a **cover-count segment tree** over the elementary `y` intervals $[ys_i, ys_{i+1})$:
 
-The core contest layer is:
+- `cnt[node]` = how many active rectangles cover the node's whole interval (set on the `O(log n)` canonical nodes, **never pushed down**);
+- `len[node]` = the covered length inside the node: the full length if `cnt[node] > 0`, else the sum of the children (0 at a leaf).
 
-- interval sweeps
-- event sorting
-- active-set maintenance
-- local-neighbor reasoning
+Because every remove exactly undoes an earlier insert on the same canonical nodes, `cnt` never goes negative and no lazy propagation is
+needed; `len[1]` is the covered length of the whole line.
 
-Important next-layer directions include:
+<CodeFromFile path="templates/geometry/sweep-line-events.cpp" mark="81-83,100-101" />
 
-- Bentley–Ottmann reporting all segment intersections
-- rectangle union area with segment trees
-- Fortune-style Voronoi sweeps
-- topological sweep and more advanced arrangement algorithms
+**Example (the CSES sample):** rectangles `(1, 3)–(4, 5)`, `(3, 1)–(7, 4)`, `(5, 3)–(8, 6)`. The slabs between event positions 1, 3, 4, 5, 7, 8:
 
-The right study order is:
+| Slab | Active rectangles | Covered `y` | Length | Area |
+| --- | --- | --- | --- | --- |
+| $[1, 3]$ | first | $[3, 5]$ | 2 | 4 |
+| $[3, 4]$ | first, second | $[1, 5]$ | 4 | 4 |
+| $[4, 5]$ | second | $[1, 4]$ | 3 | 3 |
+| $[5, 7]$ | second, third | $[1, 6]$ | 5 | 10 |
+| $[7, 8]$ | third | $[3, 6]$ | 3 | 3 |
 
-1. master simple interval/event sweeps
-2. internalize active-set semantics and tie-break policies
-3. then move to geometry-heavy neighbor-based sweeps
+Total $4 + 4 + 3 + 10 + 3 = 24$, the sample answer. The full solution is
+[areaofrectangles.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/geometry/sweep-line/areaofrectangles.cpp)
+(the template's function with input and output); 0.05–0.11 s on the max shapes.
 
-## Practice Archetypes
+**Proof sketch.** By the stability invariant the covered set on the sweep line is constant inside each slab; the area is the integral of the
+covered length over `x`, a sum over slabs. In the tree, the node invariant "`len` = covered length of the node's interval, counting only
+rectangles stored at this node or below" holds after every update by induction from the leaves; at the root every active rectangle is stored at
+or below it.
 
-The most common sweep-line-shaped tasks are:
+**Pitfalls:** add the slab's area **before** applying the event at its right end; the area reaches $4 \cdot 10^{12}$ (CSES) or $4 \cdot 10^{18}$
+(template limit): `long long`. Ties at equal `x` do not matter here, because a slab of width 0 adds nothing.
 
-- **interval overlap or coverage counting**
-- **segment-intersection candidate detection**
-- **nested region or polygon parent-child sweeps**
-- **rectangle union / active coverage**
-- **offline queries reinterpreted as sorted events**
+**Perimeter of the union** (IOI 1998 *Picture*): sweep in `x` and add $|len_{after} - len_{before}|$ at each event for the vertical edges, and
+do the same sweep in `y` for the horizontal edges (or count the covered intervals' ends with a second field in the node).
 
-The strongest contest smell is:
+### Interval Sweeps: One Counter
 
-- all-pairs checking looks too slow
-- only endpoints or discrete coordinates seem to matter
-- and a local active order looks meaningful between those coordinates
+The simplest sweeps need no tree: the active set is just its size. **CSES [Restaurant Customers](https://cses.fi/problemset/task/1619/)**:
+arrival and leaving times (all distinct), the maximum number of customers present at once. Events `(a, +1)` and `(b, −1)`, sorted; the answer
+is the largest running sum. When times can repeat, the tie order is the boundary rule again: for closed intervals process `+1` first.
 
-## References And Repo Anchors
+Integer points covered by exactly `k` segments (Codeforces 1000C) turn each closed $[l, r]$ into events at `l` (+1) and `r + 1` (−1),
+a half-open interval, and add the gap length between consecutive events to the counter of the current depth.
 
-Research sweep refreshed on `2026-04-24`.
+### Any Intersection Among General Segments (Shamos–Hoey)
 
-Course / notes:
+**Problem:** `n` arbitrary segments; does any pair intersect (and which)? Timus [1469 No Smoking!](https://acm.timus.ru/problem.aspx?space=1&num=1469):
+$n \le 5 \cdot 10^4$, integer coordinates up to $10^4$ in absolute value.
 
-- [Tufts Computational Geometry: Segment Intersection Using a Sweep Line](https://www.cs.tufts.edu/comp/163/notes05/seg_intersection_handout.pdf)
-- [Carleton Notes: Bentley–Ottmann Sweep](https://people.scs.carleton.ca/~michiel/lecturenotes/ALGGEOM/bentley-ottmann.pdf)
-- [CMU Computational Geometry Lecture 4](https://www.cs.cmu.edu/afs/cs/academic/class/15456-s10/ClassNotes/lecture4.pdf)
+**What changes:** the active set is an **ordered set of segments**, ordered by their `y` on the sweep line, the **local order**. Two segments
+compare by their `y` at $x = \max(a.x_1, b.x_1)$, an `x` where both exist (CP-Algorithms' choice); vertical segments need a fixed rule,
+for example their lower end.
 
-Reference:
+- events are left endpoints (insert) and right endpoints (remove), sorted by `x`, inserts before removes at equal `x` so that touching counts;
+- after inserting `s`, test `s` against its predecessor and successor in the set;
+- before removing `s`, test its predecessor against its successor (they become neighbours);
+- stop at the first intersection found.
 
-- [USACO Guide: Sweep Line](https://usaco.guide/plat/sweep-line)
-- [OI Wiki: Scanline](https://en.oi-wiki.org/geometry/scanning/)
-- [Wikipedia: Sweep Line Algorithm](https://en.wikipedia.org/wiki/Sweep_line_algorithm)
+**Why neighbours suffice (sketch).** Let `p` be the leftmost intersection point. Left of `p` no two segments cross, so the order along the
+sweep line never changes between events and the comparator stays consistent. Among the segments through `p` that are active just left of `p`,
+take two, `a` and `b`, that are adjacent in that order. A segment strictly between them just left of `p` would lie in the narrowing wedge
+between `a` and `b`; it cannot cross them before `p`, and if it reached `p` it would itself pass through `p` (then take it instead of `a` or
+`b`), so it ends before `p`, at a remove event that makes the pair closer to adjacent. Hence `a` and `b` became neighbours at some insert or
+remove event and were tested then. Segments that start exactly at `p` are tested at their insert (inserts before removes at equal `x`). The
+full proof with all degenerate cases is Lemma 2.1 of de Berg et al. This is also why the algorithm **stops** at the first hit: after a
+crossing the stored order is wrong.
 
-Essay / visualization:
+**Pitfalls:** the comparator must be a strict weak order on the active segments (exact integer cross products, no epsilon); equal segments and
+collinear overlaps need a tie-break by index; vertical segments need a fixed rule. `O(n log n)`.
 
-- [Ken Clarkson lecture notes on line-segment intersections](https://kenclarkson.org/cis677/lecture/3/index.html)
+### Reporting All Intersections (Bentley–Ottmann)
 
-Practice:
+To report all `k` intersection points, add **intersection events**: when two neighbours cross ahead of the sweep line, insert their crossing
+into the event queue; at that event swap the two segments in the order and test the new neighbours. With a priority queue of events and a
+balanced tree for the order, the cost is $O((n + k) \log n)$. In contests it is rare (exact rational arithmetic, degenerate cases); counting
+all crossings of axis-parallel segments is the core problem of this page instead.
 
-- [Sweep-Line ladder](../../../practice/ladders/geometry/sweep-line/)
-- [KINGDOMS](../../../practice/ladders/geometry/sweep-line/kingdoms/)
-- [VOTELPH](../../../practice/ladders/geometry/sweep-line/votelph/)
+### Nesting Sweeps: Which Region Contains The Point
 
-Repo anchors:
+When regions are disjoint or nested (convex polygons, circles), a vertical sweep line crosses each active region in one interval, and these
+intervals form a laminar family: any two are nested or disjoint. Keep the interval ends in an ordered set by their current `y`; for a query
+point, the nearest end above it tells which region (or which region's parent) contains it. VNOJ *KINGDOMS* is solved this way in its
+[note](../../../practice/ladders/geometry/sweep-line/kingdoms/). The comparator caveat applies again: compare boundaries at the current `x`,
+which is valid because boundaries never cross.
 
-- topic prerequisite: [Segment Intersection](../segment-intersection/)
-- topic prerequisite: [Polygon Area And Point Location](../polygon-area-point-location/)
-- notebook refresher: [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/)
+### Variant Chooser
 
-## Related Topics
+| Situation | Active structure |
+| --- | --- |
+| how many intervals are open, maximum overlap | one counter (or a [difference array](../../foundations/patterns/difference-arrays/)) |
+| horizontal × vertical crossings, points in rectangles (offline) | Fenwick tree over compressed `y`: `count_hv_intersections` |
+| covered area or perimeter of rectangles | cover-count segment tree: `union_area` |
+| does any pair of general segments intersect | ordered set of segments, neighbour checks (Shamos–Hoey) |
+| all intersection points of general segments | Bentley–Ottmann, $O((n + k) \log n)$ |
+| which nested region contains each query point | ordered set of region boundaries (nesting sweep) |
+| closest pair of points | the strip of [Nearest Pair](../nearest-pair/) |
 
-- [Segment Intersection](../segment-intersection/)
-- [Polygon Area And Point Location](../polygon-area-point-location/)
-- [Counting Geometry](../counting-geometry/)
+## Special Cases And Optimisations
+
+- **Small coordinates:** index the Fenwick tree directly by `y + offset` (the CSES solution); compress only when the range is large.
+- **Batch the events at equal `x`** when a query must see all inserts and none of the removes at its `x`, whatever their types say;
+  the type order in the sort key is the usual way to do it.
+- **Offline rectangle sums:** points with weights and rectangle queries become "insert point at `x`" and two prefix queries per rectangle
+  at $x_1 - 1$ and $x_2$ ([2D Range Queries: Offline Rectangle Sums By Sweep](../../data-structures/2d-range-queries/#offline-rectangle-sums-by-sweep)).
+- **Rotating the sweep:** a sweep in `y` (or along any direction) is the same algorithm on rotated input; angular sweeps around a point
+  sort by polar angle instead ([Counting Geometry](../counting-geometry/)).
+- **Fortune's algorithm** builds the Voronoi diagram in `O(n log n)` with a sweep line and a "beach line" of parabolic arcs; **topological
+  sweep** visits the arrangement of `n` lines in $O(n^2)$ time and `O(n)` memory. Both are rare in contests.
+
+## Connections And History
+
+**Connections.** The sweep is the geometric form of **offline processing**: sort all updates and queries by one coordinate, then answer
+with a 1D structure ([Offline Tricks](../../data-structures/offline-tricks/)). The Fenwick and segment trees are those of
+[Fenwick Tree](../../data-structures/fenwick-tree/) and [Segment Tree](../../data-structures/segment-tree/); the ordered set of segments is a
+balanced tree from [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/). [Nearest Pair](../nearest-pair/) is a sweep whose
+active set shrinks with the answer; [Polygon Area And Point Location](../polygon-area-point-location/) answers one point at a time, while a
+nesting sweep answers many offline. [Interval Trees](../../data-structures/interval-trees/) store intervals for online stabbing queries; a
+sweep answers the same queries offline.
+
+**History.** Shamos and Hoey (1976, "Geometric intersection problems", FOCS) introduced the plane sweep for detecting an intersection among `n`
+segments in `O(n log n)`. Bentley and Ottmann (1979) extended it to report all `k` intersections in $O((n + k) \log n)$. Klee (1977) asked for the measure of a union of intervals; Bentley (1977) solved the
+rectangle version ("Klee's measure problem") with the segment-tree sweep used here. Fortune's
+sweep for Voronoi diagrams dates from 1986, Edelsbrunner and Guibas's topological sweep from 1989.
+
+## Check Yourself
+
+1. On `−4 0 4 0, 0 −2 0 2, 4 −1 4 1, −4 1 −4 3` (one horizontal and three verticals), list the sorted events and the count after each query.
+
+<Hint title="Answer">
+Events: `−4 ins` (the horizontal, $y = 0$), `−4 qry` ($[1, 3]$: 0), `0 qry` ($[-2, 2]$: 1), `4 qry` ($[-1, 1]$: 1, the horizontal's right end), `4 rem`. Answer 2.
+</Hint>
+
+2. Find the bug. It should count crossings with closed segments.
+
+```cpp
+sort(ev.begin(), ev.end(), [](const Event &p, const Event &q) { return p.x < q.x; });
+for (const Event &e : ev) {
+    if (e.type == 0) add(rank(e.a) + 1, +1);
+    else if (e.type == 2) add(rank(e.a) + 1, -1);
+    else count += pre(rank(e.b + 1)) - pre(rank(e.a));
+}
+```
+
+<Hint title="Answer">
+Ties at equal `x` are left in an unspecified order (`sort` is not stable, and even `stable_sort` keeps the input order). A vertical at a horizontal's start or end may run before the insert or after the remove: `0 0 5 0, 5 0 5 3` can print 0. The key must be `(x, type)`.
+</Hint>
+
+3. A statement says segments are **open**: touching at an endpoint does not count, crossings in the interior do. Which tie order and which
+   range bounds does the query need?
+
+<Hint title="Answer">
+Remove before query before insert at equal `x` (so $h.x_1 < v.x < h.x_2$), and the range $[y_1 + 1, y_2 - 1]$ for integer `y` (so $v.y_1 < h.y < v.y_2$).
+</Hint>
+
+4. In `union_area`, why may `cnt[node]` stay on a node and never be pushed to its children, when a lazy segment tree would push it?
+
+<Hint title="Answer">
+Each remove hits exactly the canonical nodes of the matching insert, so a node's `cnt` returns to its old value; the query is always the root's `len`, which only needs `cnt > 0` tests on the path. Nothing ever asks for a child's own count.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say whether a sweep with the template's structures solves it, and which variant.
+
+   - (a) The number of pairs of $2 \cdot 10^5$ intervals that overlap.
+   - (b) The area covered by $10^5$ axis-parallel rectangles.
+   - (c) Whether any two of $5 \cdot 10^4$ arbitrary segments cross.
+   - (d) The closest pair of $2 \cdot 10^5$ points.
+   - (e) For each of $10^5$ online queries "add a rectangle", the current covered area.
+   - (f) The number of grid cells painted by $10^5$ horizontal and vertical strokes of width 1.
+
+<Hint title="Answer">
+(a) yes, an interval sweep: at each start, add the number of open intervals. (b) yes, `union_area`. (c) yes, Shamos–Hoey. (d) the special sweep of [Nearest Pair](../nearest-pair/). (e) not with one offline sweep: the order of queries is given; this needs a dynamic structure. (f) yes: merge collinear strokes, add their lengths, subtract the crossings counted by `count_hv_intersections` (Codeforces 610D).
+</Hint>
+
+6. (Going Deeper) In Shamos–Hoey, why must the sweep stop at the first intersection found?
+
+<Hint title="Answer">
+After two active segments cross, their order along the sweep line swaps, but the set still stores the old order; the comparator is no longer consistent with the stored tree, so later neighbour tests can miss pairs or corrupt the set. Reporting all crossings needs swap events (Bentley–Ottmann).
+</Hint>
+
+## Practice Ladder
+
+Each note names the part of the page it trains. Codeforces problems carry their rating; the VNOJ problem *AREA* is listed in the VNOI Wiki
+sweep-line article and has not been checked against its statement yet.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Restaurant Customers', url: 'https://cses.fi/problemset/task/1619/', note: 'the one-counter interval sweep: +1 at arrival, -1 at leaving (Interval Sweeps)' },
+		{ judge: 'CSES', name: 'Intersection Points', url: 'https://cses.fi/problemset/task/1740/', note: 'motivating problem, solved in full above: Fenwick tree over y, long long count' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Area of Rectangles', url: 'https://cses.fi/problemset/task/1741/', note: 'union area with the cover-count segment tree, solved in Going Deeper' },
+		{ judge: 'Codeforces', name: '1000C - Covered Points Count', url: 'https://codeforces.com/problemset/problem/1000/C', rating: 1700, note: 'closed intervals as half-open events at l and r + 1; add each gap to the current depth (Interval Sweeps)' },
+		{ judge: 'Codeforces', name: '652D - Nested Segments', url: 'https://codeforces.com/problemset/problem/652/D', rating: 1800, note: 'sweep by right end, Fenwick tree over compressed left ends' },
+		{ judge: 'VNOJ', name: 'AREA', url: 'https://oj.vnoi.info/problem/area', note: 'listed in the VNOI Wiki sweep-line article: union area of rectangles (Union Of Rectangles)', verified: false },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1194E - Count The Rectangles', url: 'https://codeforces.com/problemset/problem/1194/E', rating: 2200, note: 'fix the bottom horizontal, sweep upward over horizontals with a Fenwick tree of verticals' },
+		{ judge: 'Codeforces', name: '610D - Vika and Segments', url: 'https://codeforces.com/problemset/problem/610/D', rating: 2300, note: 'merged lengths minus horizontal-vertical crossings: count_hv_intersections after merging' },
+		{ judge: 'Timus', name: '1469 - No Smoking!', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1469', note: 'any intersection among general segments, print a pair (Shamos–Hoey)' },
+		{ judge: 'VNOJ', name: 'KINGDOMS', url: 'https://oj.vnoi.info/problem/kingdoms', note: 'nested convex polygons and point queries: a nesting sweep (solved note)' },
+		{ judge: 'VNOJ', name: 'VOTELPH', url: 'https://oj.vnoi.info/problem/votelph', note: 'offline preprocessing of parabola maxima for many interval queries (solved note)' },
+	]}
+/>
+
+For *Restaurant Customers*:
+
+<Hint n={1}>
+Make `2n` events `(time, ±1)`, sort, and keep the running sum; the answer is its maximum. All times are distinct, so no tie rule is needed.
+</Hint>
+
+For *Covered Points Count*:
+
+<Hint n={1}>
+A closed integer segment $[l, r]$ covers the points $l..r$, the half-open $[l, r + 1)$. Events `(l, +1)`, `(r + 1, −1)`.
+</Hint>
+
+<Hint n={2}>
+After sorting, between two consecutive event positions $x_i < x_{i+1}$ the depth `d` is constant: add $x_{i+1} - x_i$ to `cnt[d]`. Coordinates reach $10^{18}$: `long long`.
+</Hint>
+
+For *Nested Segments*:
+
+<Hint n={1}>
+Segment `j` lies inside segment `i` exactly when $l_i < l_j$ and $r_j < r_i$ (all ends are distinct). Process segments by increasing right end.
+</Hint>
+
+<Hint n={2}>
+When segment `i` is processed, the earlier ones are those with smaller right end; count how many of them have a left end above $l_i$ with a Fenwick tree over the compressed left ends, then insert $l_i$.
+</Hint>
+
+For *AREA*:
+
+<Hint n={1}>
+`union_area` as in the template; check the coordinate range in the statement to choose compression or direct indexing.
+</Hint>
+
+For *Count The Rectangles*:
+
+<Hint n={1}>
+A rectangle is two horizontals and two verticals, each vertical crossing both horizontals. Fix the lower horizontal `h1`; the verticals crossing it are the candidates.
+</Hint>
+
+<Hint n={2}>
+Sweep the other horizontals upward. Keep the candidates still reaching the current height in a Fenwick tree over `x` (remove a vertical once its top is passed). For `h2`, let `c` be the number of candidates inside the common `x` range of `h1` and `h2`: add $c(c - 1)/2$. $O(n^2 \log n)$ for $n \le 5000$.
+</Hint>
+
+For *Vika and Segments*:
+
+<Hint n={1}>
+Merge overlapping strokes on the same row (and on the same column) first; the painted cells are the sum of merged lengths minus the cells counted twice.
+</Hint>
+
+<Hint n={2}>
+A cell counted twice is a crossing of a merged horizontal and a merged vertical: `count_hv_intersections` on the merged strokes, with closed segments.
+</Hint>
+
+For *No Smoking!*:
+
+<Hint n={1}>
+Shamos–Hoey: an ordered set of segment indices with a comparator by `y` at the larger left `x`, exact integer cross products; insert before remove at equal `x`.
+</Hint>
+
+<Hint n={2}>
+Test neighbours after each insert and the two new neighbours before each remove; print the first intersecting pair found and stop. Segments that touch or overlap count as intersecting.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Sweep line: contest checklist">
+
+**Key takeaways:**
+
+- Events + an active set + a structure that answers questions about it; between events nothing changes ([Why It Works](#why-it-works)).
+- The tie order at equal `x` is the boundary rule: insert < query < remove = closed ([Lemma 1](#why-it-works)).
+- Fenwick tree for counts, cover-count segment tree for lengths and areas, ordered set with neighbour checks for general segments.
+
+**Recognition cues:** count crossings or covered area of axis-parallel objects; "does any pair intersect"; many intervals or regions and
+many offline queries.
+
+**Core to know by heart:**
+
+```cpp
+sort(ev.begin(), ev.end(), [](const Event &p, const Event &q) { return p.x != q.x ? p.x < q.x : p.type < q.type; });
+for (const Event &e : ev) {
+    if (e.type == 0) add(rank(e.a) + 1, +1);                       // insert
+    else if (e.type == 2) add(rank(e.a) + 1, -1);                  // remove
+    else count += pre(rank(e.b + 1)) - pre(rank(e.a));             // query [a, b]
+}
+```
+
+**Before submitting:**
+
+- the tie order matches the statement's open or closed boundary ([Mistake 1](#common-mistakes));
+- `rank(b + 1)` at the top of the range, a Fenwick offset that keeps index 0 unused ([Mistakes 2, 4](#common-mistakes));
+- `long long` for counts and areas; every insert has a remove ([Mistakes 3, 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10^5$ segments or rectangles: `O(n log n)`; pairwise only for about $2 \cdot 10^4$.
+
+</Aside>
+
+<TeacherNote>
+**50-minute lesson.**
+
+1. (5 min) Students count the crossings of the CSES sample by hand, then estimate the pairs for $n = 10^5$.
+2. (10 min) The idea: for one vertical, which horizontals matter? Active = crossed by the line $x = v.x$; then a range count over `y`.
+3. (15 min) The worked example in the player: before each query, students say the active set and the count.
+4. (10 min) Ties: the touching cases at $x = 4$ and $x = 7$; what the wrong order prints (6); open versus closed.
+5. (10 min) The Fenwick range count and `rank(b + 1)`; the `long long` count ($2.5 \cdot 10^9$).
+
+**Homework:** CSES Restaurant Customers and Intersection Points (with the kit).
+
+**95-minute lesson.** The 50 minutes above, then:
+
+6. (15 min) Union area: the slab table of the CSES sample on the board; the cover-count tree and why `cnt` is never pushed down.
+7. (15 min) Shamos–Hoey: the local order, neighbour checks, and why the sweep stops at the first crossing.
+8. (15 min) Code `count_hv_intersections` from memory in pairs; run the kit; inject the default tie order and find the failing case.
+
+**Homework:** Area of Rectangles, Covered Points Count, Nested Segments; strong students: Vika and Segments, No Smoking!.
+
+**Board example:** the 8-segment worked example on squared paper, with the sweep line drawn at $x = -2$, $x = 4$ and $x = 7$.
+
+**Questions to ask:** "Which objects does the line cross right now?" "At this `x`, which event must happen first, and why?" "What question do
+we ask the active set?"
+
+**Typical mistakes:** Common Mistakes 1 and 2 most often (boundaries), then 3 (`int` count).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Search for a pair of intersecting segments](https://cp-algorithms.com/geometry/intersecting_segments.html): Shamos–Hoey with the comparator at the larger left `x`, inserts before removes, neighbour checks; Timus 1469.
+- [USACO Guide: Sweep Line](https://usaco.guide/plat/sweep-line): closest pair, segment intersection, Manhattan MST; problem list.
+- Course notes: [Tufts: segment intersection using a sweep line](https://www.cs.tufts.edu/comp/163/notes05/seg_intersection_handout.pdf),
+  [Carleton: Bentley–Ottmann sweep](https://people.scs.carleton.ca/~michiel/lecturenotes/ALGGEOM/bentley-ottmann.pdf),
+  [CMU Computational Geometry, lecture 4](https://www.cs.cmu.edu/afs/cs/academic/class/15456-s10/ClassNotes/lecture4.pdf),
+  [Ken Clarkson: line segment intersection](https://kenclarkson.org/cis677/lecture/3/index.html).
+- de Berg et al., *Computational Geometry: Algorithms and Applications*, Chapter 2 (plane sweep, Bentley–Ottmann) and Chapter 10 (segment trees);
+  [Wikipedia: Sweep line algorithm](https://en.wikipedia.org/wiki/Sweep_line_algorithm).
+- Further reading: [OI Wiki: Scanline](https://en.oi-wiki.org/geometry/scanning/) (Chinese original, machine-translated mirror): rectangle union with a segment tree.
+- M. I. Shamos, D. Hoey, "Geometric intersection problems", FOCS 1976; J. L. Bentley, T. Ottmann, "Algorithms for reporting and counting geometric intersections", *IEEE Transactions on Computers* C-28 (1979).
+
+**Repo anchors:**
+
+- Template: [sweep-line-events.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/sweep-line-events.cpp) (with `sweep-line-events.test.cpp`).
+- Notes: [Intersection Points](../../../practice/ladders/geometry/sweep-line/intersectionpoints/), [Area of Rectangles](../../../practice/ladders/geometry/sweep-line/areaofrectangles/), [KINGDOMS](../../../practice/ladders/geometry/sweep-line/kingdoms/), [VOTELPH](../../../practice/ladders/geometry/sweep-line/votelph/), [Sweep-Line ladder](../../../practice/ladders/geometry/sweep-line/).
+- [Geometry cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Nearest Pair](../nearest-pair/) (a sweep whose strip shrinks with the answer), [Counting Geometry](../counting-geometry/)
+(angular sweeps and counting), [2D Range Queries](../../data-structures/2d-range-queries/) (offline rectangle sums by sweep),
+[Segment Tree](../../data-structures/segment-tree/) (the structure behind union area).

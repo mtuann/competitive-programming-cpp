@@ -1,6 +1,9 @@
 // Problem: Counting Necklaces
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2209
+// Topic: Burnside's lemma over the rotation group C_n
+// Idea: rotation by r has gcd(n, r) cycles of positions; a necklace fixed by it is constant on each cycle,
+//       so fix(r) = m^gcd(n, r). The answer is the average (1/n) * sum over r of m^gcd(n, r) modulo 1e9+7.
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/combinatorics/burnside-polya/countingnecklaces/
 
 #include <iostream>
@@ -8,42 +11,33 @@
 
 using namespace std;
 
-using int64 = long long;
+static constexpr long long MOD = 1'000'000'007;
 
-static constexpr int MOD = 1'000'000'007;
-
-int64 mod_pow(int64 base, int64 exp) {
+long long mod_pow(long long base, long long exp) {
     base %= MOD;
-    int64 result = 1;
+    long long result = 1;
     while (exp > 0) {
-        if (exp & 1LL) {
-            result = result * base % MOD;
-        }
+        if (exp & 1) result = result * base % MOD;
         base = base * base % MOD;
-        exp >>= 1LL;
+        exp >>= 1;
     }
     return result;
 }
 
-int64 mod_inv(int64 x) {
-    return mod_pow(x, MOD - 2);
+long long mod_inv(long long x) { return mod_pow(x % MOD, MOD - 2); }
+
+long long count_necklaces(long long n, long long m) {   // templates/combinatorics/burnside-cyclic-necklaces.cpp
+    long long sum = 0;
+    for (long long r = 0; r < n; ++r) {
+        sum += mod_pow(m, gcd(n, r));
+        if (sum >= MOD) sum -= MOD;
+    }
+    return sum * mod_inv(n) % MOD;
 }
 
 int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
-    int64 n, m;
+    long long n, m;
     cin >> n >> m;
-
-    int64 sum = 0;
-    for (int64 rotation = 0; rotation < n; ++rotation) {
-        sum += mod_pow(m, std::gcd(n, rotation));
-        if (sum >= MOD) {
-            sum -= MOD;
-        }
-    }
-
-    cout << sum * mod_inv(n % MOD) % MOD << '\n';
+    cout << count_necklaces(n, m) << '\n';
     return 0;
 }

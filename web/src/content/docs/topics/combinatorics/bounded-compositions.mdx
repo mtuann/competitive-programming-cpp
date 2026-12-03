@@ -1,583 +1,669 @@
 ---
 title: "Bounded Compositions"
-description: "Bounded compositions are what remains after plain stars and bars stops being exact."
+description: "Count ordered tuples x_1 + ... + x_n = S when every slot has a lower and an upper bound: shift the lower bounds away, then stars and bars with inclusion-exclusion over the slots that break their cap, or a slot-by-slot DP with prefix sums; a cap per slot with 2^n subsets and huge sums, generating functions, any number of parts, gaps between chosen items, and the skeleton-then-gaps decomposition."
 level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
+  - topics/combinatorics/counting-basics
   - topics/combinatorics/inclusion-exclusion
+  - topics/math/modular-arithmetic
+related:
+  - topics/dp/foundations
+  - topics/dp/knapsack-family
+  - topics/math/fft-ntt
+  - topics/math/lucas-theorem
+  - topics/combinatorics/special-counting-sequences
+templates:
+  - templates/combinatorics/bounded-compositions.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard, pageType math. Nothing removed from the old page: the problem model (ordered bins, identical units; nonnegative, positive, bounded and mixed variants), the brute force, the three shifts (remove lower bounds first, upper bounds are the real difficulty, count violations), the invariants (lower-bound shift as a bijection, plain stars and bars and its positive form, PIE for a uniform cap with the t-sum formula, why small-sum DP is safer), the variant chooser (plain stars and bars, uniform-cap PIE, DP, counting-then-DP hybrid, move to full inclusion-exclusion), the four worked examples (positive to nonnegative C(9, 2); x_i <= 3 with sum 7 = C(9, 2) - 3 C(5, 2) = 6; DP cleaner than PIE; VOSFENCE), the three pseudocode blocks (now the template and the Implementation pseudocode), the seven implementation notes (now Common Mistakes, Special Cases and the checklist), the practice archetypes (merged into Use when), the CSE 312, UCSD and CP-Algorithms references and the related topics. Correctness: no false claim found. Template: new templates/combinatorics/bounded-compositions.cpp (Binom, count_uniform, count_bounds_pie with a huge-top binomial, count_bounds_dp with prefix sums; slots 0..n-1, sums indexed by value) with .test.cpp (enumeration on 4000 random small cases, the three routes against each other, the samples of LeetCode 1155 and Codeforces 451E). Added: route line, objectives, start check, key terms, motivating problem LeetCode 1155 Number of Dice Rolls With Target Sum (statement, limits and examples read on leetcode.com), overview figure (the 15 positive solutions of x1 + x2 + x3 = 7 as a grid, 3 over the cap), 5 step figures + the PIE table from viz/bounded-compositions (dp-table engine, numbers asserted in compositions.test.ts), interactive visualizer, the PIE proof, a counterexample (forgetting the shift), a cap per slot by subset PIE (Devu and Flowers), generating functions, any number of parts, gaps between chosen items, history. Figure plan: overview yes, step figures 5, visualizer yes. Kits: numberofdicerolls (brute: enumeration for k^n <= 1e6, else the dice-by-dice DP over every face; 12 edge cases, 4 max shapes; injected bugs: no lower-bound shift caught by edge 2, cap width k + 1 caught by edge 3, all-plus signs caught by edge 3, plain stars and bars caught by edge 3); template test (injected width hi + 1, DP window off by one and a wrong huge-top binomial each caught by an assertion). VNOJ: VOSFENCE kept (Hard), C11TCT added (Medium, verified: false). Open questions: LeetCode as the motivating judge (function signature, stdin wrapper in the repo) is new for the site; AtCoder ABC 132 D and Codeforces 451E / 1096G statements were not fetched (listed for download)."
 ---
 
-Bounded compositions are what remains after plain stars and bars stops being exact.
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import BoundedViz from '~/components/viz/bounded-compositions/BoundedViz.svelte';
+import { messages } from '~/components/viz/bounded-compositions/compositions';
+import { exampleSteps, legendAt, legendOf, overview, pageNumbers, pieRows, stepIndex } from '~/components/viz/bounded-compositions/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The base problem is still:
+export const OV = overview('en');
+export const steps = exampleSteps();
+export const F = stepIndex();
+export const P = pageNumbers();
+export const pie = pieRows();
 
-$$
-x_1 + x_2 + \cdots + x_n = S,
-$$
+*Core route (40 min):* read from here to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-but now each variable has extra constraints such as:
-
-- `x_i \ge L_i`
-- `x_i \le U_i`
-- some slots must be positive
-- different classes of slots have different caps
-
-This topic is the bridge between:
-
-- [Counting Basics](../counting-basics/), where lower bounds are removed by a simple shift
-
-and
-
-- [Inclusion-Exclusion](../inclusion-exclusion/), where upper bounds are repaired by alternating-sign corrections
-
-It also connects naturally to small-sum DP when the total `S` is small enough.
+A **composition** of $S$ into $n$ parts is an ordered tuple $(x_1, \dots, x_n)$ of integers with $x_1 + \dots + x_n = S$. Stars and bars counts them
+when every part is only bounded below. Contest problems usually add a minimum *and* a maximum per part: dice with $k$ faces, boxes with a
+capacity, gaps that must be short. This page counts **bounded compositions** in three ways: a shift for the lower bounds, inclusion-exclusion for
+the upper bounds, and a slot-by-slot DP when the sum is small.
 
 ## At A Glance
 
-- **Use when:** identical units are distributed into ordered bins, but some bins have upper bounds or forced minimums
-- **Core worldview:** reduce lower bounds first, then decide whether upper bounds are best handled by stars-and-bars plus PIE or by direct DP
-- **Main tools:** shifting, stars and bars, inclusion-exclusion on violated caps, small-sum DP
-- **Typical complexity:** formula/PIE in `O(2^n)` over slot types or constraints; DP often in `O(nS)` or `O(nSK)`
-- **Main trap:** applying plain stars and bars after upper bounds already broke the model
+- **Use when:** the statement fixes a sum of $n$ ordered, labelled quantities and bounds each one: "$n$ dice with $k$ faces sum to $T$", "distribute $S$ identical items into $n$ boxes, box $i$ holds at most $c_i$", "each part between $L$ and $U$", "no run longer than $K$", "choose items with at least / at most $d$ between them". Typical limits: $n, S \le 10^6$ with one shared cap (formula), $n \le 20$ with any caps and huge $S$ (subsets), or $n \cdot S \le 10^8$ (DP).
+- **Do not use when:**
+  - there are no upper bounds: plain stars and bars ([Counting Basics](../counting-basics/));
+  - the parts are unordered ($1 + 6$ and $6 + 1$ are the same): that is an integer partition ([Special Counting Sequences](../special-counting-sequences/));
+  - the items are distinct (labelled balls into boxes): products, multinomials or Stirling numbers, not stars and bars;
+  - each part comes from an arbitrary set of values, not an interval: a knapsack-style DP or generating functions ([Knapsack Family](../../dp/knapsack-family/)), see [Going Deeper](#generating-functions).
+- **Key idea:** substitute $y_i = x_i - L_i$ to make every lower bound 0; count all nonnegative solutions with stars and bars; subtract, by inclusion-exclusion, the solutions where some chosen set of parts exceeds its cap (each such part is shifted by its width $U_i - L_i + 1$, which is again stars and bars).
+- **Complexity:** one shared cap: $O(\min(n, S / w))$ binomials after $O(n + S)$ table building; a cap per slot: $O(2^n \cdot n)$; DP with prefix sums: $O(n \cdot S)$ time, $O(S)$ memory ([numbers](#how-far-it-scales)).
+- **Template:** [bounded-compositions.cpp](#the-template): `count_uniform(n, S, lo, hi, B)`, `count_bounds_pie(lo, hi, S)`, `count_bounds_dp(lo, hi, S)`; slots `0..n−1` (0-based; the prose counts $x_1..x_n$), sums indexed by their value, answers modulo $10^9 + 7$.
+- **Main trap:** plain stars and bars once a cap exists, and shifting a violated part by $U + 1$ instead of $U - L + 1$ after the lower-bound shift ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. model a "fixed sum with bounds" statement as $x_1 + \dots + x_n = S$, $L_i \le x_i \le U_i$, and spot when it is not one;
+  2. prove the lower-bound shift and the inclusion-exclusion formula for upper bounds;
+  3. implement the formula and the prefix-sum DP modulo a prime and stress-test them against each other;
+  4. (Going Deeper) handle a cap per slot with huge sums, read the formula as a generating function, and count compositions with any number of parts and gaps between chosen items.
 
-## Problem Model And Notation
+## Before You Start
 
-We count ordered `n`-tuples of integers:
+- **Stars and bars** ([Counting Basics](../counting-basics/)): $x_1 + \dots + x_n = S$ with $x_i \ge 0$ has $\binom{S + n - 1}{n - 1}$ solutions.
+- **Inclusion-exclusion** ([Inclusion-Exclusion](../inclusion-exclusion/)): $|\overline{A_1} \cap \dots \cap \overline{A_n}| = \sum_{T} (-1)^{|T|} |A_T|$ over all subsets $T$, where $A_T$ is the intersection of the $A_i$, $i \in T$.
+- **Binomials modulo a prime** ([Modular Arithmetic](../../math/modular-arithmetic/)): factorial and inverse-factorial tables give $\binom{a}{b} \bmod p$ in $O(1)$.
+- **A DP over prefixes** ([DP Foundations](../../dp/foundations/)): "the number of ways the first $i$ items reach total $s$".
 
-$$
-(x_1, x_2, \dots, x_n)
-$$
-
-such that:
-
-$$
-x_1 + x_2 + \cdots + x_n = S.
-$$
-
-The basic variants are:
-
-- nonnegative compositions: `x_i \ge 0`
-- positive compositions: `x_i \ge 1`
-- bounded compositions: `0 \le x_i \le U`
-- mixed bounds: `L_i \le x_i \le U_i`
-
-The key modeling fact is:
-
-- the bins are ordered / distinguishable
-- the units are identical
-
-So this is still a stars-and-bars family, but with extra restrictions.
-
-## From Brute Force To The Right Idea
-
-### Brute Force: Enumerate Every Tuple
-
-A naive solution is:
-
-- try every `n`-tuple summing to `S`
-- test which ones obey the slot bounds
-
-This is hopeless even for moderate parameters.
-
-But the problem already has a clean algebraic shape:
-
-$$
-x_1 + \cdots + x_n = S.
-$$
-
-The real question is only:
-
-- what do the lower bounds and upper bounds do to the base stars-and-bars model?
-
-### The First Shift: Remove Lower Bounds First
-
-If:
-
-$$
-x_i \ge L_i,
-$$
-
-set:
-
-$$
-y_i = x_i - L_i \ge 0.
-$$
-
-Then:
-
-$$
-y_1 + \cdots + y_n = S - \sum_i L_i.
-$$
-
-This step is mandatory before anything else.
-
-Lower bounds are usually easy.
-
-### The Second Shift: Upper Bounds Are The Real Difficulty
-
-If after shifting you still have:
-
-$$
-0 \le y_i \le U_i',
-$$
-
-then plain stars and bars is no longer valid, because it counts solutions that overshoot some cap.
-
-So now you must choose one of two directions:
-
-- if the caps are small or the total `S` is small, use DP
-- if the number of constrained slots is small and intersections are easy, use inclusion-exclusion
-
-### The Third Shift: Count Violations Rather Than Valid Objects
-
-The clean PIE viewpoint is:
-
-- count all nonnegative solutions first
-- then subtract those where at least one slot exceeds its upper bound
-
-This is exactly the kind of overlap correction PIE is made for.
-
-## Core Invariants And Why They Work
-
-### 1. Shifting Lower Bounds
-
-Suppose:
-
-$$
-x_i \ge L_i.
-$$
-
-Define:
-
-$$
-y_i = x_i - L_i.
-$$
-
-Then:
-
-$$
-y_i \ge 0
-$$
-
-and:
-
-$$
-y_1 + \cdots + y_n = S - \sum_i L_i.
-$$
-
-This is a bijection:
-
-- every valid `x`-tuple corresponds to exactly one nonnegative `y`-tuple
-- and vice versa
-
-So the count is preserved.
-
-This is why lower bounds are considered "easy" in this family.
-
-### 2. Plain Stars And Bars For The Unbounded Version
-
-For nonnegative solutions:
+**Can you start?** If one of these is hard, read the linked page first.
 
-$$
-x_1 + \cdots + x_n = S,
-\qquad x_i \ge 0,
-$$
-
-the count is:
-
-$$
-\binom{S+n-1}{n-1}.
-$$
-
-For positive solutions:
-
-$$
-x_i \ge 1,
-$$
-
-the count becomes:
-
-$$
-\binom{S-1}{n-1}
-$$
-
-after shifting by `1`.
-
-This is the baseline count that upper bounds will later correct.
-
-### 3. Inclusion-Exclusion For Upper Bounds
-
-Suppose after shifting we want:
+1. How many solutions has $x_1 + x_2 + x_3 = 4$ with $x_i \ge 0$?
+2. Of the numbers $1..30$, how many are divisible by 2 or 3?
+3. Compute $\binom{6}{2}$ and $\binom{2}{2}$.
 
-$$
-0 \le y_i \le U
-$$
-
-for all `i`.
-
-Let `A_i` be the bad set where:
+<Hint title="Answers">
+1. $\binom{6}{2} = 15$ ([Counting Basics](../counting-basics/)).
+2. $15 + 10 - 5 = 20$ ([Inclusion-Exclusion](../inclusion-exclusion/)).
+3. $15$ and $1$.
+</Hint>
 
-$$
-y_i \ge U+1.
-$$
-
-To count valid solutions, we compute:
-
-$$
-\#(\text{all nonnegative solutions}) - \left| \bigcup_i A_i \right|.
-$$
+**Key terms**
 
-Now if a subset `T` of variables is forced to violate the cap, then for each `i \in T`, write:
+- **composition:** an ordered tuple of integers with a given sum; $(1, 6)$ and $(6, 1)$ are different compositions of 7.
+- **slot / part:** one coordinate $x_i$; the slots are labelled (ordered), the units are identical.
+- **lower bound $L_i$, upper bound (cap) $U_i$:** $L_i \le x_i \le U_i$; the **width** of slot $i$ is $U_i - L_i + 1$, the number of allowed values.
+- **violation:** after the shift, $y_i \ge U_i - L_i + 1$; inclusion-exclusion removes the tuples with at least one violation.
+- **window sum:** the DP adds a contiguous block of the previous row, dp[i − 1][s − U_i .. s − L_i].
 
-$$
-z_i = y_i - (U+1) \ge 0.
-$$
+## Motivating Problem: Number of Dice Rolls With Target Sum
 
-This reduces the total sum by:
+> You have $n$ dice, each with $k$ faces numbered $1$ to $k$. Count the ways (out of the $k^n$ ordered rolls) to roll them so that the
+> face-up numbers sum to $target$. Print the answer modulo $10^9 + 7$.
+> Limits: $1 \le n, k \le 30$, $1 \le target \le 1000$.
 
-$$
-|T|(U+1).
-$$
+This is LeetCode [1155 Number of Dice Rolls With Target Sum](https://leetcode.com/problems/number-of-dice-rolls-with-target-sum/). LeetCode asks for a function
+`numRollsToTarget(n, k, target)`; the repo's solution reads **input** `n k target` and prints one integer.
 
-So one `|T| = t` intersection contributes:
+| Sample input | Sample output |
+| --- | --- |
+| `1 6 3` | `{P.sample1}` |
+| `2 6 7` | `{P.sample2}` (1+6, 2+5, 3+4, 4+3, 5+2, 6+1) |
+| `30 30 500` | `222616187` |
 
-$$
-\binom{S - t(U+1) + n - 1}{n - 1}
-$$
+In the language of this page: count $x_1 + \dots + x_n = target$ with $1 \le x_i \le k$. A smaller case to keep in mind: three 4-sided dice with
+sum 7 have {P.example} rolls.
 
-when the top is nonnegative, and `0` otherwise.
+## From Brute Force To The Idea
 
-That gives the standard bounded-composition formula:
+### Brute Force: Roll Every Combination
 
-$$
-\sum_{t=0}^{n} (-1)^t \binom{n}{t}
-\binom{S - t(U+1) + n - 1}{n - 1}.
-$$
+Enumerate all $k^n$ rolls and count those with the right sum. With $n = k = 30$ that is $30^{30} \approx 2 \cdot 10^{44}$ rolls: hopeless.
+It stays the right **oracle** for tests while $k^n \le 10^6$.
 
-This is the cleanest proof that upper-bounded stars and bars is really just stars and bars plus PIE.
+### First Shift: Remove The Lower Bounds
 
-### 4. Why Small-Sum DP Is Often Safer
+Write $y_i = x_i - 1$. Then $0 \le y_i \le k - 1$ and $y_1 + \dots + y_n = target - n$. This is a bijection between the rolls and the new
+tuples, so nothing is lost or counted twice. Every lower bound becomes 0 the same way: $y_i = x_i - L_i$ and $S' = S - \sum L_i$.
 
-If:
+### Second Shift: Count Everything, Then Remove The Overshoots
 
-- slot bounds vary by position
-- there are several slot classes
-- `S` is only around `100` or `1000`
+Without the caps, stars and bars counts the nonnegative solutions of $y_1 + \dots + y_n = S'$. Some of them give a die more than $k$ pips. The grid
+below shows all positive solutions of $x_1 + x_2 + x_3 = 7$: each cell is one $(x_1, x_2)$, and $x_3$ is forced.
 
-then a direct DP is often clearer than writing one complicated PIE formula.
+<DpTableFigure state={OV.state} legend={legendOf([OV.state], 'en')} caption={OV.caption} />
 
-The basic DP is:
+What to notice: stars and bars counts the {OV.all} filled cells, $\binom{6}{2}$. The {OV.bad} red cells put a 5 on one die; no cell has two dice over the cap
+(that would need a sum of at least $5 + 5 + 1 = 11$). So the answer is $15 - 3 = 12$.
 
-$$
-dp[i][s] = \text{number of ways to fill the first } i \text{ slots with total } s.
-$$
+### Third Shift: Inclusion-Exclusion Over The Violated Slots
 
-Transitions:
+"Die $i$ is over the cap" means $y_i \ge k$. Force it: $z_i = y_i - k \ge 0$ removes $k$ from the sum, and stars and bars counts the rest. If
+$t$ chosen dice are all over the cap, $tk$ is removed. Inclusion-exclusion over the set of violated dice, grouped by its size $t$:
 
 $$
-dp[i+1][s+v] += dp[i][s]
+\#\text{rolls} = \sum_{t \ge 0} (-1)^t \binom{n}{t} \binom{S' - t k + n - 1}{n - 1}, \qquad S' = target - n,
 $$
-
-for every allowed value `v` of the next slot.
-
-This is often the right contest choice because:
-
-- the state meaning is explicit
-- mixed bounds are easy to encode
-- the risk of sign mistakes disappears
-
-## Variant Chooser
-
-### Use Plain Stars And Bars When
-
-- there are no upper bounds
-- and after shifting, every slot is simply nonnegative
-
-This is the [Counting Basics](../counting-basics/) layer.
-
-### Use Bounded-Composition PIE When
 
-- many slots share the same upper bound
-- or the intersection after violating some caps still has a clean closed form
-- and the number of bounded slots is small enough to tolerate subset-size or subset iteration logic
+with the terms stopping when $S' - tk < 0$. For three 4-sided dice and sum 7: $S' = 4$, and
 
-Canonical smells:
+<table>
+	<thead>
+		<tr><th>t (dice over 4)</th><th>C(3, t)</th><th>sum left = 4 − 4t</th><th>C(left + 2, 2)</th><th>signed term</th></tr>
+	</thead>
+	<tbody>
+		{pie.rows.map((row) => (
+			<tr><td>{row.t}</td><td>{row.ways}</td><td>{row.left}</td><td>{row.free}</td><td>{row.term}</td></tr>
+		))}
+	</tbody>
+</table>
 
-- "each bin can contain at most `K` items"
-- "no run can exceed `K-1`"
-- all constrained slots look structurally similar
+The total is {pie.total}: exactly the grid above.
 
-When every bounded slot has the same cap, the PIE often compresses from "iterate all subsets" into "sum over the number of violated slots `t`".
+### How Far It Scales
 
-### Use DP When
+- **Time.** The motivating problem needs at most $n + 1 = 31$ terms after building factorial tables up to $target + n \le 1030$: microseconds.
+  The template's `count_uniform` with $n = S = 10^6$, including tables up to $2 \cdot 10^6$, ran in 0.017 s. The DP alternative costs $n \cdot S$
+  window sums: $3 \cdot 10^4$ here, and $10^8$ for $n = 1000$, $S = 10^5$ (0.36 s measured).
+- **Memory.** Two `long long` tables of size $S + n$: 32 MB at $2 \cdot 10^6$. The DP keeps one row and its prefix sums, $16 (S + 2)$ bytes.
+- **Without prefix sums** the DP tries every face: $n \cdot S \cdot k$ steps, $9 \cdot 10^5$ here (fine), but $10^{10}$ for $n = 1000$, $S = 10^5$, $k = 100$.
 
-- the total sum `S` is small
-- bounds differ by slot
-- slots come in several structural classes
-- the counting model is already decomposed into a manageable number of gaps/groups
+| Shape | plain DP $O(nSk)$ | prefix-sum DP $O(nS)$ | formula $O(n + S)$ |
+| --- | --- | --- | --- |
+| $n = k = 30$, $S = 1000$ (this problem) | $9 \cdot 10^5$, yes | $3 \cdot 10^4$, yes | yes |
+| $n = 1000$, $S = 10^5$, $k = 100$ | $10^{10}$, no | $10^8$, yes (0.36 s) | yes |
+| $n = S = 10^6$ | no | $10^{12}$, no | yes (0.017 s) |
+| $n = 20$, $S = 10^{14}$, a cap per slot | no | no | no: [subset form](#a-cap-per-slot-subset-inclusion-exclusion), 0.05 s |
 
-This is often the better route in olympiad-style practice problems.
+## Worked Example, Step By Step
 
-### Use Counting-Then-DP Hybrid When
+Three 4-sided dice, sum 7: `count_bounds_dp` with $n = 3$, every slot in $[1, 4]$, $S = 7$. Row $i$ holds, for each sum $s$, the number of ways the first
+$i$ dice reach $s$. Each figure is one step of the [visualizer](#guided-exercise).
 
-- first count a skeleton combinatorially
-- then count how extra mass is distributed into bounded gaps
+### Step 1: The Empty Prefix
 
-This is exactly the shape of [VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/):
+<DpTableFigure steps={steps} at={F.start} messages={messages} lang="en" legend={legendAt(F.start, 'en')} />
 
-- count the red/blue skeleton
-- then count white-gap placements under positivity and cap constraints
+What to notice: with no die rolled, only the sum 0 is reachable. Row 0 is the base case, not a special rule.
 
-### Move To Full Inclusion-Exclusion Or Another Topic When
+### Step 2: One Die
 
-- upper bounds are irregular and the bad-set intersections are the real structure
-- or the overlap logic is now the main difficulty
+<DpTableFigure steps={steps} at={F.row1} messages={messages} lang="en" legend={legendAt(F.row1, 'en')} />
 
-Then you are really in [Inclusion-Exclusion](../inclusion-exclusion/), not just bounded compositions.
-
-## Worked Examples
-
-### Example 1: Positive To Nonnegative
-
-Count:
-
-$$
-x_1 + x_2 + x_3 = 10,
-\qquad x_i \ge 1.
-$$
-
-Shift:
-
-$$
-y_i = x_i - 1 \ge 0.
-$$
+What to notice: dp[1][s] adds row 0 over the window $s - 4 .. s - 1$; only $s = 1..4$ see the 1 in column 0. The arrow labels show the value $x$ of the new die.
 
-Then:
+### Step 3: Two Dice, A Full Window
 
-$$
-y_1 + y_2 + y_3 = 7.
-$$
+<DpTableFigure steps={steps} at={F.mid} messages={messages} lang="en" legend={legendAt(F.mid, 'en')} />
 
-So the answer is:
+What to notice: the window has four cells, one per face. The prefix sums of row 1 give it in one subtraction, whatever $k$ is.
 
-$$
-\binom{7+3-1}{3-1} = \binom{9}{2}.
-$$
+### Step 4: Two Dice, The Cap Cuts The Window
 
-This is the basic lower-bound shift.
+<DpTableFigure steps={steps} at={F.cap} messages={messages} lang="en" legend={legendAt(F.cap, 'en')} />
 
-### Example 2: Uniform Upper Bound
+What to notice: for $s = 7$ the window is $3..6$ (a die shows at most 4, so at least $7 - 4 = 3$ must come from the first die), and only (3, 4) and (4, 3) remain. This is where the upper bound acts.
 
-Count:
+### Step 5: The Answer
 
-$$
-x_1 + x_2 + x_3 = 7,
-\qquad 0 \le x_i \le 3.
-$$
+<DpTableFigure steps={steps} at={F.last} messages={messages} lang="en" legend={legendAt(F.last, 'en')} />
 
-Start with all nonnegative solutions:
+What to notice: dp[3][7] = 1 + 2 + 3 + 4 = {P.lastRow[7]}, the same number as the inclusion-exclusion table. The last row is
+$0, 0, 0, 1, 3, 6, 10, 12$: the DP gives every target at once, the formula one target per evaluation.
 
-$$
-\binom{7+3-1}{2} = \binom{9}{2}.
-$$
+## Guided Exercise
 
-Now subtract bad solutions where some `x_i \ge 4`.
+The visualizer runs the template's `count_bounds_dp` with the same bounds on every slot. Type `n lo hi S` ($n \le 5$, $0 \le lo \le hi \le 6$,
+$S \le 12$), press Random, or step through the worked example; the last step checks the answer with inclusion-exclusion.
 
-For one chosen violating variable, shift by `4`, leaving:
+<BoundedViz client:visible lang="en" />
 
-$$
-\binom{3+3-1}{2} = \binom{5}{2}.
-$$
+1. Run `3 1 4 7`. Before each row of dice, predict the first and last nonzero column.
+2. Run `2 1 6 7` (sample 2). Which cell of row 1 contributes to dp[2][7], and why is the answer 6?
+3. Run `3 0 3 7` (the old page's example: $x_i \le 3$). Predict the answer from $\binom{9}{2} - 3\binom{5}{2}$ first.
+4. Run `4 2 2 8` and `4 2 2 9`. What does a width of 1 do to the table?
+5. Run `3 0 6 4`. Why does no cap matter, and which stars-and-bars binomial is the answer?
 
-There are `3` choices of violating variable, so subtract:
+<Hint title="Check 1">
+Row 1: columns 1..4; row 2: 2..8 (cut at 7); row 3: 3..7. Row $i$ is nonzero from $i \cdot lo$ to $i \cdot hi$.
+</Hint>
 
-$$
-3\binom{5}{2}.
-$$
+<Hint title="Check 2">
+dp[2][7] adds dp[1][1..6], six cells equal to 1: the first die shows 1..6 and the second one is forced to $7 - x_1$, which is in range every time.
+</Hint>
 
-For two simultaneous violations, the remaining sum would be negative, so those terms vanish.
+<Hint title="Check 3">
+$36 - 30 = 6$: the tuples are the permutations of (3, 3, 1) and (3, 2, 2), three each.
+</Hint>
 
-Final answer:
+<Hint title="Check 4">
+Each slot is forced to 2: only the sum 8 is reachable, with exactly 1 way; 9 gives 0.
+</Hint>
 
-$$
-\binom{9}{2} - 3\binom{5}{2}.
-$$
+<Hint title="Check 5">
+No single slot can exceed 4 when the total is 4, so every cap is slack: $\binom{4 + 2}{2} = 15$.
+</Hint>
 
-This is the cleanest bounded-stars-and-bars PIE example.
+## Why It Works
 
-### Example 3: Why DP Can Be Cleaner Than PIE
+### The Lower-Bound Shift Is A Bijection
 
-Suppose there are:
+The map $(x_1, \dots, x_n) \mapsto (x_1 - L_1, \dots, x_n - L_n)$ sends solutions of $\sum x_i = S$, $L_i \le x_i \le U_i$ to solutions of
+$\sum y_i = S - \sum L_i$, $0 \le y_i \le U_i - L_i$, and adding the $L_i$ back is its inverse. Equal counts. If $S - \sum L_i < 0$ there are none. $\square$
 
-- some forced-positive gaps
-- some optional gaps
-- and different gaps have different caps
+### Inclusion-Exclusion Over The Caps
 
-You could still try to force a formula, but the DP:
+Let $\Omega$ be the nonnegative solutions of $\sum y_i = S'$ and $A_i$ the ones with $y_i \ge w_i$, where $w_i = U_i - L_i + 1$. The valid tuples are
+$\Omega \setminus (A_1 \cup \dots \cup A_n)$, so
 
 $$
-dp[i][s]
+\#\text{valid} = \sum_{T \subseteq \{1..n\}} (-1)^{|T|} |A_T|, \qquad |A_T| = \binom{S' - \sum_{i \in T} w_i + n - 1}{n - 1},
 $$
-
-often matches the statement more directly.
-
-That is not a failure of combinatorics. It is good modeling discipline.
-
-### Example 4: VOSFENCE
-
-[VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/) is a strong example because it splits one messy problem into two layers:
 
-1. count the red/blue skeleton by transition structure
-2. count bounded white-gap placements
+because substituting $z_i = y_i - w_i$ for $i \in T$ is again a bijection onto nonnegative solutions with sum $S' - \sum_{i \in T} w_i$ (and $|A_T| = 0$ when that is negative).
+With one shared width $w$, $|A_T|$ depends only on $t = |T|$, and the $\binom{n}{t}$ subsets of size $t$ collapse into one term. $\square$
 
-The bounded-composition layer appears after:
+### The DP Recurrence
 
-- some gaps are forced positive
-- every gap has cap `K-1`
-- the total white count is fixed
+Split the solutions counted by dp[i][s] by the value $v$ of slot $i$: the first $i - 1$ slots then sum to $s - v$, so
+$dp[i][s] = \sum_{v = L_i}^{U_i} dp[i-1][s - v]$, a contiguous window of the previous row. With $pre[j] = dp[i-1][0] + \dots + dp[i-1][j-1]$ the window is
+$pre[b + 1] - pre[a]$ with $a = \max(s - U_i, 0)$, $b = s - L_i$. The cases are disjoint and cover everything, so the sum is exact. $\square$
 
-The final solution uses small DP because the totals are small and the gap classes are explicit.
+### Counterexample: Forgetting The Shift In The Cap
 
-## Algorithms And Pseudocode
+Take $1 \le x_i \le 4$, $n = 3$, $S = 7$, and apply the cap formula to the original variables: "violation means $x_i \ge 5$, remove 5". That counts
+$\binom{9}{2} - 3\binom{4}{2} = 36 - 18 = 18$, which includes tuples with a 0. After the shift the width is $4 - 1 + 1 = 4$, not 5, and the formula
+must start from $S' = 4$: $15 - 3 = 12$. Shift first, then use widths ([mistakes 2 and 3](#common-mistakes)).
 
-### Shift Lower Bounds
+## Implementation
 
 ```text
-for each slot i:
-    S -= lower_bound[i]
-if S < 0:
-    answer = 0
-else:
-    continue with nonnegative model
-```
-
-### DP For Bounded Compositions
-
-```text
-dp[0][0] = 1
-for i in 0..n-1:
-    for s in 0..S:
-        for v in allowed_values_of_slot_i:
-            if s + v <= S:
-                dp[i+1][s+v] += dp[i][s]
-```
-
-With prefix sums, many such transitions can be optimized, but the conceptual baseline is this slot-by-slot DP.
-
-### PIE For Uniform Upper Bounds
-
-```text
+S' = S - sum of lower bounds; if S' < 0: answer 0
 answer = 0
-for t in 0..n:
-    remaining = S - t * (U + 1)
-    if remaining < 0:
-        break
-    term = C(n, t) * C(remaining + n - 1, n - 1)
-    if t is even: answer += term
-    else:         answer -= term
+for t = 0, 1, ... while t * width <= S':
+    term = C(n, t) * C(S' - t * width + n - 1, n - 1)
+    answer += (t even ? term : -term)          # modulo p
 ```
 
-This is the standard bounded-stars-and-bars formula in executable form.
+### The Template
 
-## Implementation Notes
+<CodeFromFile path="templates/combinatorics/bounded-compositions.cpp" mark="52-63,86-97" />
 
-### 1. Lower Bounds First, Always
+- **Lines 52–63 (`count_uniform`):** line 54 is the shift, line 55 the width $U - L + 1$; the loop stops as soon as $t$ violations would need more than the remaining sum, so no binomial gets a negative top.
+- **Lines 86–97 (`count_bounds_dp`):** one rolling row `ways` and its prefix sums `pre`; line 93 is the window sum (with `+ MOD` because of the subtraction). It returns every sum $0..S$.
+- **`count_bounds_pie` (lines 65–84)** handles a different cap per slot and a huge $S$ ([Going Deeper](#a-cap-per-slot-subset-inclusion-exclusion)).
+- `Binom` holds $0!..max\_n!$ and their inverses; `count_uniform` needs $max\_n \ge S' + n - 1$.
 
-Do not mix lower-bound handling and upper-bound handling in the same step unless you are very sure of the algebra.
+### Full Solution Of The Motivating Problem
 
-First shift:
+<CodeFromFile path="solutions/combinatorics/bounded-compositions/numberofdicerolls.cpp" mark="42-48" />
 
-- remove the minimums
+Implementation notes:
 
-Then solve the remaining nonnegative problem.
+- The tables go up to $target + n$, which covers $\binom{S' + n - 1}{n - 1}$ and $\binom{n}{t}$.
+- If $target < n$ then $S' < 0$, the loop body never runs, and the answer is 0; if $target > nk$ the terms cancel to 0.
+- The subtraction adds `MOD` before `% MOD`, so `answer` never becomes negative.
 
-### 2. Plain Stars And Bars Dies The Moment Upper Bounds Matter
+## Common Mistakes
 
-Once caps are present, the simple formula is no longer exact.
+**1. Plain stars and bars once a cap exists.**
 
-That is the most common wrong turn in this topic.
+```cpp
+cout << C(target - 1, n - 1) << '\n';   // WRONG: counts dice that show more than k
+```
 
-### 3. Negative Remaining Sum Means Zero Ways
+Test: samples 1 and 2 pass by luck (no cap can bind), `30 30 500` (edge 3) fails. Any $k < target - n + 1$ is a cap that binds.
 
-After shifts or PIE corrections, if the remaining sum becomes negative, that branch contributes `0`.
+**2. The cap width without the lower bound.**
 
-This sounds trivial, but it is one of the most frequent algebra-to-code mistakes.
+```cpp
+long long term = C(n, t) * C(S - t * (k + 1) + n - 1, n - 1) % MOD;   // WRONG: after the shift the width is k
+```
 
-### 4. DP Is Not "Less Mathematical"
+Test: edge 3 (`30 30 500`). After $y_i = x_i - 1$ a violation is $y_i \ge k$, not $y_i \ge k + 1$ ([counterexample](#counterexample-forgetting-the-shift-in-the-cap)).
 
-If the slots fall into several classes and `S` is small, DP is often the cleanest implementation of the composition model.
+**3. No lower-bound shift at all.**
 
-Using DP here is still doing combinatorics correctly.
+```cpp
+long long S = target;   // WRONG: each die shows at least 1
+```
 
-### 5. Ordered Bins Are Part Of The Model
+Test: sample 2 (edge 2) prints a different number than 6: the formula then counts rolls where a die shows 0.
 
-These are compositions, not partitions.
+**4. Every term added.**
 
-So:
+```cpp
+answer = (answer + term) % MOD;   // WRONG: odd t must be subtracted
+```
 
-- `(2, 1, 0)` and `(1, 2, 0)` are different unless the statement explicitly says otherwise
+Test: edge 3. The samples with one term pass, so the large sample matters.
 
-### 6. Tiny Brute Force Is Great Here Too
+**5. Treating the parts as unordered.**
 
-For small `n`, `S`, and `U`, brute-force enumeration is a very good sanity check for:
+```cpp
+// counted (1, 6), (2, 5), (3, 4) only: 3
+```
 
-- the lower-bound shift
-- the cap interpretation
-- DP versus PIE agreement
+Test: sample 2 expects 6. Dice (boxes, slots) are labelled; an unordered count is an integer partition and needs a different method.
 
-### 7. Unequal Caps Usually Destroy The Clean Closed Formula
+## Generate Tests And Compare
 
-The compact alternating-sum formula is cleanest when every bounded slot behaves the same way.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on the
+[stress-testing workflow](../../../notebook/stress-testing-workflow/) page. This section keeps only what is specific to bounded compositions.
 
-If caps differ heavily by slot, the uniform `t`-based formula usually disappears, and the better choices are often:
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Number of Dice Rolls (motivating) | enumerate all $k^n$ rolls when $k^n \le 10^6$, else the dice-by-dice DP trying every face ($O(n \cdot target \cdot k)$) | 12 |
+| [VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/) | enumerate every fence of $W + B + R \le 12$ bars | 7 |
+| template | enumerate every tuple (4000 random cases, $n \le 5$, $S \le 24$); the three routes against each other up to $S = 600$; Devu and Flowers samples | in `.test.cpp` |
 
-- full subset PIE
-- or direct DP
+<CodeFromFile path="solutions/combinatorics/bounded-compositions/numberofdicerolls.gen.cpp" mark="6-18" />
 
-## Practice Archetypes
+The marked lines are the edge-case list. Small tests have $n \le 5$, $k \le 6$ and a target up to $nk + 2$ (enumerable). Max tests: $n = k = 30$ with a random target, 465 (the middle, the largest count), 1000 and 500.
 
-The most common bounded-composition-shaped tasks are:
+<CodeFromFile path="solutions/combinatorics/bounded-compositions/numberofdicerolls.brute.cpp" />
 
-- **bounded stars and bars**
-- **distribute identical mass into gaps with caps**
-- **count after some gaps are forced positive**
-- **choose a skeleton first, then fill bounded gaps**
-- **small-total counting where DP is the clean bounded-composition engine**
+Run: `bash ../../../scripts/stress.sh numberofdicerolls 500` inside `solutions/combinatorics/bounded-compositions` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/combinatorics/bounded-compositions.cpp templates/combinatorics/bounded-compositions.test.cpp solutions/combinatorics/bounded-compositions --max 3`.
 
-Strong contest smells include:
+**What the kit caught.** With injected bugs: no lower-bound shift ([mistake 3](#common-mistakes)) fails edge 2; the width $k + 1$ ([mistake 2](#common-mistakes)), all-plus signs
+([mistake 4](#common-mistakes)) and plain stars and bars ([mistake 1](#common-mistakes)) pass the two small samples and fail edge 3. In the template test, the width $hi + 1$, a DP window shifted by one and
+a wrong huge-top binomial each break an assertion.
 
-- an equation like `x_1 + \cdots + x_n = S`
-- some `x_i` must be positive
-- some `x_i` cannot exceed a cap
-- the statement is really about gaps, runs, or separators with bounded sizes
+**When a test fails,** print the PIE terms one per line ($t$, $\binom{n}{t}$, the remaining sum, the signed term), as in the
+[table above](#third-shift-inclusion-exclusion-over-the-violated-slots), and the DP row for the same input; the first $t$ where the formula and the DP
+disagree with the brute force points at the width or the sign.
 
-## References And Repo Anchors
+**Edge-case checklist for bounded compositions:**
 
-Research sweep refreshed on `2026-04-24`.
+- the sum below $\sum L_i$ or above $\sum U_i$ (answer 0);
+- exactly $\sum L_i$ or exactly $\sum U_i$ (answer 1);
+- width 1 (every slot forced) and caps that never bind;
+- one slot; many slots with a small sum;
+- the largest count (the middle sum) for overflow and modular reduction.
 
-Primary / course:
+The generator covers all five.
 
-- [Washington CSE 312: Counting, stars and bars, inclusion-exclusion](https://courses.cs.washington.edu/courses/cse312/25wi/lecture/03-inclusion-exclusion.pdf)
-- [UCSD compositions and partitions slides](https://mathweb.ucsd.edu/~gptesler/184a/slides/184a_ch5slides_f17-handout.pdf)
+## Going Deeper
 
-Reference:
+The core counted one shared interval per slot. This layer is the reference: a cap per slot with huge sums, the generating-function view,
+compositions with any number of parts, gaps between chosen items, and the decomposition into a skeleton and bounded gaps.
 
-- [CP-Algorithms: Stars and Bars](https://cp-algorithms.com/combinatorics/stars_and_bars.html)
-- [CP-Algorithms: Inclusion-Exclusion Principle](https://cp-algorithms.com/combinatorics/inclusion-exclusion.html)
+## Variants
 
-Practice:
+### A Cap Per Slot: Subset Inclusion-Exclusion
 
-- [VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/)
+When every slot has its own width $w_i$, the term $|A_T|$ depends on $\sum_{i \in T} w_i$, so the loop runs over all $2^n$ subsets. Codeforces
+451E *Devu and Flowers* is the classic: $n \le 20$ boxes, box $i$ has $f_i \le 10^{12}$ flowers, pick $s \le 10^{14}$ flowers in total. The binomial
+$\binom{rest + n - 1}{n - 1}$ has a huge top and a small bottom, so compute it as a product of $n - 1$ factors times $1 / (n-1)!$ (line 80 of the template).
 
-Repo anchors:
+*Example:* boxes with caps $(1, 3, 2)$ and $s = 5$: widths $(2, 4, 3)$, and only the subsets whose widths add up to at most 5 survive: $\binom{7}{2} - \binom{5}{2} - \binom{3}{2} - \binom{4}{2} + \binom{2}{2} = 21 - 10 - 3 - 6 + 1 = {P.devu[2]}$ (the last term is boxes 1 and 3 together).
 
-- ladder: [Bounded Compositions ladder](../../../practice/ladders/combinatorics/bounded-compositions/)
-- notebook refresher: [Combinatorics Cheatsheet](../../../notebook/combinatorics-cheatsheet/)
-- adjacent topic: [Counting Basics](../counting-basics/)
-- adjacent topic: [Inclusion-Exclusion](../inclusion-exclusion/)
+**Pitfall:** $rest + i$ can exceed $10^{14}$: reduce it modulo $p$ before multiplying, and keep $n - 1 < p$ so that $(n-1)!$ is invertible.
 
-## Related Topics
+### Small Sums: The Prefix-Sum DP
 
-- [Counting Basics](../counting-basics/)
-- [Inclusion-Exclusion](../inclusion-exclusion/)
-- [DP Foundations](../../dp/foundations/)
-- [Modular Arithmetic](../../math/modular-arithmetic/)
+The DP needs no formula, handles a different interval per slot, and returns every target at once. It is the safe choice whenever $n \cdot S$ fits
+(roughly $10^8$). If a slot's allowed values are not an interval (only even values, a set of coin values), the window becomes a general sum over the set:
+that is the [knapsack](../../dp/knapsack-family/) counting DP, $O(n \cdot S \cdot |set|)$.
+
+**Pitfall:** the window $a = \max(s - U_i, 0)$, $b = s - L_i$ is empty when $b < a$ (only when $s < L_i$); writing the read without that check reads `pre[-1]`.
+
+### Generating Functions
+
+Slot $i$ contributes the polynomial $x^{L_i} + x^{L_i + 1} + \dots + x^{U_i}$, and the answer is the coefficient of $x^S$ in the product. With one shared interval,
+
+$$
+\left(x^L \frac{1 - x^w}{1 - x}\right)^n = x^{nL} \sum_t (-1)^t \binom{n}{t} x^{tw} \sum_j \binom{j + n - 1}{n - 1} x^j,
+$$
+
+and reading off $x^S$ gives exactly the inclusion-exclusion formula. For three 4-sided dice: the coefficient of $x^7$ in $(x + x^2 + x^3 + x^4)^3$ is {P.gf}.
+When many targets or a square of the counts are needed, raise the polynomial to the $n$-th power with [FFT / NTT](../../math/fft-ntt/): Codeforces 1096G *Lucky Tickets* counts
+tickets whose two halves have equal digit sums, $\sum_s c_s^2$ with $c_s$ the coefficients of $(\sum_{d \in D} x^d)^{n/2}$.
+
+**Pitfall:** the product of $n$ polynomials of degree $U$ has degree $nU$; size the NTT for that, or cut at $S$ after each multiplication.
+
+### Any Number Of Parts
+
+If the number of parts is free (CSES *Dice Combinations*: throw a die "one or more times"), the count satisfies
+$f(s) = \sum_{v = L}^{U} f(s - v)$ with $f(0) = 1$: a linear recurrence, $O(S)$ with a sliding window sum. Parts in $\{1, 2\}$ give Fibonacci numbers ($4$ has {P.anyParts4} compositions).
+Binary strings of length $\ell$ with no run of more than $K$ ones satisfy the same kind of window recurrence: there are {P.noRun} strings of length 6 with no run longer than 2.
+
+**Pitfall:** "one or more parts" excludes $s = 0$ from the answer but not from the recurrence; keep $f(0) = 1$.
+
+### Gaps Between Chosen Items
+
+Choosing $r$ of $m$ positions in a row with no two adjacent is a composition of the $m - r$ unchosen positions into $r + 1$ gaps, the inner $r - 1$ gaps at least 1.
+Shift those away: $\binom{m - r + 1}{r}$ ways ({P.nonAdjacent} for $m = 5$, $r = 2$). "At least $d$ apart" shifts by $d$ per inner gap, and "at most $D$ apart" puts a cap on the gaps:
+a bounded composition again. VNOJ C11TCT asks the non-adjacent count with $m$ up to $10^{16}$ modulo the prime 100003, so the binomial needs [Lucas's theorem](../../math/lucas-theorem/).
+
+**Pitfall:** the two outer gaps may be empty, the inner ones may not; mixing them up shifts the answer by a few binomials.
+
+### Skeleton Then Bounded Gaps
+
+Some counts split into a skeleton and fillers. [VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/) counts fences of white, blue and red bars with
+exactly $M$ blue–red adjacencies and no $K$ whites in a row: first count the blue/red skeleton by its number of colour changes (binomials), then distribute the whites into the
+gaps of the skeleton. Some gaps must be positive (they break a blue–red adjacency) and every gap has cap $K - 1$: a bounded composition with two classes of slots, solved by the DP
+because $W \le 100$.
+
+**Pitfall:** the cap and the positivity depend on the gap's class; write one DP per class and combine them with a convolution over the number of whites.
+
+### Variant Chooser
+
+| Situation | Use | Cost |
+| --- | --- | --- |
+| no caps | stars and bars after the shift | $O(1)$ with tables |
+| one shared interval, large $n$ and $S$ | `count_uniform` | $O(n + S)$ |
+| a cap per slot, $n \le 20$, huge $S$ | `count_bounds_pie` | $O(2^n \cdot n)$ |
+| $n \cdot S \le 10^8$, any intervals | `count_bounds_dp` | $O(n S)$ |
+| allowed values not an interval | knapsack DP or generating functions | $O(nS \cdot \vert set \vert)$ or NTT |
+| any number of parts | linear recurrence with a window sum | $O(S)$ |
+| gaps between chosen items | shift the inner gaps, then binomials | $O(1)$ (Lucas for small $p$) |
+| skeleton plus gaps of several classes | count the skeleton, DP per gap class | problem-specific |
+
+When the caps are irregular and the intersections themselves are the hard part, you are doing general [inclusion-exclusion](../inclusion-exclusion/).
+
+## Special Cases And Optimisations
+
+- **Few terms.** The uniform sum stops at $t \le S' / w$, so a large $n$ with a small $S'$ costs only $S'/w + 1$ terms; $\binom{n}{t}$ can then be built term by term ($\binom{n}{t+1} = \binom{n}{t} \frac{n - t}{t + 1}$) even for $n = 10^{18}$.
+- **A small prime modulus.** If $p \le S + n$, factorial tables contain 0; use Lucas's theorem for every binomial.
+- **Exact answers.** Without a modulus, the alternating sum has huge intermediate terms; use `__int128` or check that the largest term fits.
+- **Symmetry.** Replacing $x_i$ by $U_i + L_i - x_i$ maps sum $S$ to $\sum (L_i + U_i) - S$, so the counts are symmetric around the middle sum (465 for 30 dice with 30 faces, where the count is largest).
+- **Empty input.** $n = 0$: one composition (the empty one) when $S = 0$, else none; the template handles it.
+
+## Connections And History
+
+- **Counting basics and inclusion-exclusion.** The page is stars and bars plus a shift ([Counting Basics](../counting-basics/)), corrected by [Inclusion-Exclusion](../inclusion-exclusion/) over the caps.
+- **DP.** The window-sum DP is a counting knapsack with interval weights ([Knapsack Family](../../dp/knapsack-family/)); prefix sums turn $O(nSk)$ into $O(nS)$.
+- **Polynomials.** The generating-function view leads to [FFT / NTT](../../math/fft-ntt/) when the polynomial power is large.
+- **Number theory.** Small prime moduli need [Lucas's theorem](../../math/lucas-theorem/).
+- **History.** The alternating formula for the number of ways to throw a sum with $n$ dice goes back to Abraham de Moivre in the 18th century. P. A. MacMahon studied compositions systematically ("Memoir on the theory of the compositions of numbers", 1893), and the name "stars and bars" was popularised by W. Feller's probability textbook (1950).
+
+## Check Yourself
+
+1. Count $x_1 + x_2 + x_3 + x_4 = 10$ with $0 \le x_i \le 4$.
+
+<Hint title="Answer">
+$\binom{13}{3} - 4\binom{8}{3} + 6\binom{3}{3} = 286 - 224 + 6 = 68$.
+</Hint>
+
+2. **Spot the bug.** For $2 \le x_i \le 5$ someone writes `S -= n * 2; width = 5 + 1;`. Which inputs fail?
+
+<Hint title="Answer">
+After the shift the width is $5 - 2 + 1 = 4$, but the code removes 6 per violation, so every input where a cap can bind fails. Example: $n = 2$, $S = 10$ has one solution, (5, 5). With $S' = 6$ the right formula gives $\binom{7}{1} - 2\binom{3}{1} = 1$; the buggy one gives $\binom{7}{1} - 2\binom{1}{1} = 5$.
+</Hint>
+
+3. **Does the condition still hold?** A problem says "each box holds at most 5, boxes are identical". Can you use this page?
+
+<Hint title="Answer">
+No: identical boxes make the parts unordered, so you count partitions of $S$ into at most $n$ parts, each at most 5 (a Gaussian binomial / a partition DP), not compositions.
+</Hint>
+
+4. Fill row 2 of the DP for two 3-sided dice (faces 1..3), sums 0..6.
+
+<Hint title="Answer">
+$0, 0, 1, 2, 3, 2, 1$: each cell adds the window $s - 3 .. s - 1$ of row 1 $= 0, 1, 1, 1, 0, 0, 0$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "bounded compositions" or name the better tool.
+
+   - (a) Count ways to give 20 identical candies to 5 children, each at most 6.
+   - (b) Count ways to give 20 different candies to 5 children, each at most 6.
+   - (c) Count sequences of 8 numbers in $[1, 6]$ with sum 30.
+   - (d) Count ways to write 30 as a sum of parts in $[1, 6]$, order mattering, any number of parts.
+   - (e) Count ways to split 30 into parts in $[1, 6]$, order not mattering.
+   - (f) Count ways to choose 4 of 20 seats in a row with no two adjacent.
+
+<Hint title="Answer">
+(a) Yes, one shared cap: $\sum_t (-1)^t \binom{5}{t}\binom{24 - 7t}{4}$. (b) Trap: distinct candies, an exponential generating function / DP over children with $\binom{\cdot}{\cdot}$ factors. (c) Yes: 8 dice. (d) Variant "any number of parts": a linear recurrence. (e) Trap: partitions. (f) Gaps: $\binom{17}{4}$.
+</Hint>
+
+6. (Going Deeper) Boxes with caps $(2, 2, 10^{12})$ and $s = 10^{12}$: how many terms does the subset formula have, and which ones vanish?
+
+<Hint title="Answer">
+$2^3 = 8$ subsets. Every subset that contains the third box removes $10^{12} + 1 > s$, so those 4 terms vanish; the other 4 give $\binom{s + 2}{2} - 2\binom{s - 1}{2} + \binom{s - 4}{2}$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section it practises. Codeforces problems carry their rating; the others are placed by feel. VNOJ problems are marked
+*unverified*: their statements were not re-checked for this page.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'LeetCode', name: '1155 - Number of Dice Rolls With Target Sum', url: 'https://leetcode.com/problems/number-of-dice-rolls-with-target-sum/', note: 'motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Distributing Apples', url: 'https://cses.fi/problemset/task/1716', note: 'warm-up without caps: stars and bars after reading the statement as a composition (Before You Start)' },
+		{ judge: 'CSES', name: 'Dice Combinations', url: 'https://cses.fi/problemset/task/1633', note: 'parts in [1, 6], any number of parts: the window-sum recurrence (Any Number Of Parts)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'C11TCT - Xông đất ngày Tết', url: 'https://oj.vnoi.info/problem/c11tct', verified: false, note: 'non-adjacent choice = gaps with lower bounds, m up to 1e16, prime 100003: Lucas (Gaps Between Chosen Items)' },
+		{ judge: 'AtCoder', name: 'ABC 132 D - Blue and Red Balls', url: 'https://atcoder.jp/contests/abc132/tasks/abc132_d', note: 'blue balls in i positive runs, red balls in the gaps: two compositions (Gaps Between Chosen Items)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '451E - Devu and Flowers', url: 'https://codeforces.com/problemset/problem/451/E', rating: 2300, note: 'a cap per box, n ≤ 20, s ≤ 1e14: subset inclusion-exclusion with a huge-top binomial (A Cap Per Slot)' },
+		{ judge: 'VNOJ', name: 'VOSFENCE - Xây hàng rào', url: 'https://oj.vnoi.info/problem/vosfence', verified: false, note: 'skeleton by colour changes, then whites into capped gaps of two classes (Skeleton Then Bounded Gaps)' },
+		{ judge: 'Codeforces', name: '1096G - Lucky Tickets', url: 'https://codeforces.com/problemset/problem/1096/G', rating: 2400, note: 'digit sums as a polynomial power, then the sum of squared coefficients: NTT (Generating Functions)' },
+	]}
+/>
+
+For *C11TCT*:
+
+<Hint n={1}>
+Between two chosen houses at least one house is skipped: the $m - n$ unchosen houses form $n + 1$ gaps, the $n - 1$ inner ones at least 1. Shift them: $\binom{m - n + 1}{n}$.
+</Hint>
+
+<Hint n={2}>
+$m$ is far above the prime 100003, so factorial tables up to $m$ are impossible and contain 0 anyway; use Lucas's theorem with tables up to $p - 1$.
+</Hint>
+
+For *Blue and Red Balls*:
+
+<Hint n={1}>
+"Exactly $i$ moves" means the $K$ blue balls form exactly $i$ nonempty runs: $\binom{K - 1}{i - 1}$ compositions. The $N - K$ red balls fill $i + 1$ gaps, the inner $i - 1$ nonempty.
+</Hint>
+
+<Hint n={2}>
+Shifting the inner red gaps leaves $N - K - (i - 1)$ reds in $i + 1$ free gaps: $\binom{N - K + 1}{i}$. Multiply the two counts.
+</Hint>
+
+For *Devu and Flowers*:
+
+<Hint n={1}>
+$2^{20}$ subsets, each one binomial $\binom{rest + n - 1}{n - 1}$ with $rest$ up to $10^{14}$: a product of $n - 1$ factors times a precomputed $1 / (n - 1)!$. The inclusion-exclusion side of the same problem: [Inclusion-Exclusion](../inclusion-exclusion/).
+</Hint>
+
+For *VOSFENCE*:
+
+<Hint n={1}>
+Ignore white first: a blue/red sequence with $c$ colour changes is counted by binomials over the run lengths. Then exactly $c - M$ of those changes must be broken by at least one white bar.
+</Hint>
+
+<Hint n={2}>
+Gaps that break a change hold $1..K-1$ whites, the other gaps $0..K-1$. Two bounded-composition DPs over the number of whites, combined by a convolution, finish the count.
+</Hint>
+
+For *Lucky Tickets*:
+
+<Hint n={1}>
+$c_s$ = number of half-tickets with digit sum $s$ = the coefficient of $x^s$ in $(\sum_{d \in D} x^d)^{n/2}$. The answer is $\sum_s c_s^2$; compute the power with NTT modulo 998244353.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Bounded compositions: contest checklist">
+
+**Key takeaways:**
+
+- shift: $y_i = x_i - L_i$, $S' = S - \sum L_i$; negative means 0.
+- one width $w$: $\sum_t (-1)^t \binom{n}{t} \binom{S' - tw + n - 1}{n - 1}$.
+- widths per slot: the same over all $2^n$ subsets; small $S$: DP with prefix sums.
+
+**Recognition cues:** fixed total of labelled quantities, "at most", "between", dice with a target, capacities, gaps between chosen items.
+
+**Core to know by heart:**
+
+```cpp
+for (t = 0; t <= n && t * w <= S; ++t)
+    ans += (t & 1 ? -1 : 1) * C(n, t) * C(S - t * w + n - 1, n - 1);
+```
+
+**Before submitting:**
+
+- lower bounds shifted first, width $U - L + 1$ ([mistakes 2, 3](#common-mistakes));
+- signs alternate, `+ MOD` on subtraction ([mistake 4](#common-mistakes));
+- slots ordered, units identical ([mistake 5](#common-mistakes)); tables large enough ($S' + n$).
+
+**Limits ↔ complexity:** $n, S \le 10^6$ one cap → formula; $n \le 20$, huge $S$ → subsets; $n \cdot S \le 10^8$ → DP.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Two dice with sum 7 by hand; three 4-sided dice with sum 7: guess.
+2. (10 min) The overview grid: stars and bars counts 15, three cells break the cap; the shift $y = x - 1$.
+3. (10 min) Inclusion-exclusion over the violated dice; the $t$ table.
+4. (15 min) The DP with the visualizer: windows, the cap cutting the window, prefix sums.
+5. (5 min) Students code the motivating problem.
+
+**Homework:** Distributing Apples, Dice Combinations, Check Yourself 1–2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The proofs: two bijections and inclusion-exclusion; the counterexample without the shift.
+7. (15 min) A cap per slot: Devu and Flowers' huge-top binomial.
+8. (10 min) Gaps between chosen items: C11TCT and Blue and Red Balls.
+9. (10 min) Stress test: inject mistake 2 and watch the small samples pass.
+
+**Homework:** C11TCT, Blue and Red Balls; strong students try Devu and Flowers or VOSFENCE.
+
+**Board example:** the $5 \times 5$ grid of $(x_1, x_2)$ with $x_3$ in each cell, the three red cells; next to it the DP table for three dice.
+
+**Questions to ask:** "Why does no cell have two dice over the cap?" "What changes if the dice were identical?" "When is the DP better than the formula, and the other way round?"
+
+**Typical mistakes:** Common Mistakes 2 and 3 (they pass small samples), and counting unordered parts (mistake 5).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Stars and bars](https://cp-algorithms.com/combinatorics/stars_and_bars.html) (lower bounds by shifting, upper bounds by inclusion-exclusion).
+- [CP-Algorithms: Inclusion-Exclusion Principle](https://cp-algorithms.com/combinatorics/inclusion-exclusion.html) (the bounded-sum example).
+- [Washington CSE 312: counting, stars and bars, inclusion-exclusion](https://courses.cs.washington.edu/courses/cse312/25wi/lecture/03-inclusion-exclusion.pdf) and [UCSD Math 184A: compositions and partitions](https://mathweb.ucsd.edu/~gptesler/184a/slides/184a_ch5slides_f17-handout.pdf) (lecture slides).
+- [Wikipedia: Stars and bars (combinatorics)](https://en.wikipedia.org/wiki/Stars_and_bars_(combinatorics)) and [Composition (combinatorics)](https://en.wikipedia.org/wiki/Composition_(combinatorics)) (history: de Moivre, MacMahon, Feller).
+- Statements: LeetCode 1155 and CSES 1633, 1716 (read 2026-12-03).
+- Going Deeper reading: [OI Wiki: 排列组合, 插板法](https://oi-wiki.org/math/combinatorics/combination/) (Chinese).
+
+**Repo anchors:**
+
+- Template: [bounded-compositions.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/combinatorics/bounded-compositions.cpp) and `bounded-compositions.test.cpp`
+- [Bounded Compositions ladder](../../../practice/ladders/combinatorics/bounded-compositions/): [Number of Dice Rolls](../../../practice/ladders/combinatorics/bounded-compositions/numberofdicerolls/), [VOSFENCE](../../../practice/ladders/combinatorics/bounded-compositions/vosfence/)
+- [Combinatorics Cheatsheet](../../../notebook/combinatorics-cheatsheet/), [Stress-testing workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Burnside / Pólya](../burnside-polya/) when the slots are symmetric, [Special Counting Sequences](../special-counting-sequences/) for partitions and Stirling numbers, and [FFT / NTT](../../math/fft-ntt/) for polynomial powers.

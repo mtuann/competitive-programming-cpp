@@ -10,6 +10,9 @@
 //   3. n = 1 with a_1 = 10^18
 //   4. all values equal
 //   5. the powers of two 2^45..2^59 (the answer 2^60 - 2^45 is above 10^18)
+//   6. the topic page's worked example 8 2 14 12 (14; 12 is dependent, the vector 2 is skipped)
+//   7. 1 2 3 (3 is dependent; the answer 3)
+//   8. 10^18 and 10^18 - 1 (the answer is 10^18; their XOR is only 524287)
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -39,6 +42,9 @@ bool edge(int c) {
             print(a);
             break;
         }
+        case 6: print({8, 2, 14, 12}); break;
+        case 7: print({1, 2, 3}); break;
+        case 8: print({LIM, LIM - 1}); break;
         default: return false;
     }
     return true;

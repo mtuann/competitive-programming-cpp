@@ -1,0 +1,654 @@
+---
+title: "Kỹ thuật cài đặt thuật toán (algorithm engineering)"
+description: "Biến một thuật toán đúng thành bài nộp được chấp nhận và đáng tin: giữ lời giải đối chiếu, mỗi lần chỉ đổi một thứ, đo trong chế độ biên dịch của trình chấm; biểu diễn tốt hơn (xâu thành word máy, xor + popcount), vòng lặp phẳng để trình biên dịch vector hóa, chế độ biên dịch và sanitizer, nhập xuất nhanh, bố trí bộ nhớ, pragma target và chỗ chúng hỏng, bitset, kỷ luật benchmark và lỗi tái hiện được."
+level: 3
+difficulty: advanced
+pageType: tool
+estimatedMinutes: 40
+fullMinutes: 90
+prerequisites:
+  - topics/foundations/cpp-language
+  - topics/foundations/bit-tricks
+  - topics/foundations/reasoning
+related:
+  - topics/dp/bit-parallelism
+  - topics/foundations/stl
+  - topics/advanced/randomized-algorithms
+  - topics/geometry/nearest-pair
+  - topics/graphs/flow
+templates:
+  - templates/advanced/min-pair-hamming.cpp
+translation:
+  sourceHash: "827015ded9e4"
+  status: draft
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import HammingViz from '~/components/viz/algorithm-engineering/HammingViz.svelte';
+import { messages } from '~/components/viz/algorithm-engineering/hamming';
+import { exampleSteps, legendAt, legendOf, overview, stepIndex, TIMINGS } from '~/components/viz/algorithm-engineering/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const OV = overview('vi');
+export const steps = exampleSteps();
+export const F = stepIndex();
+export const T = TIMINGS;
+
+*Lộ trình cốt lõi (40 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (90 phút):* cả trang.
+
+Kỹ thuật cài đặt thuật toán (algorithm engineering) là tầng nằm giữa "ý tưởng đúng" và "bài nộp được chấp nhận vì đúng lý do". Thuật toán về mặt
+tiệm cận đã được chọn; việc còn lại là viết nó sao cho **đáng tin** (đã đối chiếu với một lời giải tham chiếu), **đủ nhanh trên trình chấm thật**
+(đo trong chế độ biên dịch của trình chấm) và **gỡ lỗi được** (mỗi lần sai để lại một input đã lưu). Các đòn bẩy là cách biểu diễn, bố trí bộ nhớ,
+hình dạng vòng lặp, chế độ biên dịch và nhập xuất, không bao giờ là một định lý mới. Kỹ năng thi đấu (contest engineering), tức quy trình quanh cả một
+kỳ thi (phân loại bài, sổ tay, làm việc nhóm), là một trang khác: [Contest Engineering](../../../notebook/contest-engineering/).
+
+## Nhìn nhanh
+
+- **Dùng khi:** đã biết họ thuật toán và các mẫu đã qua, nhưng code chậm một hằng số, hoặc bạn chưa tin nó: "cùng $O(n^2)$, chậm gấp 20 lần", "hai cách cài cùng big-O chạy rất khác nhau", TLE hay MLE không phải do mô hình, một WA cứng đầu không khoanh vùng được.
+- **Không dùng khi:**
+  - bạn vẫn chưa biết mô hình đúng (công thức truy hồi, đồ thị, phép quy dẫn): không hằng số nào cứu được một $O(\cdot)$ sai;
+  - giới hạn đã loại độ phức tạp đó ($n = 10^5$ và $O(n^2)$ là $10^{10}$: hãy tìm thuật toán tốt hơn trước);
+  - code có một đáp án sai chưa giải thích được: tìm nó bằng vét cạn trước khi đụng tới tốc độ ([Quy trình stress test](../../../notebook/stress-testing-workflow/)).
+- **Ý tưởng chính:** giữ một lời giải chậm làm tham chiếu $R$ bên cạnh ứng viên nhanh $F$; mỗi lần đổi một thứ; sau mỗi thay đổi chạy lại cùng các phép kiểm tra và cùng phép đo thời gian trong chế độ biên dịch của trình chấm. Lợi lớn nhất đến từ thay đổi cách biểu diễn mà giữ nguyên ý nghĩa: xâu thành word máy, con trỏ thành mảng phẳng, vòng lặp trong nhiều nhánh thành vòng lặp phẳng mà trình biên dịch vector hóa được.
+- **Độ phức tạp:** độ phức tạp tiệm cận không đổi; hằng số thì đổi. Ở bài mở đầu, cùng một phép quét $2 \cdot 10^8$ cặp tốn {T.stringO2} giây trên xâu và {T.packedO2} giây trên word đã nén; bộ nhớ giảm từ một xâu cho mỗi phần tử xuống một word cho mỗi phần tử ([số đo](#chạy-được-tới-đâu)).
+- **Template:** [min-pair-hamming.cpp](#template): `pack_bits(s)`, `min_pair_hamming(masks)`, bản tham chiếu trên xâu `min_pair_hamming_strings(v)` và một `Timer`; các xâu đánh số `0..n−1`, bit $c$ = ký tự $c$.
+- **Bẫy chính:** đo thời gian bản build debug, đổi nhiều thứ cùng lúc, và tin vào một pragma (`target("avx2")`, `popcnt`) hay `-Ofast` khi không biết máy của trình chấm và yêu cầu số thực của chương trình ([Lỗi thường gặp](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. giữ một bộ đối chiếu đáng tin trong lúc tối ưu, và lưu lại input sai đầu tiên;
+  2. biến một vòng lặp đúng nhưng chậm thành vòng lặp nhanh bằng cách đổi biểu diễn và hình dạng vòng lặp, đo từng bước;
+  3. chọn cờ biên dịch cho gỡ lỗi, sanitizer và chấm bài, và giải thích khoảng cách giữa chúng;
+  4. (Đi sâu hơn) đánh giá khi nào pragma, vector hóa và bitset đáng dùng, và chạy một benchmark công bằng.
+
+## Trước khi bắt đầu
+
+- **Phép toán bit** ([Thao tác bit](../../foundations/bit-tricks/)): `x ^ y`, `1u << c`, `__builtin_popcount(x)` đếm số bit 1.
+- **Biên dịch C++ cơ bản** ([C++ cho lập trình thi đấu](../../foundations/cpp-language/)): `-O2` làm gì, hành vi không xác định là gì, `ios::sync_with_stdio(false)`.
+- **Stress test** ([Quy trình stress test](../../../notebook/stress-testing-workflow/)): bộ sinh test, vét cạn, so sánh.
+- **Đếm phép tính**: khoảng $10^8$ phép tính đơn giản mỗi giây là ngân sách thường dùng; $\binom{n}{2}$ cặp với $n = 2 \cdot 10^4$ là $2 \cdot 10^8$.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. `__builtin_popcount(0b1011 ^ 0b0110)` bằng bao nhiêu?
+2. Có bao nhiêu cặp $i < j$ khi $n = 2 \cdot 10^4$?
+3. Vì sao `1 << 40` có thể sai với `int`?
+
+<Hint title="Đáp án">
+1. $1011 \oplus 0110 = 1101$, ba bit 1: 3 ([Thao tác bit](../../foundations/bit-tricks/)).
+2. $n(n-1)/2 = 199\,990\,000 \approx 2 \cdot 10^8$.
+3. `1` là `int` 32 bit; dịch nó 32 bit trở lên là hành vi không xác định. Hãy viết `1LL << 40` hoặc `uint64_t(1) << 40`.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| reference (oracle) $R$ | lời giải tham chiếu (bộ đối chiếu) | lời giải chậm, hiển nhiên đúng, hoặc một trình kiểm tra; là nguồn sự thật trong lúc $F$ thay đổi |
+| candidate $F$ | ứng viên | phiên bản nhanh mà bạn muốn nộp |
+| workload $W$, environment $E$ | bộ dữ liệu đo, môi trường | các input dùng để đo thời gian, và trình biên dịch, cờ, máy, giới hạn quan trọng (tốt nhất là của trình chấm) |
+| failure artifact $A$ | dấu vết lỗi | input, seed hay bản ghi tương tác đầu tiên làm lộ lỗi; được lưu lại, không sinh lại |
+| engineering delta | một thay đổi kỹ thuật | một thay đổi về biểu diễn, bố trí, hình dạng vòng lặp, chế độ biên dịch hay nhập xuất, làm và đo riêng |
+| vectorization | vector hóa | trình biên dịch biến một vòng lặp thành lệnh SIMD xử lý nhiều phần tử trong một lệnh |
+
+## Bài toán mở đầu: Hamming Distance
+
+> Cho $n$ xâu bit, mỗi xâu độ dài $k$. Tìm khoảng cách Hamming nhỏ nhất giữa hai xâu (số vị trí mà chúng khác nhau).
+> Giới hạn: $2 \le n \le 2 \cdot 10^4$, $1 \le k \le 30$. Thời gian 1 giây, bộ nhớ 512 MB.
+
+Đây là bài CSES [Hamming Distance](https://cses.fi/problemset/task/2136). **Input:** `n k`, rồi $n$ xâu gồm `0` và `1`. **Output:** một số nguyên.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `5 6` / `110111` / `001000` / `100001` / `101000` / `101110` | `1` |
+
+Thuật toán không có gì phải bàn: so sánh mọi cặp, $\binom{n}{2} \approx 2 \cdot 10^8$ phép so sánh. Mọi ý tưởng nhanh hơn đều cần cấu trúc mà đề
+không cho. Câu hỏi là một phép so sánh tốn bao nhiêu.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn đã là thuật toán
+
+Lưu các xâu, so sánh mọi cặp từng ký tự, giữ giá trị nhỏ nhất. Đó là $\binom{n}{2} \cdot k = 6 \cdot 10^9$ phép so sánh ký tự:
+{T.stringO2} giây ở `-O2` trên máy được đo bên dưới, gấp ba giới hạn. Hãy giữ chương trình này: nó là lời giải tham chiếu $R$.
+
+### Đổi cách biểu diễn, không đổi ý nghĩa
+
+Một xâu $k \le 30$ bit vừa trong một word 32 bit: bit $c$ = ký tự $c$. Khi đó "các vị trí mà $a$ và $b$ khác nhau" là các bit 1 của
+`a ^ b`, và `__builtin_popcount` đếm chúng. Một phép so sánh thành một phép xor và một popcount thay vì $k$ phép so sánh ký tự.
+
+<DpTableFigure state={OV.state} legend={legendOf([OV.state], 'vi')} lang="vi" caption={OV.caption} />
+
+Điều cần để ý: bảng là như nhau cho cả hai chương trình; chỉ giá của một ô thay đổi. Đó là hình dạng của phần lớn các lần thắng nhờ kỹ thuật cài đặt.
+
+### Định hình vòng lặp nóng
+
+Với $i$ cố định, vòng lặp trong chạy trên một mảng liên tiếp `masks[i+1..n-1]` và giữ một giá trị nhỏ nhất đang chạy. Không nhánh, không gọi hàm, không con trỏ:
+trình biên dịch có thể xử lý nhiều $j$ trong một lệnh (vector hóa). Theo số đo, riêng vector hóa đã giảm một nửa thời gian. Dừng vòng ngoài khi
+khoảng cách tốt nhất đã là 0 là an toàn (không gì nhỏ hơn 0) và làm các test nhiều xâu trùng chạy tức thì.
+
+### Mỗi lần một thay đổi, đối chiếu với tham chiếu
+
+Mỗi bước ở trên là một thay đổi. Sau mỗi bước, chạy lại phép so sánh với vét cạn trên các input ngẫu nhiên nhỏ và phép đo thời gian trên một input lớn nhất. Nếu hai
+thay đổi được làm cùng lúc và đáp án hỏng, bạn không biết cái nào làm hỏng.
+
+### Chạy được tới đâu
+
+Đo trên một máy ({T.machine}), $n = 2 \cdot 10^4$, $k = 30$, xâu ngẫu nhiên đều, lấy lần nhanh nhất trong ba lần chạy, tính cả đọc input:
+
+| Bản build của cùng phép quét cặp | Thời gian | Trong 1 giây? |
+| --- | --- | --- |
+| xâu, `-O0` | {T.stringO0} giây | không |
+| xâu, `-O2` (tham chiếu $R$) | {T.stringO2} giây | không |
+| word đã nén, `-O0` | {T.packedO0} giây | sát nút (bản debug nói sai về tốc độ) |
+| word đã nén, `-O2 -fsanitize=address,undefined` | {T.packedSan} giây | được, nhưng không phải bản để nộp |
+| word đã nén, `-O2`, tắt vector hóa | {T.packedNoVec} giây | được |
+| word đã nén, `-O2` (lời giải $F$) | {T.packedO2} giây | được |
+
+- **Thời gian.** Khoảng 70 lần giữa tham chiếu và lời giải với cùng cờ, 16 lần giữa `-O0` và `-O2` của cùng một code.
+- **Bộ nhớ.** $n$ word: 80 KB; các xâu tốn hơn (mỗi xâu một khối heap khi vượt bộ đệm xâu ngắn). Ở đây không quan trọng; ở bài khác cách bố trí thì có ([Đi sâu hơn](#bố-trí-bộ-nhớ-và-cấp-phát)).
+- **Máy khác.** Trình chấm thường là x86-64. Ở đó, không có `-mpopcnt` (hoặc pragma `target("popcnt")`), GCC dịch `__builtin_popcount` thành một lời gọi hàm thư viện thay vì một lệnh; hãy đo trên trình chấm (custom invocation) trước khi tin một số đo cục bộ.
+
+## Ví dụ minh họa từng bước
+
+Ví dụ CSES, năm xâu độ dài 6. Mỗi hình là một bước của [trình mô phỏng](#bài-tập-có-hướng-dẫn); ô $(i, j)$ là khoảng cách giữa xâu $i$ và xâu $j$.
+
+### Bước 1: cặp đầu tiên
+
+<DpTableFigure steps={steps} at={F.first} messages={messages} lang="vi" legend={legendAt(F.first, 'vi')} />
+
+Điều cần để ý: `110111 ^ 001000 = 111111`: hai xâu khác nhau ở mọi vị trí, khoảng cách 6. Một phép xor, một popcount.
+
+### Bước 2: nhỏ nhất mới của hàng
+
+<DpTableFigure steps={steps} at={F.newMin} messages={messages} lang="vi" legend={legendAt(F.newMin, 'vi')} />
+
+Điều cần để ý: vòng lặp trong chỉ giữ `row = min(row, …)`; không có `if` nào để rẽ nhánh, đó là điều cho phép trình biên dịch vector hóa nó.
+
+### Bước 3: hết một hàng
+
+<DpTableFigure steps={steps} at={F.row0} messages={messages} lang="vi" legend={legendAt(F.row0, 'vi')} />
+
+Điều cần để ý: `best` được cập nhật một lần mỗi hàng, ngoài vòng lặp nóng. Hai cặp hòa nhau ở 3; cả hai được đánh dấu.
+
+### Bước 4: đáp án
+
+<DpTableFigure steps={steps} at={F.best} messages={messages} lang="vi" legend={legendAt(F.best, 'vi')} />
+
+Điều cần để ý: `001000 ^ 101000 = 100000`, khoảng cách 1, tìm thấy ở hàng 1. Các hàng còn lại không xuống dưới 1 được, nhưng chỉ số 0 mới cho phép dừng sớm.
+
+## Bài tập có hướng dẫn
+
+Trình mô phỏng chạy `min_pair_hamming` của template. Nhập 2–6 xâu bit cùng độ dài (tối đa 8), bấm Ngẫu nhiên, hoặc đi từng bước qua ví dụ.
+
+<HammingViz client:visible lang="vi" />
+
+1. Chạy ví dụ. Trước mỗi ô, hãy đoán xâu xor và khoảng cách.
+2. Chạy `0110 1001 0110 1111`. Phép quét dừng khi nào, và những hàng nào bị bỏ qua?
+3. Chạy `000 011 101 110`. Mọi cặp có cùng khoảng cách: những ô nào kết thúc màu xanh lá?
+4. Chạy `1 0 1`. Vì sao trong ba xâu độ dài 1 phải có hai xâu bằng nhau (đáp án 0)?
+5. Nếu $k$ là 50, `masks` cần kiểu gì, và dùng builtin popcount nào?
+
+<Hint title="Kiểm tra 1">
+Hàng 0: 6, 3, 5, 3; hàng 1: 3, 1, 3; hàng 2: 2, 4; hàng 3: 2. Đáp án 1 là cặp (1, 3).
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Hàng 0 tìm thấy `0110` = `0110` (khoảng cách 0) ở $j = 2$; hàng kết thúc với best 0, và vòng ngoài dừng trước hàng 1.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Cả sáu khoảng cách đều là 2; mọi ô phía trên đường chéo đều là cặp gần nhất. Đáp án là 2.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Chỉ có hai xâu độ dài 1 (nguyên lý Dirichlet). Phép quét thấy `1` và `1` ở hàng 0 và dừng.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+`uint64_t` và `__builtin_popcountll`, với `uint64_t(1) << c` khi nén (template làm như vậy).
+</Hint>
+
+## Vì sao đúng
+
+### xor + popcount là khoảng cách Hamming
+
+Bit $c$ của `a ^ b` bằng 1 đúng khi bit $c$ của $a$ và của $b$ khác nhau, tức là khi ký tự $c$ khác nhau. Phép nén là một song ánh giữa các xâu độ dài
+$k$ và các số $k$ bit, nên popcount của xor là khoảng cách Hamming. Hai chương trình tính cùng một giá trị nhỏ nhất trên cùng các cặp. $\square$
+
+### Dừng sớm là an toàn
+
+Khoảng cách không âm, nên khi `best` đã là 0 thì không cặp nào sau đó làm nó nhỏ hơn; bỏ qua phần còn lại vẫn cho cùng giá trị nhỏ nhất. Điều kiện dừng được
+kiểm tra giữa các hàng, nên vòng lặp nóng vẫn không có nhánh. $\square$
+
+### Bất biến tham chiếu
+
+Nếu $F$ và $R$ khớp nhau trên một tập input, mọi lỗi còn lại trong $F$ nằm ngoài tập đó; nếu chúng lệch nhau trên một input, input đó là một báo cáo lỗi đầy đủ
+và cục bộ. Giữ $R$ không đổi trong lúc $F$ thay đổi là điều làm cho mỗi thay đổi kiểm tra được. (Đây là bất biến "luôn giữ một bộ đối chiếu đáng tin"; ba
+bất biến còn lại nằm trong [Đi sâu hơn](#vòng-lặp-kỹ-thuật-đầy-đủ).)
+
+## Cài đặt
+
+```text
+R = the obvious slow solution (keep it)
+F = R
+repeat:
+    pick ONE change to F (representation, layout, loop shape, flags, I/O)
+    compare F with R on many small random inputs   -> stop at the first mismatch, save it
+    time F on max inputs in the judge's build mode -> keep the change only if it helps
+until F is fast enough
+```
+
+### Template
+
+<CodeFromFile path="templates/advanced/min-pair-hamming.cpp" mark="27-32,34-44" />
+
+- **Dòng 27–32 (`pack_bits`):** bit $c$ = ký tự $c$; phép dịch làm trên `uint64_t`, nên xâu tới 64 ký tự vẫn đúng.
+- **Dòng 34–44 (`min_pair_hamming`):** dòng 36 là điều kiện dừng sớm giữa các hàng; dòng 39–40 là vòng lặp trong phẳng (đọc liên tiếp, một giá trị nhỏ nhất đang chạy, không nhánh).
+- `min_pair_hamming_strings` là tham chiếu $R$ được giữ bên cạnh, và `Timer` đo một biến thể mỗi lần.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.cpp" mark="27-28,32-37" />
+
+Ghi chú cài đặt:
+
+- $k \le 30$, nên word 32 bit là đủ; `uint32_t(1) << c` giữ phép dịch không dấu.
+- Nhập xuất nhanh được đặt một lần, trước lần đọc đầu tiên; ở đây gần như không ảnh hưởng ($n$ xâu ngắn) nhưng cũng không tốn gì.
+- `best` bắt đầu bằng $k$, khoảng cách lớn nhất có thể.
+
+## Lỗi thường gặp
+
+**1. Đo thời gian bản build debug.**
+
+```text
+g++ -O0 sol.cpp && time ./a.out < max.in   # WRONG: 0.78 s here, 0.047 s at -O2
+```
+
+Test: bảng ở trên. Bản debug dùng để chạy từng bước; trình chấm biên dịch với `-O2` (hoặc cờ của riêng nó). Hãy đo đúng thứ trình chấm chạy.
+
+**2. Hai thay đổi trong một bước.**
+
+```cpp
+// packed the strings AND changed the loop bounds AND switched to printf in one edit
+for (int j = i; j < n; ++j) ...   // WRONG: j = i compares a string with itself
+```
+
+Test: edge case 1 (ví dụ mẫu) in ra 0. Nếu mỗi bước chỉ một thay đổi, phép so sánh với vét cạn đã chỉ ngay ra vòng lặp.
+
+**3. Phép dịch không dấu nhưng không đủ rộng.**
+
+```cpp
+mask |= 1u << c;   // WRONG for c >= 32: undefined, and the bit is lost
+```
+
+Test: assertion 64 ký tự trong test của template. CSES có $k \le 30$, nên lỗi trốn ở đó và lộ ra ở bài sau.
+
+**4. Dừng sớm với điều kiện sai.**
+
+```cpp
+for (int i = 0; i + 1 < n && best > 1; ++i)   // WRONG: 1 is not unbeatable, 0 is
+```
+
+Test: edge case 2 (`1` và `1`, đáp án 0) in ra 1: phép quét không bao giờ bắt đầu.
+
+**5. Một pragma mà trình chấm không chạy được.**
+
+```cpp
+#pragma GCC target("avx2")   // RISKY: crashes (illegal instruction) on judges whose CPU lacks AVX2
+```
+
+Test: không có test cục bộ; USACO Guide ghi nhận lỗi runtime do target `sse4` / `avx` trên InfoArena và Szkopuł ([Vector hóa trong C++](#vector-hóa-trong-c)). Chỉ dùng pragma target ở nơi đã biết là chạy được.
+
+## Sinh test và so sánh
+
+Quy trình chung (cách bố trí bộ test, ba chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Ở đây bộ test *chính là* vòng lặp kỹ thuật: $R$ là vét cạn, $F$ là lời giải.
+
+| Bài | Vét cạn | Edge case |
+| --- | --- | --- |
+| Hamming Distance (bài mở đầu) | quét cặp so từng ký tự, không nén, không dừng sớm | 8 |
+| template | quét trên xâu với 3000 tập ngẫu nhiên (đều, nhiều xâu trùng, thưa; $k$ tới 64) | trong `.test.cpp` |
+
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.gen.cpp" mark="8-16" />
+
+Các dòng được đánh dấu là danh sách edge case. Test nhỏ có $n \le 30$, $k \le 8$ và mật độ bit 1 ngẫu nhiên, nên xâu trùng và gần trùng xuất hiện thường xuyên. Test lớn nhất có $n = 2 \cdot 10^4$, $k = 30$: ngẫu nhiên đều, một cặp gần đặt ở cuối, tất cả bằng nhau, và thưa.
+
+<CodeFromFile path="solutions/advanced/algorithm-engineering/hammingdistance.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh hammingdistance 500` trong `solutions/advanced/algorithm-engineering` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/advanced/min-pair-hamming.cpp templates/advanced/min-pair-hamming.test.cpp solutions/advanced/algorithm-engineering --max 3`.
+
+**Bộ test đã bắt được gì.** Với lỗi cố ý chèn vào: dừng sớm ở `best > 1` ([lỗi 4](#lỗi-thường-gặp)) và bỏ qua hàng cuối sai ở edge case 2; vòng lặp trong bắt đầu từ $j = i$ ([lỗi 2](#lỗi-thường-gặp)) sai ở edge case 1.
+Trong test của template, phép dịch 32 bit ([lỗi 3](#lỗi-thường-gặp)) làm hỏng assertion 64 ký tự, và vòng lặp trong bắt đầu từ $i + 2$ làm hỏng phép so sánh ngẫu nhiên.
+
+**Khi một test sai,** lưu input trước (seed được in ra), rồi in ma trận khoảng cách của $R$ và $F$ cho input đó, như [ví dụ minh họa](#ví-dụ-minh-họa-từng-bước); ô lệch đầu tiên chỉ ra cặp và lỗi.
+
+**Danh sách edge case cho một phép quét cặp đã tối ưu:**
+
+- $n = 2$ (một cặp: hàng cuối cũng là hàng đầu);
+- có xâu trùng (đáp án 0, dừng sớm) và không có xâu trùng;
+- cặp gần nhất nằm cuối input (điều kiện dừng không được bỏ qua nó);
+- khóa rộng nhất ($k = 30$ ở đây, 64 trong template) và hẹp nhất ($k = 1$);
+- $n$ lớn nhất trong chế độ biên dịch của trình chấm, để đo thời gian.
+
+Bộ sinh test phủ cả năm mục.
+
+## Đi sâu hơn
+
+Phần cốt lõi làm một thay đổi biểu diễn và đo nó. Tầng này là phần tra cứu: vòng lặp kỹ thuật đầy đủ và các bất biến của nó, chế độ biên dịch và
+sanitizer, nhập xuất, bố trí bộ nhớ, vector hóa và pragma target, bitset, kỷ luật benchmark và khả năng tái hiện, cùng hai tình huống thực tế.
+
+## Các biến thể
+
+### Vòng lặp kỹ thuật đầy đủ
+
+Đặt tên các thành phần: $R$ là tham chiếu đáng tin (vét cạn, bản chậm hơn nhưng rõ ràng, hoặc trình kiểm tra cho bài nhiều đáp án), $F$ là ứng viên nhanh,
+$W$ là bộ dữ liệu đo đại diện (mẫu, test đối kháng đã lưu, test ngẫu nhiên có seed trúng đúng vùng cần thử), $E$ là môi trường quan trọng
+(trình biên dịch, cờ, giới hạn bộ nhớ, mô hình chạy, đặc thù giao thức), và $A$ là dấu vết lỗi hữu ích đầu tiên (một seed, một bản ghi tương tác, một benchmark,
+một phản ví dụ nhỏ nhất).
+
+Vòng lặp ngây thơ (viết thứ trông có vẻ nhanh, chạy mẫu, thêm lệnh in, đổi container, thêm pragma, viết lại) làm mất thông tin: không bộ đối chiếu nào sống sót,
+không bộ dữ liệu đo nào cố định, không thay đổi nào quy trách nhiệm được. Vòng lặp có kỷ luật giữ bốn bất biến:
+
+1. **Luôn giữ một bộ đối chiếu đáng tin.** Nếu $F$ khác $R$ trên một input, vấn đề là cục bộ; nhiều lần khớp xây dựng niềm tin trước khi tinh chỉnh; với bài nhiều đáp án, trình kiểm tra vẫn cho câu trả lời có/không.
+2. **Mỗi thí nghiệm một thay đổi**: đổi container, làm phẳng bố trí, bỏ đệ quy, thay số thực bằng số nguyên, thu hẹp một vòng lặp nóng, hoặc đổi chế độ biên dịch, không bao giờ nhiều thứ cùng lúc. Quy trách nhiệm và hoàn tác vẫn rẻ.
+3. **Đo trong môi trường quan trọng.** Một mẹo giúp ích trên input nhỏ ngẫu nhiên đều có thể vô dụng ở vùng dữ liệu của trình chấm; `-O0` và `-O2` cho kết quả khác nhau; `-static` và giới hạn bộ nhớ chặt làm đổi chi phí cấp phát.
+4. **Giữ nguyên ý nghĩa khi đổi hình dạng.** An toàn: đối tượng lồng nhau thành mảng phẳng, DFS đệ quy thành lặp, cắt tỉa bằng số thực thành căn bậc hai nguyên, cấp phát kéo ra khỏi vòng lặp nóng. Không an toàn: đổi mô hình và tối ưu cùng lúc, `-Ofast` cho code cần số thực chính xác, một lớp trừu tượng tổng quát có hợp đồng mơ hồ hơn code nó thay thế.
+
+```text
+ENGINEER(problem P):
+    choose model M; build reference R if possible; implement clear candidate F
+    if F fails hand cases: fix semantics first, return to M
+    compare F with R on small representative cases; stop at the first unexplained mismatch
+    choose workload W and environment E; find the bottleneck under W and E
+    while performance or robustness is insufficient:
+        apply one delta; rerun the same checks and the same workload
+        keep the delta only if it improves the right thing
+    stop when no reproducible bug remains, release-mode tests pass,
+         and the next optimisation has no named hypothesis
+```
+
+Từ khóa là *cùng*: cùng phép kiểm tra, cùng bộ dữ liệu đo, cùng giả định về môi trường.
+
+### Chế độ biên dịch và sanitizer
+
+| Chế độ | Cờ | Dùng cho |
+| --- | --- | --- |
+| debug | `-Og -g` (mức của GCC dành cho chu trình sửa–biên dịch–gỡ lỗi) hoặc `-O0 -g` | chạy từng bước, stack trace |
+| sanitize | `-O1 -g -fsanitize=address,undefined` | truy cập ngoài mảng, dùng sau khi giải phóng, tràn số có dấu, phép dịch sai; {T.packedSan} giây so với {T.packedO2} giây ở đây |
+| giống trình chấm | cờ của trình chấm, thường là `-O2` | đo thời gian |
+| mạnh tay | `-Ofast`, `-march=native` | chỉ khi có lý do: `-Ofast` bỏ tuân thủ chuẩn nghiêm ngặt (fast-math), `-march=native` nhắm CPU của bạn, không phải của trình chấm |
+
+Môi trường ICPC World Finals (trang chính thức, bản ngày 2026-07-28 cho World Finals lần thứ 50; kiểm tra ngày 2026-12-03) là `g++ 13.2.0` với `-g -O2 -std=gnu++20 -static` trên một máy trạm, trong sandbox giới hạn
+bộ nhớ; hãy kiểm tra lại trang hiện hành trước khi dựa vào nó, và khớp với trình chấm *của bạn* trước. Liên kết bản build sanitizer qua trình điều khiển của
+trình biên dịch (`clang++` / `g++`), không bao giờ gọi `ld` trực tiếp, và không bao giờ nộp chúng: chúng đổi tốc độ lấy tín hiệu.
+
+**Bẫy:** một chương trình chỉ đúng ở `-O0` thường có hành vi không xác định mà `-O2` khai thác; bản build sanitize tìm ra nó.
+
+### Chính sách nhập xuất
+
+```cpp
+ios::sync_with_stdio(false);
+cin.tie(nullptr);
+```
+
+Gọi cả hai trước lần đọc hay ghi đầu tiên: gọi `sync_with_stdio` sau khi đã nhập xuất là hành vi do cài đặt quy định. Khi đã bỏ đồng bộ, đừng trộn
+`printf` / `scanf` với `cin` / `cout`. Hãy chọn một cách từ đầu. Với $10^6$ số trở lên, điều này (hoặc một hàm đọc tự viết) là khác biệt giữa 0,1 giây và 1 giây;
+với vài nghìn dòng thì không đáng kể.
+
+### Bố trí bộ nhớ và cấp phát
+
+Trước khi dùng mẹo của trình biên dịch, hãy bỏ các chi phí cấu trúc: đuổi theo con trỏ, cấp phát cho từng thao tác, dựng lại các đối tượng tạm lớn, đệ quy sâu,
+tính tổng quát trong đường nóng. Các lần thắng điển hình: cạnh nằm trong một mảng liên tiếp với chỉ số cạnh ngược, vector được reserve một lần, chỉ số thay vì
+lớp bọc nặng, hợp đồng của hàm phụ đủ hẹp để suy luận được. **Tình huống:** ở [FFLOW](../../../practice/ladders/graphs/flow/fflow/) lý thuyết luồng cực đại đã rõ; phần kỹ thuật
+là đồ thị thặng dư: các đối tượng kề thành một mảng cạnh phẳng với chỉ số ngược, hàng đợi BFS được cấp phát trước, và một bộ đối chiếu luồng cực đại nhỏ trên đồ thị nhỏ được
+chạy lại sau thay đổi biểu diễn, trước mọi thay đổi về scaling hay bộ đọc.
+
+**Bẫy:** `vector<vector<int>>` với hàng triệu vector con nhỏ tốn một lần cấp phát cho mỗi cái; hãy dựng CSR (mảng offset + một mảng) thay thế.
+
+### Vector hóa trong C++
+
+Trình biên dịch biến các vòng lặp đơn giản (mảng liên tiếp, không nhánh phụ thuộc dữ liệu, không gọi hàm, một phép gộp như tổng hay min) thành code SIMD. Ở
+bài mở đầu, tắt nó đi (`-fno-vectorize -fno-slp-vectorize` với Clang) tốn {T.packedNoVec} giây thay vì {T.packedO2} giây. Pragma đẩy xa hơn:
+
+```cpp
+#pragma GCC optimize("Ofast")      // auto-vectorize harder, relaxed floating point (assumes associativity)
+#pragma GCC target("avx2")         // allow 256-bit AVX2 instructions; crashes on CPUs without AVX2
+#pragma GCC optimize("unroll-loops")
+```
+
+Module "Vectorization in C++" của USACO Guide tổng hợp bằng chứng từ Codeforces (trình chấm x86; số liệu trích dẫn, không đo ở đây: target `avx2` và `sse4` không chạy được trên Apple M4 dùng để đo các số liệu riêng của trang này). Với 855F *Nagini*: không pragma TLE ở test 30; `O3` 3509 ms; `Ofast` 3525 ms;
+`Ofast` + `avx` 2339 ms; `Ofast` + `avx2` 1544 ms; `Ofast` + `sse4` 2479 ms. Với 896E *Welcome home, Chtholly*: chỉ `Ofast` TLE, `avx2` 1684 ms. Với 1270F *Awesome Substrings*:
+`sse4` / `avx` TLE, `avx2` 6894 ms. Module cũng ghi rằng `Ofast` với `avx2` chạy được trên Codeforces và DMOJ, rằng `sse4` và `avx` gây lỗi runtime trên InfoArena và
+Szkopuł, và trích KACTL: `Ofast` khiến GCC tự vector hóa vòng lặp và tối ưu số thực (giả định tính kết hợp, tắt số dưới chuẩn), còn `target("avx,avx2")` có thể tăng gấp đôi
+tốc độ của code đã vector hóa nhưng làm hỏng chương trình trên máy cũ.
+
+Khi nào dùng: một vòng lặp ngây thơ $O(n^2)$ hay $O(nq)$ trên mảng phẳng chậm 2–4 lần, trên trình chấm đã biết là hỗ trợ target. Khi nào không: làm đoạn mở đầu cố định
+cho mọi file (pragma có thể bị bỏ qua, làm hỏng chương trình, hoặc làm code chậm hơn), trên trình chấm không rõ phần cứng, hoặc với code số thực mà đáp án phụ thuộc cách làm tròn.
+Các số đo này là trích dẫn, không tự đo lại: máy của trang này là arm64, nơi không có `avx2`.
+
+**Bẫy:** pragma không giúp gì cho vòng lặp có nhánh, có lời gọi hàm hay có chỉ số gián tiếp (`a[idx[j]]`) bên trong; hãy định hình lại vòng lặp trước.
+
+### Bitset
+
+Khi dữ liệu là giá trị boolean, hãy nén 64 giá trị vào một word để một lệnh máy xử lý 64 phần tử: `std::bitset<N>` với `&`, `|`, `<<`, `.count()`.
+CSES *Beautiful Subgrids* (mỗi hàng là một bitset, popcount của phép AND hai hàng) và *Reachable Nodes* (mỗi đỉnh một bitset các đỉnh tới được, OR theo thứ tự tô pô ngược)
+là các bài tập chuẩn; kỹ thuật này có trang riêng: [Song song bit](../../dp/bit-parallelism/).
+
+**Bẫy:** kích thước `bitset` cố định lúc biên dịch; $5 \cdot 10^4$ bitset mỗi cái $5 \cdot 10^4$ bit là 312 MB, vừa 512 MB nhưng không vừa 256 MB.
+
+### Kỷ luật benchmark và khả năng tái hiện
+
+Chỉ benchmark khi code đã đáng tin, và hỏi "trong hai phiên bản tương đương, cái nào nhanh hơn trên bộ dữ liệu tôi quan tâm", đừng hỏi "có vắt được chút lợi trên một ca nhân tạo không".
+Ghi lại máy và cờ, chạy khởi động khi cache có ảnh hưởng, so sánh trên cùng dữ liệu. Một công thức cho bộ dữ liệu đo:
+
+- **kích thước:** rất nhỏ (cho bộ đối chiếu), vừa (chạy lại thường xuyên), gần lớn nhất (đường nóng thật);
+- **cấu trúc:** trùng lặp hay toàn giá trị khác nhau, thưa hay dày, đã sắp / gần sắp / thứ tự đối kháng, dải hẹp, cây sâu, đỉnh bậc cao, bất cứ thứ gì gây áp lực cho bất biến;
+- **môi trường:** cùng họ trình biên dịch, mức tối ưu và áp lực bộ nhớ như trình chấm.
+
+Một lần thắng giả điển hình: input ngẫu nhiên đều chọn ra một container, còn test nhiều giá trị trùng hay lệch của trình chấm có nút cổ chai hoàn toàn khác. Dấu vết hữu ích
+đầu tiên là thứ quý giá: lưu seed sai, bản ghi tương tác, ca benchmark hay phản ví dụ nhỏ nhất, và đừng vứt nó đi sau lần chạy ngẫu nhiên tiếp theo.
+
+**Tình huống:** [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/). Phép quét (sắp theo $x$, giữ một dải đang xét, quét các $y$ gần) là chuẩn;
+rủi ro nằm ở `sqrt` số thực trong bán kính cắt tỉa, va chạm khóa trong tập đang xét, tràn số khi bình phương hiệu và một vòng quét ứng viên gần đúng. Với
+$R$ là trình kiểm tra $O(n^2)$ trên $n$ nhỏ và bộ dữ liệu gồm điểm trùng, tọa độ gần bằng nhau và dải hẹp, seed lệch đầu tiên được giữ lại; cách sửa là một
+thay đổi (căn bậc hai nguyên cho bán kính), kiểm tra trên seed đã giữ trước rồi mới trên cả vùng dữ liệu. Thời gian ở chế độ release được kiểm tra lại sau cùng.
+
+### Bảng chọn biến thể
+
+| Tình huống | Bước đầu tiên | Vì sao | Khi nào hỏng |
+| --- | --- | --- | --- |
+| chưa tin ý nghĩa, bài thường | giữ $R$, lưu input sai đầu tiên | khoanh vùng lỗi trước khi tinh chỉnh | không có bộ đối chiếu nào |
+| chưa tin, bài tương tác hay nhiều đáp án | đưa trình kiểm tra / trình mô phỏng lên hàng đầu | có/không mà không cần so sánh | trình mô phỏng lỏng hơn giao thức thật |
+| đúng nhưng chậm | biểu diễn và bố trí, đo ở chế độ release với input lớn nhất | đánh vào đường nóng thật | độ phức tạp tiệm cận sai |
+| hai biến thể cùng big-O | đo cả hai trên một vùng dữ liệu, mỗi lần một thay đổi | bằng chứng thay cho thói quen | bộ dữ liệu đo không đại diện |
+| lỗi chỉ ở một vùng dữ liệu hẹp | lưu vĩnh viễn seed / bản ghi đầu tiên | tái hiện được ngày mai | sinh lại thay vì giữ lại |
+| gần đáng tin, chưa an toàn để nộp | chạy lại cùng phép kiểm tra ở bản debug và release | bắt lỗi "chỉ chạy ở -O0" | test release không giống trình chấm |
+| vòng lặp ngây thơ chậm 2–4 lần trên trình chấm đã biết | vòng lặp phẳng + vector hóa (+ pragma target nếu hỗ trợ) | SIMD | CPU trình chấm không rõ |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Số nguyên trước số thực.** Số học nguyên chính xác loại bỏ cả một lớp lỗi "gần bằng" và thường nhanh hơn; xem tình huống căn bậc hai nguyên.
+- **Lặp thay cho đệ quy.** Đệ quy sâu ($10^6$ tầng) có thể tràn stack trên trình chấm có stack nhỏ; một stack tường minh giữ nguyên ý nghĩa.
+- **Giới hạn bộ nhớ.** Đếm byte trước khi code: `int` hay `long long` làm bảng gấp đôi; `vector<bool>` và `bitset` chia cho 8.
+- **Bài tương tác.** Tham chiếu trở thành một trình tương tác cục bộ; xem [Local judge workflow](../../../notebook/local-judge-workflow/).
+
+## Liên hệ và lịch sử
+
+- **Stress test** là nửa về tính đúng của trang này ([Quy trình stress test](../../../notebook/stress-testing-workflow/)); **kỹ năng thi đấu** là quy trình quanh cả kỳ thi ([Contest Engineering](../../../notebook/contest-engineering/)).
+- **Thao tác bit và song song bit** cung cấp phần lớn các thay đổi biểu diễn ([Thao tác bit](../../foundations/bit-tricks/), [Song song bit](../../dp/bit-parallelism/)).
+- **Thuật toán ngẫu nhiên** dùng tính ngẫu nhiên bên trong thuật toán, không chỉ trong bộ sinh test ([Thuật toán ngẫu nhiên](../randomized-algorithms/)).
+- **Lịch sử.** "Algorithm engineering" trở thành một hướng nghiên cứu vào cuối thập niên 1990 (Workshop on Algorithm Engineering, WAE, từ 1997, sau này thành một phần của ESA; tạp chí ACM Journal of Experimental Algorithmics từ 1996): thiết kế, phân tích, cài đặt và thực nghiệm như một chu trình. KACTL, sổ tay của đội KTH, ghi lại kinh nghiệm phía thi đấu như các pragma ở trên.
+
+## Tự kiểm tra
+
+1. Lời giải $O(n \log n)$ của bạn bị TLE ở $n = 10^6$ với `cin >> x` trong vòng lặp và không làm gì khác. Bạn đổi gì trước, và làm sao biết nó có ích?
+
+<Hint title="Đáp án">
+Thêm `ios::sync_with_stdio(false); cin.tie(nullptr);` trước lần đọc đầu tiên (một thay đổi), rồi đo input lớn nhất ở `-O2` trước và sau. Nếu thời gian không giảm, nút cổ chai nằm ở chỗ khác.
+</Hint>
+
+2. **Tìm lỗi.** `uint64_t m = 0; for (int c = 0; c < k; ++c) if (s[c] == '1') m |= 1 << c;` với $k = 40$. Sai ở đâu?
+
+<Hint title="Đáp án">
+`1 << c` được tính trên `int` 32 bit. Với $c = 31$ nó là `INT_MIN`, đổi sang `0xFFFFFFFF80000000` và bật 33 bit cùng lúc; với $c \ge 32$ phép dịch là hành vi không xác định. Hãy viết `uint64_t(1) << c`.
+</Hint>
+
+3. **Điều kiện còn đúng không?** Bạn thêm `#pragma GCC target("avx2")` và được AC trên Codeforces. Bạn có nộp cùng file đó lên một trình chấm mà bạn không biết máy không?
+
+<Hint title="Đáp án">
+Không: trên CPU không có AVX2, chương trình chết vì lệnh không hợp lệ (USACO Guide ghi nhận lỗi runtime do `sse4` / `avx` trên InfoArena và Szkopuł). Hãy bỏ pragma hoặc thử nó bằng custom invocation của trình chấm trước.
+</Hint>
+
+4. Trong ví dụ minh họa, vì sao `best` được cập nhật sau vòng lặp trong chứ không phải bên trong?
+
+<Hint title="Đáp án">
+Bên trong, vòng lặp sẽ so sánh với `best` và có thể rẽ nhánh, làm cản vector hóa; bên ngoài, vòng lặp trong là một phép lấy min thuần túy trên mảng liên tiếp. Đáp án như nhau.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "kỹ thuật cài đặt" hoặc nêu cách sửa thật sự.
+
+   - (a) $O(n^2)$ với $n = 2 \cdot 10^4$, chậm gấp 3 lần trên `vector<string>`.
+   - (b) $O(n^2)$ với $n = 2 \cdot 10^5$.
+   - (c) Đúng trên máy, sai ở test 7, không rõ vì sao.
+   - (d) MLE với danh sách kề `vector<vector<int>>` cho $10^7$ cạnh.
+   - (e) Một DP mà bạn không chắc công thức truy hồi.
+   - (f) Input $10^6$ dòng đọc bằng `cin` không có `sync_with_stdio(false)`.
+
+<Hint title="Đáp án">
+(a) Được: nén và làm phẳng. (b) bẫy: $2 \cdot 10^{10}$ phép tính; hãy tìm thuật toán tốt hơn. (c) Trước hết là vét cạn và bộ sinh test (stress test), rồi mới đến kỹ thuật cài đặt. (d) Được: CSR hoặc danh sách cạnh phẳng. (e) bẫy: đây là mô hình hóa, không phải kỹ thuật cài đặt. (f) Được: một dòng chính sách nhập xuất.
+</Hint>
+
+6. (Đi sâu hơn) Một benchmark trên input ngẫu nhiên đều cho thấy `unordered_map` nhanh gấp 3 lần `map`. Vì sao trình chấm có thể cho kết quả khác?
+
+<Hint title="Đáp án">
+Test đối kháng có thể ép va chạm băm (anti-hash test), biến $O(1)$ thành $O(n)$ mỗi thao tác; và dữ liệu lệch hay nhiều giá trị trùng làm đổi nút cổ chai. Hãy đo trên vùng dữ liệu trình chấm dùng, và dùng hàm băm ngẫu nhiên ([Anti-hack workflow](../../../notebook/anti-hack-workflow/)).
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài luyện. Bài Codeforces có kèm rating; bài CSES được xếp mức theo cảm nhận. Không có bài VNOJ nào: không đề đã lưu nào là bài tập
+về hằng số, và không tải được các bài viết về kiểm thử trên VNOI Wiki.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Hamming Distance', url: 'https://cses.fi/problemset/task/2136', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'CSES', name: 'Beautiful Subgrids', url: 'https://cses.fi/problemset/task/2137', note: 'mỗi hàng là một bitset, popcount của AND trên mọi cặp hàng: n = 3000 (Bitset)' },
+		{ judge: 'CSES', name: 'Reachable Nodes', url: 'https://cses.fi/problemset/task/2138', note: 'mỗi đỉnh một bitset theo thứ tự tô pô ngược; tính bộ nhớ trước (Bitset)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '855F - Nagini', url: 'https://codeforces.com/problemset/problem/855/F', rating: 3100, note: 'một vòng lặp ngây thơ phẳng với Ofast + avx2 qua trong 1544 ms, theo USACO Guide; sau đó hãy giải đúng cách (Vector hóa trong C++)' },
+		{ judge: 'Codeforces', name: '1270F - Awesome Substrings', url: 'https://codeforces.com/problemset/problem/1270/F', rating: 2600, note: 'một lời giải bình phương đã vector hóa chỉ qua với avx2 (6894 ms), theo USACO Guide (Vector hóa trong C++)' },
+	]}
+/>
+
+Với *Beautiful Subgrids*:
+
+<Hint n={1}>
+Một lưới con đẹp khi hai hàng có chung hai cột đen: với mỗi cặp hàng, $c$ = popcount(hàng$_a$ AND hàng$_b$) cột cho $\binom{c}{2}$ lưới con.
+</Hint>
+
+<Hint n={2}>
+$\binom{3000}{2} \approx 4{,}5 \cdot 10^6$ cặp × 47 word mỗi cặp là $2 \cdot 10^8$ thao tác word; lưu các hàng thành `bitset<3000>` và giữ vòng lặp phẳng.
+</Hint>
+
+Với *Reachable Nodes*:
+
+<Hint n={1}>
+Xử lý các đỉnh theo thứ tự tô pô ngược: $reach[v] = \{v\} \cup$ tập tới được của mọi đỉnh kề sau. Với `bitset<50000>` cho mỗi đỉnh, các phép OR là $m \cdot n / 64 \approx 8 \cdot 10^7$ thao tác word.
+</Hint>
+
+Với *Nagini* và *Awesome Substrings*:
+
+<Hint n={1}>
+Viết vòng lặp ngây thơ trên mảng phẳng trước và đo nó; chỉ sau đó mới thử pragma, bằng custom invocation của Codeforces. Học lời giải chính thức sau: đường pragma là phương án dự phòng, không phải kế hoạch.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Kỹ thuật cài đặt thuật toán: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- giữ lời giải tham chiếu chậm; so sánh sau mỗi thay đổi;
+- mỗi lần một thay đổi, đo trong chế độ biên dịch của trình chấm;
+- lợi lớn nhất đến từ biểu diễn và bố trí, rồi hình dạng vòng lặp, rồi mới tới cờ.
+
+**Dấu hiệu nhận biết:** độ phức tạp đúng nhưng TLE một hằng số nhỏ, hai phiên bản cùng big-O khác thời gian, MLE vì container, một WA không khoanh vùng được.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+ios::sync_with_stdio(false); cin.tie(nullptr);       // before any I/O
+uint32_t m = 0; for (int c = 0; c < k; ++c) m |= uint32_t(s[c] == '1') << c;
+for (int j = i + 1; j < n; ++j) row = min(row, __builtin_popcount(x ^ a[j]));
+```
+
+**Trước khi nộp:**
+
+- đo ở `-O2`, không phải `-O0` ([lỗi 1](#lỗi-thường-gặp)); mỗi lần một thay đổi ([lỗi 2](#lỗi-thường-gặp));
+- phép dịch trên kiểu không dấu đủ rộng ([lỗi 3](#lỗi-thường-gặp)); chỉ dừng sớm ở giá trị không thể tốt hơn ([lỗi 4](#lỗi-thường-gặp));
+- không dùng pragma target trên trình chấm không rõ máy ([lỗi 5](#lỗi-thường-gặp)); bản build sanitizer đã qua trên máy.
+
+**Giới hạn ↔ độ phức tạp:** khoảng $10^8$ phép tính đơn giản mỗi giây ở `-O2`; vòng lặp vector hóa hay song song bit đạt gấp vài lần; bản debug chậm hơn 10 lần.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Đề bài: $2 \cdot 10^8$ cặp; có thuật toán tốt hơn không? (Không.)
+2. (10 phút) Chạy trực tiếp bản trên xâu: 3,3 giây. Giữ nó làm $R$.
+3. (10 phút) Nén thành word, xor + popcount; chứng minh nó cho cùng khoảng cách.
+4. (10 phút) Trình mô phỏng: vòng lặp trong phẳng, `best` nằm ngoài, dừng sớm.
+5. (10 phút) Đo sáu bản build trong bảng; thảo luận `-O0` với `-O2` và sanitizer.
+
+**Bài tập về nhà:** Hamming Distance với bộ stress test, Tự kiểm tra 1–2.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Vòng lặp kỹ thuật và bốn bất biến; tình huống cặp điểm gần nhất.
+7. (10 phút) Vector hóa và pragma: số đo của USACO Guide và những nơi chúng làm hỏng chương trình.
+8. (10 phút) Bitset: Beautiful Subgrids.
+9. (10 phút) Chèn lỗi 4 và xem edge case 2 bắt được nó.
+
+**Bài tập về nhà:** Beautiful Subgrids, Reachable Nodes; học sinh khá thử một bài Khó có và không có pragma.
+
+**Ví dụ trên bảng:** ma trận khoảng cách 5 × 5 của ví dụ, một hàng các giá trị `x ^ masks[j]`, và bảng thời gian.
+
+**Câu hỏi gợi mở:** "Thay đổi nào tạo khác biệt lớn nhất, và vì sao?" "Khi nào dừng sớm là an toàn?" "Vì sao bản debug gây hiểu lầm?"
+
+**Lỗi học sinh hay mắc:** đo bản build `-O0`, đổi nhiều thứ cùng lúc, `1 << c` trên `int`.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CSES: Hamming Distance](https://cses.fi/problemset/task/2136), [Beautiful Subgrids](https://cses.fi/problemset/task/2137), [Reachable Nodes](https://cses.fi/problemset/task/2138) (đề và giới hạn đọc ngày 2026-12-03).
+- [USACO Guide: Vectorization in C++](https://usaco.guide/adv/vectorization) (pragma, trích dẫn KACTL, số đo trên Codeforces và khả năng tương thích của các trình chấm; đọc ngày 2026-12-03).
+- [ICPC World Finals programming environment](https://docs.icpc.global/worldfinals-programming-environment/) (kiểm tra ngày 2026-04-24; hãy kiểm tra lại trước khi dùng).
+- [GCC: Optimize Options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html) (`-Og`, `-O2`, `-Ofast`), [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html), [Clang UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html).
+- [cppreference: std::ios_base::sync_with_stdio](https://en.cppreference.com/w/cpp/io/ios_base/sync_with_stdio.html), [KACTL](https://github.com/kth-competitive-programming/kactl) (mục pragma).
+
+**Tài liệu trong repo:**
+
+- Template: [min-pair-hamming.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/min-pair-hamming.cpp) và `min-pair-hamming.test.cpp`
+- [Lộ trình kỹ thuật cài đặt](../../../practice/ladders/advanced/algorithm-engineering/): [Hamming Distance](../../../practice/ladders/advanced/algorithm-engineering/hammingdistance/), [Minimum Euclidean Distance](../../../practice/ladders/geometry/nearest-pair/minimumeuclideandistance/), [FFLOW](../../../practice/ladders/graphs/flow/fflow/), [PRAVO](../../../practice/ladders/geometry/counting-geometry/pravo/)
+- [Quy trình stress test](../../../notebook/stress-testing-workflow/), [Local judge workflow](../../../notebook/local-judge-workflow/), [Contest checklist](../../../notebook/contest-checklist/), [Build kit](../../../docs/build-kit/), [Template library](../../../template-library/)
+
+**Học gì tiếp theo:** [Song song bit](../../dp/bit-parallelism/) cho DP bằng bitset, [Contest Engineering](../../../notebook/contest-engineering/) cho quy trình quanh một kỳ thi, và [Thuật toán ngẫu nhiên](../randomized-algorithms/) cho tính ngẫu nhiên bên trong thuật toán.

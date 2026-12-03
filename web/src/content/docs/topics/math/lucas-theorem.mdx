@@ -1,415 +1,637 @@
 ---
 title: "Lucas Theorem / Large Binomial Mod Prime"
-description: "Lucas' theorem: compute binomial coefficients nCk modulo a small prime p when n is too large for a factorial table, digit by digit in base p."
+description: "Lucas' theorem: C(n, k) mod a prime p is the product of the binomials of the base-p digits, so n up to 10^18 needs only a table of size p. Proof with (1 + x)^p = 1 + x^p, Kummer's carry rule, odd binomials and p = 2, the Tricolor Pyramid model, and C(n, k) modulo prime powers and any m (exLucas: prime powers + CRT)."
 level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 80
 prerequisites:
   - topics/combinatorics/counting-basics
   - topics/math/modular-arithmetic
 related:
   - topics/math/chinese-remainder
+  - topics/math/number-theory-basics
+  - topics/combinatorics/special-counting-sequences
+  - topics/math/primitive-root
+templates:
+  - templates/math/lucas-binomial.cpp
+  - templates/math/binomial-mod-any.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType math), wave 3e. Kept from the old page: the boundary with factorial tables (n < p), digit decomposition, the early zero when a digit of k exceeds the digit of n, 'do not use Lucas for a composite modulus', the pseudocode, implementation notes, the chooser, the repo anchors, cp-algorithms and Kattis Odd Binomial Coefficients. Correctness: the old page used Library Checker Binomial Coefficient (Prime Mod) as its Lucas example, but that problem guarantees n, k < m (statement read from the library-checker-problems repository 2026-12-03), so Lucas is never needed there; the note and the solution now say so (the dead Lucas branch was removed and the solution was rewritten with 32-bit tables: --max 1.98 s -> 0.41 s). The old page also had no proof; added. Dropped the AtCoder ABC251 editorial link (not verifiable: AtCoder blocks fetching). Added: route line, objectives, start check, key terms, motivating problem AtCoder ARC117 C Tricolor Pyramid (Lucas mod 3; statement NOT fetched, teacher to download and check), overview (Pascal's triangle mod 3), 5 step figures + a zero example from viz/lucas (numbers asserted in lucas.test.ts), new visualizer LucasViz (dp-table engine, runs the template's binom), proof via (1 + x)^p = 1 + x^p, counterexample (factorial formula: C(10, 5) mod 5 gives 0, true value 2), 6 common mistakes, Going Deeper: Kummer's theorem and counting nonzero entries, p = 2 (submask rule, Kattis), a huge prime p with n >= p, prime powers and any modulus (new template binomial-mod-any.cpp, Library Checker Binomial Coefficient, the roadmap's exLucas item W8), multinomials and Catalan numbers mod p. Figure plan: overview yes, step figures 5 + 1, visualizer yes. Kits: tricolorpyramid (8 edge cases; brute builds the pyramid; injected: no sign caught by edge 3, C(N, i) instead of C(N - 1, i) by edge 1); binomialcoefficient (8; Pascal mod m; injected: Fermat inverse modulo p^e caught by edge 2, dropping P(q)^(n/q) by edge 8); binomialcoefficientprimemod (6; multiplicative formula; injected: missing k > n check caught by edge 2); lucas-binomial.test.cpp and binomial-mod-any.test.cpp (Pascal mod p / mod m, Pascal's rule for n up to 10^18; injected bugs caught by the worked-example and Pascal asserts). --max 3: 1.37 s worst (binomialcoefficient, T = 2 * 10^5, n up to 10^18). VNOJ: c11tct (Xông nhà ngày Tết, linked to the nCk article in data/vnoj-index.json) is a candidate, verified:false, not on the page. ARC117 C checked against the saved statement 2026-12-03 (2 <= N <= 4 * 10^5, 2 s; the generator no longer emits N = 1); C11TCT added (VNOJ, verified). Open questions: the tiers of the Luogu / Kattis problems."
 ---
 
-This lane starts when a binomial coefficient problem stops being:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import LucasViz from '~/components/viz/lucas/LucasViz.svelte';
+import { messages } from '~/components/viz/lucas/lucas';
+import { overview, exampleSteps, zeroSteps, stepIndex, counterexample, pyramid } from '~/components/viz/lucas/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-precompute factorials once, answer nCk mod p in O(1)
-```
+export const ov = overview('en');
+export const steps = exampleSteps();
+export const zsteps = zeroSteps();
+export const ix = stepIndex();
+export const ce = counterexample('en');
+export const py = pyramid('en');
 
-and becomes:
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
 
-```text
-n is too large relative to p, so one factorial table no longer covers the query
-```
-
-The key shift is:
-
-- stop treating `n` and `k` as one huge pair
-- write them in base `p`
-- reduce the large query into many tiny digit-level binomials
-
-For contest work, this is the exact route for:
-
-- `C(n, k) mod p` with `p` prime
-- some queries where `n >= p`, so ordinary `fact / inv_fact` tables stop being enough
-- special cases like parity of binomial coefficients when `p = 2`
+$\binom{n}{k} \bmod p$ with factorial tables needs $n < p$: once $n \ge p$, the factorial $n!$ contains the factor $p$ and is $0$ modulo $p$, so the formula $n! / (k!(n-k)!)$ divides zero by zero. Lucas' theorem removes the problem:
+write $n$ and $k$ in base $p$, and $\binom{n}{k}$ is the product of the binomials of the digits. A table of size $p$ then answers $n$ up to $10^{18}$, and "is $\binom{n}{k}$ divisible by $p$?" becomes a digit comparison.
 
 ## At A Glance
 
-- **Use when:** the task is really `nCk mod p` for a prime modulus, and `n` can be too large for one factorial table below `p`
-- **Core worldview:** write `n` and `k` in base `p`, then multiply small digit-level binomials
-- **Main tools:** Lucas theorem, factorial / inverse-factorial table for `0..p-1`, Fermat inverse
-- **Typical complexity:** `O(p)` precompute, then `O(log_p n)` per query
-- **Main trap:** reaching for Lucas when `p` is huge, so `O(p)` precompute is not actually contest-safe
+- **Use when:** $\binom{n}{k} \bmod p$ for a **small prime** $p$ (up to about $10^7$) while $n$ can be $\ge p$: "modulo 2" or "modulo 3" with $n$ up to $10^5$ or $10^{18}$, "parity of $\binom{n}{k}$", "how many entries of row $n$ are odd", coefficients $\binom{N-1}{i}$ of a mod-3 or mod-2 recurrence (the Tricolor Pyramid).
+- **Do not use when:**
+  - $n < p$ (for example $p = 10^9 + 7$, $n \le 10^7$): one factorial table up to $n$ is enough ([Counting Basics](../../combinatorics/counting-basics/));
+  - the modulus is composite: Lucas is false there; use [prime powers + CRT](#prime-powers-and-any-modulus);
+  - you need $\binom{n}{k}$ exactly (big integers) or modulo a huge prime with huge $n$: see [a huge prime](#a-huge-prime-p-with-n--p).
+- **Key idea:** $(1 + x)^p \equiv 1 + x^p \pmod p$, so $(1 + x)^n \equiv \prod_i (1 + x^{p^i})^{n_i}$; reading the coefficient of $x^k$ gives $\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p$, where $n_i, k_i$ are the base-$p$ digits. A digit $k_i > n_i$ makes the whole product $0$.
+- **Complexity:** $O(p)$ time and memory to build factorials modulo $p$, then $O(\log_p n)$ per query ([numbers](#how-far-it-scales)).
+- **Template:** [lucas-binomial.cpp](#the-template): `LucasCombPrime(p)` with `binom(n, k)` for $0 \le n, k < 2^{63}$ ($0$ when $k > n$); $p$ prime up to about $10^7$; digits taken from the lowest. For a composite modulus: [binomial-mod-any.cpp](#prime-powers-and-any-modulus).
+- **Main trap:** the factorial formula with $n \ge p$ ([Common Mistakes](#common-mistakes) 1), and Lucas for a composite modulus ([mistake 2](#common-mistakes)).
+- **After this page you can:**
+  1. compute $\binom{n}{k} \bmod p$ by hand from the base-$p$ digits;
+  2. prove Lucas' theorem and say exactly when $p$ divides $\binom{n}{k}$;
+  3. turn a mod-3 or mod-2 "pyramid" recurrence into a sum of binomial coefficients and evaluate it with Lucas;
+  4. code and stress-test the motivating problem;
+  5. (Going Deeper) count nonzero entries with Kummer's theorem, and compute $\binom{n}{k}$ modulo a prime power or any $m$ (prime powers + CRT).
 
-Strong contest signals:
+## Before You Start
 
-- many `nCk mod p` queries under one fixed prime modulus
-- at least some queries cross the boundary `n >= p`
-- the statement is still about one prime modulus, not a composite reconstruction
-- parity or small-prime residue patterns in Pascal-like objects matter
+- **Binomial coefficients** ([Counting Basics](../../combinatorics/counting-basics/)): Pascal's rule $\binom{n}{k} = \binom{n-1}{k-1} + \binom{n-1}{k}$, the binomial theorem $(1 + x)^n = \sum_k \binom{n}{k} x^k$, factorial tables with inverse factorials.
+- **Modular arithmetic** ([Modular Arithmetic](../modular-arithmetic/)): Fermat inverses modulo a prime; why $0$ has no inverse.
+- **Base-$p$ digits** ([Number Theory Basics](../number-theory-basics/)): $n = \sum_i n_i p^i$ with $0 \le n_i < p$, obtained by repeated `n % p`, `n /= p`.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- every query satisfies `max_n < p`, so one ordinary factorial table is enough
-- the modulus is composite, so CRT / generalized Lucas would be needed instead
-- the real problem is counting-model setup, not binomial evaluation itself
-- `p` is so large that `O(p)` precompute is already a non-starter
+1. Write $1000$ in base $7$.
+2. What is $10! \bmod 5$, and why does that break $\binom{10}{5} = 10!/(5!\,5!)$ modulo $5$?
+3. Show that $p$ divides $\binom{p}{i}$ for $0 < i < p$.
 
-## Prerequisites
+<Hint title="Answers">
+1. $1000 = 2 \cdot 343 + 6 \cdot 49 + 2 \cdot 7 + 6$, so $1000 = 2626_7$.
+2. $10!$ contains $5$ and $10$, so $10! \equiv 0$; the denominators $5!$ are $0$ too, and $0/0$ has no meaning modulo $5$ (the true value is $252 \equiv 2$).
+3. $\binom{p}{i} = \frac{p!}{i!(p-i)!}$: the numerator has the prime $p$, the denominator only factors below $p$.
+</Hint>
 
-- [Modular Arithmetic](../modular-arithmetic/)
-- [Counting Basics](../../combinatorics/counting-basics/) if the combinatorial meaning of `nCk` is still shaky
+**Key terms**
 
-Helpful nearby anchors:
+- **base-$p$ digits** of $n$: $n_0, n_1, \dots$ with $n = \sum_i n_i p^i$, $0 \le n_i < p$; $n_0$ is the lowest.
+- **Lucas' theorem:** for a prime $p$, $\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p$, with $\binom{a}{b} = 0$ for $b > a$.
+- **digit binomial** (small binomial): $\binom{n_i}{k_i}$ with $n_i, k_i < p$, computable from factorials modulo $p$.
+- **Frobenius identity:** $(a + b)^p \equiv a^p + b^p \pmod p$.
+- **Kummer's theorem:** the exponent of $p$ in $\binom{n}{k}$ is the number of carries when adding $k$ and $n - k$ in base $p$.
+- **exLucas:** $\binom{n}{k}$ modulo any $m$ by solving modulo each prime power of $m$ and joining with CRT.
 
-- [Chinese Remainder / Linear Congruences](../chinese-remainder/) as a future compare point for composite-mod extensions
-- [factorial-binomial-mod.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/factorial-binomial-mod.cpp)
-- [Distributing Apples](../../../practice/ladders/combinatorics/counting-basics/distributingapples/)
+## Motivating Problem: Tricolor Pyramid
 
-## Problem Model And Notation
+> $N$ blocks stand in a row, each blue, white or red (`B`, `W`, `R`). On every two neighbours a new block is placed: it has their color if they are equal, and the third color otherwise. This builds a pyramid of $N$ levels. Print the color of the top block.
+> Limits: $2 \le N \le 4 \cdot 10^5$. Time limit 2 seconds.
 
-We want:
+This is AtCoder [ARC117 C - Tricolor Pyramid](https://atcoder.jp/contests/arc117/tasks/arc117_c). **Input:** $N$, then the string of $N$ colors. **Output:** one letter.
 
-$$
-\binom{n}{k} \bmod p
-$$
+| Example input | Output |
+| --- | --- |
+| `3`<br />`BWR` | `W` |
+| `4`<br />`BWRW` | `R` |
 
-where:
+By hand for `BWR`: `B` and `W` differ, so the block above is `R`; `W` and `R` give `B`; then `R` and `B` give `W`. The pyramid has $N(N+1)/2 \approx 8 \cdot 10^{10}$ blocks for $N = 4 \cdot 10^5$, so building it is hopeless; the top must come from a formula.
 
-- `p` is prime
-- `n` and `k` may be much larger than `p`
+## From Brute Force To The Idea
 
-Write the base-`p` expansions:
+### Notation
 
-$$
-n = n_0 + n_1 p + n_2 p^2 + \dots
-$$
-
-$$
-k = k_0 + k_1 p + k_2 p^2 + \dots
-$$
-
-with:
-
-$$
-0 \le n_i, k_i < p
-$$
-
-Lucas theorem says:
-
-$$
-\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p
-$$
-
-So the large query is reduced to many small binomial queries where the arguments are below `p`.
-
-## From Brute Force To The Right Idea
+$p$ is a prime; $n = \sum_i n_i p^i$ and $k = \sum_i k_i p^i$ are the base-$p$ digits. For the pyramid, the colors `B`, `W`, `R` are the numbers $0, 1, 2$, and $c_0, \dots, c_{N-1}$ is the bottom row.
 
 ### Brute Force
 
-The ordinary contest route for one prime modulus is:
+Build the pyramid level by level: $N(N-1)/2$ rule applications, $8 \cdot 10^{10}$ for the largest input. For binomials, Pascal's triangle modulo $p$ costs $O(n^2)$ entries. Both are far too slow; the factorial formula is fast but wrong once $n \ge p$ ([counterexample](#counterexample-the-factorial-formula-with-n--p)).
 
-- precompute `fact[i]` and `inv_fact[i]` up to some `max_n`
-- answer:
+### The Idea
 
+**The model.** With colors $0, 1, 2$ the rule is $\text{top}(x, y) = -(x + y) \bmod 3$: if $x = y$, $-2x \equiv x$; if $x \ne y$, $-(x + y)$ is the third value because $0 + 1 + 2 \equiv 0$. The rule is linear, so by induction on the levels
 $$
-\binom{n}{k} = \frac{n!}{k!(n-k)!}
+\text{top} \equiv (-1)^{N-1} \sum_{i=0}^{N-1} \binom{N-1}{i} c_i \pmod 3.
 $$
+The coefficients are binomials modulo $3$ with $N - 1$ up to $4 \cdot 10^5$, far above $3$: exactly Lucas' setting.
 
-in `O(1)` time
+<DpTableFigure state={py} caption="The pyramid of BWRW (B, W, R = 0, 1, 2) and the coefficients C(3, i) mod 3 = 1, 0, 0, 1. Only the two end blocks count: top = (−1)³ (B + W) = −1 = 2 = R." legend={[{ mark: 'done', label: 'the top' }, { mark: 'visited', label: 'nonzero coefficient' }, { mark: 'muted', label: 'coefficient 0 mod 3' }]} lang="en" />
 
-That is excellent when:
+What to notice: $3 = 10_3$, and the only $i$ whose base-3 digits fit under $10_3$ are $i = 0$ and $i = 3$. That is Lucas' theorem in one line.
 
+**The theorem.** $\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p$. So a table of $\binom{a}{b} \bmod p$ for $a, b < p$ (from factorials modulo $p$, which are nonzero below $p$) answers every $n$.
+
+<DpTableFigure state={ov} caption="Pascal's triangle modulo 3, rows 0..8. Faded cells are 0 mod 3. Row 3 = 10₃ keeps only k = 0, 3; row 8 = 22₃ keeps every k: each digit of k fits under the digit 2." legend={[{ mark: 'done', label: 'nonzero mod 3' }, { mark: 'muted', label: '0 mod 3' }]} lang="en" />
+
+What to notice: the triangle repeats in blocks of $3$ and $9$ rows (a Sierpiński pattern). Row $n$ has $\prod_i (n_i + 1)$ nonzero entries: $2 \cdot 1 = 2$ for $n = 3$, $3 \cdot 3 = 9$ for $n = 8$.
+
+### How Far It Scales
+
+**Table.** Factorials and inverse factorials modulo $p$: $2p$ numbers. **Query.** One digit binomial per base-$p$ digit: $\lfloor \log_p n \rfloor + 1$ steps, at most $63$ for $p = 2$.
+
+| Situation | Work | Fits? |
+| --- | --- | --- |
+| Tricolor Pyramid, $N = 4 \cdot 10^5$, Lucas mod 3 | $N$ binomials, each $\le 12$ digits | yes: 0.15 s measured |
+| Pascal's triangle up to $n = 4 \cdot 10^5$ | $8 \cdot 10^{10}$ additions | no |
+| $p \le 10^7$, $n \le 10^{18}$, $10^6$ queries | table $2 \cdot 10^7$ numbers, $\le 3$ digits per query | yes |
+| $p \approx 10^9$, $n \ge p$ | a table of size $p$ does not fit | [huge prime](#a-huge-prime-p-with-n--p) |
+
+**Memory.** $O(p)$: two arrays of $p$ numbers (160 MB of `long long` for $p = 10^7$; 32-bit values halve it).
+
+## Worked Example, Step By Step
+
+Compute $\binom{1000}{456} \bmod 7$ with `binom(1000, 456)`. In base 7, $1000 = 2626_7$ and $456 = 1221_7$. The loop reads digits from the lowest, so the columns are $7^0, 7^1, 7^2, 7^3$. Every figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: The Digits
+
+<DpTableFigure steps={steps} at={ix.start} messages={messages} lang="en" />
+
+What to notice: the lowest digits are $n_0 = 6$, $k_0 = 1$; the loop never builds the numbers $1000$ or $456$ in base $7$ explicitly, it peels one digit per iteration with `% p` and `/ p`.
+
+### Step 2: Digit 0
+
+<DpTableFigure steps={steps} at={ix.d0} messages={messages} lang="en" />
+
+What to notice: $\binom{6}{1} = 6$; the running product becomes $6$.
+
+### Step 3: Digits 1 And 2
+
+<DpTableFigure steps={steps} at={ix.d2} messages={messages} lang="en" />
+
+What to notice: $\binom{2}{2} = 1$ and $\binom{6}{2} = 15 \equiv 1 \pmod 7$; the product stays $6$.
+
+### Step 4: The Last Digit
+
+<DpTableFigure steps={steps} at={ix.d3} messages={messages} lang="en" />
+
+What to notice: $\binom{2}{1} = 2$ and $6 \cdot 2 = 12 \equiv 5$. Then $n = k = 0$ and the loop stops.
+
+### Step 5: The Answer, And A Zero
+
+<DpTableFigure steps={steps} at={ix.done} messages={messages} lang="en" />
+
+So $\binom{1000}{456} \equiv 5 \pmod 7$ (the exact value has 298 digits; Python agrees). With $k = 123 = 234_7$ instead, the second digit $3$ exceeds $n_1 = 2$:
+
+<DpTableFigure steps={zsteps} at={ix.zero} messages={messages} lang="en" />
+
+What to notice: one digit with $k_i > n_i$ gives $\binom{n_i}{k_i} = 0$, so $7 \mid \binom{1000}{123}$; the loop returns at once.
+
+## Guided Exercise
+
+The visualizer opens on $\binom{1000}{456} \bmod 7$. Each step highlights the template line that runs. Predict before stepping.
+
+1. Before step 4: what is the last digit binomial, and the final product?
+2. Enter `10 5 5`. Predict the digits and the answer.
+3. Enter `100 37 2`. Is $\binom{100}{37}$ odd?
+4. Enter `26 13 3`. How many digits, and what is the answer?
+5. Enter `1000 123 7`. At which digit does the loop stop?
+
+<LucasViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$n_3 = 2$, $k_3 = 1$: $\binom{2}{1} = 2$, and $6 \cdot 2 = 12 \equiv 5$.
+</Hint>
+
+<Hint title="Check 2">
+$10 = 20_5$, $5 = 10_5$: $\binom{0}{0} \cdot \binom{2}{1} = 2$. Indeed $\binom{10}{5} = 252 = 50 \cdot 5 + 2$.
+</Hint>
+
+<Hint title="Check 3">
+$100 = 1100100_2$, $37 = 0100101_2$: the lowest bit of $37$ is $1$ but that of $100$ is $0$, so the answer is $0$: $\binom{100}{37}$ is even.
+</Hint>
+
+<Hint title="Check 4">
+$26 = 222_3$, $13 = 111_3$: three digits, $\binom{2}{1}^3 = 8 \equiv 2 \pmod 3$.
+</Hint>
+
+<Hint title="Check 5">
+At digit 1 ($7^1$): $k_1 = 3 > n_1 = 2$. The answer is $0$.
+</Hint>
+
+## Why It Works
+
+### The Frobenius Identity
+
+**Lemma 1.** For a prime $p$: $(1 + x)^p \equiv 1 + x^p \pmod p$ as polynomials, and so $(1 + x)^{p^i} \equiv 1 + x^{p^i}$ for every $i \ge 0$.
+
+*Proof.* $(1 + x)^p = \sum_{j=0}^{p} \binom{p}{j} x^j$, and for $0 < j < p$ the numerator of $\binom{p}{j} = \frac{p!}{j!(p-j)!}$ contains the prime $p$ while the denominator does not, so $p \mid \binom{p}{j}$. The second claim follows by induction: $(1+x)^{p^{i+1}} = \big((1+x)^{p^i}\big)^p \equiv (1 + x^{p^i})^p \equiv 1 + x^{p^{i+1}}$, using the first claim with $x^{p^i}$ in place of $x$.
+
+### Lucas' Theorem
+
+**Theorem.** Let $n = \sum_i n_i p^i$ and $k = \sum_i k_i p^i$ in base $p$. Then
 $$
-\max n < p
+\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p,
 $$
+where $\binom{a}{b} = 0$ when $b > a$.
 
-and the precompute limit is small enough.
-
-### Where It Breaks
-
-If:
-
+*Proof.* By Lemma 1,
 $$
-n \ge p
+\begin{aligned}
+(1 + x)^n &= \prod_i \big((1 + x)^{p^i}\big)^{n_i} \equiv \prod_i (1 + x^{p^i})^{n_i} \\
+&= \prod_i \sum_{j_i = 0}^{n_i} \binom{n_i}{j_i} x^{j_i p^i}.
+\end{aligned}
 $$
+Expanding the product, each term is $x^{\sum_i j_i p^i}$ with $0 \le j_i \le n_i < p$. Base-$p$ representations are unique, so $\sum_i j_i p^i = k$ happens for exactly one choice, $j_i = k_i$ for all $i$, and only if every $k_i \le n_i$. Comparing the coefficients of $x^k$ on both sides gives the theorem.
 
-then `n! mod p` is already `0`, because `p` appears as a factor.
+**Corollary.** $p \mid \binom{n}{k}$ iff some base-$p$ digit of $k$ exceeds the digit of $n$ (each $\binom{n_i}{k_i}$ with $k_i \le n_i < p$ is a product of numbers below $p$ divided by such numbers, hence not divisible by $p$).
 
-So the ordinary factorial-table formula no longer behaves the way it did for `n < p`.
+### The Pyramid Formula
 
-That is the real boundary.
+The rule $\text{top}(x, y) = -(x + y)$ is linear, so level $j$ is $(-1)^j \sum_i \binom{j}{i} c_{s+i}$ for the block above $c_s, \dots, c_{s+j}$: the induction step is Pascal's rule, $-\big((-1)^{j}\binom{j}{i-1} + (-1)^{j}\binom{j}{i}\big) = (-1)^{j+1}\binom{j+1}{i}$. The top is level $N - 1$.
 
-The problem is not:
+### Counterexample: The Factorial Formula With n ≥ p
 
-- "how do I optimize factorials more?"
+The usual code `fact[n] * inv_fact[k] * inv_fact[n-k]` with tables modulo $p$ looks fine for any $n$, and returns a number. It is wrong as soon as $n \ge p$.
 
-It is:
+<DpTableFigure state={ce} caption="C(10, 5) mod 5. All three factorials are 0 mod 5, the “inverse” of 0 computed by Fermat is 0 again, and the formula prints 0. The true value is 252 ≡ 2 mod 5, and Lucas gives C(2, 1) · C(0, 0) = 2." legend={[{ mark: 'bad', label: 'factorials are 0 mod 5' }, { mark: 'done', label: 'the true value' }]} lang="en" />
 
-- "how do I rewrite the large binomial in a way that respects base-`p` digit structure?"
+What to notice: the $p$ in $n!$ is cancelled by the $p$ in $k!$ or $(n-k)!$ over the integers, but modulo $p$ both sides are $0$ and the cancellation is lost. Lucas avoids factorials of numbers $\ge p$ altogether.
 
-### Structural Observation
-
-The prime modulus `p` does not only control inversion.
-
-It also controls the digit system that breaks the problem apart.
-
-Once `n` and `k` are expressed in base `p`, Lucas theorem turns one huge binomial into a product of tiny ones.
-
-That is why the theorem belongs in this repo as its own lane, not just as a footnote under modular arithmetic.
-
-## Core Invariant And Why It Works
-
-## 1. Digit Decomposition Is The Real State
-
-The large pair `(n, k)` is processed digit by digit:
+## Implementation
 
 ```text
-current answer = product of all processed base-p digit binomials
-```
-
-At each step:
-
-- `ni = n % p`
-- `ki = k % p`
-- multiply by `C(ni, ki) mod p`
-- divide both `n` and `k` by `p`
-
-That loop is the whole computational invariant.
-
-## 2. Small Binomials Are Ordinary Again
-
-Each digit pair satisfies:
-
-$$
-0 \le n_i, k_i < p
-$$
-
-So the subproblem:
-
-$$
-\binom{n_i}{k_i} \bmod p
-$$
-
-is back in the easy regime.
-
-That is exactly where one factorial / inverse-factorial table for:
-
-$$
-0,1,\dots,p-1
-$$
-
-becomes useful.
-
-## 3. Why Zero Appears Early
-
-If for some digit:
-
-$$
-k_i > n_i
-$$
-
-then:
-
-$$
-\binom{n_i}{k_i} = 0
-$$
-
-and therefore the entire product is `0 mod p`.
-
-This is one of the most useful implementation payoffs:
-
-```text
-one impossible digit is enough to kill the whole answer
-```
-
-## 4. Boundary With Ordinary Factorial Tables
-
-If every query satisfies:
-
-$$
-\max n < p
-$$
-
-then Lucas adds no value.
-
-The lighter route is still:
-
-- precompute to `max_n`
-- answer with one factorial formula
-
-That is why the right chooser is:
-
-- ordinary table first when `max_n < p`
-- Lucas when the query range crosses `p`
-
-## Variant Chooser
-
-### Use Ordinary Prime-Mod Binomial Precompute When
-
-- the modulus `p` is prime
-- all queries satisfy `max_n < p`
-- one table up to `max_n` is cheap
-
-That is the route in:
-
-- [factorial-binomial-mod.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/factorial-binomial-mod.cpp)
-
-### Use Lucas Theorem When
-
-- the modulus is still one prime `p`
-- some queries have `n >= p`
-- `p` is small enough that `O(p)` precompute is acceptable
-
-That is this lane.
-
-### Do Not Use Lucas For Composite Modulus
-
-If the modulus is composite, the prime-mod digit theorem is no longer enough.
-
-That becomes a future lane involving:
-
-- generalized Lucas
-- prime powers
-- CRT reconstruction
-
-This repo is **not** shipping that extension in this page.
-
-## Worked Examples
-
-### Example 1. Tiny Lucas Merge
-
-Compute:
-
-$$
-\binom{10}{3} \bmod 5
-$$
-
-Write numbers in base `5`:
-
-$$
-10 = (2,0)_5,\qquad 3 = (0,3)_5
-$$
-
-Lucas gives:
-
-$$
-\binom{10}{3}
-\equiv
-\binom{2}{0}\binom{0}{3}
-\pmod 5
-$$
-
-But:
-
-$$
-\binom{0}{3}=0
-$$
-
-so:
-
-$$
-\binom{10}{3}\equiv 0 \pmod 5
-$$
-
-The important lesson is not the number `0`.
-
-It is:
-
-- one impossible digit kills the whole product immediately
-
-### Example 2. Query Range Boundary
-
-Suppose the modulus is:
-
-$$
-p = 13
-$$
-
-and the queries are:
-
-$$
-\binom{12}{4}, \binom{11}{3}, \binom{9}{2}
-$$
-
-Then `max_n < p`, so Lucas is unnecessary.
-
-The clean route is one factorial table up to `12`.
-
-But if one query becomes:
-
-$$
-\binom{100}{20}
-$$
-
-then the ordinary single table no longer explains the large-`n` jump.
-
-That is the point where Lucas becomes the exact lane.
-
-### Example 3. Library Checker Binomial Coefficient (Prime Mod)
-
-The clean reusable split is:
-
-1. read all queries under one prime modulus `p`
-2. if every query has `n < p`, use one ordinary factorial table to `max_n`
-3. otherwise, if `p` is still precompute-safe, build `0..p-1` and answer with Lucas digit decomposition
-
-That is why this problem is such a good repo anchor:
-
-- it teaches the chooser, not just the theorem
-
-## Pseudocode
-
-```text
-build fact[0..p-1], inv_fact[0..p-1]
-
-small_binom(n, k):
-    if k < 0 or k > n:
-        return 0
-    return fact[n] * inv_fact[k] * inv_fact[n-k] mod p
-
-lucas(n, k):
-    ans = 1
+build fact[0..p-1], inv_fact[0..p-1] modulo p
+
+small_binom(a, b):           # 0 <= a, b < p
+    if b > a: return 0
+    return fact[a] * inv_fact[b] * inv_fact[a - b] mod p
+
+binom(n, k):
+    if k < 0 or k > n: return 0
+    result = 1
     while n > 0 or k > 0:
-        ni = n % p
-        ki = k % p
-        if ki > ni:
-            return 0
-        ans = ans * small_binom(ni, ki) mod p
-        n /= p
-        k /= p
-    return ans
+        if k % p > n % p: return 0
+        result = result * small_binom(n % p, k % p) mod p
+        n /= p, k /= p
+    return result
 ```
 
-## Implementation Notes
+### The Template
 
-- Lucas needs `p` prime.
-- The starter in this repo assumes:
-  - `p` is small enough for `O(p)` precompute
-  - one digit table `0..p-1` is feasible
-- If `p` is huge but every query still has `n < p`, ordinary factorial precompute to `max_n` is usually cleaner.
-- Use `long long` for `n` and `k`, even if the digit table is indexed by `int`.
-- Return `0` immediately on the first digit where `ki > ni`.
+<CodeFromFile path="templates/math/lucas-binomial.cpp" mark="37-46,55-71" />
 
-## Worked Compare Points In This Repo
+- **Lines 37–46** build `fact` and `inv_fact` for $0..p-1$: one Fermat inverse for $(p-1)!$, then $\frac{1}{(i-1)!} = \frac{i}{i!}$ downwards. No factorial here contains $p$, so all of them are invertible.
+- **Lines 55–71** are Lucas: peel the lowest digits with `% p` and `/ p`, return $0$ at the first $k_i > n_i$ (line 63), and multiply the digit binomials. The loop runs while either number has digits left; with $k \le n$ that is while $n > 0$.
+- `small_binom` (lines 48–53) is the ordinary factorial formula, valid because both arguments are below $p$.
 
-- [Distributing Apples](../../../practice/ladders/combinatorics/counting-basics/distributingapples/): ordinary factorial-table binomial route under a large prime modulus
-- [Chinese Remainder / Linear Congruences](../chinese-remainder/): future compare point when the modulus stops being prime
-- [Modular Arithmetic](../modular-arithmetic/): inverse discipline and prime-mod arithmetic layer
+### Full Solution Of The Motivating Problem
 
-## In This Repo
+Here $p = 3$, so the "table" is the $3 \times 3$ Pascal triangle written out by hand.
 
-- [Lucas Theorem / Large Binomial Mod Prime ladder](../../../practice/ladders/math/lucas-theorem/)
-- [Lucas Theorem hot sheet](../../../notebook/lucas-hot-sheet/)
-- [Binomial Coefficient (Prime Mod) note](../../../practice/ladders/math/lucas-theorem/binomialcoefficientprimemod/)
-- [starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/lucas-binomial.cpp)
-- compare points:
-  - [Modular Arithmetic](../modular-arithmetic/)
-  - [Chinese Remainder / Linear Congruences](../chinese-remainder/)
+<CodeFromFile path="solutions/math/lucas-theorem/tricolorpyramid.cpp" mark="20-29,36-39" />
 
-## References
+Implementation notes:
 
-- Reference: [cp-algorithms - Binomial Coefficients](https://cp-algorithms.com/combinatorics/binomial-coefficients.html)
-- Essay / Blog: [AtCoder ABC251 editorial (Lucas theorem section)](https://atcoder.jp/contests/abc251/editorial/3995)
-- Practice: [Library Checker - Binomial Coefficient (Prime Mod)](https://judge.yosupo.jp/problem/binomial_coefficient_prime_mod)
-- Practice: [Kattis - Odd Binomial Coefficients](https://open.kattis.com/problems/oddbinom)
+- Colors map to $0, 1, 2$ with `"BWR".find(c)`; the answer maps back with `colors[sum]`.
+- The sign $(-1)^{N-1}$ is applied once at the end: $-s \equiv (3 - s) \bmod 3$.
+- $N$ binomials with at most 12 base-3 digits each: about $5 \cdot 10^6$ operations.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. The factorial formula when n can reach p.**
+
+```cpp
+return fact[n] * inv_fact[k] % p * inv_fact[n - k] % p;   // WRONG once n >= p (tables up to n)
+```
+
+Test: $\binom{10}{5} \bmod 5$ prints $0$; the answer is $2$ ([counterexample](#counterexample-the-factorial-formula-with-n--p)). In the pyramid with $p = 3$ this breaks already at $N = 4$.
+
+**2. Lucas for a composite modulus.**
+
+```cpp
+LucasCombPrime comb(4);   // WRONG: 4 is not prime
+```
+
+Test: $\binom{4}{2} = 6 \equiv 2 \pmod 4$, but "Lucas in base 4" gives $\binom{1}{0}\binom{0}{2} = 0$; the inverse factorials do not even exist ($2$ has no inverse modulo $4$). Use [prime powers + CRT](#prime-powers-and-any-modulus).
+
+**3. A table of size n instead of p.**
+
+Building factorials up to $n = 10^{18}$ is impossible, and up to $n = 10^7$ with $p = 3$ it is useless (everything from $3!$ on is $0$). The table has $p$ entries; the digits do the rest.
+
+**4. Forgetting the sign in the pyramid.**
+
+```cpp
+cout << colors[sum];   // WRONG: the top is (-1)^(N-1) * sum
+```
+
+Test: `2 BW`: the sum is $\binom{1}{0} \cdot 0 + \binom{1}{1} \cdot 1 = 1$ (`W`), but the top is $-(0 + 1) = 2$ (`R`). Edge case 3 of the kit catches it.
+
+**5. Off by one in the row.**
+
+```cpp
+sum += binom3(n, i) * c[i];   // WRONG: the top is row N - 1, not N
+```
+
+Test: `3 BWR`: row $3 = 10_3$ gives $c_0 + 0 = 0$ (`B`); the answer is `W` from row $2$: $\binom{2}{0} \cdot 0 + \binom{2}{1} \cdot 1 + \binom{2}{2} \cdot 2 = 4 \equiv 1$. Edge case 1 catches it.
+
+**6. Reading n into an int.**
+
+`int n; cin >> n;` silently truncates $n = 10^{18}$, and `n % p` then works on garbage. Keep $n$ and $k$ in `long long`; only the digits fit in `int`.
+
+## Generate Tests And Compare
+
+Lucas bugs hide behind small $n$: as long as $n < p$, the factorial formula and Lucas agree. Generate $n$ around powers of $p$ ($p^j - 1$ has all digits $p - 1$, $p^j$ has one digit $1$), and digit patterns where one digit of $k$ exceeds the digit of $n$.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Tricolor Pyramid (motivating) | build the pyramid, $O(N^2)$ | 8 |
+| Binomial Coefficient ([any modulus](#prime-powers-and-any-modulus)) | Pascal's triangle mod $m$ up to $n \le 2000$ | 8 |
+| Binomial Coefficient (Prime Mod) (recognition: $n < m$) | $\prod (n - i)/(i + 1)$ with Fermat inverses | 6 |
+| `lucas-binomial.cpp`, `binomial-mod-any.cpp` | Pascal's triangle mod $p$ / mod $m$; Pascal's rule for $n$ up to $10^{18}$ | in the `.test.cpp` files |
+
+<CodeFromFile path="solutions/math/lucas-theorem/tricolorpyramid.gen.cpp" mark="6-14" />
+
+The marked lines are the edge list. Small inputs have $N \le 40$; max inputs have $N = 4 \cdot 10^5$, or $N = 3^{11} + 1$ where every coefficient but the two ends is $0$.
+
+<CodeFromFile path="solutions/math/lucas-theorem/tricolorpyramid.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh tricolorpyramid 500` in `solutions/math/lucas-theorem` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/lucas-binomial.cpp templates/math/lucas-binomial.test.cpp solutions/math/lucas-theorem --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: the missing sign ([mistake 4](#common-mistakes)) was caught by edge case 3; row $N$ instead of $N - 1$ (mistake 5) by edge case 1. In `binomialcoefficient.cpp`, a Fermat inverse modulo $p^e$ was caught by edge case 2 ($m = 60$) and dropping the factor $P(q)^{\lfloor n/q \rfloor}$ by edge case 8; in `binomialcoefficientprimemod.cpp`, the missing $k > n$ check by edge case 2 (a sanitizer error). In the templates, a wrong inverse factorial and digits taken in the wrong base were caught by the worked-example assert, and both `.test.cpp` files compare with Pascal's triangle.
+
+**When a binomial test fails,** print the base-$p$ digits of $n$ and $k$ and the digit binomials, and compare with Pascal's triangle for the same $n$; if $n < p$ everywhere in the failing input, the bug is in the factorial tables, not in Lucas.
+
+**Edge-case checklist for Lucas:**
+
+- $k = 0$, $k = n$, $k > n$, $n = 0$;
+- $n = p - 1$, $p$, $p + 1$, $p^2 - 1$, $p^2$;
+- a digit of $k$ above the digit of $n$ (answer $0$), and all digits of $n$ equal to $p - 1$ (never $0$);
+- $p = 2$ and $p = 3$ (one-digit tables), and the largest $p$ the table allows;
+- $n$ near $10^{18}$ (64-bit reading).
+
+The generators cover all of them.
+
+## Going Deeper
+
+The core computed $\binom{n}{k}$ modulo a small prime. This layer counts how often $p$ divides binomials, treats $p = 2$, handles a huge prime, and computes $\binom{n}{k}$ modulo prime powers and any modulus,
+the "exLucas" route of contest folklore. A longer survey with more exercises: OI Wiki, [Lucas](https://oi-wiki.org/math/number-theory/lucas/) (Chinese).
+
+## Variants
+
+### Kummer's Theorem And Counting Nonzero Entries
+
+**Kummer (1852).** The exponent of $p$ in $\binom{n}{k}$ equals the number of carries when adding $k$ and $n - k$ in base $p$. (Legendre's formula $v_p(n!) = \sum_{j \ge 1} \lfloor n / p^j \rfloor$ applied to $n!$, $k!$, $(n-k)!$: each carry contributes exactly one.) No carry means $k_i \le n_i$ for all $i$, matching the corollary of Lucas.
+**Counting.** Row $n$ has exactly $\prod_i (n_i + 1)$ entries not divisible by $p$. Summing over rows $0..n-1$ goes digit by digit: the rows below $n$ split by their first digit that differs from $n$.
+*Example:* row $8 = 22_3$ has $3 \cdot 3 = 9$ nonzero entries modulo 3 (the whole row, see the overview).
+
+**Pitfall:** counting with digits of $k$ and $n$ instead of $k$ and $n - k$ for the carries.
+
+### Parity: p = 2
+
+$\binom{n}{k}$ is odd iff every bit of $k$ is a bit of $n$: `(k & n) == k`. Row $n$ has $2^{\text{popcount}(n)}$ odd entries.
+*Example:* Kattis *Odd Binomial Coefficients* asks for $T_2(n)$, the number of odd entries in rows $0..n-1$, for $n \le 10^{11}$; samples: $T_2(4) = 9$, $T_2(6) = 15$. With $n = 2^j$, $T_2 = 3^j$, and the general case adds blocks bit by bit.
+
+**Pitfall:** `k & n == k` in C++ parses as `k & (n == k)`; write the parentheses.
+
+### A Huge Prime p With n ≥ p
+
+If $p \approx 10^9$ and $n \le 10^{18}$, then $n < p^2$: two digits, $\binom{n}{k} \equiv \binom{n_1}{k_1}\binom{n_0}{k_0}$, but the digit binomials have arguments up to $10^9$ and no table of size $p$ fits. Compute each one as $\prod_{i < b}(a - i) \cdot (b!)^{-1}$ in $O(\min(b, a - b))$, or with a fast factorial modulo $p$ in $O(\sqrt p \log p)$.
+And if $n < p$ (Library Checker *Binomial Coefficient (Prime Mod)*: $n, k < \min(m, 10^7)$), Lucas is not needed at all: plain factorial tables up to $\max n$.
+
+**Pitfall:** reaching for Lucas because "the modulus is prime" when $n < p$ is guaranteed; it only costs a table of size $p$.
+
+### Prime Powers And Any Modulus
+
+For $q = p^e$, write $n! = p^{v(n)} \cdot f(n)$ with $p \nmid f(n)$. Splitting the factors of $n!$ into multiples of $p$ and the rest,
+$$
+\begin{aligned}
+f(n) \equiv{} &P(q)^{\lfloor n/q \rfloor} \cdot P(n \bmod q) \\
+&\cdot f(\lfloor n/p \rfloor) \pmod q,
+\end{aligned}
+$$
+where $P(x)$ is the product of the $i \le x$ with $p \nmid i$ (the block of $q$ consecutive such factors repeats modulo $q$). Then
+$$
+\begin{aligned}
+\binom{n}{k} \equiv{} &p^{\,v(n) - v(k) - v(n-k)} \\
+&\cdot \frac{f(n)}{f(k)\, f(n-k)} \pmod q,
+\end{aligned}
+$$
+with the division by the extended Euclidean inverse ($f$ is coprime to $p$). For any $m = \prod p_j^{e_j}$, compute modulo each $p_j^{e_j}$ and join with [CRT](../chinese-remainder/). This is Library Checker *Binomial Coefficient* ($m \le 10^6$, $n \le 10^{18}$, $2 \cdot 10^5$ queries): 1.37 s measured with the template below.
+
+<CodeFromFile path="templates/math/binomial-mod-any.cpp" mark="48-65,82-92" />
+
+*Example:* $\binom{20}{10} \bmod 60$: modulo $4$, $3$ and $5$ separately, then CRT: $184756 \equiv 16 \pmod{60}$ (the template's demo).
+
+**Pitfall:** a Fermat inverse modulo $p^e$ (not prime), and assuming $P(q) \equiv 1$: it is $-1$ for odd $p$ (a generalised Wilson theorem), so dropping $P(q)^{\lfloor n/q \rfloor}$ is wrong whenever $\lfloor n/q \rfloor$ is odd.
+
+### Multinomials And Catalan Numbers Modulo p
+
+Lucas extends to multinomials: $\binom{n}{k_1, \dots, k_r} \equiv \prod_i \binom{n_i}{k_{1,i}, \dots, k_{r,i}} \pmod p$, and the digit multinomial is $0$ when the digits $k_{1,i} + \dots + k_{r,i}$ exceed $n_i$ (a carry). For Catalan numbers modulo $p$ use $C_n = \binom{2n}{n} - \binom{2n}{n+1}$ with Lucas, not $\binom{2n}{n} / (n+1)$: $n + 1$ may be $0$ modulo $p$ ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)).
+
+**Pitfall:** dividing by $n + 1$ modulo $p$ when $p \mid n + 1$.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| $n < p$, $p$ prime | factorial tables up to $\max n$ |
+| $n \ge p$, $p$ prime $\le 10^7$ | Lucas (the template) |
+| $p = 2$ | `(k & n) == k` |
+| is $p \mid \binom{n}{k}$, or the exponent of $p$ | [Kummer: carries](#kummers-theorem-and-counting-nonzero-entries) |
+| $p \approx 10^9$, $n \ge p$ | [two digits, multiplicative digit binomials](#a-huge-prime-p-with-n--p) |
+| composite $m \le 10^7$ | [prime powers + CRT](#prime-powers-and-any-modulus) |
+| multinomials, Catalan numbers mod $p$ | [digitwise, no division by $n + 1$](#multinomials-and-catalan-numbers-modulo-p) |
+
+## Special Cases And Optimisations
+
+- **$p = 2$ and $p = 3$:** write the digit table by hand (as in the solution); for $p = 2$ the whole computation is one AND.
+- **Many queries with the same $n$:** the digits of $n$ are computed once; for a whole row, the nonzero entries are exactly the $k$ whose digits fit under those of $n$, enumerable directly.
+- **32-bit tables:** residues below $p < 2^{31}$ fit in `uint32_t`; products in `uint64_t`. Half the memory, faster.
+- **Early exit:** the first digit with $k_i > n_i$ ends the query; when most answers are $0$ (large random $k$), most queries stop after one or two digits.
+- **Precompute the digit binomial table** $\binom{a}{b} \bmod p$ for $a, b < p$ when $p \le 3000$: one lookup per digit, no multiplications.
+
+## Connections And History
+
+- **Pascal's triangle and fractals.** Lucas' theorem explains the self-similar pattern of Pascal's triangle modulo $p$: the triangle of rows $0..p^{j+1}-1$ is a $p \times p$ arrangement of copies of the rows $0..p^j - 1$, scaled by the digit binomials.
+- **Number theory.** Lemma 1 is the Frobenius endomorphism of $\mathbb{F}_p[x]$; Kummer's carry rule and Legendre's formula count the power of $p$ in factorials ([Number Theory Basics](../number-theory-basics/)).
+- **CRT.** Composite moduli split into prime powers and come back with [Chinese Remainder](../chinese-remainder/); the prime-power formula is due to Granville's generalisation of Lucas.
+- **Linear recurrences mod p.** Any recurrence whose rule is linear modulo $p$ (pyramids, cellular automata such as rule 60 / rule 90) has binomial coefficients as its impulse response, and Lucas evaluates them.
+- **History.** Édouard Lucas proved the theorem in 1878; E. Kummer gave the carry rule in 1852; N. J. Fine (1947) gave the short generating-function proof used above; A. Granville (1997) extended Lucas to prime powers.
+
+## Check Yourself
+
+1. Compute $\binom{50}{20} \bmod 3$ with Lucas.
+
+<Hint title="Answer">
+$50 = 1212_3$, $20 = 0202_3$: $\binom{1}{0}\binom{2}{2}\binom{1}{0}\binom{2}{2} = 1$. So $\binom{50}{20} \equiv 1 \pmod 3$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+long long binom(long long n, long long k) {   // p prime, fact / inv_fact of size p
+    long long r = 1;
+    while (k > 0) {
+        r = r * fact[n % p] % p * inv_fact[k % p] % p * inv_fact[(n - k) % p] % p;
+        n /= p, k /= p;
+    }
+    return r;
+}
+```
+
+<Hint title="Answer">
+The digit of $n - k$ is not $n_i - k_i$ when a borrow happens, and $k_i > n_i$ is never checked. Test: $\binom{2}{1} \bmod 2$: $n_0 = 0$, $k_0 = 1$, $(n - k)_0 = 1$, so $r = 0! \cdot (1!)^{-1} (1!)^{-1} = 1$, while $\binom{2}{1} = 2 \equiv 0$. Use `small_binom(n % p, k % p)`, which returns $0$ for $k_i > n_i$.
+</Hint>
+
+3. For which $k$ is $\binom{8}{k}$ odd? How many such $k$ are there?
+
+<Hint title="Answer">
+$8 = 1000_2$, so only $k$ whose bits are a subset: $k = 0, 8$. Two, $= 2^{\text{popcount}(8)}$.
+</Hint>
+
+4. In the Tricolor Pyramid with $N = 10$, which bottom blocks influence the top?
+
+<Hint title="Answer">
+$N - 1 = 9 = 100_3$: $\binom{9}{i} \not\equiv 0 \pmod 3$ only for $i = 0, 9$. Only the two end blocks.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Lucas" or name the better tool.
+
+   - (a) $\binom{n}{k} \bmod (10^9 + 7)$ for $n \le 10^6$, $10^5$ queries.
+   - (b) $\binom{n}{k} \bmod 13$ for $n \le 10^{18}$.
+   - (c) $\binom{n}{k} \bmod 10^6$ for $n \le 10^{18}$.
+   - (d) Is $\binom{n}{k}$ even, for $n, k \le 10^{18}$?
+   - (e) The number of ways to choose $k$ of $n$ items, printed exactly, $n \le 100$.
+   - (f) The top of an $N$-row pyramid with the rule $\text{top} = (x + y) \bmod 2$.
+
+<Hint title="Answer">
+(a) a trap: $n < p$, factorial tables ([Counting Basics](../../combinatorics/counting-basics/)). (b) Lucas. (c) [prime powers + CRT](#prime-powers-and-any-modulus) ($10^6 = 2^6 5^6$). (d) Lucas for $p = 2$: `(k & n) == k` means odd. (e) a trap: big integers or Pascal's triangle exactly. (f) Lucas mod 2: the top is the XOR of the $c_i$ with $(i \,\&\, (N-1)) = i$.
+</Hint>
+
+6. (Going Deeper) What is the exponent of $3$ in $\binom{100}{40}$?
+
+<Hint title="Answer">
+Add $40 = 1111_3$ and $60 = 2020_3$ in base 3: $0 + 1 = 1$, $2 + 1 = 10$ (carry), $0 + 1 + 1 = 2$, $2 + 1 = 10$ (carry), then the last $1$: two carries, so $3^2 \parallel \binom{100}{40}$. (Lucas agrees that it is $0$ mod 3: $100 = 10201_3$ and $40 = 01111_3$ have a digit $1 > 0$.)
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. CF problems show their Codeforces rating; for AtCoder, Luogu, Kattis and Library Checker the tier is by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'ARC117 C - Tricolor Pyramid', url: 'https://atcoder.jp/contests/arc117/tasks/arc117_c', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Luogu', name: 'P3807 Lucas template', url: 'https://www.luogu.com.cn/problem/P3807', note: 'C(n + m, n) mod p with n + m possibly above p: the template (Implementation)' },
+		{ judge: 'Library Checker', name: 'Binomial Coefficient (Prime Mod)', url: 'https://judge.yosupo.jp/problem/binomial_coefficient_prime_mod', note: 'recognition: n, k < m is guaranteed, so factorial tables suffice (A Huge Prime)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'C11TCT - Xông đất ngày Tết', url: 'https://oj.vnoi.info/problem/c11tct', verified: true, note: 'choose n of m houses, no two adjacent: C(m − n + 1, n) mod 100003 with m, n ≤ 10^16 and T ≤ 10^5 queries; 0 when n > m − n + 1 (statement from the VNOJ page, checked 2026-12-03; Implementation)' },
+		{ judge: 'Kattis', name: 'Odd Binomial Coefficients', url: 'https://open.kattis.com/problems/oddbinom', note: 'count odd entries in rows 0..n−1, n ≤ 10^11 (Parity: p = 2)' },
+		{ judge: 'Library Checker', name: 'Binomial Coefficient', url: 'https://judge.yosupo.jp/problem/binomial_coefficient', note: 'any modulus m ≤ 10^6, n ≤ 10^18 (Prime Powers And Any Modulus)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P4720 exLucas template', url: 'https://www.luogu.com.cn/problem/P4720', note: 'C(n, m) mod p, 1 ≤ m ≤ n ≤ 10^18, 2 ≤ p ≤ 10^6, p not necessarily prime (Prime Powers And Any Modulus)' },
+		{ judge: 'Codeforces', name: '1770F - Koxia and Sequence', url: 'https://codeforces.com/problemset/problem/1770/F', rating: 3100, note: 'parity of binomial sums: Lucas mod 2 (submasks) with Vandermonde' },
+	]}
+/>
+
+For *Odd Binomial Coefficients*:
+
+<Hint n={1}>
+Row $m$ has $2^{\text{popcount}(m)}$ odd entries ([Parity](#parity-p--2)). So $T_2(n) = \sum_{m < n} 2^{\text{popcount}(m)}$.
+</Hint>
+
+<Hint n={2}>
+For the highest set bit $2^j$ of $n$: the rows below $2^j$ give $3^j$; the rows $2^j..n-1$ have one more set bit, so they give $2 \cdot T_2(n - 2^j)$. Recurse: $O(\log n)$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Lucas: contest checklist">
+
+**Key takeaways:**
+
+- $\binom{n}{k} \equiv \prod_i \binom{n_i}{k_i} \pmod p$ over the base-$p$ digits; a table of size $p$ answers $n$ up to $10^{18}$.
+- $p \mid \binom{n}{k}$ iff some digit $k_i > n_i$ (iff a carry in $k + (n - k)$, Kummer).
+- Composite modulus: prime powers with $n! = p^{v} f(n)$, then CRT.
+
+**Recognition cues:** a small prime modulus (2, 3, 5, …) with large $n$; parity of binomials; linear mod-$p$ pyramids and cellular automata; "how many entries of Pascal's triangle are not divisible by $p$".
+
+**Core to know by heart:**
+
+```cpp
+long long binom(long long n, long long k) {
+    if (k < 0 || k > n) return 0;
+    long long r = 1;
+    for (; n > 0; n /= p, k /= p) {
+        int a = n % p, b = k % p;
+        if (b > a) return 0;
+        r = r * fact[a] % p * inv_fact[b] % p * inv_fact[a - b] % p;
+    }
+    return r;
+}
+```
+
+**Before submitting:**
+
+- $n \ge p$ possible? then Lucas, not factorial tables ([mistake 1](#common-mistakes));
+- modulus prime ([mistake 2](#common-mistakes)); table size $p$ (mistake 3);
+- model signs and the row index ([mistakes 4–5](#common-mistakes)); `long long` for $n$, $k$ (mistake 6).
+
+**Limits ↔ complexity:** $p \le 10^7$ → $O(p)$ build; $n \le 10^{18}$ → $\le 63$ digits per query; $m \le 10^6$ composite → tables of size $p^e$ per prime power.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Pascal's triangle modulo 3 on the board (the overview): "where are the zeros?"
+2. (10 min) $(1 + x)^3 \equiv 1 + x^3 \pmod 3$, then the proof of Lucas on $(1 + x)^{8}$.
+3. (10 min) The worked example $\binom{1000}{456} \bmod 7$ with the visualizer; the zero example.
+4. (10 min) The counterexample $\binom{10}{5} \bmod 5$: why factorial tables fail.
+5. (10 min) Students code the template and compare with Pascal's triangle for $n < 50$.
+
+**Homework:** Luogu P3807, Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The Tricolor Pyramid: the rule $-(x + y)$, the binomial formula, the sign.
+7. (10 min) $p = 2$: submasks, odd entries per row, Kattis Odd Binomial Coefficients.
+8. (10 min) Prime powers: $n! = p^v f(n)$, the recursion for $f$, CRT.
+9. (10 min) Run the kit; inject mistakes 4 and 5 and see which edge case fails.
+
+**Homework:** ARC117 C, Kattis Odd Binomial Coefficients; strong students try Library Checker Binomial Coefficient.
+
+**Board example:** Pascal's triangle modulo 3, rows 0..8, with zeros shaded.
+
+**Questions to ask:** "Why are the factorials below $p$ invertible?" "Which digit pattern of $n$ gives a row with no zeros?" "Why does Lucas fail modulo 4?"
+
+**Typical mistakes:** Common Mistakes 1 (passes every test with $n < p$), 2, 4 (passes for odd $N$) and 5.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Binomial Coefficients](https://cp-algorithms.com/combinatorics/binomial-coefficients.html) (Lucas' theorem for a prime modulus, binomials modulo a large prime, modulo a prime power and modulo an arbitrary number).
+- É. Lucas, Théorie des fonctions numériques simplement périodiques, *American Journal of Mathematics* 1 (1878) (the theorem).
+- N. J. Fine, Binomial coefficients modulo a prime, *American Mathematical Monthly* 54 (1947) (the generating-function proof).
+- A. Granville, Arithmetic properties of binomial coefficients I: binomial coefficients modulo prime powers, *CMS Conference Proceedings* 20 (1997) (Kummer, Lucas and their prime-power versions).
+
+**Repo anchors:**
+
+- Templates: [lucas-binomial.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/lucas-binomial.cpp), [binomial-mod-any.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/binomial-mod-any.cpp), each with its `.test.cpp`
+- [Lucas ladder](../../../practice/ladders/math/lucas-theorem/): [Tricolor Pyramid](../../../practice/ladders/math/lucas-theorem/tricolorpyramid/), [Binomial Coefficient](../../../practice/ladders/math/lucas-theorem/binomialcoefficient/), [Binomial Coefficient (Prime Mod)](../../../practice/ladders/math/lucas-theorem/binomialcoefficientprimemod/)
+- [Lucas Theorem hot sheet](../../../notebook/lucas-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Chinese Remainder](../chinese-remainder/) (joining prime powers), [Special Counting Sequences](../../combinatorics/special-counting-sequences/) (Catalan and friends modulo $p$), and [Counting Basics](../../combinatorics/counting-basics/) (factorial tables when $n < p$).
