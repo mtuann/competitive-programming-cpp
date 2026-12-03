@@ -1,6 +1,7 @@
 // Brute force for VNOJ VMCOINS: breadth-first search over whole configurations (sets of N cells),
 // trying every coin and every empty cell with >= 2 neighbours after the coin has left; stops at the
-// first configuration that is a translate of the target and prints that (shortest) move list.
+// first configuration equal to the target (the judge accepts only the target itself) and prints that
+// (shortest) move list.
 // Prints -1 if nothing is found within 300000 states. Small inputs only (the kit: N <= 8).
 #include <algorithm>
 #include <iostream>
@@ -14,13 +15,6 @@ typedef long long ll;
 typedef pair<ll, ll> P;
 typedef vector<P> State;  // sorted
 
-State normalise(State s) {
-    sort(s.begin(), s.end());
-    P o = s[0];
-    for (auto &p : s) p.first -= o.first, p.second -= o.second;
-    return s;
-}
-
 int main() {
     int n;
     cin >> n;
@@ -28,7 +22,8 @@ int main() {
     for (auto &p : start) cin >> p.first >> p.second;
     for (auto &p : target) cin >> p.first >> p.second;
     sort(start.begin(), start.end());
-    State goal = normalise(target);
+    State goal = target;
+    sort(goal.begin(), goal.end());
     map<State, pair<State, pair<P, P>>> parent;
     queue<State> q;
     parent[start] = {start, {{0, 0}, {0, 0}}};
@@ -37,7 +32,7 @@ int main() {
     while (!q.empty() && parent.size() < 300000) {
         State s = q.front();
         q.pop();
-        if (normalise(s) == goal) {
+        if (s == goal) {
             vector<pair<P, P>> moves;
             while (parent[s].first != s) {
                 moves.push_back(parent[s].second);

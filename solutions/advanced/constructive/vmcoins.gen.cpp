@@ -7,18 +7,22 @@
 // spare coins are then put on ANY two distinct empty cells to form the start: by the relabelling
 // argument in the note, S' plus two coins anywhere can still reach the target, which is exactly
 // the promise. Conversely every instance meeting the promise has this form.
+// The target is NOT translated: the VNOJ checker accepts only the target itself (a translate gets
+// Wrong Answer), and its tests are all reachable exactly, so the kit is built the same way.
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  N = 4..6 (brute force size): core shape by (seed + attempt) % 4 (random polyomino, cells scattered in
 //          a small box, a diagonal, a 2-row strip), 0..20 walk moves, spares near or far away
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    N = 30 near |coordinate| 10^9; core shape by (seed + attempt) % 6 (polyomino, 2 x 14 strip,
 //          staircase, diagonal = a tight spanning set, scattered in a 10 x 10 box, two separate
-//          clusters), 60..300 walk moves
+//          clusters), 60..300 walk moves; every 7th seed instead drifts: a scattered core, 300..3000
+//          moves, most of them pushing coins one way, so the target is a dense blob far from a
+//          sparse start (the shape of VNOJ test 16, which needs scaffolding before any progress)
 // Edge cases:
 //   1. the statement sample
-//   2. N = 1 (no move possible, every one-coin target is a translate; outside the promise)
-//   3. target identical to the start up to translation (answer may be 0 moves)
-//   4. N = 4, the smallest promise case: diagonal pair core, target the 2 x 2 square
+//   2. N = 1 (no move possible, target = start; outside the promise)
+//   3. target identical to the start (answer may be 0 moves)
+//   4. N = 4, the smallest promise case: diagonal pair core, target the 2 x 2 square it spans
 //   5. spares far away (about 10^9 apart) on a diagonal core, long walk
 //   6. N = 7, core a 5-cell diagonal (the fewest coins that span its square), 3-move walk
 #include <algorithm>
@@ -48,7 +52,9 @@ int neighbours(const set<P> &occ, P c) {
 // (a spare coin onto a cell with >= 2 neighbours, or a board coin to an empty cell with >= 2
 // neighbours after it has left). After `steps` steps only spare placements are allowed until both are
 // on the board. Returns an empty set when a spare can never be placed.
-set<P> walk(set<P> cur, int spare, int steps) {
+// drift != (0, 0): with probability 85% a step picks among the sixth of the moves that push a coin
+// furthest along drift.
+set<P> walk(set<P> cur, int spare, int steps, P drift = {0, 0}) {
     for (int s = 0; spare > 0 || s < steps; ++s) {
         set<P> cells;
         for (P p : cur)
@@ -69,7 +75,16 @@ set<P> walk(set<P> cur, int spare, int steps) {
             }
         }
         if (moves.empty()) return spare > 0 ? set<P>() : cur;
-        auto [from, to] = moves[rnd(0, moves.size() - 1)];
+        size_t lo = 0;
+        if (drift != P{0, 0} && rnd(0, 99) < 85) {
+            auto gain = [&](const pair<P, P> &m) {
+                if (m.first == SPARE) return 0LL;
+                return (m.second.first - m.first.first) * drift.first + (m.second.second - m.first.second) * drift.second;
+            };
+            stable_sort(moves.begin(), moves.end(), [&](auto &x, auto &y) { return gain(x) < gain(y); });
+            lo = moves.size() - max<size_t>(1, moves.size() / 6);
+        }
+        auto [from, to] = moves[rnd(lo, moves.size() - 1)];
         if (from == SPARE) --spare;
         else cur.erase(from);
         cur.insert(to);
@@ -84,10 +99,10 @@ void print(const vector<P> &s, const vector<P> &t) {
     for (P p : t) cout << p.first << ' ' << p.second << '\n';
 }
 
-// core -> (start, target): walk, place the spares at random empty cells (near or far), shift, shuffle.
-bool emit(const vector<P> &core, int steps, bool far, ll shift_range) {
+// core -> (start, target): walk, place the spares at random empty cells (near or far), shuffle.
+bool emit(const vector<P> &core, int steps, bool far, P drift = {0, 0}) {
     set<P> c(core.begin(), core.end());
-    set<P> target = walk(c, 2, steps);
+    set<P> target = walk(c, 2, steps, drift);
     if (target.empty()) return false;
     ll x0 = core[0].first, y0 = core[0].second;
     while (c.size() < core.size() + 2) {
@@ -97,11 +112,6 @@ bool emit(const vector<P> &core, int steps, bool far, ll shift_range) {
         c.insert(p);
     }
     vector<P> s(c.begin(), c.end()), t(target.begin(), target.end());
-    ll dx = rnd(-shift_range, shift_range), dy = rnd(-shift_range, shift_range);
-    for (P &p : t) {
-        p.first = max(-1000000000LL, min(1000000000LL, p.first + dx));  // clamping keeps the shape
-        p.second = max(-1000000000LL, min(1000000000LL, p.second + dy)); // (shift_range is tiny there)
-    }
     shuffle(s.begin(), s.end(), rng);
     shuffle(t.begin(), t.end(), rng);
     print(s, t);
@@ -157,21 +167,21 @@ vector<P> make_core(int shape, int k, ll x0, ll y0, int box) {
 bool edge(int k) {
     switch (k) {
         case 1: print({{1, 1}, {1, 2}, {2, 2}, {2, 3}, {3, 2}}, {{1, 2}, {1, 3}, {2, 1}, {2, 2}, {2, 3}}); return true;
-        case 2: print({{-1000000000, 1000000000}}, {{1000000000, -1000000000}}); return true;
-        case 3: print({{0, 0}, {1, 0}, {0, 1}, {2, 1}, {5, 5}}, {{12, 11}, {10, 11}, {11, 10}, {10, 10}, {15, 15}}); return true;
-        case 4: print({{0, 0}, {1, 1}, {7, -3}, {-2, 9}}, {{3, 3}, {3, 4}, {4, 3}, {4, 4}}); return true;
+        case 2: print({{-1000000000, 1000000000}}, {{-1000000000, 1000000000}}); return true;
+        case 3: print({{0, 0}, {1, 0}, {0, 1}, {2, 1}, {5, 5}}, {{2, 1}, {0, 0}, {1, 0}, {5, 5}, {0, 1}}); return true;
+        case 4: print({{0, 0}, {1, 1}, {7, -3}, {-2, 9}}, {{0, 0}, {0, 1}, {1, 0}, {1, 1}}); return true;
         case 5: {
             rng.seed(5);
             vector<P> core;
             for (int i = 0; i < 6; ++i) core.push_back({i, i});
-            while (!emit(core, 40, true, 3)) {}
+            while (!emit(core, 40, true)) {}
             return true;
         }
         case 6: {
             rng.seed(6);
             vector<P> core;
             for (int i = 0; i < 5; ++i) core.push_back({-999999990 + i, 999999960 + i});
-            while (!emit(core, 3, false, 2)) {}
+            while (!emit(core, 3, false)) {}
             return true;
         }
     }
@@ -185,15 +195,19 @@ int main(int argc, char **argv) {
     if (mode == "edge") return edge((int)seed) ? 0 : 3;
     const ll B = 999999000;
     for (int attempt = 0;; ++attempt) {  // retry until the spares can be placed (deterministic per seed)
-        if (mode == "max") {
+        if (mode == "max" && seed % 7 == 0) {  // drift: dense target far from a sparse start
+            const P dirs[4] = {{1, 1}, {1, 0}, {1, -1}, {0, 1}};
+            vector<P> core = make_core(5, 28, rnd(-B, B), rnd(-B, B), 10);
+            if (emit(core, rnd(300, 3000), rnd(0, 3) == 0, dirs[rnd(0, 3)])) return 0;
+        } else if (mode == "max") {
             vector<P> core = make_core((seed + attempt) % 6, 28, rnd(-B, B), rnd(-B, B), 10);
-            if (emit(core, rnd(60, 300), rnd(0, 3) == 0, 50)) return 0;
+            if (emit(core, rnd(60, 300), rnd(0, 3) == 0)) return 0;
         } else {
             int n = rnd(4, 6);
             bool big = seed % 2;
             ll x0 = big ? rnd(-B, B) : rnd(-5, 5), y0 = big ? rnd(-B, B) : rnd(-5, 5);
             vector<P> core = make_core((seed + attempt) % 4, n - 2, x0, y0, rnd(2, 4));
-            if (emit(core, rnd(0, 20), rnd(0, 3) == 0, 5)) return 0;
+            if (emit(core, rnd(0, 20), rnd(0, 3) == 0)) return 0;
         }
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: "VMCOINS"
-description: "Coins on a grid move to cells with two coin neighbours: a closure that never grows, a finishing lemma, and a best-first search between them."
+description: "Coins on a grid move to cells with two coin neighbours: a closure that never grows, a finishing lemma, a best-first search with a fill-cost key, and a judge that accepts only the exact target."
 ---
 
 - Title: `VMCOINS - Trò chơi với những đồng xu`
@@ -11,6 +11,7 @@ description: "Coins on a grid move to cells with two coin neighbours: a closure 
 - Difficulty: `hard`
 - Subtype: `Bootstrap-closure invariant, a finishing lemma, and best-first search over positions inside the closure`
 - Status: `solved`
+- Judge result: Accepted 60/60 on VNOJ, 2026-12-02 (slowest test 0.94 s of 5 s)
 - Statement check: verified against the official VNOJ statement (VM 13 Bài 16), 2026-12-02
 - Solution file: [vmcoins.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/advanced/constructive/vmcoins.cpp)
 
@@ -23,6 +24,9 @@ description: "Coins on a grid move to cells with two coin neighbours: a closure 
 - Promise: a solution exists, and the start has two coins such that, wherever these two are put (distinct empty cells), a
   solution still exists.
 - Input: $N$, the $N$ start points, a blank line, the $N$ target points. Output: $K$, then $K$ lines `x y u v`.
+- **Judge behaviour (not in the statement):** the VNOJ checker accepts only a plan that ends on the target itself. A plan that
+  ends on a translate gets Wrong Answer, although the statement calls the two states equivalent. All official tests have a
+  target that is reachable exactly. See [Tricks](#tricks-learned-from-the-judge).
 - Sample: start `(1,1) (1,2) (2,2) (2,3) (3,2)`, target `(1,2) (1,3) (2,1) (2,2) (2,3)`; one answer is `2` moves:
   `3 2 -> 2 1`, `1 1 -> 1 3`.
 
@@ -64,11 +68,28 @@ time taking any coin that is off the target. *Proof:* each filled cell has two n
 those coins sit on target cells and never move again, and the number of coins off the target equals the number of empty target
 cells, so a source always exists.
 
-**Search.** Best-first search over positions (bitsets of the closure cells) until Lemma 2 applies. The key of a position is
-the sum, over target cells that the bootstrap cannot reach yet, of $3 - \min(\text{support}, 2)$; a variant adds 2 for each
-target cell that would stay unreachable even if the off-target coins stayed where they are (it rewards scaffolding). Moves are
-first restricted to coins off the target, then all legal moves. Shifts are run in rounds: the node budget grows $\times 4$ per
-round, fewer shifts are tried per round, and the shifts that got furthest go first.
+**Search.** Best-first search over positions (bitsets of the closure cells) until Lemma 2 applies. Three keys are tried, each
+zero exactly when Lemma 2 applies:
+
+- *support key:* the sum, over target cells that the bootstrap cannot reach yet, of $3 - \min(\text{support}, 2)$;
+- *scaffold key:* the support key plus 2 for each target cell that would stay unreachable even if the off-target coins stayed
+  where they are;
+- *fill-cost key:* the sum, over unreached target cells, of an estimate $f(c)$ of the moves needed to fill $c$:
+  $f(c) = 0$ for a coin, and for an empty cell $f(c) = 1 + $ the two smallest $f$ among its four neighbours (a coin needs two
+  supporters), relaxed to a fixed point and capped at 30. This is the key that solves dense targets: it drops as soon as a
+  scaffolding coin is placed, several moves before any target cell becomes fillable.
+
+Moves are first restricted to coins off the target, then all legal moves. Equal keys go deeper first; one variant goes
+shallower first (breadth across a plateau).
+
+**Reverse search.** Undo a move $A \to B$: the coin at $B$ must have two neighbours among the other coins, and it goes back to
+$A$, which can be *any* empty cell, because the forward rule says nothing about the source. So walking backwards from the target
+is freer: lift a supported coin, drop it on an empty start cell or next to a stuck coin. A reverse best-first search (goal: the
+start) runs alongside the forward one; reversing its move list gives a forward plan.
+
+**Phases.** Phase 1 searches only the exact target (shift $(0, 0)$) for 70% of the time, with the node budget growing $\times 4$
+per round. It stops early when a search with all moves has seen every reachable position. Phase 2 tries the other shifts (the
+statement allows them), in rounds, fewer shifts per round, the ones that got furthest first.
 
 **What is proved and what is not.** Every printed move is legal (the search only generates legal moves; Lemma 2 covers the
 tail), and the final position is the target. With all moves allowed the search explores the whole finite position graph, so
@@ -84,16 +105,42 @@ checked by brute force for every spanning core with 3 or 4 coins of the $3 \time
 - Closure and shifts: $O(N^3)$ merging, at most 900 cells, at most 900 shifts, $O(N)$ each.
 - One search node: up to $N \times$ (empty cells with two neighbours) children, each with an $O(N^2)$ key.
 - The search is stopped at 4 s; nodes per search $\le 999\,000$, so $K \le 999\,000 + N \le 10^6$.
-- Observed on the kit (Apple M-series, `-O2`): small and edge tests under 0.05 s; the max tier (N = 30, 60 to 300 random moves)
-  mostly under 1 s (worst 2.5 s on seeds 1..60), 2 of 300 max seeds hit the time limit (both with a tight diagonal core);
-  plans had 10 to about 130 moves.
+- One fill-cost key: a relaxation over at most 900 cells until no estimate changes (a few passes).
+- VNOJ: 60/60, slowest test 0.94 s (test 16, a dense target), all others under 0.12 s.
+- Local stress (Apple M-series, `-O2`): 1200 hard exact-target instances (random blobs of 5 to 30 coins, targets 50 to 20 000
+  random moves away, most moves pushing coins one way) all solved, the slowest in 0.14 s; the kit's max tier under 0.25 s.
+
+## Tricks Learned From The Judge
+
+The road from the first submission to Accepted, in order. Each step is a trick worth remembering.
+
+1. **The checker is stricter than the statement: 41/60.** Every plan ended on a translate of the target, as the statement
+   allows, and 19 tests got Wrong Answer in 0.01 s. Re-reading the statement found nothing else wrong (move rule, output format,
+   sample all matched), and 300 random reachable instances passed a translate-accepting checker. Hypothesis: the checker
+   compares with the target itself. *Trick:* when the statement says "or anything equivalent", produce the canonical answer
+   (here the target itself) whenever you can; it costs nothing and survives a lazy checker.
+2. **Do not settle early: 57/60.** Putting shift $(0, 0)$ first in every round was not enough: in the first round the budget
+   is 500 nodes, the exact target was not found, and another shift was found and printed at once (three fast WA). *Trick:*
+   give the canonical answer its own phase with most of the time; fall back only after it fails.
+3. **Plateaus need a look-ahead key: 59/60, then 60/60.** Test 16 used 3.9 s and still failed. The local reproduction: a
+   dense target far from a sparse start; even 30 s and 4 million nodes did not solve it with the support key. The search
+   stalled at a key where the only way forward is a neutral move (a scaffolding coin outside the target), and equal keys
+   sent it deep into random neutral moves. The fill-cost key sees the scaffolding: it fell from failing to 0.2 s. Its cap
+   matters: with a cap of 12 one instance (target 10 rows above the start) was still flat; 30 solved it.
+4. **Reverse moves are free at the source.** Undoing a move only needs support where the coin *was*; it may land anywhere.
+   This makes a reverse search cheap to write and gives a second, independent way in.
+5. **A tempting pruning that is wrong.** Treating "free" source coins (no coin and no target cell next to them) as
+   interchangeable cut the branching, but a free coin can still be the second supporter of a cell that becomes a destination
+   later (in one 9-coin test the coin at $(1, 4)$ supported $(2, 4)$). The search then declared a reachable target
+   unreachable. Exhaustion claims are only valid without pruning and with all moves.
+6. **Test with the judge's own shape.** The kit used to translate the target and accept translates; it now builds targets
+   that are reachable exactly and checks the target itself, and `vmcoins.tests/2..5` keep the four instances behind tricks
+   3 and 5 (the 59/60 version fails three of them).
 
 ## Pitfalls / Judge Notes
 
-- **Limits of this solution.** The search has no proof that it finishes inside the time limit for every promised input with
-  $N = 30$. On the kit's hardest family (a 28-coin diagonal, which spans its square with the fewest coins, walked into a
-  compact blob) it fails on about 1% of seeds; every other tier passed in full. The margin is thin on a slower machine: with
-  the CPU shared by other jobs (about half speed), 3 of 30 max seeds ran out of time. It has not been submitted to VNOJ.
+- **Limits of this solution.** It is still a search: there is no proof that it finishes inside the time limit for every
+  promised input with $N = 30$. It passes all official tests with a wide margin and every local stress family.
 - The earlier repo version assumed the target keeps $N - 2$ cells of the start and searched only the two other coins. The
   promise does not say that: it is about the start only. That version failed on most targets where every coin may move.
 - A move is legal only if the destination has two neighbours **after** the moving coin has left; a coin next to its destination
@@ -112,8 +159,10 @@ checked by brute force for every spanning core with 3 or 4 coins of the $3 \time
 ## Solutions
 
 - Code: [vmcoins.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/advanced/constructive/vmcoins.cpp)
-- Test kit: `vmcoins.brute.cpp` (BFS over whole positions, the kit's small and edge inputs, $N \le 8$), `vmcoins.gen.cpp`
-  (every input respects the promise: a random walk from a core plus two spares, then the spares are put at random cells, near
-  or about $10^9$ away; small $N = 4..6$, 6 edge cases, max $N = 30$ with six core shapes), `vmcoins.check.cpp` (replays the
-  moves, checks $K \le 10^6$ and the final translate, and rejects a test the brute force could not solve), sample in
-  `vmcoins.tests/`.
+- Test kit: `vmcoins.brute.cpp` (BFS over whole positions until the exact target, the kit's small and edge inputs,
+  $N \le 8$), `vmcoins.gen.cpp` (every input respects the promise: a random walk from a core plus two spares, then the spares
+  are put at random cells, near or about $10^9$ away; the target is not translated; small $N = 4..6$, 6 edge cases, max
+  $N = 30$ with six core shapes plus a drift family every 7th seed: most moves push coins one way, so the target is a dense
+  blob far from a sparse start), `vmcoins.check.cpp` (replays the moves, checks $K \le 10^6$ and that the coins end on the
+  target itself, as the judge does, and rejects a test the brute force could not solve), `vmcoins.tests/` (the sample and
+  four hard instances found while chasing Accepted).
