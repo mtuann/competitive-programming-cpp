@@ -3,7 +3,7 @@ import { missingMessages } from '../kit/stepper/code';
 import { collect } from '../kit/types';
 import { DU_CODE, EXAMPLE, blocks, duCalls, duSteps, messages, parseInput, phi, prefix, quotients, sieveLimit } from './du-jiao';
 import { LUCY_CODE, lucyRounds, lucySteps, messages as lucyMessages, parseN, primePi } from './lucy';
-import { counterexample, exampleSteps, lucyExampleSteps, lucyFinal, numbers, overview, stepIndex } from './figures';
+import { counterexample, exampleSteps, legendrePhi, lucyExampleSteps, lucyFinal, meisselExample, meisselPhiTree, numbers, overview, stepIndex } from './figures';
 
 describe('du jiao model', () => {
 	it('duCalls equals the brute-force prefix sum for every n <= 64 and every K', () => {
@@ -151,5 +151,29 @@ describe('du jiao model', () => {
 		for (let i = 1; i <= 30; i++) for (let d = 1; d <= i; d++) if (i % d === 0) sig += d;
 		expect(sig).toBe(762);
 		expect(primePi(30) + [2, 3, 5, 7, 11, 13, 17, 19, 23, 29].reduce((a, b) => a + b, 0)).toBe(139);
+	});
+
+	it('Meissel-Lehmer worked example (n = 100)', () => {
+		const m = meisselExample();
+		expect(m.phi).toBe(33);
+		expect(m.p2.map((t) => [t.p, t.q, t.piq, t.term])).toEqual([
+			[5, 20, 8, 6],
+			[7, 14, 6, 3],
+		]);
+		expect(m.P2).toBe(9);
+		expect(m.pi).toBe(25);
+		expect(m.legendre).toBe(22);
+		expect(m.legendrePi).toBe(25);
+		expect([legendrePhi(100, 1), legendrePhi(33, 1), legendrePhi(50, 0), legendrePhi(16, 0)]).toEqual([50, 17, 50, 16]);
+		// the recurrence phi(x, a) = phi(x, a - 1) - phi(x / p_a, a - 1) on a range of x and a
+		const ps = [2, 3, 5, 7, 11];
+		for (let x = 0; x <= 300; x++) for (let a = 1; a <= 5; a++) expect(legendrePhi(x, a)).toBe(legendrePhi(x, a - 1) - legendrePhi(Math.floor(x / ps[a - 1]), a - 1));
+		const fig = meisselPhiTree('en');
+		expect(fig.cells).toEqual([
+			[100, 50, 33, 16],
+			[50, null, 17, null],
+			[33, null, null, null],
+		]);
+		expect(fig.arrows!.map((a) => a.label)).toEqual(['+', '−', '+', '−', '+', '−']);
 	});
 });

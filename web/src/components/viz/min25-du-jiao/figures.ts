@@ -6,7 +6,7 @@ import type { Mark } from '../kit/marks';
 import { collect, type Lang } from '../kit/types';
 import type { DpTableState } from '../engines/dp-table/dp-table';
 import { EXAMPLE, blocks, duCalls, duSteps, prefix, quotients } from './du-jiao';
-import { lucyRounds, lucySteps } from './lucy';
+import { lucyRounds, lucySteps, primePi } from './lucy';
 
 const { n: N, K } = EXAMPLE;
 
@@ -108,5 +108,51 @@ export function numbers() {
 		lucyRows: lucy.rows,
 		lucyPrimes: lucy.primes,
 		lucyUpdates: lucy.updates,
+	};
+}
+
+/** phi(x, a) = #{1 <= m <= x : no prime factor of m is among the first a primes}, by the definition. */
+export function legendrePhi(x: number, a: number): number {
+	const ps = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29].slice(0, a);
+	let c = 0;
+	for (let m = 1; m <= x; m++) if (ps.every((p) => m % p !== 0)) c++;
+	return c;
+}
+
+/** Meissel-Lehmer worked example: n = 100, a = pi(cbrt 100) = 2, b = pi(sqrt 100) = 4.
+ *  The phi recursion phi(x, a) = phi(x, a - 1) - phi(x / p_a, a - 1) unrolled to a = 0, and the P2 terms. */
+export function meisselExample() {
+	const n = 100;
+	const a = 2;
+	const b = 4;
+	const ps = [2, 3, 5, 7];
+	const phi = legendrePhi(n, a);
+	const p2 = ps.slice(a, b).map((p, k) => {
+		const i = a + 1 + k;
+		const q = Math.floor(n / p);
+		return { i, p, q, piq: primePi(q), term: primePi(q) - (i - 1) };
+	});
+	const P2 = p2.reduce((s, t) => s + t.term, 0);
+	return { n, a, b, phi, p2, P2, pi: phi + a - 1 - P2, legendre: legendrePhi(n, b), legendrePi: legendrePhi(n, b) + b - 1 };
+}
+
+/** Figure: the phi recursion tree for phi(100, 2), as a table with rows a = 0, 1, 2 and the columns x that occur.
+ *  Every arrow is labeled + or − (the sign of the term), so the figure does not rely on color. */
+export function meisselPhiTree(lang: Lang): DpTableState {
+	const xs = [100, 50, 33, 16];
+	const col = new Map(xs.map((x, i) => [x, i]));
+	const cells: (number | null)[][] = [xs.map((x) => legendrePhi(x, 0)), xs.map((x) => (x === 100 || x === 33 ? legendrePhi(x, 1) : null)), xs.map((x) => (x === 100 ? legendrePhi(x, 2) : null))];
+	const arrow = (fa: number, fx: number, ta: number, tx: number, label: string) => ({ from: [fa, col.get(fx)!] as [number, number], to: [ta, col.get(tx)!] as [number, number], label, mark: (label === '+' ? 'visited' : 'candidate') as Mark });
+	return {
+		cells,
+		rowHeaders: ['a = 0', 'a = 1 (p = 2)', 'a = 2 (p = 3)'],
+		colHeaders: xs.map(String),
+		corner: 'x',
+		marks: { '2,0': 'done' },
+		arrows: [arrow(0, 100, 1, 100, '+'), arrow(0, 50, 1, 100, '−'), arrow(0, 33, 1, 33, '+'), arrow(0, 16, 1, 33, '−'), arrow(1, 100, 2, 100, '+'), arrow(1, 33, 2, 100, '−')],
+		title:
+			lang === 'en'
+				? 'φ(100, 2) = φ(100, 1) − φ(33, 1) = (100 − 50) − (33 − 16) = 33: each arrow is labeled with the sign of its term'
+				: 'φ(100, 2) = φ(100, 1) − φ(33, 1) = (100 − 50) − (33 − 16) = 33: mỗi mũi tên ghi dấu của số hạng',
 	};
 }
