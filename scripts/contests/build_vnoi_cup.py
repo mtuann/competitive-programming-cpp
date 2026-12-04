@@ -61,7 +61,7 @@ NOTE = (
     "links to its VNOJ page, where it can be submitted; statements are in English and Vietnamese. Letters follow the "
     "VNOJ codes (vnoicup24_r1_a is A). The points column shows each task's points in the contest, set by the "
     "organizer (higher = harder); points are not comparable across rounds. The solution links are the editorial pages "
-    "on VNOJ, where VNOJ shows one; they were not read here, because VNOJ blocks scripts. The 2023 Final also has the "
+    "on VNOJ, where VNOJ shows one; the teacher checked them by hand: they give code only or nothing. The 2023 Final also has the "
     "organizer's editorial (PDF), published on VNOI's GitHub. Round start and length are those of the linked VNOJ "
     "contest; for the Final it is the mirror, which may differ from the onsite contest."
 )
@@ -214,7 +214,7 @@ def main() -> None:
             if ed is None:
                 reason = "editorial unknown: the saved page is the contest view; no editorial found on Codeforces or VNOI's GitHub"
             elif ed:
-                reason = "the VNOJ editorial page was not read (VNOJ blocks scripts; not saved yet); no other named source yet"
+                reason = "the VNOJ editorial page gives code only or nothing, no technique named (checked by the teacher); no other named source yet"
             else:
                 reason = "no editorial on VNOJ and no other named source yet"
         p["no_topic"] = reason
