@@ -1,0 +1,653 @@
+---
+title: "Floor Sum"
+description: "The sum of floor((a i + b) / m) over i = 0..n-1 in O(log m): count lattice points under a line, reduce a and b modulo m, then count the same points by rows, which swaps m and a like Euclid's algorithm. The AtCoder Library floor_sum, overflow care with unsigned and __int128, sums of (a i + b) mod m, counting residues below c, and the minimum of (a i + b) mod m."
+level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 85
+prerequisites:
+  - topics/math/gcd-lcm
+  - topics/math/number-theory-basics
+related:
+  - topics/math/continued-fractions-stern-brocot
+  - topics/math/dirichlet-prefix-sums
+  - topics/geometry/polygon-area-point-location
+  - topics/math/modular-arithmetic
+templates:
+  - templates/math/floor-sum.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page, batch G4 (contest-gap pass; roadmap W7 row floor_sum and min of mod of linear). Motivating problem Library Checker Sum of Floor of Linear (task.md, info.toml, example_00.in and verifier.cpp read from the library-checker-problems repository 2026-12-04: T <= 10^5, 1 <= N, M <= 10^9, 0 <= A, B < M, 5 s); AtCoder Practice2 C has the same statement and samples (read on atcoder.jp 2026-12-04, sample outputs 3 13 0 314095480 499999999500000000). Proofs: lattice-point reading, the two reductions, the swap identity f(n, m, a, b) = f(floor((an+b)/m), a, m, (an+b) mod m) for a, b < m (rows counted from the far end), termination and the bound a n + b < m(n + 1) < 2^64, and the Euclid step (m, a) -> (a, m mod a); 43 rounds for consecutive Fibonacci numbers below 10^9 (computed). Counterexample: the swap without reducing b counts points at negative x (f(2, 2, 1, 5): 9 instead of 5). Cross-checked with the AtCoder Library document (math.md), CP-Algorithms 'Lattice points of non-lattice polygon' and Concrete Mathematics 3.5. Figure plan: overview yes (lattice points of f(6, 5, 4, 3) with column heights), step figures 5 (from viz/floor-sum, the template's loop), visualizer yes (FloorSumViz, geometry engine, opens on f(6, 5, 4, 3)), counterexample figure yes; marks carry a second cue (region outlines with labels, × on wrong points, row labels) and captions; numbers asserted in floor-sum.test.ts. Template floor-sum.cpp (floor_sum_unsigned, floor_sum, mod_sum, count_mod_below, min_mod_bsearch, min_mod) with floor-sum.test.cpp (all n, m <= 9 and |a|, |b| <= 20 against loops; 20000 cases with n, m near 2^32 against an independent __int128 recursion; Fibonacci moduli). Kits: sumofflooroflinear (7 edge cases), minofmodoflinear (6 edge cases); --max 3 at most 0.40 s. Injected bugs: see Generate Tests And Compare. VNOJ: none (no VNOI Wiki article on the topic in data/vnoj-index.json). Open questions: AtCoder tiers are by feel."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import FloorSumViz from '~/components/viz/floor-sum/FloorSumViz.svelte';
+import { floorSumDemo, overviewDemo, counterDemo, workedSteps } from '~/components/viz/floor-sum/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedSteps();
+
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+A sum like $\sum_{i=0}^{n-1} \lfloor (a i + b) / m \rfloor$ with $n = 10^9$ cannot be added term by term. Draw it instead: it counts the lattice points under a line.
+Two moves shrink the picture: take out the integer part of the slope and of the intercept, then count the same points by rows instead of columns. The second move swaps $m$ and $a$, so the numbers fall like in Euclid's algorithm: $O(\log m)$ steps.
+
+## At A Glance
+
+- **Use when:** the answer is $\sum_{i=0}^{n-1} \lfloor (a i + b)/m \rfloor$ or reduces to it with $n$ and $m$ up to $10^9$ (or $2^{32}$): "the sum of $\lfloor (Ai + B)/M \rfloor$", "how many lattice points lie under this segment", "the sum of $(a i + b) \bmod m$", "how many $i$ have $(a i + b) \bmod m < c$", "for how many $i$ is bit $k$ of $Mi + R$ set", "the minimum of $(a i + b) \bmod m$ over $i < n$".
+- **Do not use when:**
+  - the numerator is fixed and the denominator moves, $\sum_i \lfloor n / i \rfloor$: the quotients come in $O(\sqrt n)$ blocks ([Dirichlet Prefix Sums](../dirichlet-prefix-sums/));
+  - $n$ is small enough to loop ($n \cdot T \le 10^8$): a plain loop is simpler and safer;
+  - the line has an irrational slope or the question is the best rational approximation: [Continued Fractions And The Stern-Brocot Tree](../continued-fractions-stern-brocot/);
+  - you need the lattice points inside a polygon with lattice vertices: Pick's theorem is $O(1)$ per edge ([Polygon Area](../../geometry/polygon-area-point-location/#picks-theorem-and-lattice-points)).
+- **Key idea:** write $f(n, m, a, b) = \sum_{i<n} \lfloor (a i + b)/m \rfloor$. If $a \ge m$ or $b \ge m$, peel off $\lfloor a/m \rfloor \cdot \frac{n(n-1)}{2} + \lfloor b/m \rfloor \cdot n$ and keep $a \bmod m$, $b \bmod m$. If both are below $m$, the same points counted by rows from the far end give $f(n, m, a, b) = f(\lfloor y/m \rfloor, a, m, y \bmod m)$ with $y = a n + b$. The pair $(m, a)$ then follows Euclid's algorithm.
+- **Complexity:** $O(\log \min(a, m))$ rounds of $O(1)$ work, $O(1)$ memory; at most 43 rounds for $m \le 10^9$ ([numbers](#how-far-it-scales)).
+- **Template:** [floor-sum.cpp](#the-template): `floor_sum(n, m, a, b)` over the half-open range $i \in [0, n)$, $0 \le n < 2^{32}$, $1 \le m < 2^{32}$, any sign of $a, b$; plus `mod_sum`, `count_mod_below` and `min_mod`.
+- **Main trap:** products near $2^{64}$: $a n + b$ fits only as `unsigned long long` and only because $a, b < m$ at that moment ([Common Mistakes](#common-mistakes) 1 and 6); and mixing the half-open $[0, n)$ with the inclusive $[0, n]$ form of other references ([mistake 2](#common-mistakes)).
+- **After this page you can:**
+  1. read a floor sum as a count of lattice points and run the reduce and swap steps by hand;
+  2. prove the swap identity and why the loop takes $O(\log m)$ rounds;
+  3. solve the motivating problem with the template, without overflow;
+  4. turn sums of $(a i + b) \bmod m$ and counts of residues below $c$ into floor sums;
+  5. (Going Deeper) find $\min_i (a i + b) \bmod m$, count lattice points under any segment, and know where the universal Euclidean algorithm takes over.
+
+## Before You Start
+
+- **Floor division** ([Number Theory Basics](../number-theory-basics/)): for $m > 0$, $x = m \lfloor x/m \rfloor + (x \bmod m)$ with $0 \le x \bmod m < m$; C++ `/` rounds toward zero, which equals the floor only for $x \ge 0$.
+- **Euclid's algorithm** ([GCD And LCM](../gcd-lcm/#lamés-bound-on-the-number-of-steps)): $(m, a) \to (a, m \bmod a)$ ends in $O(\log \min(a, m))$ steps; consecutive Fibonacci numbers are the slowest case (Lamé).
+- **Arithmetic series:** $0 + 1 + \dots + (n - 1) = n(n-1)/2$.
+- **Unsigned arithmetic** in C++ wraps modulo $2^{64}$; signed overflow is undefined behavior.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Compute $\lfloor -7 / 2 \rfloor$ and what C++ prints for `-7 / 2`.
+2. How many steps does Euclid's algorithm take on $(13, 8)$?
+3. Does $10^9 \cdot 10^9 + 10^9$ fit in a signed 64-bit integer? In an unsigned one?
+
+<Hint title="Answers">
+1. $\lfloor -3.5 \rfloor = -4$; C++ prints `-3` (it truncates toward zero).
+2. $(13, 8) \to (8, 5) \to (5, 3) \to (3, 2) \to (2, 1) \to (1, 0)$: five steps.
+3. Yes to both: about $10^{18}$, below $2^{63} \approx 9.22 \cdot 10^{18}$. At $n, a$ near $2^{32}$ the product is near $2^{64}$ and only the unsigned type holds it.
+</Hint>
+
+**Key terms**
+
+- **floor sum** $f(n, m, a, b) = \sum_{i=0}^{n-1} \lfloor (a i + b)/m \rfloor$, the AtCoder Library's `floor_sum(n, m, a, b)`.
+- **lattice point:** a point with integer coordinates.
+- **reduction step:** replacing $a$ by $a \bmod m$ (and $b$ by $b \bmod m$) after adding the removed part by a formula.
+- **swap step:** counting the same lattice points by rows instead of columns; it exchanges the roles of $m$ and $a$.
+- **Euclid-like algorithm** (Chinese 类欧几里得, "similar to Euclid"): a recursion whose parameters follow $(m, a) \to (a, m \bmod a)$.
+- **wraparound:** unsigned arithmetic modulo $2^{64}$; a result computed with wraparound is exact whenever the true value fits.
+
+## Motivating Problem: Sum Of Floor Of Linear
+
+> $T$ cases; each gives $N, M, A, B$. Print $\sum_{i=0}^{N-1} \lfloor (A i + B) / M \rfloor$.
+> Limits: $1 \le T \le 10^5$, $1 \le N, M \le 10^9$, $0 \le A, B \lt M$. Time limit 5 seconds.
+
+This is Library Checker [Sum of Floor of Linear](https://judge.yosupo.jp/problem/sum_of_floor_of_linear); AtCoder [Practice2 C - Floor Sum](https://atcoder.jp/contests/practice2/tasks/practice2_c) has the same statement and samples. **Input:** $T$, then one line `N M A B` per case. **Output:** one answer per line.
+
+| Sample input | Output |
+| --- | --- |
+| `5`<br />`4 10 6 3`<br />`6 5 4 3`<br />`1 1 0 0`<br />`31415 92653 58979 32384`<br />`1000000000 1000000000 999999999 999999999` | `3`<br />`13`<br />`0`<br />`314095480`<br />`499999999500000000` |
+
+By hand: case 1 adds $\lfloor 3/10 \rfloor + \lfloor 9/10 \rfloor + \lfloor 15/10 \rfloor + \lfloor 21/10 \rfloor = 0 + 0 + 1 + 2 = 3$. Case 2 is $0 + 1 + 2 + 3 + 3 + 4 = 13$, the [worked example](#worked-example-step-by-step). Case 3 has one term, $\lfloor 0/1 \rfloor = 0$.
+In case 5, $\frac{(M - 1)(i + 1)}{M} = (i + 1) - \frac{i + 1}{M}$ and $0 \lt \frac{i+1}{M} \le 1$, so the term is $i$ and the sum is $\frac{N(N-1)}{2} = 499999999500000000$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$f(n, m, a, b) = \sum_{i=0}^{n-1} \lfloor (a i + b)/m \rfloor$ with $n \ge 0$, $m \ge 1$ and, in the core, $a, b \ge 0$. The index runs over the half-open range $[0, n)$, like the statement and the AtCoder Library.
+
+### Brute Force
+
+Add the $N$ terms one by one: $O(N)$ per case, so up to $10^9 \cdot 10^5 = 10^{14}$ divisions for the whole test. Far too slow.
+
+### The Idea
+
+**1. A floor is a count.** For $x \ge 0$, $\lfloor x / m \rfloor$ is the number of integers $y$ with $1 \le y \le x / m$. So $f(n, m, a, b)$ counts the lattice points $(x, y)$ with $0 \le x \lt n$ and $1 \le y \le (a x + b)/m$: the points strictly above the $x$-axis and on or under the line $y = (a x + b)/m$.
+
+<GeometryFrame demo={overviewDemo} lang="en" />
+
+What to notice: the column at $x$ holds $\lfloor (4x + 3)/5 \rfloor$ points (the label on top), so the columns add up to the sum, $13$. The same 13 points can be counted row by row; that is the whole algorithm.
+
+**2. Take out the integer parts.** If $a = q_a m + a'$ and $b = q_b m + b'$, then $\lfloor (a i + b)/m \rfloor = q_a i + q_b + \lfloor (a' i + b')/m \rfloor$. Summing over $i$:
+
+$$
+f(n, m, a, b) = q_a \tfrac{n(n-1)}{2} + q_b\, n + f(n, m, a', b').
+$$
+
+In the picture, the points under the line $y = q_a x + q_b$ are counted by a formula, and what is left is the same problem with a slope below $1$ and an intercept below $1$.
+
+**3. Count by rows.** Now $a, b \lt m$. Let $y = a n + b$ (the line's height at $x = n$, times $m$) and $n' = \lfloor y/m \rfloor$. Counting the points row by row, starting from the top row, gives another floor sum with $m$ and $a$ exchanged ([Lemma 3](#the-swap-counts-the-same-points)):
+
+$$
+f(n, m, a, b) = f(n', a, m, y \bmod m).
+$$
+
+Now $a$ (the old $m$) is larger than $m$ (the old $a$), so step 2 replaces it by $m \bmod a$. The pair $(m, a)$ moves exactly like Euclid's algorithm, so the loop stops after $O(\log m)$ rounds.
+
+### How Far It Scales
+
+**Rounds.** Each round is one Euclid step on $(m, a)$; Lamé's bound limits it to about $\log_\varphi m$. For $m \le 10^9$, the worst case is $m = 701408733$, $a = 433494437$ (consecutive Fibonacci numbers): 43 rounds. Random inputs need at most 31.
+
+**Overflow.** At the moment $y = a n + b$ is computed, $a, b \lt m$, so $y \lt m (n + 1)$. With $n, m \lt 2^{32}$ that is below $2^{64}$: it fits in `unsigned long long`. With $n, m \le 10^9$ it is below $10^{18} + 10^9$ and even fits in `long long`.
+
+| Motivating problem ($T = 10^5$, $N, M \le 10^9$) | Work | Fits in 5 seconds? |
+| --- | --- | --- |
+| brute force | $N$ terms per case, $10^{14}$ in all | no |
+| floor sum | at most 43 rounds of a few divisions per case, about $2 \cdot 10^7$ operations in all | yes: 0.40 s measured, reading included |
+
+**Memory.** $O(1)$ per case: four numbers and the answer. The program needs no array at all.
+
+## Worked Example, Step By Step
+
+Compute $f(6, 5, 4, 3) = \lfloor 3/5 \rfloor + \lfloor 7/5 \rfloor + \dots + \lfloor 23/5 \rfloor$ (sample case 2) with the template's loop. Each figure is one step of the [visualizer](#guided-exercise). The panel lists every instance $(n, m, a, b)$ the loop visits and every amount it adds to `ans`.
+
+### Step 1: The Picture
+
+<GeometryFrame demo={floorSumDemo} step={W.start} lang="en" />
+
+What to notice: $a = 4 \lt 5$ and $b = 3 \lt 5$, so no reduction runs; the columns hold $0, 1, 2, 3, 3, 4$ points, $13$ in all, and the loop must find $13$ without visiting the columns.
+
+### Step 2: Count By Rows
+
+<GeometryFrame demo={floorSumDemo} step={W.swap1} lang="en" />
+
+What to notice: $y = 4 \cdot 6 + 3 = 27$, so there are $n' = \lfloor 27/5 \rfloor = 5$ rows. Row $j$ (counted from the top, $j = 0..4$) holds $\lfloor (5j + 2)/4 \rfloor = 0, 1, 3, 4, 5$ points: that is the new instance $f(5, 4, 5, 2)$, with $2 = 27 \bmod 5$.
+
+### Step 3: Reduce a
+
+<GeometryFrame demo={floorSumDemo} step={W.reduceA} lang="en" />
+
+What to notice: now $a = 5 \ge m = 4$. The points under $y = 1 \cdot x$ (inside the outlined triangle) are $0 + 1 + 2 + 3 + 4 = 10$; `ans` becomes $10$ and $a$ becomes $5 \bmod 4 = 1$. The pair $(m, a)$ went from $(5, 4)$ to $(4, 1)$: one Euclid step.
+
+### Step 4: Count By Rows Again
+
+<GeometryFrame demo={floorSumDemo} step={W.swap2} lang="en" />
+
+What to notice: $f(5, 4, 1, 2)$ has $y = 1 \cdot 5 + 2 = 7$, so one row, holding $\lfloor 3/1 \rfloor = 3$ points: the instance $f(1, 1, 4, 3)$.
+
+### Step 5: The Last Reductions
+
+<GeometryFrame demo={floorSumDemo} step={W.reduceB} lang="en" />
+
+What to notice: with $n = 1$ the slope adds $0$ (there is no second column), $a$ becomes $0$, and $b = 3 \ge m = 1$ adds $1 \cdot 3 = 3$. Then $y = 0 \lt 1$ and the loop stops: $\text{ans} = 10 + 0 + 3 = 13$, after three instances.
+
+## Guided Exercise
+
+The visualizer opens on $f(6, 5, 4, 3)$. Each step highlights the template line that runs. Predict before you step.
+
+1. Before step 2: what are the new $n$, $m$, $a$, $b$ after the swap?
+2. Enter `4 10 6 3` (sample case 1). How many instances does the loop visit, and which steps add something to `ans`?
+3. Enter `5 3 0 7`. Predict the whole run.
+4. Enter `12 8 5 0`, then `12 13 8 0`. Write down $(m, a)$ after each swap. What do you recognize?
+5. Enter `2 2 1 5`. What does the loop do first, and why does it matter (see the [counterexample](#counterexample-swapping-before-reducing-b))?
+
+<FloorSumViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$y = 27$: $n = 5$, $b = 27 \bmod 5 = 2$, and $m, a$ swap to $m = 4$, $a = 5$: the instance $(5, 4, 5, 2)$.
+</Hint>
+
+<Hint title="Check 2">
+Four instances: $(4, 10, 6, 3) \to (2, 6, 10, 7) \to (1, 4, 6, 3) \to (1, 2, 4, 1)$. In the second one, reducing $a = 10$ adds $1$ and reducing $b = 7$ adds $2 \cdot 1 = 2$; every other reduction adds $0$ (with $n = 1$ the slope adds nothing). The answer is $3$.
+</Hint>
+
+<Hint title="Check 3">
+$a = 0$: only $b = 7 \ge 3$ is reduced, adding $5 \cdot 2 = 10$; then $y = 0 \cdot 5 + 1 = 1 \lt 3$ and the loop stops. The answer is $10$.
+</Hint>
+
+<Hint title="Check 4">
+For $(8, 5)$: $(5, 8) \to (5, 3) \to (3, 5) \to (3, 2) \to (2, 3) \to (2, 1) \to (1, 2) \to (1, 0)$, the answer $36$. For $(13, 8)$ one more swap, the answer $35$. Each swap followed by the reduction of $a$ is one step of Euclid's algorithm on $(m, a)$; consecutive Fibonacci numbers give the longest chains.
+</Hint>
+
+<Hint title="Check 5">
+It reduces $b = 5 \ge 2$ first, adding $2 \cdot 2 = 4$, and only then swaps. The answer is $5$. Swapping with $b \ge m$ would count $9$ points, four of them at negative $x$.
+</Hint>
+
+## Why It Works
+
+### A Floor Sum Counts Lattice Points
+
+**Lemma 1.** For $a, b \ge 0$, $f(n, m, a, b) = \#\{(x, y) \in \mathbb{Z}^2 : 0 \le x \lt n,\ 1 \le y,\ m y \le a x + b\}$.
+
+*Proof.* For a fixed $x$, the integers $y \ge 1$ with $m y \le a x + b$ are $1, 2, \dots, \lfloor (a x + b)/m \rfloor$.
+
+### The Reductions
+
+**Lemma 2.** With $a = q_a m + a'$, $b = q_b m + b'$ ($0 \le a', b' \lt m$): $f(n, m, a, b) = q_a \frac{n(n-1)}{2} + q_b n + f(n, m, a', b')$.
+
+*Proof.* $\frac{a i + b}{m} = q_a i + q_b + \frac{a' i + b'}{m}$ and $q_a i + q_b$ is an integer, so it leaves the floor. Sum over $i = 0..n-1$.
+
+### The Swap Counts The Same Points
+
+**Lemma 3.** Let $0 \le b \lt m$, $a \ge 1$, $y = a n + b$, $n' = \lfloor y/m \rfloor$, $b' = y \bmod m$. Then $f(n, m, a, b) = f(n', a, m, b')$.
+
+*Proof.* Count the points of Lemma 1 by rows. In row $r \ge 1$, the condition $m r \le a x + b$ means $x \ge \lceil (m r - b)/a \rceil$, and this bound is at least $0$ because $m r \gt b$. So row $r$ holds $n - \lceil (m r - b)/a \rceil$ points when that is positive, and $0$ otherwise. Since $n - \lceil t \rceil = \lfloor n - t \rfloor$,
+
+$$
+n - \left\lceil \frac{m r - b}{a} \right\rceil = \left\lfloor \frac{a n + b - m r}{a} \right\rfloor = \left\lfloor \frac{y - m r}{a} \right\rfloor.
+$$
+
+Number the rows from the top: $r = n' - j$. Then $y - m r = (y - m n') + m j = b' + m j$, and row $j$ holds $\lfloor (m j + b')/a \rfloor$ points, for $j = 0, 1, \dots, n' - 1$ ($r = n', \dots, 1$). Rows above $n'$ have $y - m r \lt 0$ and are empty; a row near the top whose formula gives $\lfloor (m j + b')/a \rfloor = 0$ is empty too, so nothing is counted twice or missed. The sum over $j$ is $f(n', a, m, b')$.
+
+### The Loop Ends After O(log m) Rounds
+
+After a swap the new pair is $(m_1, a_1) = (a, m)$ with $a_1 \gt m_1$, so the next round reduces $a_1$ to $m \bmod a$. Over one swap and one reduction, $(m, a) \to (a, m \bmod a)$: a step of Euclid's algorithm. The loop stops at the latest when $a$ becomes $0$ ($y = b \lt m$), so it runs at most as many rounds as Euclid's algorithm on $(m, a)$ plus one: $O(\log \min(a, m))$ by [Lamé's bound](../gcd-lcm/#lamés-bound-on-the-number-of-steps).
+
+Two invariants make the numbers safe. First, $n' = \lfloor (a n + b)/m \rfloor \le \lfloor (m n - 1 + m - 1)/m \rfloor \le n$, so $n$ never grows. Second, $y = a n + b \le (m - 1) n + m - 1 \lt m (n + 1)$, so for $n, m \lt 2^{32}$, $y \lt 2^{64}$. The additions to `ans` may wrap, but every operation is exact modulo $2^{64}$, so the result is the true answer whenever the true answer is below $2^{64}$.
+
+### Counterexample: Swapping Before Reducing b
+
+Lemma 3 needs $b \lt m$: then the first point of each row has $x \ge 0$. Skip the reduction of $b$ and the row count starts left of the $y$-axis.
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: $f(2, 2, 1, 5) = \lfloor 5/2 \rfloor + \lfloor 6/2 \rfloor = 5$, but the swap gives $y = 7$, three rows, and $f(3, 1, 2, 1) = 1 + 3 + 5 = 9$. The four extra points (marked ×) sit at $x = -3, -2, -1$, where the formula $n - \lceil (m r - b)/a \rceil$ no longer counts only real columns. The template reduces $b$ in every round, also after a swap, where $b' = y \bmod m$ can exceed the new $m$.
+
+## Implementation
+
+```text
+floor_sum(n, m, a, b):          // sum of floor((a i + b) / m), i = 0..n-1, a, b >= 0
+    ans = 0
+    loop:
+        if a >= m: ans += (a / m) * n (n - 1) / 2;  a = a mod m
+        if b >= m: ans += (b / m) * n;              b = b mod m
+        y = a * n + b
+        if y < m: return ans
+        (n, m, a, b) = (y / m, a, m, y mod m)
+```
+
+### The Template
+
+<CodeFromFile path="templates/math/floor-sum.cpp" mark="31-38,39-44,56-69" />
+
+- **Lines 31–38** are the two reductions ([Lemma 2](#the-reductions)). `n * (n - 1) / 2` is exact in 64 bits for $n \lt 2^{32}$ because $n(n-1) \lt 2^{64}$ and is even; the product with `a / m` may wrap, which is harmless (exact modulo $2^{64}$).
+- **Lines 39–44** are the swap ([Lemma 3](#the-swap-counts-the-same-points)): `y_max` is below $m(n + 1)$, so it fits in `unsigned long long`; if it is below $m$ every term is $0$ and the loop ends; otherwise the new instance is $(y/m,\ a,\ m,\ y \bmod m)$.
+- **Lines 56–69** handle negative $a$ and $b$: $a = a_2 - k m$ with $a_2 = a \bmod m \ge 0$ and $k = (a_2 - a)/m$, so each term loses $k i$; same for $b$. This is the only place where C++ truncation could bite, and the shift avoids it.
+- Lines 71–116 are the applications of [Going Deeper](#going-deeper): `mod_sum`, `count_mod_below`, `min_mod_bsearch`, `min_mod`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/floor-sum/sumofflooroflinear.cpp" mark="10-28" />
+
+Implementation notes:
+
+- The loop is `floor_sum_unsigned` of the template; the input satisfies $0 \le A, B \lt M$, so no sign shift is needed.
+- `scanf` / `printf` read and print $10^5$ lines quickly; `%llu` matches `unsigned long long`.
+- The largest answer of this problem is below $N \cdot N \le 10^{18}$, so it fits and prints exactly.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. 32-bit products.**
+
+```cpp
+unsigned y_max = a * n + b;   // WRONG: a * n reaches 10^18 in this problem
+```
+
+Test: sample case 5 (`1000000000 1000000000 999999999 999999999`) prints `1` instead of `499999999500000000`. Edge case 4 of the kit has the same trap with $N = 2 \cdot 10^6$.
+
+**2. Mixing the inclusive and the half-open range.**
+
+Some references (OI Wiki, many blogs) define $\sum_{i=0}^{n} \lfloor (a i + c)/b \rfloor$, *including* $i = n$, with the parameters in another order. Copying a step from there into this loop breaks it:
+
+```cpp
+ull y_max = a * (n - 1) + b;   // WRONG here: that is the inclusive form's height
+```
+
+Test: sample case 2 prints $8$ instead of $13$, case 1 prints $1$ instead of $3$. Pick one convention and translate every formula into it.
+
+**3. Reducing b only once, before the loop.**
+
+"The input has $B \lt M$, so the `b >= m` branch is dead code." It is not: after a swap, $b' = y \bmod m$ (old $m$) can exceed the new $m$ (old $a$). Without the branch the swap counts points at negative $x$ ([counterexample](#counterexample-swapping-before-reducing-b)), or the loop reaches $m = 0$ and divides by zero. Test: sample case 2 reaches $(1, 1, 0, 3)$, then $m = 0$; the kit's edge case 6 (every small input) catches it.
+
+**4. The wrong remainder in the swap.**
+
+```cpp
+b = m - 1 - y_max % m;   // WRONG: the remainder of the "count rows from the origin" form
+```
+
+The rows counted from the top give $b' = y \bmod m$. The form that counts rows from the bottom uses $m - b - 1$ and a subtraction, and its pieces do not mix with this loop. Test: sample case 2 prints $10$.
+
+**5. Negative a or b with C++ division.**
+
+```cpp
+for (...) s += (a * i + b) / m;   // WRONG when a * i + b < 0: truncates toward zero
+```
+
+Test: $\sum_{i=0}^{2} \lfloor (i - 2)/2 \rfloor = -1 - 1 + 0 = -2$, but truncation gives $-1 + 0 + 0 = -1$. The template's `floor_sum` shifts $a$ and $b$ into $[0, m)$ first.
+
+**6. Signed 64-bit types at the AtCoder Library's range.**
+
+With $n, m$ up to $2^{32} - 1$, `long long y_max = a * n + b` overflows (undefined behavior); keep `unsigned long long`. For this problem's limits ($10^9$) `long long` would be enough; the template supports the larger range. Test: the template test's block with $n, m$ near $2^{32}$, where UBSan reports the overflow.
+
+## Generate Tests And Compare
+
+Bugs in a floor sum hide in later rounds: a remainder that becomes large after a swap, a deep Euclid chain, a product near the type's limit. The generators list those cases explicitly.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Sum of Floor of Linear (motivating) | add the $N$ terms one by one | 7 |
+| Min of Mod of Linear ([Going Deeper](#minimum-of-a-i--b-mod-m)) | try every $x \lt N$ | 6 |
+| template | loops for all $n, m \le 9$, $\lvert a\rvert, \lvert b\rvert \le 20$; an independent `__int128` recursion for $n, m$ near $2^{32}$ | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/floor-sum/sumofflooroflinear.gen.cpp" mark="8-15" />
+
+The marked lines are the edge list. Small inputs have $N \le 30$ and $M \le 40$ (one seed in three with $M \le 6$, for many swaps). Max inputs have $10^5$ cases: random; $N = M = 10^9$ with $A = B = M - 1$; consecutive Fibonacci numbers as $M, A$ (43 rounds); and $A = 1$ or a tiny $M$.
+
+<CodeFromFile path="solutions/math/floor-sum/sumofflooroflinear.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh sumofflooroflinear 500` in `solutions/math/floor-sum` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/floor-sum.cpp templates/math/floor-sum.test.cpp solutions/math/floor-sum --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose in the solution: the 32-bit product ([mistake 1](#common-mistakes)), the inclusive height (mistake 2) and the wrong remainder (mistake 4) were each caught by edge case 1 (the sample). In the template, dropping the `b >= m` branch (mistake 3) made the test loop forever (the CI time limit stops it), `long long` arithmetic in the loop (mistake 6) was reported by UBSan in the block near $2^{32}$, setting the remainder to $0$ failed the worked-example assert, and skipping the shift of a negative $b$ (mistake 5) failed the exhaustive small block.
+
+**When a floor-sum test fails,** print each instance $(n, m, a, b)$ and the amount added in each round, and compare with a direct loop on the *current* instance: the first instance whose loop value differs from the remaining answer is the broken step (a reduction or a swap).
+
+**Edge-case checklist for floor sums:**
+
+- $n = 1$ (one term, $\lfloor b/m \rfloor$); $a = 0$; $m = 1$;
+- $a$ or $b$ equal to $m - 1$; $a \ge m$ or $b \ge m$ when the problem allows it;
+- a remainder $b' \ge$ the new $m$ after a swap;
+- consecutive Fibonacci numbers as $(m, a)$: the longest chain;
+- $n$ and $m$ at the upper limit (products near the type's limit);
+- negative $a$ or $b$ when the problem produces them (shifts such as $b - c$).
+
+The generators cover all of them except negative values, which the template test covers.
+
+## Going Deeper
+
+The core computed one floor sum. This layer turns other questions into floor sums (lattice points under any segment, sums of residues, counting residues below a bound), finds the minimum of a linear residue,
+and points to the generalized sums and the universal Euclidean algorithm. A longer survey with more exercises: OI Wiki, [类欧几里得算法](https://oi-wiki.org/math/number-theory/euclidean/) (Chinese).
+
+## Variants
+
+### Any Range And Any Signs
+
+$\sum_{i=L}^{R-1} \lfloor (a i + b)/m \rfloor = f(R - L, m, a, a L + b)$ (substitute $i = L + t$). Negative $a$ or $b$ go through the template's `floor_sum`, which shifts them into $[0, m)$ and subtracts the shift ([Implementation](#the-template)).
+A ceiling is a floor: $\lceil x/m \rceil = \lfloor (x + m - 1)/m \rfloor$. A negative $m$: $\lfloor x/(-m) \rfloor = \lfloor (-x)/m \rfloor$.
+
+**Pitfall:** $a L + b$ can be far larger than $m$; that is fine for the template (it reduces), but compute it in a type that holds it.
+
+### Lattice Points Under A Segment
+
+The points $(x, y)$ with $0 \le x \le p$ and $0 \le y \le q x / p$ (the right triangle with legs $p$, $q$, boundary included) number
+
+$$
+\sum_{x=0}^{p} \left( \left\lfloor \tfrac{q x}{p} \right\rfloor + 1 \right) = f(p + 1, p, q, 0) + p + 1.
+$$
+
+*Example:* $p = 4$, $q = 6$: $f(5, 4, 6, 0) = 0 + 1 + 3 + 4 + 6 = 14$, plus $5$: $19$. Pick's theorem agrees: area $12$, boundary $4 + 6 + \gcd(4, 6) = 12$ points, so $12 + 12/2 + 1 = 19$ ([Pick's theorem](../../geometry/polygon-area-point-location/#picks-theorem-and-lattice-points)).
+For a polygon whose vertices are *not* lattice points, add the signed count under each edge (trapezoids, as in the shoelace formula); each edge is a floor sum after scaling to integer coefficients. CP-Algorithms describes this in [Lattice points of non-lattice polygon](https://cp-algorithms.com/geometry/lattice-points.html).
+
+**Pitfall:** decide for each edge whether points *on* it count, and do it the same way for every edge, or shared vertices are counted twice.
+
+### Sum Of (a i + b) mod m
+
+Since $x \bmod m = x - m \lfloor x/m \rfloor$,
+
+$$
+\sum_{i=0}^{n-1} (a i + b) \bmod m = a \tfrac{n(n-1)}{2} + b n - m\, f(n, m, a, b).
+$$
+
+*Example:* $(4i + 3) \bmod 5$ for $i = 0..5$ is $3, 2, 1, 0, 4, 3$, sum $13$; the formula gives $4 \cdot 15 + 18 - 5 \cdot 13 = 13$.
+The first two terms can reach $10^{27}$ for $n, a \approx 10^9$, but the result is below $n m \le 10^{18}$. Computing everything in `unsigned long long` with wraparound is exact, because the true result fits (template `mod_sum`); otherwise use `__int128`.
+
+**Pitfall:** reduce $a$ and $b$ modulo $m$ first; the identity holds for any $a, b \ge 0$, but the wraparound argument needs every intermediate to be a sum of exact terms modulo $2^{64}$, which it is, and the final value below $2^{64}$.
+
+### Counting i With (a i + b) mod m Below c
+
+For $0 \le c \le m$ and $x \ge 0$, $[x \bmod m \lt c] = \lfloor x/m \rfloor - \lfloor (x - c)/m \rfloor$. Shifting by $m$ to keep the numerator nonnegative:
+
+$$
+\#\{ i \lt n : (a i + b) \bmod m \lt c \} = n + f(n, m, a, b) - f(n, m, a, b + m - c).
+$$
+
+*Example:* residues $3, 2, 1, 0, 4, 3$ of $(4i + 3) \bmod 5$; below $c = 2$ are two of them; $6 + 13 - f(6, 5, 4, 6) = 6 + 13 - 17 = 2$.
+A window $[l, r)$ of residues is the difference of two counts. Bit $k$ of $x$ is $1$ exactly when $x \bmod 2^{k+1} \ge 2^k$, so "how many $x = M j + R$ have bit $k$ set" is this count with $m = 2^{k+1}$ (AtCoder ABC283 Ex).
+
+**Pitfall:** writing $f(n, m, a, b - c)$ with C++ division: $b - c$ can be negative ([mistake 5](#common-mistakes)).
+
+### Minimum Of (a i + b) mod m
+
+Library Checker [Min of Mod of Linear](https://judge.yosupo.jp/problem/min_of_mod_of_linear) asks for $\min_{0 \le x \lt N} (A x + B) \bmod M$, $T \le 10^5$, $N, M \le 10^9$.
+
+**By counting.** "Some $x$ has a residue $\le v$" is `count_mod_below(n, m, a, b, v + 1) > 0`, which is monotone in $v$, so a binary search over $v \in [0, m)$ finds the minimum: $O(\log^2 m)$ (template `min_mod_bsearch`). Simple, but about 5 s for $10^5$ cases at the limits (measured): too slow for comfort.
+
+**Directly, in $O(\log m)$.** Follow the values $a x + b$: they rise by $a$ and wrap past multiples of $m$, so they form *runs* between wraps.
+
+- If $2a \le m$, values rise inside a run, so each run's minimum is its first value. Run $0$ starts at $b$; run $j \ge 1$ starts at the first $x$ with $a x + b \ge m j$, whose value is $(b - m j) \bmod a$. With $k = \lfloor (a(n-1) + b)/m \rfloor$ wraps, the answer is $\min(b, \min_{0 \le t \lt k} ((b - m) - m t) \bmod a)$: the same problem with modulus $a \le m/2$.
+- If $2a \gt m$, write $c = m - a$: the values fall by $c$ inside a run, so each run's minimum is its last value, $(b + m j) \bmod c$ for the $j$-th completed run; the last, unfinished run ends at $x = n - 1$. The same problem again, with modulus $c \lt m/2$.
+
+The modulus at least halves each time, so there are $O(\log m)$ levels (at most 20 measured on random inputs at $10^9$). Template `min_mod`; the kit `minofmodoflinear` checks it against a brute force (6 edge cases, $0.37$ s on max tests). See the [solved note](../../../practice/ladders/math/floor-sum/minofmodoflinear/).
+
+*Example:* the residues $(10x + 11) \bmod 13$ for $x = 0, 1, 2$ are $11, 8, 5$: $2a = 20 \gt 13$, so they fall by $c = 3$, no run is complete yet ($k = 0$), and the minimum over $x \lt 3$ is the last value $5$.
+
+**Pitfall:** in the falling case, forgetting the last unfinished run: for $N = 3$ above, no wrap has happened ($k = 0$) and the answer is the value at $x = N - 1$, not $b$.
+
+### Generalized Sums And The Universal Euclidean Algorithm (Reading)
+
+The same swap works for weighted counts: $g = \sum_i i \lfloor (a i + b)/m \rfloor$ and $h = \sum_i \lfloor (a i + b)/m \rfloor^2$ count lattice points with weights $x$ or $2y - 1$. Each reduction and swap turns $(f, g, h)$ of one instance into polynomials of $(f, g, h)$ of the next, so all three come out in $O(\log m)$ together (AtCoder ABC402 G uses $\sum \lfloor\cdot\rfloor \lfloor\cdot\rfloor$ this way).
+The **universal Euclidean algorithm** generalizes further: walk along the line $y = (a x + b)/m$ and write `U` each time it crosses a horizontal grid line and `R` at each vertical one; the answer is a product of elements of a monoid over that string, and the reduce and swap steps become fast powers of monoid elements. Any statistic that can be updated by "move up" and "move right" (sums of $x^p y^q$, matrix products along the path) is then $O(\log)$ monoid operations. Read OI Wiki's [万能欧几里得算法](https://oi-wiki.org/math/number-theory/euclidean/) (Chinese) before attempting it.
+
+**Pitfall:** the generalized formulas are long; test them against a direct loop on every small $(n, m, a, b)$ before trusting them.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| $\sum \lfloor (a i + b)/m \rfloor$, any range or sign | [the template](#the-template), [any range](#any-range-and-any-signs) |
+| lattice points under a segment or a non-lattice polygon | [lattice points under a segment](#lattice-points-under-a-segment) |
+| $\sum (a i + b) \bmod m$ | [sum of residues](#sum-of-a-i--b-mod-m) |
+| how many $i$ have a residue below $c$, or bit $k$ set | [counting residues](#counting-i-with-a-i--b-mod-m-below-c) |
+| $\min_i (a i + b) \bmod m$ | [minimum of a residue](#minimum-of-a-i--b-mod-m) |
+| $\sum i \lfloor\cdot\rfloor$, $\sum \lfloor\cdot\rfloor^2$, path statistics | [generalized sums](#generalized-sums-and-the-universal-euclidean-algorithm-reading) |
+
+## Special Cases And Optimizations
+
+- **Trivial cases.** $n = 0$ gives $0$; $a = 0$ gives $n \lfloor b/m \rfloor$; $m = 1$ gives $a \frac{n(n-1)}{2} + b n$. The loop handles all three without special code.
+- **Larger ranges.** For $n, m$ up to about $10^{18}$, the same loop in `unsigned __int128` works ($a n + b \lt m(n+1) \lt 2^{128}$); the answer then needs 128 bits too.
+- **Recursion or loop.** The recursive form $f(n, m, a, b) = \dots + f(n', a, m, b')$ is equally fast (depth at most about 45 at $10^9$); the loop avoids the stack and is what the AtCoder Library uses.
+- **Many queries.** Each query is independent and costs $O(\log m)$; fast input matters more than the loop for $T = 10^5$.
+
+## Connections And History
+
+- **Euclid's algorithm and continued fractions.** The quotients $\lfloor a/m \rfloor$ that the loop peels off are the partial quotients of the continued fraction of the slope; the loop walks the same chain as [Euclid's algorithm](../gcd-lcm/). [Continued Fractions And The Stern-Brocot Tree](../continued-fractions-stern-brocot/) explains that chain; CP-Algorithms computes $\sum \lfloor k x \rfloor$ from the convex hull of the lattice points under the line and Pick's theorem ([Continued fractions](https://cp-algorithms.com/algebra/continued-fractions.html)).
+- **Divisor-side floor sums.** $\sum_i \lfloor n/i \rfloor$ has a fixed numerator; its quotients take $O(\sqrt n)$ values ([Dirichlet Prefix Sums](../dirichlet-prefix-sums/#floor-sums-that-are-not-divisor-sums)). A floor of a *linear* numerator has no such blocks and needs this page.
+- **Lattice geometry.** Pick's theorem counts points in lattice polygons; floor sums count them under any line ([Polygon Area](../../geometry/polygon-area-point-location/)).
+- **History.** Sums $\sum_{0 \le k \lt m} \lfloor (n k + x)/m \rfloor$ and their reciprocity law are in Graham, Knuth and Patashnik's *Concrete Mathematics*, §3.5; the reciprocity law of Dedekind sums (19th century) is a relative of the same row-and-column exchange. In competitive programming the method spread in China as 类欧几里得 ("Euclid-like"); the AtCoder Library (2020) made `floor_sum(n, m, a, b)` the standard interface.
+
+## Check Yourself
+
+1. Run the loop on $f(5, 3, 2, 1)$ and check the answer with a direct sum.
+
+<Hint title="Answer">
+Direct: $\lfloor 1/3 \rfloor + \lfloor 3/3 \rfloor + \lfloor 5/3 \rfloor + \lfloor 7/3 \rfloor + \lfloor 9/3 \rfloor = 0 + 1 + 1 + 2 + 3 = 7$. Loop: $y = 11$, so $(3, 2, 3, 2)$; reduce $a$: $+3$, $a = 1$; reduce $b$: $+3$, $b = 0$; $y = 3 \ge 2$, so $(1, 1, 2, 1)$; reduce $a$: $+0$; reduce $b$: $+1$; $y = 0$: stop. $3 + 3 + 1 = 7$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+long long floor_sum(long long n, long long m, long long a, long long b) {
+    if (n == 0) return 0;
+    long long ans = (a / m) * n * (n - 1) / 2 + (b / m) * n;
+    a %= m, b %= m;
+    long long y = a * n + b;
+    if (y < m) return ans;
+    return ans + floor_sum(y / m, a, m, y % m);
+}
+```
+
+<Hint title="Answer">
+It is correct for $a, b \ge 0$ and moderate values; the bug is the sign: with $b \lt 0$, `b / m` truncates and `b %= m` stays negative. $f(3, 2, 1, -1)$ should be $\lfloor -1/2 \rfloor + \lfloor 0/2 \rfloor + \lfloor 1/2 \rfloor = -1$, and the code gives $0$. Shift negative values first ([mistake 5](#common-mistakes)). A second, quieter issue: `(a / m) * n * (n - 1)` can overflow before the division by $2$; compute `n * (n - 1) / 2` first.
+</Hint>
+
+3. Lemma 3 needs $b \lt m$. Does it also need $a \lt m$?
+
+<Hint title="Answer">
+Not for the identity: the proof only used $m r \gt b$ (so each row starts at $x \ge 0$) and $a \ge 1$. $a \lt m$ is what keeps $n' \le n$ and $a n + b \lt m(n + 1)$ (no overflow, and termination); without it, $n'$ can be larger than $n$ and the loop does not shrink.
+</Hint>
+
+4. How many rounds does the loop take for $m = 10^9$, $a = 1$?
+
+<Hint title="Answer">
+Round 1: $y = n + b$; if $y \ge m$, swap to $(\lfloor y/m \rfloor, 1, 10^9, \cdot)$. Round 2 reduces $a = 10^9$ modulo $1$ to $0$ (and $b$ modulo $1$), then $y = 0 \lt 1$: stop. At most two rounds; Euclid on $(10^9, 1)$ is one step.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "floor sum" or name the better tool.
+
+   - (a) $\sum_{i=1}^{n} \lfloor n / i \rfloor$ for $n \le 10^{12}$.
+   - (b) $\sum_{i=0}^{n-1} (7 i + 3) \bmod 10^9$ for $n = 10^{9}$.
+   - (c) The number of lattice points inside a polygon with integer vertices.
+   - (d) How many $x \le 10^9$ with $x \equiv 5 \pmod{12}$ have bit $3$ set.
+   - (e) The best fraction $p/q$ with $q \le 10^9$ approximating $\sqrt 2$.
+   - (f) $\min_{0 \le x \lt N} (A x + B) \bmod M$ with $N, M \le 10^9$.
+
+<Hint title="Answer">
+(a) a trap: quotient blocks, $O(\sqrt n)$ ([Dirichlet Prefix Sums](../dirichlet-prefix-sums/)). (b) floor sum ([sum of residues](#sum-of-a-i--b-mod-m)). (c) a trap: Pick's theorem with the shoelace area ([Polygon Area](../../geometry/polygon-area-point-location/#picks-theorem-and-lattice-points)). (d) floor sum: count residues of $x$ modulo $16$ in $[8, 16)$ ([counting residues](#counting-i-with-a-i--b-mod-m-below-c)). (e) a trap: [Continued Fractions And The Stern-Brocot Tree](../continued-fractions-stern-brocot/). (f) floor sum family: [minimum of a residue](#minimum-of-a-i--b-mod-m).
+</Hint>
+
+6. (Going Deeper) Count the lattice points $(x, y)$ with $0 \le x \le 6$, $0 \le y \le 2x/3$.
+
+<Hint title="Answer">
+$f(7, 3, 2, 0) + 7$. The columns have $\lfloor 2x/3 \rfloor = 0, 0, 1, 2, 2, 3, 4$, sum $12$; plus the $7$ points with $y = 0$: $19$. Pick: area $12$, boundary $6 + 4 + \gcd(6, 4) = 12$, interior $12 - 6 + 1 = 7$, total $7 + 12 = 19$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. All problems are on Library Checker or AtCoder; the tiers are by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Sum of Floor of Linear', url: 'https://judge.yosupo.jp/problem/sum_of_floor_of_linear', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'Practice2 C - Floor Sum', url: 'https://atcoder.jp/contests/practice2/tasks/practice2_c', note: 'the same statement on AtCoder: submit the template (Implementation)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC283 Ex - Popcount Sum', url: 'https://atcoder.jp/contests/abc283/tasks/abc283_h', note: 'bit k of Mj + R set: one residue count per bit (Counting i With (a i + b) mod m Below c)' },
+		{ judge: 'AtCoder', name: 'ARC111 E - Simple Math 3', url: 'https://atcoder.jp/contests/arc111/tasks/arc111_e', note: 'no multiple of D in an interval: a difference of two floor sums (Any Range And Any Signs)' },
+		{ judge: 'AtCoder', name: 'ABC313 G - Redistribution of Piles', url: 'https://atcoder.jp/contests/abc313/tasks/abc313_g', note: 'sort, then one floor sum per gap between consecutive values (Any Range And Any Signs)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: 'Min of Mod of Linear', url: 'https://judge.yosupo.jp/problem/min_of_mod_of_linear', note: 'the minimum residue in O(log M) by runs (Minimum Of (a i + b) mod m); solved note with a kit' },
+		{ judge: 'AtCoder', name: 'ABC372 G - Ax + By < C', url: 'https://atcoder.jp/contests/abc372/tasks/abc372_g', note: 'the lower envelope of lines, then a floor sum per piece (Lattice Points Under A Segment)' },
+		{ judge: 'AtCoder', name: 'ABC402 G - Sum of Prod of Mod of Linear', url: 'https://atcoder.jp/contests/abc402/tasks/abc402_g', note: 'a product of two residues: the generalized sums of floor products (Generalized Sums)' },
+	]}
+/>
+
+For *Popcount Sum*:
+
+<Hint n={1}>
+Write the numbers as $x = M j + R$ for $j = 0, 1, \dots$ up to $\lfloor (N - R)/M \rfloor$ (and drop $x = 0$ when $R = 0$). The answer is $\sum_k \#\{j : \text{bit } k \text{ of } x \text{ is } 1\}$ over the about 30 bits $k$.
+</Hint>
+
+<Hint n={2}>
+Bit $k$ of $x$ is $1$ iff $\lfloor (x + 2^k)/2^{k+1} \rfloor - \lfloor x/2^{k+1} \rfloor = 1$. Each bit is a difference of two floor sums with $m = 2^{k+1}$, $a = M$: $O(\log^2 N)$ per test case.
+</Hint>
+
+For *Simple Math 3*:
+
+<Hint n={1}>
+For large $i$ the interval $[A + B i, A + C i]$ has length at least $D - 1$ and always contains a multiple of $D$; only $i \le K = \lfloor (D - 2)/(C - B) \rfloor$ can work, and for those the interval holds at most one multiple.
+</Hint>
+
+<Hint n={2}>
+The number of multiples of $D$ in $[A + B i, A + C i]$ is $\lfloor (A + C i)/D \rfloor - \lfloor (A + B i - 1)/D \rfloor$, which is $0$ or $1$ for $i \le K$. The answer is $K$ minus the sum of that over $i = 1..K$: two floor sums.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Floor Sum: contest checklist">
+
+**Key takeaways:**
+
+- $f(n, m, a, b)$ counts lattice points under $y = (a x + b)/m$ for $0 \le x \lt n$.
+- Reduce: $+\lfloor a/m \rfloor \frac{n(n-1)}{2} + \lfloor b/m \rfloor n$, keep $a \bmod m$, $b \bmod m$.
+- Swap: $y = a n + b$, then $(n, m, a, b) \to (\lfloor y/m \rfloor, a, m, y \bmod m)$; $(m, a)$ follows Euclid, $O(\log m)$.
+
+**Recognition cues:** $\lfloor (a i + b)/m \rfloor$ summed over a long range; lattice points under a segment; sums or counts of $(a i + b) \bmod m$; bits of an arithmetic progression.
+
+**Core to know by heart:**
+
+```cpp
+while (true) {
+    if (a >= m) ans += n * (n - 1) / 2 * (a / m), a %= m;
+    if (b >= m) ans += n * (b / m), b %= m;
+    ull y = a * n + b; if (y < m) break;
+    n = y / m, b = y % m, swap(m, a);
+}
+```
+
+**Before submitting:**
+
+- `unsigned long long` for $a n + b$ ([mistake 1](#common-mistakes), [6](#common-mistakes));
+- half-open $[0, n)$, not the inclusive form (mistake 2);
+- reduce $b$ in every round (mistake 3); remainder $y \bmod m$ (mistake 4);
+- negative $a$, $b$ shifted first (mistake 5).
+
+**Limits ↔ complexity:** $n, m \le 10^9$, $T = 10^5$: 43 rounds per case at worst, well under a second; $n, m \lt 2^{32}$: unsigned 64-bit; up to $10^{18}$: `__int128`.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Sample case 2 on the board as a sum, then as a picture: dots under a line.
+2. (10 min) The reduction (Lemma 2): students compute $f(4, 3, 7, 5)$ by reducing first.
+3. (15 min) The swap: count the same dots by rows from the top; derive $\lfloor (y - m r)/a \rfloor$ together (Lemma 3).
+4. (10 min) The worked example with the visualizer; students predict each new instance.
+5. (5 min) Why $(m, a)$ follows Euclid; Fibonacci as the worst case.
+
+**Homework:** Practice2 C, Check Yourself 1 and 3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) The counterexample $f(2, 2, 1, 5)$: why $b \lt m$ is needed.
+7. (10 min) Overflow: where $2^{64}$ comes from, and why wraparound is still exact.
+8. (15 min) Applications: sums of residues, counting residues below $c$, the popcount trick.
+9. (10 min) Run the kit; inject mistakes 2 and 4 and see the sample fail.
+
+**Homework:** ABC283 Ex, ARC111 E; strong students try Min of Mod of Linear.
+
+**Board example:** the 13 dots of $f(6, 5, 4, 3)$, first circled by columns ($0, 1, 2, 3, 3, 4$), then by rows from the top ($0, 1, 3, 4, 5$).
+
+**Questions to ask:** "Why do we count rows from the top and not from the bottom?" "What breaks if $b \ge m$ at the swap?" "Why does $n$ never grow?"
+
+**Typical mistakes:** Common Mistakes 2 (copied formulas with the inclusive range), 3 (dropping the `b >= m` branch), and 1 (`int`).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- AtCoder Library, [math.md: floor_sum](https://github.com/atcoder/ac-library/blob/master/document_en/math.md) (the interface, $0 \le n \lt 2^{32}$, $1 \le m \lt 2^{32}$, the answer modulo $2^{64}$ on overflow, $O(\log m)$).
+- [CP-Algorithms: Lattice points of non-lattice polygon](https://cp-algorithms.com/geometry/lattice-points.html) (the reduction and the swap read from the far end, as on this page).
+- R. L. Graham, D. E. Knuth, O. Patashnik, *Concrete Mathematics*, 2nd ed., §3.5 "Floor/Ceiling Sums" (sums of floors of linear functions and the reciprocity law).
+- Library Checker, [Sum of Floor of Linear](https://judge.yosupo.jp/problem/sum_of_floor_of_linear) and [Min of Mod of Linear](https://judge.yosupo.jp/problem/min_of_mod_of_linear) (statements and reference solutions in the library-checker-problems repository).
+- OI Wiki, [类欧几里得算法](https://oi-wiki.org/math/number-theory/euclidean/) (Chinese): the inclusive form, the generalized sums and the universal Euclidean algorithm.
+
+**Repo anchors:**
+
+- Template: [floor-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/floor-sum.cpp) and its stress test `floor-sum.test.cpp`
+- [Floor Sum ladder](../../../practice/ladders/math/floor-sum/): [Sum of Floor of Linear](../../../practice/ladders/math/floor-sum/sumofflooroflinear/), [Min of Mod of Linear](../../../practice/ladders/math/floor-sum/minofmodoflinear/)
+- [Floor Sum hot sheet](../../../notebook/floor-sum-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Continued Fractions And The Stern-Brocot Tree](../continued-fractions-stern-brocot/) (the chain of quotients the loop walks), [Dirichlet Prefix Sums](../dirichlet-prefix-sums/) (the other kind of floor sum), and [Polygon Area](../../geometry/polygon-area-point-location/) (Pick's theorem).
