@@ -1,0 +1,782 @@
+---
+/**
+ * Topic City: the curriculum as an isometric miniature city. Each area is a district (a column of lots along the
+ * x axis), each level a street (Level 0 in front), and each topic one floor of the building on its lot, so a
+ * building's height is the number of topics of that area at that level. Built at build time from the docs
+ * collection (loadMap), so new topic pages add floors by themselves. The SVG is complete without JS; the script
+ * adds the tooltip, district highlight, color toggle, arrow-key navigation and the entrance animation.
+ */
+import { loadMap } from '../../overview/load-map';
+import type { Lang } from '../../overview/algorithm-map';
+import { LEVELS, levelText } from '../../../lib/levels';
+import { areaFaces, faces, layoutCity, levelColor, pts } from './city-layout';
+
+interface Props {
+	/** Page language; defaults to the Starlight route locale. */
+	lang?: Lang;
+	/** Smaller city without the painted ground labels (an HTML legend names the districts instead). */
+	compact?: boolean;
+}
+
+const lang: Lang = Astro.props.lang ?? (Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en');
+const compact = Astro.props.compact ?? false;
+const { map } = await loadMap(lang, import.meta.env.BASE_URL);
+
+const T = {
+	en: {
+		label: (n: number, a: number, l: number) => `Topic city: ${n} topics in ${a} areas and ${l} levels; each floor is one topic`,
+		lead: (n: number) => [String(n), 'topics, one floor each'],
+		hint: 'Use the arrow keys to move between floors.',
+		byArea: 'By area',
+		byLevel: 'By level',
+		color: 'Color the city',
+		lot: (area: string, level: number, n: number) => `${area}, Level ${level}: ${n} ${n === 1 ? 'topic' : 'topics'}`,
+		short: (level: number) => `L${level}`,
+		level: 'Level',
+		areas: 'Areas',
+		levels: 'Levels',
+		axis: (a: number, b: number) => `Front street: Level ${a} · back street: Level ${b}`,
+	},
+	vi: {
+		label: (n: number, a: number, l: number) => `Thành phố chủ đề: ${n} chủ đề trong ${a} lĩnh vực và ${l} level; mỗi tầng là một chủ đề`,
+		lead: (n: number) => [String(n), 'chủ đề, mỗi chủ đề một tầng'],
+		hint: 'Dùng các phím mũi tên để đi giữa các tầng.',
+		byArea: 'Theo lĩnh vực',
+		byLevel: 'Theo level',
+		color: 'Tô màu thành phố',
+		lot: (area: string, level: number, n: number) => `${area}, Level ${level}: ${n} chủ đề`,
+		short: (level: number) => `L${level}`,
+		level: 'Level',
+		areas: 'Lĩnh vực',
+		levels: 'Level',
+		axis: (a: number, b: number) => `Phố trước: Level ${a} · phố sau: Level ${b}`,
+	},
+}[lang];
+
+const areas = map.areas.map((a) => {
+	const cell = map.levels.flatMap((l) => l.areas).find((c) => c.area === a.area);
+	return { area: a.area, title: a.title, href: cell?.href };
+});
+const levels = LEVELS.map((l) => ({ level: l.level, name: `${T.short(l.level)} · ${levelText(l.level, lang).name}` }));
+const topics = map.levels.flatMap((row) =>
+	row.areas.flatMap((cell) => cell.chips.map((c) => ({ id: c.id, title: c.title, href: c.href, area: c.area, level: c.level }))),
+);
+const city = layoutCity({ areas, levels, topics }, { labels: true });
+const vw = city.viewBox[2];
+const [cx, cy, cw, ch] = city.cityBox;
+const pct = (v: number) => `${Math.round(v * 10000) / 100}%`;
+const crop = `--tc-ratio:${cw}/${ch};--tc-w:${pct(vw / cw)};--tc-x:${pct(-cx / cw)};--tc-y:${pct(-cy / ch)};--tc-dur:${city.duration + 900}ms`;
+
+// One id per instance, so two cities on a page do not share the floor symbol.
+const uid = `tc${Math.random().toString(36).slice(2, 8)}`;
+const areaTitle = new Map(areas.map((a) => [a.area, a.title]));
+const areaCount = new Map(areas.map((a) => [a.area, topics.filter((t) => t.area === a.area).length]));
+const levelCount = new Map(levels.map((l) => [l.level, topics.filter((t) => t.level === l.level).length]));
+
+// Face colors per area (default) and per level (toggle), as custom properties the floor symbol reads.
+// Area colors come from the site palette (CSS variables, so they follow the theme); level colors are a fixed ramp.
+const vars = (f: { top: string; left: string; right: string; win: string }, c: string) => `--t:${f.top};--l:${f.left};--r:${f.right};--w:${f.win};--c:${c}`;
+const palette = [
+	...areas.map((a) => `.${uid}[data-mode='area'] .a-${a.area}{${vars(areaFaces(a.area), areaFaces(a.area).base)}}`),
+	...levels.map((l) => `.${uid}[data-mode='level'] .l-${l.level}{${vars(faces(levelColor(l.level)), levelColor(l.level))}}`),
+].join('');
+---
+
+<figure
+	class:list={['tcity not-content', uid, { 'is-compact': compact }]}
+	data-tcity
+	data-mode="area"
+	data-dur={city.duration + 900}
+	style={crop}
+	aria-label={T.label(topics.length, areas.length, levels.length)}
+>
+	<Fragment set:html={`<style>${palette}</style>`} />
+	<div class="tc-bar">
+		<p class="tc-lead"><strong>{T.lead(topics.length)[0]}</strong> {T.lead(topics.length)[1]}<span class="sr-only"> {T.hint}</span></p>
+		<div class="tc-toggle" role="group" aria-label={T.color} hidden>
+			<button type="button" data-mode-btn="area" aria-pressed="true">{T.byArea}</button>
+			<button type="button" data-mode-btn="level" aria-pressed="false">{T.byLevel}</button>
+		</div>
+	</div>
+	<div class="tc-stage">
+		<svg viewBox={city.viewBox.join(' ')} role="group" aria-label={T.label(topics.length, areas.length, levels.length)}>
+			<defs>
+				<g id={`${uid}-floor`}>
+					<polygon class="tc-ft" points={pts(city.symbol.top)}></polygon>
+					<polygon class="tc-fl-l" points={pts(city.symbol.left)}></polygon>
+					<polygon class="tc-fr" points={pts(city.symbol.right)}></polygon>
+					<line class="tc-win" x1={city.symbol.windowsLeft[0][0]} y1={city.symbol.windowsLeft[0][1]} x2={city.symbol.windowsLeft[1][0]} y2={city.symbol.windowsLeft[1][1]}></line>
+					<line class="tc-win tc-win-r" x1={city.symbol.windowsRight[0][0]} y1={city.symbol.windowsRight[0][1]} x2={city.symbol.windowsRight[1][0]} y2={city.symbol.windowsRight[1][1]}></line>
+				</g>
+				<polygon id={`${uid}-roof`} class="tc-roof" points={pts(city.symbol.roof)}></polygon>
+				<filter id={`${uid}-soft`} x="-20%" y="-20%" width="140%" height="140%">
+					<feGaussianBlur stdDeviation="3"></feGaussianBlur>
+				</filter>
+				<filter id={`${uid}-under`} x="-20%" y="-40%" width="140%" height="180%">
+					<feGaussianBlur stdDeviation="14"></feGaussianBlur>
+				</filter>
+			</defs>
+			<g aria-hidden="true">
+				<polygon class="tc-under" points={pts(city.plinth.top.map(([x, y]) => [x, y + 26]))} filter={`url(#${uid}-under)`}></polygon>
+				<polygon class="tc-slab-l" points={pts(city.plinth.left)}></polygon>
+				<polygon class="tc-slab-r" points={pts(city.plinth.right)}></polygon>
+				<polygon class="tc-slab-t" points={pts(city.plinth.top)}></polygon>
+				<polyline class="tc-bevel" points={pts([city.plinth.left[3], city.plinth.left[0], city.plinth.right[1], city.plinth.right[0]])}></polyline>
+				{city.streets.map(([a, b]) => <line class="tc-street" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />)}
+				{
+					city.lots.map((l) => (
+						<polygon class:list={['tc-lot', `a-${l.area}`, `l-${l.level}`, { 'is-empty': l.empty }]} data-area={l.area} data-level={l.level} points={pts(l.points)} />
+					))
+				}
+				{city.strips.map((st) => <polygon class:list={['tc-strip', st.kind === 'area' ? `a-${st.key}` : `l-${st.key}`]} data-area={st.kind === 'area' ? st.key : undefined} data-level={st.kind === 'level' ? st.key : undefined} points={pts(st.points)} />)}
+				<g class="tc-shadows" filter={`url(#${uid}-soft)`}>
+					{city.columns.map((c) => <polygon data-area={c.area} data-level={c.level} points={pts(c.shadow)} style={`--d:${c.floors[c.floors.length - 1].delay}ms`} />)}
+				</g>
+			</g>
+			<g class="tc-city">
+				{
+					city.columns.map((c) => (
+						<g class="tc-col" role="group" data-area={c.area} data-level={c.level} aria-label={T.lot(areaTitle.get(c.area) ?? c.area, c.level, c.floors.length)}>
+							{c.floors.map((f) => (
+								<a
+									class:list={['tc-fl', `a-${f.area}`, `l-${f.level}`]}
+									href={f.href}
+									aria-label={f.title}
+								>
+									<g class="tc-b" style={`--d:${f.delay}ms`}>
+										<use href={`#${uid}-floor`} x={f.at[0]} y={f.at[1]} />
+										{f.index === c.floors.length - 1 && <use href={`#${uid}-roof`} x={f.at[0]} y={f.at[1]} />}
+									</g>
+								</a>
+							))}
+						</g>
+					))
+				}
+			</g>
+			<g class="tc-labels">
+				{
+					city.labels.map((lb) => {
+						const body = (
+							<text transform={`matrix(${lb.matrix.join(' ')})`} text-anchor={lb.anchor}>
+								{lb.kind === 'area' ? (
+									<>
+										<tspan class="tc-name">{lb.text}</tspan>
+										<tspan class="tc-n" dx="7">{lb.count}</tspan>
+									</>
+								) : (
+									<>
+										<tspan class="tc-n">{lb.count}</tspan>
+										<tspan class="tc-name" dx="7">{lb.text}</tspan>
+									</>
+								)}
+							</text>
+						);
+						return lb.href ? (
+							<a class:list={['tc-label', `a-${lb.key}`]} href={lb.href} data-area={lb.key}>
+								{body}
+							</a>
+						) : (
+							<g class:list={['tc-label', `l-${lb.key}`]} data-level={lb.key}>
+								{body}
+							</g>
+						);
+					})
+				}
+			</g>
+		</svg>
+		<div class="tc-tip" aria-hidden="true" hidden>
+			<strong></strong>
+			<span></span>
+		</div>
+	</div>
+	<div class="tc-legends">
+		<p class="tc-axis">{T.axis(levels[0].level, levels[levels.length - 1].level)}</p>
+		<ul class="tc-legend tc-legend-area" aria-label={T.areas}>
+			{
+				areas.map((a) => (
+					<li>
+						<a class={`a-${a.area}`} href={a.href} data-area={a.area}>
+							<i aria-hidden="true" />
+							<span>{a.title}</span>
+							<b>{areaCount.get(a.area)}</b>
+						</a>
+					</li>
+				))
+			}
+		</ul>
+		<ul class="tc-legend tc-legend-level" aria-label={T.levels}>
+			{
+				levels.map((l) => (
+					<li>
+						<span class={`l-${l.level}`} data-level={l.level}>
+							<i aria-hidden="true" />
+							<span>{l.name}</span>
+							<b>{levelCount.get(l.level)}</b>
+						</span>
+					</li>
+				))
+			}
+		</ul>
+	</div>
+</figure>
+
+<script>
+	const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+	function setup(fig: HTMLElement) {
+		const stage = fig.querySelector<HTMLElement>('.tc-stage')!;
+		const tip = fig.querySelector<HTMLElement>('.tc-tip')!;
+		const floors = [...fig.querySelectorAll<SVGAElement>('.tc-fl')];
+		const cols = [...fig.querySelectorAll<SVGGElement>('.tc-col')];
+		const toggle = fig.querySelector<HTMLElement>('.tc-toggle')!;
+
+		// Tooltip: topic title and its lot (area, level).
+		const show = (a: SVGAElement) => {
+			const col = a.closest('.tc-col')!;
+			tip.querySelector('strong')!.textContent = a.getAttribute('aria-label');
+			tip.querySelector('span')!.textContent = (col.getAttribute('aria-label') ?? '').replace(/:.*$/, '');
+			tip.hidden = false;
+			// Above the building when there is room, otherwise beside the floor, so the tip never hides the tower.
+			const s = stage.getBoundingClientRect();
+			const r = a.getBoundingClientRect();
+			const top = col.getBoundingClientRect().top - 2;
+			const half = tip.offsetWidth / 2;
+			const clampX = (x: number) => Math.min(Math.max(x, half + 4), s.width - half - 4);
+			let side = 'above';
+			let x = r.left + r.width / 2 - s.left;
+			let y = top - s.top;
+			if (y < tip.offsetHeight) {
+				const right = r.right - s.left + 12;
+				side = right + tip.offsetWidth < s.width ? 'right' : 'left';
+				x = side === 'right' ? right + half : r.left - s.left - 12 - half;
+				y = r.top + r.height / 2 - s.top;
+			}
+			tip.style.left = `${clampX(x)}px`;
+			tip.style.top = `${y}px`;
+			tip.dataset.side = side;
+		};
+		const hide = () => (tip.hidden = true);
+		for (const a of floors) {
+			a.addEventListener('pointerenter', () => show(a));
+			a.addEventListener('pointerleave', hide);
+			a.addEventListener('focus', () => show(a));
+			a.addEventListener('blur', hide);
+		}
+
+		// District / street highlight from the painted labels and the legends.
+		const highlight = (key: string | null, attr: 'area' | 'level') => {
+			fig.classList.toggle('has-hl', key !== null);
+			for (const el of fig.querySelectorAll<SVGElement>('.tc-col, .tc-strip, .tc-shadows polygon'))
+				el.classList.toggle('is-hl', key !== null && el.dataset[attr] === key);
+		};
+		for (const el of fig.querySelectorAll<HTMLElement | SVGElement>('.tc-label, .tc-legend [data-area], .tc-legend [data-level]')) {
+			const attr = el.dataset.area !== undefined ? 'area' : 'level';
+			const on = () => highlight(el.dataset[attr]!, attr);
+			const off = () => highlight(null, attr);
+			el.addEventListener('pointerenter', on);
+			el.addEventListener('pointerleave', off);
+			el.addEventListener('focus', on);
+			el.addEventListener('blur', off);
+		}
+
+		// Color toggle.
+		toggle.hidden = false;
+		for (const b of toggle.querySelectorAll<HTMLButtonElement>('button')) {
+			b.addEventListener('click', () => {
+				fig.dataset.mode = b.dataset.modeBtn;
+				for (const o of toggle.querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b));
+			});
+		}
+
+		// Arrow keys: one tab stop for the whole city. Up/Down move between floors of a building,
+		// Left/Right between buildings along a street (then on to the next street), Home/End to the ends.
+		const order = [...cols].sort((p, q) => Number(p.dataset.level) - Number(q.dataset.level) || (p.compareDocumentPosition(q) & 4 ? -1 : 1));
+		const sortByArea = (list: SVGGElement[]) => {
+			const areaIdx = new Map([...fig.querySelectorAll<HTMLElement>('.tc-legend-area [data-area]')].map((el, i) => [el.dataset.area!, i]));
+			return list.sort((p, q) => Number(p.dataset.level) - Number(q.dataset.level) || areaIdx.get(p.dataset.area!)! - areaIdx.get(q.dataset.area!)!);
+		};
+		sortByArea(order);
+		const floorsOf = (c: SVGGElement) => [...c.querySelectorAll<SVGAElement>('.tc-fl')];
+		let current = floorsOf(order[0])[0];
+		for (const a of floors) a.setAttribute('tabindex', a === current ? '0' : '-1');
+		const go = (a: SVGAElement | undefined) => {
+			if (!a) return;
+			current.setAttribute('tabindex', '-1');
+			a.setAttribute('tabindex', '0');
+			current = a;
+			a.focus();
+		};
+		fig.querySelector('.tc-city')!.addEventListener('keydown', (ev) => {
+			const e = ev as KeyboardEvent;
+			const col = current.closest<SVGGElement>('.tc-col')!;
+			const list = floorsOf(col);
+			const i = list.indexOf(current);
+			const ci = order.indexOf(col);
+			const pick = (c: SVGGElement | undefined) => (c ? floorsOf(c)[Math.min(i, floorsOf(c).length - 1)] : undefined);
+			const moves: Record<string, () => SVGAElement | undefined> = {
+				ArrowUp: () => list[i + 1],
+				ArrowDown: () => list[i - 1],
+				ArrowRight: () => pick(order[ci + 1]),
+				ArrowLeft: () => pick(order[ci - 1]),
+				Home: () => floorsOf(order[0])[0],
+				End: () => floorsOf(order[order.length - 1])[0],
+			};
+			const move = moves[e.key];
+			if (!move) return;
+			e.preventDefault();
+			go(move());
+		});
+		fig.querySelector('.tc-city')!.addEventListener('focusin', (ev) => {
+			const a = (ev.target as Element).closest<SVGAElement>('.tc-fl');
+			if (a && a !== current) {
+				current.setAttribute('tabindex', '-1');
+				a.setAttribute('tabindex', '0');
+				current = a;
+			}
+		});
+
+		// Entrance: buildings drop into place once, the first time the city scrolls into view.
+		if (reduced.matches || !('IntersectionObserver' in window)) return;
+		const r = fig.getBoundingClientRect();
+		if (r.top < innerHeight * 0.85 && r.bottom > 0 && document.visibilityState === 'visible' && performance.now() > 1500) return;
+		fig.classList.add('is-armed');
+		const play = () => {
+			fig.classList.add('is-playing');
+			fig.classList.remove('is-armed');
+			setTimeout(() => fig.classList.remove('is-playing'), Number(fig.dataset.dur) + 200);
+		};
+		const io = new IntersectionObserver(
+			(entries) => {
+				if (!entries.some((e) => e.isIntersecting) || document.visibilityState !== 'visible') return;
+				io.disconnect();
+				play();
+			},
+			{ threshold: 0.25 },
+		);
+		io.observe(fig);
+		// A hidden tab starts nothing; when it shows again, the observer is asked once more.
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible' && fig.classList.contains('is-armed')) {
+				io.disconnect();
+				io.observe(fig);
+			}
+		});
+	}
+
+	for (const fig of document.querySelectorAll<HTMLElement>('[data-tcity]')) setup(fig);
+</script>
+
+<style is:global>
+	/* Global but namespaced (tc- classes): scoped styles would stamp an attribute on each of the ~1000 SVG nodes. */
+	.tcity {
+		--tc-slab-t: #222a37;
+		--tc-slab-l: #181e29;
+		--tc-slab-r: #11161f;
+		--tc-lot: #283143;
+		--tc-lot-edge: #3a4659;
+		--tc-bevel: rgba(170, 190, 230, 0.22);
+		--tc-street: rgba(140, 160, 200, 0.16);
+		--tc-shadow: rgba(0, 0, 0, 0.55);
+		--tc-under: rgba(0, 0, 0, 0.5);
+		--tc-edge: rgba(8, 12, 20, 0.45);
+		--tc-ink: var(--sl-color-gray-2);
+		--tc-ink-strong: var(--sl-color-white);
+		--tc-glow: rgba(255, 236, 170, 0.75);
+		/* The dark theme's area colors are light pastels (made for text); buildings take them a little deeper. */
+		--tc-deep: 16%;
+		container-type: inline-size;
+		margin: 1.5rem 0;
+		max-width: 100%;
+	}
+	:root[data-theme='light'] .tcity {
+		--tc-deep: 0%;
+		--tc-slab-t: #e8edf5;
+		--tc-slab-l: #ccd5e3;
+		--tc-slab-r: #b7c2d4;
+		--tc-lot: #f9fbfe;
+		--tc-lot-edge: #d3dbe8;
+		--tc-bevel: rgba(255, 255, 255, 0.9);
+		--tc-street: rgba(90, 110, 150, 0.18);
+		--tc-shadow: rgba(32, 44, 72, 0.3);
+		--tc-under: rgba(32, 44, 72, 0.28);
+		--tc-edge: rgba(20, 30, 55, 0.22);
+		--tc-ink: var(--sl-color-gray-3);
+		--tc-ink-strong: var(--sl-color-gray-1);
+		--tc-glow: rgba(255, 190, 60, 0.85);
+	}
+
+	.tc-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+		margin-bottom: 0.25rem;
+	}
+	.tc-lead {
+		margin: 0;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+	}
+	.tc-lead strong {
+		color: var(--sl-color-white);
+		font-size: var(--sl-text-xl);
+		font-weight: 700;
+		margin-right: 0.2rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.tc-toggle {
+		display: inline-flex;
+		padding: 2px;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 999px;
+		background: var(--sl-color-bg-nav, transparent);
+	}
+	.tc-toggle[hidden] {
+		display: none;
+	}
+	.tc-toggle button {
+		border: 0;
+		background: transparent;
+		color: var(--sl-color-gray-2);
+		font: inherit;
+		font-size: var(--sl-text-xs);
+		padding: 0.2rem 0.75rem;
+		border-radius: 999px;
+		cursor: pointer;
+	}
+	.tc-toggle button[aria-pressed='true'] {
+		background: var(--sl-color-gray-5);
+		color: var(--sl-color-white);
+	}
+	.tc-toggle button:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 1px;
+	}
+
+	.tc-stage {
+		position: relative;
+	}
+	.tc-stage svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		overflow: visible;
+		font-family: var(--sl-font);
+	}
+
+	/* Ground */
+	.tc-under {
+		fill: var(--tc-under);
+	}
+	.tc-slab-t {
+		fill: var(--tc-slab-t);
+	}
+	.tc-slab-l {
+		fill: var(--tc-slab-l);
+	}
+	.tc-slab-r {
+		fill: var(--tc-slab-r);
+	}
+	.tc-street {
+		stroke: var(--tc-street);
+		stroke-width: 1;
+		stroke-dasharray: 5 4;
+	}
+	.tc-lot {
+		fill: var(--tc-lot);
+		stroke: var(--tc-lot-edge);
+		stroke-width: 0.75;
+		transition: fill 0.25s ease;
+	}
+	.tc-lot.is-empty {
+		fill: transparent;
+		stroke-dasharray: 2 3;
+	}
+	.tc-strip {
+		fill: var(--c, var(--sl-color-accent));
+		opacity: 0;
+		transition: opacity 0.25s ease;
+	}
+	.has-hl .tc-strip.is-hl {
+		opacity: 0.22;
+	}
+	.tc-bevel {
+		fill: none;
+		stroke: var(--tc-bevel);
+		stroke-width: 1;
+	}
+	.tc-roof {
+		fill: var(--r);
+		opacity: 0.45;
+	}
+	.tc-shadows polygon {
+		fill: var(--tc-shadow);
+		transition: opacity 0.3s ease;
+	}
+
+	/* Painted labels */
+	.tc-label text {
+		font-size: 15px;
+		fill: var(--tc-ink);
+		letter-spacing: 0.01em;
+	}
+	.tc-label .tc-n {
+		font-weight: 700;
+		fill: var(--tc-ink-strong);
+	}
+	.tc-label {
+		cursor: default;
+		outline: none;
+	}
+	a.tc-label {
+		cursor: pointer;
+	}
+	.tc-label:is(:hover, :focus-visible) text {
+		fill: var(--tc-ink-strong);
+	}
+	.tc-label:is(:hover, :focus-visible) .tc-name {
+		text-decoration: underline;
+		text-decoration-color: var(--c, var(--sl-color-accent));
+		text-decoration-thickness: 2px;
+	}
+
+	/* Buildings: one shared floor symbol, colored through custom properties. */
+	.tc-ft {
+		fill: var(--t);
+	}
+	.tc-fl-l {
+		fill: var(--l);
+	}
+	.tc-fr {
+		fill: var(--r);
+	}
+	.tc-ft,
+	.tc-fl-l,
+	.tc-fr {
+		stroke: var(--tc-edge);
+		stroke-width: 0.6;
+		stroke-linejoin: round;
+		transition: fill 0.35s ease;
+	}
+	.tc-win {
+		stroke: var(--w);
+		stroke-width: 2.6;
+		stroke-dasharray: 2.6 3.4;
+		opacity: 0.5;
+	}
+	.tc-win-r {
+		opacity: 0.32;
+	}
+	.tc-col {
+		transition: opacity 0.25s ease;
+	}
+	.has-hl .tc-col:not(.is-hl) {
+		opacity: 0.16;
+	}
+	.has-hl .tc-shadows polygon:not(.is-hl) {
+		opacity: 0.2;
+	}
+	.tc-fl {
+		outline: none;
+		transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1), filter 0.22s ease;
+	}
+	.tc-fl:is(:hover, :focus-visible) {
+		transform: translateY(-4px);
+		filter: brightness(1.22) drop-shadow(0 0 7px var(--tc-glow));
+	}
+	/* Floors above the hovered one lift a little more, opening a gap that shows its roof. */
+	.tc-fl:is(:hover, :focus-visible) ~ .tc-fl {
+		transform: translateY(-10px);
+	}
+	.tc-fl:focus-visible .tc-ft {
+		stroke: var(--sl-color-white);
+		stroke-width: 1.4;
+	}
+
+	/* Entrance */
+	.is-armed .tc-b {
+		opacity: 0;
+		transform: translateY(-46px);
+	}
+	.is-armed .tc-shadows polygon {
+		opacity: 0;
+	}
+	.is-playing .tc-shadows polygon {
+		animation: tc-fade 0.9s ease var(--d) both;
+	}
+	@keyframes tc-fade {
+		from {
+			opacity: 0;
+		}
+	}
+	.is-playing .tc-b {
+		animation: tc-drop 0.75s cubic-bezier(0.2, 0.75, 0.25, 1) var(--d) both;
+	}
+	@keyframes tc-drop {
+		from {
+			opacity: 0;
+			transform: translateY(-46px);
+		}
+		45% {
+			opacity: 1;
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.tc-fl,
+		.tc-lot,
+		.tc-col,
+		.tc-shadows,
+		.tc-ft,
+		.tc-fl-l,
+		.tc-fr {
+			transition: none;
+		}
+		.is-armed .tc-b,
+		.is-playing .tc-b,
+		.is-armed .tc-shadows polygon,
+		.is-playing .tc-shadows polygon {
+			animation: none;
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	/* Tooltip */
+	.tc-tip {
+		position: absolute;
+		z-index: 2;
+		transform: translate(-50%, calc(-100% - 10px));
+		max-width: min(18rem, 90%);
+		padding: 0.4rem 0.65rem;
+		border-radius: 0.5rem;
+		background: var(--sl-color-gray-6);
+		border: 1px solid var(--sl-color-gray-5);
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+		pointer-events: none;
+		font-size: var(--sl-text-sm);
+		line-height: 1.3;
+		text-align: center;
+	}
+	.tc-tip:is([data-side='left'], [data-side='right']) {
+		transform: translate(-50%, -50%);
+	}
+	.tc-tip[hidden] {
+		display: none;
+	}
+	.tc-tip strong {
+		display: block;
+		color: var(--sl-color-white);
+	}
+	.tc-tip span {
+		display: block;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+	:root[data-theme='light'] .tc-tip {
+		background: #fff;
+		box-shadow: 0 6px 20px rgba(20, 33, 61, 0.15);
+	}
+
+	/* Legends: shown when the painted labels are not (compact or narrow). */
+	.tc-legends {
+		display: none;
+	}
+	.tc-legend {
+		list-style: none;
+		margin: 0.5rem 0 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+		gap: 0.15rem 0.75rem;
+		font-size: var(--sl-text-xs);
+	}
+	.tc-legend li {
+		margin: 0;
+		line-height: 1.35;
+	}
+	.tc-axis {
+		margin: 0.4rem 0 0;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+	.tc-legend :is(a, span[data-level]) {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.15rem 0.25rem;
+		border-radius: 0.3rem;
+		color: var(--sl-color-gray-2);
+		text-decoration: none;
+	}
+	.tc-legend a:is(:hover, :focus-visible) {
+		background: var(--sl-color-gray-6);
+		color: var(--sl-color-white);
+	}
+	.tc-legend i {
+		flex: none;
+		width: 0.7rem;
+		height: 0.7rem;
+		border-radius: 2px;
+		background: var(--c);
+	}
+	.tc-legend b {
+		margin-left: auto;
+		color: var(--sl-color-white);
+		font-variant-numeric: tabular-nums;
+	}
+	.tc-legend-level {
+		display: none;
+	}
+	.tcity[data-mode='level'] .tc-legend-area {
+		display: none;
+	}
+	.tcity[data-mode='level'] .tc-legend-level {
+		display: grid;
+	}
+	/* Narrow containers and compact mode: crop to the city, drop the painted labels, show the legend. */
+	@container (max-width: 600px) {
+		.tc-stage {
+			aspect-ratio: var(--tc-ratio);
+			overflow-x: clip;
+		}
+		.tc-stage svg {
+			position: absolute;
+			width: var(--tc-w);
+			max-width: none;
+			left: var(--tc-x);
+			top: var(--tc-y);
+		}
+		.tc-labels {
+			display: none;
+		}
+		.tc-legends {
+			display: block;
+		}
+	}
+	.is-compact {
+		max-width: 40rem;
+		margin-inline: auto;
+	}
+	.is-compact .tc-stage {
+		aspect-ratio: var(--tc-ratio);
+		overflow-x: clip;
+	}
+	.is-compact .tc-stage svg {
+		position: absolute;
+		width: var(--tc-w);
+		max-width: none;
+		left: var(--tc-x);
+		top: var(--tc-y);
+	}
+	.is-compact .tc-labels {
+		display: none;
+	}
+	.is-compact .tc-legends {
+		display: block;
+	}
+</style>

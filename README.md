@@ -6,6 +6,10 @@ This repo is meant to be more than a template dump and more than a solutions arc
 
 Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.github.io/competitive-programming-cpp/)
 
+<p align="center">
+  <a href="https://mtuann.github.io/competitive-programming-cpp/"><img alt="The Algorithm Galaxy: every topic as a star; distance from the center is the level, the sector is the area, and arcs join each topic to its prerequisites" src="web/public/showcase/galaxy/galaxy.gif" width="480"></a>
+</p>
+
 New here? Open [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): it walks you through the Level 0 pages in order and explains how levels, ladders and testing work.
 The [algorithm map on the homepage](https://mtuann.github.io/competitive-programming-cpp/) shows every topic by level and area; hover a topic to see what to learn first.
 
@@ -22,6 +26,11 @@ The [algorithm map on the homepage](https://mtuann.github.io/competitive-program
 ## Curriculum Map By Level
 
 Every topic page has a `level` (0-4) set by difficulty, not by folder: a graph page can be Level 1 and a data-structure page Level 4. The definitions live in one place, [`web/src/lib/levels.json`](web/src/lib/levels.json), and drive the homepage algorithm map and the level badge on each page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/showcase/city/topic-city-dark.png">
+  <img alt="Topic City: every topic as one floor, areas as districts and levels as streets" src="web/public/showcase/city/topic-city-light.png" width="720">
+</picture>
 
 | Curriculum level | Name | What a student at this level can do | Reference points | Typical topics |
 | --- | --- | --- | --- | --- |
@@ -46,6 +55,11 @@ Levels are the only difficulty scale on the site. Contest tracks such as `USACO`
 - [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use
 - [Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/): the research appendix behind the curriculum choices
 - [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/): how pages are written and checked, the roadmap, and the checks to run
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="web/public/showcase/area-tiles/area-tiles-light.gif">
+  <img alt="The 10 areas as small animations: binary search, segment tree, BFS, DP table, interval scheduling, sieve, Pascal's triangle, trie, convex hull, max flow" src="web/public/showcase/area-tiles/area-tiles.gif" width="720">
+</picture>
 
 Each mature topic page should help a reader answer the whole learning loop, not just the definition:
 

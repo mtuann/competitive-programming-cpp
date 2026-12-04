@@ -152,9 +152,15 @@ function localeRedirects(moved) {
 	return out;
 }
 
+const SITE = 'https://mtuann.github.io';
+const BASE = '/competitive-programming-cpp';
+/** Social preview of every page: the Algorithm Galaxy card (web/public/showcase/galaxy/galaxy-og.png), absolute URL. */
+const OG_IMAGE = `${SITE}${BASE}/showcase/galaxy/galaxy-og.png`;
+const OG_IMAGE_ALT = 'Competitive Programming in C++: the Algorithm Galaxy, every topic as a star by level and area';
+
 export default defineConfig({
-	site: 'https://mtuann.github.io',
-	base: '/competitive-programming-cpp',
+	site: SITE,
+	base: BASE,
 	trailingSlash: 'always',
 	redirects: {
 		// Old MkDocs URLs that now live elsewhere (scripts/migrate_to_astro.py ROOT_PAGES).
@@ -185,10 +191,13 @@ export default defineConfig({
 			editLink: { baseUrl: 'https://github.com/mtuann/competitive-programming-cpp/edit/main/web/' },
 			lastUpdated: true,
 			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnFallbackPages: false })],
-			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css', './src/styles/print.css'],
+			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css', './src/styles/area-colors.css', './src/styles/print.css'],
 			components: {
 				PageTitle: './src/components/overrides/PageTitle.astro',
 				Footer: './src/components/overrides/Footer.astro',
+				Hero: './src/components/overrides/Hero.astro',
+				MarkdownContent: './src/components/overrides/MarkdownContent.astro',
+				ThemeSelect: './src/components/overrides/ThemeSelect.astro',
 			},
 			head: [
 				{
@@ -201,6 +210,18 @@ export default defineConfig({
 						rel: 'stylesheet',
 						href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap',
 					},
+				},
+				{ tag: 'meta', attrs: { property: 'og:image', content: OG_IMAGE } },
+				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+				{ tag: 'meta', attrs: { property: 'og:image:alt', content: OG_IMAGE_ALT } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: OG_IMAGE } },
+				{ tag: 'meta', attrs: { name: 'twitter:image:alt', content: OG_IMAGE_ALT } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: `${BASE}/apple-touch-icon.png` } },
+				// Fun mode (mascot and Bug Zoo art): apply a stored "off" before the first paint. Same code as FUN_MODE_HEAD_SCRIPT.
+				{
+					tag: 'script',
+					content: "try{if(localStorage.getItem('cp-fun-mode')==='off')document.documentElement.setAttribute('data-fun','off')}catch(e){}",
 				},
 			],
 			sidebar: localizeSidebar(JSON.parse(readFileSync(new URL('./src/sidebar.json', import.meta.url), 'utf8'))),

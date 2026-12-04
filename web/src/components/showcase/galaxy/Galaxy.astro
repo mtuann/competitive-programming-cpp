@@ -1,0 +1,753 @@
+---
+/**
+ * "Algorithm Galaxy": every topic on the map as a star in a polar chart.
+ * Radius = level (Level 0 is the core, Level 4 the outer orbit), angle = area, arcs = prerequisites.
+ * The whole picture is rendered here at build time from loadMap(); galaxy.client.ts only adds the hover
+ * highlight, the tooltip, the learning-wave animation and the pointer tilt.
+ */
+import { loadMap } from '../../overview/load-map';
+import type { Lang } from '../../overview/algorithm-map';
+import { levelText } from '../../../lib/levels';
+import { areaCss } from '../../../lib/area-colors';
+import { arcPath, hash01, isLowerHalf, layoutGalaxy, polar, type GalaxyChip } from './galaxy-layout';
+
+interface Props {
+	/** Page language; defaults to the language of the current page. */
+	lang?: Lang;
+	/** Maximum rendered width in CSS pixels (default 860). */
+	size?: number;
+	/** Hide the rim and orbit labels and show the HTML legend instead (always the case on narrow screens). */
+	compact?: boolean;
+	/**
+	 * Put the stars and area labels in the Tab order (default true). Set false where another keyboard path to the
+	 * same pages follows right after, e.g. the homepage hero above the Algorithm map: the links stay clickable.
+	 */
+	keyboard?: boolean;
+}
+
+const lang: Lang = Astro.props.lang ?? (Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en');
+const size = Astro.props.size ?? 860;
+const compact = Astro.props.compact ?? false;
+const keyboard = Astro.props.keyboard ?? true;
+const tabIndex = keyboard ? undefined : -1;
+
+const { map } = await loadMap(lang, import.meta.env.BASE_URL);
+const chips: GalaxyChip[] = map.levels.flatMap((row) => row.areas.flatMap((cell) => cell.chips));
+const areaTitle = new Map(map.areas.map((a) => [a.area, a.title]));
+const areaHref = new Map(map.levels.flatMap((row) => row.areas.map((cell) => [cell.area, cell.href] as const)));
+const layout = layoutGalaxy(chips, map.areas.map((a) => a.area));
+const { stars, arcs, sectors, bands, outer } = layout;
+// Stars are referred to by their index in `stars` (short attributes; the page carries one galaxy per language).
+const index = new Map(stars.map((s, i) => [s.id, i]));
+const spike = (size: number) => (size * 2.4).toFixed(1);
+const maxStarR = Math.max(...stars.map((s) => s.radius));
+const levelsUsed = bands.map((b) => b.level);
+
+// Unique prefix for ids (several galaxies can share a page).
+const uid = `gx${(globalThis as { __galaxyCount?: number }).__galaxyCount = ((globalThis as { __galaxyCount?: number }).__galaxyCount ?? 0) + 1}`;
+
+const T = {
+	en: {
+		label: 'Algorithm Galaxy: every topic on the site as a star. Distance from the center is the level, the sector is the area, and arcs join each topic to what it builds on.',
+		title: 'Algorithm Galaxy',
+		level: 'Level',
+		skip: 'Skip the galaxy',
+		stats: (t: number, a: number, l: number, e: number) => `${t} topics · ${a} areas · ${l} levels · ${e} prerequisite links`,
+		hint: 'Hover a star to trace what it needs and what it unlocks; click to open it.',
+		rings: 'Center: Level 0 · rim: Level 4',
+		needs: (n: number) => (n === 1 ? '1 prerequisite' : `${n} prerequisites`),
+		unlocks: (n: number) => (n === 1 ? 'unlocks 1 topic' : `unlocks ${n} topics`),
+		start: 'a starting point',
+	},
+	vi: {
+		label: 'Thiên hà thuật toán: mỗi chủ đề trên trang là một ngôi sao. Khoảng cách tới tâm là level, mỗi lát cắt là một lĩnh vực, các cung nối chủ đề với kiến thức cần biết trước.',
+		title: 'Thiên hà thuật toán',
+		level: 'Level',
+		skip: 'Bỏ qua thiên hà',
+		stats: (t: number, a: number, l: number, e: number) => `${t} chủ đề · ${a} lĩnh vực · ${l} level · ${e} liên kết tiên quyết`,
+		hint: 'Di chuột lên một ngôi sao để xem cần học gì trước và mở ra gì tiếp theo; bấm để mở chủ đề.',
+		rings: 'Tâm: Level 0 · vành ngoài: Level 4',
+		needs: (n: number) => `cần ${n} chủ đề trước`,
+		unlocks: (n: number) => `mở ra ${n} chủ đề`,
+		start: 'điểm xuất phát',
+	},
+}[lang];
+
+// Static decoration: background stars (deterministic), rim ticks.
+const dust = Array.from({ length: 150 }, (_, i) => {
+	const a = hash01(`dust${i}a`) * Math.PI * 2;
+	const r = Math.sqrt(hash01(`dust${i}r`)) * 492;
+	const [x, y] = polar(r, a);
+	return { x: Math.round(x), y: Math.round(y), s: (0.45 + hash01(`dust${i}s`) * 0.9).toFixed(2), o: (0.25 + hash01(`dust${i}o`) * 0.55).toFixed(2) };
+});
+const rimR = outer + 14;
+let ticks = '';
+for (let deg = 0; deg < 360; deg += 2) {
+	const a = (deg * Math.PI) / 180;
+	const len = deg % 10 === 0 ? 7 : 3.5;
+	const [x0, y0] = polar(rimR, a);
+	const [x1, y1] = polar(rimR + len, a);
+	ticks += `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`;
+}
+const labelR = rimR + 22;
+// Orbit labels sit on the orbit line at the top; the line breaks around them (width estimated from the text).
+const orbitText = (level: number) => (level === levelsUsed[0] ? `${T.level} ${level}` : `${T.level} ${level} · ${levelText(level, lang).name}`);
+const orbitLabels = bands.map((b) => ({ b, half: (orbitText(b.level).length * 9.2) / 2 / b.outer + 0.035 }));
+const areaColor = (i: number) => `var(--g-a${i % 10})`;
+const fmt = (n: number) => n.toFixed(3).replace(/\.?0+$/, '');
+---
+
+<figure
+	class="galaxy not-content"
+	data-galaxy
+	data-compact={compact ? '' : undefined}
+	style={`--g-max: ${size}px; ${sectors.map((sec) => `--g-a${sec.index % 10}: ${areaCss(sec.area)}`).join('; ')}`}
+	aria-label={T.label}
+	data-t-level={T.level}
+	data-t-start={T.start}
+	data-t-needs1={T.needs(1)}
+	data-t-needs={T.needs(99999)}
+	data-t-unlocks1={T.unlocks(1)}
+	data-t-unlocks={T.unlocks(99999)}
+	data-t-levels={JSON.stringify(Object.fromEntries(levelsUsed.map((l) => [l, levelText(l, lang).name])))}
+	data-t-areas={JSON.stringify(Object.fromEntries(map.areas.map((a) => [a.area, a.title])))}
+>
+	{keyboard && <a class="g-skip" href={`#${uid}-end`}>{T.skip}</a>}
+	<div class="g-stage">
+		<div class="g-tilt">
+			<svg class="g-sky" viewBox="-500 -500 1000 1000" role="group" aria-labelledby={`${uid}-title`}>
+				<title id={`${uid}-title`}>{T.label}</title>
+				<defs>
+					<radialGradient id={`${uid}-disc`}>
+						<stop offset="0" style="stop-color: var(--g-disc0)" />
+						<stop offset="0.72" style="stop-color: var(--g-disc1)" />
+						<stop offset="0.93" style="stop-color: var(--g-disc1); stop-opacity: 0.55" />
+						<stop offset="1" style="stop-color: var(--g-disc1); stop-opacity: 0" />
+					</radialGradient>
+					<radialGradient id={`${uid}-front`}>
+						<stop offset="0.8" style="stop-color: var(--g-front); stop-opacity: 0" />
+						<stop offset="0.97" style="stop-color: var(--g-front); stop-opacity: var(--g-front-op)" />
+						<stop offset="1" style="stop-color: var(--g-front); stop-opacity: 0" />
+					</radialGradient>
+					<radialGradient id={`${uid}-core`}>
+						<stop offset="0" style="stop-color: var(--g-core); stop-opacity: 0.55" />
+						<stop offset="0.45" style="stop-color: var(--g-core); stop-opacity: 0.12" />
+						<stop offset="1" style="stop-color: var(--g-core); stop-opacity: 0" />
+					</radialGradient>
+					{
+						sectors.map((s) => (
+							<radialGradient id={`${uid}-neb${s.index}`}>
+								<stop offset="0" style={`stop-color: ${areaColor(s.index)}; stop-opacity: var(--g-neb)`} />
+								<stop offset="1" style={`stop-color: ${areaColor(s.index)}; stop-opacity: 0`} />
+							</radialGradient>
+						))
+					}
+					{
+						sectors.map((s) => {
+							const lower = isLowerHalf(s.mid);
+							const widen = 0.25;
+							return <path id={`${uid}-lab${s.index}`} d={arcPath(lower ? labelR + 9 : labelR, s.start - widen, s.end + widen, lower)} />;
+						})
+					}
+					{bands.map((b) => <path id={`${uid}-orb${b.level}`} d={arcPath(b.outer - 3.6, -1.2, 1.2)} />)}
+				</defs>
+
+				<g class="g-back" aria-hidden="true">
+					<circle r="498" fill={`url(#${uid}-disc)`} />
+					{
+						sectors.map((s) => {
+							const [x, y] = polar(outer * 0.62, s.mid);
+							return <circle class="g-neb" cx={x.toFixed(0)} cy={y.toFixed(0)} r={(150 + s.count * 3).toFixed(0)} fill={`url(#${uid}-neb${s.index})`} />;
+						})
+					}
+					<circle r="150" fill={`url(#${uid}-core)`} />
+					<g class="g-dust">
+						{dust.map((d) => <circle cx={d.x} cy={d.y} r={d.s} opacity={d.o} />)}
+					</g>
+				</g>
+
+				<g class="g-orbits" aria-hidden="true">
+					{
+						orbitLabels.map(({ b, half }) => (
+							<>
+								<path class="g-orbit" d={arcPath(b.outer, half, Math.PI * 2 - half)} />
+								<path class="g-orbit g-orbit-gap" d={arcPath(b.outer, -half, half)} />
+							</>
+						))
+					}
+					{
+						sectors.map((s) => {
+							const [x0, y0] = polar(bands[0].outer, s.start - 0.0175);
+							const [x1, y1] = polar(outer, s.start - 0.0175);
+							return <path class="g-spoke" d={`M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}`} />;
+						})
+					}
+					<g class="g-orbit-labels">
+						{
+							bands.map((b) => (
+								<text>
+									<textPath href={`#${uid}-orb${b.level}`} startOffset="50%" text-anchor="middle">
+										{orbitText(b.level)}
+									</textPath>
+								</text>
+							))
+						}
+					</g>
+				</g>
+
+				<g class="g-rim">
+					<circle class="g-rim-line" r={rimR} aria-hidden="true" />
+					<path class="g-ticks" d={ticks} aria-hidden="true" />
+					{
+						sectors.map((s) => (
+							<a
+								class="g-area"
+								href={areaHref.get(s.area)}
+								tabindex={tabIndex}
+								data-area={s.area}
+								style={`--c: ${areaColor(s.index)}`}
+								aria-label={areaTitle.get(s.area)}
+							>
+								<path class="g-sector-arc" d={arcPath(rimR - 1, s.start, s.end)} />
+								<path class="g-sector-hit" d={arcPath(labelR, s.start, s.end)} />
+								<text>
+									<textPath href={`#${uid}-lab${s.index}`} startOffset="50%" text-anchor="middle">
+										{areaTitle.get(s.area)}
+									</textPath>
+								</text>
+							</a>
+						))
+					}
+				</g>
+
+				<g class="g-edges" aria-hidden="true">
+					{
+						arcs.map((e) => (
+							<path
+								class="g-edge"
+								d={e.d}
+								data-f={index.get(e.from)}
+								data-t={index.get(e.to)}
+								data-a={e.areaIndex % 10}
+							/>
+						))
+					}
+				</g>
+				<circle class="g-front" r={outer + 6} data-reach={fmt(maxStarR / 0.97 / (outer + 6))} fill={`url(#${uid}-front)`} aria-hidden="true" />
+				<g class="g-pulses" aria-hidden="true"></g>
+
+				<g class="g-stars">
+					{
+						stars.map((s) => (
+							<a
+								class="g-star"
+								href={s.href}
+								tabindex={tabIndex}
+								hreflang={s.fallback ? 'en' : undefined}
+								data-i={index.get(s.id)}
+								data-area={s.area}
+								data-level={s.level}
+								data-pre={s.prereqs.map((p) => index.get(p)).join(' ') || undefined}
+								data-dep={s.dependents.map((p) => index.get(p)).join(' ') || undefined}
+								data-wave={fmt(s.wave)}
+								aria-label={`${s.title} · ${T.level} ${s.level} · ${areaTitle.get(s.area)}`}
+								data-a={s.areaIndex % 10}
+								style={`--tw: ${(1 + Math.floor(hash01(s.id + 't') * 2)) * 3}s; --td: -${(hash01(s.id + 'd') * 6).toFixed(2)}s`}
+							>
+								<g transform={`translate(${s.x} ${s.y})`}>
+									<circle class="g-halo" r={(s.size * 2.6).toFixed(1)} />
+									{s.size >= 6.5 && <path class="g-spike" d={`M-${spike(s.size)} 0H${spike(s.size)}M0 -${spike(s.size)}V${spike(s.size)}`} />}
+									<circle class="g-core" r={s.size} />
+									<circle class="g-ring" r={(s.size + 4).toFixed(1)} />
+								</g>
+							</a>
+						))
+					}
+				</g>
+			</svg>
+		</div>
+		<div class="g-tip" role="tooltip" hidden>
+			<strong class="g-tip-title"></strong>
+			<span class="g-tip-meta"></span>
+			<span class="g-tip-links"></span>
+		</div>
+	</div>
+	<figcaption>
+		<ul class="g-legend">
+			{
+				sectors.map((s) => (
+					<li>
+						<a href={areaHref.get(s.area)} data-area={s.area} style={`--c: ${areaColor(s.index)}`}>
+							{areaTitle.get(s.area)}
+						</a>
+					</li>
+				))
+			}
+		</ul>
+		<p class="g-stats">
+			{T.stats(stars.length, sectors.length, bands.length, arcs.length)}
+			<span class="g-rings-note">{T.rings}</span>
+		</p>
+		<p class="g-hint">{T.hint}</p>
+	</figcaption>
+	<span id={`${uid}-end`} class="g-end" tabindex="-1"></span>
+</figure>
+
+<script>
+	import { initGalaxies } from './galaxy.client';
+	initGalaxies();
+</script>
+
+<style>
+	.galaxy {
+		/* Area colors --g-a0..9: the site palette (src/lib/area-colors.ts), set inline in sector order. */
+		--g-disc0: #111a3a;
+		--g-disc1: #070b1a;
+		--g-core: #ffe7b0;
+		--g-neb: 0.16;
+		--g-ink: #dfe6ff;
+		--g-ink-soft: rgba(205, 216, 255, 0.55);
+		--g-line: rgba(160, 180, 255, 0.16);
+		--g-orbit: rgba(170, 190, 255, 0.2);
+		--g-dust: #ffffff;
+		--g-edge-op: 0.2;
+		--g-star-stroke: rgba(255, 255, 255, 0.55);
+		--g-front: #cfe0ff;
+		--g-front-op: 0.09;
+		--g-glow: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.75)) drop-shadow(0 0 6px rgba(160, 190, 255, 0.45));
+		--g-tip-bg: rgba(10, 15, 34, 0.94);
+		--g-tip-border: rgba(160, 180, 255, 0.28);
+
+		position: relative;
+		max-width: var(--g-max, 860px);
+		margin: 0 auto;
+		color: var(--sl-color-gray-2);
+		font-family: var(--sl-font);
+	}
+	:global(:root[data-theme='light']) .galaxy {
+		/* Light theme: a printed celestial atlas, darker inks on warm paper. */
+		--g-disc0: #fffdf6;
+		--g-disc1: #f3efe3;
+		--g-core: #f0b44b;
+		--g-neb: 0.13;
+		--g-ink: #1d2740;
+		--g-ink-soft: rgba(29, 39, 64, 0.62);
+		--g-line: rgba(29, 39, 64, 0.16);
+		--g-orbit: rgba(29, 39, 64, 0.2);
+		--g-dust: #3b4766;
+		--g-edge-op: 0.22;
+		--g-star-stroke: rgba(255, 255, 255, 0.95);
+		--g-front: #6a7fb0;
+		--g-front-op: 0.08;
+		--g-glow: none;
+		--g-tip-bg: rgba(255, 253, 246, 0.97);
+		--g-tip-border: rgba(29, 39, 64, 0.2);
+	}
+
+	.galaxy :global([data-a='0']) {
+		--c: var(--g-a0);
+	}
+	.galaxy :global([data-a='1']) {
+		--c: var(--g-a1);
+	}
+	.galaxy :global([data-a='2']) {
+		--c: var(--g-a2);
+	}
+	.galaxy :global([data-a='3']) {
+		--c: var(--g-a3);
+	}
+	.galaxy :global([data-a='4']) {
+		--c: var(--g-a4);
+	}
+	.galaxy :global([data-a='5']) {
+		--c: var(--g-a5);
+	}
+	.galaxy :global([data-a='6']) {
+		--c: var(--g-a6);
+	}
+	.galaxy :global([data-a='7']) {
+		--c: var(--g-a7);
+	}
+	.galaxy :global([data-a='8']) {
+		--c: var(--g-a8);
+	}
+	.galaxy :global([data-a='9']) {
+		--c: var(--g-a9);
+	}
+
+	.g-skip {
+		position: absolute;
+		left: 0.5rem;
+		top: 0.5rem;
+		z-index: 3;
+		padding: 0.3rem 0.6rem;
+		border-radius: 0.4rem;
+		background: var(--sl-color-bg);
+		color: var(--sl-color-text-accent);
+		transform: translateY(-200%);
+		opacity: 0;
+	}
+	.g-skip:focus {
+		transform: none;
+		opacity: 1;
+	}
+	.g-end {
+		display: block;
+		height: 0;
+		outline: none;
+	}
+
+	.g-stage {
+		position: relative;
+		perspective: 1600px;
+	}
+	.g-tilt {
+		transform: rotateX(var(--g-rx, 0deg)) rotateY(var(--g-ry, 0deg));
+		transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+		transform-style: preserve-3d;
+	}
+	.g-sky {
+		display: block;
+		width: 100%;
+		height: auto;
+		overflow: visible;
+		font-family: var(--sl-font);
+	}
+	.g-back,
+	.g-orbits,
+	.g-edges,
+	.g-pulses,
+	.g-ticks,
+	.g-rim-line {
+		pointer-events: none;
+	}
+	.g-dust {
+		fill: var(--g-dust);
+		transform: translate(var(--g-px, 0px), var(--g-py, 0px));
+		transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+	}
+	:global(:root[data-theme='light']) .g-dust {
+		opacity: 0.35;
+	}
+
+	/* Orbits and spokes */
+	.g-orbit {
+		fill: none;
+		stroke: var(--g-orbit);
+		stroke-width: 1;
+	}
+	.g-orbit-gap {
+		display: none;
+	}
+	.g-spoke {
+		stroke: var(--g-line);
+		stroke-width: 0.8;
+		stroke-dasharray: 1 7;
+		stroke-linecap: round;
+	}
+	.g-orbit-labels text {
+		fill: var(--g-ink-soft);
+		font-size: 10.5px;
+		font-weight: 500;
+		letter-spacing: 0.18em;
+		text-transform: uppercase;
+	}
+
+	/* Rim: graduated ring, colored sector arcs, area names */
+	.g-rim-line {
+		fill: none;
+		stroke: var(--g-line);
+		stroke-width: 1;
+	}
+	.g-ticks {
+		stroke: var(--g-line);
+		stroke-width: 1;
+	}
+	.g-sector-arc {
+		fill: none;
+		stroke: var(--c);
+		stroke-width: 3;
+		stroke-linecap: round;
+		opacity: 0.85;
+	}
+	.g-sector-hit {
+		fill: none;
+		stroke: transparent;
+		stroke-width: 30;
+	}
+	.g-area text {
+		fill: var(--c);
+		font-size: 15px;
+		font-weight: 600;
+		letter-spacing: 0.16em;
+		text-transform: uppercase;
+	}
+	.g-area {
+		outline: none;
+		cursor: pointer;
+	}
+	.g-area:focus-visible text {
+		text-decoration: underline;
+	}
+	.g-area:focus-visible .g-sector-arc {
+		stroke-width: 6;
+	}
+
+	/* Prerequisite arcs */
+	.g-edge {
+		fill: none;
+		stroke: var(--c);
+		stroke-width: 1;
+		opacity: var(--g-edge-op);
+		transition: opacity 0.25s;
+	}
+	.g-front {
+		pointer-events: none;
+		opacity: 0;
+	}
+	.g-pulses {
+		filter: var(--g-glow);
+		transition: opacity 0.3s;
+	}
+	.g-pulses :global(path) {
+		fill: none;
+		stroke: var(--c);
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		opacity: 0;
+	}
+	:global(:root:not([data-theme='light'])) .g-pulses :global(path) {
+		stroke: color-mix(in oklab, var(--c) 68%, white);
+	}
+
+	/* Stars */
+	.g-star {
+		outline: none;
+		cursor: pointer;
+		transition: opacity 0.25s;
+	}
+	.g-core {
+		transform-box: fill-box;
+		transform-origin: center;
+		fill: var(--c);
+		stroke: var(--g-star-stroke);
+		stroke-width: 0.8;
+	}
+	:global(:root:not([data-theme='light'])) .g-core {
+		fill: color-mix(in oklab, var(--c) 70%, white);
+		stroke: none;
+	}
+	.g-halo {
+		fill: var(--c);
+		opacity: 0.13;
+		animation: g-twinkle var(--tw, 4.5s) ease-in-out var(--td, 0s) infinite;
+	}
+	:global(:root[data-theme='light']) .g-halo {
+		opacity: 0.12;
+		animation: none;
+	}
+	.g-spike {
+		stroke: color-mix(in oklab, var(--c) 40%, white);
+		stroke-width: 0.7;
+		stroke-linecap: round;
+		opacity: 0.55;
+	}
+	:global(:root[data-theme='light']) .g-spike {
+		display: none;
+	}
+	.g-ring {
+		fill: none;
+		stroke: var(--c);
+		stroke-width: 2;
+		opacity: 0;
+		transition: opacity 0.2s;
+	}
+	.g-star:focus-visible .g-ring,
+	.g-star.is-self .g-ring {
+		opacity: 1;
+	}
+	.g-star:focus-visible .g-ring {
+		stroke: var(--sl-color-text-accent);
+		stroke-width: 2.5;
+	}
+	@keyframes g-twinkle {
+		0%,
+		100% {
+			opacity: 0.1;
+		}
+		50% {
+			opacity: 0.24;
+		}
+	}
+
+	/* Highlight: a star's chain, or one area */
+	.galaxy[data-focus] .g-star:not(.is-on),
+	.galaxy[data-area-focus] .g-star:not(.is-on) {
+		opacity: 0.16;
+	}
+	.galaxy[data-focus] .g-edge:not(.is-on),
+	.galaxy[data-area-focus] .g-edge:not(.is-on) {
+		opacity: 0.04;
+	}
+	.galaxy[data-focus] .g-edge.is-on,
+	.galaxy[data-area-focus] .g-edge.is-on {
+		opacity: 0.85;
+		stroke-width: 1.4;
+	}
+	.galaxy[data-focus] .g-pulses,
+	.galaxy[data-area-focus] .g-pulses {
+		opacity: 0.15;
+	}
+	.galaxy[data-focus] .g-star.is-on .g-halo {
+		opacity: 0.32;
+		animation: none;
+	}
+	.galaxy[data-area-focus] .g-star.is-near {
+		opacity: 0.55;
+	}
+	.galaxy[data-area-focus] .g-area:not(.is-on) {
+		opacity: 0.35;
+	}
+	.g-area {
+		transition: opacity 0.25s;
+	}
+
+	/* Tooltip */
+	.g-tip {
+		position: absolute;
+		z-index: 2;
+		left: 0;
+		top: 0;
+		max-width: 17rem;
+		padding: 0.5rem 0.7rem;
+		border: 1px solid var(--g-tip-border);
+		border-left: 3px solid var(--c, var(--sl-color-accent));
+		border-radius: 0.5rem;
+		background: var(--g-tip-bg);
+		box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+		color: var(--g-ink);
+		font-size: var(--sl-text-sm);
+		line-height: 1.35;
+		pointer-events: none;
+		backdrop-filter: blur(6px);
+	}
+	.g-tip[hidden] {
+		display: none;
+	}
+	.g-tip strong {
+		display: block;
+		font-weight: 600;
+	}
+	.g-tip-meta,
+	.g-tip-links {
+		display: block;
+		color: var(--g-ink-soft);
+		font-size: var(--sl-text-xs);
+	}
+	.g-tip-meta {
+		color: var(--c);
+		font-weight: 600;
+	}
+
+	/* Caption and legend */
+	figcaption {
+		margin-top: 0.25rem;
+		text-align: center;
+	}
+	.g-legend {
+		display: none;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.35rem 0.9rem;
+		margin: 0 0 0.6rem;
+		padding: 0;
+		list-style: none;
+		font-size: var(--sl-text-xs);
+	}
+	.g-legend a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		color: var(--sl-color-gray-2);
+		text-decoration: none;
+	}
+	.g-legend a::before {
+		content: '';
+		width: 0.6rem;
+		height: 0.6rem;
+		border-radius: 50%;
+		background: var(--c);
+	}
+	.g-legend a:hover,
+	.g-legend a:focus-visible {
+		color: var(--sl-color-white);
+		text-decoration: underline;
+	}
+	.g-stats {
+		margin: 0;
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+		font-variant-numeric: tabular-nums;
+		letter-spacing: 0.02em;
+	}
+	.g-rings-note {
+		display: none;
+	}
+	.g-hint {
+		margin: 0.2rem 0 0;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+
+	/* Compact and narrow: no rim or orbit text (too small to read), an HTML legend instead. */
+	.galaxy[data-compact] .g-area text,
+	.galaxy[data-compact] .g-orbit-labels {
+		display: none;
+	}
+	.galaxy[data-compact] .g-orbit-gap {
+		display: inline;
+	}
+	.galaxy[data-compact] .g-legend {
+		display: flex;
+	}
+	.galaxy[data-compact] .g-rings-note {
+		display: block;
+	}
+	@media (max-width: 40rem) {
+		.g-area text,
+		.g-orbit-labels {
+			display: none;
+		}
+		.g-legend {
+			display: flex;
+		}
+		.g-orbit-gap {
+			display: inline;
+		}
+		.g-rings-note {
+			display: block;
+		}
+		.g-hint,
+		.g-tip {
+			display: none;
+		}
+		.g-stats {
+			font-size: var(--sl-text-xs);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.g-halo {
+			animation: none;
+		}
+		.g-tilt,
+		.g-dust {
+			transform: none;
+			transition: none;
+		}
+		.g-pulses,
+		.g-front {
+			display: none;
+		}
+	}
+</style>

@@ -1,0 +1,18 @@
+# Showcase asset scripts
+
+These scripts re-render the static showcase images (README GIFs, OG image, city PNGs) from the running dev server. Each image bakes in the topic counts, so re-run the matching script after topics are added. Pages render the live components and do not need these images.
+
+Requirements:
+- the dev server at `http://localhost:4330/competitive-programming-cpp/`;
+- Python with `playwright` and `Pillow`;
+- optional: `PW_CHROMIUM=/path/to/chromium` to choose the browser binary.
+
+Run each script from a scratch directory; they write into the current directory unless an output path is given.
+
+| Script | Output | Copy to |
+| --- | --- | --- |
+| `galaxy_og.py [t_ms]` | `og2x.png` (2400×1260); downscale to 1200×630 | `web/public/showcase/galaxy/galaxy-og.png` |
+| `galaxy_anim.py [t_ms] [frames]` | frames in `anim/` | used by `galaxy_mkgif.py` |
+| `galaxy_mkgif.py <size> <step> <out>` | the galaxy GIF built from `anim/` | `web/public/showcase/galaxy/` |
+| `area_tiles_gif.py <outdir> <dark\|light> [fps] [tile px] [grid px] [--grid-only]` | per-area GIFs and the grid GIF | `web/public/showcase/area-tiles/` |
+| `city_png.py` | `topic-city-{dark,light}.png` (1600 px wide) | `web/public/showcase/city/` |

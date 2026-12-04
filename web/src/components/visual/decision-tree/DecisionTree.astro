@@ -1,0 +1,469 @@
+---
+/**
+ * "Which technique do I need?" flowchart, built from a data spec (trees.ts). No client JS.
+ *
+ *   <DecisionTree name="graphs" />            one of the area trees in trees.ts
+ *   <DecisionTree spec={myTree} />            any DecisionTreeSpec
+ *
+ * Wide containers get an SVG flowchart: questions are rounded diamonds, answers that end at a page go right
+ * (cards with topic chips), answers that lead to another question go down. Narrow containers (phones) get the
+ * same tree as a step-by-step accordion (<details name> groups, so one answer is open per question).
+ * Topic chips read each page's title in the page language and link to it.
+ */
+import { getEntry } from 'astro:content';
+import { areaCss } from '~/lib/area-colors';
+import { G, layoutTree, lozengePath } from './layout';
+import { trees } from './trees';
+import { isLeaf, topicRoute, type DecisionTreeSpec, type Lang, type TreeNode } from './types';
+
+interface Props {
+	/** Key in trees.ts (an area slug such as "graphs"). */
+	name?: string;
+	/** A tree given inline instead of `name`. */
+	spec?: DecisionTreeSpec;
+	/** Page language; defaults to the Starlight route locale. */
+	lang?: Lang;
+	/** Hide the caption and lead (when the page heading already says it). */
+	bare?: boolean;
+}
+
+const { name, bare = false } = Astro.props;
+const spec = Astro.props.spec ?? (name ? trees[name] : undefined);
+if (!spec) throw new Error(`DecisionTree: unknown tree "${name}"`);
+const lang: Lang = Astro.props.lang ?? (Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en');
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+// Topic titles in the page language (English title when the VI page does not exist).
+const ids = new Set<string>();
+const collect = (n: TreeNode) => {
+	if (isLeaf(n)) n.topics.forEach((id) => ids.add(id));
+	else n.answers.forEach((a) => collect(a.to));
+};
+collect(spec.root);
+const titles = new Map<string, string>();
+const hasVi = new Map<string, boolean>();
+for (const id of ids) {
+	const en = await getEntry('docs', `topics/${id}`);
+	if (!en) throw new Error(`DecisionTree "${name ?? spec.area}": no topic page topics/${id}`);
+	const vi = lang === 'vi' ? await getEntry('docs', `vi/topics/${id}`) : undefined;
+	titles.set(id, (vi ?? en).data.title);
+	hasVi.set(id, !!vi);
+}
+const title = (id: string) => titles.get(id) ?? id;
+const href = (id: string) => `${base}${topicRoute(id, lang === 'vi' && hasVi.get(id) ? 'vi' : 'en')}`;
+const color = (id: string) => areaCss(id.split('/')[0]);
+
+const L = layoutTree(spec.root, lang, title);
+const uid = `dt${Math.random().toString(36).slice(2, 8)}`;
+const T = {
+	en: { start: 'Start here', label: (s: string) => `Decision tree: ${s}`, also: 'also', open: 'Open the page' },
+	vi: { start: 'Bắt đầu ở đây', label: (s: string) => `Cây quyết định: ${s}`, also: 'xem thêm', open: 'Mở trang' },
+}[lang];
+
+// Accordion (phones): nested nodes, rendered by a recursive helper below.
+type Acc = { kind: 'q'; key: string; q: string; answers: { a: string; to: Acc }[] } | { kind: 'leaf'; topics: string[]; note?: string };
+let accId = 0;
+const toAcc = (n: TreeNode): Acc =>
+	isLeaf(n)
+		? { kind: 'leaf', topics: n.topics, note: n.note?.[lang] }
+		: { kind: 'q', key: `${uid}-${accId++}`, q: n.q[lang], answers: n.answers.map((a) => ({ a: a.a[lang], to: toAcc(a.to) })) };
+const acc = toAcc(spec.root);
+const textY = (top: number, h: number, n: number, line: number) => top + h / 2 - ((n - 1) * line) / 2;
+---
+
+<figure class="cp-dtree not-content" aria-label={T.label(spec.title[lang])}>
+	{
+		!bare && (
+			<figcaption>
+				<span class="dt-title">{spec.title[lang]}</span>
+				{spec.lead && <span class="dt-lead">{spec.lead[lang]}</span>}
+			</figcaption>
+		)
+	}
+
+	<!-- wide: SVG flowchart -->
+	<div class="dt-wide">
+		<svg viewBox={`0 0 ${L.width} ${L.height}`} width={L.width} role="group" aria-label={spec.title[lang]} style={`--dt-w:${L.width}px`}>
+			<defs>
+				<marker id={`${uid}-arrow`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+					<path d="M1,1.2 L9,5 L1,8.8 Z" class="dt-arrowhead"></path>
+				</marker>
+			</defs>
+			<g class="dt-edges" aria-hidden="true">
+				{L.edges.map((e) => <path d={e.d} marker-end={e.arrow ? `url(#${uid}-arrow)` : undefined} />)}
+			</g>
+			{
+				L.questions.map((q) => (
+					<g class:list={['dt-q', { root: q.depth === 0 }]}>
+						<path d={lozengePath(q)} />
+						<text x={q.x + q.w / 2} y={textY(q.y, q.h, q.lines.length, G.qLine)} dominant-baseline="central">
+							{q.lines.map((l, i) => (
+								<tspan x={q.x + q.w / 2} dy={i === 0 ? 0 : G.qLine}>
+									{l}
+								</tspan>
+							))}
+						</text>
+					</g>
+				))
+			}
+			{
+				L.tags.map((tg) => (
+					<g class="dt-tag">
+						<rect x={tg.x} y={tg.y} width={tg.w} height={tg.h} rx={tg.h / 2 > 12 ? 9 : tg.h / 2} />
+						<text x={tg.x + G.tagPadX} y={textY(tg.y, tg.h, tg.lines.length, G.tagLine)} dominant-baseline="central">
+							{tg.lines.map((l, i) => (
+								<tspan x={tg.x + G.tagPadX} dy={i === 0 ? 0 : G.tagLine}>
+									{l}
+								</tspan>
+							))}
+						</text>
+					</g>
+				))
+			}
+			{
+				L.leaves.map((c) => (
+					<g class="dt-leaf">
+						<rect class="dt-card" x={c.x} y={c.y} width={c.w} height={c.h} rx="10" />
+						<text class="dt-answer" x={c.x + G.lPad} y={c.y + G.lPad + G.aLine / 2} dominant-baseline="central">
+							{c.answer.map((l, i) => (
+								<tspan x={c.x + G.lPad} dy={i === 0 ? 0 : G.aLine}>
+									{l}
+								</tspan>
+							))}
+						</text>
+						{c.chips.map((ch) => (
+							<a href={href(ch.topic)} class:list={['dt-chip', { also: !ch.primary }]} style={`--c:${color(ch.topic)}`}>
+								<rect x={ch.x} y={ch.y} width={ch.w} height={ch.h} rx={Math.min(ch.h / 2, 12)} />
+								<circle cx={ch.x + 13} cy={ch.y + ch.h / 2} r={ch.primary ? 4.5 : 3.5} />
+								<text x={ch.x + 24} y={textY(ch.y, ch.h, ch.lines.length, G.chipLine)} dominant-baseline="central">
+									{ch.lines.map((l, i) => (
+										<tspan x={ch.x + 24} dy={i === 0 ? 0 : G.chipLine}>
+											{l}
+										</tspan>
+									))}
+								</text>
+							</a>
+						))}
+						{c.note.length > 0 && (
+							<text class="dt-note" x={c.x + G.lPad} y={c.noteY + G.aLine / 2} dominant-baseline="central">
+								{c.note.map((l, i) => (
+									<tspan x={c.x + G.lPad} dy={i === 0 ? 0 : G.aLine}>
+										{l}
+									</tspan>
+								))}
+							</text>
+						)}
+					</g>
+				))
+			}
+		</svg>
+	</div>
+
+	<!-- narrow: step-by-step accordion -->
+	<div class="dt-narrow">
+		<p class="dt-start" aria-hidden="true">{T.start}</p>
+		{
+			(() => {
+				const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+				const chipHtml = (id: string, i: number) =>
+					`<a class="dt-pill${i ? ' also' : ''}" style="--c:${color(id)}" href="${href(id)}"><span class="dot" aria-hidden="true"></span>${esc(title(id))}</a>`;
+				const render = (n: Acc): string => {
+					if (n.kind === 'leaf')
+						return `<div class="dt-result">${n.topics.map(chipHtml).join('')}${n.note ? `<p class="dt-rnote">${esc(n.note)}</p>` : ''}</div>`;
+					return `<div class="dt-qcard"><p class="dt-qtext"><span class="dt-qmark" aria-hidden="true"><span>?</span></span>${esc(n.q)}</p><ul class="dt-answers">${n.answers
+						.map(
+							(a) =>
+								`<li><details name="${n.key}"><summary><span class="dt-atext">${esc(a.a)}</span></summary><div class="dt-next">${render(a.to)}</div></details></li>`,
+						)
+						.join('')}</ul></div>`;
+				};
+				return <Fragment set:html={render(acc)} />;
+			})()
+		}
+	</div>
+</figure>
+
+<style>
+	.cp-dtree {
+		container: dtree / inline-size;
+		margin: 1.5rem 0;
+		padding: 1rem 1.1rem 1.2rem;
+		border: 1px solid var(--cp-viz-border);
+		border-radius: 0.8rem;
+		background: var(--cp-viz-bg);
+		min-width: 0;
+	}
+	figcaption {
+		display: grid;
+		gap: 0.25rem;
+		margin-bottom: 1rem;
+	}
+	.dt-title {
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--sl-color-gray-3);
+	}
+	.dt-lead {
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+		line-height: 1.5;
+	}
+
+	/* ---------- switch: SVG on wide containers, accordion on narrow ones ---------- */
+	.dt-wide {
+		display: none;
+	}
+	@container dtree (min-width: 38rem) {
+		.dt-wide {
+			display: block;
+		}
+		.dt-narrow {
+			display: none;
+		}
+	}
+	svg {
+		display: block;
+		width: 100%;
+		max-width: var(--dt-w);
+		height: auto;
+		margin: 0 auto;
+		font-family: var(--sl-font);
+		overflow: visible;
+	}
+	.dt-edges path {
+		fill: none;
+		stroke: var(--cp-viz-edge);
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.dt-arrowhead {
+		fill: var(--cp-viz-edge);
+	}
+	.dt-q path {
+		fill: var(--sl-color-accent-low);
+		stroke: var(--sl-color-accent);
+		stroke-width: 1.6;
+		filter: var(--cp-viz-shadow);
+	}
+	.dt-q.root path {
+		stroke-width: 2.4;
+	}
+	.dt-q text {
+		fill: var(--sl-color-white);
+		font-size: 13.5px;
+		font-weight: 600;
+		text-anchor: middle;
+	}
+	.dt-tag rect {
+		fill: var(--cp-viz-label-bg);
+		stroke: var(--cp-viz-border);
+		stroke-width: 1;
+	}
+	.dt-tag text {
+		fill: var(--sl-color-gray-2);
+		font-size: 11.5px;
+		font-weight: 500;
+	}
+	.dt-card {
+		fill: var(--cp-viz-cell);
+		fill: color-mix(in srgb, var(--cp-viz-cell) 70%, var(--cp-viz-bg));
+		stroke: var(--cp-viz-border);
+		stroke-width: 1;
+	}
+	.dt-answer {
+		fill: var(--sl-color-gray-2);
+		font-size: 12px;
+	}
+	.dt-note {
+		fill: var(--sl-color-gray-3);
+		font-size: 12px;
+		font-style: italic;
+	}
+	.dt-chip rect {
+		fill: color-mix(in srgb, var(--c) 22%, var(--cp-viz-bg));
+		stroke: var(--c);
+		stroke-width: 1.6;
+		transition: fill 0.15s;
+	}
+	.dt-chip.also rect {
+		fill: transparent;
+		stroke-dasharray: 4 3;
+		stroke-width: 1.3;
+	}
+	.dt-chip circle {
+		fill: var(--c);
+	}
+	.dt-chip text {
+		fill: var(--sl-color-white);
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.dt-chip.also text {
+		font-weight: 500;
+		fill: var(--sl-color-gray-1);
+	}
+	.dt-chip:hover rect,
+	.dt-chip:focus-visible rect {
+		fill: color-mix(in srgb, var(--c) 40%, var(--cp-viz-bg));
+	}
+	.dt-chip:focus-visible {
+		outline: none;
+	}
+	.dt-chip:focus-visible rect {
+		stroke-width: 3;
+	}
+
+	/* ---------- accordion ---------- */
+	.dt-narrow :global(ul) {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+	}
+	.dt-narrow :global(li) {
+		margin: 0;
+	}
+	.dt-start {
+		margin: 0 0 0.4rem;
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--sl-color-accent-high);
+	}
+	.dt-narrow :global(.dt-qcard) {
+		display: grid;
+		gap: 0.5rem;
+	}
+	.dt-narrow :global(.dt-qtext) {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.55rem;
+		margin: 0;
+		padding: 0.6rem 0.8rem;
+		border: 1.5px solid var(--sl-color-accent);
+		background: var(--sl-color-accent-low);
+		border-radius: 0.7rem;
+		color: var(--sl-color-white);
+		font-weight: 600;
+		font-size: var(--sl-text-sm);
+		line-height: 1.45;
+	}
+	.dt-narrow :global(.dt-qmark) {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 1.35rem;
+		height: 1.35rem;
+		margin-top: 0.02rem;
+		transform: rotate(45deg);
+		border-radius: 0.3rem;
+		background: var(--sl-color-accent);
+		color: var(--sl-color-accent-low);
+		font-size: 0.8rem;
+		line-height: 1;
+	}
+	.dt-narrow :global(.dt-qmark > span) {
+		transform: rotate(-45deg);
+		font-weight: 700;
+	}
+	.dt-narrow :global(.dt-answers) {
+		display: grid;
+		gap: 0.35rem;
+		padding-left: 0.9rem !important;
+		border-left: 2px solid var(--cp-viz-edge);
+		margin-left: 0.65rem !important;
+	}
+	.dt-narrow :global(summary) {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		cursor: pointer;
+		list-style: none;
+		padding: 0.45rem 0.7rem;
+		border: 1px solid var(--cp-viz-border);
+		border-radius: 0.6rem;
+		background: var(--cp-viz-cell);
+		color: var(--sl-color-gray-1);
+		font-size: var(--sl-text-sm);
+		line-height: 1.4;
+	}
+	.dt-narrow :global(summary::-webkit-details-marker) {
+		display: none;
+	}
+	.dt-narrow :global(summary)::before {
+		content: '';
+		flex: none;
+		width: 0.45rem;
+		height: 0.45rem;
+		border-right: 2px solid var(--sl-color-gray-3);
+		border-bottom: 2px solid var(--sl-color-gray-3);
+		transform: rotate(-45deg);
+		transition: transform 0.15s;
+	}
+	.dt-narrow :global(details[open] > summary) {
+		border-color: var(--sl-color-accent);
+		color: var(--sl-color-white);
+		font-weight: 600;
+	}
+	.dt-narrow :global(details[open] > summary)::before {
+		transform: rotate(45deg);
+		border-color: var(--sl-color-accent-high);
+	}
+	.dt-narrow :global(summary:focus-visible) {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 2px;
+	}
+	.dt-narrow :global(.dt-next) {
+		padding: 0.5rem 0 0.4rem;
+	}
+	.dt-narrow :global(.dt-result) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.dt-narrow :global(.dt-pill) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.3rem 0.75rem 0.3rem 0.6rem;
+		border: 1.5px solid var(--c);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--c) 22%, var(--cp-viz-bg));
+		color: var(--sl-color-white);
+		font-weight: 600;
+		font-size: var(--sl-text-sm);
+		text-decoration: none;
+	}
+	.dt-narrow :global(.dt-pill.also) {
+		background: transparent;
+		border-style: dashed;
+		font-weight: 500;
+	}
+	.dt-narrow :global(.dt-pill .dot) {
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: var(--c);
+	}
+	.dt-narrow :global(.dt-pill)::after {
+		content: '→';
+		color: var(--sl-color-accent-high);
+	}
+	.dt-narrow :global(.dt-rnote) {
+		flex-basis: 100%;
+		margin: 0.1rem 0 0;
+		font-size: var(--sl-text-xs);
+		font-style: italic;
+		color: var(--sl-color-gray-3);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.dt-chip rect,
+		.dt-narrow :global(summary)::before {
+			transition: none;
+		}
+	}
+</style>
