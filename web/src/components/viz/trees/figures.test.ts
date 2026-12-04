@@ -111,3 +111,54 @@ describe('memory at the real limits (How Far It Scales)', () => {
 		expect([50 * n, 100 * n]).toEqual([10_000_000, 20_000_000]); // recursive DFS on a chain: 10-20 MB of stack
 	});
 });
+
+describe('Prüfer code (Going Deeper)', () => {
+	it('encode and decode numbers printed on the page', async () => {
+		const { exampleEdges, pruferEncodeTrace, pruferDecodeTrace, pruferMatrix } = await import('./figures');
+		const edges = exampleEdges();
+		expect(edges.length).toBe(7);
+		const enc = pruferEncodeTrace(8, edges);
+		expect(enc.code).toEqual([5, 3, 3, 1, 5, 4]);
+		expect(enc.steps.map((s) => s.leaf)).toEqual([2, 6, 7, 3, 1, 5]);
+		expect(enc.last).toEqual([4, 8]);
+		// the degree fact: v occurs deg(v) - 1 times
+		const deg = enc.steps[0].deg;
+		expect(deg).toEqual([0, 2, 1, 3, 2, 3, 1, 1, 1]);
+		for (let v = 1; v <= 8; v += 1) expect(enc.code.filter((x) => x === v).length).toBe(deg[v] - 1);
+		const dec = pruferDecodeTrace(enc.code);
+		expect(dec.edges).toEqual([[2, 5], [6, 3], [7, 3], [3, 1], [1, 5], [5, 4], [4, 8]]);
+		const norm = (e: [number, number][]) => e.map(([a, b]) => (a < b ? `${a}-${b}` : `${b}-${a}`)).sort();
+		expect(norm(dec.edges)).toEqual(norm(edges));
+		// encoder and decoder see the same degrees at every step
+		expect(dec.steps.map((s) => s.deg.slice(1))).toEqual(enc.steps.map((s) => s.deg.slice(1)));
+		// CSES 1134 sample
+		expect(norm(pruferDecodeTrace([2, 2, 4]).edges)).toEqual(['1-2', '2-3', '2-4', '4-5']);
+		for (const lang of ['en', 'vi'] as const)
+			for (const mode of ['encode', 'decode'] as const) {
+				const m = pruferMatrix(lang, mode);
+				expect(m.rows.length).toBe(7);
+				expect(m.rowHeaders.length).toBe(7);
+				expect(m.rows[0]).toEqual([2, '1*', 3, 2, 3, 1, 1, 1]);
+				expect(m.rows[3]).toEqual([2, '·', '1*', 2, 2, '·', '·', 1]);
+				expect(m.rows[6]).toEqual(['·', '·', '·', 1, '·', '·', '·', 1]);
+				expect(Object.entries(m.marks).filter(([, k]) => k === 'active').length).toBe(6);
+			}
+		expect(pruferMatrix('en', 'encode').rowHeaders[0]).toBe('1: leaf 2, write 5');
+		expect(pruferMatrix('en', 'decode').rowHeaders[6]).toBe('last: edge 4–8');
+	});
+
+	it('Cayley and the degree formula for n <= 6 (all codes)', async () => {
+		const { pruferDecodeTrace, pruferEncodeTrace } = await import('./figures');
+		for (let n = 3; n <= 6; n += 1) {
+			const seen = new Set<string>();
+			const total = n ** (n - 2);
+			for (let id = 0; id < total; id += 1) {
+				const code = Array.from({ length: n - 2 }, (_, i) => (Math.floor(id / n ** i) % n) + 1);
+				const e = pruferDecodeTrace(code).edges;
+				expect(pruferEncodeTrace(n, e).code).toEqual(code);
+				seen.add(e.map(([a, b]) => (a < b ? `${a}-${b}` : `${b}-${a}`)).sort().join(','));
+			}
+			expect(seen.size).toBe(total);
+		}
+	});
+});
