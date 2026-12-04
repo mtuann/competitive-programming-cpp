@@ -1,0 +1,686 @@
+---
+title: "Lyndon Factorization And Minimum Rotation"
+description: "Lyndon words (smaller than every rotation, equivalently every proper suffix), the Chen-Fox-Lyndon theorem (every string splits uniquely into non-increasing Lyndon words), Duval's algorithm in O(n) with fewer than 2n comparisons, the smallest cyclic rotation by Duval on s + s, the two-pointer minimal representation and Booth's algorithm, smallest suffixes, necklaces, and the Lyndon array as the bridge to suffix arrays and runs."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/strings/kmp
+  - topics/foundations/patterns/two-pointers
+related:
+  - topics/strings/suffix-array-lcp
+  - topics/strings/hashing
+  - topics/strings/z-function
+  - topics/graphs/de-bruijn-sequence
+  - topics/combinatorics/burnside-polya
+  - topics/math/big-integer
+  - topics/foundations/expression-parsing
+templates:
+  - templates/strings/lyndon.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page, batch W7c (roadmap W7 row 'Lyndon factorization (Duval), minimum cyclic rotation'). Level 3: the prerequisites KMP (borders, periods) and Two Pointers are Level 2; the technique is an advanced string tool like Palindromes and Suffix Array (both Level 3). Motivating problem Library Checker Lyndon Factorization (task.md, info.toml and both example inputs read from the library-checker-problems repository 2026-12-04: 1 <= N <= 5 * 10^5, lowercase, 5 s; outputs 0 1 3 6 9 and 0 8 9 computed and checked by brute force); second kit CSES 1110 Minimal Rotation (statement read on cses.fi 2026-12-04: n <= 10^6, 1 s, 512 MB, sample acab -> abac). Proofs written out: the two definitions of a Lyndon word are equivalent, Lyndon words are unbordered, u < v Lyndon gives uv Lyndon, existence and uniqueness of the factorization (the first factor is the longest Lyndon prefix), the three cases of Duval's loop (including the 'larger letter makes the block one Lyndon word' lemma), fewer than 2n comparisons (CP-Algorithms states 4n - 3; the sharper count is proved here and asserted in the tests), the smallest rotation theorem with the smallest index, the two-pointer method's invariant and its 3n bound; the Lyndon array = distance to the next smaller suffix and 'last factor = smallest suffix' are checked exhaustively in lyndon.test.ts. Counterexample: Duval on s alone (baaba gives the rotation abaab, the answer is aabab). Cross-checked with CP-Algorithms 'Lyndon factorization', Duval 1983, Booth 1980, Shiloach 1981, Chen-Fox-Lyndon 1958 (references checked against OpenAlex). Figure plan: overview yes (the block w w w' at j = 8 and the final factorization), step figures 6 (Duval demo on abcabcabab) + 1 (rotation demo on acab), visualizers yes (DuvalViz and RotationViz on the strings engine, running the template's loops), counterexample figure yes; every mark has a second cue (pointers i, k, j, n, ans, bracket labels, captions). Template lyndon.cpp (lyndon_factorization, min_rotation, min_rotation_two_pointer, is_lyndon) with lyndon.test.cpp (every string over {a, b} up to length 12 and over {a, b, c} up to 7 against all factorizations and all rotations, uniqueness of the factorization, comparison bounds; 3000 random strings). Kits: lyndonfactorization (11 edge cases), minimalrotation (10 edge cases); --max 5: 0.31 s and 0.36 s. Injected bugs: see Generate Tests And Compare. VNOJ: none (no VNOI Wiki article on the topic in data/vnoj-index.json). Open questions: UVa 719, CF 496B and CF 594E are unverified (statements not read); HDU tiers by feel."
+---
+
+import StringView from '~/components/viz/engines/strings/StringView.svelte';
+import StringsFrame from '~/components/viz/engines/strings/StringsFrame.svelte';
+import DuvalViz from '~/components/viz/lyndon-minimum-rotation/DuvalViz.svelte';
+import RotationViz from '~/components/viz/lyndon-minimum-rotation/RotationViz.svelte';
+import { duvalDemo, rotationDemo } from '~/components/viz/lyndon-minimum-rotation/duval';
+import { overview, counterexample, duvalSteps, rotationSteps } from '~/components/viz/lyndon-minimum-rotation/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const D = duvalSteps();
+export const R = rotationSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+A **Lyndon word** is a string that is strictly smaller than all its rotations, like `aab` or `abc`. Every string splits in exactly one way into Lyndon words that never increase: `babaabaab` = `b | ab | aab | aab`.
+Duval's algorithm finds that split in one left-to-right pass with three pointers and fewer than $2n$ comparisons. Run it on $s + s$ and the same loop finds the smallest rotation of $s$.
+
+## At A Glance
+
+- **Use when:** "the Lyndon factorization of $S$", "split the string into non-increasing Lyndon words"; "the lexicographically smallest rotation / cyclic shift", "the minimal representation of a circular string", "which position should the necklace start at"; "are these two strings equal up to rotation", "how many different necklaces"; "the smallest suffix"; "is $s$ a Lyndon word"; $n$ up to $10^6$ or more, so $O(n \log n)$ with a large constant is tight.
+- **Do not use when:**
+  - you must order **all** suffixes or rotations, not find one smallest: the [suffix array](../suffix-array-lcp/#minimal-rotation-cyclic-shifts) sorts them (the doubling loop sorts cyclic shifts);
+  - you compare rotations of **different** strings many times or need equality of substrings: [hashing](../hashing/) tests equality in $O(1)$ and compares in $O(\log n)$ after $O(n)$ setup;
+  - you need the period or the borders of $s$ itself: the [prefix function](../kmp/) answers directly;
+  - you count necklaces (strings up to rotation) without listing them: [Burnside's lemma](../../combinatorics/burnside-polya/#aperiodic-necklaces-and-lyndon-words) is a formula.
+- **Key idea:** keep $s = s_1 s_2 s_3$ where $s_1$ is already cut into factors and $s_2 = s[i, j) = w^t w'$ is a block of copies of one Lyndon word $w$ (length $j - k$) followed by a proper prefix $w'$ of $w$. Compare the next letter $s[j]$ with $s[k]$, the letter the period predicts: **equal**, the period continues; **larger**, the whole block becomes one Lyndon word; **smaller**, the $t$ copies of $w$ are final factors and the scan restarts at $w'$. On $s + s$, the last round that starts below $n$ starts the smallest rotation.
+- **Complexity:** $O(n)$ time, fewer than $2n$ letter comparisons (fewer than $4n$ on $s + s$), $O(1)$ memory besides the output ([numbers](#how-far-it-scales)).
+- **Template:** [lyndon.cpp](#the-template): 0-based `std::string`, half-open pieces $s[a, b)$; `lyndon_factorization(s)` returns the cut positions $0 = a_0 \lt a_1 \lt \dots \lt a_k = n$; `min_rotation(s)` returns the **smallest** start index of the smallest rotation; also `min_rotation_two_pointer` and `is_lyndon`.
+- **Main trap:** the emit loop `while (i <= k)` must output **every** copy of $w$ and restart at the start of $w'$ ([mistakes 1 to 3](#common-mistakes)); for rotations, Duval on $s$ alone is wrong ([counterexample](#counterexample-duval-on-s-alone)); the two-pointer method needs `if (i == j) ++j` and the stop at $k = n$ ([mistake 5](#common-mistakes)).
+- **After this page you can:**
+  1. decide whether a string is a Lyndon word by either definition and prove they agree;
+  2. state and prove the Chen–Fox–Lyndon theorem;
+  3. run Duval's algorithm by hand, prove its invariant and its $2n$ bound, and solve the motivating problem;
+  4. find the smallest rotation with its smallest start index in $O(n)$ and prove why $s + s$ works;
+  5. (Going Deeper) use the two-pointer method and Booth's algorithm, count the smallest rotations, find the smallest suffix, and read the Lyndon array and the runs theorem.
+
+## Before You Start
+
+- **Lexicographic order** (`std::string` comparison): the first differing letter decides; if there is none, the **shorter** string is smaller, so a proper prefix is always smaller (`ab < abc`).
+- **Borders and periods** ([KMP](../kmp/)): a border of $x$ is a proper non-empty prefix that is also a suffix; $x$ has period $p$ when $x[q] = x[q + p]$ for all valid $q$, and that happens exactly when $x$ has a border of length $|x| - p$.
+- **Rotations:** the rotation of $s$ by $r$ is $s[r, n)\, s[0, r)$; all rotations are the length-$n$ windows of $s + s$ that start below $n$.
+- **Two pointers** ([Two Pointers](../../foundations/patterns/two-pointers/)): pointers that only move forward make a loop linear even when it looks nested.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Order `ab`, `aab`, `abb`, `a`, `b`.
+2. List the rotations of `abab`. How many are different?
+3. Which borders does `abaab` have? Which period?
+
+<Hint title="Answers">
+1. `a < aab < ab < abb < b`.
+2. `abab`, `baba`, `abab`, `baba`: two different ones, because `abab` = `ab` · `ab` has period 2.
+3. Only `ab` (prefix `ab`, suffix `ab`), so the smallest period is $5 - 2 = 3$. See [KMP](../kmp/) if borders are new.
+</Hint>
+
+**Key terms**
+
+- **Lyndon word:** a non-empty string strictly smaller than each of its proper rotations; equivalently, strictly smaller than each of its proper non-empty suffixes ([Lemma 1](#two-definitions-of-a-lyndon-word)). Examples: `a`, `ab`, `aab`, `abb`, `abacabb`; not `aba`, `abab`, `ba`.
+- **Lyndon factorization** (Chen–Fox–Lyndon factorization): $s = w_1 w_2 \cdots w_k$ with each $w_q$ a Lyndon word and $w_1 \ge w_2 \ge \dots \ge w_k$.
+- **factor:** one piece $w_q$ of that factorization; a **round** of Duval's loop emits one run of equal factors.
+- **primitive word:** a word that is not a power $u^m$ with $m \ge 2$; a primitive word has $n$ different rotations.
+- **unbordered word:** a word without a border; every Lyndon word is unbordered.
+- **pre-Lyndon block:** $w^t w'$ with $w$ a Lyndon word, $t \ge 1$ and $w'$ a proper (possibly empty) prefix of $w$: the block $s[i, j)$ of Duval's loop.
+- **minimal rotation** (minimal representation, canonical form of a necklace): the lexicographically smallest rotation of $s$.
+
+## Motivating Problem: Lyndon Factorization
+
+> Given a string $S$ of length $N$, print the integers $0 = a_0 \lt a_1 \lt \dots \lt a_k = N$ such that $S[a_0, a_1), S[a_1, a_2), \dots, S[a_{k-1}, a_k)$ is the Lyndon factorization of $S$.
+> Limits: $1 \le N \le 5 \cdot 10^5$, lowercase English letters. Time limit 5 seconds.
+
+This is Library Checker [Lyndon Factorization](https://judge.yosupo.jp/problem/lyndon_factorization). **Input:** one line $S$. **Output:** $a_0\ a_1 \cdots a_k$ on one line.
+
+| Sample input | Output |
+| --- | --- |
+| `babaabaab` | `0 1 3 6 9` |
+| `ababacaca` | `0 8 9` |
+
+By hand: `b | ab | aab | aab` is a split into Lyndon words, and $b \gt ab \gt aab = aab$ never increases. A split like `ba | ...` is impossible because `ba` is not a Lyndon word (its rotation `ab` is smaller). In the second sample, `ababacac` is one Lyndon word: every proper suffix (`babacac`, `abacac`, `bacac`, `acac`, ...) is larger than it, and the last `a` is a factor of its own, smaller than `ababacac`.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$s$ has length $n$, letters $s[0..n)$; $s[a, b)$ is the piece from $a$ to $b - 1$. "$x \lt y$" is lexicographic order. The template's output is the list of cuts, like the judge's.
+
+### Brute Force
+
+The [uniqueness proof](#existence-and-uniqueness-of-the-factorization) gives a direct method: the first factor is the **longest prefix that is a Lyndon word**; cut it and repeat. Testing one candidate $s[i, e)$ means comparing it with each of its suffixes, $O((e - i)^2)$ letters, so the whole method is $O(n^3)$ on `aaa…ab`; a smarter merge of adjacent increasing words is still $O(n^2)$, about $2.5 \cdot 10^{11}$ steps at $n = 5 \cdot 10^5$. For the minimal rotation, comparing all $n$ rotations is $O(n^2)$: $10^{12}$ letter comparisons at $n = 10^6$.
+
+### The Idea
+
+Read $s$ from left to right and keep only what the next letter can change. At any moment
+
+- $s[0, i)$ is already cut into its final factors;
+- $s[i, j) = w^t w'$ is the **block**: $t \ge 1$ copies of a Lyndon word $w$ of length $p = j - k$, then a proper prefix $w'$ of $w$;
+- $k = j - p$, so $s[k]$ is the letter that the next letter $s[j]$ must equal to keep the period $p$.
+
+<StringView frame={overview('en')} lang="en" />
+
+What to notice: at $j = 8$ the block is `abc abc ab` with period $p = 8 - 5 = 3$; the period predicts `c` (at $k = 5$) but $s[8]$ = `a` is smaller, so no factor can reach past position 8: the two copies of `abc` are final, and `ab` is read again. The second row is the final answer `abc | abc | ab | ab`.
+
+Three cases for the next letter:
+
+1. $s[j] = s[k]$: the block keeps the period, still of the form $w^t w'$. Move $k$ and $j$.
+2. $s[j] \gt s[k]$: the block plus $s[j]$ is **one** Lyndon word ([Lemma 5](#the-invariant-of-duvals-loop)). Now $w = s[i, j]$, so $k = i$; move $j$.
+3. $s[j] \lt s[k]$ or $j = n$: the $t$ copies of $w$ are final factors ([Lemma 6](#the-invariant-of-duvals-loop)). Emit them, set $i$ to the start of $w'$ and start a new round there.
+
+Every letter is read at most twice (once in a block, once more if it was in $w'$), so the loop is linear.
+
+### How Far It Scales
+
+**Comparisons.** One round compares at most $j - i$ letter pairs, and $j - i = t p + |w'| \lt 2 t p$; the rounds emit $\sum t p = n$ letters, so the total is below $2n$ ([proof](#fewer-than-2n-comparisons)). On $s + s$ the rounds cover at most $2n$ letters: below $4n$.
+
+**Memory.** Duval needs three integers. The motivating problem stores $S$ ($0.5$ MB), the cuts (at most $n + 1$ integers, $2$ MB, for `aaa…a`) and the output text (about $3.4$ MB): far below the limit. The minimal rotation reads $s[j \bmod n]$ instead of building $s + s$, so it stores $s$ (1 MB) and the answer.
+
+| Input | Brute force | Duval | Fits? |
+| --- | --- | --- | --- |
+| Lyndon Factorization, $N = 5 \cdot 10^5$ | $O(n^2)$ at best, $2.5 \cdot 10^{11}$ | fewer than $10^6$ comparisons | yes: 0.31 s measured on max tests, reading included |
+| Minimal Rotation, $n = 10^6$ (1 s) | all rotations, $10^{12}$ | fewer than $4 \cdot 10^6$ comparisons | yes: 0.36 s measured |
+
+## Worked Example, Step By Step
+
+Run Duval on $s$ = `abcabcabab` (10 letters). It shows every case: a larger letter, equal letters, a smaller letter with two copies to emit, a tail read again, and the end of the string. Each figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: A Larger Letter Joins The Word
+
+<StringsFrame demo={duvalDemo} step={D.greater} lang="en" />
+
+What to notice: at $j = 2$, $s[2]$ = `c` is larger than $s[k] = s[0]$ = `a`, so `abc` is one Lyndon word ($p = 3$) and $k$ jumps back to $i = 0$.
+
+### Step 2: Equal Letters Keep The Period
+
+<StringsFrame demo={duvalDemo} step={D.equal} lang="en" />
+
+What to notice: $s[7]$ = `b` equals $s[4]$ = `b`: the block `abcab` + `b` is still copies of `abc` followed by a prefix of `abc`. Nothing is decided yet; $k = 5$ next.
+
+### Step 3: A Smaller Letter Ends The Block
+
+<StringsFrame demo={duvalDemo} step={D.less} lang="en" />
+
+What to notice: $s[8]$ = `a` is smaller than the predicted `c` = $s[5]$. Any factor that started inside the block and went past position 8 would have a smaller suffix, so the copies of `abc` are final. This is the moment of the [overview figure](#the-idea).
+
+### Step 4: Emit Every Copy, Keep The Tail
+
+<StringsFrame demo={duvalDemo} step={D.emit2} lang="en" />
+
+What to notice: the loop `while (i <= k)` emitted `abc` twice ($i = 3$, then $i = 6$). The tail $w'$ = `ab` (2 letters) is not emitted: it is read again from $i = 6$, together with the letters after it.
+
+### Step 5: The End Of The String
+
+<StringsFrame demo={duvalDemo} step={D.end} lang="en" />
+
+What to notice: the second round read `abab` (one larger letter, then two equal ones) and hit $j = n = 10$ with period $p = 10 - 8 = 2$. The end of the string acts like a smaller letter: the copies of `ab` are final.
+
+### Step 6: The Answer
+
+<StringsFrame demo={duvalDemo} step={D.done} lang="en" />
+
+What to notice: cuts `0 3 6 8 10`, factors `abc ≥ abc ≥ ab ≥ ab`, after 11 comparisons, below $2n = 20$. Letters 6 and 7 were compared twice: once in the first block, once in the second round.
+
+## Guided Exercise
+
+The first visualizer runs `lyndon_factorization` on the worked example; the second runs `min_rotation` on $s + s$ (CSES sample `acab`). Predict before each step.
+
+1. Enter `babaabaab` (sample 1). How many rounds does the loop run, and which round emits two factors?
+2. Enter `aaaa`. How many rounds and how many comparisons? Why are four factors right?
+3. Enter `abaabaab`. Predict the cuts, then check which letters are read twice.
+4. In the second visualizer (`acab`), at which index does the last round below $n = 4$ start? Then enter `baaba` and compare with the [counterexample](#counterexample-duval-on-s-alone).
+5. Enter `abab` in the second visualizer. Which index does it return, and why is it $0$ and not $2$?
+
+<DuvalViz client:visible lang="en" />
+
+<RotationViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Three rounds. Round 1 at $i = 0$: `a` is smaller than `b`, so emit `b`. Round 2 at $i = 1$: `b` is larger (`ab` is one word), `a` equals $s[1]$, then at $j = 4$ the letter `a` is smaller than the predicted `b`: emit `ab` once and restart at $i = 3$ (the tail `a` is read again). Round 3 at $i = 3$ reads `aabaab` to the end with period 3 and emits `aab` twice. Cuts `0 1 3 6 9`.
+</Hint>
+
+<Hint title="Check 2">
+One round: every letter equals the predicted one, so $k$ and $j$ move together to $j = 4$, $k = 3$, period $1$; the emit loop then outputs four copies of `a`. Three comparisons. `a ≥ a ≥ a ≥ a` is non-increasing, and the uniqueness theorem says this is the only valid split.
+</Hint>
+
+<Hint title="Check 3">
+`ab | aab | aab`, cuts `0 2 5 8`. Round 1 reads `ab`, then `a` (equal), then `a` (smaller than `b`): emits `ab`, the tail `a` (position 2) is read again. Round 2 reads `aab aab` to the end.
+</Hint>
+
+<Hint title="Check 4">
+`acab` + `acab`: round 1 at $i = 0$ emits `ac`; round 2 at $i = 2$ reads `abac ab…` and jumps past $n$, so the answer is $2$: `abac`. For `baaba`, the rounds of $s + s$ start at $0$ and $1$ (below $n = 5$), so the answer is $1$ (`aabab`), while Duval on `baaba` alone would end with the factor `a` at index 4.
+</Hint>
+
+<Hint title="Check 5">
+$0$. The whole of `abababab` is one round with $w$ = `ab` and four copies, so the only round below $n$ starts at $0$. Recording the start of each **factor** instead of each round would give $2$, the same rotation but not the smallest index ([mistake 6](#common-mistakes)).
+</Hint>
+
+## Why It Works
+
+### Two Definitions Of A Lyndon Word
+
+**Lemma 1.** For a non-empty word $w$, these are equivalent: (A) $w$ is strictly smaller than each proper rotation; (B) $w$ is strictly smaller than each proper non-empty suffix. Moreover, such a $w$ is **unbordered** (Lemma 2).
+
+*Proof of Lemma 2 from (B).* If $v$ were a border, then $v$ is a proper suffix, so $v \gt w$ by (B); but $v$ is also a proper prefix, so $v \lt w$. Contradiction.
+
+*(B) ⇒ (A).* Let $w = x y$ with $x, y$ non-empty; the rotation is $y x$. By (B), $y \gt w$, and $y$ is not a prefix of $w$ (it would be a border). So $y$ and $w$ differ at some position below $|y|$, where $y$ has the larger letter; $y x$ differs from $w$ at the same position, so $y x \gt w$.
+
+*(A) ⇒ (B).* Let $y$ be a proper suffix, $w = x y$, and suppose $y \lt w$. If $y$ is not a prefix of $w$, they differ at a position below $|y|$ with $y$ smaller there, so the rotation $y x \lt w$: contradiction. If $y$ is a prefix, write $w = y z$ with $|z| = |x|$. Then (A) applied to the rotation $y x$ gives $y x \gt w = y z$, so $x \gt z$; applied to the rotation $z y$ it gives $z y \gt w = x y$, so $z \ge x$. Contradiction.
+
+### Joining Two Lyndon Words
+
+**Lemma 3.** If $u$ and $v$ are Lyndon words and $u \lt v$, then $u v$ is a Lyndon word.
+
+*Proof (definition B).* First $v \gt u v$: if $u$ is not a prefix of $v$, they differ inside $u$ with $u$ smaller, so $u v \lt v$; if $v = u z$, then $z \gt v$ (a proper suffix of $v$), so $u v = u\,u z \lt u z = v$ because $u z \lt z$. Now take a proper suffix of $u v$:
+
+- $v$ itself: shown above;
+- a proper suffix $v'$ of $v$: $v' \gt v \gt u v$;
+- $u' v$ with $u'$ a proper suffix of $u$: $u' \gt u$ and $u'$ is not a prefix of $u$ (Lemma 2), so they differ inside $u'$ and $u' v \gt u v$.
+
+### Existence And Uniqueness Of The Factorization
+
+**Theorem (Chen, Fox, Lyndon).** Every non-empty string has exactly one factorization $s = w_1 \cdots w_k$ into Lyndon words with $w_1 \ge \dots \ge w_k$.
+
+*Existence.* Start with the $n$ one-letter words (each is Lyndon). While two neighbors have $w_q \lt w_{q+1}$, replace them by $w_q w_{q+1}$, a Lyndon word by Lemma 3. The number of words drops each time, so this stops, and when it stops no neighbor increases.
+
+**Lemma 4.** In any such factorization, $w_1$ is the longest prefix of $s$ that is a Lyndon word.
+
+*Proof.* Suppose a longer Lyndon prefix $L = w_1 \cdots w_{q-1} x$, where $x$ is a non-empty prefix of $w_q$, $q \ge 2$. Then $x \le w_q \le w_1 \lt L$ ($w_1$ is a proper prefix of $L$). So the proper suffix $x$ of $L$ is smaller than $L$, against definition (B).
+
+*Uniqueness.* By Lemma 4, $w_1$ is determined by $s$; the rest is a factorization of the remaining suffix, unique by induction.
+
+### The Invariant Of Duval's Loop
+
+The loop keeps: $s[0, i)$ is cut correctly; $s[i, j) = w^t w'$ with $w$ Lyndon, $p = |w| = j - k$, $t \ge 1$, $w'$ a proper prefix of $w$. At the start of a round, $j = i + 1$ and $k = i$: one letter, which is Lyndon. Equal letters keep this form ($w'$ grows; when $w'$ reaches length $p$ it becomes one more copy). The other two cases need two lemmas. Write $x = s[i, j]$ (the block plus the new letter $c = s[j]$) and $a = s[k]$, the letter the period predicts.
+
+**Lemma 5 (larger letter).** If $c \gt a$, then $x$ is a Lyndon word.
+
+*Proof.* Let $m = |x|$; all letters of $x$ except the last follow period $p$. Compare a proper suffix $y = x[q, m)$ with $x$ (definition B).
+If $p$ divides $q$, then $y$ agrees with $x$ until its last letter, where $y$ has $c$ and $x$ has the periodic letter $a \lt c$: $y \gt x$.
+Otherwise $q \equiv r \pmod p$ with $0 \lt r \lt p$, and $y$ starts like the suffix $w[r, p)$ of $w$. Since $w$ is Lyndon and unbordered, $w[r, p)$ and $w$ first differ at some $d \lt p - r$, where $w[r + d] \gt w[d]$. If that position lies before the last letter of $y$, then $y \gt x$ there. If not, $y$ agrees with $x$ up to its last letter $c$, which faces $x[m - 1 - q] = w[m - 1 - q]$, and $c \gt a = w[r + m - 1 - q] \ge w[m - 1 - q]$ (equal letters before $d$, a larger one at $d$). Again $y \gt x$.
+
+**Lemma 6 (smaller letter or end).** If $c \lt a$ or $j = n$, then the next $t$ factors of the factorization are copies of $w$, and the factorization continues from the start of $w'$.
+
+*Proof.* By Lemma 4, the next factor is the longest Lyndon prefix of $s[i, n)$. A prefix of $s[i, j)$ longer than $p$ has period $p$, hence a border, hence is not Lyndon (Lemma 2). A prefix that reaches past $j$ contains $x$; its suffix starting at $i + p$ agrees with it up to the letter $c$, which faces $a \gt c$, so that suffix is smaller and the prefix is not Lyndon. So the next factor is $w$. After cutting it, $s[i + p, j)$ is $w^{t-1} w'$ facing the same letter $c$, so the same argument gives $w$ again, $t$ times in all. Then the scan restarts at the start of $w'$.
+
+The rounds also group factors exactly: after a round, the next factor starts with $w'$ followed by a letter smaller than $w[|w'|]$, so it is not $w$. **Each round emits one maximal run of equal factors.**
+
+### Fewer Than 2n Comparisons
+
+In a round that emits $t$ copies of $w$ ($|w| = p$), the inner loop compares $s[k]$ with $s[j]$ once for each $j$ from $i + 1$ to its final value (the last one only if $j \lt n$), so at most $j - i$ times. Since $j - i = t p + |w'| \le t p + p - 1 \le 2 t p - 1$ and the rounds emit $\sum t p = n$ letters, the total is at most $2n$ minus the number of rounds: **fewer than $2n$**. The emit loop does $t$ steps per round, $n$ in all, and $i$ only moves forward, so the time is $O(n)$. On $s + s$ the same count gives fewer than $4n$.
+
+### The Smallest Rotation Theorem
+
+**Theorem.** Run Duval on $s + s$. The smallest rotation of $s$ starts at the start of the last round that begins below $n$, and that index is the smallest start of the smallest rotation.
+
+*Proof.* Let $p^*$ be the smallest index whose rotation $r = s[p^*, n)\, s[0, p^*)$ is smallest. Write $r = v^m$ with $v$ primitive. $v$ is a Lyndon word: its rotations are all different (primitive), and if a rotation $v''$ of $v$ were smaller, the rotation $v''^m$ of $s$ would be smaller than $r$. Write $y = s[0, p^*)$ and $x = s[p^*, n)$; then $s + s = y\; v^m\; x$ and $x$ is a prefix of $v^m$, so $x = v^c v'$ with $v'$ a proper prefix of $v$.
+
+- The factorization of $v^{m+c} v'$ is $m + c$ copies of $v$ followed by the factorization of $v'$, whose factors start with a prefix of $v$ and are therefore at most $v$ (non-increasing, so by uniqueness this is the factorization).
+- If $y$ is not empty, let $\ell$ be the last factor of $y$ (its smallest suffix, see [Variants](#the-smallest-suffix-is-the-last-factor)). Then $\ell \gt v$: if $\ell = v$, the rotation starting at $p^* - |\ell|$ would equal $r$, against the choice of $p^*$; if $\ell \lt v$ and $\ell$ is not a prefix of $v$, that rotation would be smaller than $r$; if $v = \ell z$, then $z \gt v$ and $z$ is not a prefix of $v$ (Lemma 2), so $\ell\,v\,\cdots \lt \ell\,z\,\cdots$, again a smaller rotation.
+
+So the factorization of $s + s$ is the factorization of $y$, then $v$ repeated $m + c$ times, then that of $v'$, and one round starts exactly at $p^*$ (the factor before it is $\ell \ne v$). That round ends at $p^* + (m + c)|v| \ge p^* + n \ge n$, so it is the last round starting below $n$.
+
+### Counterexample: Duval On s Alone
+
+Without the second copy of $s$, the last factor is the smallest **suffix**, which is not a rotation.
+
+<StringView frame={counterexample('en')} lang="en" />
+
+What to notice: `baaba` factors as `b | aab | a`; its smallest suffix `a` starts at 4, and the rotation from 4 is `abaab`. The smallest rotation is `aabab` from index 1. On $s + s$ = `baababaaba` the factors are `b | aabab | aab | a`, the rounds below $n = 5$ start at 0 and 1, and the answer is 1.
+
+## Implementation
+
+```text
+lyndon_factorization(s):            // returns the cuts 0 = a0 < ... < ak = n
+    i = 0
+    while i < n:
+        j = i + 1, k = i            // block s[i, j) = w^t w', |w| = j - k
+        while j < n and s[k] <= s[j]:
+            k = (s[k] < s[j]) ? i : k + 1
+            j = j + 1
+        while i <= k:               // emit the t copies of w
+            i = i + (j - k); output i
+```
+
+### The Template
+
+<CodeFromFile path="templates/strings/lyndon.cpp" mark="27-33,34-37,46-54,63-71" />
+
+- **Lines 27–33** are one round: $j$ walks while the next letter is not smaller than the predicted $s[k]$; a larger letter resets $k = i$ ([Lemma 5](#the-invariant-of-duvals-loop)), an equal one moves $k$.
+- **Lines 34–37** emit every copy of $w$ ($p = j - k$) while $i \le k$; when the loop stops, $i$ is the start of $w'$ ([Lemma 6](#the-invariant-of-duvals-loop)). The loop runs $t$ times because $k - i = (t - 1) p + |w'|$.
+- **Lines 46–54** are the same loop on $s + s$ with indices modulo $n$ and $j \lt 2n$; `ans = i` records the start of each round, and the loop stops once $i \ge n$ ([the theorem](#the-smallest-rotation-theorem)).
+- **Lines 63–71** are the [two-pointer method](#minimal-rotation-by-two-pointers) of Going Deeper.
+- `is_lyndon(s)` asks whether Duval returns one factor (Lemma 4: the longest Lyndon prefix is all of $s$).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/strings/lyndon-minimum-rotation/lyndonfactorization.cpp" mark="17-34,41-49" />
+
+Implementation notes:
+
+- The cut list is exactly the judge's output; no conversion.
+- For `aaa…a` the output has $5 \cdot 10^5 + 1$ numbers; building one string and writing it once keeps the output fast.
+- Letters are compared with `<=` on `char`; for lowercase input the sign of `char` does not matter.
+
+### Second Kit: Minimal Rotation
+
+CSES [Minimal Rotation](https://cses.fi/problemset/task/1110): print the lexicographically smallest rotation of $s$, $1 \le n \le 10^6$, 1 second. Sample: `acab` → `abac`.
+
+<StringsFrame demo={rotationDemo} step={R.done} lang="en" />
+
+What to notice: the rounds of `acab` + `acab` start at $0$ (`ac`) and $2$ (`abac` and on, past $n = 4$), so the answer is $2$: `abac`, after 8 comparisons, below $4n = 16$.
+
+<CodeFromFile path="solutions/strings/lyndon-minimum-rotation/minimalrotation.cpp" mark="16-30,37-38" />
+
+The index $j$ runs to $2n$ but the program reads `s[j % n]`, so $s + s$ is never built; the answer string is built once.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Emitting one copy per round.**
+
+```cpp
+if (i <= k) { i += j - k; cut.push_back(i); }   // SLOW: "if" instead of "while"
+```
+
+The answer stays correct (the next round reads the remaining copies again), but `aaa…a` now costs $n$ rounds of length up to $n$: quadratic. Test: $5 \cdot 10^5$ letters `a` take more than 10 s instead of 0.3 s (the kit's max test 1).
+
+**2. A strict comparison in the inner loop.**
+
+```cpp
+while (j < n && s[k] < s[j]) { ... }   // WRONG: equal letters end the round
+```
+
+Test: `abac` must stay one factor, but the strict loop cuts it into `ab | ac`, which even increases. The second sample prints `0 2 4 6 8 9` instead of `0 8 9`.
+
+**3. Resetting k to the wrong place.**
+
+```cpp
+if (s[k] < s[j]) k = i + 1;   // WRONG: after a larger letter the period is j + 1 - i, so k = i
+```
+
+Test: sample 1 prints `0 1 2 3 5 7 8 9` instead of `0 1 3 6 9`; the new word $s[i, j]$ must be compared from its own first letter.
+
+**4. Duval on s alone for a rotation.** The last factor of $s$ is the smallest suffix, not the smallest rotation. Test: `baaba` gives `abaab` instead of `aabab` ([counterexample](#counterexample-duval-on-s-alone)).
+
+**5. Two pointers without the guards.**
+
+```cpp
+while (i < n && j < n) { ... }   // WRONG: no "k < n": endless on "aa"
+// and without "if (i == j) ++j": "babaa" returns 3 instead of 1
+```
+
+**6. Recording each factor instead of each round.** Setting `ans = i` inside the emit loop returns a later copy of the same rotation: for `abab` it returns $2$ instead of $0$. CSES prints the rotation and accepts it; a problem that asks for the smallest **index** (HDU 3374, UVa 719) rejects it.
+
+## Generate Tests And Compare
+
+Bugs in Duval hide in long runs of equal letters, in tails that must be read again, and in periodic inputs where many rotations tie. The generators list those shapes explicitly.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Lyndon Factorization (motivating) | cut the longest Lyndon prefix again and again, each prefix checked against all its suffixes, $O(n^3)$ | 11 |
+| Minimal Rotation ([second kit](#second-kit-minimal-rotation)) | build all rotations, keep the smallest | 10 |
+| template | every string over `{a, b}` up to length 12 and `{a, b, c}` up to 7: all factorizations (exactly one must exist), all rotations, comparison bounds | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/strings/lyndon-minimum-rotation/lyndonfactorization.gen.cpp" mark="7-18" />
+
+The marked lines are the edge list. Small inputs have at most 30 letters over 1 to 3 letters; every third seed is a short block repeated with one letter changed. Max inputs have $5 \cdot 10^5$ letters: random, all equal, a Fibonacci word, blocks `a…ab` of growing length, random over `{a, b}`. The Minimal Rotation generator does the same at $10^6$ letters.
+
+<CodeFromFile path="solutions/strings/lyndon-minimum-rotation/lyndonfactorization.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh lyndonfactorization 500` in `solutions/strings/lyndon-minimum-rotation` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/strings/lyndon.cpp templates/strings/lyndon.test.cpp solutions/strings/lyndon-minimum-rotation --max 5` from the repo root.
+
+**What the kit caught.** In the solution, the strict comparison ([mistake 2](#common-mistakes)) and `k = i + 1` (mistake 3) were caught by edge case 1 (the sample); one copy per round (mistake 1) passed every small test and timed out on max test 1 (all equal). In the rotation solution, Duval on $s$ alone (`j < n`, mistake 4) and `++k` instead of `k = i` were caught by edge case 9 (a Fibonacci word). In the template, dropping `if (i == j) ++j` (mistake 5) failed the exhaustive block, a strict `<` in `min_rotation` failed the assert on `baba`, and one cut per round instead of per copy failed the assert on sample 1.
+
+**When a Duval test fails,** print $(i, j, k)$ and the block $s[i, j)$ at the end of each round, and check by brute force that the block is $w^t w'$ with $|w| = j - k$ and $w$ Lyndon; the first round where it is not is the broken step.
+
+**Edge-case checklist for Lyndon factorization and rotations:**
+
+- one letter; all letters equal (every factor is one letter, every rotation ties);
+- strictly decreasing (one-letter factors) and strictly increasing (one factor);
+- `a…ab` (one factor) and `ba…a`;
+- a block followed by its own prefix, like `(aab)…aab aa` (the tail is read again);
+- periodic strings (`abcabc…`, ties between rotations: the smallest index);
+- Fibonacci words (many rounds with long periods);
+- the maximum length with all letters equal (output size, quadratic slips).
+
+The generators cover all of them; the template test also covers every short string.
+
+## Going Deeper
+
+The core factored a string and found its smallest rotation. This layer gives the other linear methods for rotations (two pointers, Booth's algorithm) with their pitfalls, the largest rotation and suffix, the smallest suffix, ties and counting, necklaces, and the bridge to suffix arrays: the Lyndon array and the runs theorem.
+
+## Variants
+
+### Minimal Rotation By Two Pointers
+
+Known in Chinese contest material as the "minimal representation" (最小表示法). Keep two candidate starts $i \ne j$ and the length $k$ of their common part, comparing $R_i[k]$ with $R_j[k]$ where $R_x$ is the rotation starting at $x$:
+
+- equal: $k$ grows;
+- $R_i[k] \gt R_j[k]$: no start in $[i, i + k]$ can be the smallest, because for $0 \le d \le k$, $R_{i+d}$ and $R_{j+d}$ agree for $k - d$ letters and then $R_{i+d}$ is larger. So $i$ jumps to $i + k + 1$ (symmetrically for $j$), $k = 0$, and if $i = j$ one of them moves on.
+
+**Invariant:** every index below $\max(i, j)$ other than $i$ and $j$ is discarded, and the smallest start $p^*$ is never discarded. The loop stops when $i$ or $j$ reaches $n$ (the other one is $p^*$) or when $k = n$ (then $R_i = R_j$, $s$ is periodic with period $|i - j|$, every index has the rotation of some index in between, and $p^* = \min(i, j)$). Each comparison increases $i + j + k$, which stays below $3n$: **at most $3n$ comparisons** (asserted in the template test).
+
+**Pitfall:** the equal-letters case. Without `k < n` the loop never stops on `aa`; without `if (i == j) ++j` the two candidates merge and `babaa` returns 3 instead of 1 ([mistake 5](#common-mistakes)).
+
+### Booth's Algorithm
+
+Booth (1980) adapts the KMP failure function to $s + s$: it keeps a candidate start together with the failure function of the rotation that starts there, and moves the candidate whenever a mismatch reveals a smaller letter. It is linear like Duval, but its index bookkeeping is error-prone; contest code uses Duval or the two-pointer method. Read it in Booth's paper or in the Wikipedia article *Lexicographically minimal string rotation*. Hashing ($O(n \log n)$ by binary search on the common prefix of two rotations) and the [suffix array](../suffix-array-lcp/#minimal-rotation-cyclic-shifts) also work, but they are slower and longer to write.
+
+**Pitfall:** copied Booth implementations differ in whether they return the smallest index on periodic strings; test on `abab` and `aaaa`.
+
+### Largest Rotation And Largest Suffix
+
+The largest rotation is the smallest rotation under the **reversed alphabet**: map each letter $c$ to `'a' + 'z' - c` (or flip the comparisons) and run `min_rotation`. HDU 3374 asks for both.
+
+**Pitfall:** for **suffixes** this trick fails, because a proper prefix is smaller in both orders: the largest suffix of `zz` is `zz`, but the smallest suffix of `zz` under the reversed order is `z`. The largest suffix (LeetCode 1163 *Last Substring in Lexicographical Order*) needs its own two-pointer scan or the rule "longer wins on ties".
+
+### The Smallest Suffix Is The Last Factor
+
+**Lemma.** The last factor $w_k$ of the factorization is the smallest non-empty suffix of $s$. *Proof.* A suffix starting inside a factor $w_q$ (not at its start) begins with a proper suffix of $w_q$, which is larger than $w_q$ and not a prefix of it, so it is larger than the suffix starting at $w_q$. Among suffixes starting at factor starts, the one at $w_q$ begins with $w_q \ge w_k$; if $w_q \gt w_k$ and $w_k$ is not a prefix of $w_q$ they differ inside $w_k$; if $w_k$ is a prefix (or equal), the suffix $w_k$ is a prefix of $w_q\cdots$ and so smaller. *Example:* `banana` = `b | an | an | a`: the smallest suffix is `a`. (Checked exhaustively in the visualizer tests.)
+
+### How Many Rotations Are Smallest
+
+The smallest rotation appears at $n / d$ indices, where $d$ is the smallest period of $s$ that divides $n$ ($d = n$ when $s$ is primitive). With the prefix function, $d = n - \pi[n - 1]$ if that divides $n$, else $d = n$ ([KMP](../kmp/)). In the theorem's terms, $d = |v|$. *Example:* `ababab` has $d = 2$: the smallest rotation `ababab` appears $3$ times, at 0, 2, 4.
+
+**Pitfall:** $n - \pi[n - 1]$ is a period, but when it does not divide $n$ the string is primitive and the count is $1$, not $\lfloor n / d \rfloor$.
+
+### Necklaces: Canonical Forms, Counting And Generating
+
+A **necklace** is a class of strings under rotation; its canonical form is the smallest rotation. Two strings are rotations of each other iff their canonical forms are equal ($O(n)$ each), so counting distinct necklaces among many strings is "canonicalize, then sort or hash" (HDU 2609).
+The number of Lyndon words of length $n$ over $m$ letters is $\frac{1}{n}\sum_{d \mid n} \mu(d)\, m^{n/d}$ (2, 1, 2, 3, 6, 9 for $m = 2$, $n = 1..6$): one per aperiodic necklace ([Burnside's lemma](../../combinatorics/burnside-polya/#aperiodic-necklaces-and-lyndon-words)).
+Duval also **generated** all Lyndon words of length at most $n$ in lexicographic order (Duval 1988, the FKM algorithm), and concatenating those whose length divides $n$ gives the smallest [de Bruijn sequence](../../graphs/de-bruijn-sequence/#lyndon-words-the-smallest-sequence-directly).
+
+### Lyndon Arrays, Suffix Arrays And Runs (Reading)
+
+The **Lyndon array** $\lambda[i]$ is the length of the longest Lyndon word starting at $i$. It equals the distance from $i$ to the next position $j \gt i$ whose suffix is smaller than the suffix at $i$ (or to $n$): a "next smaller value" over the inverse [suffix array](../suffix-array-lcp/), computed with a monotonic stack in $O(n)$ once the ranks are known. *Example:* `abaab` has $\lambda = 2, 1, 3, 2, 1$. (Checked against the definition on every short string in the visualizer tests.)
+Two Lyndon arrays, one for the usual order and one for the reversed order, give the **Lyndon roots** of all **runs** (maximal periodic substrings $s[l, r)$ with smallest period $t$ and $r - l \ge 2t$): Bannai et al. proved there are fewer than $n$ runs and found them all this way (Library Checker *Run Enumerate*).
+
+**Pitfall:** the next smaller **suffix**, not the next smaller letter: in `abaab`, the longest Lyndon word at 2 is `aab` because the suffix `ab` at 3 is larger than `aab`, even though the letters do not decrease.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| the Lyndon factorization, or "is $s$ Lyndon" | [the template](#the-template) |
+| smallest rotation, smallest index | `min_rotation` ([the theorem](#the-smallest-rotation-theorem)) or [two pointers](#minimal-rotation-by-two-pointers) |
+| largest rotation | the reversed alphabet ([largest rotation](#largest-rotation-and-largest-suffix)) |
+| smallest suffix | the last factor ([smallest suffix](#the-smallest-suffix-is-the-last-factor)) |
+| how often the smallest rotation occurs | the prefix function period ([counting](#how-many-rotations-are-smallest)) |
+| many strings up to rotation | canonical forms ([necklaces](#necklaces-canonical-forms-counting-and-generating)) |
+| longest Lyndon word at every position, runs | [Lyndon array](#lyndon-arrays-suffix-arrays-and-runs-reading) |
+
+## Special Cases And Optimizations
+
+- **Tiny inputs.** $n = 1$: one factor, rotation index 0. The loops handle it without special code.
+- **Other alphabets.** Nothing uses the alphabet size: the same loops work on `vector<int>` or any type with `<` (make the template a function template).
+- **No copy of $s + s$.** Indices modulo $n$ save $n$ bytes and one copy; with $n = 10^6$ the copy would also be fine (1 MB).
+- **Streaming.** Duval keeps only $(i, j, k)$ and reads the input left to right; it may read the tail $w'$ again, so it needs the last $j - i$ letters, not the whole prefix.
+- **Comparisons as the cost.** When comparing two "letters" is expensive (for example whole strings or big numbers), the $2n$ bound matters: Duval and the two-pointer method compare at most $2n$ and $3n$ times.
+
+## Connections And History
+
+- **Borders and periods.** The whole page rests on one fact from [KMP](../kmp/): a word with period $p$ shorter than itself has a border, and a Lyndon word has none. Duval's block $w^t w'$ is a prefix with period $|w|$, like the prefix function's view of $s$.
+- **Rotations elsewhere.** The [suffix array](../suffix-array-lcp/#minimal-rotation-cyclic-shifts) sorts all cyclic shifts in $O(n \log n)$, and [hashing](../hashing/) compares any two rotations in $O(\log n)$ by binary search on the common prefix. Duval finds only the smallest one, in $O(n)$ with $O(1)$ memory.
+- **Lyndon words in combinatorics.** Lyndon introduced the words in 1954 (as "standard sequences" for free Lie algebras); Chen, Fox and Lyndon (1958) proved the unique factorization. They count aperiodic necklaces ([Burnside's lemma](../../combinatorics/burnside-polya/)) and build de Bruijn sequences ([De Bruijn Sequence](../../graphs/de-bruijn-sequence/)).
+- **Algorithms.** Booth (1980) gave a linear algorithm for the least circular substring and Shiloach (1981) another one; Duval (1983) the factorization in linear time with constant extra memory, which also yields the smallest rotation and the smallest suffix. Bannai, I, Inenaga, Nakashima, Takeda and Tsuruta (2017) used Lyndon roots to prove the runs theorem.
+
+## Check Yourself
+
+1. Factor `cbacba` by hand and give the smallest rotation of `cba`.
+
+<Hint title="Answer">
+Use Lemma 4: cut the longest Lyndon prefix each time. At 0: `c` (`cb` has the smaller suffix `b`). At 1: `b`. At 2: `acb` is Lyndon (its suffixes `cb` and `b` are larger), `acba` is not (its suffix `a` is smaller). At 5: `a`. Answer `c | b | acb | a`, cuts `0 1 2 5 6`, and $c \gt b \gt acb \gt a$. The smallest rotation of `cba` is `acb` (index 2).
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+int min_rotation(const string &s) {
+    int n = s.size(), i = 0, ans = 0;
+    while (i < n) {
+        ans = i;
+        int j = i + 1, k = i;
+        while (j < n && s[k] <= s[j]) { k = s[k] < s[j] ? i : k + 1; ++j; }
+        while (i <= k) i += j - k;
+    }
+    return ans;
+}
+```
+
+<Hint title="Answer">
+It runs Duval on $s$, not on $s + s$ (`j < n` instead of `j < 2 * n` with `% n`): it returns the start of the smallest suffix's round. `baaba` returns 4 (`abaab`), the answer is 1 (`aabab`). See the [counterexample](#counterexample-duval-on-s-alone).
+</Hint>
+
+3. Lemma 5 needs $w$ to be a Lyndon word. Is the block plus a larger letter still Lyndon if $w$ is only primitive? Try $w$ = `ba`, $w'$ = `b`, next letter `b`.
+
+<Hint title="Answer">
+No. With $w$ = `ba` the block `bab` + `b` = `babb` has the suffix `abb` smaller than it. The proof used that $w[r, p)$ is larger than $w$ for every proper suffix, which is exactly definition (B) for $w$.
+</Hint>
+
+4. Is the invariant still valid if the alphabet order changes in the middle of the run (say a comparator that depends on $j$)?
+
+<Hint title="Answer">
+No. Lemmas 1 to 6 all assume one fixed total order; with a changing order, "Lyndon" itself is not defined. Any fixed total order works (reversed letters, numbers, pairs), which is how the largest rotation is found.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Duval / Lyndon" or name the better tool.
+
+   - (a) Print the lexicographically smallest cyclic shift of a binary string of length $10^6$.
+   - (b) Sort all $n$ cyclic shifts of $s$.
+   - (c) Count the strings of length 12 over 3 letters up to rotation.
+   - (d) Given $10^4$ strings of length 100, how many are different up to rotation?
+   - (e) The smallest suffix of $s$.
+   - (f) For $10^5$ queries $(l, r)$, is $s[l, r)$ periodic?
+
+<Hint title="Answer">
+(a) Duval on $s + s$. (b) a trap: the [suffix array](../suffix-array-lcp/#minimal-rotation-cyclic-shifts) doubling loop on cyclic shifts. (c) a trap: [Burnside's lemma](../../combinatorics/burnside-polya/), a formula. (d) Duval: canonical forms, then sort ([necklaces](#necklaces-canonical-forms-counting-and-generating)). (e) Duval: the last factor ([smallest suffix](#the-smallest-suffix-is-the-last-factor)). (f) a trap: [hashing](../hashing/) or the prefix function per query; runs (Going Deeper) are the heavy alternative.
+</Hint>
+
+6. (Going Deeper) How many times does the smallest rotation of `abcabcabc` occur, and what does the two-pointer method return?
+
+<Hint title="Answer">
+$\pi[8] = 6$, $d = 9 - 6 = 3$ divides 9: three times (0, 3, 6). Two pointers: $i = 0$, $j = 1$: `a < b`, $j = 2$; `a < c`, $j = 3$; then $k$ runs to $9 = n$ and the loop stops with $\min(0, 3) = 0$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Library Checker and HDU tiers are by feel; Codeforces tiers by rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Lyndon Factorization', url: 'https://judge.yosupo.jp/problem/lyndon_factorization', note: 'the motivating problem, solved in full above' },
+		{ judge: 'CSES', name: 'Minimal Rotation', url: 'https://cses.fi/problemset/task/1110', note: 'Duval on s + s, n = 10^6 (Second Kit: Minimal Rotation); solved note with a kit' },
+		{ judge: 'HDU', name: '2609 - How many', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=2609', note: 'up to 10^4 binary necklaces of length at most 100: canonical forms in a set (Necklaces)' },
+		{ judge: 'UVa', name: '719 - Glass Beads', url: 'https://onlinejudge.org/external/7/719.pdf', note: 'the 1-based smallest start of the smallest rotation (The Smallest Rotation Theorem); N cases, length ≤ 10^4, lowest index on ties (statement PDF checked 2026-12-04)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'HDU', name: '3374 - String Problem', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=3374', note: 'smallest and largest rotation, smallest rank and how often each occurs, n = 10^6 (Largest Rotation, How Many Rotations Are Smallest)' },
+		{ judge: 'Codeforces', name: '496B - Secret Combination', url: 'https://codeforces.com/problemset/problem/496/B', rating: 1500, note: 'add the same digit to all, then rotate: one smallest rotation per added digit (The Smallest Rotation Theorem); n ≤ 1000, so brute force also passes, and the theorem makes it O(10 n)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: 'Run Enumerate', url: 'https://judge.yosupo.jp/problem/runenumerate', note: 'all runs of a string of length 2 * 10^5 through Lyndon roots in both orders (Lyndon Arrays, Suffix Arrays And Runs)' },
+		{ judge: 'Codeforces', name: '594E - Cutting the Line', url: 'https://codeforces.com/problemset/problem/594/E', rating: 3100, note: 'cut into at most k pieces and reverse some: the Lyndon factorization of the reversed string drives the greedy (|s| ≤ 5·10^6, k ≤ |s|; statement checked 2026-12-04, the greedy itself not verified here)', verified: false },
+	]}
+/>
+
+For *String Problem*:
+
+<Hint n={1}>
+Rank = index + 1. The smallest rank of the smallest rotation is `min_rotation(s) + 1`; for the largest rotation, run it on the string with every letter $c$ replaced by `'a' + 'z' - c`.
+</Hint>
+
+<Hint n={2}>
+Both rotations occur the same number of times: $n / d$ where $d = n - \pi[n - 1]$ if it divides $n$, else $1$ time. Sample `ababab`: `1 3 2 3`. Read until end of input; $n$ up to $10^6$ per line.
+</Hint>
+
+For *Run Enumerate*:
+
+<Hint n={1}>
+Take the two orders (the usual one and the reversed one). For every run of period $t$, under one of them there is a position $i$ inside the run, not its first position, where a Lyndon root of the run starts and $\lambda[i] = t$ in that order's Lyndon array (Bannai et al.). So every run is found by trying $t = \lambda[i]$ at every $i$ in both orders.
+</Hint>
+
+<Hint n={2}>
+For each $i$ and each order, take $t = \lambda[i]$ and extend the period $t$ to the left and right with longest common prefix / suffix queries (Z-function or hashing with binary search); keep $(t, l, r)$ when $r - l \ge 2t$, then remove duplicates and sort.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Lyndon Factorization And Minimum Rotation: contest checklist">
+
+**Key takeaways:**
+
+- Lyndon word: smaller than every proper rotation, equivalently every proper suffix; unbordered.
+- Every string = unique non-increasing product of Lyndon words; the first factor is the longest Lyndon prefix.
+- Duval: block $w^t w'$, compare $s[j]$ with $s[k]$: equal → move; larger → $k = i$; smaller or end → emit every copy, restart at $w'$. Fewer than $2n$ comparisons.
+- Smallest rotation: Duval on $s + s$, the last round starting below $n$.
+
+**Recognition cues:** "Lyndon factorization"; smallest / canonical rotation; equal up to rotation; smallest suffix.
+
+**Core to know by heart:**
+
+```cpp
+while (i < n) {
+    int j = i + 1, k = i;
+    while (j < n && s[k] <= s[j]) { k = s[k] < s[j] ? i : k + 1; ++j; }
+    while (i <= k) i += j - k, cut.push_back(i);
+}
+```
+
+**Before submitting:**
+
+- `<=` in the inner loop ([mistake 2](#common-mistakes)), `k = i` on a larger letter (mistake 3);
+- `while (i <= k)`, not `if` (mistake 1);
+- rotations: $s + s$ with `% n` (mistake 4); `ans = i` per round, not per factor (mistake 6);
+- two pointers: `k < n` and `if (i == j) ++j` (mistake 5);
+- 0-based or 1-based index as the judge wants.
+
+**Limits ↔ complexity:** $n \le 10^6$ in 1 s: Duval or two pointers, $O(n)$; $O(n \log n)$ suffix arrays or hashing are possible but slower.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Rotations of `acab` on the board; which is smallest? Why is checking all of them $O(n^2)$?
+2. (10 min) Lyndon words: list those of length up to 3 over `{a, b}`; definitions (A) and (B); prove "unbordered".
+3. (10 min) The factorization of `babaabaab` by "longest Lyndon prefix", then the uniqueness argument (Lemma 4).
+4. (15 min) Duval with the visualizer on `abcabcabab`; students predict each case (equal, larger, smaller).
+5. (5 min) The minimal rotation: why $s + s$, with `baaba` as the counterexample.
+
+**Homework:** Lyndon Factorization, Minimal Rotation, Check Yourself 1 and 2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Lemmas 5 and 6 and the $2n$ bound, on the board.
+7. (10 min) The smallest rotation theorem with $s = y\,v^m x$.
+8. (10 min) The two-pointer method, its invariant, and the two guards.
+9. (10 min) Run the kit; inject mistakes 2 and 5 and watch the edge cases fail.
+
+**Homework:** HDU 2609, HDU 3374; strong students read the Lyndon array section and try Run Enumerate.
+
+**Board example:** `abcabcabab` with pointers $i, k, j$ drawn under the letters; the moment $j = 8$ (the overview figure).
+
+**Questions to ask:** "Why does the end of the string act like a smaller letter?" "Why is the tail $w'$ read again and not emitted?" "Why can the last factor of $s$ not be the answer for rotations?"
+
+**Typical mistakes:** Common Mistakes 2 (strict `<`), 1 (`if` instead of `while`), 4 (Duval on $s$ alone) and 5 (the two-pointer guards).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Lyndon factorization](https://cp-algorithms.com/string/lyndon_factorization.html) (Duval's algorithm with the same three cases, the minimal cyclic shift via $s + s$; it states a $4n - 3$ bound, this page proves fewer than $2n$).
+- J.-P. Duval, "Factorizing words over an ordered alphabet", *Journal of Algorithms* 4(4), 1983, 363–381.
+- K. S. Booth, "Lexicographically least circular substrings", *Information Processing Letters* 10(4–5), 1980, 240–242; Y. Shiloach, "Fast canonization of circular strings", *Journal of Algorithms* 2(2), 1981, 107–121.
+- K. T. Chen, R. H. Fox, R. C. Lyndon, "Free differential calculus, IV. The quotient groups of the lower central series", *Annals of Mathematics* 68(1), 1958, 81–95.
+- H. Bannai, T. I, S. Inenaga, Y. Nakashima, M. Takeda, K. Tsuruta, "The 'Runs' Theorem", *SIAM Journal on Computing* 46(5), 2017.
+- M. Lothaire, *Combinatorics on Words* (Cambridge, 1997), chapter 5 "Lyndon words" (the standard textbook source for Lemmas 1–4).
+- Library Checker, [Lyndon Factorization](https://judge.yosupo.jp/problem/lyndon_factorization) and [Run Enumerate](https://judge.yosupo.jp/problem/runenumerate) (statements and reference solutions in the library-checker-problems repository).
+
+**Repo anchors:**
+
+- Template: [lyndon.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/strings/lyndon.cpp) and its stress test `lyndon.test.cpp`
+- [Lyndon Factorization And Minimum Rotation ladder](../../../practice/ladders/strings/lyndon-minimum-rotation/): [Lyndon Factorization](../../../practice/ladders/strings/lyndon-minimum-rotation/lyndonfactorization/), [Minimal Rotation](../../../practice/ladders/strings/lyndon-minimum-rotation/minimalrotation/)
+- [Lyndon Factorization hot sheet](../../../notebook/lyndon-minimum-rotation-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Suffix Array And LCP](../suffix-array-lcp/) (all suffixes and rotations in order, the Lyndon array), [De Bruijn Sequence](../../graphs/de-bruijn-sequence/) (generating Lyndon words), and [Burnside's lemma](../../combinatorics/burnside-polya/) (counting necklaces).
