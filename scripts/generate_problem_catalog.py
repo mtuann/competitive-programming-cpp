@@ -1670,7 +1670,14 @@ USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
 CONTEST_TOPIC_SOURCES = {"editorial", "archive-editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags", "vnoj-editorial"}
 CONTEST_URL_BLOCKLIST = ("apio-olympiad.org",)  # the old APIO domain now serves a gambling site (2026-12-03)
 # Tasks per round of each series, when it is fixed: (first year, last year) -> count.
-CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)], "apio": [((2013, 9999), 3)], "voi": [((2011, 9999), 3)]}
+# (years, tasks per round[, round ids the rule applies to]); without round ids the rule applies to every round.
+CONTEST_ROUND_SIZES = {
+    "ioi": [((2010, 2010), 4), ((2011, 9999), 3)],
+    "apio": [((2013, 9999), 3)],
+    "voi": [((2011, 9999), 3)],
+    # JOI: Final Round 5 tasks (the 2026 Semifinal Stage 6); camp days 3 tasks, day 1 had 4 in 2013-2015.
+    "joi": [((2013, 9999), 5, {"ho"}), ((2026, 9999), 6, {"sf"}), ((2013, 2015), 4, {"d1"}), ((2016, 9999), 3, {"d1"}), ((2013, 9999), 3, {"d2", "d3", "d4"})],
+}
 
 
 def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str]) -> None:
@@ -1738,8 +1745,9 @@ def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str
                 if t.get("checked") not in (None, "agent", "teacher"):
                     append_issue(issues, f"{label} {where}: checked must be 'agent' or 'teacher'.")
         for (year, rnd), count in rounds.items():
-            for (lo, hi), size in CONTEST_ROUND_SIZES.get(series, []):
-                if lo <= (year or 0) <= hi and count != size:
+            for rule in CONTEST_ROUND_SIZES.get(series, []):
+                (lo, hi), size = rule[0], rule[1]
+                if lo <= (year or 0) <= hi and (len(rule) < 3 or rnd in rule[2]) and count != size:
                     append_issue(issues, f"{label}: {year} {rnd} has {count} tasks, expected {size}.")
 
 

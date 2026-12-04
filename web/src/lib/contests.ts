@@ -56,6 +56,8 @@ export interface ContestEdition {
 	label: string;
 	/** Part of the series page this edition is listed in (ICPC Vietnam: regional, national, provincial). */
 	section?: string;
+	/** Short name of this edition's contest when it differs from the series' (JOI camp: "JOI SC"). */
+	short?: string;
 	links?: { official?: string; solutions?: string; tests?: string; problemset?: string; standings?: string; scoreboard?: string; sketches?: string };
 	rounds: ContestRound[];
 }
@@ -114,6 +116,17 @@ export const SERIES: SeriesInfo[] = [
 		name: { en: 'Vietnam Olympiad in Informatics', vi: 'Kỳ thi chọn học sinh giỏi quốc gia môn Tin học' },
 		who: { en: 'Vietnamese upper-secondary students, two days of three tasks; the first step towards the IOI team.', vi: 'Học sinh THPT Việt Nam, hai ngày thi, mỗi ngày ba bài; bước đầu tiên để vào đội tuyển IOI.' },
 		data: bySeries.get('voi'),
+	},
+	{
+		key: 'joi',
+		page: 'contests/joi',
+		short: 'JOI',
+		name: { en: 'Japanese Olympiad in Informatics (Final Round and Spring Camp)', vi: 'Olympic Tin học Nhật Bản (vòng chung kết và trại xuân)' },
+		who: {
+			en: 'Japanese secondary-school students: a five-task Final Round, then a four-day Spring Camp that selects the IOI team.',
+			vi: 'Học sinh phổ thông Nhật Bản: vòng chung kết năm bài, rồi trại xuân bốn ngày thi để chọn đội tuyển IOI.',
+		},
+		data: bySeries.get('joi'),
 	},
 	{
 		key: 'icpc-vn',
@@ -181,7 +194,7 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 			const ed = d.editions.find((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
 			// Several rounds in one edition (IOI days), or one round per edition split into sections (ICPC VN).
 			const round = ed && (ed.rounds.length > 1 || ed.section) ? ` ${ed.rounds.find((r) => r.id === p.round)!.label}` : '';
-			const label = `${s.short} ${ed?.season ?? p.year}${round}`;
+			const label = `${ed?.short ?? s.short} ${ed?.season ?? p.year}${round}`;
 			for (const t of p.topics)
 				add(t.slug, { series: s.key, short: s.short, page: s.page, year: p.year, label, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });
 		}

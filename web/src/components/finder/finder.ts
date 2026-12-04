@@ -282,6 +282,7 @@ export const CONTEST_SERIES = [
 	{ key: 'ioi', short: 'IOI', name: 'International Olympiad in Informatics', page: 'contests/ioi' },
 	{ key: 'apio', short: 'APIO', name: 'Asia-Pacific Informatics Olympiad', page: 'contests/apio' },
 	{ key: 'voi', short: 'VOI', name: 'Vietnam Olympiad in Informatics', page: 'contests/voi' },
+	{ key: 'joi', short: 'JOI', name: 'Japanese Olympiad in Informatics (Final Round and Spring Camp)', page: 'contests/joi' },
 	{ key: 'icpc-vn', short: 'ICPC VN', name: 'ICPC Vietnam (National and Regional)', page: 'contests/icpc-vietnam' },
 	{ key: 'apc', short: 'ICPC APC', name: 'ICPC Asia Pacific Championship', page: 'contests/icpc-apc' },
 	{ key: 'icpc-wf', short: 'ICPC WF', name: 'ICPC World Finals', page: 'contests/icpc-world-finals' },
@@ -296,7 +297,7 @@ export interface ContestStat {
 
 /** The parts of data/contests/<key>.json the Finder reads (see ContestData in src/lib/contests.ts). */
 export interface ContestFile {
-	editions: { year: number; season?: number; section?: string; rounds: { id: string; label: string }[] }[];
+	editions: { year: number; season?: number; section?: string; short?: string; rounds: { id: string; label: string }[] }[];
 	problems: {
 		id: string;
 		year: number;
@@ -319,6 +320,8 @@ export interface ContestRow {
 	page: string;
 	/** The year in the contest's name (ICPC WF 2023 was held in 2024). */
 	year: number;
+	/** Short name of the task's contest when it differs from the series' (JOI camp: "JOI SC"). */
+	contestShort?: string;
 	/** Round label when the contest has several (IOI Day 1 / Day 2), else ''. */
 	round: string;
 	/** Task letter (ICPC) or number. */
@@ -345,6 +348,7 @@ export function flattenContest(series: (typeof CONTEST_SERIES)[number], file: Co
 			seriesName: series.name,
 			page: series.page,
 			year: ed?.season ?? p.year,
+			...(ed?.short ? { contestShort: ed.short } : {}),
 			round,
 			num: String(p.letter ?? p.number),
 			name: p.name,
@@ -371,7 +375,7 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 	const topics = row.topics.map((s) => labels.get(s) ?? titleCase(s.split('/').pop() ?? s));
 	const archive = docHref(row.page, base, lang);
 	const round = lang === 'vi' ? row.round.replace(/^Day /, 'Ngày ') : row.round;
-	const source = [`${row.short} ${row.year}`, round].filter(Boolean).join(' ');
+	const source = [`${row.contestShort ?? row.short} ${row.year}`, round].filter(Boolean).join(' ');
 	return {
 		id: `c:${row.id}`,
 		kind: 'contest',
@@ -402,6 +406,7 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 			row.round,
 			round,
 			`${row.short} ${row.year}`,
+			...(row.contestShort ? [row.contestShort, `${row.contestShort} ${row.year}`] : []),
 			row.num,
 			'official contest',
 			...row.topics,
