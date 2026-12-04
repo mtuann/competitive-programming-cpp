@@ -16,7 +16,6 @@ Topics are not produced here; existing ones are kept (see common.merge_topics).
 from __future__ import annotations
 
 import argparse
-import datetime
 import hashlib
 import html
 import json
@@ -30,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import CACHE_DIR, DELAY_SECONDS, USER_AGENT, Fetcher, merge_topics, norm_name, write  # noqa: E402
+from common import CACHE_DIR, DELAY_SECONDS, USER_AGENT, Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, need_network, norm_name, retrieved, write  # noqa: E402
 
 SERIES = "icpc-wf"
 ICPC_FILES = "https://icpc.global/worldfinals/problems/{season}-ICPC-World-Finals/"
@@ -106,7 +105,10 @@ EDITIONS = [
     {"key": "2024c", "year": 2024, "season": 2024, "nth": "48th", "host": "Astana", "round": "wf48",
      "official": "https://worldfinals.icpc.global/2024/",
      "kattis": ["ICPC World Finals 2024"],
-     "scoreboard": wb("20241004062117", "https://scoreboard.icpc.global/2024/scoreboard/?static=1&_=1726743661231")},
+     # The snapshot read for the final check and the solved counts; readers get a later snapshot of the same final
+     # board (the first one stopped loading in the Wayback Machine; found by scripts/check_external_links.py).
+     "scoreboard": wb("20241004062117", "https://scoreboard.icpc.global/2024/scoreboard/?static=1&_=1726743661231"),
+     "scoreboard_link": wb("20250225155243", "https://scoreboard.icpc.global/2024/scoreboard/")},
     {"key": "2025", "year": 2025, "season": 2025, "nth": "49th", "host": "Baku",
      "official": "https://worldfinals.icpc.global/2025/",
      "kattis": ["ICPC World Finals 2025"],
@@ -134,6 +136,7 @@ def head(url: str, refresh: bool) -> tuple[int, str]:
     if path.exists() and not refresh:
         d = json.loads(path.read_text())
         return d["status"], d["type"]
+    need_network(url)
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -157,6 +160,7 @@ def get_bytes(url: str, refresh: bool) -> bytes:
     path = cache_path(url, "bin")
     if path.exists() and not refresh:
         return path.read_bytes()
+    need_network(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=120) as response:
         body = response.read()
@@ -268,7 +272,9 @@ def kattis_problems(fetch: Fetcher, sources: list[str]) -> dict[str, tuple[str, 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--refresh", action="store_true")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
 
     editions, problems, warnings = [], [], []
@@ -337,7 +343,7 @@ def main() -> None:
             "solutions": solutions,
             "sketches": sketches,
             "tests": tests,
-            "scoreboard": ed.get("scoreboard"),
+            "scoreboard": ed.get("scoreboard_link") or ed.get("scoreboard"),
         }
         editions.append(
             {
@@ -357,7 +363,7 @@ def main() -> None:
         "series": SERIES,
         "name": "ICPC World Finals",
         "short": "ICPC WF",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved(SERIES),
         "note": (
             "Built by scripts/contests/build_icpc_wf.py from the official problem sets, solution sketches and test data on "
             "icpc.global and worldfinals.icpc.global, the final scoreboards and Kattis. One edition per World Finals; "

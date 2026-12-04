@@ -23,7 +23,6 @@ Topics are not produced here; existing ones are kept (see common.merge_topics), 
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import json
 import re
@@ -32,7 +31,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DATA_DIR, merge_topics, write  # noqa: E402
+from common import DATA_DIR, add_rebuild_args, apply_rebuild_args, merge_topics, retrieved, write  # noqa: E402
 
 SERIES = "voi-tst"
 VNOJ = "https://oj.vnoi.info"
@@ -126,7 +125,9 @@ def parse_contest_list(pages: list[Path]) -> dict[str, dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--saved", type=Path, default=Path.home() / "Downloads" / "VNOJ", help="folder with the saved pages")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     saved: Path = args.saved.expanduser()
 
     day_pages = saved_files(saved, "Kỳ thi chọn đội tuyển Olympic ")
@@ -211,7 +212,7 @@ def main() -> None:
         "name": "Vietnam Olympiad Team Selection Test",
         "short": "VOI TST",
         "lang": "vi",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved(SERIES),
         "note": NOTE,
         "sources": {"judge": f"{VNOJ}/contests/?search=TST"},
         "difficulty": "none",

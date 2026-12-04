@@ -15,13 +15,12 @@ Topics are not produced here; existing ones are kept (see common.merge_topics).
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import re
 import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
-from common import Fetcher, merge_topics, norm_name, write  # noqa: E402
+from common import Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, norm_name, retrieved, write  # noqa: E402
 
 STATS = "https://stats.ioinformatics.org/tasks/"
 CONTESTS = "https://ioinformatics.org/page/contests/10"
@@ -73,7 +72,9 @@ def main() -> None:
     parser.add_argument("--first", type=int, default=2010)
     parser.add_argument("--last", type=int, default=2026)
     parser.add_argument("--refresh", action="store_true")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
 
     stats = [r for r in parse_stats(fetch.get(STATS)) if args.first <= r["year"] <= args.last]
@@ -152,7 +153,7 @@ def main() -> None:
         "series": "ioi",
         "name": "International Olympiad in Informatics",
         "short": "IOI",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved("ioi"),
         "note": "Built by scripts/contests/build_ioi.py from the IOI statistics site, the official IOI year pages, oj.uz and the official IOI Codeforces group. Practice (day 0) tasks are not included. Topics are added by hand from the official solutions; see the contest-archive rules on the page.",
         "sources": {"stats": STATS, "official": CONTESTS, "judge": f"{OJ}/problems/source/ioi", "virtual": CF_GROUP},
         "difficulty": "ioi-average",

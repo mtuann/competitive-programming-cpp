@@ -15,14 +15,13 @@ Topics are not produced here; existing ones are kept (see common.merge_topics).
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import json
 import re
 import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
-from common import Fetcher, merge_topics, norm_name, write  # noqa: E402
+from common import Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, norm_name, retrieved, write  # noqa: E402
 
 REPO = "icpc-apac-org/icpc-apc-problem-archive"
 BRANCH = "master"
@@ -92,7 +91,9 @@ def scoreboard(page: str) -> tuple[list[str], list[int], int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--refresh", action="store_true")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
 
     years = archive(json.loads(fetch.get(TREE)))
@@ -189,7 +190,7 @@ def main() -> None:
         "series": "apc",
         "name": "ICPC Asia Pacific Championship",
         "short": "APC",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved("apc"),
         "note": (
             "Built by scripts/contests/build_apc.py from the official problem archive (icpc-apac-org on GitHub), the "
             "ICPC Asia Pacific council pages on icpc.jp (problem set, analysis, scoreboard) and the official live "

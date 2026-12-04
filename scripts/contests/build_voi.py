@@ -28,7 +28,6 @@ without topics gets a "no_topic" reason.
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import json
 import re
@@ -37,7 +36,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DATA_DIR, merge_topics, write  # noqa: E402
+from common import DATA_DIR, add_rebuild_args, apply_rebuild_args, merge_topics, retrieved, write  # noqa: E402
 
 VNOJ = "https://oj.vnoi.info"
 NAME_RE = re.compile(r"^VOI (\d\d) -? ?Bài (\d+) - (.+)$")
@@ -313,7 +312,9 @@ def parse_wiki_lists(page: Path | None) -> dict[int, list[str]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--saved", type=Path, default=Path.home() / "Downloads" / "VNOJ", help="folder with the saved pages")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     saved: Path = args.saved.expanduser()
 
     list_pages = sorted(saved.glob("https-:oj.vnoi.info:problems:?search=VOI&page=*.html"))
@@ -442,7 +443,7 @@ def main() -> None:
         "name": "Vietnam Olympiad in Informatics",
         "short": "VOI",
         "lang": "vi",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved("voi"),
         "note": NOTE,
         "sources": {"judge": f"{VNOJ}/problems/?search=VOI", "contests": f"{VNOJ}/contests/?search=VOI"},
         "difficulty": "vnoj-points",

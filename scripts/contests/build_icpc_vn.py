@@ -19,14 +19,14 @@ Sources (all public, fetched politely and cached in .cache/contests/; PDFs and Z
 
 Scoreboards are linked, never copied: they carry contestants' names. No difficulty is computed (see the data note).
 
-Usage: python3 scripts/contests/build_icpc_vn.py [--refresh] [--vnoj-dir ~/Downloads/VNOJ]
-Topics are not produced here; existing ones (and no_topic records) are kept (see common.merge_topics).
+Usage: python3 scripts/contests/build_icpc_vn.py [--refresh] [--vnoj-dir ~/Downloads/VNOJ] [--cache-only] [--out DIR]
+Topics are not produced here; existing ones (and no_topic records) are kept (see common.merge_topics), and so are the
+VNOJ codes and the retrieved date of the committed file (see attested_vnoj_codes and common.retrieved).
 """
 
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import io
 import json
@@ -38,7 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_icpc_wf import clean, get_bytes, kattis_problems, pdf_pages  # noqa: E402
-from common import ROOT, Fetcher, merge_topics, norm_name, write  # noqa: E402
+from common import ROOT, Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, norm_name, previous, retrieved, write  # noqa: E402
 
 SERIES = "icpc-vn"
 REPO = "icpcvn/icpcvn.github.io"
@@ -203,14 +203,23 @@ def attested_vnoj_codes(fetch: Fetcher, vnoj_dir: Path | None) -> dict[str, list
             text = path.read_text(encoding="utf-8", errors="replace")
             for code, name in re.findall(r'href="(?:https://oj\.vnoi\.info)?/problem/(icpc\d\d_[a-z0-9_]+)"[^>]*>([^<]*)<', text):
                 codes.setdefault(code.lower(), []).append(html.unescape(name).strip())
+    # Codes an earlier build attested (from pages saved then) stay, so a rebuild without those pages keeps the
+    # VNOJ mirrors instead of dropping them.
+    for p in previous(SERIES).get("problems", []):
+        for m in p.get("mirrors", []):
+            if m.get("judge") == "vnoj":
+                codes.setdefault(m["code"], []).append(p["name"])
     return {c: n for c, n in codes.items() if re.fullmatch(r"icpc\d\d_[a-z0-9]+(?:_[a-z0-9]+)?_[a-z]", c)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--refresh", action="store_true")
-    parser.add_argument("--vnoj-dir", type=Path, help="folder of VNOJ pages saved by hand (read as text only)")
+    parser.add_argument("--vnoj-dir", type=Path, default=Path.home() / "Downloads" / "VNOJ",
+                        help="folder of VNOJ pages saved by hand (read as text only)")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
 
     paths = [t["path"] for t in json.loads(fetch.get(TREE))["tree"] if t["type"] == "blob"]
@@ -344,7 +353,7 @@ def main() -> None:
         "series": SERIES,
         "name": "ICPC Vietnam",
         "short": "ICPC VN",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved(SERIES),
         "note": (
             "Built by scripts/contests/build_icpc_vn.py from the official ICPC Vietnam archive "
             "(icpcvn.github.io, linked by the organizer VAIP from olp.vn): problem sets, scoreboards, editorials and "
@@ -375,7 +384,7 @@ def main() -> None:
         "problems": problems,
     }
     path = write(SERIES, data)
-    print(f"wrote {path.relative_to(ROOT)}: {len(editions)} contests, {len(problems)} problems")
+    print(f"wrote {path}: {len(editions)} contests, {len(problems)} problems")
     for e in editions:
         rows = [p for p in problems if p["id"].startswith(f"{SERIES}-{e['key']}-")]
         print(f"  {e['key']:<22} {len(rows):>2} problems, judge {sum('judge' in p['links'] for p in rows):>2}, "

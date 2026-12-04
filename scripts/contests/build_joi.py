@@ -28,7 +28,6 @@ Topics are not produced here; existing ones (and no_topic records) are kept (see
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import re
 import sys
@@ -36,7 +35,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import Fetcher, merge_topics, write  # noqa: E402
+from common import Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, retrieved, write  # noqa: E402
 
 SERIES = "joi"
 ARCHIVE = "https://www.ioi-jp.org/problem_archive"
@@ -225,7 +224,9 @@ def camp_contests(year: int) -> list[tuple[str, int | None]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--refresh", action="store_true")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
     finals, camps = page_urls(fetch)
 
@@ -363,7 +364,7 @@ def main() -> None:
         "series": SERIES,
         "name": "Japanese Olympiad in Informatics",
         "short": "JOI",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved(SERIES),
         "note": (
             "Built by scripts/contests/build_joi.py from the official JOI pages (www2.ioi-jp.org, listed on "
             "www.ioi-jp.org/problem_archive) and JOI's past-problem contests on AtCoder. One edition per contest, keyed "

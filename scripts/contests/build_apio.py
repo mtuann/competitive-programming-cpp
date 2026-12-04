@@ -20,14 +20,13 @@ Topics are not produced here; existing ones are kept (see common.merge_topics).
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import re
 import sys
 import urllib.parse
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
-from common import Fetcher, merge_topics, norm_name, write  # noqa: E402
+from common import Fetcher, add_rebuild_args, apply_rebuild_args, merge_topics, norm_name, retrieved, write  # noqa: E402
 
 OJ = "https://oj.uz"
 WB = "https://web.archive.org/web"
@@ -153,7 +152,9 @@ def main() -> None:
     parser.add_argument("--first", type=int, default=2013)
     parser.add_argument("--last", type=int, default=2026)
     parser.add_argument("--refresh", action="store_true")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     fetch = Fetcher(args.refresh)
 
     statements_2020 = host_2020_statements(fetch.get(HOST_2020)) if args.first <= 2020 <= args.last else {}
@@ -222,7 +223,7 @@ def main() -> None:
         "series": "apio",
         "name": "Asia-Pacific Informatics Olympiad",
         "short": "APIO",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved("apio"),
         "note": NOTE,
         "sources": {"judge": f"{OJ}/problems/source/apio"},
         "difficulty": "none",

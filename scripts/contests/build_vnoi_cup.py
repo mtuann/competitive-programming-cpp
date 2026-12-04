@@ -28,7 +28,6 @@ Topics are not produced here; existing ones are kept (see common.merge_topics), 
 from __future__ import annotations
 
 import argparse
-import datetime
 import html
 import json
 import re
@@ -37,7 +36,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DATA_DIR, merge_topics, write  # noqa: E402
+from common import DATA_DIR, add_rebuild_args, apply_rebuild_args, merge_topics, retrieved, write  # noqa: E402
 
 SERIES = "vnoi-cup"
 VNOJ = "https://oj.vnoi.info"
@@ -130,7 +129,9 @@ def saved_pages(folder: Path) -> list[tuple[int, str, Path]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--saved", type=Path, default=Path.home() / "Downloads" / "VNOJ", help="folder with the saved pages")
+    add_rebuild_args(parser)
     args = parser.parse_args()
+    apply_rebuild_args(args)
     saved: Path = args.saved.expanduser()
 
     pages = saved_pages(saved)
@@ -225,7 +226,7 @@ def main() -> None:
         "name": "VNOI Cup",
         "short": "VNOI Cup",
         "lang": "en",
-        "retrieved": datetime.date.today().isoformat(),
+        "retrieved": retrieved(SERIES),
         "note": NOTE,
         "sources": {"judge": f"{VNOJ}/contests/", "solutions": "https://github.com/VNOI-Admin/vnoi-cup"},
         "difficulty": "contest-points",

@@ -10,8 +10,10 @@ skeleton is rebuilt: merge_topics() copies the "topics" list of every problem id
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
+import os
 import time
 import urllib.request
 from pathlib import Path
@@ -21,6 +23,31 @@ DATA_DIR = ROOT / "data" / "contests"
 CACHE_DIR = ROOT / ".cache" / "contests"
 USER_AGENT = "Mozilla/5.0 (compatible; cp-archive-builder/1.0)"
 DELAY_SECONDS = 0.7
+# CONTESTS_CACHE_ONLY=1: never touch the network; a page missing from the cache is an error (for test rebuilds).
+# CONTESTS_OUT_DIR=<dir>: write <series>.json there instead of data/contests/ (the previous file is still read
+# from data/contests/ for the fields a builder cannot regenerate).
+# Both can also be set with --cache-only / --out on the builders that take them (see add_rebuild_args).
+CACHE_ONLY = os.environ.get("CONTESTS_CACHE_ONLY") == "1"
+OUT_DIR = Path(os.environ["CONTESTS_OUT_DIR"]) if os.environ.get("CONTESTS_OUT_DIR") else None
+FETCHED: list[str] = []  # URLs requested from the network in this run
+
+
+def need_network(url: str) -> None:
+    """Called before every network request; refuses in cache-only mode, else records that a source was fetched."""
+    if CACHE_ONLY:
+        raise SystemExit(f"cache-only mode: {url} is not in {CACHE_DIR}")
+    FETCHED.append(url)
+
+
+def add_rebuild_args(parser) -> None:
+    parser.add_argument("--cache-only", action="store_true", help="never fetch; fail on a page missing from the cache")
+    parser.add_argument("--out", type=Path, help="write <series>.json into this folder instead of data/contests/")
+
+
+def apply_rebuild_args(args) -> None:
+    global CACHE_ONLY, OUT_DIR
+    CACHE_ONLY = CACHE_ONLY or args.cache_only
+    OUT_DIR = args.out or OUT_DIR
 
 
 class Fetcher:
@@ -33,6 +60,7 @@ class Fetcher:
         path = CACHE_DIR / f"{key}.html"
         if path.exists() and not self.refresh:
             return path.read_text(encoding="utf-8", errors="replace")
+        need_network(url)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=60) as response:
             body = response.read().decode("utf-8", errors="replace")
@@ -61,8 +89,22 @@ def merge_topics(series: str, problems: list[dict]) -> None:
                 p["no_topic"] = old[p["id"]]["no_topic"]
 
 
-def write(series: str, data: dict) -> Path:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+def previous(series: str) -> dict:
+    """The committed data file of a series ({} if there is none)."""
     path = DATA_DIR / f"{series}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def retrieved(series: str) -> str:
+    """The "retrieved" date: today only when this run fetched a source from the network (--refresh or a cache
+    miss) or there is no earlier file; a rebuild from the cache or from saved pages keeps the committed date."""
+    old = previous(series).get("retrieved")
+    return datetime.date.today().isoformat() if FETCHED or not old else old
+
+
+def write(series: str, data: dict) -> Path:
+    out_dir = OUT_DIR or DATA_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{series}.json"
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
