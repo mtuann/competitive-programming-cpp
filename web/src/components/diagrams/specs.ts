@@ -118,7 +118,7 @@ export const diagrams: Record<string, DiagramSpec> = {
 		title: t('The practice loop for one problem', 'Vòng luyện tập cho một bài'),
 		steps: [
 			{ text: t('Read the topic page up to its worked example', 'Đọc trang chủ đề đến hết ví dụ minh họa'), kind: 'start' },
-			{ text: t('Pick the first ladder problem; write the idea and its complexity before coding', 'Chọn bài đầu tiên của ladder; viết ý tưởng và độ phức tạp trước khi code') },
+			{ text: t('Open the Practice Ladder section at the end of the topic page and pick its first (Easy) problem; write the idea and its complexity before coding', 'Mở mục Lộ trình luyện tập ở cuối trang chủ đề, chọn bài đầu tiên (mức Dễ); viết ý tưởng và độ phức tạp trước khi code') },
 			{ text: t('Compile with warnings, test on the samples', 'Biên dịch có bật cảnh báo, chạy thử với test mẫu') },
 		],
 		branches: [
