@@ -44,6 +44,7 @@ const SIDEBAR_VI = {
 	Advanced: 'Nâng cao',
 	Practice: 'Luyện tập',
 	Contests: 'Đề thi chính thức',
+	'Learning Paths': 'Lộ trình theo mục tiêu',
 	'Build Kit': 'Bộ công cụ',
 	Cheatsheets: 'Bảng tra cứu nhanh (cheatsheet)',
 	Workflows: 'Quy trình',
