@@ -4,6 +4,7 @@
  */
 import { collect } from '../kit/types';
 import { EXAMPLE, hvSweep, type Seg } from './sweep';
+import { OIL_EXAMPLE, oilSweep, type OilInput } from './angular';
 
 export const stepsOf = (s: Seg[] = EXAMPLE) => collect(hvSweep(s, 'en'));
 
@@ -44,3 +45,19 @@ export const AREA_SAMPLE: [number, number, number, number][] = [
 	[3, 1, 7, 4],
 	[5, 3, 8, 6],
 ];
+
+/** Angular Sweep section: step indices of the Oil pivot demo (sample 1 divided by 10, pivot D3). */
+export const oilStepsOf = (i: OilInput = OIL_EXAMPLE) => collect(oilSweep(i, 'en'));
+
+export function angularSteps() {
+	const s = oilStepsOf();
+	const ev = (msg: string, dep: string, k = 0) => s.map((x, i) => [x, i] as const).filter(([x]) => x.msg === msg && x.args?.s === dep)[k][1];
+	return {
+		fold: s.findIndex((x) => x.msg.startsWith('fold')),
+		sorted: s.findIndex((x) => x.msg === 'sorted'),
+		addD5: ev('add', 'D5'),
+		addD1: ev('add', 'D1'),
+		removeD5: ev('remove', 'D5'),
+		total: s.length,
+	};
+}
