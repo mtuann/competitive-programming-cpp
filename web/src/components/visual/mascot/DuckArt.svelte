@@ -2,7 +2,7 @@
 	/**
 	 * Đức / Duck, the rubber-duck mascot, as one SVG. Pure drawing: no text inside the art, colors from CSS custom
 	 * properties (--duck-*), so it themes and translates. Static: renders with no client JS in Astro or in a
-	 * Svelte island. Decorative by default (`decorative`), otherwise labelled with the pose description.
+	 * Svelte island. Decorative by default (`decorative`), otherwise labeled with the pose description.
 	 */
 	import { POSE_LABEL, isPose, type Lang, type Pose } from './duck';
 

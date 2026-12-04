@@ -88,6 +88,8 @@ PROPER_NAMES = [
     "`colour`",  # the regex example colou?r on Regular Expressions And Finite Automata
     "colour(",  # APIO 2017 Rainbow: the grader calls the function colour()
     "Infinite games on finitely coloured graphs",  # W. Zielonka 1998, paper title on Game Theory
+    "Intercity Travelling",  # Codeforces 1009E
+    "'colour'",  # the regex example colou?r in RegexViz and its test (string literal)
 ]
 
 WORD = re.compile(r"[A-Za-z]+")
