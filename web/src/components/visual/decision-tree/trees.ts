@@ -602,4 +602,115 @@ export const trees: Record<string, DecisionTreeSpec> = {
 			],
 		},
 	},
+
+	// ------------------------------------------------------------------ advanced
+	advanced: {
+		area: 'advanced',
+		title: t('What makes this problem unusual?', 'Bài này lạ ở chỗ nào?'),
+		lead: t(
+			'Name the one thing that is unusual first: the format, the size, or what the judge accepts. Then follow it to a page.',
+			'Trước hết gọi tên điều bất thường duy nhất: hình thức bài, kích thước, hay thứ trang chấm chấp nhận. Rồi đi theo nó tới một trang.',
+		),
+		root: {
+			q: t('What is unusual about it?', 'Điều bất thường là gì?'),
+			answers: [
+				{
+					a: t('The judge answers your queries while you run', 'Trang chấm trả lời từng truy vấn khi bạn đang chạy'),
+					to: { topics: ['advanced/interactive-problems'], note: t('Print, flush, read; count the queries.', 'In, flush, đọc; đếm số truy vấn.') },
+				},
+				{
+					a: t('Two programs, and a message passed between them', 'Hai chương trình, và một thông điệp truyền giữa chúng'),
+					to: { topics: ['advanced/communication-tasks'] },
+				},
+				{
+					a: t('"Print any valid answer, or say it is impossible"', '"In ra một đáp án hợp lệ bất kỳ, hoặc báo không tồn tại"'),
+					to: { topics: ['advanced/constructive'] },
+				},
+				{
+					a: t('Each decision is final before the rest of the input arrives', 'Mỗi quyết định là chốt luôn, trước khi phần còn lại của đầu vào tới'),
+					to: { topics: ['advanced/online-algorithms'] },
+				},
+				{
+					a: t('The exact search looks exponential', 'Tìm kiếm chính xác trông như hàm mũ'),
+					to: {
+						q: t('Which quantity is small?', 'Đại lượng nào nhỏ?'),
+						hint: t('Read the limits, not the story.', 'Đọc giới hạn, không phải cốt truyện.'),
+						answers: [
+							{
+								a: t('n itself, about 30 to 45, and the choices are subsets', 'Chính n, khoảng 30 tới 45, và lựa chọn là các tập con'),
+								to: { topics: ['advanced/meet-in-the-middle'] },
+							},
+							{
+								a: t('A side parameter k (answer size, terminals) is tiny', 'Một tham số phụ k (cỡ đáp án, số đỉnh đặc biệt) rất nhỏ'),
+								to: { topics: ['advanced/parameterized-algorithms'] },
+							},
+							{
+								a: t('A numeric budget or total is moderate', 'Một ngân sách hay tổng số có giá trị vừa phải'),
+								to: { topics: ['advanced/complexity-and-hardness'], note: t('Pseudo-polynomial DP over the budget.', 'QHĐ giả đa thức theo ngân sách.') },
+							},
+							{
+								a: t('Nothing is small', 'Không có gì nhỏ'),
+								to: {
+									q: t('What does the judge accept?', 'Trang chấm chấp nhận gì?'),
+									answers: [
+										{
+											a: t('Any answer within a factor of the optimum', 'Mọi đáp án không quá một hệ số so với tối ưu'),
+											to: { topics: ['advanced/approximation-and-relaxation', 'advanced/metric-tsp-k-center'] },
+										},
+										{
+											a: t('Any valid output, scored by its quality', 'Mọi đầu ra hợp lệ, chấm điểm theo chất lượng'),
+											to: { topics: ['advanced/heuristic-optimization'] },
+										},
+										{
+											a: t('Only the exact optimum', 'Chỉ đáp án tối ưu chính xác'),
+											to: {
+												topics: ['advanced/np-hardness-reductions'],
+												note: t('Look for a promise or a special structure you missed.', 'Tìm một điều kiện đề bảo đảm hoặc cấu trúc đặc biệt bạn bỏ sót.'),
+											},
+										},
+									],
+								},
+							},
+						],
+					},
+				},
+				{
+					a: t('A random choice would make it easy', 'Một lựa chọn ngẫu nhiên sẽ làm bài dễ đi'),
+					to: {
+						q: t('Can one candidate be checked exactly and cheaply?', 'Có kiểm tra chính xác một ứng viên với chi phí rẻ được không?'),
+						answers: [
+							{
+								a: t('Yes: sample, verify, retry', 'Có: lấy mẫu, kiểm tra, thử lại'),
+								to: { topics: ['advanced/randomized-algorithms'], note: t('Las Vegas: always right, random time.', 'Las Vegas: luôn đúng, thời gian ngẫu nhiên.') },
+							},
+							{
+								a: t('No: bound the chance of a wrong answer', 'Không: chặn xác suất trả lời sai'),
+								to: { topics: ['advanced/randomized-algorithms', 'advanced/probabilistic-analysis-tail-bounds'] },
+							},
+						],
+					},
+				},
+				{
+					a: t('Optimize over real numbers: a point, a blend, a fraction', 'Tối ưu trên số thực: một điểm, một tỉ lệ pha trộn, một phân số'),
+					to: {
+						q: t('What shape is the objective?', 'Hàm mục tiêu có dạng gì?'),
+						answers: [
+							{
+								a: t('Linear, with linear constraints', 'Tuyến tính, ràng buộc cũng tuyến tính'),
+								to: { topics: ['advanced/simplex', 'advanced/optimization-and-duality'] },
+							},
+							{
+								a: t('Convex, with no closed form', 'Lồi, không có công thức đóng'),
+								to: { topics: ['advanced/gradient-descent'] },
+							},
+						],
+					},
+				},
+				{
+					a: t('The right algorithm, but too slow by a constant, or a stubborn WA', 'Đúng thuật toán, nhưng chậm một hằng số, hoặc WA mãi không tìm ra'),
+					to: { topics: ['advanced/algorithm-engineering'] },
+				},
+			],
+		},
+	},
 };

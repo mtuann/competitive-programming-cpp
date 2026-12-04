@@ -13,7 +13,7 @@ const nodes = (n: TreeNode): TreeNode[] => (isLeaf(n) ? [n] : [n, ...n.answers.f
 
 describe('area decision trees', () => {
 	it('has a tree for every core area and the audited extra areas', () => {
-		for (const area of ['foundations', 'data-structures', 'graphs', 'dp', 'greedy', 'math', 'combinatorics', 'strings', 'geometry']) {
+		for (const area of ['foundations', 'data-structures', 'graphs', 'dp', 'greedy', 'math', 'combinatorics', 'strings', 'geometry', 'advanced']) {
 			expect(trees[area], area).toBeDefined();
 			expect(trees[area].area).toBe(area);
 			expect(existsSync(`${docs}topics/${area}.mdx`), `overview page of ${area}`).toBe(true);
