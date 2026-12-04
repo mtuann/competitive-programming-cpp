@@ -1,0 +1,649 @@
+---
+title: "Phân tích khấu hao"
+description: "Chặn tổng chi phí của một dãy thao tác thay vì thao tác đắt nhất: phương pháp gộp tổng, phương pháp kế toán và phương pháp hàm thế, chứng minh trên mảng động (vì sao co lại ở 1/2 thì dao động mà 1/4 thì đúng), bộ đếm nhị phân, ngăn xếp multipop và ngăn xếp đơn điệu, hàng đợi hai ngăn xếp và deque tách đôi; khi nào khấu hao là không đủ (thời gian thực, lưu trữ bền vững, hoàn tác, hack bảng băm)."
+level: 2
+difficulty: core
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 95
+prerequisites:
+  - topics/foundations/stl
+  - topics/foundations/patterns/two-pointers
+  - topics/data-structures/monotonic-stack-queue
+related:
+  - topics/foundations/thinking/invariants-monovariants
+  - topics/data-structures/dsu
+  - topics/data-structures/hash-tables-universal-perfect
+  - topics/data-structures/splay-tree
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/dsu-rollback
+  - topics/advanced/online-algorithms
+templates:
+  - templates/data-structures/swag-deque.cpp
+translation:
+  sourceHash: "ad77f280ed56"
+  status: draft
+---
+
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import DynamicArrayViz from '~/components/viz/amortized-analysis/DynamicArrayViz.svelte';
+import DequeSplitViz from '~/components/viz/amortized-analysis/DequeSplitViz.svelte';
+import { dynamicArrayDemo } from '~/components/viz/amortized-analysis/dynamic-array';
+import { dequeDemo } from '~/components/viz/amortized-analysis/deque-split';
+import { overview, counterFigure, thrashFigure, stepIndex } from '~/components/viz/amortized-analysis/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const F = stepIndex();
+export const OV = overview('vi');
+export const CT = counterFigure('vi');
+export const TH2 = thrashFigure('vi', 2);
+export const TH4 = thrashFigure('vi', 4);
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển đến [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+Nhiều cấu trúc trên trang này có một thao tác chậm lẫn giữa các thao tác nhanh: `vector::push_back` thỉnh thoảng chép cả mảng,
+một ngăn xếp đơn điệu thỉnh thoảng lấy ra nửa số phần tử của nó, một lệnh `find` của DSU thỉnh thoảng đi qua một đường dài. **Phân tích khấu hao (amortized analysis)**
+chặn **tổng** chi phí của mọi dãy thao tác, để một bước đắt được trả bằng các bước rẻ quanh nó. Trang này gom ba phương pháp
+(gộp tổng, kế toán, hàm thế), chứng minh mỗi phương pháp trên các ví dụ chuẩn, và chỉ ra chỗ bảo đảm này dừng lại: giới hạn thời gian thực,
+lưu trữ bền vững và hoàn tác, và những input được dựng ra để tấn công bạn.
+
+## Nhìn nhanh
+
+- **Dùng khi:**
+  - một vòng lặp hay một thao tác thỉnh thoảng đắt, nhưng bạn lập luận được rằng nó **không thể đắt thường xuyên** (mỗi phần tử chỉ bị dời, lấy ra hay chép một số lần bị chặn);
+  - bạn thiết kế một cấu trúc thỉnh thoảng **dựng lại** hay **cân bằng lại** (mảng động, hàng đợi hai ngăn xếp, dựng lại bảng băm, deque tách đôi);
+  - đề có nhiều thao tác rẻ và một giới hạn thời gian tổng, và bạn cần chứng minh tổng là $O(n)$ hoặc $O(n \log n)$.
+- **Không dùng khi:**
+  - **từng thao tác một** phải nhanh: judge tương tác đo thời gian từng câu trả lời, hệ thống thời gian thực; khi đó bạn cần cận trường hợp xấu nhất ([Khử khấu hao](#khử-khấu-hao-từ-khấu-hao-sang-trường-hợp-xấu-nhất));
+  - cấu trúc được **lưu trữ bền vững (persistent)** hoặc **hoàn tác (rollback)**: một trạng thái cũ "giàu" có thể dùng lại, và cận bị phá ([Lưu trữ bền vững và hoàn tác](#lưu-trữ-bền-vững-và-hoàn-tác-phá-khấu-hao));
+  - chi phí phụ thuộc may rủi chứ không phụ thuộc lịch sử (băm): đó là cận **kỳ vọng**, một loại bảo đảm khác ([unordered_map](#unordered_map-khấu-hao-kỳ-vọng-và-bị-tấn-công)).
+- **Ý tưởng chính:** cho cấu trúc một **hàm thế (potential)** $\Phi \ge 0$ bắt đầu từ 0. Thao tác rẻ làm nó tăng một chút; thao tác đắt làm nó giảm khoảng bằng chi phí của nó. Khi đó chi phí khấu hao $\hat c = c + \Delta\Phi$ nhỏ với mọi thao tác, và tổng thật không vượt tổng khấu hao.
+- **Độ phức tạp:** một cận trên **tổng**: $m$ thao tác tốn tổng cộng $O(m \cdot \text{cận khấu hao})$; một thao tác đơn lẻ vẫn có thể tốn $\Theta(n)$. Bộ nhớ thì không khấu hao: mảng gấp đôi giữ tới gấp đôi kích thước, template giữ tới hai giá trị gộp cho mỗi phần tử, $O(n)$.
+- **Template:** [swag-deque.cpp](#cài-đặt) `SwagDeque<T, Op>`, một deque biết giá trị gộp với $O(1)$ khấu hao mỗi thao tác, chứng minh bằng hàm thế $\big||L| - |R|\big|$.
+- **Bẫy chính:** một lần dựng lại không **khôi phục hàm thế** (co lại khi còn một nửa, chuyển **toàn bộ** phần tử sang phía rỗng): mỗi lần dựng lại để cấu trúc sẵn sàng cho bước đắt tiếp theo, và tổng trở thành bình phương ([Lập luận sai thường gặp](#lập-luận-sai-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. chặn một tổng chi phí bằng phương pháp gộp tổng (đếm xem mỗi phần tử bị đụng tới bao nhiêu lần);
+  2. trả cho các bước đắt bằng tín dụng (kế toán) hoặc bằng hàm thế, và chứng minh cận;
+  3. chứng minh mảng gấp đôi, bộ đếm nhị phân, ngăn xếp đơn điệu, hàng đợi hai ngăn xếp và deque tách đôi là $O(1)$ khấu hao, và chỉ ra vì sao các quy tắc dựng lại sai thì không;
+  4. (Đi sâu hơn) nói khi nào khấu hao là không đủ, khử khấu hao một cấu trúc, và tìm lập luận khấu hao đằng sau DSU, cây splay, KMP, hai con trỏ và các trang khác có dùng nó.
+
+## Trước khi bắt đầu
+
+- **Cách `vector` lớn lên** ([STL](../stl/#vector-một-khối-liên-tiếp-gấp-đôi-khi-đầy)): sức chứa gấp đôi khi đầy, và việc chép tốn $O(n)$.
+- **Hai con trỏ** ([Hai con trỏ](../patterns/two-pointers/)): một con trỏ chỉ đi tới thì đi tổng cộng không quá $n$ bước.
+- **Ngăn xếp đơn điệu và SWAG** ([Ngăn xếp / hàng đợi đơn điệu](../../data-structures/monotonic-stack-queue/)): mỗi chỉ số được đẩy vào một lần và lấy ra nhiều nhất một lần; một hàng đợi từ hai ngăn xếp.
+- **Tổng**: $1 + 2 + 4 + \dots + 2^k = 2^{k+1} - 1$.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu dưới đây khó, hãy đọc trang được liên kết trước.
+
+1. Một `vector` sức chứa 8 đang giữ 8 phần tử. Lệnh `push_back` tiếp theo tốn bao nhiêu?
+2. Vì sao vòng lặp này là $O(n)$: `for (r = 0; r < n; ++r) { while (sum > S) sum -= a[l++]; ... }`?
+3. Tính $1 + 2 + 4 + 8 + 16$.
+
+<Hint title="Đáp án">
+1. Một khối mới sức chứa 16, 8 lần chép, rồi 1 lần ghi: 9 thao tác trên phần tử.
+2. `l` chỉ tăng và không bao giờ vượt `n`, nên thân `while` chạy tổng cộng không quá $n$ lần trên cả vòng lặp, chứ không phải $n$ lần cho mỗi `r`.
+3. $31 = 2^5 - 1$.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| actual cost | chi phí thật | công việc thật của thao tác $i$, ký hiệu $c_i$ (ghi, chép, lấy ra, lật bit) |
+| amortized cost | chi phí khấu hao | một con số $\hat c_i$ gán cho thao tác $i$ sao cho $\sum_{i \le k} c_i \le \sum_{i \le k} \hat c_i$ với mọi tiền tố $k$ |
+| aggregate method | phương pháp gộp tổng | chặn trực tiếp tổng $\sum c_i$ rồi chia cho số thao tác |
+| accounting method | phương pháp kế toán | mỗi thao tác bị tính một giá cố định; phần dư được cất làm **tín dụng (credit)** trên các phần của cấu trúc và trả cho công việc sau này; tín dụng không bao giờ âm |
+| potential method | phương pháp hàm thế | một hàm $\Phi$ của trạng thái, $\hat c_i = c_i + \Phi_i - \Phi_{i-1}$; cần $\Phi_k \ge \Phi_0$ với mọi $k$ |
+| worst-case bound | cận trường hợp xấu nhất | cận cho từng thao tác một |
+| expected bound | cận kỳ vọng | cận cho trung bình trên các lựa chọn ngẫu nhiên của thuật toán (băm, treap); khác với khấu hao |
+| deamortization | khử khấu hao | biến một cận khấu hao thành cận trường hợp xấu nhất bằng cách rải công việc đắt ra nhiều thao tác |
+
+## Bài toán mở đầu: Deque Operate All Composite
+
+> Ban đầu có một dãy rỗng $f$ các hàm bậc nhất. Xử lý $Q$ truy vấn:
+> `0 a b` thêm $ax + b$ vào **đầu**, `1 a b` thêm vào **cuối**, `2` xóa hàm ở đầu, `3` xóa hàm ở cuối,
+> `4 x` in $f_{r-1}(\dots f_l(x) \dots) \bmod 998\,244\,353$ với $f = (f_l, \dots, f_{r-1})$ (in $x$ nếu $f$ rỗng).
+> Giới hạn: $1 \le Q \le 5 \cdot 10^5$, $1 \le a < 998\,244\,353$, $0 \le b, x < 998\,244\,353$; chỉ xóa khi dãy khác rỗng.
+
+Đây là bài [Deque Operate All Composite](https://judge.yosupo.jp/problem/deque_operate_all_composite) trên Library Checker (giới hạn thời gian 5 s).
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `6`<br />`1 4 5`<br />`4 3`<br />`0 2 1`<br />`4 2`<br />`3`<br />`4 3` | `17`<br />`25`<br />`7` |
+| `1`<br />`4 1333` | `1333` |
+
+Tính tay: dãy là $(4x + 5)$, nên $f(3) = 17$; rồi $(2x + 1, 4x + 5)$: $2 \cdot 2 + 1 = 5$, $4 \cdot 5 + 5 = 25$; sau khi xóa hàm ở cuối, còn $(2x + 1)$: $7$.
+
+Phép hợp hàm có tính kết hợp nhưng không giao hoán và không có phép ngược rẻ, nên tổng tiền tố và deque đơn điệu không giúp được. Bản hàng đợi (thêm ở cuối, xóa ở đầu) là
+[SWAG](../../data-structures/monotonic-stack-queue/#gộp-trên-cửa-sổ-trượt-swag-hàng-đợi-biết-giá-trị-gộp): hai ngăn xếp, và mỗi phần tử được chuyển từ ngăn này sang ngăn kia **một lần**.
+Khi xóa ở **cả hai** đầu, "chuyển hết sang phía rỗng" có thể chuyển cùng những phần tử qua lại mãi. Việc của trang này là tìm quy tắc không bị như vậy, và **chứng minh** nó.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+Các thao tác $1, \dots, m$; $c_i$ = chi phí thật của thao tác $i$; $D_i$ = trạng thái sau thao tác đó ($D_0$ là trạng thái ban đầu); $\Phi(D_i) = \Phi_i$.
+Với deque: $L$ là **ngăn xếp đầu** (đỉnh của nó là đầu deque), $R$ là **ngăn xếp cuối** (đỉnh của nó là cuối deque), $k$ là số phần tử của phía khác rỗng khi một lệnh xóa thấy phía của mình rỗng.
+
+### Vét cạn
+
+Giữ các hàm trong một `std::deque` và áp dụng lần lượt từng hàm cho mỗi câu hỏi: $O(\text{kích thước})$ mỗi câu hỏi, $\Theta(Q^2) \approx 6 \cdot 10^{10}$ trong trường hợp xấu nhất (lời giải vét cạn của bộ kiểm thử).
+
+### Hai ngăn xếp, và câu hỏi về việc dựng lại
+
+Lưu deque thành hai ngăn xếp, mỗi ngăn có giá trị gộp chạy của nó (mẹo [SWAG](../../data-structures/monotonic-stack-queue/#gộp-trên-cửa-sổ-trượt-swag-hàng-đợi-biết-giá-trị-gộp) ở cả hai phía): thêm hoặc xóa ở một phía khác rỗng tốn $O(1)$, và đáp án là (giá trị gộp của $L$) rồi (giá trị gộp của $R$).
+Trường hợp khó duy nhất là xóa ở một phía **rỗng**: vài phần tử của ngăn kia phải chuyển sang, và cả hai giá trị gộp được dựng lại, tốn khoảng $k$.
+
+- **Chuyển cả $k$**: phía kia giờ rỗng. Thêm $n$ phần tử vào cuối, rồi xóa đầu, xóa cuối, xóa đầu, …: mỗi lần xóa chuyển tất cả, tổng cộng $\Theta(n^2)$.
+- **Chuyển một nửa**: hai phía giờ cân bằng. Lần xóa đắt tiếp theo chỉ có thể đến sau khoảng $k/2$ thao tác rẻ làm chúng **lệch** trở lại.
+
+"Chỉ đắt sau nhiều thao tác rẻ" chính là điều phân tích khấu hao đo. Cách chuẩn để biến nó thành chứng minh là một **hàm thế**: ở đây là độ lệch $\big||L| - |R|\big|$.
+
+### Ba phương pháp trên cùng một ví dụ
+
+Bắt đầu với cấu trúc đơn giản nhất có cùng dáng: một mảng động gấp đôi khi đầy. Mười hai lần push vào một mảng rỗng:
+
+<Matrix {...OV.m} />
+
+- **Gộp tổng.** Đếm tổng: số lần chép là $1 + 2 + 4 + 8 = 15$ (các cột tô màu), số lần ghi là 12, tổng cộng 27, ít hơn $3 \cdot 12$. Tổng quát, $n$ lần push chép $1 + 2 + \dots + 2^j < 2n$ phần tử (trang [STL](../stl/#vector-một-khối-liên-tiếp-gấp-đôi-khi-đầy) có chứng minh): ít hơn $3n$ thao tác, $O(1)$ mỗi thao tác **tính trung bình trên dãy**.
+- **Kế toán.** Tính mỗi lần push giá **3**: 1 trả cho lần ghi của nó, 2 để lại làm tín dụng trên phần tử mới. Khi sức chứa tăng từ $c$ lên $2c$, $c/2$ phần tử được push từ lần nới trước giữ $c$ tín dụng: vừa đủ để chép cả $c$ phần tử. Tín dụng không bao giờ âm, nên tổng chi phí không quá $3n$.
+- **Hàm thế.** Đặt $\Phi = 2 \cdot \text{size} - \text{cap}$ (hàng $\Phi$). Một lần push rẻ cộng 2 vào $\Phi$ và tốn 1: khấu hao 3. Một lần push chép $c$ phần tử tốn $c + 1$, nhưng $\Phi$ giảm từ $c$ xuống 2: khấu hao $c + 1 + 2 - c = 3$. Hàng "khấu hao" bằng 3 ở mọi cột (2 cho lần push đầu tiên).
+
+Điều cần để ý: ba phương pháp là cùng một lập luận viết theo ba cách. Gộp tổng nhanh nhất khi đời của mỗi phần tử đơn giản; kế toán cho bạn biết khoản tiết kiệm nằm **ở đâu**; hàm thế máy móc nhất và là cách mở rộng được tới cây splay và DSU. Hàng khấu hao cộng lại bằng $35 = 27 + \Phi_{12}$: 8 đơn vị còn nằm trong $\Phi$ được để dành cho lần nới tiếp theo.
+
+### Chạy được tới đâu
+
+- **Mảng động:** $10^6$ lần push chép $1 + 2 + \dots + 2^{19} = 1\,048\,575$ phần tử: $2\,048\,575$ thao tác, dưới $3 \cdot 10^6$.
+- **Deque, bài toán mở đầu:** với cách tách đôi, $m$ thao tác tốn không quá $2m$ đơn vị chuyển và xóa ([Bổ đề 4](#bổ-đề-4-deque-tách-đôi-có-khấu-hao-2)); các test lớn nhất của bộ kiểm thử ($Q = 5 \cdot 10^5$) chạy trong tối đa 0.19 s. Với "chuyển hết", input xen kẽ gồm $2.5 \cdot 10^5$ lần thêm và $2.5 \cdot 10^5$ lần xóa chuyển khoảng $k^2/2 \approx 3 \cdot 10^{10}$ phần tử: lỗi cài cố ý trong bộ kiểm thử chạy quá 20 s.
+
+<WillItPass rows={[{ ops: 3.1e10, label: 'chuyển cả k sang phía rỗng' }, { complexity: 'n', n: 1000000, label: 'tách đôi (≤ 2 mỗi thao tác)' }]} caption="Deque Operate All Composite, Q = 5·10⁵ · 5 s" />
+
+## Ví dụ minh họa từng bước
+
+**Phần 1: mảng động có nới và co.** Chín lần push, rồi bảy lần pop, với quy tắc "giảm nửa sức chứa khi mảng đầy không quá một phần tư" (quy tắc co $q = 4$).
+Hàm thế giờ là $\Phi = |2 \cdot \text{size} - \text{cap}|$: bằng 0 khi mảng đầy đúng một nửa, và tăng **cả** khi mảng đầy lên (để trả cho lần nới tiếp theo) lẫn khi mảng vơi đi (để trả cho lần co tiếp theo).
+Mỗi hình là một bước của [công cụ trực quan thứ nhất](#bài-tập-có-hướng-dẫn). Màu hổ phách = được chép ở bước này, xanh lá = được ghi ở bước này, xám = ô trống.
+
+<ArrayPointersFrame demo={dynamicArrayDemo} step={F.daGrow8} lang="vi" />
+
+Điều cần để ý: lần push thứ 5 gặp mảng đầy (size 4, cap 4, $\Phi = 4$). Nó chép 4 phần tử sang một khối 8 ô và ghi phần tử thứ năm: chi phí thật 5. Sau đó $\Phi = |10 - 8| = 2$, nên chi phí khấu hao là $5 + 2 - 4 = 3$.
+
+<ArrayPointersFrame demo={dynamicArrayDemo} step={F.daGrow16} lang="vi" />
+
+Điều cần để ý: lần push thứ 9 chép 8 phần tử (chi phí thật 9); $\Phi$ giảm từ 8 xuống 2: lại khấu hao 3. Các lần push 6, 7, 8 mỗi lần tốn 1 và tăng $\Phi$ thêm 2: chúng để dành 6 đơn vị, cộng với 3 của chính lần push này, trả cho 9.
+
+<ArrayPointersFrame demo={dynamicArrayDemo} step={F.daShrink} lang="vi" />
+
+Điều cần để ý: lần pop thứ năm để lại 4 phần tử trong 16 ô, đúng một phần tư, nên sức chứa giảm còn 8 và 4 phần tử được chép: chi phí thật 5. Các lần pop trước đó, khi mảng đã **dưới** một nửa, làm $\Phi$ tăng (từ 0 lúc size 8 lên 6 lúc size 5); giờ $\Phi$ giảm từ 6 về 0: khấu hao $5 + 0 - 6 = -1$.
+
+<ArrayPointersFrame demo={dynamicArrayDemo} step={F.daDone} lang="vi" />
+
+Điều cần để ý: 16 thao tác tốn tổng cộng 37; các chi phí khấu hao là $2, 3, \dots$ và không bao giờ quá 3, cộng lại bằng $37 + \Phi_{16} = 37$. Mọi dãy thao tác đều thỏa cùng cận này: [Bổ đề 2](#bổ-đề-2-mảng-gấp-đôi-với-quy-tắc-một-phần-tư).
+
+**Phần 2: bộ đếm nhị phân.** Tăng một bộ đếm 4 bit 8 lần từ 0. Một lần tăng lật các bit 1 ở cuối thành 0 và bit 0 kế tiếp thành 1. Các hàng tô màu lật từ 3 bit trở lên.
+
+<Matrix {...CT.m} />
+
+Điều cần để ý: số bit lật là $1, 2, 1, 3, 1, 2, 1, 4$: tổng cộng 15, ít hơn $2 \cdot 8$. Với $\Phi$ = số bit 1, một lần tăng xóa $t$ bit 1 tốn $t + 1$ và làm $\Phi$ thay đổi $1 - t$: khấu hao đúng bằng 2 ([Bổ đề 3](#bổ-đề-3-bộ-đếm-nhị-phân)).
+
+**Phần 3: deque tách đôi.** Thêm các phần tử $1, \dots, 6$ vào cuối, rồi xóa đầu, xóa cuối, xóa đầu, xóa cuối. Xanh dương = $L$, tím = $R$, hổ phách = được chuyển khi tách. Mỗi hình là một bước của [công cụ trực quan thứ hai](#bài-tập-có-hướng-dẫn), chạy hàm `split` của template.
+
+<ArrayPointersFrame demo={dequeDemo} step={F.dqSplit} lang="vi" />
+
+Điều cần để ý: lần xóa đầu đầu tiên thấy $L$ rỗng. $R$ giữ $k = 6$ phần tử; 3 phần tử gần đầu nhất sang $L$, đảo thứ tự để phần tử 1 nằm trên đỉnh. Cả hai giá trị gộp được dựng lại: 6 đơn vị công việc.
+
+<ArrayPointersFrame demo={dequeDemo} step={F.dqPopAfter} lang="vi" />
+
+Điều cần để ý: lần xóa tốn $1 + 6 = 7$, nhưng độ lệch giảm từ 6 xuống $|2 - 3| = 1$: khấu hao $7 + 1 - 6 = 2$. Ba lần xóa sau thấy phía của mình khác rỗng và tốn 1 mỗi lần. Tổng 16 cho 10 thao tác. Với "chuyển hết", cùng 10 thao tác tốn 28: $7, 6, 5, 4$ cho các lần xóa, vì mỗi lần chuyển lại để một phía rỗng.
+
+## Bài tập có hướng dẫn
+
+Công cụ trực quan thứ nhất chạy mô hình mảng động (khung code là một mô hình của `vector`, không phải file trong repo). Hãy dự đoán trước mỗi bước.
+
+1. Chạy ví dụ và dừng trước mỗi lần đổi kích thước. Dự đoán chi phí thật và chi phí khấu hao.
+2. Nhập `+ + + + + + + + + - + - + -` với quy tắc `2`. Dự đoán chi phí của từng thao tác trong sáu thao tác cuối.
+3. Cùng dãy thao tác với quy tắc `4`. Điều gì thay đổi, và vì sao?
+4. Nhập 16 lần push với quy tắc `0`. Cuối cùng $\Phi$ bằng bao nhiêu, và nó được để dành cho việc gì?
+
+<DynamicArrayViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+Push 2: chi phí thật 2, khấu hao 3; push 3: thật 3, khấu hao 3; push 5: 5 và 3; push 9: 9 và 3; pop thứ 5 (size 4 trên 16): thật 5, khấu hao −1; pop thứ 7 (size 2 trên 8): thật 3, khấu hao 1.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Thao tác nào cũng tốn 9: lần push nới 8 → 16 (8 lần chép), lần pop thấy 8 trên 16 = một nửa và co lại (8 lần chép), cứ thế. Chi phí khấu hao của mỗi lần pop là 15 với $\Phi = |2 \cdot \text{size} - \text{cap}|$: hàm thế không trả nổi, vì co lại ở một nửa để mảng **đầy**, $\Phi$ lại ở mức cao nhất.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Chỉ lần push đầu tiên chép (9); năm thao tác sau mỗi thao tác tốn 1: tổng 14. Sau khi nới lên 16 với 9 phần tử, mảng phải mất thêm 5 phần tử (còn 4) mới co lại.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+Size 16, cap 16: $\Phi = 16$. Nó trả cho 16 lần chép của lần push thứ 17.
+</Hint>
+
+Công cụ trực quan thứ hai chạy `split`, `pop_front` và `pop_back` của template trên các phần tử được đánh số (các giá trị gộp được dựng lại cùng lúc tách và tốn như nhau, nên được bỏ qua).
+
+1. Chạy ví dụ với quy tắc `half`, rồi với quy tắc `all`. So sánh hai tổng.
+2. Nhập `f+ f+ f+ f+ f+ b-` với quy tắc `half`. Những phần tử nào được chuyển, và chúng nằm trên $R$ theo thứ tự nào?
+3. Tìm một dãy không quá 12 thao tác mà `half` tách **hai** lần. Chi phí khấu hao có còn không quá 2 không?
+
+<DequeSplitViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+`half`: 16; `all`: 28 ($6$ lần thêm, rồi $7 + 6 + 5 + 4$). Với `all`, chi phí khấu hao chuyển sang màu đỏ: 6, 5, 4, 3 cho các lần xóa.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Deque là $5, 4, 3, 2, 1$ (đầu trước). $R$ rỗng, $k = 5$: 3 phần tử gần cuối nhất, $3, 2, 1$, sang $R$ với $1$ trên đỉnh; $L$ giữ $5, 4$. Lần xóa lấy 1 ra. Chi phí thật 6, $\Phi$ từ 5 xuống $|2 - 2| = 0$: khấu hao 1.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Ví dụ `b+ b+ b+ b+ b+ b+ f- f- f- f-`: lần xóa đầu tiên tách $k = 6$ (3 sang $L$, 3 ở lại), hai lần sau làm $L$ rỗng, và lần xóa thứ tư tách $k = 3$ (2 sang $L$, 1 ở lại): chi phí thật 4, $\Phi$ từ 3 xuống 0, khấu hao 1. Mọi chi phí khấu hao đều không quá 2, đúng như [Bổ đề 4](#bổ-đề-4-deque-tách-đôi-có-khấu-hao-2) hứa.
+</Hint>
+
+## Vì sao đúng
+
+### Bổ đề 1: Phương pháp hàm thế chặn tổng chi phí
+
+> Cho $\Phi$ ánh xạ trạng thái thành số thực, và $\hat c_i = c_i + \Phi_i - \Phi_{i-1}$. Nếu $\Phi_k \ge \Phi_0$ với mọi $k$, thì $\sum_{i=1}^k c_i \le \sum_{i=1}^k \hat c_i$ với mọi $k$. Đặc biệt, nếu $\hat c_i \le a$ với mọi $i$, thì $k$ thao tác bất kỳ tốn không quá $a k$.
+
+Chứng minh. Tổng triệt tiêu dần: $\sum_{i=1}^k \hat c_i = \sum_{i=1}^k c_i + \Phi_k - \Phi_0 \ge \sum_{i=1}^k c_i$. ∎
+
+Phương pháp kế toán chính là bổ đề này với $\Phi$ = số tín dụng đang cất trong cấu trúc (tín dụng $\ge 0$ và lúc đầu không có), còn phương pháp gộp tổng là trường hợp bạn tính thẳng $\sum c_i$. Điều kiện phải đúng với **mọi tiền tố**, không chỉ ở cuối: cận nói về mọi dãy, mà dãy có thể dừng bất cứ lúc nào. Trong thực tế hãy chọn $\Phi_0 = 0$ và $\Phi \ge 0$.
+
+### Bổ đề 2: Mảng gấp đôi với quy tắc một phần tư
+
+> Một mảng động gấp đôi sức chứa khi lệnh push thấy nó đầy, và giảm nửa sức chứa khi lệnh pop để nó đầy không quá một phần tư (sức chứa lớn hơn 1), có chi phí khấu hao không quá 3 cho mỗi push và mỗi pop, với $\Phi = |2 \cdot \text{size} - \text{cap}|$. Chép $s$ phần tử tốn $s$; một lần ghi hay một lần xóa tốn 1.
+
+Chứng minh. Gọi $s, c$ là size và sức chứa **trước** thao tác. Khi đó $\Phi_0 = 0$ và $\Phi \ge 0$.
+
+- *Push, không nới* ($s < c$): thật 1, $\Phi$ thay đổi $\pm 2$: khấu hao không quá 3.
+- *Push có nới* ($s = c \ge 1$): thật $c + 1$; $\Phi$ đi từ $c$ xuống $|2(c + 1) - 2c| = 2$: khấu hao $c + 1 + 2 - c = 3$. (Lần push đầu tiên, $c = 0$: thật 1, $\Phi$ từ 0 lên 1: khấu hao 2.)
+- *Pop, không co*: thật 1, $\Phi$ thay đổi $\pm 2$: khấu hao không quá 3.
+- *Pop có co*: size mới $s - 1$ thỏa $4(s - 1) \le c$. Nếu $c = 2$ thì $s = 1$: thật 1, $\Phi$ đi từ 0 lên $|0 - 1| = 1$, khấu hao 2. Nếu $c \ge 4$ thì $2s \le c/2 + 2 \le c$, nên $\Phi$ trước là $c - 2s$; sau đó sức chứa là $c/2$ và $2(s - 1) \le c/2$, nên $\Phi = c/2 - 2(s - 1)$. Thật $1 + (s - 1) = s$. Khấu hao $s + c/2 - 2(s - 1) - (c - 2s) = s + 2 - c/2 \le (c/4 + 1) + 2 - c/2 = 3 - c/4 \le 2$. ∎
+
+Bài test của công cụ trực quan kiểm tra cận này trên 3000 dãy ngẫu nhiên. Nếu co lại ở **một nửa** thì trường hợp cuối hỏng: ngay sau khi nới từ $c$ lên $2c$, mảng vừa hơn một nửa, và một lần pop co nó về một mảng **đầy** với $\Phi = c$. Đó là hiện tượng dao động của [Lập luận sai 2](#lập-luận-sai-thường-gặp).
+
+### Bổ đề 3: Bộ đếm nhị phân
+
+> Tăng một bộ đếm $k$ bit $n$ lần từ 0 lật ít hơn $2n$ bit.
+
+Ba chứng minh, mỗi phương pháp một chứng minh.
+
+- *Gộp tổng.* Bit $i$ lật sau mỗi $2^i$ lần tăng: $\lfloor n / 2^i \rfloor$ lần. Tổng cộng $\sum_{i \ge 0} \lfloor n/2^i \rfloor < n \sum_{i \ge 0} 2^{-i} = 2n$. (Với $n = 2^j$ tổng đúng bằng $2^{j+1} - 1$.)
+- *Kế toán.* Tính 2 cho mỗi lần tăng: 1 trả cho bit duy nhất chuyển từ 0 thành 1, 1 được cất làm tín dụng trên bit đó. Mỗi bit chuyển từ 1 về 0 trả bằng tín dụng của chính nó. Mỗi bit 1 giữ một tín dụng, nên tín dụng không bao giờ âm.
+- *Hàm thế.* $\Phi$ = số bit 1. Một lần tăng xóa $t$ bit 1 ở cuối và bật một bit tốn $t + 1$ và làm $\Phi$ thay đổi $1 - t$: khấu hao 2. (Khi quay vòng từ toàn bit 1 về 0, nó tốn $k$ và $\Phi$ giảm $k$: khấu hao 0.) ∎
+
+Cận cần **chỉ có phép tăng**. Nếu có cả phép giảm, xen kẽ quanh $2^{k-1}$ (`0111…1` ↔ `1000…0`): thao tác nào cũng lật cả $k$ bit.
+
+### Ngăn xếp và hàng đợi: mỗi phần tử bị đụng tới một số lần bị chặn
+
+- **Ngăn xếp multipop** (push, hoặc lấy ra tối đa $k$ phần tử): một phần tử được đẩy vào một lần và lấy ra nhiều nhất một lần, nên $m$ thao tác tốn không quá $2m$ (gộp tổng). Dưới dạng hàm thế, $\Phi$ = kích thước ngăn xếp: một lần push là $1 + 1 = 2$, một lần multipop lấy $p$ phần tử là $p - p = 0$ (một lần multipop rỗng tính là 1).
+- **Ngăn xếp đơn điệu**: cùng lập luận; vòng `while` lấy ra các chỉ số bị trội chạy tổng cộng không quá $n$ lần ([Ngăn xếp / hàng đợi đơn điệu](../../data-structures/monotonic-stack-queue/#vì-sao-đúng)). Hai con trỏ, các bước lùi của KMP và hộp của hàm Z là cùng một lập luận "một con trỏ chỉ đi một chiều".
+- **Hàng đợi hai ngăn xếp** (đẩy vào ngăn cuối, lấy ra từ ngăn đầu, chuyển toàn bộ ngăn cuối khi ngăn đầu rỗng): $\Phi = |\text{ngăn cuối}|$. Một lần push tốn $1 + 1 = 2$; một lần pop chuyển $k$ tốn $k + 1 - k = 1$. Chuyển **toàn bộ** là đúng ở đây vì phần tử chỉ đi một chiều: [SWAG](../../data-structures/monotonic-stack-queue/#gộp-trên-cửa-sổ-trượt-swag-hàng-đợi-biết-giá-trị-gộp) có cấu trúc này và giá trị gộp của nó.
+
+### Bổ đề 4: Deque tách đôi có khấu hao 2
+
+> Cho một deque gồm hai ngăn xếp $L, R$. Thêm hoặc xóa ở một phía khác rỗng tốn 1. Xóa ở một phía rỗng, khi phía kia có $k \ge 1$ phần tử, chuyển $\lceil k/2 \rceil$ phần tử gần đầu rỗng nhất sang (đảo thứ tự), giữ lại $\lfloor k/2 \rfloor$ phần tử kia, dựng lại cả hai giá trị gộp, rồi xóa: tốn $k + 1$. Với $\Phi = \big||L| - |R|\big|$, mọi thao tác có chi phí khấu hao không quá 2, nên $m$ thao tác tốn không quá $2m$.
+
+Chứng minh. $\Phi_0 = 0$ và $\Phi \ge 0$.
+
+- *Thêm, hoặc xóa ở phía khác rỗng:* thật 1, một ngăn xếp thay đổi 1, nên $\Phi$ thay đổi không quá 1: khấu hao không quá 2.
+- *Xóa ở phía rỗng:* trước đó một ngăn rỗng và ngăn kia có $k$, nên $\Phi = k$. Sau khi tách, hai phía giữ $\lceil k/2 \rceil$ và $\lfloor k/2 \rfloor$; lần xóa lấy một phần tử khỏi phía thứ nhất. Nếu $k$ chẵn, kích thước là $k/2 - 1$ và $k/2$; nếu $k$ lẻ, là $(k-1)/2$ và $(k-1)/2$. Trường hợp nào cũng có $\Phi \le 1$ sau đó. Khấu hao không quá $(k + 1) + 1 - k = 2$. ∎
+
+Thứ tự được giữ nguyên: các phần tử được chuyển bị đảo thứ tự, nên phần tử gần đầu rỗng nhất nằm trên đỉnh ([template](#cài-đặt) và bài test kiểm tra điều này trên các dãy ngẫu nhiên so với `std::deque`). Đáp án của một câu hỏi là (giá trị gộp của $L$) rồi (giá trị gộp của $R$), $O(1)$.
+
+### Phản ví dụ: chuyển hết
+
+Đổi bước tách thành chuyển cả $k$ phần tử (`keep = 0`). Thêm $n$ phần tử vào cuối, rồi xóa đầu, xóa cuối, xóa đầu, …: lần xóa đầu tiên chuyển $n$ sang $L$; lần sau thấy $R$ rỗng và chuyển $n - 1$ phần tử còn lại về; cứ thế. Số lần chuyển là $n + (n - 1) + \dots + 1 = n(n + 1)/2$. Trong chứng minh, bước hỏng là "$\Phi \le 1$ sau đó": chuyển hết để lại $\Phi = k - 1$, nên lần xóa đắt không được ai trả. Đáp án của bộ kiểm thử vẫn **đúng**; chỉ có thời gian bùng nổ (lỗi cài cố ý chạy quá 20 s trên test lớn xóa xen kẽ, so với 0.06 s).
+
+## Cài đặt
+
+Đây là file nguyên văn từ `templates/`, được `swag-deque.test.cpp` kiểm tra so với một `std::deque` gộp từ đầu đến cuối ở mỗi bước, cho phép nối chuỗi (làm lộ mọi lỗi thứ tự), các hàm bậc nhất modulo 998 244 353 và `min`, trên 6000 dãy ngẫu nhiên, cùng một bộ đếm số phần tử được chuyển: không quá $2 \times$ (số thao tác), kể cả $10^5$ lần xóa xen kẽ.
+
+<CodeFromFile path="templates/data-structures/swag-deque.cpp" mark="32-33,42-59" />
+
+- **Dòng 32–33:** một lần thêm kéo dài một ngăn xếp và giá trị gộp của nó. $L$ gộp theo `op(x, older)`: phần tử mới ở đầu đứng **trước** mọi phần tử trong $L$.
+- **Dòng 43–46:** `keep = k / 2` phần tử ở lại; $\lceil k/2 \rceil$ phần tử còn lại, những phần tử gần đầu rỗng nhất, được chép đảo thứ tự (`rbegin() + keep`), nên đáy cũ của `from` thành đỉnh của `to`. Đây là nguồn gốc của $\Phi \le 1$ trong Bổ đề 4.
+- **Dòng 47:** cả hai giá trị gộp được dựng lại: $O(k)$, được hàm thế trả.
+- **Dòng 50–59:** chỉ tách khi phía của mình rỗng, rồi xóa một phần tử và giá trị gộp của nó.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/foundations/amortized-analysis/dequeoperateallcomposite.cpp" mark="33-38,53-56,61-63" />
+
+- **Dòng 33–38:** bước tách của template trên các cặp $(a, b)$; `compose(f, g)` là "$f$ trước, rồi $g$": $(a_1 a_2,\ a_2 b_1 + b_2)$.
+- **Dòng 53–56:** xóa ở một phía rỗng thì tách trước.
+- **Dòng 61–63:** giá trị gộp của $L$, rồi của $R$, áp dụng lên $x$; deque rỗng trả về $x$.
+
+## Lập luận sai thường gặp
+
+Mỗi mục là một lập luận nghe hợp lý nhưng sai, kèm input nhỏ nhất làm lộ ra nó.
+
+**1. "Khấu hao $O(1)$, nên thao tác nào cũng $O(1)$."** Không: một lần `push_back` vào một vector đầy $10^6$ phần tử chép $10^6$ phần tử. Cận nói về **tổng**. Nó đủ cho giới hạn thời gian tổng; nó không đủ khi từng câu trả lời bị đo giờ (judge tương tác có ngân sách mỗi truy vấn, hệ thống thời gian thực, một khung hình giao diện). Khi đó hãy [khử khấu hao](#khử-khấu-hao-từ-khấu-hao-sang-trường-hợp-xấu-nhất) hoặc dùng cấu trúc có cận trường hợp xấu nhất (hợp theo kích thước thay vì nén đường đi, cây cân bằng thay vì cây splay).
+
+**2. "Co mảng lại khi nó trống một nửa."** Quy tắc này đối xứng với quy tắc nới và trông tự nhiên. Test: 8 lần push (size 8, cap 8), rồi `+ − + − + −`.
+
+<Matrix {...TH2.m} />
+
+<Matrix {...TH4.m} />
+
+Điều cần để ý: với $q = 2$, mỗi thao tác trong sáu thao tác chép 8 phần tử (tổng 54); với $q = 4$ chỉ thao tác đầu chép (14). Sau $n$ lần push, $m$ thao tác như vậy tốn $m(n + 1)$ với quy tắc một nửa và $n + m$ với quy tắc một phần tư (được khẳng định trong các bài test với $n = 1024$). Quy tắc một phần tư để mảng **đầy một nửa** sau mỗi lần đổi kích thước, nên $\Phi = 0$ và phải có nhiều thao tác trước lần tiếp theo.
+
+**3. "Hàm thế của tôi cho khấu hao $O(1)$."** Kiểm tra $\Phi_k \ge \Phi_0$. Lấy $\Phi = -\text{size}$ cho ngăn xếp có multipop: mọi lần push có khấu hao $1 - 1 = 0$, nên "$n$ lần push tốn 0". Tổng triệt tiêu cho $\sum c = \sum \hat c - \Phi_n + \Phi_0 = 0 + n$: phần $n$ bị thiếu đúng là phần mà hàm thế âm đã giấu đi. Một hàm thế có thể xuống dưới giá trị ban đầu là đang vay của tương lai.
+
+**4. "Khấu hao nghĩa là trường hợp trung bình."** Không. Cận khấu hao đúng với **mọi** dãy thao tác, do một đối thủ chọn; không có gì ngẫu nhiên. Cận trường hợp trung bình đúng trên input ngẫu nhiên, còn cận kỳ vọng đúng trên các lần tung đồng xu của chính thuật toán. `unordered_map` có kỳ vọng $O(1)$ mỗi thao tác **nếu hàm băm ngẫu nhiên**; với một hàm băm cố định, người ra đề làm cho mọi thao tác tốn $\Theta(n)$ ([unordered_map bên dưới](#unordered_map-khấu-hao-kỳ-vọng-và-bị-tấn-công)).
+
+**5. "Cận vẫn đúng nếu tôi lưu và khôi phục trạng thái."** Không: các thao tác rẻ đã trả cho một thao tác đắt có thể bị hoàn tác, và thao tác đắt bị lặp lại. Một hàng đợi hai ngăn xếp có ngăn đầu rỗng và $n$ phần tử phía sau: lưu nó, pop (chuyển $n$), khôi phục, pop lần nữa, … Mỗi lần pop tốn $n + 1$. Đây là lý do [DSU có hoàn tác](../../data-structures/dsu-rollback/) cấm nén đường đi và các phiên bản lưu trữ bền vững cần cấu trúc khác ([Lưu trữ bền vững và hoàn tác](#lưu-trữ-bền-vững-và-hoàn-tác-phá-khấu-hao)).
+
+**6. "Vòng lặp lồng nhau nên $O(n^2)$" (và chiều ngược lại).** Một `while` bên trong một `for` là tuyến tính khi chỉ số bên trong chỉ đi tới trên cả quá trình (phương pháp gộp tổng). Lỗi ngược lại là khẳng định điều này khi chỉ số bên trong bị **đặt lại**: `for (r…) { l = r; while (…) --l; }` là bình phương. Trước khi viết "khấu hao", hãy gọi tên đại lượng chỉ đi một chiều và cận của nó.
+
+## Sinh test và so sánh
+
+Quy trình chung (các chế độ của generator, `stress.sh` / `stress.bat`, `run_cpp_tests.py`, `--max`) nằm ở trang
+[Quy trình stress test](../../../notebook/stress-testing-workflow/). Với một cấu trúc khấu hao, các test lớn nhất quan trọng ngang các test nhỏ: một quy tắc dựng lại sai cho **đáp án đúng nhưng chậm**, và chỉ một input được dựng để kích hoạt bước đắt mới bắt được nó.
+
+| Bài | Vét cạn | Trường hợp biên | Dạng test lớn nhất |
+| --- | --- | --- | --- |
+| Deque Operate All Composite (mở đầu) | `std::deque`, áp dụng mọi hàm cho mỗi câu hỏi | 9 | 4: ngẫu nhiên; thêm $2.5 \cdot 10^5$ rồi xóa xen kẽ (giết "chuyển hết"); thêm ở đầu và xóa ở cuối; răng cưa |
+
+<CodeFromFile path="solutions/foundations/amortized-analysis/dequeoperateallcomposite.gen.cpp" mark="1-18" />
+
+Chạy: `bash ../../../scripts/stress.sh dequeoperateallcomposite 500` trong `solutions/foundations/amortized-analysis` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py solutions/foundations/amortized-analysis --max 3` từ thư mục gốc của repo.
+
+**Bộ kiểm thử đã bắt được gì.** Với các lỗi cài cố ý: "chuyển hết" qua mọi trường hợp biên và mọi seed nhỏ rồi chạy quá 20 s trên seed lớn 1 (xóa xen kẽ), so với 0.06 s của cách tách đôi; gộp phía đầu sai thứ tự hỏng ở trường hợp biên 7; tách mà không dựng lại giá trị gộp hỏng ở trường hợp biên 4; chuyển $\lfloor k/2 \rfloor$ thay vì $\lceil k/2 \rceil$ (không chuyển gì khi $k = 1$) bị sanitizer bắt ở trường hợp biên 6. Trong template, mỗi lỗi trên và việc đảo toán hạng trong `fold()` đều hỏng ngay ở test chữ cái cố định hoặc ở khẳng định về số lần chuyển.
+
+**Tự kiểm tra một cận khấu hao.** Đếm công việc đắt (chuyển, chép, lật) trong một biến đếm toàn cục và khẳng định `counter <= C * operations` trong stress test, như `swag-deque.test.cpp` làm. Rồi tự dựng input đối thủ: "dãy nào làm bước đắt xảy ra thường nhất có thể?" (xen kẽ ở ngưỡng, hoàn tác các bước rẻ, đứng đúng ở ngưỡng).
+
+**Danh sách trường hợp biên cho cấu trúc khấu hao:**
+
+- thao tác đầu tiên trên cấu trúc rỗng (sức chứa 0, cả hai ngăn xếp rỗng);
+- đúng ở ngưỡng (mảng đầy, một lần pop chạm quy tắc co, $k = 1$ khi tách);
+- các thao tác xen kẽ quanh một ngưỡng (`+ − + −`, xóa đầu / xóa cuối);
+- chỉ thêm ở một phía và chỉ xóa ở phía kia;
+- một chuỗi dài tích lũy hàm thế, rồi một bước đắt.
+
+## Đi sâu hơn
+
+Phần cốt lõi ở trên chứng minh ba phương pháp trên các ví dụ chuẩn và một cấu trúc trong thi đấu. Lớp này là phần tra cứu: hệ số
+nới, cách tìm một hàm thế, cách bỏ khấu hao, chỗ khấu hao hỏng (lưu trữ bền vững, băm), và bản đồ mọi lập luận khấu hao
+trên trang này. [Tự kiểm tra](#tự-kiểm-tra) và [Lộ trình luyện tập](#lộ-trình-luyện-tập) bao cả hai lớp.
+
+## Các biến thể
+
+### Hệ số nới bất kỳ
+
+Khi sức chứa tăng theo hệ số $\alpha > 1$ (các kích thước $1, \alpha, \alpha^2, \dots$, làm tròn), lần nới từ $c$ lên $\alpha c$ xảy ra ở size $c + 1$, và mọi lần nới tới đó đã chép $c + c/\alpha + c/\alpha^2 + \dots < \frac{\alpha}{\alpha - 1} c$ phần tử. Vậy chi phí mỗi lần push, trên mọi tiền tố, không quá khoảng $1 + \frac{\alpha}{\alpha - 1}$: 3 với $\alpha = 2$ (GCC, Clang), 4 với $\alpha = 1.5$ (MSVC). Hệ số nhỏ hơn phí ít bộ nhớ hơn (tối đa gấp $\alpha$ phần sức chứa không dùng) và cho phép dùng lại một khối đã giải phóng, đổi lại phải chép nhiều hơn. Tăng thêm một **hằng số** ($c \to c + 100$) không phải cấp số nhân: $n$ lần push chép khoảng $n^2 / 200$ phần tử ([phản ví dụ trên trang STL](../stl/#phản-ví-dụ-tăng-thêm-một-hằng-số)).
+
+Khi có co, mọi cặp "nới gấp $\alpha$ khi đầy, co $\alpha$ lần khi tải xuống dưới $1/\alpha^2$" đều đúng với cùng một hàm thế, đo từ mức tải $1/\alpha$ ở giữa.
+
+### Tìm một hàm thế
+
+Một công thức dùng được cho hầu hết cấu trúc trong thi đấu:
+
+1. Tìm bước đắt và chi phí của nó, theo trạng thái ($k$ phần tử được chuyển, $t$ bit bị xóa, một đường đi dài $d$).
+2. Hỏi các thao tác **rẻ** làm gì khiến bước đắt có thể xảy ra (làm đầy mảng, bật bit, làm lệch hai ngăn xếp, kéo dài đường đi).
+3. Cho $\Phi$ đo điều đó, nhân hệ số sao cho bước đắt làm $\Phi$ giảm ít nhất bằng chi phí của nó, và kiểm tra $\Phi_0 = 0$, $\Phi \ge 0$.
+4. Kiểm tra mọi loại thao tác, kể cả các trường hợp biên (cấu trúc rỗng, thao tác đầu tiên, quay vòng).
+
+Với cây, lựa chọn thường gặp là tổng logarit kích thước cây con ($\Phi = \sum_v \log_2 s(v)$), cho cận khấu hao $O(\log n)$ nhờ tính lõm của $\log$: **bổ đề truy cập (access lemma)** của cây splay và cận nén đường đi của DSU là hai ví dụ kinh điển, đều được chứng minh trên trang của chúng (liên kết ở mục sau).
+
+### Các lập luận khấu hao khác trên trang
+
+Mỗi trang tự chứng minh cận của nó; bảng này gọi tên phương pháp để bạn nhận ra.
+
+| Trang | Cái gì đắt | Phương pháp, cái gì trả |
+| --- | --- | --- |
+| [STL: vector](../stl/#vector-một-khối-liên-tiếp-gấp-đôi-khi-đầy) | việc chép khi nới | gộp tổng: $1 + 2 + 4 + \dots < 2n$ |
+| [Hai con trỏ](../patterns/two-pointers/) | một `while` bên trong dời `l` | gộp tổng: `l` dời không quá $n$ lần |
+| [Ngăn xếp / hàng đợi đơn điệu](../../data-structures/monotonic-stack-queue/) | một lần push lấy ra nhiều phần tử | gộp tổng: mỗi chỉ số lấy ra một lần; SWAG: mỗi phần tử chuyển một lần |
+| [KMP](../../strings/kmp/) và [hàm Z](../../strings/z-function/) | một chuỗi bước lùi dài / nới hộp | hàm thế: độ dài biên $j$, đầu phải $r$ |
+| [Đường đi Euler](../../graphs/eulerian-path-cycle/) | bỏ qua các cạnh đã dùng | gộp tổng: con trỏ cạnh không bao giờ lùi |
+| [DSU](../../data-structures/dsu/#chỉ-nén-đường-đi-cận-khấu-hao-olog-n) | một đường `find` dài | hàm thế $\sum \log_2 s(x)$: $O(\log n)$; cùng hợp theo kích thước, $O(\alpha(n))$ ([Ackermann ngược](../../data-structures/dsu/#cả-hai-kỹ-thuật-cận-ackermann-ngược)) |
+| [Bảng băm](../../data-structures/hash-tables-universal-perfect/#rehash-tốn-o1-khấu-hao) | một lần rehash | gộp tổng, như `vector` |
+| [CHT / Li Chao](../../dp/cht-li-chao/) | lấy các đường thẳng khỏi bao | gộp tổng: mỗi đường vào và ra một lần |
+| [Bao lồi](../../geometry/convex-hull/) | lấy các điểm ra trong chuỗi đơn điệu | gộp tổng: mỗi điểm lấy ra một lần |
+| [ODT (cây Chtholly)](../../data-structures/odt-chtholly/) | đi qua nhiều đoạn | kế toán: mỗi đoạn bị đi qua bị xóa bởi lệnh gán đi qua nó |
+| [Cây splay](../../data-structures/splay-tree/#bổ-đề-truy-cập) | một lần truy cập sâu | hàm thế $\sum \log_2 s(v)$: bổ đề truy cập, $3(r(t) - r(x)) + 1$ |
+| [Link-cut tree](../../graphs/link-cut-tree/) | `access` qua nhiều đường ưu tiên | đếm heavy-light cộng với bổ đề truy cập |
+| [Segment Tree Beats](../../data-structures/segment-tree-beats/) | một lệnh chmin đi sâu | hàm thế: số giá trị phân biệt trong các nút |
+| [Pairing / leftist heap](../../data-structures/pairing-leftist-heap/) | tìm gốc bằng DSU | nén đường đi, $O(\log n)$ khấu hao |
+| [Bất biến và đơn biến](../thinking/invariants-monovariants/#hàm-thế-vượt-ra-ngoài-một-bộ-đếm) | một quá trình phải dừng | cùng ý tưởng hàm thế, dùng để chứng minh dừng |
+| [Thuật toán trực tuyến](../../advanced/online-algorithms/) | cập nhật danh sách, phân trang | hàm thế so với một đối thủ offline tối ưu (phân tích cạnh tranh) |
+
+### Khử khấu hao: từ khấu hao sang trường hợp xấu nhất
+
+Khi từng thao tác phải nhanh, hãy rải công việc đắt ra các thao tác rẻ đã trả cho nó.
+
+- **Chép dần cho mảng động.** Khi mảng đầy ở sức chứa $c$, cấp phát khối mới $2c$ nhưng vẫn dùng khối cũ; với mỗi lần push tiếp theo, chép **hai** phần tử cũ sang. Sau $c/2$ lần push, cả $c$ phần tử cũ đã được chép, trước khi khối mới có thể đầy. Mỗi lần push là $O(1)$ trong trường hợp xấu nhất (cộng với chính việc cấp phát), đổi lại phải giữ hai khối.
+- **Dựng lại toàn cục (global rebuilding).** Dạng tổng quát: dựng phiên bản mới ở nền, một số bước hằng mỗi thao tác, và chuyển sang khi nó xong. Bảng băm rehash dần (hai bảng, mỗi thao tác chuyển vài bucket) hoạt động như vậy.
+- **Hàng đợi thời gian thực.** Có hàng đợi dựng từ ngăn xếp với $O(1)$ trường hợp xấu nhất mỗi thao tác (Hood và Melville, 1981; hàng đợi thời gian thực của Okasaki với danh sách lười, 1995), bằng cách bắt đầu đảo ngăn cuối sớm và tiến vài bước mỗi thao tác.
+
+Trong thi đấu hiếm khi cần điều này: giới hạn thời gian tổng chính là thứ cận khấu hao sinh ra để đáp ứng. Nó quan trọng ở bài tương tác đo thời gian từng truy vấn và khi cấu trúc được dùng bên trong một thuật toán lưu trữ bền vững hay có hoàn tác.
+
+### Lưu trữ bền vững và hoàn tác phá khấu hao
+
+Một cận khấu hao giả định trạng thái đắt chỉ được đạt tới **một lần** cho mỗi loạt thao tác rẻ. Nếu một phiên bản cũ được dùng lại, đối thủ giữ phiên bản ngay trước một bước đắt và áp dụng bước đó từ phiên bản ấy hết lần này đến lần khác.
+
+- **Hoàn tác.** [DSU có hoàn tác](../../data-structures/dsu-rollback/) bỏ nén đường đi đúng vì lý do này và giữ hợp theo kích thước, $O(\log n)$ trong **trường hợp xấu nhất**, vẫn đúng khi hoàn tác. Mọi cấu trúc khấu hao bên trong một thuật toán chia để trị có hoàn tác đều cần kiểm tra như vậy.
+- **Lưu trữ bền vững.** Trong bài [Persistent Queue](https://judge.yosupo.jp/problem/persistent_queue) trên Library Checker, mỗi truy vấn dựng $S_i$ từ một phiên bản cũ bất kỳ $S_{t_i}$ bằng một lần thêm hoặc xóa. Một hàng đợi hai ngăn xếp được sao chép theo phiên bản sẽ hỏng: nhiều phiên bản có thể dùng chung một trạng thái "ngăn đầu rỗng, $n$ phần tử phía sau". Các cách đúng: trả lời offline bằng DFS trên **cây phiên bản**, áp dụng mỗi thao tác khi đi xuống và hoàn tác khi đi lên ([Cấu trúc dữ liệu bền vững](../../data-structures/persistent-data-structures/#cách-offline-cây-phiên-bản)), hoặc lưu hàng đợi trong một mảng hay cây phân đoạn bền vững đánh chỉ số theo vị trí, với bộ đếm đầu và cuối cho mỗi phiên bản, $O(\log Q)$ trường hợp xấu nhất.
+- **Tính lười.** Trong các ngôn ngữ hàm, phương pháp "ngân hàng" của Okasaki làm cho hàng đợi khấu hao trở nên bền vững bằng cách ghi nhớ các tính toán bị hoãn, nên một bước đắt bị lặp lại chỉ phải trả một lần. Trong thi đấu C++, cây phiên bản offline hoặc một cấu trúc có cận xấu nhất đơn giản hơn.
+
+### unordered_map: khấu hao, kỳ vọng và bị tấn công
+
+Ba loại bảo đảm khác nhau gặp nhau trong một container:
+
+- **Rehash là khấu hao**, như `vector`: mảng bucket xấp xỉ gấp đôi khi tải vượt `max_load_factor()`, nên $n$ lần chèn dời ít hơn $2n$ khóa; `reserve(n)` loại bỏ các lần rehash ([Bảng băm](../../data-structures/hash-tables-universal-perfect/#rehash-tốn-o1-khấu-hao)).
+- **Một lần tra cứu là kỳ vọng $O(1)$**, trên tính ngẫu nhiên của hàm băm. Với một hàm băm cố định, người ra đề chọn các khóa vào cùng một bucket và thao tác nào cũng $\Theta(n)$: kiểu hack chống băm ([Bảng băm, hàm băm đồng nhất](../../data-structures/hash-tables-universal-perfect/#phản-ví-dụ-hàm-băm-đồng-nhất-và-các-bội-của-m), và [bài blog của neal](https://codeforces.com/blog/entry/62393)). Đây không phải lỗi khấu hao; đó là cận kỳ vọng hỏng vì input được chọn để chống lại một hàm đã biết. Một hàm băm `splitmix64` có seed khôi phục nó.
+- **`clear()` đi qua toàn bộ mảng bucket** trong libstdc++, nên một map từng giữ $10^6$ khóa và bị xóa cho mỗi bộ test trong $10^5$ bộ test nhỏ tốn khoảng $10^{11}$ bước. Hàm thế tích lũy từ bộ test lớn (một mảng bucket lớn) không bao giờ được tiêu đúng chỗ: hãy khai báo map bên trong vòng lặp test ([Bảng băm, lỗi 5](../../data-structures/hash-tables-universal-perfect/#lỗi-thường-gặp)).
+
+### Cận khấu hao kỳ vọng
+
+Một số cấu trúc kết hợp cả hai: bảng băm với hàm băm ngẫu nhiên và rehash có **khấu hao kỳ vọng** $O(1)$ mỗi thao tác; một thuật toán ngẫu nhiên có thể có tổng kỳ vọng trên mọi dãy. Hãy nói cả hai từ khi bạn dùng cận như vậy. Một bảo đảm đúng với mọi input và mọi dãy (trường hợp xấu nhất) suy ra cả hai; không cái nào trong hai cái suy ra nó.
+
+## Trường hợp đặc biệt và tối ưu
+
+- **`reserve` khi biết trước kích thước.** Nó loại bỏ mọi lần chép của một `vector` đang lớn lên hay mọi lần rehash của một `unordered_map`; khấu hao nói về thời gian, còn `reserve` cũng tránh việc giữ tới gấp đôi bộ nhớ trong lúc nới.
+- **`clear()` giữ nguyên sức chứa** của `vector` (tốt: lần sau không cấp phát lại) và mảng bucket của `unordered_map` (xấu với nhiều bộ test nhỏ, xem trên). `shrink_to_fit()` hoặc swap với một container rỗng sẽ giải phóng nó.
+- **Đặt lại giữa các bộ test theo kích thước, không theo sức chứa**: lặp qua phần đã dùng, hoặc giữ danh sách các chỉ số đã đụng tới.
+- **Dựng lại sau mỗi $\sqrt q$ thao tác.** Nhiều lời giải "chia căn" giữ một bộ đệm các cập nhật gần đây và dựng lại cấu trúc khi bộ đệm đạt $B$: $q/B$ lần dựng lại tốn $O(n)$ cộng $O(B)$ mỗi truy vấn là một lập luận gộp tổng; chọn $B \approx \sqrt{n}$.
+- **Dựng lại theo cân bằng trọng số.** Cây scapegoat dựng lại một cây con khi nó lệch quá mức; lần dựng lại kích thước $s$ được trả bởi $\Omega(s)$ lần cập nhật đã làm nó lệch, $O(\log n)$ khấu hao mỗi lần cập nhật.
+
+## Liên hệ và lịch sử
+
+- **Các lập luận nằm ở đâu.** Bảng [Các lập luận khấu hao khác trên trang](#các-lập-luận-khấu-hao-khác-trên-trang) liên kết mọi trang chứng minh một cận khấu hao; trang [Bất biến và đơn biến](../thinking/invariants-monovariants/) dùng cùng ý tưởng hàm thế để chứng minh một quá trình dừng.
+- **Cận dưới và trường hợp xấu nhất.** Cận khấu hao là cận trên của tổng. Một cận dưới khớp cho union-find ($\Omega(\alpha(n))$ khấu hao, Fredman và Saks) cho thấy cận của DSU không thể cải thiện trong mô hình cell-probe.
+- **Thuật toán trực tuyến.** Phân tích cạnh tranh ([Thuật toán trực tuyến](../../advanced/online-algorithms/)) so một thuật toán trực tuyến với thuật toán offline tốt nhất, thường bằng một hàm thế đo hai trạng thái khác nhau bao xa: phân tích move-to-front của Sleator và Tarjan là cùng một tổng triệt tiêu.
+- **Lịch sử.** Bài báo "Amortized computational complexity" của Tarjan (1985) đặt tên cho phương pháp và đưa ra hai góc nhìn ngân hàng (kế toán) và vật lý (hàm thế). Ý tưởng có từ trước: phân tích union-find của Tarjan (1975) và phân tích bảng động. Cây splay của Sleator và Tarjan (1985) được thiết kế quanh hàm thế $\sum \log s(v)$. Cuốn *Purely Functional Data Structures* của Okasaki (1998) làm cho khấu hao hoạt động được với lưu trữ bền vững nhờ tính lười.
+
+## Tự kiểm tra
+
+1. Một ngăn xếp hỗ trợ `push` và `multipop(k)` (lấy ra tối đa $k$ phần tử). Chặn tổng chi phí của $n$ thao tác và gọi tên phương pháp.
+
+<Hint title="Đáp án">
+Không quá $2n$: mỗi phần tử được đẩy vào một lần và lấy ra nhiều nhất một lần (gộp tổng). Dưới dạng hàm thế, $\Phi$ = kích thước ngăn xếp.
+</Hint>
+
+2. Một mảng động nới thêm 1000 ô khi đầy: `cap = cap + 1000`. $n = 10^6$ lần push tốn khoảng bao nhiêu?
+
+<Hint title="Đáp án">
+Chép ở các size 1000, 2000, …: $1000 \cdot (1 + 2 + \dots + 999) \approx 5 \cdot 10^8$. Bình phương, $\approx n^2 / 2000$: tăng thêm một hằng số không phải cấp số nhân.
+</Hint>
+
+3. Tìm chỗ sai: "Đặt $\Phi$ = số ô trống, $\text{cap} - \text{size}$. Một lần push không nới làm $\Phi$ giảm 1, nên tốn $1 - 1 = 0$ khấu hao. Vậy push là miễn phí."
+
+<Hint title="Đáp án">
+Một lần nới từ $c$ lên $2c$ **tăng** $\Phi$ từ 0 lên khoảng $c$, nên chi phí khấu hao của nó là $c + 1 + c$: bước đắt bị tính hai lần thay vì được trả. Hàm thế phải **giảm** ở bước đắt. Ngoài ra kết luận "miễn phí" mâu thuẫn với Bổ đề 1: tổng thật là $\sum \hat c - \Phi_n$, và $\Phi_n$ có thể lớn.
+</Hint>
+
+4. Một bộ đếm nhị phân hỗ trợ tăng và giảm. Cho một dãy $m$ thao tác trên bộ đếm $k$ bit lật $\Theta(mk)$ bit.
+
+<Hint title="Đáp án">
+Bắt đầu ở $2^{k-1} - 1 = 0111\dots1$; xen kẽ tăng ($\to 1000\dots0$, lật $k$ bit) và giảm (quay lại, lật $k$ bit).
+</Hint>
+
+5. Trong deque tách đôi, vì sao bước tách chuyển $\lceil k/2 \rceil$ chứ không phải $\lfloor k/2 \rfloor$?
+
+<Hint title="Đáp án">
+Với $k = 1$, $\lfloor 1/2 \rfloor = 0$ phần tử được chuyển và lần xóa sẽ lấy từ một ngăn xếp rỗng (lỗi cài cố ý của bộ kiểm thử sập ở trường hợp biên 6). Chuyển nửa lớn hơn bảo đảm phía bị xóa khác rỗng.
+</Hint>
+
+6. **Bạn cần loại bảo đảm nào?** Với mỗi câu, chọn khấu hao, trường hợp xấu nhất hoặc kỳ vọng.
+
+   - (a) $10^6$ lần gọi `push_back`, giới hạn thời gian tổng 1 s.
+   - (b) Một bài tương tác giết chương trình nếu bất kỳ câu trả lời nào mất quá 1 ms.
+   - (c) Một `unordered_map` trên các khóa do người ra đề chọn sau khi đọc code của bạn.
+   - (d) Một DSU bên trong chia để trị có hoàn tác các phép hợp.
+   - (e) Một hàng đợi hai ngăn xếp mà các trạng thái được chép vào một mảng phiên bản bền vững.
+
+<Hint title="Đáp án">
+(a) khấu hao là đủ. (b) trường hợp xấu nhất (khử khấu hao). (c) kỳ vọng với **seed ngẫu nhiên**; một hàm băm cố định có thể bị tấn công. (d) trường hợp xấu nhất: hợp theo kích thước, không nén đường đi. (e) một cái bẫy: khấu hao hỏng khi lưu trữ bền vững; dùng cây phiên bản offline hoặc một cấu trúc bền vững có cận xấu nhất.
+</Hint>
+
+7. (Đi sâu hơn) Với hệ số nới 1.5, mỗi lần push tốn nhiều nhất bao nhiêu?
+
+<Hint title="Đáp án">
+Khoảng $1 + \frac{1.5}{0.5} = 4$ thao tác trên phần tử mỗi lần push trong trường hợp xấu nhất trên các tiền tố; vẫn là $O(1)$ khấu hao.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nói bài tập luyện phần nào. Các bài Library Checker, CSES và AtCoder ở đây không có rating Codeforces; mức độ được xếp theo cảm nhận. Ít bài "nói về" phân tích khấu hao: phần lớn dùng nó bên trong một kỹ thuật khác, nên lộ trình trộn các bài cấu trúc trực tiếp với các liên kết kinh điển.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'CSES', name: 'Nearest Smaller Values', url: 'https://cses.fi/problemset/task/1645', note: 'ngăn xếp đơn điệu: mỗi chỉ số được đẩy vào một lần và lấy ra nhiều nhất một lần, tổng O(n) (Ngăn xếp và hàng đợi)' },
+		{ judge: 'AtCoder', name: 'ABC247 D - Cylinder', url: 'https://atcoder.jp/contests/abc247/tasks/abc247_d', note: 'hàng đợi các đoạn (x, c); một lần lấy ra lấy cả đoạn và tách nhiều nhất một đoạn: không quá 2Q thao tác trên đoạn (gộp tổng); tổng lên tới 10^18' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Library Checker', name: 'Queue Operate All Composite', url: 'https://judge.yosupo.jp/problem/queue_operate_all_composite', note: 'hàng đợi hai ngăn xếp có giá trị gộp, hàm thế = kích thước ngăn cuối (SWAG trên trang Ngăn xếp / hàng đợi đơn điệu)' },
+		{ judge: 'Library Checker', name: 'Deque Operate All Composite', url: 'https://judge.yosupo.jp/problem/deque_operate_all_composite', note: 'bài toán mở đầu: tách đôi, Bổ đề 4 (có bộ kiểm thử và ghi chú lời giải)' },
+		{ judge: 'Library Checker', name: 'Unionfind', url: 'https://judge.yosupo.jp/problem/unionfind', note: 'nén đường đi và hợp theo kích thước; đọc các chứng minh khấu hao trên trang DSU' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Library Checker', name: 'Persistent Queue', url: 'https://judge.yosupo.jp/problem/persistent_queue', note: 'khấu hao hỏng khi lưu trữ bền vững: cây phiên bản offline, hoặc mảng bền vững với đầu / cuối cho mỗi phiên bản (Lưu trữ bền vững và hoàn tác)' },
+	]}
+/>
+
+Với *ABC247 D - Cylinder*:
+
+<Hint n={1}>
+Đừng bao giờ lưu $c$ quả bóng từng quả một ($c$ tới $10^9$). Lưu các đoạn $(x, c)$ trong một hàng đợi. Một lần lấy ra làm gì với các đoạn ở đầu?
+</Hint>
+
+<Hint n={2}>
+Nó xóa cả đoạn khi $c$ còn lớn hơn hoặc bằng số lượng của đoạn đầu, rồi làm ngắn đoạn đầu. Mỗi truy vấn thêm nhiều nhất một đoạn và mỗi đoạn bị xóa một lần, nên tổng công việc là $O(Q)$. Tổng $c \cdot x$ tới $10^{18}$: `long long` (mẫu thứ hai).
+</Hint>
+
+Với *Persistent Queue*:
+
+<Hint n={1}>
+Mỗi phiên bản có một cha ($S_{t_i}$). Các phiên bản tạo thành một cây gốc $S_{-1}$. Bạn có thể đi qua chúng bằng DFS với một hàng đợi duy nhất có thể sửa được không?
+</Hint>
+
+<Hint n={2}>
+Giữ một mảng `buf` với chỉ số đầu và cuối. Khi đi xuống, thêm là ghi `buf[tail++]` (nhớ giá trị cũ) và xóa là đọc `buf[head++]`; khi đi lên, hoàn tác. Mỗi phiên bản được vào một lần: tổng $O(Q)$, dùng một ngăn xếp tường minh thay cho đệ quy với cây sâu.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Phân tích khấu hao: ghi nhớ khi thi">
+
+<MemoryHook title="Hàm thế" icon="pin">Bước rẻ để dành, bước đắt tiêu, số dư không bao giờ xuống dưới 0.</MemoryHook>
+
+**Điểm chính:**
+
+- Khấu hao = một cận cho **tổng** của mọi dãy; một thao tác vẫn có thể chậm ([Bổ đề 1](#bổ-đề-1-phương-pháp-hàm-thế-chặn-tổng-chi-phí)).
+- Gộp tổng: đếm xem mỗi phần tử bị đụng tới bao nhiêu lần. Kế toán: giá và tín dụng. Hàm thế: $\hat c = c + \Delta\Phi$, với $\Phi_0 = 0 \le \Phi$.
+- Một lần dựng lại phải để cấu trúc **cân bằng** (đầy một nửa, hai ngăn xếp chia đôi), nếu không bước đắt tiếp theo đến ngay: co ở 1/4, tách deque làm đôi ([Bổ đề 2](#bổ-đề-2-mảng-gấp-đôi-với-quy-tắc-một-phần-tư), [Bổ đề 4](#bổ-đề-4-deque-tách-đôi-có-khấu-hao-2)).
+- Không đủ cho giới hạn từng thao tác, lưu trữ bền vững, hoàn tác, hay băm bị tấn công.
+
+**Dấu hiệu nhận ra:** "một `while` bên trong `for` chỉ đi tới", "dựng lại khi đầy / rỗng", "mỗi phần tử chuyển một lần", giới hạn thời gian tổng với các bước nặng thỉnh thoảng.
+
+**Phần cốt lõi cần thuộc:**
+
+```cpp
+// pop on an empty side: move ceil(k/2), keep floor(k/2), rebuild the folds
+int k = from.size(), keep = k / 2;
+to.assign(from.rbegin() + keep, from.rend());
+from.erase(from.begin(), from.end() - keep);
+```
+
+**Trước khi nộp:**
+
+- gọi tên đại lượng chỉ đi một chiều, hoặc hàm thế, và cận của nó;
+- kiểm tra quy tắc dựng lại trên input xen kẽ ([Lập luận sai 2](#lập-luận-sai-thường-gặp));
+- không lưu / khôi phục trạng thái quanh một cấu trúc khấu hao ([Lập luận sai 5](#lập-luận-sai-thường-gặp));
+- `reserve`, và một `unordered_map` mới cho mỗi bộ test, khi có nhiều bộ test.
+
+**Giới hạn ↔ độ phức tạp:** $5 \cdot 10^5$ thao tác, giới hạn thời gian tổng → khấu hao $O(1)$ hay $O(\log n)$ đều ổn; giới hạn thời gian mỗi truy vấn → chỉ trường hợp xấu nhất.
+
+</Aside>
+
+<TeacherNote>
+**Bài học 45 phút.**
+
+1. (5 phút) `vector::push_back` trên bảng: push phần tử thứ 9 vào một mảng đầy 8 phần tử. "push_back có phải O(n) không?"
+2. (10 phút) Bảng tổng quan 12 lần push: gộp tổng (cộng các lần chép), rồi kế toán (3 mỗi lần push, để dành 2), rồi hàm thế ($2 \cdot$size − cap).
+3. (10 phút) Bộ đếm nhị phân, ba chứng minh; điều gì hỏng khi có phép giảm.
+4. (10 phút) Co mảng: quy tắc một nửa dao động (bảng 9 9 9 9 9 9), quy tắc một phần tư thì đúng; Bổ đề 2 với $|2 \cdot$size − cap$|$.
+5. (10 phút) Deque: "chuyển hết" trên các lần xóa xen kẽ (học sinh tính $n(n+1)/2$), rồi cách tách đôi và $\Phi = ||L| - |R||$ trên công cụ trực quan.
+
+**Bài về nhà:** Nearest Smaller Values, Cylinder, Queue Operate All Composite.
+
+**Bài học 90 phút.** 45 phút trên, rồi:
+
+6. (15 phút) Bổ đề 4 đầy đủ; viết template; chạy test lớn xóa xen kẽ của bộ kiểm thử với "chuyển hết".
+7. (10 phút) Lập luận sai 3 và 5: hàm thế âm; lưu / khôi phục và DSU có hoàn tác.
+8. (10 phút) Bảng các lập luận khấu hao trên trang: học sinh gọi tên phương pháp cho KMP, hai con trỏ và DSU.
+9. (10 phút) Khử khấu hao bằng chép dần; bài Persistent Queue và cây phiên bản.
+
+**Bài về nhà:** Deque Operate All Composite, Unionfind; học sinh khá làm thêm Persistent Queue.
+
+**Ví dụ trên bảng:** 12 lần push: chi phí thật $1, 2, 3, 1, 5, 1, 1, 1, 9, 1, 1, 1$ = 27; $\Phi$ cuối bằng 8; khấu hao 35.
+
+**Câu hỏi nên đặt:** "Những thao tác rẻ nào đã trả cho lần chép này?" "Lần dựng lại để lại cái gì?" "Đối thủ có lặp lại được bước đắt không?"
+
+**Lỗi hay gặp:** Lập luận sai 1 (coi khấu hao là trường hợp xấu nhất), 2 (co ở một nửa), 5 (hoàn tác), và nói "khấu hao" mà không gọi tên đại lượng chỉ đi một chiều.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*: chương "Amortized Analysis" (ch. 17 ở bản 3, ch. 16 ở bản 4): các phương pháp gộp tổng, kế toán và hàm thế, ngăn xếp multipop, bộ đếm nhị phân, bảng động co ở 1/4.
+- R. E. Tarjan, "Amortized computational complexity", *SIAM Journal on Algebraic and Discrete Methods* 6(2), 1985.
+- D. D. Sleator, R. E. Tarjan, "Self-adjusting binary search trees", *Journal of the ACM* 32(3), 1985 (bổ đề truy cập).
+- R. E. Tarjan, "Efficiency of a good but not linear set union algorithm", *Journal of the ACM* 22(2), 1975.
+- C. Okasaki, *Purely Functional Data Structures*, Cambridge University Press, 1998 (các phương pháp ngân hàng và vật lý khi lưu trữ bền vững, hàng đợi thời gian thực).
+- J. Erickson, *Algorithms*, bài giảng "Amortized Analysis" và "Scapegoat and Splay Trees".
+- [CP-Algorithms: Minimum stack / Minimum queue](https://cp-algorithms.com/data_structures/stack_queue_modification.html) (hàng đợi hai ngăn xếp).
+- [Library Checker Deque Operate All Composite](https://judge.yosupo.jp/problem/deque_operate_all_composite) và đề bài trong [library-checker-problems](https://github.com/yosupo06/library-checker-problems/tree/master/data_structure/deque_operate_all_composite).
+
+**Liên kết trong repo:**
+
+- Template: [swag-deque.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/swag-deque.cpp) và file `.test.cpp` của nó
+- [Ghi chú Deque Operate All Composite](../../../practice/ladders/foundations/amortized-analysis/dequeoperateallcomposite/), [lộ trình Phân tích khấu hao](../../../practice/ladders/foundations/amortized-analysis/), [hot sheet](../../../notebook/amortized-analysis-hot-sheet/)
+- [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Nên học tiếp:** [DSU](../../data-structures/dsu/) (các chứng minh nén đường đi), [Bảng băm](../../data-structures/hash-tables-universal-perfect/) (rehash và cận kỳ vọng), rồi [Cây splay](../../data-structures/splay-tree/) (bổ đề truy cập) và [Cấu trúc dữ liệu bền vững](../../data-structures/persistent-data-structures/).
