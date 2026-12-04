@@ -4,6 +4,7 @@
  */
 import type { Mark } from '../kit/marks';
 import { collect, type Lang } from '../kit/types';
+import type { DpTableState } from '../engines/dp-table/dp-table';
 import { EXAMPLE, companion, matPowSteps, matPowTrace, MOD, mul, type Mat } from './matpow';
 
 const T = {
@@ -189,4 +190,61 @@ export function walkCount(k = 3) {
 	};
 	go(0, k);
 	return { closed: Number(P[0][0]), brute };
+}
+
+/** Pisano period by walking the pairs (F(i), F(i + 1)) mod m until (0, 1) returns (pi(1) = 1). */
+export function pisanoBrute(m: number): number {
+	if (m === 1) return 1;
+	let a = 0;
+	let b = 1;
+	let k = 0;
+	do {
+		[a, b] = [b, (a + b) % m];
+		k++;
+	} while (!(a === 0 && b === 1));
+	return k;
+}
+
+/** F(0..len - 1) mod m. */
+export function fibMod(m: number, len: number): number[] {
+	const f = [0, 1 % m];
+	while (f.length < len) f.push((f[f.length - 1] + f[f.length - 2]) % m);
+	return f.slice(0, len);
+}
+
+/** Figure: F(i) mod 3 for i = 0..11; the pair (0, 1) at i = 0, 1 comes back at i = 8, 9, so pi(3) = 8.
+ *  The third row names the two starts in words, so the figure does not rely on color. */
+export function pisanoFigure(lang: Lang): DpTableState {
+	const m = 3;
+	const len = 12;
+	const p = pisanoBrute(m);
+	const f = fibMod(m, len);
+	const raw = Array.from({ length: len }, (_, i) => {
+		let F = [0n, 1n];
+		for (let k = 0; k < i; k++) F = [F[1], F[0] + F[1]];
+		return Number(F[0]);
+	});
+	const marks: Record<string, Mark> = {};
+	for (const c of [0, 1, p, p + 1]) marks[`1,${c}`] = 'done';
+	const start = lang === 'en' ? 'start' : 'bắt đầu';
+	const again = lang === 'en' ? 'again' : 'lặp lại';
+	return {
+		cells: [raw, f, f.map((_, i) => (i === 0 ? start : i === p ? again : ''))],
+		rowHeaders: ['F(i)', 'F(i) mod 3', lang === 'en' ? 'pair (0, 1)' : 'cặp (0, 1)'],
+		colHeaders: f.map((_, i) => String(i)),
+		corner: 'i',
+		marks,
+		title: lang === 'en' ? `Fibonacci numbers modulo 3: the pair (0, 1) returns at i = ${p}, so π(3) = ${p}` : `Dãy Fibonacci modulo 3: cặp (0, 1) quay lại tại i = ${p}, nên π(3) = ${p}`,
+	};
+}
+
+/** Numbers of the Pisano section: pi(1..12), pi(1000), the 6m bound and the eventually periodic example. */
+export function pisanoNumbers() {
+	const first = Array.from({ length: 12 }, (_, i) => pisanoBrute(i + 1));
+	const sixM: number[] = [];
+	for (let m = 1; m <= 2000; m++) if (pisanoBrute(m) === 6 * m) sixM.push(m);
+	// f(i) = 2 f(i - 1) mod 12, f(0) = 1: 1, 2, 4, 8, 4, 8, ... (2 is not invertible mod 12)
+	const ev = [1];
+	while (ev.length < 8) ev.push((2 * ev[ev.length - 1]) % 12);
+	return { first, p1000: pisanoBrute(1000), p997: pisanoBrute(997), sixM, eventual: ev };
 }

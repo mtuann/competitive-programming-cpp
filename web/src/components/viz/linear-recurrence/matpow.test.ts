@@ -3,7 +3,7 @@ import { missingMessages } from '../kit/stepper/code';
 import { seeded, randInt } from '../kit/stepper/rng';
 import { collect } from '../kit/types';
 import { EXAMPLE, POW_CODE, companion, dpTerms, matPowSteps, matPowTrace, messages, mulVec, powSlow, type Mat } from './matpow';
-import { nonHomogeneous, walkCount, diceTerms, exampleBands, exampleSteps, fibPow, overview, productsFor, scaleNumbers, stepIndex } from './figures';
+import { nonHomogeneous, walkCount, diceTerms, exampleBands, exampleSteps, fibPow, overview, productsFor, scaleNumbers, stepIndex, pisanoBrute, pisanoFigure, pisanoNumbers, fibMod } from './figures';
 
 describe('matrix exponentiation model', () => {
 	it('mat_pow equals repeated multiplication and the DP', () => {
@@ -72,5 +72,28 @@ describe('matrix exponentiation model', () => {
 		expect(s.rows.map((r) => r.opsText)).toEqual(['800', '21600', '1.3·10^7', '1.0·10^8', '8.0·10^8']);
 		expect(s.rows.map((r) => r.matBytes)).toEqual([80, 432, 21200, 82400, 324800]);
 		expect([s.ones, s.products]).toEqual([40, 100]);
+	});
+	it('Pisano periods', () => {
+		const n = pisanoNumbers();
+		expect(n.first).toEqual([1, 3, 8, 6, 20, 24, 16, 12, 24, 60, 10, 24]);
+		expect(n.p1000).toBe(1500);
+		expect(n.p997).toBe(1996);
+		expect(n.sixM).toEqual([10, 50, 250, 1250]);
+		expect(n.eventual).toEqual([1, 2, 4, 8, 4, 8, 4, 8]);
+		const fig = pisanoFigure('en');
+		expect(fig.cells[1]).toEqual([0, 1, 1, 2, 0, 2, 2, 1, 0, 1, 1, 2]);
+		expect(fig.cells[0]).toEqual([0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]);
+		expect(fig.cells[2][8]).toBe('again');
+		// lcm property and the 6m bound on a range
+		const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+		for (let a = 1; a <= 40; a++)
+			for (let b = 1; b <= 40; b++)
+				if (gcd(a, b) === 1) {
+					const pa = pisanoBrute(a);
+					const pb = pisanoBrute(b);
+					expect(pisanoBrute(a * b)).toBe((pa / gcd(pa, pb)) * pb);
+				}
+		// F(n) mod 10 for n = 10^20 by reducing n modulo pi(10) = 60: 10^20 mod 60 = 40, F(40) = 102334155
+		expect(fibMod(10, 61)[Number(10n ** 20n % 60n)]).toBe(5);
 	});
 });
