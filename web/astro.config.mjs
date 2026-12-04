@@ -206,7 +206,19 @@ export default defineConfig({
 			editLink: { baseUrl: 'https://github.com/mtuann/competitive-programming-cpp/edit/main/web/' },
 			lastUpdated: true,
 			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnFallbackPages: false })],
-			customCss: ['katex/dist/katex.min.css', './src/styles/theme.css', './src/styles/area-colors.css', './src/styles/print.css'],
+			customCss: [
+				// Fonts are bundled (same weights the Google Fonts link loaded), so pages work offline and where Google is blocked.
+				'@fontsource/ibm-plex-sans/400.css',
+				'@fontsource/ibm-plex-sans/500.css',
+				'@fontsource/ibm-plex-sans/600.css',
+				'@fontsource/ibm-plex-sans/700.css',
+				'@fontsource/jetbrains-mono/400.css',
+				'@fontsource/jetbrains-mono/600.css',
+				'katex/dist/katex.min.css',
+				'./src/styles/theme.css',
+				'./src/styles/area-colors.css',
+				'./src/styles/print.css',
+			],
 			components: {
 				PageTitle: './src/components/overrides/PageTitle.astro',
 				Footer: './src/components/overrides/Footer.astro',
@@ -216,17 +228,6 @@ export default defineConfig({
 				Search: './src/components/overrides/Search.astro',
 			},
 			head: [
-				{
-					tag: 'link',
-					attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-				},
-				{
-					tag: 'link',
-					attrs: {
-						rel: 'stylesheet',
-						href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap',
-					},
-				},
 				{ tag: 'meta', attrs: { property: 'og:image', content: OG_IMAGE } },
 				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
 				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
