@@ -43,6 +43,7 @@ const SIDEBAR_VI = {
 	Greedy: 'Tham lam',
 	Advanced: 'Nâng cao',
 	Practice: 'Luyện tập',
+	'Level Self-Checks': 'Tự kiểm tra theo level',
 	Contests: 'Đề thi chính thức',
 	'Learning Paths': 'Lộ trình theo mục tiêu',
 	'Build Kit': 'Bộ công cụ',
