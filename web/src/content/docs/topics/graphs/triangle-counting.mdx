@@ -1,0 +1,631 @@
+---
+title: "Triangle And Small-Cycle Counting"
+description: "Count or list every triangle of a sparse graph in O(m√m): point each edge from the endpoint with the smaller (degree, id) to the other, so every vertex has at most √(2m) out-neighbors, then mark and scan. Also 4-cycles through their highest vertex, the bitset version for dense graphs, degeneracy order (k-core peeling) and small cliques such as K4, with planar graphs as the main special case."
+level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 90
+prerequisites:
+  - topics/graphs/bfs-dfs
+  - topics/data-structures/sqrt-decomposition
+related:
+  - topics/dp/bit-parallelism
+  - topics/graphs/graph-modeling
+  - topics/graphs/degree-sequences
+  - topics/advanced/np-hardness-reductions
+templates:
+  - templates/graphs/triangle-enumeration.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page (contest-gap batch G3, roadmap G3 row widened to 4-cycles, degeneracy order and small cliques, plus the W7 row: degree orientation O(m sqrt m), bitset variant). pageType technique. Core: orientation by (degree, id), the out-degree bound sqrt(2m) and the total-work bound m sqrt(2m), marking, each triangle exactly once from its lowest vertex, motivating problem Library Checker Enumerate Triangles (statement, limits and samples checked against the problem repository task.md, info.toml and gen/example_00.in on 2026-12-04; the judge numbers vertices 0..N-1, the template 1..n, converted once). Going Deeper: listing vs counting (the triangle bound (sqrt 2 / 3) m^1.5), bitsets for dense graphs (O(n^3/64), AtCoder ABC258 G), 4-cycles through the highest vertex (O(m sqrt m)) and per edge with parallel edges (Library Checker counting_c4, solved with a kit), degeneracy order and k-cores, K4 in O(m k^2), planar graphs (degeneracy <= 5, ICPC APC 2024 B and its official analysis), wedges minus triangles (ICPC Vietnam 2018 National G, statement read from the official PDF; Kattis adds a sample with a repeated road), Chiba-Nishizeki and arboricity. Figure plan: overview yes (the example oriented, GraphView), step figures 6 (GraphAlgoFrame of the player: orientation, a = 1 marks, first triangle, a failed check, the hub with an empty out-list, the end), counterexample figure yes (orientation by id on a hub with a middle id: 9 checks through the hub against 0), 4-cycle figure (K_{2,3}, cnt[4] = 3), peeling table (Matrix); visualizer yes: TriangleViz (graph-algo engine) runs orient_by_degree and for_each_triangle of the template; the drawing is undirected (the engine draws input edges), the orientation is the out(v) row of the side table. vitest: every printed number, 300 random graphs against a brute force, the sqrt(2m) bound, wedge counting against a 4-cycle brute force, the peeling table. Kits: enumeratetriangles (12 edge cases, 4 max shapes, brute O(n^3)), countingc4 (12 edge cases, 5 max shapes, brute over all 4-edge subsets, sample 4 with 1300 parallel copies per edge for the long long answer 2197000000). Template test: 3000 random graphs n <= 9 for triangles (each once), 4-cycles, K4s, bitset count, degeneracy against the max-min-degree over all subsets; K447, a hub with a middle id at n = 10^5, a triangulated 300 x 300 grid. Injected bugs: see Generate Tests And Compare (orientation by id is slower but NOT caught by the solution kit's 2 s limit: 1.84 s against 0.46 s locally; the template test catches it through its out-degree assertion). Timings with --max 5: every max run under 1 s locally. VNOJ: no triangle-counting problem in data/vnoj-index.json. Open questions: the tier of CF 1938B (Codeforces rating not fetched, blocked); whether to keep counting_c4 per edge in the ladder's Hard tier."
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import TriangleViz from '~/components/viz/triangle-counting/TriangleViz.svelte';
+import { triangleDef } from '~/components/viz/triangle-counting/triangles';
+import { frames, overview, hubById, c4Figure, peelMatrix } from '~/components/viz/triangle-counting/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const f = frames();
+
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+"How many triangles does the friendship graph have", "sum of $x_a x_b x_c$ over all triangles", "count the 4-cycles":
+with $n, m$ up to a few $10^5$, three nested loops are hopeless, and so is intersecting the two neighbor lists of every edge
+(a star costs $10^{10}$). One idea fixes both: **point every edge from the endpoint with the smaller (degree, id) to the other**.
+Then no vertex has more than $\sqrt{2m}$ out-neighbors, and every triangle is found exactly once, in $O(m\sqrt{m})$ total.
+
+## At A Glance
+
+- **Use when:** a simple graph with $n, m \le$ a few $10^5$ and the statement asks to count or list **triangles** (three pairwise adjacent vertices, "three mutual friends", "closed triples"), to sum a value over them, to count **4-cycles**, or to find small **cliques** ($K_4$); also "pairs at distance exactly 2" (wedges minus triangles).
+- **Do not use when:**
+  - the graph is dense ($n \le$ a few thousand, given as an adjacency matrix): $m\sqrt{m}$ grows like $n^3$; use bitsets ([Dense Graphs: Bitsets](#dense-graphs-bitsets));
+  - you need cycles of a **given length $k \ge 5$** or the shortest cycle: that is BFS from every vertex or color coding, not this page ([Connections And History](#connections-and-history));
+  - you need the **largest** clique of a general graph: NP-hard ([NP-Hardness And Reductions](../../advanced/np-hardness-reductions/)); this page only finds cliques of a fixed small size;
+  - the "triangles" are geometric (points, sides, angles): that is [Counting Geometry](../../geometry/counting-geometry/).
+- **Key idea:** order the vertices by (degree, id) and orient every edge from earlier to later. A vertex with $k$ out-neighbors has $k$ neighbors of degree $\ge k$, so $k^2 \le 2m$. For each vertex $a$, mark its out-neighbors; for each out-neighbor $b$, every marked out-neighbor $c$ of $b$ closes the triangle $a$–$b$–$c$. A triangle is found once, from its earliest vertex.
+- **Complexity:** $O(n + m\sqrt{m})$ time (at most $m\sqrt{2m} \approx 4.5 \cdot 10^7$ checks at $m = 10^5$), $O(n + m)$ memory ([numbers](#how-far-it-scales)).
+- **Template:** [triangle-enumeration.cpp](#the-template): `orient_by_degree(n, edges)` then `for_each_triangle(out, f)` with `f(a, b, c)` called once per triangle; vertices `1..n`, edges read directly. Also `count_4cycles`, `degeneracy_order`, `count_k4`, `count_triangles_bitset`.
+- **Main trap:** orienting by id instead of by degree (a hub in the middle of the id order makes it quadratic), duplicate edges counted twice, and products of three values overflowing `long long` ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. list every triangle of a graph with $10^5$ edges in $O(m\sqrt{m})$ and prove the bound;
+  2. explain why each triangle is reported exactly once and what breaks with another orientation;
+  3. solve the motivating problem and test it against a brute force;
+  4. (Going Deeper) count 4-cycles in total and per edge, count triangles of a dense graph with bitsets, peel a graph in degeneracy order and count $K_4$s, and use $m \le 3n - 6$ on planar graphs.
+
+## Before You Start
+
+- **Adjacency lists** ([BFS And DFS](../bfs-dfs/)): `adj[v]` lists the neighbors of `v`; an undirected edge appears in both lists, so the lists hold $2m$ entries and $\sum_v \deg v = 2m$.
+- **Heavy and light vertices** ([Square Root Decomposition](../../data-structures/sqrt-decomposition/)): fewer than $2\sqrt{m}$ vertices have degree above $\sqrt{m}$; this page turns that split into an orientation.
+- **Mark arrays:** a `vector<char> mark(n + 1)` set for a few vertices and reset right after, so the reset costs as much as the setting.
+- **Choosing 3 out of $k$:** $K_k$ has $\binom{k}{3}$ triangles; $\binom{447}{3} = 14\,786\,015$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A graph has degrees `2 3 5 3 3 2`. How many edges does it have?
+2. Why can at most $2\sqrt{m}$ vertices have degree greater than $\sqrt{m}$?
+3. How many triangles does $K_5$ have, and how many does a tree have?
+
+<Hint title="Answers">
+1. $(2 + 3 + 5 + 3 + 3 + 2) / 2 = 9$.
+2. Their degrees add up to at most $\sum \deg = 2m$; more than $2\sqrt{m}$ of them would add up to more than $2\sqrt{m} \cdot \sqrt{m} = 2m$ ([Heavy And Light By Degree](../../data-structures/sqrt-decomposition/)).
+3. $\binom{5}{3} = 10$; a tree has none (a triangle is a cycle).
+</Hint>
+
+**Key terms**
+
+- **triangle:** three vertices $a, b, c$ with all three edges $ab$, $bc$, $ac$; the clique $K_3$.
+- **wedge** (open path of length 2): a path $u$–$v$–$w$ with $u \ne w$; vertex $v$ is its center. A triangle closes three wedges.
+- **degree orientation:** each edge points from the endpoint with the smaller (degree, id) to the other; out-degree = the number of edges that leave a vertex.
+- **4-cycle ($C_4$):** four different vertices $a, b, c, d$ with edges $ab$, $bc$, $cd$, $da$.
+- **degeneracy:** the smallest $k$ such that every subgraph has a vertex of degree $\le k$; the order that repeatedly removes a vertex of minimum degree is the **degeneracy order** (k-core peeling).
+- **clique $K_k$:** $k$ pairwise adjacent vertices.
+
+## Motivating Problem: Enumerate Triangles
+
+> You are given a simple undirected graph with $N$ vertices and $M$ edges; the $i$-th edge is $\{u_i, v_i\}$. Vertex $i$ has an integer value $x_i$.
+> Three vertices $a < b < c$ joined by the three edges $\{a, b\}$, $\{a, c\}$, $\{b, c\}$ are a triangle. Print the sum of $x_a x_b x_c$ over all triangles, modulo 998244353.
+> Limits: $1 \le N \le 10^5$, $1 \le M \le 10^5$, $0 \le x_i < 998244353$, $0 \le u_i, v_i < N$, $u_i \ne v_i$, no edge repeated.
+
+This is Library Checker [Enumerate Triangles](https://judge.yosupo.jp/problem/enumerate_triangles) (time limit 5 s). Input: `N M`, then
+$x_0 \dots x_{N-1}$, then the $M$ edges. The judge numbers vertices `0..N-1`; this page and the template use `1..n`, so the solution adds 1 to
+every endpoint once, right after reading it.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 5`<br />`1 2 3 4`<br />`0 3`<br />`2 0`<br />`2 1`<br />`2 3`<br />`1 3` | `36` |
+
+By hand: vertices 2 and 3 are joined, and both are joined to 0 and to 1, while 0–1 is not an edge. So the triangles are $\{0, 2, 3\}$ and
+$\{1, 2, 3\}$, and the answer is $1 \cdot 3 \cdot 4 + 2 \cdot 3 \cdot 4 = 12 + 24 = 36$.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+- **Every triple:** three loops over $a < b < c$ with an adjacency matrix, $\binom{n}{3} \approx n^3/6$ checks: $1.7 \cdot 10^{14}$ at $n = 10^5$, and the matrix alone needs $n^2$ bits = 1.25 GB.
+- **Every edge, intersect the neighbor lists:** for each edge $\{u, v\}$, count the common neighbors (merge two sorted lists, or mark `adj[u]` and scan `adj[v]`); the sum counts each triangle three times. The cost is about $\deg u + \deg v$ per edge, $\sum_v \deg(v)^2$ in total. A star with $10^5$ leaves makes it $10^{10}$, although it has no triangle at all.
+
+The second brute force is close: it only wastes time when a **high-degree** vertex is scanned again and again.
+
+### The Idea: Point Every Edge Uphill
+
+1. **Rank the vertices** by (degree, id): $u$ comes before $v$ if $\deg u < \deg v$, or the degrees are equal and $u < v$. This is a total order.
+2. **Orient each edge** from the earlier endpoint to the later one. `out[v]` holds the later neighbors of `v`. A high-degree vertex comes late, so most of its edges point **into** it and its own out-list is short.
+3. **Find each triangle from its earliest vertex.** If $a$ is the earliest vertex of a triangle and $b$ the middle one, the edges are $a \to b$, $b \to c$, $a \to c$. So: mark `out[a]`, walk every $b$ in `out[a]` and every $c$ in `out[b]`, and report a triangle when $c$ is marked.
+4. **Why it is fast:** a vertex with $k$ out-neighbors has $k$ neighbors whose degree is at least its own, which is at least $k$; their degrees add up to at most $2m$, so $k \le \sqrt{2m}$. Each edge $a \to b$ costs $|\text{out}[b]| \le \sqrt{2m}$ checks.
+
+<GraphView {...overview('en')} />
+
+What to notice: vertex 3 has degree 5, the largest, so all five of its edges point into it and its out-list is empty. No vertex has more than 2 out-edges; gray edges belong to no triangle.
+
+### How Far It Scales
+
+- **Out-degree:** at most $\lfloor\sqrt{2m}\rfloor$, which is 447 at $m = 10^5$.
+- **Checks** ("is $c$ marked?"): $\sum_{a \to b} |\text{out}[b]| \le m\sqrt{2m} \approx 4.5 \cdot 10^7$ at $m = 10^5$ and $2.3 \cdot 10^8$ at $m = 3 \cdot 10^5$. Each is one byte read. Marking and unmarking add $2m$ writes.
+- **Measured** (this machine, `-O2`): the kit's largest inputs ($N = M = 10^5$) run in about 0.46 s, most of it reading the input.
+- **Memory** at $n = m = 10^5$: edges $8m$ = 0.8 MB, degrees 0.4 MB, out-lists $4m$ bytes plus 24 bytes of vector header per vertex = 2.8 MB, values $x$ 0.8 MB, marks 0.1 MB: about **4.9 MB** against 1 GB. No recursion.
+
+| graph | every triple $n^3/6$ | 1 s? | intersect per edge $\sum \deg^2$ (worst) | 1 s? | orientation $m\sqrt{2m}$ | 1 s? |
+| --- | --- | --- | --- | --- | --- | --- |
+| $K_{100}$ ($m = 4950$) | $1.7 \cdot 10^5$ | yes | $9.8 \cdot 10^5$ | yes | $4.9 \cdot 10^5$ | yes |
+| $n = m = 10^5$ | $1.7 \cdot 10^{14}$ | no | $10^{10}$ (star) | no | $4.5 \cdot 10^7$ | yes |
+| $n = m = 3 \cdot 10^5$ | $4.5 \cdot 10^{15}$ | no | $9 \cdot 10^{10}$ | no | $2.3 \cdot 10^8$ | yes |
+| $n = 3000$, dense ($m \approx 4.5 \cdot 10^6$) | $4.5 \cdot 10^9$ | no | $2.7 \cdot 10^{10}$ | no | $1.3 \cdot 10^{10}$ | no: use [bitsets](#dense-graphs-bitsets), $2.1 \cdot 10^8$ |
+
+## Worked Example, Step By Step
+
+Six vertices, nine edges: `1-2 1-3 2-3 2-4 3-4 3-5 4-5 3-6 5-6`. The degrees are `2 3 5 3 3 2`, so the order is 1, 6, 2, 4, 5, 3. We run
+`orient_by_degree` and `for_each_triangle` of the template ({f.count} steps). The table under the graph shows `out(v)` (where the edges of `v` point) and which vertices are marked.
+
+### Step 1: Orient The Edges
+
+<GraphAlgoFrame def={triangleDef} step={f.orient} lang="en" />
+
+What to notice: the out-lists are `1→{2,3}`, `2→{3,4}`, `3→∅`, `4→{3,5}`, `5→{3}`, `6→{3,5}`; the largest out-degree is 2, below $\sqrt{18} \approx 4.2$.
+
+### Step 2: The Lowest Vertex Marks Its Out-Neighbors
+
+<GraphAlgoFrame def={triangleDef} step={f.markA1} lang="en" />
+
+What to notice: for $a = 1$ only vertices 2 and 3 are marked. Any triangle whose earliest vertex is 1 must use two of them.
+
+### Step 3: The First Triangle
+
+<GraphAlgoFrame def={triangleDef} step={f.firstHit} lang="en" />
+
+What to notice: $b = 2$, and $c = 3$ is in `out(2)` and marked, so 1–2–3 is a triangle. It is found here and never again: from 2 or 3, vertex 1 is not in any out-list.
+
+### Step 4: A Check That Fails
+
+<GraphAlgoFrame def={triangleDef} step={f.firstMiss} lang="en" />
+
+What to notice: $c = 4$ is in `out(2)` but not marked, because 1 and 4 are not joined. Every check costs one byte read, hit or miss.
+
+### Step 5: The Hub Has Nothing To Do
+
+<GraphAlgoFrame def={triangleDef} step={f.hub} lang="en" />
+
+What to notice: vertex 3 is in all four triangles but never scans anything: it is the latest vertex of each, so all its edges point into it.
+
+### Step 6: The End
+
+<GraphAlgoFrame def={triangleDef} step="last" lang="en" />
+
+What to notice: four triangles, 1-2-3, 2-4-3, 4-5-3 and 6-5-3 (written in the order a-b-c of the run), after only {f.hits + f.misses} checks: {f.hits} hits and {f.misses} misses.
+
+## Guided Exercise
+
+The player runs `orient_by_degree` and `for_each_triangle` of the template. Edit the edge list (vertices 1 to 10, at most 20 edges) or press Random.
+
+<TriangleViz client:visible lang="en" />
+
+1. Before stepping: which vertices have an empty out-list in the example, and why?
+2. Add the edge `1-4`. Predict the new degrees, the new out-lists of 1 and 4, and how many triangles appear.
+3. Enter the complete graph on 5 vertices (`1-2 1-3 1-4 1-5 2-3 2-4 2-5 3-4 3-5 4-5`). How many triangles, and how many checks?
+4. Enter a star `1-2 1-3 1-4 1-5 1-6`. How many checks does the run make?
+5. Enter the path `3-1 1-2 2-4`. Which step would report a false triangle if `out(a)` were not unmarked?
+
+<Hint title="Check 1">
+Only vertex 3: it has the largest degree, so it comes last and every edge points into it. Every other vertex has a later neighbor.
+</Hint>
+
+<Hint title="Check 2">
+Degrees become `3 3 5 4 3 2`, so the order is 6, 1, 2, 5, 4, 3. `out(1) = {2, 3, 4}`, `out(4) = {3}` (5 now comes before 4). Two new triangles, 1-2-4 and 1-4-3: six in all.
+</Hint>
+
+<Hint title="Check 3">
+$\binom{5}{3} = 10$ triangles. In a complete graph every check is a hit: the order is 1, 2, 3, 4, 5, and the checks are the pairs $b < c$ after each $a$, again $\binom{5}{3} = 10$.
+</Hint>
+
+<Hint title="Check 4">
+Zero. The center has degree 5 and comes last, so every leaf has `out = {1}` and `out(1)` is empty: each scan of `out(1)` checks nothing. The per-edge intersection of the brute force would scan the center's list five times.
+</Hint>
+
+<Hint title="Check 5">
+The degrees are `2 2 1 1`, so 3 → 1, 4 → 2 and 1 → 2. Run $a = 1$ marks 2. Later $a = 3$ marks 1, takes $b = 1$, and scans `out(1) = {2}`: without the unmark, 2 is still marked and 3-1-2 would be reported although 3 and 2 are not joined ([mistake 4](#common-mistakes)).
+</Hint>
+
+## Why It Works
+
+Write $u \prec v$ when $(\deg u, u) < (\deg v, v)$. The orientation puts every edge $\{u, v\}$ into `out[u]` if $u \prec v$, else into `out[v]`.
+
+### Each Triangle Exactly Once
+
+$\prec$ is a total order, so a triangle has an earliest vertex $a$, a middle $b$ and a latest $c$: $a \prec b \prec c$. Its edges are then oriented
+$a \to b$, $a \to c$, $b \to c$, so $b \in$ `out[a]`, $c \in$ `out[b]`, and $c$ is marked while $a$ is processed: the run reports $(a, b, c)$.
+
+Conversely, a report $(a, b, c)$ means $b \in$ `out[a]`, $c \in$ `out[b]`, and $c$ is marked, which (marks are cleared after each $a$) means $c \in$
+`out[a]`: all three edges exist, and $a \prec b \prec c$. A triangle has only one such labeling, so it is reported once.
+
+### Every Out-Degree Is Small
+
+Let $v$ have out-degree $k$. Each out-neighbor $u$ satisfies $v \prec u$, so $\deg u \ge \deg v \ge k$. These $k$ degrees are part of $\sum_w \deg w = 2m$, so
+$k \cdot k \le 2m$, that is $k \le \sqrt{2m}$. (This is the heavy-light split of [Square Root Decomposition](../../data-structures/sqrt-decomposition/) in one line: a vertex can only send edges to vertices at least as heavy as itself.)
+
+### The Total Work
+
+Marking and unmarking `out[a]` for all $a$ costs $2m$. The inner loop runs once per pair (edge $a \to b$, element of `out[b]`):
+
+$$\sum_{a \to b} |\text{out}[b]| \;\le\; m \cdot \sqrt{2m}.$$
+
+So the total is $O(n + m\sqrt{m})$. As a side result, a graph with $m$ edges has at most $m\sqrt{2m}$ triangles (Going Deeper sharpens the constant).
+
+### Counterexample: Orienting By Id
+
+Drop the degree from the order and orient by id only. Seven vertices: hub 4 is joined to all others, plus the paths 1–2–3 and 5–6–7.
+
+<GraphView {...hubById('en')} />
+
+What to notice: the hub keeps the out-edges 4→5, 4→6, 4→7, and the three lower vertices 1, 2, 3 each have an edge into it, so the hub's list is scanned three times: 9 checks through the hub, 15 in all. With the (degree, id) order the hub comes last, its out-list is empty, and the run needs 4 checks.
+In general a hub with id $h$ among $n$ vertices costs $(h - 1)(n - h)$ checks: $2.5 \cdot 10^9$ at $n = 10^5$, $h = n/2$. The answer stays correct; only the out-degree bound is lost.
+
+## Implementation
+
+### The Template
+
+`triangle-enumeration.test.cpp` compares every function with a brute force on 3000 random graphs with $n \le 9$ (each triangle reported once,
+4-cycles, $K_4$s, the bitset count, the degeneracy against the largest minimum degree over all $2^n$ vertex subsets), checks the $\sqrt{2m}$
+bound on every out-degree, and runs $K_{447}$, a hub with a middle id at $n = 10^5$ and a triangulated $300 \times 300$ grid.
+
+<CodeFromFile path="templates/graphs/triangle-enumeration.cpp" mark="33-35,37-40,47-49,50-52,53" />
+
+- **Lines 33–35:** the degrees, then `before(u, v)`, the order by (degree, id). Ties broken by id make it a total order; without a tie rule two equal-degree endpoints would be undefined.
+- **Lines 37–40:** each edge goes into exactly one out-list, the one of its earlier endpoint.
+- **Lines 47–49:** one `mark` array for the whole run; mark the out-neighbors of $a$.
+- **Lines 50–52:** for every $b$ in `out[a]` and $c$ in `out[b]`, a marked $c$ is a triangle; `f(a, b, c)` receives it with $a \prec b \prec c$. Counting is `f = [&](int, int, int) { ++cnt; }`; any per-triangle work (a product, a per-edge counter) goes into `f`.
+- **Line 53:** unmark before the next $a$; this costs the same as the marking.
+
+The rest of the file (`count_4cycles`, `degeneracy_order`, `orient_by_order`, `count_k4`, `count_triangles_bitset`) is explained in [Variants](#variants).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/triangle-counting/enumeratetriangles.cpp" mark="50-53,55-57" />
+
+- **Lines 50–53:** read each edge and add 1 to both endpoints: the judge uses `0..N-1`, the template `1..n`. The values are read into `x[1..n]` for the same reason.
+- **Lines 55–57:** the callback adds $x_a x_b x_c$; it reduces after the second factor, because $x_a x_b$ is below $10^{18}$ but a third factor would overflow.
+
+## Common Mistakes
+
+Each mistake has a tiny input in Enumerate Triangles format (vertices `0..N-1`), or a graph written with vertices `1..n`.
+
+**1. Orienting by id.** `before(u, v) = u < v` keeps the answer correct but loses the bound: a hub in the middle of the id order is scanned once for every lower neighbor.
+
+```cpp
+auto before = [&](int u, int v) { return u < v; };   // WRONG: ignores the degree
+```
+
+Test: the kit's max shape 2 ($N = 10^5$, hub $N/2$ joined to everybody): $2.5 \cdot 10^9$ checks, 1.84 s instead of 0.46 s on this machine
+([counterexample](#counterexample-orienting-by-id)). It still fits the 5 s of Library Checker, so the kit's 2 s limit does not catch it; the template test does,
+through its out-degree assertion. On a judge with 1 s, or with $m = 3 \cdot 10^5$, it fails.
+
+**2. No orientation at all.** For each edge, intersecting the two full neighbor lists costs $\sum \deg^2$: $10^{10}$ on a star with $10^5$ leaves ([brute force](#brute-force)). Test: max shape 2 again.
+
+**3. Skipping the index conversion.** Reading `u v` and using them as `1..n` vertices: vertex 0 is never processed as $a$, and `x[v]` holds $x_{v-1}$.
+Test: the sample prints `6` instead of `36` (kit edge case 2; edge case 5 is a triangle on 0, 1, 2).
+
+**4. Forgetting to unmark.** Marks left from an earlier $a$ create triangles that do not exist.
+
+```cpp
+for (int c : out[a]) mark[c] = 1;
+for (int b : out[a]) for (int c : out[b]) if (mark[c]) f(a, b, c);
+// WRONG: missing   for (int c : out[a]) mark[c] = 0;
+```
+
+Test: the path 3–1–2–4 (edges `1-2 1-3 2-4`): $a = 1$ marks 2, then $a = 3$ reaches 2 through 1 and reports 3-1-2. The kit's small seed 4 catches it.
+
+**5. Overflow in the product.** `x[a] * x[b] * x[c] % MOD` multiplies three numbers below $10^9$: the product needs about 90 bits.
+Test: one triangle with every $x = 998244352$ (kit edge case 3; the sanitizer reports a signed overflow).
+
+**6. Duplicate edges.** The template assumes a simple graph. A repeated edge sits twice in an out-list, and every triangle through it is reported twice.
+Test: `3 4` / `1 1 1` / `0 1` / `0 1` / `1 2` / `0 2` prints `2` instead of `1` (Library Checker guarantees no repeats; the ICPC Vietnam problem in the ladder does not). Fix: sort the pairs with $u < v$ and remove duplicates first.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to triangle counting.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Enumerate Triangles (motivating) | every triple, adjacency matrix, $n \le 8$ | 12 |
+| Counting C4's ([Variants](#4-cycles-through-every-edge)) | every set of 4 input edges, $m \le 12$ | 12 |
+
+<CodeFromFile path="solutions/graphs/triangle-counting/enumeratetriangles.gen.cpp" mark="13-25" />
+
+The marked lines are the edge list: the judge's minimum and sample, the largest values (overflow), $K_4$, a triangle through vertex 0 (conversion),
+a star, a fan around a middle-id hub, $K_6$ with the largest values, all-zero values, a triangle on the last vertices, a path and a bowtie.
+Small inputs have $3 \le N \le 8$ with a random density and values that are either tiny or close to the modulus. Max inputs have $N = M = 10^5$
+in four shapes: a random graph, $K_{447}$ (14 786 015 triangles), a hub with the middle id joined to everybody (the trap of mistake 1), and the hub joined to a path of 49 999 vertices (49 998 triangles, all through the hub).
+
+<CodeFromFile path="solutions/graphs/triangle-counting/enumeratetriangles.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh enumeratetriangles 500` in `solutions/graphs/triangle-counting` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/triangle-counting --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose:
+
+- skipping the `0..N-1` conversion (mistake 3): edge case 2, the sample;
+- the product without the middle reduction (mistake 5): edge case 3, a sanitizer overflow;
+- no unmark (mistake 4): small seed 4;
+- orientation by id (mistake 1): **not** caught by the solution kit (1.84 s under the 2 s limit), caught by the template test's assertion that every out-degree is at most $\sqrt{2m}$;
+- in Counting C4's: dropping the subtraction of the path's own weight failed edge case 2 (a sample), `int` counters failed sample 4 (answers $1300^3 = 2\,197\,000\,000$), and ranking by id timed out on max shape 3 (more than 10 s).
+
+**When a test fails,** print the order, every `out[v]`, and each reported triple; then check the triple against the edge set by hand. Six vertices are enough.
+
+**Edge-case checklist for triangle counting:**
+
+- no triangle at all (path, star, tree, bipartite graph); a single triangle; a complete graph;
+- a triangle through the first and the last vertex (index conversion);
+- a high-degree hub in the middle of the id order (the orientation);
+- values or counts at their limit (products, `long long` counts of 4-cycles);
+- repeated edges and self-loops when the statement allows them.
+
+The generators cover every item except repeated edges in Enumerate Triangles (the judge forbids them); the Counting C4's generator has them.
+
+## Going Deeper
+
+Everything above is the core: the orientation, the marking loop, the two bounds, the template and its tests. This layer is the reference: listing
+versus counting, dense graphs, 4-cycles in total and per edge, degeneracy order and $K_4$s, planar graphs, wedges and distance 2, constant-factor
+tricks and the theory behind the bounds. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Listing Versus Counting
+
+The loop **lists**: it calls `f` once per triangle, so per-triangle work (a product, a minimum, adding 1 to each of the three edges) is free. The
+number of triangles can itself be large, but never more than $\frac{\sqrt{2}}{3} m^{3/2}$, a classical bound that complete graphs nearly reach: at $m = 10^5$ it is about $1.49 \cdot 10^7$, and $K_{447}$ ($m = 99\,681$) has 14 786 015.
+So listing is never slower than counting by more than a constant. **Per-edge counts** $t_e$ (triangles through edge $e$) come out of the same loop if
+`f` receives edge ids: store `(neighbor, edge id)` in the out-lists and `markId[c]` = the id of $a \to c$. With $t_e$, "pairs of triangles sharing an edge"
+(a $K_4$ minus one edge) is $\sum_e \binom{t_e}{2}$, which OI Wiki uses for HDU 6184 *Counting Stars*.
+
+### Dense Graphs: Bitsets
+
+When the graph is given as an adjacency matrix and $n \le$ a few thousand, $m$ is near $n^2/2$ and $m\sqrt{m}$ is near $n^3$. Store row $u$ as $\lceil (n+1)/64 \rceil$
+words; for every edge $u < v$ the common neighbors are `row[u] & row[v]`, and the sum of their popcounts counts each triangle three times. That is `count_triangles_bitset`
+(template lines 144–156): $\frac{n^2}{2} \cdot \lceil n/64 \rceil \approx 2.1 \cdot 10^8$ word operations at $n = 3000$ (AtCoder ABC258 G), and 1.1 MB of rows. The same trick with `std::bitset<3000>` is on
+[Bit-Parallelism](../../dp/bit-parallelism/). **Pitfall:** for sparse graphs the rows cost $n^2/8$ bytes: 1.25 GB at $n = 10^5$.
+
+### Counting 4-Cycles
+
+Rank the vertices by (degree, id) again. A 4-cycle $v$–$u_1$–$w$–$u_2$–$v$ has a unique **highest** vertex $v$; its two neighbors $u_1, u_2$ on the cycle are lower, and so is the opposite vertex $w$.
+So: for each $v$, walk every path $v$–$u$–$w$ with $u$ and $w$ below $v$ and count `cnt[w]`; every pair of such paths with the same $w$ is one 4-cycle, $\sum_w \binom{\text{cnt}[w]}{2}$.
+`count_4cycles` (template lines 57–87) adds `cnt[w]++` as it goes, which is the same sum, then clears `cnt` along the same paths. Each 4-cycle is counted once, at its top vertex.
+
+<GraphView {...c4Figure('en')} />
+
+What to notice: in $K_{2,3}$ the top vertex is 5; the paths 5–1–4, 5–2–4, 5–3–4 give `cnt[4] = 3` and $\binom{3}{2} = 3$ cycles. From vertex 4, no path stays below 4, so nothing is counted twice.
+
+**Cost.** Each adjacency list is sorted by rank, and the scan of `adj[u]` stops at the first vertex not below $v$. If $\deg u \le \sqrt{m}$, one edge $v$–$u$ costs at most $\sqrt{m}$, $m\sqrt{m}$ in all.
+If $\deg u > \sqrt{m}$, then $v$, ranked above $u$, has degree $> \sqrt{m}$ too: there are fewer than $2\sqrt{m}$ such $v$, each scanning `adj[u]` once, so $\sum_u 2\sqrt{m} \deg u = 4m\sqrt{m}$. Total $O(m\sqrt{m})$.
+**Pitfall:** the count overflows `int` quickly: $K_{447}$ has $3\binom{447}{4} = 4\,923\,742\,995$ four-cycles. The 4-cycle needs four **different** vertices, so in a simple graph the two paths to $w$ automatically use different middles.
+
+### 4-Cycles Through Every Edge
+
+Library Checker [Counting C4's](https://judge.yosupo.jp/problem/counting_c4) ($N, M \le 3 \cdot 10^5$, 10 s, parallel edges allowed, no loops) asks, for every edge, how many 4-cycles contain it.
+Merge parallel edges into one edge with a multiplicity $\mu$; a path $v$–$u$–$w$ then stands for $\mu(vu)\mu(uw)$ paths, and `cnt[w]` sums these weights.
+Two paths to $w$ form a cycle only through **different** middles, so a copy of the edge $vu$ on the path to $w$ lies on $\mu(uw)\,(\text{cnt}[w] - \mu(vu)\mu(uw))$ cycles with top $v$
+and opposite $w$, and a copy of $uw$ on $\mu(vu)$ times the same bracket. A second pass over the same paths adds these, and every cycle reaches each of its four edges from its top vertex exactly once.
+
+<CodeFromFile path="solutions/graphs/triangle-counting/countingc4.cpp" mark="57-63,64-72" />
+
+**Pitfall:** answers need `long long`: four groups of 75 000 parallel edges give $75\,000^3 \approx 4.2 \cdot 10^{14}$ cycles through every edge (kit max shape 2). Two parallel edges are not a cycle of length 2 here: $C_4$ needs four vertices.
+
+### Degeneracy Order And k-Cores
+
+Repeatedly remove a vertex of **minimum** remaining degree. The largest degree seen at a removal is the **degeneracy** $k$, and the vertices still present when that
+maximum is first reached form the **$k$-core** (every vertex there has degree $\ge k$). Orienting each edge from the earlier-removed endpoint to the later one gives every vertex at most $k$ out-neighbors
+(its degree when removed). `degeneracy_order` (template lines 89–109) does it with a min-heap and stale entries; a bucket queue makes it $O(n + m)$ (Matula, Beck 1983).
+
+<Matrix {...peelMatrix('en')} />
+
+What to notice: the worked example peels in the order 1, 2, 4, 3, 5, 6, and no vertex has more than 2 remaining neighbors when it goes: the degeneracy is 2.
+
+Facts worth knowing: $k \le \sqrt{2m}$ (a $k$-core has more than $k$ vertices of degree $\ge k$); $k \le$ maximum degree; trees have $k = 1$; planar graphs $k \le 5$; and
+a greedy coloring in reverse degeneracy order uses at most $k + 1$ colors. The degree orientation gives the $\sqrt{2m}$ bound with no peeling; the degeneracy orientation is better when the graph is sparse **everywhere** (planar, bounded arboricity).
+
+### Small Cliques: K4 And Beyond
+
+With any acyclic orientation whose out-degrees are at most $d$, a $K_4$ $\{a, b, c, d\}$ ordered $a \prec b \prec c \prec d$ has $b, c, d \in \text{out}(a)$, $c, d \in \text{out}(b)$ and $d \in \text{out}(c)$.
+`count_k4` (template lines 122–142): for each edge $a \to b$, collect $C = \text{out}(a) \cap \text{out}(b)$ (at most $d$ vertices), then count the edges $c \to d$ inside $C$.
+That is $O(d + d^2)$ per edge, $O(m d^2)$ in all: linear on planar graphs ($d \le 5$), but $O(m^2)$ in the worst case with $d = \sqrt{2m}$. $K_5$ adds one more level; in general $K_s$ costs $O(m\,d^{s-2})$ (Chiba, Nishizeki 1985).
+**Pitfall:** use the **degeneracy** orientation here: with the degree orientation $d$ can be 447 at $m = 10^5$, and $m d^2 = 2 \cdot 10^{10}$.
+
+### Planar Graphs
+
+A simple planar graph with $n \ge 3$ vertices has $m \le 3n - 6$ edges (Euler's formula, see [Graph Modeling](../graph-modeling/)), and every subgraph is planar, so some vertex always has degree $\le 5$: the degeneracy is at most 5.
+So all triangles and all $K_4$s of a planar graph are found in $O(n)$ after peeling, and there are $O(n)$ of them. ICPC Asia Pacific Championship 2024 B *Attraction Score* builds on this: the official analysis
+shows that only cliques and cliques with one missing edge can be optimal (with at most 5 vertices), and enumerates the cliques by repeatedly removing a vertex of minimum degree, at most 5 neighbors each.
+
+### Wedges, Open Triangles And Distance 2
+
+A vertex of degree $d$ is the center of $\binom{d}{2}$ wedges; a triangle closes three of them. So the number of unordered pairs at distance **exactly** 2 through a given center, summed over centers, is
+$\sum_v \binom{\deg v}{2} - 3T$, where $T$ is the number of triangles. ICPC Vietnam 2018 National G *Gotta Catch Em All!* asks for the ordered paths, $2\left(\sum_v \binom{\deg v}{2} - 3T\right)$, after removing repeated roads. The **clustering coefficient** of network science is $3T / \sum_v \binom{\deg v}{2}$.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| sparse graph, list or count triangles | degree orientation + marks | $O(m\sqrt{m})$ |
+| dense graph, adjacency matrix, $n \le$ a few thousand | bitset rows | $O(n^3/64)$ |
+| number of 4-cycles | wedges through the highest vertex | $O(m\sqrt{m})$ |
+| 4-cycles through every edge, parallel edges | same, with multiplicities and a second pass | $O(m\sqrt{m})$ |
+| $K_4$, $K_5$, planar or low-degeneracy graph | degeneracy orientation | $O(m\,k^{s-2})$ |
+| pairs at distance exactly 2 | $\sum \binom{\deg}{2} - 3T$ | $O(m\sqrt{m})$ |
+
+## Special Cases And Optimizations
+
+- **Repeated edges and self-loops:** the template needs a simple graph. Normalize every pair to $u < v$, drop $u = v$, sort and `unique` ($O(m \log m)$).
+- **Directed graphs:** a directed triangle $a \to b \to c \to a$ is a different question: orient by degree on the underlying undirected graph to find each candidate triangle once, then check the real directions with an edge set.
+- **Faster in practice:** relabel the vertices by rank so that `out` lists become contiguous (one CSR array of size $m$ with offsets) and the mark array is read in order; sorting each `out[b]` gives better cache behavior but no better bound.
+- **Hash set instead of marks:** for each edge, testing $c \in \text{adj}(a)$ with an `unordered_set` gives the same bound with a much larger constant; the mark array is the reason the loop is fast.
+- **Counting only:** the bitset method works on rows of the oriented graph too: `out_bits[a] & out_bits[b]` for each edge $a \to b$ counts each triangle once, when $n$ is small enough for the rows.
+
+## Connections And History
+
+- **From square-root decomposition:** the orientation is the heavy-light split by degree of [Square Root Decomposition](../../data-structures/sqrt-decomposition/), made into a total order so that no threshold is needed.
+- **From bit-parallelism:** the dense version is a row-AND-popcount of [Bit-Parallelism](../../dp/bit-parallelism/); counting triangles is also $\frac{1}{6}\operatorname{tr}(A^3)$ with fast matrix multiplication (Itai, Rodeh 1978), $O(n^\omega)$ in theory.
+- **From graph modeling:** Euler's formula gives $m \le 3n - 6$ for planar graphs ([Graph Modeling](../graph-modeling/)), hence degeneracy $\le 5$ and linear-time small-clique listing.
+- **To degree sequences:** wedge counts depend only on the degrees ($\sum \binom{d_v}{2}$); triangles do not, which is why two graphs with the same [degree sequence](../degree-sequences/) can have different triangle counts.
+- **Longer cycles and the largest clique:** cycles of a fixed length $k$ are found by color coding (randomized, $2^{O(k)}$ factor) and the shortest cycle by BFS from every vertex; the maximum clique is NP-hard ([NP-Hardness And Reductions](../../advanced/np-hardness-reductions/)).
+- **History.** Itai and Rodeh (1978) gave the $O(m^{3/2})$ bound for finding a triangle; Chiba and Nishizeki (1985) listed triangles, 4-cycles and $K_s$ in time proportional to the arboricity $\alpha$ ($O(\alpha m)$ for triangles, $\sum_{uv} \min(\deg u, \deg v) \le 2\alpha m$). Matula and Beck (1983) introduced the smallest-last (degeneracy) order. Latapy (2008) compared the practical triangle algorithms and popularized the orientation by degree for huge sparse graphs.
+- **Further reading:** OI Wiki *环计数问题* (Chinese) for the same orientation and the 4-cycle loop.
+
+## Check Yourself
+
+1. A graph has $m = 2 \cdot 10^5$ edges. What is the largest possible out-degree after the degree orientation, and roughly how many checks can the loop make?
+
+<Hint title="Answer">
+$\lfloor\sqrt{4 \cdot 10^5}\rfloor = 632$, and at most $m\sqrt{2m} \approx 1.26 \cdot 10^8$ checks ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+2. **Find the bug.** A solution orients by degree but writes `return deg[u] <= deg[v];` as the order. What can go wrong?
+
+<Hint title="Answer">
+For two endpoints of equal degree both `before(u, v)` and `before(v, u)` are true, so the order is no longer a total order. Each edge still goes into one list (the first endpoint read wins), but equal-degree vertices can form a directed cycle, and a triangle oriented as a cycle is never found. Test: the triangle `1-2 2-3 3-1` (all degrees 2) gives `1→2`, `2→3`, `3→1` and the answer 0. The out-degree bound still holds. Break ties by id ([Each Triangle Exactly Once](#each-triangle-exactly-once)).
+</Hint>
+
+3. **Is the condition still valid?** You orient by (degree, id) but use the **reverse** direction (edges point from the higher to the lower vertex). Is the answer still right? Is it still fast?
+
+<Hint title="Answer">
+Right: any total order finds each triangle once from its earliest vertex. Not fast: the hub now has every edge as an out-edge, and the star from the Guided Exercise costs $\deg^2$ again ([Counterexample: Orienting By Id](#counterexample-orienting-by-id)).
+</Hint>
+
+4. How many 4-cycles does $K_5$ have, and how does `count_4cycles` find them?
+
+<Hint title="Answer">
+$3\binom{5}{4} = 15$: each set of 4 vertices carries 3 different 4-cycles. Each is counted at its highest vertex $v$, from the pairs of paths $v$–$u$–$w$ below $v$ ([Counting 4-Cycles](#counting-4-cycles)).
+</Hint>
+
+5. (Going Deeper) Why is the $K_4$ loop linear on planar graphs but not with the degree orientation on a general graph?
+
+<Hint title="Answer">
+It costs $O(m d^2)$ for out-degree $d$. Planar graphs have degeneracy $\le 5$, so $d \le 5$; the degree orientation only guarantees $d \le \sqrt{2m}$, which gives $O(m^2)$ ([Small Cliques](#small-cliques-k4-and-beyond)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) $n, m \le 2 \cdot 10^5$: count the triples of mutual friends.
+   - (b) $n \le 2000$, adjacency matrix: count the triangles.
+   - (c) Find the shortest cycle of an unweighted graph.
+   - (d) Find the largest set of mutual friends, $n = 10^5$.
+   - (e) Count pairs of people at distance exactly 2.
+   - (f) Count the triangles with integer side lengths up to $n$.
+
+<Hint title="Answer">
+(a) this page, degree orientation. (b) bitset rows ([Dense Graphs](#dense-graphs-bitsets)). (c) BFS from every vertex, not this page. (d) maximum clique: NP-hard in general ([NP-Hardness And Reductions](../../advanced/np-hardness-reductions/)); this page only finds fixed small cliques. (e) wedges minus three times the triangles ([Distance 2](#wedges-open-triangles-and-distance-2)). (f) geometry and counting, not graphs ([Counting Geometry](../../geometry/counting-geometry/)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. AtCoder, Kattis and Library Checker tiers are by feel. No VNOJ problem on triangle counting was found in the VNOI Wiki index; the ICPC Vietnam task is on Kattis.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC262 B - Triangle (Easier)', url: 'https://atcoder.jp/contests/abc262/tasks/abc262_b', note: 'N ≤ 100: three loops over an adjacency matrix are enough; check the template against them (Brute Force)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Enumerate Triangles', url: 'https://judge.yosupo.jp/problem/enumerate_triangles', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ABC258 G - Triangle', url: 'https://atcoder.jp/contests/abc258/tasks/abc258_g', note: 'N ≤ 3000, adjacency matrix: bitset rows (Dense Graphs: Bitsets)' },
+		{ judge: 'Kattis', name: 'Gotta Catch Em All!', url: 'https://open.kattis.com/problems/gottacatchemall', note: 'ICPC Vietnam 2018 National G: ordered paths of length 2 whose ends are at distance exactly 2; repeated roads (Wedges, Open Triangles And Distance 2)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: "Counting C4's", url: 'https://judge.yosupo.jp/problem/counting_c4', note: '4-cycles through every edge, parallel edges allowed; solved with a kit (4-Cycles Through Every Edge)' },
+		{ judge: 'Codeforces', name: '1938B - Attraction Score', url: 'https://codeforces.com/problemset/problem/1938/B', note: 'ICPC APC 2024 B: best subset of a planar graph; cliques and near-cliques of at most 5 vertices found by minimum-degree peeling (Planar Graphs)' },
+	]}
+/>
+
+For *Gotta Catch Em All!*:
+
+<Hint n={1}>
+Count the paths $u \to v \to w$ with $u \ne w$: $2\binom{\deg v}{2}$ through each center $v$. Which of them are not optimal?
+</Hint>
+
+<Hint n={2}>
+Exactly those where $u$ and $w$ are adjacent: each triangle spoils 6 ordered paths. Remove repeated roads first (the statement does not forbid them, and Kattis's fourth sample repeats one), then the answer is $2\left(\sum_v \binom{\deg v}{2} - 3T\right)$ with $T$ from the template; use `long long`.
+</Hint>
+
+For *Attraction Score*:
+
+<Hint n={1}>
+A subset with $s \ge 3$ vertices has at most $3s - 6$ highways inside it (planar), so it misses at least $\binom{s}{2} - (3s - 6)$ pairs, and the penalty $10^6 f^2$ grows fast. Show that $s \le 5$ and at most one missing pair can be optimal.
+</Hint>
+
+<Hint n={2}>
+Peel the graph by minimum degree (at most 5 later neighbors each) and enumerate every clique inside $\{v\} \cup \text{out}(v)$: $O(n)$ cliques. For a clique with one missing edge, the vertex outside $\text{out}(v)$ extends a triangle of $\text{out}(v)$ to a $K_4$: precompute the best such vertex per triangle (the official analysis).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Triangle counting: contest checklist">
+
+**Key takeaways:**
+
+- Order by (degree, id), orient earlier → later: every out-degree $\le \sqrt{2m}$.
+- Mark `out[a]`, scan `out[b]` for $b \in$ `out[a]`: each triangle once, $O(m\sqrt{m})$.
+- Dense graph → bitset rows, $O(n^3/64)$. 4-cycles → pairs of paths through the top vertex. $K_4$ → degeneracy orientation, $O(m k^2)$; planar $k \le 5$.
+
+**Recognition cues:** "three mutual friends", "sum over all triangles", "number of 4-cycles", "pairs at distance exactly 2", $n, m \le$ a few $10^5$.
+
+**Core to know by heart:**
+
+```cpp
+auto before = [&](int u, int v) { return deg[u] < deg[v] || (deg[u] == deg[v] && u < v); };
+for (auto [u, v] : edges) before(u, v) ? out[u].push_back(v) : out[v].push_back(u);
+for (int a = 1; a <= n; ++a) {
+    for (int c : out[a]) mark[c] = 1;
+    for (int b : out[a]) for (int c : out[b]) if (mark[c]) f(a, b, c);
+    for (int c : out[a]) mark[c] = 0;
+}
+```
+
+**Before submitting:**
+
+- the order uses the degree and breaks ties by id ([mistake 1](#common-mistakes));
+- duplicates removed, index base converted, marks cleared ([mistakes 3, 4, 6](#common-mistakes));
+- reduce after every multiplication; `long long` for 4-cycle counts ([mistake 5](#common-mistakes), [4-cycles](#counting-4-cycles)).
+
+**Limits ↔ complexity:** $m \le 3 \cdot 10^5$ → orientation; $n \le 5000$ and dense → bitsets; planar → degeneracy order, linear.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample by hand; then ask for an algorithm for $n = m = 10^5$. Students usually propose "for each edge, intersect": draw a star.
+2. (10 min) The orientation by (degree, id); prove the $\sqrt{2m}$ bound on the board in two lines.
+3. (15 min) Run the worked example with the player; stop at Step 5 (the hub with nothing to do).
+4. (10 min) Why each triangle is found exactly once; the counterexample by id.
+5. (5 min) Common Mistakes 3–6 as a quiz on tiny inputs.
+
+**Homework:** ABC262 B with the template, Enumerate Triangles.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Bitsets for ABC258 G; compare $n^3/64$ with $m\sqrt{m}$ on a dense graph.
+7. (15 min) 4-cycles through the highest vertex, on $K_{2,3}$; the cost argument with heavy $v$.
+8. (15 min) Degeneracy order, planar graphs ($m \le 3n - 6$), $K_4$ counting; mention Attraction Score.
+
+**Homework:** Gotta Catch Em All!, Counting C4's; strong students try Attraction Score.
+
+**Board example:** the six-vertex example with arrows drawn in a second color; the out-lists written next to each vertex.
+
+**Questions to ask:** "Why does the vertex with the largest degree do no work?" "What breaks if two vertices of equal degree are not ordered?" "Why is a star the worst case for intersecting neighbor lists?"
+
+**Typical mistakes:** Common Mistakes 1, 4 and 6; students often count each triangle 3 or 6 times and divide, which hides mistake 6.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- N. Chiba, T. Nishizeki, *Arboricity and subgraph listing algorithms*, SIAM Journal on Computing 14(1), 1985 ([publisher record](https://doi.org/10.1137/0214017)).
+- A. Itai, M. Rodeh, *Finding a minimum circuit in a graph*, SIAM Journal on Computing 7(4), 1978 ([publisher record](https://doi.org/10.1137/0207033)).
+- D. W. Matula, L. L. Beck, *Smallest-last ordering and clustering and graph coloring algorithms*, Journal of the ACM 30(3), 1983 ([publisher record](https://doi.org/10.1145/2402.322385)).
+- M. Latapy, *Main-memory triangle computations for very large (sparse (power-law)) graphs*, Theoretical Computer Science 407, 2008 ([publisher record](https://doi.org/10.1016/j.tcs.2008.07.017)).
+- Library Checker problem sources: [enumerate_triangles](https://github.com/yosupo06/library-checker-problems/tree/master/graph/enumerate_triangles) and [counting_c4](https://github.com/yosupo06/library-checker-problems/tree/master/graph/counting_c4) (statements, limits, generators and reference solutions).
+- ICPC Asia Pacific Championship 2024, [problem analysis](https://github.com/icpc-apac-org/icpc-apc-problem-archive/blob/master/2024/contest/analysis.pdf) (problem B); ICPC Vietnam National 2018 [problem set](https://icpcvn.github.io/2018/national/problems.pdf) and [official solution of G](https://github.com/icpcvn/icpcvn.github.io/blob/master/2018/national/codes/g.cpp).
+- Going Deeper reading: [OI Wiki 环计数问题](https://oi-wiki.org/graph/rings-count/) (Chinese).
+
+**Repo anchors:**
+
+- Template: [triangle-enumeration.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/triangle-enumeration.cpp) (with `triangle-enumeration.test.cpp`)
+- Notes: [Enumerate Triangles](../../../practice/ladders/graphs/triangle-counting/enumeratetriangles/), [Counting C4's](../../../practice/ladders/graphs/triangle-counting/countingc4/), [Triangle Counting ladder](../../../practice/ladders/graphs/triangle-counting/)
+- [Triangle Counting hot sheet](../../../notebook/triangle-counting-hot-sheet/), [Graph cheatsheet](../../../notebook/graph-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Bit-Parallelism](../../dp/bit-parallelism/) for the dense version and other bitset tricks, [Graph Modeling](../graph-modeling/) for planar graphs and Euler's formula, and [NP-Hardness And Reductions](../../advanced/np-hardness-reductions/) for the clique problem in general.
