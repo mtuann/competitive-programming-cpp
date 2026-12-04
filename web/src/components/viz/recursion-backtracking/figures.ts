@@ -4,7 +4,7 @@
  */
 import type { Mark } from '../kit/marks';
 import type { Lang } from '../kit/types';
-import { attacked, factorial, queensSearch } from './recursion-backtracking';
+import { attacked, BNB_CAP, BNB_ITEMS, factorial, knapsackBnb, queensSearch } from './recursion-backtracking';
 
 type CellMarks = Record<string, Mark | undefined>;
 
@@ -24,6 +24,11 @@ const T = {
 		row: 'row',
 		col: 'col',
 		state: 'state',
+		bnbTitle: 'Branch and bound on items A, B, C, D (capacity {cap}), no initial incumbent: {count} nodes. Node = value so far, b = bound',
+		bnbExpanded: 'kept: children tried, or every item decided',
+		bnbCut: 'cut: bound ≤ best, no child',
+		bnbOpt: 'reaches the optimum {opt}',
+		best: 'best',
 	},
 	vi: {
 		start: 'bắt đầu',
@@ -40,6 +45,11 @@ const T = {
 		row: 'hàng',
 		col: 'cột',
 		state: 'trạng thái',
+		bnbTitle: 'Nhánh cận trên các món A, B, C, D (sức chứa {cap}), không có lời giải ban đầu: {count} nút. Nút = giá trị đã có, b = cận',
+		bnbExpanded: 'giữ lại: thử các con, hoặc đã quyết xong mọi món',
+		bnbCut: 'bị cắt: cận ≤ best, không sinh con',
+		bnbOpt: 'đạt tối ưu {opt}',
+		best: 'best',
 	},
 } as const;
 
@@ -162,5 +172,36 @@ export function overview(lang: Lang, n = 4) {
 		all,
 		cutLeaves,
 		leaves: factorial(n),
+	};
+}
+
+/** Branch-and-bound tree of the knapsack worked example (depth-first, take before skip, no initial incumbent). */
+export function bnbTree(lang: Lang) {
+	const t = T[lang];
+	const res = knapsackBnb(BNB_ITEMS, BNB_CAP);
+	const id = (p: string) => (p ? `k${p}` : 'root');
+	const nodes = res.nodes.map((nd) => {
+		const k = nd.path.length;
+		const item = k ? BNB_ITEMS[k - 1].name : '';
+		return {
+			id: id(nd.path),
+			parent: k ? id(nd.path.slice(0, -1)) : undefined,
+			label: nd.V,
+			sub: `b ${nd.bound}`,
+			badge: nd.improved ? `${t.best} ${nd.best}` : undefined,
+			edgeLabel: k ? (nd.path[k - 1] === '1' ? `+${item}` : `−${item}`) : undefined,
+			mark: (nd.V === res.best && nd.improved ? 'done' : nd.cut ? 'bad' : 'visited') as Mark,
+		};
+	});
+	return {
+		tree: { nodes, title: fmt(t.bnbTitle, { cap: BNB_CAP, count: res.count }), nodeWidth: 44 },
+		legend: [
+			{ mark: 'visited' as Mark, label: t.bnbExpanded },
+			{ mark: 'bad' as Mark, label: t.bnbCut },
+			{ mark: 'done' as Mark, label: fmt(t.bnbOpt, { opt: res.best }) },
+		],
+		count: res.count,
+		best: res.best,
+		paths: res.nodes.map((nd) => nd.path),
 	};
 }

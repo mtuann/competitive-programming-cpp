@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { board, overview, recursionTree, steps } from './figures';
+import { bnbTree, board, overview, recursionTree, steps } from './figures';
 import {
 	binomial,
+	BNB_CAP,
+	BNB_ITEMS,
 	bitQueens,
 	combinations,
 	countQueens,
 	countSubsetsWithSum,
 	emptyBoard,
 	factorial,
+	fractionalBound,
+	greedyKnapsack,
+	knapsackBestFirst,
+	knapsackBnb,
+	knapsackBrute,
 	letterPermutations,
 	noAdjacentPermutations,
 	permutationTreeNodes,
@@ -188,5 +195,90 @@ describe('memory at the real limits (How Far It Scales)', () => {
 		expect(n + 2 * (2 * n - 1)).toBe(38); // col_used + diag_used + anti_used
 		expect(n + 1).toBe(9); // nested calls place(0) .. place(8)
 		expect(9 * 100 < 1024).toBe(true); // even at 100 bytes per frame: under 1 KB
+	});
+});
+
+describe('branch and bound (Going Deeper)', () => {
+	it('worked example: ratio order, greedy 22, optimum 24, root bound 26', () => {
+		const r = BNB_ITEMS.map((it) => it.v / it.w);
+		for (let i = 1; i < r.length; i++) expect(r[i]).toBeLessThan(r[i - 1]);
+		expect(greedyKnapsack(BNB_ITEMS, BNB_CAP)).toBe(22);
+		expect(knapsackBrute(BNB_ITEMS, BNB_CAP)).toBe(24);
+		expect(fractionalBound(BNB_ITEMS, 0, 0, BNB_CAP)).toBe(26); // 12 + 8 + 3/6 · 12
+	});
+
+	it('depth-first: 10 nodes without incumbent, 8 with greedy (node 110 cut), 24 with the capacity check only, 31 in the full tree', () => {
+		const plain = knapsackBnb(BNB_ITEMS, BNB_CAP);
+		expect(plain.best).toBe(24);
+		expect(plain.count).toBe(10);
+		expect(plain.nodes.map((n) => n.path)).toEqual(['', '1', '11', '110', '1101', '1100', '10', '101', '100', '0']);
+		expect(plain.nodes.map((n) => n.bound)).toEqual([26, 26, 26, 22, 22, 20, 24, 24, 14, 18]);
+		expect(plain.nodes.filter((n) => n.cut).map((n) => n.path)).toEqual(['101', '100', '0']);
+		expect(plain.nodes.filter((n) => n.leaf).map((n) => n.path)).toEqual(['1101', '1100']);
+		expect(plain.nodes.filter((n) => n.improved).map((n) => n.best)).toEqual([12, 20, 22, 24]);
+		const greedy = knapsackBnb(BNB_ITEMS, BNB_CAP, 22);
+		expect(greedy.count).toBe(8);
+		expect(greedy.best).toBe(24);
+		expect(greedy.nodes.filter((n) => n.cut).map((n) => n.path)).toEqual(['110', '101', '100', '0']);
+		expect(knapsackBnb(BNB_ITEMS, BNB_CAP, 0, false).count).toBe(24);
+		expect(2 ** 5 - 1).toBe(31);
+	});
+
+	it('best-first: creates 8 nodes, expands 4 (root, A, AB, A without B)', () => {
+		const bf = knapsackBestFirst(BNB_ITEMS, BNB_CAP);
+		expect(bf.best).toBe(24);
+		expect(bf.created).toBe(8);
+		expect(bf.expanded).toBe(4);
+	});
+
+	it('figure: 10 nodes, 2 cut in red, the optimum 24 at node A + C', () => {
+		const f = bnbTree('en');
+		expect(f.count).toBe(10);
+		expect(f.tree.nodes.filter((n) => n.mark === 'bad').map((n) => n.id)).toEqual(['k100', 'k0']);
+		expect(f.tree.nodes.filter((n) => n.mark === 'done').map((n) => n.id)).toEqual(['k101']);
+		expect(bnbTree('vi').tree.nodes.length).toBe(10);
+	});
+
+	it('the bound is only sound in ratio order: (1, 1), (10, 1), capacity 1 gives bound 1 < optimum 10', () => {
+		const bad = [
+			{ name: 'x', v: 1, w: 1 },
+			{ name: 'y', v: 10, w: 1 },
+		];
+		expect(fractionalBound(bad, 0, 0, 1)).toBe(1);
+		expect(knapsackBrute(bad, 1)).toBe(10);
+		expect(knapsackBnb(bad, 1, greedyKnapsack(bad, 1)).best).toBe(1); // the wrong answer
+	});
+
+	it('random small instances: depth-first and best-first agree with the brute force', () => {
+		let seed = 7;
+		const rnd = (m: number) => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return seed % m;
+		};
+		for (let t = 0; t < 300; t++) {
+			const n = 1 + rnd(8);
+			const items = Array.from({ length: n }, (_, i) => ({ name: `${i}`, v: 1 + rnd(20), w: 1 + rnd(10) }));
+			items.sort((a, b) => b.v * a.w - a.v * b.w);
+			const cap = rnd(30);
+			const opt = knapsackBrute(items, cap);
+			expect(knapsackBnb(items, cap).best).toBe(opt);
+			expect(knapsackBnb(items, cap, greedyKnapsack(items, cap)).best).toBe(opt);
+			expect(knapsackBestFirst(items, cap).best).toBe(opt);
+		}
+	});
+
+	it('worst case: v = w = 2, capacity n + 1; greedy already optimal, yet 713 nodes (n = 10) and 537 471 (n = 20)', () => {
+		const eq = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `${i}`, v: 2, w: 2 }));
+		for (const [n, nodes] of [
+			[10, 713],
+			[20, 537471],
+		]) {
+			const items = eq(n);
+			const g = greedyKnapsack(items, n + 1);
+			expect(g).toBe(n);
+			const r = knapsackBnb(items, n + 1, g, true, false);
+			expect(r.best).toBe(n);
+			expect(r.count).toBe(nodes);
+		}
 	});
 });
