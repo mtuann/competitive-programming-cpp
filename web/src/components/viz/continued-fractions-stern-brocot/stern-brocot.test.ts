@@ -68,7 +68,7 @@ describe('stern-brocot model', () => {
 		expect(convergentTable('en').cells[3]).toEqual(['', '', '-1', '+1', '-1', '+1']);
 		const ce = counterexample('vi');
 		expect(ce.cells[1][1]).toBe('4,4545');
-		expect(counterexample('en').cells.map((r) => r[2])).toEqual(['0.4624', '0.0078 ★', '0.0008']);
+		expect(counterexample('en').cells.map((r) => r[2])).toEqual(['0.4624 ✗ shortcut', '0.0078 ★', '0.0008']);
 		const ov = overview();
 		expect(ov.length).toBe(15);
 		expect(ov.filter((x) => x.edgeLabel).map((x) => `${x.edgeLabel}:${x.id}`)).toEqual(['L:1/2', 'R:2/3', 'L:3/5']);

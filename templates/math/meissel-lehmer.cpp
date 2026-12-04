@@ -1,7 +1,7 @@
 // Template: Meissel-Lehmer prime counting: pi(n) = phi(n, a) + a - 1 - P2(n, a) with a = pi(cbrt(n))
 // Signal: "count the primes up to n" with n from about 1e11 up to 1e13, where Lucy_Hedgehog's O(n^(3/4))
-//         becomes slow; or pi(n) for one n with little memory per query.
-// Assumes: 0 <= n <= 1e13 (the sieve to n^(2/3) needs about 0.19 bytes per number: 87 MB at n = 1e13).
+//         becomes slow, and only pi(n) itself is needed.
+// Assumes: 0 <= n <= 1e13 (the sieve to n^(2/3) needs about 0.19 bytes per number: 91 MB at n = 1e13).
 //          Primes are 1-based: p[1] = 2, p[2] = 3, ...; phi(x, a) counts the integers 1..x with no prime
 //          factor among p[1..a] (1 is counted). Counts are exact (long long).
 // Exposes: struct MeisselLehmer (MeisselLehmer(n): sieve for this n; pi_small(v) for v <= L; phi(x, a);

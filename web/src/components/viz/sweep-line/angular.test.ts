@@ -32,8 +32,8 @@ describe('sweep line page: angular sweep (Oil)', () => {
 		expect(s[w.fold].args).toMatchObject({ k: 2, z: 0 });
 		expect(s[w.sorted].args).toMatchObject({ e: 8 });
 		expect(s[w.addD5].args).toMatchObject({ sum: 12, best: 12 });
-		expect(s[w.addD1].args).toMatchObject({ sum: 20, best: 20, d: '(-3, 2)' });
-		expect(s.at(-1)!.args).toMatchObject({ best: 20, answer: 20, d: '(-3, 2)' });
+		expect(s[w.addD1].args).toMatchObject({ sum: 20, best: 20, d: '(−3, 2)' });
+		expect(s.at(-1)!.args).toMatchObject({ best: 20, answer: 20, d: '(−3, 2)' });
 		expect(missingMessages(s, oilMessages)).toEqual([]);
 		// the best line through (7, 4) with direction (-3, 2) meets y = 2 at x = 10 (left end of D1) and y = 7 at 2.5
 		expect(7 + ((2 - 4) / 2) * -3).toBe(10);

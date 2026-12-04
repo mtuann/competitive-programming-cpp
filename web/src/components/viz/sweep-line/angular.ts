@@ -96,7 +96,8 @@ export function oilBrute(deps: Dep[]): number {
 }
 
 export const depName = (j: number) => `D${j + 1}`;
-const fmtV = (v: V) => `(${v[0]}, ${v[1]})`;
+const fmtN = (x: number) => (x < 0 ? `−${-x}` : `${x}`);
+const fmtV = (v: V) => `(${fmtN(v[0])}, ${fmtN(v[1])})`;
 
 const text = {
 	en: { hit: 'deposits hit (width)', queue: 'events (direction)', line: 'line through P', pivot: 'pivot P and its deposit', cur: 'current event', on: 'hit by the line', fold: 'folded copy (dashed)', best: 'best line' },
@@ -106,8 +107,8 @@ const text = {
 export const oilMessages: Messages = {
 	en: {
 		input: '{n} deposits. Pivot P = {P}, the left end of {s} (width {w}). Every line through P hits {s}; which other deposits can it hit at the same time?',
-		fold: '{k} deposit(s) lie below P. A line through P has two opposite directions, so reflect them through P (dashed copies): now every direction points up, into one half-plane. {z} deposit(s) at the height of P are skipped.',
-		'fold.none': 'No deposit lies below P, so nothing is folded: every direction already points up. {z} deposit(s) at the height of P are skipped.',
+		fold: 'Deposits below P: {k}. A line through P has two opposite directions, so reflect them through P (dashed copies): now every direction points up, into one half-plane. Deposits at the height of P, skipped: {z}.',
+		'fold.none': 'No deposit lies below P, so nothing is folded: every direction already points up. Deposits at the height of P, skipped: {z}.',
 		sorted: '{e} events: each other deposit is hit for one closed interval of directions. Sorted by cross product (no atan2); at equal directions additions come first.',
 		add: 'Direction {d}: the line starts hitting {s}. sum = {sum} (best so far {best}).',
 		remove: 'Direction {d}: the line stops hitting {s}. sum = {sum} (best so far {best}).',

@@ -107,7 +107,7 @@ export function counterexample(lang: Lang): DpTableState {
 	];
 	const dec = (v: number) => (lang === 'en' ? v.toFixed(4) : v.toFixed(4).replace('.', ','));
 	return {
-		cells: cand.map((c) => [c.kind, dec(c.f.p / c.f.q), dec(Math.abs(target - c.f.p / c.f.q)) + (c.f.p === 49 ? ' ★' : ''), c.ok ? '✓' : '✗ 58 > 50']),
+		cells: cand.map((c) => [c.kind, dec(c.f.p / c.f.q), dec(Math.abs(target - c.f.p / c.f.q)) + (c.f.p === 49 ? ' ★' : '') + (c.f.p === 4 ? (lang === 'en' ? ' ✗ shortcut' : ' ✗ lối tắt') : ''), c.ok ? '✓' : '✗ 58 > 50']),
 		rowHeaders: cand.map((c) => show(c.f)),
 		colHeaders: lang === 'en' ? ['kind', 'value', 'distance', 'in box'] : ['loại', 'giá trị', 'khoảng cách', 'trong hộp'],
 		corner: '≤ 415/93',
