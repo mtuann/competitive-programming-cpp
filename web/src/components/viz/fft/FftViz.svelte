@@ -411,7 +411,7 @@
 		padding: 0.2rem 0.65rem 0.2rem 0.25rem;
 		border-radius: 999px;
 		border: 1px solid var(--cp-viz-border);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.pipeline .num {
 		display: inline-grid;
@@ -440,7 +440,7 @@
 	}
 	.note {
 		margin: 0.4rem 0 0;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		font-size: var(--sl-text-xs);
 	}
 	.formula {

@@ -203,7 +203,7 @@
 	.note {
 		margin: 0;
 		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.note {
 		margin-top: 0.35rem;

@@ -259,7 +259,7 @@
 		font-size: 11px;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.total strong {
 		font-size: 1.6rem;
@@ -279,7 +279,7 @@
 	}
 	.paths .tag {
 		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.paths code {
 		background: none;
@@ -287,6 +287,6 @@
 	}
 	.none {
 		margin: 0.2rem 0 0;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 </style>

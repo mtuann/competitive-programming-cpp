@@ -64,7 +64,6 @@
 	}
 	.chip .s {
 		font-size: 0.68rem;
-		opacity: 0.8;
 	}
 	.chip[data-mark='active'] {
 		background: var(--cp-viz-active);
@@ -97,7 +96,7 @@
 	.end,
 	.none {
 		font-size: 0.72rem;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		margin: 0;
 	}
 </style>

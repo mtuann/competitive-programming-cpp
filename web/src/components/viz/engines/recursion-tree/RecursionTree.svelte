@@ -54,6 +54,6 @@
 <style>
 	.cpv-engine-note {
 		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 </style>

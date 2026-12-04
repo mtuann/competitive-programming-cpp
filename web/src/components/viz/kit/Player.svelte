@@ -44,6 +44,26 @@
 	let speed = $state(1);
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let codeBox: HTMLElement | undefined = $state();
+	/**
+	 * Name of the code panel while it scrolls (else undefined). A scrolling <pre> must be keyboard-reachable
+	 * (axe: scrollable-region-focusable), so it then becomes a named tab stop, like Expressive Code's blocks;
+	 * the number keeps the names unique when a page has several players (axe: landmark-unique).
+	 */
+	let codeRegionName: string | undefined = $state();
+	$effect(() => {
+		const box = codeBox;
+		if (!box || typeof ResizeObserver !== 'function') return;
+		const update = () => {
+			const scrolls = box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1;
+			const n = [...document.querySelectorAll('.player pre.code')].indexOf(box) + 1;
+			codeRegionName = scrolls ? `${labels.codeRegion} ${n}` : undefined;
+		};
+		const ro = new ResizeObserver(update);
+		ro.observe(box);
+		if (box.firstElementChild) ro.observe(box.firstElementChild);
+		update();
+		return () => ro.disconnect();
+	});
 
 	const codeLines = $derived(code.replace(/\n$/, '').split('\n'));
 	const last = $derived(Math.max(steps.length - 1, 0));
@@ -108,7 +128,8 @@
 	}
 	function onkey(event: KeyboardEvent) {
 		const target = event.target as HTMLElement;
-		if (target.closest('input, select, textarea, button')) return;
+		// Keys typed in the scrolling code panel scroll it (arrows, Space, Home/End) instead of stepping.
+		if (target.closest('input, select, textarea, button, pre.code')) return;
 		const actions: Record<string, () => void> = {
 			ArrowRight: () => go(index + 1),
 			ArrowLeft: () => go(index - 1),
@@ -173,7 +194,13 @@
 	<div class="panels">
 		<div class="panel">
 			<div class="panel-title">{labels.code}</div>
-			<pre class="code" bind:this={codeBox}><code>{#each codeLines as text, i}<span class="line" class:active={step?.line === i + 1} data-line={i + 1}><span class="ln">{i + 1}</span>{text || ' '}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre
+				class="code"
+				bind:this={codeBox}
+				tabindex={codeRegionName ? 0 : undefined}
+				role={codeRegionName ? 'region' : undefined}
+				aria-label={codeRegionName}><code>{#each codeLines as text, i}<span class="line" class:active={step?.line === i + 1} data-line={i + 1}><span class="ln" aria-hidden="true">{i + 1}</span>{text || ' '}
 </span>{/each}</code></pre>
 		</div>
 		<div class="panel">
@@ -305,7 +332,7 @@
 		font-size: var(--sl-text-xs);
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		margin-bottom: 0.35rem;
 	}
 	.code {
@@ -318,6 +345,10 @@
 		background: none;
 		padding: 0;
 		border: 0;
+	}
+	.code:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 2px;
 	}
 	.line {
 		display: block;
@@ -332,7 +363,8 @@
 	.ln {
 		display: inline-block;
 		width: 2.2em;
-		color: var(--sl-color-gray-4);
+		/* decorative (aria-hidden), dimmer than the code but still >= 4.5:1 on the panel and the active line */
+		color: color-mix(in srgb, var(--sl-color-gray-2) 60%, var(--sl-color-gray-3));
 		user-select: none;
 		text-align: right;
 		margin-right: 0.8em;
@@ -355,7 +387,7 @@
 		overflow-wrap: anywhere;
 	}
 	.muted {
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		font-size: var(--sl-text-xs);
 		margin: 0;
 	}

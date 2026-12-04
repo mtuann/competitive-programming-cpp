@@ -214,7 +214,7 @@
 		font-family: var(--sl-font-mono);
 	}
 	.label {
-		fill: var(--sl-color-gray-3);
+		fill: var(--sl-color-gray-2);
 		font-size: 11px;
 		font-family: var(--sl-font);
 	}
@@ -230,7 +230,7 @@
 	}
 	.index,
 	.tag {
-		fill: var(--sl-color-gray-3);
+		fill: var(--sl-color-gray-2);
 		font-size: 10px;
 	}
 	.cell.covered rect {

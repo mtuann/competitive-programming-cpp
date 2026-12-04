@@ -56,7 +56,7 @@
 		display: flex;
 		justify-content: space-between;
 		font-size: var(--sl-text-xs, 0.8rem);
-		color: var(--sl-color-gray-3, #666);
+		color: var(--sl-color-gray-2, #444);
 		padding-inline: 0.2rem;
 		margin: 0;
 	}

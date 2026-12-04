@@ -122,7 +122,7 @@
 	.stack-title {
 		font-size: var(--sl-text-xs);
 		font-weight: 600;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		margin: 0;
 	}
 	.note {

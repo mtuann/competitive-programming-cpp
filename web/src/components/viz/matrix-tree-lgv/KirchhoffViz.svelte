@@ -195,7 +195,7 @@
 		font-size: 11px;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.det strong {
 		font-size: var(--sl-text-2xl);

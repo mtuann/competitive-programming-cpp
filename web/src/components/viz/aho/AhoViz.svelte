@@ -239,7 +239,7 @@
 		padding: 0.2rem 0.65rem 0.2rem 0.25rem;
 		border-radius: 999px;
 		border: 1px solid var(--cp-viz-border);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.phases .num {
 		display: inline-grid;
@@ -285,7 +285,7 @@
 		font-size: var(--sl-text-xs);
 	}
 	.mtitle {
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
 		font-size: 11px;
@@ -320,7 +320,7 @@
 	.none,
 	.note {
 		margin: 0;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		font-size: var(--sl-text-xs);
 	}
 	.note {

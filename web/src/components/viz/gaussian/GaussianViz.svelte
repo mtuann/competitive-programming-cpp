@@ -199,7 +199,7 @@
 		font-size: 11px;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.equations ol {
 		list-style: none;
@@ -232,7 +232,7 @@
 	}
 	.rname {
 		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 		min-width: 1.6rem;
 	}
 	.equations code {
