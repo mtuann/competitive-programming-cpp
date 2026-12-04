@@ -282,6 +282,8 @@ export const CONTEST_SERIES = [
 	{ key: 'ioi', short: 'IOI', name: 'International Olympiad in Informatics', page: 'contests/ioi' },
 	{ key: 'apio', short: 'APIO', name: 'Asia-Pacific Informatics Olympiad', page: 'contests/apio' },
 	{ key: 'voi', short: 'VOI', name: 'Vietnam Olympiad in Informatics', page: 'contests/voi' },
+	{ key: 'voi-tst', short: 'VOI TST', name: 'Vietnam Olympiad Team Selection Test', page: 'contests/voi-tst' },
+	{ key: 'vnoi-cup', short: 'VNOI Cup', name: 'VNOI Cup', page: 'contests/vnoi-cup' },
 	{ key: 'joi', short: 'JOI', name: 'Japanese Olympiad in Informatics (Final Round and Spring Camp)', page: 'contests/joi' },
 	{ key: 'icpc-vn', short: 'ICPC VN', name: 'ICPC Vietnam (National and Regional)', page: 'contests/icpc-vietnam' },
 	{ key: 'apc', short: 'ICPC APC', name: 'ICPC Asia Pacific Championship', page: 'contests/icpc-apc' },
@@ -374,7 +376,7 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 	const slug = row.topics[0] ?? '';
 	const topics = row.topics.map((s) => labels.get(s) ?? titleCase(s.split('/').pop() ?? s));
 	const archive = docHref(row.page, base, lang);
-	const round = lang === 'vi' ? row.round.replace(/^Day /, 'Ngày ') : row.round;
+	const round = lang === 'vi' ? row.round.replace(/^Day /, 'Ngày ').replace(/^Round (\d+)$/, 'Vòng loại $1').replace(/^Final$/, 'Chung kết') : row.round;
 	const source = [`${row.contestShort ?? row.short} ${row.year}`, round].filter(Boolean).join(' ');
 	return {
 		id: `c:${row.id}`,

@@ -1677,6 +1677,8 @@ CONTEST_ROUND_SIZES = {
     "voi": [((2011, 9999), 3)],
     # JOI: Final Round 5 tasks (the 2026 Semifinal Stage 6); camp days 3 tasks, day 1 had 4 in 2013-2015.
     "joi": [((2013, 9999), 5, {"ho"}), ((2026, 9999), 6, {"sf"}), ((2013, 2015), 4, {"d1"}), ((2016, 9999), 3, {"d1"}), ((2013, 9999), 3, {"d2", "d3", "d4"})],
+    # VOI TST on VNOJ: two days of four tasks in 2018, of three tasks from 2022 on. VNOI Cup rounds vary in size.
+    "voi-tst": [((2018, 2018), 4), ((2019, 9999), 3)],
 }
 
 

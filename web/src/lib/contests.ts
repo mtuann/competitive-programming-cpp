@@ -71,8 +71,8 @@ export interface ContestData {
 	retrieved: string;
 	note: string;
 	sources: Record<string, string>;
-	/** ioi-average: {avg, max, full}; teams-solved: {solved, teams}; vnoj-points: {points} (VNOJ practice points, higher = harder; hidden on narrow screens); none: no column. */
-	difficulty: 'ioi-average' | 'teams-solved' | 'vnoj-points' | 'none';
+	/** ioi-average: {avg, max, full}; teams-solved: {solved, teams}; vnoj-points: {points} (VNOJ practice points, higher = harder; hidden on narrow screens); contest-points: {points} (the task's points in the contest, set by the organizer; hidden on narrow screens); none: no column. */
+	difficulty: 'ioi-average' | 'teams-solved' | 'vnoj-points' | 'contest-points' | 'none';
 	first: number;
 	last: number;
 	editions: ContestEdition[];
@@ -116,6 +116,28 @@ export const SERIES: SeriesInfo[] = [
 		name: { en: 'Vietnam Olympiad in Informatics', vi: 'Kỳ thi chọn học sinh giỏi quốc gia môn Tin học' },
 		who: { en: 'Vietnamese upper-secondary students, two days of three tasks; the first step towards the IOI team.', vi: 'Học sinh THPT Việt Nam, hai ngày thi, mỗi ngày ba bài; bước đầu tiên để vào đội tuyển IOI.' },
 		data: bySeries.get('voi'),
+	},
+	{
+		key: 'voi-tst',
+		page: 'contests/voi-tst',
+		short: 'VOI TST',
+		name: { en: 'Vietnam Olympiad Team Selection Test', vi: 'Kỳ thi chọn đội tuyển Olympic' },
+		who: {
+			en: 'The best VOI contestants, two days of three tasks (four in 2018); it selects the IOI team.',
+			vi: 'Các thí sinh VOI xuất sắc nhất, hai ngày thi, mỗi ngày ba bài (năm 2018 bốn bài); kỳ thi chọn đội tuyển IOI.',
+		},
+		data: bySeries.get('voi-tst'),
+	},
+	{
+		key: 'vnoi-cup',
+		page: 'contests/vnoi-cup',
+		short: 'VNOI Cup',
+		name: { en: 'VNOI Cup', vi: 'VNOI Cup' },
+		who: {
+			en: 'Open to everyone, online qualification rounds on VNOJ, then an onsite five-hour Final for the top contestants.',
+			vi: 'Ai cũng tham gia được: các vòng loại trực tuyến trên VNOJ, rồi vòng Chung kết năm giờ tại chỗ cho các thí sinh dẫn đầu.',
+		},
+		data: bySeries.get('vnoi-cup'),
 	},
 	{
 		key: 'joi',
