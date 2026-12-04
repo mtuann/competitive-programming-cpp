@@ -86,6 +86,7 @@ PROPER_NAMES = [
     "Travelling Salesman Problem",  # AtCoder ABC406 G, also written in italics or after " - "
     "yyy loves Maths VI",  # Luogu P2397
     "`colour`",  # the regex example colou?r on Regular Expressions And Finite Automata
+    "colour(",  # APIO 2017 Rainbow: the grader calls the function colour()
     "Infinite games on finitely coloured graphs",  # W. Zielonka 1998, paper title on Game Theory
 ]
 
