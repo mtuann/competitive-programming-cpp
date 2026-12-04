@@ -1,0 +1,581 @@
+---
+title: "Thuật toán song song"
+description: "Mô hình công và độ sâu (work-span) cùng mô hình PRAM phát biểu chính xác, định lý Brent kèm giả thiết và chứng minh, phép quét tổng tiền tố song song hiệu quả về công của Blelloch (công O(n), độ sâu O(log n)) được mô phỏng từng vòng, xếp hạng danh sách bằng nhảy con trỏ, trộn và sắp xếp song song ở mức đọc thêm, cùng mối liên hệ trung thực với thi đấu: máy chấm chạy một lõi, nhưng cây quét và phép nhân đôi con trỏ trở lại dưới dạng cây phân đoạn và nâng nhị phân."
+level: 4
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 100
+prerequisites:
+  - topics/foundations/patterns/prefix-sums
+  - topics/foundations/recurrences-master-theorem
+  - topics/graphs/functional-graphs
+related:
+  - topics/graphs/lca
+  - topics/data-structures/segment-tree
+  - topics/data-structures/offline-tricks
+  - topics/dp/bit-parallelism
+  - topics/advanced/algorithm-engineering
+  - topics/advanced/complexity-and-hardness
+  - topics/foundations/patterns/sorting
+templates:
+  - templates/advanced/blelloch-exclusive-scan.cpp
+  - templates/advanced/pointer-jumping-list-ranking.cpp
+translation:
+  sourceHash: "51931ba417e1"
+  status: draft
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import ScanViz from '~/components/viz/parallel-algorithms/ScanViz.svelte';
+import { messages as scanMessages, jumpMessages } from '~/components/viz/parallel-algorithms/scan';
+import { overview, scanSteps, scanIndex, jumpFigureSteps, cf291, scanLegend, jumpLegend } from '~/components/viz/parallel-algorithms/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ov = overview('vi');
+export const S = scanSteps('vi');
+export const ix = scanIndex(S);
+export const J = jumpFigureSteps('vi');
+export const pp = cf291('vi');
+export const LS = scanLegend('vi');
+export const LD = scanLegend('vi', true);
+export const LJ = jumpLegend('vi');
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (100 phút):* cả trang, gồm cả trộn và sắp xếp song song.
+
+Một thuật toán song song được đánh giá bằng hai con số: **công** (work, tổng số phép toán trên mọi bộ xử lý) và **độ sâu** (span, chuỗi dài nhất các phép toán phải chờ nhau).
+Cộng $n$ số từ trái sang phải có độ sâu $n - 1$; cộng theo một cây cân bằng có độ sâu $\lceil \log_2 n \rceil$ với cùng lượng công. Trang này chứng minh hai con số đó mua được gì (định lý Brent),
+xây hai công cụ kinh điển (phép **quét** hiệu quả về công và **nhảy con trỏ**), rồi mô phỏng chúng trên một CPU. Máy chấm chỉ chạy một lõi, nên cái bạn thu được ở đây là sự hiểu, không phải tốc độ.
+
+## Nhìn nhanh
+
+- **Dùng khi:** đề bài mô tả các bộ xử lý hoặc các bước chạy "đồng thời" (Codeforces 291D); bạn cần lập luận về "thời gian song song", "độ sâu", "hiệu quả về công" hay một máy PRAM; bạn muốn biết vì sao tổng tiền tố hay bảng nhảy tính được trong $O(\log n)$ vòng; một giáo trình hay buổi phỏng vấn hỏi về tổng tiền tố song song hoặc xếp hạng danh sách.
+- **Không dùng khi:**
+  - một bài thi bình thường cần tổng tiền tố: một vòng lặp, $O(n)$ ([Tổng tiền tố](../../foundations/patterns/prefix-sums/));
+  - bạn muốn tốc độ thật trên CPU thật (bộ nhớ đệm, SIMD, `#pragma` target): đó là chuyện kỹ thuật cài đặt, không phải PRAM ([Kỹ thuật cài đặt thuật toán](../algorithm-engineering/));
+  - bạn muốn 64 phép toán trên bit trong một lệnh: [Song song bit](../../dp/bit-parallelism/);
+  - đề bài hay lời giải nói "tìm kiếm nhị phân song song": đó là một mẹo offline chạy nhiều lần tìm kiếm nhị phân cùng nhịp trên một lõi ([Các mẹo offline](../../data-structures/offline-tricks/#tìm-kiếm-nhị-phân-song-song)).
+- **Ý tưởng chính:** một phép toán có tính kết hợp cho phép nhóm lại thành cây cân bằng, nên $n$ đầu vào gộp xong trong $O(\log n)$ vòng; phép quét của Blelloch làm được điều đó với công $O(n)$, còn nhảy con trỏ nhân đôi tầm với của mọi con trỏ sau mỗi vòng.
+- **Độ phức tạp:** quét Blelloch: công $2(m - 1)$ phép toán và độ sâu $2\log_2 m + 1$ vòng ($m$ là $n$ làm tròn lên lũy thừa của 2), EREW; nhảy con trỏ: độ sâu $\lceil \log_2(n - 1) \rceil$, công $n$ mỗi vòng; bản mô phỏng chạy trong thời gian $O(\text{công})$ và bộ nhớ $O(n)$ ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [blelloch-exclusive-scan.cpp](#template) (`blelloch_exclusive_scan(a, op, id)`, `hillis_steele_inclusive_scan(a, op)`) và [pointer-jumping-list-ranking.cpp](#template-nhảy-con-trỏ) (`pointer_jumping(nxt, w)`); vector đánh số từ 0, các nút $0..n-1$, nút đuôi trỏ vào chính nó.
+- **Bẫy chính:** mỗi vòng phải đọc giá trị của vòng trước; phép toán phải có tính kết hợp; Hillis–Steele ít vòng hơn nhưng tốn công $\Theta(n \log n)$ ([Lập luận sai thường gặp](#lập-luận-sai-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. phát biểu các biến thể PRAM và mô hình công–độ sâu, tính công và độ sâu của một thuật toán chạy theo vòng;
+  2. phát biểu và chứng minh định lý Brent kèm giả thiết, rồi dùng nó so sánh các thuật toán với một số bộ xử lý cho trước;
+  3. chạy và chứng minh phép quét loại trừ của Blelloch, giải thích vì sao nó cần tính kết hợp nhưng không cần tính giao hoán;
+  4. chạy và chứng minh nhảy con trỏ, rồi giải Codeforces 291D bằng nó;
+  5. (Đi sâu hơn) biết về trộn và sắp xếp song song, các ứng dụng của phép quét, và nơi những ý tưởng này sống tiếp trong code thi đấu.
+
+## Trước khi bắt đầu
+
+- **Tổng tiền tố** ([Tổng tiền tố](../../foundations/patterns/prefix-sums/)): `S[i] = S[i-1] + a[i]`, một vòng lặp. Ở đây chuỗi $n - 1$ phép cộng phụ thuộc nhau của vòng lặp đó chính là đối thủ.
+- **Nhân đôi** ([Đồ thị hàm](../../graphs/functional-graphs/)): `up[k+1][v] = up[k][up[k][v]]`, một bước nhảy $2^{k+1}$ là hai bước nhảy $2^k$. Nhảy con trỏ là đúng quy tắc đó áp dụng cho mọi đỉnh cùng lúc.
+- **Hệ thức truy hồi** ([Hệ thức truy hồi và định lý thợ](../../foundations/recurrences-master-theorem/)): $S(n) = S(n/2) + O(1)$ cho $O(\log n)$, $S(n) = S(n/2) + O(\log n)$ cho $O(\log^2 n)$; độ sâu của các thuật toán chia để trị là những hệ thức như vậy.
+- **Tính kết hợp:** $(x \oplus y) \oplus z = x \oplus (y \oplus z)$. Phép cộng, min, max, gcd, xor, nhân ma trận và nối xâu có tính kết hợp; phép trừ và lấy trung bình thì không; nhân ma trận và nối xâu không có tính giao hoán.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. Với `a = 2 5 1 4`, tổng tiền tố bao hàm là gì, và tổng tiền tố loại trừ (tổng các phần tử đứng hẳn trước mỗi vị trí) là gì?
+2. Trong đồ thị hàm, `up[0][v]` là đỉnh kế tiếp của `v`. Lấy đỉnh kế tiếp thứ 8 từ bảng thế nào?
+3. Phép $x \oplus y = 2x + y$ có tính kết hợp không?
+
+<Hint title="Đáp án">
+1. Bao hàm `2 7 8 12`; loại trừ `0 2 7 8` ([Tổng tiền tố](../../foundations/patterns/prefix-sums/)).
+2. `up[3][v]`: $8 = 2^3$, được điền từ `up[2]` bằng `up[3][v] = up[2][up[2][v]]` ([Đồ thị hàm](../../graphs/functional-graphs/)).
+3. Không: $(x \oplus y) \oplus z = 4x + 2y + z$ nhưng $x \oplus (y \oplus z) = 2x + 2y + z$.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| PRAM (parallel random-access machine) | máy PRAM | $p$ bộ xử lý dùng chung một bộ nhớ, chạy theo các vòng đồng bộ; trong một vòng mỗi bộ xử lý đọc, tính và ghi một lần |
+| EREW / CREW / CRCW | đọc/ghi độc quyền hay đồng thời | hai bộ xử lý có được đọc (ghi) cùng một ô trong cùng một vòng hay không |
+| work $W$ | công | tổng số phép toán trên mọi bộ xử lý và mọi vòng (thời gian khi chỉ có một bộ xử lý) |
+| span $S$ (depth, critical path) | độ sâu | số vòng khi có bao nhiêu bộ xử lý cũng được; độ dài chuỗi dài nhất các phép toán phụ thuộc nhau |
+| work-efficient | hiệu quả về công | công chỉ lớn hơn công của thuật toán tuần tự tốt nhất một hằng số lần |
+| scan | phép quét | tổng tiền tố cho một phép $\oplus$ có tính kết hợp bất kỳ: bao hàm $b_i = a_0 \oplus \dots \oplus a_i$; loại trừ $b_i = a_0 \oplus \dots \oplus a_{i-1}$, $b_0$ là phần tử trung hòa |
+| pointer jumping | nhảy con trỏ | mọi nút cùng lúc thay con trỏ $p(v)$ bằng $p(p(v))$, nhân đôi tầm với |
+
+## Bài toán mở đầu: Parallel Programming
+
+> Một máy tính có $n$ bộ xử lý và $n$ ô nhớ, cùng được đánh số $1..n$. Ô $i$ chứa $a_i$; ban đầu $a_i = 1$ với $i < n$ và $a_n = 0$. Chỉ bộ xử lý $i$ được ghi vào ô $i$; bao nhiêu bộ xử lý cũng có thể đọc cùng một ô cùng lúc.
+> Trong một bước, mỗi bộ xử lý $i$ chọn một ô $c_i$ ($1 \le c_i \le n$), rồi mọi bộ xử lý đồng thời thực hiện $a_i = a_i + a_{c_i}$.
+> Hãy in một chương trình gồm **đúng** $k$ bước (mỗi bước: một dòng $c_1 \dots c_n$) sao cho sau đó $a_i = n - i$ với mọi $i$.
+> Giới hạn: $1 \le n \le 10^4$, $1 \le k \le 20$; đề bảo đảm có lời giải. Giới hạn thời gian 2 giây, bộ nhớ 256 MB. Mọi chương trình hợp lệ đều được chấp nhận.
+
+Đây là bài Codeforces [291D Parallel Programming](https://codeforces.com/problemset/problem/291/D) (Croc Champ 2013, vòng 2; rating 1600). Mô hình chính là một **CREW PRAM**: đọc đồng thời, mỗi ô chỉ do bộ xử lý của nó ghi.
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `1 1` | `1` |
+| `3 2` | `2 3 3`<br />`3 3 3` |
+
+Làm tay mẫu 2: $a = (1, 1, 0)$. Bước 1 đọc các ô $2, 3, 3$: $a = (1 + 1, 1 + 0, 0 + 0) = (2, 1, 0)$, đã đúng đích. Bước 2 đọc ô 3 ở mọi nơi và cộng thêm $0$. Đích $a_i = n - i$ là **khoảng cách từ ô $i$ tới ô $n$** dọc theo danh sách $1 \to 2 \to \dots \to n$: đây chính là bài xếp hạng danh sách.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn: mỗi bước một đơn vị
+
+Chương trình hiển nhiên cộng thêm 1 mỗi bước: bộ xử lý $i$ đọc ô $n - 1$ (luôn chứa 1) cho tới khi $a_i = n - i$, sau đó đọc ô $n$ (chứa 0). Ô 1 cần $n - 2$ bước, tới 9998, trong khi $k \le 20$. (Đọc ô bên phải ở mọi bước thậm chí còn sai: với $n = 4$ nó cho $a_1 = 4$ sau hai bước.) Với một tổng cũng vậy: vòng lặp `s += a[i]` từ trái sang phải là một chuỗi $n - 1$ phép cộng, phép sau chờ phép trước. **Độ sâu $n - 1$**, dù bạn có bao nhiêu bộ xử lý.
+
+### Nhận xét: nhóm lại, rồi nhân đôi
+
+Phép toán có tính kết hợp cho phép nhóm lại: $a_0 + a_1 + \dots + a_7 = ((a_0 + a_1) + (a_2 + a_3)) + ((a_4 + a_5) + (a_6 + a_7))$. Các phép cộng trên cùng một tầng độc lập với nhau, nên một cây cân bằng cộng $n$ số trong $\lceil \log_2 n \rceil$ vòng với đúng $n - 1$ phép cộng như cũ.
+Với 291D, cùng ý tưởng đó là **nhảy con trỏ**: nếu bộ xử lý $i$ biết khoảng cách $a_i$ tới một ô $c_i$ nào đó, đọc khoảng cách của $c_i$ cho khoảng cách tới đích của $c_i$, xa gấp đôi. Sau $t$ bước mọi bộ xử lý nhìn xa $2^t$ ô, nên $\lceil \log_2(n - 1) \rceil$ bước là đủ: 14 bước với $n = 10^4$.
+
+Tổng tiền tố khó hơn một tổng: mỗi vị trí cần tiền tố riêng của nó. **Phép quét của Blelloch** lấy được tất cả từ cùng một cây, qua hai lượt: **quét lên** (up-sweep) lưu tổng của mọi khối trong cây, **quét xuống** (down-sweep) trao cho mỗi khối tổng của mọi thứ bên trái nó.
+
+<DpTableFigure state={ov.state} legend={ov.legend} caption={ov.caption} lang="vi" />
+
+Điều cần để ý: mỗi hàng là một vòng song song, nên số hàng dưới hàng đầu vào (7) chính là độ sâu; mỗi vòng ghi vào các ô rời nhau (xanh dương khi quét lên, tím khi quét xuống), vì thế thuật toán chạy được trên EREW PRAM.
+
+### Chạy được tới đâu
+
+Trên PRAM, chi phí của một thuật toán là công $W$ và độ sâu $S$. [Lập lịch tham lam](#định-lý-1-lập-lịch-tham-lam-dạng-dag) biến chúng thành thời gian chạy trên $p$ bộ xử lý: nhiều nhất $W/p + S$ bước (bảng làm tròn xuống, vì số bước là số nguyên). Với $n = 10^6$ ($m = 2^{20}$):
+
+| Thuật toán | Công $W$ | Độ sâu $S$ | Cận $W/p + S$, $p = 8$ | $p = 64$ |
+| --- | --- | --- | --- | --- |
+| Vòng lặp tuần tự | 999,999 | 999,999 | 999,999 (một bộ xử lý) | 999,999 |
+| Quét Blelloch | $2(m - 1) = 2{,}097{,}150$ | $2 \cdot 20 + 1 = 41$ | 262,184 | 32,808 |
+| Quét Hillis–Steele | $\sum (n - d) = 18{,}951{,}425$ | 20 | 2,368,948 | 296,136 |
+| Nhảy con trỏ (xếp hạng danh sách) | $20 n = 2 \cdot 10^7$ | 20 | 2,500,020 | 312,520 |
+
+Hillis–Steele có độ sâu nhỏ nhất nhưng trên 8 bộ xử lý nó **chậm hơn một bộ xử lý chạy vòng lặp**: thừa số $\log n$ trong công của nó không bao giờ được bù lại trừ khi $p \ge \log_2 n$. Hiệu quả về công trở nên quan trọng ngay khi $p \ll n$, mà thực tế luôn như vậy.
+
+Bản mô phỏng tuần tự tốn thời gian $O(W)$: Blelloch với $n = 2 \cdot 10^5$ là $2(2^{18} - 1)$, khoảng $5.2 \cdot 10^5$ phép cộng và 2 MB (mảng đã bù gồm $2^{18}$ số `long long`); nhảy con trỏ với $n = 10^4$ là $14 \cdot 10^4$ bước. Cả hai đều tức thì: giới hạn thời gian của 291D là dành cho lượng output, $n k \le 2 \cdot 10^5$ số.
+
+## Ví dụ minh họa từng bước
+
+Phép quét loại trừ của Blelloch trên `3 1 7 0 4 1 6 3` ($n = m = 8$, $L = 3$). Mảng `t` được cập nhật tại chỗ; mỗi hình thêm một hàng cho một vòng song song.
+
+### Bước 1: Quét lên, s = 1
+
+<DpTableFigure steps={S} at={ix.firstUp} messages={scanMessages} legend={LS} lang="vi" />
+
+Điều cần để ý: 4 bộ xử lý làm việc cùng lúc trên các cặp rời nhau; mỗi ô lẻ giờ giữ tổng của một khối 2 ô.
+
+### Bước 2: Quét lên xong
+
+<DpTableFigure steps={S} at={ix.lastUp} messages={scanMessages} legend={LS} lang="vi" />
+
+Điều cần để ý: sau $L = 3$ vòng và $4 + 2 + 1 = 7 = m - 1$ phép cộng, `t[7]` giữ tổng 25, còn `t[3]`, `t[5]`, `t[1]` giữ tổng của các khối trái cỡ 4, 2, 2.
+
+### Bước 3: Đặt lại gốc
+
+<DpTableFigure steps={S} at={ix.reset} messages={scanMessages} legend={LS} lang="vi" />
+
+Điều cần để ý: chính lần ghi này làm phép quét thành **loại trừ**; tổng 25 mất ở đây, nên hãy giữ lại trước nếu bạn cần nó.
+
+### Bước 4: Quét xuống, s = 4
+
+<DpTableFigure steps={S} at={ix.firstDown} messages={scanMessages} legend={LS} lang="vi" />
+
+Điều cần để ý: nửa trái `[0, 4)` nhận tiền tố 0 của khối tại `t[3]`; nửa phải `[4, 8)` nhận $0 + 11$, tổng của nửa trái, tại `t[7]`.
+
+### Bước 5: Xong
+
+<DpTableFigure steps={S} at={ix.done} messages={scanMessages} legend={LD} lang="vi" />
+
+Điều cần để ý: ba vòng quét xuống sau đó các lá giữ `0 3 4 11 11 15 16 22`; công 14, độ sâu 7, đúng như [Định lý 2](#định-lý-2-phép-quét-của-blelloch) dự đoán với $m = 8$.
+
+### Bước 6: Nhảy con trỏ, vòng 1
+
+Danh sách `5 → 2 → 7 → 0 → 3 → 6 → 1 → 4` (đuôi 4) được lưu theo thứ tự bộ nhớ lộn xộn. Ô "d →p" là khoảng cách $d$ từ nút $v$ tới nút $p$ mà nó đang trỏ.
+
+<DpTableFigure steps={J} at={1} messages={jumpMessages} legend={LJ} lang="vi" />
+
+Điều cần để ý: trong một vòng mọi nút nhân đôi tầm với của mình; các ô xanh lá đã trỏ vào đuôi và sẽ không đổi nữa.
+
+### Bước 7: Nhảy con trỏ xong
+
+<DpTableFigure steps={J} at={-1} messages={jumpMessages} legend={LJ} lang="vi" />
+
+Điều cần để ý: 3 vòng cho 8 nút, 24 thao tác trên nút; đọc thứ hạng theo thứ tự danh sách cho $7, 6, \dots, 0$. Cùng bảng này trên đường $0 \to 1 \to \dots \to n-1$ chính là đáp án của 291D:
+
+<DpTableFigure state={pp.state} caption={pp.caption} legend={LJ} lang="vi" />
+
+Điều cần để ý: hàng $t$ ghi $a$ và các ô cần đọc ở bước $t + 1$; in các ô đó (cộng 1) trong $k$ bước là toàn bộ lời giải.
+
+## Bài tập có hướng dẫn
+
+Trình phát chạy `blelloch_exclusive_scan` của template, **mỗi bước một vòng song song**, trên tối đa 8 giá trị. Hãy dự đoán rồi mới bấm bước.
+
+<ScanViz client:visible lang="vi" />
+
+1. Trên ví dụ, lượt quét lên không bao giờ đổi những ô nào, và vì sao?
+2. Nhập `2 5 1 4 3` ($n = 5$). Bạn chờ bao nhiêu hàng (vòng), và các ô bù thì sao?
+3. Nhập `1 1 1 1 1 1 1 1`. Trước khi bấm: `t[5]` chứa gì sau lượt quét lên, và sau cả lần chạy?
+4. Đếm các ô màu hổ phách trong cả lần chạy trên 8 giá trị. So với 7 phép cộng của vòng lặp thì sao?
+5. Nhập một giá trị, `9`. Bao nhiêu vòng, và vì sao vẫn đúng?
+
+<Hint title="Kiểm tra 1">
+Các ô chẵn `t[0]`, `t[2]`, `t[4]`, `t[6]`: một bộ xử lý ghi vào ô **cuối** của khối của nó, và ô cuối của một khối thẳng hàng cỡ ít nhất 2 là ô lẻ. Các ô chẵn giữ nguyên $a_i$ cho tới lượt quét xuống.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+$m = 8$, nên vẫn 7 vòng như với 8 giá trị (3 vòng lên, đặt lại gốc, 3 vòng xuống) và 14 phép cộng. Ba ô bù chứa 0, phần tử trung hòa, nên không làm đổi tổng nào; đáp án là năm lá đầu `0 2 7 8 12`.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Sau lượt quét lên `t[5]` = 2 (khối `[4, 6)`); cuối cùng `t[5]` = 5, số số 1 đứng trước vị trí 5.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+7 ô hổ phách khi quét lên, 1 ô khi đặt lại gốc và 14 ô khi quét xuống (mỗi bộ xử lý hai ô). Số phép cộng là $7 + 7 = 14 = 2(m - 1)$, gấp đôi 7 phép của vòng lặp: cái giá của độ sâu 7 thay cho 7 bước phụ thuộc nhau là hệ số hằng 2, không phải hệ số $\log n$.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+$m = 1$: không có vòng lên hay xuống nào, chỉ có đặt lại gốc, nên đáp án là `0` (một vòng, không phép cộng nào). Phép quét loại trừ của một giá trị là phần tử trung hòa.
+</Hint>
+
+## Vì sao đúng
+
+### Các mô hình
+
+**PRAM.** $p$ bộ xử lý, mỗi bộ có thanh ghi riêng, dùng chung một bộ nhớ không giới hạn. Việc tính toán diễn ra theo các vòng đồng bộ; trong một vòng mỗi bộ xử lý đọc một số hằng ô, làm một số hằng phép toán và ghi một số hằng ô, và mọi lượt đọc của vòng xảy ra trước mọi lượt ghi của vòng đó. EREW cấm hai bộ xử lý đọc hoặc ghi cùng một ô trong một vòng; CREW chỉ cho đọc đồng thời; CRCW cho cả ghi đồng thời (kèm một quy tắc chọn giá trị nào thắng). **Thời gian** của thuật toán trên $p$ bộ xử lý là số vòng; **công** là tổng số phép toán.
+
+**Mô hình công–độ sâu (DAG).** Một lần tính toán là một đồ thị có hướng không chu trình, mỗi đỉnh là một phép toán thời gian đơn vị, mỗi cạnh là một quan hệ phụ thuộc. $W$ = số đỉnh, $S$ = số đỉnh trên một đường dài nhất. Một **lịch** trên $p$ bộ xử lý chạy tối đa $p$ đỉnh sẵn sàng mỗi bước; $T_p$ là độ dài của lịch. Không lịch nào tốt hơn $T_p \ge \max(W/p, S)$: mỗi bước làm tối đa $p$ đỉnh, và các đỉnh của đường dài nhất cần $S$ bước khác nhau.
+
+Mọi cận trên trang này đều ghi rõ mô hình của nó. Những hằng số như "một vòng" che đi cái giá mà máy thật phải trả cho đồng bộ và lưu thông bộ nhớ; các mô hình đo thuật toán, không đo phần cứng.
+
+### Định lý 1: Định lý Brent (dạng PRAM)
+
+**Định lý 1 (Brent 1974).** Giả sử một thuật toán chạy trong $t$ vòng với số bộ xử lý không giới hạn và làm $m_i$ phép toán ở vòng $i$, $W = \sum_i m_i$. Giả sử mỗi bộ xử lý tìm được trong thời gian $O(1)$ những phép toán nó phải mô phỏng (giả thiết *phân việc*). Khi đó thuật toán chạy trên $p$ bộ xử lý cùng loại PRAM trong $O(W/p + t)$ vòng; chính xác là nhiều nhất
+
+$$
+\sum_{i=1}^{t} \left\lceil \frac{m_i}{p} \right\rceil \le \frac{W}{p} + t
+$$
+
+vòng khi không phép toán nào của một vòng đọc ô mà một phép toán khác của cùng vòng ghi, và nhiều nhất gấp đôi số đó trong trường hợp tổng quát.
+
+**Chứng minh.** Mô phỏng vòng $i$ bằng $\lceil m_i / p \rceil$ đợt; bộ xử lý $j$ nhận các phép toán $j, j + p, j + 2p, \dots$ của vòng. Nếu không phép toán nào đọc ô do phép toán khác của vòng ghi, các đợt có thể chạy lần lượt: mọi lượt đọc vẫn thấy giá trị từ trước vòng $i$. Nếu không, chạy các đợt hai lần: lần đầu mọi lượt đọc và tính toán, kết quả giữ trong bộ nhớ riêng của bộ xử lý, lần sau mọi lượt ghi. Các lượt đọc và ghi đi vào đúng những ô như bản gốc, nên thuật toán EREW vẫn là EREW. Cuối cùng $\lceil x \rceil \le x + 1$. $\blacksquare$
+
+Giả thiết phân việc là có thật: với phép quét Blelloch, ở vòng có cỡ khối $2s$, bộ xử lý $j$ đơn giản nhận khối $j$; với một thuật toán không đều, việc giao việc cho các bộ xử lý có thể chính nó cần một phép quét ([nén mảng](#ứng-dụng-của-phép-quét)).
+
+### Định lý 1': Lập lịch tham lam (dạng DAG)
+
+**Định lý 1' (Graham 1969; CLRS Định lý 27.1).** Trên $p$ bộ xử lý, mọi lịch **tham lam** của một DAG có công $W$ và độ sâu $S$ (không bộ xử lý nào ngồi không khi còn đỉnh sẵn sàng) kết thúc trong $T_p \le W/p + S$ bước. Do đó nó kém lịch tốt nhất không quá 2 lần.
+
+**Chứng minh.** Gọi một bước là *đầy* nếu cả $p$ bộ xử lý đều làm việc, *thiếu* nếu ngược lại. Mỗi bước đầy làm $p$ đỉnh, nên có không quá $W/p$ bước đầy. Trong một bước thiếu, mọi đỉnh sẵn sàng đều được chạy; mọi đường dài nhất của phần DAG còn lại bắt đầu ở một đỉnh sẵn sàng, nên độ sâu phần còn lại giảm 1. Vậy có không quá $S$ bước thiếu. Với $T^*_p \ge \max(W/p, S)$, ta có $T_p \le W/p + S \le 2 T^*_p$. $\blacksquare$
+
+**Đọc các định lý.** Hệ số tăng tốc so với một bộ xử lý là $W_{\text{tuần tự}} / T_p$. Muốn tăng tốc tuyến tính cần $W = O(W_{\text{tuần tự}})$ (hiệu quả về công) và $p \le W/S$ (đủ *độ song song*). Với phép quét Blelloch $W/S = 2(m - 1)/(2 \log_2 m + 1)$, khoảng 51,000 khi $n = 10^6$.
+
+### Định lý 2: Phép quét của Blelloch
+
+Cho $m = 2^L \ge n$, mảng $t$ được bù bằng phần tử trung hòa $e$, và $\oplus$ có tính kết hợp. Viết $\mathrm{sum}[i, j)$ cho $a_i \oplus \dots \oplus a_{j-1}$ theo đúng thứ tự này ($e$ nếu rỗng). Một *khối cỡ $b$* là $[i, i + b)$ với $b \mid i$.
+
+**Định lý 2.** Template trả về phép quét loại trừ $\mathrm{sum}[0, i)$ với mọi $i$, dùng $2(m - 1)$ lần phép $\oplus$ trong $2L + 1$ vòng, trên một EREW PRAM. Cần tính kết hợp; không cần tính giao hoán.
+
+**Chứng minh.** *Bất biến khi quét lên:* sau vòng với $s$, ô cuối của mọi khối cỡ $2s$ giữ tổng của khối. Vòng $s$ gộp tổng của hai nửa khối, mà vòng trước để lại ở các ô $i + s - 1$ và $i + 2s - 1$, thành $\mathrm{sum}[i, i + s) \oplus \mathrm{sum}[i + s, i + 2s)$, tức $\mathrm{sum}[i, i + 2s)$ nhờ tính kết hợp. Các ô không phải ô cuối của một khối cỡ $\ge 2$ thì không bao giờ bị ghi.
+
+*Bất biến khi quét xuống:* trước vòng với $s$, với mọi khối $B = [i, i + 2s)$, ô cuối của nó giữ $\mathrm{sum}[0, i)$ (tiền tố **trước** $B$), và ô $i + s - 1$ vẫn giữ $\mathrm{sum}[i, i + s)$ từ lượt quét lên (nó chỉ là ô cuối của một khối cỡ $s$, chưa bị lượt quét xuống chạm tới). Lúc đầu ($s = m/2$) khối duy nhất là cả mảng và bước đặt lại gốc đã ghi $e = \mathrm{sum}[0, 0)$ vào đó. Vòng này ghi $\mathrm{sum}[0, i)$ vào ô cuối của nửa trái và $\mathrm{sum}[0, i) \oplus \mathrm{sum}[i, i + s) = \mathrm{sum}[0, i + s)$ vào ô cuối của nửa phải: đúng bất biến cho các khối cỡ $s$. Sau vòng $s = 1$, mỗi ô $i$ là ô cuối của khối $[i, i + 1)$ và giữ $\mathrm{sum}[0, i)$.
+
+Tiền tố luôn là toán hạng **bên trái**, nên các toán hạng giữ đúng thứ tự đầu vào: tính giao hoán không bao giờ được dùng. *Chi phí:* vòng với $s$ có $m / 2s$ phép toán; $\sum_{s = 1, 2, \dots, m/2} m/2s = m - 1$ cho mỗi lượt. Mỗi lượt $L$ vòng, cộng thêm vòng đặt lại gốc. Trong một vòng các bộ xử lý chạm vào các ô rời nhau, nên là EREW. $\blacksquare$
+
+### Định lý 3: Nhảy con trỏ
+
+Mỗi nút trỏ tới một nút kế tiếp; gốc trỏ vào chính nó (một danh sách là một đường, đuôi là gốc); $w(v)$ là trọng số của cạnh $v \to p(v)$, và trọng số của gốc là 0.
+
+**Định lý 3 (Wyllie 1979).** Sau vòng $t$ của template, $p_t(v)$ là nút đứng sau $v$ đúng $\min(2^t, \mathrm{depth}(v))$ bước và $d_t(v)$ là tổng trọng số của đoạn đó. Do đó sau $R = \lceil \log_2(n - 1) \rceil$ vòng ($n \ge 2$; 0 vòng khi $n \le 2$) mọi $d(v)$ là trọng số của cả đường từ $v$ tới gốc của nó. Công $nR$; CREW (khi đuôi trỏ vào chính nó, mọi nút đã tới đuôi cùng đọc nó một lúc).
+
+**Chứng minh.** Quy nạp theo $t$; $t = 0$ là đầu vào. Vòng $t + 1$ đọc giá trị cũ: $d_{t+1}(v) = d_t(v) + d_t(p_t(v))$ là trọng số của đoạn $v \to p_t(v)$ nối với đoạn $p_t(v) \to p_t(p_t(v))$, tức đoạn dài $\min(2^t + 2^t, \mathrm{depth}(v))$ bước (nếu đoạn đầu đã kết thúc ở gốc thì đoạn sau rỗng, trọng số 0). Độ sâu nhiều nhất là $n - 1$, và $2^R \ge n - 1$. $\blacksquare$
+
+### Định lý 4: Cận dưới cho độ sâu
+
+**Định lý 4.** (a) Mọi thuật toán tính $a_0 \oplus \dots \oplus a_{n-1}$ bằng các phép toán hai ngôi, trong đó kết quả phụ thuộc mọi đầu vào, có độ sâu ít nhất $\lceil \log_2 n \rceil$. (b) Trong 291D, $k$ bước chỉ có thể đủ khi $n - 1 \le 2^k$; với $c_i$ theo nhảy con trỏ thì $\lceil \log_2(n - 1) \rceil$ bước là đủ, nên bảo đảm trong đề có nghĩa đúng là $n - 1 \le 2^k$.
+
+**Chứng minh.** (a) Một giá trị tính ở vòng $r$ phụ thuộc nhiều nhất $2^r$ đầu vào (quy nạp: hai toán hạng, mỗi cái $2^{r-1}$). (b) Sau $t$ bước mọi $a_i \le 2^t$ (mỗi bước giá trị lớn nhất tăng không quá gấp đôi), và $a_1$ phải đạt $n - 1$. Các bước thừa vô hại: khi mọi con trỏ đã là ô $n$ (giá trị 0), đọc nó chỉ cộng thêm 0. $\blacksquare$
+
+### Phản ví dụ: bỏ tính kết hợp
+
+Với phép trừ, phép quét bao hàm từ trái sang phải của `8 1 2 3` là `8 7 5 2`. Cây tính giá trị cuối là $(8 - 1) - (2 - 3) = 8$, còn cả đáp án của Hillis–Steele là `8 7 9 8`. Test của template khẳng định cả hai. Mọi lần nhóm lại trong Định lý 2 đều dùng tính kết hợp; không có nó thì kết quả phụ thuộc hình dạng cây.
+
+## Cài đặt
+
+### Template
+
+<CodeFromFile path="templates/advanced/blelloch-exclusive-scan.cpp" mark="40-43,47-49,51-52,55-61,73-78" />
+
+- **Dòng 40–43:** bù tới $m = 2^L$ bằng phần tử trung hòa `id`, không làm đổi tổng nào.
+- **Dòng 47–49 (quét lên):** mỗi lần lặp của `i` là một bộ xử lý; vòng lặp trong là một vòng. Ghi tại chỗ an toàn vì ô của các khối khác nhau là rời nhau. `++c.span` đếm số vòng, `++c.work` đếm số phép toán.
+- **Dòng 51–52:** đặt lại gốc, một vòng.
+- **Dòng 55–61 (quét xuống):** `t[r] = op(t[r], left_sum)` giữ tiền tố ở bên trái (nên phép toán không giao hoán vẫn đúng); `left_sum` được lưu trước khi `t[l]` bị ghi đè.
+- **Dòng 73–78 (Hillis–Steele):** vòng $d$: `nxt[i] = cur[i-d] ⊕ cur[i]`. Cần hai bộ đệm, vì ở đây ô `i - d` cũng bị ghi trong cùng vòng.
+
+### Template nhảy con trỏ
+
+<CodeFromFile path="templates/advanced/pointer-jumping-list-ranking.cpp" mark="39,42-47" />
+
+- **Dòng 39:** trọng số của gốc bị ép bằng 0, nên "đọc gốc" không cộng thêm gì.
+- **Dòng 42–47:** $\lceil \log_2(n - 1) \rceil$ vòng; mỗi nút cộng khoảng cách lưu ở nút nó đang trỏ, rồi nhảy. `d2` và `p2` bảo đảm mỗi vòng chỉ đọc giá trị cũ.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.cpp" />
+
+Ghi chú: trước bước $t$, `nxt[v]` $= \min(v + 2^t, n - 1)$ (đánh số từ 0), nên chương trình in các con trỏ này cộng 1, theo cách đánh số của đề; sau $\lceil \log_2(n - 1) \rceil$ bước mọi con trỏ là $n - 1$ và các bước còn lại cộng $a_n = 0$. Việc cập nhật con trỏ dùng một vector thứ hai, đúng như một vòng PRAM. Output có tới $2 \cdot 10^5$ số, được dựng trong một xâu.
+
+## Lập luận sai thường gặp
+
+Mỗi lập luận hấp dẫn đều đi kèm phép thử bác bỏ nó.
+
+**1. "Phép toán nào gộp hai giá trị cũng quét song song được."** Chỉ phép có tính kết hợp: phép trừ trên `8 1 2 3` cho `8 7 9 8` thay vì `8 7 5 2` ([Phản ví dụ](#phản-ví-dụ-bỏ-tính-kết-hợp)). Không cần tính giao hoán, nhưng phải giữ thứ tự toán hạng: test của template với phép nối xâu thất bại khi lượt quét xuống tính `op(left_sum, t[r])`; test với $+$ và max không thấy được lỗi này.
+
+**2. "Ít vòng hơn luôn nhanh hơn, nên Hillis–Steele thắng Blelloch."** Theo Brent, trên $p$ bộ xử lý Hillis–Steele cần tới $\Theta(n \log n / p)$ vòng, Blelloch chỉ $\Theta(n/p)$. Với $n = 10^6$ và $p = 8$, cận là 2,368,948 vòng so với 262,184 ([Chạy được tới đâu](#chạy-được-tới-đâu)); Hillis–Steele chỉ thắng khi $p$ gần bằng $n$.
+
+**3. "Một vòng có thể mô phỏng bằng một vòng lặp thường qua các bộ xử lý."** Chỉ khi không bộ xử lý nào đọc ô mà bộ khác ghi trong cùng vòng. Hillis–Steele cập nhật tại chỗ với `i` tăng dần cho `1 2 4 6` trên `1 1 1 1` thay vì `1 2 3 4` (được khẳng định trong test của template). Các vòng lặp tại chỗ của Blelloch an toàn vì mỗi vòng chạm vào các ô rời nhau ([Định lý 2](#định-lý-2-phép-quét-của-blelloch)).
+
+**4. "Trong nhảy con trỏ, nhảy trước hay cộng trước cũng vậy."** Không: nhảy trước thì bạn cộng khoảng cách của nút **sau** đích mới; trên `0 → 1 → 2 → 3` thứ hạng thành `2 1 1 0` thay vì `3 2 1 0` (test của template). Điều bất ngờ: cập nhật tại chỗ đúng thứ tự (cộng, rồi nhảy) vẫn đúng với mọi thứ tự duyệt nút: mỗi lần cập nhật giữ bất biến của Định lý 3, nó chỉ nhảy xa hơn. Template vẫn giữ hai bộ đệm để khớp với PRAM.
+
+**5. "Định lý Brent nói $p$ bộ xử lý cho tăng tốc $p$ lần."** Nó cho $W/p + S$, tức tăng tốc $p$ lần so với $W$ chỉ khi $p \le W/S$, và so với thuật toán **tuần tự** chỉ khi $W$ gần bằng công tuần tự. Nó còn giả thiết việc phân việc là miễn phí và bỏ qua chi phí bộ nhớ, đồng bộ của máy thật.
+
+**6. "Nhảy con trỏ hiệu quả về công."** Công $n \lceil \log_2(n - 1) \rceil$ so với $n - 1$ của một lần đi dọc danh sách. Có thuật toán xếp hạng danh sách hiệu quả về công nhưng cần nhiều kỹ thuật hơn ([Các biến thể](#xếp-hạng-danh-sách-hiệu-quả-về-công)).
+
+**7. "Đa luồng sẽ làm lời giải thi đấu của tôi nhanh hơn."** Máy chấm đo một tiến trình, thường trên một lõi, và nhiều máy chấm cấm hoặc không thưởng cho đa luồng. Ý tưởng thì mang theo được, tốc độ thì không ([Liên hệ và lịch sử](#liên-hệ-và-lịch-sử)).
+
+## Sinh test và so sánh
+
+Quy trình chung (các chế độ sinh test, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+Phần riêng của trang này: 291D chấp nhận mọi chương trình hợp lệ, nên một **checker** mô phỏng các bước được in ra; lời giải trâu là một cách dựng khác (tham lam: chọn, trong mọi ô, giá trị lớn nhất mà không vượt đích), được kiểm tra theo định nghĩa ngay khi dựng.
+
+| Bài | Lời giải trâu | Checker | Số test biên |
+| --- | --- | --- | --- |
+| Parallel Programming (291D, bài mở đầu) | dựng tham lam, $O(nk \log n)$ | mô phỏng $k$ bước, mọi lượt đọc trước mọi lượt ghi | 12 |
+| Parallel Prefix Sum Benchmark | vòng lặp tuần tự | so sánh chính xác | 10 |
+
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.check.cpp" />
+
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.gen.cpp" mark="7-19" />
+
+Các dòng được đánh dấu là danh sách test biên: cả hai mẫu, các trường hợp sát nút $n - 1 = 2^k$ với $k = 1, 2, 3, 12$, ngay dưới và ngay trên một lũy thừa của 2, $n = 1$ với 20 bước, và các giới hạn. Test nhỏ có $n \le 12$ với cả $k$ sát nút lẫn bước thừa; test lớn có $n = 10^4$ và $k \in \{14, 20, \text{ngẫu nhiên}\}$.
+
+Cách chạy: `bash ../../../scripts/stress.sh parallelprogramming 500` trong `solutions/advanced/parallel-algorithms` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/advanced/blelloch-exclusive-scan.cpp templates/advanced/blelloch-exclusive-scan.test.cpp templates/advanced/pointer-jumping-list-ranking.cpp templates/advanced/pointer-jumping-list-ranking.test.cpp solutions/advanced/parallel-algorithms --max 3` từ thư mục gốc của repo.
+Test phép quét so sánh cả hai cách quét với vòng lặp từ trái sang phải cho mọi $n$ tới 70 và $n$ ngẫu nhiên tới 3000, với $+$, max, phép nối xâu và tích ma trận $2 \times 2$ modulo một số nguyên tố, và khẳng định công, độ sâu chính xác. Test nhảy con trỏ so sánh các danh sách và rừng ngẫu nhiên với một lần đi bộ, và khẳng định số vòng, kể cả việc ít hơn một vòng là không đủ.
+
+**Bộ test đã bắt được gì.** Các lỗi cố ý cài vào: in ô đánh số từ 0 (291D test biên 1, ra ngoài miền); cập nhật con trỏ tại chỗ theo thứ tự giảm dần (test biên 5, $n = 5$, vượt đích); con trỏ bắt đầu cách 2 ô (test biên 2, tức mẫu); tổng kiểu `int` trong benchmark (test biên 7, bảy số $10^9$, UBSan báo tràn số); quét bao hàm thay vì loại trừ (mẫu); không bù tới lũy thừa của 2 (test biên 4, $n = 5$). Trong các template: đảo toán hạng ở lượt quét xuống (chỉ test nối xâu bắt được), thiếu `t[l] = t[r]`, Hillis–Steele tại chỗ, nhảy trước khi cộng, thiếu một vòng, và trọng số gốc không được đặt về 0.
+
+**Khi một test sai,** hãy in `t` sau mỗi vòng (mỗi vòng một dòng, như các hình) rồi so với bất biến của Định lý 2; với nhảy con trỏ in `p` và `d` theo từng vòng và kiểm tra $p_t(v) = \min(v + 2^t, \text{đuôi})$ trên một đường.
+
+**Danh sách test biên:** $n = 1$ (chỉ có đặt lại gốc); $n$ là lũy thừa của 2 và $n = 2^L + 1$ (phần bù); toàn số 0; các giá trị có tổng vượt 32 bit; một phép toán không giao hoán; với danh sách: $n = 1$, $n = 2$ (không vòng nào), đuôi nằm giữa bộ nhớ, $n - 1$ đúng bằng một lũy thừa của 2 (số vòng sát nút); với 291D: $k$ lớn hơn mức cần (các bước cộng 0). Các bộ sinh test bao phủ tất cả; phép toán không giao hoán và thứ tự danh sách do test của template bao phủ.
+
+## Đi sâu hơn
+
+Tầng này gom phần còn lại của bộ công cụ kinh điển: các mạch quét khác, những ứng dụng khiến phép quét thành "vòng for song song", xếp hạng danh sách hiệu quả về công và các thuật toán trên cây, trộn và sắp xếp, và cách những ý tưởng này sống tiếp trong code thi đấu tuần tự.
+
+## Các biến thể
+
+### Quét bao hàm, phép rút gọn và các mạch quét khác
+
+- **Bao hàm từ loại trừ:** $b_i \oplus a_i$, thêm một vòng song song; hoặc giữ tổng trước khi đặt lại gốc rồi dịch.
+- **Phép rút gọn** (chỉ cần tổng): chỉ lượt quét lên, $m - 1$ phép toán, độ sâu $L$; tối ưu theo [Định lý 4](#định-lý-4-cận-dưới-cho-độ-sâu).
+- **Hillis–Steele** (dạng Kogge–Stone): độ sâu $\lceil \log_2 n \rceil$, công $\Theta(n \log n)$, CREW. Dùng khi có rất nhiều bộ xử lý (các làn SIMD, một warp GPU gồm 32 luồng).
+- **Mạch Brent–Kung và Ladner–Fischer:** các điểm cân bằng giữa độ sâu và kích thước nằm giữa hai cách trên; tồn tại mạch tiền tố độ sâu $\lceil \log_2 n \rceil$ và kích thước $O(n)$ (Ladner và Fischer, 1980).
+- **Hiệu quả về công trên ít bộ xử lý:** với $p$ bộ xử lý, chia mảng thành $p$ khúc, quét tuần tự từng khúc, quét $p$ tổng của các khúc, rồi cộng độ lệch của mỗi khúc: công $2n + O(p)$, thời gian $O(n/p + \log p)$. Các thư viện thật làm đúng như vậy.
+
+**Cạm bẫy:** bản chia khúc phải dùng phép quét **loại trừ** của các tổng khúc làm độ lệch; dùng bản bao hàm sẽ dịch mỗi khúc thêm một tổng khúc.
+
+### Quét theo đoạn
+
+Một cờ đánh dấu đầu mỗi đoạn, và phép quét bắt đầu lại ở mỗi cờ. Đây vẫn là một phép quét, trên các cặp $(f, x)$ với $(f_1, x_1) \oplus (f_2, x_2) = (f_1 \lor f_2,\ f_2 ? x_2 : x_1 \oplus x_2)$, có tính kết hợp (nhưng không giao hoán). Một lần quét theo đoạn xử lý cùng lúc nhiều mảng độc lập, chẳng hạn mọi danh sách kề của một đồ thị.
+
+### Ứng dụng của phép quét
+
+- **Nén mảng (lọc):** giữ các phần tử có cờ 1: phép quét loại trừ của các cờ cho mỗi phần tử được giữ chỉ số đầu ra của nó. Đây cũng là cách PRAM phân việc cho các bộ xử lý.
+- **Bước tách của sắp xếp cơ số:** một lượt phân hoạch ổn định theo một bit là hai lần nén mảng.
+- **Truy hồi tuyến tính:** $x_i = c_i x_{i-1} + d_i$ là một phép quét trên các hàm affine $x \mapsto c x + d$ với phép hợp thành, có tính kết hợp nhưng không giao hoán: đúng là `op` tổng quát của template. Cùng mẹo này tính tích các ma trận $2 \times 2$, nên tính được các truy hồi kiểu Fibonacci với độ sâu $O(\log n)$.
+- **Cộng nhớ trước (carry-lookahead):** các bit nhớ của phép cộng nhị phân là một phép quét trên các cặp (sinh nhớ, truyền nhớ); Kogge và Stone (1973) thiết kế bộ cộng theo cách này.
+- **Tính giá trị đa thức, bài tầm nhìn, phân hoạch của quicksort:** đều có trong bài tổng quan của Blelloch (1990).
+
+### Xếp hạng danh sách hiệu quả về công
+
+Nhảy con trỏ tốn công $\Theta(n \log n)$. Các thuật toán hiệu quả về công (công $O(n)$, thời gian $O(\log n)$ trên EREW PRAM) rút ngắn danh sách trước: bỏ một tập độc lập các nút (không hai nút nào kề nhau), nối tắt qua chúng và cộng trọng số của chúng vào nút đứng trước, đệ quy trên danh sách ngắn hơn, rồi chèn lại. Tung một đồng xu cho mỗi nút (giữ nút ra "ngửa" có nút kế tiếp ra "sấp") bỏ được một tỉ lệ hằng số các nút theo kỳ vọng; tung đồng xu tất định (deterministic coin tossing) làm điều đó mà không cần ngẫu nhiên. Chi tiết: JáJá, Chương 3.
+
+### Cây: chu trình Euler và co cây
+
+Một cây có gốc trở thành một danh sách nhờ chu trình Euler của nó (mỗi cạnh đi xuống một lần, đi lên một lần); xếp hạng danh sách dọc chu trình đó cho thứ tự duyệt trước, độ sâu và kích thước cây con với độ sâu tính toán $O(\log n)$ (kỹ thuật chu trình Euler, Tarjan và Vishkin 1985). Bản sao tuần tự của nó là phép trải phẳng cây theo chu trình Euler dùng với cây phân đoạn trong thi đấu. Co cây (tỉa lá, nén chuỗi) tính giá trị cây biểu thức với độ sâu $O(\log n)$; đó là cách bài báo năm 1974 của Brent tính song song các biểu thức số học.
+
+### Trộn và sắp xếp (đọc thêm)
+
+- **Trộn theo hạng (CREW):** mỗi phần tử của $A$ tìm hạng của nó trong $B$ bằng chặt nhị phân và ngược lại; vị trí đầu ra là chỉ số của chính nó cộng hạng đó. Độ sâu $O(\log n)$, công $O(n \log n)$. Đọc đồng thời: nhiều lần tìm kiếm đọc cùng các ô.
+- **Trộn chia để trị (CLRS P-MERGE):** lấy trung vị của mảng dài hơn, chặt nhị phân nó trong mảng kia, trộn song song hai nửa: công $\Theta(n)$, độ sâu $\Theta(\log^2 n)$; sắp xếp trộn dùng nó có công $\Theta(n \log n)$ và độ sâu $\Theta(\log^3 n)$ (hệ thức độ sâu $S(n) = S(n/2) + \Theta(\log^2 n)$).
+- **Sắp xếp trộn của Cole (1988):** thời gian $O(\log n)$ với $n$ bộ xử lý trên EREW PRAM, nên công $O(n \log n)$: tối ưu, nhưng phức tạp.
+- **Mạng sắp xếp:** sắp xếp bitonic của Batcher (1968) có độ sâu $\tfrac12 \log_2 n (\log_2 n + 1)$ và $\Theta(n \log^2 n)$ bộ so sánh, cùng các phép so sánh cho mọi đầu vào (hợp với GPU và SIMD); mạng AKS (1983) có độ sâu $O(\log n)$ với hằng số khổng lồ.
+
+**Cạm bẫy:** "sắp xếp trong $O(\log n)$" luôn đi kèm một mô hình và một số bộ xử lý; thiếu chúng thì câu đó không nói lên điều gì.
+
+### Bảng chọn biến thể
+
+| Tình huống | Công cụ ở trang này | Độ sâu | Công |
+| --- | --- | --- | --- |
+| tổng của $n$ giá trị | phép rút gọn (quét lên) | $\lceil \log_2 n \rceil$ | $n - 1$ |
+| mọi tiền tố, ít bộ xử lý | Blelloch hoặc quét chia khúc | $O(\log n)$ | $O(n)$ |
+| mọi tiền tố, $p \approx n$ (làn SIMD) | Hillis–Steele | $\lceil \log_2 n \rceil$ | $\Theta(n \log n)$ |
+| khoảng cách dọc danh sách hoặc tới gốc cây | nhảy con trỏ | $\lceil \log_2(n - 1) \rceil$ | $\Theta(n \log n)$ |
+| như trên, hiệu quả về công | co theo tập độc lập | $O(\log n)$ | $O(n)$ |
+| thống kê trên cây (độ sâu, cỡ cây con) | chu trình Euler + xếp hạng danh sách | $O(\log n)$ | $O(n)$ |
+| trộn / sắp xếp | theo hạng, P-MERGE, Cole, bitonic | xem trên | xem trên |
+
+## Liên hệ và lịch sử
+
+- **Tiếng vọng trong thi đấu (mối liên hệ trung thực).** Cây quét lên chính là [cây phân đoạn từ dưới lên](../../data-structures/segment-tree/#cây-lặp-từ-dưới-lên): nút $v$ lưu tổng khối của nó, và một truy vấn tiền tố đi qua đúng những khối mà lượt quét xuống đi qua. Nhảy con trỏ được giữ lại cho mọi $t$ là bảng nâng nhị phân của [Đồ thị hàm](../../graphs/functional-graphs/) và [LCA](../../graphs/lca/). Phép hợp thành hàm affine trong một phép quét chính là phép hợp thành trong cây phân đoạn lười. Bitset ([Song song bit](../../dp/bit-parallelism/)) là 64 bộ xử lý PRAM trong một word, và các phép cộng có dịch bit của nó là mạch quét. 291D là bài thi hiếm hoi mà bản thân nó là một chương trình PRAM.
+- **Những thứ không song song.** "Tìm kiếm nhị phân song song" ([Các mẹo offline](../../data-structures/offline-tricks/#tìm-kiếm-nhị-phân-song-song)) là một kỹ thuật offline tuần tự; "thuật toán Brent" tìm chu trình ([Đồ thị hàm](../../graphs/functional-graphs/#thuật-toán-brent)) là của cùng Richard Brent nhưng không liên quan gì tới định lý Brent.
+- **Máy thật.** Đa luồng, OpenMP, SIMD và GPU tuân theo cùng cách lập luận công–độ sâu (bộ lập lịch đánh cắp việc ngẫu nhiên của Cilk chạy trong thời gian kỳ vọng $W/p + O(S)$, Blumofe và Leiserson 1999), nhưng bộ nhớ đệm, băng thông bộ nhớ và đồng bộ mới là yếu tố quyết định; đó là địa phận của [Kỹ thuật cài đặt thuật toán](../algorithm-engineering/), gồm cả vector hóa.
+- **Lý thuyết độ phức tạp.** NC là lớp các bài toán giải được với độ sâu đa thức theo log và công đa thức; câu hỏi P = NC vẫn còn mở ([Độ phức tạp và tính khó](../complexity-and-hardness/)).
+- **Lịch sử.** Brent (1974) chứng minh cận lập lịch cho biểu thức số học; Graham (1969) chứng minh cận tham lam cho lập lịch theo danh sách. Fortune và Wyllie (1978) định nghĩa PRAM; luận án của Wyllie (1979) đưa ra nhảy con trỏ. Kogge và Stone (1973), Ladner và Fischer (1980) nghiên cứu mạch tiền tố; Hillis và Steele (1986), Blelloch (1989, 1990) biến phép quét thành thao tác nền tảng của lập trình song song dữ liệu. Batcher (1968) đưa ra sắp xếp bitonic, Cole (1988) sắp xếp trộn song song tối ưu.
+
+## Tự kiểm tra
+
+1. Một thuật toán có công $n^2$ và độ sâu $\log n$; thuật toán tuần tự tốt nhất là $n \log n$. Nó có hiệu quả về công không? Brent cho gì khi $p = n$?
+
+<Hint title="Đáp án">
+Không: $n^2$ không phải $O(n \log n)$. Với $p = n$: $T_p \le n^2/n + \log n = n + \log n$, chỉ tốt hơn $n \log n$ tuần tự một thừa số $\log n$ dù dùng tới $n$ bộ xử lý ([Định lý 1](#định-lý-1-định-lý-brent-dạng-pram)). Với $p = 8$ nó khoảng $n^2/8$: chậm hơn hẳn một bộ xử lý.
+</Hint>
+
+2. **Tìm lỗi.** Lượt quét xuống của một bạn ghi `t[r] = op(left_sum, t[r]);` và mọi test với phép cộng số nguyên đều qua. Cái gì hỏng?
+
+<Hint title="Đáp án">
+Các toán hạng bị đảo: nửa phải nhận $\mathrm{sum(trái)} \oplus \mathrm{tiền\ tố}$ thay vì $\mathrm{tiền\ tố} \oplus \mathrm{sum(trái)}$. Bằng nhau với phép giao hoán, sai với tích ma trận hay nối xâu ([Lập luận sai 1](#lập-luận-sai-thường-gặp)).
+</Hint>
+
+3. **Bất biến còn đúng không?** Chạy phép quét Blelloch với $\oplus = \max$ và phần tử trung hòa $-\infty$. Định lý 2 còn đúng không, và kết quả có phải max tiền tố không?
+
+<Hint title="Đáp án">
+Có: max có tính kết hợp với phần tử trung hòa $-\infty$, nên cả hai bất biến vẫn đúng và các lá giữ max tiền tố loại trừ (test của template kiểm tra max). Trong code hãy dùng một giá trị lính canh hữu hạn nhỏ hơn mọi giá trị, như test làm.
+</Hint>
+
+4. Trong 291D, $n = 1000$. $k$ nhỏ nhất để có chương trình là bao nhiêu, và vì sao không chương trình nào làm tốt hơn?
+
+<Hint title="Đáp án">
+$k = 10$: $\lceil \log_2 999 \rceil = 10$. Sau $t$ bước mọi giá trị không quá $2^t$, mà $a_1$ phải đạt 999 ([Định lý 4](#định-lý-4-cận-dưới-cho-độ-sâu)).
+</Hint>
+
+5. Nhảy con trỏ trên một cây có gốc (mỗi nút trỏ tới cha) thay vì một danh sách: nó tính gì, và cần loại PRAM nào?
+
+<Hint title="Đáp án">
+Độ sâu của mỗi nút (với trọng số 1) và gốc của nó, trong $\lceil \log_2(n - 1) \rceil$ vòng; cần CREW, vì các nút anh em đọc tổ tiên chung trong cùng một vòng. Template xử lý được rừng và test của nó kiểm tra điều này ([Định lý 3](#định-lý-3-nhảy-con-trỏ)).
+</Hint>
+
+6. **Đề bài nào hợp với kỹ thuật này?** (a) "Cho $10^5$ số, trả lời $10^5$ truy vấn tổng đoạn." (b) "Mỗi trong $n$ bộ xử lý được đọc một ô bất kỳ và cộng vào ô của mình, tất cả cùng lúc; đạt đích trong $k$ bước." (c) "Chứng minh thuật toán song song của bạn cộng $n$ số trong thời gian $O(\log n)$ trên $n/\log n$ bộ xử lý." (d) "Trả lời offline $q$ truy vấn 'thời điểm đầu tiên đồ thị nối $u$ với $v$'." (e) "Tìm đỉnh kế tiếp thứ $k$ trong đồ thị hàm, $k \le 10^9$."
+
+<Hint title="Đáp án">
+(a) không phải trang này: [Tổng tiền tố](../../foundations/patterns/prefix-sums/). (b) trang này: nhảy con trỏ (291D). (c) trang này: phép rút gọn cộng Brent, $W/p + S = O(\log n)$. (d) không phải trang này: tìm kiếm nhị phân song song, một [mẹo offline](../../data-structures/offline-tricks/#tìm-kiếm-nhị-phân-song-song). (e) bản sao tuần tự của nhảy con trỏ: nâng nhị phân trong [Đồ thị hàm](../../graphs/functional-graphs/).
+</Hint>
+
+## Lộ trình luyện tập
+
+Bài thi về thuật toán song song rất hiếm: máy chấm chạy một lõi, nên đề bài phải tự mô hình hóa máy song song, như 291D. Lộ trình này cố ý ngắn. Rating Codeforces lấy từ API; bài CSES và bài của repo được xếp mức theo cảm nhận.
+Không có bài VNOJ phù hợp: bài viết VNOI Wiki duy nhất về chủ đề này trong `data/vnoj-index.json` là tìm kiếm nhị phân song song, một kỹ thuật khác.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Repo', name: 'Parallel Prefix Sum Benchmark', url: '../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/', note: 'ví dụ minh họa thành chương trình: quét Blelloch có phần bù, đối chiếu với vòng lặp (Định lý 2)' },
+		{ judge: 'CSES', name: '1750 - Planets Queries I', url: 'https://cses.fi/problemset/task/1750', note: 'nhảy con trỏ được giữ lại cho mọi vòng: bảng nâng nhị phân, giải đầy đủ trong Đồ thị hàm (Định lý 3)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Codeforces', name: '291D - Parallel Programming', url: 'https://codeforces.com/problemset/problem/291/D', rating: 1600, note: 'bài toán mở đầu: xếp hạng danh sách trên một đường bằng nhảy con trỏ, k ít nhất ceil(log2(n - 1)) (Định lý 4)' },
+	]}
+/>
+
+Không có mức Khó: không có bài thi nào với đề đã kiểm chứng hợp với trang này. Muốn luyện khó hơn, hãy làm các mục Stretch của [lộ trình](../../../practice/ladders/advanced/parallel-algorithms/) (quét theo đoạn, quét chia khúc, quét cho truy hồi tuyến tính, xếp hạng danh sách hiệu quả về công trên giấy).
+
+Với *Parallel Programming*, đã giải đầy đủ ở trên:
+
+<Hint n={1}>
+$a_i = n - i$ là khoảng cách tới ô cuối. Nếu $a_i$ là khoảng cách tới một ô $c$ nào đó, cộng thêm $a_c$ thì được gì?
+</Hint>
+
+<Hint n={2}>
+Giữ một con trỏ cho mỗi ô, ban đầu là ô kế tiếp; mỗi bước in các con trỏ rồi thay mỗi con trỏ bằng con trỏ của nó. Con trỏ đã tới ô $n$ thì đứng yên và cộng 0.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Thuật toán song song: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Đo công $W$ và độ sâu $S$, và ghi rõ mô hình (EREW / CREW / CRCW PRAM hay DAG).
+- Brent / lập lịch tham lam: $T_p \le W/p + S$; cần hiệu quả về công và $p \le W/S$.
+- Quét Blelloch: quét lên, đặt lại gốc, quét xuống; công $2(m - 1)$, độ sâu $2\log_2 m + 1$; cần kết hợp, không cần giao hoán.
+- Nhảy con trỏ: $p \leftarrow p(p)$, $d \leftarrow d + d(p)$; $\lceil \log_2(n - 1) \rceil$ vòng, công $\Theta(n \log n)$.
+- Bậc vào 2 buộc độ sâu $\ge \lceil \log_2 n \rceil$.
+
+**Dấu hiệu nhận biết:** "mọi bộ xử lý đồng thời", "trong $k$ bước", "thời gian song song / độ sâu", "hiệu quả về công", "tổng tiền tố song song", "khoảng cách tới cuối danh sách".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+// up: for s=1..m/2: t[i+2s-1] = t[i+s-1] op t[i+2s-1]
+// t[m-1] = id; down: for s=m/2..1: L=t[i+s-1]; t[i+s-1]=t[i+2s-1]; t[i+2s-1] = t[i+2s-1] op L
+// jump: d2[v] = d[v] + d[p[v]]; p2[v] = p[p[v]]   (read old, write new)
+```
+
+**Trước khi nộp:**
+
+- toán hạng theo đúng thứ tự đầu vào (tiền tố bên trái) ([Lập luận sai 1](#lập-luận-sai-thường-gặp));
+- mỗi vòng đọc giá trị của vòng trước ([Lập luận sai 3](#lập-luận-sai-thường-gặp), [4](#lập-luận-sai-thường-gặp));
+- cộng trước rồi mới nhảy; đuôi trỏ vào chính nó với trọng số 0;
+- ở 291D in ô đánh số từ 1, đúng $k$ dòng.
+
+**Giới hạn ↔ độ phức tạp:** độ sâu $\log_2 10^6 \approx 20$, $\log_2 10^9 \approx 30$; bản mô phỏng tốn đúng lượng công: $O(n)$ với Blelloch, $O(n \log n)$ với nhảy con trỏ và Hillis–Steele.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) 291D: chương trình cộng một đơn vị mỗi bước cần $n - 2$ bước; hỏi học sinh cách làm trong 14 bước với $n = 10^4$.
+2. (10 phút) Công và độ sâu trên bảng: tổng như một chuỗi so với như một cây; cận dưới của Định lý 4.
+3. (10 phút) Định lý Brent dạng PRAM, cùng bảng ở Chạy được tới đâu (Hillis–Steele chậm hơn vòng lặp trên 8 lõi).
+4. (15 phút) Phép quét Blelloch trên ví dụ minh họa với trình trực quan, rồi hai bất biến.
+5. (5 phút) Nhảy con trỏ và lời giải 291D.
+
+**Bài tập về nhà:** giải 291D; cài phép quét với tích ma trận và đối chiếu với vòng lặp.
+
+**Tiết 90 phút.** 45 phút trên, rồi:
+
+6. (15 phút) Định lý 1' (lập lịch tham lam) và chứng minh; vì sao mọi lịch tham lam kém lịch tốt nhất không quá 2 lần.
+7. (15 phút) Ứng dụng: nén mảng, truy hồi tuyến tính như một phép quét hàm affine, quét theo đoạn.
+8. (15 phút) Đọc thêm: trộn theo hạng, hệ thức độ sâu của P-MERGE, sắp xếp bitonic; tiếng vọng trong thi đấu (cây phân đoạn, nâng nhị phân).
+
+**Bài tập về nhà:** quét chia khúc trên giấy với $p = 4$; chu trình Euler cộng xếp hạng danh sách để tính cỡ cây con trên một cây nhỏ.
+
+**Ví dụ trên bảng:** `3 1 7 0 4 1 6 3`: các hàng `3 4 7 7 4 5 6 9`, `… 11 … 14`, `… 25`, đặt lại gốc, `… 0 … 11`, `3 0 7 4 4 11 6 16`, `0 3 4 11 11 15 16 22`.
+
+**Câu hỏi gợi mở:** "Một vòng chạm vào những ô nào, và hai bộ xử lý có thể đụng nhau không?" "Chứng minh dùng tính kết hợp ở đâu, và nếu dùng tính giao hoán thì sẽ ở đâu?" "Cần bao nhiêu bộ xử lý thì Hillis–Steele mới đáng dùng?"
+
+**Lỗi học sinh hay mắc:** Lập luận sai 1, 3 và 4; học sinh còn nhầm quét bao hàm với loại trừ và quên rằng bước đặt lại gốc xóa mất tổng.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- G. E. Blelloch, *Prefix Sums and Their Applications*, Technical Report CMU-CS-90-190, Carnegie Mellon University, 1990 ([bản trong khóa học CMU](https://www.cs.cmu.edu/afs/cs/academic/class/15451-s14/www/LectureNotes/PrefixSumBlelloch.pdf)): phép quét lên / quét xuống, quét theo đoạn, các ứng dụng. Thêm *Scans as Primitive Parallel Operations*, IEEE Transactions on Computers 38(11), 1989.
+- R. P. Brent, *The Parallel Evaluation of General Arithmetic Expressions*, Journal of the ACM 21(2), 1974.
+- R. L. Graham, *Bounds on Multiprocessing Timing Anomalies*, SIAM Journal on Applied Mathematics 17(2), 1969.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, ấn bản 3, MIT Press 2009, Chương 27 (công, độ sâu, định lý bộ lập lịch tham lam 27.1, P-MERGE và sắp xếp trộn song song); ấn bản 4, 2022, Chương 26.
+- J. JáJá, *An Introduction to Parallel Algorithms*, Addison-Wesley 1992: các mô hình PRAM, nguyên lý Brent, tổng tiền tố, xếp hạng danh sách (Chương 3), trộn và sắp xếp.
+- W. D. Hillis, G. L. Steele Jr., *Data Parallel Algorithms*, Communications of the ACM 29(12), 1986.
+- J. C. Wyllie, *The Complexity of Parallel Computations*, luận án tiến sĩ, Cornell University, 1979.
+- Bài giảng: [MIT 6.854 parallel algorithms](https://courses.csail.mit.edu/6.854/16/Notes/n32-parallel.html), [CMU 15-210](https://www.cs.cmu.edu/afs/cs/academic/class/15210-f12/www/index.html), [S. Wild, COMP526 Unit 7: Parallel Algorithms](https://www.wild-inter.net/teaching/comp526/07-parallel-algorithms).
+- Codeforces [291D Parallel Programming](https://codeforces.com/problemset/problem/291/D): đề, giới hạn và mẫu được đối chiếu với bản đề đã lưu ngày 2026-12-03.
+
+**Tài liệu trong repo:**
+
+- Template: [blelloch-exclusive-scan.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/blelloch-exclusive-scan.cpp), [pointer-jumping-list-ranking.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/pointer-jumping-list-ranking.cpp) (mỗi file có `.test.cpp` riêng)
+- Ghi chú: [Parallel Programming](../../../practice/ladders/advanced/parallel-algorithms/parallelprogramming/), [Parallel Prefix Sum Benchmark](../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/), [Lộ trình Thuật toán song song](../../../practice/ladders/advanced/parallel-algorithms/)
+- [Tờ ghi nhớ Thuật toán song song](../../../notebook/parallel-algorithms-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Kỹ thuật cài đặt thuật toán](../algorithm-engineering/) cho tốc độ trên máy thật, [Song song bit](../../dp/bit-parallelism/) cho song song mức word trong thi đấu, và [LCA](../../graphs/lca/) cho bảng nâng nhị phân mà nhảy con trỏ dựng nên.

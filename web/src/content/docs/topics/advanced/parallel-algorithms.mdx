@@ -1,311 +1,580 @@
 ---
 title: "Parallel Algorithms"
-description: "This lane exists as a textbook-breadth advanced lane, not as a claim that this repo now teaches full multicore engineering, GPU kernels, or concurrent programming."
+description: "The work-span model and the PRAM stated exactly, Brent's theorem with its hypotheses and proof, Blelloch's work-efficient parallel prefix sum (O(n) work, O(log n) span) simulated round by round, list ranking by pointer jumping, parallel merging and sorting as reading, and the honest contest link: judges run one core, but the scan tree and pointer doubling come back as segment trees and binary lifting."
 level: 4
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 100
 prerequisites:
   - topics/foundations/patterns/prefix-sums
+  - topics/foundations/recurrences-master-theorem
+  - topics/graphs/functional-graphs
+related:
+  - topics/graphs/lca
+  - topics/data-structures/segment-tree
+  - topics/data-structures/offline-tricks
+  - topics/dp/bit-parallelism
+  - topics/advanced/algorithm-engineering
+  - topics/advanced/complexity-and-hardness
+  - topics/foundations/patterns/sorting
+templates:
+  - templates/advanced/blelloch-exclusive-scan.cpp
+  - templates/advanced/pointer-jumping-list-ranking.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (Level 4 wave 4g), pageType theory; roadmap: Scope Policy keeps the page a breadth page (no threads, GPU or OpenMP), the 2026-12-03 audit row puts vectorization in Algorithm Engineering (linked). Old content kept: the associative-operator contract, exclusive vs inclusive scan, padding to a power of two, the up-sweep / root reset / down-sweep route and the example 3 1 7 0 4 1 6 3 -> 0 3 4 11 11 15 16 22 (now the worked example and the Parallel Prefix Sum Benchmark note), the simulator-first honesty (no speedup claims), the variant chooser rows (prefix sums, bit-parallelism, algorithm engineering), the Blelloch / MIT / CMU / Wild references. Correctness fixes: (1) Brent's theorem was written T_p = O(W/p + S) with no model and no hypothesis; now stated exactly for the PRAM (rounds with m_i operations, processor allocation assumed: T_p <= W/p + t) and for DAG schedules (Graham's greedy bound, T_p <= W/p + S, within a factor 2 of optimal), both proved; (2) the old page never said which PRAM: Blelloch's scan is EREW, Hillis-Steele and pointer jumping with a self-looped tail are CREW (EREW with a nil test), parallel merge by binary search is CREW; (3) the exact costs are now stated and tested: Blelloch work 2(m - 1) applications of op and span 2 log2 m + 1 rounds (the old page said only O(n) and O(log n)); Hillis-Steele work sum (n - d); pointer jumping ceil(log2(n - 1)) rounds and n per round; (4) the old template fixed the operator to + on long long; it now takes any associative operator with an identity and keeps operand order, tested with string concatenation and 2x2 matrix products (non-commutative): the injected operand swap passes every commutative test and fails only there; (5) new: the span lower bound ceil(log2 n) for any fan-in-2 reduction and the 291D bound k >= ceil(log2(n - 1)), proved. New: list ranking by pointer jumping (Wyllie) with its own template and test, Codeforces 291D Parallel Programming as the motivating problem (the problem is a CREW PRAM program: list ranking on a path), parallel merge / merge sort / bitonic / Cole as reading, applications of scan (compaction, radix split, linear recurrences via affine maps, carry-lookahead), the contest link (segment tree = up-sweep tree, binary lifting = pointer jumping tables, 'parallel binary search' is an offline trick, not a parallel algorithm). Figure plan: overview yes (the whole scan, one row per round, DpTableFigure), step figures 7 (scan rounds up 1, up 3, reset, down 1, done; pointer jumping round 1 and done) plus the 291D table; visualizer yes (ScanViz, dp-table engine, one PARALLEL ROUND per step: 9 steps on the example, code panel cut from the template); numbers asserted in viz/parallel-algorithms/parallel-algorithms.test.ts. Kits: parallelprogramming (291D; brute = a different greedy construction checked on the definition, checker simulates the k steps, 12 edge cases, 3 max shapes, --max 0.01 s per run), parallelprefixsum (repo benchmark; brute = sequential loop, 10 edge cases, 3 max shapes); template tests: blelloch-exclusive-scan.test.cpp (n = 0..70 and random up to 3000; +, max, string concatenation, 2x2 matrices mod p; exact costs; the two counterexamples), pointer-jumping-list-ranking.test.cpp (random lists and forests vs a walk, exact rounds, tightness, the jump-before-add counterexample, in-place correctness). Injected bugs caught: scan template: operand swap in the down-sweep (string test only), dropping t[l] = t[r] (+ test), in-place Hillis-Steele (+ test); pointer-jumping template: jump before add, one round too few, root weight not zeroed (random lists); 291D: 0-based output (edge 1), in-place descending pointer update (edge 5), pointers starting 2 ahead (edge 2, the sample); benchmark: int instead of long long (edge 7, UBSan), inclusive instead of exclusive (the sample), no padding (edge 4). VNOJ: none (the only matching VNOI Wiki article is parallel binary search, a different technique). Statement check: Codeforces 291D read from the teacher's saved statement on 2026-12-03 (1 <= n <= 1e4, 1 <= k <= 20, 2 s, 256 MB, samples), rating 1600 from the API. Glossary terms (work, span, PRAM, scan, pointer jumping, list ranking) added in the wave 4g section of glossary.yml (2026-12-03)."
 ---
 
-This lane exists as a **textbook-breadth advanced lane**, not as a claim that this repo now teaches full multicore engineering, GPU kernels, or concurrent programming.
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import ScanViz from '~/components/viz/parallel-algorithms/ScanViz.svelte';
+import { messages as scanMessages, jumpMessages } from '~/components/viz/parallel-algorithms/scan';
+import { overview, scanSteps, scanIndex, jumpFigureSteps, cf291, scanLegend, jumpLegend } from '~/components/viz/parallel-algorithms/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The repo's exact first route is intentionally narrow:
+export const ov = overview('en');
+export const S = scanSteps();
+export const ix = scanIndex(S);
+export const J = jumpFigureSteps();
+export const pp = cf291('en');
+export const LS = scanLegend('en');
+export const LD = scanLegend('en', true);
+export const LJ = jumpLegend('en');
 
-- one associative operator
-- one array
-- one Blelloch scan tree
-- one `work / span` lens
-- one classical simulator that preserves the parallel structure
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page, including parallel merging and sorting.
 
-That means this page is **not**:
-
-- an OpenMP tutorial
-- a CUDA page
-- a lock-free data-structures page
-- a distributed-systems page
-- a full lane for parallel graph algorithms or parallel sorting frameworks
-
-It is the first clean algorithmic route for:
-
-- PRAM-style thinking
-- work and span
-- Brent's theorem as a sanity lens
-- Blelloch up-sweep / down-sweep scan
-- one canonical parallel primitive that still fits honestly inside a sequential C++ repo
-
-with [Parallel Prefix Sum Benchmark](../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/) as the flagship benchmark.
-
-This page sits next to:
-
-- [Prefix Sums](../../foundations/patterns/prefix-sums/) because scan is the parallel sibling of the ordinary cumulative-sum idea
-- [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/) because both lanes broaden the usual scalar execution model, but in very different ways
-- [Algorithm Engineering](../algorithm-engineering/) when the real question is wall-clock performance and hardware behavior rather than one clean theoretical primitive
+A parallel algorithm is judged by two numbers: the **work** (all operations, on all processors) and the **span** (the longest chain of operations that must wait for each other).
+Adding up $n$ numbers left to right has span $n - 1$; adding them as a balanced tree has span $\lceil \log_2 n \rceil$ with the same work. This page proves what those numbers buy (Brent's theorem),
+builds the two classic tools (the work-efficient **scan** and **pointer jumping**), and simulates them on one CPU. Judges run one core, so the gain here is understanding, not speed.
 
 ## At A Glance
 
-- **Use when:**
-  - you want the first honest breadth benchmark for parallel algorithm design
-  - the key lesson is `work O(n), span O(log n)` on an associative scan
-  - you want to preserve the shape of a parallel tree computation in a sequential simulator
-  - you are comfortable with this being theory-first, not a contest-core weapon
-- **Prerequisites:**
-  - [Reasoning](../../foundations/reasoning/)
-  - [Prefix Sums](../../foundations/patterns/prefix-sums/)
-  - [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/) only as a compare-point sibling
-- **Boundary with nearby pages:**
-  - use this page when the exact lesson is one PRAM-style scan benchmark with `work / span`
-  - use [Prefix Sums](../../foundations/patterns/prefix-sums/) when the job is just ordinary cumulative sums in a sequential contest solution
-  - use [Algorithm Engineering](../algorithm-engineering/) when the real problem is cache behavior, profiling, or multicore performance work
-- **Strongest cues:**
-  - `parallel prefix sum`
-  - `scan`
-  - `work-efficient`
-  - `span`, `depth`, or `Brent's theorem`
-  - `up-sweep / down-sweep`
-- **Strongest anti-cues:**
-  - the problem is simply asking for one ordinary prefix-sum array
-  - the real topic is SIMD bit tricks rather than processor-level parallelism
-  - the task needs practical threading, synchronization, or hardware APIs
-  - the lane would have to pretend a sequential C++ snippet already proves real speedup
-- **Success after studying this page:**
-  - you can state the difference between `work` and `span`
-  - you can explain why scan is the first canonical parallel primitive
-  - you can implement or recognize a Blelloch exclusive scan
-  - you know why this repo route is simulator-first and breadth-only
+- **Use when:** a statement describes processors or steps that run "simultaneously" (Codeforces 291D); you must reason about "parallel time", "depth", "work-efficient" or a PRAM; you want to know why a prefix sum or a doubling table can be computed in $O(\log n)$ rounds; a textbook or interview asks for parallel prefix sums or list ranking.
+- **Do not use when:**
+  - an ordinary contest problem needs prefix sums: one loop, $O(n)$ ([Prefix Sums](../../foundations/patterns/prefix-sums/));
+  - you want wall-clock speed on a real CPU (cache, SIMD, `#pragma` targets): that is engineering, not the PRAM ([Algorithm Engineering](../algorithm-engineering/));
+  - you want 64 operations per instruction on bits: [Bit-Parallelism](../../dp/bit-parallelism/);
+  - "parallel binary search" in a statement or editorial: an offline trick that runs many binary searches in lockstep on one core ([Offline Tricks](../../data-structures/offline-tricks/#parallel-binary-search)).
+- **Key idea:** an associative operator can be regrouped into a balanced tree, so $n$ inputs combine in $O(\log n)$ rounds; Blelloch's scan does it with $O(n)$ work, and pointer jumping doubles every pointer's reach each round.
+- **Complexity:** Blelloch scan: work $2(m - 1)$ operations and span $2\log_2 m + 1$ rounds ($m$ = $n$ rounded up to a power of two), EREW; pointer jumping: span $\lceil \log_2(n - 1) \rceil$, work $n$ per round; the simulation runs in $O(\text{work})$ time and $O(n)$ memory ([numbers](#how-far-it-scales)).
+- **Template:** [blelloch-exclusive-scan.cpp](#the-template) (`blelloch_exclusive_scan(a, op, id)`, `hillis_steele_inclusive_scan(a, op)`) and [pointer-jumping-list-ranking.cpp](#the-pointer-jumping-template) (`pointer_jumping(nxt, w)`); 0-based vectors, nodes $0..n-1$, a tail points to itself.
+- **Main trap:** a round must read the values of the previous round; the operator must be associative; Hillis–Steele has fewer rounds but $\Theta(n \log n)$ work ([Wrong Reasoning](#wrong-reasoning)).
+- **After this page you can:**
+  1. state the PRAM variants and the work-span model, and compute work and span of a round-based algorithm;
+  2. state and prove Brent's theorem, with its hypotheses, and use it to compare algorithms for a given number of processors;
+  3. run and prove Blelloch's exclusive scan, and explain why it needs associativity but not commutativity;
+  4. run and prove pointer jumping, and solve Codeforces 291D with it;
+  5. (Going Deeper) know parallel merging and sorting, the applications of scan, and where these ideas live on in contest code.
 
-## Problem Model And Notation
+## Before You Start
 
-The exact starter route in this repo uses:
+- **Prefix sums** ([Prefix Sums](../../foundations/patterns/prefix-sums/)): `S[i] = S[i-1] + a[i]`, one loop. Here the loop's chain of $n - 1$ dependent additions is the enemy.
+- **Doubling** ([Functional Graphs](../../graphs/functional-graphs/)): `up[k+1][v] = up[k][up[k][v]]`, a jump of $2^{k+1}$ is two jumps of $2^k$. Pointer jumping is the same rule applied to all vertices at once.
+- **Recurrences** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): $S(n) = S(n/2) + O(1)$ gives $O(\log n)$, $S(n) = S(n/2) + O(\log n)$ gives $O(\log^2 n)$; spans of divide-and-conquer algorithms are such recurrences.
+- **Associativity:** $(x \oplus y) \oplus z = x \oplus (y \oplus z)$. Addition, min, max, gcd, xor, matrix product and string concatenation are associative; subtraction and averaging are not; matrix product and concatenation are not commutative.
 
-- one array `a[0..n-1]`
-- one associative operator, first fixed to `+`
-- identity element `0`
-- one **exclusive** scan:
+**Can you start?** If one of these is hard, read the linked page first.
 
-$$
-\text{out}[i] = \sum_{0 \le j < i} a[j].
-$$
+1. For `a = 2 5 1 4`, what are the inclusive prefix sums and the exclusive ones (sum strictly before each position)?
+2. In a functional graph, `up[0][v]` is the successor of `v`. How do you get the 8th successor from the table?
+3. Is $x \oplus y = 2x + y$ associative?
 
-So for:
+<Hint title="Answers">
+1. Inclusive `2 7 8 12`; exclusive `0 2 7 8` ([Prefix Sums](../../foundations/patterns/prefix-sums/)).
+2. `up[3][v]`: $8 = 2^3$, filled from `up[2]` by `up[3][v] = up[2][up[2][v]]` ([Functional Graphs](../../graphs/functional-graphs/)).
+3. No: $(x \oplus y) \oplus z = 4x + 2y + z$ but $x \oplus (y \oplus z) = 2x + 2y + z$.
+</Hint>
 
-$$
-[3,1,7,0,4,1,6,3]
-$$
+**Key terms**
 
-the exclusive scan is:
+- **PRAM** (parallel random-access machine): $p$ processors that share one memory and run in synchronous rounds; in a round every processor reads, computes and writes once.
+- **EREW / CREW / CRCW:** exclusive or concurrent read, exclusive or concurrent write: whether two processors may read (write) the same cell in the same round.
+- **work $W$:** the total number of operations, over all processors and rounds (the time on one processor).
+- **span $S$** (depth, critical path): the number of rounds with unboundedly many processors; the length of the longest chain of dependent operations.
+- **work-efficient:** the work is within a constant factor of the best sequential algorithm.
+- **scan** (prefix sums for any associative $\oplus$): inclusive $b_i = a_0 \oplus \dots \oplus a_i$; exclusive $b_i = a_0 \oplus \dots \oplus a_{i-1}$, $b_0$ = the identity.
+- **pointer jumping:** every node replaces its pointer $p(v)$ by $p(p(v))$ in the same round, doubling its reach.
 
-$$
-[0,3,4,11,11,15,16,22].
-$$
+## Motivating Problem: Parallel Programming
 
-The exact route pads the array to the next power of two, then runs the classic Blelloch tree:
+> A computer has $n$ processors and $n$ memory cells, both numbered $1..n$. Cell $i$ holds $a_i$; initially $a_i = 1$ for $i < n$ and $a_n = 0$. Only processor $i$ writes cell $i$; any number of processors may read the same cell at once.
+> In one step, every processor $i$ chooses a cell $c_i$ ($1 \le c_i \le n$), and then all processors simultaneously execute $a_i = a_i + a_{c_i}$.
+> Print a program of **exactly** $k$ steps (each step: one line $c_1 \dots c_n$) after which $a_i = n - i$ for every $i$.
+> Limits: $1 \le n \le 10^4$, $1 \le k \le 20$; a solution is guaranteed to exist. Time limit 2 s, memory 256 MB. Any valid program is accepted.
 
-1. **up-sweep** to build partial sums
-2. place identity at the root
-3. **down-sweep** to push prefix information back to leaves
+This is Codeforces [291D Parallel Programming](https://codeforces.com/problemset/problem/291/D) (Croc Champ 2013, round 2; rating 1600). The model is exactly a **CREW PRAM**: concurrent reads, each cell written by its own processor.
 
-On the intended parallel model, this gives:
+| Sample input | Sample output |
+| --- | --- |
+| `1 1` | `1` |
+| `3 2` | `2 3 3`<br />`3 3 3` |
 
-- `O(n)` work
-- `O(log n)` span
+By hand, sample 2: $a = (1, 1, 0)$. Step 1 reads cells $2, 3, 3$: $a = (1 + 1, 1 + 0, 0 + 0) = (2, 1, 0)$, already the target. Step 2 reads cell 3 everywhere and adds $0$. The target $a_i = n - i$ is the **distance from cell $i$ to cell $n$** along the list $1 \to 2 \to \dots \to n$: this is list ranking.
 
-The repo's implementation is a **sequential emulator** of that structure.
+## From Brute Force To The Idea
 
-This is deliberate.
+### Brute Force: One Step At A Time
 
-Why:
+The obvious program adds 1 per step: processor $i$ reads cell $n - 1$ (which always holds 1) until $a_i = n - i$, then cell $n$ (which holds 0). Cell 1 needs $n - 2$ steps, up to 9998, and $k \le 20$. (Reading the right neighbor every step is not even correct: on $n = 4$ it gives $a_1 = 4$ after two steps.) The same holds for a sum: the left-to-right loop `s += a[i]` is a chain of $n - 1$ additions, each waiting for the previous one. **Span $n - 1$**, however many processors you have.
 
-- it preserves the right algorithmic invariant
-- it keeps the lane honest inside a standard C++ repo
-- it teaches the first real parallel primitive before any hardware-specific tooling
+### The Observation: Regroup, Then Double
 
-## Why This Exists Next To Prefix Sums
+An associative operator lets you regroup: $a_0 + a_1 + \dots + a_7 = ((a_0 + a_1) + (a_2 + a_3)) + ((a_4 + a_5) + (a_6 + a_7))$. All additions on one level are independent, so a balanced tree adds $n$ numbers in $\lceil \log_2 n \rceil$ rounds with the same $n - 1$ additions.
+For 291D the same idea is **pointer jumping**: if processor $i$ knows the distance $a_i$ to some cell $c_i$, reading $c_i$'s distance gives the distance to $c_i$'s target, twice as far. After $t$ steps every processor sees $2^t$ cells ahead, so $\lceil \log_2(n - 1) \rceil$ steps suffice: 14 for $n = 10^4$.
 
-[Prefix Sums](../../foundations/patterns/prefix-sums/) teaches the sequential route:
+Prefix sums are harder than a total: every position needs its own prefix. **Blelloch's scan** gets all of them from the same tree, in two sweeps: the **up-sweep** stores the total of every block of the tree, the **down-sweep** hands each block the sum of everything to its left.
 
-- one left-to-right pass
-- `O(n)` time
-- no special execution model
+<DpTableFigure state={ov.state} legend={ov.legend} caption={ov.caption} lang="en" />
 
-This page teaches the breadth-first parallel lens:
+What to notice: each row is one parallel round, so the number of rows below the input (7) is the span; every round writes disjoint cells (blue up, purple down), which is why the algorithm runs on an EREW PRAM.
 
-- the operator must be associative
-- the computation is organized as a tree
-- the key measures are not just time and memory, but `work` and `span`
+### How Far It Scales
 
-So the division of labor is:
+On a PRAM, the cost of an algorithm is its work $W$ and span $S$. [Greedy scheduling](#theorem-1-greedy-scheduling-dag-form) turns them into a running time on $p$ processors: at most $W/p + S$ steps (the table rounds down, since a number of steps is an integer). For $n = 10^6$ ($m = 2^{20}$):
 
-- **prefix-sums page:** contest-core sequential cumulative sums
-- **parallel-algorithms page:** first PRAM-style scan benchmark with work/span analysis
+| Algorithm | Work $W$ | Span $S$ | Bound $W/p + S$, $p = 8$ | $p = 64$ |
+| --- | --- | --- | --- | --- |
+| Sequential loop | 999,999 | 999,999 | 999,999 (one processor) | 999,999 |
+| Blelloch scan | $2(m - 1) = 2{,}097{,}150$ | $2 \cdot 20 + 1 = 41$ | 262,184 | 32,808 |
+| Hillis–Steele scan | $\sum (n - d) = 18{,}951{,}425$ | 20 | 2,368,948 | 296,136 |
+| Pointer jumping (list ranking) | $20 n = 2 \cdot 10^7$ | 20 | 2,500,020 | 312,520 |
 
-## Core Route In This Repo
+Hillis–Steele has the smallest span but on 8 processors it is **slower than one processor running the loop**: its extra $\log n$ factor of work is never paid back unless $p \ge \log_2 n$. Work-efficiency matters as soon as $p \ll n$, which is always the case in practice.
 
-The exact route is:
+The sequential simulation costs $O(W)$ time: Blelloch on $n = 2 \cdot 10^5$ is $2(2^{18} - 1)$, about $5.2 \cdot 10^5$ additions and 2 MB (the padded array of $2^{18}$ `long long`s); pointer jumping on $n = 10^4$ is $14 \cdot 10^4$ steps. Both are instant: the time limit of 291D is about output size, $n k \le 2 \cdot 10^5$ numbers.
 
-1. pad to one power-of-two length `m`
-2. copy the input into the first `n` leaves and fill the rest with identities
-3. run the **up-sweep**:
-   - each internal node stores the sum of its two children
-4. set the root to identity
-5. run the **down-sweep**:
-   - left child gets the parent's prefix
-   - right child gets `parent_prefix + left_subtree_sum`
-6. read the first `n` leaves as the exclusive scan
+## Worked Example, Step By Step
 
-The exact starter contract is intentionally narrow:
+Blelloch's exclusive scan of `3 1 7 0 4 1 6 3` ($n = m = 8$, $L = 3$). The array `t` is updated in place; each figure shows one parallel round as a new row.
 
-- one operator only: addition
-- one array only
-- one Blelloch scan tree only
-- one exclusive-scan benchmark only
+### Step 1: Up-Sweep, s = 1
 
-The exact non-promises matter:
+<DpTableFigure steps={S} at={ix.firstUp} messages={scanMessages} legend={LS} lang="en" />
 
-- no true multithreading
-- no claim of measured parallel speedup
-- no full coverage of list ranking, tree contraction, or parallel graph algorithms
-- no hardware/runtime API layer
+What to notice: 4 processors work at once, on disjoint pairs; every odd cell now holds the total of a block of 2.
 
-## Core Invariants
+### Step 2: Up-Sweep Done
 
-### 1. Associativity Is The Real Contract
+<DpTableFigure steps={S} at={ix.lastUp} messages={scanMessages} legend={LS} lang="en" />
 
-The tree re-associates the computation.
+What to notice: after $L = 3$ rounds and $4 + 2 + 1 = 7 = m - 1$ additions, `t[7]` holds the total 25 and `t[3]`, `t[5]`, `t[1]` hold the totals of the left blocks of size 4, 2, 2.
 
-So the exact route only makes sense because:
+### Step 3: Root Reset
 
-$$
-(a \oplus b) \oplus c = a \oplus (b \oplus c).
-$$
+<DpTableFigure steps={S} at={ix.reset} messages={scanMessages} legend={LS} lang="en" />
 
-Without associativity, the tree shape changes the result.
+What to notice: this one write is what makes the scan **exclusive**; the total 25 is lost here, so keep it before if you need it.
 
-### 2. The First Route Is Exclusive Scan
+### Step 4: Down-Sweep, s = 4
 
-This lane does **not** start with "whatever prefix variant is convenient."
+<DpTableFigure steps={S} at={ix.firstDown} messages={scanMessages} legend={LS} lang="en" />
 
-It starts with Blelloch's exclusive route because:
+What to notice: the left half `[0, 4)` gets the block's prefix 0 at `t[3]`; the right half `[4, 8)` gets $0 + 11$, the sum of the left half, at `t[7]`.
 
-- the root is reset to identity cleanly
-- the down-sweep invariant is clearer
-- inclusive scan is just one tiny post-step away if needed
+### Step 5: Done
 
-### 3. The Repo Route Preserves Structure, Not Hardware Speedup
+<DpTableFigure steps={S} at={ix.done} messages={scanMessages} legend={LD} lang="en" />
 
-This repo implementation is sequential.
+What to notice: three down-sweep rounds later the leaves hold `0 3 4 11 11 15 16 22`; work 14, span 7, exactly as [Theorem 2](#theorem-2-blellochs-scan) predicts for $m = 8$.
 
-That must be said directly.
+### Step 6: Pointer Jumping, Round 1
 
-The point is:
+The list `5 → 2 → 7 → 0 → 3 → 6 → 1 → 4` (tail 4) stored in scrambled memory order. A cell "d →p" is node $v$'s distance $d$ to the node $p$ it points at.
 
-- preserve the algorithmic shape
-- expose the correct `work / span` benchmark
-- keep one parallel-breadth topic concrete
+<DpTableFigure steps={J} at={1} messages={jumpMessages} legend={LJ} lang="en" />
 
-not:
+What to notice: in one round every node doubles its reach; the green cells already point at the tail and will not change any more.
 
-- pretend the snippet alone proves real multicore performance
+### Step 7: Pointer Jumping Done
 
-## Work, Span, And Brent's Theorem
+<DpTableFigure steps={J} at={-1} messages={jumpMessages} legend={LJ} lang="en" />
 
-On the intended parallel model:
+What to notice: 3 rounds for 8 nodes, 24 node-operations; reading the ranks in list order gives $7, 6, \dots, 0$. The same table on the path $0 \to 1 \to \dots \to n-1$ is the answer to 291D:
 
-- `work` = total operations across all processors
-- `span` = longest dependency chain
+<DpTableFigure state={pp.state} caption={pp.caption} legend={LJ} lang="en" />
 
-For Blelloch scan on `n` values:
+What to notice: row $t$ lists $a$ and the cells to read in step $t + 1$; printing those cells (plus 1) for $k$ steps is the whole solution.
 
-- work = `O(n)`
-- span = `O(log n)`
+## Guided Exercise
 
-Brent's theorem gives the basic simulator lens:
+The player runs `blelloch_exclusive_scan` of the template, **one parallel round per step**, on up to 8 values. Predict, then step.
 
-$$
-T_p = O\!\left(\frac{W}{p} + S\right),
-$$
+<ScanViz client:visible lang="en" />
 
-where:
+1. On the example, which cells does the up-sweep never change, and why?
+2. Enter `2 5 1 4 3` ($n = 5$). How many rows (rounds) do you expect, and what happens to the padded cells?
+3. Enter `1 1 1 1 1 1 1 1`. Before stepping: what does `t[5]` hold after the up-sweep, and after the whole run?
+4. Count the amber cells over the whole run on 8 values. How does that compare with the 7 additions of a loop?
+5. Enter one value, `9`. How many rounds, and why is that still correct?
 
-- `W` is total work
-- `S` is span
-- `p` is the processor count
+<Hint title="Check 1">
+The even cells `t[0]`, `t[2]`, `t[4]`, `t[6]`: a processor writes the **last** cell of its block, and the last cell of an aligned block of size at least 2 is odd. The even cells keep $a_i$ until the down-sweep.
+</Hint>
 
-The theorem is not the whole subject, but it is the right first sanity check:
+<Hint title="Check 2">
+$m = 8$, so the same 7 rounds as for 8 values (3 up, the reset, 3 down) and 14 additions. The three padded cells hold 0, the identity, so they change no sum; the answer is the first five leaves `0 2 7 8 12`.
+</Hint>
 
-- low span matters
-- work-efficiency still matters
-- too much parallelism with too much wasted work is not the ideal target
+<Hint title="Check 3">
+After the up-sweep `t[5]` = 2 (the block `[4, 6)`); at the end `t[5]` = 5, the number of ones before position 5.
+</Hint>
 
-## Worked Example: Parallel Prefix Sum Benchmark
+<Hint title="Check 4">
+7 amber cells in the up-sweep, 1 for the reset and 14 in the down-sweep (two cells per processor). The additions are $7 + 7 = 14 = 2(m - 1)$, twice the loop's 7: the price of span 7 instead of 7 dependent steps is a constant factor 2, not a $\log n$ factor.
+</Hint>
 
-Use [Parallel Prefix Sum Benchmark](../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/).
+<Hint title="Check 5">
+$m = 1$: no up or down round, only the reset, so the answer is `0` (one round, zero additions). The exclusive scan of one value is the identity.
+</Hint>
 
-Take:
+## Why It Works
+
+### The Models
+
+**PRAM.** $p$ processors with private registers share an unbounded memory. Computation proceeds in synchronous rounds; in a round each processor reads a constant number of cells, does a constant number of operations and writes a constant number of cells, and all reads of a round happen before all its writes. EREW forbids two processors to read or write the same cell in one round; CREW allows concurrent reads only; CRCW also allows concurrent writes (with a rule for which value wins). An algorithm's **time** on $p$ processors is its number of rounds; its **work** is the total number of operations.
+
+**Work-span (DAG) model.** A computation is a directed acyclic graph whose nodes are unit-time operations and whose edges are dependencies. $W$ = number of nodes, $S$ = number of nodes on a longest path. A **schedule** on $p$ processors runs at most $p$ ready nodes per step; $T_p$ is its length. No schedule beats $T_p \ge \max(W/p, S)$: each step does at most $p$ nodes, and the nodes of a longest path need $S$ different steps.
+
+Every bound on this page names its model. Constants such as "one round" hide what a real machine pays for synchronization and memory traffic; the models measure the algorithm, not the hardware.
+
+### Theorem 1: Brent's Theorem (PRAM Form)
+
+**Theorem 1 (Brent 1974).** Suppose an algorithm runs in $t$ rounds with unboundedly many processors and performs $m_i$ operations in round $i$, $W = \sum_i m_i$. Assume every processor can find in $O(1)$ time which operations it must simulate (the *allocation* assumption). Then the algorithm runs on $p$ processors of the same PRAM type in $O(W/p + t)$ rounds; precisely in at most
 
 $$
-[3,1,7,0,4,1,6,3].
+\sum_{i=1}^{t} \left\lceil \frac{m_i}{p} \right\rceil \le \frac{W}{p} + t
 $$
 
-The exact repo route computes the **exclusive** scan:
+rounds when no operation of a round reads a cell that another operation of the same round writes, and in at most twice that many in general.
 
-$$
-[0,3,4,11,11,15,16,22].
-$$
+**Proof.** Simulate round $i$ by $\lceil m_i / p \rceil$ batches; processor $j$ takes operations $j, j + p, j + 2p, \dots$ of the round. If no operation reads a cell written by another operation of the round, the batches can run one after the other: every read still sees the value from before round $i$. Otherwise run the batches twice: first all reads and computations, results kept in the processors' local memory, then all writes. Reads and writes go to the same cells as in the original, so an EREW algorithm stays EREW. Finally $\lceil x \rceil \le x + 1$. $\blacksquare$
 
-The key checkpoints are:
+The allocation assumption is real: for Blelloch's scan processor $j$ in the round with block size $2s$ simply takes block $j$; for an irregular algorithm, assigning work to processors may itself need a scan ([compaction](#applications-of-scan)).
 
-- after the up-sweep, the root holds the total sum `25`
-- after replacing the root with `0`
-- the down-sweep propagates the correct prefix before each leaf
+### Theorem 1': Greedy Scheduling (DAG Form)
 
-That is the first benchmark the lane wants you to reopen quickly.
+**Theorem 1' (Graham 1969; CLRS Theorem 27.1).** On $p$ processors, every **greedy** schedule of a DAG with work $W$ and span $S$ (a processor is never idle while a node is ready) finishes in $T_p \le W/p + S$ steps. Hence it is within a factor 2 of the best schedule.
 
-## Variant Chooser
+**Proof.** Call a step *complete* if all $p$ processors work, *incomplete* otherwise. Each complete step executes $p$ nodes, so there are at most $W/p$ of them. In an incomplete step every ready node executes; every longest path of the remaining DAG starts at a ready node, so the span of the remaining DAG drops by 1. Hence at most $S$ incomplete steps. With $T^*_p \ge \max(W/p, S)$, $T_p \le W/p + S \le 2 T^*_p$. $\blacksquare$
 
-| Situation | Best first move | Why it fits | Where it fails |
+**Reading the theorems.** Speedup over one processor is $W_{\text{seq}} / T_p$. Linear speedup needs $W = O(W_{\text{seq}})$ (work-efficiency) and $p \le W/S$ (enough *parallelism*). For Blelloch's scan $W/S = 2(m - 1)/(2 \log_2 m + 1)$, about 51,000 at $n = 10^6$.
+
+### Theorem 2: Blelloch's Scan
+
+Let $m = 2^L \ge n$, $t$ padded with the identity $e$, and $\oplus$ associative. Write $\mathrm{sum}[i, j)$ for $a_i \oplus \dots \oplus a_{j-1}$ in this order ($e$ if empty). A *block of size $b$* is $[i, i + b)$ with $b \mid i$.
+
+**Theorem 2.** The template returns the exclusive scan $\mathrm{sum}[0, i)$ for every $i$, with $2(m - 1)$ applications of $\oplus$ in $2L + 1$ rounds, on an EREW PRAM. Associativity is needed; commutativity is not.
+
+**Proof.** *Up-sweep invariant:* after the round with $s$, the last cell of every block of size $2s$ holds the block's sum. Round $s$ combines the two half-blocks' sums, which the previous round left at cells $i + s - 1$ and $i + 2s - 1$, as $\mathrm{sum}[i, i + s) \oplus \mathrm{sum}[i + s, i + 2s)$, which is $\mathrm{sum}[i, i + 2s)$ by associativity. Cells that are not the last of a block of size $\ge 2$ are never written.
+
+*Down-sweep invariant:* before the round with $s$, for every block $B = [i, i + 2s)$ its last cell holds $\mathrm{sum}[0, i)$ (the prefix **before** $B$), and the cell $i + s - 1$ still holds $\mathrm{sum}[i, i + s)$ from the up-sweep (it is the last cell of a block of size $s$ only, never touched by the down-sweep so far). At the start ($s = m/2$) the only block is the whole array and the reset put $e = \mathrm{sum}[0, 0)$ there. The round writes $\mathrm{sum}[0, i)$ to the left half's last cell and $\mathrm{sum}[0, i) \oplus \mathrm{sum}[i, i + s) = \mathrm{sum}[0, i + s)$ to the right half's: the invariant for blocks of size $s$. After the round $s = 1$, every cell $i$ is the last cell of the block $[i, i + 1)$ and holds $\mathrm{sum}[0, i)$.
+
+The prefix is always the **left** operand, so operands stay in input order: commutativity is never used. *Costs:* the round with $s$ has $m / 2s$ operations; $\sum_{s = 1, 2, \dots, m/2} m/2s = m - 1$ per sweep. $L$ rounds per sweep plus the reset. Within a round the processors touch disjoint cells, hence EREW. $\blacksquare$
+
+### Theorem 3: Pointer Jumping
+
+Nodes point to a successor; roots point to themselves (a list is one path, its tail the root); $w(v)$ is the weight of the edge $v \to p(v)$, and a root's weight is 0.
+
+**Theorem 3 (Wyllie 1979).** After round $t$ of the template, $p_t(v)$ is the node $\min(2^t, \mathrm{depth}(v))$ steps after $v$ and $d_t(v)$ is the total weight of that stretch. Hence after $R = \lceil \log_2(n - 1) \rceil$ rounds ($n \ge 2$; 0 rounds for $n \le 2$) every $d(v)$ is the weight of the whole path from $v$ to its root. Work $nR$; CREW (with the tail pointing to itself, all nodes that reached it read it at once).
+
+**Proof.** Induction on $t$; $t = 0$ is the input. Round $t + 1$ reads the old values: $d_{t+1}(v) = d_t(v) + d_t(p_t(v))$ is the weight of the stretch $v \to p_t(v)$ followed by the stretch $p_t(v) \to p_t(p_t(v))$, which is the stretch of $\min(2^t + 2^t, \mathrm{depth}(v))$ steps (if the first stretch already ends at the root, the second is empty and has weight 0). A depth is at most $n - 1$, and $2^R \ge n - 1$. $\blacksquare$
+
+### Theorem 4: Span Lower Bounds
+
+**Theorem 4.** (a) Any algorithm that computes $a_0 \oplus \dots \oplus a_{n-1}$ with binary operations, where the result depends on every input, has span at least $\lceil \log_2 n \rceil$. (b) In 291D, $k$ steps can only work if $n - 1 \le 2^k$; with $c_i = $ pointer jumping, $\lceil \log_2(n - 1) \rceil$ steps do, so the guarantee in the statement means exactly $n - 1 \le 2^k$.
+
+**Proof.** (a) A value computed in round $r$ depends on at most $2^r$ inputs (induction: two operands of $2^{r-1}$ each). (b) Every $a_i \le 2^t$ after $t$ steps (each step at most doubles the maximum), and $a_1$ must reach $n - 1$. Extra steps are harmless: once every pointer is cell $n$ (value 0), reading it adds 0. $\blacksquare$
+
+### Counterexample: Dropping Associativity
+
+With subtraction, the left-to-right inclusive scan of `8 1 2 3` is `8 7 5 2`. The tree computes the last value as $(8 - 1) - (2 - 3) = 8$, and Hillis–Steele's whole answer is `8 7 9 8`. The template test asserts both. Every regrouping in Theorem 2 used associativity; without it the result depends on the tree's shape.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/blelloch-exclusive-scan.cpp" mark="40-43,47-49,51-52,55-61,73-78" />
+
+- **Lines 40–43:** pad to $m = 2^L$ with the identity `id`, which changes no sum.
+- **Lines 47–49 (up-sweep):** one loop iteration of `i` is one processor; the inner loop is one round. Writing in place is safe because the cells of different blocks are disjoint. `++c.span` counts rounds, `++c.work` operations.
+- **Lines 51–52:** the reset, one round.
+- **Lines 55–61 (down-sweep):** `t[r] = op(t[r], left_sum)` keeps the prefix on the left (non-commutative operators work); `left_sum` is saved before `t[l]` is overwritten.
+- **Lines 73–78 (Hillis–Steele):** round $d$: `nxt[i] = cur[i-d] ⊕ cur[i]`. Two buffers, because here cell `i - d` is also written in the same round.
+
+### The Pointer-Jumping Template
+
+<CodeFromFile path="templates/advanced/pointer-jumping-list-ranking.cpp" mark="39,42-47" />
+
+- **Line 39:** a root's weight is forced to 0, so "reading the root" adds nothing.
+- **Lines 42–47:** $\lceil \log_2(n - 1) \rceil$ rounds; each node adds the distance stored at the node it points to, then jumps. `d2` and `p2` make the round read only old values.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.cpp" />
+
+Notes: before step $t$, `nxt[v]` $= \min(v + 2^t, n - 1)$ (0-based), so the program prints these pointers plus 1, the judge's numbering; after $\lceil \log_2(n - 1) \rceil$ steps all pointers are $n - 1$ and the remaining steps add $a_n = 0$. The pointer update uses a second vector, as a PRAM round would. Output is up to $2 \cdot 10^5$ numbers, built in one string.
+
+## Wrong Reasoning
+
+Each tempting argument comes with the test that refutes it.
+
+**1. "Any operator that combines two values can be scanned in parallel."** Only associative ones: subtraction on `8 1 2 3` gives `8 7 9 8` instead of `8 7 5 2` ([Counterexample](#counterexample-dropping-associativity)). Commutativity is not needed, but the operand order must be kept: the template test with string concatenation fails when the down-sweep computes `op(left_sum, t[r])`; tests with $+$ and max cannot see it.
+
+**2. "Fewer rounds is always faster, so Hillis–Steele beats Blelloch."** Brent: on $p$ processors Hillis–Steele needs up to $\Theta(n \log n / p)$ rounds, Blelloch $\Theta(n/p)$. At $n = 10^6$ and $p = 8$ the bound is 2,368,948 rounds against 262,184 ([How Far It Scales](#how-far-it-scales)); Hillis–Steele wins only when $p$ is close to $n$.
+
+**3. "A round can be simulated by a plain loop over the processors."** Only if no processor reads a cell another one writes in the same round. Hillis–Steele updated in place with `i` ascending gives `1 2 4 6` on `1 1 1 1` instead of `1 2 3 4` (asserted in the template test). Blelloch's in-place loops are safe because a round touches disjoint cells ([Theorem 2](#theorem-2-blellochs-scan)).
+
+**4. "In pointer jumping it does not matter whether I jump or add first."** It does: jump first and you add the distance of the node **after** the new target; on `0 → 1 → 2 → 3` the ranks become `2 1 1 0` instead of `3 2 1 0` (template test). Surprisingly, updating in place in the right order (add, then jump) is still correct in any node order: each update keeps the invariant of Theorem 3, it only jumps farther. The template keeps two buffers anyway, to match the PRAM.
+
+**5. "Brent's theorem says $p$ processors give a $p$-fold speedup."** It gives $W/p + S$, which is a $p$-fold speedup over $W$ only when $p \le W/S$, and over the **sequential** algorithm only when $W$ is close to the sequential work. It also assumes processor allocation is free and ignores memory and synchronization costs of real machines.
+
+**6. "Pointer jumping is work-efficient."** Work $n \lceil \log_2(n - 1) \rceil$ against $n - 1$ for one walk along the list. Work-efficient list ranking exists but needs more machinery ([Variants](#work-efficient-list-ranking)).
+
+**7. "Multithreading will make my contest solution faster."** Judges measure one process, usually on one core, and many forbid or do not reward threads. The ideas transfer, the speedup does not ([Connections And History](#connections-and-history)).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+What is specific here: 291D accepts any valid program, so a **checker** simulates the printed steps; the brute force is a different construction (a greedy that picks, among all cells, the largest value that does not overshoot), checked against the definition while it is built.
+
+| Problem | Brute force | Checker | Edge cases |
 | --- | --- | --- | --- |
-| one first parallel primitive with clean `work / span` analysis | use this lane | Blelloch scan is exactly the intended benchmark | weak if the real goal is full multicore engineering or GPU kernels |
-| one ordinary cumulative-sum array for a contest problem | use [Prefix Sums](../../foundations/patterns/prefix-sums/) | the sequential route is simpler and is the real contest tool | weak if the lesson is specifically parallel structure |
-| one huge boolean-state DP row packed into machine words | use [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/) | bitset packing is the real performance idea there | weak if the lesson is processor-level tree parallelism |
-| the real question is measured throughput, caches, profiling, or multicore implementation | use [Algorithm Engineering](../algorithm-engineering/) | that page owns practical performance work | weak if the missing piece is still the first PRAM-style benchmark |
+| Parallel Programming (291D, motivating) | greedy construction, $O(nk \log n)$ | simulates the $k$ steps, all reads before all writes | 12 |
+| Parallel Prefix Sum Benchmark | the sequential loop | exact comparison | 10 |
 
-## Complexity And Tradeoffs
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.check.cpp" />
 
-For input length `n`, after padding to `m = 2^k >= n`:
+<CodeFromFile path="solutions/advanced/parallel-algorithms/parallelprogramming.gen.cpp" mark="7-19" />
 
-- intended parallel work = `O(m)`
-- intended parallel span = `O(log m)`
-- sequential emulator runtime = `O(m)`
+The marked lines are the edge list: both samples, the tight cases $n - 1 = 2^k$ for $k = 1, 2, 3, 12$, one below and one above a power of two, $n = 1$ with 20 steps, and the limits. Small inputs have $n \le 12$ with both the tight $k$ and spare steps; max inputs have $n = 10^4$ and $k \in \{14, 20, \text{random}\}$.
 
-The main tradeoff is:
+Run it: `bash ../../../scripts/stress.sh parallelprogramming 500` in `solutions/advanced/parallel-algorithms` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/blelloch-exclusive-scan.cpp templates/advanced/blelloch-exclusive-scan.test.cpp templates/advanced/pointer-jumping-list-ranking.cpp templates/advanced/pointer-jumping-list-ranking.test.cpp solutions/advanced/parallel-algorithms --max 3` from the repo root.
+The scan test compares both scans with the left-to-right loop for every $n$ up to 70 and random $n$ up to 3000, with $+$, max, string concatenation and $2 \times 2$ matrix products modulo a prime, and asserts the exact work and span. The pointer-jumping test compares random lists and random forests with a walk and asserts the round count, including that one round fewer is not enough.
 
-- very honest breadth coverage
-versus
-- zero pretense that this is already a production parallel runtime
+**What the kit caught.** Bugs injected on purpose: printing 0-based cells (291D edge 1, out of range); updating the pointers in place in descending order (edge 5, $n = 5$, overshoots); pointers starting 2 ahead (edge 2, the sample); `int` sums in the benchmark (edge 7, seven times $10^9$, UBSan overflow); inclusive instead of exclusive (the sample); no padding to a power of two (edge 4, $n = 5$). In the templates: the operand swap in the down-sweep (only the string test), a missing `t[l] = t[r]`, in-place Hillis–Steele, jumping before adding, one round too few, and a root weight that is not zeroed.
 
-That is why the lane belongs in `advanced` and `breadth`.
+**When a test fails,** print `t` after every round (one line per round, like the figures) and compare with the invariant of Theorem 2; for pointer jumping print `p` and `d` per round and check $p_t(v) = \min(v + 2^t, \text{tail})$ on a path.
 
-## Main Traps
+**Edge-case checklist:** $n = 1$ (only the reset); $n$ a power of two and $n = 2^L + 1$ (padding); all zeros; values whose sums exceed 32 bits; a non-commutative operator; for lists: $n = 1$, $n = 2$ (zero rounds), the tail in the middle of memory, $n - 1$ exactly a power of two (tight rounds); for 291D: $k$ larger than needed (steps that add 0). The generators cover all of these; the non-commutative operator and the list order are covered by the template tests.
 
-- forgetting that associativity is the real contract
-- mixing up **exclusive** and **inclusive** scan semantics
-- overclaiming the sequential simulator as a real speed benchmark
-- drifting into GPU / threading APIs when the route is still just scan + work/span
-- ignoring padding and then reasoning as if the tree structure stayed clean
+## Going Deeper
 
-## Reopen Path
+This layer collects the rest of the classical toolbox: other scan circuits, the applications that make scan the "parallel for-loop", work-efficient list ranking and tree algorithms, merging and sorting, and how the ideas survive in sequential contest code.
 
-- Topic page: [Parallel Algorithms](./)
-- Practice ladder: [Parallel Algorithms ladder](../../../practice/ladders/advanced/parallel-algorithms/)
-- Starter template: [blelloch-exclusive-scan.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/blelloch-exclusive-scan.cpp)
-- Notebook refresher: [Parallel Algorithms hot sheet](../../../notebook/parallel-algorithms-hot-sheet/)
-- Compare points:
-  - [Prefix Sums](../../foundations/patterns/prefix-sums/)
-  - [Bit-Parallelism / Bitset Optimization](../../dp/bit-parallelism/)
-  - [Parallel Prefix Sum Benchmark](../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/)
+## Variants
 
-## References And Practice
+### Inclusive Scan, Reduction And Other Scan Circuits
 
-- [Blelloch, Prefix Sums and Their Applications](https://www.cs.cmu.edu/afs/cs/academic/class/15451-s14/www/LectureNotes/PrefixSumBlelloch.pdf)
-- [MIT 6.854 parallel algorithms notes](https://courses.csail.mit.edu/6.854/16/Notes/n32-parallel.html)
-- [CMU 15-210 Parallel & Sequential Data Structures and Algorithms overview](https://www.cs.cmu.edu/afs/cs/academic/class/15210-f12/www/index.html)
-- [Sebastian Wild Unit 7: Parallel Algorithms](https://www.wild-inter.net/teaching/comp526/07-parallel-algorithms)
+- **Inclusive from exclusive:** $b_i \oplus a_i$, one more parallel round; or keep the total before the reset and shift.
+- **Reduction** (only the total): the up-sweep alone, $m - 1$ operations, span $L$; optimal by [Theorem 4](#theorem-4-span-lower-bounds).
+- **Hillis–Steele** (Kogge–Stone shape): span $\lceil \log_2 n \rceil$, work $\Theta(n \log n)$, CREW. Use it when processors are plentiful (SIMD lanes, a GPU warp of 32).
+- **Brent–Kung and Ladner–Fischer circuits:** depth-size trade-offs between the two; prefix circuits of depth $\lceil \log_2 n \rceil$ and $O(n)$ size exist (Ladner and Fischer, 1980).
+- **Work-efficient on few processors:** with $p$ processors, split the array into $p$ chunks, scan each sequentially, scan the $p$ chunk totals, then add each chunk's offset: work $2n + O(p)$, time $O(n/p + \log p)$. This is how real libraries do it.
+
+**Pitfall:** the chunked version must use the exclusive scan of the chunk totals as offsets; using the inclusive one shifts every chunk by one chunk total.
+
+### Segmented Scan
+
+A flag marks the start of each segment, and the scan restarts at every flag. It is still a scan, over pairs $(f, x)$ with $(f_1, x_1) \oplus (f_2, x_2) = (f_1 \lor f_2,\ f_2 ? x_2 : x_1 \oplus x_2)$, which is associative (but not commutative). One segmented scan processes many independent arrays at once, for example all adjacency lists of a graph.
+
+### Applications Of Scan
+
+- **Compaction (filter):** keep the elements with a flag 1: the exclusive scan of the flags gives each kept element its output index. Also how a PRAM allocates work to processors.
+- **Radix sort split:** one pass of stable partition by one bit is two compactions.
+- **Linear recurrences:** $x_i = c_i x_{i-1} + d_i$ is a scan over the affine maps $x \mapsto c x + d$ under composition, associative and not commutative: exactly the template's generic `op`. The same trick computes products of $2 \times 2$ matrices, hence Fibonacci-like recurrences, in $O(\log n)$ span.
+- **Carry-lookahead addition:** the carries of a binary addition are a scan over (generate, propagate) pairs; Kogge and Stone (1973) designed adders this way.
+- **Polynomial evaluation, line-of-sight, quicksort partitioning:** all in Blelloch's survey (1990).
+
+### Work-Efficient List Ranking
+
+Pointer jumping does $\Theta(n \log n)$ work. Work-efficient algorithms ($O(n)$ work, $O(\log n)$ time on an EREW PRAM) shrink the list first: remove an independent set of nodes (no two adjacent), splicing them out and adding their weights to their predecessors, recurse on the shorter list, then reinsert. A random coin flip per node (keep a node with "heads" whose successor got "tails") removes a constant fraction in expectation; deterministic coin tossing does the same without randomness. Details: JáJá, Chapter 3.
+
+### Trees: Euler Tour And Tree Contraction
+
+A rooted tree becomes a list by its Euler tour (each edge once down, once up); list ranking along the tour then gives preorder numbers, depths and subtree sizes in $O(\log n)$ span (the Euler tour technique, Tarjan and Vishkin 1985). The sequential twin is the Euler tour flattening used with segment trees in contests. Tree contraction (rake leaves, compress chains) evaluates expression trees in $O(\log n)$ span; it is how Brent's 1974 paper evaluates arithmetic expressions in parallel.
+
+### Merging And Sorting (Reading)
+
+- **Merge by ranks (CREW):** each element of $A$ finds its rank in $B$ by binary search and vice versa; its output position is its own index plus that rank. Span $O(\log n)$, work $O(n \log n)$. Concurrent reads: many searches read the same cells.
+- **Divide-and-conquer merge (CLRS P-MERGE):** take the median of the larger array, binary-search it in the other, merge the two halves in parallel: work $\Theta(n)$, span $\Theta(\log^2 n)$; merge sort with it has work $\Theta(n \log n)$ and span $\Theta(\log^3 n)$ (span recurrence $S(n) = S(n/2) + \Theta(\log^2 n)$).
+- **Cole's merge sort (1988):** $O(\log n)$ time with $n$ processors on an EREW PRAM, so $O(n \log n)$ work: optimal, complicated.
+- **Sorting networks:** Batcher's bitonic sort (1968) has depth $\tfrac12 \log_2 n (\log_2 n + 1)$ and $\Theta(n \log^2 n)$ comparators, the same comparisons for every input (good for GPUs and SIMD); the AKS network (1983) has depth $O(\log n)$ with huge constants.
+
+**Pitfall:** "sort in $O(\log n)$" always comes with a model and a processor count; without them the claim says nothing.
+
+### Variant Chooser
+
+| Situation | Tool here | Span | Work |
+| --- | --- | --- | --- |
+| total of $n$ values | reduction (up-sweep) | $\lceil \log_2 n \rceil$ | $n - 1$ |
+| all prefixes, few processors | Blelloch or chunked scan | $O(\log n)$ | $O(n)$ |
+| all prefixes, $p \approx n$ (SIMD lanes) | Hillis–Steele | $\lceil \log_2 n \rceil$ | $\Theta(n \log n)$ |
+| distances along lists or to tree roots | pointer jumping | $\lceil \log_2(n - 1) \rceil$ | $\Theta(n \log n)$ |
+| the same, work-efficient | independent-set contraction | $O(\log n)$ | $O(n)$ |
+| tree statistics (depth, subtree size) | Euler tour + list ranking | $O(\log n)$ | $O(n)$ |
+| merging / sorting | ranks, P-MERGE, Cole, bitonic | see above | see above |
+
+## Connections And History
+
+- **Contest echoes (the honest link).** The up-sweep tree is the [bottom-up segment tree](../../data-structures/segment-tree/#iterative-bottom-up-tree): node $v$ stores the sum of its block, and a prefix query walks the same blocks as the down-sweep. Pointer jumping kept for every $t$ is the binary-lifting table of [Functional Graphs](../../graphs/functional-graphs/) and [LCA](../../graphs/lca/). Affine-map composition in a scan is the composition in a lazy segment tree. Bitsets ([Bit-Parallelism](../../dp/bit-parallelism/)) are 64 PRAM processors inside one word, and their shifted additions are scan circuits. 291D is a rare contest problem that is literally a PRAM program.
+- **What is not parallel.** "Parallel binary search" ([Offline Tricks](../../data-structures/offline-tricks/#parallel-binary-search)) is a sequential offline technique; "Brent's algorithm" for cycle detection ([Functional Graphs](../../graphs/functional-graphs/#brents-algorithm)) is by the same Richard Brent but has nothing to do with Brent's theorem.
+- **Real machines.** Threads, OpenMP, SIMD and GPUs follow the same work-span reasoning (Cilk's randomized work-stealing scheduler runs in expected time $W/p + O(S)$, Blumofe and Leiserson 1999), but caches, memory bandwidth and synchronization dominate; that is [Algorithm Engineering](../algorithm-engineering/) territory, including vectorization.
+- **Complexity theory.** NC is the class of problems solvable in polylogarithmic span with polynomial work; whether P = NC is open ([Complexity And Hardness](../complexity-and-hardness/)).
+- **History.** Brent (1974) proved the scheduling bound for arithmetic expressions; Graham (1969) the greedy bound for list scheduling. Fortune and Wyllie (1978) defined the PRAM; Wyllie's thesis (1979) introduced pointer jumping. Kogge and Stone (1973) and Ladner and Fischer (1980) studied prefix circuits; Hillis and Steele (1986) and Blelloch (1989, 1990) made scan the basic data-parallel primitive. Batcher (1968) gave bitonic sorting, Cole (1988) optimal parallel merge sort.
+
+## Check Yourself
+
+1. An algorithm has work $n^2$ and span $\log n$; the sequential best is $n \log n$. Is it work-efficient? What does Brent give for $p = n$?
+
+<Hint title="Answer">
+No: $n^2$ is not $O(n \log n)$. With $p = n$: $T_p \le n^2/n + \log n = n + \log n$, only a $\log n$ factor better than the sequential $n \log n$ despite $n$ processors ([Theorem 1](#theorem-1-brents-theorem-pram-form)). With $p = 8$ it is about $n^2/8$: far slower than one processor.
+</Hint>
+
+2. **Find the bug.** A student's down-sweep writes `t[r] = op(left_sum, t[r]);` and every test with integer addition passes. What breaks?
+
+<Hint title="Answer">
+The operands are swapped: the right half gets $\mathrm{sum(left)} \oplus \mathrm{prefix}$ instead of $\mathrm{prefix} \oplus \mathrm{sum(left)}$. Equal for commutative operators, wrong for matrix products or string concatenation ([Wrong Reasoning 1](#wrong-reasoning)).
+</Hint>
+
+3. **Is the invariant still valid?** Blelloch's scan is run with $\oplus = \max$ and identity $-\infty$. Does Theorem 2 still hold, and is the result the prefix maximum?
+
+<Hint title="Answer">
+Yes: max is associative with identity $-\infty$, so both invariants hold and the leaves hold the exclusive prefix maxima (the template test checks max). In code use a finite sentinel below every value, as the test does.
+</Hint>
+
+4. In 291D, $n = 1000$. What is the smallest $k$ for which a program exists, and why can no program do better?
+
+<Hint title="Answer">
+$k = 10$: $\lceil \log_2 999 \rceil = 10$. After $t$ steps every value is at most $2^t$, and $a_1$ must reach 999 ([Theorem 4](#theorem-4-span-lower-bounds)).
+</Hint>
+
+5. Pointer jumping on a rooted tree (each node points to its parent) instead of a list: what does it compute, and which PRAM does it need?
+
+<Hint title="Answer">
+Each node's depth (with weights 1) and its root, in $\lceil \log_2(n - 1) \rceil$ rounds; CREW, because siblings read their common ancestor in the same round. The template handles forests and its test checks them ([Theorem 3](#theorem-3-pointer-jumping)).
+</Hint>
+
+6. **Which statement fits this page?** (a) "Given $10^5$ numbers, answer $10^5$ range-sum queries." (b) "Each of $n$ processors may read any cell and add it to its own, all at once; reach the target in $k$ steps." (c) "Prove that your parallel algorithm adds $n$ numbers in $O(\log n)$ time on $n/\log n$ processors." (d) "Answer $q$ offline queries 'first time the graph connects $u$ and $v$'." (e) "Find the $k$-th successor in a functional graph, $k \le 10^9$."
+
+<Hint title="Answer">
+(a) not this page: [Prefix Sums](../../foundations/patterns/prefix-sums/). (b) this page: pointer jumping (291D). (c) this page: reduction plus Brent, $W/p + S = O(\log n)$. (d) not this page: parallel binary search, an [offline trick](../../data-structures/offline-tricks/#parallel-binary-search). (e) the sequential twin of pointer jumping: binary lifting in [Functional Graphs](../../graphs/functional-graphs/).
+</Hint>
+
+## Practice Ladder
+
+Contest problems about parallel algorithms are rare: judges run one core, so a problem must model the parallel machine itself, as 291D does. The ladder is short on purpose. The Codeforces rating comes from the API; the CSES and repo items are placed by feel.
+No VNOJ problem fits: the only VNOI Wiki article on the subject in `data/vnoj-index.json` is parallel binary search, a different technique.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Repo', name: 'Parallel Prefix Sum Benchmark', url: '../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/', note: 'the worked example as a program: Blelloch scan with padding, checked against the loop (Theorem 2)' },
+		{ judge: 'CSES', name: '1750 - Planets Queries I', url: 'https://cses.fi/problemset/task/1750', note: 'pointer jumping kept for every round: the binary-lifting table, solved in full in Functional Graphs (Theorem 3)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '291D - Parallel Programming', url: 'https://codeforces.com/problemset/problem/291/D', rating: 1600, note: 'the motivating problem: list ranking on a path by pointer jumping, k at least ceil(log2(n - 1)) (Theorem 4)' },
+	]}
+/>
+
+There is no Hard tier: no judge problem with a verified statement fits. For harder work take the Stretch items of the [ladder](../../../practice/ladders/advanced/parallel-algorithms/) (segmented scan, chunked scan, the linear-recurrence scan, work-efficient list ranking on paper).
+
+For *Parallel Programming*, solved in full above:
+
+<Hint n={1}>
+$a_i = n - i$ is the distance to the last cell. If $a_i$ is the distance to some cell $c$, what do you get by adding $a_c$?
+</Hint>
+
+<Hint n={2}>
+Keep a pointer per cell, initially the next cell; each step print the pointers and replace each by its pointer's pointer. Pointers that reached cell $n$ stay there and add 0.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Parallel algorithms: contest checklist">
+
+**Key takeaways:**
+
+- Measure work $W$ and span $S$ and name the model (EREW / CREW / CRCW PRAM or DAG).
+- Brent / greedy scheduling: $T_p \le W/p + S$; need work-efficiency and $p \le W/S$.
+- Blelloch scan: up-sweep, reset, down-sweep; work $2(m - 1)$, span $2\log_2 m + 1$; associative, not necessarily commutative.
+- Pointer jumping: $p \leftarrow p(p)$, $d \leftarrow d + d(p)$; $\lceil \log_2(n - 1) \rceil$ rounds, $\Theta(n \log n)$ work.
+- Fan-in 2 forces span $\ge \lceil \log_2 n \rceil$.
+
+**Recognition cues:** "all processors simultaneously", "in $k$ steps", "parallel time / depth", "work-efficient", "prefix sums in parallel", "distance to the end of the list".
+
+**Core to know by heart:**
+
+```cpp
+// up: for s=1..m/2: t[i+2s-1] = t[i+s-1] op t[i+2s-1]
+// t[m-1] = id; down: for s=m/2..1: L=t[i+s-1]; t[i+s-1]=t[i+2s-1]; t[i+2s-1] = t[i+2s-1] op L
+// jump: d2[v] = d[v] + d[p[v]]; p2[v] = p[p[v]]   (read old, write new)
+```
+
+**Before submitting:**
+
+- operands in input order (prefix on the left) ([Wrong Reasoning 1](#wrong-reasoning));
+- each round reads the previous round ([Wrong Reasoning 3](#wrong-reasoning), [4](#wrong-reasoning));
+- add before jumping; tail points to itself with weight 0;
+- in 291D print cells 1-based, exactly $k$ lines.
+
+**Limits ↔ complexity:** span $\log_2 10^6 \approx 20$, $\log_2 10^9 \approx 30$; the simulation costs the work: $O(n)$ for Blelloch, $O(n \log n)$ for pointer jumping and Hillis–Steele.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) 291D: the one-step-per-unit program needs $n - 2$ steps; ask for 14 steps at $n = 10^4$.
+2. (10 min) Work and span on the board: the sum as a chain versus a tree; Theorem 4's lower bound.
+3. (10 min) Brent's theorem, PRAM form, with the table of How Far It Scales (Hillis–Steele slower than the loop on 8 cores).
+4. (15 min) Blelloch's scan on the worked example with the visualizer, then the two invariants.
+5. (5 min) Pointer jumping and the 291D solution.
+
+**Homework:** solve 291D; implement the scan with matrix products and test against a loop.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Theorem 1' (greedy scheduling) and its proof; why every greedy schedule is within a factor 2 of the best.
+7. (15 min) Applications: compaction, the linear recurrence as an affine-map scan, segmented scan.
+8. (15 min) Reading: merge by ranks, P-MERGE's span recurrence, bitonic sort; contest echoes (segment tree, binary lifting).
+
+**Homework:** the chunked scan on paper for $p = 4$; the Euler tour plus list ranking for subtree sizes on a small tree.
+
+**Board example:** `3 1 7 0 4 1 6 3`: rows `3 4 7 7 4 5 6 9`, `… 11 … 14`, `… 25`, reset, `… 0 … 11`, `3 0 7 4 4 11 6 16`, `0 3 4 11 11 15 16 22`.
+
+**Questions to ask:** "Which cells does a round touch, and can two processors collide?" "Where does the proof use associativity, and where would it use commutativity?" "How many processors make Hillis–Steele worth it?"
+
+**Typical mistakes:** Wrong Reasoning 1, 3 and 4; students also confuse inclusive and exclusive scans and forget that the reset destroys the total.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- G. E. Blelloch, *Prefix Sums and Their Applications*, Technical Report CMU-CS-90-190, Carnegie Mellon University, 1990 ([CMU course copy](https://www.cs.cmu.edu/afs/cs/academic/class/15451-s14/www/LectureNotes/PrefixSumBlelloch.pdf)): the up-sweep / down-sweep scan, segmented scan, applications. Also *Scans as Primitive Parallel Operations*, IEEE Transactions on Computers 38(11), 1989.
+- R. P. Brent, *The Parallel Evaluation of General Arithmetic Expressions*, Journal of the ACM 21(2), 1974.
+- R. L. Graham, *Bounds on Multiprocessing Timing Anomalies*, SIAM Journal on Applied Mathematics 17(2), 1969.
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., MIT Press 2009, Chapter 27 (work, span, the greedy-scheduler theorem 27.1, P-MERGE and parallel merge sort); 4th ed. 2022, Chapter 26.
+- J. JáJá, *An Introduction to Parallel Algorithms*, Addison-Wesley 1992: PRAM models, Brent's principle, prefix sums, list ranking (Chapter 3), merging and sorting.
+- W. D. Hillis, G. L. Steele Jr., *Data Parallel Algorithms*, Communications of the ACM 29(12), 1986.
+- J. C. Wyllie, *The Complexity of Parallel Computations*, PhD thesis, Cornell University, 1979.
+- Course notes: [MIT 6.854 parallel algorithms](https://courses.csail.mit.edu/6.854/16/Notes/n32-parallel.html), [CMU 15-210](https://www.cs.cmu.edu/afs/cs/academic/class/15210-f12/www/index.html), [S. Wild, COMP526 Unit 7: Parallel Algorithms](https://www.wild-inter.net/teaching/comp526/07-parallel-algorithms).
+- Codeforces [291D Parallel Programming](https://codeforces.com/problemset/problem/291/D): statement, limits and samples checked against the saved statement on 2026-12-03.
+
+**Repo anchors:**
+
+- Templates: [blelloch-exclusive-scan.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/blelloch-exclusive-scan.cpp), [pointer-jumping-list-ranking.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/pointer-jumping-list-ranking.cpp) (each with its `.test.cpp`)
+- Notes: [Parallel Programming](../../../practice/ladders/advanced/parallel-algorithms/parallelprogramming/), [Parallel Prefix Sum Benchmark](../../../practice/ladders/advanced/parallel-algorithms/parallelprefixsum/), [Parallel Algorithms ladder](../../../practice/ladders/advanced/parallel-algorithms/)
+- [Parallel Algorithms hot sheet](../../../notebook/parallel-algorithms-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Algorithm Engineering](../algorithm-engineering/) for real-machine speed, [Bit-Parallelism](../../dp/bit-parallelism/) for word-level parallelism in contests, and [LCA](../../graphs/lca/) for the binary-lifting table that pointer jumping builds.

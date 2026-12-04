@@ -1,92 +1,81 @@
-// Template: Perceptron for linearly separable binary classification.
-// Signal: one binary linear classifier with labels -1/+1, deterministic example
-// order, and online updates only on mistakes.
-// Assumes: the training data is linearly separable, so one full pass with no
-// mistakes is a meaningful stopping condition for this first route.
-// Exposes: PerceptronModel, train_perceptron_separable(), and predict().
-// Complexity: O(P * n * d) if convergence takes P full passes.
-// Main trap: forgetting the bias update, or silently applying this first route
-// to nonseparable data and expecting convergence.
+// Template: the perceptron (Rosenblatt) for binary classification with a linear separator w . x + b.
+// Signal: labeled points y = +1 / -1 that some hyperplane separates; "train until a pass makes no mistake";
+//         a benchmark that fixes the example order and asks for the model or the number of updates.
+// Assumes: integer features (long long), 0-based examples and coordinates, labels exactly +1 or -1; the examples
+//          are visited in input order, pass after pass. A mistake is y * (w . x + b) <= 0 (a point ON the line
+//          counts as a mistake), and the update is w += y x, b += y.
+// Exposes: Perceptron{w, b, updates, passes}; score(x) = w . x + b; predict(x) = +1 if score >= 0 else -1;
+//          train_perceptron(xs, ys, model, max_updates) -> true when a full pass made no mistake.
+// Guarantees (Novikoff 1962, proved on the page): if some (u, c) with |(u, c)| = 1 has y (u . x + c) >= gamma > 0
+//          for every example and every |(x, 1)| <= R, then updates <= (R / gamma)^2, whatever the order.
+//          With integers: if y (u . x + c) >= 1 for an integer (u, c), then updates <= |(u, c)|^2 * R^2.
+// Complexity: O((updates + 1) * n * d) time (each pass with a mistake has at least one update), O(d) memory.
+// Main trap: on data that is NOT separable it never stops (cap max_updates); forgetting b (or the "+1"
+//            coordinate in R) breaks the bound; "<" instead of "<=" never moves away from w = 0, b = 0.
+// Demo input: n d q, n lines "y x_1 .. x_d", q lines "x_1 .. x_d". Demo output: the number of updates, then
+//             one prediction per query (+1 / -1); "NOT SEPARATED" if max_updates is reached.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/machine-learning-algorithms/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/machine-learning-algorithms/perceptronclassification/
 
-#include <cassert>
-#include <iostream>
+#include <cstdio>
 #include <vector>
 
 using namespace std;
 
-struct PerceptronModel {
-    vector<long long> w;
-    long long b = 0;
+using ll = long long;
 
-    explicit PerceptronModel(int d = 0) : w(d, 0), b(0) {}
-
-    long long score(const vector<long long>& x) const {
-        long long s = b;
-        for (int j = 0; j < static_cast<int>(w.size()); ++j) {
-            s += w[j] * x[j];
-        }
+struct Perceptron {
+    vector<ll> w;
+    ll b = 0;
+    ll updates = 0;
+    int passes = 0;
+    explicit Perceptron(int d) : w(d, 0) {}
+    ll score(const vector<ll>& x) const {
+        ll s = b;
+        for (size_t j = 0; j < w.size(); ++j) s += w[j] * x[j];
         return s;
     }
-
-    int predict(const vector<long long>& x) const {
-        return score(x) >= 0 ? 1 : -1;
-    }
+    int predict(const vector<ll>& x) const { return score(x) >= 0 ? 1 : -1; }
 };
 
-bool train_perceptron_separable(const vector<vector<long long>>& xs,
-                                const vector<int>& ys,
-                                PerceptronModel& model,
-                                long long max_updates = 1000000) {
-    const int n = static_cast<int>(xs.size());
-    const int d = static_cast<int>(model.w.size());
-    assert(static_cast<int>(ys.size()) == n);
-
-    long long updates = 0;
-    while (updates <= max_updates) {
-        bool changed = false;
-        for (int i = 0; i < n; ++i) {
-            long long margin = static_cast<long long>(ys[i]) * model.score(xs[i]);
-            if (margin <= 0) {
-                changed = true;
-                model.b += ys[i];
-                for (int j = 0; j < d; ++j) {
-                    model.w[j] += static_cast<long long>(ys[i]) * xs[i][j];
-                }
-                ++updates;
-                if (updates > max_updates) {
-                    return false;
-                }
-            }
+// Passes over the examples in order; stops after the first pass without a mistake (returns true), or when
+// max_updates updates were made and another mistake is found (returns false).
+bool train_perceptron(const vector<vector<ll>>& xs, const vector<int>& ys, Perceptron& m, ll max_updates) {
+    for (;;) {
+        bool clean = true;
+        ++m.passes;
+        for (size_t i = 0; i < xs.size(); ++i) {
+            if (ys[i] * m.score(xs[i]) > 0) continue;
+            if (m.updates == max_updates) return false;
+            for (size_t j = 0; j < m.w.size(); ++j) m.w[j] += ys[i] * xs[i][j];
+            m.b += ys[i];
+            ++m.updates;
+            clean = false;
         }
-        if (!changed) {
-            return true;
-        }
+        if (clean) return true;
     }
-    return false;
 }
 
 int main() {
-    vector<vector<long long>> xs = {
-        {2, 1},
-        {1, 2},
-        {-1, -2},
-        {-2, -1},
-    };
-    vector<int> ys = {1, 1, -1, -1};
-
-    PerceptronModel model(2);
-    const bool ok = train_perceptron_separable(xs, ys, model);
-    cout << (ok ? "CONVERGED" : "FAILED") << '\n';
-
-    vector<vector<long long>> queries = {
-        {3, 1},
-        {-1, -3},
-    };
-    for (const auto& q : queries) {
-        cout << model.predict(q) << '\n';
+    int n, d, q;
+    if (scanf("%d %d %d", &n, &d, &q) != 3) return 0;
+    vector<vector<ll>> xs(n, vector<ll>(d));
+    vector<int> ys(n);
+    for (int i = 0; i < n; ++i) {
+        scanf("%d", &ys[i]);
+        for (ll& v : xs[i]) scanf("%lld", &v);
+    }
+    Perceptron m(d);
+    if (!train_perceptron(xs, ys, m, 10000000)) {
+        puts("NOT SEPARATED");
+        return 0;
+    }
+    printf("%lld\n", m.updates);
+    vector<ll> x(d);
+    while (q--) {
+        for (ll& v : x) scanf("%lld", &v);
+        printf("%d\n", m.predict(x));
     }
     return 0;
 }

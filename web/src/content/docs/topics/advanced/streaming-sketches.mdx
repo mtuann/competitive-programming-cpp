@@ -1,0 +1,587 @@
+---
+title: "Streaming Sketches"
+description: "One-pass summaries that fit in tiny memory, each with its guarantee and its hypotheses: Boyer-Moore majority vote, Misra-Gries heavy hitters with the n/(K+1) bound (mergeable, so they live in segment trees), Count-Min under universal hashing, reservoir sampling, and Bloom filters; HyperLogLog, cuckoo and XOR filters and IBLTs as reading."
+level: 4
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 100
+prerequisites:
+  - topics/advanced/randomized-algorithms
+  - topics/advanced/probabilistic-analysis-tail-bounds
+  - topics/data-structures/hash-tables-universal-perfect
+related:
+  - topics/data-structures/segment-tree
+  - topics/data-structures/wavelet-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/strings/hashing
+  - topics/advanced/online-algorithms
+  - topics/advanced/parallel-algorithms
+templates:
+  - templates/advanced/streaming-sketches.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 4 wave 4g), pageType theory. Roadmap: Cross-Source Audit row 68 (Bloom filter, Count-Min sketch, reservoir sampling, HyperLogLog: 'standard randomized-algorithms canon; zero hits today') and Scope Policy row 205 (cuckoo filters, XOR filters, IBLT / peeling as reading). Proved on the page, with hypotheses: Boyer-Moore (pairing argument), Misra-Gries f - n/(K+1) <= estimate <= f for the weighted reduce of the template, mergeability (the invariant n - W >= (K+1) D), Count-Min (estimate >= f always for nonnegative updates; excess <= e n / w with probability >= 1 - e^(-d) when the rows use independent hash functions from a universal family), Algorithm R uniform over k-subsets (induction), Bloom: no false negatives. Cited, not proved: the Bloom false-positive estimate and its error (Bose et al. 2008), Flajolet-Martin and HyperLogLog standard errors 0.78/sqrt(m) and 1.04/sqrt(m) (Flajolet and Martin 1985; Flajolet, Fusy, Gandouet, Meunier 2007), cuckoo filters (Fan et al. 2014), XOR filters (Graf and Lemire 2020), IBLT (Goodrich and Mitzenmacher 2011), mergeable summaries (Agarwal et al. 2012/2013). Figure plan: overview yes (Misra-Gries on 14 items, array-pointers engine), step figures 4 (first full list, the all-drop round, the round that keeps 1, the final counters) plus Boyer-Moore on the P2397 sample and one Count-Min frame (the over-estimate), visualizers yes (MisraGriesViz runs MisraGries::add of the template, K = 1 is Boyer-Moore; CountMinViz runs CountMin::add / estimate with p = 101). Numbers asserted in viz/streaming-sketches/figures.test.ts (d = 4, counters 1:1 and 7:1, f(1) = 5, f(2) = 4; Count-Min table, the over-estimate of 20, e n / w = 6.12; sizes 272 x 3 and 2719 x 7; Bloom 0.0217, 0.00819, h = 5.55, 6.93; Algorithm R exactly uniform for n up to 7 by enumeration). Kits: majorityvote (Luogu P2397, 8 edge cases, 3 max shapes at n = 2*10^6 + 1), presidentelection (Luogu P3765, 7 edge cases, 3 max shapes at n = m = 5*10^5, needs GCC for pb_ds), destiny (CF 840D, 7 edge cases, 4 max shapes at n = q = 3*10^5); template test streaming-sketches.test.cpp. VNOJ: none found in data/vnoj-index.json. Teacher decisions 2026-12-03: P3765 Medium and CF 840D Hard; P3765 keeps __gnu_pbds (run by g++); HyperLogLog, cuckoo / XOR filters and IBLT stay reading only."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import MisraGriesViz from '~/components/viz/streaming-sketches/MisraGriesViz.svelte';
+import CountMinViz from '~/components/viz/streaming-sketches/CountMinViz.svelte';
+import { BM_SAMPLE, cmDemo, mgDemo } from '~/components/viz/streaming-sketches/streaming';
+import { cmWorkedSteps, mgWorkedSteps } from '~/components/viz/streaming-sketches/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const MS = mgWorkedSteps();
+export const CS = cmWorkedSteps();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page, including Bloom filters, distinct counting (HyperLogLog), cuckoo and XOR filters and invertible Bloom lookup tables.
+
+A **stream** is input you may read once, in order, and cannot store: a log of $10^9$ packets, or in a contest, $2 \cdot 10^6$ numbers under a 5 MB memory limit. A **sketch** is a small summary of the stream that answers one kind of question, exactly or with a proved error. This page teaches five of them: **Boyer-Moore majority vote**, **Misra-Gries** heavy hitters, the **Count-Min** sketch, **reservoir sampling** and the **Bloom filter**.
+For contests the most useful fact is not the memory saving. It is that Boyer-Moore and Misra-Gries summaries can be **merged**, so a segment tree of them answers "which value occurs more than $\mathit{len}/k$ times in $a[l..r]$?".
+
+## At A Glance
+
+- **Use when:**
+  - the memory limit is too small to store the input (a few MB for millions of numbers) and the question is "the majority", "the frequent values", "a random sample";
+  - a range query asks for a value occurring more than half, or more than $\mathit{len}/k$, of the range: a segment tree of mergeable summaries gives the **candidates**, and an exact count checks them;
+  - approximate counts with a one-sided error are enough (Count-Min), or "probably seen before / surely not seen" is enough (Bloom).
+- **Do not use when:**
+  - the memory allows a hash map or sorting: count exactly ([Hash Tables](../../data-structures/hash-tables-universal-perfect/));
+  - the question is the mode (the most frequent value) with no threshold: the mode can occur far fewer than $n/(K + 1)$ times, so Misra-Gries promises nothing about it; for range modes use offline methods (Mo's algorithm);
+  - the answer must be exact and nothing guarantees a majority: Boyer-Moore and Misra-Gries return candidates, which a second pass must verify.
+- **Key idea:** **cancel distinct items.** Removing $K + 1$ pairwise distinct items from a multiset never changes which values occur more than $n/(K + 1)$ times, because each such value loses at most one copy while the threshold drops by one copy too. Boyer-Moore is $K = 1$. Count-Min and Bloom use hashing instead: collisions only ever **add** to a counter or set a bit, so the error is one-sided.
+- **Complexity:** Boyer-Moore $O(1)$ per item and $O(1)$ memory; Misra-Gries $O(K)$ per item and $O(K)$ memory, merge $O(K \log K)$; Count-Min $O(d)$ per item and $O(w d)$ memory with $w = \lceil e/\varepsilon \rceil$, $d = \lceil \ln(1/\delta) \rceil$; reservoir $O(1)$ per item and $O(k)$ memory; Bloom $O(h)$ per item and $m$ bits.
+- **Template:** [streaming-sketches.cpp](#the-template): `MajorityVote`, `MisraGries(K)`, `CountMin(width, depth, rng)`, `Reservoir<T>(k, rng)`, `Bloom(bits, hashes, rng)`. Items are `long long`; all arrays are 0-based. In the solutions, arrays and ranges are 1-based, inclusive, as in the statements.
+- **Main trap:** a summary gives **candidates**, not answers. Boyer-Moore on 1 2 3 outputs 3, which is no majority. Count the candidates exactly, unless the statement guarantees that a majority exists.
+- **After this page you can:**
+  1. run Boyer-Moore and Misra-Gries by hand and prove their guarantees;
+  2. merge two summaries and use a segment tree of them for range-majority and range-frequency queries;
+  3. size a Count-Min sketch for a given $\varepsilon$ and $\delta$ and prove its guarantee from universal hashing;
+  4. keep a uniform random sample of a stream of unknown length, and prove it is uniform;
+  5. explain a Bloom filter's one-sided error and estimate its false-positive rate;
+  6. (Going Deeper) say what HyperLogLog, cuckoo filters, XOR filters and IBLTs do, and how accurate they are, with the hypotheses.
+
+## Before You Start
+
+- **Universal hashing** ([Hash Tables](../../data-structures/hash-tables-universal-perfect/)): a family $H$ of functions into $\{0, \dots, w - 1\}$ is universal if $\Pr_{h \in H}[h(x) = h(y)] \le 1/w$ for all $x \ne y$. For a prime $p$ and keys in $[0, p)$, $h_{a,b}(x) = ((a x + b) \bmod p) \bmod w$ with $a \in [1, p)$, $b \in [0, p)$ is universal.
+- **Expectation and Markov's inequality** ([Probabilistic Analysis](../probabilistic-analysis-tail-bounds/)): linearity of expectation, and $\Pr[X \ge t] \le E[X]/t$ for $X \ge 0$, $t > 0$.
+- **Independent events:** if $d$ events are independent and each has probability at most $q$, all of them happen with probability at most $q^d$.
+- **Segment trees** ([Segment Tree](../../data-structures/segment-tree/)): a range query combines $O(\log n)$ node values with an associative merge.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In the stream 4 4 1 4 2 4 4, which value occurs more than $n/2$ times? More than $n/3$ times?
+2. A random variable $X \ge 0$ has $E[X] = 2$. Bound $\Pr[X \ge 2e]$.
+3. Three independent events each have probability at most $1/e$. Bound the probability that all three happen.
+
+<Hint title="Answers">
+1. $n = 7$; 4 occurs 5 times. $5 > 3.5$ and $5 > 7/3$: 4 is the answer to both, and it is the only value above $7/3$.
+2. Markov: $\Pr[X \ge 2e] \le 2 / (2e) = 1/e \approx 0.37$. This is one row of Count-Min.
+3. $(1/e)^3 = e^{-3} \approx 0.05$. This is why three rows of Count-Min give $\delta \approx 5\%$.
+</Hint>
+
+**Key terms**
+
+- **stream, pass:** the input read once in order; a second pass reads it again (possible in a contest if you stored it, or if the input is re-readable).
+- **frequency $f(x)$:** the number of times $x$ occurs in the stream; $n = \sum_x f(x)$.
+- **majority:** a value with $f(x) > n/2$; **heavy hitter** (for a threshold $1/(K + 1)$): a value with $f(x) > n/(K + 1)$.
+- **candidate:** a value a summary reports; it must be verified unless a guarantee makes it the answer.
+- **mergeable summary:** the summary of a concatenation $A B$ can be computed from the summaries of $A$ and $B$ alone, with the same error guarantee.
+- **one-sided error:** the estimate is never below (Count-Min) or never wrong in one direction (Bloom: never a false "no").
+- **false positive:** a Bloom filter answering "maybe present" for an item never inserted.
+- **reservoir:** the $k$ items kept by reservoir sampling.
+
+## Motivating Problem: Majority Under A 5 MB Limit
+
+> $n$ positive integers are given; one value occurs more than $n/2$ times. Print it.
+> Limits: $1 \le n \le 2 \cdot 10^6 + 1$, $1 \le a_i \lt 2^{31}$; time 1 s, **memory 5 MB**.
+
+This is Luogu [P2397 yyy loves Maths VI (mode)](https://www.luogu.com.cn/problem/P2397) (statement read from the saved page, 2026-12-03). Note: [Majority Vote](../../../practice/ladders/advanced/streaming-sketches/majorityvote/).
+
+| Sample input | Sample output |
+| --- | --- |
+| `5`<br />`2 3 3 3 3` | `3` |
+
+The problem is the memory. Storing $2 \cdot 10^6$ integers takes 8 MB as `int`, more than the limit, so sorting and hashing are out. We need the answer from **one pass** with $O(1)$ extra memory, and with fast input (`fread`), because `cin` buffers and `scanf` per number are slow at this size.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Store everything and sort: the majority is the middle element $a_{\lceil n/2 \rceil}$ of the sorted array, because a run of more than $n/2$ equal values must cover the middle. Or count with a hash map. Both use $\Theta(n)$ memory: 8 MB here.
+
+### The Observation: Removing Two Different Values Keeps The Majority
+
+Take any two **different** values out of the stream. The majority value $x$ loses at most one copy, and $n$ drops by 2, so $f(x) > n/2$ still holds: $f(x) - 1 > (n - 2)/2$. Repeat until all remaining items are equal: what remains is the majority (if one exists).
+
+Boyer-Moore does this in one pass with one candidate and one counter. The counter is the number of unpaired copies of the candidate. A new item equal to the candidate increments it; a different item is **paired** with one copy of the candidate and both are thrown away (decrement); at 0 the next item becomes the candidate.
+
+With $K$ counters instead of one, the same idea throws away $K + 1$ pairwise distinct items at a time and keeps every value with $f(x) > n/(K + 1)$. That is Misra-Gries ([Theorem 2](#theorem-2-misra-gries-heavy-hitters)).
+
+### Five Sketches
+
+| Question | Sketch | Guarantee (with its hypotheses) | Memory |
+| --- | --- | --- | --- |
+| the majority, if one exists | Boyer-Moore | the candidate is the majority if one exists | $O(1)$ |
+| all values above $n/(K+1)$ | Misra-Gries, $K$ counters | $f(x) - n/(K + 1) \le \hat f(x) \le f(x)$; deterministic; mergeable | $O(K)$ |
+| approximate count of any item | Count-Min, $w \times d$ | $f(x) \le \hat f(x)$; $\hat f(x) \le f(x) + \varepsilon n$ with prob. $\ge 1 - \delta$ (universal hashes, nonnegative counts) | $O(w d)$ |
+| a uniform sample of $k$ items | reservoir (Algorithm R) | every $k$-subset equally likely | $O(k)$ |
+| "seen before?" | Bloom filter | no false negatives; false positives about $(1 - e^{-hn/m})^h$ | $m$ bits |
+
+### How Far It Scales
+
+| Problem, input | Brute force | Proved bound | Measured (kit, -O2) |
+| --- | --- | --- | --- |
+| majority, $n = 2 \cdot 10^6 + 1$ | sort, 8 MB | one pass, $O(1)$ memory | 0.05 to 0.26 s; 64 KB input buffer |
+| range majority with updates, $n = m = 5 \cdot 10^5$, $\sum k \le 10^6$ | $O(n)$ per round, $2.5 \cdot 10^{11}$ | $O((n + m + \sum k) \log n)$ | 0.77 to 1.33 s, 77 MB |
+| range $> \mathit{len}/k$, $n = q = 3 \cdot 10^5$, $k \le 5$ | $O(n)$ per query, $9 \cdot 10^{10}$ | $O(n K^2 + q (K^2 \log n + K \log n))$, $K = 4$ | 0.23 to 1.06 s |
+
+Times are from several runs on a shared, heavily loaded machine, so the upper ends are pessimistic. The memory measured by the operating system for the majority program is about 9 MB, almost all of it the process itself (the C++ runtime); the program's own data is the 64 KB buffer and three numbers. Judges that enforce a 5 MB limit usually measure differently; what matters is that the program allocates nothing proportional to $n$.
+
+## Worked Example, Step By Step
+
+Run Misra-Gries with $K = 2$ counters on the 14 items `1 2 3 1 2 4 1 5 2 1 6 1 2 7`. The value 1 occurs 5 times, more than $14/3 \approx 4.67$; the value 2 occurs 4 times, which is not more than $14/3$.
+
+<ArrayPointersFrame demo={mgDemo} step={0} lang="en" />
+
+### Step 1: A Third Distinct Value Arrives
+
+<ArrayPointersFrame demo={mgDemo} step={MS.full} lang="en" />
+
+What to notice: 1 and 2 took the two free counters. The third item, 3, has no counter and no slot is free. The template appends it anyway, so the list now holds $K + 1 = 3$ distinct values, and then **reduces**: it subtracts the $(K + 1)$-th largest count, here 1, from every counter.
+
+### Step 2: The Reduction Drops All Three
+
+<ArrayPointersFrame demo={mgDemo} step={MS.cutAll} lang="en" />
+
+What to notice: all three counters reach 0 and disappear. Three distinct items (one 1, one 2, one 3) were thrown away: one **decrement round**, $d = 1$. The same happens after `1 2 4` and after `1 5 2`: $d = 3$ after 9 items, and every counter is empty again.
+
+### Step 3: A Round That Keeps The Heavy Value
+
+<ArrayPointersFrame demo={mgDemo} step={MS.cut} lang="en" />
+
+What to notice: this time 1 arrived twice (counter 2) before the list overflowed with 6 and 2. Subtracting 1 leaves 1 with count 1 and drops 6 and 2. That is round $d = 4$.
+
+### Step 4: The Final Counters
+
+<ArrayPointersFrame demo={mgDemo} step={MS.done} lang="en" />
+
+What to notice: the counters are 1 (count 1) and 7 (count 1). The estimate for 1 is $5 - 4 = 1$: low by exactly $d = 4 \le 14/3$, the worst case the theorem allows, and 1 still holds a counter, as it must. The value 2 lost its counter: with 4 copies it is not above $n/3$, so nothing is promised. The value 7 is a **false candidate** (1 copy): a second pass removes it.
+
+**Boyer-Moore** is the same run with $K = 1$. On the P2397 sample `2 3 3 3 3`: 2 becomes the candidate, 3 cancels it, then 3 becomes the candidate and ends with count 3.
+
+<ArrayPointersFrame demo={mgDemo} input={BM_SAMPLE} step={MS.bmDone} lang="en" />
+
+## Guided Exercise
+
+The first player runs `MisraGries::add` of the template (set $K = 1$ for Boyer-Moore). The second runs `CountMin::add` and `estimate` on a small table; to keep numbers readable it hashes with $p = 101$ instead of $2^{61} - 1$. Edit the inputs or press Random.
+
+<MisraGriesViz client:visible lang="en" />
+
+<CountMinViz client:visible lang="en" />
+
+1. Before playing: run Boyer-Moore ($K = 1$) on `1 2 3`. What is the candidate, and is it a majority?
+2. Run $K = 1$ on `1 1 2 2 1` and on `2 2 1 1 1`. Same candidate? Same final count?
+3. In the first player, give a stream of 12 items with $K = 3$ where a value occurring exactly 3 times ($= n/(K + 1)$) loses its counter.
+4. In the second player, run the example. Which item is over-estimated, and by how much? Is $\varepsilon n$ respected?
+5. In the second player, set the depth to 1 and then to 3 on the same stream. Which estimates change?
+
+<Hint title="Check 1">
+1 becomes the candidate, 2 cancels it, 3 becomes the candidate with count 1. The output is 3, but 3 occurs once: there is no majority. Boyer-Moore only promises "if a majority exists, it is the candidate"; without the guarantee, count the candidate in a second pass.
+</Hint>
+
+<Hint title="Check 2">
+Both end with candidate 1 and count 1. On `1 1 2 2 1` the two 2s cancel the two 1s, then 1 starts again; on `2 2 1 1 1` the first two 1s cancel the 2s and the last 1 starts again. The final count is not $f(1) = 3$. The proof of [Theorem 1](#theorem-1-boyer-moore-majority-vote) only gives $\mathit{cnt} \ge 2 f(x) - n$, here $2 \cdot 3 - 5 = 1$, and both runs meet it exactly.
+</Hint>
+
+<Hint title="Check 3">
+One example: `1 2 3 4 1 2 3 4 1 2 3 4` with $K = 3$. Every fourth distinct item triggers a round that removes all four counters, so every value ends at 0 although each occurs $3 = 12/4$ times. The theorem is strict: only values with $f(x) > n/(K + 1)$ are guaranteed to survive.
+</Hint>
+
+<ArrayPointersFrame demo={cmDemo} step={CS.over} lang="en" />
+
+<Hint title="Check 4">
+Only 20 is over-estimated: its true count is 1 and its smallest cell holds 2, because in row 0 it shares its cell with 5 (figure above). The bound is $e n / w = e \cdot 9 / 4 \approx 6.1$; an excess of 1 is far inside. The other items get their exact counts because in at least one row no other item shares their cell.
+</Hint>
+
+<Hint title="Check 5">
+With depth 1 only row 0 is used: 7 and 12 share a cell (estimates 3 and 3 against 2 and 1), and so do 5 and 20 (2 and 2 against 1 and 1). With depth 3 only 20 stays over-estimated. More rows can only lower an estimate: the minimum over more rows is at most the minimum over fewer. That is the $e^{-d}$ factor of [Theorem 4](#theorem-4-count-min).
+</Hint>
+
+## Why It Works
+
+$f(x)$ is the true frequency, $n$ the stream length (total weight), and $\hat f(x)$ the estimate.
+
+### Theorem 1: Boyer-Moore Majority Vote
+
+**Theorem 1 (Boyer and Moore).** After the stream, let $(c, \mathit{cnt})$ be the candidate and the counter. If some value $x$ has $f(x) > n/2$, then $c = x$.
+
+**Proof.** Read each decrement as **pairing** the current item with one stored copy of the candidate; both are discarded, and the two values are different. At every moment the items read so far split into disjoint pairs of distinct values plus $\mathit{cnt}$ unpaired copies of $c$ (induction over the three cases of the loop). At the end there are $(n - \mathit{cnt})/2$ pairs, and each contains at most one copy of $x$. So at least $f(x) - (n - \mathit{cnt})/2 > n/2 - n/2 + \mathit{cnt}/2 \ge 0$ copies of $x$ are unpaired. Unpaired items are copies of $c$, so $c = x$. $\blacksquare$
+
+The proof also shows what the output means without a majority: nothing. Any value can come out (Check 1).
+
+### Theorem 2: Misra-Gries Heavy Hitters
+
+The template's `MisraGries(K)` keeps at most $K$ pairs (value, count). `add(x, w)` adds $w$ to $x$'s counter, or appends $(x, w)$; if there are now $K + 1$ counters, `reduce` subtracts $c^*$, the $(K + 1)$-th largest count, from every counter and drops those at 0 or below. With unit weights $c^* = 1$ and this is the classic "decrement all".
+
+**Theorem 2 (Misra and Gries 1982).** Let $D$ be the sum of all $c^*$ subtracted so far and $W$ the sum of the stored counts. Then for every value $x$:
+
+$$f(x) - D \le \hat f(x) \le f(x), \qquad D \le \frac{n - W}{K + 1} \le \frac{n}{K + 1},$$
+
+where $\hat f(x)$ is $x$'s count, 0 if it has none. In particular every $x$ with $f(x) > n/(K + 1)$ holds a counter at the end.
+
+**Proof.** Upper bound: a counter only grows by $x$'s own weight. Lower bound: a reduction lowers $x$'s counter by $c^*$, or drops it when its count is at most $c^*$; either way $x$ loses at most $c^*$ per reduction, so at most $D$ in total (if $x$ comes back later, its new counter starts from its new weight). For $D$: just before a reduction, the $K + 1$ largest counts are all at least $c^*$ (that is how $c^*$ is chosen), and each of them loses exactly $c^*$; any other counter loses its whole count. So $W$ drops by at least $(K + 1) c^*$ while $D$ grows by $c^*$, and an `add` grows $W$ and $n$ by the same $w$. The invariant $n - W \ge (K + 1) D$ holds at the start ($0 \ge 0$) and is kept by both operations, and $W \ge 0$. Finally, if $f(x) > n/(K + 1) \ge D$ then $\hat f(x) \ge f(x) - D > 0$. $\blacksquare$
+
+With $K = 1$ this is Theorem 1 again. The bound is tight: in the worked example, $\hat f(1) = f(1) - D$ exactly.
+
+### Theorem 3: Summaries Can Be Merged
+
+`merge` adds the counters of two summaries value by value and then reduces until at most $K$ remain (one subtraction of the $(K + 1)$-th largest count suffices).
+
+**Theorem 3 (mergeability; Agarwal, Cormode, Huang, Phillips, Wei and Yi 2012).** If summaries $S_A$ and $S_B$ of streams $A$ and $B$ satisfy Theorem 2's invariants ($f \ge \hat f \ge f - D$ and $n - W \ge (K + 1) D$), then $\mathrm{merge}(S_A, S_B)$ satisfies them for the concatenation $A B$, with $D = D_A + D_B + c^*$.
+
+**Proof.** After adding counters, $\hat f(x) = \hat f_A(x) + \hat f_B(x)$ lies between $f(x) - D_A - D_B$ and $f(x)$, and $n - W = (n_A - W_A) + (n_B - W_B) \ge (K + 1)(D_A + D_B)$. The final reduction is the same step as in Theorem 2: it lowers each count by at most $c^*$ and $W$ by at least $(K + 1) c^*$. $\blacksquare$
+
+So summaries can sit in the nodes of a segment tree, built bottom-up and combined at query time in any tree shape. For the range $[l, r]$ of length $\mathit{len}$, every value with frequency $> \mathit{len}/(K + 1)$ is among the at most $K$ candidates; counting each candidate exactly (sorted positions and binary search) gives the answer. Boyer-Moore pairs ($K = 1$) merge the same way: the summary of $A B$ pairs off the two leftover candidates.
+
+### Theorem 4: Count-Min
+
+A Count-Min sketch has $d$ rows of $w$ counters and hash functions $h_1, \dots, h_d$. `add(x, c)` adds $c$ to $T[r][h_r(x)]$ in every row; `estimate(x)` returns $\min_r T[r][h_r(x)]$.
+
+**Theorem 4 (Cormode and Muthukrishnan 2005).** Suppose all updates are nonnegative, $n$ is their total, and $h_1, \dots, h_d$ are drawn independently from a universal family into $\{0, \dots, w - 1\}$. Then for every item $x$:
+
+1. $\hat f(x) \ge f(x)$, always;
+2. $\Pr[\hat f(x) \ge f(x) + e n / w] \le e^{-d}$.
+
+With $w = \lceil e/\varepsilon \rceil$ and $d = \lceil \ln(1/\delta) \rceil$: $\hat f(x) \le f(x) + \varepsilon n$ with probability at least $1 - \delta$.
+
+**Proof.** (1) Every cell of $x$ contains all of $x$'s updates plus other nonnegative updates. (2) Fix a row $r$ and let $X_r = T[r][h_r(x)] - f(x) = \sum_{y \ne x} f(y) [h_r(y) = h_r(x)]$. By universality and linearity, $E[X_r] \le \sum_{y \ne x} f(y)/w \le n/w$. By Markov, $\Pr[X_r \ge e n / w] \le 1/e$. The rows use independent functions, so all $d$ rows exceed $e n / w$ together with probability at most $e^{-d}$, and the minimum exceeds it only then. $\blacksquare$
+
+Note the hypotheses. Pairwise independence is more than needed (universality suffices for the expectation), but **independence between rows** is needed for the product. With negative updates, (1) fails and the minimum is no longer an upper estimate; use the median of the rows (Count-Median or Count-Sketch) instead. The guarantee is per query: for many queries at once, use a union bound. The template's hash takes the key modulo $p = 2^{61} - 1$, so universality holds for keys in $[0, p)$.
+
+For $\varepsilon = 0.01$, $\delta = 0.05$: $272 \times 3$ counters. For $\varepsilon = \delta = 0.001$: $2719 \times 7$.
+
+### Theorem 5: Reservoir Sampling Is Uniform
+
+**Algorithm R** keeps the first $k$ items; item number $i \gt k$ (1-based) draws $j$ uniformly from $\{0, \dots, i - 1\}$ and, if $j \lt k$, replaces slot $j$.
+
+**Theorem 5.** If the random draws are independent and uniform, then after $i \ge k$ items every $k$-subset of the first $i$ items is the reservoir with probability $1 / \binom{i}{k}$.
+
+**Proof.** Induction on $i$; for $i = k$ the reservoir is the only subset. Step $i \to i + 1$, for a fixed $k$-subset $S'$ of the first $i + 1$ items.
+If item $i + 1 \notin S'$: the reservoir was $S'$ and the new item was rejected: $\frac{1}{\binom{i}{k}} \cdot \frac{i + 1 - k}{i + 1}$.
+If $i + 1 \in S'$: the reservoir was $S' \setminus \{i + 1\}$ plus one of the $i - k + 1$ other items $y$, and the draw hit $y$'s slot: $(i - k + 1) \cdot \frac{1}{\binom{i}{k}} \cdot \frac{1}{i + 1}$.
+Both equal $\frac{i + 1 - k}{(i + 1)\binom{i}{k}} = \frac{1}{\binom{i + 1}{k}}$. $\blacksquare$
+
+The stream length need not be known in advance. The page's test enumerates all $n!/k!$ draw sequences for $n \le 7$ and finds every subset exactly equally often.
+
+### Bloom Filters: The One Theorem And The Estimate
+
+A Bloom filter is $m$ bits and $h$ hash functions; `add` sets $h$ bits, `maybe_contains` checks that all $h$ are set.
+
+**No false negatives (proof).** Bits are never cleared, so an inserted item finds all its bits set. $\blacksquare$
+
+**False positives (cited estimate).** If the hash values were independent and uniform, a fixed bit is still 0 after $n$ insertions with probability $(1 - 1/m)^{hn} \approx e^{-hn/m}$, and a new item would be a false positive with probability about $p_{\mathrm{fp}} \approx (1 - e^{-hn/m})^h$, smallest near $h = (m/n) \ln 2$. This is a heuristic: the bits are not independent, and Bose et al. (2008) showed the formula is not exact, although it is close for practical $m$. With 8 bits per item and $h = 5$ it gives $0.0217$; with 10 bits and $h = 7$, $0.00819$. The template's universal hashes are weaker than independent uniform ones, so the formula is not a theorem for them; the template test measured $0.0218$ and $0.0082$ on random keys.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/streaming-sketches.cpp" mark="41-95,114-129" />
+
+- **Lines 41–55 (`MajorityVote`):** Boyer-Moore; `merge` pairs off two summaries (Theorem 3 with $K = 1$).
+- **Lines 57–95 (`MisraGries`):** a vector of at most $K$ pairs, linear search (fine for $K \le 10$); `reduce` sorts by count and subtracts the $(K + 1)$-th largest, the weighted version of "decrement all" that Theorem 2 analyzes; `merge` is Theorem 3.
+- **Lines 114–129 (`CountMin`):** `depth` independent `UniversalHash` functions from the caller's generator (lines 97–112: $((a x + b) \bmod p) \bmod w$ with $p = 2^{61} - 1$, the product in `__uint128_t`, reduced with $2^{61} \equiv 1$).
+- `Reservoir` (lines 132–147) is Algorithm R; `Bloom` (lines 149–168) packs the bits in 64-bit words.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/majorityvote.cpp" />
+
+Notes: the loop is Theorem 1; the guarantee in the statement makes the candidate the answer without a second pass. Input goes through a 64 KB buffer, so nothing grows with $n$.
+
+### Range Majority With Updates (P3765)
+
+[President Election](../../../practice/ladders/advanced/streaming-sketches/presidentelection/): each round asks for the majority of $[l, r]$, and then $k$ voters switch to the winner. A segment tree of Boyer-Moore pairs gives the only possible majority of any range, and a per-candidate order-statistics set of positions (`__gnu_pbds`, see [PBDS](../../data-structures/pbds-order-statistics/)) counts its votes in $[l, r]$ in $O(\log n)$. A vote change is one point update in the tree and one erase and insert in the sets.
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/presidentelection.cpp" mark="23-31,76-84" />
+
+### Range Frequency Above len/k (CF 840D)
+
+[Destiny](../../../practice/ladders/advanced/streaming-sketches/destiny/): the smallest $x$ with more than $(r - l + 1)/k$ copies in $[l, r]$, $2 \le k \le 5$. Since $\mathit{len}/k \ge \mathit{len}/5$, Misra-Gries with $K = 4$ counters keeps every answer (Theorem 2 with $K + 1 = 5$, Theorem 3 for the merges). A segment tree stores the summaries; a query merges $O(\log n)$ of them and checks the at most 4 candidates with sorted position lists.
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/destiny.cpp" mark="26-52,87-97" />
+
+## Wrong Reasoning
+
+Each tempting argument comes with the input that refutes it.
+
+**1. "Boyer-Moore outputs the majority."** Only if one exists. On `1 2 3` it outputs 3 (Check 1). In P3765 there is no guarantee: the kit's injected bug "trust the tree's candidate without counting" fails edge case 6 (`1 2 3 4 5 6`, no range has a majority) and 28 of 100 small seeds.
+
+**2. "The final counter is the frequency."** It is $\hat f \le f$, and can be far below: in the worked example $\hat f(1) = 1$ while $f(1) = 5$. Any program that prints the counter as a count is wrong; count again.
+
+**3. "Exactly half is a majority."** "More than half" means $2 f \gt \mathit{len}$. In P3765, `2 * votes >= len` fails edge case 3 (`1 2 1 2`, half each) and 30 of 100 small seeds, and the same mistake in the final line fails edge case 7 (1 has 2 of 4 votes). In CF 840D, `f * k >= len` fails sample 1 and edge case 4.
+
+**4. "Three counters are enough for $k = 5$."** Not when the threshold is $\mathit{len}/5$: with $K = 3$, a value with frequency just above $\mathit{len}/5$ but not above $\mathit{len}/4$ can be dropped. The kit's injected `K = 3` passes both samples and 98 of 100 small seeds, and only edge case 6 (four values each at $\mathit{len}/5 + 1$) catches it. Theorem 2 needs $K + 1 \ge k$.
+
+**5. "When the list overflows, drop the smallest counter."** That is a different, wrong summary: the counts above it are not lowered, so the invariant $n - W \ge (K + 1) D$ breaks and a heavy value can be pushed out by a run of newcomers. In the Destiny kit, merging without subtracting the cut was caught by edge case 6 only.
+
+**6. "A Count-Min estimate is an approximate count, so it can be a bit low."** Never, with nonnegative updates (Theorem 4, part 1). If your sketch gives a value below the true count, the bug is in the update or the hash, not in the theory. With negative updates the "never low" guarantee is gone.
+
+**7. "In the reservoir, draw the slot from $\{0, \dots, i\}$; one value more does not matter."** It does: item $i$ is then kept with probability $k/(i + 1)$, not $k/i$, and the newest items are under-sampled. The template test's check of the 35 subsets of $\binom{7}{3}$ catches this `seen + 1` at once.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+| Problem | Brute force | Checker | Edge cases |
+| --- | --- | --- | --- |
+| Majority Vote (P2397, motivating) | sort and count; exits with an error if no majority exists | exact output | 8 |
+| President Election (P3765) | count every range directly, $O(n)$ per round | exact output | 7 |
+| Destiny (CF 840D) | count every range directly, $O(n)$ per query | exact output | 7 |
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/majorityvote.gen.cpp" mark="9-17" />
+
+The marked lines are the edge list. Small inputs have up to 15 items from a small alphabet with a planted majority; max inputs have $n = 2 \cdot 10^6 + 1$ in three shapes: exactly $\lfloor n/2 \rfloor + 1$ copies shuffled, the majority only at the end (the candidate changes until the very end), and alternating.
+
+Run it: `bash ../../../scripts/stress.sh destiny 500` in `solutions/advanced/streaming-sketches` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/streaming-sketches.cpp templates/advanced/streaming-sketches.test.cpp solutions/advanced/streaming-sketches --max 3` from the repo root. President Election uses `__gnu_pbds` and needs GCC (`CXX=g++-16` on macOS); with Apple clang the runner skips it.
+The template test checks Boyer-Moore and Misra-Gries ($K = 1..5$) on 20000 random streams, plain and merged in random tree shapes; Count-Min's failure rate on 400 sketches (measured 0.48% against $\delta = 5\%$); the 35 subsets of the reservoir within 5% of uniform; and the Bloom false-positive rate against the formula.
+
+**What the kit caught.** Bugs injected on purpose: in Boyer-Moore, forgetting to take the new candidate when the counter is 0 (every edge case, the sample, 100 of 100 small seeds), increment and decrement swapped (edge cases 3, 4, 5, 8, the sample; 43 of 100), letting the counter go negative instead of resetting (edge case 1; 11 of 100); in Destiny, `>=` instead of `>` (sample 1, edge cases 1 and 4), $K = 3$ (edge case 6 only), no subtraction on merge (edge case 6 only), the first candidate instead of the smallest (edge case 5; 42 of 100); in President Election, `>=` half (edge case 3; 30 of 100), the tree not updated after a switch (the sample, edge case 1; 43 of 100), the candidate trusted without counting (edge case 6; 28 of 100), `>=` half in the final line (edge case 7; added after the first version of the generator missed it); in the template, subtracting the $K$-th instead of the $(K + 1)$-th largest count, merging without reducing, `max` instead of `min` in Count-Min, the off-by-one reservoir draw, and the wrong candidate in `MajorityVote::merge` (each caught by its assert).
+
+**When a test fails,** print the summary after every item (the candidate and counter, or the counters), and for range problems the summary of the failing range; compare with the exact counts of the brute force.
+
+Edge-case checklist (the generators cover the starred ones): $n = 1$\*; all items equal\*; exactly half (not a majority)\*; exactly $\mathit{len}/k$\*; the majority only at the end\*; values at $2^{31} - 1$\*; two values above $\mathit{len}/k$ (the smaller wins)\*; a vote switched to the same candidate\*; for Count-Min and Bloom: keys outside $[0, p)$ (avoid them).
+
+## Going Deeper
+
+This layer collects the rest: weighted and mergeable summaries in practice, distinct counting (Flajolet-Martin, HyperLogLog), the filters after Bloom (cuckoo, XOR), invertible Bloom lookup tables and peeling, and randomized range majority.
+
+## Variants
+
+### Randomized Range Majority
+
+For "is there a value with more than half of $[l, r]$?" pick a random position in the range and count its value exactly; a majority is hit with probability over $1/2$, so 20 tries fail with probability below $2^{-20}$. For $\mathit{len}/k$, the probability is over $1/k$, so about $25 k$ tries. This is the "probabilities" tag of CF 840D, simpler to write but slower and randomized. Misra-Gries is deterministic.
+
+### Distinct Counting: Flajolet-Martin And HyperLogLog (Reading)
+
+How many **distinct** items does a stream have, in a few KB? Hash each item to a random bit string and track the largest number of leading zeros seen; about $2^{\rho}$ distinct items are needed to see $\rho$ leading zeros. One such estimate is very noisy, so the hash also picks one of $m$ registers and the registers are averaged.
+
+- **Flajolet and Martin (1985)**, probabilistic counting with stochastic averaging (PCSA): relative standard error about $0.78/\sqrt{m}$.
+- **HyperLogLog (Flajolet, Fusy, Gandouet and Meunier 2007):** a harmonic mean of the registers; relative standard error about $1.04/\sqrt{m}$, so $m = 2^{11}$ registers of 5 bits give about 2.3%.
+
+Hypotheses: the hash behaves like a uniformly random function, the error statements are asymptotic in the number of distinct items, and small and large ranges need corrections that the paper gives. In contests the exact answer is usually required, so this stays reading; the distinct-count range query is an offline Fenwick tree problem.
+
+### Filters After Bloom (Reading)
+
+- **Cuckoo filter (Fan, Andersen, Kaminsky and Mitzenmacher 2014):** stores a short fingerprint of each item in a cuckoo hash table with two candidate buckets; it supports **deletion**, which a plain Bloom filter does not, and uses fewer bits than Bloom for false-positive rates below about 3% (the paper's measurements).
+- **XOR filter (Graf and Lemire 2020):** static (built once from a known set); each item's fingerprint is the XOR of three table entries, found by **peeling** a random 3-hypergraph; about $1.23 \log_2(1/\varepsilon)$ bits per item against Bloom's $1.44 \log_2(1/\varepsilon)$.
+- **Counting Bloom filters** replace bits by small counters to allow deletion, at four times the space or so.
+
+### Invertible Bloom Lookup Tables And Peeling (Reading)
+
+An **IBLT** (Goodrich and Mitzenmacher 2011) stores in each cell a count, the XOR of keys and the XOR of values; inserting and **deleting** both work. If at most about $c \cdot m$ items remain (for a constant $c$ depending on the number of hash functions), repeatedly finding a cell with count 1 and removing its item ("peeling") lists every item with high probability. Application: **set reconciliation**: two parties insert their sets with opposite signs; the IBLT of the difference has size proportional to the difference, not to the sets (Eppstein, Goodrich, Uyeda and Varghese 2011). Peeling is the same process as the XOR filter's construction and the 2-core of a random hypergraph.
+
+### Variant Chooser
+
+| Situation | Method | Guarantee |
+| --- | --- | --- |
+| majority guaranteed, tiny memory | Boyer-Moore | exact |
+| majority not guaranteed | Boyer-Moore + second pass | exact |
+| all values above $n/(K+1)$ | Misra-Gries + second pass | exact after verification |
+| range $> \mathit{len}/k$ | segment tree of Misra-Gries ($K = k - 1$) + positions | exact |
+| same, simple code | random positions + exact count | correct with high probability |
+| approximate counts, insertions only | Count-Min | $+\varepsilon n$ with prob. $1 - \delta$ |
+| approximate counts with deletions | Count-Sketch (median of signed rows; Charikar, Chen and Farach-Colton 2002) | $\pm \varepsilon \lVert f \rVert_2$ (cited) |
+| uniform sample, unknown length | reservoir | exactly uniform |
+| membership with false positives allowed | Bloom; cuckoo for deletions; XOR for static sets | no false negatives |
+| distinct count, approximate | HyperLogLog | $\approx 1.04/\sqrt{m}$ |
+
+## Special Cases And Optimizations
+
+- **Weighted items.** Misra-Gries and Count-Min take weights directly (`add(x, w)`); the theorems hold with $n$ = total weight. Boyer-Moore with weights is Misra-Gries with $K = 1$.
+- **Small $K$.** A linear scan of $K \le 10$ counters beats any map. For large $K$, a hash map plus a "global offset" makes the decrement round $O(1)$ amortized.
+- **Fixed-size nodes.** In the Destiny solution a node is two arrays of $K = 4$ integers; an insertion into a 5-element array finds the cut among at most 8 counts. A segment tree of $3 \cdot 10^5$ leaves then takes about 40 MB.
+- **Reading fast.** At $2 \cdot 10^6$ numbers, `fread` into a 64 KB buffer reads the input in milliseconds; `cin` without `sync_with_stdio(false)` would not fit in 1 s on most judges.
+- **Conservative update** for Count-Min: add only to the cells currently equal to the minimum (raised to the new minimum). It never increases the error and often lowers it, but the sketch is no longer linear (two sketches cannot be added).
+- **Hash keys.** Reduce keys into $[0, p)$ before hashing; for strings, hash them to integers first ([Hashing](../../strings/hashing/)).
+
+## Connections And History
+
+- **Randomized algorithms.** Count-Min, reservoir sampling and Bloom filters are textbook applications of universal hashing and of Markov's inequality ([Randomized Algorithms](../randomized-algorithms/), [Probabilistic Analysis](../probabilistic-analysis-tail-bounds/)).
+- **Data structures.** Mergeable summaries are segment-tree monoids ([Segment Tree](../../data-structures/segment-tree/)); a [wavelet tree](../../data-structures/wavelet-tree/) answers the same range-majority queries through medians.
+- **Online and parallel computing.** A stream is an online input; merging is a reduction, so the same summaries are computed in parallel ([Parallel Algorithms](../parallel-algorithms/)).
+- **History.** Boyer and Moore found the majority vote around 1980 (technical report 1981, published in 1991). Misra and Gries generalized it in 1982; it was rediscovered as the "Frequent" algorithm by Demaine, López-Ortiz and Munro (2002) and Karp, Shenker and Papadimitriou (2003). Bloom's filter is from 1970. Vitter's 1985 paper analyzed reservoir sampling and credited Algorithm R to Waterman. Flajolet and Martin's probabilistic counting is from 1985 and HyperLogLog from 2007. Alon, Matias and Szegedy (1996) founded the theory of streaming algorithms; Count-Min is from 2005.
+
+## Check Yourself
+
+1. How many counters does Misra-Gries need to find every value occurring more than 1% of the time?
+
+<Hint title="Answer">
+$K + 1 = 100$, so $K = 99$ counters ([Theorem 2](#theorem-2-misra-gries-heavy-hitters)); then a second pass removes the false candidates.
+</Hint>
+
+2. **Find the bug.** A student's Boyer-Moore starts with `cand = a[1]`, `cnt = 0` and runs `if (cnt == 0) cnt = 1; else if (x == cand) ++cnt; else --cnt;`. On which input does it fail?
+
+<Hint title="Answer">
+At a counter of 0 it never takes the new item as the candidate. On `1 2 2`: 1 with count 1, 2 cancels it, then 2 sets the count to 1 but the candidate stays 1: output 1, the majority is 2. This is the kit's first injected bug; it fails every edge case and the sample.
+</Hint>
+
+3. Count-Min with $w = 1000$, $d = 5$, a stream of total weight $10^6$. What error bound holds for one query, and with which probability?
+
+<Hint title="Answer">
+$\hat f(x) \le f(x) + e \cdot 10^6 / 1000 \approx f(x) + 2718$ with probability at least $1 - e^{-5} \approx 0.993$ ([Theorem 4](#theorem-4-count-min)), if the five hash functions are independent and universal and the updates are nonnegative.
+</Hint>
+
+4. **Is the condition still valid?** Theorem 4 with updates $+1$ and $-1$ (deletions), but every count stays nonnegative. Does part 1 still hold?
+
+<Hint title="Answer">
+Yes for part 1: a cell is the sum of the **current** counts of the items hashed to it, and those are all nonnegative, so it is still at least $f(x)$. Part 2 holds with $n$ = the current total (the "strict turnstile" model). It is when individual counts can go negative that the minimum stops being an upper estimate.
+</Hint>
+
+5. You must sample one line uniformly from a file whose length you do not know, in one pass with $O(1)$ memory. How?
+
+<Hint title="Answer">
+Reservoir sampling with $k = 1$: keep line $i$ with probability $1/i$. By [Theorem 5](#theorem-5-reservoir-sampling-is-uniform), every line ends up chosen with probability $1/n$.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "$n = 10^7$, memory 4 MB, print the value that occurs more than $n/2$ times." (b) "For each query, the most frequent value in $a[l..r]$." (c) "For each query, the smallest value occurring more than $(r - l + 1)/3$ times in $a[l..r]$." (d) "Count the distinct values in $a[l..r]$ for each query, exactly." (e) "Answer 'was this URL seen before?' with at most 1% false positives in 2 MB for $10^6$ URLs."
+
+<Hint title="Answer">
+(a) Boyer-Moore (Theorem 1). (b) not this page: the mode has no small mergeable summary; Mo's algorithm. (c) this page: a segment tree of Misra-Gries with $K = 2$ plus exact counts (Theorem 3). (d) not this page: offline with a Fenwick tree; HyperLogLog is only approximate. (e) Bloom: $10^6$ items in $1.6 \cdot 10^7$ bits is 16 bits per item, far more than the $\approx 9.6$ bits that 1% needs.
+</Hint>
+
+## Practice Ladder
+
+All three are contest problems on the core idea; no VNOJ problem in our index fits.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P2397 - yyy loves Maths VI (mode)', url: 'https://www.luogu.com.cn/problem/P2397', note: 'the motivating problem: Boyer-Moore under a 5 MB limit, majority guaranteed (Luogu label 普及−; placed by feel)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P3765 - President Election (总统选举)', url: 'https://www.luogu.com.cn/problem/P3765', note: 'range majority with point updates: a segment tree of Boyer-Moore pairs plus order-statistics sets (Luogu label 省选/NOI−; placed by feel)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '840D - Destiny', url: 'https://codeforces.com/problemset/problem/840/D', note: 'range frequency above len/k for k up to 5: Misra-Gries with 4 counters in a segment tree (rating 2500)' },
+	]}
+/>
+
+For *President Election*:
+
+<Hint n={1}>
+The only possible majority of $[l, r]$ is the Boyer-Moore candidate of the range, and Boyer-Moore pairs merge (Theorem 3 with $K = 1$): a segment tree with point updates gives it in $O(\log n)$.
+</Hint>
+
+<Hint n={2}>
+The candidate still has to be counted: keep for each candidate an ordered set of the voters who currently vote for it, and count those in $[l, r]$ with two rank queries.
+</Hint>
+
+For *Destiny*:
+
+<Hint n={1}>
+$\mathit{len}/k \ge \mathit{len}/5$. Which summary keeps every value above $\mathit{len}/5$, and how many counters does it need?
+</Hint>
+
+<Hint n={2}>
+Misra-Gries with $K = 4$ counters per segment-tree node, merged as in Theorem 3; then count each of the at most 4 candidates with its sorted list of positions and take the smallest that passes.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Streaming sketches: contest checklist">
+
+**Key takeaways:**
+
+- Boyer-Moore: one candidate, one counter; the candidate is the majority **if** one exists.
+- Misra-Gries with $K$ counters: $f - n/(K + 1) \le \hat f \le f$; mergeable, so segment trees work.
+- Count-Min: never low; $+\,e n / w$ with probability $\ge 1 - e^{-d}$ (independent universal hashes, nonnegative updates).
+- Reservoir: keep item $i$ with probability $k/i$ in a random slot; exactly uniform.
+- Bloom: no false negatives; about $(1 - e^{-hn/m})^h$ false positives.
+
+**Recognition cues:** a memory limit far below the input size, "occurs more than half / more than $\mathit{len}/k$ times", "approximately how often", "a random sample", "seen before?".
+
+**Core to know by heart:**
+
+```cpp
+// Boyer-Moore
+if (cnt == 0) cand = x, cnt = 1; else if (x == cand) ++cnt; else --cnt;
+// Misra-Gries merge: add counters, then subtract the (K+1)-th largest count and drop non-positive ones
+// Reservoir: ++seen; if (sample.size() < k) push; else { j = rand() % seen; if (j < k) sample[j] = x; }
+```
+
+**Before submitting:**
+
+- is a majority guaranteed? If not, count the candidate ([Wrong Reasoning 1](#wrong-reasoning));
+- "more than" means `2 * f > len` and `f * k > len` ([Wrong Reasoning 3](#wrong-reasoning));
+- $K + 1 \ge k$ counters for a $\mathit{len}/k$ threshold ([Theorem 2](#theorem-2-misra-gries-heavy-hitters));
+- input read with a buffer when $n$ is in the millions ([Special Cases](#special-cases-and-optimizations)).
+
+**Limits ↔ complexity:** Boyer-Moore $n \le 10^8$ with fast input; segment tree of summaries $n, q \le 5 \cdot 10^5$ with $K \le 5$; Count-Min any $n$, $O(d)$ per item.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The 5 MB problem: why sorting does not fit.
+2. (10 min) Removing two different values keeps the majority; Boyer-Moore on the board; the pairing proof.
+3. (10 min) Misra-Gries: the worked example, the invariant $n - W \ge (K + 1)D$.
+4. (10 min) Merging, and the segment tree for Destiny.
+5. (10 min) Count-Min: the table in the player, the Markov plus independence proof.
+
+**Homework:** P2397 and P3765.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Reservoir sampling: the induction proof; students run it with dice for $k = 1$, $n = 3$.
+7. (15 min) Bloom filters: no false negatives, the false-positive estimate and its hypothesis; HyperLogLog as reading.
+8. (15 min) Students write the randomized range-majority check and compare with the segment tree on the kit's max tests.
+
+**Homework:** Destiny; strong students read the XOR filter paper's peeling construction.
+
+**Board example:** `1 2 3 1 2 4 1 5 2 1 6 1 2 7` with $K = 2$.
+
+**Questions to ask:** "Why does removing $K + 1$ distinct items keep the heavy hitters?" "Why is the Count-Min estimate never low?" "Why does the reservoir proof need the draw from $\{0..i-1\}$, not $\{0..i\}$?"
+
+**Typical mistakes:** Wrong Reasoning 1, 3 and 4; reading input with `cin` at $2 \cdot 10^6$ numbers.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- R. S. Boyer, J S. Moore, *MJRTY: A Fast Majority Vote Algorithm*, in R. S. Boyer (ed.), Automated Reasoning: Essays in Honor of Woody Bledsoe, Kluwer 1991, pp. 105–117.
+- J. Misra, D. Gries, *Finding repeated elements*, Science of Computer Programming 2(2), 1982.
+- P. K. Agarwal, G. Cormode, Z. Huang, J. M. Phillips, Z. Wei, K. Yi, *Mergeable summaries*, PODS 2012; ACM Transactions on Database Systems 38(4), 2013.
+- G. Cormode, S. Muthukrishnan, *An improved data stream summary: the count-min sketch and its applications*, Journal of Algorithms 55(1), 2005.
+- J. S. Vitter, *Random sampling with a reservoir*, ACM Transactions on Mathematical Software 11(1), 1985.
+- B. H. Bloom, *Space/time trade-offs in hash coding with allowable errors*, Communications of the ACM 13(7), 1970; P. Bose, H. Guo, E. Kranakis, A. Maheshwari, P. Morin, J. Morrison, M. Smid, Y. Tang, *On the false-positive rate of Bloom filters*, Information Processing Letters 108(4), 2008.
+- P. Flajolet, G. N. Martin, *Probabilistic counting algorithms for data base applications*, Journal of Computer and System Sciences 31(2), 1985; P. Flajolet, É. Fusy, O. Gandouet, F. Meunier, *HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm*, AofA 2007, DMTCS Proceedings.
+- B. Fan, D. G. Andersen, M. Kaminsky, M. Mitzenmacher, *Cuckoo filter: practically better than Bloom*, CoNEXT 2014; T. M. Graf, D. Lemire, *Xor filters: faster and smaller than Bloom and cuckoo filters*, ACM Journal of Experimental Algorithmics 25, 2020.
+- M. T. Goodrich, M. Mitzenmacher, *Invertible Bloom lookup tables*, Allerton 2011; D. Eppstein, M. T. Goodrich, F. Uyeda, G. Varghese, *What's the difference? Efficient set reconciliation without prior context*, SIGCOMM 2011.
+- M. Charikar, K. Chen, M. Farach-Colton, *Finding frequent items in data streams*, ICALP 2002; Theoretical Computer Science 312(1), 2004.
+- N. Alon, Y. Matias, M. Szegedy, *The space complexity of approximating the frequency moments*, STOC 1996; Journal of Computer and System Sciences 58(1), 1999.
+- M. Mitzenmacher, E. Upfal, *Probability and Computing*, 2nd ed., Cambridge University Press 2017: Bloom filters, universal hashing, reservoir-style sampling.
+
+**Repo anchors:**
+
+- Template: [streaming-sketches.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/streaming-sketches.cpp) (with its `.test.cpp`)
+- Notes: [Majority Vote](../../../practice/ladders/advanced/streaming-sketches/majorityvote/), [President Election](../../../practice/ladders/advanced/streaming-sketches/presidentelection/), [Destiny](../../../practice/ladders/advanced/streaming-sketches/destiny/), [Streaming Sketches ladder](../../../practice/ladders/advanced/streaming-sketches/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Wavelet Tree](../../data-structures/wavelet-tree/) for range majority through medians and range $k$-th, [PBDS](../../data-structures/pbds-order-statistics/) for the order-statistics sets, and [Randomized Algorithms](../randomized-algorithms/) for more hashing and sampling.

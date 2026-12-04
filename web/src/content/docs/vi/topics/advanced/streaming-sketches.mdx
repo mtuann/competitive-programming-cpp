@@ -1,0 +1,588 @@
+---
+title: "Sketch trên luồng dữ liệu"
+description: "Các bản tóm tắt một lượt đọc, vừa trong bộ nhớ rất nhỏ, mỗi loại kèm bảo đảm và giả thiết: bỏ phiếu đa số Boyer-Moore, phần tử xuất hiện nhiều của Misra-Gries với cận n/(K+1) (gộp được, nên đặt được vào cây phân đoạn), Count-Min với băm phổ dụng, lấy mẫu reservoir và bộ lọc Bloom; HyperLogLog, bộ lọc cuckoo, bộ lọc XOR và IBLT ở dạng đọc thêm."
+level: 4
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 100
+prerequisites:
+  - topics/advanced/randomized-algorithms
+  - topics/advanced/probabilistic-analysis-tail-bounds
+  - topics/data-structures/hash-tables-universal-perfect
+related:
+  - topics/data-structures/segment-tree
+  - topics/data-structures/wavelet-tree
+  - topics/data-structures/pbds-order-statistics
+  - topics/strings/hashing
+  - topics/advanced/online-algorithms
+  - topics/advanced/parallel-algorithms
+templates:
+  - templates/advanced/streaming-sketches.cpp
+translation:
+  sourceHash: "b3f9a6fc6ce4"
+  status: draft
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import MisraGriesViz from '~/components/viz/streaming-sketches/MisraGriesViz.svelte';
+import CountMinViz from '~/components/viz/streaming-sketches/CountMinViz.svelte';
+import { BM_SAMPLE, cmDemo, mgDemo } from '~/components/viz/streaming-sketches/streaming';
+import { cmWorkedSteps, mgWorkedSteps } from '~/components/viz/streaming-sketches/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const MS = mgWorkedSteps();
+export const CS = cmWorkedSteps();
+
+*Lộ trình cốt lõi (50 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (100 phút):* cả trang, kể cả bộ lọc Bloom, đếm số phần tử phân biệt (HyperLogLog), bộ lọc cuckoo và XOR, và bảng tra Bloom khả nghịch.
+
+Một **luồng** (stream) là input bạn chỉ được đọc một lần, theo thứ tự, và không lưu lại được: nhật ký $10^9$ gói tin, hay trong đề thi là $2 \cdot 10^6$ số với giới hạn bộ nhớ 5 MB. Một **sketch** là bản tóm tắt nhỏ của luồng, trả lời một loại câu hỏi, chính xác hoặc với sai số đã chứng minh. Trang này dạy năm loại: **bỏ phiếu đa số Boyer-Moore**, phần tử xuất hiện nhiều của **Misra-Gries**, sketch **Count-Min**, **lấy mẫu reservoir** và **bộ lọc Bloom**.
+Với thi lập trình, điều hữu ích nhất không phải là tiết kiệm bộ nhớ, mà là bản tóm tắt Boyer-Moore và Misra-Gries **gộp được**, nên một cây phân đoạn chứa chúng trả lời được "giá trị nào xuất hiện hơn $\mathit{len}/k$ lần trong $a[l..r]$?".
+
+## Nhìn nhanh
+
+- **Dùng khi:**
+  - giới hạn bộ nhớ quá nhỏ để lưu input (vài MB cho hàng triệu số) và câu hỏi là "phần tử đa số", "các giá trị xuất hiện nhiều", "một mẫu ngẫu nhiên";
+  - truy vấn đoạn hỏi giá trị chiếm hơn nửa, hoặc hơn $\mathit{len}/k$, của đoạn: cây phân đoạn của các bản tóm tắt gộp được cho ra **ứng viên**, và một lần đếm chính xác kiểm tra chúng;
+  - chỉ cần số đếm gần đúng với sai số một phía (Count-Min), hoặc chỉ cần "có thể đã gặp / chắc chắn chưa gặp" (Bloom).
+- **Không dùng khi:**
+  - bộ nhớ đủ cho bảng băm hoặc sắp xếp: hãy đếm chính xác ([Bảng băm](../../data-structures/hash-tables-universal-perfect/));
+  - câu hỏi là mode (giá trị xuất hiện nhiều nhất) không kèm ngưỡng: mode có thể xuất hiện ít hơn nhiều so với $n/(K + 1)$ lần, nên Misra-Gries không hứa gì về nó; với mode trên đoạn hãy dùng phương pháp offline (thuật toán Mo);
+  - đáp án phải chính xác và không có gì bảo đảm tồn tại phần tử đa số: Boyer-Moore và Misra-Gries chỉ trả về ứng viên, cần một lượt đọc thứ hai để kiểm tra.
+- **Ý tưởng chính:** **triệt tiêu các phần tử khác nhau.** Bỏ $K + 1$ phần tử đôi một khác nhau khỏi một đa tập không bao giờ làm thay đổi tập các giá trị xuất hiện hơn $n/(K + 1)$ lần, vì mỗi giá trị như vậy mất tối đa một bản sao trong khi ngưỡng cũng giảm đúng một bản sao. Boyer-Moore là $K = 1$. Count-Min và Bloom dùng băm thay vào đó: va chạm chỉ có thể **cộng thêm** vào bộ đếm hoặc bật thêm bit, nên sai số chỉ về một phía.
+- **Độ phức tạp:** Boyer-Moore $O(1)$ mỗi phần tử và bộ nhớ $O(1)$; Misra-Gries $O(K)$ mỗi phần tử và bộ nhớ $O(K)$, gộp $O(K \log K)$; Count-Min $O(d)$ mỗi phần tử và bộ nhớ $O(w d)$ với $w = \lceil e/\varepsilon \rceil$, $d = \lceil \ln(1/\delta) \rceil$; reservoir $O(1)$ mỗi phần tử và bộ nhớ $O(k)$; Bloom $O(h)$ mỗi phần tử và $m$ bit.
+- **Template:** [streaming-sketches.cpp](#template): `MajorityVote`, `MisraGries(K)`, `CountMin(width, depth, rng)`, `Reservoir<T>(k, rng)`, `Bloom(bits, hashes, rng)`. Phần tử kiểu `long long`; mọi mảng đánh chỉ số từ 0. Trong các lời giải, mảng và đoạn đánh chỉ số từ 1, gồm cả hai đầu, như trong đề.
+- **Bẫy chính:** bản tóm tắt cho **ứng viên**, không cho đáp án. Boyer-Moore trên 1 2 3 in ra 3, không phải phần tử đa số. Hãy đếm lại ứng viên, trừ khi đề bảo đảm tồn tại phần tử đa số.
+- **Học xong bạn có thể:**
+  1. chạy tay Boyer-Moore và Misra-Gries và chứng minh bảo đảm của chúng;
+  2. gộp hai bản tóm tắt và dùng cây phân đoạn của chúng cho truy vấn phần tử đa số và tần suất trên đoạn;
+  3. chọn kích thước Count-Min cho $\varepsilon$ và $\delta$ cho trước và chứng minh bảo đảm của nó từ băm phổ dụng;
+  4. giữ một mẫu ngẫu nhiên đều của một luồng không biết trước độ dài, và chứng minh nó đều;
+  5. giải thích sai số một phía của bộ lọc Bloom và ước lượng tỉ lệ dương tính giả;
+  6. (Đi sâu hơn) nói được HyperLogLog, bộ lọc cuckoo, bộ lọc XOR và IBLT làm gì và chính xác đến đâu, kèm giả thiết.
+
+## Trước khi bắt đầu
+
+- **Băm phổ dụng** ([Bảng băm](../../data-structures/hash-tables-universal-perfect/)): họ hàm $H$ vào $\{0, \dots, w - 1\}$ là phổ dụng nếu $\Pr_{h \in H}[h(x) = h(y)] \le 1/w$ với mọi $x \ne y$. Với số nguyên tố $p$ và khóa trong $[0, p)$, họ $h_{a,b}(x) = ((a x + b) \bmod p) \bmod w$ với $a \in [1, p)$, $b \in [0, p)$ là phổ dụng.
+- **Kỳ vọng và bất đẳng thức Markov** ([Phân tích xác suất](../probabilistic-analysis-tail-bounds/)): tính tuyến tính của kỳ vọng, và $\Pr[X \ge t] \le E[X]/t$ với $X \ge 0$, $t > 0$.
+- **Biến cố độc lập:** nếu $d$ biến cố độc lập và mỗi biến cố có xác suất tối đa $q$, thì cả $d$ cùng xảy ra với xác suất tối đa $q^d$.
+- **Cây phân đoạn** ([Cây phân đoạn](../../data-structures/segment-tree/)): một truy vấn đoạn ghép $O(\log n)$ giá trị nút bằng một phép gộp có tính kết hợp.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Trong luồng 4 4 1 4 2 4 4, giá trị nào xuất hiện hơn $n/2$ lần? Hơn $n/3$ lần?
+2. Biến ngẫu nhiên $X \ge 0$ có $E[X] = 2$. Hãy chặn $\Pr[X \ge 2e]$.
+3. Ba biến cố độc lập, mỗi biến cố có xác suất tối đa $1/e$. Hãy chặn xác suất cả ba cùng xảy ra.
+
+<Hint title="Đáp án">
+1. $n = 7$; 4 xuất hiện 5 lần. $5 > 3.5$ và $5 > 7/3$: 4 là đáp án của cả hai câu, và là giá trị duy nhất trên $7/3$.
+2. Markov: $\Pr[X \ge 2e] \le 2 / (2e) = 1/e \approx 0.37$. Đây là một hàng của Count-Min.
+3. $(1/e)^3 = e^{-3} \approx 0.05$. Đây là lý do ba hàng Count-Min cho $\delta \approx 5\%$.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| stream, pass | luồng, lượt đọc | input đọc một lần theo thứ tự; lượt thứ hai đọc lại nó (làm được trong đề thi nếu bạn đã lưu, hoặc input đọc lại được) |
+| frequency $f(x)$ | tần suất | số lần $x$ xuất hiện trong luồng; $n = \sum_x f(x)$ |
+| majority, heavy hitter | phần tử đa số, phần tử xuất hiện nhiều | giá trị có $f(x) > n/2$; với ngưỡng $1/(K + 1)$: giá trị có $f(x) > n/(K + 1)$ |
+| candidate | ứng viên | giá trị bản tóm tắt báo ra; phải kiểm tra lại, trừ khi có bảo đảm biến nó thành đáp án |
+| mergeable summary | bản tóm tắt gộp được | bản tóm tắt của phép nối $A B$ tính được chỉ từ bản tóm tắt của $A$ và của $B$, với cùng bảo đảm sai số |
+| one-sided error | sai số một phía | ước lượng không bao giờ thấp hơn (Count-Min) hoặc không bao giờ sai theo một chiều (Bloom: không bao giờ nói "không" sai) |
+| false positive | dương tính giả | bộ lọc Bloom trả lời "có thể có" cho phần tử chưa từng được chèn |
+| reservoir | reservoir (bể mẫu) | $k$ phần tử được giữ lại bởi lấy mẫu reservoir |
+
+## Bài toán mở đầu: Tìm phần tử đa số với giới hạn 5 MB
+
+> Cho $n$ số nguyên dương; có một giá trị xuất hiện hơn $n/2$ lần. Hãy in giá trị đó.
+> Giới hạn: $1 \le n \le 2 \cdot 10^6 + 1$, $1 \le a_i \lt 2^{31}$; thời gian 1 s, **bộ nhớ 5 MB**.
+
+Đây là bài Luogu [P2397 yyy loves Maths VI (mode)](https://www.luogu.com.cn/problem/P2397) (đề đọc từ trang đã lưu, 2026-12-03). Ghi chú: [Majority Vote](../../../practice/ladders/advanced/streaming-sketches/majorityvote/).
+
+| Input mẫu | Output mẫu |
+| --- | --- |
+| `5`<br />`2 3 3 3 3` | `3` |
+
+Khó khăn nằm ở bộ nhớ. Lưu $2 \cdot 10^6$ số kiểu `int` tốn 8 MB, vượt giới hạn, nên không sắp xếp và không băm được. Ta cần đáp án sau **một lượt đọc** với $O(1)$ bộ nhớ phụ, và đọc nhanh (`fread`), vì `cin` có bộ đệm riêng và `scanf` từng số đều chậm ở cỡ này.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn
+
+Lưu hết và sắp xếp: phần tử đa số là phần tử giữa $a_{\lceil n/2 \rceil}$ của mảng đã sắp xếp, vì một dãy hơn $n/2$ giá trị bằng nhau liên tiếp phải phủ qua vị trí giữa. Hoặc đếm bằng bảng băm. Cả hai đều dùng $\Theta(n)$ bộ nhớ: ở đây là 8 MB.
+
+### Nhận xét: bỏ đi hai giá trị khác nhau vẫn giữ được phần tử đa số
+
+Bỏ hai giá trị **khác nhau** bất kỳ ra khỏi luồng. Phần tử đa số $x$ mất tối đa một bản sao, còn $n$ giảm 2, nên $f(x) > n/2$ vẫn đúng: $f(x) - 1 > (n - 2)/2$. Lặp lại cho đến khi mọi phần tử còn lại bằng nhau: phần còn lại là phần tử đa số (nếu tồn tại).
+
+Boyer-Moore làm việc này trong một lượt đọc với một ứng viên và một bộ đếm. Bộ đếm là số bản sao chưa được ghép cặp của ứng viên. Phần tử mới bằng ứng viên thì tăng bộ đếm; phần tử khác thì được **ghép cặp** với một bản sao của ứng viên và cả hai bị bỏ (giảm bộ đếm); khi bộ đếm bằng 0, phần tử tiếp theo thành ứng viên.
+
+Với $K$ bộ đếm thay vì một, cùng ý tưởng đó bỏ mỗi lần $K + 1$ phần tử đôi một khác nhau và giữ mọi giá trị có $f(x) > n/(K + 1)$. Đó là Misra-Gries ([Định lý 2](#định-lý-2-phần-tử-xuất-hiện-nhiều-của-misra-gries)).
+
+### Năm loại sketch
+
+| Câu hỏi | Sketch | Bảo đảm (kèm giả thiết) | Bộ nhớ |
+| --- | --- | --- | --- |
+| phần tử đa số, nếu tồn tại | Boyer-Moore | ứng viên là phần tử đa số nếu tồn tại | $O(1)$ |
+| mọi giá trị trên $n/(K+1)$ | Misra-Gries, $K$ bộ đếm | $f(x) - n/(K + 1) \le \hat f(x) \le f(x)$; tất định; gộp được | $O(K)$ |
+| số đếm gần đúng của mọi phần tử | Count-Min, $w \times d$ | $f(x) \le \hat f(x)$; $\hat f(x) \le f(x) + \varepsilon n$ với xác suất $\ge 1 - \delta$ (hàm băm phổ dụng, số đếm không âm) | $O(w d)$ |
+| mẫu đều gồm $k$ phần tử | reservoir (Algorithm R) | mọi tập con $k$ phần tử đồng khả năng | $O(k)$ |
+| "đã gặp chưa?" | bộ lọc Bloom | không có âm tính giả; dương tính giả khoảng $(1 - e^{-hn/m})^h$ | $m$ bit |
+
+### Mở rộng tới đâu
+
+| Bài, input | Vét cạn | Cận đã chứng minh | Đo được (bộ kiểm thử, -O2) |
+| --- | --- | --- | --- |
+| phần tử đa số, $n = 2 \cdot 10^6 + 1$ | sắp xếp, 8 MB | một lượt, bộ nhớ $O(1)$ | 0.05 đến 0.26 s; bộ đệm input 64 KB |
+| đa số trên đoạn có cập nhật, $n = m = 5 \cdot 10^5$, $\sum k \le 10^6$ | $O(n)$ mỗi vòng, $2.5 \cdot 10^{11}$ | $O((n + m + \sum k) \log n)$ | 0.77 đến 1.33 s, 77 MB |
+| đoạn $> \mathit{len}/k$, $n = q = 3 \cdot 10^5$, $k \le 5$ | $O(n)$ mỗi truy vấn, $9 \cdot 10^{10}$ | $O(n K^2 + q (K^2 \log n + K \log n))$, $K = 4$ | 0.23 đến 1.06 s |
+
+Thời gian lấy từ nhiều lần chạy trên một máy dùng chung đang tải nặng, nên các cận trên là bi quan. Bộ nhớ hệ điều hành đo được cho chương trình tìm phần tử đa số là khoảng 9 MB, gần như toàn bộ là của chính tiến trình (thư viện chạy C++); dữ liệu riêng của chương trình chỉ là bộ đệm 64 KB và ba con số. Các judge áp giới hạn 5 MB thường đo theo cách khác; điều quan trọng là chương trình không cấp phát gì tỉ lệ với $n$.
+
+## Ví dụ minh họa từng bước
+
+Chạy Misra-Gries với $K = 2$ bộ đếm trên 14 phần tử `1 2 3 1 2 4 1 5 2 1 6 1 2 7`. Giá trị 1 xuất hiện 5 lần, hơn $14/3 \approx 4.67$; giá trị 2 xuất hiện 4 lần, không hơn $14/3$.
+
+<ArrayPointersFrame demo={mgDemo} step={0} lang="vi" />
+
+### Bước 1: Giá trị khác nhau thứ ba xuất hiện
+
+<ArrayPointersFrame demo={mgDemo} step={MS.full} lang="vi" />
+
+Điều cần để ý: 1 và 2 đã chiếm hai bộ đếm trống. Phần tử thứ ba, 3, chưa có bộ đếm và không còn chỗ. Template vẫn thêm nó vào, nên danh sách giờ có $K + 1 = 3$ giá trị khác nhau, rồi **rút gọn**: trừ số đếm lớn thứ $K + 1$, ở đây là 1, khỏi mọi bộ đếm.
+
+### Bước 2: Lần rút gọn bỏ cả ba
+
+<ArrayPointersFrame demo={mgDemo} step={MS.cutAll} lang="vi" />
+
+Điều cần để ý: cả ba bộ đếm về 0 và biến mất. Ba phần tử khác nhau (một số 1, một số 2, một số 3) bị bỏ: một **lượt trừ**, $d = 1$. Điều tương tự xảy ra sau `1 2 4` và sau `1 5 2`: $d = 3$ sau 9 phần tử, và mọi bộ đếm lại trống.
+
+### Bước 3: Một lượt trừ giữ lại giá trị nặng
+
+<ArrayPointersFrame demo={mgDemo} step={MS.cut} lang="vi" />
+
+Điều cần để ý: lần này 1 đến hai lần (bộ đếm 2) trước khi danh sách tràn vì 6 và 2. Trừ 1 để lại 1 với số đếm 1 và bỏ 6 và 2. Đó là lượt $d = 4$.
+
+### Bước 4: Các bộ đếm cuối cùng
+
+<ArrayPointersFrame demo={mgDemo} step={MS.done} lang="vi" />
+
+Điều cần để ý: các bộ đếm là 1 (số đếm 1) và 7 (số đếm 1). Ước lượng của 1 là $5 - 4 = 1$: thấp hơn đúng $d = 4 \le 14/3$, trường hợp xấu nhất định lý cho phép, và 1 vẫn giữ một bộ đếm, đúng như phải thế. Giá trị 2 mất bộ đếm: với 4 bản sao nó không vượt $n/3$, nên không có hứa hẹn nào. Giá trị 7 là **ứng viên giả** (1 bản sao): lượt đọc thứ hai loại nó.
+
+**Boyer-Moore** là cùng lần chạy với $K = 1$. Trên input mẫu P2397 `2 3 3 3 3`: 2 thành ứng viên, 3 triệt tiêu nó, rồi 3 thành ứng viên và kết thúc với số đếm 3.
+
+<ArrayPointersFrame demo={mgDemo} input={BM_SAMPLE} step={MS.bmDone} lang="vi" />
+
+## Bài tập có hướng dẫn
+
+Trình phát thứ nhất chạy `MisraGries::add` của template (đặt $K = 1$ để được Boyer-Moore). Trình phát thứ hai chạy `CountMin::add` và `estimate` trên một bảng nhỏ; để số dễ đọc, nó băm với $p = 101$ thay cho $2^{61} - 1$. Bạn hãy sửa input hoặc bấm Random.
+
+<MisraGriesViz client:visible lang="vi" />
+
+<CountMinViz client:visible lang="vi" />
+
+1. Trước khi chạy: chạy Boyer-Moore ($K = 1$) trên `1 2 3`. Ứng viên là gì, và có phải phần tử đa số không?
+2. Chạy $K = 1$ trên `1 1 2 2 1` và trên `2 2 1 1 1`. Cùng ứng viên không? Cùng số đếm cuối không?
+3. Trong trình phát thứ nhất, hãy cho một luồng 12 phần tử với $K = 3$ mà một giá trị xuất hiện đúng 3 lần ($= n/(K + 1)$) mất bộ đếm.
+4. Trong trình phát thứ hai, chạy ví dụ. Phần tử nào bị ước lượng thừa, thừa bao nhiêu? Có giữ được $\varepsilon n$ không?
+5. Trong trình phát thứ hai, đặt độ sâu bằng 1 rồi bằng 3 trên cùng luồng. Những ước lượng nào thay đổi?
+
+<Hint title="Kiểm tra 1">
+1 thành ứng viên, 2 triệt tiêu nó, 3 thành ứng viên với số đếm 1. Output là 3, nhưng 3 chỉ xuất hiện một lần: không có phần tử đa số. Boyer-Moore chỉ hứa "nếu có phần tử đa số thì nó là ứng viên"; không có bảo đảm đó, bạn phải đếm lại ứng viên ở lượt thứ hai.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Cả hai đều kết thúc với ứng viên 1 và số đếm 1. Với `1 1 2 2 1`, hai số 2 triệt tiêu hai số 1, rồi 1 bắt đầu lại; với `2 2 1 1 1`, hai số 1 đầu triệt tiêu hai số 2 và số 1 cuối bắt đầu lại. Số đếm cuối không phải $f(1) = 3$. Chứng minh của [Định lý 1](#định-lý-1-bỏ-phiếu-đa-số-boyer-moore) chỉ cho $\mathit{cnt} \ge 2 f(x) - n$, ở đây $2 \cdot 3 - 5 = 1$, và cả hai lần chạy đạt đúng cận đó.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+Một ví dụ: `1 2 3 4 1 2 3 4 1 2 3 4` với $K = 3$. Mỗi phần tử khác nhau thứ tư kích hoạt một lượt trừ xóa cả bốn bộ đếm, nên mọi giá trị kết thúc ở 0 dù mỗi giá trị xuất hiện $3 = 12/4$ lần. Định lý dùng bất đẳng thức chặt: chỉ các giá trị có $f(x) > n/(K + 1)$ mới chắc chắn sống sót.
+</Hint>
+
+<ArrayPointersFrame demo={cmDemo} step={CS.over} lang="vi" />
+
+<Hint title="Kiểm tra 4">
+Chỉ 20 bị ước lượng thừa: số đếm thật là 1 và ô nhỏ nhất của nó chứa 2, vì ở hàng 0 nó dùng chung ô với 5 (hình trên). Cận là $e n / w = e \cdot 9 / 4 \approx 6.1$; thừa 1 còn rất xa cận. Các phần tử khác có số đếm chính xác vì ở ít nhất một hàng không phần tử nào khác dùng chung ô với chúng.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+Với độ sâu 1 chỉ dùng hàng 0: 7 và 12 chung một ô (ước lượng 3 và 3 so với 2 và 1), 5 và 20 cũng vậy (2 và 2 so với 1 và 1). Với độ sâu 3 chỉ còn 20 bị thừa. Thêm hàng chỉ có thể làm ước lượng giảm: min trên nhiều hàng không lớn hơn min trên ít hàng. Đó là thừa số $e^{-d}$ của [Định lý 4](#định-lý-4-count-min).
+</Hint>
+
+## Vì sao đúng
+
+$f(x)$ là tần suất thật, $n$ là độ dài luồng (tổng trọng số), và $\hat f(x)$ là ước lượng.
+
+### Định lý 1: Bỏ phiếu đa số Boyer-Moore
+
+**Định lý 1 (Boyer và Moore).** Sau khi đọc hết luồng, gọi $(c, \mathit{cnt})$ là ứng viên và bộ đếm. Nếu có giá trị $x$ với $f(x) > n/2$ thì $c = x$.
+
+**Chứng minh.** Xem mỗi lần giảm là **ghép cặp** phần tử hiện tại với một bản sao đang lưu của ứng viên; cả hai bị bỏ, và hai giá trị khác nhau. Ở mọi thời điểm, các phần tử đã đọc chia thành các cặp rời nhau gồm hai giá trị khác nhau, cộng $\mathit{cnt}$ bản sao chưa ghép của $c$ (quy nạp theo ba nhánh của vòng lặp). Cuối cùng có $(n - \mathit{cnt})/2$ cặp, mỗi cặp chứa tối đa một bản sao của $x$. Vậy ít nhất $f(x) - (n - \mathit{cnt})/2 > n/2 - n/2 + \mathit{cnt}/2 \ge 0$ bản sao của $x$ chưa được ghép. Các phần tử chưa ghép đều là bản sao của $c$, nên $c = x$. $\blacksquare$
+
+Chứng minh cũng cho thấy output nghĩa là gì khi không có phần tử đa số: không gì cả. Giá trị nào cũng có thể được in ra (Kiểm tra 1).
+
+### Định lý 2: Phần tử xuất hiện nhiều của Misra-Gries
+
+`MisraGries(K)` của template giữ tối đa $K$ cặp (giá trị, số đếm). `add(x, w)` cộng $w$ vào bộ đếm của $x$, hoặc thêm cặp $(x, w)$; nếu giờ có $K + 1$ bộ đếm, `reduce` trừ $c^*$, số đếm lớn thứ $K + 1$, khỏi mọi bộ đếm và bỏ các bộ đếm về 0 hoặc thấp hơn. Với trọng số đơn vị thì $c^* = 1$ và đây là "giảm tất cả" kinh điển.
+
+**Định lý 2 (Misra và Gries 1982).** Gọi $D$ là tổng mọi $c^*$ đã trừ và $W$ là tổng các số đếm đang lưu. Khi đó với mọi giá trị $x$:
+
+$$f(x) - D \le \hat f(x) \le f(x), \qquad D \le \frac{n - W}{K + 1} \le \frac{n}{K + 1},$$
+
+trong đó $\hat f(x)$ là số đếm của $x$, bằng 0 nếu nó không có bộ đếm. Đặc biệt, mọi $x$ có $f(x) > n/(K + 1)$ đều giữ một bộ đếm ở cuối.
+
+**Chứng minh.** Cận trên: bộ đếm của $x$ chỉ tăng bằng chính trọng số của $x$. Cận dưới: một lần rút gọn hạ bộ đếm của $x$ đi $c^*$, hoặc bỏ nó khi số đếm tối đa $c^*$; dù thế nào $x$ mất tối đa $c^*$ mỗi lần rút gọn, nên tối đa $D$ tổng cộng (nếu $x$ quay lại sau đó, bộ đếm mới bắt đầu từ trọng số mới). Về $D$: ngay trước một lần rút gọn, $K + 1$ số đếm lớn nhất đều ít nhất $c^*$ (đó là cách chọn $c^*$), và mỗi số mất đúng $c^*$; mọi bộ đếm khác mất toàn bộ số đếm. Vậy $W$ giảm ít nhất $(K + 1) c^*$ trong khi $D$ tăng $c^*$, và một lần `add` tăng $W$ và $n$ cùng một lượng $w$. Bất biến $n - W \ge (K + 1) D$ đúng lúc đầu ($0 \ge 0$) và được cả hai thao tác giữ, và $W \ge 0$. Cuối cùng, nếu $f(x) > n/(K + 1) \ge D$ thì $\hat f(x) \ge f(x) - D > 0$. $\blacksquare$
+
+Với $K = 1$ ta lại được Định lý 1. Cận là chặt: trong ví dụ minh họa, $\hat f(1) = f(1) - D$ đúng bằng.
+
+### Định lý 3: Có thể gộp các bản tóm tắt
+
+`merge` cộng các bộ đếm của hai bản tóm tắt theo từng giá trị rồi rút gọn đến khi còn tối đa $K$ (một lần trừ số đếm lớn thứ $K + 1$ là đủ).
+
+**Định lý 3 (tính gộp được; Agarwal, Cormode, Huang, Phillips, Wei và Yi 2012).** Nếu các bản tóm tắt $S_A$ và $S_B$ của luồng $A$ và $B$ thỏa các bất biến của Định lý 2 ($f \ge \hat f \ge f - D$ và $n - W \ge (K + 1) D$), thì $\mathrm{merge}(S_A, S_B)$ thỏa chúng cho phép nối $A B$, với $D = D_A + D_B + c^*$.
+
+**Chứng minh.** Sau khi cộng bộ đếm, $\hat f(x) = \hat f_A(x) + \hat f_B(x)$ nằm giữa $f(x) - D_A - D_B$ và $f(x)$, và $n - W = (n_A - W_A) + (n_B - W_B) \ge (K + 1)(D_A + D_B)$. Lần rút gọn cuối giống bước trong Định lý 2: nó hạ mỗi số đếm tối đa $c^*$ và hạ $W$ ít nhất $(K + 1) c^*$. $\blacksquare$
+
+Vì vậy bản tóm tắt có thể nằm ở các nút của cây phân đoạn, dựng từ dưới lên và ghép lúc truy vấn theo hình cây bất kỳ. Với đoạn $[l, r]$ dài $\mathit{len}$, mọi giá trị có tần suất $> \mathit{len}/(K + 1)$ nằm trong tối đa $K$ ứng viên; đếm chính xác từng ứng viên (vị trí đã sắp xếp và tìm kiếm nhị phân) cho đáp án. Các cặp Boyer-Moore ($K = 1$) gộp theo cùng cách: bản tóm tắt của $A B$ ghép cặp hai ứng viên còn lại.
+
+### Định lý 4: Count-Min
+
+Sketch Count-Min có $d$ hàng, mỗi hàng $w$ bộ đếm, và các hàm băm $h_1, \dots, h_d$. `add(x, c)` cộng $c$ vào $T[r][h_r(x)]$ ở mọi hàng; `estimate(x)` trả về $\min_r T[r][h_r(x)]$.
+
+**Định lý 4 (Cormode và Muthukrishnan 2005).** Giả sử mọi cập nhật không âm, $n$ là tổng của chúng, và $h_1, \dots, h_d$ được chọn độc lập từ một họ phổ dụng vào $\{0, \dots, w - 1\}$. Khi đó với mọi phần tử $x$:
+
+1. $\hat f(x) \ge f(x)$, luôn luôn;
+2. $\Pr[\hat f(x) \ge f(x) + e n / w] \le e^{-d}$.
+
+Với $w = \lceil e/\varepsilon \rceil$ và $d = \lceil \ln(1/\delta) \rceil$: $\hat f(x) \le f(x) + \varepsilon n$ với xác suất ít nhất $1 - \delta$.
+
+**Chứng minh.** (1) Mỗi ô của $x$ chứa mọi cập nhật của $x$ cộng các cập nhật không âm khác. (2) Cố định hàng $r$ và đặt $X_r = T[r][h_r(x)] - f(x) = \sum_{y \ne x} f(y) [h_r(y) = h_r(x)]$. Theo tính phổ dụng và tính tuyến tính, $E[X_r] \le \sum_{y \ne x} f(y)/w \le n/w$. Theo Markov, $\Pr[X_r \ge e n / w] \le 1/e$. Các hàng dùng hàm độc lập, nên cả $d$ hàng cùng vượt $e n / w$ với xác suất tối đa $e^{-d}$, và chỉ khi đó min mới vượt. $\blacksquare$
+
+Hãy để ý các giả thiết. Độc lập từng cặp là nhiều hơn mức cần (tính phổ dụng đủ cho kỳ vọng), nhưng **độc lập giữa các hàng** là cần cho phép nhân. Với cập nhật âm, (1) sai và min không còn là ước lượng trên; khi đó dùng trung vị các hàng (Count-Median hoặc Count-Sketch). Bảo đảm tính cho từng truy vấn: với nhiều truy vấn cùng lúc, dùng chặn hợp (union bound). Hàm băm của template lấy khóa modulo $p = 2^{61} - 1$, nên tính phổ dụng đúng với khóa trong $[0, p)$.
+
+Với $\varepsilon = 0.01$, $\delta = 0.05$: $272 \times 3$ bộ đếm. Với $\varepsilon = \delta = 0.001$: $2719 \times 7$.
+
+### Định lý 5: Lấy mẫu reservoir là đều
+
+**Algorithm R** giữ $k$ phần tử đầu; phần tử thứ $i \gt k$ (đánh số từ 1) rút $j$ đều trong $\{0, \dots, i - 1\}$ và, nếu $j \lt k$, thay ô $j$.
+
+**Định lý 5.** Nếu các lần rút ngẫu nhiên độc lập và đều, thì sau $i \ge k$ phần tử, mọi tập con $k$ phần tử của $i$ phần tử đầu là reservoir với xác suất $1 / \binom{i}{k}$.
+
+**Chứng minh.** Quy nạp theo $i$; với $i = k$ reservoir là tập con duy nhất. Bước $i \to i + 1$, với một tập con $k$ phần tử cố định $S'$ của $i + 1$ phần tử đầu.
+Nếu phần tử $i + 1 \notin S'$: reservoir trước đó là $S'$ và phần tử mới bị loại: $\frac{1}{\binom{i}{k}} \cdot \frac{i + 1 - k}{i + 1}$.
+Nếu $i + 1 \in S'$: reservoir trước đó là $S' \setminus \{i + 1\}$ cộng một trong $i - k + 1$ phần tử khác $y$, và lần rút trúng ô của $y$: $(i - k + 1) \cdot \frac{1}{\binom{i}{k}} \cdot \frac{1}{i + 1}$.
+Cả hai đều bằng $\frac{i + 1 - k}{(i + 1)\binom{i}{k}} = \frac{1}{\binom{i + 1}{k}}$. $\blacksquare$
+
+Không cần biết trước độ dài luồng. Test của trang liệt kê cả $n!/k!$ dãy lần rút với $n \le 7$ và thấy mọi tập con xuất hiện đúng bằng số lần như nhau.
+
+### Bộ lọc Bloom: một định lý và một ước lượng
+
+Bộ lọc Bloom gồm $m$ bit và $h$ hàm băm; `add` bật $h$ bit, `maybe_contains` kiểm tra cả $h$ bit đều bật.
+
+**Không có âm tính giả (chứng minh).** Bit không bao giờ bị tắt, nên phần tử đã chèn luôn thấy mọi bit của nó bật. $\blacksquare$
+
+**Dương tính giả (ước lượng, trích dẫn).** Nếu các giá trị băm độc lập và đều, một bit cố định vẫn là 0 sau $n$ lần chèn với xác suất $(1 - 1/m)^{hn} \approx e^{-hn/m}$, và một phần tử mới là dương tính giả với xác suất khoảng $p_{\mathrm{fp}} \approx (1 - e^{-hn/m})^h$, nhỏ nhất gần $h = (m/n) \ln 2$. Đây là heuristic: các bit không độc lập, và Bose cùng cộng sự (2008) chỉ ra công thức không chính xác, dù rất gần với $m$ thực tế. Với 8 bit mỗi phần tử và $h = 5$ công thức cho $0.0217$; với 10 bit và $h = 7$ cho $0.00819$. Hàm băm phổ dụng của template yếu hơn hàm băm độc lập đều, nên công thức không phải định lý cho chúng; test của template đo được $0.0218$ và $0.0082$ trên khóa ngẫu nhiên.
+
+## Cài đặt
+
+### Template
+
+<CodeFromFile path="templates/advanced/streaming-sketches.cpp" mark="41-95,114-129" />
+
+- **Dòng 41–55 (`MajorityVote`):** Boyer-Moore; `merge` ghép cặp hai bản tóm tắt (Định lý 3 với $K = 1$).
+- **Dòng 57–95 (`MisraGries`):** một vector tối đa $K$ cặp, tìm tuyến tính (ổn với $K \le 10$); `reduce` sắp xếp theo số đếm và trừ số lớn thứ $K + 1$, phiên bản có trọng số của "giảm tất cả" mà Định lý 2 phân tích; `merge` là Định lý 3.
+- **Dòng 114–129 (`CountMin`):** `depth` hàm `UniversalHash` độc lập lấy từ bộ sinh của người gọi (dòng 97–112: $((a x + b) \bmod p) \bmod w$ với $p = 2^{61} - 1$, phép nhân trong `__uint128_t`, rút gọn nhờ $2^{61} \equiv 1$).
+- `Reservoir` (dòng 132–147) là Algorithm R; `Bloom` (dòng 149–168) gói bit trong các từ 64 bit.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/majorityvote.cpp" />
+
+Ghi chú: vòng lặp là Định lý 1; bảo đảm trong đề biến ứng viên thành đáp án mà không cần lượt thứ hai. Input đi qua bộ đệm 64 KB, nên không có gì tăng theo $n$.
+
+### Phần tử đa số trên đoạn có cập nhật (P3765)
+
+[President Election](../../../practice/ladders/advanced/streaming-sketches/presidentelection/): mỗi vòng hỏi phần tử đa số của $[l, r]$, rồi $k$ cử tri chuyển phiếu sang người thắng. Cây phân đoạn của các cặp Boyer-Moore cho phần tử đa số duy nhất có thể của mọi đoạn, và với mỗi ứng viên một tập có thứ tự thống kê chứa các vị trí (`__gnu_pbds`, xem [PBDS](../../data-structures/pbds-order-statistics/)) đếm phiếu của nó trong $[l, r]$ với $O(\log n)$. Một lần đổi phiếu là một lần cập nhật điểm trên cây và một lần xóa, một lần chèn trong các tập.
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/presidentelection.cpp" mark="23-31,76-84" />
+
+### Tần suất trên len/k trên đoạn (CF 840D)
+
+[Destiny](../../../practice/ladders/advanced/streaming-sketches/destiny/): $x$ nhỏ nhất có hơn $(r - l + 1)/k$ bản sao trong $[l, r]$, $2 \le k \le 5$. Vì $\mathit{len}/k \ge \mathit{len}/5$, Misra-Gries với $K = 4$ bộ đếm giữ mọi đáp án (Định lý 2 với $K + 1 = 5$, Định lý 3 cho các lần gộp). Cây phân đoạn lưu các bản tóm tắt; một truy vấn gộp $O(\log n)$ bản và kiểm tra tối đa 4 ứng viên bằng danh sách vị trí đã sắp xếp.
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/destiny.cpp" mark="26-52,87-97" />
+
+## Lập luận sai thường gặp
+
+Mỗi lập luận hấp dẫn đi kèm input bác bỏ nó.
+
+**1. "Boyer-Moore in ra phần tử đa số."** Chỉ khi nó tồn tại. Trên `1 2 3` nó in 3 (Kiểm tra 1). Trong P3765 không có bảo đảm: lỗi cài vào "tin ứng viên của cây mà không đếm" sai ở edge case 6 (`1 2 3 4 5 6`, không đoạn nào có phần tử đa số) và 28 trên 100 seed nhỏ.
+
+**2. "Bộ đếm cuối là tần suất."** Nó là $\hat f \le f$, và có thể thấp hơn nhiều: trong ví dụ minh họa $\hat f(1) = 1$ trong khi $f(1) = 5$. Chương trình nào in bộ đếm như số lần xuất hiện đều sai; hãy đếm lại.
+
+**3. "Đúng một nửa là đa số."** "Hơn một nửa" nghĩa là $2 f \gt \mathit{len}$. Trong P3765, `2 * votes >= len` sai ở edge case 3 (`1 2 1 2`, mỗi bên một nửa) và 30 trên 100 seed nhỏ, và cùng lỗi ở dòng cuối sai ở edge case 7 (1 có 2 trên 4 phiếu). Trong CF 840D, `f * k >= len` sai ở input mẫu 1 và edge case 4.
+
+**4. "Ba bộ đếm là đủ cho $k = 5$."** Không, khi ngưỡng là $\mathit{len}/5$: với $K = 3$, một giá trị có tần suất vừa trên $\mathit{len}/5$ nhưng không trên $\mathit{len}/4$ có thể bị bỏ. Lỗi cài vào `K = 3` qua cả hai input mẫu và 98 trên 100 seed nhỏ, và chỉ edge case 6 (bốn giá trị, mỗi giá trị $\mathit{len}/5 + 1$ lần) bắt được. Định lý 2 cần $K + 1 \ge k$.
+
+**5. "Khi danh sách tràn, bỏ bộ đếm nhỏ nhất."** Đó là một bản tóm tắt khác, và sai: các số đếm phía trên không bị hạ, nên bất biến $n - W \ge (K + 1) D$ vỡ và một giá trị nặng có thể bị một loạt giá trị mới đẩy ra. Trong bộ kiểm thử Destiny, gộp mà không trừ ngưỡng chỉ bị edge case 6 bắt.
+
+**6. "Ước lượng Count-Min là số đếm gần đúng, nên có thể hơi thấp."** Không bao giờ, với cập nhật không âm (Định lý 4, phần 1). Nếu sketch của bạn cho giá trị thấp hơn số đếm thật, lỗi nằm ở phép cập nhật hoặc hàm băm, không nằm ở lý thuyết. Với cập nhật âm thì bảo đảm "không bao giờ thấp" mất.
+
+**7. "Trong reservoir, rút ô từ $\{0, \dots, i\}$; thêm một giá trị không sao."** Có sao: phần tử $i$ khi đó được giữ với xác suất $k/(i + 1)$, không phải $k/i$, và các phần tử mới nhất bị lấy mẫu ít đi. Phép kiểm tra 35 tập con của $\binom{7}{3}$ trong test template bắt `seen + 1` ngay lập tức.
+
+## Sinh test và so sánh
+
+Quy trình chung (các chế độ của generator, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+
+| Bài | Vét cạn | Checker | Edge case |
+| --- | --- | --- | --- |
+| Majority Vote (P2397, bài mở đầu) | sắp xếp rồi đếm; báo lỗi nếu không có phần tử đa số | so khớp chính xác | 8 |
+| President Election (P3765) | đếm trực tiếp mọi đoạn, $O(n)$ mỗi vòng | so khớp chính xác | 7 |
+| Destiny (CF 840D) | đếm trực tiếp mọi đoạn, $O(n)$ mỗi truy vấn | so khớp chính xác | 7 |
+
+<CodeFromFile path="solutions/advanced/streaming-sketches/majorityvote.gen.cpp" mark="9-17" />
+
+Các dòng được đánh dấu là danh sách edge case. Input nhỏ có tối đa 15 phần tử từ một bảng chữ nhỏ với một phần tử đa số được cài sẵn; input lớn nhất có $n = 2 \cdot 10^6 + 1$ với ba dạng: đúng $\lfloor n/2 \rfloor + 1$ bản sao xáo trộn, phần tử đa số chỉ ở cuối (ứng viên đổi đến tận cuối), và xen kẽ.
+
+Chạy: `bash ../../../scripts/stress.sh destiny 500` trong `solutions/advanced/streaming-sketches` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/advanced/streaming-sketches.cpp templates/advanced/streaming-sketches.test.cpp solutions/advanced/streaming-sketches --max 3` từ thư mục gốc của repo. President Election dùng `__gnu_pbds` và cần GCC (`CXX=g++-16` trên macOS); với Apple clang trình chạy test bỏ qua nó.
+Test của template kiểm tra Boyer-Moore và Misra-Gries ($K = 1..5$) trên 20000 luồng ngẫu nhiên, đọc thẳng và gộp theo hình cây ngẫu nhiên; tỉ lệ thất bại của Count-Min trên 400 sketch (đo được 0.48% so với $\delta = 5\%$); 35 tập con của reservoir trong phạm vi 5% quanh phân bố đều; và tỉ lệ dương tính giả của Bloom so với công thức.
+
+**Bộ kiểm thử đã bắt được gì.** Các lỗi cố ý cài vào: ở Boyer-Moore, quên nhận ứng viên mới khi bộ đếm bằng 0 (mọi edge case, input mẫu, 100 trên 100 seed nhỏ), đổi chỗ tăng và giảm (edge case 3, 4, 5, 8, input mẫu; 43 trên 100), để bộ đếm âm thay vì đặt lại (edge case 1; 11 trên 100); ở Destiny, `>=` thay cho `>` (input mẫu 1, edge case 1 và 4), $K = 3$ (chỉ edge case 6), gộp không trừ (chỉ edge case 6), lấy ứng viên đầu tiên thay vì nhỏ nhất (edge case 5; 42 trên 100); ở President Election, `>=` một nửa (edge case 3; 30 trên 100), không cập nhật cây sau khi đổi phiếu (input mẫu, edge case 1; 43 trên 100), tin ứng viên mà không đếm (edge case 6; 28 trên 100), `>=` một nửa ở dòng cuối (edge case 7; được thêm sau khi bản generator đầu tiên bỏ sót lỗi này); ở template, trừ số đếm lớn thứ $K$ thay vì thứ $K + 1$, gộp không rút gọn, `max` thay cho `min` trong Count-Min, lần rút reservoir lệch một, và chọn sai ứng viên trong `MajorityVote::merge` (mỗi lỗi bị assert tương ứng bắt).
+
+**Khi một test sai,** in bản tóm tắt sau mỗi phần tử (ứng viên và bộ đếm, hoặc các bộ đếm), và với bài trên đoạn thì in bản tóm tắt của đoạn sai; so với số đếm chính xác của vét cạn.
+
+Danh sách edge case (generator phủ các mục có dấu sao): $n = 1$\*; mọi phần tử bằng nhau\*; đúng một nửa (không phải đa số)\*; đúng $\mathit{len}/k$\*; phần tử đa số chỉ ở cuối\*; giá trị $2^{31} - 1$\*; hai giá trị trên $\mathit{len}/k$ (giá trị nhỏ hơn thắng)\*; cử tri chuyển sang đúng ứng viên mình đang bầu\*; với Count-Min và Bloom: khóa ngoài $[0, p)$ (hãy tránh).
+
+## Đi sâu hơn
+
+Tầng này gom phần còn lại: bản tóm tắt có trọng số và gộp được trong thực tế, đếm số phần tử phân biệt (Flajolet-Martin, HyperLogLog), các bộ lọc sau Bloom (cuckoo, XOR), bảng tra Bloom khả nghịch và kỹ thuật bóc lớp, và phần tử đa số trên đoạn bằng ngẫu nhiên.
+
+## Các biến thể
+
+### Phần tử đa số trên đoạn bằng ngẫu nhiên
+
+Với câu hỏi "có giá trị nào chiếm hơn nửa $[l, r]$ không?", chọn một vị trí ngẫu nhiên trong đoạn và đếm chính xác giá trị của nó; phần tử đa số được chọn trúng với xác suất trên $1/2$, nên 20 lần thử đều trượt với xác suất dưới $2^{-20}$. Với $\mathit{len}/k$, xác suất trên $1/k$, nên cần khoảng $25 k$ lần thử. Đây là nhãn "probabilities" của CF 840D, viết đơn giản hơn nhưng chậm hơn và có yếu tố ngẫu nhiên. Misra-Gries là tất định.
+
+### Đếm số phần tử phân biệt: Flajolet-Martin và HyperLogLog (đọc thêm)
+
+Một luồng có bao nhiêu phần tử **phân biệt**, chỉ với vài KB? Băm mỗi phần tử thành một xâu bit ngẫu nhiên và theo dõi số bit 0 đứng đầu lớn nhất đã gặp; cần khoảng $2^{\rho}$ phần tử phân biệt để thấy $\rho$ bit 0 đứng đầu. Một ước lượng như vậy rất nhiễu, nên hàm băm còn chọn một trong $m$ thanh ghi và các thanh ghi được lấy trung bình.
+
+- **Flajolet và Martin (1985)**, đếm xác suất với lấy trung bình ngẫu nhiên (PCSA): sai số chuẩn tương đối khoảng $0.78/\sqrt{m}$.
+- **HyperLogLog (Flajolet, Fusy, Gandouet và Meunier 2007):** trung bình điều hòa của các thanh ghi; sai số chuẩn tương đối khoảng $1.04/\sqrt{m}$, nên $m = 2^{11}$ thanh ghi 5 bit cho khoảng 2.3%.
+
+Giả thiết: hàm băm hành xử như hàm ngẫu nhiên đều, các phát biểu sai số là tiệm cận theo số phần tử phân biệt, và miền rất nhỏ và rất lớn cần các hiệu chỉnh mà bài báo đưa ra. Trong thi lập trình thường cần đáp án chính xác, nên phần này chỉ để đọc thêm; truy vấn đếm phần tử phân biệt trên đoạn là bài Fenwick offline.
+
+### Các bộ lọc sau Bloom (đọc thêm)
+
+- **Bộ lọc cuckoo (Fan, Andersen, Kaminsky và Mitzenmacher 2014):** lưu một dấu vân tay ngắn của mỗi phần tử trong bảng băm cuckoo với hai bucket ứng viên; nó hỗ trợ **xóa**, điều bộ lọc Bloom thường không làm được, và dùng ít bit hơn Bloom khi tỉ lệ dương tính giả dưới khoảng 3% (theo đo đạc của bài báo).
+- **Bộ lọc XOR (Graf và Lemire 2020):** tĩnh (dựng một lần từ một tập đã biết); dấu vân tay của mỗi phần tử là XOR của ba ô trong bảng, tìm được bằng cách **bóc lớp** một siêu đồ thị 3-đều ngẫu nhiên; khoảng $1.23 \log_2(1/\varepsilon)$ bit mỗi phần tử so với $1.44 \log_2(1/\varepsilon)$ của Bloom.
+- **Bộ lọc Bloom đếm** thay bit bằng các bộ đếm nhỏ để cho phép xóa, với giá khoảng gấp bốn bộ nhớ.
+
+### Bảng tra Bloom khả nghịch và bóc lớp (đọc thêm)
+
+Một **IBLT** (Goodrich và Mitzenmacher 2011) lưu ở mỗi ô một số đếm, XOR của các khóa và XOR của các giá trị; cả chèn và **xóa** đều làm được. Nếu còn tối đa khoảng $c \cdot m$ phần tử (với hằng số $c$ phụ thuộc số hàm băm), việc lặp lại "tìm ô có số đếm 1 và gỡ phần tử của nó" (bóc lớp) liệt kê mọi phần tử với xác suất cao. Ứng dụng: **đồng bộ tập hợp**: hai bên chèn tập của mình với dấu ngược nhau; IBLT của phần chênh lệch có kích thước tỉ lệ với phần chênh lệch, không tỉ lệ với các tập (Eppstein, Goodrich, Uyeda và Varghese 2011). Bóc lớp cũng là quá trình dựng bộ lọc XOR và quá trình tìm 2-lõi của một siêu đồ thị ngẫu nhiên.
+
+### Bảng chọn biến thể
+
+| Tình huống | Phương pháp | Bảo đảm |
+| --- | --- | --- |
+| có bảo đảm phần tử đa số, bộ nhớ rất nhỏ | Boyer-Moore | chính xác |
+| không bảo đảm phần tử đa số | Boyer-Moore + lượt thứ hai | chính xác |
+| mọi giá trị trên $n/(K+1)$ | Misra-Gries + lượt thứ hai | chính xác sau khi kiểm tra |
+| đoạn $> \mathit{len}/k$ | cây phân đoạn Misra-Gries ($K = k - 1$) + vị trí | chính xác |
+| như trên, code đơn giản | vị trí ngẫu nhiên + đếm chính xác | đúng với xác suất cao |
+| số đếm gần đúng, chỉ có chèn | Count-Min | $+\varepsilon n$ với xác suất $1 - \delta$ |
+| số đếm gần đúng có xóa | Count-Sketch (trung vị các hàng có dấu; Charikar, Chen và Farach-Colton 2002) | $\pm \varepsilon \lVert f \rVert_2$ (trích dẫn) |
+| mẫu đều, không biết độ dài | reservoir | đều chính xác |
+| kiểm tra thuộc, chấp nhận dương tính giả | Bloom; cuckoo nếu cần xóa; XOR cho tập tĩnh | không có âm tính giả |
+| đếm số phân biệt, gần đúng | HyperLogLog | $\approx 1.04/\sqrt{m}$ |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Phần tử có trọng số.** Misra-Gries và Count-Min nhận trọng số trực tiếp (`add(x, w)`); các định lý vẫn đúng với $n$ = tổng trọng số. Boyer-Moore có trọng số chính là Misra-Gries với $K = 1$.
+- **$K$ nhỏ.** Quét tuyến tính $K \le 10$ bộ đếm nhanh hơn mọi map. Với $K$ lớn, bảng băm cộng một "độ lệch chung" làm lượt trừ thành $O(1)$ khấu hao.
+- **Nút kích thước cố định.** Trong lời giải Destiny, một nút là hai mảng $K = 4$ số nguyên; chèn vào một mảng 5 phần tử là tìm được ngưỡng trong tối đa 8 số đếm. Cây phân đoạn với $3 \cdot 10^5$ lá khi đó tốn khoảng 40 MB.
+- **Đọc nhanh.** Với $2 \cdot 10^6$ số, `fread` vào bộ đệm 64 KB đọc xong input trong vài mili giây; `cin` không tắt `sync_with_stdio` sẽ không kịp 1 s trên đa số judge.
+- **Cập nhật bảo thủ** cho Count-Min: chỉ cộng vào các ô đang bằng min (nâng lên min mới). Nó không bao giờ làm tăng sai số và thường làm giảm, nhưng sketch không còn tuyến tính (không cộng được hai sketch).
+- **Khóa băm.** Đưa khóa về $[0, p)$ trước khi băm; với xâu, hãy băm thành số nguyên trước ([Hash xâu](../../strings/hashing/)).
+
+## Liên hệ và lịch sử
+
+- **Thuật toán ngẫu nhiên.** Count-Min, lấy mẫu reservoir và bộ lọc Bloom là ứng dụng kinh điển của băm phổ dụng và bất đẳng thức Markov ([Thuật toán ngẫu nhiên](../randomized-algorithms/), [Phân tích xác suất](../probabilistic-analysis-tail-bounds/)).
+- **Cấu trúc dữ liệu.** Bản tóm tắt gộp được là monoid của cây phân đoạn ([Cây phân đoạn](../../data-structures/segment-tree/)); [cây wavelet](../../data-structures/wavelet-tree/) trả lời cùng truy vấn phần tử đa số trên đoạn thông qua trung vị.
+- **Tính toán trực tuyến và song song.** Luồng là một input trực tuyến; phép gộp là một phép rút gọn, nên cùng các bản tóm tắt tính được song song ([Thuật toán song song](../parallel-algorithms/)).
+- **Lịch sử.** Boyer và Moore tìm ra thuật toán bỏ phiếu đa số khoảng năm 1980 (báo cáo kỹ thuật 1981, xuất bản 1991). Misra và Gries tổng quát hóa nó năm 1982; nó được tìm lại với tên thuật toán "Frequent" bởi Demaine, López-Ortiz và Munro (2002) và Karp, Shenker và Papadimitriou (2003). Bộ lọc Bloom có từ 1970. Bài báo năm 1985 của Vitter phân tích lấy mẫu reservoir và ghi Algorithm R cho Waterman. Đếm xác suất của Flajolet và Martin có từ 1985, HyperLogLog từ 2007. Alon, Matias và Szegedy (1996) đặt nền cho lý thuyết thuật toán luồng; Count-Min có từ 2005.
+
+## Tự kiểm tra
+
+1. Misra-Gries cần bao nhiêu bộ đếm để tìm mọi giá trị xuất hiện hơn 1% số lần?
+
+<Hint title="Đáp án">
+$K + 1 = 100$, nên $K = 99$ bộ đếm ([Định lý 2](#định-lý-2-phần-tử-xuất-hiện-nhiều-của-misra-gries)); sau đó lượt thứ hai loại các ứng viên giả.
+</Hint>
+
+2. **Tìm lỗi.** Boyer-Moore của một bạn học sinh bắt đầu với `cand = a[1]`, `cnt = 0` và chạy `if (cnt == 0) cnt = 1; else if (x == cand) ++cnt; else --cnt;`. Input nào làm nó sai?
+
+<Hint title="Đáp án">
+Khi bộ đếm bằng 0 nó không bao giờ lấy phần tử mới làm ứng viên. Trên `1 2 2`: 1 với số đếm 1, 2 triệt tiêu nó, rồi 2 đặt số đếm thành 1 nhưng ứng viên vẫn là 1: output 1, trong khi phần tử đa số là 2. Đây là lỗi cài vào đầu tiên của bộ kiểm thử; nó sai ở mọi edge case và ở input mẫu.
+</Hint>
+
+3. Count-Min với $w = 1000$, $d = 5$, luồng có tổng trọng số $10^6$. Cận sai số nào đúng cho một truy vấn, với xác suất bao nhiêu?
+
+<Hint title="Đáp án">
+$\hat f(x) \le f(x) + e \cdot 10^6 / 1000 \approx f(x) + 2718$ với xác suất ít nhất $1 - e^{-5} \approx 0.993$ ([Định lý 4](#định-lý-4-count-min)), nếu năm hàm băm độc lập, phổ dụng và các cập nhật không âm.
+</Hint>
+
+4. **Điều kiện còn đúng không?** Định lý 4 với các cập nhật $+1$ và $-1$ (xóa), nhưng mọi số đếm luôn không âm. Phần 1 còn đúng không?
+
+<Hint title="Đáp án">
+Phần 1 vẫn đúng: một ô là tổng các số đếm **hiện tại** của những phần tử băm vào nó, và chúng đều không âm, nên ô vẫn ít nhất $f(x)$. Phần 2 đúng với $n$ = tổng hiện tại (mô hình "strict turnstile"). Chỉ khi từng số đếm có thể âm thì min mới thôi là ước lượng trên.
+</Hint>
+
+5. Bạn phải chọn đều một dòng từ một file không biết độ dài, trong một lượt đọc với bộ nhớ $O(1)$. Làm thế nào?
+
+<Hint title="Đáp án">
+Lấy mẫu reservoir với $k = 1$: giữ dòng $i$ với xác suất $1/i$. Theo [Định lý 5](#định-lý-5-lấy-mẫu-reservoir-là-đều), mọi dòng được chọn với xác suất $1/n$.
+</Hint>
+
+6. **Đề nào hợp với kỹ thuật này?** (a) "$n = 10^7$, bộ nhớ 4 MB, in giá trị xuất hiện hơn $n/2$ lần." (b) "Với mỗi truy vấn, giá trị xuất hiện nhiều nhất trong $a[l..r]$." (c) "Với mỗi truy vấn, giá trị nhỏ nhất xuất hiện hơn $(r - l + 1)/3$ lần trong $a[l..r]$." (d) "Đếm chính xác số giá trị phân biệt trong $a[l..r]$ cho mỗi truy vấn." (e) "Trả lời 'URL này đã gặp chưa?' với tối đa 1% dương tính giả trong 2 MB cho $10^6$ URL."
+
+<Hint title="Đáp án">
+(a) Boyer-Moore (Định lý 1). (b) không thuộc trang này: mode không có bản tóm tắt gộp được nhỏ; dùng thuật toán Mo. (c) trang này: cây phân đoạn Misra-Gries với $K = 2$ cộng đếm chính xác (Định lý 3). (d) không thuộc trang này: offline với cây Fenwick; HyperLogLog chỉ gần đúng. (e) Bloom: $10^6$ phần tử trong $1.6 \cdot 10^7$ bit là 16 bit mỗi phần tử, nhiều hơn hẳn $\approx 9.6$ bit mà 1% cần.
+</Hint>
+
+## Lộ trình luyện tập
+
+Cả ba đều là bài thi về ý tưởng cốt lõi; không có bài VNOJ nào trong danh mục của chúng tôi phù hợp.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Luogu', name: 'P2397 - yyy loves Maths VI (mode)', url: 'https://www.luogu.com.cn/problem/P2397', note: 'bài mở đầu: Boyer-Moore với giới hạn 5 MB, có bảo đảm phần tử đa số (Luogu xếp 普及−; xếp mức theo cảm nhận)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Luogu', name: 'P3765 - President Election (总统选举)', url: 'https://www.luogu.com.cn/problem/P3765', note: 'phần tử đa số trên đoạn có cập nhật điểm: cây phân đoạn các cặp Boyer-Moore cộng tập có thứ tự thống kê (Luogu xếp 省选/NOI−; xếp mức theo cảm nhận)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '840D - Destiny', url: 'https://codeforces.com/problemset/problem/840/D', note: 'tần suất trên len/k trên đoạn với k tối đa 5: Misra-Gries 4 bộ đếm trong cây phân đoạn (rating 2500)' },
+	]}
+/>
+
+Với *President Election*:
+
+<Hint n={1}>
+Phần tử đa số duy nhất có thể của $[l, r]$ là ứng viên Boyer-Moore của đoạn, và các cặp Boyer-Moore gộp được (Định lý 3 với $K = 1$): cây phân đoạn có cập nhật điểm cho nó trong $O(\log n)$.
+</Hint>
+
+<Hint n={2}>
+Ứng viên vẫn phải được đếm: với mỗi ứng viên, giữ một tập có thứ tự gồm các cử tri đang bầu cho nó, và đếm những người trong $[l, r]$ bằng hai truy vấn thứ hạng.
+</Hint>
+
+Với *Destiny*:
+
+<Hint n={1}>
+$\mathit{len}/k \ge \mathit{len}/5$. Bản tóm tắt nào giữ mọi giá trị trên $\mathit{len}/5$, và nó cần bao nhiêu bộ đếm?
+</Hint>
+
+<Hint n={2}>
+Misra-Gries với $K = 4$ bộ đếm ở mỗi nút cây phân đoạn, gộp như Định lý 3; sau đó đếm từng ứng viên trong tối đa 4 ứng viên bằng danh sách vị trí đã sắp xếp và lấy giá trị nhỏ nhất thỏa.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Sketch trên luồng dữ liệu: ghi nhớ khi thi">
+
+**Điều cốt lõi:**
+
+- Boyer-Moore: một ứng viên, một bộ đếm; ứng viên là phần tử đa số **nếu** nó tồn tại.
+- Misra-Gries với $K$ bộ đếm: $f - n/(K + 1) \le \hat f \le f$; gộp được, nên dùng được cây phân đoạn.
+- Count-Min: không bao giờ thấp; $+\,e n / w$ với xác suất $\ge 1 - e^{-d}$ (hàm băm phổ dụng độc lập, cập nhật không âm).
+- Reservoir: giữ phần tử $i$ với xác suất $k/i$ ở một ô ngẫu nhiên; đều chính xác.
+- Bloom: không có âm tính giả; dương tính giả khoảng $(1 - e^{-hn/m})^h$.
+
+**Dấu hiệu nhận biết:** giới hạn bộ nhớ nhỏ hơn hẳn input, "xuất hiện hơn một nửa / hơn $\mathit{len}/k$ lần", "khoảng bao nhiêu lần", "một mẫu ngẫu nhiên", "đã gặp chưa?".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+// Boyer-Moore
+if (cnt == 0) cand = x, cnt = 1; else if (x == cand) ++cnt; else --cnt;
+// gộp Misra-Gries: cộng bộ đếm, rồi trừ số đếm lớn thứ K+1 và bỏ các bộ đếm không dương
+// Reservoir: ++seen; if (sample.size() < k) push; else { j = rand() % seen; if (j < k) sample[j] = x; }
+```
+
+**Trước khi nộp:**
+
+- có bảo đảm phần tử đa số không? Nếu không, hãy đếm ứng viên ([Lập luận sai 1](#lập-luận-sai-thường-gặp));
+- "hơn" nghĩa là `2 * f > len` và `f * k > len` ([Lập luận sai 3](#lập-luận-sai-thường-gặp));
+- $K + 1 \ge k$ bộ đếm cho ngưỡng $\mathit{len}/k$ ([Định lý 2](#định-lý-2-phần-tử-xuất-hiện-nhiều-của-misra-gries));
+- đọc input qua bộ đệm khi $n$ cỡ hàng triệu ([Trường hợp đặc biệt](#trường-hợp-đặc-biệt-và-tối-ưu)).
+
+**Giới hạn ↔ độ phức tạp:** Boyer-Moore $n \le 10^8$ với đọc nhanh; cây phân đoạn các bản tóm tắt $n, q \le 5 \cdot 10^5$ với $K \le 5$; Count-Min với mọi $n$, $O(d)$ mỗi phần tử.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Bài 5 MB: vì sao sắp xếp không vừa.
+2. (10 phút) Bỏ hai giá trị khác nhau vẫn giữ phần tử đa số; Boyer-Moore trên bảng; chứng minh ghép cặp.
+3. (10 phút) Misra-Gries: ví dụ minh họa, bất biến $n - W \ge (K + 1)D$.
+4. (10 phút) Phép gộp, và cây phân đoạn cho Destiny.
+5. (10 phút) Count-Min: bảng trên trình phát, chứng minh bằng Markov cộng tính độc lập.
+
+**Bài tập về nhà:** P2397 và P3765.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Lấy mẫu reservoir: chứng minh quy nạp; học sinh chạy với xúc xắc cho $k = 1$, $n = 3$.
+7. (15 phút) Bộ lọc Bloom: không có âm tính giả, ước lượng dương tính giả và giả thiết của nó; HyperLogLog để đọc thêm.
+8. (15 phút) Học sinh viết cách kiểm tra phần tử đa số trên đoạn bằng ngẫu nhiên và so với cây phân đoạn trên các test lớn nhất của bộ kiểm thử.
+
+**Bài tập về nhà:** Destiny; học sinh giỏi đọc cách dựng bộ lọc XOR bằng bóc lớp trong bài báo.
+
+**Ví dụ trên bảng:** `1 2 3 1 2 4 1 5 2 1 6 1 2 7` với $K = 2$.
+
+**Câu hỏi gợi mở:** "Vì sao bỏ $K + 1$ phần tử khác nhau vẫn giữ các phần tử xuất hiện nhiều?" "Vì sao ước lượng Count-Min không bao giờ thấp?" "Vì sao chứng minh reservoir cần rút trong $\{0..i-1\}$ chứ không phải $\{0..i\}$?"
+
+**Lỗi học sinh hay mắc:** Lập luận sai 1, 3 và 4; đọc input bằng `cin` với $2 \cdot 10^6$ số.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- R. S. Boyer, J S. Moore, *MJRTY: A Fast Majority Vote Algorithm*, trong R. S. Boyer (biên tập), Automated Reasoning: Essays in Honor of Woody Bledsoe, Kluwer 1991, tr. 105–117.
+- J. Misra, D. Gries, *Finding repeated elements*, Science of Computer Programming 2(2), 1982.
+- P. K. Agarwal, G. Cormode, Z. Huang, J. M. Phillips, Z. Wei, K. Yi, *Mergeable summaries*, PODS 2012; ACM Transactions on Database Systems 38(4), 2013.
+- G. Cormode, S. Muthukrishnan, *An improved data stream summary: the count-min sketch and its applications*, Journal of Algorithms 55(1), 2005.
+- J. S. Vitter, *Random sampling with a reservoir*, ACM Transactions on Mathematical Software 11(1), 1985.
+- B. H. Bloom, *Space/time trade-offs in hash coding with allowable errors*, Communications of the ACM 13(7), 1970; P. Bose, H. Guo, E. Kranakis, A. Maheshwari, P. Morin, J. Morrison, M. Smid, Y. Tang, *On the false-positive rate of Bloom filters*, Information Processing Letters 108(4), 2008.
+- P. Flajolet, G. N. Martin, *Probabilistic counting algorithms for data base applications*, Journal of Computer and System Sciences 31(2), 1985; P. Flajolet, É. Fusy, O. Gandouet, F. Meunier, *HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm*, AofA 2007, DMTCS Proceedings.
+- B. Fan, D. G. Andersen, M. Kaminsky, M. Mitzenmacher, *Cuckoo filter: practically better than Bloom*, CoNEXT 2014; T. M. Graf, D. Lemire, *Xor filters: faster and smaller than Bloom and cuckoo filters*, ACM Journal of Experimental Algorithmics 25, 2020.
+- M. T. Goodrich, M. Mitzenmacher, *Invertible Bloom lookup tables*, Allerton 2011; D. Eppstein, M. T. Goodrich, F. Uyeda, G. Varghese, *What's the difference? Efficient set reconciliation without prior context*, SIGCOMM 2011.
+- M. Charikar, K. Chen, M. Farach-Colton, *Finding frequent items in data streams*, ICALP 2002; Theoretical Computer Science 312(1), 2004.
+- N. Alon, Y. Matias, M. Szegedy, *The space complexity of approximating the frequency moments*, STOC 1996; Journal of Computer and System Sciences 58(1), 1999.
+- M. Mitzenmacher, E. Upfal, *Probability and Computing*, tái bản lần 2, Cambridge University Press 2017: bộ lọc Bloom, băm phổ dụng, lấy mẫu kiểu reservoir.
+
+**Tài liệu trong repo:**
+
+- Template: [streaming-sketches.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/streaming-sketches.cpp) (có `.test.cpp` đi kèm)
+- Ghi chú: [Majority Vote](../../../practice/ladders/advanced/streaming-sketches/majorityvote/), [President Election](../../../practice/ladders/advanced/streaming-sketches/presidentelection/), [Destiny](../../../practice/ladders/advanced/streaming-sketches/destiny/), [lộ trình Sketch trên luồng dữ liệu](../../../practice/ladders/advanced/streaming-sketches/)
+- [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Cây wavelet](../../data-structures/wavelet-tree/) cho phần tử đa số trên đoạn qua trung vị và phần tử thứ $k$ trên đoạn, [PBDS](../../data-structures/pbds-order-statistics/) cho các tập có thứ tự thống kê, và [Thuật toán ngẫu nhiên](../randomized-algorithms/) cho thêm về băm và lấy mẫu.

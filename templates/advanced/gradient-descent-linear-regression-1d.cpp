@@ -1,10 +1,10 @@
 // Template: batch gradient descent for one-feature linear regression.
 // Signal: one smooth loss, one affine predictor wx + b, and the whole lesson is
 // the deterministic gradient update loop.
-// Assumes: squared loss, fixed learning rate, fixed epoch count.
-// Exposes: train_linear_regression_1d_batch_gd() and mse_cost().
-// Complexity: O(epochs * n).
-// Main trap: updating in the +gradient direction, or forgetting the bias term.
+// Assumes: data xs[0..n-1], ys[0..n-1] (0-based), half mean squared loss, start (w, b) = (0, 0), step alpha > 0.
+// Exposes: train_linear_regression_1d_batch_gd(xs, ys, alpha, epochs) and mse_cost(xs, ys, state).
+// Complexity: O(epochs * n) time, O(1) extra memory. Stable for alpha < 2/L (L = top eigenvalue of the data matrix).
+// Main trap: the +gradient direction, forgetting the bias, or updating w before computing db.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/gradient-descent/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/gradient-descent/linearregressiongd/

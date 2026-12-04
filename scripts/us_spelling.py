@@ -84,6 +84,7 @@ PROPER_NAMES = [
     "Travelling Salesman and Special Numbers",  # Codeforces 914C
     "ABC406 G Travelling Salesman Problem",  # AtCoder
     "Travelling Salesman Problem",  # AtCoder ABC406 G, also written in italics or after " - "
+    "yyy loves Maths VI",  # Luogu P2397
 ]
 
 WORD = re.compile(r"[A-Za-z]+")
