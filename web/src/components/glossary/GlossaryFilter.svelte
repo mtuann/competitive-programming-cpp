@@ -17,6 +17,7 @@
 	let query = $state('');
 	let shown = $state(0);
 	let applied = '';
+	let inputEl: HTMLInputElement | undefined = $state();
 
 	const inputId = $derived(`${tableId}-filter`);
 	const hintId = $derived(`${tableId}-hint`);
@@ -84,10 +85,14 @@
 			spellcheck="false"
 			aria-describedby={hintId}
 			aria-controls={tableId}
+			bind:this={inputEl}
 			bind:value={query}
 			onkeydown={onKeydown}
 		/>
-		<button type="button" onclick={() => (query = '')} disabled={!query}>{t.clear}</button>
+		<button type="button" onclick={() => {
+				query = '';
+				inputEl?.focus();
+			}} disabled={!query}>{t.clear}</button>
 	</div>
 	<p id={hintId} class="gf__hint">{t.filterHint}</p>
 	<p class="gf__count" role="status" aria-live="polite">

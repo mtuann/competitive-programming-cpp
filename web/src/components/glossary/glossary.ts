@@ -14,6 +14,8 @@ export interface GlossaryEntry {
 	vi: string;
 	/** The file marks the term (or part of it) with `keep`: it stays in English in VI pages. */
 	kept: boolean;
+	/** When only some of the " / " forms are kept (`hack (keep) / chống hack`): the kept forms. */
+	keptPart?: string;
 	/** 1-based line of the first occurrence in glossary.yml. */
 	line: number;
 }
@@ -29,26 +31,52 @@ function escapeRegExp(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// `(keep)` or its Vietnamese spelling `(giữ nguyên tiếng Anh)` / `(giữ tên tiếng Anh; note)`.
+const KEEP_MARKER = /\s*\((?:keep|giữ (?:nguyên|tên) tiếng Anh)(?:;\s*([^)]*))?\)/gi;
+
+function dropMarkers(v: string): string {
+	return v
+		.replace(KEEP_MARKER, (_m, note: string | undefined) => (note ? ` (${note.trim()})` : ''))
+		.replace(/\s{2,}/g, ' ')
+		.trim();
+}
+
 /**
  * Turn one raw value into a display value.
  * - `keep` alone means "same as the English term";
  * - `(keep)` is dropped, `(keep; note)` becomes `(note)`;
- * - a trailing `(english term)` is dropped: the glossary already shows the English column.
+ * - a trailing `(...)` that repeats the English term, or a piece of it, is dropped: the glossary
+ *   already shows the English column.
+ * When only some of the " / " forms carry the marker, `keptPart` names them.
  */
-export function cleanValue(en: string, raw: string): { vi: string; kept: boolean } {
+export function cleanValue(en: string, raw: string): { vi: string; kept: boolean; keptPart?: string } {
 	let v = raw.trim();
-	let kept = false;
 	if (/^keep$/i.test(v)) return { vi: en, kept: true };
-	// `(keep)` or its Vietnamese spelling `(giữ nguyên tiếng Anh)` / `(giữ tên tiếng Anh; note)`.
-	const marker = /\s*\((?:keep|giữ (?:nguyên|tên) tiếng Anh)(?:;\s*([^)]*))?\)/gi;
-	v = v.replace(marker, (_m, note: string | undefined) => {
-		kept = true;
-		return note ? ` (${note.trim()})` : '';
-	});
-	const tail = new RegExp(`\\s*\\(${escapeRegExp(en)}\\)$`, 'i');
-	const stripped = v.replace(tail, '').trim();
-	if (stripped) v = stripped;
-	return { vi: v.replace(/\s{2,}/g, ' ').trim(), kept };
+	const parts = v.split(' / ');
+	const keptParts = parts.filter((p) => new RegExp(KEEP_MARKER.source, 'i').test(p));
+	const kept = keptParts.length > 0;
+	v = dropMarkers(v);
+	const exact = v.replace(new RegExp(`\\s*\\(${escapeRegExp(en)}\\)$`, 'i'), '').trim();
+	if (exact) v = exact;
+	const tail = /\s*\(([^()]+)\)$/.exec(v);
+	if (tail) {
+		const inner = tail[1].trim().toLowerCase();
+		const key = en.toLowerCase();
+		const stripped = v.slice(0, tail.index).trim();
+		if (stripped && inner.length >= 2 && (inner === key || key.includes(inner))) v = stripped;
+	}
+	const out: { vi: string; kept: boolean; keptPart?: string } = { vi: v, kept };
+	// A marker at the very end covers the whole value (`offline / online (keep)`).
+	const wholeKept = new RegExp(`(?:${KEEP_MARKER.source})$`, 'i').test(raw.trim());
+	if (kept && !wholeKept && keptParts.length < parts.length) out.keptPart = keptParts.map(dropMarkers).join(' / ');
+	return out;
+}
+
+const VI_LETTERS = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+
+/** Language of the Vietnamese cell: "en" only for a kept term with no Vietnamese text in it. */
+export function viCellLang(e: GlossaryEntry): Lang {
+	return e.kept && !VI_LETTERS.test(e.vi) ? 'en' : 'vi';
 }
 
 /** Parse glossary.yml text. Duplicate keys are merged: distinct Vietnamese values are joined with " / ". */
@@ -59,7 +87,7 @@ export function parseGlossary(text: string): GlossaryEntry[] {
 		const m = ENTRY.exec(rawLine);
 		if (!m) return;
 		const en = m[1].trim();
-		const { vi, kept } = cleanValue(en, m[2]);
+		const { vi, kept, keptPart } = cleanValue(en, m[2]);
 		const key = en.toLowerCase();
 		const prev = byKey.get(key);
 		if (prev) {
@@ -69,6 +97,7 @@ export function parseGlossary(text: string): GlossaryEntry[] {
 			return;
 		}
 		const entry: GlossaryEntry = { en, vi, kept, line: i + 1 };
+		if (keptPart) entry.keptPart = keptPart;
 		byKey.set(key, entry);
 		out.push(entry);
 	});
@@ -109,10 +138,21 @@ export function sortEntries(entries: GlossaryEntry[], lang: Lang): GlossaryEntry
 	);
 }
 
-/** Jump letter of a term: its first letter without accents (Vietnamese keeps Đ apart); "#" for digits and symbols. */
+// Vietnamese tone marks (grave, acute, tilde, hook above, dot below). The breve, circumflex and
+// horn are not tones: Ă Â Ê Ô Ơ Ư are letters of their own in the Vietnamese alphabet.
+const VI_TONES = /[\u0300\u0301\u0303\u0309\u0323]/g;
+const VI_ALPHABET = /^[A-ZĂÂĐÊÔƠƯ]$/;
+
+/**
+ * Jump letter of a term: its first letter without accents; "#" for digits and symbols.
+ * Vietnamese drops only the tones, so Đ, Ă, Â, Ê, Ô, Ơ and Ư get their own groups.
+ */
 export function letterOf(term: string, lang: Lang): string {
 	const first = [...term.trim()][0] ?? '';
-	if (lang === 'vi' && (first === 'đ' || first === 'Đ')) return 'Đ';
+	if (lang === 'vi') {
+		const base = first.normalize('NFD').replace(VI_TONES, '').normalize('NFC').toUpperCase();
+		if (VI_ALPHABET.test(base)) return base;
+	}
 	const base = normalize(first).toUpperCase();
 	return /^[A-Z]$/.test(base) ? base : '#';
 }
@@ -132,9 +172,11 @@ export function groupByLetter(entries: GlossaryEntry[], lang: Lang): LetterGroup
 	return letters.map((letter) => ({ letter, entries: groups.get(letter)! }));
 }
 
-/** Anchor id for a letter group ("#" -> "glossary-num", "Đ" -> "glossary-dd"). */
+// Telex spellings keep the ids ASCII: Đ -> dd, Ô -> oo, Ư -> uw, ...
+const LETTER_IDS: Record<string, string> = { Đ: 'dd', Ă: 'aw', Â: 'aa', Ê: 'ee', Ô: 'oo', Ơ: 'ow', Ư: 'uw' };
+
+/** Anchor id for a letter group ("#" -> "glossary-num", "Đ" -> "glossary-dd", "Ư" -> "glossary-uw"). */
 export function letterId(letter: string): string {
 	if (letter === '#') return 'glossary-num';
-	if (letter === 'Đ') return 'glossary-dd';
-	return `glossary-${letter.toLowerCase()}`;
+	return `glossary-${LETTER_IDS[letter] ?? letter.toLowerCase()}`;
 }

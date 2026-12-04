@@ -10,6 +10,7 @@ import {
 	parseGlossary,
 	searchText,
 	sortEntries,
+	viCellLang,
 } from './glossary';
 
 const realText = readFileSync(new URL('../../i18n/glossary.yml', import.meta.url), 'utf8');
@@ -45,12 +46,22 @@ describe('cleanValue', () => {
 		expect(cleanValue('template', 'template (keep)')).toEqual({ vi: 'template', kept: true });
 		expect(cleanValue('grader / seed', 'keep')).toEqual({ vi: 'grader / seed', kept: true });
 		expect(cleanValue('mex', 'mex (keep; giá trị nhỏ nhất)')).toEqual({ vi: 'mex (giá trị nhỏ nhất)', kept: true });
-		expect(cleanValue('hack / anti-hack', 'hack (keep) / chống hack')).toEqual({ vi: 'hack / chống hack', kept: true });
+		expect(cleanValue('hack / anti-hack', 'hack (keep) / chống hack')).toEqual({
+			vi: 'hack / chống hack',
+			kept: true,
+			keptPart: 'hack',
+		});
+		expect(cleanValue('offline / online', 'offline / online (keep)')).toEqual({ vi: 'offline / online', kept: true });
 		expect(cleanValue('wavelet tree', 'wavelet tree (giữ nguyên tiếng Anh)')).toEqual({ vi: 'wavelet tree', kept: true });
 		expect(cleanValue('interval tree', 'interval tree (giữ tên tiếng Anh; "IT" là khác)')).toEqual({
 			vi: 'interval tree ("IT" là khác)',
 			kept: true,
 		});
+	});
+	it('drops a trailing parenthetical that is a piece of the English term', () => {
+		expect(cleanValue('reachable (state)', 'trạng thái đạt tới được (reachable)').vi).toBe('trạng thái đạt tới được');
+		expect(cleanValue('DSU / disjoint set union', 'DSU (disjoint set union)').vi).toBe('DSU');
+		expect(cleanValue('x', '(x)').vi).toBe('(x)');
 	});
 	it('escapes regex characters in the term', () => {
 		expect(cleanValue('C++ (x)', 'foo (C++ (x))').vi).toBe('foo');
@@ -130,6 +141,11 @@ describe('sorting and letters', () => {
 		expect(letterOf('đỉnh', 'vi')).toBe('Đ');
 		expect(letterOf('2-SAT', 'en')).toBe('#');
 		expect(letterOf('Ågren', 'en')).toBe('A');
+		expect(letterOf('ứng viên', 'vi')).toBe('Ư');
+		expect(letterOf('ô đơn vị', 'vi')).toBe('Ô');
+		expect(letterOf('ánh xạ', 'en')).toBe('A');
+		expect(letterId('Ư')).toBe('glossary-uw');
+		expect(letterId('Ô')).toBe('glossary-oo');
 		expect(letterId('Đ')).toBe('glossary-dd');
 		expect(letterId('#')).toBe('glossary-num');
 	});
@@ -144,6 +160,30 @@ describe('sorting and letters', () => {
 			'vi',
 		).map((g) => g.letter);
 		expect(letters).toEqual(['#', 'D', 'Đ', 'E']);
+	});
+	it('puts Ô and Ơ after O, and Ư after U', () => {
+		const letters = groupByLetter(
+			[
+				{ en: 'a', vi: 'ứng viên', kept: false, line: 1 },
+				{ en: 'b', vi: 'upsolve', kept: false, line: 2 },
+				{ en: 'c', vi: 'ô đơn vị', kept: false, line: 3 },
+				{ en: 'd', vi: 'oracle', kept: false, line: 4 },
+				{ en: 'e', vi: 'ơ', kept: false, line: 5 },
+				{ en: 'f', vi: 'vét cạn', kept: false, line: 6 },
+			],
+			'vi',
+		).map((g) => g.letter);
+		expect(letters).toEqual(['O', 'Ô', 'Ơ', 'U', 'Ư', 'V']);
+	});
+	it('marks a kept cell English only when it has no Vietnamese text', () => {
+		expect(viCellLang({ en: 'template', vi: 'template', kept: true, line: 1 })).toBe('en');
+		expect(viCellLang({ en: 'hack', vi: 'hack / chống hack', kept: true, line: 1 })).toBe('vi');
+		expect(viCellLang({ en: 'brute force', vi: 'vét cạn', kept: false, line: 1 })).toBe('vi');
+	});
+	it('puts no Vietnamese term under # in the real file', () => {
+		const groups = groupByLetter(parseGlossary(realText), 'vi');
+		const num = groups.find((g) => g.letter === '#');
+		for (const e of num?.entries ?? []) expect(e.vi).toMatch(/^[0-9]/);
 	});
 });
 
