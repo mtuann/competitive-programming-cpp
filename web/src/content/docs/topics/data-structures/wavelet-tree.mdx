@@ -1,543 +1,650 @@
 ---
 title: "Wavelet Tree"
-description: "Wavelet tree: answer static range queries such as the k-th smallest value or the count of values at most x in a subarray in O(log sigma)."
+description: "Wavelet tree: a static array split by value, level by level, with a prefix count of left-goers in every node; k-th smallest, count of values at most x and frequency of x in a subarray in O(log sigma), O(n log sigma) memory; the wavelet matrix on rank/select bitvectors in Going Deeper."
 level: 4
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 100
 prerequisites:
-  - topics/data-structures/persistent-data-structures
-related:
-  - topics/foundations/patterns/sorting
   - topics/data-structures/segment-tree
+  - topics/foundations/patterns/sorting
+related:
+  - topics/data-structures/persistent-data-structures
   - topics/data-structures/mos-algorithm
   - topics/data-structures/offline-tricks
+  - topics/data-structures/sparse-table
+  - topics/foundations/selection-median-finding
+  - topics/strings/bwt-fm-index
+templates:
+  - templates/data-structures/wavelet-tree.cpp
+  - templates/data-structures/wavelet-matrix.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten from a lane note (no figures, no proof beyond invariants in words, no tests; 0-based half-open template with 0-based k while the motivating judge and the segment-tree pages are 1-based) to the two-layer standard as pageType data-structure. Correctness: the old template was right but used a growing node list with -1 children and 0-based [l, r); the new template is 1-based inclusive [l, r] with 1-based k (as SPOJ MKTHNUM, the VNOI Wiki article and the IOI journal paper), node 1 over ranks [0, sigma - 1] with children 2v / 2v + 1 like the segment tree; MKTHNUM now needs no conversion. Claims fixed: 'O(log sigma) query' kept and proved; memory stated (n ceil(log2 sigma) ints plus 4 sigma vector headers: about 35 MB at n = sigma = 2e5, measured 46-53 MB resident) instead of left out; the old 'stretch this starter' warning replaced by the wavelet matrix section with numbers. Added: motivating problem SPOJ MKTHNUM (statement re-checked against the saved copy 2026-12-03), worked example on its sample (9 frames from the demo), counterexample (ranges not translated: a = 1 1 2 3 1 1, kth(3, 4, 1) gives 1 instead of 2, computed by figures.ts), guided exercise with the visualizer (viz/wavelet-tree on the array-pointers engine, running the template's kth()), proofs (stable partition invariant, translation lemma, kth and count_leq correctness, complexity), Going Deeper: wavelet matrix on rank/select bitvectors (roadmap item: new template wavelet-matrix.cpp + .test.cpp with rank/select checks), count_leq / frequency / range-in-[x, y], sums of the k smallest, swaps of neighbors, tree paths, majority via the median, connections (FM-index, persistent segment tree, merge sort tree). Kits: mkthnum (8 edge cases, was 4; max 0.16 s), rangekthsmallest (Library Checker, wavelet matrix, 7 edge cases including sigma at a power of two plus one; max 0.17 s). Measured tree vs matrix on Library Checker max (n = q = 2e5, same fread I/O, g++ -O2): 0.56 s / 53 MB vs 0.18 s / 15 MB; at n = q = 5e5 distinct: 1.36 s / 127 MB vs 0.64 s / 34 MB. Injected bugs: MKTHNUM solution: right child keeps the positions of the parent -> edges 1, 3, 4, 5, 6, 8 + 53/100 seeds; left range [ll, lr] instead of [ll + 1, lr] -> edges 1, 3, 4, 5, 8 + 37/100; k not reduced on the right -> edges 1, 3-6 + 46/100; split by rank < mid -> edges 1, 3-8 + 88/100. LC solution: no l + 1 -> edges 1, 5-7 + 74/100; ones not offset by zeros[d] -> edge 6 + 47/100; k < z instead of k <= z -> edges 1, 3, 5-7 + 97/100; rank1 mask one bit too long -> edges 1, 5-7 + 76/100. Templates: tree k < cnt, count_leq adding the whole range, count_leq dropping the leaf -> each fails the test; matrix LOG one too small (kth still right, count_leq of the largest value wrong), select1 off by one, count_less counting ones -> each fails the test. Old facts -> new place: model and notation -> Before You Start + The Template; brute force and the persistent compare point -> From Brute Force + Variant Chooser; translation formulas -> The Idea + Why It Works; kth and count_leq proofs -> Why It Works; worked example (same array and query) -> Worked Example; pseudocode -> The Template; variant chooser (repo starter, persistent, Mo / offline, reopen when updates) -> Variant Chooser; implementation notes 1-5 -> Common Mistakes + Special Cases; practice and references kept. VNOJ picks from the VNOI Wiki article 'Static Wavelet Tree': median and bedao_t1_kthsum, statements read from saved copies (2026-12-03), so not marked unverified; icpc22_mt_d dropped (its saved page links a PDF statement that is not in the copy). CF 1514D, 813E, 840D and SPOJ KQUERY statements read from saved copies; the ladder notes match them."
 ---
 
-Wavelet Tree is the static range-query lane for questions like:
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import WaveletViz from '~/components/viz/wavelet-tree/WaveletViz.svelte';
+import { waveletDemo, workedSteps } from '~/components/viz/wavelet-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- k-th smallest in `a[l:r)`
-- how many values in `a[l:r)` are `<= x`
-- how many values in `a[l:r)` are exactly `x`
+export const W = workedSteps();
 
-The key promise is:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
 
-```text
-the array never changes
-but the query depends on both
-- position interval [l, r)
-- value order inside that interval
-```
-
-That is where prefix sums, sparse table, and ordinary segment tree summaries start feeling awkward.
-
-A Wavelet Tree answers these value-sensitive range queries by storing, at each value-partition node, a prefix map that tells us how the current subsequence splits into the left and right children.
+A **wavelet tree** answers questions about the *values* inside a subarray of a static array: the k-th smallest value
+of `a[l..r]`, how many values of `a[l..r]` are at most `x`, how often `x` occurs there. It splits the value range in
+half again and again, like a segment tree built on values instead of positions, and keeps in every node one prefix
+count: how many of the node's first `i` elements go to the left half. With that count a query range moves from a node
+to its child in $O(1)$, so every query costs $O(\log \sigma)$, where $\sigma$ is the number of distinct values.
 
 ## At A Glance
 
-- **Use when:** one static array gets many subarray order-statistics or value-count queries
-- **Core worldview:** every node represents one value interval and one subsequence of the array, preserving original order inside that subsequence
-- **Main tools:** coordinate compression, value-range recursion, `pref[i] = how many of the first i elements go left`
-- **Typical complexity:** `O(n log sigma)` build, `O(log sigma)` query
-- **Main trap:** forgetting that as you descend, `l` and `r` stop meaning positions in the original array and become positions inside the current node subsequence
+- **Use when:** one array that never changes and many online queries about the order of values inside `a[l..r]`: the k-th smallest (a median), the count of values at most or at least `x`, the frequency of `x`; up to about $2 \cdot 10^5$ elements with the tree, $5 \cdot 10^5$ and more with the [wavelet matrix](#wavelet-matrix-and-rankselect-bitvectors).
+- **Do not use when:**
+  - the array changes between queries: a [persistent segment tree](../persistent-data-structures/) per version, offline tricks, or $O(\log^2)$ structures (a segment tree of ordered sets);
+  - the queries can be answered offline in any order with an add / remove window: [Mo's algorithm](../mos-algorithm/) or a sweep with a [Fenwick tree](../fenwick-tree/) ([Offline Tricks](../offline-tricks/)) are lighter;
+  - the question is not about values at all (sum, min, gcd of a subarray): prefix sums, [Sparse Table](../sparse-table/), [Segment Tree](../segment-tree/);
+  - one query on the whole array: [selection in linear time](../../foundations/selection-median-finding/).
+- **Key idea:** node `v` owns a value range `[lo, hi]` and the subsequence of `a` with values in it, in array order. It sends values up to `mid` left and stores `left[v][i]` = left-goers among its first `i` elements. A range `[l, r]` of the node has `cnt = left[v][r] − left[v][l − 1]` left-goers; they are `[left[v][l − 1] + 1, left[v][r]]` in the left child, and the others are `[l − left[v][l − 1], r − left[v][r]]` in the right child.
+- **Complexity:** build $O(n \log \sigma)$ time; every query $O(\log \sigma)$; memory $n \lceil \log_2 \sigma \rceil$ ints for the counts plus $4\sigma$ vectors ([How Far It Scales](#how-far-it-scales)); the wavelet matrix needs $n \lceil \log_2 (\sigma + 1) \rceil$ bits plus counts.
+- **Template:** [wavelet-tree.cpp](#the-template) (`kth`, `count_leq`, `count_equal`), positions 1-based, inclusive `[l, r]`, `k` 1-based, node 1 over all values; [wavelet-matrix.cpp](#wavelet-matrix-and-rankselect-bitvectors) with the same interface.
+- **Main trap:** after one step down, `l` and `r` are positions in the child's subsequence, not in `a[]`; translating them with the wrong offset (or not at all) still gives an answer, just a wrong one ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. build a wavelet tree by hand and read every `left[v][i]`;
+  2. move a query range from a node to either child and say why it is the right range;
+  3. answer k-th smallest, count of values at most `x` and frequency of `x` on a subarray, each in $O(\log \sigma)$;
+  4. test a wavelet tree against sorting the subarray, including its node arrays;
+  5. (Going Deeper) use the wavelet matrix and its rank/select bitvectors, and reduce majority, "at most k copies" and tree-path problems to these queries.
 
-Strong contest signals:
+## Before You Start
 
-- "k-th smallest in subarray"
-- "count numbers `<= x` in subarray"
-- static array, many queries, no updates
-- persistent segment tree would work too, but the statement does not need versioning
+- **Recursive halving** ([Segment Tree](../segment-tree/)): node 1 over a range, children `2v` and `2v + 1` over the halves, depth about $\log_2$ of the range size. Here the range is a range of **values**.
+- **Coordinate compression** ([Sorting](../../foundations/patterns/sorting/)): sort the distinct values; a value's rank is its index in that list, so ranks run over `0..σ − 1` however large the values are.
+- **Prefix counts**: `pre[i]` = how many of the first `i` items have a property; the count inside `[l, r]` is `pre[r] − pre[l − 1]`.
 
-Strong anti-cues:
+**Can you start?** If a question feels hard, read the linked page first.
 
-- updates happen between queries -> reopen [Persistent Data Structures](../persistent-data-structures/), [Mo's Algorithm](../mos-algorithm/), or a segment-tree lane instead
-- the query is only static RMQ / min / gcd -> [Sparse Table](../sparse-table/)
-- one monotone sweep or right-endpoint offline pass already solves it -> [Offline Tricks](../offline-tricks/)
-- the answer is not value-sensitive at all, only aggregate-sensitive
+1. `a = 40 10 30 10 20`. What are the distinct values in order, and what is the rank of each element?
+2. Mark which elements of `40 10 30 10 20` have value at most 20, and write the prefix counts `pre[0..5]`.
+3. With those prefix counts, how many of `a[2..4]` are at most 20?
 
-## Prerequisites
+<Hint title="Answers">
+1. Distinct values `10 20 30 40` (σ = 4); ranks `3 0 2 0 1`.
+2. Marks `no yes no yes yes`; `pre = 0 0 1 1 2 3`.
+3. `pre[4] − pre[1] = 2 − 0 = 2` (the values 10 and 10).
+</Hint>
 
-- [Coordinate Compression](../../foundations/patterns/sorting/)
-- [Segment Tree](../segment-tree/) for the "recursive value partition" mental model
-- [Persistent Data Structures](../persistent-data-structures/) as the best compare point for static range order statistics
+**Key terms**
 
-Helpful neighbors:
+- **σ (sigma)**: the number of distinct values; values are replaced by their ranks `0..σ − 1`.
+- **node subsequence**: the elements of `a` whose rank lies in the node's range `[lo, hi]`, kept in array order.
+- **left-goer / right-goer**: an element of a node with rank at most `mid = (lo + hi) / 2` (it goes to the left child) or above.
+- **`left[v][i]`**: the number of left-goers among the first `i` elements of node `v`'s subsequence; `left[v][0] = 0`.
+- **translation**: moving a range `[l, r]` of node `v` to the range of the same elements in a child.
+- **wavelet matrix**: the same splits stored as one bit row per level, with all zeros of a level placed before all ones.
 
-- [Mo's Algorithm](../mos-algorithm/) when the real invariant is "one current active interval" rather than value splitting
-- [Offline Tricks](../offline-tricks/) when queries are reorderable enough that a lighter sweep wins
+## Motivating Problem: K-th Number
 
-## Problem Model And Notation
+> Given an array $a[1..n]$ of **distinct** integers, answer $m$ questions $Q(i, j, k)$: what would be the $k$-th
+> number in $a[i..j]$ if this segment were sorted?
+>
+> $1 \le n \le 10^5$, $1 \le m \le 5000$, $|a_i| \le 10^9$, $1 \le i \le j \le n$, $1 \le k \le j - i + 1$.
 
-Let:
+This is SPOJ [MKTHNUM - K-th Number](https://www.spoj.com/problems/MKTHNUM/) (time limit 1 s, memory 1536 MB).
 
-$$
-a_0, a_1, \dots, a_{n-1}
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `7 3`<br />`1 5 2 6 3 7 4`<br />`2 5 3`<br />`4 4 1`<br />`1 7 3` | `5`<br />`6`<br />`3` |
 
-be a **static** array.
+By hand: `a[2..5] = 5 2 6 3`, sorted `2 3 5 6`, the third is 5; `a[4..4] = 6`; `a[1..7]` sorted is `1..7`, the third
+is 3.
 
-We will use zero-based half-open interval notation:
+## From Brute Force To The Idea
 
-$$
-[l, r)
-$$
+**Notation.** `a[1..n]`, values replaced by ranks `0..σ − 1`. Node `v` has a value range `[lo, hi]`,
+`mid = (lo + hi) / 2`, a subsequence `s_v` of length `len_v`, and `left[v][0..len_v]`. A query range `[l, r]` of a node
+means positions `l..r` of **its** subsequence.
 
-for the queried subarray.
+**Brute force.** Copy `a[i..j]`, sort, read position `k`: $O(n \log n)$ per question, $5000 \cdot 10^5 \cdot 17 \approx
+8.5 \cdot 10^9$ in the worst case. With `nth_element` it is $O(n)$ per question, $5 \cdot 10^8$: too slow for 1 s, and
+hopeless for $2 \cdot 10^5$ questions.
 
-The starter in this repo supports:
+**Binary search on the answer.** "Is the answer at most `x`?" is the same as "are at least `k` values of `a[i..j]` at
+most `x`?". So k-th smallest reduces to counting values at most `x` in a range, but each count is itself a 2D question
+(positions in `[i, j]`, values at most `x`).
 
-- `kth_smallest(l, r, k)` with `k` zero-based
-- `count_leq(l, r, x)`
-- `count_equal(l, r, x)`
+**The idea: split by value, keep the order.** Put the small half of the values in a left child and the large half in a
+right child, each **in array order**. The elements of `a[i..j]` that went left are then a contiguous block of the left
+child: exactly those after the left-goers that came before position `i`. So one prefix count per node is enough to
+answer "how many of my query elements are small?" and to find the query's block in either child. Repeating this down
+the value range finds the k-th value with one comparison per level, like a search in a binary search tree.
 
-Internally:
+<ArrayPointersFrame demo={waveletDemo} step={W.build} />
 
-1. coordinate-compress the values
-2. build a binary recursion over the compressed value range
-3. at each node, store a prefix-count vector:
+What to notice: the tree for the sample `1 5 2 6 3 7 4`. Each row is one level; a bracket is one node and its values.
+The number under a cell is `left[v][i]` for that node. The root sends the values `1..4` left: `left = 1 1 2 2 3 3 4`.
+Every row is a stable partition of the row above, so each node is a contiguous block.
 
-```text
-pref[i] = among the first i elements of this node's subsequence,
-          how many map to the left child
+### How Far It Scales
+
+| Quantity | Formula | $n = \sigma = 2 \cdot 10^5$ |
+| --- | --- | --- |
+| levels | $\lceil \log_2 \sigma \rceil$ | 18 |
+| steps per query | one per level, $O(1)$ each | 18 |
+| `left[]` entries (tree) | about $n \lceil \log_2 \sigma \rceil$ | $3.6 \cdot 10^6$ ints, 14.4 MB |
+| vector headers (tree) | $4\sigma \cdot 24$ bytes | 19.2 MB |
+| wavelet matrix | $n$ bits per level plus a 32-bit count per 64 bits | about 0.7 MB |
+
+Measured on Library Checker *Range Kth Smallest* inputs at the limit ($n = q = 2 \cdot 10^5$, the same fast I/O,
+`g++ -O2`): the tree 0.56 s and 53 MB, the matrix 0.18 s and 15 MB (most of it the input). At
+$n = q = 5 \cdot 10^5$ with distinct values: the tree 1.36 s and 127 MB, the matrix 0.64 s and 34 MB. MKTHNUM's limits
+($n = 10^5$, $m = 5000$) take 0.16 s with the tree.
+
+| $n$ and queries | brute force (`nth_element`) | wavelet tree | 1 second? |
+| --- | --- | --- | --- |
+| $10^4$, $10^4$ | $10^8$ | $3 \cdot 10^5$ | both |
+| $10^5$, $5000$ | $5 \cdot 10^8$ | $1.8 \cdot 10^6$ (plus build $1.7 \cdot 10^6$) | wavelet only |
+| $2 \cdot 10^5$, $2 \cdot 10^5$ | $4 \cdot 10^{10}$ | $3.6 \cdot 10^6$ (plus build) | wavelet only |
+
+## Worked Example, Step By Step
+
+The sample query $Q(2, 5, 3)$ on `1 5 2 6 3 7 4`: the template's `kth(2, 5, 3)`. The highlighted bracket is the
+current node; colored cells are the query range inside it.
+
+### Part 1: The Query At The Root
+
+<ArrayPointersFrame demo={waveletDemo} step={W.count1} />
+
+What to notice: at the root positions are positions of `a`. `left[1][1] = 1` (only the 1 before position 2 went left)
+and `left[1][5] = 3`, so `cnt = 3 − 1 = 2` of the four query values (`5 2 6 3`) are small: 2 and 3.
+
+### Part 2: Going Right
+
+<ArrayPointersFrame demo={waveletDemo} step={W.right1} />
+
+What to notice: `k = 3 > cnt = 2`, so the answer is not among the two small values: it is the **1st** smallest of the
+large ones. The right child holds `5 6 7`; the query's large values `5 6` are its positions
+`[2 − 1, 5 − 3] = [1, 2]`: subtract the left-goers before `l` and up to `r`.
+
+### Part 3: Going Left
+
+<ArrayPointersFrame demo={waveletDemo} step={W.left2} />
+
+What to notice: node 3 (values `5..7`) sends `5..6` left; both query values go left (`cnt = 2`), and `k = 1 ≤ 2`. The
+new range is `[0 + 1, 2] = [1, 2]` of node 6.
+
+### Part 4: The Leaf
+
+<ArrayPointersFrame demo={waveletDemo} step={W.leaf} />
+
+What to notice: node 6 (values `5..6`) has one left-goer in range (the 5), `k = 1 ≤ 1`, so the query ends in the leaf
+of value 5. Three levels, three $O(1)$ steps, and no sorting.
+
+## Guided Exercise
+
+The player runs the template's `kth()`: an array of up to 12 values in `0..99` and one query `l r k`, 1-based.
+
+<WaveletViz client:visible />
+
+1. Run the example. Before each step, predict `cnt` from the numbers under the cells.
+2. `a = 3 3 3 3`, query `2 4 2`. How many steps does the query take, and why?
+3. `a = 5 1 5 1 5 1`, query `1 6 4`. What is `cnt` at the root and where does the query go?
+4. `a = 4 9 2 7 5 8 1 6`, query `1 8 8` (the maximum). Which way does it go at every level?
+5. In the example tree, which positions of `a` are the elements of node 6 (values `5..6`)?
+
+<Hint title="Check 1">
+Root: `cnt = 2`, right with `k = 1` and range `[1, 2]`; node 3: `cnt = 2`, left with `[1, 2]`; node 6: `cnt = 1`, left with `[1, 1]`; leaf 5.
+</Hint>
+
+<Hint title="Check 2">
+None at all after the build: there is one distinct value, so the root is a leaf (`lo = hi`) and `kth` returns 3 at once. σ, not n, sets the depth.
+</Hint>
+
+<Hint title="Check 3">
+The root sends value 1 left: `cnt = 3`. `k = 4 > 3`, so right with `k = 1`, range `[1, 3]` of the node of value 5, a leaf: the answer is 5.
+</Hint>
+
+<Hint title="Check 4">
+Right at every level: the largest value is always among the right-goers, and `k` stays the size of the range. Three levels (8 distinct values), answer 9.
+</Hint>
+
+<Hint title="Check 5">
+Node 6 holds `5 6` in array order: positions 2 and 4 of `a`. The tree keeps no positions, only counts; the translation recovers them on the way down.
+</Hint>
+
+## Why It Works
+
+Three facts: every node is a stable filter of `a`, a range translates to a contiguous range of each child, and each
+query keeps an invariant on the way down.
+
+### Invariant Of Nodes
+
+**Claim.** The subsequence of node `v` with range `[lo, hi]` is exactly the elements of `a` with rank in `[lo, hi]`, in
+array order; its children's subsequences are the stable partition of it by `rank ≤ mid`.
+
+**Why.** True at the root (all ranks, array order). `build` scans a node's subsequence in order and appends each
+element to the left or right list, so both lists keep the order and split the values at `mid`. By induction every node
+holds what the claim says.
+
+### The Translation Lemma
+
+**Claim.** Let `[l, r]` be a range of node `v`, `ll = left[v][l − 1]` and `lr = left[v][r]`. The left-goers of `[l, r]`
+are exactly positions `[ll + 1, lr]` of the left child, and the right-goers are positions `[l − ll, r − lr]` of the
+right child.
+
+**Why.** The left child is the left-goers of `v` in order. Before position `l` of `v` there are `ll` left-goers, so the
+first left-goer at or after `l` is the left child's element number `ll + 1`; up to position `r` there are `lr`, so the
+last one is number `lr`. The right-goers before `l` are the other `(l − 1) − ll` elements, so the first right-goer in
+range is number `l − ll`; up to `r` there are `r − lr`. Both ranges may be empty (`ll + 1 > lr`).
+
+### Invariant Of The Query
+
+**Claim.** In `kth(l, r, k)`, at every node the answer is the `k`-th smallest element of the current range `[l, r]` of
+the current node.
+
+**Why.** True at the root. At node `v`, the `cnt = lr − ll` left-goers of the range are smaller than every right-goer
+(ranks at most `mid` against above `mid`). If `k ≤ cnt`, the k-th smallest is the k-th smallest left-goer, which by the
+lemma is the k-th smallest of `[ll + 1, lr]` in the left child. Otherwise it is the `(k − cnt)`-th smallest right-goer.
+At a leaf all values are equal, so that value is the answer. `count_leq` uses the same lemma: when `x`'s rank is above
+`mid`, all `cnt` left-goers count and the search continues right; otherwise it continues left; at a leaf every element
+counts.
+
+**Complexity.** Every step goes one level down and does $O(1)$ work, and there are $\lceil \log_2 \sigma \rceil$ levels:
+$O(\log \sigma)$ per query, plus $O(\log \sigma)$ for the binary search of `x` among the values in `count_leq`. Each
+element appears once per level, so the build is $O(n \log \sigma)$ time and the counts take $n \lceil \log_2 \sigma
+\rceil + O(\sigma)$ ints.
+
+### Counterexample: Ranges Not Translated
+
+Keep `l` and `r` as positions of `a` all the way down. `a = 1 1 2 3 1 1`, `kth(3, 4, 1)`: the answer is
+`min(2, 3) = 2`. The root has `left = 0 1 2 3 3 4 5`, so `cnt = left[4] − left[2] = 1` and the query goes left with
+`k = 1`. The correct range there is `[3, 3]` (the 2); the untranslated `[3, 4]` covers `2 1` of the left child, and the
+query returns **1**. (The model in `figures.ts` checks both answers.) Most wrong offsets fail this way: the program
+does not crash, it reads another part of the child.
+
+## Implementation
+
+| Operation | Cost | Condition |
+| --- | --- | --- |
+| `WaveletTree(a)` | $O(n \log \sigma)$ | `a.size() = n + 1`, `a[0]` unused |
+| `kth(l, r, k)` | $O(\log \sigma)$ | `1 ≤ l ≤ r ≤ n`, `1 ≤ k ≤ r − l + 1` |
+| `count_leq(l, r, x)`, `count_equal(l, r, x)` | $O(\log \sigma)$ | `1 ≤ l ≤ r ≤ n`, any `x` |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/wavelet-tree.cpp" mark="37-50,78-91" />
+
+The marked lines are the technique. `build` makes the stable partition and fills `left[v]` as it goes; it only builds
+children that receive elements, and node ids follow the segment-tree rule (`2v`, `2v + 1`) over the ranks, so `left`
+has $4\sigma$ slots. `kth` is the loop of [the invariant](#invariant-of-the-query): it never visits an empty child,
+because a nonempty range with `k ≤ cnt` (or `k > cnt`) has elements on that side. `count_leq` finds the largest rank at
+most `x` and walks the same path, adding whole left blocks; `count_equal` is the difference of two such counts.
+
+**Pitfall: `left[v][l − 1]`, not `left[v][l]`.** The left-goers *before* `l` are counted by index `l − 1`; with
+1-based positions `left[v][0] = 0` makes `l = 1` work without a special case.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/wavelet-tree/mkthnum.cpp" mark="88-99" />
+
+The template unchanged. MKTHNUM's $Q(i, j, k)$ is 1-based, inclusive and has a 1-based `k`, like the template, so the
+call is `wt.kth(i, j, k)`. Distinct values are not needed: the template handles duplicates. 0.16 s on the kit's max
+inputs.
+
+## Common Mistakes
+
+Each mistake comes with the test that exposes it (kit numbers, injected on purpose).
+
+**1. The right child keeps the parent's positions.** `l` and `r` not translated when going right: edge cases 1, 3, 4,
+5, 6, 8 and 53 of 100 random seeds fail. Not translating at all is the [counterexample](#counterexample-ranges-not-translated).
+
+**2. `[ll, lr]` instead of `[ll + 1, lr]`.** A 0-based habit inside 1-based code: edge cases 1, 3, 4, 5, 8 and 37 of 100
+seeds.
+
+**3. `k` not reduced on the right.** Going right without `k -= cnt`: edge cases 1, 3–6 and 46 of 100 seeds.
+
+**4. The split and the test disagree.** `build` sends `rank < mid` left while the query assumes `rank ≤ mid`: almost
+everything fails (88 of 100 seeds), which is the easy case; the hard case is a template with `count_leq` written on a
+different `mid` than `build`.
+
+**5. Values not compressed.** Building on raw values up to $10^9$ makes 30 levels instead of 17 and a `left` table of
+$4 \cdot 10^9$ vectors. Compress first; the template does.
+
+**6. Updates.** The structure is static. A point update changes one element's rank and moves it between nodes on every
+level; the template has no way to do it. See [swaps of neighbors](#updates-paths-and-sums) and the
+[Variant Chooser](#variant-chooser).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is special to the
+wavelet tree.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| K-th Number, SPOJ MKTHNUM (motivating problem) | copy and sort the segment | 8 |
+| Range Kth Smallest, Library Checker ([wavelet matrix](#wavelet-matrix-and-rankselect-bitvectors)) | copy and `nth_element`, 0-based `[l, r)` as in the input | 7 |
+
+<CodeFromFile path="solutions/data-structures/wavelet-tree/mkthnum.gen.cpp" mark="10-17" />
+
+The marked lines are the edge-case list. Small inputs have up to 10 distinct values in `[−15, 15]` and up to 8
+questions. Max inputs have $n = 10^5$, $m = 5000$ in three shapes: random values and questions, increasing values with
+whole-array questions, decreasing values with long questions.
+
+<CodeFromFile path="solutions/data-structures/wavelet-tree/mkthnum.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh mkthnum 500` inside `solutions/data-structures/wavelet-tree` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/wavelet-tree --max 4` from the repository
+root. The template tests compare with sorting on 3000 random arrays (many duplicates, negative and huge values) and
+rebuild every node's subsequence to check its `left[]` array.
+
+**What the kits caught.** All four MKTHNUM bugs above fail edge cases and random seeds. In the Library Checker kit,
+the ones of a level not shifted by `zeros[d]` fail only edge case 6 and half of the seeds: the sample has too few
+distinct values to need it. A `LOG` one too small leaves `kth` right (the ranks still fit) but breaks `count_leq` of the
+largest value: only the template test catches it.
+
+**When a test fails,** print each level's subsequence and `left[]` (the visualizer's rows) and follow the query by
+hand: the first node where the range holds other values than `a[l..r]` restricted to the node's value range is the
+bug.
+
+**Edge-case list for the wavelet tree:**
+
+- `n = 1`; one distinct value (the root is a leaf);
+- two distinct values; σ just above a power of two (an extra level);
+- `k = 1` and `k = r − l + 1`; ranges of length 1;
+- ranges touching position 1 or `n`;
+- sorted and reversed arrays (every query goes one way);
+- values at $\pm 10^9$, `x` below the minimum and above the maximum for counts.
+
+## Going Deeper
+
+Everything above is the core: k-th smallest and counts with the tree, its proofs and tests. This layer is reference:
+the wavelet matrix and its bitvectors, more queries on the same structure, updates and tree paths, and where wavelet
+trees come from.
+
+## Variants
+
+### Wavelet Matrix And Rank/Select Bitvectors
+
+The tree stores ints and a vector per node. A **wavelet matrix** stores the same splits as $\lceil \log_2 (\sigma + 1)
+\rceil$ rows of **bits** and nothing per node:
+
+- Level 0 holds the ranks in array order; its bit for an element is the top bit of the rank.
+- Level `d + 1` is level `d` stably partitioned by that bit: **all zeros first, then all ones** (not node by node).
+  `zeros[d]` is the number of zeros of level `d`.
+- An element's position in level `d + 1` is `rank0(i)` if its bit is 0, `zeros[d] + rank1(i)` if it is 1, where
+  `rank1(i)` counts the ones before position `i` in level `d`.
+
+Elements with the same top bits are still contiguous on every level (zeros keep their order, ones keep theirs), so a
+range moves down exactly as in the tree: `[L, R)` to `[rank0(L), rank0(R))` or `[zeros[d] + rank1(L), zeros[d] +
+rank1(R))`. The template uses half-open ranges inside and the same 1-based interface outside.
+
+<CodeFromFile path="templates/data-structures/wavelet-matrix.cpp" mark="33,59-70,73-85" />
+
+**Rank and select in $O(1)$ and $O(\log n)$.** `BitVector` packs the bits in 64-bit words and stores, per word, the
+number of ones before it. `rank1(i)` is that count plus one `popcount` of the masked word: $O(1)$, $n + 32 \cdot n / 64$
+bits. `select1(k)`, the position of the k-th one, binary searches the counts and scans one word. Succinct structures
+push the extra space to $o(n)$ bits with two levels of counts (Jacobson; Clark) and make select $O(1)$ too; in contests
+the one-level version is enough.
+
+Measured on Library Checker inputs at $n = q = 2 \cdot 10^5$: 0.18 s and 15 MB against 0.56 s and 53 MB for the tree; the
+[Range Kth Smallest note](../../../practice/ladders/data-structures/wavelet-tree/rangekthsmallest/) has the kit.
+
+**Pitfall: `LOG` must cover `σ`, not `σ − 1`.** `count_leq` asks for "ranks below `t`" with `t` up to `σ`. With
+`(1 << LOG) > σ` that `t` has a bit on every level; with `(1 << LOG) ≥ σ` the largest `t` wraps to 0 and the count of
+everything is 0.
+
+### More Queries On The Same Tree
+
+- **Values in `[x, y]`:** `count_leq(l, r, y) − count_leq(l, r, x − 1)`; values **greater** than `x`: `(r − l + 1) −
+  count_leq(l, r, x)` (SPOJ KQUERY).
+- **Previous / next value:** the largest value below `x` in `a[l..r]` is `kth(l, r, c)` with `c = count_leq(l, r, x − 1)`
+  (if `c > 0`).
+- **Majority:** a value occurring more than half the time in `a[l..r]` must be the median `kth(l, r, ⌈len / 2⌉)`; one
+  `count_equal` confirms it (CF 1514D *Cut and Stick*). For "more than `len / k` times", the candidates are the order
+  statistics at multiples of `len / k` (CF 840D *Destiny*).
+- **At most `k` copies of each value:** let `p[i]` be the position of the k-th previous occurrence of `a[i]` (0 if none);
+  the kept elements of `[l, r]` are those with `p[i] < l`: `count_leq` on the array `p` (CF 813E *Army Creation*,
+  online).
+- **Sum of the k smallest:** also store, per node, prefix sums of the values of the left-goers; `kth` adds the left
+  block's sum each time it goes right. $O(\log \sigma)$, memory doubled (with `long long`).
+
+### Updates, Paths And Sums
+
+- **Swapping neighbors** `a[i]` and `a[i + 1]`: they stay neighbors on every level until the first level where they go
+  to different sides; above that only `left[v][i]` of one node changes. $O(\log \sigma)$ per swap, as in the IOI
+  journal paper below.
+- **Point updates with a fixed value set** (all values known offline): a wavelet tree whose nodes hold a Fenwick tree or
+  a balanced BST instead of a plain array, $O(\log^2)$ per operation; or a [persistent segment
+  tree](../persistent-data-structures/) when the updates create versions.
+- **Tree paths:** the k-th smallest on a path $u - v$ uses prefix structures from the root: `cnt(u) + cnt(v) − cnt(lca)
+  − cnt(parent(lca))`. A persistent segment tree per vertex does this directly; a wavelet tree on the
+  [Euler tour](../../graphs/euler-tour-subtree/) handles subtrees.
+
+### Variant Chooser
+
+| Need | Use |
+| --- | --- |
+| k-th smallest / counts on a static array, online, $n$ up to $2 \cdot 10^5$ | the wavelet tree template |
+| the same with $n$ up to $5 \cdot 10^5$ or tight memory | the wavelet matrix template |
+| updates create versions, or tree paths | [persistent segment tree](../persistent-data-structures/) |
+| queries can be reordered, the answer has add / remove | [Mo's algorithm](../mos-algorithm/), [Offline Tricks](../offline-tricks/) |
+| count of values at most `x` with offline queries | sort queries by `x`, sweep with a [Fenwick tree](../fenwick-tree/) |
+| a single k-th smallest on the whole array | [selection](../../foundations/selection-median-finding/) |
+
+## Special Cases And Optimizations
+
+- **One distinct value.** The root is a leaf; `kth` returns at once, `count_leq` returns `r − l + 1` or 0.
+- **Small values** (`0 ≤ a_i < 2^{20}`): skip compression and build on values directly; the matrix then needs no `vals`
+  array at all.
+- **Memory.** The tree's $4\sigma$ empty-or-not vectors cost 24 bytes each: for $\sigma = 5 \cdot 10^5$ that is 48 MB
+  before any count. Use the matrix, or store all `left` arrays in one pool with offsets.
+- **Iterative queries.** Both templates are loops, not recursion: no stack depth issue and fewer function calls.
+- **Several arrays.** Each array needs its own structure; the matrix's `bv` rows are the only state besides `vals`.
+
+## Connections And History
+
+- **Persistent segment tree.** Prefix versions over values answer the same queries in $O(\log \sigma)$ with
+  $O(n \log \sigma)$ nodes; it is the version-based twin of the wavelet tree, and it also handles tree paths
+  ([Persistent Data Structures](../persistent-data-structures/)).
+- **Merge sort tree.** A segment tree on positions storing sorted lists answers counts in $O(\log^2 n)$ and k-th
+  smallest in $O(\log^3 n)$ (or $O(\log^2)$ with fractional cascading). The wavelet tree swaps the roles: tree on values,
+  lists of positions.
+- **Strings.** Wavelet trees were invented for compressed text indexes: the FM-index needs `rank(c, i)` on the
+  Burrows–Wheeler transform for a large alphabet, and a wavelet tree gives it in $O(\log \sigma)$
+  ([BWT / FM-Index](../../strings/bwt-fm-index/)).
+- **History.** Grossi, Gupta and Vitter introduced the wavelet tree in 2003 for compressed suffix arrays; Claude and
+  Navarro's wavelet matrix (2012) removed the per-node pointers. Castro, Lehmann, Pérez and Subercaseaux brought it to
+  competitive programming in *Olympiads in Informatics* 10 (2016), with k-th smallest, counts and swaps.
+
+## Check Yourself
+
+1. Build the root of `a = 4 1 3 2` (ranks 3 0 2 1): which elements go left and what is `left[1]`?
+
+<Hint title="Answer">
+`mid = 1`: values 1 and 2 go left. `left[1] = 0 0 1 1 2`. Left child `1 2`, right child `4 3`.
+</Hint>
+
+2. In that tree, translate the root range `[2, 4]` to both children.
+
+<Hint title="Answer">
+`ll = left[1][1] = 0`, `lr = left[1][4] = 2`: left child `[1, 2]` (values 1 2), right child `[2 − 0, 4 − 2] = [2, 2]` (value 3).
+</Hint>
+
+3. **Find the bug.** A student's `kth` uses `cnt = left[v][r] − left[v][l]`. Which test fails?
+
+<Hint title="Answer">
+It drops position `l` from the count whenever `a[l]` goes left. On the sample, `kth(1, 7, 3)`: `cnt = 3` instead of 4 at the root, 1 instead of 2 at node 2, 0 instead of 1 at node 5, and the answer is 4 instead of 3. The third sample query already fails.
+</Hint>
+
+4. **Does the invariant still hold?** You build the right child first and the left child second (ids unchanged). Does anything break?
+
+<Hint title="Answer">
+No. Each node's content depends only on its parent's subsequence and `mid`; the order of the recursive calls does not matter. What matters is that every node's subsequence keeps array order (a stable partition).
+</Hint>
+
+5. (Going Deeper) In a wavelet matrix, why are the ones of level `d` placed after **all** zeros, not after the zeros of their own node?
+
+<Hint title="Answer">
+Then the next position of an element depends only on its bit and one rank on the level (`zeros[d] + rank1(i)`), with no per-node offsets. Elements with the same top bits stay contiguous anyway, because both the zeros and the ones keep their relative order.
+</Hint>
+
+6. **Which statement fits this technique?** For each statement, say which tool solves it.
+
+   - (a) Static array, $2 \cdot 10^5$ online queries "median of `a[l..r]`".
+   - (b) Point updates and "sum of `a[l..r]`".
+   - (c) Static array, offline queries "number of distinct values in `a[l..r]`".
+   - (d) Static array, online "how many of `a[l..r]` are greater than `x`".
+   - (e) "k-th smallest on the path from `u` to `v`" in a static tree.
+   - (f) One array, one query: its median.
+
+<Hint title="Answers">
+(a) this page (`kth` with `k = ⌈len / 2⌉`). (b) a [Fenwick tree](../fenwick-tree/) or [segment tree](../segment-tree/). (c) offline sweep with a Fenwick tree, or Mo's algorithm (a wavelet tree also works: count `prev[i] < l`). (d) this page, `(r − l + 1) − count_leq`. (e) a [persistent segment tree](../persistent-data-structures/) per vertex. (f) [selection](../../foundations/selection-median-finding/).
+</Hint>
+
+## Practice Ladder
+
+Each note says which section it practices. Codeforces problems carry their rating; Library Checker and SPOJ tiers are
+by feel, and so are the two VNOJ problems, taken from the VNOI Wiki article "Static Wavelet Tree" (statements checked
+against saved copies, 2026-12-03).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'SPOJ', name: 'MKTHNUM - K-th Number', url: 'https://www.spoj.com/problems/MKTHNUM/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Range Kth Smallest', url: 'https://judge.yosupo.jp/problem/range_kth_smallest', note: '2·10^5 elements and queries, 0-based input converted once; the wavelet matrix (Wavelet Matrix And Rank/Select Bitvectors)' },
+		{ judge: 'Library Checker', name: 'Static Range Frequency', url: 'https://judge.yosupo.jp/problem/static_range_frequency', note: 'count_equal with up to 5·10^5 elements: the matrix (Wavelet Matrix And Rank/Select Bitvectors)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'KQUERY - K-query', url: 'https://www.spoj.com/problems/KQUERY/', note: 'count of values greater than k in a range: the complement of count_leq (More Queries On The Same Tree)' },
+		{ judge: 'VNOJ', name: 'median - Phần tử trung vị', url: 'https://oj.vnoi.info/problem/median', note: 'the sum of the medians of all n − k + 1 windows of length k, n up to 2.5·10^5, values below 65536, up to 30 tests: one kth per window (Worked Example; Special Cases: small values)' },
+		{ judge: 'VNOJ', name: 'bedao_t1_kthsum - KTHSUM', url: 'https://oj.vnoi.info/problem/bedao_t1_kthsum', note: 'the k-th largest subarray sum, n up to 10^5: binary search on the answer and, for every j, count_leq of the earlier prefix sums (More Queries On The Same Tree)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1514D - Cut and Stick', url: 'https://codeforces.com/problemset/problem/1514/D', rating: 2000, note: 'the most frequent value of a range, if it is a majority, is the median: kth + count_equal (More Queries On The Same Tree)' },
+		{ judge: 'Codeforces', name: '813E - Army Creation', url: 'https://codeforces.com/problemset/problem/813/E', rating: 2200, note: 'online, at most k copies of each type: count_leq on the k-th previous occurrence (More Queries On The Same Tree)' },
+		{ judge: 'Codeforces', name: '840D - Destiny', url: 'https://codeforces.com/problemset/problem/840/D', rating: 2500, note: 'a value occurring more than len / k times: check the order statistics at multiples of len / k (More Queries On The Same Tree)' },
+	]}
+/>
+
+For *Cut and Stick*:
+
+<Hint n={1}>
+The answer depends only on the frequency `f` of the most frequent value in `[l, r]`: it is `max(1, 2f − len)`. Only a value with `2f > len` matters, and such a value must sit in the middle of the sorted range.
+</Hint>
+
+<Hint n={2}>
+Take `m = kth(l, r, (len + 1) / 2)` and `f = count_equal(l, r, m)`. If `m` is not a majority, the answer is 1 anyway.
+</Hint>
+
+For *Army Creation*:
+
+<Hint n={1}>
+Element `i` is kept in `[l, r]` iff fewer than `k` equal elements stand between `l` and `i`, that is iff the k-th previous occurrence of `a[i]` is before `l`. Precompute it as an array `p`.
+</Hint>
+
+For *Destiny*:
+
+<Hint n={1}>
+If `x` occurs more than `len / k` times, then in sorted order it covers one of the positions `len / k`, `2 len / k`, …: at most `k` candidates, each checked with `count_equal`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Wavelet Tree: contest checklist">
+
+**Key takeaways:**
+
+- Split values in half per level; every node keeps its elements in array order.
+- `left[v][i]` = left-goers among the node's first `i`; `cnt = left[v][r] − left[v][l − 1]`.
+- Left child `[ll + 1, lr]`, right child `[l − ll, r − lr]`, `k −= cnt` when going right.
+- $O(\log \sigma)$ per query, $O(n \log \sigma)$ memory; the matrix stores bits.
+
+**Recognition cues:** static array; "k-th smallest / median of `a[l..r]`", "how many in `a[l..r]` are at most / at least `x`", "how often does `x` occur in `a[l..r]`"; online queries.
+
+**Core to know by heart:**
+
+```cpp
+long long kth(int l, int r, int k) const {
+    int v = 1, lo = 0, hi = sigma - 1;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        int ll = left[v][l - 1], lr = left[v][r], cnt = lr - ll;
+        if (k <= cnt) l = ll + 1, r = lr, v = 2 * v, hi = mid;
+        else k -= cnt, l = l - ll, r = r - lr, v = 2 * v + 1, lo = mid + 1;
+    }
+    return vals[lo];
+}
 ```
 
-That one vector is the whole translation mechanism.
+**Before submitting:**
 
-## From Brute Force To The Right Idea
+- compress values; `left[v][0] = 0` and the `l − 1` index ([mistakes 1–3](#common-mistakes));
+- the judge's indices and `k` converted once (1-based inclusive template);
+- memory: $4\sigma$ vectors for the tree, or switch to the matrix ([Special Cases](#special-cases-and-optimizations));
+- run the [edge-case list](#generate-tests-and-compare).
 
-### Brute Force
+**Limits ↔ complexity:** $2 \cdot 10^5$ elements and queries: tree 0.56 s, matrix 0.18 s; $5 \cdot 10^5$: matrix (0.64 s, 34 MB).
 
-For one query `k-th smallest on a[l:r)`, the obvious route is:
+</Aside>
 
-1. copy the subarray
-2. sort it
-3. read the answer
+<TeacherNote>
+**45-minute lesson.**
 
-That costs:
+1. (5 min) MKTHNUM: why sorting per query is too slow; binary search on the answer needs "count at most x".
+2. (10 min) Split by value, keep array order: build the sample tree on the board.
+3. (15 min) The translation lemma with `left[v][l − 1]` and `left[v][r]`; the worked example with the player.
+4. (10 min) Proof of `kth`; complexity and memory.
+5. (5 min) The counterexample `1 1 2 3 1 1`: an off translation gives an answer, not a crash.
 
-$$
-O((r-l)\log(r-l))
-$$
+**Homework:** MKTHNUM with the template; then KQUERY with `count_leq`.
 
-per query, which is too slow for heavy query sets.
+**90-minute lesson.** The 45 minutes above, then:
 
-### A Compare Point: Persistent Segment Tree
+6. (15 min) The wavelet matrix: zeros first, `zeros[d] + rank1(i)`; bitvector rank with `popcount`.
+7. (15 min) Reductions: majority via the median (1514D), at most k copies (813E).
+8. (15 min) Compare with the persistent segment tree and the merge sort tree.
 
-A persistent segment tree can answer the same order-statistics family by comparing two version roots:
+**Homework:** Library Checker Range Kth Smallest with the matrix; strong students CF 813E.
 
-- prefix root up to `r`
-- prefix root up to `l`
+**Board example:** `1 5 2 6 3 7 4`, $Q(2, 5, 3)$ (the worked example).
 
-That route is excellent when the teaching goal is:
+**Questions to ask:** "Which elements of the query go left, and where are they in the left child?" "Why must each node keep array order?" "What does σ, not n, control?" "Why is the majority, if any, the median?"
 
-- versions
-- path copying
-- prefix-root subtraction
+**Typical mistakes:** mistake 1 (positions not translated on one side) and mistake 2 (`[ll, lr]`); students also forget that the tree is static.
+</TeacherNote>
 
-But if the array is just static and the job is only "query by position interval and value rank", the persistent route is not the lightest mental model.
+## References And Next Steps
 
-### The Structural Observation
+**References (cross-checked):**
 
-Suppose we split the compressed value domain into:
+- Robinson Castro, Nico Lehmann, Jorge Pérez, Bernardo Subercaseaux, [*Wavelet Trees for Competitive Programming*](https://ioinformatics.org/journal/v10_2016_19_37.pdf), Olympiads in Informatics 10 (2016), 19–37 (k-th smallest, counts, swaps; 1-based ranges).
+- Roberto Grossi, Ankur Gupta, Jeffrey Scott Vitter, *High-order entropy-compressed text indexes*, SODA 2003 (the wavelet tree).
+- Francisco Claude, Gonzalo Navarro, *The Wavelet Matrix*, SPIRE 2012.
+- [SPOJ MKTHNUM](https://www.spoj.com/problems/MKTHNUM/) (statement, limits and sample checked against a saved copy, 2026-12-03); [Library Checker: Range Kth Smallest](https://judge.yosupo.jp/problem/range_kth_smallest) and [Static Range Frequency](https://judge.yosupo.jp/problem/static_range_frequency) (statements and limits from the problem repository, 2026-12-03).
+- [VNOI Wiki: Static Wavelet Tree](https://wiki.vnoi.info/algo/data-structures/static-wavelet-tree) (Vietnamese).
+- [USACO Guide: Wavelet Tree](https://usaco.guide/adv/wavelet).
 
-$$
-[lo, mid] \quad \text{and} \quad [mid+1, hi]
-$$
+**Repo anchors:**
 
-At one node, consider the subsequence of array elements whose values belong to `[lo, hi]`.
+- Templates: [wavelet-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/wavelet-tree.cpp) and [wavelet-matrix.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/wavelet-matrix.cpp) (each with its `.test.cpp`)
+- Notes: [MKTHNUM](../../../practice/ladders/data-structures/wavelet-tree/mkthnum/), [Range Kth Smallest](../../../practice/ladders/data-structures/wavelet-tree/rangekthsmallest/), [Wavelet Tree ladder](../../../practice/ladders/data-structures/wavelet-tree/)
+- Solutions: [mkthnum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/wavelet-tree/mkthnum.cpp), [rangekthsmallest.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/wavelet-tree/rangekthsmallest.cpp) (each with its kit)
+- [Wavelet Tree hot sheet](../../../notebook/wavelet-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-For a range query `[l, r)` on that subsequence, the next question is:
-
-```text
-how many of those queried elements belong to the left child?
-```
-
-If we know that count quickly, then:
-
-- `k-th smallest` knows whether to go left or right
-- `count <= x` knows whether to prune or recurse
-- `count == x` knows which unique value branch to follow
-
-So the only real problem is:
-
-```text
-fast translation of one current [l, r)
-into child-local intervals
-```
-
-### The Wavelet Tree Trick
-
-Store, at every node:
-
-```text
-pref[i] = count of left-child elements among the first i elements
-```
-
-Then:
-
-- left child interval becomes:
-
-$$
-[pref[l], pref[r))
-$$
-
-- right child interval becomes:
-
-$$
-[l - pref[l],\ r - pref[r))
-$$
-
-That is why queries drop to `O(log sigma)`: each level uses one `O(1)` translation.
-
-## Core Invariant And Why It Works
-
-## 1. Node Meaning
-
-Each node represents:
-
-- one compressed value interval `[lo, hi]`
-- one subsequence containing exactly the array elements whose values lie in that interval
-- original order preserved inside that subsequence
-
-Preserving order is essential, because range queries are position-based.
-
-## 2. Prefix-Left Meaning
-
-At one node:
-
-```text
-pref[i] = number of first i subsequence elements that go to the left child
-```
-
-So for any queried node-local interval `[l, r)`:
-
-- `pref[r] - pref[l]` = how many queried elements continue into the left child
-- the rest continue into the right child
-
-## 3. Why Range Translation Is Correct
-
-The left child subsequence is exactly the stable filter:
-
-```text
-keep only elements whose compressed value is in the left value interval
-```
-
-So among the first `l` elements of the current subsequence, exactly `pref[l]` survive into the left child.
-
-That makes the left child range:
-
-$$
-[pref[l], pref[r))
-$$
-
-The right child range is what remains after removing those left-going elements.
-
-## 4. Why `k-th smallest` Works
-
-At a node, let:
-
-$$
-cnt_L = pref[r] - pref[l]
-$$
-
-If `k < cnt_L`, then the answer lies in the left child.
-
-Otherwise, the answer lies in the right child, and inside that child it becomes:
-
-$$
-k - cnt_L
-$$
-
-So every level peels off exactly the left-side rank mass and continues.
-
-## 5. Why `count_leq` Works
-
-If the node value interval is fully above `x`, contribute `0`.
-
-If the node value interval is fully below or equal to `x`, contribute the whole range length:
-
-$$
-r - l
-$$
-
-Otherwise recurse, using the same translated child ranges.
-
-That is the same invariant as segment-tree pruning, except the dimension is:
-
-- value interval
-
-while the query range remains:
-
-- position interval within the current subsequence
-
-## Worked Example
-
-Take:
-
-$$
-a = [1, 5, 2, 6, 3, 7, 4]
-$$
-
-and query:
-
-```text
-Q(2, 5, 3)
-```
-
-meaning:
-
-- one-based inclusive interval `[2, 5]`
-- third smallest element
-
-Convert to the starter convention:
-
-- interval `[1, 5)`
-- `k = 2` zero-based
-
-The queried subarray is:
-
-$$
-[5, 2, 6, 3]
-$$
-
-whose sorted order is:
-
-$$
-[2, 3, 5, 6]
-$$
-
-so the answer should be `5`.
-
-At the root, split the value ranks into:
-
-- left half = smaller values
-- right half = larger values
-
-Inside `[5, 2, 6, 3]`, exactly two values go left:
-
-$$
-[2, 3]
-$$
-
-So:
-
-- `cnt_L = 2`
-- `k = 2`
-
-Since `k` is **not** `< 2`, the answer is in the right child, and the new rank is:
-
-$$
-2 - 2 = 0
-$$
-
-The right-child subsequence for this query is:
-
-$$
-[5, 6]
-$$
-
-At the next split, only `5` goes left, so:
-
-- left count = `1`
-- `k = 0`
-
-Now `k < 1`, so descend left and reach the leaf for value `5`.
-
-That is the whole algorithm:
-
-- count how many queried elements go left
-- rewrite the interval
-- keep the correct child-local rank
-
-## Algorithm And Pseudocode
-
-### Build
-
-```text
-build(node, values_in_this_subsequence, lo, hi):
-    store node value interval [lo, hi]
-    pref[0] = 0
-
-    if lo == hi:
-        fill pref as 0, 1, 2, ..., len
-        return
-
-    mid = (lo + hi) / 2
-    left_values = []
-    right_values = []
-
-    for value in values_in_this_subsequence:
-        if value <= mid:
-            left_values.push(value)
-            pref.push_back(pref.back() + 1)
-        else:
-            right_values.push(value)
-            pref.push_back(pref.back())
-
-    build(left child, left_values, lo, mid)
-    build(right child, right_values, mid + 1, hi)
-```
-
-### K-th Smallest
-
-```text
-kth(node, l, r, k):
-    if node is a leaf:
-        return node value
-
-    left_l = pref[l]
-    left_r = pref[r]
-    left_count = left_r - left_l
-
-    if k < left_count:
-        return kth(left child, left_l, left_r, k)
-
-    right_l = l - left_l
-    right_r = r - left_r
-    return kth(right child, right_l, right_r, k - left_count)
-```
-
-### Count `<= x`
-
-```text
-count_leq(node, l, r, x_rank):
-    if [node.lo, node.hi] is fully above x_rank:
-        return 0
-    if [node.lo, node.hi] is fully inside <= x_rank:
-        return r - l
-
-    translate [l, r) into children using pref
-    recurse only where needed
-```
-
-## Variant Chooser
-
-### Use The Repo Starter Exactly When
-
-- the array is static
-- queries are online or arbitrary-order, but updates never happen
-- you need order statistics or value-count queries on subarrays
-- coordinate compression is acceptable
-
-This is the exact lane for:
-
-- [MKTHNUM - K-th Number](../../../practice/ladders/data-structures/wavelet-tree/mkthnum/)
-
-### Prefer Persistent Segment Tree When
-
-- the teaching goal is really prefix-root subtraction
-- you need the stronger compare point for versioned structures
-- the problem family naturally talks about snapshots or version roots
-
-Persistent segment tree and wavelet tree often solve similar static order-statistics tasks. The question is:
-
-- do you want **value partition with prefix-left maps**
-- or **version roots with path copying**
-
-### Prefer Mo / Offline Tricks When
-
-- the answer is maintained by local `add/remove` of one active window
-- or one monotone sweep already kills the problem
-
-Those lanes are about:
-
-- reordering queries
-
-Wavelet tree is about:
-
-- prebuilding a value-sensitive query structure
-
-### Reopen The Topic Before Reusing The Starter When
-
-- updates appear
-- the task wants a wavelet **matrix** or compressed bitvector engineering for tighter memory/constants
-- the task becomes 2D or geometric
-- you need richer queries than the starter advertises
-
-## Implementation Notes
-
-### 1. Compress Values First
-
-The starter compresses values automatically.
-
-That keeps the recursion depth tied to:
-
-- number of distinct values
-
-rather than raw magnitude like `10^9`.
-
-### 2. Internal `[l, r)` Is Node-Local
-
-This is the main source of bugs.
-
-After one descent, `[l, r)` no longer indexes the original array. It indexes:
-
-- the subsequence stored at the current node
-
-### 3. Decide `k` Convention Once
-
-The starter uses:
-
-- zero-based `k`
-
-Many judge statements use:
-
-- one-based `k`
-
-Convert exactly once at the call site.
-
-### 4. Static Means Static
-
-This starter does **not** support:
-
-- point updates
-- swaps
-- dynamic insert / erase
-
-If updates appear, reopen the lane choice.
-
-### 5. Wavelet Tree vs Wavelet Matrix
-
-This repo ships the classical recursive wavelet-tree starter because it is the cleanest first learning route.
-
-If later you need:
-
-- better constants
-- packed bitvector engineering
-- stronger low-memory static queries
-
-the next compare point is:
-
-- wavelet matrix
-
-not "stretch this starter until it hurts."
-
-## Practice Archetypes
-
-### First Rep In This Repo
-
-- [MKTHNUM - K-th Number](../../../practice/ladders/data-structures/wavelet-tree/mkthnum/)
-
-### Best Compare Point In This Repo
-
-- [Persistent Data Structures](../persistent-data-structures/)
-
-### Good External Follow-Ups
-
-- [SPOJ - KQUERY](https://www.spoj.com/problems/KQUERY/)
-- [Library Checker - Range K-th Smallest](https://judge.yosupo.jp/problem/range_kth_smallest)
-- [Library Checker - Static Range Frequency](https://judge.yosupo.jp/problem/static_range_frequency)
-
-## References
-
-- [USACO Guide: Wavelet Tree](https://usaco.guide/adv/wavelet?lang=java)
-- [IOI Journal: Wavelet Trees for Competitive Programming](https://ioinformatics.org/files/volume10.pdf)
-- [SPOJ - MKTHNUM](https://www.spoj.com/problems/MKTHNUM/)
-
-## Repo Anchors
-
-- [Wavelet Tree ladder](../../../practice/ladders/data-structures/wavelet-tree/)
-- [Wavelet Tree hot sheet](../../../notebook/wavelet-tree-hot-sheet/)
-- [Exact starter template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/wavelet-tree.cpp)
-- [MKTHNUM - K-th Number](../../../practice/ladders/data-structures/wavelet-tree/mkthnum/)
-- Compare points:
-  - [Persistent Data Structures](../persistent-data-structures/)
-  - [Mo's Algorithm](../mos-algorithm/)
-  - [Sparse Table](../sparse-table/)
+**What to learn next:** [Persistent Data Structures](../persistent-data-structures/) for the same queries with versions and on tree paths, [BWT / FM-Index](../../strings/bwt-fm-index/) where rank on a large alphabet is a wavelet tree, and [Mo's Algorithm](../mos-algorithm/) for the offline alternative.

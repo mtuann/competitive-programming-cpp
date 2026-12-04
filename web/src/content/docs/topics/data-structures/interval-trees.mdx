@@ -1,291 +1,723 @@
 ---
 title: "Interval Trees"
-description: "Interval trees: keep a live set of intervals under online insert and erase and answer any-overlap queries against a new interval in logarithmic time."
+description: "Interval trees: a balanced BST of intervals ordered by left end, each node keeping the largest right end of its subtree; online insert, erase, the first overlapping interval in O(log n) and every overlapping interval in O((k + 1) log n); stabbing queries, coverage counts and the centered interval tree in Going Deeper."
 level: 4
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/data-structures/heaps-and-ordered-sets
-  - topics/data-structures/segment-tree
-related:
   - topics/data-structures/balanced-bsts
+related:
   - topics/data-structures/treap-implicit
+  - topics/data-structures/segment-tree
+  - topics/data-structures/lazy-segment-tree
   - topics/data-structures/odt-chtholly
+  - topics/data-structures/offline-tricks
+  - topics/geometry/sweep-line
+templates:
+  - templates/data-structures/interval-tree-overlap-treap.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten from a lane note (no figures, no proof, no tests; template API insert_interval / erase_interval / any_overlap / find_any_overlap, a search that could visit both children) to the two-layer standard as pageType data-structure. Correctness: the old page said the any-overlap search 'remains logarithmic' because of two pruning rules; that is only true for the one-way walk, which needs a third fact (if the left subtree reaches past ql and has no overlap, nothing to the right has one). The template is now a single walk: it returns the overlapping interval with the smallest (l, r) (CLRS 3rd ed. Exercise 14.3-3), proved in Why It Works; for_each_overlap lists all k overlaps in O((k + 1) log n) expected. API renamed to insert / erase / first_overlap / any_overlap / for_each_overlap / size (half-open [l, r), distinct pairs, as before). Found while writing: with the one-way walk a stale max_r that is too LARGE is no longer harmless (it sends the walk into a left subtree it never leaves): a missing pull after erase now fails edge 5 and 4/100 seeds of the kit. Added: motivating problem Conflicting Meetings (repo benchmark: stored meetings may overlap each other, so std::set neighbor checks fail; the example [3, 18) vs neighbors [11, 14) and [15, 20) is computed in figures.ts), worked example (8 meetings, 7 figures from the demo; the tree equals the C++ template's, asserted against a C++ probe), guided exercise (viz/interval-trees on the BST drawing of balanced-bsts, running the template's insert / first_overlap / report), proofs (three lemmas, smallest-answer theorem, O(h) walk, (k + 1) log n listing), counterexample (test the node first, CLRS INTERVAL-SEARCH order: [5, 10) instead of [3, 18) for [9, 10)), Going Deeper (listing and counting, stabbing and the centered interval tree, disjoint sets with std::set, coverage counts with a sweep or a lazy segment tree, nearest interval), connections (CLRS, Edelsbrunner / McCreight, priority search tree, the VNOI meaning of 'IT'). Kits: conflictingmeetings (new: 9 edge cases, 3 max shapes; max 0.22-0.38 s g++-16 -O2, brute force 0.41 s / 44.7 s / 10.4 s on the three shapes), reservationsystem (AOJ 0360, statement checked against the AOJ page: 0 <= a < b <= 1000, 0 <= N <= 100; 8 edge cases). Template test: whole-tree check (BST order, heap order, max_r) after every operation against a std::set, 400 rounds, plus a sorted-order timing guard at 2e5 (height 43 measured). Injected bugs, Conflicting Meetings: closed overlap r >= ql -> edges 1, 3, 7, 8 + 25/100 seeds; entering the left subtree when its max_r == ql -> edge 9 (added for it) + 17/100; testing the node before the left subtree -> edge 5 + 42/100; no left step at all -> edges 5, 8 + 52/100; max_r ignoring the node's own r -> 9/100 seeds, no edge; no pull after erase -> edge 5 + 4/100; no pull(t) in rotate_right -> 0/100, only the template test (max_r assertion). Reservation System: closed overlap -> edges 1, 7 + 7/100; l > qr instead of l >= qr -> edges 1, 7 + 4/100; max_r == ql enters left -> edge 8 (added) + 2/100. Template test: missing pull in a rotation, missing pull after erase, no rotation on insert, r >= ql in report, max_r >= ql -> each fails an assertion. Old facts -> new place: lane framing and anti-cues -> At A Glance + Variant Chooser; overlap predicate and half-open convention -> Before You Start; brute force and max_r augmentation -> From Brute Force To The Idea; four invariants -> Why It Works; complexity table -> At A Glance + How Far It Scales; examples 'not ODT' and 'not segment tree first' -> Variants + Variant Chooser; starter contract and the id trick for duplicates -> Implementation + Special Cases; main traps -> Common Mistakes; reopen paths and references -> References. VNOJ: none fits (no VNOI Wiki article on interval trees of intervals; VNOI's 'Interval Tree' is the segment tree, see Connections). LeetCode and AOJ tiers by feel; CF 1462F (1800) Medium, 1741F (2000) Hard by rating. Statements of LeetCode 729 (NeetCode mirror), 731, 732, CF 1462F and 1741F read from saved copies, 2026-12-03."
 ---
 
-This lane is for the moment interval work stops being about:
+import ItFrame from '~/components/viz/interval-trees/ItFrame.svelte';
+import ItViz from '~/components/viz/interval-trees/ItViz.svelte';
+import { frames } from '~/components/viz/interval-trees/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- one offline sort
-- one greedy schedule over already-known intervals
-- or one static range structure over a compressed coordinate line
+export const F = frames();
 
-and becomes about:
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- one **live set of intervals**
-- online insert / erase
-- and repeated **any-overlap** queries against a new interval
-
-The repo's exact first route for this family is:
-
-- starter -> [interval-tree-overlap-treap.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/interval-tree-overlap-treap.cpp)
-- flagship note -> [Reservation System](../../../practice/ladders/data-structures/interval-trees/reservationsystem/)
-- compare point -> [Balanced BSTs For Contests](../balanced-bsts/)
-- compare point -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- compare point -> [ODT / Chtholly](../odt-chtholly/)
-
-This lane intentionally teaches the **half-open interval, any-overlap, augmented-BST route first**.
-It does not start from interval stabbing counts, segment coverage aggregates,
-weighted interval scheduling, or piecewise-constant range assignment.
+An **interval tree** keeps a live set of intervals `[l, r)` that may overlap each other, under online insert and erase,
+and answers "which stored interval overlaps `[ql, qr)`?". It is a balanced binary search tree ordered by `(l, r)` in
+which every node also stores `max_r`, the largest right end in its subtree. That one number tells a search when a
+whole subtree can be skipped, so the first overlapping interval is found by a single walk from the root: $O(\log n)$
+expected with a treap.
 
 ## At A Glance
 
-- **Use when:** one dynamic interval set must answer "does anything overlap `[l, r)`?" online
-- **Core worldview:** keep intervals ordered by left endpoint and augment every subtree with the maximum right endpoint inside it
-- **Main tools:** lexicographic BST order on `(l, r)`, subtree `max_r`, and overlap checks on half-open intervals
-- **Typical complexity:** expected `O(log n)` per insert / erase / overlap query in the repo's treap-balanced starter
-- **Main trap:** reaching for this when predecessor/successor on already-disjoint intervals or one offline sweep already closes the whole problem
+- **Use when:** intervals are inserted and erased online, they may overlap each other, and each query asks for an overlapping interval (any one, the first one, or all of them); up to about $2 \cdot 10^5$ operations.
+- **Do not use when:**
+  - the stored intervals never overlap each other (bookings that are only accepted when free): a `std::set` ordered by `l` and a look at the two neighbors is enough ([Variants](#disjoint-intervals-stdset-is-enough));
+  - you need a number per point of the line (how many intervals cover `x`, the maximum coverage): a sweep, a [difference array](../../foundations/patterns/difference-arrays/) or a [lazy segment tree](../lazy-segment-tree/) ([Variants](#coverage-counts-on-a-fixed-line));
+  - all intervals and queries are known first: sort and sweep ([Offline Tricks](../offline-tricks/), [Sweep Line](../../geometry/sweep-line/));
+  - the state is a partition of an array into runs under range assignment: [ODT / Chtholly](../odt-chtholly/).
+- **Key idea:** order nodes by `(l, r)`, keep `max_r` of every subtree. At node `t`: if the left subtree has `max_r > ql`, the answer is there or nowhere, so go left; otherwise test `t` (stop if `t.l ≥ qr`), then go right.
+- **Complexity:** insert, erase and first_overlap $O(\log n)$ expected; listing $k$ overlaps $O((k + 1) \log n)$ expected; memory one node per interval.
+- **Template:** [interval-tree-overlap-treap.cpp](#the-template): `insert(l, r)`, `erase(l, r)`, `first_overlap(ql, qr, out)`, `any_overlap(ql, qr)`, `for_each_overlap(ql, qr, f)`; half-open intervals, distinct pairs `(l, r)`.
+- **Main trap:** `max_r` must be exact after every rotation and every erase. Too small loses answers; too large is not harmless either: it sends the walk into a left subtree that it never leaves ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. say when two half-open intervals overlap and why touching is not overlapping;
+  2. build an interval tree by hand, with every `max_r`;
+  3. find the first overlapping interval with one walk and prove that it is the first;
+  4. list every overlapping interval and bound the cost;
+  5. test an interval tree against a scan of a `std::set`, including its `max_r` fields;
+  6. (Going Deeper) choose between an interval tree, a `std::set`, a sweep and a segment tree for an interval problem.
+
+## Before You Start
+
+- **Binary search trees and rotations** ([Balanced BSTs](../balanced-bsts/)): in-order is sorted order; a rotation changes the shape and keeps the order; a field of a node that summarizes its subtree must be recomputed for the two rotated nodes, lower one first.
+- **Treap** ([Treap / Implicit Treap](../treap-implicit/)): every node has a random priority, a parent's is larger than its children's; this keeps the expected depth $O(\log n)$ whatever the insertion order.
+- **Half-open intervals:** `[l, r)` holds the points `x` with `l ≤ x < r`. A closed integer interval `[a, b]` is `[a, b + 1)`.
+- **Ordered sets** ([Heaps And Ordered Sets](../heaps-and-ordered-sets/)): `lower_bound` and the predecessor of a key in a `std::set`.
+
+**Can you start?** If a question feels hard, read the linked page first.
+
+1. Do `[1, 3)` and `[3, 5)` overlap? Do `[1, 3]` and `[3, 5]` (closed)?
+2. A node `x` has a left child `a` and right subtree `C`; `a` has subtrees `A` and `B`. After rotating `a` up, who are the children of `a` and of `x`? Which node's `max_r` must be recomputed first?
+3. Sort `[5, 10)`, `[2, 6)`, `[2, 4)`, `[8, 9)` by `(l, r)`.
+
+<Hint title="Answers">
+1. No: `[1, 3)` ends before 3 starts. Yes: the closed ones share the point 3.
+2. `a` has children `A` and `x`; `x` has children `B` and `C`. Recompute `x` first (it is now below `a`), then `a`.
+3. `[2, 4)`, `[2, 6)`, `[5, 10)`, `[8, 9)`.
+</Hint>
 
-Strong contest signals:
+**Key terms**
+
+- **overlap:** `[l1, r1)` and `[l2, r2)` overlap iff `max(l1, l2) < min(r1, r2)`, that is iff `l1 < r2` and `l2 < r1`.
+- **key:** the pair `(l, r)`, compared by `l` first and `r` second; the tree is a BST on keys.
+- **`max_r` of a node:** the largest right end among the intervals in its subtree, the node's own included.
+- **first overlap:** the overlapping stored interval with the smallest key.
+- **stabbing query:** all stored intervals that contain one point `x` (an overlap query with `[x, x + 1)`).
 
-- "book this interval if it does not overlap anything already booked"
-- "intervals are inserted and erased online"
-- "find any conflicting interval"
-- "the data is a set of intervals, not one array over a fixed coordinate universe"
+## Motivating Problem: Conflicting Meetings
 
-Strong anti-cues:
+> A calendar holds a set of meetings, each a half-open interval `[l, r)`; meetings in the calendar **may overlap each
+> other**. Process $q$ operations:
+>
+> - `+ l r`: add the meeting `[l, r)` (it is not in the calendar yet);
+> - `- l r`: remove the meeting `[l, r)` (it is in the calendar);
+> - `? l r`: print the meeting of the calendar that overlaps `[l, r)` with the smallest `(l, r)`, or `-1` if none does.
+>
+> $1 \le q \le 2 \cdot 10^5$, $0 \le l < r \le 10^9$. Time limit 1 s.
 
-- intervals are already disjoint and you only need predecessor/successor checks -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- all queries are offline -> [Offline Tricks](../offline-tricks/)
-- the real state is one piecewise-constant partition under range assign -> [ODT / Chtholly](../odt-chtholly/)
-- the real query is aggregate coverage / count / maximum on a fixed coordinate line -> [Segment Tree](../segment-tree/) or [Lazy Segment Tree](../lazy-segment-tree/)
-- **Practice ladder:** [Interval Trees Ladder](../../../practice/ladders/data-structures/interval-trees/)
+This is a repo benchmark (no online judge has this exact task; the closest are [AOJ 0360](#practice-ladder), where the
+stored reservations never overlap, and LeetCode's My Calendar series). Asking for the *smallest* overlapping meeting
+makes the answer unique, so a solution can be checked against a brute force.
 
-## Prerequisites
+| Sample input | Sample output |
+| --- | --- |
+| `7`<br />`+ 5 10`<br />`+ 1 3`<br />`+ 8 12`<br />`? 6 9`<br />`? 12 15`<br />`- 5 10`<br />`? 6 9` | `5 10`<br />`-1`<br />`8 12` |
 
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/), because predecessor/successor reasoning over one ordered set should already feel natural
-- [Balanced BSTs For Contests](../balanced-bsts/), at least at the level of being comfortable with BST augmentation as a design move
-- [Treap / Implicit Treap](../treap-implicit/) helps, because the repo starter balances the interval tree with treap priorities instead of hand-coding AVL / Red-Black rotations
+By hand: `[5, 10)` and `[8, 12)` both overlap `[6, 9)`, and `(5, 10)` is smaller. `[8, 12)` ends exactly where
+`[12, 15)` begins: touching, not overlapping. After `[5, 10)` leaves, `[8, 12)` is the answer.
 
-Helpful compare points:
+## From Brute Force To The Idea
 
-- [Heaps And Ordered Sets](../heaps-and-ordered-sets/): use this first when the live intervals are guaranteed disjoint and one predecessor/successor neighbor check is enough
-- [ODT / Chtholly](../odt-chtholly/): use this when the true state is one interval partition of values, not one arbitrary set of geometric intervals
-- [Segment Tree](../segment-tree/): use this when the line is fixed and you need range aggregates rather than one explicit interval-set witness
+**Notation.** The calendar holds $n$ intervals. The query is `[ql, qr)`. A stored `[l, r)` overlaps it iff `l < qr`
+and `r > ql`. In the tree, `t.left` and `t.right` are the subtrees of node `t`, and `max_r(S)` is the largest `r` in a
+subtree `S` (minus infinity when `S` is empty).
 
-## Problem Model And Notation
+**Brute force.** Keep the meetings in a `std::set` ordered by `(l, r)` and scan it from the start; the first overlap
+met is the answer. $O(n)$ per query: up to $10^5 \cdot 10^5 = 10^{10}$ steps.
 
-We store one set of half-open intervals:
+**Why neighbors in a `std::set` are not enough.** If stored meetings never overlapped each other, sorting by `l` would
+also sort them by `r`, and only the meeting just before `ql` and the one just after could overlap the query. Here they
+do overlap. Take the eight meetings of the worked example and the query `[14, 15)`: the neighbors of 14 by `l` are
+`[11, 14)` (touches) and `[15, 20)` (touches), but `[3, 18)`, far to the left in the order, covers the whole query.
+A meeting that starts early can end late, so "how far right does anything to my left reach?" needs its own number.
 
-$$
-[l, r) \quad \text{with } l < r
-$$
+**The idea: store that number in the tree.** Put the meetings in a balanced BST by `(l, r)` and let every node keep
+`max_r` of its subtree. Then, at a node `t`:
 
-Two intervals overlap iff:
+- if `max_r(t.left) ≤ ql`, nothing in the left subtree ends after `ql`: skip it;
+- if `max_r(t.left) > ql`, some interval there ends after `ql`. Either it overlaps the query (then the answer is on the
+  left, where all keys are smaller), or it starts at or after `qr`, and so do `t` and everything to its right. Either
+  way the answer is on the left or nowhere: go left and never come back;
+- otherwise test `t` itself: if `t.l ≥ qr`, everything from `t` on starts too late; if `t.r > ql`, `t` is the answer;
+  else go right.
 
-$$
-\max(l_1, l_2) < \min(r_1, r_2).
-$$
+One walk from the root to a leaf, $O(\text{height})$.
 
-The canonical task in this lane is:
+<ItFrame step={F.built} />
 
-- insert interval `[l, r)`
-- erase exact interval `[l, r)`
-- answer whether any stored interval overlaps a query interval `[ql, qr)`
+What to notice: the eight meetings `[5, 10)`, `[1, 3)`, `[8, 12)`, `[2, 6)`, `[15, 20)`, `[11, 14)`, `[17, 19)`,
+`[3, 18)` inserted in this order with the template's priorities. In-order reads the keys sorted left to right; the
+number under a node is its `max_r`. The root `[2, 6)` has `max_r = 20` from `[15, 20)` deep on the right, and node
+`[5, 10)` has a left child `[3, 18)` that reaches past everything around it.
 
-The repo starter keeps intervals ordered by `(l, r)` inside a BST-like structure.
+### How Far It Scales
 
-## From Brute Force To The Right Augmentation
+Measured on the kit's max inputs ($q = 2 \cdot 10^5$, g++ -O2, one run each; the tree times vary by about 0.1 s between
+runs on a busy machine):
 
-### Brute Force
+| Input shape | Scan of a `std::set` | Interval tree |
+| --- | --- | --- |
+| random adds, removes, queries over $[0, 10^9]$ | 0.41 s (answers are found early) | 0.15–0.38 s |
+| $10^5$ meetings added in increasing `l`, $10^5$ queries that just miss | 44.7 s | 0.08–0.10 s |
+| one meeting $[0, 10^9)$ plus many short ones, queries everywhere | 10.4 s | 0.11 s |
 
-Store all intervals in one vector and scan every interval on every query.
+The tree's cost does not depend on the shape: inserting $2 \cdot 10^5$ intervals in sorted order (a path for a plain
+BST) gives a treap of height 43, average depth 22.4 ($2 \ln n \approx 24.4$). Memory is one node of 48 bytes per
+interval (8.5 MB resident for the whole run). The scan dies as soon as queries miss or the first overlap sits deep in
+the order.
 
-That gives:
+## Worked Example, Step By Step
 
-$$
-O(n)
-$$
+The eight meetings of the figure above, then the query `[14, 15)`: only `[3, 18)` overlaps it.
 
-per overlap query, which is too slow once updates and queries both scale.
+### Part 1: Building The Tree
 
-### Why Plain BST Order Is Not Enough
+Each insert walks down by `(l, r)`, hangs the new node as a leaf, then rotates it up while its priority beats its
+parent's, recomputing `max_r` of both rotated nodes.
 
-If intervals are arbitrary, ordering only by left endpoint does **not** let you
-skip whole subtrees safely.
+<ItFrame step={F.rotate} />
 
-You need one extra summary:
+What to notice: `[2, 6)` was inserted under `[1, 3)`, rotated over it, and now over the root `[5, 10)`. After the
+rotation `[5, 10)` keeps only `[8, 12)` below it, so its `max_r` is 12; `[2, 6)` takes over the whole tree and its
+`max_r` is 12 too. Both numbers are recomputed from the children, the lower node first.
 
-- for every subtree, the maximum right endpoint among all intervals inside it
+### Part 2: Skipping A Subtree
 
-Call that summary `max_r`.
+<ItFrame step={F.skipLeft} />
 
-### The Interval-Tree Insight
+What to notice: the query starts. At the root `[2, 6)` the left subtree is `[1, 3)` with `max_r = 3 ≤ 14`: everything
+there ends before the query begins. It is grayed out and never visited.
 
-Suppose you are checking overlap with query `[ql, qr)`.
+<ItFrame step={F.goRight} />
 
-- if the left subtree has `max_r <= ql`, then **nothing** in that left subtree can overlap the query
-- if the current node starts at `l >= qr`, then neither the current node nor anything in the right subtree can overlap the query
+What to notice: `[2, 6)` itself ends at 6, before 14: no overlap. The walk goes right.
 
-That is the whole pruning engine.
+### Part 3: Going Left For Good
 
-So the useful state is:
+<ItFrame step={F.goLeft} />
 
-- BST order by `(l, r)`
-- subtree `max_r`
+What to notice: at `[5, 10)` the left subtree has `max_r = 18 > 14`. Some interval there ends after 14, so the answer
+is on the left or nowhere. The walk goes left and the right subtree of `[5, 10)`, four nodes, is never looked at, even
+though `[5, 10)` itself was not tested.
 
-and not a richer segment algebra.
+### Part 4: The Answer
 
-## Core Invariants And Why They Matter
+<ItFrame step={F.found} />
 
-The repo starter keeps four contest-facing invariants.
+What to notice: `[3, 18)` has no left child; `3 < 15` and `18 > 14`, so it overlaps. The walk looked at 3 of the 8
+nodes. Every interval with a smaller key was either in a skipped subtree (ends by 14) or on the walk (tested, no
+overlap).
 
-### 1. BST Order On `(l, r)`
+### Part 5: Listing Every Overlap
 
-Intervals are ordered lexicographically:
+`for_each_overlap` visits a subtree only if its `max_r > ql`, and stops a node and its right subtree once `l ≥ qr`.
 
-- smaller `l` first
-- break ties by `r`
+<ItFrame step={F.repPrune} />
 
-That makes exact insert / erase well defined for one interval set.
+What to notice: the listing is an in-order walk with two cuts. `[3, 18)` is already reported (green); the subtree of
+`[8, 12)` has `max_r = 12 ≤ 14` and is skipped as a whole.
 
-### 2. Every Node Stores `max_r`
+<ItFrame step={F.repStop} />
 
-For one node `v`:
+What to notice: `[15, 20)` starts at `15 ≥ 15`: it and everything to its right start too late, so the branch stops.
+The final list is `[3, 18)` only.
 
-$$
-v.max\_r = \max(v.r,\; v.left.max\_r,\; v.right.max\_r).
-$$
+## Guided Exercise
 
-This is the augmentation that turns the tree into an interval tree.
+The player runs the template's `insert`, `first_overlap` and the listing: up to 10 intervals `l-r` with
+`0 ≤ l < r ≤ 99`, inserted in the given order with the template's priorities, and one query.
 
-### 3. `left.max_r <= ql` Kills The Whole Left Subtree
+<ItViz client:visible />
 
-If every interval in the left subtree ends at or before `ql`, then none of them
-can overlap `[ql, qr)`.
+Keep the example meetings and try these queries. Before each step, say which way the walk goes and why.
 
-So the search can skip that whole branch.
+1. `0-2`. Which node is the answer, and how many nodes does the walk look at?
+2. `0-1`. Why does the walk stop without falling off the tree?
+3. `19-25`. Which subtrees are skipped on the way, and what is the answer?
+4. `20-30`. At `[17, 19)` the left subtree has `max_r = 20`. Does the walk go left?
+5. `12-13`. What does `first_overlap` return, and what does the listing print?
 
-### 4. `current.l >= qr` Kills The Whole Right Side
+<Hint title="Check 1">
+`[1, 3)`, after 2 nodes: at the root `[2, 6)` the left subtree has `max_r = 3 > 0`, so the walk goes left, and `[1, 3)` overlaps `[0, 2)`.
+</Hint>
 
-Because the tree is ordered by left endpoint:
+<Hint title="Check 2">
+It goes left at the root as in check 1 (`3 > 0`), then `[1, 3)` starts at `1 ≥ 1`: it and everything after it start too late. The interval that reaches past 0, `[1, 3)` itself, starts at the query's end. Answer: none, after 2 nodes.
+</Hint>
 
-- every interval in the right subtree starts at least at `current.l`
+<Hint title="Check 3">
+The left subtrees of `[2, 6)` (`max_r` 3), `[5, 10)` (18) and `[11, 14)` (12) are skipped, since all are at most 19; the walk goes right three times. At `[17, 19)` the left subtree has `max_r = 20 > 19`: go left, and `[15, 20)` overlaps. 5 nodes looked at.
+</Hint>
 
-So if `current.l >= qr`, neither the current node nor the right subtree can
-overlap the query.
+<Hint title="Check 4">
+No: `20 > 20` is false. `[15, 20)` only touches the query. The walk skips every left subtree, tests `[2, 6)`, `[5, 10)`, `[11, 14)`, `[17, 19)` (all end by 20) and falls off the right end: no overlap, 4 nodes.
+</Hint>
 
-That is why the search remains logarithmic in the balanced setting.
+<Hint title="Check 5">
+`[3, 18)` (the walk is the same as in the worked example). The listing prints `[3, 18)` and `[11, 14)`: the subtree `[8, 12)` is skipped (`12 ≤ 12`), `[15, 20)` and `[17, 19)` start too late.
+</Hint>
 
-## Complexity And Tradeoffs
+## Why It Works
 
-With the repo's treap-balanced starter:
+The tree keeps three invariants after every operation; the search is correct because of three lemmas about one node.
 
-- insert: expected `O(log n)`
-- erase exact interval: expected `O(log n)`
-- any-overlap query: expected `O(log n)`
+**Invariants.** (1) BST order: every key in `t.left` is smaller than `(t.l, t.r)`, every key in `t.right` larger.
+(2) `t.max_r = max(t.r, max_r(t.left), max_r(t.right))`. (3) Heap order: a parent's priority is larger than its
+children's.
 
-Rule of thumb:
+Insert keeps (1) by walking down by key and (3) by rotating the new node up while its priority is larger; a rotation
+keeps in-order, and the template recomputes `max_r` of the two rotated nodes, lower first, and of every node on the way
+back up, so (2) holds. Erase finds the node, replaces it by the merge of its two subtrees (merge keeps order and heap
+order and recomputes `max_r` on its path), and recomputes `max_r` on the way back up.
 
-- live interval set + any-overlap predicate -> this lane
-- live intervals stay pairwise disjoint and you only need the neighbor around one start time -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- interval endpoints are all known first -> [Offline Tricks](../offline-tricks/)
-- fixed coordinate universe with aggregate coverage queries -> [Segment Tree](../segment-tree/) or [Lazy Segment Tree](../lazy-segment-tree/)
+### Three Lemmas
 
-## Worked Examples
+Fix a query `[ql, qr)` and a node `t`; let `S` be the subtree of `t`.
 
-### Example 1: Repo Canonical Benchmark
+**Lemma 1 (skip left).** If `max_r(t.left) ≤ ql`, no interval of `t.left` overlaps the query.
+*Proof.* Each of them has `r ≤ max_r(t.left) ≤ ql`, so it ends by `ql`. ∎
 
-This repo's flagship note:
+**Lemma 2 (too late).** If `t.l ≥ qr`, neither `t` nor any interval of `t.right` overlaps the query.
+*Proof.* Keys in `t.right` are larger than `(t.l, t.r)`, so their `l ≥ t.l ≥ qr`; an interval starting at or after
+`qr` cannot overlap. ∎
 
-- [Reservation System](../../../practice/ladders/data-structures/interval-trees/reservationsystem/)
+**Lemma 3 (left or nowhere).** If `max_r(t.left) > ql` and no interval of `t.left` overlaps the query, then no interval
+of `S` overlaps it.
+*Proof.* Some `[l', r')` in `t.left` has `r' = max_r(t.left) > ql`. It does not overlap, so `l' ≥ qr`. Every key of
+`t` and `t.right` is larger than `(l', r')`, so its left end is at least `l' ≥ qr`: by the argument of Lemma 2 none of
+them overlaps. ∎
 
-The benchmark is intentionally gentle:
+### The Walk Returns The First Overlap
 
-- one new reservation `[a, b)`
-- one current set of existing reservations
-- output whether any overlap exists
+**Claim.** `first_overlap` returns the overlapping interval with the smallest key, or nothing if none overlaps.
 
-This benchmark can also be solved by a lighter ordered-set neighbor check,
-which is exactly why the note is useful:
+*Proof.* Let `S` be the subtree of the current node. Invariant: if any stored interval overlaps the query, then the
+first overlap `F` (the smallest key) lies in `S`. At the root it holds. At node `t`:
 
-- it drills the **overlap predicate and augmentation**
-- while also teaching when interval trees are slightly overkill
+- *Go left* (`max_r(t.left) > ql`): if `t.left` has an overlap, all its keys are smaller than those of `t` and
+  `t.right`, so `F` is in `t.left`. If it has none, Lemma 3 says `S` has none, so (by the invariant) nothing overlaps
+  at all. Either way the invariant holds for `t.left`.
+- *Skip left* (`max_r(t.left) ≤ ql`): by Lemma 1, `F` is not in `t.left`. If `t.l ≥ qr`, Lemma 2 rules out `t` and
+  `t.right` too, so nothing overlaps and returning nothing is right. If `t.r > ql`, `t` overlaps, and every key in
+  `t.right` is larger, so `t = F`. Otherwise `t` does not overlap and `F`, if it exists, is in `t.right`.
 
-### Example 2: Why This Is Not ODT
+When the walk falls off the tree, `S` is empty, so nothing overlaps. ∎
 
-If the problem is really:
+`any_overlap` is `first_overlap` without the key: same walk.
 
-- an array of values
-- range assign / recolor / overwrite
-- and later walks or statistics over the current runs
+**Cost.** Each step goes one level down, so the walk looks at most `height + 1` nodes. A treap's expected depth is
+$O(\log n)$ (about $2 \ln n$), so every operation is $O(\log n)$ expected.
 
-then the structure is not "one arbitrary interval set".
+**Listing all overlaps.** `report(t)` returns at once if `max_r(t) ≤ ql`; otherwise it *enters* `t`: it reports the
+left subtree, stops if `t.l ≥ qr`, reports `t` if it overlaps, then the right subtree. It lists exactly the overlaps,
+in key order: a skipped subtree has none (Lemma 1, applied to the whole subtree), a stopped part has none (Lemma 2).
+Let `h` be the height and `k` the number of overlaps. Every entered node is of one of three kinds:
 
-That is:
+- it has a reported interval in its subtree: it is an ancestor of a reported node, at most $k(h + 1)$ of them;
+- `t.l ≥ qr`: entered nodes of this kind lie on the search path of the key `(qr, −∞)`, because each is entered from a
+  node with a smaller left end (as its right child) or from an entered node of the same kind (as its left child), so
+  each is the leftmost node of the keys at least `qr` in some subtree: at most $h + 1$;
+- otherwise its subtree has no overlap but some `r > ql` (it was entered), and that interval starts at or after `qr`:
+  the subtree holds keys on both sides of `(qr, −∞)`, so the node is on that search path too.
 
-- [ODT / Chtholly](../odt-chtholly/)
+A node visited but not entered is a child of an entered node. So `report` visits $O((k + 1) h)$ nodes:
+$O((k + 1) \log n)$ expected with a treap.
 
-### Example 3: Why This Is Not Segment Tree First
+### Counterexample: Testing The Node First
 
-If the query is:
+The textbook any-overlap search (CLRS INTERVAL-SEARCH) tests the node **before** looking left: "if `t` overlaps,
+return `t`; else go left if `max_r(t.left) > ql`, else right". It finds *an* overlap whenever one exists, so it is
+right for "is there a conflict?", but it is not the first one.
 
-- how many points are covered
-- or what is the maximum cover count
-- or one range sum / max / minimum over a fixed coordinate line
+On the worked-example tree, take the query `[9, 10)`. The overlaps are `[3, 18)`, `[5, 10)` and `[8, 12)`. The
+textbook order goes from the root `[2, 6)` (no overlap, left `max_r` 3) to the right, reaches `[5, 10)`, which overlaps,
+and returns it. The template first sees that the left subtree of `[5, 10)` has `max_r = 18 > 9`, goes left and returns
+`[3, 18)`. Both numbers are computed by `figures.ts`. In the kit, this bug fails edge case 5 and 42 of 100 random seeds.
 
-then the true invariant is aggregate line information, not one stored interval
-set with overlap witnesses.
+## Implementation
 
-That points to:
+**Contract.** Intervals are half-open `[l, r)` with `l < r` and `long long` ends. The set holds distinct pairs: a
+second `insert` of the same pair returns `false`, and `erase` of a missing pair returns `false`. `first_overlap`
+returns the overlap with the smallest `(l, r)`; `for_each_overlap(ql, qr, f)` calls `f(l, r)` for every overlap in
+increasing `(l, r)`. The priorities come from a fixed splitmix64 sequence, so a run is reproducible.
 
-- [Segment Tree](../segment-tree/)
-- [Lazy Segment Tree](../lazy-segment-tree/)
+### The Template
 
-## Repo Starter Contract
+<CodeFromFile path="templates/data-structures/interval-tree-overlap-treap.cpp" mark="93-109,137-159" />
 
-The starter:
+The marked lines are `insert` (walk down, rotate up on the way back, pull every node) and the two queries. `erase`
+merges the node's subtrees in its place and pulls on the way back.
 
-- uses half-open intervals `[l, r)`
-- assumes `l < r`
-- stores one set of **unique exact interval pairs** `(l, r)`
-- exposes:
-  - `insert_interval(l, r)`
-  - `erase_interval(l, r)`
-  - `any_overlap(ql, qr)`
-  - `find_any_overlap(ql, qr, out)`
+### Full Solution Of The Motivating Problem
 
-If exact duplicates matter in your problem, the simplest extension is:
+<CodeFromFile path="solutions/data-structures/interval-trees/conflictingmeetings.cpp" mark="164-180" />
 
-- attach one unique id to each inserted interval
-- and order by `(l, r, id)` instead of only `(l, r)`
+The template is pasted unchanged; `main` (marked) reads the operations and answers each `?` with `first_overlap`. All
+output goes into one string. Max inputs run in 0.22–0.38 s.
 
-That extension is intentionally left outside the first route.
+## Common Mistakes
 
-## Main Traps
+**1. Closed overlap test.** `t->r >= ql` (or `t->l <= qr`) treats touching meetings as conflicting. Conflicting
+Meetings fails edge cases 1, 3, 7, 8 and 25 of 100 seeds; Reservation System fails edges 1, 7 and 7 of 100. If the
+problem uses closed integer intervals, convert them to `[a, b + 1)` once when reading and keep strict comparisons.
 
-- mixing closed-interval and half-open-interval overlap semantics
-- forgetting to recompute `max_r` after rotations / merges
-- thinking interval trees are automatically the best answer whenever the word "interval" appears
-- using this for static offline scheduling where sorting already wins
-- using this for range aggregates where segment trees are the real tool
+**2. Entering the left subtree when its `max_r == ql`.** `max_r >= ql` looks harmless, but the walk never comes back:
+when the left subtree only touches the query, the answer on the right is lost. In the kit only edge case 9 (added for
+it: that left subtree reaches only to 8, `[4, 8)` touches the query `[8, 10)`, and the overlap `[7, 9)` is
+outside it) and 17 of 100 seeds fail; in Reservation System edge 8 and 2
+of 100.
 
-## Reopen Paths
+**3. Testing the node before the left subtree.** Right for "any overlap", wrong for "first overlap" ([the
+counterexample](#counterexample-testing-the-node-first)): edge 5 and 42 of 100 seeds. Without any left step at all the
+walk misses whole subtrees: edges 5, 8 and 52 of 100.
 
-- quick recall -> [Interval Tree hot sheet](../../../notebook/interval-tree-hot-sheet/)
-- BST-family compare note -> [Balanced BSTs For Contests](../balanced-bsts/)
-- lighter ordered-set route -> [Heaps And Ordered Sets](../heaps-and-ordered-sets/)
-- split/merge-first BST family -> [Treap / Implicit Treap](../treap-implicit/)
-- interval-partition sibling -> [ODT / Chtholly](../odt-chtholly/)
-- offline neighbor / sweep alternatives -> [Offline Tricks](../offline-tricks/)
+**4. A stale `max_r`.** Forgetting `pull` after `erase` leaves `max_r` too large, which sends the walk into a left
+subtree where nothing overlaps any more: edge 5 and 4 of 100 seeds. Forgetting `pull(t)` in a rotation passed all 100
+seeds and every edge case; only the template test, which recomputes every `max_r` after every operation, catches it.
+Recompute after every change to a child pointer, lower node first.
 
-## References And Repo Anchors
+**5. `max_r` without the node's own `r`.** A node whose right end is the largest of its subtree is then invisible to
+its ancestors: 9 of 100 seeds, no edge case.
 
-Reference / practice:
+**6. Duplicates.** The template stores distinct pairs. If the same interval can be inserted twice, a second insert is
+ignored and the first erase removes the only copy. Give each copy an id and order by `(l, r, id)`
+([Special Cases](#special-cases-and-optimizations)).
 
-- [Introduction to Algorithms, 4th ed. TOC PDF](https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/11599/4e_toc.pdf)
-- [AOJ 0360 - Reservation System](https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=0360)
+**7. `rand()` priorities.** On Windows `RAND_MAX` is 32767, so many priorities tie and the treap can lose its balance.
+Use a 64-bit generator (`mt19937_64` or the template's splitmix64).
 
-Repo anchors:
+## Generate Tests And Compare
 
-- [Interval Tree hot sheet](../../../notebook/interval-tree-hot-sheet/)
-- [Reservation System](../../../practice/ladders/data-structures/interval-trees/reservationsystem/)
-- [Balanced BSTs For Contests](../balanced-bsts/)
-- [Treap / Implicit Treap](../treap-implicit/)
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps only what is special to the
+interval tree.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Conflicting Meetings (motivating problem) | `std::set` scanned from the start | 9 |
+| Reservation System, AOJ 0360 | check every reservation | 8 |
+
+<CodeFromFile path="solutions/data-structures/interval-trees/conflictingmeetings.gen.cpp" mark="40-48" />
+
+The marked lines are the edge-case list. Small inputs have up to 30 operations on coordinates `0..10`, so touching and
+nested meetings are everywhere. Max inputs have $q = 2 \cdot 10^5$ in three shapes: random; increasing `l` with
+queries that just miss; one huge meeting plus many short ones.
+
+<CodeFromFile path="solutions/data-structures/interval-trees/conflictingmeetings.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh conflictingmeetings 500` inside `solutions/data-structures/interval-trees`
+(Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/interval-trees --max 3` from the
+repository root. The template test compares with a `std::set` on 400 random runs of 200 operations and, after every
+operation, checks the whole tree: key order, heap order and every `max_r`.
+
+**What the kits caught.** The output comparison misses two of the bugs above: a missing pull in a rotation, and only
+by luck a `max_r` that is one too large. That is why the template test checks the fields themselves, not only the
+answers.
+
+**When a test fails,** print the tree in order with `max_r` of each node (the visualizer's picture) after the failing
+operation and compare every `max_r` with the maximum over its subtree; the lowest wrong node points at the missing pull.
+
+**Edge-case list for the interval tree:**
+
+- an empty set; one interval; a query equal to a stored interval;
+- touching on both sides (`[1, 3)` and `[3, 5)` against `[3, 4)`);
+- nested intervals (the answer is the smallest key, not the shortest interval);
+- equal left ends (`[2, 9)`, `[2, 4)`, `[2, 6)`);
+- erase, then re-insert the same interval;
+- coordinates 0 and $10^9$;
+- a left subtree whose `max_r` equals `ql`;
+- sorted insertion order (a path without balancing).
+
+## Going Deeper
+
+Everything above is the core: the tree, the one-way search, its proof and tests. This layer is reference: listing and
+counting overlaps, stabbing queries and the static centered interval tree, the simpler tools that win when intervals
+are disjoint or when only coverage counts matter, and where interval trees come from.
+
+## Variants
+
+### Listing And Counting Overlaps
+
+`for_each_overlap` lists all `k` overlaps in $O((k + 1) \log n)$ expected. **Counting** them without listing is a
+different question: with half-open intervals,
+
+$$\#\{\text{overlaps}\} = n - \#\{r \le ql\} - \#\{l \ge qr\},$$
+
+because an interval misses the query iff it ends by `ql` or starts at or after `qr`, and both cannot happen (`l < r`,
+`ql < qr`). Two sorted arrays (static) or two order-statistics trees ([PBDS](../pbds-order-statistics/), dynamic) give
+both counts in $O(\log n)$; no interval tree needed. Codeforces 1462F is exactly this with closed intervals.
+
+### Stabbing Queries And The Centered Interval Tree
+
+A **stabbing query** asks for all intervals that contain a point `x`: an overlap query with `[x, x + 1)`. For a
+**static** set there is the classic *centered interval tree*: pick the median endpoint `c`; the intervals containing
+`c` stay at the node, sorted twice (by `l` and by `r`); the ones entirely left or right of `c` go to the children. A
+query at `x < c` scans the node's list by increasing `l` while `l ≤ x`, then recurses left; symmetric for `x > c`.
+This reports `k` intervals in $O(\log n + k)$ with $O(n)$ memory, better than the augmented BST's $O((k + 1) \log n)$,
+but inserting and erasing are awkward. In contests the augmented treap, or an offline sweep, is almost always simpler.
+
+A **segment tree over the coordinates** that stores each interval in its $O(\log n)$ canonical nodes answers stabbing
+queries too: walk from the leaf of `x` to the root and report every list on the way. It supports insert (and lazy
+erase), but needs the coordinates in advance.
+
+### Disjoint Intervals: `std::set` Is Enough
+
+When a booking is accepted only if it overlaps nothing (LeetCode 729 My Calendar I, AOJ 0360), the stored intervals
+never overlap each other. Then sorting by `l` also sorts by `r`, and only two stored intervals can overlap `[a, b)`:
+the first one with `l ≥ a` (it overlaps iff `l < b`) and the one just before it (it overlaps iff `r > a`).
+
+```cpp
+set<pair<long long, long long>> booked;  // disjoint [l, r)
+bool book(long long a, long long b) {
+    auto it = booked.lower_bound({a, LLONG_MIN});
+    if (it != booked.end() && it->first < b) return false;
+    if (it != booked.begin() && prev(it)->second > a) return false;
+    booked.insert({a, b});
+    return true;
+}
+```
+
+If intervals are merged or recolored (assign a value to a range), the state is a partition into runs: that is
+[ODT / Chtholly](../odt-chtholly/).
+
+### Coverage Counts On A Fixed Line
+
+"After each booking, what is the largest number of bookings that share a point?" (LeetCode 732) and "refuse a booking
+that would make a point triple-booked" (LeetCode 731) ask about the **number** of intervals over each point, not about
+which ones. Store `+1` at `l` and `−1` at `r` in a `std::map` and sweep: $O(n)$ per query, fine for the 1000 calls of
+these problems. For many queries use a [lazy segment tree](../lazy-segment-tree/) with range add and range max over
+compressed (or dynamic) coordinates: $O(\log n)$ each. The interval tree answers "which interval?", the segment tree
+answers "how many over this point?".
+
+### Nearest Interval And Distances
+
+The distance from `[l, r]` to the nearest interval that does not overlap it is a question about the largest right end
+to its left and the smallest left end to its right. On a static set, sort by `l` and keep a prefix maximum of `r`:
+exactly `max_r` of a prefix instead of a subtree. Codeforces 1741F needs the nearest interval **of another color**:
+keep the best two right ends with different colors in the prefix, and mirror the coordinates for the other side.
+
+### Variant Chooser
+
+| The problem asks | Use | Cost |
+| --- | --- | --- |
+| online insert / erase, intervals may overlap, "which interval overlaps" | this page | $O(\log n)$ per operation, $O((k + 1) \log n)$ to list |
+| stored intervals never overlap, accept a booking if free | `std::set` and two neighbors | $O(\log n)$ |
+| how many intervals overlap a query | counts of `r ≤ ql` and `l ≥ qr` | $O(\log n)$ |
+| how many intervals cover each point, maximum coverage | sweep with a map, or lazy segment tree (add, max) | $O(n)$ or $O(\log n)$ per query |
+| static set, many stabbing queries | centered interval tree, or offline sort and sweep | $O(\log n + k)$ |
+| range assign on an array, then walk the runs | [ODT / Chtholly](../odt-chtholly/) | amortized |
+| all intervals and queries known first | sort and sweep ([Offline Tricks](../offline-tricks/)) | $O((n + q) \log n)$ |
+
+## Special Cases And Optimizations
+
+- **Duplicates.** Store `(l, r, id)` as the key, with a fresh `id` per insert; erase by `(l, r, id)`. If you only have
+  `(l, r)` when erasing, keep a `map<pair<l, r>, vector<id>>` beside the tree.
+- **Closed intervals.** Convert `[a, b]` to `[a, b + 1)` on input; with real coordinates, write the overlap test as
+  `l ≤ qr && r ≥ ql` and change the two pruning rules to match (`max_r < ql`, `l > qr`).
+- **Memory.** One node is 48 bytes (`l`, `r`, `max_r`, priority, two pointers). For $10^6$ intervals use an array
+  pool with `int` children (32 bytes, no `new`).
+- **Static set.** If all intervals come first and only queries follow, sort them by `(l, r)` and build a perfectly
+  balanced tree over the sorted array (an implicit tree with `max_r` per node), with no rotations and no priorities.
+- **Recursion.** Insert, erase and report recurse to the depth of the tree; a random BST of $10^6$ nodes has height
+  about $4.3 \ln n \approx 60$: safe. `first_overlap` is a loop.
+- **PBDS.** `__gnu_pbds::tree` accepts a custom node-update policy that can maintain `max_r`, but writing the search
+  against its node iterators is longer than the treap above.
+
+## Connections And History
+
+- **Augmenting a BST.** The interval tree is the standard example of augmentation: CLRS (Cormen, Leiserson, Rivest,
+  Stein) builds it on a red-black tree in the chapter "Augmenting Data Structures" (Section 14.3 in the 3rd edition,
+  17.3 in the 4th). Its INTERVAL-SEARCH is the any-overlap walk of the [counterexample](#counterexample-testing-the-node-first);
+  the 3rd edition's Exercise 14.3-3 asks for the overlap with the minimum left end, which is the walk of this page.
+- **Static interval trees.** The centered interval tree for stabbing queries was introduced around 1980 by
+  Edelsbrunner and by McCreight; McCreight's priority search tree (1985) answers related three-sided queries on points
+  in $O(\log n + k)$ with updates. The segment tree of Bentley (1977) stores intervals in canonical nodes.
+- **Same summary, other trees.** A segment tree node storing the maximum of its range and a treap node storing
+  `max_r` use the same idea: a subtree summary that proves a subtree has nothing to report. [Segment Tree
+  Descent](../segment-tree-descent-custom-nodes/) walks a segment tree with the same "left or nowhere" logic.
+- **A naming warning (Vietnamese sources).** In Vietnamese competitive programming, "Interval Tree" (IT) usually means
+  the **segment tree**. The VNOI Wiki article "Interval Tree trên tập đoạn thẳng" is a Li Chao-like structure over
+  line segments. This page is about the BST of intervals.
+- **Sweeping.** Many interval problems are offline in disguise: sort endpoints, sweep, and keep the active set in a
+  `std::set` ([Sweep Line](../../geometry/sweep-line/)).
+
+## Check Yourself
+
+1. Why must the walk go left, and never come back, when the left subtree has `max_r > ql`?
+
+<Hint title="Answer">
+The interval with that `max_r` ends after `ql`. If it does not overlap, it starts at or after `qr`, and then so does every key of the node and of its right subtree (they are larger). So if the left subtree has no overlap, nothing does (Lemma 3); if it has one, it has a smaller key than anything on the right.
+</Hint>
+
+2. A student's `max_r` is sometimes too large (a pull is missing after erase). Can the answer be wrong, or only slow?
+
+<Hint title="Answer">
+Wrong. A too-large `max_r` of a left subtree makes the walk go left although nothing there overlaps; it never comes back, so an overlap on the right is missed. In the kit this fails edge 5 and 4 of 100 seeds.
+</Hint>
+
+3. Stored: `[0, 10)`, `[2, 3)`, `[4, 5)`. Query `[6, 7)`. What do the `std::set` neighbors say, and what is the answer?
+
+<Hint title="Answer">
+The neighbors of 6 by `l` are `[4, 5)` (ends at 5, no) and nothing after. But `[0, 10)` covers the query: the answer is `[0, 10)`. Neighbors only work when stored intervals are disjoint.
+</Hint>
+
+4. How many intervals of `[1, 4)`, `[2, 3)`, `[3, 9)`, `[5, 6)` overlap `[3, 5)`? Use the counting formula.
+
+<Hint title="Answer">
+`n = 4`; `r ≤ 3`: `[2, 3)`, one; `l ≥ 5`: `[5, 6)`, one. So `4 − 1 − 1 = 2`: `[1, 4)` and `[3, 9)`.
+</Hint>
+
+5. Why does inserting $2 \cdot 10^5$ intervals in sorted order not make the treap a path?
+
+<Hint title="Answer">
+The shape of a treap depends only on the keys and the priorities: it is the BST you get by inserting in decreasing priority order. Random priorities make that a random BST, expected depth about $2 \ln n$, whatever the insertion order. Measured: height 43 at $n = 2 \cdot 10^5$.
+</Hint>
+
+6. Which tool for each?
+   - (a) Accept a booking only if it overlaps no accepted booking; $10^5$ calls.
+   - (b) Online insert and erase of overlapping intervals; print one interval containing a point `x`.
+   - (c) After each booking, the maximum number of bookings over one point; 400 calls.
+   - (d) All intervals given first, then $10^5$ queries "how many intervals overlap `[a, b)`".
+   - (e) Assign color `c` to `a[l..r]`, then count the runs.
+
+<Hint title="Answers">
+(a) `std::set` and two neighbors. (b) this page, `first_overlap(x, x + 1)`. (c) a map sweep (or a lazy segment tree with add and max). (d) two sorted arrays and the counting formula. (e) [ODT / Chtholly](../odt-chtholly/).
+</Hint>
+
+## Practice Ladder
+
+Each note says which section it practices. Codeforces problems carry their rating; AOJ, LeetCode and the repo
+benchmark are placed by feel. No VNOJ problem fits: the VNOI Wiki has no article on interval trees of intervals (its
+"Interval Tree" is the segment tree). LeetCode statements were read from saved copies (729 from a mirror), 2026-12-03.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Repo benchmark', name: 'Conflicting Meetings', url: '../../../practice/ladders/data-structures/interval-trees/conflictingmeetings/', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AOJ', name: '0360 - Reservation System', url: 'https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=0360', note: 'one new reservation against at most 100 disjoint ones; touching is allowed (Before You Start; Variants: Disjoint Intervals)' },
+		{ judge: 'LeetCode', name: '729 - My Calendar I', url: 'https://leetcode.com/problems/my-calendar-i/', note: 'accept a booking if free, at most 1000 calls: std::set and two neighbors (Disjoint Intervals: std::set Is Enough)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'LeetCode', name: '731 - My Calendar II', url: 'https://leetcode.com/problems/my-calendar-ii/', note: 'refuse a triple booking, at most 1000 calls: keep the double-booked parts and test overlap against them (Coverage Counts On A Fixed Line)' },
+		{ judge: 'LeetCode', name: '732 - My Calendar III', url: 'https://leetcode.com/problems/my-calendar-iii/', note: 'the maximum k-booking after each of at most 400 calls: a map sweep or a lazy segment tree (Coverage Counts On A Fixed Line)' },
+		{ judge: 'Codeforces', name: '1462F - The Treasure of The Segments', url: 'https://codeforces.com/problemset/problem/1462/F', rating: 1800, note: 'for every segment, how many segments intersect it: the counting formula with two sorted arrays (Listing And Counting Overlaps)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1741F - Multi-Colored Segments', url: 'https://codeforces.com/problemset/problem/1741/F', rating: 2000, note: 'distance to the nearest segment of another color: a prefix max_r with the best two colors, mirrored (Nearest Interval And Distances)' },
+	]}
+/>
+
+For *My Calendar II*:
+
+<Hint n={1}>
+A new booking makes a triple booking iff it overlaps a part that is already double-booked. Keep two lists: all bookings, and the overlaps between pairs of bookings.
+</Hint>
+
+<Hint n={2}>
+If `[a, b)` overlaps no double-booked part, accept it and add `[max(a, l), min(b, r))` to the double-booked list for every booking `[l, r)` it overlaps. With 1000 calls $O(n)$ per call is fine; an interval tree over the double-booked parts makes the test $O(\log n)$.
+</Hint>
+
+For *The Treasure of The Segments*:
+
+<Hint n={1}>
+The good set is: one segment `i` and every segment that intersects it. So the answer is `n − max_i (number of segments intersecting i)`.
+</Hint>
+
+<Hint n={2}>
+Closed segments: `j` misses `i` iff `r_j < l_i` or `l_j > r_i`. Sort all `l` and all `r`; two binary searches per segment.
+</Hint>
+
+For *Multi-Colored Segments*:
+
+<Hint n={1}>
+For a segment `[l, r]`, among the segments with a smaller or equal `l`, the one that reaches farthest right decides the distance on the left side (0 if it reaches `l`). Keep the farthest right end of two **different** colors, so one of them always has another color than the current segment.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Interval Trees: contest checklist">
+
+**Key takeaways:**
+
+- BST on `(l, r)`, every node keeps `max_r` of its subtree; a treap keeps the height $O(\log n)$.
+- Left subtree `max_r > ql`: the answer is there or nowhere. Otherwise test the node (`l ≥ qr` stops), then go right.
+- One walk finds the first overlap in $O(\log n)$; listing `k` overlaps costs $O((k + 1) \log n)$.
+- Half-open intervals, strict comparisons; touching is not overlapping.
+
+**Recognition cues:** "intervals are added and removed", "they may overlap each other", "find a conflicting interval",
+"report the intervals that intersect this one".
+
+**Core to know by heart:**
+
+```cpp
+static Node *first_overlap(Node *t, long long ql, long long qr) {
+    while (t) {
+        if (t->left && t->left->max_r > ql) { t = t->left; continue; }
+        if (t->l >= qr) return nullptr;
+        if (t->r > ql) return t;
+        t = t->right;
+    }
+    return nullptr;
+}
+```
+
+**Before submitting:**
+
+- strict `> ql` when going left and `>= qr` when stopping ([mistakes 1–2](#common-mistakes));
+- `pull` after every rotation (lower node first), after merge, on the way back from erase;
+- closed intervals converted once; duplicates get an id;
+- disjoint stored intervals? then a `std::set` is enough ([Variant Chooser](#variant-chooser));
+- run the [edge-case list](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $2 \cdot 10^5$ operations: 0.1–0.4 s; a scan of the set takes 10–45 s on bad shapes.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Conflicting Meetings; the `std::set` neighbor check on `[14, 15)` fails because `[3, 18)` starts early.
+2. (10 min) `max_r` per subtree; build the example tree on the board with the player (Part 1).
+3. (15 min) The three rules and the walk on `[14, 15)` (Parts 2–4); Lemma 3, "left or nowhere".
+4. (10 min) Proof of the first overlap; the counterexample `[9, 10)` with the textbook order.
+5. (5 min) Mistakes 2 and 4: `>= ql` and stale `max_r` both break the one-way walk.
+
+**Homework:** Conflicting Meetings with the template; AOJ 0360 both with the tree and with a `std::set`.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Listing all overlaps; why $O((k + 1) \log n)$; the counting formula.
+7. (15 min) Stabbing queries: centered interval tree vs segment tree on coordinates vs offline sweep.
+8. (15 min) The chooser: My Calendar I, II, III side by side.
+
+**Homework:** CF 1462F; strong students CF 1741F.
+
+**Board example:** the eight meetings and the query `[14, 15)` (the worked example).
+
+**Questions to ask:** "Why is a `std::set` enough when bookings never overlap?" "What does `max_r` of a left subtree prove when it is at most `ql`? When it is larger?" "Why may the walk skip the right subtree without testing the node?" "What happens if `max_r` is too large?"
+
+**Typical mistakes:** closed comparisons (mistake 1) and `max_r >= ql` (mistake 2); students also expect a too-large `max_r` to be only slow.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- Thomas H. Cormen, Charles E. Leiserson, Ronald L. Rivest, Clifford Stein, *Introduction to Algorithms*, chapter "Augmenting Data Structures": interval trees (Section 14.3 in the 3rd edition, 17.3 in the 4th; [4th edition table of contents](https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/11599/4e_toc.pdf)).
+- Edward M. McCreight, *Priority Search Trees*, SIAM Journal on Computing 14(2), 1985.
+- [AOJ 0360 - Reservation System](https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=0360) (statement and limits checked against the AOJ page, 2026-12-03).
+- LeetCode [729](https://leetcode.com/problems/my-calendar-i/), [731](https://leetcode.com/problems/my-calendar-ii/), [732](https://leetcode.com/problems/my-calendar-iii/); Codeforces [1462F](https://codeforces.com/problemset/problem/1462/F), [1741F](https://codeforces.com/problemset/problem/1741/F) (statements and limits checked against saved copies, 2026-12-03).
+- [Wikipedia: Interval tree](https://en.wikipedia.org/wiki/Interval_tree) (centered and augmented variants).
+
+**Repo anchors:**
+
+- Template: [interval-tree-overlap-treap.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/interval-tree-overlap-treap.cpp) (with its `.test.cpp`)
+- Notes: [Conflicting Meetings](../../../practice/ladders/data-structures/interval-trees/conflictingmeetings/), [Reservation System](../../../practice/ladders/data-structures/interval-trees/reservationsystem/), [Interval Trees ladder](../../../practice/ladders/data-structures/interval-trees/)
+- Solutions: [conflictingmeetings.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/interval-trees/conflictingmeetings.cpp), [reservationsystem.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/interval-trees/reservationsystem.cpp) (each with its kit)
+- [Interval Tree hot sheet](../../../notebook/interval-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Lazy Segment Tree](../lazy-segment-tree/) for coverage counts, [ODT / Chtholly](../odt-chtholly/) for interval partitions, [Sweep Line](../../geometry/sweep-line/) for the offline route, and [Treap / Implicit Treap](../treap-implicit/) for split and merge on the same kind of tree.

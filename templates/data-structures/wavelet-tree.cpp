@@ -1,20 +1,15 @@
-// Template: wavelet tree (static range kth / counting)
-// Signal: one static array with many value-sensitive subarray queries such as
-// k-th smallest, count <= x, or count == x.
-// Assumes: zero-based half-open intervals [l, r); no updates after build;
-// coordinate compression is built in; kth_smallest() uses zero-based k and
-// requires 0 <= k < r - l.
-// Exposes: WaveletTree with build(a), kth_smallest(), count_leq(), and
-// count_equal().
-// Complexity: O(n log sigma) build and O(log sigma) per query, where sigma is
-// the number of distinct values.
-// Main trap: forgetting that l and r become positions inside the current
-// node's subsequence after each descent.
+// Template: wavelet tree (static range k-th smallest / counting by value)
+// Signal: one static array with many queries that depend on the order of values inside a subarray:
+// k-th smallest, count of values <= x, count of values equal to x.
+// Assumes: positions 1-based, inclusive ranges [l, r] (a[0] unused, a.size() = n + 1); k is 1-based,
+// 1 <= k <= r - l + 1; no updates after the build. Values are compressed to ranks 0..sigma-1 inside.
+// Exposes: WaveletTree(a), kth(l, r, k), count_leq(l, r, x), count_equal(l, r, x).
+// Complexity: O(n log sigma) build time and memory, O(log sigma) per query (sigma = distinct values).
+// Main trap: after one step down, l and r are positions inside the child's subsequence, not in a[].
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/wavelet-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/wavelet-tree/mkthnum/
 
-#include <cassert>
 #include <algorithm>
 #include <iostream>
 #include <vector>
@@ -22,179 +17,84 @@
 using namespace std;
 
 struct WaveletTree {
-    struct Node {
-        int lo = 0;
-        int hi = -1;
-        int left = -1;
-        int right = -1;
-        vector<int> pref;
-    };
+    int n = 0, sigma = 0;
+    vector<long long> vals;     // the sorted distinct values: rank -> value
+    vector<vector<int>> left;   // left[v][i] = how many of the first i elements of node v go to the left child
 
-    int n = 0;
-    int root = -1;
-    vector<Node> nodes;
-    vector<long long> coords;
-
-    WaveletTree() = default;
-
-    explicit WaveletTree(const vector<long long>& a) {
-        build(a);
+    // Node 1 holds ranks [0, sigma - 1]; node v with ranks [lo, hi] has children 2v ([lo, mid]) and 2v + 1.
+    explicit WaveletTree(const vector<long long> &a) : n((int)a.size() - 1) {
+        vals.assign(a.begin() + 1, a.end());
+        sort(vals.begin(), vals.end());
+        vals.erase(unique(vals.begin(), vals.end()), vals.end());
+        sigma = (int)vals.size();
+        vector<int> seq(n);
+        for (int i = 0; i < n; ++i) seq[i] = int(lower_bound(vals.begin(), vals.end(), a[i + 1]) - vals.begin());
+        left.assign(4 * max(sigma, 1), {});
+        if (n > 0) build(1, 0, sigma - 1, seq);
     }
 
-    void build(const vector<long long>& a) {
-        n = static_cast<int>(a.size());
-        coords = a;
-        sort(coords.begin(), coords.end());
-        coords.erase(unique(coords.begin(), coords.end()), coords.end());
-
-        nodes.clear();
-        if (n == 0) {
-            root = -1;
-            return;
+    // The k-th smallest value of a[l..r].
+    long long kth(int l, int r, int k) const {
+        int v = 1, lo = 0, hi = sigma - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            int ll = left[v][l - 1], lr = left[v][r];  // left-goers before l, and up to r
+            int cnt = lr - ll;                          // left-goers inside [l, r]
+            if (k <= cnt) {
+                l = ll + 1, r = lr, v = 2 * v, hi = mid;
+            } else {
+                k -= cnt, l = l - ll, r = r - lr, v = 2 * v + 1, lo = mid + 1;
+            }
         }
-
-        vector<int> compressed(n);
-        for (int i = 0; i < n; ++i) {
-            compressed[i] = static_cast<int>(
-                lower_bound(coords.begin(), coords.end(), a[i]) - coords.begin());
-        }
-        root = build_node(compressed, 0, static_cast<int>(coords.size()) - 1);
+        return vals[lo];
     }
 
-    long long kth_smallest(int l, int r, int k) const {
-        if (root == -1 || l >= r) {
-            return 0;
-        }
-        assert(0 <= k && k < r - l);
-        return coords[kth_smallest(root, l, r, k)];
-    }
-
+    // How many values of a[l..r] are <= x.
     int count_leq(int l, int r, long long x) const {
-        if (root == -1 || l >= r) {
-            return 0;
+        int rank = int(upper_bound(vals.begin(), vals.end(), x) - vals.begin()) - 1;  // largest rank <= x
+        if (rank < 0 || l > r) return 0;
+        int v = 1, lo = 0, hi = sigma - 1, res = 0;
+        while (lo < hi && l <= r) {
+            int mid = (lo + hi) / 2;
+            int ll = left[v][l - 1], lr = left[v][r];
+            if (rank <= mid) {
+                l = ll + 1, r = lr, v = 2 * v, hi = mid;
+            } else {
+                res += lr - ll;  // the whole left child is <= x
+                l = l - ll, r = r - lr, v = 2 * v + 1, lo = mid + 1;
+            }
         }
-        auto it = upper_bound(coords.begin(), coords.end(), x);
-        if (it == coords.begin()) {
-            return 0;
-        }
-        int rank = static_cast<int>(it - coords.begin()) - 1;
-        return count_leq(root, l, r, rank);
+        return l <= r ? res + (r - l + 1) : res;  // at a leaf, rank lo <= rank: all of them count
     }
 
+    // How many values of a[l..r] are equal to x.
     int count_equal(int l, int r, long long x) const {
-        if (root == -1 || l >= r) {
-            return 0;
-        }
-        auto it = lower_bound(coords.begin(), coords.end(), x);
-        if (it == coords.end() || *it != x) {
-            return 0;
-        }
-        int rank = static_cast<int>(it - coords.begin());
-        return count_equal(root, l, r, rank);
+        auto it = lower_bound(vals.begin(), vals.end(), x);
+        if (it == vals.end() || *it != x) return 0;
+        return count_leq(l, r, x) - (it == vals.begin() ? 0 : count_leq(l, r, *(it - 1)));
     }
 
 private:
-    int build_node(const vector<int>& a, int lo, int hi) {
-        int id = static_cast<int>(nodes.size());
-        nodes.push_back(Node());
-        nodes[id].lo = lo;
-        nodes[id].hi = hi;
-        nodes[id].pref.reserve(a.size() + 1);
-        nodes[id].pref.push_back(0);
-
-        if (lo == hi) {
-            for (int i = 0; i < static_cast<int>(a.size()); ++i) {
-                nodes[id].pref.push_back(i + 1);
-            }
-            return id;
+    void build(int v, int lo, int hi, const vector<int> &seq) {
+        vector<int> &lf = left[v];
+        lf.assign(seq.size() + 1, 0);
+        if (lo == hi) return;
+        int mid = (lo + hi) / 2;
+        vector<int> ls, rs;  // stable partition of seq by rank <= mid
+        for (size_t i = 0; i < seq.size(); ++i) {
+            bool goes_left = seq[i] <= mid;
+            lf[i + 1] = lf[i] + goes_left;
+            (goes_left ? ls : rs).push_back(seq[i]);
         }
-
-        int mid = lo + (hi - lo) / 2;
-        vector<int> left_values;
-        vector<int> right_values;
-        left_values.reserve(a.size());
-        right_values.reserve(a.size());
-
-        for (int value : a) {
-            if (value <= mid) {
-                left_values.push_back(value);
-                nodes[id].pref.push_back(nodes[id].pref.back() + 1);
-            } else {
-                right_values.push_back(value);
-                nodes[id].pref.push_back(nodes[id].pref.back());
-            }
-        }
-
-        if (!left_values.empty()) {
-            nodes[id].left = build_node(left_values, lo, mid);
-        }
-        if (!right_values.empty()) {
-            nodes[id].right = build_node(right_values, mid + 1, hi);
-        }
-        return id;
-    }
-
-    int kth_smallest(int id, int l, int r, int k) const {
-        const Node& node = nodes[id];
-        if (node.lo == node.hi) {
-            return node.lo;
-        }
-        int left_l = node.pref[l];
-        int left_r = node.pref[r];
-        int left_count = left_r - left_l;
-        if (k < left_count) {
-            return kth_smallest(node.left, left_l, left_r, k);
-        }
-        return kth_smallest(node.right, l - left_l, r - left_r, k - left_count);
-    }
-
-    int count_leq(int id, int l, int r, int rank) const {
-        if (id == -1 || l >= r) {
-            return 0;
-        }
-        const Node& node = nodes[id];
-        if (rank < node.lo) {
-            return 0;
-        }
-        if (node.hi <= rank) {
-            return r - l;
-        }
-        int mid = node.lo + (node.hi - node.lo) / 2;
-        int left_l = node.pref[l];
-        int left_r = node.pref[r];
-        if (rank <= mid) {
-            return count_leq(node.left, left_l, left_r, rank);
-        }
-        return (left_r - left_l) +
-               count_leq(node.right, l - left_l, r - left_r, rank);
-    }
-
-    int count_equal(int id, int l, int r, int rank) const {
-        if (id == -1 || l >= r) {
-            return 0;
-        }
-        const Node& node = nodes[id];
-        if (rank < node.lo || rank > node.hi) {
-            return 0;
-        }
-        if (node.lo == node.hi) {
-            return r - l;
-        }
-        int mid = node.lo + (node.hi - node.lo) / 2;
-        int left_l = node.pref[l];
-        int left_r = node.pref[r];
-        if (rank <= mid) {
-            return count_equal(node.left, left_l, left_r, rank);
-        }
-        return count_equal(node.right, l - left_l, r - left_r, rank);
+        if (!ls.empty()) build(2 * v, lo, mid, ls);
+        if (!rs.empty()) build(2 * v + 1, mid + 1, hi, rs);
     }
 };
 
 int main() {
-    vector<long long> a = {1, 5, 2, 6, 3, 7, 4};
-    WaveletTree wt(a);
-    cout << wt.kth_smallest(1, 5, 2) << '\n';
-    cout << wt.count_leq(1, 5, 3) << '\n';
-    cout << wt.count_equal(0, 7, 6) << '\n';
+    // SPOJ MKTHNUM sample: a = 1 5 2 6 3 7 4.
+    WaveletTree wt({0, 1, 5, 2, 6, 3, 7, 4});
+    cout << wt.kth(2, 5, 3) << ' ' << wt.kth(4, 4, 1) << ' ' << wt.kth(1, 7, 3) << '\n';  // 5 6 3
+    cout << wt.count_leq(2, 5, 3) << ' ' << wt.count_equal(1, 7, 6) << '\n';             // 2 1
     return 0;
 }

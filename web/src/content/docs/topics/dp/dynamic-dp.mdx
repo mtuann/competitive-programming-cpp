@@ -1,0 +1,673 @@
+---
+title: "Dynamic DP (DP On HLD With (max, +) Matrices)"
+description: "Keep a tree DP up to date under point updates: write the DP step of each vertex as a 2 × 2 (max, +) matrix of its light-children sums, multiply the matrices along each heavy path with a segment tree, and patch one light sum per light edge: O(log² n) per update. Proofs of the (max, +) associativity and the light-sum invariant, the sequence case, (+, ×) and (min, +) versions, the O(log n) global balanced binary tree and the link-cut-tree variant."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 105
+prerequisites:
+  - topics/dp/tree-dp
+  - topics/graphs/hld
+  - topics/math/matrix-multiplication
+related:
+  - topics/data-structures/segment-tree
+  - topics/data-structures/segment-tree-descent-custom-nodes
+  - topics/math/linear-recurrence
+  - topics/graphs/link-cut-tree
+  - topics/graphs/centroid-decomposition
+  - topics/data-structures/cdq-divide-and-conquer
+templates:
+  - templates/dp/dynamic-dp-hld.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 4 wave 4b, roadmap W7 row 'Dynamic DP (DP on HLD, (max, +) matrices on paths)'), pageType technique. Scope: maximum-weight independent set under point updates as the motivating problem (Luogu P4719; statement, limits 1 s / 250 MB and the sample checked against the teacher's saved copy on 2026-12-03); the light-sum split f = heavy part + light sums g0, g1; the 2 x 2 (max, +) matrix of a vertex; proofs: (max, +) associativity (distributivity of + over max), the chain-product lemma (f(head) = product applied to (0, 0)), the update walk touches O(log n) light edges and patching by differences keeps the light sums exact; counterexample: multiplying a chain bottom-up (worked example: f(3) = (5, 7) instead of (7, 5), answer 18 instead of 20; the root chain alone hides the bug because a reversed path has the same independent sets). Going Deeper: sequences (one chain: GSS3, ABC246 Ex, CF 750E), (+, x) affine matrices (Library Checker Point Set Tree Path Composite Sum (Fixed Root), solved with kit), forced choices (P5024, minimum vertex cover = total - MIS with +-INF weights), the global balanced binary tree O(log n) per update (P4751) with the weight-doubling proof, the LCT variant, static top trees as reading. New template templates/dp/dynamic-dp-hld.cpp (+ .test.cpp: 3000 random trees of 5 shapes with relabeled ids vs the plain DP rerun after every update and an exhaustive subset check for n <= 10; (max, +) product vs its definition and associativity with -infinity entries; the page's worked example 20 / 15 / 10). VI twin written (status draft). Figure plan: overview yes (DdpFrame of the build step), step figures 6 (HLD, a light child folded, the root chain product, the light chain after an update, the patch, the new root product), counterexample figure (Matrix: top-first vs bottom-first product of the chain 3-6), visualizer yes (DemoPlayer, viz/dynamic-dp, runs the template's DP loop, chain() and set(), 19 steps on the example); every printed number asserted in viz/dynamic-dp/ddp.test.ts. Kits: p4719 (12 edge cases, 6 max shapes: random, path, binary heap, sqrt chains, star, deep; --max 3 0.6-1.0 s with clang and 0.1-0.6 s with GCC on a loaded machine), pointsettreepathcompositesum (10 edge cases, same 6 shapes at N = Q = 2e5, 0.3-1.3 s; first version with full 3 x 3 products took 2.6 s under GCC, now 4 coefficients per matrix and cached head values). Injected bugs (all caught except one proved harmless): template: children's product order swapped (worked-example assert: the root chain reads (16, 20)), parent patched with the new value instead of the difference (worked-example assert), old chain value read after the leaf update (worked-example assert), heavy child also folded into the light sums (worked-example assert), entry [0][1] = -infinity (worked-example assert); entry [1][1] = 0 instead of -infinity was NOT caught and is provably harmless (f1(v) becomes max(f1(v), f1(h)) and f1(h) <= f0(v); f1 is only read through max(f0, f1)), noted in Check Yourself; p4719: product order swapped in query (edge 9, caterpillar), the walk stops after the first chain (edge 4, star); point set tree path composite: light-edge update without the patch (edge 4), the product without the b * d term (edge 2), refresh(child) instead of refresh(parent) (edge 2). VNOJ: none (no VNOI Wiki article on dynamic DP in data/vnoj-index.json). Statements: Luogu P4719, P4751, P5024, Codeforces 750E, AtCoder ABC246 Ex and SPOJ GSS3 read from the teacher's saved copies (2026-12-03); Library Checker Point Set Tree Path Composite Sum (Fixed Root) from yosupo06/library-checker-problems (its sample outputs are not in the repository; the .out files come from the brute force, and sample 1 was checked by hand: 239). CF rating from the API. Open questions: tiers of P4719 (Easy by feel: it is the template), ABC246 Ex and P5024 (Medium by feel), Library Checker Point Set Tree Path Composite Sum (Medium by feel), P4751 (Hard by feel); new glossary terms (see the report)."
+---
+
+import DdpViz from '~/components/viz/dynamic-dp/DdpViz.svelte';
+import DdpFrame from '~/components/viz/dynamic-dp/DdpFrame.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import { stepIndex, counterexample } from '~/components/viz/dynamic-dp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ix = stepIndex();
+export const CX = counterexample('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
+
+A [tree DP](../tree-dp/) answers one question about a fixed tree in $O(n)$. When the weights change $m$ times and the answer is needed after every change, rerunning it costs $O(nm)$.
+**Dynamic DP** writes the DP step of every vertex as a small matrix in the $(\max, +)$ semiring, so that the DP value at the top of a [heavy path](../../graphs/hld/) is the product of the matrices along it.
+A segment tree keeps those products; one update rebuilds $O(\log n)$ of them: $O(\log^2 n)$ per update.
+
+## At A Glance
+
+- **Use when:**
+  - a tree DP with a few states per vertex (independent set, vertex cover, matching, "choose or not") must be answered again after each of many point updates: "modify the weight of vertex $x$ to $y$, then print the maximum-weight independent set", $n, m$ up to $10^5$–$10^6$;
+  - the DP of a vertex combines its children by sums (or products) and its heavy child enters **linearly** in some semiring: $(\max, +)$, $(\min, +)$ or ordinary $(+, \times)$;
+  - queries "fix vertex $a$ to state $x$ and vertex $b$ to state $y$, what is the optimum?" that can be written as temporary weight changes (forced choices, [Variants](#forced-choices-and-minimum-vertex-cover));
+  - on a sequence (one path): a DP over positions with point updates and range queries, "change one character, count subsequences / find the best substring" ([Variants](#a-sequence-is-one-chain)).
+- **Do not use when:**
+  - there are no updates: one [tree DP](../tree-dp/) pass in $O(n)$;
+  - the updates are only on path or subtree **values** and the query is a sum or maximum of those values (no DP across children): plain [HLD](../../graphs/hld/) with a segment tree;
+  - all queries are known in advance and a divide-and-conquer over time is simpler: [CDQ](../../data-structures/cdq-divide-and-conquer/) or offline rebuilding;
+  - the tree itself changes (link / cut): use the [link-cut tree](../../graphs/link-cut-tree/) form of dynamic DP ([Variants](#the-link-cut-tree-variant));
+  - the DP has many states (a knapsack on the tree): a $k \times k$ matrix costs $k^3$ per product, hopeless for $k$ in the hundreds.
+- **Key idea:** split the children of $v$ into its heavy child $h$ and light children. With light sums $g_0(v) = \sum_{c \text{ light}} \max(f_0(c), f_1(c))$ and $g_1(v) = w_v + \sum_{c \text{ light}} f_0(c)$,
+  $\binom{f_0(v)}{f_1(v)} = \begin{pmatrix} g_0 & g_0 \\ g_1 & -\infty \end{pmatrix} \otimes \binom{f_0(h)}{f_1(h)}$ in $(\max, +)$.
+  The product of the matrices of a heavy path, applied to $(0, 0)$, is the DP value of its top vertex. An update changes $g$ only at the vertex and at the parents of the $O(\log n)$ chain heads above it.
+- **Complexity:** $O(n)$ build, $O(\log^2 n)$ per update ($O(\log n)$ chains, each a segment-tree update and query of $2 \times 2$ products), $O(n)$ memory ([numbers](#how-far-it-scales)); $O(\log n)$ per update with the [global balanced binary tree](#olog-n-per-update-the-global-balanced-binary-tree).
+- **Template:** [dynamic-dp-hld.cpp](#the-template): `DynamicDP d(adj, w)`, `d.set(v, x)`, `d.answer()`; vertices `1..n`, root 1, `adj` of size `n + 1` read directly from 1-based input; HLD positions `1..n` and a recursive segment tree (node 1, range `[1, n]`) that multiplies in position order, top of each chain first.
+- **Main trap:** $(\max, +)$ matrices do not commute: multiply each chain **top first**; and patch the parent's light sums by **new − old**, never by the new value ([Common Mistakes](#common-mistakes), [counterexample](#counterexample-multiplying-a-chain-bottom-up)).
+- **After this page you can:**
+  1. rewrite a tree DP with two states as $2 \times 2$ $(\max, +)$ matrices over light sums, and prove that the chain product gives the DP value of the chain head;
+  2. maintain the answer under point updates in $O(\log^2 n)$ with HLD and a segment tree, using the template;
+  3. recognize the sequence version (one chain) and the $(+, \times)$ and $(\min, +)$ versions;
+  4. (Going Deeper) answer forced-choice queries (NOIP 2018 Defending the Kingdom) by temporary weights;
+  5. (Going Deeper) explain why the global balanced binary tree gives $O(\log n)$ per update, and how the link-cut-tree variant works.
+
+## Before You Start
+
+- **Tree DP with two states** ([Tree DP](../tree-dp/), [maximum weight independent set](../tree-dp/#maximum-weight-independent-set)): $f_0(v)$ = best in the subtree of $v$ with $v$ not taken, $f_1(v)$ = best with $v$ taken; $f_0(v) = \sum_c \max(f_0(c), f_1(c))$, $f_1(v) = w_v + \sum_c f_0(c)$.
+- **Heavy-light decomposition** ([HLD](../../graphs/hld/)): every vertex has one heavy child (largest subtree); heavy edges form chains, each chain is one interval of positions, and any root path crosses at most $\log_2 n$ light edges ([proof](../../graphs/hld/#light-edges-halve-the-subtree)).
+- **Matrix products** ([Matrix Multiplication](../../math/matrix-multiplication/)): $C_{ij} = \sum_k A_{ik} B_{kj}$, and the same loop with $(\max, +)$ ([other semirings](../../math/matrix-multiplication/#other-semirings-min-plus-and-max-plus)).
+- **Segment tree with a non-commutative operation** ([Segment Tree](../../data-structures/segment-tree/), [HLD: order matters](../../graphs/hld/#order-matters-non-commutative-aggregates)): the node stores left ∘ right, never right ∘ left.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A path $1 - 2 - 3$ with weights $5, 1, 5$. What are $f_0$ and $f_1$ of vertex 1 (root 1)?
+2. In $(\max, +)$, what is $\begin{pmatrix} 1 & 0 \\ 2 & -\infty \end{pmatrix} \otimes \binom{3}{4}$?
+3. A star with center 1 and 9 leaves: which edges are heavy, and how many chains are there?
+
+<Hint title="Answers">
+1. $f(3) = (0, 5)$, $f(2) = (5, 1)$, $f(1) = (\max(5, 1), 5 + 5) = (5, 10)$: the answer is 10 ($\{1, 3\}$) ([Tree DP](../tree-dp/)).
+2. $(\max(1 + 3, 0 + 4), \max(2 + 3, -\infty + 4)) = (4, 5)$ ([Matrix Multiplication](../../math/matrix-multiplication/#other-semirings-min-plus-and-max-plus)).
+3. One edge, from 1 to its first leaf (all subtrees have size 1, ties keep the first); 9 chains: $\{1, \text{leaf}\}$ and 8 single leaves ([HLD](../../graphs/hld/)).
+</Hint>
+
+**Key terms**
+
+- **dynamic DP:** keeping the value of a DP up to date under updates of its input by storing the DP transitions as matrices in a data structure.
+- **$(\max, +)$ semiring:** "addition" is $\max$, "multiplication" is $+$, the zero is $-\infty$; the matrix product is $C_{ij} = \max_k (A_{ik} + B_{kj})$.
+- **light sums $g_0(v), g_1(v)$:** the part of the DP of $v$ that comes from $v$ itself and its light children; everything except the heavy child.
+- **transition matrix $M_v$:** the $2 \times 2$ matrix that maps $f$ of the heavy child to $f$ of $v$.
+- **chain product:** $M_{\text{top}} \otimes \dots \otimes M_{\text{bottom}}$ of one heavy path, in position order.
+- **chain head:** the top vertex of a heavy path; only heads pass their value through a light edge.
+
+## Motivating Problem: Dynamic DP Template (Luogu P4719)
+
+> A tree with $n$ vertices has a weight $a_i$ on each vertex. There are $m$ operations; each gives $x, y$ and sets the weight of vertex $x$ to $y$.
+> After each operation, print the maximum total weight of an independent set (a set of vertices with no two adjacent; the empty set counts, weight 0).
+> Limits: $1 \le n, m \le 10^5$, $-100 \le a_i, y \le 100$. Time limit 1 s, memory 250 MB.
+
+This is Luogu [P4719 【模板】动态 DP](https://www.luogu.com.cn/problem/P4719) (Chinese statement). Input: `n m`, the $n$ weights, $n - 1$ edges `u v`, then $m$ lines `x y`. Vertices are 1-based.
+
+| Sample input | Sample output |
+| --- | --- |
+| `10 10`<br />`-11 80 -99 -76 56 38 92 -51 -34 47`<br />9 edges: `2 1`, `3 1`, `4 3`, `5 2`, `6 2`, `7 1`, `8 2`, `9 4`, `10 7`<br />updates: `9 -44`, `2 -17`, `2 98`, `7 -58`, `8 48`, `3 99`, `8 -61`, `9 76`, `9 14`, `10 93` | `186 186 190 145 189 288 244 320 258 304` (one per line) |
+
+By hand, after the first update ($a_9 = -44$): vertex 2 (weight 80) has leaves 5, 6, 8 (56, 38, −51); vertex 7 (92) has the leaf 10 (47).
+Taking 2 and 7 forbids 1, 5, 6, 8 and 10; the remaining positive weights are none (3, 4, 9 are negative): $80 + 92 = 172$.
+Taking 5, 6, 7 instead of 2: $56 + 38 + 92 = 186$, and nothing better exists: the first answer is 186.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Root the tree at 1. For a vertex $v$: $f_0(v)$ = the best weight in the subtree of $v$ when $v$ is not taken, $f_1(v)$ = when $v$ is taken; the answer is $\max(f_0(1), f_1(1))$.
+$h = \mathrm{heavy}(v)$ is the child with the largest subtree; the other children are light. $-\infty$ marks an impossible choice.
+
+### Brute Force
+
+After every update, run the tree DP again:
+
+```cpp
+for (v in reverse BFS order) { f1[v] += w[v]; f0[p] += max(f0[v], f1[v]); f1[p] += f0[v]; }  // p = parent of v
+```
+
+$O(n)$ per update, $O(nm) = 10^{10}$ at the limits: about 30 s. It is the kit's brute force.
+
+### The Observation
+
+An update at $x$ changes $f$ only on the path from $x$ to the root, but that path can have $n$ vertices. Two ideas make it short:
+
+1. **Separate the heavy child.** Collect what the light children give into
+   $g_0(v) = \sum_{c \text{ light}} \max(f_0(c), f_1(c))$ and $g_1(v) = w_v + \sum_{c \text{ light}} f_0(c)$. Then
+   $f_0(v) = g_0(v) + \max(f_0(h), f_1(h))$ and $f_1(v) = g_1(v) + f_0(h)$.
+2. **Write that as a matrix.** In $(\max, +)$ arithmetic ("$\oplus$" = max, "$\otimes$" = +):
+
+$$
+\begin{pmatrix} f_0(v) \\ f_1(v) \end{pmatrix}
+= \underbrace{\begin{pmatrix} g_0(v) & g_0(v) \\ g_1(v) & -\infty \end{pmatrix}}_{M_v}
+\otimes \begin{pmatrix} f_0(h) \\ f_1(h) \end{pmatrix}.
+$$
+
+Along a heavy path $v_1$ (top), $v_2$, …, $v_k$ (bottom, a leaf of the tree), apply this $k$ times; below $v_k$ there is no child, which is the same as the vector $(0, 0)$:
+$f(v_1) = M_{v_1} \otimes M_{v_2} \otimes \dots \otimes M_{v_k} \otimes (0, 0)^T$.
+Because the product is associative ([proof](#the-max--product-is-associative)), a segment tree over the HLD positions keeps these chain products.
+
+An update of $w_x$ changes only $M_x$. That changes the chain product of the chain of $x$, so the value of its head $h_1$; $h_1$ is a light child of its parent $p_1$, so $g(p_1)$ changes; that changes $M_{p_1}$, the chain of $p_1$, its head, and so on. The walk crosses one light edge per chain, at most $\log_2 n$ of them.
+
+<DdpFrame step={ix.build} lang="en" />
+
+What to notice: the whole method on one picture. Blue edges are heavy; each chain (1–2–4, 3–6, 5) is a run of consecutive positions `p1..p6`. The table holds only the light sums $g_0, g_1$; the matrix is the product of the root chain, and $\max$ of each row gives $f(1) = (17, 20)$: the answer is 20.
+
+### How Far It Scales
+
+Counts at P4719's limits ($n = m = 10^5$, $\log_2 n \approx 17$), 1 s ≈ $3 \cdot 10^8$ simple operations:
+
+| Method | Per update | Total for $m = 10^5$ | 1 s? |
+| --- | --- | --- | --- |
+| rerun the tree DP | $n = 10^5$ steps | $10^{10}$ | no (about 30 s) |
+| dynamic DP, HLD + segment tree | at most 17 chains × (1 update + 2 queries), each touching at most about 34 nodes, each a $2 \times 2$ product (8 additions) | at most about $1.4 \cdot 10^9$ additions in the worst case, far fewer on real trees | yes: 0.4–1.0 s measured on the kit's max tests |
+| global balanced binary tree | $O(\log n)$ products | about $2 \cdot 10^7$ products | yes, and the only choice at $n = 10^6$, $m = 3 \cdot 10^6$ (P4751) |
+
+- The bound "17 chains, each 17 levels" is rarely reached: a path has one chain, a star has one light edge per update, a complete binary tree has short chains. The kit's six max shapes (random, path, binary heap, about $\sqrt n$ chains, star, deep random) all ran in 0.4–1.0 s here with clang and GCC on a machine shared with other jobs.
+- **Memory:** the segment tree has $4n$ matrices of four `long long` (32 bytes): 12.8 MB at $n = 10^5$; the other arrays are about 4 MB. The template uses no recursion on the tree (BFS order), only on the segment tree (depth 17).
+- Values: $|f| \le n \cdot 100 = 10^7$ fits `int`, but `long long` keeps the template safe for weights up to $10^{12}$.
+
+## Worked Example, Step By Step
+
+Tree: edges 1–2, 1–3, 2–4, 2–5, 3–6, weights $w = (3, 2, 5, 4, 6, 7)$, root 1. Then two updates: $w_5 = 1$, then $w_6 = 1$.
+The answers are 20 ($\{1, 4, 5, 6\}$), 15 ($\{1, 4, 5, 6\}$ again) and 10 ($\{3, 4, 5\}$); a plain DP after each update agrees.
+
+### Step 1: Heavy Children And Chains
+
+<DdpFrame step={ix.hld} lang="en" />
+
+What to notice: 2 is the heavy child of 1 (subtree size 3 against 2), 4 of 2 (a tie with 5: the first child wins), 6 of 3. Each chain gets consecutive positions, top first: 1–2–4 is `p1..p3`, 3–6 is `p4..p5`, 5 is `p6`.
+
+### Step 2: A Light Child Is Folded Into Its Parent
+
+<DdpFrame step={ix.dp3} lang="en" />
+
+What to notice: the plain DP runs once, children first. Vertex 3 gets $f(3) = (7, 5)$ from its heavy child 6; then, because 3 is a **light** child of 1, it is added to $g_0(1)$ and $g_1(1)$ and never looked at again until its chain changes.
+
+### Step 3: The Root Chain Product
+
+<DdpFrame step={ix.build} lang="en" />
+
+What to notice: $M_1 = \begin{pmatrix} 7 & 7 \\ 10 & -\infty \end{pmatrix}$, $M_2 = \begin{pmatrix} 6 & 6 \\ 2 & -\infty \end{pmatrix}$, $M_4 = \begin{pmatrix} 0 & 0 \\ 4 & -\infty \end{pmatrix}$, and $M_1 \otimes M_2 \otimes M_4$ applied to $(0, 0)$ is $(17, 20)$, the same as the plain DP.
+
+### Step 4: An Update Starts In Its Own Chain
+
+<DdpFrame step={ix.chain5} lang="en" />
+
+What to notice: $w_5 = 6 \to 1$ changes $g_1(5)$ only. Vertex 5 is a chain of its own; its value goes from $(0, 6)$ to $(0, 1)$.
+
+### Step 5: Patch The Parent By The Difference
+
+<DdpFrame step={ix.patch2} lang="en" />
+
+What to notice: 5 is a light child of 2, so $g_0(2)$ changes by $\max(0, 1) - \max(0, 6) = -5$ (from 6 to 1) and $g_1(2)$ by $0 - 0 = 0$. The patch uses the old value of the chain head, saved before the update.
+
+### Step 6: The Root Chain Again
+
+<DdpFrame step={ix.root1} lang="en" />
+
+What to notice: only the leaf of vertex 2 changed in the root chain; the new product gives $f(1) = (12, 15)$: the answer is 15. The second update ($w_6 = 1$) walks chain 3–6, patches $g(1)$ by $(-2, -6)$ and ends at $f(1) = (10, 9)$: answer 10.
+
+## Guided Exercise
+
+The player runs the template's DP loop, `chain()` and `set()` on any tree with up to 10 vertices. Enter the parent of each vertex (0 for vertex 1, and every other parent smaller than the vertex), the weights and up to three updates `v x`.
+
+<DdpViz client:visible lang="en" />
+
+1. On the example, before playing: which vertices' $g$ values can the update $w_5 = 1$ change? Which can the update $w_4 = 100$ change?
+2. Enter the path `0 1 2 3 4 5` (a path of 6), weights `1 1 1 1 1 1`, update `6 5`. How many chains, and how many `chain` steps does the update take?
+3. Enter the star `0 1 1 1 1 1`, weights `1 2 3 4 5 6`, update `6 -9`. Which vertex gets patched, and by how much?
+4. On the example, change the update to `2 50`. Predict the answer before you play it.
+5. Find a tree and an update that needs three `chain` steps.
+
+<Hint title="Check 1">
+$w_5$: $g_1(5)$, then $g(2)$ (5 is light under 2); 2 is on the root chain, so nothing else. $w_4$: only $g_1(4)$; 4 is on the root chain, one chain step and no patch.
+</Hint>
+
+<Hint title="Check 2">
+One chain (1–2–3–4–5–6, every edge heavy); one `chain` step and no patch. The answer becomes $1 + 1 + 5 = 7$ ($\{2, 4, 6\}$).
+</Hint>
+
+<Hint title="Check 3">
+2 is the heavy child of 1 (all subtrees have size 1, the first child wins); 6 is light. $g_0(1)$ changes by $\max(0, -9) - \max(0, 6) = -6$, $g_1(1)$ by $0 - 0 = 0$. The answer becomes $\max(2 + 3 + 4 + 5, 1) = 14$.
+</Hint>
+
+<Hint title="Check 4">
+$w_2 = 50$: taking 2 forbids 1, 4, 5; add 3 or 6: $50 + 7 = 57$ ($\{2, 6\}$). The player shows one chain step (2 is on the root chain) and answer 57.
+</Hint>
+
+<Hint title="Check 5">
+You need a vertex whose root path crosses two light edges. Parents `0 1 2 3 4 1 6 6 7` (weights anything, update `8 5`): 1 has two subtrees of size 4 (2–3–4–5 and 6–7–8–9); the tie makes 2 heavy and 6 light; under 6, the subtree of 7 (size 2) beats 8, so 8 is light. The update walks chain 8, patches 6, walks chain 6–7–9, patches 1, walks the root chain: three `chain` steps. A light edge at least halves the subtree, so this needs at least $2 \cdot 2 \cdot 2 = 8$ vertices.
+</Hint>
+
+## Why It Works
+
+### The (max, +) Product Is Associative
+
+For matrices with entries in $\mathbb{Z} \cup \{-\infty\}$ define $(A \otimes B)_{ij} = \max_k (A_{ik} + B_{kj})$, with $-\infty + x = -\infty$.
+
+$$
+((A \otimes B) \otimes C)_{il} = \max_{k'} \Big( \max_k (A_{ik} + B_{kk'}) + C_{k'l} \Big) = \max_{k, k'} \big(A_{ik} + B_{kk'} + C_{k'l}\big).
+$$
+
+The second equality is **distributivity**, $\max(x, y) + z = \max(x + z, y + z)$, plus the associativity and commutativity of $\max$. The same steps give $(A \otimes (B \otimes C))_{il}$ the same double maximum. $\square$
+So the product of a whole chain can be grouped any way, which is all a segment tree needs. It is **not commutative** ([counterexample](#counterexample-multiplying-a-chain-bottom-up)).
+
+### The Chain Product Is The DP Value Of The Head
+
+**Lemma.** Let $v_1, \dots, v_k$ be a heavy chain, top first ($v_k$ has no heavy child, so it is a leaf of the tree). If $g$ is correct for every $v_i$, then $f(v_1) = M_{v_1} \otimes \dots \otimes M_{v_k} \otimes (0, 0)^T$.
+
+**Proof** by induction from the bottom. For $v_k$: $M_{v_k} \otimes (0, 0)^T = (\max(g_0, g_0), \max(g_1, -\infty)) = (g_0(v_k), g_1(v_k))$, and a leaf has $g_0 = 0 = f_0$, $g_1 = w = f_1$.
+For $v_i$, $i \lt k$: by induction the product from $v_{i+1}$ is $f(v_{i+1})$, and $M_{v_i} \otimes f(v_{i+1}) = (g_0 + \max(f_0, f_1), \max(g_1 + f_0, -\infty + f_1)) = f(v_i)$ by the [split of the recurrence](#the-observation). $\square$
+
+The template reads $f$ as the row maxima of the product (`chain()`, lines 78–81): that is exactly "apply to $(0, 0)$".
+
+### The Light Sums Stay Exact Under Updates
+
+**Invariant.** After every `set`, for every vertex $v$: $g_0(v), g_1(v)$ equal their definitions with the current weights, and the segment tree holds $M_v$ at position `pos[v]`.
+
+**Proof.** `set(x, y)` first adds $y - w_x$ to $g_1(x)$: correct, $w_x$ appears there once. Now only the chain $C$ of $x$ has a stale leaf. Before updating it, `chain(h)` returns the **old** $f(h)$ of its head $h$ (the tree still holds the old leaf, and by the lemma the old product is the old value). After the update, `chain(h)` is the new $f(h)$.
+$h$ appears in its parent $p$'s light sums exactly as $\max(f_0(h), f_1(h))$ in $g_0(p)$ and $f_0(h)$ in $g_1(p)$; adding the differences new − old makes them correct. Every other light child of $p$ is unchanged. Now only $p$'s leaf is stale, and the loop continues with $v = p$. At the root chain there is no parent. $\square$
+
+**Cost.** Each loop iteration moves from a chain to the parent of its head, across one light edge; a light edge at least halves the subtree size ([HLD](../../graphs/hld/#light-edges-halve-the-subtree)), so there are at most $\log_2 n$ iterations, each $O(\log n)$ on the segment tree.
+
+### Counterexample: Multiplying A Chain Bottom-Up
+
+<Matrix rows={CX.right.rows} rowHeaders={CX.rowHeaders} colHeaders={CX.colHeaders} marks={CX.right.marks} title={CX.right.title} cellWidth={44} />
+<Matrix rows={CX.wrong.rows} rowHeaders={CX.rowHeaders} colHeaders={CX.colHeaders} marks={CX.wrong.marks} title={CX.wrong.title} cellWidth={44} caption={CX.caption} />
+<Legend lang="en" items={CX.legend} />
+
+What to notice: the condition dropped is the **order** of the product. On the root chain alone the mistake can hide (a reversed path has the same independent sets, so $\max(f_0, f_1)$ of the whole chain is unchanged: here $(17, 20)$ becomes $(16, 20)$ in the other order, answer 20 both times); on a light chain it passes a wrong $f_0$ to the parent.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/dynamic-dp-hld.cpp" mark="35-44,53-54,77-81,98-107,116-128" />
+
+- **Lines 35–44 (`mul`):** the $(\max, +)$ product. `NEG` is $-\infty$, kept exact: a term with a `NEG` factor is skipped, so `NEG + x` is never formed and nothing overflows.
+- **Lines 53–54 (`leaf`):** $M_v = \begin{pmatrix} g_0 & g_0 \\ g_1 & -\infty \end{pmatrix}$, built from the stored light sums.
+- **Lines 77–81 (`chain`):** the product over the chain's positions `[pos[h], bottom[h]]`, read as row maxima (= applied to $(0, 0)$).
+- **Lines 98–107 (build):** one plain DP, children first. A vertex adds its weight to $g_1$, computes $f$ from its heavy child, and if it is a **light** child it is folded into its parent's $g_0, g_1$.
+- **Lines 116–128 (`set`):** patch $g_1(v)$, then per chain: old head value, leaf update, new head value, patch the parent by the difference, move to the parent.
+
+The HLD part (lines 86–97) is the one of [HLD](../../graphs/hld/): BFS order, sizes from the back, heavy child = largest subtree (first on ties), and positions given chain by chain, so every chain is an interval.
+
+### Full Solution Of The Motivating Problem
+
+`solutions/dp/dynamic-dp/p4719.cpp` is the template unchanged (its `main` reads P4719's input). Notes:
+
+- weights are in $[-100, 100]$ and the empty set is allowed: $f_0 \ge 0$ always, so the answer is never negative;
+- `cin` with `sync_with_stdio(false)` reads the $4 \cdot 10^5$ numbers fast enough; the kit's max tests ran in 0.4–1.0 s here, on a machine shared with other jobs (the limit is 1 s on Luogu's judge);
+- for P4751 ($n = 10^6$, $m = 3 \cdot 10^6$, online) this solution is too slow; use the [global balanced binary tree](#olog-n-per-update-the-global-balanced-binary-tree).
+
+## Common Mistakes
+
+1. **Multiplying in the wrong order.** The segment tree must store left ⊗ right (position order = top first).
+
+   ```cpp
+   t[node] = mul(t[2 * node + 1], t[2 * node]);   // should be mul(t[2 * node], t[2 * node + 1])
+   ```
+
+   Tiny test: the worked example prints 15, then 11 instead of 10 (the update $w_6 = 1$ is the first to read the light chain 3–6 from the tree, and gets $f(3)$ in the wrong order, as in the [counterexample](#counterexample-multiplying-a-chain-bottom-up)); the template test's random trees and the kit's caterpillar (edge case 9) fail.
+
+2. **Patching the parent with the new value.** The parent's $g$ already contains the old value of the head.
+
+   ```cpp
+   g0[p] += max(n0, n1), g1[p] += n0;              // should add max(n0, n1) - max(o0, o1) and n0 - o0
+   ```
+
+   Tiny test: the worked example after $w_5 = 1$ prints 21 instead of 15 (template test, worked-example assert).
+
+3. **Reading the old head value after the leaf update.** Then old = new and the patch is 0.
+
+   ```cpp
+   update(1, 1, n, pos[v]);
+   auto [o0, o1] = chain(h);                       // must come before the update
+   ```
+
+   Tiny test: after $w_5 = 1$ and after $w_6 = 1$ the answer stays 20 (template test, worked-example assert).
+
+4. **Folding the heavy child into the light sums too.** It is then counted twice: once in $g$ and once through the matrix.
+
+   ```cpp
+   if (p) g0[p] += max(f0[v], f1[v]), g1[p] += f0[v];   // should be: if (p && heavy[p] != v)
+   ```
+
+   Tiny test: the worked example's answer is 45 instead of 20 before any update, 40 instead of 15 after $w_5 = 1$ (template test, worked-example assert).
+
+5. **Stopping the walk after the first chain.** An update below a light edge must climb to the root.
+
+   ```cpp
+   v = 0;                                          // should be v = p
+   ```
+
+   Tiny test: a star with center 1 and an update on a leaf: the root never sees it (kit edge case 4).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to dynamic DP.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| P4719 Dynamic DP (motivating) | rerun the tree DP after every update, $O(nm)$ | 12 |
+| Point Set Tree Path Composite Sum (Fixed Root) | evaluate every $P(y)$ from its definition after every query | 10 |
+
+<CodeFromFile path="solutions/dp/dynamic-dp/p4719.gen.cpp" mark="3-15" />
+
+The marked lines are the edge list. Small inputs have $n, m \le 10$ on random shapes; max inputs have $n = m = 10^5$ and six shapes by seed: random, path, binary heap, about $\sqrt n$ chains hanging from the root, star, and a deep random tree; vertex labels are shuffled (root 1 kept) so that ids do not follow the tree.
+
+<CodeFromFile path="solutions/dp/dynamic-dp/p4719.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh p4719 500` in `solutions/dp/dynamic-dp` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/dp/dynamic-dp-hld.cpp templates/dp/dynamic-dp-hld.test.cpp solutions/dp/dynamic-dp --max 3` from the repo root.
+The template test compares `DynamicDP` with the plain DP after every update on 3000 random trees of five shapes (with negative weights and weights up to $10^9$), checks the DP itself against all subsets for $n \le 10$, the $(\max, +)$ product against its definition and its associativity with $-\infty$ entries, and the worked example's 20, 15, 10.
+
+**What the kit caught.** With bugs injected on purpose: the product order swapped (mistake 1) failed the template's worked-example assert (the root chain read as $(16, 20)$ instead of $(17, 20)$) and P4719's edge case 9 (caterpillar); the parent patched with the new value (mistake 2), the old value read after the update (mistake 3), the heavy child folded into the light sums (mistake 4) and the matrix entry $(0, 1)$ set to $-\infty$ all failed the template's worked-example asserts; stopping after the first chain (mistake 5) failed P4719's edge case 4 (star). In the composite-sum solution, a light-edge update without the patch failed edge case 4, a matrix product missing one term and refreshing the child instead of the parent failed edge case 2.
+One injected change was **not** caught, and rightly so: the entry $(1, 1)$ set to 0 instead of $-\infty$ ([Check Yourself 3](#check-yourself)).
+
+**When a test fails,** print $g_0, g_1$ of every vertex and compare them with the light sums recomputed from scratch: the first wrong vertex is the parent of the chain head whose patch went wrong. If every $g$ is right, the bug is in the product order or in `chain()`.
+
+**Edge-case checklist for dynamic DP on trees:**
+
+- $n = 1$ and $n = 2$;
+- a path (one chain, no light edge) and a star (one light edge per leaf update);
+- the root as a leaf of a star (its heavy child is the center);
+- all weights negative (the answer is the empty set, 0); all equal;
+- the same vertex updated many times; updates on deep leaves of several chains;
+- vertex ids that do not follow the tree (a child with a smaller id than its parent).
+
+The generators cover every item.
+
+## Going Deeper
+
+This layer covers the sequence case (one chain), other semirings ($(+, \times)$ with affine maps, $(\min, +)$), forced choices,
+the $O(\log n)$ global balanced binary tree, the link-cut-tree variant, special cases, and where the method comes from.
+
+## Variants
+
+### A Sequence Is One Chain
+
+On a path there are no light edges: the whole input is one chain and a plain segment tree of matrices suffices, $O(k^3 \log n)$ per update for $k$ states.
+
+- **Maximum subarray with point updates** (SPOJ GSS3): states "best sum ending here" and "best sum so far"; the node merge of [segment-tree max-subarray](../../data-structures/segment-tree-descent-custom-nodes/) is exactly the product of $3 \times 3$ $(\max, +)$ matrices $\begin{pmatrix} a & -\infty & a \\ a & 0 & a \\ -\infty & -\infty & 0 \end{pmatrix}$ acting on (ending here, best so far, 0).
+- **Counting with updates** (AtCoder ABC246 Ex *01? Queries*): with $d_0, d_1$ = number of distinct non-empty subsequences ending in 0 / 1, a `0` does $d_0 \leftarrow d_0 + d_1 + 1$, a `1` does $d_1 \leftarrow d_0 + d_1 + 1$, a `?` does both; each character is a $3 \times 3$ matrix over $(+, \times)$ acting on $(d_0, d_1, 1)$, and the answer is $d_0 + d_1$.
+- **Static ranges** (Codeforces 750E *New Year and Old Subsequence*): no updates, but $2 \cdot 10^5$ substring queries; a $5 \times 5$ $(\min, +)$ matrix per character (states: how much of "2017" is matched, cost = deletions, a `6` after "201" or "2017" must be deleted) and a range product per query.
+
+**Pitfall:** the matrix of position $i$ multiplies on the side the state flows from. With row vectors (state as a row, $s_{i} = s_{i-1} \cdot A_i$) the product is $A_l \cdots A_r$ left to right; with column vectors ($s_i = A_i s_{i-1}$) it is $A_r \cdots A_l$. Pick one and check it on the sample.
+
+### Affine Maps: Point Set Tree Path Composite Sum
+
+Library Checker [Point Set Tree Path Composite Sum (Fixed Root)](https://judge.yosupo.jp/problem/point_set_tree_path_composite_sum_fixed_root): each vertex has $a_v$, each edge a function $f_e(x) = b_e x + c_e$; $P(y)$ applies the functions on the path from 0 to $y$ (deepest first) to $a_y$. After each update of an $a_w$ or of a $(b_e, c_e)$, print $\sum_v P(v) \bmod 998244353$; $N, Q \le 2 \cdot 10^5$.
+
+Let $S(v)$ be the same sum inside the subtree of $v$ (paths starting at $v$) and $\mathrm{sz}(v)$ its size. A child $c$ below the edge $(b, c')$ contributes $\sum_u (b \cdot P_c(u) + c') = b\, S(c) + c' \, \mathrm{sz}(c)$: **linear** in $(S(c), \mathrm{sz}(c))$. So, with $A_v = a_v + \sum_{\text{light}} (b S + c' \mathrm{sz})$ and $Z_v = 1 + \sum_{\text{light}} \mathrm{sz}$, and $(b_h, c_h)$ the edge to the heavy child,
+
+$$
+\begin{pmatrix} S(v) \\ \mathrm{sz}(v) \\ 1 \end{pmatrix} = \begin{pmatrix} b_h & c_h & A_v \\ 0 & 1 & Z_v \\ 0 & 0 & 1 \end{pmatrix} \begin{pmatrix} S(h) \\ \mathrm{sz}(h) \\ 1 \end{pmatrix}
+$$
+
+in ordinary $(+, \times)$ arithmetic. The product of two such matrices keeps the shape, so the solution stores only the four entries $b, c, A, Z$ (4 multiplications per product instead of 27).
+
+<CodeFromFile path="solutions/dp/dynamic-dp/pointsettreepathcompositesum.cpp" mark="17-24,61-78" />
+
+An edge update changes either the heavy-child entries of its parent's matrix, or (light edge) the parent's $A$ by $(b_{\text{new}} - b_{\text{old}}) S(c) + (c_{\text{new}} - c_{\text{old}}) \mathrm{sz}(c)$; then the same walk. The solution caches the value of every chain head, so each chain costs one update and one query.
+
+**Pitfall:** the function of an edge belongs to its **child** endpoint (the input gives the edge unoriented); and $f$ composes deepest first, so the heavy child's function sits in the parent's matrix, not the child's.
+
+### Forced Choices And Minimum Vertex Cover
+
+Luogu P5024 (NOIP 2018 *Defending the Kingdom*, 保卫王国): a minimum-cost vertex cover; each query forces two cities $a, b$ to have (1) or not have (0) an army, $n, m \le 10^5$.
+
+- A minimum vertex cover is the complement of a maximum independent set: cost = $\sum p_i - \mathrm{MIS}$.
+- "City $a$ must have an army" = $a$ must **not** be in the independent set: set $w_a = -\infty$ (a large negative number, say $-10^{12}$). "Must not have an army" = $a$ must be in the set: add a large $K$ to $w_a$ and subtract $K$ from the answer.
+- Apply both forced weights with `set`, read the answer, restore the two weights. If both are forced out of the cover and they are adjacent, no cover exists: print $-1$ (check the adjacency directly before the updates).
+
+**Pitfall:** a "large" weight must stay far from overflow and from real answers: with $p_i \le 10^5$ and $n \le 10^5$ real sums stay below $10^{10}$; use $K = 10^{12}$ in `long long`.
+
+### O(log n) Per Update: The Global Balanced Binary Tree
+
+The $\log^2$ comes from querying a segment tree for every chain on the way up. The **global balanced binary tree** (全局平衡二叉树, a static top tree in other words) builds one binary tree per chain, chosen so that the whole structure has depth $O(\log n)$:
+
+1. Give every vertex the weight $\ell(v) = \mathrm{sz}(v) - \mathrm{sz}(\mathrm{heavy}(v))$ = 1 + sizes of its light subtrees.
+2. For a chain $v_1 \dots v_k$, pick as root the vertex where the prefix sum of $\ell$ crosses half the total; recurse on both sides. Each node stores the product of its binary subtree (in chain order).
+3. The root of a chain's binary tree is attached as a "virtual child" of the chain head's parent $p$ (it feeds $g(p)$).
+
+An update recomputes products from the vertex up to the root of its binary tree, patches the light sums of $p$ by the difference, and continues from $p$ in its own binary tree.
+
+**Why $O(\log n)$.** Let $W(x)$ be the total $\ell$ weight below a node $x$ in this combined structure (= the size of the corresponding part of the tree). Moving up inside a chain's binary tree from a child to its parent at least doubles $W$ (the weighted median puts at most half of the weight on each side); moving up across a light edge from a chain to the head's parent also at least doubles it (light edges halve subtrees). $W \le n$, so a walk has at most $2 \log_2 n + O(1)$ steps. $\square$
+
+This is what Luogu P4751 ($n \le 10^6$, $m \le 3 \cdot 10^6$, forced online by xor with the last answer, 3.5 s) is designed for.
+
+**Pitfall:** the stored product of a binary-tree node is (left subtree) ⊗ (node's own matrix) ⊗ (right subtree): the node sits between its two halves in chain order.
+
+### The Link-Cut Tree Variant
+
+On a [link-cut tree](../../graphs/link-cut-tree/), the preferred path plays the heavy path and the virtual children play the light children: each splay node keeps the light sums of its virtual children and the product of its splay subtree. In `access(v)`, when the preferred child of $u$ changes from $c_{\text{old}}$ to $c_{\text{new}}$, add the value of $c_{\text{old}}$'s path to $g(u)$ and subtract the value of $c_{\text{new}}$'s. After `access(v)`, the root's path is a single splay tree and its product gives the answer. Amortized $O(\log n)$ per update, a larger constant than HLD, and it also supports changing the tree (link / cut), which neither HLD form can.
+
+### Variant Chooser
+
+| Situation | Tool | Cost per update |
+| --- | --- | --- |
+| tree DP, point updates, $n \le 2 \cdot 10^5$ | HLD + segment tree of matrices (the template) | $O(k^3 \log^2 n)$ |
+| the same, $n$ about $10^6$ or a tight limit | global balanced binary tree | $O(k^3 \log n)$ |
+| the tree changes (link / cut) | link-cut tree with light sums | amortized $O(k^3 \log n)$ |
+| a sequence | one segment tree of matrices | $O(k^3 \log n)$ |
+| child contributions linear in $(+, \times)$ | affine matrices, keep the shape | same as above |
+| forced choices per query | temporary $\pm$ large weights, then restore | two updates per query |
+
+## Special Cases And Optimizations
+
+- **Leaf vector.** Instead of applying the chain product to $(0, 0)$, many write-ups read $f$ from the first column of the product with a special leaf matrix; the template's row maxima are the same thing, and work for every chain end.
+- **Two queries per chain.** The template queries a chain before and after the leaf update. Caching $f$ of every chain head (as the composite-sum solution does) halves the cost; then the cache, not the tree, is the source of "old".
+- **The $-\infty$ entry.** In $M_v$ the entry $(1, 1)$ can be 0 instead of $-\infty$ without changing any answer of the independent-set DP ([Check Yourself 3](#check-yourself)); do not rely on it for other DPs.
+- **Per-chain segment trees.** One segment tree per chain (size = chain length) instead of one global tree over all positions makes queries on short chains cheaper; it is a constant-factor gain only.
+- **$k$ states.** Each product is $k^3$; for $k = 3$ to $5$ (GSS3, CF 750E) it is still fast; unroll the loops.
+
+## Connections And History
+
+- **[Tree DP](../tree-dp/)** is the static version; this page keeps its maximum-weight independent set alive under updates.
+- **[HLD](../../graphs/hld/)** supplies the chains and the $\log n$ bound on light edges; the segment tree there aggregates values, here it multiplies transitions. Its [non-commutative aggregates](../../graphs/hld/#order-matters-non-commutative-aggregates) section is the same order rule.
+- **[Matrix Multiplication](../../math/matrix-multiplication/)** and **[Linear Recurrence](../../math/linear-recurrence/)** use the same $(\max, +)$ / $(\min, +)$ products; there the matrix is repeated (a power), here every position has its own matrix (a product of different factors).
+- **[Segment-tree custom nodes](../../data-structures/segment-tree-descent-custom-nodes/)**: the max-subarray node is a $(\max, +)$ matrix product in disguise ([A Sequence Is One Chain](#a-sequence-is-one-chain)).
+- **[Link-cut tree](../../graphs/link-cut-tree/)** gives the dynamic-tree version; **[centroid decomposition](../../graphs/centroid-decomposition/)** is another way to get $O(\log n)$ depth, used by some dynamic DP solutions on distances.
+- **History.** Writing a DP as matrix products over the $(\max, +)$ (tropical) semiring is old (Viterbi-style dynamic programming, shortest paths as min-plus products). The tree form with HLD and light sums became a standard technique in Chinese competitive programming under the name 动态 DP ("DDP"): Luogu P4719 and P4751 are its template problems, and NOIP 2018 *Defending the Kingdom* is its best-known contest application. The global balanced binary tree is a special case of the balanced decompositions behind top trees (Alstrup, Holm, de Lichtenberg and Thorup, 2005), specialized to products along heavy paths.
+
+## Check Yourself
+
+1. A caterpillar: the path 1–2–3–4–5 with one extra leaf on each of 1, 2, 3. Which edges are heavy, and how many light edges does the root path of the leaf below 3 cross?
+
+<Hint title="Answer">
+The four path edges are heavy (at 1, 2 and 3 the path side has a subtree of size at least 2 against a single leaf; at 4 there is only one child), the three leaf edges are light. The leaf below 3 crosses one light edge (its own) before reaching the root chain: the update costs two chain steps.
+</Hint>
+
+2. **Find the bug.** After `set(5, 1)` on the worked example, a solution prints 21 instead of 15. What did it do?
+
+<Hint title="Answer">
+It added the **new** value of chain 5 to the light sums of 2 instead of the difference ([mistake 2](#common-mistakes)): $g_0(2) = 6 + 1 = 7$ instead of 1, so $f(2) = (11, 2)$ and $f(1) = (7 + 11, 10 + 11) = (18, 21)$: it keeps the old 6 and adds the new 1.
+</Hint>
+
+3. **Is the condition still valid?** Somebody writes $M_v = \begin{pmatrix} g_0 & g_0 \\ g_1 & 0 \end{pmatrix}$ (0 instead of $-\infty$). It means "take $v$ and its heavy child", which is illegal. Does any answer change?
+
+<Hint title="Answer">
+No, for this DP. The wrong matrix computes $f_1'(v) = \max(g_1 + f_0(h), f_1(h))$. But $f_1(h) \le g_0(v) + \max(f_0(h), f_1(h)) = f_0(v)$ because $g_0 \ge 0$, so $\max(f_0, f_1')$ at $v$ is unchanged, and $f_1$ is only ever read through $\max(f_0, f_1)$ (parents use $f_0$ in $g_1$). The kit indeed did not catch this change. For a DP where $f_1$ is read on its own (a matching DP, a forced choice) it is a real bug: keep $-\infty$.
+</Hint>
+
+4. The tree is a path of $10^5$ vertices rooted at one end. How many chains does an update touch? And for a path rooted in the middle?
+
+<Hint title="Answer">
+Rooted at an end: one chain, $O(\log n)$ per update. Rooted in the middle: two chains (the root has one heavy and one light child), at most two segment-tree rounds.
+</Hint>
+
+5. Each query sets one weight and asks for the maximum independent set **of the subtree of a vertex $v$**. What do you read?
+
+<Hint title="Answer">
+$f(v)$ is the product of the chain of $v$ from $v$ down to the bottom: query `[pos[v], bottom[head[v]]]` and take the row maxima. The chain above $v$ is not part of its subtree.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Change the weight of a vertex; after each change print the maximum-weight independent set of the tree." (b) "Change the weight of a vertex; print the maximum weight on the path $u$–$v$." (c) "Answer the maximum-weight independent set once." (d) "Change one character of a 0/1/? string; count distinct subsequences." (e) "Add or remove an edge; keep the minimum vertex cover." (f) "For each query fix two vertices as taken / not taken; print the minimum vertex cover."
+
+<Hint title="Answer">
+(a) this page. (b) not this page: plain [HLD](../../graphs/hld/) with a max segment tree. (c) not this page: one [tree DP](../tree-dp/). (d) this page, one chain (ABC246 Ex, [Variants](#a-sequence-is-one-chain)). (e) this page's [link-cut tree variant](#the-link-cut-tree-variant). (f) this page with forced weights (P5024, [Variants](#forced-choices-and-minimum-vertex-cover)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Luogu, AtCoder, SPOJ and Library Checker problems are placed by feel; the Codeforces problem carries its rating.
+The Luogu, Codeforces, AtCoder and SPOJ statements were checked against the teacher's saved copies, the Library Checker problem against its repository (2026-12-03).
+No VNOJ problem: no VNOI Wiki article in the index covers dynamic DP.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P4719 【模板】动态 DP (Chinese)', url: 'https://www.luogu.com.cn/problem/P4719', note: 'the motivating problem, solved in full above', verified: true },
+		{ judge: 'SPOJ', name: 'GSS3 - Can you answer these queries III', url: 'https://www.spoj.com/problems/GSS3/', note: 'N, M ≤ 50000: maximum subarray with point updates, the one-chain case with 3 × 3 (max, +) matrices or the usual 4-field node (A Sequence Is One Chain)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC246 Ex - 01? Queries', url: 'https://atcoder.jp/contests/abc246/tasks/abc246_h', note: 'N, Q ≤ 1e5: distinct subsequences of a 0/1/? string after each character change, 3 × 3 (+, ×) matrices on a segment tree (A Sequence Is One Chain)', verified: true },
+		{ judge: 'Luogu', name: 'P5024 [NOIP 2018 提高组] 保卫王国 (Chinese)', url: 'https://www.luogu.com.cn/problem/P5024', note: 'n, m ≤ 1e5: minimum vertex cover with two forced cities per query, total − MIS with ±large weights (Forced Choices And Minimum Vertex Cover)', verified: true },
+		{ judge: 'Library Checker', name: 'Point Set Tree Path Composite Sum (Fixed Root)', url: 'https://judge.yosupo.jp/problem/point_set_tree_path_composite_sum_fixed_root', note: 'N, Q ≤ 2e5: sum of path composites of linear functions, affine 3 × 3 matrices in (+, ×) (Affine Maps); solved note with kit' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '750E - New Year and Old Subsequence', url: 'https://codeforces.com/problemset/problem/750/E', rating: 2600, note: 'n, q ≤ 2e5 substring queries: 5 × 5 (min, +) matrices per character, a range product per query (A Sequence Is One Chain)', verified: true },
+		{ judge: 'Luogu', name: 'P4751 【模板】动态 DP（加强版） (Chinese)', url: 'https://www.luogu.com.cn/problem/P4751', note: 'n ≤ 1e6, m ≤ 3e6, online by xor with the last answer, 3.5 s: the global balanced binary tree, O(log n) per update (O(log n) Per Update)', verified: true },
+	]}
+/>
+
+For *GSS3*:
+
+<Hint n={1}>
+For one position with value $a$, the state (best sum ending here, best sum so far) changes as $e' = \max(e + a, a)$, $b' = \max(b, e')$. Add a constant 0 coordinate to write it as a $3 \times 3$ $(\max, +)$ matrix.
+</Hint>
+
+<Hint n={2}>
+A range query is the product of the matrices of $[x, y]$ applied to $(-\infty, -\infty, 0)$; the answer is the "best so far" coordinate. Sample: 6, 4, −3.
+</Hint>
+
+For *01? Queries*:
+
+<Hint n={1}>
+Let $d_0, d_1$ count distinct non-empty subsequences ending in 0 and in 1. Appending a `0` gives $d_0 \leftarrow d_0 + d_1 + 1$ (every old subsequence plus "0" itself, each once), $d_1$ unchanged; a `?` applies both rules at once.
+</Hint>
+
+<Hint n={2}>
+Each character is a $3 \times 3$ matrix over $(+, \times)$ acting on $(d_0, d_1, 1)$; a point update changes one leaf; the answer is $d_0 + d_1$ of the whole product. Sample: 5, 7, 10.
+</Hint>
+
+For *Defending the Kingdom*:
+
+<Hint n={1}>
+Minimum vertex cover = $\sum p_i$ − maximum-weight independent set. Forcing a city into the cover means "not in the independent set" ($w = -K$); forcing it out means "in the set" ($w = p + K$, subtract $K$).
+</Hint>
+
+<Hint n={2}>
+Per query: two `set` calls, read, two `set` calls to restore. Print $-1$ when both cities are forced out of the cover and are adjacent. Sample: 12, 7, −1.
+</Hint>
+
+For *New Year and Old Subsequence*:
+
+<Hint n={1}>
+States 0..4 = how many characters of "2017" are matched. A character `2`/`0`/`1`/`7` either advances the matching state by one (cost 0) or is deleted (cost 1) to stay; a `6` in state 3 or 4 must be deleted (cost 1), since "2016" must not appear.
+</Hint>
+
+<Hint n={2}>
+Build a $5 \times 5$ $(\min, +)$ matrix per character, a segment tree of products, and read entry $(0, 4)$ of the product of $[a, b]$; $\infty$ means −1. Sample: 4, 3, −1.
+</Hint>
+
+For *P4751*:
+
+<Hint n={1}>
+Build the [global balanced binary tree](#olog-n-per-update-the-global-balanced-binary-tree): per chain, a binary tree split at the weighted median of $1 + $ light sizes; chain roots hang under the head's parent.
+</Hint>
+
+<Hint n={2}>
+Use `int` and $2 \times 2$ matrices with fixed loops, a fast reader, and no recursion in the update (store binary-tree parents). The decoded vertex is $x \oplus \text{lastans}$ from the second operation on.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Dynamic DP: contest checklist">
+
+**Key takeaways:**
+
+- Light sums $g$ hold everything but the heavy child; $M_v = \begin{pmatrix} g_0 & g_0 \\ g_1 & -\infty \end{pmatrix}$.
+- Chain product (top first) applied to $(0, 0)$ = $f$ of the chain head.
+- Update: patch $g_1(v)$; per chain: old head value, leaf update, new head value, patch the parent by the difference.
+- $O(\log^2 n)$ per update; global balanced binary tree for $O(\log n)$.
+
+**Recognition cues:** "after each modification output the maximum independent set / minimum cover"; a sequence DP with point updates; "force these two vertices".
+
+**Core to know by heart:**
+
+```cpp
+Mat leaf(v) = {{g0[v], g0[v]}, {g1[v], NEG}};
+set(v, x): g1[v] += x - w[v]; w[v] = x;
+  while (v) { h = head[v]; o = chain(h); update(pos[v]); nw = chain(h);
+              p = parent[h]; if (p) g0[p] += max(nw) - max(o), g1[p] += nw.f0 - o.f0; v = p; }
+```
+
+**Before submitting:**
+
+- product order top first ([mistake 1](#common-mistakes));
+- patch by differences, old value read before the update ([mistakes 2–3](#common-mistakes));
+- light children only in $g$ ([mistake 4](#common-mistakes)); the walk reaches the root ([mistake 5](#common-mistakes)).
+
+**Limits ↔ complexity:** $n, m \le 2 \cdot 10^5$ → HLD + segment tree; $n \approx 10^6$ → global balanced binary tree; link / cut → LCT.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The brute force on the sample: rerun the tree DP, $O(nm)$.
+2. (10 min) Split off the heavy child: light sums $g_0, g_1$, then the $2 \times 2$ $(\max, +)$ matrix; check $M_v \otimes f(h) = f(v)$ on the board.
+3. (10 min) Associativity (distributivity of $+$ over $\max$) and the chain lemma.
+4. (15 min) The worked example with the player: build, then the update $w_5 = 1$ (chain, patch, root chain).
+5. (5 min) The counterexample: bottom-up product on chain 3–6.
+
+**Homework:** Luogu P4719 and SPOJ GSS3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The sequence case: GSS3 as $3 \times 3$ matrices, ABC246 Ex as $(+, \times)$.
+7. (15 min) Forced choices (P5024) and the composite-sum problem (affine matrices).
+8. (15 min) The global balanced binary tree and its doubling argument; inject mistake 2 into the template and run the kit.
+
+**Homework:** AtCoder ABC246 Ex and Luogu P5024; strong students try CF 750E or P4751.
+
+**Board example:** edges 1–2, 1–3, 2–4, 2–5, 3–6, weights 3 2 5 4 6 7: chains 1–2–4, 3–6, 5; $f(1) = (17, 20)$; after $w_5 = 1$: 15.
+
+**Questions to ask:** "Why can the heavy child not be inside $g$?" "Why must the old value be read before the update?" "What does $-\infty$ in $M_v$ forbid?"
+
+**Typical mistakes:** Common Mistakes 1 and 2; students also apply the matrix to the heavy child's $f$ of the wrong chain end (bottom instead of top).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [OI Wiki: 动态 DP](https://oi-wiki.org/dp/dynamic/) (Chinese): the light-sum split, the $(\max, +)$ matrix of the independent-set DP, HLD and global balanced binary tree versions (checked 2026-12-03).
+- Luogu P4719 and P4751 statements and their editorials (Chinese): the template problems of the method (statements read 2026-12-03).
+- S. Alstrup, J. Holm, K. de Lichtenberg, M. Thorup, *Maintaining information in fully dynamic trees with top trees*, ACM Transactions on Algorithms 1(2), 2005 (Primary): top trees, the general framework behind the $O(\log n)$ versions.
+- D. D. Sleator, R. E. Tarjan, *A data structure for dynamic trees*, JCSS 26(3), 1983 (Primary): heavy-light decomposition and link-cut trees.
+- Library Checker problem files: repository `yosupo06/library-checker-problems`, folder `tree/point_set_tree_path_composite_sum_fixed_root` (statement, limits, samples), read on 2026-12-03.
+
+**Repo anchors:**
+
+- Template: [dynamic-dp-hld.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/dynamic-dp-hld.cpp) (with its `.test.cpp`)
+- Notes: [P4719](../../../practice/ladders/dp/dynamic-dp/p4719/), [Point Set Tree Path Composite Sum](../../../practice/ladders/dp/dynamic-dp/pointsettreepathcompositesum/), [Dynamic DP ladder](../../../practice/ladders/dp/dynamic-dp/)
+- [Dynamic DP hot sheet](../../../notebook/dynamic-dp-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Link-Cut Tree](../../graphs/link-cut-tree/) for dynamic trees, [Linear Recurrence](../../math/linear-recurrence/) for repeated matrix products, and [Segment Tree Beats](../../data-structures/segment-tree-beats/) for other "rich node" segment trees.

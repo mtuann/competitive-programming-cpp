@@ -1,377 +1,750 @@
 ---
 title: "Segment Tree Beats"
-description: "Segment Tree Beats is the lane for interval updates that are too strong for ordinary lazy tags, but still weak enough that one node can sometimes absorb the whole update after checking a richer…"
+description: "Segment Tree Beats: range chmin / chmax on a segment tree that keeps max1, max2 and the count of the maximum, stopping at a covered node only when max2 < x < max1; O((n + q) log n) total for chmin with sums (distinct-values potential), O(log^2 n) amortized with range add (Ji's tag-depth potential, tight since 2025); historic values, beats-like pruning and kinetic tournaments in Going Deeper."
 level: 4
+difficulty: core
+pageType: data-structure
+estimatedMinutes: 45
+fullMinutes: 105
 prerequisites:
   - topics/data-structures/lazy-segment-tree
 related:
   - topics/data-structures/segment-tree
-  - topics/foundations/reasoning
-  - topics/data-structures/offline-tricks
+  - topics/data-structures/odt-chtholly
+  - topics/data-structures/sqrt-decomposition
+  - topics/data-structures/splay-tree
+  - topics/dp/cht-li-chao
   - topics/graphs/hld
+templates:
+  - templates/data-structures/segment-tree-beats-chmin-sum.cpp
+  - templates/data-structures/segment-tree-beats.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten from a lane note (no proof, no figures, no tests; the complexity section said 'treat them as log^2-ish planning cost unless the exact proof matters', which hid the real bounds) to the two-layer standard as pageType data-structure. Correctness: the old template was right but 0-based half-open while Segment Tree and Lazy Segment Tree are 1-based inclusive; both templates are now 1-based inclusive ([l, r], node 1 over [1, n]) and the Library Checker solution converts once. Old wrong / vague claims fixed: 'amortized near-logarithmic, heavier constants' -> chmin (and chmax) without add O((n + q) log n) in total, proved with the distinct-values potential; with add O(log^2 n) amortized, proved with Ji's tag-depth potential, and tight (Omega(log^2 n) construction published in late 2025: jiry_2's UOJ blog 1404, Codeforces blog 149516, Library Checker issue 1369; saved copy checked). New core: motivating problem HDU 5306 Gorgeous Sequence (1-based, chmin / max / sum), core template segment-tree-beats-chmin-sum.cpp (+ .test.cpp: brute force, whole-tree invariant after every chmin, timing guard on equal values); the full template segment-tree-beats.cpp (chmin, chmax, add, sum, max, min) with .test.cpp (every node checked against a from-scratch summary). Figures: overview = the state after one chmin with the three kinds of nodes (tag / extra / break), 8 step figures from the demo (viz/segment-tree-beats/beats.ts on the segment-tree engine, running the core template's apply_chmin / push / range_chmin), visualizer BeatsViz (same demo), counterexample computed by figures.ts (tag on full cover: 15 instead of 14). Kits: gorgeoussequence (7 edge cases, 4 max shapes, 0.19-0.41 s g++ -O2), rangechminchmaxaddrangesum (9 edge cases, 4 max shapes including the ported log^2 construction, 0.06-0.30 s). Injected bugs: Gorgeous Sequence solution: tag on every covered node -> edges 1, 4, 5 + 20/100 seeds; int sum -> edge 3 + 23/100; no push in range_sum -> edge 7 + 10/100; max2 <= x -> NOT caught by outputs (it is correct, only slower: the page explains why), caught by the template test; non-strict pull (max2 = max1) -> correct answers, max shape 1 ran over 2 minutes (time limit), and the template test's invariant. LC solution: no l + 1 conversion -> edges 1, 3, 5-8 + 57/100; no one-value repair -> edges 1, 2, 5, 8 + 7/100; no min2 repair -> edge 3 only (0/100 seeds; edge 3 was strengthened for it); no max2 repair -> edge 9 only (added for it). Core template: max2 <= x, no push in sum, non-strict pull, tag on cover -> each fails the test. Full template: no min2 repair, no one-value repair, non-strict pull -> each fails the test. Old facts -> new place: break / tag conditions -> The Idea + Why It Works; second extrema strict -> Common Mistakes 1; pushdown and pull rules -> Implementation; add as an ordinary tag -> Chmin, Chmax And Add Together; modulo / historic / GCD / tree-path variants -> Variants; the Angel Beats name and C_SUNSHINE -> Connections; references kept. VNOJ: none (no VNOI Wiki article on the topic in data/vnoj-index.json). HDU, Luogu, SPOJ and Library Checker tiers by feel. Open questions: P6242 and CF 438D are on the ladder without repo solutions."
 ---
 
-Segment Tree Beats is the lane for interval updates that are **too strong for ordinary lazy tags**, but still weak enough that one node can sometimes absorb the whole update after checking a richer summary.
+import SegTreeFrame from '~/components/viz/engines/segment-tree/SegTreeFrame.svelte';
+import BeatsViz from '~/components/viz/segment-tree-beats/BeatsViz.svelte';
+import { beatsDemo, workedSteps, overviewStep } from '~/components/viz/segment-tree-beats/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The canonical contest version is:
+export const W = workedSteps();
+export const OV = overviewStep();
 
-- `range_chmin(l, r, x)`
-- `range_chmax(l, r, x)`
-- `range_add(l, r, delta)`
-- `range_sum(l, r)`
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
 
-This topic matters because a plain lazy segment tree wants one closed-form tag family. For `chmin` / `chmax`, that family is not small enough in general. Beats works by replacing:
-
-```text
-full cover => always tag and return
-```
-
-with:
-
-```text
-full cover + stronger node condition => tag and return
-otherwise push and recurse
-```
-
-That stronger condition is the whole technique.
+**Segment Tree Beats** handles range updates that a lazy tag cannot describe, above all `a[i] = min(a[i], x)` on a
+range (**chmin**). Each node also keeps its largest value, its strict second largest value and how often the largest
+occurs. A covered node is fixed in $O(1)$ when only its maxima change; otherwise the update goes deeper. A potential
+argument shows that the extra work is paid for: $O(\log n)$ amortized per chmin, $O(\log^2 n)$ when range additions are
+mixed in.
 
 ## At A Glance
 
-- **Use when:** the array is online, queries ask for sums or extrema, and updates like `a[i] = min(a[i], x)` or `a[i] = max(a[i], x)` must hit whole ranges
-- **Core worldview:** a node stores enough information about its largest and smallest values that some interval updates can be finished in `O(1)` at that node
-- **Main tools:** `max1 / max2 / max_count`, `min1 / min2 / min_count`, range sum, and one additive lazy tag
-- **Main trap:** treating Beats as "lazy propagation but fancier" without checking the stronger tag condition
-
-Strong contest signals:
-
-- range `chmin` or `chmax` plus range sum
-- updates that only change the current maxima or minima of a segment
-- the statement feels like "cap values from above / below" rather than "add one delta to all values"
-- an ordinary lazy tag cannot summarize the update without knowing the segment distribution
-
-Strong anti-cues:
-
-- updates are only `range add` / `range assign` -> [Lazy Segment Tree](../lazy-segment-tree/)
-- the array is static -> [Sparse Table](../sparse-table/) or offline processing
-- only one special route like `range modulo + sum` is needed -> this is a beats-like pruning problem, not necessarily the full canonical lane
-- the real structure is on a tree -> do Euler flattening or HLD first, then ask whether Beats still belongs
-
-What success looks like after this page:
-
-- you can explain why `second maximum` and `second minimum` are the key summaries
-- you know the difference between a `break condition` and a `tag condition`
-- you can tell when a node can absorb `chmin` / `chmax` immediately and when recursion must continue
-- you know when the repo starter fits exactly and when the problem has drifted into modulo, historic, or GCD variants
-- **Practice ladder:** [Segment Tree Beats Ladder](../../../practice/ladders/data-structures/segment-tree-beats/)
-
-## Prerequisites
-
-- [Segment Tree](../segment-tree/)
-- [Lazy Segment Tree](../lazy-segment-tree/)
-- [Reasoning And Implementation Discipline](../../foundations/reasoning/)
-
-Helpful neighbors:
-
-- [Offline Tricks](../offline-tricks/) when the statement is secretly reorderable
-- [Heavy-Light Decomposition](../../graphs/hld/) if the same update/query family lives on tree paths instead of one array
-
-## Problem Model And Notation
-
-Assume an array:
-
-$$
-a_0, a_1, \dots, a_{n-1}
-$$
-
-The canonical Beats lane supports:
-
-- `chmin(l, r, x)`: set each `a[i] = min(a[i], x)` on `[l, r)`
-- `chmax(l, r, x)`: set each `a[i] = max(a[i], x)` on `[l, r)`
-- `add(l, r, delta)`: set each `a[i] += delta` on `[l, r)`
-- `sum(l, r)`: sum on `[l, r)`
-
-For one node interval `[L, R)`, the exact summaries we care about are:
-
-- `sum`
-- `max1` = largest value in the segment
-- `max2` = strict second largest value in the segment
-- `maxc` = count of values equal to `max1`
-- `min1` = smallest value in the segment
-- `min2` = strict second smallest value in the segment
-- `minc` = count of values equal to `min1`
-- `add` = one pending additive lazy tag
-
-The invariant is:
-
-```text
-the node summaries describe the true multiset of values in that segment
-after all already-applied operations on this node
-```
-
-This is stronger than plain lazy segment tree, because we are not storing just one aggregate and one tag. We are storing the exact information needed to know whether only the current maxima or minima will change.
-
-## From Lazy Propagation To Beats
-
-### Why Ordinary Lazy Tags Fail
-
-For `range add + range sum`, one covered node can absorb the update:
-
-$$
-\text{sum} \leftarrow \text{sum} + \delta \cdot (R-L)
-$$
-
-and one additive tag is enough for the children later.
-
-For `range chmin(l, r, x)`, there is no similarly small tag in general.
-
-If a segment contains:
-
-$$
-[9, 8, 2, 2]
-$$
-
-and we apply `chmin(..., 7)`, only the `9` and `8` change.  
-If the segment contains:
-
-$$
-[9, 2, 2, 2]
-$$
-
-only the `9` changes.
-
-So the update effect depends on how many elements are currently maximal and what the next-largest value is. One plain lazy tag cannot summarize that blindly.
-
-### The Beats Idea
-
-Instead of demanding:
-
-```text
-full cover => always stop
-```
-
-we use two tests.
-
-For `range_chmin(..., x)` on one node:
-
-- **break condition:** `max1 <= x`
-- **tag condition:** `max2 < x < max1`
-
-If the break condition holds, nothing changes.
-
-If the tag condition holds, only the values equal to `max1` are affected, because everything else is already `< x`.
-
-Then we can update the node in `O(1)`:
-
-$$
-\text{sum} \leftarrow \text{sum} + (x - \text{max1}) \cdot \text{maxc}
-$$
-
-and change the node's maximal summaries accordingly.
-
-If neither condition holds, we must push and recurse.
-
-The symmetric tests for `range_chmax(..., x)` are:
-
-- **break condition:** `min1 >= x`
-- **tag condition:** `min1 < x < min2`
-
-This is the whole trick: the full-cover shortcut becomes conditional on a stronger structural test. jiry_2's blog writes it as a segment tree template whose two shortcuts are a `break_condition` and a `tag_condition`. The name is not technical: per the blog it was given by C_SUNSHINE, after the anime *Angel Beats!*.
-
-## Core Invariant And Why It Works
-
-## 1. Why `second maximum` is enough for `chmin`
-
-Suppose a node interval is fully covered and:
-
-$$
-\text{max2} < x < \text{max1}
-$$
-
-Then:
-
-- every value strictly below `max1` is already `< x`
-- every value equal to `max1` becomes exactly `x`
-
-So the update changes **only the current maxima**.
-
-That means:
-
-$$
-\text{sum} \leftarrow \text{sum} + (x - \text{max1}) \cdot \text{maxc}
-$$
-
-and:
-
-- `max1` becomes `x`
-- `max2` stays the same
-- `min1 / min2` may need a small repair if the old maximum was also one of the segment minima cases
-
-No child descent is needed.
-
-## 2. Why `second minimum` is enough for `chmax`
-
-The symmetric story holds for:
-
-$$
-\text{min1} < x < \text{min2}
-$$
-
-Now only the current minima change, so:
-
-$$
-\text{sum} \leftarrow \text{sum} + (x - \text{min1}) \cdot \text{minc}
-$$
-
-and the minimal summaries can be repaired in `O(1)`.
-
-## 3. Why `add` still fits as an ordinary lazy tag
-
-Range add shifts every value in the segment by the same amount. So all stored extrema move together:
-
-- `max1`, `max2`, `min1`, `min2` all shift by `delta`
-- `sum` shifts by `delta * len`
-- `maxc` and `minc` stay the same
-
-So `add` is the one part of the starter that is still ordinary lazy propagation.
-
-## 4. Pushdown Rule
-
-When recursion must continue, the parent pushes:
-
-1. pending additive tag
-2. any tighter upper cap implied by the parent maximum
-3. any tighter lower cap implied by the parent minimum
-
-The useful mental model is:
-
-```text
-children may be too optimistic about their own max/min values;
-the parent summaries tell us the legal ceiling/floor they must respect
-```
-
-## 5. Pull Rule
-
-After child recursion, recompute:
-
-- sum
-- top two maxima and count of the top maximum
-- bottom two minima and count of the bottom minimum
-
-This is an ordinary merge step, just with a richer node state.
-
-## Complexity And Amortization Intuition
-
-Practical contest planning:
-
-- build: `O(n)`
-- `range_sum`: `O(log n)`
-- `range_add`: `O(log n)`
-- `range_chmin` / `range_chmax`: amortized near-logarithmic, but with heavier constants than ordinary lazy propagation
-
-For the repo starter, a safe mental model is:
-
-- queries are logarithmic
-- Beats updates are amortized and noticeably heavier than lazy-segtree updates
-- treat them as `log^2`-ish planning cost unless the exact proof matters
-
-Why amortization is still good:
-
-- each time a covered node fails the tag condition, recursion only continues because the segment still has too much variation
-- successful Beats updates strictly reduce some top or bottom extreme gap
-- the same value cannot keep being "the unique troublesome maximum/minimum" too many times without the node summaries changing materially
-
-You do **not** need the full formal proof to use the structure safely in contests. You do need to respect the boundary between:
-
-- canonical Beats operations
-- more exotic extensions like modulo, historic info, or GCD tracking
-
-## Variant Chooser
-
-| Situation | Preferred route |
+- **Use when:** "for every `i` in `[l, r]`, set `a[i] = min(a[i], x)`" (or `max`, "cap", "clamp", "no value may exceed `x`") on an online array, mixed with range sums, maxima or minima, and possibly range additions; up to about $10^6$ operations; or an update that changes nothing on most nodes and can be tested from a node summary (`mod x` only touches values `≥ x`, `sqrt` stops at 1).
+- **Do not use when:**
+  - the updates are add or assign only: one tag composes, use the [Lazy Segment Tree](../lazy-segment-tree/) ($O(\log n)$ worst case);
+  - the array never changes: prefix sums or a [Sparse Table](../sparse-table/);
+  - "assign `[l, r]` to `x`" on random data with $O(\log n)$ expected runs is enough: [ODT / Chtholly Tree](../odt-chtholly/) is shorter;
+  - every single operation must be fast (an interactive judge timing each answer): the bound is amortized;
+  - the values live on tree paths: decompose first with [HLD](../../graphs/hld/), then ask whether a beats node is still needed.
+- **Key idea:** chmin with `x` on a covered node: if `max1 ≤ x`, nothing changes (**break**); if `max2 < x < max1`, only the `cnt` maxima change, so `sum -= (max1 − x)·cnt`, `max1 = x` in $O(1)$ (**tag**); otherwise go down (an **extra** node). Every extra node merges at least two distinct values, and that pays for it.
+- **Complexity:** chmin (and chmax) with sum / max queries: $O((n + q) \log n)$ in total, $O(\log n)$ amortized; with range add: $O(\log^2 n)$ amortized and tight; queries and adds $O(\log n)$ worst case; memory 4n nodes of 32 bytes (core) or 56 bytes (full template) ([How Far It Scales](#how-far-it-scales)).
+- **Template:** [segment-tree-beats-chmin-sum.cpp](#the-template) (`range_chmin`, `range_max`, `range_sum`) and, for both clamps with add, [segment-tree-beats.cpp](#chmin-chmax-and-add-together). Positions 1-based, ranges inclusive `[l, r]`, node 1 over `[1, n]`.
+- **Main trap:** taking the $O(1)$ shortcut when `max2 ≥ x` (wrong sums), a second maximum that is not strict (right answers, $O(n)$ per operation), and, with both clamps, forgetting that a node with one or two distinct values is both a "max" and a "min" node ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. say for any node and any `x` whether a chmin breaks, tags or goes down, and update `sum`, `max1`, `max2`, `cnt`;
+  2. implement range chmin with range max and range sum on top of a lazy segment tree;
+  3. prove the $O((n + q) \log n)$ bound with the distinct-values potential and explain why a non-strict `max2` destroys it;
+  4. test a beats tree against an array, including its node invariants;
+  5. (Going Deeper) add chmax and range add, state and prove the $O(\log^2 n)$ bound, keep historic maxima, and recognize beats-like pruning (mod, sqrt, AND / OR) and kinetic tournaments.
+
+## Before You Start
+
+- **Recursive segment tree, 1-based** ([Segment Tree](../segment-tree/)): node 1 owns `[1, n]`, node `v` has children `2v` and `2v + 1`, a range query splits into $O(\log n)$ fully covered nodes.
+- **Lazy tags** ([Lazy Segment Tree](../lazy-segment-tree/)): a covered node is fixed in $O(1)$ and remembers what its children still owe; `push` hands that down before any walk into the children, `pull` recomputes the node afterwards.
+- **Amortized cost and the potential method** ([Splay Tree: The Access Lemma](../splay-tree/#the-access-lemma)): a non-negative potential $\Phi$; if each expensive step lowers $\Phi$ by at least its extra cost, the total extra cost is at most $\Phi_0$ plus everything that ever raised $\Phi$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In a recursive segment tree on `[1, 8]`, which nodes does the range `[2, 5]` use, and which nodes are partly covered?
+2. A lazy tree for range add has `t[v] = 30`, `lazy[v] = +2` on a node of 4 elements. Is `t[v]` already correct? What does `push(v)` do?
+3. Values `9 8 2 2`: what are the largest value, the strict second largest value, and how many times the largest occurs?
+
+<Hint title="Answers">
+1. Used: node 9 (`[2, 2]`), node 5 (`[3, 4]`), node 12 (`[5, 5]`). Partly covered: 1 (`[1, 8]`), 2 (`[1, 4]`), 3 (`[5, 8]`), 4 (`[1, 2]`), 6 (`[5, 6]`).
+2. Yes, `t[v]` already includes the `+2`. `push` adds `2 · len` to each child's sum, adds `+2` to each child's tag, and clears `lazy[v]`.
+3. `9`, `8` (strict: the largest value below 9), and 1.
+</Hint>
+
+**Key terms**
+
+- **chmin(l, r, x):** for every `i` in `[l, r]`, `a[i] = min(a[i], x)` ("change to min"); **chmax** is the same with `max`.
+- **max1, max2, cnt:** the largest value of a node's range, the largest value strictly smaller than `max1` ($-\infty$ when all values are equal), and how many values equal `max1`.
+- **break condition:** the update cannot change anything in this node (outside the range, or `max1 ≤ x`): return.
+- **tag condition:** the update can be finished at this node in $O(1)$ (covered and `max2 < x`): only the maxima change.
+- **extra node:** a covered node where neither condition holds, so the update walks into it although a plain lazy tree would stop there.
+- **ordinary node:** a node that a plain segment tree also visits for `[l, r]` (at most 4 per level).
+- **potential:** a non-negative quantity of the whole structure that pays for extra work; here the number of distinct values summed over all nodes.
+
+## Motivating Problem: Gorgeous Sequence
+
+> A sequence $a_1, \ldots, a_n$ is given. Process $m$ operations:
+>
+> - `0 x y t`: for every $x \le i \le y$, $a_i \gets \min(a_i, t)$;
+> - `1 x y`: print $\max_{x \le i \le y} a_i$;
+> - `2 x y`: print $\sum_{x \le i \le y} a_i$.
+>
+> The input has $T = 100$ test cases with $\sum n \le 10^6$, $\sum m \le 10^6$, $0 \le a_i, t < 2^{31}$,
+> $1 \le x \le y \le n$.
+
+This is HDU [5306 Gorgeous Sequence](http://acm.hdu.edu.cn/showproblem.php?pid=5306) (2015 Multi-University Training
+Contest 2; time limit 3 s, memory 128 MB). It is the problem the technique was invented for.
+
+| Sample input | Sample output |
 | --- | --- |
-| point updates + range aggregates | [Segment Tree](../segment-tree/) |
-| range add / assign with one closed-form tag family | [Lazy Segment Tree](../lazy-segment-tree/) |
-| range `chmin` / `chmax` / `add` + range sum | Segment Tree Beats |
-| one special pruning family like `range modulo + sum` | beats-like custom tree; compare against this topic, but do not assume the starter fits |
-| tree paths or subtrees | flatten / decompose first, then ask whether lazy or beats is the right second layer |
+| `1`<br />`5 5`<br />`1 2 3 4 5`<br />`1 1 5`<br />`2 1 5`<br />`0 3 5 3`<br />`1 1 5`<br />`2 1 5` | `5`<br />`15`<br />`3`<br />`12` |
 
-## Worked Example
+By hand: max 5, sum 15; `chmin(3, 5, 3)` turns `1 2 3 4 5` into `1 2 3 3 3`; max 3, sum 12.
 
-Start with:
+## From Brute Force To The Idea
 
-$$
-[5, 1, 7, 3]
-$$
+**Notation.** `a[1..n]`; a node `v` owns `[tl, tr]` and keeps `sum`, `max1`, `max2`, `cnt`. "Covered" means
+`l ≤ tl` and `tr ≤ r`.
 
-Apply:
+**Brute force.** A loop over `[x, y]` per operation: $O(n)$ each, $\sum n \cdot \sum m = 10^{12}$ steps in the worst
+case. Hopeless.
 
-1. `chmin(0, 4, 4)`  
-   result:
+**Why a lazy tag does not work.** A lazy tree needs a tag that (a) updates a covered node's sum in $O(1)$ and (b)
+composes with older tags. For chmin, (a) fails: `chmin(·, 7)` on `9 8 2 2` lowers the sum by 3, on `9 2 2 2` by 2.
+The change depends on how many values are above `x` and by how much, which one number per node cannot tell.
 
-$$
-[4, 1, 4, 3]
-$$
+**The observation.** On a covered node, if `x` is above the second largest value, *only the maxima change*, and they
+all become `x`. Then `sum` drops by `(max1 − x)·cnt`, `max1` becomes `x`, `max2` and `cnt` stay. And `x` is still the
+largest value, so the node's state is again exact. When `x ≤ max2`, at least two different values change: go into the
+children and try again there. Children skipped this way keep a stale maximum; `push` lowers it to the parent's
+`max1` (a cap the child can always absorb in $O(1)$, see [Why It Works](#why-it-works)).
 
-Only the old maxima `7` changed.
+<SegTreeFrame demo={beatsDemo} step={OV} lang="en" />
 
-2. `add(1, 3, 2)`  
-   result:
+What to notice: one `chmin(1, 8, 6)` on `4 9 2 7 5 8 1 6`. Three nodes take the shortcut (green: `max2 < 6 < max1`),
+three covered nodes have to be entered (purple: their second maximum is at least 6), one node stops at once (gray:
+`max1 = 6`). Every purple node had two distinct values `≥ 6` that are now both 6.
 
-$$
-[4, 3, 6, 3]
-$$
+### How Far It Scales
 
-3. `chmax(0, 2, 5)`  
-   result:
+| Quantity | Formula | At $n = 10^6$ |
+| --- | --- | --- |
+| levels | $\lceil \log_2 n \rceil + 1$ | 21 |
+| ordinary nodes per operation | at most 4 per level | 84 |
+| potential at the start (distinct values over all nodes) | at most $n$ per level | $2.1 \cdot 10^7$ |
+| potential added per chmin | at most 1 per partly covered node, 2 per level | 42 |
+| memory, core template | $4n \cdot 32$ bytes | 128 MB (the nodes used: about $2^{21}$, 67 MB) |
+| memory, full template | $4n \cdot 56$ bytes | 224 MB |
 
-$$
-[5, 5, 6, 3]
-$$
+So $\sum m = 10^6$ chmins cost at most about $84 \cdot 10^6$ ordinary visits plus $2 \cdot (2.1 \cdot 10^7 + 42 \cdot 10^6)$
+extra ones: well under a second. Measured with `g++ -O2` on the kit's max inputs ($n = m \approx 10^6$): 15.7 node
+visits per chmin on random data, 38.9 when `a[i] = i` and each chmin removes the current maximum; 0.19–0.41 s in total.
+The brute force needs $10^{12}$ steps.
 
-Now:
+| $n = m$ | brute force $nm$ | beats, about $(n + m)\log_2 n$ | 1 second? |
+| --- | --- | --- | --- |
+| $10^4$ | $10^8$ | $3 \cdot 10^5$ | both |
+| $10^5$ | $10^{10}$ | $3.4 \cdot 10^6$ | beats only |
+| $10^6$ | $10^{12}$ | $4 \cdot 10^7$ | beats only |
 
-$$
-\text{sum}(0, 4) = 19,\quad \text{sum}(1, 3) = 11
-$$
+The 4n array is just under the 128 MB limit (128 000 000 of 134 217 728 bytes); with a tighter limit, allocate
+$2 \cdot 2^{\lceil \log_2 n \rceil}$ nodes.
 
-This exact trace is what the repo starter demo prints.
+## Worked Example, Step By Step
 
-## Implementation Notes
+`a = 4 9 2 7 5 8 1 6`, then `chmin(1, 8, 6)`, `chmin(2, 5, 3)` and `sum(1, 4)`. A node shows `max1|max2` (a dash when
+all its values are equal), a badge `×c` when the maximum occurs `c ≥ 2` times; its sum is in the "node" line under the
+drawing. The strip at the bottom is the true array.
 
-- Use half-open intervals `[l, r)` internally.
-- Keep `max2 = -INF` and `min2 = +INF` on a leaf.
-- `range_chmin` should stop early if `max1 <= x`.
-- `range_chmax` should stop early if `min1 >= x`.
-- Do not call the `O(1)` node update unless the strict second-extremum condition holds.
-- The repo starter is for:
-  - `range chmin`
-  - `range chmax`
-  - `range add`
-  - `range sum`
-- It does **not** advertise:
-  - range modulo
-  - historic maxima/minima/sums
-  - GCD-enhanced beats
-  - tree-path beats
+### Part 1: The Build
 
-## Pitfalls
+<SegTreeFrame demo={beatsDemo} step={W.start} lang="en" />
 
-- forgetting that `max2` and `min2` are **strict** second extrema
-- confusing "parent summary says child must be capped" with ordinary lazy tags
-- overclaiming complexity as if this were the same simplicity level as range-add lazy propagation
-- using this structure when one simpler route already fits
-- mixing min-lane and max-lane repairs when a node collapses to one single value
+What to notice: the root reads `9|8`: the maximum 9 and the strict second maximum 8 (from node 3). The sum is 42.
 
-## Reopen Paths
+### Part 2: The Root Is An Extra Node
 
-- simpler online range updates -> [Lazy Segment Tree](../lazy-segment-tree/)
-- ordinary point-update range queries -> [Segment Tree](../segment-tree/)
-- compact retrieval page -> [Segment Tree Beats hot sheet](../../../notebook/segment-tree-beats-hot-sheet/)
-- exact starter route -> [Template Library](../../../template-library/)
-- flagship verifier note -> [Range Chmin Chmax Add Range Sum](../../../practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/)
+<SegTreeFrame demo={beatsDemo} step={W.rootExtra} lang="en" />
 
-## References
+What to notice: `chmin(1, 8, 6)` covers the root, but `max2 = 8 ≥ 6`: both 9 and 8 must change, and the shortcut would
+lower only the 9. The walk goes down.
 
-- jiry_2, [A simple introduction to "Segment tree beats"](https://codeforces.com/blog/entry/57319) (Codeforces blog; English summary of the author's Chinese national team report: chmin/chmax via break and tag conditions, historic information, potential-function complexity proofs)
-- [Library Checker: Range Chmin Chmax Add Range Sum](https://judge.yosupo.jp/problem/range_chmin_chmax_add_range_sum)
-- [Segment Tree Beats ACL-based reference](https://hitonanode.github.io/cplib-cpp/segmenttree/acl_beats.hpp.html)
+### Part 3: A Tag
+
+<SegTreeFrame demo={beatsDemo} step={W.tag4} lang="en" />
+
+What to notice: node 4 owns `4 9`, so `max2 = 4 < 6 < 9`: only the 9 changes. `sum = 13 − 3·1 = 10`, `max1 = 6`, done.
+Leaf 9 below still stores 9; that is fine, its parent's `max1 = 6` is a cap it will take when someone walks there.
+
+### Part 4: max2 Equal To x
+
+<SegTreeFrame demo={beatsDemo} step={W.extra3} lang="en" />
+
+What to notice: node 3 (`5 8 1 6`) has `max2 = 6 = x`. The condition is strict, `max2 < x`, so this is extra too.
+(Taking the shortcut here would still give the right sum, since the 6 does not change, but it would leave a node whose
+`max1` and `max2` are both 6; [Common Mistakes](#common-mistakes) explains why that is a slow bug.)
+
+### Part 5: A Break
+
+<SegTreeFrame demo={beatsDemo} step={W.break7} lang="en" />
+
+What to notice: node 7 (`1 6`) has `max1 = 6 ≤ 6`: nothing in it can change, return at once without looking at the
+range.
+
+### Part 6: After The First chmin
+
+<SegTreeFrame demo={beatsDemo} step={W.done1} lang="en" />
+
+What to notice: 7 nodes visited: 3 tags, 3 extra, 1 break. The root is `6|5` with `×4`: four values equal 6, sum 36.
+The array is `4 6 2 6 5 6 1 6`.
+
+### Part 7: Push Delivers The Cap
+
+<SegTreeFrame demo={beatsDemo} step={W.push4} lang="en" />
+
+What to notice: `chmin(2, 5, 3)` must enter node 4 (it covers `[1, 2]`, only partly inside). Before reading its
+children, `push` lowers leaf 9 from 9 to node 4's `max1 = 6`. This is an $O(1)$ step: the leaf's `max2` is below 6.
+
+### Part 8: After The Second chmin, And A Sum
+
+<SegTreeFrame demo={beatsDemo} step={W.sumDone} lang="en" />
+
+What to notice: the second chmin visited 11 nodes and had no extra node (all its nodes were ordinary); the array is
+`4 3 2 3 3 6 1 6`. `sum(1, 4)` takes node 2 alone: 12.
+
+## Guided Exercise
+
+The player runs `apply_chmin`, `push` and `range_chmin` of the core template, and `range_sum`: an array of up to 12
+values in `0..99`, then up to four operations `chmin l r x` or `sum l r`.
+
+<BeatsViz client:visible lang="en" />
+
+1. Run the example. Before each node, predict: break, tag, or go down?
+2. `a = 5 5 5 5`, `chmin 1 4 3`. How many nodes are visited?
+3. `a = 1 2 3 4 5 6 7 8`, `chmin 1 8 0`. How many nodes are visited, and what does the tree look like afterwards?
+4. Then add `chmin 1 8 0` again (`chmin 1 8 0; chmin 1 8 0`). How many nodes the second time?
+5. `a = 3 9 3 9`, `chmin 2 3 5`. Which nodes are partly covered, and which node receives a cap through `push`?
+
+<Hint title="Check 1">
+Root: extra (`max2 = 8`); node 2: extra (`max2 = 7`); nodes 4, 5: tag; node 3: extra (`max2 = 6 = x`); node 6: tag; node 7: break. The second chmin: partial nodes 1, 2, 4, 3, 6, tags at 9, 5, 12, out at 8, 13, 7.
+</Hint>
+
+<Hint title="Check 2">
+One: the root has `max2` = – (every value is 5), so `max2 < 3 < 5` and the root takes the tag: sum 20 → 12. Equal values are the cheapest case, which is exactly what a strict `max2` buys.
+</Hint>
+
+<Hint title="Check 3">
+All 15 nodes: every node with two or more distinct values is extra, and each leaf takes a tag. Afterwards every value is 0 and every node is `0|–`: the potential dropped from 32 to 15 (each node one distinct value). This is the $O(n)$ operation the amortized bound allows.
+</Hint>
+
+<Hint title="Check 4">
+One: the root has `max1 = 0 ≤ 0`, a break. The expensive operation of check 3 paid for itself by flattening the tree.
+</Hint>
+
+<Hint title="Check 5">
+Partly covered: the root, node 2 (`[1, 2]`) and node 3 (`[3, 4]`). Leaf 5 (`a[2] = 9`) takes a tag (9 → 5), leaf 6 (`a[3] = 3`) breaks (`3 ≤ 5`), leaves 4 and 7 are outside. No push changes anything: nothing was capped earlier, so every child's `max1` equals its parent's. The result is `3 5 3 9`.
+</Hint>
+
+## Why It Works
+
+Two invariants make every answer exact; a potential makes the total time small.
+
+### Invariant Of Nodes
+
+**Claim.** For every node `v`, its fields are the exact `sum`, `max1`, `max2`, `cnt` of the values of its range
+**after** capping by its own ancestors' pending caps; and every child `c` of `v` satisfies `c.max1 ≤ v.max1` or
+`c.max2 < v.max1`.
+
+**Why.** Build: true. A **tag** at `v` with `max2 < x < max1`: values equal to `max1` become `x`, all others are below
+`x` and stay; `x` is still the maximum, so `max1 = x`, `cnt` and `max2` unchanged and `sum` drops by
+`(max1 − x)·cnt`. The children now may have `c.max1 > v.max1`, but `c.max2 ≤ v.max2 < x = v.max1`: the second half of
+the claim. A **push** applies the parent's `max1` to a child with the same tag rule, which is legal by that second half.
+A **pull** recomputes `v` from two exact children. A **break** changes nothing. Queries push before they read
+children, so they read only exact nodes.
+
+### Invariant Of Strictness
+
+`max2` is the largest value **strictly** below `max1` (or $-\infty$), and `cnt` counts every copy of `max1`. Pull
+keeps it: when both children have the same maximum, the counts add and `max2 = max(a.max2, b.max2)`; otherwise the
+smaller maximum competes for `max2`. Strictness is what lets a node of equal values take every chmin in $O(1)$.
+
+### The Amortized Bound
+
+Let $D(v)$ be the number of distinct values in the range of `v`, and $\Phi = \sum_v D(v)$ over all nodes. $\Phi \ge 0$,
+and $\Phi_0 \le n \cdot (\lceil \log_2 n \rceil + 1)$ because the ranges of one level are disjoint.
+
+The nodes one `chmin(l, r, x)` visits are **ordinary** (a plain segment tree visits them for `[l, r]`: at most 4 per
+level) or **extra** (covered, `max1 > x` and `max2 ≥ x`), plus children of those, which are visited and return or tag
+in $O(1)$.
+
+1. **No node gains more than one distinct value, and only partly covered nodes gain any.** A covered node maps every value
+   `y` to `min(y, x)`: a non-decreasing map never creates distinct values. A node outside the range is unchanged. A partly
+   covered node can gain the single new value `x`. There are at most 2 partly covered nodes per level: $\Phi$ grows by at
+   most $2(\lceil \log_2 n \rceil + 1)$ per operation.
+2. **Every extra node loses at least one.** An extra node `u` has two distinct values `max1 > max2 ≥ x` in its range,
+   both covered; after the operation both are `x`. So $D(u)$ drops by at least 1 (and by item 1 no other change can
+   raise it again in the same operation).
+
+Hence the total number of extra nodes over $q$ operations is at most
+$\Phi_0 + 2q(\lceil \log_2 n \rceil + 1) = O((n + q) \log n)$. Every visited node is ordinary, extra, or a child of one
+of them, so the total work is $O((n + q) \log n)$: $O(\log n)$ amortized per chmin. Max and sum queries are ordinary
+range queries, $O(\log n)$ each. On the worked example $\Phi$ goes $32 \to 27 \to 27$: the first chmin had 3 extra nodes
+and $\Phi$ dropped by 5. The same argument covers chmax and any mix of chmin and chmax (min side symmetric); range
+**add** breaks item 1, see [Chmin, Chmax And Add Together](#chmin-chmax-and-add-together).
+
+### Counterexample: The Tag On Every Covered Node
+
+Drop the condition `max2 < x` and treat chmin like a lazy tag: `a = 9 8`, `chmin(1, 2, 7)`. The root is covered, so it
+takes `sum -= (9 − 7)·1`: 15. The true array is `7 7`, sum 14. The shortcut assumed that only the maxima change; the 8
+changed too. (The page's `figures.ts` runs this model and its test checks both numbers.)
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `BeatsChmin(n)`, `build(a)` | $O(n)$ | `a.size() = n + 1`, `a[0]` unused |
+| `range_chmin(l, r, x)` | $O(\log n)$ amortized | `1 ≤ l ≤ r ≤ n` |
+| `range_max(l, r)`, `range_sum(l, r)` | $O(\log n)$ | `1 ≤ l ≤ r ≤ n` |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/segment-tree-beats-chmin-sum.cpp" mark="40-64,77-88" />
+
+The marked lines are the technique. `pull` merges two children: equal maxima add their counts, otherwise the smaller
+maximum competes for `max2`. `apply_chmin(v, x)` is the $O(1)$ tag, valid only when `max2 < x`; it returns early when
+`x` does not lower anything, which is what makes `push` a two-line function: each child whose maximum exceeds the
+parent's takes the parent's `max1`. `range_chmin` is a lazy-tree update with a stronger stop: break when `max1 ≤ x`,
+tag when covered **and** `max2 < x`, otherwise push, recurse, pull. `range_max` and `range_sum` are the usual queries
+with a push.
+
+**Pitfall: sentinels.** `max2` of a leaf is `LLONG_MIN`, never shifted or compared with a sum. With values below
+zero, use the same sentinel, not `-1`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/segment-tree-beats/gorgeoussequence.cpp" mark="120-136" />
+
+The template copied unchanged, a new tree per test case, and a `fread` reader for the $4 \cdot 10^6$ numbers. The input
+is 1-based and inclusive like the template: no conversion. Measured 0.19–0.41 s on the kit's max inputs (g++ -O2).
+
+## Common Mistakes
+
+Each mistake comes with the test that exposes it (the kit's numbers, injected on purpose).
+
+**1. A non-strict second maximum.** `pull` with `c.max2 = a.max1` when both children share the maximum: every answer
+stays right, but a node with several copies of its maximum never takes a tag again, so a chmin over a block of equal
+values walks to every leaf. On the kit's max input "`a[i] = i`, chmin removing the maximum each time" the solution ran
+for more than two minutes instead of 0.4 s. The template test catches it at once (`max2 < max1` is asserted for
+every node).
+
+**2. The shortcut on every covered node.** `if (l <= tl && tr <= r)` without `max2 < x`: wrong sums
+([counterexample](#counterexample-the-tag-on-every-covered-node)). The sample passes; edge cases 1, 4, 5 and 20 of
+100 seeds fail.
+
+**3. `max2 <= x` instead of `max2 < x`.** Surprisingly, the answers stay right: when `max2 = x` the values equal to
+`max2` do not change, so the sum is right. But the node is left with `max1 = max2 = x` and a `cnt` that misses the
+old `max2` copies, which is mistake 1 in disguise: the node can no longer take a tag. Outputs did not catch it (0 of
+100 seeds); the template test did (the worked example's node 3 has `max2 = x`).
+
+**4. No push in a query.** `range_sum` reads children whose maximum is still above the parent's cap: edge case 7 and
+10 of 100 seeds.
+
+**5. `int` sums.** $10^6$ values below $2^{31}$ sum to about $2 \cdot 10^{15}$. Edge case 3 (five values $2^{31} − 1$)
+and 23 of 100 seeds.
+
+**6. Expecting a worst case.** One chmin can visit every node (Guided Exercise, check 3). The bound is over the whole
+sequence of operations.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to beats.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Gorgeous Sequence, HDU 5306 (motivating) | plain array, $O(n)$ per operation | 7 |
+| Range Chmin Chmax Add Range Sum, Library Checker ([full template](#chmin-chmax-and-add-together)) | plain array, 0-based `[l, r)` as in the input | 9 |
+
+<CodeFromFile path="solutions/data-structures/segment-tree-beats/gorgeoussequence.gen.cpp" mark="11-18" />
+
+The marked lines are the edge list. Small inputs have up to 3 test cases with $n, m \le 10$ and values in `0..5`,
+`0..30` or near $2^{31}$ (many ties, so `max2` and `cnt` matter). Max inputs keep $T = 100$ and $\sum n = \sum m = 10^6$
+in four shapes: one big random case; `a[i] = i` with a falling whole-range chmin (the most extra nodes); whole-range
+chmins with random `t`; one hundred cases of $10^4$.
+
+<CodeFromFile path="solutions/data-structures/segment-tree-beats/gorgeoussequence.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh gorgeoussequence 500` in `solutions/data-structures/segment-tree-beats`
+(Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/data-structures/segment-tree-beats --max 4`
+from the repo root. Each template has its own test: random operations against an array, and after every update a
+check of the **whole tree** (every node equal to the pull of its capped children, `max2 < max1`, counts), then a timing
+guard on equal values.
+
+**What the kit caught.** Mistakes 2, 4 and 5 failed on the cases listed above. Mistakes 1 and 3 were **not** caught by
+comparing outputs; mistake 1 failed the max-input time limit and both failed the template test's node check. In the
+Library Checker kit, a missing `l + 1` failed at once; a missing `min2` repair (or `max2` repair) passed 100 random
+seeds and was caught only by the targeted edge cases 3 and 9.
+
+**When a test fails,** print each node's `sum max1 max2 cnt` after the failing operation and compare with a
+recomputation from the array: a wrong `cnt` or a `max2 ≥ max1` points to `pull` or the tag condition; a child above
+its parent's `max1` that is read by a query points to a missing `push`.
+
+**Edge-case checklist for beats:**
+
+- `n = 1`; a chmin above every value (break at the root) and below every value;
+- all values equal (one tag at the root); two distinct values (the second maximum is the minimum);
+- `x` equal to `max1` (break) and equal to `max2` (extra);
+- values near the type limit, sums that overflow `int`;
+- ranges touching position 1 or `n`, single positions;
+- several test cases in one input (rebuild).
+
+The generators cover every item; the template tests also check the node invariants after every update.
+
+## Going Deeper
+
+Everything above is the core: chmin with sums, its proof and its tests. This layer is the reference: both clamps with
+range add and the $\log^2$ bound, historic values, other "beats-like" pruned updates, kinetic tournaments, and the
+history of the technique.
+
+## Variants
+
+### Chmin, Chmax And Add Together
+
+The [full template](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-beats.cpp)
+keeps both sides per node: `max1, max2, maxc` and `min1, min2, minc`, plus `sum` and an ordinary add tag.
+
+- **chmax** is the mirror: break when `min1 ≥ x`, tag when covered and `min2 > x`: `sum += (x − min1)·minc`.
+- **add** is an ordinary lazy tag: every value shifts, so `max1, max2, min1, min2` shift (sentinels excepted), counts
+  stay, `sum += x·len`.
+- **push** applies the pending add first, then caps each child to `[min1, max1]` of the parent.
+- **The coupling.** When a node has one distinct value, its maximum is its minimum: a chmin must also set `min1 = x`.
+  When it has two, its maximum is its second minimum: a chmin must also set `min2 = x`. The mirror holds for chmax.
+- **Range assign** is `chmin(l, r, x)` then `chmax(l, r, x)`, with the same bound.
+
+The Library Checker problem *Range Chmin Chmax Add Range Sum* is exactly this (0-based half-open input, converted once:
+`[l + 1, r]`); [solution](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/segment-tree-beats/rangechminchmaxaddrangesum.cpp)
+and [note](../../../practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/).
+
+**Why add breaks the core proof.** A partial add can multiply distinct values: on `1 2 … k 1 2 … k`, adding $k$ to
+the first half turns $k$ distinct values of the root into $2k$. Item 1 of [the proof](#the-amortized-bound) fails.
+
+**Theorem (Ji, 2016).** With chmin, chmax and add mixed, $q$ operations cost $O(n \log n + q \log^2 n)$.
+
+*Proof.* Call a node a **tag** if it is the root or its `max1` differs from its parent's (so it is smaller). Then a node's
+`max2` is the largest tag strictly inside its subtree, and tags strictly decrease going down. Let
+$\Psi = \sum_{\text{tags } t} \text{depth}(t)$; $\Psi_0 = O(n \log n)$.
+(1) Only ordinary nodes push or pull in a way that changes which of their children are tags, and a covered node under
+an add keeps all comparisons inside it; so each operation creates $O(\log n)$ tags, each at depth $O(\log n)$:
+$\Psi$ grows by $O(\log^2 n)$ per operation.
+(2) An extra node `u` of a chmin has a tag strictly below it with value `max2(u) ≥ x`; after the operation every value
+in `u`'s subtree is at most `x` and that tag merges with its parent, so it disappears. Charge `u` to that deleted tag. A
+deleted tag at depth $d$ is charged by at most $d$ nodes (its ancestors) and its deletion lowers $\Psi$ by $d$. So the
+number of extra nodes is at most the total decrease of $\Psi$, which is at most $\Psi_0$ plus all increases:
+$O(n \log n + q \log^2 n)$. The min side is the same with its own tags. $\square$
+
+**The bound is tight.** For a decade it was open whether the $\log^2$ was real (Ji's 2016 Chinese slides claimed
+$O(\log n)$; the 2018 English blog left it open). In late 2025 jiry_2 published a construction (UOJ blog 1404,
+translated as Codeforces blog entry 149516): Fibonacci-shaped "hack sequences" that, after $O(1)$ range adds and
+$\Theta(\log n)$ whole-array chmax operations, become a rotation of themselves. With length $n^{1/3}$ and
+copies placed every $n^{2/3}$ positions, one round costs $O(n^{1/3})$ range adds (one per copy) and $\Theta(\log n)$
+whole-array chmax operations, and each such chmax visits $\Omega(n^{1/3} \log n)$ nodes: on average
+$\Omega(\log^2 n)$ per operation, with only range add and whole-array chmax. Library Checker added it as test `issue_1369_log2` (issue #1369). The
+Library Checker kit ports this generator as max shape 1: at $N = 2 \cdot 10^5$ it made about 76 node visits per update,
+the same as random input (78): the extra $\log$ factor needs much larger $n$ to show.
+
+**Pitfall: the min2 repair hides from random tests.** A missing `min2 = x` in `apply_chmin` passed 100 random seeds
+in the kit; only a node with exactly two distinct values, chmin between them, then chmax above the new maximum, exposes
+it (edge case 3).
+
+### Historic Maxima And Historic Sums
+
+Luogu P6242 asks, besides chmin, add, sum and max, for $\max_i B_i$ where $B_i = \max(B_i, A_i)$ after every operation:
+the **historic maximum**.
+
+- **Add only.** A pending tag is not one number but two: `add` (total pending) and `hadd` (the largest prefix sum of
+  the pending adds since the last push). Pushing `(add, hadd)` into a child: `child.hmax = max(child.hmax, child.max1 + hadd)`,
+  `child.hadd = max(child.hadd, child.add + hadd)`, then `child.add += add`, `child.max1 += add`. Order matters: the
+  child's old pending adds come first in time.
+- **With chmin.** Split values into the maxima of a node and the others (Ji's "first kind" and "second kind"): a chmin
+  that takes the tag is "add `x − max1` to the maxima only". So keep two `(add, hadd)` pairs, one for the maxima and one
+  for the others; a child receives the maxima pair only if its `max1` equals the parent's (before the parent's change).
+  The same analysis gives $O(\log^2 n)$ amortized.
+- **Ji's functional view.** With add and whole-range chmax / assign only, every pending update is
+  $f_{a,b}(x) = \max(x + a, b)$, and these compose: $f_{a,b}(f_{c,d}(x)) = f_{a+c,\ \max(a+d,\ b)}$. The historic
+  maximum of a pending sequence of such maps is again of this form, so historic maxima under add, chmax and assign need
+  no beats at all, only two composable tags (Luogu P4314 "CPU monitoring").
+- **Historic sums** $C_i = \sum_t A_i^{(t)}$: keep $D_i = C_i - t \cdot A_i$, which changes only when $A_i$ changes:
+  an add of $x$ at time $t$ adds $-t x$ to $D_i$. Then $\sum C_i = \sum D_i + t \sum A_i$, two ordinary lazy trees.
+
+**Pitfall: the time of a push.** Pushing the current tag before the child's older tag is applied loses the moment
+where the old values were highest. Push in the order the operations happened.
+
+### Beats-Like Pruning
+
+The same "break / tag / go down, paid by a potential" pattern solves updates that are not clamps:
+
+| Update | Break when | Tag when | Why the extra work is bounded |
+| --- | --- | --- | --- |
+| `a[i] = a[i] mod x` (CF 438D) | `max1 < x` | a leaf | each changed value at least halves: $O(\log A)$ changes per value, point sets add new ones |
+| `a[i] = ⌊√a[i]⌋` (SPOJ GSS4) | `max1 ≤ 1` | a leaf | a value below $10^{18}$ reaches 1 in 6 steps |
+| `a[i] = d(a[i])` divisors (CF 920F) | `max1 ≤ 2` | a leaf | values reach 2 in a few steps |
+| `a[i] &= x` / `a[i] \|= x` | the bits it clears are 0 everywhere | the bits it clears are equal across the node (then it is an add) | each extra node makes some bit equal across its range |
+
+The first three need only `max1` and a sum; the loop "go down while the node can still change" is the whole data
+structure. Without point updates a value changes $O(\log A)$ times (or 6 times for `sqrt`), and each change costs a
+walk of $O(\log n)$: $O((n \log A + q) \log n)$ in total.
+
+**Pitfall: assuming the potential.** A pruned update is fast only if the potential argument holds. `a[i] = a[i] mod x`
+with `x` larger than every value is free; `a[i] = a[i] + x` is not beats-like at all (nothing ever converges).
+
+### Kinetic Tournaments
+
+A **kinetic segment tree** (kinetic tournament) stores at leaf $i$ a line $A_i t + B_i$ and answers range minima at the
+current "temperature" $t$, which only grows (`heaten`). Each node keeps its winning line and the **melt time**: the
+smallest $t$ at which the winner of some node in its subtree changes. `heaten(t)` walks into exactly the nodes whose melt
+time is at most $t$ and recomputes them: a beats-style "go down only where something changes". Per the tutorial by
+ekzhang (Codeforces blog entry 82094): query and update $O(\log n)$, `heaten` $O(\log^2 n)$ amortized, because two
+lines swap order at most once as $t$ grows, so the winners of all nodes change $O(n \log n)$ times in total (with line
+insertions and removals mixed, a Davenport-Schinzel argument adds a factor $\alpha$). It replaces a dynamic
+[convex hull trick](../../dp/cht-li-chao/) when the queries come in increasing $t$ and lines change by position.
+
+### Variant Chooser
+
+| Need | Use |
+| --- | --- |
+| chmin (or chmax) with range sum / max | core template, $O(\log n)$ amortized |
+| chmin, chmax and add with sum / max / min | full template, $O(\log^2 n)$ amortized |
+| historic maximum or historic sum | two-tag variants above |
+| `mod`, `sqrt`, divisor count, AND / OR | beats-like pruning on `max1` (or bit masks) |
+| range min of lines at a growing time | kinetic tournament |
+| the same on tree paths | [HLD](../../graphs/hld/) over a beats tree, $O(\log n)$ more |
+
+## Special Cases And Optimizations
+
+- **Point updates.** A point assignment is a leaf change plus pulls; it adds at most $O(\log n)$ to $\Phi$ (one new
+  value per ancestor), so the core bound stays $O((n + q) \log n)$.
+- **Only chmin and max queries, no sums.** `cnt` is not needed, but `max2` still is (it decides the tag).
+- **Memory.** 32 bytes per node in the core template (`cnt` is an `int`); allocate $2 \cdot 2^{\lceil \log_2 n \rceil}$
+  nodes instead of $4n$ when the memory limit is tight.
+- **Iterative trees.** Beats needs recursion (the depth of a walk depends on the data); a bottom-up tree does not fit.
+- **Constant factor.** The full template moves 56 bytes per node and pushes four things (add, two caps, the coupling)
+  where a lazy tree pushes one; use the core template when only one clamp direction is needed.
+
+## Connections And History
+
+- **Lazy propagation** ([Lazy Segment Tree](../lazy-segment-tree/)) is the special case where the tag condition is
+  "covered". Beats keeps the shape of that code and makes the stop condition depend on the node's data.
+- **Amortization.** The proof is the potential method of the [splay tree's access lemma](../splay-tree/#the-access-lemma)
+  and of [ODT](../odt-chtholly/) (whose potential is the number of runs): an expensive operation is paid by a quantity it
+  destroys.
+- **CHT and Li Chao.** Kinetic tournaments sit between a segment tree and the [convex hull trick](../../dp/cht-li-chao/).
+- **History.** Ruyi Ji (jiry_2) introduced the technique in his 2016 Chinese national team report on interval maximum
+  operations and historic values; the name "Segment Tree Beats" was given by C_SUNSHINE after the anime *Angel Beats!*.
+  His 2018 English blog (Codeforces blog entry 57319) gives the break / tag template, six sample tasks, the tag-class
+  proof for chmin with sums, and the tag-depth proof of $O(\log^2 n)$ for the general case. The simpler distinct-values
+  potential of [the core proof](#the-amortized-bound) was proposed in that blog's comments (gepardo) and accepted by
+  the author. HDU 5306 *Gorgeous Sequence* (2015) is the original task; the $\Omega(\log^2 n)$ construction is from 2025.
+
+## Check Yourself
+
+1. A covered node has `max1 = 10`, `max2 = 7`, `cnt = 3`, `sum = 41`. What does `chmin(·, 8)` do, and what does
+   `chmin(·, 7)` do?
+
+<Hint title="Answer">
+`chmin 8`: `7 < 8 < 10`, a tag: `sum = 41 − 2·3 = 35`, `max1 = 8`, `max2 = 7`, `cnt = 3`. `chmin 7`: `max2 = 7 ≥ 7`, go down (the strict condition), even though the result could be computed: the node would be left with `max1 = max2 = 7` (mistake 3).
+</Hint>
+
+2. **Find the bug.** A student's `pull` writes `c.max2 = max(a.max2, b.max2)` in every branch. Which test fails?
+
+<Hint title="Answer">
+When the children's maxima differ, the smaller maximum must compete for `max2` (`max(a.max2, b.max1)` when `a` wins). With the bug, `[9] [8]` gives the root `max2 = −∞`, so `chmin 7` takes the tag and lowers only the 9: the counterexample's 15 instead of 14. The template test's node check fails at once; the sample of HDU 5306 too (`chmin(3, 5, 3)` on `3 4 5`).
+</Hint>
+
+3. **Is the invariant still valid?** You add a point assignment `a[i] = y` (leaf change, then pulls up). Must you push
+   on the way down, and does the amortized bound survive?
+
+<Hint title="Answer">
+Push on the way down, yes: the ancestors' caps must reach the leaf's siblings before pulls read them. The bound survives: a point assignment raises $D(v)$ by at most 1 on each ancestor, $O(\log n)$ in total, like a partly covered chmin.
+</Hint>
+
+4. Why does a range add destroy the core proof but not the full template's correctness?
+
+<Hint title="Answer">
+Correctness needs only the node invariant, which add keeps (all values shift together). The proof needs "no node gains more than one distinct value", which a partial add breaks: `1 2 … k 1 2 … k` plus $k$ on the first half doubles the root's distinct values. Ji's tag-depth potential gives $O(\log^2 n)$ instead, and that is tight.
+</Hint>
+
+5. (Going Deeper) In the full template, a node holds `3 7 3 7`. After `chmin 5`, what must `min2` become, and what goes
+   wrong later if it stays 7?
+
+<Hint title="Answer">
+`min2 = 5`. With `min2 = 7`, a later `chmax 6` thinks `min1 < 6 < min2` and lowers only the 3s: it claims `6 5 6 5` (sum 22) while the truth is `6 6 6 6` (24). Edge case 3 of the Library Checker kit.
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) "Cap every salary in `[l, r]` at `x`", then total salary of `[l, r]`, $5 \cdot 10^5$ operations.
+   - (b) Add `x` to `[l, r]`, then minimum of `[l, r]`.
+   - (c) Replace every `a[i]` in `[l, r]` by `a[i] mod x`, then range sums.
+   - (d) Assign `x` to `[l, r]` on random data, then the sum of $k$-th powers of `[l, r]`.
+   - (e) Lines $A_i t + B_i$, change a line, minimum over `[l, r]` at a time that only grows.
+   - (f) Clamp to `[lo, hi]` on a range, then the largest value ever seen in `[l, r]`.
+
+<Hint title="Answer">
+(a) this page (core). (b) a [lazy segment tree](../lazy-segment-tree/). (c) beats-like pruning on `max1` (Going Deeper). (d) [ODT](../odt-chtholly/). (e) a kinetic tournament (Going Deeper). (f) this page with historic maxima (Going Deeper).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems carry their rating (all beats problems there are
+rated above 1900); HDU, Library Checker, SPOJ and Luogu problems are placed by feel. No VNOJ problem: VNOI Wiki has no
+article on the topic.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'HDU', name: '5306 - Gorgeous Sequence', url: 'http://acm.hdu.edu.cn/showproblem.php?pid=5306', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Range Chmin Chmax Add Range Sum', url: 'https://judge.yosupo.jp/problem/range_chmin_chmax_add_range_sum', note: 'the full template as is, with a 0-based input converted once (Chmin, Chmax And Add Together)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'GSS4 - Can you answer these queries IV', url: 'https://www.spoj.com/problems/GSS4/', note: 'range square root and range sum: break when max1 ≤ 1 (Beats-Like Pruning)' },
+		{ judge: 'Luogu', name: 'P6242 【模板】线段树 3 (Segment Tree 3)', url: 'https://www.luogu.com.cn/problem/P6242', note: 'add, chmin, sum, max and historic max, n, m up to 5·10^5 (Historic Maxima And Historic Sums)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '920F - SUM and REPLACE', url: 'https://codeforces.com/problemset/problem/920/F', rating: 2000, note: 'replace by the number of divisors, range sum: values reach 2 fast (Beats-Like Pruning)' },
+		{ judge: 'Codeforces', name: '438D - The Child and Sequence', url: 'https://codeforces.com/problemset/problem/438/D', rating: 2300, note: 'range mod, point set, range sum: halving argument (Beats-Like Pruning)' },
+		{ judge: 'Luogu', name: 'P4314 CPU 监控 (CPU Monitoring)', url: 'https://www.luogu.com.cn/problem/P4314', note: 'add, assign, max and historic max: composed tags without beats (Historic Maxima And Historic Sums)' },
+		{ judge: 'Codeforces', name: '855F - Nagini', url: 'https://codeforces.com/problemset/problem/855/F', rating: 3100, note: 'two chmin arrays in one node, sum over positions where both are set (Chmin, Chmax And Add Together)' },
+		{ judge: 'Codeforces', name: '1290E - Cartesian Tree', url: 'https://codeforces.com/problemset/problem/1290/E', rating: 3300, note: 'chmin and add with counts while inserting elements (Chmin, Chmax And Add Together)' },
+	]}
+/>
+
+For *SUM and REPLACE*:
+
+<Hint n={1}>
+`d(1) = 1` and `d(2) = 2`, and every other value drops fast (at most 6 replacements below $10^6$). Keep `max1` per node; a replacement walks only into nodes with `max1 > 2` and replaces leaves one by one.
+</Hint>
+
+For *The Child and Sequence*:
+
+<Hint n={1}>
+`a mod x` changes `a` only when `a ≥ x`, and then `a mod x < a / 2`. Break when `max1 < x`; otherwise go down to the leaves that change. Each value changes $O(\log 10^9)$ times between point sets.
+</Hint>
+
+For *Segment Tree 3*:
+
+<Hint n={1}>
+Keep two `(add, hadd)` pairs per node: one applied to the maxima, one to the other values. A chmin tag is "add `x − max1` to the maxima".
+</Hint>
+
+<Hint n={2}>
+When pushing, first find the larger of the two children's current `max1`: the child (or both children) holding it takes the maxima pair, the other takes the "others" pair for all its values.
+</Hint>
+
+For *Nagini*:
+
+<Hint n={1}>
+A position counts only once both a positive and a negative snake cover it. It becomes "active" at most once: find newly active positions with a set of inactive ones and insert them as leaves. Over the active positions, one node keeps two independent chmin summaries (`max1`, `max2`, `cnt` for the positive values and for the negative magnitudes) and the sum of both.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Segment Tree Beats: contest checklist">
+
+**Key takeaways:**
+
+- Node: `sum`, `max1`, strict `max2`, `cnt` (and the min side for chmax).
+- chmin: break if `max1 ≤ x`; tag if covered and `max2 < x`; else push, recurse, pull.
+- Push = apply the parent's `max1` as a cap to each child.
+- $O((n + q) \log n)$ total without add (distinct values per node); $O(\log^2 n)$ amortized with add, tight.
+
+**Recognition cues:** "set `a[i] = min(a[i], x)` on a range", "cap / clamp a range", with sums; updates that stop changing values (`mod`, `sqrt`).
+
+**Core to know by heart:**
+
+```cpp
+void range_chmin(int v, int tl, int tr, int l, int r, long long x) {
+    if (r < tl || tr < l || t[v].max1 <= x) return;
+    if (l <= tl && tr <= r && t[v].max2 < x) { apply_chmin(v, x); return; }
+    push(v);
+    int tm = (tl + tr) / 2;
+    range_chmin(2 * v, tl, tm, l, r, x);
+    range_chmin(2 * v + 1, tm + 1, tr, l, r, x);
+    pull(v);
+}
+```
+
+**Before submitting:**
+
+- strict `max2` in `pull`, `max2 < x` in the tag ([mistakes 1–3](#common-mistakes));
+- push in every query; `long long` sums ([mistakes 4, 5](#common-mistakes));
+- with both clamps: the one-value and two-value repairs ([Going Deeper](#chmin-chmax-and-add-together));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $10^6$ chmins: about 0.4 s; $2 \cdot 10^5$ with add: about 0.3 s; memory 32 or 56 bytes per node, times $4n$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Gorgeous Sequence: why a lazy tag cannot describe chmin (`9 8 2 2` vs `9 2 2 2`).
+2. (10 min) `max1`, strict `max2`, `cnt`; the tag condition on the board.
+3. (15 min) The worked example with the player: students predict break / tag / go down per node.
+4. (10 min) The distinct-values potential: why an extra node pays for itself.
+5. (5 min) Common mistakes 1 and 3: right answers, wrong speed.
+
+**Homework:** HDU 5306 with the core template; then Library Checker with the full template.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Both clamps and add: the coupling of the max and min sides; edge cases 3 and 9.
+7. (15 min) Ji's tag-depth potential; the 2025 lower bound as a story about open problems.
+8. (15 min) Beats-like pruning: `mod`, `sqrt`; historic maxima with two tags.
+
+**Homework:** SPOJ GSS4, CF 438D; strong students Luogu P6242.
+
+**Board example:** `4 9 2 7 5 8 1 6`, `chmin(1, 8, 6)` (the worked example).
+
+**Questions to ask:** "Which values change when `x` is between `max2` and `max1`?" "Why must `max2` be strict?" "What does push give a child, and why can the child always absorb it in $O(1)$?" "Which quantity does an extra node destroy?"
+
+**Typical mistakes:** mistake 2 (the shortcut without `max2 < x`) is the most frequent; mistakes 1 and 3 go unnoticed because the answers stay right.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- Ruyi Ji (jiry_2), [*A simple introduction to "Segment tree beats"*](https://codeforces.com/blog/entry/57319), Codeforces blog, 2018 (break / tag template, the six tasks, the tag-class and tag-depth proofs, historic values; saved copy checked 2026-12-03), with gepardo's distinct-values potential in the comments.
+- jiry_2, UOJ blog 1404, English translation by Tony2_CF: [*The Time Complexity Lower Bound for Segment Tree Beats is log^2*](https://codeforces.com/blog/entry/149516) (2025; range add + global chmax, $\Omega(\log^2 n)$; saved copy checked 2026-12-03); [Library Checker issue #1369](https://github.com/yosupo06/library-checker-problems/issues/1369).
+- ekzhang, [*Kinetic Tournament (Used in FBHC Round 2)*](https://codeforces.com/blog/entry/82094), Codeforces blog, 2020 (heaten $O(\log^2 n)$ amortized).
+- [HDU 5306](http://acm.hdu.edu.cn/showproblem.php?pid=5306) (statement, limits and sample, checked 2026-12-03); [Library Checker: Range Chmin Chmax Add Range Sum](https://judge.yosupo.jp/problem/range_chmin_chmax_add_range_sum) (statement and limits from the problem repository, checked 2026-12-03).
+- [hitonanode's ACL-based beats](https://hitonanode.github.io/cplib-cpp/segmenttree/acl_beats.hpp.html) (a library version of the full template).
+- Going further (Chinese): [OI Wiki: 吉司机线段树 (Segment Tree Beats)](https://oi-wiki.org/ds/seg-beats/) (Chinese).
+
+**Repo anchors:**
+
+- Templates: [segment-tree-beats-chmin-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-beats-chmin-sum.cpp) and [segment-tree-beats.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/segment-tree-beats.cpp) (each with its `.test.cpp`)
+- Notes: [Gorgeous Sequence](../../../practice/ladders/data-structures/segment-tree-beats/gorgeoussequence/), [Range Chmin Chmax Add Range Sum](../../../practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/), [Segment Tree Beats ladder](../../../practice/ladders/data-structures/segment-tree-beats/)
+- Solutions: [gorgeoussequence.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/segment-tree-beats/gorgeoussequence.cpp), [rangechminchmaxaddrangesum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/data-structures/segment-tree-beats/rangechminchmaxaddrangesum.cpp) (each with its kit)
+- [Segment Tree Beats hot sheet](../../../notebook/segment-tree-beats-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Heavy-Light Decomposition](../../graphs/hld/) to run the same updates on tree paths, [ODT / Chtholly Tree](../odt-chtholly/) for the other amortized range-update structure, and [CHT / Li Chao](../../dp/cht-li-chao/) next to kinetic tournaments.

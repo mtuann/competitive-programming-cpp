@@ -1,472 +1,828 @@
 ---
 title: "Link-Cut Tree"
-description: "Link-cut trees: support link, cut and path queries on a dynamic forest in amortized O(log n) using preferred paths stored in splay trees."
+description: "Link-cut trees: a forest that changes online by link and cut, with path sums, connectivity and roots in O(log n) amortized; access, make_root with a lazy flip, the heavy-light plus access-lemma proof, Luogu P3690, non-commutative path aggregates, lazy path updates, edge values and subtree sums with virtual children."
 level: 4
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 55
+fullMinutes: 120
 prerequisites:
-  - topics/graphs/hld
   - topics/data-structures/splay-tree
+  - topics/graphs/hld
 related:
+  - topics/graphs/euler-tour-tree
   - topics/graphs/trees
   - topics/graphs/euler-tour-subtree
-  - topics/graphs/centroid-decomposition
-  - topics/data-structures/treap-implicit
-  - topics/data-structures/pbds-order-statistics
+  - topics/data-structures/dsu-rollback
+  - topics/graphs/mst
+  - topics/dp/dynamic-dp
+templates:
+  - templates/graphs/link-cut-tree.cpp
+  - templates/graphs/link-cut-tree-subtree-sum.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten from a lane note (472 lines; no proof, no figures, no kit for its own solution, 0-based template with a lazy-rotation subtlety in cut) to the two-layer standard as pageType data-structure. Correctness: the old page said 'amortized O(log n)' without proof; now the theorem (O((n + m) log n) for m operations) is proved in two parts: preferred-child switches by the heavy-light count of Sleator-Tarjan 1983 Theorem 2 (with evert, cut and link), splay cost by the weighted access lemma (Sleator-Tarjan 1985 Lemma 1) telescoped along the access path (MIT 6.851 L19). The old template's cut read a child of u that could still be under a pending flip; the new template uses eager flips (a node's own children are always right once its ancestors are pushed), so the check ch[v][0] == u && !ch[u][1] is exact; link now splays v first (needed for the potential argument). Index convention changed to 1-based (node 0 = empty), the Library Checker solutions shift once. Motivating problem is now Luogu P3690 (1-based, the checked link / cut semantics of the template), statement and both samples checked against the saved copy 2026-12-03. Nothing removed (old fact -> new place): represented vs auxiliary trees, is_root meaning -> Before You Start + Mistake 1; access exposes the root path -> Why It Works; makeroot + access path pattern -> Idea + Worked Example; lazy reversal -> Why It Works + Counterexample; link / cut checks -> Implementation + Mistakes 4-5; anti-cues (static tree -> HLD / Euler tour, offline -> DSU rollback, subtree -> ETT) -> At A Glance; tradeoffs table -> Connections; Library Checker note, USACO Guide, OI Wiki, Sleator-Tarjan -> References. Added: virtual-children subtree sums (roadmap W7 item; new template link-cut-tree-subtree-sum.cpp + test), top trees as reading (roadmap), non-commutative aggregates (path composite, solved with kit), lazy path updates, edge values, LCA with a fixed root (asserted in the template test), functional forests. Figure plan: overview yes (9 vertices, preferred paths and splay trees), 8 step figures from viz/link-cut-tree on the worked example, visualizer LctViz (the template's access / make_root / find_root / link / cut / add / path_sum), counterexample by numbers (make_root without the flip: 6 instead of 5, asserted). Kits: dynamictreelct (P3690, 7 edge cases, 4 max shapes, 0.13-0.40 s), dynamictreevertexaddpathsum (Library Checker, 7 edges, 4 shapes incl. issue 1216, 0.18-0.43 s), dynamictreevertexsetpathcomposite (6 edges, 0.18-0.54 s). Injected bugs, P3690: link without the check -> edges 2, 3, 5 time out + 40/100 seeds; cut without the right-child check -> edge 4 only (added for it); no flip -> edges 1, 2, 4-7 + 22/100; is_root as par == 0 -> edges 1, 2, 4-7 + 13/100. Library Checker: int sums -> edge 5; no +1 shift -> edges 1-5, 7 + 87/100; add without access -> edge 5. Composite: flip without swapping fwd/bwd -> edges 2, 4, 6; bwd composed in the forward order -> edges 2, 4, 6; answer from bwd -> edges 1, 2, 4-6 + 76/100. Template test: rotate with if (g) -> forest check; no flip -> path sums; push only x -> path sums; no pull in access -> sum check; cut without right-child check -> return value; find_root without its final splay and move-to-root -> the cost bound (before the new shapes they passed). Subtree template: no virt update in access, link without access(v), subtree_sum returning sum[v] -> each fails. VNOJ: none (no VNOI Wiki article on link-cut trees in data/vnoj-index.json). Luogu, SPOJ and Library Checker tiers by feel; CF by rating."
 ---
 
-Link-cut tree is the first tree tool in the repo whose whole point is:
+import LctFrame from '~/components/viz/link-cut-tree/LctFrame.svelte';
+import LctViz from '~/components/viz/link-cut-tree/LctViz.svelte';
+import { frames, OVERVIEW } from '~/components/viz/link-cut-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-the forest changes online,
-but path queries and updates still need to stay logarithmic.
-```
+export const f = frames();
 
-It sits directly next to the static-tree trio:
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (120 min):* the whole page.
 
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [Heavy-Light Decomposition](../hld/)
-- [Centroid Decomposition](../centroid-decomposition/)
-
-Those lanes all assume the tree topology is fixed.
-
-This lane starts exactly where they stop being enough:
-
-- edges are cut and linked online
-- connectivity inside one forest changes during the query stream
-- the query still asks about one tree path, not one arbitrary graph path
-
-The repo's first exact route is intentionally narrow:
-
-- **vertex values**
-- **point add on one node**
-- **path sum**
-- **online `link / cut / connected`**
-
-That is enough to teach the dynamic-tree worldview without overpromising subtree aggregates or fully generic monoids too early.
+A **link-cut tree** keeps a forest that changes online: add an edge between two trees (**link**), remove an edge
+(**cut**), and in between ask about the path between two vertices (a sum, a maximum, "same tree?"). Every operation
+costs $O(\log n)$ amortized. The trick: cut each tree into vertex-disjoint paths, keep each path in a
+[splay tree](../../data-structures/splay-tree/) ordered by depth, and re-cut the paths so that the path you ask about
+is always one splay tree.
 
 ## At A Glance
 
-- **Use when:** one forest changes online by `link` and `cut`, and queries still ask about connectivity or one path aggregate
-- **Core worldview:** represent preferred root-to-node paths as auxiliary splay trees, then rewrite dynamic-tree operations into `access`, `makeroot`, `link`, and `cut`
-- **Main tools:** auxiliary splay trees, preferred paths, path reversals, `access`, `makeroot`, `find_root`
-- **Typical complexity:** amortized `O(log n)` per operation
-- **Main trap:** confusing the represented forest with the auxiliary splay trees, or reaching for link-cut when the tree is actually static
+- **Use when:** the statement adds and removes tree edges **online** ("connect", "destroy", "cut the edge, add the
+  edge", "the graph is always a forest") and asks about **paths**: a sum, xor, minimum or composition of values on
+  the path `u`..`v`, "are `u` and `v` connected?", "which vertex is the root?", with up to about $3 \cdot 10^5$
+  operations; also hidden forests: "jump from `i` to `i + k_i` until you leave" with changing `k_i` (a functional
+  forest).
+- **Do not use when:**
+  - the tree never changes: [HLD](../hld/) answers path queries with a segment tree and is simpler and faster;
+  - the questions are about **subtrees** of a changing tree and never about paths: an [Euler tour tree](../euler-tour-tree/) keeps them as intervals (a link-cut tree can, but needs [virtual children](#subtree-aggregates-with-virtual-children));
+  - all edge changes are known in advance and only connectivity is asked: [offline dynamic connectivity](../../data-structures/dsu-rollback/) with a rollback DSU is shorter;
+  - the graph has cycles (general dynamic connectivity): see the [Euler tour tree page](../euler-tour-tree/#going-deeper).
+- **Key idea:** `access(x)` turns the path from the root to `x` into one splay tree (splay, switch the preferred child,
+  climb the path-parent pointer, repeat). `make_root(u)` = `access(u)` + reverse that path (a lazy flip). Then the
+  path `u`..`v` is exactly the splay tree of `v` after `make_root(u)`, `access(v)`.
+- **Complexity:** $O(\log n)$ amortized per operation ([proof](#the-amortized-bound)); memory $O(n)$: 29 bytes per vertex
+  in the template ([How Far It Scales](#how-far-it-scales)).
+- **Template:** [link-cut-tree.cpp](#the-template): `LinkCut(n)`, `link`, `cut`, `connected`,
+  `find_root`, `add`, `set`, `path_sum`, plus `access` and `make_root`. Vertices 1-based (`1..n`), node `0` is the
+  empty node; `link` and `cut` return `false` and do nothing when the edge cannot be added or is not there.
+- **Main trap:** `is_root(x)` means "top of `x`'s splay tree", not "root of the tree"; and a node must not be rotated
+  while an ancestor in its splay tree still holds an unpushed flip ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. explain the represented tree, the preferred paths, the splay trees and the path-parent pointers, and convert
+     between them by hand;
+  2. run `access`, `make_root`, `find_root`, `link` and `cut` on paper and with the template;
+  3. prove the $O(\log n)$ amortized bound (heavy-light counting plus the access lemma);
+  4. solve P3690 and the Library Checker dynamic-tree problems and test them against a brute-force forest;
+  5. (Going Deeper) handle non-commutative path aggregates, lazy path updates, edge values and subtree sums.
+
+## Before You Start
+
+- **Splay trees** ([Splay Tree](../../data-structures/splay-tree/)): zig, zig-zig, zig-zag, the access lemma, and a
+  lazy reverse tag that is pushed before a node is rotated. A link-cut tree is "many splay trees plus pointers between
+  them".
+- **Heavy and light edges** ([HLD](../hld/)): the edge to a child is heavy when the child's subtree holds more than
+  half of the parent's; any root-to-vertex path has at most $\log_2 n$ light edges. The proof here uses exactly that.
+- **Rooted trees** ([Trees](../trees/)): parent, depth, the path between two vertices goes through their LCA.
+- **Amortized cost** ([Splay Tree](../../data-structures/splay-tree/#the-access-lemma)): a potential function pays
+  for expensive operations with savings from cheap ones.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A splay tree holds the path `4 3 2 1` in in-order with a reverse tag on its root. What does the in-order read after the tag is pushed all the way?
+2. In a tree of 1000 vertices, at most how many light edges does a root-to-leaf path have?
+3. Why does a splay of `x` have to push the tags of every ancestor of `x` first?
+
+<Hint title="Answers">
+1. `1 2 3 4`: the tag reverses the whole subtree.
+2. At most $\lfloor \log_2 1000 \rfloor = 9$: each light edge at least halves the subtree size.
+3. A rotation reads "is `x` the left or the right child?"; under an unpushed tag, left in memory is right in the sequence, so the rotation scrambles the order ([Splay Tree](../../data-structures/splay-tree/#invariant-of-order)).
+</Hint>
+
+**Key terms**
+
+- **represented tree:** the real tree of the problem (the forest that is linked and cut).
+- **preferred child / preferred edge:** each vertex marks at most one child as preferred (the one on the last accessed path); the edge to it is preferred.
+- **preferred path:** a maximal chain of preferred edges; the preferred paths split the vertices.
+- **splay tree of a path (auxiliary tree):** one splay tree per preferred path, its in-order is the path from top to bottom.
+- **path-parent pointer:** the `par` of the top node of a splay tree: the represented parent of the path's top vertex, stored without a child pointer back.
+- **access(x):** make the root-to-`x` path one preferred path, in one splay tree with `x` at its top.
+- **make_root (evert):** make a vertex the root of its represented tree by reversing the root path.
+
+## Motivating Problem: Dynamic Tree (P3690)
+
+> $n$ vertices numbered $1..n$ with weights $a_i$ and no edges; process $m$ operations:
+> `0 x y`: print the xor of the weights on the path from `x` to `y` (they are connected);
+> `1 x y`: add the edge `(x, y)`, unless `x` and `y` are already connected;
+> `2 x y`: delete the edge `(x, y)`, if it exists;
+> `3 x y`: set $a_x = y$.
+> Limits: $1 \le n \le 10^5$, $1 \le m \le 3 \cdot 10^5$, $1 \le a_i, y \le 10^9$.
+
+This is Luogu [P3690 【模板】动态树（LCT）](https://www.luogu.com.cn/problem/P3690) ("Dynamic Tree, link-cut tree
+template"; time limit 1 s, memory 128 MB).
 
-Strong contest signals:
+| Sample input | Sample output |
+| --- | --- |
+| `3 3`<br />`1`<br />`2`<br />`3`<br />`1 1 2`<br />`0 1 2`<br />`0 1 1` | `3`<br />`1` |
 
-- "the tree edges change online"
-- "cut one existing edge, then link one new edge"
-- "query a path aggregate after topology updates"
-- "need `same tree?`, `link`, `cut`, and one path query in the same stream"
+By hand: link `1`–`2`; the path `1`..`2` has weights `1` and `2`, xor `3`; the path `1`..`1` is the vertex alone,
+`1`. The second sample (in the kit) also cuts an edge that is not there and links two vertices that are already
+connected: both must be ignored.
 
-Strong anti-cues:
+## From Brute Force To The Idea
 
-- the tree is static -> [Heavy-Light Decomposition](../hld/) or [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- only offline connectivity under add/remove events matters -> [DSU Rollback / Offline Dynamic Connectivity](../../data-structures/dsu-rollback/)
-- the real query is subtree-only on one fixed root -> [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- the task is static path decomposition or centroid ancestors, not dynamic topology -> [Heavy-Light Decomposition](../hld/) or [Centroid Decomposition](../centroid-decomposition/)
-- **Practice ladder:** [Link-Cut Tree Ladder](../../../practice/ladders/graphs/link-cut-tree/)
+**Brute force.** Keep adjacency sets; for a query, DFS from `x` to `y` and xor the path; for a link, DFS to test
+connectivity first. Each operation is $O(n)$: $3 \cdot 10^5 \times 10^5 = 3 \cdot 10^{10}$ steps in the worst case
+(a path of $10^5$ vertices queried end to end), against a 1 s limit.
 
-## Prerequisites
+**Why static tools fail.** [HLD](../hld/) and the [Euler tour](../euler-tour-subtree/) number the vertices once, along a
+fixed DFS. One cut and one link change the heavy children, the chains and the DFS order of up to $n$ vertices.
 
-- [Trees](../trees/)
-- [Heavy-Light Decomposition](../hld/)
+**Shift 1: paths in splay trees.** Split each tree into vertex-disjoint paths and store each path in a splay tree whose
+in-order is the path from top to bottom. A path's sum is the sum at its splay root, and splay trees split and join in
+$O(\log n)$ amortized. The paths are not fixed: they are whatever is convenient now.
 
-Helpful neighboring topics:
+**Shift 2: re-cut on demand.** `access(x)` re-cuts the paths so that root..`x` is one path: splay `x`, drop what is
+below it, jump to the path above through the path-parent pointer, splay there, attach, repeat. Each jump is one
+**preferred-child switch**; the proof shows there are $O(\log n)$ amortized of them.
 
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [Centroid Decomposition](../centroid-decomposition/)
-- [Splay Tree](../../data-structures/splay-tree/) as the direct enabling lane for the `rotate / splay / parent-pointer` machinery used here
-- [Treap / Implicit Treap](../../data-structures/treap-implicit/) as the closest repo neighbor for split/merge and BST-rotation instincts
-- [PBDS / Order Statistics Tree](../../data-structures/pbds-order-statistics/) as the closest repo neighbor for "one self-adjusting BST is only a helper structure, not the final problem model"
+**Shift 3: move the root.** A query on `u`..`v` needs one end to be the root. `make_root(u)`: `access(u)` makes
+root..`u` one splay tree; reversing it (a lazy flip, as in the [splay page's](../../data-structures/splay-tree/)
+reversal) turns `u` into the top, that is, the root. Then `access(v)` exposes exactly `u`..`v`.
 
-## Problem Model And Notation
+<LctFrame input={OVERVIEW} step={-1} bare lang="en" />
 
-We maintain a forest on vertices `0 .. n - 1`.
+What to notice: the represented tree (top) has the preferred paths `1–3–6–9`, `2–5–7`, `4` and `8` (blue solid edges;
+dashed edges are not preferred). Each path is one splay tree (bottom), read left to right from the top of the path.
+Every splay tree except the root's has one dashed arrow, its path-parent pointer: `2`'s path hangs from `1`, `4` from
+`2`, `8` from `5`. The splay trees may have any shape; only the in-order matters.
 
-The exact starter in this repo assumes:
+### How Far It Scales
 
-- each vertex `u` stores one numeric value `val[u]`
-- queries may:
-  - add a delta to one vertex
-  - ask the sum on the simple path between `u` and `v`
-  - cut one existing tree edge
-  - link one new tree edge between two currently different trees
+- **Per operation:** `access` is $O(\log n)$ amortized (rotations plus preferred-child switches), and every other
+  operation is a constant number of accesses and splays. $m$ operations on $n$ vertices cost $O((n + m) \log n)$.
+- **Memory:** the template stores `ch` (8 bytes), `par` (4), `rev` (1), `val` and `sum` (8 + 8): 29 bytes per vertex,
+  5.8 MB for $2 \cdot 10^5$ vertices; the P3690 solution with `int` weights uses 21 bytes, 2.1 MB for $10^5$. No
+  recursion: `splay` pushes its path from an explicit stack, `access` is a loop.
+- **Rotations per operation**, measured on a path of $2 \cdot 10^4$ vertices built with `par[v] = v − 1` (three passes
+  of each pattern, a scratch run of the template with a rotation counter): sequential `access(1..n)` 3.27, reverse
+  order 4.41, `path_sum(k, n + 1 − k)` sweeps 7.28, alternating `path_sum(1, n)` / `path_sum(n, 1)` 1.17, repeated
+  `find_root(n)` 2.33.
 
-We will use:
+| $n$, $m$ | brute force (DFS per operation) | link-cut tree |
+| --- | --- | --- |
+| $10^3$, $10^3$ | $10^6$ steps, instant | instant |
+| $10^4$, $2 \cdot 10^5$ (P2147) | $2 \cdot 10^9$, too slow | well under 0.1 s |
+| $10^5$, $3 \cdot 10^5$ (P3690) | $3 \cdot 10^{10}$, too slow | 0.13–0.40 s measured on the kit's max tests |
+| $2 \cdot 10^5$, $2 \cdot 10^5$ (Library Checker) | $4 \cdot 10^{10}$, too slow | 0.18–0.54 s measured (all three kits) |
 
-- **represented tree / forest**: the real forest the problem talks about
-- **auxiliary tree**: one splay tree used internally by the link-cut structure
-- `makeroot(u)`: make `u` the represented root of its tree
-- `access(u)`: expose the preferred path from the represented root to `u`
-- `find_root(u)`: find the represented root of `u`'s current tree
+## Worked Example, Step By Step
 
-The starter is **vertex-valued**, not edge-valued, and supports:
+The template on a tree of 6 vertices with values `1..6` and edges `1–2`, `2–3`, `3–4`, `2–5`, `5–6`, built the $O(n)$
+way (`par[v]` = parent, root `1`): every vertex is its own path. Operations: `path_sum(4, 6)`, `cut(2, 5)`,
+`link(5, 4)`, `path_sum(1, 6)`. The visualizer below runs the same 70 steps.
 
-- `connected(u, v)`
-- `link(u, v)`
-- `cut(u, v)`
-- `add_value(u, delta)`
-- `path_sum(u, v)`
+### Part 1: The Build
 
-## From Brute Force To The Right Idea
+<LctFrame step={f.start} lang="en" />
 
-### Static-Tree Tools Fail For The Right Reason
+What to notice: six one-node splay trees; every edge is a path-parent pointer (dashed). Nothing is preferred yet.
 
-Suppose the problem asks for:
+### Part 2: access(4)
 
-- path sums
-- point updates
-- and online edge replacements
+<LctFrame step={f.accessDone} lang="en" />
 
-The first instinct is often:
+What to notice: `access(4)` climbed `4 → 3 → 2 → 1`, each time attaching the path below as the right child: three
+preferred-child switches. The path `1–2–3–4` is one splay tree with `4` at its top.
 
-- build one HLD or subtree-flattening structure once
-- try to update it after each topology change
+### Part 3: The Flip
 
-That fails because those decompositions depend on a fixed parent/depth/chain or one fixed DFS order.
+<LctFrame step={f.flip} lang="en" />
 
-After one `cut` and one `link`, the old flattening may simply no longer mean anything.
+What to notice: `flip(4)` swaps `4`'s children and marks `rev[4]` (↺): the path now reads `4–3–2–1`, so `4` is the
+root of the represented tree. Nothing below `4` moved yet.
 
-### The Real Shift
+### Part 4: A Splay On The Way Up
 
-The right question is not:
+<LctFrame step={f.bigSplay} lang="en" />
 
-```text
-how do I patch one static decomposition after every change?
-```
+What to notice: `access(6)` reached `2`, which sits inside the splay tree of `4–3–2–1`. Splaying it pushes the flips
+on the way and takes 3 rotations. Next, `2`'s lower part (`1`) splits off and the path `5–6` joins below `2`.
 
-It is:
+### Part 5: The Answer
 
-```text
-how do I keep only the path I currently care about explicit,
-and let the rest of the tree stay implicit?
-```
+<LctFrame step={f.answer} lang="en" />
 
-That is exactly what link-cut trees do.
+What to notice: the splay tree of `6` holds exactly the path `4–3–2–5–6`, so `sum[6] = 4 + 3 + 2 + 5 + 6 = 20`.
+`1` hangs from `2` by a path-parent pointer: it is not on the path, and its value is not in the sum.
 
-### Preferred Paths Instead Of One Global Decomposition
+### Part 6: cut(2, 5)
 
-For the current access pattern, each represented tree is decomposed into **preferred paths**.
+<LctFrame step={f.cut} lang="en" />
 
-Each preferred path is stored as one auxiliary splay tree.
+What to notice: after `make_root(2)` and `access(5)` the splay tree of `5` is `2–5` with `2` as `5`'s left child and
+no right child under `2`: the edge exists. Clearing `ch[5][0]` and `par[2]` splits the tree.
 
-Then:
+### Part 7: link(5, 4)
 
-- `access(u)` rewrites which root-to-node path is currently preferred
-- `makeroot(u)` flips one exposed path
-- `path_sum(u, v)` becomes "make `u` the root, then expose `v`"
+<LctFrame step={f.link} lang="en" />
 
-So the structure never commits to one permanent heavy-light or Euler order.
+What to notice: `make_root(5)`, then `find_root(4)` walks left from `4` and finds `2`, not `5`: different trees, so the
+link is legal. `5` (the root of its tree, top of its splay tree) gets `par[5] = 4`.
 
-It keeps changing the internal decomposition to fit the current operation.
+### Part 8: path_sum(1, 6)
 
-## Core Invariants And Why They Work
+<LctFrame step={f.answer2} lang="en" />
 
-## 1. The Auxiliary Trees Are Not The Forest
+What to notice: the new tree is the path `1–2–3–4–5–6`; the answer is 21. In total: 20 rotations and 13
+preferred-child switches over four operations.
 
-This is the first invariant to internalize.
+## Guided Exercise
 
-The represented forest is the real tree/forest from the statement.
+The player runs the template's `access`, `make_root`, `find_root`, `link`, `cut`, `add` and `path_sum`. Input: `n`
+(1 to 9), the starting forest as edges `u-v` (built with `par[]`, each component rooted at its smallest vertex), and
+up to 5 operations: `s4-6` (path sum), `c2-5` (cut), `l5-4` (link), `a3+7` (add).
 
-The auxiliary splay trees only store preferred paths inside that forest.
+<LctViz client:visible lang="en" />
 
-So:
+1. On the example, predict how many preferred-child switches the first `access(4)` makes, and why.
+2. `n = 5`, edges `1-2 2-3 3-4 4-5`, operations `s1-5 s5-1`. Predict both answers. Is the second operation cheaper?
+3. `n = 3`, no edges, operations `l1-2 l2-3 s1-1 c1-3`. The cut fails. Look at the splay tree of `3` at the check: which part of the test `ch[v][0] != u || ch[u][1]` rejects it?
+4. `n = 4`, edges `1-2 2-3 3-4`, operations `l4-1 l1-4`. What does `find_root` return in each link?
+5. `n = 5`, edges `1-2 1-3 1-4 1-5`, operations `a3+7 s2-3`. Predict the answer.
 
-- auxiliary parent/child pointers are **not** tree-parent pointers in the represented forest
-- `is_root(x)` means "root of the current auxiliary splay tree", not "root of the represented tree"
+<Hint title="Check 1">
+3: the edges `3–4`, `2–3` and `1–2` each become preferred (nothing was preferred after the build).
+</Hint>
 
-Mixing those two meanings is the classic LCT bug.
+<Hint title="Check 2">
+15 and 15. The second operation makes 1 more switch (4 in total over both) and the whole run 6 rotations: after the first, the path is already one splay tree; `make_root(5)` only splays `5` and flips.
+</Hint>
 
-## 2. `access(u)` Exposes Exactly One Root-To-`u` Path
+<Hint title="Check 3">
+After `make_root(1)`, `access(3)`, node `1` **is** the left child of `3`, but it has the right child `2`: the path is `1–2–3`, so `ch[u][1]` rejects the cut. Without that half of the test the template would delete a non-edge (Mistake 4).
+</Hint>
 
-After `access(u)`:
+<Hint title="Check 4">
+`find_root(1)` = `4` in the first link (after `make_root(4)`), and `find_root(4)` = `1` in the second: both equal `u`, so both links return false.
+</Hint>
 
-- the preferred path from the represented root to `u` becomes one auxiliary tree
-- `u` is splayed to the root of that auxiliary tree
-- the whole exposed path is stored in `u`'s splay subtree
+<Hint title="Check 5">
+`2 + 1 + (3 + 7) = 13`: the path is `2–1–3`.
+</Hint>
 
-This is why every path aggregate eventually reduces to:
+## Why It Works
 
-```text
-expose the path you want,
-then read the aggregate from one auxiliary root.
-```
+Write the represented forest as $F$. The state is valid when: (R1) the splay trees partition the vertices, and the
+in-order of each one, with pending flips applied, lists a path of $F$ from its top vertex down; (R2) the top node of a
+splay tree has `par` = the represented parent of the path's top vertex (0 for a root), and that parent does not list
+it as a child; (R3) `sum[x]` is the sum of `val` over `x`'s splay subtree.
 
-## 3. `makeroot(u)` Turns Any Path Query Into A Root-To-Node Query
+### Invariant Of The Splay Trees
 
-If we first do:
+**Claim.** `splay`, `push` and `flip` keep R1–R3.
 
-```text
-makeroot(u)
-```
+**Why.** `splay(x)` first collects `x`'s ancestors up to the top of its splay tree and pushes them from the top, so
+every rotation sees correct children ([Splay Tree](../../data-structures/splay-tree/#invariant-of-order)). A rotation
+keeps the in-order. The only change to the splay page's `rotate`: the grandparent's child pointer is updated only if
+`p` is not the top of its splay tree (`!is_root(p)`); otherwise `g` is a path-parent, `x` inherits the pointer
+(`par[x] = g`) and `g`'s children stay untouched, which is R2. The flip is **eager**: `flip(x)` swaps `x`'s children
+at once and marks `rev[x]` for the grandchildren, so a node's own children are right as soon as its ancestors are
+pushed; reversing a sum does not change it (R3).
 
-then `u` becomes the represented root of its tree.
+### Invariant Of access
 
-After that:
+**Claim.** After `access(x)`, root..`x` is one splay tree with `x` at its top and nothing below `x` on it; the
+represented forest is unchanged.
 
-```text
-access(v)
-```
+**Why.** Induction on the loop. After `splay(y)`, `y`'s right subtree is the part of `y`'s path below `y`. Setting
+`ch[y][1] = last` turns that part into its own path (its top node keeps `par = y`: a path-parent pointer, R2) and
+appends the path of `last`, whose top vertex is a represented child of `y` (that is why `par[last] = y`). So after the
+step, the path from `y`'s top down through `y` continues into the root..`x` path collected so far. When `y` reaches the
+root's splay tree, the loop ends; the last `splay(x)` puts `x` at the top. No edge of $F$ was added or removed, only
+the preferred marks moved. The returned `last` is the vertex where `x`'s climb joined the root splay tree: with a
+fixed root, `access(u)` then `access(v)` returns the LCA of `u` and `v`.
 
-exposes exactly the represented path `u -> v`.
+### Invariant Of make_root, link And cut
 
-So the standard path-query pattern is:
+- **make_root(u).** After `access(u)`, the splay tree of `u` is root..`u` and holds no other vertex. Reversing its
+  in-order reverses the direction of exactly the edges on that path, which is what re-rooting the represented tree
+  at `u` does; edges off the path keep their direction (their path-parent pointers point at the same vertices).
+- **link(u, v).** After `make_root(u)`, `u` is the root and the top of its splay tree. `find_root(v)` = the leftmost
+  vertex of `v`'s root path = the root of `v`'s tree; it is `u` exactly when the two are already connected. Otherwise
+  `par[u] = v` makes `v` the represented parent of `u`: one new edge, and R2 holds. (The `splay(v)` before it changes
+  nothing in $F$; it is there for the amortized bound below.)
+- **cut(u, v).** After `make_root(u)`, `access(v)`, the splay tree of `v` is the path `u`..`v` with `u` first. It is
+  the single edge `u–v` exactly when the splay tree has two nodes: `v` at the top (it is, after `access`), `u` its left
+  child, and `u` without a right child (`u` is first in in-order, so it has no left child anyway). Then clearing the
+  two pointers removes that edge. Any other shape (a longer path, or `u` in another tree) is rejected.
 
-1. `makeroot(u)`
-2. `access(v)`
-3. read the aggregate from the auxiliary root at `v`
+### The Amortized Bound
 
-That is the key reusable route in the starter.
+**Theorem** (Sleator and Tarjan). Starting from single vertices (or from the `par[]` build), any $m$ operations of the
+template cost $O((n + m) \log n)$ time: $O(\log n)$ amortized each.
 
-## 4. Path Reversal Must Be Lazy
+Every operation is a constant number of `access` and `splay` calls plus $O(1)$ work, and a `find_root` walk is paid by
+the splay that ends it. So it suffices to bound, over the whole run, (A) the number of preferred-child switches, and
+(B) the rotations.
 
-`makeroot(u)` works by exposing one path and reversing its direction.
+**(A) Switches.** Root each tree at its current root; call the edge from `c` to its parent **heavy** if $2 \cdot
+\mathrm{size}(c) > \mathrm{size}(\mathrm{parent})$, light otherwise. Each vertex has at most one heavy child edge, and a
+root-to-vertex path has at most $\log_2 n$ light edges. Let $H$ be the number of heavy **preferred** edges ($0 \le H \le
+n - 1$).
 
-So the auxiliary tree needs a lazy reverse flag:
+- In `access(x)` every switch makes one edge on the root..`x` path preferred. At most $\log_2 n$ of them are light. A
+  switch to a **heavy** edge raises $H$ by one. A switch to a light edge may unmark one heavy edge ($H - 1$), and the
+  first step (`ch[x][1] = 0`) may unmark one more. So per access: switches $\le \log_2 n + (\text{rise of } H) $, and
+  $H$ falls by at most $\log_2 n + 1$.
+- `make_root` (evert) changes sizes only on the path it reverses; that path is entirely preferred after the access, and
+  at most $\log_2 n$ of its edges turn light: $H$ falls by at most $\log_2 n$. `cut` lowers sizes on one root path: at
+  most $\log_2 n + 1$ heavy preferred edges are lost. `link` adds one non-preferred edge and only makes edges on one
+  root path heavier, which do not touch $H$ until they become preferred.
 
-- swap left/right children
-- push the reverse marker downward only when needed
+Since $H$ never exceeds $n - 1$, the total rise of $H$ is at most $n - 1$ plus its total fall, which is $O(m \log n)$.
+Hence the total number of switches is $O(n + m \log n)$. (Sleator and Tarjan 1983, Theorem 2: at most $m(3\lfloor\log_2
+n\rfloor + 1)$ switches from single vertices.)
 
-If reverse flags are not pushed before rotations, the whole structure quietly corrupts.
-
-This is the implementation invariant that matters most.
-
-## 5. `link` And `cut` Are Structural Sanity Checks, Not Just Pointer Changes
-
-For `link(u, v)`:
-
-- first `makeroot(u)`
-- then ensure `u` and `v` are currently in different represented trees
-- only then attach
-
-For `cut(u, v)`:
-
-- first `makeroot(u)`
-- then `access(v)`
-- now the exposed path is exactly `u -> v`
-- if `u-v` is an edge, `u` becomes the left child of `v` with no right child
-
-That final shape check is what makes `cut` precise.
-
-## Variant Chooser
-
-### Use Euler Flattening Instead When
-
-- the tree is static
-- every query is one rooted subtree interval
-
-Route:
-
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-
-### Use HLD Instead When
-
-- the tree is static
-- queries are path aggregates or path updates
-
-Route:
-
-- [Heavy-Light Decomposition](../hld/)
-
-### Use DSU Rollback Instead When
-
-- topology changes are known offline
-- only connectivity or component-level state matters
-- you do not need online path aggregates
-
-Route:
-
-- [DSU Rollback / Offline Dynamic Connectivity](../../data-structures/dsu-rollback/)
-
-### Use Link-Cut Tree When
-
-- the forest changes online
-- the query still talks about one tree path or one dynamic root relation
-- you need a data structure, not an offline divide-and-conquer pass
-
-### Compare Against Euler Tour Tree When
-
-- the forest still changes online
-- but the live query is one rooted-subtree or one edge-oriented subtree side
-- the representation wants sequence split/merge more than preferred-path exposure
-
-Route:
-
-- [Euler Tour Tree](../euler-tour-tree/)
-
-## Worked Examples
-
-### Example 1: Dynamic Tree Vertex Add Path Sum
-
-This is the repo's first exact anchor:
-
-- [Dynamic Tree Vertex Add Path Sum](../../../practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum/)
-
-Operations:
-
-- add `x` to one vertex
-- query sum on path `u -> v`
-- cut one existing edge and link one new edge
-
-The reusable translation is:
-
-- `type 1`: `access(u)` then mutate that node value
-- `type 2`: `makeroot(u)`, `access(v)`, answer from `sum[v]`
-- `type 0`: `cut(a, b)` then `link(c, d)`
-
-The data structure work is not "tree DP".
-
-It is maintaining one dynamic forest where the current preferred paths keep changing.
-
-### Example 2: Why `path_sum(u, v)` Lives At `v`
-
-After:
-
-1. `makeroot(u)`
-2. `access(v)`
-
-the whole represented path `u -> v` becomes the exposed preferred path, and `v` is splayed to the auxiliary root of that path.
-
-So if each node stores:
-
-- its own `val`
-- subtree aggregate `sum`
-
-then:
+**(B) Rotations.** Give every node the weight $w(x) = 1 + {}$(the number of vertices in the splay trees hanging from
+`x` by path-parent pointers). In each splay tree, $s(x)$ = the total weight of $x$'s splay subtree is then the number
+of vertices below `x` in the "tree of splay trees", and $\Phi = \sum_x \log_2 s(x)$. The **access lemma** holds for
+any positive weights ([Splay Tree](../../data-structures/splay-tree/#the-access-lemma); Sleator and Tarjan 1985,
+Lemma 1): splaying `y` in a splay tree with top `t` costs at most $3(\log_2 s(t) - \log_2 s(y)) + 1$ amortized
+rotations. Switching a preferred child moves a subtree between "real right child" and "hanging", which changes no
+$s(\cdot)$. In `access(x)` the splays happen at $y_0 = x, y_1, \ldots, y_k$, and the whole splay tree of $y_{i}$
+(top $t_i$) hangs below $y_{i+1}$, so $s(t_i) \le s(y_{i+1})$. The sum telescopes:
 
 $$
-path\_sum(u, v) = sum[v]
+\sum_{i=0}^{k} \bigl( 3(\log_2 s(t_i) - \log_2 s(y_i)) + 1 \bigr) \le 3 \log_2 n + k + 1.
 $$
 
-in the auxiliary tree after those two operations.
+With (A), $k$ is $O(\log n)$ amortized, and the final `splay(x)` adds $3 \log_2 n + 1$. A flip changes no $s$. A cut
+only lowers sizes. A link adds $s(u)$ below `v`: because `v` was splayed to the top of the root splay tree first, only
+$s(v)$ grows, by at most $\log_2 n$ in $\Phi$ (without that splay, every ancestor of `v` inside its splay tree would
+grow). The starting $\Phi$ is at most $n \log_2 n$ and $\Phi \ge 0$, so the real total is $O((n + m) \log n)$.
+$\square$
 
-That is the compact invariant behind the whole first starter.
+### Counterexample: make_root Without The Flip
 
-## Algorithm And Pseudocode
+Drop `flip(x)` from `make_root`. Take the path `1–2–3` (values 1, 2, 3) built with `par[]`, root `1`, and ask
+`path_sum(2, 3)`: the answer must be $2 + 3 = 5$. Without the flip, `make_root(2)` only accesses `2`, so `1` stays the
+root, and `access(3)` exposes `1–2–3`: the template returns 6 (both numbers computed by the page's model and asserted
+in `figures.test.ts`). The flip is what moves the root; `access` alone only reorganizes the paths. In the P3690 kit this
+bug fails 6 of the 7 edge cases.
 
-### Core Node Fields
+## Implementation
 
-Each auxiliary-tree node stores:
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `LinkCut(n)` | $O(n)$ | vertices `1..n`; optional build: `par[v] = parent` before any other call |
+| `access(x)`, `make_root(x)`, `find_root(x)` | $O(\log n)$ amortized | – |
+| `connected(u, v)` | $O(\log n)$ amortized | – |
+| `link(u, v)` | $O(\log n)$ amortized | returns `false` (no change) if `u`, `v` are connected, also `u == v` |
+| `cut(u, v)` | $O(\log n)$ amortized | returns `false` (no change) if `u–v` is not an edge |
+| `set(u, x)`, `add(u, x)` | $O(\log n)$ amortized | – |
+| `path_sum(u, v)` | $O(\log n)$ amortized | `u`, `v` connected (otherwise it returns `v`'s root-path sum) |
 
-- `ch[2]`: left/right child in the splay tree
-- `p`: auxiliary parent
-- `rev`: lazy reverse flag
-- `val`: node value
-- `sum`: aggregate of the auxiliary subtree
+### The Template
 
-### Core Operations
+<CodeFromFile path="templates/graphs/link-cut-tree.cpp" mark="32-41,43-62,64-80,82-102" />
 
-```text
-access(x):
-    last = null
-    y = x
-    while y != null:
-        splay(y)
-        right[y] = last
-        pull(y)
-        last = y
-        y = parent[y]
-    splay(x)
+The marked lines are the whole structure. `is_root` is the test for "top of a splay tree": the parent does not list
+`x` as a child. `flip` is eager: children swapped now, `rev` for the grandchildren; `push` hands it down. `rotate` is the
+splay page's with one change (`if (!is_root(p))`), and `splay` pushes its path top down from a stack before rotating.
+`access` is the loop of Shift 2; `make_root` adds the flip; `find_root` walks left to the top of the path, pushing, and
+splays the root it found. `link` and `cut` check their preconditions as proved above; `add` and `set` access the vertex
+first, so that only its own `sum` changes.
+
+**Pitfall: `path_sum` on different trees.** It does not check: after `make_root(u)`, `access(v)` exposes `v`'s own
+root path. Call `connected` first if the statement does not guarantee it.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/link-cut-tree/dynamictreelct.cpp" mark="93-111" />
+
+It is the template with `+` replaced by xor (`agg` instead of `sum`, `int` weights since $10^9 < 2^{30}$ and xor stays
+below $2^{30}$). The four operations map one to one: P3690's "link only if not connected" and "cut only if the edge
+exists" are exactly the template's `false` returns. Measured 0.13–0.40 s on the kit's max tests (limit 1 s). The
+Library Checker variant ([Dynamic Tree Vertex Add Path Sum](../../../practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum/))
+uses the template unchanged and shifts the 0-based input by one when reading.
+
+## Common Mistakes
+
+Each mistake comes with the test that exposes it (the kits' numbers, injected on purpose).
+
+**1. `is_root(x)` as `par[x] == 0`.** That is "root of the represented tree". With it, `splay` stops too early or
+rotates across a path-parent pointer and overwrites a child of the path-parent. P3690 kit: edges 1, 2, 4–7 and 13 of
+100 small seeds fail.
+
+**2. Pushing only `x` before splaying.** An ancestor's flip is still pending while `x` rotates. Path sums come out
+wrong (the template test fails at its first `path_sum` check); in the [counterexample's](#counterexample-make_root-without-the-flip)
+tree it already shows after one `make_root`.
+
+**3. `make_root` without the flip.** The [counterexample](#counterexample-make_root-without-the-flip): 6 instead of 5.
+P3690 kit: edges 1, 2, 4–7 and 22 of 100 seeds.
+
+**4. `cut` that checks only `ch[v][0] == u`.** On the path `1–2–3`, after `make_root(1)`, `access(3)`, node `1` can be
+`3`'s left child with `2` as its right child: the cut deletes a non-edge. Test: P3690 edge case 4 (`0 1 1`, then
+`2 1 3`); it was added because no random seed found it ([guided exercise 3](#guided-exercise)).
+
+**5. `link` without the connectivity check.** Linking two vertices of one tree creates a cycle in the pointers, and the
+next `splay` or `access` loops forever. P3690 kit: edges 2, 3, 5 time out, 40 of 100 seeds fail.
+
+**6. 0-based input used as is.** In the Library Checker problems vertex `0` is node `0`, the empty node of the
+template. Every query touching it corrupts the structure: edges 1–5 and 7 time out, 87 of 100 seeds fail. Shift once
+when reading.
+
+**7. `int` sums.** Library Checker values and additions reach $10^9$ each; a path of 8 such values already overflows a
+32-bit sum. Test: edge case 5 of the Library Checker kit (the only one that fails).
+
+**8. Move-to-root, or a `find_root` without its final splay.** Both give right answers. Move-to-root costs 1672
+rotations per `path_sum(k, n + 1 − k)` at $n = 2 \cdot 10^4$ instead of 7.28; a `find_root` that does not splay the root
+walks the whole path every time. Only the template test's cost bound catches them.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to link-cut
+trees.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Dynamic Tree, Luogu P3690 (motivating) | adjacency sets + DFS per operation, $O(n)$ | 7 |
+| Dynamic Tree Vertex Add Path Sum, Library Checker | adjacency sets + DFS per query | 7 |
+| Dynamic Tree Vertex Set Path Composite, Library Checker ([non-commutative](#non-commutative-path-aggregates)) | DFS, apply the functions one by one | 6 |
+
+<CodeFromFile path="solutions/graphs/link-cut-tree/dynamictreelct.gen.cpp" mark="11-19" />
+
+The marked lines are the edge list. Small inputs have $n \le 8$ and 14 operations; the generator tracks the forest by DFS
+so that every `0 x y` is legal. Max inputs have $n = 10^5$, $m = 3 \cdot 10^5$: $n - 1$ links build one tree, then a
+random tree with a random mix, a path queried end to end in alternating directions (every `make_root` reverses the
+whole path), a path swept with pairs `(k, n + 1 − k)` while vertices are re-hung, and a broom. Each max shape was
+validated by replaying it through the template (every query connected, every planned cut and link accepted).
+
+<CodeFromFile path="solutions/graphs/link-cut-tree/dynamictreelct.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh dynamictreelct 500` in `solutions/graphs/link-cut-tree` (Windows:
+`stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/graphs/link-cut-tree --max 4` from the repo root. The
+template has its own test, `link-cut-tree.test.cpp`: random links, cuts, sums, roots and LCAs against a
+brute-force forest, with the whole state checked after every operation (child and parent pointers, sums, and the
+represented forest read back from the splay trees must equal the brute force's edges), then four adversarial shapes on
+$2 \cdot 10^5$ vertices with a running bound on the work.
+
+**What the kit caught.** Mistakes 1, 3, 4, 5, 6 and 7 failed on the cases listed with them. In the template test, a
+`rotate` that updates `g` whenever it exists failed the forest check, a missing `pull` in `access` the sum check, a
+`cut` without the right-child test its return value, and move-to-root and a `find_root` without its splay the cost
+bound. In the composite kit, a `flip` that forgets to swap the two aggregates failed edge cases 2, 4 and 6 (paths read
+in the other direction).
+
+**When a test fails,** print the represented forest after each operation, read back from the arrays (the test's
+`represented_parent`: in-order of each splay tree with the flips applied, the first node's parent is the path-parent).
+If the forest is wrong, the bug is in `rotate`, `splay` or the link / cut pointers; if the forest is right but a sum is
+wrong, it is in `pull`, `flip` or `access`.
+
+**Edge-case checklist for link-cut trees:**
+
+- `n = 1`; `u == v` in a query, a link and a cut;
+- a cut of a non-edge between connected vertices (the `ch[u][1]` test), a cut repeated, a link of connected vertices;
+- the same edge cut and linked again, in the other order;
+- path queries in both directions after re-rooting at both ends;
+- a long path (deep splay trees) and a star (many path-parent pointers into one node);
+- 0-based input, values that overflow 32 bits.
+
+The generators cover every item.
+
+## Going Deeper
+
+Everything above is the core: the representation, `access`, `make_root`, `link`, `cut`, the proof and the tests. This
+layer is the reference: other aggregates and updates, subtree information with virtual children, special forests, top
+trees, and the history.
+
+## Variants
+
+### Non-Commutative Path Aggregates
+
+When the answer depends on the direction of the path (compose functions $f_{p_k}(\ldots f_{p_1}(x))$, a string read
+along the path, a matrix product), a sum is not enough: a flip reverses a path, and the aggregate of the reversed path
+is a different value. Keep **two** aggregates per node: `fwd` (the splay subtree read top to bottom) and `bwd` (bottom to
+top). `pull` composes `fwd` as left, self, right and `bwd` as right, self, left; `flip` swaps the children **and**
+`fwd` with `bwd`. After `make_root(u)`, `access(v)`, the answer is `fwd[v]`. The empty node's aggregates are the
+identity.
+
+Library Checker [Dynamic Tree Vertex Set Path Composite](https://judge.yosupo.jp/problem/dynamic_tree_vertex_set_path_composite)
+(linear functions modulo 998244353) is solved this way in
+[dynamictreevertexsetpathcomposite.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/graphs/link-cut-tree/dynamictreevertexsetpathcomposite.cpp),
+with a kit (6 edge cases, 0.18–0.54 s on the max tests).
+
+**Pitfall:** forgetting the swap in `flip`, or composing `bwd` in the forward order, gives right answers whenever the
+query direction matches the stored one. The kit's edge case 4 asks `(0, 3)` and `(3, 0)` on a path of four different
+functions, which catches both.
+
+### Lazy Path Updates
+
+"Add `c` to every vertex on the path `u`..`v`" (or multiply, or assign): `make_root(u)`, `access(v)`, then put a tag on
+`v`, the top of the splay tree that holds exactly the path. Each node keeps its splay-subtree size for `sum += c · size`.
+`push` hands down the update tags **and** the flip; the order between the update tags matters (multiply then add:
+$x \mapsto a x + b$ composes as in the previous variant), the flip commutes with both. Luogu P1501 (Tree II) is this with
+add, multiply and sums modulo 51061.
+
+**Pitfall:** `splay` must push the update tags too, before it rotates; a template that only collects the path for the
+flip will rotate under a pending addition.
+
+### Edge Values
+
+A vertex-valued structure cannot store a value on an edge as "the value of the child", because the child changes with
+every `make_root`. Instead create one extra node per edge: the edge `(u, v)` with weight `w` becomes the node `e` with
+value `w`, linked as `u–e–v`; vertices get the neutral value. Cut removes both links. Memory doubles (`n + m` nodes for
+`m` edges ever used; reuse ids of cut edges).
+
+The standard use is a **dynamic minimum spanning forest**: add edges in some order; when a new edge closes a cycle,
+`make_root(u)`, `access(v)` and find the maximum edge node on the path (store the arg-max); if it is heavier than the
+new edge, cut it and link the new one. NOI 2014 *Magic Forest* (P2387: sort by one weight, keep the spanning forest
+minimal in the other) and *minimum difference spanning tree* problems work this way, in $O(m \log n)$.
+
+### Subtree Aggregates With Virtual Children
+
+A splay tree only holds one path; the rest of a vertex's subtree hangs from it by path-parent pointers (its **virtual
+children**). Keep `virt[x]` = the sum of the totals of the splay trees hanging from `x`, and let `sum[x]` cover the splay
+subtree **and** everything hanging from it: `sum[x] = sum[l] + sum[r] + val[x] + virt[x]`. Two places change which
+children are virtual:
+
+- in `access`, before `ch[y][1] = last`: `virt[y] += sum[ch[y][1]] − sum[last]` (the old lower part starts hanging,
+  `last` stops hanging);
+- in `link(u, v)`: `access(v)` first (so `v` has no ancestor whose total would go stale), then `par[u] = v`,
+  `virt[v] += sum[u]`, `pull(v)`.
+
+`cut` removes a real child, so no `virt` changes. Then the subtree of `v` when `p` is its parent is
+`make_root(p)`, `access(v)`, `val[v] + virt[v]`: after the access nothing below `v` is on its path, so all of it hangs.
+The whole component of `u` is `sum[u]` after `access(u)`.
+
+<CodeFromFile path="templates/graphs/link-cut-tree-subtree-sum.cpp" mark="36,65-75,84-92,101-108" />
+
+The template [link-cut-tree-subtree-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/link-cut-tree-subtree-sum.cpp)
+has its own test (random links, cuts, additions, subtree and component sums against a brute-force forest, and `virt`
+recomputed from the path-parent pointers after every operation). It solves the
+[Euler tour tree's](../euler-tour-tree/) motivating problem as well; that page compares the two.
+
+**Pitfall: only invertible aggregates.** `virt` is updated by subtraction. For a subtree **maximum** keep a multiset
+(or a heap with lazy deletion) of the hanging totals per vertex instead of one number: $O(\log^2 n)$ per operation.
+Path and subtree aggregates at the same time need two fields (one with `virt`, one without).
+
+**Pitfall: link without `access(v)`.** Adding `sum[u]` to `v` alone leaves every splay ancestor of `v` with a stale
+total; the template test's sum check fails at once.
+
+Luogu P4219 (BJOI 2014, the load of an edge = the product of the vertex counts of its two sides) and CF 603E (odd
+components of a spanning forest) need exactly this.
+
+### A Fixed Root, LCA And Functional Forests
+
+Without `make_root` the tree keeps its root, `rev` and `flip` disappear, and `link(u, v)` requires `u` to be a root.
+Then `access(u)` followed by `access(v)` returns the **LCA** of `u` and `v` (the vertex where `v`'s climb joins the root
+path; the template test checks it). The depth of `x` is the size of its splay tree after `access(x)`, minus one.
+
+A **functional forest** ("from `i` jump to `i + k_i`; `k_i` changes; how many jumps until you leave?") is a rooted
+forest with an extra root `n + 1` for "outside": changing `k_i` is `cut(i)` from its parent plus `link(i, new
+parent)`, the answer is the depth of `i`. Luogu P3203 and CF 13E (which also asks for the last vertex before leaving:
+the second vertex of the root path) are this; both also have $O(\sqrt n)$ block solutions.
+
+### Variant Chooser
+
+| Need | Change to the template |
+| --- | --- |
+| path sum, xor, min, max (commutative) | change `pull` (and the identity at node 0) |
+| path composition, ordered product | `fwd` and `bwd`, swapped in `flip` |
+| add / multiply / assign on a path | update tags and sizes, pushed with the flip |
+| values on edges | one node per edge |
+| subtree or component sums of a changing tree | `virt[]` (this page) or an [Euler tour tree](../euler-tour-tree/) |
+| LCA, depth with a fixed root | no flip; `access` returns the LCA |
+
+## Special Cases And Optimizations
+
+- **Build in $O(n)$.** For a starting tree, set `par[v]` = its parent and nothing else: every vertex is then its own
+  preferred path, which is a valid state. $n - 1$ calls to `link` also work, in $O(n \log n)$.
+- **Fast input.** $3 \cdot 10^5$ lines: `scanf` or `cin` with `sync_with_stdio(false)`; the structure itself takes about
+  0.1–0.4 s on the max tests.
+- **Iterative everything.** Splay trees of a link-cut tree can be as deep as the represented paths ($10^5$); `splay`
+  collects the path in a vector and `access` is a loop, so there is no recursion to overflow.
+- **Checks for free.** `link` and `cut` already compute whether they are legal; returning `false` makes problems with
+  "ignore invalid operations" (P3690) direct, and turns a broken invariant in your own code into a visible failure.
+- **`splay(v)` in `link`.** It does not change the answer; it keeps the potential argument (and the running time on
+  adversarial links) intact. In the subtree variant it must be a full `access(v)`.
+
+## Connections And History
+
+- **Splay trees.** Each preferred path is a [splay tree](../../data-structures/splay-tree/) ordered by depth, with two
+  changes: the top of a splay tree is detected by `is_root` (path-parent pointers leave the splay tree), and the
+  reversal of `make_root` is the splay page's lazy reverse tag applied to a whole path.
+- **Heavy-light decomposition.** [HLD](../hld/) fixes the heavy paths once and puts them in a segment tree: simpler and
+  faster for a static tree. The link-cut tree's proof uses the same heavy / light classification, but only to count
+  how often the preferred paths change.
+- **Euler tour trees and DSU.** An [Euler tour tree](../euler-tour-tree/) keeps a tree as its Euler tour in a balanced
+  BST: subtree aggregates are intervals, but paths are not. Offline problems with only connectivity questions are
+  shorter with [DSU rollback](../../data-structures/dsu-rollback/). [Dynamic DP](../../dp/dynamic-dp/) runs a DP over
+  HLD chains, or over the preferred paths of a link-cut tree when the tree changes.
+- **Applications.** Sleator and Tarjan built the structure for network flow: Dinic's algorithm with dynamic trees runs
+  in $O(nm \log n)$; also nearest common ancestors, constrained minimum spanning trees and the network simplex method.
+- **Top trees (reading).** Top trees (Alstrup, Holm, de Lichtenberg and Thorup, 2005; self-adjusting top trees by
+  Tarjan and Werneck, 2005) decompose a tree into **clusters** joined by *rake* (merge a leaf cluster into its
+  neighbor) and *compress* (merge two clusters along a path), and keep path and subtree information, including
+  non-local queries (center, median, diameter), in $O(\log n)$ per update. Library Checker's own generators for the
+  dynamic-tree problems use a top tree. In contests, a link-cut tree with virtual children covers almost every use.
+- **History.** D. D. Sleator and R. E. Tarjan, *A data structure for dynamic trees* (STOC 1981, JCSS 1983), first with
+  biased search trees for the paths; the splay-tree version, with the access lemma doing all the work, is in their
+  *Self-adjusting binary search trees* (JACM 1985). R. E. Tarjan's book *Data Structures and Network Algorithms* (1983)
+  has a chapter on linking and cutting trees.
+
+## Check Yourself
+
+1. Which vertices does the splay tree of `v` hold right after `make_root(u)`, `access(v)`, and in which order?
+
+<Hint title="Answer">
+Exactly the path from `u` to `v`, in that order (in-order with the flips applied). That is why `sum[v]` is the path sum.
+</Hint>
+
+2. **Find the bug.** A student writes `access` as `for (y = x; y; y = par[y]) { splay(y); ch[y][1] = last; last = y; }` with `pull(y)` only after the loop. What breaks, and which check finds it?
+
+<Hint title="Answer">
+`sum[y]` is not recomputed after its right child changes, so every node passed on the way keeps a stale sum; only `x` is pulled. The template test's sum check fails (that is the injected "no pull in access" bug).
+</Hint>
+
+3. **Is the invariant still valid?** After `link(u, v)` you call `path_sum(u, v)` without any `access`. Is the path-parent pointer `par[u] = v` enough for the query?
+
+<Hint title="Answer">
+Yes: `path_sum` starts with `make_root(u)`, which accesses `u` and climbs through `par[u] = v` like through any path-parent pointer. The representation is valid right after `par[u] = v` (R2), and every operation begins with an access.
+</Hint>
+
+4. Why is it fine that `access` can make $n$ preferred-child switches in one call?
+
+<Hint title="Answer">
+The bound is amortized: switches to heavy edges are paid by an earlier fall of $H$, the number of heavy preferred edges, and there are only $O(\log n)$ light switches per access ([The Amortized Bound](#the-amortized-bound), part A). The first access after the `par[]` build of a path, for example, switches $n - 1$ times and then the path is one splay tree.
+</Hint>
+
+5. (Going Deeper) You need "subtree sum of `v` with parent `p`" and also "path sum". Can one `sum` field with `virt` serve both?
+
+<Hint title="Answer">
+No: with `virt` the field counts the hanging trees too, so the path part is lost. Keep two fields: `path` (left + self + right) and `total` (with `virt`).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) Online "connect", "destroy", "are `u` and `v` connected?" on a forest.
+   - (b) A fixed tree; add to a path, ask a path maximum.
+   - (c) A forest with links and cuts; ask the sum over the subtree of `v` when `p` is its parent.
+   - (d) A graph with cycles; edges added and removed, all known in advance; connectivity queries.
+   - (e) A forest with links and cuts; ask the maximum edge on a path, then replace it.
+   - (f) A fixed tree, subtree sums with point updates.
+
+<Hint title="Answer">
+(a) this page (P2147, DYNACON1). (b) [HLD](../hld/). (c) an [Euler tour tree](../euler-tour-tree/), or this page with [virtual children](#subtree-aggregates-with-virtual-children). (d) [offline dynamic connectivity](../../data-structures/dsu-rollback/). (e) this page with [edge nodes](#edge-values) (dynamic MST). (f) a [static Euler tour](../euler-tour-subtree/) and a Fenwick tree.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Luogu, SPOJ and Library Checker problems are placed in a tier by
+feel; Codeforces problems by rating. No VNOJ problem: VNOI Wiki has no article on link-cut trees.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P3690 【模板】动态树（LCT） (Dynamic Tree)', url: 'https://www.luogu.com.cn/problem/P3690', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Library Checker', name: 'Dynamic Tree Vertex Add Path Sum', url: 'https://judge.yosupo.jp/problem/dynamic_tree_vertex_add_path_sum', note: 'the template unchanged, 0-based input shifted once, long long sums (The Template)' },
+		{ judge: 'Luogu', name: 'P2147 [SDOI2008] 洞穴勘测 (Cave Exploration)', url: 'https://www.luogu.com.cn/problem/P2147', note: 'Connect / Destroy / Query on a forest, answer Yes or No: connected and the checked link / cut only (Implementation)' },
+		{ judge: 'SPOJ', name: 'DYNACON1 - Dynamic Tree Connectivity', url: 'https://www.spoj.com/problems/DYNACON1/', note: 'add / rem / conn on a forest, answer YES or NO (Implementation)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Library Checker', name: 'Dynamic Tree Vertex Set Path Composite', url: 'https://judge.yosupo.jp/problem/dynamic_tree_vertex_set_path_composite', note: 'linear functions composed along the path: fwd and bwd swapped by the flip, solved in the repo (Non-Commutative Path Aggregates)' },
+		{ judge: 'Luogu', name: 'P3203 [HNOI2010] 弹飞绵羊 (Bounce)', url: 'https://www.luogu.com.cn/problem/P3203', note: 'a functional forest: jumps to i + k_i, change k_i, count the jumps (A Fixed Root, LCA And Functional Forests)' },
+		{ judge: 'Luogu', name: 'P1501 [国家集训队] Tree II', url: 'https://www.luogu.com.cn/problem/P1501', note: 'path add, path multiply, path sum modulo 51061, with edge replacements: two update tags and the flip (Lazy Path Updates)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P4219 [BJOI2014] 大融合 (Great Fusion)', url: 'https://www.luogu.com.cn/problem/P4219', note: 'edges only added; the load of an edge = product of its two side sizes: subtree sizes with virtual children (Subtree Aggregates With Virtual Children)' },
+		{ judge: 'Luogu', name: 'P2387 [NOI2014] 魔法森林 (Magic Forest)', url: 'https://www.luogu.com.cn/problem/P2387', note: 'sort by one weight, keep a minimum spanning forest in the other with edge nodes and path maxima (Edge Values)' },
+		{ judge: 'Codeforces', name: '13E - Holes', url: 'https://codeforces.com/problemset/problem/13/E', rating: 2700, note: 'a functional forest that also asks for the last hole before leaving (A Fixed Root, LCA And Functional Forests)' },
+		{ judge: 'Codeforces', name: '603E - Pastoral Oddities', url: 'https://codeforces.com/problemset/problem/603/E', rating: 3000, note: 'a minimum spanning forest with component sizes, after every added edge: edge nodes plus virtual children (Subtree Aggregates With Virtual Children)' },
+		{ judge: 'Codeforces', name: "1137F - Matches Are Not a Child's Play", url: 'https://codeforces.com/problemset/problem/1137/F', rating: 3400, note: 'access paints the root path with a new color; a Fenwick tree over colors gives burning times (Invariant Of access)' },
+	]}
+/>
+
+For *Cave Exploration* (P2147):
+
+<Hint n={1}>
+"Connect" is always legal and "Destroy" always names an edge, so `link` and `cut` cannot fail; "Query" is `connected(u, v)`. With $n \le 10^4$ and $2 \cdot 10^5$ commands, use `scanf` (the statement asks for it).
+</Hint>
+
+For *Bounce* (P3203):
+
+<Hint n={1}>
+Add a vertex `n + 1` ("thrown out") and make `i + k_i` (or `n + 1`) the parent of `i`. The tree never needs `make_root`: the root stays `n + 1`.
+</Hint>
+
+<Hint n={2}>
+The answer for `i` is the number of vertices on the path from `i` to the root minus one: keep a size field and read it after `access(i)`. Changing `k_i` is `cut` from the old parent and `link` to the new one. Devices are numbered from 0.
+</Hint>
+
+For *Tree II* (P1501):
+
+<Hint n={1}>
+Keep `size`, `sum`, a multiply tag `mul` and an add tag `add` per node, applied as $x \mapsto \mathrm{mul} \cdot x + \mathrm{add}$ (multiply first). `push` hands both down together with the flip; all arithmetic modulo 51061 fits in 32 bits.
+</Hint>
+
+For *Great Fusion* (P4219):
+
+<Hint n={1}>
+All values are 1, so subtree sums are sizes. The load of the edge `(x, y)` is `subtree_sum(x, y) * subtree_sum(y, x)` with the [subtree template](#subtree-aggregates-with-virtual-children); the product needs `long long`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Link-cut trees: contest checklist">
+
+**Key takeaways:**
+
+- Preferred paths in splay trees ordered by depth; the top node's `par` is a path-parent pointer.
+- `access(x)`: splay, `ch[y][1] = last`, pull, climb; root..`x` becomes one splay tree.
+- `make_root(u)` = `access(u)` + flip; then `access(v)` exposes exactly `u`..`v`.
+- `link` checks `find_root(v) != u`; `cut` checks `ch[v][0] == u && !ch[u][1]`.
+- $O(\log n)$ amortized: heavy-light counting + the access lemma.
+
+**Recognition cues:** "add / remove an edge online, the graph stays a forest", path aggregates or connectivity
+between changes, jumps `i → i + k_i` with changing `k_i`.
+
+**Core to know by heart:**
+
+```cpp
+int access(int x) {
+    int last = 0;
+    for (int y = x; y; last = y, y = par[y]) {
+        splay(y);
+        ch[y][1] = last;
+        pull(y);
+    }
+    splay(x);
+    return last;
+}
 ```
 
-```text
-makeroot(x):
-    access(x)
-    toggle_reverse(x)
-```
+**Before submitting:**
 
-```text
-find_root(x):
-    access(x)
-    while left[x] exists:
-        push(x)
-        x = left[x]
-    splay(x)
-    return x
-```
+- `is_root` means top of the splay tree; `splay` pushes its whole path first ([mistakes 1 and 2](#common-mistakes));
+- the flip in `make_root`; both checks in `cut`, the check in `link` ([mistakes 3–5](#common-mistakes));
+- shift 0-based input, `long long` sums ([mistakes 6 and 7](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
 
-```text
-link(u, v):
-    makeroot(u)
-    if find_root(v) == u:
-        fail
-    parent[u] = v
-```
+**Limits ↔ complexity:** $n, m \le 3 \cdot 10^5$: 0.1–0.5 s; with `virt` or lazy tags about twice that.
 
-```text
-cut(u, v):
-    makeroot(u)
-    access(v)
-    if left[v] != u or right[u] != null:
-        fail
-    left[v] = null
-    parent[u] = null
-    pull(v)
-```
+</Aside>
 
-```text
-path_sum(u, v):
-    makeroot(u)
-    access(v)
-    return sum[v]
-```
+<TeacherNote>
+**45-minute lesson.**
 
-## Complexity And Tradeoffs
+1. (5 min) P3690 by brute force: $3 \cdot 10^{10}$ steps; why HLD cannot be rebuilt after each cut.
+2. (10 min) The overview figure: represented tree, preferred paths, splay trees, path-parent pointers.
+3. (15 min) `access` and `make_root` on the worked example with the player; students predict each switch.
+4. (10 min) `link` and `cut` with their checks; guided exercise 3 (the `ch[u][1]` trap).
+5. (5 min) The amortized bound: statement and the heavy-light idea.
 
-- each operation is amortized `O(log n)`
-- memory is `O(n)`
+**Homework:** P3690 with the template, then P2147.
 
-Tradeoffs against nearby lanes:
+**90-minute lesson.** The 45 minutes above, then:
 
-- compared with [Heavy-Light Decomposition](../hld/):
-  - LCT handles online topology changes
-  - HLD is simpler and usually preferable when the tree is static
-- compared with [Euler Tour / Subtree Queries](../euler-tour-subtree/):
-  - LCT handles dynamic paths
-  - Euler flattening is dramatically simpler for static rooted subtrees
-- compared with [DSU Rollback](../../data-structures/dsu-rollback/):
-  - LCT is online and path-aware
-  - DSU rollback is offline and component-oriented
+6. (20 min) The proof in full: part A (heavy preferred edges), part B (weighted access lemma, telescoping).
+7. (15 min) Non-commutative aggregates (`fwd` / `bwd`) and lazy path updates.
+8. (10 min) Virtual children: subtree sums; where an Euler tour tree is simpler.
 
-## Implementation Notes
+**Homework:** Library Checker Path Composite, P1501; strong students P4219 and P2387.
 
-- The repo starter is **vertex-valued** and exposes **point add + path sum**.
-- It does **not** promise:
-  - subtree aggregates
-  - generic lazy path updates
-  - non-commutative path folds
-  - edge-valued conventions
-- `is_root(x)` means "root of the current auxiliary splay tree".
-- Always push reverse flags down the whole splay path before rotating.
-- `cut(u, v)` should fail fast if the edge is not present.
-- For contest code, choose one exact route first and keep the contract narrow.
+**Board example:** the worked example (6 vertices, `s4-6 c2-5 l5-4 s1-6`).
 
-## Practice Archetypes
+**Questions to ask:** "Which vertex is the root after `make_root(4)`, and which nodes moved?" "Why does `access` attach the path below as the right child?" "What does `par` mean for a node that is the top of its splay tree?" "Why must `cut` look at `u`'s right child?"
 
-- dynamic forest connectivity with explicit `link` / `cut`
-- path sum / max / xor under topology changes
-- reroot one tree, then expose/query one new path
-- tasks where static HLD would need a full rebuild after each update
+**Typical mistakes:** mistakes 1 and 2 (is_root, pushing the path) are the most frequent and give loops or wrong sums; mistake 4 passes every random test.
+</TeacherNote>
 
-## References And Repo Anchors
+## References And Next Steps
 
-- original paper: [Sleator and Tarjan - A Data Structure for Dynamic Trees](https://www.cs.cmu.edu/~sleator/papers/dynamic-trees.pdf)
-- trusted guide: [USACO Guide - Link Cut Tree](https://usaco.guide/adv/link-cut-tree?lang=cpp)
-- trusted guide: [OI Wiki - Link-Cut Tree](https://en.oi-wiki.org/ds/lct/)
-- verifier / flagship problem: [Library Checker - Dynamic Tree Vertex Add Path Sum](https://judge.yosupo.jp/problem/dynamic_tree_vertex_add_path_sum)
+**References (cross-checked):**
 
-Repo anchors:
+- D. D. Sleator, R. E. Tarjan, [*A Data Structure for Dynamic Trees*](https://www.cs.cmu.edu/~sleator/papers/dynamic-trees.pdf), JCSS 26(3), 1983 (preferred paths, expose, evert, heavy / light counting of splices: Theorem 2; the applications).
+- D. D. Sleator, R. E. Tarjan, [*Self-Adjusting Binary Search Trees*](https://www.cs.cmu.edu/~sleator/papers/self-adjusting.pdf), JACM 32(3), 1985 (the access lemma for arbitrary weights, Lemma 1; link-cut trees on splay trees with virtual trees, evert as a reversal bit).
+- E. Demaine et al., [MIT 6.851 Lecture 19 notes](https://courses.csail.mit.edu/6.851/spring12/scribe/L19.pdf) (link-cut trees, the $O(\log^2 n)$ and $O(\log n)$ proofs).
+- S. Alstrup, J. Holm, K. de Lichtenberg, M. Thorup, *Maintaining information in fully dynamic trees with top trees*, ACM Transactions on Algorithms 1(2), 2005; R. E. Tarjan, R. F. Werneck, *Self-adjusting top trees*, SODA 2005.
+- [Luogu P3690](https://www.luogu.com.cn/problem/P3690) (statement, limits and both samples checked 2026-12-03); [Library Checker dynamic-tree problems](https://judge.yosupo.jp/problem/dynamic_tree_vertex_add_path_sum) (statements from the library-checker-problems repository).
+- [USACO Guide: Link Cut Tree](https://usaco.guide/adv/link-cut-tree?lang=cpp). Going further (Chinese): [OI Wiki: Link-Cut Tree](https://oi-wiki.org/ds/lct/) (Chinese).
 
-- starter: [link-cut-tree-path-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/link-cut-tree-path-sum.cpp)
-- hot sheet: [Link-Cut Tree hot sheet](../../../notebook/link-cut-tree-hot-sheet/)
-- flagship note: [Dynamic Tree Vertex Add Path Sum](../../../practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum/)
-- static-path compare point: [Heavy-Light Decomposition](../hld/)
-- static-subtree compare point: [Euler Tour / Subtree Queries](../euler-tour-subtree/)
+**Repo anchors:**
 
-## Related Topics
+- Templates: [link-cut-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/link-cut-tree.cpp) and [link-cut-tree-subtree-sum.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/link-cut-tree-subtree-sum.cpp) (each with its `.test.cpp`)
+- Notes: [Dynamic Tree (P3690)](../../../practice/ladders/graphs/link-cut-tree/dynamictreelct/), [Dynamic Tree Vertex Add Path Sum](../../../practice/ladders/graphs/link-cut-tree/dynamictreevertexaddpathsum/), [Dynamic Tree Vertex Set Path Composite](../../../practice/ladders/graphs/link-cut-tree/dynamictreevertexsetpathcomposite/), [Link-Cut Tree ladder](../../../practice/ladders/graphs/link-cut-tree/)
+- Solutions with kits: [solutions/graphs/link-cut-tree](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/graphs/link-cut-tree)
+- [Link-Cut Tree hot sheet](../../../notebook/link-cut-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-- [Trees](../trees/)
-- [Euler Tour / Subtree Queries](../euler-tour-subtree/)
-- [Heavy-Light Decomposition](../hld/)
-- [Centroid Decomposition](../centroid-decomposition/)
-- [DSU Rollback / Offline Dynamic Connectivity](../../data-structures/dsu-rollback/)
+**What to learn next:** [Euler Tour Tree](../euler-tour-tree/) for subtree queries on a changing tree,
+[Dynamic DP](../../dp/dynamic-dp/) for DP on changing paths, and [MST](../mst/) for the dynamic spanning forest of
+[Edge Values](#edge-values).

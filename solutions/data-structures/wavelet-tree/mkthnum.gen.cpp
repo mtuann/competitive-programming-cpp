@@ -11,6 +11,10 @@
 //   2. n = 1
 //   3. values -10^9 and 10^9 with k = 1 and k = length
 //   4. every question on the whole array, k = 1..n
+//   5. increasing values, every (i, j, k) with n = 6 (the answer is a[i + k - 1])
+//   6. decreasing values, every (i, j, k) with n = 6 (the answer is a[j - k + 1])
+//   7. n = 2: every question
+//   8. sixteen values: every single-element question i = j, k = 1 (a leaf path for each value)
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +58,25 @@ bool edge(int c) {
             vector<long long> a = distinct(9, 20);
             vector<Q> qs;
             for (int k = 1; k <= 9; ++k) qs.push_back({1, 9, k});
+            print(a, qs);
+            break;
+        }
+        case 5:
+        case 6: {
+            vector<long long> a = {-5, -2, 0, 3, 8, 13};
+            if (c == 6) reverse(a.begin(), a.end());
+            vector<Q> qs;
+            for (int i = 1; i <= 6; ++i)
+                for (int j = i; j <= 6; ++j)
+                    for (int k = 1; k <= j - i + 1; ++k) qs.push_back({i, j, k});
+            print(a, qs);
+            break;
+        }
+        case 7: print({4, -4}, {{1, 1, 1}, {2, 2, 1}, {1, 2, 1}, {1, 2, 2}}); break;
+        case 8: {
+            vector<long long> a = distinct(16, 1000000000);
+            vector<Q> qs;
+            for (int i = 1; i <= 16; ++i) qs.push_back({i, i, 1});
             print(a, qs);
             break;
         }

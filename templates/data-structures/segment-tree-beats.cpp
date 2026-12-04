@@ -1,282 +1,174 @@
-// Template: Segment Tree Beats
-// Signal: one mutable array with online range chmin, range chmax, range add,
-// and range sum queries, where plain lazy tags cannot summarize the clamp
-// operations without richer node summaries.
-// Assumes: zero-based half-open intervals [l, r); canonical beats lane only:
-// range_chmin, range_chmax, range_add, and range_sum on long long values.
-// Exposes: SegmentTreeBeats with build(a), range_chmin(), range_chmax(),
-// range_add(), and range_sum().
-// Complexity: O(n) build, O(log n) range_sum, O(log n) range_add, and
-// amortized heavy near-logarithmic range_chmin/range_chmax updates.
-// Main trap: calling the O(1) cap update when the strict second-extremum
-// condition does not hold, or assuming this starter covers modulo/historic
-// variants.
+// Template: Segment Tree Beats, full version (range chmin, chmax, add; range sum, max, min)
+// Signal: one mutable array with online "a[i] = min(a[i], x)", "a[i] = max(a[i], x)", "a[i] += x" on ranges
+//         and range sums, where one plain lazy tag cannot describe a clamp.
+// Assumes: 1-based a[1..n] (a[0] unused); node 1 is the root over [1, n], node v has children 2v and 2v + 1;
+//          inclusive ranges [l, r] with 1 <= l <= r <= n; |values| <= about 10^17 and sums fit in long long.
+// Exposes: SegTreeBeats(n), build(a) with a.size() = n + 1, range_chmin(l, r, x), range_chmax(l, r, x),
+//          range_add(l, r, x), range_sum(l, r), range_max(l, r), range_min(l, r).
+// Complexity: O(n) build; add / sum / max / min O(log n); chmin and chmax O(log n) amortized without
+//             range_add, O(log^2 n) amortized with it (both bounds tight). Memory 4n nodes of 56 bytes.
+// Main trap: the O(1) clamp of a node is valid only when max2 < x (chmin) or x < min2 (chmax); a node with one
+//            or two distinct values is both a "max" and a "min" node, so each clamp must repair the other side.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/segment-tree-beats/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree-beats/rangechminchmaxaddrangesum/
 
 #include <algorithm>
+#include <climits>
 #include <iostream>
-#include <limits>
 #include <vector>
 
 using namespace std;
 
-struct SegmentTreeBeats {
-    static constexpr long long INF = (1LL << 60);
+struct SegTreeBeats {
+    static constexpr long long NEG = LLONG_MIN, POS = LLONG_MAX;  // "no second maximum / minimum"
 
     struct Node {
-        long long sum = 0;
-        long long max1 = -INF, max2 = -INF;
-        int maxc = 0;
-        long long min1 = INF, min2 = INF;
-        int minc = 0;
-        long long add = 0;
+        long long sum = 0, max1 = NEG, max2 = NEG, min1 = POS, min2 = POS, add = 0;
+        int maxc = 0, minc = 0;  // how many values equal max1 / min1
     };
 
-    int n = 0;
-    vector<Node> st;
+    int n;
+    vector<Node> t;
 
-    SegmentTreeBeats() = default;
+    explicit SegTreeBeats(int n) : n(n), t(4 * n) {}
 
-    explicit SegmentTreeBeats(const vector<long long>& a) {
-        build(a);
-    }
-
-    void build(const vector<long long>& a) {
-        n = static_cast<int>(a.size());
-        if (n == 0) {
-            st.assign(1, Node());
-            return;
-        }
-        st.assign(4 * n, Node());
-        build(1, 0, n, a);
-    }
-
-    void range_chmin(int l, int r, long long x) {
-        if (l >= r || n == 0) {
-            return;
-        }
-        range_chmin(1, 0, n, l, r, x);
-    }
-
-    void range_chmax(int l, int r, long long x) {
-        if (l >= r || n == 0) {
-            return;
-        }
-        range_chmax(1, 0, n, l, r, x);
-    }
-
-    void range_add(int l, int r, long long x) {
-        if (l >= r || n == 0) {
-            return;
-        }
-        range_add(1, 0, n, l, r, x);
-    }
-
-    long long range_sum(int l, int r) {
-        if (l >= r || n == 0) {
-            return 0;
-        }
-        return range_sum(1, 0, n, l, r);
-    }
+    void build(const vector<long long> &a) { build(1, 1, n, a); }
+    void range_chmin(int l, int r, long long x) { chmin(1, 1, n, l, r, x); }
+    void range_chmax(int l, int r, long long x) { chmax(1, 1, n, l, r, x); }
+    void range_add(int l, int r, long long x) { add(1, 1, n, l, r, x); }
+    long long range_sum(int l, int r) { return query(1, 1, n, l, r, 0); }
+    long long range_max(int l, int r) { return query(1, 1, n, l, r, 1); }
+    long long range_min(int l, int r) { return query(1, 1, n, l, r, 2); }
 
 private:
-    static Node make_leaf(long long x) {
-        Node node;
-        node.sum = x;
-        node.max1 = node.min1 = x;
-        node.max2 = -INF;
-        node.min2 = INF;
-        node.maxc = node.minc = 1;
-        return node;
+    void pull(int v) {
+        const Node &a = t[2 * v], &b = t[2 * v + 1];
+        Node &c = t[v];
+        c.sum = a.sum + b.sum;
+        if (a.max1 == b.max1) c.max1 = a.max1, c.maxc = a.maxc + b.maxc, c.max2 = max(a.max2, b.max2);
+        else if (a.max1 > b.max1) c.max1 = a.max1, c.maxc = a.maxc, c.max2 = max(a.max2, b.max1);
+        else c.max1 = b.max1, c.maxc = b.maxc, c.max2 = max(a.max1, b.max2);
+        if (a.min1 == b.min1) c.min1 = a.min1, c.minc = a.minc + b.minc, c.min2 = min(a.min2, b.min2);
+        else if (a.min1 < b.min1) c.min1 = a.min1, c.minc = a.minc, c.min2 = min(a.min2, b.min1);
+        else c.min1 = b.min1, c.minc = b.minc, c.min2 = min(a.min1, b.min2);
     }
 
-    void build(int p, int l, int r, const vector<long long>& a) {
-        if (r - l == 1) {
-            st[p] = make_leaf(a[l]);
-            return;
-        }
-        int m = (l + r) / 2;
-        build(p * 2, l, m, a);
-        build(p * 2 + 1, m, r, a);
-        pull(p);
+    void apply_add(int v, int len, long long x) {
+        Node &c = t[v];
+        c.sum += x * len;
+        c.max1 += x, c.min1 += x, c.add += x;
+        if (c.max2 != NEG) c.max2 += x;
+        if (c.min2 != POS) c.min2 += x;
     }
 
-    void pull(int p) {
-        const Node& a = st[p * 2];
-        const Node& b = st[p * 2 + 1];
-        Node node;
-        node.sum = a.sum + b.sum;
-
-        if (a.max1 > b.max1) {
-            node.max1 = a.max1;
-            node.maxc = a.maxc;
-            node.max2 = max(a.max2, b.max1);
-        } else if (a.max1 < b.max1) {
-            node.max1 = b.max1;
-            node.maxc = b.maxc;
-            node.max2 = max(a.max1, b.max2);
-        } else {
-            node.max1 = a.max1;
-            node.maxc = a.maxc + b.maxc;
-            node.max2 = max(a.max2, b.max2);
-        }
-
-        if (a.min1 < b.min1) {
-            node.min1 = a.min1;
-            node.minc = a.minc;
-            node.min2 = min(a.min2, b.min1);
-        } else if (a.min1 > b.min1) {
-            node.min1 = b.min1;
-            node.minc = b.minc;
-            node.min2 = min(a.min1, b.min2);
-        } else {
-            node.min1 = a.min1;
-            node.minc = a.minc + b.minc;
-            node.min2 = min(a.min2, b.min2);
-        }
-
-        st[p] = node;
+    // Lower the maxima of v to x; valid when max2 < x. The minimum side changes too if a maximum is also a
+    // minimum (one distinct value) or the second minimum (two distinct values).
+    void apply_chmin(int v, long long x) {
+        Node &c = t[v];
+        if (c.max1 <= x) return;
+        c.sum -= (c.max1 - x) * c.maxc;
+        if (c.min1 == c.max1) c.min1 = x;
+        else if (c.min2 == c.max1) c.min2 = x;
+        c.max1 = x;
     }
 
-    void apply_add(int p, int len, long long x) {
-        Node& node = st[p];
-        node.sum += x * len;
-        node.max1 += x;
-        if (node.max2 != -INF) {
-            node.max2 += x;
-        }
-        node.min1 += x;
-        if (node.min2 != INF) {
-            node.min2 += x;
-        }
-        node.add += x;
+    void apply_chmax(int v, long long x) {
+        Node &c = t[v];
+        if (c.min1 >= x) return;
+        c.sum += (x - c.min1) * c.minc;
+        if (c.max1 == c.min1) c.max1 = x;
+        else if (c.max2 == c.min1) c.max2 = x;
+        c.min1 = x;
     }
 
-    void apply_chmin(int p, long long x) {
-        Node& node = st[p];
-        if (node.max1 <= x) {
-            return;
+    // The pending add first, then the parent's max and min caps.
+    void push(int v, int tl, int tr) {
+        int tm = (tl + tr) / 2;
+        if (t[v].add != 0) {
+            apply_add(2 * v, tm - tl + 1, t[v].add);
+            apply_add(2 * v + 1, tr - tm, t[v].add);
+            t[v].add = 0;
         }
-        node.sum += (x - node.max1) * node.maxc;
-        if (node.min1 == node.max1) {
-            node.min1 = x;
-        } else if (node.min2 == node.max1) {
-            node.min2 = x;
-        }
-        node.max1 = x;
-    }
-
-    void apply_chmax(int p, long long x) {
-        Node& node = st[p];
-        if (node.min1 >= x) {
-            return;
-        }
-        node.sum += (x - node.min1) * node.minc;
-        if (node.max1 == node.min1) {
-            node.max1 = x;
-        } else if (node.max2 == node.min1) {
-            node.max2 = x;
-        }
-        node.min1 = x;
-    }
-
-    void push(int p, int l, int r) {
-        if (r - l == 1) {
-            st[p].add = 0;
-            return;
-        }
-
-        int m = (l + r) / 2;
-        if (st[p].add != 0) {
-            apply_add(p * 2, m - l, st[p].add);
-            apply_add(p * 2 + 1, r - m, st[p].add);
-            st[p].add = 0;
-        }
-
-        if (st[p * 2].max1 > st[p].max1) {
-            apply_chmin(p * 2, st[p].max1);
-        }
-        if (st[p * 2 + 1].max1 > st[p].max1) {
-            apply_chmin(p * 2 + 1, st[p].max1);
-        }
-        if (st[p * 2].min1 < st[p].min1) {
-            apply_chmax(p * 2, st[p].min1);
-        }
-        if (st[p * 2 + 1].min1 < st[p].min1) {
-            apply_chmax(p * 2 + 1, st[p].min1);
+        for (int c : {2 * v, 2 * v + 1}) {
+            apply_chmin(c, t[v].max1);
+            apply_chmax(c, t[v].min1);
         }
     }
 
-    void range_chmin(int p, int l, int r, int ql, int qr, long long x) {
-        if (qr <= l || r <= ql || st[p].max1 <= x) {
+    void build(int v, int tl, int tr, const vector<long long> &a) {
+        if (tl == tr) {
+            Node &c = t[v];
+            c.sum = c.max1 = c.min1 = a[tl];
+            c.max2 = NEG, c.min2 = POS, c.maxc = c.minc = 1, c.add = 0;
             return;
         }
-        if (ql <= l && r <= qr && st[p].max2 < x) {
-            apply_chmin(p, x);
-            return;
-        }
-        push(p, l, r);
-        int m = (l + r) / 2;
-        range_chmin(p * 2, l, m, ql, qr, x);
-        range_chmin(p * 2 + 1, m, r, ql, qr, x);
-        pull(p);
+        int tm = (tl + tr) / 2;
+        build(2 * v, tl, tm, a);
+        build(2 * v + 1, tm + 1, tr, a);
+        pull(v);
     }
 
-    void range_chmax(int p, int l, int r, int ql, int qr, long long x) {
-        if (qr <= l || r <= ql || st[p].min1 >= x) {
+    void chmin(int v, int tl, int tr, int l, int r, long long x) {
+        if (r < tl || tr < l || t[v].max1 <= x) return;
+        if (l <= tl && tr <= r && t[v].max2 < x) {
+            apply_chmin(v, x);
             return;
         }
-        if (ql <= l && r <= qr && st[p].min2 > x) {
-            apply_chmax(p, x);
-            return;
-        }
-        push(p, l, r);
-        int m = (l + r) / 2;
-        range_chmax(p * 2, l, m, ql, qr, x);
-        range_chmax(p * 2 + 1, m, r, ql, qr, x);
-        pull(p);
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        chmin(2 * v, tl, tm, l, r, x);
+        chmin(2 * v + 1, tm + 1, tr, l, r, x);
+        pull(v);
     }
 
-    void range_add(int p, int l, int r, int ql, int qr, long long x) {
-        if (qr <= l || r <= ql) {
+    void chmax(int v, int tl, int tr, int l, int r, long long x) {
+        if (r < tl || tr < l || t[v].min1 >= x) return;
+        if (l <= tl && tr <= r && t[v].min2 > x) {
+            apply_chmax(v, x);
             return;
         }
-        if (ql <= l && r <= qr) {
-            apply_add(p, r - l, x);
-            return;
-        }
-        push(p, l, r);
-        int m = (l + r) / 2;
-        range_add(p * 2, l, m, ql, qr, x);
-        range_add(p * 2 + 1, m, r, ql, qr, x);
-        pull(p);
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        chmax(2 * v, tl, tm, l, r, x);
+        chmax(2 * v + 1, tm + 1, tr, l, r, x);
+        pull(v);
     }
 
-    long long range_sum(int p, int l, int r, int ql, int qr) {
-        if (qr <= l || r <= ql) {
-            return 0;
+    void add(int v, int tl, int tr, int l, int r, long long x) {
+        if (r < tl || tr < l) return;
+        if (l <= tl && tr <= r) {
+            apply_add(v, tr - tl + 1, x);
+            return;
         }
-        if (ql <= l && r <= qr) {
-            return st[p].sum;
-        }
-        push(p, l, r);
-        int m = (l + r) / 2;
-        return range_sum(p * 2, l, m, ql, qr) +
-               range_sum(p * 2 + 1, m, r, ql, qr);
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        add(2 * v, tl, tm, l, r, x);
+        add(2 * v + 1, tm + 1, tr, l, r, x);
+        pull(v);
+    }
+
+    // kind 0 = sum, 1 = max, 2 = min
+    long long query(int v, int tl, int tr, int l, int r, int kind) {
+        if (r < tl || tr < l) return kind == 0 ? 0 : kind == 1 ? NEG : POS;
+        if (l <= tl && tr <= r) return kind == 0 ? t[v].sum : kind == 1 ? t[v].max1 : t[v].min1;
+        push(v, tl, tr);
+        int tm = (tl + tr) / 2;
+        long long a = query(2 * v, tl, tm, l, r, kind), b = query(2 * v + 1, tm + 1, tr, l, r, kind);
+        return kind == 0 ? a + b : kind == 1 ? max(a, b) : min(a, b);
     }
 };
 
 int main() {
-    vector<long long> a = {5, 1, 7, 3};
-    SegmentTreeBeats st(a);
-
-    st.range_chmin(0, 4, 4);  // [4, 1, 4, 3]
-    st.range_add(1, 3, 2);    // [4, 3, 6, 3]
-    st.range_chmax(0, 2, 5);  // [5, 5, 6, 3]
-
-    cout << st.range_sum(0, 4) << '\n';
-    cout << st.range_sum(1, 3) << '\n';
+    // Library Checker sample, converted once to 1-based inclusive ranges.
+    SegTreeBeats st(5);
+    st.build({0, 1, 2, 3, 4, 5});
+    cout << st.range_sum(1, 5) << '\n';  // 15
+    st.range_add(3, 4, 100);              // 1 2 103 104 5
+    cout << st.range_sum(1, 3) << '\n';  // 106
+    st.range_chmin(2, 3, 10);             // 1 2 10 104 5
+    cout << st.range_sum(3, 5) << '\n';  // 119
+    st.range_chmax(3, 5, 20);             // 1 2 20 104 20
+    cout << st.range_sum(1, 5) << '\n';  // 147
     return 0;
 }

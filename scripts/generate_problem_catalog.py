@@ -378,6 +378,7 @@ NOTE_JUDGES = {
     "Codeforces",
     "Codeforces Gym",
     "E-olymp",
+    "HDU",
     "Kattis",
     "LeetCode",
     "Library Checker",
