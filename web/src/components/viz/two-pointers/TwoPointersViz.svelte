@@ -213,6 +213,6 @@
 		color: var(--sl-color-white);
 	}
 	.stats b.over {
-		color: var(--cp-mark-bad);
+		color: var(--cp-mark-bad-ink);
 	}
 </style>

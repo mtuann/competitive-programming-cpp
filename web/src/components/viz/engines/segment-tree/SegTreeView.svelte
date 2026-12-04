@@ -13,6 +13,7 @@
 	import type { Lang } from '../../kit/types';
 	import { stLabels } from './labels';
 	import { NODE_H, intervalText, layoutShape, type StFrame } from './types';
+	import { scrollRegion } from '../../kit/scroll-region';
 
 	interface Props {
 		frame: StFrame;
@@ -31,7 +32,7 @@
 </script>
 
 <div class="cpv-stack st">
-	<div class="cpv-scroll">
+	<div class="cpv-scroll" use:scrollRegion>
 		<div class="st-pic" style={`max-width:${L.width}px;min-width:${Math.ceil(L.width * minScale)}px`}>
 			<svg class="cpv-svg" viewBox={`0 0 ${L.width} ${L.height}`} role="img" aria-label={aria}>
 				{#if frame.title}<text class="cpv-title" x="1" y="12">{frame.title}</text>{/if}
@@ -127,13 +128,13 @@
 		font-size: 9px;
 	}
 	.st-ptr[data-mark] .cpv-pointer {
-		fill: var(--cp-mark-color);
+		fill: var(--cp-mark-ink); /* text: the 4.5:1 ink of the mark (theme.css) */
 	}
 	.st-tag[data-mark] rect {
 		stroke: var(--cp-mark-color);
 		stroke-width: 1.6;
 	}
 	.st-tag[data-mark] .cpv-pointer {
-		fill: var(--cp-mark-color);
+		fill: var(--cp-mark-ink);
 	}
 </style>

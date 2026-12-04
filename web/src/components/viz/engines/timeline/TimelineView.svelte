@@ -179,14 +179,15 @@
 	.note {
 		font-size: 12px;
 	}
+	/* note text: the -ink tokens (theme.css), 4.5:1 where the mark fills are not (amber on light) */
 	.note[data-note='done'] {
-		fill: var(--cp-mark-done);
+		fill: var(--cp-mark-done-ink);
 	}
 	.note[data-note='bad'] {
-		fill: var(--cp-mark-bad);
+		fill: var(--cp-mark-bad-ink);
 	}
 	.note[data-note='active'] {
-		fill: var(--cp-viz-active);
+		fill: var(--cp-mark-active-ink);
 	}
 	[data-mark='active'] {
 		--tl-c: var(--cp-viz-active);

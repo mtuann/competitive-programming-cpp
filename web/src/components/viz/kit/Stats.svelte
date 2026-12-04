@@ -26,20 +26,26 @@
 	b {
 		color: var(--sl-color-white);
 	}
+	/* text colors: the -ink tokens (theme.css), which meet 4.5:1 where the shape fills would not */
 	b[data-mark='active'] {
-		color: var(--cp-viz-active);
+		color: var(--cp-mark-active-ink);
 		opacity: 1;
 	}
 	b[data-mark='visited'] {
-		color: var(--cp-viz-visited);
+		color: var(--cp-mark-visited-ink);
 	}
 	b[data-mark='done'] {
-		color: var(--cp-mark-done);
+		color: var(--cp-mark-done-ink);
 	}
 	b[data-mark='candidate'] {
-		color: var(--cp-mark-candidate);
+		color: var(--cp-mark-candidate-ink);
 	}
 	b[data-mark='bad'] {
-		color: var(--cp-mark-bad);
+		color: var(--cp-mark-bad-ink);
+	}
+	/* muted: a gray value at full opacity, not the global 0.35 fade (that fade made the text unreadable) */
+	b[data-mark='muted'] {
+		color: var(--cp-mark-muted-ink);
+		opacity: 1;
 	}
 </style>

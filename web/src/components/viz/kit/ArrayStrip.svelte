@@ -2,6 +2,7 @@
 	import ArrowMarkers from './ArrowMarkers.svelte';
 	import { arcPath, arrowUrl } from './arrows';
 	import { rangeLevels, type Mark } from './marks';
+	import { scrollRegion } from './scroll-region';
 
 	interface Pointer {
 		/** Cell index (in the same numbering as `values`, i.e. 0-based position in the array). */
@@ -196,7 +197,7 @@
 
 {#snippet body()}
 	{#if minScale}
-		<div class="cpv-scroll">{@render drawing()}</div>
+		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
 	{:else}
 		{@render drawing()}
 	{/if}
@@ -212,7 +213,9 @@
 	.strip-mk[data-mark] .cpv-bracket {
 		stroke: var(--cp-mark-color);
 	}
-	.strip-mk[data-mark] .cpv-pointer,
+	.strip-mk[data-mark] .cpv-pointer {
+		fill: var(--cp-mark-ink); /* text: the 4.5:1 ink of the mark (theme.css) */
+	}
 	.strip-mk[data-mark] .cpv-pointer-head {
 		fill: var(--cp-mark-color);
 	}

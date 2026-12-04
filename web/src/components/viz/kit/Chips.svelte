@@ -70,9 +70,10 @@
 		border-color: var(--cp-viz-active);
 		color: var(--cp-viz-active-text);
 	}
+	/* visited / bad: the -bg tokens (theme.css), deep enough for the white -text at 4.5:1 in dark */
 	.chip[data-mark='visited'] {
-		background: var(--cp-viz-visited);
-		border-color: var(--cp-viz-visited);
+		background: var(--cp-viz-visited-bg);
+		border-color: var(--cp-viz-visited-bg);
 		color: var(--cp-viz-visited-text);
 	}
 	.chip[data-mark='done'] {
@@ -86,8 +87,8 @@
 		color: var(--cp-mark-candidate-text);
 	}
 	.chip[data-mark='bad'] {
-		background: var(--cp-mark-bad);
-		border-color: var(--cp-mark-bad);
+		background: var(--cp-mark-bad-bg);
+		border-color: var(--cp-mark-bad-bg);
 		color: var(--cp-mark-bad-text);
 	}
 	.chip[data-mark='range'] {

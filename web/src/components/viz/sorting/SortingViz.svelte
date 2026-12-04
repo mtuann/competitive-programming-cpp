@@ -339,10 +339,10 @@
 		font-size: 12px;
 	}
 	.right.ok {
-		fill: var(--cp-mark-done);
+		fill: var(--cp-mark-done-ink);
 	}
 	.right.no {
-		fill: var(--cp-mark-bad);
+		fill: var(--cp-mark-bad-ink);
 	}
 	.stats {
 		display: flex;
@@ -357,6 +357,6 @@
 		color: var(--sl-color-white);
 	}
 	.stats b.wrong {
-		color: var(--cp-mark-bad);
+		color: var(--cp-mark-bad-ink);
 	}
 </style>

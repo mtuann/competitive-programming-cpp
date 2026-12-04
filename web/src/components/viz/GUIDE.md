@@ -161,7 +161,11 @@ use `arcPath(xa, xb, baseY, lift, head)` (returns `d` and a label position), as 
 Only draw custom SVG when no primitive fits; then use the global classes `cpv-svg`, `cpv-shape`,
 `cpv-text`, `cpv-sub`, `cpv-title`, `cpv-edge`, `cpv-edge-label(-bg)`, `cpv-pointer`, `cpv-bracket` and
 `data-mark` on a `<g>` so the colors stay consistent; inside a `data-mark` element, `var(--cp-mark-color)`
-is that mark's color (theme.css, both themes) for strokes, arrow heads and labels. Kit changes must stay
+is that mark's color (theme.css, both themes) for strokes, arrow heads and shapes, and `var(--cp-mark-ink)` the
+same hue for TEXT (pointer labels, notes): the fills fall under 4.5:1 as text (amber on light), the inks do not.
+Outside a `data-mark` element use the `--cp-mark-<mark>-ink` tokens for text. A wrapper that scrolls sideways
+(`<div class="cpv-scroll" use:scrollRegion>`, `kit/scroll-region.ts`) becomes a named tab stop only while it
+overflows. Kit changes must stay
 backward compatible (new props optional, defaults render as before).
 
 ## Color meaning (`kit/marks.ts`) — use consistently

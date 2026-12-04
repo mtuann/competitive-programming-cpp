@@ -452,7 +452,7 @@
 		font-size: var(--sl-text-sm);
 	}
 	.formula .result {
-		color: var(--cp-mark-done);
+		color: var(--cp-mark-done-ink);
 		font-weight: 700;
 	}
 	.mul {

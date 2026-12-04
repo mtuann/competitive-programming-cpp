@@ -7,6 +7,7 @@
 	import type { Mark } from '../kit/marks';
 	import type { Lang } from '../kit/types';
 	import type { SkipFrame } from './skiplist';
+	import { scrollRegion } from '../kit/scroll-region';
 
 	let { frame, lang = 'en', upd = true, minScale = 0.62 }: { frame: SkipFrame; lang?: Lang; upd?: boolean; minScale?: number } = $props();
 	const uid = $props.id();
@@ -32,7 +33,7 @@
 </script>
 
 <div class="cpv-stack">
-	<div class="cpv-scroll">
+	<div class="cpv-scroll" use:scrollRegion>
 	<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={frame.title}>
 		<ArrowMarkers {uid} prefix="cpv-skip" size={8} />
 		<text class="cpv-title" x="1" y="12">{frame.title}</text>

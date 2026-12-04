@@ -13,6 +13,7 @@
 	import type { Lang } from '../../kit/types';
 	import { strLabels } from './labels';
 	import { ARC_H, CELL_H, GAP, HEAD, LEVEL_H, layoutFrame, type RowLayout, type StrFrame } from './types';
+	import { scrollRegion } from '../../kit/scroll-region';
 
 	interface Props {
 		frame: StrFrame;
@@ -52,7 +53,7 @@
 
 <div class="cpv-stack str">
 	{#if frame.rows.length}
-		<div class="cpv-scroll">
+		<div class="cpv-scroll" use:scrollRegion>
 			<svg
 				class="cpv-svg"
 				viewBox={`0 0 ${L.width} ${L.height}`}
@@ -140,7 +141,7 @@
 	{/if}
 
 	{#if frame.trie}
-		<div class="cpv-scroll">
+		<div class="cpv-scroll" use:scrollRegion>
 			<div class="str-trie" style={`min-width:${Math.ceil(trieWidth * minScale)}px;max-width:${Math.max(trieWidth, 160)}px`}>
 				<TreeView title={frame.trie.title ?? t.trie} nodes={frame.trie.nodes} levelHeight={64} />
 			</div>
@@ -175,7 +176,9 @@
 	.str-mk[data-mark] .cpv-bracket {
 		stroke: var(--cp-mark-color);
 	}
-	.str-mk[data-mark] .cpv-pointer,
+	.str-mk[data-mark] .cpv-pointer {
+		fill: var(--cp-mark-ink); /* text: the 4.5:1 ink of the mark (theme.css) */
+	}
 	.str-mk[data-mark] .cpv-pointer-head {
 		fill: var(--cp-mark-color);
 	}

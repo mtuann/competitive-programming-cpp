@@ -15,6 +15,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { Mark } from './marks';
+	import { scrollRegion } from './scroll-region';
 
 	interface Props {
 		/** rows[r][c]; use '' for an empty cell. */
@@ -89,7 +90,7 @@
 
 {#snippet body()}
 	{#if minScale}
-		<div class="cpv-scroll">{@render drawing()}</div>
+		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
 	{:else}
 		{@render drawing()}
 	{/if}

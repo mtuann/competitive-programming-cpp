@@ -3,6 +3,7 @@
 	import { arrowUrl } from './arrows';
 	import type { Mark } from './marks';
 	import { layoutTree, layoutTreeSized } from './layout';
+	import { scrollRegion } from './scroll-region';
 
 	interface TreeNode {
 		id: string | number;
@@ -122,7 +123,7 @@
 </script>
 
 {#snippet drawing()}
-<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? 'tree'}>
+<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? caption ?? 'tree'}>
 	<ArrowMarkers {uid} prefix="cpv-tree" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 
@@ -168,7 +169,7 @@
 
 {#snippet body()}
 	{#if minScale}
-		<div class="cpv-scroll">{@render drawing()}</div>
+		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
 	{:else}
 		{@render drawing()}
 	{/if}

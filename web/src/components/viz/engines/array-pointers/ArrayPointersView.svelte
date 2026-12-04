@@ -180,7 +180,9 @@
 		stroke: var(--cp-mark-color, var(--sl-color-accent));
 	}
 	.bk .cpv-pointer,
-	.ptr .cpv-pointer,
+	.ptr .cpv-pointer {
+		fill: var(--cp-mark-ink, var(--sl-color-accent-high)); /* text: the 4.5:1 ink of the mark (theme.css) */
+	}
 	.ptr .cpv-pointer-head {
 		fill: var(--cp-mark-color, var(--sl-color-accent-high));
 	}
