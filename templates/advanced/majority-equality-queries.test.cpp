@@ -10,6 +10,7 @@
 #include "majority-equality-queries.cpp"
 #undef main
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 #include <random>
