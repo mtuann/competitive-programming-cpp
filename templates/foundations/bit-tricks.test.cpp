@@ -87,6 +87,48 @@ int main() {
         for_each_submask(mask, [&](u64 s) { seen.push_back(s); });
         assert(seen.size() == 8 && seen.front() == mask && seen.back() == 0);
     }
+    // Gray code: the 3-bit sequence of the topic page; every k-bit mask once; one bit per step.
+    {
+        vector<u64> g3;
+        for (u64 i = 0; i < 8; ++i) g3.push_back(gray(i));
+        assert((g3 == vector<u64>{0, 1, 3, 2, 6, 7, 5, 4}));
+        for (int k = 0; k <= 12; ++k) {
+            vector<bool> seen(size_t(1) << k, false);
+            for (u64 i = 0; i < (u64(1) << k); ++i) {
+                u64 g = gray(i);
+                assert(g < (u64(1) << k) && !seen[g]);
+                seen[g] = true;
+                assert(gray_inverse(g) == i);
+                if (i > 0) {
+                    u64 d = gray(i - 1) ^ g;
+                    assert(popcount(d) == 1 && lowest_index(d) == gray_flip_bit(i));
+                }
+            }
+            // The reflected code is cyclic: the last and the first mask differ in one bit too.
+            if (k >= 1) assert(popcount(gray((u64(1) << k) - 1) ^ gray(0)) == 1);
+        }
+        for (int round = 0; round < 2000; ++round) {
+            u64 i = rng();
+            assert(gray_inverse(gray(i)) == i && gray(gray_inverse(i)) == i);
+            if (i > 0) assert((gray(i - 1) ^ gray(i)) == (1ULL << gray_flip_bit(i)));
+        }
+    }
+    // Gosper's hack: exactly the k-subsets of n items, in increasing order, C(n, k) of them.
+    for (int n = 1; n <= 14; ++n)
+        for (int k = 1; k <= n; ++k) {
+            vector<u64> got, expect;
+            for (u64 m = (1ULL << k) - 1; m < (1ULL << n); m = next_same_popcount(m)) got.push_back(m);
+            for (u64 m = 0; m < (1ULL << n); ++m)
+                if (popcount(m) == k) expect.push_back(m);
+            assert(got == expect);
+        }
+    assert(next_same_popcount(6) == 9 && next_same_popcount(9) == 10 && next_same_popcount(0b0111) == 0b1011);
+    {
+        // 64-bit edge: k-subsets of 63 items with k = 62 stop after C(63, 62) = 63 masks.
+        long long cnt = 0;
+        for (u64 m = (1ULL << 62) - 1; m < (1ULL << 63); m = next_same_popcount(m)) ++cnt;
+        assert(cnt == 63);
+    }
     cout << "bit-tricks: ok\n";
     return 0;
 }

@@ -3,8 +3,8 @@
 // xor, parity, powers of two, or subset relations.
 // Signal: n <= 20 and "choose a subset / split into two groups"; dp[mask]; "every submask of".
 // Assumes: bit i of a mask means "item i is in the set"; bits are numbered from 0 (least significant).
-// Exposes: has_bit / with_bit / without_bit / toggle_bit, lowbit, popcount, lowest_index,
-//          subset_sums (sum[mask] for all 2^k masks in O(2^k)), for_each_submask (2^popcount(mask) calls).
+// Exposes: has_bit / with_bit / without_bit / toggle_bit, lowbit, popcount, lowest_index, subset_sums (O(2^k)),
+//          for_each_submask (2^popcount(mask) calls), gray / gray_inverse / gray_flip_bit, next_same_popcount.
 // Complexity: O(1) per primitive; O(2^k) for subset_sums; O(3^k) for "every submask of every mask".
 // Main trap: writing 1 << i with i >= 31 (int overflow, use 1ULL); forgetting parentheses
 //            ((m >> i) & 1, (a & b) == c); lowest_index(0) is undefined.
@@ -50,6 +50,25 @@ void for_each_submask(u64 mask, F f) {
         f(sub);
         if (sub == 0) break;
     }
+}
+
+// Reflected binary Gray code: gray(i) and gray(i + 1) differ in exactly one bit, so i = 0 .. 2^k - 1
+// lists every k-bit mask once, changing one item per step (3 bits: 0 1 3 2 6 7 5 4).
+inline u64 gray(u64 i) { return i ^ (i >> 1); }
+// The i with gray(i) == g: bit j of i is the xor of the bits j, j + 1, ... of g (a prefix xor from the top).
+inline u64 gray_inverse(u64 g) {
+    for (int s = 1; s < 64; s <<= 1) g ^= g >> s;
+    return g;
+}
+// The bit that changes between gray(i - 1) and gray(i), for i >= 1: the index of the lowest set bit of i.
+inline int gray_flip_bit(u64 i) { return lowest_index(i); }
+
+// Gosper's hack: the next larger mask with the same popcount. m must be nonzero, and the result must fit
+// in 64 bits. All k-subsets of n items (1 <= k <= n <= 63), in increasing order:
+//   for (u64 m = (1ULL << k) - 1; m < (1ULL << n); m = next_same_popcount(m)) { ... }
+inline u64 next_same_popcount(u64 m) {
+    u64 c = m & -m, r = m + c;     // r: the lowest block of ones carried one place up
+    return (((r ^ m) >> 2) / c) | r;  // the block minus one bit, moved down to bit 0
 }
 
 int main() {
