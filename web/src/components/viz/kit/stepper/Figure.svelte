@@ -18,7 +18,7 @@
 </script>
 
 <figure class="cpv-figure">
-	<div class="pic">{@render children()}</div>
+	<div class="pic cpv-scroll">{@render children()}</div>
 	{#if legend.length}<Legend {lang} items={legend} />{/if}
 	{#if caption}<figcaption>{caption}</figcaption>{/if}
 </figure>

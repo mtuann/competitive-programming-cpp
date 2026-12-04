@@ -191,7 +191,7 @@
 <div class="pf not-content" lang={lang}>
 	<section class="pf-quick" aria-labelledby="pf-quick-{uid}">
 		<div class="pf-quick-head">
-			<h3 id="pf-quick-{uid}">{t.quickStart}</h3>
+			<h2 id="pf-quick-{uid}">{t.quickStart}</h2>
 			{#if phase === 'ready'}
 				<div class="pf-progress" title={t.savedLocal}>
 					<span>{fmt(t.progress, { solved: counts.solved, reviewed: counts.reviewed, total: items.length })}</span>
@@ -395,11 +395,11 @@
 				{@const primary = item.links[0]}
 				<li class="pf-card" data-status={status || undefined}>
 					<div class="pf-card-head">
-						<h4 class="pf-title">
+						<h3 class="pf-title">
 							<a href={item.href} target={primary?.external ? '_blank' : undefined} rel={primary?.external ? 'noopener' : undefined}
 								>{item.title}{#if primary?.external}<svg class="pf-ext" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3 5 11" /></svg><span class="sr-only">{t.opensNewTab}</span>{/if}</a
 							>
-						</h4>
+						</h3>
 						<select
 							class="pf-status"
 							data-status={status || undefined}
@@ -469,6 +469,7 @@
 	.pf :global(*) {
 		box-sizing: border-box;
 	}
+	h2,
 	h3,
 	h4,
 	p {
@@ -563,7 +564,7 @@
 		gap: 0.4rem 1rem;
 		margin-bottom: 0.6rem;
 	}
-	.pf-quick-head h3 {
+	.pf-quick-head h2 {
 		font-size: var(--sl-text-xs);
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
