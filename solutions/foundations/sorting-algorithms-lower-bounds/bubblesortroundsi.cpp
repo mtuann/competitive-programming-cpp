@@ -1,7 +1,7 @@
 // Problem: Bubble Sort Rounds I (CSES 3151)
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/3151
-// Note: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/sorting-algorithms-lower-bounds/#bubble-sort-and-insertion-sort-cost-in-inversions
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/sorting-algorithms-lower-bounds/bubblesortroundsi/
 // Convention: 0-based positions; pos[i] = the place of the i-th input value in a STABLE sort.
 // Idea: a round moves every value that has a greater value in front of it one step left, so the
 //       answer is max over values of #(greater values before it) = max_i (i - pos[i]) (proof on the page).
