@@ -26,6 +26,8 @@ STATS = "https://stats.ioinformatics.org/tasks/"
 CONTESTS = "https://ioinformatics.org/page/contests/10"
 SITE = "https://ioinformatics.org"
 OJ = "https://oj.uz"
+# (year, task number) -> statement file, where the file number is not the task number.
+STATEMENT_FILE = {(2015, 4): "/files/ioi2015problem6.pdf", (2015, 6): "/files/ioi2015problem4.pdf"}
 CF_GROUP = "https://ioi.contest.codeforces.com/group/32KGsXgiKA/contests"
 
 
@@ -120,7 +122,8 @@ def main() -> None:
                     code = loose[0] if len(loose) == 1 else None
                 if code is None and oj:
                     warnings.append(f"{year} day {day} task {r['number']} {r['name']!r}: no oj.uz match by name")
-                statement = f"/files/ioi{year}problem{r['number']}.pdf"
+                # The site numbers a few statement files differently from the task order (checked by reading the PDFs).
+                statement = STATEMENT_FILE.get((year, r["number"]), f"/files/ioi{year}problem{r['number']}.pdf")
                 links = {
                     "judge": f"{OJ}/problem/view/{code}" if code else None,
                     "statement": SITE + statement if statement in files else None,
