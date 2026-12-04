@@ -22,6 +22,7 @@ templates:
   - templates/dp/cht-monotone.cpp
   - templates/dp/li-chao-tree.cpp
   - templates/dp/line-container.cpp
+  - templates/dp/hull-queue.cpp
 review:
   status: reviewed
   date: "2026-12-04"
@@ -427,7 +428,7 @@ The generators cover all of these (edge cases and max shapes). For segments add:
 
 The core above covers the monotone deque and the Li Chao tree for the minimum over full lines. This layer is the
 reference: maximum, LineContainer, queries in any order on a sorted hull, line segments, merging Li Chao trees for a
-subtree DP, rollback on a tree, and where the trick comes from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+subtree DP, rollback on a tree, a queue of lines with two stacks, and where the trick comes from. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
 
 ## Variants
 
@@ -555,6 +556,109 @@ $O(n \log n \log C)$; both pass.
 
 When the DP runs along root-to-node paths (CEOI 2009 Harbingers), the deque must be undone when the DFS returns. Binary-search the position where the new line goes, overwrite one slot, remember the old size and the overwritten line, and restore both on exit: `O(log n)` per step, no copying. A Li Chao tree also rolls back by logging the swaps of each insertion.
 
+### A Queue Of Lines: Two Stacks With Undo
+
+Sometimes the set of lines is a **sliding window**: lines enter at the back, the oldest line leaves at the front,
+and "minimum at $x$" is asked in between, at any $x$. A minimum has no inverse, so a removed line cannot be
+"subtracted" from the hull. The fix is the two-stack queue of
+[SWAG](../../data-structures/monotonic-stack-queue/#sliding-window-aggregation-swag-a-queue-with-fold) and
+[Amortized Analysis](../../foundations/amortized-analysis/#stacks-and-queues-each-element-is-touched-a-bounded-number-of-times),
+with one change: the summary of a stack is not a running fold but a **hull that can undo its last insertion**.
+The technique is also called the two-stack queue over a non-invertible structure.
+
+**Where it comes from: JOI 2026 Baker.** (Spring Camp, day 4, problem 1; [statement](https://www2.ioi-jp.org/joi/2025/2026-final/contest4/baker-en.pdf),
+[official review](https://www2.ioi-jp.org/joi/2025/2026-final/contest4/baker-review.pdf) in Japanese, both read 2026-12-04.)
+Customers $1..M$ order at sorted times $T_j$ and wait until $T_j + L$. A plan sends one baker who needs $A$ minutes per
+croissant, starts at time $B$, and ignores orders after $B$. Print the most customers served, for $Q \le 4 \cdot 10^5$
+plans, with $M \le 2 \cdot 10^6$ and times up to $4 \cdot 10^{12}$. The review reduces it in four steps:
+
+1. Let $Y_i = T_i + L$. A plan can only serve the customers with $T_i \le B \le Y_i$, an index range $[l, r)$.
+2. To serve $k$ of them, serve the $k$ latest deadlines in deadline order. This works iff
+   $Y_i \ge B + A(i - r + k + 1)$ for every $i$ in $[l, r)$. Customers before $r - k$ satisfy it for free.
+3. So $k \le \frac{Y_i - B}{A} + r - 1 - i$ for all $i$, and the answer is
+   $\min\big(r - l,\ \lfloor (V - B)/A \rfloor + r - 1\big)$ with $V = \min_{l \le i < r} (Y_i - A \cdot i)$. In this page's
+   language, $V$ is the minimum at $x = A$ of the lines $y = -i \cdot x + Y_i$.
+4. Sort the plans by $B$. Then $l$ and $r$ both move only to the right, so the lines form a **queue**: push at the back,
+   pop at the front, query at $x = A$ in any order of $A$.
+
+**The undoable hull.** A stack of lines with strictly decreasing slopes is kept in an array `h[0..sz)` (the envelope)
+plus one undo record per push.
+
+> **Lemma (the insertion slot).** Let $h_0, \dots, h_{s-1}$ be a lower envelope with decreasing slopes and $\ell$ a new
+> line with a smaller slope. The lines $h_j$ ($j \ge 1$) that stay are exactly those with
+> `!useless(h[j-1], h[j], ℓ)`, and they form a prefix $h_0, \dots, h_{t-1}$.
+
+*Proof.* With the deque, $\ell$ pops from the back while the back line is useless. So it is enough to show that once
+$h_j$ is useless it stays useless for every larger $j$: then the deque stops at the same place, and that place can be
+binary-searched. Write $x_{a,b}$ for the crossing of $a$ and $b$. The test `useless(a, b, ℓ)` says
+$x_{a,\ell} \le x_{a,b}$. Since $\ell - a$ decreases ($\ell$ has the smaller slope) and is $0$ at $x_{a,\ell}$, this
+holds iff $\ell(x_{a,b}) \le a(x_{a,b}) = b(x_{a,b})$: **$\ell$ is at or below $b$ where $b$ starts to be best.** Now
+let $h_j$ be useless: $\ell \le h_j$ at $x_{h_{j-1}, h_j}$. The difference $\ell - h_j$ decreases, and on an envelope
+the crossings increase, $x_{h_{j-1}, h_j} < x_{h_j, h_{j+1}}$. So $\ell \le h_j = h_{j+1}$ at $x_{h_j, h_{j+1}}$, and
+$h_{j+1}$ is useless too. $h_0$ always stays: it has the largest slope, so it is the best line far to the left. ∎
+
+So a push binary-searches $t$, saves (old size, $t$, the line in `h[t]`), writes $\ell$ into `h[t]` and sets the
+size to $t + 1$. The lines after $t$ are not erased, only hidden, so an undo restores `h[t]` and the old size in
+$O(1)$. A query binary-searches the first $j$ with $h_{j+1}(x) > h_j(x)$, because the crossings increase:
+
+<CodeFromFile path="templates/dp/hull-queue.cpp" mark="43-59,61-67" />
+
+Why not the usual deque, saving every line it pops? Inside this queue that is fine, as shown below. Under an arbitrary
+mix of pushes and undos (the DFS of Harbingers) it is not: push a line that pops $n$ lines, undo it, push it again,
+and every step costs $\Theta(n)$. An amortized bound does not survive rollback
+([Persistence And Rollback Break Amortization](../../foundations/amortized-analysis/#persistence-and-rollback-break-amortization)).
+The binary-search slot costs $O(\log n)$ in the **worst case**. The template's test pushes such a line $2 \cdot 10^5$
+times onto a hull of $2 \cdot 10^5$ lines, and each push leaves $2$ lines.
+
+**The queue.** Keep a back hull (with the raw lines in a vector) and a front hull:
+
+- **push**: into the back hull and its raw vector;
+- **pop**: if the front hull is empty, push the back's raw lines into the front **newest first**, then clear the back.
+  Now the oldest line was pushed last and is the first one undone. Then undo once in the front;
+- **query(x)**: the minimum of the two hulls' answers. The minimum over a union is the minimum of the two minima.
+
+The front receives lines newest first, so their slopes increase. The template mirrors them: it stores $(-m, b)$ and
+asks at $-x$, because $(-m)(-x) + b = mx + b$. Then one hull type serves both stacks.
+
+<CodeFromFile path="templates/dp/hull-queue.cpp" mark="89-110" />
+
+**Correctness.** Invariant: the front hull is the envelope of the lines still in the front stack, and the back hull is
+the envelope of the back's raw lines. A push and an undo keep their hull exact (the lemma, and the undo restores the
+array state from before the push). A rebuild makes both statements true from scratch. Every line of the queue is in
+exactly one of the two stacks, and the front stack holds the oldest ones, so a pop removes the right line.
+
+**Complexity.** Every line is pushed into the back once, pushed into the front at most once, and undone at most once:
+$O(\log n)$ amortized per push and pop, $O(\log n)$ per query. This is the amortized two-stack queue (potential
+$|\text{back}|$), with a $\log$ per move. For Baker: $O((M + Q)\log M + Q \log Q)$, with the sort. In this queue each
+stack either only pushes (the back, until it is cleared) or only undoes (the front, after its rebuild). So the review's
+simpler version also works: a linear-time rebuild with Andrew's monotone chain, saving the popped points, in
+$O(M + Q(\log Q + \log M))$ total. The review's own warning: *rebuild from the raw points*. A copy of the back hull has
+already lost the points that the front pops will need.
+
+**With a Li Chao tree.** If the slopes do not arrive sorted, make each stack a Li Chao tree with rollback. An insertion
+logs the (node, old line) pairs it overwrites, and an undo restores them in reverse: $O(\log C)$ per push, undo and
+query. The queue code does not change.
+
+**What it does not cover.** The query must split over the two stacks: "minimum of the union" is the minimum of two
+minima. Connectivity in a DSU does not split this way: two components can be joined only through an edge that is in
+the other stack. [DSU Rollback](../../data-structures/dsu-rollback/) handles deletions offline with a segment tree over
+time instead.
+
+**Pitfalls.**
+
+- Copying the back hull into the front instead of rebuilding from the raw lines (the review's warning; the template's
+  test catches this bug).
+- Rebuilding oldest first: the front would then pop the newest line.
+- Forgetting the mirror: the front lines arrive with increasing slopes, so either negate $m$ and $x$ or write a second
+  comparison.
+- In Baker, $\lfloor (V - B)/A \rfloor$ with $V < B$ needs a floor division: C++ `/` truncates toward zero, and the
+  template's test catches this on the first sample. Also $A \cdot i$ reaches $4 \cdot 10^{12} \cdot 2 \cdot 10^6 = 8 \cdot 10^{18}$,
+  just under `LLONG_MAX` $\approx 9.22 \cdot 10^{18}$.
+
+`hull-queue.test.cpp` checks the undoable hull on random push and undo sequences, and the queue against a deque of
+lines. It also solves Baker this way: on the three statement samples, against a brute force over all subsets of
+customers ($M \le 10$), and on a test with $M = 2 \cdot 10^6$ and values at the limits.
+
 ### Variant Chooser
 
 | Order of slopes / queries | Tool | Cost |
@@ -566,6 +670,7 @@ When the DP runs along root-to-node paths (CEOI 2009 Harbingers), the deque must
 | lines active on segments | Li Chao with segment insertion | `O(log² C)` |
 | best line over a subtree (tree DP) | merge the children's Li Chao trees | `O(n log C)` total |
 | tree paths | deque with rollback, or Li Chao with rollback | `O(log n)` |
+| sliding window of lines (push back, pop front) | two stacks of undoable hulls (`hull-queue.cpp`) | `O(log n)` amortized |
 
 ## Special Cases And Optimizations
 
@@ -655,6 +760,12 @@ The canonical nodes of $[2, 7]$: $[2, 2]$, $[3, 4]$, $[5, 6]$, $[7, 7]$ (four no
 Every merge step either throws a node away or pushes a line one level deeper, and a line's depth never decreases and stays at most $\lceil \log_2 C \rceil$. Summed over the whole run that is $O(n \log C)$, whatever the shape of the tree ([Merging Li Chao Trees](#merging-li-chao-trees)). On the star each leaf tree has one line, so each merge is one insertion of at most $\log_2 C$ steps.
 </Hint>
 
+9. Lines enter a window at the back and leave at the front, and queries ask the minimum at any $x$. Why can the front stack not simply take a copy of the back hull when it runs empty?
+
+<Hint title="Answer">
+The back hull has dropped every line that was useless between an older line and a newer one. Once the front pops that older line, a dropped line can be the best again, and a copied hull no longer has it. Also, its undo records remove the newest line, not the oldest. Rebuild the front from the raw lines, newest first, so that the oldest line is the first one undone ([A Queue Of Lines](#a-queue-of-lines-two-stacks-with-undo)).
+</Hint>
+
 ## Practice Ladder
 
 Each note names the section the problem trains. VNOJ problems come from the VNOI Wiki articles on this technique; their statements were not opened here.
@@ -673,6 +784,7 @@ Each note names the section the problem trains. VNOJ problems come from the VNOI
 		{ judge: 'CSES', name: 'Monster Game II', url: 'https://cses.fi/problemset/task/2085/', note: 'same DP in any order: Li Chao (solved above)' },
 		{ judge: 'Library Checker', name: 'Line Add Get Min', url: 'https://judge.yosupo.jp/problem/line_add_get_min', note: 'the bare structure with values up to 2·10^18 (Variants: LineContainer)' },
 		{ judge: 'VNOJ', name: 'GROUP - Phân nhóm', url: 'https://oj.vnoi.info/problem/group', note: 'drop dominated rectangles, sort, then a partition DP whose cost is a product: the deque', verified: false },
+		{ judge: 'Library Checker', name: 'Queue Operate All Composite', url: 'https://judge.yosupo.jp/problem/queue_operate_all_composite', note: 'push back, pop front, compose all affine maps mod 998244353 (Q ≤ 5·10^5, statement checked 2026-12-04): the same two-stack queue with a fold instead of a hull (A Queue Of Lines)' },
 		{ judge: 'VNOJ', name: 'NKLEAVES - Leaves', url: 'https://oj.vnoi.info/problem/nkleaves', note: 'N ≤ 10^5 leaves (weights ≤ 1000) moved only left into exactly K ≤ 10 piles, cost = weight × distance (statement checked 2026-12-03): partition into K groups, one CHT per layer (Special Cases)', verified: true },
 	]}
 />
@@ -686,6 +798,7 @@ Each note names the section the problem trains. VNOJ problems come from the VNOI
 		{ judge: 'Codeforces', name: '1083E - The Fair Nut and Rectangles', url: 'https://codeforces.com/problemset/problem/1083/E', rating: 2400, note: 'sort by x, maximum version' },
 		{ judge: 'Codeforces', name: '631E - Product Sum', url: 'https://codeforces.com/problemset/problem/631/E', rating: 2600, note: 'one move, two directions: queries in any order (Li Chao or binary search)' },
 		{ judge: 'VNOJ', name: 'HARBINGE - Harbingers (CEOI 2009)', url: 'https://oj.vnoi.info/problem/harbinge', note: 'DP on root paths: deque with rollback (Variants)', verified: false },
+		{ judge: 'oj.uz', name: 'JOI 2026 Spring Camp - Baker', url: 'https://oj.uz/problem/view/JOI26_baker', note: 'M ≤ 2·10^6 customers, Q ≤ 4·10^5 plans (statement and official review read 2026-12-04): the plans sorted by start time slide a window over the lines y = −i·x + Y_i; two stacks of undoable hulls (A Queue Of Lines)' },
 		{ judge: 'Codeforces', name: '932F - Escape Through Leaf', url: 'https://codeforces.com/problemset/problem/932/F', rating: 2700, note: 'dp[v] = min over the subtree of dp[u] + a_v·b_u: merge the children\'s Li Chao trees (Variants: Merging Li Chao Trees)' },
 	]}
 />
@@ -722,6 +835,7 @@ Keep the hull in an array with a size. Insert by binary search (the position aft
 - Both orders monotone → deque, `O(n)`; any order → Li Chao `O(log C)` or LineContainer ([Variant Chooser](#variant-chooser)).
 - Back pop: $x(a, c) \le x(a, b)$, cross-multiplied in `__int128` ([Lemma 2](#lemma-2-the-back-pop-test)); front pop only with sorted queries ([Lemma 3](#lemma-3-the-front-pop)).
 - Li Chao: the winner at `mid` stays, the loser goes to the side where it wins at the end ([Lemma 4](#lemma-4-li-chao-keeps-the-minimum-on-every-root-to-leaf-path)).
+- Sliding window of lines: two stacks of undoable hulls; rebuild the front from the raw lines, newest first ([A Queue Of Lines](#a-queue-of-lines-two-stacks-with-undo)).
 - Segments: insert at the `O(log C)` canonical nodes, `O(log² C)`; subtree DP: merge children's trees, `O(n log C)` in total ([Line Segments](#line-segments), [Merging](#merging-li-chao-trees)).
 
 **Recognition cues:** one product of a `j`-thing and an `i`-thing after expanding; "skill factor", "cost (h_i − h_j)²", "group cost (sum)²"; $n \ge 10^5$ with a 1D DP.
@@ -780,6 +894,7 @@ bool useless(Line a, Line b, Line c) {  // slopes a.m > b.m > c.m
 
 - [CP-Algorithms: Convex Hull Trick and Li Chao Tree](https://cp-algorithms.com/geometry/convex_hull_trick.html): the line view, the hull with sorted slopes, the Li Chao insertion with the swap at `mid`; checked 2026-12-03.
 - [VNOI Wiki: Kĩ thuật Bao lồi (Convex Hull Trick)](https://wiki.vnoi.info/algo/dp/cht) and [Li-chao Tree](https://wiki.vnoi.info/algo/data-structures/lichao-tree) (in Vietnamese): the deque, LineContainer, rollback on Harbingers, Li Chao with segments.
+- JOI 2026 Spring Camp *Baker*: [statement](https://www2.ioi-jp.org/joi/2025/2026-final/contest4/baker-en.pdf) and [official review](https://www2.ioi-jp.org/joi/2025/2026-final/contest4/baker-review.pdf) (in Japanese; the reduction to the lines $y = -i x + Y_i$, the stack hull with undo, the two-stack queue and the rebuild from the raw points), read 2026-12-04.
 - [KACTL: LineContainer](https://github.com/kth-competitive-programming/kactl/blob/main/content/data-structures/LineContainer.h): the online hull used by `line-container.cpp`.
 - CSES [2084 Monster Game I](https://cses.fi/problemset/task/2084/), [2085 Monster Game II](https://cses.fi/problemset/task/2085/); Library Checker [Line Add Get Min](https://judge.yosupo.jp/problem/line_add_get_min) and [Segment Add Get Min](https://judge.yosupo.jp/problem/segment_add_get_min).
 - Library Checker [Segment Add Get Min](https://github.com/yosupo06/library-checker-problems/tree/master/data_structure/segment_add_get_min) source (statement, limits, examples): checked 2026-12-04.
@@ -787,7 +902,7 @@ bool useless(Line a, Line b, Line c) {  // slopes a.m > b.m > c.m
 
 **Repo anchors:**
 
-- Templates: [cht-monotone.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/cht-monotone.cpp), [li-chao-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/li-chao-tree.cpp), [line-container.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/line-container.cpp), each with its `.test.cpp`
+- Templates: [cht-monotone.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/cht-monotone.cpp), [li-chao-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/li-chao-tree.cpp), [line-container.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/line-container.cpp), [hull-queue.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/hull-queue.cpp), each with its `.test.cpp`
 - Notes: [Monster Game I](../../../practice/ladders/dp/cht-li-chao/monstergame1/), [Monster Game II](../../../practice/ladders/dp/cht-li-chao/monstergame2/), [Line Add Get Min](../../../practice/ladders/dp/cht-li-chao/lineaddgetmin/), [Segment Add Get Min](../../../practice/ladders/dp/cht-li-chao/segmentaddgetmin/); [CHT / Li Chao ladder](../../../practice/ladders/dp/cht-li-chao/)
 - [CHT / Li Chao hot sheet](../../../notebook/cht-hot-sheet/), [DP cheatsheet](../../../notebook/dp-cheatsheet/), [DP overview](../), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
