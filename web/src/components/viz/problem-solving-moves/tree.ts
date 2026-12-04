@@ -1,12 +1,9 @@
 /**
  * The "stuck → try this move" chooser of the hub page, as a DecisionTree spec (rendered by
- * components/visual/decision-tree/DecisionTree.astro with spec={stuckTree}). Leaves name existing topic
- * pages only; the moves whose own pages are planned (wave 2) point to the closest existing page and say so
- * in the note. tree.test.ts checks that every leaf is a page on disk.
+ * components/visual/decision-tree/DecisionTree.astro with spec={stuckTree}). Each leaf names the move's own
+ * page first, then a related page where one helps. model.test.ts checks that every leaf is a page on disk.
  */
 import { t, type DecisionTreeSpec } from '../../visual/decision-tree/types';
-
-const planned = (en: string, vi: string) => t(`Own page planned: ${en}.`, `Trang riêng sắp có: ${vi}.`);
 
 export const stuckTree: DecisionTreeSpec = {
 	area: 'foundations',
@@ -34,8 +31,8 @@ export const stuckTree: DecisionTreeSpec = {
 						{
 							a: t('I see no structure yet', 'Chưa thấy cấu trúc gì'),
 							to: {
-								topics: ['foundations/recursion-backtracking'],
-								note: planned('Small Cases And Patterns (brute-force n ≤ 8, print, look)', 'Thử trường hợp nhỏ và tìm quy luật (vét cạn n ≤ 8, in ra, quan sát)'),
+								topics: ['foundations/thinking/small-cases-and-patterns', 'foundations/recursion-backtracking'],
+								note: t('Brute-force n ≤ 8, print the table, guess, then prove.', 'Vét cạn n ≤ 8, in bảng, đoán, rồi chứng minh.'),
 							},
 						},
 					],
@@ -82,7 +79,7 @@ export const stuckTree: DecisionTreeSpec = {
 						},
 						{
 							a: t('Does it stop? What can never be reached?', 'Có dừng không? Trạng thái nào không bao giờ đạt được?'),
-							to: { topics: ['foundations/reasoning'], note: planned('Invariants And Monovariants', 'Bất biến và đại lượng đơn điệu') },
+							to: { topics: ['foundations/thinking/invariants-monovariants', 'foundations/reasoning'] },
 						},
 					],
 				},
@@ -94,21 +91,18 @@ export const stuckTree: DecisionTreeSpec = {
 					answers: [
 						{
 							a: t('Prove or break a greedy rule', 'Chứng minh hoặc bác bỏ một luật tham lam'),
-							to: {
-								topics: ['greedy/scheduling-exchange-arguments'],
-								note: planned('Greedy Proofs And Counterexamples', 'Chứng minh tham lam và phản ví dụ'),
-							},
+							to: { topics: ['foundations/thinking/greedy-proofs-and-counterexamples', 'greedy/scheduling-exchange-arguments'] },
 						},
 						{
 							a: t('A bound: "there is always…", "at least…"', 'Một cận: "luôn tồn tại…", "ít nhất…"'),
-							to: { topics: ['foundations/reasoning'], note: planned('Extremal And Pigeonhole', 'Nguyên lý cực hạn và Dirichlet') },
+							to: { topics: ['foundations/thinking/extremal-and-pigeonhole'] },
 						},
 					],
 				},
 			},
 			{
 				a: t('"Print any valid answer", or many look-alike cases', '"In ra một đáp án hợp lệ bất kỳ", hoặc nhiều trường hợp giống nhau'),
-				to: { topics: ['advanced/constructive'], note: planned('Symmetry And Casework', 'Đối xứng và chia trường hợp') },
+				to: { topics: ['foundations/thinking/symmetry-and-casework', 'advanced/constructive'] },
 			},
 			{
 				a: t('The judge answers my questions', 'Trình chấm trả lời câu hỏi của bạn'),
