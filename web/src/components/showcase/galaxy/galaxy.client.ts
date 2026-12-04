@@ -4,12 +4,20 @@
  * - hover / focus an area (rim label or legend): light up that area;
  * - the learning wave: one pulse per prerequisite arc, timed by distance from the center (Web Animations API);
  * - a slight 3D tilt and star-dust parallax under a fine pointer.
- * Motion is skipped under prefers-reduced-motion and paused off-screen or in a hidden tab.
+ * Motion is bounded (WCAG 2.2.2): the wave plays once when the galaxy first comes into view and stops after
+ * STOP_MS (under 5 s), with the star twinkle; the Play / Pause button below the picture replays or stops it.
+ * No motion under prefers-reduced-motion or with fun mode off; paused off-screen or in a hidden tab.
  */
+import { funModeActive, onFunModeChange } from '../../visual/fun-mode/fun-mode';
 import { ancestors, pulseWindow, WAVE_END, WAVE_START } from './galaxy-layout';
 
 /** Length of one learning-wave loop. Every looping animation's period divides it (the README GIF relies on that). */
 export const WAVE_MS = 6000;
+/**
+ * The wave stops here. Everything moving is done by then: pulses end by WAVE_END + 0.08, the front fades out by
+ * WAVE_END + 0.08 and a star's flare ends 0.09 after the wave reaches it (at WAVE_END at the latest).
+ */
+export const STOP_MS = Math.round((WAVE_END + 0.1) * WAVE_MS);
 
 const ids = (s?: string) => (s ? s.split(' ') : []);
 
@@ -22,6 +30,7 @@ function init(root: HTMLElement) {
 	const stage = root.querySelector<HTMLElement>('.g-stage')!;
 	const tilt = root.querySelector<HTMLElement>('.g-tilt')!;
 	const tip = root.querySelector<HTMLElement>('.g-tip')!;
+	const playBtn = root.querySelector<HTMLButtonElement>('.g-play');
 	const pulses = root.querySelector<SVGGElement>('.g-pulses')!;
 	const stars = [...root.querySelectorAll<SVGAElement>('.g-star')];
 	const edges = [...root.querySelectorAll<SVGPathElement>('.g-edge')];
@@ -37,7 +46,10 @@ function init(root: HTMLElement) {
 
 	// ---- highlight ----
 	const lit: Element[] = [];
+	let described: Element | undefined;
 	const clear = () => {
+		described?.removeAttribute('aria-describedby');
+		described = undefined;
 		for (const el of lit) el.classList.remove('is-on', 'is-self', 'is-near');
 		lit.length = 0;
 		delete root.dataset.focus;
@@ -78,6 +90,10 @@ function init(root: HTMLElement) {
 			.filter(Boolean)
 			.join(' · ');
 		tip.hidden = false;
+		if (tip.id) {
+			star.setAttribute('aria-describedby', tip.id);
+			described = star;
+		}
 		const box = stage.getBoundingClientRect();
 		const dot = star.querySelector('.g-core')!.getBoundingClientRect();
 		const cx = dot.left + dot.width / 2 - box.left;
@@ -150,7 +166,7 @@ function init(root: HTMLElement) {
 		}
 	});
 
-	// ---- learning wave ----
+	// ---- learning wave (one pass, then still) ----
 	const waves: Animation[] = [];
 	const buildWave = () => {
 		if (waves.length || typeof Element.prototype.animate !== 'function') return;
@@ -176,7 +192,7 @@ function init(root: HTMLElement) {
 						{ offset: t1, strokeDashoffset: -len, opacity: 0 },
 						{ offset: 1, strokeDashoffset: -len, opacity: 0 },
 					],
-					{ duration: WAVE_MS, iterations: Infinity, easing: 'linear' },
+					{ duration: WAVE_MS, easing: 'linear' },
 				),
 			);
 		}
@@ -196,7 +212,7 @@ function init(root: HTMLElement) {
 						{ offset: WAVE_END + 0.08, transform: `scale(${frontEnd * 1.08})`, opacity: 0 },
 						{ offset: 1, transform: `scale(${frontEnd * 1.08})`, opacity: 0 },
 					],
-					{ duration: WAVE_MS, iterations: Infinity, easing: 'linear' },
+					{ duration: WAVE_MS, easing: 'linear' },
 				),
 			);
 		// Each star flares softly when the wave reaches it, then sends its own pulses outward.
@@ -212,7 +228,7 @@ function init(root: HTMLElement) {
 						{ offset: Math.min(w + 0.09, 0.999), transform: 'scale(1)' },
 						{ offset: 1, transform: 'scale(1)' },
 					],
-					{ duration: WAVE_MS, iterations: Infinity },
+					{ duration: WAVE_MS },
 				),
 			);
 		}
@@ -223,22 +239,68 @@ function init(root: HTMLElement) {
 		pulses.replaceChildren();
 	};
 
+	// `playing`: a wave pass is under way (it may be paused while off-screen). The twinkle runs only while
+	// `data-still` is absent; the attribute is in the server HTML, so without JS nothing moves.
 	let visible = false;
+	let playing = false;
+	let autoplayed = false;
+	let stopTimer: ReturnType<typeof setTimeout> | undefined;
+	const allowed = () => !reduce.matches && funModeActive();
+	const label = () => {
+		if (!playBtn) return;
+		playBtn.hidden = !allowed();
+		playBtn.textContent = (playing ? root.dataset.tPause : root.dataset.tPlay) ?? '';
+		playBtn.dataset.state = playing ? 'playing' : 'still';
+	};
 	const sync = () => {
-		const run = visible && !document.hidden && !reduce.matches;
-		if (reduce.matches) dropWave();
-		else if (run) buildWave();
-		for (const a of root.getAnimations({ subtree: true })) {
+		const run = playing && visible && !document.hidden && allowed();
+		if (run) delete root.dataset.still;
+		else root.dataset.still = '';
+		for (const a of waves) {
 			if (run) a.play();
 			else a.pause();
 		}
+		clearTimeout(stopTimer);
+		if (run) stopTimer = setTimeout(checkEnd, Math.max(0, STOP_MS - Number(waves[0]?.currentTime ?? 0)));
 	};
+	const stop = () => {
+		playing = false;
+		clearTimeout(stopTimer);
+		dropWave();
+		sync();
+		label();
+	};
+	const start = () => {
+		if (!allowed()) return;
+		dropWave();
+		buildWave();
+		playing = waves.length > 0;
+		sync();
+		label();
+	};
+	// Stop once the pass reaches STOP_MS. (A wave paused by someone else, e.g. the GIF capture script, is left alone.)
+	const checkEnd = () => {
+		const w = waves[0];
+		if (!playing || !w || w.playState !== 'running') return;
+		if (Number(w.currentTime ?? 0) >= STOP_MS - 30) stop();
+		else stopTimer = setTimeout(checkEnd, STOP_MS - Number(w.currentTime ?? 0));
+	};
+	playBtn?.addEventListener('click', () => (playing ? stop() : start()));
 	new IntersectionObserver((entries) => {
 		visible = entries.some((e) => e.isIntersecting);
-		sync();
+		if (visible && !autoplayed && allowed()) {
+			autoplayed = true;
+			start();
+		} else sync();
 	}).observe(root);
 	document.addEventListener('visibilitychange', sync);
-	reduce.addEventListener('change', sync);
+	const settleMotion = () => {
+		if (!allowed()) stop();
+		else label();
+	};
+	reduce.addEventListener('change', settleMotion);
+	onFunModeChange(settleMotion);
+	label();
 
 	// ---- tilt and parallax ----
 	let raf = 0;

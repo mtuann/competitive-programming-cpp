@@ -19,3 +19,13 @@ export const FUN_MODE_HEAD_SCRIPT = `try{if(localStorage.getItem('${FUN_MODE_KEY
 export function funModeOn(stored: string | null): boolean {
 	return stored !== 'off';
 }
+
+/** True when fun mode is on for this page right now (no `data-fun="off"` on <html>). Browser only. */
+export function funModeActive(): boolean {
+	return document.documentElement.getAttribute(FUN_MODE_ATTR) !== 'off';
+}
+
+/** Calls `cb` whenever the fun-mode switch changes (it toggles `data-fun` on <html>). Browser only. */
+export function onFunModeChange(cb: (on: boolean) => void): void {
+	new MutationObserver(() => cb(funModeActive())).observe(document.documentElement, { attributes: true, attributeFilter: [FUN_MODE_ATTR] });
+}

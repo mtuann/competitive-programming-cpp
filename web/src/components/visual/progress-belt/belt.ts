@@ -142,11 +142,11 @@ export const BELT_LINE: Record<Lang, Record<BeltId, string>> = {
 		black: 'Every problem on this ladder solved. Now explain one to a friend.',
 	},
 	vi: {
-		none: 'Chưa có bài nào được đánh dấu là đã giải. Giải bài Easy đầu tiên để thắt đai trắng nhé.',
+		none: 'Chưa có bài nào được đánh dấu là đã giải. Giải bài Dễ đầu tiên để thắt đai trắng nhé.',
 		white: 'Bạn đã bước lên thảm. Bài đầu tiên luôn khó nhất: cứ tiếp tục nhé!',
 		yellow: 'Kiến thức cơ bản đã bắt đầu thấm. Cứ giữ chuỗi những chiến thắng nhỏ.',
 		green: 'Giờ bạn giải có chủ đích, không còn nhờ may nữa.',
-		blue: 'Bạn đã đi qua phần lớn chặng đường. Sẵn sàng thử một bài Hard chưa?',
+		blue: 'Bạn đã đi qua phần lớn chặng đường. Sẵn sàng thử một bài Khó chưa?',
 		brown: 'Chỉ còn vài bài khó nhất. Cứ từng bài một.',
 		black: 'Bạn đã giải hết thang này. Giờ thử giảng lại một bài cho bạn bè xem.',
 	},

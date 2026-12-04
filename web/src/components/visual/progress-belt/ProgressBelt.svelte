@@ -62,7 +62,7 @@
 				label: (n?: string) => (n ? `Đai của bạn ở thang ${n}` : 'Đai của bạn ở thang này'),
 				solved: (s: number, t: number) => `đã giải ${s} / ${t}`,
 				attempted: (a: number) => `${a} bài đang thử`,
-				tiers: { easy: 'Easy', medium: 'Medium', hard: 'Hard' },
+				tiers: { easy: 'Dễ', medium: 'Vừa', hard: 'Khó' },
 				next: (b: string) => `tiếp theo: ${b}`,
 				finder: 'Đánh dấu bài trong Problem Finder',
 				waiting: 'Đai của bạn sẽ hiện ở đây khi bạn đánh dấu bài đã giải trong Problem Finder (chỉ lưu trên trình duyệt này).',
@@ -83,7 +83,7 @@
 	</script>
 
 {#if items.length > 0}
-	<section class="cp-belt not-content" aria-label={T.label(name)} data-belt={shown}>
+	<div class="cp-belt not-content" role="group" aria-label={T.label(name)} data-belt={shown}>
 		<div class="pb-art" style={`--belt:${BELT_COLOR[shown].fill};--edge:${BELT_COLOR[shown].edge}`}>
 			<svg viewBox="0 0 220 116" aria-hidden="true">
 				<!-- band around the waist, curving down in the middle -->
@@ -145,7 +145,7 @@
 				{#if finderHref}<a href={finderHref}>{T.finder} →</a>{/if}
 			</p>
 		</div>
-	</section>
+	</div>
 {/if}
 
 <style>
@@ -238,7 +238,7 @@
 	.pb-next {
 		margin-left: 0.3rem;
 		font-size: var(--sl-text-sm);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.pb-line {
 		font-size: var(--sl-text-sm);
@@ -308,7 +308,7 @@
 	}
 	.pb-count {
 		font-family: var(--sl-font-mono);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.pb-foot {
 		display: flex;
@@ -316,9 +316,11 @@
 		justify-content: space-between;
 		gap: 0.2rem 1rem;
 		font-size: var(--sl-text-xs);
-		color: var(--sl-color-gray-3);
+		color: var(--sl-color-gray-2);
 	}
 	.pb-foot a {
+		display: inline-block;
+		padding-block: 0.2rem;
 		color: var(--sl-color-accent-high);
 	}
 	@media (prefers-reduced-motion: reduce) {
