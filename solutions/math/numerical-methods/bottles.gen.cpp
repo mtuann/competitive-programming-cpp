@@ -14,6 +14,7 @@
 //   5. degree 10 on [-1, 1]: P = 1.5 + 0.4 x^10 and a wiggly polynomial
 //   6. a narrow neck: P = 0.15 + x^2 on [-2, 2] (V' = pi P^2 is tiny in the middle: Newton must keep its bracket)
 //   7. the interval entirely at negative x, and xhigh - xlow just above 0.1
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

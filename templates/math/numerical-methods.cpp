@@ -31,7 +31,7 @@ double bisect(const function<double(double)>& f, double lo, double hi, int iters
 }
 
 // Newton's method that never leaves the bracket [lo, hi] (f(lo), f(hi) of opposite signs): a Newton step
-// outside the bracket, or one that does not shrink it fast enough, is replaced by a bisection step.
+// that lands outside the bracket is replaced by a bisection step.
 double newton_safe(const function<double(double)>& f, const function<double(double)>& df, double lo, double hi,
                    int iters = 100) {
     double flo = f(lo);

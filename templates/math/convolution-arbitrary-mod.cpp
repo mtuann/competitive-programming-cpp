@@ -7,8 +7,8 @@
 // Exposes: ntt_mod<P>(a, invert), convolution_mod_p<P>(a, b), convolution_mod(a, b, m) -> vector<long long>.
 // Complexity: 9 transforms of size N (the smallest power of two >= |a| + |b| - 1): O(N log N) time, about 3x one NTT
 //             convolution; O(N) memory (six vectors of N ints).
-// Main trap: a modulus >= 2^31 breaks the bound P1 P2 P3 > n (m - 1)^2 at long lengths, and Garner done in floating
-//            point or with a product P1 * P2 reduced too early gives wrong digits.
+// Main trap: Garner done in floating point, or residues combined modulo m before the true coefficient is rebuilt,
+//            gives wrong digits. (m < 2^31 is a safe assumption; the bound itself holds up to m ~ 4.3e9.)
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/fft-ntt/
 

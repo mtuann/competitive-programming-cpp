@@ -14,6 +14,7 @@
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/number-theory-basics/
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <utility>
 #include <vector>

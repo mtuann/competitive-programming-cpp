@@ -53,7 +53,7 @@ struct Montgomery64 {
 
 struct Barrett32 {
     u32 m;
-    u64 im;  // floor((2^64 - 1) / m) + 1 = ceil(2^64 / m) unless m is a power of 2; wraps to 0 at m = 1
+    u64 im;  // floor((2^64 - 1) / m) + 1 = ceil(2^64 / m) for m >= 2; wraps to 0 at m = 1
 
     explicit Barrett32(u32 mod) : m(mod), im((u64)(-1) / mod + 1) {}
     // z mod m for 0 <= z < 2^62, m >= 2: the estimate x = floor(z * im / 2^64) is floor(z / m) or one more.
