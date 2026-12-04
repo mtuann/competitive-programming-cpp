@@ -85,6 +85,7 @@ PROPER_NAMES = [
     "ABC406 G Travelling Salesman Problem",  # AtCoder
     "Travelling Salesman Problem",  # AtCoder ABC406 G, also written in italics or after " - "
     "yyy loves Maths VI",  # Luogu P2397
+    "`colour`",  # the regex example colou?r on Regular Expressions And Finite Automata
 ]
 
 WORD = re.compile(r"[A-Za-z]+")
