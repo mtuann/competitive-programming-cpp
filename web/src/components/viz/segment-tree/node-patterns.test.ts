@@ -35,7 +35,11 @@ describe('(min, count) node (numbers printed on the page)', () => {
 		expect(q.used).toEqual([9, 5, 12]);
 		expect(q.answer).toEqual([1, 3]);
 		const f = minCountFrame('en');
-		expect(f.values[1]).toBe('1×3');
+		expect(f.values[1]).toBe('1×3 ='); // text marks, not color only: '=' for a tie, '✓' for a used node
+		expect(f.values[2]).toBe('1×2 =');
+		expect(f.values[3]).toBe('1×1');
+		expect(f.values[5]).toBe('1×1 ✓'); // [3, 4]: used by the query, the right side wins
+		expect(f.values[9]).toBe('1×1 ✓');
 		expect(f.marks?.[2]).toBe('active');
 		expect(f.marks?.[3]).toBe('candidate');
 		expect(f.marks?.[5]).toBe('done');

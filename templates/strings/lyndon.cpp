@@ -1,9 +1,10 @@
 // Template: Lyndon factorization (Duval) and the minimal cyclic rotation
 // Signal: "split s into non-increasing Lyndon words", "lexicographically smallest rotation / cyclic shift",
 //         "canonical form of a necklace", "smallest suffix", "is s a Lyndon word".
-// Assumes: 0-based std::string, half-open pieces s[a, b); characters compared as unsigned char (plain
-//          '<' on char). lyndon_factorization returns the cut positions 0 = a_0 < a_1 < ... < a_k = n
-//          (the Library Checker output); min_rotation returns the SMALLEST start index of the smallest rotation.
+// Assumes: 0-based std::string, half-open pieces s[a, b); characters compared with plain '<' on char (signed
+//          on most compilers; fine for ASCII letters, cast to unsigned char for arbitrary bytes).
+//          lyndon_factorization returns the cut positions 0 = a_0 < a_1 < ... < a_k = n (the Library Checker
+//          output); min_rotation returns the SMALLEST start index of the smallest rotation.
 // Exposes: lyndon_factorization(s), min_rotation(s), min_rotation_two_pointer(s), is_lyndon(s).
 // Complexity: O(n) time; Duval makes fewer than 2n character comparisons (fewer than 4n on s + s),
 //             O(1) extra memory besides the output; the two-pointer method makes at most 3n.

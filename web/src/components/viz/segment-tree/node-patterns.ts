@@ -63,11 +63,14 @@ export function mcQuery(a: number[] = MC_EXAMPLE, [ql, qr]: [number, number] = M
 const show = ([m, c]: MinCount) => `${m}×${c}`;
 
 const MC_T = {
-	en: { title: '(minimum, count) tree', array: 'a[1..8]', used: 'used by query [2, 5]', tie: 'equal minimums: counts add', win: 'one side wins' },
-	vi: { title: 'cây (nhỏ nhất, số lần)', array: 'a[1..8]', used: 'truy vấn [2, 5] dùng', tie: 'nhỏ nhất bằng nhau: cộng số lần', win: 'một bên thắng' },
+	en: { title: '(minimum, count) tree', array: 'a[1..8]', used: '✓ used by query [2, 5]', tie: '= equal minimums: counts add', win: 'one side wins' },
+	vi: { title: 'cây (nhỏ nhất, số lần)', array: 'a[1..8]', used: '✓ truy vấn [2, 5] dùng', tie: '= nhỏ nhất bằng nhau: cộng số lần', win: 'một bên thắng' },
 } as const;
 
-/** Static frame: every node labeled "min×count"; nodes used by [2, 5] in green, ties added in amber, one side winning in purple. */
+/**
+ * Static frame: every node labeled "min×count"; nodes used by [2, 5] in green with a text mark "✓", ties added in amber
+ * with a text mark "=" (kept on a used node too, so green never hides a tie), one side winning in purple.
+ */
 export function minCountFrame(lang: Lang): StFrame {
 	const a = MC_EXAMPLE;
 	const shape = recShape(a.length);
@@ -75,9 +78,11 @@ export function minCountFrame(lang: Lang): StFrame {
 	const { used } = mcQuery(a);
 	const values: Record<number, string> = {};
 	const marks: Record<number, Mark | undefined> = {};
+	const isUsed = new Set(used);
 	for (const x of shape.nodes) {
-		values[x.id] = show(t[x.id]);
-		if (!x.leaf) marks[x.id] = t[2 * x.id][0] === t[2 * x.id + 1][0] ? 'active' : 'candidate';
+		const tie = !x.leaf && t[2 * x.id][0] === t[2 * x.id + 1][0];
+		values[x.id] = show(t[x.id]) + (tie ? ' =' : '') + (isUsed.has(x.id) ? ' ✓' : '');
+		if (!x.leaf) marks[x.id] = tie ? 'active' : 'candidate';
 	}
 	for (const v of used) marks[v] = 'done';
 	const T = MC_T[lang];

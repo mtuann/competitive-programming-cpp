@@ -1,7 +1,8 @@
 // Template: sliding-window aggregation (SWAG), a queue with O(1) amortized fold, built from two stacks
 // Signal: "push to the back, pop from the front, ask the fold of everything inside" for an operation that is
-//         associative but has no inverse and is not idempotent (composition of affine maps, matrix product, gcd
-//         with other fields); for plain min / max the monotonic deque is smaller and simpler.
+//         associative but neither selects one of its inputs (as min / max do) nor has a cheap inverse (as sum /
+//         xor do): composition of affine maps, matrix product, gcd, custom nodes; for min / max the monotonic
+//         deque is smaller and simpler.
 // Assumes: op is associative, op(x, y) means "x first, then y" (queue order); e is its identity
 //          (op(e, x) = op(x, e) = x); pop() is called only on a non-empty queue.
 // Exposes: SWAG<T, Op>(e, op), push(x), pop(), fold() = op of the elements from front to back (e when empty),
@@ -24,7 +25,7 @@ template <class T, class Op>
 struct SWAG {
     T e;
     Op op;
-    vector<pair<T, T>> front;  // (value, fold of this value and every value above it in the queue order), top = queue front
+    vector<pair<T, T>> front;  // (value, fold of this value and every value after it in queue order = below it in the stack), top = queue front
     vector<T> back;            // values in queue order, back.back() = queue back
     T back_fold;               // fold of back[0..] in order
 

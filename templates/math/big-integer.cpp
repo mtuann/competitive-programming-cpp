@@ -13,7 +13,7 @@
 //             reading and printing O(digits); memory O(n) limbs (4 bytes per 9 digits).
 // Main trap: printing an inner limb without its leading zeros (use %09d); signed zero ("-0"); in mul_abs
 //            every intermediate cur = c[i+j] + a[i]*b[j] + carry is at most BASE^2 - 1 < 2^63 only because
-//            the carry is pushed at once (accumulating column sums first overflows after 18 products).
+//            the carry is pushed at once (accumulating column sums first overflows `long long` after 9 products, unsigned after 18).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/big-integer/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/big-integer/additionofbigintegers/

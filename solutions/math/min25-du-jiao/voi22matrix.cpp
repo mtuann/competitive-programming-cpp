@@ -20,7 +20,7 @@
 using namespace std;
 
 const long long MOD = 1000000007LL;
-const int BITS = 27;  // g(x) <= pi(1e9) = 50847534 < 2^26
+const int BITS = 27;  // g(x) <= pi(1e9) = 50847534 < 2^26: 26 bits suffice, 27 keeps a margin
 
 long long isqrt_ll(long long n) {
     long long r = (long long)sqrtl((long double)n);

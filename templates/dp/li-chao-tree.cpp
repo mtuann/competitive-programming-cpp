@@ -8,7 +8,8 @@
 //   for many trees over one node pool: new_tree(), the same calls with a last argument `tree`,
 //   and merge(a, b) (moves every line of tree b into tree a; b must not be used afterwards).
 // Complexity: O(log C) per add_line/query, O(log^2 C) per add_segment, where C = x_high - x_low + 1;
-//   all merges together cost O(L log C) for L inserted lines (each step pushes one line one level deeper).
+//   all insertions and merges together cost O(L log C + T) for L inserted lines and T trees
+//   (each step pushes one line one level deeper).
 // Main trap: using Li Chao before checking for a lighter monotone-hull route, or forgetting
 // that the x-domain must cover every query point.
 // Links:

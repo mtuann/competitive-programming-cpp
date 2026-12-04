@@ -7,7 +7,7 @@
 // Edge cases (x <= 150 so the brute force stays fast):
 //   1. the statement sample (1 2 3 4 5 50)
 //   2. x = 1 only (the smallest query, C_1 = 1)
-//   3. x = 1..20: C_19 = 1767263190 is the first value above 2^31, so int overflows from x = 19
+//   3. x = 1..20: C_20 = 6564120420 is the first value above 2^31; an int multiplier overflows from x = 19 (C_18 * 74)
 //   4. x = 35..40: C_35 = 3.1 * 10^18 is the last value below 2^63, C_36 = 1.2 * 10^19 overflows long long
 //      (it still fits unsigned long long), C_37 overflows every 64-bit type
 //   5. x where C_x grows from 9 to 10, 18 to 19 and 27 to 28 digits (a new limb): 18, 19, 34, 35, 49, 50
