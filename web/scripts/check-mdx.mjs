@@ -93,6 +93,11 @@ function undeclaredExpressions(problems) {
 			for (const c of n.children || []) walk(c);
 		})(tree);
 		// {expr} inside $math$ is not evaluated: KaTeX prints the source text ("= {sc.total}") instead of the number.
+		// A tab inside math is almost always a lost backslash ("\theta" written through a non-raw string gives TAB + "heta").
+		for (const m of mathNodes)
+			if (m.value.includes('\t'))
+				problems.push({ line: m.position?.start.line, column: m.position?.start.column,
+					message: 'tab character inside math (a lost backslash such as \\theta or \\tau?)' });
 		for (const m of mathNodes)
 			for (const hit of m.value.matchAll(/(^|[^A-Za-z_^}\]])\{\s*([A-Za-z_$][\w$]*)\s*[.[(]/g))
 				// A brace right after a command, _, ^ or another group is a TeX argument (\frac{F(x)}{2}), not an expression.
@@ -113,6 +118,15 @@ for (const file of files.sort()) {
 	// Blank out the frontmatter but keep its line count, so reported line numbers match the file.
 	const fm = src.match(/^---\n[\s\S]*?\n---\n/);
 	if (fm) src = fm[0].replace(/[^\n]/g, '') + src.slice(fm[0].length);
+	// Control characters (BEL, backspace, form feed...) never belong in a page: usually "\a", "\b" or "\f" of a
+	// lost backslash (\alpha, \binom, \frac) written through a non-raw string.
+	src.split('\n').forEach((text, i) => {
+		const c = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.exec(text);
+		if (c) {
+			bad++;
+			console.log(`${path.relative(web, file)}:${i + 1}:${c.index + 1}: control character U+${c[0].charCodeAt(0).toString(16).padStart(4, '0')} (a lost backslash such as \\alpha, \\binom or \\frac?)`);
+		}
+	});
 	try {
 		const problems = [];
 		await compile(src, { remarkPlugins: [remarkGfm, remarkMath, undeclaredExpressions(problems)] });
