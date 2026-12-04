@@ -84,6 +84,10 @@ describe('figures', () => {
 		expect(vals.filter((m) => m === 'bad').length).toBe(10);
 		expect(vals.filter((m) => m === 'muted').length).toBe(54);
 		expect(overview('vi').grid.rows).toEqual(o.grid.rows);
+		const cells = o.grid.rows.flat();
+		expect(cells.filter((c) => c === '✓').length).toBe(17);
+		expect(cells.filter((c) => c === '✗').length).toBe(10);
+		expect(cells.filter((c) => c === '1' || c === '2').length).toBe(54);
 	});
 	it('brute and residue steps agree with the invariant', () => {
 		const b = bruteStep('en').grid;

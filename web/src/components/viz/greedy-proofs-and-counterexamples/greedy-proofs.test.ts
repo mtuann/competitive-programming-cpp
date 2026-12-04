@@ -150,7 +150,7 @@ describe('going deeper', () => {
 		expect(dpCoins([1, 3, 4], 6)).toBe(2);
 		expect(smallestCounterexample([1, 3, 4], 100)).toBe(6);
 		expect(smallestCounterexample([1, 5, 10, 25], 1000)).toBeNull();
-		expect(smallestCounterexample([1, 2, 5, 10, 20, 50, 100, 200, 500], 2000)).toBeNull();
+		expect(smallestCounterexample([1, 2, 5, 10, 20, 50, 100, 200], 2000)).toBeNull();
 		expect(greedyCoins([2, 5], 6)).toBe(Infinity);
 		expect(dpCoins([2, 5], 6)).toBe(3);
 		// Kozen-Zaks: when a counterexample exists, the smallest is below the two largest coins' sum

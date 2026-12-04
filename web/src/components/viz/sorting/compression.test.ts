@@ -24,6 +24,8 @@ describe('coordinate compression figures (the numbers printed on the page)', () 
 		expect(fix.visible).toBe(3);
 		const g = gapFigure('en', false);
 		expect(g.trueVisible).toBe(3);
+		expect(g.rows[0]).toEqual(['P2', 'P2', 'P2', 'P2', 'P2 ✗', 'P3', 'P3', 'P3', 'P3', 'P3']);
+		expect(gapFigure('en', true).rows[0].filter((c) => c.includes('✗'))).toEqual([]);
 		expect(Object.entries(g.marks).filter(([k, m]) => k.startsWith('0,') && m === 'bad').map(([k]) => k)).toEqual(['0,4']);
 		expect(Object.values(gapFigure('vi', true).marks).filter((m) => m === 'bad')).toEqual([]);
 	});

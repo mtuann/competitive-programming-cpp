@@ -14,7 +14,10 @@ const T = {
 		gapTitle: 'endpoints only: 1 4 6 10',
 		fixTitle: 'with r + 1: blocks [1,5) [5,6) [6,11)',
 		visible: 'visible',
-		lost: 'wrong: cell 5 really shows P1',
+		lost: '✗ wrong: cell 5 really shows P1',
+		gapCaption:
+			'Top row, read from the compressed ranks: cell 5 claims P2, but the real top poster there is P1, so only 2 posters look visible (the truth is 3).',
+		fixCaption: 'With r + 1 added, block [5, 6) keeps cell 5 on its own: it shows P1, and all 3 posters are visible.',
 		poster: 'poster',
 		seen: 'seen',
 		top: 'on top',
@@ -26,7 +29,10 @@ const T = {
 		gapTitle: 'chỉ giữ đầu mút: 1 4 6 10',
 		fixTitle: 'thêm r + 1: các khối [1,5) [5,6) [6,11)',
 		visible: 'nhìn thấy',
-		lost: 'sai: ô 5 thật ra lộ P1',
+		lost: '✗ sai: ô 5 thật ra lộ P1',
+		gapCaption:
+			'Hàng trên cùng, đọc từ hạng đã nén: ô 5 báo P2, nhưng tờ trên cùng thật sự ở đó là P1, nên chỉ có 2 tờ trông như còn lộ (thực tế là 3).',
+		fixCaption: 'Khi thêm r + 1, khối [5, 6) giữ riêng ô 5: ô này lộ P1, và cả 3 tờ đều còn lộ.',
 		poster: 'áp phích',
 		seen: 'thấy',
 		top: 'trên cùng',
@@ -108,7 +114,8 @@ export function paintCompressed(posters = POSTERS, withGap: boolean) {
 
 /**
  * The gap figure: one row per poster over cells 1..10, plus a top row with what is visible. Both
- * versions are drawn with the same cells; `withGap` picks how the compressed answer reads them.
+ * versions are drawn with the same cells; `withGap` picks how the compressed answer reads them. A wrong top cell is
+ * marked by text (`P2 ✗`) as well as by color, and each figure carries a caption that states the result.
  */
 export function gapFigure(lang: Lang, withGap: boolean) {
 	const t = T[lang];
@@ -129,13 +136,14 @@ export function gapFigure(lang: Lang, withGap: boolean) {
 		marks[`0,${c}`] = claimed[c] === truth[c] ? 'done' : 'bad';
 	});
 	return {
-		rows: [cells.map((_, c) => name(claimed[c])), ...POSTERS.map(([l, r], i) => cells.map((x) => (x >= l && x <= r ? `P${i + 1}` : '')))],
+		rows: [cells.map((_, c) => (claimed[c] === truth[c] ? name(claimed[c]) : `${name(claimed[c])} ✗`)), ...POSTERS.map(([l, r], i) => cells.map((x) => (x >= l && x <= r ? `P${i + 1}` : '')))],
 		rowHeaders: [t.top, ...POSTERS.map(([l, r], i) => `P${i + 1} [${l},${r}]`)],
 		colHeaders: cells,
 		marks,
-		cellWidth: 30,
+		cellWidth: 40,
 		cellHeight: 28,
 		title: withGap ? t.fixTitle : t.gapTitle,
+		caption: withGap ? t.fixCaption : t.gapCaption,
 		visible: comp.visible,
 		trueVisible: new Set(truth.filter((p) => p >= 0)).size,
 	};

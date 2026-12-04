@@ -9,10 +9,11 @@ import { coinPiles, EXAMPLE, GRID, path, reachTable } from './model';
 const T = {
 	en: {
 		axes: 'row a (left pile), column b (right pile)',
-		overview: 'states (a, b), 0 to 8: the number in a cell is (a + b) mod 3',
+		overview: 'states (a, b), 0 to 8: ✓ = can be emptied, ✗ = (a + b) mod 3 = 0 but NO, otherwise the remainder (a + b) mod 3',
 		yes: 'can be emptied (YES)',
-		unbalanced: '(a + b) mod 3 = 0, but one pile is more than twice the other (NO)',
-		wrongSum: '(a + b) mod 3 ≠ 0: never (NO)',
+		yesMark: '✓ can be emptied (YES)',
+		unbalanced: '✗ (a + b) mod 3 = 0, but one pile is more than twice the other (NO)',
+		wrongSum: '1 or 2: (a + b) mod 3 ≠ 0, never (NO)',
 		brute: 'brute force: ✓ = the DP says the piles can be emptied',
 		residues: 'the same table, each cell showing (a + b) mod 3',
 		zero: '(a + b) mod 3 = 0',
@@ -25,10 +26,11 @@ const T = {
 	},
 	vi: {
 		axes: 'hàng a (cọc trái), cột b (cọc phải)',
-		overview: 'trạng thái (a, b) từ 0 đến 8: số trong ô là (a + b) mod 3',
+		overview: 'trạng thái (a, b) từ 0 đến 8: ✓ = lấy hết được, ✗ = (a + b) mod 3 = 0 nhưng NO, còn lại là số dư (a + b) mod 3',
 		yes: 'lấy hết được (YES)',
-		unbalanced: '(a + b) mod 3 = 0, nhưng một cọc lớn hơn gấp đôi cọc kia (NO)',
-		wrongSum: '(a + b) mod 3 ≠ 0: không bao giờ (NO)',
+		yesMark: '✓ lấy hết được (YES)',
+		unbalanced: '✗ (a + b) mod 3 = 0, nhưng một cọc lớn hơn gấp đôi cọc kia (NO)',
+		wrongSum: '1 hoặc 2: (a + b) mod 3 ≠ 0, không bao giờ (NO)',
 		brute: 'vét cạn: ✓ = QHĐ nói lấy hết được',
 		residues: 'cùng bảng đó, mỗi ô ghi (a + b) mod 3',
 		zero: '(a + b) mod 3 = 0',
@@ -47,16 +49,24 @@ const headers = (p: string) => idx.map((k) => `${p}=${k}`);
 const residueRows = () => idx.map((a) => idx.map((b) => (a + b) % 3));
 const base = (lang: Lang) => ({ rowHeaders: headers('a'), colHeaders: headers('b'), cellWidth: 34, cellHeight: 30, minScale: 0.7, caption: T[lang].axes });
 
-/** Overview: every state classified; green = YES, red = the invariant holds but the bound fails, faded = the invariant fails. */
+/**
+ * Overview: every state classified, by text as well as color: ✓ (green) = YES, ✗ (red) = the invariant holds but the bound
+ * fails, the remainder 1 or 2 (faded) = the invariant fails.
+ */
 export function overview(lang: Lang) {
 	const t = T[lang];
 	const marks: Record<string, Mark> = {};
 	for (const a of idx)
 		for (const b of idx) marks[`${a},${b}`] = coinPiles(a, b) ? 'done' : (a + b) % 3 === 0 ? 'bad' : 'muted';
 	return {
-		grid: { ...base(lang), rows: residueRows(), marks, title: t.overview },
+		grid: {
+			...base(lang),
+			rows: idx.map((a) => idx.map((b) => (coinPiles(a, b) ? '✓' : (a + b) % 3 === 0 ? '✗' : String((a + b) % 3)))),
+			marks,
+			title: t.overview,
+		},
 		legend: [
-			{ mark: 'done' as Mark, label: t.yes },
+			{ mark: 'done' as Mark, label: t.yesMark },
 			{ mark: 'bad' as Mark, label: t.unbalanced },
 			{ mark: 'muted' as Mark, label: t.wrongSum },
 		],
