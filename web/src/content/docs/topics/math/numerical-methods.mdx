@@ -1,0 +1,650 @@
+---
+title: "Numerical Methods: Newton's Method And Adaptive Simpson"
+description: "Real-valued answers with an error tolerance: bisection, Newton's method kept inside a bracket (safeguarded Newton), composite Simpson and adaptive Simpson integration with the Richardson /15 rule. Volumes of solids of revolution, solving V(h) = target, why Newton doubles the correct digits, where adaptive Simpson is fooled, and splitting at breakpoints."
+level: 2
+difficulty: core
+pageType: math
+estimatedMinutes: 40
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/patterns/binary-search
+  - topics/foundations/patterns/ternary-search
+related:
+  - topics/geometry/circles
+  - topics/math/polynomial-fps
+  - topics/advanced/gradient-descent
+  - topics/math/number-theory-basics
+  - topics/math/modular-arithmetic
+templates:
+  - templates/math/numerical-methods.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page, batch W8 group B (roadmap W8 row 'Numerical methods: Newton, Simpson / adaptive integration'). pageType math, level 2 (needs real-valued binary search and ternary search). Motivating problem Kattis bottles, Curvy Little Bottles (ICPC World Finals 2012): statement, limits (n <= 10, |a_i| <= 100, -100 <= xlow < xhigh <= 100, width > 0.1, 1 <= inc <= 500, at most 8 marks, read to the end of the file, 1 s) and the sample read on open.kattis.com 2026-12-04; the sample is worked by hand (84 pi = 263.89; P^2 = 10/pi gives 50.00 with marks 2.00 4.00; P = 1 gives 31.42 with marks 3.18 6.37 9.55; the first mark of case 1 by Newton 0 -> 0.49736 -> 0.51366 -> 0.513674). Proofs: the bisection invariant; Newton's error e' = f''(xi) / (2 f'(x)) e^2; the safeguarded loop never leaves the bracket; Simpson is exact for cubics with error -(b - a)^5 f''''(xi) / 2880; the /15 estimate from the 16x error drop. Counterexamples: adaptive Simpson with eps = 1e-2 accepts sqrt on [0, 4] after one call (5.262053, error 0.0713), and the peak 1/(1 + 100 x^2) with eps = 1e-3 after 7 calls (error 0.0132); plain Newton diverges on atan from 1.5 and cycles on x^3 - 2x + 2 from 0. Figure plan: overview yes (tangent lines of x^2 - 2 from x0 = 1, static geometry frame), step figures 6 (three Newton frames, three adaptive Simpson frames, picked by step index searched in the run), visualizers yes (NewtonViz and SimpsonViz on the geometry engine, code panels cut from the template), counterexample figure yes (the fooled sqrt run); marks carry a second cue (labels, dashed lines, legend) and captions; every printed number is asserted in viz/numerical-methods/numerical-methods.test.ts. Template numerical-methods.cpp (bisect, newton_safe, simpson_composite, adaptive_simpson) with numerical-methods.test.cpp (exact cubics, random polynomials against antiderivatives, sqrt / sin / exp, eps targets on a root singularity, a peak and a kink, the cycling and diverging Newton inputs). Kit: bottles (brute force by exact antiderivative and 200 bisection steps, checker with 0.01 tolerance, 7 edge cases, 3 max shapes; --max 3 at most 0.18 s). Injected bugs: see Generate Tests And Compare. Ladder: Kattis bottles and speed (statements read 2026-12-04), HDU 1724 (read 2026-12-04); Luogu P4525, P4526 and SPOJ CIRU read from teacher-saved pages 2026-12-04 (verified, in the pool). VNOJ: none found. Open questions: tiers by feel."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import NewtonViz from '~/components/viz/numerical-methods/NewtonViz.svelte';
+import SimpsonViz from '~/components/viz/numerical-methods/SimpsonViz.svelte';
+import { newtonOverviewDemo, newtonDemo, simpsonDemo, workedSteps, SIMPSON_WORKED, SIMPSON_FOOLED } from '~/components/viz/numerical-methods/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import VerdictStamp from '~/components/visual/verdict/VerdictStamp.astro';
+
+export const W = workedSteps();
+
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+Some answers are real numbers with no closed form: the height where a bottle holds 25 units, the area under a curve nobody can integrate by hand. The judge accepts an error such as $10^{-6}$, so you compute instead of solve.
+Two tools cover most of these problems. **Newton's method** finds a root by following tangent lines, and doubles the number of correct digits per step. **Adaptive Simpson** integrates by parabolas and spends its evaluations only where the curve is hard.
+
+## At A Glance
+
+- **Use when:** the output is a real number with an absolute or relative error bound and the statement defines it by an equation or an integral: "find $x$ with $f(x) = c$", "the height at which the volume reaches $V$", "the area of the region between these curves", "the volume of the solid obtained by rotating".
+- **Do not use when:**
+  - the answer has a closed form that you can derive in a few minutes: an exact formula has no error to manage;
+  - the function is not monotone and you need its *minimum*: that is [ternary search](../../foundations/patterns/ternary-search/) or [gradient descent](../../advanced/gradient-descent/);
+  - the answer is an integer (an integer square root, a count): use exact integer methods ([integer roots](../number-theory-basics/#integer-square-and-k-th-roots));
+  - the region is bounded by segments and circular arcs: exact formulas plus splitting exist ([Circles](../../geometry/circles/)), and Simpson there is a fallback.
+- **Key idea:**
+  - Newton: $x \leftarrow x - f(x)/f'(x)$, the zero of the tangent line. Keep a bracket $[lo, hi]$ with a sign change and fall back to the midpoint when the step leaves it.
+  - Simpson: $\int_a^b f \approx \frac{b-a}{6}\left(f(a) + 4 f(m) + f(b)\right)$, exact for cubics. Adaptive: compare one parabola $S_1$ with two half parabolas $S_2$; if $\lvert S_2 - S_1 \rvert \le 15\,\varepsilon$ accept $S_2 + (S_2 - S_1)/15$, else recurse on both halves with $\varepsilon / 2$.
+- **Complexity:** bisection gains one bit per step (50 to 100 steps reach double precision); Newton about 5 steps near a simple root; composite Simpson $n + 1$ evaluations with error $O(h^4)$; adaptive Simpson $2c + 3$ evaluations for $c$ recursive calls. Memory $O(1)$, plus $O(\text{depth})$ stack for adaptive Simpson.
+- **Template:** [numerical-methods.cpp](#the-template): `bisect`, `newton_safe`, `simpson_composite`, `adaptive_simpson`.
+- **Main trap:** plain Newton without a bracket can diverge or cycle ([mistake 1](#common-mistakes)); adaptive Simpson with a large $\varepsilon$ or a narrow feature is fooled after one look ([counterexample](#counterexample-adaptive-simpson-fooled-after-one-look)).
+- **After this page you can:**
+  1. run bisection and Newton by hand and say when each one fits;
+  2. explain why Newton doubles the correct digits and why the safeguarded loop cannot leave its bracket;
+  3. integrate with composite and adaptive Simpson, and estimate their error;
+  4. solve the motivating problem: an integral inside a root-finding loop;
+  5. (Going Deeper) use the secant method, integer Newton, Newton for reciprocals, substitutions for singular integrals, and Gauss–Legendre quadrature as reading.
+
+## Before You Start
+
+- **Real-valued binary search** ([Binary Search](../../foundations/patterns/binary-search/#real-valued-search)): a monotone predicate on doubles, a fixed number of iterations instead of `while (hi - lo > eps)`.
+- **Derivatives and integrals:** $(x^n)' = n x^{n-1}$, $\int_0^b x^n\,dx = b^{n+1}/(n+1)$, the tangent line $y = f(x_0) + f'(x_0)(x - x_0)$.
+- **Doubles** have 53 bits, about 16 significant digits: two nearly equal numbers subtracted lose digits.
+- **Solids of revolution:** rotating $y = P(x) \ge 0$ around the $x$-axis gives cross-sections of area $\pi P(x)^2$, so the volume is $\pi \int P(x)^2\,dx$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. The tangent line of $f(x) = x^2 - 2$ at $x_0 = 1$: where does it meet the $x$-axis?
+2. How many halvings shrink an interval of length $2$ below $10^{-9}$?
+3. $\int_0^4 \sqrt{x}\,dx = ?$
+
+<Hint title="Answers">
+1. $f(1) = -1$, $f'(1) = 2$, the tangent is $y = -1 + 2(x - 1)$; it is $0$ at $x = 1.5$.
+2. $2 / 2^k \lt 10^{-9}$ needs $2^k \gt 2 \cdot 10^9$, so $k = 31$ ($2^{31} \approx 2.147 \cdot 10^9$).
+3. $\frac{2}{3} x^{3/2}$ from $0$ to $4$: $\frac{2}{3} \cdot 8 = 16/3 \approx 5.333333$.
+</Hint>
+
+**Key terms**
+
+- **root** of $f$: an $x$ with $f(x) = 0$; a **bracket** is an interval $[lo, hi]$ with $f(lo)$ and $f(hi)$ of opposite signs, so it holds a root (for continuous $f$).
+- **bisection:** halve the bracket, keep the half with the sign change.
+- **Newton's method** (Newton–Raphson): $x_{k+1} = x_k - f(x_k)/f'(x_k)$.
+- **safeguarded Newton:** Newton inside a bracket, with a bisection step whenever the Newton point leaves it.
+- **quadratic convergence:** the error is squared each step, $e_{k+1} \approx C e_k^2$; the number of correct digits doubles.
+- **Simpson's rule:** integrate the parabola through $f(a), f(m), f(b)$.
+- **composite Simpson:** Simpson on $n/2$ equal pairs of subintervals ($n$ even).
+- **adaptive Simpson:** recursive halving until the halves agree with the whole within $15\,\varepsilon$.
+- **Richardson correction:** adding $(S_2 - S_1)/15$ to $S_2$, which cancels the leading error term.
+
+## Motivating Problem: Curvy Little Bottles
+
+> A bottle is the solid made by rotating $y = P(x)$, $x_{low} \le x \le x_{high}$, around the $x$-axis; $P$ is a polynomial of degree $n \le 10$ with coefficients $a_0, \dots, a_n$, $\lvert a_i \rvert \le 100$, and $P(x) \gt 0$ on the interval. The bottle stands on its $x_{low}$ end. Print its volume, then the heights (above the bottom) of the marks at volumes $inc, 2\,inc, 3\,inc, \dots$, at most the first $8$; if not even one mark fits, print `insufficient volume`.
+> Limits: $-100 \le x_{low} \lt x_{high} \le 100$, $x_{high} - x_{low} \gt 0.1$, $1 \le inc \le 500$; the volume is at most $1000$; any number of test cases until the end of the input. Time limit 1 second.
+
+This is Kattis [Curvy Little Bottles](https://open.kattis.com/problems/bottles) (ICPC World Finals 2012). **Input:** per case, `n`, then $a_0 \dots a_n$, then `xlow xhigh inc`. **Output:** `Case k: V` with two decimals, then one line with the marks (two decimals) or `insufficient volume`.
+
+| Sample input | Output |
+| --- | --- |
+| `1`<br />`4.0 -0.25`<br />`0.0 12.0 25`<br />`1`<br />`4.0 -0.25`<br />`0.0 12.0 300`<br />`0`<br />`1.7841241161782`<br />`5.0 10.0 20`<br />`0`<br />`1.0`<br />`0.0 10.0 10` | `Case 1: 263.89`<br />`0.51 1.06 1.66 2.31 3.02 3.83 4.75 5.87`<br />`Case 2: 263.89`<br />`insufficient volume`<br />`Case 3: 50.00`<br />`2.00 4.00`<br />`Case 4: 31.42`<br />`3.18 6.37 9.55` |
+
+By hand:
+
+- **Cases 3 and 4** are cylinders. In case 3, $P^2 = 1.7841241161782^2 = 10/\pi$, so each cross-section has area $10$. The volume is $10 \cdot 5 = 50$ and the marks are at $20/10 = 2$ and $40/10 = 4$; $60$ is more than $50$. In case 4 the area is $\pi$, the volume is $10\pi \approx 31.42$, and the marks are at $10/\pi, 20/\pi, 30/\pi \approx 3.18, 6.37, 9.55$.
+- **Cases 1 and 2** are a cone: $P(x) = 4 - x/4$ goes from radius $4$ to radius $1$. The volume up to height $h$ is $V(h) = \pi \int_0^h (4 - x/4)^2\,dx = \frac{4\pi}{3}\left(64 - (4 - h/4)^3\right)$. The whole bottle is $V(12) = \frac{4\pi}{3} \cdot 63 = 84\pi \approx 263.89$. With $inc = 300$ there is no mark.
+- **The first mark of case 1** solves $V(h) = 25$: $(4 - h/4)^3 = 64 - \frac{75}{4\pi} \approx 58.0317$, so $h \approx 0.5137$. Newton from $h = 0$ with $V'(h) = \pi (4 - h/4)^2$ (the cross-section) gives $0.49736$, $0.51366$, $0.513674$: three steps to print `0.51`.
+
+In general $V$ has no handy formula: $P$ has degree up to $10$, so $P^2$ has degree up to $20$. You could expand it, but the general recipe is *integrate numerically, then solve numerically*. That is this page.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$f$ is the function, $[lo, hi]$ a bracket of a root, $x_k$ the $k$-th iterate, $e_k = x_k - r$ its error against the root $r$. For integrals, $S(a, b)$ is Simpson's rule on $[a, b]$, $S_1 = S(a, b)$ and $S_2 = S(a, m) + S(m, b)$ with $m = (a + b)/2$; $\varepsilon$ is the absolute error target.
+
+### Brute Force
+
+- **Roots:** bisection. It needs only continuity and a sign change, and it is safe: each step halves the bracket. It is also slow: one bit per step, so 50 to 60 steps for full precision, each with one evaluation of $f$.
+- **Integrals:** the rectangle (midpoint) or trapezoid rule with $n$ equal pieces. Their error is $O(h^2)$ with $h = (b - a)/n$: for 6 more digits you need 1000 times more pieces.
+
+In the motivating problem each evaluation of $V(h)$ is itself an integral. With the trapezoid rule at error $10^{-6}$, one $V(h)$ costs thousands of evaluations of $P$, and bisection asks for about 50 values of $V$ per mark.
+
+### The Idea
+
+**Newton.** Near a root, $f$ looks like its tangent line. Replace $f$ by the tangent at $x_k$ and solve the line exactly:
+
+$$
+x_{k+1} = x_k - \frac{f(x_k)}{f'(x_k)}.
+$$
+
+<GeometryFrame demo={newtonOverviewDemo} lang="en" />
+
+*Figure: Newton's method on $f(x) = x^2 - 2$ from $x_0 = 1$. Each tangent line (solid) meets the axis at the next iterate; the dashed line goes up to the curve. The iterates are $1.5$, $1.416666667$, $1.414215686$, $1.414213562$: the correct digits go $1, 3, 6, 12$.*
+
+Far from the root the tangent can point anywhere. So the template keeps a bracket from bisection and uses the Newton point only when it falls inside: fast near the root, never lost.
+
+**Adaptive Simpson.** A parabola through three points fits a smooth curve much better than a line: Simpson's error is $O(h^4)$ instead of $O(h^2)$. Halving $h$ divides the error by $16$, so the difference $S_2 - S_1$ tells you how large the error of $S_2$ is: about $(S_2 - S_1)/15$. Where that is small, stop. Where it is large, split. The evaluations go to the hard parts.
+
+<GeometryFrame demo={simpsonDemo} input={SIMPSON_WORKED} step={W.simpsonTotal - 1} lang="en" />
+
+*Figure: adaptive Simpson on $\sqrt{x}$ over $[0, 4]$ with $\varepsilon = 10^{-3}$. The accepted pieces are $[0, \tfrac{1}{32}], [\tfrac{1}{32}, \tfrac{1}{16}], [\tfrac{1}{16}, \tfrac18], [\tfrac18, \tfrac14], [\tfrac14, \tfrac12], [\tfrac12, 1], [1, 2], [2, 4]$: small near $0$, where $\sqrt{x}$ is steep, large on the right. 15 calls, 33 evaluations, total $5.333280$ (error $5.3 \cdot 10^{-5}$).*
+
+### How Far It Scales
+
+| Method | Work for about 9 correct digits | Note |
+| --- | --- | --- |
+| bisection on $[0, 2]$ | 31 evaluations | any continuous $f$ |
+| safeguarded Newton, $x^2 - 2$ from $[0, 2]$ | 6 iterations | the last steps add 6, then 12 digits |
+| composite Simpson, $\sin$ on $[0, \pi]$ | $n = 100$: error $1.1 \cdot 10^{-8}$ | smooth $f$: $n \times 10$ gives error $/ 10^4$ |
+| composite Simpson, $\sqrt{x}$ on $[0, 4]$ | $n = 1000$: error only $2.1 \cdot 10^{-5}$ | $\sqrt{x}$ is not smooth at $0$: $n \times 10$ gives error $/ 31.6$ |
+| adaptive Simpson, $\sqrt{x}$ on $[0, 4]$, $\varepsilon = 10^{-6}$ | 173 evaluations: error $7.3 \cdot 10^{-9}$ | small pieces only near $0$ |
+
+For the motivating problem: up to 8 marks, each a few Newton steps, each step one adaptive integral of a degree-20 polynomial. The kit's largest input (300 cases) runs in 0.18 s.
+
+## Worked Example, Step By Step
+
+We run the template's two loops on the overview's inputs: `newton_safe` on $x^2 - 2$ in $[0, 2]$, and `adaptive_simpson` on $\sqrt{x}$ over $[0, 4]$ with $\varepsilon = 10^{-3}$.
+
+### Step 1: Newton Starts At The Midpoint
+
+<GeometryFrame demo={newtonDemo} step={W.newton[0]} lang="en" />
+
+$f(0) = -2 \lt 0 \le f(2) = 2$: the bracket is valid. The loop starts at $x_0 = 1$, where $f(1) = -1 \lt 0$, so the bracket becomes $[1, 2]$. The tangent gives $1 - (-1)/2 = 1.5$, inside the bracket: keep it.
+
+### Step 2: The Bracket Follows The Iterates
+
+<GeometryFrame demo={newtonDemo} step={W.newton[1]} lang="en" />
+
+At $x = 1.5$, $f = 0.25 \gt 0$: the bracket becomes $[1, 1.5]$. The Newton point $1.5 - 0.25/3 = 1.416666667$ is inside. Error $2.5 \cdot 10^{-3}$.
+
+### Step 3: Digits Double
+
+<GeometryFrame demo={newtonDemo} step={W.newton[2]} lang="en" />
+
+At $1.416666667$ the Newton point is $1.414215686$ (error $2.1 \cdot 10^{-6}$), and the next one is $1.414213562$ (error $1.6 \cdot 10^{-12}$). The loop stops when the Newton step is below $10^{-15} \cdot x$: 6 iterations in all.
+
+### Step 4: Simpson Splits The Whole Interval
+
+<GeometryFrame demo={simpsonDemo} input={SIMPSON_WORKED} step={W.simpsonSplit} lang="en" />
+
+On $[0, 4]$: $S_1 = \frac{4}{6}(0 + 4\sqrt 2 + 2) = 5.104569$ and $S_2 = 5.252210$. $\lvert S_2 - S_1 \rvert = 0.1476$ is more than $15\,\varepsilon = 0.015$: split into $[0, 2]$ and $[2, 4]$, each with $\varepsilon = 5 \cdot 10^{-4}$.
+
+### Step 5: The Smooth Right Half Is Accepted
+
+<GeometryFrame demo={simpsonDemo} input={SIMPSON_WORKED} step={W.simpsonFirstAccept} lang="en" />
+
+The left half keeps splitting toward $0$, where the slope of $\sqrt{x}$ is infinite. The first accepted piece is the smallest one, $[0, 1/32]$: there $\varepsilon$ is $10^{-3}/2^7$ after seven halvings, but the piece is so small that the halves agree.
+
+### Step 6: The Last Piece
+
+<GeometryFrame demo={simpsonDemo} input={SIMPSON_WORKED} step={W.simpsonLastAccept} lang="en" />
+
+The recursion comes back up through $[1/32, 1/16], \dots, [1, 2]$ and ends with $[2, 4]$, accepted at once. Eight pieces, 15 calls, $3 + 2 \cdot 15 = 33$ evaluations of $\sqrt{x}$; the total $5.333280$ is $5.3 \cdot 10^{-5}$ below $16/3$, well inside $\varepsilon$.
+
+## Guided Exercise
+
+The visualizers run the template's code: `newton_safe` solving $x^2 = c$ in $[0, hi]$, and `adaptive_rec` on three functions ($\sqrt{x}$ on $[0, 4]$, $\sin x$ on $[0, \pi]$, the peak $1/(1 + 100x^2)$ on $[-1, 1]$) with $\varepsilon = 10^{-k}$.
+
+<NewtonViz client:visible lang="en" />
+
+<SimpsonViz client:visible lang="en" />
+
+<Hint title="Check 1">
+Newton with `2 1.5` (the bracket $[0, 1.5]$): what happens in the first iteration? The start is $x_0 = 0.75$, $f = -1.4375$, the bracket becomes $[0.75, 1.5]$. The tangent point is $0.75 + 1.4375/1.5 \approx 1.7083$, outside the bracket, so the loop takes the midpoint $1.125$. The run ends after 7 iterations.
+</Hint>
+
+<Hint title="Check 2">
+Newton with `9 10`: count the iterations before the Newton steps take over. The start $x_0 = 5$ is far from $3$; tangents from the right of a convex increasing function always land between the root and the point, so every step is a Newton step.
+</Hint>
+
+<Hint title="Check 3">
+Simpson on `sin` with $k = 1, 2, 3, 4$: how do the evaluations grow? The counts are 5, 5, 9, 17 evaluations. In the long run each extra digit costs about $10^{1/4} \approx 1.8$ times more pieces, because the total error behaves like $h^4$.
+</Hint>
+
+<Hint title="Check 4">
+Simpson on `sqrt` with $k = 2$: one call, total $5.262053$. Why does it stop at once, with an error of $0.07$? See the [counterexample](#counterexample-adaptive-simpson-fooled-after-one-look).
+</Hint>
+
+<Hint title="Check 5">
+Simpson on `peak` with $k = 3$ and $k = 4$: the first gives an error of $0.0132$ after 7 calls, the second $7.9 \cdot 10^{-6}$ after 19. What changed?
+</Hint>
+
+## Why It Works
+
+### Bisection Keeps A Root Inside
+
+**Lemma 1.** If $f$ is continuous and $f(lo) \le 0 \le f(hi)$ (or the reverse), then after any number of bisection steps $[lo, hi]$ still contains a root, and its length is $(hi_0 - lo_0)/2^k$.
+
+*Proof.* The midpoint $m$ has $f(m) \le 0$ or $f(m) \gt 0$; the loop replaces the endpoint with the same sign as $f(m)$, so the signs at the ends stay opposite. By the intermediate value theorem the bracket holds a root. Each step halves the length. $\square$
+
+### Newton Squares The Error
+
+**Lemma 2.** Let $f$ be twice continuously differentiable with a simple root $r$ ($f'(r) \ne 0$). Then
+$$
+e_{k+1} = \frac{f''(\xi)}{2 f'(x_k)}\, e_k^2
+$$
+for some $\xi$ between $x_k$ and $r$. So near $r$, $\lvert e_{k+1} \rvert \le C e_k^2$ with $C \approx \lvert f''(r) / (2 f'(r)) \rvert$.
+
+*Proof.* Taylor at $x_k$: $0 = f(r) = f(x_k) + f'(x_k)(r - x_k) + \tfrac12 f''(\xi)(r - x_k)^2$. Divide by $f'(x_k)$ and use $x_{k+1} = x_k - f(x_k)/f'(x_k)$: $0 = (x_k - x_{k+1}) + (r - x_k) + \frac{f''(\xi)}{2 f'(x_k)} e_k^2$, that is, $x_{k+1} - r = \frac{f''(\xi)}{2 f'(x_k)} e_k^2$. $\square$
+
+For $x^2 - 2$: $C = \frac{2}{2 \cdot 2\sqrt 2} \approx 0.354$. From $e = 2.45 \cdot 10^{-3}$ the next error is about $0.354 \cdot 6.0 \cdot 10^{-6} = 2.1 \cdot 10^{-6}$, as in step 3. The lemma says nothing when $f'(x_k)$ is near $0$ or $e_k$ is large: there the step can go anywhere.
+
+### The Safeguard Cannot Escape
+
+**Lemma 3.** In `newton_safe`, every iterate lies in the current bracket, and the bracket always contains a root.
+
+*Proof.* The bracket update is Lemma 1's rule applied at $x$ instead of the midpoint, so the signs stay opposite. The next iterate is the Newton point only if it lies strictly inside $(lo, hi)$, and the midpoint otherwise. $\square$
+
+So the loop never does worse than "Newton or bisection" each step. Once the iterate is close to a simple root, the Newton point stays inside and Lemma 2 takes over.
+
+### Simpson Is Exact For Cubics
+
+**Lemma 4.** $S(a, b) = \frac{b-a}{6}\bigl(f(a) + 4 f(m) + f(b)\bigr)$ is exact for every polynomial of degree at most $3$. For $f$ with a continuous fourth derivative, $\int_a^b f - S(a, b) = -\frac{(b-a)^5}{2880} f^{(4)}(\xi)$.
+
+*Proof of exactness.* Shift so that $m = 0$ and $[a, b] = [-h, h]$. For $1, x, x^2, x^3$ the rule gives $2h$, $0$, $\frac{2h}{6} \cdot 2h^2 = \frac{2h^3}{3}$ and $0$, the exact integrals. Both sides are linear in $f$. $\square$ (The error formula is in every numerical analysis book, e.g. Burden and Faires §4.3.)
+
+Check on $x^4$ over $[0, 2]$: $S = \frac{2}{6}(0 + 4 + 16) = 6.6667$, exact $6.4$; error $0.2667 = \frac{32}{2880} \cdot 24$.
+
+### Where The 15 Comes From
+
+Let $E$ be the error of $S_1$ on $[a, b]$: $I - S_1 \approx E$. Each half has $\left(\frac{b-a}{2}\right)^5 = \frac{(b-a)^5}{32}$, and there are two halves, so $I - S_2 \approx E/16$ (if $f^{(4)}$ is about constant on $[a, b]$). Subtract: $S_2 - S_1 \approx E - E/16 = \frac{15}{16}E$, hence
+$$
+I - S_2 \approx \frac{S_2 - S_1}{15}.
+$$
+The test $\lvert S_2 - S_1 \rvert \le 15\,\varepsilon$ is "the estimated error of $S_2$ is at most $\varepsilon$", and adding $(S_2 - S_1)/15$ removes that estimated error (the result is Boole's rule, exact for degree 5). Halving $\varepsilon$ for each half keeps the sum of the pieces' errors near $\varepsilon$.
+
+This is an *estimate*, not a bound: it assumes that $f^{(4)}$ is about constant on the piece. The next section breaks it.
+
+### Counterexample: Adaptive Simpson Fooled After One Look
+
+<ExpectReality verdict="WA" verdictNote="5.26, not 5.33" layout="stack">
+<Fragment slot="expect">
+"The test checks the error, so $\varepsilon = 10^{-2}$ gives an answer within $0.01$ of $\int_0^4 \sqrt{x}\,dx = 5.333333$."
+</Fragment>
+<Fragment slot="reality">
+$S_1 = 5.104569$, $S_2 = 5.252210$, $\lvert S_2 - S_1 \rvert = 0.1476 \le 15 \cdot 0.01 = 0.15$: accepted after one call. The result is $5.252210 + 0.1476/15 = 5.262053$, off by $0.0713$, seven times $\varepsilon$.
+</Fragment>
+</ExpectReality>
+
+<GeometryFrame demo={simpsonDemo} input={SIMPSON_FOOLED} lang="en" />
+
+*Figure: the run with $\varepsilon = 10^{-2}$ stops after one call. Near $0$ the fourth derivative of $\sqrt{x}$ is unbounded, so "the error drops 16 times" is false and the /15 estimate is too small.*
+
+The narrow peak $1/(1 + 100x^2)$ on $[-1, 1]$ fails the same way at $\varepsilon = 10^{-3}$: 7 calls, error $0.0132$. Both are fixed by a smaller $\varepsilon$ (the template's default is $10^{-10}$), or better by splitting at the known hard points first ([Special Cases](#special-cases-and-optimizations)).
+
+## Implementation
+
+```text
+newton_safe(f, df, lo, hi):          // f(lo), f(hi) of opposite signs
+    x = (lo + hi) / 2
+    repeat up to 100 times:
+        if f(x) has the sign of f(lo): lo = x  else: hi = x
+        next = x - f(x) / df(x)        // if df(x) != 0
+        if the step is tiny: return next
+        if next not in (lo, hi): next = (lo + hi) / 2
+        x = next
+
+adaptive(a, b, eps, whole):          // whole = S(a, b)
+    left = S(a, m), right = S(m, b)
+    if |left + right - whole| <= 15 eps: return left + right + (left + right - whole) / 15
+    return adaptive(a, m, eps / 2, left) + adaptive(m, b, eps / 2, right)
+```
+
+### The Template
+
+<CodeFromFile path="templates/math/numerical-methods.cpp" mark="35-56,68-83" />
+
+- **Lines 35–56** are `newton_safe` ([Lemma 3](#the-safeguard-cannot-escape)). Line 44 moves the bracket end with the same sign as $f(x)$. Line 48 stops when the Newton step is below $10^{-15}$ relative: the correction is then below a few ulps. Line 51 is the safeguard; `next = lo - 1` when $f'(x) = 0$ forces a bisection step. Line 52 stops when the bracket itself is tiny. The cap of 100 iterations bounds the loop even for a misbehaving $f$.
+- **Lines 68–83** are adaptive Simpson. Every call reuses `fa, fm, fb` from its parent and evaluates only the two new quarter points, so $c$ calls cost $2c + 3$ evaluations. The `depth` cap (50) stops runaway recursion when $\varepsilon$ is below what doubles can resolve.
+- `bisect` (lines 24–31) runs a fixed number of steps; `simpson_composite` (lines 59–63) uses weights $1, 4, 2, 4, \dots, 2, 4, 1$ and needs an even $n$.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/numerical-methods/bottles.cpp" mark="16-27,38-50" />
+
+Implementation notes:
+
+- **Lines 16–27:** `volume(l, r)` is adaptive Simpson on the cross-section $\pi P(x)^2$ with $\varepsilon = 10^{-9}$. The integrand is a polynomial, so the pieces are large and the calls few.
+- **Lines 38–50:** the marks, one after the other. Each mark solves $g(h) = V(h) - k \cdot inc = 0$ by the safeguarded loop. The derivative is free: $V'(h) = \pi P(x_{low} + h)^2$, the cross-section. The previous mark is the bracket's lower end, and the loop integrates only from there (`vlo` is the volume up to `lo`).
+- The bracket $[lo, H]$ is valid: $g(lo) \lt 0$ because the previous target was smaller, and $g(H) \ge 0$ because the loop asks for a mark only when $k \cdot inc \le V(H)$.
+- `M_PI` is in `<cmath>` with GCC and Clang (POSIX); on MSVC define `_USE_MATH_DEFINES` or write `acos(-1.0)`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. Plain Newton without a bracket.** <BugBadge bug="float" />
+
+```cpp
+for (int it = 0; it < 100; ++it) x -= f(x) / df(x);   // WRONG: nothing keeps x near the root
+```
+
+Test: $f = \arctan x$ from $x_0 = 1.5$ gives $-1.69, 2.32, -5.11, 32.3, \dots$ (diverges); $f = x^3 - 2x + 2$ from $x_0 = 0$ gives $1, 0, 1, 0, \dots$ (a cycle). In the bottles kit, plain Newton made small seed 11 hang. This mistake gets you <VerdictStamp verdict="TLE" note="the loop never settles" />.
+
+**2. Not halving eps in the recursion.**
+
+```cpp
+return adaptive(a, m, eps, left) + adaptive(m, b, eps, right);   // WRONG: each of k pieces may err by eps
+```
+
+With $k$ accepted pieces the total error can reach about $k\,\varepsilon$. Test: the template test's eps-target block on $\sqrt{x}$, the peak and the kink $\sqrt{\lvert x - 1.3 \rvert}$ fails.
+
+**3. A stopping test that doubles cannot meet.** <BugBadge bug="uncapped" />
+
+```cpp
+while (fabs(f(x)) > 1e-12) x = ...;   // WRONG when f is about 10^6 near the root: f(x) never gets below 1e-10
+```
+
+Doubles near $x$ have spacing about $x \cdot 2.2 \cdot 10^{-16}$, and $f(x)$ is rounded at the scale of its terms. Use a relative test on the *step*, and always cap the iterations (100 is plenty).
+
+**4. Composite Simpson with odd n or the wrong weights.** <BugBadge bug="off-by-one" />
+
+Simpson pairs subintervals; with odd $n$ the last pair is cut and the weights $1, 4, 2, \dots, 4, 1$ do not match. Test: $\int_0^2 x^3 = 4$, which must come out exact with $n = 2$; swapped weights (2 on odd points, 4 on even) give $10/3 \approx 3.333$.
+
+**5. One adaptive call across a kink, a peak or a singularity.**
+
+The /15 estimate assumes a smooth piece ([counterexample](#counterexample-adaptive-simpson-fooled-after-one-look)). Test: $\int_0^4 \sqrt{x}$ with $\varepsilon = 10^{-2}$ gives $5.262$. Split at the known breakpoints (where a $\max$ switches, where a circle starts, $x = 0$ for $\sqrt{x}$) and use a small $\varepsilon$.
+
+**6. Integrating from the wrong origin.**
+
+In the bottles problem the height $h$ is measured from $x_{low}$, and the integral runs over $[x_{low}, x_{low} + h]$. Code that integrates over $[0, h]$ passes the sample (every sample case has $x_{low} = 0$ or a cylinder) and fails the kit's edge case 5, on $[-1, 1]$. This mistake gets you <VerdictStamp verdict="WA" note="the sample passes" />.
+
+## Generate Tests And Compare
+
+Numerical bugs rarely crash. They give an answer that is a little off, or a loop that does not end on one unlucky input. A brute force with *exact* arithmetic is the best partner.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Curvy Little Bottles (motivating) | expand $P^2$, integrate it exactly in `long double`, 200 bisection steps per mark | 7 |
+| template | exact integrals of random polynomials (Simpson must be exact up to degree 3), $\sin$, $e^x$, $\sqrt{x}$; roots of random monotone functions; the cycling and diverging Newton inputs | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/numerical-methods/bottles.gen.cpp" mark="9-16" />
+
+The marked lines are the edge list. The generator checks the statement's guarantees on every case it prints ($P \gt 0$ on the interval, volume at most $1000$, no mark within $0.02$ of the top, marks at least $0.05$ apart after rounding), so a failing case is never the generator's fault. The checker accepts numbers within $0.01$: both programs round to cents, and a true value near $\dots5$ can round either way.
+
+<CodeFromFile path="solutions/math/numerical-methods/bottles.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh bottles 500` in `solutions/math/numerical-methods` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/numerical-methods.cpp templates/math/numerical-methods.test.cpp solutions/math/numerical-methods --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose in the solution: plain Newton without the bracket ([mistake 1](#common-mistakes)) hung on small seed 11; at most 9 marks instead of 8, the cross-section $\pi P$ instead of $\pi P^2$, and $\varepsilon = 10^{-1}$ in `volume` were each caught by edge case 1 (the sample); integrating from $0$ instead of $x_{low}$ (mistake 6) was caught by edge case 5. In the template: no bracket fallback, swapped Simpson weights (mistake 4), no $\varepsilon$ halving (mistake 2), a loose $1000\,\varepsilon$ test, and a wrong sign test in `newton_safe` were each caught by the `.test.cpp`. One injected bug was *not* caught by the edge case built for it: plain Newton passed the narrow-neck case 6, because its start points happened to be good. Random tests found it.
+
+**When a numerical test fails,** print the iterates (Newton) or the accepted pieces (Simpson) for the failing case. A cycle or a jump out of the bracket means the safeguard is broken; a piece far wider than its neighbors at a hard point means the error estimate was fooled.
+
+**Edge-case checklist for numerical methods:**
+
+- a constant function (a cylinder), a linear one (a cone): exact answers;
+- a root at an end of the bracket ($f(lo) = 0$);
+- a flat spot: $f'$ near $0$ inside the bracket (the narrow neck);
+- a kink, a peak, or an infinite slope inside the interval;
+- large coordinates: $x$ near $100$ with a width near $0.1$ (rounding);
+- answers that round to $\dots5$ in the last printed digit.
+
+## Going Deeper
+
+The core found roots and integrals of nice functions. This layer adds the cheap relatives of Newton (secant, integer Newton, Newton for reciprocals), and the integration tricks for bad integrands. A longer survey of the integration side: OI Wiki, [数值积分](https://oi-wiki.org/math/numerical/integral/) (Chinese).
+
+## Variants
+
+### Bisection On The Answer
+
+When $f$ is monotone but its derivative is messy or unknown, bisection on the answer is the simplest correct method. In Kattis [Need for Speed](https://open.kattis.com/problems/speed) the total time $\sum d_i / (s_i + c)$ falls as $c$ grows, so bisect on $c$ over $(-\min s_i, 10^7)$. Use a fixed number of iterations (100), not `while (hi - lo > 1e-9)`: with large values the gap may never get below $10^{-9}$ ([Binary Search](../../foundations/patterns/binary-search/#real-valued-search)).
+
+### Secant Method And Regula Falsi
+
+Without $f'$, replace the tangent by the line through the last two points: $x_{k+1} = x_k - f(x_k) \frac{x_k - x_{k-1}}{f(x_k) - f(x_{k-1})}$. Convergence is superlinear (order $\frac{1+\sqrt5}{2} \approx 1.618$), and each step costs one evaluation instead of two. *Regula falsi* takes the secant point but keeps a bracket, like `newton_safe`. Brent's method (in most libraries) combines bisection, secant and inverse quadratic interpolation.
+
+### Integer Newton: Square Roots Without Doubles
+
+For $\lfloor \sqrt n \rfloor$ start at any $x \ge \sqrt n$ and repeat $x \leftarrow \lfloor (x + \lfloor n/x \rfloor)/2 \rfloor$ while it decreases; the last value is $\lfloor \sqrt n \rfloor$. It is Newton on $x^2 - n$ in integers, with no rounding error at all. The [integer roots section](../number-theory-basics/#integer-square-and-k-th-roots) uses a floating guess plus an integer correction instead, which also works for $k$-th roots.
+
+Check with $n = 10$ from $x = 10$: $\lfloor (10 + 1)/2 \rfloor = 5$, $\lfloor (5 + 2)/2 \rfloor = 3$, $\lfloor (3 + 3)/2 \rfloor = 3$: stop at $3$.
+
+### Newton For Reciprocals
+
+To compute $1/a$ without dividing, apply Newton to $f(x) = 1/x - a$: $x \leftarrow x(2 - a x)$. The error is squared each step: if $a x = 1 - e$, then $a x' = 1 - e^2$. The same formula works modulo $2^k$ (the correct bits double: [Montgomery reduction](../modular-arithmetic/#montgomery-and-barrett-reduction) computes $m^{-1} \bmod 2^{64}$ in 5 steps) and for power series modulo $x^k$ ([the Newton step](../polynomial-fps/#the-newton-step) for the inverse, the logarithm, the square root of a series).
+
+### Optimization By Newton On The Derivative
+
+The minimum of a smooth $f$ is a root of $f'$, so Newton on $f'$ uses $f''$: $x \leftarrow x - f'(x)/f''(x)$. It converges very fast near a minimum but can run to a maximum. In contests, [ternary search](../../foundations/patterns/ternary-search/#real-valued-ternary-search) or golden-section search is the safe choice for one variable, and [gradient descent](../../advanced/gradient-descent/) for many.
+
+### Better Quadrature (Reading)
+
+- **Gauss–Legendre:** $n$ well-chosen points with weights integrate polynomials of degree $2n - 1$ exactly; 5 to 10 points on each piece of a smooth function give double precision. The points are the roots of the Legendre polynomial (tables in Abramowitz and Stegun, or computed by Newton).
+- **Romberg:** trapezoid sums with $h, h/2, h/4, \dots$ combined by repeated Richardson extrapolation; the first combination is exactly composite Simpson.
+- **Monte Carlo:** random points; the error falls like $1/\sqrt{N}$ only, but does not care about the dimension.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| monotone $f$, any shape, no derivative | [bisection](#bisection-on-the-answer) |
+| smooth $f$ with a derivative, a bracket known | [safeguarded Newton](#the-template) |
+| no derivative, smooth $f$ | [secant or regula falsi](#secant-method-and-regula-falsi) |
+| integer square or $k$-th root | [integer Newton](#integer-newton-square-roots-without-doubles), [integer roots](../number-theory-basics/#integer-square-and-k-th-roots) |
+| inverse modulo $2^k$ or of a power series | [Newton for reciprocals](#newton-for-reciprocals) |
+| minimum of a unimodal function | [ternary search](../../foundations/patterns/ternary-search/) |
+| smooth integrand, fixed budget | composite Simpson or [Gauss–Legendre](#better-quadrature-reading) |
+| integrand with hard spots | [adaptive Simpson](#the-template), split at breakpoints |
+| area of a region bounded by arcs and segments | [Circles](../../geometry/circles/#area-of-a-disc-and-a-polygon) |
+
+## Special Cases And Optimizations
+
+- **Split at breakpoints.** If the integrand is a $\max$ or $\min$ of pieces, or has a kink, sort the points where the formula changes and integrate each smooth piece separately. This is how Simpson computes the area of a union of circles: between two consecutive event $x$ (circle ends and intersection points) the covered length is smooth.
+- **Singular integrands.** $\int_0^1 \frac{dx}{\sqrt x} = 2$ has an infinite integrand at $0$; Simpson evaluates $f(0)$ and fails. Substitute $x = t^2$: $\int_0^1 \frac{2t\,dt}{t} = \int_0^1 2\,dt = 2$, now smooth. For $\sqrt{x}$ itself the substitution also restores the $O(h^4)$ rate.
+- **Infinite intervals.** Cut at a point where the tail is provably below the error target, or substitute $x = t/(1 - t)$ to map $[0, \infty)$ onto $[0, 1)$.
+- **Relative error.** When the answer may be huge, use $\varepsilon$ proportional to the expected magnitude (for example $\varepsilon = 10^{-10} \cdot S_1$ at the top call), or the recursion splits forever on rounding noise; the depth cap is the safety net.
+- **Reuse.** In the motivating problem, integrating from the previous mark (not from the bottom) keeps each $V(h)$ call short; with a polynomial you can also expand $P^2$ once and integrate exactly, which is what the brute force does.
+- **`long double`.** It is 80-bit on x86 Linux judges (64-bit mantissa) but only 64-bit on MSVC and on Apple ARM. Do not count on it for extra digits.
+
+## Connections And History
+
+- **Binary search and ternary search.** Bisection is [real-valued binary search](../../foundations/patterns/binary-search/#real-valued-search); Newton adds the slope, ternary search the unimodal shape ([Ternary Search](../../foundations/patterns/ternary-search/)).
+- **Algebra.** The same Newton iteration doubles correct bits in modular inverses ([Montgomery](../modular-arithmetic/#montgomery-and-barrett-reduction)) and correct terms in power series ([Polynomial And Formal Power Series](../polynomial-fps/#the-newton-step)).
+- **Geometry.** Areas of curved regions are integrals; [Circles](../../geometry/circles/#area-of-a-disc-and-a-polygon) uses Simpson between breakpoints.
+- **History.** Newton described his method for polynomials in *De analysi* (written 1669); Raphson published a simpler iterative form in 1690, and Simpson (1740) gave the general derivative form. The parabola rule appears as Kepler's barrel rule (1615); Thomas Simpson published it in 1743. Adaptive Simpson was published by Kuncir (1962, CACM Algorithm 103) and McKeeman (1962, Algorithm 145), and Lyness (1969) analyzed the error estimate and added the /15 correction.
+
+## Check Yourself
+
+1. Run Newton on $x^2 - 10$ from $x_0 = 3$ for three steps.
+
+<Hint title="Answer">
+$3 - (9 - 10)/6 = 3.166667$; then $3.166667 - (10.027778 - 10)/6.333333 = 3.162281$; then $3.16227766$. The true value is $3.16227766017$: errors $4 \cdot 10^{-3}$, $3 \cdot 10^{-6}$, $1.5 \cdot 10^{-12}$.
+</Hint>
+
+2. Apply Simpson's rule (one parabola) to $\int_0^2 x^3\,dx$ and to $\int_0^2 x^4\,dx$. Which is exact?
+
+<Hint title="Answer">
+$x^3$: $\frac{2}{6}(0 + 4 \cdot 1 + 8) = 4$, exact. $x^4$: $\frac{2}{6}(0 + 4 + 16) = 6.667$, exact value $6.4$; the error $0.267$ matches $\frac{2^5}{2880} \cdot 24$ ([Lemma 4](#simpson-is-exact-for-cubics)).
+</Hint>
+
+3. How many bisection steps make an interval of length $10^9$ shorter than $10^{-6}$?
+
+<Hint title="Answer">
+$10^9 / 2^k \lt 10^{-6}$ needs $2^k \gt 10^{15}$: $k = 50$ ($2^{50} \approx 1.126 \cdot 10^{15}$). With a double near $10^9$ the spacing is about $1.2 \cdot 10^{-7}$, so 50 steps already reach the limit of the type; more steps change nothing.
+</Hint>
+
+4. Find the bug.
+
+```cpp
+double adaptive(double a, double b, double eps, double whole) {
+    double m = (a + b) / 2, l = S(a, m), r = S(m, b);
+    if (fabs(l + r - whole) <= 15 * eps) return l + r + (l + r - whole) / 15;
+    return adaptive(a, m, eps, l) + adaptive(m, b, eps, r);
+}
+```
+
+<Hint title="Answer">
+$\varepsilon$ is not halved ([mistake 2](#common-mistakes)): with $k$ pieces the error can reach $k\,\varepsilon$. There is also no depth cap: with a tiny $\varepsilon$ on a hard integrand the recursion never ends. A smaller issue: `S(a, m)` evaluates $f(a)$ and $f(m)$ again; pass the values down as the template does.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Newton", "bisection", "Simpson" or name the better tool.
+
+   - (a) The area between $y = \sin x$ and $y = x^2/4$ on $[0, 2]$ with error $10^{-6}$.
+   - (b) The smallest integer $x$ with $x^3 \ge n$ for $n \le 10^{18}$.
+   - (c) The minimum of $f(x) = \lvert x - 1 \rvert + \lvert x - 5 \rvert + e^x$.
+   - (d) The $c$ with $\sum d_i/(s_i + c) = t$.
+   - (e) The height where a vase with a polynomial profile holds half its water.
+   - (f) The area covered by $1000$ circles.
+
+<Hint title="Answer">
+(a) Simpson, after finding where the curves cross (Newton or bisection). (b) a trap: exact integer roots ([integer roots](../number-theory-basics/#integer-square-and-k-th-roots)). (c) a trap: a minimum of a convex function, [ternary search](../../foundations/patterns/ternary-search/). (d) bisection (monotone in $c$). (e) Simpson for $V$, Newton for the height (the motivating problem). (f) Simpson on $x$ with breakpoints at circle ends and intersections, or the exact arc integral ([Circles](../../geometry/circles/)).
+</Hint>
+
+6. (Going Deeper) Compute $1/7$ by $x \leftarrow x(2 - 7x)$ from $x_0 = 0.1$.
+
+<Hint title="Answer">
+$0.1 \cdot (2 - 0.7) = 0.13$; $0.13 \cdot (2 - 0.91) = 0.1417$; $0.1417 \cdot (2 - 0.9919) = 0.14284777$. $1/7 = 0.142857\dots$: $7x = 0.7, 0.91, 0.9919, 0.99993$, so $1 - 7x$ is squared each step ($0.3, 0.09, 0.0081, 0.0000656$).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. The tiers are by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Curvy Little Bottles', url: 'https://open.kattis.com/problems/bottles', note: 'the motivating problem, solved in full above: Simpson inside Newton (Implementation)' },
+		{ judge: 'Kattis', name: 'Need for Speed', url: 'https://open.kattis.com/problems/speed', note: 'n ≤ 1000 segments, error 1e-6: bisection on the speed offset c (Bisection On The Answer)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'HDU', name: '1724 Ellipse', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=1724', note: 'the area of an ellipse between two vertical lines, 3 decimals: adaptive Simpson on 2b·sqrt(1 − x²/a²), with an infinite slope at ±a (Counterexample)' },
+		{ judge: 'Luogu', name: 'P4525 【模板】自适应辛普森法 1 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4525', note: 'the integral of (cx + d)/(ax + b) over [L, R]: the template as is (The Template)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'SPOJ', name: 'CIRU - The area of the union of circles', url: 'https://www.spoj.com/problems/CIRU/', note: 'Simpson over x with breakpoints, after dropping circles inside others (Special Cases And Optimizations)' },
+		{ judge: 'Luogu', name: 'P4526 【模板】自适应辛普森法 2 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4526', note: 'an improper integral over [0, ∞): decide divergence, then cut the tail (Special Cases And Optimizations)' },
+	]}
+/>
+
+For *Need for Speed*:
+
+<Hint n={1}>
+If the true speeds are $s_i + c$, the trip takes $T(c) = \sum d_i/(s_i + c)$. Every true speed must be positive, so $c \gt -\min s_i$, and $T$ falls as $c$ grows.
+</Hint>
+
+<Hint n={2}>
+Bisect $c$ on $(-\min s_i, 10^7)$ for 100 iterations, comparing $T(c)$ with $t$. Sample 1 gives $3.000000000$.
+</Hint>
+
+For *Ellipse*:
+
+<Hint n={1}>
+The area between $x = l$ and $x = r$ is $\int_l^r 2b\sqrt{1 - x^2/a^2}\,dx$. At $x = \pm a$ the slope is infinite, so use a small $\varepsilon$ (say $10^{-8}$) and the depth cap.
+</Hint>
+
+<Hint n={2}>
+There is also a closed form, $b\left[x\sqrt{1 - x^2/a^2} + a \arcsin(x/a)\right]_l^r$: use it to test your Simpson.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Numerical methods: contest checklist">
+
+<MemoryHook title="Newton and Simpson" icon="loop">Follow the tangent, but keep the fence; trust the parabolas only where two agree with one.</MemoryHook>
+
+**Key takeaways:**
+
+- Bisection: one bit per step, always safe. Newton: $x - f/f'$, digits double near a simple root; keep a bracket.
+- Simpson: $\frac{b-a}{6}(f_a + 4 f_m + f_b)$, exact for cubics, error $O(h^4)$.
+- Adaptive: accept when $\lvert S_2 - S_1 \rvert \le 15\,\varepsilon$, add $(S_2 - S_1)/15$, halve $\varepsilon$ when splitting.
+
+**Recognition cues:** an answer "with absolute or relative error $10^{-6}$"; an equation without a closed form; an area or volume of a curved shape; rotation around an axis.
+
+**Core to know by heart:**
+
+```cpp
+double rec(double a, double b, double eps, double S, double fa, double fm, double fb, int d) {
+    double m = (a + b) / 2, fl = f((a + m) / 2), fr = f((m + b) / 2);
+    double L = (m - a) / 6 * (fa + 4 * fl + fm), R = (b - m) / 6 * (fm + 4 * fr + fb), D = L + R - S;
+    if (d <= 0 || fabs(D) <= 15 * eps) return L + R + D / 15;
+    return rec(a, m, eps / 2, L, fa, fl, fm, d - 1) + rec(m, b, eps / 2, R, fm, fr, fb, d - 1);
+}
+```
+
+**Before submitting:**
+
+- Newton inside a bracket, with an iteration cap ([mistake 1](#common-mistakes), [3](#common-mistakes));
+- $\varepsilon$ halved in the recursion, depth capped (mistake 2);
+- breakpoints split before integrating (mistake 5);
+- the integral starts where the problem's coordinate starts (mistake 6);
+- output with enough decimals (`%.10f` when unsure).
+
+**Limits ↔ complexity:** each root takes 50 to 100 evaluations by bisection or about 5 to 10 by Newton; an adaptive integral of a smooth function takes tens to hundreds of evaluations at $\varepsilon = 10^{-9}$. Multiply for nested loops (a root of an integral).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The bottles sample: cylinders by hand, then the cone; "what if $P$ has degree 10?"
+2. (10 min) Newton on $x^2 - 2$ at the board with tangent lines; count correct digits (Lemma 2).
+3. (5 min) Plain Newton fails: $\arctan$ from $1.5$. The bracket fix (Lemma 3), with the visualizer on `2 1.5`.
+4. (15 min) Simpson: why a parabola, exactness for cubics (Lemma 4), the /15 rule; the visualizer on `sqrt` with $k = 3$.
+5. (10 min) The counterexample with $k = 2$: what the error estimate assumes.
+
+**Homework:** Need for Speed, Check Yourself 1 to 3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The motivating problem: $V(h)$ by Simpson, the marks by Newton with $V' =$ the cross-section.
+7. (10 min) Composite Simpson on $\sin$ and on $\sqrt{x}$: why one gains 4 digits per factor 10 and the other 1.5.
+8. (10 min) Special cases: substitution $x = t^2$, breakpoints, relative error.
+9. (10 min) Run the kit; inject mistakes 1 and 6.
+
+**Homework:** Curvy Little Bottles, HDU 1724; strong students try CIRU.
+
+**Board example:** $x^2 - 2$ from $x_0 = 1$: write $1.5$, $1.41\underline{6}$, $1.41421\underline{5}$, $1.41421356\dots$ and underline the first wrong digit each time.
+
+**Questions to ask:** "Why does Newton fail near a flat spot?" "Why 15 and not 16?" "What does a tolerance of 0.01 on the answer allow for $\varepsilon$?"
+
+**Typical mistakes:** Common Mistakes 1 (no bracket), 2 (eps not halved), 6 (the wrong origin).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- Kattis, [Curvy Little Bottles](https://open.kattis.com/problems/bottles) and [Need for Speed](https://open.kattis.com/problems/speed) (statements, limits and samples read 2026-12-04).
+- [CP-Algorithms: Newton's method for finding roots](https://cp-algorithms.com/num_methods/roots_newton.html) (the iteration, quadratic convergence, integer square roots by Newton).
+- [CP-Algorithms: Integration by Simpson's formula](https://cp-algorithms.com/num_methods/simpson-integration.html) (composite Simpson and its error).
+- R. L. Burden, J. D. Faires, *Numerical Analysis*, §2.3 (Newton's method and its convergence) and §4.3–4.6 (Simpson's rule, its error term, adaptive quadrature).
+- W. H. Press et al., *Numerical Recipes*, 3rd ed., §4.2–4.6 (Romberg, Gaussian quadrature) and §9.4 (Newton–Raphson with bracketing, `rtsafe`).
+- J. N. Lyness, "Notes on the adaptive Simpson quadrature routine", *Journal of the ACM* 16(3), 1969 (the error estimate and the /15 correction).
+- OI Wiki, [数值积分](https://oi-wiki.org/math/numerical/integral/) (Chinese): Simpson and adaptive Simpson with contest problems.
+
+**Repo anchors:**
+
+- Template: [numerical-methods.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/numerical-methods.cpp) and its stress test `numerical-methods.test.cpp`
+- Solution kit: [solutions/math/numerical-methods](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/math/numerical-methods) (bottles)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Circles](../../geometry/circles/) (areas with arcs), [Polynomial And Formal Power Series](../polynomial-fps/) (Newton on power series), and [Gradient Descent](../../advanced/gradient-descent/) (minimizing in many dimensions).
