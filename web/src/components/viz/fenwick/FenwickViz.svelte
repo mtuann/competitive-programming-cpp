@@ -247,9 +247,10 @@
 	.block.active .tag {
 		fill: var(--cp-viz-active-text);
 	}
+	/* --cp-viz-visited-bg: the visited fill that carries white text at >= 4.5:1 in both themes */
 	.block.visited rect {
-		fill: var(--cp-viz-visited);
-		stroke: var(--cp-viz-visited);
+		fill: var(--cp-viz-visited-bg);
+		stroke: var(--cp-viz-visited-bg);
 	}
 	.block.visited .value,
 	.block.visited .tag {

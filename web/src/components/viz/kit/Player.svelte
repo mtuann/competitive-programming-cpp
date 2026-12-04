@@ -3,6 +3,7 @@
 	import { onDestroy } from 'svelte';
 	import { format, type Step } from './types';
 	import type { PlayerLabels } from './labels';
+	import { scrollRegion } from './scroll-region';
 
 	interface Props {
 		steps: Step<S>[];
@@ -128,8 +129,9 @@
 	}
 	function onkey(event: KeyboardEvent) {
 		const target = event.target as HTMLElement;
-		// Keys typed in the scrolling code panel scroll it (arrows, Space, Home/End) instead of stepping.
-		if (target.closest('input, select, textarea, button, pre.code')) return;
+		// Keys typed in the scrolling code panel or a scrolling drawing scroll it (arrows, Space, Home/End)
+		// instead of stepping.
+		if (target.closest('input, select, textarea, button, pre.code, .cpv-scroll[tabindex]')) return;
 		const actions: Record<string, () => void> = {
 			ArrowRight: () => go(index + 1),
 			ArrowLeft: () => go(index - 1),
@@ -154,7 +156,8 @@
 		<div class="controls">{@render controls()}</div>
 	{/if}
 
-	<div class="stage">
+	<!-- A drawing wider than a phone scrolls inside the stage; scrollRegion makes it a named tab stop then. -->
+	<div class="stage cpv-scroll" use:scrollRegion>
 		{#if step}{@render visual(step.state, step)}{/if}
 	</div>
 
