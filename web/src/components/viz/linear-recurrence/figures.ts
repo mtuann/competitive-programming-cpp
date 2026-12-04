@@ -248,3 +248,74 @@ export function pisanoNumbers() {
 	while (ev.length < 8) ev.push((2 * ev[ev.length - 1]) % 12);
 	return { first, p1000: pisanoBrute(1000), p997: pisanoBrute(997), sixM, eventual: ev };
 }
+
+/* ------------------------------------------------------------------ counting walks (Graph Paths I sample) */
+
+const WALK_T = {
+	en: {
+		title: 'Graph Paths I sample: row t holds the walks from 1 with exactly t edges, ending at 1, 2, 3',
+		start: 't = 0: only the empty walk at 1',
+		answer: 'the answer: 2 walks from 1 to 3 with 8 edges',
+	},
+	vi: {
+		title: 'Ví dụ của Graph Paths I: hàng t là số đường đi từ 1 có đúng t cạnh, kết thúc ở 1, 2, 3',
+		start: 't = 0: chỉ có đường đi rỗng tại 1',
+		answer: 'đáp án: 2 đường đi từ 1 tới 3 với 8 cạnh',
+	},
+} satisfies Record<Lang, Record<string, string>>;
+
+/** The CSES Graph Paths I sample: n = 3, edges 1→2, 2→3, 3→1, 3→2, k = 8 (vertex v is row v - 1). */
+export const walkSample = { n: 3, k: 8, edges: [[1, 2], [2, 3], [3, 1], [3, 2]] as [number, number][] };
+
+/** Row 1 of A^t for t = 0..k, by repeated products, and the same by the walk DP; plus A^k itself. */
+export function walkTable(lang: Lang, s = walkSample) {
+	const A: Mat = Array.from({ length: s.n }, () => Array<bigint>(s.n).fill(0n));
+	for (const [a, b] of s.edges) A[a - 1][b - 1] += 1n;
+	let P: Mat = A.map((row, i) => row.map((_, j) => (i === j ? 1n : 0n)));
+	const rows: number[][] = [];
+	const dp: number[][] = [];
+	let ways = Array(s.n).fill(0);
+	ways[0] = 1;
+	for (let t = 0; t <= s.k; t++) {
+		rows.push(P[0].map(Number));
+		dp.push([...ways]);
+		P = mul(P, A);
+		const next = Array(s.n).fill(0);
+		for (const [a, b] of s.edges) next[b - 1] += ways[a - 1];
+		ways = next;
+	}
+	let Ak: Mat = A.map((row, i) => row.map((_, j) => (i === j ? 1n : 0n)));
+	for (let t = 0; t < s.k; t++) Ak = mul(Ak, A);
+	const marks: Record<string, Mark | undefined> = { '0,0': 'visited', [`${s.k},${s.n - 1}`]: 'done' };
+	return {
+		matrix: {
+			rows,
+			rowHeaders: rows.map((_, t) => `t=${t}`),
+			colHeaders: Array.from({ length: s.n }, (_, v) => String(v + 1)),
+			marks,
+			cellWidth: 40,
+			caption: WALK_T[lang].title,
+		},
+		legend: [
+			{ mark: 'visited' as Mark, label: WALK_T[lang].start },
+			{ mark: 'done' as Mark, label: WALK_T[lang].answer },
+		],
+		dp,
+		A: A.map((r) => r.map(Number)),
+		Ak: Ak.map((r) => r.map(Number)),
+		answer: rows[s.k][s.n - 1],
+	};
+}
+
+/** trace(A^3) of an undirected graph = 6 × (number of triangles): each triangle gives 3 starts × 2 directions. */
+export function triangleTrace(n: number, edges: [number, number][]) {
+	const A: Mat = Array.from({ length: n }, () => Array<bigint>(n).fill(0n));
+	for (const [a, b] of edges) (A[a - 1][b - 1] = 1n), (A[b - 1][a - 1] = 1n);
+	const A3 = mul(mul(A, A), A);
+	let trace = 0;
+	for (let i = 0; i < n; i++) trace += Number(A3[i][i]);
+	let triangles = 0;
+	const has = (a: number, b: number) => A[a][b] === 1n;
+	for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) if (has(a, b) && has(b, c) && has(a, c)) triangles++;
+	return { trace, triangles };
+}
