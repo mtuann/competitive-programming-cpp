@@ -53,19 +53,17 @@ export const messages = {
 		scanBNone: 'b = {b} (edge {a}→{b}): out({b}) is empty, nothing to check.',
 		hit: '{c} is marked: {a}→{b}, {b}→{c} and {a}→{c} are all edges. Triangle {a}-{b}-{c} (number {k}).',
 		miss: '{c} is not marked: {a} and {c} are not joined, no triangle here.',
-		unmark: 'Unmark out({a}) before the next a.',
 		done: 'Done: {k} triangles, {checks} checks of the form "is c marked?" (one per edge b→c behind an edge a→b).',
 	},
 	vi: {
 		orient:
-			'Bậc {degs}. Mỗi cạnh hướng từ đầu mút có (bậc, chỉ số) nhỏ hơn sang đầu kia. Đỉnh {top} (bậc lớn nhất) đứng cuối, nên danh sách ra của nó rỗng. Bậc ra lớn nhất là {maxOut} ≤ √(2m) = {bound}.',
+			'Bậc {degs}. Mỗi cạnh hướng từ đầu mút có (bậc, chỉ số) nhỏ hơn sang đầu kia. Đỉnh {top} (bậc lớn nhất) đứng cuối, nên danh sách ra của nó rỗng. Bậc ra lớn nhất là {maxOut} ≤ √(2m) = {boundVi}.',
 		mark: 'a = {a}: đánh dấu các đỉnh ra {outs}. Mọi tam giác có đỉnh thấp nhất là {a} dùng hai trong số chúng.',
 		markNone: 'a = {a}: out(a) rỗng, nên không tam giác nào có {a} là đỉnh thấp nhất.',
 		scanB: 'b = {b} (cạnh {a}→{b}): duyệt out({b}) = {outb} để tìm đỉnh đã đánh dấu.',
 		scanBNone: 'b = {b} (cạnh {a}→{b}): out({b}) rỗng, không có gì để kiểm tra.',
 		hit: '{c} đã được đánh dấu: {a}→{b}, {b}→{c} và {a}→{c} đều là cạnh. Tam giác {a}-{b}-{c} (thứ {k}).',
 		miss: '{c} chưa được đánh dấu: {a} và {c} không nối nhau, không có tam giác ở đây.',
-		unmark: 'Bỏ đánh dấu out({a}) trước khi sang a tiếp theo.',
 		done: 'Xong: {k} tam giác, {checks} lần kiểm tra "c đã đánh dấu chưa?" (mỗi cạnh b→c đứng sau một cạnh a→b một lần).',
 	},
 };
@@ -126,6 +124,7 @@ export function* triangleSteps(g: GraphInput): Generator<GAStep> {
 	let checks = 0;
 	const maxOut = Math.max(0, ...o.out.map((x) => x.length));
 	const bound = Math.sqrt(2 * g.edges.length).toFixed(1);
+	const boundVi = bound.replace('.', ',');
 	for (let v = 1; v <= n; v += 1) c0.sub[v - 1] = `d=${o.deg[v]}`;
 	const eid = (a: number, b: number) => o.edgeId.get(`${a}>${b}`)!;
 	const panels = (): Panel[] => [
@@ -149,7 +148,7 @@ export function* triangleSteps(g: GraphInput): Generator<GAStep> {
 	const degs = Array.from({ length: n }, (_, i) => `${i + 1}:${o.deg[i + 1]}`).join(' ');
 	let top = 1;
 	for (let v = 2; v <= n; v += 1) if (o.deg[v] > o.deg[top] || (o.deg[v] === o.deg[top] && v > top)) top = v;
-	yield c0.step('orient', { line: L.orient, args: { degs, maxOut, bound, top }, panels: panels() });
+	yield c0.step('orient', { line: L.orient, args: { degs, maxOut, bound, boundVi, top }, panels: panels() });
 	const c = c0;
 	for (let a = 1; a <= n; a += 1) {
 		const nodeA: Record<number, Mark> = { [a - 1]: 'active' };

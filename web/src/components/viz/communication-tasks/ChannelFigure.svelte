@@ -11,7 +11,7 @@
 </script>
 
 <Figure {lang} caption={f.caption}>
-	<div class="ch" role="img" aria-label={f.caption}>
+	<div class="ch" role="group" aria-label={f.caption}>
 		<div class="proc">
 			<strong>{f.enc.title}</strong>
 			<span class="who">{f.enc.who}</span>

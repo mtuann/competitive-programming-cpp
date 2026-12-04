@@ -85,4 +85,5 @@ int main() {
     cout << r.cost << '\n';  // 43
     for (int v : r.order) cout << v << ' ';
     cout << '\n';  // 0 1 3 2
+    return 0;
 }

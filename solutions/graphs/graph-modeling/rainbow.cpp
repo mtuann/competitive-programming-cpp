@@ -13,9 +13,9 @@
 // V, E and the 2 x 2 blocks are "all of them minus those that touch a river cell"; each "touching" count
 // is a count of points in a rectangle (4 point sets of O(M) points), answered online by a persistent
 // segment tree over columns, one version per row.
-// Complexity: O((M + R) log C) to build, O(log C) per query; about 4 * 4 * 1e5 * 19 tree nodes.
+// Complexity: O((M + R) log C) to build, O(log C) per query; at most 19 * 9e5 tree nodes (about 150 MB measured).
 //
-// What you submit is init() and colours() (with #include "rainbow.h"); the main() below is the official
+// What you submit is init() and colour() (with #include "rainbow.h"); the main() below is the official
 // sample grader's format: "R C M Q", "sr sc", the move string (an empty line when M = 0), then Q lines
 // "ar ac br bc"; it prints one answer per line.
 
@@ -107,7 +107,7 @@ void init(int R, int C, int sr, int sc, int M, char *S) {
     blocks.build(b, R);
 }
 
-int colours(int ar, int ac, int br, int bc) {
+int colour(int ar, int ac, int br, int bc) {
     long long rows = br - ar + 1, cols = bc - ac + 1;
     long long V = rows * cols - riverCells.query(ar, ac, br, bc);
     long long E = rows * (cols - 1) - hPairs.query(ar, ac, br, bc - 1)     // horizontal land pairs
@@ -128,7 +128,7 @@ int main() {
     while (Q--) {
         int ar, ac, br, bc;
         cin >> ar >> ac >> br >> bc;
-        cout << colours(ar, ac, br, bc) << '\n';
+        cout << colour(ar, ac, br, bc) << '\n';
     }
     return 0;
 }

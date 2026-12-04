@@ -79,4 +79,5 @@ int main() {
         }
     }
     std::printf("best x = %d, f = %.3f\n", best, best_score);
+    return 0;
 }

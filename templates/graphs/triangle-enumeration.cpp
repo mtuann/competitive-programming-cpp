@@ -168,4 +168,5 @@ int main() {
     vector<int> order = degeneracy_order(n, edges, k);
     cout << triangles << ' ' << count_4cycles(n, edges) << ' ' << count_k4(orient_by_order(n, edges, order)) << ' '
          << k << '\n';
+    return 0;
 }

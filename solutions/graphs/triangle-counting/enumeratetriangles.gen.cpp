@@ -17,7 +17,7 @@
 //   4. K4 with x = 1 2 3 4: four triangles
 //   5. one triangle on vertices 0 1 2: forgetting the 0-based -> 1-based conversion loses vertex 0
 //   6. a star with center 0: no triangle
-//   7. a fan: hub 4 (a middle id) joined to all of 0..8, which also form a path: 8 triangles
+//   7. a fan: hub 4 (a middle id) joined to all of 0..8, which also form a path: 7 triangles
 //   8. K6 with every x = 998244352: 20 triangles
 //   9. K5 with every x = 0
 //  10. two disjoint triangles, the second on the last vertices (N - 3 .. N - 1), and isolated vertices

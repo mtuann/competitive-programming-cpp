@@ -19,6 +19,8 @@ const T = {
 		ans: 'min = LCA',
 		E: 'Euler tour E of the Cartesian tree',
 		D: 'depth D: neighbors differ by exactly 1',
+		eRange: 'between the first occurrences of 3 and 6',
+		eMin: 'minimum depth = LCA',
 		blocks: 'a[1..12] in blocks of b = 4',
 		bmin: 'block minima (a sparse table is built on these)',
 		inside: 'in-block query (precomputed per block type)',
@@ -27,7 +29,6 @@ const T = {
 		strict: 'two strict scans: the range of each node below it',
 		twice: 'subarray [1, 2] claimed by both nodes',
 		dnc: 'Minimum Sum sample: node value, subtree range [lo, hi] below',
-		contrib: 'counted for its own range only',
 	},
 	vi: {
 		a: 'a[1..7]',
@@ -38,6 +39,8 @@ const T = {
 		ans: 'min = LCA',
 		E: 'Euler tour E của cây Descartes',
 		D: 'độ sâu D: hai phần tử kề nhau lệch đúng 1',
+		eRange: 'giữa hai lần xuất hiện đầu tiên của 3 và 6',
+		eMin: 'độ sâu nhỏ nhất = LCA',
 		blocks: 'a[1..12] chia thành các khối b = 4',
 		bmin: 'giá trị nhỏ nhất của từng khối (dựng sparse table trên dãy này)',
 		inside: 'truy vấn trong một khối (tính sẵn theo kiểu khối)',
@@ -46,7 +49,6 @@ const T = {
 		strict: 'hai lần quét so sánh ngặt: đoạn của mỗi nút ghi bên dưới',
 		twice: 'đoạn con [1, 2] bị cả hai nút nhận',
 		dnc: 'Ví dụ của Minimum Sum: giá trị nút, đoạn cây con [lo, hi] ở dưới',
-		contrib: 'chỉ được tính trong đoạn của chính nó',
 	},
 } as const;
 
@@ -90,9 +92,22 @@ export function queryFigure(lang: Lang, l: number, r: number) {
 	const stripMarks: Record<number, Mark | undefined> = {};
 	for (let i = l; i <= r; i++) stripMarks[i - 1] = 'range';
 	stripMarks[p.lca - 1] = 'done';
+	// text tags next to the colors: l, r and LCA under their nodes, "min" under the minimum of the strip
+	const sub = (v: number) => {
+		const tags = [v === l ? 'l' : '', v === r ? 'r' : '', v === p.lca ? 'LCA' : ''].filter(Boolean);
+		return tags.length ? `#${v} ${tags.join(' ')}` : `#${v}`;
+	};
 	return {
-		strip: { values: [...a], indexBase: 1, marks: stripMarks, title: t.a, bracket: [l - 1, r - 1] as [number, number], bracketLabel: `[${l}, ${r}]` },
-		graph: { ...treeGraph(a, ct.par, { marks, edgeMarks }), title: t.tree, radius: 17 },
+		strip: {
+			values: [...a],
+			indexBase: 1,
+			marks: stripMarks,
+			title: t.a,
+			bracket: [l - 1, r - 1] as [number, number],
+			bracketLabel: `[${l}, ${r}]`,
+			pointers: [{ at: p.lca - 1, label: 'min' }],
+		},
+		graph: { ...treeGraph(a, ct.par, { marks, edgeMarks, sub }), title: t.tree, radius: 17 },
 		legend: [
 			{ mark: 'range' as Mark, label: t.range },
 			{ mark: 'active' as Mark, label: t.ends },
@@ -141,9 +156,14 @@ export function eulerFigure(lang: Lang) {
 	const marks: Record<number, Mark | undefined> = {};
 	for (let k = x; k <= y; k++) marks[k - 1] = 'range';
 	marks[best - 1] = 'done';
+	const pointers = [{ at: best - 1, label: 'LCA' }];
 	return {
-		E: { values: e.E, indexBase: 1, marks, title: t.E },
-		D: { values: e.D, indexBase: 1, marks, title: t.D },
+		E: { values: e.E, indexBase: 1, marks, title: t.E, pointers },
+		D: { values: e.D, indexBase: 1, marks, title: t.D, pointers },
+		legend: [
+			{ mark: 'range' as Mark, label: t.eRange },
+			{ mark: 'done' as Mark, label: t.eMin },
+		],
 		first: e.first,
 		x,
 		y,
@@ -180,6 +200,7 @@ export function blocksFigure(lang: Lang) {
 			marks,
 			title: t.blocks,
 			brackets: Array.from({ length: nb }, (_, k) => ({ from: k * b, to: k * b + b - 1, label: `B${k + 1}` })),
+			pointers: [{ at: ans - 1, label: 'ans' }],
 		},
 		mins: { values: bmin, indexBase: 1, marks: { [bl]: 'visited' } as Record<number, Mark | undefined>, title: t.bmin },
 		legend: [
@@ -198,11 +219,9 @@ export const DNC_SAMPLE = [5, 4, 8, 1, 2, 6, 7, 3];
 export function dncFigure(lang: Lang) {
 	const t = T[lang];
 	const m = minSum(DNC_SAMPLE);
-	const marks: Record<number, Mark | undefined> = {};
-	for (let v = 1; v <= m.ct.n; v++) marks[v] = 'done';
+	// no marks and no legend: every node is treated alike, its range is the text under it
 	return {
-		graph: { ...treeGraph(DNC_SAMPLE, m.ct.par, { marks, sub: (v) => `[${m.ct.lo[v]},${m.ct.hi[v]}]` }), title: t.dnc, radius: 19 },
-		legend: [{ mark: 'done' as Mark, label: t.contrib }],
+		graph: { ...treeGraph(DNC_SAMPLE, m.ct.par, { sub: (v) => `[${m.ct.lo[v]},${m.ct.hi[v]}]` }), title: t.dnc, radius: 19 },
 		rows: m.rows,
 		total: m.total,
 	};

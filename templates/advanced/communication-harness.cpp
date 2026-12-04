@@ -1,18 +1,18 @@
-// Communication tasks: a local grader that runs the sender (encoder) and the receiver (decoder) in two
-// separate processes, so nothing the encoder stores can reach the decoder except the message, plus a bit
-// channel with fixed-width fields and base-b digit packing.
-// On the judge, the encoder and the decoder run as two programs (or the same program run twice); a global
-// variable written by encode() is NOT there when decode() runs. A local test that calls encode() and then
-// decode() in one process hides that bug; run_isolated() forks, runs the encoder in the child and hands the
-// parent only the bits the child sent.
-// Assumes: POSIX fork/pipe (Linux, macOS, WSL); fields are written most significant bit first; put(x, w)
-// needs 0 <= x < 2^w; put_digits needs every digit in [0, base) and base^group <= 2^width.
-// Usage:
-//   vector<int> bits = run_isolated([&](BitWriter &out) { out.put(x, 10); });   // child: the encoder
-//   BitReader in(bits); int x = in.get(10);                                      // parent: the decoder
-//   put_digits(out, digits, 3, 5, 8);              // 5 base-3 digits per 8 bits (3^5 = 243 <= 256)
-//   vector<int> d = get_digits(in, count, 3, 5, 8);
-// main: a demo that sends 0..999 values, 10 bits each, then the same values' last digits in base 10.
+// Template: communication-task harness (a two-process local grader, a bit channel, base-b digit packing)
+// Signal: "your program is run twice" or encode()/decode() that share nothing but a message; the score is its length.
+// Assumes: values and cities 0-based as the IOI interface gives them; POSIX fork/pipe (Linux, macOS, WSL); fields
+//          are written most significant bit first; put(x, w) needs 0 <= x < 2^w; put_digits needs every digit in
+//          [0, base) and base^group <= 2^width.
+// Exposes: BitWriter out; out.put(x, w); BitReader in(bits); in.get(w);
+//          vector<int> bits = run_isolated([&](BitWriter &out) { ... });  // child encodes, parent gets the bits
+//          put_digits(out, digits, base, group, width); get_digits(in, count, base, group, width);
+// Complexity: O(1) per bit written or read; a group of g digits costs O(g).
+// Main trap: on the judge a global written by encode() is NOT there when decode() runs. Calling encode() and then
+//            decode() in one process hides that bug; run_isolated() forks and hands the parent only the bits sent.
+// Demo input: none. Demo output: four values in 0..999 sent 10 bits each, their last digits packed 3 per 10 bits, and
+//             the bit count (60).
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/communication-tasks/
 
 #include <cstdio>
 #include <cstdlib>
@@ -114,4 +114,5 @@ int main() {
     vector<int> last = get_digits(in, (int)values.size(), 10, 3, 10);
     for (int d : last) cout << d << ' ';
     cout << "\nbits: " << bits.size() << '\n';  // 40 + 2 * 10 = 60
+    return 0;
 }

@@ -7,7 +7,8 @@
 //          0 a random simple graph;
 //          1 the clique K775 (299 925 edges) on random vertices;
 //          2 one 4-cycle whose four edges are each repeated 75 000 times: 75 000^3 = 4.2 * 10^14 cycles per edge;
-//          3 a hub with the middle id joined to every other vertex, plus a path through the other vertices;
+//          3 a hub with the middle id joined to every other vertex, plus one more edge (the M cap leaves room for
+//            one): the trap for ranking by id; the answers are 0;
 //          4 two hubs joined to 150 000 other vertices (K_{2,150000}): 149 999 cycles through every edge
 // Edge cases:
 //   1. the Library Checker minimum: N = 2, M = 1

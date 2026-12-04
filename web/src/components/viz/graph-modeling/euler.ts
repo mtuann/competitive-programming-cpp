@@ -96,20 +96,20 @@ export function floodRegions(g: RiverGrid, q: Rect) {
 
 const T = {
 	en: {
-		caption: (q: Rect, n: number) => `Rectangle (${q.ar}, ${q.ac})–(${q.br}, ${q.bc}): ${n} land region${n === 1 ? '' : 's'}; ≈ = river`,
+		caption: (q: Rect, n: number) => `Rectangle (${q.ar}, ${q.ac})–(${q.br}, ${q.bc}): ${n} land region${n === 1 ? '' : 's'}; ≈ = river, ~ = river outside the rectangle`,
 		region: 'land cell, labeled by its region',
 		river: 'river cell',
 		out: 'outside the rectangle',
 	},
 	vi: {
-		caption: (q: Rect, n: number) => `Hình chữ nhật (${q.ar}, ${q.ac})–(${q.br}, ${q.bc}): ${n} vùng đất; ≈ = sông`,
+		caption: (q: Rect, n: number) => `Hình chữ nhật (${q.ar}, ${q.ac})–(${q.br}, ${q.bc}): ${n} vùng đất; ≈ = sông, ~ = sông ngoài hình chữ nhật`,
 		region: 'ô đất, ghi số vùng của nó',
 		river: 'ô sông',
 		out: 'ngoài hình chữ nhật',
 	},
 };
 
-/** The sample grid as a Matrix: river '≈', land cells of the rectangle labeled R1, R2, ...; rows and columns 1-based. */
+/** The sample grid as a Matrix: river '≈' ('~' outside the rectangle, so it is not told apart by opacity only), land cells of the rectangle labeled R1, R2, ...; rows and columns 1-based. */
 export function rainbowMatrix(lang: Lang, q: Rect) {
 	const g = SAMPLE;
 	const { id, count } = floodRegions(g, q);
@@ -120,7 +120,7 @@ export function rainbowMatrix(lang: Lang, q: Rect) {
 		for (let c = 1; c <= g.cols; c += 1) {
 			const key = `${r - 1},${c - 1}`;
 			if (!inside(q, r, c)) {
-				row.push(g.river[r][c] ? '≈' : '');
+				row.push(g.river[r][c] ? '~' : '');
 				marks[key] = 'muted';
 			} else if (g.river[r][c]) {
 				row.push('≈');

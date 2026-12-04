@@ -41,8 +41,13 @@ export function overview(lang: Lang) {
 	const o = orient(EXAMPLE);
 	const tri = enumerate(EXAMPLE).tri;
 	const triEdges = new Set(tri.flatMap(([a, b, c]) => [`${a}>${b}`, `${b}>${c}`, `${a}>${c}`]));
-	const edges: { from: number; to: number; mark?: Mark }[] = [];
-	for (let a = 1; a <= o.n; a += 1) for (const b of o.out[a]) edges.push({ from: a, to: b, mark: triEdges.has(`${a}>${b}`) ? undefined : 'muted' });
+	const edges: { from: number; to: number; mark?: Mark; dashed?: boolean }[] = [];
+	for (let a = 1; a <= o.n; a += 1)
+		for (const b of o.out[a]) {
+			const inTri = triEdges.has(`${a}>${b}`);
+			// edges in no triangle: gray and dashed, so the signal is not color only
+			edges.push({ from: a, to: b, mark: inTri ? undefined : 'muted', dashed: inTri ? undefined : true });
+		}
 	return {
 		title: OV_T[lang],
 		nodes: POSITIONS.map((p, i) => ({ id: i + 1, label: i + 1, ...p, sub: `d=${o.deg[i + 1]} out=${o.out[i + 1].length}`, mark: i + 1 === 3 ? ('visited' as Mark) : undefined })),

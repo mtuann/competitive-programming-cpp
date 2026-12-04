@@ -90,6 +90,9 @@ describe('numbers printed on the page', () => {
 		expect(e.E.values).toEqual([4, 2, 1, 2, 3, 2, 4, 5, 7, 6, 7, 5, 4]);
 		expect(e.D.values).toEqual([0, 1, 2, 1, 2, 1, 0, 1, 2, 3, 2, 1, 0]);
 		expect([e.first[3], e.first[6], e.best, e.lca, e.length]).toEqual([5, 10, 7, 4, 13]);
+		expect(e.E.pointers).toEqual([{ at: 6, label: 'LCA' }]);
+		expect(o.graph.nodes.find((x) => x.id === 4)?.sub).toBe('#4 LCA');
+		expect(o.strip.pointers).toEqual([{ at: 3, label: 'min' }]);
 		const b = blocksFigure('en');
 		expect(b.bmin).toEqual([3, 2, 1]);
 		expect(b.parts).toEqual({ left: 5, middle: 2, right: 1 });
