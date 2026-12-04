@@ -71,13 +71,17 @@ export const trees: Record<string, DecisionTreeSpec> = {
 					},
 				},
 				{
-					a: t('n is tiny: try every choice', 'n rất nhỏ: thử mọi lựa chọn'),
+					a: t('Small limits: act it out, or try every choice', 'Giới hạn nhỏ: làm đúng theo đề, hoặc thử mọi lựa chọn'),
 					to: {
-						q: t('Is the state just "which items are picked", n up to about 20?', 'Trạng thái chỉ là "chọn những phần tử nào", n khoảng 20?'),
+						q: t('What do you have to try?', 'Bạn cần thử những gì?'),
 						answers: [
-							{ a: t('Yes: loop over subsets', 'Đúng: duyệt qua các tập con'), to: { topics: ['foundations/bit-tricks'] } },
 							{
-								a: t('No: a value for each position, with pruning', 'Không: gán giá trị cho từng vị trí, có cắt nhánh'),
+								a: t('The steps the statement describes, or every value of a few loop variables', 'Các bước đề mô tả, hoặc mọi giá trị của vài biến lặp'),
+								to: { topics: ['foundations/simulation-complete-search'] },
+							},
+							{ a: t('Every subset of the items, n up to about 20', 'Mọi tập con của các phần tử, n khoảng 20'), to: { topics: ['foundations/bit-tricks'] } },
+							{
+								a: t('A value for each position, with pruning', 'Một giá trị cho từng vị trí, có cắt nhánh'),
 								to: { topics: ['foundations/recursion-backtracking'] },
 							},
 						],
@@ -92,6 +96,39 @@ export const trees: Record<string, DecisionTreeSpec> = {
 							{
 								a: t('Only the median or the k-th value', 'Chỉ trung vị hoặc giá trị thứ k'),
 								to: { topics: ['foundations/selection-median-finding'] },
+							},
+						],
+					},
+				},
+				{
+					a: t('None of these: you know the tools, but no idea comes', 'Không cái nào: bạn biết các công cụ nhưng chưa nghĩ ra ý'),
+					to: {
+						q: t('What does the statement give you?', 'Đề bài cho bạn điều gì?'),
+						hint: t('These are problem-solving moves, not algorithms.', 'Đây là các bước suy nghĩ, không phải thuật toán.'),
+						answers: [
+							{
+								a: t('One number n, one answer for each n', 'Một số n, mỗi n một đáp án'),
+								to: { topics: ['foundations/thinking/small-cases-and-patterns'], note: t('Tabulate n = 1..8 with a brute force.', 'Lập bảng n = 1..8 bằng vét cạn.') },
+							},
+							{
+								a: t('A move repeated any number of times: reachable? does it stop?', 'Một thao tác lặp tùy ý: tới được không? có dừng không?'),
+								to: { topics: ['foundations/thinking/invariants-monovariants'] },
+							},
+							{
+								a: t('"Does it always exist?", or two limits that do not match', '"Có luôn tồn tại không?", hoặc hai giới hạn lệch nhau'),
+								to: { topics: ['foundations/thinking/extremal-and-pigeonhole'] },
+							},
+							{
+								a: t('Look-alike cases: rows or columns, two roles, the parity of n', 'Các trường hợp giống nhau: hàng hay cột, hai vai, tính chẵn lẻ của n'),
+								to: { topics: ['foundations/thinking/symmetry-and-casework'] },
+							},
+							{
+								a: t('A greedy rule you cannot prove', 'Một quy tắc tham lam bạn chưa chứng minh được'),
+								to: { topics: ['foundations/thinking/greedy-proofs-and-counterexamples'] },
+							},
+							{
+								a: t('Something else', 'Điều khác'),
+								to: { topics: ['foundations/thinking'] },
 							},
 						],
 					},
@@ -133,6 +170,10 @@ export const trees: Record<string, DecisionTreeSpec> = {
 									answers: [
 										{ a: t('A sum or a count', 'Tổng hoặc số lượng'), to: { topics: ['foundations/patterns/prefix-sums'] } },
 										{ a: t('min, max or gcd', 'min, max hoặc gcd'), to: { topics: ['data-structures/sparse-table'] } },
+										{
+											a: t('The min of every subarray, or split at the minimum', 'Min của mọi đoạn con, hoặc tách tại phần tử nhỏ nhất'),
+											to: { topics: ['data-structures/cartesian-tree-rmq'] },
+										},
 										{ a: t('The k-th smallest value in [l, r]', 'Giá trị nhỏ thứ k trong [l, r]'), to: { topics: ['data-structures/wavelet-tree', 'data-structures/persistent-data-structures'] } },
 										{
 											a: t('Distinct values, all queries known first', 'Số giá trị phân biệt, biết trước mọi truy vấn'),
@@ -250,6 +291,10 @@ export const trees: Record<string, DecisionTreeSpec> = {
 					},
 				},
 				{
+					a: t('Small patterns: triangles, 4-cycles or small cliques', 'Mẫu nhỏ: tam giác, chu trình độ dài 4 hoặc clique nhỏ'),
+					to: { topics: ['graphs/triangle-counting'], note: t('Orient every edge from low to high degree.', 'Hướng mỗi cạnh từ đỉnh bậc thấp sang bậc cao.') },
+				},
+				{
 					a: t('Not sure it is a graph at all', 'Chưa chắc đây có phải bài đồ thị'),
 					to: { topics: ['graphs/graph-modeling'], note: t('Name the vertices and the edges first.', 'Gọi tên đỉnh và cạnh trước đã.') },
 				},
@@ -330,6 +375,10 @@ export const trees: Record<string, DecisionTreeSpec> = {
 			q: t('What does the statement look like?', 'Đề bài trông như thế nào?'),
 			answers: [
 				{
+					a: t('Pick items one by one; the best one still available looks right', 'Chọn từng phần tử; phần tử tốt nhất còn lại trông là đúng'),
+					to: { topics: ['greedy/greedy-foundations'], note: t('Six patterns, and when DP must take over.', 'Sáu mẫu, và khi nào phải chuyển sang DP.') },
+				},
+				{
 					a: t('Jobs with lengths and deadlines, or intervals, on one machine', 'Các việc có thời lượng và hạn chót, hoặc các khoảng, trên một máy'),
 					to: { topics: ['greedy/scheduling-exchange-arguments'], note: t('Proof: swap two neighbors, nothing gets worse.', 'Chứng minh: đổi chỗ hai việc kề nhau, không gì tệ hơn.') },
 				},
@@ -351,7 +400,10 @@ export const trees: Record<string, DecisionTreeSpec> = {
 						q: t('Does a tiny brute force find a counterexample?', 'Vét cạn trên test nhỏ có tìm ra phản ví dụ không?'),
 						answers: [
 							{ a: t('Yes, greedy fails', 'Có, tham lam sai'), to: { topics: ['dp/foundations'], note: t('Keep every option: that is DP.', 'Giữ lại mọi lựa chọn: đó chính là DP.') } },
-							{ a: t('No, but I still have no proof', 'Không, nhưng vẫn chưa có chứng minh'), to: { topics: ['foundations/reasoning'] } },
+							{
+								a: t('No, but I still have no proof', 'Không, nhưng vẫn chưa có chứng minh'),
+								to: { topics: ['foundations/thinking/greedy-proofs-and-counterexamples', 'foundations/reasoning'] },
+							},
 						],
 					},
 				},
@@ -371,13 +423,18 @@ export const trees: Record<string, DecisionTreeSpec> = {
 			q: t('What blocks the brute force?', 'Điều gì chặn lời giải vét cạn?'),
 			answers: [
 				{
-					a: t('Divisors, primes or a gcd', 'Ước, số nguyên tố hoặc gcd'),
+					a: t('Divisors, primes, a gcd or fractions', 'Ước, số nguyên tố, gcd hoặc phân số'),
 					to: {
-						q: t('How big are the numbers?', 'Các số lớn cỡ nào?'),
+						q: t('What exactly do you need?', 'Chính xác thì bạn cần gì?'),
 						answers: [
 							{ a: t('Many numbers up to about 10^7', 'Nhiều số, tới khoảng 10^7'), to: { topics: ['math/number-theory-basics'] } },
 							{ a: t('gcd, lcm, or ax + by = c', 'gcd, lcm, hoặc ax + by = c'), to: { topics: ['math/gcd-lcm'] } },
 							{ a: t('One number up to 10^18: prime? factors?', 'Một số tới 10^18: có nguyên tố không? phân tích ra sao?'), to: { topics: ['math/primality-testing', 'math/pollard-rho'] } },
+							{
+								a: t('The best fraction with a bounded denominator', 'Phân số tốt nhất có mẫu bị chặn'),
+								to: { topics: ['math/continued-fractions-stern-brocot'] },
+							},
+							{ a: t('A sum of ⌊(a·i + b) / m⌋ over a huge range', 'Tổng ⌊(a·i + b) / m⌋ trên một khoảng rất lớn'), to: { topics: ['math/floor-sum'] } },
 						],
 					},
 				},
