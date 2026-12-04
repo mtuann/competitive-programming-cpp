@@ -31,7 +31,7 @@ export const ptText = (p: Pt, lang: Lang, digits = 3) => `(${num(p[0], lang, dig
 
 // ---- the template's functions --------------------------------------------------------------------------
 
-/** tangent_count: 4 apart, 3 touching outside, 2 crossing, 1 touching inside, 0 inside, -1 the same circle. */
+/** circle_case (and tangent_count for positive radii): 4 apart, 3 touching outside, 2 crossing, 1 touching inside, 0 inside, -1 the same circle. */
 export function tangentCount(A: C3, B: C3): number {
 	const d2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
 	const s = A[2] + B[2];
@@ -237,7 +237,7 @@ export function* pairRun(input: Pair, lang: Lang, code = PAIR_CODE): Generator<S
 		{ label: 't', value: r.t, mark: 'active' as Mark },
 	];
 	const c = CASE[r.t];
-	yield { state: { scene: { ...base(), points: centers }, stats }, line: L('int t = tangent_count'), msg: `count.${c}`, vars: { d2, s2, t2, t: r.t } };
+	yield { state: { scene: { ...base(), points: centers }, stats }, line: L('int t = circle_case'), msg: `count.${c}`, vars: { d2, s2, t2, t: r.t } };
 	if (!r.mid) {
 		yield { state: { scene: { ...base(), points: centers }, stats }, line: L('return {};'), msg: 'none', vars: { t: r.t } };
 	} else {

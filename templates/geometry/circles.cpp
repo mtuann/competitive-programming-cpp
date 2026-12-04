@@ -3,13 +3,14 @@
 // Signal: "cross points of a circle and a line / of two circles", "how many common tangents", "tangent lines from a
 //         point", "circle through three points", "inscribed circle", "area covered by both", "area of the polygon
 //         inside the circle".
-// Assumes: integer centers, radii and points, |x|, |y| <= 1e9 and 1 <= r <= 1e9; Point, dot, cross, norm2 are the
+// Assumes: integer centers, radii and points, |x|, |y| <= 1e9 and 1 <= r <= 1e9 (circle_case, tangent_count,
+//          common_tangents and circle_circle also take r = 0, a point); Point, dot, cross, norm2 are the
 //          exact __int128 primitives of geometry-primitives.cpp (Vector And Orientation). Every DECISION (how many
 //          points, tangent or not, inside or not) is an exact integer sign; only the constructed points, lengths and
 //          areas are long double (PointF). Polygons are 0-based vector<Point>, either orientation.
 // Exposes: Point, PointF, Circle {c, r}, CircleF {c, r}; circle_line_count, circle_line (two points sorted along
-//          a -> b), tangent_count (0..4, -1 for the same circle), circle_circle (first point left of A -> B),
-//          tangents_from_point, common_tangents (pairs: point on A, point on B), circumcircle, incircle,
+//          a -> b), circle_case (0..4, -1 for the same circle), tangent_count, circle_circle (first point left of
+//          A -> B), tangents_from_point, common_tangents (pairs: point on A, point on B), circumcircle, incircle,
 //          circle_circle_area, circle_polygon_area.
 // Complexity: O(1) time and memory per primitive; circle_polygon_area O(n).
 // Main trap: deciding tangency or containment with doubles and an epsilon (a touching pair reads as 0 or 2
@@ -86,9 +87,9 @@ vector<PointF> circle_line(const Circle &C, const Point &a, const Point &b) {
 }
 
 // ---- two circles ----
-// Number of common tangent lines: 4 apart, 3 touching outside, 2 crossing, 1 touching inside, 0 one strictly
-// inside the other (or concentric); -1 for the same circle. Compares d^2 with (rA + rB)^2 and (rA - rB)^2.
-int tangent_count(const Circle &A, const Circle &B) {
+// The case of two circles: 4 apart, 3 touching outside, 2 crossing, 1 touching inside, 0 one strictly inside
+// the other (or concentric); -1 for the same circle. Compares d^2 with (rA + rB)^2 and (rA - rB)^2.
+int circle_case(const Circle &A, const Circle &B) {
     i128 d2 = norm2(B.c - A.c), s = (i128)A.r + B.r, t = (i128)A.r - B.r;
     if (d2 == 0 && t == 0) return -1;
     if (d2 > s * s) return 4;
@@ -98,17 +99,27 @@ int tangent_count(const Circle &A, const Circle &B) {
     return 0;
 }
 
+// Number of common tangent lines (-1: the same circle, infinitely many). For positive radii it is circle_case.
+// A circle of radius 0 is a point, and its tangents pass through it: the outer and inner pairs coincide, so a
+// point outside the other circle has 2, a point on it 1, a point inside 0, and two different points 1.
+int tangent_count(const Circle &A, const Circle &B) {
+    int t = circle_case(A, B);
+    if (t < 0 || (A.r > 0 && B.r > 0)) return t;
+    if (t == 4) return A.r + B.r == 0 ? 1 : 2;
+    return t == 3 ? 1 : 0;
+}
+
 // Common points of two different circles: 0, 1 (tangent) or 2 (the first one is left of A -> B).
 // The chord's midpoint is at distance (d^2 + rA^2 - rB^2) / (2d) from A.c along A -> B, the half-chord is
 // sqrt(K) / (2d) with K = ((rA + rB)^2 - d^2) (d^2 - (rA - rB)^2) = 4 d^2 rA^2 - (d^2 + rA^2 - rB^2)^2.
 vector<PointF> circle_circle(const Circle &A, const Circle &B) {
-    int t = tangent_count(A, B);
+    int t = circle_case(A, B);
     if (t == -1 || t == 0 || t == 4) return {};
     Point v = B.c - A.c;
     i128 d2 = norm2(v), ra = A.r, rb = B.r;
     PointF mid = to_f(A.c) + to_f(v) * ((ld)(d2 + ra * ra - rb * rb) / (ld)(2 * d2));
     if (t == 1 || t == 3) return {mid};
-    i128 K = ((ra + rb) * (ra + rb) - d2) * (d2 - (ra - rb) * (ra - rb));  // both factors > 0, product < 3.2e37
+    i128 K = ((ra + rb) * (ra + rb) - d2) * (d2 - (ra - rb) * (ra - rb));  // both factors > 0, product <= (2 rA rB)^2 <= 4e36
     ld h = sqrtl((ld)K) / (ld)(2 * d2);
     return {mid + perp(to_f(v)) * h, mid - perp(to_f(v)) * h};
 }
@@ -136,13 +147,14 @@ vector<pair<PointF, PointF>> common_tangents(const Circle &A, const Circle &B) {
     Point v = B.c - A.c;
     i128 d2 = norm2(v);
     for (int sg : {1, -1}) {                            // sg = 1 outer, sg = -1 inner
+        if (sg == -1 && (A.r == 0 || B.r == 0)) break;  // a point: the inner pair is the outer pair
         i128 k = (i128)A.r - sg * (i128)B.r, h2 = d2 - k * k;
         if (h2 < 0) continue;
         ld s = sqrtl((ld)h2);
         for (int side : {1, -1}) {
             PointF n = (to_f(v) * (ld)k + perp(to_f(v)) * (side * s)) * (1 / (ld)d2);
             res.push_back({to_f(A.c) + n * (ld)A.r, to_f(B.c) + n * (ld)(sg * B.r)});
-            if (h2 == 0) break;                         // the two tangents coincide
+            if (h2 == 0 || A.r + B.r == 0) break;       // the two tangents coincide
         }
     }
     return res;
@@ -172,7 +184,7 @@ CircleF incircle(const Point &a, const Point &b, const Point &c) {
 // is atan2(sqrt(K), d^2 + rA^2 - rB^2) (no acos, no clamping), and a segment of half-angle t has area
 // r^2 (t - sin(2t) / 2).
 ld circle_circle_area(const Circle &A, const Circle &B) {
-    int t = tangent_count(A, B);
+    int t = circle_case(A, B);
     if (t >= 3) return 0;                               // apart or touching outside
     const ld PI = acosl(-1.0L);
     if (t <= 1) {                                       // one disc inside the other (or the same disc)

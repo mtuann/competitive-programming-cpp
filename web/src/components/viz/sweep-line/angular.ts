@@ -100,8 +100,8 @@ const fmtN = (x: number) => (x < 0 ? `−${-x}` : `${x}`);
 const fmtV = (v: V) => `(${fmtN(v[0])}, ${fmtN(v[1])})`;
 
 const text = {
-	en: { hit: 'deposits hit (width)', queue: 'events (direction)', line: 'line through P', pivot: 'pivot P and its deposit', cur: 'current event', on: 'hit by the line', fold: 'folded copy (dashed)', best: 'best line' },
-	vi: { hit: 'mỏ bị cắt (độ rộng)', queue: 'sự kiện (hướng)', line: 'đường thẳng qua P', pivot: 'điểm chốt P và mỏ của nó', cur: 'sự kiện đang xét', on: 'bị đường thẳng cắt', fold: 'bản phản chiếu (nét đứt)', best: 'đường tốt nhất' },
+	en: { hit: 'deposits hit (width)', queue: 'events (direction)', line: 'line through P', pivot: 'pivot P and its deposit', cur: 'current event', on: 'hit by the line', fold: 'folded copy (dashed)', best: 'best line', aria: 'Plane, pivot on' },
+	vi: { hit: 'mỏ bị cắt (độ rộng)', queue: 'sự kiện (hướng)', line: 'đường thẳng qua P', pivot: 'điểm chốt P và mỏ của nó', cur: 'sự kiện đang xét', on: 'bị đường thẳng cắt', fold: 'bản phản chiếu (nét đứt)', best: 'đường tốt nhất', aria: 'Mặt phẳng, điểm chốt trên' },
 } satisfies Record<Lang, Record<string, string>>;
 
 export const oilMessages: Messages = {
@@ -167,7 +167,7 @@ export function* oilSweep(input: OilInput, lang: Lang): Generator<Step<GeoFrame>
 		const chips = [pivot, ...[...hit].sort((a, b) => a - b)].map((j) => ({ text: depName(j), sub: `${width(deps[j])}`, mark: (j === pivot ? 'done' : 'visited') as Mark }));
 		const queue = ev.map((e, j) => ({ text: fmtV(e.d), sub: `${e.w >= 0 ? '+' : '−'}${Math.abs(e.w)} ${depName(e.dep)}`, mark: (j === o.k ? 'active' : (o.k !== undefined && j < o.k) || o.final ? 'muted' : 'candidate') as Mark }));
 		return {
-			scene: { segments, rays, points, view },
+			scene: { title: `${t.aria} ${depName(pivot)}`, segments, rays, points, view }, // aria-label: names the pivot deposit
 			panels: o.input ? [] : [{ title: t.hit, items: chips }, { title: t.queue, items: queue }],
 			stats: [
 				{ label: 'sum', value: sum },

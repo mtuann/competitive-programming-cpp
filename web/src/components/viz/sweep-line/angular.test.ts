@@ -82,6 +82,11 @@ describe('sweep line page: angular sweep (Oil)', () => {
 			expect(last.args?.best).toBe(pivotBest(i.deps, i.pivot));
 		}
 	});
+	it('the figure aria-label names the pivot deposit (title before the point list)', () => {
+		const first = collect(oilSweep(OIL_EXAMPLE, 'en'))[0];
+		expect(first.state.scene.title).toBe('Plane, pivot on D3');
+		expect(collect(oilSweep(OIL_EXAMPLE, 'vi'))[0].state.scene.title).toBe('Mặt phẳng, điểm chốt trên D3');
+	});
 	it('numbers of How Far It Scales and the atan2 remark', () => {
 		expect(2000 * 2e6).toBe(4e9);
 		expect(4e9 > 2 ** 31 - 1).toBe(true);

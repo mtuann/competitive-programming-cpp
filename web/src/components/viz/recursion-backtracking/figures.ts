@@ -26,7 +26,7 @@ const T = {
 		state: 'state',
 		bnbTitle: 'Branch and bound on items A, B, C, D (capacity {cap}), no initial incumbent: {count} nodes. Node = value so far, b = bound',
 		bnbExpanded: 'kept: children tried, or every item decided',
-		bnbCut: 'cut: bound ≤ best, no child',
+		bnbCut: '✂ cut: bound ≤ best, no child',
 		bnbOpt: 'reaches the optimum {opt}',
 		best: 'best',
 	},
@@ -47,7 +47,7 @@ const T = {
 		state: 'trạng thái',
 		bnbTitle: 'Nhánh cận trên các món A, B, C, D (sức chứa {cap}), không có lời giải ban đầu: {count} nút. Nút = giá trị đã có, b = cận',
 		bnbExpanded: 'giữ lại: thử các con, hoặc đã quyết xong mọi món',
-		bnbCut: 'bị cắt: cận ≤ best, không sinh con',
+		bnbCut: '✂ bị cắt: cận ≤ best, không sinh con',
 		bnbOpt: 'đạt tối ưu {opt}',
 		best: 'best',
 	},
@@ -183,14 +183,15 @@ export function bnbTree(lang: Lang) {
 	const nodes = res.nodes.map((nd) => {
 		const k = nd.path.length;
 		const item = k ? BNB_ITEMS[k - 1].name : '';
+		const mark = (nd.V === res.best && nd.improved ? 'done' : nd.cut ? 'bad' : 'visited') as Mark;
 		return {
 			id: id(nd.path),
 			parent: k ? id(nd.path.slice(0, -1)) : undefined,
 			label: nd.V,
-			sub: `b ${nd.bound}`,
+			sub: mark === 'bad' ? `b ${nd.bound} ✂` : `b ${nd.bound}`, // the text mark, so a cut node does not rely on color
 			badge: nd.improved ? `${t.best} ${nd.best}` : undefined,
 			edgeLabel: k ? (nd.path[k - 1] === '1' ? `+${item}` : `−${item}`) : undefined,
-			mark: (nd.V === res.best && nd.improved ? 'done' : nd.cut ? 'bad' : 'visited') as Mark,
+			mark,
 		};
 	});
 	return {

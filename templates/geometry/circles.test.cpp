@@ -6,7 +6,8 @@
 //     (0, 0, 5e8), (1e9, 1, 5e8) has 4 tangents;
 //  3. circle_circle against the radical line (count and points), every point on both circles;
 //  4. tangents_from_point and common_tangents: every touching point is on its circle, every line is at distance
-//     rA from A.c and rB from B.c, the counts match tangent_count; the AOJ CGL_7_F and CGL_7_G samples;
+//     rA from A.c and rB from B.c, the counts match tangent_count; the AOJ CGL_7_F and CGL_7_G samples; a circle
+//     of radius 0 (a point) has 2, 1 or 0 common tangents with a circle and 1 with another point;
 //  5. circumcircle and incircle: equal distances to the vertices / to the side lines; AOJ CGL_7_B and CGL_7_C samples;
 //  6. circle_circle_area against the classical acos formula; AOJ CGL_7_I samples;
 //  7. circle_polygon_area against a numerical integration over x (substitution x = r sin t, Simpson on the
@@ -68,7 +69,7 @@ int radical_count(const Circle &A, const Circle &B) {
 }
 
 void check_pair(const Circle &A, const Circle &B, ld tol) {
-    int t = tangent_count(A, B);
+    int t = tangent_count(A, B), c = circle_case(A, B);
     ld sc = max({(ld)A.r, (ld)B.r, fabsl((ld)A.c.x), fabsl((ld)A.c.y), fabsl((ld)B.c.x), fabsl((ld)B.c.y), (ld)1});
     vector<PointF> p = circle_circle(A, B);
     if (t == -1) {
@@ -76,8 +77,8 @@ void check_pair(const Circle &A, const Circle &B, ld tol) {
         return;
     }
     static const int pts_of[5] = {0, 1, 2, 1, 0};
-    assert((int)p.size() == pts_of[t]);
-    if (!(A.c.x == B.c.x && A.c.y == B.c.y)) assert(radical_count(A, B) == pts_of[t]);
+    assert((int)p.size() == pts_of[c]);
+    if (!(A.c.x == B.c.x && A.c.y == B.c.y)) assert(radical_count(A, B) == pts_of[c]);
     for (auto &q : p) assert(on_circle(A, q, tol, sc) && on_circle(B, q, tol, sc));
     if (p.size() == 2) assert(crossf(to_f(B.c - A.c), p[0] - to_f(A.c)) > 0);  // first point left of A -> B
     auto tg = common_tangents(A, B);
@@ -135,6 +136,31 @@ void test_exact_large() {
     assert(circle_line_count(C, {999999999, -5}, {999999999, 7}) == 2);
     assert(circle_line_count(C, {-1000000000, 1000000000}, {1000000000, -1000000000}) == 2);
     assert(circle_line_count(Circle{{0, 0}, 5}, {-1, 7}, {7, 1}) == 1);  // tangent at (3, 4)
+}
+
+// Radius 0: a point. Its tangents pass through it, so the outer and inner pairs coincide: 2 lines from a point
+// outside the circle, 1 from a point on it, 0 from inside, 1 through two different points. The common points
+// still follow circle_case (4: none, 3: the point itself).
+void test_radius_zero() {
+    Circle A{{0, 0}, 5};
+    assert(tangent_count(A, Circle{{10, 0}, 0}) == 2 && common_tangents(A, Circle{{10, 0}, 0}).size() == 2);
+    assert(tangent_count(A, Circle{{3, 4}, 0}) == 1 && common_tangents(A, Circle{{3, 4}, 0}).size() == 1);
+    assert(tangent_count(A, Circle{{1, 1}, 0}) == 0 && common_tangents(A, Circle{{1, 1}, 0}).empty());
+    assert(tangent_count(Circle{{10, 0}, 0}, A) == 2 && tangent_count(Circle{{3, 4}, 0}, A) == 1);
+    assert(circle_case(A, Circle{{10, 0}, 0}) == 4 && circle_circle(A, Circle{{10, 0}, 0}).empty());
+    auto on = circle_circle(A, Circle{{3, 4}, 0});
+    assert(on.size() == 1 && near(on[0].x, 3, 1e-15) && near(on[0].y, 4, 1e-15));
+    assert(tangent_count(Circle{{1, 2}, 0}, Circle{{4, 6}, 0}) == 1 && common_tangents(Circle{{1, 2}, 0}, Circle{{4, 6}, 0}).size() == 1);
+    assert(tangent_count(Circle{{1, 2}, 0}, Circle{{1, 2}, 0}) == -1);
+    mt19937_64 zr(7);                                   // own generator: the main stream stays as it was
+    auto z = [&](ll lo, ll hi) { return lo + (ll)(zr() % (unsigned long long)(hi - lo + 1)); };
+    for (int it = 0; it < 20000; ++it) {
+        Circle C{{z(-6, 6), z(-6, 6)}, z(1, 6)}, P{{z(-12, 12), z(-12, 12)}, 0};
+        int t = tangent_count(C, P);
+        assert(t == (int)tangents_from_point(C, P.c).size() && t == tangent_count(P, C));
+        assert((int)common_tangents(P, C).size() == t);
+        check_pair(C, P, 1e-12);                           // the lines are tangent to C, pass through P, all different
+    }
 }
 
 // ---- 4. tangents from a point ----
@@ -308,6 +334,7 @@ int main() {
         assert(near(circle_polygon_area({{0, 0}, 5}, {{3, 4}, {-3, 4}, {0, -9}}), brute_disc_polygon({{3, 4}, {-3, 4}, {0, -9}}, 5), 1e-9));
     }
     test_exact_large();
+    test_radius_zero();
     for (int it = 0; it < 200000; ++it) {
         ll R = it % 3 == 0 ? 6 : it % 3 == 1 ? 30 : 1000000000;
         test_line(R);

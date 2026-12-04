@@ -235,6 +235,9 @@ describe('branch and bound (Going Deeper)', () => {
 		const f = bnbTree('en');
 		expect(f.count).toBe(10);
 		expect(f.tree.nodes.filter((n) => n.mark === 'bad').map((n) => n.id)).toEqual(['k100', 'k0']);
+		// cut nodes also carry a text mark (not color only), and only they do
+		expect(f.tree.nodes.filter((n) => n.sub.includes('✂')).map((n) => n.id)).toEqual(['k100', 'k0']);
+		expect(f.legend.find((l) => l.mark === 'bad')?.label.startsWith('✂')).toBe(true);
 		expect(f.tree.nodes.filter((n) => n.mark === 'done').map((n) => n.id)).toEqual(['k101']);
 		expect(bnbTree('vi').tree.nodes.length).toBe(10);
 	});
