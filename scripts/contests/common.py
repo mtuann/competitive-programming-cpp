@@ -57,6 +57,8 @@ def merge_topics(series: str, problems: list[dict]) -> None:
             p["topics"] = old[p["id"]].get("topics", [])
             if old[p["id"]].get("analysis"):
                 p["analysis"] = old[p["id"]]["analysis"]
+            if old[p["id"]].get("no_topic"):
+                p["no_topic"] = old[p["id"]]["no_topic"]
 
 
 def write(series: str, data: dict) -> Path:

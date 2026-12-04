@@ -1666,16 +1666,17 @@ USACO_DIVISIONS = {"bronze", "silver", "gold", "platinum"}
 USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
 
 
-CONTEST_TOPIC_SOURCES = {"editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags"}
+# archive-editorial: an editorial published in the official archive that does not say it is the organizers' own.
+CONTEST_TOPIC_SOURCES = {"editorial", "archive-editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags", "vnoj-editorial"}
 CONTEST_URL_BLOCKLIST = ("apio-olympiad.org",)  # the old APIO domain now serves a gambling site (2026-12-03)
 # Tasks per round of each series, when it is fixed: (first year, last year) -> count.
-CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)], "apio": [((2013, 9999), 3)]}
+CONTEST_ROUND_SIZES = {"ioi": [((2010, 2010), 4), ((2011, 9999), 3)], "apio": [((2013, 9999), 3)], "voi": [((2011, 9999), 3)]}
 
 
 def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str]) -> None:
     """data/contests/*.json (read by the contests/ pages): ids unique across series, rounds exist, task counts match the
     contest format, every topic exists and has a known source (editorial topics need a ref and a quote), at most three
-    topics per task, only http(s) URLs and none on the blocklist."""
+    topics per task, a "no_topic" reason only on a task without topics, only http(s) URLs and none on the blocklist."""
     seen_ids: dict[str, str] = {}
     for path in sorted((DATA_DIR / "contests").glob("*.json")):
         data = load_json(path)
@@ -1693,6 +1694,8 @@ def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str
         rounds: dict[tuple[int, str], int] = {}
         for edition in data.get("editions", []):
             year = edition.get("year")
+            if "section" in edition and not (isinstance(edition["section"], str) and edition["section"].strip()):
+                append_issue(issues, f"{label} edition {year}: section must be a non-empty string.")
             for key, url in (edition.get("links") or {}).items():
                 check_url(f"edition {year} {key}", url)
             for rnd in edition.get("rounds", []):
@@ -1720,6 +1723,8 @@ def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str
             if not isinstance(topics, list) or len(topics) > 3:
                 append_issue(issues, f"{label} {where}: topics must be a list of at most three.")
                 continue
+            if "no_topic" in problem and (topics or not (isinstance(problem["no_topic"], str) and problem["no_topic"].strip())):
+                append_issue(issues, f"{label} {where}: no_topic must be a reason, on a task without topics.")
             slugs = [t.get("slug") for t in topics]
             if len(set(slugs)) != len(slugs):
                 append_issue(issues, f"{label} {where}: repeated topic.")
@@ -1728,7 +1733,7 @@ def validate_contest_archives(topic_resources: dict[str, dict], issues: list[str
                     append_issue(issues, f"{label} {where}: unknown topic slug {t.get('slug')!r}.")
                 if t.get("source") not in CONTEST_TOPIC_SOURCES:
                     append_issue(issues, f"{label} {where}: topic source must be one of {sorted(CONTEST_TOPIC_SOURCES)}.")
-                if t.get("source") == "editorial" and not (t.get("ref") and t.get("quote")):
+                if t.get("source") in ("editorial", "archive-editorial", "vnoj-editorial") and not (t.get("ref") and t.get("quote")):
                     append_issue(issues, f"{label} {where}: an editorial topic needs a ref and a quote.")
                 if t.get("checked") not in (None, "agent", "teacher"):
                     append_issue(issues, f"{label} {where}: checked must be 'agent' or 'teacher'.")

@@ -8,7 +8,8 @@ import usaco from '../../../data/usaco-index.json';
 export type Lang = 'en' | 'vi';
 
 /** Where a topic mapping comes from. Codeforces / Luogu / DMOJ tags are never a source. */
-export type TopicSource = 'editorial' | 'guide' | 'repo' | 'vnoi-wiki' | 'vnoi-tags';
+/** archive-editorial: an editorial in the official archive that does not say it is the organizers' own solution. */
+export type TopicSource = 'editorial' | 'archive-editorial' | 'guide' | 'repo' | 'vnoi-wiki' | 'vnoi-tags' | 'vnoj-editorial';
 
 export interface ContestTopic {
 	slug: string;
@@ -29,7 +30,12 @@ export interface ContestProblem {
 	/** ICPC-style problem letter, shown instead of the number. */
 	letter?: string;
 	name: string;
-	links: { judge?: string; statement?: string; solution?: string; stats?: string };
+	/** English gloss of a title in another language, written for this site (not an official title). */
+	gloss?: string;
+	/** Why the task has no topic yet (for example "editorial not yet read"). */
+	no_topic?: string;
+	/** `vnoj`: the same task on VNOJ when `judge` is another site (ICPC Vietnam 2017-2020 on Kattis). */
+	links: { judge?: string; statement?: string; solution?: string; stats?: string; vnoj?: string };
 	mirrors?: { judge: string; code?: string; url?: string }[];
 	difficulty?: Record<string, number>;
 	topics: ContestTopic[];
@@ -48,6 +54,8 @@ export interface ContestEdition {
 	/** The year in the contest's own name, when it differs from the year it was held. */
 	season?: number;
 	label: string;
+	/** Part of the series page this edition is listed in (ICPC Vietnam: regional, national, provincial). */
+	section?: string;
 	links?: { official?: string; solutions?: string; tests?: string; problemset?: string; standings?: string; scoreboard?: string; sketches?: string };
 	rounds: ContestRound[];
 }
@@ -56,11 +64,13 @@ export interface ContestData {
 	series: string;
 	name: string;
 	short: string;
+	/** Language of the task names (default 'en'); VOI names are Vietnamese. */
+	lang?: Lang;
 	retrieved: string;
 	note: string;
 	sources: Record<string, string>;
-	/** ioi-average: {avg, max, full}; teams-solved: {solved, teams}; none: no column. */
-	difficulty: 'ioi-average' | 'teams-solved' | 'none';
+	/** ioi-average: {avg, max, full}; teams-solved: {solved, teams}; vnoj-points: {points} (VNOJ practice points, higher = harder; hidden on narrow screens); none: no column. */
+	difficulty: 'ioi-average' | 'teams-solved' | 'vnoj-points' | 'none';
 	first: number;
 	last: number;
 	editions: ContestEdition[];
@@ -96,6 +106,25 @@ export const SERIES: SeriesInfo[] = [
 		name: { en: 'Asia-Pacific Informatics Olympiad', vi: 'Olympic Tin học châu Á - Thái Bình Dương' },
 		who: { en: 'Secondary-school students, online at sites in each country; a step towards IOI.', vi: 'Học sinh THPT, thi trực tuyến tại điểm thi của từng nước; một bước chuẩn bị cho IOI.' },
 		data: bySeries.get('apio'),
+	},
+	{
+		key: 'voi',
+		page: 'contests/voi',
+		short: 'VOI',
+		name: { en: 'Vietnam Olympiad in Informatics', vi: 'Kỳ thi chọn học sinh giỏi quốc gia môn Tin học' },
+		who: { en: 'Vietnamese upper-secondary students, two days of three tasks; the first step towards the IOI team.', vi: 'Học sinh THPT Việt Nam, hai ngày thi, mỗi ngày ba bài; bước đầu tiên để vào đội tuyển IOI.' },
+		data: bySeries.get('voi'),
+	},
+	{
+		key: 'icpc-vn',
+		page: 'contests/icpc-vietnam',
+		short: 'ICPC VN',
+		name: { en: 'ICPC Vietnam (National and Regional)', vi: 'ICPC Việt Nam (vòng Quốc gia và Regional)' },
+		who: {
+			en: 'University teams of three: provincial rounds, the national round, then the ICPC Asia Regional held in Vietnam.',
+			vi: 'Đội ba sinh viên: vòng miền, vòng Quốc gia, rồi kỳ ICPC Asia Regional tổ chức tại Việt Nam.',
+		},
+		data: bySeries.get('icpc-vn'),
 	},
 	{
 		key: 'apc',
@@ -150,7 +179,8 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 		for (const p of d.problems) {
 			// The edition that holds this round (several ICPC WF editions share 2024), named by its season.
 			const ed = d.editions.find((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
-			const round = ed && ed.rounds.length > 1 ? ` ${ed.rounds.find((r) => r.id === p.round)!.label}` : '';
+			// Several rounds in one edition (IOI days), or one round per edition split into sections (ICPC VN).
+			const round = ed && (ed.rounds.length > 1 || ed.section) ? ` ${ed.rounds.find((r) => r.id === p.round)!.label}` : '';
 			const label = `${s.short} ${ed?.season ?? p.year}${round}`;
 			for (const t of p.topics)
 				add(t.slug, { series: s.key, short: s.short, page: s.page, year: p.year, label, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });

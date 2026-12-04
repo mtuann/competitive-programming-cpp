@@ -4,6 +4,7 @@
  *   <ContestArchive part="hub" />                one row per series: years, tasks, tasks with a topic
  *   <ContestArchive part="series" series="ioi" /> the searchable archive of one series, one block per year
  *   <ContestArchive part="crosswalk" series="ioi" /> how many tasks need topics of each level
+ *   <ContestArchive part="series" series="icpc-vn" section="national" /> only the editions of one section (ICPC Vietnam)
  * Works without JavaScript (plain tables in <details>); the toolbar (search, topic and level filters) needs it.
  */
 import { getCollection } from 'astro:content';
@@ -15,8 +16,10 @@ import { SERIES, USACO_SERIES, mappedCount, type ContestProblem, type ContestTop
 interface Props {
 	part: 'hub' | 'series' | 'crosswalk';
 	series?: string;
+	/** Only the editions whose `section` matches (one series split into parts on one page). */
+	section?: string;
 }
-const { part, series } = Astro.props;
+const { part, series, section } = Astro.props;
 const lang: Lang = Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en';
 const base = import.meta.env.BASE_URL;
 
@@ -52,6 +55,8 @@ const T = {
 		standings: 'Final standings',
 		solved: 'Teams solved',
 		solvedTitle: (n: number, t: number) => `${n} of ${t} teams solved it`,
+		points: 'VNOJ points',
+		pointsTitle: 'Points of the task on VNOJ, from people practicing there (higher = harder); not a contest statistic',
 		roundJudge: (host: string, days: boolean) => (days && host === 'oj.uz' ? 'oj.uz day page' : `All tasks on ${host}`),
 		solution: 'solution',
 		roundLabel: (l: string) => l,
@@ -61,15 +66,18 @@ const T = {
 		full: (n: number) => `${n} full ${n === 1 ? 'score' : 'scores'}`,
 		src: {
 			editorial: 'from the official solution',
+			'archive-editorial': 'from an editorial in the official archive (written by judges or contestants; not stated to be the organizers\' own solution)',
 			guide: 'from the USACO Guide',
 			repo: 'used by a page of this site',
 			'vnoi-wiki': 'from a VNOI Wiki article',
 			'vnoi-tags': 'from the VNOI tags',
+			'vnoj-editorial': 'from the VNOJ editorial (not an official solution)',
 		} as Record<string, string>,
 		agent: 'mapped by an agent, not yet checked by the teacher',
 		en: 'Not translated yet; opens the English page',
 		levelRow: 'Hardest topic level',
 		noLevel: 'no topic',
+		gloss: 'English gloss written for this site, not an official title',
 	},
 	vi: {
 		contest: 'Kỳ thi',
@@ -102,24 +110,37 @@ const T = {
 		standings: 'Bảng xếp hạng',
 		solved: 'Số đội giải',
 		solvedTitle: (n: number, t: number) => `${n} trên ${t} đội giải được`,
+		points: 'Điểm VNOJ',
+		pointsTitle: 'Điểm của bài trên VNOJ, theo người luyện ở đó (càng cao càng khó); không phải thống kê của kỳ thi',
 		roundJudge: (host: string, days: boolean) => (days && host === 'oj.uz' ? 'Trang ngày thi trên oj.uz' : `Các bài trên ${host}`),
 		solution: 'lời giải',
-		roundLabel: (l: string) => l.replace(/^Day /, 'Ngày ').replace(/^Contest$/, 'Đề thi'),
+		roundLabel: (l: string) =>
+			l
+				.replace(/^Day /, 'Ngày ')
+				.replace(/^Contest$/, 'Đề thi')
+				.replace(/^National$/, 'Vòng Quốc gia')
+				.replace(/^Northern and Central$/, 'Miền Bắc và miền Trung')
+				.replace(/^Northern$/, 'Miền Bắc')
+				.replace(/^Central$/, 'Miền Trung')
+				.replace(/^Southern$/, 'Miền Nam'),
 		virtual: 'Thi thử ảo',
 		edition: (n: number, k: number) => `${n} bài, ${k} bài có chủ đề`,
 		noTopic: '—',
 		full: (n: number) => `${n} bài full điểm`,
 		src: {
 			editorial: 'theo lời giải chính thức',
+			'archive-editorial': 'theo một lời giải trong kho đề chính thức (do ban giám khảo hoặc thí sinh viết; không ghi là lời giải của ban tổ chức)',
 			guide: 'theo USACO Guide',
 			repo: 'một trang của site này dùng bài này',
 			'vnoi-wiki': 'theo một bài viết VNOI Wiki',
 			'vnoi-tags': 'theo tag của VNOI',
+			'vnoj-editorial': 'theo lời giải trên VNOJ (không phải lời giải chính thức)',
 		} as Record<string, string>,
 		agent: 'agent gán, giáo viên chưa kiểm',
 		en: 'Chưa có bản tiếng Việt; mở bản tiếng Anh',
 		levelRow: 'Level cao nhất trong các chủ đề',
 		noLevel: 'chưa có chủ đề',
+		gloss: 'Tên tiếng Anh do site dịch, không phải tên chính thức',
 	},
 }[lang];
 
@@ -170,15 +191,19 @@ const hubRows = [
 
 // Series part.
 // Newest first; editions sharing a year (ICPC WF 2024) are ordered by their key, latest last held first.
-const editions = data ? [...data.editions].sort((a, b) => b.year - a.year || (b.key ?? '').localeCompare(a.key ?? '')) : [];
+const editions = data
+	? data.editions.filter((e) => !section || e.section === section).sort((a, b) => b.year - a.year || (b.key ?? '').localeCompare(a.key ?? ''))
+	: [];
+const inSection = (p: ContestProblem) => !section || editions.some((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
+const sectionProblems = data ? data.problems.filter(inSection) : [];
 const problemsOf = (year: number, round: string) =>
 	data!.problems.filter((p) => p.year === year && p.round === round).sort((a, b) => Number(a.number) - Number(b.number));
 const seriesTopics = data
-	? [...new Set(data.problems.flatMap((p) => p.topics.map((t) => t.slug)))]
+	? [...new Set(sectionProblems.flatMap((p) => p.topics.map((t) => t.slug)))]
 			.map((slug) => ({ slug, ...topicInfo(slug) }))
 			.sort((a, b) => a.title.localeCompare(b.title, lang))
 	: [];
-const total = data?.problems.length ?? 0;
+const total = sectionProblems.length;
 const diffMode = data?.difficulty ?? 'none';
 const cols = diffMode === 'none' ? 3 : 4;
 const hostOf = (url: string) => {
@@ -358,7 +383,11 @@ const crosswalk = data
 									<tr>
 										<th>{T.task}</th>
 										<th>{T.topics}</th>
-										{diffMode !== 'none' && <th class="num">{diffMode === 'teams-solved' ? T.solved : T.difficulty}</th>}
+										{diffMode !== 'none' && (
+											<th class={diffMode === 'vnoj-points' ? 'num ca-wide' : 'num'} title={diffMode === 'vnoj-points' ? T.pointsTitle : undefined}>
+												{diffMode === 'teams-solved' ? T.solved : diffMode === 'vnoj-points' ? T.points : T.difficulty}
+											</th>
+										)}
 										<th>{T.links}</th>
 									</tr>
 								</thead>
@@ -386,20 +415,28 @@ const crosswalk = data
 												<tr
 													id={p.id}
 													data-row
-													data-name={p.name.toLowerCase()}
+													data-name={[p.name, p.gloss ?? ''].join(' ').toLowerCase()}
 													data-topics={p.topics.map((t) => t.slug).join(' ')}
 													data-levels={levelsOf(p).join(' ')}
 													data-mapped={p.topics.length ? '1' : '0'}
 												>
 													<td>
 														<span class="muted">{p.letter ?? `${p.number}.`}</span>{' '}
-														<a href={p.links.judge ?? p.links.statement} rel="noopener" lang="en">
+														<a href={p.links.judge ?? p.links.statement} rel="noopener" lang={data.lang ?? 'en'}>
 															{p.name}
 														</a>
+														{lang === 'en' && p.gloss && (
+															<span class="muted small" title={T.gloss}>
+																{' '}
+																({p.gloss})
+															</span>
+														)}
 													</td>
 													<td>
 														{p.topics.length === 0 ? (
-															<span class="muted">{T.noTopic}</span>
+															<span class="muted" title={p.no_topic}>
+																{T.noTopic}
+															</span>
 														) : (
 															p.topics.map((t, i) => {
 																const ti = topicInfo(t.slug);
@@ -447,6 +484,11 @@ const crosswalk = data
 															)}
 														</td>
 													)}
+													{diffMode === 'vnoj-points' && (
+														<td class="num ca-wide">
+															{typeof p.difficulty?.points === 'number' ? p.difficulty.points.toFixed(2) : <span class="muted">—</span>}
+														</td>
+													)}
 													<td class="ca-links">
 														{p.links.statement && (
 															<a href={p.links.statement} rel="noopener">
@@ -466,6 +508,11 @@ const crosswalk = data
 														{p.links.stats && (
 															<a href={p.links.stats} rel="noopener">
 																{T.stats}
+															</a>
+														)}
+														{p.links.vnoj && (
+															<a href={p.links.vnoj} rel="noopener" class="small">
+																VNOJ
 															</a>
 														)}
 													</td>
@@ -689,6 +736,10 @@ const crosswalk = data
 	@media (max-width: 40rem) {
 		.ca-toolbar {
 			position: static;
+		}
+		/* An optional column (VNOJ points) that does not fit at phone width. */
+		.ca-wide {
+			display: none;
 		}
 		.ca-count {
 			margin-left: 0;

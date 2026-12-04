@@ -2,7 +2,8 @@
 """Merge a topic-mapping batch into data/contests/<series>.json.
 
 A batch is a JSON file {"mappings": {problem_id: [topic record, ...]}, ...} as written by the mapping agents
-(other keys such as "notes" and "gaps" are ignored here). A topic record is
+(other keys such as "notes" and "gaps" are ignored here). An optional "no_topic" {problem_id: reason} gives the reason
+a task stays without a topic; a task that gets topics loses its reason. A topic record is
 {"slug", "source", "ref", "quote", "checked", "date"}; see contests/index.mdx for the rules.
 
 Tasks already checked by the teacher are never overwritten. Every other task in the batch takes the batch's list
@@ -19,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = {"editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags"}
+SOURCES = {"editorial", "archive-editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags", "vnoj-editorial"}
 
 
 def main() -> int:
@@ -32,7 +33,8 @@ def main() -> int:
     path = ROOT / "data" / "contests" / f"{args.series}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     slugs = set(json.loads((ROOT / "data" / "topic-resources.json").read_text(encoding="utf-8")))
-    batch = json.loads(args.batch.read_text(encoding="utf-8"))["mappings"]
+    raw = json.loads(args.batch.read_text(encoding="utf-8"))
+    batch, reasons = raw["mappings"], raw.get("no_topic", {})
     by_id = {p["id"]: p for p in data["problems"]}
 
     errors, changed, kept = [], 0, 0
@@ -47,8 +49,11 @@ def main() -> int:
                 errors.append(f"{pid}: unknown slug {t.get('slug')!r}")
             if t.get("source") not in SOURCES:
                 errors.append(f"{pid}: bad source {t.get('source')!r}")
-            if t.get("source") == "editorial" and not (t.get("ref") and t.get("quote")):
+            if t.get("source") in ("editorial", "archive-editorial", "vnoj-editorial") and not (t.get("ref") and t.get("quote")):
                 errors.append(f"{pid}: editorial topic without ref/quote")
+    for pid, reason in reasons.items():
+        if pid not in by_id or batch.get(pid) or not isinstance(reason, str) or not reason:
+            errors.append(f"{pid}: no_topic needs a known task with no topics and a reason")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
@@ -63,6 +68,11 @@ def main() -> int:
         if new != p.get("topics", []):
             p["topics"] = new
             changed += 1
+        if new:
+            p.pop("no_topic", None)
+    for pid, reason in reasons.items():
+        if not by_id[pid].get("topics"):
+            by_id[pid]["no_topic"] = reason
     print(f"{args.series}: {changed} tasks changed, {kept} kept (teacher-checked), "
           f"{sum(1 for p in data['problems'] if p.get('topics'))}/{len(data['problems'])} with a topic")
     if not args.dry_run:

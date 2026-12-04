@@ -281,6 +281,8 @@ export function normalizeExternal(row: ExternalRow): Item {
 export const CONTEST_SERIES = [
 	{ key: 'ioi', short: 'IOI', name: 'International Olympiad in Informatics', page: 'contests/ioi' },
 	{ key: 'apio', short: 'APIO', name: 'Asia-Pacific Informatics Olympiad', page: 'contests/apio' },
+	{ key: 'voi', short: 'VOI', name: 'Vietnam Olympiad in Informatics', page: 'contests/voi' },
+	{ key: 'icpc-vn', short: 'ICPC VN', name: 'ICPC Vietnam (National and Regional)', page: 'contests/icpc-vietnam' },
 	{ key: 'apc', short: 'ICPC APC', name: 'ICPC Asia Pacific Championship', page: 'contests/icpc-apc' },
 	{ key: 'icpc-wf', short: 'ICPC WF', name: 'ICPC World Finals', page: 'contests/icpc-world-finals' },
 ] as const;
@@ -294,7 +296,7 @@ export interface ContestStat {
 
 /** The parts of data/contests/<key>.json the Finder reads (see ContestData in src/lib/contests.ts). */
 export interface ContestFile {
-	editions: { year: number; season?: number; rounds: { id: string; label: string }[] }[];
+	editions: { year: number; season?: number; section?: string; rounds: { id: string; label: string }[] }[];
 	problems: {
 		id: string;
 		year: number;
@@ -332,7 +334,8 @@ export interface ContestRow {
 export function flattenContest(series: (typeof CONTEST_SERIES)[number], file: ContestFile): ContestRow[] {
 	return file.problems.map((p) => {
 		const ed = file.editions.find((e) => e.year === p.year && e.rounds.some((r) => r.id === p.round));
-		const round = ed && ed.rounds.length > 1 ? (ed.rounds.find((r) => r.id === p.round)?.label ?? '') : '';
+		// Name the round when an edition has several (IOI days) or the series is split into sections (ICPC VN).
+		const round = ed && (ed.rounds.length > 1 || ed.section) ? (ed.rounds.find((r) => r.id === p.round)?.label ?? '') : '';
 		const d = p.difficulty;
 		const stat = d && typeof d.avg === 'number' ? { avg: d.avg } : d && typeof d.solved === 'number' ? { solved: d.solved, teams: d.teams } : undefined;
 		return {
