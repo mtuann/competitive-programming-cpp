@@ -1,0 +1,758 @@
+---
+title: "Phân tích biểu thức"
+description: "Tính giá trị hoặc biến đổi một biểu thức trung tố có độ ưu tiên, tính kết hợp, dấu trừ một ngôi và dấu ngoặc: văn phạm với một tầng cho mỗi mức ưu tiên, phân tích đệ quy xuống với một token nhìn trước, vòng lặp cho toán tử kết hợp trái, thuật toán shunting-yard với hai ngăn xếp và bất biến của nó, cây so với giá trị, kết quả theo modulo và số lớn, lỗi cú pháp, lồng sâu mà không đệ quy, và các biến thể thi đấu phải chọn toán tử hoặc dấu ngoặc."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 95
+prerequisites:
+  - topics/foundations/recursion-backtracking
+  - topics/foundations/stl
+related:
+  - topics/data-structures/monotonic-stack-queue
+  - topics/math/modular-arithmetic
+  - topics/math/big-integer
+  - topics/dp/interval-dp
+  - topics/dp/tree-dp
+  - topics/strings/regex-finite-automata
+  - topics/strings/lyndon-minimum-rotation
+templates:
+  - templates/foundations/expression-parser.cpp
+translation:
+  sourceHash: "140d9e66321a"
+  status: draft
+---
+
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ShuntingYardViz from '~/components/viz/expression-parsing/ShuntingYardViz.svelte';
+import { syDemo } from '~/components/viz/expression-parsing/shunting';
+import { overview, counterexample, stepIndex } from '~/components/viz/expression-parsing/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const O = overview('vi');
+export const C = counterexample('vi');
+export const IX = stepIndex();
+
+*Lộ trình cốt lõi (40 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (95 phút):* cả trang.
+
+Một dòng như `7 - 2 * (1 + 2) ^ 2 - 3` không được tính từ trái sang phải: `*` mạnh hơn `-`, `^` mạnh hơn `*`, và hai dấu `-` được áp dụng
+từ bên trái. **Phân tích biểu thức (expression parsing)** biến dòng chữ đó thành đúng thứ tự các phép tính. Có hai cách ngắn, chạy tuyến tính:
+**phân tích đệ quy xuống (recursive descent)** (mỗi mức ưu tiên một hàm) và thuật toán **shunting-yard** (hai ngăn xếp, không đệ quy).
+Trang này dạy cả hai, chứng minh chúng, và gom các biến thể thi đấu.
+
+## Nhìn nhanh
+
+- **Dùng khi:** đề cho một công thức dưới dạng chữ: "tính giá trị biểu thức", "độ ưu tiên toán tử thông thường", "mọi toán tử tính từ trái sang phải", "chuyển biểu thức trung tố sang hậu tố", "in giá trị modulo $10^9 + 7$", dấu ngoặc lồng nhau, dấu trừ một ngôi (`-4--2`), toán tử lũy thừa, hoặc một ngôn ngữ nhỏ có luật ưu tiên riêng (công thức logic, các dấu ngoặc lồng nhau mà độ sâu quyết định phép toán).
+- **Không dùng khi:**
+  - biểu thức đã ở dạng hậu tố hoặc tiền tố: một ngăn xếp (hậu tố) hoặc một lần đọc đệ quy (tiền tố) là đủ, không cần độ ưu tiên ([Các biến thể](#các-biến-thể));
+  - bạn phải **chọn** toán tử hoặc dấu ngoặc để tối ưu giá trị: phân tích chỉ là bước đầu; việc chọn là vét cạn, một [quy hoạch động (QHĐ) trên cây](../../dp/tree-dp/) hoặc một [QHĐ trên đoạn](../../dp/interval-dp/) ([Chọn toán tử hoặc dấu ngoặc](#chọn-toán-tử-hoặc-dấu-ngoặc));
+  - bạn chỉ kiểm tra dấu ngoặc có khớp hay không: một biến đếm hoặc một ngăn xếp, không cần tính giá trị;
+  - "biểu thức" là một mẫu trên xâu (`a*b|c`): đó là biểu thức chính quy, khớp bằng một automat ([Biểu thức chính quy / Automaton hữu hạn](../../strings/regex-finite-automata/)).
+- **Ý tưởng chính:** viết một tầng văn phạm cho mỗi mức ưu tiên, `expr` (`+ -`) trên `term` (`* /`) trên `factor`; một **vòng lặp** trong một tầng cho kết hợp trái, đệ quy ở **bên phải** cho kết hợp phải. Shunting-yard chạy cùng luật đó bằng một ngăn xếp: một toán tử chờ cho đến khi toán tử kế tiếp yếu hơn (hoặc mạnh bằng và kết hợp trái), vì chỉ lúc đó toán hạng phải của nó mới đầy đủ.
+- **Độ phức tạp:** $O(L)$ thời gian và $O(L)$ bộ nhớ với input độ dài $L$ (mỗi token được đẩy vào và lấy ra nhiều nhất một lần); phân tích đệ quy xuống còn giữ khoảng 5 khung ngăn xếp lời gọi cho mỗi dấu ngoặc mở ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [expression-parser.cpp](#template) (`std::string` đánh số từ 0, các token trong một `vector`; `+ -` < `* /` < dấu trừ một ngôi < `^`, `^` kết hợp phải; kiểu giá trị và ý nghĩa mỗi toán tử do một hàm `apply` quyết định), đã được stress test.
+- **Bẫy chính:** `expr := term '-' expr` cho `5 - 3 - 2 = 4`; và bộ phân tích đệ quy trên input lồng rất sâu làm tràn ngăn xếp ([Lỗi thường gặp](#lỗi-thường-gặp) 1 và 5).
+- **Học xong bạn có thể:**
+  1. viết văn phạm của một ngôn ngữ biểu thức có độ ưu tiên và tính kết hợp, và cài bộ tính giá trị đệ quy xuống của nó với một token nhìn trước;
+  2. chạy tay thuật toán shunting-yard, phát biểu bất biến và chứng minh nó đúng;
+  3. xử lý dấu trừ một ngôi, lũy thừa kết hợp phải, dấu cách và lỗi cú pháp, và tính theo modulo một số nguyên tố hoặc bằng số thực;
+  4. (Đi sâu hơn) dựng cây biểu thức, chuyển sang hậu tố, đọc ký pháp tiền tố, tính bằng ngăn xếp tự quản khi lồng sâu, và giải các biến thể "chọn toán tử / dấu ngoặc".
+
+## Trước khi bắt đầu
+
+- **Đệ quy** ([Đệ quy và quay lui](../recursion-backtracking/)): hàm gọi lại chính nó trên một phần nhỏ hơn, ngăn xếp lời gọi (call stack), và vì sao đệ quy quá sâu thì chương trình sập.
+- **Ngăn xếp** ([STL](../stl/)): `vector` dùng như ngăn xếp (`push_back`, `back`, `pop_back`), đều $O(1)$.
+- **Xâu** ([C++ cho lập trình thi đấu](../cpp-language/)): đọc cả dòng bằng `getline`, ký tự như số nguyên nhỏ (`c - '0'`).
+- **Số học modulo** ([Số học modulo](../../math/modular-arithmetic/)), chỉ cho biến thể modulo: lấy dư sau mỗi phép `+` và `*`, chia bằng cách nhân với nghịch đảo.
+
+**Bạn đã sẵn sàng chưa?** Nếu một câu dưới đây khó, hãy đọc trang được liên kết trước.
+
+1. `1 + 2 * 3` bằng bao nhiêu, còn `8 / 4 / 2`?
+2. Đẩy 1, 2, 3 vào ngăn xếp, lấy ra một lần, đẩy 4. Trong ngăn xếp có gì, tính từ đáy?
+3. Một hàm đệ quy gọi lại chính nó một lần cho mỗi ký tự của xâu dài $10^6$. Vì sao nó có thể sập dù chỉ tuyến tính?
+
+<Hint title="Đáp án">
+1. 7 (`*` trước) và 1 (`(8 / 4) / 2`: từ trái sang phải).
+2. `1 2 4` ([STL](../stl/)).
+3. Mỗi lời gọi giữ một khung trên ngăn xếp đến khi nó trả về: $10^6$ khung, mỗi khung vài chục byte, có thể vượt ngăn xếp 8 MB thường gặp ([Đệ quy và quay lui](../recursion-backtracking/)).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| token | token (từ tố) | một đơn vị của input: một số, một toán tử, một dấu ngoặc; dấu cách không phải token |
+| precedence | độ ưu tiên | toán tử nào gắn chặt hơn: `*` trước `+`; một **mức ưu tiên** là nhóm toán tử có độ ưu tiên bằng nhau |
+| associativity | tính kết hợp | các toán tử bằng nhau gộp thế nào: **trái** (`5 - 3 - 2 = (5 - 3) - 2`) hay **phải** (`2 ^ 3 ^ 2 = 2 ^ (3 ^ 2)`) |
+| unary minus | dấu trừ một ngôi | dấu `-` chỉ có toán hạng bên phải, như `-4` hay `2 * -3`; nó là một ngôi đúng ở chỗ đang cần một toán hạng |
+| grammar | văn phạm | các luật nói ngôn ngữ được ghép từ các phần nhỏ hơn thế nào, như `expr := term (('+' | '-') term)*` |
+| recursive descent | phân tích đệ quy xuống | bộ phân tích có một hàm cho mỗi luật văn phạm, chọn việc cần làm theo token kế tiếp (**một token nhìn trước**, lookahead) |
+| shunting-yard | thuật toán shunting-yard | thuật toán của Dijkstra đọc các token một lần, giữ các toán tử đang chờ trên một ngăn xếp và in chúng theo **dạng hậu tố** (toán hạng trước, toán tử sau) |
+| expression tree | cây biểu thức | cây có lá là các số và nút trong là các toán tử; tính từ dưới lên cho giá trị |
+
+## Bài toán mở đầu: Calculator
+
+> Mỗi dòng của input là một biểu thức gồm các số nguyên, dấu ngoặc và các toán tử `+ - * /`. Nhân và chia gắn chặt hơn cộng
+> và trừ; mọi toán tử tính từ trái sang phải. Không có phép nhân ngầm (`3(1+1)` không xuất hiện). Giữa các token có thể có
+> bao nhiêu dấu cách cũng được. Các số nguyên có trị tuyệt đối không quá 500. In giá trị mỗi biểu thức với hai chữ số sau dấu chấm thập phân.
+> Giới hạn thời gian 1 giây.
+
+Đây là bài [Calculator](https://open.kattis.com/problems/calculator) trên Kattis (KTH CSC Popup 2005). Đề không giới hạn độ dài dòng
+hay số dòng, và mẫu cho thấy `-` có thể là một ngôi ngay sau một toán tử (`-4--2`, `-5/-5`). Phép chia là chia số thực.
+
+| Dòng input mẫu | Output mẫu |
+| --- | --- |
+| `5 - 3-2` | `0.00` |
+| `5- (3-2)` | `4.00` |
+| `5 / 3 / 2` | `0.83` |
+| `5 / (3 / 2)` | `3.33` |
+| `1/3+1` | `1.33` |
+| `1/(3+1)` | `0.25` |
+| `-4--2` | `-2.00` |
+| `(1-3)/(5+4)` | `-0.22` |
+| `2*3*5*7*11*13*17*19` | `9699690.00` |
+| `-5/-5` | `1.00` |
+
+Làm tay dòng 3: `/` kết hợp trái, nên `5 / 3 / 2 = (5 / 3) / 2 = 0,8333...`, in ra `0.83`; dòng 4 ép cách gộp kia, `5 / 1,5 = 3,33`.
+Dòng 7: dấu `-` đầu tiên là một ngôi (trước nó không có gì), dấu thứ hai là hai ngôi, dấu thứ ba lại là một ngôi: $(-4) - (-2) = -2$.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$L$ là độ dài một dòng, $n$ là số token ($n \le L$). Trang này đọc dòng như một `std::string` đánh số từ 0; bộ tách token (tokenizer)
+biến nó thành một `vector` các token (số, toán tử, dấu ngoặc), và một dấu `-` thành token **trừ một ngôi** `~` khi đang cần một toán hạng
+(ở đầu, sau `(`, sau một toán tử khác). Độ ưu tiên, từ yếu nhất: `+ -` hai ngôi (1), `* /` (2), `-` một ngôi (3), `^` (4).
+
+### Vét cạn: tách tại toán tử cuối cùng
+
+Độ ưu tiên có một cách đọc trực tiếp: **toán tử được áp dụng sau cùng** là toán tử yếu nhất nằm ngoài mọi dấu ngoặc, và trong các toán tử bằng nhau là toán tử
+**bên phải nhất** (toán tử kết hợp trái được áp dụng từ trái sang, nên cái bên phải nhất đi sau cùng). Tách tại đó, tính đệ quy hai bên,
+ghép lại. Nếu không có toán tử nào ngoài dấu ngoặc, đoạn đó là `-x`, `( ... )` hoặc một số.
+
+Cách này đúng (nó là vét cạn của bộ test), nhưng mỗi tầng lại quét toàn bộ đoạn của nó. Trên `1-1-1-...-1` với $n$ token, mỗi lần tách
+chỉ bỏ đi một số hạng bên phải: $n + (n - 2) + \dots \approx n^2 / 4$ bước ký tự, tức $2{,}5 \cdot 10^{9}$ với $n = 10^5$.
+
+### Ý tưởng: mỗi mức ưu tiên một hàm
+
+Đọc từ trái sang phải và để **văn phạm (grammar)** quyết định việc tiếp theo:
+
+```text
+expr   := term   (('+' | '-') term)*      một tổng các term
+term   := factor (('*' | '/') factor)*    một tích các factor
+factor := '-' factor | number | '(' expr ')'
+```
+
+Mỗi luật thành một hàm; mỗi hàm nhìn **một** token kế tiếp để chọn nhánh (một token nhìn trước), và mỗi token được đọc
+một lần. Một `term` không bao giờ chứa `+` ở tầng ngoài cùng, nên `*` tự động được làm trước `+`; **vòng lặp** trong `expr` áp dụng `-` ngay khi
+term bên phải của nó đọc xong, nên `5 - 3 - 2` được tính là `(5 - 3) - 2`. Cả dòng tốn $O(L)$.
+
+Cây mà các hàm dựng ra (ngầm, qua các lời gọi) cho ví dụ minh họa; mỗi nút toán tử ghi tầng văn phạm
+tạo ra nó và giá trị của cây con:
+
+<TreeView {...O.tree} />
+<Legend lang="vi" items={O.legend} />
+
+Điều cần để ý: toán tử nằm thấp hơn trong cây được áp dụng trước; cây chính là độ ưu tiên hiện ra trước mắt, và giá trị ở gốc là $-14$.
+Dấu `-` bên trái nằm **dưới** dấu `-` thứ hai: đó là tính kết hợp trái.
+
+### Chạy được tới đâu
+
+- **Thời gian:** bộ tách token đọc mỗi ký tự một lần; cả hai bộ phân tích đẩy vào và lấy ra mỗi token nhiều nhất một lần: khoảng $2n$ bước.
+- **Bộ nhớ:** một token trong template chiếm 16 byte (`char` + `long long`), nên $10^6$ token tốn 16 MB; các ngăn xếp chứa nhiều nhất $n$ phần tử; so với 256 MB.
+- **Độ sâu đệ quy:** phân tích đệ quy xuống giữ khoảng 5 khung cho mỗi dấu ngoặc mở trong template (3 trong lời giải Calculator) và 1 khung cho mỗi dấu một ngôi.
+  Đo bằng g++ `-O2` với ngăn xếp 8 MB thường gặp: lời giải Calculator chạy được 10 000 dấu ngoặc lồng nhau và sập ở 100 000. Shunting-yard không đệ quy.
+
+| $n$ (token) | một lượt (đệ quy xuống, shunting-yard) | tách tại toán tử cuối, trường hợp xấu nhất |
+| --- | --- | --- |
+| 10³ | 2·10³ | 2,5·10⁵ |
+| 10⁵ | 2·10⁵ | 2,5·10⁹ |
+| 10⁶ | 2·10⁶ | 2,5·10¹¹ |
+
+<WillItPass rows={[{ ops: 2.5e11, label: 'tách tại toán tử cuối, 10⁶ token' }, { ops: 2e6, label: 'một lượt, 10⁶ token' }]} caption="một dòng 10⁶ token · 1 s" />
+
+## Ví dụ minh họa từng bước
+
+Trang này chạy **shunting-yard** trên `7 - 2 * (1 + 2) ^ 2 - 3` (13 token; giá trị $-14$). Số vào ngăn xếp giá trị `vals`;
+một toán tử chờ trên `ops` cho đến khi toán tử kế tiếp yếu hơn, hoặc mạnh bằng và kết hợp trái. Một `(` chờ đến `)` của nó.
+Mỗi hình cho thấy trạng thái sau một bước; hàng dưới cùng là dạng hậu tố đã in ra đến lúc đó.
+
+<ArrayPointersFrame demo={syDemo} lang="vi" step={IX.star} />
+
+Điều cần để ý: `*` (độ ưu tiên 2) không áp dụng dấu `-` bên dưới (độ ưu tiên 1): dấu `-` phải chờ, vì toán hạng phải của nó là cả tích `2 * ...`, chưa xong.
+
+<ArrayPointersFrame demo={syDemo} lang="vi" step={IX.close} />
+
+Điều cần để ý: `)` áp dụng mọi toán tử phía trên `(` của nó (chỉ có `1 + 2 = 3`) rồi bỏ `(`; cả nhóm giờ là một giá trị 3, còn `-` và `*` vẫn chờ.
+
+<ArrayPointersFrame demo={syDemo} lang="vi" step={IX.powReduce} />
+
+Điều cần để ý: dấu `-` thứ hai (độ ưu tiên 1) đến và `^` ở đỉnh (độ ưu tiên 4) không thể có toán hạng phải dài hơn nữa, nên nó được áp dụng: $3 ^ 2 = 9$.
+
+<ArrayPointersFrame demo={syDemo} lang="vi" step={IX.secondMinus} />
+
+Điều cần để ý: ba toán tử được áp dụng liên tiếp (`^`, rồi `*`: $2 \cdot 9 = 18$, rồi dấu `-` thứ nhất: $7 - 18 = -11$). Dấu `-` thứ nhất cũng đi vì nó mạnh **bằng** và `-` kết hợp trái.
+
+<ArrayPointersFrame demo={syDemo} lang="vi" step={IX.end} />
+
+Điều cần để ý: cuối cùng dấu `-` còn lại được áp dụng, $-11 - 3 = -14$; `vals` còn đúng một giá trị. Hàng output `7 2 1 2 + 2 ^ * - 3 -` là dạng hậu tố: thứ tự các toán tử được áp dụng.
+
+## Bài tập có hướng dẫn
+
+Bộ trực quan hóa chạy hàm `shunting_yard` của template trên mọi biểu thức tối đa 16 token; khung code chính là template.
+
+1. Chạy từng bước ví dụ minh họa. **Dự đoán** trước mỗi token toán tử: nó áp dụng bao nhiêu toán tử trước khi được đẩy vào.
+2. Gõ `2 ^ 3 ^ 2`. **Dự đoán** dấu `^` thứ hai có áp dụng dấu thứ nhất không, và giá trị.
+3. Gõ `-2 ^ 2`. **Dự đoán** thứ tự của `u-` và `^` trong output, và giá trị.
+4. Gõ `8 / 4 / 2`, rồi `8 / (4 / 2)`. **Dự đoán** cả hai dạng hậu tố.
+5. Gõ `1 + 2 * 3 - 4`. **Dự đoán** số toán tử đang chờ lớn nhất.
+
+<ShuntingYardViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+`-` (thứ nhất): 0, ngăn xếp rỗng. `*`: 0, `-` yếu hơn. `(`: không bao giờ áp dụng gì. `+`: 0, đỉnh là `(`. `^`: 0, `*` yếu hơn. Dấu `-` thứ hai: 3 (`^`, `*`, `-`). Tổng cộng năm toán tử được áp dụng, cái cuối cùng ở lúc kết thúc.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+Không: `^` kết hợp phải, nên một `^` bằng nó vẫn chờ. Output `2 3 2 ^ ^`, giá trị $2^9 = 512$.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+`u-` được đẩy vào trước, rồi `^` (độ ưu tiên 4 > 3) chờ phía trên nó, nên `^` được áp dụng trước: output `2 2 ^ u-`, giá trị $-4$. Dấu trừ một ngôi áp dụng lên cả lũy thừa.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+`8 4 / 2 /` (giá trị 1) và `8 4 2 / /` (giá trị 4).
+</Hint>
+
+<Hint title="Kiểm tra 5">
+2: `+` rồi `*`. Khi `-` đến, nó áp dụng `*` và `+` (cả hai mạnh ít nhất bằng nó) trước khi được đẩy vào.
+</Hint>
+
+## Vì sao đúng
+
+### Đệ quy xuống: mỗi hàm đọc đúng một cụm
+
+> **Khẳng định.** Được gọi tại vị trí $p$, `expr()` (tương ứng `term()`, `factor()`) đọc dãy token **dài nhất** bắt đầu tại $p$ là một `expr` (tương ứng `term`, `factor`) của văn phạm, và trả về giá trị của nó, gộp đúng như văn phạm nói: từ trái sang phải trong một tầng.
+
+*Chứng minh quy nạp theo số token đã đọc.* `factor` quyết định theo token đầu: một số là một factor trọn vẹn; sau `(` phải là một `expr` (ngắn hơn, nên khẳng định đúng với nó) rồi `)`;
+sau `-` là một factor ngắn hơn. `term` đọc một factor, rồi lặp "toán tử `*` hoặc `/`, factor" chừng nào token kế tiếp là `*` hoặc `/`; nó dừng ở token đầu tiên không thể nối tiếp một term,
+nên dãy đọc được là term dài nhất. Vòng lặp giữ giá trị của mọi thứ đã đọc trong `v` và áp dụng mỗi toán tử mới lên `v` và factor kế tiếp, đúng là
+$((f_1 \circ f_2) \circ f_3) \circ \dots$: kết hợp trái. `expr` làm y hệt trên các term. Không nhánh nào cần nhìn xa hơn một token, và không token nào bị đọc hai lần: $O(L)$. ∎
+
+Độ ưu tiên suy ra từ sự lồng nhau: một `term` dừng ở `+` hay `-`, nên mọi `*` trong một term được áp dụng trước dấu `+` ghép các term.
+
+**Vì sao dùng vòng lặp chứ không phải `expr := expr '-' term`.** Luật đó đệ quy trái (left recursion): hàm `expr` sẽ bắt đầu bằng việc gọi `expr` tại **cùng** vị trí, lời gọi này lại gọi `expr`, mà không đọc token nào: đệ quy vô hạn.
+Cách sửa hay gặp, `expr := term '-' expr`, có dừng nhưng gộp sang phải ([phản ví dụ bên dưới](#phản-ví-dụ-đệ-quy-phải-cho-phép-trừ)). Vòng lặp là luật đệ quy trái viết lại thành phép lặp: cùng ngôn ngữ, gộp sang trái.
+
+**Lũy thừa kết hợp phải.** `power := primary ('^' unary)?` đọc vế phải bằng một lời gọi đệ quy mà bản thân nó có thể chứa `^`; nên `2 ^ 3 ^ 2` là $2 ^ {(3 ^ 2)}$. Đệ quy bên phải cho kết hợp phải, vòng lặp cho kết hợp trái.
+
+### Shunting-yard: bất biến
+
+Giữa hai token, xét phần của `ops` phía trên dấu `(` cao nhất (hoặc cả ngăn xếp), từ đáy lên đỉnh: các toán tử $o_1, \dots, o_k$.
+
+> **Bất biến.** (a) Độ ưu tiên tăng dần dọc ngăn xếp: $\mathrm{prec}(o_1) < \mathrm{prec}(o_2) < \dots < \mathrm{prec}(o_k)$, trừ việc hai toán tử kề nhau được phép bằng nhau khi chúng kết hợp phải. (b) Mỗi toán tử đang chờ vẫn còn thiếu một phần toán hạng phải: mọi thứ đã đọc ở bên phải nó đều thuộc toán hạng phải của nó. (c) Mọi toán tử đã áp dụng đều có toán hạng phải đầy đủ, nên `vals` chứa đúng giá trị của các cây con đã xong, từ trái sang phải.
+
+*Vì sao một toán tử hai ngôi mới $\circ$ có độ ưu tiên $q$ được áp dụng mọi toán tử ở đỉnh có độ ưu tiên $> q$ (và $= q$ khi $\circ$ kết hợp trái).* Gọi $t$ là một toán tử như vậy. Trong cây, $\circ$ nằm trên $t$: một toán tử yếu hơn, hoặc bằng nhưng gộp sang trái, lấy cả "$x \; t \; y$" làm toán hạng trái. Nên không gì đọc sau này có thể nhập vào toán hạng phải của $t$: nó đã đầy đủ, và áp dụng $t$ ngay giữ nguyên (b) và (c). Theo (a), khi đỉnh đã yếu hơn (hoặc bằng và kết hợp phải), mọi toán tử bên dưới còn yếu hơn nữa, nên việc lấy ra dừng đúng chỗ, và đẩy $\circ$ vào giữ (a).
+
+*Dấu ngoặc.* `(` là một bức tường: không toán tử nào bên dưới nó bị đụng tới cho đến `)`. Tại `)` mọi toán tử phía trên bức tường đều có toán hạng phải đầy đủ (nhóm đã kết thúc), nên tất cả được áp dụng và nhóm trở thành một giá trị, như một số. *Dấu trừ một ngôi* là toán tử tiền tố: nó không có toán hạng trái, nên khi được đẩy vào nó không áp dụng gì; nó được áp dụng bởi toán tử đầu tiên về sau yếu hơn 3 (mọi `+ - * /` hai ngôi), không bao giờ bởi `^`, nên `-2 ^ 2` là $-(2 ^ 2)$.
+
+*Kết thúc.* Sau token cuối, mọi toán hạng phải đều đầy đủ; áp dụng ngăn xếp từ đỉnh xuống giữ (c), và `vals` kết thúc với một giá trị, giá trị của cả cây. Mỗi token được đẩy vào một lần và lấy ra một lần: $O(n)$. ∎
+
+*Kiểm tra cú pháp.* Một cờ, "đang cần một toán hạng", luân phiên: nó đúng ở đầu, sau `(` và sau một toán tử, sai sau một số hoặc `)`. Mọi input không hợp lệ đều phá cờ này (hai số liền nhau, một toán tử không có toán hạng trái, một `)` ngay sau toán tử) hoặc để lại một dấu ngoặc không khớp; template từ chối đúng những input mà đệ quy xuống từ chối (đã thử trên 200 000 xâu token ngẫu nhiên).
+
+### Phản ví dụ: đệ quy phải cho phép trừ
+
+Viết `expr := term (('+' | '-') expr)?`: nó dừng, nhận cùng các dòng, và tính `5 - 3 - 2` thành `5 - (3 - 2)`.
+
+<TreeView {...C.good} />
+<TreeView {...C.bad} />
+<Legend lang="vi" items={C.legend} />
+
+Điều cần để ý: hai cây có cùng các lá và các toán tử; chỉ cách gộp khác nhau. Luật đệ quy phải cho $4$ thay vì $0$, và trên ví dụ minh họa cho $-8$ thay vì $-14$. Lỗi này vô hình khi chỉ có `+` và `*`, nên một mẫu toàn phép cộng vẫn qua.
+
+## Cài đặt
+
+Mã giả của shunting-yard (đệ quy xuống thì chính là văn phạm):
+
+```text
+với mỗi token k:
+    số            -> đẩy vào vals
+    '(' hoặc u-   -> đẩy vào ops
+    ')'           -> áp dụng ops cho đến '('; bỏ '('
+    toán tử o     -> chừng nào đỉnh ops là toán tử mạnh hơn o,
+                     hoặc mạnh bằng và o kết hợp trái: áp dụng nó
+                     đẩy o
+cuối cùng: áp dụng mọi thứ còn trong ops
+```
+
+### Template
+
+File nguyên văn từ `templates/`, đã đối chiếu với cây biểu thức trên 30 000 biểu thức ngẫu nhiên (modulo $10^9 + 7$) và trên 200 000 xâu token ngẫu nhiên
+(hai bộ phân tích nhận và từ chối cùng những input).
+
+<CodeFromFile path="templates/foundations/expression-parser.cpp" mark="53-57,82-90,108-114,164-171" />
+
+- **Dòng 53–57**: phép thử một ngôi. Dấu `-` là một ngôi đúng khi trước nó không có toán hạng nào đang chờ được dùng: ở đầu, sau `(` hoặc sau một toán tử. Dấu `+` một ngôi bị bỏ đi.
+- **Dòng 82–90**: một mức ưu tiên là một vòng lặp: đọc một `term`, rồi "toán tử, term" chừng nào token kế tiếp là `+` hoặc `-`; áp dụng từng toán tử ngay lập tức cho kết hợp trái. `term` làm y hệt trên `unary`.
+- **Dòng 108–114**: `^` đọc vế phải bằng `unary()`, hàm này lại tới `power()`: đệ quy bên phải, nên `^` kết hợp phải, và `2 ^ -1` được chấp nhận.
+- **Dòng 164–171**: luật lấy ra của shunting-yard: áp dụng đỉnh chừng nào nó mạnh hơn, hoặc mạnh bằng và toán tử mới kết hợp trái; rồi đẩy vào.
+
+`apply(op, a, b)` cho các toán tử ý nghĩa của chúng: `long long` với `/` cắt phần thập phân, `double`, hoặc một kiểu modulo (khi đó `/` nhân với nghịch đảo). Dấu trừ một ngôi là `apply('-', T(0), a)`.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+Calculator không cần bộ tách token: ba hàm đọc thẳng dòng, bỏ qua dấu cách trong `peek()`.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.cpp" mark="28-33,45-53,68-70" />
+
+- **Dòng 28–33**: dấu `-` ở chỗ bắt đầu một factor là một ngôi và chỉ lấy **factor** kế tiếp, nên `-4--2` là $(-4) - (-2)$.
+- **Dòng 45–53**: vòng lặp `term` trên `*` và `/` (chia số thực); `expr` làm y hệt trên `+` và `-`.
+- **Dòng 68–70**: bỏ qua dòng trống; `+ 0.0` biến $-0{,}0$ (từ `0*-1`) thành $0{,}0$, nên chương trình in `0.00` chứ không phải `-0.00`.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một input nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh biến thể đó trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. Đệ quy phải cho một toán tử kết hợp trái.**
+
+```cpp
+double expr() { double v = term(); if (peek() == '-') { ++p; return v - expr(); } return v; }   // SAI
+```
+
+Test: `5 - 3-2` (dòng mẫu đầu tiên). Đúng là `0.00`; code này in `4.00`. Tương tự với `1 - 2 + 3`: 2, không phải $-4$. Hãy dùng vòng lặp.
+
+**2. Viết đệ quy trái y như luật.** <BugBadge bug="stack-depth" />
+
+```cpp
+double expr() { double v = expr(); /* rồi '+' hoặc '-' term */ }   // SAI: không bao giờ đọc token
+```
+
+Test: dòng bất kỳ, kể cả `7`: đệ quy vô hạn và tràn ngăn xếp. Hãy viết lại luật thành vòng lặp.
+
+**3. Dấu trừ một ngôi lấy quá nhiều hoặc quá ít.**
+
+```cpp
+if (c == '-') { ++p; return -expr(); }   // SAI: dấu trừ một ngôi nuốt phần còn lại của tổng
+```
+
+Test: `-4--2`. Đúng là `-2.00`; code này in `-6.00` ($-(4 - (-2))$). Dấu trừ một ngôi chỉ gắn với factor kế tiếp. Khi có toán tử lũy thừa thì có cả lỗi ngược lại:
+cho nó gắn chặt hơn `^` khiến `-2 ^ 2 = 4` thay vì $-4$.
+
+**4. Coi mọi `-` là hai ngôi (hoặc mọi `-` là một ngôi).**
+
+```cpp
+bool operand_expected = t.empty() || t.back().kind != 'n';   // SAI: quên ')'
+```
+
+Test: `(1)-2`. Đúng là $-1$; ở đây dấu `-` sau `)` thành một ngôi và dòng bị từ chối với lý do "hai toán hạng liền nhau". Dấu `-` là một ngôi đúng ở chỗ đang cần một toán hạng.
+
+**5. Đệ quy trên input lồng rất sâu.** <BugBadge bug="stack-depth" />
+
+Test: `((((...1...))))` với $10^5$ dấu ngoặc. Lời giải Calculator (3 khung mỗi tầng) sập với ngăn xếp 8 MB khi đo. Khi độ lồng có thể tới $10^5$, hãy dùng shunting-yard hoặc một ngăn xếp tự quản ([Lồng sâu mà không đệ quy](#lồng-sâu-mà-không-đệ-quy)).
+
+**6. Số học số nguyên hoặc `float` khi đề muốn số thực.** <BugBadge bug="float" />
+
+```cpp
+v = op == '*' ? v * r : (long long)v / (long long)r;   // SAI: chia nguyên
+```
+
+Test: `5 / 3 / 2`. Đúng là `0.83`; code này in `0.00`. Dùng `float` thay cho `double` thì sai ở `500*500*500*500*500*500` ($1{,}5625 \cdot 10^{16}$ in ra `15624999754792960.00`). Còn `0*-1` in ra `-0.00` nếu bạn không cộng `0.0`.
+
+## Sinh test và so sánh
+
+Một bộ phân tích sai tính kết hợp hay dấu trừ một ngôi thường vẫn qua mẫu làm tay. Quy trình chung (các chế độ sinh test, vòng stress
+`stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`, đo thời gian) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ phần riêng của trang.
+
+| Bài | Vét cạn | Số trường hợp biên trong bộ sinh |
+| --- | --- | --- |
+| Calculator (bài mở đầu) | tách tại toán tử ngoài cùng cuối cùng, $O(L^2)$ | 16 (liệt kê bên dưới) |
+| Bracket Sequence ([toán tử ngầm định](#toán-tử-ngầm-định-theo-độ-sâu)) | đệ quy xuống theo định nghĩa | 14 |
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.gen.cpp" mark="11-27" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên: mẫu chính thức, một số, một số âm, dấu ngoặc thừa và dấu cách, chuỗi trừ và chuỗi chia,
+số không âm, dấu trừ một ngôi sau mọi toán tử, dấu trừ một ngôi lồng nhau, làm tròn, 200 dấu ngoặc lồng nhau, phép trừ lồng sang phải, một tích lớn, một hiệu đúng bằng 0, một giá trị âm rất nhỏ, và không có dấu cách nào.
+Input nhỏ là các cây biểu thức ngẫu nhiên độ sâu tới 4, in với các dấu ngoặc mà độ ưu tiên cần cộng thêm vài dấu ngoặc thừa ngẫu nhiên; số chia có giá trị 0 được thay. Input lớn: 300 dòng ngẫu nhiên dài,
+một dòng lồng sâu 20 000 tầng, một dòng phẳng 200 000 số hạng, và 20 000 dòng ngắn có dấu trừ một ngôi sau mọi toán tử.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.brute.cpp" />
+
+Vét cạn và lời giải dựng cùng một cây, nên in ra cùng các chữ số. Chạy: `bash ../../../scripts/stress.sh calculator 500` trong `solutions/foundations/expression-parsing`
+(Windows: `stress.bat`), hoặc `python3 scripts/run_cpp_tests.py solutions/foundations/expression-parsing --max 3` từ thư mục gốc repo.
+
+**Bộ test đã bắt được gì.** Với các lỗi cố ý cài vào: đệ quy phải ([lỗi 1](#lỗi-thường-gặp)) sai ở trường hợp biên 1 (`5 - 3-2` in `4.00`); dấu trừ một ngôi lấy cả một `expr` ([lỗi 3](#lỗi-thường-gặp)) sai ở trường hợp biên 1 (`-4--2` in `-6.00`);
+chia nguyên sai ở trường hợp biên 1; `float` sai ở trường hợp biên 13; thiếu `+ 0.0` sai ở trường hợp biên 7 (`-0.00`). Trong Bracket Sequence, đảo tính chẵn lẻ của độ sâu và bỏ mất giá trị của một nhóm đã đóng sai ở trường hợp biên 2, thiếu `% MOD`
+trong tích sai ở trường hợp biên 14 (tràn số do sanitizer bắt), và thiếu `% MOD` trong tổng sai ở một seed nhỏ. Trong template, mỗi lỗi sau đều làm stress test báo sai: luật lấy ra không có kết hợp trái
+(ví dụ minh họa cho $-8$), `^` kết hợp trái (`2 ^ 3 ^ 2 = 64`), `expr` đệ quy phải, phép thử một ngôi quên `)`, và dấu trừ một ngôi mạnh hơn `^` (`-2 ^ 2 = 4`).
+
+**Khi một test của kỹ thuật này sai,** hãy in các token cùng loại của chúng (mỗi `-` là một ngôi hay hai ngôi?), rồi dạng hậu tố của dòng sai: nó cho thấy ngay cách gộp. So sánh với
+dạng hậu tố bạn tính tay trên dòng sai ngắn nhất.
+
+**Danh sách trường hợp biên của phân tích biểu thức:**
+
+- một số; một số âm; dấu ngoặc thừa; dấu cách ở mọi chỗ và không có dấu cách nào;
+- chuỗi một toán tử kết hợp trái (`1-2-3-4`, `100/10/5`) và một toán tử kết hợp phải (`2^3^2`);
+- dấu trừ một ngôi ở đầu, sau `(`, sau mọi toán tử, lặp lại (`--3`), trước `(`, cùng với `^`;
+- lồng sâu ($10^5$ dấu ngoặc) và dòng phẳng dài;
+- phép chia: chia cho 0 (đề có loại trừ không?), cắt về 0 hay lấy sàn, chia số thực và làm tròn (`1/3*3`, `-0.00`);
+- input không hợp lệ khi đề cho phép: `1 +`, `(1`, `1)`, `()`, `1 2`.
+
+Các bộ sinh phủ mọi mục trừ chia cho 0 và input không hợp lệ (cả hai bài đều không có); stress test của template phủ input không hợp lệ và `^`.
+
+## Đi sâu hơn
+
+Mọi thứ ở trên là phần cốt lõi: văn phạm, hai bộ phân tích, các chứng minh. Tầng này là phần tham khảo: cây thay cho giá trị, ký pháp hậu tố
+và tiền tố, thêm toán tử và precedence climbing, kết quả theo modulo và số lớn, toán tử ngầm định, xử lý lỗi, lồng sâu, và các biến thể thi đấu
+phải chọn toán tử hoặc dấu ngoặc.
+
+## Các biến thể
+
+### Dựng cây, rồi mới tính
+
+Khi cùng một biểu thức phải tính nhiều lần (với mọi bộ giá trị của các biến, với nhiều giá trị $x$) hoặc phải phân tích (một QHĐ trên nó), hãy dựng
+**cây biểu thức (expression tree)** một lần: mỗi hàm văn phạm trả về một nút thay vì một giá trị (`apply` tạo nút). Khi đó tính giá trị là một lần duyệt hậu thứ tự, $O(n)$ mỗi lần.
+
+**Ví dụ:** Kattis Tautology cho một công thức logic năm biến; dựng cây một lần rồi tính nó với cả $2^5 = 32$ bộ giá trị.
+
+**Bẫy:** duyệt đệ quy một cây suy biến (`1-1-1-...` là một đường sang trái độ sâu $n$) gặp đúng vấn đề độ sâu như bộ phân tích; hãy duyệt theo thứ tự hậu tố bằng một ngăn xếp, hoặc lưu các nút theo thứ tự tạo (con được tạo trước cha, nên một vòng lặp đơn giản trên các nút tính từ dưới lên).
+
+### Ký pháp hậu tố (Ba Lan ngược) và tiền tố (Ba Lan)
+
+Output của shunting-yard **chính là** dạng hậu tố (UVa 727 hỏi đúng điều đó). Tính dạng hậu tố không cần độ ưu tiên: đẩy số vào, và gặp toán tử thì lấy ra $b$, rồi $a$, đẩy $a \circ b$
+(thứ tự quan trọng với `-` và `/`). Ký pháp **tiền tố** (`- 5 3`, `ApNq` của Kattis Tautology) đọc bằng một hàm đệ quy: đọc một token; nếu là toán tử, đọc đệ quy các toán hạng của nó.
+
+**Bẫy:** trong dạng hậu tố, toán hạng lấy ra trước là toán hạng **phải**: `8 2 /` là $8 / 2$, không phải $2 / 8$. Và mỗi toán tử một ngôi phải được đánh dấu riêng trong output (`u-`, `~`): `5 3 -` và `5 3 u-` mang nghĩa khác nhau.
+
+### Thêm toán tử và precedence climbing
+
+Thêm toán tử so sánh, logic hay bit nghĩa là thêm tầng: mỗi tầng một hàm, hoặc một bảng. **Precedence climbing** giữ một hàm với một độ ưu tiên tối thiểu (tương đương
+bộ đệ quy xuống của template; đã đối chiếu trên 300 000 xâu token ngẫu nhiên):
+
+```cpp
+long long climb(int min_prec) {          // toán tử có prec >= min_prec được nhập vào biểu thức con này
+    long long lhs = operand();           // một số, '(' climb(1) ')', hoặc '~' rồi climb(prec('^'))
+    while (is_binary(peek()) && prec(peek()) >= min_prec) {
+        char op = t[p++].kind;
+        long long rhs = climb(right_assoc(op) ? prec(op) : prec(op) + 1);
+        lhs = apply(op, lhs, rhs);
+    }
+    return lhs;
+}
+```
+
+Một toán tử kết hợp trái yêu cầu vế phải chỉ chứa toán tử **mạnh hơn hẳn** (`prec + 1`), nên toán tử bằng nó được để lại cho vòng lặp; một toán tử kết hợp phải chấp nhận toán tử bằng nó ở bên phải.
+Pratt parsing tổng quát hóa điều này với một hàm cho mỗi token (xử lý tiền tố và trung tố), tiện cho ngôn ngữ có toán tử hậu tố, lời gọi hàm và truy cập chỉ số.
+
+**Bẫy:** độ ưu tiên của C++ không phải độ ưu tiên ở trường: trong C++ `^` là xor và gắn **yếu** hơn `==` và `+`, còn `a & b == c` là `a & (b == c)`. Khi đề cho bảng ưu tiên riêng, hãy chép bảng đó, đừng dùng bảng của ngôn ngữ bạn viết.
+
+### Kết quả theo modulo và số lớn
+
+Chỉ với `+ - *`, hãy lấy dư sau mỗi phép: giá trị modulo $m$ giống như lấy dư ở cuối. **Phép chia** modulo một số nguyên tố $p$ là nhân với nghịch đảo $b^{p-2}$; nó chỉ xác định khi $b \not\equiv 0$,
+và đề phải nói $x / y$ nghĩa là gì (chia hết, hay nghịch đảo modulo). **Phép trừ** cần `((a - b) % m + m) % m`. Khi cần giá trị chính xác và nó rất lớn, hãy cắm một kiểu số lớn vào `apply`
+([Số nguyên lớn](../../math/big-integer/)); khi chỉ cần biết "có vượt ngưỡng không", hãy dùng số học **bão hòa**: giữ `min(value, LIMIT)` sau mỗi `*` và `+` (Codeforces Catch Overflow!).
+
+**Bẫy:** bão hòa đúng tại ngưỡng là sai với phép nhân: hãy chặn ở một giá trị **lớn hơn** ngưỡng (ví dụ $2^{32}$ khi ngưỡng là $2^{32} - 1$), để "đúng bằng ngưỡng" và "vượt ngưỡng" vẫn khác nhau.
+
+### Toán tử ngầm định theo độ sâu
+
+Có những ngôn ngữ không có ký hiệu toán tử nào. Trong Kattis **Bracket Sequence**, các số ngoài mọi dấu ngoặc được cộng, vào một tầng thì nhân, vào hai tầng lại cộng, cứ thế, modulo $10^9 + 7$.
+Văn phạm là `group(d) := item*`, `item := number | '(' group(d + 1) ')'`. Hãy tính bằng một ngăn xếp tự quản các nhóm đang mở: mỗi nhóm giữ giá trị đang tích lũy (0 cho tổng, 1 cho tích); `(` mở một nhóm,
+một số nhập vào nhóm ở đỉnh, `)` đóng nhóm ở đỉnh và đưa giá trị của nó vào nhóm bên dưới.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/bracketsequence.cpp" mark="20-35" />
+
+Với $n$ tới $3 \cdot 10^5$ token, độ lồng có thể tới $149\,999$; vét cạn đệ quy của bộ test sập ở dạng đó với ngăn xếp 8 MB, còn bản dùng ngăn xếp chạy trong vài mili giây. [Ghi chú lời giải](../../../practice/ladders/foundations/expression-parsing/bracketsequence/) có lời giải đầy đủ.
+
+**Bẫy:** giá trị khởi đầu của nhóm tích là 1, không phải 0, và tính chẵn lẻ của độ sâu quyết định phép toán: `( 2 ( 2 1 ) ) 3` là $2 \cdot (2 + 1) + 3 = 9$, không phải $(2 + 2 \cdot 1) \cdot 3$.
+
+### Chọn toán tử hoặc dấu ngoặc
+
+Đề cho các số và yêu cầu bạn **chọn** toán tử hoặc dấu ngoặc:
+
+- **Ít ô toán tử:** thử tất cả và tính mỗi biểu thức theo độ ưu tiên. Kattis *4 thought* có ba ô và bốn toán tử: $4^3 = 64$ biểu thức, tính một lần, rồi mỗi truy vấn là một lần tra.
+- **Toán tử chưa biết `?` với số lượng cho trước:** Codeforces 935E (*Fafa and Ancient Mathematics*) cho một biểu thức đóng ngoặc đầy đủ với mọi toán tử bị xóa và hỏi giá trị lớn nhất khi dùng đúng $P$ dấu cộng và $M$ dấu trừ. Phân tích nó thành cây, rồi làm [QHĐ trên cây](../../dp/tree-dp/): với mỗi nút và mỗi số $j$ toán tử hiếm hơn dùng bên trong, giữ cả giá trị **lớn nhất và nhỏ nhất** (một dấu trừ biến giá trị nhỏ nhất của con phải thành giá trị lớn nhất). $O(n \cdot \min(P, M)^2)$.
+- **Chèn một cặp dấu ngoặc:** Codeforces 552E (*Vanya and Brackets*): chỉ có `+` và `*` và nhiều nhất 15 dấu `*`, một cặp tối ưu bắt đầu ngay sau một `*` (hoặc ở đầu) và kết thúc ngay trước một `*` (hoặc ở cuối): thử $O(16^2)$ cặp đó và tính mỗi biểu thức trong $O(n)$.
+- **Đóng ngoặc tùy ý:** giá trị lớn nhất trên mọi cách đóng ngoặc của `a1 op a2 op ... an` là một [QHĐ trên đoạn](../../dp/interval-dp/) theo đoạn các toán hạng, cũng giữ cả lớn nhất và nhỏ nhất khi có `-` hoặc `*` với số âm.
+
+**Bẫy: chỉ giữ giá trị lớn nhất.** Với `-`, giá trị tốt nhất của $x - y$ cần giá trị **nhỏ nhất** của $y$; với `*` và số âm, tích của hai giá trị nhỏ nhất có thể là lớn nhất. Hãy giữ cả hai.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| tính một dòng trung tố, lồng nông | đệ quy xuống (code ngắn nhất) |
+| lồng tới $10^5$ và hơn, hoặc cần dạng hậu tố | shunting-yard |
+| nhiều mức ưu tiên, hoặc đề cho bảng ưu tiên | precedence climbing (một hàm, một bảng) |
+| cùng biểu thức cho nhiều input, hoặc một QHĐ trên nó | dựng cây một lần, tính từ dưới lên |
+| input tiền tố | một lần đọc đệ quy (hoặc một ngăn xếp từ bên phải) |
+| toán tử ngầm định theo độ lồng | một ngăn xếp các nhóm đang mở |
+| chọn toán tử / dấu ngoặc | vét cạn trên ít ô, QHĐ trên cây với lớn nhất và nhỏ nhất, QHĐ trên đoạn |
+
+Với những tình huống mà phân tích biểu thức là công cụ sai, xem **Không dùng khi** trong [Nhìn nhanh](#nhìn-nhanh).
+
+## Trường hợp đặc biệt và tối ưu
+
+### Lồng sâu mà không đệ quy
+
+Ba cách khi đệ quy quá sâu: (1) dùng shunting-yard, như `eval_sy` của template; (2) giữ văn phạm đệ quy nhưng mô phỏng nó bằng một ngăn xếp tự quản
+các "nhóm đang mở", như trong Bracket Sequence; (3) nâng giới hạn ngăn xếp (`ulimit -s unlimited` trước khi chạy ở máy mình, hoặc chạy bộ giải trong một luồng tạo với ngăn xếp lớn). Cách 3 phụ thuộc judge;
+cách 1 và 2 luôn chạy được.
+
+### Lỗi và input lạ
+
+- **Phát hiện, đừng để sập.** Giữ một cờ "đang cần một toán hạng" (template) hoặc kiểm tra trong đệ quy xuống rằng cả dòng đã được dùng và mọi `(` đều gặp `)` của nó.
+- **Chia cho 0.** Nếu đề không loại trừ, hãy quyết định in gì trước khi tính; với số thực $1/0$ là `inf`, còn $0/0$ là `nan`, in ra `nan` hoặc `-nan` tùy thư viện.
+- **Số dài.** Một hằng số từ 19 chữ số trở lên không vừa `long long`; hãy đọc nó như xâu (rồi lấy dư modulo $m$ từng chữ số, hoặc dùng số nguyên lớn).
+- **Cắt hay lấy sàn.** Phép `/` của C++ cắt về phía 0 (`-7 / 2 = -3`); có đề (Kattis RPN Calculator) định nghĩa $\lfloor a / b \rfloor$ (`-4`).
+- **In số thực.** `printf("%.2f")` của $-0{,}0$ in ra `-0.00`; hãy cộng `0.0` trước. Một giá trị âm rất nhỏ như $-1/300$ vẫn in ra `-0.00`; judge có chấp nhận hay không tùy bộ chấm của nó.
+- **Phép nhân ngầm.** `3(1+1)` hay `2x` cần thêm một luật văn phạm (một factor đứng ngay trước `(` hoặc một chữ cái); đa số đề loại trừ nó.
+
+## Liên hệ và lịch sử
+
+- **Ngăn xếp.** Shunting-yard là ý tưởng [ngăn xếp đơn điệu](../../data-structures/monotonic-stack-queue/) áp lên độ ưu tiên: ngăn xếp toán tử tăng dần, và một phần tử mới lấy ra mọi thứ không thể chờ thêm.
+- **Đệ quy.** Đệ quy xuống là phép đệ quy của [Đệ quy và quay lui](../recursion-backtracking/) mà không quay lui: một token nhìn trước luôn quyết định được nhánh.
+- **Cây và QHĐ.** Kết quả phân tích là một cây; các bài chọn toán tử chạy một [QHĐ trên cây](../../dp/tree-dp/) trên nó, còn các bài chọn dấu ngoặc chạy một [QHĐ trên đoạn](../../dp/interval-dp/).
+- **Số.** Tính theo modulo dùng [Số học modulo](../../math/modular-arithmetic/); giá trị chính xác rất lớn dùng [Số nguyên lớn](../../math/big-integer/).
+- **Ngôn ngữ hình thức.** Số học có dấu ngoặc là một ngôn ngữ phi ngữ cảnh; biểu thức chính quy không lồng nhau được nhận dạng bằng automat ([Biểu thức chính quy / Automaton hữu hạn](../../strings/regex-finite-automata/)). Trình biên dịch thật dùng cùng các phương pháp này (đệ quy xuống trong phần phân tích C++ của GCC và Clang) hoặc bộ sinh parser (phân tích LR).
+- **Thi đấu.** Bài A của ICPC World Finals 2010 (*APL Lives!*) là một bộ tính biểu thức với thứ tự tính từ phải sang trái và các toán tử trên mảng; nhiều kỳ thi quốc gia có một bài "máy tính".
+- **Lịch sử.** E. W. Dijkstra mô tả thuật toán shunting-yard trong một báo cáo năm 1961 của Mathematisch Centrum, Amsterdam, viết cho trình biên dịch ALGOL 60 đầu tiên; F. L. Bauer và K. Samelson công bố một phương pháp ngăn xếp gần như y hệt năm 1960. Precedence climbing bắt nguồn từ trình biên dịch BCPL của M. Richards (1979) và báo cáo năm 1985 của K. Clarke; bài *Top Down Operator Precedence* (POPL 1973) của V. Pratt cho dạng tổng quát mỗi token một hàm xử lý. Bài viết *Parsing Expressions by Recursive Descent* (1999) của T. Norvell giải thích cách viết lại đệ quy trái và so sánh ba phương pháp.
+
+## Tự kiểm tra
+
+1. Tìm lỗi, và cho input nhỏ nhất làm lộ nó.
+
+```cpp
+long long term() {
+    long long v = factor();
+    while (peek() == '*' || peek() == '/') {
+        char op = s[p++];
+        v = op == '*' ? v * term() : v / term();
+    }
+    return v;
+}
+```
+
+<Hint title="Đáp án">
+Toán hạng phải là cả một `term()`, nên `*` và `/` gộp sang phải: `8 / 4 / 2` thành $8 / (4 / 2) = 4$ thay vì 1. Ở đó phải đọc một `factor()`. (Chỉ với `*` thì giá trị không đổi, nên một mẫu toàn phép nhân vẫn qua.)
+</Hint>
+
+2. Những token nào của `-(2) - -3 ^ 2` là một ngôi, và giá trị của nó theo độ ưu tiên của trang này là bao nhiêu?
+
+<Hint title="Đáp án">
+Dấu `-` thứ nhất (đầu dòng) và thứ ba (ngay sau dấu `-` hai ngôi). Giá trị: $-2 - (-(3 ^ 2)) = -2 + 9 = 7$.
+</Hint>
+
+3. Bất biến của shunting-yard nói độ ưu tiên trên ngăn xếp tăng dần. Điều đó còn đúng không khi dấu trừ một ngôi (độ ưu tiên 3) nằm ngay trên một `^` (độ ưu tiên 4), như trong `2 ^ -3`?
+
+<Hint title="Đáp án">
+Không: `^` nằm dưới `u-`, nên ngăn xếp là `^ u-`, độ ưu tiên 4 rồi 3. Toán tử tiền tố phá phần (a) của bất biến; điều này được phép vì toán tử tiền tố được đẩy vào khi đang cần một **toán hạng**: cả toán hạng của nó còn ở phía trước, nên dù sao không gì bên dưới có thể được áp dụng trước nó. Template xử lý bằng cách không bao giờ lấy ra khi đẩy một toán tử tiền tố, và `2 ^ -3 ^ 2` vẫn ra $2 ^ {-(3 ^ 2)}$.
+</Hint>
+
+4. Viết dạng hậu tố của `(1 + 2) * 3 - 4 / (5 - 6)` và giá trị của nó.
+
+<Hint title="Đáp án">
+`1 2 + 3 * 4 5 6 - / -`; giá trị $9 - 4 / (-1) = 13$.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi đề, hãy nói "phân tích biểu thức" (và phần nào) hoặc nêu công cụ tốt hơn.
+
+   - (a) Tính một dòng `+ - * /` có dấu ngoặc, lồng tới $10^6$ tầng.
+   - (b) Kiểm tra một xâu gồm `(` và `)` có cân bằng không.
+   - (c) Chèn `+` hoặc `*` giữa các chữ số cho trước để được giá trị lớn nhất.
+   - (d) Một chương trình hậu tố gồm số và `+ - * /`: in kết quả.
+   - (e) Xâu có khớp `a(b|c)*d` không?
+   - (f) Một công thức logic 10 biến: nó có đúng với mọi bộ giá trị không?
+
+<Hint title="Đáp án">
+(a) phân tích biểu thức bằng shunting-yard (không đệ quy). (b) bẫy: một biến đếm là đủ. (c) chọn toán tử: một QHĐ (hoặc vét cạn trên ít ô), cùng việc phân tích biểu thức đã chọn. (d) bẫy: một ngăn xếp giá trị, không cần độ ưu tiên. (e) bẫy: biểu thức chính quy, một automat. (f) phân tích thành cây một lần, tính nó $2^{10}$ lần.
+</Hint>
+
+6. (Đi sâu hơn) Trong Codeforces 935E, vì sao QHĐ phải giữ cả giá trị nhỏ nhất bên cạnh giá trị lớn nhất?
+
+<Hint title="Đáp án">
+Tại một nút trừ, giá trị là $\mathrm{trái} - \mathrm{phải}$; nó lớn nhất khi con phải **nhỏ nhất**. Nên giá trị lớn nhất của một nút cần giá trị nhỏ nhất của các con, và giá trị nhỏ nhất cần giá trị lớn nhất của chúng.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu mục mà bài rèn. Bài Codeforces có kèm rating; mức của bài Kattis và UVa là theo cảm nhận.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Kattis', name: 'Calculator', url: 'https://open.kattis.com/problems/calculator', note: 'bài mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'UVa', name: '727 - Equation', url: 'https://onlinejudge.org/external/7/727.pdf', note: 'trung tố sang hậu tố với + - * / và dấu ngoặc: output của shunting-yard (Ký pháp hậu tố và tiền tố)' },
+		{ judge: 'Kattis', name: '4 thought', url: 'https://open.kattis.com/problems/4thought', note: 'ba ô toán tử: thử cả 64 cách theo độ ưu tiên với phép chia cắt phần thập phân (Chọn toán tử hoặc dấu ngoặc)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Kattis', name: 'Tautology', url: 'https://open.kattis.com/problems/tautology', note: 'ký pháp tiền tố đọc đệ quy thành cây, tính với cả 32 bộ giá trị (Dựng cây, rồi mới tính)' },
+		{ judge: 'Kattis', name: 'Bracket Sequence', url: 'https://open.kattis.com/problems/bracketsequence', note: 'toán tử ngầm định theo độ sâu, modulo 1e9+7, lồng tới 149 999 tầng: một ngăn xếp các nhóm đang mở; giải trong ghi chú lời giải' },
+		{ judge: 'Codeforces', name: '1175B - Catch Overflow!', url: 'https://codeforces.com/problemset/problem/1175/B', rating: 1600, note: 'l ≤ 10^5 dòng, n ≤ 100: các khối for / end lồng nhau như một biểu thức, ngăn xếp các hệ số nhân với bão hòa (Kết quả theo modulo và số lớn)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Codeforces', name: '552E - Vanya and Brackets', url: 'https://codeforces.com/problemset/problem/552/E', rating: 2100, note: 'chèn một cặp dấu ngoặc: hai đầu cạnh tối đa 15 phép nhân (Chọn toán tử hoặc dấu ngoặc)' },
+		{ judge: 'Codeforces', name: '935E - Fafa and Ancient Mathematics', url: 'https://codeforces.com/problemset/problem/935/E', rating: 2300, note: 'toán tử bị xóa với số lượng cho trước: phân tích thành cây, QHĐ với lớn nhất và nhỏ nhất (Chọn toán tử hoặc dấu ngoặc)' },
+	]}
+/>
+
+Với *Equation*:
+
+<Hint n={1}>
+Mỗi biểu thức được cho mỗi dòng một ký tự, và các test cách nhau bởi dòng trống: đọc bằng `getline` và gom ký tự cho đến dòng trống.
+</Hint>
+
+<Hint n={2}>
+In output của shunting-yard không có dấu cách (toán hạng là chữ số đơn) và một dòng trống **giữa** các test, không phải sau test cuối.
+</Hint>
+
+Với *4 thought*:
+
+<Hint n={1}>
+Tính trước cả 64 biểu thức `4 o1 4 o2 4 o3 4` theo độ ưu tiên thông thường và phép chia cắt phần thập phân, và lưu một biểu thức cho mỗi giá trị.
+</Hint>
+
+<Hint n={2}>
+Tính mỗi biểu thức bằng template (`apply` số nguyên) hoặc bằng tay: trước hết `*` và `/` từ trái sang phải, rồi `+` và `-`. In đúng `4 + 4 + 4 / 4 = 9` có dấu cách, hoặc `no solution`.
+</Hint>
+
+Với *Tautology*:
+
+<Hint n={1}>
+Một WFF là một chữ `p..t` hoặc một toán tử `K A N C E` theo sau là các toán hạng của nó: đọc bằng một hàm đệ quy trả về một nút cây.
+</Hint>
+
+<Hint n={2}>
+Tính cây với cả 32 bộ giá trị của `p, q, r, s, t`; `C w x` chỉ sai khi `w` đúng và `x` sai, còn `E w x` đúng khi hai vế bằng nhau.
+</Hint>
+
+Với *Catch Overflow!*:
+
+<Hint n={1}>
+`for n` nhân mọi thứ bên trong với `n`; giữ một ngăn xếp tích của các vòng lặp đang mở, và mỗi lệnh `add` cộng đỉnh ngăn xếp vào `x`.
+</Hint>
+
+<Hint n={2}>
+Chặn các giá trị trên ngăn xếp ở $2^{32}$ (giá trị lớn hơn chỉ cần biết là "quá lớn"); nếu không, tới $5 \cdot 10^4$ vòng lặp lồng nhau cho tích lên tới $100^{50000}$, làm tràn mọi kiểu số nguyên.
+</Hint>
+
+Với *Vanya and Brackets*:
+
+<Hint n={1}>
+Dấu ngoặc chỉ có ích quanh một phần chứa `+`; dời một đầu ngoặc tới dấu `*` gần nhất (hoặc tới đầu/cuối dòng) không bao giờ làm giá trị giảm.
+</Hint>
+
+<Hint n={2}>
+Thử mọi cặp vị trí cạnh một dấu `*` (nhiều nhất 17 lựa chọn cho mỗi đầu, tính cả hai đầu dòng) và tính biểu thức mới trong $O(n)$ bằng một ngăn xếp hai tầng (tổng của các tích); giá trị có thể tới gần $4{,}6 \cdot 10^{18}$, nên dùng `long long`.
+</Hint>
+
+Với *Fafa and Ancient Mathematics*:
+
+<Hint n={1}>
+Biểu thức được đóng ngoặc đầy đủ: mỗi `(` mở một nút có hai toán hạng. Dựng cây bằng một ngăn xếp (độ dài có thể tới $10^4$).
+</Hint>
+
+<Hint n={2}>
+Chỉ đếm toán tử hiếm hơn, $j \le \min(P, M) \le 100$; với mỗi nút giữ giá trị lớn nhất và nhỏ nhất tốt nhất cho mỗi $j$, và ghép các con cho cả hai lựa chọn toán tử của chính nút đó.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Phân tích biểu thức: ghi nhớ khi thi">
+
+<MemoryHook title="Phân tích biểu thức">Mỗi mức ưu tiên một tầng; vòng lặp đi trái, đệ quy đi phải.</MemoryHook>
+
+**Điều cốt lõi:**
+
+- Văn phạm: `expr` (`+ -`) trên `term` (`* /`) trên `factor`; mỗi tầng một hàm, một token nhìn trước.
+- Kết hợp trái = vòng lặp; kết hợp phải (`^`) = đệ quy ở vế phải.
+- `-` là một ngôi đúng ở chỗ đang cần một toán hạng; nó chỉ gắn với factor kế tiếp.
+- Shunting-yard: một toán tử chờ cho đến khi toán tử kế tiếp yếu hơn, hoặc bằng và kết hợp trái; `(` là bức tường.
+
+**Dấu hiệu nhận biết:** "tính giá trị biểu thức", "độ ưu tiên thông thường", "chuyển sang hậu tố", dấu ngoặc lồng nhau, một ngôn ngữ công thức nhỏ.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+double expr() {
+    double v = term();
+    while (peek() == '+' || peek() == '-') { char op = s[p++]; double r = term(); v = op == '+' ? v + r : v - r; }
+    return v;
+}
+```
+
+**Trước khi nộp:**
+
+- vòng lặp, không phải đệ quy phải, cho `-` và `/` ([lỗi 1](#lỗi-thường-gặp));
+- dấu trừ một ngôi: ở đâu, và gắn bao xa ([lỗi 3–4](#lỗi-thường-gặp));
+- độ lồng so với ngăn xếp ([lỗi 5](#lỗi-thường-gặp)); phép chia và cách in ([lỗi 6](#lỗi-thường-gặp));
+- chạy [danh sách trường hợp biên](#sinh-test-và-so-sánh).
+
+**Giới hạn ↔ độ phức tạp:** $O(L)$; với $L$ tới $10^6$ hãy đọc nhanh và không đệ quy.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Học sinh tính tay `7 - 2 * (1 + 2) ^ 2 - 3` và vẽ cây của nó. Hỏi: toán tử nào được áp dụng sau cùng?
+2. (10 phút) Văn phạm `expr / term / factor` trên bảng; biến mỗi luật thành một hàm. Chạy `5 - 3 - 2` với đệ quy phải và với vòng lặp (hai cây phản ví dụ).
+3. (10 phút) Dấu trừ một ngôi: xuất hiện ở đâu, gắn bao xa; `-4--2`, `-2 ^ 2`.
+4. (10 phút) Shunting-yard với bộ trực quan hóa: dự đoán các lần lấy ra ở mỗi toán tử; bất biến "độ ưu tiên tăng dần".
+5. (10 phút) Học sinh code Calculator và thử các mẫu cùng `5 - 3-2` và `0*-1`.
+
+**Bài tập về nhà:** Kattis Calculator, UVa 727.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Lồng sâu: đo Calculator đệ quy trên $10^5$ dấu ngoặc lồng nhau; Bracket Sequence với ngăn xếp tự quản.
+7. (10 phút) Precedence climbing: một hàm và một bảng; thêm `^` và các toán tử so sánh.
+8. (10 phút) Cây: dựng một lần, tính nhiều lần (Tautology).
+9. (10 phút) Chọn toán tử: 4 thought bằng vét cạn; ý tưởng lớn nhất / nhỏ nhất của Fafa and Ancient Mathematics.
+
+**Bài tập về nhà:** Tautology, Bracket Sequence; học sinh khá thử Vanya and Brackets.
+
+**Ví dụ trên bảng:** `7 - 2 * (1 + 2) ^ 2 - 3` với hai ngăn xếp vẽ cạnh nhau, mỗi token một cột.
+
+**Câu hỏi gợi mở:** "Khi nào toán hạng phải của một toán tử đầy đủ?" (khi một toán tử yếu hơn, một toán tử bằng nó và kết hợp trái, một `)` hoặc hết input xuất hiện.) "Vì sao vòng lặp cho kết hợp trái?" (mỗi toán tử được áp dụng ngay khi toán hạng phải của nó đọc xong.) "Dấu trừ một ngôi có thể đứng ở đâu?" (ở mọi chỗ đang cần một toán hạng.)
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (đệ quy phải), 3–4 (dấu trừ một ngôi), 5 (lồng sâu), 6 (in số thực).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- Kattis: [Calculator](https://open.kattis.com/problems/calculator), [Bracket Sequence](https://open.kattis.com/problems/bracketsequence), [4 thought](https://open.kattis.com/problems/4thought), [Tautology](https://open.kattis.com/problems/tautology) và [UVa 727 Equation](https://onlinejudge.org/external/7/727.pdf) (đề, giới hạn và mẫu đọc ngày 2026-12-04); Codeforces [1175B](https://codeforces.com/problemset/problem/1175/B), [552E](https://codeforces.com/problemset/problem/552/E) và [935E](https://codeforces.com/problemset/problem/935/E) (đã đối chiếu đề ngày 2026-12-04).
+- [CP-Algorithms: Expression parsing](https://cp-algorithms.com/string/expression_parsing.html) (hai ngăn xếp, toán tử một ngôi, luật lấy ra cho toán tử kết hợp phải).
+- T. Norvell, [*Parsing Expressions by Recursive Descent*](https://www.engr.mun.ca/~theo/Misc/exp_parsing.htm) (văn phạm cổ điển, cách viết lại đệ quy trái, so sánh shunting-yard và precedence climbing).
+- E. W. Dijkstra, *Algol 60 translation: an Algol 60 translator for the X1 and making a translator for Algol 60*, báo cáo MR 34/61, Mathematisch Centrum, Amsterdam, 1961.
+- V. R. Pratt, *Top Down Operator Precedence*, Proceedings of the 1st ACM Symposium on Principles of Programming Languages (POPL), 1973.
+- A. V. Aho, M. S. Lam, R. Sethi, J. D. Ullman, *Compilers: Principles, Techniques, and Tools* (tái bản lần 2, 2006), chương 2 và 4 (văn phạm, đệ quy trái, phân tích từ trên xuống).
+
+**Tài liệu trong repo:**
+
+- Template: [expression-parser.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/expression-parser.cpp) cùng stress test của nó.
+- Bộ test: [solutions/foundations/expression-parsing](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/foundations/expression-parsing) (Calculator, Bracket Sequence).
+- [Lộ trình luyện tập Phân tích biểu thức](../../../practice/ladders/foundations/expression-parsing/), ghi chú [Calculator](../../../practice/ladders/foundations/expression-parsing/calculator/) và [Bracket Sequence](../../../practice/ladders/foundations/expression-parsing/bracketsequence/).
+- [Hot sheet Phân tích biểu thức](../../../notebook/expression-parsing-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/).
+
+**Học gì tiếp theo:** [QHĐ trên cây](../../dp/tree-dp/) và [QHĐ trên đoạn](../../dp/interval-dp/) (các biến thể chọn toán tử), [Số nguyên lớn](../../math/big-integer/) (giá trị chính xác rất lớn), [Biểu thức chính quy / Automaton hữu hạn](../../strings/regex-finite-automata/) (mẫu thay cho công thức).

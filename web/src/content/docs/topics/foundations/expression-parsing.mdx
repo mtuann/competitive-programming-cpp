@@ -1,0 +1,758 @@
+---
+title: "Expression Parsing"
+description: "Evaluate or transform an infix expression with precedence, associativity, unary minus and parentheses: a grammar with one level per precedence, recursive descent with one token of lookahead, loops for left-associative operators, the shunting-yard algorithm with two stacks and its invariant, trees versus values, modular and big results, syntax errors, deep nesting without recursion, and the contest variants that choose operators or brackets."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 95
+prerequisites:
+  - topics/foundations/recursion-backtracking
+  - topics/foundations/stl
+related:
+  - topics/data-structures/monotonic-stack-queue
+  - topics/math/modular-arithmetic
+  - topics/math/big-integer
+  - topics/dp/interval-dp
+  - topics/dp/tree-dp
+  - topics/strings/regex-finite-automata
+  - topics/strings/lyndon-minimum-rotation
+templates:
+  - templates/foundations/expression-parser.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page (batch W7c, roadmap W7 row 'Expression parsing (shunting-yard, recursive descent)', med; the gap list also names ICPC WF 2010 A, mentioned in Connections). Level 2: prerequisites Recursion And Backtracking and STL (both level 0); contest tasks that need it sit at Codeforces 1600-2300 (1175B 1600, 552E 2100, 935E 2300), the Level 2 band. pageType technique. Convention: 0-based std::string, tokens in a vector; precedence + - < * / < unary - < ^ (^ right-associative: -2^2 = -4, 2^3^2 = 512). Motivating problem Kattis Calculator (statement, limits as given: integers |x| <= 500, spaces anywhere, no size limit stated, 1 s, and the sample fetched 2026-12-04); output with two decimals; the judge's comparison (exact or tolerant) is not stated, so the solution prints printf %.2f with + 0.0 against -0.00. Second kit Kattis Bracket Sequence (BAPC 2019 preliminaries; n <= 3e5 tokens, values below 1e9+7, the six samples fetched 2026-12-04). UVa 727 statement read from the PDF (onlinejudge.org) 2026-12-04; Kattis 4 thought and Tautology statements fetched 2026-12-04; CP-Algorithms Expression parsing and Norvell's article cross-checked. Codeforces 1175B, 552E, 935E: titles and ratings from the Codeforces API 2026-12-04, statements checked 2026-12-04 from saved copies (each hinted method reproduces the samples; hint 2 of 1175B corrected to 5·10^4 nested loops, the long long remark added to 552E). Every number on the page is computed in viz/expression-parsing (model.ts, shunting.ts, figures.ts) and asserted in expression-parsing.test.ts: -14, postfix 7 2 1 2 + 2 ^ * - 3 -, 13 tokens, 20 visualizer steps, 5 reductions, at most 4 waiting operators, the step states of the five figures, 5 - 3 - 2 = 0 vs 4 and the worked example -8 with the right-recursive rule, 1 - 2 + 3 = 2 vs -4, -2^2 = -4, 2^3^2 = 512, (2^3)^2 = 64, 8/3*3 = 6, -7/2 = -3, the error cases, recursion depth 5(k + 1) for k nested parentheses and 15 for ten unary signs; recursive descent = shunting-yard on 400 random expressions (value and postfix) and on 4000 random token soups (same accept/reject). Figure plan: overview yes (expression tree of the worked example, each operator labeled with its grammar level and value), step figures 5 (visualizer frames: '*' waits, ')' closes, '^' applied by the second '-', the second '-' pushed after 3 reductions, the end), visualizer yes (ShuntingYardViz, array-pointers engine, code panel cut from the template's shunting_yard with ?raw, rows: input tokens, ops, vals, postfix output; up to 16 tokens), counterexample figure yes (5 - 3 - 2 as two trees). No color-only meaning: tree nodes carry their level as text and their value as a badge; the visualizer rows are titled and the stacks have 'top' pointers. Template expression-parser.cpp (tokenize, eval_rd, shunting_yard, eval_sy, to_postfix; value type and operator meaning from apply) with expression-parser.test.cpp: 29 fixed cases (precedence, associativity, unary, errors, a 19-digit number), 30 000 random trees printed with minimal plus random extra parentheses, spaces and unary signs, evaluated mod 1e9+7 by eval_rd, eval_sy and the postfix string against the tree; 200 000 random token soups (both parsers accept and reject the same inputs, equal values); 200 000 nested parentheses through eval_sy. Injected template bugs, all caught: no left-associativity in the shunting-yard pop (worked example gives -8), '^' left-associative (2^3^2 = 64), expr right-recursive (worked example -8), unary detection that forgets ')' (random-tree mismatch), unary minus above '^' (-2^2 = 4). Kits: calculator (16 edge cases, 4 max shapes, max run 0.15 s; brute force = split at the last top-level operator, O(L^2)); bracketsequence (14 edge cases, 4 max shapes at n = 3e5 incl. nesting 149 999 deep, max run 0.32 s; brute force = recursion on the definition, which crashed on the 149 999-deep shape with the 8 MB default stack). Both pass run_cpp_tests with clang and g++-16, --max 4. Injected kit bugs: Calculator right recursion (edge 1, 5-3-2 printed 4.00), no + 0.0 (edge 7, -0.00), unary minus taking a whole expr (edge 1, -4--2 printed -6.00), integer division (edge 1), float instead of double (edge 13); a unary minus that takes a term instead of a factor gives the same real value and was caught only through a rounding difference (small seed 8), so the page does not call it a bug for + - * /. Bracket Sequence: parity swapped (edge 2), closed group dropped (edge 2), no mod in the product (edge 14, UBSan overflow), no mod in the sum (small seed 17). Measured on this Mac with g++-16 -O2 and the 8 MB default stack: the Calculator solution (3 frames per parenthesis) ran 10 000 nested parentheses and crashed at 100 000. VNOJ: none (data/vnoj-index.json has no VNOI Wiki article on expression parsing; the Stack article lists only QBRECT). Open questions: the Kattis Calculator checker (exact or tolerant), the tiers of the Kattis and UVa problems (by feel)."
+---
+
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ShuntingYardViz from '~/components/viz/expression-parsing/ShuntingYardViz.svelte';
+import { syDemo } from '~/components/viz/expression-parsing/shunting';
+import { overview, counterexample, stepIndex } from '~/components/viz/expression-parsing/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const O = overview('en');
+export const C = counterexample('en');
+export const IX = stepIndex();
+
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
+
+A line such as `7 - 2 * (1 + 2) ^ 2 - 3` is not evaluated left to right: `*` binds harder than `-`, `^` harder than `*`, and the
+two `-` are applied from the left. **Expression parsing** turns that text into the right order of operations. Two short, linear
+methods do it: **recursive descent** (one function per precedence level) and the **shunting-yard** algorithm (two stacks, no
+recursion). This page teaches both, proves them, and collects the contest variants.
+
+## At A Glance
+
+- **Use when:** the statement gives a formula as text: "evaluate the expression", "normal operator precedence applies", "all operators evaluate left-to-right", "convert the infix expression to postfix", "print the value modulo $10^9 + 7$", nested parentheses, unary minus (`-4--2`), a power operator, or a tiny language with its own precedence rules (logic formulas, nested brackets whose depth decides the operator).
+- **Do not use when:**
+  - the expression is already postfix or prefix: one stack (postfix) or one recursive read (prefix) is all you need, no precedence ([Variants](#variants));
+  - you must **choose** operators or brackets to optimize the value: parsing is only the first step; the choice is a brute force, a [tree DP](../../dp/tree-dp/) or an [interval DP](../../dp/interval-dp/) ([Choosing Operators Or Brackets](#choosing-operators-or-brackets));
+  - you only check that brackets match: a counter or one stack, no evaluation;
+  - the "expression" is a pattern over strings (`a*b|c`): that is a regular expression, matched with an automaton ([Regex And Finite Automata](../../strings/regex-finite-automata/)).
+- **Key idea:** write one grammar level per precedence level, `expr` (`+ -`) over `term` (`* /`) over `factor`; a **loop** at a level makes it left-associative, recursion on the **right** makes it right-associative. The shunting-yard runs the same rule with a stack: an operator waits until the next operator is weaker (or equally strong and left-associative), because only then is its right operand complete.
+- **Complexity:** $O(L)$ time and $O(L)$ memory for an input of length $L$ (each token is pushed and popped at most once); recursive descent also uses about 5 stack frames per open parenthesis ([numbers](#how-far-it-scales)).
+- **Template:** [expression-parser.cpp](#the-template) (0-based `std::string`, tokens in a `vector`; `+ -` < `* /` < unary `-` < `^`, `^` right-associative; the value type and each operator's meaning come from one `apply` function), stress-tested.
+- **Main trap:** `expr := term '-' expr` makes `5 - 3 - 2 = 4`; and a recursive parser on deeply nested input overflows the stack ([Common Mistakes](#common-mistakes) 1 and 5).
+- **After this page you can:**
+  1. write the grammar of an expression language with precedence and associativity, and code its recursive-descent evaluator with one token of lookahead;
+  2. run the shunting-yard algorithm by hand, state its invariant and prove it correct;
+  3. handle unary minus, right-associative power, spaces and syntax errors, and evaluate modulo a prime or with real numbers;
+  4. (Going Deeper) build the expression tree, convert to postfix, parse prefix notation, evaluate with an explicit stack when nesting is deep, and solve the "choose the operators / brackets" variants.
+
+## Before You Start
+
+- **Recursion** ([Recursion And Backtracking](../recursion-backtracking/)): a function that calls itself on a smaller part, the call stack, and why very deep recursion crashes.
+- **Stacks** ([STL](../stl/)): `vector` as a stack (`push_back`, `back`, `pop_back`), all $O(1)$.
+- **Strings** ([C++ For Contests](../cpp-language/)): reading a whole line with `getline`, characters as small integers (`c - '0'`).
+- **Modular arithmetic** ([Modular Arithmetic](../../math/modular-arithmetic/)), only for the modular variant: reduce after every `+` and `*`, divide by multiplying with an inverse.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What does `1 + 2 * 3` equal, and `8 / 4 / 2`?
+2. Push 1, 2, 3 on a stack, pop once, push 4. What is on the stack, from the bottom?
+3. A recursive function calls itself once per character of a string of length $10^6$. Why can that crash even when it is linear?
+
+<Hint title="Answers">
+1. 7 (`*` first) and 1 (`(8 / 4) / 2`: left to right).
+2. `1 2 4` ([STL](../stl/)).
+3. Each call keeps a stack frame alive until it returns: $10^6$ frames of tens of bytes can exceed the usual 8 MB stack ([Recursion And Backtracking](../recursion-backtracking/)).
+</Hint>
+
+**Key terms**
+
+- **token:** one unit of the input: a number, an operator, a parenthesis. Spaces are not tokens.
+- **precedence:** which operator binds harder: `*` before `+`. A **precedence level** is a group of operators with equal precedence.
+- **associativity:** how equal operators group: **left** (`5 - 3 - 2 = (5 - 3) - 2`) or **right** (`2 ^ 3 ^ 2 = 2 ^ (3 ^ 2)`).
+- **unary minus:** a `-` with only a right operand, as in `-4` or `2 * -3`; it is unary exactly where an operand is expected.
+- **grammar:** rules that say how the language is built from smaller pieces, such as `expr := term (('+' | '-') term)*`.
+- **recursive descent:** a parser with one function per grammar rule, choosing what to do from the next token (**one-token lookahead**).
+- **shunting-yard:** Dijkstra's algorithm that reads the tokens once, keeps waiting operators on a stack and emits them in **postfix** order (operands first, then the operator).
+- **expression tree:** the tree whose leaves are numbers and whose inner nodes are operators; evaluating it bottom-up gives the value.
+
+## Motivating Problem: Calculator
+
+> Each line of the input is an expression made of integers, parentheses and the operators `+ - * /`. Multiplication and division
+> bind harder than addition and subtraction; all operators evaluate left to right. There is no implicit multiplication
+> (`3(1+1)` does not occur). Any number of spaces may stand between tokens. The integers have absolute value at most 500.
+> Print the value of each expression with two digits after the decimal point. Time limit 1 second.
+
+This is Kattis [Calculator](https://open.kattis.com/problems/calculator) (KTH CSC Popup 2005). The statement gives no limit on the
+line length or the number of lines, and the sample shows that `-` can be unary right after an operator (`-4--2`, `-5/-5`).
+Division is real division.
+
+| Sample input line | Sample output |
+| --- | --- |
+| `5 - 3-2` | `0.00` |
+| `5- (3-2)` | `4.00` |
+| `5 / 3 / 2` | `0.83` |
+| `5 / (3 / 2)` | `3.33` |
+| `1/3+1` | `1.33` |
+| `1/(3+1)` | `0.25` |
+| `-4--2` | `-2.00` |
+| `(1-3)/(5+4)` | `-0.22` |
+| `2*3*5*7*11*13*17*19` | `9699690.00` |
+| `-5/-5` | `1.00` |
+
+By hand, line 3: `/` is left-associative, so `5 / 3 / 2 = (5 / 3) / 2 = 0.8333...`, printed `0.83`; line 4 forces the other grouping, `5 / 1.5 = 3.33`.
+Line 7: the first `-` is unary (nothing stands before it), the second is binary, the third unary again: $(-4) - (-2) = -2$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$L$ is the length of a line, $n$ the number of tokens ($n \le L$). The page reads the line as a 0-based `std::string`; a tokenizer
+turns it into a `vector` of tokens (numbers, operators, parentheses), and a `-` becomes the **unary minus** token `~` when an operand is
+expected (at the start, after `(`, after another operator). Precedence, weakest first: binary `+ -` (1), `* /` (2), unary `-` (3), `^` (4).
+
+### Brute Force: Split At The Last Operator
+
+Precedence has a direct reading: **the operator applied last** is the weakest one outside all parentheses, and among equals the
+**rightmost** one (left-associative operators are applied left to right, so the rightmost goes last). Split there, evaluate both sides
+recursively, combine. With no operator outside parentheses, the range is `-x`, `( ... )` or a number.
+
+This is correct (it is the kit's brute force), but every level scans its whole range again. On `1-1-1-...-1` with $n$ tokens each split
+removes one term from the right: $n + (n - 2) + \dots \approx n^2 / 4$ character steps, $2.5 \cdot 10^{9}$ for $n = 10^5$.
+
+### The Idea: One Function Per Precedence Level
+
+Read left to right and let the **grammar** decide what to do next:
+
+```text
+expr   := term   (('+' | '-') term)*      a sum of terms
+term   := factor (('*' | '/') factor)*    a product of factors
+factor := '-' factor | number | '(' expr ')'
+```
+
+Each rule becomes a function; each function looks at **one** next token to choose its branch (one-token lookahead), and each token is read
+once. A `term` can never contain a top-level `+`, so `*` is done before `+` automatically; the **loop** in `expr` applies `-` as soon as
+its right term is read, so `5 - 3 - 2` is computed as `(5 - 3) - 2`. The whole line costs $O(L)$.
+
+The tree that the functions build (implicitly, by their calls) for the worked example; each operator node shows the grammar level
+that creates it and the value of its subtree:
+
+<TreeView {...O.tree} />
+<Legend lang="en" items={O.legend} />
+
+What to notice: the operators lower in the tree are applied first; the tree is the precedence made visible, and the value at the root is $-14$.
+The leftmost `-` is **below** the second one: that is left-associativity.
+
+### How Far It Scales
+
+- **Time:** the tokenizer reads each character once; both parsers push and pop each token at most once: about $2n$ steps.
+- **Memory:** a token in the template is 16 bytes (`char` + `long long`), so $10^6$ tokens take 16 MB; the stacks hold at most $n$ entries; against 256 MB.
+- **Recursion depth:** recursive descent keeps about 5 frames alive per open parenthesis in the template (3 in the Calculator solution) and 1 per unary sign.
+  Measured with g++ `-O2` and the common 8 MB stack: the Calculator solution survived 10 000 nested parentheses and crashed at 100 000. The shunting-yard has no recursion.
+
+| $n$ (tokens) | one pass (recursive descent, shunting-yard) | split at the last operator, worst case |
+| --- | --- | --- |
+| 10³ | 2·10³ | 2.5·10⁵ |
+| 10⁵ | 2·10⁵ | 2.5·10⁹ |
+| 10⁶ | 2·10⁶ | 2.5·10¹¹ |
+
+<WillItPass rows={[{ ops: 2.5e11, label: 'split at the last operator, 10⁶ tokens' }, { ops: 2e6, label: 'one pass, 10⁶ tokens' }]} caption="one line of 10⁶ tokens · 1 s" />
+
+## Worked Example, Step By Step
+
+The page runs the **shunting-yard** on `7 - 2 * (1 + 2) ^ 2 - 3` (13 tokens; value $-14$). Numbers go to the value stack `vals`;
+an operator waits on `ops` until the next operator is weaker, or equally strong and left-associative. A `(` waits until its `)`.
+Each figure shows the state after one step; the bottom row is the postfix output written so far.
+
+<ArrayPointersFrame demo={syDemo} lang="en" step={IX.star} />
+
+What to notice: `*` (priority 2) does not apply the `-` below it (priority 1): the `-` must wait, because its right operand is the whole product `2 * ...`, which is not finished.
+
+<ArrayPointersFrame demo={syDemo} lang="en" step={IX.close} />
+
+What to notice: `)` applied everything above its `(` (only `1 + 2 = 3`) and removed the `(`; the group is now the single value 3, and `-`, `*` still wait.
+
+<ArrayPointersFrame demo={syDemo} lang="en" step={IX.powReduce} />
+
+What to notice: the second `-` (priority 1) arrives and the `^` on top (priority 4) can no longer get a longer right operand, so it is applied: $3 ^ 2 = 9$.
+
+<ArrayPointersFrame demo={syDemo} lang="en" step={IX.secondMinus} />
+
+What to notice: three operators were applied in a row (`^`, then `*`: $2 \cdot 9 = 18$, then the first `-`: $7 - 18 = -11$). The first `-` went too because it is **equally** strong and `-` is left-associative.
+
+<ArrayPointersFrame demo={syDemo} lang="en" step={IX.end} />
+
+What to notice: at the end the last `-` is applied, $-11 - 3 = -14$; `vals` holds exactly one value. The output row `7 2 1 2 + 2 ^ * - 3 -` is the postfix form: the order in which the operators were applied.
+
+## Guided Exercise
+
+The visualizer runs the template's `shunting_yard` on any expression of up to 16 tokens; the code panel is the template itself.
+
+1. Step through the worked example. **Predict** before each operator token how many operators it applies before it is pushed.
+2. Type `2 ^ 3 ^ 2`. **Predict** whether the second `^` applies the first, and the value.
+3. Type `-2 ^ 2`. **Predict** the order of `u-` and `^` in the output, and the value.
+4. Type `8 / 4 / 2`, then `8 / (4 / 2)`. **Predict** both postfix outputs.
+5. Type `1 + 2 * 3 - 4`. **Predict** the largest number of waiting operators.
+
+<ShuntingYardViz client:visible lang="en" />
+
+<Hint title="Check 1">
+`-` (first): 0, the stack is empty. `*`: 0, `-` is weaker. `(`: never applies anything. `+`: 0, the top is `(`. `^`: 0, `*` is weaker. The second `-`: 3 (`^`, `*`, `-`). Five operators are applied in total, the last one at the end.
+</Hint>
+
+<Hint title="Check 2">
+No: `^` is right-associative, so an equal `^` keeps waiting. Output `2 3 2 ^ ^`, value $2^9 = 512$.
+</Hint>
+
+<Hint title="Check 3">
+`u-` is pushed first, then `^` (priority 4 > 3) waits above it, so `^` is applied first: output `2 2 ^ u-`, value $-4$. The unary minus applies to the power.
+</Hint>
+
+<Hint title="Check 4">
+`8 4 / 2 /` (value 1) and `8 4 2 / /` (value 4).
+</Hint>
+
+<Hint title="Check 5">
+2: `+` then `*`. When `-` arrives it applies `*` and `+` (both at least as strong) before it is pushed.
+</Hint>
+
+## Why It Works
+
+### Recursive Descent: Each Function Reads Exactly One Phrase
+
+> **Claim.** Called at position $p$, `expr()` (resp. `term()`, `factor()`) reads the **longest** token sequence starting at $p$ that is an `expr` (resp. `term`, `factor`) of the grammar, and returns its value grouped as the grammar says: left to right inside one level.
+
+*Proof by induction on the number of tokens read.* `factor` decides by its first token: a number is a whole factor; `(` must be followed by an `expr` (shorter, so the claim holds for it) and `)`;
+`-` is followed by a shorter factor. `term` reads one factor, then repeats "operator `*` or `/`, factor" while the next token is `*` or `/`; it stops at the first token that cannot continue a term,
+so the sequence is the longest term. The loop keeps the value of everything read so far in `v` and applies each new operator to `v` and the next factor, which is exactly
+$((f_1 \circ f_2) \circ f_3) \circ \dots$: left-associative. `expr` is the same over terms. No branch ever needs to look further than one token, and no token is read twice: $O(L)$. ∎
+
+Precedence follows from the nesting: a `term` stops at `+` or `-`, so every `*` in a term is applied before the `+` that combines terms.
+
+**Why the loop and not `expr := expr '-' term`.** That rule is left-recursive: the function `expr` would start by calling `expr` at the **same** position, which calls `expr` again, without reading a token: infinite recursion.
+The usual fix, `expr := term '-' expr`, terminates but groups to the right ([counterexample below](#counterexample-right-recursion-for-subtraction)). The loop is the left-recursive rule rewritten as repetition: same language, left grouping.
+
+**Right-associative power.** `power := primary ('^' unary)?` reads the right side with a recursive call that itself may contain `^`; so `2 ^ 3 ^ 2` is $2 ^ {(3 ^ 2)}$. Recursion on the right gives right-associativity, a loop gives left.
+
+### Shunting-Yard: The Invariant
+
+Between two tokens, look at the part of `ops` above the topmost `(` (or all of it), from bottom to top: operators $o_1, \dots, o_k$.
+
+> **Invariant.** (a) The priorities along the stack increase: $\mathrm{prec}(o_1) < \mathrm{prec}(o_2) < \dots < \mathrm{prec}(o_k)$, except that two equal neighbors are allowed when they are right-associative. (b) Each waiting operator is still missing a part of its right operand: everything to its right that is read so far belongs to its right operand. (c) Every operator already applied had a complete right operand, so `vals` holds exactly the values of the finished subtrees, left to right.
+
+*Why a new binary operator $\circ$ of priority $q$ may apply every top with priority $> q$ (and $= q$ when $\circ$ is left-associative).* Let $t$ be such a top. In the tree, $\circ$ is above $t$: a weaker operator, or an equal one that groups to the left, takes the whole "$x \; t \; y$" as its left operand. So nothing read later can join $t$'s right operand: it is complete, and applying $t$ now keeps (b) and (c). By (a), once the top is weaker (or equal and right-associative), every operator below is weaker still, so the popping stops at the right place, and pushing $\circ$ keeps (a).
+
+*Parentheses.* `(` is a wall: no operator below it is touched until `)`. At `)` every operator above the wall has a complete right operand (the group ended), so all of them are applied and the group becomes one value, as a number would. *Unary minus* is a prefix operator: it has no left operand, so it never applies anything when pushed; it is applied by the first later operator that is weaker than 3 (any binary `+ - * /`), never by `^`, so `-2 ^ 2` is $-(2 ^ 2)$.
+
+*End.* After the last token every right operand is complete; applying the stack from the top keeps (c), and `vals` ends with one value, the value of the whole tree. Each token is pushed once and popped once: $O(n)$. ∎
+
+*Syntax check.* One flag, "an operand is expected", alternates: it is true at the start, after `(` and after an operator, false after a number or `)`. Every invalid input breaks it (two numbers in a row, an operator with no left operand, a `)` right after an operator) or leaves an unmatched parenthesis; the template rejects exactly the inputs the recursive descent rejects (tested on 200 000 random token strings).
+
+### Counterexample: Right Recursion For Subtraction
+
+Write `expr := term (('+' | '-') expr)?`: it terminates, accepts the same lines, and computes `5 - 3 - 2` as `5 - (3 - 2)`.
+
+<TreeView {...C.good} />
+<TreeView {...C.bad} />
+<Legend lang="en" items={C.legend} />
+
+What to notice: both trees have the same leaves and operators; only the grouping differs. The right-recursive rule gives $4$ instead of $0$, and on the worked example $-8$ instead of $-14$. It is invisible on `+` and `*` alone, so a sample of sums passes.
+
+## Implementation
+
+Pseudocode of the shunting-yard (the recursive descent is the grammar itself):
+
+```text
+for each token k:
+    number      -> push it on vals
+    '(' or u-   -> push it on ops
+    ')'         -> apply ops until '('; pop the '('
+    operator o  -> while top of ops is an operator that is stronger than o,
+                   or equally strong and o is left-associative: apply it
+                   push o
+at the end: apply everything left on ops
+```
+
+### The Template
+
+The exact file from `templates/`, checked against the expression tree on 30 000 random expressions (modulo $10^9 + 7$) and on 200 000 random token strings
+(both parsers accept and reject the same inputs).
+
+<CodeFromFile path="templates/foundations/expression-parser.cpp" mark="53-57,82-90,108-114,164-171" />
+
+- **Lines 53–57**: the unary test. A `-` is unary exactly when no operand is expected before it: at the start, after `(` or after an operator. A unary `+` is dropped.
+- **Lines 82–90**: one precedence level as a loop: read a `term`, then "operator, term" while the next token is `+` or `-`; applying each operator at once groups to the left. `term` is the same over `unary`.
+- **Lines 108–114**: `^` reads its right side with `unary()`, which reaches `power()` again: recursion on the right, so `^` is right-associative, and `2 ^ -1` is accepted.
+- **Lines 164–171**: the shunting-yard pop rule: apply the top while it is stronger, or equally strong and the new operator is left-associative; then push.
+
+`apply(op, a, b)` gives the operators their meaning: `long long` with truncating `/`, `double`, or a modular type (then `/` multiplies by an inverse). Unary minus is `apply('-', T(0), a)`.
+
+### Full Solution Of The Motivating Problem
+
+The Calculator needs no tokenizer: three functions read the line directly, skipping spaces in `peek()`.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.cpp" mark="28-33,45-53,68-70" />
+
+- **Lines 28–33**: a `-` where a factor starts is unary and takes the next **factor** only, so `-4--2` is $(-4) - (-2)$.
+- **Lines 45–53**: the `term` loop over `*` and `/` (real division); `expr` is the same over `+` and `-`.
+- **Lines 68–70**: blank lines are skipped; `+ 0.0` turns $-0.0$ (from `0*-1`) into $0.0$, so the program prints `0.00`, not `-0.00`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. The mistakes of the variants are next to those variants in [Going Deeper](#going-deeper).
+
+**1. Right recursion for a left-associative operator.**
+
+```cpp
+double expr() { double v = term(); if (peek() == '-') { ++p; return v - expr(); } return v; }   // WRONG
+```
+
+Test: `5 - 3-2` (the first sample line). Expected `0.00`; this prints `4.00`. Same for `1 - 2 + 3`: 2, not $-4$. Use the loop.
+
+**2. Left recursion written literally.** <BugBadge bug="stack-depth" />
+
+```cpp
+double expr() { double v = expr(); /* then '+' or '-' term */ }   // WRONG: never reads a token
+```
+
+Test: any line, even `7`: infinite recursion and a stack overflow. Rewrite the rule as a loop.
+
+**3. Unary minus taking too much or too little.**
+
+```cpp
+if (c == '-') { ++p; return -expr(); }   // WRONG: the unary minus swallows the rest of the sum
+```
+
+Test: `-4--2`. Expected `-2.00`; this prints `-6.00` ($-(4 - (-2))$). The unary minus binds only the next factor. With a power operator, the opposite mistake also exists:
+binding it tighter than `^` gives `-2 ^ 2 = 4` instead of $-4$.
+
+**4. Treating every `-` as binary (or every `-` as unary).**
+
+```cpp
+bool operand_expected = t.empty() || t.back().kind != 'n';   // WRONG: forgets ')'
+```
+
+Test: `(1)-2`. Expected $-1$; here the `-` after `)` becomes unary and the line is rejected as "two operands in a row". A `-` is unary exactly where an operand is expected.
+
+**5. Recursion on deeply nested input.** <BugBadge bug="stack-depth" />
+
+Test: `((((...1...))))` with $10^5$ parentheses. The Calculator solution (3 frames per level) crashed with the 8 MB stack in our measurement. When nesting can reach $10^5$, use the shunting-yard or an explicit stack ([Deep Nesting Without Recursion](#deep-nesting-without-recursion)).
+
+**6. Integer or `float` arithmetic where the statement wants real numbers.** <BugBadge bug="float" />
+
+```cpp
+v = op == '*' ? v * r : (long long)v / (long long)r;   // WRONG: integer division
+```
+
+Test: `5 / 3 / 2`. Expected `0.83`; this prints `0.00`. A `float` instead of `double` fails `500*500*500*500*500*500` ($1.5625 \cdot 10^{16}$ prints `15624999754792960.00`). And `0*-1` prints `-0.00` unless you add `0.0`.
+
+## Generate Tests And Compare
+
+A parser that is wrong on associativity or unary minus often passes a hand-made sample. The general workflow (generator modes, the stress loop
+`stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, timing) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Calculator (motivating) | split at the last top-level operator, $O(L^2)$ | 16 (listed below) |
+| Bracket Sequence ([implied operators](#operators-implied-by-depth)) | recursive descent on the definition | 14 |
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.gen.cpp" mark="11-27" />
+
+The marked lines are the edge list: the official sample, a single number, a negative number, redundant parentheses and spaces, subtraction and division chains,
+negative zero, unary minus after every operator, nested unary minus, rounding, 200 nested parentheses, right-nested subtraction, a large product, an exact zero, a tiny negative value, and no spaces at all.
+Small inputs are random expression trees of depth up to 4, printed with the parentheses the precedence needs plus random extra ones; a divisor whose value is 0 is replaced. Max inputs: 300 long random lines,
+one line nested 20 000 deep, one flat line of 200 000 terms, and 20 000 short lines with unary minus after every operator.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/calculator.brute.cpp" />
+
+The brute force and the solution build the same tree, so they print the same digits. Run it: `bash ../../../scripts/stress.sh calculator 500` in `solutions/foundations/expression-parsing`
+(Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py solutions/foundations/expression-parsing --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: right recursion ([mistake 1](#common-mistakes)) failed edge case 1 (`5 - 3-2` printed `4.00`); a unary minus that takes a whole `expr` ([mistake 3](#common-mistakes)) failed edge case 1 (`-4--2` printed `-6.00`);
+integer division failed edge case 1; `float` failed edge case 13; no `+ 0.0` failed edge case 7 (`-0.00`). In Bracket Sequence, swapping the depth parity and dropping the value of a closed group failed edge case 2, a missing `% MOD`
+in the product failed edge case 14 (an overflow caught by the sanitizer), and a missing `% MOD` in the sum failed a small seed. In the template, each of these failed its stress test: no left-associativity in the
+pop rule (the worked example gives $-8$), a left-associative `^` (`2 ^ 3 ^ 2 = 64`), a right-recursive `expr`, a unary test that forgets `)`, and a unary minus stronger than `^` (`-2 ^ 2 = 4`).
+
+**When a test of this technique fails,** print the tokens with their kinds (is each `-` unary or binary?), then the postfix output of the failing line: it shows the grouping directly. Compare it with
+the postfix you expect by hand on the smallest failing line.
+
+**Edge-case checklist for expression parsing:**
+
+- a single number; a negative number; redundant parentheses; spaces everywhere and nowhere;
+- chains of one left-associative operator (`1-2-3-4`, `100/10/5`) and of a right-associative one (`2^3^2`);
+- unary minus at the start, after `(`, after every operator, repeated (`--3`), before `(`, together with `^`;
+- deep nesting ($10^5$ parentheses) and long flat lines;
+- division: by zero (does the statement exclude it?), truncation toward zero or floor, real division and rounding (`1/3*3`, `-0.00`);
+- invalid input when the statement allows it: `1 +`, `(1`, `1)`, `()`, `1 2`.
+
+The generators cover all items except division by zero and invalid input (neither problem has them); the template's stress test covers invalid input and `^`.
+
+## Going Deeper
+
+Everything above is the core: the grammar, both parsers, their proofs. This layer is the reference: trees instead of values, postfix and prefix
+notation, more operators and precedence climbing, modular and big results, implied operators, error handling, deep nesting, and the contest
+variants that choose operators or brackets.
+
+## Variants
+
+### Build The Tree, Then Evaluate
+
+When the same expression must be evaluated many times (for every assignment of its variables, for many values of $x$) or analyzed (a DP over it), build the
+**expression tree** once: each grammar function returns a node instead of a value (`apply` creates the node). Evaluation is then a post-order walk, $O(n)$ per evaluation.
+
+**Example:** Kattis Tautology gives a logic formula with five variables; build the tree once and evaluate it for all $2^5 = 32$ assignments.
+
+**Pitfall:** a recursive walk of a degenerate tree (`1-1-1-...` is a left path of depth $n$) has the same depth problem as the parser; walk it in postfix order with a stack, or store the nodes in creation order (children are created before their parent, so a plain loop over the nodes evaluates bottom-up).
+
+### Postfix (Reverse Polish) And Prefix (Polish) Notation
+
+The shunting-yard's output **is** the postfix form (UVa 727 asks for exactly that). Evaluating postfix needs no precedence: push numbers, and on an operator pop $b$, then $a$, push $a \circ b$
+(the order matters for `-` and `/`). **Prefix** notation (`- 5 3`, Kattis Tautology's `ApNq`) is read by one recursive function: read a token; if it is an operator, read its operands recursively.
+
+**Pitfall:** in postfix, the operand popped first is the **right** one: `8 2 /` is $8 / 2$, not $2 / 8$. And every unary operator must be marked as such in the output (`u-`, `~`): `5 3 -` and `5 3 u-` mean different things.
+
+### More Operators And Precedence Climbing
+
+Adding comparison, logical or bitwise operators means more levels: one function per level, or one table. **Precedence climbing** keeps one function with a minimum priority (equivalent to the
+template's recursive descent; checked against it on 300 000 random token strings):
+
+```cpp
+long long climb(int min_prec) {          // operators with prec >= min_prec may join this subexpression
+    long long lhs = operand();           // a number, '(' climb(1) ')', or '~' followed by climb(prec('^'))
+    while (is_binary(peek()) && prec(peek()) >= min_prec) {
+        char op = t[p++].kind;
+        long long rhs = climb(right_assoc(op) ? prec(op) : prec(op) + 1);
+        lhs = apply(op, lhs, rhs);
+    }
+    return lhs;
+}
+```
+
+A left-associative operator asks its right side for **strictly** stronger operators (`prec + 1`), so an equal one is left to the loop; a right-associative operator accepts equal ones on its right.
+Pratt parsing generalizes this with a function per token (prefix and infix handlers), handy for languages with postfix operators, function calls and indexing.
+
+**Pitfall:** C++'s own precedence is not school precedence: in C++ `^` is xor and binds **weaker** than `==` and `+`, and `a & b == c` is `a & (b == c)`. When a statement defines its own table, copy that table, not your language's.
+
+### Modular And Big Results
+
+With `+ - *` only, reduce after every operation: the value modulo $m$ is the same as reducing at the end. **Division** modulo a prime $p$ is multiplication by the inverse $b^{p-2}$; it is defined only when $b \not\equiv 0$,
+and the statement must say what $x / y$ means (exact division, or a modular inverse). **Subtraction** needs `((a - b) % m + m) % m`. When the exact value is wanted and it is huge, plug an arbitrary-precision type into `apply`
+([Big Integer](../../math/big-integer/)); when only "does it exceed a bound" matters, use **saturating** arithmetic: keep `min(value, LIMIT)` after every `*` and `+` (Codeforces Catch Overflow!).
+
+**Pitfall:** saturating at the bound itself is wrong for products: cap at a value **above** the bound (for example $2^{32}$ when the bound is $2^{32} - 1$), so "exactly at the bound" and "over it" stay different.
+
+### Operators Implied By Depth
+
+Some languages carry no operator symbols at all. In Kattis **Bracket Sequence** the numbers outside all parentheses are added, one level inside they are multiplied, two levels inside added, and so on, modulo $10^9 + 7$.
+The grammar is `group(d) := item*`, `item := number | '(' group(d + 1) ')'`. Evaluate it with an explicit stack of open groups: each holds its running value (0 for a sum, 1 for a product); `(` opens a group,
+a number joins the top group, `)` closes the top group and feeds its value into the one below.
+
+<CodeFromFile path="solutions/foundations/expression-parsing/bracketsequence.cpp" mark="20-35" />
+
+With $n$ up to $3 \cdot 10^5$ tokens the nesting can reach $149\,999$; the kit's recursive brute force crashed on that shape with the 8 MB stack, the stack version runs it in milliseconds. The [ladder note](../../../practice/ladders/foundations/expression-parsing/bracketsequence/) has the full solution.
+
+**Pitfall:** the start value of a product group is 1, not 0, and the parity of the depth decides the operator: `( 2 ( 2 1 ) ) 3` is $2 \cdot (2 + 1) + 3 = 9$, not $(2 + 2 \cdot 1) \cdot 3$.
+
+### Choosing Operators Or Brackets
+
+The statement gives the numbers and asks you to **choose** operators or brackets:
+
+- **Few operator slots:** try all of them and evaluate each with precedence. Kattis *4 thought* has three slots and four operators: $4^3 = 64$ expressions, computed once, then each query is a lookup.
+- **Unknown operators `?` with counts:** Codeforces 935E (*Fafa and Ancient Mathematics*) gives a fully parenthesized expression with every operator erased and asks for the maximum value with exactly $P$ pluses and $M$ minuses. Parse it into its tree, then a [tree DP](../../dp/tree-dp/): for each node and each number $j$ of the rarer operator used inside, keep the **maximum and the minimum** value (a minus turns the right child's minimum into the maximum). $O(n \cdot \min(P, M)^2)$.
+- **Insert one pair of brackets:** Codeforces 552E (*Vanya and Brackets*): with only `+` and `*` and at most 15 `*`, an optimal pair starts right after a `*` (or at the start) and ends right before a `*` (or at the end): try those $O(16^2)$ pairs and evaluate each in $O(n)$.
+- **Any bracketing:** the maximum over all parenthesizations of `a1 op a2 op ... an` is an [interval DP](../../dp/interval-dp/) on the range of operands, again keeping both maximum and minimum when `-` or `*` with negative numbers is present.
+
+**Pitfall: keeping only the maximum.** Under `-` the best value of $x - y$ needs the **minimum** of $y$; under `*` with negative values the product of two minimums can be the maximum. Keep both.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| evaluate one infix line, nesting small | recursive descent (the shortest code) |
+| nesting up to $10^5$ and more, or the postfix form is wanted | shunting-yard |
+| many precedence levels, or a table given in the statement | precedence climbing (one function, one table) |
+| the same expression for many inputs, or a DP over it | build the tree once, evaluate bottom-up |
+| prefix input | one recursive read (or a stack from the right) |
+| operators implied by nesting | a stack of open groups |
+| choose operators / brackets | brute force over few slots, tree DP with min and max, interval DP |
+
+For the situations where expression parsing is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimizations
+
+### Deep Nesting Without Recursion
+
+Three ways when the recursion is too deep: (1) use the shunting-yard, as in the template's `eval_sy`; (2) keep the recursive grammar but simulate it with an explicit stack of
+"open groups", as in Bracket Sequence; (3) raise the stack limit (`ulimit -s unlimited` before running locally, or run the solver in a thread created with a large stack). Option 3 depends on the judge;
+options 1 and 2 always work.
+
+### Errors And Strange Input
+
+- **Detect, do not crash.** Keep one flag "an operand is expected" (template) or check in recursive descent that the whole line was used and every `(` found its `)`.
+- **Division by zero.** If the statement does not exclude it, decide what to print before evaluating; in floating point $1/0$ is `inf`, and $0/0$ is `nan`, which prints as `nan` or `-nan` depending on the library.
+- **Long numbers.** A literal of 19 or more digits does not fit `long long`; read it as a string (then reduce modulo $m$ digit by digit, or use a big integer).
+- **Truncation or floor.** C++ `/` truncates toward zero (`-7 / 2 = -3`); some statements (Kattis RPN Calculator) define $\lfloor a / b \rfloor$ (`-4`).
+- **Printing reals.** `printf("%.2f")` of $-0.0$ prints `-0.00`; add `0.0` first. A tiny negative value such as $-1/300$ still prints `-0.00`; whether the judge accepts it depends on its checker.
+- **Implicit multiplication.** `3(1+1)` or `2x` needs an extra grammar rule (a factor directly followed by `(` or a letter); most statements exclude it.
+
+## Connections And History
+
+- **Stacks.** The shunting-yard is the [monotonic stack](../../data-structures/monotonic-stack-queue/) idea on priorities: the operator stack is increasing, and a new element pops everything that can no longer wait.
+- **Recursion.** Recursive descent is the recursion of [Recursion And Backtracking](../recursion-backtracking/) with no backtracking: one token of lookahead always decides the branch.
+- **Trees and DP.** The parse is a tree; problems that choose operators run a [tree DP](../../dp/tree-dp/) on it, and problems that choose brackets an [interval DP](../../dp/interval-dp/).
+- **Numbers.** Modular evaluation uses [Modular Arithmetic](../../math/modular-arithmetic/); exact huge values use [Big Integer](../../math/big-integer/).
+- **Formal languages.** Arithmetic with parentheses is a context-free language; regular expressions without nesting are recognized by automata ([Regex And Finite Automata](../../strings/regex-finite-automata/)). Real compilers use the same methods (recursive descent in GCC's and Clang's C++ front ends) or parser generators (LR parsing).
+- **Contests.** ICPC World Finals 2010 problem A (*APL Lives!*) is an expression evaluator with right-to-left evaluation and array operators; many national olympiads have a "calculator" task.
+- **History.** E. W. Dijkstra described the shunting-yard algorithm in a 1961 report of the Mathematisch Centrum, Amsterdam, written for the first ALGOL 60 compiler; F. L. Bauer and K. Samelson published an essentially equal stack method in 1960. Precedence climbing goes back to M. Richards' BCPL compiler (1979) and K. Clarke's 1985 report; V. Pratt's *Top Down Operator Precedence* (POPL 1973) gave the general handler-per-token form. T. Norvell's article *Parsing Expressions by Recursive Descent* (1999) explains the left-recursion rewrite and compares the three methods.
+
+## Check Yourself
+
+1. Find the bug, and give the smallest input that shows it.
+
+```cpp
+long long term() {
+    long long v = factor();
+    while (peek() == '*' || peek() == '/') {
+        char op = s[p++];
+        v = op == '*' ? v * term() : v / term();
+    }
+    return v;
+}
+```
+
+<Hint title="Answer">
+The right operand is a whole `term()`, so `*` and `/` group to the right: `8 / 4 / 2` becomes $8 / (4 / 2) = 4$ instead of 1. Read a `factor()` there. (With only `*` the value is the same, so a product-only sample passes.)
+</Hint>
+
+2. Which tokens of `-(2) - -3 ^ 2` are unary, and what is its value with this page's precedence?
+
+<Hint title="Answer">
+The first `-` (start of the line) and the third (right after the binary `-`). Value: $-2 - (-(3 ^ 2)) = -2 + 9 = 7$.
+</Hint>
+
+3. The shunting-yard invariant says the priorities on the stack increase. Is it still true with the unary minus (priority 3) right above a `^` (priority 4), as in `2 ^ -3`?
+
+<Hint title="Answer">
+No: `^` is below `u-`, so the stack is `^ u-`, priorities 4 then 3. Prefix operators break part (a) of the invariant; they are allowed because a prefix operator is pushed when an **operand** is expected: its whole operand is still to come, so nothing below it can be applied before it anyway. The template handles it by never popping when a prefix operator is pushed, and `2 ^ -3 ^ 2` still comes out as $2 ^ {-(3 ^ 2)}$.
+</Hint>
+
+4. Give the postfix form of `(1 + 2) * 3 - 4 / (5 - 6)` and its value.
+
+<Hint title="Answer">
+`1 2 + 3 * 4 5 6 - / -`; value $9 - 4 / (-1) = 13$.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "expression parsing" (and which part) or name the better tool.
+
+   - (a) Evaluate a line of `+ - * /` with parentheses, nesting up to $10^6$.
+   - (b) Check whether a string of `(` and `)` is balanced.
+   - (c) Insert `+` or `*` between given digits to get the largest value.
+   - (d) A postfix program of numbers and `+ - * /`: print the result.
+   - (e) Does the string match `a(b|c)*d`?
+   - (f) A logic formula with 10 variables: is it true for every assignment?
+
+<Hint title="Answer">
+(a) expression parsing with the shunting-yard (no recursion). (b) a trap: a counter is enough. (c) choosing operators: a DP (or brute force over few slots), with parsing of the chosen expression. (d) a trap: one value stack, no precedence. (e) a trap: a regular expression, an automaton. (f) parse into a tree once, evaluate it $2^{10}$ times.
+</Hint>
+
+6. (Going Deeper) In Codeforces 935E, why must the DP keep the minimum as well as the maximum?
+
+<Hint title="Answer">
+At a minus node the value is $\mathrm{left} - \mathrm{right}$; it is largest when the right child is **smallest**. So the maximum of a node needs the minimum of its children, and the minimum needs their maximum.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; Kattis and UVa tiers are by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Calculator', url: 'https://open.kattis.com/problems/calculator', note: 'the motivating problem, solved in full above' },
+		{ judge: 'UVa', name: '727 - Equation', url: 'https://onlinejudge.org/external/7/727.pdf', note: 'infix to postfix with + - * / and parentheses: the shunting-yard output (Postfix And Prefix Notation)' },
+		{ judge: 'Kattis', name: '4 thought', url: 'https://open.kattis.com/problems/4thought', note: 'three operator slots: try all 64 choices with precedence and truncating division (Choosing Operators Or Brackets)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Tautology', url: 'https://open.kattis.com/problems/tautology', note: 'prefix notation read recursively into a tree, evaluated for all 32 assignments (Build The Tree, Then Evaluate)' },
+		{ judge: 'Kattis', name: 'Bracket Sequence', url: 'https://open.kattis.com/problems/bracketsequence', note: 'operators implied by depth, modulo 1e9+7, nesting up to 149 999: a stack of open groups; solved in the ladder note' },
+		{ judge: 'Codeforces', name: '1175B - Catch Overflow!', url: 'https://codeforces.com/problemset/problem/1175/B', rating: 1600, note: 'l ≤ 10^5 lines, n ≤ 100: nested for / end blocks as an expression, a stack of multipliers with saturation (Modular And Big Results)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '552E - Vanya and Brackets', url: 'https://codeforces.com/problemset/problem/552/E', rating: 2100, note: 'insert one pair of brackets: endpoints next to the at most 15 multiplications (Choosing Operators Or Brackets)' },
+		{ judge: 'Codeforces', name: '935E - Fafa and Ancient Mathematics', url: 'https://codeforces.com/problemset/problem/935/E', rating: 2300, note: 'erased operators with given counts: parse to a tree, DP with maximum and minimum (Choosing Operators Or Brackets)' },
+	]}
+/>
+
+For *Equation*:
+
+<Hint n={1}>
+Each expression is given one character per line, and test cases are separated by blank lines: read with `getline` and collect characters until a blank line.
+</Hint>
+
+<Hint n={2}>
+Print the shunting-yard output without spaces (the operands are single digits) and a blank line **between** cases, not after the last.
+</Hint>
+
+For *4 thought*:
+
+<Hint n={1}>
+Precompute all 64 expressions `4 o1 4 o2 4 o3 4` with the usual precedence and truncating division, and store one expression per value.
+</Hint>
+
+<Hint n={2}>
+Evaluate each with the template (integer `apply`) or by hand: first the `*` and `/` from left to right, then `+` and `-`. Print exactly `4 + 4 + 4 / 4 = 9` with spaces, or `no solution`.
+</Hint>
+
+For *Tautology*:
+
+<Hint n={1}>
+A WFF is a letter `p..t` or an operator `K A N C E` followed by its operands: read it with one recursive function that returns a tree node.
+</Hint>
+
+<Hint n={2}>
+Evaluate the tree for all 32 assignments of `p, q, r, s, t`; `C w x` is false only when `w` is true and `x` is false, and `E w x` is true when both are equal.
+</Hint>
+
+For *Catch Overflow!*:
+
+<Hint n={1}>
+`for n` multiplies everything inside by `n`; keep a stack of the products of the open loops, and each `add` adds the top of the stack to `x`.
+</Hint>
+
+<Hint n={2}>
+Cap the stack values at $2^{32}$ (anything larger only needs to be "too big"); up to $5 \cdot 10^4$ nested loops multiply to $100^{50000}$, which overflows any integer type otherwise.
+</Hint>
+
+For *Vanya and Brackets*:
+
+<Hint n={1}>
+Brackets only help around a part that contains `+`; moving an end of the bracket to the nearest `*` (or to the end of the line) never lowers the value.
+</Hint>
+
+<Hint n={2}>
+Try every pair of positions next to a `*` (at most 17 choices for each end, counting the two ends of the line) and evaluate the new expression in $O(n)$ with a two-level stack (sums of products); the value can approach $4.6 \cdot 10^{18}$, so use `long long`.
+</Hint>
+
+For *Fafa and Ancient Mathematics*:
+
+<Hint n={1}>
+The expression is fully parenthesized: every `(` starts a node with two operands. Build the tree with a stack (the length can be $10^4$).
+</Hint>
+
+<Hint n={2}>
+Count only the rarer operator, $j \le \min(P, M) \le 100$; for each node keep the best maximum and minimum for every $j$, and combine children for both choices of the node's own operator.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Expression parsing: contest checklist">
+
+<MemoryHook title="Expression parsing">One level per precedence; a loop goes left, recursion goes right.</MemoryHook>
+
+**Key takeaways:**
+
+- Grammar: `expr` (`+ -`) over `term` (`* /`) over `factor`; one function per level, one token of lookahead.
+- Left-associative = loop; right-associative (`^`) = recursion on the right side.
+- `-` is unary exactly where an operand is expected; it binds the next factor only.
+- Shunting-yard: an operator waits until the next one is weaker, or equal and left-associative; `(` is a wall.
+
+**Recognition cues:** "evaluate the expression", "usual precedence", "convert to postfix", nested parentheses, a tiny formula language.
+
+**Core to know by heart:**
+
+```cpp
+double expr() {
+    double v = term();
+    while (peek() == '+' || peek() == '-') { char op = s[p++]; double r = term(); v = op == '+' ? v + r : v - r; }
+    return v;
+}
+```
+
+**Before submitting:**
+
+- loops, not right recursion, for `-` and `/` ([mistake 1](#common-mistakes));
+- unary minus: where, and how much it binds ([mistakes 3–4](#common-mistakes));
+- nesting depth vs the stack ([mistake 5](#common-mistakes)); division and printing ([mistake 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** $O(L)$; with $L$ up to $10^6$ use fast input and no recursion.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Students evaluate `7 - 2 * (1 + 2) ^ 2 - 3` by hand and draw its tree. Ask: which operator is applied last?
+2. (10 min) The grammar `expr / term / factor` on the board; turn each rule into a function. Run `5 - 3 - 2` with right recursion and with the loop (the counterexample trees).
+3. (10 min) Unary minus: where it appears, how much it binds; `-4--2`, `-2 ^ 2`.
+4. (10 min) The shunting-yard with the visualizer: predict the pops at each operator; the invariant "priorities increase".
+5. (10 min) Students code the Calculator and test the samples plus `5 - 3-2` and `0*-1`.
+
+**Homework:** Kattis Calculator, UVa 727.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Deep nesting: measure the recursive Calculator on $10^5$ nested parentheses; Bracket Sequence with an explicit stack.
+7. (10 min) Precedence climbing: one function and a table; add `^` and comparison operators.
+8. (10 min) Trees: build once, evaluate many times (Tautology).
+9. (10 min) Choosing operators: 4 thought by brute force; the min/max idea of Fafa and Ancient Mathematics.
+
+**Homework:** Tautology, Bracket Sequence; strong students try Vanya and Brackets.
+
+**Board example:** `7 - 2 * (1 + 2) ^ 2 - 3` with the two stacks drawn side by side, one column per token.
+
+**Questions to ask:** "When is an operator's right operand complete?" (when a weaker operator, an equal left-associative one, a `)` or the end arrives.) "Why does a loop give left-associativity?" (each operator is applied as soon as its right operand is read.) "Where can a unary minus stand?" (wherever an operand is expected.)
+
+**Typical mistakes:** Common Mistakes 1 (right recursion), 3–4 (unary minus), 5 (deep nesting), 6 (printing reals).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [Kattis: Calculator](https://open.kattis.com/problems/calculator), [Bracket Sequence](https://open.kattis.com/problems/bracketsequence), [4 thought](https://open.kattis.com/problems/4thought), [Tautology](https://open.kattis.com/problems/tautology) and [UVa 727 Equation](https://onlinejudge.org/external/7/727.pdf) (statements, limits and samples read 2026-12-04); Codeforces [1175B](https://codeforces.com/problemset/problem/1175/B), [552E](https://codeforces.com/problemset/problem/552/E) and [935E](https://codeforces.com/problemset/problem/935/E) (statements checked 2026-12-04).
+- [CP-Algorithms: Expression parsing](https://cp-algorithms.com/string/expression_parsing.html) (two stacks, unary operators, the right-associative pop rule).
+- T. Norvell, [*Parsing Expressions by Recursive Descent*](https://www.engr.mun.ca/~theo/Misc/exp_parsing.htm) (the classic grammar, the left-recursion rewrite, shunting-yard and precedence climbing compared).
+- E. W. Dijkstra, *Algol 60 translation: an Algol 60 translator for the X1 and making a translator for Algol 60*, report MR 34/61, Mathematisch Centrum, Amsterdam, 1961.
+- V. R. Pratt, *Top Down Operator Precedence*, Proceedings of the 1st ACM Symposium on Principles of Programming Languages (POPL), 1973.
+- A. V. Aho, M. S. Lam, R. Sethi, J. D. Ullman, *Compilers: Principles, Techniques, and Tools* (2nd ed., 2006), chapters 2 and 4 (grammars, left recursion, top-down parsing).
+
+**Repo anchors:**
+
+- Template: [expression-parser.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/foundations/expression-parser.cpp) with its stress test.
+- Kits: [solutions/foundations/expression-parsing](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/foundations/expression-parsing) (Calculator, Bracket Sequence).
+- [Expression Parsing ladder](../../../practice/ladders/foundations/expression-parsing/), notes [Calculator](../../../practice/ladders/foundations/expression-parsing/calculator/) and [Bracket Sequence](../../../practice/ladders/foundations/expression-parsing/bracketsequence/).
+- [Expression Parsing hot sheet](../../../notebook/expression-parsing-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Tree DP](../../dp/tree-dp/) and [Interval DP](../../dp/interval-dp/) (the choose-the-operators variants), [Big Integer](../../math/big-integer/) (exact huge values), [Regex And Finite Automata](../../strings/regex-finite-automata/) (patterns instead of formulas).
