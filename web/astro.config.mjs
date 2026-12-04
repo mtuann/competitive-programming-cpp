@@ -212,6 +212,7 @@ export default defineConfig({
 				Hero: './src/components/overrides/Hero.astro',
 				MarkdownContent: './src/components/overrides/MarkdownContent.astro',
 				ThemeSelect: './src/components/overrides/ThemeSelect.astro',
+				Search: './src/components/overrides/Search.astro',
 			},
 			head: [
 				{
