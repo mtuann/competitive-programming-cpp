@@ -44,7 +44,7 @@ vector<int> sa_is(const vector<int> &s, int upper) {
         sum_l[c + 1] += sum_s[c];
     }
 
-    // Induced sort: given LMS positions in the wanted order, place them at the ends of their
+    // Induced sort: given LMS positions in the wanted order, place them at the start of their
     // buckets' S-parts, then a left-to-right pass places every L-suffix (from its right neighbor),
     // then a right-to-left pass places every S-suffix (from its right neighbor).
     auto induce = [&](const vector<int> &lms) {

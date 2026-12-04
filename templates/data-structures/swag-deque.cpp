@@ -84,4 +84,5 @@ int main() {
     d.push_back({2, 1});
     f = d.fold();
     cout << (f.first * 3 + f.second) % MOD << '\n';  // 7
+    return 0;
 }
