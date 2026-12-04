@@ -1,5 +1,6 @@
 // Compile every MDX page once and report every parse error, and every {expression} that reads an undeclared name
-// (for example a_{d-1} outside math), with file, line and column.
+// (for example a_{d-1} outside math), and every {expression} written inside $math$ (KaTeX would print it as text),
+// with file, line and column.
 //
 // Why: `astro build` stops at the first MDX error, and `astro dev` compiles a page only when someone opens it,
 // so a bare `<=`, `<-` or an unclosed `{` in prose can sit unnoticed until a full build. This check finds all of
@@ -79,9 +80,10 @@ function declaredNames(esm, set) {
 // remark plugin: report expressions in the page that read an undeclared name (a runtime ReferenceError at build).
 function undeclaredExpressions(problems) {
 	return () => (tree) => {
-		const declared = new Set(GLOBALS); const exprs = [];
+		const declared = new Set(GLOBALS); const exprs = []; const mathNodes = [];
 		(function walk(n) {
 			if (n.type === 'mdxjsEsm' && n.data?.estree) declaredNames(n.data.estree, declared);
+			if (n.type === 'inlineMath' || n.type === 'math') mathNodes.push(n);
 			if ((n.type === 'mdxTextExpression' || n.type === 'mdxFlowExpression') && n.data?.estree) exprs.push(n);
 			if (n.type === 'mdxJsxFlowElement' || n.type === 'mdxJsxTextElement')
 				for (const a of n.attributes || []) {
@@ -90,6 +92,13 @@ function undeclaredExpressions(problems) {
 				}
 			for (const c of n.children || []) walk(c);
 		})(tree);
+		// {expr} inside $math$ is not evaluated: KaTeX prints the source text ("= {sc.total}") instead of the number.
+		for (const m of mathNodes)
+			for (const hit of m.value.matchAll(/(^|[^A-Za-z_^}\]])\{\s*([A-Za-z_$][\w$]*)\s*[.[(]/g))
+				// A brace right after a command, _, ^ or another group is a TeX argument (\frac{F(x)}{2}), not an expression.
+				if (declared.has(hit[2]) && !GLOBALS.has(hit[2]))
+					problems.push({ line: m.position?.start.line, column: m.position?.start.column,
+						message: `{${hit[2]}…} inside math is printed as text, not evaluated; move the expression out of $…$` });
 		for (const e of exprs) {
 			const free = new Set(); freeNames(e.data.estree.body, new Set(), free);
 			const missing = [...free].filter((x) => !declared.has(x));
@@ -109,7 +118,7 @@ for (const file of files.sort()) {
 		await compile(src, { remarkPlugins: [remarkGfm, remarkMath, undeclaredExpressions(problems)] });
 		for (const p of problems) {
 			bad++;
-			console.log(`${path.relative(web, file)}:${p.line ?? '?'}:${p.column ?? '?'}: expression reads undeclared ${p.names.join(', ')} (a ReferenceError when the page renders)`);
+			console.log(`${path.relative(web, file)}:${p.line ?? '?'}:${p.column ?? '?'}: ${p.message ?? `expression reads undeclared ${p.names.join(', ')} (a ReferenceError when the page renders)`}`);
 		}
 	} catch (e) {
 		bad++;
