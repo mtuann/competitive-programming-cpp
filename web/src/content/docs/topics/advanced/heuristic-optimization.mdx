@@ -1,0 +1,801 @@
+---
+title: "Heuristic Optimization"
+description: "Scored and output-only tasks, where the judge grades how good your answer is: read the scoring, write an exact scorer, start from a greedy answer, improve it by local search with O(1) or O(log n) delta evaluation, escape local optima with simulated annealing under a fixed time budget, and run the engineering loop (local tests, logs, parameter tuning, keeping the best). Also random restarts, beam search and output-only strategy. Worked on AtCoder Contest Scheduling."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 110
+prerequisites:
+  - topics/greedy/greedy-foundations
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/foundations/recursion-backtracking
+related:
+  - topics/advanced/communication-tasks
+  - topics/advanced/approximation-and-relaxation
+  - topics/advanced/metric-tsp-k-center
+  - topics/advanced/randomized-algorithms
+  - topics/advanced/gradient-descent
+  - topics/advanced/complexity-and-hardness
+  - topics/advanced/algorithm-engineering
+  - topics/foundations/simulation-complete-search
+  - topics/dp/bitmask-dp
+templates:
+  - templates/advanced/simulated-annealing.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page (contest-gap batch G2; roadmap W7 row 'Heuristic optimization', priority raised to high and written at L2 by teacher decision). pageType technique. Motivating problem AtCoder Introduction to Heuristics Contest A (Contest Scheduling, 2020-06-28): statement, scoring max(10^6 + S, 0), limits, input generation and sample read from atcoder.jp on 2026-12-04, with problems B (Scoring) and C (Incremental Scoring); the official editorial PDF (wata, Japanese) read through a text dump for its method and total scores. Checked: sample output scores 79325 as the statement says; the kit's greedy gives 79455 and the annealing 79507, which an exhaustive search over 26^5 schedules confirms is the unique optimum. Figures: overview yes (greedy 21, best-improvement hill climbing 29 = strict local optimum, annealing 37 = brute-force optimum on an 8-day, 3-type instance found by a search), delta figure (day 3 from type 1 to type 2: +3, -36, +12 = -21), step figures 5 (frames of the visualizer picked by message), visualizer yes (SaViz on the array-pointers engine, code panel cut from scheduling.cpp, 42 steps on seed 25). Every number printed about the small instance is asserted in heuristic-optimization.test.ts (model vs full recomputation on random instances, greedy vs the statement greedy, the run, restarts 70/100, random hill climbing 280/500 and 0/500, annealing 84/500 and 500/500, guided exercise answers). Large-instance numbers (12 inputs from the kit's max generator, 1.5 s each) are one measured run on the author's machine, labeled as such. Kits: scheduling (motivating; heuristic, so the brute slot holds the greedy baseline and the checker validates, rescores from scratch and requires >= the reference, strictly better than the greedy on max tests; 11 edge cases, 3 max shapes), incremental (problem C, exact, brute recomputes from scratch; 8 edge cases, 2 max shapes). Template simulated-annealing.cpp + test (acceptance frequencies, schedule, both budgets, reproducibility, 300 max-cut instances vs brute force, the demo). Injected bugs and the case that caught each are listed in Generate Tests And Compare. Visual components: VerdictStamp (silent bugs), MemoryHook (contest box). VNOJ: voi26_camp, vmcut, vmsudoku, torch, tst23_e, olp_sc23_shipper from the VNOI Wiki article (all verified: false). Open questions: none blocking; VOI 2026 Cam trai statement not read (VNOJ blocks scripts)."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import SaViz from '~/components/viz/heuristic-optimization/SaViz.svelte';
+import { saDemo, SA_EXAMPLE } from '~/components/viz/heuristic-optimization/sa-demo';
+import { overview, deltaFigure, stepIndex } from '~/components/viz/heuristic-optimization/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import VerdictStamp from '~/components/visual/verdict/VerdictStamp.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+
+export const ov = overview('en');
+export const df = deltaFigure('en');
+export const IX = stepIndex();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+Some tasks have no single right answer. The judge **scores** what you print (a scored or output-scored task), or hands you the
+input files to solve at home (an output-only task). The aim is then a **good** answer, not a proven optimum. This page teaches
+the standard loop: an exact score function, a greedy start, small changes whose score change is computed fast (local search),
+simulated annealing to get out of local optima, and the engineering that makes the loop pay.
+
+## At A Glance
+
+- **Use when:** the statement says how your output is **scored** ("the score is …", "the higher the satisfaction, the more
+  points", "partial points depending on …") and any valid output is accepted; or it is **output-only** ("you are given the input
+  files; submit an output file for each"); or the problem is NP-hard (scheduling, routes, packing, assignment) and the judge
+  checks validity and grades quality. Further cues: the input **generation** procedure is stated, the score is summed over many
+  tests, a long time limit that is meant to be used, AtCoder Heuristic Contest (AHC), IOI and JOI output-only tasks.
+- **Do not use when:**
+  - the judge checks one exact answer: a heuristic gets WA on the tests where it misses; find the exact algorithm, or use
+    [complete search](../../foundations/recursion-backtracking/) or [bitmask DP](../../dp/bitmask-dp/) when $n$ is small;
+  - you need a **proven** factor from the optimum: [Approximation And Relaxation](../approximation-and-relaxation/), and
+    [Metric TSP And k-Center](../metric-tsp-k-center/) for tours;
+  - the objective is continuous and convex: [ternary search](../../foundations/patterns/ternary-search/) or
+    [Gradient Descent](../gradient-descent/) converge with a proof;
+  - you want randomness with a **guaranteed** error probability (hashing, sampling, Las Vegas): [Randomized Algorithms](../randomized-algorithms/).
+- **Key idea:** keep one complete solution and its score; propose a small change (a **move**), compute the score change
+  $\Delta$ quickly, keep the move when $\Delta \ge 0$, and also, for annealing, with probability $e^{\Delta/T}$ when $\Delta \lt 0$,
+  where the temperature $T$ falls during a fixed time budget; print the **best** solution seen.
+- **Complexity:** $O(\log D)$ time per move here (O(1) to $O(\log n)$ in general, with delta evaluation), $O(D)$ memory for the
+  schedule and the per-type day sets; the total time is the budget you choose, about 8.7 million moves in 1.5 s on the
+  motivating problem ([numbers](#how-far-it-scales)).
+- **Template:** [simulated-annealing.cpp](#the-template): `Annealer sa(t0, t1, seconds, max_iters, seed)`, `sa.step()`,
+  `sa.accept(delta)`, for **maximization**. The solution numbers days $1..D$ (sentinels $0$ and $D + 1$) and types $0..25$
+  inside, printed as $1..26$.
+- **Main trap:** a wrong score or a wrong delta still prints a **valid** output, so no verdict warns you; check the incremental
+  score against a full recomputation, and score outputs with an independent checker ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. read a scored or output-only statement: what is valid, how points are computed, what limits time;
+  2. write an exact scorer, a greedy start, and a local search with $O(\log n)$ delta evaluation;
+  3. turn it into simulated annealing with a time budget, a temperature schedule and a best-so-far copy, and tune it by
+     measurement;
+  4. (Going Deeper) choose between hill climbing, restarts, annealing, beam search and larger neighborhoods, and plan an
+     output-only task.
+
+## Before You Start
+
+- **Greedy construction** ([Greedy Foundations](../../greedy/greedy-foundations/)): build the answer step by step, taking the
+  best choice now. Here the greedy is only the **start**; nothing claims it is optimal.
+- **`std::set`** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `insert` returns an iterator;
+  `prev(it)` and `next(it)` are the neighbors of a value, all in $O(\log n)$.
+- **Complete search** ([Recursion And Backtracking](../../foundations/recursion-backtracking/)): trying every answer costs
+  $K^D$ here; it is the referee on tiny inputs.
+- **Random numbers:** `std::mt19937_64 rng(seed)`; `rng() % k` for an integer, `(rng() >> 11) * 0x1.0p-53` for a uniform
+  number in $[0, 1)$. The same seed gives the same sequence.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A type is held on days 3 and 8 and not in between; its weight is $c = 2$. Each day $d$ loses $c \cdot (d - \text{last day held})$. What do days 4 to 7 lose in total because of this type?
+2. A `std::set<int>` holds `0 4 9 13`. After `auto it = s.insert(6).first;`, what are `*prev(it)` and `*next(it)`?
+3. A program seeds `mt19937_64 rng(1)` and prints `rng()`. What does it print the second time you run it?
+
+<Hint title="Answers">
+1. $2 \cdot (1 + 2 + 3 + 4) = 20$. A gap of length $g = 8 - 3$ costs $c \cdot g(g - 1)/2$: this is the formula the solution uses ([Why It Works](#why-it-works)).
+2. 4 and 9: the inserted value's neighbors, found in $O(\log n)$ ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)).
+3. The same number: a seeded generator is deterministic. That is what makes a heuristic run reproducible ([Common Mistakes](#common-mistakes) 5).
+</Hint>
+
+**Key terms**
+
+- **score function (objective):** the number the judge computes from your output; you maximize (or minimize) it.
+- **output-only task:** you receive the input files and submit the output files; no program runs on the judge.
+- **neighborhood, move:** the solutions reachable by one small change (change one day, swap two days).
+- **local optimum:** a solution no move improves; it can be far from the best one.
+- **delta evaluation:** computing the score change of a move from the parts it touches, instead of from scratch.
+- **hill climbing:** local search that keeps only moves that do not lower the score.
+- **simulated annealing:** local search that also keeps a worse move with probability $e^{\Delta/T}$; the **temperature** $T$ falls over time.
+- **beam search:** building the answer step by step while keeping the $W$ best partial answers instead of one.
+
+## Motivating Problem: AtCoder Contest Scheduling
+
+*AtCoder Introduction to Heuristics Contest (2020-06-28), problem A,
+[AtCoder Contest Scheduling](https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_a).*
+AtCoder holds exactly one contest per day for $D$ days, of one of 26 types. Holding type $i$ on day $d$ adds $s_{d,i}$ to the
+satisfaction. At the end of each day $d$ the satisfaction drops by $\sum_{i=1}^{26} c_i \cdot (d - \mathrm{last}(d, i))$, where
+$\mathrm{last}(d, i)$ is the last day up to $d$ on which type $i$ was held ($0$ if never). The satisfaction starts at 0 and may go
+negative. Print a schedule $t_1, \dots, t_D$ (each $1 \le t_d \le 26$).
+
+**Scoring:** if the final satisfaction is $S$, the test scores $\max(10^6 + S, 0)$; there are 50 tests and the submission's score
+is their sum. Any well-formed schedule is accepted.
+
+**Limits:** $D = 365$, $0 \le c_i \le 100$, $0 \le s_{d,i} \le 20000$, each value drawn uniformly at random; 2 s, 1024 MiB.
+
+**Input:** $D$, then $c_1 \dots c_{26}$, then $D$ lines of 26 values $s_{d,i}$. **Output:** $D$ lines $t_d$.
+
+The sample has $D = 5$ (it never appears as a test). Its sample output `1 17 13 14 13` ends with $S = 79325$, score 1079325.
+By hand, day 1: holding type 1 adds $s_{1,1} = 19771$; the other 25 types each lose $c_i \cdot 1$, and their weights sum to
+$1459 - 86 = 1373$, so $S = 18398$ after day 1 (problem B's sample prints exactly this). On the sample, the greedy of this page
+prints `1 17 13 14 20` ($S = 79455$) and the annealing prints `1 17 9 14 13` ($S = 79507$), which an exhaustive search over all
+$26^5$ schedules confirms is the unique optimum.
+
+The contest also has two guided problems that this page uses: **B (Scoring)** asks for the satisfaction of a given schedule,
+**C (Incremental Scoring)** for the satisfaction after each of $10^5$ one-day changes.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+There are $26^{365} \approx 10^{516}$ schedules. Even the 5-day sample has $26^5 \approx 1.19 \cdot 10^7$. No exact method is
+known either: a DP would need the last day of every type in its state. The contest is designed so that nobody finds the optimum;
+the ranking compares how close you get. So the goal changes from "the answer" to "a better answer than before, within 2 s".
+
+### The Loop
+
+1. **Score function.** Write the satisfaction exactly as the statement defines it (problem B). It is the referee for everything
+   else, so it must be the slow, obvious version.
+2. **A start.** Build a schedule day by day, holding the type that gives the highest satisfaction at the end of that day (the
+   greedy that problem B suggests).
+3. **Local search.** Repeat: change the solution a little (a **move**: change the type of one day, or swap two nearby days),
+   keep the move if the score does not drop, undo it otherwise. This is **hill climbing**.
+4. **Delta evaluation.** A move touches one or two days, so compute only the change of the score: $O(\log D)$ instead of
+   $O(26 D)$ (problem C). More moves per second means a better answer.
+5. **Annealing.** Hill climbing stops at a **local optimum**, where every move makes things worse. Simulated annealing also keeps
+   a worse move with probability $e^{\Delta/T}$; the temperature $T$ starts high (many worse moves kept: exploring) and falls to
+   almost 0 (almost none: climbing).
+6. **Keep the best, stop on the clock.** Remember the best solution seen; stop when the time budget is spent; print the best.
+
+On a small instance (8 days, 3 types, weights $c = 3, 3, 4$; the rows below give $s_{d,i}$) the three stages look like this:
+
+<ArrayPointersView frame={ov} lang="en" />
+
+What to notice: the greedy reaches $S = 21$; hill climbing (always taking the best move) makes one swap, of days 6 and 8, to
+$29$ and stops there, because each of the 37 neighbors of that schedule is worse by at least 4; the annealing reaches $37$, the
+optimum found by trying all $3^8 = 6561$ schedules. The optimum differs from the local optimum on 4 days (3, 5, 6 and 7), so no
+single move leads there: some step on the way must go down.
+
+### How Far It Scales
+
+- **Cost of one move.** Recomputing the satisfaction from scratch is $26 \cdot D \approx 9500$ multiply-adds. The delta needs
+  two `std::set` updates and a few gap formulas, $O(\log D)$. Measured on one 365-day input with a 1.5 s budget: about
+  **0.6 million** moves with full recomputation, about **8.7 million** with the delta (about 170 ns per move).
+- **Memory.** The $s$ table is $365 \cdot 26$ `long long` values, 76 KB; the 26 sets hold 365 days plus 52 sentinels. Nothing
+  near the 1024 MiB limit; memory never limits this kind of solution, time does.
+- **What each stage buys.** One run on 12 inputs from the kit's max generator (the official distribution), 1.5 s each, mean
+  final satisfaction $S$ (the contest score per test is $10^6 + S$):
+
+| Method | Mean $S$ |
+| --- | --- |
+| greedy, day by day | −41,214 |
+| hill climbing, change-one-day moves only | 922,915 |
+| hill climbing, change and swap moves | 1,154,156 |
+| annealing, full recomputation per move ($T$ 2000 → 600) | 1,260,660 |
+| annealing, change moves only | 1,180,444 |
+| **annealing, change and swap, delta evaluation (the solution)** | **1,330,460** |
+| annealing from a random start instead of the greedy | 1,328,546 |
+| annealing too cold ($T$ 200 → 60) | 1,189,849 |
+| annealing too hot ($T$ 20000 → 6000) | −41,214 |
+| annealing ending too cold ($T$ 2000 → 10) | 1,301,901 |
+
+The "too hot" run never finds anything better than its greedy start: at that temperature it accepts almost every move and wanders.
+The official editorial reports the same order with its own tests (totals over 50 tests): greedy 62,634,806; hill climbing with
+one-day changes 78,879,391, with swaps added 112,203,174; annealing 125,726,288.
+
+| Approach | Cost | Feasible here? |
+| --- | --- | --- |
+| every schedule | $26^D$ | only $D \le 5$ (the sample) |
+| hill climbing / annealing, full recomputation | $O(26 D)$ per move | yes, about $6 \cdot 10^5$ moves in 1.5 s |
+| hill climbing / annealing, delta evaluation | $O(\log D)$ per move | yes, about $8.7 \cdot 10^6$ moves in 1.5 s |
+
+## Worked Example, Step By Step
+
+The small instance above, annealed from the greedy schedule with seed 25, the temperature falling from $T = 10$ to $0.5$ over 40
+iterations (the visualizer counts iterations instead of reading the clock, so the run is the same every time). Each frame shows
+the schedule after the decision, the $s$ table with the held type of each day in blue, and the best schedule so far.
+
+### Step 1: The Greedy Start
+
+<ArrayPointersFrame demo={saDemo} input={SA_EXAMPLE} step={IX.start} lang="en" />
+
+What to notice: the greedy holds `2 3 1 3 2 2 1 3` with $S = 21$. It is a valid schedule; everything after this only improves it.
+
+### Step 2: One Swap Reaches A Local Optimum
+
+<ArrayPointersFrame demo={saDemo} input={SA_EXAMPLE} step={IX.firstUp} lang="en" />
+
+What to notice: iteration 1 swaps days 6 and 8, $\Delta = +8$, so it is kept: $S = 29$. This is the schedule where hill climbing stops.
+
+### Step 3: Stuck
+
+<ArrayPointersFrame demo={saDemo} input={SA_EXAMPLE} step={IX.firstReject} lang="en" />
+
+What to notice: iteration 2 tries to swap days 2 and 3, $\Delta = -29$; at $T = 9.28$ the chance to keep it is $e^{-29/9.28} = 0.044$
+and the random $u = 0.428$ is larger, so it is undone. Iterations 2 to 15 are all rejected: every move from 29 is worse.
+
+### Step 4: A Worse Move Is Kept
+
+<ArrayPointersFrame demo={saDemo} input={SA_EXAMPLE} step={IX.firstWorse} lang="en" />
+
+What to notice: iteration 16 swaps days 6 and 7, $\Delta = -4$, at $T = 3.25$: the chance is $e^{-4/3.25} = 0.292$ and $u = 0.277$
+is smaller, so the worse schedule ($S = 25$) is kept. Hill climbing would never make this step. The best stays 29.
+
+### Step 5: Up To The Optimum
+
+<ArrayPointersFrame demo={saDemo} input={SA_EXAMPLE} step={IX.optimum} lang="en" />
+
+What to notice: from 25, iteration 23 swaps days 5 and 6 ($\Delta = +9$, $S = 34$) and iteration 27 changes day 3 from type 1 to
+type 2 ($\Delta = +3$, $S = 37$): the optimum. The remaining 13 iterations are cold ($T \le 1.32$) and keep nothing worse; the
+final step prints the best schedule, 37.
+
+## Guided Exercise
+
+The visualizer runs the solution's loop on the small instance. Change the seed, the two temperatures, or the number of
+iterations; press Random for a new seed.
+
+<SaViz client:visible lang="en" />
+
+1. Before playing: at $T = 10$, what is the chance to keep a move with $\Delta = -10$? With $\Delta = -1$?
+2. Set `T0 T1` to `0.01 0.01` (keep seed 25). Predict the best before you run it.
+3. Set `T0 T1` to `1000 1000`. What happens to $S$, and to the best?
+4. Back to `10 0.5`. Press Random several times. How often does the run reach 37? What would change it?
+5. Find a seed where the final current schedule is worse than the best one. Which one must you print?
+
+<Hint title="Check 1">
+$e^{-1} \approx 0.368$ and $e^{-0.1} \approx 0.905$. While $T$ is large compared with typical $|\Delta|$, most worse moves are kept; when $T$ is far below them, almost none are.
+</Hint>
+
+<Hint title="Check 2">
+29. The first swap still reaches 29 (an improving move is kept at any temperature), and at $T = 0.01$ a move with $\Delta = -4$ has chance $e^{-400}$: the run is hill climbing and stays at the local optimum.
+</Hint>
+
+<Hint title="Check 3">
+Almost every move is kept, so $S$ wanders (it ends at $-92$); the best stays 29, the value it happened to touch early. Too hot is a random walk, not a search: the same thing the "too hot" row of the [table](#how-far-it-scales) shows on real inputs.
+</Hint>
+
+<Hint title="Check 4">
+On 84 of seeds 1 to 500 with 40 iterations. More iterations is the fix: with 2000 iterations all 500 seeds reach 37. On real inputs the clock decides how many iterations you get, which is why the delta evaluation matters.
+</Hint>
+
+<Hint title="Check 5">
+Seed 2 ends at $S = 34$ with best 37. Print the best ([Common Mistakes](#common-mistakes) 2): the walk is allowed to go down, the answer is not.
+</Hint>
+
+## Why It Works
+
+There is no optimality proof: the method is a heuristic. What **is** guaranteed is that the output is valid, that the score it
+believes in is the true score, and that it is never worse than the start. Those three facts, and how fast the score is updated,
+are what the code must get right.
+
+**Invariant 1 (validity).** Every schedule with $t_d \in \{1, \dots, 26\}$ is valid, and both moves keep each $t_d$ in that set.
+So every state, and the printed best, is valid. (In problems with constraints, design moves that keep them, or add a penalty
+to the score and check feasibility of the printed answer.)
+
+**Invariant 2 (the score is the true score).** Rewrite the penalty per type. If type $i$ is held on days
+$a_1 \lt a_2 \lt \dots \lt a_m$, add the sentinels $a_0 = 0$ and $a_{m+1} = D + 1$. Between two consecutive holdings $a$ and $b$, the
+days $a + 1, \dots, b - 1$ lose $c_i \cdot 1, c_i \cdot 2, \dots, c_i (b - a - 1)$, and day $b$ loses nothing; the last gap ends at
+day $D$, which the sentinel $D + 1$ handles. So
+
+$$
+S = \sum_{d=1}^{D} s_{d, t_d} - \sum_{i=1}^{26} c_i \sum_{\text{consecutive } a \lt b} \frac{(b - a)(b - a - 1)}{2}.
+$$
+
+Changing day $d$ from type $p$ to type $q$ touches only: the $s$ term of day $d$; the two gaps of $p$ around $d$, which merge into
+one; and the gap of $q$ around $d$, which splits into two. With $a, b$ the neighbors of $d$ in the day set of $p$ (and then of
+$q$), the change is
+
+$$
+\Delta = s_{d,q} - s_{d,p} + c_p\,[g(a, d) + g(d, b) - g(a, b)]_{p} - c_q\,[g(a, d) + g(d, b) - g(a, b)]_{q},
+$$
+
+with $g(a, b) = (b - a)(b - a - 1)/2$. The set gives $a$ and $b$ in $O(\log D)$, so each move updates the score exactly in
+$O(\log D)$, and after any sequence of moves the stored score equals $S$ of the stored schedule (induction on the moves).
+
+<ArrayPointersView frame={df} lang="en" />
+
+What to notice: on the greedy schedule of the small instance, moving day 3 from type 1 to type 2 gains $+3$ in $s$; type 1 now
+waits from day 0 to day 7, one gap of 21 units instead of 3 + 6, costing $3 \cdot 12 = 36$; type 2's gap from day 1 to day 5 splits
+into 1 + 1, saving $3 \cdot 4 = 12$. Total $\Delta = 3 - 36 + 12 = -21$: from 21 to 0.
+
+**Invariant 3 (never worse than the start).** The best is updated whenever the current score exceeds it, and starts at the
+greedy's score; so the printed schedule scores at least the greedy's.
+
+**Why hill climbing stops, and why accepting worse moves helps.** Hill climbing only moves up or sideways, so it ends at a local
+optimum. Annealing uses the Metropolis rule: keep a move with probability $\min(1, e^{\Delta/T})$. For a fixed $T$, with moves
+that are reversible and proposed symmetrically, the long-run chance of being at a solution $x$ is proportional to $e^{S(x)/T}$:
+at high $T$ almost uniform, at low $T$ concentrated on the best scores. Lowering $T$ slowly enough (logarithmically in the number
+of steps) provably ends at a global optimum with probability tending to 1 (Hajek 1988), but that schedule is far too slow for a
+contest. In practice it is a heuristic: a geometric schedule tuned by measurement ([Variants](#simulated-annealing-schedules-and-parameters)).
+
+**The moves must connect the search space.** Every schedule can be reached by at most $D$ one-day changes, so the change move
+alone connects everything. The swap move alone does not: it never changes how many times each type is held. Swaps are still
+worth having because they make the changes that the one-day move can only do through a worse intermediate step (the editorial's
+observation; the [table](#how-far-it-scales) shows the gain).
+
+### Counterexample: Hill Climbing Stops At A Local Optimum
+
+On the small instance the schedule `2 3 1 3 2 3 1 2` has $S = 29$ and none of its 37 neighbors (16 one-day changes, 21 swaps of
+days with different types) scores more than 25. The optimum `2 3 2 3 1 2 3 2` ($S = 37$) differs on 4 days. Hill climbing that
+reaches 29 stays there forever: from 29, random hill climbing that also accepts equal moves reaches 37 on 0 of 500 seeds in 2000
+iterations, while annealing from the greedy start reaches it on all 500.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/simulated-annealing.cpp" mark="40-56,57-59" />
+
+- **Lines 40–56 (`progress`, `step`):** the progress $p \in [0, 1]$ is the larger of elapsed / budget and iterations / cap, so the
+  same loop runs on the clock (contest) or on an iteration count (tests, reproducible). The clock is read once every 128 calls:
+  `steady_clock::now()` costs about 15 ns here, against about 170 ns per move in the solution. The temperature is
+  $T = t_0^{1-p} t_1^{p}$, geometric from $t_0$ down to $t_1$.
+- **Lines 57–59 (`accept`):** a move with $\Delta \ge 0$ is always kept; a worse one with probability $e^{\Delta/T}$. The rule is for
+  **maximization**; for a cost to minimize, pass $-\Delta$.
+- The temperatures are in **score units**: a good $t_0$ is about the size of a typical worse $|\Delta|$ (most such moves kept at
+  first), a good $t_1$ far below it.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/heuristic-optimization/scheduling.cpp" mark="72-97,120-140" />
+
+- **Lines 72–97 (`gap`, `State`):** the schedule, one `std::set` of days per type with the sentinels $0$ and $D + 1$, and the score.
+  `change(d, q)` is the delta formula of [Invariant 2](#why-it-works): erase $d$ from $p$'s set (merge), insert it into $q$'s set
+  (split), add the $s$ difference.
+- **Lines 120–140 (the loop):** start from the greedy; half the moves change one day to a different type, half swap two days at
+  most 16 apart (as in the editorial); a move is applied, then undone if `accept` refuses it ("apply and undo" reuses `change`
+  for both moves); the best schedule is copied whenever the score beats it; at the end the best is printed.
+- **Parameters:** $T$ from 2000 to 600 (the editorial's values; the [table](#how-far-it-scales) shows colder or hotter is
+  worse on the kit's inputs); a 1.0 s budget at $D = 365$, scaled by $D / 365$ only so that the kit's small tests run fast; seed 1.
+  The measurements above used 1.5 s. In one run on 12 other max inputs (official shape), 1.0 s gave a mean $S$ of 1,277,771
+  against 1,278,582 with 1.5 s, so the larger margin costs almost nothing.
+- The same `change` answers problem C exactly: [incremental.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/solutions/advanced/heuristic-optimization/incremental.cpp)
+  prints the satisfaction after each of up to $10^5$ queries, and its kit compares it with a recomputation from scratch.
+
+## Common Mistakes
+
+The first four are **silent**: the output stays a valid schedule, the judge says <VerdictStamp verdict="AC" note="valid output, low score" />, and only the score is worse.
+
+**1. A wrong delta.** Forgetting a term, here the $s$ term:
+
+```cpp
+score += c[p] * (gap(a, d) + gap(d, b) - gap(a, b));
+// ... (the s[d][q] - s[d][p] line is missing)
+```
+
+The loop optimizes a different function. Test: the sample (kit edge case 1): the checker rescores from scratch and gets
+$S = 44732$, below the greedy's 79455. Fix: in testing, assert that the stored score equals a full recomputation every few
+thousand moves; the kit's independent checker does the rest.
+
+**2. Printing the current solution instead of the best.**
+
+```cpp
+for (int d = 1; d <= D; ++d) printf("%d\n", st.t[d] + 1);  // should be best_t
+```
+
+Annealing walks downhill on purpose, so the last state is often not the best. Test: edge case 1 prints $S = 79050$, below the greedy.
+
+**3. The acceptance rule with the wrong sign.** `exp(-delta / temp)` for a maximization (or passing a cost as a score) keeps
+every worse move: the run becomes a random walk. Test: max seed 1: no better than the greedy start (the checker requires a
+strict improvement on max tests).
+
+**4. Undoing only half of a compound move.**
+
+```cpp
+if (!sa.accept(st.score - before)) st.change(d1, a);  // d2 keeps type a
+```
+
+Each rejected swap leaves a different schedule than before; the score bookkeeping is still right, but the search drifts. Test: max seed 1.
+
+**5. A time limit that is not one.** Reading the clock every iteration wastes about 10% of the moves; a budget equal to the
+time limit leaves nothing for input, output and a slower judge (the kit uses 1.0 s of 2 s: its max runs take 1.00–1.20 s, where a
+1.5 s budget took up to 1.74 s). And a time budget makes the run depend on the
+machine: two runs with the same seed differ in how many moves they make. For debugging, give an iteration budget
+(`Annealer sa(t0, t1, 0, iters, seed)`): then the same seed gives the same run.
+
+**6. A move outside the domain.** `d2 = sa.randint(d1 + 1, d1 + 16)` without `min(D, ...)` reads past day $D$. Test: edge case 1
+(the 5-day sample), where the sanitizer stops it.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). What is specific here: the motivating problem has no
+correct answer to compare with, so its kit tests **validity** and **quality** instead of equality.
+
+| Problem | Reference (the `brute` slot) | Checker | Edge cases |
+| --- | --- | --- | --- |
+| Contest Scheduling (motivating, heuristic) | the greedy baseline, from scratch | valid output; $S$ rescored from scratch; $S \ge$ the reference; on max tests strictly better than the greedy | 11 |
+| Incremental Scoring (problem C, exact) | apply the query, recompute from scratch | exact comparison | 8 |
+
+<CodeFromFile path="solutions/advanced/heuristic-optimization/scheduling.check.cpp" mark="64-80" />
+
+How the kit fits the repository's conventions: `scheduling.brute.cpp` holds the **baseline** the annealing must beat (the
+greedy, written the slow way from the statement), and `scheduling.check.cpp` is both the validator and the local scorer: it
+reads `./check <in> <sol-out> <ref-out>`, recomputes $S$ from scratch for both outputs and accepts when the solution is at least
+as good. On max tests the runner passes an empty reference, so the checker computes the greedy itself and demands a strict
+improvement. The sample's `.out` file is the official sample output ($S = 79325$), which the solution must match or beat. The
+solution's seed is fixed, but its loop runs on the clock, so the number of moves (and the exact output) varies with the machine;
+the checks are thresholds that hold with a wide margin, not exact outputs.
+
+<CodeFromFile path="solutions/advanced/heuristic-optimization/scheduling.gen.cpp" mark="8-19" />
+
+The marked lines are the edge list. Small inputs have $D \le 8$ (one seed in three with tiny values, so ties are common); max
+inputs have $D = 365$ in three shapes: the official distribution, heavy penalties ($c_i \ge 80$) and light penalties ($c_i \le 10$).
+
+Run: `bash ../../../scripts/stress.sh scheduling 200` in `solutions/advanced/heuristic-optimization` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/simulated-annealing.cpp templates/advanced/simulated-annealing.test.cpp solutions/advanced/heuristic-optimization --max 3`
+from the repo root (each max run of the annealing takes its 1.0 s budget).
+
+The template test checks the acceptance frequencies ($\Delta = -T \ln 2$ kept half the time, $\Delta = -30$ at $T = 10$ kept
+$e^{-3}$ of the time), the geometric schedule, the exact iteration budget, the time budget, reproducibility from a seed, and
+end-to-end runs: annealing finds the brute-force maximum cut on all of 300 random graphs with at most 12 vertices, and the demo's
+bumpy function reaches its global maximum at $x = 1919$ where hill climbing from 0 stops at $x = 64$.
+
+**What the kit caught.** Solution, bugs injected on purpose: the missing $s$ term (mistake 1) and printing the current schedule
+(mistake 2) on edge case 1; the swap range past $D$ (mistake 6) on edge case 1, by the sanitizer; the flipped acceptance sign
+(mistake 3) and the half-undone swap (mistake 4) on max seed 1. Template: the flipped sign (acceptance frequency), a linear
+instead of geometric schedule (the temperature at mid-run), an iteration cap checked only with the clock (exact budget).
+Incremental Scoring: $g(g + 1)/2$ for the gap, the sentinel $D$ instead of $D + 1$, and the missing $s$ term, all on the sample.
+Two changes were **not** caught and are not bugs: $g(g + 1)/2$ in the annealing (it adds $(d - a) + (b - d) - (b - a) = 0$ to every
+delta, and the starting score comes from the full recomputation), and `delta > 0` instead of `delta >= 0` in `accept`
+(a zero delta is then kept with probability $e^0 = 1$ anyway).
+
+**When a test of this technique fails,** print the stored score next to a full recomputation every $10^5$ moves; if they
+disagree, test `change` alone against the recomputation on random single moves (exactly what problem C does).
+
+**Edge-case checklist for heuristic solutions:**
+
+- the smallest input ($D = 1$: the swap move is impossible) and the sample;
+- all-zero and all-equal values (every answer ties; the program must still print a valid one);
+- inputs where the greedy is already optimal ($c = 0$ here), so the search must not lose it;
+- extreme weights in both directions (penalty-only, $s$-only) and the maximum size with the largest values;
+- inputs from the official generator, with several seeds, for every parameter change.
+
+The generators cover every item; the last is the max mode.
+
+## Going Deeper
+
+This layer covers the formats (output-only, scored with a time limit), the family of local-search methods (hill climbing
+variants, restarts, annealing schedules, beam search, larger neighborhoods) and how to choose among them.
+
+## Variants
+
+### Output-Only Tasks
+
+You get the input files (often 6 to 10) and submit one output file per input; no code runs on the judge. Examples:
+[IOI 2017 Nowruz](https://oj.uz/problem/view/IOI17_nowruz) (turn a garden into a maze, a tree of free cells, where as many kids
+as possible can hide in cells with exactly one free neighbor; full points per file only from a target count given in the input),
+IOI 2010 Maze (crush corn stalks so that the shortest path from the entrance to the core is as long as possible),
+[IOI 2019 Broken Line](https://oj.uz/problem/view/IOI19_line) (scored by the number of segments), IOI 2012 Pebbling Odometer
+(you submit programs in the odometer's language, scored by their length or running time), and from the JOI Spring Camp
+[Road Service](https://atcoder.jp/contests/joisc2018/tasks/joisc2018_e) (2018: add $K$ roads to a tree to reduce the total
+distance), [Legendary Dango Maker](https://atcoder.jp/contests/joisc2020/tasks/joisc2020_k) (2020: as many disjoint
+pink-white-green sticks of three grid cells as possible) and [Aerobatics](https://atcoder.jp/contests/joisc2021/tasks/joisc2021_a1)
+(2021: an order of the checkpoints that keeps the smallest turning angle large).
+
+What changes:
+
+- **Time is yours.** The program can run for minutes; a long annealing with checkpoints (write the best output to a file
+  whenever it improves, so a crash loses nothing) beats a clever 2-second one.
+- **Look at each input.** Output-only inputs are few and often have structure (a small one solvable exactly by
+  [bitmask DP](../../dp/bitmask-dp/) or search, a grid with a pattern, a tree that is a path). Solve the easy files exactly
+  and spend the time on the hard ones.
+- **Validate before you submit.** Write the validator and scorer first; an invalid file scores 0. Keep the best output per file
+  and resume the search from it.
+- **Read the scoring formula.** Points often saturate at a target (Nowruz) or are capped; stop optimizing a file once it has the
+  full points.
+
+**Pitfall:** submitting from the wrong run. Name output files by input and score, keep them in one folder, and validate the
+final set with the scorer before submitting.
+
+### Scored Tasks With A Time Limit
+
+AHC problems and tasks like the motivating one run your program on hidden tests under a time limit and sum (or compare) the
+scores. What changes from output-only: the budget is the time limit minus a margin; you never see the tests, so you generate
+your own from the stated distribution. AtCoder publishes a generator, a scorer and a visualizer for each AHC problem (the
+Introduction contest got them in the AHC format in 2025), so the local loop is: generate 50 to 100 inputs, run every version on all
+of them, compare the **mean** (or the mean of relative scores), and keep a log of what each change gave. Two versions that
+differ by less than the run-to-run noise are equal: measure several seeds before believing a 0.1% gain.
+
+### Hill Climbing Variants
+
+- **Best improvement** scans every neighbor and takes the best (the overview's hill climbing); **first improvement** takes the
+  first random neighbor that does not lower the score (the solution's loop at $T \to 0$). First improvement is cheaper per step
+  and is the usual contest form.
+- **Plateaus.** Accept equal moves ($\Delta = 0$): many neighbors often tie, and moving across a plateau finds exits. On the
+  small instance, random hill climbing that accepts equal moves reaches 37 from the greedy start on 280 of 500 seeds, but never
+  from the strict local optimum 29.
+- **Tie-breaking scores.** When the score is flat over large regions (counting problems), add a secondary term that rewards
+  progress toward an improvement (the VNOI Wiki article's "plateau" section uses this on JOI 2008 Belt).
+
+### Random Restarts And Iterated Local Search
+
+Run hill climbing from many random starts and keep the best. On the small instance, best-improvement hill climbing from 100
+random starts reaches the optimum 37 from 70 of them; the worst ends at 22. Restarts throw away everything learned; **iterated
+local search** instead perturbs the current local optimum (a "kick": a few random changes) and climbs again, keeping the result
+if it is better. For long budgets (output-only), restarts of annealing with different seeds also spread the risk of one unlucky run.
+
+### Simulated Annealing: Schedules And Parameters
+
+- **Schedule.** Geometric $T = t_0^{1-p} t_1^{p}$ (the template) is the usual choice; a linear schedule spends less time cold.
+  The progress $p$ comes from the clock, so the schedule adapts to the machine.
+- **Choosing $t_0$ and $t_1$.** Log the typical $|\Delta|$ of worse moves. Start where a typical worse move is kept with
+  probability around 0.5 or less, end where it is kept almost never; then measure a grid of values on the local tests and keep
+  the best ([table](#how-far-it-scales): 2000 → 600 beats 200 → 60, 20000 → 6000 and 2000 → 10 on the kit's inputs).
+- **The original rule.** Many texts write a fixed decay `T *= u` per step with $N = \lceil \log_u (t_1/t_0) \rceil$ steps (CP-Algorithms);
+  it is the same geometric schedule counted in iterations instead of time.
+- **Reproducible seeds.** Fix the seed for debugging and log it; a run that found a good answer can then be repeated with an
+  iteration budget.
+- **Pitfall:** temperatures in the wrong units. $T$ is measured in score units; if the score is scaled (for example by $10^6$ in
+  the contest score), scale $T$ with it.
+
+### Beam Search
+
+Build the answer step by step (day by day here), but keep the $W$ best partial answers instead of one: from each, try every
+choice for the next step, score the children with an evaluation function, and keep the $W$ best for the next step. $W = 1$ is
+the greedy. The evaluation matters more than the width: the editorial's greedy improves from 62,634,806 to 104,195,466 (total over
+50 tests) just by scoring a partial schedule **as if no contest were held for the next $k$ days** and trying every $k$ from 0 to
+26, because the plain greedy ignores what a choice costs later. Beam search fits problems built step by step where later steps
+depend on earlier ones and a move-based neighborhood is hard to design (paths, games, sequences of operations, as in
+[AHC002 Walking on Tiles](https://atcoder.jp/contests/ahc002/tasks/ahc002_a)).
+
+**Pitfall:** a beam full of near-copies of one partial answer. Remove duplicates (by a hash of the state) so the $W$ slots stay diverse.
+
+### Larger Neighborhoods
+
+A move that changes more at once (destroy part of the solution and rebuild it greedily, or by a small exact search) explores
+farther per step but costs more. The editorial adds such a move to the annealing and improves from 125,726,288 to 126,904,629.
+The balance between move size and moves per second is measured, not guessed.
+
+### Heuristics On Exact Problems
+
+Annealing sometimes passes exact problems (CP-Algorithms and the VNOI Wiki list Codeforces 1556H DIY Tree and USACO Subsequence
+Reversal). This is a gamble: it may miss the optimum on one test, and a hack or an extra test breaks it. Use it when you have
+no exact idea left, verify it against a brute force on small inputs, and prefer the intended solution.
+
+### Continuous Hill Climbing
+
+For a function of real variables (a point minimizing a sum of distances, a circle avoiding segments), hill climbing moves by a
+step $\delta$ in a few directions and halves $\delta$ when no direction improves (the VNOI Wiki article solves Codeforces 578C
+Weakness and Poorness this way). When the function is convex, [ternary search](../../foundations/patterns/ternary-search/) or
+[Gradient Descent](../gradient-descent/) do the same job with a proof.
+
+### Variant Chooser
+
+| Situation | Method |
+| --- | --- |
+| a move changes little and its $\Delta$ is cheap | annealing on that move (the motivating problem) |
+| the answer is built in steps, and later steps depend on earlier ones | beam search with a good evaluation |
+| few local optima, cheap restarts | hill climbing with random restarts |
+| output-only, minutes of time | long annealing with checkpoints, exact methods on small files |
+| many equal scores | accept equal moves; add a tie-breaking term to the score |
+| a proven factor is required | not this page: [Approximation And Relaxation](../approximation-and-relaxation/) |
+
+## Special Cases And Optimizations
+
+- **$D = 1$:** the swap move needs two days; the solution then uses only the change move.
+- **Evaluate, then apply** (compute $\Delta$ without changing the state, apply only on acceptance) saves the undo; **apply,
+  then undo** (the solution) is simpler and builds compound moves from simple ones. Use the first when most moves are rejected and
+  the undo is expensive.
+- **Copy the best only on improvement**, as the solution does; when the solution is large, record the moves since the last
+  best instead of copying.
+- **Pick moves that tend to help.** Swaps within 16 days are more useful than swaps across the year; in routing problems, use
+  neighbor lists (only nearby points as partners).
+- **Cheaper acceptance.** `accept` draws a random number only when $\Delta \lt 0$; comparing $\Delta$ with $T \ln u$ avoids `exp`.
+- **Score units.** Work with the raw score (integers here); convert to the contest's score only for reports.
+
+## Connections And History
+
+- **Approximation versus heuristics.** An approximation algorithm proves a factor on every input
+  ([Approximation And Relaxation](../approximation-and-relaxation/)); a heuristic has no guarantee but is usually much closer on
+  the inputs at hand. [Metric TSP And k-Center](../metric-tsp-k-center/) combines both: a guaranteed tour, then 2-opt local
+  search to improve it.
+- **Randomness.** [Randomized Algorithms](../randomized-algorithms/) uses randomness with a proven error probability; here
+  randomness only drives the search.
+- **Continuous optimization.** [Gradient Descent](../gradient-descent/) is local search on smooth functions, with proofs for convex
+  ones; its section on annealing and restarts covers the continuous case.
+- **Why heuristics at all.** The problems are NP-hard ([Complexity And Hardness](../complexity-and-hardness/)): no exact algorithm
+  is expected to be fast, and the contest format accepts that.
+- **Another olympiad format.** [Communication Tasks](../communication-tasks/) is the other IOI format outside "read input, print
+  the answer".
+- **History.** The acceptance rule is from Metropolis, Rosenbluth, Rosenbluth, Teller and Teller (1953), who simulated a physical
+  system at a fixed temperature. Kirkpatrick, Gelatt and Vecchi (1983) and, independently, Černý (1985) used it with a falling
+  temperature for optimization (circuit placement, TSP) and named it after annealing in metallurgy. Hajek (1988) characterized
+  the logarithmic schedules that converge to a global optimum. Lin and Kernighan (1973) is the classic local search for TSP.
+  AtCoder ran the Introduction to Heuristics Contest in June 2020 and started the AtCoder Heuristic Contest series in 2021.
+
+## Check Yourself
+
+1. A worse move has $\Delta = -50$. At what temperature is it kept with probability $1/2$?
+
+<Hint title="Answer">
+$e^{-50/T} = 1/2$ gives $T = 50 / \ln 2 \approx 72$. Temperatures are in score units ([The Template](#the-template)).
+</Hint>
+
+2. **Find the bug.** An annealing solution prints valid schedules, but its score on the local tests got lower after "a speed-up"
+   that keeps a running total of the penalty. What do you check first?
+
+<Hint title="Answer">
+That the running score equals a full recomputation: assert it every few thousand moves, or run it against problem C's brute force. A wrong delta changes the function being optimized without any other symptom ([Common Mistakes](#common-mistakes) 1).
+</Hint>
+
+3. Is [Invariant 2](#why-it-works) still true if the problem allowed **no contest** on some days (type 0, no $s$, no reset)?
+
+<Hint title="Answer">
+Yes, with type 0 having no day set and $c_0 = 0$: a change from $p$ to 0 only merges $p$'s gaps and removes $s_{d,p}$; a change from 0 to $q$ only splits $q$'s gap and adds $s_{d,q}$. The gap formula does not care which days are empty.
+</Hint>
+
+4. Why does the annealing start from the greedy schedule and not from a random one, and does it matter here?
+
+<Hint title="Answer">
+A good start gives a valid answer at once and a floor (the best is never below the greedy). Here it barely matters: 1,330,460 from the greedy against 1,328,546 from a random start ([table](#how-far-it-scales)); the annealing forgets its start while hot. With short budgets or huge inputs the start matters more.
+</Hint>
+
+5. A teammate replaces the swap move by "swap any two days". Predict the effect and how you would decide.
+
+<Hint title="Answer">
+Most far swaps are bad (they create long gaps for two types), so fewer moves are accepted per second and the search is slower. Decide by measuring both on the same 50 or more local inputs with several seeds ([Scored Tasks With A Time Limit](#scored-tasks-with-a-time-limit)).
+</Hint>
+
+6. **Which statement fits this page?** (a) "Print the minimum cost of a schedule; $n \le 18$." (b) "Output any valid assignment;
+   you get $10^9 \cdot$ (your value / best known) points." (c) "You are given 10 input files; submit an output for each; the
+   score depends on the length of your route." (d) "Find a point minimizing the sum of distances to $n$ points within $10^{-6}$."
+   (e) "Output a tour of length at most twice the optimum; the judge checks it."
+
+<Hint title="Answer">
+(a) not this page: exact, [bitmask DP](../../dp/bitmask-dp/). (b) this page: a scored task. (c) this page: output-only. (d) not this page: a convex continuous problem, [Gradient Descent](../gradient-descent/) or nested [ternary search](../../foundations/patterns/ternary-search/). (e) not this page: a guarantee is needed, [Metric TSP And k-Center](../metric-tsp-k-center/).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. AtCoder, JOI and IOI tasks are placed by feel. The VNOJ problems come from the
+practice list of the VNOI Wiki article on hill climbing and simulated annealing and are not verified yet (their statements were
+not read here). Heuristic tasks have no single "solved" state: the goal is a score you can improve by measurement.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'Introduction to Heuristics Contest B - Scoring', url: 'https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_b', note: 'the score function, written exactly as the statement defines it (The Loop, step 1)' },
+		{ judge: 'AtCoder', name: 'Introduction to Heuristics Contest C - Incremental Scoring', url: 'https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_c', note: 'delta evaluation of a one-day change in O(log D), checked exactly (Why It Works, with a kit)' },
+		{ judge: 'AtCoder', name: 'Introduction to Heuristics Contest A - AtCoder Contest Scheduling', url: 'https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_a', note: 'motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'AHC002 A - Walking on Tiles', url: 'https://atcoder.jp/contests/ahc002/tasks/ahc002_a', note: 'a path on a 50 × 50 tiled floor, each tile stepped on once, maximize the sum of the squares visited: randomized search or beam search over paths (Beam Search)' },
+		{ judge: 'AtCoder', name: 'JOI Spring Camp 2018 - Road Service', url: 'https://atcoder.jp/contests/joisc2018/tasks/joisc2018_e', note: 'output-only: add K roads to a tree to reduce the total distance; greedy, then hill climbing (Output-Only Tasks)' },
+		{ judge: 'VNOJ', name: 'VOI 2026 Bài 6 - Cắm trại', url: 'https://oj.vnoi.info/problem/voi26_camp', verified: false, note: 'the VOI 2026 task the VNOI Wiki article files under simulated annealing (statement not read here)' },
+		{ judge: 'VNOJ', name: 'VM 2015 Bài 03 - Cắt đồ thị', url: 'https://oj.vnoi.info/problem/vmcut', verified: false, note: 'a graph cut task from the same article list; flip-one-vertex moves with an O(degree) delta (statement not read here)' },
+		{ judge: 'VNOJ', name: 'VM 2014 Bài 19 - Sudoku', url: 'https://oj.vnoi.info/problem/vmsudoku', verified: false, note: 'from the same list: annealing with swaps inside a block, the score is the number of conflicts (statement not read here)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'AtCoder', name: 'AHC001 A - AtCoder Ad', url: 'https://atcoder.jp/contests/ahc001/tasks/ahc001_a', note: 'n ≤ 200 non-overlapping rectangles, each wanting an area and a point: annealing on rectangle edges with an O(n) validity check (Simulated Annealing: Schedules And Parameters)' },
+		{ judge: 'AtCoder', name: 'JOI Spring Camp 2020 - Legendary Dango Maker', url: 'https://atcoder.jp/contests/joisc2020/tasks/joisc2020_k', note: 'output-only: as many disjoint three-cell sticks as possible; the official review suggests annealing (Output-Only Tasks)' },
+		{ judge: 'AtCoder', name: 'JOI Spring Camp 2021 - Aerobatics', url: 'https://atcoder.jp/contests/joisc2021/tasks/joisc2021_a1', note: 'output-only: an order of points keeping the smallest turning angle large; bitmask DP for the tiny file, local search for the rest' },
+		{ judge: 'oj.uz', name: 'IOI 2017 - Nowruz', url: 'https://oj.uz/problem/view/IOI17_nowruz', note: 'output-only: a tree maze with many leaves; build a good maze, then improve it locally' },
+		{ judge: 'AtCoder', name: 'AHC014 A - RectJoin', url: 'https://atcoder.jp/contests/ahc014/tasks/ahc014_a', note: 'a sequence of operations where each changes what is possible later: beam search or randomized greedy with restarts (Beam Search)' },
+		{ judge: 'VNOJ', name: 'VNOI TST 2023 Bài 5', url: 'https://oj.vnoi.info/problem/tst23_e', verified: false, note: 'from the VNOI Wiki article list (statement not read here)' },
+		{ judge: 'VNOJ', name: 'Olympic Sinh viên 2023 Siêu cúp Bài 3 - Giao hàng', url: 'https://oj.vnoi.info/problem/olp_sc23_shipper', verified: false, note: 'from the VNOI Wiki article list: a delivery route (statement not read here)' },
+		{ judge: 'VNOJ', name: 'Rước đuốc Olympic', url: 'https://oj.vnoi.info/problem/torch', verified: false, note: 'from the VNOI Wiki local search and annealing lists (statement not read here)' },
+		{ judge: 'Codeforces', name: '1556H - DIY Tree', url: 'https://codeforces.com/problemset/problem/1556/H', rating: 3300, note: 'an exact problem that annealing is known to pass (Heuristics On Exact Problems); the intended solution is exact' },
+	]}
+/>
+
+For *AHC001 AtCoder Ad*:
+
+<Hint n={1}>
+Start every rectangle as the $1 \times 1$ square at its point; it is valid and scores something. A move pushes one edge of one rectangle out or in by a random amount; reject it if it overlaps another rectangle or loses the point.
+</Hint>
+
+<Hint n={2}>
+Only the moved company's satisfaction changes, so $\Delta$ is $O(1)$; the overlap check is $O(n)$. Anneal on the sum of satisfactions with $T$ in satisfaction units (between 0 and 1 per company).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Heuristic optimization: contest checklist">
+
+<MemoryHook title="Annealing" icon="key">Keep the best, walk anywhere: down while hot, only up when cold.</MemoryHook>
+
+**Key takeaways:**
+
+- Scorer first, written from the statement; it judges everything else ([The Loop](#the-loop)).
+- Greedy start, then moves with a fast $\Delta$; more moves per second is a better answer ([numbers](#how-far-it-scales)).
+- Annealing: keep worse moves with $e^{\Delta/T}$, $T$ from $t_0$ to $t_1$ over the budget; print the best ([Why It Works](#why-it-works)).
+- Tune by measurement on many local inputs, never by one run ([Variants](#simulated-annealing-schedules-and-parameters)).
+
+**Recognition cues:** "the score is …", partial points by quality, any valid output accepted, the input generator stated, output-only files, NP-hard objective.
+
+**Core to know by heart:**
+
+```cpp
+while (sa.step()) { long long before = score; apply(move);
+    if (!sa.accept(score - before)) undo(move);
+    if (score > best) best = score, best_sol = sol; }
+```
+
+**Before submitting:**
+
+- the stored score equals a full recomputation on random moves ([mistake 1](#common-mistakes));
+- print the best, not the current ([mistake 2](#common-mistakes));
+- the sign of `accept` matches max or min ([mistake 3](#common-mistakes));
+- the budget leaves a margin; the clock is read every ~100 moves ([mistake 5](#common-mistakes)).
+
+**Constraints ↔ complexity:** $O(\log n)$ or $O(1)$ per move → millions of moves in 2 s; $O(n)$ per move → only tens of thousands; output-only → minutes.
+
+</Aside>
+
+<TeacherNote>
+**50-minute lesson.**
+
+1. (5 min) The motivating statement: no optimum, a score. Problem B on the board: the definition of $S$.
+2. (10 min) The overview figure: greedy 21, hill climbing 29, annealing 37; why 29 is a trap (every neighbor worse).
+3. (10 min) The gap formula and the delta figure: $+3 - 36 + 12 = -21$; problem C as the check.
+4. (10 min) Step the visualizer: seed 25, the stuck phase, the kept worse move at iteration 16; then Guided Exercise 2 and 3 (too cold, too hot).
+5. (15 min) The code: `Annealer`, `change`, the loop; Common Mistakes 1–3 as the silent bugs.
+
+**Homework:** problems B and C, then A with hill climbing; strong students add annealing and compare on 20 local inputs.
+
+**100-minute lesson.** The 50 minutes above, then:
+
+6. (15 min) The tuning table: each row is one decision; students predict the order before seeing it.
+7. (15 min) Output-only strategy on Nowruz or Road Service; beam search with the editorial's lookahead greedy.
+8. (20 min) Lab: groups each change one parameter (temperatures, swap range, move mix), measure on 12 inputs with the kit's checker, report the mean.
+
+**Board example:** the small instance with the three schedules and the delta of day 3.
+
+**Questions to ask:** "Why must the annealing print the best and not the current?" "What does a temperature of 1000 do here?" "Why are swaps useful if one-day changes already reach every schedule?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 5; students also tune on one input and one seed and believe the noise.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- AtCoder Introduction to Heuristics Contest: [problem A](https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_a), [B](https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_b), [C](https://atcoder.jp/contests/intro-heuristics/tasks/intro_heuristics_c) (statements, scoring, samples, the beginner's guides on greedy and local search; read 2026-12-04), and the official [editorial](https://img.atcoder.jp/intro-heuristics/editorial.pdf) (wata, in Japanese: greedy, lookahead greedy, beam search, local search, delta evaluation, annealing with $T$ from 2000 to 600, larger neighborhoods, with their scores).
+- [VNOI Wiki: Thuật toán Hill Climbing và Simulated Annealing](https://wiki.vnoi.info/algo/search/hill-climbing-simulated-annealing) (Vietnamese, 2026-10): hill climbing on continuous and discrete functions, plateaus, annealing with a time-fixed run and the clock read every 128 iterations, and the practice list used above.
+- CP-Algorithms: [Simulated Annealing](https://cp-algorithms.com/num_methods/simulated_annealing.html) (energy, neighbor, the acceptance function, decay per step, the TSP example).
+- N. Metropolis, A. W. Rosenbluth, M. N. Rosenbluth, A. H. Teller, E. Teller, *Equation of state calculations by fast computing machines*, Journal of Chemical Physics 21, 1953.
+- S. Kirkpatrick, C. D. Gelatt, M. P. Vecchi, *Optimization by simulated annealing*, Science 220, 1983; V. Černý, *Thermodynamical approach to the traveling salesman problem*, Journal of Optimization Theory and Applications 45, 1985.
+- B. Hajek, *Cooling schedules for optimal annealing*, Mathematics of Operations Research 13(2), 1988.
+- IOI statements: [2017 Nowruz](https://ioinformatics.org/files/ioi2017problem1.pdf), [2010 Maze](https://ioinformatics.org/files/ioi2010problem7.pdf), [2019 Broken Line](https://ioinformatics.org/files/ioi2019problem4.pdf), [2012 Pebbling Odometer](https://ioinformatics.org/files/ioi2012problem1.pdf); JOI Spring Camp statements: [Road Service](https://www2.ioi-jp.org/camp/2018/2018-sp-tasks/day2/road-en.pdf), [Legendary Dango Maker](https://www2.ioi-jp.org/camp/2020/2020-sp-tasks/day4/dango2-en.pdf), [Aerobatics](https://www2.ioi-jp.org/camp/2021/2021-sp-tasks/day1/aerobatics-en.pdf) (read 2026-12-04).
+
+**Repo anchors:**
+
+- Template: [simulated-annealing.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/simulated-annealing.cpp) (with `simulated-annealing.test.cpp`)
+- Kits: [solutions/advanced/heuristic-optimization](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/advanced/heuristic-optimization) (Contest Scheduling, Incremental Scoring)
+- [Heuristic Optimization ladder](../../../practice/ladders/advanced/heuristic-optimization/), note [AtCoder Contest Scheduling](../../../practice/ladders/advanced/heuristic-optimization/contest-scheduling/)
+- [Heuristic Optimization hot sheet](../../../notebook/heuristic-optimization-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Metric TSP And k-Center](../metric-tsp-k-center/) (a guaranteed start plus 2-opt local search),
+[Approximation And Relaxation](../approximation-and-relaxation/) (when a factor must be proven),
+[Randomized Algorithms](../randomized-algorithms/) (randomness with guarantees), [Communication Tasks](../communication-tasks/)
+(the other non-standard olympiad format).
