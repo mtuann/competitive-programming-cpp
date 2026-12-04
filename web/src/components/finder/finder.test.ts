@@ -12,6 +12,7 @@ import {
 	buildItems,
 	clearFilters,
 	docHref,
+	emptyKind,
 	filterAndSort,
 	logCounts,
 	normalizeContest,
@@ -290,5 +291,17 @@ describe('official contest tasks', () => {
 		expect(stateFromParams(stateToParams(s))).toEqual(s);
 		expect(stateFromParams(new URLSearchParams('year=20x5')).year).toBe('');
 		expect(activeFilterCount(s)).toBe(3);
+	});
+});
+
+describe('empty state', () => {
+	const state = (status: FinderState['status']): FinderState => ({ ...DEFAULT_STATE, status });
+	it('says "nothing marked yet" when the reader filters by their own marks and has none', () => {
+		for (const s of ['todo', 'attempted', 'logged'] as const) expect(emptyKind(state(s), {})).toBe('empty');
+	});
+	it('says "no results" once anything is marked, or for other filters', () => {
+		expect(emptyKind(state('todo'), { x: 'solved' })).toBe('no-results');
+		expect(emptyKind(state('logged'), { x: 'todo' })).toBe('no-results');
+		for (const s of ['', 'new', 'solved', 'reviewed'] as const) expect(emptyKind(state(s), {})).toBe('no-results');
 	});
 });

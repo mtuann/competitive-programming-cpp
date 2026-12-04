@@ -19,6 +19,7 @@
 		bucketOptions,
 		buildItems,
 		clearFilters,
+		emptyKind,
 		difficultyOptions,
 		docHref,
 		filterAndSort,
@@ -46,6 +47,7 @@
 		type TopicCard,
 	} from './finder';
 	import { STRINGS, fmt } from './strings';
+	import EmptyState from '../visual/empty-state/EmptyState.svelte';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const t = $derived(STRINGS[lang]);
@@ -381,7 +383,11 @@
 	{:else if phase === 'error'}
 		<p class="cpv-error">{t.error}</p>
 	{:else if results.length === 0}
-		<p class="pf-empty">{t.empty}</p>
+		{#if emptyKind(f, log) === 'empty'}
+			<EmptyState kind="empty" {lang} actionLabel={t.clear} onaction={() => (f = clearFilters(f))} />
+		{:else}
+			<EmptyState kind="no-results" {lang} hint={t.empty} onaction={() => (f = clearFilters(f))} />
+		{/if}
 	{:else}
 		<ol class="pf-list">
 			{#each visible as item (item.id)}
@@ -917,13 +923,6 @@
 	}
 	.pf-more {
 		justify-content: center;
-	}
-	.pf-empty {
-		padding: 1.5rem;
-		text-align: center;
-		border: 1px dashed var(--pf-border);
-		border-radius: var(--cp-radius);
-		color: var(--sl-color-gray-2);
 	}
 	.pf-note {
 		color: var(--sl-color-gray-3);

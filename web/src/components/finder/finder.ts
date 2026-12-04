@@ -660,6 +660,16 @@ export function activeFilterCount(state: FinderState): number {
 	return FILTER_KEYS.filter((k) => state[k]).length;
 }
 
+/**
+ * Which empty state to show when the list has no results: 'empty' when the reader filters by their own marks
+ * (To do, Attempted, or anything marked) but has not marked any problem yet, so there is nothing to clear;
+ * 'no-results' otherwise (a filter combination matched nothing).
+ */
+export function emptyKind(state: FinderState, log: StatusLog): 'empty' | 'no-results' {
+	const ownList = state.status === 'todo' || state.status === 'attempted' || state.status === 'logged';
+	return ownList && Object.keys(log).length === 0 ? 'empty' : 'no-results';
+}
+
 // ------------------------------------------------------------------ status log
 
 export const LOG_KEY = 'cp-finder-log-v1';

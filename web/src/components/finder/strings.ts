@@ -31,6 +31,7 @@ export interface Strings {
 	showMore: string;
 	clear: string;
 	shuffle: string;
+	/** Hint under the "nothing matches" empty state (the title comes from EmptyState). */
 	empty: string;
 	loading: string;
 	error: string;
@@ -102,7 +103,7 @@ const en: Strings = {
 	showMore: 'Show {k} more',
 	clear: 'Clear filters',
 	shuffle: 'Shuffle',
-	empty: 'No problems match these filters. Try clearing one of them.',
+	empty: 'Remove one filter, or search with fewer words.',
 	loading: 'Loading problems…',
 	error: 'Could not load the problem catalog.',
 	links: {
@@ -216,7 +217,7 @@ const vi: Strings = {
 	showMore: 'Xem thêm {k} bài',
 	clear: 'Xóa bộ lọc',
 	shuffle: 'Xáo lại',
-	empty: 'Không có bài nào khớp với bộ lọc. Hãy thử bỏ bớt một điều kiện.',
+	empty: 'Bạn bỏ bớt một bộ lọc, hoặc tìm với ít từ hơn.',
 	loading: 'Đang tải danh sách bài…',
 	error: 'Không tải được danh sách bài.',
 	links: {

@@ -52,6 +52,9 @@ BUDGETS = {"html": 232 * KB, "js_plain": 36 * KB, "js_viz": 76 * KB}
 PAGE_JS_BUDGETS = {
     f"{SITE_BASE}/docs/authoring/viz-gallery/": 190 * KB,
     f"{SITE_BASE}/vi/docs/authoring/viz-gallery/": 190 * KB,
+    # The Problem Finder app; since phase B W8 its empty states draw the mascot (EmptyState), 42.7 KB on 2026-12-04.
+    f"{SITE_BASE}/docs/problem-finder/": 46 * KB,
+    f"{SITE_BASE}/vi/docs/problem-finder/": 46 * KB,
 }
 
 IMPORT_RE = re.compile(
