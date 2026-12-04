@@ -1,0 +1,624 @@
+---
+title: "Big Integers"
+description: "Arbitrary-precision integers in C++: a vector of base-10^9 limbs, least significant first, with sign handling; addition with carry, subtraction with borrow, comparison, schoolbook multiplication with the proof that every intermediate fits in 64 bits, multiplication and short division by a small int, reading and printing with zero padding; when __int128, Python or Karatsuba / FFT is the better tool."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/cpp-language
+related:
+  - topics/math/karatsuba-and-fast-multiplication
+  - topics/math/fft-ntt
+  - topics/math/modular-arithmetic
+  - topics/combinatorics/special-counting-sequences
+  - topics/foundations/expression-parsing
+  - topics/strings/lyndon-minimum-rotation
+templates:
+  - templates/math/big-integer.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page, batch W7c (roadmap W7 row 'Arbitrary-precision integers (add, subtract, multiply, short division), with Karatsuba on top'). Level 1: the only prerequisite is C++ For Contests (level 0); the arithmetic is school arithmetic on an array, and Karatsuba (level 2) builds on this page, not the other way round. pageType technique (one technique with a template, proofs and a kit). Proofs: representation invariant (limbs in [0, BASE), no zero limb at the top, zero is empty and never negative), addition (s <= 2 BASE - 1 < 2^31, carry 0 or 1), subtraction (s >= -BASE, the final borrow is 0 when |a| >= |b|), schoolbook (cur <= (B-1) + (B-1)^2 + (B-1) = B^2 - 1 < 2^63, and the carry never runs past limb |a| + |b| - 1), short division (rem < m, cur < m B < 2^63 for m < 2^31), printing with %09d. Carry-bound counterexample: summing column products first fits only 9 products in signed and 18 in unsigned 64-bit at base 10^9 (computed), 9.2e10 at base 10^4. Cross-checked with CP-Algorithms 'Arbitrary-Precision Arithmetic' and Knuth TAOCP vol. 2, 4.3.1. Motivating problem Library Checker Addition of Big Integers: task.md, info.toml (T <= 2e5, |A|, |B| < 10^2000000, total length <= 4000002, 5 s), verifier.cpp, checker.cpp (token compare) and example_00.in read from yosupo06/library-checker-problems on 2026-12-04; the validator accepts '-0'. Figure plan: overview yes (a 20-digit number cut into base-10^9 limbs, ArrayPointersView), step figures 5 (array-pointers engine, the template's add_abs, sub_abs, mul_abs, divmod_small on 9876543 and 345678 in base 100), visualizer yes (BigIntViz, array-pointers engine, base 100, opens on 9876543 * 345678), counterexample figure yes (padding); every printed number asserted in viz/big-integer/big-integer.test.ts. Template big-integer.cpp with big-integer.test.cpp (200000 random checks against __int128 with an independent printer, 3000 random big values with identities (a + b)(a - b) = a^2 - b^2, a (b + c) = ab + ac, q m + r = a, mul_small = mul_abs, string round trip, cmp against the sign of a - b; carry and borrow chains; the all-(BASE - 1) product of 300 limbs under UBSan). Kits: additionofbigintegers (8 edge cases, 4 max shapes, max 0.04 s, 15.5 MB), catalannumbers (Kattis Catalan Numbers, 6 edge cases, 3 max shapes, max 0.29 s). Injected bugs: see Generate Tests And Compare. Measured (Apple M4, g++-16 -O2): schoolbook 0.004 / 0.093 / 0.38 / 0.93 s at 10^4 / 5e4 / 10^5 / 1.5e5 digits each; 10^4! by mul_small 0.079 s. VNOJ: none (no big-number article in data/vnoj-index.json). Open questions: tiers of Kattis and AtCoder problems by feel; CF 1613A confirmed by the API only (rating 900)."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import BigIntViz from '~/components/viz/big-integer/BigIntViz.svelte';
+import { bigDemo, ADD, SUB, MUL, DIV, workedSteps, overview, counter } from '~/components/viz/big-integer/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
+
+`long long` stops at about $9.2 \cdot 10^{18}$ and `__int128` at about $1.7 \cdot 10^{38}$. When a statement asks for the exact value of a number with hundreds or millions of digits, store it as an array of **limbs**: digits in base $10^9$, least significant first. Then add, subtract, multiply and divide by a small number exactly as on paper, one limb at a time, with a carry. The only real traps are the bounds that keep every intermediate value inside 64 bits and the zeros when printing.
+
+## At A Glance
+
+- **Use when:** the answer is an exact integer too large for 64 or 128 bits and no modulus is given: "print $A + B$" or "$A \cdot B$" with $A, B$ of up to $10^5$–$2 \cdot 10^6$ digits, "print $n!$" or "the $n$-th Catalan / Fibonacci number" for $n$ in the thousands, "print the exact value, do not reduce it", "the numbers may have up to 10 000 digits", sums of $10^5$ numbers of 100 digits each.
+- **Do not use when:**
+  - the value fits in `long long` (about $9.2 \cdot 10^{18}$) or `__int128` (about $1.7 \cdot 10^{38}$): built-in types are simpler and faster ([C++ For Contests](../../foundations/cpp-language/#claim-2-the-type-is-safe-when-every-intermediate-value-fits));
+  - only the answer modulo $p$ is asked: reduce every step ([Modular Arithmetic](../modular-arithmetic/));
+  - only a comparison or the number of digits is asked (for example $x \cdot 10^p$ against $y \cdot 10^q$): compare lengths and leading digits, no arithmetic needed;
+  - both factors have more than about $10^5$ digits: schoolbook is $O(n m)$, use [Karatsuba](../karatsuba-and-fast-multiplication/) or [FFT / NTT](../fft-ntt/) for the product;
+  - the language is free: Python, Java `BigInteger` and Kotlin have big integers built in, and Python's are fast enough for $10^5$-digit additions and products.
+- **Key idea:** value $= \sum_i \text{mag}[i] \cdot 10^{9i}$ with $0 \le \text{mag}[i] \lt 10^9$, plus a sign. Each operation walks the limbs and keeps one small carry, borrow or remainder; one limb product $(10^9 - 1)^2 \approx 10^{18}$ still fits in a signed 64-bit integer as long as the carry is pushed at once.
+- **Complexity:** addition, subtraction, comparison, multiplication or division by a small int: $O(n)$ limb operations; schoolbook product of an $n$-limb and an $m$-limb number: $O(n m)$; memory $O(n)$, 4 bytes per 9 digits ([numbers](#how-far-it-scales)).
+- **Template:** [big-integer.cpp](#the-template): `Limbs` = `vector<int>`, 0-based, limb 0 least significant; `add_abs`, `sub_abs`, `cmp_abs`, `mul_abs`, `mul_small`, `divmod_small`, and `struct BigInt` with `+ - * < ==`, `divmod(a, m)`, `BigInt(string)`, `str()`.
+- **Main trap:** printing an inner limb without its leading zeros ([mistake 1](#common-mistakes)), a product of two `int` limbs computed in 32 bits ([mistake 3](#common-mistakes)), and `-0` or a wrong sign when the magnitudes are subtracted ([mistake 4](#common-mistakes)).
+- **After this page you can:**
+  1. store a signed big integer as base-$10^9$ limbs and read and print it with zero padding;
+  2. add, subtract and compare big integers, choosing the sign from the magnitudes;
+  3. multiply by schoolbook and prove that every intermediate value fits in `long long`;
+  4. multiply and divide by a small int, and decide between built-in types, this template, Karatsuba / FFT and Python from the limits;
+  5. (Going Deeper) choose another base, divide by a big number, and speed up the product.
+
+## Before You Start
+
+- **Integer types and their limits** ([C++ For Contests](../../foundations/cpp-language/)): `int` up to about $2.1 \cdot 10^9$, `long long` up to about $9.2 \cdot 10^{18}$; the type of `a * b` is the type of the operands, not of the variable it is stored in.
+- **`__int128`** ([C++ For Contests, special cases](../../foundations/cpp-language/#special-cases-and-optimizations)): a GCC/Clang extension up to about $1.7 \cdot 10^{38}$ that `cin` and `cout` cannot read or print directly.
+- **Integer division and remainder**: for $x \ge 0$, $m \ge 1$: $x = m \lfloor x/m \rfloor + (x \bmod m)$ with $0 \le x \bmod m \lt m$.
+- **School arithmetic**: column addition with a carry, column subtraction with a borrow, long multiplication, long division.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Does `long long x = 100000 * 100000;` store $10^{10}$?
+2. Which is larger, $2^{63}$ or $10^{18}$? And $2^{31}$ or $2 \cdot 10^9$?
+3. Compute $987 + 46$ and $1000 - 1$ on paper and say where each carry or borrow appears.
+
+<Hint title="Answers">
+1. No: `100000 * 100000` is computed in `int` and overflows (undefined behavior) before the assignment; write `100000LL * 100000`.
+2. $2^{63} \approx 9.22 \cdot 10^{18} \gt 10^{18}$, and $2^{31} = 2\,147\,483\,648 \gt 2 \cdot 10^9$. Both facts are used in the proofs below.
+3. $987 + 46 = 1033$: carries out of the units and the tens. $1000 - 1 = 999$: the borrow runs through all three zeros.
+</Hint>
+
+**Key terms**
+
+- **big integer** (arbitrary-precision integer): an integer stored in an array, as long as needed.
+- **limb:** one cell of that array, a digit in base $B$; here $B = 10^9$, so a limb holds 9 decimal digits.
+- **magnitude** `mag`: the absolute value as limbs; the **sign** is a separate flag.
+- **carry:** the amount passed to the next limb when a limb overflows $B$ (addition, multiplication).
+- **borrow:** the amount taken from the next limb when a limb goes below $0$ (subtraction).
+- **schoolbook multiplication:** every limb of one factor times every limb of the other, $O(n m)$.
+- **short division:** division by a number that fits in one machine word, done from the top limb down with a running remainder.
+- **zero padding:** printing a limb with exactly 9 digits, leading zeros included (`%09d`).
+
+## Motivating Problem: Addition Of Big Integers
+
+> $T$ cases; each gives two integers $A$ and $B$. Print $A + B$.
+> Limits: $1 \le T \le 2 \cdot 10^5$, $0 \le |A|, |B| \lt 10^{2\,000\,000}$; the total length of all $A$ and $B$ is at most $4\,000\,002$ characters. Time limit 5 seconds.
+
+This is Library Checker [Addition of Big Integers](https://judge.yosupo.jp/problem/addition_of_big_integers). **Input:** $T$, then one line `A B` per case (decimal, a `-` for negative numbers, no leading zeros). **Output:** one sum per line.
+
+| Sample input | Output |
+| --- | --- |
+| `9`<br />`47 10`<br />`50 10`<br />`3 -10`<br />`0 -10`<br />`-12 -34`<br />`12345678901234567890 98765432109876543210`<br />`-12345678901234567890 98765432109876543210`<br />`-12345678901234567890 -98765432109876543210`<br />`12345678901234567890 -12345678901234567890` | `57`<br />`60`<br />`-7`<br />`-10`<br />`-46`<br />`111111111011111111100`<br />`86419753208641975320`<br />`-111111111011111111100`<br />`0` |
+
+By hand: $3 + (-10)$ has different signs, so subtract the smaller magnitude from the larger, $10 - 3 = 7$, and take the sign of the larger one: $-7$. The last case gives $0$, which must be printed as `0`, never `-0`. A number with 2 million digits is far beyond any built-in type, so every case goes through limbs.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$B = 10^9$ is the base. A magnitude is a `vector<int> mag` with $\text{value} = \sum_{i} \text{mag}[i] \cdot B^{i}$, $0 \le \text{mag}[i] \lt B$, index 0 the least significant limb, and no zero limb at the top (so zero is the empty vector). $n = |\text{mag}|$ is the number of limbs, about the number of digits divided by 9.
+
+### Brute Force
+
+The paper method on a string of decimal digits works: walk the two strings from the right, add digit by digit with a carry. It is already $O(\text{digits})$, so for this problem it is not too slow; the brute force of the [kit](#generate-tests-and-compare) does exactly this. Its drawbacks show up later: one machine operation handles one digit out of a 64-bit register, multiplication costs $\text{digits}^2$ digit products (9² = 81 times more than with 9-digit limbs), and the digit strings mix storage with printing.
+
+### The Idea
+
+**1. Use a large base.** Group the digits in blocks of 9 from the right: each block is one limb, a number below $10^9$ that fits in an `int`.
+
+<ArrayPointersView frame={overview('en')} lang="en" />
+
+What to notice: the string is cut from the **right**, so the top limb can be short (`12`); the vector stores the limbs in the opposite order, limb 0 first, so that limb $i$ always has weight $10^{9i}$ and the carry moves to index $i + 1$.
+
+**2. Run school arithmetic on limbs.** Adding two limbs and a carry gives at most $2B - 1$, still an `int`. Multiplying two limbs gives at most $(B-1)^2 \approx 10^{18}$, which fits in `long long`; the proof that adding the old limb and the carry keeps it below $2^{63}$ is the heart of [Why It Works](#schoolbook-multiplication-fits-in-64-bits).
+
+**3. Keep the sign apart.** Store `neg` and the magnitude. $A + B$ with equal signs adds the magnitudes; with different signs it subtracts the smaller magnitude from the larger and takes the larger one's sign. Zero is never negative.
+
+**4. Print with padding.** The top limb is printed as it is; every other limb with exactly 9 digits (`%09d`), or the zeros inside the number disappear.
+
+### How Far It Scales
+
+**Addition and subtraction.** At the limits, two numbers of $2 \cdot 10^6$ digits are $222\,223$ limbs each: about $2.2 \cdot 10^5$ limb additions, plus reading and printing $4 \cdot 10^6$ characters. The full solution takes 0.04 s at most on all four max shapes of the kit (measured, Apple M4, g++ -O2), against 5 s allowed.
+
+**Multiplication.** Schoolbook does $n \cdot m$ limb products. Measured with `mul_abs` (two random numbers with the same number of digits):
+
+| Digits of each factor | Limb products | Time (measured) |
+| --- | --- | --- |
+| $10^4$ | $1.2 \cdot 10^6$ | 0.004 s |
+| $5 \cdot 10^4$ | $3.1 \cdot 10^7$ | 0.093 s |
+| $10^5$ | $1.2 \cdot 10^8$ | 0.38 s |
+| $1.5 \cdot 10^5$ | $2.8 \cdot 10^8$ | 0.93 s |
+| $2 \cdot 10^6$ (Library Checker multiplication) | $4.9 \cdot 10^{10}$ | about 150 s (extrapolated): use [Karatsuba](../karatsuba-and-fast-multiplication/#how-far-it-scales) or [NTT](../fft-ntt/) |
+
+<WillItPass rows={[{ ops: 4.9e10, label: 'schoolbook, 2·10⁶ digits each' }, { ops: 1.2e8, label: 'schoolbook, 10⁵ digits each (0.38 s measured)' }]} limit={5} caption="one product · 5 s" />
+
+**Small multiplications and divisions.** `mul_small` and `divmod_small` are one pass, $O(n)$. Computing $n!$ by $n - 1$ calls of `mul_small` costs $\sum_k \text{len}(k!)$ limb steps: $10^4!$ (35 660 digits) takes 0.079 s, $3 \cdot 10^4!$ (121 288 digits) 0.76 s (measured).
+
+**Memory.** 4 bytes per limb, so $4 \cdot 222\,223 \approx 0.9$ MB per $2 \cdot 10^6$-digit number. The addition solution holds two input strings (2 MB each), three limb vectors and the output buffer: 15.5 MB peak resident memory on the largest shape (measured). No recursion.
+
+## Worked Example, Step By Step
+
+Take $a = 9876543$ and $b = 345678$. To keep every limb readable, the figures use base $B = 100$ (two digits per limb, `%02d` when printing); the code is the template's, only `BASE` changes. In base 100, `a = [43, 65, 87, 9]` and `b = [78, 56, 34]`, limb 0 on the left. Each figure is one step of the [visualizer](#guided-exercise).
+
+### Step 1: Addition With Carries
+
+<ArrayPointersFrame demo={bigDemo} input={ADD} step={W.add} lang="en" />
+
+What to notice: $43 + 78 = 121$, $65 + 56 + 1 = 122$ and $87 + 34 + 1 = 122$ each exceed 99, so each keeps $s - 100$ and carries 1; the top limb is $9 + 0 + 1 = 10$. Result `[21, 22, 22, 10]`, that is $10\,222\,221$.
+
+### Step 2: Subtraction With Borrows
+
+<ArrayPointersFrame demo={bigDemo} input={SUB} step={W.sub} lang="en" />
+
+What to notice: $43 - 78 = -35$ borrows, giving limb $65$; then $65 - 1 - 56 = 8$, a limb below 10. The result `[65, 8, 53, 9]` is $9\,530\,865$ only if limb 1 is printed as `08`: this is the [counterexample](#counterexample-printing-without-padding) of the printer.
+
+### Step 3: Multiplication, First Row
+
+<ArrayPointersFrame demo={bigDemo} input={MUL} step={W.mulRow0} lang="en" />
+
+What to notice: row $i = 0$ multiplies $a[0] = 43$ by every limb of $b$ and adds into `c[0..3]`: $43 \cdot 78 = 3354$ leaves 54 and carries 33; $43 \cdot 56 + 33 = 2441$; $43 \cdot 34 + 24 = 1486$; the last carry 14 lands in `c[3]`. Every `cur` stays below $B^2 = 10\,000$.
+
+### Step 4: Multiplication, Done
+
+<ArrayPointersFrame demo={bigDemo} input={MUL} step={W.mul} lang="en" />
+
+What to notice: after four rows (12 limb products and 4 carry-only steps), `c = [54, 11, 63, 3, 41, 41, 3]` uses all $4 + 3 = 7$ limbs, so `trim` drops nothing: $9876543 \cdot 345678 = 3\,414\,103\,631\,154$.
+
+### Step 5: Short Division By 7
+
+<ArrayPointersFrame demo={bigDemo} input={DIV} step={W.div} lang="en" />
+
+What to notice: division goes from the **top** limb down: $9 / 7 = 1$ rem 2; $2 \cdot 100 + 87 = 287$, $287 / 7 = 41$ rem 0; $65 / 7 = 9$ rem 2; $243 / 7 = 34$ rem 5. Quotient `[34, 9, 41, 1]` $= 1\,410\,934$ (limb `09` padded again), remainder 5.
+
+## Guided Exercise
+
+The visualizer opens on $9876543 \cdot 345678$ in base 100. Choose the operation with `+`, `-`, `*` or `/`. Predict before you step.
+
+1. Before the run: how many limbs does `c` get, and how many limb products will there be?
+2. Enter `99999999 + 1`. How far does the carry run, and how many limbs does the result have?
+3. Enter `100000000 - 1`, then `1 - 100000000`. What does the second run do first?
+4. Enter `9999 * 9999`. What is the largest `cur` you see, and how close is it to the bound $B^2 - 1 = 9999$?
+5. Enter `1000001 / 3`. Which limb of the quotient needs padding when printed?
+
+<BigIntViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$4 + 3 = 7$ limbs and $4 \cdot 3 = 12$ products; each row also ends with one carry-only step when the last carry is not zero (here all four rows), so 16 inner steps.
+</Hint>
+
+<Hint title="Check 2">
+`[99, 99, 99, 99] + [1]`: every limb becomes 100, keeps 0 and carries 1; the loop runs one more time because `carry` is 1 (the `|| carry` in the loop condition). Result `[0, 0, 0, 0, 1]`, five limbs, $10^8$.
+</Hint>
+
+<Hint title="Check 3">
+$10^8 - 1$: the borrow runs through all four zero limbs and the top limb $1$ becomes $0$, so `trim` drops it: `[99, 99, 99, 99]`. For $1 - 10^8$ the first step swaps the operands, because `sub_abs` needs the larger magnitude first; the result is printed as $-99999999$.
+</Hint>
+
+<Hint title="Check 4">
+The largest `cur` is 9998 (at $i = 1$, $j = 1$: $9801 + 98 + 99$), just below $B^2 - 1 = 9999$. The bound $c + \text{carry} + a b \le (B-1) + (B-1) + (B-1)^2 = B^2 - 1$ is safe but not reached here.
+</Hint>
+
+<Hint title="Check 5">
+`[1, 0, 0, 1]` from the top: $1/3 = 0$ rem 1; $100/3 = 33$ rem 1; $100/3 = 33$ rem 1; $101/3 = 33$ rem 2. Quotient `[33, 33, 33, 0]`, `trim` drops the top zero, $333\,333$ rem 2. No limb is below 10 here; try `30609 / 3`: the quotient `[3, 2, 1]` prints as `10203`, with two padded limbs.
+</Hint>
+
+## Why It Works
+
+### The Representation Invariant
+
+Every magnitude produced by the template satisfies: (I1) $0 \le \text{mag}[i] \lt B$ for every $i$; (I2) the top limb is not 0 (zero is the empty vector); (I3) `neg` is false for zero. Under (I1) and (I2) the representation of a value is unique: it is its base-$B$ expansion. So `cmp_abs` may compare lengths first and then limbs from the top, and `==` is limb equality. Each routine below keeps (I1) and ends with `trim` (I2); `make_big` enforces (I3).
+
+### Addition And Subtraction
+
+**Addition.** Induction on $i$: before limb $i$, `carry` is 0 or 1. Then $s = \text{carry} + a_i + b_i \le 1 + 2(B - 1) = 2B - 1$, which is below $2^{31} - 1$ for $B = 10^9$ ($1\,999\,999\,999$), so `int` is enough. The stored limb is $s - B \cdot [s \ge B] \in [0, B)$ and the new carry is $[s \ge B] \in \{0, 1\}$. The identity $s = c_i + B \cdot \text{carry}_{\text{new}}$ summed with weights $B^i$ gives $\sum c_i B^i = A + B$: the loop ends only when both inputs and the carry are exhausted.
+
+**Subtraction, $|a| \ge |b|$.** Same induction with a borrow in $\{0, 1\}$: $s = a_i - \text{borrow} - b_i \ge 0 - 1 - (B - 1) = -B$, and $c_i = s + B \cdot [s \lt 0] \in [0, B)$. The total is $\sum c_i B^i = |a| - |b| + \text{borrow}_{\text{final}} \cdot B^{n}$. The left side is in $[0, B^n)$ and so is $|a| - |b|$ (because $|a| \ge |b|$), so the final borrow is $0$. The top limbs may be zero ($1000 - 999$), which is why `sub_abs` calls `trim`.
+
+**Signs.** With equal signs, $A + B = \pm(|A| + |B|)$. With different signs, $A + B = \pm(|A| - |B|)$ with the sign of the operand of larger magnitude; `cmp_abs` decides which magnitude to subtract from which, and a zero result is made non-negative by `make_big`.
+
+### Schoolbook Multiplication Fits In 64 Bits
+
+`mul_abs` adds $a_i \cdot b$ into `c` at offset $i$, one row per limb $a_i$, pushing the carry at every cell.
+
+**Claim.** Every `cur = c[i+j] + carry + a[i] * b[j]` satisfies $\text{cur} \le B^2 - 1$, and every `carry` is at most $B - 1$.
+
+*Proof.* Induction over the cells. Before each cell, $c[i+j] \le B - 1$ (I1, every cell is reduced modulo $B$ when written) and $\text{carry} \le B - 1$. So $\text{cur} \le (B - 1) + (B - 1) + (B - 1)^2 = B^2 - 1$, and the new carry is $\lfloor \text{cur}/B \rfloor \le B - 1$. For $B = 10^9$, $B^2 - 1 \approx 10^{18} \lt 2^{63} - 1 \approx 9.22 \cdot 10^{18}$: `long long` holds it, with a factor 9 to spare.
+
+**No write past the end.** After row $i$, `c` holds $(a_0 + \dots + a_i B^i) \cdot |b| \lt B^{i+1} \cdot B^{|b|}$, so its nonzero limbs have index at most $i + |b| \le |a| + |b| - 1$: the carry never leaves the vector. The final `trim` removes the at most one zero limb at the top.
+
+**Why the carry must be pushed at once.** A tempting faster form first adds all products of a column, $\text{col}_k = \sum_{i+j=k} a_i b_j$, and carries once at the end. With $B = 10^9$, each product can be $(B-1)^2 \approx 10^{18}$, so a signed 64-bit column holds only $\lfloor (2^{63} - 1)/(B-1)^2 \rfloor = 9$ products and an unsigned one 18: any factor longer than 18 limbs can overflow. The [counterexample](#counterexample-summing-columns-before-carrying) shows it; [Going Deeper](#choosing-the-base) gives the bases where delayed carries are safe.
+
+### Short Division
+
+`divmod_small` reads the limbs from the top with a running remainder $r$. *Invariant:* after processing limbs $n-1, \dots, i$, the quotient limbs written so far are those of $\lfloor P / m \rfloor$ and $r = P \bmod m$, where $P = \sum_{k \ge i} a_k B^{k-i}$ is the number formed by those limbs. Step: $P' = P \cdot B + a_{i-1}$, so $\text{cur} = r B + a_{i-1}$, the new limb is $\lfloor \text{cur}/m \rfloor$ and the new remainder $\text{cur} \bmod m$. The limb is below $B$ because $r \le m - 1$ gives $\text{cur} \lt m B$. And $\text{cur} \lt m B \lt 2^{31} \cdot 10^9 \approx 2.1 \cdot 10^{18} \lt 2^{63}$, so the divisor may be any `int` up to $2^{31} - 1$. `mul_small` is the same argument upward: $\text{cur} \lt B m + m \lt 2^{63}$.
+
+### Counterexample: Printing Without Padding
+
+The difference of the worked example, `[65, 8, 53, 9]` in base 100, printed limb by limb with `%d`:
+
+<ArrayPointersView frame={counter('en')} lang="en" />
+
+What to notice: $9876543 - 345678 = 9\,530\,865$, but printing limb 1 as `8` instead of `08` gives `953865`, a different number with one digit less. In base $10^9$ the same happens to any inner limb below $10^8$: `1000000007` has the limbs `[7, 1]` and prints as `17`.
+
+### Counterexample: Summing Columns Before Carrying
+
+Take both factors with 19 limbs of $B - 1 = 999\,999\,999$. Column 18 receives 19 products of $(B-1)^2 = 999\,999\,998\,000\,000\,001$ each, $1.9 \cdot 10^{19}$ in all, more than $2^{64} - 1 \approx 1.84 \cdot 10^{19}$: an unsigned accumulator wraps and the product is silently wrong. The template test multiplies two 300-limb numbers of all $B - 1$ and checks $(B^{300} - 1)^2 + 2(B^{300} - 1) + 1 = B^{600}$; the column-sum version fails it.
+
+## Implementation
+
+```text
+add_abs(a, b):  carry = 0; for i while i < max(|a|, |b|) or carry:
+                    s = carry + a[i] + b[i];  c[i] = s mod B;  carry = s >= B
+sub_abs(a, b):  (|a| >= |b|) borrow = 0; for i < |a|:
+                    s = a[i] - borrow - b[i];  borrow = s < 0;  c[i] = s + B*borrow;  trim(c)
+mul_abs(a, b):  c = 0 (|a| + |b| limbs); for i: carry = 0; for j while j < |b| or carry:
+                    cur = c[i+j] + carry + a[i]*b[j];  c[i+j] = cur mod B;  carry = cur / B;  trim(c)
+divmod_small(a, m):  rem = 0; for i from the top: cur = a[i] + rem*B; a[i] = cur / m; rem = cur mod m;  trim(a)
+```
+
+### The Template
+
+<CodeFromFile path="templates/math/big-integer.cpp" mark="45-54,56-66,68-81,83-92,116-136,148-152" />
+
+- **Lines 45–54, `add_abs`:** the loop runs while either input has limbs **or** a carry is pending, so a final carry becomes a new top limb. `s` is at most $2B - 1$, an `int` ([proof](#addition-and-subtraction)).
+- **Lines 56–66, `sub_abs`:** requires $|a| \ge |b|$ (the caller checks with `cmp_abs`); `trim` removes the zero limbs a subtraction can leave at the top.
+- **Lines 68–81, `mul_abs`:** `(long long)a[i] * b[j]` casts **before** multiplying; the carry is pushed inside the inner loop, which is what keeps `cur` at most $B^2 - 1$ ([proof](#schoolbook-multiplication-fits-in-64-bits)). The `|| carry` lets the last carry of a row land in `c[i + |b|]`.
+- **Lines 83–92, `divmod_small`:** from the top limb down; the divisor is below $2^{31}$, so `rem * BASE` fits.
+- **Lines 116–136, reading and printing:** the string is cut into blocks of 9 digits from the right; `trim` removes leading zeros of the input; `"-0"` becomes zero. `str()` prints the top limb with `to_string` and every other limb with `%09d`.
+- **Lines 148–152, `operator+`:** equal signs add magnitudes; different signs subtract the smaller magnitude from the larger and take the larger one's sign. `make_big` clears the sign of zero. Subtraction is `a + (-b)`; the product's sign is `a.neg != b.neg`.
+- `mul_small` (lines 94–104) and the signed `divmod` (lines 166–171, quotient truncated toward zero and remainder with the sign of `a`, like C++ `/` and `%`) complete the toolkit.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.cpp" mark="85-96" />
+
+Implementation notes:
+
+- The solution keeps only the routines it needs (`trim`, `cmp_abs`, `add_abs`, `sub_abs`, reading, printing) and works on magnitudes with two sign flags; the `BigInt` struct would do the same with a few more copies.
+- `cin` with `sync_with_stdio(false)` reads the $4 \cdot 10^6$ characters in a few milliseconds; the answers are collected in one string and written with one `fwrite`.
+- The case "different signs, equal magnitudes" gives an empty vector; `print` writes `0` for it, never `-0`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Printing inner limbs without padding.**
+
+```cpp
+for (int i = n - 1; i >= 0; --i) printf("%d", mag[i]);   // WRONG: drops the zeros inside the number
+```
+
+Test: `1000000000 7` prints `17` instead of `1000000007` ([counterexample](#counterexample-printing-without-padding)). Fix: `%d` for the top limb only, `%09d` for the others.
+
+**2. Cutting the string into limbs from the left.**
+
+```cpp
+for (int k = 0; k < len; k += 9) mag.push_back(stoi(s.substr(k, 9)));   // WRONG: blocks must end at the right end
+```
+
+Test: `"1234567890"` becomes the blocks `123456789`, `0` instead of `1`, `234567890`. Fix: cut from the right ([the template](#the-template), lines 118–122), so only the top block may be short.
+
+**3. A limb product computed in `int`.** <BugBadge bug="overflow" />
+
+```cpp
+long long cur = c[i + j] + carry + a[i] * b[j];   // WRONG: a[i] * b[j] is int * int
+```
+
+Test: $9876543 \cdot 345678$ in base $10^9$; UBSan reports `9876543 * 345678 cannot be represented in type 'int'`. Fix: `(long long)a[i] * b[j]`. The same applies to `rem * BASE` in short division (`6 * 1000000000` overflows `int`).
+
+**4. Wrong sign or `-0` in mixed-sign addition.**
+
+```cpp
+if (a.neg != b.neg) return make(a.neg, sub_abs(a.mag, b.mag));   // WRONG: needs |a| >= |b|, sign of the larger
+```
+
+Test: `3 -10` must give `-7`; subtracting the larger magnitude from the smaller underflows (the final borrow is 1). And `-5 5` must print `0`, not `-0`. Fix: compare magnitudes first, then normalize the sign of zero.
+
+**5. Forgetting the last carry or `trim`.**
+
+```cpp
+for (size_t i = 0; i < max(a.size(), b.size()); ++i) ...   // WRONG: no "|| carry"
+```
+
+Test: `999999999 1` prints `0` instead of `1000000000`. And without `trim` after a subtraction, $10^{18} - 1$ keeps a zero top limb and prints `0999999999999999999`.
+
+**6. Dividing before multiplying in an exact recurrence.** In $C_{n+1} = C_n \cdot 2(2n+1) / (n+2)$ the division is exact only after the multiplication: `divmod_small(c, n + 2)` first turns $C_1 = 1$ into 0. Test: Kattis Catalan Numbers sample, $C_2$ prints `0` instead of `2`.
+
+## Generate Tests And Compare
+
+Bugs in big-integer code hide at the limb boundaries: a carry that runs through many $B - 1$ limbs, a borrow through zeros, an inner limb below $10^8$, a result that is exactly zero. The generators list those inputs explicitly.
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Addition of Big Integers (motivating) | one decimal digit per cell (base 10), signs by cases | 8 |
+| Catalan Numbers ([ladder](#practice-ladder)) | $C_n = \sum C_i C_{n-1-i}$ on decimal strings | 6 |
+| template | `__int128` for small values (independent printer); identities on random big values | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.gen.cpp" mark="11-20" />
+
+The marked lines are the edge list. Small inputs have up to 6 cases of at most 30 digits, with lengths near the limb width (8, 9, 10, 17, 18, 19 digits), runs of 9s and 0s, and one case in five with $A = -B$ or $B = 0$. Max inputs: one borrow chain over $2 \cdot 10^6$ digits ($10^{1999999} - (10^{1999999} - 1) = 1$), $2 \cdot 10^5$ short cases, two random negative $2 \cdot 10^6$-digit numbers ($4\,000\,002$ characters, the exact limit), and 2000 cases of about 1000 digits with half of them $A = -B$.
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh additionofbigintegers 500` in `solutions/math/big-integer` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/big-integer.cpp templates/math/big-integer.test.cpp solutions/math/big-integer --max 3` from the repo root.
+
+**What the kit caught.** In the solution: `%d` for inner limbs ([mistake 1](#common-mistakes)) and the carry test `s > BASE` instead of `s >= BASE` were caught by edge case 3; dropping `trim` in `sub_abs` (mistake 5), subtracting without comparing magnitudes (mistake 4), the wrong sign for $|a| \lt |b|$ and adding without the incoming carry were caught by edge case 1 (the sample); comparing limbs from the bottom in `cmp_abs` by edge case 5. In the template test: the `int` limb product (mistake 3) and an `int` remainder in `divmod_small` were reported by UBSan; `%d` printing failed the `1000000007` assert; a negative zero failed the representation check; the column-sum product failed the all-$(B - 1)$ block. In the Catalan kit: dividing first (mistake 6), an `int` multiplier and a `mul_small` loop without `|| carry` failed edge case 1, and `%d` printing failed edge case 4.
+
+**When a big-integer test fails,** print both answers limb by limb (index, value) instead of as decimal strings: a wrong carry shows as one limb off by 1 and its neighbor off by $B$; a missing padding shows as a correct limb list with a short string.
+
+**Edge-case checklist for big integers:**
+
+- zero in every position: $0 + 0$, $A + 0$, $A - A$, $0 \cdot A$, $0 / m$; `-0` in the input;
+- carry chains through $B - 1$ limbs ($999\ldots9 + 1$) and borrow chains through zero limbs ($10^{k} - 1$);
+- inner limbs below $10^8$ (padding): $10^9 + 7$, results like `1000000000`;
+- numbers whose digit count is a multiple of 9, and one more or less (8, 9, 10, 18, 19 digits);
+- all four sign combinations, $|A| \lt |B|$ and $|A| \gt |B|$, $A = -B$;
+- very different lengths (1 digit and $10^6$ digits);
+- the largest products (all limbs $B - 1$) under UBSan.
+
+The addition generator covers all of them except products and divisions, which the template test and the Catalan kit cover.
+
+## Going Deeper
+
+The core built signed big integers with the four school operations. This layer chooses other bases, divides by a big number, speeds up the product (where Karatsuba and FFT take over), and lists the shortcuts: `__int128`, Python, and number systems that avoid big integers altogether.
+
+## Variants
+
+### Choosing The Base
+
+| Base $B$ | Limb product $(B-1)^2$ | Products per 64-bit signed column | Use |
+| --- | --- | --- | --- |
+| $10$ | 81 | about $10^{17}$ | brute forces, teaching |
+| $10^4$ | $\approx 10^8$ | $9.2 \cdot 10^{10}$ | delayed carries, [Karatsuba](../karatsuba-and-fast-multiplication/) (its template uses it), FFT with doubles |
+| $10^6$ | $\approx 10^{12}$ | $9.2 \cdot 10^6$ | delayed carries up to about 9 million limbs |
+| $10^9$ | $\approx 10^{18}$ | 9 | this page: immediate carries only |
+| $2^{32}$ | $\approx 1.8 \cdot 10^{19}$ | 0 (needs `unsigned __int128` or a split) | libraries (GMP); printing in decimal costs a conversion |
+
+A decimal base ($10^k$) makes reading and printing a simple cut and pad. A binary base makes the arithmetic faster but needs a base conversion for decimal output, which by itself costs $O(n^2)$ naively.
+
+**Pitfall:** when you change `BASE`, change `WIDTH` and the `%09d` format with it.
+
+### Division By A Big Number
+
+Long division ($A$ by a multi-limb $D$) estimates each quotient limb from the top two limbs of the remainder and the top limb of $D$, corrects it by at most 2 after normalizing $D$ so that its top limb is at least $B/2$, and subtracts $q \cdot D$: Knuth's Algorithm D (TAOCP vol. 2, 4.3.1), $O(n m)$. A simpler contest form finds each quotient limb by binary search over $[0, B)$ with a `mul_small` and a comparison: $O(n m \log B)$, enough for a few thousand digits. For millions of digits (Library Checker [Division of Big Integers](https://judge.yosupo.jp/problem/division_of_big_integers)), compute $1/D$ by Newton's iteration with fast multiplication ([Polynomial / FPS](../polynomial-fps/) uses the same Newton step for series).
+
+**Pitfall:** the remainder must satisfy $0 \le r \lt D$ after the last correction; test with $D$ whose top limb is 1 and with $A = D \cdot q - 1$.
+
+### Faster Products
+
+- **Karatsuba**: three half-size products instead of four, $O(n^{1.585})$: [Karatsuba Multiplication](../karatsuba-and-fast-multiplication/), with its own kit for Library Checker Multiplication of Big Integers.
+- **FFT / NTT**: the product of the limb arrays is a convolution; one FFT-based convolution and one carry pass give $O(n \log n)$: [FFT / NTT](../fft-ntt/). Use small limbs (base $10^3$–$10^4$) so that the convolution's coefficients stay exact.
+- **Squaring** needs only about half the limb products: $c_{i+j}$ gets $2 a_i a_j$ for $i \lt j$ plus $a_i^2$.
+
+### Signed Division Conventions
+
+The template's `divmod` truncates toward zero, like C++ for built-in types: $-7 / 2 = -3$, remainder $-1$. Python and mathematics use the floor: $-7 // 2 = -4$, remainder $1$. To get the floor, subtract 1 from the quotient and add $m$ to the remainder when the remainder is nonzero and has the opposite sign of $m$.
+
+**Pitfall:** the same input gives different answers in the two conventions; read the statement's definition of division.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| $A \pm B$, comparison, exact sums of many long numbers | the template (`BigInt`, `+ - <`) |
+| product with factors up to about $10^5$ digits | `mul_abs` (schoolbook) |
+| $n!$, $\binom{n}{k}$, Catalan numbers, conversions between bases | `mul_small` and `divmod_small` |
+| products of $10^5$–$10^6$ digits | [Karatsuba](../karatsuba-and-fast-multiplication/) or [FFT / NTT](../fft-ntt/) |
+| division by a big number | [long division](#division-by-a-big-number) |
+
+## Special Cases And Optimizations
+
+- **`__int128` first.** Up to about $1.7 \cdot 10^{38}$ (38 digits), `__int128` is exact and fast. It has no `cin` / `cout`: read it digit by digit and print it by repeated division by 10 ([C++ For Contests](../../foundations/cpp-language/#special-cases-and-optimizations)). Kattis Three Powers needs $3^{63} \approx 1.1 \cdot 10^{30}$, inside `__int128`.
+- **Avoiding big integers.** Many "huge number" statements only need a property: the value modulo $p$ ([Modular Arithmetic](../modular-arithmetic/)), the number of digits ($\lfloor \log_{10} x \rfloor + 1$), a comparison of $x \cdot 10^p$ by length and leading digits, an overflow test (is the product above $10^{18}$? check `a > LIMIT / b` before multiplying, AtCoder ABC169 B), or prime exponents (a factorial stored as its factorization).
+- **Python.** Python's `int` is a big integer in base $2^{30}$ with Karatsuba multiplication; where Python is allowed and the numbers have up to about $10^5$ digits, `print(int(a) + int(b))` is the whole solution. The decimal conversion is the slow part: reading and printing one $2 \cdot 10^6$-digit number took about 3.4 s with Python 3.13 (measured), so the motivating problem is a risk in Python. Since Python 3.11 (and the security releases of 3.7–3.10 from September 2022), converting a string of more than 4300 digits to `int` raises an error unless `sys.set_int_max_str_digits(0)` is called first.
+- **Many small additions.** Summing $10^5$ numbers of 100 digits: add into one accumulator in place (no new vector per addition), $O(\text{total digits})$.
+- **Reuse buffers.** In tight loops (like $n!$), call `mul_small` in place on one vector instead of returning a new one.
+- **Fast output.** Building the answer in one string and writing it once is faster than `cout` per limb.
+
+## Connections And History
+
+- **Karatsuba and FFT.** A big integer is a polynomial evaluated at $x = B$: the product of the limb arrays is the convolution of the coefficients, followed by a carry pass. [Karatsuba](../karatsuba-and-fast-multiplication/) and [FFT / NTT](../fft-ntt/) compute that convolution faster than schoolbook; this page's carry pass and printing are the end of both pipelines.
+- **Modular arithmetic as the alternative.** When only a residue is needed, [Modular Arithmetic](../modular-arithmetic/) keeps every number below the modulus; the Chinese remainder theorem can rebuild an exact big result from several residues (Garner's algorithm, [Chinese Remainder](../chinese-remainder/)).
+- **Counting sequences.** Catalan numbers, factorials and binomials grow exponentially; exact values beyond about $n = 35$ need this page ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)).
+- **History.** The school algorithms are the classical ones Knuth analyzes in *The Art of Computer Programming*, vol. 2, §4.3.1 ("The Classical Algorithms"), including Algorithm D for long division. Karatsuba (1962) showed that multiplication can beat $n^2$; Schönhage and Strassen (1971) reached $O(n \log n \log \log n)$ and Harvey and van der Hoeven (2019) $O(n \log n)$. In contests, base $10^9$ with `vector<int>` is the usual form (CP-Algorithms, "Arbitrary-Precision Arithmetic").
+
+## Check Yourself
+
+1. In base $10^9$, what are the limbs of $10^{18} + 7$, and what does a printer without padding output?
+
+<Hint title="Answer">
+$10^{18} + 7 = 1 \cdot B^2 + 0 \cdot B + 7$: `mag = [7, 0, 1]`. Without padding it prints `1` `0` `7` = `107`; with padding `1` `000000000` `000000007`.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+long long divmod_small(vector<int>& a, int m) {
+    int rem = 0;
+    for (int i = (int)a.size() - 1; i >= 0; --i) {
+        long long cur = a[i] + rem * 1000000000;
+        a[i] = cur / m; rem = cur % m;
+    }
+    trim(a);
+    return rem;
+}
+```
+
+<Hint title="Answer">
+`rem * 1000000000` is `int * int`: with $m = 7$ and a remainder of 6 it is $6 \cdot 10^9$, an overflow. Input: $a = 6 \cdot 10^9 + 1$ (`[1, 6]`), $m = 7$. Fix: `long long rem` (or `rem * 1000000000LL`).
+</Hint>
+
+3. The bound $\text{cur} \le B^2 - 1$ used $c[i+j] \le B - 1$ and $\text{carry} \le B - 1$. Does it still hold if you add each row's products into `c` without reducing and carry only at the end of the row?
+
+<Hint title="Answer">
+No. Without reducing, `c[k]` can grow to about one full product per earlier row, so after $r$ rows it is up to about $r (B-1)^2$; with $B = 10^9$ a signed 64-bit cell overflows after 9 rows. The invariant "$c[k] \lt B$ before each cell" is exactly what the immediate carry keeps ([counterexample](#counterexample-summing-columns-before-carrying)).
+</Hint>
+
+4. Is `sub_abs(a, b)` correct when $|a| \lt |b|$ but `a.size() == b.size()`?
+
+<Hint title="Answer">
+No: the final borrow is 1 and the stored limbs are $|a| - |b| + B^n$, the $B$-complement. Example in base 100: `[1] - [2]` gives `[99]`. That is why `operator+` calls `cmp_abs` first.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "big integers" or name the better tool.
+
+   - (a) Print $\binom{2000}{1000}$ exactly.
+   - (b) Print $\binom{2000}{1000} \bmod (10^9 + 7)$.
+   - (c) Print the product of $10^5$ numbers $A_i \le 10^{18}$, or $-1$ if it exceeds $10^{18}$.
+   - (d) Two numbers with $10^6$ digits each: print their product.
+   - (e) $N \le 2 \cdot 10^4$ numbers below $2^{63}$: is their sum divisible by $N$?
+   - (f) Print the sum of $10^4$ numbers with 500 digits each.
+
+<Hint title="Answer">
+(a) big integers: `mul_small` and `divmod_small` ($\binom{n}{k+1} = \binom{n}{k} (n-k)/(k+1)$), 600 digits. (b) a trap: [Modular Arithmetic](../modular-arithmetic/) with factorials and inverses. (c) a trap: test `a > LIMIT / b` before each product (AtCoder ABC169 B); a zero anywhere makes the answer 0. (d) big integers with [Karatsuba](../karatsuba-and-fast-multiplication/) or [FFT / NTT](../fft-ntt/): schoolbook needs about $1.2 \cdot 10^{10}$ limb products. (e) a trap: the sum is below $2^{63} \cdot 2 \cdot 10^4 \approx 1.8 \cdot 10^{23}$, so `__int128` holds it (or sum the residues modulo $N$; Kattis Another Candies). (f) big integers: `add_abs` into one accumulator, $5 \cdot 10^6$ digits in total.
+</Hint>
+
+6. (Going Deeper) Why is base $10^4$ the usual choice for FFT-based big multiplication and base $10^9$ for schoolbook?
+
+<Hint title="Answer">
+FFT computes the column sums $\sum_{i+j=k} a_i b_j$ with all carries delayed; with base $10^4$ a column of $n$ products is below $n \cdot 10^8$, small enough that the floating-point rounding of a `double` FFT stays below $0.5$ for $n$ up to about $10^5$–$10^6$ in practice (and exact in `long long` far beyond). Schoolbook carries at every cell, so the larger base $10^9$ is safe and gives 81 times fewer products than base 10 for the same number.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Kattis and AtCoder tiers are by feel; the Codeforces problem carries its rating.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Library Checker', name: 'Addition of Big Integers', url: 'https://judge.yosupo.jp/problem/addition_of_big_integers', note: 'the motivating problem, solved in full above' },
+		{ judge: 'Kattis', name: 'Simple Addition', url: 'https://open.kattis.com/problems/simpleaddition', note: 'two positive numbers below 10^10000: add_abs and the padded printer only (The Template)' },
+		{ judge: 'AtCoder', name: 'ABC169 B - Multiplication 2', url: 'https://atcoder.jp/contests/abc169/tasks/abc169_b', note: 'no big integer: a zero check and an overflow test before each product (Special Cases And Optimizations)' },
+		{ judge: 'Codeforces', name: '1613A - Long Comparison', url: 'https://codeforces.com/problemset/problem/1613/A', rating: 900, verified: false, note: 'compare x·10^p by length and leading digits, no arithmetic (Do not use when)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Catalan Numbers', url: 'https://open.kattis.com/problems/catalan', note: 'C(n+1) = C(n)·2(2n+1)/(n+2) with mul_small and an exact divmod_small (Short Division); solved note with a kit' },
+		{ judge: 'Kattis', name: 'Three Powers', url: 'https://open.kattis.com/problems/threepowers', note: 'the binary digits of n − 1 pick powers of 3 up to 3^63: __int128 or mul_small, and the printing (Special Cases And Optimizations)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Library Checker', name: 'Multiplication of Big Integers', url: 'https://judge.yosupo.jp/problem/multiplication_of_big_integers', note: '2·10^6 digits: schoolbook is far too slow, Karatsuba or NTT plus this page\'s carry pass and printing (Faster Products)' },
+		{ judge: 'Library Checker', name: 'Division of Big Integers', url: 'https://judge.yosupo.jp/problem/division_of_big_integers', note: 'quotient and remainder by a big divisor (Division By A Big Number)' },
+	]}
+/>
+
+For *Three Powers*:
+
+<Hint n={1}>
+Subsets ordered by their sum are ordered like binary numbers: subset $k$ (counting from 0) contains $3^i$ exactly when bit $i$ of $k$ is 1, because $3^i \gt 3^0 + \dots + 3^{i-1}$. The $n$-th set is subset $n - 1$.
+</Hint>
+
+<Hint n={2}>
+$n \lt 10^{19} \lt 2^{64}$, so bits 0..63 are enough and the largest power is $3^{63} \approx 1.1 \cdot 10^{30}$: read $n$ as `unsigned long long`, keep the powers in `__int128` (or as `BigInt` with `mul_small(·, 3)`) and write your own printer. The sample shows the format `{ 3, 9 }` and `{ }`.
+</Hint>
+
+For *Long Comparison*:
+
+<Hint n={1}>
+$x \le 10^6$ has at most 7 digits; compare the total lengths $\text{len}(x_1) + p_1$ and $\text{len}(x_2) + p_2$ first.
+</Hint>
+
+<Hint n={2}>
+If the lengths are equal, pad the shorter of $x_1$, $x_2$ with zeros on the right until both have the same number of digits, then compare them as numbers.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Big Integers: contest checklist">
+
+<MemoryHook title="Big integers" icon="key">Store it backward, print it forward, pad the middle.</MemoryHook>
+
+**Key takeaways:**
+
+- limbs base $10^9$, limb 0 least significant, no zero limb at the top, zero never negative ([invariant](#the-representation-invariant));
+- add / subtract: one carry or borrow in $\{0, 1\}$; signs from `cmp_abs` ([proof](#addition-and-subtraction));
+- schoolbook: `cur` at most $B^2 - 1 \lt 2^{63}$ only with the carry pushed at once ([proof](#schoolbook-multiplication-fits-in-64-bits)).
+
+**Recognition cues:** an exact answer with hundreds to millions of digits and no modulus; $n!$ or Catalan numbers for $n$ in the thousands; sums of many long numbers.
+
+**Core to know by heart:**
+
+```cpp
+for (size_t i = 0; i < max(a.size(), b.size()) || carry; ++i) {
+    int s = carry + (i < a.size() ? a[i] : 0) + (i < b.size() ? b[i] : 0);
+    carry = s >= BASE; c.push_back(carry ? s - BASE : s);
+}
+printf("%d", c.back()); for (int i = (int)c.size() - 2; i >= 0; --i) printf("%09d", c[i]);
+```
+
+**Before submitting:**
+
+- `%09d` for inner limbs ([mistake 1](#common-mistakes)); cut the input from the right (mistake 2);
+- `(long long)` before every limb product (mistake 3);
+- compare magnitudes before subtracting; print `0`, never `-0` (mistake 4);
+- `|| carry` and `trim` (mistake 5).
+
+**Limits ↔ complexity:** add / subtract / small multiply or divide: $O(\text{digits})$, $4 \cdot 10^6$ digits in 0.04 s; schoolbook product: up to about $10^5$ digits per factor in under half a second; beyond that, Karatsuba or FFT.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Why `long long` is not enough: $2^{63}$, $25!$, a 100-digit input.
+2. (10 min) The representation: cut `12345678901234567890` into limbs on the board, from the right; store limb 0 first.
+3. (10 min) Addition and subtraction with the visualizer in base 100; students predict each carry and borrow.
+4. (10 min) The sign rule and zero; the sample of the motivating problem.
+5. (10 min) Printing: the padding counterexample `9530865` vs `953865`.
+
+**Homework:** Simple Addition, Addition of Big Integers; Check Yourself 1 and 4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Schoolbook multiplication in base 100 on the board; derive the bound $(B-1) + (B-1) + (B-1)^2 = B^2 - 1$.
+7. (10 min) The column-sum counterexample: 9 or 18 products of $10^{18}$; why Karatsuba uses base $10^4$.
+8. (10 min) Short division from the top; Catalan numbers by multiply-then-divide.
+9. (10 min) Run the kit; inject mistakes 1 and 3 and see which case catches them.
+
+**Homework:** Catalan Numbers, Three Powers; strong students read Division By A Big Number.
+
+**Board example:** $9876543 \pm 345678$ in base 100: `[43, 65, 87, 9]` and `[78, 56, 34]`, with the carries 1, 1, 1, 0 and the limb `08`.
+
+**Questions to ask:** "Why limb 0 first and not last?" "Why can the carry in addition only be 0 or 1?" "What breaks if we sum all column products first?"
+
+**Typical mistakes:** Common Mistakes 1 (padding), 3 (`int` product) and 4 (sign and `-0`).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [CP-Algorithms: Arbitrary-Precision Arithmetic](https://cp-algorithms.com/algebra/big-integer.html) (base $10^9$, `vector<int>` least significant first, the same addition, subtraction, short multiplication, schoolbook and short division loops, printing with `%09d`).
+- D. E. Knuth, *The Art of Computer Programming*, vol. 2, 3rd ed., §4.3.1 "The Classical Algorithms" (Algorithms A, S, M and D: addition, subtraction, multiplication and long division with their carry bounds).
+- Library Checker, [Addition of Big Integers](https://judge.yosupo.jp/problem/addition_of_big_integers), [Multiplication of Big Integers](https://judge.yosupo.jp/problem/multiplication_of_big_integers) and [Division of Big Integers](https://judge.yosupo.jp/problem/division_of_big_integers) (statements, validators and generators in the library-checker-problems repository).
+- Python documentation, [Integer string conversion length limitation](https://docs.python.org/3/library/stdtypes.html#int-max-str-digits) (the 4300-digit limit since 3.11).
+
+**Repo anchors:**
+
+- Template: [big-integer.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/big-integer.cpp) and its stress test `big-integer.test.cpp`
+- [Big Integers ladder](../../../practice/ladders/math/big-integer/): [Addition of Big Integers](../../../practice/ladders/math/big-integer/additionofbigintegers/), [Catalan Numbers](../../../practice/ladders/math/big-integer/catalannumbers/)
+- [Big Integers hot sheet](../../../notebook/big-integer-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Karatsuba Multiplication](../karatsuba-and-fast-multiplication/) (the first product faster than $n^2$), [FFT / NTT](../fft-ntt/) (products in $O(n \log n)$), and [Modular Arithmetic](../modular-arithmetic/) (when only a residue is needed).

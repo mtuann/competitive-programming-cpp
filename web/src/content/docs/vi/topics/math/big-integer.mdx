@@ -1,0 +1,625 @@
+---
+title: "Số nguyên lớn"
+description: "Số nguyên độ chính xác tùy ý trong C++: vectơ các limb cơ số 10^9, limb thấp nhất đứng đầu, có xử lý dấu; cộng có nhớ, trừ có mượn, so sánh, nhân tay kèm chứng minh mọi giá trị trung gian vừa 64 bit, nhân và chia cho một số nhỏ, đọc và in có đệm số 0; khi nào __int128, Python hoặc Karatsuba / FFT là công cụ tốt hơn."
+level: 1
+difficulty: core
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 85
+prerequisites:
+  - topics/foundations/cpp-language
+related:
+  - topics/math/karatsuba-and-fast-multiplication
+  - topics/math/fft-ntt
+  - topics/math/modular-arithmetic
+  - topics/combinatorics/special-counting-sequences
+  - topics/foundations/expression-parsing
+  - topics/strings/lyndon-minimum-rotation
+templates:
+  - templates/math/big-integer.cpp
+translation:
+  sourceHash: "c7cb96f14fdf"
+  status: draft
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import ArrayPointersView from '~/components/viz/engines/array-pointers/ArrayPointersView.svelte';
+import BigIntViz from '~/components/viz/big-integer/BigIntViz.svelte';
+import { bigDemo, ADD, SUB, MUL, DIV, workedSteps, overview, counter } from '~/components/viz/big-integer/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+
+*Lộ trình cốt lõi (45 phút):* đọc từ đây tới [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Lộ trình luyện tập](#lộ-trình-luyện-tập) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (85 phút):* cả trang.
+
+`long long` dừng ở khoảng $9{,}2 \cdot 10^{18}$ và `__int128` ở khoảng $1{,}7 \cdot 10^{38}$. Khi đề bài hỏi giá trị chính xác của một số có hàng trăm hay hàng triệu chữ số, hãy lưu nó thành một mảng các **limb**: các chữ số trong cơ số $10^9$, limb thấp nhất đứng đầu. Sau đó cộng, trừ, nhân và chia cho một số nhỏ đúng như làm trên giấy, từng limb một, kèm phép nhớ. Bẫy thật sự chỉ có hai: các cận giữ mọi giá trị trung gian trong 64 bit, và các số 0 khi in.
+
+## Nhìn nhanh
+
+- **Dùng khi:** đáp án là một số nguyên chính xác quá lớn cho 64 hay 128 bit và đề không cho modulo: "in $A + B$" hoặc "$A \cdot B$" với $A, B$ có tới $10^5$–$2 \cdot 10^6$ chữ số, "in $n!$" hoặc "số Catalan / Fibonacci thứ $n$" với $n$ cỡ vài nghìn, "in giá trị chính xác, không lấy dư", "các số có thể có tới 10 000 chữ số", tổng của $10^5$ số mỗi số 100 chữ số.
+- **Không dùng khi:**
+  - giá trị vừa `long long` (khoảng $9{,}2 \cdot 10^{18}$) hoặc `__int128` (khoảng $1{,}7 \cdot 10^{38}$): kiểu dựng sẵn đơn giản và nhanh hơn ([C++ cho thi đấu](../../foundations/cpp-language/#khẳng-định-2-kiểu-an-toàn-khi-mọi-giá-trị-trung-gian-đều-vừa));
+  - đề chỉ hỏi đáp án theo modulo $p$: lấy dư ở mọi bước ([Số học modulo](../modular-arithmetic/));
+  - đề chỉ hỏi một phép so sánh hay số chữ số (ví dụ $x \cdot 10^p$ so với $y \cdot 10^q$): so độ dài và các chữ số đầu, không cần tính;
+  - cả hai thừa số có hơn khoảng $10^5$ chữ số: nhân tay là $O(n m)$, hãy dùng [Karatsuba](../karatsuba-and-fast-multiplication/) hoặc [FFT / NTT](../fft-ntt/) cho phép nhân;
+  - được chọn ngôn ngữ: Python, Java `BigInteger` và Kotlin có sẵn số nguyên lớn, và số nguyên của Python đủ nhanh cho phép cộng và nhân các số $10^5$ chữ số.
+- **Ý tưởng chính:** giá trị $= \sum_i \text{mag}[i] \cdot 10^{9i}$ với $0 \le \text{mag}[i] \lt 10^9$, cộng thêm một dấu. Mỗi phép toán đi qua các limb và giữ một số nhớ, số mượn hoặc số dư nhỏ; một tích limb $(10^9 - 1)^2 \approx 10^{18}$ vẫn vừa số nguyên 64 bit có dấu, miễn là phép nhớ được đẩy đi ngay.
+- **Độ phức tạp:** cộng, trừ, so sánh, nhân hoặc chia cho một số nhỏ: $O(n)$ phép tính limb; nhân tay một số $n$ limb với một số $m$ limb: $O(n m)$; bộ nhớ $O(n)$, 4 byte cho 9 chữ số ([các con số](#chạy-được-tới-đâu)).
+- **Template:** [big-integer.cpp](#template): `Limbs` = `vector<int>`, đánh chỉ số từ 0, limb 0 thấp nhất; `add_abs`, `sub_abs`, `cmp_abs`, `mul_abs`, `mul_small`, `divmod_small`, và `struct BigInt` với `+ - * < ==`, `divmod(a, m)`, `BigInt(string)`, `str()`.
+- **Bẫy chính:** in một limb bên trong mà mất các số 0 ở đầu ([lỗi 1](#lỗi-thường-gặp)), tích hai limb `int` tính trong 32 bit ([lỗi 3](#lỗi-thường-gặp)), và `-0` hoặc sai dấu khi trừ các trị tuyệt đối ([lỗi 4](#lỗi-thường-gặp)).
+- **Học xong bạn có thể:**
+  1. lưu một số nguyên lớn có dấu thành các limb cơ số $10^9$, đọc và in nó có đệm số 0;
+  2. cộng, trừ và so sánh số nguyên lớn, chọn dấu theo trị tuyệt đối;
+  3. nhân tay và chứng minh mọi giá trị trung gian vừa `long long`;
+  4. nhân và chia cho một số nhỏ, và chọn giữa kiểu dựng sẵn, template này, Karatsuba / FFT và Python theo giới hạn;
+  5. (Đi sâu hơn) chọn cơ số khác, chia cho một số lớn, và tăng tốc phép nhân.
+
+## Trước khi bắt đầu
+
+- **Các kiểu số nguyên và giới hạn của chúng** ([C++ cho thi đấu](../../foundations/cpp-language/)): `int` tới khoảng $2{,}1 \cdot 10^9$, `long long` tới khoảng $9{,}2 \cdot 10^{18}$; kiểu của `a * b` là kiểu của các toán hạng, không phải của biến nhận kết quả.
+- **`__int128`** ([C++ cho thi đấu, trường hợp đặc biệt](../../foundations/cpp-language/#trường-hợp-đặc-biệt-và-tối-ưu)): phần mở rộng của GCC/Clang, tới khoảng $1{,}7 \cdot 10^{38}$, mà `cin` và `cout` không đọc hay in trực tiếp được.
+- **Phép chia nguyên và số dư**: với $x \ge 0$, $m \ge 1$: $x = m \lfloor x/m \rfloor + (x \bmod m)$ với $0 \le x \bmod m \lt m$.
+- **Số học ở trường**: cộng cột có nhớ, trừ cột có mượn, nhân nhiều chữ số, chia dài.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được dẫn trước.
+
+1. `long long x = 100000 * 100000;` có lưu được $10^{10}$ không?
+2. Số nào lớn hơn, $2^{63}$ hay $10^{18}$? Còn $2^{31}$ hay $2 \cdot 10^9$?
+3. Tính $987 + 46$ và $1000 - 1$ trên giấy và chỉ ra chỗ có nhớ hoặc mượn.
+
+<Hint title="Đáp án">
+1. Không: `100000 * 100000` được tính trong `int` và tràn số (hành vi không xác định) trước khi gán; hãy viết `100000LL * 100000`.
+2. $2^{63} \approx 9{,}22 \cdot 10^{18} \gt 10^{18}$, và $2^{31} = 2\,147\,483\,648 \gt 2 \cdot 10^9$. Cả hai sự kiện đều dùng trong các chứng minh bên dưới.
+3. $987 + 46 = 1033$: nhớ ở hàng đơn vị và hàng chục. $1000 - 1 = 999$: phép mượn đi qua cả ba chữ số 0.
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| big integer (arbitrary-precision integer) | số nguyên lớn | số nguyên lưu trong một mảng, dài bao nhiêu cũng được |
+| limb | limb (khối chữ số) | một ô của mảng đó, một chữ số trong cơ số $B$; ở đây $B = 10^9$, nên một limb chứa 9 chữ số thập phân |
+| magnitude | trị tuyệt đối (magnitude) | `mag`: giá trị tuyệt đối dưới dạng các limb; **dấu** là một cờ riêng |
+| carry | phép nhớ (carry) | lượng chuyển sang limb kế tiếp khi một limb vượt $B$ (cộng, nhân) |
+| borrow | phép mượn (borrow) | lượng lấy từ limb kế tiếp khi một limb xuống dưới $0$ (trừ) |
+| schoolbook multiplication | nhân tay (schoolbook) | mọi limb của thừa số này nhân với mọi limb của thừa số kia, $O(n m)$ |
+| short division | chia cho số nhỏ (short division) | chia cho một số vừa một từ máy, làm từ limb cao nhất xuống với một số dư chạy |
+| zero padding | đệm số 0 (zero padding) | in một limb với đúng 9 chữ số, kể cả các số 0 ở đầu (`%09d`) |
+
+## Bài toán mở đầu: Addition Of Big Integers
+
+> $T$ bộ test; mỗi bộ cho hai số nguyên $A$ và $B$. In $A + B$.
+> Giới hạn: $1 \le T \le 2 \cdot 10^5$, $0 \le |A|, |B| \lt 10^{2\,000\,000}$; tổng độ dài của mọi $A$ và $B$ không quá $4\,000\,002$ ký tự. Giới hạn thời gian 5 giây.
+
+Đây là bài [Addition of Big Integers](https://judge.yosupo.jp/problem/addition_of_big_integers) của Library Checker. **Đầu vào:** $T$, rồi mỗi bộ một dòng `A B` (thập phân, dấu `-` cho số âm, không có số 0 ở đầu). **Đầu ra:** mỗi tổng một dòng.
+
+| Ví dụ đầu vào | Đầu ra |
+| --- | --- |
+| `9`<br />`47 10`<br />`50 10`<br />`3 -10`<br />`0 -10`<br />`-12 -34`<br />`12345678901234567890 98765432109876543210`<br />`-12345678901234567890 98765432109876543210`<br />`-12345678901234567890 -98765432109876543210`<br />`12345678901234567890 -12345678901234567890` | `57`<br />`60`<br />`-7`<br />`-10`<br />`-46`<br />`111111111011111111100`<br />`86419753208641975320`<br />`-111111111011111111100`<br />`0` |
+
+Làm tay: $3 + (-10)$ khác dấu, nên lấy trị tuyệt đối lớn trừ trị tuyệt đối nhỏ, $10 - 3 = 7$, và lấy dấu của số lớn hơn: $-7$. Bộ cuối cho $0$, phải in là `0`, không bao giờ là `-0`. Một số 2 triệu chữ số vượt xa mọi kiểu dựng sẵn, nên mọi bộ test đều phải đi qua limb.
+
+## Từ vét cạn đến ý tưởng
+
+### Ký hiệu
+
+$B = 10^9$ là cơ số. Một trị tuyệt đối là `vector<int> mag` với $\text{giá trị} = \sum_{i} \text{mag}[i] \cdot B^{i}$, $0 \le \text{mag}[i] \lt B$, chỉ số 0 là limb thấp nhất, và không có limb 0 ở đầu cao (nên số 0 là vectơ rỗng). $n = |\text{mag}|$ là số limb, xấp xỉ số chữ số chia 9.
+
+### Vét cạn
+
+Cách làm trên giấy với một xâu chữ số thập phân vẫn đúng: đi hai xâu từ phải sang, cộng từng chữ số kèm phép nhớ. Nó đã là $O(\text{số chữ số})$, nên với bài này không chậm; lời giải vét cạn của [bộ test](#sinh-test-và-so-sánh) làm đúng như vậy. Nhược điểm lộ ra về sau: một phép tính máy chỉ xử lý một chữ số trong một thanh ghi 64 bit, phép nhân tốn $\text{số chữ số}^2$ phép nhân chữ số (gấp 9² = 81 lần so với limb 9 chữ số), và xâu chữ số trộn lẫn việc lưu trữ với việc in.
+
+### Ý tưởng
+
+**1. Dùng cơ số lớn.** Gom các chữ số thành khối 9 chữ số từ bên phải: mỗi khối là một limb, một số nhỏ hơn $10^9$ vừa một `int`.
+
+<ArrayPointersView frame={overview('vi')} lang="vi" />
+
+Điều cần để ý: xâu được cắt từ **bên phải**, nên limb cao nhất có thể ngắn (`12`); vectơ lưu các limb theo thứ tự ngược lại, limb 0 trước, để limb $i$ luôn có trọng số $10^{9i}$ và phép nhớ đi sang chỉ số $i + 1$.
+
+**2. Làm số học ở trường trên các limb.** Cộng hai limb và một số nhớ được nhiều nhất $2B - 1$, vẫn là `int`. Nhân hai limb được nhiều nhất $(B-1)^2 \approx 10^{18}$, vừa `long long`; chứng minh rằng cộng thêm limb cũ và số nhớ vẫn giữ giá trị dưới $2^{63}$ là trọng tâm của [Vì sao đúng](#nhân-tay-vừa-64-bit).
+
+**3. Tách riêng dấu.** Lưu `neg` và trị tuyệt đối. $A + B$ cùng dấu thì cộng các trị tuyệt đối; khác dấu thì lấy trị tuyệt đối lớn trừ trị tuyệt đối nhỏ và lấy dấu của số lớn hơn. Số 0 không bao giờ âm.
+
+**4. In có đệm số 0.** Limb cao nhất in nguyên dạng; mọi limb khác in đúng 9 chữ số (`%09d`), nếu không các số 0 bên trong số sẽ biến mất.
+
+### Chạy được tới đâu
+
+**Cộng và trừ.** Ở giới hạn, hai số $2 \cdot 10^6$ chữ số là $222\,223$ limb mỗi số: khoảng $2{,}2 \cdot 10^5$ phép cộng limb, cộng thêm đọc và in $4 \cdot 10^6$ ký tự. Lời giải đầy đủ chạy nhiều nhất 0,04 giây trên cả bốn dạng test lớn của bộ test (đo trên Apple M4, g++ -O2), trong khi được phép 5 giây.
+
+**Phép nhân.** Nhân tay làm $n \cdot m$ phép nhân limb. Đo với `mul_abs` (hai số ngẫu nhiên cùng số chữ số):
+
+| Số chữ số mỗi thừa số | Phép nhân limb | Thời gian (đo được) |
+| --- | --- | --- |
+| $10^4$ | $1{,}2 \cdot 10^6$ | 0,004 s |
+| $5 \cdot 10^4$ | $3{,}1 \cdot 10^7$ | 0,093 s |
+| $10^5$ | $1{,}2 \cdot 10^8$ | 0,38 s |
+| $1{,}5 \cdot 10^5$ | $2{,}8 \cdot 10^8$ | 0,93 s |
+| $2 \cdot 10^6$ (phép nhân của Library Checker) | $4{,}9 \cdot 10^{10}$ | khoảng 150 s (ngoại suy): hãy dùng [Karatsuba](../karatsuba-and-fast-multiplication/#chạy-được-tới-đâu) hoặc [NTT](../fft-ntt/) |
+
+<WillItPass rows={[{ ops: 4.9e10, label: 'nhân tay, mỗi số 2·10⁶ chữ số' }, { ops: 1.2e8, label: 'nhân tay, mỗi số 10⁵ chữ số (đo được 0,38 s)' }]} limit={5} caption="một phép nhân · 5 s" />
+
+**Nhân và chia cho số nhỏ.** `mul_small` và `divmod_small` là một lượt, $O(n)$. Tính $n!$ bằng $n - 1$ lần gọi `mul_small` tốn $\sum_k \text{len}(k!)$ bước limb: $10^4!$ (35 660 chữ số) mất 0,079 s, $3 \cdot 10^4!$ (121 288 chữ số) 0,76 s (đo được).
+
+**Bộ nhớ.** 4 byte mỗi limb, nên $4 \cdot 222\,223 \approx 0{,}9$ MB cho một số $2 \cdot 10^6$ chữ số. Lời giải bài cộng giữ hai xâu đầu vào (mỗi xâu 2 MB), ba vectơ limb và bộ đệm đầu ra: đỉnh bộ nhớ thường trú 15,5 MB trên test lớn nhất (đo được). Không có đệ quy.
+
+## Ví dụ minh họa từng bước
+
+Lấy $a = 9876543$ và $b = 345678$. Để mọi limb dễ đọc, các hình dùng cơ số $B = 100$ (hai chữ số mỗi limb, in bằng `%02d`); code là code của template, chỉ đổi `BASE`. Trong cơ số 100, `a = [43, 65, 87, 9]` và `b = [78, 56, 34]`, limb 0 ở bên trái. Mỗi hình là một bước của [công cụ trực quan](#bài-tập-có-hướng-dẫn).
+
+### Bước 1: phép cộng có nhớ
+
+<ArrayPointersFrame demo={bigDemo} input={ADD} step={W.add} lang="vi" />
+
+Điều cần để ý: $43 + 78 = 121$, $65 + 56 + 1 = 122$ và $87 + 34 + 1 = 122$ đều vượt 99, nên mỗi lần giữ $s - 100$ và nhớ 1; limb cao nhất là $9 + 0 + 1 = 10$. Kết quả `[21, 22, 22, 10]`, tức $10\,222\,221$.
+
+### Bước 2: phép trừ có mượn
+
+<ArrayPointersFrame demo={bigDemo} input={SUB} step={W.sub} lang="vi" />
+
+Điều cần để ý: $43 - 78 = -35$ phải mượn, cho limb $65$; rồi $65 - 1 - 56 = 8$, một limb nhỏ hơn 10. Kết quả `[65, 8, 53, 9]` chỉ là $9\,530\,865$ khi limb 1 được in là `08`: đây là [phản ví dụ](#phản-ví-dụ-in-không-đệm-số-0) của hàm in.
+
+### Bước 3: phép nhân, hàng đầu tiên
+
+<ArrayPointersFrame demo={bigDemo} input={MUL} step={W.mulRow0} lang="vi" />
+
+Điều cần để ý: hàng $i = 0$ nhân $a[0] = 43$ với mọi limb của $b$ và cộng vào `c[0..3]`: $43 \cdot 78 = 3354$ để lại 54 và nhớ 33; $43 \cdot 56 + 33 = 2441$; $43 \cdot 34 + 24 = 1486$; số nhớ cuối 14 rơi vào `c[3]`. Mọi `cur` đều nhỏ hơn $B^2 = 10\,000$.
+
+### Bước 4: phép nhân, hoàn tất
+
+<ArrayPointersFrame demo={bigDemo} input={MUL} step={W.mul} lang="vi" />
+
+Điều cần để ý: sau bốn hàng (12 phép nhân limb và 4 bước chỉ có số nhớ), `c = [54, 11, 63, 3, 41, 41, 3]` dùng hết $4 + 3 = 7$ limb, nên `trim` không bỏ gì: $9876543 \cdot 345678 = 3\,414\,103\,631\,154$.
+
+### Bước 5: chia cho 7
+
+<ArrayPointersFrame demo={bigDemo} input={DIV} step={W.div} lang="vi" />
+
+Điều cần để ý: phép chia đi từ limb **cao nhất** xuống: $9 / 7 = 1$ dư 2; $2 \cdot 100 + 87 = 287$, $287 / 7 = 41$ dư 0; $65 / 7 = 9$ dư 2; $243 / 7 = 34$ dư 5. Thương `[34, 9, 41, 1]` $= 1\,410\,934$ (limb `09` lại cần đệm), số dư 5.
+
+## Bài tập có hướng dẫn
+
+Công cụ trực quan mở với $9876543 \cdot 345678$ trong cơ số 100. Chọn phép toán bằng `+`, `-`, `*` hoặc `/`. Hãy đoán trước khi bấm.
+
+1. Trước khi chạy: `c` có bao nhiêu limb, và sẽ có bao nhiêu phép nhân limb?
+2. Nhập `99999999 + 1`. Số nhớ chạy tới đâu, và kết quả có bao nhiêu limb?
+3. Nhập `100000000 - 1`, rồi `1 - 100000000`. Lần chạy thứ hai làm gì trước tiên?
+4. Nhập `9999 * 9999`. `cur` lớn nhất bạn thấy là bao nhiêu, và nó gần cận $B^2 - 1 = 9999$ đến đâu?
+5. Nhập `1000001 / 3`. Limb nào của thương cần đệm khi in?
+
+<BigIntViz client:visible lang="vi" />
+
+<Hint title="Kiểm tra 1">
+$4 + 3 = 7$ limb và $4 \cdot 3 = 12$ phép nhân; mỗi hàng còn kết thúc bằng một bước chỉ có số nhớ khi số nhớ cuối khác 0 (ở đây cả bốn hàng), nên có 16 bước bên trong.
+</Hint>
+
+<Hint title="Kiểm tra 2">
+`[99, 99, 99, 99] + [1]`: mỗi limb thành 100, giữ 0 và nhớ 1; vòng lặp chạy thêm một lần vì `carry` bằng 1 (phần `|| carry` trong điều kiện lặp). Kết quả `[0, 0, 0, 0, 1]`, năm limb, $10^8$.
+</Hint>
+
+<Hint title="Kiểm tra 3">
+$10^8 - 1$: phép mượn đi qua cả bốn limb 0 và limb cao nhất $1$ thành $0$, nên `trim` bỏ nó: `[99, 99, 99, 99]`. Với $1 - 10^8$ bước đầu tiên đổi chỗ hai toán hạng, vì `sub_abs` cần trị tuyệt đối lớn hơn đứng trước; kết quả in là $-99999999$.
+</Hint>
+
+<Hint title="Kiểm tra 4">
+`cur` lớn nhất là 9998 (tại $i = 1$, $j = 1$: $9801 + 98 + 99$), ngay dưới $B^2 - 1 = 9999$. Cận $c + \text{carry} + a b \le (B-1) + (B-1) + (B-1)^2 = B^2 - 1$ an toàn nhưng ở đây không đạt tới.
+</Hint>
+
+<Hint title="Kiểm tra 5">
+`[1, 0, 0, 1]` từ đầu cao: $1/3 = 0$ dư 1; $100/3 = 33$ dư 1; $100/3 = 33$ dư 1; $101/3 = 33$ dư 2. Thương `[33, 33, 33, 0]`, `trim` bỏ số 0 ở đầu, $333\,333$ dư 2. Ở đây không có limb nào nhỏ hơn 10; hãy thử `30609 / 3`: thương `[3, 2, 1]` in ra `10203`, với hai limb được đệm.
+</Hint>
+
+## Vì sao đúng
+
+### Bất biến của cách biểu diễn
+
+Mọi trị tuyệt đối mà template tạo ra đều thỏa: (I1) $0 \le \text{mag}[i] \lt B$ với mọi $i$; (I2) limb cao nhất khác 0 (số 0 là vectơ rỗng); (I3) `neg` sai với số 0. Với (I1) và (I2), cách biểu diễn một giá trị là duy nhất: chính là khai triển cơ số $B$ của nó. Vì vậy `cmp_abs` có thể so độ dài trước rồi so các limb từ đầu cao, và `==` là so bằng từng limb. Mỗi hàm dưới đây giữ (I1) và kết thúc bằng `trim` (I2); `make_big` bảo đảm (I3).
+
+### Phép cộng và phép trừ
+
+**Phép cộng.** Quy nạp theo $i$: trước limb $i$, `carry` bằng 0 hoặc 1. Khi đó $s = \text{carry} + a_i + b_i \le 1 + 2(B - 1) = 2B - 1$, nhỏ hơn $2^{31} - 1$ với $B = 10^9$ ($1\,999\,999\,999$), nên `int` là đủ. Limb được lưu là $s - B \cdot [s \ge B] \in [0, B)$ và số nhớ mới là $[s \ge B] \in \{0, 1\}$. Đẳng thức $s = c_i + B \cdot \text{carry}_{\text{mới}}$ cộng với trọng số $B^i$ cho $\sum c_i B^i = A + B$: vòng lặp chỉ dừng khi cả hai đầu vào và số nhớ đều hết.
+
+**Phép trừ, $|a| \ge |b|$.** Cùng phép quy nạp với số mượn trong $\{0, 1\}$: $s = a_i - \text{borrow} - b_i \ge 0 - 1 - (B - 1) = -B$, và $c_i = s + B \cdot [s \lt 0] \in [0, B)$. Tổng là $\sum c_i B^i = |a| - |b| + \text{borrow}_{\text{cuối}} \cdot B^{n}$. Vế trái nằm trong $[0, B^n)$ và $|a| - |b|$ cũng vậy (vì $|a| \ge |b|$), nên số mượn cuối bằng $0$. Các limb cao có thể bằng 0 ($1000 - 999$), đó là lý do `sub_abs` gọi `trim`.
+
+**Dấu.** Cùng dấu thì $A + B = \pm(|A| + |B|)$. Khác dấu thì $A + B = \pm(|A| - |B|)$ với dấu của toán hạng có trị tuyệt đối lớn hơn; `cmp_abs` quyết định lấy trị tuyệt đối nào trừ trị tuyệt đối nào, và `make_big` làm kết quả 0 thành không âm.
+
+### Nhân tay vừa 64 bit
+
+`mul_abs` cộng $a_i \cdot b$ vào `c` ở vị trí lệch $i$, mỗi limb $a_i$ một hàng, đẩy số nhớ đi ở từng ô.
+
+**Khẳng định.** Mọi `cur = c[i+j] + carry + a[i] * b[j]` thỏa $\text{cur} \le B^2 - 1$, và mọi `carry` không quá $B - 1$.
+
+*Chứng minh.* Quy nạp theo các ô. Trước mỗi ô, $c[i+j] \le B - 1$ (I1, mọi ô đều được lấy dư theo $B$ khi ghi) và $\text{carry} \le B - 1$. Vậy $\text{cur} \le (B - 1) + (B - 1) + (B - 1)^2 = B^2 - 1$, và số nhớ mới là $\lfloor \text{cur}/B \rfloor \le B - 1$. Với $B = 10^9$, $B^2 - 1 \approx 10^{18} \lt 2^{63} - 1 \approx 9{,}22 \cdot 10^{18}$: `long long` chứa được, còn dư gấp 9 lần.
+
+**Không ghi quá cuối mảng.** Sau hàng $i$, `c` chứa $(a_0 + \dots + a_i B^i) \cdot |b| \lt B^{i+1} \cdot B^{|b|}$, nên các limb khác 0 có chỉ số không quá $i + |b| \le |a| + |b| - 1$: số nhớ không bao giờ rời khỏi vectơ. `trim` cuối cùng bỏ tối đa một limb 0 ở đầu cao.
+
+**Vì sao phải đẩy số nhớ ngay.** Một dạng nhanh hơn đầy cám dỗ là cộng hết các tích của một cột trước, $\text{col}_k = \sum_{i+j=k} a_i b_j$, rồi nhớ một lần ở cuối. Với $B = 10^9$, mỗi tích có thể là $(B-1)^2 \approx 10^{18}$, nên một cột 64 bit có dấu chỉ chứa được $\lfloor (2^{63} - 1)/(B-1)^2 \rfloor = 9$ tích và cột không dấu được 18: mọi thừa số dài hơn 18 limb đều có thể tràn. [Phản ví dụ](#phản-ví-dụ-cộng-cả-cột-rồi-mới-nhớ) cho thấy điều đó; [Đi sâu hơn](#chọn-cơ-số) cho các cơ số mà nhớ chậm vẫn an toàn.
+
+### Chia cho số nhỏ
+
+`divmod_small` đọc các limb từ đầu cao với một số dư chạy $r$. *Bất biến:* sau khi xử lý các limb $n-1, \dots, i$, các limb thương đã ghi là của $\lfloor P / m \rfloor$ và $r = P \bmod m$, trong đó $P = \sum_{k \ge i} a_k B^{k-i}$ là số tạo bởi các limb đó. Bước tiếp: $P' = P \cdot B + a_{i-1}$, nên $\text{cur} = r B + a_{i-1}$, limb mới là $\lfloor \text{cur}/m \rfloor$ và số dư mới là $\text{cur} \bmod m$. Limb mới nhỏ hơn $B$ vì $r \le m - 1$ cho $\text{cur} \lt m B$. Và $\text{cur} \lt m B \lt 2^{31} \cdot 10^9 \approx 2{,}1 \cdot 10^{18} \lt 2^{63}$, nên số chia có thể là bất kỳ `int` nào tới $2^{31} - 1$. `mul_small` là cùng lập luận theo chiều đi lên: $\text{cur} \lt B m + m \lt 2^{63}$.
+
+### Phản ví dụ: in không đệm số 0
+
+Hiệu của ví dụ minh họa, `[65, 8, 53, 9]` trong cơ số 100, in từng limb bằng `%d`:
+
+<ArrayPointersView frame={counter('vi')} lang="vi" />
+
+Điều cần để ý: $9876543 - 345678 = 9\,530\,865$, nhưng in limb 1 là `8` thay vì `08` cho ra `953865`, một số khác, ít hơn một chữ số. Trong cơ số $10^9$, điều tương tự xảy ra với mọi limb bên trong nhỏ hơn $10^8$: `1000000007` có các limb `[7, 1]` và in ra `17`.
+
+### Phản ví dụ: cộng cả cột rồi mới nhớ
+
+Lấy cả hai thừa số có 19 limb bằng $B - 1 = 999\,999\,999$. Cột 18 nhận 19 tích, mỗi tích $(B-1)^2 = 999\,999\,998\,000\,000\,001$, tổng cộng $1{,}9 \cdot 10^{19}$, lớn hơn $2^{64} - 1 \approx 1{,}84 \cdot 10^{19}$: biến cộng dồn không dấu quay vòng và tích sai mà không báo gì. Test của template nhân hai số 300 limb toàn $B - 1$ và kiểm tra $(B^{300} - 1)^2 + 2(B^{300} - 1) + 1 = B^{600}$; phiên bản cộng cả cột thất bại ở test này.
+
+## Cài đặt
+
+```text
+add_abs(a, b):  carry = 0; for i while i < max(|a|, |b|) or carry:
+                    s = carry + a[i] + b[i];  c[i] = s mod B;  carry = s >= B
+sub_abs(a, b):  (|a| >= |b|) borrow = 0; for i < |a|:
+                    s = a[i] - borrow - b[i];  borrow = s < 0;  c[i] = s + B*borrow;  trim(c)
+mul_abs(a, b):  c = 0 (|a| + |b| limbs); for i: carry = 0; for j while j < |b| or carry:
+                    cur = c[i+j] + carry + a[i]*b[j];  c[i+j] = cur mod B;  carry = cur / B;  trim(c)
+divmod_small(a, m):  rem = 0; for i from the top: cur = a[i] + rem*B; a[i] = cur / m; rem = cur mod m;  trim(a)
+```
+
+### Template
+
+<CodeFromFile path="templates/math/big-integer.cpp" mark="45-54,56-66,68-81,83-92,116-136,148-152" />
+
+- **Dòng 45–54, `add_abs`:** vòng lặp chạy khi còn limb ở một trong hai đầu vào **hoặc** còn số nhớ, nên số nhớ cuối thành một limb cao mới. `s` không quá $2B - 1$, là `int` ([chứng minh](#phép-cộng-và-phép-trừ)).
+- **Dòng 56–66, `sub_abs`:** cần $|a| \ge |b|$ (nơi gọi kiểm tra bằng `cmp_abs`); `trim` bỏ các limb 0 mà phép trừ có thể để lại ở đầu cao.
+- **Dòng 68–81, `mul_abs`:** `(long long)a[i] * b[j]` ép kiểu **trước** khi nhân; số nhớ được đẩy đi bên trong vòng lặp trong, chính điều này giữ `cur` không quá $B^2 - 1$ ([chứng minh](#nhân-tay-vừa-64-bit)). Phần `|| carry` cho số nhớ cuối của một hàng rơi vào `c[i + |b|]`.
+- **Dòng 83–92, `divmod_small`:** từ limb cao nhất xuống; số chia nhỏ hơn $2^{31}$, nên `rem * BASE` vừa kiểu.
+- **Dòng 116–136, đọc và in:** xâu được cắt thành khối 9 chữ số từ bên phải; `trim` bỏ các số 0 ở đầu của đầu vào; `"-0"` thành số 0. `str()` in limb cao nhất bằng `to_string` và mọi limb khác bằng `%09d`.
+- **Dòng 148–152, `operator+`:** cùng dấu thì cộng trị tuyệt đối; khác dấu thì lấy trị tuyệt đối lớn trừ nhỏ và lấy dấu của số lớn hơn. `make_big` xóa dấu của số 0. Phép trừ là `a + (-b)`; dấu của tích là `a.neg != b.neg`.
+- `mul_small` (dòng 94–104) và `divmod` có dấu (dòng 166–171, thương làm tròn về 0 và số dư cùng dấu với `a`, giống `/` và `%` của C++) hoàn thiện bộ công cụ.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.cpp" mark="85-96" />
+
+Ghi chú cài đặt:
+
+- Lời giải chỉ giữ các hàm cần thiết (`trim`, `cmp_abs`, `add_abs`, `sub_abs`, đọc, in) và làm việc trên trị tuyệt đối với hai cờ dấu; `struct BigInt` cũng làm vậy nhưng sao chép thêm vài lần.
+- `cin` với `sync_with_stdio(false)` đọc $4 \cdot 10^6$ ký tự trong vài mili giây; các đáp án được gom vào một xâu và ghi bằng một lần `fwrite`.
+- Trường hợp "khác dấu, cùng trị tuyệt đối" cho vectơ rỗng; `print` ghi `0` cho nó, không bao giờ `-0`.
+
+## Lỗi thường gặp
+
+Mỗi lỗi đi kèm một input nhỏ làm lộ nó. Lỗi của các biến thể nằm cạnh chúng trong [Đi sâu hơn](#đi-sâu-hơn).
+
+**1. In các limb bên trong mà không đệm số 0.**
+
+```cpp
+for (int i = n - 1; i >= 0; --i) printf("%d", mag[i]);   // WRONG: drops the zeros inside the number
+```
+
+Test: `1000000000 7` in ra `17` thay vì `1000000007` ([phản ví dụ](#phản-ví-dụ-in-không-đệm-số-0)). Sửa: `%d` chỉ cho limb cao nhất, `%09d` cho các limb còn lại.
+
+**2. Cắt xâu thành limb từ bên trái.**
+
+```cpp
+for (int k = 0; k < len; k += 9) mag.push_back(stoi(s.substr(k, 9)));   // WRONG: blocks must end at the right end
+```
+
+Test: `"1234567890"` thành các khối `123456789`, `0` thay vì `1`, `234567890`. Sửa: cắt từ bên phải ([template](#template), dòng 118–122), để chỉ khối cao nhất có thể ngắn.
+
+**3. Tích hai limb tính trong `int`.** <BugBadge bug="overflow" lang="vi" />
+
+```cpp
+long long cur = c[i + j] + carry + a[i] * b[j];   // WRONG: a[i] * b[j] is int * int
+```
+
+Test: $9876543 \cdot 345678$ trong cơ số $10^9$; UBSan báo `9876543 * 345678 cannot be represented in type 'int'`. Sửa: `(long long)a[i] * b[j]`. Điều tương tự áp dụng cho `rem * BASE` trong phép chia cho số nhỏ (`6 * 1000000000` tràn `int`).
+
+**4. Sai dấu hoặc `-0` khi cộng hai số khác dấu.**
+
+```cpp
+if (a.neg != b.neg) return make(a.neg, sub_abs(a.mag, b.mag));   // WRONG: needs |a| >= |b|, sign of the larger
+```
+
+Test: `3 -10` phải cho `-7`; lấy trị tuyệt đối nhỏ trừ trị tuyệt đối lớn sẽ bị hụt (số mượn cuối bằng 1). Và `-5 5` phải in `0`, không phải `-0`. Sửa: so sánh trị tuyệt đối trước, rồi chuẩn hóa dấu của số 0.
+
+**5. Quên số nhớ cuối hoặc `trim`.**
+
+```cpp
+for (size_t i = 0; i < max(a.size(), b.size()); ++i) ...   // WRONG: no "|| carry"
+```
+
+Test: `999999999 1` in ra `0` thay vì `1000000000`. Và nếu không `trim` sau phép trừ, $10^{18} - 1$ giữ một limb 0 ở đầu cao và in ra `0999999999999999999`.
+
+**6. Chia trước khi nhân trong một hệ thức chính xác.** Trong $C_{n+1} = C_n \cdot 2(2n+1) / (n+2)$, phép chia chỉ chính xác sau phép nhân: gọi `divmod_small(c, n + 2)` trước biến $C_1 = 1$ thành 0. Test: ví dụ của bài Kattis Catalan Numbers, $C_2$ in ra `0` thay vì `2`.
+
+## Sinh test và so sánh
+
+Lỗi trong code số nguyên lớn nấp ở các biên limb: một số nhớ chạy qua nhiều limb $B - 1$, một số mượn chạy qua các số 0, một limb bên trong nhỏ hơn $10^8$, một kết quả đúng bằng 0. Các bộ sinh liệt kê rõ những input đó.
+Quy trình chung (cấu trúc bộ test, ba chế độ sinh, `stress.sh` / `stress.bat`, thu nhỏ test, `run_cpp_tests.py`) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/). Phần này chỉ giữ những gì riêng cho trang này.
+
+| Bài | Vét cạn | Số edge case trong bộ sinh |
+| --- | --- | --- |
+| Addition of Big Integers (bài mở đầu) | mỗi ô một chữ số thập phân (cơ số 10), dấu xét từng trường hợp | 8 |
+| Catalan Numbers ([lộ trình](#lộ-trình-luyện-tập)) | $C_n = \sum C_i C_{n-1-i}$ trên xâu thập phân | 6 |
+| template | `__int128` cho giá trị nhỏ (hàm in độc lập); các đẳng thức trên số lớn ngẫu nhiên | trong `.test.cpp` |
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.gen.cpp" mark="11-20" />
+
+Các dòng được đánh dấu là danh sách edge case. Input nhỏ có tới 6 bộ, mỗi số không quá 30 chữ số, ưu tiên độ dài gần bề rộng limb (8, 9, 10, 17, 18, 19 chữ số), các dãy chữ số 9 và 0, và cứ năm bộ có một bộ $A = -B$ hoặc $B = 0$. Input lớn: một chuỗi mượn dài $2 \cdot 10^6$ chữ số ($10^{1999999} - (10^{1999999} - 1) = 1$), $2 \cdot 10^5$ bộ ngắn, hai số âm ngẫu nhiên $2 \cdot 10^6$ chữ số ($4\,000\,002$ ký tự, đúng giới hạn), và 2000 bộ khoảng 1000 chữ số trong đó một nửa là $A = -B$.
+
+<CodeFromFile path="solutions/math/big-integer/additionofbigintegers.brute.cpp" />
+
+Chạy: `bash ../../../scripts/stress.sh additionofbigintegers 500` trong `solutions/math/big-integer` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/math/big-integer.cpp templates/math/big-integer.test.cpp solutions/math/big-integer --max 3` từ thư mục gốc của repo.
+
+**Bộ test đã bắt được gì.** Trong lời giải: `%d` cho limb bên trong ([lỗi 1](#lỗi-thường-gặp)) và điều kiện nhớ `s > BASE` thay vì `s >= BASE` bị edge case 3 bắt; bỏ `trim` trong `sub_abs` (lỗi 5), trừ mà không so trị tuyệt đối (lỗi 4), sai dấu khi $|a| \lt |b|$ và cộng mà bỏ số nhớ vào đều bị edge case 1 (ví dụ của đề) bắt; `cmp_abs` so từ limb thấp bị edge case 5 bắt. Trong test của template: tích limb kiểu `int` (lỗi 3) và số dư kiểu `int` trong `divmod_small` bị UBSan báo; in bằng `%d` làm hỏng assert `1000000007`; số 0 âm làm hỏng kiểm tra cách biểu diễn; phép nhân cộng cả cột làm hỏng khối toàn $(B - 1)$. Trong bộ test Catalan: chia trước (lỗi 6), số nhân kiểu `int` và vòng lặp `mul_small` thiếu `|| carry` bị edge case 1 bắt, còn in bằng `%d` bị edge case 4 bắt.
+
+**Khi một test số nguyên lớn sai,** hãy in cả hai đáp án theo từng limb (chỉ số, giá trị) thay vì xâu thập phân: một phép nhớ sai hiện ra thành một limb lệch 1 và limb kề lệch $B$; thiếu đệm số 0 hiện ra thành danh sách limb đúng nhưng xâu ngắn hơn.
+
+**Danh sách edge case cho số nguyên lớn:**
+
+- số 0 ở mọi vị trí: $0 + 0$, $A + 0$, $A - A$, $0 \cdot A$, $0 / m$; `-0` trong đầu vào;
+- chuỗi nhớ qua các limb $B - 1$ ($999\ldots9 + 1$) và chuỗi mượn qua các limb 0 ($10^{k} - 1$);
+- limb bên trong nhỏ hơn $10^8$ (đệm số 0): $10^9 + 7$, các kết quả như `1000000000`;
+- các số có số chữ số là bội của 9, và nhiều hơn hoặc ít hơn một (8, 9, 10, 18, 19 chữ số);
+- cả bốn tổ hợp dấu, $|A| \lt |B|$ và $|A| \gt |B|$, $A = -B$;
+- độ dài rất chênh lệch (1 chữ số và $10^6$ chữ số);
+- các tích lớn nhất (mọi limb bằng $B - 1$) dưới UBSan.
+
+Bộ sinh của bài cộng phủ tất cả trừ phép nhân và phép chia, phần mà test của template và bộ test Catalan phủ.
+
+## Đi sâu hơn
+
+Phần cốt lõi đã dựng số nguyên lớn có dấu với bốn phép tính ở trường. Lớp này chọn các cơ số khác, chia cho một số lớn, tăng tốc phép nhân (nơi Karatsuba và FFT tiếp quản), và liệt kê các lối tắt: `__int128`, Python, và các hệ đếm giúp tránh hẳn số nguyên lớn.
+
+## Các biến thể
+
+### Chọn cơ số
+
+| Cơ số $B$ | Tích limb $(B-1)^2$ | Số tích mỗi cột 64 bit có dấu | Dùng cho |
+| --- | --- | --- | --- |
+| $10$ | 81 | khoảng $10^{17}$ | vét cạn, giảng dạy |
+| $10^4$ | $\approx 10^8$ | $9{,}2 \cdot 10^{10}$ | nhớ chậm, [Karatsuba](../karatsuba-and-fast-multiplication/) (template của nó dùng cơ số này), FFT với số thực |
+| $10^6$ | $\approx 10^{12}$ | $9{,}2 \cdot 10^6$ | nhớ chậm tới khoảng 9 triệu limb |
+| $10^9$ | $\approx 10^{18}$ | 9 | trang này: chỉ nhớ ngay |
+| $2^{32}$ | $\approx 1{,}8 \cdot 10^{19}$ | 0 (cần `unsigned __int128` hoặc tách nhỏ) | thư viện (GMP); in ra thập phân tốn một phép đổi cơ số |
+
+Cơ số thập phân ($10^k$) làm việc đọc và in chỉ là cắt và đệm. Cơ số nhị phân làm phép tính nhanh hơn nhưng cần đổi cơ số khi in thập phân, mà riêng việc đó đã tốn $O(n^2)$ nếu làm ngây thơ.
+
+**Bẫy:** khi đổi `BASE`, hãy đổi cả `WIDTH` và định dạng `%09d` theo.
+
+### Chia cho một số lớn
+
+Phép chia dài ($A$ chia cho $D$ nhiều limb) ước lượng mỗi limb thương từ hai limb đầu của số dư và limb đầu của $D$, sửa nó tối đa 2 đơn vị sau khi chuẩn hóa $D$ để limb đầu của nó ít nhất $B/2$, rồi trừ $q \cdot D$: Thuật toán D của Knuth (TAOCP tập 2, 4.3.1), $O(n m)$. Một dạng đơn giản hơn cho thi đấu tìm mỗi limb thương bằng tìm kiếm nhị phân trên $[0, B)$ với một lần `mul_small` và một phép so sánh: $O(n m \log B)$, đủ cho vài nghìn chữ số. Với hàng triệu chữ số (bài [Division of Big Integers](https://judge.yosupo.jp/problem/division_of_big_integers) của Library Checker), hãy tính $1/D$ bằng phép lặp Newton với phép nhân nhanh ([Đa thức / FPS](../polynomial-fps/) dùng cùng bước Newton cho chuỗi lũy thừa).
+
+**Bẫy:** số dư phải thỏa $0 \le r \lt D$ sau lần sửa cuối; hãy test với $D$ có limb đầu bằng 1 và với $A = D \cdot q - 1$.
+
+### Phép nhân nhanh hơn
+
+- **Karatsuba**: ba phép nhân nửa kích thước thay vì bốn, $O(n^{1{,}585})$: [Nhân Karatsuba](../karatsuba-and-fast-multiplication/), có bộ test riêng cho bài Multiplication of Big Integers của Library Checker.
+- **FFT / NTT**: tích của hai mảng limb là một tích chập; một tích chập dựa trên FFT và một lượt nhớ cho $O(n \log n)$: [FFT / NTT](../fft-ntt/). Hãy dùng limb nhỏ (cơ số $10^3$–$10^4$) để các hệ số của tích chập vẫn chính xác.
+- **Bình phương** chỉ cần khoảng một nửa số phép nhân limb: $c_{i+j}$ nhận $2 a_i a_j$ với $i \lt j$ cộng $a_i^2$.
+
+### Quy ước chia có dấu
+
+`divmod` của template làm tròn thương về 0, giống C++ với kiểu dựng sẵn: $-7 / 2 = -3$, số dư $-1$. Python và toán học dùng phần nguyên dưới: $-7 // 2 = -4$, số dư $1$. Để có phần nguyên dưới, trừ 1 khỏi thương và cộng $m$ vào số dư khi số dư khác 0 và trái dấu với $m$.
+
+**Bẫy:** cùng một input cho đáp án khác nhau ở hai quy ước; hãy đọc định nghĩa phép chia trong đề.
+
+### Bảng chọn biến thể
+
+| Tình huống | Dùng |
+| --- | --- |
+| $A \pm B$, so sánh, tổng chính xác của nhiều số dài | template (`BigInt`, `+ - <`) |
+| phép nhân với thừa số tới khoảng $10^5$ chữ số | `mul_abs` (nhân tay) |
+| $n!$, $\binom{n}{k}$, số Catalan, đổi cơ số | `mul_small` và `divmod_small` |
+| phép nhân $10^5$–$10^6$ chữ số | [Karatsuba](../karatsuba-and-fast-multiplication/) hoặc [FFT / NTT](../fft-ntt/) |
+| chia cho một số lớn | [phép chia dài](#chia-cho-một-số-lớn) |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Thử `__int128` trước.** Tới khoảng $1{,}7 \cdot 10^{38}$ (38 chữ số), `__int128` chính xác và nhanh. Nó không có `cin` / `cout`: đọc từng chữ số và in bằng cách chia lặp cho 10 ([C++ cho thi đấu](../../foundations/cpp-language/#trường-hợp-đặc-biệt-và-tối-ưu)). Bài Kattis Three Powers cần $3^{63} \approx 1{,}1 \cdot 10^{30}$, nằm trong `__int128`.
+- **Tránh số nguyên lớn.** Nhiều đề "số khổng lồ" chỉ cần một tính chất: giá trị theo modulo $p$ ([Số học modulo](../modular-arithmetic/)), số chữ số ($\lfloor \log_{10} x \rfloor + 1$), so sánh $x \cdot 10^p$ bằng độ dài và các chữ số đầu, kiểm tra tràn (tích có vượt $10^{18}$ không? kiểm tra `a > LIMIT / b` trước khi nhân, AtCoder ABC169 B), hoặc số mũ các thừa số nguyên tố (lưu một giai thừa dưới dạng phân tích thừa số).
+- **Python.** `int` của Python là số nguyên lớn cơ số $2^{30}$ với phép nhân Karatsuba; khi được dùng Python và các số có tới khoảng $10^5$ chữ số, `print(int(a) + int(b))` là cả lời giải. Phần chậm là đổi sang thập phân: đọc và in một số $2 \cdot 10^6$ chữ số mất khoảng 3,4 s với Python 3.13 (đo được), nên bài mở đầu là một rủi ro với Python. Từ Python 3.11 (và các bản vá bảo mật của 3.7–3.10 từ tháng 9/2022), đổi một xâu dài hơn 4300 chữ số sang `int` sẽ báo lỗi trừ khi gọi `sys.set_int_max_str_digits(0)` trước.
+- **Nhiều phép cộng nhỏ.** Cộng $10^5$ số mỗi số 100 chữ số: cộng tại chỗ vào một biến tích lũy (không tạo vectơ mới mỗi lần cộng), $O(\text{tổng số chữ số})$.
+- **Dùng lại bộ đệm.** Trong vòng lặp chặt (như $n!$), gọi `mul_small` tại chỗ trên một vectơ thay vì trả về vectơ mới.
+- **In nhanh.** Dựng đáp án trong một xâu rồi ghi một lần nhanh hơn `cout` cho từng limb.
+
+## Liên hệ và lịch sử
+
+- **Karatsuba và FFT.** Một số nguyên lớn là một đa thức tính tại $x = B$: tích của hai mảng limb là tích chập các hệ số, theo sau là một lượt nhớ. [Karatsuba](../karatsuba-and-fast-multiplication/) và [FFT / NTT](../fft-ntt/) tính tích chập đó nhanh hơn nhân tay; lượt nhớ và phần in của trang này là bước cuối của cả hai quy trình.
+- **Số học modulo như một lựa chọn khác.** Khi chỉ cần số dư, [Số học modulo](../modular-arithmetic/) giữ mọi số nhỏ hơn modulo; định lý phần dư Trung Hoa có thể dựng lại một kết quả lớn chính xác từ nhiều số dư (thuật toán Garner, [Định lý phần dư Trung Hoa](../chinese-remainder/)).
+- **Các dãy đếm.** Số Catalan, giai thừa và tổ hợp tăng theo hàm mũ; giá trị chính xác khi vượt khoảng $n = 35$ cần đến trang này ([Các dãy đếm đặc biệt](../../combinatorics/special-counting-sequences/)).
+- **Lịch sử.** Các thuật toán ở trường là các thuật toán cổ điển mà Knuth phân tích trong *The Art of Computer Programming*, tập 2, §4.3.1 ("The Classical Algorithms"), gồm cả Thuật toán D cho phép chia dài. Karatsuba (1962) chỉ ra phép nhân có thể nhanh hơn $n^2$; Schönhage và Strassen (1971) đạt $O(n \log n \log \log n)$ và Harvey cùng van der Hoeven (2019) đạt $O(n \log n)$. Trong thi đấu, cơ số $10^9$ với `vector<int>` là dạng thông dụng (CP-Algorithms, "Arbitrary-Precision Arithmetic").
+
+## Tự kiểm tra
+
+1. Trong cơ số $10^9$, các limb của $10^{18} + 7$ là gì, và hàm in không đệm số 0 sẽ in ra gì?
+
+<Hint title="Đáp án">
+$10^{18} + 7 = 1 \cdot B^2 + 0 \cdot B + 7$: `mag = [7, 0, 1]`. Không đệm thì in `1` `0` `7` = `107`; có đệm thì `1` `000000000` `000000007`.
+</Hint>
+
+2. Tìm lỗi và một input nhỏ làm lộ nó.
+
+```cpp
+long long divmod_small(vector<int>& a, int m) {
+    int rem = 0;
+    for (int i = (int)a.size() - 1; i >= 0; --i) {
+        long long cur = a[i] + rem * 1000000000;
+        a[i] = cur / m; rem = cur % m;
+    }
+    trim(a);
+    return rem;
+}
+```
+
+<Hint title="Đáp án">
+`rem * 1000000000` là `int * int`: với $m = 7$ và số dư 6 nó là $6 \cdot 10^9$, tràn số. Input: $a = 6 \cdot 10^9 + 1$ (`[1, 6]`), $m = 7$. Sửa: `long long rem` (hoặc `rem * 1000000000LL`).
+</Hint>
+
+3. Cận $\text{cur} \le B^2 - 1$ đã dùng $c[i+j] \le B - 1$ và $\text{carry} \le B - 1$. Nó còn đúng không nếu bạn cộng các tích của mỗi hàng vào `c` mà không lấy dư và chỉ nhớ ở cuối hàng?
+
+<Hint title="Đáp án">
+Không. Nếu không lấy dư, `c[k]` có thể tăng thêm khoảng một tích đầy đủ cho mỗi hàng trước đó, nên sau $r$ hàng nó lên tới khoảng $r (B-1)^2$; với $B = 10^9$ một ô 64 bit có dấu tràn sau 9 hàng. Bất biến "$c[k] \lt B$ trước mỗi ô" chính là điều mà việc nhớ ngay giữ được ([phản ví dụ](#phản-ví-dụ-cộng-cả-cột-rồi-mới-nhớ)).
+</Hint>
+
+4. `sub_abs(a, b)` có đúng không khi $|a| \lt |b|$ nhưng `a.size() == b.size()`?
+
+<Hint title="Đáp án">
+Không: số mượn cuối bằng 1 và các limb lưu lại là $|a| - |b| + B^n$, phần bù theo $B$. Ví dụ trong cơ số 100: `[1] - [2]` cho `[99]`. Đó là lý do `operator+` gọi `cmp_abs` trước.
+</Hint>
+
+5. **Đề bài nào hợp với kỹ thuật này?** Với mỗi câu, hãy nói "số nguyên lớn" hoặc gọi tên công cụ tốt hơn.
+
+   - (a) In chính xác $\binom{2000}{1000}$.
+   - (b) In $\binom{2000}{1000} \bmod (10^9 + 7)$.
+   - (c) In tích của $10^5$ số $A_i \le 10^{18}$, hoặc $-1$ nếu nó vượt $10^{18}$.
+   - (d) Hai số mỗi số $10^6$ chữ số: in tích của chúng.
+   - (e) $N \le 2 \cdot 10^4$ số nhỏ hơn $2^{63}$: tổng của chúng có chia hết cho $N$ không?
+   - (f) In tổng của $10^4$ số mỗi số 500 chữ số.
+
+<Hint title="Đáp án">
+(a) số nguyên lớn: `mul_small` và `divmod_small` ($\binom{n}{k+1} = \binom{n}{k} (n-k)/(k+1)$), 600 chữ số. (b) cái bẫy: [Số học modulo](../modular-arithmetic/) với giai thừa và nghịch đảo. (c) cái bẫy: kiểm tra `a > LIMIT / b` trước mỗi phép nhân (AtCoder ABC169 B); có một số 0 thì đáp án là 0. (d) số nguyên lớn với [Karatsuba](../karatsuba-and-fast-multiplication/) hoặc [FFT / NTT](../fft-ntt/): nhân tay cần khoảng $1{,}2 \cdot 10^{10}$ phép nhân limb. (e) cái bẫy: tổng nhỏ hơn $2^{63} \cdot 2 \cdot 10^4 \approx 1{,}8 \cdot 10^{23}$, nên `__int128` chứa được (hoặc cộng các số dư theo modulo $N$; Kattis Another Candies). (f) số nguyên lớn: `add_abs` vào một biến tích lũy, tổng cộng $5 \cdot 10^6$ chữ số.
+</Hint>
+
+6. (Đi sâu hơn) Vì sao cơ số $10^4$ là lựa chọn thông dụng cho phép nhân số lớn bằng FFT còn cơ số $10^9$ cho nhân tay?
+
+<Hint title="Đáp án">
+FFT tính các tổng cột $\sum_{i+j=k} a_i b_j$ với mọi phép nhớ để lại sau; với cơ số $10^4$ một cột $n$ tích nhỏ hơn $n \cdot 10^8$, đủ nhỏ để sai số làm tròn của FFT trên `double` dưới $0{,}5$ với $n$ tới khoảng $10^5$–$10^6$ trong thực tế (và chính xác trong `long long` với $n$ lớn hơn nhiều). Nhân tay nhớ ở từng ô, nên cơ số lớn $10^9$ vẫn an toàn và cho số phép nhân ít hơn 81 lần so với cơ số 10 trên cùng một số.
+</Hint>
+
+## Lộ trình luyện tập
+
+Mỗi ghi chú nêu phần mà bài luyện. Mức của các bài Kattis và AtCoder được chọn theo cảm nhận; bài Codeforces có kèm rating.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'Library Checker', name: 'Addition of Big Integers', url: 'https://judge.yosupo.jp/problem/addition_of_big_integers', note: 'bài toán mở đầu, đã giải đầy đủ ở trên' },
+		{ judge: 'Kattis', name: 'Simple Addition', url: 'https://open.kattis.com/problems/simpleaddition', note: 'hai số dương nhỏ hơn 10^10000: chỉ cần add_abs và hàm in có đệm (Template)' },
+		{ judge: 'AtCoder', name: 'ABC169 B - Multiplication 2', url: 'https://atcoder.jp/contests/abc169/tasks/abc169_b', note: 'không cần số nguyên lớn: kiểm tra số 0 và kiểm tra tràn trước mỗi phép nhân (Trường hợp đặc biệt và tối ưu)' },
+		{ judge: 'Codeforces', name: '1613A - Long Comparison', url: 'https://codeforces.com/problemset/problem/1613/A', rating: 900, verified: false, note: 'so sánh x·10^p bằng độ dài và các chữ số đầu, không tính toán (Không dùng khi)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Kattis', name: 'Catalan Numbers', url: 'https://open.kattis.com/problems/catalan', note: 'C(n+1) = C(n)·2(2n+1)/(n+2) với mul_small và một divmod_small chính xác (Chia cho số nhỏ); có ghi chú lời giải và bộ test' },
+		{ judge: 'Kattis', name: 'Three Powers', url: 'https://open.kattis.com/problems/threepowers', note: 'các bit của n − 1 chọn các lũy thừa của 3 tới 3^63: __int128 hoặc mul_small, và phần in (Trường hợp đặc biệt và tối ưu)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'Library Checker', name: 'Multiplication of Big Integers', url: 'https://judge.yosupo.jp/problem/multiplication_of_big_integers', note: '2·10^6 chữ số: nhân tay quá chậm, cần Karatsuba hoặc NTT cùng lượt nhớ và phần in của trang này (Phép nhân nhanh hơn)' },
+		{ judge: 'Library Checker', name: 'Division of Big Integers', url: 'https://judge.yosupo.jp/problem/division_of_big_integers', note: 'thương và số dư khi chia cho một số lớn (Chia cho một số lớn)' },
+	]}
+/>
+
+Với *Three Powers*:
+
+<Hint n={1}>
+Các tập con sắp theo tổng được sắp giống như các số nhị phân: tập con thứ $k$ (đếm từ 0) chứa $3^i$ đúng khi bit $i$ của $k$ bằng 1, vì $3^i \gt 3^0 + \dots + 3^{i-1}$. Tập thứ $n$ là tập con $n - 1$.
+</Hint>
+
+<Hint n={2}>
+$n \lt 10^{19} \lt 2^{64}$, nên các bit 0..63 là đủ và lũy thừa lớn nhất là $3^{63} \approx 1{,}1 \cdot 10^{30}$: đọc $n$ bằng `unsigned long long`, giữ các lũy thừa trong `__int128` (hoặc dạng `BigInt` với `mul_small(·, 3)`) và tự viết hàm in. Ví dụ của đề cho định dạng `{ 3, 9 }` và `{ }`.
+</Hint>
+
+Với *Long Comparison*:
+
+<Hint n={1}>
+$x \le 10^6$ có không quá 7 chữ số; hãy so tổng độ dài $\text{len}(x_1) + p_1$ và $\text{len}(x_2) + p_2$ trước.
+</Hint>
+
+<Hint n={2}>
+Nếu độ dài bằng nhau, thêm số 0 vào bên phải số ngắn hơn trong $x_1$, $x_2$ cho tới khi hai số có cùng số chữ số, rồi so sánh chúng như hai số.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Số nguyên lớn: ghi nhớ khi thi">
+
+<MemoryHook title="Số nguyên lớn" icon="key" lang="vi">Lưu ngược, in xuôi, đệm số 0 ở giữa.</MemoryHook>
+
+**Điều cốt lõi:**
+
+- limb cơ số $10^9$, limb 0 thấp nhất, không có limb 0 ở đầu cao, số 0 không bao giờ âm ([bất biến](#bất-biến-của-cách-biểu-diễn));
+- cộng / trừ: một số nhớ hoặc số mượn trong $\{0, 1\}$; dấu lấy từ `cmp_abs` ([chứng minh](#phép-cộng-và-phép-trừ));
+- nhân tay: `cur` không quá $B^2 - 1 \lt 2^{63}$ chỉ khi số nhớ được đẩy đi ngay ([chứng minh](#nhân-tay-vừa-64-bit)).
+
+**Dấu hiệu nhận biết:** đáp án chính xác có hàng trăm tới hàng triệu chữ số và không có modulo; $n!$ hoặc số Catalan với $n$ cỡ vài nghìn; tổng của nhiều số dài.
+
+**Đoạn code cần thuộc:**
+
+```cpp
+for (size_t i = 0; i < max(a.size(), b.size()) || carry; ++i) {
+    int s = carry + (i < a.size() ? a[i] : 0) + (i < b.size() ? b[i] : 0);
+    carry = s >= BASE; c.push_back(carry ? s - BASE : s);
+}
+printf("%d", c.back()); for (int i = (int)c.size() - 2; i >= 0; --i) printf("%09d", c[i]);
+```
+
+**Trước khi nộp:**
+
+- `%09d` cho limb bên trong ([lỗi 1](#lỗi-thường-gặp)); cắt đầu vào từ bên phải (lỗi 2);
+- `(long long)` trước mọi tích limb (lỗi 3);
+- so trị tuyệt đối trước khi trừ; in `0`, không bao giờ `-0` (lỗi 4);
+- `|| carry` và `trim` (lỗi 5).
+
+**Giới hạn ↔ độ phức tạp:** cộng / trừ / nhân hoặc chia cho số nhỏ: $O(\text{số chữ số})$, $4 \cdot 10^6$ chữ số trong 0,04 s; nhân tay: tới khoảng $10^5$ chữ số mỗi thừa số trong chưa tới nửa giây; vượt hơn thì Karatsuba hoặc FFT.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Vì sao `long long` không đủ: $2^{63}$, $25!$, một đầu vào 100 chữ số.
+2. (10 phút) Cách biểu diễn: cắt `12345678901234567890` thành limb trên bảng, từ bên phải; lưu limb 0 trước.
+3. (10 phút) Cộng và trừ với công cụ trực quan ở cơ số 100; học sinh đoán từng phép nhớ và phép mượn.
+4. (10 phút) Quy tắc dấu và số 0; ví dụ của bài toán mở đầu.
+5. (10 phút) In ra: phản ví dụ đệm số 0, `9530865` so với `953865`.
+
+**Bài tập về nhà:** Simple Addition, Addition of Big Integers; câu 1 và 4 của Tự kiểm tra.
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+6. (15 phút) Nhân tay ở cơ số 100 trên bảng; suy ra cận $(B-1) + (B-1) + (B-1)^2 = B^2 - 1$.
+7. (10 phút) Phản ví dụ cộng cả cột: 9 hay 18 tích cỡ $10^{18}$; vì sao Karatsuba dùng cơ số $10^4$.
+8. (10 phút) Chia cho số nhỏ từ đầu cao; số Catalan bằng nhân trước rồi chia.
+9. (10 phút) Chạy bộ test; chèn lỗi 1 và 3 và xem test nào bắt được.
+
+**Bài tập về nhà:** Catalan Numbers, Three Powers; học sinh khá đọc Chia cho một số lớn.
+
+**Ví dụ trên bảng:** $9876543 \pm 345678$ ở cơ số 100: `[43, 65, 87, 9]` và `[78, 56, 34]`, với các số nhớ 1, 1, 1, 0 và limb `08`.
+
+**Câu hỏi gợi mở:** "Vì sao limb 0 đứng đầu mà không đứng cuối?" "Vì sao số nhớ trong phép cộng chỉ có thể là 0 hoặc 1?" "Điều gì hỏng nếu ta cộng hết các tích của cột trước?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1 (đệm số 0), 3 (tích `int`) và 4 (dấu và `-0`).
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- [CP-Algorithms: Arbitrary-Precision Arithmetic](https://cp-algorithms.com/algebra/big-integer.html) (cơ số $10^9$, `vector<int>` limb thấp nhất đứng đầu, cùng các vòng lặp cộng, trừ, nhân với số nhỏ, nhân tay và chia cho số nhỏ, in bằng `%09d`).
+- D. E. Knuth, *The Art of Computer Programming*, tập 2, xuất bản lần 3, §4.3.1 "The Classical Algorithms" (Thuật toán A, S, M và D: cộng, trừ, nhân và chia dài cùng các cận của phép nhớ).
+- Library Checker, [Addition of Big Integers](https://judge.yosupo.jp/problem/addition_of_big_integers), [Multiplication of Big Integers](https://judge.yosupo.jp/problem/multiplication_of_big_integers) và [Division of Big Integers](https://judge.yosupo.jp/problem/division_of_big_integers) (đề bài, bộ kiểm tra input và bộ sinh trong kho library-checker-problems).
+- Tài liệu Python, [Integer string conversion length limitation](https://docs.python.org/3/library/stdtypes.html#int-max-str-digits) (giới hạn 4300 chữ số từ 3.11).
+
+**Tài liệu trong repo:**
+
+- Template: [big-integer.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/big-integer.cpp) và stress test `big-integer.test.cpp`
+- [Lộ trình số nguyên lớn](../../../practice/ladders/math/big-integer/): [Addition of Big Integers](../../../practice/ladders/math/big-integer/additionofbigintegers/), [Catalan Numbers](../../../practice/ladders/math/big-integer/catalannumbers/)
+- [Bảng ghi nhớ số nguyên lớn](../../../notebook/big-integer-hot-sheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Nhân Karatsuba](../karatsuba-and-fast-multiplication/) (phép nhân đầu tiên nhanh hơn $n^2$), [FFT / NTT](../fft-ntt/) (phép nhân trong $O(n \log n)$), và [Số học modulo](../modular-arithmetic/) (khi chỉ cần số dư).
